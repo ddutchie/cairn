@@ -66,7 +66,7 @@ Colours: arcade pixel code uses hex strings (the CSS-variable rule is for the ap
    - `mobile/src/components/<Name>Game.tsx`: a `create<Name>` factory returning a `PixelGame`, an `onEvent` that maps events to `haptics`, and a view wrapping `PixelGameView` with a `bestKey`.
    - `mobile/app/<id>.tsx`: the route, wrapping the view in `PixelGameRoute`. The file name must be the game id: the menu opens `/<id>`.
    - Add the id to `PIXEL_GAME_ROUTES` in `mobile/app/_layout.tsx`.
-4. **Harness:** add the pair to `GAMES` in `scripts/arcade-play/play.ts` and `scripts/arcade-play/bench.ts`.
+4. **Harness:** add the pair to `GAMES` in `scripts/arcade-play/games.ts`, and the id to the default list in `scripts/arcade-play/bench.mjs`.
 
 ## 5. Tests
 

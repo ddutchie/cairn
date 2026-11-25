@@ -28,7 +28,7 @@ try {
     alias: { "@cairn/shared": join(root, "shared") },
     logLevel: "warning",
   });
-  const games = rest.length && !/^\d/.test(rest[0]) ? [rest[0]] : ["tideglass", "powder-run", "basecamp", "wayfinder"];
+  const games = rest.length && !/^\d/.test(rest[0]) ? [rest[0]] : ["workspace", "task-force", "wayfinder", "inbox-zero", "stacker", "breakout", "basecamp", "tideglass", "powder-run", "angler"];
   const size = rest.length && !/^\d/.test(rest[0]) ? rest.slice(1) : rest;
   for (const g of games) {
     const r = spawnSync(process.execPath, [...(jit ? [] : ["--jitless"]), out, g, ...size], { stdio: "inherit" });

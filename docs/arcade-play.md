@@ -1,18 +1,20 @@
 # Arcade play harness
 
-`scripts/arcade-play/` runs one shared arcade game (`shared/arcade/<game>/sim.ts` + `render.ts`) in a plain browser canvas, with no Electron app or Expo build around it. Use it to play-test, tune, screenshot and profile a game while you edit it.
+`scripts/arcade-play/` runs any shared arcade game (`shared/arcade/<game>/sim.ts` + `render.ts`) in a plain browser canvas, with no Electron app or Expo build around it. Use it to play-test, tune, screenshot and profile a game while you edit it.
 
 ```bash
 npm run arcade:play
 ```
 
-It serves `http://localhost:4179` (pass another port as `npm run arcade:play -- 4200` or `PORT=4200`). esbuild rebuilds `play.ts` and everything it imports on each page load, so **refresh the page after an edit**. In the Claude desktop app the `arcade-play` entry in `.claude/launch.json` starts the same server in the browser pane.
+It serves `http://localhost:4179` (pass another port as `npm run arcade:play -- 4200` or `PORT=4200`). esbuild rebuilds the page script and everything it imports on each page load, so **refresh the page after an edit**. In the Claude desktop app the `arcade-play` entry in `.claude/launch.json` starts the same server in the browser pane.
+
+The bare address is a home page with a card for each game and pickers for size, zoom, touch input and the Duo cut-out. "← All games" on a game page returns to it.
 
 ## URL parameters
 
 | Param | Default | Meaning |
 |-------|---------|---------|
-| `g` | `tideglass` | Game: `wayfinder`, `tideglass`, `powder-run`, `basecamp` |
+| `g` | none (home page) | Game: `workspace`, `task-force`, `wayfinder`, `inbox-zero`, `stacker`, `breakout`, `basecamp`, `tideglass`, `powder-run`, `angler` |
 | `w`, `h` | `233`, `320` | Logical canvas size in game pixels (the Duo folded is about 233×320, unfolded about 320×320) |
 | `k` | `2` | Display zoom (CSS pixels per game pixel) |
 | `duo` | off | `duo=1` applies a rough iPhone Duo HUD cut-out, so HUD placement inside `hudFrame()` can be checked |
@@ -24,7 +26,7 @@ Examples:
 - `http://localhost:4179/?g=powder-run&w=233&h=320&k=3&touch=1`
 - `http://localhost:4179/?g=basecamp&w=320&h=320&duo=1`
 
-Mouse and keyboard go to the sim exactly as on desktop (`down` / `move` / `up`, `setKey`). The line above the canvas shows the average draw time over the last 30 frames and the sim's `state`.
+Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`; Task Force, Stacker and Breakout use the same adapters as their app wrappers). The line above the canvas shows the average draw time over the last 30 frames and the sim's `state`.
 
 ## Console helpers
 
@@ -58,4 +60,4 @@ As a guide, a Release build on the iPhone Duo simulator draws in about half to t
 
 ## Adding a game
 
-Import its sim and renderer in `scripts/arcade-play/play.ts` and `scripts/arcade-play/bench.ts`, and add it to `GAMES` in both. A game works in the harness if its sim takes the standard `{ width, height, hud, inputMode, projects }` spec and its renderer takes `(backend, sim)` — the same contract `PixelGameView` (mobile) and `ArcadeView` (desktop) rely on. The harness feeds it `DEMO_ARCADE_PROJECTS`.
+Add it to `GAMES` in `scripts/arcade-play/games.ts` (the play page, home page and benchmark all read that list) and to the default list in `bench.mjs`. A game needs no extra wiring if its sim takes the standard `{ width, height, hud, inputMode, projects }` spec and its renderer takes `(backend, sim)` — the same contract `PixelGameView` (mobile) and `ArcadeView` (desktop) rely on. The harness feeds it `DEMO_ARCADE_PROJECTS`; its title and blurb come from `CARTRIDGES`.
