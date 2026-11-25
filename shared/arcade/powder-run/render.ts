@@ -198,7 +198,13 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
           }
         }
       } else {
-        fb.drawBox(cam, -px, gy - 1, top - 6, px, gy + 1, top, ar, ag, ab);
+        // A pennant on each post, pointing in. A beam across read as a band across the sky.
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < 3; i++) {
+            const x0 = side * (px - 3 - i * 5), x1 = side * (px - 8 - i * 5);
+            fb.drawBox(cam, Math.min(x0, x1), gy - 1, top - 9 + i, Math.max(x0, x1), gy + 1, top - i, ar, ag, ab);
+          }
+        }
       }
     }
   }

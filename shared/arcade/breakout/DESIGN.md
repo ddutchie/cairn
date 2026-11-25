@@ -13,7 +13,7 @@
 - **End:** clearing every brick wins the board; the ball falling past the paddle ends the run. Either way a tap after a short pause starts a new board on the next biome.
 
 ## Workspace Data
-The grid is `ROWS` (7) rows by 6–16 columns (by width), filled in order from the workspace's projects, notes, task cards and tags. A brick's kind sets its look and the colour of its pop; the label shows on it. Kinds don't change durability or points.
+The grid is `ROWS` (7) rows by 6–16 columns (by width), filled in order from the workspace's projects, notes, task cards and tags. A brick's kind sets its look and the colour of its pop; its name shows in the pop when it breaks (a 26×10 brick is too small to print it). Kinds don't change durability or points.
 
 ## Tuning
 | Value | Setting |

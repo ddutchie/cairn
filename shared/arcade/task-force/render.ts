@@ -153,6 +153,12 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
     for (let i = 0; i < s.lives; i++) {
       this.rect(row.rx - 5 - i * 8, hudY, 5, 5, "#7be3ff");
     }
+    // Which project this is and how far through it, between the score and the lives.
+    if (s.state === "play" || s.state === "clear") {
+      const progress = ` ${s.done}/${s.total}`;
+      const room = Math.max(0, Math.floor((row.rx - row.lx - 80) / 4) - progress.length);
+      if (room >= 4) this.textC(PixelPainter.clip(fontSafe(s.level.name), room) + progress, (row.lx + row.rx) / 2, hudY, "#c7d0e6");
+    }
     if (s.boss) {
       const bw = Math.min(100, s.W - 36);
       const bx = Math.round((s.W - bw) / 2);

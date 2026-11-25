@@ -63,6 +63,13 @@ export function PixelScreen({
     let best = loadBest(id);
     const game = factory({ canvas, width: initialW, height: H, data, best });
     gameRef.current = game;
+    // Reduce Motion: the games drop screen shake, flashes and idle movement.
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const applyCalm = () => {
+      game.sim.calm = !!reduceMotion?.matches;
+    };
+    applyCalm();
+    reduceMotion?.addEventListener("change", applyCalm);
 
     let raf = 0;
     let last = performance.now();
@@ -129,6 +136,7 @@ export function PixelScreen({
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onVisibility);
+      reduceMotion?.removeEventListener("change", applyCalm);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("pointerup", onUp);

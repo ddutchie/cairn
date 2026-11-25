@@ -415,12 +415,16 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
       }
     }
 
+    // Names stay clear of the HUD rows above and the cargo list below, each on its own plate.
+    const labelTop = Math.max(30, s.hud.top + 30), labelBottom = H - Math.max(22, s.hud.bottom + 14) - s.boat.cargo.length * 8;
     for (const is of s.all) {
       if (!is.charted || is.today) continue;
       const x = this.sx(is.x), y = this.sy(is.y - is.lift) - is.r - 6;
-      if (x < -40 || x > W + 40 || y < 8 || y > H - 10) continue;
+      if (x < 0 || x > W || y < labelTop || y > labelBottom) continue;
       const c = is.harbour ? is.p!.accent : is.orphan ? "#fff2a0" : "#e6eefc";
-      this.textIn(PixelPainter.clip(is.title, 16), x, y, c);
+      const name = PixelPainter.clip(is.title, 16), w = name.length * 4 + 3;
+      this.rect(Math.round(Math.min(Math.max(x - w / 2, 0), W - w)), Math.round(y) - 2, w, 9, INK, 0.6);
+      this.textIn(name, x, y, c);
     }
     this.textC("TODAY", this.sx(s.today.x), this.sy(s.today.y - s.today.lift) - 26, "#fff2a0");
 

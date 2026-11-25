@@ -36,6 +36,8 @@ interface Weed {
 }
 
 const TANK_WATER = "#1d5f8e";
+/** Pond shadows are drawn larger than the fish, so size can be judged before casting. */
+const SHADOW_SCALE = 1.4;
 
 function hexBytes(h: string): [number, number, number] {
   const n = parseInt(h.slice(1), 16);
@@ -427,7 +429,10 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
     const pulse = s.calm ? 0 : Math.round(Math.sin(t * 0.1));
     this.button({ ...s.goBtn, y: s.goBtn.y + pulse }, "GO FISH", "#fff2a0", "#2a6fa8");
-    if (s.inputMode === "pointer") this.textC("SPACE TO FISH  ARROWS PICK A FISH", f.bottom.cx, s.goBtn.y - 9, "#8b98bc", 1, null);
+    if (s.inputMode === "pointer") {
+      this.rect(f.bottom.cx - 70, s.goBtn.y - 12, 140, 10, INK, 0.7);
+      this.textC("SPACE TO FISH  ARROWS PICK A FISH", f.bottom.cx, s.goBtn.y - 9, "#e6eefc", 1, null);
+    }
   }
 
   private drawWeeds(front: boolean): void {
@@ -465,7 +470,12 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   /** A fish under the water: its shadow, darker the nearer the surface. */
   private underwater(f: FishSpec, x: number, y: number, a: number, depth: number, fade = 1): void {
     const alpha = clamp(0.62 - depth * 0.3, 0.12, 0.62) * fade;
-    this.shadow(this.fishAtlas(f), x, y, a, 0, 0, alpha, 1);
+    this.shadow(this.fishAtlas(f), x, y, a, 0, 0, alpha, SHADOW_SCALE);
+    // An overdue task's fish shows a red eye glint, so it can be picked out before casting.
+    if (f.overdue && fade > 0.5 && (this.sim.t >> 4) % 4 === 0) {
+      const head = (f.size * SHADOW_SCALE) / 2 - 2;
+      this.rect(Math.round(x + Math.cos(a) * head), Math.round(y + Math.sin(a) * head), 2, 2, "#ff5e5e");
+    }
   }
 
   /** A line with a little sag toward the viewer (down the screen), slack lines sagging more. */

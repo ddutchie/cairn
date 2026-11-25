@@ -14,6 +14,7 @@ export const SH = 11;
 export const BASE_W = 104;
 /** Px of misalignment that still snaps to the stone below. */
 export const PERFECT = 2;
+const LABEL = "#fffaf0";
 
 export interface StoneSpritePixels {
   w: number;
@@ -108,16 +109,16 @@ export function buildStonePixels(width: number, kind: EntityKind, label: string,
     }
   }
 
-  // Engraved label: light lip underneath dark glyphs.
+  // Label: pale paint with a dark drop shadow, readable on every stone colour.
   const room = Math.floor((w - 12) / 4);
   if (room >= 2) {
-    drawIconRgba(buf, w, SH, kind, 3, 4, S[4]);
-    drawIconRgba(buf, w, SH, kind, 3, 3, S[0]);
+    drawIconRgba(buf, w, SH, kind, 3, 4, S[0]);
+    drawIconRgba(buf, w, SH, kind, 3, 3, LABEL);
     const safe = fontSafe(label);
     const clipped = safe.length <= room ? safe : safe.slice(0, Math.max(1, room - 1)) + ".";
     if (textWidth(clipped) <= w - 12) {
-      drawTextRgba(buf, w, SH, clipped, 10, 4, S[4]);
-      drawTextRgba(buf, w, SH, clipped, 10, 3, S[0]);
+      drawTextRgba(buf, w, SH, clipped, 10, 4, S[0]);
+      drawTextRgba(buf, w, SH, clipped, 10, 3, LABEL);
     }
   }
   return { w, h: SH, pixels: buf };

@@ -52,6 +52,7 @@ const createTaskForce: GameFactory = ({ canvas, width, height, data, best }) => 
   });
   const renderer = new TaskForceRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => sim.step(),
     render: () => renderer.draw(),
     down: (x, y) => {
@@ -72,6 +73,7 @@ const createWayfinder: GameFactory = ({ canvas, width, height, data, best }) => 
   const sim = new WayfinderSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, projects: data.projects });
   const renderer = new WayfinderRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => sim.step(),
     render: () => renderer.draw(),
     down: (x, y) => sim.down(x, y),
@@ -89,6 +91,7 @@ const createInboxZero: GameFactory = ({ canvas, width, height, data, best }) => 
   const sim = new InboxZeroSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, projects: data.projects });
   const renderer = new InboxZeroRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => sim.step(),
     render: () => renderer.draw(),
     down: (x, y) => sim.down(x, y),
@@ -106,6 +109,7 @@ const createStacker: GameFactory = ({ canvas, width, height, data, best }) => {
   const sim = new StackerSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, labels: data.labels });
   const renderer = new StackerRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => sim.step(),
     render: () => renderer.draw(),
     down: () => sim.tap(),
@@ -129,6 +133,7 @@ const createBreakout: GameFactory = ({ canvas, width, height, data, best }) => {
   const sim = new BreakoutSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, labels: data.labels });
   const renderer = new BreakoutRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => sim.step(),
     render: () => renderer.draw(),
     down: () => sim.tap(),
@@ -146,6 +151,7 @@ const createBasecamp: GameFactory = ({ canvas, width, height, data, best }) => {
   const sim = new BasecampSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, projects: data.projects });
   const renderer = new BasecampRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => sim.step(),
     render: () => renderer.draw(),
     down: (x, y) => sim.down(x, y),
@@ -163,6 +169,7 @@ const createTideglass: GameFactory = ({ canvas, width, height, data, best }) => 
   const sim = new TideglassSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, projects: data.projects });
   const renderer = new TideglassRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => sim.step(),
     render: () => renderer.draw(),
     down: (x, y) => sim.down(x, y),
@@ -180,6 +187,7 @@ const createPowderRun: GameFactory = ({ canvas, width, height, data, best }) => 
   const sim = new PowderRunSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, projects: data.projects });
   const renderer = new PowderRunRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => sim.step(),
     render: () => renderer.draw(),
     down: (x, y) => sim.down(x, y),
@@ -201,6 +209,7 @@ const createAngler: GameFactory = ({ canvas, width, height, data, best }) => {
   const sim = new AnglerSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, projects: data.projects, demo: data.demo, liveIds: data.liveIds, save });
   const renderer = new AnglerRenderer(createCanvasBackend(canvas), sim);
   return {
+    sim,
     update: () => {
       sim.step();
       sim.persist((save) => storage.set(ANGLER_TANK_KEY, save));
@@ -236,6 +245,7 @@ function makeMenuFactory(onPick: (id: ArcadeGameId) => void, onSelect: (id: Arca
     const menu = new ArcadeMenu({ width, height, hud: NO_HUD, inputMode: "pointer", bests, onSelect, onPick });
     const renderer = new ArcadeRenderer(createCanvasBackend(canvas), menu);
     return {
+      sim: menu,
       update: () => {
         menu.step();
         // A slice of Wayfinder's sea per frame, so that game opens faster.

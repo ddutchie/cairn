@@ -50,6 +50,8 @@ export interface Enemy {
 }
 
 export interface Boss {
+  /** Frames since the entrance ended. */
+  sway: number;
   x: number;
   y: number;
   hp: number;
@@ -337,7 +339,11 @@ export class TaskForceSim {
   }
 
   private addText(s: string, x: number, y: number, c: string, life = 70): void {
-    this.texts.push({ s, x, y, c, l: life });
+    // Lift a new label clear of any recent one it would print over.
+    let at = y;
+    for (let i = 0; i < 4 && this.texts.some((o) => Math.abs(o.y - at) < 7 && Math.abs(o.x - x) < 60 && o.l > life - 30); i++) at -= 8;
+    this.texts.push({ s, x, y: at, c, l: life });
+    if (this.texts.length > 5) this.texts.shift();
   }
 
   explode(x: number, y: number, size: number): void {
@@ -408,7 +414,7 @@ export class TaskForceSim {
 
   private spawnBoss(): void {
     const hp = Math.ceil(70 * (1 + this.loop * 0.5));
-    this.boss = { x: this.W / 2, y: this.hudTop - 30, hp, max: hp, t: 0, ang: Math.PI, flash: 0, r: 17, dying: 0 };
+    this.boss = { x: this.W / 2, y: this.hudTop - 30, hp, max: hp, t: 0, sway: 0, ang: Math.PI, flash: 0, r: 17, dying: 0 };
     this.state = "boss";
     this.stateT = 120;
     this.events.push("boss");
@@ -606,7 +612,9 @@ export class TaskForceSim {
         const restY = this.hudTop + 50;
         if (b.y < restY) b.y += 0.6;
         else {
-          b.x = this.W / 2 + Math.sin(b.t * 0.012) * Math.min(48, this.W / 2 - 24);
+          // Timed from arrival, so the sway starts where the entrance left off.
+          b.sway++;
+          b.x = this.W / 2 + Math.sin(b.sway * 0.012) * Math.min(48, this.W / 2 - 24);
           if (b.t % 55 === 0) this.fan(b, 3, 0.5, 1.8);
           if (b.t % 150 === 0) this.ringShot(b, 14, 1.2);
         }

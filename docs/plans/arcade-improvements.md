@@ -5,7 +5,7 @@ From a play-through of all ten games (demo data, 2026-11-25). One commit per pha
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Harness runs every game and has a home page | done |
-| 1 | Bugs and readability: desktop Reduce Motion; Task Force boss jumps after its entrance; Powder Run split gate reads as a glitch; Stacker slab labels; Angler tank hint and fish shadows; Breakout brick labels vs. design notes; Task Force floating text and HUD progress; Wayfinder sea labels | |
+| 1 | Bugs and readability: desktop Reduce Motion; Task Force boss jumps after its entrance; Powder Run split gate reads as a glitch; Stacker slab labels; Angler tank hint and fish shadows; Breakout brick labels vs. design notes; Task Force floating text and HUD progress; Wayfinder sea labels | done |
 | 2 | Pause in every scored game (desktop and mobile); overdue tasks matter in Task Force, Stacker, Breakout, Inbox Zero | |
 | 3 | Tideglass: real height (canyons, ledges, switchbacks) so the shore cannot be reached by running downhill; no summit checkerboard; a readable Wick | |
 | 4 | Breakout: lives, board shapes, tough bricks, power-ups. Inbox Zero: a path and theme per project, banner off the build area | |

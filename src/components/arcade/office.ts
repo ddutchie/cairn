@@ -97,6 +97,7 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
       if (event.type === "turn/end") sim.agentIdle();
     });
     return {
+      sim,
       update: () => {
         sim.step();
         if (++frames % 600 === 0 && toDateKey(new Date()) !== day) {
