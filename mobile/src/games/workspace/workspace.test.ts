@@ -723,6 +723,44 @@ describe("calendar mode", () => {
     }
   });
 
+  it("bursts paper-bit and star particles out of the bin on a swish", () => {
+    const s = make();
+    const F = s.floor;
+    s.papers.push({
+      x: F.bin.x, y: F.bin.y - 10, sx: F.bin.x - 40, sy: F.bin.y - 20,
+      tx: F.bin.x, ty: F.bin.y, t: 0, dur: 1, arcH: 10, state: "fly", scores: true,
+    });
+    const scored = s.tossScored;
+    s.step();
+    expect(s.tossScored).toBe(scored + 1);
+    expect(s.pops).toHaveLength(1);
+    expect(s.sparks.length).toBeGreaterThan(0);
+    expect(s.sparks.every((sp) => sp.life > 0 && sp.t0 === s.t)).toBe(true);
+  });
+
+  it("unpins a walker whose exact spot is camped on", () => {
+    const ps = [project("a", [card("1", "doing", "SAM")]), project("b", [card("2", "doing", "RIO")])];
+    const s = make(office(ps));
+    const sam = s.workers.get("SAM")!;
+    const rio = s.workers.get("RIO")!;
+    const spot = { x: 300, y: 200 };
+    // A sitter camps exactly on the goal while Sam walks to it.
+    rio.mode = "stay";
+    rio.x = spot.x;
+    rio.y = spot.y;
+    sam.mode = "walk";
+    sam.homeward = false;
+    sam.errand = { k: "chat", text: "HI" };
+    sam.dest = { x: spot.x, y: spot.y };
+    sam.path = [{ x: spot.x, y: spot.y }];
+    sam.x = spot.x - 30;
+    sam.y = spot.y;
+    sam.dx = 1;
+    sam.dy = 0;
+    for (let i = 0; i < 1500 && sam.mode === "walk"; i++) s.step();
+    expect(sam.mode).toBe("stay");
+  });
+
   it("pins dated cards on their day with an overdue tray, and opens one on click", () => {
     const s = wk([dated("today", "2026-11-25"), dated("old", "2026-11-20")]);
     s.setWeek(true);

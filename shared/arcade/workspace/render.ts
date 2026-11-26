@@ -1106,10 +1106,13 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const e = w.errand;
     let propModel: { key: string; model: Model; lift: number; tilt?: number; steam?: boolean; twoHanded?: boolean } | null = null;
     if (e && !sitting) {
-      if (e.k === "water") propModel = { key: "carry-can", model: CARRY_CAN, lift: Math.round(5.5 * z), tilt: w.mode === "stay" ? 0.35 : 0 };
+      // The can dangles at the knee; the mug is cupped in the hand. Lifts are
+      // hand heights in floor px: the carrying pose grips at z 11-12 (the mug
+      // sits on it) while the can hangs 6 tall below the grip.
+      if (e.k === "water") propModel = { key: "carry-can", model: CARRY_CAN, lift: Math.round(4 * z), tilt: w.mode === "stay" ? 0.35 : 0 };
       else if (e.k === "deliver") propModel = { key: "carry-paper", model: CARRY_PAPER, lift: Math.round(6 * z), twoHanded: true };
       else if (e.k === "stack" && !w.homeward && w.mode === "walk") propModel = { key: "carry-stone", model: CARRY_STONE, lift: Math.round(6 * z), twoHanded: true };
-      else if (e.k === "coffee" && w.homeward) propModel = { key: "carry-mug", model: CARRY_MUG, lift: Math.round(5.5 * z), steam: true };
+      else if (e.k === "coffee" && w.homeward) propModel = { key: "carry-mug", model: CARRY_MUG, lift: Math.round(6.5 * z), steam: true };
     }
     const m = this.atlas(`p:${lookKey(w.look)}:${sitting ? 1 : 0}:${propModel ? 1 : 0}`, () => buildPerson(w.look, sitting, !!propModel));
 
@@ -1121,7 +1124,9 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       if (!propModel) return;
       const pm = this.atlas(propModel.key, () => propModel.model);
       const stride = walking && Math.floor(sim.t / 7) % 2 ? 0.8 : 0;
-      const px = Math.round(x + (propModel.twoHanded ? fx * 3.8 * s : rx * 3.8 * s + fx * (2.6 + stride) * s));
+      // One-handed props centre on the carrying hand (5.5 voxels out from the
+      // torso middle); two-handed loads stay centred on the chest.
+      const px = Math.round(x + (propModel.twoHanded ? fx * 3.8 * s : rx * 5.2 * s + fx * (2.6 + stride) * s));
       const py = Math.round(y + (propModel.twoHanded ? fy * 2.6 * s : ry * 2.6 * s + fy * (2.0 + stride) * s) - propModel.lift);
       this.stack(pm, px, py, ang + (propModel.tilt ?? 0), { k: s });
       if (propModel.steam && !sim.calm && (sim.t >> 3) % 2) {
@@ -1400,6 +1405,14 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.rect(ox + pop.x - w / 2 + 1, cy - 16 + 1, w, 9, INK, 0.5 * (1 - f));
       this.rect(ox + pop.x - w / 2, cy - 16, w, 9, "#f4f1e8");
       this.text(tag, ox + pop.x - w / 2 + 3, cy - 14, INK, 1, null);
+    }
+    // Swish sparks: paper bits and stars arcing out of the bin mouth.
+    for (const sp of sim.sparks) {
+      const age = sim.t - sp.t0;
+      if (age < 0 || age >= sp.life) continue;
+      const sx = Math.round(ox + sp.x + sp.vx * age);
+      const sy = Math.round(oy + sp.y + sp.vy * age + 0.08 * age * age);
+      this.rect(sx, sy, sp.size, sp.size, sp.color, 0.9 * (1 - age / sp.life));
     }
     // Notes being written: a bubble with moving dots, and a pulse on the desk.
     for (const id of sim.writing) {

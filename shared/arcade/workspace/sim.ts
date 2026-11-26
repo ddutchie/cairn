@@ -482,6 +482,10 @@ export class OfficeSim {
   private nextMessId = 1;
   /** Swish / toast splashes (ring + label, 40 frames). */
   pops: { x: number; y: number; t0: number; label?: string }[] = [];
+  /** Paper-bit and star particles bursting out of the bin on a swish. */
+  sparks: { x: number; y: number; vx: number; vy: number; t0: number; life: number; color: string; size: number }[] = [];
+  /** No-progress watch: walkers pinned nose-to-goal by a camper restep aside and re-route. */
+  private stuckWatch = new Map<object, { x: number; y: number; n: number }>();
   /** Toss stats for tests and tuning: made, swished (thrown or robot-sunk). */
   tossMade = 0;
   tossScored = 0;
@@ -874,6 +878,11 @@ export class OfficeSim {
    * through the new arrangement.
    */
   private repath(): void {
+    const live = new Set<object>([...this.workers.values()]);
+    if (this.robot) live.add(this.robot);
+    if (this.janitor) live.add(this.janitor);
+    if (this.cat) live.add(this.cat);
+    for (const k of this.stuckWatch.keys()) if (!live.has(k)) this.stuckWatch.delete(k);
     for (const w of this.workers.values()) {
       if (w.mode !== "walk" || !w.dest) continue;
       w.path = this.workerPath(w, w.dest);
@@ -1165,6 +1174,7 @@ export class OfficeSim {
     if (this.opened && this.t - this.opened.t > 40) this.opened = null;
     if (this.fx.length) this.fx = this.fx.filter((f) => this.t - f.t0 < f.life + f.delay);
     if (this.pops.length) this.pops = this.pops.filter((p) => this.t - p.t0 < 40);
+    if (this.sparks.length) this.sparks = this.sparks.filter((s) => this.t - s.t0 < s.life);
     if (this.fresh.size) for (const [id, t] of this.fresh) if (this.t - t > FRESH_FRAMES) this.fresh.delete(id);
     if (this.intents.size) for (const [id, t] of this.intents) if (this.t - t > AGENT_WINDOW) this.intents.delete(id);
     for (const w of this.workers.values()) this.stepWorker(w);
@@ -1176,6 +1186,38 @@ export class OfficeSim {
     this.stepJanitor();
     this.stepCat();
     this.separate();
+  }
+
+  /**
+   * Progress watchdog for in-flight walkers. Every 30 frames a walker that
+   * covered less than 6px (half the walking pace) counts a slow check; after
+   * six slow checks it resteps aside and re-routes, jittering an errand goal
+   * so a camper standing on the exact spot can't pin it there forever.
+   */
+  private unstick(
+    e: { x: number; y: number; mode: string; dest: Pt | null },
+    repath: () => void,
+    jitter: boolean,
+  ): void {
+    let s = this.stuckWatch.get(e);
+    if (!s) {
+      s = { x: e.x, y: e.y, n: 0 };
+      this.stuckWatch.set(e, s);
+    }
+    if (e.mode !== "walk" || this.t % 30 !== 0) return;
+    const moved = Math.hypot(e.x - s.x, e.y - s.y);
+    s.x = e.x;
+    s.y = e.y;
+    if (moved >= 6) {
+      s.n = 0;
+      return;
+    }
+    if (++s.n < 6) return;
+    s.n = 0;
+    e.x += (this.rnd() - 0.5) * 4;
+    e.y += (this.rnd() - 0.5) * 4;
+    if (jitter && e.dest) e.dest = { x: e.dest.x + (this.rnd() - 0.5) * 6, y: e.dest.y + (this.rnd() - 0.5) * 6 };
+    repath();
   }
 
   /**
@@ -1195,18 +1237,22 @@ export class OfficeSim {
       dy: number;
     }
     const all: Body[] = [];
-    const movers = new Set<Body>();
-    const consider = (e: Body, isMoving: boolean) => {
+    const movers: { e: Body; path: Pt[] }[] = [];
+    const consider = (e: Body, isMoving: boolean, path: Pt[]) => {
       all.push(e);
-      if (isMoving) movers.add(e);
+      if (isMoving) movers.push({ e, path });
     };
-    for (const w of this.workers.values()) consider(w, w.mode === "walk");
-    if (this.robot) consider(this.robot, this.robot.mode === "walk");
-    if (this.janitor) consider(this.janitor, this.janitor.mode === "walk" || this.janitor.mode === "leave");
-    if (this.cat) consider(this.cat, this.cat.mode === "walk" || this.cat.mode === "prowl");
+    for (const w of this.workers.values()) consider(w, w.mode === "walk", w.path);
+    if (this.robot) consider(this.robot, this.robot.mode === "walk", this.robot.path);
+    if (this.janitor) consider(this.janitor, this.janitor.mode === "walk" || this.janitor.mode === "leave", this.janitor.path);
+    if (this.cat) consider(this.cat, this.cat.mode === "walk" || this.cat.mode === "prowl", this.cat.path);
     const R = 9;
     for (let pass = 0; pass < 2; pass++) {
-      for (const m of movers) {
+      for (const { e: m, path } of movers) {
+        // Arrival grip: separation yields near the walker's own goal so the
+        // final step onto a crowded spot still lands.
+        const end = path[path.length - 1];
+        const grip = end ? Math.max(0.15, Math.min(1, (Math.hypot(end.x - m.x, end.y - m.y) - 2) / 7)) : 1;
         const hl = Math.hypot(m.dx, m.dy) || 1;
         const hx = m.dx / hl, hy = m.dy / hl;
         let px = 0, py = 0;
@@ -1215,7 +1261,7 @@ export class OfficeSim {
           const rx = o.x - m.x, ry = o.y - m.y;
           const d = Math.hypot(rx, ry);
           if (d <= 0.01 || d >= R) continue;
-          const f = (R - d) / R;
+          const f = ((R - d) / R) * grip;
           // Radial: out of the bubble.
           px += (-rx / d) * f;
           py += (-ry / d) * f;
@@ -1882,6 +1928,24 @@ export class OfficeSim {
           this.papers.splice(i, 1);
           this.tossScored++;
           this.pops.push({ x: p.tx, y: p.ty, t0: this.t });
+          // Paper bits and gold stars fountain out of the bin mouth.
+          if (!this.calm && this.sparks.length < 60) {
+            const n = 6 + Math.floor(this.rnd() * 5);
+            for (let k = 0; k < n; k++) {
+              const a = Math.PI * (0.15 + 0.7 * this.rnd());
+              const sp = 0.6 + this.rnd() * 1.4;
+              this.sparks.push({
+                x: p.tx,
+                y: p.ty - 4,
+                vx: Math.cos(a) * sp,
+                vy: -Math.sin(a) * sp - 0.6,
+                t0: this.t,
+                life: 28 + Math.floor(this.rnd() * 18),
+                color: this.rnd() < 0.55 ? "#f3eedf" : this.rnd() < 0.5 ? "#ffe066" : "#8fe0ff",
+                size: this.rnd() < 0.7 ? 1 : 2,
+              });
+            }
+          }
         } else {
           p.state = "floor";
         }
@@ -2009,6 +2073,13 @@ export class OfficeSim {
       } else {
         r.x += r.dx * WALK;
         r.y += r.dy * WALK;
+        this.unstick(
+          r,
+          () => {
+            if (r.dest) r.path = this.robotPath(r.dest);
+          },
+          true,
+        );
       }
       return;
     }
@@ -2186,7 +2257,16 @@ export class OfficeSim {
           this.spawnMess("spill", w.x, w.y + 1, w.x, w.y + 1, 0, 0, "#5a321a", null);
         }
       }
-      if (!this.walkOn(w)) return;
+      if (!this.walkOn(w)) {
+        this.unstick(
+          w,
+          () => {
+            if (w.dest) w.path = this.workerPath(w, w.dest);
+          },
+          !w.homeward,
+        );
+        return;
+      }
       if (w.homeward) {
         w.mode = w.spot === "seat" ? "sit" : "stay";
         w.timer = w.spot === "seat" ? this.sitTime() : 400 + Math.floor(this.rnd() * 600);
