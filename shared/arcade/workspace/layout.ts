@@ -105,6 +105,8 @@ export interface FloorLayout {
   lightSwitch: Rect;
   /** Planters stand along the back wall, in front of the windows first. */
   plants: Pt[];
+  /** A rug on the spare floor below the desks, when there is a lot of it. */
+  rug: Rect | null;
   /** Errand spots, each with the walkway that reaches it. */
   spots: Spot[];
   /** The walkway along the back wall (the printer, the planters). */
@@ -198,11 +200,20 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   const stepX = Math.floor((right - left) / cols);
   const tall = deskHeight(k);
   const stepY = Math.min(tall + Math.round(20 * k), Math.floor(room / rows));
-  const y0 = deskTop + Math.max(0, Math.floor((room - rows * stepY) / 2));
+  // A floor with plenty to spare keeps the desks near the wall and lays a rug in the room left below.
+  const spare = room - rows * stepY;
+  const lounge = spare >= 56;
+  const y0 = deskTop + Math.max(0, Math.floor(spare * (lounge ? 0.2 : 0.5)));
+  const rugY = y0 + rows * stepY + 6;
+  const rugH = Math.min(70, h - FRONT_STRIP - rugY - 4);
+  const rugW = Math.min(160, w - 64);
+  const rug = lounge && rugH >= 30 ? { x: Math.floor((w - rugW) / 2), y: rugY, w: rugW, h: rugH } : null;
   const crew = staff(projects);
   const desks: Desk[] = list.map((p, j) => {
     const i = pg * perPage + j;
-    const cx = left + (j % cols) * stepX + Math.floor(stepX / 2);
+    // A short last row sits in the middle, not to one side.
+    const inRow = Math.floor(j / cols) === rows - 1 ? list.length - cols * (rows - 1) : cols;
+    const cx = left + Math.floor(((cols - inRow) * stepX) / 2) + (j % cols) * stepX + Math.floor(stepX / 2);
     const cy = y0 + Math.floor(j / cols) * stepY + Math.max(0, Math.floor((stepY - tall) / 2)) + Math.round(DESK_UP * k);
     const dw = DESK_PX_W * k;
     return {
@@ -281,7 +292,7 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   for (let x = left; x <= right; x += 9) if (free(x)) slots.push(x);
   const plants = slots.slice(0, 1 + Math.max(0, Math.min(6, Math.floor(extraPlants)))).map((x) => ({ x, y: floorTop - 2 }));
   const lightSwitch = { x: 3, y: 12, w: 5, h: 8 };
-  return { w, h, zoom: g.z, desks, page: pg, pageCount, perPage, wall: { x: 0, y: 0, w, h: WALL_H }, doneBoard, clock, windows, coffee, cooler, bin, printer, cairn, lightSwitch, plants, spots, backWalk: top };
+  return { w, h, zoom: g.z, desks, page: pg, pageCount, perPage, wall: { x: 0, y: 0, w, h: WALL_H }, doneBoard, clock, windows, coffee, cooler, bin, printer, cairn, lightSwitch, plants, rug, spots, backWalk: top };
 }
 
 /**

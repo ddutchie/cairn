@@ -69,16 +69,22 @@ export function settlerModel(accent: string): Model {
   if (m) return m;
   const dark = lerpHex(accent, INKY, 0.35);
   const bright = lerpHex(accent, "#ffffff", 0.28);
-  m = makeModel(7, 7, 11, (x, y, z) => {
-    const dx = Math.abs(x - 3), dy = Math.abs(y - 3);
-    if (z < 2) return dx === 1 && dy === 0 ? "#3a2416" : null;
-    if (z < 6) return dx <= 2 && dy <= 1 ? (dx === 2 ? dark : accent) : null;
-    if (z < 9) {
-      if (dx > 1 || dy > 1) return null;
-      if (y === 2 && z === 7) return "#f0c8a0";
-      return z === 8 ? bright : accent;
+  // Two legs, shoulders with swinging hands, a bare head and a wide-brimmed
+  // hat, so a settler reads as a person from above and from any side.
+  m = makeModel(11, 9, 13, (x, y, z) => {
+    const cx = 5, cy = 4;
+    const dx = Math.abs(x - cx), dy = Math.abs(y - cy);
+    if (z < 3) return dx >= 1 && dx <= 2 && dy <= 1 ? (z === 0 ? "#2a1a10" : "#4a3a5a") : null;
+    if (z < 7) {
+      if (dx === 4 && dy === 0) return z === 3 ? "#f0c8a0" : z >= 4 ? dark : null;
+      return dx <= 3 && dy <= 1 && (dx < 3 || z >= 5) ? (dx === 3 ? dark : accent) : null;
     }
-    return z === 9 && dx <= 1 && dy <= 1 ? bright : null;
+    if (z < 10) {
+      if (dx > 2 || dy > 2 || dx + dy > 3) return null;
+      return y > cy && z === 8 && dx === 1 ? "#2a1a10" : "#f0c8a0";
+    }
+    if (z === 10) return dx * dx + dy * dy <= 14 ? bright : null;
+    return z < 13 && dx <= 2 && dy <= 2 && dx + dy <= 3 ? (z === 11 ? dark : bright) : null;
   });
   settlerCache.set(accent, m);
   return m;

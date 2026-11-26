@@ -12,3 +12,6 @@
 - **Landing dive:** over `LANDING_FRAMES` the camera drops through the sea fog to the captain; the HUD and the choice card (and their controls) appear at `CONTROLS_AT` of the dive.
 - **Graded trail:** a trail spirals from the beach where the boat put in up to the summit shrine, cut and graded into the slope, with one station per card (a pending fork reserves its station at landing).
 - **Low-poly scenery:** trees, rocks, ruins, foes and the shrine are voxel models meshed by the shared `raster3d.ts` (`Framebuffer3D`, `meshFromModel`, `makeCam3D`), drawn in the same chunky low-res 3D style.
+
+## Uncharted sea
+- Unexplored water is a slate mist, lighter than the charted deep, with a narrow dithered edge (`FOG_DITHER`) so the chart reads at a glance.

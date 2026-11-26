@@ -24,3 +24,7 @@ Basecamp is a camp-survival loop now, so it plays differently from Tideglass's o
 - **The hearth going out ends the camp.** Seeing 5 nights through is +1000 and *the camp endures*. Play carries on for score.
 - The valley's secrets (sluice and pond chest, dusk bell and radio, the Fifth Cairn) are side paths that pay in sparks and score.
 - Night is drawn as real darkness: an 8-pixel light map quantised to 6 levels and merged into runs (a few hundred rects a frame), with pools around every light.
+
+## Reading the valley
+- Settlers are people (legs, shoulders, bare head, hat in the project's colour), not tinted posts.
+- Night is moonlit blue rather than black. Every lodge keeps a door lamp and wisps carry a bright halo, so both read in the dark.

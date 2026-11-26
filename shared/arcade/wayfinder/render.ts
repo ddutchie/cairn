@@ -31,6 +31,8 @@ import { DAY_FRAMES, FH, FOG_TEX, FW, HD, WD, WayfinderSim, type Isle } from "./
 const STORM_R = 22;
 /** Fog-buffer margin in world pixels each side (64 in all), so a sailing camera rarely forces a full mask rebuild. */
 const FOG_MARGIN = 32;
+/** How much of the fog edge's width is dithered (1 = all of it). */
+const FOG_DITHER = 0.3;
 const BAYER_MIN = Math.min(...BAYER), BAYER_MAX = Math.max(...BAYER);
 
 const WEATHER: Record<BiomeName, { n: number; vx: number; vy: number; c: string[] }> = {
@@ -247,7 +249,8 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
           const top0 = a * (1 - ay), top1 = b * (1 - ay), bot0 = c * ay, bot1 = d * ay;
           for (let xx = x; xx <= xe; xx++) {
             const ax = colAx[xx], v = (top0 + bot0) * (1 - ax) + (top1 + bot1) * ax;
-            mask[base + xx] = v > BAYER[bRow + ((xx + bx) & 3)] ? 0 : 1;
+            // A narrow dither band: the mist ends in a soft edge, not a wide checkerboard.
+            mask[base + xx] = v > 0.5 + (BAYER[bRow + ((xx + bx) & 3)] - 0.5) * FOG_DITHER ? 0 : 1;
           }
         }
         x = xe + 1;

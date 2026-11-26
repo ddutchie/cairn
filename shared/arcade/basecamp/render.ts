@@ -81,8 +81,8 @@ function nightDepth(cycleTick: number): number {
 }
 
 /** Darkness levels the night overlay is quantised to (fewer rects per frame). */
-const DARK_STEPS = 6;
-const DARK_CELL = 8;
+const DARK_STEPS = 8;
+const DARK_CELL = 5;
 
 const PHASE_LABEL: Record<ClockPhase, { label: string; col: string }> = {
   dawn: { label: "DAWN", col: "#ffd2a0" },
@@ -477,7 +477,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     if (s.warden.hasEmber) lights.push([s.warden.x, s.warden.y, 30]);
     else lights.push([s.warden.x, s.warden.y, 16]);
     if (s.cairnAwakened) lights.push([CAIRN_POS.x, CAIRN_POS.y, 60]);
-    if (depth > 0.01) this.drawDarkness(cx0, cy0, lights, depth * 0.72);
+    if (depth > 0.01) this.drawDarkness(cx0, cy0, lights, depth * 0.64);
 
     // Warm glow at each light's heart
     const warm = 0.08 + depth * 0.3;
@@ -491,13 +491,23 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     for (const br of s.braziers) if (br.lit) drawGlow(br.x, br.y, 22);
     for (const l of s.lodges) if (l.level === 2) drawGlow(l.x, l.y, 16, l.project.accent);
     if (s.cairnAwakened) drawGlow(CAIRN_POS.x, CAIRN_POS.y, 30, "#a8f4e8");
+    // Every camp keeps a lamp by its door, so the valley can be found in the dark.
+    if (depth > 0.01) {
+      for (const l of s.lodges) {
+        const lx = l.x - cx0, ly = l.y - cy0 + 3;
+        this.circle(lx, ly, 9, "#ffb347", depth * 0.16);
+        this.circle(lx, ly, 4, "#ffd98a", depth * 0.3);
+        this.rect(lx - 1, ly - 1, 2, 3, "#fff2a0", depth);
+      }
+    }
 
     // The Twilight: violet wisps with a dark core, eyes on their mark.
     for (const w of s.wisps) {
       const wx = Math.round(w.x - cx0), wy = Math.round(w.y - cy0);
       if (wx < -10 || wx > W + 10 || wy < -10 || wy > H + 10) continue;
       const k = 0.45 + w.hp * 0.55;
-      this.circle(wx, wy, 7 * k, "#c45aa8", 0.22);
+      this.circle(wx, wy, 11 * k + Math.sin(w.wob * 2), "#d060ff", 0.14);
+      this.circle(wx, wy, 7 * k, "#ff6ad5", 0.4);
       this.circle(wx, wy, 4.5 * k, "#2a1240", 0.9);
       this.circle(wx, wy - 1, 2.5 * k, "#7a3a9a", 0.9);
       if (((s.t + w.id * 7) >> 3) % 6) {
@@ -676,7 +686,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
   }
 
   /**
-   * Night darkness on an 8px grid: each cell's darkness falls off inside the
+   * Night darkness on a coarse grid: each cell's darkness falls off inside the
    * nearest light, quantised to a few levels and merged into horizontal runs
    * so a frame is a few hundred rects, not thousands.
    */
@@ -699,7 +709,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
         }
         if (c === cols || level !== runLevel) {
           if (runLevel > 0 && c > runStart) {
-            this.rect(runStart * DARK_CELL, r * DARK_CELL, (c - runStart) * DARK_CELL, DARK_CELL, "#070b1c", (runLevel / DARK_STEPS) * max);
+            this.rect(runStart * DARK_CELL, r * DARK_CELL, (c - runStart) * DARK_CELL, DARK_CELL, "#101a55", (runLevel / DARK_STEPS) * max);
           }
           runStart = c;
           runLevel = level;

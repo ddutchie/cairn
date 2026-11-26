@@ -68,3 +68,6 @@ While the office is on screen the desktop chat panel dresses to match: a pixel f
 
 - The office is drawn with voxel stacks (`models.ts`) like Task Force and Wayfinder: `makeModel` shades each layer and the renderer drops a shadow under each stack. Desk models are cached by their pile heights, lit state, overdue state and accent, so a model is rebuilt only when its counts change. Draw time in the harness is about 0.5 ms at 480×320.
 - A seated person's click area covers only their visible top half, so a click on the desk itself opens the project rather than the person.
+
+## A roomy floor
+- A short last row of desks is centred. With 56px or more to spare, desks sit nearer the wall and a rug fills the room below.

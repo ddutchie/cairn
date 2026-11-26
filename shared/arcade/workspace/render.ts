@@ -90,7 +90,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const W = sim.area.w;
     const H = Math.max(1, sim.area.h - F.wall.h);
     const level = Math.round(day * 20) / 20;
-    const key = `${W}x${H}|${level}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${F.plants.map((p) => p.x).join(",")}`;
+    const key = `${W}x${H}|${level}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${F.plants.map((p) => p.x).join(",")}|${F.rug ? `${F.rug.y},${F.rug.h}` : ""}`;
     if (this.floorImg?.key === key) return this.floorImg.img;
     const px = new Uint8Array(W * H * 4);
     const fill = (x: number, y: number, w: number, h: number, color: string, alpha = 1) => {
@@ -111,6 +111,27 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       fill(0, y, W, 6, row % 2 ? FLOOR_A : FLOOR_B);
       fill(0, y + 5, W, 1, FLOOR_GAP, 0.6);
       for (let x = (row * 23) % 40; x < W; x += 40) fill(x, y, 1, 5, FLOOR_GAP, 0.5);
+    }
+    // A woven rug fills a roomy floor: a border, a stripe and a little cairn in the middle.
+    if (F.rug) {
+      const { x, w, h } = F.rug;
+      const y = F.rug.y - F.wall.h;
+      fill(x + 1, y + 2, w, h, "#000000", 0.25);
+      fill(x, y, w, h, "#7a3f45");
+      fill(x + 3, y + 3, w - 6, h - 6, "#c99652");
+      fill(x + 5, y + 5, w - 10, h - 10, "#2f5a62");
+      for (let xx = x + 9; xx < x + w - 9; xx += 6) {
+        fill(xx, y + 8, 2, 2, "#c99652", 0.7);
+        fill(xx, y + h - 10, 2, 2, "#c99652", 0.7);
+      }
+      for (let xx = x + 2; xx < x + w - 2; xx += 4) {
+        fill(xx, y - 2, 1, 2, "#e8d8b0");
+        fill(xx, y + h, 1, 2, "#e8d8b0");
+      }
+      const cx = x + (w >> 1), cy = y + (h >> 1);
+      fill(cx - 7, cy + 3, 14, 4, "#d8ccb0");
+      fill(cx - 5, cy - 1, 10, 4, "#efe4c8");
+      fill(cx - 3, cy - 5, 6, 4, "#d8ccb0");
     }
     // Sunlight from each window, falling forward and to the right.
     if (level > 0) {

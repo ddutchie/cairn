@@ -157,7 +157,7 @@ function darken(hex: string, f: number): number {
   return pack((r * f) | 0, (g * f) | 0, (b * f) | 0);
 }
 
-export const FOG_SHADES = ["#0d1530", "#141d40", "#1d2852"].map(u32);
+export const FOG_SHADES = ["#303d63", "#38476f", "#44557e"].map(u32);
 export const FOG_TEX: Uint32Array = (() => {
   const out = new Uint32Array(64 * 64);
   for (let y = 0; y < 64; y++) {
