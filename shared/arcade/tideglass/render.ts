@@ -38,6 +38,7 @@ import {
 import { CYCLE_FRAMES, GLASS_COUNT, type TideglassPhase, type TideglassSim } from "./sim";
 import {
   altZone,
+  type AltZone,
   CENTER,
   CHANNEL_REACH,
   CHANNEL_TURNS,
@@ -55,6 +56,7 @@ import {
   onCauseway,
   pathHeading,
   polarPoint,
+  profile,
   RADIO_POS,
   SEA_LEVEL,
   shelfAt,
@@ -103,6 +105,17 @@ const GLASS_MODEL = makeModel(3, 3, 5, (x, y, z) => {
   return r <= 1 ? (z === 2 && r === 0 ? "#ffffff" : (x + z) % 2 ? "#6fe0f0" : "#9ff2fa") : null;
 });
 
+/** The corner map: its radius on screen, and how much of the world that spans from the summit. */
+const MAP_R = 25;
+const MAP_SPAN = 690;
+const ZONE_COLOUR: Record<AltZone, string> = { PEAK: "#e6eefc", ALPINE: "#9aa8c4", FOREST: "#58b06c", SHORE: "#e0c88c" };
+/** The middle of the shelf all the way down. */
+const MAP_PATH = Array.from({ length: TURNS * 18 + 1 }, (_, i) => {
+  const turns = i / 18;
+  const p = spot(turns, 0.5);
+  return { ...p, turns, zone: altZone(profile(turns)) };
+});
+
 export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: TideglassSim;
   private fb: Framebuffer3D;
@@ -112,6 +125,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   /** Standing, and the two halves of a stride. */
   private readonly wickMeshes: Mesh3D[];
   private lastStride = 0;
+  /** Turns walked at the furthest, for the corner map. */
+  private walked = 0;
   private readonly lightMesh: Mesh3D;
   private readonly millMesh: Mesh3D;
   private readonly radioMesh: Mesh3D;
@@ -562,7 +577,6 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     if (s.state !== "play") return;
     const f = hudFrame(s.hud, this.W, this.H);
     const pl = PHASE_LABEL[s.phase];
-    const h = heightAt(s.wick.x, s.wick.y);
     const lx = f.top.lx, rx = f.top.rx, ty = f.top.y;
 
     this.band(0, ty + 31, 0.62);
@@ -593,16 +607,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     this.drawCompass(cam, lx, rx, ty + 22);
 
-    // Altitude ribbon on right edge
-    const altx = f.content.rx - 6, ry0 = ty + 36, ry1 = f.bottom.y - 40;
-    if (ry1 > ry0 + 30) {
-      const zones: [string, string][] = [["PEAK", "#aeb9cc"], ["ALPINE", "#7d8aa0"], ["FOREST", "#3d8a52"], ["SHORE", "#d9c48a"]];
-      const segH = (ry1 - ry0) / zones.length;
-      zones.forEach(([, col], i) => this.rect(altx, ry0 + i * segH, 4, segH, col, 0.72));
-      const afrac = clamp((3.2 - h) / 3.2, 0, 1);
-      this.circle(altx + 2, ry0 + afrac * (ry1 - ry0), 3, "#ffffff");
-      this.circle(altx + 2, ry0 + afrac * (ry1 - ry0), 3, "#0a0f1e", 0.35, true);
-    }
+    this.drawMap(f.content.rx - MAP_R - 4, ty + 60 + MAP_R);
 
     // Oilskin: how much glide is left, shown while it matters.
     const max = s.glideMax;
@@ -625,6 +630,41 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const hint = s.inputMode === "pointer" ? "WASD MOVE · HOLD SPACE TO GLIDE · L LOG" : "TAP TO WALK · HOLD HOP TO GLIDE";
       this.textC(hint, f.content.cx, f.bottom.y - 20, "#c7e4ff");
     }
+  }
+
+  /**
+   * The mountain from above: the path winding out and down from the lighthouse,
+   * lit as far as the Wick has got, with the Wick on it. Further out is lower.
+   */
+  private drawMap(cx: number, cy: number): void {
+    const s = this.sim;
+    const k = MAP_R / MAP_SPAN;
+    const at = (p: { x: number; y: number }): [number, number] => [cx + (p.x - CENTER.x) * k, cy + (p.y - CENTER.y) * k];
+    this.circle(cx, cy, MAP_R + 3, INK, 0.82);
+    this.circle(cx, cy, MAP_R + 3, "#c7e4ff", 0.35, true);
+    const here = shelfAt(s.wick.x, s.wick.y);
+    // The deepest point reached stays lit when the Wick climbs back.
+    this.walked = Math.max(this.walked, Math.min(TURNS, here.phi / TAU));
+    for (let i = 0; i + 1 < MAP_PATH.length; i++) {
+      const a = MAP_PATH[i], b = MAP_PATH[i + 1];
+      const [x0, y0] = at(a), [x1, y1] = at(b);
+      const lit = a.turns < this.walked;
+      this.line(x0, y0, x1, y1, lit ? ZONE_COLOUR[a.zone] : "#5b6b82", 1);
+      // The way already walked is drawn twice as thick, so progress reads at a glance.
+      if (lit) this.line(x0 + 0.7, y0 + 0.7, x1 + 0.7, y1 + 0.7, ZONE_COLOUR[a.zone], 1);
+    }
+    this.rect(Math.round(cx) - 1, Math.round(cy) - 1, 3, 3, "#ff9e44");
+    for (const l of s.leads()) {
+      if (!l.hot || (!s.calm && !((s.t >> 4) & 1))) continue;
+      const [x, y] = at(l);
+      this.rect(Math.round(x) - 1, Math.round(y) - 1, 3, 3, "#fff2a0");
+    }
+    const [wx, wy] = at(s.wick);
+    const beat = !s.calm && (s.t >> 4) & 1 ? 0.5 : 0;
+    this.circle(wx, wy, 3.5 + beat, "#ffffff");
+    this.circle(wx, wy, 2.2 + beat, "#e8332a");
+    const zone = altZone(heightAt(s.wick.x, s.wick.y));
+    this.textC(zone, cx, cy + MAP_R + 6, ZONE_COLOUR[zone]);
   }
 
   /**

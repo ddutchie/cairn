@@ -31,6 +31,9 @@ The day's clockwork beats (sluice lock, crate move, flare, squall, ebb) are minu
 - **Glide stamina.** The oilskin glides for 75 frames and refills on the ground. Every 4 pieces of sea glass add 30 frames, which opens longer lines down the mountain. Glide is the reward for exploring, and exploring is how you get more glide.
 - **Touch has a HOP button** (tap to hop, hold to glide), so phones get the same traversal as keyboards.
 
+## Corner Map
+Top right, the mountain from above (north up): the spiral from the lighthouse out to the sea, coloured by zone as far as you have got (grey beyond), with a red dot for you and the zone's name below. Further out is lower. Places blink on it only when their moment is near.
+
 ## Leads, Not Markers
 - A **compass strip** under the HUD shows only places the Wick *knows*: seen within 210 units, mentioned by an islander, or read in the hut ledger. Each NPC teaches the places they talk about.
 - A lead **glows** when its moment is near (the mill before the lock, the mast during the flare, the lamp before the squall, the flats at ebb), so the clockwork reads without a quest log.
