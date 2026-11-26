@@ -25,6 +25,9 @@ export type BreakoutState = "title" | "play" | "over" | "win";
 export type BreakoutEvent = "start" | "launch" | "brick" | "streak" | "paddle" | "over" | "win";
 
 export interface Brick {
+  /** Hits left. */
+  hp: number;
+  overdue?: boolean;
   x: number;
   y: number;
   kind: EntityKind;
@@ -187,7 +190,8 @@ export class BreakoutSim {
     for (let r = 0, i = 0; r < ROWS; r++) {
       for (let c = 0; c < this.cols; c++, i++) {
         const l = this.labels[i % this.labels.length];
-        this.bricks.push({ x: x0 + c * GAP_X, y: y0 + r * GAP_Y, kind: l.kind, label: l.label, ph: (c + r) * 0.7 });
+        // An overdue task's brick takes two hits.
+        this.bricks.push({ x: x0 + c * GAP_X, y: y0 + r * GAP_Y, kind: l.kind, label: l.label, ph: (c + r) * 0.7, hp: l.overdue ? 2 : 1, overdue: l.overdue });
       }
     }
   }
@@ -338,14 +342,36 @@ export class BreakoutSim {
       const oy = Math.min(b.y + BALL_R - box.t, box.b - (b.y - BALL_R));
       if (ox < oy) b.vx = -b.vx;
       else b.vy = -b.vy;
-      const [br] = this.bricks.splice(i, 1);
-      this.breakBrick(br);
+      const br = this.bricks[i];
+      if (br.hp > 1) this.crack(br);
+      else {
+        this.bricks.splice(i, 1);
+        this.breakBrick(br);
+      }
       return true;
     }
     return false;
   }
 
+  /** A hit that doesn't break: chips fly and the brick shows its crack. */
+  private crack(br: Brick): void {
+    br.hp--;
+    // Push the ball clear so one contact can't count twice.
+    const box = BreakoutSim.box(br), b = this.ball;
+    if (b.vy > 0 && b.y < box.t) b.y = box.t - BALL_R - 1;
+    else if (b.vy < 0 && b.y > box.b) b.y = box.b + BALL_R + 1;
+    else if (b.vx > 0) b.x = box.l - BALL_R - 1;
+    else b.x = box.r + BALL_R + 1;
+    for (let i = 0; i < 6; i++) this.parts.push({ x: br.x + this.rr(-10, 10), y: br.y, vx: this.rr(-0.8, 0.8), vy: this.rr(-1, 0), g: 0.08, life: 14, c: "#ffd0c0" });
+    this.pops.push({ s: `OVERDUE: ${br.label}`, x: br.x, y: br.y - 8, t: 0, c: "#ff9a9a", big: false });
+    if (this.pops.length > 4) this.pops.splice(0, this.pops.length - 4);
+    if (!this.calm) this.shake = 2;
+    this.events.push("brick");
+  }
+
   breakBrick(br: Brick): void {
+    // An overdue brick is worth three.
+    this.score += br.overdue ? 2 : 0;
     this.score++;
     this.streak++;
     if (this.score > this.best) {

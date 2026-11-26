@@ -4,7 +4,7 @@ import { WorkspaceGameView } from "@/components/WorkspaceGame";
 /** The idle office as a full-screen route (see PixelGameRoute). */
 export default function OfficeRoute() {
   return (
-    <PixelGameRoute>
+    <PixelGameRoute pausable={false}>
       <WorkspaceGameView />
     </PixelGameRoute>
   );

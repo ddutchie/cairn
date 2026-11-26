@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
+import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
 import { useContainerDims } from "@/lib/viz/hooks";
 import type { ArcadeData } from "./data";
@@ -41,10 +42,14 @@ export function PixelScreen({
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gameRef = useRef<PixelGame | null>(null);
+  const resumeRef = useRef<(() => void) | null>(null);
   const exitRef = useRef(onExit);
   useEffect(() => {
     exitRef.current = onExit;
   }, [onExit]);
+
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
 
   const { width, height } = useContainerDims(boxRef);
   const [gameW, setGameW] = useState(MIN_W);
@@ -76,9 +81,24 @@ export function PixelScreen({
     let acc = 0;
     let wasHidden = document.hidden;
 
+    // Keys the game is holding, let go when it pauses so nothing stays stuck down.
+    const held = new Set<string>();
+    const setPause = (next: boolean) => {
+      if (next) {
+        for (const code of held) game.key(code, false);
+        held.clear();
+        game.up();
+      }
+      pausedRef.current = next;
+      setPaused(next);
+    };
+    setPause(false);
+    resumeRef.current = () => setPause(false);
+
     const onVisibility = () => {
       wasHidden = true;
       acc = 0;
+      if (document.hidden && canPause(game.sim.state)) setPause(true);
     };
     document.addEventListener("visibilitychange", onVisibility);
 
@@ -96,6 +116,7 @@ export function PixelScreen({
       }
       acc += Math.min(100, now - last);
       last = now;
+      if (pausedRef.current) acc = 0;
       while (acc >= STEP) {
         game.update();
         acc -= STEP;
@@ -113,11 +134,28 @@ export function PixelScreen({
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.type === "keydown" && e.code === "Escape") {
-        // The game gets first refusal (Wayfinder uses it to leave an island);
-        // otherwise Escape goes back to the arcade menu.
+      const down = e.type === "keydown";
+      if (pausedRef.current) {
+        // Paused: Space, Enter or P resume, Escape leaves, and the game hears nothing.
+        if (down && !e.repeat) {
+          if (e.code === "Escape") exitRef.current?.();
+          else if (e.code === "Space" || e.code === "Enter" || e.code === "KeyP") setPause(false);
+        }
+        if (e.code === "Space" || e.code === "Escape") e.preventDefault();
+        return;
+      }
+      if (down && e.code === "KeyP" && canPause(game.sim.state)) {
         e.preventDefault();
-        if (!e.repeat && !game.key("Escape", true)) exitRef.current?.();
+        if (!e.repeat) setPause(true);
+        return;
+      }
+      if (down && e.code === "Escape") {
+        // The game gets first refusal (Wayfinder uses it to leave an island).
+        // Mid-run Escape then pauses, so a run is never lost to one key press.
+        e.preventDefault();
+        if (e.repeat || game.key("Escape", true)) return;
+        if (canPause(game.sim.state)) setPause(true);
+        else exitRef.current?.();
         return;
       }
       if (el && el.closest("button,a,[role='button'],[role='menuitem']")) return;
@@ -125,7 +163,11 @@ export function PixelScreen({
         e.preventDefault();
         return;
       }
-      if (game.key(e.code, e.type === "keydown")) e.preventDefault();
+      if (game.key(e.code, down)) {
+        if (down) held.add(e.code);
+        e.preventDefault();
+      }
+      if (!down) held.delete(e.code);
     };
     const onUp = () => game.up();
     window.addEventListener("keydown", onKey);
@@ -172,9 +214,12 @@ export function PixelScreen({
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
+        if (pausedRef.current) return resumeRef.current?.();
         gameRef.current?.down(...toGame(e));
       }}
-      onPointerMove={(e) => gameRef.current?.move(...toGame(e))}
+      onPointerMove={(e) => {
+        if (!pausedRef.current) gameRef.current?.move(...toGame(e));
+      }}
       onContextMenu={(e) => e.preventDefault()}
     >
       <canvas
@@ -183,6 +228,15 @@ export function PixelScreen({
         style={{ width: gameW * k, height: H * k, imageRendering: "pixelated" }}
         aria-label="Arcade game"
       />
+      {paused && (
+        <div
+          role="status"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-[color-mix(in_srgb,var(--background)_70%,transparent)]"
+        >
+          <span className="text-lg text-[var(--text-primary)]">Paused</span>
+          <span className="text-xs text-[var(--text-primary)]">Click or press Space to resume · Esc to leave</span>
+        </div>
+      )}
     </div>
   );
 }

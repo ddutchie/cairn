@@ -18,6 +18,8 @@ import type { SFSymbol } from "sf-symbols-typescript";
 import AddXml from "@expo/material-symbols/add.xml";
 import CheckXml from "@expo/material-symbols/check.xml";
 import CloseXml from "@expo/material-symbols/close.xml";
+import PauseXml from "@expo/material-symbols/pause.xml";
+import PlayXml from "@expo/material-symbols/play_arrow.xml";
 import EditXml from "@expo/material-symbols/edit.xml";
 import MoreVertXml from "@expo/material-symbols/more_vert.xml";
 import DeleteXml from "@expo/material-symbols/delete.xml";
@@ -60,6 +62,9 @@ export const ICON_ADD: ToolbarIcon = ios ? "plus" : AddXml;
 export const ICON_CHECK: ToolbarIcon = ios ? "checkmark" : CheckXml;
 /** Cancel / close. */
 export const ICON_CLOSE: ToolbarIcon = ios ? "xmark" : CloseXml;
+/** Pause / resume (the pixel games). */
+export const ICON_PAUSE: ToolbarIcon = ios ? "pause" : PauseXml;
+export const ICON_PLAY: ToolbarIcon = ios ? "play" : PlayXml;
 /** Edit (pencil). */
 export const ICON_EDIT: ToolbarIcon = ios ? "pencil" : EditXml;
 /** Overflow / more actions (ellipsis). */

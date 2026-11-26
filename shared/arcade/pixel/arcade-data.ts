@@ -114,7 +114,10 @@ export function interleave(d: Pick<ArcadeData, "projects" | "tags">): Label[] {
   const lists: Label[][] = [
     d.projects.map((p) => ({ label: p.name, kind: "project" as const })),
     d.projects.flatMap((p) => p.notes.map((n) => ({ label: n.title, kind: "note" as const }))),
-    d.projects.flatMap((p) => p.tasks.map((t) => ({ label: t.title, kind: "card" as const }))),
+    // Overdue tasks first, so the cap never drops them.
+    d.projects
+      .flatMap((p) => p.tasks.map((t) => ({ label: t.title, kind: "card" as const, ...(t.overdue ? { overdue: true } : {}) })))
+      .sort((a, b) => Number(!!b.overdue) - Number(!!a.overdue)),
     d.tags.map((t) => ({ label: t, kind: "tag" as const })),
   ];
   const out: Label[] = [];

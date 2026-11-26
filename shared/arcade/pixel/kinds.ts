@@ -43,6 +43,8 @@ export const ICONS: Record<EntityKind, string> = {
 export interface Label {
   label: string;
   kind: EntityKind;
+  /** A task card past its due date: the games make it tougher and worth more. */
+  overdue?: boolean;
 }
 
 /** Stand-in workspace for when the database has nothing to show yet. */

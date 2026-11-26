@@ -73,7 +73,7 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
   private spriteImg(spec: StoneSpec): Img {
     let img = this.sprites.get(spec.id);
     if (!img) {
-      const { w, h, pixels } = buildStonePixels(spec.w0, spec.kind, spec.label, spec.seed);
+      const { w, h, pixels } = buildStonePixels(spec.w0, spec.kind, spec.label, spec.seed, spec.overdue);
       img = this.makeImage(w, h, pixels);
       this.sprites.set(spec.id, img);
       if (this.sprites.size > 48) {

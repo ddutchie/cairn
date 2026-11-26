@@ -13,11 +13,17 @@ import { BASE_W, PERFECT, SH } from "./sprites";
 
 export type StackerEvent = "start" | "drop" | "perfect" | "slice" | "over";
 
+/** An overdue slab slides faster, and a perfect drop pays extra. */
+export const OVERDUE_SPEED = 1.15;
+export const OVERDUE_BONUS = 2;
+
 export interface StoneSpec {
   id: number;
   w0: number;
   kind: Label["kind"];
   label: string;
+  /** Slides faster; landing it perfectly pays a bonus. */
+  overdue?: boolean;
   seed: number;
 }
 
@@ -161,7 +167,7 @@ export class StackerSim {
   }
 
   private makeSpec(w0: number, l: Label, seed: number): StoneSpec {
-    return { id: this.nextSpriteId++, w0: Math.max(1, Math.round(w0)), kind: l.kind, label: l.label, seed };
+    return { id: this.nextSpriteId++, w0: Math.max(1, Math.round(w0)), kind: l.kind, label: l.label, overdue: l.overdue, seed };
   }
 
   private nextLabel(): Label {
@@ -253,10 +259,11 @@ export class StackerSim {
     if (Math.abs(m.x - top.x) <= PERFECT) {
       m.x = top.x;
       this.combo++;
+      if (m.sprite.overdue) this.score += OVERDUE_BONUS;
       this.tower.push({ sprite: m.sprite, sx: 0, w: m.w, x: m.x, lvl: m.lvl, cut: null });
       const y = this.levelY(m.lvl);
       this.rings.push({ x: m.x, y, w: m.w, t: 0 });
-      this.pop = { s: this.combo > 1 ? `PERFECT x${this.combo}` : "PERFECT", x: m.x + m.w / 2, y: y - 6, t: 0 };
+      this.pop = { s: m.sprite.overdue ? `OVERDUE CLEARED +${OVERDUE_BONUS}` : this.combo > 1 ? `PERFECT x${this.combo}` : "PERFECT", x: m.x + m.w / 2, y: y - 6, t: 0 };
       if (!this.calm) this.freeze = 3;
       for (let i = 0; i < 10; i++) {
         this.parts.push({ x: m.x + this.rand() * m.w, y, vx: this.rr(-0.6, 0.6), vy: this.rr(-1.4, -0.4), life: 24, c: i % 2 ? "#ffb347" : "#fff2a0" });
@@ -339,7 +346,7 @@ export class StackerSim {
     }
     const m = this.mover;
     if (this.state === "play" && m) {
-      m.x += m.dir * this.speed;
+      m.x += m.dir * this.speed * (m.sprite.overdue ? OVERDUE_SPEED : 1);
       const lo = -m.w * 0.6;
       const hi = this.W - m.w * 0.4;
       if (m.x < lo) {

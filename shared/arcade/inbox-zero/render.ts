@@ -192,6 +192,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
         const c = th.c;
         const bob = Math.abs(Math.sin(s.t * 0.2 + c.d)) * 1.2;
         this.stack(this.cardAtlases[c.pr], c.x, c.y - bob, c.dir + Math.sin(s.t * 0.2 + c.d) * 0.08, { flash: c.flash > 0 });
+        if (c.overdue && (s.t >> 3) & 1) this.circle(Math.round(c.x) + this.SX, Math.round(c.y - bob), 8, "#ff3d3d", 0.9, true);
         if (c.slow > 0 && (s.t >> 2) & 1) this.px(c.x - 5, c.y - 8 - bob, "#ffd2f0");
         if (c.hp < c.max) {
           this.rect(Math.round(c.x) - 5 + this.SX, Math.round(c.y) + 6, 10, 2, INK);
@@ -223,7 +224,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
       }
     }
     for (const c of s.cards) {
-      if (c.title && (c.pr === "urgent" || c.pr === "high")) {
+      if (c.title && (c.pr === "urgent" || c.pr === "high" || c.overdue)) {
         const lbl = PixelPainter.clip(fontSafe(c.title), 14);
         this.textIn(lbl, c.x, c.y - 16, c.pr === "urgent" ? "#ffb4a8" : "#ffe7a8");
       }

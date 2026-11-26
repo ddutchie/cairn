@@ -30,6 +30,8 @@ import {
 export { CELL, CORE_GX, CORE_GY, canBuildCore, isOnPath } from "./models";
 
 export interface Card {
+  /** Past its due date: it marches faster and pays more. */
+  overdue?: boolean;
   title: string;
   pr: Priority;
   d: number;
@@ -98,8 +100,12 @@ export interface Ring {
 export interface Wave {
   name: string;
   accent: string;
-  tasks: { title: string; pr: Priority }[];
+  tasks: { title: string; pr: Priority; overdue?: boolean }[];
 }
+
+/** Overdue cards march faster and pay more. */
+export const OVERDUE_SPEED = 1.25;
+export const OVERDUE_REWARD = 1.5;
 
 export type InboxZeroEvent = "start" | "pick" | "place" | "upgrade" | "error" | "triage" | "leak" | "wave" | "win" | "over";
 
@@ -170,7 +176,7 @@ export class InboxZeroSim {
       .map((p) => ({
         name: p.name,
         accent: p.accent,
-        tasks: p.tasks.map((t) => ({ title: t.title, pr: t.priority })),
+        tasks: p.tasks.map((t) => ({ title: t.title, pr: t.priority, overdue: t.overdue })),
       }));
   }
 
@@ -412,8 +418,9 @@ export class InboxZeroSim {
     c.gone = true;
     this.triaged++;
     const P = PRIO[c.pr];
-    this.focus += P.reward;
-    this.addScore(P.reward * 10);
+    const reward = Math.round(P.reward * (c.overdue ? OVERDUE_REWARD : 1));
+    this.focus += reward;
+    this.addScore(reward * 10);
     this.pops.push({ s: "DONE", title: c.title, c: "#8dff9a", x: c.x, y: c.y - 10, t: 0 });
     for (let i = 0; i < 12; i++) {
       this.parts.push({ x: c.x, y: c.y - 3, vx: this.rr(-1, 1), vy: this.rr(-1.6, -0.2), g: 0.08, life: 20 + (i % 8), c: ["#fffaf0", "#efe6d0", P.h][i % 3] });
@@ -473,7 +480,7 @@ export class InboxZeroSim {
       this.spawnT = 70 - this.wave * 6;
     }
     for (const c of this.cards) {
-      c.d += PRIO[c.pr].v * (c.slow > 0 ? 0.45 : 1);
+      c.d += PRIO[c.pr].v * (c.slow > 0 ? 0.45 : 1) * (c.overdue ? OVERDUE_SPEED : 1);
       if (c.slow > 0) c.slow--;
       if (c.flash > 0) c.flash--;
       const p = alongFlow(c.d, this.lay);

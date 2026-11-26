@@ -34,6 +34,7 @@ export const ENEMY_CFG: Record<Priority, EnemySpec> = {
 export interface LevelTask {
   title: string;
   priority: Priority;
+  overdue?: boolean;
 }
 
 export interface Level {
@@ -66,7 +67,7 @@ export function buildTaskForceLevels(projects: readonly ArcadeProject[]): Level[
   return active.slice(0, 6).map((p, i) => ({
     name: p.name,
     biome: p.biome ?? BIOME_ORDER[i % BIOME_ORDER.length],
-    tasks: p.tasks.slice(0, 24).map((t) => ({ title: t.title, priority: t.priority })),
+    tasks: p.tasks.slice(0, 24).map((t) => ({ title: t.title, priority: t.priority, overdue: t.overdue })),
     notes: p.notes.map((n) => n.title),
   }));
 }

@@ -1,5 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, PanResponder, StyleSheet, View } from "react-native";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { GamePauseContext } from "@/components/game-pause";
+import { AppState, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
 import { getMeta, setMeta } from "@/db";
 import { useModalOpenHaptic } from "@/haptics";
@@ -121,7 +122,17 @@ function Host<E extends string>({
   game.calm = motion.reduced;
 
   const [frame, setFrame] = useState<SkImage | null>(null);
-  const paused = useRef(AppState.currentState !== "active");
+  const background = useRef(AppState.currentState !== "active");
+  const { paused, setPaused } = useContext(GamePauseContext);
+  const held = useRef(paused);
+  useEffect(() => {
+    held.current = paused;
+    // Let go of any drag, so nothing keeps steering when play resumes.
+    if (paused) {
+      if (game.cancel) game.cancel();
+      else game.up?.();
+    }
+  }, [paused, game]);
   const emit = useRef(onEvent);
   useEffect(() => {
     emit.current = onEvent;
@@ -132,7 +143,7 @@ function Host<E extends string>({
     const tick = (now: number) => {
       acc += Math.min(100, now - last);
       last = now;
-      if (paused.current) acc = 0;
+      if (background.current || held.current) acc = 0;
       let steps = 0;
       while (acc >= STEP_MS && steps < 3) {
         game.step();
@@ -158,7 +169,7 @@ function Host<E extends string>({
   // Pause whenever the app isn't foregrounded, so time doesn't jump on return.
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => {
-      paused.current = s !== "active";
+      background.current = s !== "active";
     });
     return () => sub.remove();
   }, []);
@@ -189,6 +200,12 @@ function Host<E extends string>({
   return (
     <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
       <GameCanvas image={frame} width={gw * k} height={gh * k} left={left} />
+      {paused ? (
+        <Pressable style={styles.paused} onPress={() => setPaused(false)} accessibilityRole="button" accessibilityLabel="Resume game">
+          <Text style={styles.pausedTitle}>PAUSED</Text>
+          <Text style={styles.pausedHint}>Tap to resume</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -205,4 +222,8 @@ const styles = StyleSheet.create({
   // The games paint every pixel with their own fixed palette; this is their
   // ink, shown only before the first frame.
   root: { flex: 1, backgroundColor: INK, overflow: "hidden" },
+  // Over the game's own palette, not the app theme.
+  paused: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "rgba(11,13,20,0.72)" },
+  pausedTitle: { color: "#fff2a0", fontSize: 28, fontWeight: "800", letterSpacing: 2 },
+  pausedHint: { color: "#ffffff", fontSize: 15 },
 });

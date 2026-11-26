@@ -118,6 +118,10 @@ export interface TrailPoint {
   l: number;
 }
 
+/** Overdue tasks: more hull, more points. */
+export const OVERDUE_HP = 1.5;
+export const OVERDUE_SCORE = 2;
+
 export type TaskForceEvent =
   | "start"
   | "hit"
@@ -399,7 +403,8 @@ export class TaskForceSim {
       x,
       x0: x,
       y: this.hudTop - 16,
-      hp: Math.ceil(c.hp * (1 + this.loop * 0.5)),
+      // An overdue task comes back tougher.
+      hp: Math.ceil(c.hp * (1 + this.loop * 0.5) * (task.overdue ? OVERDUE_HP : 1)),
       r: c.r,
       t: 0,
       ang: Math.PI,
@@ -445,7 +450,7 @@ export class TaskForceSim {
   private killEnemy(e: Enemy): void {
     const c = ENEMY_CFG[e.pr];
     this.explode(e.x, e.y, c.size);
-    this.score += c.score * (1 + this.loop);
+    this.score += Math.round(c.score * (1 + this.loop) * (e.task.overdue ? OVERDUE_SCORE : 1));
     this.done++;
     if (c.size >= 2 && !this.calm) this.hitstop = c.size >= 3 ? 6 : 3;
     this.events.push(c.size >= 2 ? "kill-big" : "kill");

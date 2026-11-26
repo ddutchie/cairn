@@ -135,10 +135,12 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.drawClouds(true);
 
     for (const e of s.enemies) {
-      if (e.hp > 0 && (e.pr === "urgent" || e.pr === "high")) {
+      if (e.hp > 0 && (e.pr === "urgent" || e.pr === "high" || e.task.overdue)) {
         const label = PixelPainter.clip(fontSafe(e.task.title), 14);
-        this.textIn(label, e.x, e.y - 16, PRIORITY_PAL[e.pr].a);
+        this.textIn(label, e.x, e.y - 16, e.task.overdue ? "#ff6b6b" : PRIORITY_PAL[e.pr].a);
       }
+      // A blinking red ring marks an overdue ship.
+      if (e.hp > 0 && e.task.overdue && (s.t >> 3) & 1) this.circle(Math.round(e.x), Math.round(e.y), e.r + 4, "#ff3d3d", 0.9, true);
     }
     for (const tx of s.texts) {
       if (tx.l < 20 && tx.l & 2) continue;
@@ -171,7 +173,8 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.band(bannerY - 8, 46, 0.65);
       this.textC(`PROJECT ${s.levelIdx + 1} OF ${s.levels.length}`, s.W / 2, bannerY, "#c7d0e6");
       this.textC(PixelPainter.clip(fontSafe(s.level.name), 22), s.W / 2, bannerY + 11, "#fff2a0", 2);
-      this.textC(`${s.total} TASKS TO CLEAR`, s.W / 2, bannerY + 30, "#ffffff");
+      const late = s.level.tasks.filter((k) => k.overdue).length;
+      this.textC(`${s.total} TASKS TO CLEAR${late ? `  ${late} OVERDUE` : ""}`, s.W / 2, bannerY + 30, late ? "#ff9a9a" : "#ffffff");
     } else if (s.state === "boss" && s.stateT > 0) {
       this.band(bannerY, 26, 0.65);
       this.textC("DEADLINE APPROACHING", s.W / 2, bannerY + 6, "#ff3d6e", 2);

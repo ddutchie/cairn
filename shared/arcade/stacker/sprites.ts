@@ -15,6 +15,7 @@ export const BASE_W = 104;
 /** Px of misalignment that still snaps to the stone below. */
 export const PERFECT = 2;
 const LABEL = "#fffaf0";
+const OVERDUE = "#ff3d3d";
 
 export interface StoneSpritePixels {
   w: number;
@@ -84,7 +85,7 @@ function drawTextRgba(buf: Uint8Array, bw: number, bh: number, text: string, ox:
 }
 
 /** Bake an engraved cairn stone into a `w × SH` RGBA byte buffer. */
-export function buildStonePixels(width: number, kind: EntityKind, label: string, seed: number): StoneSpritePixels {
+export function buildStonePixels(width: number, kind: EntityKind, label: string, seed: number, overdue = false): StoneSpritePixels {
   const w = Math.max(1, Math.round(width));
   const buf = new Uint8Array(w * SH * 4);
   const S = KINDS[kind].stone;
@@ -120,6 +121,11 @@ export function buildStonePixels(width: number, kind: EntityKind, label: string,
       drawTextRgba(buf, w, SH, clipped, 10, 4, S[0]);
       drawTextRgba(buf, w, SH, clipped, 10, 3, LABEL);
     }
+  }
+  // Overdue work: a red lip along the top and bottom of the slab.
+  if (overdue) {
+    fillRectRgba(buf, w, SH, 1, 1, w - 2, 1, OVERDUE);
+    fillRectRgba(buf, w, SH, 1, SH - 2, w - 2, 1, OVERDUE);
   }
   return { w, h: SH, pixels: buf };
 }

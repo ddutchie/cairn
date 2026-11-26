@@ -82,7 +82,16 @@ export class BreakoutRenderer<Img = unknown, Frame = unknown> extends PixelPaint
 
     const bricks = sim.state === "title" ? this.demo : sim.bricks;
     for (const b of bricks) this.shadow(this.bricks[b.kind], b.x, b.y, 0, 4, 6, 0.35);
-    for (const b of bricks) this.stack(this.bricks[b.kind], b.x, b.y + Math.round(Math.sin(t * 0.04 + b.ph) * 0.6), 0);
+    for (const b of bricks) {
+      const y = b.y + Math.round(Math.sin(t * 0.04 + b.ph) * 0.6);
+      this.stack(this.bricks[b.kind], b.x, y, 0);
+      if (!b.overdue) continue;
+      // Red frame; a crack once it has taken a hit.
+      this.strokeRect(Math.round(b.x) - 13 + this.SX, Math.round(y) - 8 + this.SY, 26, 11, "#ff3d3d");
+      if (b.hp < 2) {
+        for (let i = 0; i < 9; i++) this.rect(Math.round(b.x) - 2 + ((i >> 1) % 2 ? 2 : 0) + this.SX, Math.round(y) - 7 + i + this.SY, 2, 1, INK);
+      }
+    }
 
     if (sim.state === "title") {
       const cx = this.centreX();

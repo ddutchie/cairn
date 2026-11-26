@@ -28,3 +28,6 @@ The grid is `ROWS` (7) rows by 6–16 columns (by width), filled in order from t
 - Board: 56 bricks (7 rows × 8 cols at this width); first break at frame 70.
 - After 10,800 frames (180 s): 12 broken, 44 left, score 12, max streak x1, still in `play` (no loss).
 - Takeaway: perfect tracking survives; progress is slow because near-vertical bounces re-hit the same columns. Ball-speed or deflection tuning should raise breaks/180 s above 12 without making the perfect-tracking run losable.
+
+## Overdue
+An overdue task's brick is framed red, takes two hits and is worth 3 points. Overdue tasks sort first among the labels, so a cap never drops them.
