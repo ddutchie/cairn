@@ -252,7 +252,7 @@ export const CHAIR = makeModel(
  * Includes shoes, trousers, collared shirt with belt & sleeves, neck, ears,
  * eyes on face, and styled hair (short, long, bald with fringe, or cap with visor).
  */
-export function buildPerson(look: Look, sitting: boolean): Model {
+export function buildPerson(look: Look, sitting: boolean, carrying = false): Model {
   const legs = sitting ? 2 : 8;
   const body = legs + 8;
   const H = body + 8;
@@ -282,8 +282,15 @@ export function buildPerson(look: Look, sitting: boolean): Model {
           if (bz === 7 && y <= 3 && x >= 7 && x <= 10) return look.skin; // open collar
           return look.shirt;
         }
-        // Arms & hands at sides.
-        const arm = x >= 3 && x <= 4 || x >= 13 && x <= 14;
+        // Arms & hands: raised forward forearms when carrying, down at sides otherwise.
+        const arm = (x >= 3 && x <= 4) || (x >= 13 && x <= 14);
+        if (carrying && !sitting) {
+          if (arm && y >= 2 && y <= 5 && bz >= 5 && bz <= 7) return look.shirt;
+          if ((x === 4 || x === 13) && y >= 0 && y <= 2 && bz >= 3 && bz <= 4) {
+            return y === 0 ? look.skin : look.shirt;
+          }
+          return null;
+        }
         if (arm && y >= 2 && y <= 5) {
           if (bz <= 2) return look.skin;
           if (bz <= 7) return look.shirt;
@@ -707,3 +714,123 @@ export const PLANTER_BUSH = makeModel(
   },
   OFFICE_STYLE,
 );
+
+// ── 2x carried prop models & voxel cairn stones ────────────────────────
+
+/** 2x ceramic coffee mug carried in hand (6×6×6). */
+export const CARRY_MUG = makeModel(
+  6,
+  6,
+  6,
+  (x, y, z) => {
+    if (x === 5 && y >= 2 && y <= 3 && z >= 1 && z <= 4) return "#e8ecf4";
+    if (x < 1 || x > 4 || y < 1 || y > 4) return null;
+    if ((x === 1 || x === 4) && (y === 1 || y === 4)) return null;
+    if (z >= 4 && x >= 2 && x <= 3 && y >= 2 && y <= 3) return z === 4 ? "#4e2a16" : null;
+    return "#f4f6fa";
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x sage-green watering can with spout toward -y (8×6×7). */
+export const CARRY_CAN = makeModel(
+  8,
+  6,
+  7,
+  (x, y, z) => {
+    // Spout reaching forward (-y).
+    if (x >= 3 && x <= 4 && ((y === 1 && z >= 2 && z <= 4) || (y === 0 && z >= 4 && z <= 5))) return "#76cc82";
+    // Curved handle over back/top.
+    if (x >= 3 && x <= 4 && ((y === 5 && z >= 2 && z <= 5) || (y >= 3 && y <= 5 && z === 6))) return "#3f8a4a";
+    // Tank body.
+    if (x >= 2 && x <= 5 && y >= 2 && y <= 4 && z <= 4) {
+      if (z === 4 && x >= 3 && x <= 4 && y === 3) return "#8fd0ff";
+      return z === 0 ? "#3f8a4a" : "#5fb86a";
+    }
+    return null;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x printout stack carried in two hands (8×7×4). */
+export const CARRY_PAPER = makeModel(
+  8,
+  7,
+  4,
+  (x, y, z) => {
+    const ox = z >= 2 ? 1 : 0;
+    if (x < 1 + ox || x > 6 + ox - 1 || y < 1 || y > 5) return null;
+    if (z === 3 && y === 1 && x >= 2 && x <= 5) return "#5b8dd6";
+    if (z === 3 && y === 3 && x >= 2 && x <= 4) return "#9aa3b8";
+    return z % 2 === 1 ? PAPER : PAPER_D;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x rounded river stone carried to the Zen cairn (8×7×5). */
+export const CARRY_STONE = makeModel(
+  8,
+  7,
+  5,
+  (x, y, z) => {
+    const r = Math.hypot((x - 3.5) / 3.4, (y - 3) / 2.8);
+    const limit = z === 0 || z === 4 ? 0.78 : 1;
+    if (r > limit) return null;
+    return (x + y + z) % 4 === 0 ? "#8a8072" : "#a39a8c";
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x night-cleaner straw broom with upright handle (6×6×16). */
+export const CARRY_BROOM = makeModel(
+  6,
+  6,
+  16,
+  (x, y, z) => {
+    if (z <= 2) {
+      const pad = z >= 2 ? 1 : 0;
+      if (x >= pad && x <= 5 - pad && y >= 2 && y <= 3) {
+        return (x + z) % 2 ? "#e3c04a" : "#c79f32";
+      }
+      return null;
+    }
+    if (z === 3 && x >= 1 && x <= 4 && y >= 2 && y <= 3) return WOOD_D;
+    if (z >= 4 && x >= 2 && x <= 3 && y === 2) return z >= 14 ? "#8a613b" : WOOD;
+    return null;
+  },
+  OFFICE_STYLE,
+);
+
+const STONE_TONES: [string, string][] = [
+  ["#7a7268", "#625b52"],
+  ["#9a9083", "#81776b"],
+  ["#5f6066", "#4b4c52"],
+  ["#aaa192", "#8e8578"],
+  ["#8a7a68", "#706253"],
+  ["#727a80", "#5b6268"],
+  ["#b0a898", "#948c7d"],
+];
+const CAIRN_RAW_W = [15, 12, 13, 10, 11, 8, 9, 7, 6, 5];
+
+/** 2x voxel river stones for the office cairn (matching index widths & layer heights). */
+export const CAIRN_STONE_MODELS: Model[] = CAIRN_RAW_W.map((rawW, idx) => {
+  const w = Math.max(6, rawW + 1);
+  const d = Math.max(5, Math.round(w * 0.74));
+  const h = idx < 2 ? 5 : idx % 3 === 1 ? 4 : 3;
+  const [tone, vein] = STONE_TONES[(idx * 3 + ((idx * 37 + 11) % 7)) % STONE_TONES.length];
+  const rx = w / 2 - 0.35;
+  const ry = d / 2 - 0.35;
+  return makeModel(
+    w,
+    d,
+    h,
+    (x, y, z) => {
+      const dist = Math.hypot((x - (w - 1) / 2) / rx, (y - (d - 1) / 2) / ry);
+      const shrink = z === h - 1 ? 0.84 : z === 0 ? 0.92 : 1.02;
+      if (dist > shrink) return null;
+      if (idx < 2 && z >= h - 2 && x <= 3 && y >= Math.floor(d / 2)) return "#6b8a42";
+      return (x * 3 + y * 5 + z * 7 + idx) % 5 === 0 ? vein : tone;
+    },
+    OFFICE_STYLE,
+  );
+});

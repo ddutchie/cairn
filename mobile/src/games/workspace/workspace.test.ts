@@ -8,10 +8,10 @@ import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
 import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, route, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
-import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, lookFor, OfficeSim, PARTY_FRAMES, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, OfficeSim, PARTY_FRAMES, seasonAt } from "@cairn/shared/arcade/workspace/sim";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
-import { PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL } from "@cairn/shared/arcade/workspace/models";
+import { buildPerson, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL } from "@cairn/shared/arcade/workspace/models";
 
 const NOW = new Date(2026, 10, 25, 11, 30);
 const clock = () => NOW;
@@ -1340,5 +1340,90 @@ describe("office life", () => {
     const r = new OfficeRenderer(backend, s);
     r.draw();
     expect(calls).toBeLessThan(200);
+  });
+});
+
+describe("living office events, carry props & voxel cairn", () => {
+  const noon = () => new Date(2026, 10, 25, 11, 30);
+  const workerOffice = (cards: OfficeCard[] = [card("1", "doing", "SAM"), card("2", "doing", "KIM")]) =>
+    ({ workspace: "TEST", demo: false, projects: [project("a", cards, 1), project("b", [card("3", "doing", "ADA")], 1)] }) as OfficeData;
+
+  it("provides 2x voxel carry props, carrying pose, and 10 voxel cairn stone models", () => {
+    for (const m of [CARRY_MUG, CARRY_CAN, CARRY_PAPER, CARRY_STONE, CARRY_BROOM]) {
+      const solid = m.layers.some((l) => l.some((v, i) => i % 4 === 3 && v > 0));
+      expect(solid).toBe(true);
+    }
+    const basePerson = buildPerson(lookFor("SAM"), false, false);
+    const carryPerson = buildPerson(lookFor("SAM"), false, true);
+    expect(carryPerson.layers[12]).not.toEqual(basePerson.layers[12]);
+
+    expect(CAIRN_STONE_MODELS).toHaveLength(10);
+    expect(CAIRN_STONE_MODELS[0].h).toBe(5);
+    expect(CAIRN_STONE_MODELS[9].h).toBe(3);
+  });
+
+  it("allows one steady nudge on a wobbling non-max cairn, while CAIRN_MAX still topples", () => {
+    const s = new OfficeSim({ width: 480, height: 320, hud: NO_HUD, inputMode: "pointer", office: workerOffice(), clock: noon, seed: 3 });
+    const F = s.floor;
+    s.calm = true;
+    // Force a wobbling stack below CAIRN_MAX.
+    s.cairn.stones = 7;
+    s.cairn.swayAt = s.t;
+    s.cairn.falls = true;
+    s.cairn.nudged = false;
+    s.down(s.area.x + F.cairn.x, s.area.y + F.cairn.y - 4);
+    expect(s.cairn.nudged).toBe(true);
+    expect(s.cairn.stones).toBe(7);
+
+    // At CAIRN_MAX, tapping cannot bypass the forced topple.
+    s.cairn.stones = CAIRN_MAX;
+    s.cairn.swayAt = s.t;
+    s.cairn.falls = true;
+    s.cairn.nudged = false;
+    s.down(s.area.x + F.cairn.x, s.area.y + F.cairn.y - 4);
+    expect(s.cairn.nudged).toBe(false);
+    for (let i = 0; i < CAIRN_SWAY + 2; i++) s.step();
+    expect(s.cairn.stones).toBe(CAIRN_BASE);
+    expect(s.cairn.fallenStones.length).toBe(CAIRN_MAX - CAIRN_BASE);
+  });
+
+  it("spawns floor mug & spill messes without breaking paper toss stats, and the robot tidies them", () => {
+    const s = new OfficeSim({ width: 480, height: 320, hud: NO_HUD, inputMode: "pointer", office: workerOffice(), clock: noon, seed: 3 });
+    const beforeMade = s.tossMade;
+    s.spawnMess("mug", 180, 120, 190, 145, 10, 4, "#f4f6fa", 0);
+    expect(s.tossMade).toBe(beforeMade);
+    for (let i = 0; i < 6; i++) s.step();
+    expect(s.messes.map((m) => m.kind).sort()).toEqual(["mug", "spill"]);
+
+    for (let i = 0; i < 4000 && s.messes.length > 0; i++) s.step();
+    expect(s.messes).toHaveLength(0);
+    expect(s.tossScored + s.papers.length + s.swept).toBe(s.tossMade);
+  });
+
+  it("handles a jammed printer unjam bonk before delivering the note", () => {
+    const s = new OfficeSim({ width: 480, height: 320, hud: NO_HUD, inputMode: "pointer", office: workerOffice(), clock: noon, seed: 3 });
+    s.printerJammed = true;
+    const pr = s.floor.printer;
+    s.down(s.area.x + pr.x, s.area.y + pr.y - 4);
+    expect([...s.workers.values()].some((w) => w.errand?.k === "print")).toBe(true);
+    for (let i = 0; i < 1500 && s.printerJammed; i++) s.step();
+    expect(s.printerJammed).toBe(false);
+    expect([...s.workers.values()].some((w) => w.errand?.k === "deliver")).toBe(true);
+  });
+
+  it("calls the cat to sleep on the rug, supports chair spin & desk check-in, and keeps rain off snow days", () => {
+    const s = new OfficeSim({ width: 480, height: 320, hud: NO_HUD, inputMode: "pointer", office: office([project("a", [card("1", "doing", "SAM")], 1)]), clock: noon, seed: 3 });
+    const rug = s.floor.rug!;
+    expect(rug).not.toBeNull();
+    s.down(s.area.x + rug.x + rug.w / 2, s.area.y + rug.y + rug.h / 2);
+    expect(s.cat.rugNap).toBe(true);
+    for (let i = 0; i < 2000 && s.cat.rugNap; i++) s.step();
+    expect(s.cat.mode).toBe("sleep");
+
+    // Season helper stays pure; winter never rains.
+    expect(seasonAt(new Date(2026, 11, 3))).toBe("snow");
+    expect(isRainyAt(new Date(2026, 11, 3))).toBe(false);
+    const rainy = Array.from({ length: 30 }, (_, d) => new Date(2026, 4, d + 1)).some((d) => isRainyAt(d));
+    expect(rainy).toBe(true);
   });
 });

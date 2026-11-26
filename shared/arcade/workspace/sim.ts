@@ -80,6 +80,12 @@ export interface Worker {
   late: boolean;
   /** Frame a celebration started (a few hops). */
   hop: number;
+  /** Frame a chair spin started (seated idle break). */
+  spinAt: number;
+  /** Frame until which a seated worker is taking a brief stretch break. */
+  stretchUntil: number;
+  /** Cooldown ticks before bumping another overloaded desk stack / coffee stumble. */
+  bumpCd: number;
 }
 
 /** Why a worker left their desk. */
@@ -89,8 +95,10 @@ export type Errand =
   | { k: "water"; plant: number }
   | { k: "print"; project: string }
   | { k: "deliver"; project: string }
-  | { k: "visit" }
-  | { k: "stack" };
+  | { k: "visit"; desk: number }
+  | { k: "stack" }
+  | { k: "unjam"; project: string }
+  | { k: "tidy"; messId: number };
 
 /** Anyone who walks the floor along a path. */
 interface Walker {
@@ -107,6 +115,8 @@ export interface Janitor extends Walker {
   timer: number;
   /** The floor paper it is walking to sweep up. */
   fetch: Paper | null;
+  /** Non-paper floor mess (spill/mug/loose sheets) it is sweeping up. */
+  fetchMess: Mess | null;
   say: { text: string; t0: number } | null;
   layoutKey: string;
 }
@@ -124,6 +134,14 @@ export interface Cat extends Walker {
   stroll: number | null;
   /** On a prowl: how far along the desk it is, in pixels from the desk's centre. */
   across: number;
+  /** Whether the cat has already tried knocking something off on this prowl. */
+  batted: boolean;
+  /** Frames paused mid-prowl after batting an item off the desk. */
+  batTimer: number;
+  /** Walking toward the rug to curl up for a nap. */
+  rugNap: boolean;
+  /** Optional meow / chirp bubble. */
+  say: { text: string; t0: number } | null;
   /** Last petted (hearts). */
   petAt: number;
   layoutKey: string;
@@ -154,9 +172,34 @@ export interface Robot {
   active: boolean;
   /** The floor paper it is walking to pick up, if any. */
   fetch: Paper | null;
+  /** Floor mess (mug/spill/sheet) it is rolling to clean up, if any. */
+  fetchMess: Mess | null;
+  /** Idle day curiosity trip (inspect cat, admire tall cairn, mist plant). */
+  curiosity: "cat" | "cairn" | "plant" | null;
+  curiosityPlant: number;
+  curiosityCd: number;
+  say: { text: string; t0: number } | null;
   /** Where it steps back to before shooting a fetched ball, if any. */
   windup: Pt | null;
   layoutKey: string;
+}
+
+/** A transient office floor mess (knocked mug, coffee spill, fluttered sheet) separate from bin-toss stats. */
+export interface Mess {
+  id: number;
+  kind: "mug" | "paper" | "spill";
+  x: number;
+  y: number;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  t: number;
+  dur: number;
+  arcH: number;
+  state: "fly" | "floor";
+  color: string;
+  desk: number | null;
 }
 
 /** A crumpled paper ball: arcs to the bin, or lands on the floor for the robot. */
@@ -188,6 +231,8 @@ export type Hit =
   | { k: "printer" }
   | { k: "cairn" }
   | { k: "plant"; i: number }
+  | { k: "mess"; id: number }
+  | { k: "rug" }
   | { k: "board" }
   | { k: "boardRow"; index: number | null }
   | { k: "janitor" }
@@ -285,6 +330,16 @@ export interface CairnState {
   fallAt: number;
   /** How many stones came down in the last fall. */
   fallen: number;
+  /** Already tried steadying the current wobble (max 1 nudge per sway). */
+  nudged: boolean;
+  /** Floor origin of the last stone placement for the toss arc. */
+  tossFrom: Pt | null;
+  /** Frame the last dust puff started (placement or topple). */
+  dustAt: number;
+  /** Frame a new personal best cairn height was reached. */
+  newBestAt: number;
+  /** Scattered toppled stones with landing destinations & rotation. */
+  fallenStones: { idx: number; sx: number; sy: number; tx: number; ty: number; t: number; dur: number; ang: number }[];
 }
 
 const CAIRN_GREYS = ["#7a7268", "#9a9083", "#5f6066", "#aaa192", "#8a7a68", "#727a80", "#b0a898"];
@@ -326,6 +381,8 @@ export const seasonAt = (d: Date): Season => {
   const m = d.getMonth();
   return m === 11 || m <= 1 ? "snow" : m >= 8 && m <= 10 ? "leaves" : null;
 };
+/** Deterministic cozy rain days outside winter snow (seeded by local calendar date). */
+export const isRainyAt = (d: Date): boolean => seasonAt(d) !== "snow" && fnv1a(toDateKey(d)) % 5 === 0;
 const SKINS = ["#f2c9a0", "#d9a57a", "#b97f56", "#8a5a3b", "#5e3d28"];
 const HAIRS = ["#2b2118", "#5a3a22", "#a8743a", "#e0c070", "#c25a3a", "#7a7a86", "#1d2b4a"];
 const SHIRTS = ["#d9483b", "#5b8dd6", "#7cc46a", "#e3a23b", "#c45aa8", "#2ec4b6", "#8f6ad6", "#e07a5f", "#f2f2f2", "#3a4a6a", "#9ad1e8", "#6e8b3d"];
@@ -416,8 +473,11 @@ export class OfficeSim {
   weekAnchor!: Date;
   /** Crumpled paper balls in flight or on the floor. */
   papers: Paper[] = [];
-  /** Swish splashes where balls went in (ring + label, 40 frames). */
-  pops: { x: number; y: number; t0: number }[] = [];
+  /** Transient floor messes (knocked mug, coffee spill, loose desk sheets). */
+  messes: Mess[] = [];
+  private nextMessId = 1;
+  /** Swish / toast splashes (ring + label, 40 frames). */
+  pops: { x: number; y: number; t0: number; label?: string }[] = [];
   /** Toss stats for tests and tuning: made, swished (thrown or robot-sunk). */
   tossMade = 0;
   tossScored = 0;
@@ -472,12 +532,14 @@ export class OfficeSim {
   steamAt = -999;
   coolerAt = -999;
   /** The office cairn: people stack stones on it; past five each stone sways it and may topple it. */
-  cairn: CairnState = { stones: 3, best: 3, placedAt: -999, swayAt: -999, falls: false, fallAt: -999, fallen: 0 };
+  cairn: CairnState = { stones: 3, best: 3, placedAt: -999, swayAt: -999, falls: false, fallAt: -999, fallen: 0, nudged: false, tossFrom: null, dustAt: -999, newBestAt: -999, fallenStones: [] };
   /** Planters by floor index: when last touched (a sway) and watered (drops). */
   plantTouched = new Map<number, number>();
   plantWatered = new Map<number, number>();
   /** The printout in progress (a new note), and the ones waiting. */
   printing: { project: string; t0: number } | null = null;
+  printerJammed = false;
+  printerBonkAt = -999;
   private printQueue: string[] = [];
   /** A celebration: a column emptied or a planter earned. */
   party: { project: string; t0: number } | null = null;
@@ -492,6 +554,8 @@ export class OfficeSim {
   blinds = new Set<number>();
   /** What the windows show outside: snow, leaves or nothing. */
   season: Season = null;
+  /** Gentle rainy weather outside on seeded non-winter dates. */
+  raining = false;
   /** The done board's per-project list, while open. */
   boardPanel: BoardPanel | null = null;
   /** Decor the last layout unlocked (for the milestone celebration). */
@@ -727,6 +791,8 @@ export class OfficeSim {
     r.ref = ref;
     r.active = true;
     r.fetch = null;
+    r.fetchMess = null;
+    r.curiosity = null;
     r.windup = null;
     if (!desk) {
       r.timer = 240;
@@ -909,7 +975,7 @@ export class OfficeSim {
         const at = `${key}@${home.x},${home.y}`;
         let w = this.workers.get(wKey);
         if (!w) {
-          w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", timer: this.sitTime(), tossIn: 400 + Math.floor(this.rnd() * 800), homeward: false, dx: 0, dy: -1, layoutKey: at, errand: null, via: null, say: null, late: night, hop: -999 };
+          w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", timer: this.sitTime(), tossIn: 400 + Math.floor(this.rnd() * 800), homeward: false, dx: 0, dy: -1, layoutKey: at, errand: null, via: null, say: null, late: night, hop: -999, spinAt: -999, stretchUntil: 0, bumpCd: 0 };
           this.workers.set(wKey, w);
         }
         w.late = night;
@@ -951,18 +1017,18 @@ export class OfficeSim {
     const key = `${this.floor.w}x${this.floor.h}p${this.page}`;
     const home = { x: Math.round(this.floor.w * 0.62), y: this.floor.h - 24 };
     if (!this.cat) {
-      this.cat = { x: home.x, y: home.y, path: [], dx: 0, dy: 1, mode: "sit", timer: 300, perch: null, bed: null, stroll: null, across: 0, petAt: -999, layoutKey: key };
+      this.cat = { x: home.x, y: home.y, path: [], dx: 0, dy: 1, mode: "sit", timer: 300, perch: null, bed: null, stroll: null, across: 0, batted: false, batTimer: 0, rugNap: false, say: null, petAt: -999, layoutKey: key };
       return;
     }
     const c = this.cat;
     if (c.layoutKey === key) {
       if (c.perch !== null && !this.floor.desks.some((d) => d.index === c.perch)) {
-      c.perch = null;
-      if (c.mode === "prowl") c.mode = "sit";
-    }
+        c.perch = null;
+        if (c.mode === "prowl") c.mode = "sit";
+      }
       return;
     }
-    Object.assign(c, { x: home.x, y: home.y, path: [], mode: c.mode === "walk" || c.mode === "prowl" ? "sit" : c.mode, timer: 200, perch: null, bed: null, stroll: null, layoutKey: key });
+    Object.assign(c, { x: home.x, y: home.y, path: [], mode: c.mode === "walk" || c.mode === "prowl" ? "sit" : c.mode, timer: 200, perch: null, bed: null, stroll: null, batted: false, batTimer: 0, rugNap: false, layoutKey: key });
   }
 
   /** Mint plants for projects past the done milestone; returns the floor's extra plant count. */
@@ -992,7 +1058,7 @@ export class OfficeSim {
     const key = `${this.floor.w}x${this.floor.h}p${this.page}`;
     const home = this.dock();
     if (!this.robot) {
-      this.robot = { x: home.x, y: home.y, path: [], mode: "idle", desk: null, ref: null, timer: 0, dx: 0, dy: -1, active: false, fetch: null, windup: null, layoutKey: key };
+      this.robot = { x: home.x, y: home.y, path: [], mode: "idle", desk: null, ref: null, timer: 0, dx: 0, dy: -1, active: false, fetch: null, fetchMess: null, curiosity: null, curiosityPlant: 0, curiosityCd: 720, say: null, windup: null, layoutKey: key };
       return;
     }
     const r = this.robot;
@@ -1005,7 +1071,7 @@ export class OfficeSim {
         r.y = d.side.y;
         r.path = [];
       } else {
-        Object.assign(r, { x: home.x, y: home.y, path: [], mode: "idle" as const, desk: null, dx: 0, dy: -1 });
+        Object.assign(r, { x: home.x, y: home.y, path: [], mode: "idle" as const, desk: null, dx: 0, dy: -1, fetchMess: null, curiosity: null });
       }
       r.layoutKey = key;
     }
@@ -1065,6 +1131,7 @@ export class OfficeSim {
     this.clockText = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     this.daylight = daylightAt(d);
     this.season = seasonAt(d);
+    this.raining = isRainyAt(d);
   }
 
   deskFor(w: Worker): Desk | undefined {
@@ -1089,6 +1156,7 @@ export class OfficeSim {
     if (this.intents.size) for (const [id, t] of this.intents) if (this.t - t > AGENT_WINDOW) this.intents.delete(id);
     for (const w of this.workers.values()) this.stepWorker(w);
     this.stepPapers();
+    this.stepMesses();
     this.stepRobot();
     this.stepPrinter();
     this.stepCairn();
@@ -1208,6 +1276,13 @@ export class OfficeSim {
         w.timer = 110;
         return;
       case "print": {
+        if (this.printerJammed) {
+          w.errand = { k: "unjam", project: e.project };
+          w.timer = 60;
+          w.say = { text: "C'MON...", t0: this.t };
+          this.printerBonkAt = this.t;
+          return;
+        }
         // Collect the printout and take it to its desk.
         const i = this.projects.findIndex((p) => p.id === e.project);
         const desk = this.floor.desks.find((d) => d.index === i);
@@ -1223,16 +1298,42 @@ export class OfficeSim {
         w.mode = "walk";
         return;
       }
+      case "unjam":
+        return;
       case "deliver":
         w.timer = 60;
         w.errand = null;
         return;
-      case "visit":
+      case "tidy": {
+        const idx = this.messes.findIndex((m) => m.id === e.messId);
+        if (idx >= 0) {
+          const m = this.messes.splice(idx, 1)[0];
+          this.pops.push({ x: m.x, y: m.y, t0: this.t, label: "TIDY!" });
+        }
+        w.timer = 45;
         return;
+      }
+      case "visit": {
+        const od = this.floor.desks.find((d) => d.index === e.desk);
+        if (od) {
+          const greet = this.rnd() < 0.5 ? `HOW'S ${clip(od.project.name, 10)}?` : "NEED A HAND?";
+          w.say = { text: greet, t0: this.t };
+          const partner = [...this.workers.values()].find((p) => p !== w && p.desk === od.index && p.mode === "sit" && !p.say);
+          if (partner) {
+            const reply = od.project.doneThisWeek > 0 ? "SHIPPING IT!" : od.project.cards.length ? `${od.project.cards.length} TO GO` : "ALMOST THERE";
+            partner.say = { text: reply, t0: this.t + 16 };
+            if (od.project.doneThisWeek > 0) {
+              w.hop = this.t;
+              partner.hop = this.t;
+            }
+          }
+        }
+        return;
+      }
       case "stack":
         // Too late if it is already swaying or down: they look at the mess instead.
         if (this.cairnBusy) w.say = { text: this.cairnFalling ? "WHOA..." : "OH NO", t0: this.t };
-        else this.addStone();
+        else this.addStone({ x: w.x, y: w.y });
         w.timer = 70;
         return;
     }
@@ -1250,7 +1351,7 @@ export class OfficeSim {
   }
 
   /** One more stone. Past five it sways, and the taller it stands the likelier the sway ends in a fall. */
-  addStone(): void {
+  addStone(from?: Pt): void {
     const c = this.cairn;
     if (this.cairnBusy) return;
     c.stones = Math.min(CAIRN_MAX, c.stones + 1);
@@ -1258,29 +1359,69 @@ export class OfficeSim {
       c.best = c.stones;
       this.best = c.best;
       this.bestDirty = true;
+      c.newBestAt = this.t;
     }
     c.placedAt = this.t;
+    c.dustAt = this.t;
+    c.tossFrom = from ? { ...from } : null;
+    c.nudged = false;
     if (c.stones > CAIRN_SAFE) {
       c.swayAt = this.t;
       c.falls = c.stones >= CAIRN_MAX || this.rnd() < (c.stones - CAIRN_SAFE) * 0.2;
     }
   }
 
-  /** A sway that was going to fall does: the top stones scatter and whoever stacked the last one reacts. */
+  /** A sway that was going to fall does: the top stones scatter with bounces and whoever stacked the last one reacts. */
   private stepCairn(): void {
     const c = this.cairn;
+    for (const fs of c.fallenStones) fs.t++;
+    if (c.fallenStones.length && this.t - c.fallAt >= CAIRN_FALL) c.fallenStones = [];
     if (!c.falls || this.t - c.swayAt < CAIRN_SWAY) return;
     c.falls = false;
     c.fallAt = this.t;
+    c.dustAt = this.t;
     c.fallen = c.stones - CAIRN_BASE;
+    const fc = this.floor.cairn;
+    let h = cairnHeight(CAIRN_BASE);
+    const scattered: CairnState["fallenStones"] = [];
+    for (let j = 0; j < c.fallen; j++) {
+      const idx = CAIRN_BASE + j;
+      const st = cairnStone(idx);
+      const side = j % 2 ? 1 : -1;
+      const tx = Math.max(8, Math.min(this.floor.w - 8, fc.x + side * (9 + ((j * 7) % 13)) + ((idx % 3) - 1) * 2));
+      const ty = Math.min(this.floor.h - 4, fc.y + 2 + ((j * 5) % 6));
+      scattered.push({
+        idx,
+        sx: fc.x + st.dx,
+        sy: fc.y - h - st.h,
+        tx,
+        ty,
+        t: 0,
+        dur: 16 + j * 2,
+        ang: (this.rnd() - 0.5) * 1.4,
+      });
+      h += st.h;
+    }
+    c.fallenStones = scattered;
     c.stones = CAIRN_BASE;
     const s = this.spot("cairn");
     for (const w of this.workers.values()) {
-      if (w.errand?.k === "stack" && s && Math.abs(w.x - s.at.x) + Math.abs(w.y - s.at.y) < 4) w.say = { text: "WHOOPS!", t0: this.t };
+      if (w.errand?.k === "stack" && s && Math.abs(w.x - s.at.x) + Math.abs(w.y - s.at.y) < 4) {
+        w.say = { text: this.rnd() < 0.5 ? "WHOOPS!" : "SO CLOSE!", t0: this.t };
+      }
     }
   }
 
   private tapCairn(): void {
+    // Allow one steady nudge during a non-max wobble; at CAIRN_MAX the stack always topples.
+    if (this.cairnFalling && this.cairn.stones < CAIRN_MAX && !this.cairn.nudged) {
+      this.cairn.nudged = true;
+      if (this.rnd() < 0.45) {
+        this.cairn.falls = false;
+        this.pops.push({ x: this.floor.cairn.x, y: this.floor.cairn.y - cairnHeight(this.cairn.stones), t0: this.t, label: "PHEW!" });
+      }
+      return;
+    }
     if (this.cairnBusy) return;
     const s = this.spot("cairn");
     const w = s && !this.calm ? this.idleWorker(s.at) : null;
@@ -1345,6 +1486,14 @@ export class OfficeSim {
 
   private tapPlant(i: number): void {
     this.plantTouched.set(i, this.t);
+    const p = this.floor.plants[i];
+    if (!this.calm && p && this.cat && this.cat.perch === null && this.cat.mode !== "walk" && Math.hypot(p.x - this.cat.x, p.y - this.cat.y) < 75) {
+      this.cat.path = this.freePath(this.cat, { x: p.x, y: p.y + 8 });
+      this.cat.mode = "walk";
+      this.cat.stroll = null;
+      this.cat.bed = null;
+      this.cat.rugNap = false;
+    }
     const at = this.plantSpot(i);
     const w = at && !this.calm ? this.idleWorker(at) : null;
     const d = w && this.deskFor(w);
@@ -1373,7 +1522,7 @@ export class OfficeSim {
     };
   }
 
-  /** New notes print one at a time; then someone carries each to its desk. */
+  /** New notes print one at a time (with occasional jams); then someone carries each to its desk. */
   private stepPrinter(): void {
     if (!this.printing) {
       const project = this.printQueue.shift();
@@ -1384,6 +1533,7 @@ export class OfficeSim {
     const { project } = this.printing;
     this.printing = null;
     if (!project) return;
+    if (!this.calm && this.rnd() < 0.25) this.printerJammed = true;
     const s = this.spot("printer");
     const w = s && !this.calm ? this.idleWorker(s.at) : null;
     if (w && s) this.sendTo(w, s.at, s, { k: "print", project });
@@ -1393,7 +1543,7 @@ export class OfficeSim {
     if (!this.janitor) {
       if (!this.night) return;
       const at = this.door();
-      this.janitor = { x: at.x, y: at.y, path: [], dx: 1, dy: 0, mode: "sweep", timer: 30, fetch: null, say: null, layoutKey: `${this.floor.w}x${this.floor.h}p${this.page}` };
+      this.janitor = { x: at.x, y: at.y, path: [], dx: 1, dy: 0, mode: "sweep", timer: 30, fetch: null, fetchMess: null, say: null, layoutKey: `${this.floor.w}x${this.floor.h}p${this.page}` };
     }
     const j = this.janitor;
     if (j.say && this.t - j.say.t0 > SAY_FRAMES) j.say = null;
@@ -1401,6 +1551,7 @@ export class OfficeSim {
     if (!this.night && j.mode !== "leave") {
       j.mode = "leave";
       j.fetch = null;
+      j.fetchMess = null;
       j.path = this.freePath(j, this.door());
     }
     if (j.mode === "leave") {
@@ -1415,12 +1566,18 @@ export class OfficeSim {
         this.papers.splice(this.papers.indexOf(p), 1);
         this.swept++;
       }
+      const m = j.fetchMess;
+      j.fetchMess = null;
+      if (m && m.state === "floor") {
+        const mi = this.messes.indexOf(m);
+        if (mi >= 0) this.messes.splice(mi, 1);
+      }
       j.mode = "sweep";
       j.timer = 90 + Math.floor(this.rnd() * 120);
       return;
     }
     if (this.calm || --j.timer > 0) return;
-    // Next: a missed paper ball if there is one, else another patch of floor.
+    // Next: a missed paper ball, else a floor mess, else another patch of floor.
     let target: Pt | null = null;
     let bd = Infinity;
     for (const p of this.papers) {
@@ -1430,6 +1587,19 @@ export class OfficeSim {
         bd = d;
         target = p;
         j.fetch = p;
+        j.fetchMess = null;
+      }
+    }
+    if (!target) {
+      for (const m of this.messes) {
+        if (m.state !== "floor") continue;
+        const d = Math.abs(m.x - j.x) + Math.abs(m.y - j.y);
+        if (d < bd) {
+          bd = d;
+          target = m;
+          j.fetchMess = m;
+          j.fetch = null;
+        }
       }
     }
     j.path = this.freePath(j, target ?? this.freeSpot());
@@ -1450,10 +1620,34 @@ export class OfficeSim {
   private stepCat(): void {
     const c = this.cat;
     if (!c) return;
+    if (c.say && this.t - c.say.t0 > SAY_FRAMES) c.say = null;
     const k = this.floor.zoom / 2;
     if (c.mode === "prowl") {
+      if (c.batTimer > 0) {
+        c.batTimer--;
+        return;
+      }
       const d = this.floor.desks.find((x) => x.index === c.perch);
       const end = 17 * k;
+      // Mid-prowl bump: occasionally bat a mug off the front of the desk.
+      if (d && !c.batted && c.across >= 4 * k) {
+        c.batted = true;
+        if (!this.calm && this.messes.length < 5 && this.rnd() < 0.35) {
+          c.batTimer = 22;
+          c.say = { text: "MEOW", t0: this.t };
+          const sx = d.cx + Math.round(7 * k);
+          const sy = d.cy;
+          const tx = Math.max(12, Math.min(this.floor.w - 12, d.cx + Math.round((8 + (this.rnd() - 0.5) * 8) * k)));
+          const ty = Math.min(this.floor.h - 14, d.aisleY - Math.round(4 * k));
+          this.spawnMess("mug", sx, sy, tx, ty, 12, 26, "#f4f6fa", d.index);
+          const sitter = [...this.workers.values()].find((w) => w.desk === d.index && w.mode === "sit");
+          if (sitter) {
+            sitter.say = { text: "HEY!", t0: this.t + 10 };
+            sitter.hop = this.t + 10;
+          }
+          return;
+        }
+      }
       c.across += 0.3;
       c.dx = 1;
       c.dy = 0;
@@ -1464,6 +1658,7 @@ export class OfficeSim {
         c.y = d.cy + Math.round(6 * k);
       }
       c.perch = null;
+      c.batted = false;
       c.mode = "sit";
       c.timer = 200 + Math.floor(this.rnd() * 300);
       return;
@@ -1477,6 +1672,14 @@ export class OfficeSim {
         c.perch = strollOn.index;
         c.mode = "prowl";
         c.across = -17 * k;
+        c.batted = false;
+        c.batTimer = 0;
+        return;
+      }
+      if (c.rugNap) {
+        c.rugNap = false;
+        c.mode = "sleep";
+        c.timer = 1500;
         return;
       }
       if (c.bed !== null && this.floor.desks.some((d) => d.index === c.bed)) {
@@ -1576,13 +1779,53 @@ export class OfficeSim {
     }
   }
 
+  spawnMess(kind: Mess["kind"], sx: number, sy: number, tx: number, ty: number, arcH = 0, dur = 0, color = "#f4f6fa", desk: number | null = null): void {
+    if (this.messes.length >= 6) return;
+    const F = this.floor;
+    const lx = Math.max(6, Math.min(F.w - 6, tx));
+    const ly = Math.max(F.wall.h + 8, Math.min(F.h - 6, ty));
+    this.messes.push({
+      id: this.nextMessId++,
+      kind,
+      x: dur > 0 ? sx : lx,
+      y: dur > 0 ? sy : ly,
+      sx,
+      sy,
+      tx: lx,
+      ty: ly,
+      t: 0,
+      dur,
+      arcH,
+      state: dur > 0 ? "fly" : "floor",
+      color,
+      desk,
+    });
+  }
+
+  private stepMesses(): void {
+    for (const m of this.messes) {
+      if (m.state !== "fly") continue;
+      m.t++;
+      const f = m.dur > 0 ? Math.min(1, m.t / m.dur) : 1;
+      m.x = m.sx + (m.tx - m.sx) * f;
+      m.y = m.sy + (m.ty - m.sy) * f;
+      if (f >= 1) {
+        m.state = "floor";
+        if (m.kind === "mug" && this.messes.length < 6) {
+          this.spawnMess("spill", m.tx + 2, m.ty + 1, m.tx + 2, m.ty + 1, 0, 0, "#5a321a", m.desk);
+        }
+      }
+    }
+  }
+
   private stepRobot(): void {
     const r = this.robot;
     if (!r) return;
+    if (r.say && this.t - r.say.t0 > SAY_FRAMES) r.say = null;
     if (r.mode === "walk") {
       const next = r.path[0];
       if (!next) {
-        // Arrived: take the shot from the windup spot, collect a fetched ball, or start work.
+        // Arrived: take the shot from the windup spot, collect a fetched ball, clean a mess, or start work.
         if (r.windup) {
           r.windup = null;
           this.robotShoot();
@@ -1603,6 +1846,34 @@ export class OfficeSim {
             r.mode = "walk";
             return;
           }
+        } else if (r.fetchMess) {
+          const m = r.fetchMess;
+          r.fetchMess = null;
+          const idx = this.messes.indexOf(m);
+          if (idx >= 0) {
+            this.messes.splice(idx, 1);
+            this.pops.push({ x: m.x, y: m.y, t0: this.t, label: "TIDY!" });
+          }
+        } else if (r.curiosity) {
+          const cKind = r.curiosity;
+          r.curiosity = null;
+          if (cKind === "cat") {
+            r.say = { text: "BEEP BOOP?", t0: this.t };
+            if (this.cat) this.cat.say = { text: "PRR?", t0: this.t + 16 };
+          } else if (cKind === "cairn") {
+            if (this.cairn.fallenStones.length) {
+              this.cairn.fallenStones = [];
+              this.pops.push({ x: this.floor.cairn.x, y: this.floor.cairn.y, t0: this.t, label: "TIDY!" });
+            } else {
+              r.say = { text: "NICE STACK", t0: this.t };
+            }
+          } else if (cKind === "plant") {
+            this.plantWatered.set(r.curiosityPlant, this.t);
+            r.say = { text: "HYDRATED", t0: this.t };
+          }
+          r.mode = "work";
+          r.timer = 70;
+          return;
         } else if (r.desk !== null) {
           r.mode = "work";
           r.timer = r.active ? 300 : 120;
@@ -1646,7 +1917,7 @@ export class OfficeSim {
     else if (r.active && r.desk !== null) r.mode = "work";
   }
 
-  /** The robot's next job: fetch a missed paper, or dock. */
+  /** The robot's next job: fetch a missed paper, clean floor mess, tidy fallen cairn stones, dock, or inspect curiosities. */
   private decideRobot(): void {
     const r = this.robot;
     if (!r || r.mode !== "idle") return;
@@ -1663,9 +1934,49 @@ export class OfficeSim {
         this.routeRobot({ x: paper.x, y: paper.y });
         return;
       }
+      const mess = this.nearestMess(r);
+      if (mess) {
+        r.fetchMess = mess;
+        this.routeRobot({ x: mess.x, y: mess.y });
+        return;
+      }
+      if (this.cairn.fallenStones.length > 0 && this.t - this.cairn.fallAt > 25) {
+        const s = this.spot("cairn");
+        if (s) {
+          r.curiosity = "cairn";
+          this.routeRobot(s.at);
+          return;
+        }
+      }
     }
     const home = this.dock();
-    if (r.desk === null && Math.abs(r.x - home.x) < 0.5 && Math.abs(r.y - home.y) < 0.5) return;
+    if (r.desk === null && Math.abs(r.x - home.x) < 0.5 && Math.abs(r.y - home.y) < 0.5) {
+      if (!r.active && !this.night && !this.calm && this.floor.desks.length) {
+        if (--r.curiosityCd <= 0) {
+          r.curiosityCd = 700 + Math.floor(this.rnd() * 500);
+          const roll = this.rnd();
+          if (roll < 0.38 && this.cat && this.cat.perch === null) {
+            r.curiosity = "cat";
+            this.routeRobot({ x: this.cat.x, y: this.cat.y + 8 });
+          } else if (roll < 0.72 && this.cairn.stones >= 4) {
+            const s = this.spot("cairn");
+            if (s) {
+              r.curiosity = "cairn";
+              this.routeRobot(s.at);
+            }
+          } else if (this.floor.plants.length) {
+            const pi = Math.floor(this.rnd() * this.floor.plants.length);
+            const at = this.plantSpot(pi);
+            if (at) {
+              r.curiosity = "plant";
+              r.curiosityPlant = pi;
+              this.routeRobot(at);
+            }
+          }
+        }
+      }
+      return;
+    }
     if (!this.floor.desks.length) {
       r.x = home.x;
       r.y = home.y;
@@ -1674,9 +1985,25 @@ export class OfficeSim {
     }
     r.desk = null;
     r.fetch = null;
+    r.fetchMess = null;
+    r.curiosity = null;
     r.windup = null;
     r.path = this.robotPath(home);
     r.mode = "walk";
+  }
+
+  private nearestMess(r: Pt): Mess | null {
+    let best: Mess | null = null;
+    let bd = Infinity;
+    for (const m of this.messes) {
+      if (m.state !== "floor") continue;
+      const d = Math.abs(m.x - r.x) + Math.abs(m.y - r.y);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    return best;
   }
 
   private routeRobot(to: Pt): void {
@@ -1724,7 +2051,23 @@ export class OfficeSim {
     if (!d) return;
     const home = w.spot === "seat" ? d.seat : d.side;
     if (w.say && this.t - w.say.t0 > SAY_FRAMES) w.say = null;
+    if (w.bumpCd > 0) w.bumpCd--;
     if (w.mode === "walk") {
+      if (!this.calm && w.bumpCd <= 0 && this.messes.length < 5) {
+        // Walking past an overloaded desk can flutter a couple of sheets loose.
+        const crowded = this.floor.desks.find((od) => od.paper >= 7 && Math.abs(w.x - od.cx) < 24 && Math.abs(w.y - od.cy) < 20);
+        if (crowded && this.rnd() < 0.012) {
+          w.bumpCd = 360;
+          w.say = { text: "OOPS!", t0: this.t };
+          for (let i = 0; i < 2; i++) {
+            this.spawnMess("paper", crowded.cx - 8, crowded.cy - 4, crowded.cx - 6 + (this.rnd() - 0.5) * 14, crowded.aisleY - 2 + this.rnd() * 4, 8, 20, "#f3eedf", crowded.index);
+          }
+        } else if (w.errand?.k === "coffee" && w.homeward && this.rnd() < 0.0025) {
+          w.bumpCd = 420;
+          w.say = { text: "HOT!", t0: this.t };
+          this.spawnMess("spill", w.x, w.y + 1, w.x, w.y + 1, 0, 0, "#5a321a", null);
+        }
+      }
       if (!this.walkOn(w)) return;
       if (w.homeward) {
         w.mode = w.spot === "seat" ? "sit" : "stay";
@@ -1756,6 +2099,25 @@ export class OfficeSim {
       }
     }
     if (--w.timer > 0) return;
+    // Finishing a printer unjam bonk -> now carry the printout to its destination desk.
+    if (w.errand?.k === "unjam") {
+      const project = w.errand.project;
+      this.printerJammed = false;
+      w.say = { text: "FIXED!", t0: this.t };
+      const pi = this.projects.findIndex((p) => p.id === project);
+      const desk = this.floor.desks.find((x) => x.index === pi);
+      const from = this.spot("printer");
+      if (!desk || !from) {
+        w.errand = { k: "deliver", project };
+        w.timer = 40;
+        return;
+      }
+      w.errand = { k: "deliver", project };
+      w.path = route(w, { x: desk.side.x, y: desk.side.y }, from, desk);
+      w.via = { aisleY: desk.aisleY, laneX: desk.laneX };
+      w.mode = "walk";
+      return;
+    }
     const atHome = Math.abs(w.x - home.x) < 0.5 && Math.abs(w.y - home.y) < 0.5;
     if (!atHome) {
       // Back from an errand, by the walkway that reached it.
@@ -1765,7 +2127,30 @@ export class OfficeSim {
       w.homeward = true;
       return;
     }
-    // An errand: coffee, the water cooler, a planter that needs water, or a colleague's desk.
+    // Seated micro-breaks (chair spin or stretch), plus overdue coffee bias.
+    if (w.mode === "sit") {
+      const breakRoll = this.rnd();
+      if (breakRoll < 0.1) {
+        w.spinAt = this.t;
+        w.timer = this.sitTime();
+        return;
+      }
+      if (breakRoll < 0.18) {
+        w.stretchUntil = this.t + 100;
+        w.say = { text: "PHEW", t0: this.t };
+        w.timer = this.sitTime();
+        return;
+      }
+      if (d.project.cards.some((c) => c.overdue) && this.rnd() < 0.45) {
+        const coffee = this.spot("coffee");
+        if (coffee) {
+          w.say = { text: "COFFEE...", t0: this.t };
+          this.sendTo(w, coffee.at, this.walkway(coffee, d), { k: "coffee" });
+          return;
+        }
+      }
+    }
+    // An errand: coffee, the water cooler, a planter that needs water, cairn stone, or a colleague's desk.
     const roll = this.rnd();
     const others = this.floor.desks.filter((x) => x.index !== d.index);
     const plants = this.floor.plants.length;
@@ -1782,7 +2167,7 @@ export class OfficeSim {
       this.sendTo(w, s.at, this.walkway(s, d), s.kind === "coffee" ? { k: "coffee" } : { k: "chat", text: this.rnd() < 0.5 ? this.gossip() : "" });
     } else {
       const o = others[Math.floor(this.rnd() * others.length)];
-      this.sendTo(w, { x: o.cx - Math.round(26 * (this.floor.zoom / 2)), y: o.cy + 6 }, o, { k: "visit" });
+      this.sendTo(w, { x: o.cx - Math.round(26 * (this.floor.zoom / 2)), y: o.cy + 6 }, o, { k: "visit", desk: o.index });
     }
   }
 
@@ -1834,6 +2219,10 @@ export class OfficeSim {
     }
     const j = this.janitor;
     if (j && lx >= j.x - 6 * k && lx <= j.x + 6 * k && ly >= j.y - 24 * k && ly <= j.y + 2) return { k: "janitor" };
+    for (let i = this.messes.length - 1; i >= 0; i--) {
+      const m = this.messes[i];
+      if (m.state === "floor" && Math.abs(lx - m.x) <= 6 && Math.abs(ly - m.y) <= 5) return { k: "mess", id: m.id };
+    }
     const desk = [...this.floor.desks].reverse().find((d) => inRect(d.hit, lx, ly));
     if (desk) return { k: "desk", desk };
     const F = this.floor;
@@ -1857,6 +2246,7 @@ export class OfficeSim {
     if (inRect(F.lightSwitch, lx, ly, 3)) return { k: "lights" };
     const win = F.windows.findIndex((r) => inRect(r, lx, ly, 1));
     if (win >= 0) return { k: "window", i: win };
+    if (F.rug && inRect(F.rug, lx, ly)) return { k: "rug" };
     return null;
   }
 
@@ -1932,9 +2322,51 @@ export class OfficeSim {
         this.tapCairn();
         return;
       case "printer":
+        if (this.printerJammed) {
+          const s = this.spot("printer");
+          const w = s && !this.calm ? this.idleWorker(s.at) : null;
+          if (w && s) this.sendTo(w, s.at, s, { k: "print", project: "" });
+          else {
+            this.printerJammed = false;
+            this.printerBonkAt = this.t;
+          }
+          return;
+        }
         // A test page: it prints, and nobody comes for it.
         if (!this.printing) this.printing = { project: "", t0: this.t };
         return;
+      case "mess": {
+        const m = this.messes.find((x) => x.id === h.id && x.state === "floor");
+        if (!m) return;
+        const r = this.robot;
+        if (r && !r.active && !this.night && r.mode === "idle") {
+          r.fetchMess = m;
+          this.routeRobot({ x: m.x, y: m.y });
+          return;
+        }
+        const w = !this.calm ? this.idleWorker(m) : null;
+        const d = w && this.deskFor(w);
+        if (w && d) {
+          const near = this.nearestDesk(m) ?? d;
+          this.sendTo(w, { x: m.x, y: m.y }, near, { k: "tidy", messId: m.id });
+          return;
+        }
+        this.messes.splice(this.messes.indexOf(m), 1);
+        this.pops.push({ x: m.x, y: m.y, t0: this.t, label: "TIDY!" });
+        return;
+      }
+      case "rug": {
+        const rug = this.floor.rug;
+        if (rug && this.cat) {
+          this.cat.perch = null;
+          this.cat.bed = null;
+          this.cat.stroll = null;
+          this.cat.rugNap = true;
+          this.cat.path = this.freePath(this.cat, { x: Math.round(rug.x + rug.w / 2), y: Math.round(rug.y + rug.h / 2) });
+          this.cat.mode = "walk";
+        }
+        return;
+      }
       case "janitor":
         if (this.janitor) this.janitor.say = { text: CLEANER_LINES[Math.floor(this.rnd() * CLEANER_LINES.length)], t0: this.t };
         return;
@@ -2150,12 +2582,22 @@ export class OfficeSim {
         return { text: `WATER COOLER · ${tap} FOR A CHAT`, rect: null };
       case "cairn": {
         const c = this.cairn;
+        if (this.cairnFalling && c.stones < CAIRN_MAX && !c.nudged) {
+          return { text: `CAIRN · WOBBLING! · ${tap} TO STEADY · BEST ${c.best}`, rect: null };
+        }
         if (this.cairnFalling || this.t - c.fallAt < CAIRN_FALL) return { text: `CAIRN · ${this.t - c.fallAt < CAIRN_FALL ? "TOPPLED!" : "WOBBLING..."} · BEST ${c.best}`, rect: null };
         if (this.t - c.swayAt < CAIRN_SWAY) return { text: `CAIRN · WOBBLING... · ${c.stones} STONES`, rect: null };
         return { text: `CAIRN · ${c.stones} STONES · BEST ${c.best} · ${tap} TO ADD ONE`, rect: null };
       }
       case "printer":
-        return { text: this.printing ? "PRINTER · PRINTING..." : "PRINTER · NEW NOTES PRINT HERE", rect: null };
+        return { text: this.printerJammed ? `PRINTER · JAMMED! · ${tap} TO FIX` : this.printing ? "PRINTER · PRINTING..." : "PRINTER · NEW NOTES PRINT HERE", rect: null };
+      case "mess": {
+        const m = this.messes.find((x) => x.id === h.id);
+        const what = m?.kind === "mug" ? "KNOCKED MUG" : m?.kind === "spill" ? "COFFEE SPILL" : "LOOSE PAPER";
+        return { text: `${what} · ${tap} TO TIDY`, rect: null };
+      }
+      case "rug":
+        return { text: `WOVEN RUG · ${tap} TO CALL THE CAT`, rect: null };
       case "plant":
         return { text: `${this.plantLabel(h.i)} · ${tap} TO WATER`, rect: null };
       case "janitor":
@@ -2165,7 +2607,7 @@ export class OfficeSim {
       case "lights":
         return { text: `LIGHTS ${this.lightsOn ? "ON" : "OFF"} · ${tap} TO SWITCH`, rect: null };
       case "window": {
-        const outside = this.blinds.has(h.i) ? "BLINDS DOWN" : this.season === "snow" ? "SNOWING" : this.season === "leaves" ? "LEAVES FALLING" : this.daylight > 0 ? "SUNNY" : "STARRY";
+        const outside = this.blinds.has(h.i) ? "BLINDS DOWN" : this.season === "snow" ? "SNOWING" : this.raining ? "RAINING" : this.season === "leaves" ? "LEAVES FALLING" : this.daylight > 0 ? "SUNNY" : "STARRY";
         return { text: `WINDOW · ${outside} · ${tap} FOR THE BLINDS`, rect: null };
       }
       case "robot": {

@@ -10,6 +10,7 @@ One commit per phase. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 2 | Critical gameplay bug & loop fixes across all 10 playable games + regression tests | done |
 | 3 | World generation rework & Basecamp / A Little Fire differentiation | done |
 | 4 | "The Workspace" sprite-stacked visual realism pass & sim polish | done |
+| 5 | "The Workspace" living office — 2× voxel carry props, voxel cairn, & emergent events | done |
 
 ---
 
@@ -92,3 +93,18 @@ One commit per phase. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
   - Multi-tone oak planks with grain + staggered joints + baseboard AO + detailed woven rug + sunlit dust motes.
   - Baked architectural back wall with wainscoting, subtle corner shadows, and recessed windows with exterior skyline/trees + sky gradient.
   - Two-layer contact + directional sun shadows, and warm desk-lamp + cool screen-blue night pools in `nightMap`.
+
+---
+
+## Phase 5 — "The Workspace" Living Office (Voxel Carry Props, Voxel Cairn & Emergent Events)
+
+- [x] **2× Voxel Carry Props & Raised Forearm Pose (`shared/arcade/workspace/models.ts`, `render.ts`)**
+  - Added raised-forearm `carrying` pose in `buildPerson(look, sitting, carrying)`.
+  - Added 2× `OFFICE_STYLE` carried models: `CARRY_MUG`, `CARRY_CAN`, `CARRY_PAPER`, `CARRY_STONE`, `CARRY_BROOM`.
+  - Rendered carried props using facing-aware hand anchors `(dx, dy)`, stride bob, and front/back occlusion so walking away tucks items naturally behind the character.
+- [x] **2× Voxel River-Stone Cairn (`shared/arcade/workspace/models.ts`, `sim.ts`, `render.ts`)**
+  - Added `CAIRN_STONE_MODELS` (10 rounded mineral stones matching index dimensions & heights) rendered via `stack()`.
+  - Added placement toss arcs from the worker's hands, sand dust puffs, dynamic leaning shadows, bouncing toppled `fallenStones` tidied by the robot/cleaner, and a one-per-wobble steady nudge (`PHEW!`) for non-max stacks.
+- [x] **Emergent Living Office Events (`shared/arcade/workspace/sim.ts`, `render.ts`)**
+  - Cat bats desk mugs onto the aisle (`"MEOW"` / `"HEY!"`) leaving spills; walking past overloaded stacks (`paper >= 7`) flutters sheets loose; coffee carries occasionally stumble (`"HOT!"`); floor messes (`Mess`) clean up via robot, janitor, or tap-to-tidy without affecting paper-toss stats.
+  - Added printer jams with `"C'MON..."` side-bonk unjamming (`"FIXED!"`), 2-beat project check-in visits, seated chair spins & stretch breaks, rug tap calling the cat for a nap, idle robot curiosities (inspect cat, admire cairn, mist plant), and seeded rainy weather (`isRainyAt`) + passing cloud shadows.

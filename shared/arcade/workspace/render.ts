@@ -13,8 +13,8 @@ import type { Model } from "../pixel/models";
 import { rgb } from "../pixel/terrain";
 import { CONTRACTOR, type OfficeCard } from "./data";
 import { CAIRN_TRAY, COL_HEAD, type Desk, type Rect } from "./layout";
-import { buildDesk, buildPerson, BIN, CAT, CAT_ASLEEP, CHAIR, COFFEE, COOLER, deskKey, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, PRINTER, ROBOT } from "./models";
-import { CAIRN_FALL, CAIRN_SWAY, cairnHeight, cairnStone, planterKind, cleanerLook, CLOCK_ZOOM, lookKey, PARTY_FRAMES, PRINT_FRAMES, type Janitor, type OfficeSim, type Robot, type Worker } from "./sim";
+import { buildDesk, buildPerson, BIN, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, CAT, CAT_ASLEEP, CHAIR, COFFEE, COOLER, deskKey, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, PRINTER, ROBOT } from "./models";
+import { CAIRN_FALL, CAIRN_SWAY, cairnStone, planterKind, cleanerLook, CLOCK_ZOOM, lookKey, PARTY_FRAMES, PRINT_FRAMES, type Janitor, type OfficeSim, type Robot, type Worker } from "./sim";
 
 const BG = "#10131c";
 const WALL = "#3a4258";
@@ -89,7 +89,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const W = sim.area.w;
     const H = Math.max(1, sim.area.h - F.wall.h);
     const level = Math.round(day * 20) / 20;
-    const key = `${W}x${H}|${level}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${F.plants.map((p) => p.x).join(",")}|${F.rug ? `${F.rug.y},${F.rug.h}` : ""}|${F.cairn.x},${F.cairn.y}`;
+    const key = `${W}x${H}|${level}|${sim.raining ? 1 : 0}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${F.plants.map((p) => p.x).join(",")}|${F.rug ? `${F.rug.y},${F.rug.h}` : ""}|${F.cairn.x},${F.cairn.y}`;
     if (this.floorImg?.key === key) return this.floorImg.img;
     const px = new Uint8Array(W * H * 4);
     const fillRgb = (x: number, y: number, w: number, h: number, c: readonly [number, number, number], alpha = 1) => {
@@ -198,12 +198,13 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       }
     }
 
-    // Sunlight from each window, falling forward and to the right.
-    if (level > 0) {
+    // Sunlight from each window, falling forward and to the right (softened on rainy days).
+    const beamLevel = sim.raining ? level * 0.45 : level;
+    if (beamLevel > 0) {
       const sunRgb = rgb(SUN);
       for (const [wi, w] of F.windows.entries()) {
         if (sim.blinds.has(wi)) continue;
-        for (let i = 0; i < 26; i++) fillRgb(w.x + 2 + i, i * 3, w.w - 4, 3, sunRgb, 0.16 * level * (1 - i / 26));
+        for (let i = 0; i < 26; i++) fillRgb(w.x + 2 + i, i * 3, w.w - 4, 3, sunRgb, 0.16 * beamLevel * (1 - i / 26));
       }
       // A planter standing in a window's light throws its shadow into the beam, slanting the same way.
       const base = F.plants.length ? F.plants[0].y - F.wall.h : 0;
@@ -212,7 +213,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         if (!F.windows.some((w, wi) => !sim.blinds.has(wi) && p.x >= w.x && p.x < w.x + w.w)) return;
         const half = pi % 2 ? 4 : 3;
         for (let yy = 0; yy < 36; yy += 2) {
-          fillRgb(Math.round(p.x - half + (base + yy) / 3 - base / 3), base + yy, half * 2, 2, shadeRgb, 0.2 * level * (1 - yy / 36));
+          fillRgb(Math.round(p.x - half + (base + yy) / 3 - base / 3), base + yy, half * 2, 2, shadeRgb, 0.2 * beamLevel * (1 - yy / 36));
         }
       });
     }
@@ -560,8 +561,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
   /** Flip cards for HH:MM: lighter top halves, a split line and hinges, each card on its own shadow. */
   /**
-   * The office cairn at its base (x, y): stones from wide to small, a sway after each stone past five
-   * that grows into a fall or dies away, and the fallen stones scattered round it for a while.
+   * The office cairn at its base (x, y): 2x voxel river stones from broad base to tiny pebble,
+   * placement toss arc, dynamic leaning shadow, sand puff, bouncing toppled stones, and new-best shimmer.
    * Note: the sand garden tray itself is baked into `floorMap()`.
    */
   private drawCairn(x: number, y: number): void {
@@ -573,46 +574,64 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     let amp = 0;
     if (!sim.calm && swayAge < CAIRN_SWAY) amp = c.falls ? 0.6 + 2.4 * (swayAge / CAIRN_SWAY) : 1.6 * (1 - swayAge / CAIRN_SWAY);
     const lean = amp * Math.sin(swayAge / 4);
-    // Just placed: the new top stone drops the last pixel or two.
-    const settle = sim.t - c.placedAt < 6 ? Math.round((6 - (sim.t - c.placedAt)) / 3) : 0;
-    this.rect(x - 8, y - 1, 16, 2, INK, 0.18);
-    let top = y;
+    const tossAge = sim.t - c.placedAt;
+    // Dynamic ground shadow expanding with stack height and wobble lean.
+    this.rect(Math.round(x - 6 + Math.max(-2, Math.min(4, lean))), y - 1, 11 + Math.min(7, c.stones), 2, INK, 0.22);
+
+    let top = 0;
     for (let i = 0; i < c.stones; i++) {
       const s = cairnStone(i);
       const up = c.stones > 1 ? i / (c.stones - 1) : 0;
-      const sx = Math.round(x + s.dx + lean * up * up - s.w / 2);
-      const sy = top - s.h - (i === c.stones - 1 ? settle : 0);
-      this.stone(sx, sy, s.w, s.h, s.color);
-      top -= s.h;
+      let sx = Math.round(x + s.dx + lean * up * up);
+      let sy = Math.round(y - top);
+      const ang = (((i * 29 + 7) % 11) - 5) * 0.035 + (i === c.stones - 1 ? lean * 0.04 : 0);
+      if (i === c.stones - 1 && !sim.calm && tossAge >= 0 && tossAge < 12) {
+        if (c.tossFrom) {
+          const f = tossAge / 12;
+          const fx = sim.sx(c.tossFrom.x);
+          const fy = sim.sy(c.tossFrom.y) - 8;
+          sx = Math.round(fx + (sx - fx) * f);
+          sy = Math.round(fy + (sy - fy) * f - Math.sin(f * Math.PI) * 9);
+        } else {
+          sy -= Math.round((12 - tossAge) / 4);
+        }
+      }
+      const sm = this.atlas(`cairn:${i}`, () => CAIRN_STONE_MODELS[Math.min(i, CAIRN_STONE_MODELS.length - 1)]);
+      this.stack(sm, sx, sy, ang, { k: 1 });
+      top += s.h;
     }
-    // Fallen stones: they tumble out in short arcs, lie a while, then fade as someone tidies them away.
-    if (fallAge < CAIRN_FALL) {
-      let h = cairnHeight(c.stones);
-      for (let j = 0; j < c.fallen; j++) {
-        const s = cairnStone(c.stones + j);
-        const side = j % 2 ? 1 : -1;
-        const tx = x + side * (9 + ((j * 7) % 13)) + (c.stones + j) % 3;
-        const ty = y + 2 + ((j * 5) % 5);
-        const f = sim.calm ? 1 : Math.min(1, fallAge / (14 + j * 2));
-        const fromY = y - h - s.h;
-        const arc = Math.sin(f * Math.PI) * (5 + j);
-        const px = Math.round(x + (tx - x) * f - s.w / 2);
-        const py = Math.round(fromY + (ty - fromY) * f - arc);
-        const fade = fallAge > CAIRN_FALL - 30 ? (CAIRN_FALL - fallAge) / 30 : 1;
-        this.stone(px, py - s.h + 2, s.w, s.h, s.color, fade);
-        h += s.h;
+
+    // Little sand/dust puff when a stone seats or topples.
+    const dustAge = sim.t - c.dustAt;
+    if (!sim.calm && dustAge >= 0 && dustAge < 18) {
+      const a = 0.55 * (1 - dustAge / 18);
+      for (let d = -1; d <= 1; d += 2) {
+        this.px(x + d * (6 + Math.floor(dustAge * 0.35)), y - 1 - Math.floor(dustAge * 0.15), "#e6dbc0", 1, a);
       }
     }
-  }
 
-  /** One flat stone: a lit top edge and a dark underside, corners rounded off. */
-  private stone(x: number, y: number, w: number, h: number, color: string, alpha = 1): void {
-    const dark = lerpHex(color, "#1a1a1a", 0.45);
-    this.rect(x + 1, y, w - 2, h, dark, alpha);
-    this.rect(x, y + 1, w, h - 2, dark, alpha);
-    this.rect(x + 1, y + 1, w - 2, h - 2, color, alpha);
-    // Lit from the top left, like the room.
-    this.rect(x + 2, y + 1, Math.max(1, w - 5), 1, lerpHex(color, "#ffffff", 0.35), alpha);
+    // Quiet golden shimmer on a new cairn height record.
+    const bestAge = sim.t - c.newBestAt;
+    if (!sim.calm && bestAge >= 0 && bestAge < 70) {
+      this.circle(x, y - top - 2, 2 + Math.sin(bestAge / 6), "#ffe066", 0.55 * (1 - bestAge / 70));
+      if (bestAge < 50) this.textC(`BEST ${c.best}!`, x, y - top - 11 - Math.floor(bestAge * 0.12), "#ffe066", 1, INK);
+    }
+
+    // Scattered toppled stones bouncing across the sand tray/floor until tidied.
+    if (c.fallenStones.length > 0 && fallAge < CAIRN_FALL) {
+      const fade = fallAge > CAIRN_FALL - 24 ? (CAIRN_FALL - fallAge) / 24 : 1;
+      for (const fs of c.fallenStones) {
+        const f = sim.calm ? 1 : Math.min(1, fs.t / Math.max(1, fs.dur));
+        const arc = sim.calm || f >= 1 ? 0 : Math.abs(Math.sin(f * Math.PI * 1.5)) * (1 - f * 0.45) * 6;
+        const px = Math.round(sim.sx(fs.sx) + (sim.sx(fs.tx) - sim.sx(fs.sx)) * f);
+        const py = Math.round(sim.sy(fs.sy) + (sim.sy(fs.ty) - sim.sy(fs.sy)) * f - arc);
+        const sm = this.atlas(`cairn:${fs.idx}`, () => CAIRN_STONE_MODELS[Math.min(fs.idx, CAIRN_STONE_MODELS.length - 1)]);
+        if (fade > 0.4) {
+          this.shadow(sm, px, py, fs.ang, 1, 1, 0.22 * fade, 1);
+          this.stack(sm, px, py, fs.ang, { k: 1 });
+        }
+      }
+    }
   }
 
   private drawFlipClock(cx: number, cy: number, W: number, maxH: number): void {
@@ -740,7 +759,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.clip(a.x, a.y, a.w, a.h, () => {
       this.image(this.floorMap(day), ox, oy + F.wall.h);
       this.image(this.wallMap(day), ox, oy);
-      if (sim.season) {
+      if (sim.season || sim.raining) {
         F.windows.forEach((w, i) => {
           if (!sim.blinds.has(i)) this.drawWeather(ox + w.x, oy + w.y, w.w, w.h);
         });
@@ -750,8 +769,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       if (!sim.clockShown) this.drawClock(ox + F.clock.x, oy + F.clock.y);
       this.drawLightSwitch(ox + F.lightSwitch.x, oy + F.lightSwitch.y, F.lightSwitch.w, F.lightSwitch.h);
 
-      // Sunlit dust motes drifting lazily through open window sunbeams.
-      if (day > 0.3 && !sim.calm) {
+      // Sunlit dust motes drifting lazily through open window sunbeams (or slow cloud shadow passing).
+      if (day > 0.3 && !sim.calm && !sim.raining) {
         for (const [wi, w] of F.windows.entries()) {
           if (sim.blinds.has(wi)) continue;
           for (let i = 0; i < 2; i++) {
@@ -760,6 +779,11 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
             const my = Math.round(oy + F.wall.h + 4 + age);
             this.px(mx, my, "#fff6d6", 1, (0.28 + 0.14 * Math.sin(sim.t / 12 + i)) * day);
           }
+        }
+        const cycle = sim.t % 1200;
+        if (cycle < 220) {
+          const cx = Math.round(ox - 50 + (cycle / 220) * (a.w + 90));
+          this.rect(cx, oy + F.wall.h + 8, 46, 34, INK, 0.08 * day);
         }
       }
 
@@ -787,11 +811,38 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
             this.stack(m, ox + x, oy + y, 0, { k: 1 });
           },
         });
+      // Printer (shakes gently when being bonked for a jam).
+      const prShake = sim.t - sim.printerBonkAt >= 0 && sim.t - sim.printerBonkAt < 28 && !sim.calm ? (sim.t % 4 < 2 ? 1 : -1) : 0;
       prop(this.atlas("coffee", () => COFFEE), F.coffee.x, F.coffee.y);
       prop(this.atlas("cooler", () => COOLER), F.cooler.x, F.cooler.y);
       prop(this.atlas("bin", () => BIN), F.bin.x, F.bin.y);
-      prop(this.atlas("printer", () => PRINTER), F.printer.x, F.printer.y);
+      prop(this.atlas("printer", () => PRINTER), F.printer.x + prShake, F.printer.y);
       items.push({ y: F.cairn.y, draw: () => this.drawCairn(ox + F.cairn.x, oy + F.cairn.y) });
+      // Transient floor messes: knocked mugs, loose desk sheets, coffee spills.
+      for (const m of sim.messes) {
+        const f = m.state === "fly" && m.dur > 0 ? Math.min(1, m.t / m.dur) : 1;
+        const arc = m.state === "fly" ? Math.sin(f * Math.PI) * m.arcH : 0;
+        const mx = Math.round(ox + m.x);
+        const my = Math.round(oy + m.y - arc);
+        items.push({
+          y: m.kind === "spill" ? m.y - 0.8 : m.y + 0.55,
+          draw: () => {
+            if (m.kind === "spill") {
+              this.rect(mx - 4, my - 2, 8, 4, "#4a2713", 0.72);
+              this.rect(mx - 2, my - 1, 5, 2, "#6b3e22", 0.78);
+              return;
+            }
+            if (m.kind === "paper") {
+              this.rect(mx - 2, my - 1, 4, 3, "#ddd5bf");
+              this.rect(mx - 2, my - 2, 4, 2, "#f3eedf");
+              return;
+            }
+            const mug = this.atlas("carry-mug", () => CARRY_MUG);
+            this.shadow(mug, mx, oy + m.y, 0.9, 1, 1, 0.25, 1);
+            this.stack(mug, mx, my, m.state === "fly" ? m.t * 0.25 : 0.9, { k: 1 });
+          },
+        });
+      }
       // Planters alternate tall snake-plants and bushy pothos down the row, every third a bonsai; a touch makes one sway.
       F.plants.forEach((p, i) => {
         const age = sim.t - (sim.plantTouched.get(i) ?? -999);
@@ -864,11 +915,20 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     });
   }
 
-  /** What's outside: snowflakes drifting down, or leaves blowing past. */
+  /** What's outside: snowflakes drifting down, rain streaks, or leaves blowing past. */
   private drawWeather(x: number, y: number, w: number, h: number): void {
     const season = this.sim.season;
-    if (!season) return;
+    const rain = this.sim.raining;
+    if (!season && !rain) return;
     const t = this.sim.t;
+    if (rain) {
+      for (let i = 0; i < 6; i++) {
+        const ry = Math.floor((i * 23 + t * 1.1) % h);
+        const rx = x + Math.max(1, Math.min(w - 2, (i * 9 + x * 5 - ry) % (w - 2)));
+        this.rect(rx, y + ry, 1, 2, "#b4dcff", 0.55);
+      }
+      return;
+    }
     const n = season === "snow" ? 7 : 3;
     for (let i = 0; i < n; i++) {
       const speed = season === "snow" ? 0.18 + (i % 3) * 0.07 : 0.35 + (i % 2) * 0.15;
@@ -949,64 +1009,81 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       },
     });
     // The chair is drawn just in front of whoever sits in it, so its back hides theirs.
+    const spinAge = sim.t - ([...sim.workers.values()].find((w) => w.desk === d.index && w.spot === "seat")?.spinAt ?? -999);
+    const chairAng = !sim.calm && spinAge >= 0 && spinAge < 36 ? (spinAge / 36) * Math.PI * 2 : 0;
     items.push({
       y: d.seat.y + 0.25,
       draw: () => {
-        this.drawTwoShadow(chair, ox + d.seat.x, oy + d.seat.y + 1, 0, 2 * s, 2 * s, s);
-        this.stack(chair, ox + d.seat.x, oy + d.seat.y + 1, 0, { k: s });
+        this.drawTwoShadow(chair, ox + d.seat.x, oy + d.seat.y + 1, chairAng, 2 * s, 2 * s, s);
+        this.stack(chair, ox + d.seat.x, oy + d.seat.y + 1, chairAng, { k: s });
       },
     });
   }
 
   private drawWorker(w: Worker, ox: number, oy: number): void {
-    const sitting = w.mode === "sit";
-    const m = this.atlas(`p:${lookKey(w.look)}:${sitting ? 1 : 0}`, () => buildPerson(w.look, sitting));
     const sim = this.sim;
+    const sitting = w.mode === "sit";
     const walking = w.mode === "walk";
     const bob = walking ? (Math.floor(sim.t / 7) % 2) : 0;
-    // A celebration: a few hops.
+    // Celebrations hop; stretch breaks gently lift shoulders; chair spins rotate 360°.
     const hopAge = sim.t - w.hop;
     const hop = !sim.calm && hopAge >= 0 && hopAge < PARTY_FRAMES ? Math.round(Math.abs(Math.sin(hopAge / 5)) * 3) : 0;
-    const ang = walking ? Math.atan2(w.dx, -w.dy) : w.mode === "stay" ? Math.PI : 0;
+    const spinAge = sim.t - w.spinAt;
+    const spinning = sitting && !sim.calm && spinAge >= 0 && spinAge < 36;
+    const stretch = sitting && !sim.calm && sim.t < w.stretchUntil ? 1 + Math.round(Math.sin(((w.stretchUntil - sim.t) / 14) * Math.PI) * 0.8) : 0;
+    const ang = spinning ? (spinAge / 36) * Math.PI * 2 : walking ? Math.atan2(w.dx, -w.dy) : w.mode === "stay" ? Math.PI : 0;
     const x = ox + w.x;
-    const y = oy + w.y - bob - hop;
+    const y = oy + w.y - bob - hop - stretch;
     const z = sim.floor.zoom;
     const s = z / 2;
+
+    const e = w.errand;
+    let propModel: { key: string; model: Model; lift: number; tilt?: number; steam?: boolean; twoHanded?: boolean } | null = null;
+    if (e && !sitting) {
+      if (e.k === "water") propModel = { key: "carry-can", model: CARRY_CAN, lift: Math.round(5.5 * z), tilt: w.mode === "stay" ? 0.35 : 0 };
+      else if (e.k === "deliver") propModel = { key: "carry-paper", model: CARRY_PAPER, lift: Math.round(6 * z), twoHanded: true };
+      else if (e.k === "stack" && !w.homeward && w.mode === "walk") propModel = { key: "carry-stone", model: CARRY_STONE, lift: Math.round(6 * z), twoHanded: true };
+      else if (e.k === "coffee" && w.homeward) propModel = { key: "carry-mug", model: CARRY_MUG, lift: Math.round(5.5 * z), steam: true };
+    }
+    const m = this.atlas(`p:${lookKey(w.look)}:${sitting ? 1 : 0}:${propModel ? 1 : 0}`, () => buildPerson(w.look, sitting, !!propModel));
+
+    const fx = Math.sin(ang);
+    const fy = -Math.cos(ang);
+    const rx = Math.cos(ang);
+    const ry = Math.sin(ang);
+    const drawCarried = () => {
+      if (!propModel) return;
+      const pm = this.atlas(propModel.key, () => propModel.model);
+      const stride = walking && Math.floor(sim.t / 7) % 2 ? 0.8 : 0;
+      const px = Math.round(x + (propModel.twoHanded ? fx * 3.8 * s : rx * 3.8 * s + fx * (2.6 + stride) * s));
+      const py = Math.round(y + (propModel.twoHanded ? fy * 2.6 * s : ry * 2.6 * s + fy * (2.0 + stride) * s) - propModel.lift);
+      this.stack(pm, px, py, ang + (propModel.tilt ?? 0), { k: s });
+      if (propModel.steam && !sim.calm && (sim.t >> 3) % 2) {
+        this.px(px, py - Math.round(6 * s), "#e8ecf4", 1, 0.65);
+      }
+    };
+
+    if (propModel && fy < -0.35) drawCarried();
     this.drawTwoShadow(m, x, oy + w.y, ang, z, z, s);
     this.stack(m, x, sitting ? y - Math.round(1.5 * z) : y, ang, { k: s });
-    // What they carry: a watering can, a printout, or a coffee on the way back.
-    const e = w.errand;
-    if (e && !sitting) {
-      const hx = Math.round(x + 3 * z), hy = Math.round(y - 6 * z);
-      if (e.k === "water") {
-        this.rect(hx, hy, 4, 3, "#5fb86a");
-        this.rect(hx + 4, hy, 2, 1, "#5fb86a");
-        this.rect(hx + 1, hy - 1, 2, 1, "#3f8a4a");
-      } else if (e.k === "deliver") {
-        this.rect(hx - 1, hy - 2, 4, 5, "#f3eedf");
-        this.rect(hx - 1, hy - 2, 4, 1, "#c9c2b2");
-      } else if (e.k === "stack" && !w.homeward && w.mode === "walk") {
-        // A stone for the cairn, on the way there.
-        this.rect(hx, hy, 4, 3, "#a39e94");
-        this.rect(hx + 1, hy, 2, 1, "#c4bfb5");
-      } else if (e.k === "coffee" && w.homeward) {
-        this.rect(hx, hy, 2, 3, "#f2f2f2");
-        if ((sim.t >> 3) % 2) this.rect(hx + 1, hy - 2, 1, 1, "#e8ecf4", 0.6);
-      }
-    }
-    // Working late: a mug steaming beside the keyboard.
+    if (propModel && fy >= -0.35) drawCarried();
+
+    // Working late / overdue pressure: a mug steaming beside the keyboard + subtle typing sparks.
     if (w.late && sitting) {
       const d = sim.deskFor(w);
       if (d) {
         const mx = Math.round(ox + d.cx + 3.5 * z), my = Math.round(oy + d.cy - 5.5 * z);
         for (let i = 0; i < 2; i++) this.rect(mx + ((sim.t >> 4) + i) % 2, my - 2 - ((sim.t / 6 + i * 4) % 6), 1, 1, "#e8ecf4", 0.6);
+        if (!sim.calm && (sim.t + d.index * 5) % 18 < 3) {
+          this.px(Math.round(ox + d.cx - 1 + ((sim.t >> 2) % 3)), Math.round(oy + d.cy - 5 * z), "#ffe066", 1, 0.75);
+        }
       }
     }
   }
 
   private drawJanitor(j: Janitor, ox: number, oy: number): void {
     const sim = this.sim;
-    const m = this.atlas("cleaner", () => buildPerson(cleanerLook(), false));
+    const m = this.atlas("cleaner:carry", () => buildPerson(cleanerLook(), false, true));
     const walking = j.mode !== "sweep";
     const bob = walking ? Math.floor(sim.t / 7) % 2 : 0;
     const ang = walking ? Math.atan2(j.dx, -j.dy) : Math.PI;
@@ -1014,12 +1091,21 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const s = z / 2;
     const x = ox + j.x;
     const y = oy + j.y - bob;
+    const sweep = j.mode === "sweep" && !sim.calm ? Math.sin(sim.t / 6) * 0.45 : 0;
+    const fy = -Math.cos(ang);
+    const fx = Math.sin(ang);
+    const rx = Math.cos(ang);
+    const ry = Math.sin(ang);
+    const drawBroom = () => {
+      const bm = this.atlas("carry-broom", () => CARRY_BROOM);
+      const bx = Math.round(x + rx * 3.8 * s + fx * 3.2 * s);
+      const by = Math.round(y + ry * 2.5 * s + fy * 2.4 * s);
+      this.stack(bm, bx, by, ang + sweep, { k: s });
+    };
+    if (fy < -0.35) drawBroom();
     this.drawTwoShadow(m, x, oy + j.y, ang, z, z, s);
     this.stack(m, x, y, ang, { k: s });
-    // A broom: the handle in hand, bristles swishing on the floor while sweeping.
-    const sweep = j.mode === "sweep" && !sim.calm ? Math.round(Math.sin(sim.t / 6) * z) : 0;
-    this.line(Math.round(x + 3 * z), Math.round(y - 7 * z), Math.round(x + 5 * z + sweep), oy + j.y, "#a87a4c");
-    this.rect(Math.round(x + 4 * z + sweep) - 1, oy + j.y - 1, 5, 2, "#e3c04a");
+    if (fy >= -0.35) drawBroom();
   }
 
   private drawCat(ox: number, oy: number): void {
@@ -1070,7 +1156,11 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (gulp >= 0 && gulp < 40) {
       for (let i = 0; i < 3; i++) this.rect(Math.round(ox + F.cooler.x - 1 + i), Math.round(oy + F.cooler.y - 14 - ((gulp * 0.6 + i * 5) % 14)), 1, 1, "#ffffff", 0.8);
     }
-    if (sim.printing) {
+    if (sim.printerJammed) {
+      this.rect(ox + F.printer.x - 4, oy + F.printer.y - 15, 7, 4, "#f3eedf");
+      this.rect(ox + F.printer.x - 3, oy + F.printer.y - 14, 5, 2, "#d9483b", 0.45);
+      if ((t >> 3) % 2) this.rect(ox + F.printer.x + 5, oy + F.printer.y - 9, 2, 2, "#ff3b30");
+    } else if (sim.printing) {
       const p = Math.min(1, (t - sim.printing.t0) / PRINT_FRAMES);
       const out = Math.round(p * 5);
       this.rect(ox + F.printer.x - 3, oy + F.printer.y - 13 - out, 6, out + 1, "#f3eedf");
@@ -1104,6 +1194,11 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     for (const w of sim.workers.values()) if (w.say && sim.deskFor(w)) talk.push({ text: w.say.text, x: w.x, y: w.y - (w.mode === "sit" ? 11 : 13) * z });
     const j = sim.janitor;
     if (j?.say) talk.push({ text: j.say.text, x: j.x, y: j.y - 13 * z });
+    if (sim.robot?.say) talk.push({ text: sim.robot.say.text, x: sim.robot.x, y: sim.robot.y - 14 * z });
+    if (sim.cat?.say) {
+      const ca = sim.catAt();
+      talk.push({ text: sim.cat.say.text, x: ca.x, y: ca.y - ca.lift - 7 * z });
+    }
     const placed: Rect[] = [];
     for (const s of talk) {
       const text = clip(s.text, 24);
@@ -1233,18 +1328,19 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.rect(x, y - 1, w, 9, INK, 0.75 * fade);
       this.text(f.text, x + 4, y + 1, lerpHex(BG, f.color, fade), 1, null);
     }
-    // Swishes: a ring and a label bursting out of the bin's mouth.
+    // Swishes & tidy/steady pops: a ring and a label.
     for (const pop of sim.pops) {
       const age = sim.t - pop.t0;
       if (age < 0 || age > 40) continue;
       const f = age / 40;
-      const mouth = BIN.h - 1;
+      const mouth = pop.label ? 6 : BIN.h - 1;
       const cy = oy + pop.y - mouth - f * 6;
+      const tag = pop.label ?? "SWISH!";
       this.circle(ox + pop.x, cy, 2 + f * 7, "#ffe066", 0.7 * (1 - f));
-      const w = textWidth("SWISH!") + 6;
+      const w = textWidth(tag) + 6;
       this.rect(ox + pop.x - w / 2 + 1, cy - 16 + 1, w, 9, INK, 0.5 * (1 - f));
       this.rect(ox + pop.x - w / 2, cy - 16, w, 9, "#f4f1e8");
-      this.text("SWISH!", ox + pop.x - w / 2 + 3, cy - 14, INK, 1, null);
+      this.text(tag, ox + pop.x - w / 2 + 3, cy - 14, INK, 1, null);
     }
     // Notes being written: a bubble with moving dots, and a pulse on the desk.
     for (const id of sim.writing) {
