@@ -183,16 +183,26 @@ export class Island {
     this.seed = fnv1a(list.map((p) => p.id).join("|"));
     const rand = mulberry32(this.seed);
     this.wobble = [5 + rand() * 5, rand() * TAU, 3 + rand() * 3, rand() * TAU];
+    const counts = new Array(list.length).fill(0);
+    const seenIdx = new Array(STRETCHES).fill(0);
+    for (let i = 0; i < STRETCHES; i++) {
+      const pi = Math.floor((i * list.length) / STRETCHES);
+      seenIdx[i] = counts[pi]++;
+    }
     this.stretches = Array.from({ length: STRETCHES }, (_, i) => {
-      const p = list[Math.floor((i * list.length) / STRETCHES)];
+      const pi = Math.floor((i * list.length) / STRETCHES);
+      const p = list[pi];
+      const share = Math.max(1, counts[pi] ?? 1);
+      const slot = seenIdx[i] ?? 0;
+      const split = (total: number) => Math.floor((total + (share - 1 - slot)) / share);
       return {
         from: (i * TURNS) / STRETCHES,
         to: ((i + 1) * TURNS) / STRETCHES,
         name: p?.name ?? "",
         accent: p?.accent ?? "#e3a23b",
-        open: p?.tasks.length ?? 0,
-        overdue: p?.tasks.filter((t) => t.overdue).length ?? 0,
-        notes: p?.notes.length ?? 0,
+        open: split(p?.tasks.length ?? 0),
+        overdue: split(p?.tasks.filter((t) => t.overdue).length ?? 0),
+        notes: split(p?.notes.length ?? 0),
       };
     });
     this.spurs = [];

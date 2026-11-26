@@ -11,7 +11,6 @@ import {
   CARD_MODELS,
   CELL,
   CORE_GY,
-  FLOWS,
   PRIO,
   TAGS,
   TOWER_MODELS,
@@ -105,11 +104,11 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
     for (let r = 0; r < CORE_GY; r++) {
       for (let c = lay.minC; c <= lay.maxC; c++) {
-        if (canBuildCore(c, r, s.flow)) fill(lay.coreX + c * cell + Math.floor(cell / 2), lay.topY + r * cell + Math.floor(cell / 2), 1, 1, "#26304d");
+        if (canBuildCore(c, r, s.currentFlow)) fill(lay.coreX + c * cell + Math.floor(cell / 2), lay.topY + r * cell + Math.floor(cell / 2), 1, 1, "#26304d");
       }
     }
     const pad = Math.max(4, Math.round(5 * scale));
-    for (const { a, b } of FLOWS[s.flow].segments) {
+    for (const { a, b } of s.currentFlow.segments) {
       const ax = a.x * scale + lay.coreX, ay = a.y * scale + lay.topY;
       const bx = b.x * scale + lay.coreX, by = b.y * scale + lay.topY;
       const x0 = Math.min(ax, bx) - pad, y0 = Math.min(ay, by) - pad;
@@ -118,8 +117,8 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
       fill(x0, y0, rw, rh, theme.lane);
       fill(x0, y0, rw, 1, theme.edge);
     }
-    for (let d = 6; d < FLOWS[s.flow].len; d += 12) {
-      const p = alongFlow(d, lay, s.flow);
+    for (let d = 6; d < s.currentFlow.len; d += 12) {
+      const p = alongFlow(d, lay, s.currentFlow);
       const cs = Math.cos(p.dir), sn = Math.sin(p.dir);
       for (const [lx, ly] of [[0, -1], [-1, 0], [1, 0], [-2, 1], [2, 1]] as const) {
         fill(p.x + lx * cs - ly * sn, p.y + lx * sn + ly * cs, 1, 1, theme.arrow);
@@ -173,7 +172,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
           this.strokeRect(cx, cy, cell, cell, ok ? "#fff2a0" : "#ff5e8a");
           this.circle(cx + half, cy + half, nextRange, ok ? tg.c : "#ff5e8a", 0.14);
           this.circle(cx + half, cy + half, nextRange, ok ? "#fff2a0" : "#ff5e8a", 0.45, true);
-        } else if (canBuildCore(c, r, s.flow)) {
+        } else if (canBuildCore(c, r, s.currentFlow)) {
           const tg = TAGS[s.picked];
           const ok = s.focus >= tg.cost;
           const rng = tg.range * scale;
@@ -287,9 +286,9 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     if (s.state !== "intro" || (s.t >> 3) & 3) this.text(PixelPainter.clip(fontSafe(wv.name), room), hx + 18, r2Y, wv.accent);
     this.text(leftS, row.rx - leftS.length * 4, r2Y, s.state === "intro" ? "#ffffff" : "#7f8aa6");
     if (s.state === "intro") {
-      const len = FLOWS[s.flow].len;
+      const len = s.currentFlow.len;
       for (let i = 0; i < 5; i++) {
-        const p = alongFlow((s.stateT * 5 + (i * len) / 5) % len, lay, s.flow);
+        const p = alongFlow((s.stateT * 5 + (i * len) / 5) % len, lay, s.currentFlow);
         this.rect(Math.round(p.x) - 1, Math.round(p.y) - 1, 3, 3, wv.accent);
       }
     }

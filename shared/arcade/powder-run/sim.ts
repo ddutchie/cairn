@@ -15,7 +15,8 @@ import type { Priority } from "../../types/domain";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
-import { mulberry32 } from "../pixel/terrain";
+import { fnv1a } from "../pixel/sim-kit";
+import { mulberry32, type BiomeName } from "../pixel/terrain";
 
 export const PIPE_HALF_W = 86;
 export const PIPE_WALL_H = 44;
@@ -136,6 +137,14 @@ export function gradeRun(collected: number, total: number, bails: number): Grade
   return "C";
 }
 
+/** Biome halfpipe width multipliers so each biome feels subtly distinct. */
+const BIOME_WIDTH: Record<BiomeName, number> = {
+  tundra: 1.06,
+  volcano: 0.92,
+  desert: 1.02,
+  tropic: 0.98,
+};
+
 export class PowderRunSim {
   W: number;
   H: number;
@@ -143,6 +152,13 @@ export class PowderRunSim {
   readonly inputMode: InputMode;
   readonly projects: ArcadeProject[];
   rand = mulberry32(42);
+  private bendAmp1 = 10;
+  private bendFreq1 = 0.0028;
+  private bendPh1 = 0;
+  private bendAmp2 = 6;
+  private bendFreq2 = 0.0065;
+  private bendPh2 = 0;
+  private biomeWidthScale = 1;
 
   state: PowderState = "title";
   stateT = 0;
@@ -228,6 +244,34 @@ export class PowderRunSim {
     return RUN_SKIES[this.levelIdx % RUN_SKIES.length];
   }
 
+  /** At least 3 runs even in a 1-project workspace so endless progression stays varied. */
+  get totalRuns(): number {
+    return Math.max(3, this.projects.length);
+  }
+
+  /** Seeded horizontal centerline bend of the halfpipe at downhill coordinate `y`. */
+  chuteCenterX(y: number): number {
+    const taper = clamp((y - 120) / 160, 0, 1);
+    return (
+      (Math.sin(y * this.bendFreq1 + this.bendPh1) * this.bendAmp1 +
+        Math.sin(y * this.bendFreq2 + this.bendPh2) * this.bendAmp2) *
+      taper
+    );
+  }
+
+  /** Biome- and wave-modulated half-width of the halfpipe at `y`. */
+  chuteHalfW(y: number): number {
+    const mod = 1 + 0.05 * Math.sin(y * 0.0042 + this.bendPh1);
+    return clamp(PIPE_HALF_W * this.biomeWidthScale * mod, PIPE_HALF_W * 0.88, PIPE_HALF_W * 1.1);
+  }
+
+  /** Full 3D chute ground elevation at world `(x, y)` incorporating seeded bends & width. */
+  surfaceZ(x: number, y: number): number {
+    const hw = this.chuteHalfW(y);
+    const lx = ((x - this.chuteCenterX(y)) / hw) * PIPE_HALF_W;
+    return Math.max(0, 380 - y * 0.11) + pipeWallZ(lx);
+  }
+
   /** Back-compat: the chain multiplier. */
   get combo(): number {
     return this.chain;
@@ -236,9 +280,18 @@ export class PowderRunSim {
   private buildRun(idx: number): void {
     this.levelIdx = idx;
     const p = this.projects[idx % this.projects.length];
-    this.rand = mulberry32(idx * 9973 + p.name.length * 131 + 7);
+    const runSeed = fnv1a(`${p.id}:${idx}:${p.name}`) || (idx * 9973 + 7);
+    this.rand = mulberry32(runSeed);
+    this.bendAmp1 = 8 + this.rand() * 10;
+    this.bendFreq1 = 0.0022 + this.rand() * 0.0014;
+    this.bendPh1 = this.rand() * Math.PI * 2;
+    this.bendAmp2 = 4 + this.rand() * 5;
+    this.bendFreq2 = 0.0055 + this.rand() * 0.002;
+    this.bendPh2 = this.rand() * Math.PI * 2;
+    this.biomeWidthScale = BIOME_WIDTH[p.biome] ?? 1;
+
     const r = this.rider;
-    Object.assign(r, { x: 0, y: 40, z: pipeHeightAt(0, 40), vx: 0, vy: CRUISE + Math.min(0.8, idx * 0.2), vz: 0, yaw: 0, roll: 0, pitch: 0, air: false, airT: 0, inv: 0 });
+    Object.assign(r, { x: 0, y: 40, z: this.surfaceZ(0, 40), vx: 0, vy: CRUISE + Math.min(0.8, idx * 0.2), vz: 0, yaw: 0, roll: 0, pitch: 0, air: false, airT: 0, inv: 0 });
     this.trick = null;
     this.grinding = null;
     this.launchedFromFeature = false;
@@ -249,7 +302,6 @@ export class PowderRunSim {
     this.heldCount = 0;
     this.heldTitles = [];
     this.runStartCleared = this.cleared.length;
-    this.launchedFromFeature = false;
     this.chain = 0;
     this.bestChain = 0;
     this.collected = 0;
@@ -266,25 +318,27 @@ export class PowderRunSim {
     const notes = p.notes.length ? p.notes : [{ id: "n1", title: "PEAK NOTE" }];
     const span = RUN_LEN - 360;
 
-    // 1. Place centre features first so boulders and gems stay overlap-free.
+    // 1. Place centre features first along the curved chute centerline so boulders and gems stay overlap-free.
     const features: PipeItem[] = [];
     for (let y = 320, i = 0; y < RUN_LEN - 260; y += 380, i++) {
-      const rx = (this.rand() * 2 - 1) * 30;
+      const cx = this.chuteCenterX(y);
+      const rx = (this.rand() * 2 - 1) * 28;
       const feature = ["ramp", "rail", idx > 0 ? "gap" : "big"][(i + idx) % 3];
       if (feature === "rail") {
-        const it: PipeItem = { id: nextId++, kind: "rail", x: rx * 0.7, y, pr: "low", title: "", taken: false };
+        const midCx = this.chuteCenterX(y + RAIL_LEN * 0.5);
+        const it: PipeItem = { id: nextId++, kind: "rail", x: midCx + rx * 0.6, y, pr: "low", title: "", taken: false };
         features.push(it);
         this.items.push(it);
         continue;
       }
       if (feature === "gap") {
-        const ramp: PipeItem = { id: nextId++, kind: "ramp", x: 0, y, pr: "low", title: "", taken: false };
-        const gap: PipeItem = { id: nextId++, kind: "gap", x: 0, y: y + 44, pr: "urgent", title: "", taken: false };
+        const ramp: PipeItem = { id: nextId++, kind: "ramp", x: cx, y, pr: "low", title: "", taken: false };
+        const gap: PipeItem = { id: nextId++, kind: "gap", x: this.chuteCenterX(y + 44), y: y + 44, pr: "urgent", title: "", taken: false };
         features.push(ramp, gap);
         this.items.push(ramp, gap);
         continue;
       }
-      const ramp: PipeItem = { id: nextId++, kind: "ramp", x: rx, y, pr: "low", title: "", taken: false, big: feature === "big" };
+      const ramp: PipeItem = { id: nextId++, kind: "ramp", x: cx + rx, y, pr: "low", title: "", taken: false, big: feature === "big" };
       features.push(ramp);
       this.items.push(ramp);
     }
@@ -292,7 +346,7 @@ export class PowderRunSim {
     const overlapsFeature = (x: number, y: number): boolean =>
       features.some((f) => {
         if (f.kind === "rail") return y >= f.y - 25 && y <= f.y + RAIL_LEN + 35 && Math.abs(x - f.x) < 22;
-        if (f.kind === "gap") return y >= f.y - 24 && y <= f.y + GAP_LEN + 32 && Math.abs(x) < GAP_HALF_W + 10;
+        if (f.kind === "gap") return y >= f.y - 24 && y <= f.y + GAP_LEN + 32 && Math.abs(x - f.x) < GAP_HALF_W + 10;
         return Math.abs(y - f.y) < 56 && Math.abs(x - f.x) < 28;
       });
 
@@ -303,16 +357,21 @@ export class PowderRunSim {
     for (let i = 0; i < count; i++) {
       const task = tasks[i % tasks.length];
       const y = 160 + (i / count) * span;
+      const cx = this.chuteCenterX(y);
+      const hw = this.chuteHalfW(y);
       if (i > 0 && this.rand() < 0.35) side = -side;
-      const x = side * TASK_LINE[task.priority] * PIPE_HALF_W + (this.rand() - 0.5) * 10;
+      const x = cx + side * TASK_LINE[task.priority] * hw + (this.rand() - 0.5) * 10;
       const gem: PipeItem = { id: nextId++, kind: "task", x, y, pr: task.priority, title: task.title, taken: false };
       collectibles.push(gem);
       this.items.push(gem);
       if (task.overdue || (idx >= 2 && i % 4 === 2)) {
         const by = y + 58;
+        const bcx = this.chuteCenterX(by);
+        const bhw = this.chuteHalfW(by);
+        const rel = x - cx;
         const candidates = [
-          clamp(-x * 0.5 + (this.rand() - 0.5) * 24, -PIPE_HALF_W * 0.6, PIPE_HALF_W * 0.6),
-          clamp(x * 0.5, -PIPE_HALF_W * 0.6, PIPE_HALF_W * 0.6),
+          bcx + clamp(-rel * 0.5 + (this.rand() - 0.5) * 24, -bhw * 0.6, bhw * 0.6),
+          bcx + clamp(rel * 0.5, -bhw * 0.6, bhw * 0.6),
         ];
         const cleanX = candidates.find(
           (bx) => !overlapsFeature(bx, by) && !collectibles.some((c) => Math.abs(c.y - by) < 34 && Math.abs(c.x - bx) < 22),
@@ -327,7 +386,9 @@ export class PowderRunSim {
       const note = notes[i % notes.length];
       const y = 260 + (i / nNotes) * (span - 120);
       const nSide = i % 2 === 0 ? 1 : -1;
-      this.items.push({ id: nextId++, kind: "note", x: nSide * (PIPE_HALF_W * 0.9), y, pr: "low", title: note.title, taken: false });
+      const cx = this.chuteCenterX(y);
+      const hw = this.chuteHalfW(y);
+      this.items.push({ id: nextId++, kind: "note", x: cx + nSide * (hw * 0.9), y, pr: "low", title: note.title, taken: false });
     }
     this.totalCollect = this.items.filter((it) => it.kind === "task" || it.kind === "note").length;
   }
@@ -466,7 +527,8 @@ export class PowderRunSim {
   steer(screenX: number): void {
     const f = hudFrame(this.hud, this.W, this.H);
     const norm = clamp((screenX - f.content.cx) / Math.max(40, (f.content.rx - f.content.lx) * 0.45), -1, 1);
-    this.steerTarget = norm * (PIPE_HALF_W * 0.94);
+    const hw = this.chuteHalfW(this.rider.y);
+    this.steerTarget = this.chuteCenterX(this.rider.y) + norm * (hw * 0.94);
   }
 
   setKey(code: string, isDown: boolean): boolean {
@@ -520,7 +582,7 @@ export class PowderRunSim {
     }
     if (this.state === "clear") {
       if (--this.stateT <= 0) {
-        if (this.levelIdx + 1 < this.projects.length) {
+        if (this.levelIdx + 1 < this.totalRuns) {
           this.hearts = Math.min(MAX_HEARTS, this.hearts + 1);
           this.buildRun(this.levelIdx + 1);
           this.state = "intro";
@@ -549,11 +611,18 @@ export class PowderRunSim {
       if (ax === 0 && this.steerTarget !== null) ax = clamp((this.steerTarget - r.x) * 0.022, -0.32, 0.32);
     }
 
-    // Halfpipe gravity pulls back toward the centre when grounded.
-    const pipeSlope = (r.x / PIPE_HALF_W) * -0.15;
+    // Halfpipe gravity pulls back toward the curved centerline when grounded.
+    const cxBefore = this.chuteCenterX(r.y);
+    const hwBefore = this.chuteHalfW(r.y);
+    const lxBefore = r.x - cxBefore;
+    const pipeSlope = (lxBefore / hwBefore) * -0.15;
     r.vx = clamp((r.vx + ax + (r.air ? 0 : pipeSlope)) * (r.air ? 0.995 : 0.95), -4.6, 4.6);
-    r.x = clamp(r.x + r.vx, -PIPE_HALF_W * 1.05, PIPE_HALF_W * 1.05);
     r.y += r.vy;
+    const cx = this.chuteCenterX(r.y);
+    const hw = this.chuteHalfW(r.y);
+    r.x = clamp(r.x + r.vx, cx - hw * 1.05, cx + hw * 1.05);
+    const lx = r.x - cx;
+    const normX = (lx / hw) * PIPE_HALF_W;
 
     if (this.grinding) {
       // Held to the rail until its end.
@@ -563,23 +632,23 @@ export class PowderRunSim {
       if (r.y >= this.grinding.y + RAIL_LEN) this.leaveRail(1.1);
     }
 
-    const groundZ = pipeHeightAt(r.x, r.y);
+    const groundZ = this.surfaceZ(r.x, r.y);
     if (this.grinding) {
       r.z = groundZ + RAIL_LIFT;
       r.yaw = Math.PI / 2;
       r.roll = r.pitch = 0;
     } else if (!r.air) {
       // Pumping: dropping down a wall (not the slope) turns height into speed.
-      const wallDrop = pipeWallZ(r.x) - pipeWallZ(r.x - r.vx);
+      const wallDrop = pipeWallZ(normX) - pipeWallZ(normX - (r.vx / hw) * PIPE_HALF_W);
       if (wallDrop < 0) r.vy += -wallDrop * 0.03;
       r.vy += (CRUISE - r.vy) * 0.004;
       r.vy = clamp(r.vy, MIN_SPEED, MAX_SPEED);
       // Off the lip when carving fast up the wall: the sideways speed goes
       // vertical and the rider drifts back in to land on the same wall.
-      if (Math.abs(r.x) >= PIPE_HALF_W * 0.84 && r.vx * r.x > 0 && Math.abs(r.vx) > 1.2) {
+      if (Math.abs(lx) >= hw * 0.84 && r.vx * lx > 0 && Math.abs(r.vx) > 1.2) {
         r.z = groundZ;
         this.launch(Math.abs(r.vx) * 0.7 + 0.6 + (r.vy - CRUISE) * 0.3, 2, true);
-        r.vx = -Math.sign(r.x) * 0.35;
+        r.vx = -Math.sign(lx) * 0.35;
       }
     }
 
@@ -716,9 +785,9 @@ export class PowderRunSim {
         // Ride onto it from the snow or drop onto it from the air, anywhere along its first two thirds.
         const along = r.y - it.y;
         if (this.grinding || along < 0 || along > RAIL_LEN * 0.66 || Math.abs(it.x - r.x) > 9) continue;
-        if (r.z > pipeHeightAt(r.x, r.y) + RAIL_LIFT + 5 || (r.air && r.vz > 0)) continue;
+        if (r.z > this.surfaceZ(r.x, r.y) + RAIL_LIFT + 5 || (r.air && r.vz > 0)) continue;
         // Landing on it banks the jump first.
-        if (r.air) this.land(pipeHeightAt(r.x, r.y));
+        if (r.air) this.land(this.surfaceZ(r.x, r.y));
         if (this.state !== "ride") return;
         it.taken = true;
         this.grinding = it;
@@ -727,14 +796,14 @@ export class PowderRunSim {
       }
       if (it.kind === "gap") {
         const along = r.y - it.y;
-        if (r.air || this.grinding || r.inv > 0 || along < 0 || along > GAP_LEN || Math.abs(r.x) > GAP_HALF_W) continue;
+        if (r.air || this.grinding || r.inv > 0 || along < 0 || along > GAP_LEN || Math.abs(r.x - it.x) > GAP_HALF_W) continue;
         it.taken = true;
         this.bail("CREVASSE!");
         if (this.state !== "ride") return;
         continue;
       }
       if (Math.abs(it.y - r.y) > Math.max(16, r.vy + 4) || Math.abs(it.x - r.x) > 15) continue;
-      const iz = pipeHeightAt(it.x, it.y);
+      const iz = this.surfaceZ(it.x, it.y);
       if (it.kind === "ramp") {
         if (!r.air && !this.grinding) this.launch((it.big ? 3.6 : 2.7) + (r.vy - CRUISE) * 0.3, 3, true);
         continue;

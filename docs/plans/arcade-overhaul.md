@@ -8,7 +8,7 @@ One commit per phase. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 |---|---|---|
 | 1 | Shared pixel UI/sim/3D kits, sim input normalization, game registry & host consolidation, responsive menu | done |
 | 2 | Critical gameplay bug & loop fixes across all 10 playable games + regression tests | done |
-| 3 | World generation rework & Basecamp / A Little Fire differentiation | todo |
+| 3 | World generation rework & Basecamp / A Little Fire differentiation | done |
 | 4 | "The Workspace" sprite-stacked visual realism pass & sim polish | todo |
 
 ---
@@ -58,19 +58,19 @@ One commit per phase. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 
 ## Phase 3 — World Generation Rework & Basecamp / A Little Fire Differentiation
 
-- [ ] **Pivot Basecamp (`shared/arcade/basecamp/`)**
-  - Strip redundant hearth fuel bar, watchfire braziers, and Twilight wisp night-wave survival (owned by *A Little Fire*).
-  - Pivot into a cozy **workspace settlement-builder & clockwork mystery**: upgrade all project lodges (with note-driven library/monument upgrades), manage settler daily schedules & interlocking secrets (sluice/pond causeway, dusk bell/radio, Fifth Cairn), add a **Sundial / Bench fast-forward** so players never wait idly for dusk/night.
-  - Replace the hardcoded `420×420` `mulberry32(4179)` map with a **seeded, viewport-adaptable procedural valley** (scaling 1–8+ projects cleanly, centering maps smaller than viewport, fixing negative shake blit, adding solid obstacle collision).
-- [ ] **Rework A Little Fire (`shared/arcade/little-fire/`)**
-  - Own **3D campfire action-survival**: remove Day-1 unlit-fire exploit (start fire lit or gate chopping/upgrades), prevent ranged projectiles from chopping trees & buff Melee Warden sustain/armor, replace vestigial bridge braziers with portable camp torches.
-  - Seed procedural river meanders and generate **project-driven biome camps & bridges** (1 per active project up to 6, displaying `npc.noteTitle` lore/bonuses).
-  - Fix MAP button 8px Y-offset mismatch, require explicit title click on class/start, add obstacle-aware enemy steering, populate or remove dead `fences`.
-- [ ] **Inbox Zero Procedural Flows**: Replace 5 hardcoded `FLOW_CELLS` polylines with a seeded orthogonal path generator per project.
-- [ ] **Powder Run & Angler Worldgen**:
-  - Powder Run: subtle seeded chute bends / width modulation by biome, overlap-free obstacle generation, multi-run loop for 1-project workspaces.
-  - Angler: varied seeded pond shorelines (coves, peninsulas, cover hotspots with bite bonus), `< SPOT >` navigation, wild fish fallback when ponds are empty.
-- [ ] **Tideglass Scaling Polish**: Fix 4-vs-6 project slice mismatch and 1-project ×6 rib duplication in `terrain.ts`.
+- [x] **Pivot Basecamp (`shared/arcade/basecamp/`)**
+  - Removed hearth fuel bar, watchfire braziers, and Twilight wisp night-wave combat (now owned by *A Little Fire*).
+  - Pivoted into a cozy **workspace settlement-builder & clockwork mystery**: 3-tier lodges (Tent → Workshop Lvl 2 → Archive Monument Lvl 3 with `SUNDIAL_MODEL`), active settler daily schedules, 5 interlocking secrets, and a **Sundial fast-forward** (`NEXT` / Sundial / `T`).
+  - Replaced the static `420×420` map with a **seeded, viewport-adaptable procedural valley** (scaling 1–8 projects cleanly, centering maps smaller than viewport, clamping negative shake blits, adding solid obstacle collision).
+- [x] **Rework A Little Fire (`shared/arcade/little-fire/`)**
+  - Owns **3D campfire action-survival**: lit Day-1 start (`FIRE_START`), close-range tree chopping (ranged/magic projectiles hit enemies only), buffed Melee Warden (`120 HP`, 25% armor, `+4 HP` kill sustain), and **portable Camp Torches** (`2` wood, max `4`, lasts `2` nights).
+  - Seeded river meanders and **project-driven biome camps & bridges** (`2–4` crossings) carrying workspace `noteTitle` lore plus roadside split-rail fences.
+  - Fixed MAP button 8px Y-offset mismatch, required explicit title click on class/start, added obstacle-aware enemy steering around water and solid rocks.
+- [x] **Inbox Zero Procedural Flows**: Replaced 5 hardcoded `FLOW_CELLS` polylines with `generateFlow(seed)` per project (orthogonal horizontal serpentine + vertical switchbacks).
+- [x] **Powder Run & Angler Worldgen**:
+  - Powder Run: seeded chute bends + biome width modulation and `>=3` runs even for 1-project workspaces.
+  - Angler: multi-harmonic seeded pond shorelines, `CoverSpot` hotspots with a 40% bite speed bonus, `<` / `>` (`KeyP` / `KeyN`) spot navigation, and wild fish fallback when ponds empty.
+- [x] **Tideglass Scaling Polish**: Fixed 4-vs-6 project slice mismatch (`STRETCHES`) and balanced 1-project task allocation across stretches without 6× rib duplication.
 
 ---
 

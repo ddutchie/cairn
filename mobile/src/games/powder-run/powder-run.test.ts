@@ -188,4 +188,31 @@ describe("PowderRunSim", () => {
     }
     expect(sim.held).toContain("1080");
   });
+
+  it("modulates chute bends/width by seed & biome and loops 1-project workspaces across >=3 runs", () => {
+    const soloTundra = new PowderRunSim({
+      width: 220,
+      height: 320,
+      hud: NO_HUD,
+      projects: [{ id: "solo-ice", name: "SOLO ICE", accent: "#a8f4e8", biome: "tundra", tasks: [], notes: [] }],
+    });
+    const soloVolcano = new PowderRunSim({
+      width: 220,
+      height: 320,
+      hud: NO_HUD,
+      projects: [{ id: "solo-lava", name: "SOLO LAVA", accent: "#ff7242", biome: "volcano", tasks: [], notes: [] }],
+    });
+    expect(soloTundra.chuteCenterX(1600)).not.toBe(soloVolcano.chuteCenterX(1600));
+    expect(soloTundra.chuteHalfW(800)).toBeGreaterThan(soloVolcano.chuteHalfW(800));
+    expect(soloTundra.totalRuns).toBe(3);
+
+    soloTundra.down(110, 160);
+    for (let i = 0; i < 90; i++) soloTundra.step();
+    soloTundra.rider.y = RUN_LEN - 2;
+    soloTundra.step();
+    expect(soloTundra.state).toBe("clear");
+    for (let i = 0; i < 160; i++) soloTundra.step();
+    expect(soloTundra.levelIdx).toBe(1);
+    expect(soloTundra.state).toBe("intro");
+  });
 });

@@ -5,6 +5,7 @@
 import type { Priority } from "../../types/domain";
 import { PRIORITY_PAL, clamp } from "../pixel/kinds";
 import { makeModel, type Model } from "../pixel/models";
+import { mulberry32 } from "../pixel/terrain";
 
 export const CELL = 12;
 export const CORE_GX = 15;
@@ -112,10 +113,99 @@ function buildFlow(cells: Cells): Flow {
   return { segments, len: segments.reduce((s, g) => s + g.len, 0), mask };
 }
 
+function resolveFlow(flow: number | Flow = 0): Flow {
+  return typeof flow === "number" ? FLOWS[flow] ?? FLOWS[0] : flow;
+}
+
 export const FLOWS: Flow[] = FLOW_CELLS.map(buildFlow);
 
-export function isOnPath(c: number, r: number, flow = 0): boolean {
-  return c >= 0 && c < CORE_GX && r >= 0 && r < CORE_GY && FLOWS[flow].mask[r * CORE_GX + c] === 1;
+/**
+ * Generates a seeded, non-self-intersecting orthogonal path entering at the top
+ * edge and ending at `[7, CORE_GY]` while leaving >= 150 buildable core cells.
+ */
+export function generateFlowCells(seed: number): [number, number][] {
+  const rand = mulberry32((seed >>> 0) || 1);
+  const pick = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
+
+  if (rand() < 0.75) {
+    // Family A: horizontal serpentine sweeps
+    const startLeft = rand() < 0.5;
+    const cL = pick(1, 2);
+    const cR = pick(12, 13);
+    const cA = startLeft ? cL : cR;
+    const cB = startLeft ? cR : cL;
+    const cEntry = rand() < 0.45 ? pick(5, 9) : cA;
+    const r1 = pick(2, 3);
+    const r2 = r1 + pick(4, 5);
+    const r3 = r2 + pick(4, 5);
+    const r4 = Math.min(18, r3 + pick(4, 5));
+    return [
+      [cEntry, -1],
+      [cEntry, r1],
+      [cB, r1],
+      [cB, r2],
+      [cA, r2],
+      [cA, r3],
+      [cB, r3],
+      [cB, r4],
+      [7, r4],
+      [7, CORE_GY],
+    ];
+  }
+
+  // Family B: vertical switchback runs
+  const leftToRight = rand() < 0.5;
+  const rTop = pick(2, 3);
+  const rBot1 = pick(15, 17);
+  const rBot2 = pick(15, 17);
+  if (leftToRight) {
+    const c0 = pick(1, 2);
+    const c1 = pick(5, 6);
+    const c2 = pick(9, 10);
+    const c3 = pick(12, 13);
+    return [
+      [c0, -1],
+      [c0, rBot1],
+      [c1, rBot1],
+      [c1, rTop],
+      [c2, rTop],
+      [c2, rBot2],
+      [c3, rBot2],
+      [c3, 19],
+      [7, 19],
+      [7, CORE_GY],
+    ];
+  }
+  const c0 = pick(12, 13);
+  const c1 = pick(8, 9);
+  const c2 = pick(4, 5);
+  const c3 = pick(1, 2);
+  return [
+    [c0, -1],
+    [c0, rBot1],
+    [c1, rBot1],
+    [c1, rTop],
+    [c2, rTop],
+    [c2, rBot2],
+    [c3, rBot2],
+    [c3, 19],
+    [7, 19],
+    [7, CORE_GY],
+  ];
+}
+
+export function generateFlow(seed: number): Flow {
+  const f = buildFlow(generateFlowCells(seed));
+  const atExit = f.mask[(CORE_GY - 1) * CORE_GX + 7] === 1;
+  let buildable = 0;
+  for (let i = 0; i < f.mask.length; i++) if (f.mask[i] === 0) buildable++;
+  if (!atExit || f.len < 48 * CELL || buildable <= 150) return FLOWS[0];
+  return f;
+}
+
+export function isOnPath(c: number, r: number, flow: number | Flow = 0): boolean {
+  const f = resolveFlow(flow);
+  return c >= 0 && c < CORE_GX && r >= 0 && r < CORE_GY && f.mask[r * CORE_GX + c] === 1;
 }
 
 function distToSeg(px0: number, py0: number, ax: number, ay: number, bx: number, by: number): number {
@@ -125,12 +215,12 @@ function distToSeg(px0: number, py0: number, ax: number, ay: number, bx: number,
 }
 
 /** True when core-relative cell `(c, r)` is off the flow and within #FOCUS reach. */
-export function canBuildCore(c: number, r: number, flow = 0): boolean {
+export function canBuildCore(c: number, r: number, flow: number | Flow = 0): boolean {
   if (r < 0 || r >= CORE_GY || isOnPath(c, r, flow)) return false;
   if (c >= 0 && c < CORE_GX) return true;
   const x = c * CELL + CELL / 2, y = r * CELL + CELL / 2;
   const maxRange = TAGS[2].range;
-  return FLOWS[flow].segments.some(({ a, b }) => distToSeg(x, y, a.x, a.y, b.x, b.y) <= maxRange);
+  return resolveFlow(flow).segments.some(({ a, b }) => distToSeg(x, y, a.x, a.y, b.x, b.y) <= maxRange);
 }
 
 export interface BoardColumnsLayout {
@@ -166,10 +256,10 @@ export function fullBoardLayout(w: number, H: number, hudTop = 0, hudBottom = 0,
   return { ...cols, topY, shopY, shopH, cell };
 }
 
-export function alongFlow(d: number, lay: Pick<BoardLayout, "coreX" | "topY"> & { cell?: number }, flow = 0): { x: number; y: number; dir: number } {
+export function alongFlow(d: number, lay: Pick<BoardLayout, "coreX" | "topY"> & { cell?: number }, flow: number | Flow = 0): { x: number; y: number; dir: number } {
   const scale = (lay.cell ?? CELL) / CELL;
   let rem = d;
-  const { segments } = FLOWS[flow];
+  const { segments } = resolveFlow(flow);
   for (const g of segments) {
     if (rem <= g.len) {
       const f = rem / g.len;

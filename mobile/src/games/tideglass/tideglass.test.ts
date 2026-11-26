@@ -662,4 +662,21 @@ describe("TideglassSim", () => {
     expect(sim.phase).toBe("calm");
     expect(sim.shards).toBe(shards);
   });
+
+  it("supports up to STRETCHES (6) projects and balances 1-project tasks without 6x rib duplication", () => {
+    const six = workspace(11, 6, () => 2).map((p, i) =>
+      i === 5
+        ? { ...p, tasks: [{ title: "SIXTH PROJECT TASK", priority: "low" as const, dueMin: 10, overdue: true }] }
+        : { ...p, tasks: [] },
+    );
+    const sim6 = new TideglassSim({ width: 220, height: 320, hud: NO_HUD, projects: six });
+    expect(sim6.manifestTask()).toBe("SIXTH PROJECT TASK");
+    expect(sim6.seed).not.toBe(new TideglassSim({ width: 220, height: 320, hud: NO_HUD, projects: six.slice(0, 4) }).seed);
+
+    const solo = workspace(12, 1, () => 6);
+    const islSolo = new Island(solo);
+    const totalOpen = islSolo.stretches.reduce((sum, st) => sum + st.open, 0);
+    expect(totalOpen).toBe(6);
+    expect(islSolo.spurs).toHaveLength(6); // 1 rib per stretch, not 2*6 = 12
+  });
 });

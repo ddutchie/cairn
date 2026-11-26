@@ -32,6 +32,7 @@ import {
   LIP_MARGIN,
   sameShelf,
   shelfHeight,
+  STRETCHES,
   SUMMIT_START,
   TAU,
   TURNS,
@@ -331,7 +332,7 @@ export class TideglassSim {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.projects = spec.projects?.length ? spec.projects.slice(0, 4) : DEMO_DATA.projects.slice(0, 4);
+    this.projects = spec.projects?.length ? spec.projects.slice(0, STRETCHES) : DEMO_DATA.projects.slice(0, STRETCHES);
     this.islandAccent = this.projects[0]?.accent ?? "#e3a23b";
     this.seed = seedFromWorkspace(this.projects);
     this.rand = mulberry32(this.seed);

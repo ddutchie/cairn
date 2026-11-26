@@ -261,18 +261,21 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         p.put(x, y, v < 0.015 ? B.water[4] : B.water[3 - Math.floor(depth * 4)] ?? B.water[0]);
       }
     }
-    // Lily pads (or ice floes, or rocks) floating near the banks.
+    // Lily pads (or ice floes, or rocks): exact CoverSpot hotspots first so players can cast to them
     const floaty = biome === "tundra" ? ["#e6f2ff", "#b8c8dc"] : biome === "volcano" ? ["#3a3436", "#231e20"] : ["#5cb83a", "#3f8f2e"];
-    for (let i = 0; i < 9; i++) {
-      const a = hash2(i, 1, seed) * Math.PI * 2;
-      const r = 0.68 + hash2(i, 2, seed) * 0.18;
-      const x = l.cx + Math.cos(a) * l.rx * r * 0.9, y = l.cy + Math.sin(a) * l.ry * r * 0.9;
-      if (Math.abs(x - s.angler.x) < 16 && y > l.cy) continue;
-      const rad = 2.5 + hash2(i, 3, seed) * 2;
+    const drawPad = (x: number, y: number, rad: number, blossom: boolean) => {
       p.blob(x + 1, y + 1, rad, rad * 0.8, "#06122a", "#06122a", 70);
       p.blob(x, y, rad, rad * 0.8, floaty[0], floaty[1]);
       if (biome !== "volcano" && biome !== "tundra") p.put(x + 1, y, B.water[2]);
-      if (i % 3 === 0 && biome === "tropic") p.put(x - 1, y - 1, "#f4a8c8");
+      if (blossom) p.put(x - 1, y - 1, biome === "tropic" ? "#f4a8c8" : "#fff2a0");
+    };
+    s.coverSpots.forEach((c, i) => drawPad(c.x, c.y, c.r, i % 2 === 0));
+    for (let i = 0; i < 4; i++) {
+      const a = hash2(i, 1, seed) * Math.PI * 2;
+      const r = 0.72 + hash2(i, 2, seed) * 0.14;
+      const x = l.cx + Math.cos(a) * l.rx * r * 0.9, y = l.cy + Math.sin(a) * l.ry * r * 0.9;
+      if (Math.abs(x - s.angler.x) < 16 && y > l.cy) continue;
+      drawPad(x, y, 2 + hash2(i, 3, seed) * 1.5, false);
     }
     // Trees (and rocks) on the banks, lit from the top-left with shadows down-right.
     // Denser further from the water, so the pond sits in a clearing.
@@ -562,9 +565,10 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.rect(0, 0, W, f.top.y + 13, INK, 0.45);
       this.button(s.tankBtn, "TANK", "#c7e4ff", "#1d3a5a");
       if (s.state !== "fight") {
-        this.button(s.spotBtn, "SPOT >", "#c7e4ff", "#1d3a5a");
-        const name = PixelPainter.clip(s.spotProject.name, Math.max(4, Math.floor((s.spotBtn.x - s.tankBtn.x - s.tankBtn.w - 8) / 4)));
-        this.textC(name, Math.round((s.tankBtn.x + s.tankBtn.w + s.spotBtn.x) / 2), f.top.y + 3, s.spotProject.accent);
+        this.button(s.prevSpotBtn, "<", "#c7e4ff", "#1d3a5a");
+        this.button(s.spotBtn, ">", "#c7e4ff", "#1d3a5a");
+        const name = PixelPainter.clip(s.spotProject.name, Math.max(4, Math.floor((s.prevSpotBtn.x - s.tankBtn.x - s.tankBtn.w - 8) / 4)));
+        this.textC(name, Math.round((s.tankBtn.x + s.tankBtn.w + s.prevSpotBtn.x) / 2), f.top.y + 3, s.spotProject.accent);
       }
       let hint = "";
       if (s.state === "aim") hint = s.inputMode === "pointer" ? "CLICK THE WATER (OR SPACE) TO CAST" : "TAP THE WATER TO CAST";
@@ -575,9 +579,8 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         this.textC(hint, f.content.cx, hy, "#ffffff", 1, null);
       }
       if (s.state !== "fight" && !s.spotHasFish) {
-        // Another pond with fish: go there. None anywhere: the only way to get fish back is to let one go.
-        const text = s.pool.length ? "FISHED OUT HERE. TRY ANOTHER SPOT" : s.tank.length ? "ALL FISHED OUT. LET ONE GO IN THE TANK" : "ALL FISHED OUT";
-        this.textC(text, f.content.cx, l.cy, "#fff2a0");
+        const text = s.pool.length ? "WILD WATERS · TRY OTHER SPOTS" : "WILD WATERS (ALL TASKS CAUGHT)";
+        this.textC(text, f.content.cx, f.top.y + 15, "#a8f4e8", 1, null);
       }
     }
     if (s.msg) {

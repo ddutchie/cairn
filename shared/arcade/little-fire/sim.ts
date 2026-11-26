@@ -39,6 +39,9 @@ export const BURN_DAY = 0.0085;
 export const BURN_NIGHT = 0.022;
 /** Default wood carry capacity before Trail Pack upgrades. */
 export const BASE_MAX_WOOD = 8;
+/** Portable camp torches: cost in wood and max active wards. */
+export const TORCH_COST = 2;
+export const MAX_TORCHES = 4;
 /** Surviving 5 nights marks a full victory milestone (play continues for high score). */
 export const SURVIVE_NIGHTS = 5;
 
@@ -200,12 +203,15 @@ export interface BridgeSpec {
   archH: number;
   projectName: string;
   accent: string;
-  /** Outpost watchfire brazier standing at the south bank entrance of the bridge. */
-  brazierX: number;
-  brazierY: number;
-  brazierZ: number;
-  brazierLit: boolean;
-  brazierCd: number;
+}
+
+export interface TorchWard {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  nightsLeft: number;
+  cd: number;
 }
 
 export interface FencePost {
@@ -314,12 +320,26 @@ export class LittleFireSim {
   rocks: RockProp[] = [];
   npcs: WandererCamp[] = [];
   bridges: BridgeSpec[] = [];
+  torches: TorchWard[] = [];
+  roads: [number, number, number, number][] = [];
   fences: FencePost[] = [];
   drops: WoodDrop[] = [];
   enemies: Enemy[] = [];
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+
+  private riverBaseY = 165;
+  private riverPhase1 = 0;
+  private riverPhase2 = 0;
+  private riverAmp1 = 46;
+  private riverAmp2 = 20;
+  private zoneCenters: Record<"cavern" | "crags" | "ruins" | "hollow", { x: number; y: number }> = {
+    cavern: { x: -210, y: 310 },
+    crags: { x: 225, y: 315 },
+    ruins: { x: -215, y: -195 },
+    hollow: { x: 210, y: -185 },
+  };
 
   private nextId = 1;
   private taskPool: { title: string; overdue: boolean; priority: string; accent: string }[] = [];
@@ -368,31 +388,31 @@ export class LittleFireSim {
     this.taskPool.sort((a, b) => Number(b.overdue) - Number(a.overdue));
   }
 
-  /** River centerline Y as a function of X — winds south-west to north-east past the camp clearing. */
+  /** Seeded river centerline Y as a function of X. */
   riverCenterY(x: number): number {
-    return 165 + Math.sin(x * 0.0085) * 48 + Math.cos(x * 0.004) * 22;
+    return (
+      this.riverBaseY +
+      Math.sin(x * 0.0085 + this.riverPhase1) * this.riverAmp1 +
+      Math.cos(x * 0.004 + this.riverPhase2) * this.riverAmp2
+    );
   }
 
   /** Half-width of the river channel. */
   riverHalfWidth(x: number): number {
-    return 26 + Math.sin(x * 0.015 + 1.2) * 4;
+    return 26 + Math.sin(x * 0.015 + 1.2 + this.riverPhase2) * 4;
   }
 
   /**
    * Distinct terrain zones around the forest:
-   * - `clearing`: central camp around (0, 0)
-   * - `cavern`: Gloomstone Cavern (North-West, across the West Bridge, around (-210, 310))
-   * - `crags`: Amber Crag Highlands (North-East, across the East Bridge, around (225, 315))
-   * - `ruins`: Ancient Stone Ruins (South-West, around (-215, -195))
-   * - `hollow`: Sunken Peat Hollow (South-East, around (210, -185))
-   * - `woods`: general mossy forest
+   * `clearing` at center, plus the 4 seeded Wanderer biome quadrants (`cavern`, `crags`, `ruins`, `hollow`).
    */
   zoneAt(x: number, y: number): TerrainZone {
     if (Math.hypot(x, y) < 62) return "clearing";
-    if (Math.hypot(x - -210, y - 310) < 125) return "cavern";
-    if (Math.hypot(x - 225, y - 315) < 125) return "crags";
-    if (Math.hypot(x - -215, y - -195) < 115) return "ruins";
-    if (Math.hypot(x - 210, y - -185) < 115) return "hollow";
+    const z = this.zoneCenters;
+    if (Math.hypot(x - z.cavern.x, y - z.cavern.y) < 125) return "cavern";
+    if (Math.hypot(x - z.crags.x, y - z.crags.y) < 125) return "crags";
+    if (Math.hypot(x - z.ruins.x, y - z.ruins.y) < 115) return "ruins";
+    if (Math.hypot(x - z.hollow.x, y - z.hollow.y) < 115) return "hollow";
     return "woods";
   }
 
@@ -424,20 +444,7 @@ export class LittleFireSim {
   isDirtPath(x: number, y: number): boolean {
     const r = Math.hypot(x, y);
     if (r < 52) return true;
-    // Straight bridge-approach corridors so the dirt path lines up with the bridge deck
-    const wy0 = this.riverCenterY(-115) - 65, wy1 = this.riverCenterY(-115) + 65;
-    const ey0 = this.riverCenterY(135) - 65, ey1 = this.riverCenterY(135) + 65;
-    const waypoints: [number, number, number, number][] = [
-      [0, 0, -115, wy0],
-      [-115, wy0, -115, wy1],
-      [-115, wy1, -210, 295],
-      [0, 0, 135, ey0],
-      [135, ey0, 135, ey1],
-      [135, ey1, 225, 300],
-      [0, 0, -215, -195],
-      [0, 0, 210, -185],
-    ];
-    for (const [ax, ay, bx, by] of waypoints) {
+    for (const [ax, ay, bx, by] of this.roads) {
       const sx = bx - ax, sy = by - ay;
       const l2 = sx * sx + sy * sy || 1;
       const u = clamp(((x - ax) * sx + (y - ay) * sy) / l2, 0, 1);
@@ -462,22 +469,20 @@ export class LittleFireSim {
     const n = fbm((x + 900) * 0.0045, (y + 900) * 0.0045, 3);
     let h = (2.5 + Math.max(0, n - 0.42) * 38) * clearingFlat;
 
-    // Gloomstone Cavern basin (sunken flat stone amphitheater surrounded by high rim)
-    const dCav = Math.hypot(x - -210, y - 310);
+    const zc = this.zoneCenters;
+    const dCav = Math.hypot(x - zc.cavern.x, y - zc.cavern.y);
     if (dCav < 130) {
       if (dCav < 70) h = 1.5;
-      else if (dCav < 105 && y > 310) h += 16 * (1 - Math.abs(dCav - 88) / 20);
+      else if (dCav < 105 && y > zc.cavern.y) h += 16 * (1 - Math.abs(dCav - 88) / 20);
     }
 
-    // Amber Crag Highlands (stepped high plateau)
-    const dCrag = Math.hypot(x - 225, y - 315);
+    const dCrag = Math.hypot(x - zc.crags.x, y - zc.crags.y);
     if (dCrag < 120) {
       const k = clamp(1 - dCrag / 120, 0, 1);
       h += Math.round(k * 3) * 4.5;
     }
 
-    // Sunken Peat Hollow (low basin)
-    const dHol = Math.hypot(x - 210, y - -185);
+    const dHol = Math.hypot(x - zc.hollow.x, y - zc.hollow.y);
     if (dHol < 105) {
       const k = clamp(1 - dHol / 105, 0, 1);
       h = Math.max(0.5, h - k * 7);
@@ -499,6 +504,8 @@ export class LittleFireSim {
     this.rocks = [];
     this.npcs = [];
     this.bridges = [];
+    this.torches = [];
+    this.roads = [];
     this.fences = [];
     this.drops = [];
     this.enemies = [];
@@ -506,13 +513,20 @@ export class LittleFireSim {
     this.particles = [];
     this.pops = [];
 
-    // 1. Two arched wooden bridges crossing the river, each with an Outpost Watchfire Brazier
-    const bridgeXs = [-115, 135];
-    bridgeXs.forEach((bx, i) => {
+    // Seeded river geometry per workspace
+    this.riverBaseY = 152 + Math.round(this.rand() * 26);
+    this.riverPhase1 = (this.rand() - 0.5) * 2.2;
+    this.riverPhase2 = (this.rand() - 0.5) * 2.2;
+    this.riverAmp1 = 34 + this.rand() * 18;
+    this.riverAmp2 = 14 + this.rand() * 12;
+
+    // 1. Arched wooden bridges driven by active projects (2..4 crossings)
+    const bridgeCount = clamp(this.projects.length, 2, 4);
+    const bridgeAnchors = bridgeCount === 2 ? [-120, 120] : bridgeCount === 3 ? [-170, 0, 170] : [-210, -70, 70, 210];
+    bridgeAnchors.forEach((baseX, i) => {
+      const bx = Math.round(baseX + (this.rand() - 0.5) * 30);
       const by = this.riverCenterY(bx);
       const proj = this.projects[i % this.projects.length];
-      const brazierX = bx + (i === 0 ? -18 : 18);
-      const brazierY = by - 44;
       this.bridges.push({
         id: `bridge-${i}`,
         x: bx,
@@ -523,16 +537,28 @@ export class LittleFireSim {
         archH: 10,
         projectName: proj?.name ?? `CROSSING ${i + 1}`,
         accent: proj?.accent ?? "#d49b4b",
-        brazierX,
-        brazierY,
-        brazierZ: this.groundHeight(brazierX, brazierY),
-        brazierLit: false,
-        brazierCd: 0,
       });
     });
 
-    // 2. Scattered Wanderer NPCs with their own little fires in the 4 distinct terrain zones
-    const notes = this.projects.flatMap((p) => p.notes.map((n) => ({ title: n.title, accent: p.accent })));
+    // 2. Seeded Biome Quadrant Camps + Wanderer NPCs carrying workspace note lore
+    const j = (mag: number) => Math.round((this.rand() * 2 - 1) * mag);
+    const cavX = -210 + j(24);
+    const cavY = Math.max(300 + j(18), Math.round(this.riverCenterY(cavX) + this.riverHalfWidth(cavX) + 92));
+    const cragX = 220 + j(24);
+    const cragY = Math.max(305 + j(18), Math.round(this.riverCenterY(cragX) + this.riverHalfWidth(cragX) + 92));
+    const ruinX = -215 + j(24);
+    const ruinY = Math.min(-185 + j(20), Math.round(this.riverCenterY(ruinX) - this.riverHalfWidth(ruinX) - 96));
+    const holX = 210 + j(24);
+    const holY = Math.min(-180 + j(20), Math.round(this.riverCenterY(holX) - this.riverHalfWidth(holX) - 96));
+
+    this.zoneCenters = {
+      cavern: { x: cavX, y: cavY + 12 },
+      crags: { x: cragX, y: cragY + 12 },
+      ruins: { x: ruinX, y: ruinY },
+      hollow: { x: holX, y: holY },
+    };
+
+    const allNotes = this.projects.flatMap((p) => p.notes.map((n) => ({ title: n.title, accent: p.accent, projectId: p.id })));
     const campDefs: {
       id: NpcRole;
       name: string;
@@ -555,8 +581,8 @@ export class LittleFireSim {
         title: "CAVERN SMITH",
         zone: "cavern",
         zoneLabel: "GLOOMSTONE CAVERN",
-        fireX: -210,
-        fireY: 296,
+        fireX: cavX,
+        fireY: cavY,
         dx: -16,
         dy: 14,
         upgradeLabel: "FORGE WEAPON (+ATK & CHOP)",
@@ -571,8 +597,8 @@ export class LittleFireSim {
         title: "CRAG WAYFARER",
         zone: "crags",
         zoneLabel: "AMBER CRAGS",
-        fireX: 225,
-        fireY: 298,
+        fireX: cragX,
+        fireY: cragY,
         dx: 16,
         dy: 14,
         upgradeLabel: "TRAIL BOOTS (+SPD & HEAL)",
@@ -587,8 +613,8 @@ export class LittleFireSim {
         title: "RUIN KEEPER",
         zone: "ruins",
         zoneLabel: "ANCIENT RUINS",
-        fireX: -215,
-        fireY: -195,
+        fireX: ruinX,
+        fireY: ruinY,
         dx: -16,
         dy: 15,
         upgradeLabel: "PITCH RESIN (+MAX FIRE)",
@@ -603,8 +629,8 @@ export class LittleFireSim {
         title: "HOLLOW MYSTIC",
         zone: "hollow",
         zoneLabel: "PEAT HOLLOW",
-        fireX: 210,
-        fireY: -185,
+        fireX: holX,
+        fireY: holY,
         dx: 16,
         dy: 15,
         upgradeLabel: "EMBER WISP (FIRE GUARD)",
@@ -616,7 +642,9 @@ export class LittleFireSim {
     ];
 
     campDefs.forEach((c, idx) => {
-      const note = notes[idx % Math.max(1, notes.length)];
+      const proj = this.projects[idx % this.projects.length];
+      const projNote = proj?.notes[0];
+      const note = projNote ? { title: projNote.title, accent: proj.accent } : allNotes[idx % Math.max(1, allNotes.length)];
       const x = c.fireX + c.dx;
       const y = c.fireY + c.dy;
       this.npcs.push({
@@ -633,41 +661,72 @@ export class LittleFireSim {
         fireY: c.fireY,
         fireZ: this.groundHeight(c.fireX, c.fireY),
         fireRadius: 115,
-        accent: note?.accent ?? c.fallbackAccent,
+        accent: proj?.accent ?? note?.accent ?? c.fallbackAccent,
         noteTitle: note?.title ?? c.zoneLabel,
         upgradeLabel: c.upgradeLabel,
         level: 0,
         maxLevel: c.maxLevel,
         baseCost: c.baseCost,
         discovered: false,
-        say: c.defaultSay,
+        say: note?.title ? `${note.title.slice(0, 22)}: ${c.defaultSay}` : c.defaultSay,
         sayTimer: 0,
       });
     });
 
-    // 3. Landmark formations for each terrain zone
-    // Top of central clearing: Amber Crag backdrop (like top of screenshot 1!)
+    // Dynamic dirt roads linking clearing -> bridges -> north camps, and clearing -> south camps
+    const westBridge = this.bridges[0];
+    const eastBridge = this.bridges[this.bridges.length - 1];
+    for (const br of this.bridges) {
+      const sy = br.y - 62;
+      const ny = br.y + 62;
+      this.roads.push([0, 0, br.x, sy], [br.x, sy, br.x, ny]);
+    }
+    this.roads.push(
+      [westBridge.x, westBridge.y + 62, cavX, cavY],
+      [eastBridge.x, eastBridge.y + 62, cragX, cragY],
+      [0, 0, ruinX, ruinY],
+      [0, 0, holX, holY],
+    );
+
+    // Split-rail fences lining the camp-to-bridge roads cleanly (outside clearing & river)
+    for (const [bx, by] of [[westBridge.x, westBridge.y], [eastBridge.x, eastBridge.y]] as const) {
+      const len = Math.hypot(bx, by - 55) || 1;
+      const ux = bx / len, uy = (by - 55) / len;
+      const px = -uy * 24, py = ux * 24;
+      for (const u of [0.42, 0.68]) {
+        const ax = Math.round(bx * u + px), ay = Math.round((by - 55) * u + py);
+        const fx = Math.round(ax + ux * 22), fy = Math.round(ay + uy * 22);
+        if (!this.isWater(ax, ay) && !this.isWater(fx, fy)) {
+          this.fences.push({ ax, ay, bx: fx, by: fy });
+        }
+      }
+    }
+
+    // 3. Landmark formations around central clearing & seeded biomes
     for (const [cx, cy, sc, yaw] of [
       [-28, 72, 0.9, 0.2],
       [6, 78, 1.1, 1.1],
       [38, 70, 0.85, 2.4],
     ] as const) {
-      this.rocks.push({
-        x: cx,
-        y: cy,
-        z: this.groundHeight(cx, cy),
-        kind: "crag",
-        variant: 0,
-        scale: sc,
-        yaw,
-      });
+      if (!this.isWater(cx, cy)) {
+        this.rocks.push({
+          x: cx,
+          y: cy,
+          z: this.groundHeight(cx, cy),
+          kind: "crag",
+          variant: 0,
+          scale: sc,
+          yaw,
+        });
+      }
     }
 
-    // Gloomstone Cavern (-210, 310): Cavern Arch mouth + glowing crystal clusters + slate crags
+    // Gloomstone Cavern arch & crystals
+    const zc = this.zoneCenters;
     this.rocks.push({
-      x: -210,
-      y: 342,
-      z: this.groundHeight(-210, 342),
+      x: zc.cavern.x,
+      y: zc.cavern.y + 32,
+      z: this.groundHeight(zc.cavern.x, zc.cavern.y + 32),
       kind: "cavern-arch",
       variant: 0,
       scale: 1.35,
@@ -679,7 +738,7 @@ export class LittleFireSim {
       [-42, -16, 0.85],
       [38, -12, 0.9],
     ] as const) {
-      const rx = -210 + ox, ry = 310 + oy;
+      const rx = zc.cavern.x + ox, ry = zc.cavern.y + oy;
       this.rocks.push({
         x: rx,
         y: ry,
@@ -691,11 +750,11 @@ export class LittleFireSim {
       });
     }
 
-    // Amber Crags (225, 315): Ring of tall amber cliff columns
+    // Amber Crags cliff ring
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * Math.PI * 1.35 - 0.3;
-      const rx = Math.round(225 + Math.cos(a) * 58);
-      const ry = Math.round(315 + Math.sin(a) * 52);
+      const rx = Math.round(zc.crags.x + Math.cos(a) * 58);
+      const ry = Math.round(zc.crags.y + Math.sin(a) * 52);
       this.rocks.push({
         x: rx,
         y: ry,
@@ -707,11 +766,11 @@ export class LittleFireSim {
       });
     }
 
-    // Ancient Stone Ruins (-215, -195): Circle of mossy stone ruin pillars
+    // Ancient Stone Ruins pillars
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.4;
-      const rx = Math.round(-215 + Math.cos(a) * 44);
-      const ry = Math.round(-195 + Math.sin(a) * 44);
+      const rx = Math.round(zc.ruins.x + Math.cos(a) * 44);
+      const ry = Math.round(zc.ruins.y + Math.sin(a) * 44);
       this.rocks.push({
         x: rx,
         y: ry,
@@ -723,11 +782,11 @@ export class LittleFireSim {
       });
     }
 
-    // Peat Hollow (210, -185): Crystal & mushroom ring around the hollow mystic's fire
+    // Peat Hollow crystal & mushroom ring
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const rx = Math.round(210 + Math.cos(a) * 42);
-      const ry = Math.round(-185 + Math.sin(a) * 42);
+      const rx = Math.round(zc.hollow.x + Math.cos(a) * 42);
+      const ry = Math.round(zc.hollow.y + Math.sin(a) * 42);
       this.rocks.push({
         x: rx,
         y: ry,
@@ -845,7 +904,7 @@ export class LittleFireSim {
   /** Top-right MAP button rectangle (pauses the clock while viewing the forest map). */
   mapButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    return { x: f.top.rx - 36, y: f.top.y + 30, w: 36, h: 11 };
+    return { x: f.top.rx - 36, y: f.top.y + 22, w: 36, h: 11 };
   }
 
   /** On-screen action button for touch/HUD (Attack/Chop). */
@@ -854,7 +913,7 @@ export class LittleFireSim {
     return { x: f.bottom.rx - 44, y: f.bottom.y - 34, w: 42, h: 28 };
   }
 
-  /** Center-bottom prompt button for feeding your fire OR trading wood with a nearby NPC. */
+  /** Center-bottom prompt button for feeding your fire, trading with an NPC, or planting a torch. */
   feedButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
     const w = Math.min(154, f.content.rx - f.content.lx - 58);
@@ -886,6 +945,7 @@ export class LittleFireSim {
 
     this.buildWorld();
 
+    const maxHp = cls === "melee" ? 120 : 100;
     this.hero = {
       x: 0,
       y: 38,
@@ -893,8 +953,8 @@ export class LittleFireSim {
       vx: 0,
       vy: 0,
       yaw: Math.PI,
-      hp: 100,
-      maxHp: 100,
+      hp: maxHp,
+      maxHp,
       wood: 2,
       maxWood: BASE_MAX_WOOD,
       walkPhase: 0,
@@ -906,18 +966,18 @@ export class LittleFireSim {
     this.fire = {
       x: 0,
       y: 0,
-      lit: false,
-      fuel: 0,
+      lit: true,
+      fuel: FIRE_START,
       maxFuel: FIRE_MAX,
-      level: 1,
-      stoked: 0,
+      level: 2,
+      stoked: 15,
     };
 
     this.moveTarget = null;
     this.dragOrigin = null;
     this.dragCurrent = null;
     this.events.push("start");
-    this.banner("SPARK THE FIRE · CHOP WOOD & SEEK WANDERER CAMPS", "#ffb347");
+    this.banner("KEEP THE LITTLE FIRE ALIVE · CHOP WOOD & SEEK CAMPS", "#ffb347");
   }
 
   /** Distance from hero to the main campfire. */
@@ -930,45 +990,47 @@ export class LittleFireSim {
     return this.state === "play" && this.hero.wood > 0 && this.heroFireDist <= 56;
   }
 
-  /** Nearest unlit Bridge Watchfire Brazier within interaction range (48 units). */
-  get nearbyBrazier(): BridgeSpec | null {
-    if (this.state !== "play") return null;
-    for (const b of this.bridges) {
-      if (!b.brazierLit && Math.hypot(this.hero.x - b.brazierX, this.hero.y - b.brazierY) <= 48) {
-        return b;
-      }
-    }
-    return null;
+  /** Can the player plant a portable Camp Torch here? */
+  get canPlaceTorch(): boolean {
+    return (
+      this.state === "play" &&
+      this.hero.wood >= TORCH_COST &&
+      this.torches.length < MAX_TORCHES &&
+      !this.nearbyNpc &&
+      !this.canFeedFire &&
+      this.heroFireDist > 72 &&
+      this.canWalkTo(this.hero.x, this.hero.y)
+    );
   }
 
-  /** Light a Bridge Outpost Watchfire Brazier for 2 wood (guards the river crossing all day & night). */
-  lightBrazier(b: BridgeSpec | null = this.nearbyBrazier): boolean {
-    if (this.state !== "play" || !b || b.brazierLit) return false;
-    if (this.hero.wood < 2) {
-      this.pops.push({
-        text: "NEED 2 WOOD",
-        color: "#ffb347",
-        x: b.brazierX,
-        y: b.brazierY,
-        z: b.brazierZ + 18,
-        life: 45,
-      });
-      return false;
-    }
-    this.hero.wood -= 2;
-    b.brazierLit = true;
-    b.brazierCd = 0;
-    this.addScore(60);
+  /** Plant a portable Camp Torch for 2 wood (illuminates dark woods & zaps nearby night foes for 2 nights). */
+  placeTorch(): boolean {
+    if (!this.canPlaceTorch) return false;
+    const fx = clamp(this.hero.x + Math.sin(this.hero.yaw) * 10, -WORLD_R, WORLD_R);
+    const fy = clamp(this.hero.y + Math.cos(this.hero.yaw) * 10, -WORLD_R, WORLD_R);
+    const tx = this.canWalkTo(fx, fy) ? fx : this.hero.x;
+    const ty = this.canWalkTo(fx, fy) ? fy : this.hero.y;
+    const tz = this.surfaceZ(tx, ty);
+    this.hero.wood -= TORCH_COST;
+    this.torches.push({
+      id: this.nextId++,
+      x: tx,
+      y: ty,
+      z: tz,
+      nightsLeft: 2,
+      cd: 0,
+    });
+    this.addScore(45);
     this.events.push("feed");
     this.pops.push({
-      text: "WATCHFIRE LIT!",
+      text: "TORCH PLACED!",
       color: "#ffb347",
-      x: b.brazierX,
-      y: b.brazierY,
-      z: b.brazierZ + 20,
+      x: tx,
+      y: ty,
+      z: tz + 20,
       life: 55,
     });
-    this.spawnBurst(b.brazierX, b.brazierY, b.brazierZ + 10, "#ffb347", 12);
+    this.spawnBurst(tx, ty, tz + 10, "#ffb347", 10);
     return true;
   }
 
@@ -1295,6 +1357,9 @@ export class LittleFireSim {
 
     if (e.hp <= 0) {
       this.foesSlain++;
+      if (this.heroClass === "melee" && this.hero.hp < this.hero.maxHp) {
+        this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 4);
+      }
       const pts = e.kind === "brute" ? 120 : e.kind === "stalker" ? 70 : 40;
       this.addScore(pts);
       this.events.push("kill");
@@ -1422,7 +1487,6 @@ export class LittleFireSim {
         this.startGame(this.heroClass);
         return;
       }
-      this.startGame(this.heroClass);
       return;
     }
 
@@ -1445,15 +1509,15 @@ export class LittleFireSim {
       return;
     }
 
-    // Check Feed Fire, Trade NPC, or Light Bridge Watchfire prompt button
+    // Check Feed Fire, Trade NPC, or Place Torch prompt button
     const npc = this.nearbyNpc;
-    const brazier = this.nearbyBrazier;
-    if (this.canFeedFire || npc || brazier) {
+    const torchOk = this.canPlaceTorch;
+    if (this.canFeedFire || npc || torchOk) {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
         if (npc) this.tradeWithNpc(npc);
-        else if (brazier) this.lightBrazier(brazier);
-        else this.feedFire();
+        else if (this.canFeedFire) this.feedFire();
+        else this.placeTorch();
         return;
       }
     }
@@ -1582,12 +1646,12 @@ export class LittleFireSim {
         this.tradeWithNpc(this.nearbyNpc);
         return true;
       }
-      if (this.nearbyBrazier) {
-        this.lightBrazier(this.nearbyBrazier);
-        return true;
-      }
       if (this.canFeedFire) {
         this.feedFire();
+        return true;
+      }
+      if (this.canPlaceTorch) {
+        this.placeTorch();
         return true;
       }
     }
@@ -1703,8 +1767,10 @@ export class LittleFireSim {
         this.spawnBurst(e.x, e.y, e.z + 8, "#fff2a0", 6);
       }
       this.enemies = [];
-      // Bridge watchfires burn out at dawn after guarding the night
-      for (const b of this.bridges) b.brazierLit = false;
+      // Age portable Camp Torches at dawn (each burns for 2 nights)
+      for (let i = this.torches.length - 1; i >= 0; i--) {
+        if (--this.torches[i].nightsLeft <= 0) this.torches.splice(i, 1);
+      }
 
       // Roll daily weather: Day 1 is clear; Days 2+ can bring an autumn breeze or rain squall
       this.weather =
@@ -1819,6 +1885,10 @@ export class LittleFireSim {
       if (d < 85 && !n.discovered) {
         n.discovered = true;
         n.sayTimer = 220;
+        const cost = this.npcUpgradeCost(n);
+        if (n.noteTitle && n.noteTitle !== n.zoneLabel) {
+          n.say = `${n.noteTitle.slice(0, 22)}: BRING ${cost} WOOD!`;
+        }
         this.addScore(50);
       }
       if (d < 64) {
@@ -1846,15 +1916,14 @@ export class LittleFireSim {
       }
     }
 
-    // Lit Bridge Outpost Watchfires burn and zap approaching enemies within 85 units
-    for (const b of this.bridges) {
-      if (!b.brazierLit) continue;
-      if (b.brazierCd > 0) b.brazierCd--;
-      if ((this.t & 5) === 0 && Math.hypot(this.hero.x - b.brazierX, this.hero.y - b.brazierY) < 260) {
+    // Portable Camp Torches burn brightly and zap approaching enemies within 85 units
+    for (const tc of this.torches) {
+      if (tc.cd > 0) tc.cd--;
+      if ((this.t & 5) === 0 && Math.hypot(this.hero.x - tc.x, this.hero.y - tc.y) < 260) {
         this.particles.push({
-          x: b.brazierX + (this.rand() - 0.5) * 4,
-          y: b.brazierY + (this.rand() - 0.5) * 4,
-          z: b.brazierZ + 8,
+          x: tc.x + (this.rand() - 0.5) * 4,
+          y: tc.y + (this.rand() - 0.5) * 4,
+          z: tc.z + 9,
           vx: (this.rand() - 0.5) * 0.25,
           vy: (this.rand() - 0.5) * 0.25,
           vz: 0.65 + this.rand() * 0.45,
@@ -1864,24 +1933,24 @@ export class LittleFireSim {
           maxLife: 18,
         });
       }
-      if (b.brazierCd === 0) {
-        const foe = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - b.brazierX, e.y - b.brazierY) <= 95);
+      if (tc.cd === 0) {
+        const foe = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - tc.x, e.y - tc.y) <= 85);
         if (foe) {
-          b.brazierCd = 38;
-          const dx = foe.x - b.brazierX, dy = foe.y - b.brazierY;
+          tc.cd = 42;
+          const dx = foe.x - tc.x, dy = foe.y - tc.y;
           const dist = Math.hypot(dx, dy) || 1;
           this.projectiles.push({
             id: this.nextId++,
             cls: "magic",
-            x: b.brazierX,
-            y: b.brazierY,
-            z: b.brazierZ + 11,
+            x: tc.x,
+            y: tc.y,
+            z: tc.z + 11,
             vx: (dx / dist) * 5.0,
             vy: (dy / dist) * 5.0,
             vz: 0,
-            damage: 15,
-            splash: 18,
-            life: 26,
+            damage: 14,
+            splash: 16,
+            life: 24,
             color: "#ffb347",
             fromWisp: true,
           });
@@ -2068,21 +2137,31 @@ export class LittleFireSim {
         }
       }
 
-      if (!hit && !p.fromWisp) {
-        for (const tr of this.trees) {
-          if (tr.respawnTimer > 0) continue;
-          if (Math.hypot(tr.x - p.x, tr.y - p.y) <= 15) {
-            hit = true;
-            this.chopTree(tr);
-            break;
-          }
-        }
-      }
-
       if (hit || p.life <= 0) {
         this.projectiles.splice(i, 1);
       }
     }
+  }
+
+  private isEnemyBlocked(x: number, y: number): boolean {
+    if (this.isWater(x, y)) return true;
+    if (Math.hypot(x - this.tent.x, y - this.tent.y) < 19) return true;
+    for (const r of this.rocks) {
+      if (r.kind === "flower") continue;
+      if (Math.abs(r.x - x) > 32 || Math.abs(r.y - y) > 32) continue;
+      const rad =
+        r.kind === "cavern-arch"
+          ? 24 * r.scale
+          : r.kind === "crag"
+            ? 14 * r.scale
+            : r.kind === "ruin"
+              ? 8.5 * r.scale
+              : r.kind === "crystal"
+                ? 7.5 * r.scale
+                : 9.5 * r.scale;
+      if (Math.hypot(x - r.x, y - r.y) < rad) return true;
+    }
+    return false;
   }
 
   private stepEnemies(): void {
@@ -2102,7 +2181,7 @@ export class LittleFireSim {
       let ty = targetHero ? this.hero.y : this.fire.y;
 
       const ry = this.riverCenterY(e.x);
-      if (e.y > ry + 10 && ty < ry - 10) {
+      if ((e.y > ry + 10 && ty < ry - 10) || (e.y < ry - 10 && ty > ry + 10)) {
         let nearB = this.bridges[0];
         let bd = Infinity;
         for (const b of this.bridges) {
@@ -2123,8 +2202,30 @@ export class LittleFireSim {
       e.yaw = Math.atan2(dx, dy);
 
       if (dist > 18) {
-        e.x += (dx / dist) * e.speed;
-        e.y += (dy / dist) * e.speed;
+        const ux = dx / dist, uy = dy / dist;
+        const nx = e.x + ux * e.speed;
+        const ny = e.y + uy * e.speed;
+        if (!this.isEnemyBlocked(nx, ny)) {
+          e.x = nx;
+          e.y = ny;
+        } else {
+          const baseAng = Math.atan2(uy, ux);
+          let stepped = false;
+          for (const off of [0.78, -0.78, 1.48, -1.48]) {
+            const sx = e.x + Math.cos(baseAng + off) * e.speed;
+            const sy = e.y + Math.sin(baseAng + off) * e.speed;
+            if (!this.isEnemyBlocked(sx, sy)) {
+              e.x = sx;
+              e.y = sy;
+              stepped = true;
+              break;
+            }
+          }
+          if (!stepped) {
+            if (!this.isEnemyBlocked(nx, e.y)) e.x = nx;
+            else if (!this.isEnemyBlocked(e.x, ny)) e.y = ny;
+          }
+        }
       }
       e.z = this.surfaceZ(e.x, e.y);
 
@@ -2149,12 +2250,13 @@ export class LittleFireSim {
 
       if (dHero <= 20 && e.attackCd === 0) {
         e.attackCd = 45;
-        this.hero.hp = Math.max(0, this.hero.hp - e.damage);
+        const taken = this.heroClass === "melee" ? Math.max(1, Math.round(e.damage * 0.75)) : e.damage;
+        this.hero.hp = Math.max(0, this.hero.hp - taken);
         this.hero.hurtTimer = 14;
         this.events.push("hurt");
         if (!this.calm) this.shake = Math.max(this.shake, 2.5);
         this.pops.push({
-          text: `-${e.damage} HP`,
+          text: `-${taken} HP`,
           color: "#ff4d6d",
           x: this.hero.x,
           y: this.hero.y,

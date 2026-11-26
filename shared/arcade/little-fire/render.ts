@@ -157,12 +157,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
-    // Lit Bridge Outpost Watchfires also cast a warm 95-unit pool of light
-    for (const b of s.bridges) {
-      if (!b.brazierLit) continue;
-      const db = Math.hypot(wx - b.brazierX, wy - b.brazierY);
-      if (db < 95) {
-        const w = (1 - db / 95) * 0.8 * flicker;
+    // Portable Camp Torches cast a warm 90-unit pool of light
+    for (const tc of s.torches) {
+      const dt = Math.hypot(wx - tc.x, wy - tc.y);
+      if (dt < 90) {
+        const w = (1 - dt / 90) * 0.8 * flicker;
         if (w > fireWarmth) fireWarmth = w;
       }
     }
@@ -268,21 +267,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  /** Draw the arched wooden plank bridges and their Outpost Watchfire Braziers. */
+  /** Draw the arched wooden plank bridges. */
   private drawBridge(cam: Cam3D, b: BridgeSpec): void {
     const fb = this.fb;
     const lt = this.lightAt(b.x, b.y);
     fb.drawMesh(cam, this.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, lt.scalar);
-
-    // Outpost Watchfire Brazier at the south entrance of the bridge
-    if (Math.hypot(b.brazierX - (this.sim.state === "title" ? 0 : this.sim.hero.x), b.brazierY - (this.sim.state === "title" ? 8 : this.sim.hero.y)) <= PROP_RADIUS) {
-      fb.drawMesh(cam, b.brazierLit ? this.pitLit : this.pitUnlit, b.brazierX, b.brazierY, b.brazierZ, 0, 0.65, b.brazierLit ? 1.3 : lt.scalar);
-      if (b.brazierLit) {
-        const fh = 5.5 + Math.sin(this.sim.t * 0.35 + b.brazierX) * 1.4;
-        fb.drawBox(cam, b.brazierX - 2.4, b.brazierY - 2.4, b.brazierZ + 1.5, b.brazierX + 2.4, b.brazierY + 2.4, b.brazierZ + 1.5 + fh * 0.65, 255, 148, 48);
-        fb.drawBox(cam, b.brazierX - 1.3, b.brazierY - 1.3, b.brazierZ + 2.5, b.brazierX + 1.3, b.brazierY + 1.3, b.brazierZ + 1.5 + fh, 255, 240, 150);
-      }
-    }
   }
 
   /** Draw 3D split-rail wooden fences along the dirt road (screenshot 2). */
@@ -410,6 +399,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // The Wanderer NPC (facing their fire or the hero)
       const bob = Math.abs(Math.sin(s.t * 0.05 + n.x)) * 0.7;
       fb.drawMesh(cam, this.getNpcMesh(n.id, n.accent), n.x, n.y, n.z + bob, -n.yaw + Math.PI, 1, 1.2);
+    }
+
+    // 2c. Portable Camp Torches planted along forest trails
+    for (const tc of s.torches) {
+      if (Math.hypot(tc.x - cx, tc.y - cy) > PROP_RADIUS) continue;
+      fb.drawBox(cam, tc.x - 1.2, tc.y - 1.2, tc.z, tc.x + 1.2, tc.y + 1.2, tc.z + 9, 108, 68, 36);
+      const fh = 5 + Math.sin(s.t * 0.35 + tc.x) * 1.4;
+      fb.drawBox(cam, tc.x - 2.2, tc.y - 2.2, tc.z + 8.5, tc.x + 2.2, tc.y + 2.2, tc.z + 8.5 + fh * 0.7, 255, 148, 48);
+      fb.drawBox(cam, tc.x - 1.2, tc.y - 1.2, tc.z + 9.5, tc.x + 1.2, tc.y + 1.2, tc.z + 9.5 + fh, 255, 240, 150);
     }
 
     // 3. Low-Poly Landmarks, Cavern Arches, Crystals, Amber Crags, Ruin Pillars, Boulders & Flowers
@@ -636,15 +634,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Compass Strip (showing bearings to Home Camp, Wanderer Fires, and Night Threats) + MAP button
     const mb = s.mapButtonRect();
     this.drawCompassStrip(cam, lx, mb.x - 6, ty + 23);
-    this.pill({ ...mb, y: mb.y - 8 }, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+    this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
 
     if (s.bannerTimer > 0) {
       this.bannerBar(ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx);
     }
 
-    // Trade with Wanderer NPC, Light Bridge Watchfire, OR Feed/Light Main Fire button
+    // Trade with Wanderer NPC, Feed/Light Main Fire, OR Place Portable Torch button
     const npc = s.nearbyNpc;
-    const brazier = s.nearbyBrazier;
     if (npc) {
       const fb = s.feedButtonRect();
       const cost = s.npcUpgradeCost(npc);
@@ -657,13 +654,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           ? `${npc.name}: MAXED`
           : `${shortUpgrade} (${cost}W)${s.inputMode === "pointer" ? " (E)" : ""}`;
       this.textC(PixelPainter.clip(label, Math.floor((fb.w - 6) / 4)), fb.x + fb.w / 2, fb.y + 6, canAfford ? "#fff2a0" : "#8b98bc");
-    } else if (brazier) {
-      const fb = s.feedButtonRect();
-      const canAfford = s.hero.wood >= 2;
-      this.rect(fb.x, fb.y, fb.w, fb.h, INK, 0.92);
-      this.strokeRect(fb.x, fb.y, fb.w, fb.h, canAfford ? "#ffb347" : "#5b6b82");
-      const label = `LIGHT WATCHFIRE (2W)${s.inputMode === "pointer" ? " (E)" : ""}`;
-      this.textC(PixelPainter.clip(label, Math.floor((fb.w - 6) / 4)), fb.x + fb.w / 2, fb.y + 6, canAfford ? "#fff2a0" : "#8b98bc");
     } else if (s.canFeedFire) {
       const fb = s.feedButtonRect();
       this.rect(fb.x, fb.y, fb.w, fb.h, INK, 0.9);
@@ -671,6 +661,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const label = !s.fire.lit
         ? s.inputMode === "pointer" ? "LIGHT FIRE (E)" : "TAP: LIGHT FIRE"
         : s.inputMode === "pointer" ? "FEED FIRE +1 WOOD (E)" : "TAP: FEED FIRE";
+      this.textC(PixelPainter.clip(label, Math.floor((fb.w - 6) / 4)), fb.x + fb.w / 2, fb.y + 6, "#fff2a0");
+    } else if (s.canPlaceTorch) {
+      const fb = s.feedButtonRect();
+      this.rect(fb.x, fb.y, fb.w, fb.h, INK, 0.92);
+      this.strokeRect(fb.x, fb.y, fb.w, fb.h, "#ffb347");
+      const label = s.inputMode === "pointer" ? "PLACE TORCH (2W) (E)" : "PLACE TORCH (2W)";
       this.textC(PixelPainter.clip(label, Math.floor((fb.w - 6) / 4)), fb.x + fb.w / 2, fb.y + 6, "#fff2a0");
     }
 
@@ -742,15 +738,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.strokeRect(cx - R - 2, cy - R - 2, R * 2 + 4, R * 2 + 4, "#3a4e3d");
 
     // 1. Dirt roads connecting camp, bridges and wanderer fires
-    const roads: [number, number, number, number][] = [
-      [0, 0, -115, s.riverCenterY(-115)],
-      [-115, s.riverCenterY(-115), -210, 296],
-      [0, 0, 135, s.riverCenterY(135)],
-      [135, s.riverCenterY(135), 225, 298],
-      [0, 0, -215, -195],
-      [0, 0, 210, -185],
-    ];
-    for (const [ax, ay, bx, by] of roads) {
+    for (const [ax, ay, bx, by] of s.roads) {
       const [x0, y0] = at(ax, ay), [x1, y1] = at(bx, by);
       this.line(x0, y0, x1, y1, "#593e28");
     }
@@ -763,11 +751,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.line(x0, y0 + 1, x1, y1 + 1, "#4a8a9e");
     }
 
-    // 3. Arched bridges & watchfires
+    // 3. Arched bridges & portable camp torches
     for (const b of s.bridges) {
       const [bx, by] = at(b.x, b.y);
       this.rect(bx - 3, by - 4, 6, 8, "#a67140");
-      if (b.brazierLit) this.circle(bx, by + 4, 2, "#ffb347");
+    }
+    for (const tc of s.torches) {
+      const [tx, ty] = at(tc.x, tc.y);
+      this.circle(tx, ty, 2, "#ffb347");
     }
 
     // 4. Trees: green for standing, brown for chopped stumps regrowing

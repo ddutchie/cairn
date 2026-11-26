@@ -12,9 +12,9 @@ import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
 import { BOARDER_MODEL, NOTE_MODEL, buildPowderBoulderMesh, buildPowderPineMesh, buildPowderRampMesh, taskGemModel } from "./models";
-import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, pipeHeightAt, type PowderRunSim, type RunSky } from "./sim";
+import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, type PowderRunSim, type RunSky } from "./sim";
 
-const X_BANDS = [-86, -64, -40, -16, 16, 40, 64, 86];
+const X_FRACS = [-1, -64 / 86, -40 / 86, -16 / 86, 16 / 86, 40 / 86, 64 / 86, 1];
 const Y_STEP = 28;
 const GATE_EVERY = 640;
 const LAMP_EVERY = 140;
@@ -138,13 +138,17 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     for (let y = y0; y < y1; y += Y_STEP) {
       const yn = y + Y_STEP;
+      const cx0 = s.chuteCenterX(y), hw0 = s.chuteHalfW(y);
+      const cx1 = s.chuteCenterX(yn), hw1 = s.chuteHalfW(yn);
       const stripe = ((Math.floor(y / Y_STEP) & 1) === 0);
-      for (let i = 0; i < X_BANDS.length - 1; i++) {
-        const x0 = X_BANDS[i], x1 = X_BANDS[i + 1];
-        const z00 = pipeHeightAt(x0, y), z10 = pipeHeightAt(x1, y);
-        const z01 = pipeHeightAt(x0, yn), z11 = pipeHeightAt(x1, yn);
-        const isRim = i === 0 || i === X_BANDS.length - 2;
-        const wallShade = i === 0 ? 0.84 : i === X_BANDS.length - 2 ? 0.96 : i === 1 ? 0.9 : i === X_BANDS.length - 3 ? 0.98 : 1.0;
+      for (let i = 0; i < X_FRACS.length - 1; i++) {
+        const f0 = X_FRACS[i], f1 = X_FRACS[i + 1];
+        const x00 = cx0 + f0 * hw0, x10 = cx0 + f1 * hw0;
+        const x01 = cx1 + f0 * hw1, x11 = cx1 + f1 * hw1;
+        const z00 = s.surfaceZ(x00, y), z10 = s.surfaceZ(x10, y);
+        const z01 = s.surfaceZ(x01, yn), z11 = s.surfaceZ(x11, yn);
+        const isRim = i === 0 || i === X_FRACS.length - 2;
+        const wallShade = i === 0 ? 0.84 : i === X_FRACS.length - 2 ? 0.96 : i === 1 ? 0.9 : i === X_FRACS.length - 3 ? 0.98 : 1.0;
         let r = stripe ? 236 : 216;
         let g = stripe ? 244 : 230;
         let b = stripe ? 252 : 244;
@@ -156,17 +160,19 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         r = clamp(Math.round(r * wallShade * kr), 0, 255);
         g = clamp(Math.round(g * wallShade * kg), 0, 255);
         b = clamp(Math.round(b * wallShade * kb), 0, 255);
-        fb.drawTri(cam, x0, y, z00, x1, y, z10, x1, yn, z11, r, g, b);
-        fb.drawTri(cam, x0, y, z00, x1, yn, z11, x0, yn, z01, r, g, b);
+        fb.drawTri(cam, x00, y, z00, x10, y, z10, x11, yn, z11, r, g, b);
+        fb.drawTri(cam, x00, y, z00, x11, yn, z11, x01, yn, z01, r, g, b);
       }
-      // Outer snowy deck beyond the halfpipe rims
-      const zL0 = pipeHeightAt(-PIPE_HALF_W, y), zL1 = pipeHeightAt(-PIPE_HALF_W, yn);
-      const zR0 = pipeHeightAt(PIPE_HALF_W, y), zR1 = pipeHeightAt(PIPE_HALF_W, yn);
+      // Outer snowy deck beyond the curved halfpipe rims
+      const lRim0 = cx0 - hw0, lRim1 = cx1 - hw1;
+      const rRim0 = cx0 + hw0, rRim1 = cx1 + hw1;
+      const zL0 = s.surfaceZ(lRim0, y), zL1 = s.surfaceZ(lRim1, yn);
+      const zR0 = s.surfaceZ(rRim0, y), zR1 = s.surfaceZ(rRim1, yn);
       const dr = Math.round(195 * kr), dg = Math.round(214 * kg), db = Math.min(255, Math.round(234 * kb));
-      fb.drawTri(cam, -260, y, zL0, -PIPE_HALF_W, y, zL0, -PIPE_HALF_W, yn, zL1, dr, dg, db);
-      fb.drawTri(cam, -260, y, zL0, -PIPE_HALF_W, yn, zL1, -260, yn, zL1, dr, dg, db);
-      fb.drawTri(cam, PIPE_HALF_W, y, zR0, 260, y, zR0, 260, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8));
-      fb.drawTri(cam, PIPE_HALF_W, y, zR0, 260, yn, zR1, PIPE_HALF_W, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8));
+      fb.drawTri(cam, cx0 - 260, y, zL0, lRim0, y, zL0, lRim1, yn, zL1, dr, dg, db);
+      fb.drawTri(cam, cx0 - 260, y, zL0, lRim1, yn, zL1, cx1 - 260, yn, zL1, dr, dg, db);
+      fb.drawTri(cam, rRim0, y, zR0, cx0 + 260, y, zR0, cx1 + 260, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8));
+      fb.drawTri(cam, rRim0, y, zR0, cx1 + 260, yn, zR1, rRim1, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8));
     }
   }
 
@@ -178,26 +184,27 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     for (let y = Math.max(GATE_EVERY, from); y <= Math.min(RUN_LEN, s.rider.y + 480); y += GATE_EVERY) {
       const finish = y >= RUN_LEN - GATE_EVERY / 2;
       const gy = finish ? RUN_LEN : y;
-      const zl = pipeHeightAt(-PIPE_HALF_W, gy), zr = pipeHeightAt(PIPE_HALF_W, gy);
+      const cx = s.chuteCenterX(gy), hw = s.chuteHalfW(gy);
+      const zl = s.surfaceZ(cx - hw, gy), zr = s.surfaceZ(cx + hw, gy);
       const top = Math.max(zl, zr) + 34;
-      const px = PIPE_HALF_W + 4;
-      fb.drawBox(cam, -px - 3, gy - 2, zl - 2, -px + 3, gy + 2, top, 70, 80, 104);
-      fb.drawBox(cam, px - 3, gy - 2, zr - 2, px + 3, gy + 2, top, 70, 80, 104);
+      const px = hw + 4;
+      fb.drawBox(cam, cx - px - 3, gy - 2, zl - 2, cx - px + 3, gy + 2, top, 70, 80, 104);
+      fb.drawBox(cam, cx + px - 3, gy - 2, zr - 2, cx + px + 3, gy + 2, top, 70, 80, 104);
       if (finish) {
         // Checkered finish banner.
         const cells = 12, cw = (px * 2) / cells;
         for (let i = 0; i < cells; i++) {
           for (let j = 0; j < 2; j++) {
             const dark = (i + j) & 1;
-            const x0 = -px + i * cw, z0 = top - 10 + j * 5;
+            const x0 = cx - px + i * cw, z0 = top - 10 + j * 5;
             fb.drawBox(cam, x0, gy - 1, z0, x0 + cw, gy + 1, z0 + 5, dark ? 24 : 245, dark ? 28 : 245, dark ? 40 : 245);
           }
         }
       } else {
-        // A pennant on each post, pointing in. A beam across read as a band across the sky.
+        // A pennant on each post, pointing in.
         for (const side of [-1, 1]) {
           for (let i = 0; i < 3; i++) {
-            const x0 = side * (px - 3 - i * 5), x1 = side * (px - 8 - i * 5);
+            const x0 = cx + side * (px - 3 - i * 5), x1 = cx + side * (px - 8 - i * 5);
             fb.drawBox(cam, Math.min(x0, x1), gy - 1, top - 9 + i, Math.max(x0, x1), gy + 1, top - i, ar, ag, ab);
           }
         }
@@ -206,23 +213,23 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   }
 
   private drawRail(cam: Cam3D, x: number, y: number): void {
-    const fb = this.fb;
+    const fb = this.fb, s = this.sim;
     for (let d = 0; d < RAIL_LEN; d += 25) {
-      const z0 = pipeHeightAt(x, y + d) + RAIL_LIFT, z1 = pipeHeightAt(x, y + d + 25) + RAIL_LIFT;
-      // A sloped bar, in two faces so it shows from above and behind.
+      const z0 = s.surfaceZ(x, y + d) + RAIL_LIFT, z1 = s.surfaceZ(x, y + d + 25) + RAIL_LIFT;
       fb.drawTri(cam, x - 2, y + d, z0, x + 2, y + d, z0, x + 2, y + d + 25, z1, 255, 196, 40, true);
       fb.drawTri(cam, x - 2, y + d, z0, x + 2, y + d + 25, z1, x - 2, y + d + 25, z1, 255, 220, 90, true);
       fb.drawBox(cam, x - 1, y + d, z0 - RAIL_LIFT, x + 1, y + d + 2, z0, 60, 66, 88);
     }
   }
 
-  private drawGap(cam: Cam3D, y: number): void {
-    const fb = this.fb;
-    for (let x = -GAP_HALF_W; x < GAP_HALF_W; x += 16) {
-      const xn = Math.min(GAP_HALF_W, x + 16);
+  private drawGap(cam: Cam3D, cx: number, y: number): void {
+    const fb = this.fb, s = this.sim;
+    for (let lx = -GAP_HALF_W; lx < GAP_HALF_W; lx += 16) {
+      const lxn = Math.min(GAP_HALF_W, lx + 16);
+      const x = cx + lx, xn = cx + lxn;
       const lift = 0.8;
-      const a = pipeHeightAt(x, y) + lift, b = pipeHeightAt(xn, y) + lift;
-      const c = pipeHeightAt(xn, y + GAP_LEN) + lift, d = pipeHeightAt(x, y + GAP_LEN) + lift;
+      const a = s.surfaceZ(x, y) + lift, b = s.surfaceZ(xn, y) + lift;
+      const c = s.surfaceZ(xn, y + GAP_LEN) + lift, d = s.surfaceZ(x, y + GAP_LEN) + lift;
       fb.drawTri(cam, x, y, a, xn, y, b, xn, y + GAP_LEN, c, 22, 44, 82, true);
       fb.drawTri(cam, x, y, a, xn, y + GAP_LEN, c, x, y + GAP_LEN, d, 12, 24, 50, true);
       fb.drawBox(cam, x, y - 3, a - 1, xn, y, a + 1, 120, 190, 240);
@@ -234,8 +241,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const from = Math.max(LAMP_EVERY, Math.floor((s.rider.y - 20) / LAMP_EVERY) * LAMP_EVERY);
     for (let y = from; y <= Math.min(RUN_LEN + 80, s.rider.y + 420); y += LAMP_EVERY) {
       for (const side of [-1, 1]) {
-        const x = side * (PIPE_HALF_W + 9), ly = y + (side > 0 ? LAMP_EVERY / 2 : 0);
-        const z = pipeHeightAt(x, ly);
+        const ly = y + (side > 0 ? LAMP_EVERY / 2 : 0);
+        const x = s.chuteCenterX(ly) + side * (s.chuteHalfW(ly) + 9);
+        const z = s.surfaceZ(x, ly);
         fb.drawBox(cam, x - 1, ly - 1, z, x + 1, ly + 1, z + 24, 40, 44, 60);
         fb.drawBox(cam, x - 3, ly - 3, z + 24, x + 3, ly + 3, z + 29, 255, 236, 160);
       }
@@ -243,7 +251,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   }
 
   private drawShadow(cam: Cam3D, wx: number, wy: number, r: number, c: [number, number, number] = [42, 62, 96]): void {
-    const z0 = pipeHeightAt(wx, wy) + 1.5;
+    const z0 = this.sim.surfaceZ(wx, wy) + 1.5;
     this.fb.drawTri(cam, wx - r, wy - r, z0, wx + r, wy - r, z0, wx + r, wy + r, z0, c[0], c[1], c[2], true);
     this.fb.drawTri(cam, wx - r, wy - r, z0, wx + r, wy + r, z0, wx - r, wy + r, z0, c[0], c[1], c[2], true);
   }
@@ -262,14 +270,17 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     const r = s.rider;
     const jx = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake : 0;
-    // The camera pulls back and widens with speed.
     const speedK = clamp((r.vy - CRUISE) / (MAX_SPEED - CRUISE), 0, 1);
     const back = 78 + speedK * 18;
     const fov = 58 + speedK * 8;
-    const camZ = Math.max(pipeHeightAt(r.x * 0.55, r.y) + 52, r.z + 26);
+    const rCx = s.chuteCenterX(r.y);
+    const fCx = s.chuteCenterX(r.y + 84);
+    const camX = rCx + (r.x - rCx) * 0.55;
+    const aimX = fCx + (r.x - rCx) * 0.65;
+    const camZ = Math.max(s.surfaceZ(camX, r.y) + 52, r.z + 26);
     const cam = makeCam3D(
-      { x: r.x * 0.55 + jx, y: r.y - back, z: camZ },
-      { x: r.x * 0.65, y: r.y + 84, z: Math.max(pipeHeightAt(r.x * 0.65, r.y + 84) + 10, r.z - 30) },
+      { x: camX + jx, y: r.y - back, z: camZ },
+      { x: aimX, y: r.y + 84, z: Math.max(s.surfaceZ(aimX, r.y + 84) + 10, r.z - 30) },
       fb.w,
       fb.h,
       fov,
@@ -281,38 +292,39 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.drawGates(cam);
     if (look.lamps) this.drawLamps(cam);
 
-    // Pines lining both rims of the halfpipe, thicker toward the treeline.
-    // Rows sit at fixed spots down the run (40, 110, 180...); the rider only picks which are drawn.
+    // Pines lining both curved rims of the halfpipe
     const pineY1 = Math.min(RUN_LEN + 80, r.y + 460);
     for (let row = Math.max(0, Math.floor((r.y - 60) / 70)); 40 + row * 70 <= pineY1; row++) {
       const y = 40 + row * 70;
-      const zl = pipeHeightAt(-PIPE_HALF_W - 14, y);
-      const zr = pipeHeightAt(PIPE_HALF_W + 14, y);
-      fb.drawMesh(cam, this.pine, -PIPE_HALF_W - 14, y, zl, 0, 1);
-      fb.drawMesh(cam, this.pine, PIPE_HALF_W + 14, y + 32, zr, 0, 1);
+      const cxL = s.chuteCenterX(y), hwL = s.chuteHalfW(y);
+      const cxR = s.chuteCenterX(y + 32), hwR = s.chuteHalfW(y + 32);
+      const lx = cxL - hwL - 14;
+      const rx = cxR + hwR + 14;
+      const zl = s.surfaceZ(lx, y);
+      const zr = s.surfaceZ(rx, y + 32);
+      fb.drawMesh(cam, this.pine, lx, y, zl, 0, 1);
+      fb.drawMesh(cam, this.pine, rx, y + 32, zr, 0, 1);
       if ((row & 1) === 0) {
-        fb.drawMesh(cam, this.pine, -PIPE_HALF_W - 40, y + 20, zl, 0, 1.3);
-        fb.drawMesh(cam, this.pine, PIPE_HALF_W + 44, y + 52, zr, 0, 1.2);
+        fb.drawMesh(cam, this.pine, cxL - hwL - 40, y + 20, zl, 0, 1.3);
+        fb.drawMesh(cam, this.pine, cxR + hwR + 44, y + 52, zr, 0, 1.2);
       }
     }
 
     // Collectibles, ramps, boulders
     for (const it of s.items) {
-      // Rails and crevasses have length, and a rail stays after it is ridden.
       if (it.kind === "rail") {
         if (it.y + RAIL_LEN > r.y - 30 && it.y < r.y + 460) this.drawRail(cam, it.x, it.y);
         continue;
       }
       if (it.kind === "gap") {
-        if (it.y + GAP_LEN > r.y - 30 && it.y < r.y + 460) this.drawGap(cam, it.y);
+        if (it.y + GAP_LEN > r.y - 30 && it.y < r.y + 460) this.drawGap(cam, it.x, it.y);
         continue;
       }
       if (it.taken || it.y < r.y - 30 || it.y > r.y + 460) continue;
-      const iz = pipeHeightAt(it.x, it.y);
+      const iz = s.surfaceZ(it.x, it.y);
       if (it.kind === "ramp") {
         fb.drawMesh(cam, this.ramp, it.x, it.y, iz, 0, it.big ? 1.5 : 1);
       } else if (it.kind === "boulder") {
-        // A red pad that pulses as you close in, so the hazard reads from afar.
         const pulse = (s.t >> 3) & 1 ? 11 : 9;
         this.drawShadow(cam, it.x, it.y, pulse, [186, 52, 74]);
         fb.drawMesh(cam, this.boulder, it.x, it.y, iz, 0, 1.25);
@@ -327,7 +339,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     // Rider + ground shadow
     if (r.inv === 0 || (r.inv & 3) < 2) {
-      const airH = Math.max(0, r.z - pipeHeightAt(r.x, r.y));
+      const airH = Math.max(0, r.z - s.surfaceZ(r.x, r.y));
       this.drawShadow(cam, r.x, r.y, clamp(6 - airH * 0.06, 2.5, 6));
       fb.drawMeshPose(cam, this.boarder, r.x, r.y, r.z, r.yaw, r.pitch, r.roll, 1);
     }
@@ -439,7 +451,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     } else if (s.state === "intro") {
       const by = Math.round(this.H * 0.4);
       this.band(by - 8, 52, 0.65);
-      this.textC(`RUN ${s.levelIdx + 1} OF ${s.projects.length} - ${SKIES[s.sky].label}`, cx, by, "#c7e4ff");
+      this.textC(`RUN ${s.levelIdx + 1} OF ${s.totalRuns} - ${SKIES[s.sky].label}`, cx, by, "#c7e4ff");
       this.textC(PixelPainter.clip(s.project.name, 20), cx, by + 12, s.project.accent, 2);
       this.textC(`${s.totalCollect} NOTES & TASKS TO COLLECT`, cx, by + 28, "#ffffff");
       this.textC("HIGH ONES NEED AIR - LAND TO BANK THEM", cx, by + 37, "#ff9e7a");
@@ -452,7 +464,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.textC(`COLLECTED ${res.collected}/${res.total}`, cx, by + 36, "#ffffff");
       this.textC(`BAILS ${res.bails} - BEST CHAIN X${Math.min(MAX_CHAIN, res.bestChain)}`, cx, by + 45, "#c7e4ff");
       this.textC(`BONUS +${res.bonus}`, cx, by + 57, "#fff2a0");
-      if (s.levelIdx + 1 < s.projects.length && s.hearts < MAX_HEARTS) this.textC("+1 HEART", cx, by + 67, "#ff5e8a");
+      if (s.levelIdx + 1 < s.totalRuns && s.hearts < MAX_HEARTS) this.textC("+1 HEART", cx, by + 67, "#ff5e8a");
     } else if (s.state === "over") {
       const by = Math.round(this.H * 0.38);
       this.band(by - 8, 58, 0.75);

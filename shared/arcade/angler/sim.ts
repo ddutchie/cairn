@@ -194,7 +194,13 @@ export interface Ripple {
   max: number;
 }
 
-/** The pond's shore: an ellipse with a wobble, the same for the sim and the picture. */
+export interface CoverSpot {
+  x: number;
+  y: number;
+  r: number;
+}
+
+/** The pond's shore: an ellipse with a seeded multi-harmonic wobble, shared by sim and renderer. */
 export interface Lake {
   cx: number;
   cy: number;
@@ -205,8 +211,20 @@ export interface Lake {
 
 /** The shore's radius (as a share of the ellipse) at angle `th`. */
 export function lakeShape(l: Lake, th: number): number {
-  const s = (l.seed % 628) / 100;
-  return 0.9 + 0.06 * Math.sin(3 * th + s) + 0.04 * Math.sin(5 * th + 2 * s);
+  const seed = (l.seed >>> 0) || 7919;
+  const s1 = (seed % 628) / 100;
+  const s2 = ((seed >> 5) % 628) / 100;
+  const s3 = ((seed >> 11) % 628) / 100;
+  const a2 = 0.04 + ((seed >> 3) % 7) * 0.008;
+  const a3 = 0.04 + ((seed >> 7) % 7) * 0.008;
+  const a5 = 0.02 + ((seed >> 13) % 5) * 0.007;
+  // Keep bottom shoreline near the dock gentle so dock placement stays clear
+  const dockSmooth = Math.sin(th) > 0.35 && Math.abs(Math.cos(th)) < 0.45 ? 0.35 : 1;
+  return clamp(
+    0.88 + (a2 * Math.sin(2 * th + s1) + a3 * Math.sin(3 * th + s2) + a5 * Math.sin(5 * th + s3)) * dockSmooth,
+    0.68,
+    1.04,
+  );
 }
 
 /** How far inside the shore a point is: 1 at the centre, 0 on the shore, negative on land. */
@@ -334,6 +352,8 @@ export class AnglerSim {
   /** Which project's pond you are at. */
   spot = -1;
   shadows: PondFish[] = [];
+  coverSpots: CoverSpot[] = [];
+  private nextWildId = 1;
   bobber: Bobber | null = null;
   biter: PondFish | null = null;
   /** Frames until a fish comes for the bait. */
@@ -382,6 +402,7 @@ export class AnglerSim {
   reel = { x: 0, y: 0, r: 16 };
   goBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
   tankBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
+  prevSpotBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
   spotBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
   keepBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
   releaseBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
@@ -398,6 +419,7 @@ export class AnglerSim {
     this.demo = spec.demo ?? !spec.projects?.length;
     this.projects = spec.projects?.length ? spec.projects : DEMO_DATA.projects;
     this.rand = mulberry32(spec.seed ?? fnv1a(this.projects.map((p) => p.id).join("|")));
+    this.lake.seed = fnv1a(this.projects[0]?.id ?? "0") || 7919;
     this.relayout();
 
     const live = fishFromProjects(this.projects);
@@ -415,8 +437,8 @@ export class AnglerSim {
       // A fish whose task is done (or whose note is gone) swims off. The demo keeps what it has, and so
       // does a fish from a project that isn't open here (another workspace): this one can't tell if it's done.
       if (now) this.tank.push({ ...f, title: now.title, project: now.project, projectId: now.projectId, accent: now.accent });
-      // Still open, just past the cap on what the game shows: it stays as caught.
-      else if (this.demo || !stillLive || stillLive.has(f.id) || !f.projectId || !here.has(f.projectId)) this.tank.push(f);
+      // Still open, past the cap, from another workspace, or a wild catch: it stays in the tank.
+      else if (f.id.startsWith("wild:") || this.demo || !stillLive || stillLive.has(f.id) || !f.projectId || !here.has(f.projectId)) this.tank.push(f);
       else gone.push(f);
     }
     const kept = new Set(this.tank.map((f) => f.id));
@@ -507,7 +529,8 @@ export class AnglerSim {
     this.angler = { x: f.content.cx - 14, y: Math.round(cy + this.lake.ry * 0.5) };
     this.reel = { x: f.bottom.rx - 20, y: f.bottom.y - 22, r: 17 };
     this.tankBtn = { x: f.top.lx, y: f.top.y, w: 30, h: 11 };
-    this.spotBtn = { x: f.top.rx - 34, y: f.top.y, w: 34, h: 11 };
+    this.prevSpotBtn = { x: f.top.rx - 36, y: f.top.y, w: 17, h: 11 };
+    this.spotBtn = { x: f.top.rx - 17, y: f.top.y, w: 17, h: 11 };
     const cw = Math.min(170, rx - lx - 12);
     const ch = 132;
     this.card = { x: Math.round((lx + rx - cw) / 2), y: Math.round(Math.max(f.top.y + 14, (this.H - ch) / 2 - 10)), w: cw, h: ch };
@@ -544,7 +567,30 @@ export class AnglerSim {
       this.bobber.fly = CAST_FRAMES;
     }
     if (this.hooked) map(this.hooked);
+    this.buildCoverSpots();
     this.ripples = [];
+  }
+
+  private buildCoverSpots(): void {
+    const l = this.lake;
+    const seed = (l.seed >>> 0) || 7919;
+    const r = mulberry32(seed ^ 0x517cc1b7);
+    const count = 3 + Math.floor(r() * 3);
+    this.coverSpots = [];
+    for (let i = 0; i < count; i++) {
+      for (let tries = 0; tries < 16; tries++) {
+        const th = r() * Math.PI * 2;
+        const rad = 0.42 + r() * 0.34;
+        const x = Math.round(l.cx + Math.cos(th) * l.rx * rad);
+        const y = Math.round(l.cy + Math.sin(th) * l.ry * rad);
+        if (lakeInside(l, x, y) <= 0.14) continue;
+        if (Math.hypot(x - this.angler.x, y - this.angler.y) < 28) continue;
+        if (y > l.cy && Math.abs(x - this.angler.x) < 18) continue;
+        if (this.coverSpots.some((c) => Math.hypot(c.x - x, c.y - y) < 20)) continue;
+        this.coverSpots.push({ x, y, r: Math.round(4 + r() * 3) });
+        break;
+      }
+    }
   }
 
   private rr(a: number, b: number): number {
@@ -706,14 +752,29 @@ export class AnglerSim {
 
   private refillShadows(): void {
     const pool = this.spotPool;
-    const want = Math.min(4, pool.length);
-    while (this.shadows.length < want) {
-      // The hooked fish stays in the pool (it comes back after a snap) but isn't in the water twice.
-      const taken = new Set(this.shadows.map((s) => s.spec.id));
-      if (this.hooked) taken.add(this.hooked.spec.id);
-      const free = pool.filter((f) => !taken.has(f.id));
-      if (!free.length) break;
-      const spec = free[Math.floor(this.rand() * free.length)];
+    const taken = new Set(this.shadows.map((s) => s.spec.id));
+    if (this.hooked) taken.add(this.hooked.spec.id);
+    if (pool.length > 0) {
+      const want = Math.min(4, pool.length);
+      while (this.shadows.length < want) {
+        const free = pool.filter((f) => !taken.has(f.id));
+        if (!free.length) break;
+        const spec = free[Math.floor(this.rand() * free.length)];
+        taken.add(spec.id);
+        const p = this.pondPoint(0.2);
+        const q = this.pondPoint(0.2);
+        this.shadows.push({ spec, x: p.x, y: p.y, a: Math.atan2(q.y - p.y, q.x - p.x), depth: this.rr(0.5, 1), tx: q.x, ty: q.y, flee: 0 });
+      }
+      return;
+    }
+
+    // Wild fish fallback when all workspace tasks/notes in this pond have been caught
+    const wildSpecies: Species[] = ["minnow", "perch", "bass", "angel", "koi"];
+    const proj = this.spotProject;
+    while (this.shadows.length < 3) {
+      const sp = wildSpecies[Math.floor(this.rand() * wildSpecies.length)];
+      const id = `wild:${proj.id}:${this.nextWildId++}`;
+      const spec = makeFish(id, "note", `WILD ${SPECIES[sp].name}`, proj, sp, false);
       const p = this.pondPoint(0.2);
       const q = this.pondPoint(0.2);
       this.shadows.push({ spec, x: p.x, y: p.y, a: Math.atan2(q.y - p.y, q.x - p.x), depth: this.rr(0.5, 1), tx: q.x, ty: q.y, flee: 0 });
@@ -769,7 +830,9 @@ export class AnglerSim {
         this.ripple(b.x, b.y, 34);
         this.splash(b.x, b.y, 5);
         this.setState("wait");
-        this.biteT = Math.round(this.rr(40, 120));
+        const inCover = this.coverSpots.some((c) => Math.hypot(b.x - c.x, b.y - c.y) <= c.r + 16);
+        this.biteT = Math.round(this.rr(40, 120) * (inCover ? 0.6 : 1));
+        if (inCover) this.msg = { text: "GOOD COVER!", t: 0 };
         this.biter = null;
       }
       return;
@@ -1074,6 +1137,19 @@ export class AnglerSim {
       }
     }
     this.lake.seed = fnv1a(this.projects[this.spot]?.id ?? String(this.spot)) || 7919;
+    this.buildCoverSpots();
+    this.shadows = [];
+    this.bobber = null;
+    this.biter = null;
+    this.ripples = [];
+  }
+
+  /** Move to the previous project's pond (or wrap round). */
+  prevSpot(): void {
+    const n = this.projects.length;
+    this.spot = (Math.max(0, this.spot) - 1 + n) % n;
+    this.lake.seed = fnv1a(this.projects[this.spot]?.id ?? String(this.spot)) || 7919;
+    this.buildCoverSpots();
     this.shadows = [];
     this.bobber = null;
     this.biter = null;
@@ -1134,6 +1210,12 @@ export class AnglerSim {
       case "wait":
       case "lost":
         if (AnglerSim.hit(this.tankBtn, x, y)) return this.backToTank();
+        if (AnglerSim.hit(this.prevSpotBtn, x, y) && this.state !== "lost") {
+          this.prevSpot();
+          this.setState("aim");
+          this.events.push("spot");
+          return;
+        }
         if (AnglerSim.hit(this.spotBtn, x, y) && this.state !== "lost") {
           this.nextSpot();
           this.setState("aim");
@@ -1269,7 +1351,14 @@ export class AnglerSim {
           this.backToTank();
           return true;
         }
-        if (code === "KeyN" || code === "Tab") {
+        if (code === "KeyP" || code === "BracketLeft") {
+          if (this.state === "lost" || this.state === "cast") return true;
+          this.prevSpot();
+          this.setState("aim");
+          this.events.push("spot");
+          return true;
+        }
+        if (code === "KeyN" || code === "Tab" || code === "BracketRight") {
           if (this.state === "lost" || this.state === "cast") return true;
           this.nextSpot();
           this.setState("aim");
