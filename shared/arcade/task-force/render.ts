@@ -8,14 +8,14 @@ import { hudFrame, type PixelHud } from "../pixel/hud";
 import { PRIORITY_PAL } from "../pixel/kinds";
 import { FIRE, INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel/painter";
 import { BIOMES } from "../pixel/terrain";
-import { BOSS_MODEL, ENEMY_MODELS, PICKUP_MODEL, PLAYER_MODEL } from "./models";
+import { BOSSES, BOSS_NAMES, BOSS_ORDER, ENEMY_MODELS, PICKUP_MODEL, PLAYER_MODEL, type BossKind } from "./models";
 import { toScreen, type TaskForceSim } from "./sim";
 
 export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: TaskForceSim;
   private readonly playerAtlas: AtlasHandle<Img>;
   private readonly enemyAtlases: Record<Priority, AtlasHandle<Img>>;
-  private readonly bossAtlas: AtlasHandle<Img>;
+  private readonly bossAtlases: Record<BossKind, AtlasHandle<Img>>;
   private readonly pickupAtlas: AtlasHandle<Img>;
   private readonly clouds: { img: Img; shadow: Img }[];
 
@@ -29,7 +29,7 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       high: this.makeAtlas(ENEMY_MODELS.high),
       urgent: this.makeAtlas(ENEMY_MODELS.urgent),
     };
-    this.bossAtlas = this.makeAtlas(BOSS_MODEL);
+    this.bossAtlases = Object.fromEntries(BOSS_ORDER.map((k) => [k, this.makeAtlas(BOSSES[k])])) as Record<BossKind, AtlasHandle<Img>>;
     this.pickupAtlas = this.makeAtlas(PICKUP_MODEL);
     this.clouds = sim.cloudSprites.map((c) => ({
       img: this.makeImage(c.w, c.h, c.pixels),
@@ -89,8 +89,8 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
     if (s.boss) {
       const b = s.boss;
-      this.shadow(this.bossAtlas, b.x, b.y, b.ang, 9, 13, 0.35);
-      this.stack(this.bossAtlas, b.x, b.y, b.ang, { flash: b.flash > 0 });
+      this.shadow(this.bossAtlases[b.kind], b.x, b.y, b.ang, 9, 13, 0.35);
+      this.stack(this.bossAtlases[b.kind], b.x, b.y, b.ang, { flash: b.flash > 0 });
     }
 
     const p = s.player;
@@ -177,7 +177,9 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.textC(`${s.total} TASKS TO CLEAR${late ? `  ${late} OVERDUE` : ""}`, s.W / 2, bannerY + 30, late ? "#ff9a9a" : "#ffffff");
     } else if (s.state === "boss" && s.stateT > 0) {
       this.band(bannerY, 26, 0.65);
-      this.textC("DEADLINE APPROACHING", s.W / 2, bannerY + 6, "#ff3d6e", 2);
+      const name = BOSS_NAMES[s.boss?.kind ?? "review"];
+      this.textC(name, s.W / 2, bannerY + 4, "#ff3d6e", 2);
+      this.textC("STANDS BETWEEN YOU AND SHIPPING", s.W / 2, bannerY + 18, "#ffffff");
     } else if (s.state === "clear") {
       this.band(bannerY, 34, 0.65);
       this.textC("PROJECT SHIPPED!", s.W / 2, bannerY + 6, "#8dff9a", 2);

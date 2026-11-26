@@ -31,3 +31,7 @@ Slabs are labelled with the workspace's projects, notes, task cards and tags, cy
 
 ## Overdue
 An overdue task's slab has red edges, slides 1.15× faster and pays 2 extra on a perfect drop (`OVERDUE_SPEED`, `OVERDUE_BONUS`). Overdue tasks sort first among the labels, so a cap never drops them.
+
+## Height and streaks
+- The sky runs from day to space over `SKY_LEVELS` (32) slabs, with sights at heights: birds (about 6), a cloud bank (14), aurora and shooting stars (26 and up).
+- Every third perfect drop in a row grows the slab by `STREAK_GROW`, never past the base's width.

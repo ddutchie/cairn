@@ -11,7 +11,7 @@ import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { makeCloud, type CloudSprite } from "../pixel/models";
 import { CHUNK, Terrain, mulberry32 } from "../pixel/terrain";
-import { DEMO_LEVELS, ENEMY_CFG, PRI_WEIGHT, type Level, type LevelTask } from "./models";
+import { BOSS_ORDER, DEMO_LEVELS, ENEMY_CFG, FORMATIONS, PRI_WEIGHT, type BossKind, type FormationShape, type Level, type LevelTask } from "./models";
 
 export const SCROLL = 0.7;
 const FIRE_EVERY = 9;
@@ -50,6 +50,7 @@ export interface Enemy {
 }
 
 export interface Boss {
+  kind: BossKind;
   /** Frames since the entrance ended. */
   sway: number;
   x: number;
@@ -190,6 +191,7 @@ export class TaskForceSim {
   done = 0;
   spawnT = 0;
   noteT = 0;
+  private formations = 0;
 
   private keys: Record<string, boolean> = {};
   readonly events: TaskForceEvent[] = [];
@@ -333,6 +335,7 @@ export class TaskForceSim {
     this.boss = null;
     this.resetPlayer();
     this.spawnT = 30;
+    this.formations = 0;
     this.noteT = 360;
     this.state = "intro";
     this.stateT = 150;
@@ -394,15 +397,37 @@ export class TaskForceSim {
     for (let i = 0; i < n; i++) this.shoot(e.x, e.y, ((i + o) / n) * 6.283, sp);
   }
 
-  private spawn(task: LevelTask): void {
+  /**
+   * The next wave: light ships of one priority arrive three abreast in a
+   * formation, heavier ones on their own. Returns the frames to the next.
+   */
+  private spawnWave(): number {
+    const first = this.queue.shift()!;
+    const gap = ENEMY_CFG[first.priority].gap;
+    const light = first.priority === "low" || first.priority === "medium";
+    const wing = [first];
+    while (light && wing.length < 3 && this.queue[0]?.priority === first.priority) wing.push(this.queue.shift()!);
+    if (wing.length < 3) {
+      for (const task of wing) this.spawn(task, this.rr(24, this.W - 24), 0, this.rr(0, 6.28));
+      return gap * wing.length;
+    }
+    const shapes = Object.keys(FORMATIONS) as FormationShape[];
+    const shape = FORMATIONS[shapes[this.formations++ % shapes.length]];
+    const x = this.rr(52, Math.max(53, this.W - 52));
+    // One phase for the wing, so they weave together.
+    const ph = this.rr(0, 6.28);
+    wing.forEach((task, i) => this.spawn(task, x + shape[i][0], shape[i][1], ph));
+    return gap * 2.5;
+  }
+
+  private spawn(task: LevelTask, x: number, up: number, ph: number): void {
     const c = ENEMY_CFG[task.priority];
-    const x = this.rr(24, this.W - 24);
     this.enemies.push({
       task,
       pr: task.priority,
       x,
       x0: x,
-      y: this.hudTop - 16,
+      y: this.hudTop - 16 - up,
       // An overdue task comes back tougher.
       hp: Math.ceil(c.hp * (1 + this.loop * 0.5) * (task.overdue ? OVERDUE_HP : 1)),
       r: c.r,
@@ -410,7 +435,7 @@ export class TaskForceSim {
       ang: Math.PI,
       flash: 0,
       ft: this.rr(60, 100),
-      ph: this.rr(0, 6.28),
+      ph,
       mode: 0,
       mt: 0,
       ty: this.hudTop + this.rr(50, 100),
@@ -418,8 +443,10 @@ export class TaskForceSim {
   }
 
   private spawnBoss(): void {
-    const hp = Math.ceil(70 * (1 + this.loop * 0.5));
-    this.boss = { x: this.W / 2, y: this.hudTop - 30, hp, max: hp, t: 0, sway: 0, ang: Math.PI, flash: 0, r: 17, dying: 0 };
+    // A bigger project is a tougher boss.
+    const hp = Math.ceil(clamp(40 + this.total * 4, 50, 120) * (1 + this.loop * 0.5));
+    const kind = BOSS_ORDER[this.levelIdx % BOSS_ORDER.length];
+    this.boss = { kind, x: this.W / 2, y: this.hudTop - 30, hp, max: hp, t: 0, sway: 0, ang: Math.PI, flash: 0, r: 17, dying: 0 };
     this.state = "boss";
     this.stateT = 120;
     this.events.push("boss");
@@ -455,6 +482,21 @@ export class TaskForceSim {
     if (c.size >= 2 && !this.calm) this.hitstop = c.size >= 3 ? 6 : 3;
     this.events.push(c.size >= 2 ? "kill-big" : "kill");
     this.addText("DONE: " + e.task.title, e.x, e.y - 12, "#8dff9a", 80);
+  }
+
+  private bossFire(b: Boss): void {
+    if (b.kind === "review") {
+      if (b.t % 55 === 0) this.fan(b, 3, 0.5, 1.8);
+      if (b.t % 150 === 0) this.ringShot(b, 14, 1.2);
+    } else if (b.kind === "deadline") {
+      // Quick aimed bursts, then a breather.
+      if (b.t % 120 < 40 && b.t % 10 === 0) this.aimShot(b, 2.4);
+      if (b.t % 120 === 80) this.fan(b, 5, 1.2, 1.5);
+    } else {
+      // A slow spiral that keeps spreading.
+      if (b.t % 9 === 0) for (const a of [0, Math.PI]) this.shoot(b.x, b.y, b.t * 0.045 + a, 1.15 * (1 + this.loop * 0.15));
+      if (b.t % 110 === 0) this.aimShot(b, 1.7);
+    }
   }
 
   private updEnemy(e: Enemy): void {
@@ -573,11 +615,7 @@ export class TaskForceSim {
 
     if (this.state === "intro" && --this.stateT <= 0) this.state = "play";
     if (this.state === "play") {
-      if (--this.spawnT <= 0 && this.queue.length) {
-        const task = this.queue.shift()!;
-        this.spawn(task);
-        this.spawnT = ENEMY_CFG[task.priority].gap / (1 + this.loop * 0.25);
-      }
+      if (--this.spawnT <= 0 && this.queue.length) this.spawnT = this.spawnWave() / (1 + this.loop * 0.25);
       if (!this.queue.length && !this.enemies.length) this.spawnBoss();
     }
     if ((this.state === "play" || this.state === "boss") && --this.noteT <= 0 && this.noteQ.length) {
@@ -588,7 +626,7 @@ export class TaskForceSim {
     for (const e of this.enemies) this.updEnemy(e);
     this.enemies = this.enemies.filter((e) => {
       if (e.hp <= 0) return false;
-      if (e.y > this.H + 24 || e.y < this.hudTop - 36 || e.x < -30 || e.x > this.W + 30) {
+      if (e.y > this.H + 24 || e.y < this.hudTop - 40 || e.x < -30 || e.x > this.W + 30) {
         this.queue.push(e.task);
         this.addText("CARRIED OVER", clamp(e.x, 28, this.W - 28), this.H - 34 - this.hudBottom, "#ff9a6b", 60);
         this.events.push("carried");
@@ -619,9 +657,8 @@ export class TaskForceSim {
         else {
           // Timed from arrival, so the sway starts where the entrance left off.
           b.sway++;
-          b.x = this.W / 2 + Math.sin(b.sway * 0.012) * Math.min(48, this.W / 2 - 24);
-          if (b.t % 55 === 0) this.fan(b, 3, 0.5, 1.8);
-          if (b.t % 150 === 0) this.ringShot(b, 14, 1.2);
+          b.x = this.W / 2 + Math.sin(b.sway * (b.kind === "deadline" ? 0.022 : 0.012)) * Math.min(48, this.W / 2 - 24);
+          this.bossFire(b);
         }
         b.ang = Math.PI + Math.sin(b.t * 0.025) * 0.28;
       }

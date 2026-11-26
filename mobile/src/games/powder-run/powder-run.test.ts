@@ -133,4 +133,25 @@ describe("PowderRunSim", () => {
     for (let i = 0; i < 90; i++) sim.step();
     expect(renderer.draw()).toBe(2);
   });
+
+  it("grinds a rail into a held trick, and falls into a crevasse it did not jump", () => {
+    const sim = new PowderRunSim({ width: 220, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.down(110, 160);
+    for (let i = 0; i < 90; i++) sim.step();
+    const r = sim.rider;
+    sim.items = [{ id: 1, kind: "rail", x: 0, y: r.y + 20, pr: "low", title: "", taken: false }];
+    r.x = 0;
+    r.vx = 0;
+    for (let i = 0; i < 30 && !sim.grinding; i++) sim.step();
+    expect(sim.grinding).not.toBeNull();
+    for (let i = 0; i < 300 && (sim.grinding || r.air); i++) sim.step();
+    expect(sim.chain).toBe(1);
+
+    sim.items = [{ id: 2, kind: "gap", x: 0, y: r.y + 20, pr: "urgent", title: "", taken: false }];
+    r.x = 0;
+    r.vx = 0;
+    r.inv = 0;
+    for (let i = 0; i < 30 && sim.hearts === 3; i++) sim.step();
+    expect(sim.hearts).toBe(2);
+  });
 });

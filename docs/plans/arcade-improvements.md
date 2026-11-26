@@ -9,7 +9,7 @@ From a play-through of all ten games (demo data, 2026-11-25). One commit per pha
 | 2 | Pause in every scored game (desktop and mobile); overdue tasks matter in Task Force, Stacker, Breakout, Inbox Zero | done |
 | 3 | Tideglass: real height (canyons, ledges, switchbacks) so the shore cannot be reached by running downhill; no summit checkerboard; a readable Wick | done |
 | 4 | Breakout: lives, board shapes, tough bricks, power-ups. Inbox Zero: a path and theme per project, banner off the build area | done |
-| 5 | Task Force: formations and a boss per project. Stacker: sky changes with height, perfect streaks regain width. Powder Run: rails and jumps, readable rider | |
+| 5 | Task Force: formations and a boss per project. Stacker: sky changes with height, perfect streaks regain width. Powder Run: rails and jumps, readable rider | done |
 | 6 | Visuals: Basecamp settlers and night, Workspace floor, Wayfinder sea map | |
 | 7 | Sound effects with a mute toggle | |
 | 8 | End-of-run results card naming what you cleared, opening those tasks | |

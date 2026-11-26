@@ -7,18 +7,20 @@ import type { Priority } from "../../types/domain";
 import { PRIORITY_PAL } from "../pixel/kinds";
 import { makeModel, type Model } from "../pixel/models";
 
-/** Snowboarder: dark board at z=0..1, parka & goggles facing +Y down-pipe. */
+/** Snowboarder in dark helmet and trousers, bright jacket and board: nothing on them is snow-coloured. */
 export const BOARDER_MODEL: Model = makeModel(7, 9, 11, (x, y, z) => {
   const dx = Math.abs(x - 3);
-  if (z === 0) return dx <= 1 && y >= 0 && y <= 8 ? (y === 0 || y === 8 ? "#ff5e8a" : "#1c2438") : null;
-  if (z < 3) return dx <= 1 && Math.abs(y - 4) <= 1 ? "#2b364f" : null;
-  if (z < 7) return dx <= 2 && Math.abs(y - 4) <= 1 ? (z === 4 ? "#fff2a0" : "#ff7242") : null;
+  if (z === 0) return dx <= 1 && y >= 0 && y <= 8 ? (y <= 1 || y >= 7 ? "#ffd23f" : "#c8246a") : null;
+  if (z < 3) return dx >= 1 && dx <= 2 && Math.abs(y - 4) <= 1 ? "#141a2c" : null;
+  // Jacket with arms held out for balance.
+  if (z < 7) return Math.abs(y - 4) <= 1 && (dx <= 2 || (z === 5 && dx === 3)) ? (z === 3 ? "#7a1f22" : dx === 3 ? "#141a2c" : "#e8432f") : null;
   if (z < 10) {
     if (dx > 1 || Math.abs(y - 4) > 1) return null;
-    if (y === 5 && z === 8) return "#2ec4b6"; // ski goggles
-    return "#dfe9f4";
+    if (y === 5 && z === 8) return "#7be3ff"; // ski goggles
+    if (z === 7) return "#f0c8a0";
+    return "#232a44";
   }
-  return z === 10 && dx === 0 && y === 4 ? "#ff5e8a" : null;
+  return z === 10 && dx === 0 && y === 4 ? "#ffd23f" : null;
 });
 
 /** Glowing golden Note scroll tucked on the halfpipe lips. */
@@ -66,5 +68,7 @@ export const RAMP_MODEL: Model = makeModel(7, 7, 4, (x, y, z) => {
   if (x < 1 || x > 5) return null;
   const maxZ = Math.floor((y / 6) * 3.5);
   if (z > maxZ) return null;
-  return z === maxZ ? "#ffffff" : "#b9d4ee";
+  // Blue ice with an orange lip, so a kicker is not just more snow.
+  if (z !== maxZ) return "#5b8dd6";
+  return y === 6 || x === 1 || x === 5 ? "#ff8a2a" : "#a9cdf2";
 });

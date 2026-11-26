@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mulberry32 } from "@cairn/shared/arcade/pixel/terrain";
-import { PERFECT, StackerSim } from "@cairn/shared/arcade/stacker/sim";
+import { PERFECT, STREAK_GROW, StackerSim } from "@cairn/shared/arcade/stacker/sim";
 import { SH, stoneSprite } from "@cairn/shared/arcade/stacker/sprites";
 
 function started(seed = 1) {
@@ -28,6 +28,26 @@ describe("stacker", () => {
     expect(sim.score).toBe(3);
     expect(sim.tower.every((s) => s.x === sim.tower[0].x && s.w === sim.tower[0].w)).toBe(true);
     expect(sim.events.filter((e) => e === "perfect")).toHaveLength(3);
+  });
+
+  it("wins width back after three perfect drops in a row, up to the base's", () => {
+    const sim = started();
+    const base = sim.top.w;
+    sim.mover!.x = sim.top.x - 20;
+    sim.tap();
+    const narrow = sim.top.w;
+    for (let i = 0; i < 3; i++) {
+      sim.mover!.x = sim.top.x;
+      sim.tap();
+    }
+    expect(sim.top.w).toBe(narrow + STREAK_GROW);
+    expect(sim.top.sprite.w0).toBe(sim.top.w);
+    expect(sim.mover!.w).toBe(sim.top.w);
+    for (let i = 0; i < 12; i++) {
+      sim.mover!.x = sim.top.x;
+      sim.tap();
+    }
+    expect(sim.top.w).toBe(base);
   });
 
   it("slices the overhang off into debris and keeps the rest of the sprite", () => {

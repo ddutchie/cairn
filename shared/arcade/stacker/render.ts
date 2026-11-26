@@ -9,6 +9,7 @@ import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { BAYER, fbm, hash2 } from "../pixel/terrain";
 import type { StackerSim, StoneSpec } from "./sim";
 import { SH, buildStonePixels } from "./sprites";
+import { SKY_LEVELS } from "./sim";
 
 const SKY_STOPS: [number, string, string][] = [
   [0.0, "#3f8fd2", "#b9e3f2"],
@@ -194,6 +195,43 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     }
   }
 
+  /** What passes the tower on the way up: birds, then a cloud bank, then an aurora and shooting stars. */
+  private drawAloft(): void {
+    const s = this.sim;
+    const W = s.W, H = s.H;
+    const level = s.cam / SH;
+    const t = s.calm ? 0 : s.t;
+    // Each sits at a height on the climb and scrolls past with the camera.
+    const at = (lvl: number): number => Math.round(H * 0.3 + (level - lvl) * SH * 0.7);
+    for (let i = 0; i < 5; i++) {
+      const y = at(6 + i * 2) + (i % 3) * 7;
+      if (y < -8 || y > H) continue;
+      const x = Math.round(((i * 61 + t * (0.5 + (i % 3) * 0.15)) % (W + 40)) - 20);
+      const flap = (s.t >> 3) & 1 ? 1 : -1;
+      this.line(x - 4, y - flap, x, y + 1, INK, 0.8);
+      this.line(x, y + 1, x + 4, y - flap, INK, 0.8);
+    }
+    for (let i = 0; i < 7; i++) {
+      const y = at(14 + i * 1.6);
+      if (y < -20 || y > H + 10) continue;
+      const x = Math.round(((i * 83 + t * (0.12 + (i % 2) * 0.1)) % (W + 80)) - 40);
+      for (const [dx, dy, r] of [[-11, 2, 7], [0, -2, 10], [12, 2, 8]] as const) this.circle(x + dx, y + dy, r, "#fff4ee", 0.5);
+    }
+    if (level > 26) {
+      const a = clamp((level - 26) / 8, 0, 1);
+      for (let x = 0; x < W; x += 3) {
+        const y = 44 + Math.sin(x * 0.04 + t * 0.012) * 12 + Math.sin(x * 0.11) * 4;
+        this.rect(x, y, 3, 18, "#4dffb0", a * 0.14);
+        this.rect(x, y + 6, 3, 6, "#7be3ff", a * 0.18);
+      }
+      const k = s.t % 170;
+      if (k < 20 && !s.calm) {
+        const x = W - 20 - k * 6, y = 60 + k * 3;
+        this.line(x, y, x + 12, y - 6, "#ffffff", 1 - k / 20);
+      }
+    }
+  }
+
   private drawHills(): void {
     const pars = [0.18, 0.32, 0.55];
     for (let i = 0; i < this.hillImgs.length; i++) {
@@ -222,9 +260,10 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
 
   draw(): Frame {
     const s = this.sim;
-    const f = s.cam / (SH * 70);
+    const f = s.cam / (SH * SKY_LEVELS);
     this.SX = this.SY = 0;
     this.drawSky(f);
+    this.drawAloft();
     this.drawHills();
     this.SX = s.shake > 0 ? Math.round((s.rand() * 2 - 1) * s.shake) : 0;
     this.SY = s.shake > 0 ? Math.round((s.rand() * 2 - 1) * s.shake * 0.5) : 0;

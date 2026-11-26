@@ -77,7 +77,10 @@ export interface Pop {
 }
 
 export { PERFECT, SH } from "./sprites";
-export const SKY_LEVELS = 70;
+export const SKY_LEVELS = 32;
+/** Every this many perfect drops in a row, the slab grows back by this much. */
+export const STREAK = 3;
+export const STREAK_GROW = 8;
 
 export interface StackerSpec {
   width: number;
@@ -166,7 +169,7 @@ export class StackerSim {
     return a + this.rand() * (b - a);
   }
 
-  private makeSpec(w0: number, l: Label, seed: number): StoneSpec {
+  private makeSpec(w0: number, l: Pick<Label, "kind" | "label" | "overdue">, seed: number): StoneSpec {
     return { id: this.nextSpriteId++, w0: Math.max(1, Math.round(w0)), kind: l.kind, label: l.label, overdue: l.overdue, seed };
   }
 
@@ -259,11 +262,19 @@ export class StackerSim {
     if (Math.abs(m.x - top.x) <= PERFECT) {
       m.x = top.x;
       this.combo++;
+      // A streak wins width back, up to the base slab's.
+      const wider = this.combo % STREAK === 0 ? Math.min(this.baseW, m.w + STREAK_GROW) : m.w;
+      if (wider > m.w) {
+        m.x = Math.round(m.x - (wider - m.w) / 2);
+        m.w = wider;
+        m.sx = 0;
+        m.sprite = this.makeSpec(wider, m.sprite, m.sprite.seed);
+      }
       if (m.sprite.overdue) this.score += OVERDUE_BONUS;
       this.tower.push({ sprite: m.sprite, sx: 0, w: m.w, x: m.x, lvl: m.lvl, cut: null });
       const y = this.levelY(m.lvl);
       this.rings.push({ x: m.x, y, w: m.w, t: 0 });
-      this.pop = { s: m.sprite.overdue ? `OVERDUE CLEARED +${OVERDUE_BONUS}` : this.combo > 1 ? `PERFECT x${this.combo}` : "PERFECT", x: m.x + m.w / 2, y: y - 6, t: 0 };
+      this.pop = { s: m.w > top.w ? "STREAK! WIDER" : m.sprite.overdue ? `OVERDUE CLEARED +${OVERDUE_BONUS}` : this.combo > 1 ? `PERFECT x${this.combo}` : "PERFECT", x: m.x + m.w / 2, y: y - 6, t: 0 };
       if (!this.calm) this.freeze = 3;
       for (let i = 0; i < 10; i++) {
         this.parts.push({ x: m.x + this.rand() * m.w, y, vx: this.rr(-0.6, 0.6), vy: this.rr(-1.4, -0.4), life: 24, c: i % 2 ? "#ffb347" : "#fff2a0" });

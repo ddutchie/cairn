@@ -23,3 +23,9 @@
 ## Tuning Notes
 - Air time is measured against the slope: `launch()` subtracts the slope's fall (`0.11 * vy`) from the lift, so air time doesn't depend on downhill speed.
 - A scripted carver that throws one spin per air lands every jump and wins the demo with a grade C on every run (it collects 1-5 gems a run): the score is in the gems, so carving alone doesn't pay. A rider who chases tasks collects 8-11 and bails a couple of times; one who stays in the middle dies to boulders by run 4-5.
+
+## Features down the middle
+- Every 380 units, in turn: a kicker, a grind rail, then a big kicker (first run) or a crevasse with a kicker before it (later runs).
+- A rail holds points while grinding; a tap pops off early. GRIND banks with a clean landing like any trick.
+- Crevasses cover the middle of the pipe only: jump them or ride up a wall.
+- Nothing on the rider is snow-coloured, and kickers are blue ice with an orange lip.

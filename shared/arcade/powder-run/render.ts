@@ -12,7 +12,7 @@ import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { Framebuffer3D, fbSizeFor, makeCam3D, meshFromModel, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
 import { BOULDER_MODEL, BOARDER_MODEL, NOTE_MODEL, PINE_MODEL, RAMP_MODEL, taskGemModel } from "./models";
-import { CRUISE, MAX_CHAIN, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, pipeHeightAt, type PowderRunSim, type RunSky } from "./sim";
+import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, pipeHeightAt, type PowderRunSim, type RunSky } from "./sim";
 
 const X_BANDS = [-86, -64, -40, -16, 16, 40, 64, 86];
 const Y_STEP = 28;
@@ -59,7 +59,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     super(backend, sim.W, sim.H);
     this.sim = sim;
     this.fb = this.allocFB(sim.W, sim.H);
-    this.boarder = meshFromModel(BOARDER_MODEL, 1.4, 1.4);
+    this.boarder = meshFromModel(BOARDER_MODEL, 1.75, 1.75);
     this.note = meshFromModel(NOTE_MODEL, 1.5, 1.5);
     this.pine = meshFromModel(PINE_MODEL, 2.2, 2.5);
     this.boulder = meshFromModel(BOULDER_MODEL, 1.8, 1.8);
@@ -209,6 +209,30 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
   }
 
+  private drawRail(cam: Cam3D, x: number, y: number): void {
+    const fb = this.fb;
+    for (let d = 0; d < RAIL_LEN; d += 25) {
+      const z0 = pipeHeightAt(x, y + d) + RAIL_LIFT, z1 = pipeHeightAt(x, y + d + 25) + RAIL_LIFT;
+      // A sloped bar, in two faces so it shows from above and behind.
+      fb.drawTri(cam, x - 2, y + d, z0, x + 2, y + d, z0, x + 2, y + d + 25, z1, 255, 196, 40, true);
+      fb.drawTri(cam, x - 2, y + d, z0, x + 2, y + d + 25, z1, x - 2, y + d + 25, z1, 255, 220, 90, true);
+      fb.drawBox(cam, x - 1, y + d, z0 - RAIL_LIFT, x + 1, y + d + 2, z0, 60, 66, 88);
+    }
+  }
+
+  private drawGap(cam: Cam3D, y: number): void {
+    const fb = this.fb;
+    for (let x = -GAP_HALF_W; x < GAP_HALF_W; x += 16) {
+      const xn = Math.min(GAP_HALF_W, x + 16);
+      const lift = 0.8;
+      const a = pipeHeightAt(x, y) + lift, b = pipeHeightAt(xn, y) + lift;
+      const c = pipeHeightAt(xn, y + GAP_LEN) + lift, d = pipeHeightAt(x, y + GAP_LEN) + lift;
+      fb.drawTri(cam, x, y, a, xn, y, b, xn, y + GAP_LEN, c, 22, 44, 82, true);
+      fb.drawTri(cam, x, y, a, xn, y + GAP_LEN, c, x, y + GAP_LEN, d, 12, 24, 50, true);
+      fb.drawBox(cam, x, y - 3, a - 1, xn, y, a + 1, 120, 190, 240);
+    }
+  }
+
   private drawLamps(cam: Cam3D): void {
     const s = this.sim, fb = this.fb;
     const from = Math.max(LAMP_EVERY, Math.floor((s.rider.y - 20) / LAMP_EVERY) * LAMP_EVERY);
@@ -278,10 +302,19 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     // Collectibles, ramps, boulders
     for (const it of s.items) {
+      // Rails and crevasses have length, and a rail stays after it is ridden.
+      if (it.kind === "rail") {
+        if (it.y + RAIL_LEN > r.y - 30 && it.y < r.y + 460) this.drawRail(cam, it.x, it.y);
+        continue;
+      }
+      if (it.kind === "gap") {
+        if (it.y + GAP_LEN > r.y - 30 && it.y < r.y + 460) this.drawGap(cam, it.y);
+        continue;
+      }
       if (it.taken || it.y < r.y - 30 || it.y > r.y + 460) continue;
       const iz = pipeHeightAt(it.x, it.y);
       if (it.kind === "ramp") {
-        fb.drawMesh(cam, this.ramp, it.x, it.y, iz, 0, 1);
+        fb.drawMesh(cam, this.ramp, it.x, it.y, iz, 0, it.big ? 1.5 : 1);
       } else if (it.kind === "boulder") {
         // A red pad that pulses as you close in, so the hazard reads from afar.
         const pulse = (s.t >> 3) & 1 ? 11 : 9;

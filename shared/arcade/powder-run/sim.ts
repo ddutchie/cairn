@@ -34,6 +34,14 @@ export type PowderState = "title" | "intro" | "ride" | "clear" | "over" | "win";
 export type PowderEvent = "start" | "collect" | "note" | "trick" | "land" | "bail" | "hurt" | "clear" | "over" | "win";
 
 export type TrickKind = "spin-l" | "spin-r" | "flip" | "grab";
+
+/** Rails: how long, how high above the snow, and what each frame of grinding holds. */
+export const RAIL_LEN = 150;
+export const RAIL_LIFT = 5;
+export const GRIND_PTS = 3;
+/** Half the width of a crevasse across the floor of the pipe, and its length. */
+export const GAP_HALF_W = 40;
+export const GAP_LEN = 26;
 export interface TrickDef {
   name: string;
   /** Frames to complete. Landing before the trick finishes is a bail. */
@@ -70,7 +78,9 @@ export const RUN_SKIES: RunSky[] = ["day", "dusk", "night", "dawn"];
 
 export interface PipeItem {
   id: number;
-  kind: "task" | "note" | "boulder" | "ramp";
+  kind: "task" | "note" | "boulder" | "ramp" | "rail" | "gap";
+  /** A big kicker throws the rider higher. */
+  big?: boolean;
   x: number;
   y: number;
   pr: Priority;
@@ -164,6 +174,8 @@ export class PowderRunSim {
 
   /** The trick rotating right now, and how far through it is (0…1). */
   trick: TrickKind | null = null;
+  /** The rail being ridden, if any. */
+  grinding: PipeItem | null = null;
   trickT = 0;
   /** Tricks finished this jump, and the points they hold until landing. */
   held: string[] = [];
@@ -223,6 +235,7 @@ export class PowderRunSim {
     const r = this.rider;
     Object.assign(r, { x: 0, y: 40, z: pipeHeightAt(0, 40), vx: 0, vy: CRUISE + Math.min(0.8, idx * 0.2), vz: 0, yaw: 0, roll: 0, pitch: 0, air: false, airT: 0, inv: 0 });
     this.trick = null;
+    this.grinding = null;
     this.trickT = 0;
     this.held = [];
     this.heldPts = 0;
@@ -266,10 +279,20 @@ export class PowderRunSim {
       const side = i % 2 === 0 ? 1 : -1;
       this.items.push({ id: nextId++, kind: "note", x: side * (PIPE_HALF_W * 0.9), y, pr: "low", title: note.title, taken: false });
     }
-    // Kickers down the middle, each with a boulder just past it to clear.
-    for (let y = 320; y < RUN_LEN - 260; y += 380) {
+    // Down the middle, in turn: a kicker, a rail to grind, and from the second run a crevasse to jump.
+    for (let y = 320, i = 0; y < RUN_LEN - 260; y += 380, i++) {
       const rx = (this.rand() * 2 - 1) * 30;
-      this.items.push({ id: nextId++, kind: "ramp", x: rx, y, pr: "low", title: "", taken: false });
+      const feature = ["ramp", "rail", idx > 0 ? "gap" : "big"][(i + idx) % 3];
+      if (feature === "rail") {
+        this.items.push({ id: nextId++, kind: "rail", x: rx * 0.7, y, pr: "low", title: "", taken: false });
+        continue;
+      }
+      if (feature === "gap") {
+        this.items.push({ id: nextId++, kind: "ramp", x: 0, y, pr: "low", title: "", taken: false });
+        this.items.push({ id: nextId++, kind: "gap", x: 0, y: y + 44, pr: "urgent", title: "", taken: false });
+        continue;
+      }
+      this.items.push({ id: nextId++, kind: "ramp", x: rx, y, pr: "low", title: "", taken: false, big: feature === "big" });
     }
     this.totalCollect = this.items.filter((it) => it.kind === "task" || it.kind === "note").length;
   }
@@ -316,6 +339,10 @@ export class PowderRunSim {
   triggerAirTrick(kind: TrickKind = "grab"): boolean {
     if (this.state !== "ride") return false;
     const r = this.rider;
+    if (this.grinding) {
+      this.leaveRail(1.7);
+      return true;
+    }
     if (!r.air) {
       // A small hop: room for a grab, not a spin. Spins need the lips.
       this.launch(1.1, 2);
@@ -339,6 +366,13 @@ export class PowderRunSim {
     r.z += hop;
     // An air flick is measured from here, not from where the finger first touched the snow.
     if (this.downPos && this.lastPos) this.downPos = { ...this.lastPos };
+  }
+
+  /** Pop off the rail: what was ground is held until the landing, like a trick. */
+  private leaveRail(lift: number): void {
+    this.grinding = null;
+    this.held.push("GRIND");
+    this.launch(lift, 2);
   }
 
   private canInput(): boolean {
@@ -466,7 +500,7 @@ export class PowderRunSim {
     if (r.inv > 0) r.inv--;
 
     let ax = 0;
-    if (!r.air) {
+    if (!r.air && !this.grinding) {
       if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) ax -= 0.3;
       if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) ax += 0.3;
       if (ax === 0 && this.steerTarget !== null) ax = clamp((this.steerTarget - r.x) * 0.022, -0.32, 0.32);
@@ -478,8 +512,20 @@ export class PowderRunSim {
     r.x = clamp(r.x + r.vx, -PIPE_HALF_W * 1.05, PIPE_HALF_W * 1.05);
     r.y += r.vy;
 
+    if (this.grinding) {
+      // Held to the rail until its end.
+      r.x = this.grinding.x;
+      r.vx = 0;
+      this.heldPts += GRIND_PTS;
+      if (r.y >= this.grinding.y + RAIL_LEN) this.leaveRail(1.1);
+    }
+
     const groundZ = pipeHeightAt(r.x, r.y);
-    if (!r.air) {
+    if (this.grinding) {
+      r.z = groundZ + RAIL_LIFT;
+      r.yaw = Math.PI / 2;
+      r.roll = r.pitch = 0;
+    } else if (!r.air) {
       // Pumping: dropping down a wall (not the slope) turns height into speed.
       const wallDrop = pipeWallZ(r.x) - pipeWallZ(r.x - r.vx);
       if (wallDrop < 0) r.vy += -wallDrop * 0.03;
@@ -500,7 +546,7 @@ export class PowderRunSim {
       r.z += r.vz;
       this.stepTrick();
       if (r.z <= groundZ) this.land(groundZ);
-    } else {
+    } else if (!this.grinding) {
       r.z = groundZ;
       r.roll = clamp(r.vx * 0.16, -0.55, 0.55);
       r.yaw = clamp(-r.vx * 0.14, -0.45, 0.45);
@@ -511,7 +557,7 @@ export class PowderRunSim {
     if (this.state !== "ride") return;
     this.stepItems();
 
-    if (r.y >= RUN_LEN && this.state === "ride") {
+    if (r.y >= RUN_LEN && this.state === "ride" && !this.grinding) {
       this.finishAt ??= this.runFrames;
       // Land the last jump first: a bail still costs its heart, and a clean one banks its points.
       if (!r.air) this.finishRun();
@@ -591,6 +637,7 @@ export class PowderRunSim {
     this.heldGems = 0;
     this.heldCount = 0;
     this.trick = null;
+    this.grinding = null;
     r.vy = Math.max(MIN_SPEED, r.vy * 0.5);
     r.vx *= 0.3;
     r.inv = 60;
@@ -612,10 +659,31 @@ export class PowderRunSim {
     const r = this.rider;
     for (const it of this.items) {
       if (it.taken) continue;
+      if (it.kind === "rail") {
+        // Ride onto it from the snow or drop onto it from the air, anywhere along its first two thirds.
+        const along = r.y - it.y;
+        if (this.grinding || along < 0 || along > RAIL_LEN * 0.66 || Math.abs(it.x - r.x) > 9) continue;
+        if (r.z > pipeHeightAt(r.x, r.y) + RAIL_LIFT + 5 || (r.air && r.vz > 0)) continue;
+        // Landing on it banks the jump first.
+        if (r.air) this.land(pipeHeightAt(r.x, r.y));
+        if (this.state !== "ride") return;
+        it.taken = true;
+        this.grinding = it;
+        this.events.push("trick");
+        continue;
+      }
+      if (it.kind === "gap") {
+        const along = r.y - it.y;
+        if (r.air || this.grinding || r.inv > 0 || along < 0 || along > GAP_LEN || Math.abs(r.x) > GAP_HALF_W) continue;
+        it.taken = true;
+        this.bail("CREVASSE!");
+        if (this.state !== "ride") return;
+        continue;
+      }
       if (Math.abs(it.y - r.y) > Math.max(16, r.vy + 4) || Math.abs(it.x - r.x) > 15) continue;
       const iz = pipeHeightAt(it.x, it.y);
       if (it.kind === "ramp") {
-        if (!r.air) this.launch(2.7 + (r.vy - CRUISE) * 0.3, 3);
+        if (!r.air && !this.grinding) this.launch((it.big ? 3.6 : 2.7) + (r.vy - CRUISE) * 0.3, 3);
         continue;
       }
       if (it.kind === "boulder") {

@@ -144,4 +144,27 @@ describe("sim", () => {
     expect(sim.state).toBe("over");
     expect(sim.events).toContain("over");
   });
+
+  it("sends light tasks in threes and gives each project its own boss", () => {
+    const tasks = ["a", "b", "c", "d"].map((title) => ({ title, priority: "low" as const }));
+    const sim = new TaskForceSim({ width: 180, height: 320, levels: [{ ...level, tasks }], rand: mulberry32(5) });
+    sim.tap();
+    sim.player.inv = 1e9;
+    for (let i = 0; i < 400 && !sim.enemies.length; i++) sim.step();
+    expect(sim.enemies).toHaveLength(3);
+    expect(new Set(sim.enemies.map((e) => e.x)).size).toBeGreaterThan(1);
+
+    const kinds = [0, 1, 2].map((levelIdx) => {
+      const s = new TaskForceSim({ width: 180, height: 320, levels: DEMO_LEVELS, rand: mulberry32(6) });
+      s.tap();
+      s.levelIdx = levelIdx;
+      s.player.inv = 1e9;
+      for (let i = 0; i < 20000 && !s.boss; i++) {
+        s.enemies.length = 0;
+        s.step();
+      }
+      return s.boss?.kind;
+    });
+    expect(kinds).toEqual(["review", "deadline", "creep"]);
+  });
 });
