@@ -59,10 +59,6 @@ export interface Desk {
   seat: Pt;
   /** Where a second worker stands, beside the desk. */
   side: Pt;
-  /** Walkway row below this desk row. */
-  aisleY: number;
-  /** Walkway column left of this desk. */
-  laneX: number;
   /** Who sits here (null: nobody in progress), and who stands beside. */
   holder: string | null;
   visitor: string | null;
@@ -100,10 +96,8 @@ export interface FloorLayout {
   plants: Pt[];
   /** A rug on the spare floor below the desks, when there is a lot of it. */
   rug: Rect | null;
-  /** Errand spots, each with the walkway that reaches it. */
+  /** Errand spots: where a worker stands to use each machine. */
   spots: Spot[];
-  /** The walkway along the back wall (the printer, the planters). */
-  backWalk: { aisleY: number; laneX: number };
 }
 
 /** Half the width of the cairn's raked-sand tray. */
@@ -113,11 +107,7 @@ export type SpotKind = "coffee" | "cooler" | "printer" | "cairn";
 
 export interface Spot {
   kind: SpotKind;
-  /** On the front strip: reached along the strip from the walker's own lane. */
-  front?: boolean;
   at: Pt;
-  aisleY: number;
-  laneX: number;
 }
 
 /** Voxel layers for `n` items: one per item up to 4, then one per two, capped. */
@@ -252,8 +242,6 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
       hit: { x: cx - dw / 2 - 3, y: cy - 30 * k, w: dw + 6, h: 50 * k },
       seat: { x: cx, y: cy + Math.round(14 * k) },
       side: { x: cx + Math.round(dw / 2 + 7 * k), y: cy + Math.round(6 * k) },
-      aisleY: cy + Math.round(26 * k),
-      laneX: cx - Math.floor(stepX / 2) + 3,
       holder: crew[i].holder,
       visitor: crew[i].visitor,
       paper: pileHeight(p.cards.length),
@@ -263,8 +251,6 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   // The coffee machine and the water cooler stand in the bottom-right corner, on the front strip.
   const coffee = { x: right - 6, y: h - 13 };
   const cooler = { x: right - 30, y: h - 13 };
-  const firstAisle = desks.length ? desks[0].aisleY - stepY : floorTop + 6;
-  const top = { aisleY: Math.max(floorTop + 6, firstAisle), laneX: left };
   // The done board carries DONE this week and the OVERDUE count.
   const doneBoard = { x: Math.floor(w / 2) - 31, y: 4, w: 62, h: 28 };
   // The paper bin stands against the wall, left of the done board; the printer right of it.
@@ -275,11 +261,11 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   // Centred in the free strip between the robot's pad (x ≤ 31) and the cooler's two talkers.
   const cairn = { x: Math.round((44 + cooler.x - 54) / 2), y: h - 13 };
   const spots: Spot[] = [
-    { kind: "coffee", front: true, at: front(coffee.x - 12), aisleY: h - 12, laneX: left },
-    { kind: "cooler", front: true, at: front(cooler.x - 12), aisleY: h - 12, laneX: left },
-    { kind: "printer", at: { x: printer.x, y: printer.y + 6 }, ...top },
+    { kind: "coffee", at: front(coffee.x - 12) },
+    { kind: "cooler", at: front(cooler.x - 12) },
+    { kind: "printer", at: { x: printer.x, y: printer.y + 6 } },
     // They stand at the sand garden's edge, not on the raked sand.
-    { kind: "cairn", front: true, at: front(cairn.x - CAIRN_TRAY - 4), aisleY: h - 12, laneX: left },
+    { kind: "cairn", at: front(cairn.x - CAIRN_TRAY - 4) },
   ];
   // Windows fill the wall either side of the clock and the done board, smaller on a narrow wall.
   const windows: Rect[] = [];
@@ -320,43 +306,13 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   for (let x = left; x <= right; x += 9) if (free(x)) slots.push(x);
   const plants = slots.slice(0, 1 + Math.max(0, Math.min(6, Math.floor(extraPlants)))).map((x) => ({ x, y: floorTop - 2 }));
   const lightSwitch = { x: 3, y: 12, w: 5, h: 8 };
-  return { w, h, zoom: g.z, desks, page: pg, pageCount, perPage, wall: { x: 0, y: 0, w, h: WALL_H }, doneBoard, clock, windows, coffee, cooler, bin, printer, cairn, lightSwitch, plants, rug, spots, backWalk: top };
+  return { w, h, zoom: g.z, desks, page: pg, pageCount, perPage, wall: { x: 0, y: 0, w, h: WALL_H }, doneBoard, clock, windows, coffee, cooler, bin, printer, cairn, lightSwitch, plants, rug, spots };
 }
 
 /**
- * A walk from `a` to `b` along the walkways: down to the aisle below `a`'s
- * row, over to a lane, along the lane to `b`'s aisle, across, and up.
- *
- * The lane leg runs along the walkway lane nearer the destination, so
- * vertical travel happens near where the walker is headed instead of hiking
- * to a far wall-side lane and back. Lanes sit on desk-cell boundaries
- * (proven clear of desk footprints), and both aisle runs stay on clear
- * walkway rows, so every leg is axis-aligned and never cuts through a desk.
- */
-export function route(a: Pt, b: Pt, from: { aisleY: number; laneX: number }, to: { aisleY: number; laneX: number }): Pt[] {
-  const out: Pt[] = [];
-  const push = (x: number, y: number) => {
-    const last = out[out.length - 1] ?? a;
-    if (last.x !== x || last.y !== y) out.push({ x, y });
-  };
-  push(a.x, from.aisleY);
-  if (from.aisleY !== to.aisleY) {
-    // Run the lane leg down whichever walkway lane passes nearer the
-    // destination, so vertical travel stays near the goal — never a hike to
-    // the far wall lane and back.
-    const laneX = Math.abs(to.laneX - b.x) <= Math.abs(from.laneX - b.x) ? to.laneX : from.laneX;
-    push(laneX, from.aisleY);
-    push(laneX, to.aisleY);
-  }
-  push(b.x, to.aisleY);
-  push(b.x, b.y);
-  return out;
-}
-
-/**
- * A walk that goes around desks instead of through them, for the robot's
- * fetch and windup trips (workers keep the aisle routes above). Breadth-first
- * search on a coarse grid over the room, `blocks` as inflated desk footprints,
+ * A walk that goes around desks instead of through them, for every walker in
+ * the office. Breadth-first search on a coarse grid over the room, `blocks`
+ * as inflated footprints rebuilt from the placed rectangles on every trip,
  * with no corner-cutting; straight when the line is clear. Returns waypoints
  * in floor coords, ending at (or beside, when blocked) `b`.
  */
@@ -369,14 +325,23 @@ export function routeFree(a: Pt, b: Pt, blocks: Rect[], w: number, h: number, ce
   // Snap a blocked endpoint to the nearest free cell (the robot tidies from beside the desk).
   const snap = (ix: number, iy: number): [number, number] => {
     if (!cellBlocked(ix, iy)) return [ix, iy];
+    const gx = ix * cell + cell / 2, gy = iy * cell + cell / 2;
     for (let r = 1; r < 8; r++) {
+      let best: [number, number] | null = null;
+      let bd = Infinity;
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
           const x = ix + dx, y = iy + dy;
-          if (x >= 0 && y >= 0 && x < nx && y < ny && !cellBlocked(x, y)) return [x, y];
+          if (x < 0 || y < 0 || x >= nx || y >= ny || cellBlocked(x, y)) continue;
+          const dd = Math.hypot(x * cell + cell / 2 - gx, y * cell + cell / 2 - gy);
+          if (dd < bd) {
+            bd = dd;
+            best = [x, y];
+          }
         }
       }
+      if (best) return best;
     }
     return [ix, iy];
   };
@@ -411,23 +376,43 @@ export function routeFree(a: Pt, b: Pt, blocks: Rect[], w: number, h: number, ce
       queue.push([x, y]);
     }
   }
-  if (!seen.has(key(tx, ty))) return [{ x: Math.round(b.x), y: Math.round(b.y) }];
+  if (!seen.has(key(tx, ty))) {
+    // Unreachable goal (sealed behind furniture): stop at the explored cell
+    // nearest to it instead of cutting a straight line through the blockage.
+    let bx = sx, by = sy;
+    let bd = Math.hypot(tx - sx, ty - sy);
+    for (const k of seen) {
+      const ix = k % nx, iy = Math.floor(k / nx);
+      const dd = Math.hypot(tx - ix, ty - iy);
+      if (dd < bd) {
+        bd = dd;
+        bx = ix;
+        by = iy;
+      }
+    }
+    const back: [number, number][] = [[bx, by]];
+    for (let k = key(bx, by); k !== key(sx, sy); k = prev.get(k)!) back.push([k % nx, Math.floor(k / nx)]);
+    back.reverse();
+    return back.map(([ix, iy]) => ({ x: Math.round(ix * cell + cell / 2), y: Math.round(iy * cell + cell / 2) }));
+  }
   const cells: [number, number][] = [[tx, ty]];
   for (let k = key(tx, ty); k !== key(sx, sy); k = prev.get(k)!) cells.push([k % nx, Math.floor(k / nx)]);
   cells.reverse();
-  // Drop waypoints on a straight, clear stretch, ending at (or beside) the goal.
+  // String-pulling: from each anchor, jump to the furthest cell centre (or
+  // the goal) with a verified-clear line, so every emitted leg is checked.
   const pts = cells.map(([ix, iy]) => ({ x: ix * cell + cell / 2, y: iy * cell + cell / 2 }));
+  const chain = [...pts, goal];
   const out: Pt[] = [];
   let anchor = { x: a.x, y: a.y };
-  for (let i = 1; i <= pts.length; i++) {
-    const end = i < pts.length ? pts[i] : goal;
-    if (!seesClear(anchor, end) || i === pts.length) {
-      const p = pts[i - 1];
-      out.push({ x: Math.round(p.x), y: Math.round(p.y) });
-      anchor = p;
-    }
+  let i = 0;
+  while (i < chain.length) {
+    let j = chain.length - 1;
+    while (j > i && !seesClear(anchor, chain[j])) j--;
+    const p = chain[j];
+    out.push({ x: Math.round(p.x), y: Math.round(p.y) });
+    anchor = { x: p.x, y: p.y };
+    i = j + 1;
   }
-  out.push({ x: Math.round(goal.x), y: Math.round(goal.y) });
   return out;
 }
 

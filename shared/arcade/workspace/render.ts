@@ -939,9 +939,13 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.rect(ox + r.x, oy + r.y + r.h - 1, r.w, 1, "#d9483b", 0.85);
       this.rect(ox + r.x, oy + r.y, 1, r.h, "#d9483b", 0.85);
       this.rect(ox + r.x + r.w - 1, oy + r.y, 1, r.h, "#d9483b", 0.85);
-      // Walkway for this desk's row: aisle across, lane down to it.
-      this.rect(ox + 16, oy + d.aisleY, F.w - 32, 1, "#ffe066", 0.3);
-      this.rect(ox + d.laneX, oy + d.aisleY - 14, 1, 14, "#ffe066", 0.3);
+    }
+    // Machine + planter footprints the BFS walkers steer around.
+    for (const r of sim.propBlocks()) {
+      this.rect(ox + r.x, oy + r.y, r.w, 1, "#ff9e44", 0.85);
+      this.rect(ox + r.x, oy + r.y + r.h - 1, r.w, 1, "#ff9e44", 0.85);
+      this.rect(ox + r.x, oy + r.y, 1, r.h, "#ff9e44", 0.85);
+      this.rect(ox + r.x + r.w - 1, oy + r.y, 1, r.h, "#ff9e44", 0.85);
     }
     const poly = (x0: number, y0: number, pts: { x: number; y: number }[], color: string) => {
       let px = x0, py = y0;
@@ -965,7 +969,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (c && c.mode === "walk" && c.path.length) poly(c.x, c.y, c.path, "#ff8ad4");
     // Legend, bottom-left above the front strip.
     const lx = ox + 3, ly = oy + F.h - 24;
-    this.rect(lx - 1, ly - 2, 86, 20, INK, 0.8);
+    this.rect(lx - 1, ly - 2, 100, 20, INK, 0.8);
     this.text("P PATHS", lx + 1, ly, "#ffe066");
     this.text("W", lx + 1, ly + 8, "#ffe066");
     this.text("R", lx + 9, ly + 8, "#8fe0ff");
@@ -973,6 +977,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.text("C", lx + 25, ly + 8, "#ff8ad4");
     this.rect(lx + 33, ly + 8, 5, 1, "#d9483b", 0.9);
     this.text("BLOCK", lx + 40, ly + 8, TEXT_DIM);
+    this.rect(lx + 66, ly + 8, 5, 1, "#ff9e44", 0.9);
+    this.text("PROP", lx + 73, ly + 8, TEXT_DIM);
   }
 
   /** What's outside: snowflakes drifting down, rain streaks, or leaves blowing past. */
@@ -1254,7 +1260,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     for (const w of sim.workers.values()) if (w.say && sim.deskFor(w)) talk.push({ text: w.say.text, x: w.x, y: w.y - (w.mode === "sit" ? 11 : 13) * z });
     const j = sim.janitor;
     if (j?.say) talk.push({ text: j.say.text, x: j.x, y: j.y - 13 * z });
-    if (sim.robot?.say) talk.push({ text: sim.robot.say.text, x: sim.robot.x, y: sim.robot.y - 14 * z });
+    if (sim.robot?.say) talk.push({ text: sim.robot.say.text, x: sim.robot.x, y: sim.robot.y - 8 * z });
     if (sim.cat?.say) {
       const ca = sim.catAt();
       talk.push({ text: sim.cat.say.text, x: ca.x, y: ca.y - ca.lift - 7 * z });
@@ -1287,18 +1293,11 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const s = z / 2;
     this.drawTwoShadow(m, x, oy + r.y, ang, z, z, s);
     this.stack(m, x, y, ang, { k: s });
-    // Facing the room, its face is drawn flat on the head: sprite stacks lose a front face this small.
-    if (ang === Math.PI) {
-      const fx = Math.round(x - 3 * z), fy = Math.round(y - 11 * z);
-      this.rect(fx, fy, 6 * z, 3 * z, "#10131c");
-      const blink = this.sim.t % 220 < 6;
-      for (const ex of [1, 4]) this.rect(fx + ex * z, fy + (blink ? 2 : 1) * z, z, blink ? 1 : z, "#8fe0ff");
-    }
     // A working robot glows blue; a small tag says whose side it is on.
-    if (r.active) this.circle(x, y - 12 * z, 3 * z, "#8fe0ff", 0.5 + 0.2 * Math.sin(this.sim.t / 9));
+    if (r.active) this.circle(x, y - 7 * z, 3 * (z / 2), "#8fe0ff", 0.5 + 0.2 * Math.sin(this.sim.t / 9));
     const label = r.active ? "AGENT" : "IDLE";
     const w = textWidth(label) + 6;
-    const lx = Math.round(x - w / 2), ly = Math.round(y - 13 * z - 8);
+    const lx = Math.round(x - w / 2), ly = Math.round(y - 7 * z - 11);
     this.rect(lx, ly, w, 9, "#1d2232", 0.92);
     this.text(label, lx + 3, ly + 2, r.active ? "#8fe0ff" : TEXT, 1, null);
   }

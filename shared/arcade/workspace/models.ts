@@ -484,45 +484,45 @@ export const PRINTER = makeModel(
 
 /** 2x-density Cairn helper robot (18×10×26): dual wheels, pearl shell, titanium trim, cyan core, wide visor head, and red-tipped antenna. */
 export const ROBOT = makeModel(
-  18,
   10,
-  26,
+  6,
+  14,
   (x, y, z) => {
     // Twin wheel pods.
-    if (z < 4) {
-      if ((x >= 4 && x <= 6 || x >= 11 && x <= 13) && y >= 2 && y <= 7) {
-        if (z === 0 && (y === 2 || y === 7)) return null;
-        return DARK;
+    if (z < 2) {
+      if ((x >= 2 && x <= 3 || x >= 6 && x <= 7) && y >= 2 && y <= 3) {
+        return z === 0 ? "#f4dfc0" : DARK;
       }
       return null;
     }
-    // Rounded chassis & articulated arms.
-    if (z < 12) {
-      if ((x <= 2 || x >= 15) && y >= 4 && y <= 5 && z >= 4 && z <= 10) {
-        return z <= 5 ? "#39c6ff" : "#8f9eb8";
-      }
-      if ((x === 3 || x === 14) && y >= 4 && y <= 5 && z >= 7 && z <= 9) return "#6b7488";
-      if (x < 4 || x > 13 || y < 2 || y > 7) return null;
-      if ((x === 4 || x === 13) && (y === 2 || y === 7)) return null;
-      if (y === 2 && x >= 8 && x <= 9 && z >= 6 && z <= 8) return "#8fe0ff";
-      return z === 11 ? "#c6d2e4" : "#e6edf7";
+    // Rounded chassis with blue side lights and a glowing chest core.
+    if (z < 6) {
+      if (x < 1 || x > 8 || y < 1 || y > 4) return null;
+      if ((x === 1 || x === 8) && (y === 1 || y === 4)) return null;
+      if ((x === 1 || x === 8) && y >= 2 && y <= 3 && z >= 3 && z <= 4) return "#39c6ff";
+      if (y === 1 && x >= 4 && x <= 5 && z >= 3 && z <= 4) return "#8fe0ff";
+      if (z === 5) return "#c6d2e4";
+      return x <= 1 || x >= 8 ? "#a8b6cc" : "#e6edf7";
     }
     // Neck servo column.
-    if (z === 12 || z === 13) return x >= 7 && x <= 10 && y >= 4 && y <= 5 ? "#5a637a" : null;
-    // Wide rounded visor head.
-    if (z >= 14 && z <= 22) {
-      if (x < 2 || x > 15 || y < 1 || y > 8) return null;
-      if ((x === 2 || x === 15) && (y === 1 || y === 8 || z === 14 || z === 22)) return null;
-      // Front visor (-y).
-      if (y === 1 && x >= 4 && x <= 13 && z >= 16 && z <= 20) return "#101420";
+    if (z === 6) return x >= 4 && x <= 5 && y >= 2 && y <= 3 ? "#5a637a" : null;
+    // Compact rounded head with a dark visor and two cyan eyes.
+    if (z >= 7 && z <= 11) {
+      if (x < 2 || x > 7 || y < 1 || y > 4) return null;
+      if ((x === 2 || x === 7) && (y === 1 || y === 4)) return null;
+      // Front visor (-y): dark band with glowing eyes.
+      if (y === 1 && x >= 3 && x <= 6 && z >= 8 && z <= 9) {
+        if (z === 9 && (x === 3 || x === 6)) return "#8fe0ff";
+        return "#101420";
+      }
       // Rear titanium cooling grille (+y).
-      if (y === 8 && x >= 6 && x <= 11 && z >= 16 && z <= 19) return z % 2 ? "#7f8da6" : "#a8b6cc";
-      return x <= 3 || x >= 14 ? "#a8b6cc" : "#eef3fa";
+      if (y === 4 && x >= 4 && x <= 5 && z >= 8 && z <= 9) return z % 2 ? "#7f8da6" : "#a8b6cc";
+      return x <= 2 || x >= 7 ? "#a8b6cc" : "#eef3fa";
     }
     // Antenna & glowing indicator tip.
-    if (x >= 8 && x <= 9 && y >= 4 && y <= 5) {
-      if (z === 23) return "#8a93a8";
-      if (z >= 24) return "#ff5a4a";
+    if (x >= 4 && x <= 5 && y >= 2 && y <= 3) {
+      if (z === 12) return "#8a93a8";
+      if (z === 13 && x === 4 && y === 2) return "#ff5a4a";
     }
     return null;
   },
@@ -593,7 +593,7 @@ export const PLANTER_TALL = makeModel(
   18,
   30,
   (x, y, z) => {
-    // Ceramic pot (z = 0..7).
+    // Ceramic pot (z = 0..7) with a cobalt glaze band under the rim.
     if (z < 8) {
       if (z === 7) {
         if (x === 0 || x === 17 || y === 0 || y === 17 || x === 1 || x === 16 || y === 1 || y === 16) return "#eef1f6";
@@ -601,12 +601,17 @@ export const PLANTER_TALL = makeModel(
       }
       if (x === 0 || x === 17 || y === 0 || y === 17) {
         if ((x === 0 || x === 17) && (y === 0 || y === 17)) return null;
+        if (z === 6) return "#4f6380";
+        if (z === 5) return "#98aec9";
         return x % 2 === 0 || y % 2 === 0 ? "#d2d8e2" : "#bfc6d4";
       }
       return null;
     }
-    // Potting soil (z = 8).
-    if (z === 8) return x >= 2 && x <= 15 && y >= 2 && y <= 15 ? "#4a3524" : null;
+    // Potting soil (z = 8) with perlite specks.
+    if (z === 8) {
+      if (x < 2 || x > 15 || y < 2 || y > 15) return null;
+      return (x * 7 + y * 13) % 17 === 0 ? "#e8e2d0" : "#4a3524";
+    }
     // Variegated snake-plant blades (clusters tapering near top).
     const blades: [number, number, number, number][] = [
       [4, 6, 16, 2],
@@ -617,11 +622,15 @@ export const PLANTER_TALL = makeModel(
       [6, 13, 12, 2],
       [12, 13, 15, 2],
       [9, 8, 21, 2],
+      [5, 7, 17, 2],
+      [12, 5, 18, 2],
     ];
     for (const [bx, by, h, w] of blades) {
       const zz = z - 9;
       if (zz >= 0 && zz < h && x >= bx && x < bx + w - (zz > h - 4 ? 1 : 0) && (y === by || (zz < h - 3 && y === by + 1))) {
         if (zz >= h - 2) return "#a8e67a";
+        // Sunlit outer edge on each blade.
+        if (x === bx + w - 1) return "#7fd47a";
         if (x === bx && zz % 4 === 0) return "#79c972";
         return (zz + bx) % 3 === 0 ? "#4ba658" : "#2d753b";
       }
@@ -682,7 +691,7 @@ export const PLANTER_BONSAI = makeModel(
   OFFICE_STYLE,
 );
 
-/** 2x-density bushy pothos planter (18×18×20): fluted ceramic trough with cascading heart-leaf vines over the front rim. */
+/** 2x-density bushy pothos planter (18×18×20): glazed ceramic trough with cascading heart-leaf vines over the front rim. */
 export const PLANTER_BUSH = makeModel(
   18,
   18,
@@ -695,21 +704,27 @@ export const PLANTER_BUSH = makeModel(
       }
       if (x === 0 || x === 17 || y === 0 || y === 17) {
         if ((x === 0 || x === 17) && (y === 0 || y === 17)) return null;
+        if (z === 6) return "#4f6380";
+        if (z === 5) return "#98aec9";
         return x % 2 === 0 || y % 2 === 0 ? "#d2d8e2" : "#bfc6d4";
       }
       return null;
     }
-    if (z === 8) return x >= 2 && x <= 15 && y >= 2 && y <= 15 ? "#4a3524" : null;
-    // Lush mound shrinking slightly toward crown.
+    if (z === 8) {
+      if (x < 2 || x > 15 || y < 2 || y > 15) return null;
+      return (x * 7 + y * 13) % 17 === 0 ? "#e8e2d0" : "#4a3524";
+    }
+    // Lush mound shrinking slightly toward crown, with tiny white blooms.
     const dx = x - 8.5, dy = y - 9.0;
     const r = Math.hypot(dx, dy);
     if (z >= 9 && r <= 8.2 - (z - 9) * 0.9) {
+      if (z >= 14 && (x * 3 + y * 7) % 11 === 0) return "#f4f1e8";
       if (z >= 14 && (x * 3 + y * 5) % 3 === 0) return "#a8e05f";
       return (x * 5 + y * 3 + z * 7) % 4 === 0 ? "#2d753b" : "#48a957";
     }
-    // Cascading trailing vines over front rim.
-    if (y === 16 && x >= 6 && x <= 11 && z >= 6 && z <= 10) return z >= 9 ? "#5cb86a" : "#2d753b";
-    if (y === 17 && x >= 7 && x <= 10 && z >= 4 && z <= 7) return "#48a957";
+    // Cascading trailing vines over front rim, fuller and longer.
+    if (y === 16 && x >= 5 && x <= 12 && z >= 5 && z <= 11) return z >= 9 ? "#5cb86a" : "#2d753b";
+    if (y === 17 && x >= 6 && x <= 11 && z >= 3 && z <= 8) return "#48a957";
     return null;
   },
   OFFICE_STYLE,

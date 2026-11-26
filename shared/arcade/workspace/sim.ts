@@ -16,7 +16,7 @@ import { mulberry32 } from "../pixel/terrain";
 import { fnv1a } from "../pixel/sim-kit";
 import { CONTRACTOR, DEMO_OFFICE, type OfficeData, type OfficeProject } from "./data";
 import { burstLabel, diffOffice, FLURRY, groupChanges, type Burst, type OfficeChange } from "./events";
-import { CAIRN_TRAY, inRect, layoutDesk, layoutFloor, layoutWeek, route, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type Spot, type SpotKind, type WeekView } from "./layout";
+import { CAIRN_TRAY, inRect, layoutDesk, layoutFloor, layoutWeek, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type SpotKind, type WeekView } from "./layout";
 import { bucketWeek, toDateKey, weekDates, withDemoDates, type WeekDay } from "./week";
 
 export interface OfficeSpec {
@@ -72,8 +72,6 @@ export interface Worker {
   layoutKey: string;
   /** What the current walk is for: kept until they're back at their desk. */
   errand: Errand | null;
-  /** The walkway at the errand's far end, for the walk back. */
-  via: { aisleY: number; laneX: number } | null;
   /** A line they're saying, and the frame they started. */
   say: { text: string; t0: number } | null;
   /** Staying late after dark: their desk has overdue work. */
@@ -86,6 +84,8 @@ export interface Worker {
   stretchUntil: number;
   /** Cooldown ticks before bumping another overloaded desk stack / coffee stumble. */
   bumpCd: number;
+  /** Ultimate destination of the current walk (for re-routing when the floor re-lays). */
+  dest: Pt | null;
 }
 
 /** Why a worker left their desk. */
@@ -107,6 +107,8 @@ interface Walker {
   path: Pt[];
   dx: number;
   dy: number;
+  /** Ultimate destination of the current walk (for re-routing when the floor re-lays). */
+  dest: Pt | null;
 }
 
 /** The night cleaner: comes in after dark, sweeps up missed paper, leaves at dawn. */
@@ -181,6 +183,8 @@ export interface Robot {
   say: { text: string; t0: number } | null;
   /** Where it steps back to before shooting a fetched ball, if any. */
   windup: Pt | null;
+  /** Ultimate destination of the current walk (for re-routing when the floor re-lays). */
+  dest: Pt | null;
   layoutKey: string;
 }
 
@@ -357,9 +361,9 @@ export function cairnStone(i: number): { w: number; h: number; dx: number; color
   };
 }
 
-/** Planter `i` along the back wall: every third milestone is a bonsai, the rest alternate snake-plant and pothos. */
+/** Planter `i` along the back wall: the first milestone is a bonsai, the rest alternate snake-plant and pothos. */
 export function planterKind(i: number): "tall" | "bush" | "bonsai" {
-  return i % 3 === 2 ? "bonsai" : i % 2 ? "bush" : "tall";
+  return i % 3 === 0 ? "bonsai" : i % 2 ? "bush" : "tall";
 }
 
 /** The cairn's height in pixels for `n` stones. */
@@ -807,7 +811,8 @@ export class OfficeSim {
       return;
     }
     r.desk = desk.index;
-    r.path = this.robotPath({ x: desk.side.x, y: desk.side.y });
+    r.dest = { x: desk.side.x, y: desk.side.y };
+    r.path = this.robotPath(r.dest);
     r.mode = "walk";
     r.timer = 300;
   }
@@ -860,6 +865,25 @@ export class OfficeSim {
     this.syncCat();
     this.syncWeek();
     this.layoutHeader();
+    this.repath();
+  }
+
+  /**
+   * Re-route in-flight walkers on the fresh walkability map. Desks move when
+   * the workspace changes, which would otherwise leave old waypoints cutting
+   * through the new arrangement.
+   */
+  private repath(): void {
+    for (const w of this.workers.values()) {
+      if (w.mode !== "walk" || !w.dest) continue;
+      w.path = this.workerPath(w, w.dest);
+    }
+    const r = this.robot;
+    if (r && r.mode === "walk" && r.dest) r.path = this.robotPath(r.dest);
+    const j = this.janitor;
+    if (j && (j.mode === "walk" || j.mode === "leave") && j.dest) j.path = this.freePath(j, j.dest);
+    const c = this.cat;
+    if (c && c.mode === "walk" && c.dest) c.path = this.freePath(c, c.dest);
   }
 
   private syncWeek(): void {
@@ -977,23 +1001,23 @@ export class OfficeSim {
         const at = `${key}@${home.x},${home.y}`;
         let w = this.workers.get(wKey);
         if (!w) {
-          w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", timer: this.sitTime(), tossIn: 400 + Math.floor(this.rnd() * 800), homeward: false, dx: 0, dy: -1, layoutKey: at, errand: null, via: null, say: null, late: night, hop: -999, spinAt: -999, stretchUntil: 0, bumpCd: 0 };
+          w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", timer: this.sitTime(), tossIn: 400 + Math.floor(this.rnd() * 800), homeward: false, dx: 0, dy: -1, layoutKey: at, errand: null, say: null, late: night, hop: -999, spinAt: -999, stretchUntil: 0, bumpCd: 0, dest: null };
           this.workers.set(wKey, w);
         }
         w.late = night;
         const moved = w.desk !== d.index || w.spot !== spot;
         const newRoom = !w.layoutKey.startsWith(`${key}@`);
         if (newRoom || (!moved && w.layoutKey !== at)) {
-          Object.assign(w, { desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", homeward: false, layoutKey: at, dx: 0, dy: -1, errand: null, via: null, say: null });
+          Object.assign(w, { desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", homeward: false, layoutKey: at, dx: 0, dy: -1, errand: null, say: null, dest: null });
         } else if (moved) {
           w.layoutKey = at;
-          // Their work moved to another desk: walk over.
-          const from = this.nearestDesk(w) ?? d;
+          // Their work moved to another desk: walk over on the fresh map.
           w.desk = d.index;
           w.spot = spot;
-          w.path = route(w, home, from, d);
+          w.path = this.workerPath(w, home);
           w.mode = "walk";
           w.homeward = true;
+          w.dest = home;
           w.errand = null;
         }
       }
@@ -1012,14 +1036,14 @@ export class OfficeSim {
     const key = `${this.floor.w}x${this.floor.h}p${this.page}`;
     if (j.layoutKey === key) return;
     const at = this.door();
-    Object.assign(j, { x: at.x, y: at.y, path: [], mode: j.mode === "leave" ? "leave" : "sweep", timer: 60, fetch: null, layoutKey: key });
+    Object.assign(j, { x: at.x, y: at.y, path: [], mode: j.mode === "leave" ? "leave" : "sweep", timer: 60, fetch: null, dest: null, layoutKey: key });
   }
 
   private syncCat(): void {
     const key = `${this.floor.w}x${this.floor.h}p${this.page}`;
     const home = { x: Math.round(this.floor.w * 0.62), y: this.floor.h - 24 };
     if (!this.cat) {
-      this.cat = { x: home.x, y: home.y, path: [], dx: 0, dy: 1, mode: "sit", timer: 300, perch: null, bed: null, stroll: null, across: 0, batted: false, batTimer: 0, rugNap: false, say: null, petAt: -999, layoutKey: key };
+      this.cat = { x: home.x, y: home.y, path: [], dx: 0, dy: 1, mode: "sit", timer: 300, perch: null, bed: null, stroll: null, across: 0, batted: false, batTimer: 0, rugNap: false, say: null, petAt: -999, dest: null, layoutKey: key };
       return;
     }
     const c = this.cat;
@@ -1030,7 +1054,7 @@ export class OfficeSim {
       }
       return;
     }
-    Object.assign(c, { x: home.x, y: home.y, path: [], mode: c.mode === "walk" || c.mode === "prowl" ? "sit" : c.mode, timer: 200, perch: null, bed: null, stroll: null, batted: false, batTimer: 0, rugNap: false, layoutKey: key });
+    Object.assign(c, { x: home.x, y: home.y, path: [], mode: c.mode === "walk" || c.mode === "prowl" ? "sit" : c.mode, timer: 200, perch: null, bed: null, stroll: null, batted: false, batTimer: 0, rugNap: false, dest: null, layoutKey: key });
   }
 
   /** Mint plants for projects past the done milestone; returns the floor's extra plant count. */
@@ -1060,7 +1084,7 @@ export class OfficeSim {
     const key = `${this.floor.w}x${this.floor.h}p${this.page}`;
     const home = this.dock();
     if (!this.robot) {
-      this.robot = { x: home.x, y: home.y, path: [], mode: "idle", desk: null, ref: null, timer: 0, dx: 0, dy: -1, active: false, fetch: null, fetchMess: null, curiosity: null, curiosityPlant: 0, curiosityCd: 720, say: null, windup: null, layoutKey: key };
+      this.robot = { x: home.x, y: home.y, path: [], mode: "idle", desk: null, ref: null, timer: 0, dx: 0, dy: -1, active: false, fetch: null, fetchMess: null, curiosity: null, curiosityPlant: 0, curiosityCd: 720, say: null, windup: null, dest: null, layoutKey: key };
       return;
     }
     const r = this.robot;
@@ -1077,19 +1101,6 @@ export class OfficeSim {
       }
       r.layoutKey = key;
     }
-  }
-
-  private nearestDesk(p: Pt): Desk | null {
-    let best: Desk | null = null;
-    let bd = Infinity;
-    for (const d of this.floor.desks) {
-      const dd = Math.abs(d.cx - p.x) + Math.abs(d.cy - p.y);
-      if (dd < bd) {
-        bd = dd;
-        best = d;
-      }
-    }
-    return best;
   }
 
   private layoutHeader(): void {
@@ -1167,42 +1178,61 @@ export class OfficeSim {
     this.separate();
   }
 
-  /** Soft body separation: movers nudge apart so walkers never overlap each other or sitters. */
+  /**
+   * Soft body separation so walkers never overlap each other or sitters.
+   * Two passes: movers are repelled radially, and sidestep right whenever a
+   * body is ahead of them — single-file followers step off the lane and walk
+   * around instead of pinning the leader nose-to-tail, and head-on pairs
+   * pass each other rather than stalling. Nudges stay capped near one step
+   * so they can't fight arrival.
+   */
   private separate(): void {
     if (this.calm) return;
     interface Body {
       x: number;
       y: number;
+      dx: number;
+      dy: number;
     }
     const all: Body[] = [];
-    const moving = new Set<Body>();
+    const movers = new Set<Body>();
     const consider = (e: Body, isMoving: boolean) => {
       all.push(e);
-      if (isMoving) moving.add(e);
+      if (isMoving) movers.add(e);
     };
     for (const w of this.workers.values()) consider(w, w.mode === "walk");
     if (this.robot) consider(this.robot, this.robot.mode === "walk");
     if (this.janitor) consider(this.janitor, this.janitor.mode === "walk" || this.janitor.mode === "leave");
     if (this.cat) consider(this.cat, this.cat.mode === "walk" || this.cat.mode === "prowl");
-    const R = 7;
-    for (const m of moving) {
-      let px = 0, py = 0;
-      for (const o of all) {
-        if (o === m) continue;
-        const dx = m.x - o.x, dy = m.y - o.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 0.01 && d < R) {
+    const R = 9;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const m of movers) {
+        const hl = Math.hypot(m.dx, m.dy) || 1;
+        const hx = m.dx / hl, hy = m.dy / hl;
+        let px = 0, py = 0;
+        for (const o of all) {
+          if (o === m) continue;
+          const rx = o.x - m.x, ry = o.y - m.y;
+          const d = Math.hypot(rx, ry);
+          if (d <= 0.01 || d >= R) continue;
           const f = (R - d) / R;
-          px += (dx / d) * f;
-          py += (dy / d) * f;
+          // Radial: out of the bubble.
+          px += (-rx / d) * f;
+          py += (-ry / d) * f;
+          // Sidestep right when the body is ahead: flow around, never stall.
+          const ahead = (rx * hx + ry * hy) / d;
+          if (ahead > 0.3) {
+            const s = ahead * f * 0.9;
+            px += -hy * s;
+            py += hx * s;
+          }
         }
-      }
-      const n = Math.hypot(px, py);
-      // Capped below one step so a nudge can never fight arrival.
-      if (n > 0.01) {
-        const cap = Math.min(0.35, n);
-        m.x += (px / n) * cap;
-        m.y += (py / n) * cap;
+        const n = Math.hypot(px, py);
+        if (n > 0.01) {
+          const cap = Math.min(0.5, n);
+          m.x += (px / n) * cap;
+          m.y += (py / n) * cap;
+        }
       }
     }
   }
@@ -1227,10 +1257,37 @@ export class OfficeSim {
     return false;
   }
 
+  /** Machine and planter footprints the BFS walkers steer around (no walls, no desks). */
+  propBlocks(): Rect[] {
+    const F = this.floor;
+    const blocks: Rect[] = [];
+    const prop = (x: number, y: number, w: number, h: number) => blocks.push({ x: x - w / 2, y: y - h / 2, w, h });
+    prop(F.coffee.x, F.coffee.y, 14, 12);
+    prop(F.cooler.x, F.cooler.y, 14, 12);
+    prop(F.printer.x, F.printer.y, 16, 12);
+    prop(F.bin.x, F.bin.y, 10, 10);
+    blocks.push({ x: F.cairn.x - CAIRN_TRAY, y: F.cairn.y - 6, w: CAIRN_TRAY * 2, h: 12 });
+    for (const p of F.plants) blocks.push({ x: p.x - 9, y: p.y - 10, w: 18, h: 14 });
+    return blocks;
+  }
+
+  /** Solid footprints the BFS walkers steer around: desks, propBlocks, and wall margins. */
+  walkBlocks(): Rect[] {
+    const F = this.floor;
+    const blocks = F.desks.map((d) => d.hit);
+    blocks.push(...this.propBlocks());
+    // Keep clear of the walls all round (the top strip covers the wall itself).
+    blocks.push({ x: 0, y: 0, w: F.w, h: 40 });
+    blocks.push({ x: 0, y: 0, w: 4, h: F.h });
+    blocks.push({ x: F.w - 4, y: 0, w: 4, h: F.h });
+    blocks.push({ x: 0, y: F.h - 4, w: F.w, h: 4 });
+    return blocks;
+  }
+
   /** A walk around the desks (cleaner and cat), like the robot's. */
   private freePath(from: Pt, to: Pt): Pt[] {
     if (!this.floor.desks.length) return [{ x: Math.round(to.x), y: Math.round(to.y) }];
-    return routeFree(from, to, this.floor.desks.map((d) => d.hit), this.floor.w, this.floor.h);
+    return routeFree(from, to, this.walkBlocks(), this.floor.w, this.floor.h);
   }
 
   /** A random clear spot on the floor, away from the desks. */
@@ -1245,7 +1302,7 @@ export class OfficeSim {
 
   // ── Errands and props ────────────────────────────────────────────────
 
-  private spot(kind: SpotKind): Spot | undefined {
+  private spot(kind: SpotKind): { kind: SpotKind; at: Pt } | undefined {
     return this.floor.spots.find((s) => s.kind === kind);
   }
 
@@ -1253,13 +1310,6 @@ export class OfficeSim {
   plantSpot(i: number): Pt | null {
     const p = this.floor.plants[i];
     return p ? { x: p.x, y: p.y + 10 } : null;
-  }
-
-  /** How a worker from desk `d` reaches spot `s`: the back walkway, or along the front strip from their lane. */
-  private walkway(s: Spot, d: Desk): { aisleY: number; laneX: number } {
-    // Always travel the lane by the worker's own desk: the shared back-walk
-    // lane sits on the left wall and drags every printer trip along it.
-    return s.front ? { aisleY: s.at.y, laneX: d.laneX } : { aisleY: s.aisleY, laneX: d.laneX };
   }
 
   /** Planter `i`'s name: the corner one is the office's, the rest are projects' milestones. */
@@ -1285,21 +1335,29 @@ export class OfficeSim {
     return best;
   }
 
-  /** Send a worker from their desk to `to` (reached by walkway `via`) on an errand. */
-  private sendTo(w: Worker, to: Pt, via: { aisleY: number; laneX: number }, errand: Errand): void {
+  /** A worker's walk to a point: BFS around everything placed in the room,
+   * then the last step onto the exact spot (chair, machine, garden edge).
+   * The walkability map is rebuilt from the placed rectangles on every trip,
+   * so it can never disagree with the room the way fixed lanes could. */
+  private workerPath(from: Pt, to: Pt): Pt[] {
+    const path = routeFree(from, to, this.walkBlocks(), this.floor.w, this.floor.h);
+    const end = path[path.length - 1];
+    if (end && (end.x !== Math.round(to.x) || end.y !== Math.round(to.y))) {
+      path.push({ x: Math.round(to.x), y: Math.round(to.y) });
+    }
+    return path;
+  }
+
+  /** Send a worker from their desk to `to` on an errand. */
+  private sendTo(w: Worker, to: Pt, errand: Errand): void {
     const d = this.deskFor(w);
     if (!d) return;
-    w.path = route(w, to, d, via);
+    w.path = this.workerPath(w, to);
     w.mode = "walk";
     w.homeward = false;
     w.errand = errand;
-    w.via = { aisleY: via.aisleY, laneX: via.laneX };
+    w.dest = { x: to.x, y: to.y };
     w.say = null;
-  }
-
-  /** The walkway to the back wall (printer, planters): its aisle, travelled down the worker's own lane. */
-  private backWalk(d: Desk): { aisleY: number; laneX: number } {
-    return { aisleY: this.floor.backWalk.aisleY, laneX: d.laneX };
   }
 
   /** A worker reached the far end of an errand. */
@@ -1331,15 +1389,14 @@ export class OfficeSim {
         // Collect the printout and take it to its desk.
         const i = this.projects.findIndex((p) => p.id === e.project);
         const desk = this.floor.desks.find((d) => d.index === i);
-        const from = this.spot("printer");
-        if (!desk || !from) {
+        if (!desk) {
           w.errand = { k: "deliver", project: e.project };
           w.timer = 60;
           return;
         }
         w.errand = { k: "deliver", project: e.project };
-        w.path = route(w, { x: desk.side.x, y: desk.side.y }, { aisleY: from.aisleY, laneX: desk.laneX }, desk);
-        w.via = { aisleY: desk.aisleY, laneX: desk.laneX };
+        w.dest = { x: desk.side.x, y: desk.side.y };
+        w.path = this.workerPath(w, w.dest);
         w.mode = "walk";
         return;
       }
@@ -1472,7 +1529,7 @@ export class OfficeSim {
     const w = s && !this.calm ? this.idleWorker(s.at) : null;
     const d = w && this.deskFor(w);
     // Someone walks over with a stone; with nobody free (or Reduce Motion) it just goes on.
-    if (w && s && d) this.sendTo(w, s.at, this.walkway(s, d), { k: "stack" });
+    if (w && s && d) this.sendTo(w, s.at, { k: "stack" });
     else this.addStone();
   }
 
@@ -1510,7 +1567,7 @@ export class OfficeSim {
     const w = s && !this.calm ? this.idleWorker(s.at) : null;
     // Someone gets up for it; with nobody free the machine just brews.
     const d = w && this.deskFor(w);
-    if (w && s && d) this.sendTo(w, s.at, this.walkway(s, d), { k: "coffee" });
+    if (w && s && d) this.sendTo(w, s.at, { k: "coffee" });
     else this.brew();
   }
 
@@ -1523,17 +1580,18 @@ export class OfficeSim {
     const b = this.idleWorker(s.at, a);
     const da = this.deskFor(a);
     if (!da) return;
-    this.sendTo(a, s.at, this.walkway(s, da), { k: "chat", text: this.gossip() });
+    this.sendTo(a, s.at, { k: "chat", text: this.gossip() });
     // A second person a step further along answers (they arrive a moment later).
     const db = b && this.deskFor(b);
-    if (b && db) this.sendTo(b, { x: s.at.x - 12, y: s.at.y }, this.walkway(s, db), { k: "chat", text: REPLIES[Math.floor(this.rnd() * REPLIES.length)] });
+    if (b && db) this.sendTo(b, { x: s.at.x - 12, y: s.at.y }, { k: "chat", text: REPLIES[Math.floor(this.rnd() * REPLIES.length)] });
   }
 
   private tapPlant(i: number): void {
     this.plantTouched.set(i, this.t);
     const p = this.floor.plants[i];
     if (!this.calm && p && this.cat && this.cat.perch === null && this.cat.mode !== "walk" && Math.hypot(p.x - this.cat.x, p.y - this.cat.y) < 75) {
-      this.cat.path = this.freePath(this.cat, { x: p.x, y: p.y + 8 });
+      this.cat.dest = { x: p.x, y: p.y + 8 };
+      this.cat.path = this.freePath(this.cat, this.cat.dest);
       this.cat.mode = "walk";
       this.cat.stroll = null;
       this.cat.bed = null;
@@ -1542,7 +1600,7 @@ export class OfficeSim {
     const at = this.plantSpot(i);
     const w = at && !this.calm ? this.idleWorker(at) : null;
     const d = w && this.deskFor(w);
-    if (w && at && d) this.sendTo(w, at, this.backWalk(d), { k: "water", plant: i });
+    if (w && at && d) this.sendTo(w, at, { k: "water", plant: i });
   }
 
   private openBoard(): void {
@@ -1582,14 +1640,14 @@ export class OfficeSim {
     const s = this.spot("printer");
     const w = s && !this.calm ? this.idleWorker(s.at) : null;
     const d = w && this.deskFor(w);
-    if (w && s && d) this.sendTo(w, s.at, this.backWalk(d), { k: "print", project });
+    if (w && s && d) this.sendTo(w, s.at, { k: "print", project });
   }
 
   private stepJanitor(): void {
     if (!this.janitor) {
       if (!this.night) return;
       const at = this.door();
-      this.janitor = { x: at.x, y: at.y, path: [], dx: 1, dy: 0, mode: "sweep", timer: 30, fetch: null, fetchMess: null, say: null, layoutKey: `${this.floor.w}x${this.floor.h}p${this.page}` };
+      this.janitor = { x: at.x, y: at.y, path: [], dx: 1, dy: 0, mode: "sweep", timer: 30, fetch: null, fetchMess: null, say: null, dest: null, layoutKey: `${this.floor.w}x${this.floor.h}p${this.page}` };
     }
     const j = this.janitor;
     if (j.say && this.t - j.say.t0 > SAY_FRAMES) j.say = null;
@@ -1598,7 +1656,8 @@ export class OfficeSim {
       j.mode = "leave";
       j.fetch = null;
       j.fetchMess = null;
-      j.path = this.freePath(j, this.door());
+      j.dest = this.door();
+      j.path = this.freePath(j, j.dest);
     }
     if (j.mode === "leave") {
       if (this.walkOn(j, WALK * 0.8)) this.janitor = null;
@@ -1648,7 +1707,9 @@ export class OfficeSim {
         }
       }
     }
-    j.path = this.freePath(j, target ?? this.freeSpot());
+    if (!target) target = this.freeSpot();
+    j.dest = { x: target.x, y: target.y };
+    j.path = this.freePath(j, target);
     j.mode = "walk";
   }
 
@@ -1684,7 +1745,7 @@ export class OfficeSim {
           const sx = d.cx + Math.round(7 * k);
           const sy = d.cy;
           const tx = Math.max(12, Math.min(this.floor.w - 12, d.cx + Math.round((8 + (this.rnd() - 0.5) * 8) * k)));
-          const ty = Math.min(this.floor.h - 14, d.aisleY - Math.round(4 * k));
+          const ty = Math.min(this.floor.h - 14, d.cy + Math.round(22 * k));
           this.spawnMess("mug", sx, sy, tx, ty, 12, 26, "#f4f6fa", d.index);
           const sitter = [...this.workers.values()].find((w) => w.desk === d.index && w.mode === "sit");
           if (sitter) {
@@ -1754,14 +1815,17 @@ export class OfficeSim {
     if (lit.length) {
       const d = lit[Math.floor(this.rnd() * lit.length)];
       c.bed = d.index;
-      c.path = this.freePath(c, { x: d.side.x, y: d.side.y });
+      c.dest = { x: d.side.x, y: d.side.y };
+      c.path = this.freePath(c, c.dest);
     } else if (this.floor.desks.length && this.rnd() < 0.3) {
       // Up onto a desk, to walk across it (left end to right end).
       const d = this.floor.desks[Math.floor(this.rnd() * this.floor.desks.length)];
       c.stroll = d.index;
-      c.path = this.freePath(c, { x: Math.max(4, d.hit.x - 3), y: d.cy + Math.round(6 * k) });
+      c.dest = { x: Math.max(4, d.hit.x - 3), y: d.cy + Math.round(6 * k) };
+      c.path = this.freePath(c, c.dest);
     } else {
-      c.path = this.freePath(c, this.freeSpot());
+      c.dest = this.freeSpot();
+      c.path = this.freePath(c, c.dest);
     }
     c.mode = "walk";
   }
@@ -1888,8 +1952,7 @@ export class OfficeSim {
               y: Math.max(this.floor.wall.h + 8, Math.min(this.floor.h - 4, p.y + Math.sin(away) * d)),
             };
             r.windup = to;
-            r.path = this.robotPath(to);
-            r.mode = "walk";
+            this.routeRobot(to);
             return;
           }
         } else if (r.fetchMess) {
@@ -2034,8 +2097,7 @@ export class OfficeSim {
     r.fetchMess = null;
     r.curiosity = null;
     r.windup = null;
-    r.path = this.robotPath(home);
-    r.mode = "walk";
+    this.routeRobot(home);
   }
 
   private nearestMess(r: Pt): Mess | null {
@@ -2054,6 +2116,8 @@ export class OfficeSim {
 
   private routeRobot(to: Pt): void {
     const r = this.robot;
+    if (!r) return;
+    r.dest = { x: to.x, y: to.y };
     r.path = this.robotPath(to);
     r.mode = "walk";
   }
@@ -2062,8 +2126,7 @@ export class OfficeSim {
   private robotPath(to: Pt): Pt[] {
     const r = this.robot;
     if (!this.floor.desks.length) return [{ x: Math.round(to.x), y: Math.round(to.y) }];
-    const blocks = this.floor.desks.map((d) => d.hit);
-    return routeFree({ x: r.x, y: r.y }, to, blocks, this.floor.w, this.floor.h);
+    return routeFree({ x: r.x, y: r.y }, to, this.walkBlocks(), this.floor.w, this.floor.h);
   }
 
   /** The robot's own shot: a guaranteed swish from where it stands. */
@@ -2099,6 +2162,15 @@ export class OfficeSim {
     if (w.say && this.t - w.say.t0 > SAY_FRAMES) w.say = null;
     if (w.bumpCd > 0) w.bumpCd--;
     if (w.mode === "walk") {
+      // A tidy target someone else already cleared: stop where you are.
+      const tidyId = w.errand && w.errand.k === "tidy" ? w.errand.messId : null;
+      if (tidyId !== null && !this.messes.some((m) => m.id === tidyId)) {
+        w.mode = "stay";
+        w.timer = 45;
+        w.errand = null;
+        w.dest = null;
+        return;
+      }
       if (!this.calm && w.bumpCd <= 0 && this.messes.length < 5) {
         // Walking past an overloaded desk can flutter a couple of sheets loose.
         const crowded = this.floor.desks.find((od) => od.paper >= 7 && Math.abs(w.x - od.cx) < 24 && Math.abs(w.y - od.cy) < 20);
@@ -2106,7 +2178,7 @@ export class OfficeSim {
           w.bumpCd = 360;
           w.say = { text: "OOPS!", t0: this.t };
           for (let i = 0; i < 2; i++) {
-            this.spawnMess("paper", crowded.cx - 8, crowded.cy - 4, crowded.cx - 6 + (this.rnd() - 0.5) * 14, crowded.aisleY - 2 + this.rnd() * 4, 8, 20, "#f3eedf", crowded.index);
+            this.spawnMess("paper", crowded.cx - 8, crowded.cy - 4, crowded.cx - 6 + (this.rnd() - 0.5) * 14, crowded.cy + Math.round(26 * (this.floor.zoom / 2)) - 2 + this.rnd() * 4, 8, 20, "#f3eedf", crowded.index);
           }
         } else if (w.errand?.k === "coffee" && w.homeward && this.rnd() < 0.0025) {
           w.bumpCd = 420;
@@ -2120,12 +2192,13 @@ export class OfficeSim {
         w.timer = w.spot === "seat" ? this.sitTime() : 400 + Math.floor(this.rnd() * 600);
         w.homeward = false;
         w.errand = null;
-        w.via = null;
+        w.dest = null;
         w.dx = 0;
         w.dy = -1;
       } else {
         w.mode = "stay";
         w.timer = 120 + Math.floor(this.rnd() * 200);
+        w.dest = null;
         this.arrive(w);
       }
       return;
@@ -2152,25 +2225,24 @@ export class OfficeSim {
       w.say = { text: "FIXED!", t0: this.t };
       const pi = this.projects.findIndex((p) => p.id === project);
       const desk = this.floor.desks.find((x) => x.index === pi);
-      const from = this.spot("printer");
-      if (!desk || !from) {
+      if (!desk) {
         w.errand = { k: "deliver", project };
         w.timer = 40;
         return;
       }
       w.errand = { k: "deliver", project };
-      w.path = route(w, { x: desk.side.x, y: desk.side.y }, { aisleY: from.aisleY, laneX: desk.laneX }, desk);
-      w.via = { aisleY: desk.aisleY, laneX: desk.laneX };
+      w.dest = { x: desk.side.x, y: desk.side.y };
+      w.path = this.workerPath(w, w.dest);
       w.mode = "walk";
       return;
     }
     const atHome = Math.abs(w.x - home.x) < 0.5 && Math.abs(w.y - home.y) < 0.5;
     if (!atHome) {
-      // Back from an errand, by the walkway that reached it.
-      const near = this.nearestDesk(w) ?? d;
-      w.path = route(w, home, w.via ?? near, d);
+      // Back from an errand, straight home across the fresh map.
+      w.path = this.workerPath(w, home);
       w.mode = "walk";
       w.homeward = true;
+      w.dest = { x: home.x, y: home.y };
       return;
     }
     // Seated micro-breaks (chair spin or stretch), plus overdue coffee bias.
@@ -2191,7 +2263,7 @@ export class OfficeSim {
         const coffee = this.spot("coffee");
         if (coffee) {
           w.say = { text: "COFFEE...", t0: this.t };
-          this.sendTo(w, coffee.at, this.walkway(coffee, d), { k: "coffee" });
+          this.sendTo(w, coffee.at, { k: "coffee" });
           return;
         }
       }
@@ -2202,18 +2274,18 @@ export class OfficeSim {
     const plants = this.floor.plants.length;
     const cairn = this.spot("cairn");
     if (roll >= 0.12 && roll < 0.2 && cairn && !this.cairnBusy) {
-      this.sendTo(w, cairn.at, this.walkway(cairn, d), { k: "stack" });
+      this.sendTo(w, cairn.at, { k: "stack" });
     } else if (roll < 0.12 && plants) {
       const i = Math.floor(this.rnd() * plants);
       const at = this.plantSpot(i)!;
-      this.sendTo(w, at, this.backWalk(d), { k: "water", plant: i });
+      this.sendTo(w, at, { k: "water", plant: i });
     } else if (roll < 0.7 || !others.length) {
       const spots = this.floor.spots.filter((s) => s.kind === "coffee" || s.kind === "cooler");
       const s = spots[Math.floor(this.rnd() * spots.length)];
-      this.sendTo(w, s.at, this.walkway(s, d), s.kind === "coffee" ? { k: "coffee" } : { k: "chat", text: this.rnd() < 0.5 ? this.gossip() : "" });
+      this.sendTo(w, s.at, s.kind === "coffee" ? { k: "coffee" } : { k: "chat", text: this.rnd() < 0.5 ? this.gossip() : "" });
     } else {
       const o = others[Math.floor(this.rnd() * others.length)];
-      this.sendTo(w, { x: o.cx - Math.round(26 * (this.floor.zoom / 2)), y: o.cy + 6 }, o, { k: "visit", desk: o.index });
+      this.sendTo(w, { x: o.cx - Math.round(26 * (this.floor.zoom / 2)), y: o.cy + 6 }, { k: "visit", desk: o.index });
     }
   }
 
@@ -2372,7 +2444,7 @@ export class OfficeSim {
           const s = this.spot("printer");
           const w = s && !this.calm ? this.idleWorker(s.at) : null;
           const d = w && this.deskFor(w);
-          if (w && s && d) this.sendTo(w, s.at, this.backWalk(d), { k: "print", project: "" });
+          if (w && s && d) this.sendTo(w, s.at, { k: "print", project: "" });
           else {
             this.printerJammed = false;
             this.printerBonkAt = this.t;
@@ -2394,8 +2466,7 @@ export class OfficeSim {
         const w = !this.calm ? this.idleWorker(m) : null;
         const d = w && this.deskFor(w);
         if (w && d) {
-          const near = this.nearestDesk(m) ?? d;
-          this.sendTo(w, { x: m.x, y: m.y }, near, { k: "tidy", messId: m.id });
+          this.sendTo(w, { x: m.x, y: m.y }, { k: "tidy", messId: m.id });
           return;
         }
         this.messes.splice(this.messes.indexOf(m), 1);
@@ -2409,7 +2480,8 @@ export class OfficeSim {
           this.cat.bed = null;
           this.cat.stroll = null;
           this.cat.rugNap = true;
-          this.cat.path = this.freePath(this.cat, { x: Math.round(rug.x + rug.w / 2), y: Math.round(rug.y + rug.h / 2) });
+          this.cat.dest = { x: Math.round(rug.x + rug.w / 2), y: Math.round(rug.y + rug.h / 2) };
+          this.cat.path = this.freePath(this.cat, this.cat.dest);
           this.cat.mode = "walk";
         }
         return;

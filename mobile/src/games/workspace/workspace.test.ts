@@ -6,12 +6,12 @@ import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
-import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, route, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
+import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
-import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, OfficeSim, PARTY_FRAMES, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, OfficeSim, PARTY_FRAMES, planterKind, seasonAt } from "@cairn/shared/arcade/workspace/sim";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
-import { buildPerson, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL } from "@cairn/shared/arcade/workspace/models";
+import { buildPerson, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, ROBOT } from "@cairn/shared/arcade/workspace/models";
 
 const NOW = new Date(2026, 10, 25, 11, 30);
 const clock = () => NOW;
@@ -160,18 +160,34 @@ describe("the floor plan", () => {
     expect(s[2]).toEqual({ holder: CONTRACTOR, visitor: null });
   });
 
-  it("routes along the walkways, ending where it was sent", () => {
-    const path = route({ x: 10, y: 10 }, { x: 80, y: 60 }, { aisleY: 30, laneX: 2 }, { aisleY: 70, laneX: 50 });
-    expect(path[path.length - 1]).toEqual({ x: 80, y: 60 });
-    // The lane leg runs down the destination lane, not the origin wall side.
-    expect(path[1]).toEqual({ x: 50, y: 30 });
-    // ...and when the origin lane passes nearer the goal, it keeps that one.
-    const back = route({ x: 80, y: 60 }, { x: 10, y: 10 }, { aisleY: 70, laneX: 50 }, { aisleY: 30, laneX: 2 });
-    expect(back[1]).toEqual({ x: 2, y: 70 });
-    // Every leg is straight: no diagonal cuts across desks.
-    let prev = { x: 10, y: 10 };
-    for (const p of path) {
-      expect(p.x === prev.x || p.y === prev.y).toBe(true);
+  it("routes workers on the walkable map, ending exactly where they were sent", () => {
+    const s = make(office([project("a", [card("1", "doing", "SAM")])]));
+    const F = s.floor;
+    const w = s.workers.get("SAM")!;
+    // A coffee trip ends on the exact machine spot, with legs that never
+    // cross desks or furniture — no fixed lanes to disagree with the room.
+    s.down(s.area.x + F.coffee.x, s.area.y + F.coffee.y);
+    expect(w.errand?.k).toBe("coffee");
+    const to = F.spots.find((x) => x.kind === "coffee")!.at;
+    expect(w.path[w.path.length - 1]).toEqual({ x: Math.round(to.x), y: Math.round(to.y) });
+    expect(w.dest).toEqual({ x: to.x, y: to.y });
+    const blocks = s.walkBlocks();
+    const clear = (x: number, y: number) =>
+      blocks.every((r) => !(x > r.x - 2 && x < r.x + r.w + 2 && y > r.y - 2 && y < r.y + r.h + 2));
+    let prev = { x: w.x, y: w.y };
+    const startInside = !clear(prev.x, prev.y);
+    let first = true;
+    for (const p of w.path) {
+      expect(clear(p.x, p.y)).toBe(true);
+      // The final step onto the machine (or chair) is the only leg allowed
+      // to touch a footprint; every travel leg stays clear.
+      const last = p === w.path[w.path.length - 1];
+      if (!(first && startInside) && !last) {
+        for (const f of [0.25, 0.5, 0.75]) {
+          expect(clear(prev.x + (p.x - prev.x) * f, prev.y + (p.y - prev.y) * f)).toBe(true);
+        }
+      }
+      first = false;
       prev = p;
     }
   });
@@ -660,6 +676,53 @@ describe("calendar mode", () => {
     expect(s.showPaths).toBe(false);
   });
 
+  it("walks to the machines without crossing furniture", () => {
+    const s = make(office([project("a", [card("1", "doing", "SAM")])]));
+    const F = s.floor;
+    s.down(s.area.x + F.coffee.x, s.area.y + F.coffee.y);
+    const w = [...s.workers.values()].find((x) => x.errand?.k === "coffee")!;
+    const props = s.propBlocks();
+    // Travel waypoints avoid furniture; only the last step lands on the spot.
+    for (const p of w.path.slice(0, -1)) {
+      expect(props.every((r) => !(p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h))).toBe(true);
+    }
+  });
+
+  it("never cuts a BFS leg through desks or furniture", () => {
+    const s = make();
+    const F = s.floor;
+    const blocks = s.walkBlocks();
+    const clear = (x: number, y: number) =>
+      blocks.every((r) => !(x > r.x - 2 && x < r.x + r.w + 2 && y > r.y - 2 && y < r.y + r.h + 2));
+    const pairs: [{ x: number; y: number }, { x: number; y: number }][] = [
+      [{ x: 20, y: F.h - 20 }, s.dockHome()],
+      [{ x: F.w / 2, y: F.h / 2 }, F.spots.find((x) => x.kind === "coffee")!.at],
+      [{ x: 20, y: 60 }, { x: F.w - 20, y: F.h - 20 }],
+      [{ x: F.w - 20, y: 60 }, { x: 20, y: F.h - 20 }],
+    ];
+    for (const [a, b] of pairs) {
+      const path = routeFree(a, b, blocks, F.w, F.h);
+      expect(path.length).toBeGreaterThan(0);
+      // Every emitted waypoint stands on clear floor ...
+      for (const p of path) expect(clear(p.x, p.y)).toBe(true);
+      // ... and every leg runs clear, except a first leg that starts inside
+      // furniture (a walker stepping out of their chair or off a pile).
+      let prev = a;
+      let first = true;
+      const startInside = !clear(a.x, a.y);
+      for (const p of path) {
+        // A first leg that starts inside furniture is the walker stepping
+        // out — only its endpoint (a clear waypoint) is asserted.
+        const fs = first && startInside ? [] : [0, 0.25, 0.5, 0.75];
+        first = false;
+        for (const f of fs) {
+          expect(clear(prev.x + (p.x - prev.x) * f, prev.y + (p.y - prev.y) * f)).toBe(true);
+        }
+        prev = p;
+      }
+    }
+  });
+
   it("pins dated cards on their day with an overdue tray, and opens one on click", () => {
     const s = wk([dated("today", "2026-11-25"), dated("old", "2026-11-20")]);
     s.setWeek(true);
@@ -783,6 +846,19 @@ describe("idle polish", () => {
     expect(s.floor.plants).toHaveLength(7);
   });
 
+  it("builds a knee-high robot with glowing visor eyes", () => {
+    // 10x6x14 voxels with a 1px makeModel border, like the planters above.
+    expect([ROBOT.w, ROBOT.d]).toEqual([12, 8]);
+    const alpha = (layer: number, x: number, y: number) => ROBOT.layers[layer][((y + 1) * ROBOT.w + (x + 1)) * 4 + 3];
+    // Dark visor band with a cyan eye at each end.
+    expect(alpha(9, 4, 1)).toBe(255);
+    expect(alpha(9, 3, 1)).toBe(255);
+    expect(alpha(9, 6, 1)).toBe(255);
+    const px = (layer: number, x: number, y: number) => ROBOT.layers[layer].slice(((y + 1) * ROBOT.w + (x + 1)) * 4, ((y + 1) * ROBOT.w + (x + 1)) * 4 + 3);
+    expect(px(9, 3, 1)).toEqual(px(9, 6, 1));
+    expect(px(9, 4, 1)).not.toEqual(px(9, 3, 1));
+  });
+
   it("builds office planters: 2x ceramic troughs with soil, bonsai, and variegated leaves", () => {
     for (const m of [PLANTER_TALL, PLANTER_BUSH]) {
       // makeModel pads a 1px border around the 18x18 2x-density footprint.
@@ -797,6 +873,8 @@ describe("idle polish", () => {
     }
     expect([PLANTER_BONSAI.w, PLANTER_BONSAI.d]).toEqual([20, 20]);
     expect(PLANTER_TALL.h).toBeGreaterThan(PLANTER_BUSH.h);
+    // The bonsai leads the milestone row, pothos and snake-plant follow.
+    expect([planterKind(0), planterKind(1), planterKind(2)]).toEqual(["bonsai", "bush", "tall"]);
   });
 });
 
