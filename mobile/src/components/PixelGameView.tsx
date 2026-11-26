@@ -5,7 +5,7 @@ import { listClearedTasks } from "@/db/arcade-results";
 import { playArcadeSound, releaseArcadeSounds } from "@/games/pixel/arcade-audio";
 import type { ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { useRouter } from "expo-router";
-import { AppState, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, PanResponder, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
 import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
 import { getMeta, setMeta } from "@/db";
 import { useModalOpenHaptic } from "@/haptics";
@@ -48,6 +48,15 @@ export interface PixelGame<E extends string> {
   up?(): void;
   /** Gesture cancelled by OS / parent responder. */
   cancel?(): void;
+  /**
+   * For games played with more than one finger (move and jump at once): each
+   * finger by its own id, used instead of `down` / `move` / `up` above.
+   */
+  pointers?: {
+    down(id: string, x: number, y: number): void;
+    move(id: string, x: number, y: number): void;
+    up(id: string): void;
+  };
 }
 
 const STEP_MS = 1000 / 60;
@@ -222,10 +231,25 @@ function Host<E extends string>({
     });
   }, [game, k, left]);
 
+  const touch = useMemo(() => {
+    const fingers = game.pointers;
+    if (!fingers) return null;
+    const each = (e: GestureResponderEvent, fn: (id: string, x: number, y: number) => void) => {
+      for (const t of e.nativeEvent.changedTouches) fn(String(t.identifier), (t.locationX - left) / k, t.locationY / k);
+    };
+    return {
+      onStartShouldSetResponder: () => true,
+      onTouchStart: (e: GestureResponderEvent) => each(e, (id, x, y) => fingers.down(id, x, y)),
+      onTouchMove: (e: GestureResponderEvent) => each(e, (id, x, y) => fingers.move(id, x, y)),
+      onTouchEnd: (e: GestureResponderEvent) => each(e, (id) => fingers.up(id)),
+      onTouchCancel: () => game.cancel?.(),
+    };
+  }, [game, k, left]);
+
   return (
     <View style={StyleSheet.absoluteFill}>
       {/* The card sits beside the touch surface, so pressing it is not a tap on the game. */}
-      <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
+      <View style={StyleSheet.absoluteFill} {...(touch ?? pan.panHandlers)}>
         <GameCanvas image={frame} width={gw * k} height={gh * k} left={left} />
       </View>
       {results ? <RunResultsCard tasks={results} bottom={safe.bottom + 12} onOpen={(id) => router.push({ pathname: "/card/[id]", params: { id } })} /> : null}

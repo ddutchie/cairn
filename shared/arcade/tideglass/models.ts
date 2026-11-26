@@ -7,26 +7,53 @@ import { makeModel, type Model } from "../pixel/models";
 
 const INKY = "#0a0f1e";
 
-/** The Wick: yellow oilskin and wide sou'wester, red scarf, dark legs, so it reads from behind on any ground. */
-export const WICK_MODEL: Model = makeModel(11, 11, 14, (x, y, z) => {
-  const dx = Math.abs(x - 5), dy = Math.abs(y - 5);
-  if (z < 3) return (dx === 1 || dx === 2) && dy <= 1 ? (z === 0 ? "#2a1a10" : "#26333f") : null;
-  if (z < 8) {
-    // A coat that flares at the hem, with a dark seam down the back.
-    const half = z < 5 ? 3 : 2;
-    if (dx > half || dy > (z < 5 ? 2 : 1)) return null;
-    if (dx === 0) return "#c98a12";
-    return z === 3 ? "#e0a21c" : "#ffcb2e";
-  }
-  if (z === 8) return dx <= 2 && dy <= 2 ? "#d8432f" : null;
-  if (z < 11) {
-    if (dx > 2 || dy > 2) return null;
-    return y === 3 ? "#f0c8a0" : "#5a3a24";
-  }
-  if (z === 11) return dx + dy <= 6 && dx <= 4 && dy <= 4 ? "#ffd84a" : null;
-  if (z === 12) return dx <= 2 && dy <= 2 ? "#ffcb2e" : null;
-  return dx <= 1 && dy <= 1 ? "#e0a21c" : null;
-});
+/**
+ * The Wick, facing -y: yellow oilskin with a flared hem and belt, swinging
+ * arms, dark boots, red scarf, wide sou'wester with a long back brim, and a
+ * pack with a rolled tarp on top, since the back is what the camera sees.
+ * `pose` 0 stands; 1 and 2 are the two halves of a stride.
+ */
+export function wickModel(pose: 0 | 1 | 2): Model {
+  const step = pose === 0 ? 0 : pose === 1 ? 2 : -2;
+  return makeModel(13, 13, 18, (x, y, z) => {
+    const side = x < 6 ? -1 : 1;
+    const dx = Math.abs(x - 6), dy = Math.abs(y - 6);
+    // Boots and legs: one forward, one back.
+    if (z < 5) {
+      if (dx < 1 || dx > 2) return null;
+      const at = 6 + (side < 0 ? -step : step) * (z < 3 ? 1 : 0.5);
+      if (z < 2) return y >= at - 2 && y <= at + 1 ? (z === 0 ? "#1d120c" : "#4a2e1c") : null;
+      return y >= at - 1 && y <= at ? "#2b3a48" : null;
+    }
+    // Pack and the rolled tarp, behind.
+    if (y >= 9 && y <= 10 && dx <= 2 && z >= 7 && z <= 10) return z === 8 ? "#5a3a22" : dx === 2 ? "#74492a" : "#8f5d36";
+    if (y >= 8 && y <= 10 && dx <= 3 && z === 11) return dx === 2 ? "#2b3a48" : "#4f7f78";
+    // Arms swing against the legs, hands below the sleeves.
+    if (dx === 4 && z >= 5 && z <= 10) {
+      const at = z <= 7 ? 6 + (side < 0 ? step : -step) * 0.5 : 6;
+      if (y < at - 1 || y > at) return null;
+      return z === 5 ? "#f0c8a0" : "#e8ac1e";
+    }
+    // Coat: flared hem, belt, a seam down the back.
+    if (z < 11) {
+      const half = z === 5 ? 4 : 3;
+      if (dx > half || dy > 2 || (dx === half && dy === 2)) return null;
+      if (z === 7) return "#6b3d12";
+      if (dx === 0 && y >= 6) return "#c98a12";
+      return z === 5 ? "#e0a21c" : "#ffcb2e";
+    }
+    if (z === 11) return dx <= 2 && dy <= 2 ? "#d8432f" : null;
+    if (z < 15) {
+      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
+      if (y === 4) return z === 13 && dx === 1 ? "#20140e" : "#f0c8a0";
+      return "#5a3a24";
+    }
+    // Sou'wester: wide brim, longer at the back, and a round crown.
+    if (z === 15) return dx <= 4 && y >= 3 && y <= 11 && !(dx === 4 && (y <= 3 || y >= 10)) ? "#ffd84a" : null;
+    if (z === 16) return dx <= 2 && dy <= 2 && !(dx === 2 && dy === 2) ? "#ffcb2e" : null;
+    return dx <= 1 && dy <= 1 ? "#e0a21c" : null;
+  });
+}
 
 /** Lighthouse: striped tower with lamp room (beam drawn live). */
 export const LIGHTHOUSE_MODEL: Model = makeModel(13, 13, 22, (x, y, z) => {

@@ -9,6 +9,9 @@ function createTideglass({ width, height, hud, best }: PixelGameSpec): PixelGame
   const { projects } = loadArcadeProjects();
   const sim = new TideglassSim({ width, height, hud, inputMode: "touch", best, projects });
   const renderer = new TideglassRenderer(skiaBackend, sim);
+  // One finger steers while another works the buttons.
+  let steer: string | null = null;
+  let button: string | null = null;
   return {
     events: sim.events,
     get best() {
@@ -26,7 +29,32 @@ function createTideglass({ width, height, hud, best }: PixelGameSpec): PixelGame
     down: (x, y) => sim.down(x, y),
     move: (x, y) => sim.move(x, y),
     up: () => sim.up(),
-    cancel: () => sim.cancel(),
+    cancel: () => {
+      steer = null;
+      button = null;
+      sim.cancel();
+    },
+    pointers: {
+      down: (id, x, y) => {
+        if (button === null && sim.pressButton(x, y)) button = id;
+        else if (steer === null) {
+          steer = id;
+          sim.down(x, y);
+        }
+      },
+      move: (id, x, y) => {
+        if (id === steer) sim.move(x, y);
+      },
+      up: (id) => {
+        if (id === button) {
+          button = null;
+          sim.releaseHop();
+        } else if (id === steer) {
+          steer = null;
+          sim.up();
+        }
+      },
+    },
   };
 }
 

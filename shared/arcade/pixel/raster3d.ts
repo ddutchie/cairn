@@ -252,6 +252,8 @@ export class Framebuffer3D {
   fogB = 225;
   fogStart = 280;
   fogEnd = 760;
+  /** While set, triangles cover every other pixel: for things that would otherwise hide the player. */
+  stipple = false;
 
   constructor(w: number, h: number) {
     this.w = Math.max(1, w | 0);
@@ -499,6 +501,19 @@ export class Framebuffer3D {
       const px = xs + 0.5;
       let iz = iz2 + (a0 * px + c0) * dz0 + (a1 * px + c1) * dz1;
       const row = y * w;
+      if (this.stipple) {
+        // A separate loop, so solid drawing pays nothing for this.
+        const skip = (xs + y) & 1;
+        iz += dizdx * skip;
+        for (let idx = row + xs + skip, end = row + xe; idx <= end; idx += 2) {
+          if (iz > zbuf[idx]) {
+            zbuf[idx] = iz;
+            buf32[idx] = packed;
+          }
+          iz += dizdx * 2;
+        }
+        continue;
+      }
       for (let idx = row + xs, end = row + xe; idx <= end; idx++) {
         if (iz > zbuf[idx]) {
           zbuf[idx] = iz;

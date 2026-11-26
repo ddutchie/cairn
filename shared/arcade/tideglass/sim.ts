@@ -2,8 +2,8 @@
  * Tideglass simulation — a lighthouse-mountain traversal mystery.
  * Pure TypeScript, platform-agnostic: one long one-way descent, no loop.
  *
- * You start at the summit lighthouse and descend, Short Hike-style, through
- * alpine, forest and shore to the ebb flats below. Four islanders keep
+ * You start at the summit lighthouse and wind down the mountain, Short
+ * Hike-style, through alpine, forest and shore to the ebb flats below. Four islanders keep
  * regional routines. No grind, no quest markers — a brass notebook records
  * what happens so the player learns the mountain: jam the mill so the
  * bridge stays down, witness the argument to learn the flare frequency,
@@ -20,24 +20,42 @@ import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { mulberry32 } from "../pixel/terrain";
-import { camFor, project, unproject } from "../pixel/volume";
+import {
+  altZone,
+  CHEST_POS,
+  DOCK_POS,
+  edgesAt,
+  FLAT_POS,
+  FOOT_MARGIN,
+  channelAt,
+  heightAt,
+  HUT_POS,
+  inChannel,
+  inSpur,
+  isSea,
+  JUNE_SUMMIT,
+  LIGHTHOUSE_POS,
+  LIP_MARGIN,
+  MILL_POS,
+  onCauseway,
+  pathHeading,
+  RADIO_POS,
+  sameShelf,
+  shelfAt,
+  shelfHeight,
+  spot,
+  spurAt,
+  SUMMIT_START,
+  TAU,
+  trailDist,
+  TURNS,
+  VAULT_POS,
+  WORLD_H,
+  WORLD_W,
+  type AltZone,
+} from "./terrain";
 
-export const WORLD_W = 1080;
-export const WORLD_H = 1320;
-/** Summit lighthouse and the start of the descent. */
-export const LIGHTHOUSE_POS = { x: 496, y: 132 };
-export const SUMMIT_START = { x: 540, y: 170 };
-/** Tide mill on the west fork, radio mast on the east fork. */
-export const MILL_POS = { x: 240, y: 420 };
-export const RADIO_POS = { x: 840, y: 420 };
-/** The mill channel the bridge spans (sluice gate). */
-export const CHANNEL = { x0: 110, x1: 370, y: 428 };
-/** Harbour hut ledger, lens vault, ferry dock, ebb flats. */
-export const HUT_POS = { x: 540, y: 640 };
-export const VAULT_POS = { x: 220, y: 900 };
-export const DOCK_POS = { x: 850, y: 1030 };
-export const FLAT_POS = { x: 540, y: 1180 };
-export const CHEST_POS = { x: 540, y: 1188 };
+export * from "./terrain";
 
 /** One slow day, no loop: dawn holds at ebb once the day is spent. */
 export const CYCLE_FRAMES = 60 * 720; // 12-minute day
@@ -45,8 +63,17 @@ export const LOCK_F = 0.22; // Mira locks the sluice
 export const MOVE_F = 0.45; // crate is moved (or on first dock approach)
 /** Once the move is due, how long it waits for the culprit to reach the dock before the crate goes unseen. */
 export const MOVE_GRACE = 2400;
+/** How early (fraction of the day) the culprit heads down for the crate, and how fast islanders walk. */
+const CULPRIT_LEAD = 0.1;
+const NPC_SPEED = 1.4;
 /** Where the culprit stands to move the crate. */
-export const CULPRIT_DOCK = { x: DOCK_POS.x - 6, y: DOCK_POS.y - 10 };
+export const CULPRIT_DOCK = spot(2.494, 0.57);
+/** Where the islanders stand when they are about their business. */
+const MIRA_MILL = spot(0.29, 0.46);
+const MIRA_DOCK = spot(2.475, 0.52);
+const JUNE_MAST = spot(0.752, 0.5);
+const PIOTR_DOCK = spot(2.482, 0.66);
+const PIOTR_ABOARD = spot(2.514, 0.68);
 export const FLARE_F = 0.6; // flare window 0.60–0.78
 export const FLARE_END_F = 0.78;
 export const EBB_F = 0.8; // tide drops, causeway walkable
@@ -89,168 +116,6 @@ export type TideglassPhase = "calm" | "wind" | "squall" | "ebb";
 export type TideglassState = "title" | "play";
 export type SecretId = "stayed-bridge" | "missed-ferry" | "moved-crate" | "lit-beacon" | "tideglass";
 export type TideglassEvent = "start" | "step" | "crank" | "tune" | "jam" | "lock" | "argue" | "flare" | "intercept" | "witness" | "secret" | "log" | "phase" | "shard" | "glass" | "drop" | "zone" | "win";
-
-export type AltZone = "PEAK" | "ALPINE" | "FOREST" | "SHORE";
-
-// ── Mountain ──────────────────────────────────────────────────────────
-// Five broad ledges from the summit lighthouse (north) down to the ebb
-// flats (south), each ending in a cliff that runs the width of the island.
-// One canyon per cliff cuts back into the upper ledge and ramps down, and
-// the canyons alternate west and east, so the way down crosses every ledge.
-// Only a glide on an oilskin patched with sea glass can leave a cliff
-// anywhere else.
-
-interface CliffWall {
-  y: number;
-  x0: number;
-  x1: number;
-  gap0: number;
-  gap1: number;
-}
-
-/** The cliffs, north to south; `gap0..gap1` is the canyon. Edges sit between terrain grid lines and well clear of path cell centres. */
-export const CLIFFS: CliffWall[] = [
-  { y: 296, x0: 0, x1: WORLD_W, gap0: 360, gap1: 440 },
-  { y: 520, x0: 0, x1: WORLD_W, gap0: 680, gap1: 760 },
-  { y: 744, x0: 0, x1: WORLD_W, gap0: 280, gap1: 360 },
-  { y: 952, x0: 0, x1: WORLD_W, gap0: 760, gap1: 840 },
-];
-
-/** How far a canyon cuts back into the ledge above, ramping down to the one below. */
-export const RAMP_LENGTH = 100;
-/** Walkers stand at least this far back from a cliff edge, and further out from its foot so the face never hides them. */
-const LIP_MARGIN = 7;
-const FOOT_MARGIN = 20;
-/** Altitude of each ledge above the beach, summit first. */
-const LEDGES = [3.0, 2.15, 1.5, 0.85];
-const BEACH = 0.25;
-
-/** Where a cliff's edge runs at this x: broken into notches, straight beside its canyon. */
-export function lipY(c: CliffWall, x: number): number {
-  const chunk = Math.floor(x / 64);
-  if ((chunk + 1) * 64 > c.gap0 - 48 && chunk * 64 < c.gap1 + 48) return c.y;
-  return c.y + (((chunk * 7 + c.y) % 3) - 1) * 16;
-}
-
-/** Which ledge a point is on: 0 is the summit, 4 the shore. */
-export function levelOf(x: number, y: number): number {
-  let n = 0;
-  for (const c of CLIFFS) if (y >= lipY(c, x)) n++;
-  return n;
-}
-
-/** The canyon whose ramp covers this point, if any. */
-export function rampAt(x: number, y: number): number {
-  return CLIFFS.findIndex((c) => x >= c.gap0 && x <= c.gap1 && y > c.y - RAMP_LENGTH && y < c.y);
-}
-
-/** Rock buttresses stand along both sides of each canyon: width, and how far short of its top they stop. */
-export const BUTTRESS_WIDTH = 28;
-export const BUTTRESS_INSET = 24;
-
-export function inButtress(x: number, y: number): boolean {
-  return CLIFFS.some(
-    (c) => y > c.y - RAMP_LENGTH + BUTTRESS_INSET && y < c.y && ((x >= c.gap0 - BUTTRESS_WIDTH && x < c.gap0) || (x > c.gap1 && x <= c.gap1 + BUTTRESS_WIDTH)),
-  );
-}
-
-function ridgeAt(x: number, y: number): number {
-  return 0.35 * Math.sin(x * 0.03) * Math.sin(y * 0.025) + 0.2 * Math.sin(x * 0.07 + y * 0.05);
-}
-
-function ledgeHeight(level: number, y: number): number {
-  // The shore shelves into the sea.
-  return level < LEDGES.length ? LEDGES[level] : BEACH * clamp((1100 - y) / 130, 0, 1);
-}
-
-/** Below this altitude (ledges) the ground is under the sea. */
-export const SEA_LEVEL = 0.034;
-
-/** Altitude in "ledges" (0 shore … ~3 summit) at a world point. */
-export function heightAt(x: number, y: number): number {
-  const cx = clamp(x, 0, WORLD_W), cy = clamp(y, 0, WORLD_H);
-  // Conical island silhouette: outer east/west flanks and north headland taper into sea cliffs.
-  const flank = Math.max(0, (Math.abs(cx - 540) - 320) / 220);
-  const northDrop = cy < 95 ? (95 - cy) / 95 : 0;
-  const islandDrop = flank * flank * 1.15 + northDrop * 0.75;
-  const k = rampAt(cx, cy);
-  let h: number;
-  if (k >= 0) {
-    const c = CLIFFS[k];
-    const upper = ledgeHeight(k, c.y - RAMP_LENGTH), lower = ledgeHeight(k + 1, c.y);
-    h = upper + ((lower - upper) * (cy - (c.y - RAMP_LENGTH))) / RAMP_LENGTH;
-  } else {
-    const level = levelOf(cx, cy);
-    h = ledgeHeight(level, cy) + (level < LEDGES.length ? ridgeAt(cx, cy) * 0.05 : 0);
-  }
-  return clamp(h - islandDrop, 0, 3.2);
-}
-
-export function altZone(h: number): AltZone {
-  if (h > 2.2) return "PEAK";
-  if (h > 1.4) return "ALPINE";
-  if (h > 0.6) return "FOREST";
-  return "SHORE";
-}
-
-/** Switchback trail from the summit to the flats, threading every pass. */
-export const TRAIL: { x: number; y: number }[] = [
-  { x: 540, y: 170 },
-  { x: 480, y: 196 },
-  { x: 400, y: 198 },
-  { x: 400, y: 312 },
-  { x: 460, y: 390 },
-  { x: 610, y: 440 },
-  { x: 720, y: 430 },
-  { x: 720, y: 536 },
-  { x: 640, y: 600 },
-  { x: 520, y: 670 },
-  { x: 410, y: 650 },
-  { x: 320, y: 640 },
-  { x: 320, y: 760 },
-  { x: 380, y: 820 },
-  { x: 520, y: 880 },
-  { x: 660, y: 870 },
-  { x: 800, y: 850 },
-  { x: 800, y: 968 },
-  { x: 720, y: 1030 },
-  { x: 600, y: 1100 },
-  { x: 540, y: 1180 },
-];
-
-function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const vx = bx - ax, vy = by - ay;
-  const len2 = vx * vx + vy * vy;
-  if (len2 === 0) return Math.hypot(px - ax, py - ay);
-  const t = clamp(((px - ax) * vx + (py - ay) * vy) / len2, 0, 1);
-  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
-}
-
-/** Distance from a world point to the switchback trail. */
-export function trailDist(x: number, y: number): number {
-  let best = Infinity;
-  for (let i = 0; i < TRAIL.length - 1; i++) {
-    const a = TRAIL[i], b = TRAIL[i + 1];
-    const d = distToSegment(x, y, a.x, a.y, b.x, b.y);
-    if (d < best) best = d;
-  }
-  return best;
-}
-
-/**
- * Open water, judged on the ground averaged over a few steps so tide pools
- * and the wet edge are wadeable and the shoreline doesn't flicker.
- */
-export function isSea(x: number, y: number): boolean {
-  const r = 6;
-  const avg = (heightAt(x, y) + heightAt(x - r, y) + heightAt(x + r, y) + heightAt(x, y - r) + heightAt(x, y + r)) / 5;
-  return avg < SEA_LEVEL * 0.6;
-}
-
-/** The drowned end of the trail: stepping stones bared at ebb. */
-export function onCauseway(x: number, y: number): boolean {
-  return y > 960 && trailDist(x, y) < 16;
-}
 
 export interface Npc {
   id: "mira" | "ios" | "june" | "piotr";
@@ -381,6 +246,16 @@ const NPC_DEFS: Omit<Npc, "x" | "y" | "a" | "homeX" | "homeY" | "say" | "sayTime
   { id: "piotr", name: "PIOTR", role: "FERRYMAN", accent: "#c45aa8" },
 ];
 
+/** Pathfinding grid. */
+const CELL = 20;
+const COLS = Math.ceil(WORLD_W / CELL);
+const ROWS = Math.ceil(WORLD_H / CELL);
+/** Headings tried when the way straight ahead is blocked, to slide along a wall or lip. */
+const SLIDES = [0, 0.5, -0.5, 0.95, -0.95];
+
+const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+const stepCache: (Uint8Array | undefined)[] = [];
+
 export class TideglassSim {
   W: number;
   H: number;
@@ -410,9 +285,8 @@ export class TideglassSim {
   /** Sea glass found, and the places the Wick knows about. */
   glass = 0;
   known = new Set<LeadId>(["lamp"]);
-  /** Top-left of the viewport in volume pixels (the renderer pans here). */
-  camVX = 0;
-  camVY = 0;
+  /** Where the camera looks (world radians): down the path from where the Wick stands. */
+  heading = pathHeading(SUMMIT_START.x, SUMMIT_START.y);
 
   npcs: Npc[] = [];
   pickups: Pickup[] = [];
@@ -463,13 +337,12 @@ export class TideglassSim {
   /** Tap-to-walk route: cliff-aware waypoints, not a straight line. */
   walkPath: { x: number; y: number }[] = [];
   nearby: InteractTarget | null = null;
-  /** Optional 3D screen-to-world raycast provided by the 3D renderer. */
+  /** 3D screen-to-world raycast provided by the renderer. */
   raycast: ((sx: number, sy: number) => { x: number; y: number } | null) | null = null;
 
-  /** Null when the 3D renderer's ray misses the island (a tap on the sky): that is not a place to walk to. */
+  /** Null without a renderer, or when its ray misses the island (a tap on the sky): not a place to walk to. */
   private screenToWorld(sx: number, sy: number): { x: number; y: number } | null {
-    if (this.raycast) return this.raycast(sx, sy);
-    return unproject(sx + this.camVX, sy + this.camVY, heightAt);
+    return this.raycast?.(sx, sy) ?? null;
   }
   /** The ground under the finger when it went down; a still tap walks there even if the camera moved meanwhile. */
   private pressWorld: { x: number; y: number } | null = null;
@@ -487,7 +360,6 @@ export class TideglassSim {
     this.culprit = Math.floor(this.rand() * NPC_DEFS.length);
     this.flareFreq = this.seed % FREQS.length;
     this.buildWorld();
-    this.centerCamera();
   }
 
   /** The cargo manifest names the most pressing real task: overdue first. */
@@ -510,25 +382,25 @@ export class TideglassSim {
     this.wick.air = 0;
     this.deepest = this.wick.z;
     this.npcs = NPC_DEFS.map((d, i) => {
-      const hx = [MILL_POS.x + 20, LIGHTHOUSE_POS.x + 18, RADIO_POS.x - 18, DOCK_POS.x - 16][i];
-      const hy = [MILL_POS.y + 16, LIGHTHOUSE_POS.y + 22, RADIO_POS.y + 12, DOCK_POS.y + 6][i];
+      const { x: hx, y: hy } = [MIRA_MILL, { x: LIGHTHOUSE_POS.x + 18, y: LIGHTHOUSE_POS.y + 22 }, JUNE_SUMMIT, PIOTR_DOCK][i];
       // Islanders wear their project's colours: same workspace, same crew.
       const accent = this.projects[i % this.projects.length]?.accent ?? d.accent;
       return { ...d, accent, x: hx, y: hy, a: 0, homeX: hx, homeY: hy, say: "", sayTimer: 0, path: [], repath: 0, gx: hx, gy: hy };
     });
     // Driftwood gears washed up along the upper trail and by the mill.
-    const jx1 = (this.rand() - 0.5) * 16, jy1 = (this.rand() - 0.5) * 12;
-    this.spawnPickup("gear", 500 + jx1, 250 + jy1);
-    const jx2 = (this.rand() - 0.5) * 16, jy2 = (this.rand() - 0.5) * 12;
-    this.spawnPickup("gear", MILL_POS.x - 22 + jx2, MILL_POS.y + 26 + jy2);
+    for (const g of [spot(0.09, 0.36), spot(0.275, 0.62)]) {
+      const jx = (this.rand() - 0.5) * 16, jy = (this.rand() - 0.5) * 12;
+      this.spawnPickup("gear", g.x + jx, g.y + jy);
+    }
     // One tide shard already glints on the flats, for whoever gets down early.
-    this.spawnPickup("shard", FLAT_POS.x + 18, FLAT_POS.y + 8);
+    const shard = spot(2.948, 0.58);
+    this.spawnPickup("shard", shard.x, shard.y);
     this.placeGlass();
   }
 
   /**
-   * Scatter sea glass on cliff lips and ridges away from the trail, a quota
-   * per altitude band so every stretch of the descent has some. Its own
+   * Scatter sea glass away from the trail, mostly near the drops, a quota per
+   * altitude band so every stretch of the descent has some. Its own
    * stream from the seed, so the rest of the island deals the same.
    */
   private placeGlass(): void {
@@ -536,20 +408,21 @@ export class TideglassSim {
     const quota: Record<AltZone, number> = { PEAK: 4, ALPINE: 7, FOREST: 7, SHORE: 6 };
     const avoid = [LIGHTHOUSE_POS, MILL_POS, RADIO_POS, HUT_POS, VAULT_POS, DOCK_POS, FLAT_POS];
     const placed: { x: number; y: number }[] = [];
-    for (let tries = 0; tries < 6000 && placed.length < GLASS_COUNT; tries++) {
-      const x = 60 + rand() * (WORLD_W - 120);
-      const y = 120 + rand() * (WORLD_H - 200);
+    for (let tries = 0; tries < 8000 && placed.length < GLASS_COUNT; tries++) {
+      const turns = 0.04 + rand() * 2.8;
+      // Mostly out toward the lip, where a glide starts.
+      const { x, y } = spot(turns, rand() < 0.7 ? 0.7 + rand() * 0.24 : 0.12 + rand() * 0.6);
       const h = heightAt(x, y);
-      if (h < 0.12 || rampAt(x, y) >= 0 || inButtress(x, y)) continue;
+      if (h < 0.12 || inChannel(x, y)) continue;
+      // On firm ground, clear of walls, drops and ribs, so it never hangs over an edge.
+      const edges = edgesAt(shelfAt(x, y), h);
+      if (edges.foot < FOOT_MARGIN + 3 || edges.lip < LIP_MARGIN + 4) continue;
+      if ([[0, 0], [24, 0], [-24, 0], [0, 24], [0, -24]].some(([ox, oy]) => inSpur(x + ox, y + oy))) continue;
       const zone = altZone(h);
       if (quota[zone] <= 0) continue;
-      if (trailDist(x, y) < 34) continue;
+      if (trailDist(x, y) < 28) continue;
       if (avoid.some((p) => Math.hypot(x - p.x, y - p.y) < 46)) continue;
       if (placed.some((p) => Math.hypot(x - p.x, y - p.y) < 70)) continue;
-      // Not on an edge itself; mostly just above one, where a glide starts.
-      const level = levelOf(x, y);
-      if (levelOf(x, y - 24) !== level || levelOf(x, y + 14) !== level) continue;
-      if (levelOf(x, y + 34) === level && rand() > 0.15) continue;
       quota[zone]--;
       placed.push({ x, y });
       this.spawnPickup("glass", x, y);
@@ -678,7 +551,6 @@ export class TideglassSim {
     this.W = width;
     this.H = height;
     if (hud) this.hud = hud;
-    this.centerCamera();
     // Same as Basecamp: a drag measured in the old screen is dropped, not turned into a tap.
     this.pressWorld = null;
     this.dragOrigin = null;
@@ -686,15 +558,42 @@ export class TideglassSim {
     this.dragMoved = false;
   }
 
-  private centerCamera(): void {
-    const p = project(this.wick.x, this.wick.y, this.wick.z);
-    const f = hudFrame(this.hud, this.W, this.H);
-    const cx = (f.content.lx + f.content.rx) / 2;
-    const cy = this.H / 2;
-    // Volume-space pan that keeps the wick under the viewport's content box.
-    const c = camFor(p.vx - (this.W / 2 - cx), p.vy - (this.H / 2 - cy), this.W, this.H);
-    this.camVX = c.cx;
-    this.camVY = c.cy;
+  /**
+   * A finger on one of the on-screen buttons (log, hop, act). Apps with more
+   * than one finger ask this first, so hopping never interrupts steering.
+   */
+  pressButton(x: number, y: number): boolean {
+    if (this.state !== "play" || this.showWin) return false;
+    const lb = this.logButtonRect();
+    if (x >= lb.x - 4 && x <= lb.x + lb.w + 4 && y >= lb.y - 4 && y <= lb.y + lb.h + 4) {
+      this.showLog = !this.showLog;
+      this.events.push("log");
+      return true;
+    }
+    if (this.showLog) return false;
+    if (this.inputMode === "touch") {
+      const hb = this.hopButtonRect();
+      if (x >= hb.x - 6 && x <= hb.x + hb.w + 6 && y >= hb.y - 6 && y <= hb.y + hb.h + 6) {
+        // Hop now; keep holding to open the oilskin. Any walk route carries on.
+        this.hopHeld = true;
+        this.keys.add("Jump");
+        this.tryJump();
+        return true;
+      }
+    }
+    const ab = this.actButtonRect();
+    if (this.nearby && x >= ab.x - 6 && x <= ab.x + ab.w + 6 && y >= ab.y - 6 && y <= ab.y + ab.h + 6) {
+      this.interact();
+      return true;
+    }
+    return false;
+  }
+
+  /** The finger on the hop button lifted. */
+  releaseHop(): void {
+    if (!this.hopHeld) return;
+    this.hopHeld = false;
+    this.keys.delete("Jump");
   }
 
   down(x: number, y: number): void {
@@ -710,30 +609,10 @@ export class TideglassSim {
       this.events.push("log");
       return;
     }
-    const lb = this.logButtonRect();
-    if (x >= lb.x - 4 && x <= lb.x + lb.w + 4 && y >= lb.y - 4 && y <= lb.y + lb.h + 4) {
-      this.showLog = !this.showLog;
-      this.events.push("log");
-      return;
-    }
+    if (this.pressButton(x, y)) return;
     if (this.showLog) {
       this.showLog = false;
       this.events.push("log");
-      return;
-    }
-    if (this.inputMode === "touch") {
-      const hb = this.hopButtonRect();
-      if (x >= hb.x - 6 && x <= hb.x + hb.w + 6 && y >= hb.y - 6 && y <= hb.y + hb.h + 6) {
-        // Hop now; keep holding to open the oilskin. Any walk route carries on.
-        this.hopHeld = true;
-        this.keys.add("Jump");
-        this.tryJump();
-        return;
-      }
-    }
-    const ab = this.actButtonRect();
-    if (this.nearby && x >= ab.x - 6 && x <= ab.x + ab.w + 6 && y >= ab.y - 6 && y <= ab.y + ab.h + 6) {
-      this.interact();
       return;
     }
     // Screen tap -> world (3D raycast if renderer attached, else volume unproject).
@@ -758,9 +637,9 @@ export class TideglassSim {
   }
 
   up(): void {
-    if (this.hopHeld) {
-      this.hopHeld = false;
-      this.keys.delete("Jump");
+    // With one finger, lifting off the hop button releases it. A steering finger lifting leaves another's hop held.
+    if (this.hopHeld && !this.dragOrigin) {
+      this.releaseHop();
       return;
     }
     if (this.state === "play" && !this.showLog && this.dragOrigin && !this.dragMoved) {
@@ -781,10 +660,7 @@ export class TideglassSim {
 
   /** The OS took the touch away: let go of the hop and the drag, but don't treat it as a tap to walk. */
   cancel(): void {
-    if (this.hopHeld) {
-      this.hopHeld = false;
-      this.keys.delete("Jump");
-    }
+    this.releaseHop();
     this.pressWorld = null;
     this.dragOrigin = null;
     this.dragCurrent = null;
@@ -1216,41 +1092,35 @@ export class TideglassSim {
 
   /**
    * Can anything step from (fx,fy) to (tx,ty)? A cliff stops walkers both
-   * ways; the only way between ledges is its canyon ramp. `leap` is a glide,
-   * which may go anywhere downhill. Water rules are shared by all walkers
-   * unless `ignoreWater` (locals know the fords; the wick does not).
+   * ways and ribs stop them too; the way between turns is round the mountain.
+   * `leap` is a glide, which may go anywhere downhill. Water rules are shared
+   * by all walkers unless `ignoreWater` (locals know the fords; the wick
+   * does not).
    */
   canStep(fx: number, fy: number, tx: number, ty: number, ignoreWater = false, leap = false): boolean {
-    if (tx < 18 || tx > WORLD_W - 18 || ty < 26 || ty > WORLD_H - 18) return false;
+    if (tx < 18 || tx > WORLD_W - 18 || ty < 18 || ty > WORLD_H - 18) return false;
     if (Math.hypot(tx - LIGHTHOUSE_POS.x, ty - LIGHTHOUSE_POS.y) < 12) return false;
+    // Each point is placed on the mountain once: this runs thousands of times when finding a way.
+    const to = shelfAt(tx, ty);
+    if (to.n >= TURNS) return false;
+    const h = shelfHeight(to.n, to.phi, to.r, to.outer, tx, ty);
     if (!ignoreWater) {
       const toFlats = Math.hypot(tx - FLAT_POS.x, ty - FLAT_POS.y);
       if (!this.causewayOpen && toFlats < 40) return false;
       // Open sea: the Wick can't swim. At ebb the flats around the causeway are bare.
-      if (isSea(tx, ty) && !(this.causewayOpen && (toFlats < 64 || onCauseway(tx, ty)))) return false;
-      if (!this.bridgeDown && tx > CHANNEL.x0 && tx < CHANNEL.x1 && Math.abs(ty - CHANNEL.y) < 12) return false;
+      // (Only low ground can be sea, so higher ground is not asked.)
+      if (h < 0.11 && isSea(tx, ty) && !(this.causewayOpen && (toFlats < 64 || onCauseway(tx, ty)))) return false;
+      if (!this.bridgeDown && channelAt(to)) return false;
     }
-    if (inButtress(tx, ty) && !inButtress(fx, fy)) return false;
-    const drop = heightAt(fx, fy) - heightAt(tx, ty);
+    const from = shelfAt(fx, fy);
+    const drop = shelfHeight(from.n, from.phi, from.r, from.outer, fx, fy) - h;
     if (leap && drop >= -0.05) return true;
-    const from = levelOf(fx, fy), to = levelOf(tx, ty);
-    if (from !== to) {
-      const c = CLIFFS[Math.min(from, to)];
-      if (Math.abs(from - to) > 1 || Math.min(fx, tx) < c.gap0 || Math.max(fx, tx) > c.gap1) return false;
-    }
-    for (const c of CLIFFS) {
-      if (tx >= c.gap0 && tx <= c.gap1) continue;
-      const lip = lipY(c, tx);
-      if (Math.abs(ty - lip) < (ty > lip ? FOOT_MARGIN : LIP_MARGIN) && Math.abs(ty - lip) < Math.abs(fy - lip)) return false;
-    }
-    // A canyon's side walls: in or out only near its top, where ramp and ledge meet.
-    const y = (fy + ty) / 2;
-    for (const c of CLIFFS) {
-      const inside = fx >= c.gap0 && fx <= c.gap1;
-      if (inside === (tx >= c.gap0 && tx <= c.gap1) || y <= c.y - RAMP_LENGTH || y >= c.y) continue;
-      const edge = Math.abs(tx - c.gap0) < Math.abs(tx - c.gap1) ? c.gap0 : c.gap1;
-      if (Math.abs(heightAt(edge - 1, y) - heightAt(edge + 1, y)) > 0.12) return false;
-    }
+    if (spurAt(to) && !spurAt(from)) return false;
+    if (!sameShelf(from, to) && Math.abs(drop) > 0.06) return false;
+    // Keep back from a wall's foot and a drop's lip, though walking away from them is always fine.
+    const edges = edgesAt(to, h);
+    if (edges.foot < FOOT_MARGIN && to.r - to.inner < from.r - from.inner) return false;
+    if (edges.lip < LIP_MARGIN && to.outer - to.r < from.outer - from.r) return false;
     return true;
   }
 
@@ -1264,15 +1134,15 @@ export class TideglassSim {
   }
 
   // ── Pathfinding ─────────────────────────────────────────────────────
-  // Coarse-grid BFS over the mountain. Edges are directed (cliffs fall one
-  // way), so straight-line walkers get rerouted through the passes.
+  // Coarse-grid BFS over the mountain, so a tap below a cliff or past a rib
+  // is walked round rather than pressed against.
 
   private cellOf(x: number, y: number): [number, number] {
-    return [clamp(Math.floor(x / 20), 0, 53), clamp(Math.floor((y - 26) / 20), 0, 64)];
+    return [clamp(Math.floor(x / CELL), 0, COLS - 1), clamp(Math.floor(y / CELL), 0, ROWS - 1)];
   }
 
   private cellCenter(gx: number, gy: number): { x: number; y: number } {
-    return { x: gx * 20 + 10, y: 26 + gy * 20 + 10 };
+    return { x: gx * CELL + CELL / 2, y: gy * CELL + CELL / 2 };
   }
 
   private los(ax: number, ay: number, bx: number, by: number, ignoreWater: boolean): boolean {
@@ -1307,22 +1177,38 @@ export class TideglassSim {
   }
 
   /** Waypoints from (sx,sy) to (tx,ty). Falls back to the nearest reachable cell when the target itself is blocked (flooded flat, solid rock). */
+  /**
+   * Whether the grid step from a cell in direction `d` is walkable. The island
+   * never changes, so each answer is kept (per state of the bridge and tide).
+   */
+  private cellStep(i: number, j: number, d: number, ignoreWater: boolean): boolean {
+    const variant = ignoreWater ? 0 : 1 + (this.bridgeDown ? 1 : 0) + (this.causewayOpen ? 2 : 0);
+    const known = (stepCache[variant] ??= new Uint8Array(COLS * ROWS * DIRS.length));
+    const at = (j * COLS + i) * DIRS.length + d;
+    if (!known[at]) {
+      const a = this.cellCenter(i, j), b = this.cellCenter(i + DIRS[d][0], j + DIRS[d][1]);
+      // Check halfway too: a narrow strip of sea between two dry cell centres still blocks.
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      known[at] = this.canStep(a.x, a.y, mx, my, ignoreWater) && this.canStep(mx, my, b.x, b.y, ignoreWater) ? 2 : 1;
+    }
+    return known[at] === 2;
+  }
+
   findPath(sx: number, sy: number, tx: number, ty: number, ignoreWater = false): { x: number; y: number }[] {
     if (this.los(sx, sy, tx, ty, ignoreWater)) return [{ x: tx, y: ty }];
     const [si, sj] = this.cellOf(sx, sy);
     const [ti, tj] = this.cellOf(tx, ty);
     // Same cell but no line of sight: the target is blocked (the closed channel, say), so there is no route.
     if (si === ti && sj === tj) return [];
-    const key = (i: number, j: number): number => j * 54 + i;
+    const key = (i: number, j: number): number => j * COLS + i;
     const prev = new Map<number, number>();
     const seen = new Set<number>([key(si, sj)]);
     const queue: [number, number][] = [[si, sj]];
-    const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
     let found = false;
     let best = key(si, sj), bestD = Infinity;
     const cellDist = (i: number, j: number): number => Math.hypot(i - ti, j - tj);
-    while (queue.length) {
-      const [ci, cj] = queue.shift()!;
+    for (let head = 0; head < queue.length; head++) {
+      const [ci, cj] = queue[head];
       const dd = cellDist(ci, cj);
       if (dd < bestD) {
         bestD = dd;
@@ -1332,18 +1218,13 @@ export class TideglassSim {
         found = true;
         break;
       }
-      const cc = this.cellCenter(ci, cj);
-      for (const [di, dj] of DIRS) {
+      for (let d = 0; d < DIRS.length; d++) {
+        const [di, dj] = DIRS[d];
         const ni = ci + di, nj = cj + dj;
-        if (ni < 0 || ni > 53 || nj < 0 || nj > 64 || seen.has(key(ni, nj))) continue;
-        const nc = this.cellCenter(ni, nj);
-        // Check halfway too: a narrow strip of sea between two dry cell centres still blocks.
-        const mx = (cc.x + nc.x) / 2, my = (cc.y + nc.y) / 2;
-        if (!this.canStep(cc.x, cc.y, mx, my, ignoreWater) || !this.canStep(mx, my, nc.x, nc.y, ignoreWater)) continue;
-        if (di !== 0 && dj !== 0) {
-          const ox = this.cellCenter(ci + di, cj), oy = this.cellCenter(ci, cj + dj);
-          if (!this.canStep(cc.x, cc.y, ox.x, ox.y, ignoreWater) || !this.canStep(cc.x, cc.y, oy.x, oy.y, ignoreWater)) continue;
-        }
+        if (ni < 0 || ni >= COLS || nj < 0 || nj >= ROWS || seen.has(key(ni, nj))) continue;
+        if (!this.cellStep(ci, cj, d, ignoreWater)) continue;
+        // A diagonal must not cut a corner: both square steps (dirs 0..3) have to be open too.
+        if (di !== 0 && dj !== 0 && !(this.cellStep(ci, cj, di > 0 ? 0 : 1, ignoreWater) && this.cellStep(ci, cj, dj > 0 ? 2 : 3, ignoreWater))) continue;
         seen.add(key(ni, nj));
         prev.set(key(ni, nj), key(ci, cj));
         queue.push([ni, nj]);
@@ -1354,14 +1235,16 @@ export class TideglassSim {
     const cells: [number, number][] = [];
     let k = end;
     while (k !== key(si, sj)) {
-      cells.push([k % 54, Math.floor(k / 54)]);
+      cells.push([k % COLS, Math.floor(k / COLS)]);
       const p = prev.get(k);
       if (p === undefined) return [];
       k = p;
     }
     cells.reverse();
     const pts = cells.map(([i, j]) => this.cellCenter(i, j));
-    if (found) pts.push({ x: tx, y: ty });
+    // A target off the grid's reach is still walked to if the last stretch is clear.
+    const last = pts[pts.length - 1];
+    if (found || this.los(last.x, last.y, tx, ty, ignoreWater)) pts.push({ x: tx, y: ty });
     return this.smoothPath(sx, sy, pts, ignoreWater);
   }
 
@@ -1380,22 +1263,25 @@ export class TideglassSim {
   }
 
   private stepWarden(): void {
-    let dx = 0, dy = 0;
-    if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) dx -= 1;
-    if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) dx += 1;
-    if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) dy -= 1;
-    if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) dy += 1;
-    if (dx === 0 && dy === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
-      // Screen drag -> world direction through the same projection as taps,
-      // so downhill on screen stays downhill in the sim.
-      const a = this.screenToWorld(this.dragOrigin.x, this.dragOrigin.y);
-      const b = this.screenToWorld(this.dragCurrent.x, this.dragCurrent.y);
-      const vx = a && b ? b.x - a.x : 0, vy = a && b ? b.y - a.y : 0;
-      const len = Math.hypot(vx, vy);
-      if (len > 4) {
-        dx = vx / len;
-        dy = vy / len;
+    // Keys and drags are read as the player sees them: up is away down the path, right is right.
+    let right = 0, ahead = 0;
+    if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) right -= 1;
+    if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) right += 1;
+    if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) ahead += 1;
+    if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) ahead -= 1;
+    if (right === 0 && ahead === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
+      const vx = this.dragCurrent.x - this.dragOrigin.x, vy = this.dragCurrent.y - this.dragOrigin.y;
+      if (Math.hypot(vx, vy) > 4) {
+        right = vx;
+        ahead = -vy;
       }
+    }
+    const fx = Math.cos(this.heading), fy = Math.sin(this.heading);
+    let dx = fx * ahead + fy * right, dy = fy * ahead - fx * right;
+    const pushed = Math.hypot(dx, dy);
+    if (pushed > 0) {
+      dx /= pushed;
+      dy /= pushed;
     } else if (dx === 0 && dy === 0 && this.walkPath.length) {
       // A route that stops making progress gets one re-plan from here, then is dropped.
       if (Math.hypot(this.wick.x - this.lastWalk.x, this.wick.y - this.lastWalk.y) < 0.5) {
@@ -1436,15 +1322,21 @@ export class TideglassSim {
       const glideMul = this.wick.gliding ? 1.35 : 1.0;
       const spd = 2.6 * glideMul * (airborne ? 1.05 : dh < -0.2 ? 1.25 : dh > 0.2 ? 0.55 : 1.0);
       const nx = (dx / len) * spd, ny = (dy / len) * spd;
-      const px = this.wick.x + nx, py = this.wick.y + ny;
       const wasAir = this.wick.air > 0;
-      const levelBefore = levelOf(this.wick.x, this.wick.y);
-      if (!this.blockedAt(px, this.wick.y)) this.wick.x = px;
-      if (!this.blockedAt(this.wick.x, py)) this.wick.y = py;
-      this.cliffHint(ny);
-      // Gliding off a cliff is a real drop.
-      const dropped = levelOf(this.wick.x, this.wick.y) > levelBefore && this.wick.gliding;
+      const before = shelfAt(this.wick.x, this.wick.y);
+      // Straight ahead if possible, else slide along whatever is in the way.
+      const moved = SLIDES.some((turn) => {
+        const c = Math.cos(turn), sn = Math.sin(turn);
+        const px = this.wick.x + (nx * c - ny * sn) * c, py = this.wick.y + (nx * sn + ny * c) * c;
+        if (this.blockedAt(px, py)) return false;
+        this.wick.x = px;
+        this.wick.y = py;
+        return true;
+      });
+      if (!moved) this.cliffHint(dx / len, dy / len);
       const hNow = heightAt(this.wick.x, this.wick.y);
+      // Gliding off a cliff is a real drop.
+      const dropped = this.wick.gliding && hNow < h0 && !sameShelf(before, shelfAt(this.wick.x, this.wick.y));
       if (this.wick.z - hNow > 0.35 || dropped) {
         if (!wasAir) {
           this.events.push("drop");
@@ -1542,16 +1434,26 @@ export class TideglassSim {
     }
   }
 
-  /** Says why a cliff won't let you through, now and then. */
-  private cliffHint(ny: number): void {
-    if (this.t < this.hintAt || Math.abs(ny) < 0.5) return;
-    const ahead = this.wick.y + Math.sign(ny) * 12;
-    const level = levelOf(this.wick.x, this.wick.y);
-    if (levelOf(this.wick.x, ahead) === level || this.canStep(this.wick.x, this.wick.y, this.wick.x, ahead)) return;
+  /** Says why the Wick can't go that way, now and then. */
+  private cliffHint(dx: number, dy: number): void {
+    if (this.t < this.hintAt) return;
+    const x = this.wick.x + dx * 12, y = this.wick.y + dy * 12;
+    if (this.canStep(this.wick.x, this.wick.y, x, y)) return;
+    const here = shelfAt(this.wick.x, this.wick.y);
+    const edges = edgesAt(here, heightAt(this.wick.x, this.wick.y));
+    const text = inSpur(x, y) ? "ROCK RIB - GO ROUND ITS END"
+      : edges.lip < LIP_MARGIN + 10 ? (this.canLeap ? "HOP AND HOLD TO GLIDE OFF" : "TOO STEEP - FOLLOW THE PATH")
+        : edges.foot < FOOT_MARGIN + 10 ? "THE WAY WINDS ROUND THE MOUNTAIN" : "";
+    if (!text) return;
     this.hintAt = this.t + 150;
-    const down = ny > 0;
-    const text = down && this.canLeap ? "HOP AND HOLD TO GLIDE OFF" : down ? "TOO STEEP - FIND THE CANYON" : "UP THROUGH THE CANYON";
     this.pop(text, "#fff2a0", this.wick.x, this.wick.y - 14);
+  }
+
+  /** Swings the camera round to look down the path, never faster than the eye can follow. */
+  private turnCamera(): void {
+    const off = pathHeading(this.wick.x, this.wick.y) - this.heading;
+    const d = ((((off + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
+    this.heading += clamp(d * 0.12, -0.05, 0.05);
   }
 
   private stepNpcs(): void {
@@ -1564,11 +1466,11 @@ export class TideglassSim {
       if (n.id === "mira") {
         // Harbourmaster: the mill until the lock, the dock afterwards.
         if (this.lockedFired && !this.jammed) {
-          tx = DOCK_POS.x - 20;
-          ty = DOCK_POS.y - 6;
+          tx = MIRA_DOCK.x;
+          ty = MIRA_DOCK.y;
         } else {
-          tx = MILL_POS.x + 14;
-          ty = MILL_POS.y + 18;
+          tx = MIRA_MILL.x;
+          ty = MIRA_MILL.y;
         }
       } else if (n.id === "ios") {
         // The keeper waits at the summit until the argument is heard.
@@ -1582,42 +1484,43 @@ export class TideglassSim {
       } else if (n.id === "june") {
         // The operator minds the summit relay until the argument, then her mast.
         if (!this.argueFired) {
-          tx = 610;
-          ty = 210;
+          tx = JUNE_SUMMIT.x;
+          ty = JUNE_SUMMIT.y;
         } else {
-          tx = RADIO_POS.x - 18;
-          ty = RADIO_POS.y + 12;
+          tx = JUNE_MAST.x;
+          ty = JUNE_MAST.y;
         }
       } else {
         // Piotr: at the dock until the ferry sails, then gone (or waiting if missed).
         if (this.ferryGone && !this.intercepted) {
           // Out to the end of the dock (a spot he can reach), and aboard once he's there.
-          tx = DOCK_POS.x + 6;
-          ty = DOCK_POS.y - 14;
+          tx = PIOTR_ABOARD.x;
+          ty = PIOTR_ABOARD.y;
           if (Math.hypot(n.x - tx, n.y - ty) < 6) {
             n.gone = true;
             continue;
           }
         } else if (f >= MOVE_F - 0.03 && f <= MOVE_F + 0.03 && this.npcs[this.culprit].id === "piotr") {
-          tx = DOCK_POS.x + 6;
-          ty = DOCK_POS.y - 14;
+          tx = PIOTR_ABOARD.x;
+          ty = PIOTR_ABOARD.y;
         } else {
-          tx = DOCK_POS.x - 16;
-          ty = DOCK_POS.y + 6;
+          tx = PIOTR_DOCK.x;
+          ty = PIOTR_DOCK.y;
         }
       }
       // Whoever the culprit is visits the dock around the move beat (covers the early, dock-triggered move too).
       // From a little before the scheduled move (or as soon as an early one is set) until the crate is moved.
-      const driftWindow = !this.moveFired && (f >= MOVE_F - 0.03 || this.moveAt > 0);
+      const driftWindow = !this.moveFired && (f >= MOVE_F - CULPRIT_LEAD || this.moveAt > 0);
       if (n.id === this.npcs[this.culprit].id && driftWindow) {
         tx = CULPRIT_DOCK.x;
         ty = CULPRIT_DOCK.y;
       }
       // Walk the trail: recompute the route when the stop changes or the
       // old route runs out, then follow it waypoint by waypoint.
-      if (--n.repath <= 0 || Math.hypot(tx - n.gx, ty - n.gy) > 30) {
+      // Their way never changes, so they only plan again for a new stop, or if left short of it.
+      if (Math.hypot(tx - n.gx, ty - n.gy) > 30 || (--n.repath <= 0 && !n.path.length && Math.hypot(tx - n.x, ty - n.y) > 6)) {
         n.path = this.findPath(n.x, n.y, tx, ty, true);
-        n.repath = 120;
+        n.repath = 300;
         n.gx = tx;
         n.gy = ty;
       }
@@ -1626,8 +1529,8 @@ export class TideglassSim {
         const vx = wp.x - n.x, vy = wp.y - n.y, d = Math.hypot(vx, vy);
         if (d < 3) n.path.shift();
         else {
-          n.x += (vx / d) * 1.0;
-          n.y += (vy / d) * 1.0;
+          n.x += (vx / d) * NPC_SPEED;
+          n.y += (vy / d) * NPC_SPEED;
           n.a = Math.atan2(vy, vx) + Math.PI / 2;
         }
       }
@@ -1657,15 +1560,14 @@ export class TideglassSim {
     }
     if (this.state === "title") {
       this.stepNpcs();
-      this.centerCamera();
       return;
     }
     if (!this.showLog) {
       this.advanceClock(1);
       this.stepWarden();
+      this.turnCamera();
       this.stepNpcs();
     }
     this.nearby = this.findNearby();
-    this.centerCamera();
   }
 }
