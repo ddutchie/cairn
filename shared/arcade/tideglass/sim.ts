@@ -326,6 +326,10 @@ export class TideglassSim {
   showWin = false;
 
   showLog = false;
+  /** The mountain map, opened like the notebook; the day holds still while either is up. */
+  showMap = false;
+  /** Turns walked down at the furthest, for the map. */
+  walked = 0;
   bannerText = "";
   bannerColor = "#fff2a0";
   bannerTimer = 0;
@@ -529,6 +533,23 @@ export class TideglassSim {
     return { x: f.top.rx - 44, y: f.top.y - 1, w: 44, h: 11 };
   }
 
+  mapButtonRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    return { x: f.top.rx - 44, y: f.top.y + 35, w: 44, h: 11 };
+  }
+
+  /** The notebook or the map is up. */
+  get reading(): boolean {
+    return this.showLog || this.showMap;
+  }
+
+  private toggle(page: "showLog" | "showMap"): void {
+    const open = !this[page];
+    this.showLog = this.showMap = false;
+    this[page] = open;
+    this.events.push("log");
+  }
+
   /** Touch only: hop (tap) and glide (hold), bottom-right of the content. */
   hopButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
@@ -559,18 +580,22 @@ export class TideglassSim {
   }
 
   /**
-   * A finger on one of the on-screen buttons (log, hop, act). Apps with more
+   * A finger on one of the on-screen buttons (log, map, hop, act). Apps with more
    * than one finger ask this first, so hopping never interrupts steering.
    */
   pressButton(x: number, y: number): boolean {
     if (this.state !== "play" || this.showWin) return false;
     const lb = this.logButtonRect();
     if (x >= lb.x - 4 && x <= lb.x + lb.w + 4 && y >= lb.y - 4 && y <= lb.y + lb.h + 4) {
-      this.showLog = !this.showLog;
-      this.events.push("log");
+      this.toggle("showLog");
       return true;
     }
-    if (this.showLog) return false;
+    const mb = this.mapButtonRect();
+    if (!this.showLog && x >= mb.x - 4 && x <= mb.x + mb.w + 4 && y >= mb.y - 4 && y <= mb.y + mb.h + 4) {
+      this.toggle("showMap");
+      return true;
+    }
+    if (this.reading) return false;
     if (this.inputMode === "touch") {
       const hb = this.hopButtonRect();
       if (x >= hb.x - 6 && x <= hb.x + hb.w + 6 && y >= hb.y - 6 && y <= hb.y + hb.h + 6) {
@@ -610,8 +635,8 @@ export class TideglassSim {
       return;
     }
     if (this.pressButton(x, y)) return;
-    if (this.showLog) {
-      this.showLog = false;
+    if (this.reading) {
+      this.showLog = this.showMap = false;
       this.events.push("log");
       return;
     }
@@ -628,7 +653,7 @@ export class TideglassSim {
   }
 
   move(x: number, y: number): void {
-    if (this.state !== "play" || this.showLog || !this.dragOrigin) return;
+    if (this.state !== "play" || this.reading || !this.dragOrigin) return;
     this.dragCurrent = { x, y };
     if (Math.hypot(x - this.dragOrigin.x, y - this.dragOrigin.y) >= 6) {
       this.dragMoved = true;
@@ -642,7 +667,7 @@ export class TideglassSim {
       this.releaseHop();
       return;
     }
-    if (this.state === "play" && !this.showLog && this.dragOrigin && !this.dragMoved) {
+    if (this.state === "play" && !this.reading && this.dragOrigin && !this.dragMoved) {
       // Quick tap -> route around cliffs via the passes, not straight at them.
       const w = this.pressWorld;
       if (w) {
@@ -683,21 +708,24 @@ export class TideglassSim {
       return true;
     }
     if (isDown && (code === "KeyL" || code === "Tab")) {
-      this.showLog = !this.showLog;
-      this.events.push("log");
+      this.toggle("showLog");
+      return true;
+    }
+    if (isDown && code === "KeyM" && this.state === "play") {
+      this.toggle("showMap");
       return true;
     }
     if (isDown && code === "Escape") {
-      if (this.showLog) {
-        this.showLog = false;
+      if (this.reading) {
+        this.showLog = this.showMap = false;
         this.events.push("log");
         return true;
       }
       return false;
     }
     if (isDown && (code === "Space" || code === "Enter" || code === "KeyE")) {
-      if (this.showLog) {
-        this.showLog = false;
+      if (this.reading) {
+        this.showLog = this.showMap = false;
         return true;
       }
       if (this.nearby) return this.interact();
@@ -1249,7 +1277,7 @@ export class TideglassSim {
   }
 
   private tryJump(): boolean {
-    if (this.state !== "play" || this.showLog || this.showWin) return false;
+    if (this.state !== "play" || this.reading || this.showWin) return false;
     const h = heightAt(this.wick.x, this.wick.y);
     if (this.wick.z <= h + 0.08 && this.wick.air === 0) {
       this.wick.vz = 0.14;
@@ -1562,10 +1590,11 @@ export class TideglassSim {
       this.stepNpcs();
       return;
     }
-    if (!this.showLog) {
+    if (!this.reading) {
       this.advanceClock(1);
       this.stepWarden();
       this.turnCamera();
+      this.walked = Math.max(this.walked, Math.min(TURNS, shelfAt(this.wick.x, this.wick.y).phi / TAU));
       this.stepNpcs();
     }
     this.nearby = this.findNearby();

@@ -498,6 +498,26 @@ describe("TideglassSim", () => {
     sim.releaseHop();
   });
 
+  it("opens the map from its button or M, holding the day still", () => {
+    const sim = startSim();
+    sim.step();
+    const mb = sim.mapButtonRect();
+    sim.down(mb.x + mb.w / 2, mb.y + mb.h / 2);
+    expect(sim.showMap).toBe(true);
+    const at = sim.cycleTick;
+    for (let i = 0; i < 20; i++) sim.step();
+    expect(sim.cycleTick).toBe(at);
+    // Any tap closes it, without setting off a walk.
+    sim.down(100, 200);
+    sim.up();
+    expect(sim.showMap).toBe(false);
+    expect(sim.walkPath).toHaveLength(0);
+    sim.setKey("KeyM", true);
+    expect(sim.showMap).toBe(true);
+    sim.setKey("KeyL", true);
+    expect([sim.showMap, sim.showLog]).toEqual([false, true]);
+  });
+
   it("walks to the ground a tap lands on, as the camera sees it", () => {
     const noop = (): void => {};
     const sim = startSim();
