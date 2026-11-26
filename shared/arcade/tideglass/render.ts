@@ -110,8 +110,8 @@ const MAP_R = 25;
 const MAP_SPAN = 690;
 const ZONE_COLOUR: Record<AltZone, string> = { PEAK: "#e6eefc", ALPINE: "#9aa8c4", FOREST: "#58b06c", SHORE: "#e0c88c" };
 /** The middle of the shelf all the way down. */
-const MAP_PATH = Array.from({ length: TURNS * 18 + 1 }, (_, i) => {
-  const turns = i / 18;
+const MAP_PATH = Array.from({ length: TURNS * 12 + 1 }, (_, i) => {
+  const turns = i / 12;
   const p = spot(turns, 0.5);
   return { ...p, turns, zone: altZone(profile(turns)) };
 });
@@ -650,8 +650,6 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const [x0, y0] = at(a), [x1, y1] = at(b);
       const lit = a.turns < this.walked;
       this.line(x0, y0, x1, y1, lit ? ZONE_COLOUR[a.zone] : "#5b6b82", 1);
-      // The way already walked is drawn twice as thick, so progress reads at a glance.
-      if (lit) this.line(x0 + 0.7, y0 + 0.7, x1 + 0.7, y1 + 0.7, ZONE_COLOUR[a.zone], 1);
     }
     this.rect(Math.round(cx) - 1, Math.round(cy) - 1, 3, 3, "#ff9e44");
     for (const l of s.leads()) {
