@@ -1468,6 +1468,17 @@ describe("living office events, carry props & voxel cairn", () => {
     const carryPerson = buildPerson(lookFor("SAM"), false, true);
     expect(carryPerson.layers[12]).not.toEqual(basePerson.layers[12]);
 
+    // Refined people: tapered jaw, shirt cuffs, collar tips, soles and toe caps
+    // (soft outlines re-tint edge voxels, so placement is asserted by alpha).
+    const w = basePerson.w;
+    const alpha = (layer: number, x: number, y: number) => basePerson.layers[layer][((y + 1) * w + (x + 1)) * 4 + 3];
+    expect(alpha(17, 5, 3)).toBe(0);
+    expect(alpha(17, 6, 3)).toBe(255);
+    expect(alpha(10, 2, 3)).toBe(255);
+    expect(alpha(15, 6, 2)).toBe(255);
+    expect(alpha(0, 6, 3)).toBe(255);
+    expect(alpha(1, 6, 2)).toBe(255);
+
     expect(CAIRN_STONE_MODELS).toHaveLength(10);
     expect(CAIRN_STONE_MODELS[0].h).toBe(5);
     expect(CAIRN_STONE_MODELS[9].h).toBe(3);

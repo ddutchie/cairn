@@ -267,7 +267,8 @@ export function buildPerson(look: Look, sitting: boolean, carrying = false): Mod
         const leftLeg = x >= 5 && x <= 7;
         const rightLeg = x >= 10 && x <= 12;
         if (!(leftLeg || rightLeg) || y < 2 || y > 5) return null;
-        if (z <= 1) return "#1f2330"; // shoes
+        if (z === 0) return "#151a26"; // sole
+        if (z === 1) return y === 2 ? "#3a4358" : "#1f2330"; // shoe with toe cap
         return "#2e3548"; // trousers
       }
 
@@ -276,23 +277,25 @@ export function buildPerson(look: Look, sitting: boolean, carrying = false): Mod
         // Long hair cascading over back of shoulders.
         if (style === "long" && y === 5 && bz >= 4 && x >= 6 && x <= 11) return look.hair;
         // Belt at waist.
-        if (bz === 0 && x >= 5 && x <= 12 && y >= 2 && y <= 5) return "#252a38";
-        // Torso.
-        if (x >= 5 && x <= 12 && y >= 2 && y <= 5) {
+        if (bz === 0 && x >= 4 && x <= 13 && y >= 2 && y <= 5) return "#252a38";
+        // Torso, broader than the head.
+        if (x >= 4 && x <= 13 && y >= 2 && y <= 5) {
           if (bz === 7 && y <= 3 && x >= 7 && x <= 10) return look.skin; // open collar
+          if (bz === 7 && y === 2 && (x === 6 || x === 11)) return "#e8ecf4"; // collar tips
           return look.shirt;
         }
         // Arms & hands: raised forward forearms when carrying, down at sides otherwise.
-        const arm = (x >= 3 && x <= 4) || (x >= 13 && x <= 14);
+        const arm = (x >= 2 && x <= 3) || (x >= 14 && x <= 15);
         if (carrying && !sitting) {
           if (arm && y >= 2 && y <= 5 && bz >= 5 && bz <= 7) return look.shirt;
-          if ((x === 4 || x === 13) && y >= 0 && y <= 2 && bz >= 3 && bz <= 4) {
+          if ((x === 3 || x === 14) && y >= 0 && y <= 2 && bz >= 3 && bz <= 4) {
             return y === 0 ? look.skin : look.shirt;
           }
           return null;
         }
         if (arm && y >= 2 && y <= 5) {
-          if (bz <= 2) return look.skin;
+          if (bz <= 1) return look.skin;
+          if (bz === 2) return "#e8ecf4"; // shirt cuff
           if (bz <= 7) return look.shirt;
         }
         return null;
@@ -310,6 +313,10 @@ export function buildPerson(look: Look, sitting: boolean, carrying = false): Mod
         // Cap visor jutting forward at -y.
         if (style === "cap" && hz === 5 && y === 0 && x >= 6 && x <= 11) return look.cap ?? look.hair;
         if (x < 5 || x > 12 || y < 1 || y > 5) return null;
+
+        // Tapered jaw and skull: narrower than the crown.
+        if (hz === 1 && (x === 5 || x === 12)) return null;
+        if (hz === 2 && y === 5 && (x === 5 || x === 12)) return null;
 
         // Top crown narrowing.
         if (hz === 7) {
