@@ -47,11 +47,11 @@ export interface SpeciesDef {
 export const SPECIES: Record<Species, SpeciesDef> = {
   minnow: { name: "MINNOW", len: 9, ratio: 0.34, girth: 0.3, kg: 0.2, pull: 0.6, stamina: 220, speed: 0.55, pts: 50 },
   perch: { name: "PERCH", len: 12, ratio: 0.44, girth: 0.34, kg: 0.6, pull: 0.8, stamina: 320, speed: 0.48, pts: 120 },
-  bass: { name: "BASS", len: 15, ratio: 0.42, girth: 0.34, kg: 1.8, pull: 1, stamina: 430, speed: 0.44, pts: 250 },
-  pike: { name: "PIKE", len: 21, ratio: 0.24, girth: 0.22, kg: 4, pull: 1.25, stamina: 560, speed: 0.6, pts: 450 },
+  bass: { name: "BASS", len: 15, ratio: 0.42, girth: 0.34, kg: 1.8, pull: 1, stamina: 360, speed: 0.44, pts: 250 },
+  pike: { name: "PIKE", len: 21, ratio: 0.24, girth: 0.22, kg: 4, pull: 1.25, stamina: 420, speed: 0.6, pts: 450 },
   angel: { name: "ANGELFISH", len: 10, ratio: 0.9, girth: 0.26, kg: 0.3, pull: 0.7, stamina: 280, speed: 0.36, pts: 180 },
-  puffer: { name: "PUFFER", len: 11, ratio: 0.78, girth: 0.66, kg: 0.8, pull: 0.9, stamina: 380, speed: 0.3, pts: 260 },
-  koi: { name: "KOI", len: 18, ratio: 0.38, girth: 0.36, kg: 3, pull: 1.1, stamina: 500, speed: 0.4, pts: 400 },
+  puffer: { name: "PUFFER", len: 11, ratio: 0.78, girth: 0.66, kg: 0.8, pull: 0.9, stamina: 360, speed: 0.3, pts: 260 },
+  koi: { name: "KOI", len: 18, ratio: 0.38, girth: 0.36, kg: 3, pull: 1.1, stamina: 380, speed: 0.4, pts: 400 },
 };
 
 export const TASK_SPECIES: Record<Priority, Species> = { low: "minnow", medium: "perch", high: "bass", urgent: "pike" };
@@ -735,8 +735,10 @@ export class AnglerSim {
         continue;
       }
       if (s === this.biter && this.bobber) {
-        // Straight to the bait, stopping with its nose on it.
+        // Straight to the bait, stopping with its nose on it; faster from far away.
         const b = this.bobber;
+        const dist = Math.hypot(b.x - s.x, b.y - s.y);
+        speed = Math.max(sp.speed * 0.95, Math.min(1.4, dist * 0.018));
         s.depth += (0.35 - s.depth) * 0.04;
         const d = Math.hypot(b.x - s.x, b.y - s.y), want = s.spec.size / 2;
         const toward = Math.atan2(b.y - s.y, b.x - s.x);
@@ -907,8 +909,9 @@ export class AnglerSim {
     const tip = this.rodTip();
 
     this.reeling = this.reelPtr !== null || this.reelKey;
-    // Cranking keeps the rate up; stop turning (held or not) and it eases back to a plain hold.
-    if (!this.cranked) this.crank *= this.reelPtr === null ? 0.8 : 0.9;
+    // Holding the reel key maintains steady crank power; pointer drags boost higher.
+    if (this.reelKey && !this.cranked) this.crank = Math.max(this.crank * 0.9, 0.65);
+    else if (!this.cranked) this.crank *= this.reelPtr === null ? 0.8 : 0.9;
     this.cranked = false;
 
     if (--h.turnT <= 0) {
@@ -1070,7 +1073,7 @@ export class AnglerSim {
         break;
       }
     }
-    this.lake.seed = (this.spot + 1) * 7919;
+    this.lake.seed = fnv1a(this.projects[this.spot]?.id ?? String(this.spot)) || 7919;
     this.shadows = [];
     this.bobber = null;
     this.biter = null;
@@ -1145,6 +1148,10 @@ export class AnglerSim {
         if (AnglerSim.hit(this.tankBtn, x, y)) this.backToTank();
         return;
       case "fight":
+        if (AnglerSim.hit(this.tankBtn, x, y)) {
+          this.backToTank();
+          return;
+        }
         if (this.onReel(x, y)) {
           this.reelPtr = Math.atan2(y - this.reel.y, x - this.reel.x);
           return;
@@ -1223,9 +1230,13 @@ export class AnglerSim {
       return true;
     }
     if (this.state === "fight") {
+      if (code === "KeyT" || code === "Backspace") {
+        this.backToTank();
+        return true;
+      }
       if (act || code === "KeyR") {
         this.reelKey = isDown;
-        if (isDown) this.crank = Math.max(this.crank, 0.5);
+        if (isDown) this.crank = Math.max(this.crank, 0.75);
         return true;
       }
       return false;

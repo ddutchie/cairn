@@ -51,6 +51,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly boulder: Mesh3D;
   private readonly ramp: Mesh3D;
   private readonly gems: Record<Priority, Mesh3D>;
+  private readonly fx = mulberry32(43);
   /** Mountain ridge heights (0…1) per framebuffer column, rebuilt per run. */
   private ridge = new Float32Array(0);
   private ridgeKey = "";
@@ -260,7 +261,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.paintBackdrop(look);
 
     const r = s.rider;
-    const jx = s.shake > 0 && !s.calm ? (s.rand() * 2 - 1) * s.shake : 0;
+    const jx = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake : 0;
     // The camera pulls back and widens with speed.
     const speedK = clamp((r.vy - CRUISE) / (MAX_SPEED - CRUISE), 0, 1);
     const back = 78 + speedK * 18;

@@ -99,4 +99,55 @@ describe("InboxZeroSim", () => {
       expect(cells).toBeGreaterThan(150);
     });
   });
+
+  it("scales cell size to clear mobile HUD/shop, launches wave early, sorts biggest projects first, and fixes tower targeting", () => {
+    // Short mobile screen with HUD insets still keeps full board above shopY
+    const compact = new InboxZeroSim({ width: 233, height: 270, hud: { ...NO_HUD, top: 20, bottom: 20 }, projects: DEMO_ARCADE_PROJECTS });
+    expect(compact.topY + CORE_GY * compact.lay.cell).toBeLessThanOrEqual(compact.shopY);
+
+    // Sorts by task count BEFORE slicing to MAX_WAVES
+    const mk = (id: string, n: number) => ({
+      id,
+      name: id,
+      accent: "#2ec4b6",
+      biome: "tropic" as const,
+      tasks: Array.from({ length: n }, (_, i) => ({ title: `T${i}`, priority: "low" as const, dueMin: 60, overdue: false })),
+      notes: [],
+    });
+    const sorted = new InboxZeroSim({
+      width: 240,
+      height: 320,
+      projects: [mk("tiny1", 1), mk("tiny2", 1), mk("tiny3", 1), mk("tiny4", 1), mk("tiny5", 1), mk("big", 9)],
+    });
+    expect(sorted.waves.some((w) => w.name === "big")).toBe(true);
+
+    // START WAVE button skips intro wait
+    sorted.down(10, 10);
+    expect(sorted.state).toBe("intro");
+    const sb = sorted.startWaveBtnRect();
+    sorted.down(sb.x + 4, sb.y + 4);
+    expect(sorted.state).toBe("wave");
+
+    // #BUG prefers unslowed cards & scales slow; #FOCUS targets highest-HP card; #BATCH mortar hits dead target coordinates
+    sorted.cards = [
+      { title: "SLOWED", pr: "low", d: 6, hp: 4, max: 4, slow: 30, flash: 0, x: sorted.coreX + 18, y: sorted.coreY, dir: 0 },
+      { title: "FRESH", pr: "urgent", d: 24, hp: 26, max: 26, slow: 0, flash: 0, x: sorted.coreX + 18, y: sorted.coreY + 18, dir: 0 },
+    ];
+    sorted.towers = [
+      { id: "bug", c: 2, r: 1, x: sorted.coreX + 30, y: sorted.coreY + 20, lvl: 1, spent: 27, a: -Math.PI / 2, cd: 0, kick: 0 },
+      { id: "focus", c: 2, r: 2, x: sorted.coreX + 30, y: sorted.coreY + 32, lvl: 0, spent: 25, a: -Math.PI / 2, cd: 0, kick: 0 },
+    ];
+    sorted.queue = [];
+    for (let i = 0; i < 12; i++) sorted.step();
+    expect(sorted.cards[1].hp).toBeLessThan(26); // #FOCUS hit highest-HP card
+    expect(sorted.cards[1].slow).toBeGreaterThan(80); // #BUG scaled slow duration on upgrade and skipped already-slowed SLOWED card
+    // Dead target mortar still keeps tx/ty and triggers splash explosion on nearby card along the flow
+    const victim = { title: "GONE", pr: "low" as const, d: 20, hp: 1, max: 1, slow: 0, flash: 0, x: sorted.coreX + 18, y: sorted.coreY + 14, dir: 0, gone: true };
+    const bystander = { title: "NEAR", pr: "low" as const, d: 24, hp: 4, max: 4, slow: 0, flash: 0, x: sorted.coreX + 18, y: sorted.coreY + 18, dir: 0 };
+    sorted.cards = [bystander];
+    sorted.towers = [];
+    sorted.shots = [{ x: victim.x - 1, y: victim.y, tx: victim.x, ty: victim.y, target: victim, dmg: 2, T: { id: "batch", name: "#BATCH", c: "#e3a23b", l: "#fff0a8", cost: 30, range: 34, rate: 64, dmg: 3, splash: 26, blurb: "SPLASH" }, v: 2, life: 10, c: "#fff0a8" }];
+    sorted.step();
+    expect(bystander.hp).toBe(2);
+  });
 });

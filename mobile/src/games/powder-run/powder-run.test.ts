@@ -18,11 +18,11 @@ describe("PowderRunSim", () => {
     for (let i = 0; i < 20; i++) sim.step();
     expect(sim.rider.y).toBeGreaterThan(y0);
 
-    // Pop an ollie, then hold a grab until it finishes
+    // Pop an ollie, then throw an air spin to build chain cleanly
     expect(sim.triggerAirTrick()).toBe(true);
     expect(sim.rider.air).toBe(true);
     sim.rider.vz = 3;
-    expect(sim.triggerAirTrick("grab")).toBe(true);
+    expect(sim.triggerAirTrick("spin-l")).toBe(true);
     expect(sim.triggerAirTrick("flip")).toBe(false); // one trick at a time
     const before = sim.score;
     for (let i = 0; i < 200 && sim.rider.air; i++) sim.step();
@@ -153,5 +153,39 @@ describe("PowderRunSim", () => {
     r.inv = 0;
     for (let i = 0; i < 30 && sim.hearts === 3; i++) sim.step();
     expect(sim.hearts).toBe(2);
+  });
+
+  it("blocks flat ollie+grab chain farming, gives launch grace frames, stacks 1080 spins, and separates boulders", () => {
+    const sim = new PowderRunSim({ width: 220, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    // No boulder overlaps ramps, rails, or gaps
+    const features = sim.items.filter((it) => it.kind === "ramp" || it.kind === "rail" || it.kind === "gap");
+    for (const b of sim.items.filter((it) => it.kind === "boulder")) {
+      for (const f of features) {
+        if (f.kind === "rail") expect(b.y >= f.y - 25 && b.y <= f.y + 185 && Math.abs(b.x - f.x) < 22).toBe(false);
+        else expect(Math.abs(b.y - f.y) < 40 && Math.abs(b.x - f.x) < 24).toBe(false);
+      }
+    }
+    sim.down(110, 160);
+    for (let i = 0; i < 90; i++) sim.step();
+    sim.items = [];
+
+    // Flat ollie + grab scores without raising chain
+    sim.triggerAirTrick();
+    sim.setKey("ArrowLeft", true); // inside launch grace: must NOT trigger spin-l
+    sim.step();
+    expect(sim.trick).toBeNull();
+    sim.setKey("ArrowLeft", false);
+    sim.triggerAirTrick("grab");
+    for (let i = 0; i < 60 && sim.rider.air; i++) sim.step();
+    expect(sim.chain).toBe(0);
+
+    // Three spins in one big jump stack 360 -> 720 -> 1080
+    sim.triggerAirTrick();
+    sim.rider.vz = 8;
+    for (let n = 0; n < 3; n++) {
+      expect(sim.triggerAirTrick("spin-r")).toBe(true);
+      for (let i = 0; i < 40 && sim.trick; i++) sim.step();
+    }
+    expect(sim.held).toContain("1080");
   });
 });

@@ -21,6 +21,7 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32 } from "../pixel/terrain";
+import { inRect, type Rect } from "../pixel/ui";
 import {
   altZone,
   edgesAt,
@@ -518,9 +519,14 @@ export class TideglassSim {
     return { x: f.top.rx - 44, y: f.top.y - 1, w: 44, h: 11 };
   }
 
-  mapButtonRect(): { x: number; y: number; w: number; h: number } {
+  mapButtonRect(): Rect {
     const f = hudFrame(this.hud, this.W, this.H);
     return { x: f.top.rx - 44, y: f.top.y + 35, w: 44, h: 11 };
+  }
+
+  waitButtonRect(): Rect {
+    const f = hudFrame(this.hud, this.W, this.H);
+    return { x: f.top.rx - 92, y: f.top.y + 35, w: 44, h: 11 };
   }
 
   /** The notebook or the map is up. */
@@ -546,10 +552,12 @@ export class TideglassSim {
   private stuck = 0;
   private lastWalk = { x: 0, y: 0 };
 
-  actButtonRect(): { x: number; y: number; w: number; h: number } {
+  actButtonRect(): Rect {
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = Math.min(156, Math.max(96, f.content.rx - f.content.lx - 16));
-    return { x: Math.round(f.content.cx - w / 2), y: f.bottom.y - 22, w, h: 20 };
+    const left = f.content.lx + 8;
+    const right = this.inputMode === "touch" ? this.hopButtonRect().x - 6 : f.content.rx - 8;
+    const w = Math.min(156, Math.max(48, right - left));
+    return { x: Math.round((left + right - w) / 2), y: f.bottom.y - 22, w, h: 20 };
   }
 
   resize(width: number, height: number, hud?: PixelHud): void {
@@ -576,9 +584,16 @@ export class TideglassSim {
       return true;
     }
     const mb = this.mapButtonRect();
-    if (!this.showLog && x >= mb.x - 4 && x <= mb.x + mb.w + 4 && y >= mb.y - 4 && y <= mb.y + mb.h + 4) {
+    if (!this.showLog && inRect(mb, x, y, 4)) {
       this.toggle("showMap");
       return true;
+    }
+    if (!this.reading) {
+      const wb = this.waitButtonRect();
+      if (inRect(wb, x, y, 4)) {
+        if (this.cycleTick < CYCLE_FRAMES) return this.waitToNextBeat();
+        if (this.dayEnded && !this.won) return this.restartDay();
+      }
     }
     if (this.reading) return false;
     if (this.inputMode === "touch") {
@@ -700,6 +715,12 @@ export class TideglassSim {
       this.toggle("showMap");
       return true;
     }
+    if (isDown && code === "KeyT" && this.state === "play" && !this.reading && !this.showWin) {
+      return this.waitToNextBeat();
+    }
+    if (isDown && code === "KeyR" && this.state === "play" && !this.reading && !this.showWin && this.dayEnded && !this.won) {
+      return this.restartDay();
+    }
     if (isDown && code === "Escape") {
       if (this.reading) {
         this.showLog = this.showMap = false;
@@ -745,6 +766,52 @@ export class TideglassSim {
       return true;
     }
     return false;
+  }
+
+  /** Fast-forward to just before the next beat of the day so players never idle-wait. */
+  waitToNextBeat(): boolean {
+    if (this.state !== "play" || this.reading || this.showWin || this.cycleTick >= CYCLE_FRAMES) return false;
+    const moveDue = this.moveAt > 0 ? Math.min(this.moveAt, Math.round(MOVE_F * CYCLE_FRAMES)) : Math.round(MOVE_F * CYCLE_FRAMES);
+    const beats = [
+      Math.round(LOCK_F * CYCLE_FRAMES),
+      moveDue,
+      Math.round(0.55 * CYCLE_FRAMES),
+      Math.round(FLARE_F * CYCLE_FRAMES),
+      Math.round(EBB_F * CYCLE_FRAMES),
+      CYCLE_FRAMES,
+    ].sort((a, b) => a - b);
+    const next = beats.find((b) => b > this.cycleTick + 240) ?? CYCLE_FRAMES;
+    const target = next === CYCLE_FRAMES ? CYCLE_FRAMES : Math.max(this.cycleTick + 60, next - 180);
+    while (this.cycleTick < target) {
+      const step = Math.min(30, target - this.cycleTick);
+      this.advanceClock(step);
+      this.stepNpcs();
+    }
+    this.events.push("phase");
+    this.pop("TIME PASSED", "#fff2a0", this.wick.x, this.wick.y - 16);
+    return true;
+  }
+
+  /** Explicit next-dawn retry after ebb if the player still wants missed daytime secrets. */
+  restartDay(): boolean {
+    if (this.state !== "play" || !this.dayEnded || this.won) return false;
+    this.loop++;
+    this.cycleTick = 0;
+    this.phase = "calm";
+    this.dayEnded = false;
+    this.lockedFired = false;
+    this.sluiceOpen = true;
+    this.flareActive = false;
+    this.ferryGone = false;
+    this.crateAtDock = true;
+    this.moveFired = false;
+    this.moveAt = -1;
+    this.causewaySeen = false;
+    for (const n of this.npcs) n.gone = false;
+    this.banner(`DAWN OF DAY ${this.loop}`, "#fff2a0");
+    this.log(`DAY ${this.loop} BEGINS AT DAWN.`);
+    this.events.push("phase");
+    return true;
   }
 
   /** Advance the day clock (also used by tests). One way: no reset. */
@@ -840,8 +907,8 @@ export class TideglassSim {
         this.log("THE FERRY SAILED ON TIME WITH THE FLARE SEEN.");
       }
     }
-    // Beacon check: full crank held through the squall.
-    if (this.phase === "squall" && this.lampCrank >= 3 && !this.beaconHeld) {
+    // Beacon check: full crank held through the squall (or cranked during ebb recovery).
+    if ((this.phase === "squall" || this.phase === "ebb") && this.lampCrank >= 3 && !this.beaconHeld) {
       this.beaconHeld = true;
       this.log("SQUALL — LAMP AT FULL. THE BEACON HOLDS.");
       this.pop("BEACON HOLDS!", "#ffe9a8", LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y - 18);
@@ -945,6 +1012,13 @@ export class TideglassSim {
           this.log("JAMMED THE SLUICE. IT WILL HOLD PAST THE LOCK.");
           if (Math.min(this.cycleTick / CYCLE_FRAMES, 1) >= LOCK_F) {
             this.unlock("stayed-bridge", 300, "BRIDGE HELD", this.island.places.mill.x, this.island.places.mill.y);
+          }
+          if (this.phase === "ebb") {
+            this.banner("EBB TIDE · CAUSEWAY STONES BARE!", "#8fb8ff");
+            if (!this.causewaySeen) {
+              this.causewaySeen = true;
+              this.log("LOW WATER REVEALS THE SUNKEN CAUSEWAY.");
+            }
           }
           return true;
         }

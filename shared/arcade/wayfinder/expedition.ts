@@ -40,9 +40,16 @@ export const MAX_HP = 3;
 export const MAX_SUPPLIES = 5;
 export const OFFER_COST = 10;
 export const TRADE_COST = 10;
-/** Sea-clock frames lost when the captain turns back, or is knocked out. */
+/** Sea-clock frames lost when the captain turns back, is knocked out, or banks an island. */
 export const RETREAT_PENALTY = 180;
 export const KO_PENALTY = 360;
+export const EXPLORE_TIME_COST = 240;
+
+/** Frames when the enemy leaves an opening during its counterattack turn: striking now parries cleanly. */
+export function isFightOpening(e: Expedition): boolean {
+  const c = e.t % 70;
+  return c >= 28 && c < 54;
+}
 /** Frames between two choices, so a double tap can't skip a step. */
 export const CHOICE_COOLDOWN = 10;
 export const WALK_FRAMES = 24;
@@ -315,12 +322,13 @@ export function stepCard(e: Expedition, v: Voyage): StepCard {
     case "den":
     case "overdue": {
       const foe = foeName(e);
+      const opening = e.foeTurn && isFightOpening(e);
       return {
         kind,
         tag: kind === "den" ? "BEAST DEN" : kind === "overdue" ? "OVERDUE!" : e.foe < 0 ? "HAUNTED!" : "AMBUSH!",
         title: foe,
         lines: kind === "overdue" ? ["AN OVERDUE TASK", "BREWS A STORM"] : kind === "den" ? ["A HUGE BEAST", "GUARDS ITS DEN"] : [`${clip(foe, 14)} BLOCKS`, "THE NARROW PASS"],
-        a: { label: "STRIKE", desc: `CUTLASS ${e.foeHp}/${e.foeMax}` },
+        a: { label: "STRIKE", desc: opening ? "OPENING! PARRY" : `CUTLASS ${e.foeHp}/${e.foeMax}` },
         b: kind === "den" ? { label: "SNEAK PAST", desc: v.supplies > 0 ? "-1 SUPPLY" : "-1 HEART" } : flee,
       };
     }

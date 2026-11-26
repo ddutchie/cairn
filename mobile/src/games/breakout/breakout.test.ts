@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { mulberry32 } from "@cairn/shared/arcade/pixel/terrain";
 import { BOARDS, BreakoutSim, LIVES, MAX_COLS, MIN_COLS, ROWS } from "@cairn/shared/arcade/breakout/sim";
+import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { PAD_W } from "@cairn/shared/arcade/breakout/models";
 
 function started(width = 180, seed = 1) {
@@ -65,7 +66,7 @@ describe("breakout", () => {
       sim.events.length = 0;
     }
     expect(broke).toBeGreaterThan(5);
-    expect(sim.score).toBe(broke);
+    expect(sim.score).toBeGreaterThanOrEqual(broke);
     expect(sim.best).toBe(sim.score);
   });
 
@@ -119,8 +120,9 @@ describe("breakout", () => {
     sim.drops.push({ x: sim.pad.x, y: sim.padY - 4, kind: "wide" });
     sim.step();
     expect(sim.padW).toBeGreaterThan(PAD_W);
+    // Multi-ball spawns a 2nd live ball when at least one ball is active
     sim.collect("life");
-    expect(sim.lives).toBe(LIVES + 1);
+    expect(sim.balls).toHaveLength(2);
     // Smashing goes straight through a two-hit brick.
     sim.collect("smash");
     const br = sim.bricks[sim.bricks.length - 1];
@@ -129,5 +131,39 @@ describe("breakout", () => {
     sim.step();
     expect(sim.bricks.length).toBeLessThan(count);
     expect(sim.ball.vy).toBeLessThan(0);
+  });
+
+  it("fixes crack bounce teleport, enforces min |vx|, multiplies streaks, keeps PYRAMID row 0, and suppresses mid-run RunResults", () => {
+    // PYRAMID row 0 is non-empty even at MIN_COLS = 6
+    const pyramid = BOARDS[1];
+    let topRowCount = 0;
+    for (let c = 0; c < MIN_COLS; c++) if (pyramid.has(0, c, MIN_COLS)) topRowCount++;
+    expect(topRowCount).toBeGreaterThan(0);
+
+    // 2-HP crack pushes clear along collision axis rather than warping across the brick
+    const sim = new BreakoutSim({ width: 180, height: 320, rand: mulberry32(3), labels: [{ label: "A", kind: "card", high: true }] });
+    sim.tap();
+    sim.tap();
+    const target = sim.bricks[sim.bricks.length - 1];
+    Object.assign(sim.ball, { x: target.x, y: target.y + 4, vx: 0, vy: -2 });
+    sim.step();
+    expect(target.hp).toBe(1);
+    expect(sim.ball.y).toBeGreaterThan(target.y); // bounced back downward cleanly
+    expect(Math.abs(sim.ball.vx)).toBeGreaterThan(0.3); // min |vx| prevents vertical trap
+
+    // Streak multiplier >= 3 doubles points; win != runEnded until over
+    sim.bricks = [
+      { x: 50, y: 80, kind: "note", label: "N1", ph: 0, hp: 1 },
+      { x: 80, y: 80, kind: "note", label: "N2", ph: 0, hp: 1 },
+      { x: 110, y: 80, kind: "note", label: "N3", ph: 0, hp: 1 },
+    ];
+    sim.score = 0;
+    sim.streak = 0;
+    while (sim.bricks.length) sim.breakBrick(sim.bricks.shift()!);
+    expect(sim.score).toBe(1 + 1 + 2);
+    expect(sim.state).toBe("win");
+    expect(isRunOver(sim)).toBe(false);
+    sim.state = "over";
+    expect(isRunOver(sim)).toBe(true);
   });
 });

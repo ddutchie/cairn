@@ -192,6 +192,7 @@ export class PowderRunSim {
   cleared: string[] = [];
   private heldTitles: string[] = [];
   private runStartCleared = 0;
+  private launchedFromFeature = false;
   totalCollect = 0;
   runFrames = 0;
   /** Frame the line was crossed; an airborne rider finishes only once they land. */
@@ -240,6 +241,7 @@ export class PowderRunSim {
     Object.assign(r, { x: 0, y: 40, z: pipeHeightAt(0, 40), vx: 0, vy: CRUISE + Math.min(0.8, idx * 0.2), vz: 0, yaw: 0, roll: 0, pitch: 0, air: false, airT: 0, inv: 0 });
     this.trick = null;
     this.grinding = null;
+    this.launchedFromFeature = false;
     this.trickT = 0;
     this.held = [];
     this.heldPts = 0;
@@ -247,6 +249,7 @@ export class PowderRunSim {
     this.heldCount = 0;
     this.heldTitles = [];
     this.runStartCleared = this.cleared.length;
+    this.launchedFromFeature = false;
     this.chain = 0;
     this.bestChain = 0;
     this.collected = 0;
@@ -263,42 +266,68 @@ export class PowderRunSim {
     const notes = p.notes.length ? p.notes : [{ id: "n1", title: "PEAK NOTE" }];
     const span = RUN_LEN - 360;
 
-    // Tasks ride the walls by priority, in short lines you can carve through.
-    const count = Math.max(12, tasks.length * 2);
-    for (let i = 0; i < count; i++) {
-      const task = tasks[i % tasks.length];
-      const y = 160 + (i / count) * span;
-      const side = this.rand() > 0.5 ? 1 : -1;
-      const x = side * TASK_LINE[task.priority] * PIPE_HALF_W + (this.rand() - 0.5) * 10;
-      this.items.push({ id: nextId++, kind: "task", x, y, pr: task.priority, title: task.title, taken: false });
-      // Overdue tasks drop a boulder across the easy line; jump it or go round.
-      if (task.overdue || (idx >= 2 && i % 4 === 2)) {
-        const bx = clamp(-x * 0.5 + (this.rand() - 0.5) * 30, -PIPE_HALF_W * 0.6, PIPE_HALF_W * 0.6);
-        this.items.push({ id: nextId++, kind: "boulder", x: bx, y: y + 54, pr: "urgent", title: "", taken: false });
-      }
-    }
-    // Notes float above the lips: only reachable in the air.
-    const nNotes = Math.max(5, notes.length);
-    for (let i = 0; i < nNotes; i++) {
-      const note = notes[i % notes.length];
-      const y = 260 + (i / nNotes) * (span - 120);
-      const side = i % 2 === 0 ? 1 : -1;
-      this.items.push({ id: nextId++, kind: "note", x: side * (PIPE_HALF_W * 0.9), y, pr: "low", title: note.title, taken: false });
-    }
-    // Down the middle, in turn: a kicker, a rail to grind, and from the second run a crevasse to jump.
+    // 1. Place centre features first so boulders and gems stay overlap-free.
+    const features: PipeItem[] = [];
     for (let y = 320, i = 0; y < RUN_LEN - 260; y += 380, i++) {
       const rx = (this.rand() * 2 - 1) * 30;
       const feature = ["ramp", "rail", idx > 0 ? "gap" : "big"][(i + idx) % 3];
       if (feature === "rail") {
-        this.items.push({ id: nextId++, kind: "rail", x: rx * 0.7, y, pr: "low", title: "", taken: false });
+        const it: PipeItem = { id: nextId++, kind: "rail", x: rx * 0.7, y, pr: "low", title: "", taken: false };
+        features.push(it);
+        this.items.push(it);
         continue;
       }
       if (feature === "gap") {
-        this.items.push({ id: nextId++, kind: "ramp", x: 0, y, pr: "low", title: "", taken: false });
-        this.items.push({ id: nextId++, kind: "gap", x: 0, y: y + 44, pr: "urgent", title: "", taken: false });
+        const ramp: PipeItem = { id: nextId++, kind: "ramp", x: 0, y, pr: "low", title: "", taken: false };
+        const gap: PipeItem = { id: nextId++, kind: "gap", x: 0, y: y + 44, pr: "urgent", title: "", taken: false };
+        features.push(ramp, gap);
+        this.items.push(ramp, gap);
         continue;
       }
-      this.items.push({ id: nextId++, kind: "ramp", x: rx, y, pr: "low", title: "", taken: false, big: feature === "big" });
+      const ramp: PipeItem = { id: nextId++, kind: "ramp", x: rx, y, pr: "low", title: "", taken: false, big: feature === "big" };
+      features.push(ramp);
+      this.items.push(ramp);
+    }
+
+    const overlapsFeature = (x: number, y: number): boolean =>
+      features.some((f) => {
+        if (f.kind === "rail") return y >= f.y - 25 && y <= f.y + RAIL_LEN + 35 && Math.abs(x - f.x) < 22;
+        if (f.kind === "gap") return y >= f.y - 24 && y <= f.y + GAP_LEN + 32 && Math.abs(x) < GAP_HALF_W + 10;
+        return Math.abs(y - f.y) < 56 && Math.abs(x - f.x) < 28;
+      });
+
+    // 2. Tasks flow along the walls by priority in carveable sequences; notes crown the lips.
+    const count = Math.max(12, tasks.length * 2);
+    const collectibles: PipeItem[] = [];
+    let side = this.rand() > 0.5 ? 1 : -1;
+    for (let i = 0; i < count; i++) {
+      const task = tasks[i % tasks.length];
+      const y = 160 + (i / count) * span;
+      if (i > 0 && this.rand() < 0.35) side = -side;
+      const x = side * TASK_LINE[task.priority] * PIPE_HALF_W + (this.rand() - 0.5) * 10;
+      const gem: PipeItem = { id: nextId++, kind: "task", x, y, pr: task.priority, title: task.title, taken: false };
+      collectibles.push(gem);
+      this.items.push(gem);
+      if (task.overdue || (idx >= 2 && i % 4 === 2)) {
+        const by = y + 58;
+        const candidates = [
+          clamp(-x * 0.5 + (this.rand() - 0.5) * 24, -PIPE_HALF_W * 0.6, PIPE_HALF_W * 0.6),
+          clamp(x * 0.5, -PIPE_HALF_W * 0.6, PIPE_HALF_W * 0.6),
+        ];
+        const cleanX = candidates.find(
+          (bx) => !overlapsFeature(bx, by) && !collectibles.some((c) => Math.abs(c.y - by) < 34 && Math.abs(c.x - bx) < 22),
+        );
+        if (cleanX !== undefined) {
+          this.items.push({ id: nextId++, kind: "boulder", x: cleanX, y: by, pr: "urgent", title: "", taken: false });
+        }
+      }
+    }
+    const nNotes = Math.max(5, notes.length);
+    for (let i = 0; i < nNotes; i++) {
+      const note = notes[i % notes.length];
+      const y = 260 + (i / nNotes) * (span - 120);
+      const nSide = i % 2 === 0 ? 1 : -1;
+      this.items.push({ id: nextId++, kind: "note", x: nSide * (PIPE_HALF_W * 0.9), y, pr: "low", title: note.title, taken: false });
     }
     this.totalCollect = this.items.filter((it) => it.kind === "task" || it.kind === "note").length;
   }
@@ -354,7 +383,7 @@ export class PowderRunSim {
     }
     if (!r.air) {
       // A small hop: room for a grab, not a spin. Spins need the lips.
-      this.launch(1.1, 2);
+      this.launch(1.1, 2, false);
       return true;
     }
     if (this.trick) return false;
@@ -367,8 +396,9 @@ export class PowderRunSim {
    * Leave the snow with `lift` upward speed relative to the slope (the run
    * drops 0.11 per unit downhill, so the rider carries that fall with them).
    */
-  private launch(lift: number, hop: number): void {
+  private launch(lift: number, hop: number, fromFeature = false): void {
     const r = this.rider;
+    this.launchedFromFeature = fromFeature;
     r.vz = lift - 0.11 * r.vy;
     r.air = true;
     r.airT = 0;
@@ -381,7 +411,7 @@ export class PowderRunSim {
   private leaveRail(lift: number): void {
     this.grinding = null;
     this.held.push("GRIND");
-    this.launch(lift, 2);
+    this.launch(lift, 2, true);
   }
 
   private canInput(): boolean {
@@ -453,8 +483,8 @@ export class PowderRunSim {
     if (left || right || upK || downK) {
       if (isDown) this.keys.add(code);
       else this.keys.delete(code);
-      // In the air the arrows throw tricks instead of steering.
-      if (isDown && this.state === "ride" && this.rider.air) {
+      // In the air the arrows throw tricks instead of steering (after launch grace so late turns don't auto-spin).
+      if (isDown && this.state === "ride" && this.rider.air && this.rider.airT >= 6) {
         this.triggerAirTrick(left ? "spin-l" : right ? "spin-r" : upK ? "flip" : "grab");
       }
       return true;
@@ -548,7 +578,7 @@ export class PowderRunSim {
       // vertical and the rider drifts back in to land on the same wall.
       if (Math.abs(r.x) >= PIPE_HALF_W * 0.84 && r.vx * r.x > 0 && Math.abs(r.vx) > 1.2) {
         r.z = groundZ;
-        this.launch(Math.abs(r.vx) * 0.7 + 0.6 + (r.vy - CRUISE) * 0.3, 2);
+        this.launch(Math.abs(r.vx) * 0.7 + 0.6 + (r.vy - CRUISE) * 0.3, 2, true);
         r.vx = -Math.sign(r.x) * 0.35;
       }
     }
@@ -595,11 +625,12 @@ export class PowderRunSim {
     else r.roll = Math.sin(e * Math.PI) * 0.9;
     if (this.trickT >= 1) {
       // Spins in the same jump stack up: 360, 720, 1080.
-      const spins = this.held.filter((h) => /^\d+$/.test(h)).length;
+      const prevSpin = this.held.find((h) => /^\d+$/.test(h));
+      const prevDeg = prevSpin ? Number(prevSpin) : 0;
       let name = def.name;
       if (this.trick === "spin-l" || this.trick === "spin-r") {
-        name = String(360 * (spins + 1));
-        if (spins) this.held = this.held.filter((h) => !/^\d+$/.test(h));
+        name = String(prevDeg + 360);
+        if (prevSpin) this.held = this.held.filter((h) => !/^\d+$/.test(h));
       }
       this.held.push(name);
       this.heldPts += def.pts * this.held.length;
@@ -620,10 +651,14 @@ export class PowderRunSim {
     if (unfinished) {
       this.bail("BAILED!");
     } else if (this.held.length || this.heldGems) {
-      // Tricks multiply the gems you carried down; a clean landing banks both.
-      this.chain++;
-      this.bestChain = Math.max(this.bestChain, this.chain);
-      const pts = (this.heldPts + this.heldGems) * Math.min(MAX_CHAIN, this.chain);
+      // Flat ollie + grab alone scores cleanly without building chain; ramp/lip/rail launches, spins, flips, or air gems earn chain.
+      const earnsChain = this.launchedFromFeature || this.held.some((h) => h !== "METHOD") || this.heldGems > 0;
+      if (earnsChain) {
+        this.chain++;
+        this.bestChain = Math.max(this.bestChain, this.chain);
+      }
+      const mult = earnsChain ? Math.min(MAX_CHAIN, this.chain) : Math.max(1, Math.min(MAX_CHAIN, this.chain));
+      const pts = (this.heldPts + this.heldGems) * mult;
       this.collected += this.heldCount;
       this.cleared.push(...this.heldTitles);
       this.heldTitles = [];
@@ -633,6 +668,7 @@ export class PowderRunSim {
       if (!this.calm) this.shake = Math.max(this.shake, 2);
       this.pop(`${this.held.length ? this.held.join(" + ") : "CLEAN"} +${pts}`, "#8dff9a", r.x, r.y, r.z + 16);
     }
+    this.launchedFromFeature = false;
     this.trick = null;
     this.trickT = 0;
     this.held = [];
@@ -654,6 +690,7 @@ export class PowderRunSim {
     this.heldTitles = [];
     this.trick = null;
     this.grinding = null;
+    this.launchedFromFeature = false;
     r.vy = Math.max(MIN_SPEED, r.vy * 0.5);
     r.vx *= 0.3;
     r.inv = 60;
@@ -699,7 +736,7 @@ export class PowderRunSim {
       if (Math.abs(it.y - r.y) > Math.max(16, r.vy + 4) || Math.abs(it.x - r.x) > 15) continue;
       const iz = pipeHeightAt(it.x, it.y);
       if (it.kind === "ramp") {
-        if (!r.air && !this.grinding) this.launch((it.big ? 3.6 : 2.7) + (r.vy - CRUISE) * 0.3, 3);
+        if (!r.air && !this.grinding) this.launch((it.big ? 3.6 : 2.7) + (r.vy - CRUISE) * 0.3, 3, true);
         continue;
       }
       if (it.kind === "boulder") {

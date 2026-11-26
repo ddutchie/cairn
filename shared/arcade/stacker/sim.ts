@@ -121,7 +121,7 @@ export class StackerSim {
   cleared: string[] = [];
   best = 0;
   combo = 0;
-  speed = 1.25;
+  speed = 1.35;
   labelI = 0;
   side = 0;
   cam = 0;
@@ -132,7 +132,7 @@ export class StackerSim {
   newBest = false;
   calm = false;
 
-  readonly demo: { spec: StoneSpriteSpec & { w0: number }; xOff: number }[];
+  demo: { spec: StoneSpriteSpec & { w0: number }; xOff: number }[] = [];
   readonly events: StackerEvent[] = [];
   private nextSpriteId = 1;
 
@@ -152,7 +152,10 @@ export class StackerSim {
     this.camT = Math.max(0, keepY - (this.ground - (topLvl + 1) * SH));
     this.cam = this.camT;
     this.baseW = Math.min(BASE_W, Math.round(this.W * 0.56));
+    this.buildDemo();
+  }
 
+  private buildDemo(): void {
     const demoSpecs: [string, Label["kind"], number][] = [
       ["WORKSPACE", "project", 104],
       ["RELEASE CHECKLIST", "note", 92],
@@ -168,6 +171,17 @@ export class StackerSim {
         xOff: i % 2 ? 2 : -1,
       };
     });
+  }
+
+  /** Horizontal slide span stays consistent with `baseW` so desktop speed matches mobile. */
+  private slideBounds(w: number): [number, number] {
+    const span = Math.min(this.W, Math.max(180, Math.round(this.baseW * 2.1)));
+    const cx = this.W / 2;
+    return [cx - span / 2 - w * 0.25, cx + span / 2 - w * 0.75];
+  }
+
+  get stones(): number {
+    return Math.max(0, this.tower.length - 1);
   }
 
   private rr(a: number, b: number): number {
@@ -201,6 +215,8 @@ export class StackerSim {
     const dx = (width - prevW) / 2;
     this.W = width;
     this.H = height;
+    this.baseW = Math.min(BASE_W, Math.round(this.W * 0.56));
+    if (this.state === "title") this.buildDemo();
     this.ground = this.H - Math.max(44, this.hud.bottom + 36);
     const topLvl = this.mover ? this.mover.lvl : this.tower.length ? this.tower[this.tower.length - 1].lvl + 1 : 1;
     const keepY = Math.round(this.H * 0.42);
@@ -214,6 +230,10 @@ export class StackerSim {
       for (const p of this.parts) p.x += dx;
       if (this.pop) this.pop.x += dx;
     }
+    if (this.mover) {
+      const [lo, hi] = this.slideBounds(this.mover.w);
+      this.mover.x = Math.max(lo, Math.min(hi, this.mover.x));
+    }
   }
 
   private reset(): void {
@@ -225,7 +245,7 @@ export class StackerSim {
     this.pop = null;
     this.score = 0;
     this.combo = 0;
-    this.speed = 1.25 * (this.W / 180);
+    this.speed = 1.35;
     this.labelI = 0;
     this.side = 0;
     this.cam = this.camT = 0;
@@ -238,11 +258,12 @@ export class StackerSim {
     const top = this.top;
     this.side ^= 1;
     const sp = this.makeSpec(top.w, this.nextLabel(), (top.lvl + 1) * 7 + 3);
+    const [lo, hi] = this.slideBounds(sp.w0);
     this.mover = {
       sprite: sp,
       sx: 0,
       w: sp.w0,
-      x: this.side ? -top.w * 0.6 : this.W - top.w * 0.4,
+      x: this.side ? lo : hi,
       lvl: top.lvl + 1,
       cut: null,
       dir: this.side ? 1 : -1,
@@ -334,7 +355,7 @@ export class StackerSim {
     if (m.sprite.kind === "card") this.cleared.push(m.sprite.label);
     this.score++;
     this.squash = 6;
-    this.speed = Math.min(3.1 * (this.W / 180), this.speed + 0.045);
+    this.speed = Math.min(3.2, this.speed + 0.045);
     this.camT = Math.max(0, (this.tower.length - 1) * SH - (this.ground - Math.round(this.H * 0.47)));
     if (this.score > this.best) {
       this.best = this.score;
@@ -383,8 +404,7 @@ export class StackerSim {
     const m = this.mover;
     if (this.state === "play" && m) {
       m.x += m.dir * this.speed * (m.sprite.overdue ? OVERDUE_SPEED : 1);
-      const lo = -m.w * 0.6;
-      const hi = this.W - m.w * 0.4;
+      const [lo, hi] = this.slideBounds(m.w);
       if (m.x < lo) {
         m.x = lo;
         m.dir = 1;

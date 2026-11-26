@@ -129,11 +129,13 @@ export class BreakoutRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     }
 
     if (sim.state === "play" || sim.state === "win") {
-      const n = sim.trail.length;
-      sim.trail.forEach((p, i) => this.px(p.x - 1, p.y - 1, "#a8f4ff", 2, ((i + 1) / (n + 2)) * 0.6));
-      this.px(sim.ball.x + 2, sim.ball.y + 4, INK, 3, 0.35);
-      this.drawBall(sim.ball.x, sim.ball.y);
-      if (sim.smash > 0) this.circle(Math.round(sim.ball.x) + this.SX, Math.round(sim.ball.y) + this.SY, 5, "#ef5a24", 0.9, true);
+      for (const b of sim.balls) {
+        const n = b.trail.length;
+        b.trail.forEach((p, i) => this.px(p.x - 1, p.y - 1, "#a8f4ff", 2, ((i + 1) / (n + 2)) * 0.6));
+        this.px(b.x + 2, b.y + 4, INK, 3, 0.35);
+        this.drawBall(b.x, b.y);
+        if (sim.smash > 0) this.circle(Math.round(b.x) + this.SX, Math.round(b.y) + this.SY, 5, "#ef5a24", 0.9, true);
+      }
     }
     for (const p of sim.parts) this.px(p.x, p.y, p.c);
     for (const p of sim.pops) {

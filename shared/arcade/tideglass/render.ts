@@ -14,7 +14,7 @@ import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { makeModel } from "../pixel/models";
-import { hash2 } from "../pixel/terrain";
+import { hash2, mulberry32 } from "../pixel/terrain";
 import { FollowCamera } from "./camera";
 import { mountainChunks } from "./mesh";
 import {
@@ -38,7 +38,7 @@ import {
   npcModel,
   wickModel,
 } from "./models";
-import { CYCLE_FRAMES, GLASS_COUNT, type TideglassPhase, type TideglassSim } from "./sim";
+import { CYCLE_FRAMES, GLASS_COUNT, GLASS_PER_TIER, loopClock, type TideglassPhase, type TideglassSim } from "./sim";
 import {
   altZone,
   type AltZone,
@@ -97,6 +97,7 @@ const ZONE_COLOUR: Record<AltZone, string> = { PEAK: "#e6eefc", ALPINE: "#9aa8c4
 export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: TideglassSim;
   private fb: Framebuffer3D;
+  private readonly fx = mulberry32(71);
   private lastCam: Cam3D | null = null;
   private readonly follow: FollowCamera;
   /** The middle of the shelf all the way down, for the map. */
@@ -252,8 +253,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private buildCam(): Cam3D {
     const s = this.sim;
     const feet = Math.max(this.sim.island.heightAt(s.wick.x, s.wick.y), s.wick.z) * H_SCALE;
-    const jx = s.shake > 0 && !s.calm ? (s.rand() * 2 - 1) * s.shake * 1.4 : 0;
-    const jz = s.shake > 0 && !s.calm ? (s.rand() * 2 - 1) * s.shake * 0.8 : 0;
+    const jx = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake * 1.4 : 0;
+    const jz = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake * 0.8 : 0;
     const { eye, target } = this.follow.update(s.wick.x, s.wick.y, feet, s.heading);
     return makeCam3D({ x: eye.x + jx, y: eye.y, z: eye.z + jz }, target, this.fb.w, this.fb.h, 55, 8, 860);
   }
@@ -586,7 +587,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const sh = `SH ${s.shards}/3`;
     this.text(sh, lb.x - textWidth(sh) - 6, ty + 1, "#a8f4e8");
 
-    const gl = `GLASS ${s.glass}/${GLASS_COUNT}`;
+    const gl = s.canLeap ? `GLASS ${s.glass}/${GLASS_COUNT}` : `GL ${s.glass}/${GLASS_PER_TIER} GLIDE`;
     this.text(gl, lx, ty + 9, "#8ff0ff");
     const sc = String(s.score).padStart(5, "0");
     this.text(sc, rx - textWidth(sc), ty + 9, "#fff2a0");
@@ -603,6 +604,11 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     this.drawCompassStrip(cam, lx, rx, ty + 22);
 
+    if (s.cycleTick < CYCLE_FRAMES) {
+      this.pill(s.waitButtonRect(), "WAIT", { active: false, fg: "#fff2a0", border: "#fff2a0", alpha: 0.7, borderAlpha: 0.6 });
+    } else if (s.dayEnded && !s.won) {
+      this.pill(s.waitButtonRect(), "DAWN", { active: true, fg: "#fff2a0", border: "#fff2a0", alpha: 0.85, borderAlpha: 0.85 });
+    }
     const mb = s.mapButtonRect();
     this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff", alpha: 0.7, borderAlpha: 0.6 });
 
@@ -650,9 +656,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   }
 
   private clock(): string {
-    const cyc = this.sim.cycleTick % CYCLE_FRAMES;
-    const sec = Math.floor(cyc / 60);
-    return `${(sec / 60) | 0}:${String(sec % 60).padStart(2, "0")}`;
+    return loopClock(this.sim.cycleTick);
   }
 
   private drawAct(): void {

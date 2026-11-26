@@ -14,7 +14,7 @@ import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel
 import { BAYER, BIOMES, fbm, hash2, mulberry32, rgb, type BiomeName } from "../pixel/terrain";
 import { bakeVignette } from "./stage-bake";
 import { IslandStage3D, STAGE_SKY } from "./island3d";
-import { CONTROLS_AT, RELIC_INFO, WALK_FRAMES, exploreLayout, isFight, kindAt, landRect, stepCard, type Expedition, type ExploreLayout, type Rect } from "./expedition";
+import { CONTROLS_AT, RELIC_INFO, WALK_FRAMES, exploreLayout, isFight, isFightOpening, kindAt, landRect, stepCard, type Expedition, type ExploreLayout, type Rect } from "./expedition";
 import {
   BOAT_MODEL,
   CRATE_MODELS,
@@ -904,15 +904,18 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.textC(PixelPainter.clip(card.lines[0], maxCh), L.cx, R.y + 28, "#4a3729", 1, null);
     this.textC(PixelPainter.clip(card.lines[1], maxCh), L.cx, R.y + 36, "#4a3729", 1, null);
     const pointer = s.inputMode === "pointer";
+    const parryHot = isFight(card.kind) && e.foeTurn && isFightOpening(e);
     ([["a", L.a, card.a, 0], ["b", L.b, card.b, 1]] as const).forEach(([, b, opt, i]) => {
       const hot = pointer && e.sel === i;
-      this.rect(b.x, b.y, b.w, b.h, hot && (t >> 4) & 1 ? "#fff2a0" : INK);
-      this.rect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, "#1c2742");
-      this.rect(b.x + 1, b.y + 1, b.w - 2, 1, hot ? "#fff2a0" : "#4cc9f0");
+      const by = b.y - slide;
+      const hi = i === 0 && parryHot ? "#8dff9a" : hot ? "#fff2a0" : "#4cc9f0";
+      this.rect(b.x, by, b.w, b.h, hot && (t >> 4) & 1 ? "#fff2a0" : INK);
+      this.rect(b.x + 1, by + 1, b.w - 2, b.h - 2, "#1c2742");
+      this.rect(b.x + 1, by + 1, b.w - 2, 1, hi);
       const n = Math.floor((b.w - 4) / 4);
       const label = pointer ? `${i + 1} ${opt.label}` : opt.label;
-      this.textC(PixelPainter.clip(label, n), b.x + b.w / 2, b.y + 6, "#ffffff");
-      this.textC(PixelPainter.clip(opt.desc, n), b.x + b.w / 2, b.y + 14, "#fff2a0", 1, null);
+      this.textC(PixelPainter.clip(label, n), b.x + b.w / 2, by + 6, "#ffffff");
+      this.textC(PixelPainter.clip(opt.desc, n), b.x + b.w / 2, by + 14, i === 0 && parryHot ? "#8dff9a" : "#fff2a0", 1, null);
     });
   }
 

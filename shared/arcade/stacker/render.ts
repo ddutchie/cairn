@@ -32,7 +32,7 @@ function skyAt(f: number): [string, string] {
 export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: StackerSim;
   private readonly sprites = new Map<number, Img>();
-  private readonly stars: { x: number; y: number; twOff: number; b: string; thr: number }[];
+  private readonly stars: { nx: number; ny: number; twOff: number; b: string; thr: number }[];
 
   private skyF = -1;
   private skyImg: Img | null = null;
@@ -47,8 +47,8 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     super(backend, sim.W, sim.H);
     this.sim = sim;
     this.stars = Array.from({ length: 70 }, (_, i) => ({
-      x: (hash2(i, 1, 9) * sim.W) | 0,
-      y: hash2(i, 2, 9) * sim.H * 1.4,
+      nx: hash2(i, 1, 9),
+      ny: hash2(i, 2, 9) * 1.4,
       twOff: i * 13,
       b: hash2(i, 4, 9) > 0.7 ? "#c7e4ff" : "#8b93b8",
       thr: hash2(i, 3, 9),
@@ -172,10 +172,10 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     const sa = clamp((f - 0.55) / 0.3, 0, 1);
     if (sa > 0) {
       for (const st of this.stars) {
-        const y = (st.y + this.sim.cam * 0.08) % (H * 1.4);
+        const y = (st.ny * H + this.sim.cam * 0.08) % (H * 1.4);
         if (y >= H || st.thr > sa) continue;
         const tw = (this.sim.t + st.twOff) % 90 < 6;
-        this.px(st.x % W, y, tw ? "#ffffff" : st.b);
+        this.px((st.nx * W) | 0, y, tw ? "#ffffff" : st.b);
       }
     }
     const sy = 40 + f * 330 + this.sim.cam * 0.02;
@@ -317,7 +317,8 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
       const oy = Math.round(s.H * 0.37);
       this.band(oy - 8, 64, 0.6);
       this.textC("TOPPLED", s.W / 2, oy, "#ef5a24", 3);
-      this.textC(s.score === 1 ? "1 STONE" : `${s.score} STONES`, s.W / 2, oy + 24, "#ffffff");
+      const countText = s.stones === 1 ? "1 STONE" : `${s.stones} STONES`;
+      this.textC(s.score === s.stones ? countText : `${countText} · ${s.score} PTS`, s.W / 2, oy + 24, "#ffffff");
       if (s.newBest) this.textC("NEW BEST!", s.W / 2, oy + 34, "#fff2a0");
       if (s.stateT > 40 && (s.t >> 5) & 1) {
         this.textC(s.inputMode === "pointer" ? "CLICK TO RETRY" : "TAP TO RETRY", s.W / 2, oy + 44, "#c7d0e6");

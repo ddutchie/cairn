@@ -352,4 +352,28 @@ describe("angler", () => {
     const at = (p: typeof right, x: number) => p.pixels[(row * p.w + x) * 4 + 3];
     for (let x = 0; x < right.w; x++) expect(at(left, x)).toBe(at(right, right.w - 1 - x));
   });
+
+  it("keeps steady crank while holding Space, supports TANK exit during fight, and seeds ponds by project id", () => {
+    const rev = make({ projects: [...projects].reverse() });
+    const fwd = make({ projects });
+    tap(rev, rev.goBtn.x + 4, rev.goBtn.y + 4);
+    tap(fwd, fwd.goBtn.x + 4, fwd.goBtn.y + 4);
+    // Find matching project in both runs
+    const fwdSeed = fwd.lake.seed;
+    for (let i = 0; i < projects.length && rev.spotProject.id !== fwd.spotProject.id; i++) rev.setKey("KeyN", true);
+    expect(rev.spotProject.id).toBe(fwd.spotProject.id);
+    expect(rev.lake.seed).toBe(fwdSeed);
+
+    cast(fwd);
+    for (let i = 0; i < 2000 && fwd.state !== "fight"; i++) {
+      fwd.step();
+      if (fwd.state === "wait" && fwd.biteWindow > 0) tap(fwd, 5, 150);
+    }
+    expect(fwd.state).toBe("fight");
+    fwd.setKey("Space", true);
+    for (let i = 0; i < 20; i++) fwd.step();
+    expect(fwd.crank).toBeGreaterThanOrEqual(0.65);
+    expect(fwd.setKey("KeyT", true)).toBe(true);
+    expect(fwd.state).toBe("tank");
+  });
 });

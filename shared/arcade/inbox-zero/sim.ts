@@ -11,6 +11,7 @@ import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { mulberry32 } from "../pixel/terrain";
+import { inRect, type Rect } from "../pixel/ui";
 import {
   CELL,
   CORE_GY,
@@ -67,6 +68,7 @@ export interface Shot {
   ty?: number;
   target?: Card;
   dmg?: number;
+  slow?: number;
   T?: TagDef;
   v?: number;
   life: number;
@@ -162,6 +164,7 @@ export class InboxZeroSim {
   cursor: { x: number; y: number } | null = null;
   dragging = false;
   toast: { s: string; t: number } | null = null;
+  private introMax = 120;
   readonly events: InboxZeroEvent[] = [];
 
   constructor(spec: InboxZeroSpec) {
@@ -170,15 +173,16 @@ export class InboxZeroSim {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.rand = mulberry32(spec.seed ?? 42);
+    this.rand = mulberry32(spec.seed ?? ((Date.now() ^ 0x9e3779b9) >>> 0));
     const shopH = this.inputMode === "pointer" ? 40 : 32;
     this.lay = fullBoardLayout(this.W, this.H, this.hud.top, this.hud.bottom, this.hud.left, this.hud.right, shopH);
 
     const src = (spec.projects?.length ? spec.projects : DEMO_DATA.projects).filter((p) => p.tasks.length > 0);
     const nonEmpty = src.length ? src : DEMO_DATA.projects.filter((p) => p.tasks.length > 0);
-    this.waves = nonEmpty
+    this.waves = [...nonEmpty]
+      .sort((a, b) => b.tasks.length - a.tasks.length)
       .slice(0, MAX_WAVES)
-      .sort((a, b) => a.tasks.length - b.tasks.length)
+      .reverse()
       .map((p) => ({
         name: p.name,
         accent: p.accent,
@@ -218,8 +222,8 @@ export class InboxZeroSim {
       c.y += dy;
     }
     for (const tw of this.towers) {
-      tw.x = this.lay.coreX + tw.c * CELL + CELL / 2;
-      tw.y = this.lay.topY + tw.r * CELL + CELL / 2 + 2;
+      tw.x = this.lay.coreX + tw.c * this.lay.cell + this.lay.cell / 2;
+      tw.y = this.lay.topY + tw.r * this.lay.cell + this.lay.cell / 2 + 2;
     }
     for (const s of this.shots) {
       s.x += dx;
@@ -290,12 +294,14 @@ export class InboxZeroSim {
 
   private startWave(): void {
     const flow = this.wave % FLOWS.length;
-    if (flow !== this.flow && this.towers.length) {
+    const refunded = flow !== this.flow && this.towers.length > 0;
+    if (refunded) {
       this.focus += this.towers.reduce((n, tw) => n + tw.spent, 0);
       this.towers = [];
       this.shots = [];
       this.say("NEW FLOW - TAGS REFUNDED");
     }
+    this.introMax = refunded ? 420 : 120;
     this.setFlow(flow);
     this.queue = this.waves[this.wave].tasks.map((x) => ({ ...x }));
     this.queue.sort((a, b) => PRIO[a.pr].hp - PRIO[b.pr].hp + (this.rand() - 0.5) * 6);
@@ -303,6 +309,17 @@ export class InboxZeroSim {
     this.stateT = 0;
     this.spawnT = 0;
     this.events.push("wave");
+  }
+
+  startWaveBtnRect(): Rect {
+    return { x: Math.round(this.W / 2 - 42), y: this.lay.shopY - 16, w: 84, h: 13 };
+  }
+
+  launchWaveNow(): boolean {
+    if (this.state !== "intro") return false;
+    this.state = "wave";
+    this.stateT = 0;
+    return true;
   }
 
   selectTag(idx: number): void {
@@ -318,6 +335,9 @@ export class InboxZeroSim {
     if (n) {
       this.selectTag(Number(n[1]) - 1);
       return true;
+    }
+    if ((code === "Space" || code === "Enter") && this.state === "intro") {
+      return this.launchWaveNow();
     }
     if ((code === "Space" || code === "Enter") && (this.state === "title" || ((this.state === "over" || this.state === "win") && this.stateT > 60))) {
       this.cards = [];
@@ -337,8 +357,9 @@ export class InboxZeroSim {
       }
       return;
     }
-    const c = Math.floor((x - this.lay.coreX) / CELL);
-    const r = Math.floor((y - this.lay.topY) / CELL);
+    const cell = this.lay.cell;
+    const c = Math.floor((x - this.lay.coreX) / cell);
+    const r = Math.floor((y - this.lay.topY) / cell);
     if (c < this.lay.minC || c > this.lay.maxC || r < 0 || r >= CORE_GY) return;
 
     const tw = this.tagAt(c, r);
@@ -379,8 +400,8 @@ export class InboxZeroSim {
       return;
     }
     this.focus -= tag.cost;
-    const tx = this.lay.coreX + c * CELL + CELL / 2;
-    const ty = this.lay.topY + r * CELL + CELL / 2;
+    const tx = this.lay.coreX + c * cell + cell / 2;
+    const ty = this.lay.topY + r * cell + cell / 2;
     this.towers.push({ id: tag.id, c, r, x: tx, y: ty + 2, lvl: 0, spent: tag.cost, a: Math.PI, cd: 0, kick: 0 });
     this.ring(tx, ty, tag.c);
     this.events.push("place");
@@ -395,6 +416,10 @@ export class InboxZeroSim {
       return;
     }
     if (this.state === "over" || this.state === "win") return;
+    if (this.state === "intro" && inRect(this.startWaveBtnRect(), x, y, 2)) {
+      this.launchWaveNow();
+      return;
+    }
     if (this.inputMode === "pointer") {
       this.placeOrUpgradeAt(x, y);
       return;
@@ -489,7 +514,7 @@ export class InboxZeroSim {
       this.titleTick();
       return;
     }
-    if (this.state === "intro" && this.stateT > 120) {
+    if (this.state === "intro" && this.stateT > this.introMax) {
       this.state = "wave";
       this.stateT = 0;
     }
@@ -526,13 +551,25 @@ export class InboxZeroSim {
       }
     }
 
+    const scale = this.lay.cell / CELL;
     for (const tw of this.towers) {
       const T = TAGS.find((x) => x.id === tw.id)!;
-      const range = T.range * (1 + tw.lvl * 0.15);
+      const range = T.range * scale * (1 + tw.lvl * 0.15);
       if (tw.kick > 0) tw.kick--;
       let target: Card | null = null;
       for (const c of this.cards) {
-        if (!c.gone && Math.hypot(c.x - tw.x, c.y - tw.y) <= range && (!target || c.d > target.d)) target = c;
+        if (c.gone || Math.hypot(c.x - tw.x, c.y - tw.y) > range) continue;
+        if (!target) {
+          target = c;
+          continue;
+        }
+        if (T.id === "bug") {
+          if ((c.slow <= 0) !== (target.slow <= 0) ? c.slow <= 0 : c.d > target.d) target = c;
+        } else if (T.id === "focus") {
+          if (c.hp !== target.hp ? c.hp > target.hp : c.d > target.d) target = c;
+        } else if (c.d > target.d) {
+          target = c;
+        }
       }
       if (!target) continue;
       let da = Math.atan2(target.x - tw.x, -(target.y - tw.y)) - tw.a;
@@ -550,8 +587,11 @@ export class InboxZeroSim {
         this.shots.push({
           x: tw.x + Math.sin(tw.a) * 5,
           y: tw.y - 5 - Math.cos(tw.a) * 5,
+          tx: target.x,
+          ty: target.y,
           target,
           dmg,
+          slow: T.slow ? Math.round(T.slow * (1 + tw.lvl * 0.35)) : undefined,
           T,
           v: T.id === "batch" ? 1.8 : 3,
           life: 90,
@@ -562,25 +602,30 @@ export class InboxZeroSim {
 
     for (const s of this.shots) {
       s.life--;
-      if (s.beam || !s.target || !s.T) continue;
+      if (s.beam || !s.T) continue;
       const tg = s.target, T = s.T;
-      if (tg.gone && !T.splash) {
+      if (tg && !tg.gone) {
+        s.tx = tg.x;
+        s.ty = tg.y;
+      } else if (!T.splash) {
         s.life = 0;
         continue;
       }
-      const dx = tg.x - s.x, dy = tg.y - s.y, d = Math.hypot(dx, dy), v = s.v ?? 3;
+      const aimX = s.tx ?? s.x, aimY = s.ty ?? s.y;
+      const dx = aimX - s.x, dy = aimY - s.y, d = Math.hypot(dx, dy), v = s.v ?? 3;
       if (d < v + 1) {
         s.life = 0;
         if (T.splash) {
-          this.ring(tg.x, tg.y, "#ffb347");
+          const sr = T.splash * scale;
+          this.ring(aimX, aimY, "#ffb347");
           for (let i = 0; i < 10; i++) {
-            this.parts.push({ x: tg.x, y: tg.y, vx: this.rr(-1.2, 1.2), vy: this.rr(-1.2, 1.2), g: 0, life: 14, c: ["#fff2a0", "#ffb347", "#ef5a24"][i % 3] });
+            this.parts.push({ x: aimX, y: aimY, vx: this.rr(-1.2, 1.2), vy: this.rr(-1.2, 1.2), g: 0, life: 14, c: ["#fff2a0", "#ffb347", "#ef5a24"][i % 3] });
           }
-          for (const c of this.cards) if (!c.gone && Math.hypot(c.x - tg.x, c.y - tg.y) <= T.splash) this.hit(c, s.dmg ?? 0);
-        } else {
+          for (const c of this.cards) if (!c.gone && Math.hypot(c.x - aimX, c.y - aimY) <= sr) this.hit(c, s.dmg ?? 0);
+        } else if (tg) {
           this.hit(tg, s.dmg ?? 0);
-          if (T.slow) {
-            tg.slow = T.slow;
+          if (s.slow) {
+            tg.slow = s.slow;
             for (let i = 0; i < 4; i++) {
               this.parts.push({ x: tg.x, y: tg.y, vx: this.rr(-0.6, 0.6), vy: this.rr(-0.6, 0.3), g: 0.02, life: 16, c: "#ffd2f0" });
             }

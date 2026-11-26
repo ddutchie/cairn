@@ -7,7 +7,7 @@ One commit per phase. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Shared pixel UI/sim/3D kits, sim input normalization, game registry & host consolidation, responsive menu | done |
-| 2 | Critical gameplay bug & loop fixes across all 10 playable games + regression tests | todo |
+| 2 | Critical gameplay bug & loop fixes across all 10 playable games + regression tests | done |
 | 3 | World generation rework & Basecamp / A Little Fire differentiation | todo |
 | 4 | "The Workspace" sprite-stacked visual realism pass & sim polish | todo |
 
@@ -44,15 +44,15 @@ One commit per phase. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 
 ## Phase 2 — Critical Gameplay Bug & Loop Fixes (All 10 Playable Games)
 
-- [ ] **Tideglass**: Add Rest/Pass-Time bench/control to skip to next beat, allow post-ebb shard recovery (or clean day-restart), fix `cycleTick % CYCLE_FRAMES` clock wrap at 12:00, show `GLASS X/4 -> GLIDE` HUD cue, remove `s.rand()` mutation from `render.ts`, fix narrow-screen `act`/`hop` button overlap.
-- [ ] **Powder Run**: Require wall/ramp launch (or distinct trick) for `chain` (kill flat ollie+grab `CHAIN X5` exploit), add launch-grace frames before arrows trigger air spins, fix `1080` spin counter bug, ensure overlap-free feature placement + reachable S-grade lines, remove `s.rand()` from `render.ts`, drop unused eager voxel models in `models.ts`.
-- [ ] **Angler**: Fix desktop Space-hold reeling rate (`rate ~0.75` instead of decaying to `0` in 10 frames), wire `TANK` button & `KeyT` during `"fight"`, seed ponds by `fnv1a(project.id)` instead of array index, trim top-end pike/koi stamina & speed up far-cast approach.
-- [ ] **Wayfinder**: Guard empty-workspace instant end, round-robin note selection across projects instead of linear `.slice(0, 36)`, add sea-clock tick cost on exploration + active timing/parry in expedition combat, bind `ArrowDown`/`KeyS` brake, offset card buttons with `slide` during walk-in, guard `camY` for tall viewports, populate `sim.cleared` with delivered tasks.
-- [ ] **Breakout**: Fix `crack()` post-flip teleport bug on 2-HP bricks, enforce `min |vx|` + ceiling anti-stall nudge, add `streak` score multiplier, real multi-ball on `+` capsule, fix `RunResults` popping on mid-run board clear, fix `PYRAMID` empty top row on 6-col screens, normalize brick column count across screen widths, use `mulberry32` instead of `Math.random`.
-- [ ] **Stacker**: Decouple slide speed from viewport width (scale with `baseW` / travel span, capped relative to `PERFECT`), update `baseW`/`speed` on `resize()`, fix starfield resize in `render.ts`, separate `score` vs `stones` on end screen.
-- [ ] **Inbox Zero**: Fit board dynamically above `shopY` so mobile safe areas never hide the bottom rows/deadline bar, add "START WAVE" / Ready phase after full-refund transitions, widen `#BATCH` splash & fix dead-target projectile impact, make `#BUG` prioritize unslowed cards & scale slow on upgrade, make `#FOCUS` target highest-HP card, sort projects by size *before* slicing to `MAX_WAVES`, pass run seed.
-- [ ] **Task Force**: Guard player ram damage behind `p.inv === 0`, make boss invulnerable during entrance + add boss body collision, clamp `medium` dive/homing inside screen bounds, spawn periodic non-note weapon/shield drops, pass dynamic run seed.
-- [ ] **Regression tests**: Add test cases for every fixed exploit/softlock/physics bug in `mobile/src/games/*`.
+- [x] **Tideglass**: Add Rest/Pass-Time bench/control to skip to next beat, allow post-ebb shard recovery (or clean day-restart), fix `cycleTick % CYCLE_FRAMES` clock wrap at 12:00, show `GLASS X/4 -> GLIDE` HUD cue, remove `s.rand()` mutation from `render.ts`, fix narrow-screen `act`/`hop` button overlap.
+- [x] **Powder Run**: Require wall/ramp launch (or distinct trick) for `chain` (kill flat ollie+grab `CHAIN X5` exploit), add launch-grace frames before arrows trigger air spins, fix `1080` spin counter bug, ensure overlap-free feature placement + reachable S-grade lines, remove `s.rand()` from `render.ts`, drop unused eager voxel models in `models.ts`.
+- [x] **Angler**: Fix desktop Space-hold reeling rate (`rate ~0.75` instead of decaying to `0` in 10 frames), wire `TANK` button & `KeyT` during `"fight"`, seed ponds by `fnv1a(project.id)` instead of array index, trim top-end pike/koi stamina & speed up far-cast approach.
+- [x] **Wayfinder**: Guard empty-workspace instant end, round-robin note selection across projects instead of linear `.slice(0, 36)`, add sea-clock tick cost on exploration + active timing/parry in expedition combat, bind `ArrowDown`/`KeyS` brake, offset card buttons with `slide` during walk-in, guard `camY` for tall viewports, populate `sim.cleared` with delivered tasks.
+- [x] **Breakout**: Fix `crack()` post-flip teleport bug on 2-HP bricks, enforce `min |vx|` + ceiling anti-stall nudge, add `streak` score multiplier, real multi-ball on `+` capsule, fix `RunResults` popping on mid-run board clear, fix `PYRAMID` empty top row on 6-col screens, normalize brick column count across screen widths, use `mulberry32` instead of `Math.random`.
+- [x] **Stacker**: Decouple slide speed from viewport width (scale with `baseW` / travel span, capped relative to `PERFECT`), update `baseW`/`speed` on `resize()`, fix starfield resize in `render.ts`, separate `score` vs `stones` on end screen.
+- [x] **Inbox Zero**: Fit board dynamically above `shopY` so mobile safe areas never hide the bottom rows/deadline bar, add "START WAVE" / Ready phase after full-refund transitions, widen `#BATCH` splash & fix dead-target projectile impact, make `#BUG` prioritize unslowed cards & scale slow on upgrade, make `#FOCUS` target highest-HP card, sort projects by size *before* slicing to `MAX_WAVES`, pass run seed.
+- [x] **Task Force**: Guard player ram damage behind `p.inv === 0`, make boss invulnerable during entrance + add boss body collision, clamp `medium` dive/homing inside screen bounds, spawn periodic non-note weapon/shield drops, pass dynamic run seed.
+- [x] **Regression tests**: Add test cases for every fixed exploit/softlock/physics bug in `mobile/src/games/*`.
 
 ---
 

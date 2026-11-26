@@ -491,4 +491,62 @@ describe("Wayfinder world build", () => {
     expect(b.all).toContain(b.today);
     expect(b.all).not.toContain(a.today);
   });
+
+  it("guards empty workspaces, round-robins notes, supports brake & parry, records cleared crates, and centers tall camY", () => {
+    // Empty workspace does not end on frame 1
+    const empty = new WayfinderSim({ width: 220, height: 1100, projects: [{ id: "e", name: "EMPTY", accent: "#2ec4b6", biome: "tropic", tasks: [], notes: [] }] });
+    expect(empty.camY).toBe((900 - 1100) / 2);
+    empty.down(100, 100);
+    empty.step();
+    expect(empty.state).toBe("sail");
+
+    // Round-robin keeps second project's notes even when first has 40 notes
+    const manyNotes = Array.from({ length: 40 }, (_, i) => ({ id: `a${i}`, title: `A${i}`, words: 100, links: [] }));
+    const twoProj = new WayfinderSim({
+      width: 220,
+      height: 320,
+      projects: [
+        { id: "p1", name: "ONE", accent: "#2ec4b6", biome: "tropic", tasks: [], notes: manyNotes },
+        { id: "p2", name: "TWO", accent: "#ff9e44", biome: "desert", tasks: [], notes: [{ id: "b0", title: "SECOND PROJ", words: 100, links: [] }] },
+      ],
+    });
+    expect(twoProj.islands.some((is) => is.title === "SECOND PROJ")).toBe(true);
+
+    // ArrowDown brakes the boat and bank() costs clock time + parry during opening prevents damage
+    const sim = new WayfinderSim({ width: 220, height: 320, projects: DEMO_ARCADE_PROJECTS });
+    sim.down(100, 100);
+    sim.boat.v = 1.5;
+    sim.setKey("ArrowDown", true);
+    sim.step();
+    expect(sim.boat.v).toBeLessThan(1.35);
+
+    const isle = sim.islands[0];
+    sim.land(isle);
+    const exp = sim.exp!;
+    exp.deck = ["shore", "ambush", "shrine"];
+    exp.step = 1;
+    exp.foe = 0;
+    exp.foeHp = 3;
+    exp.foeMax = 3;
+    exp.foeTurn = true;
+    exp.cool = 0;
+    exp.t = 32; // inside parry opening (28..54)
+    const hpBefore = sim.voyage.hp;
+    expect(sim.choose("a")).toBe(true);
+    expect(sim.voyage.hp).toBe(hpBefore);
+
+    exp.phase = "summary";
+    const clockBefore = sim.clock;
+    sim.bank();
+    expect(sim.clock).toBeGreaterThan(clockBefore);
+
+    // Harbour delivery records sim.cleared
+    const h = sim.harbours[0];
+    const crate = { title: "SHIP FEATURE", p: h.p!, pr: "high" as const, due: 120 };
+    sim.boat.cargo.push(crate);
+    sim.boat.x = h.x;
+    sim.boat.y = h.y;
+    sim.step();
+    expect(sim.cleared).toContain("SHIP FEATURE");
+  });
 });

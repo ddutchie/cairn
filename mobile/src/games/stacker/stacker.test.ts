@@ -101,4 +101,22 @@ describe("stacker", () => {
     // Top-left pixel is the ink outline.
     expect([px[0], px[1], px[2]]).toEqual([0x0a, 0x0f, 0x1e]);
   });
+
+  it("keeps slide speed independent of width, tracks stones separately from bonus score, and updates baseW on resize", () => {
+    const narrow = new StackerSim({ width: 180, height: 320, rand: mulberry32(2) });
+    const wide = new StackerSim({ width: 520, height: 320, rand: mulberry32(2) });
+    narrow.tap();
+    wide.tap();
+    expect(wide.speed).toBe(narrow.speed);
+
+    narrow.resize(520, 320);
+    expect(narrow.baseW).toBe(wide.baseW);
+
+    const s = new StackerSim({ width: 220, height: 320, labels: [{ label: "LATE", kind: "card", overdue: true }] });
+    s.tap();
+    s.mover!.x = s.top.x;
+    s.tap();
+    expect(s.stones).toBe(1);
+    expect(s.score).toBe(3);
+  });
 });

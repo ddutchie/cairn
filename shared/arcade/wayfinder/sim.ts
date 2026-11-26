@@ -15,6 +15,7 @@ import { clamp } from "../pixel/kinds";
 import { BAYER, BIOMES, fbm, fbmSampler, hash2, mulberry32, rgb, type BiomeName } from "../pixel/terrain";
 import {
   CHOICE_COOLDOWN,
+  EXPLORE_TIME_COST,
   KO_FRAMES,
   KO_PENALTY,
   MAX_SUPPLIES,
@@ -31,6 +32,7 @@ import {
   goldFor,
   inRect,
   isFight,
+  isFightOpening,
   kindAt,
   landRect,
   unlucky,
@@ -202,7 +204,13 @@ export function buildWorld(projects: ArcadeProject[]) {
     const a = (i / Math.max(1, all.length)) * Math.PI * 2 - Math.PI / 2;
     return { ...p, cx: WD / 2 + Math.cos(a) * 165, cy: HD / 2 + Math.sin(a) * 230 };
   });
-  const notes = projs.flatMap((p) => p.notes.map((n) => ({ n, p }))).slice(0, 36);
+  const notes: { n: ArcadeProject["notes"][number]; p: Proj }[] = [];
+  const maxNotes = Math.max(0, ...projs.map((p) => p.notes.length));
+  for (let k = 0; k < maxNotes && notes.length < 36; k++) {
+    for (const p of projs) {
+      if (k < p.notes.length && notes.length < 36) notes.push({ n: p.notes[k], p });
+    }
+  }
   const index = new Map(notes.map((x, i) => [x.n.id, i]));
   const linked = new Set<number>();
   const links = notes.map(({ n }, i) => {
@@ -465,6 +473,8 @@ export class WayfinderSim {
   delivered = 0;
   late = 0;
   charted = 0;
+  /** Delivered task titles this voyage, for the results card. */
+  cleared: string[] = [];
   shake = 0;
   flash = 0;
   calm = false;
@@ -582,7 +592,7 @@ export class WayfinderSim {
     const lx = this.boat.x + Math.sin(this.boat.a) * this.boat.v * 22;
     const ly = this.boat.y - Math.cos(this.boat.a) * this.boat.v * 30;
     this.camX = this.W >= WD ? Math.round((WD - this.W) / 2) : clamp(Math.round(lx - this.W / 2), 0, WD - this.W);
-    this.camY = clamp(Math.round(ly - this.H * 0.55), 0, HD - this.H);
+    this.camY = this.H >= HD ? Math.round((HD - this.H) / 2) : clamp(Math.round(ly - this.H * 0.55), 0, HD - this.H);
   }
 
   reset(): void {
@@ -591,6 +601,7 @@ export class WayfinderSim {
     this.delivered = 0;
     this.late = 0;
     this.charted = 0;
+    this.cleared = [];
     this.boat = { x: WD / 2, y: HD / 2 + 22, a: 0, v: 0, cargo: [] };
     this.crates = this.allCrates.map((c) => ({ ...c }));
     this.storms = this.stormTasks.map(({ t: st, p }, i) => {
@@ -698,7 +709,7 @@ export class WayfinderSim {
       this.state = "sail";
       return true;
     }
-    if (code === "ArrowLeft" || code === "KeyA" || code === "ArrowRight" || code === "KeyD" || code === "ArrowUp" || code === "KeyW") {
+    if (code === "ArrowLeft" || code === "KeyA" || code === "ArrowRight" || code === "KeyD" || code === "ArrowUp" || code === "KeyW" || code === "ArrowDown" || code === "KeyS") {
       this.keys[code] = down;
       return true;
     }
@@ -1086,8 +1097,10 @@ export class WayfinderSim {
             this.nextStep();
             return true;
           }
-          if (e.foeTurn) this.hurtCaptain("IT HIT BACK -1 HEART");
-          else this.say("HIT!", "#ff9a6b");
+          if (e.foeTurn) {
+            if (isFightOpening(e)) this.say("PARRIED!", "#8dff9a");
+            else this.hurtCaptain("IT HIT BACK -1 HEART");
+          } else this.say("HIT!", "#ff9a6b");
           e.foeTurn = !e.foeTurn;
           return true;
         }
@@ -1209,6 +1222,7 @@ export class WayfinderSim {
   bank(): void {
     const e = this.exp;
     if (this.state !== "explore" || !e || e.phase !== "summary") return;
+    this.clock = Math.min(DAY_FRAMES, this.clock + EXPLORE_TIME_COST);
     const is = this.islands[e.isleIndex];
     this.addScore(e.gold + e.bonus + (e.orphan ? 60 : 30));
     for (const r of e.relics) applyRelic(this.voyage, r);
@@ -1446,7 +1460,9 @@ export class WayfinderSim {
       if (!this.calm && this.t % 20 === 0) this.shake = 2;
     }
     const throttle = !!(this.steer || keyDrive);
-    this.boat.v += ((throttle ? top : 0) - this.boat.v) * 0.06;
+    const keyBrake = !!(this.keys.ArrowDown || this.keys.KeyS);
+    if (keyBrake) this.boat.v *= 0.88;
+    else this.boat.v += ((throttle ? top : 0) - this.boat.v) * 0.06;
     const nx = this.boat.x + Math.sin(this.boat.a) * this.boat.v;
     const ny = this.boat.y - Math.cos(this.boat.a) * this.boat.v;
     const no = (ny | 0) * WD + (nx | 0);
@@ -1487,6 +1503,7 @@ export class WayfinderSim {
           const isLate = this.clock > this.dueFrame(c);
           this.delivered++;
           if (isLate) this.late++;
+          this.cleared.push(c.title);
           this.addScore(isLate ? 50 : 100);
           this.pop(isLate ? "LATE" : "DELIVERED", c.title, isLate ? "#ff9a6b" : "#8dff9a");
           this.events.push(isLate ? "late" : "deliver");
@@ -1507,7 +1524,8 @@ export class WayfinderSim {
       else if (this.rand() < 0.006) s.bolt = 8;
     }
 
-    if (this.clock >= DAY_FRAMES || (!this.crates.length && !this.boat.cargo.length && this.islands.every((is) => is.explored))) {
+    const hasObjectives = this.islands.length > 0 || this.cargoTotal > 0;
+    if (this.clock >= DAY_FRAMES || (hasObjectives && !this.crates.length && !this.boat.cargo.length && this.islands.every((is) => is.explored))) {
       this.state = "log";
       this.stateT = 0;
       this.steer = null;

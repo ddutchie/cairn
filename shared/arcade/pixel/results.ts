@@ -13,3 +13,8 @@ export function matchCleared(titles: readonly string[], ids: ReadonlyMap<string,
     return id ? { title, id } : { title };
   });
 }
+
+/** True only when the whole run is over (suppressing mid-run board-clear overlays such as Breakout's). */
+export function isRunOver(sim: { state?: string; runEnded?: boolean }): boolean {
+  return sim.runEnded ?? (sim.state === "over" || sim.state === "win");
+}

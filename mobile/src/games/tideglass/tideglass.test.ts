@@ -12,6 +12,7 @@ import {
   H_SCALE,
   LIGHTHOUSE_POS,
   LIP_MARGIN,
+  loopClock,
   MOVE_F,
   MOVE_GRACE,
   sameShelf,
@@ -632,5 +633,33 @@ describe("TideglassSim", () => {
     expect(renderer.draw()).toBe(4);
     renderer.resize(520, 320);
     expect(renderer.draw()).toBe(5);
+  });
+
+  it("fast-forwards to the next beat with waitToNextBeat, recovers late beacon shards at ebb, and restarts dawn cleanly", () => {
+    const sim = new TideglassSim({ width: 180, height: 320, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
+    expect(loopClock(CYCLE_FRAMES)).toBe("12:00");
+    sim.down(90, 160);
+    const t0 = sim.cycleTick;
+    expect(sim.waitToNextBeat()).toBe(true);
+    expect(sim.cycleTick).toBeGreaterThan(t0);
+    // Advance straight to ebb and still award beacon shard on full lamp crank
+    sim.advanceClock(CYCLE_FRAMES);
+    expect(sim.phase).toBe("ebb");
+    expect(sim.dayEnded).toBe(true);
+    sim.lampCrank = 3;
+    sim.advanceClock(0);
+    expect(sim.beaconHeld).toBe(true);
+    expect(sim.secrets.has("lit-beacon")).toBe(true);
+    // Narrow touch act button must not overlap hop button
+    const act = sim.actButtonRect();
+    const hop = sim.hopButtonRect();
+    expect(act.x + act.w).toBeLessThanOrEqual(hop.x);
+    // Explicit dawn retry advances loop while preserving knowledge & shards
+    const shards = sim.shards;
+    expect(sim.restartDay()).toBe(true);
+    expect(sim.loop).toBe(2);
+    expect(sim.cycleTick).toBe(0);
+    expect(sim.phase).toBe("calm");
+    expect(sim.shards).toBe(shards);
   });
 });

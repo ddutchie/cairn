@@ -207,7 +207,7 @@ export class TaskForceSim {
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
     this.levels = spec.levels?.length ? spec.levels : spec.projects?.length ? buildTaskForceLevels(spec.projects) : DEMO_LEVELS;
-    this.rand = spec.rand ?? mulberry32(spec.seed ?? 1337);
+    this.rand = spec.rand ?? mulberry32(spec.seed ?? ((Date.now() ^ 0x517cc1b7) >>> 0));
     this.cloudSprites = Array.from({ length: CLOUD_SPRITES }, () => makeCloud(this.rand));
     const lv0 = this.levels[0];
     this.terrain = new Terrain(this.W, lv0.biome, 3);
@@ -543,8 +543,11 @@ export class TaskForceSim {
           }
         } else {
           if (++e.mt < 50) e.ang += angDiff(this.aimAt(e.x, e.y), e.ang) * 0.08;
+          // Keep diving ships moving downward within screen bounds so they don't exit upwards/sideways to endlessly re-queue.
+          const offset = clamp(angDiff(Math.PI, e.ang), -1.15, 1.15);
+          e.ang = Math.PI - offset;
           const sp = 2.1 * L;
-          e.x += Math.sin(e.ang) * sp;
+          e.x = clamp(e.x + Math.sin(e.ang) * sp, 12, this.W - 12);
           e.y -= Math.cos(e.ang) * sp;
         }
         break;
@@ -643,9 +646,10 @@ export class TaskForceSim {
       if (--this.spawnT <= 0 && this.queue.length) this.spawnT = this.spawnWave() / (1 + this.loop * 0.25);
       if (!this.queue.length && !this.enemies.length) this.spawnBoss();
     }
-    if ((this.state === "play" || this.state === "boss") && --this.noteT <= 0 && this.noteQ.length) {
-      this.pickups.push({ x: this.rr(20, this.W - 20), y: this.hudTop - 10, ang: 0, title: this.noteQ.shift()! });
-      this.noteT = this.rr(420, 620);
+    if ((this.state === "play" || this.state === "boss") && --this.noteT <= 0) {
+      const title = this.noteQ.length ? this.noteQ.shift()! : "SUPPLY DROP";
+      this.pickups.push({ x: this.rr(20, this.W - 20), y: this.hudTop - 10, ang: 0, title });
+      this.noteT = this.noteQ.length ? this.rr(420, 620) : this.rr(540, 720);
     }
 
     for (const e of this.enemies) this.updEnemy(e);
@@ -746,7 +750,7 @@ export class TaskForceSim {
         }
       }
       const boss = this.boss;
-      if (!b.dead && boss && !boss.dying && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r) {
+      if (!b.dead && boss && !boss.dying && boss.sway > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r) {
         b.dead = true;
         boss.hp--;
         boss.flash = 3;
@@ -767,12 +771,18 @@ export class TaskForceSim {
           this.hitPlayer();
         }
       }
-      for (const e of this.enemies) {
-        if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) < e.r + 5) {
-          e.hp -= 3;
-          e.flash = 3;
+      if (p.inv === 0) {
+        for (const e of this.enemies) {
+          if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) < e.r + 5) {
+            e.hp -= 3;
+            e.flash = 3;
+            this.hitPlayer();
+            if (e.hp <= 0) this.killEnemy(e);
+            break;
+          }
+        }
+        if (this.boss && !this.boss.dying && this.boss.sway > 0 && Math.hypot(this.boss.x - p.x, this.boss.y - p.y) < this.boss.r + 5) {
           this.hitPlayer();
-          if (e.hp <= 0) this.killEnemy(e);
         }
       }
     }

@@ -97,21 +97,23 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
         }
       }
     }
+    const cell = lay.cell, scale = cell / CELL;
     for (let i = 0; i < 3; i++) {
       const x0 = Math.round((i * W) / 3);
       const x1 = Math.round(((i + 1) * W) / 3);
-      fill(x0, lay.topY, x1 - x0, CORE_GY * CELL, theme.cols[i % 2]);
+      fill(x0, lay.topY, x1 - x0, CORE_GY * cell, theme.cols[i % 2]);
     }
     for (let r = 0; r < CORE_GY; r++) {
       for (let c = lay.minC; c <= lay.maxC; c++) {
-        if (canBuildCore(c, r, s.flow)) fill(lay.coreX + c * CELL + 6, lay.topY + r * CELL + 6, 1, 1, "#26304d");
+        if (canBuildCore(c, r, s.flow)) fill(lay.coreX + c * cell + Math.floor(cell / 2), lay.topY + r * cell + Math.floor(cell / 2), 1, 1, "#26304d");
       }
     }
+    const pad = Math.max(4, Math.round(5 * scale));
     for (const { a, b } of FLOWS[s.flow].segments) {
-      const ax = a.x + lay.coreX, ay = a.y + lay.topY;
-      const bx = b.x + lay.coreX, by = b.y + lay.topY;
-      const x0 = Math.min(ax, bx) - 5, y0 = Math.min(ay, by) - 5;
-      const rw = Math.abs(bx - ax) + 10, rh = Math.abs(by - ay) + 10;
+      const ax = a.x * scale + lay.coreX, ay = a.y * scale + lay.topY;
+      const bx = b.x * scale + lay.coreX, by = b.y * scale + lay.topY;
+      const x0 = Math.min(ax, bx) - pad, y0 = Math.min(ay, by) - pad;
+      const rw = Math.abs(bx - ax) + pad * 2, rh = Math.abs(by - ay) + pad * 2;
       fill(x0 - 1, y0 - 1, rw + 2, rh + 3, "#0b1020");
       fill(x0, y0, rw, rh, theme.lane);
       fill(x0, y0, rw, 1, theme.edge);
@@ -123,7 +125,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
         fill(p.x + lx * cs - ly * sn, p.y + lx * sn + ly * cs, 1, 1, theme.arrow);
       }
     }
-    const deadY = lay.topY + CORE_GY * CELL - 2;
+    const deadY = lay.topY + CORE_GY * cell - 2;
     fill(0, deadY, W, 2, "#3a1424");
     for (let x = 0; x < W; x += 4) fill(x, deadY, 2, 1, "#ff3d6e");
 
@@ -155,29 +157,31 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     const showPreview = s.cursor && s.state !== "title" && s.cursor.y < lay.shopY && (s.inputMode === "pointer" || s.dragging);
     if (showPreview && s.cursor) {
-      const c = Math.floor((s.cursor.x - lay.coreX) / CELL);
-      const r = Math.floor((s.cursor.y - lay.topY) / CELL);
+      const cell = lay.cell, scale = cell / CELL, half = Math.round(cell / 2);
+      const c = Math.floor((s.cursor.x - lay.coreX) / cell);
+      const r = Math.floor((s.cursor.y - lay.topY) / cell);
       if (c >= lay.minC && c <= lay.maxC && r >= 0 && r < CORE_GY) {
         const tw = s.tagAt(c, r);
-        const cx = lay.coreX + c * CELL;
-        const cy = lay.topY + r * CELL;
+        const cx = lay.coreX + c * cell;
+        const cy = lay.topY + r * cell;
         if (tw) {
           const tg = TAGS.find((t) => t.id === tw.id)!;
           const nextLvl = Math.min(2, tw.lvl + 1);
-          const nextRange = tg.range * (1 + nextLvl * 0.15);
+          const nextRange = tg.range * scale * (1 + nextLvl * 0.15);
           const cost = Math.round(tg.cost * (tw.lvl + 1) * 0.8);
           const ok = tw.lvl < 2 && s.focus >= cost;
-          this.strokeRect(cx, cy, CELL, CELL, ok ? "#fff2a0" : "#ff5e8a");
-          this.circle(cx + 6, cy + 6, nextRange, ok ? tg.c : "#ff5e8a", 0.14);
-          this.circle(cx + 6, cy + 6, nextRange, ok ? "#fff2a0" : "#ff5e8a", 0.45, true);
+          this.strokeRect(cx, cy, cell, cell, ok ? "#fff2a0" : "#ff5e8a");
+          this.circle(cx + half, cy + half, nextRange, ok ? tg.c : "#ff5e8a", 0.14);
+          this.circle(cx + half, cy + half, nextRange, ok ? "#fff2a0" : "#ff5e8a", 0.45, true);
         } else if (canBuildCore(c, r, s.flow)) {
           const tg = TAGS[s.picked];
           const ok = s.focus >= tg.cost;
-          this.strokeRect(cx, cy, CELL, CELL, ok ? "#8dff9a" : "#ff5e8a");
-          this.circle(cx + 6, cy + 6, tg.range, ok ? tg.c : "#ff5e8a", 0.14);
-          this.circle(cx + 6, cy + 6, tg.range, ok ? "#8dff9a" : "#ff5e8a", 0.45, true);
+          const rng = tg.range * scale;
+          this.strokeRect(cx, cy, cell, cell, ok ? "#8dff9a" : "#ff5e8a");
+          this.circle(cx + half, cy + half, rng, ok ? tg.c : "#ff5e8a", 0.14);
+          this.circle(cx + half, cy + half, rng, ok ? "#8dff9a" : "#ff5e8a", 0.45, true);
         } else {
-          this.strokeRect(cx, cy, CELL, CELL, "#ff5e8a");
+          this.strokeRect(cx, cy, cell, cell, "#ff5e8a");
         }
       }
     }
@@ -304,8 +308,11 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.text(String(tg.cost), x + pad + 17, lay.shopY + 20, can ? "#fff2a0" : "#59607a", 1, null);
     });
 
+    if (s.state === "intro") {
+      this.pill(s.startWaveBtnRect(), s.inputMode === "pointer" ? "START WAVE (SPACE)" : "START WAVE", { active: true, fg: "#8dff9a", border: "#8dff9a" });
+    }
     const cy = lay.topY + 90;
-    if (s.toast) this.textC(s.toast.s, s.W / 2, lay.shopY - 10, "#ffffff");
+    if (s.toast) this.textC(s.toast.s, s.W / 2, s.state === "intro" ? lay.shopY - 26 : lay.shopY - 10, "#ffffff");
     if (s.state === "over" || s.state === "win") {
       this.band(cy - 10, 74, 0.75);
       if (s.state === "win") {

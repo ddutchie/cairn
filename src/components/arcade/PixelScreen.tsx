@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
+import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { storage } from "@/lib/storage";
 import { playEvents } from "./sound";
 import { clearedTasks, type ClearedTask } from "./results";
@@ -130,7 +131,7 @@ export function PixelScreen({
         playEvents(game.sim.events);
         acc -= STEP;
       }
-      const over = game.sim.state === "over" || game.sim.state === "win";
+      const over = isRunOver(game.sim);
       if (over !== ended) {
         ended = over;
         const titles = over && game.sim.cleared?.length ? clearedTasks(game.sim.cleared, data) : [];

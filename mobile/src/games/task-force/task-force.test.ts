@@ -167,4 +167,48 @@ describe("sim", () => {
     });
     expect(kinds).toEqual(["review", "deadline", "creep"]);
   });
+
+  it("blocks invulnerable ramming, shields entering bosses, clamps medium dives, and drops supplies with 0 notes", () => {
+    const sim = new TaskForceSim({ width: 180, height: 320, levels: [{ ...level, notes: [] }], rand: mulberry32(7) });
+    sim.tap();
+    for (let i = 0; i < 160; i++) sim.step();
+    expect(sim.state).toBe("play");
+
+    // Invulnerable player does NOT ram-damage enemies
+    sim.player.inv = 50;
+    const foe = { task: { title: "e", priority: "low" as const }, pr: "low" as const, x: sim.player.x, x0: sim.player.x, y: sim.player.y, hp: 2, r: 7, t: 0, ang: Math.PI, flash: 0, ft: 99, ph: 0, mode: 1, mt: 0, ty: 80 };
+    sim.enemies.push(foe);
+    sim.step();
+    expect(foe.hp).toBe(2);
+
+    // Medium diving foe stays inside screen X and moving downward
+    const med = { task: { title: "m", priority: "medium" as const }, pr: "medium" as const, x: 175, x0: 175, y: 120, hp: 2, r: 8, t: 10, ang: Math.PI * 0.2, flash: 0, ft: 99, ph: 0, mode: 1, mt: 5, ty: 80 };
+    sim.enemies = [med];
+    sim.step();
+    expect(med.x).toBeLessThanOrEqual(sim.W - 12);
+    expect(med.y).toBeGreaterThan(120);
+
+    // Zero-note levels still spawn periodic SUPPLY DROP pickups
+    sim.noteT = 1;
+    sim.step();
+    expect(sim.pickups.some((p) => p.title === "SUPPLY DROP")).toBe(true);
+
+    // Boss ignores bullets during entrance (sway === 0), and damages on body contact once settled (sway > 0)
+    sim.enemies = [];
+    sim.boss = { kind: "review", x: 90, y: 30, hp: 50, max: 50, t: 0, sway: 0, ang: Math.PI, flash: 0, r: 17, dying: 0 };
+    sim.state = "boss";
+    sim.pbul.push({ x: 90, y: 30, vx: 0, vy: -5 });
+    sim.step();
+    expect(sim.boss.hp).toBe(50);
+
+    sim.boss.y = sim.hudTop + 50;
+    sim.step();
+    expect(sim.boss.sway).toBeGreaterThan(0);
+    sim.player.inv = 0;
+    sim.player.x = sim.player.tx = sim.boss.x;
+    sim.player.y = sim.player.ty = sim.boss.y;
+    const livesBefore = sim.lives;
+    sim.step();
+    expect(sim.lives).toBe(livesBefore - 1);
+  });
 });

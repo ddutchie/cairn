@@ -53,7 +53,7 @@ export const TAGS: TagDef[] = [
   { id: "quick", name: "#QUICK", c: "#7cc46a", l: "#e9ff9a", cost: 10, range: 30, rate: 16, dmg: 1, blurb: "FAST" },
   { id: "bug", name: "#BUG", c: "#c45aa8", l: "#ffd2f0", cost: 15, range: 28, rate: 36, dmg: 0.6, slow: 80, blurb: "SLOWS" },
   { id: "focus", name: "#FOCUS", c: "#5b8dd6", l: "#c7e4ff", cost: 25, range: 62, rate: 70, dmg: 7, blurb: "LONG" },
-  { id: "batch", name: "#BATCH", c: "#e3a23b", l: "#fff0a8", cost: 30, range: 34, rate: 64, dmg: 3, splash: 16, blurb: "SPLASH" },
+  { id: "batch", name: "#BATCH", c: "#e3a23b", l: "#fff0a8", cost: 30, range: 34, rate: 64, dmg: 3, splash: 26, blurb: "SPLASH" },
 ];
 
 export const CARD_MODELS: Record<Priority, Model> = Object.fromEntries(
@@ -145,39 +145,42 @@ export interface BoardLayout extends BoardColumnsLayout {
   topY: number;
   shopY: number;
   shopH: number;
+  cell: number;
 }
 
-export function boardLayout(w: number, hudLeft = 0, hudRight = 0): BoardColumnsLayout {
-  const usableW = Math.max(CORE_GX * CELL, w - hudLeft - hudRight);
-  const coreX = Math.floor(hudLeft + (usableW - CORE_GX * CELL) / 2);
-  const minC = Math.max(-Math.floor((coreX - hudLeft) / CELL), -Math.floor(coreX / CELL)) || 0;
-  const maxC = CORE_GX - 1 + Math.floor((w - hudRight - coreX - CORE_GX * CELL) / CELL);
+export function boardLayout(w: number, hudLeft = 0, hudRight = 0, cell = CELL): BoardColumnsLayout {
+  const usableW = Math.max(CORE_GX * cell, w - hudLeft - hudRight);
+  const coreX = Math.floor(hudLeft + (usableW - CORE_GX * cell) / 2);
+  const minC = Math.max(-Math.floor((coreX - hudLeft) / cell), -Math.floor(coreX / cell)) || 0;
+  const maxC = CORE_GX - 1 + Math.floor((w - hudRight - coreX - CORE_GX * cell) / cell);
   const shopW = Math.min(MAX_SHOP_W, Math.floor(usableW / TAGS.length));
   const shopX0 = Math.round(hudLeft + (usableW - shopW * TAGS.length) / 2);
   return { coreX, minC, maxC, shopW, shopX0 };
 }
 
 export function fullBoardLayout(w: number, H: number, hudTop = 0, hudBottom = 0, hudLeft = 0, hudRight = 0, shopH = 32): BoardLayout {
-  const cols = boardLayout(w, hudLeft, hudRight);
-  const topY = Math.max(26, hudTop + 22);
+  const topY = Math.max(22, hudTop + 20);
   const shopY = H - hudBottom - shopH;
-  return { ...cols, topY, shopY, shopH };
+  const cell = clamp(Math.floor((shopY - topY) / CORE_GY), 8, CELL);
+  const cols = boardLayout(w, hudLeft, hudRight, cell);
+  return { ...cols, topY, shopY, shopH, cell };
 }
 
-export function alongFlow(d: number, lay: Pick<BoardLayout, "coreX" | "topY">, flow = 0): { x: number; y: number; dir: number } {
+export function alongFlow(d: number, lay: Pick<BoardLayout, "coreX" | "topY"> & { cell?: number }, flow = 0): { x: number; y: number; dir: number } {
+  const scale = (lay.cell ?? CELL) / CELL;
   let rem = d;
   const { segments } = FLOWS[flow];
   for (const g of segments) {
     if (rem <= g.len) {
       const f = rem / g.len;
       return {
-        x: lay.coreX + g.a.x + (g.b.x - g.a.x) * f,
-        y: lay.topY + g.a.y + (g.b.y - g.a.y) * f,
+        x: lay.coreX + (g.a.x + (g.b.x - g.a.x) * f) * scale,
+        y: lay.topY + (g.a.y + (g.b.y - g.a.y) * f) * scale,
         dir: Math.atan2(g.b.x - g.a.x, -(g.b.y - g.a.y)),
       };
     }
     rem -= g.len;
   }
   const e = segments[segments.length - 1].b;
-  return { x: lay.coreX + e.x, y: lay.topY + e.y, dir: Math.PI };
+  return { x: lay.coreX + e.x * scale, y: lay.topY + e.y * scale, dir: Math.PI };
 }

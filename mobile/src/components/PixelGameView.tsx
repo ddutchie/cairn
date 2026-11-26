@@ -3,7 +3,7 @@ import { GamePauseContext } from "@/components/game-pause";
 import { RunResultsCard } from "@/components/RunResultsCard";
 import { listClearedTasks } from "@/db/arcade-results";
 import { playArcadeSound, releaseArcadeSounds } from "@/games/pixel/arcade-audio";
-import type { ClearedTask } from "@cairn/shared/arcade/pixel/results";
+import { isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { useRouter } from "expo-router";
 import { AppState, PanResponder, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
 import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
@@ -178,7 +178,7 @@ function Host<E extends string>({
         }
         game.events.length = 0;
       }
-      const over = game.state === "over" || game.state === "win";
+      const over = isRunOver(game);
       if (over !== ended) {
         ended = over;
         let found: ClearedTask[] = [];
