@@ -8,6 +8,11 @@ import {
   CLIFFS,
   CYCLE_FRAMES,
   isSea,
+  GLASS_COUNT,
+  GLASS_PER_TIER,
+  RAMP_LENGTH,
+  levelOf,
+  lipY,
   CULPRIT_DOCK,
   DOCK_POS,
   MOVE_F,
@@ -69,54 +74,79 @@ describe("TideglassSim", () => {
     expect(sim.dayEnded).toBe(true);
   });
 
-  it("blocks climbing the cliff off-trail but lets the descent through", () => {
+  const [first] = CLIFFS;
+  const canyon = (first.gap0 + first.gap1) / 2;
+
+  /** Holds one arrow for a while and reports where the Wick ends up. */
+  const hold = (sim: TideglassSim, key: "ArrowUp" | "ArrowDown", frames: number): number => {
+    sim.setKey(key, true);
+    for (let i = 0; i < frames; i++) sim.step();
+    sim.setKey(key, false);
+    return sim.wick.y;
+  };
+  const put = (sim: TideglassSim, x: number, y: number): void => {
+    Object.assign(sim.wick, { x, y, z: heightAt(x, y), vz: 0, air: 0 });
+  };
+
+  it("stops walkers at a cliff both ways; the canyon goes through", () => {
     const sim = startSim();
-    // Below the first cliff, off the pass: pushing north goes nowhere.
-    sim.wick.x = 200;
-    sim.wick.y = 338;
-    sim.step();
-    sim.setKey("ArrowUp", true);
-    for (let i = 0; i < 30; i++) sim.step();
-    sim.setKey("ArrowUp", false);
-    expect(sim.wick.y).toBeGreaterThanOrEqual(330);
-    // Through the pass the trail climbs.
-    sim.wick.x = 530;
-    sim.wick.y = 338;
-    sim.step();
-    sim.setKey("ArrowUp", true);
-    for (let i = 0; i < 40; i++) sim.step();
-    sim.setKey("ArrowUp", false);
-    expect(sim.wick.y).toBeLessThan(330);
+    put(sim, 120, 250);
+    expect(levelOf(sim.wick.x, hold(sim, "ArrowDown", 90))).toBe(0);
+    put(sim, 120, 340);
+    expect(levelOf(sim.wick.x, hold(sim, "ArrowUp", 90))).toBe(1);
+    put(sim, canyon, 190);
+    expect(hold(sim, "ArrowDown", 90)).toBeGreaterThan(first.y);
+    expect(hold(sim, "ArrowUp", 120)).toBeLessThan(first.y - RAMP_LENGTH);
   });
 
-  it("treats cliffs as one-way: drops fall south, climbs need the pass", () => {
-    const sim = startSim();
-    expect(sim.canStep(200, 338, 200, 322)).toBe(false);
-    expect(sim.canStep(200, 322, 200, 338)).toBe(true);
-    expect(sim.canStep(530, 338, 530, 322)).toBe(true);
-  });
-
-  it("routes paths around the cliff through the pass", () => {
-    const sim = startSim();
-    const path = sim.findPath(200, 360, 200, 300);
-    expect(path.length).toBeGreaterThan(0);
-    // Walk it: the wick gets over the wall, never crossing it off-pass.
-    sim.wick.x = 200;
-    sim.wick.y = 360;
-    sim.step();
-    sim.walkPath = sim.findPath(200, 360, 200, 300);
-    let prev = { x: sim.wick.x, y: sim.wick.y };
-    for (let i = 0; i < 600 && sim.walkPath.length; i++) {
-      sim.step();
-      const cur = { x: sim.wick.x, y: sim.wick.y };
-      if (prev.y >= 330 && cur.y < 330 && cur.x >= 140 && cur.x <= 700) {
-        // A northward wall crossing must happen inside a pass gap.
-        expect(cur.x).toBeGreaterThanOrEqual(465);
-        expect(cur.x).toBeLessThanOrEqual(595);
+  it("cannot reach the shore by holding downhill and hopping", () => {
+    for (let x = 40; x < WORLD_W - 40; x += 40) {
+      const sim = startSim();
+      put(sim, x, 150);
+      sim.setKey("ArrowDown", true);
+      for (let i = 0; i < 900; i++) {
+        sim.setKey("KeyJ", i % 40 < 30);
+        sim.step();
       }
-      prev = cur;
+      // Standing in a canyon's line carries you one ledge down, never to the bottom.
+      expect(levelOf(sim.wick.x, sim.wick.y)).toBeLessThanOrEqual(1);
     }
-    expect(sim.wick.y).toBeLessThan(330);
+  });
+
+  it("drops each cliff by its own canyon, alternating sides", () => {
+    for (let i = 1; i < CLIFFS.length; i++) {
+      const a = CLIFFS[i - 1], b = CLIFFS[i];
+      expect(Math.abs((a.gap0 + a.gap1) / 2 - (b.gap0 + b.gap1) / 2)).toBeGreaterThan(300);
+    }
+    for (const c of CLIFFS) expect(heightAt(100, c.y - 40) - heightAt(100, c.y + 40)).toBeGreaterThan(0.5);
+  });
+
+  it("lets a patched oilskin glide off a cliff, but never up one", () => {
+    const sim = startSim();
+    const jumpOff = (): number => {
+      put(sim, 120, 255);
+      sim.setKey("ArrowDown", true);
+      sim.setKey("KeyJ", true);
+      for (let i = 0; i < 70; i++) sim.step();
+      sim.setKey("ArrowDown", false);
+      sim.setKey("KeyJ", false);
+      return levelOf(sim.wick.x, sim.wick.y);
+    };
+    expect(jumpOff()).toBe(0);
+    sim.glass = GLASS_PER_TIER;
+    expect(jumpOff()).toBe(1);
+    expect(sim.canStep(120, 300, 120, 250, false, true)).toBe(false);
+  });
+
+  it("can walk to every piece of sea glass and every place", () => {
+    const sim = startSim();
+    const spots = [...sim.pickups.filter((p) => p.kind !== "shard"), MILL_POS, RADIO_POS, HUT_POS, VAULT_POS, DOCK_POS];
+    for (const spot of spots) {
+      const path = sim.findPath(SUMMIT_START.x, SUMMIT_START.y, spot.x, spot.y);
+      const end = path[path.length - 1];
+      expect(Math.hypot(end.x - spot.x, end.y - spot.y)).toBeLessThan(24);
+    }
+    expect(sim.pickups.filter((p) => p.kind === "glass")).toHaveLength(GLASS_COUNT);
   });
 
   it("walks islanders along the trail instead of through cliffs", () => {
@@ -129,11 +159,11 @@ describe("TideglassSim", () => {
         expect(n.x).toBeGreaterThanOrEqual(10);
         expect(n.x).toBeLessThanOrEqual(WORLD_W + 60);
         const p = prev.get(n.id)!;
+        // A cliff is only ever crossed inside its canyon.
         for (const c of CLIFFS) {
-          // A northward wall crossing must happen inside a pass gap.
-          if (p.y >= c.y && n.y < c.y && n.x >= c.x0 && n.x <= c.x1) {
-            expect(n.x).toBeGreaterThanOrEqual(c.gap0 - 5);
-            expect(n.x).toBeLessThanOrEqual(c.gap1 + 5);
+          if (p.y < lipY(c, p.x) !== n.y < lipY(c, n.x)) {
+            expect(n.x).toBeGreaterThanOrEqual(c.gap0 - 2);
+            expect(n.x).toBeLessThanOrEqual(c.gap1 + 2);
           }
         }
         prev.set(n.id, { x: n.x, y: n.y });

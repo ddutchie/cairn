@@ -7,22 +7,25 @@ import { makeModel, type Model } from "../pixel/models";
 
 const INKY = "#0a0f1e";
 
-/** The Wick: oilskin tender with brass tideglass lens on the chest. */
-export const WICK_MODEL: Model = makeModel(9, 9, 13, (x, y, z) => {
-  const cx = 4, cy = 4;
-  const dx = Math.abs(x - cx), dy = Math.abs(y - cy);
-  if (z < 2) return dx <= 1 && dy <= 1 ? "#3a2416" : null;
+/** The Wick: yellow oilskin and wide sou'wester, red scarf, dark legs, so it reads from behind on any ground. */
+export const WICK_MODEL: Model = makeModel(11, 11, 14, (x, y, z) => {
+  const dx = Math.abs(x - 5), dy = Math.abs(y - 5);
+  if (z < 3) return (dx === 1 || dx === 2) && dy <= 1 ? (z === 0 ? "#2a1a10" : "#26333f") : null;
   if (z < 8) {
-    if (dx > 2 || dy > 2) return null;
-    if (z === 5 && dx <= 1 && y === cy) return "#fff2a0";
-    return dx === 2 ? "#14343a" : "#1f5a63";
+    // A coat that flares at the hem, with a dark seam down the back.
+    const half = z < 5 ? 3 : 2;
+    if (dx > half || dy > (z < 5 ? 2 : 1)) return null;
+    if (dx === 0) return "#c98a12";
+    return z === 3 ? "#e0a21c" : "#ffcb2e";
   }
+  if (z === 8) return dx <= 2 && dy <= 2 ? "#d8432f" : null;
   if (z < 11) {
     if (dx > 2 || dy > 2) return null;
-    if (y === cy - 2 && dx <= 1 && z === 9) return "#f0c8a0";
-    return z === 10 ? "#e8a33d" : "#245a63";
+    return y === 3 ? "#f0c8a0" : "#5a3a24";
   }
-  return z === 11 && dx <= 1 && dy <= 1 ? "#e8a33d" : null;
+  if (z === 11) return dx + dy <= 6 && dx <= 4 && dy <= 4 ? "#ffd84a" : null;
+  if (z === 12) return dx <= 2 && dy <= 2 ? "#ffcb2e" : null;
+  return dx <= 1 && dy <= 1 ? "#e0a21c" : null;
 });
 
 /** Lighthouse: striped tower with lamp room (beam drawn live). */

@@ -49,6 +49,14 @@ import {
   WORLD_W,
   SEA_LEVEL,
   TRAIL,
+  CLIFFS,
+  levelOf,
+  lipY,
+  inButtress,
+  BUTTRESS_WIDTH,
+  BUTTRESS_INSET,
+  RAMP_LENGTH,
+  rampAt,
   altZone,
   heightAt,
   onCauseway,
@@ -58,7 +66,7 @@ import {
 } from "./sim";
 
 /** World-Z units per height ledge (0..3.2 ledges => 0..115 Z units). */
-const H_SCALE = 36;
+const H_SCALE = 70;
 const GRID_STEP = 16;
 
 const CLOUD_MODEL = makeModel(9, 5, 4, (x, y, z) => {
@@ -118,6 +126,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly sim: TideglassSim;
   private fb: Framebuffer3D;
   private lastCam: Cam3D | null = null;
+  /** 0..1: how far the camera has climbed to see over a cliff behind the Wick. */
+  private lift = 0;
 
   private readonly wickMesh: Mesh3D;
   private readonly lightMesh: Mesh3D;
@@ -165,7 +175,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     const landmarks = [LIGHTHOUSE_POS, MILL_POS, RADIO_POS, HUT_POS, VAULT_POS, DOCK_POS, FLAT_POS];
     const clearSpot = (x: number, y: number): boolean =>
-      trailDist(x, y) > 24 && landmarks.every((p) => Math.hypot(x - p.x, y - p.y) > 42);
+      trailDist(x, y) > 24 && rampAt(x, y) < 0 && !inButtress(x, y) && levelOf(x, y - 14) === levelOf(x, y + 14) && landmarks.every((p) => Math.hypot(x - p.x, y - p.y) > 42);
     const trees: [number, number][] = [];
     for (let i = 0; i < 140 && trees.length < 56; i++) {
       const tx = 70 + Math.floor(hash2(i, 11, 7) * (WORLD_W - 140));
@@ -218,7 +228,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const wz = Math.max(hGround, s.wick.z) * H_SCALE;
     const jx = s.shake > 0 && !s.calm ? (s.rand() * 2 - 1) * s.shake * 1.4 : 0;
     const jz = s.shake > 0 && !s.calm ? (s.rand() * 2 - 1) * s.shake * 0.8 : 0;
-    const eye = { x: s.wick.x + 14 + jx, y: s.wick.y - 118, z: wz + 96 + jz };
+    // Just under a cliff the camera rises and closes in, to see over the edge.
+    let want = 0;
+    for (let d = 16; d <= 118; d += 6) {
+      const rise = heightAt(s.wick.x, s.wick.y - d) * H_SCALE - wz;
+      if (rise > 20) want = Math.max(want, clamp((((rise + 4) * 118) / d - 86) / 130, 0, 1));
+    }
+    this.lift += (want - this.lift) * (this.lastCam ? 0.12 : 1);
+    const eye = { x: s.wick.x + 14 + jx, y: s.wick.y - 118 + this.lift * 40, z: wz + 96 + this.lift * 130 + jz };
     const target = { x: s.wick.x, y: s.wick.y + 42, z: wz + 10 };
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 55, 8, 860);
   }
@@ -402,10 +419,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       // Wet sand and surf where the island meets the sea.
       [cr, cg, cb] = hash2(Math.floor(cx / 6), Math.floor(cy / 6), 5) > 0.55 ? [236, 244, 246] : [168, 152, 112];
     } else if (nz < 0.78) {
-      // Steep: bare rock, warmer low down, slate up high, banded by strata.
-      const band = (Math.floor(cz / 7) & 1) === 0 ? 1 : 0.9;
+      // Steep: bare rock, warmer low down, slate up high, in uneven columns.
+      const band = 0.84 + hash2(Math.floor(cx / 16), Math.floor(cy / 48), 31) * 0.28;
       const [r0, g0, b0] = zone === "FOREST" ? [110, 88, 70] : zone === "SHORE" ? [150, 124, 92] : [92, 100, 122];
       [cr, cg, cb] = [r0 * band, g0 * band, b0 * band];
+    } else if (CLIFFS.some((c) => (cx < c.gap0 - 8 || cx > c.gap1 + 8) && lipY(c, cx) - cy > 0 && lipY(c, cx) - cy < 24)) {
+      // Bare rock along the lip, so a drop reads from the ledge above it.
+      const k = hash2(Math.floor(cx / 16), Math.floor(cy / 8), 41) > 0.5 ? 1 : 0.84;
+      [cr, cg, cb] = [150 * k, 112 * k, 82 * k];
     } else if (trailDist(cx, cy) < 11) {
       const j = 0.92 + hash2(Math.floor(cx / 5), Math.floor(cy / 5), 9) * 0.12;
       [cr, cg, cb] = [218 * j, 194 * j, 150 * j];
@@ -413,8 +434,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       // Soft patches (meadow, heather, drifts) from low-frequency noise, plus grain.
       [cr, cg, cb] = groundRgb(h);
       const patch = fbm(cx * 0.012, cy * 0.012, 17);
-      const grain = 0.94 + hash2(Math.floor(cx / 4), Math.floor(cy / 4), 3) * 0.1;
-      const k = (0.86 + patch * 0.26) * grain;
+      const grain = zone === "PEAK" ? 1 : 0.94 + hash2(Math.floor(cx / 4), Math.floor(cy / 4), 3) * 0.1;
+      const k = (zone === "PEAK" ? 0.96 + patch * 0.08 : 0.86 + patch * 0.26) * grain;
       cr *= k;
       cg *= k;
       cb *= k;
@@ -424,13 +445,35 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
         cr += (196 - cr) * dry;
         cg += (176 - cg) * dry;
         cb += (96 - cb) * dry;
-      } else if (zone === "PEAK" && hash2(Math.floor(cx / 3), Math.floor(cy / 3), 21) > 0.96) {
-        [cr, cg, cb] = [255, 255, 255];
       }
     }
     const ndotl = clamp(nx * sunX + ny * sunY + nz * sunZ, 0, 1);
     const shade = 0.56 + ndotl * 0.48;
     return (clamp(Math.round(cr * shade), 0, 255) << 16) | (clamp(Math.round(cg * shade), 0, 255) << 8) | clamp(Math.round(cb * shade), 0, 255);
+  }
+
+  /** The tall rock walls each canyon runs between, in strata, standing proud of the ledge above. */
+  private drawCanyons(cam: Cam3D): void {
+    const s = this.sim;
+    const [tr, tg, tb] = PHASE_TINT[s.phase];
+    const slice = (RAMP_LENGTH - BUTTRESS_INSET) / 3;
+    CLIFFS.forEach((c, k) => {
+      if (c.y < s.wick.y - 120 || c.y > s.wick.y + 640) return;
+      const floor = heightAt(c.gap0, c.y + 2) * H_SCALE;
+      const ledge = heightAt(c.gap0 - 60, c.y - RAMP_LENGTH) * H_SCALE;
+      const top = k < 2 ? [226, 234, 244] : [104, 132, 84];
+      for (const x0 of [c.gap0 - BUTTRESS_WIDTH, c.gap1]) {
+        for (let i = 0; i < 3; i++) {
+          // Taller toward the foot of the canyon, so the walls close in as you go down.
+          const peak = ledge + 12 + i * 9 + hash2(x0 + i, c.y, 47) * 16;
+          const y0 = c.y - RAMP_LENGTH + BUTTRESS_INSET + i * slice, y1 = y0 + slice;
+          const mid = floor + (peak - floor) * 0.45;
+          this.fb.drawBox(cam, x0, y0, floor - 2, x0 + BUTTRESS_WIDTH, y1, mid, 118 * tr, 84 * tg, 66 * tb);
+          this.fb.drawBox(cam, x0 + 2, y0 + 1, mid, x0 + BUTTRESS_WIDTH - 2, y1 - 1, peak, 156 * tr, 116 * tg, 84 * tb);
+          this.fb.drawBox(cam, x0 + 1, y0, peak, x0 + BUTTRESS_WIDTH - 1, y1, peak + 4, top[0] * tr, top[1] * tg, Math.min(255, top[2] * tb));
+        }
+      }
+    });
   }
 
   private drawShadow3D(cam: Cam3D, wx: number, wy: number, _wz: number, r: number): void {
@@ -462,6 +505,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     // 1. 3D Mountain terrain + Ocean
     this.drawTerrain3D(cam);
 
+    this.drawCanyons(cam);
+
     // 2. 3D Landmarks, trees, rocks, pickups, NPCs, and Wick
     const pt = PHASE_TINT[s.phase];
     const propTint = (pt[0] + pt[1] + pt[2]) / 3;
@@ -490,8 +535,23 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     drawProp(DOCK_POS.x, DOCK_POS.y, this.dockMesh, 0, 1, 0, 0);
     drawProp(HUT_POS.x, HUT_POS.y, this.hutMesh(s.islandAccent), 0, 1, 0, 11);
     drawProp(VAULT_POS.x, VAULT_POS.y, this.vaultMesh, 0, 1, 0, 10);
-    drawProp(530, 340, this.signMesh, 0.2, 1, 0, 3);
-    drawProp(520, 660, this.signMesh, -0.3, 1, 0, 3);
+    // Broken rock along every cliff edge near the Wick.
+    for (const c of CLIFFS) {
+      if (c.y < s.wick.y - 140 || c.y > s.wick.y + 420) continue;
+      for (let x = Math.floor((s.wick.x - 220) / 62) * 62; x < s.wick.x + 220; x += 62) {
+        const j = hash2(x, c.y, 43);
+        const rx = x + j * 20;
+        if (rx < 40 || rx > WORLD_W - 40 || (rx > c.gap0 - 14 && rx < c.gap1 + 14)) continue;
+        drawProp(rx, lipY(c, rx) - 11, this.rockMesh, j * 6, 0.35 + j * 0.25, 0, 0);
+      }
+    }
+    // A sign and a stone cairn mark the top of each canyon.
+    for (const c of CLIFFS) {
+      const top = c.y - 108;
+      drawProp(c.gap0 - 8, top, this.signMesh, 0.2, 1, 0, 3);
+      drawProp(c.gap1 + 8, top, this.rockMesh, 0.6, 0.6, 0, 4);
+      drawProp(c.gap1 + 8, top, this.rockMesh, 1.9, 0.38, 9, 0);
+    }
     if (!s.chestOpened) drawProp(CHEST_POS.x, CHEST_POS.y, this.chestMesh, 0, 1, 0, 6);
     const cratePos = s.crateAtDock ? { x: DOCK_POS.x - 6, y: DOCK_POS.y - 14 } : { x: FLAT_POS.x + 34, y: FLAT_POS.y - 6 };
     drawProp(cratePos.x, cratePos.y, this.crateMesh, 0.2, 1, 0, 6);
@@ -548,7 +608,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
         const cx = ((i * 210 + s.t * 0.22) % (WORLD_W + 320)) - 160;
         const cy = 180 + ((i * 175) % (WORLD_H - 120));
         if (cy < s.wick.y + 120 || Math.hypot(cx - s.wick.x, cy - s.wick.y) > 760) continue;
-        const cz = 185 + (i % 3) * 16;
+        const cz = 300 + (i % 3) * 20;
         fb.drawMesh(cam, this.cloudMesh, cx, cy, cz, 0, 1);
       }
     }

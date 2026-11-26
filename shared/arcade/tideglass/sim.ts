@@ -93,13 +93,74 @@ export type TideglassEvent = "start" | "step" | "crank" | "tune" | "jam" | "lock
 export type AltZone = "PEAK" | "ALPINE" | "FOREST" | "SHORE";
 
 // ── Mountain ──────────────────────────────────────────────────────────
-// Height falls from the summit lighthouse (north) to the ebb flats
-// (south). Four terraced cliff walls force the descent through switchback
-// passes: you keep going down and down, and can only climb back up on
-// the trail.
+// Five broad ledges from the summit lighthouse (north) down to the ebb
+// flats (south), each ending in a cliff that runs the width of the island.
+// One canyon per cliff cuts back into the upper ledge and ramps down, and
+// the canyons alternate west and east, so the way down crosses every ledge.
+// Only a glide on an oilskin patched with sea glass can leave a cliff
+// anywhere else.
+
+interface CliffWall {
+  y: number;
+  x0: number;
+  x1: number;
+  gap0: number;
+  gap1: number;
+}
+
+/** The cliffs, north to south; `gap0..gap1` is the canyon. Edges sit between terrain grid lines and well clear of path cell centres. */
+export const CLIFFS: CliffWall[] = [
+  { y: 296, x0: 0, x1: WORLD_W, gap0: 360, gap1: 440 },
+  { y: 520, x0: 0, x1: WORLD_W, gap0: 680, gap1: 760 },
+  { y: 744, x0: 0, x1: WORLD_W, gap0: 280, gap1: 360 },
+  { y: 952, x0: 0, x1: WORLD_W, gap0: 760, gap1: 840 },
+];
+
+/** How far a canyon cuts back into the ledge above, ramping down to the one below. */
+export const RAMP_LENGTH = 100;
+/** Walkers stand at least this far back from a cliff edge, and further out from its foot so the face never hides them. */
+const LIP_MARGIN = 7;
+const FOOT_MARGIN = 20;
+/** Altitude of each ledge above the beach, summit first. */
+const LEDGES = [3.0, 2.15, 1.5, 0.85];
+const BEACH = 0.25;
+
+/** Where a cliff's edge runs at this x: broken into notches, straight beside its canyon. */
+export function lipY(c: CliffWall, x: number): number {
+  const chunk = Math.floor(x / 64);
+  if ((chunk + 1) * 64 > c.gap0 - 48 && chunk * 64 < c.gap1 + 48) return c.y;
+  return c.y + (((chunk * 7 + c.y) % 3) - 1) * 16;
+}
+
+/** Which ledge a point is on: 0 is the summit, 4 the shore. */
+export function levelOf(x: number, y: number): number {
+  let n = 0;
+  for (const c of CLIFFS) if (y >= lipY(c, x)) n++;
+  return n;
+}
+
+/** The canyon whose ramp covers this point, if any. */
+export function rampAt(x: number, y: number): number {
+  return CLIFFS.findIndex((c) => x >= c.gap0 && x <= c.gap1 && y > c.y - RAMP_LENGTH && y < c.y);
+}
+
+/** Rock buttresses stand along both sides of each canyon: width, and how far short of its top they stop. */
+export const BUTTRESS_WIDTH = 28;
+export const BUTTRESS_INSET = 24;
+
+export function inButtress(x: number, y: number): boolean {
+  return CLIFFS.some(
+    (c) => y > c.y - RAMP_LENGTH + BUTTRESS_INSET && y < c.y && ((x >= c.gap0 - BUTTRESS_WIDTH && x < c.gap0) || (x > c.gap1 && x <= c.gap1 + BUTTRESS_WIDTH)),
+  );
+}
 
 function ridgeAt(x: number, y: number): number {
   return 0.35 * Math.sin(x * 0.03) * Math.sin(y * 0.025) + 0.2 * Math.sin(x * 0.07 + y * 0.05);
+}
+
+function ledgeHeight(level: number, y: number): number {
+  // The shore shelves into the sea.
+  return level < LEDGES.length ? LEDGES[level] : BEACH * clamp((1100 - y) / 130, 0, 1);
 }
 
 /** Below this altitude (ledges) the ground is under the sea. */
@@ -108,32 +169,21 @@ export const SEA_LEVEL = 0.034;
 /** Altitude in "ledges" (0 shore … ~3 summit) at a world point. */
 export function heightAt(x: number, y: number): number {
   const cx = clamp(x, 0, WORLD_W), cy = clamp(y, 0, WORLD_H);
-  const base = (3 * (WORLD_H - 80 - cy)) / (WORLD_H - 160);
   // Conical island silhouette: outer east/west flanks and north headland taper into sea cliffs.
   const flank = Math.max(0, (Math.abs(cx - 540) - 320) / 220);
   const northDrop = cy < 95 ? (95 - cy) / 95 : 0;
   const islandDrop = flank * flank * 1.15 + northDrop * 0.75;
-  // Real terrain cliff drops at each CliffWall (except inside its pass gap).
-  let cliffStep = 0;
-  for (const c of CLIFFS) {
-    if (cx >= c.x0 && cx <= c.x1 && (cx < c.gap0 || cx > c.gap1)) {
-      const d = (cy - c.y) / 10;
-      cliffStep += clamp(d, -1, 1) * -0.18;
-    }
+  const k = rampAt(cx, cy);
+  let h: number;
+  if (k >= 0) {
+    const c = CLIFFS[k];
+    const upper = ledgeHeight(k, c.y - RAMP_LENGTH), lower = ledgeHeight(k + 1, c.y);
+    h = upper + ((lower - upper) * (cy - (c.y - RAMP_LENGTH))) / RAMP_LENGTH;
+  } else {
+    const level = levelOf(cx, cy);
+    h = ledgeHeight(level, cy) + (level < LEDGES.length ? ridgeAt(cx, cy) * 0.05 : 0);
   }
-  const t = clamp(base + ridgeAt(cx, cy) * 0.42 + cliffStep - islandDrop, 0, 3.2);
-  // Crisp voxel terraces: 70% flat plateau, 30% steep cliff riser.
-  const L = 0.55, q = t / L, i = Math.floor(q), f = q - i;
-  const r = clamp((f - 0.7) / 0.3, 0, 1);
-  const s = r * r * (3 - 2 * r);
-  // The lowest terrace is a beach that shelves gently into the sea instead of a flat at sea level.
-  const beach = i === 0 ? (1 - s) * Math.min(f, 0.7) * 0.22 : 0;
-  return i * L + s * L + beach;
-}
-
-/** Terrace the height sits on (0 … 5). Equal = same ledge. */
-export function terraceAt(x: number, y: number): number {
-  return Math.floor(heightAt(x, y) / 0.55);
+  return clamp(h - islandDrop, 0, 3.2);
 }
 
 export function altZone(h: number): AltZone {
@@ -143,26 +193,28 @@ export function altZone(h: number): AltZone {
   return "SHORE";
 }
 
-/** Wavy boundary (world y) between elevation bands. */
-export function bandY(h: number, x: number): number {
-  return 360 - h * 100 + 18 * Math.sin(x * 0.03) + 10 * Math.sin(x * 0.07);
-}
-
 /** Switchback trail from the summit to the flats, threading every pass. */
 export const TRAIL: { x: number; y: number }[] = [
   { x: 540, y: 170 },
-  { x: 452, y: 242 },
-  { x: 530, y: 330 },
-  { x: 650, y: 430 },
-  { x: 560, y: 520 },
-  { x: 460, y: 590 },
-  { x: 360, y: 680 },
-  { x: 300, y: 760 },
-  { x: 360, y: 830 },
-  { x: 470, y: 930 },
-  { x: 600, y: 990 },
-  { x: 680, y: 1050 },
-  { x: 600, y: 1140 },
+  { x: 480, y: 196 },
+  { x: 400, y: 198 },
+  { x: 400, y: 312 },
+  { x: 460, y: 390 },
+  { x: 610, y: 440 },
+  { x: 720, y: 430 },
+  { x: 720, y: 536 },
+  { x: 640, y: 600 },
+  { x: 520, y: 670 },
+  { x: 410, y: 650 },
+  { x: 320, y: 640 },
+  { x: 320, y: 760 },
+  { x: 380, y: 820 },
+  { x: 520, y: 880 },
+  { x: 660, y: 870 },
+  { x: 800, y: 850 },
+  { x: 800, y: 968 },
+  { x: 720, y: 1030 },
+  { x: 600, y: 1100 },
   { x: 540, y: 1180 },
 ];
 
@@ -199,21 +251,6 @@ export function isSea(x: number, y: number): boolean {
 export function onCauseway(x: number, y: number): boolean {
   return y > 960 && trailDist(x, y) < 16;
 }
-
-interface CliffWall {
-  y: number;
-  x0: number;
-  x1: number;
-  gap0: number;
-  gap1: number;
-}
-/** Terraced cliffs: impassable upward except through the gap (pass). */
-export const CLIFFS: CliffWall[] = [
-  { y: 330, x0: 140, x1: 700, gap0: 470, gap1: 590 },
-  { y: 590, x0: 360, x1: 940, gap0: 400, gap1: 520 },
-  { y: 830, x0: 120, x1: 700, gap0: 300, gap1: 420 },
-  { y: 1050, x0: 420, x1: 1020, gap0: 620, gap1: 740 },
-];
 
 export interface Npc {
   id: "mira" | "ios" | "june" | "piotr";
@@ -481,7 +518,7 @@ export class TideglassSim {
     });
     // Driftwood gears washed up along the upper trail and by the mill.
     const jx1 = (this.rand() - 0.5) * 16, jy1 = (this.rand() - 0.5) * 12;
-    this.spawnPickup("gear", 470 + jx1, 250 + jy1);
+    this.spawnPickup("gear", 500 + jx1, 250 + jy1);
     const jx2 = (this.rand() - 0.5) * 16, jy2 = (this.rand() - 0.5) * 12;
     this.spawnPickup("gear", MILL_POS.x - 22 + jx2, MILL_POS.y + 26 + jy2);
     // One tide shard already glints on the flats, for whoever gets down early.
@@ -503,15 +540,16 @@ export class TideglassSim {
       const x = 60 + rand() * (WORLD_W - 120);
       const y = 120 + rand() * (WORLD_H - 200);
       const h = heightAt(x, y);
-      if (h < 0.25) continue;
+      if (h < 0.12 || rampAt(x, y) >= 0 || inButtress(x, y)) continue;
       const zone = altZone(h);
       if (quota[zone] <= 0) continue;
       if (trailDist(x, y) < 34) continue;
       if (avoid.some((p) => Math.hypot(x - p.x, y - p.y) < 46)) continue;
       if (placed.some((p) => Math.hypot(x - p.x, y - p.y) < 70)) continue;
-      // A lip: the ground falls away just south (where gliding starts).
-      const lip = h - heightAt(x, y + 16) > 0.3 || h - Math.min(heightAt(x - 16, y), heightAt(x + 16, y)) > 0.4;
-      if (!lip && rand() > 0.15) continue;
+      // Not on an edge itself; mostly just above one, where a glide starts.
+      const level = levelOf(x, y);
+      if (levelOf(x, y - 24) !== level || levelOf(x, y + 14) !== level) continue;
+      if (levelOf(x, y + 34) === level && rand() > 0.15) continue;
       quota[zone]--;
       placed.push({ x, y });
       this.spawnPickup("glass", x, y);
@@ -625,6 +663,7 @@ export class TideglassSim {
   }
 
   private hopHeld = false;
+  private hintAt = 0;
   private stuck = 0;
   private lastWalk = { x: 0, y: 0 };
 
@@ -869,7 +908,8 @@ export class TideglassSim {
     // The move happens when it's due and the culprit has got to the crate. Someone who can't make it in
     // MOVE_GRACE frames (Ios from the summit, say) leaves it to go unseen: only the ledger tells then.
     const dueAt = this.moveAt > 0 ? Math.min(this.moveAt, Math.round(MOVE_F * CYCLE_FRAMES)) : Math.round(MOVE_F * CYCLE_FRAMES);
-    const there = this.culpritAtDock;
+    // Well inside the dock circle, so their next step home does not carry them out of it this frame.
+    const there = this.culpritAtDock && Math.hypot(this.npcs[this.culprit].x - CULPRIT_DOCK.x, this.npcs[this.culprit].y - CULPRIT_DOCK.y) < 20;
     if (!this.moveFired && this.cycleTick >= dueAt && (there || this.cycleTick >= dueAt + MOVE_GRACE)) {
       this.moveFired = true;
       this.crateAtDock = false;
@@ -1175,12 +1215,12 @@ export class TideglassSim {
   }
 
   /**
-   * Can anything step from (fx,fy) to (tx,ty)? Cliffs are one-way: dropping
-   * south off a lip is always fine, climbing north back up only works on the
-   * trail or through a pass. Water rules are shared by all walkers unless
-   * `ignoreWater` (locals know the fords; the wick does not).
+   * Can anything step from (fx,fy) to (tx,ty)? A cliff stops walkers both
+   * ways; the only way between ledges is its canyon ramp. `leap` is a glide,
+   * which may go anywhere downhill. Water rules are shared by all walkers
+   * unless `ignoreWater` (locals know the fords; the wick does not).
    */
-  canStep(fx: number, fy: number, tx: number, ty: number, ignoreWater = false): boolean {
+  canStep(fx: number, fy: number, tx: number, ty: number, ignoreWater = false, leap = false): boolean {
     if (tx < 18 || tx > WORLD_W - 18 || ty < 26 || ty > WORLD_H - 18) return false;
     if (Math.hypot(tx - LIGHTHOUSE_POS.x, ty - LIGHTHOUSE_POS.y) < 12) return false;
     if (!ignoreWater) {
@@ -1190,23 +1230,37 @@ export class TideglassSim {
       if (isSea(tx, ty) && !(this.causewayOpen && (toFlats < 64 || onCauseway(tx, ty)))) return false;
       if (!this.bridgeDown && tx > CHANNEL.x0 && tx < CHANNEL.x1 && Math.abs(ty - CHANNEL.y) < 12) return false;
     }
-    // Terraced cliff walls: climbing north through one only works inside
-    // the pass gap. The trail threads the gaps by design; anywhere else
-    // along the wall the climb is refused even if the trail is near.
-    if (ty < fy) {
-      for (const c of CLIFFS) {
-        if (fy >= c.y && ty < c.y && tx >= c.x0 && tx <= c.x1 && (tx < c.gap0 || tx > c.gap1)) {
-          return false;
-        }
-      }
-      const rise = heightAt(tx, ty) - heightAt(fx, fy);
-      if (rise > 0.55 && trailDist(tx, ty) > 16) return false;
+    if (inButtress(tx, ty) && !inButtress(fx, fy)) return false;
+    const drop = heightAt(fx, fy) - heightAt(tx, ty);
+    if (leap && drop >= -0.05) return true;
+    const from = levelOf(fx, fy), to = levelOf(tx, ty);
+    if (from !== to) {
+      const c = CLIFFS[Math.min(from, to)];
+      if (Math.abs(from - to) > 1 || Math.min(fx, tx) < c.gap0 || Math.max(fx, tx) > c.gap1) return false;
+    }
+    for (const c of CLIFFS) {
+      if (tx >= c.gap0 && tx <= c.gap1) continue;
+      const lip = lipY(c, tx);
+      if (Math.abs(ty - lip) < (ty > lip ? FOOT_MARGIN : LIP_MARGIN) && Math.abs(ty - lip) < Math.abs(fy - lip)) return false;
+    }
+    // A canyon's side walls: in or out only near its top, where ramp and ledge meet.
+    const y = (fy + ty) / 2;
+    for (const c of CLIFFS) {
+      const inside = fx >= c.gap0 && fx <= c.gap1;
+      if (inside === (tx >= c.gap0 && tx <= c.gap1) || y <= c.y - RAMP_LENGTH || y >= c.y) continue;
+      const edge = Math.abs(tx - c.gap0) < Math.abs(tx - c.gap1) ? c.gap0 : c.gap1;
+      if (Math.abs(heightAt(edge - 1, y) - heightAt(edge + 1, y)) > 0.12) return false;
     }
     return true;
   }
 
+  /** Sea glass patched into the oilskin lets a glide leave a cliff. */
+  get canLeap(): boolean {
+    return this.glass >= GLASS_PER_TIER;
+  }
+
   private blockedAt(x: number, y: number): boolean {
-    return !this.canStep(this.wick.x, this.wick.y, x, y);
+    return !this.canStep(this.wick.x, this.wick.y, x, y, false, this.wick.gliding && this.canLeap);
   }
 
   // ── Pathfinding ─────────────────────────────────────────────────────
@@ -1315,7 +1369,7 @@ export class TideglassSim {
     if (this.state !== "play" || this.showLog || this.showWin) return false;
     const h = heightAt(this.wick.x, this.wick.y);
     if (this.wick.z <= h + 0.08 && this.wick.air === 0) {
-      this.wick.vz = 0.22;
+      this.wick.vz = 0.14;
       this.wick.z = h + 0.09;
       this.wick.air = 18;
       this.events.push("step");
@@ -1384,22 +1438,17 @@ export class TideglassSim {
       const nx = (dx / len) * spd, ny = (dy / len) * spd;
       const px = this.wick.x + nx, py = this.wick.y + ny;
       const wasAir = this.wick.air > 0;
+      const levelBefore = levelOf(this.wick.x, this.wick.y);
       if (!this.blockedAt(px, this.wick.y)) this.wick.x = px;
       if (!this.blockedAt(this.wick.x, py)) this.wick.y = py;
-      // Stepping south off a cliff lip: launch into real parabolic air.
-      let dropped = false;
-      for (const c of CLIFFS) {
-        if (this.wick.y >= c.y && py >= c.y - 1 && this.wick.y < c.y + 6 && ny > 0) {
-          const hAbove = heightAt(this.wick.x, c.y - 6), hBelow = heightAt(this.wick.x, c.y + 6);
-          if (hAbove - hBelow > 0.5) dropped = true;
-        }
-      }
+      this.cliffHint(ny);
+      // Gliding off a cliff is a real drop.
+      const dropped = levelOf(this.wick.x, this.wick.y) > levelBefore && this.wick.gliding;
       const hNow = heightAt(this.wick.x, this.wick.y);
       if (this.wick.z - hNow > 0.35 || dropped) {
         if (!wasAir) {
           this.events.push("drop");
           this.rings.push({ x: this.wick.x, y: this.wick.y, r: 3, color: "#ffffff", life: 22 });
-          if (dropped) this.wick.vz = Math.max(this.wick.vz, 0.08);
         }
         this.wick.air = Math.max(this.wick.air, 12);
       }
@@ -1469,7 +1518,8 @@ export class TideglassSim {
           this.rings.push({ x: p.x, y: p.y, r: 4, color: "#8ff0ff", life: 24 });
           if (Math.floor(this.glass / GLASS_PER_TIER) > tierBefore) {
             this.wick.glide = this.glideMax;
-            this.banner(`SEA GLASS ${this.glass}/${GLASS_COUNT} - THE OILSKIN GLIDES LONGER`, "#8ff0ff");
+            const first = this.glass === GLASS_PER_TIER;
+            this.banner(first ? "THE OILSKIN CAN CARRY YOU OFF CLIFFS" : `SEA GLASS ${this.glass}/${GLASS_COUNT} - THE OILSKIN GLIDES LONGER`, "#8ff0ff");
             this.log(`${this.glass} PIECES OF SEA GLASS. THE OILSKIN CATCHES MORE AIR.`);
           } else {
             this.pop(`SEA GLASS ${this.glass}/${GLASS_COUNT}`, "#8ff0ff", p.x, p.y - 10);
@@ -1490,6 +1540,18 @@ export class TideglassSim {
         }
       }
     }
+  }
+
+  /** Says why a cliff won't let you through, now and then. */
+  private cliffHint(ny: number): void {
+    if (this.t < this.hintAt || Math.abs(ny) < 0.5) return;
+    const ahead = this.wick.y + Math.sign(ny) * 12;
+    const level = levelOf(this.wick.x, this.wick.y);
+    if (levelOf(this.wick.x, ahead) === level || this.canStep(this.wick.x, this.wick.y, this.wick.x, ahead)) return;
+    this.hintAt = this.t + 150;
+    const down = ny > 0;
+    const text = down && this.canLeap ? "HOP AND HOLD TO GLIDE OFF" : down ? "TOO STEEP - FIND THE CANYON" : "UP THROUGH THE CANYON";
+    this.pop(text, "#fff2a0", this.wick.x, this.wick.y - 14);
   }
 
   private stepNpcs(): void {
