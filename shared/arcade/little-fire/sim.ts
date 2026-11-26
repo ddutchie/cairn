@@ -1,0 +1,2200 @@
+/**
+ * A Little Fire — simulation.
+ *
+ * Day-to-night resource and wave-based survival game.
+ * - Choose a hero class: Range (Ranger), Magic (Mystic), or Melee (Warden).
+ * - Start beside an unlit fire pit and your tent in a forest clearing.
+ * - By day: venture out along dirt paths, across the arched river bridges,
+ *   and through varied terrain biomes (Gloomstone Cavern, Amber Crags,
+ *   Mossy Stone Ruins, Peat Hollow) to chop down trees for firewood.
+ * - Scattered Wanderer NPCs camp out in the forest by their own little fires.
+ *   Find them on your journey to trade wood for weapon/magic upgrades, trail
+ *   boots, hearth resin, or protective ember wisps.
+ * - Trees take 3 full days to regrow (`TREE_RESPAWN_DAYS = 3`), forcing you
+ *   to wander further from the fire each day and manage your return before dark.
+ * - By night: feed the fire to keep it burning and protect it from waves of
+ *   forest creatures (Imps, Stalkers, and Overdue Task Brutes).
+ */
+
+import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
+import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
+import { clamp } from "../pixel/kinds";
+import { fbm, mulberry32 } from "../pixel/terrain";
+import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
+
+export const WORLD_R = 760;
+/** One full day-night cycle: 90 seconds at 60 Hz (58s day/dusk, 32s night). */
+export const CYCLE_FRAMES = 5400;
+export const DUSK_FRAC = 0.56;
+export const NIGHT_FRAC = 0.66;
+/** How many full cycles a chopped tree takes to regrow. */
+export const TREE_RESPAWN_DAYS = 3;
+export const TREE_RESPAWN_FRAMES = CYCLE_FRAMES * TREE_RESPAWN_DAYS;
+
+export const FIRE_MAX = 100;
+export const FIRE_START = 65;
+export const WOOD_FUEL = 18;
+export const BURN_DAY = 0.0085;
+export const BURN_NIGHT = 0.022;
+/** Default wood carry capacity before Trail Pack upgrades. */
+export const BASE_MAX_WOOD = 8;
+/** Surviving 5 nights marks a full victory milestone (play continues for high score). */
+export const SURVIVE_NIGHTS = 5;
+
+export type LittleFireState = "title" | "play" | "over";
+export type DayPhase = "day" | "dusk" | "night";
+export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
+export type WeatherKind = "clear" | "breeze" | "squall";
+export type LittleFireEvent =
+  | "start"
+  | "select"
+  | "chop"
+  | "fell"
+  | "pickup"
+  | "feed"
+  | "upgrade"
+  | "attack"
+  | "hit"
+  | "kill"
+  | "hurt"
+  | "wave"
+  | "phase"
+  | "log"
+  | "clear"
+  | "win"
+  | "over";
+
+export interface TreeNode {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  kind: "oak" | "birch";
+  variant: number;
+  scale: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  wood: number;
+  /** Ring distance tier (0 = inner clearing edge, 1 = mid woods, 2 = across river / deep woods). */
+  ring: 0 | 1 | 2;
+  /** Counts down from TREE_RESPAWN_FRAMES while chopped; 0 when standing. */
+  respawnTimer: number;
+  shake: number;
+}
+
+export interface RockProp {
+  x: number;
+  y: number;
+  z: number;
+  kind: "rock" | "flower" | "cavern-arch" | "crystal" | "crag" | "ruin";
+  variant: number;
+  scale: number;
+  yaw: number;
+}
+
+export interface WandererCamp {
+  id: NpcRole;
+  name: string;
+  title: string;
+  zone: TerrainZone;
+  zoneLabel: string;
+  /** NPC standing position */
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  /** Their own little campfire position right in front of them */
+  fireX: number;
+  fireY: number;
+  fireZ: number;
+  fireRadius: number;
+  accent: string;
+  noteTitle: string;
+  upgradeLabel: string;
+  level: number;
+  maxLevel: number;
+  baseCost: number;
+  discovered: boolean;
+  say: string;
+  sayTimer: number;
+}
+
+export interface WoodDrop {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  bob: number;
+}
+
+export interface Enemy {
+  id: number;
+  kind: FoeKind;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  hitFlash: number;
+  attackCd: number;
+  /** Associated workspace task title (clearing this foe clears the task). */
+  taskTitle?: string;
+  accent: string;
+}
+
+export interface Projectile {
+  id: number;
+  cls: HeroClass;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  damage: number;
+  splash: number;
+  life: number;
+  color: string;
+  /** Fired by an orbiting Ember Wisp: targets enemies only, never chops trees. */
+  fromWisp?: boolean;
+}
+
+export interface Particle3D {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface PopText {
+  text: string;
+  color: string;
+  x: number;
+  y: number;
+  z: number;
+  life: number;
+}
+
+export interface BridgeSpec {
+  id: string;
+  x: number;
+  y: number;
+  yaw: number;
+  halfLen: number;
+  halfW: number;
+  archH: number;
+  projectName: string;
+  accent: string;
+  /** Outpost watchfire brazier standing at the south bank entrance of the bridge. */
+  brazierX: number;
+  brazierY: number;
+  brazierZ: number;
+  brazierLit: boolean;
+  brazierCd: number;
+}
+
+export interface FencePost {
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+}
+
+export interface LittleFireSpec {
+  width: number;
+  height: number;
+  hud?: PixelHud;
+  inputMode?: InputMode;
+  best?: number;
+  projects?: ArcadeProject[];
+}
+
+export function seedFromProjects(projects: ArcadeProject[]): number {
+  let h = 0x811c9dc5;
+  const mix = (s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+  };
+  for (const p of projects) {
+    mix(p.id);
+    mix(p.name);
+    for (const t of p.tasks) mix(t.title);
+  }
+  return (h >>> 0) || 1;
+}
+
+export class LittleFireSim {
+  W: number;
+  H: number;
+  hud: PixelHud;
+  readonly inputMode: InputMode;
+  readonly projects: ArcadeProject[];
+  readonly seed: number;
+  rand: () => number;
+
+  state: LittleFireState = "title";
+  calm = false;
+  t = 0;
+  best: number;
+  score = 0;
+  events: LittleFireEvent[] = [];
+  cleared: string[] = [];
+
+  /** Character class picker on the title screen, and active hero in play. */
+  heroClass: HeroClass = "magic";
+  hero = {
+    x: 0,
+    y: 42,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    yaw: Math.PI,
+    hp: 100,
+    maxHp: 100,
+    wood: 2,
+    maxWood: BASE_MAX_WOOD,
+    walkPhase: 0,
+    attackCd: 0,
+    swingTimer: 0,
+    hurtTimer: 0,
+  };
+
+  /** Upgrades traded for wood at scattered NPC camps. */
+  upgrades = {
+    power: 0, // +30% attack & chop damage per tier (Smith in Gloomstone Cavern)
+    boots: 0, // +18% move speed & +25 max HP per tier (Wayfarer in Amber Crags)
+    hearth: 0, // +25 max fire fuel & -18% burn rate per tier (Hearthkeeper in Stone Ruins)
+    wisp: 0, // Orbiting ember wisps around the campfire that zap foes (Mystic in Peat Hollow)
+  };
+  private wispCd = 0;
+
+  /** Campfire in the central clearing at (0, 0). */
+  fire = {
+    x: 0,
+    y: 0,
+    lit: false,
+    fuel: 0,
+    maxFuel: FIRE_MAX,
+    level: 1,
+    stoked: 0,
+  };
+
+  tent = {
+    x: -36,
+    y: -30,
+    yaw: 0.65,
+  };
+
+  day = 1;
+  cycleTick = 0;
+  phase: DayPhase = "day";
+  nightsSurvived = 0;
+  treesChopped = 0;
+  foesSlain = 0;
+  tradesMade = 0;
+  furthestDist = 0;
+  currentZone: TerrainZone = "clearing";
+  weather: WeatherKind = "clear";
+  showMap = false;
+  /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
+  masteredClasses = new Set<HeroClass>();
+
+  trees: TreeNode[] = [];
+  rocks: RockProp[] = [];
+  npcs: WandererCamp[] = [];
+  bridges: BridgeSpec[] = [];
+  fences: FencePost[] = [];
+  drops: WoodDrop[] = [];
+  enemies: Enemy[] = [];
+  projectiles: Projectile[] = [];
+  particles: Particle3D[] = [];
+  pops: PopText[] = [];
+
+  private nextId = 1;
+  private taskPool: { title: string; overdue: boolean; priority: string; accent: string }[] = [];
+  private taskCursor = 0;
+  private spawnTimer = 0;
+  private waveBudget = 0;
+
+  bannerText = "";
+  bannerColor = "#fff2a0";
+  bannerTimer = 0;
+  shake = 0;
+  flash = 0;
+
+  private keys = new Set<string>();
+  dragOrigin: { x: number; y: number } | null = null;
+  dragCurrent: { x: number; y: number } | null = null;
+  private dragMoved = false;
+  moveTarget: { x: number; y: number } | null = null;
+  raycast: ((sx: number, sy: number) => { x: number; y: number } | null) | null = null;
+
+  constructor(spec: LittleFireSpec) {
+    this.W = spec.width;
+    this.H = spec.height;
+    this.hud = spec.hud ?? NO_HUD;
+    this.inputMode = spec.inputMode ?? "touch";
+    this.best = spec.best ?? 0;
+    this.projects = spec.projects?.length ? spec.projects : DEMO_DATA.projects;
+    this.seed = seedFromProjects(this.projects);
+    this.rand = mulberry32(this.seed);
+    this.buildTaskPool();
+    this.buildWorld();
+  }
+
+  private buildTaskPool(): void {
+    this.taskPool = [];
+    for (const p of this.projects) {
+      for (const t of p.tasks) {
+        this.taskPool.push({
+          title: t.title,
+          overdue: Boolean(t.overdue),
+          priority: t.priority,
+          accent: p.accent,
+        });
+      }
+    }
+    this.taskPool.sort((a, b) => Number(b.overdue) - Number(a.overdue));
+  }
+
+  /** River centerline Y as a function of X — winds south-west to north-east past the camp clearing. */
+  riverCenterY(x: number): number {
+    return 165 + Math.sin(x * 0.0085) * 48 + Math.cos(x * 0.004) * 22;
+  }
+
+  /** Half-width of the river channel. */
+  riverHalfWidth(x: number): number {
+    return 26 + Math.sin(x * 0.015 + 1.2) * 4;
+  }
+
+  /**
+   * Distinct terrain zones around the forest:
+   * - `clearing`: central camp around (0, 0)
+   * - `cavern`: Gloomstone Cavern (North-West, across the West Bridge, around (-210, 310))
+   * - `crags`: Amber Crag Highlands (North-East, across the East Bridge, around (225, 315))
+   * - `ruins`: Ancient Stone Ruins (South-West, around (-215, -195))
+   * - `hollow`: Sunken Peat Hollow (South-East, around (210, -185))
+   * - `woods`: general mossy forest
+   */
+  zoneAt(x: number, y: number): TerrainZone {
+    if (Math.hypot(x, y) < 62) return "clearing";
+    if (Math.hypot(x - -210, y - 310) < 125) return "cavern";
+    if (Math.hypot(x - 225, y - 315) < 125) return "crags";
+    if (Math.hypot(x - -215, y - -195) < 115) return "ruins";
+    if (Math.hypot(x - 210, y - -185) < 115) return "hollow";
+    return "woods";
+  }
+
+  /** Point on any arched wooden bridge, returning deck height above ground if on a bridge. */
+  bridgeDeckAt(x: number, y: number): { onBridge: boolean; z: number; bridge?: BridgeSpec } {
+    for (const b of this.bridges) {
+      const dx = x - b.x, dy = y - b.y;
+      const c = Math.cos(-b.yaw), s = Math.sin(-b.yaw);
+      const lx = dx * c - dy * s;
+      const ly = dx * s + dy * c;
+      if (Math.abs(lx) <= b.halfW + 3 && Math.abs(ly) <= b.halfLen + 4) {
+        const u = clamp(ly / b.halfLen, -1, 1);
+        const arch = Math.max(0, 1 - u * u) * b.archH;
+        return { onBridge: true, z: 2.5 + arch, bridge: b };
+      }
+    }
+    return { onBridge: false, z: 0 };
+  }
+
+  /** True if (x, y) is in the water channel and NOT on a bridge. */
+  isWater(x: number, y: number): boolean {
+    const ry = this.riverCenterY(x);
+    const hw = this.riverHalfWidth(x);
+    if (Math.abs(y - ry) > hw) return false;
+    return !this.bridgeDeckAt(x, y).onBridge;
+  }
+
+  /** True if (x, y) is along one of the dirt paths connecting the camp, bridges, and NPC fires. */
+  isDirtPath(x: number, y: number): boolean {
+    const r = Math.hypot(x, y);
+    if (r < 52) return true;
+    // Straight bridge-approach corridors so the dirt path lines up with the bridge deck
+    const wy0 = this.riverCenterY(-115) - 65, wy1 = this.riverCenterY(-115) + 65;
+    const ey0 = this.riverCenterY(135) - 65, ey1 = this.riverCenterY(135) + 65;
+    const waypoints: [number, number, number, number][] = [
+      [0, 0, -115, wy0],
+      [-115, wy0, -115, wy1],
+      [-115, wy1, -210, 295],
+      [0, 0, 135, ey0],
+      [135, ey0, 135, ey1],
+      [135, ey1, 225, 300],
+      [0, 0, -215, -195],
+      [0, 0, 210, -185],
+    ];
+    for (const [ax, ay, bx, by] of waypoints) {
+      const sx = bx - ax, sy = by - ay;
+      const l2 = sx * sx + sy * sy || 1;
+      const u = clamp(((x - ax) * sx + (y - ay) * sy) / l2, 0, 1);
+      const px = ax + sx * u;
+      const py = ay + sy * u;
+      if (Math.hypot(x - px, y - py) < 20) return true;
+    }
+    return false;
+  }
+
+  /** Terrain elevation in world units (+Z up), shaped by zone (sunken cavern/hollow, raised crag plateau). */
+  groundHeight(x: number, y: number): number {
+    const ry = this.riverCenterY(x);
+    const rd = Math.abs(y - ry);
+    const hw = this.riverHalfWidth(x);
+    if (rd < hw) {
+      const t = rd / hw;
+      return -7 + t * t * 5;
+    }
+    const r = Math.hypot(x, y);
+    const clearingFlat = clamp((r - 55) / 65, 0, 1);
+    const n = fbm((x + 900) * 0.0045, (y + 900) * 0.0045, 3);
+    let h = (2.5 + Math.max(0, n - 0.42) * 38) * clearingFlat;
+
+    // Gloomstone Cavern basin (sunken flat stone amphitheater surrounded by high rim)
+    const dCav = Math.hypot(x - -210, y - 310);
+    if (dCav < 130) {
+      if (dCav < 70) h = 1.5;
+      else if (dCav < 105 && y > 310) h += 16 * (1 - Math.abs(dCav - 88) / 20);
+    }
+
+    // Amber Crag Highlands (stepped high plateau)
+    const dCrag = Math.hypot(x - 225, y - 315);
+    if (dCrag < 120) {
+      const k = clamp(1 - dCrag / 120, 0, 1);
+      h += Math.round(k * 3) * 4.5;
+    }
+
+    // Sunken Peat Hollow (low basin)
+    const dHol = Math.hypot(x - 210, y - -185);
+    if (dHol < 105) {
+      const k = clamp(1 - dHol / 105, 0, 1);
+      h = Math.max(0.5, h - k * 7);
+    }
+
+    return h;
+  }
+
+  /** Walkable surface Z (bridge deck or ground). */
+  surfaceZ(x: number, y: number): number {
+    const br = this.bridgeDeckAt(x, y);
+    if (br.onBridge) return Math.max(this.groundHeight(x, y), br.z);
+    return this.groundHeight(x, y);
+  }
+
+  private buildWorld(): void {
+    this.rand = mulberry32(this.seed);
+    this.trees = [];
+    this.rocks = [];
+    this.npcs = [];
+    this.bridges = [];
+    this.fences = [];
+    this.drops = [];
+    this.enemies = [];
+    this.projectiles = [];
+    this.particles = [];
+    this.pops = [];
+
+    // 1. Two arched wooden bridges crossing the river, each with an Outpost Watchfire Brazier
+    const bridgeXs = [-115, 135];
+    bridgeXs.forEach((bx, i) => {
+      const by = this.riverCenterY(bx);
+      const proj = this.projects[i % this.projects.length];
+      const brazierX = bx + (i === 0 ? -18 : 18);
+      const brazierY = by - 44;
+      this.bridges.push({
+        id: `bridge-${i}`,
+        x: bx,
+        y: by,
+        yaw: 0,
+        halfLen: 40,
+        halfW: 16,
+        archH: 10,
+        projectName: proj?.name ?? `CROSSING ${i + 1}`,
+        accent: proj?.accent ?? "#d49b4b",
+        brazierX,
+        brazierY,
+        brazierZ: this.groundHeight(brazierX, brazierY),
+        brazierLit: false,
+        brazierCd: 0,
+      });
+    });
+
+    // 2. Scattered Wanderer NPCs with their own little fires in the 4 distinct terrain zones
+    const notes = this.projects.flatMap((p) => p.notes.map((n) => ({ title: n.title, accent: p.accent })));
+    const campDefs: {
+      id: NpcRole;
+      name: string;
+      title: string;
+      zone: TerrainZone;
+      zoneLabel: string;
+      fireX: number;
+      fireY: number;
+      dx: number;
+      dy: number;
+      upgradeLabel: string;
+      baseCost: number;
+      maxLevel: number;
+      defaultSay: string;
+      fallbackAccent: string;
+    }[] = [
+      {
+        id: "smith",
+        name: "TORIN",
+        title: "CAVERN SMITH",
+        zone: "cavern",
+        zoneLabel: "GLOOMSTONE CAVERN",
+        fireX: -210,
+        fireY: 296,
+        dx: -16,
+        dy: 14,
+        upgradeLabel: "FORGE WEAPON (+ATK & CHOP)",
+        baseCost: 3,
+        maxLevel: 3,
+        defaultSay: "SPARE TIMBER FOR MY FORGE FIRE? I'LL HONE YOUR EDGE.",
+        fallbackAccent: "#ff9e44",
+      },
+      {
+        id: "wayfarer",
+        name: "LYRA",
+        title: "CRAG WAYFARER",
+        zone: "crags",
+        zoneLabel: "AMBER CRAGS",
+        fireX: 225,
+        fireY: 298,
+        dx: 16,
+        dy: 14,
+        upgradeLabel: "TRAIL BOOTS (+SPD & HEAL)",
+        baseCost: 3,
+        maxLevel: 3,
+        defaultSay: "THE TREES GROW SCARCE NEAR CAMP. TAKE THESE BOOTS FOR WOOD.",
+        fallbackAccent: "#a8e05f",
+      },
+      {
+        id: "keeper",
+        name: "ORIN",
+        title: "RUIN KEEPER",
+        zone: "ruins",
+        zoneLabel: "ANCIENT RUINS",
+        fireX: -215,
+        fireY: -195,
+        dx: -16,
+        dy: 15,
+        upgradeLabel: "PITCH RESIN (+MAX FIRE)",
+        baseCost: 3,
+        maxLevel: 3,
+        defaultSay: "OLD RESIN MAKES A LITTLE FIRE BURN LONG THROUGH THE NIGHT.",
+        fallbackAccent: "#ffb347",
+      },
+      {
+        id: "mystic",
+        name: "VELA",
+        title: "HOLLOW MYSTIC",
+        zone: "hollow",
+        zoneLabel: "PEAT HOLLOW",
+        fireX: 210,
+        fireY: -185,
+        dx: 16,
+        dy: 15,
+        upgradeLabel: "EMBER WISP (FIRE GUARD)",
+        baseCost: 4,
+        maxLevel: 3,
+        defaultSay: "FEED MY LITTLE FLAME AND AN EMBER WISP WILL GUARD YOURS.",
+        fallbackAccent: "#2ee6c8",
+      },
+    ];
+
+    campDefs.forEach((c, idx) => {
+      const note = notes[idx % Math.max(1, notes.length)];
+      const x = c.fireX + c.dx;
+      const y = c.fireY + c.dy;
+      this.npcs.push({
+        id: c.id,
+        name: c.name,
+        title: c.title,
+        zone: c.zone,
+        zoneLabel: c.zoneLabel,
+        x,
+        y,
+        z: this.groundHeight(x, y),
+        yaw: Math.atan2(c.fireX - x, c.fireY - y),
+        fireX: c.fireX,
+        fireY: c.fireY,
+        fireZ: this.groundHeight(c.fireX, c.fireY),
+        fireRadius: 115,
+        accent: note?.accent ?? c.fallbackAccent,
+        noteTitle: note?.title ?? c.zoneLabel,
+        upgradeLabel: c.upgradeLabel,
+        level: 0,
+        maxLevel: c.maxLevel,
+        baseCost: c.baseCost,
+        discovered: false,
+        say: c.defaultSay,
+        sayTimer: 0,
+      });
+    });
+
+    // 3. Landmark formations for each terrain zone
+    // Top of central clearing: Amber Crag backdrop (like top of screenshot 1!)
+    for (const [cx, cy, sc, yaw] of [
+      [-28, 72, 0.9, 0.2],
+      [6, 78, 1.1, 1.1],
+      [38, 70, 0.85, 2.4],
+    ] as const) {
+      this.rocks.push({
+        x: cx,
+        y: cy,
+        z: this.groundHeight(cx, cy),
+        kind: "crag",
+        variant: 0,
+        scale: sc,
+        yaw,
+      });
+    }
+
+    // Gloomstone Cavern (-210, 310): Cavern Arch mouth + glowing crystal clusters + slate crags
+    this.rocks.push({
+      x: -210,
+      y: 342,
+      z: this.groundHeight(-210, 342),
+      kind: "cavern-arch",
+      variant: 0,
+      scale: 1.35,
+      yaw: 0,
+    });
+    for (const [ox, oy, sc] of [
+      [-34, 18, 1.0],
+      [32, 22, 1.1],
+      [-42, -16, 0.85],
+      [38, -12, 0.9],
+    ] as const) {
+      const rx = -210 + ox, ry = 310 + oy;
+      this.rocks.push({
+        x: rx,
+        y: ry,
+        z: this.groundHeight(rx, ry),
+        kind: "crystal",
+        variant: 0,
+        scale: sc,
+        yaw: this.rand() * 6.28,
+      });
+    }
+
+    // Amber Crags (225, 315): Ring of tall amber cliff columns
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 1.35 - 0.3;
+      const rx = Math.round(225 + Math.cos(a) * 58);
+      const ry = Math.round(315 + Math.sin(a) * 52);
+      this.rocks.push({
+        x: rx,
+        y: ry,
+        z: this.groundHeight(rx, ry),
+        kind: "crag",
+        variant: i,
+        scale: 0.95 + (i % 3) * 0.25,
+        yaw: a,
+      });
+    }
+
+    // Ancient Stone Ruins (-215, -195): Circle of mossy stone ruin pillars
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.4;
+      const rx = Math.round(-215 + Math.cos(a) * 44);
+      const ry = Math.round(-195 + Math.sin(a) * 44);
+      this.rocks.push({
+        x: rx,
+        y: ry,
+        z: this.groundHeight(rx, ry),
+        kind: "ruin",
+        variant: i,
+        scale: 0.9 + (i % 2) * 0.25,
+        yaw: a,
+      });
+    }
+
+    // Peat Hollow (210, -185): Crystal & mushroom ring around the hollow mystic's fire
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const rx = Math.round(210 + Math.cos(a) * 42);
+      const ry = Math.round(-185 + Math.sin(a) * 42);
+      this.rocks.push({
+        x: rx,
+        y: ry,
+        z: this.groundHeight(rx, ry),
+        kind: i % 2 === 0 ? "crystal" : "flower",
+        variant: i,
+        scale: 1.1,
+        yaw: a,
+      });
+    }
+
+    // 4. Scatter trees in three distance rings, keeping clear of NPC camps and landmarks
+    const specs: { count: number; rMin: number; rMax: number; ring: 0 | 1 | 2 }[] = [
+      { count: 16, rMin: 74, rMax: 170, ring: 0 },
+      { count: 38, rMin: 172, rMax: 350, ring: 1 },
+      { count: 64, rMin: 352, rMax: 670, ring: 2 },
+    ];
+
+    let treeId = 1;
+    for (const sp of specs) {
+      let placed = 0;
+      for (let tries = 0; tries < sp.count * 18 && placed < sp.count; tries++) {
+        const a = this.rand() * Math.PI * 2;
+        const r = sp.rMin + this.rand() * (sp.rMax - sp.rMin);
+        const x = Math.round(Math.cos(a) * r);
+        const y = Math.round(Math.sin(a) * r);
+        if (this.isDirtPath(x, y)) continue;
+        const ry = this.riverCenterY(x);
+        const rd = Math.abs(y - ry);
+        const hw = this.riverHalfWidth(x);
+        if (rd < hw + 10) continue;
+        if (this.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 52)) continue;
+        if (this.npcs.some((n) => Math.hypot(x - n.fireX, y - n.fireY) < 52)) continue;
+        if (this.rocks.some((rk) => Math.hypot(x - rk.x, y - rk.y) < 26)) continue;
+        if (this.trees.some((t) => Math.hypot(x - t.x, y - t.y) < 32)) continue;
+
+        const nearRiver = rd < hw + 75;
+        const kind: "oak" | "birch" = nearRiver && this.rand() < 0.55 ? "birch" : "oak";
+        const scale = 0.85 + this.rand() * 0.45;
+        const maxHp = sp.ring === 0 ? 36 : sp.ring === 1 ? 48 : 60;
+        const wood = sp.ring === 0 ? 1 : 2;
+        this.trees.push({
+          id: treeId++,
+          x,
+          y,
+          z: this.groundHeight(x, y),
+          kind,
+          variant: Math.floor(this.rand() * 4),
+          scale,
+          yaw: this.rand() * Math.PI * 2,
+          hp: maxHp,
+          maxHp,
+          wood,
+          ring: sp.ring,
+          respawnTimer: 0,
+          shake: 0,
+        });
+        placed++;
+      }
+    }
+
+    // 5. General boulders & flower clumps
+    for (let i = 0; i < 80; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const r = 46 + this.rand() * 580;
+      const x = Math.round(Math.cos(a) * r);
+      const y = Math.round(Math.sin(a) * r);
+      const ry = this.riverCenterY(x);
+      if (Math.abs(y - ry) < this.riverHalfWidth(x) + 4) continue;
+      if (this.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 42)) continue;
+      if (this.npcs.some((n) => Math.hypot(x - n.fireX, y - n.fireY) < 40)) continue;
+      const onPath = this.isDirtPath(x, y);
+      if (onPath) continue;
+      const flowers = this.rand() < 0.48;
+      this.rocks.push({
+        x,
+        y,
+        z: this.groundHeight(x, y),
+        kind: flowers ? "flower" : "rock",
+        variant: Math.floor(this.rand() * 4),
+        scale: flowers ? 0.9 + this.rand() * 0.35 : 0.75 + this.rand() * 0.75,
+        yaw: this.rand() * Math.PI * 2,
+      });
+    }
+  }
+
+  /** Class card rectangles on the title screen. */
+  classCardRects(): { id: HeroClass; x: number; y: number; w: number; h: number }[] {
+    const f = hudFrame(this.hud, this.W, this.H);
+    const availW = f.content.rx - f.content.lx - 12;
+    const gap = 6;
+    const cardW = Math.min(68, Math.floor((availW - gap * 2) / 3));
+    const totalW = cardW * 3 + gap * 2;
+    const x0 = Math.round(f.content.cx - totalW / 2);
+    const midY = (f.top.y + f.bottom.y) / 2;
+    const y0 = Math.round(midY - 18);
+    const classes: HeroClass[] = ["range", "magic", "melee"];
+    return classes.map((id, i) => ({
+      id,
+      x: x0 + i * (cardW + gap),
+      y: y0,
+      w: cardW,
+      h: 74,
+    }));
+  }
+
+  startButtonRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(148, f.content.rx - f.content.lx - 24);
+    const cards = this.classCardRects();
+    const y = Math.min(f.bottom.y - 28, cards[0].y + cards[0].h + 12);
+    return { x: Math.round(f.content.cx - w / 2), y, w, h: 20 };
+  }
+
+  /** Top-right MAP button rectangle (pauses the clock while viewing the forest map). */
+  mapButtonRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    return { x: f.top.rx - 36, y: f.top.y + 30, w: 36, h: 11 };
+  }
+
+  /** On-screen action button for touch/HUD (Attack/Chop). */
+  actionButtonRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    return { x: f.bottom.rx - 44, y: f.bottom.y - 34, w: 42, h: 28 };
+  }
+
+  /** Center-bottom prompt button for feeding your fire OR trading wood with a nearby NPC. */
+  feedButtonRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(154, f.content.rx - f.content.lx - 58);
+    return { x: Math.round(f.content.cx - w / 2 - 14), y: f.bottom.y - 24, w, h: 18 };
+  }
+
+  /** Start a new run with the chosen hero class. */
+  startGame(cls: HeroClass = this.heroClass): void {
+    this.heroClass = cls;
+    this.state = "play";
+    this.score = 0;
+    this.cleared = [];
+    this.day = 1;
+    this.cycleTick = 0;
+    this.phase = "day";
+    this.nightsSurvived = 0;
+    this.treesChopped = 0;
+    this.foesSlain = 0;
+    this.tradesMade = 0;
+    this.furthestDist = 0;
+    this.currentZone = "clearing";
+    this.weather = "clear";
+    this.showMap = false;
+    this.taskCursor = 0;
+    this.spawnTimer = 0;
+    this.waveBudget = 0;
+    this.upgrades = { power: 0, boots: 0, hearth: 0, wisp: 0 };
+    this.wispCd = 0;
+
+    this.buildWorld();
+
+    this.hero = {
+      x: 0,
+      y: 38,
+      z: this.groundHeight(0, 38),
+      vx: 0,
+      vy: 0,
+      yaw: Math.PI,
+      hp: 100,
+      maxHp: 100,
+      wood: 2,
+      maxWood: BASE_MAX_WOOD,
+      walkPhase: 0,
+      attackCd: 0,
+      swingTimer: 0,
+      hurtTimer: 0,
+    };
+
+    this.fire = {
+      x: 0,
+      y: 0,
+      lit: false,
+      fuel: 0,
+      maxFuel: FIRE_MAX,
+      level: 1,
+      stoked: 0,
+    };
+
+    this.moveTarget = null;
+    this.dragOrigin = null;
+    this.dragCurrent = null;
+    this.events.push("start");
+    this.banner("SPARK THE FIRE · CHOP WOOD & SEEK WANDERER CAMPS", "#ffb347");
+  }
+
+  /** Distance from hero to the main campfire. */
+  get heroFireDist(): number {
+    return Math.hypot(this.hero.x - this.fire.x, this.hero.y - this.fire.y);
+  }
+
+  /** Can the player stoke / light the main fire right now? */
+  get canFeedFire(): boolean {
+    return this.state === "play" && this.hero.wood > 0 && this.heroFireDist <= 56;
+  }
+
+  /** Nearest unlit Bridge Watchfire Brazier within interaction range (48 units). */
+  get nearbyBrazier(): BridgeSpec | null {
+    if (this.state !== "play") return null;
+    for (const b of this.bridges) {
+      if (!b.brazierLit && Math.hypot(this.hero.x - b.brazierX, this.hero.y - b.brazierY) <= 48) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  /** Light a Bridge Outpost Watchfire Brazier for 2 wood (guards the river crossing all day & night). */
+  lightBrazier(b: BridgeSpec | null = this.nearbyBrazier): boolean {
+    if (this.state !== "play" || !b || b.brazierLit) return false;
+    if (this.hero.wood < 2) {
+      this.pops.push({
+        text: "NEED 2 WOOD",
+        color: "#ffb347",
+        x: b.brazierX,
+        y: b.brazierY,
+        z: b.brazierZ + 18,
+        life: 45,
+      });
+      return false;
+    }
+    this.hero.wood -= 2;
+    b.brazierLit = true;
+    b.brazierCd = 0;
+    this.addScore(60);
+    this.events.push("feed");
+    this.pops.push({
+      text: "WATCHFIRE LIT!",
+      color: "#ffb347",
+      x: b.brazierX,
+      y: b.brazierY,
+      z: b.brazierZ + 20,
+      life: 55,
+    });
+    this.spawnBurst(b.brazierX, b.brazierY, b.brazierZ + 10, "#ffb347", 12);
+    return true;
+  }
+
+  /** Nearest Wanderer NPC camp within interaction range (54 units of the NPC or their fire). */
+  get nearbyNpc(): WandererCamp | null {
+    if (this.state !== "play") return null;
+    let best: WandererCamp | null = null;
+    let bestD = 54;
+    for (const n of this.npcs) {
+      const d = Math.min(
+        Math.hypot(this.hero.x - n.x, this.hero.y - n.y),
+        Math.hypot(this.hero.x - n.fireX, this.hero.y - n.fireY),
+      );
+      if (d <= bestD) {
+        bestD = d;
+        best = n;
+      }
+    }
+    return best;
+  }
+
+  /** Wood cost for the next upgrade level at an NPC camp. */
+  npcUpgradeCost(npc: WandererCamp): number {
+    return npc.baseCost + npc.level * 2;
+  }
+
+  /** Trade wood with a Wanderer NPC for their upgrade (or talk if short on wood). */
+  tradeWithNpc(npc: WandererCamp | null = this.nearbyNpc): boolean {
+    if (this.state !== "play" || !npc) return false;
+    npc.discovered = true;
+    npc.sayTimer = 180;
+
+    if (npc.level >= npc.maxLevel) {
+      npc.say = "MY LITTLE FIRE IS FULL, FRIEND. YOU HAVE ALL MY CRAFT!";
+      this.pops.push({ text: "MAX LEVEL", color: "#fff2a0", x: npc.x, y: npc.y, z: npc.z + 22, life: 45 });
+      return false;
+    }
+
+    const cost = this.npcUpgradeCost(npc);
+    if (this.hero.wood < cost) {
+      npc.say = `BRING ${cost} WOOD FOR ${npc.upgradeLabel.split(" (")[0]}!`;
+      this.pops.push({
+        text: `NEED ${cost} WOOD`,
+        color: "#ffb347",
+        x: npc.x,
+        y: npc.y,
+        z: npc.z + 22,
+        life: 45,
+      });
+      return false;
+    }
+
+    this.hero.wood -= cost;
+    npc.level++;
+    this.tradesMade++;
+    this.addScore(80 * npc.level);
+    this.events.push("upgrade");
+
+    if (npc.id === "smith") {
+      this.upgrades.power = npc.level;
+      npc.say = `TIER ${npc.level} EDGE FORGED! TREES AND FOES WILL FALL FAST.`;
+    } else if (npc.id === "wayfarer") {
+      this.upgrades.boots = npc.level;
+      this.hero.maxHp += 25;
+      this.hero.hp = this.hero.maxHp;
+      this.hero.maxWood = BASE_MAX_WOOD + npc.level * 4;
+      npc.say = `TRAIL BOOTS & PACK TIER ${npc.level}! CARRY ${this.hero.maxWood} WOOD.`;
+    } else if (npc.id === "keeper") {
+      this.upgrades.hearth = npc.level;
+      this.fire.maxFuel = FIRE_MAX + npc.level * 25;
+      this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 30);
+      npc.say = `PITCH RESIN TIER ${npc.level}! YOUR HEARTH BURNS DEEPER NOW.`;
+    } else if (npc.id === "mystic") {
+      this.upgrades.wisp = npc.level;
+      npc.say = `EMBER WISP TIER ${npc.level} AWAKENED AT YOUR CAMPFIRE!`;
+    }
+
+    this.pops.push({
+      text: `${npc.upgradeLabel.split(" (")[0]} LV${npc.level}!`,
+      color: npc.accent,
+      x: npc.x,
+      y: npc.y,
+      z: npc.z + 24,
+      life: 65,
+    });
+    this.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
+    return true;
+  }
+
+  /** Light or feed the main fire with 1 wood. */
+  feedFire(): boolean {
+    if (this.state !== "play" || this.hero.wood <= 0 || this.heroFireDist > 64) return false;
+    this.hero.wood--;
+    const wasLit = this.fire.lit;
+    this.fire.lit = true;
+    this.fire.fuel = clamp((wasLit ? this.fire.fuel : FIRE_START - WOOD_FUEL) + WOOD_FUEL, 0, this.fire.maxFuel);
+    this.fire.level = this.fire.fuel >= 85 ? 3 : this.fire.fuel >= 45 ? 2 : 1;
+    this.fire.stoked = 25;
+    this.addScore(wasLit ? 15 : 40);
+    this.events.push("feed");
+    this.pops.push({
+      text: wasLit ? `+${WOOD_FUEL} FIRE` : "FIRE LIT!",
+      color: "#ffb347",
+      x: this.fire.x,
+      y: this.fire.y,
+      z: 18,
+      life: 55,
+    });
+    for (let i = 0; i < 12; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const sp = 0.4 + this.rand() * 1.2;
+      this.particles.push({
+        x: this.fire.x + (this.rand() - 0.5) * 8,
+        y: this.fire.y + (this.rand() - 0.5) * 8,
+        z: 6 + this.rand() * 6,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        vz: 1.0 + this.rand() * 1.4,
+        size: 2,
+        color: i % 2 ? "#ffb347" : "#fff2a0",
+        life: 32,
+        maxLife: 32,
+      });
+    }
+    return true;
+  }
+
+  /** Current light radius of the main campfire (scales with fuel and hearth upgrades). */
+  get fireLightRadius(): number {
+    if (!this.fire.lit || this.fire.fuel <= 0) return 48;
+    const k = clamp(this.fire.fuel / FIRE_MAX, 0.15, 1.4);
+    return 115 + k * 185;
+  }
+
+  /** Ambient daylight factor: 1 at noon, 0.55 at dusk, 0.14 at deep night. */
+  get daylight(): number {
+    const f = this.cycleTick / CYCLE_FRAMES;
+    if (f < DUSK_FRAC) return 1;
+    if (f < NIGHT_FRAC) {
+      const u = (f - DUSK_FRAC) / (NIGHT_FRAC - DUSK_FRAC);
+      return 1 - u * 0.65;
+    }
+    if (f > 0.94) {
+      const u = (f - 0.94) / 0.06;
+      return 0.16 + u * 0.84;
+    }
+    return 0.16;
+  }
+
+  private addScore(pts: number): void {
+    this.score += pts;
+    if (this.score > this.best) this.best = this.score;
+  }
+
+  private banner(text: string, color = "#fff2a0"): void {
+    this.bannerText = text;
+    this.bannerColor = color;
+    this.bannerTimer = 160;
+  }
+
+  /** Nearest living enemy within range, or nearest standing tree. */
+  findActionTarget(maxRange?: number): { kind: "enemy"; enemy: Enemy; dist: number } | { kind: "tree"; tree: TreeNode; dist: number } | null {
+    const spec = HERO_SPECS[this.heroClass];
+    const reach = maxRange ?? spec.range;
+    let bestEnemy: Enemy | null = null;
+    let bestED = reach + 1;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const d = Math.hypot(e.x - this.hero.x, e.y - this.hero.y);
+      if (d <= bestED) {
+        bestED = d;
+        bestEnemy = e;
+      }
+    }
+    if (bestEnemy) return { kind: "enemy", enemy: bestEnemy, dist: bestED };
+
+    const chopReach = Math.max(48, spec.range * 0.55);
+    let bestTree: TreeNode | null = null;
+    let bestTD = chopReach + 1;
+    for (const tr of this.trees) {
+      if (tr.respawnTimer > 0) continue;
+      const d = Math.hypot(tr.x - this.hero.x, tr.y - this.hero.y);
+      if (d <= bestTD) {
+        bestTD = d;
+        bestTree = tr;
+      }
+    }
+    if (bestTree) return { kind: "tree", tree: bestTree, dist: bestTD };
+    return null;
+  }
+
+  /** Perform hero's attack (against enemies) or chop (against trees). */
+  performAction(aimX?: number, aimY?: number): boolean {
+    if (this.state !== "play" || this.hero.attackCd > 0) return false;
+    const spec = HERO_SPECS[this.heroClass];
+    const dmgMult = 1 + this.upgrades.power * 0.32;
+    const scaledDamage = Math.round(spec.damage * dmgMult);
+
+    const target = this.findActionTarget();
+    let tx = aimX, ty = aimY;
+    if (tx === undefined || ty === undefined) {
+      if (target?.kind === "enemy") {
+        tx = target.enemy.x;
+        ty = target.enemy.y;
+      } else if (target?.kind === "tree") {
+        tx = target.tree.x;
+        ty = target.tree.y;
+      } else {
+        tx = this.hero.x + Math.sin(this.hero.yaw) * 40;
+        ty = this.hero.y + Math.cos(this.hero.yaw) * 40;
+      }
+    }
+
+    const dx = tx - this.hero.x, dy = ty - this.hero.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    this.hero.yaw = Math.atan2(dx, dy);
+    this.hero.attackCd = spec.cooldown;
+    this.hero.swingTimer = 12;
+
+    const nearTree = this.trees
+      .filter((tr) => tr.respawnTimer === 0)
+      .map((tr) => ({ tr, d: Math.hypot(tr.x - this.hero.x, tr.y - this.hero.y) }))
+      .sort((a, b) => a.d - b.d)[0];
+    const nearEnemy = this.enemies
+      .filter((e) => e.hp > 0)
+      .map((e) => ({ e, d: Math.hypot(e.x - this.hero.x, e.y - this.hero.y) }))
+      .sort((a, b) => a.d - b.d)[0];
+
+    if (nearTree && nearTree.d <= 46 && (!nearEnemy || nearEnemy.d > spec.range)) {
+      this.chopTree(nearTree.tr);
+      return true;
+    }
+
+    if (this.heroClass === "melee") {
+      this.events.push("attack");
+      const cleaveR = spec.range + 10;
+      let hitAny = false;
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        const ed = Math.hypot(e.x - this.hero.x, e.y - this.hero.y);
+        if (ed <= cleaveR) {
+          this.damageEnemy(e, scaledDamage, (e.x - this.hero.x) / (ed || 1), (e.y - this.hero.y) / (ed || 1));
+          hitAny = true;
+        }
+      }
+      if (!hitAny && nearTree && nearTree.d <= cleaveR + 8) {
+        this.chopTree(nearTree.tr);
+      }
+      this.spawnBurst(this.hero.x + (dx / dist) * 20, this.hero.y + (dy / dist) * 20, this.hero.z + 10, "#ff9e44", 7);
+      return true;
+    }
+
+    this.events.push("attack");
+    const speed = this.heroClass === "range" ? 6.2 : 4.8;
+    const ux = dx / dist, uy = dy / dist;
+    this.projectiles.push({
+      id: this.nextId++,
+      cls: this.heroClass,
+      x: this.hero.x + ux * 10,
+      y: this.hero.y + uy * 10,
+      z: this.hero.z + 11,
+      vx: ux * speed,
+      vy: uy * speed,
+      vz: 0,
+      damage: scaledDamage,
+      splash: this.heroClass === "magic" ? 36 + this.upgrades.power * 6 : 0,
+      life: Math.ceil(spec.range / speed) + 8,
+      color: spec.accent,
+    });
+
+    if (this.heroClass === "magic") {
+      this.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, "#2ee6c8", 12);
+    }
+    return true;
+  }
+
+  private chopTree(tr: TreeNode): void {
+    const spec = HERO_SPECS[this.heroClass];
+    const dmg = Math.round(14 * spec.chopPower * (1 + this.upgrades.power * 0.35));
+    tr.hp -= dmg;
+    tr.shake = 10;
+    this.hero.yaw = Math.atan2(tr.x - this.hero.x, tr.y - this.hero.y);
+    this.events.push("chop");
+
+    const chipCol = this.heroClass === "magic" ? "#2ee6c8" : "#d9b078";
+    this.spawnBurst(tr.x, tr.y, tr.z + 10, chipCol, 7);
+
+    if (tr.hp <= 0) {
+      tr.hp = 0;
+      tr.respawnTimer = TREE_RESPAWN_FRAMES;
+      this.treesChopped++;
+      this.addScore(25 + tr.ring * 15);
+      this.events.push("fell");
+      this.pops.push({
+        text: `+${tr.wood} WOOD`,
+        color: "#d9b078",
+        x: tr.x,
+        y: tr.y,
+        z: tr.z + 22,
+        life: 55,
+      });
+      for (let i = 0; i < tr.wood; i++) {
+        const a = (i / tr.wood) * Math.PI * 2 + this.rand() * 0.8;
+        this.drops.push({
+          id: this.nextId++,
+          x: tr.x + Math.cos(a) * 6,
+          y: tr.y + Math.sin(a) * 6,
+          z: tr.z + 4,
+          vx: Math.cos(a) * (1.1 + this.rand() * 0.8),
+          vy: Math.sin(a) * (1.1 + this.rand() * 0.8),
+          bob: this.rand() * Math.PI * 2,
+        });
+      }
+    }
+  }
+
+  private damageEnemy(e: Enemy, dmg: number, kx: number, ky: number): void {
+    e.hp -= dmg;
+    e.hitFlash = 8;
+    e.x += kx * 5;
+    e.y += ky * 5;
+    this.events.push("hit");
+    this.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
+
+    if (e.hp <= 0) {
+      this.foesSlain++;
+      const pts = e.kind === "brute" ? 120 : e.kind === "stalker" ? 70 : 40;
+      this.addScore(pts);
+      this.events.push("kill");
+      if (e.taskTitle) {
+        this.cleared.push(e.taskTitle);
+        this.pops.push({
+          text: `CLEARED: ${e.taskTitle.slice(0, 14)}`,
+          color: "#8dff9a",
+          x: e.x,
+          y: e.y,
+          z: e.z + 24,
+          life: 65,
+        });
+      } else {
+        this.pops.push({
+          text: `+${pts}`,
+          color: "#fff2a0",
+          x: e.x,
+          y: e.y,
+          z: e.z + 20,
+          life: 45,
+        });
+      }
+      if (e.kind === "brute" || this.rand() < 0.35) {
+        this.drops.push({
+          id: this.nextId++,
+          x: e.x,
+          y: e.y,
+          z: e.z + 3,
+          vx: (this.rand() - 0.5) * 1.2,
+          vy: (this.rand() - 0.5) * 1.2,
+          bob: 0,
+        });
+      }
+    }
+  }
+
+  private spawnBurst(x: number, y: number, z: number, color: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const sp = 0.6 + this.rand() * 1.8;
+      this.particles.push({
+        x: x + (this.rand() - 0.5) * 6,
+        y: y + (this.rand() - 0.5) * 6,
+        z: z + (this.rand() - 0.5) * 4,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        vz: 0.5 + this.rand() * 1.4,
+        size: this.heroClass === "magic" && color === "#2ee6c8" ? 3 : 2,
+        color,
+        life: 24 + Math.floor(this.rand() * 14),
+        maxLife: 38,
+      });
+    }
+  }
+
+  private spawnWaveEnemy(): void {
+    const a = this.rand() * Math.PI * 2;
+    const r = 210 + this.rand() * 80;
+    let x = Math.cos(a) * r;
+    let y = Math.sin(a) * r;
+    if (this.isWater(x, y)) {
+      y = this.riverCenterY(x) - this.riverHalfWidth(x) - 18;
+    }
+    const roll = this.rand();
+    const kind: FoeKind =
+      this.day >= 2 && roll < 0.22 + this.day * 0.05
+        ? "brute"
+        : roll < 0.55 + this.day * 0.06
+          ? "stalker"
+          : "imp";
+
+    const maxHp = kind === "brute" ? 72 + this.day * 14 : kind === "stalker" ? 38 + this.day * 8 : 22 + this.day * 4;
+    const speed = kind === "imp" ? 1.38 : kind === "stalker" ? 1.05 : 0.78;
+    const damage = kind === "brute" ? 16 : kind === "stalker" ? 10 : 6;
+
+    const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
+    this.enemies.push({
+      id: this.nextId++,
+      kind,
+      x,
+      y,
+      z: this.surfaceZ(x, y),
+      vx: 0,
+      vy: 0,
+      yaw: Math.atan2(-x, -y),
+      hp: maxHp,
+      maxHp,
+      speed,
+      damage,
+      hitFlash: 0,
+      attackCd: 0,
+      taskTitle: kind === "brute" || kind === "stalker" ? task?.title : undefined,
+      accent: task?.accent ?? "#ff4d6d",
+    });
+  }
+
+  // ── Input ──────────────────────────────────────────────────────────────────
+
+  resize(width: number, height: number, hud?: PixelHud): void {
+    if (this.W === width && this.H === height && !hud) return;
+    this.W = width;
+    this.H = height;
+    if (hud) this.hud = hud;
+    this.dragOrigin = null;
+    this.dragCurrent = null;
+    this.dragMoved = false;
+  }
+
+  down(x: number, y: number): void {
+    if (this.state === "title") {
+      for (const c of this.classCardRects()) {
+        if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) {
+          if (this.heroClass !== c.id) {
+            this.heroClass = c.id;
+            this.events.push("select");
+            return;
+          }
+          this.startGame(c.id);
+          return;
+        }
+      }
+      const sb = this.startButtonRect();
+      if (x >= sb.x - 8 && x <= sb.x + sb.w + 8 && y >= sb.y - 8 && y <= sb.y + sb.h + 8) {
+        this.startGame(this.heroClass);
+        return;
+      }
+      this.startGame(this.heroClass);
+      return;
+    }
+
+    if (this.state === "over") {
+      this.state = "title";
+      this.events.push("select");
+      return;
+    }
+
+    // Check MAP toggle button
+    const mb = this.mapButtonRect();
+    if (x >= mb.x - 4 && x <= mb.x + mb.w + 4 && y >= mb.y - 4 && y <= mb.y + mb.h + 4) {
+      this.showMap = !this.showMap;
+      this.events.push("log");
+      return;
+    }
+    if (this.showMap) {
+      this.showMap = false;
+      this.events.push("log");
+      return;
+    }
+
+    // Check Feed Fire, Trade NPC, or Light Bridge Watchfire prompt button
+    const npc = this.nearbyNpc;
+    const brazier = this.nearbyBrazier;
+    if (this.canFeedFire || npc || brazier) {
+      const fb = this.feedButtonRect();
+      if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
+        if (npc) this.tradeWithNpc(npc);
+        else if (brazier) this.lightBrazier(brazier);
+        else this.feedFire();
+        return;
+      }
+    }
+
+    // Check on-screen Attack/Chop button
+    const ab = this.actionButtonRect();
+    if (x >= ab.x - 6 && x <= ab.x + ab.w + 6 && y >= ab.y - 6 && y <= ab.y + ab.h + 6) {
+      this.performAction();
+      return;
+    }
+
+    this.dragOrigin = { x, y };
+    this.dragCurrent = { x, y };
+    this.dragMoved = false;
+  }
+
+  move(x: number, y: number): void {
+    if (this.state === "title") {
+      for (const c of this.classCardRects()) {
+        if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h && this.heroClass !== c.id) {
+          this.heroClass = c.id;
+        }
+      }
+      return;
+    }
+    if (this.state !== "play" || !this.dragOrigin) return;
+    this.dragCurrent = { x, y };
+    if (Math.hypot(x - this.dragOrigin.x, y - this.dragOrigin.y) >= 6) {
+      this.dragMoved = true;
+      this.moveTarget = null;
+    }
+  }
+
+  up(): void {
+    if (this.state === "play" && this.dragOrigin && !this.dragMoved) {
+      const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
+      if (w) {
+        const tappedNpc = this.npcs.find((n) => Math.hypot(w.x - n.x, w.y - n.y) < 32 || Math.hypot(w.x - n.fireX, w.y - n.fireY) < 28);
+        if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
+          this.tradeWithNpc(tappedNpc);
+        } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
+          this.feedFire();
+        } else {
+          const tappedEnemy = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 26);
+          const tappedTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - w.x, tr.y - w.y) < 24);
+          const spec = HERO_SPECS[this.heroClass];
+          if (tappedEnemy && Math.hypot(tappedEnemy.x - this.hero.x, tappedEnemy.y - this.hero.y) <= spec.range + 12) {
+            this.performAction(tappedEnemy.x, tappedEnemy.y);
+          } else if (tappedTree && Math.hypot(tappedTree.x - this.hero.x, tappedTree.y - this.hero.y) <= 52) {
+            this.performAction(tappedTree.x, tappedTree.y);
+          } else {
+            this.moveTarget = { x: clamp(w.x, -WORLD_R, WORLD_R), y: clamp(w.y, -WORLD_R, WORLD_R) };
+          }
+        }
+      } else {
+        this.performAction();
+      }
+    }
+    this.dragOrigin = null;
+    this.dragCurrent = null;
+    this.dragMoved = false;
+  }
+
+  cancel(): void {
+    this.dragOrigin = null;
+    this.dragCurrent = null;
+    this.dragMoved = false;
+  }
+
+  setKey(code: string, isDown: boolean): boolean {
+    if (this.state === "title") {
+      if (!isDown) return false;
+      const classes: HeroClass[] = ["range", "magic", "melee"];
+      if (code === "ArrowLeft" || code === "KeyA") {
+        const idx = (classes.indexOf(this.heroClass) + 2) % 3;
+        this.heroClass = classes[idx];
+        this.events.push("select");
+        return true;
+      }
+      if (code === "ArrowRight" || code === "KeyD") {
+        const idx = (classes.indexOf(this.heroClass) + 1) % 3;
+        this.heroClass = classes[idx];
+        this.events.push("select");
+        return true;
+      }
+      if (code === "Digit1") { this.heroClass = "range"; this.events.push("select"); return true; }
+      if (code === "Digit2") { this.heroClass = "magic"; this.events.push("select"); return true; }
+      if (code === "Digit3") { this.heroClass = "melee"; this.events.push("select"); return true; }
+      if (code === "Space" || code === "Enter") {
+        this.startGame(this.heroClass);
+        return true;
+      }
+      return false;
+    }
+
+    if (this.state === "over") {
+      if (isDown && (code === "Space" || code === "Enter")) {
+        this.state = "title";
+        this.events.push("select");
+        return true;
+      }
+      return false;
+    }
+
+    if (isDown && (code === "KeyM" || code === "Tab")) {
+      this.showMap = !this.showMap;
+      this.events.push("log");
+      return true;
+    }
+    if (isDown && code === "Escape" && this.showMap) {
+      this.showMap = false;
+      this.events.push("log");
+      return true;
+    }
+    if (this.showMap) {
+      if (isDown && (code === "Space" || code === "Enter")) {
+        this.showMap = false;
+        this.events.push("log");
+        return true;
+      }
+      return false;
+    }
+
+    if (isDown && (code === "KeyE" || code === "KeyF")) {
+      if (this.nearbyNpc) {
+        this.tradeWithNpc(this.nearbyNpc);
+        return true;
+      }
+      if (this.nearbyBrazier) {
+        this.lightBrazier(this.nearbyBrazier);
+        return true;
+      }
+      if (this.canFeedFire) {
+        this.feedFire();
+        return true;
+      }
+    }
+    if (isDown && (code === "Space" || code === "Enter" || code === "KeyJ")) {
+      this.performAction();
+      return true;
+    }
+
+    if (
+      code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" ||
+      code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD"
+    ) {
+      if (isDown) {
+        this.keys.add(code);
+        this.moveTarget = null;
+      } else {
+        this.keys.delete(code);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // ── Simulation Step ────────────────────────────────────────────────────────
+
+  step(): void {
+    this.t++;
+    if (this.bannerTimer > 0) this.bannerTimer--;
+    if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
+    if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
+
+    if (this.state !== "play" || this.showMap) return;
+
+    this.stepClock();
+    this.stepHero();
+    this.stepNpcsAndWisps();
+    this.stepTreesAndDrops();
+    this.stepProjectiles();
+    this.stepEnemies();
+    this.stepParticles();
+  }
+
+  private stepClock(): void {
+    this.cycleTick++;
+    const f = this.cycleTick / CYCLE_FRAMES;
+    const nextPhase: DayPhase = f < DUSK_FRAC ? "day" : f < NIGHT_FRAC ? "dusk" : "night";
+
+    if (nextPhase !== this.phase) {
+      this.phase = nextPhase;
+      this.events.push("phase");
+      if (nextPhase === "dusk") {
+        this.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
+      } else if (nextPhase === "night") {
+        if (!this.fire.lit) {
+          this.fire.lit = true;
+          this.fire.fuel = 28;
+        }
+        this.waveBudget = 5 + this.day * 3;
+        this.spawnTimer = 25;
+        this.events.push("wave");
+        this.banner(`NIGHT ${this.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
+      }
+    }
+
+    // Fire fuel burn (scales up each day as nights grow colder + weather squalls; reduced by Hearthkeeper pitch resin)
+    if (this.fire.lit) {
+      const burnMult = Math.max(0.45, 1 - this.upgrades.hearth * 0.16);
+      const dayChill = 1 + (this.day - 1) * 0.24;
+      const weatherMult = this.weather === "squall" ? 1.32 : this.weather === "breeze" ? 1.12 : 1;
+      const rate = (this.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult;
+      this.fire.fuel = Math.max(0, this.fire.fuel - rate);
+      this.fire.level = this.fire.fuel >= 85 ? 3 : this.fire.fuel >= 45 ? 2 : 1;
+      if (this.fire.stoked > 0) this.fire.stoked--;
+
+      if ((this.t & 3) === 0) {
+        this.particles.push({
+          x: this.fire.x + (this.rand() - 0.5) * 7,
+          y: this.fire.y + (this.rand() - 0.5) * 7,
+          z: 4,
+          vx: (this.rand() - 0.5) * 0.25,
+          vy: (this.rand() - 0.5) * 0.25,
+          vz: 0.65 + this.rand() * 0.55,
+          size: this.fire.level >= 2 ? 3 : 2,
+          color: this.rand() < 0.45 ? "#fff2a0" : this.rand() < 0.8 ? "#ff9e44" : "#ff5232",
+          life: 22,
+          maxLife: 22,
+        });
+      }
+
+      if (this.fire.fuel <= 0) {
+        this.endRun("THE LITTLE FIRE WENT OUT");
+        return;
+      }
+    }
+
+    if (this.phase === "night" && this.waveBudget > 0) {
+      if (--this.spawnTimer <= 0) {
+        this.waveBudget--;
+        this.spawnWaveEnemy();
+        this.spawnTimer = Math.max(45, 135 - this.day * 12);
+      }
+    }
+
+    if (this.cycleTick >= CYCLE_FRAMES) {
+      this.cycleTick = 0;
+      this.phase = "day";
+      this.nightsSurvived++;
+      this.day++;
+      this.addScore(150 * this.nightsSurvived + Math.round(this.fire.fuel));
+      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 35);
+
+      for (const e of this.enemies) {
+        this.spawnBurst(e.x, e.y, e.z + 8, "#fff2a0", 6);
+      }
+      this.enemies = [];
+      // Bridge watchfires burn out at dawn after guarding the night
+      for (const b of this.bridges) b.brazierLit = false;
+
+      // Roll daily weather: Day 1 is clear; Days 2+ can bring an autumn breeze or rain squall
+      this.weather =
+        this.day % 3 === 0 ? "squall" : this.day % 2 === 0 ? "breeze" : "clear";
+
+      if (this.nightsSurvived === SURVIVE_NIGHTS) {
+        this.masteredClasses.add(this.heroClass);
+        this.events.push("win");
+        this.banner("DAWN 5 · THE LITTLE FIRE ENDURES! (+500)", "#8dff9a");
+        this.addScore(500);
+      } else {
+        this.events.push("clear");
+        const wNote = this.weather === "squall" ? " · RAIN SQUALL (+BURN)" : this.weather === "breeze" ? " · AUTUMN WIND" : "";
+        this.banner(`DAWN · DAY ${this.day}${wNote}`, this.weather === "squall" ? "#8fb8ff" : "#a8f4e8");
+      }
+    }
+  }
+
+  private stepHero(): void {
+    const h = this.hero;
+    const spec = HERO_SPECS[this.heroClass];
+    if (h.attackCd > 0) h.attackCd--;
+    if (h.swingTimer > 0) h.swingTimer--;
+    if (h.hurtTimer > 0) h.hurtTimer--;
+
+    let mx = 0, my = 0;
+    if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) mx -= 1;
+    if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) mx += 1;
+    if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) my += 1;
+    if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) my -= 1;
+
+    if (mx === 0 && my === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
+      const dx = this.dragCurrent.x - this.dragOrigin.x;
+      const dy = -(this.dragCurrent.y - this.dragOrigin.y);
+      const l = Math.hypot(dx, dy);
+      if (l > 4) {
+        const k = Math.min(1, l / 28);
+        mx = (dx / l) * k;
+        my = (dy / l) * k;
+      }
+    } else if (mx === 0 && my === 0 && this.moveTarget) {
+      const dx = this.moveTarget.x - h.x;
+      const dy = this.moveTarget.y - h.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 6) {
+        this.moveTarget = null;
+      } else {
+        mx = dx / d;
+        my = dy / d;
+      }
+    }
+
+    if (mx !== 0 || my !== 0) {
+      const l = Math.hypot(mx, my) || 1;
+      if (l > 1) {
+        mx /= l;
+        my /= l;
+      }
+      const bootMult = 1 + this.upgrades.boots * 0.18;
+      const spd = spec.speed * bootMult * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
+      const nx = clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
+      const ny = clamp(h.y + my * spd, -WORLD_R, WORLD_R);
+
+      if (this.canWalkTo(nx, ny)) {
+        h.x = nx;
+        h.y = ny;
+      } else if (this.canWalkTo(nx, h.y)) {
+        h.x = nx;
+      } else if (this.canWalkTo(h.x, ny)) {
+        h.y = ny;
+      } else {
+        this.moveTarget = null;
+      }
+
+      h.yaw = Math.atan2(mx, my);
+      h.walkPhase += 0.28;
+    }
+
+    h.z = this.surfaceZ(h.x, h.y);
+    const distFromFire = Math.hypot(h.x, h.y);
+    if (distFromFire > this.furthestDist) this.furthestDist = distFromFire;
+
+    // Zone discovery banner
+    const zone = this.zoneAt(h.x, h.y);
+    if (zone !== this.currentZone) {
+      this.currentZone = zone;
+      if (zone !== "clearing" && zone !== "woods") {
+        const npc = this.npcs.find((n) => n.zone === zone);
+        if (npc) {
+          this.banner(`ENTERED ${npc.zoneLabel} · ${npc.name}'S FIRE AHEAD`, npc.accent);
+        }
+      }
+    }
+
+    if (h.attackCd === 0) {
+      const nearEnemy = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - h.x, e.y - h.y) <= spec.range * 0.92);
+      if (nearEnemy) {
+        this.performAction(nearEnemy.x, nearEnemy.y);
+      } else if (mx === 0 && my === 0) {
+        const nearTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - h.x, tr.y - h.y) <= 34);
+        if (nearTree) {
+          this.performAction(nearTree.x, nearTree.y);
+        }
+      }
+    }
+  }
+
+  private stepNpcsAndWisps(): void {
+    for (const n of this.npcs) {
+      if (n.sayTimer > 0) n.sayTimer--;
+      const d = Math.hypot(this.hero.x - n.fireX, this.hero.y - n.fireY);
+      if (d < 85 && !n.discovered) {
+        n.discovered = true;
+        n.sayTimer = 220;
+        this.addScore(50);
+      }
+      if (d < 64) {
+        // NPC turns to face the hero when you visit their camp
+        n.yaw = Math.atan2(this.hero.x - n.x, this.hero.y - n.y);
+        // Warm rest by a wanderer's fire slowly mends HP
+        if ((this.t & 15) === 0 && this.hero.hp < this.hero.maxHp) {
+          this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 1);
+        }
+      }
+      // Ambient flame sparks from the NPC's little fire
+      if ((this.t & 7) === 0 && d < 280) {
+        this.particles.push({
+          x: n.fireX + (this.rand() - 0.5) * 5,
+          y: n.fireY + (this.rand() - 0.5) * 5,
+          z: n.fireZ + 3,
+          vx: (this.rand() - 0.5) * 0.2,
+          vy: (this.rand() - 0.5) * 0.2,
+          vz: 0.55 + this.rand() * 0.45,
+          size: 2,
+          color: this.rand() < 0.5 ? n.accent : "#ffb347",
+          life: 20,
+          maxLife: 20,
+        });
+      }
+    }
+
+    // Lit Bridge Outpost Watchfires burn and zap approaching enemies within 85 units
+    for (const b of this.bridges) {
+      if (!b.brazierLit) continue;
+      if (b.brazierCd > 0) b.brazierCd--;
+      if ((this.t & 5) === 0 && Math.hypot(this.hero.x - b.brazierX, this.hero.y - b.brazierY) < 260) {
+        this.particles.push({
+          x: b.brazierX + (this.rand() - 0.5) * 4,
+          y: b.brazierY + (this.rand() - 0.5) * 4,
+          z: b.brazierZ + 8,
+          vx: (this.rand() - 0.5) * 0.25,
+          vy: (this.rand() - 0.5) * 0.25,
+          vz: 0.65 + this.rand() * 0.45,
+          size: 2,
+          color: "#ffb347",
+          life: 18,
+          maxLife: 18,
+        });
+      }
+      if (b.brazierCd === 0) {
+        const foe = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - b.brazierX, e.y - b.brazierY) <= 95);
+        if (foe) {
+          b.brazierCd = 38;
+          const dx = foe.x - b.brazierX, dy = foe.y - b.brazierY;
+          const dist = Math.hypot(dx, dy) || 1;
+          this.projectiles.push({
+            id: this.nextId++,
+            cls: "magic",
+            x: b.brazierX,
+            y: b.brazierY,
+            z: b.brazierZ + 11,
+            vx: (dx / dist) * 5.0,
+            vy: (dy / dist) * 5.0,
+            vz: 0,
+            damage: 15,
+            splash: 18,
+            life: 26,
+            color: "#ffb347",
+            fromWisp: true,
+          });
+        }
+      }
+    }
+
+    // Ambient forest fireflies (at dusk/night) & drifting autumn leaves (in breeze/squall)
+    if (!this.calm && (this.t & 7) === 0) {
+      if (this.phase !== "day" || this.currentZone === "hollow") {
+        const a = this.rand() * Math.PI * 2;
+        const r = 20 + this.rand() * 110;
+        const fx = this.hero.x + Math.cos(a) * r;
+        const fy = this.hero.y + Math.sin(a) * r;
+        this.particles.push({
+          x: fx,
+          y: fy,
+          z: this.groundHeight(fx, fy) + 6 + this.rand() * 12,
+          vx: (this.rand() - 0.5) * 0.35,
+          vy: (this.rand() - 0.5) * 0.35,
+          vz: (this.rand() - 0.5) * 0.2,
+          size: 2,
+          color: this.currentZone === "hollow" ? "#2ee6c8" : "#c8ff7a",
+          life: 36,
+          maxLife: 36,
+        });
+      } else if (this.weather !== "clear") {
+        const lx = this.hero.x + (this.rand() - 0.5) * 160;
+        const ly = this.hero.y + (this.rand() - 0.5) * 160;
+        this.particles.push({
+          x: lx,
+          y: ly,
+          z: this.groundHeight(lx, ly) + 28,
+          vx: -0.6 - this.rand() * 0.5,
+          vy: -0.3,
+          vz: -0.55,
+          size: 2,
+          color: this.rand() < 0.5 ? "#d9823b" : "#c4512d",
+          life: 38,
+          maxLife: 38,
+        });
+      }
+    }
+
+    // Orbiting Ember Wisps around the main campfire (traded from Vela the Hollow Mystic)
+    if (this.upgrades.wisp > 0 && this.fire.lit) {
+      if (this.wispCd > 0) this.wispCd--;
+      if (this.wispCd === 0) {
+        const target = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - this.fire.x, e.y - this.fire.y) <= 145);
+        if (target) {
+          this.wispCd = Math.max(18, 46 - this.upgrades.wisp * 10);
+          const a = this.t * 0.06;
+          const wx = this.fire.x + Math.cos(a) * 28;
+          const wy = this.fire.y + Math.sin(a) * 28;
+          const dx = target.x - wx, dy = target.y - wy;
+          const dist = Math.hypot(dx, dy) || 1;
+          this.projectiles.push({
+            id: this.nextId++,
+            cls: "magic",
+            x: wx,
+            y: wy,
+            z: 14,
+            vx: (dx / dist) * 5.2,
+            vy: (dy / dist) * 5.2,
+            vz: 0,
+            damage: 12 + this.upgrades.wisp * 5,
+            splash: 24,
+            life: 36,
+            color: "#2ee6c8",
+            fromWisp: true,
+          });
+        }
+      }
+    }
+  }
+
+  private canWalkTo(x: number, y: number): boolean {
+    if (this.isWater(x, y)) return false;
+    if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
+    if (Math.hypot(x - this.tent.x, y - this.tent.y) < 20) return false;
+    for (const n of this.npcs) {
+      if (Math.hypot(x - n.fireX, y - n.fireY) < 11) return false;
+      if (Math.hypot(x - n.x, y - n.y) < 9) return false;
+    }
+    // Collide with solid rocks, crags, cavern mouth arch, crystals, and ruin pillars
+    for (const r of this.rocks) {
+      if (r.kind === "flower") continue;
+      const rad =
+        r.kind === "cavern-arch"
+          ? 24 * r.scale
+          : r.kind === "crag"
+            ? 14 * r.scale
+            : r.kind === "ruin"
+              ? 8.5 * r.scale
+              : r.kind === "crystal"
+                ? 7.5 * r.scale
+                : 9.5 * r.scale;
+      if (Math.hypot(x - r.x, y - r.y) < rad) return false;
+    }
+    // Collide with standing tree trunks
+    for (const tr of this.trees) {
+      if (tr.respawnTimer > 0) continue;
+      if (Math.hypot(x - tr.x, y - tr.y) < 7.5) return false;
+    }
+    return true;
+  }
+
+  private stepTreesAndDrops(): void {
+    for (const tr of this.trees) {
+      if (tr.shake > 0) tr.shake--;
+      if (tr.respawnTimer > 0) {
+        tr.respawnTimer--;
+        if (tr.respawnTimer === 0) {
+          tr.hp = tr.maxHp;
+          this.spawnBurst(tr.x, tr.y, tr.z + 12, "#7cc46a", 6);
+        }
+      }
+    }
+
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      d.x += d.vx;
+      d.y += d.vy;
+      d.vx *= 0.84;
+      d.vy *= 0.84;
+      d.z = this.surfaceZ(d.x, d.y);
+      d.bob += 0.1;
+
+      const dist = Math.hypot(this.hero.x - d.x, this.hero.y - d.y);
+      if (this.hero.wood < this.hero.maxWood) {
+        if (dist < 36) {
+          d.x += ((this.hero.x - d.x) / (dist || 1)) * 2.6;
+          d.y += ((this.hero.y - d.y) / (dist || 1)) * 2.6;
+        }
+        if (dist < 15) {
+          this.hero.wood++;
+          this.addScore(10);
+          this.events.push("pickup");
+          this.drops.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  private stepProjectiles(): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.z += p.vz;
+      p.life--;
+
+      if (p.cls === "magic" && (this.t & 1) === 0) {
+        this.particles.push({
+          x: p.x + (this.rand() - 0.5) * 4,
+          y: p.y + (this.rand() - 0.5) * 4,
+          z: p.z,
+          vx: (this.rand() - 0.5) * 0.4,
+          vy: (this.rand() - 0.5) * 0.4,
+          vz: 0.3,
+          size: 2,
+          color: "#2ee6c8",
+          life: 14,
+          maxLife: 14,
+        });
+      }
+
+      let hit = false;
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        if (Math.hypot(e.x - p.x, e.y - p.y) <= 16) {
+          hit = true;
+          const l = Math.hypot(p.vx, p.vy) || 1;
+          this.damageEnemy(e, p.damage, p.vx / l, p.vy / l);
+          if (p.splash > 0) {
+            for (const other of this.enemies) {
+              if (other === e || other.hp <= 0) continue;
+              if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splash) {
+                this.damageEnemy(other, Math.round(p.damage * 0.65), p.vx / l, p.vy / l);
+              }
+            }
+          }
+          break;
+        }
+      }
+
+      if (!hit && !p.fromWisp) {
+        for (const tr of this.trees) {
+          if (tr.respawnTimer > 0) continue;
+          if (Math.hypot(tr.x - p.x, tr.y - p.y) <= 15) {
+            hit = true;
+            this.chopTree(tr);
+            break;
+          }
+        }
+      }
+
+      if (hit || p.life <= 0) {
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private stepEnemies(): void {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (e.hp <= 0) {
+        this.enemies.splice(i, 1);
+        continue;
+      }
+      if (e.hitFlash > 0) e.hitFlash--;
+      if (e.attackCd > 0) e.attackCd--;
+
+      const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
+      const dFire = Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
+      const targetHero = dHero < 68 && dHero < dFire;
+      let tx = targetHero ? this.hero.x : this.fire.x;
+      let ty = targetHero ? this.hero.y : this.fire.y;
+
+      const ry = this.riverCenterY(e.x);
+      if (e.y > ry + 10 && ty < ry - 10) {
+        let nearB = this.bridges[0];
+        let bd = Infinity;
+        for (const b of this.bridges) {
+          const d = Math.hypot(e.x - b.x, e.y - b.y);
+          if (d < bd) {
+            bd = d;
+            nearB = b;
+          }
+        }
+        if (nearB && bd > 22) {
+          tx = nearB.x;
+          ty = nearB.y;
+        }
+      }
+
+      const dx = tx - e.x, dy = ty - e.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      e.yaw = Math.atan2(dx, dy);
+
+      if (dist > 18) {
+        e.x += (dx / dist) * e.speed;
+        e.y += (dy / dist) * e.speed;
+      }
+      e.z = this.surfaceZ(e.x, e.y);
+
+      if (dFire <= 22 && e.attackCd === 0) {
+        e.attackCd = 48;
+        this.fire.fuel = Math.max(0, this.fire.fuel - e.damage);
+        this.events.push("hurt");
+        if (!this.calm) this.shake = Math.max(this.shake, 3);
+        this.pops.push({
+          text: `-${e.damage} FIRE`,
+          color: "#ff4d6d",
+          x: this.fire.x,
+          y: this.fire.y,
+          z: 20,
+          life: 45,
+        });
+        if (this.fire.fuel <= 0) {
+          this.endRun("THE LITTLE FIRE WAS EXTINGUISHED");
+          return;
+        }
+      }
+
+      if (dHero <= 20 && e.attackCd === 0) {
+        e.attackCd = 45;
+        this.hero.hp = Math.max(0, this.hero.hp - e.damage);
+        this.hero.hurtTimer = 14;
+        this.events.push("hurt");
+        if (!this.calm) this.shake = Math.max(this.shake, 2.5);
+        this.pops.push({
+          text: `-${e.damage} HP`,
+          color: "#ff4d6d",
+          x: this.hero.x,
+          y: this.hero.y,
+          z: this.hero.z + 22,
+          life: 40,
+        });
+        if (this.hero.hp <= 0) {
+          this.endRun("FALLEN IN THE DARK WOODS");
+          return;
+        }
+      }
+    }
+  }
+
+  private stepParticles(): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.z += p.vz;
+      p.vx *= 0.94;
+      p.vy *= 0.94;
+      if (--p.life <= 0) this.particles.splice(i, 1);
+    }
+    for (let i = this.pops.length - 1; i >= 0; i--) {
+      const p = this.pops[i];
+      p.z += 0.35;
+      if (--p.life <= 0) this.pops.splice(i, 1);
+    }
+  }
+
+  private endRun(reason: string): void {
+    this.state = "over";
+    this.bannerText = reason;
+    this.bannerColor = "#ff4d6d";
+    this.events.push("over");
+  }
+}

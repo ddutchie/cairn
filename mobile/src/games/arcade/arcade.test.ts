@@ -17,6 +17,9 @@ describe("arcade menu", () => {
     m.setPage(1);
     expect(m.cards.map((c) => c.id)).toEqual(["stacker", "breakout", "basecamp", "tideglass"]);
 
+    m.setPage(2);
+    expect(m.cards.map((c) => c.id)).toEqual(["powder-run", "angler", "little-fire"]);
+
     // Asymmetric bottom inset: last card and footer stay clear of hud.bottom = 60.
     const mBot = new ArcadeMenu({ width: 220, height: 320, hud: { ...NO_HUD, bottom: 60 } });
     const last = mBot.cards[mBot.cards.length - 1];

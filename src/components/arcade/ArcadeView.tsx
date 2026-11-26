@@ -17,6 +17,8 @@ import { PowderRunRenderer } from "@cairn/shared/arcade/powder-run/render";
 import { PowderRunSim } from "@cairn/shared/arcade/powder-run/sim";
 import { AnglerRenderer } from "@cairn/shared/arcade/angler/render";
 import { AnglerSim, type AnglerSave } from "@cairn/shared/arcade/angler/sim";
+import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
+import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { storage } from "@/lib/storage";
 import { BreakoutRenderer } from "@cairn/shared/arcade/breakout/render";
 import { BreakoutSim } from "@cairn/shared/arcade/breakout/sim";
@@ -227,6 +229,24 @@ const createAngler: GameFactory = ({ canvas, width, height, data, best }) => {
   };
 };
 
+const createLittleFire: GameFactory = ({ canvas, width, height, data, best }) => {
+  const sim = new LittleFireSim({ width, height, hud: NO_HUD, inputMode: "pointer", best, projects: data.projects });
+  const renderer = new LittleFireRenderer(createCanvasBackend(canvas), sim);
+  return {
+    sim,
+    update: () => sim.step(),
+    render: () => renderer.draw(),
+    down: (x, y) => sim.down(x, y),
+    move: (x, y) => sim.move(x, y),
+    up: () => sim.up(),
+    key: (code, down) => sim.setKey(code, down),
+    resize: (w, h) => renderer.resize(w, h),
+    get best() {
+      return sim.best;
+    },
+  };
+};
+
 /** Every cartridge but the office, whose factory needs this view's callbacks. */
 const GAMES: Record<Exclude<ArcadeGameId, "office">, GameFactory> = {
   "task-force": createTaskForce,
@@ -238,6 +258,7 @@ const GAMES: Record<Exclude<ArcadeGameId, "office">, GameFactory> = {
   tideglass: createTideglass,
   "powder-run": createPowderRun,
   angler: createAngler,
+  "little-fire": createLittleFire,
 };
 
 function makeMenuFactory(onPick: (id: ArcadeGameId) => void, onSelect: (id: ArcadeGameId) => void): GameFactory {

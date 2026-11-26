@@ -1,0 +1,568 @@
+/**
+ * A Little Fire — voxel and low-poly 3D models.
+ *
+ * Characters (Ranger, Mage, Warrior), scattered Wanderer NPCs with their own
+ * little fires, camp props (tent, fire pit, wood log), night enemies (shadow imp,
+ * forest stalker, task brute), and faceted low-poly forest & terrain landmarks
+ * (round-canopy trees, birch trees, tree stumps, cavern arches, amber crag
+ * pillars, crystal clusters, stone ruin pillars, rocks and flower clumps).
+ */
+
+import { lerpHex } from "../pixel/kinds";
+import { LowPoly } from "../pixel/lowpoly";
+import { makeModel, type Model } from "../pixel/models";
+import type { Mesh3D } from "../pixel/raster3d";
+import { mulberry32 } from "../pixel/terrain";
+
+export type HeroClass = "range" | "magic" | "melee";
+
+export interface HeroSpec {
+  id: HeroClass;
+  name: string;
+  weapon: string;
+  blurb: string;
+  accent: string;
+  cloak: string;
+  range: number;
+  cooldown: number;
+  damage: number;
+  chopPower: number;
+  speed: number;
+}
+
+export const HERO_SPECS: Record<HeroClass, HeroSpec> = {
+  range: {
+    id: "range",
+    name: "RANGER",
+    weapon: "OAK BOW",
+    blurb: "FAST ARROWS · LONG REACH",
+    accent: "#a8e05f",
+    cloak: "#4d7c32",
+    range: 135,
+    cooldown: 16,
+    damage: 14,
+    chopPower: 1.0,
+    speed: 2.15,
+  },
+  magic: {
+    id: "magic",
+    name: "MYSTIC",
+    weapon: "TEAL STAFF",
+    blurb: "ARCANE BURST · SPLASH MAGIC",
+    accent: "#2ee6c8",
+    cloak: "#246b78",
+    range: 112,
+    cooldown: 22,
+    damage: 18,
+    chopPower: 1.1,
+    speed: 1.98,
+  },
+  melee: {
+    id: "melee",
+    name: "WARDEN",
+    weapon: "HEARTH AXE",
+    blurb: "HEAVY CLEAVE · FAST CHOP",
+    accent: "#ff9e44",
+    cloak: "#8f3d24",
+    range: 42,
+    cooldown: 18,
+    damage: 28,
+    chopPower: 1.65,
+    speed: 2.05,
+  },
+};
+
+const heroCache = new Map<string, Model>();
+
+/**
+ * Hero voxel model (11×11×16), facing -Y in local model coordinates.
+ * Pose 0 = idle, 1 = left stride, 2 = right stride / swing.
+ */
+export function heroModel(cls: HeroClass, pose: 0 | 1 | 2): Model {
+  const key = `${cls}:${pose}`;
+  const hit = heroCache.get(key);
+  if (hit) return hit;
+
+  const spec = HERO_SPECS[cls];
+  const step = pose === 0 ? 0 : pose === 1 ? 1 : -1;
+  const m = makeModel(11, 11, 16, (x, y, z) => {
+    const dx = x - 5, dy = y - 5;
+    const adx = Math.abs(dx), ady = Math.abs(dy);
+
+    // Weapon held on the right hand (+X side, extending forward toward -Y)
+    if (x >= 8 && z >= 5 && z <= 13) {
+      if (cls === "range") {
+        // Bow arc at x=8, y=2..6
+        if (x === 8 && y >= 2 && y <= 6 && (z === 6 || z === 11 || y === 2)) return "#c98a4b";
+        if (x === 8 && y === 5 && z >= 7 && z <= 10) return "#e8eef5";
+      } else if (cls === "magic") {
+        // Staff shaft + glowing teal crystal head
+        if (x === 8 && y === 3 && z >= 4 && z <= 11) return "#6e4726";
+        if (x >= 7 && x <= 9 && y >= 2 && y <= 4 && z >= 12 && z <= 14 && Math.abs(x - 8) + Math.abs(y - 3) <= 1) {
+          return z === 13 ? "#a8fff0" : "#2ee6c8";
+        }
+      } else {
+        // Hearth axe: haft + broad iron/amber blade
+        if (x === 8 && y === 3 && z >= 5 && z <= 11) return "#7a4a2a";
+        if (x === 8 && y >= 1 && y <= 3 && z >= 10 && z <= 13) return y === 1 ? "#ffb347" : "#c7d4e6";
+      }
+    }
+
+    // Boots & legs
+    if (z < 4) {
+      if (adx !== 1 && adx !== 2) return null;
+      const legShift = dx < 0 ? step : -step;
+      if (Math.abs(dy - legShift) <= 1) return z < 2 ? "#2b1d14" : "#3d4659";
+      return null;
+    }
+
+    // Tunic & cloak
+    if (z < 10) {
+      if (adx > 3 || ady > 2) return null;
+      if (adx === 3 && ady === 2) return null;
+      if (z === 6 && adx <= 2 && ady <= 2) return "#52331c"; // belt
+      if (dy >= 1 || adx === 3) return z % 2 ? spec.cloak : lerpHex(spec.cloak, "#0a0f1e", 0.2);
+      return z % 2 ? "#4a3b2c" : "#5e4b38";
+    }
+
+    // Head & hood/hat
+    if (z < 14) {
+      if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
+      if (z === 11 && dy === -2 && adx === 1) return cls === "magic" ? "#2ee6c8" : "#1a1412"; // eyes
+      if (dy <= -1 && z <= 12) return "#f0c8a0";
+      return spec.cloak;
+    }
+
+    // Class crest/hat tip
+    if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
+    if (z === 15 && cls === "magic" && adx === 0 && ady === 0) return "#2ee6c8";
+    return null;
+  });
+
+  heroCache.set(key, m);
+  return m;
+}
+
+/** Scattered Wanderer NPCs who camp by their own little fires and trade upgrades for wood. */
+export type NpcRole = "smith" | "wayfarer" | "keeper" | "mystic";
+
+const npcCache = new Map<string, Model>();
+
+export function npcModel(role: NpcRole, accent: string): Model {
+  const key = `${role}:${accent}`;
+  const hit = npcCache.get(key);
+  if (hit) return hit;
+
+  const cloak =
+    role === "smith"
+      ? "#8c4830"
+      : role === "wayfarer"
+        ? "#3d7a4c"
+        : role === "keeper"
+          ? "#c98636"
+          : "#2e6b7e";
+
+  const m = makeModel(11, 11, 16, (x, y, z) => {
+    const dx = x - 5, dy = y - 5;
+    const adx = Math.abs(dx), ady = Math.abs(dy);
+
+    // Role prop held on side (hammer, lantern, staff)
+    if (x === 8 && y === 3 && z >= 4 && z <= 11) {
+      if (role === "smith") return z >= 9 ? "#a8b4c4" : "#6e4726";
+      if (role === "keeper") return z >= 8 && z <= 10 ? "#fff2a0" : "#52331c";
+      return "#6e4726";
+    }
+    if (role === "mystic" && x === 8 && y === 3 && z === 12) return "#2ee6c8";
+
+    if (z < 4) {
+      return (adx === 1 || adx === 2) && ady <= 1 ? (z < 2 ? "#241810" : "#3a322c") : null;
+    }
+    if (z < 10) {
+      if (adx > 3 || ady > 2 || (adx === 3 && ady === 2)) return null;
+      // Backpack / bedroll on back (+Y)
+      if (dy === 2 && adx <= 2 && z >= 6 && z <= 9) return "#6e4c2e";
+      if (z === 6) return "#4a2e1b";
+      return (x + z) % 2 ? cloak : lerpHex(cloak, accent, 0.35);
+    }
+    if (z < 14) {
+      if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
+      if (z === 11 && dy === -2 && adx === 1) return "#1a1412";
+      if (dy <= -1 && z <= 12) return "#ecc49c";
+      return accent;
+    }
+    // Wide traveler hat brim & crown
+    if (z === 14 && adx <= 3 && ady <= 3 && adx + ady <= 4) return accent;
+    if (z === 15 && adx <= 1 && ady <= 1) return lerpHex(accent, "#fff2a0", 0.3);
+    return null;
+  });
+
+  npcCache.set(key, m);
+  return m;
+}
+
+/** Enemy kinds: shadow imp (fast), stalker (medium), task brute (armored/overdue). */
+export type FoeKind = "imp" | "stalker" | "brute";
+
+const foeCache = new Map<FoeKind, Model>();
+
+export function foeModel(kind: FoeKind): Model {
+  const hit = foeCache.get(kind);
+  if (hit) return hit;
+
+  const m =
+    kind === "imp"
+      ? makeModel(9, 9, 11, (x, y, z) => {
+          const dx = Math.abs(x - 4), dy = Math.abs(y - 4);
+          if (z < 2) return dx === 1 && dy <= 1 ? "#1a1228" : null;
+          if (z < 7) return dx + dy <= 3 ? (z % 2 ? "#2d1f44" : "#3f2b5e") : null;
+          if (z < 10) {
+            if (dx > 2 || dy > 2) return null;
+            if (z === 8 && y === 2 && dx === 1) return "#ff4d6d";
+            return "#241838";
+          }
+          // Horns
+          return z === 10 && dx === 2 && dy === 0 ? "#ff4d6d" : null;
+        })
+      : kind === "stalker"
+        ? makeModel(11, 11, 14, (x, y, z) => {
+            const dx = Math.abs(x - 5), dy = Math.abs(y - 5);
+            if (z < 3) return (dx === 1 || dx === 2) && dy <= 1 ? "#16202a" : null;
+            if (z < 9) {
+              if (dx > 3 || dy > 2) return null;
+              return (x + z) % 2 ? "#263849" : "#1b2836";
+            }
+            if (z < 13) {
+              if (dx > 2 || dy > 2) return null;
+              if (z === 10 && y === 3 && dx === 1) return "#7cf5e6";
+              return "#2f4659";
+            }
+            return z === 13 && (dx === 2 || dx === 0) && dy <= 1 ? "#527994" : null;
+          })
+        : makeModel(13, 13, 16, (x, y, z) => {
+            const dx = Math.abs(x - 6), dy = Math.abs(y - 6);
+            if (z < 3) return dx >= 1 && dx <= 3 && dy <= 2 ? "#22161c" : null;
+            if (z < 11) {
+              if (dx > 4 || dy > 3 || (dx === 4 && dy === 3)) return null;
+              if (z === 7 || z === 8) return dx === 4 ? "#ff7242" : "#592832";
+              return (x + y + z) % 2 ? "#3d1e28" : "#2b141d";
+            }
+            if (z < 15) {
+              if (dx > 2 || dy > 2) return null;
+              if (z === 12 && y === 4 && dx === 1) return "#ffb347";
+              return "#4f2532";
+            }
+            return z === 15 && dx === 2 && dy <= 1 ? "#ff7242" : null;
+          });
+
+  foeCache.set(kind, m);
+  return m;
+}
+
+/** Dropped firewood log pickup. */
+export const LOG_MODEL: Model = makeModel(7, 5, 4, (x, y, z) => {
+  if (z === 0 || z === 3) return y >= 1 && y <= 3 && x >= 1 && x <= 5 ? "#6e4726" : null;
+  if (y < 1 || y > 3) return null;
+  if (x === 0 || x === 6) return "#d9b078";
+  return (x + z) % 2 ? "#8a5a32" : "#6e4726";
+});
+
+/** Campfire stone ring & stacked kindling. */
+export function buildFirePitMesh(lit: boolean): Mesh3D {
+  const rand = mulberry32(409);
+  const lp = new LowPoly(rand);
+  // 8 stones in a circle
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    lp.blob(Math.cos(a) * 10, Math.sin(a) * 10, 2.2, 4.2, 3.6, 2.8, { c: i % 2 ? "#6e737b" : "#555a63", top: "#8e949e", topAt: 0.65 }, 0, 0.2);
+  }
+  // Ash bed
+  lp.column(0, 0, 0, 9.5, 8.5, 1.5, 7, { c: lit ? "#4a2a1c" : "#2c2e33" });
+  // Crossed logs in the pit
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI + 0.3;
+    const dx = Math.cos(a) * 6, dy = Math.sin(a) * 6;
+    lp.column(-dx, -dy, 1.2, 1.8, 1.5, 4.8, 5, { c: lit ? "#8a4b26" : "#5c4028" }, { lean: [dx * 1.6, dy * 1.6] });
+  }
+  return lp.build();
+}
+
+/** Camp A-frame tent beside the fire, warm gold/ochre canvas like the original game. */
+export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
+  const rand = mulberry32(911);
+  const lp = new LowPoly(rand);
+  const w = 16, d = 19, h = 21;
+  const canvas = { c: accent, top: lerpHex(accent, "#fff2a0", 0.25), topAt: 0.45, vary: 0.05 };
+  const dark = { c: "#2b1d14", vary: 0.04 };
+  const trim = { c: "#7a4e28", vary: 0.04 };
+
+  // Left & right pitched roof slopes
+  const fl: [number, number, number] = [-w, -d, 0];
+  const fr: [number, number, number] = [w, -d, 0];
+  const bl: [number, number, number] = [-w, d, 0];
+  const br: [number, number, number] = [w, d, 0];
+  const tf: [number, number, number] = [0, -d + 1, h];
+  const tb: [number, number, number] = [0, d - 1, h];
+
+  lp.tri(fl, bl, tb, canvas, [0, 0, 6]);
+  lp.tri(fl, tb, tf, canvas, [0, 0, 6]);
+  lp.tri(fr, tf, tb, canvas, [0, 0, 6]);
+  lp.tri(fr, tb, br, canvas, [0, 0, 6]);
+  // Back gable
+  lp.tri(bl, br, tb, trim, [0, 0, 6]);
+  // Front door opening (dark interior + flaps)
+  lp.tri(fl, fr, tf, dark, [0, 0, 6]);
+  // Wooden ridge pole sticking out
+  lp.column(0, -d - 2, h - 1.5, 1.1, 1.1, 3, 4, trim);
+  return lp.build();
+}
+
+/**
+ * Arched wooden river bridge mesh (matching screenshot 2):
+ * Thick 3D timber deck planks with side faces, curved side beams,
+ * vertical railing posts, and two smooth curved handrails.
+ */
+export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
+  const rand = mulberry32(707);
+  const lp = new LowPoly(rand);
+  const plankLight = { c: "#8f5e32", top: "#a67140", topAt: 0.5, vary: 0.04 };
+  const plankDark = { c: "#784c26", top: "#8f5e32", topAt: 0.5, vary: 0.04 };
+  const beamStyle = { c: "#5e3a1c", top: "#784c26", topAt: 0.5, vary: 0.03 };
+  const railStyle = { c: "#9c6838", top: "#b87f4a", topAt: 0.5, vary: 0.04 };
+
+  const archZ = (y: number) => {
+    const u = y / halfLen;
+    return 1.8 + Math.max(0, 1 - u * u) * archH;
+  };
+
+  // Helper: 3D oriented box between y0 and y1 following the arch curve
+  const spanBox = (x0: number, x1: number, y0: number, y1: number, zOff0: number, zOff1: number, h: number, style: { c: string; top?: string; topAt?: number; vary?: number }) => {
+    const z0 = archZ(y0) + zOff0;
+    const z1 = archZ(y1) + zOff1;
+    const inside: [number, number, number] = [(x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5 + h * 0.5];
+    const b00: [number, number, number] = [x0, y0, z0];
+    const b10: [number, number, number] = [x1, y0, z0];
+    const b11: [number, number, number] = [x1, y1, z1];
+    const b01: [number, number, number] = [x0, y1, z1];
+    const t00: [number, number, number] = [x0, y0, z0 + h];
+    const t10: [number, number, number] = [x1, y0, z0 + h];
+    const t11: [number, number, number] = [x1, y1, z1 + h];
+    const t01: [number, number, number] = [x0, y1, z1 + h];
+    // Top
+    lp.tri(t00, t10, t11, style, inside);
+    lp.tri(t00, t11, t01, style, inside);
+    // Left & right sides
+    lp.tri(b00, b01, t01, style, inside);
+    lp.tri(b00, t01, t00, style, inside);
+    lp.tri(b10, t10, t11, style, inside);
+    lp.tri(b10, t11, b11, style, inside);
+    // Front & back ends
+    lp.tri(b00, t00, t10, style, inside);
+    lp.tri(b00, t10, b10, style, inside);
+    lp.tri(b01, b11, t11, style, inside);
+    lp.tri(b01, t11, t01, style, inside);
+  };
+
+  // 1. Two continuous curved stringer beams underneath the deck
+  const segs = 8;
+  const segLen = (halfLen * 2) / segs;
+  for (let s = 0; s < segs; s++) {
+    const y0 = -halfLen + s * segLen;
+    const y1 = y0 + segLen;
+    for (const side of [-1, 1]) {
+      const cx = side * (halfW - 2.5);
+      spanBox(cx - 1.6, cx + 1.6, y0, y1, -1.6, -1.6, 2.0, beamStyle);
+    }
+  }
+
+  // 2. Thick transverse deck planks with subtle chinks
+  const planks = 11;
+  const pStep = (halfLen * 2) / planks;
+  for (let i = 0; i < planks; i++) {
+    const y0 = -halfLen + i * pStep + 0.35;
+    const y1 = y0 + pStep - 0.7;
+    spanBox(-halfW, halfW, y0, y1, 0, 0, 1.8, i % 2 === 0 ? plankLight : plankDark);
+  }
+
+  // 3. Vertical railing posts + double arched handrails on left & right sides
+  const posts = 5;
+  for (const side of [-1, 1]) {
+    const rx = side * (halfW - 1.4);
+    for (let p = 0; p < posts; p++) {
+      const py = -halfLen + 3 + (p / (posts - 1)) * (halfLen * 2 - 6);
+      const pz = archZ(py) + 1.5;
+      lp.column(rx, py, pz, 1.6, 1.4, 9.5, 4, beamStyle);
+    }
+    // Upper and mid curved rails
+    for (let s = 0; s < segs; s++) {
+      const y0 = -halfLen + 2 + (s / segs) * (halfLen * 2 - 4);
+      const y1 = -halfLen + 2 + ((s + 1) / segs) * (halfLen * 2 - 4);
+      spanBox(rx - 1.1, rx + 1.1, y0, y1, 9.2, 9.2, 1.6, railStyle);
+      spanBox(rx - 0.9, rx + 0.9, y0, y1, 5.2, 5.2, 1.3, plankDark);
+    }
+  }
+
+  const mesh = lp.build();
+  mesh.lod = undefined; // Always draw full bridge detail
+  return mesh;
+}
+
+export interface ForestMeshes {
+  /** Faceted low-poly round-canopy trees (like screenshot 1). */
+  oakTrees: Mesh3D[];
+  /** White-bark birch trees by the river path (like screenshot 2). */
+  birchTrees: Mesh3D[];
+  /** Cut tree stump. */
+  stump: Mesh3D;
+  /** Regrowing sapling when a tree is partway back. */
+  sapling: Mesh3D;
+  /** Low-poly faceted rocks. */
+  rocks: Mesh3D[];
+  /** Small flower / mushroom clusters (red, purple, cream). */
+  flowers: Mesh3D[];
+  /** Gloomstone cavern arch / stalagmite mouth. */
+  cavernArch: Mesh3D;
+  /** Glowing teal/amethyst cavern crystal spires. */
+  crystalCluster: Mesh3D;
+  /** Tall amber/ochre faceted cliff pillars (like top of screenshot 1). */
+  amberCrag: Mesh3D;
+  /** Ancient mossy stone ruin column / monolith. */
+  ruinPillar: Mesh3D;
+}
+
+let cachedForest: ForestMeshes | null = null;
+
+export function getForestMeshes(): ForestMeshes {
+  if (cachedForest) return cachedForest;
+  const rand = mulberry32(1337);
+  const r = (a: number, b: number) => a + rand() * (b - a);
+
+  const oakTrees: Mesh3D[] = Array.from({ length: 4 }, (_, i) => {
+    const lp = new LowPoly(rand);
+    const trunkH = r(22, 30);
+    const leanX = r(-4, 4), leanY = r(-4, 4);
+    lp.column(0, 0, 0, 3.4, 2.2, trunkH, 5, { c: "#3b281a", vary: 0.05 }, { lean: [leanX, leanY] });
+    // Two side branches
+    lp.column(leanX * 0.6, leanY * 0.6, trunkH * 0.65, 1.6, 1.0, 9, 4, { c: "#3b281a" }, { lean: [7, -4] });
+    lp.column(leanX * 0.6, leanY * 0.6, trunkH * 0.72, 1.5, 0.9, 8, 4, { c: "#3b281a" }, { lean: [-6, 5] });
+
+    const leafPalette = [
+      { c: "#2e4631", top: "#466844", topAt: 0.45, vary: 0.09 },
+      { c: "#263d29", top: "#3d5e3c", topAt: 0.45, vary: 0.09 },
+    ][i % 2];
+
+    // Main faceted canopy blobs (icosahedra for that low-poly Unity/Blender look in the screenshot)
+    lp.blob(leanX, leanY, trunkH + 9, r(13, 16), r(13, 16), r(10, 13), leafPalette, 1, 0.16);
+    lp.blob(leanX + 8, leanY - 4, trunkH + 3, r(8.5, 11), r(8.5, 11), r(7, 9), leafPalette, 1, 0.16);
+    lp.blob(leanX - 7, leanY + 5, trunkH + 4, r(8, 10.5), r(8, 10.5), r(7, 9), leafPalette, 1, 0.16);
+    return lp.build();
+  });
+
+  const birchTrees: Mesh3D[] = Array.from({ length: 3 }, () => {
+    const lp = new LowPoly(rand);
+    const trunkH = r(24, 32);
+    const leanX = r(-3, 3), leanY = r(-3, 3);
+    // Segmented silver/white birch bark
+    for (let s = 0; s < 3; s++) {
+      const z0 = (trunkH / 3) * s;
+      const h = trunkH / 3 + 0.5;
+      lp.column(
+        (leanX * s) / 3,
+        (leanY * s) / 3,
+        z0,
+        2.6 - s * 0.35,
+        2.25 - s * 0.35,
+        h,
+        5,
+        { c: s === 1 ? "#aeb5ad" : "#d8ded6", vary: 0.06 },
+        { lean: [leanX / 3, leanY / 3] },
+      );
+    }
+    const leaf = { c: "#355234", top: "#53784c", topAt: 0.4, vary: 0.08 };
+    lp.blob(leanX, leanY, trunkH + 8, 12, 12, 10, leaf, 1, 0.15);
+    lp.blob(leanX - 6, leanY + 4, trunkH + 2, 8, 8, 7, leaf, 0, 0.15);
+    return lp.build();
+  });
+
+  const stumpLp = new LowPoly(rand);
+  stumpLp.column(0, 0, 0, 4.2, 3.5, 5.5, 6, { c: "#4a3220", top: "#c89d66", topAt: 0.75, vary: 0.05 });
+  const stump = stumpLp.build();
+
+  const sapLp = new LowPoly(rand);
+  sapLp.column(0, 0, 0, 2.2, 1.6, 8, 5, { c: "#4a3220", vary: 0.04 });
+  sapLp.blob(0, 0, 10, 6.5, 6.5, 6, { c: "#3d663a", top: "#5c8c51", topAt: 0.4, vary: 0.08 }, 0, 0.15);
+  const sapling = sapLp.build();
+
+  const rocks: Mesh3D[] = Array.from({ length: 4 }, (_, i) => {
+    const lp = new LowPoly(rand);
+    const sz = 7 + (i % 2) * 4;
+    lp.blob(
+      0,
+      0,
+      sz * 0.4,
+      sz * 1.2,
+      sz * 0.95,
+      sz * 0.75,
+      { c: i % 2 ? "#596052" : "#6b5b45", top: "#6f7a58", topAt: 0.6, vary: 0.1 },
+      1,
+      0.26,
+    );
+    return lp.build();
+  });
+
+  const flowerCols = ["#d9534f", "#7a52aa", "#e8dfc5"];
+  const flowers: Mesh3D[] = flowerCols.map((col) => {
+    const lp = new LowPoly(rand);
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2 + 0.3;
+      const fx = Math.cos(a) * 3.5, fy = Math.sin(a) * 3.5;
+      lp.blob(fx, fy, 2.2, 2.2, 2.2, 1.8, { c: col, vary: 0.06 }, 0, 0.1);
+    }
+    return lp.build();
+  });
+
+  // Gloomstone Cavern Arch: dark slate rock mouth with overhanging lintel & side stalagmites
+  const cavLp = new LowPoly(rand);
+  const slate = { c: "#3a4252", top: "#58657a", topAt: 0.6, vary: 0.1 };
+  cavLp.column(-18, 0, 0, 11, 8, 28, 6, slate, { lean: [5, 0], jitter: 0.22 });
+  cavLp.column(18, 0, 0, 11, 8, 28, 6, slate, { lean: [-5, 0], jitter: 0.22 });
+  cavLp.blob(0, 2, 27, 22, 12, 8, { c: "#2f3644", top: "#5d6b80", topAt: 0.55, vary: 0.1 }, 1, 0.22);
+  // Dark cave hollow backdrop
+  cavLp.column(0, 6, 0, 14, 12, 22, 5, { c: "#121622", vary: 0.02 });
+  const cavernArch = cavLp.build();
+
+  // Glowing cavern crystal spires
+  const cryLp = new LowPoly(rand);
+  cryLp.column(0, 0, 0, 4.5, 0, 18, 5, { c: "#2ee6c8", top: "#a8fff0", topAt: 0.4, vary: 0.08 }, { lean: [2, 1] });
+  cryLp.column(-4, 2, 0, 3.2, 0, 12, 5, { c: "#7a52aa", top: "#b58cff", topAt: 0.4, vary: 0.08 }, { lean: [-3, 2] });
+  cryLp.column(4, -2, 0, 3.0, 0, 11, 5, { c: "#2ee6c8", vary: 0.08 }, { lean: [3, -1] });
+  const crystalCluster = cryLp.build();
+
+  // Tall Amber Crag Pillar (like the golden-tan faceted cliff columns in screenshot 1)
+  const cragLp = new LowPoly(rand);
+  const amberRock = { c: "#9c7a4c", top: "#657848", topAt: 0.72, vary: 0.09 };
+  cragLp.column(0, 0, 0, 14, 11, 28, 6, amberRock, { jitter: 0.18, lean: [2, -1] });
+  cragLp.column(10, -4, 0, 9, 7, 18, 5, { c: "#82643d", top: "#586b3f", topAt: 0.72, vary: 0.09 }, { jitter: 0.2 });
+  const amberCrag = cragLp.build();
+
+  // Ancient Mossy Stone Ruin Pillar
+  const ruinLp = new LowPoly(rand);
+  const stone = { c: "#6e7368", top: "#4f6b46", topAt: 0.65, vary: 0.08 };
+  ruinLp.column(0, 0, 0, 6.5, 6.0, 4, 6, stone);
+  ruinLp.column(0, 0, 4, 4.8, 4.4, 17, 6, stone, { lean: [1.2, -0.8], jitter: 0.1 });
+  ruinLp.column(0, 0, 21, 5.8, 5.4, 3.5, 6, stone);
+  const ruinPillar = ruinLp.build();
+
+  cachedForest = {
+    oakTrees,
+    birchTrees,
+    stump,
+    sapling,
+    rocks,
+    flowers,
+    cavernArch,
+    crystalCluster,
+    amberCrag,
+    ruinPillar,
+  };
+  return cachedForest;
+}

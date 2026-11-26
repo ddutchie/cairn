@@ -25,17 +25,17 @@ import {
   GEAR_MODEL,
   LIGHTHOUSE_MODEL,
   MILL_MODEL,
-  PINE_MODEL,
   RADIO_MODEL,
-  ROCK_MODEL,
   SHARD_MODEL,
   SIGN_MODEL,
   VAULT_MODEL,
+  buildTideglassPineMesh,
+  buildTideglassRockMesh,
+  buildTideglassRubbleMesh,
+  buildTideglassSnagMesh,
   flagModel,
   hutModel,
   npcModel,
-  RUBBLE_MODEL,
-  SNAG_MODEL,
   wickModel,
 } from "./models";
 import { CYCLE_FRAMES, GLASS_COUNT, type TideglassPhase, type TideglassSim } from "./sim";
@@ -162,14 +162,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.crateMesh = meshFromModel(CRATE_MODEL, 1.4, 1.4);
     this.gearMesh = meshFromModel(GEAR_MODEL, 1.3, 1.3);
     this.shardMesh = meshFromModel(SHARD_MODEL, 1.5, 1.6);
-    this.pineMesh = meshFromModel(PINE_MODEL, 2.1, 2.3);
-    this.rockMesh = meshFromModel(ROCK_MODEL, 1.8, 1.8);
+    this.pineMesh = buildTideglassPineMesh();
+    this.rockMesh = buildTideglassRockMesh();
     this.signMesh = meshFromModel(SIGN_MODEL, 1.4, 1.5);
     this.bridgeMesh = meshFromModel(BRIDGE_MODEL, 2.4, 1.8);
     this.cloudMesh = meshFromModel(CLOUD_MODEL, 5.5, 4.0);
     this.glassMesh = meshFromModel(GLASS_MODEL, 1.3, 1.3);
-    this.snagMesh = meshFromModel(SNAG_MODEL, 2.2, 2.4);
-    this.rubbleMesh = meshFromModel(RUBBLE_MODEL, 2.0, 2.0);
+    this.snagMesh = buildTideglassSnagMesh();
+    this.rubbleMesh = buildTideglassRubbleMesh();
 
     const landmarks = [LIGHTHOUSE_POS, ...Object.values(island.places)];
     /** Firm ground off the trail, away from walls, drops, ribs and places. */

@@ -3,7 +3,10 @@
  * archipelago mystery. Same `makeModel` language as Wayfinder/Basecamp.
  */
 
+import { LowPoly } from "../pixel/lowpoly";
 import { makeModel, type Model } from "../pixel/models";
+import type { Mesh3D } from "../pixel/raster3d";
+import { mulberry32 } from "../pixel/terrain";
 
 const INKY = "#0a0f1e";
 
@@ -278,4 +281,60 @@ export function flagModel(accent: string): Model {
     if (x === 0) return z === 15 ? "#fff2a0" : "#5a3a24";
     return z >= 10 && z <= 14 && x <= 6 - Math.abs(z - 12) ? accent : null;
   });
+}
+
+// ── Faceted Low-Poly Scenery Meshes (`LowPoly`) ──────────────────────────
+
+let tgPineMesh: Mesh3D | null = null;
+let tgRockMesh: Mesh3D | null = null;
+let tgSnagMesh: Mesh3D | null = null;
+let tgRubbleMesh: Mesh3D | null = null;
+
+/** Faceted low-poly coastal pine tree: tapered trunk + 3 layered conical tiers. */
+export function buildTideglassPineMesh(): Mesh3D {
+  if (tgPineMesh) return tgPineMesh;
+  const lp = new LowPoly(mulberry32(3101));
+  lp.column(0, 0, 0, 2.3, 1.7, 9, 5, { c: "#52301a", vary: 0.04 });
+  const leaf = { c: "#1f5a3c", top: "#3b8c5c", topAt: 0.45, vary: 0.07 };
+  lp.column(0, 0, 7, 10.5, 0, 13, 6, leaf, { lean: [0.6, -0.4] });
+  lp.column(0.3, -0.2, 13, 8.2, 0, 11, 6, leaf, { lean: [-0.5, 0.3] });
+  lp.column(0, 0, 19, 5.8, 0, 9.5, 6, leaf);
+  tgPineMesh = lp.build();
+  return tgPineMesh;
+}
+
+/** Faceted low-poly coastal/alpine boulder. */
+export function buildTideglassRockMesh(): Mesh3D {
+  if (tgRockMesh) return tgRockMesh;
+  const lp = new LowPoly(mulberry32(3102));
+  lp.blob(0, 0, 5, 8.5, 7.2, 5.8, { c: "#5a6475", top: "#8d99ad", topAt: 0.58, vary: 0.09 }, 1, 0.25);
+  lp.blob(5, -2, 3, 4.5, 4.0, 3.4, { c: "#485061", top: "#798599", topAt: 0.6, vary: 0.09 }, 0, 0.22);
+  tgRockMesh = lp.build();
+  return tgRockMesh;
+}
+
+/** Storm-broken low-poly snag tree (overdue task marker). */
+export function buildTideglassSnagMesh(): Mesh3D {
+  if (tgSnagMesh) return tgSnagMesh;
+  const lp = new LowPoly(mulberry32(3103));
+  const bark = { c: "#5c402c", top: "#8a6a4c", topAt: 0.7, vary: 0.06 };
+  lp.column(0, 0, 0, 2.6, 1.8, 15, 5, bark, { lean: [1.5, -0.8] });
+  lp.column(1.0, -0.5, 14, 1.8, 0.4, 9, 4, bark, { lean: [-2.2, 1.2] });
+  // Splintered side limbs
+  lp.column(0.8, -0.3, 10, 1.1, 0.3, 7, 4, bark, { lean: [5.5, 2.0] });
+  lp.column(0.4, -0.4, 13, 1.0, 0.3, 6, 4, bark, { lean: [-5.0, -1.5] });
+  tgSnagMesh = lp.build();
+  return tgSnagMesh;
+}
+
+/** Faceted rust-red rockfall rubble (overdue task marker). */
+export function buildTideglassRubbleMesh(): Mesh3D {
+  if (tgRubbleMesh) return tgRubbleMesh;
+  const lp = new LowPoly(mulberry32(3104));
+  const rust = { c: "#7c4636", top: "#a85a40", topAt: 0.52, vary: 0.08 };
+  lp.blob(-2.5, 0, 3.2, 5.2, 4.5, 3.8, rust, 0, 0.28);
+  lp.blob(3.2, 1.5, 2.5, 4.2, 3.8, 3.0, rust, 0, 0.28);
+  lp.blob(0.5, -2.8, 2.0, 3.6, 3.2, 2.5, rust, 0, 0.25);
+  tgRubbleMesh = lp.build();
+  return tgRubbleMesh;
 }

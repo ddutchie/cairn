@@ -75,8 +75,9 @@ export const SOUNDS: Record<string, Tone[]> = {
   trick: WHOOSH,
   land: THUD,
   bail: [...BOOM, ...HURT],
-  // Basecamp
+  // Basecamp & A Little Fire
   chop: THUD,
+  fell: [...THUD, ...POP],
   spark: COIN,
   ember: BLIP,
   bell: BELL,

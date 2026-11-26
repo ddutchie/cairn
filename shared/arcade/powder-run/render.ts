@@ -11,7 +11,7 @@ import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { Framebuffer3D, fbSizeFor, makeCam3D, meshFromModel, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
-import { BOULDER_MODEL, BOARDER_MODEL, NOTE_MODEL, PINE_MODEL, RAMP_MODEL, taskGemModel } from "./models";
+import { BOARDER_MODEL, NOTE_MODEL, buildPowderBoulderMesh, buildPowderPineMesh, buildPowderRampMesh, taskGemModel } from "./models";
 import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, pipeHeightAt, type PowderRunSim, type RunSky } from "./sim";
 
 const X_BANDS = [-86, -64, -40, -16, 16, 40, 64, 86];
@@ -61,9 +61,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.fb = this.allocFB(sim.W, sim.H);
     this.boarder = meshFromModel(BOARDER_MODEL, 1.75, 1.75);
     this.note = meshFromModel(NOTE_MODEL, 1.5, 1.5);
-    this.pine = meshFromModel(PINE_MODEL, 2.2, 2.5);
-    this.boulder = meshFromModel(BOULDER_MODEL, 1.8, 1.8);
-    this.ramp = meshFromModel(RAMP_MODEL, 2.0, 2.0);
+    this.pine = buildPowderPineMesh();
+    this.boulder = buildPowderBoulderMesh();
+    this.ramp = buildPowderRampMesh();
     this.gems = {
       low: meshFromModel(taskGemModel("low"), 1.6, 1.6),
       medium: meshFromModel(taskGemModel("medium"), 1.6, 1.6),

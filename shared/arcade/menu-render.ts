@@ -172,6 +172,17 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
           this.circle(rx + rw - 8, ry + rh - 10 - ((t * 0.4) % (rh - 10)), 1, "#d8f4ff", 0.8, true);
           break;
         }
+        case "little-fire": {
+          this.rect(rx, ry, rw, rh, "#19281d");
+          // Low-poly tent + warm campfire + teal magic particles
+          this.circle(cx - 2, cy + 3, 13, "#ffb347", 0.25 + 0.08 * Math.sin(t * 0.14));
+          this.rect(rx + 6, cy - 3, 10, 9, "#d49b4b");
+          this.stack(this.hearth, cx - 2, cy + 5, 0, { k: 0.8 });
+          this.stack(this.warden, cx + 10, cy + 4, -0.5 + Math.sin(t * 0.08) * 0.2, { k: 0.72 });
+          this.px(cx + 5 + Math.sin(t * 0.15) * 4, cy + 1, "#2ee6c8", 2, 0.9);
+          this.px(cx + 12, cy - 3 + Math.cos(t * 0.12) * 3, "#a8fff0", 2, 0.85);
+          break;
+        }
       }
     });
     this.strokeRect(rx, ry, rw, rh, "#2c3658");
