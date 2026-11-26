@@ -612,31 +612,33 @@ export const PLANTER_TALL = makeModel(
       if (x < 2 || x > 15 || y < 2 || y > 15) return null;
       return (x * 7 + y * 13) % 17 === 0 ? "#e8e2d0" : "#4a3524";
     }
-    // Variegated snake-plant blades (clusters tapering near top).
-    const blades: [number, number, number, number][] = [
-      [4, 6, 16, 2],
-      [7, 10, 20, 2],
-      [9, 4, 14, 2],
-      [11, 10, 18, 2],
-      [13, 6, 19, 2],
-      [6, 13, 12, 2],
-      [12, 13, 15, 2],
-      [9, 8, 21, 2],
-      [5, 7, 17, 2],
-      [12, 5, 18, 2],
+    // Snake-plant blades: a fountain silhouette of separated spears leaning
+    // outward, tapering to pale points, with yellow margins and cross-bands.
+    const blades: [number, number, number, number, number][] = [
+      // bx, by, h, w, lean (columns of drift per layer going up).
+      [8, 8, 21, 2, 0],
+      [5, 7, 17, 2, -0.18],
+      [11, 9, 18, 2, 0.18],
+      [3, 8, 13, 2, -0.22],
+      [13, 7, 14, 2, 0.22],
+      [9, 11, 19, 1, 0],
+      [6, 9, 7, 2, -0.1],
+      [11, 8, 8, 2, 0.1],
     ];
-    for (const [bx, by, h, w] of blades) {
+    for (const [bx, by, h, w, lean] of blades) {
       const zz = z - 9;
-      if (zz >= 0 && zz < h && x >= bx && x < bx + w - (zz > h - 4 ? 1 : 0) && (y === by || (zz < h - 3 && y === by + 1))) {
-        if (zz >= h - 2) return "#a8e67a";
-        // Sunlit outer edge on each blade.
-        if (x === bx + w - 1) return "#7fd47a";
-        if (x === bx && zz % 4 === 0) return "#79c972";
-        return (zz + bx) % 3 === 0 ? "#4ba658" : "#2d753b";
-      }
+      if (zz < 0 || zz >= h) continue;
+      const x0 = bx + Math.round(zz * lean);
+      const effW = w - (zz > h - 6 && w > 1 ? 1 : 0);
+      if (effW < 1) continue;
+      if (y !== by && !(effW > 1 && y === by + 1)) continue;
+      if (x < x0 || x > x0 + effW - 1) continue;
+      const edge = effW > 1 && (x === x0 || x === x0 + effW - 1);
+      if (zz >= h - 2) return "#c9e08a";
+      if (edge && zz > 2) return "#d9c95c";
+      if (zz <= 1) return "#1f4a28";
+      return (zz + bx) % 4 < 2 ? "#2d6a35" : "#3f8a4a";
     }
-    // Base filler leaves.
-    if (z >= 9 && z <= 10 && ((x >= 5 && x <= 7 && y === 9) || (x >= 10 && x <= 12 && y === 7))) return "#3f8a4a";
     return null;
   },
   OFFICE_STYLE,
@@ -714,17 +716,18 @@ export const PLANTER_BUSH = makeModel(
       if (x < 2 || x > 15 || y < 2 || y > 15) return null;
       return (x * 7 + y * 13) % 17 === 0 ? "#e8e2d0" : "#4a3524";
     }
-    // Lush mound shrinking slightly toward crown, with tiny white blooms.
-    const dx = x - 8.5, dy = y - 9.0;
+    // Lush mound, leaning a little as it climbs, with tiny white blooms.
+    const dx = x - (8.5 + (z - 9) * 0.14), dy = y - (9.0 - (z - 9) * 0.08);
     const r = Math.hypot(dx, dy);
     if (z >= 9 && r <= 8.2 - (z - 9) * 0.9) {
       if (z >= 14 && (x * 3 + y * 7) % 11 === 0) return "#f4f1e8";
+      if (z >= 12 && (x * 3 + y * 5 + z * 2) % 13 === 0) return "#dfe8b0";
       if (z >= 14 && (x * 3 + y * 5) % 3 === 0) return "#a8e05f";
       return (x * 5 + y * 3 + z * 7) % 4 === 0 ? "#2d753b" : "#48a957";
     }
-    // Cascading trailing vines over front rim, fuller and longer.
-    if (y === 16 && x >= 5 && x <= 12 && z >= 5 && z <= 11) return z >= 9 ? "#5cb86a" : "#2d753b";
-    if (y === 17 && x >= 6 && x <= 11 && z >= 3 && z <= 8) return "#48a957";
+    // Cascading trailing vines over front rim, longest on the left.
+    if (y === 16 && x >= 4 && x <= 12 && z >= 4 && z <= 12) return z >= 9 ? "#5cb86a" : "#2d753b";
+    if (y === 17 && x >= 5 && x <= 11 && z >= 2 && z <= 9) return "#48a957";
     return null;
   },
   OFFICE_STYLE,
