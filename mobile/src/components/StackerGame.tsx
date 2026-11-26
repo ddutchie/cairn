@@ -19,6 +19,12 @@ function createStacker({ width, height, hud, best }: PixelGameSpec): PixelGame<S
   const renderer = new StackerRenderer(skiaBackend, sim);
   return {
     events: sim.events,
+    get state() {
+      return sim.state;
+    },
+    get cleared() {
+      return sim.cleared;
+    },
     get best() {
       return sim.best;
     },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SOUNDS } from "@cairn/shared/arcade/pixel/sound";
+import { renderWav, SOUNDS } from "@cairn/shared/arcade/pixel/sound";
 
 describe("arcade sounds", () => {
   it("keeps every effect short and quiet enough", () => {
@@ -14,5 +14,16 @@ describe("arcade sounds", () => {
         expect(t.to ?? 1, name).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("renders an effect as a playable WAV", () => {
+    const wav = renderWav(SOUNDS.win);
+    expect(String.fromCharCode(...wav.slice(0, 4))).toBe("RIFF");
+    const view = new DataView(wav.buffer);
+    expect(view.getUint32(40, true)).toBe(wav.length - 44);
+    let peak = 0;
+    for (let i = 44; i < wav.length; i += 2) peak = Math.max(peak, Math.abs(view.getInt16(i, true)));
+    expect(peak).toBeGreaterThan(1000);
+    expect(peak).toBeLessThan(32767);
   });
 });

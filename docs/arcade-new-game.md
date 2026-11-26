@@ -40,9 +40,9 @@ Rules of thumb:
 - **Lay out against `hudFrame(hud, W, H)`** (`pixel/hud.ts`). It returns the `top`, `bottom` and `content` rows clear of the iPhone Duo's rails, sensor housing and safe areas. Never hard-code a margin.
 - **`inputMode`** is `"touch"` on mobile and `"pointer"` on desktop: touch needs on-screen buttons and swipes where desktop has keys.
 
-Sound: report moments by pushing names onto `sim.events`. Desktop and the harness play whatever `shared/arcade/pixel/sound.ts` lists for that name (add an entry for a new one); the host clears the list.
+Sound: report moments by pushing names onto `sim.events`. Both apps and the harness play whatever `shared/arcade/pixel/sound.ts` lists for that name (add an entry for a new one); the host clears the list.
 
-Results card: a game whose runs clear tasks pushes each title onto `sim.cleared` and empties it when a new run starts; desktop lists them when the run ends.
+Results card: a game whose runs clear tasks pushes each title onto `sim.cleared` and empties it when a new run starts; both apps list them when the run ends (mobile also needs `state` and `cleared` getters on its `PixelGame`).
 
 ## 3. The renderer
 

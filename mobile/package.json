@@ -33,6 +33,7 @@
     "d3-polygon": "^3.0.1",
     "d3-shape": "^3.2.0",
     "expo": "~58.0.26",
+    "expo-audio": "~58.0.12",
     "expo-auth-session": "~58.0.19",
     "expo-background-task": "~58.0.13",
     "expo-blur": "~58.0.6",

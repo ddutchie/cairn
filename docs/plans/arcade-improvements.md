@@ -11,12 +11,11 @@ From a play-through of all ten games (demo data, 2026-11-25). One commit per pha
 | 4 | Breakout: lives, board shapes, tough bricks, power-ups. Inbox Zero: a path and theme per project, banner off the build area | done |
 | 5 | Task Force: formations and a boss per project. Stacker: sky changes with height, perfect streaks regain width. Powder Run: rails and jumps, readable rider | done |
 | 6 | Visuals: Basecamp settlers and night, Workspace floor, Wayfinder sea map | done |
-| 7 | Sound effects with a mute toggle (desktop and harness; mobile waits on the decision below) | desktop done |
-| 8 | End-of-run results card naming what you cleared, opening those tasks (desktop) | desktop done |
+| 7 | Sound effects with a mute toggle (mobile uses expo-audio and needs a native build) | done |
+| 8 | End-of-run results card naming what you cleared, opening those tasks | done |
 
 ## Notes
 
 - Game logic stays in `shared/arcade/<game>/sim.ts`, so desktop, mobile and the harness get the same change.
 - Each phase updates the game's `DESIGN.md`, its tests in `mobile/src/games/`, and the changelogs.
-- Mobile has no audio library; phase 7 needs a decision before adding a native dependency there.
-- Mobile has no results card yet (phase 8); `sim.cleared` is already filled there.
+- Mobile sound writes each effect to a WAV in the cache and plays it with expo-audio; a binary without the module stays silent. The expo-audio config plugin is left out of `app.json` on purpose: it would rewrite the dictation microphone permission text.

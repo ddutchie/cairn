@@ -124,3 +124,55 @@ export const SOUNDS: Record<string, Tone[]> = {
   release: WHOOSH,
   spot: TICK,
 };
+
+const RATE = 22050;
+
+/** An effect as a 16-bit mono WAV file, for hosts that play files rather than synthesise live. */
+export function renderWav(tones: Tone[], gain = 0.8): Uint8Array {
+  const length = Math.max(1, Math.ceil(Math.max(...tones.map((t) => t.at + t.d)) * RATE));
+  const mix = new Float32Array(length);
+  // A fixed noise sequence, so an effect is the same file every time.
+  let seed = 1;
+  const noise = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed / 2147483647) * 2 - 1;
+  };
+  for (const t of tones) {
+    const from = Math.floor(t.at * RATE), n = Math.floor(t.d * RATE);
+    let phase = 0, low = 0;
+    for (let i = 0; i < n && from + i < length; i++) {
+      const p = i / n;
+      // Frequency and volume slide exponentially, as the live synth does.
+      const f = t.to ? t.f * Math.pow(t.to / t.f, p) : t.f;
+      const vol = t.v * Math.pow(0.001 / t.v, p);
+      let s: number;
+      if (t.wave === "noise") {
+        low += (noise() - low) * Math.min(1, (2 * Math.PI * f) / RATE);
+        s = low;
+      } else {
+        phase = (phase + f / RATE) % 1;
+        s = t.wave === "square" ? (phase < 0.5 ? 1 : -1) : t.wave === "sawtooth" ? phase * 2 - 1 : 1 - 4 * Math.abs(phase - 0.5);
+      }
+      mix[from + i] += s * vol * gain;
+    }
+  }
+  const out = new Uint8Array(44 + length * 2);
+  const view = new DataView(out.buffer);
+  const text = (at: number, s: string) => {
+    for (let i = 0; i < s.length; i++) out[at + i] = s.charCodeAt(i);
+  };
+  text(0, "RIFF");
+  view.setUint32(4, 36 + length * 2, true);
+  text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, RATE, true);
+  view.setUint32(28, RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, length * 2, true);
+  for (let i = 0; i < length; i++) view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, mix[i])) * 32767), true);
+  return out;
+}

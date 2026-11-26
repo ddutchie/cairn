@@ -1,5 +1,10 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { GamePauseContext } from "@/components/game-pause";
+import { RunResultsCard } from "@/components/RunResultsCard";
+import { listClearedTasks } from "@/db/arcade-results";
+import { playArcadeSound, releaseArcadeSounds } from "@/games/pixel/arcade-audio";
+import type { ClearedTask } from "@cairn/shared/arcade/pixel/results";
+import { useRouter } from "expo-router";
 import { AppState, PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
 import { getMeta, setMeta } from "@/db";
@@ -26,6 +31,9 @@ export interface PixelGame<E extends string> {
   /** Events since the last frame; the host drains this (haptics). */
   readonly events: E[];
   readonly best: number;
+  /** The sim's state, and the task titles cleared this run: together they fill the results card. */
+  readonly state?: string;
+  readonly cleared?: readonly string[];
   /** Reduced motion: no shake, no freeze frames. */
   calm: boolean;
   step(): void;
@@ -122,6 +130,9 @@ function Host<E extends string>({
   game.calm = motion.reduced;
 
   const [frame, setFrame] = useState<SkImage | null>(null);
+  const [results, setResults] = useState<ClearedTask[] | null>(null);
+  const router = useRouter();
+  useEffect(() => releaseArcadeSounds, []);
   const background = useRef(AppState.currentState !== "active");
   const { paused, setPaused } = useContext(GamePauseContext);
   const held = useRef(paused);
@@ -139,7 +150,7 @@ function Host<E extends string>({
   }, [onEvent]);
 
   useEffect(() => {
-    let raf = 0, last = performance.now(), acc = 0, saved = loadBest(bestKey);
+    let raf = 0, last = performance.now(), acc = 0, saved = loadBest(bestKey), ended = false;
     const tick = (now: number) => {
       acc += Math.min(100, now - last);
       last = now;
@@ -152,8 +163,22 @@ function Host<E extends string>({
       }
       if (steps === 3) acc = 0;
       if (game.events.length) {
-        for (const e of game.events) emit.current(e);
+        for (const e of game.events) {
+          emit.current(e);
+          playArcadeSound(e);
+        }
         game.events.length = 0;
+      }
+      const over = game.state === "over" || game.state === "win";
+      if (over !== ended) {
+        ended = over;
+        let found: ClearedTask[] = [];
+        try {
+          if (over && game.cleared?.length) found = listClearedTasks(game.cleared);
+        } catch {
+          // No database to match against: the game's own end screen is enough.
+        }
+        setResults(found.length ? found : null);
       }
       if (game.best > saved) {
         saved = game.best;
@@ -198,8 +223,12 @@ function Host<E extends string>({
   }, [game, k, left]);
 
   return (
-    <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
-      <GameCanvas image={frame} width={gw * k} height={gh * k} left={left} />
+    <View style={StyleSheet.absoluteFill}>
+      {/* The card sits beside the touch surface, so pressing it is not a tap on the game. */}
+      <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
+        <GameCanvas image={frame} width={gw * k} height={gh * k} left={left} />
+      </View>
+      {results ? <RunResultsCard tasks={results} bottom={safe.bottom + 12} onOpen={(id) => router.push({ pathname: "/card/[id]", params: { id } })} /> : null}
       {paused ? (
         <Pressable style={styles.paused} onPress={() => setPaused(false)} accessibilityRole="button" accessibilityLabel="Resume game">
           <Text style={styles.pausedTitle}>PAUSED</Text>

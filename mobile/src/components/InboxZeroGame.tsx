@@ -18,6 +18,12 @@ function createInboxZero({ width, height, hud, best }: PixelGameSpec): PixelGame
   const renderer = new InboxZeroRenderer(skiaBackend, sim);
   return {
     events: sim.events,
+    get state() {
+      return sim.state;
+    },
+    get cleared() {
+      return sim.cleared;
+    },
     get best() {
       return sim.best;
     },
