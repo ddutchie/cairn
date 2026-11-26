@@ -627,6 +627,15 @@ describe("calendar mode", () => {
     expect(s.week).toBe(false);
   });
 
+  it("toggles the temporary pathfinding overlay with P", () => {
+    const s = make();
+    expect(s.showPaths).toBe(false);
+    expect(s.setKey("KeyP", true)).toBe(true);
+    expect(s.showPaths).toBe(true);
+    expect(s.setKey("KeyP", true)).toBe(true);
+    expect(s.showPaths).toBe(false);
+  });
+
   it("pins dated cards on their day with an overdue tray, and opens one on click", () => {
     const s = wk([dated("today", "2026-11-25"), dated("old", "2026-11-20")]);
     s.setWeek(true);

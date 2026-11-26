@@ -918,6 +918,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       for (const d of F.desks) this.drawNameTag(d, ox, oy);
       this.drawFloorFx(ox, oy);
       this.drawSays(ox, oy);
+      if (sim.showPaths) this.drawPathDebug(ox, oy);
       // A soft vignette for depth.
       for (let i = 0; i < 6; i++) {
         this.rect(a.x, a.y + a.h - 1 - i, a.w, 1, INK, 0.05 * (6 - i));
@@ -925,6 +926,53 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         this.rect(a.x + a.w - 1 - i, a.y, 1, a.h, INK, 0.04 * (6 - i));
       }
     });
+  }
+
+  /** Temporary pathfinding debug: live routes, walkway aisles/lanes and BFS desk blocks. */
+  private drawPathDebug(ox: number, oy: number): void {
+    const sim = this.sim;
+    const F = sim.floor;
+    // Inflated desk footprints the robot/janitor/cat BFS steers around.
+    for (const d of F.desks) {
+      const r = d.hit;
+      this.rect(ox + r.x, oy + r.y, r.w, 1, "#d9483b", 0.85);
+      this.rect(ox + r.x, oy + r.y + r.h - 1, r.w, 1, "#d9483b", 0.85);
+      this.rect(ox + r.x, oy + r.y, 1, r.h, "#d9483b", 0.85);
+      this.rect(ox + r.x + r.w - 1, oy + r.y, 1, r.h, "#d9483b", 0.85);
+      // Walkway for this desk's row: aisle across, lane down to it.
+      this.rect(ox + 16, oy + d.aisleY, F.w - 32, 1, "#ffe066", 0.3);
+      this.rect(ox + d.laneX, oy + d.aisleY - 14, 1, 14, "#ffe066", 0.3);
+    }
+    const poly = (x0: number, y0: number, pts: { x: number; y: number }[], color: string) => {
+      let px = x0, py = y0;
+      this.rect(Math.round(ox + px) - 1, Math.round(oy + py) - 1, 3, 3, color, 0.95);
+      for (const p of pts) {
+        this.line(Math.round(ox + px), Math.round(oy + py), Math.round(ox + p.x), Math.round(oy + p.y), color, 0.9);
+        this.rect(Math.round(ox + p.x) - 1, Math.round(oy + p.y) - 1, 2, 2, color, 0.9);
+        px = p.x;
+        py = p.y;
+      }
+      // Destination cross.
+      this.line(Math.round(ox + px) - 3, Math.round(oy + py) - 3, Math.round(ox + px) + 3, Math.round(oy + py) + 3, color, 0.95);
+      this.line(Math.round(ox + px) - 3, Math.round(oy + py) + 3, Math.round(ox + px) + 3, Math.round(oy + py) - 3, color, 0.95);
+    };
+    for (const w of sim.workers.values()) if (w.mode === "walk" && w.path.length) poly(w.x, w.y, w.path, "#ffe066");
+    const r = sim.robot;
+    if (r && r.mode === "walk" && r.path.length) poly(r.x, r.y, r.path, "#8fe0ff");
+    const j = sim.janitor;
+    if (j && j.mode === "walk" && j.path.length) poly(j.x, j.y, j.path, "#7cc46a");
+    const c = sim.cat;
+    if (c && c.mode === "walk" && c.path.length) poly(c.x, c.y, c.path, "#ff8ad4");
+    // Legend, bottom-left above the front strip.
+    const lx = ox + 3, ly = oy + F.h - 24;
+    this.rect(lx - 1, ly - 2, 86, 20, INK, 0.8);
+    this.text("P PATHS", lx + 1, ly, "#ffe066");
+    this.text("W", lx + 1, ly + 8, "#ffe066");
+    this.text("R", lx + 9, ly + 8, "#8fe0ff");
+    this.text("J", lx + 17, ly + 8, "#7cc46a");
+    this.text("C", lx + 25, ly + 8, "#ff8ad4");
+    this.rect(lx + 33, ly + 8, 5, 1, "#d9483b", 0.9);
+    this.text("BLOCK", lx + 40, ly + 8, TEXT_DIM);
   }
 
   /** What's outside: snowflakes drifting down, rain streaks, or leaves blowing past. */

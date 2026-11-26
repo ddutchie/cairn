@@ -489,6 +489,8 @@ export class OfficeSim {
   decorDirty = false;
   /** Set when `cairn.best` rises; the host saves `best` and clears it. */
   bestDirty = false;
+  /** Temporary pathfinding debug overlay: P draws live routes, walkways and BFS blocks. */
+  showPaths = false;
   /** The big pixel clock overlay (tap the wall clock). */
   clockOpen = false;
   /** When the overlay opened and closed, for its zoom out of the wall clock and back. */
@@ -2470,6 +2472,10 @@ export class OfficeSim {
     }
     if (code === "KeyC" && this.focus === null) {
       this.setWeek(!this.week);
+      return true;
+    }
+    if (code === "KeyP" && this.focus === null && !this.week) {
+      this.showPaths = !this.showPaths;
       return true;
     }
     return false;
