@@ -769,7 +769,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       if (!sim.clockShown) this.drawClock(ox + F.clock.x, oy + F.clock.y);
       this.drawLightSwitch(ox + F.lightSwitch.x, oy + F.lightSwitch.y, F.lightSwitch.w, F.lightSwitch.h);
 
-      // Sunlit dust motes drifting lazily through open window sunbeams (or slow cloud shadow passing).
+      // Sunlit dust motes drifting lazily through open window sunbeams, plus a slow
+      // cloud shadow that dims the sunbeams themselves as it passes window to window.
       if (day > 0.3 && !sim.calm && !sim.raining) {
         for (const [wi, w] of F.windows.entries()) {
           if (sim.blinds.has(wi)) continue;
@@ -782,8 +783,19 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         }
         const cycle = sim.t % 1200;
         if (cycle < 220) {
-          const cx = Math.round(ox - 50 + (cycle / 220) * (a.w + 90));
-          this.rect(cx, oy + F.wall.h + 8, 46, 34, INK, 0.08 * day);
+          // Same slant as the baked beams (x + 1 per 3px down): only darken where
+          // sunlight actually falls, fading per-slice by distance from the cloud core.
+          const cloudLX = -50 + (cycle / 220) * (a.w + 90) + 23;
+          const edge = Math.sin((cycle / 220) * Math.PI);
+          for (const [wi, w] of F.windows.entries()) {
+            if (sim.blinds.has(wi)) continue;
+            for (let i = 0; i < 26; i++) {
+              const sliceCX = w.x + 2 + i + (w.w - 4) / 2;
+              const overlap = Math.max(0, 1 - Math.abs(sliceCX - cloudLX) / 38);
+              if (overlap <= 0) continue;
+              this.rect(ox + w.x + 2 + i, oy + F.wall.h + i * 3, w.w - 4, 3, INK, 0.28 * day * overlap * edge);
+            }
+          }
         }
       }
 
