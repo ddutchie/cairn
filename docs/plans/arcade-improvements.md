@@ -11,7 +11,7 @@ From a play-through of all ten games (demo data, 2026-11-25). One commit per pha
 | 4 | Breakout: lives, board shapes, tough bricks, power-ups. Inbox Zero: a path and theme per project, banner off the build area | done |
 | 5 | Task Force: formations and a boss per project. Stacker: sky changes with height, perfect streaks regain width. Powder Run: rails and jumps, readable rider | done |
 | 6 | Visuals: Basecamp settlers and night, Workspace floor, Wayfinder sea map | done |
-| 7 | Sound effects with a mute toggle | |
+| 7 | Sound effects with a mute toggle (desktop and harness; mobile waits on the decision below) | desktop done |
 | 8 | End-of-run results card naming what you cleared, opening those tasks | |
 
 ## Notes

@@ -7,6 +7,7 @@
  */
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
+import { playEvents } from "@app/components/arcade/sound";
 import { findGame } from "./games";
 
 const q = new URLSearchParams(location.search);
@@ -112,6 +113,7 @@ const tick = (now: number) => {
   if (win.paused) acc = 0;
   while (acc >= 1000 / 60) {
     sim.step();
+    playEvents(sim.events);
     acc -= 1000 / 60;
   }
   const t = performance.now();

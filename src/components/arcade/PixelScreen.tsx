@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
+import { playEvents } from "./sound";
 import { useContainerDims } from "@/lib/viz/hooks";
 import type { ArcadeData } from "./data";
 import type { GameFactory, PixelGame } from "./game";
@@ -119,6 +120,7 @@ export function PixelScreen({
       if (pausedRef.current) acc = 0;
       while (acc >= STEP) {
         game.update();
+        playEvents(game.sim.events);
         acc -= STEP;
       }
       game.render();

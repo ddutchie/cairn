@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, EyeOff } from "lucide-react";
+import { ArrowLeft, EyeOff, Volume2, VolumeX } from "lucide-react";
 import { ArcadeMenu, CARTRIDGES } from "@cairn/shared/arcade/menu";
 import { ArcadeRenderer } from "@cairn/shared/arcade/menu-render";
 import { BasecampRenderer } from "@cairn/shared/arcade/basecamp/render";
@@ -40,6 +40,7 @@ import { makeOfficeFactory } from "./office";
 import type { ArcadeGameId, GameFactory } from "./game";
 import { createCanvasBackend } from "./pixel/canvas-backend";
 import { loadBest, PixelScreen } from "./PixelScreen";
+import { isMuted, setMuted } from "./sound";
 
 const createTaskForce: GameFactory = ({ canvas, width, height, data, best }) => {
   const sim = new TaskForceSim({
@@ -302,6 +303,7 @@ export function ArcadeView() {
     setOfficeOpen(true);
     return () => setOfficeOpen(false);
   }, [game, setOfficeOpen]);
+  const [muted, setMutedState] = useState(isMuted);
   const leave = () => {
     if (game === "office") setActivePreviewItem(null);
     setGame(null);
@@ -348,6 +350,17 @@ export function ArcadeView() {
         actions={
           <>
             <span className="text-2xs text-[var(--text-tertiary)]">{game ? "Esc for the menu" : "Pick a game"}</span>
+            <IconButton
+              label={muted ? "Turn sound on" : "Mute sound"}
+              pressed={muted}
+              onClick={() => {
+                setMuted(!muted);
+                setMutedState(!muted);
+              }}
+              className="size-auto p-1"
+            >
+              {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+            </IconButton>
             <Tooltip content="Hide the Arcade again. Five clicks on the workspace icon bring it back.">
               <button
                 type="button"
