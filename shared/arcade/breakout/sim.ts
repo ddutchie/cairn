@@ -9,7 +9,7 @@
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { DEMO_LABELS, KINDS, clamp, type EntityKind, type Label } from "../pixel/kinds";
 import { BIOME_ORDER, CHUNK, Terrain } from "../pixel/terrain";
-import { PAD_W } from "./models";
+import { PAD_W, WIDE_PAD_W } from "./models";
 
 export const BW = 26;
 export const BH = 10;
@@ -20,14 +20,39 @@ export const MIN_COLS = 6;
 export const MAX_COLS = 16;
 export const BALL_R = 2;
 export const BASE_SPEED = 2.1;
+export const LIVES = 3;
+export const MAX_LIVES = 5;
+/** Chance a broken brick drops a capsule, and how long its effect lasts. */
+export const DROP_CHANCE = 0.1;
+export const WIDE_FRAMES = 60 * 12;
+export const SMASH_FRAMES = 60 * 6;
+
+export type PowerKind = "wide" | "slow" | "smash" | "life";
+export const POWERS: Record<PowerKind, { label: string; letter: string; color: string }> = {
+  wide: { label: "WIDE PADDLE", letter: "W", color: "#2ec4b6" },
+  slow: { label: "SLOW BALL", letter: "S", color: "#5b8dd6" },
+  smash: { label: "SMASH THROUGH", letter: "X", color: "#ef5a24" },
+  life: { label: "EXTRA BALL", letter: "+", color: "#ff5e8a" },
+};
+
+/** Board shapes, in the order a run meets them. */
+export const BOARDS: { name: string; has: (r: number, c: number, cols: number) => boolean }[] = [
+  { name: "WALL", has: () => true },
+  { name: "PYRAMID", has: (r, c, cols) => Math.abs(c - (cols - 1) / 2) <= ((r + 1) * cols) / (2 * ROWS) },
+  { name: "PILLARS", has: (r, c) => c % 3 !== 2 || r === 0 },
+  { name: "DIAMOND", has: (r, c, cols) => Math.abs(c - (cols - 1) / 2) / (cols / 2) + Math.abs(r - 3) / 4 <= 1.05 },
+  { name: "VAULT", has: (r, c, cols) => r === 0 || r === 4 || c === 0 || c === cols - 1 || (r === 2 && c % 2 === 1) },
+];
 
 export type BreakoutState = "title" | "play" | "over" | "win";
-export type BreakoutEvent = "start" | "launch" | "brick" | "streak" | "paddle" | "over" | "win";
+export type BreakoutEvent = "start" | "launch" | "brick" | "streak" | "paddle" | "power" | "miss" | "over" | "win";
 
 export interface Brick {
   /** Hits left. */
   hp: number;
   overdue?: boolean;
+  /** A high-priority task: two hits, worth one more. */
+  high?: boolean;
   x: number;
   y: number;
   kind: EntityKind;
@@ -110,6 +135,14 @@ export class BreakoutSim {
   private readonly rand: () => number;
 
   state: BreakoutState = "title";
+  lives = LIVES;
+  /** Boards cleared this run; picks the shape. */
+  level = 0;
+  /** Capsules falling towards the paddle. */
+  drops: { x: number; y: number; kind: PowerKind }[] = [];
+  /** Frames left of each timed capsule. */
+  wide = 0;
+  smash = 0;
   t = 0;
   stateT = 0;
   bricks: Brick[] = [];
@@ -144,6 +177,14 @@ export class BreakoutSim {
     this.pad.x = this.pad.tx = (this.left + this.right) / 2;
     this.terrain = new Terrain(this.W, "tropic", 11);
     this.layout();
+  }
+
+  get padW(): number {
+    return this.wide > 0 ? WIDE_PAD_W : PAD_W;
+  }
+
+  get boardName(): string {
+    return BOARDS[this.level % BOARDS.length].name;
   }
 
   private computeMetrics(): void {
@@ -187,23 +228,33 @@ export class BreakoutSim {
     const x0 = (this.left + this.right - (this.cols - 1) * GAP_X) / 2;
     const y0 = this.ceiling + 26;
     this.bricks = [];
+    const shape = BOARDS[this.level % BOARDS.length];
     for (let r = 0, i = 0; r < ROWS; r++) {
-      for (let c = 0; c < this.cols; c++, i++) {
-        const l = this.labels[i % this.labels.length];
-        // An overdue task's brick takes two hits.
-        this.bricks.push({ x: x0 + c * GAP_X, y: y0 + r * GAP_Y, kind: l.kind, label: l.label, ph: (c + r) * 0.7, hp: l.overdue ? 2 : 1, overdue: l.overdue });
+      for (let c = 0; c < this.cols; c++) {
+        if (!shape.has(r, c, this.cols)) continue;
+        const l = this.labels[i++ % this.labels.length];
+        // Overdue and high-priority tasks take two hits.
+        this.bricks.push({ x: x0 + c * GAP_X, y: y0 + r * GAP_Y, kind: l.kind, label: l.label, ph: (c + r) * 0.7, hp: l.overdue || l.high ? 2 : 1, overdue: l.overdue, high: l.high });
       }
     }
   }
 
-  private reset(): void {
+  /** A new board: the next shape if `next`, otherwise a fresh run. */
+  private reset(next: boolean): void {
+    if (next) this.level++;
+    else {
+      this.level = 0;
+      this.score = 0;
+      this.lives = LIVES;
+      this.newBest = false;
+    }
     this.layout();
-    this.score = 0;
+    this.drops = [];
+    this.wide = this.smash = 0;
     this.streak = 0;
     this.parts = [];
     this.pops = [];
     this.trail = [];
-    this.newBest = false;
     Object.assign(this.ball, { x: this.pad.x, y: this.padY - 8, vx: 0, vy: 0, stuck: true });
     this.boards++;
     this.terrain = new Terrain(this.W, BIOME_ORDER[this.boards % BIOME_ORDER.length], 11 + this.boards * 7);
@@ -213,9 +264,10 @@ export class BreakoutSim {
 
   tap(): void {
     if (this.state === "title" || ((this.state === "over" || this.state === "win") && this.stateT > 40)) {
+      const next = this.state === "win";
       this.state = "play";
       this.stateT = 0;
-      this.reset();
+      this.reset(next);
       this.events.push("start");
     } else if (this.state === "play" && this.ball.stuck) {
       this.ball.stuck = false;
@@ -230,7 +282,7 @@ export class BreakoutSim {
   }
 
   nudgePad(dx: number): void {
-    this.pad.tx = clamp(this.pad.tx + dx, this.left + PAD_W / 2 + 2, this.right - PAD_W / 2 - 2);
+    this.pad.tx = clamp(this.pad.tx + dx, this.left + this.padW / 2 + 2, this.right - this.padW / 2 - 2);
   }
 
   setKey(code: string, down: boolean): boolean {
@@ -262,7 +314,7 @@ export class BreakoutSim {
       if (moveR) this.pad.tx += ksp;
     }
     const pad = this.pad;
-    pad.tx = clamp(pad.tx, this.left + PAD_W / 2 + 2, this.right - PAD_W / 2 - 2);
+    pad.tx = clamp(pad.tx, this.left + this.padW / 2 + 2, this.right - this.padW / 2 - 2);
     const nx = pad.x + (pad.tx - pad.x) * 0.45;
     pad.vx = nx - pad.x;
     pad.x = nx;
@@ -278,6 +330,9 @@ export class BreakoutSim {
     this.pops = this.pops.filter((p) => p.t < 46);
     if (this.shake > 0) this.shake -= 0.5;
     if (this.state !== "play") return;
+    if (this.wide > 0) this.wide--;
+    if (this.smash > 0) this.smash--;
+    this.stepDrops();
 
     const b = this.ball;
     if (b.stuck) {
@@ -306,8 +361,8 @@ export class BreakoutSim {
         b.vy = Math.abs(b.vy);
         this.wallPing(b.x, b.y - 2);
       }
-      if (b.vy > 0 && b.y + BALL_R >= this.padY - 5 && b.y < this.padY + 2 && Math.abs(b.x - pad.x) <= PAD_W / 2 + BALL_R) {
-        const hit = clamp((b.x - pad.x) / (PAD_W / 2), -1, 1);
+      if (b.vy > 0 && b.y + BALL_R >= this.padY - 5 && b.y < this.padY + 2 && Math.abs(b.x - pad.x) <= this.padW / 2 + BALL_R) {
+        const hit = clamp((b.x - pad.x) / (this.padW / 2), -1, 1);
         const sp = Math.hypot(b.vx, b.vy);
         b.vx = hit * BASE_SPEED * 1.15 + pad.vx * 0.15;
         b.vy = -Math.sqrt(Math.max(sp * sp - b.vx * b.vx, sp * sp * 0.3));
@@ -320,13 +375,53 @@ export class BreakoutSim {
       }
       if (this.hitBrick()) break;
     }
-    if (b.y > this.H + 6) {
+    if (b.y > this.H + 6) this.miss();
+  }
+
+  /** The ball got past: spend a life, or end the run. */
+  private miss(): void {
+    if (!this.calm) this.shake = 6;
+    this.trail = [];
+    this.streak = 0;
+    if (--this.lives <= 0) {
       this.state = "over";
       this.stateT = 0;
-      if (!this.calm) this.shake = 6;
-      this.trail = [];
       this.events.push("over");
+      return;
     }
+    this.drops = [];
+    this.wide = this.smash = 0;
+    Object.assign(this.ball, { x: this.pad.x, y: this.padY - 8, vx: 0, vy: 0, stuck: true });
+    this.pops.push({ s: this.lives === 1 ? "LAST BALL" : `${this.lives} BALLS LEFT`, x: (this.left + this.right) / 2, y: this.padY - 50, t: 0, c: "#ff9a9a", big: true });
+    this.events.push("miss");
+  }
+
+  private stepDrops(): void {
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      d.y += 0.9;
+      if (d.y >= this.padY - 6 && d.y <= this.padY + 6 && Math.abs(d.x - this.pad.x) <= this.padW / 2 + 5) {
+        this.drops.splice(i, 1);
+        this.collect(d.kind);
+      } else if (d.y > this.H + 8) this.drops.splice(i, 1);
+    }
+  }
+
+  collect(kind: PowerKind): void {
+    if (kind === "wide") this.wide = WIDE_FRAMES;
+    else if (kind === "smash") this.smash = SMASH_FRAMES;
+    else if (kind === "life") this.lives = Math.min(MAX_LIVES, this.lives + 1);
+    else {
+      const b = this.ball, sp = Math.hypot(b.vx, b.vy);
+      if (sp > 0) {
+        const k = (BASE_SPEED * 0.8) / sp;
+        b.vx *= k;
+        b.vy *= k;
+      }
+    }
+    this.pops.push({ s: POWERS[kind].label, x: this.pad.x, y: this.padY - 18, t: 0, c: POWERS[kind].color, big: false });
+    if (this.pops.length > 4) this.pops.splice(0, this.pops.length - 4);
+    this.events.push("power");
   }
 
   static box(br: Brick): { l: number; r: number; t: number; b: number } {
@@ -338,12 +433,15 @@ export class BreakoutSim {
     for (let i = 0; i < this.bricks.length; i++) {
       const box = BreakoutSim.box(this.bricks[i]);
       if (b.x + BALL_R < box.l || b.x - BALL_R > box.r || b.y + BALL_R < box.t || b.y - BALL_R > box.b) continue;
-      const ox = Math.min(b.x + BALL_R - box.l, box.r - (b.x - BALL_R));
-      const oy = Math.min(b.y + BALL_R - box.t, box.b - (b.y - BALL_R));
-      if (ox < oy) b.vx = -b.vx;
-      else b.vy = -b.vy;
       const br = this.bricks[i];
-      if (br.hp > 1) this.crack(br);
+      // A smashing ball ploughs straight on, whatever the brick.
+      if (this.smash === 0) {
+        const ox = Math.min(b.x + BALL_R - box.l, box.r - (b.x - BALL_R));
+        const oy = Math.min(b.y + BALL_R - box.t, box.b - (b.y - BALL_R));
+        if (ox < oy) b.vx = -b.vx;
+        else b.vy = -b.vy;
+      }
+      if (br.hp > 1 && this.smash === 0) this.crack(br);
       else {
         this.bricks.splice(i, 1);
         this.breakBrick(br);
@@ -363,7 +461,7 @@ export class BreakoutSim {
     else if (b.vx > 0) b.x = box.l - BALL_R - 1;
     else b.x = box.r + BALL_R + 1;
     for (let i = 0; i < 6; i++) this.parts.push({ x: br.x + this.rr(-10, 10), y: br.y, vx: this.rr(-0.8, 0.8), vy: this.rr(-1, 0), g: 0.08, life: 14, c: "#ffd0c0" });
-    this.pops.push({ s: `OVERDUE: ${br.label}`, x: br.x, y: br.y - 8, t: 0, c: "#ff9a9a", big: false });
+    this.pops.push({ s: `${br.overdue ? "OVERDUE" : "PRIORITY"}: ${br.label}`, x: br.x, y: br.y - 8, t: 0, c: br.overdue ? "#ff9a9a" : "#ffd08a", big: false });
     if (this.pops.length > 4) this.pops.splice(0, this.pops.length - 4);
     if (!this.calm) this.shake = 2;
     this.events.push("brick");
@@ -371,7 +469,7 @@ export class BreakoutSim {
 
   breakBrick(br: Brick): void {
     // An overdue brick is worth three.
-    this.score += br.overdue ? 2 : 0;
+    this.score += br.overdue ? 2 : br.high ? 1 : 0;
     this.score++;
     this.streak++;
     if (this.score > this.best) {
@@ -396,6 +494,10 @@ export class BreakoutSim {
       b.vy *= k;
     }
     this.events.push(this.streak >= 3 ? "streak" : "brick");
+    if (this.drops.length < 2 && this.rand() < DROP_CHANCE) {
+      const roll = this.rand();
+      this.drops.push({ x: br.x, y: br.y, kind: roll < 0.35 ? "wide" : roll < 0.65 ? "slow" : roll < 0.9 ? "smash" : "life" });
+    }
     if (!this.bricks.length) {
       this.state = "win";
       this.stateT = 0;

@@ -40,6 +40,7 @@ function onEvent(e: BreakoutEvent): void {
   switch (e) {
     case "start":
     case "win":
+    case "power":
       return haptics.impactMedium();
     case "launch":
     case "brick":
@@ -47,6 +48,7 @@ function onEvent(e: BreakoutEvent): void {
       return haptics.impact();
     case "streak":
       return haptics.impactHeavy();
+    case "miss":
     case "over":
       return haptics.error();
   }

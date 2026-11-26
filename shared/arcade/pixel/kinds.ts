@@ -45,6 +45,8 @@ export interface Label {
   kind: EntityKind;
   /** A task card past its due date: the games make it tougher and worth more. */
   overdue?: boolean;
+  /** A high or urgent task card. */
+  high?: boolean;
 }
 
 /** Stand-in workspace for when the database has nothing to show yet. */

@@ -12,9 +12,18 @@ export const CORE_GY = 21;
 export const MAX_WAVES = 5;
 export const MAX_SHOP_W = 72;
 
-/** Serpentine through the centered 15-cell core, in core-relative grid cells. */
-export const PATH_CELLS: readonly [number, number][] = [
-  [1, -1], [1, 4], [13, 4], [13, 9], [1, 9], [1, 14], [13, 14], [13, 18], [7, 18], [7, 21],
+type Cells = readonly [number, number][];
+
+/**
+ * One flow per project, in core-relative grid cells: each enters at the top
+ * and ends at the bottom centre. Wave 0 is the plain serpentine.
+ */
+export const FLOW_CELLS: readonly Cells[] = [
+  [[1, -1], [1, 4], [13, 4], [13, 9], [1, 9], [1, 14], [13, 14], [13, 18], [7, 18], [7, 21]],
+  [[1, -1], [1, 17], [5, 17], [5, 2], [9, 2], [9, 17], [13, 17], [13, 19], [7, 19], [7, 21]],
+  [[13, -1], [13, 4], [1, 4], [1, 9], [13, 9], [13, 14], [1, 14], [1, 18], [7, 18], [7, 21]],
+  [[7, -1], [7, 2], [13, 2], [13, 7], [1, 7], [1, 13], [13, 13], [13, 17], [7, 17], [7, 21]],
+  [[1, -1], [1, 2], [13, 2], [13, 11], [7, 11], [7, 6], [1, 6], [1, 17], [7, 17], [7, 21]],
 ];
 
 export const PRIO: Record<Priority, { hp: number; v: number; reward: number; h: string; d: string }> = {
@@ -81,31 +90,32 @@ export interface CoreSegment {
   len: number;
 }
 
-const CORE_POINTS = PATH_CELLS.map(([c, r]) => ({
-  x: c * CELL + CELL / 2,
-  y: r * CELL + CELL / 2,
-}));
-
-export const CORE_SEGMENTS: CoreSegment[] = CORE_POINTS.slice(1).map((b, i) => {
-  const a = CORE_POINTS[i];
-  return { a, b, len: Math.hypot(b.x - a.x, b.y - a.y) };
-});
-
-export const PATH_LEN = CORE_SEGMENTS.reduce((s, g) => s + g.len, 0);
-
-const onPathMask = new Uint8Array(CORE_GX * CORE_GY);
-for (const { a, b } of CORE_SEGMENTS) {
-  const c0 = (Math.min(a.x, b.x) / CELL) | 0;
-  const c1 = (Math.max(a.x, b.x) / CELL) | 0;
-  const r0 = (Math.min(a.y, b.y) / CELL) | 0;
-  const r1 = (Math.max(a.y, b.y) / CELL) | 0;
-  for (let r = Math.max(0, r0); r <= Math.min(CORE_GY - 1, r1); r++) {
-    for (let c = c0; c <= c1; c++) onPathMask[r * CORE_GX + c] = 1;
-  }
+export interface Flow {
+  segments: CoreSegment[];
+  len: number;
+  mask: Uint8Array;
 }
 
-export function isOnPath(c: number, r: number): boolean {
-  return c >= 0 && c < CORE_GX && r >= 0 && r < CORE_GY && onPathMask[r * CORE_GX + c] === 1;
+function buildFlow(cells: Cells): Flow {
+  const points = cells.map(([c, r]) => ({ x: c * CELL + CELL / 2, y: r * CELL + CELL / 2 }));
+  const segments = points.slice(1).map((b, i) => ({ a: points[i], b, len: Math.hypot(b.x - points[i].x, b.y - points[i].y) }));
+  const mask = new Uint8Array(CORE_GX * CORE_GY);
+  for (const { a, b } of segments) {
+    const c0 = (Math.min(a.x, b.x) / CELL) | 0;
+    const c1 = (Math.max(a.x, b.x) / CELL) | 0;
+    const r0 = (Math.min(a.y, b.y) / CELL) | 0;
+    const r1 = (Math.max(a.y, b.y) / CELL) | 0;
+    for (let r = Math.max(0, r0); r <= Math.min(CORE_GY - 1, r1); r++) {
+      for (let c = c0; c <= c1; c++) mask[r * CORE_GX + c] = 1;
+    }
+  }
+  return { segments, len: segments.reduce((s, g) => s + g.len, 0), mask };
+}
+
+export const FLOWS: Flow[] = FLOW_CELLS.map(buildFlow);
+
+export function isOnPath(c: number, r: number, flow = 0): boolean {
+  return c >= 0 && c < CORE_GX && r >= 0 && r < CORE_GY && FLOWS[flow].mask[r * CORE_GX + c] === 1;
 }
 
 function distToSeg(px0: number, py0: number, ax: number, ay: number, bx: number, by: number): number {
@@ -114,13 +124,13 @@ function distToSeg(px0: number, py0: number, ax: number, ay: number, bx: number,
   return Math.hypot(px0 - (ax + t * dx), py0 - (ay + t * dy));
 }
 
-/** True when core-relative cell `(c, r)` is off the serpentine and within #FOCUS reach. */
-export function canBuildCore(c: number, r: number): boolean {
-  if (r < 0 || r >= CORE_GY || isOnPath(c, r)) return false;
+/** True when core-relative cell `(c, r)` is off the flow and within #FOCUS reach. */
+export function canBuildCore(c: number, r: number, flow = 0): boolean {
+  if (r < 0 || r >= CORE_GY || isOnPath(c, r, flow)) return false;
   if (c >= 0 && c < CORE_GX) return true;
   const x = c * CELL + CELL / 2, y = r * CELL + CELL / 2;
   const maxRange = TAGS[2].range;
-  return CORE_SEGMENTS.some(({ a, b }) => distToSeg(x, y, a.x, a.y, b.x, b.y) <= maxRange);
+  return FLOWS[flow].segments.some(({ a, b }) => distToSeg(x, y, a.x, a.y, b.x, b.y) <= maxRange);
 }
 
 export interface BoardColumnsLayout {
@@ -154,9 +164,10 @@ export function fullBoardLayout(w: number, H: number, hudTop = 0, hudBottom = 0,
   return { ...cols, topY, shopY, shopH };
 }
 
-export function alongFlow(d: number, lay: Pick<BoardLayout, "coreX" | "topY">): { x: number; y: number; dir: number } {
+export function alongFlow(d: number, lay: Pick<BoardLayout, "coreX" | "topY">, flow = 0): { x: number; y: number; dir: number } {
   let rem = d;
-  for (const g of CORE_SEGMENTS) {
+  const { segments } = FLOWS[flow];
+  for (const g of segments) {
     if (rem <= g.len) {
       const f = rem / g.len;
       return {
@@ -167,6 +178,6 @@ export function alongFlow(d: number, lay: Pick<BoardLayout, "coreX" | "topY">): 
     }
     rem -= g.len;
   }
-  const e = CORE_POINTS[CORE_POINTS.length - 1];
+  const e = segments[segments.length - 1].b;
   return { x: lay.coreX + e.x, y: lay.topY + e.y, dir: Math.PI };
 }

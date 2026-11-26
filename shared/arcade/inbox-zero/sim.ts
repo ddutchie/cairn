@@ -15,7 +15,7 @@ import {
   CELL,
   CORE_GY,
   MAX_WAVES,
-  PATH_LEN,
+  FLOWS,
   PRIO,
   TAGS,
   alongFlow,
@@ -27,7 +27,7 @@ import {
   type TagId,
 } from "./models";
 
-export { CELL, CORE_GX, CORE_GY, canBuildCore, isOnPath } from "./models";
+export { CELL, CORE_GX, CORE_GY, FLOWS, canBuildCore, isOnPath } from "./models";
 
 export interface Card {
   /** Past its due date: it marches faster and pays more. */
@@ -52,6 +52,8 @@ export interface Tower {
   x: number;
   y: number;
   lvl: number;
+  /** Focus put into it, handed back when the flow changes. */
+  spent: number;
   a: number;
   cd: number;
   kick: number;
@@ -129,6 +131,8 @@ export class InboxZeroSim {
 
   lay: BoardLayout;
   boardGen = 1;
+  /** Which flow the board shows: each project has its own. */
+  flow = 0;
 
   state: "title" | "intro" | "wave" | "over" | "win" = "title";
   t = 0;
@@ -256,7 +260,14 @@ export class InboxZeroSim {
     if (this.score > this.best) this.best = this.score;
   }
 
+  private setFlow(flow: number): void {
+    if (flow === this.flow) return;
+    this.flow = flow;
+    this.boardGen++;
+  }
+
   private reset(): void {
+    this.setFlow(0);
     this.wave = 0;
     this.cards = [];
     this.towers = [];
@@ -275,6 +286,14 @@ export class InboxZeroSim {
   }
 
   private startWave(): void {
+    const flow = this.wave % FLOWS.length;
+    if (flow !== this.flow && this.towers.length) {
+      this.focus += this.towers.reduce((n, tw) => n + tw.spent, 0);
+      this.towers = [];
+      this.shots = [];
+      this.say("NEW FLOW - TAGS REFUNDED");
+    }
+    this.setFlow(flow);
     this.queue = this.waves[this.wave].tasks.map((x) => ({ ...x }));
     this.queue.sort((a, b) => PRIO[a.pr].hp - PRIO[b.pr].hp + (this.rand() - 0.5) * 6);
     this.state = "intro";
@@ -333,18 +352,19 @@ export class InboxZeroSim {
         return;
       }
       this.focus -= cost;
+      tw.spent += cost;
       tw.lvl++;
       this.ring(tw.x, tw.y, "#fff2a0");
       this.say("UPGRADED");
       this.events.push("upgrade");
       return;
     }
-    if (isOnPath(c, r)) {
+    if (isOnPath(c, r, this.flow)) {
       this.say("THAT'S THE FLOW");
       this.events.push("error");
       return;
     }
-    if (!canBuildCore(c, r)) {
+    if (!canBuildCore(c, r, this.flow)) {
       this.say("TOO FAR FROM FLOW");
       this.events.push("error");
       return;
@@ -358,7 +378,7 @@ export class InboxZeroSim {
     this.focus -= tag.cost;
     const tx = this.lay.coreX + c * CELL + CELL / 2;
     const ty = this.lay.topY + r * CELL + CELL / 2;
-    this.towers.push({ id: tag.id, c, r, x: tx, y: ty + 2, lvl: 0, a: Math.PI, cd: 0, kick: 0 });
+    this.towers.push({ id: tag.id, c, r, x: tx, y: ty + 2, lvl: 0, spent: tag.cost, a: Math.PI, cd: 0, kick: 0 });
     this.ring(tx, ty, tag.c);
     this.events.push("place");
   }
@@ -432,17 +452,17 @@ export class InboxZeroSim {
   private titleTick(): void {
     if (this.t % 60 === 0) {
       const pr = (["low", "medium", "high", "urgent"] as const)[((this.t / 60) | 0) % 4];
-      const p0 = alongFlow(0, this.lay);
+      const p0 = alongFlow(0, this.lay, this.flow);
       this.cards.push({ title: "", pr, d: 0, hp: 1, max: 1, slow: 0, flash: 0, x: p0.x, y: p0.y, dir: 0 });
     }
     for (const c of this.cards) {
       c.d += 0.6;
-      const p = alongFlow(c.d, this.lay);
+      const p = alongFlow(c.d, this.lay, this.flow);
       c.x = p.x;
       c.y = p.y;
       c.dir = p.dir;
     }
-    this.cards = this.cards.filter((c) => c.d < PATH_LEN);
+    this.cards = this.cards.filter((c) => c.d < FLOWS[this.flow].len);
   }
 
   step(): void {
@@ -475,7 +495,7 @@ export class InboxZeroSim {
       const q = this.queue.shift()!;
       const P = PRIO[q.pr];
       const hp = P.hp * (1 + this.wave * 0.15);
-      const p0 = alongFlow(0, this.lay);
+      const p0 = alongFlow(0, this.lay, this.flow);
       this.cards.push({ ...q, d: 0, hp, max: hp, slow: 0, flash: 0, x: p0.x, y: p0.y, dir: Math.PI });
       this.spawnT = 70 - this.wave * 6;
     }
@@ -483,11 +503,11 @@ export class InboxZeroSim {
       c.d += PRIO[c.pr].v * (c.slow > 0 ? 0.45 : 1) * (c.overdue ? OVERDUE_SPEED : 1);
       if (c.slow > 0) c.slow--;
       if (c.flash > 0) c.flash--;
-      const p = alongFlow(c.d, this.lay);
+      const p = alongFlow(c.d, this.lay, this.flow);
       c.x = p.x;
       c.y = p.y;
       c.dir = p.dir;
-      if (c.d >= PATH_LEN) {
+      if (c.d >= FLOWS[this.flow].len) {
         c.gone = true;
         this.hearts--;
         this.leaked++;

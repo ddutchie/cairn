@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { mulberry32 } from "@cairn/shared/arcade/pixel/terrain";
-import { BreakoutSim, MAX_COLS, MIN_COLS, ROWS } from "@cairn/shared/arcade/breakout/sim";
+import { BOARDS, BreakoutSim, LIVES, MAX_COLS, MIN_COLS, ROWS } from "@cairn/shared/arcade/breakout/sim";
+import { PAD_W } from "@cairn/shared/arcade/breakout/models";
 
 function started(width = 180, seed = 1) {
   const sim = new BreakoutSim({ width, height: 320, rand: mulberry32(seed) });
@@ -76,14 +77,57 @@ describe("breakout", () => {
     expect(sim.events).toContain("win");
 
     const lost = started();
-    lost.tap();
-    Object.assign(lost.ball, { x: 10, y: 330, vx: 0, vy: 3 });
-    lost.aim(170);
-    lost.step();
+    const drop = () => {
+      lost.tap();
+      Object.assign(lost.ball, { x: 10, y: 330, vx: 0, vy: 3 });
+      lost.aim(170);
+      lost.step();
+    };
+    for (let left = LIVES - 1; left > 0; left--) {
+      drop();
+      expect(lost.state).toBe("play");
+      expect(lost.lives).toBe(left);
+      expect(lost.ball.stuck).toBe(true);
+    }
+    drop();
     expect(lost.state).toBe("over");
     for (let i = 0; i < 41; i++) lost.step();
     lost.tap();
     expect(lost.state).toBe("play");
+    expect(lost.lives).toBe(LIVES);
     expect(lost.terrainGen).toBe(2);
+  });
+
+  it("carries score and balls to the next board, which has a new shape", () => {
+    const sim = started(240);
+    const wall = sim.bricks.length;
+    sim.lives = 2;
+    while (sim.bricks.length) sim.breakBrick(sim.bricks.shift()!);
+    const score = sim.score;
+    for (let i = 0; i < 41; i++) sim.step();
+    sim.tap();
+    expect(sim.boardName).toBe(BOARDS[1].name);
+    expect(sim.bricks.length).toBeLessThan(wall);
+    expect([sim.score, sim.lives]).toEqual([score, 2]);
+  });
+
+  it("makes high-priority bricks tough, and catches capsules", () => {
+    const sim = new BreakoutSim({ width: 180, height: 320, rand: mulberry32(1), labels: [{ label: "A", kind: "card", high: true }] });
+    sim.tap();
+    expect(sim.bricks.every((b) => b.hp === 2)).toBe(true);
+    sim.tap();
+    sim.drops.push({ x: sim.pad.x, y: sim.padY - 4, kind: "wide" });
+    sim.step();
+    expect(sim.padW).toBeGreaterThan(PAD_W);
+    sim.collect("life");
+    expect(sim.lives).toBe(LIVES + 1);
+    // Smashing goes straight through a two-hit brick.
+    sim.collect("smash");
+    const br = sim.bricks[sim.bricks.length - 1];
+    const count = sim.bricks.length;
+    Object.assign(sim.ball, { x: br.x, y: br.y + 6, vx: 0, vy: -2 });
+    sim.step();
+    expect(sim.bricks.length).toBeLessThan(count);
+    expect(sim.ball.vy).toBeLessThan(0);
   });
 });

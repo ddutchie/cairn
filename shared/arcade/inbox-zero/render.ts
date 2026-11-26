@@ -11,8 +11,7 @@ import {
   CARD_MODELS,
   CELL,
   CORE_GY,
-  CORE_SEGMENTS,
-  PATH_LEN,
+  FLOWS,
   PRIO,
   TAGS,
   TOWER_MODELS,
@@ -21,6 +20,15 @@ import {
   type TagId,
 } from "./models";
 import type { Card, InboxZeroSim, Tower } from "./sim";
+
+/** One look per project: ground, speckle, the two column tones, lane, lane edge and arrows. */
+const THEMES: { bg: string; speck: string; cols: [string, string]; lane: string; edge: string; arrow: string }[] = [
+  { bg: "#151b2e", speck: "#1a2138", cols: ["#141a2c", "#171e33"], lane: "#2a3350", edge: "#35406a", arrow: "#3d4a78" },
+  { bg: "#13241f", speck: "#193029", cols: ["#122019", "#162821"], lane: "#2b4a3a", edge: "#3d6a50", arrow: "#4d8062" },
+  { bg: "#261a17", speck: "#33231d", cols: ["#221714", "#2b1d19"], lane: "#4d332a", edge: "#75493a", arrow: "#8f5c48" },
+  { bg: "#201a30", speck: "#2a2240", cols: ["#1d172c", "#251e38"], lane: "#3d3260", edge: "#58488a", arrow: "#6b59a6" },
+  { bg: "#14242b", speck: "#1a303a", cols: ["#122127", "#172a32"], lane: "#2a4a58", edge: "#3b6a7e", arrow: "#4a8298" },
+];
 
 function hexBytes(h: string): [number, number, number] {
   const n = parseInt(h.slice(1), 16);
@@ -64,6 +72,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.bakedGen = s.boardGen;
     const W = s.W, H = s.H;
     const buf = new Uint8Array(W * H * 4);
+    const theme = THEMES[s.flow % THEMES.length];
 
     const fill = (x0: number, y0: number, rw: number, rh: number, col: string) => {
       const [r, g, b] = hexBytes(col);
@@ -80,8 +89,8 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
       }
     };
 
-    fill(0, 0, W, H, "#151b2e");
-    const [sr, sg, sb] = hexBytes("#1a2138");
+    fill(0, 0, W, H, theme.bg);
+    const [sr, sg, sb] = hexBytes(theme.speck);
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         if (hash2(x, y, 5) < 0.05) {
@@ -96,27 +105,27 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     for (let i = 0; i < 3; i++) {
       const x0 = Math.round((i * W) / 3);
       const x1 = Math.round(((i + 1) * W) / 3);
-      fill(x0, lay.topY, x1 - x0, CORE_GY * CELL, i % 2 ? "#171e33" : "#141a2c");
+      fill(x0, lay.topY, x1 - x0, CORE_GY * CELL, theme.cols[i % 2]);
     }
     for (let r = 0; r < CORE_GY; r++) {
       for (let c = lay.minC; c <= lay.maxC; c++) {
-        if (canBuildCore(c, r)) fill(lay.coreX + c * CELL + 6, lay.topY + r * CELL + 6, 1, 1, "#26304d");
+        if (canBuildCore(c, r, s.flow)) fill(lay.coreX + c * CELL + 6, lay.topY + r * CELL + 6, 1, 1, "#26304d");
       }
     }
-    for (const { a, b } of CORE_SEGMENTS) {
+    for (const { a, b } of FLOWS[s.flow].segments) {
       const ax = a.x + lay.coreX, ay = a.y + lay.topY;
       const bx = b.x + lay.coreX, by = b.y + lay.topY;
       const x0 = Math.min(ax, bx) - 5, y0 = Math.min(ay, by) - 5;
       const rw = Math.abs(bx - ax) + 10, rh = Math.abs(by - ay) + 10;
       fill(x0 - 1, y0 - 1, rw + 2, rh + 3, "#0b1020");
-      fill(x0, y0, rw, rh, "#2a3350");
-      fill(x0, y0, rw, 1, "#35406a");
+      fill(x0, y0, rw, rh, theme.lane);
+      fill(x0, y0, rw, 1, theme.edge);
     }
-    for (let d = 6; d < PATH_LEN; d += 12) {
-      const p = alongFlow(d, lay);
+    for (let d = 6; d < FLOWS[s.flow].len; d += 12) {
+      const p = alongFlow(d, lay, s.flow);
       const cs = Math.cos(p.dir), sn = Math.sin(p.dir);
       for (const [lx, ly] of [[0, -1], [-1, 0], [1, 0], [-2, 1], [2, 1]] as const) {
-        fill(p.x + lx * cs - ly * sn, p.y + lx * sn + ly * cs, 1, 1, "#3d4a78");
+        fill(p.x + lx * cs - ly * sn, p.y + lx * sn + ly * cs, 1, 1, theme.arrow);
       }
     }
     const deadY = lay.topY + CORE_GY * CELL - 2;
@@ -143,7 +152,10 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     if (this.boardImg) this.image(this.boardImg, this.SX, 0);
     ["TO DO", "DOING", "REVIEW"].forEach((lbl, i) => {
-      this.textC(lbl, Math.round(((i + 0.5) * s.W) / 3), lay.topY + 2, "#3a4670", 1, null);
+      const x = Math.round(((i + 0.5) * s.W) / 3);
+      // A tag built under a heading takes its place.
+      if (s.towers.some((tw) => tw.y < lay.topY + CELL * 2 && Math.abs(tw.x - x) < 22)) return;
+      this.textC(lbl, x, lay.topY + 2, "#6a76a8", 1, null);
     });
 
     const showPreview = s.cursor && s.state !== "title" && s.cursor.y < lay.shopY && (s.inputMode === "pointer" || s.dragging);
@@ -163,7 +175,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
           this.strokeRect(cx, cy, CELL, CELL, ok ? "#fff2a0" : "#ff5e8a");
           this.circle(cx + 6, cy + 6, nextRange, ok ? tg.c : "#ff5e8a", 0.14);
           this.circle(cx + 6, cy + 6, nextRange, ok ? "#fff2a0" : "#ff5e8a", 0.45, true);
-        } else if (canBuildCore(c, r)) {
+        } else if (canBuildCore(c, r, s.flow)) {
           const tg = TAGS[s.picked];
           const ok = s.focus >= tg.cost;
           this.strokeRect(cx, cy, CELL, CELL, ok ? "#8dff9a" : "#ff5e8a");
@@ -268,12 +280,20 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     const wv = s.waves[Math.min(s.wave, s.waves.length - 1)];
     const r2Y = hy + 10;
-    this.text(`${Math.min(s.wave + 1, s.waves.length)}/${s.waves.length}`, hx, r2Y, "#c9d3ea");
-    const left = s.queue.length + s.cards.length;
-    const leftS = `${left} LEFT`;
+    const left = s.state === "intro" ? wv.tasks.length : s.queue.length + s.cards.length;
+    const leftS = s.state === "intro" ? `${left} INCOMING` : `${left} LEFT`;
     const room = Math.max(6, Math.floor((row.rx - hx - leftS.length * 4 - 28) / 4));
-    this.text(PixelPainter.clip(fontSafe(wv.name), room), hx + 18, r2Y, wv.accent);
-    this.text(leftS, row.rx - leftS.length * 4, r2Y, "#7f8aa6");
+    this.text(`${Math.min(s.wave + 1, s.waves.length)}/${s.waves.length}`, hx, r2Y, "#c9d3ea");
+    // While a project arrives its name blinks and a trail runs down its flow.
+    if (s.state !== "intro" || (s.t >> 3) & 3) this.text(PixelPainter.clip(fontSafe(wv.name), room), hx + 18, r2Y, wv.accent);
+    this.text(leftS, row.rx - leftS.length * 4, r2Y, s.state === "intro" ? "#ffffff" : "#7f8aa6");
+    if (s.state === "intro") {
+      const len = FLOWS[s.flow].len;
+      for (let i = 0; i < 5; i++) {
+        const p = alongFlow((s.stateT * 5 + (i * len) / 5) % len, lay, s.flow);
+        this.rect(Math.round(p.x) - 1, Math.round(p.y) - 1, 3, 3, wv.accent);
+      }
+    }
 
     // Bottom tag shop.
     const sw = lay.shopW, sx0 = lay.shopX0, pad = Math.max(0, Math.floor((sw - 41) / 2));
@@ -290,15 +310,6 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     });
 
     const cy = lay.topY + 90;
-    if (s.state === "intro") {
-      this.band(cy - 6, 50, 0.65);
-      this.textC(`PROJECT ${s.wave + 1} OF ${s.waves.length}`, s.W / 2, cy, "#c9d3ea");
-      const wv2 = s.waves[s.wave];
-      const nameClean = fontSafe(wv2.name);
-      const big = nameClean.length * 8 < s.W - 8;
-      this.textC(nameClean, s.W / 2, cy + 11, wv2.accent, big ? 2 : 1);
-      this.textC(`${wv2.tasks.length} TASKS INCOMING`, s.W / 2, cy + 30, "#ffffff");
-    }
     if (s.toast) this.textC(s.toast.s, s.W / 2, lay.shopY - 10, "#ffffff");
     if (s.state === "over" || s.state === "win") {
       this.band(cy - 10, 74, 0.75);

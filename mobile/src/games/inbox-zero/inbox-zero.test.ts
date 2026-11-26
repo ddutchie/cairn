@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
-import { CELL, CORE_GX, InboxZeroSim, canBuildCore } from "@cairn/shared/arcade/inbox-zero/sim";
+import { CELL, CORE_GX, FLOWS, InboxZeroSim, canBuildCore, isOnPath } from "@cairn/shared/arcade/inbox-zero/sim";
+import { CORE_GY } from "@cairn/shared/arcade/inbox-zero/models";
 
 describe("InboxZeroSim", () => {
   it("centers the flow and shop clear of Duo side rails", () => {
@@ -74,5 +75,28 @@ describe("InboxZeroSim", () => {
     expect(sim.state).toBe("win");
     expect(sim.triaged).toBe(1);
     expect(sim.score).toBeGreaterThan(0);
+  });
+
+  it("gives each project its own flow, refunding tags when it changes", () => {
+    const project = (id: string) => ({ id, name: id, accent: "#2ec4b6", biome: "tropic" as const, tasks: [{ title: "T", priority: "low" as const, dueMin: 60, overdue: false }], notes: [] });
+    const sim = new InboxZeroSim({ width: 180, height: 360, projects: [project("a"), project("b")] });
+    sim.down(10, 10);
+    sim.down(sim.coreX + 2 * CELL + 6, sim.coreY + 1 * CELL + 6);
+    sim.up();
+    const spent = sim.towers[0].spent;
+    const before = sim.focus;
+    for (let i = 0; i < 900 && sim.wave === 0; i++) sim.step();
+    expect(sim.flow).toBe(1);
+    expect(sim.towers).toHaveLength(0);
+    expect(sim.focus).toBeGreaterThanOrEqual(before + spent + 15);
+  });
+
+  it("every flow runs from the top to the board and leaves room to build", () => {
+    FLOWS.forEach((_, flow) => {
+      expect(isOnPath(7, CORE_GY - 1, flow)).toBe(true);
+      let cells = 0;
+      for (let r = 0; r < CORE_GY; r++) for (let c = 0; c < CORE_GX; c++) if (canBuildCore(c, r, flow)) cells++;
+      expect(cells).toBeGreaterThan(150);
+    });
   });
 });
