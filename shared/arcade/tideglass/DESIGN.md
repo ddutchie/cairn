@@ -14,10 +14,20 @@
 ## The Mountain
 All of the geometry is in `terrain.ts`, described by how far round the spiral a point is and how far across the shelf. `mesh.ts` builds the triangles along the same lines, so cliff faces and lips are exactly where the sim says they are and nothing hangs over an edge.
 - **The way down is round the mountain.** A wall separates each turn from the next, both ways. Going back up is back along the same path.
-- **Ribs of rock** reach most of the way across the shelf from alternate sides, and the trail weaves round their open ends. Holding forward stops at one, so the descent can't be run straight.
+- **Ribs of rock** reach most of the way across the shelf from alternate sides, and the trail weaves round their open ends. Holding forward stops at one, so a busy stretch can't be run straight.
 - **Glide shortcuts are earned.** With the first four pieces of sea glass, a hop and held glide leaves a lip anywhere, down to the turn below. Never upward.
 - **The mill stream** crosses the first turn from the wall. With the bridge up there is still the dry outer ledge.
 - **Edges:** brown rock and boulders along each lip. The Wick keeps a little further from a wall's foot than from a lip.
+
+## Your Workspace Is the Mountain
+`Island` in `terrain.ts` is built from the arcade's projects (up to six), so the mountain changes as the work does.
+- **Each project owns part of the path.** The path is cut into six stretches, shared out in order of project id; with fewer projects, some hold two. A flag in the project's colour stands where its ground begins, with its name when you are near.
+- **Open tasks are ribs.** None when the stretch is clear, then one (1–3 tasks), two (4–7) or three (8 or more). Clearing work opens the way.
+- **Overdue tasks are rockfall and dead pines**, up to five of each.
+- **Notes grow as pine groves**, thicker with every note up to eight.
+- **The map** marks the flags and says how the stretch you stand in is doing (`GARDEN: 5 OPEN`, `ALL CLEAR`).
+- **Shape from identity, state from work.** The cliff line, the places and the sea glass are seeded from which projects there are. Finishing a task changes only its own stretch; adding or removing a project deals a new mountain.
+- The loaders pass at most twelve open tasks and eight notes per project, so the map says `12+` at the cap.
 
 ## Camera and Controls
 - The camera (`camera.ts`) swings to face down the path from wherever the Wick stands. It checks the line to the Wick against the ground and the ribs, and climbs or closes in so nothing solid hides them.

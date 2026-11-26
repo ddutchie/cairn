@@ -253,3 +253,29 @@ export function npcModel(accent: string): Model {
   npcCache.set(accent, m);
   return m;
 }
+
+/** A storm-broken pine: where work is overdue. */
+export const SNAG_MODEL: Model = makeModel(7, 7, 12, (x, y, z) => {
+  if (x === 3 && y === 3) return z % 4 === 3 ? "#4a3426" : "#6b4a34";
+  if (y !== 3) return null;
+  // Two bare limbs and a splintered top.
+  if (z === 6 && x > 3 && x < 6) return "#5a3f2c";
+  if (z === 8 && x < 3 && x > 0) return "#5a3f2c";
+  return z === 11 && x === 4 ? "#8a6a4c" : null;
+});
+
+/** Fallen rock, rust-red so it reads as fresh trouble. */
+export const RUBBLE_MODEL: Model = makeModel(7, 7, 4, (x, y, z) => {
+  const d = Math.abs(x - 3) + Math.abs(y - 3) + z * 2;
+  if (d > 5 || (x * 5 + y * 3 + z) % 7 === 0) return null;
+  return (x + y + z) % 3 === 0 ? "#a85a40" : "#7c4636";
+});
+
+/** A flag on a pole in a project's colour, marking where its stretch begins. */
+export function flagModel(accent: string): Model {
+  return makeModel(7, 3, 16, (x, y, z) => {
+    if (y !== 1) return null;
+    if (x === 0) return z === 15 ? "#fff2a0" : "#5a3a24";
+    return z >= 10 && z <= 14 && x <= 6 - Math.abs(z - 12) ? accent : null;
+  });
+}

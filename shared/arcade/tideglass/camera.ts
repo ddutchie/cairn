@@ -4,7 +4,7 @@
  */
 
 import type { Vec3 } from "../pixel/raster3d";
-import { H_SCALE, heightAt, inSpur, SPUR_RISE } from "./terrain";
+import { H_SCALE, SPUR_RISE, type Island } from "./terrain";
 
 /** How far behind the Wick it likes to sit, then the closer fallbacks. */
 const BACKS = [118, 92, 66, 48];
@@ -16,23 +16,25 @@ const CLIMB_MOST = 330;
 const CHEST = 12;
 
 /** The top of whatever stands at a point: ground, or a rib on it. */
-export function solidTop(x: number, y: number): number {
-  return heightAt(x, y) * H_SCALE + (inSpur(x, y) ? SPUR_RISE + 4 : 0);
+export function solidTop(island: Island, x: number, y: number): number {
+  return island.heightAt(x, y) * H_SCALE + (island.inSpur(x, y) ? SPUR_RISE + 4 : 0);
 }
 
 /** The lowest an eye above (ex, ey) can be and still see the point (x, y, z). */
-export function sightHeight(ex: number, ey: number, x: number, y: number, z: number): number {
+export function sightHeight(island: Island, ex: number, ey: number, x: number, y: number, z: number): number {
   let need = z;
   // Close to the point itself a margin would demand a vertical view, so start a little way out.
   for (let i = 2; i <= 24; i++) {
     const t = i / 24;
-    const top = solidTop(x + (ex - x) * t, y + (ey - y) * t) + 3;
+    const top = solidTop(island, x + (ex - x) * t, y + (ey - y) * t) + 3;
     if (top > z) need = Math.max(need, z + (top - z) / t);
   }
   return need;
 }
 
 export class FollowCamera {
+  constructor(private readonly island: Island) {}
+
   private back = BACKS[0];
   private rise = RISE;
   private base = 0;
@@ -47,7 +49,7 @@ export class FollowCamera {
     let wantBack = BACKS[BACKS.length - 1], wantRise = CLIMB_MOST;
     for (const back of BACKS) {
       const [ex, ey] = at(back);
-      const need = sightHeight(ex, ey, x, y, feet + CHEST) - feet;
+      const need = sightHeight(this.island, ex, ey, x, y, feet + CHEST) - feet;
       if (need <= CLIMB_FIRST || back === BACKS[BACKS.length - 1]) {
         wantBack = back;
         wantRise = Math.min(CLIMB_MOST, Math.max(RISE * (0.55 + 0.45 * (back / BACKS[0])), need));

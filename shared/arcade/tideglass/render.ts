@@ -31,8 +31,11 @@ import {
   SHARD_MODEL,
   SIGN_MODEL,
   VAULT_MODEL,
+  flagModel,
   hutModel,
   npcModel,
+  RUBBLE_MODEL,
+  SNAG_MODEL,
   wickModel,
 } from "./models";
 import { CYCLE_FRAMES, GLASS_COUNT, type TideglassPhase, type TideglassSim } from "./sim";
@@ -42,33 +45,15 @@ import {
   CENTER,
   CHANNEL_REACH,
   CHANNEL_TURNS,
-  CHEST_POS,
-  DOCK_POS,
-  edgeRadius,
   edgesAt,
-  FLAT_POS,
   H_SCALE,
-  heightAt,
-  HUT_POS,
-  inSpur,
   LIGHTHOUSE_POS,
-  MILL_POS,
-  onCauseway,
-  pathHeading,
   polarPoint,
   profile,
-  RADIO_POS,
   SEA_LEVEL,
-  shelfAt,
-  spot,
-  SPURS,
   spurSpan,
   TAU,
-  TRAIL,
-  trailAcross,
-  trailDist,
   TURNS,
-  VAULT_POS,
   WORLD_H,
   WORLD_W,
 } from "./terrain";
@@ -109,17 +94,13 @@ const GLASS_MODEL = makeModel(3, 3, 5, (x, y, z) => {
 /** How much of the world the map spans from the summit. */
 const MAP_SPAN = 700;
 const ZONE_COLOUR: Record<AltZone, string> = { PEAK: "#e6eefc", ALPINE: "#9aa8c4", FOREST: "#58b06c", SHORE: "#e0c88c" };
-/** The middle of the shelf all the way down. */
-const MAP_PATH = Array.from({ length: TURNS * 20 + 1 }, (_, i) => {
-  const turns = i / 20;
-  return { ...spot(turns, 0.5), turns, zone: altZone(profile(turns)) };
-});
-
 export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: TideglassSim;
   private fb: Framebuffer3D;
   private lastCam: Cam3D | null = null;
-  private readonly follow = new FollowCamera();
+  private readonly follow: FollowCamera;
+  /** The middle of the shelf all the way down, for the map. */
+  private readonly mapPath: { x: number; y: number; turns: number; zone: AltZone }[];
 
   /** Standing, and the two halves of a stride. */
   private readonly wickMeshes: Mesh3D[];
@@ -142,6 +123,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly huts = new Map<string, Mesh3D>();
   private readonly npcsMap = new Map<string, Mesh3D>();
   private readonly trees: [number, number][];
+  /** Broken pines and fallen rock where work is overdue. */
+  private readonly snags: [number, number][];
+  private readonly rubble: [number, number][];
+  /** Where each project's stretch begins: its flag, name and colour. */
+  private readonly ground = new Map<number, number>();
+  private readonly flags: { x: number; y: number; name: string; accent: string; mesh: Mesh3D }[];
+  private readonly snagMesh: Mesh3D;
+  private readonly rubbleMesh: Mesh3D;
   private readonly rocks: [number, number][];
   /** Broken rock along the lips: x, y, size. */
   private readonly lipRocks: [number, number, number][];
@@ -149,6 +138,12 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   constructor(backend: PixelBackend<Img, Frame>, sim: TideglassSim) {
     super(backend, sim.W, sim.H);
     this.sim = sim;
+    const island = sim.island;
+    this.follow = new FollowCamera(island);
+    this.mapPath = Array.from({ length: TURNS * 20 + 1 }, (_, i) => {
+      const turns = i / 20;
+      return { ...island.spot(turns, 0.5), turns, zone: altZone(profile(turns)) };
+    });
     this.fb = this.allocFB(sim.W, sim.H);
     sim.raycast = (sx, sy) => this.pickWorld(sx, sy);
 
@@ -173,34 +168,59 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.bridgeMesh = meshFromModel(BRIDGE_MODEL, 2.4, 1.8);
     this.cloudMesh = meshFromModel(CLOUD_MODEL, 5.5, 4.0);
     this.glassMesh = meshFromModel(GLASS_MODEL, 1.3, 1.3);
+    this.snagMesh = meshFromModel(SNAG_MODEL, 2.2, 2.4);
+    this.rubbleMesh = meshFromModel(RUBBLE_MODEL, 2.0, 2.0);
 
-    const landmarks = [LIGHTHOUSE_POS, MILL_POS, RADIO_POS, HUT_POS, VAULT_POS, DOCK_POS, FLAT_POS];
+    const landmarks = [LIGHTHOUSE_POS, ...Object.values(island.places)];
     /** Firm ground off the trail, away from walls, drops, ribs and places. */
     const clearSpot = (x: number, y: number): boolean => {
-      if (trailDist(x, y) < 24 || landmarks.some((p) => Math.hypot(x - p.x, y - p.y) < 42)) return false;
-      const edges = edgesAt(shelfAt(x, y), heightAt(x, y));
-      return edges.foot > 14 && edges.lip > 14 && ![[0, 0], [16, 0], [-16, 0], [0, 16], [0, -16]].some(([ox, oy]) => inSpur(x + ox, y + oy));
+      if (island.trailDist(x, y) < 24 || landmarks.some((p) => Math.hypot(x - p.x, y - p.y) < 42)) return false;
+      const edges = edgesAt(island.shelfAt(x, y), island.heightAt(x, y));
+      return edges.foot > 14 && edges.lip > 14 && ![[0, 0], [16, 0], [-16, 0], [0, 16], [0, -16]].some(([ox, oy]) => island.inSpur(x + ox, y + oy));
     };
-    const scatter = (count: number, salt: number, want: (x: number, y: number) => boolean): [number, number][] => {
+    const taken: [number, number][] = [];
+    /**
+     * Up to `count` things between two points of the path. Each stretch draws
+     * from its own numbers, so a change in one project moves nothing elsewhere,
+     * and one more of something only adds it.
+     */
+    const scatter = (from: number, to: number, count: number, salt: number): [number, number][] => {
       const out: [number, number][] = [];
-      for (let i = 0; i < count * 8 && out.length < count; i++) {
-        const p = spot(0.05 + hash2(i, salt, 7) * 2.75, 0.08 + hash2(i, salt + 12, 7) * 0.84);
-        if (clearSpot(p.x, p.y) && want(p.x, p.y) && out.every(([x, y]) => Math.hypot(p.x - x, p.y - y) > 22)) out.push([Math.round(p.x), Math.round(p.y)]);
+      for (let i = 0; i < count * 10 && out.length < count; i++) {
+        const turns = clamp(from + hash2(i, salt, island.seed & 1023) * (to - from), 0.05, 2.8);
+        const p = island.spot(turns, 0.08 + hash2(i, salt + 12, island.seed & 1023) * 0.84);
+        if (!clearSpot(p.x, p.y) || taken.some(([x, y]) => Math.hypot(p.x - x, p.y - y) < 20)) continue;
+        out.push([Math.round(p.x), Math.round(p.y)]);
+        taken.push(out[out.length - 1]);
       }
       return out;
     };
-    this.trees = scatter(90, 11, (x, y) => {
-      const z = altZone(heightAt(x, y));
-      return z === "FOREST" || z === "ALPINE";
+    this.trees = [];
+    this.rocks = [];
+    this.snags = [];
+    this.rubble = [];
+    island.stretches.forEach((st, k) => {
+      // Overdue work first, so it keeps its place however the pines grow.
+      const trouble = Math.min(st.overdue, 5);
+      this.rubble.push(...scatter(st.from, st.to, trouble, 71 + k * 97));
+      this.snags.push(...scatter(st.from, st.to, trouble, 83 + k * 97));
+      this.rocks.push(...scatter(st.from, st.to, 5, 37 + k * 97));
+      // Notes grow into pines.
+      this.trees.push(...scatter(st.from, st.to, 3 + Math.min(st.notes, 8) * 2, 11 + k * 97));
     });
-    this.rocks = scatter(36, 37, () => true);
+    // One flag where each project's ground begins (a project may hold two stretches).
+    this.flags = island.stretches.filter((st, i) => st.name !== island.stretches[i - 1]?.name).map((st) => {
+      const turns = st.from + 0.07;
+      const p = island.spot(turns, clamp(island.trailAcross(turns) + 0.2, 0.15, 0.88));
+      return { ...p, name: st.name, accent: st.accent, mesh: meshFromModel(flagModel(st.accent), 1.8, 1.9) };
+    });
     this.lipRocks = [];
     for (let i = 0, phi = 0.4; phi < TURNS * TAU; i++) {
-      const outer = edgeRadius(phi + TAU);
+      const outer = this.sim.island.edgeRadius(phi + TAU);
       const j = hash2(i, 5, 43);
       const p = polarPoint(phi, outer - 9);
-      const edges = edgesAt(shelfAt(p.x, p.y), heightAt(p.x, p.y));
-      if (edges.lip < 20 && trailDist(p.x, p.y) > 18 && !inSpur(p.x, p.y)) this.lipRocks.push([p.x, p.y, 0.32 + j * 0.28]);
+      const edges = edgesAt(this.sim.island.shelfAt(p.x, p.y), this.sim.island.heightAt(p.x, p.y));
+      if (edges.lip < 20 && this.sim.island.trailDist(p.x, p.y) > 18 && !this.sim.island.inSpur(p.x, p.y)) this.lipRocks.push([p.x, p.y, 0.32 + j * 0.28]);
       phi += (64 + j * 50) / outer;
     }
   }
@@ -236,7 +256,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
   private buildCam(): Cam3D {
     const s = this.sim;
-    const feet = Math.max(heightAt(s.wick.x, s.wick.y), s.wick.z) * H_SCALE;
+    const feet = Math.max(this.sim.island.heightAt(s.wick.x, s.wick.y), s.wick.z) * H_SCALE;
     const jx = s.shake > 0 && !s.calm ? (s.rand() * 2 - 1) * s.shake * 1.4 : 0;
     const jz = s.shake > 0 && !s.calm ? (s.rand() * 2 - 1) * s.shake * 0.8 : 0;
     const { eye, target } = this.follow.update(s.wick.x, s.wick.y, feet, s.heading);
@@ -254,7 +274,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const px = ray.origin.x + ray.dir.x * t;
       const py = ray.origin.y + ray.dir.y * t;
       const pz = ray.origin.z + ray.dir.z * t;
-      const hz = heightAt(px, py) * H_SCALE;
+      const hz = this.sim.island.heightAt(px, py) * H_SCALE;
       if (pz <= hz) {
         // Binary refine between prevT and t.
         let lo = prevT, hi = t;
@@ -263,7 +283,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
           const mx = ray.origin.x + ray.dir.x * mid;
           const my = ray.origin.y + ray.dir.y * mid;
           const mz = ray.origin.z + ray.dir.z * mid;
-          if (mz <= heightAt(mx, my) * H_SCALE) hi = mid;
+          if (mz <= this.sim.island.heightAt(mx, my) * H_SCALE) hi = mid;
           else lo = mid;
         }
         const hitT = (lo + hi) * 0.5;
@@ -298,7 +318,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const tint = (v: number, k: number): number => Math.min(255, v * k);
 
     // The mountain: only the chunks in view.
-    for (const full of mountainChunks()) {
+    for (const full of mountainChunks(this.sim.island)) {
       const away = Math.hypot(full.x - s.wick.x, full.y - s.wick.y) - full.rad;
       if (away > DRAW_RANGE || fb.sphereHidden(cam, full.x, full.y, full.z, full.rad)) continue;
       const c = away > DETAIL_RANGE && full.far ? full.far : full;
@@ -332,16 +352,16 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const R = 30, N = 12;
       for (let i = 0; i < N; i++) {
         const a = (i / N) * TAU, b = ((i + 1) / N) * TAU;
-        fb.drawTri(cam, FLAT_POS.x, FLAT_POS.y, 2.2, FLAT_POS.x + Math.cos(a) * R, FLAT_POS.y + Math.sin(a) * R, 1.4,
-          FLAT_POS.x + Math.cos(b) * R, FLAT_POS.y + Math.sin(b) * R, 1.4, 186 * tr, 170 * tg, 126 * tb, true);
+        fb.drawTri(cam, this.sim.island.places.flats.x, this.sim.island.places.flats.y, 2.2, this.sim.island.places.flats.x + Math.cos(a) * R, this.sim.island.places.flats.y + Math.sin(a) * R, 1.4,
+          this.sim.island.places.flats.x + Math.cos(b) * R, this.sim.island.places.flats.y + Math.sin(b) * R, 1.4, 186 * tr, 170 * tg, 126 * tb, true);
       }
-      for (let i = 0; i + 1 < TRAIL.length; i++) {
-        const a = TRAIL[i], b = TRAIL[i + 1];
+      for (let i = 0; i + 1 < this.sim.island.trail.length; i++) {
+        const a = this.sim.island.trail[i], b = this.sim.island.trail[i + 1];
         if (Math.hypot(a.x - s.wick.x, a.y - s.wick.y) > DRAW_RANGE) continue;
         const len = Math.hypot(b.x - a.x, b.y - a.y);
         for (let d = 0; d < len; d += 13) {
           const x = a.x + ((b.x - a.x) * d) / len, y = a.y + ((b.y - a.y) * d) / len;
-          if (!onCauseway(x, y) || heightAt(x, y) >= SEA_LEVEL * 2) continue;
+          if (!this.sim.island.onCauseway(x, y) || this.sim.island.heightAt(x, y) >= SEA_LEVEL * 2) continue;
           const j = hash2(Math.round(x), Math.round(y), 11);
           const r = 5 + j * 2;
           fb.drawBox(cam, x - r, y - r * 0.8, 0, x + r, y + r * 0.8, seaZ + 1.6, 150 * tr, 140 * tg, 120 * tb);
@@ -358,11 +378,11 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const fb = this.fb;
     const [tr, tg, tb] = PHASE_TINT[s.phase];
     const phi = CHANNEL_TURNS * TAU;
-    const inner = edgeRadius(phi), width = edgeRadius(phi + TAU) - inner;
+    const inner = this.sim.island.edgeRadius(phi), width = this.sim.island.edgeRadius(phi + TAU) - inner;
     const half = 12 / (inner + width / 2);
     const corner = (dphi: number, across: number): [number, number, number] => {
       const p = polarPoint(phi + dphi, inner + width * across);
-      return [p.x, p.y, heightAt(p.x, p.y) * H_SCALE + 1.4];
+      return [p.x, p.y, this.sim.island.heightAt(p.x, p.y) * H_SCALE + 1.4];
     };
     const SEGS = 6;
     for (let k = 0; k < SEGS; k++) {
@@ -376,8 +396,24 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
   }
 
-  private drawShadow3D(cam: Cam3D, wx: number, wy: number, _wz: number, r: number): void {
-    const zc = heightAt(wx, wy) * H_SCALE + 2.4;
+  /**
+   * The ground's height at a point, kept: the mountain never changes, props
+   * stand still, and each one asks for nine of these a frame.
+   */
+  private groundZ(x: number, y: number): number {
+    const key = Math.round(x * 4) * 8192 + Math.round(y * 4);
+    let z = this.ground.get(key);
+    if (z === undefined) {
+      // Walkers add points as they go, so start over now and then.
+      if (this.ground.size > 20000) this.ground.clear();
+      z = this.sim.island.heightAt(x, y) * H_SCALE;
+      this.ground.set(key, z);
+    }
+    return z;
+  }
+
+  private drawShadow3D(cam: Cam3D, wx: number, wy: number, r: number): void {
+    const zc = this.groundZ(wx, wy) + 2.4;
     const N = 8;
     for (let i = 0; i < N; i++) {
       // A shadow hanging over an edge would float in the air, so it stops there.
@@ -385,8 +421,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const a1 = ((i + 1) / N) * Math.PI * 2;
       const x0 = wx + Math.cos(a0) * r, y0 = wy + Math.sin(a0) * r;
       const x1 = wx + Math.cos(a1) * r, y1 = wy + Math.sin(a1) * r;
-      const z0 = heightAt(x0, y0) * H_SCALE + 2.4;
-      const z1 = heightAt(x1, y1) * H_SCALE + 2.4;
+      const z0 = this.groundZ(x0, y0) + 2.4;
+      const z1 = this.groundZ(x1, y1) + 2.4;
       if (Math.abs(z0 - zc) > 10 || Math.abs(z1 - zc) > 10) continue;
       this.fb.drawTri(cam, wx, wy, zc, x1, y1, z1, x0, y0, z0, 16, 24, 42, true);
     }
@@ -414,8 +450,10 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const sx = s.wick.x - cam.ex, sy = s.wick.y - cam.ey, len2 = sx * sx + sy * sy || 1;
     const drawProp = (x: number, y: number, mesh: Mesh3D, yaw = 0, scale = 1, lift = 0, shadowR = 8, tint = propTint) => {
       if (Math.hypot(x - s.wick.x, y - s.wick.y) > PROP_RANGE) return;
-      const gz = heightAt(x, y) * H_SCALE;
-      if (shadowR > 0) this.drawShadow3D(cam, x, y, gz, shadowR);
+      const gz = this.groundZ(x, y);
+      // Out of view, shadow and all.
+      if (fb.sphereHidden(cam, x, y, gz + lift + mesh.cz * scale, mesh.rad * scale + shadowR + Math.abs(lift))) return;
+      if (shadowR > 0) this.drawShadow3D(cam, x, y, shadowR);
       const t = ((x - cam.ex) * sx + (y - cam.ey) * sy) / len2;
       // Short of the Wick, within the prop's width of the sight line, and tall enough to reach it.
       fb.stipple = t > 0 && t < 0.97 && Math.abs((x - cam.ex) * sy - (y - cam.ey) * sx) / Math.sqrt(len2) < mesh.rad * scale * 0.6 + 7 &&
@@ -426,7 +464,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     drawProp(LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y, this.lightMesh, 0, 1, 0, 12);
     if (s.lampCrank >= 3 || s.beaconHeld) {
-      const lh = heightAt(LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y) * H_SCALE + 44;
+      const lh = this.sim.island.heightAt(LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y) * H_SCALE + 44;
       const ba = s.t * 0.03;
       const bx1 = LIGHTHOUSE_POS.x + Math.cos(ba - 0.14) * 140;
       const by1 = LIGHTHOUSE_POS.y + Math.sin(ba - 0.14) * 140;
@@ -434,27 +472,27 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const by2 = LIGHTHOUSE_POS.y + Math.sin(ba + 0.14) * 140;
       fb.drawTri(cam, LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y, lh, bx1, by1, lh - 18, bx2, by2, lh - 18, 255, 240, 158, true);
     }
-    drawProp(MILL_POS.x, MILL_POS.y, this.millMesh, pathHeading(MILL_POS.x, MILL_POS.y), 1, 0, 11);
+    drawProp(this.sim.island.places.mill.x, this.sim.island.places.mill.y, this.millMesh, this.sim.island.pathHeading(this.sim.island.places.mill.x, this.sim.island.places.mill.y), 1, 0, 11);
     if (s.bridgeDown) {
-      const b = spot(CHANNEL_TURNS, trailAcross(CHANNEL_TURNS));
-      drawProp(b.x, b.y, this.bridgeMesh, pathHeading(b.x, b.y), 1, 1, 0);
+      const b = this.sim.island.spot(CHANNEL_TURNS, this.sim.island.trailAcross(CHANNEL_TURNS));
+      drawProp(b.x, b.y, this.bridgeMesh, this.sim.island.pathHeading(b.x, b.y), 1, 1, 0);
     }
-    drawProp(RADIO_POS.x, RADIO_POS.y, this.radioMesh, 0, 1, 0, 9);
-    drawProp(DOCK_POS.x, DOCK_POS.y, this.dockMesh, pathHeading(DOCK_POS.x, DOCK_POS.y), 1, 0, 0);
-    drawProp(HUT_POS.x, HUT_POS.y, this.hutMesh(s.islandAccent), pathHeading(HUT_POS.x, HUT_POS.y), 1, 0, 11);
-    drawProp(VAULT_POS.x, VAULT_POS.y, this.vaultMesh, pathHeading(VAULT_POS.x, VAULT_POS.y), 1, 0, 10);
+    drawProp(this.sim.island.places.radio.x, this.sim.island.places.radio.y, this.radioMesh, 0, 1, 0, 9);
+    drawProp(this.sim.island.places.dock.x, this.sim.island.places.dock.y, this.dockMesh, this.sim.island.pathHeading(this.sim.island.places.dock.x, this.sim.island.places.dock.y), 1, 0, 0);
+    drawProp(this.sim.island.places.hut.x, this.sim.island.places.hut.y, this.hutMesh(s.islandAccent), this.sim.island.pathHeading(this.sim.island.places.hut.x, this.sim.island.places.hut.y), 1, 0, 11);
+    drawProp(this.sim.island.places.vault.x, this.sim.island.places.vault.y, this.vaultMesh, this.sim.island.pathHeading(this.sim.island.places.vault.x, this.sim.island.places.vault.y), 1, 0, 10);
     for (const [x, y, size] of this.lipRocks) drawProp(x, y, this.rockMesh, size * 17, size, 0, 0);
     // A sign and a stone cairn on the open side before each rib.
-    for (const spur of SPURS) {
+    for (const spur of this.sim.island.spurs) {
       const open = spur.from === "in" ? 0.9 : 0.1;
-      const sign = spot(spur.turns - 0.05, open);
-      drawProp(sign.x, sign.y, this.signMesh, pathHeading(sign.x, sign.y) - Math.PI / 2, 1, 0, 3);
-      const cairn = spot(spur.turns - 0.025, open);
+      const sign = this.sim.island.spot(spur.turns - 0.05, open);
+      drawProp(sign.x, sign.y, this.signMesh, this.sim.island.pathHeading(sign.x, sign.y) - Math.PI / 2, 1, 0, 3);
+      const cairn = this.sim.island.spot(spur.turns - 0.025, open);
       drawProp(cairn.x, cairn.y, this.rockMesh, 0.6, 0.5, 0, 4);
       drawProp(cairn.x, cairn.y, this.rockMesh, 1.9, 0.32, 8, 0);
     }
-    if (!s.chestOpened) drawProp(CHEST_POS.x, CHEST_POS.y, this.chestMesh, 0, 1, s.causewayOpen ? 1.4 : 0, 0);
-    const cratePos = s.crateAtDock ? spot(2.488, 0.5) : spot(2.93, 0.7);
+    if (!s.chestOpened) drawProp(this.sim.island.places.chest.x, this.sim.island.places.chest.y, this.chestMesh, 0, 1, s.causewayOpen ? 1.4 : 0, 0);
+    const cratePos = s.crateAtDock ? this.sim.island.spot(2.488, 0.5) : this.sim.island.spot(2.93, 0.7);
     drawProp(cratePos.x, cratePos.y, this.crateMesh, 0.2, 1, 0, 6);
 
     for (const pk of s.pickups) {
@@ -477,6 +515,9 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     for (const [rx, ry] of this.rocks) {
       drawProp(rx, ry, this.rockMesh, 0, 1, 0, 6);
     }
+    for (const [x, y] of this.snags) drawProp(x, y, this.snagMesh, x * 0.7, 1, 0, 5);
+    for (const [x, y] of this.rubble) drawProp(x, y, this.rubbleMesh, y * 0.7, 1, 0, 7);
+    for (const f of this.flags) drawProp(f.x, f.y, f.mesh, s.island.pathHeading(f.x, f.y) - Math.PI / 2, 1, 0, 4);
 
     for (const n of s.npcs) {
       if (n.gone) continue;
@@ -485,11 +526,11 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     // Wick + 3D ground shadow + spread oilskin glider wings when soaring
     {
-      const gz = heightAt(s.wick.x, s.wick.y) * H_SCALE;
+      const gz = this.sim.island.heightAt(s.wick.x, s.wick.y) * H_SCALE;
       const wz = Math.max(gz, s.wick.z * H_SCALE);
       const airH = Math.max(0, wz - gz);
       const shR = clamp(7 - airH * 0.05, 3, 7);
-      this.drawShadow3D(cam, s.wick.x, s.wick.y, gz, shR);
+      this.drawShadow3D(cam, s.wick.x, s.wick.y, shR);
       // The stride only plays while the phase is advancing; in the air the legs stay apart.
       const walking = s.wick.walkPhase > this.lastStride + 0.01;
       this.lastStride = s.wick.walkPhase;
@@ -527,7 +568,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     // 4. Crisp 2D projected overlays (NPC names, speech, pops, rain)
     for (const n of s.npcs) {
       if (n.gone) continue;
-      const sp = this.toScreen2D(cam, n.x, n.y, heightAt(n.x, n.y) * H_SCALE + 20);
+      const sp = this.toScreen2D(cam, n.x, n.y, this.sim.island.heightAt(n.x, n.y) * H_SCALE + 20);
       if (!sp) continue;
       this.textC(n.name, sp.x, sp.y - 6, n.accent);
       if (n.sayTimer > 0) {
@@ -537,9 +578,15 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
         this.text(msg, sp.x - wpx / 2 + 4, sp.y - 17, "#ffffff");
       }
     }
+    // A project's name flies over its flag as the Wick comes up to it.
+    for (const f of this.flags) {
+      if (!f.name || Math.hypot(f.x - s.wick.x, f.y - s.wick.y) > 230) continue;
+      const sp = this.toScreen2D(cam, f.x, f.y, s.island.heightAt(f.x, f.y) * H_SCALE + 36);
+      if (sp) this.textC(PixelPainter.clip(f.name, 18), sp.x, sp.y - 6, f.accent);
+    }
     for (const p of s.pops) {
       if (!p.text || (p.life < 20 && (p.life & 2))) continue;
-      const sp = this.toScreen2D(cam, p.x, p.y, heightAt(p.x, p.y) * H_SCALE + 16);
+      const sp = this.toScreen2D(cam, p.x, p.y, this.sim.island.heightAt(p.x, p.y) * H_SCALE + 16);
       if (sp) this.textC(p.text.slice(0, 26), sp.x, sp.y, p.color);
     }
     if (s.phase === "squall" && !s.calm) {
@@ -732,23 +779,28 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const cx = f.content.cx;
     this.rect(0, 0, this.W, this.H, INK, 0.88);
     const top = f.top.y + 38;
-    const R = Math.floor(Math.max(30, Math.min((f.content.rx - f.content.lx) / 2 - 6, (f.bottom.y - top - 52) / 2)));
+    const R = Math.floor(Math.max(30, Math.min((f.content.rx - f.content.lx) / 2 - 6, (f.bottom.y - top - 62) / 2)));
     const cy = top + 14 + R;
     const k = R / MAP_SPAN;
     const at = (p: { x: number; y: number }): [number, number] => [cx + (p.x - CENTER.x) * k, cy + (p.y - CENTER.y) * k];
     this.textC("THE MOUNTAIN", cx, top, "#fff2a0");
-    for (let i = 0; i + 1 < MAP_PATH.length; i++) {
-      const a = MAP_PATH[i], b = MAP_PATH[i + 1];
+    for (let i = 0; i + 1 < this.mapPath.length; i++) {
+      const a = this.mapPath[i], b = this.mapPath[i + 1];
       const [x0, y0] = at(a), [x1, y1] = at(b);
       const col = a.turns < s.walked ? ZONE_COLOUR[a.zone] : "#4a5670";
       this.line(x0, y0, x1, y1, col);
       this.line(x0 + 0.8, y0 + 0.8, x1 + 0.8, y1 + 0.8, col);
     }
     // Ribs, drawn from the side they reach out from, so the way round shows.
-    for (const spur of SPURS) {
+    for (const spur of this.sim.island.spurs) {
       if (spur.turns > s.walked + 0.3) continue;
       const [lo, hi] = spurSpan(spur);
-      this.line(...at(spot(spur.turns, lo)), ...at(spot(spur.turns, hi)), "#c9906a");
+      this.line(...at(this.sim.island.spot(spur.turns, lo)), ...at(this.sim.island.spot(spur.turns, hi)), "#c9906a");
+    }
+    for (const f of this.flags) {
+      const [x, y] = at(f);
+      this.rect(Math.round(x), Math.round(y) - 4, 1, 5, "#c7e4ff");
+      this.rect(Math.round(x) + 1, Math.round(y) - 4, 3, 2, f.accent);
     }
     for (const l of s.leads()) {
       const [x, y] = at(l);
@@ -762,9 +814,15 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const beat = !s.calm && (s.t >> 4) & 1 ? 1 : 0;
     this.circle(wx, wy, 3.5 + beat, "#ffffff");
     this.circle(wx, wy, 2.2 + beat, "#e8332a");
-    const zone = altZone(heightAt(s.wick.x, s.wick.y));
+    const zone = altZone(this.sim.island.heightAt(s.wick.x, s.wick.y));
+    const stretch = s.island.stretchAt(Math.max(0, s.island.shelfAt(s.wick.x, s.wick.y).phi / TAU));
     this.textC(`YOU ARE IN THE ${zone === "PEAK" ? "PEAKS" : zone}`, cx, cy + R + 8, ZONE_COLOUR[zone]);
-    if ((s.t >> 5) & 1) this.textC(s.inputMode === "pointer" ? "CLICK OR M TO CLOSE" : "TAP TO CLOSE", cx, cy + R + 20, "#ffffff");
+    if (stretch.name) {
+      // The loaders hand over at most twelve open tasks a project.
+      const state = stretch.open === 0 ? "ALL CLEAR" : `${stretch.open}${stretch.open >= 12 ? "+" : ""} OPEN${stretch.overdue ? ` · ${stretch.overdue} OVERDUE` : ""}`;
+      this.textC(PixelPainter.clip(`${stretch.name}: ${state}`, Math.floor((f.content.rx - f.content.lx) / 4)), cx, cy + R + 18, stretch.accent);
+    }
+    if ((s.t >> 5) & 1) this.textC(s.inputMode === "pointer" ? "CLICK OR M TO CLOSE" : "TAP TO CLOSE", cx, cy + R + 30, "#ffffff");
   }
 
   private drawLog(): void {

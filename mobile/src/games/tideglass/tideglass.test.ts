@@ -5,42 +5,38 @@ import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/pain
 import { TideglassRenderer } from "@cairn/shared/arcade/tideglass/render";
 import { FollowCamera, sightHeight } from "@cairn/shared/arcade/tideglass/camera";
 import {
-  CHEST_POS,
   CYCLE_FRAMES,
-  CULPRIT_DOCK,
-  DOCK_POS,
-  edgesAt,
-  FLAT_POS,
   FOOT_MARGIN,
   GLASS_COUNT,
   GLASS_PER_TIER,
   H_SCALE,
-  HUT_POS,
-  inSpur,
-  isSea,
   LIGHTHOUSE_POS,
   LIP_MARGIN,
-  MILL_POS,
   MOVE_F,
   MOVE_GRACE,
-  pathHeading,
-  RADIO_POS,
   sameShelf,
-  shelfAt,
-  spot,
-  SPURS,
   SUMMIT_START,
-  TRAIL,
-  trailDist,
   TideglassSim,
   TURNS,
-  VAULT_POS,
   WORLD_H,
   WORLD_W,
   altZone,
-  heightAt,
+  edgesAt,
+  Island,
+  ribCount,
+  STRETCHES,
   seedFromWorkspace,
 } from "@cairn/shared/arcade/tideglass/sim";
+
+/** The demo workspace's mountain, which `startSim` plays on. */
+const island = new Island(DEMO_ARCADE_PROJECTS);
+const { places } = island;
+const CULPRIT_DOCK = island.spot(2.494, 0.57);
+const spot = (turns: number, across: number) => island.spot(turns, across);
+const heightAt = (x: number, y: number) => island.heightAt(x, y);
+const shelfAt = (x: number, y: number) => island.shelfAt(x, y);
+const pathHeading = (x: number, y: number) => island.pathHeading(x, y);
+const inSpur = (x: number, y: number) => island.inSpur(x, y);
 
 function startSim(width = 220, height = 320): TideglassSim {
   const sim = new TideglassSim({ width, height, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
@@ -76,16 +72,16 @@ describe("TideglassSim", () => {
 
   it("winds from summit to shore: height drops all the way down the trail", () => {
     expect(altZone(heightAt(SUMMIT_START.x, SUMMIT_START.y))).toBe("PEAK");
-    expect(altZone(heightAt(VAULT_POS.x, VAULT_POS.y))).toBe("FOREST");
-    expect(altZone(heightAt(DOCK_POS.x, DOCK_POS.y))).toBe("SHORE");
-    let prev = heightAt(TRAIL[0].x, TRAIL[0].y);
-    for (const p of TRAIL) {
+    expect(altZone(heightAt(places.vault.x, places.vault.y))).toBe("FOREST");
+    expect(altZone(heightAt(places.dock.x, places.dock.y))).toBe("SHORE");
+    let prev = heightAt(island.trail[0].x, island.trail[0].y);
+    for (const p of island.trail) {
       const h = heightAt(p.x, p.y);
       expect(h).toBeLessThan(prev + 0.05);
       prev = h;
     }
     expect(prev).toBeLessThan(0.05);
-    expect(trailDist(TRAIL[20].x, TRAIL[20].y)).toBeLessThan(1);
+    expect(island.trailDist(island.trail[20].x, island.trail[20].y)).toBeLessThan(1);
   });
 
   it("walls each turn off from the next", () => {
@@ -100,14 +96,14 @@ describe("TideglassSim", () => {
     const sim = startSim();
     expect(sim.wick.x).toBe(SUMMIT_START.x);
     expect(sim.wick.y).toBe(SUMMIT_START.y);
-    put(sim, DOCK_POS.x, DOCK_POS.y);
+    put(sim, places.dock.x, places.dock.y);
     sim.step();
     expect(sim.visitedZones.has("SHORE")).toBe(true);
     sim.advanceClock(CYCLE_FRAMES + 10);
     expect(sim.loop).toBe(1);
     expect(sim.phase).toBe("ebb");
     // No reset: the wick and its notebook persist.
-    expect(sim.wick.x).toBe(DOCK_POS.x);
+    expect(sim.wick.x).toBe(places.dock.x);
     expect(sim.visitedZones.has("SHORE")).toBe(true);
     expect(sim.dayEnded).toBe(true);
   });
@@ -142,7 +138,7 @@ describe("TideglassSim", () => {
       sim.setKey("KeyJ", i % 40 < 30);
       sim.step();
     }
-    expect(turnsAt(sim)).toBeLessThan(SPURS[2].turns);
+    expect(turnsAt(sim)).toBeLessThan(island.spurs[2].turns);
   });
 
   it("lets a patched oilskin glide off a lip, but never up a wall", () => {
@@ -169,7 +165,7 @@ describe("TideglassSim", () => {
 
   it("can walk to every piece of sea glass and every place", () => {
     const sim = startSim();
-    const spots = [...sim.pickups.filter((p) => p.kind !== "shard"), MILL_POS, RADIO_POS, HUT_POS, VAULT_POS, DOCK_POS];
+    const spots = [...sim.pickups.filter((p) => p.kind !== "shard"), places.mill, places.radio, places.hut, places.vault, places.dock];
     for (const to of spots) {
       const path = sim.findPath(SUMMIT_START.x, SUMMIT_START.y, to.x, to.y);
       const end = path[path.length - 1];
@@ -182,11 +178,11 @@ describe("TideglassSim", () => {
     for (let n = 0; n < 12; n++) {
       const sim = new TideglassSim({ width: 220, height: 320, hud: NO_HUD, projects: [{ id: `p${n}`, name: `P${n}`, accent: "#fff", biome: "tropic", tasks: [], notes: [] }] });
       for (const p of sim.pickups) {
-        const h = heightAt(p.x, p.y);
+        const h = sim.island.heightAt(p.x, p.y);
         // The same ground all round, so it does not float off a lip or sink into a wall.
         if (p.kind === "shard") continue;
-        for (const [ox, oy] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) expect(Math.abs(heightAt(p.x + ox, p.y + oy) - h)).toBeLessThan(0.15);
-        expect(inSpur(p.x, p.y)).toBe(false);
+        for (const [ox, oy] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) expect(Math.abs(sim.island.heightAt(p.x + ox, p.y + oy) - h)).toBeLessThan(0.15);
+        expect(sim.island.inSpur(p.x, p.y)).toBe(false);
       }
     }
   });
@@ -213,8 +209,8 @@ describe("TideglassSim", () => {
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.hasGear).toBe(true);
-    sim.wick.x = MILL_POS.x;
-    sim.wick.y = MILL_POS.y + 10;
+    sim.wick.x = places.mill.x;
+    sim.wick.y = places.mill.y + 10;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.jammed).toBe(true);
@@ -238,8 +234,8 @@ describe("TideglassSim", () => {
     sim.advanceClock(Math.round(CYCLE_FRAMES * 0.52));
     expect(sim.freqKnown).toBe(true);
     // Tune to 88.
-    sim.wick.x = RADIO_POS.x;
-    sim.wick.y = RADIO_POS.y + 10;
+    sim.wick.x = places.radio.x;
+    sim.wick.y = places.radio.y + 10;
     sim.step();
     sim.freq = sim.flareFreq;
     sim.advanceClock(Math.round(CYCLE_FRAMES * 0.1));
@@ -253,8 +249,8 @@ describe("TideglassSim", () => {
   /** Steps until the crate moves; records whether the culprit was at the crate in that frame. */
   const stepToMove = (sim: TideglassSim, max: number) => {
     for (let i = 0; i < max && !sim.moveFired; i++) {
-      sim.wick.x = DOCK_POS.x;
-      sim.wick.y = DOCK_POS.y;
+      sim.wick.x = places.dock.x;
+      sim.wick.y = places.dock.y;
       sim.step();
     }
     return sim.moveFired;
@@ -264,8 +260,8 @@ describe("TideglassSim", () => {
     for (const culprit of [0, 1, 2, 3]) {
       const sim = startSim();
       sim.culprit = culprit;
-      sim.wick.x = DOCK_POS.x;
-      sim.wick.y = DOCK_POS.y;
+      sim.wick.x = places.dock.x;
+      sim.wick.y = places.dock.y;
       sim.moveAt = 0; // no early move
       sim.advanceClock(Math.round(CYCLE_FRAMES * (MOVE_F - 0.031)));
       expect(stepToMove(sim, Math.round(CYCLE_FRAMES * 0.031) + MOVE_GRACE + 10)).toBe(true);
@@ -279,8 +275,8 @@ describe("TideglassSim", () => {
     const sim = startSim();
     // Ios (or whoever) starts far up the mountain.
     Object.assign(sim.npcs[sim.culprit], { x: 540, y: 200, path: [], repath: 0 });
-    sim.wick.x = DOCK_POS.x;
-    sim.wick.y = DOCK_POS.y;
+    sim.wick.x = places.dock.x;
+    sim.wick.y = places.dock.y;
     sim.step();
     expect(sim.moveAt).toBeGreaterThan(0);
     stepToMove(sim, 900 + MOVE_GRACE + 10);
@@ -290,8 +286,8 @@ describe("TideglassSim", () => {
 
   it("lets the crate go unseen when the culprit never makes it, and the ledger still names them", () => {
     const sim = startSim();
-    sim.wick.x = DOCK_POS.x;
-    sim.wick.y = DOCK_POS.y;
+    sim.wick.x = places.dock.x;
+    sim.wick.y = places.dock.y;
     Object.assign(sim.npcs[sim.culprit], { x: 540, y: 200 });
     // Jump past the move and its grace without the culprit walking (no steps).
     sim.advanceClock(Math.round(CYCLE_FRAMES * MOVE_F) + MOVE_GRACE + 1);
@@ -301,16 +297,16 @@ describe("TideglassSim", () => {
 
   it("witnesses the crate move and reports it at the hut", () => {
     const sim = startSim();
-    sim.wick.x = DOCK_POS.x;
-    sim.wick.y = DOCK_POS.y;
+    sim.wick.x = places.dock.x;
+    sim.wick.y = places.dock.y;
     Object.assign(sim.npcs[sim.culprit], CULPRIT_DOCK);
     sim.advanceClock(Math.round(CYCLE_FRAMES * 0.46));
     expect(sim.crateAtDock).toBe(false);
     expect(sim.witnessedMove).toBe(true);
     const hut = (sim as any).findNearby ?? null;
     void hut;
-    sim.wick.x = HUT_POS.x;
-    sim.wick.y = HUT_POS.y;
+    sim.wick.x = places.hut.x;
+    sim.wick.y = places.hut.y;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.secrets.has("moved-crate")).toBe(true);
@@ -320,8 +316,8 @@ describe("TideglassSim", () => {
     const sim = startSim();
     // Jam first so the ebb causeway can open.
     sim.hasGear = true;
-    sim.wick.x = MILL_POS.x;
-    sim.wick.y = MILL_POS.y + 8;
+    sim.wick.x = places.mill.x;
+    sim.wick.y = places.mill.y + 8;
     sim.step();
     sim.interact();
     for (let i = 0; i < 3; i++) {
@@ -337,8 +333,8 @@ describe("TideglassSim", () => {
     sim.advanceClock(Math.round(CYCLE_FRAMES * 0.25));
     expect(sim.phase).toBe("ebb");
     expect(sim.causewayOpen).toBe(true);
-    sim.wick.x = CHEST_POS.x;
-    sim.wick.y = CHEST_POS.y;
+    sim.wick.x = places.chest.x;
+    sim.wick.y = places.chest.y;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.chestOpened).toBe(true);
@@ -349,8 +345,8 @@ describe("TideglassSim", () => {
     sim.shards = 3;
     sim.secrets.add("stayed-bridge");
     sim.secrets.add("lit-beacon");
-    sim.wick.x = VAULT_POS.x;
-    sim.wick.y = VAULT_POS.y + 8;
+    sim.wick.x = places.vault.x;
+    sim.wick.y = places.vault.y + 8;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.vaultLit).toBe(true);
@@ -362,8 +358,8 @@ describe("TideglassSim", () => {
     sim.shards = 3;
     sim.secrets.add("stayed-bridge");
     sim.secrets.add("lit-beacon");
-    sim.wick.x = VAULT_POS.x;
-    sim.wick.y = VAULT_POS.y + 8;
+    sim.wick.x = places.vault.x;
+    sim.wick.y = places.vault.y + 8;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.won).toBe(true);
@@ -402,24 +398,24 @@ describe("TideglassSim", () => {
   it("tracks a tap-walk all the way down the mountain", () => {
     const sim = startSim();
     // June, Ios and the story don't matter here: only the way down.
-    const dock = DOCK_POS;
+    const dock = places.dock;
     sim.walkPath = sim.findPath(sim.wick.x, sim.wick.y, dock.x, dock.y);
     expect(sim.walkPath.length).toBeGreaterThan(0);
     for (let i = 0; i < 6000 && sim.walkPath.length; i++) sim.step();
     expect(Math.hypot(sim.wick.x - dock.x, sim.wick.y - dock.y)).toBeLessThan(24);
 
     // The flats are under water until ebb.
-    sim.walkPath = sim.findPath(sim.wick.x, sim.wick.y, FLAT_POS.x, FLAT_POS.y);
+    sim.walkPath = sim.findPath(sim.wick.x, sim.wick.y, places.flats.x, places.flats.y);
     for (let i = 0; i < 2000 && sim.walkPath.length; i++) sim.step();
-    expect(isSea(sim.wick.x, sim.wick.y)).toBe(false);
-    expect(Math.hypot(sim.wick.x - FLAT_POS.x, sim.wick.y - FLAT_POS.y)).toBeGreaterThan(38);
+    expect(island.isSea(sim.wick.x, sim.wick.y)).toBe(false);
+    expect(Math.hypot(sim.wick.x - places.flats.x, sim.wick.y - places.flats.y)).toBeGreaterThan(38);
 
     // At ebb (with the sluice jammed open) the stones are bare and the walk reaches the flats.
     sim.jammed = true;
     sim.advanceClock(Math.round(CYCLE_FRAMES * 0.85));
-    sim.walkPath = sim.findPath(sim.wick.x, sim.wick.y, FLAT_POS.x, FLAT_POS.y);
+    sim.walkPath = sim.findPath(sim.wick.x, sim.wick.y, places.flats.x, places.flats.y);
     for (let i = 0; i < 2000 && sim.walkPath.length; i++) sim.step();
-    expect(Math.hypot(sim.wick.x - FLAT_POS.x, sim.wick.y - FLAT_POS.y)).toBeLessThan(30);
+    expect(Math.hypot(sim.wick.x - places.flats.x, sim.wick.y - places.flats.y)).toBeLessThan(30);
   });
 
   it("keeps the Wick out of the open sea", () => {
@@ -429,17 +425,17 @@ describe("TideglassSim", () => {
   });
 
   it("never lets anything solid hide the Wick from the camera", () => {
-    const cam = new FollowCamera();
+    const cam = new FollowCamera(island);
     const sim = startSim();
     let hidden = 0, frames = 0;
     // Walk the whole trail, following the camera the renderer uses.
-    sim.walkPath = sim.findPath(sim.wick.x, sim.wick.y, DOCK_POS.x, DOCK_POS.y);
+    sim.walkPath = sim.findPath(sim.wick.x, sim.wick.y, places.dock.x, places.dock.y);
     for (let i = 0; i < 6000 && sim.walkPath.length; i++) {
       sim.step();
       const feet = sim.wick.z * H_SCALE;
       const { eye } = cam.update(sim.wick.x, sim.wick.y, feet, sim.heading);
       frames++;
-      if (eye.z < sightHeight(eye.x, eye.y, sim.wick.x, sim.wick.y, feet + 20) - 2) hidden++;
+      if (eye.z < sightHeight(island, eye.x, eye.y, sim.wick.x, sim.wick.y, feet + 20) - 2) hidden++;
     }
     expect(frames).toBeGreaterThan(500);
     expect(hidden / frames).toBeLessThan(0.01);
@@ -451,9 +447,9 @@ describe("TideglassSim", () => {
         const at = spot(turns, across);
         if (inSpur(at.x, at.y)) continue;
         const feet = heightAt(at.x, at.y) * H_SCALE;
-        const { eye } = new FollowCamera().update(at.x, at.y, feet, pathHeading(at.x, at.y));
+        const { eye } = new FollowCamera(island).update(at.x, at.y, feet, pathHeading(at.x, at.y));
         // At least the head and shoulders show.
-        expect(eye.z, `turns ${turns.toFixed(2)} across ${across}`).toBeGreaterThanOrEqual(sightHeight(eye.x, eye.y, at.x, at.y, feet + 20) - 2);
+        expect(eye.z, `turns ${turns.toFixed(2)} across ${across}`).toBeGreaterThanOrEqual(sightHeight(island, eye.x, eye.y, at.x, at.y, feet + 20) - 2);
       }
     }
   });
@@ -516,6 +512,58 @@ describe("TideglassSim", () => {
     expect(sim.showMap).toBe(true);
     sim.setKey("KeyL", true);
     expect([sim.showMap, sim.showLog]).toEqual([false, true]);
+  });
+
+  /** A made-up workspace: `n` projects with the given load, varied by `salt`. */
+  const workspace = (salt: number, n: number, open: (i: number) => number, overdue = 0, notes = 3): ArcadeProject[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `w${salt}-p${i}`,
+      name: `PROJECT ${i}`,
+      accent: "#47a3e6",
+      biome: "tropic" as const,
+      tasks: Array.from({ length: open(i) }, (_, k) => ({ title: `T${k}`, priority: "low" as const, dueMin: 10, overdue: k < overdue })),
+      notes: Array.from({ length: notes }, (_, k) => ({ id: `n${i}-${k}`, title: `N${k}`, words: 100, links: [] })),
+    }));
+  const sims = (projects: ArcadeProject[]) => new TideglassSim({ width: 220, height: 320, hud: NO_HUD, inputMode: "pointer", projects });
+
+  it("can walk every workspace's mountain, however busy", () => {
+    for (let salt = 0; salt < 60; salt++) {
+      // Everything from an idle workspace to one with every rib standing.
+      const sim = sims(workspace(salt, 2 + (salt % 5), (i) => (salt % 3 === 0 ? 12 : (salt + i * 5) % 13)));
+      const { places: p } = sim.island;
+      const goals = [...sim.pickups.filter((q) => q.kind !== "shard"), p.mill, p.radio, p.hut, p.vault, p.dock];
+      for (const to of goals) {
+        const path = sim.findPath(SUMMIT_START.x, SUMMIT_START.y, to.x, to.y);
+        const end = path[path.length - 1];
+        expect(Math.hypot(end.x - to.x, end.y - to.y), `workspace ${salt}`).toBeLessThan(24);
+      }
+      expect(sim.pickups.filter((q) => q.kind === "glass"), `workspace ${salt}`).toHaveLength(GLASS_COUNT);
+    }
+  }, 60_000);
+
+  it("makes the mountain from the workspace: the same one, the same; another, different", () => {
+    const base = workspace(1, 4, () => 5);
+    const shape = (projects: ArcadeProject[]) => {
+      const { island: m } = sims(projects);
+      return JSON.stringify([m.spurs, m.places, [1, 4, 9].map((t) => m.edgeRadius(t))]);
+    };
+    expect(shape(base)).toBe(shape([...base].reverse()));
+    expect(shape(base)).not.toBe(shape(workspace(2, 4, () => 5)));
+  });
+
+  it("follows a project's state in its own stretch only", () => {
+    const busy = workspace(3, 6, () => 9), cleared = busy.map((p, i) => (i === 2 ? { ...p, tasks: [] } : p));
+    const a = new Island(busy), b = new Island(cleared);
+    const within = (m: Island, i: number) => m.spurs.filter((s) => s.turns >= m.stretches[i].from && s.turns < m.stretches[i].to);
+    for (let i = 0; i < STRETCHES; i++) {
+      if (i === 2) {
+        expect(within(a, i)).toHaveLength(ribCount(9));
+        expect(within(b, i)).toHaveLength(0);
+      } else expect(within(b, i)).toEqual(within(a, i));
+    }
+    // The shape of the mountain does not move when work gets done.
+    expect([1, 4, 9].map((t) => b.edgeRadius(t))).toEqual([1, 4, 9].map((t) => a.edgeRadius(t)));
+    expect(b.stretches[2]).toMatchObject({ open: 0, name: "PROJECT 2" });
   });
 
   it("walks to the ground a tap lands on, as the camera sees it", () => {

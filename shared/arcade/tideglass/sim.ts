@@ -22,34 +22,17 @@ import { clamp } from "../pixel/kinds";
 import { mulberry32 } from "../pixel/terrain";
 import {
   altZone,
-  CHEST_POS,
-  DOCK_POS,
   edgesAt,
-  FLAT_POS,
   FOOT_MARGIN,
-  channelAt,
-  heightAt,
-  HUT_POS,
-  inChannel,
-  inSpur,
-  isSea,
+  Island,
   JUNE_SUMMIT,
   LIGHTHOUSE_POS,
   LIP_MARGIN,
-  MILL_POS,
-  onCauseway,
-  pathHeading,
-  RADIO_POS,
   sameShelf,
-  shelfAt,
   shelfHeight,
-  spot,
-  spurAt,
   SUMMIT_START,
   TAU,
-  trailDist,
   TURNS,
-  VAULT_POS,
   WORLD_H,
   WORLD_W,
   type AltZone,
@@ -66,14 +49,15 @@ export const MOVE_GRACE = 2400;
 /** How early (fraction of the day) the culprit heads down for the crate, and how fast islanders walk. */
 const CULPRIT_LEAD = 0.1;
 const NPC_SPEED = 1.4;
-/** Where the culprit stands to move the crate. */
-export const CULPRIT_DOCK = spot(2.494, 0.57);
-/** Where the islanders stand when they are about their business. */
-const MIRA_MILL = spot(0.29, 0.46);
-const MIRA_DOCK = spot(2.475, 0.52);
-const JUNE_MAST = spot(0.752, 0.5);
-const PIOTR_DOCK = spot(2.482, 0.66);
-const PIOTR_ABOARD = spot(2.514, 0.68);
+/** Where the islanders (and the culprit) stand about their business, by turns and across. */
+const SPOTS = {
+  culprit: [2.494, 0.57],
+  miraMill: [0.29, 0.46],
+  miraDock: [2.475, 0.52],
+  juneMast: [0.752, 0.5],
+  piotrDock: [2.482, 0.66],
+  piotrAboard: [2.514, 0.68],
+} as const;
 export const FLARE_F = 0.6; // flare window 0.60–0.78
 export const FLARE_END_F = 0.78;
 export const EBB_F = 0.8; // tide drops, causeway walkable
@@ -218,15 +202,7 @@ export const GLIDE_PER_TIER = 30;
 // it's known.
 
 export type LeadId = "lamp" | "mill" | "radio" | "hut" | "dock" | "vault" | "flats";
-export const LEAD_DEFS: Record<LeadId, { x: number; y: number; label: string }> = {
-  lamp: { x: LIGHTHOUSE_POS.x, y: LIGHTHOUSE_POS.y, label: "LAMP" },
-  mill: { x: MILL_POS.x, y: MILL_POS.y, label: "MILL" },
-  radio: { x: RADIO_POS.x, y: RADIO_POS.y, label: "MAST" },
-  hut: { x: HUT_POS.x, y: HUT_POS.y, label: "HUT" },
-  dock: { x: DOCK_POS.x, y: DOCK_POS.y, label: "DOCK" },
-  vault: { x: VAULT_POS.x, y: VAULT_POS.y, label: "VAULT" },
-  flats: { x: FLAT_POS.x, y: FLAT_POS.y, label: "FLATS" },
-};
+export const LEAD_LABELS: Record<LeadId, string> = { lamp: "LAMP", mill: "MILL", radio: "MAST", hut: "HUT", dock: "DOCK", vault: "VAULT", flats: "FLATS" };
 /** How close the Wick must come to spot a place without being told. */
 export const SIGHT_RANGE = 210;
 
@@ -254,9 +230,10 @@ const ROWS = Math.ceil(WORLD_H / CELL);
 const SLIDES = [0, 0.5, -0.5, 0.95, -0.95];
 
 const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
-const stepCache: (Uint8Array | undefined)[] = [];
-
 export class TideglassSim {
+  /** The mountain, made from the workspace. */
+  readonly island: Island;
+  private stepCache: (Uint8Array | undefined)[] = [];
   W: number;
   H: number;
   hud: PixelHud;
@@ -286,7 +263,7 @@ export class TideglassSim {
   glass = 0;
   known = new Set<LeadId>(["lamp"]);
   /** Where the camera looks (world radians): down the path from where the Wick stands. */
-  heading = pathHeading(SUMMIT_START.x, SUMMIT_START.y);
+  heading = 0;
 
   npcs: Npc[] = [];
   pickups: Pickup[] = [];
@@ -363,7 +340,19 @@ export class TideglassSim {
     this.rand = mulberry32(this.seed);
     this.culprit = Math.floor(this.rand() * NPC_DEFS.length);
     this.flareFreq = this.seed % FREQS.length;
+    this.island = new Island(spec.projects?.length ? spec.projects : this.projects);
+    this.heading = this.island.pathHeading(SUMMIT_START.x, SUMMIT_START.y);
     this.buildWorld();
+  }
+
+  /** Where a story place is on this mountain. */
+  placeOf(id: LeadId): { x: number; y: number } {
+    return id === "lamp" ? LIGHTHOUSE_POS : this.island.places[id];
+  }
+
+  private spotOf(name: keyof typeof SPOTS): { x: number; y: number } {
+    const [turns, across] = SPOTS[name];
+    return this.island.spot(turns, across);
   }
 
   /** The cargo manifest names the most pressing real task: overdue first. */
@@ -382,22 +371,22 @@ export class TideglassSim {
   private buildWorld(): void {
     this.wick.x = SUMMIT_START.x;
     this.wick.y = SUMMIT_START.y;
-    this.wick.z = heightAt(SUMMIT_START.x, SUMMIT_START.y);
+    this.wick.z = this.island.heightAt(SUMMIT_START.x, SUMMIT_START.y);
     this.wick.air = 0;
     this.deepest = this.wick.z;
     this.npcs = NPC_DEFS.map((d, i) => {
-      const { x: hx, y: hy } = [MIRA_MILL, { x: LIGHTHOUSE_POS.x + 18, y: LIGHTHOUSE_POS.y + 22 }, JUNE_SUMMIT, PIOTR_DOCK][i];
+      const { x: hx, y: hy } = [this.spotOf("miraMill"), { x: LIGHTHOUSE_POS.x + 18, y: LIGHTHOUSE_POS.y + 22 }, JUNE_SUMMIT, this.spotOf("piotrDock")][i];
       // Islanders wear their project's colours: same workspace, same crew.
       const accent = this.projects[i % this.projects.length]?.accent ?? d.accent;
       return { ...d, accent, x: hx, y: hy, a: 0, homeX: hx, homeY: hy, say: "", sayTimer: 0, path: [], repath: 0, gx: hx, gy: hy };
     });
     // Driftwood gears washed up along the upper trail and by the mill.
-    for (const g of [spot(0.09, 0.36), spot(0.275, 0.62)]) {
+    for (const g of [this.island.spot(0.09, 0.36), this.island.spot(0.275, 0.62)]) {
       const jx = (this.rand() - 0.5) * 16, jy = (this.rand() - 0.5) * 12;
       this.spawnPickup("gear", g.x + jx, g.y + jy);
     }
     // One tide shard already glints on the flats, for whoever gets down early.
-    const shard = spot(2.948, 0.58);
+    const shard = this.island.spot(2.948, 0.58);
     this.spawnPickup("shard", shard.x, shard.y);
     this.placeGlass();
   }
@@ -408,23 +397,23 @@ export class TideglassSim {
    * stream from the seed, so the rest of the island deals the same.
    */
   private placeGlass(): void {
-    const rand = mulberry32(this.seed ^ 0x51ea55);
+    const rand = mulberry32(this.island.seed ^ 0x51ea55);
     const quota: Record<AltZone, number> = { PEAK: 4, ALPINE: 7, FOREST: 7, SHORE: 6 };
-    const avoid = [LIGHTHOUSE_POS, MILL_POS, RADIO_POS, HUT_POS, VAULT_POS, DOCK_POS, FLAT_POS];
+    const avoid = [LIGHTHOUSE_POS, this.island.places.mill, this.island.places.radio, this.island.places.hut, this.island.places.vault, this.island.places.dock, this.island.places.flats];
     const placed: { x: number; y: number }[] = [];
     for (let tries = 0; tries < 8000 && placed.length < GLASS_COUNT; tries++) {
       const turns = 0.04 + rand() * 2.8;
       // Mostly out toward the lip, where a glide starts.
-      const { x, y } = spot(turns, rand() < 0.7 ? 0.7 + rand() * 0.24 : 0.12 + rand() * 0.6);
-      const h = heightAt(x, y);
-      if (h < 0.12 || inChannel(x, y)) continue;
+      const { x, y } = this.island.spot(turns, rand() < 0.7 ? 0.7 + rand() * 0.24 : 0.12 + rand() * 0.6);
+      const h = this.island.heightAt(x, y);
+      if (h < 0.12 || this.island.inChannel(x, y)) continue;
       // On firm ground, clear of walls, drops and ribs, so it never hangs over an edge.
-      const edges = edgesAt(shelfAt(x, y), h);
+      const edges = edgesAt(this.island.shelfAt(x, y), h);
       if (edges.foot < FOOT_MARGIN + 3 || edges.lip < LIP_MARGIN + 4) continue;
-      if ([[0, 0], [24, 0], [-24, 0], [0, 24], [0, -24]].some(([ox, oy]) => inSpur(x + ox, y + oy))) continue;
+      if ([[0, 0], [24, 0], [-24, 0], [0, 24], [0, -24]].some(([ox, oy]) => this.island.inSpur(x + ox, y + oy))) continue;
       const zone = altZone(h);
       if (quota[zone] <= 0) continue;
-      if (trailDist(x, y) < 28) continue;
+      if (this.island.trailDist(x, y) < 28) continue;
       if (avoid.some((p) => Math.hypot(x - p.x, y - p.y) < 46)) continue;
       if (placed.some((p) => Math.hypot(x - p.x, y - p.y) < 70)) continue;
       quota[zone]--;
@@ -441,7 +430,7 @@ export class TideglassSim {
   private learn(id: LeadId): void {
     if (this.known.has(id)) return;
     this.known.add(id);
-    this.log(`NOTED THE ${LEAD_DEFS[id].label} ON THE COMPASS.`);
+    this.log(`NOTED THE ${LEAD_LABELS[id]} ON THE COMPASS.`);
   }
 
   /** Known places, with the ones whose moment is near marked hot. */
@@ -456,7 +445,7 @@ export class TideglassSim {
       vault: !this.vaultLit && this.shards >= 3 && this.secrets.size >= 2,
       flats: this.causewayOpen && (!this.chestOpened || this.pickups.some((p) => p.kind === "shard" && !p.taken)),
     };
-    return [...this.known].map((id) => ({ id, ...LEAD_DEFS[id], hot: hot[id] }));
+    return [...this.known].map((id) => ({ id, ...this.placeOf(id), label: LEAD_LABELS[id], hot: hot[id] }));
   }
 
   /** The next beat of the day the Wick knows about, for the HUD. */
@@ -795,37 +784,37 @@ export class TideglassSim {
       if (this.jammed) {
         this.sluiceOpen = true;
         this.log("MIRA LOCKS THE SLUICE — THE GEAR HOLDS IT OPEN.");
-        this.pop("GEAR HOLDS!", "#8dff9a", MILL_POS.x, MILL_POS.y - 14);
-        this.unlock("stayed-bridge", 300, "BRIDGE HELD", MILL_POS.x, MILL_POS.y);
+        this.pop("GEAR HOLDS!", "#8dff9a", this.island.places.mill.x, this.island.places.mill.y - 14);
+        this.unlock("stayed-bridge", 300, "BRIDGE HELD", this.island.places.mill.x, this.island.places.mill.y);
       } else {
         this.sluiceOpen = false;
         this.log("MIRA LOCKED THE SLUICE. THE BRIDGE IS UP.");
-        this.pop("SLUICE LOCKED", "#ff9a6b", MILL_POS.x, MILL_POS.y - 12);
+        this.pop("SLUICE LOCKED", "#ff9a6b", this.island.places.mill.x, this.island.places.mill.y - 12);
         this.banner("SLUICE LOCKED · FIND ANOTHER WAY DOWN", "#ff9a6b");
       }
       this.events.push("lock");
     }
     // The crate moves on schedule — or shortly after you first reach the dock.
-    if (!this.moveFired && this.moveAt < 0 && Math.hypot(this.wick.x - DOCK_POS.x, this.wick.y - DOCK_POS.y) < 150) {
+    if (!this.moveFired && this.moveAt < 0 && Math.hypot(this.wick.x - this.island.places.dock.x, this.wick.y - this.island.places.dock.y) < 150) {
       this.moveAt = this.cycleTick + 900;
     }
     // The move happens when it's due and the culprit has got to the crate. Someone who can't make it in
     // MOVE_GRACE frames (Ios from the summit, say) leaves it to go unseen: only the ledger tells then.
     const dueAt = this.moveAt > 0 ? Math.min(this.moveAt, Math.round(MOVE_F * CYCLE_FRAMES)) : Math.round(MOVE_F * CYCLE_FRAMES);
     // Well inside the dock circle, so their next step home does not carry them out of it this frame.
-    const there = this.culpritAtDock && Math.hypot(this.npcs[this.culprit].x - CULPRIT_DOCK.x, this.npcs[this.culprit].y - CULPRIT_DOCK.y) < 20;
+    const there = this.culpritAtDock && Math.hypot(this.npcs[this.culprit].x - this.spotOf("culprit").x, this.npcs[this.culprit].y - this.spotOf("culprit").y) < 20;
     if (!this.moveFired && this.cycleTick >= dueAt && (there || this.cycleTick >= dueAt + MOVE_GRACE)) {
       this.moveFired = true;
       this.crateAtDock = false;
-      const near = there && Math.hypot(this.wick.x - DOCK_POS.x, this.wick.y - DOCK_POS.y) < 70;
+      const near = there && Math.hypot(this.wick.x - this.island.places.dock.x, this.wick.y - this.island.places.dock.y) < 70;
       if (near) {
         this.witnessedMove = true;
         this.log(`${this.culpritName()} MOVED THE CARGO CRATE. REPORT AT THE HUT.`);
-        this.pop(`${this.culpritName()} MOVED IT!`, "#fff2a0", DOCK_POS.x, DOCK_POS.y - 14);
+        this.pop(`${this.culpritName()} MOVED IT!`, "#fff2a0", this.island.places.dock.x, this.island.places.dock.y - 14);
         this.events.push("witness");
       } else {
         this.log("THE CARGO CRATE IS GONE FROM THE DOCK.");
-        this.pop("CRATE GONE?", "#c7e4ff", DOCK_POS.x, DOCK_POS.y - 14);
+        this.pop("CRATE GONE?", "#c7e4ff", this.island.places.dock.x, this.island.places.dock.y - 14);
       }
     }
     if (!this.argueFired && f >= 0.06 && f <= 0.8) {
@@ -884,8 +873,8 @@ export class TideglassSim {
         }
       }
     }
-    push(Math.hypot(wx - MILL_POS.x, wy - MILL_POS.y), 30, {
-      kind: "sluice", id: "sluice", x: MILL_POS.x, y: MILL_POS.y,
+    push(Math.hypot(wx - this.island.places.mill.x, wy - this.island.places.mill.y), 30, {
+      kind: "sluice", id: "sluice", x: this.island.places.mill.x, y: this.island.places.mill.y,
       prompt: this.jammed ? "SLUICE JAMMED OPEN" : this.hasGear ? "JAM THE SLUICE" : this.sluiceOpen ? "CLOSE SLUICE" : "OPEN SLUICE",
       urgent: !this.jammed && Math.min(this.cycleTick / CYCLE_FRAMES, 1) < LOCK_F,
     });
@@ -894,27 +883,27 @@ export class TideglassSim {
       prompt: this.lampCrank >= 3 ? "LAMP AT FULL" : `CRANK THE LAMP (${this.lampCrank}/3)`,
       urgent: this.phase === "squall" && this.lampCrank < 3,
     });
-    push(Math.hypot(wx - RADIO_POS.x, wy - RADIO_POS.y), 30, {
-      kind: "radio", id: "radio", x: RADIO_POS.x, y: RADIO_POS.y,
+    push(Math.hypot(wx - this.island.places.radio.x, wy - this.island.places.radio.y), 30, {
+      kind: "radio", id: "radio", x: this.island.places.radio.x, y: this.island.places.radio.y,
       prompt: this.flareActive ? `CATCH FLARE ON ${FREQS[this.freq]}` : `TUNE DIAL (${FREQS[this.freq]})`,
       urgent: this.flareActive && this.freq === this.flareFreq,
     });
-    push(Math.hypot(wx - DOCK_POS.x, wy - DOCK_POS.y), 28, {
-      kind: "dock", id: "dock", x: DOCK_POS.x, y: DOCK_POS.y,
+    push(Math.hypot(wx - this.island.places.dock.x, wy - this.island.places.dock.y), 28, {
+      kind: "dock", id: "dock", x: this.island.places.dock.x, y: this.island.places.dock.y,
       prompt: this.crateAtDock ? "INSPECT CARGO CRATE" : this.witnessedMove ? "CRATE MOVED — REPORT!" : "ASK PIOTR",
     });
     if (this.causewayOpen && !this.chestOpened) {
-      push(Math.hypot(wx - CHEST_POS.x, wy - CHEST_POS.y), 26, {
-        kind: "chest", id: "chest", x: CHEST_POS.x, y: CHEST_POS.y, prompt: "PRY SUNKEN CHEST", urgent: true,
+      push(Math.hypot(wx - this.island.places.chest.x, wy - this.island.places.chest.y), 26, {
+        kind: "chest", id: "chest", x: this.island.places.chest.x, y: this.island.places.chest.y, prompt: "PRY SUNKEN CHEST", urgent: true,
       });
     }
-    push(Math.hypot(wx - VAULT_POS.x, wy - VAULT_POS.y), 28, {
-      kind: "vault", id: "vault", x: VAULT_POS.x, y: VAULT_POS.y,
+    push(Math.hypot(wx - this.island.places.vault.x, wy - this.island.places.vault.y), 28, {
+      kind: "vault", id: "vault", x: this.island.places.vault.x, y: this.island.places.vault.y,
       prompt: this.vaultLit ? "TIDEGLASS SHINES" : `FIT THE LENS (${this.shards}/3)`,
       urgent: !this.vaultLit && this.shards >= 3 && this.secrets.size >= 2,
     });
-    push(Math.hypot(wx - HUT_POS.x, wy - HUT_POS.y), 30, {
-      kind: "hut", id: "hut", x: HUT_POS.x, y: HUT_POS.y,
+    push(Math.hypot(wx - this.island.places.hut.x, wy - this.island.places.hut.y), 30, {
+      kind: "hut", id: "hut", x: this.island.places.hut.x, y: this.island.places.hut.y,
       prompt: this.moveFired && !this.secrets.has("moved-crate") ? (this.witnessedMove ? `REPORT: ${this.culpritName()} MOVED IT` : "CHECK THE LEDGER") : "READ HARBOUR LEDGER",
     });
     for (const n of this.npcs) {
@@ -946,7 +935,7 @@ export class TideglassSim {
       }
       case "sluice": {
         if (this.jammed) {
-          this.pop("JAMMED OPEN", "#8dff9a", MILL_POS.x, MILL_POS.y - 12);
+          this.pop("JAMMED OPEN", "#8dff9a", this.island.places.mill.x, this.island.places.mill.y - 12);
           return true;
         }
         if (this.hasGear) {
@@ -956,21 +945,21 @@ export class TideglassSim {
           this.addScore(50);
           this.events.push("jam");
           if (!this.calm) this.shake = Math.max(this.shake, 3);
-          this.pop("SLUICE JAMMED!", "#8dff9a", MILL_POS.x, MILL_POS.y - 12);
+          this.pop("SLUICE JAMMED!", "#8dff9a", this.island.places.mill.x, this.island.places.mill.y - 12);
           this.log("JAMMED THE SLUICE. IT WILL HOLD PAST THE LOCK.");
           if (Math.min(this.cycleTick / CYCLE_FRAMES, 1) >= LOCK_F) {
-            this.unlock("stayed-bridge", 300, "BRIDGE HELD", MILL_POS.x, MILL_POS.y);
+            this.unlock("stayed-bridge", 300, "BRIDGE HELD", this.island.places.mill.x, this.island.places.mill.y);
           }
           return true;
         }
         if (this.lockedFired) {
           // Mira's lock holds; only a jammed gear (above) beats it.
-          this.pop("LOCKED. NEEDS A GEAR", "#ff9e44", MILL_POS.x, MILL_POS.y - 12);
+          this.pop("LOCKED. NEEDS A GEAR", "#ff9e44", this.island.places.mill.x, this.island.places.mill.y - 12);
           return true;
         }
         this.sluiceOpen = !this.sluiceOpen;
         this.events.push("step");
-        this.pop(this.sluiceOpen ? "SLUICE OPEN" : "SLUICE SHUT", "#47a3e6", MILL_POS.x, MILL_POS.y - 12);
+        this.pop(this.sluiceOpen ? "SLUICE OPEN" : "SLUICE SHUT", "#47a3e6", this.island.places.mill.x, this.island.places.mill.y - 12);
         return true;
       }
       case "lamp": {
@@ -987,7 +976,7 @@ export class TideglassSim {
       }
       case "radio": {
         if (this.flareActive && this.freq === this.flareFreq && this.intercepted) {
-          this.pop("ALREADY CAUGHT", "#c7d0e6", RADIO_POS.x, RADIO_POS.y - 12);
+          this.pop("ALREADY CAUGHT", "#c7d0e6", this.island.places.radio.x, this.island.places.radio.y - 12);
           return true;
         }
         if (this.flareActive && this.freq === this.flareFreq) {
@@ -997,28 +986,28 @@ export class TideglassSim {
           this.addScore(100);
           this.events.push("intercept");
           if (!this.calm) this.shake = Math.max(this.shake, 2);
-          this.pop("FLARE CAUGHT!", "#ff5e8a", RADIO_POS.x, RADIO_POS.y - 12);
+          this.pop("FLARE CAUGHT!", "#ff5e8a", this.island.places.radio.x, this.island.places.radio.y - 12);
           this.log(`INTERCEPTED THE FLARE ON ${FREQS[this.freq]} — PIOTR MISSED THE FERRY.`);
-          this.unlock("missed-ferry", 350, "FERRY MISSED", RADIO_POS.x, RADIO_POS.y);
+          this.unlock("missed-ferry", 350, "FERRY MISSED", this.island.places.radio.x, this.island.places.radio.y);
           return true;
         }
         if (this.flareActive) {
-          this.pop(`WRONG FREQ (${FREQS[this.freq]})`, "#8fb8ff", RADIO_POS.x, RADIO_POS.y - 12);
+          this.pop(`WRONG FREQ (${FREQS[this.freq]})`, "#8fb8ff", this.island.places.radio.x, this.island.places.radio.y - 12);
           this.log(`FLARE SLIPPED — DIAL ON ${FREQS[this.freq]}, NEED ${this.freqKnown ? FREQS[this.flareFreq] : "??"}.`);
           return true;
         }
         this.freq = (this.freq + 1) % FREQS.length;
         this.events.push("tune");
-        this.pop(`DIAL ${FREQS[this.freq]}`, "#2ec4b6", RADIO_POS.x, RADIO_POS.y - 12);
+        this.pop(`DIAL ${FREQS[this.freq]}`, "#2ec4b6", this.island.places.radio.x, this.island.places.radio.y - 12);
         return true;
       }
       case "dock": {
         if (this.crateAtDock) {
           const title = this.manifestTask();
-          this.pop(title.slice(0, 18), "#d9b078", DOCK_POS.x, DOCK_POS.y - 12);
+          this.pop(title.slice(0, 18), "#d9b078", this.island.places.dock.x, this.island.places.dock.y - 12);
           this.log(`MANIFEST: "${title.slice(0, 24)}" SAILS AT THE FLARE.`);
         } else if (this.witnessedMove) {
-          this.pop("REPORT AT THE HUT!", "#fff2a0", DOCK_POS.x, DOCK_POS.y - 12);
+          this.pop("REPORT AT THE HUT!", "#fff2a0", this.island.places.dock.x, this.island.places.dock.y - 12);
         } else {
           const p = this.npcs.find((n) => n.id === "piotr")!;
           p.say = this.intercepted ? "NO FLARE... MISSED HER." : "FLARE MEANS SAIL, FRIEND.";
@@ -1033,13 +1022,13 @@ export class TideglassSim {
         this.shards++;
         this.addScore(100);
         this.events.push("shard");
-        this.pop("+ TIDE SHARD", "#a8f4e8", CHEST_POS.x, CHEST_POS.y - 12);
+        this.pop("+ TIDE SHARD", "#a8f4e8", this.island.places.chest.x, this.island.places.chest.y - 12);
         this.log("EBB — PRIED THE SUNKEN CHEST. A SHARD OF CALM GLASS.");
         return true;
       }
       case "vault": {
         if (this.vaultLit) {
-          this.pop("TIDEGLASS SHINES", "#a8f4e8", VAULT_POS.x, VAULT_POS.y - 12);
+          this.pop("TIDEGLASS SHINES", "#a8f4e8", this.island.places.vault.x, this.island.places.vault.y - 12);
           return true;
         }
         if (this.shards >= 3 && this.secrets.size >= 2) {
@@ -1051,12 +1040,12 @@ export class TideglassSim {
             this.flash = 8;
             this.shake = 4;
           }
-          this.unlock("tideglass", 600, "TIDEGLASS LIT!", VAULT_POS.x, VAULT_POS.y);
+          this.unlock("tideglass", 600, "TIDEGLASS LIT!", this.island.places.vault.x, this.island.places.vault.y);
           this.banner("THE LENS TAKES THE LIGHT — DESCENT COMPLETE", "#a8f4e8");
           this.log("THE LENS TAKES THE LIGHT. THE MOUNTAIN IS MAPPED.");
           this.events.push("win");
         } else {
-          this.pop(`NEED 3 SHARDS (${this.shards}/3) + 2 SECRETS`, "#c7e4ff", VAULT_POS.x, VAULT_POS.y - 12);
+          this.pop(`NEED 3 SHARDS (${this.shards}/3) + 2 SECRETS`, "#c7e4ff", this.island.places.vault.x, this.island.places.vault.y - 12);
         }
         return true;
       }
@@ -1067,7 +1056,7 @@ export class TideglassSim {
           this.log(`LEDGER: ${this.culpritName()} SIGNED FOR THE CRATE.`);
         }
         if (this.witnessedMove && !this.secrets.has("moved-crate")) {
-          this.unlock("moved-crate", 300, `CRATE TRACED: ${this.culpritName()}`, HUT_POS.x, HUT_POS.y);
+          this.unlock("moved-crate", 300, `CRATE TRACED: ${this.culpritName()}`, this.island.places.hut.x, this.island.places.hut.y);
           this.addScore(50);
         } else {
           const hint = this.witnessedMove
@@ -1075,7 +1064,7 @@ export class TideglassSim {
             : this.freqKnown
               ? `LEDGER: FLARE ON ${FREQS[this.flareFreq]}. TUNE THE MAST.`
               : "LEDGER: WATCH THE DOCK. LISTEN AT THE SUMMIT.";
-          this.pop(hint.slice(0, 26), "#c7e4ff", HUT_POS.x, HUT_POS.y - 12);
+          this.pop(hint.slice(0, 26), "#c7e4ff", this.island.places.hut.x, this.island.places.hut.y - 12);
           this.log(hint);
           this.learn("dock");
           this.learn("radio");
@@ -1102,7 +1091,7 @@ export class TideglassSim {
   /** The culprit is standing at the crate. */
   get culpritAtDock(): boolean {
     const c = this.npcs[this.culprit];
-    return Boolean(c) && Math.hypot(c.x - CULPRIT_DOCK.x, c.y - CULPRIT_DOCK.y) < 24;
+    return Boolean(c) && Math.hypot(c.x - this.spotOf("culprit").x, c.y - this.spotOf("culprit").y) < 24;
   }
 
   private npcHint(id: Npc["id"]): string {
@@ -1129,21 +1118,21 @@ export class TideglassSim {
     if (tx < 18 || tx > WORLD_W - 18 || ty < 18 || ty > WORLD_H - 18) return false;
     if (Math.hypot(tx - LIGHTHOUSE_POS.x, ty - LIGHTHOUSE_POS.y) < 12) return false;
     // Each point is placed on the mountain once: this runs thousands of times when finding a way.
-    const to = shelfAt(tx, ty);
+    const to = this.island.shelfAt(tx, ty);
     if (to.n >= TURNS) return false;
     const h = shelfHeight(to.n, to.phi, to.r, to.outer, tx, ty);
     if (!ignoreWater) {
-      const toFlats = Math.hypot(tx - FLAT_POS.x, ty - FLAT_POS.y);
+      const toFlats = Math.hypot(tx - this.island.places.flats.x, ty - this.island.places.flats.y);
       if (!this.causewayOpen && toFlats < 40) return false;
       // Open sea: the Wick can't swim. At ebb the flats around the causeway are bare.
       // (Only low ground can be sea, so higher ground is not asked.)
-      if (h < 0.11 && isSea(tx, ty) && !(this.causewayOpen && (toFlats < 64 || onCauseway(tx, ty)))) return false;
-      if (!this.bridgeDown && channelAt(to)) return false;
+      if (h < 0.11 && this.island.isSea(tx, ty) && !(this.causewayOpen && (toFlats < 64 || this.island.onCauseway(tx, ty)))) return false;
+      if (!this.bridgeDown && this.island.channelAt(to)) return false;
     }
-    const from = shelfAt(fx, fy);
+    const from = this.island.shelfAt(fx, fy);
     const drop = shelfHeight(from.n, from.phi, from.r, from.outer, fx, fy) - h;
     if (leap && drop >= -0.05) return true;
-    if (spurAt(to) && !spurAt(from)) return false;
+    if (this.island.spurAt(to) && !this.island.spurAt(from)) return false;
     if (!sameShelf(from, to) && Math.abs(drop) > 0.06) return false;
     // Keep back from a wall's foot and a drop's lip, though walking away from them is always fine.
     const edges = edgesAt(to, h);
@@ -1211,7 +1200,7 @@ export class TideglassSim {
    */
   private cellStep(i: number, j: number, d: number, ignoreWater: boolean): boolean {
     const variant = ignoreWater ? 0 : 1 + (this.bridgeDown ? 1 : 0) + (this.causewayOpen ? 2 : 0);
-    const known = (stepCache[variant] ??= new Uint8Array(COLS * ROWS * DIRS.length));
+    const known = (this.stepCache[variant] ??= new Uint8Array(COLS * ROWS * DIRS.length));
     const at = (j * COLS + i) * DIRS.length + d;
     if (!known[at]) {
       const a = this.cellCenter(i, j), b = this.cellCenter(i + DIRS[d][0], j + DIRS[d][1]);
@@ -1234,17 +1223,29 @@ export class TideglassSim {
     const queue: [number, number][] = [[si, sj]];
     let found = false;
     let best = key(si, sj), bestD = Infinity;
+    let goal = key(ti, tj);
+    const target = this.island.shelfAt(tx, ty);
     const cellDist = (i: number, j: number): number => Math.hypot(i - ti, j - tj);
     for (let head = 0; head < queue.length; head++) {
       const [ci, cj] = queue[head];
       const dd = cellDist(ci, cj);
       if (dd < bestD) {
-        bestD = dd;
-        best = key(ci, cj);
+        // A cell just across a cliff is no nearer than the long way round.
+        const c = this.cellCenter(ci, cj);
+        const score = sameShelf(this.island.shelfAt(c.x, c.y), target) ? dd : dd + COLS;
+        if (score < bestD) {
+          bestD = score;
+          best = key(ci, cj);
+        }
       }
-      if (ci === ti && cj === tj) {
-        found = true;
-        break;
+      // Arrived: a cell by the target with a clear walk onto it.
+      if (dd <= 1.5) {
+        const c = this.cellCenter(ci, cj);
+        if (this.los(c.x, c.y, tx, ty, ignoreWater)) {
+          found = true;
+          goal = key(ci, cj);
+          break;
+        }
       }
       for (let d = 0; d < DIRS.length; d++) {
         const [di, dj] = DIRS[d];
@@ -1258,7 +1259,7 @@ export class TideglassSim {
         queue.push([ni, nj]);
       }
     }
-    const end = found ? key(ti, tj) : best;
+    const end = found ? goal : best;
     if (end === key(si, sj)) return [];
     const cells: [number, number][] = [];
     let k = end;
@@ -1278,7 +1279,7 @@ export class TideglassSim {
 
   private tryJump(): boolean {
     if (this.state !== "play" || this.reading || this.showWin) return false;
-    const h = heightAt(this.wick.x, this.wick.y);
+    const h = this.island.heightAt(this.wick.x, this.wick.y);
     if (this.wick.z <= h + 0.08 && this.wick.air === 0) {
       this.wick.vz = 0.14;
       this.wick.z = h + 0.09;
@@ -1334,7 +1335,7 @@ export class TideglassSim {
         this.walkPath.shift();
       }
     }
-    const hBefore = heightAt(this.wick.x, this.wick.y);
+    const hBefore = this.island.heightAt(this.wick.x, this.wick.y);
     const airborne = this.wick.z > hBefore + 0.06 || this.wick.air > 0;
     const jumpHeld = this.keys.has("Jump");
     this.wick.gliding = airborne && jumpHeld && this.wick.vz <= 0.04 && this.wick.glide > 0;
@@ -1346,12 +1347,12 @@ export class TideglassSim {
       // Slope shapes the descent: downhill hurries, uphill drags; gliding boosts airspeed.
       const h0 = hBefore;
       const probeX = this.wick.x + dx / len, probeY = this.wick.y + dy / len;
-      const dh = heightAt(probeX, probeY) - h0;
+      const dh = this.island.heightAt(probeX, probeY) - h0;
       const glideMul = this.wick.gliding ? 1.35 : 1.0;
       const spd = 2.6 * glideMul * (airborne ? 1.05 : dh < -0.2 ? 1.25 : dh > 0.2 ? 0.55 : 1.0);
       const nx = (dx / len) * spd, ny = (dy / len) * spd;
       const wasAir = this.wick.air > 0;
-      const before = shelfAt(this.wick.x, this.wick.y);
+      const before = this.island.shelfAt(this.wick.x, this.wick.y);
       // Straight ahead if possible, else slide along whatever is in the way.
       const moved = SLIDES.some((turn) => {
         const c = Math.cos(turn), sn = Math.sin(turn);
@@ -1362,9 +1363,9 @@ export class TideglassSim {
         return true;
       });
       if (!moved) this.cliffHint(dx / len, dy / len);
-      const hNow = heightAt(this.wick.x, this.wick.y);
+      const hNow = this.island.heightAt(this.wick.x, this.wick.y);
       // Gliding off a cliff is a real drop.
-      const dropped = this.wick.gliding && hNow < h0 && !sameShelf(before, shelfAt(this.wick.x, this.wick.y));
+      const dropped = this.wick.gliding && hNow < h0 && !sameShelf(before, this.island.shelfAt(this.wick.x, this.wick.y));
       if (this.wick.z - hNow > 0.35 || dropped) {
         if (!wasAir) {
           this.events.push("drop");
@@ -1380,7 +1381,7 @@ export class TideglassSim {
     } else this.wick.walkPhase *= 0.8;
 
     // Vertical physics: gravity + optional oilskin glide, then soft landing.
-    const h = heightAt(this.wick.x, this.wick.y);
+    const h = this.island.heightAt(this.wick.x, this.wick.y);
     const wasAir = this.wick.air > 0 || this.wick.z > h + 0.08;
     if (this.wick.z > h + 0.02 || this.wick.vz > 0) {
       const grav = this.wick.gliding ? 0.004 : 0.015;
@@ -1419,8 +1420,8 @@ export class TideglassSim {
     }
     if (h < this.deepest) this.deepest = h;
     if (this.t % 15 === 0) {
-      for (const id of Object.keys(LEAD_DEFS) as LeadId[]) {
-        const d = LEAD_DEFS[id];
+      for (const id of Object.keys(LEAD_LABELS) as LeadId[]) {
+        const d = this.placeOf(id);
         if (!this.known.has(id) && Math.hypot(this.wick.x - d.x, this.wick.y - d.y) < SIGHT_RANGE) this.learn(id);
       }
     }
@@ -1429,7 +1430,7 @@ export class TideglassSim {
       p.bob += 0.08;
       if (p.taken) continue;
       if (p.kind === "glass") {
-        if (Math.hypot(this.wick.x - p.x, this.wick.y - p.y) <= 13 && this.wick.z >= heightAt(p.x, p.y) - 0.1) {
+        if (Math.hypot(this.wick.x - p.x, this.wick.y - p.y) <= 13 && this.wick.z >= this.island.heightAt(p.x, p.y) - 0.1) {
           p.taken = true;
           const tierBefore = Math.floor(this.glass / GLASS_PER_TIER);
           this.glass++;
@@ -1467,9 +1468,9 @@ export class TideglassSim {
     if (this.t < this.hintAt) return;
     const x = this.wick.x + dx * 12, y = this.wick.y + dy * 12;
     if (this.canStep(this.wick.x, this.wick.y, x, y)) return;
-    const here = shelfAt(this.wick.x, this.wick.y);
-    const edges = edgesAt(here, heightAt(this.wick.x, this.wick.y));
-    const text = inSpur(x, y) ? "ROCK RIB - GO ROUND ITS END"
+    const here = this.island.shelfAt(this.wick.x, this.wick.y);
+    const edges = edgesAt(here, this.island.heightAt(this.wick.x, this.wick.y));
+    const text = this.island.inSpur(x, y) ? "ROCK RIB - GO ROUND ITS END"
       : edges.lip < LIP_MARGIN + 10 ? (this.canLeap ? "HOP AND HOLD TO GLIDE OFF" : "TOO STEEP - FOLLOW THE PATH")
         : edges.foot < FOOT_MARGIN + 10 ? "THE WAY WINDS ROUND THE MOUNTAIN" : "";
     if (!text) return;
@@ -1479,7 +1480,7 @@ export class TideglassSim {
 
   /** Swings the camera round to look down the path, never faster than the eye can follow. */
   private turnCamera(): void {
-    const off = pathHeading(this.wick.x, this.wick.y) - this.heading;
+    const off = this.island.pathHeading(this.wick.x, this.wick.y) - this.heading;
     const d = ((((off + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
     this.heading += clamp(d * 0.12, -0.05, 0.05);
   }
@@ -1494,11 +1495,11 @@ export class TideglassSim {
       if (n.id === "mira") {
         // Harbourmaster: the mill until the lock, the dock afterwards.
         if (this.lockedFired && !this.jammed) {
-          tx = MIRA_DOCK.x;
-          ty = MIRA_DOCK.y;
+          tx = this.spotOf("miraDock").x;
+          ty = this.spotOf("miraDock").y;
         } else {
-          tx = MIRA_MILL.x;
-          ty = MIRA_MILL.y;
+          tx = this.spotOf("miraMill").x;
+          ty = this.spotOf("miraMill").y;
         }
       } else if (n.id === "ios") {
         // The keeper waits at the summit until the argument is heard.
@@ -1515,33 +1516,33 @@ export class TideglassSim {
           tx = JUNE_SUMMIT.x;
           ty = JUNE_SUMMIT.y;
         } else {
-          tx = JUNE_MAST.x;
-          ty = JUNE_MAST.y;
+          tx = this.spotOf("juneMast").x;
+          ty = this.spotOf("juneMast").y;
         }
       } else {
         // Piotr: at the dock until the ferry sails, then gone (or waiting if missed).
         if (this.ferryGone && !this.intercepted) {
           // Out to the end of the dock (a spot he can reach), and aboard once he's there.
-          tx = PIOTR_ABOARD.x;
-          ty = PIOTR_ABOARD.y;
+          tx = this.spotOf("piotrAboard").x;
+          ty = this.spotOf("piotrAboard").y;
           if (Math.hypot(n.x - tx, n.y - ty) < 6) {
             n.gone = true;
             continue;
           }
         } else if (f >= MOVE_F - 0.03 && f <= MOVE_F + 0.03 && this.npcs[this.culprit].id === "piotr") {
-          tx = PIOTR_ABOARD.x;
-          ty = PIOTR_ABOARD.y;
+          tx = this.spotOf("piotrAboard").x;
+          ty = this.spotOf("piotrAboard").y;
         } else {
-          tx = PIOTR_DOCK.x;
-          ty = PIOTR_DOCK.y;
+          tx = this.spotOf("piotrDock").x;
+          ty = this.spotOf("piotrDock").y;
         }
       }
       // Whoever the culprit is visits the dock around the move beat (covers the early, dock-triggered move too).
       // From a little before the scheduled move (or as soon as an early one is set) until the crate is moved.
       const driftWindow = !this.moveFired && (f >= MOVE_F - CULPRIT_LEAD || this.moveAt > 0);
       if (n.id === this.npcs[this.culprit].id && driftWindow) {
-        tx = CULPRIT_DOCK.x;
-        ty = CULPRIT_DOCK.y;
+        tx = this.spotOf("culprit").x;
+        ty = this.spotOf("culprit").y;
       }
       // Walk the trail: recompute the route when the stop changes or the
       // old route runs out, then follow it waypoint by waypoint.
@@ -1594,7 +1595,7 @@ export class TideglassSim {
       this.advanceClock(1);
       this.stepWarden();
       this.turnCamera();
-      this.walked = Math.max(this.walked, Math.min(TURNS, shelfAt(this.wick.x, this.wick.y).phi / TAU));
+      this.walked = Math.max(this.walked, Math.min(TURNS, this.island.shelfAt(this.wick.x, this.wick.y).phi / TAU));
       this.stepNpcs();
     }
     this.nearby = this.findNearby();

@@ -10,19 +10,16 @@ import { fbm, hash2 } from "../pixel/terrain";
 import {
   altZone,
   CENTER,
-  edgeRadius,
   H_SCALE,
   polarPoint,
   shelfHeight,
   SPUR_HALF,
   SPUR_RISE,
-  SPURS,
   spurSpan,
   TAU,
-  trailAcross,
-  trailDist,
   TURNS,
   type AltZone,
+  type Island,
 } from "./terrain";
 
 export interface Chunk {
@@ -177,24 +174,24 @@ const STEPS = 108;
 const SUMMIT_STEPS = 72;
 const RINGS = [0, 0.18, 0.4, 0.6, 0.78, 0.92, 1];
 
-function buildSummit(out: Chunk[]): void {
+function buildSummit(island: Island, out: Chunk[]): void {
   const chunk = new ChunkBuilder();
   for (let i = 0; i < SUMMIT_STEPS; i++) {
     const ends = [i, i + 1].map((k) => {
       const th = (k / SUMMIT_STEPS) * TAU;
-      const edge = edgeRadius(th);
+      const edge = island.edgeRadius(th);
       const pts = RINGS.map((f): P => {
         const p = polarPoint(th, edge * f);
         return [p.x, p.y, shelfHeight(-1, th - TAU, edge * f, edge, p.x, p.y) * H_SCALE];
       });
       const below = polarPoint(th, edge);
-      return { th, pts, below: shelfHeight(0, th, edge, edgeRadius(th + TAU), below.x, below.y) * H_SCALE };
+      return { th, pts, below: shelfHeight(0, th, edge, island.edgeRadius(th + TAU), below.x, below.y) * H_SCALE };
     });
     const [a, b] = ends;
     for (let j = 0; j + 1 < RINGS.length; j++) {
       const drops = a.pts[RINGS.length - 1][2] - a.below > 10;
       const mx = (a.pts[j][0] + b.pts[j + 1][0]) / 2, my = (a.pts[j][1] + b.pts[j + 1][1]) / 2;
-      const kind: Ground = j === RINGS.length - 2 && drops ? "lip" : trailDist(mx, my) < 14 ? "trail" : "ground";
+      const kind: Ground = j === RINGS.length - 2 && drops ? "lip" : island.trailDist(mx, my) < 14 ? "trail" : "ground";
       chunk.quad(a.pts[j], a.pts[j + 1], b.pts[j + 1], b.pts[j], (p, q, r) => groundColour(p, q, r, kind));
     }
     wall(chunk, a.pts[RINGS.length - 1], b.pts[RINGS.length - 1], a.below, b.below);
@@ -204,28 +201,28 @@ function buildSummit(out: Chunk[]): void {
 }
 
 /** Offsets from the inner edge at each cross-section: talus, ground, trail, ground, lip. */
-function crossSection(n: number, turns: number, width: number): number[] {
-  const tc = clamp(trailAcross(turns) * width, 28, width - 28);
+function crossSection(island: Island, n: number, turns: number, width: number): number[] {
+  const tc = clamp(island.trailAcross(turns) * width, 28, width - 28);
   const outerMid = (tc + 11 + width - 15) / 2;
   // The beach needs a vertex where it starts to shelve.
   return [0, 15, (15 + tc - 11) / 2, tc - 11, tc + 11, n === TURNS - 1 ? Math.max(tc + 12, width - 46) : outerMid, width - 15, width];
 }
 
-function buildShelf(out: Chunk[]): void {
+function buildShelf(island: Island, out: Chunk[]): void {
   const total = TURNS * STEPS;
   const chunk = new ChunkBuilder(), coarse = new ChunkBuilder();
   for (let i = 0; i < total; i++) {
     const n = Math.floor(i / STEPS);
     const ends = [i, i + 1].map((k) => {
       const phi = (k / STEPS) * TAU;
-      const inner = edgeRadius(phi), outer = edgeRadius(phi + TAU);
-      const pts = crossSection(n, phi / TAU, outer - inner).map((off): P => {
+      const inner = island.edgeRadius(phi), outer = island.edgeRadius(phi + TAU);
+      const pts = crossSection(island, n, phi / TAU, outer - inner).map((off): P => {
         const p = polarPoint(phi, inner + off);
         return [p.x, p.y, shelfHeight(n, phi, inner + off, outer, p.x, p.y) * H_SCALE];
       });
       const edge = pts[pts.length - 1];
       // Below the lip: the next turn down, or the sea.
-      const below = n === TURNS - 1 ? -4 : shelfHeight(n + 1, phi + TAU, outer, edgeRadius(phi + TAU * 2), edge[0], edge[1]) * H_SCALE;
+      const below = n === TURNS - 1 ? -4 : shelfHeight(n + 1, phi + TAU, outer, island.edgeRadius(phi + TAU * 2), edge[0], edge[1]) * H_SCALE;
       return { pts, below };
     });
     const [a, b] = ends;
@@ -246,12 +243,12 @@ function buildShelf(out: Chunk[]): void {
 }
 
 /** Jagged ridges of rock where the sim has ribs. */
-function buildSpurs(out: Chunk[]): void {
+function buildSpurs(island: Island, out: Chunk[]): void {
   const chunk = new ChunkBuilder();
-  for (const spur of SPURS) {
+  for (const spur of island.spurs) {
     const phi = spur.turns * TAU;
     const n = Math.floor(spur.turns);
-    const inner = edgeRadius(phi), outer = edgeRadius(phi + TAU);
+    const inner = island.edgeRadius(phi), outer = island.edgeRadius(phi + TAU);
     const [lo, hi] = spurSpan(spur);
     const SEGS = 5;
     const section = (k: number): [P, P, P, P] => {
@@ -282,15 +279,17 @@ function buildSpurs(out: Chunk[]): void {
   }
 }
 
-let cached: Chunk[] | null = null;
+const cache = new WeakMap<Island, Chunk[]>();
 
-/** The island never changes, so it is built once. */
-export function mountainChunks(): Chunk[] {
-  if (!cached) {
-    cached = [];
-    buildSummit(cached);
-    buildShelf(cached);
-    buildSpurs(cached);
+/** A mountain never changes while it is played, so each is built once. */
+export function mountainChunks(island: Island): Chunk[] {
+  let out = cache.get(island);
+  if (!out) {
+    out = [];
+    buildSummit(island, out);
+    buildShelf(island, out);
+    buildSpurs(island, out);
+    cache.set(island, out);
   }
-  return cached;
+  return out;
 }
