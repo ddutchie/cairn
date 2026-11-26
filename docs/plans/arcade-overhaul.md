@@ -9,7 +9,7 @@ One commit per phase. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 1 | Shared pixel UI/sim/3D kits, sim input normalization, game registry & host consolidation, responsive menu | done |
 | 2 | Critical gameplay bug & loop fixes across all 10 playable games + regression tests | done |
 | 3 | World generation rework & Basecamp / A Little Fire differentiation | done |
-| 4 | "The Workspace" sprite-stacked visual realism pass & sim polish | todo |
+| 4 | "The Workspace" sprite-stacked visual realism pass & sim polish | done |
 
 ---
 
@@ -76,18 +76,18 @@ One commit per phase. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 
 ## Phase 4 — "The Workspace" Visual Realism Pass (Sprite-Stacked) + Sim Polish
 
-- [ ] **Sim Polish (`shared/arcade/workspace/`)**
+- [x] **Sim Polish (`shared/arcade/workspace/`)**
   - Fix `CONTRACTOR` multi-desk Map collision (key `workers` by desk id / `${holder}#${deskIndex}`).
   - Add backlog/ambient staffing fallback so workspaces with open tasks/notes and 0 `doing` cards aren't ghost towns.
   - Adapt Week Wall on narrow screens (`< 280` px) to a readable 3-day / paged agenda layout and deduplicate this-week overdue cards.
   - Persist `cairn.best` alongside `decor`.
-- [ ] **Opt-in Material & AO Voxel Shading (`shared/arcade/pixel/models.ts`)**
+- [x] **Opt-in Material & AO Voxel Shading (`shared/arcade/pixel/models.ts`)**
   - Add optional `ModelStyle` to `makeModel`: warm top-left sunlight + cool shadow fill, per-voxel neighbor ambient occlusion (AO) at creases, subtle vertical height gradient, and soft tinted outlines (`outline: "soft"`) to replace harsh 2–3px `#0d1426` cartoon borders.
-- [ ] **2× Native Voxel Resolution Models (`shared/arcade/workspace/models.ts`)**
+- [x] **2× Native Voxel Resolution Models (`shared/arcade/workspace/models.ts`)**
   - Author office models at `2×` voxel density rendered at `k=1` (normal) / `k=1.5` (zoomed) — same footprint, 4× detail, fewer slice draws:
   - Desks with wood-grain bevels, under-desk 3-drawer pedestals, thin-bezel monitors with code/UI lines, desk mats, articulated desk lamps, and seeded per-project clutter.
   - Ergonomic 5-star chairs, espresso station, translucent ribbed water cooler, detailed multi-tray printer, ceramic pots with multi-tone foliage, refined workers/cat/robot.
-- [ ] **Architectural Room, Baked Sand Garden & Lighting (`shared/arcade/workspace/render.ts`)**
+- [x] **Architectural Room, Baked Sand Garden & Lighting (`shared/arcade/workspace/render.ts`)**
   - Bake `drawSandGarden` into `floorMap` (cutting mobile painter calls from 310/frame toward ~130/frame).
   - Multi-tone oak planks with grain + staggered joints + baseboard AO + detailed woven rug + sunlit dust motes.
   - Baked architectural back wall with wainscoting, subtle corner shadows, and recessed windows with exterior skyline/trees + sky gradient.

@@ -22,6 +22,16 @@ function loadDecor(wsId: string | null): string[] {
   }
 }
 
+const bestKey = (wsId: string | null) => `office_cairn_best:${wsId ?? "default"}`;
+function loadCairnBest(wsId: string | null): number {
+  try {
+    const n = Number(getMeta(bestKey(wsId)));
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * The idle office (`/office`): your workspace mirrored live. A tap opens the
  * real card or note; the robot opens chat. Office events carry their ref, so
@@ -41,7 +51,7 @@ export function WorkspaceGameView() {
       const first = loadOfficeData();
       fp = first.fingerprint;
       wsId = first.workspaceId;
-      sim = new OfficeSim({ width, height, hud, inputMode: "touch", seed: 7, office: first.office, decor: loadDecor(wsId) });
+      sim = new OfficeSim({ width, height, hud, inputMode: "touch", seed: 7, office: first.office, decor: loadDecor(wsId), best: loadCairnBest(wsId) });
     } catch {
       // DB not ready: the demo office stands in until the first poll lands.
       sim = new OfficeSim({ width, height, hud, inputMode: "touch", seed: 7 });
@@ -62,7 +72,7 @@ export function WorkspaceGameView() {
       // String-event channel unused: taps navigate (and buzz) synchronously above.
       events: [],
       get best() {
-        return 0;
+        return sim.best;
       },
       get calm() {
         return sim.calm;
@@ -80,6 +90,14 @@ export function WorkspaceGameView() {
             // Device store busy: keep the flag and retry next step.
           }
         }
+        if (sim.bestDirty) {
+          try {
+            setMeta(bestKey(wsId), String(sim.cairn.best));
+            sim.bestDirty = false;
+          } catch {
+            // Device store busy: keep the flag and retry next step.
+          }
+        }
         if (++n < POLL_STEPS) return;
         n = 0;
         try {
@@ -91,6 +109,7 @@ export function WorkspaceGameView() {
             if (next.workspaceId !== wsId) {
               wsId = next.workspaceId;
               sim.setDecor(loadDecor(wsId));
+              sim.setBest(loadCairnBest(wsId));
             }
           }
         } catch {

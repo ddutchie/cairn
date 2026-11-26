@@ -67,9 +67,12 @@ export function bucketWeek(projects: readonly OfficeProject[], today: Date, anch
     for (const c of p.cards) {
       if (!c.dueKey) continue;
       const w: WeekCard = { ref: { type: "task", id: c.id }, title: c.title, project: p.name, accent: p.accent, priority: c.priority, overdue: c.dueKey < todayKey };
-      const day = byKey.get(c.dueKey);
-      if (day) day.cards.push(w);
-      if (w.overdue) overdue.push(w);
+      if (w.overdue) {
+        overdue.push(w);
+      } else {
+        const day = byKey.get(c.dueKey);
+        if (day) day.cards.push(w);
+      }
     }
   }
   return { days, overdue };

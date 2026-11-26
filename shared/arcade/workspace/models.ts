@@ -1,269 +1,709 @@
 /**
- * Office voxel models, stacked like Task Force's and Wayfinder's: +x right,
- * +y toward the viewer, +z up. `makeModel` shades each layer (lit tops, darker
- * faces toward the viewer), and the renderer drops a shadow under each one.
+ * Office voxel models at 2x native voxel density, rendered at k = zoom / 2
+ * (or k = 1 for props). +x right, +y toward the viewer, +z up.
+ * Uses opt-in lit directional + crease AO shading and soft neighbor-tinted
+ * outlines for a grounded studio miniature aesthetic while staying 100% pure
+ * stacked-sprite data.
  */
 
-import { makeModel, type Model } from "../pixel/models";
+import { makeModel, type Model, type ModelStyle } from "../pixel/models";
 import type { Look } from "./sim";
 
 const WOOD = "#a87a4c";
-const WOOD_D = "#7a5434";
+const WOOD_D = "#7c5534";
+const WOOD_M = "#986c40";
 const WOOD_L = "#c99a66";
-const LEG = "#3a3f52";
-const DARK = "#252a38";
+const WOOD_GRAIN = "#b88956";
+const LEG = "#464e64";
+const LEG_D = "#32384a";
+const DARK = "#202532";
+const MAT = "#2b3142";
+const KEYCAP = "#d8dde8";
+const CHROME = "#a8b2c6";
 const PAPER = "#f3eedf";
 const PAPER_D = "#ddd5bf";
+const PAGE_EDGE = "#ebe4cf";
 const BOOKS = ["#5b8dd6", "#d9483b", "#7cc46a", "#c45aa8", "#2ec4b6", "#e3a23b", "#8f6ad6"];
+const MUGS = ["#d9483b", "#5b8dd6", "#2ec4b6", "#e3a23b", "#e8ecf4"];
+
+const EMISSIVE = new Set([
+  "#8fe0ff",
+  "#6cc8f0",
+  "#a8e6ff",
+  "#fff3bd",
+  "#ffe066",
+  "#ff5a4a",
+  "#7cc46a",
+  "#39c6ff",
+]);
+
+const OFFICE_STYLE: ModelStyle = {
+  outline: "soft",
+  shading: "lit",
+  ao: 1,
+  emissive: EMISSIVE,
+};
 
 export interface DeskLook {
   paper: number;
   books: number;
-  /** Someone works here: the monitor is on. */
+  /** Someone works here: the monitor and desk lamp are on. */
   lit: boolean;
   /** An overdue card: a red tab on the pile. */
   overdue: boolean;
   accent: string;
+  /** Deterministic project seed for mug glaze, code bars, and clutter. */
+  seed?: number;
 }
 
-export const deskKey = (d: DeskLook) => `${d.paper}|${d.books}|${d.lit ? 1 : 0}|${d.overdue ? 1 : 0}|${d.accent}`;
-
-/** A desk 20×9 voxels: legs, a top with an accent front edge, monitor, keyboard, a paper pile and a book pile. */
-export function buildDesk(d: DeskLook): Model {
-  const H = 5 + Math.max(6, d.paper, d.books) + 1;
-  return makeModel(20, 9, H, (x, y, z) => {
-    // Legs at the corners.
-    if (z < 4) return (x === 0 || x === 19) && (y === 0 || y === 8) ? LEG : null;
-    if (z === 4) {
-      if (y === 8) return d.accent; // front edge in the project's colour
-      return x === 0 || x === 19 || y === 0 ? WOOD_D : (x + y * 3) % 7 === 0 ? WOOD_L : WOOD;
-    }
-    const zz = z - 5;
-    // Monitor: stand, then a screen facing the viewer.
-    if (x >= 7 && x <= 12 && y === 1 && zz >= 1 && zz <= 5) return zz === 5 || x === 7 || x === 12 ? DARK : d.lit ? (zz % 2 ? "#8fe0ff" : "#6cc8f0") : "#3a4258";
-    if (x >= 9 && x <= 10 && y === 2 && zz === 0) return DARK;
-    // Keyboard and a mug.
-    if (zz === 0 && x >= 8 && x <= 11 && y >= 5 && y <= 6) return "#9aa3b8";
-    if (x === 13 && y === 6 && zz <= 1) return zz === 1 ? "#f2f2f2" : "#d9483b";
-    // Paper pile (left), one layer per few cards.
-    if (x >= 1 && x <= 5 && y >= 2 && y <= 6 && zz < d.paper) {
-      if (d.overdue && zz === d.paper - 1 && x === 5 && y === 2) return "#ff3b30";
-      return zz % 3 === 2 ? PAPER_D : PAPER;
-    }
-    // Book pile (right), alternating spines.
-    if (x >= 14 && x <= 18 && y >= 3 && y <= 6 && zz < d.books) {
-      const inset = zz % 2 ? x === 18 : x === 14;
-      return inset ? null : BOOKS[zz % BOOKS.length];
-    }
-    return null;
-  });
-}
-
-/** An office chair seen from behind (its back toward the viewer). */
-export const CHAIR = makeModel(7, 6, 5, (x, y, z) => {
-  if (z < 2) return x === 3 && y >= 2 && y <= 3 ? LEG : null;
-  if (z === 2) return x >= 1 && x <= 5 && y >= 1 && y <= 4 ? "#4a5068" : null;
-  if (z >= 3 && y === 5 && x >= 1 && x <= 5) return "#3a3f55";
-  return null;
-});
+export const deskKey = (d: DeskLook) =>
+  `${d.paper}|${d.books}|${d.lit ? 1 : 0}|${d.overdue ? 1 : 0}|${d.accent}|${d.seed ?? 0}`;
 
 /**
- * A person, facing away from the viewer (toward their desk). Standing: legs,
- * body, arms, head; sitting: shorter, legs hidden under the desk. Rotate by π
- * to show the face.
+ * A 2x-density desk (40×18 voxels): steel trestle frame + 3-drawer oak pedestal,
+ * chamfered oak plank top with accent front trim inlay, felt mat, mechanical
+ * keyboard, thin-bezel widescreen monitor, articulated desk lamp, mug,
+ * seeded clutter, staggered paper pile, and 2-layer books.
  */
-export function buildPerson(look: Look, sitting: boolean): Model {
-  const legs = sitting ? 1 : 4;
-  const body = legs + 4;
-  const H = body + 4;
-  const { style } = look;
-  return makeModel(9, 4, H, (x, y, z) => {
-    if (z < legs) return !sitting && (x === 3 || x === 5) && y >= 1 && y <= 2 ? "#2e3346" : null;
-    if (z < body) {
-      // Long hair falls over the back of the shoulders.
-      if (style === "long" && y === 2 && z >= body - 2 && x >= 3 && x <= 5) return look.hair;
-      // Torso, widening into shoulders at the top, with arms down the sides.
-      const shoulders = z === body - 1;
-      if (x >= 2 && x <= 6 && y >= 1 && y <= 2) return look.shirt;
-      if ((x === 1 || x === 7) && y >= 1 && y <= 2 && (shoulders || z >= legs + 1)) return !shoulders && z === legs + 1 ? look.skin : look.shirt;
+export function buildDesk(d: DeskLook): Model {
+  const paperH = Math.max(0, d.paper * 2);
+  const bookH = Math.max(0, d.books * 2);
+  const H = 10 + Math.max(12, paperH, bookH) + 2;
+  const seed = Math.abs(d.seed ?? 0);
+  const mugColor = MUGS[seed % MUGS.length];
+  const clutter = seed % 3;
+
+  return makeModel(
+    40,
+    18,
+    H,
+    (x, y, z) => {
+      // Understructure (z = 0..7): steel trestle on left, 3-drawer oak pedestal on right.
+      if (z < 8) {
+        // Left steel trestle frame + lower cross-brace.
+        if (x >= 1 && x <= 2) {
+          if (y === 2 || y === 3 || y === 14 || y === 15) return LEG;
+          if (z === 1 && y > 3 && y < 14) return LEG_D;
+        }
+        // Rear steel cable tray / stretcher.
+        if (z === 6 && y === 2 && x > 2 && x < 29) return LEG_D;
+        // Right 3-drawer pedestal.
+        if (x >= 29 && x <= 38 && y >= 2 && y <= 15) {
+          if (z === 0) return (x === 29 || x === 38) && (y === 2 || y === 15) ? LEG_D : null;
+          if (y === 15 && (z === 2 || z === 5)) return "#4e3420";
+          if (y === 15 && x >= 32 && x <= 35 && (z === 1 || z === 3 || z === 6)) return CHROME;
+          return x === 29 || x === 38 || y === 2 ? WOOD_D : WOOD_M;
+        }
+        return null;
+      }
+
+      // Desktop oak slab (z = 8..9) with chamfered corners and accent front trim.
+      if (z === 8 || z === 9) {
+        if ((x === 0 || x === 39) && (y === 0 || y === 17)) return null;
+        if (y === 17 && z === 8) return d.accent;
+        if (y === 17 && z === 9) return WOOD_L;
+        if (x === 0 || x === 39 || y === 0) return WOOD_D;
+        if ((x + y * 5) % 11 === 0 || (x % 7 === 0 && (y + x) % 3 === 0)) return WOOD_GRAIN;
+        return z === 9 ? WOOD : WOOD_M;
+      }
+
+      const zz = z - 10;
+
+      // Desk mat (z = 10, center).
+      if (zz === 0 && x >= 11 && x <= 27 && y >= 6 && y <= 14) {
+        // Keyboard sitting flush or raised above mat.
+        if (x >= 14 && x <= 23 && y >= 10 && y <= 12) return LEG_D;
+        // Mouse next to keyboard.
+        if (x >= 25 && x <= 26 && y >= 10 && y <= 12) return "#cfd6e4";
+        return MAT;
+      }
+
+      // Keyboard keycaps (zz = 1).
+      if (zz === 1 && x >= 15 && x <= 22 && y === 11) {
+        return x === 15 ? d.accent : KEYCAP;
+      }
+      if (zz === 1 && x >= 25 && x <= 26 && y === 11) return "#e8ecf4";
+
+      // Monitor stand base (zz = 0..1) and brushed aluminum neck (zz = 1..4).
+      if (zz <= 1 && x >= 17 && x <= 22 && y >= 2 && y <= 5) return CHROME;
+      if (zz >= 1 && zz <= 4 && x >= 19 && x <= 20 && y === 2) return "#7d869c";
+
+      // Widescreen thin-bezel monitor (y = 3 panel, y = 2 slim rear casing).
+      if (x >= 13 && x <= 26 && zz >= 2 && zz <= 10) {
+        const frame = x === 13 || x === 26 || zz === 2 || zz === 10;
+        if (y === 3) {
+          if (frame) return DARK;
+          if (d.lit) {
+            if (zz === 8 && x >= 15 && x <= 20) return "#a8e6ff";
+            if (zz % 2 === 1 && x >= 15 && x <= 17 + ((seed + zz * 3) % 7)) return "#8fe0ff";
+            return "#6cc8f0";
+          }
+          return x + zz === 22 || x + zz === 23 ? "#434c66" : "#2b3246";
+        }
+        if (y === 2 && !frame) return "#2f3548";
+      }
+
+      // Articulated desk lamp (right rear, x = 33..37).
+      if (zz === 0 && x >= 34 && x <= 37 && y >= 1 && y <= 4) return LEG_D;
+      if (x === 36 && y === 2 && zz >= 1 && zz <= 5) return CHROME;
+      if (x === 35 && y === 3 && zz >= 6 && zz <= 8) return CHROME;
+      if (zz >= 9 && zz <= 10 && x >= 33 && x <= 36 && y >= 2 && y <= 5) {
+        if (zz === 9 && (x === 33 || x === 36 || y === 2 || y === 5)) return WOOD_L;
+        return DARK;
+      }
+      if (zz === 8 && x >= 34 && x <= 35 && y >= 3 && y <= 4) return d.lit ? "#fff3bd" : "#565d75";
+
+      // Seeded ceramic coffee mug (x = 27..30, y = 6..8).
+      if (zz <= 3 && x >= 27 && x <= 29 && y >= 6 && y <= 8) {
+        if (zz === 3 && x === 28 && y === 7) return "#4e2a16";
+        if (zz === 0 || (x === 28 && y === 7 && zz < 3)) return mugColor;
+        return mugColor;
+      }
+      if ((zz === 1 || zz === 2) && x === 30 && y === 7) return mugColor;
+
+      // Seeded desk accessory left of mat.
+      if (clutter === 0) {
+        // Mini succulent in terracotta pot.
+        if (zz <= 1 && x >= 10 && x <= 12 && y >= 2 && y <= 4) return "#b86442";
+        if (zz >= 2 && zz <= 4 && x >= 10 && x <= 12 && y >= 2 && y <= 4) {
+          if (zz === 4 && x === 11 && y === 3) return "#8fd694";
+          if ((x + y) % 2 === 0 || zz === 2) return "#4f9a46";
+        }
+      } else if (clutter === 1) {
+        // Sticky note pad.
+        if (zz <= 1 && x >= 8 && x <= 10 && y >= 9 && y <= 11) return zz === 1 ? "#ffe066" : "#d9b63c";
+      } else {
+        // Stationery cup + pen tips.
+        if (zz <= 2 && x >= 10 && x <= 11 && y >= 2 && y <= 3) return "#3a4154";
+        if (zz >= 3 && zz <= 4 && ((x === 10 && y === 2) || (x === 11 && y === 3))) return x === 10 ? "#d9483b" : "#5b8dd6";
+      }
+
+      // Staggered paper stack (left front).
+      if (zz < paperH) {
+        const sheet = zz >> 1;
+        const dx = (sheet % 3) - 1;
+        if (x >= 2 + Math.max(0, dx) && x <= 8 + Math.min(0, dx) && y >= 4 && y <= 13) {
+          if (d.overdue && zz >= paperH - 2 && x >= 7 && y <= 6) return "#ff3b30";
+          return zz % 2 === 1 ? PAPER_D : PAPER;
+        }
+      }
+
+      // Detailed 2-layer books (right front, in front of the lamp).
+      if (zz < bookH) {
+        const bi = zz >> 1;
+        const insetL = bi % 2 ? 0 : 1;
+        const insetR = bi % 3 === 1 ? 1 : 0;
+        if (x >= 30 + insetL && x <= 37 - insetR && y >= 7 && y <= 14) {
+          if ((x === 30 + insetL || x === 37 - insetR) && zz % 2 === 0 && y < 14) return PAGE_EDGE;
+          return BOOKS[bi % BOOKS.length];
+        }
+      }
+
+      return null;
+    },
+    OFFICE_STYLE,
+  );
+}
+
+/** 2x-density ergonomic office chair (14×12×12): 5-star caster base, seat cushion, armrests, and backrest. */
+export const CHAIR = makeModel(
+  14,
+  12,
+  12,
+  (x, y, z) => {
+    // Casters & 5-star base.
+    if (z === 0) {
+      if ((x === 2 || x === 11) && (y === 2 || y === 9)) return "#1d2232";
+      if (x === 6 && y === 1) return "#1d2232";
+      if (y === 5 && x >= 3 && x <= 10) return LEG_D;
+      if (x >= 6 && x <= 7 && y >= 2 && y <= 9) return LEG_D;
       return null;
     }
-    const hz = z - body;
-    // A neck, then a head wider than it with a rounded crown.
-    if (hz === 0) return x === 4 && y >= 1 && y <= 2 ? (style === "long" && y === 2 ? look.hair : look.skin) : style === "long" && y === 2 && x >= 3 && x <= 5 ? look.hair : null;
-    if (x < 2 || x > 6 || y > 2) return null;
-    // The crown: hair, bare, or a cap that covers the whole top of the head.
-    if (hz === 3) {
-      if (style === "cap") return look.cap ?? look.hair;
-      if (style === "bald") return x >= 3 && x <= 5 && y === 1 ? look.skin : null;
-      return x >= 3 && x <= 5 && y === 1 ? look.hair : null;
+    if (z === 1 && y === 5 && x >= 4 && x <= 9) return LEG;
+    if (z >= 1 && z <= 3 && x >= 6 && x <= 7 && y >= 5 && y <= 6) return LEG;
+    // Cushioned seat.
+    if (z === 4 || z === 5) {
+      if (x >= 2 && x <= 11 && y >= 2 && y <= 9) {
+        if ((x === 2 || x === 11) && (y === 2 || y === 9)) return null;
+        return z === 5 ? "#4a5370" : "#3a4158";
+      }
+      return null;
     }
-    // Back of the head (toward the viewer, +y) is hair with the ears showing; the face is at y=0.
-    if ((x === 2 || x === 6) && y === 1 && hz === 1) return look.skin;
-    if (y >= 1) {
-      // Bald: a ring of hair low at the back, skin above it.
-      if (style === "bald") return hz === 1 ? look.hair : look.skin;
-      return look.hair;
+    // Armrests (sides).
+    if (z === 6 && (x === 2 || x === 11) && y >= 4 && y <= 8) return LEG_D;
+    if (z === 7 && (x === 2 || x === 11) && y >= 3 && y <= 9) return "#252a38";
+    // Contoured mesh/fabric backrest.
+    if (z >= 6 && z <= 11 && (y === 9 || y === 10)) {
+      const top = z >= 10;
+      const minX = top ? 4 : 3;
+      const maxX = top ? 9 : 10;
+      if (x >= minX && x <= maxX) {
+        if (y === 10 && (x === minX || x === maxX || z === 11)) return "#2c3346";
+        return y === 10 ? "#384058" : "#4a5370";
+      }
     }
-    if (hz === 2 && (x === 3 || x === 5)) return "#1a1a22";
-    return look.skin;
-  });
-}
-
-export const COFFEE = makeModel(8, 6, 12, (x, y, z) => {
-  if (x < 1 || x > 6 || y < 1 || y > 4) return null;
-  if (z < 7) return y === 4 && z >= 2 && z <= 4 && x >= 2 && x <= 5 ? (z === 2 && x === 3 ? "#f3eedf" : "#1d2030") : "#3a3e4c";
-  if (z < 11) return y === 4 && z === 9 && x === 5 ? "#ff5a4a" : "#4a4f62";
-  return x >= 2 && x <= 5 ? "#5a2e1a" : null;
-});
-
-export const COOLER = makeModel(6, 6, 14, (x, y, z) => {
-  const dx = Math.abs(x - 2.5);
-  const dy = Math.abs(y - 2.5);
-  if (z < 7) return dx <= 2.5 && dy <= 2.5 ? (z === 4 && y === 5 && x === 2 ? "#5b8dd6" : "#e8ecf4") : null;
-  return dx <= 2 && dy <= 2 ? (z === 13 ? "#9fd0ff" : "#7fb8ec") : null;
-});
-
-/** A paper bin: an open box, dark inside, with a rolled rim. */
-export const BIN = makeModel(6, 6, 7, (x, y, z) => {
-  if (x < 0 || x > 5 || y < 0 || y > 5) return null;
-  if (z === 6) {
-    if (x === 0 || x === 5 || y === 0 || y === 5) return "#8a93a8";
     return null;
-  }
-  if (z === 0) return "#3a3f55";
-  if (x === 0 || x === 5 || y === 0 || y === 5) return z % 2 ? "#565d75" : "#6b7488";
-  return z === 1 ? "#10131c" : null;
-});
-
-/** The agent's robot: a wide screen head on a small body on wheels, facing away from the viewer (+y is its back). */
-export const ROBOT = makeModel(9, 5, 13, (x, y, z) => {
-  // Wheels.
-  if (z < 2) return (x === 2 || x === 6) && y >= 1 && y <= 3 ? "#252a38" : null;
-  // Body with a glowing chest light on the face (-y), and an arm either side.
-  if (z < 6) {
-    if ((x === 0 || x === 8) && y === 2) return z === 2 ? "#39c6ff" : z < 5 ? "#9fb2cc" : null;
-    if ((x === 1 || x === 7) && y === 2 && z === 4) return "#7d8496";
-    if (x < 2 || x > 6 || y < 1 || y > 3) return null;
-    if (y === 1 && x === 4 && z >= 3 && z <= 4) return "#8fe0ff";
-    return "#dfe6f2";
-  }
-  // Neck.
-  if (z === 6) return x === 4 && y === 2 ? "#565d75" : null;
-  // Head: wider than the body, a dark visor with two bright eyes on the face.
-  if (z < 11) {
-    if (x < 1 || x > 7) return null;
-    if (y === 0 && x >= 2 && x <= 6 && z >= 8 && z <= 9) return "#10131c";
-    if (y === 4 && x >= 3 && x <= 5 && z === 8) return "#9fb2cc";
-    return x === 1 || x === 7 ? "#9fb2cc" : "#e8eef7";
-  }
-  // A little antenna, red-tipped.
-  if (x === 4 && y === 2) return z === 11 ? "#8a93a8" : "#ff5a4a";
-  return null;
-});
-
-/** An office printer: a grey box with a dark slot on top and a paper tray at the front. */
-export const PRINTER = makeModel(9, 7, 7, (x, y, z) => {
-  if (x < 1 || x > 7 || y < 1 || y > 5) return null;
-  if (z < 5) {
-    if (y === 5 && z === 2 && x >= 2 && x <= 6) return PAPER;
-    if (y === 5 && z === 4 && x === 6) return "#7cc46a";
-    return z === 0 ? "#565d75" : (x + z) % 4 === 0 ? "#b8bfcc" : "#cfd4dc";
-  }
-  if (z === 5) return y === 3 && x >= 2 && x <= 6 ? DARK : "#9aa3b8";
-  return y <= 2 && x >= 2 && x <= 6 ? PAPER_D : null;
-});
-
-/** The office cat, a ginger tabby facing away from the viewer (+y is its tail). */
-export const CAT = makeModel(5, 5, 4, (x, y, z) => {
-  const fur = "#e08a3c", stripe = "#b0612a";
-  // Kept shallow: a stack turns depth into screen height, and a deep cat reads as a post.
-  if (z === 0) return (x === 1 || x === 3) && (y === 2 || y === 4) ? stripe : null;
-  if (y === 4 && x === 2 && z >= 1) return z === 3 ? stripe : fur;
-  if (y >= 2 && y <= 3 && x >= 1 && x <= 3 && z <= 1) return (x + z) % 2 ? fur : stripe;
-  if (y <= 1 && x >= 1 && x <= 3 && z >= 1 && z <= 2) {
-    if (y === 0 && z === 2 && (x === 1 || x === 3)) return "#2b2118";
-    return fur;
-  }
-  if (z === 3 && y === 1 && (x === 1 || x === 3)) return fur;
-  return null;
-});
-
-/** The cat asleep: a small curled ginger loaf. */
-export const CAT_ASLEEP = makeModel(5, 4, 2, (x, y, z) => {
-  const r = Math.hypot((x - 2) / 2.4, (y - 1.5) / 1.9);
-  if (r > 1) return null;
-  if (z === 1) return r < 0.75 ? ((x + y) % 2 ? "#e08a3c" : "#b0612a") : null;
-  return (x + y) % 3 === 0 ? "#b0612a" : "#e08a3c";
-});
-
-/** A ceramic planter trough with soil and tall snake-plant blades. */
-export const PLANTER_TALL = makeModel(9, 9, 15, (x, y, z) => {
-  // Trough: light ceramic walls with a pale rim.
-  if (z < 4) {
-    if (x === 0 || x === 8 || y === 0 || y === 8) return z === 3 ? "#eef1f6" : (x + y) % 2 ? "#cfd4dc" : "#c2c8d2";
-    return null;
-  }
-  // Soil just under the rim.
-  if (z === 4) return x >= 1 && x <= 7 && y >= 1 && y <= 7 ? "#4a3524" : null;
-  // Snake-plant blades: columns of banded green at scattered spots, uneven heights.
-  const blade = (bx: number, by: number, h: number) => (x === bx && y === by && z >= 5 && z < 5 + h);
-  const blades: [number, number, number][] = [[2, 3, 7], [3, 5, 9], [4, 2, 6], [5, 5, 8], [6, 3, 9], [3, 6, 5], [6, 6, 6]];
-  for (const [bx, by, h] of blades) {
-    if (blade(bx, by, h)) {
-      if (z === 5 + h - 1) return "#8fd694"; // pale new tip
-      return (z + bx) % 3 === 0 ? "#5fb86a" : "#2f7a3e"; // banded leaf
-    }
-  }
-  // A low bushy filler around the blades' feet.
-  if (z === 5 && ((x === 2 && y === 5) || (x === 5 && y === 3))) return "#3f8a4a";
-  return null;
-});
+  },
+  OFFICE_STYLE,
+);
 
 /**
- * A bonsai on a low wooden stand: a shallow glazed pot, a trunk that twists as it climbs, and flat
- * foliage pads. Kept to 12 layers so it stands lower than the snake-plant.
+ * 2x-density person (18×8×H), facing away from the viewer (-y forward).
+ * Includes shoes, trousers, collared shirt with belt & sleeves, neck, ears,
+ * eyes on face, and styled hair (short, long, bald with fringe, or cap with visor).
  */
-export const PLANTER_BONSAI = makeModel(9, 9, 13, (x, y, z) => {
-  // Stand: four dark legs, then a slab.
-  if (z < 2) return (x === 1 || x === 7) && (y === 2 || y === 6) ? "#3a2a1e" : null;
-  if (z === 2) return x >= 1 && x <= 7 && y >= 2 && y <= 6 ? ((x + y) % 2 ? "#6b4a30" : "#5c3f28") : null;
-  // A shallow glazed pot, wider than deep, with a pale rim.
-  if (z === 3 || z === 4) {
-    const wall = x === 2 || x === 6 || y === 3 || y === 5;
-    if (x >= 2 && x <= 6 && y >= 3 && y <= 5 && wall) return z === 4 ? "#8aa0bd" : "#4f6380";
-    if (z === 4 && x >= 3 && x <= 5 && y === 4) return "#6f8a4a"; // moss
-    return null;
-  }
-  // The trunk climbs and twists: left, then across to the right, then back to the crown.
-  const trunk: Record<number, number> = { 5: 4, 6: 3, 7: 3, 8: 4, 9: 5, 10: 5, 11: 4 };
-  if (trunk[z] !== undefined && x === trunk[z] && y === 4) return z % 2 ? "#7a5a3e" : "#5e4530";
-  // Branches out to the pads.
-  if (z === 6 && y === 4 && (x === 2 || x === 1)) return "#5e4530";
-  if (z === 9 && y === 4 && (x === 6 || x === 7)) return "#5e4530";
-  // Flat cloud pads: low left, middle right, crown on top, each a light top over a dark underside.
-  const pad = (cx: number, pz: number, r: number) => (z === pz || z === pz + 1) && Math.hypot(x - cx, (y - 4) * 1.3) <= r;
-  for (const [cx, pz, r] of [[1.3, 7, 1.5], [7, 10, 1.5], [4, 12, 2]] as const) {
-    if (pad(cx, pz, r)) return z === pz ? "#2f6a32" : (x + y) % 3 === 0 ? "#9bd075" : "#4f9a46";
-  }
-  return null;
-});
+export function buildPerson(look: Look, sitting: boolean): Model {
+  const legs = sitting ? 2 : 8;
+  const body = legs + 8;
+  const H = body + 8;
+  const { style } = look;
+  return makeModel(
+    18,
+    8,
+    H,
+    (x, y, z) => {
+      if (z < legs) {
+        if (sitting) return null;
+        const leftLeg = x >= 5 && x <= 7;
+        const rightLeg = x >= 10 && x <= 12;
+        if (!(leftLeg || rightLeg) || y < 2 || y > 5) return null;
+        if (z <= 1) return "#1f2330"; // shoes
+        return "#2e3548"; // trousers
+      }
 
-/** A low planter with a bushy pothos mound spilling over the rim. */
-export const PLANTER_BUSH = makeModel(9, 9, 10, (x, y, z) => {
-  if (z < 4) {
-    if (x === 0 || x === 8 || y === 0 || y === 8) return z === 3 ? "#eef1f6" : (x + y) % 2 ? "#cfd4dc" : "#c2c8d2";
+      if (z < body) {
+        const bz = z - legs;
+        // Long hair cascading over back of shoulders.
+        if (style === "long" && y === 5 && bz >= 4 && x >= 6 && x <= 11) return look.hair;
+        // Belt at waist.
+        if (bz === 0 && x >= 5 && x <= 12 && y >= 2 && y <= 5) return "#252a38";
+        // Torso.
+        if (x >= 5 && x <= 12 && y >= 2 && y <= 5) {
+          if (bz === 7 && y <= 3 && x >= 7 && x <= 10) return look.skin; // open collar
+          return look.shirt;
+        }
+        // Arms & hands at sides.
+        const arm = x >= 3 && x <= 4 || x >= 13 && x <= 14;
+        if (arm && y >= 2 && y <= 5) {
+          if (bz <= 2) return look.skin;
+          if (bz <= 7) return look.shirt;
+        }
+        return null;
+      }
+
+      const hz = z - body;
+      // Neck + draping hair.
+      if (hz === 0) {
+        if (style === "long" && y === 5 && x >= 6 && x <= 11) return look.hair;
+        if (x >= 7 && x <= 10 && y >= 2 && y <= 4) return style === "long" && y === 4 ? look.hair : look.skin;
+        return null;
+      }
+
+      if (hz >= 1 && hz <= 7) {
+        // Cap visor jutting forward at -y.
+        if (style === "cap" && hz === 5 && y === 0 && x >= 6 && x <= 11) return look.cap ?? look.hair;
+        if (x < 5 || x > 12 || y < 1 || y > 5) return null;
+
+        // Top crown narrowing.
+        if (hz === 7) {
+          if (x < 6 || x > 11 || y < 2 || y > 4) return null;
+          if (style === "cap") return look.cap ?? look.hair;
+          if (style === "bald") return look.skin;
+          return look.hair;
+        }
+        if (hz === 6) {
+          if (x < 5 || x > 12 || y < 1 || y > 5) return null;
+          if ((x === 5 || x === 12) && (y === 1 || y === 5)) return null;
+          if (style === "cap") return look.cap ?? look.hair;
+          if (style === "bald") return look.skin;
+          return look.hair;
+        }
+        // Cap dome down to hz = 4.
+        if (style === "cap" && hz >= 4) {
+          if (hz === 4 && y === 1) return look.skin;
+          return look.cap ?? look.hair;
+        }
+        // Ears at middle-sides.
+        if ((x === 4 || x === 13) && (y === 2 || y === 3) && hz >= 2 && hz <= 3) return look.skin;
+        // Back & sides of head.
+        if (y >= 2) {
+          if (style === "bald") return hz <= 2 && y >= 4 ? look.hair : look.skin;
+          if (y === 5 && (x === 5 || x === 12) && hz === 1) return null;
+          return look.hair;
+        }
+        // Face at y = 1.
+        if (y === 1) {
+          if (hz === 5 && (x >= 6 && x <= 11)) return style === "bald" ? look.skin : look.hair;
+          if (hz === 3 && (x === 6 || x === 7 || x === 10 || x === 11)) return x === 7 || x === 10 ? "#1a1f2e" : look.skin;
+          return look.skin;
+        }
+      }
+      return null;
+    },
+    OFFICE_STYLE,
+  );
+}
+
+/** 2x-density espresso station (16×12×24): timber/charcoal bar cabinet, steel brewer, drip tray, steaming mug, and bean hopper. */
+export const COFFEE = makeModel(
+  16,
+  12,
+  24,
+  (x, y, z) => {
+    if (x < 1 || x > 14 || y < 1 || y > 10) return null;
+    // Lower espresso cabinet (z < 12).
+    if (z < 12) {
+      if (z === 11) return "#c99a66";
+      if (y === 10 && z >= 4 && z <= 9 && x >= 3 && x <= 12) {
+        if (z === 5 && x >= 6 && x <= 8) return "#f3eedf"; // stacked saucers/mug niche
+        return "#252a38";
+      }
+      return x === 1 || x === 14 ? "#4e3420" : "#5e432b";
+    }
+    // Machine body (z = 12..21).
+    if (z < 22) {
+      if (x < 2 || x > 13 || y < 2 || y > 9) return null;
+      // Open brew alcove on front (+y).
+      if (y >= 8 && z >= 13 && z <= 17 && x >= 4 && x <= 11) {
+        if (z === 13 && y === 8 && x >= 6 && x <= 8) return "#f3eedf"; // mug on drip tray
+        if (z === 17 && x === 7 && y === 8) return CHROME; // grouphead
+        if (z === 17 && x >= 8 && x <= 10 && y === 9) return "#202532"; // portafilter handle
+        return null;
+      }
+      if (y === 9 && z === 19 && x === 11) return "#ff5a4a"; // status LED
+      if (y === 9 && z === 19 && x >= 4 && x <= 6) return CHROME; // steam knob
+      return z === 12 || z === 21 ? CHROME : "#3e4558";
+    }
+    // Bean hopper on top.
+    if (x >= 5 && x <= 10 && y >= 3 && y <= 7) {
+      if (z === 23 && (x === 5 || x === 10)) return null;
+      return "#5a2e1a";
+    }
     return null;
-  }
-  if (z === 4) return x >= 1 && x <= 7 && y >= 1 && y <= 7 ? "#4a3524" : null;
-  // Mound shrinking with height, heart-leaf greens with pale new growth on top.
-  const dx = x - 4, dy = y - 4.5;
-  const r = Math.hypot(dx, dy);
-  if (z >= 5 && r <= 4.2 - (z - 5) * 0.9) {
-    if (z >= 7 && (x * 3 + y * 5) % 3 === 0) return "#a8e05f";
-    return (x * 5 + y * 3 + z * 7) % 4 === 0 ? "#2f7a3e" : "#48a957";
-  }
-  // A vine spilling over the front rim.
-  if (x >= 3 && x <= 5 && y === 8 && (z === 4 || z === 5)) return z === 5 ? "#48a957" : "#2f7a3e";
-  return null;
-});
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density water cooler (12×12×28): recessed tap alcove, red/blue taps, side cup sleeve, and translucent ribbed water bottle. */
+export const COOLER = makeModel(
+  12,
+  12,
+  28,
+  (x, y, z) => {
+    const dx = Math.abs(x - 5.5);
+    const dy = Math.abs(y - 5.5);
+    // Cabinet (z < 15).
+    if (z < 15) {
+      if (dx > 4.6 || dy > 4.6) {
+        // Side cup dispenser cylinder.
+        if (x === 11 && y >= 5 && y <= 7 && z >= 7 && z <= 13) return "#cfd6e4";
+        return null;
+      }
+      if (y >= 8 && z >= 9 && z <= 13 && x >= 3 && x <= 8) {
+        if (z === 9) return "#4a5370"; // drip grill
+        if (z === 13 && x === 4) return "#d9483b"; // hot tap
+        if (z === 13 && x === 7) return "#5b8dd6"; // cold tap
+        return null;
+      }
+      return z === 14 ? "#f4f6fa" : "#e3e8f2";
+    }
+    // Bottle neck collar.
+    if (z === 15) return dx <= 2.2 && dy <= 2.2 ? "#c7d4e6" : null;
+    // Ribbed translucent sky-blue 5-gallon jug.
+    const radius = z >= 26 ? 2.4 : z === 25 ? 3.4 : 4.0;
+    if (dx <= radius && dy <= radius && !(dx > radius - 0.8 && dy > radius - 0.8)) {
+      if (z === 19 || z === 22) return "#5fa3df"; // jug rib
+      if (x <= 3 && y <= 4) return "#bde2ff"; // specular glass glint
+      return "#88c2f2";
+    }
+    return null;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density ribbed metal wastebasket (12×12×14) with rolled rim and interior paper edge. */
+export const BIN = makeModel(
+  12,
+  12,
+  14,
+  (x, y, z) => {
+    const pad = z < 4 ? 1 : 0;
+    const min = pad, max = 11 - pad;
+    if (x < min || x > max || y < min || y > max) return null;
+    if (z === 0) return "#363c50";
+    if (z === 13) {
+      if (x === min || x === max || y === min || y === max) return CHROME;
+      return null;
+    }
+    if (x === min || x === max || y === min || y === max) {
+      return z % 2 ? "#5a637a" : "#707a94";
+    }
+    if (z <= 3 && x >= 4 && x <= 7 && y >= 4 && y <= 7) {
+      return (x + y + z) % 3 === 0 ? PAPER_D : "#141824";
+    }
+    return z === 1 ? "#10131c" : null;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density multi-tray office printer (18×14×14) with paper drawers, output slot, and status LED. */
+export const PRINTER = makeModel(
+  18,
+  14,
+  14,
+  (x, y, z) => {
+    if (x < 1 || x > 16 || y < 2 || y > 11) return null;
+    if (z < 10) {
+      if (z === 0) return "#4a5166";
+      // Front trays + controls (+y).
+      if (y === 11) {
+        if ((z === 2 || z === 5) && x >= 4 && x <= 13) return PAPER;
+        if (z === 8 && x === 14) return "#7cc46a"; // power LED
+        if (z === 8 && x >= 4 && x <= 7) return DARK; // mini LCD
+      }
+      return (x + z) % 5 === 0 ? "#bec5d4" : "#d8dde8";
+    }
+    // Top flatbed / output bay.
+    if (z === 10 || z === 11) {
+      if (y === 6 && x >= 4 && x <= 13) return DARK;
+      return z === 11 ? "#c7cdd9" : "#9aa3b8";
+    }
+    // Rear document feeder with fresh paper sheet.
+    if (y <= 4 && x >= 4 && x <= 13) return z === 13 ? PAPER : PAPER_D;
+    return null;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density Cairn helper robot (18×10×26): dual wheels, pearl shell, titanium trim, cyan core, wide visor head, and red-tipped antenna. */
+export const ROBOT = makeModel(
+  18,
+  10,
+  26,
+  (x, y, z) => {
+    // Twin wheel pods.
+    if (z < 4) {
+      if ((x >= 4 && x <= 6 || x >= 11 && x <= 13) && y >= 2 && y <= 7) {
+        if (z === 0 && (y === 2 || y === 7)) return null;
+        return DARK;
+      }
+      return null;
+    }
+    // Rounded chassis & articulated arms.
+    if (z < 12) {
+      if ((x <= 2 || x >= 15) && y >= 4 && y <= 5 && z >= 4 && z <= 10) {
+        return z <= 5 ? "#39c6ff" : "#8f9eb8";
+      }
+      if ((x === 3 || x === 14) && y >= 4 && y <= 5 && z >= 7 && z <= 9) return "#6b7488";
+      if (x < 4 || x > 13 || y < 2 || y > 7) return null;
+      if ((x === 4 || x === 13) && (y === 2 || y === 7)) return null;
+      if (y === 2 && x >= 8 && x <= 9 && z >= 6 && z <= 8) return "#8fe0ff";
+      return z === 11 ? "#c6d2e4" : "#e6edf7";
+    }
+    // Neck servo column.
+    if (z === 12 || z === 13) return x >= 7 && x <= 10 && y >= 4 && y <= 5 ? "#5a637a" : null;
+    // Wide rounded visor head.
+    if (z >= 14 && z <= 22) {
+      if (x < 2 || x > 15 || y < 1 || y > 8) return null;
+      if ((x === 2 || x === 15) && (y === 1 || y === 8 || z === 14 || z === 22)) return null;
+      // Front visor (-y).
+      if (y === 1 && x >= 4 && x <= 13 && z >= 16 && z <= 20) return "#101420";
+      // Rear titanium cooling grille (+y).
+      if (y === 8 && x >= 6 && x <= 11 && z >= 16 && z <= 19) return z % 2 ? "#7f8da6" : "#a8b6cc";
+      return x <= 3 || x >= 14 ? "#a8b6cc" : "#eef3fa";
+    }
+    // Antenna & glowing indicator tip.
+    if (x >= 8 && x <= 9 && y >= 4 && y <= 5) {
+      if (z === 23) return "#8a93a8";
+      if (z >= 24) return "#ff5a4a";
+    }
+    return null;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density standing/prowling ginger tabby cat (10×10×8). */
+export const CAT = makeModel(
+  10,
+  10,
+  8,
+  (x, y, z) => {
+    const fur = "#e08a3c";
+    const stripe = "#ad5c24";
+    const cream = "#f4dfc0";
+    // Four paws with cream tips.
+    if (z <= 1) {
+      if ((x >= 2 && x <= 3 || x >= 6 && x <= 7) && (y >= 2 && y <= 3 || y >= 6 && y <= 7)) {
+        return z === 0 ? cream : stripe;
+      }
+      return null;
+    }
+    // Upright curved tail (+y rear).
+    if (y >= 8 && x >= 4 && x <= 5 && z >= 2) {
+      if (z <= 6 || y === 9) return z % 2 ? stripe : fur;
+    }
+    // Torso (y = 3..7).
+    if (y >= 3 && y <= 7 && x >= 2 && x <= 7 && z >= 2 && z <= 4) {
+      if (y === 3 && x >= 4 && x <= 5 && z === 2) return cream;
+      return (x + y + z) % 3 === 0 ? stripe : fur;
+    }
+    // Head (-y front) & pink-lined ears.
+    if (y <= 3 && x >= 2 && x <= 7 && z >= 3 && z <= 6) {
+      if (z === 6) {
+        if ((x === 2 || x === 3 || x === 6 || x === 7) && (y === 2 || y === 3)) {
+          return y === 2 && (x === 3 || x === 6) ? "#f0a0a8" : fur;
+        }
+        return null;
+      }
+      if (y === 0 && z === 4 && (x === 3 || x === 6)) return "#241a12";
+      if (y === 0 && z === 3 && x >= 4 && x <= 5) return cream;
+      return fur;
+    }
+    return null;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density sleeping ginger tabby loaf (10×8×4). */
+export const CAT_ASLEEP = makeModel(
+  10,
+  8,
+  4,
+  (x, y, z) => {
+    const r = Math.hypot((x - 4.5) / 4.6, (y - 3.5) / 3.4);
+    if (r > 1) return null;
+    if (z >= 2 && r > 0.72) return null;
+    if (z === 3 && r > 0.45) return null;
+    if (x >= 7 && y >= 3 && y <= 5 && z === 1) return "#f4dfc0";
+    return (x + y + z) % 3 === 0 ? "#ad5c24" : "#e08a3c";
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density tall ceramic planter (18×18×30) with fluted trough, rich soil, and variegated snake-plant blades. */
+export const PLANTER_TALL = makeModel(
+  18,
+  18,
+  30,
+  (x, y, z) => {
+    // Ceramic pot (z = 0..7).
+    if (z < 8) {
+      if (z === 7) {
+        if (x === 0 || x === 17 || y === 0 || y === 17 || x === 1 || x === 16 || y === 1 || y === 16) return "#eef1f6";
+        return null;
+      }
+      if (x === 0 || x === 17 || y === 0 || y === 17) {
+        if ((x === 0 || x === 17) && (y === 0 || y === 17)) return null;
+        return x % 2 === 0 || y % 2 === 0 ? "#d2d8e2" : "#bfc6d4";
+      }
+      return null;
+    }
+    // Potting soil (z = 8).
+    if (z === 8) return x >= 2 && x <= 15 && y >= 2 && y <= 15 ? "#4a3524" : null;
+    // Variegated snake-plant blades (clusters tapering near top).
+    const blades: [number, number, number, number][] = [
+      [4, 6, 16, 2],
+      [7, 10, 20, 2],
+      [9, 4, 14, 2],
+      [11, 10, 18, 2],
+      [13, 6, 19, 2],
+      [6, 13, 12, 2],
+      [12, 13, 15, 2],
+      [9, 8, 21, 2],
+    ];
+    for (const [bx, by, h, w] of blades) {
+      const zz = z - 9;
+      if (zz >= 0 && zz < h && x >= bx && x < bx + w - (zz > h - 4 ? 1 : 0) && (y === by || (zz < h - 3 && y === by + 1))) {
+        if (zz >= h - 2) return "#a8e67a";
+        if (x === bx && zz % 4 === 0) return "#79c972";
+        return (zz + bx) % 3 === 0 ? "#4ba658" : "#2d753b";
+      }
+    }
+    // Base filler leaves.
+    if (z >= 9 && z <= 10 && ((x >= 5 && x <= 7 && y === 9) || (x >= 10 && x <= 12 && y === 7))) return "#3f8a4a";
+    return null;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density bonsai on walnut stand (18×18×26): stand, glazed pot, moss bed, gnarled trunk, and 3-tone foliage pads. */
+export const PLANTER_BONSAI = makeModel(
+  18,
+  18,
+  26,
+  (x, y, z) => {
+    // Walnut stand (z = 0..4).
+    if (z < 4) {
+      if ((x >= 2 && x <= 3 || x >= 14 && x <= 15) && (y >= 4 && y <= 5 || y >= 12 && y <= 13)) return "#3a291c";
+      return null;
+    }
+    if (z === 4 || z === 5) {
+      return x >= 2 && x <= 15 && y >= 4 && y <= 13 ? (x % 3 === 0 ? "#7a5436" : "#5e3f27") : null;
+    }
+    // Glazed shallow pot (z = 6..9).
+    if (z >= 6 && z <= 9) {
+      const wall = x === 4 || x === 13 || y === 6 || y === 11;
+      if (x >= 4 && x <= 13 && y >= 6 && y <= 11 && wall) return z === 9 ? "#98aec9" : "#4f6380";
+      if (z === 9 && x >= 5 && x <= 12 && y >= 7 && y <= 10) return "#6b8a42";
+      return null;
+    }
+    // Gnarled trunk & branches.
+    const trunk: Record<number, number> = {
+      10: 8, 11: 7, 12: 6, 13: 6, 14: 7, 15: 8, 16: 9, 17: 10, 18: 10, 19: 9, 20: 9, 21: 8,
+    };
+    if (trunk[z] !== undefined && x >= trunk[z] && x <= trunk[z] + 1 && y >= 8 && y <= 9) {
+      return z % 2 ? "#7a5a3e" : "#5a422d";
+    }
+    if ((z === 12 || z === 13) && y >= 8 && y <= 9 && x >= 3 && x <= 6) return "#5a422d";
+    if ((z === 18 || z === 19) && y >= 8 && y <= 9 && x >= 11 && x <= 14) return "#5a422d";
+
+    // Foliage cloud pads.
+    const pad = (cx: number, pz: number, r: number) => (z >= pz && z <= pz + 3) && Math.hypot(x - cx, (y - 8.5) * 1.25) <= r;
+    for (const [cx, pz, r] of [
+      [3.5, 13, 3.0],
+      [13.8, 19, 3.1],
+      [8.5, 22, 4.0],
+    ] as const) {
+      if (pad(cx, pz, r)) {
+        if (z === pz) return "#27592c";
+        if (z >= pz + 2) return (x + y) % 3 === 0 ? "#a4d878" : "#6ab553";
+        return "#438a3f";
+      }
+    }
+    return null;
+  },
+  OFFICE_STYLE,
+);
+
+/** 2x-density bushy pothos planter (18×18×20): fluted ceramic trough with cascading heart-leaf vines over the front rim. */
+export const PLANTER_BUSH = makeModel(
+  18,
+  18,
+  20,
+  (x, y, z) => {
+    if (z < 8) {
+      if (z === 7) {
+        if (x === 0 || x === 17 || y === 0 || y === 17 || x === 1 || x === 16 || y === 1 || y === 16) return "#eef1f6";
+        return null;
+      }
+      if (x === 0 || x === 17 || y === 0 || y === 17) {
+        if ((x === 0 || x === 17) && (y === 0 || y === 17)) return null;
+        return x % 2 === 0 || y % 2 === 0 ? "#d2d8e2" : "#bfc6d4";
+      }
+      return null;
+    }
+    if (z === 8) return x >= 2 && x <= 15 && y >= 2 && y <= 15 ? "#4a3524" : null;
+    // Lush mound shrinking slightly toward crown.
+    const dx = x - 8.5, dy = y - 9.0;
+    const r = Math.hypot(dx, dy);
+    if (z >= 9 && r <= 8.2 - (z - 9) * 0.9) {
+      if (z >= 14 && (x * 3 + y * 5) % 3 === 0) return "#a8e05f";
+      return (x * 5 + y * 3 + z * 7) % 4 === 0 ? "#2d753b" : "#48a957";
+    }
+    // Cascading trailing vines over front rim.
+    if (y === 16 && x >= 6 && x <= 11 && z >= 6 && z <= 10) return z >= 9 ? "#5cb86a" : "#2d753b";
+    if (y === 17 && x >= 7 && x <= 10 && z >= 4 && z <= 7) return "#48a957";
+    return null;
+  },
+  OFFICE_STYLE,
+);

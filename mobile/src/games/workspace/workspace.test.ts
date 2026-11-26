@@ -11,7 +11,7 @@ import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
 import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, lookFor, OfficeSim, PARTY_FRAMES, seasonAt } from "@cairn/shared/arcade/workspace/sim";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
-import { PLANTER_BUSH, PLANTER_TALL } from "@cairn/shared/arcade/workspace/models";
+import { PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL } from "@cairn/shared/arcade/workspace/models";
 
 const NOW = new Date(2026, 10, 25, 11, 30);
 const clock = () => NOW;
@@ -570,10 +570,10 @@ describe("the week wall", () => {
     expect(days.flatMap((d) => d.cards.map((c) => c.title))).not.toContain("NONE");
     // The past-due card is overdue but its day is off the wall, so only the tray has it.
     expect(overdue.map((c) => c.title)).toEqual(["PAST"]);
-    // A past-due card inside the week shows in both.
+    // A past-due card inside the week shows in the overdue tray only (no duplicate pin on the weekday column).
     const ps2 = [project("a", [dated("mon", "2026-11-23")])];
     const w2 = bucketWeek(ps2, today());
-    expect(w2.days.find((d) => d.key === "2026-11-23")!.cards.map((c) => c.title)).toEqual(["MON"]);
+    expect(w2.days.find((d) => d.key === "2026-11-23")!.cards).toEqual([]);
     expect(w2.overdue.map((c) => c.title)).toEqual(["MON"]);
   });
 
@@ -750,18 +750,19 @@ describe("idle polish", () => {
     expect(s.floor.plants).toHaveLength(7);
   });
 
-  it("builds office planters: a ceramic trough with soil and leaves", () => {
+  it("builds office planters: 2x ceramic troughs with soil, bonsai, and variegated leaves", () => {
     for (const m of [PLANTER_TALL, PLANTER_BUSH]) {
-      // makeModel pads a pixel border around the 9x9 footprint.
-      expect([m.w, m.d]).toEqual([11, 11]);
+      // makeModel pads a 1px border around the 18x18 2x-density footprint.
+      expect([m.w, m.d]).toEqual([20, 20]);
       const alpha = (layer: number, x: number, y: number) => m.layers[layer][((y + 1) * m.w + (x + 1)) * 4 + 3];
-      // Ceramic rim around the soil line.
-      expect(alpha(3, 0, 4)).not.toBe(0);
-      // Soil inside at z=4 and leaves above it.
-      expect(alpha(4, 4, 4)).toBe(255);
-      const leaves = m.layers.slice(5).some((l) => l.some((v, i) => i % 4 === 3 && v > 0));
+      // Fluted ceramic rim around the soil line.
+      expect(alpha(7, 0, 8)).not.toBe(0);
+      // Soil inside at z=8 and leaves above it.
+      expect(alpha(8, 8, 8)).toBe(255);
+      const leaves = m.layers.slice(9).some((l) => l.some((v, i) => i % 4 === 3 && v > 0));
       expect(leaves).toBe(true);
     }
+    expect([PLANTER_BONSAI.w, PLANTER_BONSAI.d]).toEqual([20, 20]);
     expect(PLANTER_TALL.h).toBeGreaterThan(PLANTER_BUSH.h);
   });
 });
@@ -1236,5 +1237,108 @@ describe("office life", () => {
       for (const w of f.windows) expect(w.x).toBeGreaterThan(f.lightSwitch.x + f.lightSwitch.w);
       for (const d of f.desks) expect(inRect(d.hit, f.printer.x, f.printer.y)).toBe(false);
     }
+  });
+
+  it("keys CONTRACTOR workers per desk so unassigned projects never collide", () => {
+    const ps = [
+      project("alpha", [card("a1", "doing", null)]),
+      project("beta", [card("b1", "doing", null)]),
+    ];
+    const s = sim(office(ps));
+    expect(s.workers.size).toBe(2);
+    const w0 = [...s.workers.values()].find((w) => w.desk === 0)!;
+    const w1 = [...s.workers.values()].find((w) => w.desk === 1)!;
+    expect(w0.holder).toBe(CONTRACTOR);
+    expect(w1.holder).toBe(CONTRACTOR);
+    expect(s.cardsOf(w0.holder, w0.desk).map((x) => x.c.id)).toEqual(["a1"]);
+    expect(s.cardsOf(w1.holder, w1.desk).map((x) => x.c.id)).toEqual(["b1"]);
+  });
+
+  it("populates ambient workers when a workspace has only backlog tasks or notes", () => {
+    const ps = [
+      project("a", [card("1", "backlog", "SAM"), card("2", "review", null)], 2),
+      project("b", [], 3),
+    ];
+    const s = sim(office(ps));
+    expect(s.workers.size).toBe(2);
+    expect(s.workers.get("SAM")?.desk).toBe(0);
+    expect([...s.workers.values()].some((w) => w.desk === 1 && w.holder === CONTRACTOR)).toBe(true);
+  });
+
+  it("shows a readable 3-day Week Wall on narrow screens and steps cleanly across days", () => {
+    const wed = new Date(2026, 10, 25, 11, 30);
+    const s = new OfficeSim({
+      width: 225,
+      height: 320,
+      hud: NO_HUD,
+      inputMode: "touch",
+      office: office([project("a", [{ ...card("mon", "backlog"), dueKey: "2026-11-23" }, { ...card("fri", "backlog"), dueKey: "2026-11-27" }])]),
+      clock: () => wed,
+      seed: 3,
+    });
+    s.setWeek(true);
+    expect(s.weekView?.narrow).toBe(true);
+    expect(s.weekView?.cols).toHaveLength(3);
+    expect(s.weekView!.cols[0].rect.w).toBeGreaterThanOrEqual(65);
+    expect(s.weekView?.tray.pins.map((p) => p.ref.id)).toEqual(["mon"]);
+    expect(s.weekView?.cols.flatMap((c) => c.pins)).toEqual([]);
+
+    const startKey = s.weekView!.cols[0].key;
+    s.down(s.nextBtn.x + 2, s.nextBtn.y + 2);
+    expect(s.weekView!.cols[0].key).not.toBe(startKey);
+    expect(s.hint).not.toContain("C:");
+  });
+
+  it("persists cairn.best from spec and marks bestDirty on new records", () => {
+    const s = new OfficeSim({ width: 480, height: 320, hud: NO_HUD, inputMode: "pointer", office: crew(), clock: noon, best: 7 });
+    expect(s.cairn.best).toBe(7);
+    expect(s.best).toBe(7);
+    expect(s.bestDirty).toBe(false);
+    s.cairn.stones = 7;
+    s.addStone();
+    expect(s.cairn.best).toBe(8);
+    expect(s.best).toBe(8);
+    expect(s.bestDirty).toBe(true);
+    s.setBest(9);
+    expect(s.cairn.best).toBe(9);
+    expect(s.bestDirty).toBe(false);
+  });
+
+  it("keeps painter draw calls under 200 per frame with baked wall and sand garden", () => {
+    let calls = 0;
+    const bump = () => {
+      calls++;
+    };
+    const backend: PixelBackend<unknown, number> = {
+      createSurface(width, height): PixelSurface<unknown, number> {
+        let w = width, h = height;
+        return {
+          get W() { return w; },
+          get H() { return h; },
+          resize(nw, nh) { w = nw; h = nh; },
+          clear: bump,
+          snapshot() { return calls; },
+          toImage() { return null; },
+          drawRect: bump,
+          drawStrokeRect: bump,
+          drawCircle: bump,
+          drawLine: bump,
+          drawImage: bump,
+          drawImageRect: bump,
+          drawTintedImage: bump,
+          drawSprite: bump,
+          drawStack: bump,
+          drawShadow: bump,
+          drawGlyphs: bump,
+          clipRect(_x, _y, _w, _h, fn) { fn(); },
+        };
+      },
+      makeImage: () => ({}),
+      makeAtlas: (model) => ({ model, image: {}, shadow: {} }),
+    };
+    const s = new OfficeSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "touch", office: DEMO_OFFICE, clock: noon, seed: 3 });
+    const r = new OfficeRenderer(backend, s);
+    r.draw();
+    expect(calls).toBeLessThan(200);
   });
 });

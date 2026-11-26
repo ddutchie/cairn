@@ -49,6 +49,9 @@ export type HairStyle = "short" | "long" | "bald" | "cap";
 /** One string per look, for model caches and telling looks apart. */
 export const lookKey = (l: Look) => `${l.shirt}|${l.hair}|${l.skin}|${l.style}|${l.cap ?? ""}`;
 
+/** Worker Map key: named people stay global; contractors are keyed per desk so unassigned desks never collide. */
+export const workerKey = (holder: string, deskIndex: number): string => (holder === CONTRACTOR ? `${CONTRACTOR}#${deskIndex}` : holder);
+
 export interface Worker {
   holder: string;
   look: Look;
@@ -407,6 +410,8 @@ export class OfficeSim {
   week = false;
   weekDays: WeekDay[] = [];
   weekView: WeekView | null = null;
+  /** Visible day offset inside the week when narrow screens show 3 days at a time. */
+  weekDayOffset = 0;
   /** The week the wall shows; paging never moves today. */
   weekAnchor!: Date;
   /** Crumpled paper balls in flight or on the floor. */
@@ -422,6 +427,8 @@ export class OfficeSim {
   decor = new Set<string>();
   /** Set when a refresh unlocks new decor; the host saves `decor` and clears it. */
   decorDirty = false;
+  /** Set when `cairn.best` rises; the host saves `best` and clears it. */
+  bestDirty = false;
   /** The big pixel clock overlay (tap the wall clock). */
   clockOpen = false;
   /** When the overlay opened and closed, for its zoom out of the wall clock and back. */
@@ -504,6 +511,8 @@ export class OfficeSim {
     this.clock = spec.clock ?? (() => new Date());
     this.weekAnchor = this.clock();
     this.decor = new Set(spec.decor ?? []);
+    if (spec.best && spec.best > this.cairn.best) this.cairn.best = Math.floor(spec.best);
+    this.best = this.cairn.best;
     this.tickClock();
     this.layout();
     this.wasNight = this.night;
@@ -588,6 +597,14 @@ export class OfficeSim {
     this.decor = new Set(ids);
     this.decorDirty = false;
     this.layout();
+  }
+
+  /** Replace the persisted cairn height record (host load / workspace switch). */
+  setBest(n: number): void {
+    const v = Math.max(this.cairn.stones, Math.floor(n || 0));
+    this.cairn.best = v;
+    this.best = v;
+    this.bestDirty = false;
   }
 
   get projects(): OfficeProject[] {
@@ -787,30 +804,62 @@ export class OfficeSim {
     const projects = this.data.demo ? withDemoDates(this.projects, today) : this.projects;
     const { days, overdue } = bucketWeek(projects, today, this.weekAnchor);
     this.weekDays = days;
-    this.weekView = layoutWeek(days, overdue, this.area);
+    this.weekView = layoutWeek(days, overdue, this.area, this.weekDayOffset);
+    this.weekDayOffset = this.weekView.dayOffset;
   }
 
   /** The week wall, or the office floor. Opening the wall returns to this week. */
   setWeek(on: boolean): void {
     if (this.focus !== null) return;
     this.week = on;
-    if (on) this.weekAnchor = this.clock();
+    if (on) {
+      this.weekAnchor = this.clock();
+      this.weekDayOffset = Math.max(0, Math.min(4, this.weekAnchor.getDay() - 1));
+    }
     this.bubble = null;
     this.hover = null;
     this.layout();
   }
 
-  /** Step the wall a week at a time (‹ › and arrow keys while it is open). */
+  /** Step the wall a week (or 3-day narrow slice) at a time (‹ › and arrow keys while it is open). */
   shiftWeek(d: number): void {
     const a = this.weekAnchor;
-    this.weekAnchor = new Date(a.getFullYear(), a.getMonth(), a.getDate() + d * 7);
+    if (this.weekView?.narrow) {
+      if (d > 0) {
+        if (this.weekDayOffset < 4) {
+          this.weekDayOffset = Math.min(4, this.weekDayOffset + 3);
+        } else {
+          this.weekAnchor = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7);
+          this.weekDayOffset = 0;
+        }
+      } else if (d < 0) {
+        if (this.weekDayOffset > 0) {
+          this.weekDayOffset = Math.max(0, this.weekDayOffset - 3);
+        } else {
+          this.weekAnchor = new Date(a.getFullYear(), a.getMonth(), a.getDate() - 7);
+          this.weekDayOffset = 4;
+        }
+      }
+    } else {
+      this.weekAnchor = new Date(a.getFullYear(), a.getMonth(), a.getDate() + d * 7);
+    }
     this.bubble = null;
     this.hover = null;
     this.layout();
   }
 
-  /** "NOV 22-28": the week on the wall, for the header. */
+  /** "NOV 22-28" (or 3-day slice on narrow screens): the week on the wall, for the header. */
   get weekLabel(): string {
+    if (this.weekView?.narrow && this.weekView.cols.length > 0) {
+      const parse = (k: string) => {
+        const [y, m, d] = k.split("-").map(Number);
+        return new Date(y, m - 1, d);
+      };
+      const s = parse(this.weekView.cols[0].key);
+      const e = parse(this.weekView.cols[this.weekView.cols.length - 1].key);
+      const sm = MONTHS[s.getMonth()], em = MONTHS[e.getMonth()];
+      return sm === em ? `${sm} ${s.getDate()}-${e.getDate()}` : `${sm} ${s.getDate()}-${em} ${e.getDate()}`;
+    }
     const [s, e] = [weekDates(this.weekAnchor)[0], weekDates(this.weekAnchor)[6]];
     const sm = MONTHS[s.getMonth()], em = MONTHS[e.getMonth()];
     return sm === em ? `${sm} ${s.getDate()}-${e.getDate()}` : `${sm} ${s.getDate()}-${em} ${e.getDate()}`;
@@ -853,14 +902,15 @@ export class OfficeSim {
           ];
       for (const [holder, spot] of places) {
         if (!holder) continue;
-        live.add(holder);
+        const wKey = workerKey(holder, d.index);
+        live.add(wKey);
         const home = spot === "seat" ? d.seat : d.side;
         // The room and this place in it: a desk can move without the room changing size.
         const at = `${key}@${home.x},${home.y}`;
-        let w = this.workers.get(holder);
+        let w = this.workers.get(wKey);
         if (!w) {
           w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", timer: this.sitTime(), tossIn: 400 + Math.floor(this.rnd() * 800), homeward: false, dx: 0, dy: -1, layoutKey: at, errand: null, via: null, say: null, late: night, hop: -999 };
-          this.workers.set(holder, w);
+          this.workers.set(wKey, w);
         }
         w.late = night;
         const moved = w.desk !== d.index || w.spot !== spot;
@@ -1204,7 +1254,11 @@ export class OfficeSim {
     const c = this.cairn;
     if (this.cairnBusy) return;
     c.stones = Math.min(CAIRN_MAX, c.stones + 1);
-    c.best = Math.max(c.best, c.stones);
+    if (c.stones > c.best) {
+      c.best = c.stones;
+      this.best = c.best;
+      this.bestDirty = true;
+    }
     c.placedAt = this.t;
     if (c.stones > CAIRN_SAFE) {
       c.swayAt = this.t;
@@ -2028,13 +2082,21 @@ export class OfficeSim {
     this.events.push({ k: "open", ref });
   }
 
-  /** Cards this person has in progress, across every project. */
-  cardsOf(holder: string) {
-    return this.projects.flatMap((p) => p.cards.filter((c) => c.zone === "doing" && (c.assignee ?? CONTRACTOR) === holder).map((c) => ({ c, p })));
+  /** Cards this person holds in progress (or open cards when staffed from backlog fallback). */
+  cardsOf(holder: string, deskIndex?: number) {
+    const scope = holder === CONTRACTOR && deskIndex !== undefined && this.projects[deskIndex] ? [this.projects[deskIndex]] : this.projects;
+    const doing = scope.flatMap((p) => p.cards.filter((c) => c.zone === "doing" && (c.assignee ?? CONTRACTOR) === holder).map((c) => ({ c, p })));
+    if (doing.length > 0) return doing;
+    const fallbackScope = deskIndex !== undefined && this.projects[deskIndex] ? [this.projects[deskIndex]] : scope;
+    return fallbackScope.flatMap((p) =>
+      p.cards
+        .filter((c) => c.zone !== "done" && (holder === CONTRACTOR ? !c.assignee || c.zone !== "doing" : c.assignee === holder))
+        .map((c) => ({ c, p })),
+    );
   }
 
   private openBubble(w: Worker): void {
-    const cards = this.cardsOf(w.holder).slice(0, 6);
+    const cards = this.cardsOf(w.holder, w.desk).slice(0, 6);
     const tap = this.inputMode === "pointer" ? "CLICK" : "TAP";
     const a = this.area;
     const width = Math.min(a.w - 8, Math.max(textWidth(w.holder) + 8, ...cards.map(({ c }) => textWidth(c.title) + 12), textWidth(`${tap} ONE TO OPEN`) + 8));
@@ -2064,12 +2126,17 @@ export class OfficeSim {
         return { text: bits.join(" · "), rect: null, desk: h.desk.index };
       }
       case "worker": {
-        const mine = this.cardsOf(h.worker.holder);
+        const mine = this.cardsOf(h.worker.holder, h.worker.desk);
         const who = h.worker.holder === CONTRACTOR ? "UNASSIGNED WORK" : h.worker.holder;
         const p = this.projects[h.worker.desk];
         if (h.worker.late && p) return { text: `${who} · WORKING LATE · ${p.cards.filter((c) => c.overdue).length} OVERDUE AT ${p.name}`, rect: null };
         const where = p?.name ?? "";
-        return { text: `${who} · ${mine.length} IN PROGRESS${where ? ` · AT ${where}` : ""}`, rect: null };
+        const hasDoing = p ? p.cards.some((c) => c.zone === "doing" && (c.assignee ?? CONTRACTOR) === h.worker.holder) : false;
+        if (mine.length === 0 && p && p.notes.length > 0) {
+          return { text: `${who} · ${p.notes.length} NOTES${where ? ` · AT ${where}` : ""}`, rect: null };
+        }
+        const kindLabel = hasDoing ? "IN PROGRESS" : "OPEN";
+        return { text: `${who} · ${mine.length} ${kindLabel}${where ? ` · AT ${where}` : ""}`, rect: null };
       }
       case "board":
         return { text: `DONE THIS WEEK · ${this.boardStats.done} · ${tap} FOR EACH PROJECT`, rect: null };
@@ -2139,7 +2206,9 @@ export class OfficeSim {
   get hint(): string {
     if (this.data.demo && this.focus === null) return "A DEMO OFFICE · ADD TASKS AND NOTES TO FILL YOURS";
     const tap = this.inputMode === "pointer" ? "CLICK" : "TAP";
-    if (this.focus === null && this.week) return `${tap} A PIN TO OPEN ITS TASK · C: THE OFFICE`;
+    if (this.focus === null && this.week) {
+      return this.inputMode === "pointer" ? `${tap} A PIN TO OPEN ITS TASK · C: THE OFFICE` : `${tap} A PIN TO OPEN ITS TASK`;
+    }
     if (this.focus === null) return `${tap} A DESK TO OPEN ITS PROJECT · ${tap} SOMEONE TO SEE THEIR WORK`;
     const what = this.tab === "board" ? "A CARD" : "A NOTE";
     return this.inputMode === "pointer" ? `${tap} ${what} TO OPEN IT · ESC: THE OFFICE` : `${tap} ${what} TO OPEN IT`;

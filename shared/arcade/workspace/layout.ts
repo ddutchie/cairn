@@ -160,6 +160,41 @@ export function staff(projects: readonly OfficeProject[]): { holder: string | nu
   projects.forEach((p, i) => {
     if (!out[i].holder && p.cards.some((c) => c.zone === "doing" && !c.assignee)) out[i].holder = CONTRACTOR;
   });
+  // Ambient / backlog fallback when zero cards are in progress workspace-wide.
+  if (projects.every((p) => !p.cards.some((c) => c.zone === "doing"))) {
+    const backlogCount = new Map<string, number[]>();
+    projects.forEach((p, i) => {
+      for (const c of p.cards) {
+        if (c.zone === "done" || !c.assignee) continue;
+        const row = backlogCount.get(c.assignee) ?? projects.map(() => 0);
+        row[i]++;
+        backlogCount.set(c.assignee, row);
+      }
+    });
+    const backlogPeople = [...backlogCount.entries()].sort((a, b) => Math.max(...b[1]) - Math.max(...a[1]) || a[0].localeCompare(b[0]));
+    for (const [who, row] of backlogPeople) {
+      const order = row
+        .map((n, i) => [n, i] as const)
+        .filter(([n]) => n > 0)
+        .sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+      for (const [, i] of order) {
+        if (!out[i].holder) {
+          out[i].holder = who;
+          break;
+        }
+        if (!out[i].visitor) {
+          out[i].visitor = who;
+          break;
+        }
+      }
+    }
+    const candidates = projects
+      .map((p, i) => ({ i, weight: p.cards.length * 2 + p.notes.length }))
+      .filter(({ i, weight }) => !out[i].holder && weight > 0)
+      .sort((a, b) => b.weight - a.weight || a.i - b.i)
+      .slice(0, 3);
+    for (const { i } of candidates) out[i].holder = CONTRACTOR;
+  }
   return out;
 }
 
@@ -498,21 +533,29 @@ export interface WeekView {
   area: Rect;
   cols: WeekCol[];
   tray: WeekTray;
+  narrow: boolean;
+  dayOffset: number;
+  dayCount: number;
 }
 
 export const WEEK_PIN_H = 10;
 
-/** Seven day cork boards across the top two thirds, the red overdue tray along the bottom. */
+/** Seven day cork boards across the top two thirds (or 3 on narrow phones), the red overdue tray along the bottom. */
 export function layoutWeek(
   days: { key: string; label: string; isToday: boolean; isWeekend: boolean; cards: { ref: Ref; title: string; accent: string; priority: WeekPin["priority"] }[] }[],
   overdue: { ref: Ref; title: string; accent: string; priority: WeekPin["priority"] }[],
   area: Rect,
+  dayOffset = 0,
 ): WeekView {
   const gap = 4;
   const trayH = Math.max(30, Math.round(area.h * 0.24));
   const topH = area.h - trayH - gap;
-  const cw = Math.floor((area.w - gap * 6) / 7);
-  const cols: WeekCol[] = days.map((d, i) => {
+  const narrow = area.w < 280;
+  const dayCount = narrow ? Math.min(3, days.length) : days.length;
+  const offset = narrow ? Math.max(0, Math.min(Math.max(0, days.length - dayCount), dayOffset)) : 0;
+  const visible = days.slice(offset, offset + dayCount);
+  const cw = Math.floor((area.w - gap * Math.max(0, visible.length - 1)) / Math.max(1, visible.length));
+  const cols: WeekCol[] = visible.map((d, i) => {
     const x = area.x + i * (cw + gap);
     const rect = { x, y: area.y, w: cw, h: topH };
     const head = { x, y: area.y, w: cw, h: 11 };
@@ -528,17 +571,21 @@ export function layoutWeek(
   });
   const tray = { x: area.x, y: area.y + topH + gap, w: area.w, h: trayH };
   const perRow = Math.max(1, Math.floor((tray.w - 8) / 76));
+  const pinW = Math.floor((tray.w - 8 - (perRow - 1) * gap) / perRow);
   const rows = Math.max(1, Math.floor((tray.h - 14) / (WEEK_PIN_H + 2)));
   const cap = Math.max(0, perRow * rows - (overdue.length > perRow * rows ? 1 : 0));
   const shown = overdue.slice(0, cap);
   return {
     area,
     cols,
+    narrow,
+    dayOffset: offset,
+    dayCount,
     tray: {
       rect: tray,
       pins: shown.map((c, k) => {
         const r = Math.floor(k / perRow), q = k % perRow;
-        return { ...c, x: tray.x + 4 + q * 76, y: tray.y + 12 + r * (WEEK_PIN_H + 2), w: 72, h: WEEK_PIN_H };
+        return { ...c, x: tray.x + 4 + q * (pinW + gap), y: tray.y + 12 + r * (WEEK_PIN_H + 2), w: pinW, h: WEEK_PIN_H };
       }),
       more: overdue.length - shown.length,
     },

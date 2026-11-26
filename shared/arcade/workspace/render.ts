@@ -20,8 +20,6 @@ const BG = "#10131c";
 const WALL = "#3a4258";
 const WALL_D = "#2c3346";
 const WAINSCOT = "#4a5370";
-const FLOOR_A = "#8a6a4a";
-const FLOOR_B = "#80613f";
 const FLOOR_GAP = "#6c5034";
 const SUN = "#ffe9b0";
 const NIGHT = "#0a0f2a";
@@ -78,11 +76,12 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
   private night: { key: string; img: Img } | null = null;
   private floorImg: { key: string; img: Img } | null = null;
+  private wallImg: { key: string; img: Img } | null = null;
 
   /**
-   * The planks under the back wall, with the sunlight on them, as one image:
-   * hundreds of rects a frame otherwise. Rebuilt when the room, its windows or
-   * the daylight change.
+   * The planks under the back wall, woven rug, raked Zen sand garden, and
+   * window sunbeams baked into one cached image. Rebuilt only when the room,
+   * windows, blinds, planters, cairn tray, or daylight change.
    */
   private floorMap(day: number): Img {
     const sim = this.sim;
@@ -90,13 +89,15 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const W = sim.area.w;
     const H = Math.max(1, sim.area.h - F.wall.h);
     const level = Math.round(day * 20) / 20;
-    const key = `${W}x${H}|${level}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${F.plants.map((p) => p.x).join(",")}|${F.rug ? `${F.rug.y},${F.rug.h}` : ""}`;
+    const key = `${W}x${H}|${level}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${F.plants.map((p) => p.x).join(",")}|${F.rug ? `${F.rug.y},${F.rug.h}` : ""}|${F.cairn.x},${F.cairn.y}`;
     if (this.floorImg?.key === key) return this.floorImg.img;
     const px = new Uint8Array(W * H * 4);
-    const fill = (x: number, y: number, w: number, h: number, color: string, alpha = 1) => {
-      const [r, g, b] = rgb(color);
-      for (let yy = Math.max(0, y); yy < Math.min(H, y + h); yy++) {
-        for (let xx = Math.max(0, x); xx < Math.min(W, x + w); xx++) {
+    const fillRgb = (x: number, y: number, w: number, h: number, c: readonly [number, number, number], alpha = 1) => {
+      const [r, g, b] = c;
+      const y0 = Math.max(0, y), y1 = Math.min(H, y + h);
+      const x0 = Math.max(0, x), x1 = Math.min(W, x + w);
+      for (let yy = y0; yy < y1; yy++) {
+        for (let xx = x0; xx < x1; xx++) {
           const i = (yy * W + xx) * 4;
           px[i] += (r - px[i]) * alpha;
           px[i + 1] += (g - px[i + 1]) * alpha;
@@ -105,24 +106,58 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         }
       }
     };
-    // Floor planks, staggered.
+    const fill = (x: number, y: number, w: number, h: number, color: string, alpha = 1) => fillRgb(x, y, w, h, rgb(color), alpha);
+
+    // Multi-tone staggered oak planks with subtle wood grain and recessed joints.
+    const oakTones = [rgb("#8e6e4d"), rgb("#836443"), rgb("#7d5e3e"), rgb("#947351")] as const;
+    const grainLight = rgb("#a4825c");
+    const grainDark = rgb("#705436");
+    const seamRgb = rgb(FLOOR_GAP);
     for (let y = 0; y < H; y += 6) {
       const row = ((y + F.wall.h) / 6) | 0;
-      fill(0, y, W, 6, row % 2 ? FLOOR_A : FLOOR_B);
-      fill(0, y + 5, W, 1, FLOOR_GAP, 0.6);
-      for (let x = (row * 23) % 40; x < W; x += 40) fill(x, y, 1, 5, FLOOR_GAP, 0.5);
+      const offset = (row * 23) % 40;
+      let pxStart = 0;
+      let col = 0;
+      while (pxStart < W) {
+        const nextJoint = col === 0 && offset > 0 ? offset : pxStart + 40;
+        const pw = Math.min(W, nextJoint) - pxStart;
+        const tone = oakTones[(row * 7 + col * 13) & 3];
+        fillRgb(pxStart, y, pw, 6, tone);
+        if (pw >= 12) {
+          const gx = pxStart + 3 + ((row * 11 + col * 5) % Math.max(1, pw - 10));
+          fillRgb(gx, y + 2, 7, 1, (row + col) % 2 === 0 ? grainLight : grainDark, 0.28);
+          if (pw >= 24) fillRgb(gx + 10, y + 3, 5, 1, grainDark, 0.22);
+        }
+        if (nextJoint < W) fillRgb(nextJoint, y, 1, 5, seamRgb, 0.55);
+        pxStart = nextJoint;
+        col++;
+      }
+      fillRgb(0, y + 5, W, 1, seamRgb, 0.65);
     }
-    // A woven rug fills a roomy floor: a border, a stripe and a little cairn in the middle.
+
+    // Soft baseboard & side-corner ambient occlusion.
+    for (let i = 0; i < 5; i++) fill(0, i, W, 1, INK, 0.24 - i * 0.045);
+    for (let i = 0; i < 4; i++) {
+      fill(i, 0, 1, H, INK, 0.14 - i * 0.03);
+      fill(W - 1 - i, 0, 1, H, INK, 0.14 - i * 0.03);
+    }
+
+    // A woven rug fills a roomy floor: terracotta/gold geometric border, teal field, fringes and cairn emblem.
     if (F.rug) {
       const { x, w, h } = F.rug;
       const y = F.rug.y - F.wall.h;
-      fill(x + 1, y + 2, w, h, "#000000", 0.25);
+      fill(x + 1, y + 2, w, h, "#000000", 0.28);
       fill(x, y, w, h, "#7a3f45");
       fill(x + 3, y + 3, w - 6, h - 6, "#c99652");
-      fill(x + 5, y + 5, w - 10, h - 10, "#2f5a62");
+      fill(x + 5, y + 5, w - 10, h - 10, "#2b555d");
+      for (let yy = y + 7; yy < y + h - 7; yy += 2) {
+        for (let xx = x + 7 + (yy % 4 === 0 ? 0 : 2); xx < x + w - 7; xx += 4) {
+          fill(xx, yy, 1, 1, "#376770", 0.55);
+        }
+      }
       for (let xx = x + 9; xx < x + w - 9; xx += 6) {
-        fill(xx, y + 8, 2, 2, "#c99652", 0.7);
-        fill(xx, y + h - 10, 2, 2, "#c99652", 0.7);
+        fill(xx, y + 8, 2, 2, "#c99652", 0.72);
+        fill(xx, y + h - 10, 2, 2, "#c99652", 0.72);
       }
       for (let xx = x + 2; xx < x + w - 2; xx += 4) {
         fill(xx, y - 2, 1, 2, "#e8d8b0");
@@ -133,19 +168,51 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       fill(cx - 5, cy - 1, 10, 4, "#efe4c8");
       fill(cx - 3, cy - 5, 6, 4, "#d8ccb0");
     }
+
+    // Baked Japanese Zen sand garden under the office cairn (cuts ~130 painter calls/frame).
+    {
+      const cx = F.cairn.x;
+      const cy = F.cairn.y - F.wall.h;
+      const T = CAIRN_TRAY;
+      const top = cy - 7, bottom = cy + 5;
+      if (bottom > 0 && top < H) {
+        fill(cx - T + 1, top + 1, T * 2, bottom - top, INK, 0.3);
+        fill(cx - T, top, T * 2 + 1, bottom - top + 1, "#5c3f28");
+        fill(cx - T, top, T * 2 + 1, 1, "#8a6644");
+        const sandRgb = rgb("#d8cba6");
+        const rakeRgb = rgb("#bfb08a");
+        const speckRgb = rgb("#cebf97");
+        fillRgb(cx - T + 1, top + 1, T * 2 - 1, bottom - top - 1, sandRgb);
+        for (let yy = top + 2; yy < bottom; yy++) {
+          for (let xx = cx - T + 1; xx < cx + T; xx++) {
+            const d = Math.hypot((xx - cx) / 1.9, yy - (cy - 1));
+            const line = d < 6.4 ? Math.abs(d - 4.2) < 0.55 || Math.abs(d - 6) < 0.45 : (yy - top) % 2 === 0;
+            if (line) fillRgb(xx, yy, 1, 1, rakeRgb);
+            else if ((xx * 7 + yy * 13) % 19 === 0) fillRgb(xx, yy, 1, 1, speckRgb);
+          }
+        }
+        const rx = cx + T - 6, ry = top + 2;
+        fill(rx, ry + 1, 4, 2, "#6f6c68");
+        fill(rx + 1, ry, 2, 1, "#8b8780");
+        fill(rx, ry, 2, 1, "#6f8a4a");
+      }
+    }
+
     // Sunlight from each window, falling forward and to the right.
     if (level > 0) {
+      const sunRgb = rgb(SUN);
       for (const [wi, w] of F.windows.entries()) {
         if (sim.blinds.has(wi)) continue;
-        for (let i = 0; i < 26; i++) fill(w.x + 2 + i, i * 3, w.w - 4, 3, SUN, 0.16 * level * (1 - i / 26));
+        for (let i = 0; i < 26; i++) fillRgb(w.x + 2 + i, i * 3, w.w - 4, 3, sunRgb, 0.16 * level * (1 - i / 26));
       }
       // A planter standing in a window's light throws its shadow into the beam, slanting the same way.
       const base = F.plants.length ? F.plants[0].y - F.wall.h : 0;
+      const shadeRgb = rgb("#3a2a1a");
       F.plants.forEach((p, pi) => {
         if (!F.windows.some((w, wi) => !sim.blinds.has(wi) && p.x >= w.x && p.x < w.x + w.w)) return;
         const half = pi % 2 ? 4 : 3;
         for (let yy = 0; yy < 36; yy += 2) {
-          fill(Math.round(p.x - half + (base + yy) / 3 - base / 3), base + yy, half * 2, 2, "#3a2a1a", 0.2 * level * (1 - yy / 36));
+          fillRgb(Math.round(p.x - half + (base + yy) / 3 - base / 3), base + yy, half * 2, 2, shadeRgb, 0.2 * level * (1 - yy / 36));
         }
       });
     }
@@ -155,40 +222,166 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   }
 
   /**
-   * The darkness over the floor as one image, with a pool of light cut out around every lit monitor.
-   * Rebuilt only when the room, its lit desks or the hour change. Light falls off in pixel bands
-   * (2px cells, dithered at each band edge) and is wider than it is deep, spilling forward onto the chair.
+   * Architectural back wall with soft wall gradient, chair rail, panelled wainscoting,
+   * baseboard, and recessed windows showing skyline + trees + sky gradient.
+   * Baked cleanly into a single image and rebuilt only when dimensions, daylight,
+   * windows, blinds, or season change.
+   */
+  private wallMap(day: number): Img {
+    const sim = this.sim;
+    const F = sim.floor;
+    const W = sim.area.w;
+    const H = Math.max(1, F.wall.h);
+    const level = Math.round(day * 20) / 20;
+    const key = `${W}x${H}|${level}|${F.windows.map((w, i) => `${w.x},${w.w},${sim.blinds.has(i) ? 1 : 0}`).join(";")}|${sim.season ?? "none"}`;
+    if (this.wallImg?.key === key) return this.wallImg.img;
+    const px = new Uint8Array(W * H * 4);
+    const fillRgb = (x: number, y: number, w: number, h: number, c: readonly [number, number, number], alpha = 1) => {
+      const [r, g, b] = c;
+      const y0 = Math.max(0, y), y1 = Math.min(H, y + h);
+      const x0 = Math.max(0, x), x1 = Math.min(W, x + w);
+      for (let yy = y0; yy < y1; yy++) {
+        for (let xx = x0; xx < x1; xx++) {
+          const i = (yy * W + xx) * 4;
+          px[i] += (r - px[i]) * alpha;
+          px[i + 1] += (g - px[i + 1]) * alpha;
+          px[i + 2] += (b - px[i + 2]) * alpha;
+          px[i + 3] = 255;
+        }
+      }
+    };
+    const fill = (x: number, y: number, w: number, h: number, color: string, alpha = 1) => fillRgb(x, y, w, h, rgb(color), alpha);
+
+    // Subtle upper plaster gradient.
+    for (let y = 0; y < H - 8; y++) {
+      const f = y / Math.max(1, H - 8);
+      fill(0, y, W, 1, lerpHex("#414a63", WALL, f));
+    }
+    fill(0, 0, W, 1, "#4e5875");
+
+    // Moulded chair rail + panelled wainscoting + oak baseboard.
+    fill(0, H - 9, W, 1, "#556080");
+    fill(0, H - 8, W, 1, WALL_D);
+    fill(0, H - 7, W, 5, WAINSCOT);
+    for (let x = 2; x < W - 12; x += 20) {
+      fill(x, H - 6, 16, 3, "#545f80");
+      fill(x + 1, H - 5, 14, 1, "#3f4760");
+    }
+    fill(0, H - 2, W, 2, "#292f42");
+    fill(0, H - 1, W, 1, "#1e2230");
+
+    // Soft side-wall corner shadows.
+    for (let i = 0; i < 7; i++) {
+      fill(i, 0, 1, H, INK, 0.22 - i * 0.03);
+      fill(W - 1 - i, 0, 1, H, INK, 0.22 - i * 0.03);
+    }
+
+    // Recessed windows with exterior sky, skyline silhouettes, trees, mullions & blinds.
+    const zenith = lerpHex("#101634", "#7ac4fa", level);
+    const horizon = level > 0.15 && level < 0.72 ? lerpHex("#262b4d", "#f0b48a", 1 - Math.abs(level - 0.42) * 3) : lerpHex("#1b2248", "#cfefff", level);
+    const skylineCol = lerpHex("#161d36", "#667d99", level);
+    const foliageCol = lerpHex("#182624", "#4d6e52", level);
+    F.windows.forEach((win, wi) => {
+      const { x, y, w, h } = win;
+      // Outer dark frame & recessed inner shadow.
+      fill(x - 1, y - 1, w + 2, h + 2, "#20273a");
+      for (let yy = 0; yy < h; yy++) {
+        const col = lerpHex(zenith, horizon, yy / Math.max(1, h - 1));
+        fill(x, y + yy, w, 1, col);
+      }
+      if (level < 0.5) {
+        for (let i = 0; i < 4; i++) {
+          fill(x + ((i * 11 + x) % Math.max(1, w - 2)) + 1, y + ((i * 7) % Math.max(1, h - 8)) + 2, 1, 1, "#ffffff", 0.85 - level);
+        }
+      } else {
+        fill(x + 4, y + 4, Math.min(8, w - 6), 2, "#ffffff", 0.5 * level);
+        fill(x + 7, y + 3, Math.min(5, w - 9), 1, "#ffffff", 0.35 * level);
+      }
+      // Distant skyline blocks & tree silhouettes along bottom of glass.
+      for (let bx = 0; bx < w; bx += 4) {
+        const bh = 3 + ((bx * 7 + wi * 13) % 5);
+        fill(x + bx, y + h - bh, Math.min(4, w - bx), bh, skylineCol);
+        if (level < 0.55 && ((bx + wi) % 8 === 0) && bh >= 5) {
+          fill(x + bx + 1, y + h - bh + 2, 1, 1, "#ffe099", 0.85);
+        }
+      }
+      for (let tx = 1; tx < w - 2; tx += 7) {
+        fill(x + tx, y + h - 3, 4, 3, foliageCol);
+        fill(x + tx + 1, y + h - 4, 2, 1, foliageCol);
+      }
+      // Diagonal glass pane sheen & top inner reveal shadow.
+      fill(x, y, w, 1, INK, 0.35);
+      for (let k = 0; k < Math.min(w - 3, h - 3); k += 2) {
+        fill(x + 2 + k, y + 2 + k, 2, 1, "#ffffff", 0.14);
+      }
+      // Mullion crossbars.
+      fill(x + (w >> 1), y, 1, h, "#20273a");
+      fill(x, y + (h >> 1), w, 1, "#20273a");
+      if (sim.blinds.has(wi)) {
+        const slatCol = lerpHex("#6e6450", "#d8c9a4", Math.max(0.35, level));
+        for (let yy = 0; yy < h; yy += 3) {
+          fill(x, y + yy, w, 2, slatCol);
+          fill(x, y + yy + 2, w, 1, INK, 0.28);
+        }
+        fill(x + w - 3, y + 2, 1, h - 2, "#8a7a5a");
+      }
+      // Bevelled stone/wood sill + snow cap in winter.
+      fill(x - 2, y + h + 1, w + 4, 2, "#5e6580");
+      fill(x - 2, y + h + 2, w + 4, 1, "#394058");
+      if (sim.season === "snow") fill(x - 2, y + h, w + 4, 1, "#f4f6fa");
+    });
+
+    const img = this.makeImage(W, H, px);
+    this.wallImg = { key, img };
+    return img;
+  }
+
+  /**
+   * The darkness over the floor as one image: each active desk projects BOTH a
+   * cool screen-blue pool spilling forward onto keyboard/chair AND a warm
+   * desk-lamp amber pool over the right pedestal & books. Rebuilt only when the
+   * room, active desks, open blinds, or hour change.
    */
   private nightMap(dark: number): Img {
     const sim = this.sim;
     const a = sim.area;
-    const z = sim.floor.zoom / 2;
-    const lights = sim.floor.desks.filter((d) => d.holder).map((d) => ({ x: d.cx, y: d.cy - 6 * z }));
+    const s = sim.floor.zoom / 2;
+    const lights = sim.floor.desks
+      .filter((d) => d.holder)
+      .map((d) => ({ x: d.cx, y: d.cy - 6 * s, lx: d.cx + 14 * s, ly: d.cy - 7 * s }));
     const level = Math.round(dark * 20) / 20;
     // Daylight through the open windows cuts through the gloom too (lights off by day, dusk).
     const sun = Math.round(sim.daylight * 20) / 20;
     const wins = sun > 0 ? sim.floor.windows.filter((_, i) => !sim.blinds.has(i)) : [];
-    const key = `${a.w}x${a.h}|${z}|${level}|${sun}|${lights.map((l) => `${l.x},${l.y}`).join(";")}|${wins.map((w) => w.x).join(",")}`;
+    const key = `${a.w}x${a.h}|${s}|${level}|${sun}|${lights.map((l) => `${l.x},${l.y}`).join(";")}|${wins.map((w) => w.x).join(",")}`;
     if (this.night?.key === key) return this.night.img;
     const W = a.w;
     const H = a.h;
     const px = new Uint8Array(W * H * 4);
     const night = [10, 15, 42];
-    const glow = [30, 125, 255];
+    const glow = [45, 145, 255];
+    const lampRgb = [255, 198, 118];
     const warm = rgb(SUN);
-    const R = 46 * z;
+    const R = 46 * s;
+    const RL = 32 * s;
     const BANDS = 5;
     const bayer = [0, 2, 3, 1];
     const wallH = sim.floor.wall.h;
     const BEAM = 78;
     for (let cy = 0; cy < H; cy += 2) {
       for (let cx = 0; cx < W; cx += 2) {
-        let lit = 0;
+        let screenLit = 0;
+        let lampLit = 0;
         for (const l of lights) {
           const dx = (cx - l.x) / 1.35;
           const dy = cy < l.y ? (cy - l.y) * 1.6 : cy - l.y;
           const d = Math.hypot(dx, dy) / R;
-          if (d < 1) lit = Math.max(lit, 1 - d);
+          if (d < 1) screenLit = Math.max(screenLit, 1 - d);
+
+          const ldx = (cx - l.lx) / 1.15;
+          const ldy = cy - l.ly;
+          const ld = Math.hypot(ldx, ldy) / RL;
+          if (ld < 1) lampLit = Math.max(lampLit, (1 - ld) * 0.92);
         }
         // The window itself, and its beam falling forward and to the right (as on the floor).
         let sunLit = 0;
@@ -206,15 +399,25 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
           if (f - b > (bayer[((cy >> 1) & 1) * 2 + ((cx >> 1) & 1)] + 0.5) / 4) b++;
           return Math.min(1, b / BANDS);
         };
-        const glowL = band(lit);
+        const glowL = band(screenLit);
+        const lampL = band(lampLit);
         const sunL = band(sunLit);
-        const light = Math.max(glowL, sunL);
-        // Sunlight clears the dark more than a monitor does, and tints it warm, not blue.
-        const tint = sunL > glowL ? warm : glow;
-        const alpha = dark * (0.62 * (1 - light) + (sunL > glowL ? 0.08 : 0.3) * light);
-        const r = night[0] + (tint[0] - night[0]) * light;
-        const g = night[1] + (tint[1] - night[1]) * light;
-        const b = night[2] + (tint[2] - night[2]) * light;
+        const light = Math.max(glowL, lampL, sunL);
+        let tr = night[0], tg = night[1], tb = night[2];
+        if (light > 0) {
+          const wSun = sunL * 1.2;
+          const wLamp = lampL;
+          const wScreen = glowL;
+          const ws = wSun + wLamp + wScreen;
+          tr = (warm[0] * wSun + lampRgb[0] * wLamp + glow[0] * wScreen) / ws;
+          tg = (warm[1] * wSun + lampRgb[1] * wLamp + glow[1] * wScreen) / ws;
+          tb = (warm[2] * wSun + lampRgb[2] * wLamp + glow[2] * wScreen) / ws;
+        }
+        const warmDominant = sunL >= glowL || lampL > glowL;
+        const alpha = dark * (0.62 * (1 - light) + (warmDominant ? 0.1 : 0.28) * light);
+        const r = night[0] + (tr - night[0]) * light;
+        const g = night[1] + (tg - night[1]) * light;
+        const b = night[2] + (tb - night[2]) * light;
         for (let yy = cy; yy < Math.min(H, cy + 2); yy++) {
           for (let xx = cx; xx < Math.min(W, cx + 2); xx++) {
             const i = (yy * W + xx) * 4;
@@ -359,6 +562,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   /**
    * The office cairn at its base (x, y): stones from wide to small, a sway after each stone past five
    * that grows into a fall or dies away, and the fallen stones scattered round it for a while.
+   * Note: the sand garden tray itself is baked into `floorMap()`.
    */
   private drawCairn(x: number, y: number): void {
     const sim = this.sim;
@@ -371,7 +575,6 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const lean = amp * Math.sin(swayAge / 4);
     // Just placed: the new top stone drops the last pixel or two.
     const settle = sim.t - c.placedAt < 6 ? Math.round((6 - (sim.t - c.placedAt)) / 3) : 0;
-    this.drawSandGarden(x, y);
     this.rect(x - 8, y - 1, 16, 2, INK, 0.18);
     let top = y;
     for (let i = 0; i < c.stones; i++) {
@@ -400,33 +603,6 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         h += s.h;
       }
     }
-  }
-
-  /**
-   * The cairn's Japanese sand garden: a low wooden frame round raked sand, straight rake lines with
-   * rings raked round the cairn's base, and a mossy rock in the corner.
-   */
-  private drawSandGarden(x: number, y: number): void {
-    const T = CAIRN_TRAY;
-    const top = y - 7, bottom = y + 5;
-    this.rect(x - T + 1, top + 1, T * 2, bottom - top, INK, 0.3);
-    this.rect(x - T, top, T * 2 + 1, bottom - top + 1, "#5c3f28");
-    this.rect(x - T, top, T * 2 + 1, 1, "#8a6644");
-    const SAND = "#d8cba6", RAKE = "#bfb08a";
-    this.rect(x - T + 1, top + 1, T * 2 - 1, bottom - top - 1, SAND);
-    // Rows of rake lines, broken round the base by concentric rings.
-    for (let yy = top + 2; yy < bottom; yy++) {
-      for (let xx = x - T + 1; xx < x + T; xx++) {
-        const d = Math.hypot((xx - x) / 1.9, yy - (y - 1));
-        const line = d < 6.4 ? Math.abs(d - 4.2) < 0.55 || Math.abs(d - 6) < 0.45 : (yy - top) % 2 === 0;
-        if (line) this.rect(xx, yy, 1, 1, RAKE);
-      }
-    }
-    // A mossy rock in the far corner.
-    const rx = x + T - 6, ry = top + 2;
-    this.rect(rx, ry + 1, 4, 2, "#6f6c68");
-    this.rect(rx + 1, ry, 2, 1, "#8b8780");
-    this.rect(rx, ry, 2, 1, "#6f8a4a");
   }
 
   /** One flat stone: a lit top edge and a dark underside, corners rounded off. */
@@ -548,6 +724,12 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
   // ── The office floor ──────────────────────────────────────────────────
 
+  /** Ground two-layer shadows: a tight dark contact shadow plus a softer directional sun shadow. */
+  private drawTwoShadow(m: AtlasHandle<Img>, x: number, y: number, ang: number, dx: number, dy: number, k: number): void {
+    this.shadow(m, x, y, ang, 0, 1, 0.22, k);
+    this.shadow(m, x, y, ang, dx, dy, 0.14 + 0.16 * this.sim.daylight, k);
+  }
+
   private drawFloor(): void {
     const sim = this.sim;
     const a = sim.area;
@@ -557,16 +739,29 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const day = sim.daylight;
     this.clip(a.x, a.y, a.w, a.h, () => {
       this.image(this.floorMap(day), ox, oy + F.wall.h);
-      // Back wall: windows, the done board, a clock.
-      this.rect(ox, oy, a.w, F.wall.h, WALL);
-      this.rect(ox, oy + F.wall.h - 6, a.w, 6, WAINSCOT);
-      this.rect(ox, oy + F.wall.h - 1, a.w, 1, WALL_D);
-      this.rect(ox, oy + F.wall.h, a.w, 3, INK, 0.25);
-      F.windows.forEach((w, i) => this.drawWindow(ox + w.x, oy + w.y, w.w, w.h, day, sim.blinds.has(i)));
+      this.image(this.wallMap(day), ox, oy);
+      if (sim.season) {
+        F.windows.forEach((w, i) => {
+          if (!sim.blinds.has(i)) this.drawWeather(ox + w.x, oy + w.y, w.w, w.h);
+        });
+      }
       this.drawDoneBoard(ox + F.doneBoard.x, oy + F.doneBoard.y, F.doneBoard.w, F.doneBoard.h);
       // Off the wall while the big clock is out (it is the same clock).
       if (!sim.clockShown) this.drawClock(ox + F.clock.x, oy + F.clock.y);
       this.drawLightSwitch(ox + F.lightSwitch.x, oy + F.lightSwitch.y, F.lightSwitch.w, F.lightSwitch.h);
+
+      // Sunlit dust motes drifting lazily through open window sunbeams.
+      if (day > 0.3 && !sim.calm) {
+        for (const [wi, w] of F.windows.entries()) {
+          if (sim.blinds.has(wi)) continue;
+          for (let i = 0; i < 2; i++) {
+            const age = (sim.t * 0.25 + i * 29 + wi * 17) % 48;
+            const mx = Math.round(ox + w.x + 4 + ((age * 0.4 + i * 7) % Math.max(4, w.w - 6)) + age * 0.32);
+            const my = Math.round(oy + F.wall.h + 4 + age);
+            this.px(mx, my, "#fff6d6", 1, (0.28 + 0.14 * Math.sin(sim.t / 12 + i)) * day);
+          }
+        }
+      }
 
       // Everything that stands on the floor, back to front.
       const items: Drawable[] = [];
@@ -588,8 +783,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         items.push({
           y,
           draw: () => {
-            this.shadow(m, ox + x, oy + y, 0, 3, 2, 0.3, 2);
-            this.stack(m, ox + x, oy + y, 0, { k: 2 });
+            this.drawTwoShadow(m, ox + x, oy + y, 0, 3, 2, 1);
+            this.stack(m, ox + x, oy + y, 0, { k: 1 });
           },
         });
       prop(this.atlas("coffee", () => COFFEE), F.coffee.x, F.coffee.y);
@@ -653,6 +848,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
           const s = sim.floor.zoom / 2;
           const flicker = 0.5 + 0.5 * Math.sin((sim.t + d.cx * 7) / 9);
           this.circle(ox + d.cx, oy + d.cy - 13 * s, 4 * s, GLOW, 0.08 * dark * flicker);
+          this.circle(ox + d.cx + 14 * s, oy + d.cy - 12 * s, 4 * s, "#ffcf87", 0.07 * dark);
         }
       }
       // Name tags float above the scene (and the dark) so people never hide them.
@@ -666,35 +862,6 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         this.rect(a.x + a.w - 1 - i, a.y, 1, a.h, INK, 0.04 * (6 - i));
       }
     });
-  }
-
-  private drawWindow(x: number, y: number, w: number, h: number, day: number, closed = false): void {
-    const sky = lerpHex("#141a3a", "#8fd0ff", day);
-    const low = lerpHex("#1d2450", "#c8ecff", day);
-    this.rect(x - 1, y - 1, w + 2, h + 2, "#20273a");
-    this.rect(x, y, w, h, sky);
-    this.rect(x, y + Math.floor(h * 0.6), w, h - Math.floor(h * 0.6), low);
-    if (day < 0.5) {
-      // Stars, and a lit window across the street.
-      for (let i = 0; i < 4; i++) this.rect(x + ((i * 11 + x) % (w - 2)) + 1, y + ((i * 7) % (h - 8)) + 2, 1, 1, "#ffffff", 0.8 - day);
-    } else {
-      this.rect(x + 4, y + 4, 8, 2, "#ffffff", 0.5 * day);
-      this.rect(x + 7, y + 3, 5, 1, "#ffffff", 0.4 * day);
-    }
-    this.drawWeather(x, y, w, h);
-    this.rect(x + Math.floor(w / 2), y, 1, h, "#20273a");
-    this.rect(x, y + Math.floor(h / 2), w, 1, "#20273a");
-    if (closed) {
-      // Blinds down: slats, with a cord.
-      for (let yy = 0; yy < h; yy += 3) {
-        this.rect(x, y + yy, w, 2, lerpHex("#6e6450", "#d8c9a4", Math.max(0.35, day)));
-        this.rect(x, y + yy + 2, w, 1, INK, 0.25);
-      }
-      this.rect(x + w - 3, y + 2, 1, h - 2, "#8a7a5a");
-    }
-    this.rect(x - 2, y + h + 1, w + 4, 2, "#5a6079");
-    // A little snow settles on the sill in winter.
-    if (this.sim.season === "snow") this.rect(x - 2, y + h, w + 4, 1, "#f4f6fa");
   }
 
   /** What's outside: snowflakes drifting down, or leaves blowing past. */
@@ -756,7 +923,14 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
   private queueDesk(items: Drawable[], d: Desk, ox: number, oy: number): void {
     const sim = this.sim;
-    const look = { paper: d.paper, books: d.books, lit: !!d.holder, overdue: d.project.cards.some((c) => c.overdue), accent: d.project.accent };
+    const look = {
+      paper: d.paper,
+      books: d.books,
+      lit: !!d.holder,
+      overdue: d.project.cards.some((c) => c.overdue),
+      accent: d.project.accent,
+      seed: hashId(d.project.id),
+    };
     const desk = this.atlas(`desk:${deskKey(look)}`, () => buildDesk(look));
     const chair = this.atlas("chair", () => CHAIR);
     const hovered = sim.hover?.desk === d.index;
@@ -770,16 +944,16 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
           this.rect(ox + d.cx - hw, oy + d.cy - 12 * s, hw * 2, 26 * s, d.project.accent, 0.22);
           this.strokeRect(ox + d.cx - hw, oy + d.cy - 12 * s, hw * 2, 26 * s, HOVER, 0.8);
         }
-        this.shadow(desk, ox + d.cx, oy + d.cy, 0, 4 * s, 3 * s, 0.35, z);
-        this.stack(desk, ox + d.cx, oy + d.cy, 0, { k: z });
+        this.drawTwoShadow(desk, ox + d.cx, oy + d.cy, 0, 4 * s, 3 * s, s);
+        this.stack(desk, ox + d.cx, oy + d.cy, 0, { k: s });
       },
     });
     // The chair is drawn just in front of whoever sits in it, so its back hides theirs.
     items.push({
       y: d.seat.y + 0.25,
       draw: () => {
-        this.shadow(chair, ox + d.seat.x, oy + d.seat.y + 1, 0, 2 * s, 2 * s, 0.3, z);
-        this.stack(chair, ox + d.seat.x, oy + d.seat.y + 1, 0, { k: z });
+        this.drawTwoShadow(chair, ox + d.seat.x, oy + d.seat.y + 1, 0, 2 * s, 2 * s, s);
+        this.stack(chair, ox + d.seat.x, oy + d.seat.y + 1, 0, { k: s });
       },
     });
   }
@@ -797,9 +971,9 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const x = ox + w.x;
     const y = oy + w.y - bob - hop;
     const z = sim.floor.zoom;
-    this.shadow(m, x, oy + w.y, ang, z, z, 0.35, z);
-    this.stack(m, x, sitting ? y - Math.round(1.5 * z) : y, ang, { k: z });
-    if (w.holder === CONTRACTOR && !sitting) this.rect(x - 2, y - 13 * z, 4, 2, "#f2d43a");
+    const s = z / 2;
+    this.drawTwoShadow(m, x, oy + w.y, ang, z, z, s);
+    this.stack(m, x, sitting ? y - Math.round(1.5 * z) : y, ang, { k: s });
     // What they carry: a watering can, a printout, or a coffee on the way back.
     const e = w.errand;
     if (e && !sitting) {
@@ -837,10 +1011,11 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const bob = walking ? Math.floor(sim.t / 7) % 2 : 0;
     const ang = walking ? Math.atan2(j.dx, -j.dy) : Math.PI;
     const z = sim.floor.zoom;
+    const s = z / 2;
     const x = ox + j.x;
     const y = oy + j.y - bob;
-    this.shadow(m, x, oy + j.y, ang, z, z, 0.35, z);
-    this.stack(m, x, y, ang, { k: z });
+    this.drawTwoShadow(m, x, oy + j.y, ang, z, z, s);
+    this.stack(m, x, y, ang, { k: s });
     // A broom: the handle in hand, bristles swishing on the floor while sweeping.
     const sweep = j.mode === "sweep" && !sim.calm ? Math.round(Math.sin(sim.t / 6) * z) : 0;
     this.line(Math.round(x + 3 * z), Math.round(y - 7 * z), Math.round(x + 5 * z + sweep), oy + j.y, "#a87a4c");
@@ -856,11 +1031,12 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const walking = c.mode === "walk" || c.mode === "prowl";
     const ang = walking ? Math.atan2(c.dx, -c.dy) : asleep ? 0 : Math.PI;
     const z = sim.floor.zoom;
+    const s = z / 2;
     const x = ox + at.x;
     const ground = oy + at.y - at.lift;
     const bob = walking ? Math.floor(sim.t / 6) % 2 : 0;
-    this.shadow(m, x, ground, ang, z * 0.7, z * 0.6, 0.3, z);
-    this.stack(m, x, ground - bob, ang, { k: z });
+    this.drawTwoShadow(m, x, ground, ang, z * 0.7, z * 0.6, s);
+    this.stack(m, x, ground - bob, ang, { k: s });
     if (asleep && !sim.calm) {
       const age = sim.t % 60;
       this.text("Z", Math.round(x + 3 * z), Math.round(ground - 5 * z - age / 6), "#e8ecf4", 1, null);
@@ -953,8 +1129,9 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const x = ox + r.x;
     const y = oy + r.y - bob;
     const z = this.sim.floor.zoom;
-    this.shadow(m, x, oy + r.y, ang, z, z, 0.35, z);
-    this.stack(m, x, y, ang, { k: z });
+    const s = z / 2;
+    this.drawTwoShadow(m, x, oy + r.y, ang, z, z, s);
+    this.stack(m, x, y, ang, { k: s });
     // Facing the room, its face is drawn flat on the head: sprite stacks lose a front face this small.
     if (ang === Math.PI) {
       const fx = Math.round(x - 3 * z), fy = Math.round(y - 11 * z);
@@ -1061,7 +1238,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       const age = sim.t - pop.t0;
       if (age < 0 || age > 40) continue;
       const f = age / 40;
-      const mouth = (BIN.h - 1) * 2;
+      const mouth = BIN.h - 1;
       const cy = oy + pop.y - mouth - f * 6;
       this.circle(ox + pop.x, cy, 2 + f * 7, "#ffe066", 0.7 * (1 - f));
       const w = textWidth("SWISH!") + 6;

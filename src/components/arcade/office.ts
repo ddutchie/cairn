@@ -57,10 +57,27 @@ function saveDecor(wsId: string | null, ids: string[]): void {
   }
 }
 
+const bestKey = (wsId: string | null) => `office_cairn_best:${wsId ?? "default"}`;
+function loadCairnBest(wsId: string | null): number {
+  try {
+    const n = Number(localStorage.getItem(bestKey(wsId)));
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+function saveCairnBest(wsId: string | null, best: number): void {
+  try {
+    localStorage.setItem(bestKey(wsId), String(Math.floor(best)));
+  } catch {
+    // Cosmetic only: highest cairn record comes back if storage is free.
+  }
+}
+
 export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void = () => useCairnStore.getState().setView("agent")): GameFactory {
   return ({ canvas, width, height }) => {
     let wsId = useCairnStore.getState().activeWorkspaceId;
-    const sim = new OfficeSim({ width, height, hud: NO_HUD, inputMode: "pointer", office: officeFromStore(), decor: loadDecor(wsId) });
+    const sim = new OfficeSim({ width, height, hud: NO_HUD, inputMode: "pointer", office: officeFromStore(), decor: loadDecor(wsId), best: loadCairnBest(wsId) });
     const renderer = new OfficeRenderer(createCanvasBackend(canvas), sim);
     let last = watched(useCairnStore.getState());
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -76,6 +93,7 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
         if (id !== wsId) {
           wsId = id;
           sim.setDecor(loadDecor(id));
+          sim.setBest(loadCairnBest(id));
         }
       }, SETTLE_MS);
     });
@@ -108,6 +126,10 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
           saveDecor(wsId, [...sim.decor]);
           sim.decorDirty = false;
         }
+        if (sim.bestDirty) {
+          saveCairnBest(wsId, sim.cairn.best);
+          sim.bestDirty = false;
+        }
         for (const e of sim.events.splice(0)) {
           // The demo office has nothing real behind it.
           if (e.k === "open" && !sim.data.demo) open(e.ref);
@@ -127,7 +149,9 @@ export function makeOfficeFactory(open: (ref: Ref) => void, onAgent: () => void 
         offEvent();
         if (timer) clearTimeout(timer);
       },
-      best: 0,
+      get best() {
+        return sim.best;
+      },
     };
   };
 }

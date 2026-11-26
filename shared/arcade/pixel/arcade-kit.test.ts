@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_DATA } from "./arcade-data";
 import { NO_HUD } from "./hud";
+import { makeModel } from "./models";
 import type { PixelBackend, PixelSurface } from "./painter";
 import { DragStick, Juice, KeyAxes, fnv1a, seedFromProjects } from "./sim-kit";
 import { HAPTICS } from "./sound";
@@ -126,5 +127,25 @@ describe("arcade shared kits", () => {
         }
       }
     }
+  });
+
+  it("makeModel supports opt-in lit/AO shading, emissive bypass, and soft neighbor-tinted outlines", () => {
+    const fn = (x: number, y: number, z: number) => {
+      if (x === 1 && y === 1 && z === 1) return "#8fe0ff";
+      if (x >= 1 && x <= 2 && y >= 1 && y <= 2 && z === 2) return "#a87a4c";
+      return null;
+    };
+    const crisp = makeModel(4, 4, 3, fn);
+    const soft = makeModel(4, 4, 3, fn, { outline: "soft", shading: "lit", emissive: new Set(["#8fe0ff"]) });
+
+    // Empty border cell next to (1,1,1): crisp has opaque dark ink; soft is semi-transparent.
+    const edgeIdx = ((1 + 1) * crisp.w + (0 + 1)) * 4;
+    expect(crisp.outline[1][edgeIdx + 3]).toBe(255);
+    expect(soft.outline[1][edgeIdx + 3]).toBeGreaterThan(0);
+    expect(soft.outline[1][edgeIdx + 3]).toBeLessThan(255);
+
+    // Emissive voxel stays brighter than occluded flat shading despite block above at z=2.
+    const vIdx = ((1 + 1) * crisp.w + (1 + 1)) * 4;
+    expect(soft.layers[1][vIdx]).toBeGreaterThan(crisp.layers[1][vIdx]);
   });
 });
