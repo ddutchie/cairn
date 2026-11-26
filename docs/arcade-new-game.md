@@ -42,6 +42,8 @@ Rules of thumb:
 
 Sound: report moments by pushing names onto `sim.events`. Desktop and the harness play whatever `shared/arcade/pixel/sound.ts` lists for that name (add an entry for a new one); the host clears the list.
 
+Results card: a game whose runs clear tasks pushes each title onto `sim.cleared` and empties it when a new run starts; desktop lists them when the run ends.
+
 ## 3. The renderer
 
 Subclass `PixelPainter` (`pixel/painter.ts`). It gives you `rect`, `circle`, `line`, `text`/`textC` (the 3×5 font in `pixel/font.ts`; add a glyph there if you need a character, or it renders as `?`), `image`/`imageRect`, and `stack` for voxel models drawn as stacked slices. `draw()` paints a frame and returns `this.snapshot()`.

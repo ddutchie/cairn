@@ -189,6 +189,8 @@ export class TaskForceSim {
   noteQ: string[] = [];
   total = 0;
   done = 0;
+  /** Titles of the tasks cleared this run, for the results card. */
+  cleared: string[] = [];
   spawnT = 0;
   noteT = 0;
   private formations = 0;
@@ -278,6 +280,7 @@ export class TaskForceSim {
       this.lives = 3;
       this.levelIdx = 0;
       this.loop = 0;
+      this.cleared = [];
       this.startLevel();
       this.events.push("start");
     } else if (this.state === "win" && this.stateT <= 0) {
@@ -479,6 +482,7 @@ export class TaskForceSim {
     this.explode(e.x, e.y, c.size);
     this.score += Math.round(c.score * (1 + this.loop) * (e.task.overdue ? OVERDUE_SCORE : 1));
     this.done++;
+    this.cleared.push(e.task.title);
     if (c.size >= 2 && !this.calm) this.hitstop = c.size >= 3 ? 6 : 3;
     this.events.push(c.size >= 2 ? "kill-big" : "kill");
     this.addText("DONE: " + e.task.title, e.x, e.y - 12, "#8dff9a", 80);

@@ -21,8 +21,9 @@ export interface PixelGame {
   resize?(width: number, height: number): void;
   /** Called when the host tears the game down (stop listening to the store, timers). */
   dispose?(): void;
-  /** The running sim. The host sets `calm` (Reduce Motion) on it and reads `state` to know when it can pause. Its `events` are played as sounds. */
-  readonly sim: { calm: boolean; state?: string; events?: unknown[] };
+  /** The running sim. The host sets `calm` (Reduce Motion) on it and reads `state` to know when it can pause. Its `events` are played as sounds,
+   * and what it `cleared` fills the results card when a run ends. */
+  readonly sim: { calm: boolean; state?: string; events?: unknown[]; cleared?: readonly string[] };
   /** Best score so far (the host persists it when it rises). */
   readonly best: number;
 }

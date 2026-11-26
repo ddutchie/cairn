@@ -11,6 +11,8 @@ import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
 import { playEvents } from "./sound";
+import { clearedTasks, type ClearedTask } from "./results";
+import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
 import type { ArcadeData } from "./data";
 import type { GameFactory, PixelGame } from "./game";
@@ -33,12 +35,15 @@ export function PixelScreen({
   data,
   fit = true,
   onExit,
+  onOpenTask,
 }: {
   id: string;
   factory: GameFactory;
   data: ArcadeData;
   fit?: boolean;
   onExit?: () => void;
+  /** Given, a finished run shows what it cleared and this opens one. */
+  onOpenTask?: (id: string) => void;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -50,6 +55,7 @@ export function PixelScreen({
   }, [onExit]);
 
   const [paused, setPaused] = useState(false);
+  const [results, setResults] = useState<ClearedTask[] | null>(null);
   const pausedRef = useRef(false);
 
   const { width, height } = useContainerDims(boxRef);
@@ -103,6 +109,7 @@ export function PixelScreen({
     };
     document.addEventListener("visibilitychange", onVisibility);
 
+    let ended = false;
     const frame = (now: number) => {
       if (document.hidden) {
         wasHidden = true;
@@ -122,6 +129,12 @@ export function PixelScreen({
         game.update();
         playEvents(game.sim.events);
         acc -= STEP;
+      }
+      const over = game.sim.state === "over" || game.sim.state === "win";
+      if (over !== ended) {
+        ended = over;
+        const titles = over && game.sim.cleared?.length ? clearedTasks(game.sim.cleared, data) : [];
+        setResults(titles.length ? titles : null);
       }
       game.render();
       if (game.best > best) {
@@ -230,6 +243,7 @@ export function PixelScreen({
         style={{ width: gameW * k, height: H * k, imageRendering: "pixelated" }}
         aria-label="Arcade game"
       />
+      {results && onOpenTask && <RunResults tasks={results} onOpen={onOpenTask} />}
       {paused && (
         <div
           role="status"

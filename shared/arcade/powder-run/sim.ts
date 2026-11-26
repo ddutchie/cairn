@@ -188,6 +188,10 @@ export class PowderRunSim {
   chain = 0;
   bestChain = 0;
   collected = 0;
+  /** Titles of the tasks cleared this run, for the results card. */
+  cleared: string[] = [];
+  private heldTitles: string[] = [];
+  private runStartCleared = 0;
   totalCollect = 0;
   runFrames = 0;
   /** Frame the line was crossed; an airborne rider finishes only once they land. */
@@ -241,6 +245,8 @@ export class PowderRunSim {
     this.heldPts = 0;
     this.heldGems = 0;
     this.heldCount = 0;
+    this.heldTitles = [];
+    this.runStartCleared = this.cleared.length;
     this.chain = 0;
     this.bestChain = 0;
     this.collected = 0;
@@ -316,6 +322,7 @@ export class PowderRunSim {
   private startGame(): void {
     this.score = 0;
     this.hearts = MAX_HEARTS;
+    this.cleared = [];
     this.buildRun(0);
     this.state = "intro";
     this.stateT = 80;
@@ -326,6 +333,7 @@ export class PowderRunSim {
   private retryRun(): void {
     this.score = this.runStartScore;
     this.hearts = MAX_HEARTS;
+    this.cleared.length = this.runStartCleared;
     this.buildRun(this.levelIdx);
     this.state = "intro";
     this.stateT = 60;
@@ -612,6 +620,8 @@ export class PowderRunSim {
       this.bestChain = Math.max(this.bestChain, this.chain);
       const pts = (this.heldPts + this.heldGems) * Math.min(MAX_CHAIN, this.chain);
       this.collected += this.heldCount;
+      this.cleared.push(...this.heldTitles);
+      this.heldTitles = [];
       this.addScore(pts);
       r.vy = clamp(r.vy + 0.3 * this.held.length, MIN_SPEED, MAX_SPEED);
       this.events.push("land");
@@ -636,6 +646,7 @@ export class PowderRunSim {
     this.heldPts = 0;
     this.heldGems = 0;
     this.heldCount = 0;
+    this.heldTitles = [];
     this.trick = null;
     this.grinding = null;
     r.vy = Math.max(MIN_SPEED, r.vy * 0.5);
@@ -706,9 +717,11 @@ export class PowderRunSim {
         // Carried until you land it: a bail drops them.
         this.heldGems += pts;
         this.heldCount++;
+        if (!note) this.heldTitles.push(it.title);
         this.pop(`${note ? "NOTE" : it.title.slice(0, 12)} +${pts}?`, "#fff2a0", it.x, it.y, iz + 16);
       } else {
         this.collected++;
+        if (!note) this.cleared.push(it.title);
         const got = pts * Math.max(1, Math.min(MAX_CHAIN, this.chain));
         this.addScore(got);
         this.pop(`${it.title.slice(0, 12)} +${got}`, "#a8f4e8", it.x, it.y, iz + 14);

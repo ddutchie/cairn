@@ -304,8 +304,15 @@ export function ArcadeView() {
     return () => setOfficeOpen(false);
   }, [game, setOfficeOpen]);
   const [muted, setMutedState] = useState(isMuted);
+  // A task opened from a run's results card sits beside the game, until you leave it.
+  const [openedResult, setOpenedResult] = useState(false);
+  const openTask = (id: string) => {
+    setOpenedResult(true);
+    setActivePreviewItem({ type: "task", id });
+  };
   const leave = () => {
-    if (game === "office") setActivePreviewItem(null);
+    if (game === "office" || openedResult) setActivePreviewItem(null);
+    setOpenedResult(false);
     setGame(null);
   };
 
@@ -382,7 +389,10 @@ export function ArcadeView() {
           {preview && !centred && <PreviewPane />}
         </div>
       ) : game ? (
-        <PixelScreen key={game} id={game} factory={GAMES[game]} data={data} onExit={leave} />
+        <div className="flex flex-1 min-h-0 min-w-0">
+          <PixelScreen key={game} id={game} factory={GAMES[game]} data={data} onExit={leave} onOpenTask={openTask} />
+          {openedResult && preview && !centred && <PreviewPane />}
+        </div>
       ) : (
         <>
           <div role="listbox" aria-label="Arcade games" className="sr-only">

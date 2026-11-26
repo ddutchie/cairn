@@ -115,6 +115,8 @@ export class StackerSim {
   pop: Pop | null = null;
 
   score = 0;
+  /** Titles of the tasks cleared this run, for the results card. */
+  cleared: string[] = [];
   best = 0;
   combo = 0;
   speed = 1.25;
@@ -225,6 +227,7 @@ export class StackerSim {
     this.side = 0;
     this.cam = this.camT = 0;
     this.newBest = false;
+    this.cleared = [];
     this.spawn();
   }
 
@@ -307,6 +310,7 @@ export class StackerSim {
       this.dust(overLeft ? left : left + w, y + SH - 2, "#c9b48a");
       this.events.push("slice");
     }
+    if (m.sprite.kind === "card") this.cleared.push(m.sprite.label);
     this.score++;
     this.squash = 6;
     this.speed = Math.min(3.1 * (this.W / 180), this.speed + 0.045);

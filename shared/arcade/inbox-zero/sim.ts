@@ -150,6 +150,8 @@ export class InboxZeroSim {
   hearts = 5;
   focus = 40;
   triaged = 0;
+  /** Titles of the tasks cleared this run, for the results card. */
+  cleared: string[] = [];
   leaked = 0;
   score = 0;
   best = 0;
@@ -278,6 +280,7 @@ export class InboxZeroSim {
     this.hearts = 5;
     this.focus = 40;
     this.triaged = 0;
+    this.cleared = [];
     this.leaked = 0;
     this.score = 0;
     this.picked = 0;
@@ -437,6 +440,7 @@ export class InboxZeroSim {
     if (c.hp > 0) return;
     c.gone = true;
     this.triaged++;
+    this.cleared.push(c.title);
     const P = PRIO[c.pr];
     const reward = Math.round(P.reward * (c.overdue ? OVERDUE_REWARD : 1));
     this.focus += reward;

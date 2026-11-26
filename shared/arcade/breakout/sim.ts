@@ -152,6 +152,8 @@ export class BreakoutSim {
   parts: Particle[] = [];
   pops: Pop[] = [];
   score = 0;
+  /** Titles of the tasks cleared this run, for the results card. */
+  cleared: string[] = [];
   best: number;
   newBest = false;
   streak = 0;
@@ -247,6 +249,7 @@ export class BreakoutSim {
       this.score = 0;
       this.lives = LIVES;
       this.newBest = false;
+      this.cleared = [];
     }
     this.layout();
     this.drops = [];
@@ -471,6 +474,7 @@ export class BreakoutSim {
     // An overdue brick is worth three.
     this.score += br.overdue ? 2 : br.high ? 1 : 0;
     this.score++;
+    if (br.kind === "card") this.cleared.push(br.label);
     this.streak++;
     if (this.score > this.best) {
       this.best = this.score;
