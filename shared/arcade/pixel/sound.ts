@@ -126,6 +126,116 @@ export const SOUNDS: Record<string, Tone[]> = {
   spot: TICK,
 };
 
+export type HapticKind =
+  | "selection"
+  | "impact"
+  | "impactMedium"
+  | "impactHeavy"
+  | "rigid"
+  | "soft"
+  | "warning"
+  | "error"
+  | "success";
+
+/** Shared haptic cue for every arcade event, kept beside `SOUNDS` so sound & feel stay in sync. */
+export const HAPTICS: Record<string, HapticKind> = {
+  // Menu and common
+  page: "selection",
+  select: "selection",
+  start: "impactMedium",
+  win: "impactHeavy",
+  clear: "impactMedium",
+  over: "error",
+  hit: "warning",
+  hurt: "warning",
+  error: "warning",
+  // Task Force
+  kill: "impact",
+  "kill-big": "impactHeavy",
+  carried: "selection",
+  boss: "impactHeavy",
+  "boss-down": "impactHeavy",
+  pickup: "impact",
+  // Stacker & Breakout
+  perfect: "impactHeavy",
+  slice: "impact",
+  launch: "impact",
+  brick: "impact",
+  streak: "impactHeavy",
+  paddle: "impact",
+  power: "impactMedium",
+  miss: "error",
+  // Inbox Zero
+  pick: "selection",
+  place: "impact",
+  upgrade: "impactMedium",
+  triage: "selection",
+  leak: "warning",
+  wave: "impactMedium",
+  // Powder Run
+  collect: "selection",
+  note: "selection",
+  trick: "impactMedium",
+  land: "impactMedium",
+  bail: "impactHeavy",
+  // Basecamp & A Little Fire
+  chop: "impact",
+  fell: "impactMedium",
+  spark: "impact",
+  ember: "impact",
+  bell: "impactMedium",
+  sluice: "impact",
+  build: "impactMedium",
+  secret: "impactHeavy",
+  feed: "impactMedium",
+  dispel: "impact",
+  dim: "impactMedium",
+  endure: "impactMedium",
+  phase: "selection",
+  attack: "impact",
+  // Tideglass
+  crank: "impactMedium",
+  tune: "impact",
+  jam: "impactMedium",
+  lock: "selection",
+  argue: "selection",
+  flare: "selection",
+  intercept: "impact",
+  witness: "impact",
+  shard: "impact",
+  glass: "selection",
+  drop: "impact",
+  zone: "impact",
+  log: "impact",
+  step: "selection",
+  // Wayfinder
+  chart: "impact",
+  lost: "impact",
+  load: "impact",
+  deliver: "impactMedium",
+  late: "warning",
+  aground: "impactHeavy",
+  kraken: "impactHeavy",
+  escape: "impactMedium",
+  "escape-island": "impactMedium",
+  done: "impact",
+  dock: "impactMedium",
+  loot: "impact",
+  // Angler
+  cast: "impact",
+  nibble: "selection",
+  bite: "rigid",
+  hook: "impactHeavy",
+  strain: "soft",
+  tired: "warning",
+  snap: "error",
+  catch: "success",
+  keep: "success",
+  release: "impact",
+  turn: "selection",
+  spot: "selection",
+};
+
 const RATE = 22050;
 
 /** An effect as a 16-bit mono WAV file, for hosts that play files rather than synthesise live. */

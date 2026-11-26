@@ -12,7 +12,7 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
-import { Framebuffer3D, fbSizeFor, makeCam3D, meshFromModel, screenRay, worldToCam, type Cam3D, type Mesh3D } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { makeModel } from "../pixel/models";
 import { hash2 } from "../pixel/terrain";
 import { FollowCamera } from "./camera";
@@ -144,7 +144,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const turns = i / 20;
       return { ...island.spot(turns, 0.5), turns, zone: altZone(profile(turns)) };
     });
-    this.fb = this.allocFB(sim.W, sim.H);
+    this.fb = ensureFB(null, sim.W, sim.H);
     sim.raycast = (sx, sy) => this.pickWorld(sx, sy);
 
     this.wickMeshes = ([0, 1, 2] as const).map((pose) => {
@@ -225,15 +225,10 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
   }
 
-  private allocFB(w: number, h: number): Framebuffer3D {
-    const size = fbSizeFor(w, h);
-    return new Framebuffer3D(size.w, size.h);
-  }
-
   override resize(width: number, height: number, hud?: PixelHud): void {
     this.sim.resize(width, height, hud);
     super.resize(width, height);
-    this.fb = this.allocFB(width, height);
+    this.fb = ensureFB(this.fb, width, height);
   }
 
   private hutMesh(accent: string): Mesh3D {
@@ -266,49 +261,13 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   /** Raycast from full-screen (sx, sy) onto the 3D mountain heightfield. */
   pickWorld(sx: number, sy: number): { x: number; y: number } | null {
     const cam = this.lastCam ?? this.buildCam();
-    const rx = (sx / Math.max(1, this.W)) * this.fb.w;
-    const ry = (sy / Math.max(1, this.H)) * this.fb.h;
-    const ray = screenRay(cam, rx, ry);
-    let prevT = 10;
-    for (let t = 20; t <= 820; t += 14) {
-      const px = ray.origin.x + ray.dir.x * t;
-      const py = ray.origin.y + ray.dir.y * t;
-      const pz = ray.origin.z + ray.dir.z * t;
-      const hz = this.sim.island.heightAt(px, py) * H_SCALE;
-      if (pz <= hz) {
-        // Binary refine between prevT and t.
-        let lo = prevT, hi = t;
-        for (let k = 0; k < 5; k++) {
-          const mid = (lo + hi) * 0.5;
-          const mx = ray.origin.x + ray.dir.x * mid;
-          const my = ray.origin.y + ray.dir.y * mid;
-          const mz = ray.origin.z + ray.dir.z * mid;
-          if (mz <= this.sim.island.heightAt(mx, my) * H_SCALE) hi = mid;
-          else lo = mid;
-        }
-        const hitT = (lo + hi) * 0.5;
-        return {
-          x: clamp(ray.origin.x + ray.dir.x * hitT, 20, WORLD_W - 20),
-          y: clamp(ray.origin.y + ray.dir.y * hitT, 20, WORLD_H - 20),
-        };
-      }
-      prevT = t;
-    }
-    return null;
+    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => this.sim.island.heightAt(x, y) * H_SCALE, { start: 10, maxDist: 820, step: 14, refine: 5 });
+    return hit ? { x: clamp(hit.x, 20, WORLD_W - 20), y: clamp(hit.y, 20, WORLD_H - 20) } : null;
   }
 
   /** Project a world point to full-screen 2D (for labels/rings). */
-  private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number): { x: number; y: number; z: number } | null {
-    const c = worldToCam(cam, wx, wy, wz);
-    if (c.z < cam.near || c.z > cam.far) return null;
-    const inv = cam.focal / c.z;
-    const fx = cam.hw + c.x * inv;
-    const fy = cam.hh - c.y * inv;
-    return {
-      x: (fx / this.fb.w) * this.W,
-      y: (fy / this.fb.h) * this.H,
-      z: c.z,
-    };
+  private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
+    return worldToScreen(cam, wx, wy, wz, this.W, this.H, this.fb.w, this.fb.h);
   }
 
   private drawTerrain3D(cam: Cam3D): void {
@@ -562,8 +521,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
 
     // Blit chunky 3D framebuffer scaled nearest-neighbor to full canvas
-    const img = this.makeImage(fb.w, fb.h, fb.rgba);
-    this.imageRect(img, 0, 0, fb.w, fb.h, 0, 0, this.W, this.H);
+    this.blitFB(fb);
 
     // 4. Crisp 2D projected overlays (NPC names, speech, pops, rain)
     for (const n of s.npcs) {
@@ -572,10 +530,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       if (!sp) continue;
       this.textC(n.name, sp.x, sp.y - 6, n.accent);
       if (n.sayTimer > 0) {
-        const msg = n.say.slice(0, 30);
-        const wpx = textWidth(msg, 1) + 8;
-        this.rect(sp.x - wpx / 2, sp.y - 20, wpx, 11, INK, 0.85);
-        this.text(msg, sp.x - wpx / 2 + 4, sp.y - 17, "#ffffff");
+        this.speechBubble(sp.x, sp.y - 20, n.say);
       }
     }
     // A project's name flies over its flag as the Wick comes up to it.
@@ -604,9 +559,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.drawHud(cam);
     if (s.bannerTimer > 0 && s.state === "play") {
       const f = hudFrame(s.hud, this.W, this.H);
-      const by = f.top.y + 44;
-      this.band(by - 2, 13, 0.55);
-      this.textC(s.bannerText.slice(0, 40), f.content.cx, by + 2, s.bannerColor);
+      this.bannerBar(f.top.y + 44, s.bannerText, s.bannerColor, 0.55, 40, f.content.cx);
     }
     if (s.state === "title") this.drawTitle();
     else if (s.showLog) this.drawLog();
@@ -628,9 +581,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.text(this.clock(), lx, ty, "#ffffff");
     this.text(pl.label, lx + 24, ty, pl.col);
     const lb = s.logButtonRect();
-    this.rect(lb.x, lb.y, lb.w, lb.h, s.showLog ? "#fff2a0" : INK, s.showLog ? 1 : 0.85);
-    this.strokeRect(lb.x, lb.y, lb.w, lb.h, "#fff2a0", 0.7);
-    this.textC(`LOG ${s.secrets.size}/5`, lb.x + lb.w / 2, lb.y + 3, s.showLog ? INK : "#fff2a0", 1, null);
+    this.pill(lb, `LOG ${s.secrets.size}/5`, { active: s.showLog, fg: "#fff2a0", border: "#fff2a0" });
 
     const sh = `SH ${s.shards}/3`;
     this.text(sh, lb.x - textWidth(sh) - 6, ty + 1, "#a8f4e8");
@@ -650,12 +601,10 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.rect(lx, ty + 17, rx - lx, 2, INK);
     this.rect(lx, ty + 17, Math.round((rx - lx) * frac), 2, pl.col);
 
-    this.drawCompass(cam, lx, rx, ty + 22);
+    this.drawCompassStrip(cam, lx, rx, ty + 22);
 
     const mb = s.mapButtonRect();
-    this.rect(mb.x, mb.y, mb.w, mb.h, s.showMap ? "#fff2a0" : INK, s.showMap ? 1 : 0.7);
-    this.strokeRect(mb.x, mb.y, mb.w, mb.h, "#c7e4ff", 0.6);
-    this.textC("MAP", mb.x + mb.w / 2, mb.y + 3, s.showMap ? INK : "#c7e4ff", 1, null);
+    this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff", alpha: 0.7, borderAlpha: 0.6 });
 
     // Oilskin: how much glide is left, shown while it matters.
     const max = s.glideMax;
@@ -685,33 +634,19 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
    * (their moment is now) glow and carry a label; off-strip ones pin to the
    * edge with an arrow.
    */
-  private drawCompass(cam: Cam3D, lx: number, rx: number, y: number): void {
+  private drawCompassStrip(cam: Cam3D, lx: number, rx: number, y: number): void {
     const s = this.sim;
-    const mid = (lx + rx) / 2, half = (rx - lx) / 2 - 6;
-    this.rect(lx, y + 3, rx - lx, 1, "#c7e4ff", 0.35);
-    this.rect(Math.round(mid), y + 1, 1, 5, "#c7e4ff", 0.6);
-    const leads = s.leads().sort((a, b) => Number(a.hot) - Number(b.hot));
-    for (const l of leads) {
-      // Bearing in the camera's ground plane: positive is to the right of the view.
-      const dx = l.x - s.wick.x, dy = l.y - s.wick.y;
-      const a = Math.atan2(dx * cam.rx + dy * cam.ry, dx * cam.fx + dy * cam.fy);
-      const k = a / (Math.PI / 2);
-      const edge = Math.abs(k) > 1;
-      const px = Math.round(mid + clamp(k, -1, 1) * half);
+    const markers = s.leads().map((l) => {
       const near = Math.hypot(l.x - s.wick.x, l.y - s.wick.y) < 40;
-      const col = l.hot ? "#fff2a0" : near ? "#8dff9a" : "#a8b8d0";
-      const pulse = l.hot && !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
-      if (edge) {
-        this.text(k < 0 ? "<" : ">", px - 1, y, col);
-      } else {
-        this.rect(px - 1 - pulse, y + 1 - pulse, 3 + pulse * 2, 5 + pulse * 2, col);
-        this.px(px, y + 3, INK);
-      }
-      if (l.hot || (!edge && Math.abs(k) < 0.15)) {
-        const lbx = clamp(px, lx + textWidth(l.label) / 2, rx - textWidth(l.label) / 2);
-        this.textC(l.label, lbx, y + 8, col);
-      }
-    }
+      return {
+        x: l.x,
+        y: l.y,
+        label: l.label,
+        col: l.hot ? "#fff2a0" : near ? "#8dff9a" : "#a8b8d0",
+        hot: l.hot,
+      };
+    });
+    this.drawCompass(y, lx, rx, cam, markers, s.wick.x, s.wick.y, s.calm, s.t, 0, 0.15);
   }
 
   private clock(): string {
@@ -724,12 +659,12 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const s = this.sim;
     if (!s.nearby || s.reading || s.state !== "play") return;
     const r = s.actButtonRect();
-    this.rect(r.x, r.y, r.w, r.h, INK, 0.88);
-    this.strokeRect(r.x, r.y, r.w, r.h, s.nearby.urgent ? "#fff2a0" : "#2ec4b6");
     const label = PixelPainter.clip(s.nearby.prompt, Math.floor((r.w - 10) / 4));
     const msg = s.inputMode === "pointer" ? `${label} (E)` : label;
-    this.textC(PixelPainter.clip(msg, Math.floor((r.w - 6) / 4)), r.x + r.w / 2, r.y + 4, "#ffffff");
-    this.textC(s.inputMode === "pointer" ? "PRESS SPACE OR E" : "TAP HERE", r.x + r.w / 2, r.y + 12, s.nearby.urgent ? "#fff2a0" : "#a8f4e8", 1, null);
+    this.actionPill(r, msg, s.inputMode === "pointer" ? "PRESS SPACE OR E" : "TAP HERE", {
+      border: s.nearby.urgent ? "#fff2a0" : "#2ec4b6",
+      subFg: s.nearby.urgent ? "#fff2a0" : "#a8f4e8",
+    });
   }
 
   private drawTitle(): void {

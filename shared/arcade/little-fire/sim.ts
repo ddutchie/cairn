@@ -19,6 +19,7 @@
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
+import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
@@ -225,16 +226,10 @@ export interface LittleFireSpec {
 
 export function seedFromProjects(projects: ArcadeProject[]): number {
   let h = 0x811c9dc5;
-  const mix = (s: string) => {
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 0x01000193);
-    }
-  };
   for (const p of projects) {
-    mix(p.id);
-    mix(p.name);
-    for (const t of p.tasks) mix(t.title);
+    h = fnv1a(p.id, h);
+    h = fnv1a(p.name, h);
+    for (const t of p.tasks) h = fnv1a(t.title, h);
   }
   return (h >>> 0) || 1;
 }

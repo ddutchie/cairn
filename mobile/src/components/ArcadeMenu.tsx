@@ -33,8 +33,10 @@ function createArcade({ width, height, hud }: PixelGameSpec): PixelGame<ArcadeEv
       warmWayfinderSea();
     },
     draw: () => renderer.draw(),
+    resize: (w, h, h2) => renderer.resize(w, h, h2),
     down: (x, y) => menu.down(x, y),
-    move: () => {},
+    move: (x, y) => menu.move(x, y),
+    up: () => menu.up(),
   };
 }
 
@@ -48,7 +50,8 @@ export function ArcadeView() {
       if (e === "select") return haptics.impactMedium();
       if (e === "page") return haptics.selection();
       if (e.startsWith("open:")) {
-        router.replace(`/${e.slice("open:".length)}` as Href);
+        const id = e.slice("open:".length);
+        router.replace((id === "office" ? "/office" : `/arcade/${id}`) as Href);
       }
     },
     [router],

@@ -6,7 +6,7 @@ import type { PixelHud } from "../pixel/hud";
 
 import { clamp, lerpHex } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
-import { BAYER, fbm, hash2 } from "../pixel/terrain";
+import { BAYER, fbm, hash2, rgb } from "../pixel/terrain";
 import type { StackerSim, StoneSpec } from "./sim";
 import { SH, buildStonePixels } from "./sprites";
 import { SKY_LEVELS } from "./sim";
@@ -27,11 +27,6 @@ function skyAt(f: number): [string, string] {
   const [b, tb, bb] = SKY_STOPS[i + 1];
   const k = (f - a) / (b - a);
   return [lerpHex(ta, tb, k), lerpHex(ba, bb, k)];
-}
-
-function hexBytes(h: string): [number, number, number] {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
 export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
@@ -107,7 +102,7 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
                 ? "#5a4433"
                 : "#4a3729";
         if (d >= 6 && hash2(x, d, 4) < 0.05) c = "#6b5440";
-        const [r, g, b] = hexBytes(c);
+        const [r, g, b] = rgb(c);
         const i = (d * W + x) * 4;
         gpx[i] = r;
         gpx[i + 1] = g;
@@ -129,7 +124,7 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     for (const [amp, freq, seed, col] of specs) {
       const h = amp + H;
       const px = new Uint8Array(W * h * 4);
-      const [r, g, b] = hexBytes(col);
+      const [r, g, b] = rgb(col);
       for (let x = 0; x < W; x++) {
         const y0 = amp - Math.round(fbm(x * freq, 3.3, seed) * amp);
         for (let y = y0; y < h; y++) {
@@ -155,7 +150,7 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
       const [top, bot] = skyAt(q);
       const steps = 7;
       const cols: [number, number, number][] = [];
-      for (let i = 0; i <= steps; i++) cols.push(hexBytes(lerpHex(top, bot, i / steps)));
+      for (let i = 0; i <= steps; i++) cols.push(rgb(lerpHex(top, bot, i / steps)));
       const px = new Uint8Array(W * H * 4);
       for (let y = 0; y < H; y++) {
         const qy = (y / H) * steps;

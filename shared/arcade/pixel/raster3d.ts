@@ -98,6 +98,82 @@ export function screenRay(c: Cam3D, sx: number, sy: number): { origin: Vec3; dir
   return { origin: { x: c.ex, y: c.ey, z: c.ez }, dir: { x: dx / l, y: dy / l, z: dz / l } };
 }
 
+export interface ScreenPt {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+}
+
+/** Project a world-space point into `[0..outW, 0..outH]` screen coords, or `null` when clipped. */
+export function worldToScreen(
+  cam: Cam3D,
+  wx: number,
+  wy: number,
+  wz: number,
+  outW: number,
+  outH: number,
+  fbW = cam.hw * 2,
+  fbH = cam.hh * 2,
+): ScreenPt | null {
+  const c = worldToCam(cam, wx, wy, wz);
+  if (c.z < cam.near || c.z > cam.far) return null;
+  const inv = cam.focal / c.z;
+  const fx = cam.hw + c.x * inv;
+  const fy = cam.hh - c.y * inv;
+  return {
+    x: (fx / Math.max(1, fbW)) * outW,
+    y: (fy / Math.max(1, fbH)) * outH,
+    z: c.z,
+    scale: inv,
+  };
+}
+
+/** March a screen-space tap ray onto a heightfield `heightAt(x, y)` with binary refinement. */
+export function raycastHeightfield(
+  cam: Cam3D,
+  sx: number,
+  sy: number,
+  outW: number,
+  outH: number,
+  heightAt: (x: number, y: number) => number,
+  opts: { start?: number; maxDist?: number; step?: number; refine?: number } = {},
+): { x: number; y: number; z: number } | null {
+  const fbW = cam.hw * 2;
+  const fbH = cam.hh * 2;
+  const rx = (sx / Math.max(1, outW)) * fbW;
+  const ry = (sy / Math.max(1, outH)) * fbH;
+  const ray = screenRay(cam, rx, ry);
+  const step = opts.step ?? 12;
+  const maxDist = opts.maxDist ?? 820;
+  const refine = opts.refine ?? 5;
+  let prevT = opts.start ?? 10;
+  for (let t = prevT + step; t <= maxDist; t += step) {
+    const px = ray.origin.x + ray.dir.x * t;
+    const py = ray.origin.y + ray.dir.y * t;
+    const pz = ray.origin.z + ray.dir.z * t;
+    const hz = heightAt(px, py);
+    if (pz <= hz) {
+      let lo = prevT;
+      let hi = t;
+      for (let k = 0; k < refine; k++) {
+        const mid = (lo + hi) * 0.5;
+        const mx = ray.origin.x + ray.dir.x * mid;
+        const my = ray.origin.y + ray.dir.y * mid;
+        const mz = ray.origin.z + ray.dir.z * mid;
+        if (mz <= heightAt(mx, my)) hi = mid;
+        else lo = mid;
+      }
+      const hitT = (lo + hi) * 0.5;
+      const hx = ray.origin.x + ray.dir.x * hitT;
+      const hy = ray.origin.y + ray.dir.y * hitT;
+      return { x: hx, y: hy, z: heightAt(hx, hy) };
+    }
+    prevT = t;
+  }
+  return null;
+}
+
 /**
  * Convert a Cairn `Model` (stacked voxel slices) into a culled, shaded 3D mesh.
  * Visible faces of the same colour that touch on one plane merge into a single
@@ -234,6 +310,13 @@ function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: num
 export function fbSizeFor(w: number, h: number, budget = 48_000): { w: number; h: number } {
   const k = Math.min(1, Math.sqrt(budget / Math.max(1, w * h)));
   return { w: Math.max(96, Math.round(w * k)), h: Math.max(72, Math.round(h * k)) };
+}
+
+/** Reuse `prev` when the budgeted framebuffer dimensions match, otherwise allocate a fresh one. */
+export function ensureFB(prev: Framebuffer3D | null, w: number, h: number, budget = 48_000): Framebuffer3D {
+  const size = fbSizeFor(w, h, budget);
+  if (prev && prev.w === size.w && prev.h === size.h) return prev;
+  return new Framebuffer3D(size.w, size.h);
 }
 
 interface ClipV {
@@ -426,6 +509,35 @@ export class Framebuffer3D {
     this.drawTri(cam, x0, y0, z0, x0, y1, z1, x0, y0, z1, sr, sg, sb, true);
     this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, true);
     this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, true);
+  }
+
+  /** Draw a ground-hugging octagonal shadow fan under an airborne or grounded entity. */
+  drawGroundShadow(
+    cam: Cam3D,
+    wx: number,
+    wy: number,
+    zAt: (x: number, y: number) => number,
+    rad: number,
+    r = 16,
+    g = 22,
+    b = 34,
+    maxDrop = 14,
+  ): void {
+    const cz = zAt(wx, wy);
+    const z = cz + 0.35;
+    const ring: [number, number][] = [];
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const vx = wx + Math.cos(a) * rad;
+      const vy = wy + Math.sin(a) * rad;
+      if (cz - zAt(vx, vy) > maxDrop) return;
+      ring.push([vx, vy]);
+    }
+    for (let i = 0; i < 8; i++) {
+      const [ax, ay] = ring[i];
+      const [bx, by] = ring[(i + 1) % 8];
+      this.drawTri(cam, wx, wy, z, ax, ay, z, bx, by, z, r, g, b, true);
+    }
   }
 
   private rasterCamTri(

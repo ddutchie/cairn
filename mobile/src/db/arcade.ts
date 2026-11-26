@@ -7,8 +7,13 @@
 
 import { toDateKey } from "@cairn/shared/arcade/workspace/week";
 import type { Priority } from "@cairn/shared/types/domain";
-import { ACCENTS, DEMO_ARCADE_PROJECTS, arcadeNoteLinks, cleanArcadeTitle, dueMinutes, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
-import { BIOME_ORDER } from "@cairn/shared/arcade/pixel/terrain";
+import {
+  DEMO_ARCADE_PROJECTS,
+  MAX_NOTES,
+  buildArcadeProjects,
+  isEnoughArcadeProjects,
+  type ArcadeProject,
+} from "@cairn/shared/arcade/pixel/arcade-data";
 import { buildOffice, type OfficeSource } from "@cairn/shared/arcade/workspace/build";
 import type { OfficeData } from "@cairn/shared/arcade/workspace/data";
 import { getDb } from "./index";
@@ -17,10 +22,6 @@ import { LIVE, NOT_CONFLICT } from "./sql";
 export { ACCENTS, DEMO_ARCADE_PROJECTS, dueMinutes, type ArcadeNote, type ArcadeProject, type ArcadeTask } from "@cairn/shared/arcade/pixel/arcade-data";
 
 const PRIORITIES: Priority[] = ["low", "medium", "high", "urgent"];
-const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
-const MAX_PROJECTS = 6;
-const MAX_TASKS = 12;
-const MAX_NOTES = 8;
 
 function parseIds(raw: string | null): string[] {
   if (!raw) return [];
@@ -40,57 +41,43 @@ export function listArcadeProjects(now = new Date()): ArcadeProject[] {
      ORDER BY p.updated_at DESC`,
   );
 
-  const gathered = projects
-    .map((p) => {
-      const tasks = db.getAllSync<{ id: string; title: string; priority: string; due_date: string | null }>(
-        `SELECT c.id, c.title, c.priority, c.due_date FROM task_cards c LEFT JOIN board_columns col ON col.id = c.column_id
-         WHERE c.project_id = ? AND c.deleted_at IS NULL AND c.archived_at IS NULL
-           AND COALESCE(col.type, '') <> 'done'
-         ORDER BY c."order" ASC, c.updated_at DESC`,
-        p.id,
-      );
-      const notes = db.getAllSync<{ id: string; title: string; content: string | null; linked_note_ids: string; is_pinned: number }>(
-        `SELECT id, title, content, linked_note_ids, is_pinned FROM notes
-         WHERE project_id = ? AND type = 'note' AND ${LIVE} AND ${NOT_CONFLICT}
-         ORDER BY is_pinned DESC, updated_at DESC
-         LIMIT ${MAX_NOTES}`,
-        p.id,
-      );
-      return { p, tasks, notes };
-    })
-    .filter((x) => x.tasks.length > 0 || x.notes.length > 0)
-    .sort((a, b) => b.tasks.length + b.notes.length - (a.tasks.length + a.notes.length))
-    .slice(0, MAX_PROJECTS);
-
-  const links = arcadeNoteLinks(gathered.flatMap((x) => x.notes.map((n) => ({ id: n.id, title: n.title, body: n.content, linkedIds: parseIds(n.linked_note_ids) }))));
-
-  return gathered.map((x, i) => ({
-    id: x.p.id,
-    name: cleanArcadeTitle(x.p.name),
-    accent: ACCENTS[i % ACCENTS.length],
-    biome: BIOME_ORDER[i % BIOME_ORDER.length],
-    tasks: x.tasks
-      .map((t) => ({
-        id: t.id,
-        title: cleanArcadeTitle(t.title),
-        priority: (PRIORITIES as string[]).includes(t.priority) ? (t.priority as Priority) : "medium",
-        due: t.due_date,
-      }))
-      .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority])
-      .slice(0, MAX_TASKS)
-      .map((t, k) => ({
+  const entries = projects.map((p) => {
+    const tasks = db.getAllSync<{ id: string; title: string; priority: string; due_date: string | null }>(
+      `SELECT c.id, c.title, c.priority, c.due_date FROM task_cards c LEFT JOIN board_columns col ON col.id = c.column_id
+       WHERE c.project_id = ? AND c.deleted_at IS NULL AND c.archived_at IS NULL
+         AND COALESCE(col.type, '') <> 'done'
+       ORDER BY c."order" ASC, c.updated_at DESC`,
+      p.id,
+    );
+    const notes = db.getAllSync<{ id: string; title: string; content: string | null; linked_note_ids: string; is_pinned: number; updated_at: string }>(
+      `SELECT id, title, content, linked_note_ids, is_pinned, updated_at FROM notes
+       WHERE project_id = ? AND type = 'note' AND ${LIVE} AND ${NOT_CONFLICT}
+       ORDER BY is_pinned DESC, updated_at DESC
+       LIMIT ${MAX_NOTES}`,
+      p.id,
+    );
+    return {
+      id: p.id,
+      name: p.name,
+      tasks: tasks.map((t, order) => ({
         id: t.id,
         title: t.title,
-        priority: t.priority,
-        ...dueMinutes(t.due, now, i * 31 + k),
+        priority: (PRIORITIES as string[]).includes(t.priority) ? (t.priority as Priority) : "medium",
+        dueDate: t.due_date,
+        order,
       })),
-    notes: x.notes.map((n) => ({
-      id: n.id,
-      title: cleanArcadeTitle(n.title),
-      words: Math.max(80, Math.round((n.content?.trim().length ?? 0) / 5)),
-      links: links.get(n.id) ?? [],
-    })),
-  }));
+      notes: notes.map((n) => ({
+        id: n.id,
+        title: n.title,
+        body: n.content,
+        linkedIds: parseIds(n.linked_note_ids),
+        isPinned: n.is_pinned === 1,
+        updatedAt: n.updated_at ?? "",
+      })),
+    };
+  });
+
+  return buildArcadeProjects(entries, now);
 }
 
 /**
@@ -118,8 +105,7 @@ export function listArcadeLiveIds(projectIds: string[]): string[] {
 export function loadArcadeProjects(now = new Date()): { projects: ArcadeProject[]; demo: boolean } {
   try {
     const projects = listArcadeProjects(now);
-    const totalTasks = projects.reduce((s, p) => s + p.tasks.length, 0);
-    if (projects.length >= 2 && totalTasks >= 6) return { projects, demo: false };
+    if (isEnoughArcadeProjects(projects)) return { projects, demo: false };
   } catch {
     // DB unavailable or empty — play the demo workspace.
   }

@@ -6,6 +6,8 @@
 
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { hash2, mulberry32, type BiomeName } from "../pixel/terrain";
+import { inRect, type Rect } from "../pixel/ui";
+export { inRect, type Rect };
 import type { Priority } from "../../types/domain";
 import { FOE_ROSTER, GHOST_FOE } from "./models";
 
@@ -396,15 +398,6 @@ export function stepCard(e: Expedition, v: Voyage): StepCard {
       };
   }
 }
-
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export const inRect = (r: Rect, x: number, y: number) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 
 export interface ExploreLayout {
   lx: number;

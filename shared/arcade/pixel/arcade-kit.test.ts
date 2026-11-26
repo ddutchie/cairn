@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import { DEMO_DATA } from "./arcade-data";
+import { NO_HUD } from "./hud";
+import type { PixelBackend, PixelSurface } from "./painter";
+import { DragStick, Juice, KeyAxes, fnv1a, seedFromProjects } from "./sim-kit";
+import { HAPTICS } from "./sound";
+import { inRect } from "./ui";
+import { CARTRIDGES } from "../menu";
+import { GAME_REGISTRY, isPlayableGameId, type PlayableGameId } from "../registry";
+
+const noopBackend: PixelBackend<unknown, number> = {
+  createSurface(width, height): PixelSurface<unknown, number> {
+    let w = width, h = height;
+    return {
+      get W() { return w; },
+      get H() { return h; },
+      resize(nw, nh) { w = nw; h = nh; },
+      clear() {},
+      snapshot() { return 0; },
+      toImage() { return null; },
+      drawRect() {},
+      drawStrokeRect() {},
+      drawCircle() {},
+      drawLine() {},
+      drawImage() {},
+      drawImageRect() {},
+      drawTintedImage() {},
+      drawSprite() {},
+      drawStack() {},
+      drawShadow() {},
+      drawGlyphs() {},
+      clipRect(_x, _y, _w, _h, fn) { fn(); },
+    };
+  },
+  makeImage: () => ({}),
+  makeAtlas: (model) => ({ model, image: {}, shadow: {} }),
+};
+
+describe("arcade shared kits", () => {
+  it("inRect checks bounds with optional padding", () => {
+    const r = { x: 10, y: 20, w: 30, h: 12 };
+    expect(inRect(r, 10, 20)).toBe(true);
+    expect(inRect(r, 39, 31)).toBe(true);
+    expect(inRect(r, 40, 20)).toBe(false);
+    expect(inRect(r, 40, 20, 2)).toBe(true);
+    expect(inRect(r, 7, 20, 2)).toBe(false);
+  });
+
+  it("fnv1a and seedFromProjects are deterministic", () => {
+    expect(fnv1a("cairn")).toBe(fnv1a("cairn"));
+    expect(fnv1a("cairn")).not.toBe(fnv1a("arcade"));
+    const a = seedFromProjects(DEMO_DATA.projects);
+    const b = seedFromProjects(DEMO_DATA.projects);
+    expect(a).toBe(b);
+    expect(a).toBeGreaterThan(0);
+  });
+
+  it("KeyAxes tracks normalized WASD / arrow vectors", () => {
+    const k = new KeyAxes();
+    expect(k.set("KeyX", true)).toBe(false);
+    expect(k.set("KeyD", true)).toBe(true);
+    expect(k.vector()).toEqual({ x: 1, y: 0 });
+    expect(k.set("ArrowUp", true)).toBe(true);
+    const v = k.vector();
+    expect(v.x).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(v.y).toBeCloseTo(-Math.SQRT1_2, 5);
+    k.clear();
+    expect(k.any()).toBe(false);
+  });
+
+  it("DragStick distinguishes quick tap from drag and cancels cleanly", () => {
+    const s = new DragStick(6);
+    s.down(50, 50);
+    s.move(52, 51);
+    expect(s.moved).toBe(false);
+    expect(s.up()).toEqual({ x: 50, y: 50 });
+
+    s.down(50, 50);
+    s.move(78, 50);
+    expect(s.moved).toBe(true);
+    expect(s.vector(28)).toEqual({ x: 1, y: 0 });
+    s.cancel();
+    expect(s.origin).toBeNull();
+    expect(s.vector()).toEqual({ x: 0, y: 0 });
+  });
+
+  it("Juice respects calm mode", () => {
+    const j = new Juice();
+    j.kick(6, false);
+    j.hitstop(2, false);
+    expect(j.shake).toBe(6);
+    expect(j.step(false)).toBe(true);
+    j.step(true);
+    expect(j.shake).toBe(0);
+    expect(j.freeze).toBe(0);
+  });
+
+  it("GAME_REGISTRY covers every non-office cartridge with uniform input & lifecycle", () => {
+    const playableIds = CARTRIDGES.filter((c) => c.id !== "office").map((c) => c.id) as PlayableGameId[];
+    expect(Object.keys(GAME_REGISTRY).sort()).toEqual([...playableIds].sort());
+    expect(isPlayableGameId("office")).toBe(false);
+    expect(isPlayableGameId("little-fire")).toBe(true);
+
+    for (const id of playableIds) {
+      const { sim, renderer } = GAME_REGISTRY[id].create(noopBackend, {
+        width: 233,
+        height: 320,
+        hud: NO_HUD,
+        inputMode: "touch",
+        best: 0,
+        data: DEMO_DATA,
+      });
+      renderer.draw();
+      sim.down(116, 160);
+      sim.move(126, 160, 10, 0);
+      sim.up();
+      sim.cancel();
+      sim.setKey("Space", true);
+      sim.setKey("Space", false);
+      renderer.resize(320, 320, NO_HUD);
+      sim.step();
+      renderer.draw();
+      for (const ev of sim.events) {
+        if (typeof ev === "string" && ev in HAPTICS) {
+          expect(typeof HAPTICS[ev]).toBe("string");
+        }
+      }
+    }
+  });
+});

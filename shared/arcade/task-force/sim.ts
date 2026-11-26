@@ -7,11 +7,12 @@
  */
 
 import type { Priority } from "../../types/domain";
+import type { ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { makeCloud, type CloudSprite } from "../pixel/models";
 import { CHUNK, Terrain, mulberry32 } from "../pixel/terrain";
-import { BOSS_ORDER, DEMO_LEVELS, ENEMY_CFG, FORMATIONS, PRI_WEIGHT, type BossKind, type FormationShape, type Level, type LevelTask } from "./models";
+import { BOSS_ORDER, DEMO_LEVELS, ENEMY_CFG, FORMATIONS, PRI_WEIGHT, buildTaskForceLevels, type BossKind, type FormationShape, type Level, type LevelTask } from "./models";
 
 export const SCROLL = 0.7;
 const FIRE_EVERY = 9;
@@ -142,6 +143,7 @@ export interface TaskForceSpec {
   inputMode?: InputMode;
   best?: number;
   levels?: Level[];
+  projects?: ArcadeProject[];
   seed?: number;
   rand?: () => number;
 }
@@ -204,7 +206,7 @@ export class TaskForceSim {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.levels = spec.levels?.length ? spec.levels : DEMO_LEVELS;
+    this.levels = spec.levels?.length ? spec.levels : spec.projects?.length ? buildTaskForceLevels(spec.projects) : DEMO_LEVELS;
     this.rand = spec.rand ?? mulberry32(spec.seed ?? 1337);
     this.cloudSprites = Array.from({ length: CLOUD_SPRITES }, () => makeCloud(this.rand));
     const lv0 = this.levels[0];
@@ -302,6 +304,25 @@ export class TaskForceSim {
     p.tx = clamp(x, 8, this.W - 8);
     p.ty = clamp(y, this.hudTop + 40, this.H - 16 - this.hudBottom);
   }
+
+  down(x: number, y: number): void {
+    this.tap();
+    if (this.inputMode === "pointer") this.steer(x, y);
+  }
+
+  move(x: number, y: number, dx = 0, dy = 0): void {
+    if (this.inputMode === "touch") {
+      if (this.state === "play" || this.state === "boss" || this.state === "intro" || this.state === "clear") {
+        this.nudge(dx, dy);
+      }
+      return;
+    }
+    this.steer(x, y);
+  }
+
+  up(): void {}
+
+  cancel(): void {}
 
   setKey(code: string, down: boolean): boolean {
     if (code === "ArrowLeft" || code === "KeyA" || code === "ArrowRight" || code === "KeyD" || code === "ArrowUp" || code === "KeyW" || code === "ArrowDown" || code === "KeyS") {

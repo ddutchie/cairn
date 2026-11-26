@@ -14,7 +14,7 @@
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp, lerpHex } from "../pixel/kinds";
 import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel/painter";
-import { BAYER, BIOMES, hash2 } from "../pixel/terrain";
+import { BAYER, BIOMES, hash2, rgb } from "../pixel/terrain";
 import { ANGLER_MODEL, TACKLE_MODEL, fishModel } from "./models";
 import { MATCH, SPECIES, TANK_MAX, lakeInside, type AnglerSim, type FishSpec, type Rect, type Swimmer } from "./sim";
 import { fishPixels } from "./sprites";
@@ -39,11 +39,6 @@ const TANK_WATER = "#1d5f8e";
 /** Pond shadows are drawn larger than the fish, so size can be judged before casting. */
 const SHADOW_SCALE = 1.4;
 
-function hexBytes(h: string): [number, number, number] {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
 /** A little RGBA canvas for baking scenery. */
 class Bake {
   readonly px: Uint8Array;
@@ -54,7 +49,7 @@ class Bake {
     x |= 0;
     y |= 0;
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
-    const [r, g, b] = hexBytes(c);
+    const [r, g, b] = rgb(c);
     const o = (y * this.w + x) * 4;
     const k = a / 255, inv = 1 - k;
     this.px[o] = Math.round(r * k + this.px[o] * inv);

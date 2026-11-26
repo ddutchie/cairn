@@ -6,7 +6,7 @@
 import { fontSafe, glyphIndices, textWidth, FONT, CHARSET } from "../pixel/font";
 import { INK } from "../pixel/painter";
 import { ICONS, KINDS, type EntityKind } from "../pixel/kinds";
-import { hash2 } from "../pixel/terrain";
+import { hash2, rgb } from "../pixel/terrain";
 
 /** Stone height: 3px top face + 8px front. */
 export const SH = 11;
@@ -26,13 +26,8 @@ export interface StoneSpritePixels {
 const CHAR_INDEX = new Map<string, number>();
 for (let i = 0; i < CHARSET.length; i++) CHAR_INDEX.set(CHARSET[i], i);
 
-function hexBytes(h: string): [number, number, number] {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
 function fillRectRgba(buf: Uint8Array, bw: number, bh: number, x0: number, y0: number, rw: number, rh: number, color: string): void {
-  const [r, g, b] = hexBytes(color);
+  const [r, g, b] = rgb(color);
   const xEnd = Math.min(bw, x0 + rw);
   const yEnd = Math.min(bh, y0 + rh);
   for (let y = Math.max(0, y0); y < yEnd; y++) {
@@ -47,7 +42,7 @@ function fillRectRgba(buf: Uint8Array, bw: number, bh: number, x0: number, y0: n
 }
 
 function drawIconRgba(buf: Uint8Array, bw: number, bh: number, kind: EntityKind, ox: number, oy: number, color: string): void {
-  const [r, g, b] = hexBytes(color);
+  const [r, g, b] = rgb(color);
   const pat = ICONS[kind];
   for (let row = 0; row < 5; row++) {
     for (let col = 0; col < 5; col++) {
@@ -65,7 +60,7 @@ function drawIconRgba(buf: Uint8Array, bw: number, bh: number, kind: EntityKind,
 }
 
 function drawTextRgba(buf: Uint8Array, bw: number, bh: number, text: string, ox: number, oy: number, color: string): void {
-  const [r, g, b] = hexBytes(color);
+  const [r, g, b] = rgb(color);
   const idx = glyphIndices(text);
   for (let k = 0; k < idx.length; k++) {
     const ch = CHARSET[idx[k]];

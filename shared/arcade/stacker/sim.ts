@@ -6,6 +6,7 @@
  * snaps cleanly and builds a combo multiplier.
  */
 
+import { interleave, type ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { DEMO_LABELS, type Label } from "../pixel/kinds";
 import { mulberry32 } from "../pixel/terrain";
@@ -89,6 +90,7 @@ export interface StackerSpec {
   inputMode?: InputMode;
   best?: number;
   labels?: Label[];
+  projects?: ArcadeProject[];
   seed?: number;
   rand?: () => number;
 }
@@ -140,7 +142,8 @@ export class StackerSim {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.labels = spec.labels?.length ? spec.labels : DEMO_LABELS;
+    const derived = spec.projects?.length ? interleave({ projects: spec.projects, tags: [] }) : null;
+    this.labels = spec.labels?.length ? spec.labels : derived?.length ? derived : DEMO_LABELS;
     this.rand = spec.rand ?? mulberry32(spec.seed ?? 90210);
 
     this.ground = this.H - Math.max(44, this.hud.bottom + 36);
@@ -256,6 +259,24 @@ export class StackerSim {
     } else if (this.state === "play") {
       this.drop();
     }
+  }
+
+  down(_x = 0, _y = 0): void {
+    this.tap();
+  }
+
+  move(_x = 0, _y = 0, _dx = 0, _dy = 0): void {}
+
+  up(): void {}
+
+  cancel(): void {}
+
+  setKey(code: string, down: boolean): boolean {
+    if (down && (code === "Space" || code === "Enter")) {
+      this.tap();
+      return true;
+    }
+    return code === "Space";
   }
 
   private drop(): void {

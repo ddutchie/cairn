@@ -16,6 +16,7 @@
 
 import type { ArcadeProject } from "../pixel/arcade-data";
 import { clamp } from "../pixel/kinds";
+import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32 } from "../pixel/terrain";
 
 export const TAU = Math.PI * 2;
@@ -157,15 +158,6 @@ export function ribCount(open: number): number {
   return open === 0 ? 0 : open <= 3 ? 1 : open <= 7 ? 2 : 3;
 }
 
-function hashText(text: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
-
 function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const vx = bx - ax, vy = by - ay;
   const len2 = vx * vx + vy * vy;
@@ -188,7 +180,7 @@ export class Island {
   constructor(projects: ArcadeProject[]) {
     // Ordered by id, so a project keeps its stretch however the loaders happen to list it.
     const list = [...projects].sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, STRETCHES);
-    this.seed = hashText(list.map((p) => p.id).join("|"));
+    this.seed = fnv1a(list.map((p) => p.id).join("|"));
     const rand = mulberry32(this.seed);
     this.wobble = [5 + rand() * 5, rand() * TAU, 3 + rand() * 3, rand() * TAU];
     this.stretches = Array.from({ length: STRETCHES }, (_, i) => {

@@ -11,17 +11,12 @@
 
 import type { OfficeCard, OfficeProject } from "./data";
 import { CONTRACTOR } from "./data";
+import { inRect, type Rect } from "../pixel/ui";
+export { inRect, type Rect };
 
 export interface Pt {
   x: number;
   y: number;
-}
-
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
 }
 
 /** What a click opens. */
@@ -29,8 +24,6 @@ export interface Ref {
   type: "task" | "note";
   id: string;
 }
-
-export const inRect = (r: Rect, x: number, y: number, pad = 0) => x >= r.x - pad && x < r.x + r.w + pad && y >= r.y - pad && y < r.y + r.h + pad;
 
 // ── The floor ──────────────────────────────────────────────────────────
 

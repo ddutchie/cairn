@@ -19,6 +19,7 @@
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
+import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32 } from "../pixel/terrain";
 import {
   altZone,
@@ -72,12 +73,7 @@ export const FREQS = ["84", "88", "91", "95"];
 export function seedFromWorkspace(projects: ArcadeProject[]): number {
   let h = 0x811c9dc5;
   const mix = (s: string): void => {
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 0x01000193);
-    }
-    h ^= 0x9e3779b9;
-    h = Math.imul(h, 0x01000193);
+    h = Math.imul(fnv1a(s, h) ^ 0x9e3779b9, 0x01000193);
   };
   for (const p of projects) {
     mix(p.id);

@@ -3,7 +3,7 @@
  * species, size and project accent (fins and markings), facing right.
  */
 
-import { hash2 } from "../pixel/terrain";
+import { hash2, rgb } from "../pixel/terrain";
 import { lerpHex } from "../pixel/kinds";
 import { SPECIES, type FishSpec, type Species } from "./sim";
 
@@ -34,11 +34,6 @@ export interface FishPixels {
   w: number;
   h: number;
   pixels: Uint8Array;
-}
-
-function bytes(h: string): [number, number, number] {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
 /** The fish facing right; `mirror` flips it to face left. */
@@ -88,7 +83,6 @@ export function fishPixels(f: FishSpec, mirror = false): FishPixels {
         set(x, y, shade(c));
         continue;
       }
-      // Tail: fans out behind the body, forked at the end.
       if (x >= 1 && x <= x0) {
         const rel = (x0 - x) / tailW;
         const ay = Math.abs(y - cy);
@@ -96,7 +90,6 @@ export function fishPixels(f: FishSpec, mirror = false): FishPixels {
       }
     }
   }
-  // Rim light along the back: the top edge of the body catches the light from above.
   for (let x = 0; x < w; x++) {
     for (let y = 1; y < h; y++) {
       const c = col[y * w + x];
@@ -106,7 +99,6 @@ export function fishPixels(f: FishSpec, mirror = false): FishPixels {
       }
     }
   }
-  // Dorsal (and for tall fish, belly) fins.
   const fc = cx - L * 0.05, fw = L * (look.tall ? 0.22 : 0.24);
   for (let x = Math.floor(fc - fw); x <= Math.ceil(fc + fw); x++) {
     const hgt = Math.round(finH * (1 - Math.abs(x - fc) / fw)) + (look.tall ? 1 : 0);
@@ -116,20 +108,19 @@ export function fishPixels(f: FishSpec, mirror = false): FishPixels {
     const bh = look.tall ? hgt : Math.round(hgt * 0.5);
     for (let k = 1; k <= bh; k++) if (!col[(bot + k - 1) * w + x]) set(x, bot + k - 1, fin);
   }
-  // Eye near the nose, with a light ring on the bigger fish.
   const ex = Math.round(x0 + L * 0.78), ey = Math.round(cy - bodyH * 0.14);
   if (bodyH >= 6) set(ex - 1, ey, "#f4f4f4");
   set(ex, ey, f.overdue ? "#c02a2a" : "#10141e");
 
   const px = new Uint8Array(w * h * 4);
-  const ink = bytes("#0a0f1e");
+  const ink = rgb("#0a0f1e");
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const sx = mirror ? w - 1 - x : x;
       const c = col[y * w + sx];
       const o = (y * w + x) * 4;
       if (c) {
-        const [r, g, b] = bytes(c);
+        const [r, g, b] = rgb(c);
         px[o] = r;
         px[o + 1] = g;
         px[o + 2] = b;

@@ -566,6 +566,13 @@ export class BasecampSim {
     this.dragMoved = false;
   }
 
+  cancel(): void {
+    this.dragOrigin = null;
+    this.dragCurrent = null;
+    this.dragMoved = false;
+    this.walkTarget = null;
+  }
+
   setKey(code: string, isDown: boolean): boolean {
     if (isDown && this.state === "over") {
       if ((code === "Space" || code === "Enter") && this.overT <= 0) {

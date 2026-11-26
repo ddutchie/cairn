@@ -573,12 +573,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       for (const st of s.settlers) {
         if (st.sayTimer <= 0 || !st.say) continue;
         const sx = Math.round(st.x - cx0), sy = Math.round(st.y - cy0 - 20);
-        const msg = PixelPainter.clip(st.say, 26);
-        const bw = textWidth(msg) + 6;
-        const bx = clamp(sx - Math.round(bw / 2), 4, W - bw - 4);
-        this.rect(bx, sy - 2, bw, 9, INK, 0.85);
-        this.strokeRect(bx, sy - 2, bw, 9, st.accent);
-        this.text(msg, bx + 3, sy, "#ffffff", 1, null);
+        this.speechBubble(sx, sy - 2, st.say, { border: st.accent, borderAlpha: 1, maxChars: 26, pad: 3, h: 9 });
       }
 
       // Show bramble task title when close
@@ -638,9 +633,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     }
 
     const lb = s.logButtonRect();
-    this.rect(lb.x, lb.y, lb.w, lb.h, s.showLog ? "#fff2a0" : INK, s.showLog ? 1 : 0.85);
-    this.strokeRect(lb.x, lb.y, lb.w, lb.h, s.showLog ? "#fff2a0" : "#5b8dd6");
-    this.textC(`LOG ${s.secrets.size}/5`, lb.x + lb.w / 2, lb.y + 3, s.showLog ? INK : "#fff2a0", 1, null);
+    this.pill(lb, `LOG ${s.secrets.size}/5`, { active: s.showLog, fg: "#fff2a0", border: s.showLog ? "#fff2a0" : "#5b8dd6", borderAlpha: 1 });
 
     // Row 2: resources, the hearth's fuel, score
     const res = `WOOD ${s.timber} SP ${s.sparks}`;
@@ -673,12 +666,12 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     // Bottom centered Wayfinder-style action pill
     if (s.nearby && !s.showLog) {
       const r = s.actButtonRect();
-      this.rect(r.x, r.y, r.w, r.h, INK, 0.88);
-      this.strokeRect(r.x, r.y, r.w, r.h, s.nearby.urgent ? "#fff2a0" : "#2ec4b6");
       const label = PixelPainter.clip(s.nearby.prompt, Math.floor((r.w - 10) / 4));
       const msg = s.inputMode === "pointer" ? `${label} (E)` : label;
-      this.textC(PixelPainter.clip(msg, Math.floor((r.w - 6) / 4)), r.x + r.w / 2, r.y + 4, "#ffffff");
-      this.textC(s.inputMode === "pointer" ? "PRESS SPACE OR E" : "TAP HERE", r.x + r.w / 2, r.y + 12, s.nearby.urgent ? "#fff2a0" : "#a8f4e8", 1, null);
+      this.actionPill(r, msg, s.inputMode === "pointer" ? "PRESS SPACE OR E" : "TAP HERE", {
+        border: s.nearby.urgent ? "#fff2a0" : "#2ec4b6",
+        subFg: s.nearby.urgent ? "#fff2a0" : "#a8f4e8",
+      });
     } else if (s.t < 300 && ((s.t >> 5) & 1)) {
       const hint = s.inputMode === "pointer" ? "WASD WALK · SPACE ACT · L LOG" : "DRAG OR TAP TO WALK";
       this.textC(hint, f.content.cx, f.bottom.y - 10, "#c7e4ff");

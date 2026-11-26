@@ -11,6 +11,7 @@
  */
 
 import type { Mesh3D, Tri3D } from "./raster3d";
+import { rgb } from "./terrain";
 
 type V3 = [number, number, number];
 
@@ -19,11 +20,6 @@ const LIGHT: V3 = (() => {
   const v: V3 = [-0.42, -0.5, 0.76], l = Math.hypot(...v);
   return [v[0] / l, v[1] / l, v[2] / l];
 })();
-
-function hexRgb(hex: string): V3 {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
 
 export interface FaceStyle {
   /** Base colour. */
@@ -62,7 +58,7 @@ export class LowPoly {
   }
 
   private face(a: V3, b: V3, c: V3, nx: number, ny: number, nz: number, style: FaceStyle): void {
-    const base = hexRgb(style.top && nz > (style.topAt ?? 0.62) ? style.top : style.c);
+    const base = rgb(style.top && nz > (style.topAt ?? 0.62) ? style.top : style.c);
     const lit = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
     const k = (0.66 + lit * 0.42) * (1 + (this.rand() - 0.5) * 2 * (style.vary ?? 0.06));
     const ch = (v: number) => Math.max(0, Math.min(255, Math.round(v * k)));

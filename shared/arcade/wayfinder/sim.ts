@@ -574,6 +574,7 @@ export class WayfinderSim {
     if (hud) this.hud = hud;
     this.W = width;
     this.H = height;
+    this.steer = null;
     this.updateCamera();
   }
 
@@ -674,6 +675,10 @@ export class WayfinderSim {
   }
 
   up(): void {
+    this.steer = null;
+  }
+
+  cancel(): void {
     this.steer = null;
   }
 

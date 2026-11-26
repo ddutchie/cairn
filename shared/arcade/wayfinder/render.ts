@@ -694,7 +694,7 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const a = this.stage.render(e, L.horizon, { x: shake ? this.rng(-shake, shake) * 0.8 : 0, y: (shake ? this.rng(-shake, shake) * 0.5 : 0) + bob });
     const fb = this.stage.fb;
     this.clear(INK);
-    this.imageRect(this.makeImage(fb.w, fb.h, fb.rgba), 0, 0, fb.w, fb.h, 0, 0, W, H);
+    this.blitFB(fb);
 
     const day = clamp(s.clock / DAY_FRAMES, 0, 1), lost = e.mood === "lost", kind = kindAt(e);
     if (a.sun && a.landing >= 1) {

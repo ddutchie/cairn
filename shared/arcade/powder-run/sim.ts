@@ -317,6 +317,7 @@ export class PowderRunSim {
     this.W = width;
     this.H = height;
     if (hud) this.hud = hud;
+    this.cancel();
   }
 
   private startGame(): void {
@@ -422,6 +423,10 @@ export class PowderRunSim {
       // A tap: ollie on the snow, a grab in the air.
       this.triggerAirTrick("grab");
     }
+    this.cancel();
+  }
+
+  cancel(): void {
     this.downPos = null;
     this.lastPos = null;
     this.steerTarget = null;

@@ -10,6 +10,8 @@ import { BreakoutRenderer } from "@cairn/shared/arcade/breakout/render";
 import { BreakoutSim } from "@cairn/shared/arcade/breakout/sim";
 import { InboxZeroRenderer } from "@cairn/shared/arcade/inbox-zero/render";
 import { InboxZeroSim } from "@cairn/shared/arcade/inbox-zero/sim";
+import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
+import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { PowderRunRenderer } from "@cairn/shared/arcade/powder-run/render";
 import { PowderRunSim } from "@cairn/shared/arcade/powder-run/sim";
 import { StackerRenderer } from "@cairn/shared/arcade/stacker/render";
@@ -46,6 +48,7 @@ const GAMES: [string, unknown, unknown][] = [
   ["basecamp", BasecampSim, BasecampRenderer],
   ["breakout", BreakoutSim, BreakoutRenderer],
   ["inbox-zero", InboxZeroSim, InboxZeroRenderer],
+  ["little-fire", LittleFireSim, LittleFireRenderer],
   ["powder-run", PowderRunSim, PowderRunRenderer],
   ["stacker", StackerSim, StackerRenderer],
   ["task-force", TaskForceSim, TaskForceRenderer],

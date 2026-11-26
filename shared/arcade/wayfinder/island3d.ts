@@ -16,7 +16,7 @@
 
 import { lerpHex } from "../pixel/kinds";
 import { INK } from "../pixel/painter";
-import { Framebuffer3D, fbSizeFor, makeCam3D, meshFromModel, worldToCam, type Cam3D, type Mesh3D } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, worldToCam, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { BIOMES, fbm, hash2, rgb, type BiomeName } from "../pixel/terrain";
 import type { Model } from "../pixel/models";
 import { LANDING_FRAMES, WALK_FRAMES, isFight, kindAt, type Expedition, type StepKind } from "./expedition";
@@ -159,8 +159,7 @@ export class IslandStage3D {
     if (W === this.W && H === this.H) return;
     this.W = W;
     this.H = H;
-    const s = fbSizeFor(W, H);
-    this.fb = new Framebuffer3D(s.w, s.h);
+    this.fb = ensureFB(this.fb, W, H);
   }
 
   private mesh(m: Model): Mesh3D {
@@ -876,9 +875,7 @@ export class IslandStage3D {
   project(x: number, y: number, z: number): { x: number; y: number } | null {
     const cam = this.cam;
     if (!cam) return null;
-    const c = worldToCam(cam, x, y, z);
-    if (c.z < cam.near) return null;
-    const sx = cam.hw + (c.x * cam.focal) / c.z, sy = cam.hh - (c.y * cam.focal) / c.z;
-    return { x: (sx / this.fb.w) * this.W, y: (sy / this.fb.h) * this.H };
+    const pt = worldToScreen(cam, x, y, z, this.W, this.H, this.fb.w, this.fb.h);
+    return pt ? { x: pt.x, y: pt.y } : null;
   }
 }

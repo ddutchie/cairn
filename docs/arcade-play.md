@@ -8,13 +8,13 @@ npm run arcade:play
 
 It serves `http://localhost:4179` (pass another port as `npm run arcade:play -- 4200` or `PORT=4200`). esbuild rebuilds the page script and everything it imports on each page load, so **refresh the page after an edit**. In the Claude desktop app the `arcade-play` entry in `.claude/launch.json` starts the same server in the browser pane.
 
-The bare address is a home page with a card for each game and pickers for size, zoom, touch input and the Duo cut-out. "← All games" on a game page returns to it.
+The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` + `menu-render.ts`) on the canvas with pickers above it for size (`233×320` Duo folded, `320×320` Duo unfolded, `440×320` Desktop wide), zoom, touch input and the Duo cut-out. "← All games" on a game page returns to the menu with those same options intact.
 
 ## URL parameters
 
 | Param | Default | Meaning |
 |-------|---------|---------|
-| `g` | none (home page) | Game: `workspace`, `task-force`, `wayfinder`, `inbox-zero`, `stacker`, `breakout`, `basecamp`, `tideglass`, `powder-run`, `angler` |
+| `g` | none (live `ArcadeMenu`) | Game: `menu`, `workspace` (or `office`), `task-force`, `wayfinder`, `inbox-zero`, `stacker`, `breakout`, `basecamp`, `tideglass`, `powder-run`, `angler`, `little-fire` |
 | `w`, `h` | `233`, `320` | Logical canvas size in game pixels (the Duo folded is about 233×320, unfolded about 320×320) |
 | `k` | `2` | Display zoom (CSS pixels per game pixel) |
 | `duo` | off | `duo=1` applies a rough iPhone Duo HUD cut-out, so HUD placement inside `hudFrame()` can be checked |

@@ -37,7 +37,7 @@ export const WORKSPACE_TOOLS: Record<ToolId, WorkspaceTool> = {
   office: { id: "office", title: "Office", href: "/office" as Href, blurb: "Your workspace as a pixel office" },
   ...(Object.fromEntries(
     // The office has its own entry below, with its own name.
-    CARTRIDGES.filter((c) => c.id !== "office").map((c) => [c.id, { id: c.id, title: titleCase(c.name), href: `/${c.id}` as Href, blurb: sentenceCase(c.blurb) }]),
+    CARTRIDGES.filter((c) => c.id !== "office").map((c) => [c.id, { id: c.id, title: titleCase(c.name), href: `/arcade/${c.id}` as Href, blurb: sentenceCase(c.blurb) }]),
   ) as Record<Exclude<ArcadeGameId, "office">, WorkspaceTool>),
   today: { id: "today", title: "Today", href: "/workspace/today" as Href, blurb: "What needs you today" },
   people: { id: "people", title: "People", href: "/workspace/people" as Href, blurb: "Who you work with, and their teams" },

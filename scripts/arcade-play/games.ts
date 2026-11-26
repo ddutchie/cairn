@@ -7,8 +7,8 @@
  * (src/components/arcade/ArcadeView.tsx and mobile/src/components/*Game.tsx).
  */
 import { DEMO_ARCADE_PROJECTS, DEMO_DATA } from "@cairn/shared/arcade/pixel/arcade-data";
-import { CARTRIDGES } from "@cairn/shared/arcade/menu";
-import type { InputMode } from "@cairn/shared/arcade/pixel/hud";
+import { ArcadeMenu, CARTRIDGES } from "@cairn/shared/arcade/menu";
+import { ArcadeRenderer } from "@cairn/shared/arcade/menu-render";
 import { TaskForceSim } from "@cairn/shared/arcade/task-force/sim";
 import { TaskForceRenderer } from "@cairn/shared/arcade/task-force/render";
 import { buildTaskForceLevels } from "@cairn/shared/arcade/task-force/models";
@@ -62,7 +62,7 @@ function game(id: string, Sim: any, Ren: any, controls: Controls = {}): HarnessG
     Ren,
     data: () => ({ projects: DEMO_ARCADE_PROJECTS }),
     down: (sim, x, y) => sim.down(x, y),
-    move: (sim, x, y) => sim.move(x, y, 0, 0),
+    move: (sim, x, y, dx, dy) => sim.move(x, y, dx, dy),
     start: (sim, w, h) => {
       sim.down(w / 2, h / 2);
       sim.up?.();
@@ -71,37 +71,23 @@ function game(id: string, Sim: any, Ren: any, controls: Controls = {}): HarnessG
   };
 }
 
-const isTouch = (sim: { inputMode: InputMode }) => sim.inputMode === "touch";
-const tapStart = (sim: any) => sim.tap();
-
 /** In cartridge-menu order. */
 export const GAMES: HarnessGame[] = [
   game("workspace", OfficeSim, OfficeRenderer),
   game("task-force", TaskForceSim, TaskForceRenderer, {
     data: () => ({ levels: buildTaskForceLevels(DEMO_ARCADE_PROJECTS) }),
-    down: (sim, x, y) => {
-      sim.tap();
-      if (!isTouch(sim)) sim.steer(x, y);
-    },
-    move: (sim, x, y, dx, dy) => (isTouch(sim) ? sim.nudge(dx, dy) : sim.steer(x, y)),
-    start: tapStart,
   }),
   game("wayfinder", WayfinderSim, WayfinderRenderer),
   game("inbox-zero", InboxZeroSim, InboxZeroRenderer),
   game("stacker", StackerSim, StackerRenderer, {
     data: () => ({ labels: DEMO_DATA.labels }),
-    down: tapStart,
-    move: () => {},
-    start: tapStart,
   }),
   game("breakout", BreakoutSim, BreakoutRenderer, {
     data: () => ({ labels: DEMO_DATA.labels }),
-    down: tapStart,
-    move: (sim, x, _y, dx) => (isTouch(sim) ? sim.nudgePad(dx) : sim.aim(x)),
     // Start and serve, so the ball is in play.
-    start: (sim) => {
-      sim.tap();
-      sim.tap();
+    start: (sim, w, h) => {
+      sim.down(w / 2, h / 2);
+      sim.down(w / 2, h / 2);
     },
   }),
   game("basecamp", BasecampSim, BasecampRenderer),
@@ -111,8 +97,23 @@ export const GAMES: HarnessGame[] = [
   game("little-fire", LittleFireSim, LittleFireRenderer),
 ];
 
+export const MENU_GAME: HarnessGame = {
+  id: "menu",
+  title: "ARCADE MENU",
+  blurb: "CARTRIDGE PICKER",
+  accent: "#ffe066",
+  Sim: ArcadeMenu,
+  Ren: ArcadeRenderer,
+  data: () => ({}),
+  down: (sim, x, y) => sim.down(x, y),
+  move: (sim, x, y) => sim.move(x, y),
+  start: () => {},
+};
+
 export function findGame(id: string): HarnessGame {
-  const g = GAMES.find((x) => x.id === id);
-  if (!g) throw new Error(`unknown game "${id}": ${GAMES.map((x) => x.id).join(", ")}`);
+  if (id === "menu") return MENU_GAME;
+  const key = id === "office" ? "workspace" : id;
+  const g = GAMES.find((x) => x.id === key);
+  if (!g) throw new Error(`unknown game "${id}": ${[MENU_GAME, ...GAMES].map((x) => x.id).join(", ")}`);
   return g;
 }

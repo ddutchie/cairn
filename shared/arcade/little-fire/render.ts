@@ -12,7 +12,7 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp, lerpHex } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
-import { Framebuffer3D, fbSizeFor, makeCam3D, meshFromModel, screenRay, worldToCam, type Cam3D, type Mesh3D } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
 import {
   buildBridgeMesh,
@@ -51,7 +51,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   constructor(backend: PixelBackend<Img, Frame>, sim: LittleFireSim) {
     super(backend, sim.W, sim.H);
     this.sim = sim;
-    this.fb = this.allocFB(sim.W, sim.H);
+    this.fb = ensureFB(null, sim.W, sim.H, 44_000);
     sim.raycast = (sx, sy) => this.pickWorld(sx, sy);
 
     this.logMesh = meshFromModel(LOG_MODEL, 1.4, 1.4);
@@ -61,15 +61,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.bridgeMesh = buildBridgeMesh(16, 40, 10);
   }
 
-  private allocFB(w: number, h: number): Framebuffer3D {
-    const size = fbSizeFor(w, h, 44_000);
-    return new Framebuffer3D(size.w, size.h);
-  }
-
   override resize(width: number, height: number, hud?: PixelHud): void {
     this.sim.resize(width, height, hud);
     super.resize(width, height);
-    this.fb = this.allocFB(width, height);
+    this.fb = ensureFB(this.fb, width, height, 44_000);
   }
 
   private getHeroMesh(cls: HeroClass, pose: 0 | 1 | 2): Mesh3D {
@@ -131,31 +126,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Raycast from screen coordinates onto the terrain plane for tap-to-walk / tap-to-chop. */
   pickWorld(sx: number, sy: number): { x: number; y: number } | null {
     const cam = this.lastCam ?? this.buildCam();
-    const rx = (sx / Math.max(1, this.W)) * this.fb.w;
-    const ry = (sy / Math.max(1, this.H)) * this.fb.h;
-    const ray = screenRay(cam, rx, ry);
-    for (let t = 30; t <= 420; t += 10) {
-      const px = ray.origin.x + ray.dir.x * t;
-      const py = ray.origin.y + ray.dir.y * t;
-      const pz = ray.origin.z + ray.dir.z * t;
-      if (pz <= this.sim.surfaceZ(px, py)) {
-        return { x: clamp(px, -WORLD_R, WORLD_R), y: clamp(py, -WORLD_R, WORLD_R) };
-      }
-    }
-    return null;
+    const hit = raycastHeightfield(cam, sx, sy, this.W, this.H, (x, y) => this.sim.surfaceZ(x, y), { start: 20, maxDist: 420, step: 10, refine: 4 });
+    return hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
   }
 
-  private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number): { x: number; y: number; z: number } | null {
-    const c = worldToCam(cam, wx, wy, wz);
-    if (c.z < cam.near || c.z > cam.far) return null;
-    const inv = cam.focal / c.z;
-    const fx = cam.hw + c.x * inv;
-    const fy = cam.hh - c.y * inv;
-    return {
-      x: (fx / this.fb.w) * this.W,
-      y: (fy / this.fb.h) * this.H,
-      z: c.z,
-    };
+  private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
+    return worldToScreen(cam, wx, wy, wz, this.W, this.H, this.fb.w, this.fb.h);
   }
 
   /**
@@ -536,8 +512,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // Blit 3D Framebuffer to full canvas
-    const img = this.makeImage(fb.w, fb.h, fb.rgba);
-    this.imageRect(img, 0, 0, fb.w, fb.h, 0, 0, this.W, this.H);
+    this.blitFB(fb);
 
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
     this.drawWorldOverlays(cam);
@@ -577,12 +552,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.textC(tag, sp.x, sp.y - 4, n.accent);
 
       if (n.sayTimer > 0 || Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y) < 62) {
-        const msg = PixelPainter.clip(n.say, 30);
-        const wpx = textWidth(msg, 1) + 8;
-        const bx = clamp(sp.x - wpx / 2, 4, this.W - wpx - 4);
-        this.rect(bx, sp.y - 18, wpx, 11, INK, 0.88);
-        this.strokeRect(bx, sp.y - 18, wpx, 11, n.accent, 0.6);
-        this.text(msg, bx + 4, sp.y - 15, "#ffffff");
+        this.speechBubble(sp.x, sp.y - 18, n.say, { border: n.accent, borderAlpha: 0.6, alpha: 0.88 });
       }
     }
 
@@ -665,15 +635,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // Compass Strip (showing bearings to Home Camp, Wanderer Fires, and Night Threats) + MAP button
     const mb = s.mapButtonRect();
-    this.drawCompass(cam, lx, mb.x - 6, ty + 23);
-    this.rect(mb.x, mb.y - 8, mb.w, mb.h, s.showMap ? "#fff2a0" : INK, 0.85);
-    this.strokeRect(mb.x, mb.y - 8, mb.w, mb.h, "#c7e4ff", 0.7);
-    this.textC("MAP", mb.x + mb.w / 2, mb.y - 5, s.showMap ? INK : "#c7e4ff");
+    this.drawCompassStrip(cam, lx, mb.x - 6, ty + 23);
+    this.pill({ ...mb, y: mb.y - 8 }, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
 
     if (s.bannerTimer > 0) {
-      const by = ty + 38;
-      this.band(by - 2, 13, 0.6);
-      this.textC(PixelPainter.clip(s.bannerText, 38), f.content.cx, by + 2, s.bannerColor);
+      this.bannerBar(ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx);
     }
 
     // Trade with Wanderer NPC, Light Bridge Watchfire, OR Feed/Light Main Fire button
@@ -720,54 +686,32 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   /**
-   * Compass strip below the HUD: pins Home Camp, the 4 Wanderer NPC fires, and
-   * active Night Threats along the camera's ground-plane bearing.
+   * Compass strip below the HUD: pins Home Camp and the 4 Wanderer NPC fires
+   * along the camera's ground-plane bearing.
    */
-  private drawCompass(cam: Cam3D, lx: number, rx: number, y: number): void {
+  private drawCompassStrip(cam: Cam3D, lx: number, rx: number, y: number): void {
     const s = this.sim;
-    const mid = (lx + rx) / 2;
-    const half = (rx - lx) / 2 - 6;
-    this.rect(lx, y + 3, rx - lx, 1, "#c7e4ff", 0.35);
-    this.rect(Math.round(mid), y + 1, 1, 5, "#c7e4ff", 0.6);
-
-    const leads: { x: number; y: number; label: string; col: string; hot: boolean }[] = [
+    const markers = [
       {
         x: s.fire.x,
         y: s.fire.y,
-        label: "CAMP",
+        label: `CAMP ${Math.round(s.heroFireDist / 10)}M`,
         col: s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
         hot: s.heroFireDist > 90 || s.phase !== "day" || s.fire.fuel < 40,
+        showLabel: s.heroFireDist > 85,
       },
-      ...s.npcs.map((n) => ({
-        x: n.fireX,
-        y: n.fireY,
-        label: n.name,
-        col: n.accent,
-        hot: s.phase === "day" && s.hero.wood >= s.npcUpgradeCost(n) && n.level < n.maxLevel,
-      })),
+      ...s.npcs.map((n) => {
+        const d = Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y);
+        return {
+          x: n.fireX,
+          y: n.fireY,
+          label: `${n.name} ${Math.round(d / 10)}M`,
+          col: n.accent,
+          hot: s.phase === "day" && s.hero.wood >= s.npcUpgradeCost(n) && n.level < n.maxLevel,
+        };
+      }),
     ];
-
-    for (const l of leads) {
-      const dx = l.x - s.hero.x, dy = l.y - s.hero.y;
-      const d = Math.hypot(dx, dy);
-      if (d < 22) continue;
-      const a = Math.atan2(dx * cam.rx + dy * cam.ry, dx * cam.fx + dy * cam.fy);
-      const k = a / (Math.PI / 2);
-      const edge = Math.abs(k) > 1;
-      const px = Math.round(mid + clamp(k, -1, 1) * half);
-      const pulse = l.hot && !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
-      if (edge) {
-        this.text(k < 0 ? "<" : ">", px - 1, y, l.col);
-      } else {
-        this.rect(px - 1 - pulse, y + 1 - pulse, 3 + pulse * 2, 5 + pulse * 2, l.col);
-        this.px(px, y + 3, INK);
-      }
-      if ((l.label === "CAMP" && d > 85) || (!edge && Math.abs(k) < 0.22)) {
-        const tag = `${l.label} ${Math.round(d / 10)}M`;
-        const lbx = clamp(px, lx + textWidth(tag) / 2, rx - textWidth(tag) / 2);
-        this.textC(tag, lbx, y + 8, l.col);
-      }
-    }
+    this.drawCompass(y, lx, rx, cam, markers, s.hero.x, s.hero.y, s.calm, s.t, 22, 0.22);
   }
 
   /**

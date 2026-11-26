@@ -13,6 +13,7 @@
 import { clip, textWidth } from "../pixel/font";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { mulberry32 } from "../pixel/terrain";
+import { fnv1a } from "../pixel/sim-kit";
 import { CONTRACTOR, DEMO_OFFICE, type OfficeData, type OfficeProject } from "./data";
 import { burstLabel, diffOffice, FLURRY, groupChanges, type Burst, type OfficeChange } from "./events";
 import { CAIRN_TRAY, inRect, layoutDesk, layoutFloor, layoutWeek, route, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type Spot, type SpotKind, type WeekView } from "./layout";
@@ -329,12 +330,6 @@ const STYLES: HairStyle[] = ["short", "short", "long", "long", "bald", "cap"];
 // Bright, casual caps; never navy or blue, which with a blue shirt reads as a uniform.
 const CAPS = ["#d9483b", "#e3a23b", "#7cc46a", "#f2f2f2", "#c45aa8"];
 
-function strHash(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-
 /** A cap that isn't the shirt's colour. */
 const capFor = (h: number, shirt: string): string => {
   const i = (h >>> 17) % CAPS.length;
@@ -343,7 +338,7 @@ const capFor = (h: number, shirt: string): string => {
 
 /** A stable look per person (`salt` picks another when two would match). The contractor wears hi-vis and a hard hat. */
 export function lookFor(holder: string, salt = 0): Look {
-  const h = strHash(salt ? `${holder}#${salt}` : holder);
+  const h = fnv1a(salt ? `${holder}#${salt}` : holder);
   if (holder === CONTRACTOR) return { shirt: "#f2d43a", hair: "#7a7a86", skin: SKINS[h % SKINS.length], style: "cap", cap: "#f2d43a" };
   const style = STYLES[(h >>> 13) % STYLES.length];
   return {

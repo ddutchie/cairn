@@ -6,16 +6,11 @@
   canvas { image-rendering: pixelated; display: block; touch-action: none; margin-top: 6px; }
   a { color: inherit; }
   [hidden] { display: none !important; }
-  #home { margin-right: 12px; }
-  main { max-width: 720px; margin: 0 auto; padding: 8px; }
-  h1 { font-size: 18px; }
-  .opts { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
-  .card { display: grid; gap: 4px; padding: 12px; border: 1px solid #262b3d; border-left: 4px solid var(--accent); border-radius: 4px; text-decoration: none; }
-  .card:hover, .card:focus-visible { background: #161a28; border-color: var(--accent); }
-  .card b { color: var(--accent); font-size: 14px; }
-  .card code { opacity: 0.55; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .opts { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 6px; }
+  label { display: inline-flex; align-items: center; gap: 4px; }
 </style>
-<a id="home" href="./" hidden>← All games</a><span id="ms"></span>
+<div class="bar"><a id="home" href="./" hidden>← All games</a><span id="ms"></span></div>
+<div id="opts" class="opts" hidden></div>
 <canvas id="c"></canvas>
 <script src="play.js"></script>

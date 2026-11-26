@@ -4,8 +4,11 @@
  */
 
 import { ADVANCE, clip, fontAtlasPixels, glyphIndices, textWidth, wrap } from "./font";
+import { clamp } from "./kinds";
 import type { Model } from "./models";
+import type { Framebuffer3D } from "./raster3d";
 import { CHUNK, MARGIN, chunkTop, visibleChunks, type Terrain } from "./terrain";
+import type { ActionPillOpts, CompassCam, CompassMarker, PillOpts, Rect, SpeechOpts } from "./ui";
 
 export const INK = "#0a0f1e";
 export const FIRE = ["#ffffff", "#fff2a0", "#ffb347", "#ef5a24", "#7a3a2a"];
@@ -122,6 +125,106 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
   }
   protected clip(x: number, y: number, w: number, h: number, fn: () => void): void {
     this.surface.clipRect(x, y, w, h, fn);
+  }
+  protected withShake(shake: number, calm: boolean, rand: () => number, fn: () => void): void {
+    if (shake > 0 && !calm) {
+      this.SX = Math.round((rand() * 2 - 1) * shake);
+      this.SY = Math.round((rand() * 2 - 1) * shake);
+    } else {
+      this.SX = 0;
+      this.SY = 0;
+    }
+    try {
+      fn();
+    } finally {
+      this.SX = 0;
+      this.SY = 0;
+    }
+  }
+  protected blitFB(fb: Framebuffer3D, alpha = 1): void {
+    const img = this.makeImage(fb.w, fb.h, fb.rgba);
+    this.imageRect(img, 0, 0, fb.w, fb.h, 0, 0, this.W, this.H, alpha);
+  }
+  protected pill(r: Rect, label: string, opts: PillOpts = {}): void {
+    const active = !!opts.active;
+    const bg = active ? (opts.activeBg ?? "#fff2a0") : (opts.bg ?? INK);
+    const fg = active ? (opts.activeFg ?? INK) : (opts.fg ?? "#ffffff");
+    this.rect(r.x, r.y, r.w, r.h, bg, active ? 1 : (opts.alpha ?? 0.85));
+    if (opts.border) this.strokeRect(r.x, r.y, r.w, r.h, opts.border, opts.borderAlpha ?? 0.7);
+    const msg = clip(label, Math.max(1, Math.floor((r.w - 4) / 4)));
+    this.textC(msg, r.x + r.w / 2, opts.textY ?? (r.y + Math.max(2, Math.floor((r.h - 5) / 2))), fg, 1, null);
+  }
+  protected actionPill(r: Rect, label: string, subLabel: string | null = null, opts: ActionPillOpts = {}): void {
+    this.rect(r.x, r.y, r.w, r.h, opts.bg ?? INK, opts.alpha ?? 0.88);
+    this.strokeRect(r.x, r.y, r.w, r.h, opts.border ?? "#2ec4b6");
+    const msg = clip(label, Math.max(1, Math.floor((r.w - 6) / 4)));
+    if (subLabel) {
+      this.textC(msg, r.x + r.w / 2, r.y + 4, opts.fg ?? "#ffffff");
+      this.textC(clip(subLabel, Math.max(1, Math.floor((r.w - 6) / 4))), r.x + r.w / 2, r.y + 12, opts.subFg ?? "#a8f4e8", 1, null);
+    } else {
+      this.textC(msg, r.x + r.w / 2, r.y + Math.max(2, Math.floor((r.h - 5) / 2)), opts.fg ?? "#fff2a0");
+    }
+  }
+  protected bar(x: number, y: number, w: number, h: number, frac: number, fg: string, bg = INK, border?: string): void {
+    if (border) this.rect(x - 1, y - 1, w + 2, h + 2, border, 0.85);
+    this.rect(x, y, w, h, bg);
+    const fill = Math.round(w * clamp(frac, 0, 1));
+    if (fill > 0) this.rect(x, y, fill, h, fg);
+  }
+  protected bannerBar(y: number, text: string, color = "#ffffff", alpha = 0.55, maxChars = 40, cx = this.W / 2): void {
+    this.band(y - 2, 13, alpha);
+    this.textC(clip(text, maxChars), cx, y + 2, color);
+  }
+  protected speechBubble(cx: number, y: number, text: string, opts: SpeechOpts = {}): void {
+    const pad = opts.pad ?? 4;
+    const h = opts.h ?? 11;
+    const msg = clip(text, opts.maxChars ?? 30);
+    const bw = textWidth(msg, 1) + pad * 2;
+    const bx = clamp(Math.round(cx - bw / 2), 4, Math.max(4, this.W - bw - 4));
+    this.rect(bx, y, bw, h, opts.bg ?? INK, opts.alpha ?? 0.85);
+    if (opts.border) this.strokeRect(bx, y, bw, h, opts.border, opts.borderAlpha ?? 0.8);
+    this.text(msg, bx + pad, y + Math.max(2, Math.floor((h - 5) / 2)), opts.fg ?? "#ffffff");
+  }
+  protected drawCompass(
+    y: number,
+    lx: number,
+    rx: number,
+    cam: CompassCam,
+    markers: readonly CompassMarker[],
+    heroX: number,
+    heroY: number,
+    calm: boolean,
+    t: number,
+    minDist = 0,
+    labelThresh = 0.18,
+  ): void {
+    if (rx - lx < 24) return;
+    const mid = (lx + rx) / 2;
+    const half = (rx - lx) / 2 - 6;
+    this.rect(lx, y + 3, rx - lx, 1, "#c7e4ff", 0.35);
+    this.rect(Math.round(mid), y + 1, 1, 5, "#c7e4ff", 0.6);
+    const ordered = [...markers].sort((a, b) => Number(!!a.hot) - Number(!!b.hot));
+    for (const m of ordered) {
+      const dx = m.x - heroX, dy = m.y - heroY;
+      const d = Math.hypot(dx, dy);
+      if (d < minDist) continue;
+      const a = Math.atan2(dx * cam.rx + dy * cam.ry, dx * cam.fx + dy * cam.fy);
+      const k = a / (Math.PI / 2);
+      const edge = Math.abs(k) > 1;
+      const px = Math.round(mid + clamp(k, -1, 1) * half);
+      const col = m.col;
+      const pulse = m.hot && !calm && ((t >> 4) & 1) ? 1 : 0;
+      if (edge) {
+        this.text(k < 0 ? "<" : ">", px - 1, y, col);
+      } else {
+        this.rect(px - 1 - pulse, y + 1 - pulse, 3 + pulse * 2, 5 + pulse * 2, col);
+        this.px(px, y + 3, INK);
+      }
+      if (m.showLabel || m.hot || (!edge && Math.abs(k) < labelThresh)) {
+        const lbx = clamp(px, lx + textWidth(m.label) / 2, rx - textWidth(m.label) / 2);
+        this.textC(m.label, lbx, y + 8, col);
+      }
+    }
   }
   protected stack(atlas: AtlasHandle<Img>, x: number, y: number, ang: number, opts: StackOptions = {}): void {
     this.surface.drawStack(atlas, Math.round(x) + this.SX, Math.round(y) + this.SY, ang, opts);

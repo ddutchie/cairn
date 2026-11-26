@@ -6,7 +6,7 @@ import type { Priority } from "../../types/domain";
 import { fontSafe } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel/painter";
-import { hash2 } from "../pixel/terrain";
+import { hash2, rgb } from "../pixel/terrain";
 import {
   CARD_MODELS,
   CELL,
@@ -29,11 +29,6 @@ const THEMES: { bg: string; speck: string; cols: [string, string]; lane: string;
   { bg: "#201a30", speck: "#2a2240", cols: ["#1d172c", "#251e38"], lane: "#3d3260", edge: "#58488a", arrow: "#6b59a6" },
   { bg: "#14242b", speck: "#1a303a", cols: ["#122127", "#172a32"], lane: "#2a4a58", edge: "#3b6a7e", arrow: "#4a8298" },
 ];
-
-function hexBytes(h: string): [number, number, number] {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
 
 export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: InboxZeroSim;
@@ -75,7 +70,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const theme = THEMES[s.flow % THEMES.length];
 
     const fill = (x0: number, y0: number, rw: number, rh: number, col: string) => {
-      const [r, g, b] = hexBytes(col);
+      const [r, g, b] = rgb(col);
       const x1 = Math.min(W, Math.round(x0 + rw));
       const y1 = Math.min(H, Math.round(y0 + rh));
       for (let y = Math.max(0, Math.round(y0)); y < y1; y++) {
@@ -90,7 +85,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     };
 
     fill(0, 0, W, H, theme.bg);
-    const [sr, sg, sb] = hexBytes(theme.speck);
+    const [sr, sg, sb] = rgb(theme.speck);
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         if (hash2(x, y, 5) < 0.05) {

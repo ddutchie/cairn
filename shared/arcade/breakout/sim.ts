@@ -6,6 +6,7 @@
  * both mobile touch drag + iPhone Duo side-rails and desktop resize/keyboard.
  */
 
+import { interleave, type ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { DEMO_LABELS, KINDS, clamp, type EntityKind, type Label } from "../pixel/kinds";
 import { BIOME_ORDER, CHUNK, Terrain } from "../pixel/terrain";
@@ -86,6 +87,7 @@ export interface BreakoutSpec {
   inputMode?: InputMode;
   best?: number;
   labels?: Label[];
+  projects?: ArcadeProject[];
   rand?: () => number;
 }
 
@@ -173,7 +175,8 @@ export class BreakoutSim {
     this.hud = opts.hud ?? NO_HUD;
     this.inputMode = opts.inputMode ?? "touch";
     this.best = opts.best ?? 0;
-    this.labels = opts.labels?.length ? opts.labels : DEMO_LABELS;
+    const derived = opts.projects?.length ? interleave({ projects: opts.projects, tags: [] }) : null;
+    this.labels = opts.labels?.length ? opts.labels : derived?.length ? derived : DEMO_LABELS;
     this.rand = opts.rand ?? Math.random;
     this.computeMetrics();
     this.pad.x = this.pad.tx = (this.left + this.right) / 2;
@@ -287,6 +290,19 @@ export class BreakoutSim {
   nudgePad(dx: number): void {
     this.pad.tx = clamp(this.pad.tx + dx, this.left + this.padW / 2 + 2, this.right - this.padW / 2 - 2);
   }
+
+  down(_x = 0, _y = 0): void {
+    this.tap();
+  }
+
+  move(x: number, _y = 0, dx = 0): void {
+    if (this.inputMode === "touch") this.nudgePad(dx);
+    else this.aim(x);
+  }
+
+  up(): void {}
+
+  cancel(): void {}
 
   setKey(code: string, down: boolean): boolean {
     if (code === "ArrowLeft" || code === "KeyA" || code === "ArrowRight" || code === "KeyD") {

@@ -9,7 +9,7 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
-import { Framebuffer3D, fbSizeFor, makeCam3D, meshFromModel, type Cam3D, type Mesh3D } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
 import { BOARDER_MODEL, NOTE_MODEL, buildPowderBoulderMesh, buildPowderPineMesh, buildPowderRampMesh, taskGemModel } from "./models";
 import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, pipeHeightAt, type PowderRunSim, type RunSky } from "./sim";
@@ -58,7 +58,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   constructor(backend: PixelBackend<Img, Frame>, sim: PowderRunSim) {
     super(backend, sim.W, sim.H);
     this.sim = sim;
-    this.fb = this.allocFB(sim.W, sim.H);
+    this.fb = ensureFB(null, sim.W, sim.H);
     this.boarder = meshFromModel(BOARDER_MODEL, 1.75, 1.75);
     this.note = meshFromModel(NOTE_MODEL, 1.5, 1.5);
     this.pine = buildPowderPineMesh();
@@ -72,15 +72,10 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     };
   }
 
-  private allocFB(w: number, h: number): Framebuffer3D {
-    const size = fbSizeFor(w, h);
-    return new Framebuffer3D(size.w, size.h);
-  }
-
   override resize(width: number, height: number, hud?: PixelHud): void {
     this.sim.resize(width, height, hud);
     super.resize(width, height);
-    this.fb = this.allocFB(width, height);
+    this.fb = ensureFB(this.fb, width, height);
     this.ridgeKey = "";
   }
 
@@ -336,8 +331,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       fb.drawMeshPose(cam, this.boarder, r.x, r.y, r.z, r.yaw, r.pitch, r.roll, 1);
     }
 
-    const img = this.makeImage(fb.w, fb.h, fb.rgba);
-    this.imageRect(img, 0, 0, fb.w, fb.h, 0, 0, this.W, this.H);
+    this.blitFB(fb);
 
     this.drawWeather(look, speedK);
     if (s.flash > 0 && !s.calm) {

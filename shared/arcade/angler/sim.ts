@@ -20,6 +20,9 @@ import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { mulberry32, type BiomeName } from "../pixel/terrain";
+import { fnv1a } from "../pixel/sim-kit";
+export type { Rect } from "../pixel/ui";
+import type { Rect } from "../pixel/ui";
 
 export type Species = "minnow" | "perch" | "bass" | "pike" | "angel" | "puffer" | "koi";
 
@@ -191,13 +194,6 @@ export interface Ripple {
   max: number;
 }
 
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 /** The pond's shore: an ellipse with a wobble, the same for the sim and the picture. */
 export interface Lake {
   cx: number;
@@ -264,12 +260,6 @@ const CAST_FRAMES = 26;
 export const LEAP_FRAMES = 46;
 const TURN_RATE = 0.07;
 
-function strHash(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-
 /** Turn `a` toward `b` by at most `max` radians. */
 function turnToward(a: number, b: number, max: number): number {
   let d = b - a;
@@ -292,7 +282,7 @@ export function fishFromProjects(projects: ArcadeProject[]): FishSpec[] {
 }
 
 function makeFish(id: string, kind: FishSpec["kind"], title: string, p: ArcadeProject, species: Species, overdue: boolean, priority?: Priority): FishSpec {
-  const seed = strHash(id);
+  const seed = fnv1a(id);
   const r = mulberry32(seed);
   const def = SPECIES[species];
   const g = r();
@@ -407,7 +397,7 @@ export class AnglerSim {
     this.best = spec.best ?? 0;
     this.demo = spec.demo ?? !spec.projects?.length;
     this.projects = spec.projects?.length ? spec.projects : DEMO_DATA.projects;
-    this.rand = mulberry32(spec.seed ?? strHash(this.projects.map((p) => p.id).join("|")));
+    this.rand = mulberry32(spec.seed ?? fnv1a(this.projects.map((p) => p.id).join("|")));
     this.relayout();
 
     const live = fishFromProjects(this.projects);
