@@ -326,6 +326,12 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
 /**
  * A walk from `a` to `b` along the walkways: down to the aisle below `a`'s
  * row, over to a lane, along the lane to `b`'s aisle, across, and up.
+ *
+ * The lane leg runs along the walkway lane nearer the destination, so
+ * vertical travel happens near where the walker is headed instead of hiking
+ * to a far wall-side lane and back. Lanes sit on desk-cell boundaries
+ * (proven clear of desk footprints), and both aisle runs stay on clear
+ * walkway rows, so every leg is axis-aligned and never cuts through a desk.
  */
 export function route(a: Pt, b: Pt, from: { aisleY: number; laneX: number }, to: { aisleY: number; laneX: number }): Pt[] {
   const out: Pt[] = [];
@@ -335,8 +341,12 @@ export function route(a: Pt, b: Pt, from: { aisleY: number; laneX: number }, to:
   };
   push(a.x, from.aisleY);
   if (from.aisleY !== to.aisleY) {
-    push(from.laneX, from.aisleY);
-    push(from.laneX, to.aisleY);
+    // Run the lane leg down whichever walkway lane passes nearer the
+    // destination, so vertical travel stays near the goal — never a hike to
+    // the far wall lane and back.
+    const laneX = Math.abs(to.laneX - b.x) <= Math.abs(from.laneX - b.x) ? to.laneX : from.laneX;
+    push(laneX, from.aisleY);
+    push(laneX, to.aisleY);
   }
   push(b.x, to.aisleY);
   push(b.x, b.y);
@@ -351,7 +361,7 @@ export function route(a: Pt, b: Pt, from: { aisleY: number; laneX: number }, to:
  * in floor coords, ending at (or beside, when blocked) `b`.
  */
 export function routeFree(a: Pt, b: Pt, blocks: Rect[], w: number, h: number, cell = 10): Pt[] {
-  const clear = (x: number, y: number) => !blocks.some((r) => x >= r.x - 3 && x < r.x + r.w + 3 && y >= r.y - 3 && y < r.y + r.h + 3);
+  const clear = (x: number, y: number) => !blocks.some((r) => x >= r.x - 5 && x < r.x + r.w + 5 && y >= r.y - 5 && y < r.y + r.h + 5);
   const nx = Math.max(1, Math.ceil(w / cell)), ny = Math.max(1, Math.ceil(h / cell));
   const gx = (x: number) => Math.max(0, Math.min(nx - 1, Math.floor(x / cell)));
   const gy = (y: number) => Math.max(0, Math.min(ny - 1, Math.floor(y / cell)));
@@ -376,7 +386,7 @@ export function routeFree(a: Pt, b: Pt, blocks: Rect[], w: number, h: number, ce
   const goal: Pt = clear(b.x, b.y) ? { x: b.x, y: b.y } : { x: tx * cell + cell / 2, y: ty * cell + cell / 2 };
   const seesClear = (from: Pt, to: Pt): boolean => {
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
-    for (let d = 2; d < dist; d += 2) {
+    for (let d = 1; d < dist; d += 1) {
       const f = d / dist;
       if (!clear(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f)) return false;
     }

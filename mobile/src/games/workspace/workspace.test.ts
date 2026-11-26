@@ -163,12 +163,36 @@ describe("the floor plan", () => {
   it("routes along the walkways, ending where it was sent", () => {
     const path = route({ x: 10, y: 10 }, { x: 80, y: 60 }, { aisleY: 30, laneX: 2 }, { aisleY: 70, laneX: 50 });
     expect(path[path.length - 1]).toEqual({ x: 80, y: 60 });
+    // The lane leg runs down the destination lane, not the origin wall side.
+    expect(path[1]).toEqual({ x: 50, y: 30 });
+    // ...and when the origin lane passes nearer the goal, it keeps that one.
+    const back = route({ x: 80, y: 60 }, { x: 10, y: 10 }, { aisleY: 70, laneX: 50 }, { aisleY: 30, laneX: 2 });
+    expect(back[1]).toEqual({ x: 2, y: 70 });
     // Every leg is straight: no diagonal cuts across desks.
     let prev = { x: 10, y: 10 };
     for (const p of path) {
       expect(p.x === prev.x || p.y === prev.y).toBe(true);
       prev = p;
     }
+  });
+
+  it("nudges overlapping walkers apart instead of stacking them", () => {
+    const ps = [project("a", [card("1", "doing", "SAM")]), project("b", [card("2", "doing", "RIO")])];
+    const s = make(office(ps));
+    const sam = s.workers.get("SAM")!;
+    const rio = s.workers.get("RIO")!;
+    sam.mode = "walk";
+    sam.path = [{ x: sam.x + 40, y: sam.y }];
+    rio.mode = "walk";
+    rio.path = [{ x: rio.x - 40, y: rio.y }];
+    // Stack both walkers on the same spot, mid-stride past each other.
+    const mid = { x: (sam.x + rio.x) / 2, y: (sam.y + rio.y) / 2 };
+    sam.x = mid.x;
+    sam.y = mid.y;
+    rio.x = mid.x;
+    rio.y = mid.y;
+    for (let i = 0; i < 20; i++) s.step();
+    expect(Math.hypot(sam.x - rio.x, sam.y - rio.y)).toBeGreaterThan(0.5);
   });
 
   it("walks straight when clear and around a desk when blocked", () => {

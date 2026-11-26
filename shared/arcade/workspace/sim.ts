@@ -1164,6 +1164,47 @@ export class OfficeSim {
     this.stepCairn();
     this.stepJanitor();
     this.stepCat();
+    this.separate();
+  }
+
+  /** Soft body separation: movers nudge apart so walkers never overlap each other or sitters. */
+  private separate(): void {
+    if (this.calm) return;
+    interface Body {
+      x: number;
+      y: number;
+    }
+    const all: Body[] = [];
+    const moving = new Set<Body>();
+    const consider = (e: Body, isMoving: boolean) => {
+      all.push(e);
+      if (isMoving) moving.add(e);
+    };
+    for (const w of this.workers.values()) consider(w, w.mode === "walk");
+    if (this.robot) consider(this.robot, this.robot.mode === "walk");
+    if (this.janitor) consider(this.janitor, this.janitor.mode === "walk" || this.janitor.mode === "leave");
+    if (this.cat) consider(this.cat, this.cat.mode === "walk" || this.cat.mode === "prowl");
+    const R = 7;
+    for (const m of moving) {
+      let px = 0, py = 0;
+      for (const o of all) {
+        if (o === m) continue;
+        const dx = m.x - o.x, dy = m.y - o.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.01 && d < R) {
+          const f = (R - d) / R;
+          px += (dx / d) * f;
+          py += (dy / d) * f;
+        }
+      }
+      const n = Math.hypot(px, py);
+      // Capped below one step so a nudge can never fight arrival.
+      if (n > 0.01) {
+        const cap = Math.min(0.35, n);
+        m.x += (px / n) * cap;
+        m.y += (py / n) * cap;
+      }
+    }
   }
 
   /** One step along a walker's path; true once it has arrived. */
@@ -1216,7 +1257,9 @@ export class OfficeSim {
 
   /** How a worker from desk `d` reaches spot `s`: the back walkway, or along the front strip from their lane. */
   private walkway(s: Spot, d: Desk): { aisleY: number; laneX: number } {
-    return s.front ? { aisleY: s.at.y, laneX: d.laneX } : s;
+    // Always travel the lane by the worker's own desk: the shared back-walk
+    // lane sits on the left wall and drags every printer trip along it.
+    return s.front ? { aisleY: s.at.y, laneX: d.laneX } : { aisleY: s.aisleY, laneX: d.laneX };
   }
 
   /** Planter `i`'s name: the corner one is the office's, the rest are projects' milestones. */
@@ -1254,9 +1297,9 @@ export class OfficeSim {
     w.say = null;
   }
 
-  /** The walkway to the planters, along the back wall. */
-  private plantWalk(): { aisleY: number; laneX: number } {
-    return this.floor.backWalk;
+  /** The walkway to the back wall (printer, planters): its aisle, travelled down the worker's own lane. */
+  private backWalk(d: Desk): { aisleY: number; laneX: number } {
+    return { aisleY: this.floor.backWalk.aisleY, laneX: d.laneX };
   }
 
   /** A worker reached the far end of an errand. */
@@ -1295,7 +1338,7 @@ export class OfficeSim {
           return;
         }
         w.errand = { k: "deliver", project: e.project };
-        w.path = route(w, { x: desk.side.x, y: desk.side.y }, from, desk);
+        w.path = route(w, { x: desk.side.x, y: desk.side.y }, { aisleY: from.aisleY, laneX: desk.laneX }, desk);
         w.via = { aisleY: desk.aisleY, laneX: desk.laneX };
         w.mode = "walk";
         return;
@@ -1499,7 +1542,7 @@ export class OfficeSim {
     const at = this.plantSpot(i);
     const w = at && !this.calm ? this.idleWorker(at) : null;
     const d = w && this.deskFor(w);
-    if (w && at && d) this.sendTo(w, at, this.plantWalk(), { k: "water", plant: i });
+    if (w && at && d) this.sendTo(w, at, this.backWalk(d), { k: "water", plant: i });
   }
 
   private openBoard(): void {
@@ -1538,7 +1581,8 @@ export class OfficeSim {
     if (!this.calm && this.rnd() < 0.25) this.printerJammed = true;
     const s = this.spot("printer");
     const w = s && !this.calm ? this.idleWorker(s.at) : null;
-    if (w && s) this.sendTo(w, s.at, s, { k: "print", project });
+    const d = w && this.deskFor(w);
+    if (w && s && d) this.sendTo(w, s.at, this.backWalk(d), { k: "print", project });
   }
 
   private stepJanitor(): void {
@@ -2115,7 +2159,7 @@ export class OfficeSim {
         return;
       }
       w.errand = { k: "deliver", project };
-      w.path = route(w, { x: desk.side.x, y: desk.side.y }, from, desk);
+      w.path = route(w, { x: desk.side.x, y: desk.side.y }, { aisleY: from.aisleY, laneX: desk.laneX }, desk);
       w.via = { aisleY: desk.aisleY, laneX: desk.laneX };
       w.mode = "walk";
       return;
@@ -2162,7 +2206,7 @@ export class OfficeSim {
     } else if (roll < 0.12 && plants) {
       const i = Math.floor(this.rnd() * plants);
       const at = this.plantSpot(i)!;
-      this.sendTo(w, at, this.plantWalk(), { k: "water", plant: i });
+      this.sendTo(w, at, this.backWalk(d), { k: "water", plant: i });
     } else if (roll < 0.7 || !others.length) {
       const spots = this.floor.spots.filter((s) => s.kind === "coffee" || s.kind === "cooler");
       const s = spots[Math.floor(this.rnd() * spots.length)];
@@ -2327,7 +2371,8 @@ export class OfficeSim {
         if (this.printerJammed) {
           const s = this.spot("printer");
           const w = s && !this.calm ? this.idleWorker(s.at) : null;
-          if (w && s) this.sendTo(w, s.at, s, { k: "print", project: "" });
+          const d = w && this.deskFor(w);
+          if (w && s && d) this.sendTo(w, s.at, this.backWalk(d), { k: "print", project: "" });
           else {
             this.printerJammed = false;
             this.printerBonkAt = this.t;
