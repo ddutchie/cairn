@@ -357,11 +357,12 @@ interface ClipV {
 }
 
 /**
- * Glow byte for one lit tri: overflow past 255 on the brightest channel (×1.5)
+ * Glow byte for one lit tri: overflow past 275 on the brightest channel (×1.5)
  * plus emissive strength scaled by the base colour's peak. 0..255.
  */
 export function glowOf(r: number, g: number, b: number, lr: number, lg: number, lb: number, emit: number): number {
-  const over = Math.max(lr, lg, lb) - 255;
+  // Small overshoots (sunlit slopes nudging white) do not bloom; real hot spots do.
+  const over = Math.max(lr, lg, lb) - 275;
   const v = (over > 0 ? over * 1.5 : 0) + (emit > 0 ? emit * Math.max(r, g, b) : 0);
   return v >= 255 ? 255 : v <= 0 ? 0 : Math.round(v);
 }
@@ -397,6 +398,38 @@ export class Framebuffer3D {
    * and magic bolts. Callers set it around the draw and reset it to 0.
    */
   glowPaint = 0;
+  /**
+   * Per-tri colour grade (slice 14): 768-byte table, R curve then G then B,
+   * applied after fog with `gradeSat` saturation. Tris are flat-coloured, so
+   * grading per tri equals grading per pixel at a fraction of the cost.
+   * Null = no grade. Also grades the clearSky gradient.
+   */
+  gradeLUT: Uint8Array | null = null;
+  gradeSat = 1;
+  /**
+   * Height mist (slice 14): tris whose average world z sits below `top` mix
+   * toward the mist colour, fading in over `near` camera units. Per tri, like fog.
+   */
+  mist: { r: number; g: number; b: number; amount: number; top: number; depth: number; near: number } | null = null;
+  private triMist = 0;
+  /** True once any non-zero glow was written since the last clear (lets post skip the scan). */
+  glowDirty = false;
+
+  /** Pack an RGB colour, through the grade when one is set. */
+  private grade(r: number, g: number, b: number): number {
+    const lut = this.gradeLUT;
+    if (lut) {
+      const sat = this.gradeSat;
+      if (sat !== 1) {
+        const l = r * 0.299 + g * 0.587 + b * 0.114;
+        r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat;
+      }
+      r = lut[r <= 0 ? 0 : r >= 255 ? 255 : r | 0];
+      g = lut[256 + (g <= 0 ? 0 : g >= 255 ? 255 : g | 0)];
+      b = lut[512 + (b <= 0 ? 0 : b >= 255 ? 255 : b | 0)];
+    }
+    return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+  }
 
   enableGlow(on: boolean): void {
     if (!on) this.glow = null;
@@ -415,6 +448,7 @@ export class Framebuffer3D {
     const x0 = Math.max(0, Math.floor(cx - rad)), x1 = Math.min(w - 1, Math.ceil(cx + rad));
     const y0 = Math.max(0, Math.floor(cy - rad)), y1 = Math.min(h - 1, Math.ceil(cy + rad));
     const ir2 = 1 / (rad * rad);
+    this.glowDirty = true;
     for (let y = y0; y <= y1; y++) {
       const dy = y + 0.5 - cy;
       for (let x = x0; x <= x1; x++) {
@@ -445,6 +479,7 @@ export class Framebuffer3D {
   clearSky(topR: number, topG: number, topB: number, horR: number, horG: number, horB: number, horFrac = 0.45): void {
     this.zbuf.fill(0);
     if (this.glow) this.glow.fill(0);
+    this.glowDirty = false;
     const w = this.w, h = this.h;
     const horY = Math.max(1, Math.round(h * horFrac));
     for (let y = 0; y < h; y++) {
@@ -452,7 +487,7 @@ export class Framebuffer3D {
       const r = Math.round(topR + (horR - topR) * t);
       const g = Math.round(topG + (horG - topG) * t);
       const b = Math.round(topB + (horB - topB) * t);
-      const packed = ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+      const packed = this.grade(r, g, b);
       const row = y * w;
       this.buf32.fill(packed, row, row + w);
     }
@@ -533,6 +568,15 @@ export class Framebuffer3D {
     }
 
     else this.triGlow = this.glowPaint;
+
+    const mist = this.mist;
+    if (mist) {
+      const m = (mist.top - (az + bz + cz) * 0.3333) / mist.depth;
+      if (m > 0) {
+        const n = (z0 + z1 + z2) * 0.3333 / mist.near;
+        this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
+      } else this.triMist = 0;
+    } else this.triMist = 0;
 
     // Fast path: all 3 vertices in front of near plane.
     if (z0 >= near && z1 >= near && z2 >= near) {
@@ -793,13 +837,19 @@ export class Framebuffer3D {
     // Fog factor computed per triangle (fast & clean at retro pixel res).
     const avgZ = (cz0 + cz1 + cz2) * 0.3333;
     const fog = clamp((avgZ - this.fogStart) / (this.fogEnd - this.fogStart), 0, 0.85);
+    const tm = this.triMist;
+    if (tm > 0) {
+      const mist = this.mist!;
+      r += (mist.r - r) * tm; g += (mist.g - g) * tm; b += (mist.b - b) * tm;
+    }
     const fr = Math.round(r + (this.fogR - r) * fog);
     const fg = Math.round(g + (this.fogG - g) * fog);
     const fb = Math.round(b + (this.fogB - b) * fog);
-    const packed = ((255 << 24) | (fb << 16) | (fg << 8) | fr) >>> 0;
+    const packed = this.gradeLUT ? this.grade(fr, fg, fb) : ((255 << 24) | (fb << 16) | (fg << 8) | fr) >>> 0;
     const glow = this.glow;
     // Fog swallows glow the same way it swallows colour.
     const gv = glow ? Math.round(this.triGlow * (1 - fog)) : 0;
+    if (gv > 0) this.glowDirty = true;
 
     const invArea = 1 / area;
     const w = this.w;

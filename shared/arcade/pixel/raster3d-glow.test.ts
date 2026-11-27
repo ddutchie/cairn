@@ -18,7 +18,8 @@ const tri = (fb: Framebuffer3D, cam: ReturnType<typeof makeCam3D>, y: number, rg
 describe("glow buffer (slice 13)", () => {
   it("glowOf: zero for in-range unlit, overflow and emit add, clamps", () => {
     expect(glowOf(100, 100, 100, 200, 200, 200, 0)).toBe(0);
-    expect(glowOf(200, 200, 200, 295, 255, 255, 0)).toBe(60);
+    expect(glowOf(200, 200, 200, 315, 255, 255, 0)).toBe(60);
+    expect(glowOf(200, 200, 200, 270, 255, 255, 0)).toBe(0);
     expect(glowOf(200, 100, 100, 200, 100, 100, 0.5)).toBe(100);
     expect(glowOf(255, 255, 255, 900, 900, 900, 2)).toBe(255);
   });

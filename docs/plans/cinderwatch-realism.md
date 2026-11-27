@@ -19,7 +19,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 11 | Powder Run forward lighting: phase suns, lamp point lights, snow glint | done |
 | 12 | Tideglass rig (scoped, needs a day-cycle design first) | todo |
 | 13 | Glow buffer: per-pixel overflow/emissive byte written by `drawTri` (the "HDR" we lacked) | done |
-| 14 | Post stage in `Framebuffer3D`: quarter-res bloom from the glow buffer + depth/height mist + per-biome grade LUT | todo |
+| 14 | Post stage: quarter-res bloom from the glow buffer + per-tri height mist + per-tri phase grade + vignette/grain off the painter | done |
 | 15 | Weather: one-batch rain/snow/ash streaks + wet/snow ground tint, driven by biome + phase | todo |
 | 16 | Wind sway on flora/flames (per-vertex offset in `drawMesh`, flagged meshes only) | todo |
 | 17 | Adopt post + weather in Powder Run, then Tideglass (unblocks slice 12) | todo |
@@ -135,12 +135,12 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] Sources covered so far: fire cores, wisps, magic bolts, crystals (emit 0.55), sun glint on water (overflow), anything the rig pushes past white. Torch/lamp heads still pending (torches are painted 2D; add splats in slice 14 if bloom shows the gap)
 - [x] **Verification**: 5 glow unit tests (glowOf maths, off by default, legacy path writes none, rgba identical with glow on/off, occlusion, glowPaint, splat falloff + max-blend, clear, resize keeps glow), 173/173 game tests green, `type-check:all` clean, bench jitless 233×339 13.9 → 14.7 ms (+0.8 ms, painter calls unchanged at 203). Nothing visible yet: slice 14 consumes the buffer
 
-### Slice 14 — Post stage
-- [ ] `fb.post = { bloom, mist, lut }`, run once by `fb.finish()` before the blit
-- [ ] Bloom: downsample glow ×4 → separable 3-tap blur ×2 → additive upsample tinted by the source pixel. Replaces the screen-space pool "hot-core wash" and the stacked glow circles where it reads better (fewer painter calls)
-- [ ] Mist: fog by `zbuf` plus a screen-y height term, so valleys and the river pool mist at dawn/night; colour from the biome sky horizon
-- [ ] Grade: 16³ LUT per biome × phase, baked once from the `BIOMES` table (lift/gamma/gain + saturation + split-tone). Folds today's vignette and sun grade into one lookup
-- [ ] **Verification**: LUT identity test, bloom energy test (no glow means no change), bench ≤ +1.5 ms jitless, day/dusk/night screenshot diff via `arcade:play`
+### Slice 14 — Post stage (done)
+- [x] `shared/arcade/pixel/post.ts` `PostFx(scale)`: bloom on a quarter-res grid (half-res supported: `PostFx(2)`, costs ~5 ms more jitless). Sources are the glow buffer (one sample per cell, coloured by the pixel) and `addBloom` for the 2D-painted flames. Blur and upsample are limited to the lit cells' bounding box, and dark quads are skipped, so cost follows the lit area
+- [x] Grade and mist moved INTO the rasterizer, per tri (`fb.gradeLUT` + `gradeSat`, `fb.mist`): tris are flat-coloured, so this equals a per-pixel pass. The per-pixel versions measured 4.7 + 4.5 ms jitless and were dropped. 1D lift/gamma/gain curves + saturation instead of a 3D LUT; `phaseGrade(day, warm)` drives it (warm dusk, cool desaturated night); `clearSky` grades the sky too. Mist tops out at hero ground + 1, so it pools in valleys and the riverbed
+- [x] Vignette (edge spans only) + grain dots run on the framebuffer; the painter `drawGrade` and the stacked fire-halo circles are gone (the bloom is the halo)
+- [x] Tuning: bloom toned down after the first review ("a little extreme"): strength 0.45–0.8 by darkness, fire sources 0.2–0.65; `glowOf` overflow threshold raised 255 → 275 so sunlit slopes nudging white don't bloom
+- [x] **Verification**: 7 post tests (identity curves, no-op without glow, bloom falloff at half and quarter, grid cleared per frame, glow colour carries, vignette corners vs centre, per-tri mist above/below top, sky grade), 224/224 pixel + game tests green, `type-check:all` clean, day/dusk/night screenshot review. Bench jitless 233×339: 14.7 → 17.8 ms, painter calls 203 → 70 (−65%, the device bottleneck). Same trade as slice 5, accepted
 
 ### Slice 15 — Weather
 - [ ] Shared `pixel/weather.ts`: pooled streaks (rain), drifting flakes (snow), rising ash (crags), fixed cap, one painter call per 8 streaks; biome table picks the type and chance per phase

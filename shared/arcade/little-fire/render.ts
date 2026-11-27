@@ -12,6 +12,7 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
+import { PostFx, type PostGrade } from "../pixel/post";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
 import { bakeGround, bakeIndex, type BakedGround } from "./ground";
@@ -63,6 +64,21 @@ export function sunVisibility(
 }
 
 /**
+ * Colour grade per phase (slice 14): neutral noon, warm gain and a touch more
+ * saturation at dusk/dawn (`warm` 0..1 from the rig sun), cool lifted blacks,
+ * crushed mids and less saturation at night. Pure for unit tests.
+ */
+export function phaseGrade(day: number, warm: number): PostGrade {
+  const n = 1 - day;
+  return {
+    lift: [0.01 * n, 0.015 * n, 0.04 * n],
+    gamma: [1 - 0.12 * n + 0.04 * warm, 1 - 0.1 * n, 1 - 0.04 * n - 0.05 * warm],
+    gain: [1 + 0.06 * warm, 1 + 0.01 * warm - 0.03 * n, 1 - 0.07 * warm + 0.03 * n],
+    sat: 1.06 + 0.1 * warm - 0.22 * n,
+  };
+}
+
+/**
  * The sun and moon's daily paths for the forward rig: the sun rises east,
  * culminates high and near-white at noon, and sinks amber into the west;
  * the moon takes the night span on the same road, dim and blue. One
@@ -111,6 +127,7 @@ export function rigSun(day: number, f: number): RigSun {
 export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: LittleFireSim;
   private fb: Framebuffer3D;
+  private readonly post = new PostFx(4);
   private lastCam: Cam3D | null = null;
   private readonly heroMeshes = new Map<string, Mesh3D>();
   private readonly npcMeshes = new Map<string, Mesh3D>();
@@ -471,6 +488,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogB = hb;
     fb.fogStart = 200 + day * 85;
     fb.fogEnd = 460 + day * 90;
+    this.configurePost(hr, hg, hb);
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
     const cam = this.buildCam();
@@ -691,6 +709,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       );
     }
 
+    // Post stage (slice 14): bloom, valley mist, grade, vignette + grain.
+    this.applyPost(cam);
     // Blit 3D Framebuffer to full canvas
     this.blitFB(fb);
 
@@ -698,7 +718,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.drawBlobShadows(cam);
     this.drawWaterGlints(cam);
     this.drawFireFx(cam);
-    this.drawGrade();
 
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
     this.drawWorldOverlays(cam);
@@ -727,14 +746,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const t = this.sim.t;
     const fl = this.sim.calm ? 1 : 0.86 + 0.1 * Math.sin(t * 0.35) + 0.06 * Math.sin(t * 0.9 + 1.7);
     const R = (14 + heat * 22) * s * fl;
-    // Hot core feeds the glow buffer (slice 13) for the post-stage bloom.
-    const k = this.fb.w / this.sim.W;
-    this.fb.splatGlow(sp.x * k, (sp.y - R * 0.45) * k, R * 0.7 * k, 150 + heat * 100);
-    // Halo breathes with the dark: a whisper at noon, full bloom at night.
-    const haloK = 1 - this.sim.daylight * 0.78;
-    this.circle(sp.x, sp.y, R, "#ff7a30", 0.16 * haloK);
-    this.circle(sp.x, sp.y, R * 0.62, "#ff9e44", 0.22 * haloK);
-    this.circle(sp.x, sp.y, R * 0.36, "#ffc46a", 0.3 * haloK);
+    // The halo is the post-stage bloom now (applyPost), not stacked circles.
     // Teardrop tongue: overlapping slices, widest low and pinched at the tip,
     // swaying more the higher they lick. Orange feet, white-hot crown.
     const sway = this.sim.calm ? 0 : Math.sin(t * 0.5 + wx * 0.05);
@@ -790,42 +802,53 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  /** Vignette + animated grain over the world (kept crisp under the HUD). */
-  private drawGrade(): void {
-    const s = this.sim;
-    for (let i = 0; i < 5; i++) {
-      const a = 0.06 * (5 - i);
-      this.rect(0, i, this.W, 1, INK, a);
-      this.rect(0, this.H - 1 - i, this.W, 1, INK, a);
-      this.rect(i, 0, 1, this.H, INK, a);
-      this.rect(this.W - 1 - i, 0, 1, this.H, INK, a);
-    }
-    if (s.calm) return;
-    for (let i = 0; i < 110; i++) {
-      const gx = hash2(i, (s.t >> 1) & 1023, 7);
-      const gy = hash2(i, ((s.t >> 1) & 1023) + 511, 13);
-      const bright = hash2(i, 99, 3) > 0.5;
-      this.px(Math.floor(gx * this.W), Math.floor(gy * this.H), bright ? "#ffffff" : "#000000", 1, 0.05);
-    }
-  }
-
-  /** Screen-space flames and typed particles, over the blit but under the HUD. */
-  private drawFireFx(cam: Cam3D): void {
+  /** Every visible flame (campfire, NPC fires, torches) with its size and heat. */
+  private forFires(fn: (wx: number, wy: number, wz: number, size: number, heat: number) => void): void {
     const s = this.sim;
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
     if (s.fire.lit && s.fire.fuel > 0 && Math.hypot(s.fire.x - cx, s.fire.y - cy) <= PROP_RADIUS) {
-      const heat = clamp(s.fire.fuel / FIRE_MAX, 0.25, 1);
-      this.drawFireGlow(cam, s.fire.x, s.fire.y, s.groundHeight(s.fire.x, s.fire.y) + 6, 1, heat);
+      fn(s.fire.x, s.fire.y, s.groundHeight(s.fire.x, s.fire.y) + 6, 1, clamp(s.fire.fuel / FIRE_MAX, 0.25, 1));
     }
     for (const n of s.npcs) {
       if (Math.hypot(n.fireX - cx, n.fireY - cy) > PROP_RADIUS) continue;
-      this.drawFireGlow(cam, n.fireX, n.fireY, n.fireZ + 6, 0.78, 0.8);
+      fn(n.fireX, n.fireY, n.fireZ + 6, 0.78, 0.8);
     }
     for (const tc of s.torches) {
       if (Math.hypot(tc.x - cx, tc.y - cy) > PROP_RADIUS) continue;
-      this.drawFireGlow(cam, tc.x, tc.y, tc.z + 11, 0.7, 0.7);
+      fn(tc.x, tc.y, tc.z + 11, 0.7, 0.7);
     }
+  }
+
+  private applyPost(cam: Cam3D): void {
+    const s = this.sim, fb = this.fb;
+    const dark = 1 - s.daylight;
+    const k = fb.w / s.W;
+    // Flame cores are painted in 2D after the blit, so they feed bloom as
+    // coloured sources here (the 3D glow buffer covers everything else).
+    this.forFires((wx, wy, wz, size, heat) => {
+      const sp = this.toScreen2D(cam, wx, wy, wz);
+      if (!sp) return;
+      const R = (14 + heat * 22) * size;
+      this.post.addBloom(fb, sp.x * k, (sp.y - R * 0.3) * k, R * 1.1 * k, 255, 150, 60, (0.2 + 0.45 * dark) * heat);
+    });
+    this.post.apply(fb, { bloom: 0.45 + 0.35 * dark, vignette: s.calm ? 0.9 : 1.1, grain: s.calm ? 0 : 90, seed: s.t >> 1 });
+  }
+
+  /** Per-tri grade + valley mist for this frame (before clearSky, which grades the sky too). */
+  private configurePost(hr: number, hg: number, hb: number): void {
+    const s = this.sim, fb = this.fb;
+    const dark = 1 - s.daylight;
+    const sun = rigSun(s.daylight, s.cycleTick / CYCLE_FRAMES);
+    const warm = clamp((sun.r - sun.b) * 1.6, 0, 1);
+    const ground = s.state === "title" ? 0 : s.groundHeight(s.hero.x, s.hero.y);
+    this.post.setGrade(fb, phaseGrade(s.daylight, warm));
+    fb.mist = { r: hr, g: hg, b: hb, amount: 0.18 + 0.32 * dark + 0.2 * warm, top: ground + 1, depth: 14, near: 160 };
+  }
+
+  private drawFireFx(cam: Cam3D): void {
+    const s = this.sim;
+    this.forFires((wx, wy, wz, size, heat) => this.drawFireGlow(cam, wx, wy, wz, size, heat));
     for (const p of s.particles) {
       const kind = p.kind ?? "box";
       if (kind === "box") continue;
