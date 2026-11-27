@@ -24,7 +24,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 16 | Wind sway on trees (`fb.swayX/Y/H` around `drawMesh`, height² bend) | done |
 | 17 | Adopt post + weather in Powder Run and Tideglass | done |
 | 18 | `LowPoly` mesh kit upgrades: `seg` (tapered limb between two points), vertex deform hook, centre-to-rim colour falloff, per-vertex sway weights | done |
-| 19 | Procedural flora from the kit: tiered pines with ragged skirts, branching broadleaf, willow with hanging fronds (replaces voxel oak/birch) | todo |
+| 19 | Procedural flora from the kit: tiered pines with ragged skirts, branching broadleaf, willow with hanging fronds (replaces the oak) | done |
 | 20 | Cloth panels: ragged banners, tent flaps, flags with sway (camps, lighthouse, Powder Run start gate) | todo |
 | 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | todo |
 
@@ -183,11 +183,11 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] `Mesh3D.sway?: Float32Array` (3 per tri, carried into the LOD); `drawMesh` uses it instead of the height² rule when present. Meshes built without hooks get no array, and the RNG order is unchanged
 - [x] **Verification**: 5 kit tests (seg geometry + caps, deform, falloff, sway arrays incl. LOD, weight-0 tris stay put under wind, same-seed determinism), 136/136 arcade tests, `type-check:all`, bench unchanged (nothing uses the hooks yet)
 
-### Slice 19 — Procedural flora
-- [ ] Seeded builders in `little-fire/flora.ts`: pine (trunk `seg` + 4–7 tiered cones with a noise-ragged hem, lighter tips), broadleaf (recursive 3-level `seg` branching, `blob` clumps at the tips), willow (bent trunk chain, flattened blob canopies, hanging `frond` strands with high sway). Leaves sway, trunks don't
-- [ ] Zone mix: pines on the crags and cavern rim, broadleaf in the woods, willows along the river and in the hollow. A handful of variants per kind, baked once per seed like the ground
-- [ ] Keep the chop/stump/sapling states and the see-through stipple. Each variant gets a LOD
-- [ ] **Verification**: determinism, tri budget per tree (LOD ≤ 40%), bench, day/night screenshots
+### Slice 19 — Procedural flora (done)
+- [x] `little-fire/flora.ts` `getFlora()` (fixed seed, built once): 4 pines (bark `seg` + 5 tiered 7-sided cones; the `deform` hook raggeds and droops each hem by angle, `falloff` darkens toward the trunk, sway grows with radius and tier height), 4 broadleaf (trunk + 3 forked limbs each ending in a leaf clump plus a crown clump; one autumn-toned), 3 willows (bent 3-segment trunk, 2 flattened canopies, 5 hanging strands each with the highest sway)
+- [x] `speciesFor(kind, zone, riverDist)`: pines in the crags and cavern, willows in the hollow and within 70 units of the river, broadleaf elsewhere; birches stay birches. The renderer caches each tree's mesh by id (cleared when the world seed changes). Sim untouched: chop, stump, sapling and see-through stipple work as before
+- [x] Sway now comes from the per-vertex weights (slice 18), so trunks stay rooted and strands swing
+- [x] **Verification**: 4 flora tests (≤ 1.35× the old oak's tris, LOD ≤ 40%, rooted lowest vertex, determinism, species pick), 32/32 little-fire tests, `type-check:all`, bench 18.5 → 17.9 ms (the new trees are slightly cheaper), crags/woods/river screenshot review
 
 ### Slice 20 — Cloth panels
 - [ ] `LowPoly.cloth(x0, x1, top, len, nx, ny, col, emblemCol?, rag)`: double-sided grid, ragged bottom rows, emblem cells, sway weight rising toward the hem (cinderwatch `clothPanel`: `(j/ny)^1.3`)

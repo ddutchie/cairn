@@ -14,6 +14,7 @@ import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
+import { getFlora, speciesFor } from "./flora";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
@@ -146,6 +147,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(140, 7);
+  /** Tree id → its species mesh (slice 19), picked once from zone + river distance. */
+  private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
   private wet = 0;
   private weatherT = -1;
@@ -169,6 +172,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private ground(): BakedGround {
     const s = this.sim;
     if (!this.baked || this.baked.seed !== s.seed) {
+      this.treeMesh.clear(); // tree ids are per world
       this.baked = bakeGround({
         seed: s.seed,
         groundHeight: (x, y) => s.groundHeight(x, y),
@@ -652,8 +656,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         continue;
       }
 
-      const list = tr.kind === "birch" ? forest.birchTrees : forest.oakTrees;
-      const mesh = list[tr.variant % list.length];
+      const mesh = this.treeMeshFor(tr, forest.birchTrees);
       const shakeX = tr.shake > 0 ? Math.sin(tr.shake * 1.7) * 1.8 : 0;
 
       const t = ((tr.x - cam.ex) * sx + (tr.y - cam.ey) * sy) / len2;
@@ -835,6 +838,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.circle(c.x, c.y, R * 0.36, "#ffc46a", 0.22 * k);
       this.circle(c.x, c.y, R * 0.18, "#ffd9a0", 0.28 * k);
     }
+  }
+
+  private treeMeshFor(tr: { id: number; x: number; y: number; kind: "oak" | "birch"; variant: number }, birch: Mesh3D[]): Mesh3D {
+    let m = this.treeMesh.get(tr.id);
+    if (m) return m;
+    const s = this.sim;
+    const sp = speciesFor(tr.kind, s.zoneAt(tr.x, tr.y), Math.abs(tr.y - s.riverCenterY(tr.x)));
+    const list = sp === "birch" ? birch : getFlora()[sp];
+    m = list[tr.variant % list.length];
+    this.treeMesh.set(tr.id, m);
+    return m;
   }
 
   /** Every visible flame (campfire, NPC fires, torches) with its size and heat. */
