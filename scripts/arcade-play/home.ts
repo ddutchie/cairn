@@ -86,7 +86,10 @@ export function showHome(): void {
     applyCanvasCss();
   };
 
-  mountToolbar(optsEl, opts, syncLayout, rebuildForInputMode);
+  mountToolbar(optsEl, opts, syncLayout, rebuildForInputMode, () => {
+    // No live renderer to attach here; arming the flag carries prof=1 into the picked game.
+    history.replaceState(null, "", `?${params()}`);
+  });
 
   attachWindowTools(() => menu, () => ren);
   bindCanvasInput(canvas, {
