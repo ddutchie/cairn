@@ -41,6 +41,7 @@ export interface SpikeGL {
   getShaderPrecisionFormat(a: GLenum, b: GLenum): { precision: number } | null;
   getAttribLocation(p: GLProgram, n: string): number;
   enableVertexAttribArray(i: number): void;
+  disableVertexAttribArray(i: number): void;
   vertexAttribPointer(i: number, n: number, t: GLenum, norm: boolean, s: number, o: number): void;
   createBuffer(): GLBuffer | null;
   bindBuffer(t: GLenum, b: GLBuffer | null): void;
@@ -50,9 +51,11 @@ export interface SpikeGL {
   uniform3f(l: GLUniformLocation | null, x: number, y: number, z: number): void;
   uniform1f(l: GLUniformLocation | null, x: number): void;
   uniform1i(l: GLUniformLocation | null, x: number): void;
+  uniform1fv(l: GLUniformLocation | null, v: Float32Array): void;
   disable(c: GLenum): void;
   enable(c: GLenum): void;
   viewport(x: number, y: number, w: number, h: number): void;
+  depthMask(flag: boolean): void;
   depthFunc(f: GLenum): void;
   clearColor(r: number, g: number, b: number, a: number): void;
   clear(m: GLenum): void;

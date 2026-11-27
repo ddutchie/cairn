@@ -13,7 +13,7 @@
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
-import { findGame } from "./games";
+import { findGame, setupNight8 } from "./games";
 
 const [name = "little-fire", w = "233", h = "339", n = "240"] = process.argv.slice(2);
 const W = +w, H = +h, FRAMES = +n;
@@ -28,34 +28,15 @@ interface Scenario {
   describe(sim: any): string;
 }
 
+/**
+ * Worst-case night-8 little-fire state: see setupNight8 in games.ts (shared
+ * with the GPU port harness so bench and port measure the same frame).
+ */
+
 const SCENARIOS: Record<string, Scenario> = {
   "little-fire": {
     setup(sim: any): void {
-      sim.down(W / 2, H / 2);
-      sim.up?.();
-      sim.startGame("magic");
-      // Worst case: night 8, mid-wave, fully upgraded, torches out, fire lit.
-      sim.day = 8;
-      sim.upgrades = { power: 3, boots: 2, hearth: 2, wisp: 3 };
-      sim.boons = { meteor: 1, waystone: 1, heartwood: 1, lantern: 1 };
-      sim.fire.lit = true;
-      sim.fire.fuel = sim.fire.maxFuel = 175;
-      sim.setPhase("night");
-      // setPhase jumps the clock without firing the night-entry block, so seed the wave.
-      sim.waveBudget = 5 + 8 * 3 + 4 * 2;
-      sim.spawnTimer = 25;
-      sim.bossSpawnedTonight = true; // steady wave pressure, not the boss spike
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2;
-        sim.torches.push({ x: Math.cos(a) * 90, y: Math.sin(a) * 90, z: 0, ttl: 99999, cd: 0 });
-      }
-      for (let i = 0; i < 400; i++) sim.step();
-      if (sim.phase !== "night") {
-        sim.setPhase("night");
-        for (let i = 0; i < 200; i++) sim.step();
-      }
-      // Top up to a real late-night crowd (the trickle + hero kills understate it).
-      for (let i = 0; sim.enemies.length < 12 && i < 20; i++) sim.spawnWaveEnemy();
+      setupNight8(sim, W, H);
     },
     drive(sim: any, i: number): void {
       let best: any = null, bestD2 = 130 * 130;

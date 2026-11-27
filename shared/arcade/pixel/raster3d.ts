@@ -144,6 +144,8 @@ const G_SX = new Float64Array(9);
 const G_SY = new Float64Array(9);
 const G_CZ = new Float64Array(9);
 const G_Z = new Float64Array(9);
+const G_WX = new Float64Array(9);
+const G_WY = new Float64Array(9);
 
 interface PackedMesh {
   len: number;
@@ -978,9 +980,13 @@ export class Framebuffer3D {
     const ux = cam.ux, uy = cam.uy, uz = cam.uz;
     const fx = cam.fx, fy = cam.fy, fz = cam.fz;
     for (let row = 0, k = 0; row < 3; row++) {
-      const dy = y0 + row * step - cam.ey;
+      const wy = y0 + row * step;
+      const dy = wy - cam.ey;
       for (let col = 0; col < 3; col++, k++) {
-        const dx = x0 + col * step - cam.ex;
+        const wx = x0 + col * step;
+        G_WX[k] = wx;
+        G_WY[k] = wy;
+        const dx = wx - cam.ex;
         const dz = G_Z[k] - cam.ez;
         const cz = dx * fx + dy * fy + dz * fz;
         if (cz < near) { nearCnt++; continue; }
@@ -1008,6 +1014,7 @@ export class Framebuffer3D {
     wx = 0, wy = 0, wz = 0,
   ): void {
     if (this.prof) this.prof.add("grid");
+    const br = r, bgr = g, bbr = b;
     const sx0 = G_SX[i0], sy0 = G_SY[i0], z0 = G_CZ[i0];
     const sx1 = G_SX[i1], sy1 = G_SY[i1], z1 = G_CZ[i1];
     const sx2 = G_SX[i2], sy2 = G_SY[i2], z2 = G_CZ[i2];
@@ -1044,6 +1051,14 @@ export class Framebuffer3D {
       this.evalMist(wx, wy, wz, (z0 + z1 + z2) * 0.3333, pre?.pr ?? 0, pre?.pg ?? 0, pre?.pb ?? 0);
     } else this.triMist = 0;
 
+    this.capture(
+      G_WX[i0], G_WY[i0], G_Z[i0],
+      G_WX[i1], G_WY[i1], G_Z[i1],
+      G_WX[i2], G_WY[i2], G_Z[i2],
+      br, bgr, bbr,
+      this.lights && pre ? this.lights : null, this.lights && pre ? pre : null,
+      0, 0, 0, 1, maxPointsTier(z0, z1, z2), this.stipple,
+    );
     this.rasterProjected(sx0, sy0, z0, sx1, sy1, z1, sx2, sy2, z2, area, minX, maxX, minY, maxY, r, g, b);
   }
 

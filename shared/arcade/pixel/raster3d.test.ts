@@ -174,6 +174,7 @@ describe("Software 3D Rasterizer", () => {
     fbRef.drawTri(cam, 0, 0, 0, 10, 10, 2, 0, 10, 1, 120, 160, 100, false, pre);
 
     const fbGrid = new Framebuffer3D(48, 48);
+    fbGrid.record = [];
     fbGrid.clearSky(0, 0, 0, 0, 0, 0);
     fbGrid.setLights(rig);
     const state = fbGrid.projectGrid3x3(cam, 0, 0, 10, 0, 1, 0, 1, 2, 1, 0, 1, 0);
@@ -182,5 +183,11 @@ describe("Software 3D Rasterizer", () => {
     fbGrid.drawGridTri(0, 4, 3, 120, 160, 100, pre);
 
     expect(Array.from(fbGrid.buf32)).toEqual(Array.from(fbRef.buf32));
+    expect(fbGrid.record.length).toBe(2);
+    expect(fbGrid.record[0]).toMatchObject({
+      ax: 0, ay: 0, az: 0, bx: 10, by: 0, bz: 1, cx: 10, cy: 10, cz: 2,
+      r: 120, g: 160, b: 100, lights: rig,
+    });
+    expect(fbGrid.record[0].pre).toMatchObject({ lr: 0.9, lg: 1.0, lb: 0.85 });
   });
 });
