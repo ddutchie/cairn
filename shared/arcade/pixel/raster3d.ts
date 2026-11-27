@@ -54,6 +54,8 @@ export interface Mesh3D {
   rad: number;
   /** Half-resolution stand-in, drawn when the mesh is small on screen. */
   lod?: Mesh3D;
+  /** Per-vertex wind weights, 3 per tri (slice 18). Absent: sway bends by height². */
+  sway?: Float32Array;
 }
 
 /** Below this projected radius (framebuffer pixels) a mesh draws its `lod`. */
@@ -641,6 +643,7 @@ export class Framebuffer3D {
     const tris = mesh.tris;
     const swX = this.swayX, swY = this.swayY, sway = swX !== 0 || swY !== 0;
     const ih = sway ? 1 / Math.max(1e-3, this.swayH) : 0;
+    const wts = sway ? mesh.sway : undefined;
     for (let i = 0; i < tris.length; i++) {
       const t = tris[i];
       let ax = (t.ax * c - t.ay * s) * scale + tx;
@@ -653,10 +656,17 @@ export class Framebuffer3D {
       let cy = (t.cx * s + t.cy * c) * scale + ty;
       const cz = t.cz * scale + tz;
       if (sway) {
-        const ka = t.az > 0 ? t.az * scale * ih : 0, kb = t.bz > 0 ? t.bz * scale * ih : 0, kc = t.cz > 0 ? t.cz * scale * ih : 0;
-        ax += swX * ka * ka; ay += swY * ka * ka;
-        bx += swX * kb * kb; by += swY * kb * kb;
-        cx += swX * kc * kc; cy += swY * kc * kc;
+        let wa: number, wb: number, wc: number;
+        if (wts) {
+          // Builder weights, scaled so a weight of 1 moves like the crown (swayH) does.
+          wa = wts[i * 3]; wb = wts[i * 3 + 1]; wc = wts[i * 3 + 2];
+        } else {
+          const ka = t.az > 0 ? t.az * scale * ih : 0, kb = t.bz > 0 ? t.bz * scale * ih : 0, kc = t.cz > 0 ? t.cz * scale * ih : 0;
+          wa = ka * ka; wb = kb * kb; wc = kc * kc;
+        }
+        ax += swX * wa; ay += swY * wa;
+        bx += swX * wb; by += swY * wb;
+        cx += swX * wc; cy += swY * wc;
       }
       this.drawTri(
         cam, ax, ay, az, bx, by, bz, cx, cy, cz,
