@@ -777,7 +777,8 @@ export class Framebuffer3D {
             nx = 0; ny = 0; nz = 1;
           }
           const farPts = z0 > 420 && z1 > 420 && z2 > 420;
-          this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
+          const midPts = !farPts && z0 > 300 && z1 > 300 && z2 > 300;
+          this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, farPts ? 0 : midPts ? 4 : 8, spec, shin, sunMul);
           const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
           const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
           const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
@@ -823,7 +824,8 @@ export class Framebuffer3D {
           nx = 0; ny = 0; nz = 1;
         }
         const farPts = z0 > 420 && z1 > 420 && z2 > 420;
-        this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
+        const midPts = !farPts && z0 > 300 && z1 > 300 && z2 > 300;
+        this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, farPts ? 0 : midPts ? 4 : 8, spec, shin, sunMul);
         const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
         const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
         if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + sr * 255, g * lg + g * emit + sg * 255, b * lb + b * emit + sb * 255, emit, this.glowFloor);
@@ -1122,7 +1124,8 @@ export class Framebuffer3D {
           wy = (lmx * s + lmy * c) * scale + ty;
           wmz = lmz * scale + tz;
           const farPts = z0 > 420 && z1 > 420 && z2 > 420;
-          this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
+          const midPts = !farPts && z0 > 300 && z1 > 300 && z2 > 300;
+          this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, farPts ? 0 : midPts ? 4 : 8, spec, shin, sunMul);
           const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
           const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
           const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
@@ -1161,7 +1164,8 @@ export class Framebuffer3D {
         wy = (lmx * s + lmy * c) * scale + ty;
         wmz = lmz * scale + tz;
         const farPts = z0 > 420 && z1 > 420 && z2 > 420;
-        this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
+        const midPts = !farPts && z0 > 300 && z1 > 300 && z2 > 300;
+        this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, farPts ? 0 : midPts ? 4 : 8, spec, shin, sunMul);
         const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
         const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
         const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
@@ -1309,6 +1313,11 @@ export class Framebuffer3D {
     if (this.prof) this.prof.add("shadow");
     const cz = zAt(wx, wy);
     const z = cz + 0.35;
+    // Fans smaller than ~3 framebuffer pixels contribute nothing: skip the
+    // heightfield walk, the light eval and all 8 tris (distant debris, wisps).
+    const sdx = wx - cam.ex, sdy = wy - cam.ey, sdz = z - cam.ez;
+    const sdepth = sdx * cam.fx + sdy * cam.fy + sdz * cam.fz;
+    if (sdepth > 0 && (rad * cam.focal) / sdepth < 3) return;
     for (let i = 0; i < 8; i++) {
       const vx = wx + SHADOW_COS[i] * rad;
       const vy = wy + SHADOW_SIN[i] * rad;
