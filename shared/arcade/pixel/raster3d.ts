@@ -412,6 +412,14 @@ export class Framebuffer3D {
    */
   mist: { r: number; g: number; b: number; amount: number; top: number; depth: number; near: number } | null = null;
   private triMist = 0;
+  /**
+   * Wind sway for the next `drawMesh` calls (slice 16): world-space offset at
+   * mesh height `swayH`, scaled by (height / swayH)², so roots stay planted and
+   * crowns bend. Callers set it around flora draws and reset `swayX = swayY = 0`.
+   */
+  swayX = 0;
+  swayY = 0;
+  swayH = 1;
   /** True once any non-zero glow was written since the last clear (lets post skip the scan). */
   glowDirty = false;
 
@@ -629,17 +637,25 @@ export class Framebuffer3D {
     }
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const tris = mesh.tris;
+    const swX = this.swayX, swY = this.swayY, sway = swX !== 0 || swY !== 0;
+    const ih = sway ? 1 / Math.max(1e-3, this.swayH) : 0;
     for (let i = 0; i < tris.length; i++) {
       const t = tris[i];
-      const ax = (t.ax * c - t.ay * s) * scale + tx;
-      const ay = (t.ax * s + t.ay * c) * scale + ty;
+      let ax = (t.ax * c - t.ay * s) * scale + tx;
+      let ay = (t.ax * s + t.ay * c) * scale + ty;
       const az = t.az * scale + tz;
-      const bx = (t.bx * c - t.by * s) * scale + tx;
-      const by = (t.bx * s + t.by * c) * scale + ty;
+      let bx = (t.bx * c - t.by * s) * scale + tx;
+      let by = (t.bx * s + t.by * c) * scale + ty;
       const bz = t.bz * scale + tz;
-      const cx = (t.cx * c - t.cy * s) * scale + tx;
-      const cy = (t.cx * s + t.cy * c) * scale + ty;
+      let cx = (t.cx * c - t.cy * s) * scale + tx;
+      let cy = (t.cx * s + t.cy * c) * scale + ty;
       const cz = t.cz * scale + tz;
+      if (sway) {
+        const ka = t.az > 0 ? t.az * scale * ih : 0, kb = t.bz > 0 ? t.bz * scale * ih : 0, kc = t.cz > 0 ? t.cz * scale * ih : 0;
+        ax += swX * ka * ka; ay += swY * ka * ka;
+        bx += swX * kb * kb; by += swY * kb * kb;
+        cx += swX * kc * kc; cy += swY * kc * kc;
+      }
       this.drawTri(
         cam, ax, ay, az, bx, by, bz, cx, cy, cz,
         Math.min(255, Math.round(t.r * tint)),

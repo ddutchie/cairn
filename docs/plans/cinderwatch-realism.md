@@ -21,7 +21,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 13 | Glow buffer: per-pixel overflow/emissive byte written by `drawTri` (the "HDR" we lacked) | done |
 | 14 | Post stage: quarter-res bloom from the glow buffer + per-tri height mist + per-tri phase grade + vignette/grain off the painter | done |
 | 15 | Weather: rain/snow/ash drawn into the framebuffer (0 painter calls) + wet ground, driven by weather + zone + height | done |
-| 16 | Wind sway on flora/flames (per-vertex offset in `drawMesh`, flagged meshes only) | todo |
+| 16 | Wind sway on trees (`fb.swayX/Y/H` around `drawMesh`, height² bend) | done |
 | 17 | Adopt post + weather in Powder Run, then Tideglass (unblocks slice 12) | todo |
 
 ## Rearchitecture decision (locked)
@@ -148,9 +148,10 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] Ground response: `wet` soaks in over ~400 ticks of squall and dries over ~1200; land cells darken up to 22% and pick up a soft sun sheen (spec 0.35 × wet). A per-cell scalar instead of a re-bake: no measurable cost
 - [x] **Verification**: 4 weather tests (cap/intensity/prefill, determinism, none paints nothing, ember glow) + pick test, 83/83 pixel + little-fire tests, `type-check:all`, bench 17.8 ms clear weather (unchanged), dusk squall screenshot review
 
-### Slice 16 — Wind sway
-- [ ] `Mesh3D.sway` weight per vertex (height above base), offset by layered sines in `drawMesh`; trees, grass tufts, banners, flame meshes. Gust strength comes from weather
-- [ ] **Verification**: zero-wind equals static mesh test, bench
+### Slice 16 — Wind sway (done)
+- [x] `Framebuffer3D.swayX/swayY/swayH`: set around `drawMesh` calls (like `glowPaint`); each vertex shifts by sway × (height / swayH)², so roots stay planted and crowns bend. Zero sway takes the exact old path. No per-vertex weights stored on `Mesh3D`: height is the weight
+- [x] Little-fire trees: rolling gust wave across the forest (position-phased) + quick flutter, amplitude from `treeWind(weather)` (clear 0.7, breeze 2, squall 3.2 world units). Off in calm. Flames were already swaying 2D billboards; grass tufts are boxes (left static)
+- [x] **Verification**: sway test (zero = static, base ≤ 1 px, crown bends), 84/84 tests, `type-check:all`, bench 17.8 → 18.4 ms
 
 ### Slice 17 — Spread
 - [ ] Powder Run: post (snow bloom, dusk grade) + snow weather

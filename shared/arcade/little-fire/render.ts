@@ -64,6 +64,11 @@ export function sunVisibility(
   return 1;
 }
 
+/** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
+export function treeWind(weather: "clear" | "breeze" | "squall"): number {
+  return weather === "squall" ? -3.2 : weather === "breeze" ? -2 : -0.7;
+}
+
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
 const SNOW_LINE = 19;
 
@@ -656,7 +661,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         t > 0.15 &&
         t < 0.98 &&
         Math.abs((tr.x - cam.ex) * sy - (tr.y - cam.ey) * sx) / Math.sqrt(len2) < 18;
+      // Wind sway (slice 16): a slow gust wave rolls across the forest plus a
+      // quick flutter; crowns bend, trunks stay planted. Off in calm.
+      if (!s.calm) {
+        const gust = 0.6 + 0.4 * Math.sin(s.t * 0.035 + tr.x * 0.012 + tr.y * 0.008);
+        const sw = treeWind(s.weather) * (gust + 0.15 * Math.sin(s.t * 0.21 + tr.x));
+        fb.swayX = sw;
+        fb.swayY = sw * 0.35;
+        fb.swayH = (mesh.cz + mesh.rad) * tr.scale;
+      }
       fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, 1);
+      fb.swayX = fb.swayY = 0;
       fb.stipple = false;
     }
 

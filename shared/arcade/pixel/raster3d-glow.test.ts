@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Framebuffer3D, ensureFB, glowOf, makeCam3D } from "./raster3d";
+import { Framebuffer3D, ensureFB, glowOf, makeCam3D, meshFromModel } from "./raster3d";
+import { makeModel } from "./models";
 
 import type { LightRig } from "./raster3d";
 
@@ -61,5 +62,32 @@ describe("glow buffer (slice 13)", () => {
     s.fb.clearSky(0, 0, 0, 0, 0, 0);
     expect(s.fb.glow!.every((v) => v === 0)).toBe(true);
     expect(ensureFB(s.fb, 200, 100).glow).not.toBeNull();
+  });
+});
+
+describe("wind sway (slice 16)", () => {
+  const tower = meshFromModel(makeModel(1, 1, 6, () => "#88aa44"), 2);
+  const render = (sx: number) => {
+    const fb = new Framebuffer3D(64, 64);
+    fb.clearSky(0, 0, 0, 0, 0, 0);
+    const cam = makeCam3D({ x: 0, y: -40, z: 8 }, { x: 0, y: 0, z: 6 }, 64, 64);
+    fb.swayX = sx;
+    fb.swayH = 12;
+    fb.drawMesh(cam, tower, 0, 0, 0);
+    return fb;
+  };
+  const cols = (fb: Framebuffer3D, y: number) => { const xs: number[] = []; for (let x = 0; x < 64; x++) if (fb.buf32[y * 64 + x] & 0xffffff) xs.push(x); return xs; };
+  it("zero wind is the static mesh; wind bends the top, not the base", () => {
+    const plain = new Framebuffer3D(64, 64);
+    plain.clearSky(0, 0, 0, 0, 0, 0);
+    plain.drawMesh(makeCam3D({ x: 0, y: -40, z: 8 }, { x: 0, y: 0, z: 6 }, 64, 64), tower, 0, 0, 0);
+    expect(Array.from(render(0).buf32)).toEqual(Array.from(plain.buf32));
+    const still = render(0), bent = render(4);
+    let topY = 0, botY = 63;
+    for (let y = 0; y < 64; y++) if (cols(still, y).length) { topY = topY || y; botY = y; }
+    const baseShift = cols(bent, botY - 1)[0] - cols(still, botY - 1)[0];
+    const topShift = cols(bent, topY + 2)[0] - cols(still, topY + 2)[0];
+    expect(baseShift).toBeLessThanOrEqual(1);
+    expect(topShift).toBeGreaterThan(baseShift + 1);
   });
 });
