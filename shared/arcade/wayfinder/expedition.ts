@@ -164,7 +164,7 @@ export interface Expedition {
   hit: number;
   hurt: number;
   cool: number;
-  toast: { s: string; c: string; t: number } | null;
+  toast: { s: string; c: string; t: number; dur?: number } | null;
 }
 
 export interface ChoiceText {

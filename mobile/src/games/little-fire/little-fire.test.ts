@@ -596,4 +596,20 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.setKey("KeyC", true);
     expect(sim.showSheet).toBe(false);
   });
+
+  it("populates outer map edges and corners with woods, outcrops, and undergrowth", () => {
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, projects: DEMO_ARCADE_PROJECTS });
+    const edgeTrees = sim.trees.filter((tr) => Math.max(Math.abs(tr.x), Math.abs(tr.y)) >= 800);
+    const cornerTrees = sim.trees.filter((tr) => Math.abs(tr.x) > 720 && Math.abs(tr.y) > 720);
+    const edgeRocks = sim.rocks.filter((rk) => Math.max(Math.abs(rk.x), Math.abs(rk.y)) >= 800);
+    const cornerDecor = sim.decor.filter((d) => Math.abs(d.x) > 720 && Math.abs(d.y) > 720);
+
+    expect(edgeTrees.length).toBeGreaterThan(35);
+    expect(cornerTrees.length).toBeGreaterThan(15);
+    expect(edgeRocks.length).toBeGreaterThan(18);
+    expect(cornerDecor.length).toBeGreaterThan(15);
+    for (const t of sim.trees) {
+      for (const d of sim.decor) expect(Math.hypot(t.x - d.x, t.y - d.y)).toBeGreaterThanOrEqual(12);
+    }
+  });
 });

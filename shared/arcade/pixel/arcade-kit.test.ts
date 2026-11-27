@@ -5,7 +5,7 @@ import { makeModel } from "./models";
 import { PixelPainter, type PixelBackend, type PixelSurface } from "./painter";
 import { DragStick, Juice, KeyAxes, fnv1a, seedFromProjects } from "./sim-kit";
 import { HAPTICS } from "./sound";
-import { inRect, shadeHex } from "./ui";
+import { TICKER_HOLD_END, TICKER_HOLD_START, TICKER_PX_PER_FRAME, inRect, shadeHex, tickerDuration, tickerOffset } from "./ui";
 import { CARTRIDGES } from "../menu";
 import { GAME_REGISTRY, isPlayableGameId, type PlayableGameId } from "../registry";
 
@@ -86,6 +86,57 @@ describe("arcade shared kits", () => {
     // Dome button draws circular cap + coloured skirt circles
     expect(circles.some((c) => c.c === "#245874")).toBe(true);
     expect(circles.some((c) => c.c === shadeHex("#245874", 0.58))).toBe(true);
+  });
+
+  it("tickerDuration and tickerOffset scroll long messages cleanly after hold-start", () => {
+    const short = "HI!";
+    expect(tickerDuration(short, 96, 160)).toBe(160);
+    expect(tickerOffset(short, 96, 80)).toBe(0);
+
+    const long = "I'M NOT SUPERSTITIOUS, BUT I AM A LITTLE STITIOUS"; // 49 chars * 4 - 1 = 195px
+    const dur = tickerDuration(long, 96, 160);
+    expect(dur).toBe(TICKER_HOLD_START + Math.ceil((195 - 96) / TICKER_PX_PER_FRAME) + TICKER_HOLD_END);
+    expect(tickerOffset(long, 96, 0)).toBe(0);
+    expect(tickerOffset(long, 96, TICKER_HOLD_START)).toBe(0);
+    expect(tickerOffset(long, 96, TICKER_HOLD_START + 20)).toBe(10);
+    expect(tickerOffset(long, 96, dur)).toBe(195 - 96);
+    expect(tickerOffset(long, 96, 10, true)).toBe(0);
+    expect(tickerOffset(long, 96, dur - 10, true)).toBe(195 - 96);
+    expect(tickerOffset(long, 96, dur + TICKER_HOLD_START + 20, false, true)).toBe(10);
+  });
+
+  it("speechBubble and bannerBar clip scrolling ticker text to their container bounds", () => {
+    const clips: { x: number; y: number; w: number; h: number }[] = [];
+    const glyphs: { x: number }[] = [];
+    const spyBackend: PixelBackend<unknown, number> = {
+      ...noopBackend,
+      createSurface(w, h) {
+        const base = noopBackend.createSurface(w, h);
+        return {
+          ...base,
+          drawGlyphs(_f, _i, x) { glyphs.push({ x }); },
+          clipRect(x, y, rw, rh, fn) {
+            clips.push({ x, y, w: rw, h: rh });
+            fn();
+          },
+        };
+      },
+    };
+    class TickerPainter extends PixelPainter<unknown, number> {
+      draw() {
+        const long = "SOMETIMES I'LL START A SENTENCE AND I DON'T EVEN KNOW WHERE IT'S GOING";
+        this.speechBubble(80, 30, long, { maxWidth: 80, elapsed: TICKER_HOLD_START + 20 });
+        this.bannerBar(60, long, "#fff2a0", 0.6, 40, 80, { elapsed: TICKER_HOLD_START + 30, lx: 10, rx: 150 });
+        return this.snapshot();
+      }
+    }
+    const p = new TickerPainter(spyBackend, 160, 120);
+    p.draw();
+    expect(clips.length).toBe(2);
+    expect(clips[0]!.w).toBe(80);
+    expect(clips[1]!.w).toBe(140);
+    expect(glyphs.some((g) => g.x === clips[0]!.x - 10)).toBe(true);
+    expect(glyphs.some((g) => g.x === clips[1]!.x - 15)).toBe(true);
   });
 
   it("fnv1a and seedFromProjects are deterministic", () => {

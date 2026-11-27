@@ -22,7 +22,8 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32 } from "../pixel/terrain";
-import { inRect, type Rect } from "../pixel/ui";
+import { textWidth } from "../pixel/font";
+import { inRect, tickerDuration, type Rect } from "../pixel/ui";
 import {
   altZone,
   edgesAt,
@@ -112,6 +113,7 @@ export interface Npc {
   homeY: number;
   say: string;
   sayTimer: number;
+  sayDuration: number;
   /** Trail-following route to the current schedule stop. */
   path: { x: number; y: number }[];
   repath: number;
@@ -214,7 +216,7 @@ export interface Lead {
   hot: boolean;
 }
 
-const NPC_DEFS: Omit<Npc, "x" | "y" | "a" | "homeX" | "homeY" | "say" | "sayTimer" | "path" | "repath" | "gx" | "gy">[] = [
+const NPC_DEFS: Omit<Npc, "x" | "y" | "a" | "homeX" | "homeY" | "say" | "sayTimer" | "sayDuration" | "path" | "repath" | "gx" | "gy">[] = [
   { id: "mira", name: "MIRA", role: "HABOURMASTER", accent: "#e3a23b" },
   { id: "ios", name: "IOS", role: "KEEPER", accent: "#47a3e6" },
   { id: "june", name: "JUNE", role: "OPERATOR", accent: "#2ec4b6" },
@@ -309,6 +311,7 @@ export class TideglassSim {
   bannerText = "";
   bannerColor = "#fff2a0";
   bannerTimer = 0;
+  bannerDuration = 180;
 
   private keys = new Set<string>();
   dragOrigin: { x: number; y: number } | null = null;
@@ -377,7 +380,7 @@ export class TideglassSim {
       const { x: hx, y: hy } = [this.spotOf("miraMill"), { x: LIGHTHOUSE_POS.x + 18, y: LIGHTHOUSE_POS.y + 22 }, JUNE_SUMMIT, this.spotOf("piotrDock")][i];
       // Islanders wear their project's colours: same workspace, same crew.
       const accent = this.projects[i % this.projects.length]?.accent ?? d.accent;
-      return { ...d, accent, x: hx, y: hy, a: 0, homeX: hx, homeY: hy, say: "", sayTimer: 0, path: [], repath: 0, gx: hx, gy: hy };
+      return { ...d, accent, x: hx, y: hy, a: 0, homeX: hx, homeY: hy, say: "", sayTimer: 0, sayDuration: 180, path: [], repath: 0, gx: hx, gy: hy };
     });
     // Driftwood gears washed up along the upper trail and by the mill.
     for (const g of [this.island.spot(0.09, 0.36), this.island.spot(0.275, 0.62)]) {
@@ -492,7 +495,8 @@ export class TideglassSim {
   private banner(text: string, color = "#fff2a0"): void {
     this.bannerText = text;
     this.bannerColor = color;
-    this.bannerTimer = 180;
+    this.bannerDuration = tickerDuration(text, Math.max(120, this.W - 16), 180);
+    this.bannerTimer = this.bannerDuration;
   }
 
   log(text: string): void {
@@ -1094,7 +1098,8 @@ export class TideglassSim {
         } else {
           const p = this.npcs.find((n) => n.id === "piotr")!;
           p.say = this.intercepted ? "NO FLARE... MISSED HER." : "FLARE MEANS SAIL, FRIEND.";
-          p.sayTimer = 180;
+          p.sayDuration = tickerDuration(p.say, 120, 180);
+          p.sayTimer = p.sayDuration;
         }
         this.events.push("log");
         return true;
@@ -1158,8 +1163,10 @@ export class TideglassSim {
       case "npc": {
         const n = this.npcs.find((q) => q.id === t.id);
         if (!n) return false;
+        if (n.sayTimer > 0 && textWidth(n.say) > 120) return false;
         n.say = this.npcHint(n.id);
-        n.sayTimer = 200;
+        n.sayDuration = tickerDuration(n.say, 120, 200);
+        n.sayTimer = n.sayDuration;
         // What they talk about goes on the compass.
         const teaches: Record<Npc["id"], LeadId[]> = { mira: ["mill", "flats"], ios: ["lamp", "vault"], june: ["radio"], piotr: ["dock", "hut"] };
         for (const id of teaches[n.id]) this.learn(id);

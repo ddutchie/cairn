@@ -15,7 +15,8 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32 } from "../pixel/terrain";
-import type { Rect } from "../pixel/ui";
+import { textWidth } from "../pixel/font";
+import { tickerDuration, type Rect } from "../pixel/ui";
 
 export const WORLD_W = 420;
 export const WORLD_H = 420;
@@ -66,6 +67,7 @@ export interface BasecampSettler {
   homeY: number;
   say: string;
   sayTimer: number;
+  sayDuration: number;
 }
 
 export interface BasecampBramble {
@@ -223,6 +225,7 @@ export class BasecampSim {
   bannerText = "";
   bannerColor = "#fff2a0";
   bannerTimer = 0;
+  bannerDuration = 170;
 
   // Input state
   private keys = new Set<string>();
@@ -334,6 +337,7 @@ export class BasecampSim {
         homeY: hy,
         say: "",
         sayTimer: 0,
+        sayDuration: 180,
       };
     });
 
@@ -417,7 +421,8 @@ export class BasecampSim {
   private banner(text: string, color = "#fff2a0"): void {
     this.bannerText = text;
     this.bannerColor = color;
-    this.bannerTimer = 170;
+    this.bannerDuration = tickerDuration(text, Math.max(120, this.W - 16), 170);
+    this.bannerTimer = this.bannerDuration;
   }
 
   private burst(x: number, y: number, color: string, count = 10): void {
@@ -960,8 +965,10 @@ export class BasecampSim {
       case "settler": {
         const s = this.settlers.find((item) => item.lodgeId === t.id);
         if (!s) return false;
+        if (s.sayTimer > 0 && textWidth(s.say) > 104) return false;
         s.say = this.settlerHint(s);
-        s.sayTimer = 180;
+        s.sayDuration = tickerDuration(s.say, 104, 180);
+        s.sayTimer = s.sayDuration;
         this.events.push("log");
         return true;
       }

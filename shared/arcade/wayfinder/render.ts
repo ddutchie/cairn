@@ -748,9 +748,15 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.textC("ISLAND TREASURE LOST", cx, Math.round(H * 0.4) + 28, "#ff9a6b");
     }
     if (e.toast) {
-      const w = textWidth(e.toast.s) + 12;
+      const maxW = Math.max(60, W - 20);
+      const visW = Math.min(textWidth(e.toast.s), maxW);
+      const w = visW + 12;
       this.rect(cx - w / 2, L.toastY - 3, w, 11, INK, 0.85);
-      this.textC(e.toast.s, cx, L.toastY, e.toast.c, 1, null);
+      this.tickerText(cx - visW / 2, L.toastY, visW, e.toast.s, e.toast.c, Math.max(0, (e.toast.dur ?? 75) - e.toast.t), {
+        center: true,
+        shadow: null,
+        calm: s.calm,
+      });
     }
   }
 

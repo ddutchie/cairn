@@ -1702,7 +1702,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.textC(tag, sp.x, sp.y - 4, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
 
       if (n.sayTimer > 0 || Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y) < 62) {
-        this.speechBubble(sp.x, sp.y - 18, n.say, { border: n.accent, borderAlpha: 0.6, alpha: 0.88 });
+        this.speechBubble(sp.x, sp.y - 18, n.say, {
+          border: n.accent,
+          borderAlpha: 0.6,
+          alpha: 0.88,
+          elapsed: n.sayTimer > 0 ? Math.max(0, n.sayDuration - n.sayTimer) : s.t,
+          loop: n.sayTimer === 0,
+          calm: s.calm,
+        });
       }
     }
 
@@ -1794,7 +1801,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
 
     if (s.bannerTimer > 0) {
-      this.bannerBar(ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx);
+      this.bannerBar(ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx, {
+        elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
+        calm: s.calm,
+        lx: f.content.lx,
+        rx: f.content.rx,
+      });
     }
 
     // Claim Edge Event, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
@@ -1918,7 +1930,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const top = f.top.y + 28;
     const R = Math.floor(Math.max(48, Math.min((f.content.rx - f.content.lx) / 2 - 10, (f.bottom.y - top - 44) / 2)));
     const cy = top + 12 + R;
-    const scale = R / (540 * WORLD_SCALE);
+    const scale = R / WORLD_R;
     const at = (wx: number, wy: number): [number, number] => [
       Math.round(cx + wx * scale),
       Math.round(cy - wy * scale),
@@ -1935,9 +1947,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // 2. Winding river across the map
-    for (let wx = -500; wx < 500; wx += 20) {
+    for (let wx = -WORLD_R; wx < WORLD_R; wx += 25) {
+      const nextX = Math.min(WORLD_R, wx + 25);
       const [x0, y0] = at(wx, s.riverCenterY(wx));
-      const [x1, y1] = at(wx + 20, s.riverCenterY(wx + 20));
+      const [x1, y1] = at(nextX, s.riverCenterY(nextX));
       this.line(x0, y0, x1, y1, "#4a8a9e");
       this.line(x0, y0 + 1, x1, y1 + 1, "#4a8a9e");
     }
@@ -1955,7 +1968,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // 4. Trees: green for standing, brown for chopped stumps regrowing
     let standing = 0, regrowing = 0;
     for (const tr of s.trees) {
-      if (Math.abs(tr.x) > 520 || Math.abs(tr.y) > 520) continue;
+      if (Math.abs(tr.x) > WORLD_R || Math.abs(tr.y) > WORLD_R) continue;
       const [tx, ty] = at(tr.x, tr.y);
       if (tr.respawnTimer > 0) {
         regrowing++;
@@ -2137,7 +2150,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.bevelPanel({ x, y, w, h }, { bg: "#121829", border: "#ff4d6d", accentBar: "#ff4d6d", cut: 2 });
 
     this.textC("THE FIRE FADED", f.content.cx, y + 10, "#ff4d6d", 2);
-    this.textC(PixelPainter.clip(s.bannerText, 32), f.content.cx, y + 28, "#ffb347");
+    this.tickerText(x + 8, y + 28, w - 16, s.bannerText, "#ffb347", s.t, { center: true, calm: s.calm, loop: true });
     this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, f.content.cx, y + 42, "#c7e4ff");
     this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, f.content.cx, y + 54, "#8dff9a");
     this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 68, "#fff2a0");

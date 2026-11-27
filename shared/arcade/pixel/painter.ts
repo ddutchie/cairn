@@ -8,7 +8,7 @@ import { clamp } from "./kinds";
 import type { Model } from "./models";
 import type { Framebuffer3D } from "./raster3d";
 import { CHUNK, MARGIN, chunkTop, visibleChunks, type Terrain } from "./terrain";
-import { shadeHex, type ActionPillOpts, type BevelBtnOpts, type BevelPanelOpts, type CompassCam, type CompassMarker, type PillOpts, type Rect, type SpeechOpts } from "./ui";
+import { shadeHex, tickerOffset, type ActionPillOpts, type BannerTickerOpts, type BevelBtnOpts, type BevelPanelOpts, type CompassCam, type CompassMarker, type PillOpts, type Rect, type SpeechOpts } from "./ui";
 
 export const INK = "#0a0f1e";
 export const FIRE = ["#ffffff", "#fff2a0", "#ffb347", "#ef5a24", "#7a3a2a"];
@@ -361,19 +361,66 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
     const fill = Math.round(w * clamp(frac, 0, 1));
     if (fill > 0) this.rect(x, y, fill, h, fg);
   }
-  protected bannerBar(y: number, text: string, color = "#ffffff", alpha = 0.55, maxChars = 40, cx = this.W / 2): void {
+  /** Draw text inside `availW`, scrolling news-ticker style when wider than its box. */
+  protected tickerText(
+    x: number,
+    y: number,
+    availW: number,
+    text: string,
+    color: string,
+    elapsed: number,
+    opts: { scale?: number; shadow?: string | null; calm?: boolean; loop?: boolean; center?: boolean } = {},
+  ): void {
+    const scale = opts.scale ?? 1;
+    const shadow = opts.shadow === undefined ? INK : opts.shadow;
+    const tw = textWidth(text, scale);
+    if (tw <= availW) {
+      if (opts.center) this.textC(text, x + availW / 2, y, color, scale, shadow);
+      else this.text(text, x, y, color, scale, shadow);
+      return;
+    }
+    const off = Math.round(tickerOffset(text, availW / scale, elapsed, !!opts.calm, !!opts.loop) * scale);
+    this.clip(x, y - 1, availW, 6 * scale + 2, () => {
+      this.text(text, x - off, y, color, scale, shadow);
+    });
+  }
+  protected bannerBar(
+    y: number,
+    text: string,
+    color = "#ffffff",
+    alpha = 0.55,
+    maxChars = 40,
+    cx = this.W / 2,
+    ticker?: BannerTickerOpts,
+  ): void {
     this.band(y - 2, 13, alpha);
+    const lx = ticker?.lx ?? 6;
+    const rx = ticker?.rx ?? this.W - 6;
+    const availW = Math.max(24, rx - lx);
+    if (ticker || textWidth(text) > Math.max(maxChars * 4, availW)) {
+      this.tickerText(lx, y + 2, availW, text, color, ticker?.elapsed ?? 0, {
+        center: true,
+        calm: ticker?.calm,
+        loop: ticker?.loop,
+      });
+      return;
+    }
     this.textC(clip(text, maxChars), cx, y + 2, color);
   }
   protected speechBubble(cx: number, y: number, text: string, opts: SpeechOpts = {}): void {
     const pad = opts.pad ?? 4;
     const h = opts.h ?? 11;
-    const msg = clip(text, opts.maxChars ?? 30);
-    const bw = textWidth(msg, 1) + pad * 2;
+    const maxW = Math.max(24, Math.min(opts.maxWidth ?? (opts.maxChars ?? 30) * 4, this.W - 8 - pad * 2));
+    const visW = Math.min(textWidth(text, 1), maxW);
+    const bw = visW + pad * 2;
     const bx = clamp(Math.round(cx - bw / 2), 4, Math.max(4, this.W - bw - 4));
     this.rect(bx, y, bw, h, opts.bg ?? INK, opts.alpha ?? 0.85);
     if (opts.border) this.strokeRect(bx, y, bw, h, opts.border, opts.borderAlpha ?? 0.8);
-    this.text(msg, bx + pad, y + Math.max(2, Math.floor((h - 5) / 2)), opts.fg ?? "#ffffff");
+    const ty = y + Math.max(2, Math.floor((h - 5) / 2));
+    this.tickerText(bx + pad, ty, visW, text, opts.fg ?? "#ffffff", opts.elapsed ?? 0, {
+      calm: opts.calm,
+      loop: opts.loop,
+    });
   }
   protected drawCompass(
     y: number,

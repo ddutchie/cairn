@@ -39,14 +39,18 @@ export function decorRadius(d: DecorProp): number {
 
 export function placeDecor(s: DecorSource, worldR: number): DecorProp[] {
   const out: DecorProp[] = [];
-  const CELL = 34, lim = worldR - 24;
+  const CELL = 34, lim = worldR - 18;
   const blockers = [...s.trees.map((t) => [t.x, t.y, 12]), ...s.rocks.map((r) => [r.x, r.y, 14]), ...s.npcs.map((n) => [n.fireX, n.fireY, 30])];
   for (let gx = -lim; gx < lim; gx += CELL) {
     for (let gy = -lim; gy < lim; gy += CELL) {
       const i = Math.round(gx / CELL), j = Math.round(gy / CELL);
       const x = gx + hash2(i, j, 201) * CELL, y = gy + hash2(i, j, 202) * CELL;
-      if (Math.hypot(x, y) > lim) continue;
+      if (Math.abs(x) > lim || Math.abs(y) > lim) continue;
       let kind = propFor(s.zoneAt(x, y), hash2(i, j, 203), hash2(i, j, 204));
+      if (!kind && Math.max(Math.abs(x), Math.abs(y)) > worldR - 200 && hash2(i, j, 209) < 0.45) {
+        const edgePick = hash2(i, j, 210);
+        kind = edgePick < 0.42 ? "tuft" : edgePick < 0.68 ? "shroom" : edgePick < 0.86 ? "cairn" : "log";
+      }
       if (!kind || s.isWater(x, y) || Math.hypot(x - s.fire.x, y - s.fire.y) < 40 || Math.hypot(x - s.tent.x, y - s.tent.y) < 24) continue;
       if ((s.isWater(x + 18, y) || s.isWater(x - 18, y) || s.isWater(x, y + 18) || s.isWater(x, y - 18)) && hash2(i, j, 208) < 0.65) {
         kind = "reeds";

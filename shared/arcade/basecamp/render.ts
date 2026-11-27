@@ -601,7 +601,15 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       for (const st of s.settlers) {
         if (st.sayTimer <= 0 || !st.say) continue;
         const sx = Math.round(st.x - cx0), sy = Math.round(st.y - cy0 - 20);
-        this.speechBubble(sx, sy - 2, st.say, { border: st.accent, borderAlpha: 1, maxChars: 26, pad: 3, h: 9 });
+        this.speechBubble(sx, sy - 2, st.say, {
+          border: st.accent,
+          borderAlpha: 1,
+          maxChars: 26,
+          pad: 3,
+          h: 9,
+          elapsed: Math.max(0, st.sayDuration - st.sayTimer),
+          calm: s.calm,
+        });
       }
 
       if (s.nearby?.kind === "bramble") {
@@ -671,8 +679,12 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     if (s.bannerTimer > 0 && s.bannerText) {
       const alpha = clamp(s.bannerTimer / 25, 0, 1);
       const by = ty + 26;
-      this.band(by - 2, 13, 0.55 * alpha);
-      this.textC(s.bannerText, f.content.cx, by + 2, s.bannerColor);
+      this.bannerBar(by, s.bannerText, s.bannerColor, 0.55 * alpha, 40, f.content.cx, {
+        elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
+        calm: s.calm,
+        lx: f.content.lx,
+        rx: f.content.rx,
+      });
     }
 
     if (s.nearby && !s.showLog) {

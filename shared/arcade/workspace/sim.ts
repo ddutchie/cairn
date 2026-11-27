@@ -15,6 +15,7 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { ParticleBatch } from "../pixel/particles";
 import { mulberry32 } from "../pixel/terrain";
 import { fnv1a } from "../pixel/sim-kit";
+import { tickerDuration } from "../pixel/ui";
 import { CONTRACTOR, DEMO_OFFICE, type OfficeData, type OfficeProject } from "./data";
 import { burstLabel, diffOffice, FLURRY, groupChanges, type Burst, type OfficeChange } from "./events";
 import { CAIRN_TRAY, inRect, layoutDesk, layoutFloor, layoutWeek, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type SpotKind, type WeekView } from "./layout";
@@ -392,6 +393,12 @@ export function cairnHeight(n: number): number {
   return h;
 }
 export const SAY_FRAMES = 160;
+/** Visible width in speech bubbles before switching to news-ticker scroll. */
+export const SAY_MAX_PX = 96;
+/** Frames a spoken bubble stays visible, extended for long news-ticker lines. */
+export function sayDuration(text: string): number {
+  return tickerDuration(text, SAY_MAX_PX, SAY_FRAMES);
+}
 /** Frames the big clock takes to zoom off the wall, or back onto it. */
 export const CLOCK_ZOOM = 12;
 const REPLIES = ["NICE!", "NO WAY", "HA!", "SAME", "WOW", "TOLD YOU"];
@@ -1553,7 +1560,7 @@ export class OfficeSim {
         return;
       case "chat":
         if (e.text) w.say = { text: e.text, t0: this.t };
-        w.timer = SAY_FRAMES + 20;
+        w.timer = (e.text ? sayDuration(e.text) : SAY_FRAMES) + 20;
         return;
       case "water":
         this.plantWatered.set(e.plant, this.t);
@@ -1600,8 +1607,9 @@ export class OfficeSim {
       case "visit": {
         const od = this.floor.desks.find((d) => d.index === e.desk);
         if (od) {
-          const greet = this.rnd() < 0.5 ? `HOW'S ${clip(od.project.name, 10)}?` : "NEED A HAND?";
+          const greet = this.rnd() < 0.5 ? `HOW'S ${clip(od.project.name, 14)}?` : "NEED A HAND?";
           w.say = { text: greet, t0: this.t };
+          w.timer = Math.max(w.timer, sayDuration(greet) + 20);
           const partner = [...this.workers.values()].find((p) => p !== w && p.desk === od.index && p.mode === "sit" && !p.say);
           if (partner) {
             const reply = od.project.doneThisWeek > 0 ? "SHIPPING IT!" : od.project.cards.length ? `${od.project.cards.length} TO GO` : "ALMOST THERE";
@@ -1841,7 +1849,7 @@ export class OfficeSim {
       this.janitor = { x: at.x, y: at.y, path: [], dx: 1, dy: 0, mode: "sweep", timer: 30, fetch: null, fetchMess: null, say: null, dest: null, layoutKey: `${this.floor.w}x${this.floor.h}p${this.page}` };
     }
     const j = this.janitor;
-    if (j.say && this.t - j.say.t0 > SAY_FRAMES) j.say = null;
+    if (j.say && !this.isSpeaking(j.say)) j.say = null;
     // Dawn: head for the door.
     if (!this.night && j.mode !== "leave") {
       j.mode = "leave";
@@ -1918,7 +1926,7 @@ export class OfficeSim {
   private stepCat(): void {
     const c = this.cat;
     if (!c) return;
-    if (c.say && this.t - c.say.t0 > SAY_FRAMES) c.say = null;
+    if (c.say && !this.isSpeaking(c.say)) c.say = null;
     const k = this.floor.zoom / 2;
     if (c.mode === "prowl") {
       if (c.batTimer > 0) {
@@ -2031,6 +2039,10 @@ export class OfficeSim {
     }
   }
 
+  private isSpeaking(say: { text: string; t0: number } | null): boolean {
+    return Boolean(say && this.t - say.t0 < sayDuration(say.text));
+  }
+
   /** A line for the manager: mostly office-quips, sometimes the workspace talking back. */
   managerLine(): string {
     if (this.rnd() < 0.3) {
@@ -2038,24 +2050,25 @@ export class OfficeSim {
       const busiest = [...this.projects].sort((a, b) => b.cards.length - a.cards.length)[0];
       const pool: string[] = [];
       if (this.news.length) pool.push(`HEARD? ${this.news[Math.floor(this.rnd() * this.news.length)]}`);
-      if (busiest) pool.push(`SO... ${clip(busiest.name, 12)} IS BUSY, HUH?`);
+      if (busiest) pool.push(`SO... ${clip(busiest.name, 18)} IS BUSY, HUH?`);
       pool.push(done ? `${done} DONE THIS WEEK!` : "SLOW WEEK, HUH?");
       if (overdue) pool.push(`${overdue} OVERDUE... YIKES.`);
       else pool.push("ALL ON TIME! NICE.");
       const pick = pool[Math.floor(this.rnd() * pool.length)];
-      // The workspace speaks in caps; keep the quips that way too.
-      return clip(pick.toUpperCase(), 24);
+      // Full news-ticker lines deliver without cutting off early.
+      return pick.toUpperCase();
     }
     return MANAGER_QUIPS[Math.floor(this.rnd() * MANAGER_QUIPS.length)];
   }
 
   /** The manager checks the office: first his blinds part with his shadow
    * behind them and one line through the slats, then the door opens. Tapping
-   * while he's stirring barges straight in; tapping while he's out gets a
-   * fresh line and a longer stay. */
+   * while he is actively delivering a message waits for it to finish; once
+   * done, tapping gets a fresh line and extends his stay. */
   private peekManager(text?: string): void {
     const m = this.manager;
     if (m.mode === "peek") {
+      if (!text && this.isSpeaking(m.say)) return;
       m.say = { text: text ?? this.managerLine(), t0: this.t };
       m.peekAt = this.t;
       if (m.say.text === "PARKOUR!") m.hop = this.t;
@@ -2065,6 +2078,7 @@ export class OfficeSim {
       m.mode = "peek";
       m.peekAt = this.t;
       if (!this.calm) this.batch.puff(this.floor.manager.x + 18, this.floor.manager.y, "#d8cfae");
+      if (text || !this.isSpeaking(m.say)) m.say = { text: text ?? this.managerLine(), t0: this.t };
       if (m.say?.text === "PARKOUR!") m.hop = this.t;
       return;
     }
@@ -2076,10 +2090,10 @@ export class OfficeSim {
     m.timer = 2400 + Math.floor(this.rnd() * 3600);
   }
 
-  /** The manager's idle loop: hidden by night or off the floor, stirring then peeking on a daytime cadence. */
+  /** The manager's idle loop: hidden by night or off the floor, stirring then peeking until his message finishes delivering. */
   private stepManager(): void {
     const m = this.manager;
-    if (m.say && this.t - m.say.t0 > SAY_FRAMES) m.say = null;
+    if (m.say && !this.isSpeaking(m.say)) m.say = null;
     // Gone at night, and offstage while a desk or the week wall is open.
     if (this.night || this.focus !== null || this.week) {
       if (m.mode !== "hidden") {
@@ -2090,7 +2104,7 @@ export class OfficeSim {
     }
     if (this.calm) return;
     if (m.mode === "peek") {
-      if (this.t - m.peekAt > MANAGER_PEEK) {
+      if (this.t - m.peekAt > MANAGER_PEEK && !this.isSpeaking(m.say)) {
         m.mode = "hidden";
         m.timer = 2400 + Math.floor(this.rnd() * 3600);
       }
@@ -2119,6 +2133,7 @@ export class OfficeSim {
     if (this.focus !== null || this.week) return;
     const j = this.janitor;
     if (j) {
+      if (this.isSpeaking(j.say) && textWidth(j.say!.text) > SAY_MAX_PX) return;
       j.say = { text: CLEANER_LINES[Math.floor(this.rnd() * CLEANER_LINES.length)], t0: this.t };
       return;
     }
@@ -2222,7 +2237,7 @@ export class OfficeSim {
   private stepRobot(): void {
     const r = this.robot;
     if (!r) return;
-    if (r.say && this.t - r.say.t0 > SAY_FRAMES) r.say = null;
+    if (r.say && !this.isSpeaking(r.say)) r.say = null;
     if (r.mode === "walk") {
       const next = r.path[0];
       if (!next) {
@@ -2476,7 +2491,7 @@ export class OfficeSim {
       return;
     }
     const home = w.spot === "seat" ? d.seat : d.side;
-    if (w.say && this.t - w.say.t0 > SAY_FRAMES) w.say = null;
+    if (w.say && !this.isSpeaking(w.say)) w.say = null;
     if (w.bumpCd > 0) w.bumpCd--;
     if (w.mode === "walk") {
       // A tidy target someone else already cleared: stop where you are.
@@ -3067,7 +3082,14 @@ export class OfficeSim {
       case "cat":
         return { text: this.cat.mode === "sleep" ? `OFFICE CAT · ASLEEP · ${tap} TO PET` : `OFFICE CAT · ${tap} TO PET`, rect: null };
       case "manager":
-        return { text: this.manager.mode === "peek" ? `MANAGER · ${tap} FOR ANOTHER PEP TALK` : `MANAGER'S OFFICE · ${tap} FOR A PEP TALK`, rect: null };
+        return {
+          text: this.manager.mode === "peek"
+            ? this.isSpeaking(this.manager.say)
+              ? "MANAGER · SPEAKING..."
+              : `MANAGER · ${tap} FOR ANOTHER PEP TALK`
+            : `MANAGER'S OFFICE · ${tap} FOR A PEP TALK`,
+          rect: null,
+        };
       case "closet":
         return { text: this.janitor ? `JANITOR'S CLOSET · ${tap} TO SAY HI` : `JANITOR'S CLOSET · BACK AT NIGHT`, rect: null };
       case "lights":

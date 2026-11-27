@@ -825,7 +825,10 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       if (!sp) continue;
       this.textC(n.name, sp.x, sp.y - 6, n.accent);
       if (n.sayTimer > 0) {
-        this.speechBubble(sp.x, sp.y - 20, n.say);
+        this.speechBubble(sp.x, sp.y - 20, n.say, {
+          elapsed: Math.max(0, n.sayDuration - n.sayTimer),
+          calm: s.calm,
+        });
       }
     }
     // A project's name flies over its flag as the Wick comes up to it.
@@ -847,7 +850,12 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.drawHud(cam);
     if (s.bannerTimer > 0 && s.state === "play") {
       const f = hudFrame(s.hud, this.W, this.H);
-      this.bannerBar(f.top.y + 44, s.bannerText, s.bannerColor, 0.55, 40, f.content.cx);
+      this.bannerBar(f.top.y + 44, s.bannerText, s.bannerColor, 0.55, 40, f.content.cx, {
+        elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
+        calm: s.calm,
+        lx: f.content.lx,
+        rx: f.content.rx,
+      });
     }
     if (s.state === "title") this.drawTitle();
     else if (s.showLog) this.drawLog();

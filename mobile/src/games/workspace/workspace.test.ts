@@ -8,7 +8,7 @@ import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
 import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
-import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
 import { buildPerson, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, ROBOT } from "@cairn/shared/arcade/workspace/models";
@@ -1432,11 +1432,11 @@ describe("office life", () => {
     tap(s, M.x + 4, M.y + 4);
     expect(s.manager.mode).toBe("stir");
     expect(s.manager.say?.text.length).toBeGreaterThan(0);
-    expect(s.manager.say!.text.length).toBeLessThanOrEqual(24);
-    // Then he bursts out, stays a while, and goes back inside on his own.
+    const dur = sayDuration(s.manager.say!.text);
+    // Then he bursts out, stays until both MANAGER_PEEK and his ticker finish, and goes back inside.
     run(s, MANAGER_STIR + 2);
     expect(s.manager.mode).toBe("peek");
-    run(s, MANAGER_PEEK + 2);
+    run(s, Math.max(MANAGER_PEEK, dur) + 4);
     expect(s.manager.mode).toBe("hidden");
     // He never works nights: a tap after dark gets no answer.
     const late = sim(crew(), night);
@@ -1444,6 +1444,45 @@ describe("office life", () => {
     tap(late, LM.x + 4, LM.y + 4);
     expect(late.manager.mode).toBe("hidden");
     expect(late.manager.say).toBeNull();
+  });
+
+  it("holds Michael in his doorway and delays re-tapping until a long ticker line finishes delivering", () => {
+    const s = sim();
+    const M = s.floor.managerMat;
+    const longQuote = "SOMETIMES I'LL START A SENTENCE AND I DON'T EVEN KNOW WHERE IT'S GOING";
+    const fullDur = sayDuration(longQuote);
+    expect(fullDur).toBeGreaterThan(MANAGER_PEEK);
+
+    // Trigger Michael, barge into peek, then give him the long 70-char quote.
+    tap(s, M.x + 4, M.y + 4);
+    run(s, MANAGER_STIR + 2);
+    s.manager.say = { text: longQuote, t0: s.t };
+    s.manager.peekAt = s.t;
+
+    // Advance past standard MANAGER_PEEK: still peeking and speaking, not cut off.
+    run(s, MANAGER_PEEK + 10);
+    expect(s.manager.mode).toBe("peek");
+    expect(s.manager.say?.text).toBe(longQuote);
+
+    // Mid-delivery tap does not overwrite or interrupt the message; hover shows SPEAKING...
+    s.move(s.area.x + M.x + 4, s.area.y + M.y + 4);
+    expect(s.hover?.text).toContain("SPEAKING");
+    tap(s, M.x + 4, M.y + 4);
+    expect(s.manager.say?.text).toBe(longQuote);
+
+    // Once fullDur elapses, say clears and Michael returns inside shortly after.
+    run(s, fullDur - MANAGER_PEEK);
+    expect(s.manager.say).toBeNull();
+    expect(s.manager.mode).toBe("hidden");
+
+    // Verify full workspace news quips from managerLine() are not truncated to 24 chars.
+    s.news.push("COMPLETED LONG ARCHIVE MILESTONE CARD");
+    let sawLong = false;
+    for (let i = 0; i < 40; i++) {
+      const line = s.managerLine();
+      if (line.length > SAY_MAX_PX / 4) { sawLong = true; break; }
+    }
+    expect(sawLong).toBe(true);
   });
 
   it("streams the day crew out through the entrance at dusk and back in at dawn", () => {

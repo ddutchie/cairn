@@ -1420,27 +1420,29 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     // Party confetti + rings ride the shared batch now (spawned in celebrate()).
   }
 
-  /** Speech bubbles over whoever is talking (workers at the cooler, the cleaner), nudged apart. */
+  /** Speech bubbles over whoever is talking (workers at the cooler, the cleaner), nudged apart and scrolled news-ticker style when long. */
   private drawSays(ox: number, oy: number): void {
     const sim = this.sim;
     const z = sim.floor.zoom;
-    const talk: { text: string; x: number; y: number }[] = [];
-    for (const w of sim.workers.values()) if (w.say && sim.deskFor(w)) talk.push({ text: w.say.text, x: w.x, y: w.y - (w.mode === "sit" ? 11 : 13) * z });
+    const talk: { text: string; t0: number; x: number; y: number }[] = [];
+    for (const w of sim.workers.values()) if (w.say && sim.deskFor(w)) talk.push({ text: w.say.text, t0: w.say.t0, x: w.x, y: w.y - (w.mode === "sit" ? 11 : 13) * z });
     const j = sim.janitor;
-    if (j?.say) talk.push({ text: j.say.text, x: j.x, y: j.y - 13 * z });
+    if (j?.say) talk.push({ text: j.say.text, t0: j.say.t0, x: j.x, y: j.y - 13 * z });
     if (sim.manager.say && sim.manager.mode !== "hidden") {
       const M = sim.floor.manager;
-      talk.push({ text: sim.manager.say.text, x: M.x + 18, y: M.y - 4 });
+      talk.push({ text: sim.manager.say.text, t0: sim.manager.say.t0, x: M.x + 18, y: M.y - 4 });
     }
-    if (sim.robot?.say) talk.push({ text: sim.robot.say.text, x: sim.robot.x, y: sim.robot.y - 8 * z });
+    if (sim.robot?.say) talk.push({ text: sim.robot.say.text, t0: sim.robot.say.t0, x: sim.robot.x, y: sim.robot.y - 8 * z });
     if (sim.cat?.say) {
       const ca = sim.catAt();
-      talk.push({ text: sim.cat.say.text, x: ca.x, y: ca.y - ca.lift - 7 * z });
+      talk.push({ text: sim.cat.say.text, t0: sim.cat.say.t0, x: ca.x, y: ca.y - ca.lift - 7 * z });
     }
+    const maxW = Math.min(104, Math.max(48, sim.area.w - 14));
     const placed: Rect[] = [];
     for (const s of talk) {
-      const text = clip(s.text, 24);
-      const w = textWidth(text) + 6;
+      if (s.t0 > sim.t) continue;
+      const visW = Math.min(textWidth(s.text), maxW);
+      const w = visW + 6;
       const r = { x: Math.round(ox + s.x - w / 2), y: Math.round(oy + s.y - 12), w, h: 9 };
       r.x = Math.max(sim.area.x + 1, Math.min(sim.area.x + sim.area.w - w - 1, r.x));
       while (placed.some((p) => r.x < p.x + p.w && r.x + r.w > p.x && r.y < p.y + p.h + 1 && r.y + r.h + 1 > p.y)) r.y -= 10;
@@ -1449,7 +1451,11 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.rect(r.x, r.y, r.w, r.h, "#f4f1e8");
       this.strokeRect(r.x, r.y, r.w, r.h, INK);
       this.rect(Math.round(ox + s.x) - 1, r.y + r.h, 2, 2, "#f4f1e8");
-      this.text(text, r.x + 3, r.y + 2, INK, 1, null);
+      this.tickerText(r.x + 3, r.y + 2, visW, s.text, INK, Math.max(0, sim.t - s.t0), {
+        shadow: null,
+        calm: sim.calm,
+        loop: false,
+      });
     }
   }
 

@@ -1,12 +1,38 @@
 /**
- * Pure UI geometry and shared HUD/prompt option types for Cairn Arcade.
+ * Pure UI geometry, ticker timing, and shared HUD/prompt option types for Cairn Arcade.
  */
+
+import { textWidth } from "./font";
 
 export interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
+}
+
+export const TICKER_HOLD_START = 40;
+export const TICKER_HOLD_END = 45;
+export const TICKER_PX_PER_FRAME = 0.5;
+
+/** Frames a message needs to display and scroll cleanly from start to end inside `visiblePx`. */
+export function tickerDuration(text: string, visiblePx: number, baseFrames = 160): number {
+  const over = textWidth(text) - Math.max(8, visiblePx);
+  if (over <= 0) return baseFrames;
+  return Math.max(baseFrames, TICKER_HOLD_START + Math.ceil(over / TICKER_PX_PER_FRAME) + TICKER_HOLD_END);
+}
+
+/** Horizontal scroll offset (in base text pixels) for a news-ticker message at `elapsed` frames. */
+export function tickerOffset(text: string, visiblePx: number, elapsed: number, calm = false, loop = false): number {
+  const over = textWidth(text) - Math.max(8, visiblePx);
+  if (over <= 0) return 0;
+  const slide = over / TICKER_PX_PER_FRAME;
+  const total = TICKER_HOLD_START + slide + TICKER_HOLD_END;
+  const t = loop ? ((elapsed % total) + total) % total : Math.max(0, Math.min(total, elapsed));
+  if (calm) return t < total / 2 ? 0 : over;
+  if (t <= TICKER_HOLD_START) return 0;
+  if (t >= TICKER_HOLD_START + slide) return over;
+  return (t - TICKER_HOLD_START) * TICKER_PX_PER_FRAME;
 }
 
 /** Hit-test a rectangle with optional symmetric padding. */
@@ -78,8 +104,20 @@ export interface SpeechOpts {
   alpha?: number;
   borderAlpha?: number;
   maxChars?: number;
+  maxWidth?: number;
+  elapsed?: number;
+  calm?: boolean;
+  loop?: boolean;
   pad?: number;
   h?: number;
+}
+
+export interface BannerTickerOpts {
+  elapsed?: number;
+  calm?: boolean;
+  loop?: boolean;
+  lx?: number;
+  rx?: number;
 }
 
 export interface CompassMarker {

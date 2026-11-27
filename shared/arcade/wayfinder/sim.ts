@@ -12,6 +12,7 @@ import type { Priority } from "../../types/domain";
 import type { ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, hudFrame, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
+import { tickerDuration } from "../pixel/ui";
 import { BAYER, BIOMES, fbm, fbmSampler, hash2, mulberry32, rgb, type BiomeName } from "../pixel/terrain";
 import {
   CHOICE_COOLDOWN,
@@ -997,7 +998,8 @@ export class WayfinderSim {
   }
 
   private say(s: string, c: string): void {
-    if (this.exp) this.exp.toast = { s, c, t: 75 };
+    const dur = tickerDuration(s, Math.max(100, this.W - 20), 75);
+    if (this.exp) this.exp.toast = { s, c, t: dur, dur };
   }
 
   private nextStep(): void {

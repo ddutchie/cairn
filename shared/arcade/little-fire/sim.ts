@@ -21,6 +21,7 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
+import { tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
@@ -149,6 +150,7 @@ export interface WandererCamp {
   discovered: boolean;
   say: string;
   sayTimer: number;
+  sayDuration: number;
 }
 
 export interface ScorchDecal {
@@ -434,6 +436,7 @@ export class LittleFireSim {
   bannerText = "";
   bannerColor = "#fff2a0";
   bannerTimer = 0;
+  bannerDuration = 160;
   shake = 0;
   flash = 0;
 
@@ -570,6 +573,14 @@ export class LittleFireSim {
     if (dHol < 105 * WS) {
       const k = clamp(1 - dHol / (105 * WS), 0, 1);
       h = Math.max(0.5, h - k * 7);
+    }
+
+    // Gentle perimeter ridge framing the square map edges without choking the river channel
+    const edge = Math.max(Math.abs(x), Math.abs(y));
+    if (edge > 830) {
+      const u = clamp((edge - 830) / 170, 0, 1);
+      const riverAtten = clamp((rd - hw) / 48, 0, 1);
+      h += u * u * (3 - 2 * u) * 18 * riverAtten;
     }
 
     return h;
@@ -758,8 +769,9 @@ export class LittleFireSim {
         stackMax: 100,
         baseCost: c.baseCost,
         discovered: false,
-        say: note?.title ? `${note.title.slice(0, 22)}: ${c.defaultSay}` : c.defaultSay,
+        say: note?.title ? `${note.title}: ${c.defaultSay}` : c.defaultSay,
         sayTimer: 0,
+        sayDuration: 180,
       });
     });
 
@@ -888,69 +900,87 @@ export class LittleFireSim {
       });
     }
 
-    // 4. Scatter trees in three distance rings, keeping clear of NPC camps and landmarks
-    const specs: { count: number; rMin: number; rMax: number; ring: 0 | 1 | 2 }[] = [
-      // Rings spread with the world; counts grow with the area so density holds.
-      { count: 16, rMin: 74, rMax: 170 * WS, ring: 0 },
-      { count: Math.round(38 * WS * WS), rMin: 172 * WS, rMax: 350 * WS, ring: 1 },
-      { count: Math.round(64 * WS * WS), rMin: 352 * WS, rMax: 670 * WS, ring: 2 },
+    // 4. Scatter trees in three area-uniform rings, plus ancient perimeter/corner woods
+    const specs: { count: number; rMin: number; rMax: number; ring: 0 | 1 | 2; minDist: number }[] = [
+      { count: 16, rMin: 74, rMax: 170 * WS, ring: 0, minDist: 32 },
+      { count: Math.round(42 * WS * WS), rMin: 172 * WS, rMax: 350 * WS, ring: 1, minDist: 32 },
+      { count: Math.round(115 * WS * WS), rMin: 352 * WS, rMax: WORLD_R - 36, ring: 2, minDist: 30 },
     ];
 
     let treeId = 1;
+    const tryPlaceTree = (x: number, y: number, ring: 0 | 1 | 2, minDist: number, minScale = 0.85, scaleSpan = 0.45): boolean => {
+      if (this.isDirtPath(x, y)) return false;
+      const ry = this.riverCenterY(x);
+      const rd = Math.abs(y - ry);
+      const hw = this.riverHalfWidth(x);
+      if (rd < hw + 10) return false;
+      if (this.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 52)) return false;
+      if (this.npcs.some((n) => Math.hypot(x - n.fireX, y - n.fireY) < 52)) return false;
+      if (this.rocks.some((rk) => Math.hypot(x - rk.x, y - rk.y) < 26)) return false;
+      if (this.trees.some((t) => Math.hypot(x - t.x, y - t.y) < minDist)) return false;
+
+      const nearRiver = rd < hw + 75;
+      const kind: "oak" | "birch" = nearRiver && this.rand() < 0.55 ? "birch" : "oak";
+      const scale = minScale + this.rand() * scaleSpan;
+      const maxHp = ring === 0 ? 36 : ring === 1 ? 48 : 60;
+      const wood = ring === 0 ? 1 : 2;
+      this.trees.push({
+        id: treeId++,
+        x,
+        y,
+        z: this.groundHeight(x, y),
+        kind,
+        variant: Math.floor(this.rand() * 4),
+        scale,
+        yaw: this.rand() * Math.PI * 2,
+        hp: maxHp,
+        maxHp,
+        wood,
+        ring,
+        respawnTimer: 0,
+        shake: 0,
+      });
+      return true;
+    };
+
     for (const sp of specs) {
       let placed = 0;
+      const r02 = sp.rMin * sp.rMin;
+      const rSpan2 = sp.rMax * sp.rMax - r02;
       for (let tries = 0; tries < sp.count * 18 && placed < sp.count; tries++) {
         const a = this.rand() * Math.PI * 2;
-        const r = sp.rMin + this.rand() * (sp.rMax - sp.rMin);
-        const x = Math.round(Math.cos(a) * r);
-        const y = Math.round(Math.sin(a) * r);
-        if (this.isDirtPath(x, y)) continue;
-        const ry = this.riverCenterY(x);
-        const rd = Math.abs(y - ry);
-        const hw = this.riverHalfWidth(x);
-        if (rd < hw + 10) continue;
-        if (this.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 52)) continue;
-        if (this.npcs.some((n) => Math.hypot(x - n.fireX, y - n.fireY) < 52)) continue;
-        if (this.rocks.some((rk) => Math.hypot(x - rk.x, y - rk.y) < 26)) continue;
-        if (this.trees.some((t) => Math.hypot(x - t.x, y - t.y) < 32)) continue;
-
-        const nearRiver = rd < hw + 75;
-        const kind: "oak" | "birch" = nearRiver && this.rand() < 0.55 ? "birch" : "oak";
-        const scale = 0.85 + this.rand() * 0.45;
-        const maxHp = sp.ring === 0 ? 36 : sp.ring === 1 ? 48 : 60;
-        const wood = sp.ring === 0 ? 1 : 2;
-        this.trees.push({
-          id: treeId++,
-          x,
-          y,
-          z: this.groundHeight(x, y),
-          kind,
-          variant: Math.floor(this.rand() * 4),
-          scale,
-          yaw: this.rand() * Math.PI * 2,
-          hp: maxHp,
-          maxHp,
-          wood,
-          ring: sp.ring,
-          respawnTimer: 0,
-          shake: 0,
-        });
-        placed++;
+        const r = Math.sqrt(r02 + this.rand() * rSpan2);
+        if (tryPlaceTree(Math.round(Math.cos(a) * r), Math.round(Math.sin(a) * r), sp.ring, sp.minDist)) placed++;
       }
     }
 
-    // 5. General boulders & flower clumps
-    for (let i = 0; i < Math.round(80 * WS * WS); i++) {
-      const a = this.rand() * Math.PI * 2;
-      const r = 46 + this.rand() * 580 * WS;
-      const x = Math.round(Math.cos(a) * r);
-      const y = Math.round(Math.sin(a) * r);
+    // Perimeter & corner ancient woodland framing the square bounds
+    for (let tries = 0, rimPlaced = 0; tries < 95 * 14 && rimPlaced < 95; tries++) {
+      const span = WORLD_R - 24;
+      const x = Math.round((this.rand() * 2 - 1) * span);
+      const y = Math.round((this.rand() * 2 - 1) * span);
+      if (Math.max(Math.abs(x), Math.abs(y)) < 760 && Math.hypot(x, y) < 840) continue;
+      if (tryPlaceTree(x, y, 2, 26, 1.05, 0.5)) rimPlaced++;
+    }
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+      for (let tries = 0, cPlaced = 0; tries < 40 && cPlaced < 4; tries++) {
+        const x = sx * Math.round(740 + this.rand() * (WORLD_R - 764));
+        const y = sy * Math.round(740 + this.rand() * (WORLD_R - 764));
+        if (tryPlaceTree(x, y, 2, 26, 1.05, 0.5)) cPlaced++;
+      }
+    }
+
+    // 5. General square-uniform boulders, flower clumps & perimeter outcrops
+    for (let i = 0; i < Math.round(135 * WS * WS); i++) {
+      const span = WORLD_R - 28;
+      const x = Math.round((this.rand() * 2 - 1) * span);
+      const y = Math.round((this.rand() * 2 - 1) * span);
+      if (Math.hypot(x, y) < 46) continue;
       const ry = this.riverCenterY(x);
       if (Math.abs(y - ry) < this.riverHalfWidth(x) + 4) continue;
       if (this.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 42)) continue;
       if (this.npcs.some((n) => Math.hypot(x - n.fireX, y - n.fireY) < 40)) continue;
-      const onPath = this.isDirtPath(x, y);
-      if (onPath) continue;
+      if (this.isDirtPath(x, y)) continue;
       const flowers = this.rand() < 0.48;
       this.rocks.push({
         x,
@@ -961,6 +991,28 @@ export class LittleFireSim {
         scale: flowers ? 0.9 + this.rand() * 0.35 : 0.75 + this.rand() * 0.75,
         yaw: this.rand() * Math.PI * 2,
       });
+    }
+
+    for (let tries = 0, outPlaced = 0; tries < 36 * 12 && outPlaced < 36; tries++) {
+      const span = WORLD_R - 20;
+      const x = Math.round((this.rand() * 2 - 1) * span);
+      const y = Math.round((this.rand() * 2 - 1) * span);
+      if (Math.max(Math.abs(x), Math.abs(y)) < 830) continue;
+      const ry = this.riverCenterY(x);
+      if (Math.abs(y - ry) < this.riverHalfWidth(x) + 8) continue;
+      if (this.isDirtPath(x, y)) continue;
+      if (this.trees.some((t) => Math.hypot(x - t.x, y - t.y) < 18)) continue;
+      const kind = y > ry ? (x < 0 ? (outPlaced % 2 ? "rock" : "crystal") : (outPlaced % 2 ? "rock" : "crag")) : x < 0 ? (outPlaced % 2 ? "rock" : "ruin") : outPlaced % 2 ? "crag" : "crystal";
+      this.rocks.push({
+        x,
+        y,
+        z: this.groundHeight(x, y),
+        kind,
+        variant: outPlaced,
+        scale: 1.05 + this.rand() * 0.5,
+        yaw: this.rand() * Math.PI * 2,
+      });
+      outPlaced++;
     }
     // Set dressing last: it keeps clear of everything above and uses position
     // hashes, not the world RNG.
@@ -1340,15 +1392,20 @@ export class LittleFireSim {
     return { mode: "need", cost: upCost };
   }
 
+  private setNpcSay(npc: WandererCamp, text: string, minFrames = 180): void {
+    npc.say = text;
+    npc.sayDuration = tickerDuration(text, 120, minFrames);
+    npc.sayTimer = npc.sayDuration;
+  }
+
   /** Trade wood with a Wanderer NPC to upgrade their craft or top up their fading wood stack. */
   tradeWithNpc(npc: WandererCamp | null = this.nearbyNpc): boolean {
     if (this.state !== "play" || !npc) return false;
     npc.discovered = true;
-    npc.sayTimer = 180;
 
     const action = this.npcActionState(npc);
     if (action.mode === "full") {
-      npc.say = "MY STACK IS FULL AND MY CRAFT IS AT ITS PEAK!";
+      this.setNpcSay(npc, "MY STACK IS FULL AND MY CRAFT IS AT ITS PEAK!", 180);
       this.pops.push({ text: "STACK FULL", color: "#fff2a0", x: npc.x, y: npc.y, z: npc.z + 22, life: 45 });
       return false;
     }
@@ -1358,7 +1415,7 @@ export class LittleFireSim {
       npc.stackFuel = Math.min(npc.stackMax, npc.stackFuel + NPC_TOPUP_GAIN);
       this.addScore(35);
       this.events.push("feed");
-      npc.say = `GOOD TIMBER! THAT KEEPS LV${npc.level} BURNING BRIGHT.`;
+      this.setNpcSay(npc, `GOOD TIMBER! THAT KEEPS LV${npc.level} BURNING BRIGHT.`, 180);
       this.pops.push({
         text: `TOP UP +${NPC_TOPUP_GAIN}%`,
         color: npc.accent,
@@ -1373,7 +1430,7 @@ export class LittleFireSim {
 
     const cost = this.npcUpgradeCost(npc);
     if (action.mode === "need" || this.hero.wood < cost) {
-      npc.say = `BRING ${action.cost} WOOD TO ${npc.level >= npc.maxLevel ? "TOP UP MY STACK" : npc.upgradeLabel.split(" (")[0]}!`;
+      this.setNpcSay(npc, `BRING ${action.cost} WOOD TO ${npc.level >= npc.maxLevel ? "TOP UP MY STACK" : npc.upgradeLabel.split(" (")[0]}!`, 180);
       this.pops.push({
         text: `NEED ${action.cost} WOOD`,
         color: "#ffb347",
@@ -1394,15 +1451,15 @@ export class LittleFireSim {
     this.syncUpgradeStats();
 
     if (npc.id === "smith") {
-      npc.say = `TIER ${npc.level} EDGE FORGED! KEEP MY HEARTH FED.`;
+      this.setNpcSay(npc, `TIER ${npc.level} EDGE FORGED! KEEP MY HEARTH FED.`, 180);
     } else if (npc.id === "wayfarer") {
       this.hero.hp = this.hero.maxHp;
-      npc.say = `TRAIL BOOTS & PACK TIER ${npc.level}! CARRY ${this.hero.maxWood} WOOD.`;
+      this.setNpcSay(npc, `TRAIL BOOTS & PACK TIER ${npc.level}! CARRY ${this.hero.maxWood} WOOD.`, 180);
     } else if (npc.id === "keeper") {
       this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 30);
-      npc.say = `PITCH RESIN TIER ${npc.level}! YOUR HEARTH BURNS DEEPER NOW.`;
+      this.setNpcSay(npc, `PITCH RESIN TIER ${npc.level}! YOUR HEARTH BURNS DEEPER NOW.`, 180);
     } else if (npc.id === "mystic") {
-      npc.say = `EMBER WISP TIER ${npc.level} AWAKENED AT YOUR CAMPFIRE!`;
+      this.setNpcSay(npc, `EMBER WISP TIER ${npc.level} AWAKENED AT YOUR CAMPFIRE!`, 180);
     }
 
     this.pops.push({
@@ -1492,7 +1549,8 @@ export class LittleFireSim {
   private banner(text: string, color = "#fff2a0"): void {
     this.bannerText = text;
     this.bannerColor = color;
-    this.bannerTimer = 160;
+    this.bannerDuration = tickerDuration(text, Math.max(120, this.W - 16), 160);
+    this.bannerTimer = this.bannerDuration;
   }
 
   /** Nearest living enemy within range, or nearest standing tree. */
@@ -2299,8 +2357,11 @@ export class LittleFireSim {
           n.level = Math.max(0, n.level - 1);
           n.stackFuel = n.level > 0 ? 65 : 0;
           this.syncUpgradeStats();
-          n.sayTimer = 200;
-          n.say = n.level > 0 ? `WOOD STACK SPENT! CRAFT DROPPED TO LV${n.level}.` : "MY WOOD STACK RAN DRY! BRING WOOD TO REFORGE.";
+          this.setNpcSay(
+            n,
+            n.level > 0 ? `WOOD STACK SPENT! CRAFT DROPPED TO LV${n.level}.` : "MY WOOD STACK RAN DRY! BRING WOOD TO REFORGE.",
+            200,
+          );
           this.banner(`${n.name}'S CRAFT FADED${n.level > 0 ? ` TO LV${n.level}` : "!"}`, "#ff9e44");
           this.pops.push({ text: n.level > 0 ? `FADED LV${n.level}` : "CRAFT FADED", color: "#ff9e44", x: n.x, y: n.y, z: n.z + 24, life: 60 });
         } else if (n.stackFuel < 32 && (this.t & 15) === 0 && d < 280) {
@@ -2321,10 +2382,11 @@ export class LittleFireSim {
       }
       if (d < 85 && !n.discovered) {
         n.discovered = true;
-        n.sayTimer = 220;
         const cost = this.npcUpgradeCost(n);
         if (n.noteTitle && n.noteTitle !== n.zoneLabel) {
-          n.say = `${n.noteTitle.slice(0, 22)}: BRING ${cost} WOOD!`;
+          this.setNpcSay(n, `${n.noteTitle}: BRING ${cost} WOOD!`, 220);
+        } else {
+          this.setNpcSay(n, n.say, 220);
         }
         this.addScore(50);
       }
