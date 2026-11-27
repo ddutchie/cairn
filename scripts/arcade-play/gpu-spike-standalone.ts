@@ -70,6 +70,12 @@ if (!gl) {
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(fit, 200);
   });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(fit, 200);
+    });
+  }
   canvas.width = W; canvas.height = H;
   canvas.style.aspectRatio = `${W}/${H}`;
   fit();
@@ -89,6 +95,9 @@ if (!gl) {
     ema = frames === 0 ? dt : ema * 0.95 + dt * 0.05;
     frames++;
     t++;
+    // Belt and braces: re-check the fit periodically so a missed/late resize
+    // event (fold mid-animation reporting stale sizes) still converges.
+    if (frames % 30 === 1) fit();
     if (frames % 30 === 0) {
       stats.textContent =
         `gpu-spike ${W}×${H} · static ${staticSoup.triCount} + walker ${walk.triCount} tris · ` +
