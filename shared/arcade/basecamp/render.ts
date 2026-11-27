@@ -8,6 +8,7 @@
 import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp, lerpHex } from "../pixel/kinds";
+import { DarknessMask, drawFlame2D } from "../pixel/fx2d";
 import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel/painter";
 import { fbmSampler, hash2, rgb } from "../pixel/terrain";
 import {
@@ -96,8 +97,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
   private readonly settlers = new Map<string, AtlasHandle<Img>>();
   private groundImg: Img | null = null;
   private groundKey = "";
-  private darkBuf = new Uint8Array(0);
-  private darkBuf32 = new Uint32Array(0);
+  private readonly darkness = new DarknessMask<Img>();
 
   constructor(backend: PixelBackend<Img, Frame>, sim: BasecampSim) {
     super(backend, sim.W, sim.H);
@@ -291,13 +291,6 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     return this.groundImg;
   }
 
-  private drawFlame(cx: number, cy: number, phase: number, scale = 1): void {
-    const flick = Math.sin(phase) * 1.4;
-    this.circle(cx, cy - 2 * scale, 4.5 * scale, "#ef5a24", 0.9);
-    this.circle(cx + flick * 0.4, cy - 4 * scale, 3 * scale, "#ffb347", 0.95);
-    this.circle(cx - flick * 0.3, cy - 5 * scale, 1.6 * scale, "#fff2a0", 1);
-  }
-
   draw(): Frame {
     const s = this.sim;
     const W = this.W, H = this.H;
@@ -481,7 +474,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       const sx = s.plazaPos.x - cx0, sy = s.plazaPos.y - cy0;
       this.shadow(this.hearth, sx, sy, 0, 2, 2, 0.35);
       this.stack(this.hearth, sx, sy, 0);
-      this.drawFlame(sx, sy - 5, s.t * 0.22, 1.15);
+      drawFlame2D({ circle: (fx, fy, fr, fc, fa) => this.circle(fx, fy, fr, fc, fa) }, sx, sy - 5, s.t * 0.22, 1.15);
     });
 
     addProp(s.warden.y, () => {
@@ -512,7 +505,25 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       else if (l.level === 3) lights.push([l.x, l.y, 64]);
     }
     if (s.cairnAwakened) lights.push([s.cairnPos.x, s.cairnPos.y, 66]);
-    if (depth > 0.01) this.drawDarkness(cx0, cy0, lights, depth * 0.56);
+    if (depth > 0.01) {
+      this.darkness.render(
+        W,
+        H,
+        cx0,
+        cy0,
+        lights,
+        depth * 0.56,
+        this.surface.drawRGBA
+          ? (w, h, rgba, dw, dh) => this.surface.drawRGBA!(w, h, rgba, 0, 0, dw, dh)
+          : undefined,
+        (w, h, rgba, dw, dh) => {
+          const img = this.makeImage(w, h, rgba);
+          this.imageRect(img, 0, 0, w, h, 0, 0, dw, dh);
+        },
+        DARK_CELL,
+        DARK_STEPS,
+      );
+    }
 
     // Warm glow pools
     const warm = 0.08 + depth * 0.3;
@@ -675,43 +686,6 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     } else if (s.t < 300 && ((s.t >> 5) & 1)) {
       const hint = s.inputMode === "pointer" ? "WASD WALK · T SUNDIAL · L LOG" : "DRAG OR TAP TO WALK · NEXT SUNDIAL";
       this.textC(hint, f.content.cx, f.bottom.y - 10, "#c7e4ff");
-    }
-  }
-
-  private drawDarkness(cx0: number, cy0: number, lights: [number, number, number][], max: number): void {
-    const W = this.W, H = this.H;
-    const cols = Math.ceil(W / DARK_CELL), rows = Math.ceil(H / DARK_CELL);
-    const need = cols * rows;
-    if (this.darkBuf32.length !== need) {
-      this.darkBuf = new Uint8Array(need * 4);
-      this.darkBuf32 = new Uint32Array(this.darkBuf.buffer);
-    }
-    const buf32 = this.darkBuf32;
-    const nLights = lights.length;
-    const maxA = (255 * max) / DARK_STEPS;
-    for (let r = 0; r < rows; r++) {
-      const wy = cy0 + r * DARK_CELL + DARK_CELL * 0.5;
-      const row = r * cols;
-      for (let c = 0; c < cols; c++) {
-        const wx = cx0 + c * DARK_CELL + DARK_CELL * 0.5;
-        let lit = 0;
-        for (let i = 0; i < nLights; i++) {
-          const l = lights[i], lr = l[2];
-          const dx = wx - l[0], dy = wy - l[1], d2 = dx * dx + dy * dy;
-          if (d2 < lr * lr) {
-            const v = 1 - d2 / (lr * lr);
-            if (v > lit) lit = v;
-          }
-        }
-        const level = Math.round((1 - lit) * DARK_STEPS);
-        buf32[row + c] = level > 0 ? (((Math.round(level * maxA) & 255) << 24) | 0x551a10) >>> 0 : 0;
-      }
-    }
-    if (this.surface.drawRGBA) {
-      this.surface.drawRGBA(cols, rows, this.darkBuf, 0, 0, cols * DARK_CELL, rows * DARK_CELL);
-    } else {
-      const img = this.makeImage(cols, rows, this.darkBuf);
-      this.imageRect(img, 0, 0, cols, rows, 0, 0, cols * DARK_CELL, rows * DARK_CELL);
     }
   }
 

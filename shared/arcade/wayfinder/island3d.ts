@@ -18,6 +18,7 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { lerpHex } from "../pixel/kinds";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
+import { FxTicker } from "../pixel/scene3d";
 import { VoxelParticles, drawVoxelFlame, drawVoxelPlume } from "../pixel/voxels";
 import { INK } from "../pixel/painter";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, worldToCam, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -173,10 +174,9 @@ export class IslandStage3D {
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(120, 9);
   private readonly vfx = new VoxelParticles(32, 31);
-  private weatherT = -1;
-  private vfxT = -1;
+  private readonly weatherTick = new FxTicker();
+  private readonly vfxTick = new FxTicker();
   private prevHit = 0;
-  private prevIsle = -1;
 
   constructor(private readonly sim: WayfinderSim) {
     this.fb = new Framebuffer3D(1, 1);
@@ -730,13 +730,10 @@ export class IslandStage3D {
     // The captain, facing up the trail.
     this.drawCaptain(cam, e, cap, capZ);
 
-    if (e.isleIndex !== this.prevIsle || land < 0.05) {
-      if (e.isleIndex !== this.prevIsle) {
-        this.prevIsle = e.isleIndex;
-        this.vfx.clear();
-        this.prevHit = 0;
-        this.vfxT = t;
-      }
+    const vfxRes = this.vfxTick.tick(t, e.isleIndex);
+    if (vfxRes.reset) {
+      this.vfx.clear();
+      this.prevHit = 0;
     }
     if (e.biome === "volcano") {
       const sum = this.along(b.tlen[b.tlen.length - 1]);
@@ -761,9 +758,7 @@ export class IslandStage3D {
         });
       }
     }
-    const vSteps = this.vfxT < 0 ? 1 : Math.min(4, Math.max(0, t - this.vfxT));
-    this.vfxT = t;
-    if (vSteps > 0) this.vfx.step(vSteps, STAGE_WIND[e.biome] * 0.04, 0, sim.calm);
+    if (vfxRes.steps > 0) this.vfx.step(vfxRes.steps, STAGE_WIND[e.biome] * 0.04, 0, sim.calm);
     this.vfx.draw(fb, cam);
 
     // The sun, low over the sea on its side of the island.
@@ -777,8 +772,7 @@ export class IslandStage3D {
     const [baseWt, baseWi] = STAGE_WEATHER[e.biome];
     const wt: WeatherType = stormy ? "rain" : baseWt;
     const wi = stormy ? 0.9 : baseWi;
-    const steps = this.weatherT < 0 ? 1 : Math.min(4, Math.max(0, t - this.weatherT));
-    this.weatherT = t;
+    const { steps } = this.weatherTick.tick(t);
     for (let i = 0; i < steps; i++) this.weather.step(land < 1 || sim.calm || !fx.weather ? "none" : wt, wi, stormy ? -0.9 : -0.5, fb.w, fb.h);
     this.weather.draw(fb);
     this.post.apply(fb, { bloom: fx.bloom ? 0.5 : 0, vignette: vignetteFor(e.mood === "lost" ? 1 : 0.7), grain: 0, seed: 0 });

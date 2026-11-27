@@ -6,7 +6,10 @@
  */
 
 import type { PropKind } from "../pixel/props";
+import { easeSky, skyBandTarget, type SkyState } from "../pixel/daycycle";
 import type { TerrainZone } from "./sim";
+
+export { easeSky, type SkyState };
 
 export interface BiomeLook {
   /** Sky gradient top/horizon at noon, dusk and deep night. */
@@ -99,36 +102,9 @@ export function lookOf(zone: TerrainZone): BiomeLook {
   return BIOMES[zone] ?? BIOMES.woods;
 }
 
-/** Numeric sky state the renderer eases toward the target each frame. */
-export interface SkyState {
-  top: [number, number, number];
-  hor: [number, number, number];
-}
-
 export function skyTarget(zone: TerrainZone, day: number): SkyState {
   const L = lookOf(zone);
-  const mix = (a: string, b: string, u: number): [number, number, number] => {
-    const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
-    return [
-      ((pa >> 16) & 255) + ((((pb >> 16) & 255) - ((pa >> 16) & 255)) * u),
-      ((pa >> 8) & 255) + ((((pb >> 8) & 255) - ((pa >> 8) & 255)) * u),
-      (pa & 255) + (((pb & 255) - (pa & 255)) * u),
-    ];
-  };
-  if (day > 0.6) {
-    const u = (day - 0.6) / 0.4;
-    return { top: mix(L.skyTopDusk, L.skyTopNoon, u), hor: mix(L.skyHorDusk, L.skyHorNoon, u) };
-  }
-  const u = day / 0.6;
-  return { top: mix(L.skyTopNight, L.skyTopDusk, u), hor: mix(L.skyHorNight, L.skyHorDusk, u) };
-}
-
-/** Ease the current sky toward the target (frame-rate independent-ish lerp). */
-export function easeSky(cur: SkyState, target: SkyState, k = 0.12): void {
-  for (let i = 0; i < 3; i++) {
-    cur.top[i] += (target.top[i] - cur.top[i]) * k;
-    cur.hor[i] += (target.hor[i] - cur.hor[i]) * k;
-  }
+  return skyBandTarget([L.skyTopNoon, L.skyHorNoon], [L.skyTopDusk, L.skyHorDusk], [L.skyTopNight, L.skyHorNight], day);
 }
 
 /**

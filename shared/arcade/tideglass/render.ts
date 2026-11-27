@@ -20,7 +20,9 @@ import { VoxelParticles, drawVoxelPlume, type RGB } from "../pixel/voxels";
 import { WeatherFx, type WeatherLight } from "../pixel/weather";
 import { bannerMesh } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
-import { getFlora } from "../little-fire/flora";
+import { getFlora } from "../pixel/flora";
+import { projectToScreen, sightlineOccluded } from "../pixel/camera3d";
+import { FxTicker } from "../pixel/scene3d";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { makeModel } from "../pixel/models";
 import { hash2, mulberry32 } from "../pixel/terrain";
@@ -140,10 +142,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly prints = new FootprintTrail(56);
   private readonly vfx = new VoxelParticles(32, 23);
   private readonly wxLights: WeatherLight[] = [];
-  private rainT = -1;
-  private wakeT = -1;
-  private prevLoop = 1;
-  private prevTgState = "";
+  private readonly rainTick = new FxTicker();
+  private readonly wakeTick = new FxTicker();
   private prevAir = 0;
   private prevTaken = -1;
   private readonly fx = mulberry32(71);
@@ -350,7 +350,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
   /** Project a world point to full-screen 2D (for labels/rings). */
   private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
-    return worldToScreen(cam, wx, wy, wz, this.W, this.H, this.fb.w, this.fb.h);
+    return projectToScreen(cam, this.fb.w, this.fb.h, this.W, this.H, wx, wy, wz);
   }
 
   private drawTerrain3D(cam: Cam3D): void {
@@ -501,19 +501,17 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const cam = this.buildCam();
     this.lastCam = cam;
 
-    if (s.loop !== this.prevLoop || (s.state === "play" && this.prevTgState === "title")) {
+    const wakeKey = `${s.loop}|${s.state === "play" ? "play" : "other"}`;
+    const wakeRes = this.wakeTick.tick(s.t, wakeKey);
+    if (wakeRes.reset) {
       this.wake.clear();
       this.fog.clear();
       this.prints.clear();
       this.vfx.clear();
       this.prevAir = 0;
       this.prevTaken = -1;
-      this.wakeT = s.t;
     }
-    this.prevLoop = s.loop;
-    this.prevTgState = s.state;
-    const wSteps = this.wakeT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.wakeT));
-    this.wakeT = s.t;
+    const wSteps = wakeRes.steps;
     if (wSteps > 0) {
       this.wake.step(wSteps);
       this.prints.step(wSteps);
@@ -547,8 +545,6 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const propTint = (pt[0] + pt[1] + pt[2]) / 3;
     // The line from the eye to the Wick, on the ground: whatever stands on it is drawn see-through.
     const wx = s.wick.x, wy = s.wick.y;
-    const sx = wx - cam.ex, sy = wy - cam.ey, len2 = sx * sx + sy * sy || 1;
-    const invLen = 1 / Math.sqrt(len2);
     const wickEyeZ = s.wick.z * H_SCALE + 10 - cam.ez;
     const drawProp = (x: number, y: number, mesh: Mesh3D, yaw = 0, scale = 1, lift = 0, shadowR = 8, tint = propTint, glow = 0, preZ?: number, swayX = 0, swayY = 0, swayZ = 0) => {
       const dx = x - wx, dy = y - wy, d2 = dx * dx + dy * dy;
@@ -557,10 +553,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       // Out of view, shadow and all.
       if (fb.sphereHidden(cam, x, y, gz + lift + mesh.cz * scale, mesh.rad * scale + shadowR + Math.abs(lift))) return;
       if (shadowR > 0 && d2 < DETAIL_RANGE2) this.drawShadow3D(cam, x, y, shadowR, gz);
-      const t = ((x - cam.ex) * sx + (y - cam.ey) * sy) / len2;
-      // Short of the Wick, within the prop's width of the sight line, and tall enough to reach it.
-      fb.stipple = t > 0 && t < 0.97 && Math.abs((x - cam.ex) * sy - (y - cam.ey) * sx) * invLen < mesh.rad * scale * 0.6 + 7 &&
-        gz + lift + mesh.cz * 2 * scale > cam.ez + wickEyeZ * t - 6;
+      fb.stipple = sightlineOccluded(cam, wx, wy, wickEyeZ, x, y, gz + lift + mesh.cz * 2 * scale, mesh.rad * scale);
       fb.glowPaint = glow;
       if (swayX !== 0 || swayY !== 0 || swayZ !== 0) {
         fb.swayX = swayX;
@@ -758,8 +751,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
 
     // Coastal ground fog (low shore & squall/ebb), squall rain into the framebuffer, then bloom + vignette.
-    const steps = this.rainT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.rainT));
-    this.rainT = s.t;
+    const { steps } = this.rainTick.tick(s.t);
     const wickAlt = this.sim.island.heightAt(wx, wy);
     const fogDensity = s.phase === "squall" ? 0.48 : s.phase === "ebb" ? 0.34 : wickAlt < 0.7 ? 0.22 : 0;
     if (fogDensity > 0) {

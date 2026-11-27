@@ -53,6 +53,24 @@ Two ways to draw a world:
 - **2D and stacked voxels** (Task Force, Stacker, Wayfinder's sea). Cheap when the scene is a few hundred calls. Every painter call is a native call on mobile, so a frame of a thousand `rect`s is slow on a phone even when Chrome draws it in 2 ms. Bake anything static into an image once (`makeImage(w, h, rgba)`) and draw that.
 - **Real 3D** (Tideglass, Powder Run, Wayfinder's islands). Render into a `Framebuffer3D` (`pixel/raster3d.ts`), sized with `fbSizeFor(W, H)`, then hand it over in one `imageRect`. Use `makeCam3D` for the camera (+Z up), `drawTri` for ground, `drawMesh` for models, and `fogR/G/B` with `fogStart`/`fogEnd` for distance haze. Then draw the 2D HUD on top. `project()`-style helpers (see `wayfinder/island3d.ts`) hang 2D labels on 3D points.
 
+### Shared FX & Prototyping Kit (`shared/arcade/pixel/`)
+
+Prefer reusing the shared kits below instead of writing game-local copies:
+
+| Module | What it gives you |
+|---|---|
+| `raster3d.ts` | Software Z-buffer 3D rasterizer, `Framebuffer3D`, `ensureFB`, `makeCam3D`, `meshFromModel`, `raycastHeightfield`, `projectGrid3x3` |
+| `lowpoly.ts` / `flora.ts` / `props.ts` | Procedural flat-shaded trees (`getFlora`), trunks, rocks, cairns, fences, lanterns, signs (`propMesh`, `bannerMesh`) |
+| `rig.ts` / `assemble.ts` | Articulated voxel part rigs (`buildRig`, `drawRig`, humanoid/quadruped/hover poses), shatter debris, build-in / crumble assembly |
+| `daycycle.ts` | Orbital sun/moon `rigSun`, `phaseGrade` ACES filmic grading, `fireLightAtten`, `skyBandTarget`, `easeSky`, `sunVisibility` |
+| `camera3d.ts` | Terrain-avoiding `FollowCamera`, `projectToScreen`, `sightlineOccluded` foreground fade |
+| `decals.ts` | `GroundDecals` (scorch/impact splats) and `castGroundShadow` (sun-to-fire blended grounding shadows) |
+| `voxels.ts` | 3D voxel fires (`drawVoxelFlame`), continuous chimneys/motes/plumes (`drawVoxelPlume`), and pooled `VoxelParticles` (`burst`, `spray`) |
+| `weather.ts` / `wake.ts` / `trails.ts` | Rain/snow/ash/dust/fireflies (`WeatherFx`, `WorldFireflies`), reactive grass bend & ground fog (`WakeField`, `GroundFog`), footprints (`FootprintTrail`, `SnowCarveTrail`) |
+| `flashes.ts` / `post.ts` | Transient point-light pops (`LightFlashPool`) and half-res bloom + vignette + grain (`PostFx`) |
+| `scene3d.ts` | Frame-rate-safe catch-up stepper & reset detector (`FxTicker`) |
+| `particles.ts` / `fx2d.ts` | 2D pooled particles (`ParticleBatch`), `DarknessMask` cutout lighting, and `drawFlame2D` for 2D/stacked-voxel games |
+
 For 3D models:
 
 - **Characters and hero props:** voxel `Model`s through `meshFromModel` (greedy-meshed, with an automatic LOD).

@@ -12,6 +12,7 @@ import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { LightFlashPool } from "../pixel/flashes";
+import { FxTicker } from "../pixel/scene3d";
 import { SnowCarveTrail } from "../pixel/trails";
 import { VoxelParticles, type RGB } from "../pixel/voxels";
 import { WeatherFx, type WeatherLight } from "../pixel/weather";
@@ -65,10 +66,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly carve = new SnowCarveTrail();
   private readonly vfx = new VoxelParticles(44, 19);
   private readonly wxLights: WeatherLight[] = [];
-  private snowT = -1;
-  private flashT = -1;
-  private carveT = -1;
-  private prevCarveLevel = -1;
+  private readonly snowTick = new FxTicker();
+  private readonly flashTick = new FxTicker();
+  private readonly carveTick = new FxTicker();
   private prevCarveY = 0;
   private prevScore = 0;
   private prevAir = false;
@@ -382,8 +382,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       620,
     );
 
-    const steps = this.flashT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.flashT));
-    this.flashT = s.t;
+    const { steps } = this.flashTick.tick(s.t);
     if (steps > 0) this.flashes.step(steps);
     const scored = !s.calm && s.score > this.prevScore;
     if (scored) {
@@ -393,16 +392,16 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     this.updateRig();
 
-    if (s.levelIdx !== this.prevCarveLevel || s.state === "title" || s.state === "intro" || r.y < this.prevCarveY - 40) {
+    const resetCarve = s.state === "title" || s.state === "intro" || r.y < this.prevCarveY - 40;
+    if (resetCarve) this.carveTick.reset(s.t, s.levelIdx);
+    const carveRes = this.carveTick.tick(s.t, s.levelIdx);
+    if (resetCarve || carveRes.reset) {
       this.carve.clear();
       this.vfx.clear();
       this.prevAir = false;
-      this.carveT = s.t;
     }
-    this.prevCarveLevel = s.levelIdx;
     this.prevCarveY = r.y;
-    const cSteps = this.carveT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.carveT));
-    this.carveT = s.t;
+    const cSteps = carveRes.steps;
     const carveEdge = clamp(r.vx * 0.28 + r.roll * 0.7, -1, 1);
     const carveGrounded = s.state === "ride" && !r.air && !s.grinding;
     for (let i = 0; i < cSteps; i++) {
@@ -545,8 +544,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   /** Falling snow, stepped per sim tick; thicker after dark, slanting with the rider's carve. */
   private stepSnow(look: SkyLook): void {
     const s = this.sim;
-    const steps = this.snowT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.snowT));
-    this.snowT = s.t;
+    const { steps } = this.snowTick.tick(s.t);
     const wind = clamp(-s.rider.vx * 0.25, -1, 1);
     for (let i = 0; i < steps; i++) this.snow.step(s.calm || !arcadeFx().weather ? "none" : "snow", look.stars ? 0.75 : 0.5, wind, this.fb.w, this.fb.h);
   }

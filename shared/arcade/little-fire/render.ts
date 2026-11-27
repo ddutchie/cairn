@@ -14,7 +14,11 @@ import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
-import { getFlora, speciesFor } from "./flora";
+import { projectToScreen } from "../pixel/camera3d";
+import { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
+import { GroundDecals, castGroundShadow } from "../pixel/decals";
+import { getFlora, speciesFor } from "../pixel/flora";
+import { FxTicker } from "../pixel/scene3d";
 import { LightFlashPool } from "../pixel/flashes";
 import { FootprintTrail, type FootprintKind } from "../pixel/trails";
 import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
@@ -55,30 +59,7 @@ const PROP_RADIUS = 325;
 /** Set dressing is small: drawn only nearer than the trees (square test). */
 const DECOR_RADIUS = 225;
 
-export interface RigSun {
-  dirX: number; dirY: number; dirZ: number;
-  r: number; g: number; b: number;
-  /** Elevation weight driving shadow stretch (high noon → long dusk). */
-  elev: number;
-}
-
-/**
- * Sun-visibility march for dynamic entities (the poor-man's GI probe):
- * step a short ray toward the sun; terrain rising above the ray means the
- * point sits in canyon shadow. Returns 0.25 (shadowed) or 1 (open).
- * Static terrain bakes AO instead, so dynamics only need this + aoAt().
- */
-export function sunVisibility(
-  heightAt: (x: number, y: number) => number,
-  dirX: number, dirY: number, dirZ: number,
-  wx: number, wy: number, wz: number,
-): number {
-  if (dirZ <= 0.05) return 1;
-  for (let t = 12; t <= 140; t += 16) {
-    if (heightAt(wx + dirX * t, wy + dirY * t) > wz + dirZ * t + 1.5) return 0.25;
-  }
-  return 1;
-}
+export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
 
 /** Rig parts for heroes and foes (slice 21): torso is the root; legs hang from the hips. */
 /** Shatter character per foe kind: rock slumps heavy and low, flesh tosses high, ember pieces scatter and burn out fast. */
@@ -144,103 +125,12 @@ export function pickWeather(weather: "clear" | "breeze" | "squall", zone: string
   return { type: "none", intensity: 0 };
 }
 
-/**
- * Colour grade per phase (slice 14): neutral noon, warm gain and a touch more
- * saturation at dusk/dawn (`warm` 0..1 from the rig sun), cool lifted blacks,
- * crushed mids and less saturation at night. Pure for unit tests.
- */
-export function phaseGrade(day: number, warm: number): PostGrade {
-  const n = 1 - day;
-  return {
-    lift: [0.01 * n, 0.015 * n, 0.04 * n],
-    gamma: [1 - 0.12 * n + 0.04 * warm, 1 - 0.1 * n, 1 - 0.04 * n - 0.05 * warm],
-    gain: [1 + 0.06 * warm, 1 + 0.01 * warm - 0.03 * n, 1 - 0.07 * warm + 0.03 * n],
-    sat: 1.06 + 0.1 * warm - 0.22 * n,
-    filmic: 0.78,
-  };
-}
-
-/**
- * The sun and moon's daily paths for the forward rig: the sun rises east,
- * culminates high and near-white at noon, and sinks amber into the west;
- * the moon takes the night span on the same road, dim and blue. One
- * directional slot is handed from sun to moon across the dawn blend (and
- * back at nightfall, where both sit near-horizon and dim, so the swap is
- * invisible). Azimuth stays on the camera side all day, so visible faces
- * keep their modelling. Pure (of sim/render state) for unit tests.
- */
-export function rigSun(day: number, f: number): RigSun {
-  // Sun angle 0 (rise, east) → π (set, west), continuing below the horizon
-  // through the night back to 2π ≡ 0, so the direction never jumps: the
-  // unused night sun travels the nadir while the moon owns the slot.
-  let st: number;
-  if (f > 0.94) st = Math.PI * (((f - 0.94) / 0.06) * 0.05); // sunrise
-  else if (f < 0.66) st = Math.PI * Math.min((f + 0.03) / 0.64, 1); // day → sunset
-  else st = Math.PI * (1 + (f - 0.66) / 0.28); // night: below the horizon
-  // Moonrise at nightfall → moonset at dawn; pinned set during the day.
-  const mt = f >= 0.66 && f <= 1 ? Math.PI * Math.min((f - 0.66) / 0.32, 1) : Math.PI;
-  const ts = st, tm = mt;
-  const sunDir = (t: number): [number, number, number] => {
-    const l = Math.hypot(Math.cos(t) * 0.8, -0.45, Math.sin(t) + 0.05);
-    return [(Math.cos(t) * 0.8) / l, -0.45 / l, (Math.sin(t) + 0.05) / l];
-  };
-  const [sx, sy, sz] = sunDir(ts);
-  const [mx, my, mz] = sunDir(tm);
-  const intensity = 0.06 + day * 0.52;
-  // Warmth ramps across the whole lit span: white noon → amber last light.
-  const w = clamp((1 - day) / 0.65, 0, 1);
-  const sunR = intensity, sunG = intensity * (1 - 0.35 * w), sunB = intensity * (1 - 0.55 * w);
-  // Blend to moonlight across the dusk→night edge (day 0.3 → 0.15).
-  const nightK = clamp((0.3 - day) / 0.15, 0, 1);
-  const k = 1 - nightK;
-  const dx = mx + (sx - mx) * k, dy = my + (sy - my) * k, dz = mz + (sz - mz) * k;
-  const dl = Math.hypot(dx, dy, dz);
-  return {
-    dirX: dx / dl,
-    dirY: dy / dl,
-    dirZ: dz / dl,
-    r: sunR + nightK * (0.07 - sunR),
-    g: sunG + nightK * (0.08 - sunG),
-    b: sunB + nightK * (0.12 - sunB),
-    elev: dz / dl,
-  };
-}
-
-/**
- * Scales fire & point-light contribution against ambient daylight so direct sun
- * dominates during the day while dusk smoothly hands control to firelight and
- * deep night (`day = 0.16`) retains full hearth intensity and radius.
- */
-export function fireLightAtten(day: number): {
-  fire: number;
-  range: number;
-  aura: number;
-  crystal: number;
-  bloom: number;
-  bloomRange: number;
-  glint: number;
-  shadow: number;
-} {
-  const nightT = clamp((1 - day) / 0.84, 0, 1);
-  return {
-    fire: 0.08 + 0.84 * nightT * (0.35 + 0.65 * nightT),
-    range: 0.38 + 0.62 * nightT,
-    aura: 0.91 * nightT * nightT,
-    crystal: 0.22 + 0.78 * nightT,
-    bloom: 0.05 + 0.53 * nightT * nightT,
-    bloomRange: 0.55 + 0.55 * nightT,
-    glint: nightT,
-    shadow: clamp((0.65 - day) / 0.4, 0, 1),
-  };
-}
-
 export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: LittleFireSim;
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(140, 7);
   private readonly fireflies = new WorldFireflies(28, 19);
-  private weatherWorld = -1;
   private prevWxCamX = 0;
   private prevWxCamY = 0;
   private prevWxCamZ = 0;
@@ -251,14 +141,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly clearings: WakeClearing[] = [];
   private readonly staticClearings: WakeClearing[] = [];
   private readonly bendOut = { bx: 0, by: 0, bz: 0 };
-  private wakeT = -1;
-  private wakeWorld = -1;
+  private readonly wakeTick = new FxTicker();
   private lastWakeSteps = 1;
   private readonly prints = new FootprintTrail(48);
   private readonly wxLights: WeatherLight[] = [];
-  private splats: { x: number; y: number; r: number; ttl: number; maxTtl: number; col: [number, number, number] }[] = [];
-  private splatWorld = -1;
-  private splatT = -1;
+  private readonly decals = new GroundDecals(12);
+  private readonly splatTick = new FxTicker();
   private camFX = 0;
   private camFY = 8;
   private camFZ = 6;
@@ -266,11 +154,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camSY = 8;
   private camSZ = 6;
   private camZoom = 1;
-  private camInit = false;
-  private camWorld = -1;
-  private camT = -1;
-  private flashT = -1;
-  private flashWorld = -1;
+  private readonly camTick = new FxTicker();
+  private readonly flashTick = new FxTicker();
+  private readonly weatherTick = new FxTicker();
+  private readonly debrisTick = new FxTicker();
   private prevLit = false;
   private prevFuel = 0;
   private prevMagic = new Map<number, { x: number; y: number; z: number }>();
@@ -278,7 +165,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly heroRigs = new Map<HeroClass, RigKit>();
   private readonly foeRigs = new Map<FoeKind, { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean }>();
   private readonly debris = new Debris(48, mulberry32(21));
-  private debrisT = -1;
   private heroMove = 0;
   private lastWalk = 0;
   /** Foes drawn last frame (id → where and how), to shatter the ones that vanish at night. */
@@ -287,7 +173,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
   private wet = 0;
-  private weatherT = -1;
   private lastCam: Cam3D | null = null;
   private readonly heroMeshes = new Map<string, Mesh3D>();
   private readonly npcMeshes = new Map<string, Mesh3D>();
@@ -508,17 +393,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
-    if (!this.camInit || this.camWorld !== s.worldVersion || s.calm || isTitle) {
-      this.camInit = true;
-      this.camWorld = s.worldVersion;
-      this.camT = s.t;
+    const camRes = this.camTick.tick(s.t, s.worldVersion);
+    if (camRes.reset || s.calm || isTitle) {
+      this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
       this.camFY = this.camSY = ry;
       this.camFZ = this.camSZ = rz;
       this.camZoom = 1;
     } else {
-      const dt = Math.min(4, Math.max(0, s.t - this.camT));
-      this.camT = s.t;
+      const dt = camRes.steps;
       if (dt > 0) {
         const k1 = 1 - Math.exp(-0.22 * dt);
         const k2 = 1 - Math.exp(-0.26 * dt);
@@ -576,7 +459,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
-    return worldToScreen(cam, wx, wy, wz, this.W, this.H, this.fb.w, this.fb.h);
+    return projectToScreen(cam, this.fb.w, this.fb.h, this.W, this.H, wx, wy, wz);
   }
 
   /**
@@ -1241,20 +1124,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         else this.flashes.add(f.x, f.y, f.z + 10, 0.55, 0.8, 1.0, 1.1, 20, 105);
       }
       if (d.kind === "stalker" || d.kind === "brute") {
-        if (this.splats.length >= 12) this.splats.shift();
-        this.splats.push({
-          x: f.x, y: f.y,
-          r: d.kind === "brute" ? 11 : 9,
-          ttl: 420, maxTtl: 420,
-          col: d.kind === "brute" ? [46, 38, 30] : [26, 16, 32],
-        });
+        this.decals.add(
+          f.x,
+          f.y,
+          d.kind === "brute" ? 11 : 9,
+          420,
+          d.kind === "brute" ? [46, 38, 30] : [26, 16, 32],
+        );
       }
     }
     s.deaths.length = 0;
     this.liveFoes = seen;
     {
-      const steps = this.debrisT < 0 ? 1 : Math.min(4, Math.max(0, s.animT - this.debrisT));
-      this.debrisT = s.animT;
+      const { steps } = this.debrisTick.tick(s.animT, s.worldVersion);
       for (let i = 0; i < steps; i++) this.debris.step(this.heightFn);
       this.debris.draw(fb, cam);
     }
@@ -1484,8 +1366,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    */
   private stepWeather(cam: Cam3D): void {
     const s = this.sim;
-    if (this.weatherWorld !== s.worldVersion) {
-      this.weatherWorld = s.worldVersion;
+    const wxRes = this.weatherTick.tick(s.t, s.worldVersion);
+    if (wxRes.reset) {
       this.fireflies.clear();
       this.hasWxCam = false;
     }
@@ -1493,8 +1375,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cx = playing ? s.hero.x : 0;
     const cy = playing ? s.hero.y : 8;
     if (this.hasWxCam) {
-      const pOld = worldToScreen(cam, this.prevWxCamX, this.prevWxCamY, this.prevWxCamZ, this.fb.w, this.fb.h, this.fb.w, this.fb.h);
-      const pNew = worldToScreen(cam, this.camSX, this.camSY, this.camSZ, this.fb.w, this.fb.h, this.fb.w, this.fb.h);
+      const pOld = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, this.prevWxCamX, this.prevWxCamY, this.prevWxCamZ);
+      const pNew = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, this.camSX, this.camSY, this.camSZ);
       if (pOld && pNew) this.weather.pan(pOld.x - pNew.x, pOld.y - pNew.y);
     }
     this.prevWxCamX = this.camSX;
@@ -1502,8 +1384,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.prevWxCamZ = this.camSZ;
     this.hasWxCam = true;
 
-    const steps = this.weatherT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.weatherT));
-    this.weatherT = s.t;
+    const steps = wxRes.reset ? 1 : wxRes.steps;
     const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? this.heightAt(s.hero.x, s.hero.y) : 0, playing ? s.daylight : 1);
     const fxOn = !s.calm && playing && arcadeFx().weather;
     const type: WeatherType = !fxOn ? "none" : pick.type;
@@ -1543,17 +1424,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Stamp mover/attack/magic wakes, static fire clearings, and ground footprints (slices 36/37/39). */
   private stepWakeAndPrints(): void {
     const s = this.sim;
-    if (this.wakeWorld !== s.worldVersion) {
-      this.wakeWorld = s.worldVersion;
+    const wakeRes = this.wakeTick.tick(s.t, s.worldVersion);
+    if (wakeRes.reset) {
       this.wake.clear();
       this.fog.clear();
       this.prints.clear();
-      this.wakeT = s.t;
       this.lastWakeSteps = 1;
       return;
     }
-    const steps = this.wakeT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.wakeT));
-    this.wakeT = s.t;
+    const steps = wakeRes.steps;
     this.lastWakeSteps = steps;
     if (steps > 0) {
       this.wake.step(steps);
@@ -1599,17 +1478,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Advance transient flashes and pop bursts for magic impacts or stoked campfires. */
   private stepFlashes(): void {
     const s = this.sim;
-    if (this.flashWorld !== s.worldVersion) {
-      this.flashWorld = s.worldVersion;
+    const flashRes = this.flashTick.tick(s.t, s.worldVersion);
+    if (flashRes.reset) {
       this.flashes.clear();
       this.prevMagic.clear();
       this.prevLit = s.fire.lit;
       this.prevFuel = s.fire.fuel;
-      this.flashT = s.t;
       return;
     }
-    const steps = this.flashT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.flashT));
-    this.flashT = s.t;
+    const steps = flashRes.steps;
     if (steps > 0) this.flashes.step(steps);
     if (!s.calm && s.state === "play") {
       if ((s.fire.lit && !this.prevLit) || (s.fire.lit && s.fire.fuel > this.prevFuel + 4)) {
@@ -1672,48 +1549,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const stretch = 1 + (1 - clamp(sun.elev, 0, 1)) * 2.5;
     const hl = Math.hypot(sun.dirX, sun.dirY) || 1;
     const shX = (-sun.dirX / hl) * 4 * stretch, shY = (-sun.dirY / hl) * 4 * stretch;
-    // Shadow fans and conforming kill splats are dark paint: bypass the rig so they never get lit.
+    const splatRes = this.splatTick.tick(s.t, s.worldVersion);
+    if (splatRes.reset) this.decals.clear();
+    else if (splatRes.steps > 0) this.decals.step(splatRes.steps);
+    this.decals.draw(this.fb, cam, this.heightFn, cx, cy, PROP_RADIUS);
+    // Shadow fans are dark paint: bypass the rig so they never get lit.
     const rig = this.fb.lights;
     this.fb.setLights(null);
-    if (this.splatWorld !== s.worldVersion) {
-      this.splatWorld = s.worldVersion;
-      this.splats.length = 0;
-      this.splatT = s.t;
-    }
-    const sSteps = this.splatT < 0 ? 0 : Math.min(4, Math.max(0, s.t - this.splatT));
-    this.splatT = s.t;
-    if (this.splats.length > 0) {
-      for (let i = this.splats.length - 1; i >= 0; i--) {
-        const sp = this.splats[i];
-        sp.ttl -= sSteps;
-        if (sp.ttl <= 0) { this.splats.splice(i, 1); continue; }
-        if ((sp.x - cx) ** 2 + (sp.y - cy) ** 2 > PROP_RADIUS * PROP_RADIUS) continue;
-        this.fb.stipple = true;
-        this.fb.drawGroundShadow(cam, sp.x, sp.y, this.heightFn, sp.r * Math.min(1, sp.ttl / 90 + 0.3), sp.col[0], sp.col[1], sp.col[2], 20);
-        this.fb.stipple = false;
-      }
-    }
     const fireShadowK = fireLightAtten(day).shadow;
     const cast = (wx: number, wy: number, rad: number) => {
-      let ox = shX, oy = shY;
-      if (fireShadowK > 0) {
-        let best = 0;
-        for (const f of fires) {
-          if (!f.on) continue;
-          const d = Math.hypot(wx - f.x, wy - f.y);
-          if (d < f.r && f.r - d > best) {
-            best = f.r - d;
-            const push = 2 + (6 * (f.r - d)) / f.r;
-            const fx = ((wx - f.x) / (d || 1)) * push;
-            const fy = ((wy - f.y) / (d || 1)) * push * 0.7 + 1;
-            ox = shX + (fx - shX) * fireShadowK;
-            oy = shY + (fy - shY) * fireShadowK;
-          }
-        }
-      }
-      this.fb.stipple = true;
-      this.fb.drawGroundShadow(cam, wx + ox, wy + oy, this.heightFn, rad, 14, 18, 30, 20);
-      this.fb.stipple = false;
+      castGroundShadow(this.fb, cam, wx, wy, rad, this.heightFn, shX, shY, { fires, fireShadowK });
     };
     const propR2 = PROP_RADIUS * PROP_RADIUS;
     cast(s.fire.x, s.fire.y, 10);
