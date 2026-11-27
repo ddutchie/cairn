@@ -154,8 +154,8 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] **Verification**: sway test (zero = static, base ≤ 1 px, crown bends), 84/84 tests, `type-check:all`, bench 17.8 → 18.4 ms
 
 ### Slice 17 — Spread
-- [ ] Powder Run: post (snow bloom, dusk grade) + snow weather
-- [ ] Tideglass: run-timer sun (dawn → dusk, the powder pattern) answers the slice 12 day-cycle question; weather phases (calm/wind/squall/ebb) map straight onto slice 15 and 16. Lighthouse becomes a point light with bloom
+- [x] **17a Powder Run**: glow buffer + `PostFx(4)` bloom (emissive lamp heads and gems only: `fb.glowFloor = Infinity`, since snow glint overflows everywhere and washed the pipe white), per-sky `POWDER_GRADE` (crisp noon, warm dusk, cool night, rosy dawn), soft vignette, `WeatherFx` snow replacing 18–26 painter flakes (thicker at night, slanting with the rider's carve). Bench 4.3 → 5.9 ms jitless, painter calls 82 → 64. Shared fix: vignette darkening capped at 55% (corners went fully black, a TV frame on bright snow)
+- [ ] **17b Tideglass**: see below
 
 **Order and cost:** 13 → 14 gives most of the visible win; stop there if usage is tight. 15 and 16 are independent of each other and can run in parallel sessions after 14. Each slice is one commit with the usual gates (vitest, `type-check:all`, `arcade:bench`, painter-call budget).
 

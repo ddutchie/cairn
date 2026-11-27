@@ -360,9 +360,9 @@ interface ClipV {
  * Glow byte for one lit tri: overflow past 275 on the brightest channel (×1.5)
  * plus emissive strength scaled by the base colour's peak. 0..255.
  */
-export function glowOf(r: number, g: number, b: number, lr: number, lg: number, lb: number, emit: number): number {
+export function glowOf(r: number, g: number, b: number, lr: number, lg: number, lb: number, emit: number, floor = 275): number {
   // Small overshoots (sunlit slopes nudging white) do not bloom; real hot spots do.
-  const over = Math.max(lr, lg, lb) - 275;
+  const over = Math.max(lr, lg, lb) - floor;
   const v = (over > 0 ? over * 1.5 : 0) + (emit > 0 ? emit * Math.max(r, g, b) : 0);
   return v >= 255 ? 255 : v <= 0 ? 0 : Math.round(v);
 }
@@ -405,6 +405,8 @@ export class Framebuffer3D {
    * Null = no grade. Also grades the clearSky gradient.
    */
   gradeLUT: Uint8Array | null = null;
+  /** Lit value a channel must pass before overflow glows (raise it for bright scenes like snow). */
+  glowFloor = 275;
   gradeSat = 1;
   /**
    * Height mist (slice 14): tris whose average world z sits below `top` mix
@@ -562,13 +564,13 @@ export class Framebuffer3D {
         this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, far ? 0 : 8, spec, shin, sunMul);
         const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
         const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
-        if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + sr * 255, g * lg + g * emit + sg * 255, b * lb + b * emit + sb * 255, emit);
+        if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + sr * 255, g * lg + g * emit + sg * 255, b * lb + b * emit + sb * 255, emit, this.glowFloor);
         r = r * lr + r * emit + sr * 255 > 255 ? 255 : Math.round(r * lr + r * emit + sr * 255);
         g = g * lg + g * emit + sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + sg * 255);
         b = b * lb + b * emit + sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + sb * 255);
       } else {
         const lr = pre.lr, lg = pre.lg, lb = pre.lb;
-        if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + pre.sr * 255, g * lg + g * emit + pre.sg * 255, b * lb + b * emit + pre.sb * 255, emit);
+        if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + pre.sr * 255, g * lg + g * emit + pre.sg * 255, b * lb + b * emit + pre.sb * 255, emit, this.glowFloor);
         r = r * lr + r * emit + pre.sr * 255 > 255 ? 255 : Math.round(r * lr + r * emit + pre.sr * 255);
         g = g * lg + g * emit + pre.sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + pre.sg * 255);
         b = b * lb + b * emit + pre.sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + pre.sb * 255);

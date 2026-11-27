@@ -9,6 +9,8 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
+import { PostFx, type PostGrade } from "../pixel/post";
+import { WeatherFx } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
 import { BOARDER_MODEL, NOTE_MODEL, buildPowderBoulderMesh, buildPowderPineMesh, buildPowderRampMesh, taskGemModel } from "./models";
@@ -39,12 +41,23 @@ const SKIES: Record<RunSky, SkyLook> = {
   dawn: { top: [84, 104, 168], hor: [255, 204, 168], snow: [1.02, 0.94, 0.92], ridge: [140, 120, 160], fogStart: 230, fogEnd: 560, stars: false, lamps: false, label: "DAWN" },
 };
 
+/** Colour grade per sky (realism slice 17): crisp noon, warm dusk, cool night, rosy dawn. */
+const POWDER_GRADE: Record<keyof typeof SKIES, PostGrade> = {
+  day: { lift: [0, 0, 0.01], gamma: [1, 1, 1], gain: [1, 1, 1.02], sat: 1.06 },
+  dusk: { lift: [0.01, 0, 0.02], gamma: [1.04, 0.98, 0.95], gain: [1.05, 0.99, 0.95], sat: 1.12 },
+  night: { lift: [0.01, 0.015, 0.045], gamma: [0.9, 0.92, 0.98], gain: [0.97, 0.98, 1.04], sat: 0.85 },
+  dawn: { lift: [0.015, 0.005, 0.01], gamma: [1.03, 1, 0.98], gain: [1.04, 1, 0.98], sat: 1.08 },
+};
+
 const GRADE_COLOR: Record<string, string> = { S: "#fff2a0", A: "#8dff9a", B: "#a8f4e8", C: "#c7d0e6" };
 const HEART = ["0110110", "1111111", "1111111", "0111110", "0011100", "0001000"];
 
 export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: PowderRunSim;
   private fb: Framebuffer3D;
+  private readonly post = new PostFx(4);
+  private readonly snow = new WeatherFx(70, 11);
+  private snowT = -1;
   private readonly boarder: Mesh3D;
   private readonly note: Mesh3D;
   private readonly pine: Mesh3D;
@@ -60,6 +73,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     super(backend, sim.W, sim.H);
     this.sim = sim;
     this.fb = ensureFB(null, sim.W, sim.H);
+    this.fb.enableGlow(true);
+    // Snow glint overflows everywhere; only emissive lamps and gems bloom.
+    this.fb.glowFloor = Infinity;
     this.boarder = meshFromModel(BOARDER_MODEL, 1.75, 1.75, true);
     this.note = meshFromModel(NOTE_MODEL, 1.5, 1.5, true);
     this.pine = buildPowderPineMesh();
@@ -77,6 +93,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.sim.resize(width, height, hud);
     super.resize(width, height);
     this.fb = ensureFB(this.fb, width, height);
+    this.fb.glowFloor = Infinity;
     this.ridgeKey = "";
   }
 
@@ -314,6 +331,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     fb.fogB = look.hor[2];
     fb.fogStart = look.fogStart;
     fb.fogEnd = look.fogEnd;
+    this.post.setGrade(fb, POWDER_GRADE[s.sky]);
     fb.clearSky(look.top[0], look.top[1], look.top[2], look.hor[0], look.hor[1], look.hor[2], 0.4);
     this.paintBackdrop(look);
 
@@ -395,6 +413,12 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       fb.drawMeshPose(cam, this.boarder, r.x, r.y, r.z, r.yaw, r.pitch, r.roll, 1);
     }
 
+    // Slices 15/14: snow into the framebuffer (no painter calls), then bloom
+    // (lamp heads, gems, snow glint), vignette.
+    this.stepSnow(look);
+    this.snow.draw(fb);
+    const night = s.sky === "night" ? 1 : s.sky === "dusk" ? 0.6 : 0;
+    this.post.apply(fb, { bloom: 0.4 + 0.4 * night, vignette: s.calm ? 0.8 : 1, grain: 0, seed: 0 });
     this.blitFB(fb);
 
     this.drawWeather(look, speedK);
@@ -413,16 +437,19 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   }
 
   /** Snowfall, and speed lines when the rider is flying. */
+  /** Falling snow, stepped per sim tick; thicker after dark, slanting with the rider's carve. */
+  private stepSnow(look: SkyLook): void {
+    const s = this.sim;
+    const steps = this.snowT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.snowT));
+    this.snowT = s.t;
+    const wind = clamp(-s.rider.vx * 0.25, -1, 1);
+    for (let i = 0; i < steps; i++) this.snow.step(s.calm ? "none" : "snow", look.stars ? 0.75 : 0.5, wind, this.fb.w, this.fb.h);
+  }
+
   private drawWeather(look: SkyLook, speedK: number): void {
     const s = this.sim;
     if (s.calm) return;
-    const flakes = look.stars ? 26 : 18;
-    const drift = s.rider.vy * 2.2;
-    for (let i = 0; i < flakes; i++) {
-      const fx = ((i * 97 + s.t * (0.4 + (i % 3) * 0.2) - s.rider.x * 0.8) % this.W + this.W) % this.W;
-      const fy = ((i * 53 + s.t * (0.8 + (i % 4) * 0.25) + drift * (i % 5)) % this.H + this.H) % this.H;
-      this.px(Math.round(fx), Math.round(fy), "#ffffff", i % 4 === 0 ? 2 : 1, 0.75);
-    }
+    void look; // snowfall moved into the framebuffer (stepSnow)
     if (s.state === "ride" && speedK > 0.35) {
       const cx = this.W / 2, cy = this.H * 0.55;
       const n = Math.round(4 + speedK * 8);

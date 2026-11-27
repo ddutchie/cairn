@@ -143,7 +143,7 @@ export class PostFx {
         for (let x = 0; x < w; x++) {
           const nx = ((x + 0.5) / w) * 2 - 1;
           const d = Math.max(0, (nx * nx * 0.8 + ny * ny * 0.6 - 0.5) * 1.6);
-          const v = Math.round(256 * (1 - Math.min(1, d * k)));
+          const v = Math.round(256 * (1 - Math.min(0.55, d * k * 0.6)));
           vig[y * w + x] = v;
           if (v < 256 && x < w / 2) sp = x + 1;
         }
