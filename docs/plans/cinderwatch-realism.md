@@ -22,7 +22,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 14 | Post stage: quarter-res bloom from the glow buffer + per-tri height mist + per-tri phase grade + vignette/grain off the painter | done |
 | 15 | Weather: rain/snow/ash drawn into the framebuffer (0 painter calls) + wet ground, driven by weather + zone + height | done |
 | 16 | Wind sway on trees (`fb.swayX/Y/H` around `drawMesh`, height² bend) | done |
-| 17 | Adopt post + weather in Powder Run, then Tideglass (unblocks slice 12) | todo |
+| 17 | Adopt post + weather in Powder Run and Tideglass | done |
 
 ## Rearchitecture decision (locked)
 
@@ -155,7 +155,8 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 
 ### Slice 17 — Spread
 - [x] **17a Powder Run**: glow buffer + `PostFx(4)` bloom (emissive lamp heads and gems only: `fb.glowFloor = Infinity`, since snow glint overflows everywhere and washed the pipe white), per-sky `POWDER_GRADE` (crisp noon, warm dusk, cool night, rosy dawn), soft vignette, `WeatherFx` snow replacing 18–26 painter flakes (thicker at night, slanting with the rider's carve). Bench 4.3 → 5.9 ms jitless, painter calls 82 → 64. Shared fix: vignette darkening capped at 55% (corners went fully black, a TV frame on bright snow)
-- [ ] **17b Tideglass**: see below
+- [x] **17b Tideglass** (no rig yet, so the parts that do not need one): glow buffer with `glowPaint` on the lighthouse beam (200), shards (170) and gears (70) → bloom; per-phase `TG_GRADE` (bright calm, golden wind, steely desaturated squall, violet ebb); per-tri sea mist below z 8 (`TG_MIST` 0.1 calm → 0.38 squall); squall rain via `WeatherFx` replacing 28 painter lines; vignette. Bench 11.3 → 13.4 ms jitless, painter calls unchanged at 45 in the bench's calm phase. Calm/squall/ebb screenshot review
+- [ ] Tideglass rig (slice 12) stays parked on the day-cycle question; post, mist and weather now give its phases most of the mood a rig would
 
 **Order and cost:** 13 → 14 gives most of the visible win; stop there if usage is tight. 15 and 16 are independent of each other and can run in parallel sessions after 14. Each slice is one commit with the usual gates (vitest, `type-check:all`, `arcade:bench`, painter-call budget).
 
