@@ -90,6 +90,7 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.fb = ensureFB(null, sim.W, sim.H, 48_000);
     this.fb.enableGlow(true);
     this.fb.dither = 1;
+    this.fb.customBackdrop = true;
 
     this.shipMesh = getShipMesh();
     this.droneMesh = getDroneMesh();

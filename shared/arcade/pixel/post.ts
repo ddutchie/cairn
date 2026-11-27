@@ -161,6 +161,7 @@ export class PostFx {
    * pixels, strength `v` 0..1. Call before `apply` each frame.
    */
   addBloom(fb: Framebuffer3D, x: number, y: number, rad: number, r: number, g: number, b: number, v: number): void {
+    if (fb.gpuOnly) return;
     if (fb.prof) fb.prof.add("bloom");
     this.size(fb);
     const S = this.S;
@@ -182,6 +183,10 @@ export class PostFx {
   }
 
   apply(fb: Framebuffer3D, s: PostSettings): void {
+    if (fb.gpuOnly) {
+      fb.gpuPost = s;
+      return;
+    }
     if (fb.prof) fb.prof.add("post");
     this.size(fb);
     if (s.bloom > 0) this.bloomPass(fb, s.bloom);

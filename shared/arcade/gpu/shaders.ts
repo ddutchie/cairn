@@ -659,13 +659,15 @@ export interface PortSkyUniforms {
  * and sky programs, fullscreen sky pass up front.
  */
 export interface PortRenderer {
-  clear(): void;
+  clear(alpha?: number): void;
   setSize(w: number, h: number): void;
   setCam(cam: CamUniforms): void;
   setRig(rig: RigUniforms | null): void;
   setFog(start: number, end: number, col: [number, number, number]): void;
   setGrade(lut: Uint8Array | null, sat: number): void;
   upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
+  /** Reset streaming group counts at frame start without releasing buffers. */
+  resetStream(): void;
   drawStatic(): void;
   drawStream(): void;
   drawSky(sky: PortSkyUniforms): void;
@@ -806,9 +808,10 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
   };
 
   return {
-    clear(): void {
+    clear(alpha = 1): void {
       gl.viewport(0, 0, size.w, size.h);
-      gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, 1);
+      if (alpha === 0) gl.clearColor(0, 0, 0, 0);
+      else gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, alpha);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     },
     setSize(w: number, h: number): void {
@@ -849,12 +852,17 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       s.count = group.triCount;
       s.filled = true;
     },
+    resetStream(): void {
+      for (const [, s] of sets) {
+        if (s.stream) s.count = 0;
+      }
+    },
     drawStatic(): void {
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       for (const [, s] of sets) {
-        if (s.stream) continue;
+        if (s.stream || s.count === 0) continue;
         applyRig(s.rig);
         applyGrade(portProg);
         drawSet(s);
@@ -865,7 +873,7 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       for (const [, s] of sets) {
-        if (!s.stream) continue;
+        if (!s.stream || s.count === 0) continue;
         applyRig(s.rig);
         applyGrade(portProg);
         drawSet(s);

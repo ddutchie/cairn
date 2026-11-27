@@ -50,7 +50,7 @@ sim.t = Math.ceil(sim.t);
 // raw framebuffer (the exact diff input) — never both on one canvas.
 const hidden = document.createElement("canvas");
 hidden.width = W; hidden.height = H;
-const ren = new game.Ren(createCanvasBackend(hidden), sim);
+const ren = new game.Ren(createCanvasBackend(hidden, { gpu3D: false }), sim);
 // Warm up renderer caches, then record one frame.
 ren.draw();
 const fb = (ren as any).fb;

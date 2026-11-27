@@ -1,12 +1,22 @@
+import { useMemo } from "react";
 import { getMeta, setMeta } from "@/db";
 import { listArcadeLiveIds, loadArcadeProjects } from "@/db/arcade";
 import { haptics } from "@/haptics";
 import { PixelGameView, type PixelGame, type PixelGameSpec } from "@/components/PixelGameView";
+import { WebViewArcadeView, type Gpu3DGameId } from "@/components/WebViewArcadeView";
 import { skiaBackend } from "@/games/pixel/skia-backend";
 import { interleave } from "@cairn/shared/arcade/pixel/arcade-data";
 import { HAPTICS } from "@cairn/shared/arcade/pixel/sound";
 import { GAME_REGISTRY, type PlayableGameId } from "@cairn/shared/arcade/registry";
 import type { AnglerSave } from "@cairn/shared/arcade/angler/sim";
+
+const GPU_3D_GAMES: ReadonlySet<PlayableGameId> = new Set<Gpu3DGameId>([
+  "little-fire",
+  "powder-run",
+  "tideglass",
+  "astro-miner",
+  "wayfinder",
+]);
 
 // The aquarium is a per-device keepsake, so it lives in meta (never synced).
 const ANGLER_TANK_KEY = "angler_tank";
@@ -137,5 +147,14 @@ function createMobileGame(id: PlayableGameId) {
 /** Shared host wrapper for all playable Cairn Arcade cartridges (`/arcade/<game>`). */
 export function ArcadeGameView({ id }: { id: PlayableGameId }) {
   const entry = GAME_REGISTRY[id];
+  const gpuData = useMemo(() => {
+    if (!GPU_3D_GAMES.has(id)) return null;
+    const { projects, demo } = loadArcadeProjects();
+    return { projects, tags: [] as string[], labels: interleave({ projects, tags: [] }), demo };
+  }, [id]);
+
+  if (gpuData && GPU_3D_GAMES.has(id)) {
+    return <WebViewArcadeView id={id as Gpu3DGameId} bestKey={entry.bestKey} data={gpuData} onEvent={onEvent} />;
+  }
   return <PixelGameView create={createMobileGame(id)} bestKey={entry.bestKey} onEvent={onEvent} />;
 }

@@ -101,6 +101,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.fb = ensureFB(null, sim.W, sim.H, 64_000);
     this.fb.enableGlow(true);
     this.fb.dither = 1;
+    this.fb.customBackdrop = true;
     // Snow glint overflows everywhere; only emissive lamps and gems bloom.
     this.fb.glowFloor = Infinity;
     this.boarderRig = buildRig(

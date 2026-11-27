@@ -41,7 +41,7 @@ canvas.style.height = H * K + "px";
 const game = findGame(name);
 const touch = opts.touch;
 const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data() });
-const ren = new game.Ren(createCanvasBackend(canvas), sim);
+const ren = new game.Ren(createCanvasBackend(canvas, { gpu3D: q.get("cpu") !== "1" }), sim);
 // Engine profiler (toolbar toggle, persists `prof=1` in the URL): per-frame
 // tri/light census + span table in the status line. Renderers read `fb.prof`,
 // so only games with spans show a breakdown — every game gets tri/lit counts.

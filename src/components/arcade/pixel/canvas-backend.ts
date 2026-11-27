@@ -7,6 +7,9 @@
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
+import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
+import { bakePortSoup, portRig } from "@cairn/shared/arcade/gpu/port";
+import { makePortRenderer, type PortRenderer } from "@cairn/shared/arcade/gpu/shaders";
 
 function mkCanvas(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement("canvas");
@@ -52,9 +55,14 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private rgbaScratch: HTMLCanvasElement | null = null;
   private rgbaCtx: CanvasRenderingContext2D | null = null;
   private rgbaImg: ImageData | null = null;
+  private readonly gpu3DEnabled: boolean;
+  private glCanvas: HTMLCanvasElement | null = null;
+  private glRen: PortRenderer | null = null;
+  private glFailed = false;
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number) {
+  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true) {
     this.canvas = canvas;
+    this.gpu3DEnabled = gpu3D;
     this.W = width;
     this.H = height;
     this.canvas.width = width;
@@ -167,6 +175,108 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.ctx.globalAlpha = 1;
   }
 
+  private ensureGpu(w: number, h: number): PortRenderer | null {
+    if (!this.gpu3DEnabled || this.glFailed) return null;
+    if (!this.glCanvas) {
+      try {
+        const c = mkCanvas(w, h);
+        const gl = c.getContext("webgl2", { antialias: false, alpha: true, premultipliedAlpha: false });
+        if (!gl) {
+          this.glFailed = true;
+          return null;
+        }
+        this.glCanvas = c;
+        this.glRen = makePortRenderer(gl, [0, 0, 0]);
+        this.glRen.setSize(w, h);
+      } catch {
+        this.glFailed = true;
+        return null;
+      }
+    } else if (this.glCanvas.width !== w || this.glCanvas.height !== h) {
+      this.glCanvas.width = w;
+      this.glCanvas.height = h;
+      this.glRen!.setSize(w, h);
+    }
+    return this.glRen;
+  }
+
+  drawFB(fb: Framebuffer3D, dx: number, dy: number, dw: number, dh: number, alpha = 1): boolean {
+    if (!this.gpu3DEnabled || this.glFailed) return false;
+    const ren = this.ensureGpu(fb.w, fb.h);
+    if (!ren) return false;
+    if (!fb.gpuOnly) {
+      // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
+      // all subsequent frames and let blitFB present the CPU buffer once.
+      fb.gpuOnly = true;
+      return false;
+    }
+    const cam = fb.recordCam;
+    const records = fb.record;
+    if (!records) return false;
+
+    if (fb.customBackdrop) {
+      // Pre-3D CPU backdrop (stars, mountain ridges, planets): blit first, then
+      // draw transparent WebGL 3D geometry on top.
+      this.drawRGBA(fb.w, fb.h, fb.rgba, dx, dy, dw, dh, alpha);
+    }
+
+    ren.clear(fb.customBackdrop ? 0 : 1);
+    ren.setGrade(fb.gradeLUT, fb.gradeSat);
+    if (!fb.customBackdrop && fb.recordSky) {
+      const s = fb.recordSky;
+      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither });
+    }
+    if (cam && records.length > 0) {
+      ren.setCam({
+        eye: [cam.ex, cam.ey, cam.ez],
+        right: [cam.rx, cam.ry, cam.rz],
+        up: [cam.ux, cam.uy, cam.uz],
+        fwd: [cam.fx, cam.fy, cam.fz],
+        focal: cam.focal, hw: cam.hw, hh: cam.hh, near: cam.near, far: cam.far,
+      });
+      ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
+      ren.resetStream();
+      const soup = bakePortSoup(records);
+      for (let i = 0; i < soup.groups.length; i++) {
+        const g = soup.groups[i];
+        ren.upload(`g${i}`, portRig(g.rig), g, true);
+      }
+      ren.drawStream();
+    }
+
+    this.ctx.globalAlpha = alpha;
+    this.ctx.drawImage(this.glCanvas!, 0, 0, fb.w, fb.h, dx, dy, dw, dh);
+    this.ctx.globalAlpha = 1;
+
+    const post = fb.gpuPost;
+    if (post) {
+      if (post.vignette > 0) {
+        const cx = dx + dw * 0.5, cy = dy + dh * 0.5;
+        const r0 = Math.min(dw, dh) * 0.34, r1 = Math.hypot(dw, dh) * 0.56;
+        const grad = this.ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+        grad.addColorStop(0, "rgba(0,0,0,0)");
+        grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.65, post.vignette * 0.38).toFixed(3)})`);
+        this.ctx.fillStyle = grad;
+        this.ctx.fillRect(dx, dy, dw, dh);
+      }
+      if (post.grain > 0) {
+        const n = Math.min(180, post.grain | 0);
+        let seed = (post.seed * 2654435761) >>> 0;
+        this.ctx.fillStyle = "#ffffff";
+        this.ctx.globalAlpha = 0.06;
+        for (let i = 0; i < n; i++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          const gx = dx + (seed % Math.max(1, dw | 0));
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          const gy = dy + (seed % Math.max(1, dh | 0));
+          this.ctx.fillRect(gx, gy, 1, 1);
+        }
+        this.ctx.globalAlpha = 1;
+      }
+    }
+    return true;
+  }
+
   drawTintedImage(img: HTMLCanvasElement, x: number, y: number, color: string, alpha = 1): void {
     const s = this.tintScratch;
     if (s.width !== img.width || s.height !== img.height) {
@@ -277,9 +387,13 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 }
 
 /** Create a Canvas2D PixelBackend bound to an existing screen `<canvas>`. */
-export function createCanvasBackend(canvas: HTMLCanvasElement): PixelBackend<HTMLCanvasElement, void> {
+export function createCanvasBackend(
+  canvas: HTMLCanvasElement,
+  opts?: { gpu3D?: boolean },
+): PixelBackend<HTMLCanvasElement, void> {
+  const gpu3D = opts?.gpu3D ?? true;
   return {
-    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h),
+    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D),
     makeImage: rgbaToCanvas,
     makeAtlas: makeStackAtlas,
   };

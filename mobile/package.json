@@ -14,6 +14,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "type-check": "node node_modules/@typescript/native/bin/tsc --noEmit",
+    "gen:gpu-arcade": "node scripts/gen-gpu-arcade.js",
     "lint": "eslint ."
   },
   "dependencies": {

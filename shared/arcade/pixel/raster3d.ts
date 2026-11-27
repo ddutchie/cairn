@@ -475,7 +475,11 @@ export function ensureFB(prev: Framebuffer3D | null, w: number, h: number, budge
   if (prev && prev.w === size.w && prev.h === size.h) return prev;
   const fb = new Framebuffer3D(size.w, size.h);
   if (prev?.glow) fb.enableGlow(true);
-  if (prev) fb.dither = prev.dither;
+  if (prev) {
+    fb.dither = prev.dither;
+    fb.gpuOnly = prev.gpuOnly;
+    fb.customBackdrop = prev.customBackdrop;
+  }
   return fb;
 }
 
@@ -577,6 +581,21 @@ export class Framebuffer3D {
   record: PortTri[] | null = null;
   /** Last clearSky args while recording (sky pass inputs). */
   recordSky: PortSky | null = null;
+  /** Last camera seen while recording (for GPU projection without changing blitFB). */
+  recordCam: Cam3D | null = null;
+  /**
+   * GPU-only mode (Phase 3): skip CPU lighting (except mist lightGain) and
+   * CPU rasterization, recording kept tris for the GPU PortRenderer instead.
+   */
+  gpuOnly = false;
+  /**
+   * When true alongside `gpuOnly`, `clearSky` still paints the CPU sky into
+   * `buf32` so pre-3D pixel backdrops (starfields, mountain ridges, planets)
+   * can draw onto it and composite behind a transparent WebGL 3D pass.
+   */
+  customBackdrop = false;
+  /** Captured post-processing settings when `PostFx.apply` skips CPU pixels in `gpuOnly` mode. */
+  gpuPost: { bloom: number; vignette: number; grain: number; seed: number } | null = null;
 
   /** Pack an RGB colour, through the grade when one is set. */
   private grade(r: number, g: number, b: number): number {
@@ -682,6 +701,14 @@ export class Framebuffer3D {
 
   /** Fill sky-to-horizon vertical gradient and reset 1/Z depth buffer. */
   clearSky(topR: number, topG: number, topB: number, horR: number, horG: number, horB: number, horFrac = 0.45): void {
+    if (this.gpuOnly) {
+      this.record = [];
+      this.recordSky = { topR, topG, topB, horR, horG, horB, horFrac, dither: this.dither };
+      this.recordCam = null;
+      this.gpuPost = null;
+      this.glowDirty = false;
+      if (!this.customBackdrop) return;
+    }
     this.zbuf.fill(0);
     if (this.glow) this.glow.fill(0);
     this.glowDirty = false;
@@ -799,6 +826,7 @@ export class Framebuffer3D {
     sunMul = 1,
   ): void {
     if (this.prof) this.prof.add("tri");
+    if (this.gpuOnly) this.recordCam = cam;
     // Base color for the record log (lighting below overwrites r/g/b).
     const br = r, bgr = g, bbr = b;
     // World to camera space, inline (no per-vertex objects on the hot path).
@@ -843,6 +871,29 @@ export class Framebuffer3D {
       minY = minY <= 0 ? 0 : Math.floor(minY);
       maxY = maxY >= this.h - 1 ? this.h - 1 : Math.ceil(maxY);
       if (minY > maxY) return;
+
+      if (this.gpuOnly) {
+        const mist = this.mist;
+        if (mist) {
+          const mz = (az + bz + cz) * 0.3333;
+          if (mz < mist.top) {
+            let src: LitRGB | null = this.lights ? pre : null;
+            if (this.lights && !pre && (mist.lightGain ?? 0) > 0) {
+              const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+              const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+              let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+              const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+              if (nl > 1e-9) { nx /= nl; ny /= nl; nz /= nl; } else { nx = 0; ny = 0; nz = 1; }
+              this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, maxPointsTier(z0, z1, z2), spec, shin, sunMul);
+              src = LIT_SCRATCH;
+            }
+            this.evalMist((ax + bx + cx) * 0.3333, (ay + by + cy) * 0.3333, mz, (z0 + z1 + z2) * 0.3333, src?.pr ?? 0, src?.pg ?? 0, src?.pb ?? 0);
+          } else this.triMist = 0;
+        } else this.triMist = 0;
+        this.capture(ax, ay, az, bx, by, bz, cx, cy, cz, br, bgr, bbr,
+          this.lights, pre, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
+        return;
+      }
 
       if (this.lights) {
         const maxCh = this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
@@ -891,6 +942,29 @@ export class Framebuffer3D {
       this.capture(ax, ay, az, bx, by, bz, cx, cy, cz, br, bgr, bbr,
         this.lights, pre, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
       this.rasterProjected(sx0, sy0, z0, sx1, sy1, z1, sx2, sy2, z2, area, minX, maxX, minY, maxY, r, g, b);
+      return;
+    }
+
+    if (this.gpuOnly) {
+      const mist = this.mist;
+      if (mist) {
+        const mz = (az + bz + cz) * 0.3333;
+        if (mz < mist.top) {
+          let src: LitRGB | null = this.lights ? pre : null;
+          if (this.lights && !pre && (mist.lightGain ?? 0) > 0) {
+            const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+            const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+            let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+            const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl > 1e-9) { nx /= nl; ny /= nl; nz /= nl; } else { nx = 0; ny = 0; nz = 1; }
+            this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, maxPointsTier(z0, z1, z2), spec, shin, sunMul);
+            src = LIT_SCRATCH;
+          }
+          this.evalMist((ax + bx + cx) * 0.3333, (ay + by + cy) * 0.3333, mz, (z0 + z1 + z2) * 0.3333, src?.pr ?? 0, src?.pg ?? 0, src?.pb ?? 0);
+        } else this.triMist = 0;
+      } else this.triMist = 0;
+      this.capture(ax, ay, az, bx, by, bz, cx, cy, cz, br, bgr, bbr,
+        this.lights, pre, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
       return;
     }
 
@@ -970,6 +1044,7 @@ export class Framebuffer3D {
     z01: number, z11: number, z21: number,
     z02: number, z12: number, z22: number,
   ): -1 | 0 | 1 {
+    if (this.gpuOnly) this.recordCam = cam;
     G_Z[0] = z00; G_Z[1] = z10; G_Z[2] = z20;
     G_Z[3] = z01; G_Z[4] = z11; G_Z[5] = z21;
     G_Z[6] = z02; G_Z[7] = z12; G_Z[8] = z22;
@@ -1033,6 +1108,22 @@ export class Framebuffer3D {
     maxY = maxY >= this.h - 1 ? this.h - 1 : Math.ceil(maxY);
     if (minY > maxY) return;
 
+    if (this.gpuOnly) {
+      const mist = this.mist;
+      if (mist && wz < mist.top) {
+        this.evalMist(wx, wy, wz, (z0 + z1 + z2) * 0.3333, pre?.pr ?? 0, pre?.pg ?? 0, pre?.pb ?? 0);
+      } else this.triMist = 0;
+      this.capture(
+        G_WX[i0], G_WY[i0], G_Z[i0],
+        G_WX[i1], G_WY[i1], G_Z[i1],
+        G_WX[i2], G_WY[i2], G_Z[i2],
+        br, bgr, bbr,
+        this.lights && pre ? this.lights : null, this.lights && pre ? pre : null,
+        0, 0, 0, 1, maxPointsTier(z0, z1, z2), this.stipple,
+      );
+      return;
+    }
+
     if (this.lights && pre) {
       const maxCh = this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
       const rr = r * pre.lr + pre.sr * 255;
@@ -1081,6 +1172,7 @@ export class Framebuffer3D {
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
   drawMesh(cam: Cam3D, mesh: Mesh3D, tx: number, ty: number, tz: number, yaw = 0, scale = 1, tint = 1, emit = 0, spec = 0, shin = 0, sunMul = 1): void {
     if (this.prof) { this.prof.add("mesh"); this.prof.add("meshtri", mesh.tris.length); }
+    if (this.gpuOnly) this.recordCam = cam;
     const swPad = Math.abs(this.swayX) + Math.abs(this.swayY) + Math.abs(this.swayZ);
     const wz = tz + mesh.cz * scale, rad = mesh.rad * scale + swPad;
     if (this.sphereHidden(cam, tx, ty, wz, rad)) return;
@@ -1216,6 +1308,30 @@ export class Framebuffer3D {
         let g = noTint ? pcol[mo + 1] : Math.min(255, Math.round(pcol[mo + 1] * tint));
         let b = noTint ? pcol[mo + 2] : Math.min(255, Math.round(pcol[mo + 2] * tint));
 
+        if (this.gpuOnly) {
+          if (mist) {
+            const lmx = pmCent[mo], lmy = pmCent[mo + 1], lmz = pmCent[mo + 2];
+            const wmz = lmz * scale + tz;
+            if (wmz < mist.top) {
+              const wx = (lmx * c - lmy * s) * scale + tx;
+              const wy = (lmx * s + lmy * c) * scale + ty;
+              let pr = 0, pg = 0, pb = 0;
+              if (hasLights && (mist.lightGain ?? 0) > 0) {
+                const wnx = nxL * c - nyL * s, wny = nxL * s + nyL * c;
+                this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, maxPointsTier(z0, z1, z2), spec, shin, sunMul);
+                pr = LIT_SCRATCH.pr ?? 0; pg = LIT_SCRATCH.pg ?? 0; pb = LIT_SCRATCH.pb ?? 0;
+              }
+              this.evalMist(wx, wy, wmz, (z0 + z1 + z2) * 0.3333, pr, pg, pb);
+            } else this.triMist = 0;
+          } else this.triMist = 0;
+          this.capture(
+            (lax * c - lay * s) * scale + tx, (lax * s + lay * c) * scale + ty, laz * scale + tz,
+            (lbx * c - lby * s) * scale + tx, (lbx * s + lby * c) * scale + ty, lbz * scale + tz,
+            (lcx * c - lcy * s) * scale + tx, (lcx * s + lcy * c) * scale + ty, lcz * scale + tz,
+            r, g, b, this.lights, null, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
+          continue;
+        }
+
         let wx = 0, wy = 0, wmz = 0;
         if (hasLights) {
           const wnx = nxL * c - nyL * s, wny = nxL * s + nyL * c;
@@ -1264,6 +1380,29 @@ export class Framebuffer3D {
       let r = noTint ? pcol[mo] : Math.min(255, Math.round(pcol[mo] * tint));
       let g = noTint ? pcol[mo + 1] : Math.min(255, Math.round(pcol[mo + 1] * tint));
       let b = noTint ? pcol[mo + 2] : Math.min(255, Math.round(pcol[mo + 2] * tint));
+      if (this.gpuOnly) {
+        if (mist) {
+          const lmx = pmCent[mo], lmy = pmCent[mo + 1], lmz = pmCent[mo + 2];
+          const wmz = lmz * scale + tz;
+          if (wmz < mist.top) {
+            const wx = (lmx * c - lmy * s) * scale + tx;
+            const wy = (lmx * s + lmy * c) * scale + ty;
+            let pr = 0, pg = 0, pb = 0;
+            if (hasLights && (mist.lightGain ?? 0) > 0) {
+              const wnx = nxL * c - nyL * s, wny = nxL * s + nyL * c;
+              this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, maxPointsTier(z0, z1, z2), spec, shin, sunMul);
+              pr = LIT_SCRATCH.pr ?? 0; pg = LIT_SCRATCH.pg ?? 0; pb = LIT_SCRATCH.pb ?? 0;
+            }
+            this.evalMist(wx, wy, wmz, (z0 + z1 + z2) * 0.3333, pr, pg, pb);
+          } else this.triMist = 0;
+        } else this.triMist = 0;
+        this.capture(
+          (lax * c - lay * s) * scale + tx, (lax * s + lay * c) * scale + ty, laz * scale + tz,
+          (lbx * c - lby * s) * scale + tx, (lbx * s + lby * c) * scale + ty, lbz * scale + tz,
+          (lcx * c - lcy * s) * scale + tx, (lcx * s + lcy * c) * scale + ty, lcz * scale + tz,
+          r, g, b, this.lights, null, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
+        continue;
+      }
       let wx = 0, wy = 0, wmz = 0;
       if (hasLights) {
         const wnx = nxL * c - nyL * s, wny = nxL * s + nyL * c;
