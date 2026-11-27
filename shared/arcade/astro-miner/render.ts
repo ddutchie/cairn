@@ -34,9 +34,14 @@ import {
   type CrystalTier,
 } from "./models";
 import {
+  ARRIVAL_GRACE,
   AstroMinerSim,
   BEACON_DOCK_R,
+  BELT_R,
+  CONE_HALF,
+  LOCK_FRAMES,
   PULSE_MAX_CD,
+  RADAR_RANGE,
   UPGRADE_ORDER,
   UPGRADE_SPECS,
   WARP_DURATION,
@@ -456,6 +461,9 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.ship.miningTargetKind) {
       pts.push({ x: s.ship.miningX, y: s.ship.miningY, z: s.ship.miningZ + 4, r: 0.4, g: 0.96, b: 0.95, intensity: 1.25, range: 70 });
     }
+    for (const d of s.drones.slice(0, 2)) {
+      pts.push({ x: d.x, y: d.y, z: 8, r: 1, g: 0.25, b: 0.3, intensity: 0.9, range: 55 });
+    }
     this.flashes.appendTo(pts, 8);
 
     fb.setLights({
@@ -512,7 +520,9 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
       for (const d of s.drones) {
         const bob = s.calm ? 0 : Math.sin(s.t * 0.08 + d.id) * 1.3;
         const tint = d.hitFlash > 0 ? 1.7 : 1.0;
-        fb.drawMeshPose(cam, this.droneMesh, d.x, d.y, d.z + bob, d.heading - Math.PI / 2, 0, Math.sin(s.t * 0.06 + d.id) * 0.18, 1.05 + tint * 0);
+        fb.drawMeshPose(cam, this.droneMesh, d.x, d.y, d.z + bob, d.heading - Math.PI / 2, 0, Math.sin(s.t * 0.06 + d.id) * 0.18, 1.45 + tint * 0);
+        const ringPulse = s.calm ? 0 : Math.sin(s.t * 0.12 + d.id) * 2;
+        this.drawRing3D(cam, d.x, d.y, 0.6, 15 + ringPulse, 0.75, 255, 70, 84, 130);
         if (d.telegraphT > 0) {
           const pulse = d.telegraphT > 38 && (s.t & 2) === 0;
           fb.drawRibbon(cam, d.x, d.y, d.z + 2, s.ship.x, s.ship.y, s.ship.z + 2, pulse ? 0.9 : 0.45, 255, pulse ? 180 : 66, 78, 210);
@@ -538,6 +548,34 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (!hideBlink) {
       const hoverZ = s.ship.z + (s.calm ? 0 : Math.sin(s.t * 0.09) * 1.1);
       fb.drawMeshPose(cam, this.shipMesh, s.ship.x, s.ship.y, hoverZ, s.ship.heading - Math.PI / 2, s.ship.pitch, s.ship.roll, 1.0);
+    }
+
+    // 7a. Forward targeting cone + lock-on reticle
+    if (s.state === "play") {
+      const firing = s.ship.miningTargetKind !== null;
+      const grace = s.arrivalGrace > 0;
+      const cr = grace ? 120 : firing ? 255 : 66;
+      const cg = grace ? 132 : firing ? 216 : 227;
+      const cb = grace ? 158 : firing ? 90 : 208;
+      const reach = s.laserReach;
+      const ox = s.ship.x;
+      const oy = s.ship.y;
+      const oz = s.ship.z + 1.5;
+      const h = s.ship.heading;
+      for (const sign of [-1, 1]) {
+        const a = h + sign * CONE_HALF;
+        fb.drawRibbon(cam, ox + Math.cos(a) * 12, oy + Math.sin(a) * 12, oz, ox + Math.cos(a) * reach, oy + Math.sin(a) * reach, oz, 0.35, cr, cg, cb, 60);
+      }
+      const arcSegs = 6;
+      for (let i = 0; i < arcSegs; i++) {
+        const a0 = h - CONE_HALF + (i / arcSegs) * CONE_HALF * 2;
+        const a1 = h - CONE_HALF + ((i + 1) / arcSegs) * CONE_HALF * 2;
+        fb.drawRibbon(cam, ox + Math.cos(a0) * reach, oy + Math.sin(a0) * reach, oz, ox + Math.cos(a1) * reach, oy + Math.sin(a1) * reach, oz, 0.3, cr, cg, cb, 50);
+      }
+      if (s.ship.lockKind && s.ship.lockT < LOCK_FRAMES && !grace) {
+        const k = s.ship.lockT / LOCK_FRAMES;
+        this.drawRing3D(cam, s.ship.miningX, s.ship.miningY, s.ship.miningZ, 22 - 10 * k, 0.8, 255, 232, 130, 190);
+      }
     }
 
     // 7. Auto-Mining Laser Beam, EMP Pulse Ring, and 3D Hyperspace Tunnel
@@ -637,9 +675,10 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
-    // Label the asteroid currently being mined + off-screen directional pips
-    if (s.ship.miningTargetKind === "asteroid" && s.ship.miningTargetId !== null) {
-      const rock = s.asteroids.find((a) => a.id === s.ship.miningTargetId);
+    // Label the asteroid currently being locked or mined
+    const labelId = s.ship.miningTargetKind === "asteroid" ? s.ship.miningTargetId : s.ship.lockKind === "asteroid" ? s.ship.lockId : null;
+    if (labelId !== null && s.arrivalGrace <= 0) {
+      const rock = s.asteroids.find((a) => a.id === labelId);
       if (rock) {
         const pt = worldToScreen(cam, rock.x, rock.y, rock.z + 15, this.W, this.H, this.fb.w, this.fb.h);
         if (pt && pt.y > 32 && pt.y < this.H - 42) {
@@ -651,10 +690,13 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
           this.rect(bx, by, bw, 11, INK, 0.85);
           this.strokeRect(bx, by, bw, 11, spec.color, 0.9);
           this.text(label, bx + 4, by + 2, spec.color, 1, null);
-          this.bar(bx + 2, by + 9, bw - 4, 1, clamp(rock.hp / rock.maxHp, 0, 1), spec.color, "#1d263d");
+          const locking = s.ship.miningTargetKind === null;
+          this.bar(bx + 2, by + 9, bw - 4, 1, locking ? clamp(s.ship.lockT / LOCK_FRAMES, 0, 1) : clamp(rock.hp / rock.maxHp, 0, 1), locking ? "#ffffff" : spec.color, "#1d263d");
         }
       }
     }
+
+    this.drawScanAndEnemyMarkers(cam);
 
     // Floating score / status popups
     for (const f of s.floaters) {
@@ -677,6 +719,196 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
+  private strokeEllipse(cx: number, cy: number, rx: number, ry: number, color: string, alpha: number): void {
+    const n = 22;
+    for (let i = 0; i < n; i++) {
+      const a0 = (i / n) * Math.PI * 2;
+      const a1 = ((i + 1) / n) * Math.PI * 2;
+      this.line(cx + Math.cos(a0) * rx, cy + Math.sin(a0) * ry, cx + Math.cos(a1) * rx, cy + Math.sin(a1) * ry, color, alpha);
+    }
+  }
+
+  private diamond(x: number, y: number, r: number, color: string, alpha: number, filled: boolean): void {
+    this.line(x, y - r, x + r, y, color, alpha);
+    this.line(x + r, y, x, y + r, color, alpha);
+    this.line(x, y + r, x - r, y, color, alpha);
+    this.line(x - r, y, x, y - r, color, alpha);
+    if (filled) this.rect(x - 1, y - 1, 3, 3, color, alpha);
+  }
+
+  /**
+   * Holographic dome radar (bottom centre): heading-up, squashed rings, the forward targeting cone as a wedge,
+   * asteroids by crystal tier, pirate drones as pulsing red diamonds. A PULSE scan widens it to the whole belt.
+   */
+  private drawRadar(): void {
+    const s = this.sim;
+    if (s.state !== "play" || s.showMap || s.showShip || s.showStation) return;
+    const rr = s.radarRect();
+    const r = rr.w / 2;
+    const ry = r * 0.58;
+    const cx = rr.x + r;
+    const cy = rr.y + rr.h - Math.round(ry) - 1;
+    const scanning = s.scanT > 0;
+    const range = scanning ? BELT_R : RADAR_RANGE;
+    const ship = s.ship;
+    const cosH = Math.cos(ship.heading);
+    const sinH = Math.sin(ship.heading);
+
+    // Disc backdrop, rings and dome arc
+    for (let dy = -Math.round(ry); dy <= Math.round(ry); dy++) {
+      const half = r * Math.sqrt(Math.max(0, 1 - (dy / ry) * (dy / ry)));
+      this.rect(Math.round(cx - half), cy + dy, Math.round(half * 2), 1, "#08142a", 0.7);
+    }
+    const ringCol = scanning ? "#42f0ff" : "#2a6a86";
+    this.strokeEllipse(cx, cy, r, ry, ringCol, 0.9);
+    this.strokeEllipse(cx, cy, r * 0.66, ry * 0.66, "#1f5068", 0.7);
+    this.strokeEllipse(cx, cy, r * 0.33, ry * 0.33, "#1f5068", 0.6);
+    const domeSegs = 14;
+    for (let i = 0; i < domeSegs; i++) {
+      const a0 = (i / domeSegs) * Math.PI;
+      const a1 = ((i + 1) / domeSegs) * Math.PI;
+      this.line(cx + Math.cos(a0) * r, cy - Math.sin(a0) * r * 0.95, cx + Math.cos(a1) * r, cy - Math.sin(a1) * r * 0.95, "#42e3d0", 0.4);
+    }
+
+    // Forward targeting cone wedge: gold while the beam is firing
+    const firing = ship.miningTargetKind !== null;
+    const coneCol = s.arrivalGrace > 0 ? "#78849e" : firing ? "#ffd84d" : "#42e3d0";
+    const ex = Math.sin(CONE_HALF) * r;
+    const ey = Math.cos(CONE_HALF) * ry;
+    this.line(cx, cy, cx - ex, cy - ey, coneCol, 0.9);
+    this.line(cx, cy, cx + ex, cy - ey, coneCol, 0.9);
+    const wedgeSegs = 6;
+    for (let i = 0; i < wedgeSegs; i++) {
+      const a0 = -CONE_HALF + (i / wedgeSegs) * CONE_HALF * 2;
+      const a1 = -CONE_HALF + ((i + 1) / wedgeSegs) * CONE_HALF * 2;
+      this.line(cx + Math.sin(a0) * r, cy - Math.cos(a0) * ry, cx + Math.sin(a1) * r, cy - Math.cos(a1) * ry, coneCol, 0.6);
+    }
+
+    const toRadar = (wx: number, wy: number): { x: number; y: number; far: boolean } => {
+      const dx = wx - ship.x;
+      const dy = wy - ship.y;
+      const fwd = dx * cosH + dy * sinH;
+      const right = dx * sinH - dy * cosH;
+      let nx = right / range;
+      let ny = fwd / range;
+      const len = Math.hypot(nx, ny);
+      const far = len > 1;
+      if (far) {
+        nx /= len;
+        ny /= len;
+      }
+      return { x: Math.round(cx + nx * r), y: Math.round(cy - ny * ry), far };
+    };
+
+    // Beacon
+    const bp = toRadar(0, 0);
+    this.strokeRect(bp.x - 1, bp.y - 1, 3, 3, "#42e3d0", bp.far ? 0.5 : 1);
+
+    // Asteroids (in range, or all of them while a scan is active)
+    for (const a of s.asteroids) {
+      const p = toRadar(a.x, a.y);
+      if (p.far && !scanning) continue;
+      const col = CRYSTAL_TIERS[a.tier].color;
+      if (a.taskTitle) this.rect(p.x - 1, p.y - 1, 3, 3, col);
+      else this.rect(p.x, p.y, 2, 2, col, 0.8);
+    }
+    // Shards and enemy bolts
+    for (const sh of s.shards) {
+      const p = toRadar(sh.x, sh.y);
+      if (!p.far) this.px(p.x, p.y, "#ffffff", 1, 0.8);
+    }
+    for (const b of s.bolts) {
+      const p = toRadar(b.x, b.y);
+      if (!p.far) this.px(p.x, p.y, "#ff7a6a", 1, 1);
+    }
+    // Drones always on top, in red, even outside range (clamped to the rim)
+    const pulse = s.calm || ((s.t >> 3) & 1) === 0;
+    for (const d of s.drones) {
+      const p = toRadar(d.x, d.y);
+      const col = pulse ? "#ff4a5c" : "#ff9a8a";
+      if (p.far) this.rect(p.x, p.y, 2, 2, col, 0.7);
+      else {
+        this.rect(p.x - 1, p.y, 3, 1, col);
+        this.rect(p.x, p.y - 1, 1, 3, col);
+      }
+    }
+
+    // Ship marker at the centre
+    this.rect(cx, cy - 3, 1, 1, "#ffffff");
+    this.rect(cx - 1, cy - 2, 3, 1, "#ffffff");
+    this.rect(cx - 2, cy - 1, 5, 1, "#ffffff");
+  }
+
+  /** PULSE scan markers on every asteroid, plus red brackets, distance and edge pointers for pirate drones. */
+  private drawScanAndEnemyMarkers(cam: Cam3D): void {
+    const s = this.sim;
+    const top = 34;
+    const bot = this.H - 64;
+    const left = 10;
+    const right = this.W - 10;
+    const proj = (x: number, y: number, z: number) => worldToScreen(cam, x, y, z, this.W, this.H, this.fb.w, this.fb.h);
+
+    if (s.scanT > 0) {
+      const fade = s.scanT < 60 ? s.scanT / 60 : 1;
+      const nearest = s.asteroids
+        .filter((a) => a.taskTitle)
+        .sort((a, b) => Math.hypot(a.x - s.ship.x, a.y - s.ship.y) - Math.hypot(b.x - s.ship.x, b.y - s.ship.y))
+        .slice(0, 3)
+        .map((a) => a.id);
+      for (const a of s.asteroids) {
+        const pt = proj(a.x, a.y, a.z + 16);
+        if (!pt) continue;
+        const inside = pt.x >= left && pt.x <= right && pt.y >= top && pt.y <= bot;
+        const x = clamp(Math.round(pt.x), left, right);
+        const y = clamp(Math.round(pt.y), top, bot);
+        const spec = CRYSTAL_TIERS[a.tier];
+        this.diamond(x, y, inside ? 4 : 3, spec.color, 0.9 * fade, inside);
+        if (inside && a.taskTitle && nearest.includes(a.id)) {
+          this.textC(PixelPainter.clip(a.taskTitle, 10), x, y + 6, spec.color, 1, INK);
+        }
+      }
+    }
+
+    let nearestDrone: (typeof s.drones)[number] | null = null;
+    let nearestD = Infinity;
+    for (const d of s.drones) {
+      const dd = Math.hypot(d.x - s.ship.x, d.y - s.ship.y);
+      if (dd < nearestD) {
+        nearestD = dd;
+        nearestDrone = d;
+      }
+    }
+    const pulse = s.calm || ((s.t >> 3) & 1) === 0;
+    const col = pulse ? "#ff5a67" : "#ff9e8a";
+    for (const d of s.drones) {
+      const dist = Math.round(Math.hypot(d.x - s.ship.x, d.y - s.ship.y));
+      const pt = proj(d.x, d.y, d.z + 4);
+      if (!pt) continue;
+      const inside = pt.x >= left && pt.x <= right && pt.y >= top && pt.y <= bot;
+      const x = clamp(Math.round(pt.x), left, right);
+      const y = clamp(Math.round(pt.y), top, bot);
+      if (inside) {
+        const half = 9;
+        const l = 4;
+        this.rect(x - half, y - half, l, 1, col);
+        this.rect(x - half, y - half, 1, l, col);
+        this.rect(x + half - l + 1, y - half, l, 1, col);
+        this.rect(x + half, y - half, 1, l, col);
+        this.rect(x - half, y + half, l, 1, col);
+        this.rect(x - half, y + half - l + 1, 1, l, col);
+        this.rect(x + half - l + 1, y + half, l, 1, col);
+        this.rect(x + half, y + half - l + 1, 1, l, col);
+        this.textC(`${dist}`, x, y + half + 3, col, 1, INK);
+        if (d === nearestDrone && dist < 140) {
+          this.textC(PixelPainter.clip(d.title, 14), x, y - half - 8, col, 1, INK);
+        }
+      } else {
+        this.diamond(x, y, 4, col, 1, true);
+        this.textC(`${dist}`, x, y + 6, col, 1, INK);
+      }
+    }
+  }
+
   private drawActionControls(): void {
     const s = this.sim;
     if (s.state !== "play" || s.showMap || s.showShip || s.showStation) return;
@@ -695,11 +927,21 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
       subLabel: ready ? (s.inputMode === "pointer" ? "SPC" : null) : `${Math.round(pulsePct * 100)}%`,
     });
 
+    this.drawRadar();
+
+    // Weapons spooling notice after arriving in a system (beam locked out while you get your bearings)
+    if (s.arrivalGrace > 0) {
+      const f = hudFrame(s.hud, this.W, this.H);
+      const label = "WEAPONS SPOOLING";
+      this.text(label, f.top.lx, f.top.y + 33, "#ffd84d", 1, INK);
+      this.bar(f.top.lx, f.top.y + 41, textWidth(label), 2, 1 - s.arrivalGrace / ARRIVAL_GRACE, "#ffd84d", "#172038");
+    }
+
     // Always-visible Station Trade button when docked inside the Relay Beacon ring
     const stBtn = s.stationBtnRect();
     if (stBtn) {
       const val = s.stationCargoValue();
-      this.actionPill(stBtn, "STATION TRADE", val > 0 ? `SELL +${val} CR` : "MARKET · UPGRADES", {
+      this.actionPill(stBtn, "STATION TRADE", val > 0 ? `SELL +${val} CR` : "MARKET", {
         bg: "#164e63",
         border: "#42e3d0",
         fg: "#fff2a0",

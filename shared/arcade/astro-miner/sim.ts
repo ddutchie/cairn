@@ -56,6 +56,14 @@ export const BEACON_DOCK_R = 58;
 export const PULSE_MAX_CD = 210;
 export const PULSE_RADIUS = 115;
 export const WARP_DURATION = 114;
+/** Half-angle (rad, ~40°) of the forward mining/combat cone, and frames a target must be held to lock. */
+export const CONE_HALF = 0.7;
+export const LOCK_FRAMES = 18;
+/** Frames after arriving in a system before the beam can lock, so you can get your bearings. */
+export const ARRIVAL_GRACE = 150;
+/** Radar range (world units) normally, and how long a PULSE scan reveals the whole belt. */
+export const RADAR_RANGE = 170;
+export const SCAN_FRAMES = 420;
 
 export interface StarSystem {
   index: number;
@@ -187,6 +195,10 @@ export interface ShipState {
   miningX: number;
   miningY: number;
   miningZ: number;
+  /** Forward-cone lock-on: the candidate target and frames held on it (beam fires at LOCK_FRAMES). */
+  lockKind: "asteroid" | "drone" | null;
+  lockId: number | null;
+  lockT: number;
   thrusting: boolean;
 }
 
@@ -255,6 +267,12 @@ export class AstroMinerSim {
   warpSwapped = false;
   warpOriginX = 0;
   warpOriginY = 0;
+  /** Completed warps this run; drives difficulty. */
+  jumps = 0;
+  /** Frames left on the arrival grace (beam locked out, drones holding fire). */
+  arrivalGrace = 0;
+  /** Frames left on a PULSE scan (radar shows the whole belt, markers on every asteroid). */
+  scanT = 0;
 
   readonly events: string[] = [];
   readonly cleared: string[] = [];
@@ -379,6 +397,9 @@ export class AstroMinerSim {
       miningX: 0,
       miningY: 0,
       miningZ: 0,
+      lockKind: null,
+      lockId: null,
+      lockT: 0,
       thrusting: false,
     };
   }
@@ -388,6 +409,8 @@ export class AstroMinerSim {
     this.score = 0;
     this.credits = 0;
     this.sectorLoop = 1;
+    this.jumps = 0;
+    this.scanT = 0;
     this.warpCharge = 0;
     this.warpT = 0;
     this.showMap = false;
@@ -515,6 +538,11 @@ export class AstroMinerSim {
     this.drones = [];
     this.bolts = [];
     this.pulseWave = null;
+    this.arrivalGrace = ARRIVAL_GRACE;
+    this.scanT = 0;
+    this.ship.lockKind = null;
+    this.ship.lockId = null;
+    this.ship.lockT = 0;
 
     const openTasks = sys.tasks.filter((t) => !t.overdue);
     const overdueTasks = sys.tasks.filter((t) => t.overdue);
@@ -543,7 +571,7 @@ export class AstroMinerSim {
       for (let attempt = 0; attempt < 24; attempt++) {
         ax = Math.cos(angle) * orbR;
         ay = Math.sin(angle) * orbR;
-        if (Math.hypot(ax - this.ship.x, ay - this.ship.y) > 46 && !placed.some((p) => Math.hypot(p.x - ax, p.y - ay) < 42)) {
+        if (Math.hypot(ax - this.ship.x, ay - this.ship.y) > 95 && !placed.some((p) => Math.hypot(p.x - ax, p.y - ay) < 42)) {
           break;
         }
         angle += 0.57;
@@ -551,7 +579,7 @@ export class AstroMinerSim {
       }
       placed.push({ x: ax, y: ay, r: 16 });
       const radius = tier === "gold" ? 15 : tier === "amethyst" || tier === "ruby" ? 14.5 : 13;
-      const maxHp = tier === "amethyst" ? 3.8 : tier === "ruby" ? 3.3 : tier === "gold" ? 3.4 : tier === "sapphire" ? 2.7 : 2.1;
+      const maxHp = (tier === "amethyst" ? 3.8 : tier === "ruby" ? 3.3 : tier === "gold" ? 3.4 : tier === "sapphire" ? 2.7 : 2.1) * (1 + 0.1 * this.jumps);
       this.asteroids.push({
         id: this.nextEntityId++,
         x: ax,
@@ -577,12 +605,12 @@ export class AstroMinerSim {
     const droneTargets = overdueTasks.length > 0
       ? overdueTasks.slice(0, 3)
       : [{ title: `BELT PATROL ${this.sectorLoop}`, overdue: true, priority: "medium" as const, dueMin: -60 }];
-    const droneCount = Math.min(3, droneTargets.length + (this.sectorLoop > 1 ? 1 : 0));
+    const droneCount = Math.min(5, droneTargets.length + Math.floor(this.jumps / 2) + (this.sectorLoop > 1 ? 1 : 0));
     for (let i = 0; i < droneCount; i++) {
       const ang = (i / Math.max(1, droneCount)) * Math.PI * 2 + 0.9;
       const dist = 165 + i * 38;
       const task = droneTargets[i % droneTargets.length]!;
-      const maxHp = 2 + Math.min(2, this.sectorLoop - 1);
+      const maxHp = 2 + Math.floor(this.jumps / 2) + Math.min(2, this.sectorLoop - 1);
       this.drones.push({
         id: this.nextEntityId++,
         title: fontSafe(task.title) || "PIRATE RAIDER",
@@ -595,7 +623,7 @@ export class AstroMinerSim {
         hp: maxHp,
         maxHp,
         orbitDir: i % 2 === 0 ? 1 : -1,
-        lockDelay: 170 + i * 50,
+        lockDelay: ARRIVAL_GRACE + 120 + i * 40,
         telegraphT: 0,
         fireCd: 45,
         hitFlash: 0,
@@ -769,14 +797,27 @@ export class AstroMinerSim {
     return { x: rx - r, y, w: r, h: r };
   }
 
+  /** Dome radar, bottom centre: bounding box of the dome (width = 2r). Never overlaps the buttons or comms box. */
+  radarRect(): Rect {
+    const f = hudFrame(this.hud, this.W, this.H);
+    const r = this.W < 250 ? 30 : 34;
+    const cx = Math.round((Math.max(f.content.lx, f.bottom.lx) + Math.min(f.content.rx, f.bottom.rx)) / 2);
+    const h = Math.round(r * 0.58 * 2 + r * 0.5);
+    const bottom = this.comms ? this.commsBoxRect().y - 3 : f.bottom.y - 2;
+    return { x: cx - r, y: bottom - h, w: r * 2, h };
+  }
+
+  /** Width left for the left-side button stack, between the safe left edge and the radar. */
+  private leftStackWidth(lx: number): number {
+    return Math.max(70, Math.min(152, this.radarRect().x - 4 - lx));
+  }
+
   ctaBtnRect(): Rect | null {
     if (this.state !== "play" || this.showMap || this.showShip || this.showStation) return null;
     const f = hudFrame(this.hud, this.W, this.H);
-    const pulse = this.pulseBtnRect();
     const lx = Math.max(f.content.lx, f.bottom.lx) + 2;
-    const maxW = Math.max(88, Math.min(152, pulse.x - 8 - lx));
     const baseY = this.comms ? this.commsBoxRect().y - 28 : f.bottom.y - 22;
-    return { x: lx, y: baseY, w: maxW, h: 20 };
+    return { x: lx, y: baseY, w: this.leftStackWidth(lx), h: 20 };
   }
 
   stationBtnRect(): Rect | null {
@@ -784,13 +825,11 @@ export class AstroMinerSim {
       return null;
     }
     const f = hudFrame(this.hud, this.W, this.H);
-    const pulse = this.pulseBtnRect();
     const lx = Math.max(f.content.lx, f.bottom.lx) + 2;
-    const maxW = Math.max(88, Math.min(152, pulse.x - 8 - lx));
     const hasCta = this.ctaInfo() !== null;
     const baseBot = this.comms ? this.commsBoxRect().y - 28 : f.bottom.y - 22;
     const y = hasCta ? baseBot - 24 : baseBot;
-    return { x: lx, y, w: maxW, h: 20 };
+    return { x: lx, y, w: this.leftStackWidth(lx), h: 20 };
   }
 
   ctaInfo(): { kind: "repair" | "warp"; label: string; subLabel: string | null; key?: SubsystemKey } | null {
@@ -918,13 +957,15 @@ export class AstroMinerSim {
     if (this.state !== "play" || this.ship.pulseCd > 0) return false;
     this.ship.pulseCd = PULSE_MAX_CD;
     this.ship.magnetBoostT = 95;
+    this.scanT = SCAN_FRAMES;
     this.pulseWave = { x: this.ship.x, y: this.ship.y, r: 10, maxR: PULSE_RADIUS, age: 0, maxAge: 20 };
     this.vfxCues.push({ kind: "pulse", x: this.ship.x, y: this.ship.y, z: 3, rgb: [92, 238, 255] });
     this.events.push("pulse");
+    this.events.push("scan");
 
-    for (const a of this.asteroids) {
-      if (Math.hypot(a.x - this.ship.x, a.y - this.ship.y) <= PULSE_RADIUS + a.radius) {
-        this.damageAsteroid(a, 1.85);
+    for (const a of [...this.asteroids]) {
+      if (Math.hypot(a.x - this.ship.x, a.y - this.ship.y) <= 60 + a.radius) {
+        this.damageAsteroid(a, 0.5);
       }
     }
     for (const d of this.drones) {
@@ -1420,6 +1461,7 @@ export class AstroMinerSim {
           }
           if (u >= 0.58) {
             this.warpSwapped = true;
+            this.jumps++;
             if (this.warpTarget === 0 && this.systems.every((s) => s.clearedSystem)) {
               this.sectorLoop++;
               for (const sys of this.systems) {
@@ -1490,6 +1532,8 @@ export class AstroMinerSim {
     if (s.invuln > 0) s.invuln--;
     if (s.pulseCd > 0) s.pulseCd--;
     if (s.magnetBoostT > 0) s.magnetBoostT--;
+    if (this.scanT > 0) this.scanT--;
+    if (this.arrivalGrace > 0) this.arrivalGrace--;
 
     // Movement (combine keyboard axes and drag stick)
     const kv = this.keys.vector();
@@ -1638,14 +1682,49 @@ export class AstroMinerSim {
     this.ship.roll = Math.sin(this.t * 0.03) * 0.14;
   }
 
+  /** Smallest absolute angle between two headings. */
+  private angDiff(a: number, b: number): number {
+    let d = a - b;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return Math.abs(d);
+  }
+
+  /** True when a target of `rad` at (x, y) falls inside the ship's forward cone. */
+  inCone(x: number, y: number, rad: number): boolean {
+    const s = this.ship;
+    const dx = x - s.x;
+    const dy = y - s.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 0.01) return true;
+    return this.angDiff(Math.atan2(dy, dx), s.heading) <= CONE_HALF + Math.atan2(rad, d);
+  }
+
+  get laserReach(): number {
+    return MINE_RANGE + (this.upgrades.laser - 1) * 8;
+  }
+
   private stepMiningAndCombat(): void {
     const s = this.ship;
-    const reach = MINE_RANGE + (this.upgrades.laser - 1) * 10;
+    const reach = this.laserReach;
+
+    const dropLock = (): void => {
+      s.lockKind = null;
+      s.lockId = null;
+      s.lockT = 0;
+      s.miningTargetKind = null;
+      s.miningTargetId = null;
+    };
+    if (this.arrivalGrace > 0) {
+      dropLock();
+      return;
+    }
+
     let bestRock: Asteroid | null = null;
     let bestRockD = reach;
     for (const a of this.asteroids) {
       const d = Math.hypot(a.x - s.x, a.y - s.y) - a.radius;
-      if (d < bestRockD) {
+      if (d < bestRockD && this.inCone(a.x, a.y, a.radius)) {
         bestRockD = d;
         bestRock = a;
       }
@@ -1655,44 +1734,60 @@ export class AstroMinerSim {
     let bestDroneD = reach - 4;
     for (const dr of this.drones) {
       const d = Math.hypot(dr.x - s.x, dr.y - s.y);
-      if (d < bestDroneD) {
+      if (d < bestDroneD && this.inCone(dr.x, dr.y, 10)) {
         bestDroneD = d;
         bestDrone = dr;
       }
     }
 
-    const laserMult = 1 + (this.upgrades.laser - 1) * 0.35;
+    const laserMult = 1 + (this.upgrades.laser - 1) * 0.25;
     const laserDmg = (this.systemsStatus.laser.damaged ? 0.034 : 0.072) * laserMult;
 
-    // Prefer engaging a very close threatening drone, otherwise nearest crystal asteroid
-    if (bestDrone && (!bestRock || bestDroneD < bestRockD + 8)) {
-      s.miningTargetKind = "drone";
-      s.miningTargetId = bestDrone.id;
-      s.miningX = bestDrone.x;
-      s.miningY = bestDrone.y;
-      s.miningZ = bestDrone.z + 2;
-      this.damageDrone(bestDrone, laserDmg * 0.6);
+    // Prefer a threatening drone that is very close, otherwise the nearest crystal asteroid in the cone
+    const pickDrone = bestDrone !== null && (bestRock === null || bestDroneD < bestRockD + 8);
+    const kind: "asteroid" | "drone" | null = pickDrone ? "drone" : bestRock ? "asteroid" : null;
+    const id = pickDrone ? bestDrone!.id : bestRock ? bestRock.id : null;
+    if (kind === null || id === null) {
+      dropLock();
+      return;
+    }
+
+    if (s.lockKind === kind && s.lockId === id) s.lockT++;
+    else {
+      s.lockKind = kind;
+      s.lockId = id;
+      s.lockT = 0;
+    }
+    if (pickDrone) {
+      s.miningX = bestDrone!.x;
+      s.miningY = bestDrone!.y;
+      s.miningZ = bestDrone!.z + 2;
+    } else {
+      s.miningX = bestRock!.x;
+      s.miningY = bestRock!.y;
+      s.miningZ = bestRock!.z + 3;
+    }
+    if (s.lockT < LOCK_FRAMES) {
+      s.miningTargetKind = null;
+      s.miningTargetId = null;
+      return;
+    }
+
+    s.miningTargetKind = kind;
+    s.miningTargetId = id;
+    if (pickDrone) {
+      this.damageDrone(bestDrone!, laserDmg * 0.6);
       if (this.t % 6 === 0) {
-        this.vfxCues.push({ kind: "laser-spark", x: bestDrone.x, y: bestDrone.y, z: bestDrone.z + 2, rgb: [255, 110, 110] });
+        this.vfxCues.push({ kind: "laser-spark", x: s.miningX, y: s.miningY, z: s.miningZ, rgb: [255, 110, 110] });
       }
-      return;
-    }
-
-    if (bestRock) {
-      s.miningTargetKind = "asteroid";
-      s.miningTargetId = bestRock.id;
-      s.miningX = bestRock.x;
-      s.miningY = bestRock.y;
-      s.miningZ = bestRock.z + 3;
-      this.damageAsteroid(bestRock, laserDmg);
+    } else {
+      const rock = bestRock!;
+      const rgb = CRYSTAL_TIERS[rock.tier].rgb;
+      this.damageAsteroid(rock, laserDmg);
       if (this.t % 5 === 0) {
-        this.vfxCues.push({ kind: "laser-spark", x: bestRock.x, y: bestRock.y, z: bestRock.z + 4, rgb: CRYSTAL_TIERS[bestRock.tier].rgb });
+        this.vfxCues.push({ kind: "laser-spark", x: rock.x, y: rock.y, z: rock.z + 4, rgb });
       }
-      return;
     }
-
-    s.miningTargetKind = null;
-    s.miningTargetId = null;
   }
 
   private damageAsteroid(a: Asteroid, dmg: number): void {
@@ -1838,7 +1933,7 @@ export class AstroMinerSim {
           d.telegraphT++;
           if (d.telegraphT >= 55) {
             d.telegraphT = 0;
-            d.fireCd = 115;
+            d.fireCd = Math.max(70, 115 - this.jumps * 8);
             this.bolts.push({
               x: d.x + ux * 8,
               y: d.y + uy * 8,

@@ -139,6 +139,7 @@ export const SOUNDS: Record<string, Tone[]> = {
   spot: TICK,
   // Astro Miner
   pulse: [tone("triangle", 620, 0.22, 0.25, 0, 180), tone("noise", 1200, 0.14, 0.16, 0, 320)],
+  scan: [tone("triangle", 330, 0.3, 0.18, 0, 1320), tone("square", 1320, 0.08, 0.1, 0.32)],
   warp: [
     tone("triangle", 110, 0.34, 0.22, 0, 440),
     tone("sawtooth", 220, 0.56, 0.24, 0.26, 1240),
@@ -259,6 +260,7 @@ export const HAPTICS: Record<string, HapticKind> = {
   spot: "selection",
   // Astro Miner
   pulse: "impactHeavy",
+  scan: "impactMedium",
   warp: "success",
   comms: "selection",
   repair: "impactMedium",
