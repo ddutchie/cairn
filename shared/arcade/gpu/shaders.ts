@@ -321,11 +321,57 @@ uniform float uTime;
 uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
+uniform float uHasPtShadow;
+uniform float uPtShadowRange;
+uniform sampler2D uPtShadowMap;
 layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 
 float unpackDepth(vec2 rg) {
   return rg.r + rg.g * (1.0 / 255.0);
+}
+
+float samplePtShadow(vec3 wp, vec3 n) {
+  if (uHasPtShadow < 0.5) return 1.0;
+  vec3 v = (wp + n * 1.1) - uPtPos[0];
+  float dist = length(v);
+  if (dist < 11.5 || dist >= uPtShadowRange) return 1.0;
+  float ax = abs(v.x), ay = abs(v.y);
+  vec2 tile;
+  float uCoord, vCoord;
+  if (ax >= ay) {
+    if (v.x >= 0.0) {
+      tile = vec2(0.0, 0.0);
+      uCoord = v.y / ax;
+      vCoord = v.z / ax;
+    } else {
+      tile = vec2(0.5, 0.0);
+      uCoord = -v.y / ax;
+      vCoord = v.z / ax;
+    }
+  } else {
+    if (v.y >= 0.0) {
+      tile = vec2(0.0, 0.5);
+      uCoord = -v.x / ay;
+      vCoord = v.z / ay;
+    } else {
+      tile = vec2(0.5, 0.5);
+      uCoord = v.x / ay;
+      vCoord = v.z / ay;
+    }
+  }
+  if (abs(vCoord) >= 0.98) return 1.0;
+  vec2 localUv = clamp(vec2(uCoord, vCoord) * 0.5 + 0.5, 0.015, 0.985);
+  vec2 baseUv = tile + localUv * 0.5;
+  float cur = dist / uPtShadowRange;
+  float bias = 0.014;
+  float t = 1.0 / 512.0;
+  float vis = 0.0;
+  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2(-t, -t)).rg)) ? 1.0 : 0.0;
+  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2( t, -t)).rg)) ? 1.0 : 0.0;
+  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2(-t,  t)).rg)) ? 1.0 : 0.0;
+  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2( t,  t)).rg)) ? 1.0 : 0.0;
+  return vis * 0.25;
 }
 
 float sampleShadow(vec3 wp, vec3 n) {
@@ -379,7 +425,8 @@ void main() {
       float atten = uPtPrm[i].x * u * sqrt(u);
       if (atten <= 0.001) continue;
       float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
-      acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd));
+      float ptVis = i == 0 ? mix(0.22, 1.0, samplePtShadow(vWorldPos, n)) : 1.0;
+      acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd) * ptVis);
     }
     float h = n.z * 0.5 + 0.5;
     vec3 amb = mix(uGround, uAmbient, h);
@@ -529,6 +576,41 @@ in float vDepth;
 out vec4 oCol;
 void main() {
   float d = clamp(vDepth, 0.0, 1.0);
+  float hi = floor(d * 255.0) * (1.0 / 255.0);
+  float lo = fract(d * 255.0);
+  oCol = vec4(hi, lo, 0.0, 1.0);
+}
+`;
+
+// Phase 3b: 4-face horizontal point-light shadow atlas (16-bit RG linear distance)
+const PT_SHADOW_VS = `#version 300 es
+in vec3 aPos;
+uniform vec3 uPtOrigin;
+uniform vec3 uFaceRight;
+uniform vec3 uFaceUp;
+uniform vec3 uFaceFwd;
+uniform float uPtNear;
+uniform float uPtFar;
+out vec3 vRel;
+void main() {
+  vec3 v = aPos - uPtOrigin;
+  vRel = v;
+  float x = dot(v, uFaceRight);
+  float y = dot(v, uFaceUp);
+  float z = dot(v, uFaceFwd);
+  float zn = (uPtFar + uPtNear) / (uPtFar - uPtNear);
+  float zc = (-2.0 * uPtFar * uPtNear) / (uPtFar - uPtNear);
+  gl_Position = vec4(x, y, z * zn + zc, z);
+}
+`;
+
+const PT_SHADOW_FS = `#version 300 es
+precision highp float;
+in vec3 vRel;
+uniform float uPtFar;
+out vec4 oCol;
+void main() {
+  float d = clamp(length(vRel) / uPtFar, 0.0, 1.0);
   float hi = floor(d * 255.0) * (1.0 / 255.0);
   float lo = fract(d * 255.0);
   oCol = vec4(hi, lo, 0.0, 1.0);
@@ -691,15 +773,23 @@ export function makePortRenderer(
   link(skyProg, "sky");
 
   let shadowProg: GLProgram | null = null;
+  let ptShadowProg: GLProgram | null = null;
   let blurProg: GLProgram | null = null;
   let compProg: GLProgram | null = null;
   let shadowPosLoc = -1;
+  let ptShadowPosLoc = -1;
   if (wantEnhanced) {
     shadowProg = gl.createProgram()!;
     compileInto(shadowProg, gl.VERTEX_SHADER, SHADOW_VS, "shadow vs");
     compileInto(shadowProg, gl.FRAGMENT_SHADER, SHADOW_FS, "shadow fs");
     link(shadowProg, "shadow");
     shadowPosLoc = gl.getAttribLocation(shadowProg, "aPos");
+
+    ptShadowProg = gl.createProgram()!;
+    compileInto(ptShadowProg, gl.VERTEX_SHADER, PT_SHADOW_VS, "pt shadow vs");
+    compileInto(ptShadowProg, gl.FRAGMENT_SHADER, PT_SHADOW_FS, "pt shadow fs");
+    link(ptShadowProg, "pt shadow");
+    ptShadowPosLoc = gl.getAttribLocation(ptShadowProg, "aPos");
 
     blurProg = gl.createProgram()!;
     compileInto(blurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "blur vs");
@@ -726,6 +816,8 @@ export function makePortRenderer(
   let lastSunDir: [number, number, number] = [0, 0, 1];
   let lastSunCol: [number, number, number] = [0, 0, 0];
   let hasShadow = false;
+  let hasPtShadow = false;
+  let ptShadowRange = 180;
   const lightVP = new Float32Array(16);
 
   // Enhanced FBO targets (allocated lazily on setSize).
@@ -742,6 +834,9 @@ export function makePortRenderer(
   let shadowFbo: GLFramebuffer | null = null;
   let shadowTex: GLTexture | null = null;
   let shadowDepth: GLRenderbuffer | null = null;
+  let ptShadowFbo: GLFramebuffer | null = null;
+  let ptShadowTex: GLTexture | null = null;
+  let ptShadowDepth: GLRenderbuffer | null = null;
 
   const mkTex = (w: number, h: number, filter: GLenum): GLTexture => {
     const t = gl.createTexture()!;
@@ -804,6 +899,17 @@ export function makePortRenderer(
       gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
       gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, SHADOW_SIZE, SHADOW_SIZE);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
+    }
+
+    if (!ptShadowFbo) {
+      ptShadowFbo = gl.createFramebuffer();
+      ptShadowTex = mkTex(SHADOW_SIZE, SHADOW_SIZE, gl.NEAREST);
+      ptShadowDepth = gl.createRenderbuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ptShadowTex, 0);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, ptShadowDepth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, SHADOW_SIZE, SHADOW_SIZE);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, ptShadowDepth);
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -905,6 +1011,7 @@ export function makePortRenderer(
       if (locs[name] >= 0) gl.disableVertexAttribArray(locs[name]);
     }
     if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
+    if (ptShadowPosLoc >= 0) gl.disableVertexAttribArray(ptShadowPosLoc);
   };
   const drawSet = (s: Set) => {
     gl.useProgram(portProg);
@@ -917,43 +1024,118 @@ export function makePortRenderer(
     gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
   };
 
+  const PT_FACES: ReadonlyArray<{
+    qx: number; qy: number;
+    r: [number, number, number]; u: [number, number, number]; f: [number, number, number];
+  }> = [
+    { qx: 0, qy: 0, r: [0, 1, 0], u: [0, 0, 1], f: [1, 0, 0] },
+    { qx: 256, qy: 0, r: [0, -1, 0], u: [0, 0, 1], f: [-1, 0, 0] },
+    { qx: 0, qy: 256, r: [-1, 0, 0], u: [0, 0, 1], f: [0, 1, 0] },
+    { qx: 256, qy: 256, r: [1, 0, 0], u: [0, 0, 1], f: [0, -1, 0] },
+  ];
+
   const renderShadowPass = (streamOnly: boolean) => {
     hasShadow = false;
-    if (!enhancedActive || !shadowProg || !shadowFbo) return;
-    // Find first lit rig with a real sun.
-    let sunRig: RigUniforms | null = null;
-    for (const [, s] of sets) {
-      if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
-      const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
-      if (lum > 0.08 && s.rig.sunDir[2] > 0.08) { sunRig = s.rig; break; }
-    }
-    if (!sunRig) return;
+    hasPtShadow = false;
+    if (!enhancedActive) return;
 
-    buildLightVP(camU, sunRig.sunDir, lightVP);
-    disableAttribs();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
-    gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LESS);
-    gl.depthMask(true);
-    gl.clearColor(1, 1, 1, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.useProgram(shadowProg);
-    gl.uniformMatrix4fv(u(shadowProg, "uLightVP"), false, lightVP);
-    if (shadowPosLoc >= 0) gl.enableVertexAttribArray(shadowPosLoc);
+    // 1. Directional sun shadow pass
+    let sunRig: RigUniforms | null = null;
+    let ptRig: RigUniforms | null = null;
     for (const [, s] of sets) {
       if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
-      gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
-      gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
-      gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
+      if (!sunRig) {
+        const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
+        if (lum > 0.08 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
+      }
+      if (!ptRig && s.rig.pts.length > 0 && s.rig.pts[0].prm[0] > 0.25) {
+        ptRig = s.rig;
+      }
     }
-    if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
-    hasShadow = true;
+
+    if (sunRig && shadowProg && shadowFbo) {
+      buildLightVP(camU, sunRig.sunDir, lightVP);
+      disableAttribs();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(shadowProg);
+      gl.uniformMatrix4fv(u(shadowProg, "uLightVP"), false, lightVP);
+      if (shadowPosLoc >= 0) gl.enableVertexAttribArray(shadowPosLoc);
+      for (const [, s] of sets) {
+        if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
+        gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
+        gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
+      }
+      if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
+      hasShadow = true;
+    }
+
+    // 2. Primary point-light 4-face radial shadow atlas (campfire / track lamp)
+    if (ptRig && ptShadowProg && ptShadowFbo) {
+      const p0 = ptRig.pts[0];
+      const range = p0.prm[1] > 0 ? 1 / p0.prm[1] : 180;
+      ptShadowRange = Math.max(24, range);
+      disableAttribs();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
+      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(ptShadowProg);
+      gl.uniform3f(u(ptShadowProg, "uPtOrigin"), ...p0.pos);
+      gl.uniform1f(u(ptShadowProg, "uPtNear"), 11.0);
+      gl.uniform1f(u(ptShadowProg, "uPtFar"), ptShadowRange);
+      if (ptShadowPosLoc >= 0) gl.enableVertexAttribArray(ptShadowPosLoc);
+      for (const face of PT_FACES) {
+        gl.viewport(face.qx, face.qy, 256, 256);
+        gl.uniform3f(u(ptShadowProg, "uFaceRight"), ...face.r);
+        gl.uniform3f(u(ptShadowProg, "uFaceUp"), ...face.u);
+        gl.uniform3f(u(ptShadowProg, "uFaceFwd"), ...face.f);
+        for (const [, s] of sets) {
+          if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
+          gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
+          gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
+          gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
+        }
+      }
+      if (ptShadowPosLoc >= 0) gl.disableVertexAttribArray(ptShadowPosLoc);
+      hasPtShadow = true;
+    }
 
     // Restore scene FBO + viewport.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-    gl.viewport(0, 0, size.w, size.h);
+    if (hasShadow || hasPtShadow) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      gl.viewport(0, 0, size.w, size.h);
+    }
+  };
+
+  const bindShadowUniforms = () => {
+    if (!enhancedActive) return;
+    gl.useProgram(portProg);
+    if (shadowTex) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+      gl.uniform1i(u(portProg, "uShadowMap"), 0);
+      gl.uniform1f(u(portProg, "uHasShadow"), hasShadow ? 1 : 0);
+      gl.uniformMatrix4fv(u(portProg, "uLightVP"), false, lightVP);
+    }
+    if (ptShadowTex) {
+      gl.activeTexture(gl.TEXTURE0 + 1);
+      gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
+      gl.uniform1i(u(portProg, "uPtShadowMap"), 1);
+      gl.uniform1f(u(portProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
+      gl.uniform1f(u(portProg, "uPtShadowRange"), ptShadowRange);
+    }
+    gl.activeTexture(gl.TEXTURE0);
   };
 
   return {
@@ -1022,14 +1204,7 @@ export function makePortRenderer(
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
-      if (enhancedActive && shadowTex) {
-        gl.useProgram(portProg);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-        gl.uniform1i(u(portProg, "uShadowMap"), 0);
-        gl.uniform1f(u(portProg, "uHasShadow"), hasShadow ? 1 : 0);
-        gl.uniformMatrix4fv(u(portProg, "uLightVP"), false, lightVP);
-      }
+      bindShadowUniforms();
       for (const [, s] of sets) {
         if (s.stream || s.count === 0) continue;
         applyRig(s.rig);
@@ -1042,14 +1217,7 @@ export function makePortRenderer(
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
-      if (enhancedActive && shadowTex) {
-        gl.useProgram(portProg);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-        gl.uniform1i(u(portProg, "uShadowMap"), 0);
-        gl.uniform1f(u(portProg, "uHasShadow"), hasShadow ? 1 : 0);
-        gl.uniformMatrix4fv(u(portProg, "uLightVP"), false, lightVP);
-      }
+      bindShadowUniforms();
       for (const [, s] of sets) {
         if (!s.stream || s.count === 0) continue;
         applyRig(s.rig);
