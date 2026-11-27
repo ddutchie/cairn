@@ -46,6 +46,45 @@ export interface LightRig {
   points: RigPointLight[];
 }
 
+/** Point-light count tier from cam-space depth (far 0 / mid 4 / near 8). */
+function maxPointsTier(z0: number, z1: number, z2: number): number {
+  if (z0 > 420 && z1 > 420 && z2 > 420) return 0;
+  if (z0 > 300 && z1 > 300 && z2 > 300) return 4;
+  return 8;
+}
+
+/**
+ * One kept triangle for the GPU port path (Phase 2): world-space geometry
+ * plus every lighting input the CPU path used, so the shader reproduces the
+ * color. Recorded by Framebuffer3D when `record` is set; the keep rules,
+ * sway, LOD and culling are exact by construction (only kept tris reach the
+ * hooks).
+ */
+export interface PortTri {
+  ax: number; ay: number; az: number;
+  bx: number; by: number; bz: number;
+  cx: number; cy: number; cz: number;
+  /** Base color: tinted, pre-lighting, pre-grade. */
+  r: number; g: number; b: number;
+  /** Lights rig active for this tri (null = unlit passthrough). */
+  lights: LightRig | null;
+  /** Precomputed lighting (terrain) or null (run litAt in-shader). */
+  pre: { lr: number; lg: number; lb: number; sr: number; sg: number; sb: number } | null;
+  emit: number; spec: number; shin: number; sunMul: number;
+  maxPoints: number;
+  /** Height-mist result (evaluated by the real evalMist at record time). */
+  mist: number; mistR: number; mistG: number; mistB: number;
+  stipple: boolean;
+}
+
+/** Last clearSky call (sky gradient for the port sky pass). */
+export interface PortSky {
+  topR: number; topG: number; topB: number;
+  horR: number; horG: number; horB: number;
+  horFrac: number;
+  dither: number;
+}
+
 /** Reusable scratch for per-cell precomputed lighting (avoids per-tri allocation). */
 export interface LitRGB {
   lr: number; lg: number; lb: number;
@@ -528,6 +567,14 @@ export class Framebuffer3D {
   glowDirty = false;
   /** 4×4 ordered Bayer dither amplitude in `clearSky` (0 = off, 1 = standard). */
   dither = 0;
+  /**
+   * GPU port record mode (Phase 2): when set, every kept triangle is pushed
+   * here (world space + lighting inputs) AND rasterized normally, so one run
+   * yields both the CPU reference image and the GPU soup. Null = off.
+   */
+  record: PortTri[] | null = null;
+  /** Last clearSky args while recording (sky pass inputs). */
+  recordSky: PortSky | null = null;
 
   /** Pack an RGB colour, through the grade when one is set. */
   private grade(r: number, g: number, b: number): number {
@@ -545,6 +592,33 @@ export class Framebuffer3D {
       b = lut[stride * 2 + (b <= 0 ? 0 : b >= lim ? lim : b | 0)];
     }
     return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+  }
+
+  /**
+   * Push a kept tri to the record log (record-and-render: the CPU image is
+   * unaffected). Call sites sit after the keep rules, so only kept tris are
+   * logged; `pre` is copied because callers reuse their objects.
+   */
+  private capture(
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+    r: number, g: number, b: number,
+    lights: LightRig | null,
+    pre: LitRGB | null,
+    emit: number, spec: number, shin: number, sunMul: number,
+    maxPoints: number,
+    stipple: boolean,
+  ): void {
+    const rec = this.record;
+    if (!rec) return;
+    rec.push({
+      ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, lights,
+      pre: pre ? { lr: pre.lr, lg: pre.lg, lb: pre.lb, sr: pre.sr, sg: pre.sg, sb: pre.sb } : null,
+      emit, spec, shin, sunMul, maxPoints,
+      mist: this.triMist, mistR: this.triMistR, mistG: this.triMistG, mistB: this.triMistB,
+      stipple,
+    });
   }
 
   enableGlow(on: boolean): void {
@@ -609,6 +683,9 @@ export class Framebuffer3D {
     this.zbuf.fill(0);
     if (this.glow) this.glow.fill(0);
     this.glowDirty = false;
+    if (this.record) {
+      this.recordSky = { topR, topG, topB, horR, horG, horB, horFrac, dither: this.dither };
+    }
     const w = this.w, h = this.h;
     const horY = Math.max(1, Math.round(h * horFrac));
     const dither = this.dither * 0.5;
@@ -720,6 +797,8 @@ export class Framebuffer3D {
     sunMul = 1,
   ): void {
     if (this.prof) this.prof.add("tri");
+    // Base color for the record log (lighting below overwrites r/g/b).
+    const br = r, bgr = g, bbr = b;
     // World to camera space, inline (no per-vertex objects on the hot path).
     let dx = ax - cam.ex, dy = ay - cam.ey, dz = az - cam.ez;
     const x0 = dx * cam.rx + dy * cam.ry + dz * cam.rz, y0 = dx * cam.ux + dy * cam.uy + dz * cam.uz, z0 = dx * cam.fx + dy * cam.fy + dz * cam.fz;
@@ -807,6 +886,8 @@ export class Framebuffer3D {
         } else this.triMist = 0;
       } else this.triMist = 0;
 
+      this.capture(ax, ay, az, bx, by, bz, cx, cy, cz, br, bgr, bbr,
+        this.lights, pre, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
       this.rasterProjected(sx0, sy0, z0, sx1, sy1, z1, sx2, sy2, z2, area, minX, maxX, minY, maxY, r, g, b);
       return;
     }
@@ -852,6 +933,10 @@ export class Framebuffer3D {
       } else this.triMist = 0;
     } else this.triMist = 0;
 
+    // Near-plane crossing: record the original tri (the GPU clips it; the
+    // shading was computed at the original centroid, so colors still match).
+    this.capture(ax, ay, az, bx, by, bz, cx, cy, cz, br, bgr, bbr,
+      this.lights, pre, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
     // Sutherland-Hodgman clip against z >= near.
     const pts: ClipV[] = [{ x: x0, y: y0, z: z0 }, { x: x1, y: y1, z: z1 }, { x: x2, y: y2, z: z2 }];
     const out: ClipV[] = [];
@@ -1147,6 +1232,14 @@ export class Framebuffer3D {
           this.evalMist(wx, wy, wmz, (z0 + z1 + z2) * 0.3333, hasLights ? (LIT_SCRATCH.pr ?? 0) : 0, hasLights ? (LIT_SCRATCH.pg ?? 0) : 0, hasLights ? (LIT_SCRATCH.pb ?? 0) : 0);
         } else this.triMist = 0;
 
+        this.capture(
+          (lax * c - lay * s) * scale + tx, (lax * s + lay * c) * scale + ty, laz * scale + tz,
+          (lbx * c - lby * s) * scale + tx, (lbx * s + lby * c) * scale + ty, lbz * scale + tz,
+          (lcx * c - lcy * s) * scale + tx, (lcx * s + lcy * c) * scale + ty, lcz * scale + tz,
+          noTint ? pcol[mo] : Math.min(255, Math.round(pcol[mo] * tint)),
+          noTint ? pcol[mo + 1] : Math.min(255, Math.round(pcol[mo + 1] * tint)),
+          noTint ? pcol[mo + 2] : Math.min(255, Math.round(pcol[mo + 2] * tint)),
+          this.lights, null, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
         this.rasterProjected(sx0, sy0, z0, sx1, sy1, z1, sx2, sy2, z2, area, minX, maxX, minY, maxY, r, g, b);
         continue;
       }
@@ -1186,6 +1279,15 @@ export class Framebuffer3D {
         this.evalMist(wx, wy, wmz, (z0 + z1 + z2) * 0.3333, hasLights ? (LIT_SCRATCH.pr ?? 0) : 0, hasLights ? (LIT_SCRATCH.pg ?? 0) : 0, hasLights ? (LIT_SCRATCH.pb ?? 0) : 0);
       } else this.triMist = 0;
 
+      // Near-plane crossing: record the original tri (see drawTri).
+      this.capture(
+        (lax * c - lay * s) * scale + tx, (lax * s + lay * c) * scale + ty, laz * scale + tz,
+        (lbx * c - lby * s) * scale + tx, (lbx * s + lby * c) * scale + ty, lbz * scale + tz,
+        (lcx * c - lcy * s) * scale + tx, (lcx * s + lcy * c) * scale + ty, lcz * scale + tz,
+        noTint ? pcol[mo] : Math.min(255, Math.round(pcol[mo] * tint)),
+        noTint ? pcol[mo + 1] : Math.min(255, Math.round(pcol[mo + 1] * tint)),
+        noTint ? pcol[mo + 2] : Math.min(255, Math.round(pcol[mo + 2] * tint)),
+        this.lights, null, emit, spec, shin, sunMul, maxPointsTier(z0, z1, z2), this.stipple);
       const pts: ClipV[] = [{ x: x0, y: y0, z: z0 }, { x: x1, y: y1, z: z1 }, { x: x2, y: y2, z: z2 }];
       const out: ClipV[] = [];
       for (let k = 0; k < 3; k++) {

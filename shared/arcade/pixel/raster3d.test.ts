@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { makeModel } from "./models";
 import { Framebuffer3D, makeCam3D, meshFromModel, screenRay } from "./raster3d";
+import type { LightRig } from "./raster3d";
+
+const TEST_RIG: LightRig = {
+  ambientR: 0.3, ambientG: 0.3, ambientB: 0.3,
+  sunDirX: 0, sunDirY: -1, sunDirZ: 0.5, sunR: 0.6, sunG: 0.6, sunB: 0.6,
+  points: [],
+};
 
 describe("Software 3D Rasterizer", () => {
   it("rasterizes a Z-buffered triangle and occludes farther geometry", () => {
@@ -33,6 +40,41 @@ describe("Software 3D Rasterizer", () => {
       if (fb.rgba[i] > 100) lit++;
     }
     expect(lit).toBeGreaterThan(5);
+  });
+
+  it("record mode logs kept tris without changing the image", () => {
+    const mk = () => {
+      const fb = new Framebuffer3D(48, 48);
+      fb.clearSky(4, 6, 12, 8, 12, 20);
+      fb.setLights(TEST_RIG);
+      return fb;
+    };
+    const cam = makeCam3D({ x: 0, y: -40, z: 10 }, { x: 0, y: 0, z: 0 }, 48, 48);
+    const mesh = meshFromModel(makeModel(2, 2, 2, () => "#cc6622"), 2);
+
+    const plain = mk();
+    plain.drawMesh(cam, mesh, 0, 0, 0);
+    plain.drawTri(cam, -30, 0, -5, 30, 0, -5, 0, 0, 25, 40, 80, 200, true);
+
+    const rec = mk();
+    // Rewind: recording starts before clearSky so the sky is captured too.
+    rec.record = [];
+    rec.clearSky(4, 6, 12, 8, 12, 20);
+    rec.drawMesh(cam, mesh, 0, 0, 0);
+    rec.drawTri(cam, -30, 0, -5, 30, 0, -5, 0, 0, 25, 40, 80, 200, true);
+
+    // Same pixels with recording on.
+    expect(rec.buf32).toEqual(plain.buf32);
+    // Mesh tris + 1 drawTri, all with base colors and light refs.
+    expect(rec.record!.length).toBeGreaterThanOrEqual(1);
+    for (const t of rec.record!) {
+      expect(Number.isFinite(t.ax)).toBe(true);
+      expect(t.lights).toBe(TEST_RIG);
+      expect(t.maxPoints).toBe(8);
+    }
+    const bases = rec.record!.filter((t) => t.r === 40 && t.g === 80 && t.b === 200);
+    expect(bases.length).toBe(1); // the drawTri base survives lighting
+    expect(rec.recordSky).toMatchObject({ topR: 4, horB: 20, horFrac: 0.45 });
   });
 
   it("casts center screen ray straight toward the camera target", () => {
