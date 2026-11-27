@@ -183,47 +183,73 @@ export class WeatherFx {
         const sp = Math.hypot(d.vx, d.vy) || 1;
         const ux = d.vx / sp, uy = d.vy / sp;
         const cr = Math.min(255, Math.round(170 * lr)), cg = Math.min(255, Math.round(200 * lg)), cb = Math.min(255, Math.round(235 * lb));
-        for (let k = 0; k < len; k++) blend(buf32, w, h, d.x - ux * k, d.y - uy * k, cr, cg, cb, a * (1 - k / len));
+        if (fb.gpuOnly) {
+          fb.gpuOverlays.push({ kind: "line", x0: d.x, y0: d.y, x1: d.x - ux * len, y1: d.y - uy * len, r: cr, g: cg, b: cb, a });
+        } else {
+          for (let k = 0; k < len; k++) blend(buf32, w, h, d.x - ux * k, d.y - uy * k, cr, cg, cb, a * (1 - k / len));
+        }
       } else if (t === "snow") {
         const a = 0.45 + d.depth * 0.45;
         const cr = Math.min(255, Math.round(240 * lr)), cg = Math.min(255, Math.round(244 * lg)), cb = Math.min(255, Math.round(255 * lb));
-        blend(buf32, w, h, d.x, d.y, cr, cg, cb, a);
-        if (d.depth > 0.85) blend(buf32, w, h, d.x + 1, d.y, cr, cg, cb, a * 0.6);
+        if (fb.gpuOnly) {
+          fb.gpuOverlays.push({ kind: "dot", x: d.x, y: d.y, w: d.depth > 0.85 ? 2 : 1, r: cr, g: cg, b: cb, a });
+        } else {
+          blend(buf32, w, h, d.x, d.y, cr, cg, cb, a);
+          if (d.depth > 0.85) blend(buf32, w, h, d.x + 1, d.y, cr, cg, cb, a * 0.6);
+        }
       } else if (t === "dust") {
         const len = 2 + d.depth * 2, a = 0.2 + d.depth * 0.24;
         const sp = Math.hypot(d.vx, d.vy) || 1;
         const ux = d.vx / sp, uy = d.vy / sp;
         const cr = Math.min(255, Math.round(224 * lr)), cg = Math.min(255, Math.round(192 * lg)), cb = Math.min(255, Math.round(146 * lb));
-        for (let k = 0; k < len; k++) blend(buf32, w, h, d.x - ux * k, d.y - uy * k, cr, cg, cb, a * (1 - k / len));
+        if (fb.gpuOnly) {
+          fb.gpuOverlays.push({ kind: "line", x0: d.x, y0: d.y, x1: d.x - ux * len, y1: d.y - uy * len, r: cr, g: cg, b: cb, a });
+        } else {
+          for (let k = 0; k < len; k++) blend(buf32, w, h, d.x - ux * k, d.y - uy * k, cr, cg, cb, a * (1 - k / len));
+        }
       } else if (t === "firefly") {
         const s = Math.sin(d.life * 0.08 + d.phase);
         const tw = s > 0 ? s * s * s * s : 0;
         if (tw < 0.05) continue;
         const a = (0.3 + 0.65 * tw) * Math.min(1, d.life / 40);
-        blend(buf32, w, h, d.x, d.y, 185, 255, 110, a);
-        if (glow) {
-          const xi = d.x | 0, yi = d.y | 0;
-          if (xi >= 0 && yi >= 0 && xi < w && yi < h) {
-            const gv = Math.round(190 * tw * d.depth);
-            if (gv > glow[yi * w + xi]) glow[yi * w + xi] = gv;
-            fb.glowDirty = true;
+        if (fb.gpuOnly) {
+          fb.gpuOverlays.push({ kind: "dot", x: d.x, y: d.y, w: 1, r: 185, g: 255, b: 110, a });
+          fb.gpuBlooms.push({ x: d.x, y: d.y, rad: 6, r: 185, g: 255, b: 110, v: 0.45 * tw * d.depth });
+        } else {
+          blend(buf32, w, h, d.x, d.y, 185, 255, 110, a);
+          if (glow) {
+            const xi = d.x | 0, yi = d.y | 0;
+            if (xi >= 0 && yi >= 0 && xi < w && yi < h) {
+              const gv = Math.round(190 * tw * d.depth);
+              if (gv > glow[yi * w + xi]) glow[yi * w + xi] = gv;
+              fb.glowDirty = true;
+            }
           }
         }
       } else {
         const fade = Math.min(1, d.life / 60);
         if (d.hot) {
-          blend(buf32, w, h, d.x, d.y, 255, 140, 50, 0.85 * fade);
-          if (glow) {
-            const xi = d.x | 0, yi = d.y | 0;
-            if (xi >= 0 && yi >= 0 && xi < w && yi < h) {
-              const gv = Math.round(170 * fade * d.depth);
-              if (gv > glow[yi * w + xi]) glow[yi * w + xi] = gv;
-              fb.glowDirty = true;
+          if (fb.gpuOnly) {
+            fb.gpuOverlays.push({ kind: "dot", x: d.x, y: d.y, w: 1, r: 255, g: 140, b: 50, a: 0.85 * fade });
+            fb.gpuBlooms.push({ x: d.x, y: d.y, rad: 6, r: 255, g: 140, b: 50, v: 0.4 * fade * d.depth });
+          } else {
+            blend(buf32, w, h, d.x, d.y, 255, 140, 50, 0.85 * fade);
+            if (glow) {
+              const xi = d.x | 0, yi = d.y | 0;
+              if (xi >= 0 && yi >= 0 && xi < w && yi < h) {
+                const gv = Math.round(170 * fade * d.depth);
+                if (gv > glow[yi * w + xi]) glow[yi * w + xi] = gv;
+                fb.glowDirty = true;
+              }
             }
           }
         } else {
           const cr = Math.min(255, Math.round(120 * lr)), cg = Math.min(255, Math.round(112 * lg)), cb = Math.min(255, Math.round(108 * lb));
-          blend(buf32, w, h, d.x, d.y, cr, cg, cb, 0.5 * fade);
+          if (fb.gpuOnly) {
+            fb.gpuOverlays.push({ kind: "dot", x: d.x, y: d.y, w: 1, r: cr, g: cg, b: cb, a: 0.5 * fade });
+          } else {
+            blend(buf32, w, h, d.x, d.y, cr, cg, cb, 0.5 * fade);
+          }
         }
       }
     }
@@ -333,10 +359,15 @@ export class WorldFireflies {
       if (!sp) continue;
       const xi = sp.x | 0, yi = sp.y | 0;
       if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+      const a = (0.3 + 0.65 * tw) * Math.min(1, f.life / 40);
+      if (fb.gpuOnly) {
+        fb.gpuOverlays.push({ kind: "dot", x: xi, y: yi, w: 1, r, g, b, a });
+        fb.gpuBlooms.push({ x: xi, y: yi, rad: 7, r, g, b, v: 0.55 * tw });
+        continue;
+      }
       const idx = yi * w + xi;
       const occ = 1 / Math.max(1, sp.z - 2);
       if (zbuf[idx] > occ) continue;
-      const a = (0.3 + 0.65 * tw) * Math.min(1, f.life / 40);
       blend(buf32, w, h, xi, yi, r, g, b, a);
       if (glow) {
         const gv = Math.round(200 * tw);

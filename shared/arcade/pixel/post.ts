@@ -161,7 +161,10 @@ export class PostFx {
    * pixels, strength `v` 0..1. Call before `apply` each frame.
    */
   addBloom(fb: Framebuffer3D, x: number, y: number, rad: number, r: number, g: number, b: number, v: number): void {
-    if (fb.gpuOnly) return;
+    if (fb.gpuOnly) {
+      if (rad > 0 && v > 0) fb.gpuBlooms.push({ x, y, rad, r, g, b, v });
+      return;
+    }
     if (fb.prof) fb.prof.add("bloom");
     this.size(fb);
     const S = this.S;

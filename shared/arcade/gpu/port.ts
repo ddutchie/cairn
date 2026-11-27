@@ -60,24 +60,79 @@ export interface PortSoup {
   triCount: number;
 }
 
-export function bakePortSoup(records: PortTri[]): PortSoup {
-  const byRig = new Map<LightRig | null, PortTri[]>();
+/** Reusable per-group backing arrays so steady-state frames allocate zero Float32Arrays. */
+export interface PortGroupSlot {
+  cap: number;
+  pos: Float32Array; ctr: Float32Array; nrm: Float32Array;
+  base: Float32Array; preA: Float32Array; preB: Float32Array;
+  mist: Float32Array; flags: Float32Array; emit: Float32Array;
+}
+
+export interface PortSoupScratch {
+  slots: PortGroupSlot[];
+  byRig: Map<LightRig | null, PortTri[]>;
+  listPool: PortTri[][];
+}
+
+export function createPortSoupScratch(): PortSoupScratch {
+  return { slots: [], byRig: new Map(), listPool: [] };
+}
+
+function allocSlot(cap: number): PortGroupSlot {
+  return {
+    cap,
+    pos: new Float32Array(cap * 9), ctr: new Float32Array(cap * 9), nrm: new Float32Array(cap * 9),
+    base: new Float32Array(cap * 9), preA: new Float32Array(cap * 9), preB: new Float32Array(cap * 9),
+    mist: new Float32Array(cap * 12), flags: new Float32Array(cap * 12), emit: new Float32Array(cap * 12),
+  };
+}
+
+export function bakePortSoup(records: PortTri[], scratch?: PortSoupScratch): PortSoup {
+  const byRig = scratch ? scratch.byRig : new Map<LightRig | null, PortTri[]>();
+  byRig.clear();
+  let listIdx = 0;
   for (const t of records) {
-    const list = byRig.get(t.lights);
-    if (list) list.push(t);
-    else byRig.set(t.lights, [t]);
+    let list = byRig.get(t.lights);
+    if (!list) {
+      if (scratch) {
+        list = scratch.listPool[listIdx];
+        if (!list) { list = []; scratch.listPool[listIdx] = list; }
+        else list.length = 0;
+        listIdx++;
+      } else {
+        list = [];
+      }
+      byRig.set(t.lights, list);
+    }
+    list.push(t);
   }
   const groups: PortGroup[] = [];
   let triCount = 0;
+  let slotIdx = 0;
   for (const [rig, tris] of byRig) {
     const n = tris.length;
-    const g: PortGroup = {
-      rig,
-      pos: new Float32Array(n * 9), ctr: new Float32Array(n * 9), nrm: new Float32Array(n * 9),
-      base: new Float32Array(n * 9), preA: new Float32Array(n * 9), preB: new Float32Array(n * 9),
-      mist: new Float32Array(n * 12), flags: new Float32Array(n * 12), emit: new Float32Array(n * 12),
-      triCount: n,
-    };
+    let slot: PortGroupSlot;
+    if (scratch) {
+      let s = scratch.slots[slotIdx];
+      if (!s || s.cap < n) {
+        s = allocSlot(Math.max(n, s ? s.cap * 2 : 256));
+        scratch.slots[slotIdx] = s;
+      }
+      slotIdx++;
+      slot = s;
+    } else {
+      slot = allocSlot(n);
+    }
+    const pos = slot.cap === n ? slot.pos : slot.pos.subarray(0, n * 9);
+    const ctr = slot.cap === n ? slot.ctr : slot.ctr.subarray(0, n * 9);
+    const nrm = slot.cap === n ? slot.nrm : slot.nrm.subarray(0, n * 9);
+    const base = slot.cap === n ? slot.base : slot.base.subarray(0, n * 9);
+    const preA = slot.cap === n ? slot.preA : slot.preA.subarray(0, n * 9);
+    const preB = slot.cap === n ? slot.preB : slot.preB.subarray(0, n * 9);
+    const mist = slot.cap === n ? slot.mist : slot.mist.subarray(0, n * 12);
+    const flags = slot.cap === n ? slot.flags : slot.flags.subarray(0, n * 12);
+    const emit = slot.cap === n ? slot.emit : slot.emit.subarray(0, n * 12);
+    const g: PortGroup = { rig, pos, ctr, nrm, base, preA, preB, mist, flags, emit, triCount: n };
     for (let i = 0; i < n; i++) {
       const t = tris[i];
       const vo = i * 9, fo = i * 12;
@@ -97,6 +152,9 @@ export function bakePortSoup(records: PortTri[]): PortSoup {
         if (t.pre) {
           g.preA[vo + k * 3] = t.pre.lr; g.preA[vo + k * 3 + 1] = t.pre.lg; g.preA[vo + k * 3 + 2] = t.pre.lb;
           g.preB[vo + k * 3] = t.pre.sr; g.preB[vo + k * 3 + 1] = t.pre.sg; g.preB[vo + k * 3 + 2] = t.pre.sb;
+        } else {
+          g.preA[vo + k * 3] = 0; g.preA[vo + k * 3 + 1] = 0; g.preA[vo + k * 3 + 2] = 0;
+          g.preB[vo + k * 3] = 0; g.preB[vo + k * 3 + 1] = 0; g.preB[vo + k * 3 + 2] = 0;
         }
         g.mist[fo + k * 4] = t.mist; g.mist[fo + k * 4 + 1] = t.mistR;
         g.mist[fo + k * 4 + 2] = t.mistG; g.mist[fo + k * 4 + 3] = t.mistB;

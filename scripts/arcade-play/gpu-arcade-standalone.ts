@@ -17,7 +17,7 @@ import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
-import { setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
@@ -121,19 +121,26 @@ function start(boot: ArcadeBootPayload): void {
   canvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;touch-action:none;";
   document.body.appendChild(canvas);
 
+  const fpsBadge = document.createElement("div");
+  fpsBadge.style.cssText =
+    "position:fixed;left:8px;top:8px;z-index:10;pointer-events:none;padding:3px 7px;border-radius:6px;background:rgba(10,15,30,0.72);color:#eef3fc;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;";
+  document.body.appendChild(fpsBadge);
+
   let gw = boot.width;
   let gh = boot.height;
   let k = boot.k;
   let left = (boot.viewW - gw * k) / 2;
 
-  const layoutCanvas = () => {
+  const layoutCanvas = (hud = boot.hud) => {
     canvas.width = gw;
     canvas.height = gh;
     canvas.style.left = `${left}px`;
     canvas.style.width = `${gw * k}px`;
     canvas.style.height = `${gh * k}px`;
+    fpsBadge.style.left = `${Math.max(8, Math.round(left + hud.leftTop * k))}px`;
+    fpsBadge.style.top = `${Math.max(8, Math.round(hud.top * k))}px`;
   };
-  layoutCanvas();
+  layoutCanvas(boot.hud);
 
   setArcadeFx(boot.fx);
   const { sim, renderer } = createGame(boot.id, canvas, boot);
@@ -268,7 +275,7 @@ function start(boot: ArcadeBootPayload): void {
       gh = msg.height;
       k = msg.k;
       left = (msg.viewW - gw * k) / 2;
-      layoutCanvas();
+      layoutCanvas(msg.hud);
       renderer.resize(gw, gh, msg.hud);
       dirtyResize = true;
     } else if (msg.type === "pause") {
@@ -283,6 +290,9 @@ function start(boot: ArcadeBootPayload): void {
 
   let last = performance.now();
   let acc = 0;
+  let fpsFrames = 0;
+  let fpsSince = last;
+  let drawMsSum = 0;
 
   const tick = (now: number) => {
     acc += Math.min(100, now - last);
@@ -314,8 +324,31 @@ function start(boot: ArcadeBootPayload): void {
     }
 
     if (!paused || dirtyResize) {
+      const t0 = performance.now();
       renderer.draw();
+      drawMsSum += performance.now() - t0;
+      fpsFrames++;
       dirtyResize = false;
+    }
+
+    const showFps = arcadeFx().showFps;
+    if (!showFps) {
+      if (fpsBadge.style.display !== "none") fpsBadge.style.display = "none";
+    } else {
+      if (fpsBadge.style.display === "none") fpsBadge.style.display = "block";
+      const elapsed = now - fpsSince;
+      if (elapsed >= 500) {
+        const fps = Math.round((fpsFrames * 1000) / elapsed);
+        const avgMs = drawMsSum / Math.max(1, fpsFrames);
+        const fb = (renderer as { fb?: { record?: unknown[] }; island3D?: { fb?: { record?: unknown[] } } }).fb
+          ?? (renderer as { island3D?: { fb?: { record?: unknown[] } } }).island3D?.fb;
+        const tris = fb?.record?.length;
+        const triStr = typeof tris === "number" ? ` · ${tris} tris` : "";
+        fpsBadge.textContent = `${fps} fps · ${avgMs.toFixed(1)} ms${triStr}`;
+        fpsFrames = 0;
+        drawMsSum = 0;
+        fpsSince = now;
+      }
     }
 
     const nextAmb = paused || ended ? undefined : sim.ambience;

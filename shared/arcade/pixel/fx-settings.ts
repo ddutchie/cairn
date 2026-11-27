@@ -13,9 +13,11 @@ export interface ArcadeFx {
   bloom: boolean;
   grain: boolean;
   weather: boolean;
+  /** Show live FPS and frame-time overlay pill. */
+  showFps: boolean;
 }
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, showFps: false };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -45,6 +47,7 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
     bloom: typeof o.bloom === "boolean" ? o.bloom : DEFAULT_ARCADE_FX.bloom,
     grain: typeof o.grain === "boolean" ? o.grain : DEFAULT_ARCADE_FX.grain,
     weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
+    showFps: typeof o.showFps === "boolean" ? o.showFps : DEFAULT_ARCADE_FX.showFps,
   };
 }
 

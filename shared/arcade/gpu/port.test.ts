@@ -1,7 +1,7 @@
 /** Port baker tests: rig grouping, tri accounting, attribute shapes. */
 import { describe, expect, it } from "vitest";
 import type { PortTri } from "../pixel/raster3d";
-import { bakePortSoup } from "./port";
+import { bakePortSoup, createPortSoupScratch } from "./port";
 
 const tri = (over: Partial<PortTri> = {}): PortTri => ({
   ax: 0, ay: 0, az: 0, bx: 1, by: 0, bz: 0, cx: 0, cy: 1, cz: 0,
@@ -48,5 +48,16 @@ describe("gpu port baker", () => {
     expect(g.flags[1]).toBe(1); // hasPre
     expect(g.mist[0]).toBeCloseTo(0.5, 10);
     expect(g.mist[1]).toBe(11);
+  });
+
+  it("reuses scratch backing arrays across frames without stale pre data", () => {
+    const scratch = createPortSoupScratch();
+    const first = bakePortSoup([tri({ pre: { lr: 0.7, lg: 0.6, lb: 0.5, sr: 0.1, sg: 0.2, sb: 0.3 } })], scratch);
+    const buf = first.groups[0].pos.buffer;
+    const second = bakePortSoup([tri({ pre: null })], scratch);
+    expect(second.groups[0].pos.buffer).toBe(buf);
+    expect(second.groups[0].pos.length).toBe(9);
+    expect(second.groups[0].preA[0]).toBe(0);
+    expect(second.groups[0].preB[2]).toBe(0);
   });
 });

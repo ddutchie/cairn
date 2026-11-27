@@ -35,7 +35,7 @@ export function ArcadeFxPopover() {
     storage.set(FX_KEY, next);
     setFx({ ...next });
   };
-  const row = (label: string, key: "bloom" | "grain" | "weather", hint: string) => (
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "showFps", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -60,6 +60,7 @@ export function ArcadeFxPopover() {
           {row("Bloom", "bloom", "Glow around fires, lamps and crystals")}
           {row("Film grain", "grain", "Faint moving speckle")}
           {row("Weather", "weather", "Rain, snow and drifting ash")}
+          {row("FPS overlay", "showFps", "Live frame rate and draw time")}
           <p className="text-2xs text-[var(--text-tertiary)]">For the 3D games: A Little Fire, Powder Run and Tideglass.</p>
         </div>
       </PopoverContent>

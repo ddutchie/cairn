@@ -284,6 +284,10 @@ export class GroundFog {
         fbCol = Math.min(255, fbCol + lb);
       }
 
+      if (fb.gpuOnly) {
+        fb.gpuOverlays.push({ kind: "ellipse", x: sp.x, y: sp.y, rx, ry, r: fr | 0, g: fg | 0, b: fbCol | 0, a: clamp(strength * 0.45, 0, 0.32) });
+        continue;
+      }
       const irx2 = 1 / (rx * rx), iry2 = 1 / (ry * ry);
       const occ = 1 / Math.max(1, sp.z - 4);
       const scx = sp.x, scy = sp.y;

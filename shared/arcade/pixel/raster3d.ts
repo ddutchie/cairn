@@ -85,6 +85,18 @@ export interface PortSky {
   dither: number;
 }
 
+/** Bloom halo source captured in `gpuOnly` mode (framebuffer pixel coords). */
+export interface GpuBloom {
+  x: number; y: number; rad: number;
+  r: number; g: number; b: number; v: number;
+}
+
+/** Lightweight 2D-in-fb overlay primitive captured in `gpuOnly` mode (weather, fireflies, fog wisps). */
+export type GpuOverlay =
+  | { kind: "line"; x0: number; y0: number; x1: number; y1: number; r: number; g: number; b: number; a: number }
+  | { kind: "dot"; x: number; y: number; w: number; r: number; g: number; b: number; a: number }
+  | { kind: "ellipse"; x: number; y: number; rx: number; ry: number; r: number; g: number; b: number; a: number };
+
 /** Reusable scratch for per-cell precomputed lighting (avoids per-tri allocation). */
 export interface LitRGB {
   lr: number; lg: number; lb: number;
@@ -596,6 +608,10 @@ export class Framebuffer3D {
   customBackdrop = false;
   /** Captured post-processing settings when `PostFx.apply` skips CPU pixels in `gpuOnly` mode. */
   gpuPost: { bloom: number; vignette: number; grain: number; seed: number } | null = null;
+  /** Bloom halo sources captured during a `gpuOnly` frame. */
+  gpuBlooms: GpuBloom[] = [];
+  /** Weather streaks, fireflies and ground fog wisps captured during a `gpuOnly` frame. */
+  gpuOverlays: GpuOverlay[] = [];
 
   /** Pack an RGB colour, through the grade when one is set. */
   private grade(r: number, g: number, b: number): number {
@@ -653,6 +669,10 @@ export class Framebuffer3D {
    * Ignores depth: callers only splat sources they already decided are visible.
    */
   splatGlow(cx: number, cy: number, rad: number, v: number): void {
+    if (this.gpuOnly) {
+      if (rad > 0 && v > 0) this.gpuBlooms.push({ x: cx, y: cy, rad, r: 255, g: 210, b: 140, v: Math.min(1, v / 255) });
+      return;
+    }
     const glow = this.glow;
     if (!glow || rad <= 0 || v <= 0) return;
     const w = this.w, h = this.h;
@@ -706,6 +726,8 @@ export class Framebuffer3D {
       this.recordSky = { topR, topG, topB, horR, horG, horB, horFrac, dither: this.dither };
       this.recordCam = null;
       this.gpuPost = null;
+      this.gpuBlooms.length = 0;
+      this.gpuOverlays.length = 0;
       this.glowDirty = false;
       if (!this.customBackdrop) return;
     }

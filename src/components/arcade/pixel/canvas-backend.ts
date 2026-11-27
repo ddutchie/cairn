@@ -8,7 +8,7 @@ import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
-import { bakePortSoup, portRig } from "@cairn/shared/arcade/gpu/port";
+import { bakePortSoup, createPortSoupScratch, portRig } from "@cairn/shared/arcade/gpu/port";
 import { makePortRenderer, type PortRenderer } from "@cairn/shared/arcade/gpu/shaders";
 
 function mkCanvas(w: number, h: number): HTMLCanvasElement {
@@ -59,6 +59,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private glCanvas: HTMLCanvasElement | null = null;
   private glRen: PortRenderer | null = null;
   private glFailed = false;
+  private readonly bakeScratch = createPortSoupScratch();
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true) {
     this.canvas = canvas;
@@ -236,7 +237,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       });
       ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
       ren.resetStream();
-      const soup = bakePortSoup(records);
+      const soup = bakePortSoup(records, this.bakeScratch);
       for (let i = 0; i < soup.groups.length; i++) {
         const g = soup.groups[i];
         ren.upload(`g${i}`, portRig(g.rig), g, true);
@@ -248,8 +249,67 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.ctx.drawImage(this.glCanvas!, 0, 0, fb.w, fb.h, dx, dy, dw, dh);
     this.ctx.globalAlpha = 1;
 
+    const sx = dw / Math.max(1, fb.w);
+    const sy = dh / Math.max(1, fb.h);
+
+    // 2D-in-fb overlays (ground fog wisps, rain/dust streaks, snow, ash, fireflies).
+    if (fb.gpuOverlays.length > 0) {
+      for (let i = 0; i < fb.gpuOverlays.length; i++) {
+        const o = fb.gpuOverlays[i];
+        if (o.kind === "ellipse") {
+          const cx = dx + o.x * sx, cy = dy + o.y * sy;
+          const rx = o.rx * sx, ry = o.ry * sy;
+          const rad = Math.max(rx, ry);
+          if (rad <= 0.5) continue;
+          this.ctx.save();
+          this.ctx.translate(cx, cy);
+          this.ctx.scale(rx / rad, ry / rad);
+          const g = this.ctx.createRadialGradient(0, 0, 0, 0, 0, rad);
+          g.addColorStop(0, `rgba(${o.r},${o.g},${o.b},${o.a.toFixed(3)})`);
+          g.addColorStop(1, `rgba(${o.r},${o.g},${o.b},0)`);
+          this.ctx.fillStyle = g;
+          this.ctx.beginPath();
+          this.ctx.arc(0, 0, rad, 0, Math.PI * 2);
+          this.ctx.fill();
+          this.ctx.restore();
+        } else if (o.kind === "line") {
+          this.ctx.strokeStyle = `rgba(${o.r},${o.g},${o.b},${o.a.toFixed(3)})`;
+          this.ctx.lineWidth = Math.max(1, sx * 0.8);
+          this.ctx.beginPath();
+          this.ctx.moveTo(dx + o.x0 * sx, dy + o.y0 * sy);
+          this.ctx.lineTo(dx + o.x1 * sx, dy + o.y1 * sy);
+          this.ctx.stroke();
+        } else {
+          this.ctx.fillStyle = `rgba(${o.r},${o.g},${o.b},${o.a.toFixed(3)})`;
+          this.ctx.fillRect(Math.round(dx + o.x * sx), Math.round(dy + o.y * sy), Math.max(1, Math.round(o.w * sx)), Math.max(1, Math.round(sy)));
+        }
+      }
+    }
+
     const post = fb.gpuPost;
     if (post) {
+      if (post.bloom > 0 && fb.gpuBlooms.length > 0) {
+        this.ctx.save();
+        this.ctx.globalCompositeOperation = "lighter";
+        const k = Math.min(1.2, post.bloom);
+        for (let i = 0; i < fb.gpuBlooms.length; i++) {
+          const b = fb.gpuBlooms[i];
+          const cx = dx + b.x * sx, cy = dy + b.y * sy;
+          const rad = b.rad * Math.max(sx, sy) * 1.45;
+          if (rad <= 0.5) continue;
+          const peak = Math.min(0.85, b.v * k * 0.72);
+          if (peak <= 0.01) continue;
+          const g = this.ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+          g.addColorStop(0, `rgba(${b.r | 0},${b.g | 0},${b.b | 0},${peak.toFixed(3)})`);
+          g.addColorStop(0.45, `rgba(${b.r | 0},${b.g | 0},${b.b | 0},${(peak * 0.35).toFixed(3)})`);
+          g.addColorStop(1, `rgba(${b.r | 0},${b.g | 0},${b.b | 0},0)`);
+          this.ctx.fillStyle = g;
+          this.ctx.beginPath();
+          this.ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          this.ctx.fill();
+        }
+        this.ctx.restore();
+      }
       if (post.vignette > 0) {
         const cx = dx + dw * 0.5, cy = dy + dh * 0.5;
         const r0 = Math.min(dw, dh) * 0.34, r1 = Math.hypot(dw, dh) * 0.56;

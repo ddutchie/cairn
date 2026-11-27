@@ -57,6 +57,9 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               <Stack.Toolbar.MenuAction isOn={fx.weather} onPress={() => updateFx({ weather: !fx.weather })}>
                 Weather
               </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction isOn={fx.showFps} onPress={() => updateFx({ showFps: !fx.showFps })}>
+                FPS overlay
+              </Stack.Toolbar.MenuAction>
             </Stack.Toolbar.Menu>
           </Stack.Toolbar.Menu>
         ) : null}

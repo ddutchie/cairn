@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
+import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { storage } from "@/lib/storage";
@@ -49,6 +50,7 @@ export function PixelScreen({
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fpsRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<PixelGame | null>(null);
   const resumeRef = useRef<(() => void) | null>(null);
   const exitRef = useRef(onExit);
@@ -112,6 +114,9 @@ export function PixelScreen({
     document.addEventListener("visibilitychange", onVisibility);
 
     let ended = false;
+    let fpsFrames = 0;
+    let fpsSince = performance.now();
+    let drawMsSum = 0;
     const ambience = new AmbiencePlayer();
     const frame = (now: number) => {
       if (document.hidden) {
@@ -140,7 +145,28 @@ export function PixelScreen({
         const titles = over && game.sim.cleared?.length ? clearedTasks(game.sim.cleared, data) : [];
         setResults(titles.length ? titles : null);
       }
+      const t0 = performance.now();
       game.render();
+      drawMsSum += performance.now() - t0;
+      fpsFrames++;
+      const el = fpsRef.current;
+      if (el) {
+        const show = arcadeFx().showFps;
+        if (!show) {
+          if (!el.hidden) el.hidden = true;
+        } else {
+          if (el.hidden) el.hidden = false;
+          const elapsed = now - fpsSince;
+          if (elapsed >= 500) {
+            const fps = Math.round((fpsFrames * 1000) / elapsed);
+            const avgMs = drawMsSum / Math.max(1, fpsFrames);
+            el.textContent = `${fps} fps · ${avgMs.toFixed(1)} ms`;
+            fpsFrames = 0;
+            drawMsSum = 0;
+            fpsSince = now;
+          }
+        }
+      }
       ambience.update(game.sim.ambience, pausedRef.current || ended);
       if (game.best > best) {
         best = game.best;
@@ -248,6 +274,11 @@ export function PixelScreen({
         className="block touch-none"
         style={{ width: gameW * k, height: H * k, imageRendering: "pixelated" }}
         aria-label="Arcade game"
+      />
+      <div
+        ref={fpsRef}
+        hidden
+        className="pointer-events-none absolute top-2 left-2 rounded bg-[color-mix(in_srgb,var(--background)_75%,transparent)] px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)]"
       />
       {results && onOpenTask && <RunResults tasks={results} onOpen={onOpenTask} />}
       {paused && (
