@@ -68,6 +68,11 @@ tile, then framebuffer) while the shader rounds once. f32-vs-f64 is invisible
 at 8-bit output. Worst pixel is the same tent-door edge. Projection, depth
 *and* lighting stories hold; the remaining risk is the device GPU, not math.
 
+On-device (Duo, Release, `expo run:ios`): **drawLitSoup 0.03–0.23 ms/frame**
+for 685 static tris vs ~30 ms CPU interpreter frame on night 8 — three
+orders of magnitude of headroom on raw raster cost. Look verdict: Gerard's
+call (pending).
+
 Two real bugs found and fixed on the way there (both would have hidden
 behind a looser metric):
 
