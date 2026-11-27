@@ -82,7 +82,15 @@ function buildGround(): Mesh3D {
 }
 
 export function buildSpikeScene(): SpikeScene {
-  const W = SPIKE_W, H = SPIKE_H;
+  return buildSpikeSceneWH(SPIKE_W, SPIKE_H);
+}
+
+/**
+ * Same camp, arbitrary framebuffer size. The world camera (eye/target) is
+ * fixed; only the frustum aspect follows W/H — unfolding widens the view
+ * like the games rather than zooming it.
+ */
+export function buildSpikeSceneWH(W: number, H: number): SpikeScene {
   const tentX = -30, tentY = 10;
   const fireX = 30, fireY = 20;
   const flora = getFlora(false);
