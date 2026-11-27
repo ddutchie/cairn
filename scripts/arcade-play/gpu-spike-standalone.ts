@@ -29,7 +29,7 @@ const canvas = document.createElement("canvas");
 canvas.style.cssText = "width:100%;image-rendering:pixelated;display:block";
 document.body.appendChild(canvas);
 const stats = document.createElement("div");
-stats.style.cssText = "padding:8px";
+stats.style.cssText = "position:fixed;top:8px;left:8px;max-width:92vw;background:rgba(6,10,24,0.55);padding:4px 8px;border-radius:6px;pointer-events:none;white-space:pre-wrap";
 document.body.appendChild(stats);
 
 const gl = canvas.getContext("webgl2", { antialias: false });
