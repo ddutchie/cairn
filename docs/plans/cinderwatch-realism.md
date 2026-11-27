@@ -29,7 +29,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | done |
 | 22 | Combat feel: hit flash, knockback, hitstop + shake on kills (Reduce Motion gated), per-kind death styles for shatter | done |
 | 23 | Build-in / crumble: camp and fire upgrades drop into place piece by piece with dust; loot drops as bouncing debris | done |
-| 24 | Prop kit: graves, carts, bones, cobwebs, fences, wells, signposts, cairns, statues and swaying grass tufts as biome set dressing | todo |
+| 24 | Prop kit: graves, carts, bones, cobwebs, fences, wells, signposts, cairns, statues and swaying grass tufts as biome set dressing | done |
 | 25 | Quadruped and hover rigs: wolf-style four-leg gait, wraith/wisp hover bob, for new or reworked foes | todo |
 | 26 | Ambient audio beds: fire crackle, gusting wind tied to sway wind, night tension drone (desktop + mobile) | todo |
 
@@ -231,9 +231,10 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - Landed: `pixel/assemble.ts` (`splitMesh` by angle sector × lower/upper band, `riseAt`/`crumbleAt`/`drawAssembly`), renderer-only. The fire pit assembles as a run starts, torches (now a LowPoly mesh instead of a box) drop together when placed and crumble when spent, and wood drops hop three times (`dropHop`) before the hover bob. The sim already magnets drops to the hero. No dust or shake on landing, to keep the sim untouched. Off under Calm. Bench 18.0 ms.
 
 ### Slice 24 — Prop kit
-- [ ] `pixel/props.ts` on `LowPoly`: grave, cart, bone pile and skull, cobweb (thin swaying strands between three points), fence and palisade runs, well, signpost, stone cairn stack, broken statue, grass tuft (3–5 swaying blades). Each one seeded, with a LOD
-- [ ] Biome set-dressing table in `little-fire/biomes.ts`: hollow = graves and webs, crags = cairns and statues, meadow = fences, carts and tufts. Placed by the existing scatter, cached per chunk
-- [ ] **Verification**: tri count per frame stays within the round 3 budget (+25%), unit tests for determinism and LOD, screenshots per biome, bench
+- [x] `pixel/props.ts` on `LowPoly`: grave, cart, bone pile and skull, cobweb (thin swaying strands between three points), fence and palisade runs, well, signpost, stone cairn stack, broken statue, grass tuft (3–5 swaying blades). Each one seeded, with a LOD
+- [x] Biome set-dressing table in `little-fire/biomes.ts`: hollow = graves and webs, crags = cairns and statues, meadow = fences, carts and tufts. Placed by the existing scatter, cached per chunk
+- [x] **Verification**: tri count per frame stays within the round 3 budget (+25%), unit tests for determinism and LOD, screenshots per biome, bench
+- Landed: `pixel/props.ts` (10 kinds × 4 seeded variants, 12–108 tris, LOD on all but the smallest; `LowPoly.box` added), `ZONE_PROPS` + `propFor` in `biomes.ts`. The renderer seeds a 34-unit jittered grid once per world (about 190 props), keeps carts, wells, statues, fences and webs off paths, and keeps everything off water, the camp, NPC camps, trees and rocks. Drawn within 190 units, with grass and webs swaying. Render-only, so props don't block movement. Bench 18.0 → 18.35 ms.
 
 ### Slice 25 — Quadruped and hover rigs
 - [ ] `quadrupedPose`: four legs on diagonal phase pairs (front pair offset 2.6 rad from the back), body bob and pitch, tail counter-swing (`rigWolf`). `hoverPose`: bob and sway on a seeded clock, arms drifting (`rigWraith`/`rigWisp`)

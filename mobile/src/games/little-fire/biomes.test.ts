@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BIOMES, easeSky, lookOf, skyTarget, ZONE_SOIL } from "@cairn/shared/arcade/little-fire/biomes";
+import { BIOMES, easeSky, lookOf, propFor, skyTarget, ZONE_PROPS, ZONE_SOIL } from "@cairn/shared/arcade/little-fire/biomes";
 import type { TerrainZone } from "@cairn/shared/arcade/little-fire/sim";
 
 const ZONES: TerrainZone[] = ["clearing", "woods", "cavern", "crags", "ruins", "hollow"];
@@ -51,5 +51,18 @@ describe("BIOMES", () => {
       prev = d;
     }
     expect(prev).toBeLessThan(0.5);
+  });
+});
+
+describe("set dressing (slice 24)", () => {
+  it("respects density and picks only the zone's kinds", () => {
+    for (const zone of Object.keys(BIOMES) as (keyof typeof BIOMES)[]) {
+      const t = ZONE_PROPS[zone];
+      expect(propFor(zone, t.density + 0.01, 0.5)).toBeNull();
+      const kinds = new Set(t.kinds.map(([k]) => k));
+      for (let h = 0; h < 1; h += 0.05) expect(kinds.has(propFor(zone, 0, h)!)).toBe(true);
+    }
+    expect(propFor("hollow", 0, 0)).toBe("grave");
+    expect(ZONE_PROPS.hollow.kinds.some(([k]) => k === "grave")).toBe(true);
   });
 });

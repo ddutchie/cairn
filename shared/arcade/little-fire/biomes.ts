@@ -5,6 +5,7 @@
  * drives sky, fog, light tint, water and foe readability.
  */
 
+import type { PropKind } from "../pixel/props";
 import type { TerrainZone } from "./sim";
 
 export interface BiomeLook {
@@ -128,4 +129,29 @@ export function easeSky(cur: SkyState, target: SkyState, k = 0.12): void {
     cur.top[i] += (target.top[i] - cur.top[i]) * k;
     cur.hor[i] += (target.hor[i] - cur.hor[i]) * k;
   }
+}
+
+/**
+ * Set dressing per zone (slice 24): the chance a scatter cell holds a prop,
+ * and the weighted kinds. Hollow is the graveyard, crags keep cairns and old
+ * statues, the clearing and woods are farmland and wild grass.
+ */
+export const ZONE_PROPS: Record<TerrainZone, { density: number; kinds: [PropKind, number][] }> = {
+  clearing: { density: 0.16, kinds: [["tuft", 6], ["fence", 2], ["signpost", 1], ["cart", 1], ["well", 0.4]] },
+  woods: { density: 0.14, kinds: [["tuft", 6], ["bones", 1], ["web", 1], ["signpost", 0.5], ["cairn", 0.6]] },
+  cavern: { density: 0.12, kinds: [["bones", 3], ["web", 3], ["cairn", 2]] },
+  crags: { density: 0.12, kinds: [["cairn", 4], ["statue", 1], ["bones", 1], ["tuft", 1]] },
+  ruins: { density: 0.16, kinds: [["statue", 3], ["grave", 1], ["cairn", 1], ["fence", 1], ["tuft", 2], ["well", 0.6]] },
+  hollow: { density: 0.18, kinds: [["grave", 5], ["web", 3], ["bones", 2], ["tuft", 1]] },
+};
+
+/** Which prop (if any) a scatter cell holds, from two 0..1 hashes. Pure. */
+export function propFor(zone: TerrainZone, h1: number, h2: number): PropKind | null {
+  const t = ZONE_PROPS[zone];
+  if (h1 >= t.density) return null;
+  let sum = 0;
+  for (const [, w] of t.kinds) sum += w;
+  let pick = h2 * sum;
+  for (const [k, w] of t.kinds) if ((pick -= w) < 0) return k;
+  return t.kinds[t.kinds.length - 1][0];
 }

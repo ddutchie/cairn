@@ -192,6 +192,28 @@ export class LowPoly {
   }
 
   /** A faceted lump: an octahedron (detail 0) or icosahedron (detail 1), squashed to its radii and roughened. */
+  /**
+   * Box centred on (x, y) from z0 up, `sx`×`sy`×`h`, turned `yaw` about its
+   * own vertical axis and optionally tipped `tilt` (rad, about local x).
+   */
+  box(x: number, y: number, z0: number, sx: number, sy: number, h: number, style: FaceStyle, yaw = 0, tilt = 0, opts?: ShapeOpts): void {
+    const c = Math.cos(yaw), s = Math.sin(yaw), ct = Math.cos(tilt), st = Math.sin(tilt);
+    const P = (lx: number, ly: number, lz: number): V3 => {
+      const ty = ly * ct - lz * st, tz = ly * st + lz * ct;
+      return [x + lx * c - ty * s, y + lx * s + ty * c, z0 + tz];
+    };
+    const hx = sx / 2, hy = sy / 2;
+    const v = [P(-hx, -hy, 0), P(hx, -hy, 0), P(hx, hy, 0), P(-hx, hy, 0), P(-hx, -hy, h), P(hx, -hy, h), P(hx, hy, h), P(-hx, hy, h)];
+    const inside = P(0, 0, h / 2);
+    const quads = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+    this.shape(opts, () => {
+      for (const [a, b, cc, d] of quads) {
+        this.tri(v[a], v[b], v[cc], style, inside);
+        this.tri(v[a], v[cc], v[d], style, inside);
+      }
+    });
+  }
+
   blob(x: number, y: number, z: number, rx: number, ry: number, rz: number, style: FaceStyle, detail: 0 | 1 = 1, jitter = 0.22, opts?: ShapeOpts): void {
     this.shape(opts, () => this.blobImpl(x, y, z, rx, ry, rz, style, detail, jitter));
   }

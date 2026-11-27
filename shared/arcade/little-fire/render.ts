@@ -17,13 +17,14 @@ import { PostFx, type PostGrade } from "../pixel/post";
 import { getFlora, speciesFor } from "./flora";
 import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/assemble";
 import { bannerMesh, LowPoly } from "../pixel/lowpoly";
+import { LARGE_PROPS, propMesh, type PropKind } from "../pixel/props";
 import { buildRig, Debris, drawRig, humanoidPose, type HumanoidSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
 import { bakeGround, bakeIndex, type BakedGround } from "./ground";
-import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
+import { easeSky, lookOf, propFor, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
   buildFirePitMesh,
@@ -44,6 +45,8 @@ import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, WORLD_R, type 
 const CELL = 20;
 const GROUND_RADIUS = 250;
 const PROP_RADIUS = 270;
+/** Set dressing is small: drawn only nearer than the trees (square test). */
+const DECOR_RADIUS = 190;
 
 export interface RigSun {
   dirX: number; dirY: number; dirZ: number;
@@ -215,6 +218,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private torchBorn = new Map<number, number>();
   private crumbles: { x: number; y: number; z: number; t0: number }[] = [];
   private dropBorn = new Map<number, number>();
+  /** Slice 24 set dressing: placed once per world, render-only. */
+  private decor: { kind: PropKind; v: number; x: number; y: number; z: number; yaw: number; s: number }[] | null = null;
   private torchAt = new Map<number, { x: number; y: number; z: number }>();
   private readonly tentMesh: Mesh3D;
   private readonly bridgeMesh: Mesh3D;
@@ -585,6 +590,28 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
+  /** Seed the world's set dressing once: a jittered grid, a zone-weighted pick, kept off water, paths and the camp. */
+  private placeDecor(): { kind: PropKind; v: number; x: number; y: number; z: number; yaw: number; s: number }[] {
+    const s = this.sim, out: { kind: PropKind; v: number; x: number; y: number; z: number; yaw: number; s: number }[] = [];
+    const CELL = 34, lim = WORLD_R - 24;
+    const blockers = [...s.trees.map((t) => [t.x, t.y, 12]), ...s.rocks.map((r) => [r.x, r.y, 14]), ...s.npcs.map((n) => [n.fireX, n.fireY, 30])];
+    for (let gx = -lim; gx < lim; gx += CELL) {
+      for (let gy = -lim; gy < lim; gy += CELL) {
+        const i = Math.round(gx / CELL), j = Math.round(gy / CELL);
+        const x = gx + hash2(i, j, 201) * CELL, y = gy + hash2(i, j, 202) * CELL;
+        if (Math.hypot(x, y) > lim) continue;
+        const kind = propFor(s.zoneAt(x, y), hash2(i, j, 203), hash2(i, j, 204));
+        if (!kind || s.isWater(x, y) || Math.hypot(x - s.fire.x, y - s.fire.y) < 40 || Math.hypot(x - s.tent.x, y - s.tent.y) < 24) continue;
+        if (LARGE_PROPS.has(kind) || kind === "fence" || kind === "web") {
+          if (s.isDirtPath(x, y)) continue;
+        }
+        if (blockers.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < br)) continue;
+        out.push({ kind, v: Math.floor(hash2(i, j, 205) * 4), x, y, z: s.groundHeight(x, y), yaw: hash2(i, j, 206) * Math.PI * 2, s: (kind === "tuft" ? 1 : 1.3) + hash2(i, j, 207) * 0.3 });
+      }
+    }
+    return out;
+  }
+
   draw(): Frame {
     const s = this.sim;
     const fb = this.fb;
@@ -769,6 +796,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
+
+    // 3b. Set dressing (slice 24): graves, bones, webs, fences, carts, wells,
+    // signposts, cairns, statues and grass, by zone. Grass and webs sway.
+    this.decor ??= this.placeDecor();
+    const wind = s.calm ? 0 : treeWind(s.weather);
+    for (const d of this.decor) {
+      if (Math.abs(d.x - cx) > DECOR_RADIUS || Math.abs(d.y - cy) > DECOR_RADIUS) continue;
+      const mesh = propMesh(d.kind, d.v);
+      if (mesh.sway && wind) {
+        const sw = wind * 1.6 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05 + d.y * 0.03));
+        fb.swayX = sw;
+        fb.swayY = sw * 0.4;
+      }
+      fb.drawMesh(cam, mesh, d.x, d.y, d.z, d.yaw, d.s, 1);
+      fb.swayX = fb.swayY = 0;
+    }
 
     // 4. Low-Poly Faceted Trees (or Stumps / Regrowing Saplings)
     const sx = cx - cam.ex, sy = cy - cam.ey, len2 = sx * sx + sy * sy || 1;
