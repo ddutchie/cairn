@@ -360,8 +360,8 @@ const GPU_BLOOM_SIGMA = 8;
 const GPU_BLOOM_ALPHA = 0.45;
 /** Vignette edge darkness scale (CPU darkens up to ~55% at the corners). */
 const GPU_VIGNETTE_K = 0.6;
-/** Grain tile alpha; the tiles themselves are sparse dots like the CPU's 180 dots. */
-const GPU_GRAIN_ALPHA = 0.85;
+/** Grain tile paint alpha; dots are full white, so this alone sets their strength. */
+const GPU_GRAIN_ALPHA = 0.08;
 
 /** True when every Skia factory the GPU post path needs exists. */
 function gpuPostCapable(): boolean {
@@ -385,10 +385,14 @@ function gpuNoiseTile(i: number): SkImage | null {
       for (let t = 0; t < 4; t++) {
         const S = 128, px = new Uint8Array(S * S * 4);
         let s = 0x12345678 + t * 0x9e3779b9;
-        for (let k = 0; k < 420; k++) {
+        // ~90 dots per 16k px tile (~0.5% coverage, like the CPU's 180 dots
+        // per 48k px frame): mostly light specks, a few dark ones. Full white
+        // with GPU_GRAIN_ALPHA doing the attenuation; keep counts, tune alpha.
+        for (let k = 0; k < 90; k++) {
           s = (s * 1664525 + 1013904223) >>> 0;
           const at = (s >>> 8) % (S * S);
-          const v = 200 + (s % 55);
+          const dark = k % 3 === 2;
+          const v = dark ? 10 : 255;
           px[at * 4] = v;
           px[at * 4 + 1] = v;
           px[at * 4 + 2] = v;
