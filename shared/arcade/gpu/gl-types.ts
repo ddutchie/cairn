@@ -52,6 +52,7 @@ export interface SpikeGL {
   uniform1i(l: GLUniformLocation | null, x: number): void;
   disable(c: GLenum): void;
   enable(c: GLenum): void;
+  viewport(x: number, y: number, w: number, h: number): void;
   depthFunc(f: GLenum): void;
   clearColor(r: number, g: number, b: number, a: number): void;
   clear(m: GLenum): void;
