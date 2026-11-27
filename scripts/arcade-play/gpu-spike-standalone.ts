@@ -54,6 +54,7 @@ if (!gl) {
   const bg = (): [number, number, number] => [scene.fogR, scene.fogG, scene.fogB];
   let ren = makeLitRenderer(gl, camU(), rig, bg());
   ren.setSize(W, H);
+  ren.uploadStatic("spike-v1", staticSoup);
   const viewDims = (): { vw: number; vh: number } => {
     // Native-driven size wins (injected by the screen from the container's
     // onLayout, like the games); otherwise fall back to the viewport.
@@ -71,6 +72,7 @@ if (!gl) {
     rig = litRigFromScene(scene);
     ren = makeLitRenderer(gl, camU(), rig, bg());
     ren.setSize(W, H);
+    ren.uploadStatic("spike-v1", staticSoup);
     canvas.width = W; canvas.height = H;
     canvas.style.aspectRatio = `${W}/${H}`;
   };
@@ -96,8 +98,8 @@ if (!gl) {
     const t0 = performance.now();
     const walk = bakeWalkerSoup(scene, t);
     ren.clear();
-    ren.upload(staticSoup);
-    ren.draw(staticSoup.triCount);
+    ren.uploadStatic("spike-v1", staticSoup);
+    ren.drawStatic();
     ren.upload(walk);
     ren.draw(walk.triCount);
     const dt = performance.now() - t0;

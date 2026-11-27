@@ -213,14 +213,18 @@ export function litRigFromScene(scene: SpikeScene): LitRig {
 }
 
 /** Persistent lit renderer: uniforms set once, then per frame only re-upload
- * + draw. The static camp uploads once; the walker re-uploads every frame —
- * the Phase 2 streaming pattern. */
+ * + draw. Static chunks upload once per key (world version); dynamic soups
+ * stream every frame — the Phase 2 pattern. */
 export interface LitRenderer {
   /** Clear color + depth (start of frame). */
   clear(): void;
-  /** Re-upload a soup into the persistent buffers (no draw). */
+  /** Upload a static chunk; skipped when the key matches the resident chunk. */
+  uploadStatic(key: string, soup: { pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array }): void;
+  /** Draw the resident static chunk (count recorded at upload). */
+  drawStatic(): void;
+  /** Re-upload a dynamic soup into the streaming buffers (no draw). */
   upload(soup: { pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array }): void;
-  /** Draw the currently uploaded soup. */
+  /** Draw the currently uploaded dynamic soup. */
   draw(count: number): void;
   /** Sync the GL viewport to a canvas resize (a stale viewport squashes). */
   setSize(w: number, h: number): void;
@@ -273,11 +277,29 @@ export function makeLitRenderer(
     locs[name] = gl.getAttribLocation(prog, name);
     gl.enableVertexAttribArray(locs[name]);
   }
+  // Static chunks resident across frames (keyed by world version); dynamic
+  // soup streams through a second buffer set every frame.
+  const staticBufs: Record<string, GLBuffer | null> = {};
+  let staticKey: string | null = null;
+  let staticCount = 0;
   const size = { w: 0, h: 0 };
-  const up = (name: string, data: Float32Array): void => {
-    gl.bindBuffer(gl.ARRAY_BUFFER, bufs[name]);
+  type Soup4 = { pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array };
+  const up = (into: Record<string, GLBuffer | null>, name: string, data: Float32Array): void => {
+    let b = into[name];
+    if (!b) {
+      b = gl.createBuffer();
+      into[name] = b;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
     gl.vertexAttribPointer(locs[name], 3, gl.FLOAT, false, 0, 0);
+  };
+  // One buffer set is bound at a time: point the attributes at the set, draw.
+  const bindSet = (into: Record<string, GLBuffer | null>): void => {
+    for (const name of ["aPos", "aCtr", "aNrm", "aCol"]) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, into[name]);
+      gl.vertexAttribPointer(locs[name], 3, gl.FLOAT, false, 0, 0);
+    }
   };
   return {
     clear(): void {
@@ -287,13 +309,27 @@ export function makeLitRenderer(
       gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     },
-    upload(soup: { pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array }): void {
-      up("aPos", soup.pos);
-      up("aCtr", soup.ctr);
-      up("aNrm", soup.nrm);
-      up("aCol", soup.base);
+    uploadStatic(key: string, soup: Soup4): void {
+      if (key === staticKey) return;
+      up(staticBufs, "aPos", soup.pos);
+      up(staticBufs, "aCtr", soup.ctr);
+      up(staticBufs, "aNrm", soup.nrm);
+      up(staticBufs, "aCol", soup.base);
+      staticKey = key;
+      staticCount = soup.pos.length / 3;
+    },
+    drawStatic(): void {
+      bindSet(staticBufs);
+      gl.drawArrays(gl.TRIANGLES, 0, staticCount);
+    },
+    upload(soup: Soup4): void {
+      up(bufs, "aPos", soup.pos);
+      up(bufs, "aCtr", soup.ctr);
+      up(bufs, "aNrm", soup.nrm);
+      up(bufs, "aCol", soup.base);
     },
     draw(count: number): void {
+      bindSet(bufs);
       gl.drawArrays(gl.TRIANGLES, 0, count * 3);
     },
     setSize(w: number, h: number): void {

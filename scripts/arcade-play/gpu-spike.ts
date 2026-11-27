@@ -143,6 +143,7 @@ if (!gl || !gl2) {
   const gl3 = gpuDyn.getContext("webgl2", { antialias: false })!;
   const dynRen = makeLitRenderer(gl3, camU, rig, bg);
   dynRen.setSize(W, H);
+  dynRen.uploadStatic("spike-v1", lit);
   dynRen.upload(lit);
   const scratchDyn = document.createElement("canvas");
   scratchDyn.width = W; scratchDyn.height = H;
@@ -163,8 +164,8 @@ if (!gl || !gl2) {
     const bakeMs = performance.now() - b0;
     const r0 = performance.now();
     dynRen.clear();
-    dynRen.upload(lit);
-    dynRen.draw(lit.triCount);
+    dynRen.uploadStatic("spike-v1", lit);
+    dynRen.drawStatic();
     dynRen.upload(walk);
     dynRen.draw(walk.triCount);
     const drawMs = performance.now() - r0;
