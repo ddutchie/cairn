@@ -31,8 +31,8 @@ export interface SpikeScene {
   placements: Placement[];
 }
 
-export const SPIKE_W = 320;
-export const SPIKE_H = 200;
+export const SPIKE_W = 240;
+export const SPIKE_H = 320;
 
 /** Night camp rig: crushed blue ambient, cool moon sun, warm fire + lantern points. */
 export function spikeRig(fireX: number, fireY: number, tentX: number, tentY: number): LightRig {
@@ -54,7 +54,7 @@ function buildGround(): Mesh3D {
   const lp = new LowPoly(rand, true);
   const grass = { c: "#3a5a34", top: "#4a7040", topAt: 0.5, vary: 0.06 };
   const grass2 = { c: "#33502f", top: "#426539", topAt: 0.5, vary: 0.06 };
-  const cell = 20, nx = 17, ny = 16;
+  const cell = 20, nx = 19, ny = 18;
   const hAt = (x: number, y: number): number => {
     const d = Math.hypot(x, y);
     const hills = Math.sin(x * 0.021) * Math.cos(y * 0.017) * 4 + Math.sin(x * 0.05 + y * 0.043) * 1.5;
@@ -86,7 +86,7 @@ export function buildSpikeScene(): SpikeScene {
   const tentX = -30, tentY = 10;
   const fireX = 30, fireY = 20;
   const flora = getFlora(false);
-  const cam = makeCam3D({ x: 0, y: -190, z: 85 }, { x: 0, y: 10, z: 10 }, W, H, 54, 6, 900);
+  const cam = makeCam3D({ x: 0, y: -260, z: 115 }, { x: 0, y: 20, z: 10 }, W, H, 54, 6, 900);
   return {
     W, H, cam,
     rig: spikeRig(fireX, fireY, tentX, tentY),
@@ -97,7 +97,7 @@ export function buildSpikeScene(): SpikeScene {
       { mesh: buildTentMesh("#d49b4b"), tx: tentX, ty: tentY, tz: 0, yaw: 0.35 },
       { mesh: buildFirePitMesh(true), tx: fireX, ty: fireY, tz: 0 },
       { mesh: flora.pine[0], tx: -80, ty: -45, tz: 0 },
-      { mesh: flora.broadleaf[1], tx: 85, ty: -55, tz: 0 },
+      { mesh: flora.broadleaf[1], tx: 68, ty: -55, tz: 0 },
       { mesh: flora.pine[2], tx: -125, ty: 45, tz: 0 },
     ],
   };

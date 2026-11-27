@@ -24,9 +24,13 @@ const bg: [number, number, number] = [scene.fogR, scene.fogG, scene.fogB];
 
 document.title = "gpu-spike";
 document.body.style.margin = "0";
-document.body.style.background = "#0b0d14";
+document.body.style.background = "#10162c";
 document.body.style.color = "#c7d0e6";
 document.body.style.font = "12px ui-monospace, monospace";
+document.body.style.minHeight = "100dvh";
+document.body.style.display = "flex";
+document.body.style.flexDirection = "column";
+document.body.style.justifyContent = "center";
 
 const canvas = document.createElement("canvas");
 canvas.width = W; canvas.height = H;
