@@ -1210,7 +1210,10 @@ export class SyncEngine {
   }
 
   private writeRow(entity: string, row: Record<string, unknown>): void {
-    const cols = tableColumns(this.db, entity).filter((c) => c in row);
+    // Omit `undefined` (old-protocol puts predate the column: SQLite applies the
+    // DB default, and a local value survives instead of being zeroed). Explicit
+    // `null` still writes NULL (e.g. clearing `deleted_at` on a live row).
+    const cols = tableColumns(this.db, entity).filter((c) => c in row && row[c] !== undefined);
     const placeholders = cols.map(() => "?").join(", ");
     const assignments = cols.map((c) => `"${c}" = excluded."${c}"`).join(", ");
     this.db
