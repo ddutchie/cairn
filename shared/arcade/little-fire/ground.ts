@@ -82,16 +82,16 @@ const hash01 = (n: number): number => hash2(n, 7, 3);
  * Flagstone recipe for ruins/cavern floors: a jittered lattice sampled per
  * cell gives large stone ids with dark mortar seams, matching the faceted look.
  */
-function flagstone(mx: number, my: number): number {
+function flagstone(mx: number, my: number, salt = 0): number {
   // Stones span ~3 cells so mortar seams cross cell borders visibly.
   const P = 64;
   const cx = Math.floor(mx / P), cy = Math.floor(my / P);
   let f1 = 1e9, f2 = 1e9, id = 0;
   for (let jy = cy - 1; jy <= cy + 1; jy++) {
     for (let ix = cx - 1; ix <= cx + 1; ix++) {
-      const px = (ix + hash2(ix, jy, 1)) * P, py = (jy + hash2(jy, ix, 2)) * P;
+      const px = (ix + hash2(ix, jy, 1 + salt)) * P, py = (jy + hash2(jy, ix, 2 + salt)) * P;
       const d = Math.hypot(mx - px, my - py);
-      const sid = (ix * 73856093) ^ (jy * 19349663);
+      const sid = (ix * 73856093) ^ (jy * 19349663) ^ salt;
       if (d < f1) {
         f2 = f1;
         f1 = d;
@@ -130,6 +130,7 @@ const RUINS_RGB = [rgb(ZONE_SOIL.ruins[0]), rgb(ZONE_SOIL.ruins[1]), rgb(ZONE_SO
 /** Bake every cell of the static grid. Deterministic per seed. */
 export function bakeGround(src: BakedGroundSource): BakedGround {
   const n = BAKE_N;
+  const salt = (src.seed >>> 0) % 9973;
   const data = new Float32Array(n * n * 4);
   const heights = new Float32Array(n * n);
   const puddles = new Uint8Array(n * n);
@@ -173,9 +174,9 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
         continue;
       }
       const nearNpcFire = src.npcFires.some((np) => Math.hypot(mx - np.x, my - np.y) < 28);
-      // Same cell indices the per-frame code hashed, so the familiar mottling stays put.
+      // Seeded per workspace so soil patches, flagstones and road puddles shift with the map.
       const hx = ix - BAKE_R / BAKE_CELL;
-      const hh = hash2(hx, hy, 19);
+      const hh = hash2(hx, hy, 19 + salt);
 
       // Soil triplets come from pre-parsed biome tables (zero per-cell hex parsing).
       let base: readonly [number, number, number];
@@ -183,7 +184,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
         base = hh < 0.5 ? CLEARING_RGB[0] : CLEARING_RGB[1]; // warm camp earth
       } else if (onRoad) {
         base = hh < 0.45 ? ROAD_RGB[0] : ROAD_RGB[1]; // dark rich dirt path
-        if (rCamp >= 38 && hash2(ix, iy, 31) > 0.86) puddles[i] = Math.round(140 + hash2(ix, iy, 32) * 115);
+        if (rCamp >= 38 && hash2(ix, iy, 31 + salt) > 0.86) puddles[i] = Math.round(140 + hash2(ix, iy, 32 + salt) * 115);
       } else if (zone === "cavern") {
         base = hh < 0.35 ? CAVERN_RGB[0] : hh < 0.7 ? CAVERN_RGB[1] : CAVERN_RGB[2];
       } else if (zone === "crags") {
@@ -199,13 +200,13 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
       }
 
       // Soil variation + dark speckle (was per-frame, now baked), plus damp riverbank darkening.
-      const hv = hash2(mx * 0.23 + 11, my * 0.23 + 7, 5) - 0.5;
-      const speck = hash2(mx * 0.9 + 3, my * 0.9 + 1, 9) > 0.86 ? 0.9 : 1;
+      const hv = hash2(mx * 0.23 + 11, my * 0.23 + 7, 5 + salt) - 0.5;
+      const speck = hash2(mx * 0.9 + 3, my * 0.9 + 1, 9 + salt) > 0.86 ? 0.9 : 1;
       const bankWet = rd < hw + 14 && rCamp >= 34 ? 0.84 : 1;
       let vm = (1 + hv * 0.18) * speck * bankWet;
 
       // Flagstone floors in the ruins + cavern.
-      if (zone === "ruins" || zone === "cavern") vm *= flagstone(mx, my);
+      if (zone === "ruins" || zone === "cavern") vm *= flagstone(mx, my, salt);
 
       // Horizontal altitude rock strata bands on steep hillside cells.
       const hl = heights[iy * n + Math.max(0, ix - 1)], hr = heights[iy * n + Math.min(n - 1, ix + 1)];
@@ -222,7 +223,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
       }
 
       // Snow/dust cover on high cells, tinted per zone.
-      const cover = smooth(15, 23, h + (hash2(mx * 0.5, my * 0.5, 9) - 0.5) * 7);
+      const cover = smooth(15, 23, h + (hash2(mx * 0.5, my * 0.5, 9 + salt) - 0.5) * 7);
       const pale = PALE[zone] ?? PALE.default;
       const ck = cover * 0.85;
       data[o] = clamp(Math.round(lr * (1 - ck) + pale[0] * ck), 0, 255);

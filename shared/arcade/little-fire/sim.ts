@@ -61,6 +61,7 @@ export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "squall";
 export type EdgeEventKind = "meteor" | "waystone" | "heartwood" | "lantern";
+export type RimOfferKind = "stoke-all" | "torches" | "relic" | "hearth-surge";
 
 export interface EdgeEvent {
   id: number;
@@ -73,6 +74,29 @@ export interface EdgeEvent {
   z: number;
   accent: string;
   claimed: boolean;
+}
+
+export interface RimNomad {
+  name: string;
+  title: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  fireX: number;
+  fireY: number;
+  fireZ: number;
+  fireRadius: number;
+  accent: string;
+  dirLabel: string;
+  offerKind: RimOfferKind;
+  offerLabel: string;
+  offerCost: number;
+  tradedToday: boolean;
+  discovered: boolean;
+  say: string;
+  sayTimer: number;
+  sayDuration: number;
 }
 export type LittleFireEvent =
   | "start"
@@ -190,6 +214,25 @@ export interface Enemy {
   /** Associated workspace task title (clearing this foe clears the task). */
   taskTitle?: string;
   accent: string;
+  isBoss?: boolean;
+  slamCd?: number;
+  slamWindup?: number;
+  slamRecover?: number;
+  slamRadius?: number;
+  steerDir?: 1 | -1;
+  steerTimer?: number;
+  stuckTicks?: number;
+}
+
+export interface Shockwave {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  maxR: number;
+  life: number;
+  maxLife: number;
+  color: string;
 }
 
 /** A foe killed this tick, for the renderer's shatter (drained by it). */
@@ -202,7 +245,7 @@ export interface FoeDeath {
 }
 
 /** Heavier foes are pushed less (knockback ∝ 1/√mass, after cinderwatch's `hitMonster`). */
-export const FOE_MASS: Record<FoeKind, number> = { brute: 3.2, stalker: 1, imp: 0.55 };
+export const FOE_MASS: Record<FoeKind, number> = { titan: 6.5, brute: 3.2, stalker: 1, imp: 0.55 };
 
 export interface Projectile {
   id: number;
@@ -331,6 +374,10 @@ export class LittleFireSim {
     attackCd: 0,
     swingTimer: 0,
     hurtTimer: 0,
+    knockdownTimer: 0,
+    knockVx: 0,
+    knockVy: 0,
+    knockGrace: 0,
   };
 
   /** Upgrades traded for wood at scattered NPC camps. */
@@ -386,6 +433,9 @@ export class LittleFireSim {
   edgeEvent: EdgeEvent | null = null;
   edgeEventsClaimed = 0;
   private lastEdgeKind: EdgeEventKind | null = null;
+  /** Nomadic zero-upkeep outer-rim peddler who relocates quadrants each dawn. */
+  rimNomad: RimNomad | null = null;
+  private prevNomadQuad = -1;
 
   trees: TreeNode[] = [];
   rocks: RockProp[] = [];
@@ -396,6 +446,7 @@ export class LittleFireSim {
   fences: FencePost[] = [];
   drops: WoodDrop[] = [];
   enemies: Enemy[] = [];
+  shockwaves: Shockwave[] = [];
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
@@ -414,12 +465,25 @@ export class LittleFireSim {
   slowmo = 0;
   /** Scorched-earth decals (arcane kills), fading over ~a day. Render-only TTL. */
   scorches: ScorchDecal[] = [];
+  private bossSpawnedTonight = false;
 
+  private terrainSalt = 3;
+  private terrainOffX = 900;
+  private terrainOffY = 900;
+  private terrainRelief = 38;
+  riverSide: 1 | -1 = 1;
   private riverBaseY = 165;
+  private riverSlope = 0;
   private riverPhase1 = 0;
   private riverPhase2 = 0;
   private riverAmp1 = 46;
   private riverAmp2 = 20;
+  biomeQuadrants: Record<"cavern" | "crags" | "ruins" | "hollow", "NW" | "NE" | "SW" | "SE"> = {
+    cavern: "NW",
+    crags: "NE",
+    ruins: "SW",
+    hollow: "SE",
+  };
   private zoneCenters: Record<"cavern" | "crags" | "ruins" | "hollow", { x: number; y: number }> = {
     cavern: { x: -210, y: 310 },
     crags: { x: 225, y: 315 },
@@ -479,6 +543,7 @@ export class LittleFireSim {
   riverCenterY(x: number): number {
     return (
       this.riverBaseY +
+      x * this.riverSlope +
       Math.sin((x * 0.0085) / WS + this.riverPhase1) * this.riverAmp1 +
       Math.cos((x * 0.004) / WS + this.riverPhase2) * this.riverAmp2
     );
@@ -553,14 +618,16 @@ export class LittleFireSim {
     }
     const r = Math.hypot(x, y);
     const clearingFlat = clamp((r - 55) / 65, 0, 1);
-    const n = fbm((x + 900) * 0.0045, (y + 900) * 0.0045, 3);
-    let h = (2.5 + Math.max(0, n - 0.42) * 38) * clearingFlat;
+    const n = fbm((x + this.terrainOffX) * 0.0045, (y + this.terrainOffY) * 0.0045, this.terrainSalt);
+    let h = (2.5 + Math.max(0, n - 0.42) * this.terrainRelief) * clearingFlat;
 
     const zc = this.zoneCenters;
     const dCav = Math.hypot(x - zc.cavern.x, y - zc.cavern.y);
     if (dCav < 130 * WS) {
       if (dCav < 70 * WS) h = 1.5;
-      else if (dCav < 105 * WS && y > zc.cavern.y) h += 16 * (1 - Math.abs(dCav - 88 * WS) / (20 * WS));
+      else if (dCav < 105 * WS && (y - zc.cavern.y) * Math.sign(zc.cavern.y || 1) > 0) {
+        h += 16 * (1 - Math.abs(dCav - 88 * WS) / (20 * WS));
+      }
     }
 
     const dCrag = Math.hypot(x - zc.crags.x, y - zc.crags.y);
@@ -605,18 +672,29 @@ export class LittleFireSim {
     this.fences = [];
     this.drops = [];
     this.enemies = [];
+    this.shockwaves = [];
     this.projectiles = [];
     this.particles = [];
     this.pops = [];
     this.scorches = [];
     this.edgeEvent = null;
+    this.rimNomad = null;
+    this.bossSpawnedTonight = false;
 
-    // Seeded river geometry per workspace
-    this.riverBaseY = Math.round((152 + this.rand() * 26) * WS);
+    // Seeded terrain parameters (deterministic without perturbing tree/camp rand stream)
+    this.terrainSalt = (((this.seed ^ 0x5bd1e995) >>> 0) % 4096) + 3;
+    this.terrainOffX = 900 + ((this.seed >>> 4) % 900);
+    this.terrainOffY = 900 + ((this.seed >>> 13) % 900);
+    this.terrainRelief = 32 + ((this.seed >>> 20) % 15);
+
+    // Seeded river geometry per workspace (north or south of camp, gently slanted + winding)
+    this.riverSide = this.rand() < 0.5 ? 1 : -1;
+    this.riverBaseY = this.riverSide * Math.round((162 + this.rand() * 26) * WS);
+    this.riverSlope = (this.rand() - 0.5) * 0.14;
     this.riverPhase1 = (this.rand() - 0.5) * 2.2;
     this.riverPhase2 = (this.rand() - 0.5) * 2.2;
-    this.riverAmp1 = (34 + this.rand() * 18) * WS;
-    this.riverAmp2 = (14 + this.rand() * 12) * WS;
+    this.riverAmp1 = (30 + this.rand() * 18) * WS;
+    this.riverAmp2 = (12 + this.rand() * 10) * WS;
 
     // 1. Arched wooden bridges driven by active projects (2..4 crossings)
     const bridgeCount = clamp(this.projects.length, 2, 4);
@@ -638,31 +716,55 @@ export class LittleFireSim {
       });
     });
 
-    // 2. Seeded Biome Quadrant Camps + Wanderer NPCs carrying workspace note lore
+    // 2. Permuted Biome Quadrant Camps + Wanderer NPCs carrying workspace note lore
     const j = (mag: number) => Math.round((this.rand() * 2 - 1) * mag);
-    // Camp sites spread with the world (WS); the gap from the river stays walkable.
-    const cavX = Math.round((-210 + j(24)) * WS);
-    const cavY = Math.max(Math.round((300 + j(18)) * WS), Math.round(this.riverCenterY(cavX) + this.riverHalfWidth(cavX) + 92 * WS));
-    const cragX = Math.round((220 + j(24)) * WS);
-    const cragY = Math.max(Math.round((305 + j(18)) * WS), Math.round(this.riverCenterY(cragX) + this.riverHalfWidth(cragX) + 92 * WS));
-    const ruinX = Math.round((-215 + j(24)) * WS);
-    const ruinY = Math.min(Math.round((-185 + j(20)) * WS), Math.round(this.riverCenterY(ruinX) - this.riverHalfWidth(ruinX) - 96 * WS));
-    const holX = Math.round((210 + j(24)) * WS);
-    const holY = Math.min(Math.round((-180 + j(20)) * WS), Math.round(this.riverCenterY(holX) - this.riverHalfWidth(holX) - 96 * WS));
-
-    this.zoneCenters = {
-      cavern: { x: cavX, y: cavY + 12 },
-      crags: { x: cragX, y: cragY + 12 },
-      ruins: { x: ruinX, y: ruinY },
-      hollow: { x: holX, y: holY },
+    type BiomeKey = "cavern" | "crags" | "ruins" | "hollow";
+    type QuadSlot = { x: number; y: number; quad: "NW" | "NE" | "SW" | "SE"; side: "farW" | "farE" | "nearW" | "nearE" };
+    const farSideY = (cx: number, baseMag: number) => {
+      const rcy = this.riverCenterY(cx);
+      const hw = this.riverHalfWidth(cx);
+      return this.riverSide > 0
+        ? Math.max(Math.round((baseMag + j(18)) * WS), Math.round(rcy + hw + 92 * WS))
+        : Math.min(Math.round((-baseMag + j(18)) * WS), Math.round(rcy - hw - 92 * WS));
     };
+    const nearSideY = (cx: number, baseMag: number) => {
+      const rcy = this.riverCenterY(cx);
+      const hw = this.riverHalfWidth(cx);
+      return this.riverSide > 0
+        ? Math.min(Math.round((-baseMag + j(20)) * WS), Math.round(rcy - hw - 96 * WS))
+        : Math.max(Math.round((baseMag + j(20)) * WS), Math.round(rcy + hw + 96 * WS));
+    };
+    const farWX = Math.round((-210 + j(24)) * WS);
+    const farEX = Math.round((220 + j(24)) * WS);
+    const nearWX = Math.round((-215 + j(24)) * WS);
+    const nearEX = Math.round((210 + j(24)) * WS);
+    const quadSlots: QuadSlot[] = [
+      { x: farWX, y: farSideY(farWX, 300), quad: this.riverSide > 0 ? "NW" : "SW", side: "farW" },
+      { x: farEX, y: farSideY(farEX, 305), quad: this.riverSide > 0 ? "NE" : "SE", side: "farE" },
+      { x: nearWX, y: nearSideY(nearWX, 185), quad: this.riverSide > 0 ? "SW" : "NW", side: "nearW" },
+      { x: nearEX, y: nearSideY(nearEX, 180), quad: this.riverSide > 0 ? "SE" : "NE", side: "nearE" },
+    ];
+    const biomeOrder: BiomeKey[] = ["cavern", "crags", "ruins", "hollow"];
+    for (let i = biomeOrder.length - 1; i > 0; i--) {
+      const k = Math.floor(this.rand() * (i + 1));
+      const tmp = biomeOrder[i];
+      biomeOrder[i] = biomeOrder[k];
+      biomeOrder[k] = tmp;
+    }
+    const slotByBiome = {} as Record<BiomeKey, QuadSlot>;
+    biomeOrder.forEach((b, i) => {
+      const sl = quadSlots[i];
+      slotByBiome[b] = sl;
+      this.zoneCenters[b] = { x: sl.x, y: sl.y + (b === "cavern" || b === "crags" ? Math.sign(sl.y || 1) * 12 : 0) };
+      this.biomeQuadrants[b] = sl.quad;
+    });
 
     const allNotes = this.projects.flatMap((p) => p.notes.map((n) => ({ title: n.title, accent: p.accent, projectId: p.id })));
     const campDefs: {
       id: NpcRole;
       name: string;
       title: string;
-      zone: TerrainZone;
+      zone: BiomeKey;
       zoneLabel: string;
       fireX: number;
       fireY: number;
@@ -680,9 +782,9 @@ export class LittleFireSim {
         title: "CAVERN SMITH",
         zone: "cavern",
         zoneLabel: "GLOOMSTONE CAVERN",
-        fireX: cavX,
-        fireY: cavY,
-        dx: -16,
+        fireX: slotByBiome.cavern.x,
+        fireY: slotByBiome.cavern.y,
+        dx: slotByBiome.cavern.x < 0 ? -16 : 16,
         dy: 14,
         upgradeLabel: "FORGE WEAPON (+ATK & CHOP)",
         baseCost: 3,
@@ -696,9 +798,9 @@ export class LittleFireSim {
         title: "CRAG WAYFARER",
         zone: "crags",
         zoneLabel: "AMBER CRAGS",
-        fireX: cragX,
-        fireY: cragY,
-        dx: 16,
+        fireX: slotByBiome.crags.x,
+        fireY: slotByBiome.crags.y,
+        dx: slotByBiome.crags.x < 0 ? -16 : 16,
         dy: 14,
         upgradeLabel: "TRAIL BOOTS (+SPD & HEAL)",
         baseCost: 3,
@@ -712,9 +814,9 @@ export class LittleFireSim {
         title: "RUIN KEEPER",
         zone: "ruins",
         zoneLabel: "ANCIENT RUINS",
-        fireX: ruinX,
-        fireY: ruinY,
-        dx: -16,
+        fireX: slotByBiome.ruins.x,
+        fireY: slotByBiome.ruins.y,
+        dx: slotByBiome.ruins.x < 0 ? -16 : 16,
         dy: 15,
         upgradeLabel: "PITCH RESIN (+MAX FIRE)",
         baseCost: 3,
@@ -728,9 +830,9 @@ export class LittleFireSim {
         title: "HOLLOW MYSTIC",
         zone: "hollow",
         zoneLabel: "PEAT HOLLOW",
-        fireX: holX,
-        fireY: holY,
-        dx: 16,
+        fireX: slotByBiome.hollow.x,
+        fireY: slotByBiome.hollow.y,
+        dx: slotByBiome.hollow.x < 0 ? -16 : 16,
         dy: 15,
         upgradeLabel: "EMBER WISP (FIRE GUARD)",
         baseCost: 4,
@@ -775,28 +877,33 @@ export class LittleFireSim {
       });
     });
 
-    // Dynamic dirt roads linking clearing -> bridges -> north camps, and clearing -> south camps
+    // Dynamic dirt roads linking clearing -> bridges -> far-bank camps, and clearing -> near-bank camps
     const westBridge = this.bridges[0];
     const eastBridge = this.bridges[this.bridges.length - 1];
+    const farWSlot = quadSlots[0];
+    const farESlot = quadSlots[1];
+    const nearWSlot = quadSlots[2];
+    const nearESlot = quadSlots[3];
     for (const br of this.bridges) {
-      const sy = br.y - 62;
-      const ny = br.y + 62;
-      this.roads.push([0, 0, br.x, sy], [br.x, sy, br.x, ny]);
+      const nearY = br.y - this.riverSide * 62;
+      const farY = br.y + this.riverSide * 62;
+      this.roads.push([0, 0, br.x, nearY], [br.x, nearY, br.x, farY]);
     }
     this.roads.push(
-      [westBridge.x, westBridge.y + 62, cavX, cavY],
-      [eastBridge.x, eastBridge.y + 62, cragX, cragY],
-      [0, 0, ruinX, ruinY],
-      [0, 0, holX, holY],
+      [westBridge.x, westBridge.y + this.riverSide * 62, farWSlot.x, farWSlot.y],
+      [eastBridge.x, eastBridge.y + this.riverSide * 62, farESlot.x, farESlot.y],
+      [0, 0, nearWSlot.x, nearWSlot.y],
+      [0, 0, nearESlot.x, nearESlot.y],
     );
 
     // Split-rail fences lining the camp-to-bridge roads cleanly (outside clearing & river)
     for (const [bx, by] of [[westBridge.x, westBridge.y], [eastBridge.x, eastBridge.y]] as const) {
-      const len = Math.hypot(bx, by - 55) || 1;
-      const ux = bx / len, uy = (by - 55) / len;
+      const approachY = by - this.riverSide * 55;
+      const len = Math.hypot(bx, approachY) || 1;
+      const ux = bx / len, uy = approachY / len;
       const px = -uy * 24, py = ux * 24;
       for (const u of [0.42, 0.68]) {
-        const ax = Math.round(bx * u + px), ay = Math.round((by - 55) * u + py);
+        const ax = Math.round(bx * u + px), ay = Math.round(approachY * u + py);
         const fx = Math.round(ax + ux * 22), fy = Math.round(ay + uy * 22);
         if (!this.isWater(ax, ay) && !this.isWater(fx, fy)) {
           this.fences.push({ ax, ay, bx: fx, by: fy });
@@ -804,13 +911,14 @@ export class LittleFireSim {
       }
     }
 
-    // 3. Landmark formations around central clearing & seeded biomes
-    for (const [cx, cy, sc, yaw] of [
-      [-28, 72, 0.9, 0.2],
-      [6, 78, 1.1, 1.1],
-      [38, 70, 0.85, 2.4],
+    // 3. Landmark formations framing the central clearing flanks (clear of road approaches so enemies never jam)
+    for (const [cx, baseY, sc, yaw] of [
+      [-78, 66, 0.85, 0.2],
+      [82, 62, 0.9, 1.1],
+      [74, -56, 0.8, 2.4],
     ] as const) {
-      if (!this.isWater(cx, cy)) {
+      const cy = baseY * this.riverSide;
+      if (!this.isWater(cx, cy) && !this.isDirtPath(cx, cy)) {
         this.rocks.push({
           x: cx,
           y: cy,
@@ -822,13 +930,27 @@ export class LittleFireSim {
         });
       }
     }
+    const wayY = 76 * this.riverSide;
+    if (!this.isWater(4, wayY)) {
+      this.rocks.push({
+        x: 4,
+        y: wayY,
+        z: this.groundHeight(4, wayY),
+        kind: "ruin",
+        variant: 0,
+        scale: 0.9,
+        yaw: 0.35,
+      });
+    }
 
     // Gloomstone Cavern arch & crystals
     const zc = this.zoneCenters;
+    const archDy = Math.sign(zc.cavern.y || 1) * 32 * WS;
+    const archY = this.isWater(zc.cavern.x, zc.cavern.y + archDy) ? zc.cavern.y - archDy : zc.cavern.y + archDy;
     this.rocks.push({
       x: zc.cavern.x,
-      y: zc.cavern.y + 32 * WS,
-      z: this.groundHeight(zc.cavern.x, zc.cavern.y + 32 * WS),
+      y: archY,
+      z: this.groundHeight(zc.cavern.x, archY),
       kind: "cavern-arch",
       variant: 0,
       scale: 1.35,
@@ -1002,7 +1124,20 @@ export class LittleFireSim {
       if (Math.abs(y - ry) < this.riverHalfWidth(x) + 8) continue;
       if (this.isDirtPath(x, y)) continue;
       if (this.trees.some((t) => Math.hypot(x - t.x, y - t.y) < 18)) continue;
-      const kind = y > ry ? (x < 0 ? (outPlaced % 2 ? "rock" : "crystal") : (outPlaced % 2 ? "rock" : "crag")) : x < 0 ? (outPlaced % 2 ? "rock" : "ruin") : outPlaced % 2 ? "crag" : "crystal";
+      let nearBiome: BiomeKey = "cavern";
+      let bestBD = Infinity;
+      for (const bk of biomeOrder) {
+        const d = Math.hypot(x - zc[bk].x, y - zc[bk].y);
+        if (d < bestBD) { bestBD = d; nearBiome = bk; }
+      }
+      const kind =
+        nearBiome === "cavern"
+          ? outPlaced % 2 ? "rock" : "crystal"
+          : nearBiome === "crags"
+            ? outPlaced % 2 ? "rock" : "crag"
+            : nearBiome === "ruins"
+              ? outPlaced % 2 ? "rock" : "ruin"
+              : outPlaced % 2 ? "crag" : "crystal";
       this.rocks.push({
         x,
         y,
@@ -1015,9 +1150,11 @@ export class LittleFireSim {
       outPlaced++;
     }
     // Set dressing last: it keeps clear of everything above and uses position
-    // hashes, not the world RNG.
+    // hashes seeded by this workspace's `seed`, not the world RNG.
     this.decor = placeDecor(this, WORLD_R);
     this.decorBlockers = this.decor.filter((d) => decorRadius(d) > 0);
+    // Place the nomadic zero-upkeep rim peddler in a deep outer quadrant.
+    this.relocateRimNomad();
   }
 
   /** Class card rectangles on the title screen. */
@@ -1150,6 +1287,7 @@ export class LittleFireSim {
     this.edgeEvent = null;
     this.edgeEventsClaimed = 0;
     this.lastEdgeKind = null;
+    this.prevNomadQuad = -1;
 
     this.buildWorld();
 
@@ -1169,6 +1307,10 @@ export class LittleFireSim {
       attackCd: 0,
       swingTimer: 0,
       hurtTimer: 0,
+      knockdownTimer: 0,
+      knockVx: 0,
+      knockVy: 0,
+      knockGrace: 0,
     };
 
     this.fire = {
@@ -1219,6 +1361,7 @@ export class LittleFireSim {
       this.hero.wood >= TORCH_COST &&
       this.torches.length < MAX_TORCHES &&
       !this.nearbyNpc &&
+      !this.nearbyRimNomad &&
       !this.nearbyEdgeEvent &&
       !this.canFeedFire &&
       this.heroFireDist > 72 &&
@@ -1289,7 +1432,7 @@ export class LittleFireSim {
       break;
     }
     if (!found && !this.canWalkTo(ex, ey)) {
-      ex = 0; ey = -440 * WS;
+      ex = 0; ey = -this.riverSide * 440 * WS;
     }
     const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
     const ang = (Math.atan2(ex, ey) + Math.PI * 2) % (Math.PI * 2);
@@ -1352,6 +1495,171 @@ export class LittleFireSim {
     this.pops.push({ text: `${ev.rewardLabel}!`, color: ev.accent, x: ev.x, y: ev.y, z: ev.z + 24, life: 70 });
     this.banner(`${ev.title} CLAIMED · ${ev.rewardLabel} + ${npc?.name ?? "CAMP"} LV${npc?.level ?? 1}`, ev.accent);
     this.spawnBurst(ev.x, ev.y, ev.z + 10, ev.accent, 18);
+    return true;
+  }
+
+  /** Nomadic outer-rim Peddler within interaction range (54 units of Bram or their lantern fire). */
+  get nearbyRimNomad(): RimNomad | null {
+    const nm = this.rimNomad;
+    if (this.state !== "play" || !nm) return null;
+    const d = Math.min(Math.hypot(this.hero.x - nm.x, this.hero.y - nm.y), Math.hypot(this.hero.x - nm.fireX, this.hero.y - nm.fireY));
+    return d <= 54 ? nm : null;
+  }
+
+  private static readonly RIM_OFFERS: Record<RimOfferKind, { label: string; cost: number; pitch: string }> = {
+    "stoke-all": { label: "STOKE ALL CAMPS", cost: 5, pitch: "SPARE A BUNDLE? I'LL BANK EVERY CAMP'S FIRE AT ONCE!" },
+    relic: { label: "RARE RIM BOON", cost: 6, pitch: "DEEP-WOOD RELIC FOR 6 WOOD — NO UPKEEP NEEDED." },
+    torches: { label: "RIM WARD + HEAL", cost: 4, pitch: "WARD YOUR TORCHES & MEND YOUR WOUNDS IN ONE BARGAIN." },
+    "hearth-surge": { label: "HEARTH SURGE", cost: 4, pitch: "PRIME HEARTWOOD TO TOP YOUR MAIN FIRE & MEND YOU WHOLE." },
+  };
+
+  /** Relocate Bram the Rim Peddler to a walkable outer-rim camp (zero upkeep, one daily trade). */
+  relocateRimNomad(forceOffer?: RimOfferKind): RimNomad {
+    const quads: readonly [number, number][] = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
+    const quadPool = [0, 1, 2, 3].filter((i) => i !== this.prevNomadQuad);
+    const qIdx = quadPool[Math.floor(this.rand() * quadPool.length) % quadPool.length];
+    this.prevNomadQuad = qIdx;
+
+    // Clear previous nomad before probing walkability so yesterday's spot doesn't self-block.
+    this.rimNomad = null;
+    const validSpot = (fx: number, fy: number): { fx: number; fy: number; nx: number; ny: number } | null => {
+      if (Math.abs(fx) > WORLD_R - 64 || Math.abs(fy) > WORLD_R - 64) return null;
+      if (this.isWater(fx, fy)) return null;
+      if (Math.abs(fy - this.riverCenterY(fx)) < this.riverHalfWidth(fx) + 34) return null;
+      if (this.bridges.some((b) => Math.hypot(fx - b.x, fy - b.y) < 56)) return null;
+      if (this.npcs.some((n) => Math.hypot(fx - n.fireX, fy - n.fireY) < 100)) return null;
+      if (this.trees.some((t) => Math.hypot(fx - t.x, fy - t.y) < 24)) return null;
+      if (this.rocks.some((rk) => rk.kind !== "flower" && Math.hypot(fx - rk.x, fy - rk.y) < 26)) return null;
+      if (this.decorBlockers.some((d) => Math.hypot(fx - d.x, fy - d.y) < 20)) return null;
+      const nx = fx + (fx < 0 ? 16 : -16);
+      const ny = fy + 14;
+      if (Math.abs(ny - this.riverCenterY(nx)) < this.riverHalfWidth(nx) + 22) return null;
+      if (!this.canWalkTo(fx, fy) || !this.canWalkTo(nx, ny)) return null;
+      return { fx, fy, nx, ny };
+    };
+
+    let spot: { fx: number; fy: number; nx: number; ny: number } | null = null;
+    const [sx, sy] = quads[qIdx];
+    for (let tries = 0; tries < 40; tries++) {
+      const a = Math.atan2(sy * (0.28 + this.rand() * 0.65), sx * (0.28 + this.rand() * 0.65));
+      const r = 720 + this.rand() * 140;
+      const candidate = validSpot(clamp(Math.round(Math.cos(a) * r), -WORLD_R + 68, WORLD_R - 68), clamp(Math.round(Math.sin(a) * r), -WORLD_R + 68, WORLD_R - 68));
+      if (candidate) { spot = candidate; break; }
+    }
+    if (!spot) {
+      outer: for (let qi = 0; qi < quads.length; qi++) {
+        const [qx, qy] = quads[(qIdx + qi) % quads.length];
+        for (let tries = 0; tries < 36; tries++) {
+          const r = 680 + this.rand() * 180;
+          const a = Math.atan2(qy * (0.25 + this.rand() * 0.7), qx * (0.25 + this.rand() * 0.7));
+          const candidate = validSpot(clamp(Math.round(Math.cos(a) * r), -WORLD_R + 68, WORLD_R - 68), clamp(Math.round(Math.sin(a) * r), -WORLD_R + 68, WORLD_R - 68));
+          if (candidate) { spot = candidate; this.prevNomadQuad = (qIdx + qi) % quads.length; break outer; }
+        }
+      }
+    }
+    const fx = spot ? spot.fx : sx * 760;
+    const fy = spot ? spot.fy : sy * 760;
+    const nx = spot ? spot.nx : fx + (fx < 0 ? 16 : -16);
+    const ny = spot ? spot.ny : fy + 14;
+
+    const eligible: RimOfferKind[] = ["torches", "hearth-surge"];
+    if (this.npcs.some((n) => n.level > 0)) eligible.push("stoke-all");
+    if ((Object.values(this.boons) as number[]).some((v) => v < 3)) eligible.push("relic");
+    const offerKind = forceOffer ?? eligible[Math.floor(this.rand() * eligible.length) % eligible.length];
+    const offerDef = LittleFireSim.RIM_OFFERS[offerKind];
+
+    const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    const ang = (Math.atan2(fx, fy) + Math.PI * 2) % (Math.PI * 2);
+    const dirLabel = dirs[Math.round(ang / (Math.PI / 4)) % 8];
+    const say = `BRAM HERE! ${offerDef.pitch}`;
+    const nomad: RimNomad = {
+      name: "BRAM",
+      title: "RIM PEDDLER",
+      x: nx,
+      y: ny,
+      z: this.groundHeight(nx, ny),
+      yaw: Math.atan2(fx - nx, fy - ny),
+      fireX: fx,
+      fireY: fy,
+      fireZ: this.groundHeight(fx, fy),
+      fireRadius: 105,
+      accent: "#c98bff",
+      dirLabel,
+      offerKind,
+      offerLabel: offerDef.label,
+      offerCost: offerDef.cost,
+      tradedToday: false,
+      discovered: false,
+      say,
+      sayTimer: 0,
+      sayDuration: tickerDuration(say, 120, 200),
+    };
+    this.rimNomad = nomad;
+    return nomad;
+  }
+
+  private setRimNomadSay(nomad: RimNomad, text: string, minFrames = 190): void {
+    nomad.say = text;
+    nomad.sayDuration = tickerDuration(text, 120, minFrames);
+    nomad.sayTimer = nomad.sayDuration;
+  }
+
+  /** Complete Bram's daily zero-upkeep outer-rim trade. */
+  tradeWithRimNomad(nomad: RimNomad | null = this.nearbyRimNomad): boolean {
+    if (this.state !== "play" || !nomad) return false;
+    nomad.discovered = true;
+    if (nomad.tradedToday) {
+      this.setRimNomadSay(nomad, "ONE BARGAIN PER DAY — SEEK MY LANTERN AGAIN AT DAWN!", 180);
+      this.pops.push({ text: "TRADED TODAY", color: "#c98bff", x: nomad.x, y: nomad.y, z: nomad.z + 22, life: 45 });
+      return false;
+    }
+    if (this.hero.wood < nomad.offerCost) {
+      this.setRimNomadSay(nomad, `BRING ${nomad.offerCost} WOOD FOR ${nomad.offerLabel} — NO UPKEEP, ONE CLEAN TRADE.`, 190);
+      this.pops.push({ text: `NEED ${nomad.offerCost} WOOD`, color: "#ffb347", x: nomad.x, y: nomad.y, z: nomad.z + 22, life: 45 });
+      return false;
+    }
+
+    this.hero.wood -= nomad.offerCost;
+    nomad.tradedToday = true;
+    this.tradesMade++;
+    this.events.push("upgrade");
+
+    if (nomad.offerKind === "stoke-all") {
+      for (const n of this.npcs) {
+        if (n.level > 0) n.stackFuel = n.stackMax;
+      }
+      this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 12);
+      this.addScore(140);
+      this.setRimNomadSay(nomad, "ALL CAMP STACKS BRIMMING & FRESH EMBERS SENT HOME!", 190);
+    } else if (nomad.offerKind === "torches") {
+      for (const tc of this.torches) tc.nightsLeft = Math.max(tc.nightsLeft, 3);
+      if (this.torches.length < MAX_TORCHES + 1) {
+        this.torches.push({ id: this.nextId++, x: nomad.fireX, y: nomad.fireY - 22, z: this.groundHeight(nomad.fireX, nomad.fireY - 22), nightsLeft: 3, cd: 0 });
+      }
+      this.hero.hp = this.hero.maxHp;
+      this.addScore(130);
+      this.setRimNomadSay(nomad, "RIM WARD LIT & TRAVEL PACK MENDED — SAFE TRAILS BACK!", 190);
+    } else if (nomad.offerKind === "relic") {
+      const keys = ["meteor", "waystone", "heartwood", "lantern"] as const;
+      let pick: (typeof keys)[number] = keys[0];
+      for (const k of keys) if (this.boons[k] < this.boons[pick]) pick = k;
+      this.boons[pick] = Math.min(3, this.boons[pick] + 1);
+      this.syncUpgradeStats();
+      this.addScore(180);
+      this.setRimNomadSay(nomad, `THIS ${pick.toUpperCase()} RELIC WILL OUTLAST ANY WINTER GALE.`, 190);
+    } else {
+      this.fire.fuel = this.fire.maxFuel;
+      this.hero.hp = this.hero.maxHp;
+      for (const n of this.npcs) {
+        if (n.level > 0) n.stackFuel = Math.min(n.stackMax, n.stackFuel + 35);
+      }
+      this.addScore(130);
+      this.setRimNomadSay(nomad, "YOUR MAIN HEARTH BLAZES AT PEAK HEAT — PACKS WARMED TOO!", 190);
+    }
+
+    this.pops.push({ text: `${nomad.offerLabel}!`, color: nomad.accent, x: nomad.x, y: nomad.y, z: nomad.z + 24, life: 65 });
+    this.banner(`BRAM · ${nomad.offerLabel} COMPLETE`, nomad.accent);
+    this.spawnBurst(nomad.fireX, nomad.fireY, nomad.fireZ + 10, nomad.accent, 16);
     return true;
   }
 
@@ -1586,7 +1894,7 @@ export class LittleFireSim {
 
   /** Perform hero's attack (against enemies) or chop (against trees). */
   performAction(aimX?: number, aimY?: number): boolean {
-    if (this.state !== "play" || this.hero.attackCd > 0) return false;
+    if (this.state !== "play" || this.hero.attackCd > 0 || this.hero.knockdownTimer > 0) return false;
     const spec = HERO_SPECS[this.heroClass];
     const dmgMult = 1 + this.upgrades.power * 0.32 + this.boons.meteor * 0.18;
     const scaledDamage = Math.round(spec.damage * dmgMult);
@@ -1725,23 +2033,31 @@ export class LittleFireSim {
       this.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
       if (this.deaths.length > 16) this.deaths.shift();
       if (!this.calm) {
-        this.hitstop = Math.max(this.hitstop, e.kind === "brute" ? 4 : 2);
-        if (e.kind === "brute") this.shake = Math.max(this.shake, 2.5);
+        this.hitstop = Math.max(this.hitstop, e.kind === "titan" ? 6 : e.kind === "brute" ? 4 : 2);
+        if (e.kind === "titan") this.shake = Math.max(this.shake, 4.0);
+        else if (e.kind === "brute") this.shake = Math.max(this.shake, 2.5);
         const others = this.enemies.some((o) => o !== e && o.hp > 0);
         if (this.phase === "night" && this.waveBudget <= 0 && !others) this.slowmo = 40;
       }
-      // Death style per kind: stone dust, a dark splat, or a burst of embers.
-      if (e.kind === "brute") this.spawnBurst(e.x, e.y, e.z + 4, "#8a8178", 10);
+      // Death style per kind: molten basalt explosion, stone dust, a dark splat, or a burst of embers.
+      if (e.kind === "titan") {
+        this.spawnBurst(e.x, e.y, e.z + 10, "#ff7242", 22);
+        this.spawnBurst(e.x, e.y, e.z + 6, "#8a8178", 12);
+        this.addScorch(e.x, e.y, 30, 1400);
+      } else if (e.kind === "brute") this.spawnBurst(e.x, e.y, e.z + 4, "#8a8178", 10);
       else if (e.kind === "imp") this.spawnBurst(e.x, e.y, e.z + 8, "#ff8a3d", 10);
       else this.addScorch(e.x, e.y, 14, 900);
       if (this.heroClass === "magic") this.addScorch(e.x, e.y, 24);
       if (this.heroClass === "melee" && this.hero.hp < this.hero.maxHp) {
         this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 4);
       }
-      const pts = e.kind === "brute" ? 120 : e.kind === "stalker" ? 70 : 40;
+      const pts = e.kind === "titan" ? 350 : e.kind === "brute" ? 120 : e.kind === "stalker" ? 70 : 40;
       this.addScore(pts);
       this.events.push("kill");
-      if (e.taskTitle) {
+      if (e.kind === "titan") {
+        this.banner("CINDER TITAN SLAIN! (+350)", "#ffb347");
+        this.pops.push({ text: "TITAN SLAIN +350!", color: "#fff2a0", x: e.x, y: e.y, z: e.z + 28, life: 75 });
+      } else if (e.taskTitle) {
         this.cleared.push(e.taskTitle);
         this.pops.push({
           text: `CLEARED: ${e.taskTitle.slice(0, 14)}`,
@@ -1761,7 +2077,21 @@ export class LittleFireSim {
           life: 45,
         });
       }
-      if (e.kind === "brute" || this.rand() < 0.28) {
+      if (e.kind === "titan") {
+        for (let k = 0; k < 3; k++) {
+          const da = (k / 3) * Math.PI * 2 + this.rand() * 0.6;
+          this.pushDrop({
+            id: this.nextId++,
+            x: e.x + Math.cos(da) * 8,
+            y: e.y + Math.sin(da) * 8,
+            z: e.z + 4,
+            vx: Math.cos(da) * 1.4,
+            vy: Math.sin(da) * 1.4,
+            bob: k,
+            ttl: WOOD_DROP_TTL,
+          });
+        }
+      } else if (e.kind === "brute" || this.rand() < 0.28) {
         this.pushDrop({
           id: this.nextId++,
           x: e.x,
@@ -1803,12 +2133,16 @@ export class LittleFireSim {
   }
 
   private spawnWaveEnemy(): void {
-    const a = this.rand() * Math.PI * 2;
-    const r = 210 + this.rand() * 80;
-    const x = Math.cos(a) * r;
-    let y = Math.sin(a) * r;
-    if (this.isWater(x, y)) {
-      y = this.riverCenterY(x) - this.riverHalfWidth(x) - 18;
+    let x = 0, y = 240;
+    for (let tries = 0; tries < 12; tries++) {
+      const a = this.rand() * Math.PI * 2;
+      const r = 210 + this.rand() * 80;
+      x = Math.cos(a) * r;
+      y = Math.sin(a) * r;
+      if (this.isWater(x, y)) {
+        y = this.riverCenterY(x) - this.riverSide * (this.riverHalfWidth(x) + 18);
+      }
+      if (!this.isEnemyBlocked(x, y)) break;
     }
     const roll = this.rand();
     const kind: FoeKind =
@@ -1842,6 +2176,55 @@ export class LittleFireSim {
       taskTitle: kind === "brute" || kind === "stalker" ? task?.title : undefined,
       accent: task?.accent ?? "#ff4d6d",
     });
+  }
+
+  /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam & knockdown. */
+  spawnBoss(): Enemy {
+    let x = 0, y = 250;
+    for (let tries = 0; tries < 12; tries++) {
+      const a = this.rand() * Math.PI * 2;
+      const r = 235 + this.rand() * 45;
+      x = Math.cos(a) * r;
+      y = Math.sin(a) * r;
+      if (this.isWater(x, y)) {
+        y = this.riverCenterY(x) - this.riverSide * (this.riverHalfWidth(x) + 22);
+      }
+      if (!this.isEnemyBlocked(x, y)) break;
+    }
+    const maxHp = 210 + this.day * 45;
+    const speed = 0.66 + Math.max(0, this.day - 4) * 0.025;
+    const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
+    const boss: Enemy = {
+      id: this.nextId++,
+      kind: "titan",
+      x,
+      y,
+      z: this.surfaceZ(x, y),
+      vx: 0,
+      vy: 0,
+      yaw: Math.atan2(-x, -y),
+      hp: maxHp,
+      maxHp,
+      speed,
+      damage: 20,
+      hitFlash: 0,
+      attackCd: 0,
+      taskTitle: task?.title,
+      accent: "#ff5a2a",
+      isBoss: true,
+      slamCd: 90,
+      slamWindup: 0,
+      slamRecover: 0,
+      slamRadius: 68,
+    };
+    this.enemies.push(boss);
+    this.events.push("wave");
+    if (!this.calm) this.shake = Math.max(this.shake, 3.5);
+    this.banner(
+      task?.title ? `BOSS: CINDER TITAN · ${task.title.slice(0, 18).toUpperCase()}` : "BOSS: CINDER TITAN APPROACHES!",
+      "#ff5a2a",
+    );
+    return boss;
   }
 
   // ── Input ──────────────────────────────────────────────────────────────────
@@ -1918,14 +2301,16 @@ export class LittleFireSim {
       return;
     }
 
-    // Check Feed Fire, Claim Edge Event, Trade NPC, or Place Torch prompt button
+    // Check Feed Fire, Claim Edge Event, Trade Bram, Trade NPC, or Place Torch prompt button
     const ev = this.nearbyEdgeEvent;
+    const nomad = this.nearbyRimNomad;
     const npc = this.nearbyNpc;
     const torchOk = this.canPlaceTorch;
-    if (this.canFeedFire || ev || npc || torchOk) {
+    if (this.canFeedFire || ev || nomad || npc || torchOk) {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
         if (ev) this.claimEdgeEvent(ev);
+        else if (nomad) this.tradeWithRimNomad(nomad);
         else if (npc) this.tradeWithNpc(npc);
         else if (this.canFeedFire) this.feedFire();
         else this.placeTorch();
@@ -1967,9 +2352,13 @@ export class LittleFireSim {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
       if (w) {
         const tappedEv = this.edgeEvent && !this.edgeEvent.claimed && Math.hypot(w.x - this.edgeEvent.x, w.y - this.edgeEvent.y) < 34 ? this.edgeEvent : null;
+        const nm = this.rimNomad;
+        const tappedNomad = nm && (Math.hypot(w.x - nm.x, w.y - nm.y) < 32 || Math.hypot(w.x - nm.fireX, w.y - nm.fireY) < 28) ? nm : null;
         const tappedNpc = this.npcs.find((n) => Math.hypot(w.x - n.x, w.y - n.y) < 32 || Math.hypot(w.x - n.fireX, w.y - n.fireY) < 28);
         if (tappedEv && Math.hypot(this.hero.x - tappedEv.x, this.hero.y - tappedEv.y) <= 58) {
           this.claimEdgeEvent(tappedEv);
+        } else if (tappedNomad && Math.hypot(this.hero.x - tappedNomad.fireX, this.hero.y - tappedNomad.fireY) <= 58) {
+          this.tradeWithRimNomad(tappedNomad);
         } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
           this.tradeWithNpc(tappedNpc);
         } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
@@ -2078,6 +2467,10 @@ export class LittleFireSim {
         this.claimEdgeEvent(this.nearbyEdgeEvent);
         return true;
       }
+      if (this.nearbyRimNomad) {
+        this.tradeWithRimNomad(this.nearbyRimNomad);
+        return true;
+      }
       if (this.nearbyNpc) {
         this.tradeWithNpc(this.nearbyNpc);
         return true;
@@ -2153,6 +2546,7 @@ export class LittleFireSim {
         this.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
         this.edgeEvent = null;
+        this.bossSpawnedTonight = false;
         if (!this.fire.lit) {
           this.fire.lit = true;
           this.fire.fuel = 28;
@@ -2218,6 +2612,11 @@ export class LittleFireSim {
         this.waveBudget--;
         this.spawnWaveEnemy();
         this.spawnTimer = Math.max(34, 135 - this.day * 12);
+        const totalNightBudget = 5 + this.day * 3 + Math.max(0, this.day - 4) * 2;
+        if (!this.bossSpawnedTonight && this.day >= 3 && (this.day % 2 === 1 || this.day >= 6) && this.waveBudget <= Math.floor(totalNightBudget * 0.65)) {
+          this.bossSpawnedTonight = true;
+          this.spawnBoss();
+        }
       }
     }
 
@@ -2233,14 +2632,17 @@ export class LittleFireSim {
         this.spawnBurst(e.x, e.y, e.z + 8, "#fff2a0", 6);
       }
       this.enemies = [];
+      this.shockwaves = [];
+      this.bossSpawnedTonight = false;
       // Age portable Camp Torches at dawn (each burns for 2 nights)
       for (let i = this.torches.length - 1; i >= 0; i--) {
         if (--this.torches[i].nightsLeft <= 0) this.torches.splice(i, 1);
       }
 
-      // Roll daily weather: Day 1 is clear; Days 2+ can bring an autumn breeze or rain squall
+      // Roll daily weather & move Bram the Rim Peddler to a fresh outer quadrant
       this.weather =
         this.day % 3 === 0 ? "squall" : this.day % 2 === 0 ? "breeze" : "clear";
+      this.relocateRimNomad();
 
       if (this.nightsSurvived === SURVIVE_NIGHTS) {
         this.masteredClasses.add(this.heroClass);
@@ -2261,6 +2663,26 @@ export class LittleFireSim {
     if (h.attackCd > 0) h.attackCd--;
     if (h.swingTimer > 0) h.swingTimer--;
     if (h.hurtTimer > 0) h.hurtTimer--;
+    if (h.knockGrace > 0) h.knockGrace--;
+
+    // Flat on back after a boss ground slam: slide out initial knockback, lock move/actions for ~1s.
+    if (h.knockdownTimer > 0) {
+      h.knockdownTimer--;
+      const nx = clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
+      const ny = clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
+      if (this.canWalkTo(nx, ny)) {
+        h.x = nx;
+        h.y = ny;
+      } else if (this.canWalkTo(nx, h.y)) {
+        h.x = nx;
+      } else if (this.canWalkTo(h.x, ny)) {
+        h.y = ny;
+      }
+      h.knockVx *= 0.84;
+      h.knockVy *= 0.84;
+      h.z = this.surfaceZ(h.x, h.y);
+      return;
+    }
 
     let mx = 0, my = 0;
     if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) mx -= 1;
@@ -2416,6 +2838,38 @@ export class LittleFireSim {
       }
     }
 
+    if (this.rimNomad) {
+      const nm = this.rimNomad;
+      if (nm.sayTimer > 0) nm.sayTimer--;
+      const nd = Math.hypot(this.hero.x - nm.fireX, this.hero.y - nm.fireY);
+      if (nd < 95 && !nm.discovered) {
+        nm.discovered = true;
+        this.setRimNomadSay(nm, nm.say, 220);
+        this.addScore(60);
+      }
+      if (nd < 64) {
+        nm.yaw = Math.atan2(this.hero.x - nm.x, this.hero.y - nm.y);
+        if ((this.t & 15) === 0 && this.hero.hp < this.hero.maxHp) {
+          this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 1);
+        }
+      }
+      if ((this.t & 7) === 0 && nd < 280) {
+        this.particles.push({
+          x: nm.fireX + (this.rand() - 0.5) * 5,
+          y: nm.fireY + (this.rand() - 0.5) * 5,
+          z: nm.fireZ + 3,
+          vx: (this.rand() - 0.5) * 0.2,
+          vy: (this.rand() - 0.5) * 0.2,
+          vz: 0.55 + this.rand() * 0.45,
+          size: 2,
+          color: this.rand() < 0.5 ? nm.accent : "#ffe066",
+          life: 20,
+          maxLife: 20,
+          kind: "ember",
+        });
+      }
+    }
+
     if (this.edgeEvent && !this.edgeEvent.claimed && !this.calm && (this.t & 7) === 0 && Math.hypot(this.hero.x - this.edgeEvent.x, this.hero.y - this.edgeEvent.y) < 300) {
       const ev = this.edgeEvent;
       this.particles.push({
@@ -2554,6 +3008,10 @@ export class LittleFireSim {
     for (const n of this.npcs) {
       if (Math.hypot(x - n.fireX, y - n.fireY) < 11) return false;
       if (Math.hypot(x - n.x, y - n.y) < 9) return false;
+    }
+    if (this.rimNomad) {
+      if (Math.hypot(x - this.rimNomad.fireX, y - this.rimNomad.fireY) < 11) return false;
+      if (Math.hypot(x - this.rimNomad.x, y - this.rimNomad.y) < 9) return false;
     }
     for (const d of this.decorBlockers) if (Math.hypot(x - d.x, y - d.y) < decorRadius(d)) return false;
     // Collide with solid rocks, crags, cavern mouth arch, crystals, and ruin pillars
@@ -2702,6 +3160,114 @@ export class LittleFireSim {
 
       const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
       const dFire = Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
+
+      // Boss Ground Slam: windup telegraph -> shockwave impact + 1-second hero knockdown
+      if (e.kind === "titan") {
+        const slamRadius = e.slamRadius ?? 68;
+        if (e.slamCd && e.slamCd > 0) e.slamCd--;
+        if (e.slamWindup && e.slamWindup > 0) {
+          const sx = dHero <= slamRadius + 30 ? this.hero.x : this.fire.x;
+          const sy = dHero <= slamRadius + 30 ? this.hero.y : this.fire.y;
+          e.yaw = Math.atan2(sx - e.x, sy - e.y);
+          e.slamWindup--;
+          if (!this.calm && (e.slamWindup & 3) === 0) {
+            this.particles.push({
+              x: e.x + (this.rand() - 0.5) * 14,
+              y: e.y + (this.rand() - 0.5) * 14,
+              z: e.z + 12,
+              vx: (this.rand() - 0.5) * 0.4,
+              vy: (this.rand() - 0.5) * 0.4,
+              vz: 0.9 + this.rand() * 0.5,
+              size: 2,
+              color: "#ffb347",
+              life: 16,
+              maxLife: 16,
+              kind: "ember",
+            });
+          }
+          if (e.slamWindup === 0) {
+            e.slamRecover = 28;
+            e.slamCd = 185;
+            this.shockwaves.push({
+              x: e.x,
+              y: e.y,
+              z: e.z,
+              r: 10,
+              maxR: slamRadius,
+              life: 20,
+              maxLife: 20,
+              color: "#ff7242",
+            });
+            this.addScorch(e.x, e.y, 34, 1200);
+            this.spawnBurst(e.x, e.y, e.z + 6, "#ff7242", 18);
+            this.events.push("hurt");
+            if (!this.calm) this.shake = Math.max(this.shake, 5.5);
+
+            if (dHero <= slamRadius) {
+              const slamDmg = this.heroClass === "melee" ? Math.round(e.damage * 0.85) : Math.round(e.damage * 1.1);
+              this.hero.hp = Math.max(0, this.hero.hp - slamDmg);
+              this.hero.hurtTimer = 18;
+              this.pops.push({
+                text: `-${slamDmg} HP`,
+                color: "#ff4d6d",
+                x: this.hero.x,
+                y: this.hero.y,
+                z: this.hero.z + 20,
+                life: 45,
+              });
+              if (this.hero.hp <= 0) {
+                this.endRun("CRUSHED BY THE CINDER TITAN");
+                return;
+              }
+              if (this.hero.knockGrace <= 0) {
+                this.hero.knockdownTimer = 60;
+                this.hero.knockGrace = 105;
+                const kd = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
+                const ux = kd > 0.1 ? (this.hero.x - e.x) / kd : 0;
+                const uy = kd > 0.1 ? (this.hero.y - e.y) / kd : -1;
+                this.hero.knockVx = ux * 3.4;
+                this.hero.knockVy = uy * 3.4;
+                this.hero.yaw = Math.atan2(-ux, -uy);
+                this.moveTarget = null;
+                this.pops.push({
+                  text: "KNOCKED DOWN!",
+                  color: "#ff7242",
+                  x: this.hero.x,
+                  y: this.hero.y,
+                  z: this.hero.z + 28,
+                  life: 55,
+                });
+              }
+            }
+
+            if (dFire <= slamRadius * 0.75) {
+              this.fire.fuel = Math.max(0, this.fire.fuel - e.damage);
+              this.pops.push({
+                text: `-${e.damage} FIRE`,
+                color: "#ff4d6d",
+                x: this.fire.x,
+                y: this.fire.y,
+                z: 20,
+                life: 45,
+              });
+              if (this.fire.fuel <= 0) {
+                this.endRun("THE LITTLE FIRE WAS EXTINGUISHED");
+                return;
+              }
+            }
+          }
+          continue;
+        }
+        if (e.slamRecover && e.slamRecover > 0) {
+          e.slamRecover--;
+          continue;
+        }
+        if ((e.slamCd ?? 0) <= 0 && (dHero <= slamRadius * 0.88 || dFire <= slamRadius * 0.65)) {
+          e.slamWindup = 44;
+          this.pops.push({ text: "GROUND SLAM!", color: "#ffb347", x: e.x, y: e.y, z: e.z + 46, life: 42 });
+          continue;
+        }
+      }
       const targetHero = dHero < 68 && dHero < dFire;
       let tx = targetHero ? this.hero.x : this.fire.x;
       let ty = targetHero ? this.hero.y : this.fire.y;
@@ -2728,21 +3294,46 @@ export class LittleFireSim {
       e.yaw = Math.atan2(dx, dy);
 
       if (dist > 18) {
+        const prevX = e.x, prevY = e.y;
         const ux = dx / dist, uy = dy / dist;
+        const baseAng = Math.atan2(uy, ux);
         const nx = e.x + ux * e.speed;
         const ny = e.y + uy * e.speed;
-        if (!this.isEnemyBlocked(nx, ny)) {
+        const lookDist = Math.min(dist - 12, Math.max(e.speed * 2, 10));
+        const directBlocked =
+          this.isEnemyBlocked(nx, ny) ||
+          (lookDist > e.speed && this.isEnemyBlocked(e.x + ux * lookDist, e.y + uy * lookDist));
+
+        if (e.steerTimer && e.steerTimer > 0) {
+          e.steerTimer--;
+          if (!directBlocked && !this.isEnemyBlocked(e.x + ux * 16, e.y + uy * 16)) {
+            e.steerTimer = 0;
+          }
+        }
+
+        if (!directBlocked && !(e.steerTimer && e.steerTimer > 0)) {
           e.x = nx;
           e.y = ny;
         } else {
-          const baseAng = Math.atan2(uy, ux);
+          // Pick a consistent skirt direction around rocks/tent so enemies never oscillate in pockets
+          if (!e.steerDir || !(e.steerTimer && e.steerTimer > 0)) {
+            const probe = 16;
+            const leftOpen = !this.isEnemyBlocked(e.x + Math.cos(baseAng + 0.85) * probe, e.y + Math.sin(baseAng + 0.85) * probe);
+            const rightOpen = !this.isEnemyBlocked(e.x + Math.cos(baseAng - 0.85) * probe, e.y + Math.sin(baseAng - 0.85) * probe);
+            if (leftOpen !== rightOpen) e.steerDir = leftOpen ? 1 : -1;
+            else e.steerDir = (e.id & 1) === 0 ? 1 : -1;
+            e.steerTimer = 26;
+          }
+          const dir = e.steerDir;
+          const angles = [0.55 * dir, 0.95 * dir, 1.35 * dir, 1.75 * dir, 2.15 * dir, -0.85 * dir, -1.55 * dir, -2.15 * dir];
           let stepped = false;
-          for (const off of [0.78, -0.78, 1.48, -1.48]) {
+          for (const off of angles) {
             const sx = e.x + Math.cos(baseAng + off) * e.speed;
             const sy = e.y + Math.sin(baseAng + off) * e.speed;
             if (!this.isEnemyBlocked(sx, sy)) {
               e.x = sx;
               e.y = sy;
+              e.yaw = Math.atan2(sx - prevX, sy - prevY);
               stepped = true;
               break;
             }
@@ -2750,7 +3341,28 @@ export class LittleFireSim {
           if (!stepped) {
             if (!this.isEnemyBlocked(nx, e.y)) e.x = nx;
             else if (!this.isEnemyBlocked(e.x, ny)) e.y = ny;
+            else if (this.isEnemyBlocked(e.x, e.y)) {
+              // If knocked into a stone/tent radius, gently nudge back out toward open ground
+              for (let k = 0; k < 8; k++) {
+                const a = (k / 8) * Math.PI * 2;
+                const ex = e.x + Math.cos(a) * Math.max(2.5, e.speed * 2);
+                const ey = e.y + Math.sin(a) * Math.max(2.5, e.speed * 2);
+                if (!this.isEnemyBlocked(ex, ey)) { e.x = ex; e.y = ey; break; }
+              }
+            }
           }
+        }
+
+        const moved = Math.hypot(e.x - prevX, e.y - prevY);
+        if (moved < e.speed * 0.25) {
+          e.stuckTicks = (e.stuckTicks ?? 0) + 1;
+          if (e.stuckTicks >= 16) {
+            e.steerDir = e.steerDir === 1 ? -1 : 1;
+            e.steerTimer = 34;
+            e.stuckTicks = 0;
+          }
+        } else {
+          e.stuckTicks = 0;
         }
       }
       e.z = this.surfaceZ(e.x, e.y);
@@ -2815,6 +3427,14 @@ export class LittleFireSim {
     }
     for (let i = this.scorches.length - 1; i >= 0; i--) {
       if (--this.scorches[i].ttl <= 0) this.scorches.splice(i, 1);
+    }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      if (--sw.life <= 0) {
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+      sw.r = sw.maxR * (1 - sw.life / sw.maxLife);
     }
   }
 

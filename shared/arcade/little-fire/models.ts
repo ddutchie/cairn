@@ -143,8 +143,8 @@ export function heroModel(cls: HeroClass, pose: 0 | 1 | 2): Model {
   return m;
 }
 
-/** Scattered Wanderer NPCs who camp by their own little fires and trade upgrades for wood. */
-export type NpcRole = "smith" | "wayfarer" | "keeper" | "mystic";
+/** Scattered Wanderer NPCs and nomadic rim peddler who trade for wood. */
+export type NpcRole = "smith" | "wayfarer" | "keeper" | "mystic" | "peddler";
 
 const npcCache = new Map<string, Model>();
 
@@ -160,7 +160,9 @@ export function npcModel(role: NpcRole, accent: string): Model {
         ? "#3d7a4c"
         : role === "keeper"
           ? "#c98636"
-          : "#2e6b7e";
+          : role === "peddler"
+            ? "#5c3a6e"
+            : "#2e6b7e";
 
   const m = makeModel(11, 11, 16, (x, y, z) => {
     const dx = x - 5, dy = y - 5;
@@ -170,17 +172,23 @@ export function npcModel(role: NpcRole, accent: string): Model {
     if (x === 8 && y === 3 && z >= 4 && z <= 11) {
       if (role === "smith") return z >= 9 ? "#a8b4c4" : "#6e4726";
       if (role === "keeper") return z >= 8 && z <= 10 ? "#fff2a0" : "#52331c";
+      if (role === "peddler") return z >= 9 ? "#ffe066" : "#6e4726";
       return "#6e4726";
     }
     if (role === "mystic" && x === 8 && y === 3 && z === 12) return "#2ee6c8";
+    if (role === "peddler" && ((x === 8 && y === 3 && z === 12) || (x === 8 && y === 2 && z >= 10 && z <= 11))) {
+      return z === 12 ? "#fff6c2" : "#ffe066";
+    }
 
     if (z < 4) {
       return (adx === 1 || adx === 2) && ady <= 1 ? (z < 2 ? "#241810" : "#3a322c") : null;
     }
     if (z < 10) {
       if (adx > 3 || ady > 2 || (adx === 3 && ady === 2)) return null;
-      // Backpack / bedroll on back (+Y)
-      if (dy === 2 && adx <= 2 && z >= 6 && z <= 9) return "#6e4c2e";
+      // Backpack / bedroll on back (+Y); peddler carries an oversized gold-trimmed pack
+      if (dy === 2 && adx <= 2 && z >= 6 && z <= 9) {
+        return role === "peddler" && z === 9 ? "#d49b4b" : "#6e4c2e";
+      }
       if (z === 6) return "#4a2e1b";
       return (x + z) % 2 ? cloak : lerpHex(cloak, accent, 0.35);
     }
@@ -200,8 +208,8 @@ export function npcModel(role: NpcRole, accent: string): Model {
   return m;
 }
 
-/** Enemy kinds: shadow imp (fast), stalker (medium), task brute (armored/overdue). */
-export type FoeKind = "imp" | "stalker" | "brute";
+/** Enemy kinds: shadow imp (fast), stalker (medium), task brute (armored/overdue), cinder titan (boss). */
+export type FoeKind = "imp" | "stalker" | "brute" | "titan";
 
 const foeCache = new Map<FoeKind, Model>();
 
@@ -245,7 +253,35 @@ export function foeModel(kind: FoeKind): Model {
             if (x === 4 && y >= 13 && y <= 15 && z === 6 + (y - 13)) return "#263849";
             return null;
           })
-        : makeModel(13, 13, 16, (x, y, z) => {
+        : kind === "titan"
+          ? // Cinder Titan boss (15x15x20), facing −Y with glowing magma chest & heavy slam fists
+            makeModel(15, 15, 20, (x, y, z) => {
+              const dx = Math.abs(x - 7), dy = Math.abs(y - 7);
+              // Broad basalt legs
+              if (z < 4) return dx >= 1 && dx <= 3 && dy <= 2 ? (z < 2 ? "#1c121a" : "#2c1a26") : null;
+              // Armored obsidian torso + magma core fissure + heavy club-fists on sides
+              if (z < 14) {
+                if (dx >= 5 && dx <= 6 && dy <= 2 && z >= 5 && z <= 13) {
+                  return z >= 12 || z <= 7 ? "#ff7242" : "#3a222e";
+                }
+                if (dx <= 4 && dy <= 3 && !(dx === 4 && dy === 3)) {
+                  if (y <= 4 && dx <= 1 && z >= 6 && z <= 11) {
+                    return z >= 8 && z <= 9 && dx === 0 ? "#fff2a0" : z >= 7 && z <= 10 ? "#ffb347" : "#ff5a2a";
+                  }
+                  if (z === 12 && dx >= 3) return "#ff7242";
+                  return (x + y + z) % 2 ? "#2d1924" : "#1f1119";
+                }
+                return null;
+              }
+              // Horned obsidian helm + blazing amber eyes
+              if (z < 18) {
+                if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
+                if (z === 15 && y === 5 && dx === 1) return "#fff2a0";
+                return z === 17 ? "#3a1d2b" : "#24131c";
+              }
+              return z <= 19 && dx === 3 && dy <= 1 ? (z === 19 ? "#ffb347" : "#ff5a2a") : null;
+            })
+          : makeModel(13, 13, 16, (x, y, z) => {
             const dx = Math.abs(x - 6), dy = Math.abs(y - 6);
             if (z < 3) return dx >= 1 && dx <= 3 && dy <= 2 ? "#22161c" : null;
             if (z < 11) {

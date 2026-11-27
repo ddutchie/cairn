@@ -84,7 +84,7 @@ describe("LittleFireSim", () => {
     sim.startGame("melee");
     const closeTree = sim.trees.find((tr) => tr.ring === 0)!;
     sim.hero.x = closeTree.x;
-    sim.hero.y = closeTree.y - 20;
+    sim.hero.y = closeTree.y - 10;
     for (let i = 0; i < 6 && closeTree.respawnTimer === 0; i++) {
       sim.hero.attackCd = 0;
       sim.performAction(closeTree.x, closeTree.y);
@@ -611,5 +611,208 @@ describe("little-fire weather pick (slice 15)", () => {
     for (const t of sim.trees) {
       for (const d of sim.decor) expect(Math.hypot(t.x - d.x, t.y - d.y)).toBeGreaterThanOrEqual(12);
     }
+  });
+
+  it("varies terrain heights, undergrowth, biome quadrants and river side across workspaces while keeping geometry valid", () => {
+    const mkProj = (id: string, name: string): ArcadeProject[] => [
+      { id, name, accent: "#2ec4b6", biome: "tropic", tasks: [{ id: "t1", title: `${name} task`, priority: "high", overdue: false }], notes: [{ id: "n1", title: `${name} Note`, words: 100, links: [] }] },
+      { id: `${id}-2`, name: `${name} TWO`, accent: "#ff9e44", biome: "volcano", tasks: [], notes: [] },
+    ];
+    const sims = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"].map(
+      (tag, idx) => new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: mkProj(`ws-${tag}-${idx}`, tag.toUpperCase()) }),
+    );
+    const sameAsFirst = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: mkProj("ws-alpha-0", "ALPHA") });
+
+    // Same workspace stays deterministic
+    expect(sims[0].seed).toBe(sameAsFirst.seed);
+    expect(sims[0].groundHeight(220, 220)).toBe(sameAsFirst.groundHeight(220, 220));
+    expect(sims[0].biomeQuadrants).toEqual(sameAsFirst.biomeQuadrants);
+    expect(sims[0].riverSide).toBe(sameAsFirst.riverSide);
+
+    // Different workspaces vary hills, set dressing, river side and biome quadrant layout
+    const heights = new Set(sims.map((s) => s.groundHeight(220, 220)));
+    const sides = new Set(sims.map((s) => s.riverSide));
+    const layouts = new Set(sims.map((s) => `${s.biomeQuadrants.cavern}-${s.biomeQuadrants.crags}-${s.biomeQuadrants.ruins}-${s.biomeQuadrants.hollow}`));
+    expect(heights.size).toBeGreaterThanOrEqual(4);
+    expect(sides.size).toBe(2);
+    expect(layouts.size).toBeGreaterThanOrEqual(3);
+    expect(sims[0].decor).not.toEqual(sims[1].decor);
+
+    // Every workspace keeps spawn, central fire, bridges and NPC camps dry & walkable
+    for (const s of sims) {
+      expect(s.isWater(s.hero.x, s.hero.y)).toBe(false);
+      expect(s.isWater(s.fire.x, s.fire.y)).toBe(false);
+      for (const b of s.bridges) expect(s.bridgeDeckAt(b.x, b.y).onBridge).toBe(true);
+      for (const n of s.npcs) {
+        expect(s.isWater(n.fireX, n.fireY)).toBe(false);
+        expect(s.zoneAt(n.fireX, n.fireY)).toBe(n.zone);
+      }
+    }
+  });
+
+  it("places Bram the nomadic outer-rim Peddler, offers zero-upkeep daily bargains, and relocates at dawn", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const ren = new LittleFireRenderer(backend, sim);
+    sim.startGame("magic");
+
+    const nm = sim.rimNomad!;
+    expect(nm).not.toBeNull();
+    expect(Math.hypot(nm.fireX, nm.fireY)).toBeGreaterThanOrEqual(660);
+    expect(sim.isWater(nm.fireX, nm.fireY)).toBe(false);
+    expect(sim.isWater(nm.x, nm.y)).toBe(false);
+
+    // Drained inner NPC craft can be refilled all at once via stoke-all bargain
+    const smith = sim.npcs.find((n) => n.id === "smith")!;
+    smith.level = 2;
+    smith.stackFuel = 18;
+    const relocated = sim.relocateRimNomad("stoke-all");
+    sim.hero.x = relocated.x;
+    sim.hero.y = relocated.y;
+    sim.hero.wood = 8;
+    sim.step();
+    expect(sim.nearbyRimNomad).not.toBeNull();
+    expect(sim.tradeWithRimNomad()).toBe(true);
+    expect(smith.stackFuel).toBe(smith.stackMax);
+    expect(sim.rimNomad!.tradedToday).toBe(true);
+    expect(sim.hero.wood).toBe(3);
+
+    // Only one bargain per day
+    sim.hero.wood = 8;
+    expect(sim.tradeWithRimNomad()).toBe(false);
+
+    // Renders cleanly in 3D, Forest Map, and Character Sheet
+    sim.showMap = true;
+    expect(ren.draw()).toBe(1);
+    sim.showMap = false;
+    sim.showSheet = true;
+    expect(ren.draw()).toBe(2);
+    sim.showSheet = false;
+
+    // Dawn moves Bram to a different outer-rim camp & resets daily trade
+    const prevDirX = Math.sign(sim.rimNomad!.fireX || 1);
+    const prevDirY = Math.sign(sim.rimNomad!.fireY || 1);
+    sim.fire.fuel = 100;
+    sim.cycleTick = CYCLE_FRAMES - 1;
+    sim.step();
+    const nextNm = sim.rimNomad!;
+    expect(nextNm.tradedToday).toBe(false);
+    expect(Math.sign(nextNm.fireX || 1) === prevDirX && Math.sign(nextNm.fireY || 1) === prevDirY).toBe(false);
+  });
+
+  it("spawns the Cinder Titan boss on Night 3+ with telegraphed Ground Slam that knocks the hero on their back for 1s", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const ren = new LittleFireRenderer(backend, sim);
+    sim.startGame("melee");
+    sim.fire.fuel = 100;
+
+    // Night 3 auto-spawns a Cinder Titan once wave budget passes 65%
+    sim.day = 3;
+    sim.cycleTick = Math.floor(CYCLE_FRAMES * 0.66) - 1;
+    for (let i = 0; i < 650 && !sim.enemies.some((e) => e.isBoss); i++) {
+      sim.fire.fuel = 100;
+      sim.hero.hp = sim.hero.maxHp;
+      sim.step();
+    }
+    const autoBoss = sim.enemies.find((e) => e.isBoss)!;
+    expect(autoBoss).toBeDefined();
+    expect(autoBoss.kind).toBe("titan");
+    expect(autoBoss.maxHp).toBeGreaterThanOrEqual(345);
+
+    // Direct Ground Slam test: place Titan close to hero with slamCd ready
+    sim.startGame("range");
+    const boss = sim.spawnBoss();
+    boss.x = sim.hero.x;
+    boss.y = sim.hero.y + 32;
+    boss.slamCd = 0;
+
+    // Next step starts the 44-tick windup telegraph without dealing damage yet
+    sim.step();
+    expect(boss.slamWindup).toBe(44);
+    expect(sim.hero.knockdownTimer).toBe(0);
+    const hpBeforeSlam = sim.hero.hp;
+    expect(ren.draw()).toBe(1);
+
+    // Finish windup -> Ground Slam fires shockwave, hurts hero, and puts them on their back for 60 ticks (1s)
+    for (let i = 0; i < 44; i++) sim.step();
+    expect(boss.slamWindup).toBe(0);
+    expect(boss.slamRecover).toBe(28);
+    expect(sim.shockwaves).toHaveLength(1);
+    expect(sim.hero.hp).toBeLessThan(hpBeforeSlam);
+    expect(sim.hero.knockdownTimer).toBe(60);
+    expect(sim.hero.knockGrace).toBe(105);
+    // Mid-knockdown: movement & actions are locked while lying on back
+    expect(sim.performAction()).toBe(false);
+    expect(ren.draw()).toBe(2);
+
+    // After 60 ticks hero stands back up cleanly
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.hero.knockdownTimer).toBe(0);
+
+    // Stepping outside slamRadius during windup dodges both damage and knockdown
+    const boss2 = sim.spawnBoss();
+    boss2.x = sim.hero.x;
+    boss2.y = sim.hero.y + 35;
+    boss2.slamCd = 0;
+    sim.step();
+    expect(boss2.slamWindup).toBe(44);
+    sim.hero.y -= 90;
+    const hpDodged = sim.hero.hp;
+    for (let i = 0; i < 44; i++) sim.step();
+    expect(sim.hero.hp).toBe(hpDodged);
+    expect(sim.hero.knockdownTimer).toBe(0);
+
+    // Slaying the Titan awards +350 score and drops 3 logs
+    const scoreBeforeKill = sim.score;
+    const dropsBeforeKill = sim.drops.length;
+    boss2.hp = 1;
+    const dmg = sim as unknown as { damageEnemy(e: typeof boss2, d: number, kx: number, ky: number): void };
+    dmg.damageEnemy(boss2, 10, 0, 1);
+    expect(sim.score - scoreBeforeKill).toBe(350);
+    expect(sim.drops.length - dropsBeforeKill).toBe(3);
+  });
+
+  it("keeps the central clearing road approach clear of crag walls and steers enemies smoothly around stones", () => {
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("magic");
+    // No crags block the direct central clearing approach between camp and river; a single slim waystone stands there
+    const centralBlockingCrags = sim.rocks.filter(
+      (r) => r.kind === "crag" && Math.abs(r.x) < 55 && Math.abs(r.y) < 95,
+    );
+    expect(centralBlockingCrags).toHaveLength(0);
+    expect(sim.rocks.some((r) => r.kind === "ruin" && r.x === 4 && r.y === 76 * sim.riverSide)).toBe(true);
+
+    // Place a brute directly behind a pair of crag stones blocking the straight line to the fire
+    sim.hero.x = 300;
+    sim.hero.y = 300;
+    sim.rocks.push(
+      { x: -12, y: 72, z: 0, kind: "crag", variant: 0, scale: 1.0, yaw: 0 },
+      { x: 14, y: 72, z: 0, kind: "crag", variant: 0, scale: 1.0, yaw: 0 },
+    );
+    sim.enemies.push({
+      id: 777,
+      kind: "brute",
+      x: 1,
+      y: 105,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      yaw: Math.PI,
+      hp: 80,
+      maxHp: 80,
+      speed: 1.0,
+      damage: 10,
+      hitFlash: 0,
+      attackCd: 0,
+      accent: "#ff4d6d",
+    });
+    for (let i = 0; i < 200; i++) {
+      sim.fire.fuel = 100;
+      sim.step();
+    }
+    const brute = sim.enemies.find((e) => e.id === 777)!;
+    expect(brute).toBeDefined();
+    expect(Math.hypot(brute.x - sim.fire.x, brute.y - sim.fire.y)).toBeLessThan(35);
   });
 });

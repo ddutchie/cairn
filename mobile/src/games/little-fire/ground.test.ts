@@ -158,4 +158,11 @@ describe("bakeGround", () => {
     }
     expect(bankSum).toBeLessThan(inlandSum);
   });
+
+  it("varies soil mottling and road puddles across workspace seeds", () => {
+    const a = bakeGround({ ...base, seed: 7, isDirtPath: (_x, y) => Math.abs(y - 200) < 12 });
+    const b = bakeGround({ ...base, seed: 913, isDirtPath: (_x, y) => Math.abs(y - 200) < 12 });
+    expect(a.data).not.toEqual(b.data);
+    expect(a.puddles).not.toEqual(b.puddles);
+  });
 });

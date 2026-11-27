@@ -64,6 +64,7 @@ export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "
 /** Rig parts for heroes and foes (slice 21): torso is the root; legs hang from the hips. */
 /** Shatter character per foe kind: rock slumps heavy and low, flesh tosses high, ember pieces scatter and burn out fast. */
 const DEATH_STYLE: Record<FoeKind, ShatterStyle> = {
+  titan: { spread: 0.75, up: 0.7, life: 1.4 },
   brute: { spread: 0.6, up: 0.55, life: 1.2 },
   stalker: { spread: 1.2, up: 1.3, life: 0.9 },
   imp: { spread: 1.7, up: 1.1, life: 0.55 },
@@ -300,7 +301,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private foeRig(kind: FoeKind): { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean } {
     let r = this.foeRigs.get(kind);
     if (!r) {
-      const sc = kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : 1.25;
+      const sc = kind === "titan" ? 1.85 : kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : 1.25;
       if (kind === "stalker") {
         // Four-legged wolf (slice 25): legs by quarter, muzzle and ears the head, the tail behind.
         const kit = buildRig(foeModel(kind), QUAD_PARTS, (x, y, z) => {
@@ -312,7 +313,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         r = { kit, slots: HERO_SLOTS, quad: true };
       } else {
         // Per kind: centre column, leg height, head height, arm column (|dx|), voxel models in models.ts.
-        const [c, legZ, headZ, armDx] = kind === "brute" ? [6, 3, 11, 4] : [4, 2, 7, 0];
+        const [c, legZ, headZ, armDx] = kind === "titan" ? [7, 4, 14, 4] : kind === "brute" ? [6, 3, 11, 4] : [4, 2, 7, 0];
         const kit = buildRig(foeModel(kind), HERO_PARTS, (x, _y, z) => {
           if (z < legZ) return x < c ? 1 : 2;
           if (z >= headZ) return 3;
@@ -346,7 +347,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private getFoeMesh(kind: FoeKind): Mesh3D {
     let m = this.foeMeshes.get(kind);
     if (!m) {
-      const sc = kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : 1.25;
+      const sc = kind === "titan" ? 1.85 : kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : 1.25;
       m = meshFromModel(foeModel(kind), sc, sc, true);
       this.foeMeshes.set(kind, m);
     }
@@ -474,6 +475,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     if (fa.aura > 0.01) {
       pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 12, r: 0.55, g: 0.75, b: 0.85, intensity: 0.5 * fa.aura, range: 75 });
+    }
+    if (s.rimNomad && (s.rimNomad.fireX - cx) ** 2 + (s.rimNomad.fireY - cy) ** 2 < 260 * 260) {
+      const nm = s.rimNomad;
+      pts.push({ x: nm.fireX, y: nm.fireY, z: nm.fireZ + 10, r: 0.92, g: 0.66, b: 1, intensity: 0.95 * flicker * fa.fire, range: nm.fireRadius * fa.range });
     }
     const nearNpcs = [...s.npcs].sort((a, b) => ((a.fireX - cx) ** 2 + (a.fireY - cy) ** 2 - ((b.fireX - cx) ** 2 + (b.fireY - cy) ** 2))).slice(0, 3);
     for (const n of nearNpcs) {
@@ -961,6 +966,33 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fb.swayX = fb.swayY = 0;
     }
 
+    // 2b-nomad. Bram the Rim Peddler (outer woods, zero firewood-stack upkeep)
+    if (s.rimNomad && (s.rimNomad.fireX - cx) ** 2 + (s.rimNomad.fireY - cy) ** 2 <= propR2) {
+      const nm = s.rimNomad;
+      const npz = Math.max(nm.fireZ, this.pitBaseZ(nm.fireX, nm.fireY));
+      fb.drawMesh(cam, this.pitLit, nm.fireX, nm.fireY, npz, 0.3, 0.72, 1);
+      fb.drawMesh(cam, this.logMesh, nm.fireX - (nm.x - nm.fireX) * 0.6, nm.fireY + 12, nm.fireZ + 1, 0.8, 1.3, 1);
+      const rigKit = this.getNpcRig("peddler", nm.accent);
+      const nearHero = (nm.x - s.hero.x) ** 2 + (nm.y - s.hero.y) ** 2 < 95 * 95;
+      const pose = humanoidPose(rigKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + nm.x, 0, -1, 0);
+      if (nearHero && !s.calm) {
+        pose.parts[4].pitch = -1.15 + Math.sin(s.t * 0.16 + nm.x) * 0.35;
+        pose.parts[4].roll = -0.35;
+        pose.parts[3].yaw = Math.sin(s.t * 0.09 + nm.x) * 0.22;
+      } else {
+        pose.parts[0].pitch = Math.sin(s.t * 0.05 + nm.x) * 0.04;
+      }
+      drawRig(fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
+      const bx = nm.fireX - 20, by = nm.fireY + 10;
+      if (!s.calm) {
+        const sw = treeWind(s.weather) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));
+        fb.swayX = sw;
+        fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + nm.fireY * 0.05);
+      }
+      fb.drawMesh(cam, bannerMesh(nm.accent), bx, by, this.heightAt(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.18, 1);
+      fb.swayX = fb.swayY = 0;
+    }
+
     // 2b-bis. Daytime map-edge anomaly (Meteor / Waystone / Heartwood / Lantern)
     if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 <= propR2) {
       const ev = s.edgeEvent;
@@ -1044,17 +1076,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (this.scatterWorld !== s.worldVersion) {
       this.scatterWorld = s.worldVersion;
       this.scatterCache = [];
+      const ss = (s.seed >>> 0) % 9973;
       for (let k = 0; k < 24; k++) {
-        const px = (hash2(k, 17, 5) - 0.5) * 150;
-        const py = (hash2(k, 41, 6) - 0.5) * 150;
+        const px = (hash2(k, 17, 5 + ss) - 0.5) * 150;
+        const py = (hash2(k, 41, 6 + ss) - 0.5) * 150;
         if ((px - s.fire.x) ** 2 + (py - s.fire.y) ** 2 < 144) continue;
         if ((px - s.tent.x) ** 2 + (py - s.tent.y) ** 2 < 169) continue;
         if (s.isWater(px, py)) continue;
         const gz = this.heightAt(px, py);
-        if (hash2(k, 77, 8) < 0.55) {
-          this.scatterCache.push({ x: px, y: py, z: gz, pebble: true, w: 0.8 + hash2(k, 91, 9) * 1.2, h: 1 + hash2(k, 93, 10) * 1.2 });
+        if (hash2(k, 77, 8 + ss) < 0.55) {
+          this.scatterCache.push({ x: px, y: py, z: gz, pebble: true, w: 0.8 + hash2(k, 91, 9 + ss) * 1.2, h: 1 + hash2(k, 93, 10 + ss) * 1.2 });
         } else {
-          this.scatterCache.push({ x: px, y: py, z: gz, pebble: false, w: 0.7, h: 2.5 + hash2(k, 95, 11) * 2 });
+          this.scatterCache.push({ x: px, y: py, z: gz, pebble: false, w: 0.7, h: 2.5 + hash2(k, 95, 11 + ss) * 2 });
         }
       }
     }
@@ -1164,13 +1197,28 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
       // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
       const fr = this.foeRig(e.kind);
-      const ph = s.calm ? 0 : s.animT * 0.2 + e.id, mv = s.calm ? 0 : 1, flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
-      // Slice 25: the stalker trots on four legs, the imp hovers; the brute walks.
+      const ph = s.calm ? 0 : s.animT * 0.2 + e.id, mv = s.calm || (e.slamWindup ?? 0) > 0 || (e.slamRecover ?? 0) > 0 ? 0 : 1, flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
+      // Slice 25: the stalker trots on four legs, the imp hovers; the brute and cinder titan walk.
       const pose = fr.quad
         ? quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch)
         : e.kind === "imp"
           ? hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.animT * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3)
           : humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
+      if (e.kind === "titan") {
+        if (e.slamWindup && e.slamWindup > 0) {
+          const u = clamp(1 - e.slamWindup / 44, 0, 1);
+          pose.parts[4].pitch = -2.35 * u;
+          pose.parts[5].pitch = -2.35 * u;
+          pose.parts[0].pitch = -0.3 * u;
+          pose.lift = 2.5 * u;
+        } else if (e.slamRecover && e.slamRecover > 0) {
+          const u = clamp(e.slamRecover / 28, 0, 1);
+          pose.parts[4].pitch = 1.25 * u;
+          pose.parts[5].pitch = 1.25 * u;
+          pose.parts[0].pitch = 0.32 * u;
+          pose.lift = -1.5 * u;
+        }
+      }
       const fyaw = -e.yaw + Math.PI;
       const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8));
       seen.set(e.id, { kind: e.kind, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
@@ -1182,17 +1230,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
       this.debris.shatter(this.foeRig(f.kind).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
       if (!s.calm) {
-        if (d.kind === "imp") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.55, 0.18, 1.35, 22, 115);
+        if (d.kind === "titan") this.flashes.add(f.x, f.y, f.z + 12, 1, 0.45, 0.18, 1.8, 34, 175);
+        else if (d.kind === "imp") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.55, 0.18, 1.35, 22, 115);
         else if (d.kind === "brute") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.72, 0.35, 1.45, 26, 130);
         else this.flashes.add(f.x, f.y, f.z + 10, 0.55, 0.8, 1.0, 1.1, 20, 105);
       }
-      if (d.kind === "stalker" || d.kind === "brute") {
+      if (d.kind === "stalker" || d.kind === "brute" || d.kind === "titan") {
         this.decals.add(
           f.x,
           f.y,
-          d.kind === "brute" ? 11 : 9,
+          d.kind === "titan" ? 16 : d.kind === "brute" ? 11 : 9,
           420,
-          d.kind === "brute" ? [46, 38, 30] : [26, 16, 32],
+          d.kind === "brute" || d.kind === "titan" ? [46, 38, 30] : [26, 16, 32],
         );
       }
     }
@@ -1290,7 +1339,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
-    // 9. Hero Character
+    // 9. Hero Character (including flat-on-back knockdown pose from Titan ground slam)
     {
       const h = s.hero;
       // Moving while the walk phase advances; eased so stops settle.
@@ -1306,14 +1355,30 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
       const kit = this.heroRig(s.heroClass);
       const pose = humanoidPose(kit.parts.length, HERO_SLOTS, h.walkPhase, s.calm ? 0 : this.heroMove, h.swingTimer > 0 ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
-      drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob, -h.yaw + Math.PI, tint, this.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8));
+      let heroPitch = 0;
+      let heroZOff = 0;
+      if (h.knockdownTimer > 0) {
+        const elapsed = 60 - h.knockdownTimer;
+        const fall = clamp(elapsed / 8, 0, 1);
+        const rise = clamp(h.knockdownTimer / 18, 0, 1);
+        const downK = Math.min(fall, rise);
+        heroPitch = -Math.PI * 0.48 * downK;
+        heroZOff = -6.5 * downK;
+        pose.parts[1].pitch = -0.35 * downK;
+        pose.parts[2].pitch = -0.2 * downK;
+        pose.parts[4].pitch = -0.6 * downK;
+        pose.parts[5].pitch = -0.5 * downK;
+        pose.lift = 0;
+      }
+      drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, this.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
     }
 
     // 3D voxel flames depth-tested inside fb so they glow cleanly without 2D halo rings.
     this.drawVoxelFlames(cam);
 
-    // Grounding shadows (3D fans in the framebuffer), interactive ground fog, then weather & post before blit.
+    // Grounding shadows (3D fans in the framebuffer), boss slam rings, interactive ground fog, then weather & post before blit.
     this.drawBlobShadows(cam);
+    this.drawSlamRings(cam);
     const fogDark = 1 - s.daylight;
     const fogZoneK = zHero === "hollow" ? 0.32 : zHero === "woods" ? 0.22 * (0.35 + 0.65 * fogDark) : 0;
     const fogDensity = Math.min(0.62, fogDark * 0.35 + fogZoneK);
@@ -1416,6 +1481,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;
       const pz = Math.max(n.fireZ, this.pitBaseZ(n.fireX, n.fireY));
       fn(n.fireX, n.fireY, pz + 6.8, n.level > 0 && n.stackFuel < 32 ? 0.62 : 0.75, 0.8, pz + 2.0);
+    }
+    if (s.rimNomad && (s.rimNomad.fireX - cx) ** 2 + (s.rimNomad.fireY - cy) ** 2 <= propR2) {
+      const nm = s.rimNomad;
+      const pz = Math.max(nm.fireZ, this.pitBaseZ(nm.fireX, nm.fireY));
+      fn(nm.fireX, nm.fireY, pz + 6.6, 0.72, 0.85, pz + 2.0);
     }
     for (const tc of s.torches) {
       if ((tc.x - cx) ** 2 + (tc.y - cy) ** 2 > propR2) continue;
@@ -1609,6 +1679,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const day = s.daylight;
     const fires = [{ x: s.fire.x, y: s.fire.y, r: s.fireLightRadius, on: s.fire.lit && s.fire.fuel > 0 }];
     for (const n of s.npcs) fires.push({ x: n.fireX, y: n.fireY, r: n.fireRadius, on: true });
+    if (s.rimNomad) fires.push({ x: s.rimNomad.fireX, y: s.rimNomad.fireY, r: s.rimNomad.fireRadius, on: true });
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
     // Shadows stretch as the sun drops and swing around it: short at noon,
@@ -1635,9 +1706,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if ((n.x - cx) ** 2 + (n.y - cy) ** 2 > propR2) continue;
       cast(n.x, n.y, 6);
     }
+    if (s.rimNomad && (s.rimNomad.x - cx) ** 2 + (s.rimNomad.y - cy) ** 2 <= propR2) {
+      cast(s.rimNomad.x, s.rimNomad.y, 6);
+    }
     for (const e of s.enemies) {
       if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
-      cast(e.x, e.y, e.kind === "brute" ? 8 : 6);
+      cast(e.x, e.y, e.kind === "titan" ? 12 : e.kind === "brute" ? 8 : 6);
     }
     cast(s.hero.x, s.hero.y, 7);
     for (const tc of s.torches) {
@@ -1655,6 +1729,55 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.fb.setLights(rig);
   }
 
+  /** Draw ground-draped slam windup telegraph rings and impact shockwaves inside `fb`. */
+  private drawSlamRings(cam: Cam3D): void {
+    const s = this.sim;
+    const fb = this.fb;
+    const hasWindup = s.enemies.some((e) => e.hp > 0 && (e.slamWindup ?? 0) > 0);
+    if (!hasWindup && s.shockwaves.length === 0) return;
+
+    const rig = fb.lights;
+    fb.setLights(null);
+    fb.glowPaint = 185;
+    fb.stipple = true;
+
+    const drawGroundRing = (wx: number, wy: number, rIn: number, rOut: number, rCol: number, gCol: number, bCol: number, segs = 18) => {
+      if (rOut <= rIn) return;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        const x0i = wx + Math.cos(a0) * rIn, y0i = wy + Math.sin(a0) * rIn;
+        const x1i = wx + Math.cos(a1) * rIn, y1i = wy + Math.sin(a1) * rIn;
+        const x0o = wx + Math.cos(a0) * rOut, y0o = wy + Math.sin(a0) * rOut;
+        const x1o = wx + Math.cos(a1) * rOut, y1o = wy + Math.sin(a1) * rOut;
+        const z0i = this.heightAt(x0i, y0i) + 0.85;
+        const z1i = this.heightAt(x1i, y1i) + 0.85;
+        const z0o = this.heightAt(x0o, y0o) + 0.85;
+        const z1o = this.heightAt(x1o, y1o) + 0.85;
+        fb.drawTri(cam, x0i, y0i, z0i, x0o, y0o, z0o, x1o, y1o, z1o, rCol, gCol, bCol, false, null);
+        fb.drawTri(cam, x0i, y0i, z0i, x1o, y1o, z1o, x1i, y1i, z1i, rCol, gCol, bCol, false, null);
+      }
+    };
+
+    for (const e of s.enemies) {
+      if (e.hp <= 0 || !e.slamWindup || e.slamWindup <= 0) continue;
+      const slamR = e.slamRadius ?? 68;
+      const u = clamp(1 - e.slamWindup / 44, 0, 1);
+      drawGroundRing(e.x, e.y, slamR - 3.5, slamR, 255, 72, 68);
+      const fillR = slamR * u;
+      drawGroundRing(e.x, e.y, Math.max(2, fillR - 4.5), fillR, 255, 170, 56);
+    }
+
+    for (const sw of s.shockwaves) {
+      const k = clamp(sw.life / Math.max(1, sw.maxLife), 0, 1);
+      drawGroundRing(sw.x, sw.y, Math.max(2, sw.r - 7), sw.r, Math.round(255 * k), Math.round(150 * k), Math.round(58 * k));
+    }
+
+    fb.stipple = false;
+    fb.glowPaint = 0;
+    fb.setLights(rig);
+  }
+
   private drawWaterGlints(cam: Cam3D): void {
     const s = this.sim;
     if (!s.fire.lit) return;
@@ -1663,6 +1786,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const spots = [
       { x: s.fire.x, y: s.fire.y, a: 0.16 },
       ...s.npcs.map((n) => ({ x: n.fireX, y: n.fireY, a: 0.12 })),
+      ...(s.rimNomad ? [{ x: s.rimNomad.fireX, y: s.rimNomad.fireY, a: 0.12 }] : []),
       ...s.torches.map((tc) => ({ x: tc.x, y: tc.y, a: 0.1 })),
     ];
     const fl = s.calm ? 1 : 0.8 + 0.2 * Math.sin(s.t * 0.5);
@@ -1713,6 +1837,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
+    // Bram the Rim Peddler name tag & ticker bubble
+    if (s.rimNomad && Math.hypot(s.rimNomad.x - s.hero.x, s.rimNomad.y - s.hero.y) <= 220) {
+      const nm = s.rimNomad;
+      const sp = this.toScreen2D(cam, nm.x, nm.y, nm.z + 24);
+      if (sp) {
+        const tag = `${nm.name} · ${nm.tradedToday ? "TRADED" : nm.offerLabel}`;
+        this.textC(tag, sp.x, sp.y - 4, nm.accent);
+        if (nm.sayTimer > 0 || Math.hypot(nm.fireX - s.hero.x, nm.fireY - s.hero.y) < 68) {
+          this.speechBubble(sp.x, sp.y - 18, nm.say, {
+            border: nm.accent,
+            borderAlpha: 0.65,
+            alpha: 0.88,
+            elapsed: nm.sayTimer > 0 ? Math.max(0, nm.sayDuration - nm.sayTimer) : s.t,
+            loop: nm.sayTimer === 0,
+            calm: s.calm,
+          });
+        }
+      }
+    }
+
     // Active daytime map-edge anomaly floating label
     if (s.edgeEvent && !s.edgeEvent.claimed && Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y) < 220) {
       const ev = s.edgeEvent;
@@ -1720,16 +1864,31 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (sp) this.textC(`${ev.title} (${ev.rewardLabel})`, sp.x, sp.y - 4, ev.accent);
     }
 
-    // Enemy health bars & task labels
+    // Enemy health bars & task labels (plus Titan boss nameplate)
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
-      const sp = this.toScreen2D(cam, e.x, e.y, e.z + 24);
+      const sp = this.toScreen2D(cam, e.x, e.y, e.z + (e.kind === "titan" ? 34 : 24));
       if (!sp) continue;
-      const w = e.kind === "brute" ? 24 : 16;
+      const w = e.kind === "titan" ? 32 : e.kind === "brute" ? 24 : 16;
       this.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
-      this.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, "#ff4d6d");
-      if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
+      this.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
+      if (e.isBoss) {
+        this.textC("CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
+      } else if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
         this.textC(PixelPainter.clip(e.taskTitle, 14), sp.x, sp.y - 8, e.accent);
+      }
+    }
+
+    // Orbiting dizzy stars when knocked onto back by a boss Ground Slam
+    if (s.hero.knockdownTimer > 0) {
+      const sp = this.toScreen2D(cam, s.hero.x, s.hero.y, s.hero.z + 12);
+      if (sp) {
+        for (let i = 0; i < 3; i++) {
+          const a = s.t * 0.24 + (i * Math.PI * 2) / 3;
+          const sx = sp.x + Math.cos(a) * 7;
+          const sy = sp.y + Math.sin(a) * 3 - 4;
+          this.px(sx, sy, i % 2 ? "#fff2a0" : "#ffb347", 2);
+        }
       }
     }
 
@@ -1800,8 +1959,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
     this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
 
+    const boss = s.enemies.find((e) => e.isBoss && e.hp > 0);
+    if (boss) {
+      const bw = Math.min(168, f.content.rx - f.content.lx - 8);
+      const bx = Math.round(f.content.cx - bw / 2);
+      const by = ty + 39;
+      const windup = (boss.slamWindup ?? 0) > 0;
+      const hpCol = windup && ((s.t >> 2) & 1) ? "#ffb347" : "#ff5a2a";
+      this.text("CINDER TITAN", bx, by, windup ? "#ffb347" : "#ff8d5c");
+      const bHpStr = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
+      this.text(bHpStr, bx + bw - textWidth(bHpStr), by, "#fff2a0");
+      this.rect(bx - 1, by + 7, bw + 2, 5, INK, 0.9);
+      this.rect(bx, by + 8, Math.max(2, Math.round((bw * clamp(boss.hp, 0, boss.maxHp)) / boss.maxHp)), 3, hpCol);
+    }
+
     if (s.bannerTimer > 0) {
-      this.bannerBar(ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx, {
+      this.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx, {
         elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
         calm: s.calm,
         lx: f.content.lx,
@@ -1809,8 +1982,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       });
     }
 
-    // Claim Edge Event, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
+    // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
     const ev = s.nearbyEdgeEvent;
+    const nomad = s.nearbyRimNomad;
     const npc = s.nearbyNpc;
     const kbE = s.inputMode === "pointer" ? "E" : null;
     if (ev) {
@@ -1822,6 +1996,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         fg: "#fff2a0",
         keyBadge: kbE,
         pulse: ((s.t >> 4) & 1) === 1,
+        depth: 3,
+      });
+    } else if (nomad) {
+      const fb = s.feedButtonRect();
+      const canBuy = !nomad.tradedToday && s.hero.wood >= nomad.offerCost;
+      const label = nomad.tradedToday ? "BRAM: TRADED TODAY" : `${nomad.offerLabel} (${nomad.offerCost}W)`;
+      this.bevelButton(fb, label, {
+        shape: "chamfer",
+        bg: canBuy ? "#3e2758" : "#222a3d",
+        accent: canBuy ? nomad.accent : "#5b6b82",
+        fg: canBuy ? "#fff2a0" : "#8b98bc",
+        keyBadge: canBuy ? kbE : null,
+        disabled: !nomad.tradedToday && !canBuy,
         depth: 3,
       });
     } else if (npc) {
@@ -1854,19 +2041,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.bevelButton(fb, "PLACE TORCH (2W)", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
     }
 
-    // On-screen action arcade dome (Chop / Attack)
+    // On-screen action arcade dome (Chop / Attack / Knocked Down)
     const ab = s.actionButtonRect();
     const spec = HERO_SPECS[s.heroClass];
     const target = s.findActionTarget();
-    const actLabel = target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
+    const down = s.hero.knockdownTimer > 0;
+    const actLabel = down ? "DOWN" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
     this.bevelButton(ab, actLabel, {
       shape: "dome",
-      bg: target?.kind === "enemy" ? "#8c2c3c" : "#245874",
-      accent: target?.kind === "enemy" ? "#ff7a8a" : spec.accent,
-      fg: "#ffffff",
-      subLabel: s.inputMode === "pointer" ? "SPC" : "TAP",
-      subFg: "#d8f2ff",
-      active: s.hero.swingTimer > 0,
+      bg: down ? "#38202a" : target?.kind === "enemy" ? "#8c2c3c" : "#245874",
+      accent: down ? "#ff7242" : target?.kind === "enemy" ? "#ff7a8a" : spec.accent,
+      fg: down ? "#ffb347" : "#ffffff",
+      subLabel: down ? "---" : s.inputMode === "pointer" ? "SPC" : "TAP",
+      subFg: down ? "#ff8d5c" : "#d8f2ff",
+      disabled: down,
+      active: !down && s.hero.swingTimer > 0,
       depth: 3,
     });
   }
@@ -1909,6 +2098,30 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         showLabel: true,
       });
     }
+    if (s.rimNomad) {
+      const nm = s.rimNomad;
+      const d = Math.hypot(nm.fireX - s.hero.x, nm.fireY - s.hero.y);
+      markers.push({
+        x: nm.fireX,
+        y: nm.fireY,
+        label: `BRAM ${Math.round(d / 10)}M`,
+        col: nm.accent,
+        hot: !nm.tradedToday && s.hero.wood >= nm.offerCost,
+        showLabel: !nm.tradedToday && d < 520,
+      });
+    }
+    for (const e of s.enemies) {
+      if (!e.isBoss || e.hp <= 0) continue;
+      const d = Math.hypot(e.x - s.hero.x, e.y - s.hero.y);
+      markers.push({
+        x: e.x,
+        y: e.y,
+        label: `BOSS ${Math.round(d / 10)}M`,
+        col: "#ff5a2a",
+        hot: true,
+        showLabel: true,
+      });
+    }
     this.drawCompass(y, lx, rx, cam, markers, s.hero.x, s.hero.y, s.calm, s.t, 22, 0.22);
   }
 
@@ -1939,6 +2152,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.textC("THE FOREST MAP", cx, top, "#fff2a0");
     this.rect(cx - R - 2, cy - R - 2, R * 2 + 4, R * 2 + 4, "#111b14");
     this.strokeRect(cx - R - 2, cy - R - 2, R * 2 + 4, R * 2 + 4, "#3a4e3d");
+
+    // 0. Translucent biome discs showing permuted quadrant layout per workspace
+    const zoneTint: Record<string, string> = {
+      cavern: "#4d7098",
+      crags: "#a87644",
+      ruins: "#6d8a55",
+      hollow: "#2b786a",
+    };
+    for (const n of s.npcs) {
+      const [zx, zy] = at(n.fireX, n.fireY);
+      const zr = clamp(Math.round(135 * scale), 6, R - 4);
+      this.circle(zx, zy, zr, zoneTint[n.zone] ?? n.accent, 0.14);
+    }
 
     // 1. Dirt roads connecting camp, bridges and wanderer fires
     for (const [ax, ay, bx, by] of s.roads) {
@@ -1994,19 +2220,32 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.textC(tag, clamp(nx, cx - R + 16, cx + R - 16), ny - 8, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
     }
 
-    // 6b. Daytime edge event beacon
+    // 6b. Daytime edge event beacon & Bram the Rim Peddler
     if (s.edgeEvent && !s.edgeEvent.claimed) {
       const [ex, ey] = at(s.edgeEvent.x, s.edgeEvent.y);
       const pulse = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
       this.rect(ex - 2 - pulse, ey - 2 - pulse, 5 + pulse * 2, 5 + pulse * 2, s.edgeEvent.accent);
       this.textC(s.edgeEvent.dirLabel, clamp(ex, cx - R + 10, cx + R - 10), ey - 9, s.edgeEvent.accent);
     }
+    if (s.rimNomad) {
+      const nm = s.rimNomad;
+      const [nx, ny] = at(nm.fireX, nm.fireY);
+      this.circle(nx, ny, 3, nm.accent);
+      this.px(nx, ny, "#ffe066", 2);
+      this.textC("BRAM", clamp(nx, cx - R + 14, cx + R - 14), ny - 9, nm.accent);
+    }
 
-    // 7. Night enemies (red dots)
+    // 7. Night enemies (red dots; pulsing crimson/gold square for bosses)
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
       const [ex, ey] = at(e.x, e.y);
-      this.px(ex, ey, "#ff4d6d", 2);
+      if (e.isBoss) {
+        const bp = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
+        this.rect(ex - 2 - bp, ey - 2 - bp, 4 + bp * 2, 4 + bp * 2, "#ff5a2a");
+        this.px(ex, ey, "#fff2a0", 2);
+      } else {
+        this.px(ex, ey, "#ff4d6d", 2);
+      }
     }
 
     // 8. Hero marker
@@ -2073,6 +2312,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       ? `ACTIVE EVENT: ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`
       : `DAYTIME RIM EVENTS CLAIMED: ${s.edgeEventsClaimed}`;
     this.textC(PixelPainter.clip(evLine, Math.floor((mw - 12) / 4)), f.content.cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
+    if (s.rimNomad && my + mh - (y + 39) >= 16) {
+      const pedLine = `PEDDLER (${s.rimNomad.dirLabel}): ${s.rimNomad.tradedToday ? "TRADED TODAY" : `${s.rimNomad.offerLabel} ${s.rimNomad.offerCost}W`}`;
+      this.textC(PixelPainter.clip(pedLine, Math.floor((mw - 12) / 4)), f.content.cx, y + 37, s.rimNomad.accent);
+    }
     this.textC(s.inputMode === "pointer" ? "CLICK OR PRESS C TO CLOSE" : "TAP TO CLOSE", f.content.cx, my + mh - 10, "#fff2a0");
   }
 

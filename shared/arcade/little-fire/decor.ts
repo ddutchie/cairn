@@ -21,6 +21,7 @@ export interface DecorProp {
 }
 
 export interface DecorSource {
+  seed?: number;
   zoneAt(x: number, y: number): TerrainZone;
   isWater(x: number, y: number): boolean;
   isDirtPath(x: number, y: number): boolean;
@@ -40,26 +41,35 @@ export function decorRadius(d: DecorProp): number {
 export function placeDecor(s: DecorSource, worldR: number): DecorProp[] {
   const out: DecorProp[] = [];
   const CELL = 34, lim = worldR - 18;
+  const salt = ((s.seed ?? 0) >>> 0) % 9973;
   const blockers = [...s.trees.map((t) => [t.x, t.y, 12]), ...s.rocks.map((r) => [r.x, r.y, 14]), ...s.npcs.map((n) => [n.fireX, n.fireY, 30])];
   for (let gx = -lim; gx < lim; gx += CELL) {
     for (let gy = -lim; gy < lim; gy += CELL) {
       const i = Math.round(gx / CELL), j = Math.round(gy / CELL);
-      const x = gx + hash2(i, j, 201) * CELL, y = gy + hash2(i, j, 202) * CELL;
+      const x = gx + hash2(i, j, 201 + salt) * CELL, y = gy + hash2(i, j, 202 + salt) * CELL;
       if (Math.abs(x) > lim || Math.abs(y) > lim) continue;
-      let kind = propFor(s.zoneAt(x, y), hash2(i, j, 203), hash2(i, j, 204));
-      if (!kind && Math.max(Math.abs(x), Math.abs(y)) > worldR - 200 && hash2(i, j, 209) < 0.45) {
-        const edgePick = hash2(i, j, 210);
+      let kind = propFor(s.zoneAt(x, y), hash2(i, j, 203 + salt), hash2(i, j, 204 + salt));
+      if (!kind && Math.max(Math.abs(x), Math.abs(y)) > worldR - 200 && hash2(i, j, 209 + salt) < 0.45) {
+        const edgePick = hash2(i, j, 210 + salt);
         kind = edgePick < 0.42 ? "tuft" : edgePick < 0.68 ? "shroom" : edgePick < 0.86 ? "cairn" : "log";
       }
       if (!kind || s.isWater(x, y) || Math.hypot(x - s.fire.x, y - s.fire.y) < 40 || Math.hypot(x - s.tent.x, y - s.tent.y) < 24) continue;
-      if ((s.isWater(x + 18, y) || s.isWater(x - 18, y) || s.isWater(x, y + 18) || s.isWater(x, y - 18)) && hash2(i, j, 208) < 0.65) {
+      if ((s.isWater(x + 18, y) || s.isWater(x - 18, y) || s.isWater(x, y + 18) || s.isWater(x, y - 18)) && hash2(i, j, 208 + salt) < 0.65) {
         kind = "reeds";
       }
       if (LARGE_PROPS.has(kind) || kind === "fence" || kind === "web") {
         if (s.isDirtPath(x, y)) continue;
       }
       if (blockers.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < br)) continue;
-      out.push({ kind, v: Math.floor(hash2(i, j, 205) * 4), x, y, z: s.groundHeight(x, y), yaw: hash2(i, j, 206) * Math.PI * 2, s: (kind === "tuft" || kind === "reeds" ? 1 : 1.3) + hash2(i, j, 207) * 0.3 });
+      out.push({
+        kind,
+        v: Math.floor(hash2(i, j, 205 + salt) * 4),
+        x,
+        y,
+        z: s.groundHeight(x, y),
+        yaw: hash2(i, j, 206 + salt) * Math.PI * 2,
+        s: (kind === "tuft" || kind === "reeds" ? 1 : 1.3) + hash2(i, j, 207 + salt) * 0.3,
+      });
     }
   }
   return out;
