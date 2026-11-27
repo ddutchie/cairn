@@ -11,7 +11,7 @@
 import { lerpHex } from "../pixel/kinds";
 import { LowPoly } from "../pixel/lowpoly";
 import { makeModel, type Model } from "../pixel/models";
-import type { Mesh3D } from "../pixel/raster3d";
+import { meshFromModel, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32 } from "../pixel/terrain";
 
 export type HeroClass = "range" | "magic" | "melee";
@@ -481,6 +481,58 @@ export interface ForestMeshes {
   amberCrag: Mesh3D;
   /** Ancient mossy stone ruin column / monolith. */
   ruinPillar: Mesh3D;
+  /** Carved Nordic granite runestone slab with crimson-ochre knotwork & base boulders. */
+  runestone: Mesh3D;
+}
+
+/** Carved Nordic granite runestone monolith with iron-oxide knotwork, rune ticks, and base anchor rocks. */
+export function buildRunestoneMesh(): Mesh3D {
+  const m = makeModel(13, 7, 22, (x, y, z) => {
+    // Low mossy anchor boulders flanking the foot of the slab
+    if (y <= 2 && z <= 3) {
+      if ((x <= 2 && x + y + z <= 4) || (x >= 10 && 12 - x + y + z <= 3)) {
+        return z >= 2 && (x === 1 || x === 11) ? "#566b4c" : "#676f6c";
+      }
+    }
+
+    const dx = x - 6;
+    const adx = Math.abs(dx);
+    // Asymmetric rounded monolith taper toward a slightly lopsided granite crown
+    const tilt = z > 15 ? (dx < 0 ? 0.45 : -0.15) : 0;
+    const t = z / 21;
+    const halfW = 5.3 - t * t * 3.1 - (z > 17 ? (z - 17) * 0.55 : 0) + tilt;
+    if (adx > halfW) return null;
+
+    // Flat broad front face at y = 1 facing −Y; slightly rounded back/crown
+    const minY = z >= 19 ? 2 : 1;
+    const maxY = z >= 18 ? 4 : adx >= halfW - 0.8 ? 4 : 5;
+    if (y < minY || y > maxY) return null;
+
+    // Carved crimson-ochre Nordic knotwork & runes on the front face (y = 1) and subtle rear echo (y = 5)
+    const carvedFace = y === 1 || (y === 5 && z >= 6 && z <= 14);
+    if (carvedFace) {
+      const borderBand = z >= 2 && z <= 17 && (Math.abs(adx - (halfW - 1.1)) < 0.7 || z === 3 || (z >= 15 && z <= 16 && adx <= 2));
+      // Interlaced serpent / figure-8 rings down the heart of the stone
+      const r1 = Math.hypot(dx, (z - 12.2) * 0.95);
+      const r2 = Math.hypot(dx, (z - 7.4) * 0.95);
+      const serpentLoop = (r1 >= 1.9 && r1 <= 3.1) || (r2 >= 1.9 && r2 <= 3.1);
+      const runeTicks = adx <= 1 && ((z >= 5 && z <= 14 && (z + adx) % 2 === 0) || (z === 4 && adx === 1));
+      if (y === 1 && (borderBand || serpentLoop || runeTicks)) {
+        return z >= 8 && z <= 13 && (serpentLoop || runeTicks) ? "#994330" : (x + z) % 3 === 0 ? "#522119" : "#7a3122";
+      }
+      if (y === 5 && serpentLoop && adx <= 2) return "#6b3126";
+    }
+
+    // Weathered Nordic granite + subtle damp foot & moss flecks
+    if (z <= 2) return (x + y) % 2 === 0 ? "#5d6460" : "#566b4c";
+    if (z >= 19) return "#aeb5b0";
+    if ((z >= 15 || z <= 4) && ((x * 7 + y * 13 + z * 5) % 11 === 0)) return "#566b4c";
+    return (x + y * 2 + z * 3) % 5 === 0 ? "#7c8480" : (x + z) % 2 === 0 ? "#9aa19d" : "#8c9390";
+  });
+
+  const mesh = meshFromModel(m, 1.25, 1.25, true);
+  mesh.lod = undefined;
+  return mesh;
 }
 
 let cachedForest: ForestMeshes | null = null;
@@ -610,6 +662,7 @@ export function getForestMeshes(): ForestMeshes {
   ruinLp.column(0, 0, 4, 4.8, 4.4, 17, 6, stone, { lean: [1.2, -0.8], jitter: 0.1 });
   ruinLp.column(0, 0, 21, 5.8, 5.4, 3.5, 6, stone);
   const ruinPillar = ruinLp.build();
+  const runestone = buildRunestoneMesh();
 
   cachedForest = {
     oakTrees,
@@ -622,6 +675,7 @@ export function getForestMeshes(): ForestMeshes {
     crystalCluster,
     amberCrag,
     ruinPillar,
+    runestone,
   };
   return cachedForest;
 }

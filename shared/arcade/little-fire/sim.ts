@@ -140,7 +140,7 @@ export interface RockProp {
   x: number;
   y: number;
   z: number;
-  kind: "rock" | "flower" | "cavern-arch" | "crystal" | "crag" | "ruin";
+  kind: "rock" | "flower" | "cavern-arch" | "crystal" | "crag" | "ruin" | "runestone";
   variant: number;
   scale: number;
   yaw: number;
@@ -936,10 +936,10 @@ export class LittleFireSim {
         x: 4,
         y: wayY,
         z: this.groundHeight(4, wayY),
-        kind: "ruin",
+        kind: "runestone",
         variant: 0,
-        scale: 0.9,
-        yaw: 0.35,
+        scale: 1.0,
+        yaw: 0.12,
       });
     }
 

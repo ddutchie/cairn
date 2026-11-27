@@ -776,12 +776,12 @@ describe("little-fire weather pick (slice 15)", () => {
   it("keeps the central clearing road approach clear of crag walls and steers enemies smoothly around stones", () => {
     const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
     sim.startGame("magic");
-    // No crags block the direct central clearing approach between camp and river; a single slim waystone stands there
+    // No crags block the direct central clearing approach between camp and river; a single slim runestone stands there
     const centralBlockingCrags = sim.rocks.filter(
       (r) => r.kind === "crag" && Math.abs(r.x) < 55 && Math.abs(r.y) < 95,
     );
     expect(centralBlockingCrags).toHaveLength(0);
-    expect(sim.rocks.some((r) => r.kind === "ruin" && r.x === 4 && r.y === 76 * sim.riverSide)).toBe(true);
+    expect(sim.rocks.some((r) => r.kind === "runestone" && r.x === 4 && r.y === 76 * sim.riverSide)).toBe(true);
 
     // Place a brute directly behind a pair of crag stones blocking the straight line to the fire
     sim.hero.x = 300;

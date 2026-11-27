@@ -1052,6 +1052,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         mesh = forest.amberCrag;
       } else if (r.kind === "ruin") {
         mesh = forest.ruinPillar;
+      } else if (r.kind === "runestone") {
+        mesh = forest.runestone;
       } else if (r.kind === "flower") {
         mesh = forest.flowers[r.variant % forest.flowers.length];
         if (!s.calm) {
