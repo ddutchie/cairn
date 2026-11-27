@@ -342,7 +342,9 @@ export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
   };
 
   // Helper: 3D oriented box between y0 and y1 following the arch curve
-  const spanBox = (x0: number, x1: number, y0: number, y1: number, zOff0: number, zOff1: number, h: number, style: { c: string; top?: string; topAt?: number; vary?: number }) => {
+  // `ends` skips the end faces a continuous run hides (bit 1 = y0 end, bit 2 = y1 end):
+  // the stringers and rails are runs of segments, and their inner ends are never seen.
+  const spanBox = (x0: number, x1: number, y0: number, y1: number, zOff0: number, zOff1: number, h: number, style: { c: string; top?: string; topAt?: number; vary?: number }, ends = 3) => {
     const z0 = archZ(y0) + zOff0;
     const z1 = archZ(y1) + zOff1;
     const inside: [number, number, number] = [(x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5 + h * 0.5];
@@ -363,21 +365,26 @@ export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
     lp.tri(b10, t10, t11, style, inside);
     lp.tri(b10, t11, b11, style, inside);
     // Front & back ends
-    lp.tri(b00, t00, t10, style, inside);
-    lp.tri(b00, t10, b10, style, inside);
-    lp.tri(b01, b11, t11, style, inside);
-    lp.tri(b01, t11, t01, style, inside);
+    if (ends & 1) {
+      lp.tri(b00, t00, t10, style, inside);
+      lp.tri(b00, t10, b10, style, inside);
+    }
+    if (ends & 2) {
+      lp.tri(b01, b11, t11, style, inside);
+      lp.tri(b01, t11, t01, style, inside);
+    }
   };
 
   // 1. Two continuous curved stringer beams underneath the deck
   const segs = 8;
   const segLen = (halfLen * 2) / segs;
+  const runEnds = (s: number) => (s === 0 ? 1 : 0) | (s === segs - 1 ? 2 : 0);
   for (let s = 0; s < segs; s++) {
     const y0 = -halfLen + s * segLen;
     const y1 = y0 + segLen;
     for (const side of [-1, 1]) {
       const cx = side * (halfW - 2.5);
-      spanBox(cx - 1.6, cx + 1.6, y0, y1, -1.6, -1.6, 2.0, beamStyle);
+      spanBox(cx - 1.6, cx + 1.6, y0, y1, -1.6, -1.6, 2.0, beamStyle, runEnds(s));
     }
   }
 
@@ -403,8 +410,8 @@ export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
     for (let s = 0; s < segs; s++) {
       const y0 = -halfLen + 2 + (s / segs) * (halfLen * 2 - 4);
       const y1 = -halfLen + 2 + ((s + 1) / segs) * (halfLen * 2 - 4);
-      spanBox(rx - 1.1, rx + 1.1, y0, y1, 9.2, 9.2, 1.6, railStyle);
-      spanBox(rx - 0.9, rx + 0.9, y0, y1, 5.2, 5.2, 1.3, plankDark);
+      spanBox(rx - 1.1, rx + 1.1, y0, y1, 9.2, 9.2, 1.6, railStyle, runEnds(s));
+      spanBox(rx - 0.9, rx + 0.9, y0, y1, 5.2, 5.2, 1.3, plankDark, runEnds(s));
     }
   }
 

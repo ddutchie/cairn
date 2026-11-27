@@ -593,7 +593,7 @@ export class TaskForceSim {
       return;
     }
     this.camR += SCROLL;
-    this.terrain.pump(Math.floor(this.camR) + this.H + CHUNK, 3);
+    this.terrain.pump(Math.floor(this.camR) + this.H + CHUNK, 6);
     for (const c of this.clouds) {
       c.y += c.hi ? SCROLL * 2.6 : SCROLL * 1.5;
       if (c.y > this.H + 30) {

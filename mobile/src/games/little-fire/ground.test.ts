@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aoBilinear,
   BAKE_N,
+  BAKE_R,
   bakeGround,
   bakeIndex,
   type BakedGroundSource,
@@ -103,8 +104,8 @@ describe("bakeGround", () => {
   });
 
   it("rejects out-of-square lookups", () => {
-    expect(bakeIndex(900, 0)).toBe(-1);
-    expect(bakeIndex(0, -900)).toBe(-1);
+    expect(bakeIndex(BAKE_R + 10, 0)).toBe(-1);
+    expect(bakeIndex(0, -BAKE_R - 10)).toBe(-1);
     expect(bakeIndex(0, 0)).toBeGreaterThanOrEqual(0);
   });
 

@@ -71,12 +71,79 @@ export interface Cam3D {
   hh: number;
   near: number;
   far: number;
+  /** Precomputed frustum slopes hw/focal, hh/focal and side-plane normal scales sqrt(1 + a^2). */
+  ax: number;
+  ay: number;
+  sx: number;
+  sy: number;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
 /** Module scratch for the per-tri lighting path (written then read immediately; single-threaded). */
 const LIT_SCRATCH: LitRGB = { lr: 1, lg: 1, lb: 1, sr: 0, sg: 0, sb: 0 };
+
+const SHADOW_COS = new Float64Array(8);
+const SHADOW_SIN = new Float64Array(8);
+for (let i = 0; i < 8; i++) {
+  const a = (i / 8) * Math.PI * 2;
+  SHADOW_COS[i] = Math.cos(a);
+  SHADOW_SIN[i] = Math.sin(a);
+}
+const SHADOW_RX = new Float64Array(8);
+const SHADOW_RY = new Float64Array(8);
+
+interface PackedMesh {
+  len: number;
+  /** 9 floats per tri: ax,ay,az, bx,by,bz, cx,cy,cz */
+  v: Float32Array;
+  /** 4 floats per tri: unit normal nx,ny,nz and plane offset d = n·a (or 0,0,0,0 if degenerate) */
+  n: Float32Array;
+  /** 3 floats per tri: mesh-space centroid mx,my,mz */
+  m: Float32Array;
+  /** 3 bytes per tri: r,g,b */
+  col: Uint8Array;
+}
+
+const PACKED_MESHES = new WeakMap<Mesh3D, PackedMesh>();
+
+function getPackedMesh(mesh: Mesh3D): PackedMesh {
+  const tris = mesh.tris;
+  const len = tris.length;
+  let pm = PACKED_MESHES.get(mesh);
+  if (pm && pm.len === len) return pm;
+  const v = new Float32Array(len * 9);
+  const n = new Float32Array(len * 4);
+  const m = new Float32Array(len * 3);
+  const col = new Uint8Array(len * 3);
+  for (let i = 0; i < len; i++) {
+    const t = tris[i];
+    const vo = i * 9;
+    v[vo] = t.ax; v[vo + 1] = t.ay; v[vo + 2] = t.az;
+    v[vo + 3] = t.bx; v[vo + 4] = t.by; v[vo + 5] = t.bz;
+    v[vo + 6] = t.cx; v[vo + 7] = t.cy; v[vo + 8] = t.cz;
+    const e1x = t.bx - t.ax, e1y = t.by - t.ay, e1z = t.bz - t.az;
+    const e2x = t.cx - t.ax, e2y = t.cy - t.ay, e2z = t.cz - t.az;
+    let nx = e1y * e2z - e1z * e2y;
+    let ny = e1z * e2x - e1x * e2z;
+    let nz = e1x * e2y - e1y * e2x;
+    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    const no = i * 4;
+    if (nl > 1e-9) {
+      nx /= nl; ny /= nl; nz /= nl;
+      n[no] = nx; n[no + 1] = ny; n[no + 2] = nz;
+      n[no + 3] = nx * t.ax + ny * t.ay + nz * t.az;
+    }
+    const mo = i * 3;
+    m[mo] = (t.ax + t.bx + t.cx) / 3;
+    m[mo + 1] = (t.ay + t.by + t.cy) / 3;
+    m[mo + 2] = (t.az + t.bz + t.cz) / 3;
+    col[mo] = t.r; col[mo + 1] = t.g; col[mo + 2] = t.b;
+  }
+  pm = { len, v, n, m, col };
+  PACKED_MESHES.set(mesh, pm);
+  return pm;
+}
 
 /** Build a right-handed look-at camera where +Z is up in world space. */
 export function makeCam3D(
@@ -104,8 +171,11 @@ export function makeCam3D(
   const uy = rz * fx - rx * fz;
   const uz = rx * fy - ry * fx;
 
-  const focal = (h * 0.5) / Math.tan((fovDeg * Math.PI) / 360);
-  return { ex: eye.x, ey: eye.y, ez: eye.z, rx, ry, rz, ux, uy, uz, fx, fy, fz, focal, hw: w * 0.5, hh: h * 0.5, near, far };
+  const hw = w * 0.5, hh = h * 0.5;
+  const focal = hh / Math.tan((fovDeg * Math.PI) / 360);
+  const ax = hw / focal, ay = hh / focal;
+  const sx = Math.sqrt(1 + ax * ax), sy = Math.sqrt(1 + ay * ay);
+  return { ex: eye.x, ey: eye.y, ez: eye.z, rx, ry, rz, ux, uy, uz, fx, fy, fz, focal, hw, hh, near, far, ax, ay, sx, sy };
 }
 
 /** Transform world point into camera space (X right, Y up, Z forward). */
@@ -474,9 +544,22 @@ export class Framebuffer3D {
     }
   }
 
+  /** Precomputed point light range² and 1/range for the active light rig. */
+  private readonly ptR2 = new Float64Array(8);
+  private readonly ptInvR = new Float64Array(8);
+
   /** Install or clear the forward light rig. Only the first 8 point lights are evaluated. */
   setLights(rig: LightRig | null): void {
     this.lights = rig;
+    if (rig) {
+      const pts = rig.points;
+      const n = pts.length < 8 ? pts.length : 8;
+      for (let i = 0; i < n; i++) {
+        const range = pts[i].range;
+        this.ptR2[i] = range * range;
+        this.ptInvR[i] = range > 0 ? 1 / range : 0;
+      }
+    }
   }
 
   constructor(w: number, h: number) {
@@ -538,19 +621,83 @@ export class Framebuffer3D {
     if (z0 < near && z1 < near && z2 < near) return;
     if (z0 > far && z1 > far && z2 > far) return;
 
+    // Fast path: all 3 vertices in front of near plane.
+    if (z0 >= near && z1 >= near && z2 >= near) {
+      // Frustum trivial reject before projection/lighting.
+      const camAx = cam.ax, camAy = cam.ay;
+      if (x0 < -z0 * camAx && x1 < -z1 * camAx && x2 < -z2 * camAx) return;
+      if (x0 > z0 * camAx && x1 > z1 * camAx && x2 > z2 * camAx) return;
+      if (y0 < -z0 * camAy && y1 < -z1 * camAy && y2 < -z2 * camAy) return;
+      if (y0 > z0 * camAy && y1 > z1 * camAy && y2 > z2 * camAy) return;
+
+      const inv0 = cam.focal / z0, inv1 = cam.focal / z1, inv2 = cam.focal / z2;
+      const sx0 = cam.hw + x0 * inv0, sy0 = cam.hh - y0 * inv0;
+      const sx1 = cam.hw + x1 * inv1, sy1 = cam.hh - y1 * inv1;
+      const sx2 = cam.hw + x2 * inv2, sy2 = cam.hh - y2 * inv2;
+
+      const area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+      if (!doubleSided && area >= 0) return;
+      if (area > -0.25 && area < 0.25) return;
+
+      let minX = sx0 < sx1 ? (sx0 < sx2 ? sx0 : sx2) : (sx1 < sx2 ? sx1 : sx2);
+      let maxX = sx0 > sx1 ? (sx0 > sx2 ? sx0 : sx2) : (sx1 > sx2 ? sx1 : sx2);
+      minX = minX <= 0 ? 0 : Math.floor(minX);
+      maxX = maxX >= this.w - 1 ? this.w - 1 : Math.ceil(maxX);
+      if (minX > maxX) return;
+
+      let minY = sy0 < sy1 ? (sy0 < sy2 ? sy0 : sy2) : (sy1 < sy2 ? sy1 : sy2);
+      let maxY = sy0 > sy1 ? (sy0 > sy2 ? sy0 : sy2) : (sy1 > sy2 ? sy1 : sy2);
+      minY = minY <= 0 ? 0 : Math.floor(minY);
+      maxY = maxY >= this.h - 1 ? this.h - 1 : Math.ceil(maxY);
+      if (minY > maxY) return;
+
+      if (this.lights) {
+        if (!pre) {
+          const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+          const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+          let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+          const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+          if (nl > 1e-9) {
+            nx /= nl; ny /= nl; nz /= nl;
+          } else {
+            nx = 0; ny = 0; nz = 1;
+          }
+          const farPts = z0 > 420 && z1 > 420 && z2 > 420;
+          this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
+          const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
+          const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
+          const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
+          if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, emit, this.glowFloor);
+          r = rr >= 255 ? 255 : Math.round(rr);
+          g = gg >= 255 ? 255 : Math.round(gg);
+          b = bb >= 255 ? 255 : Math.round(bb);
+        } else {
+          const lr = pre.lr, lg = pre.lg, lb = pre.lb;
+          const rr = r * lr + r * emit + pre.sr * 255, gg = g * lg + g * emit + pre.sg * 255, bb = b * lb + b * emit + pre.sb * 255;
+          if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, emit, this.glowFloor);
+          r = rr >= 255 ? 255 : Math.round(rr);
+          g = gg >= 255 ? 255 : Math.round(gg);
+          b = bb >= 255 ? 255 : Math.round(bb);
+        }
+      } else {
+        this.triGlow = this.glowPaint;
+      }
+
+      const mist = this.mist;
+      if (mist) {
+        const m = (mist.top - (az + bz + cz) * 0.3333) / mist.depth;
+        if (m > 0) {
+          const n = (z0 + z1 + z2) * 0.3333 / mist.near;
+          this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
+        } else this.triMist = 0;
+      } else this.triMist = 0;
+
+      this.rasterProjected(sx0, sy0, z0, sx1, sy1, z1, sx2, sy2, z2, area, minX, maxX, minY, maxY, r, g, b);
+      return;
+    }
+
     if (this.lights) {
       if (!pre) {
-        // Fast path only: reject single-sided backfaces BEFORE paying for
-        // lighting, using the same area test rasterCamTri applies (replicated
-        // here so behaviour is identical, just earlier). ~Half of closed-mesh
-        // tris are backfaces; skipping their eval is the biggest rig saving.
-        if (!doubleSided && z0 >= near && z1 >= near && z2 >= near) {
-          const ia0 = cam.focal / z0, ia1 = cam.focal / z1, ia2 = cam.focal / z2;
-          const px0 = cam.hw + x0 * ia0, py0 = cam.hh - y0 * ia0;
-          const px1 = cam.hw + x1 * ia1, py1 = cam.hh - y1 * ia1;
-          const px2 = cam.hw + x2 * ia2, py2 = cam.hh - y2 * ia2;
-          if ((px1 - px0) * (py2 - py0) - (py1 - py0) * (px2 - px0) >= 0) return;
-        }
         const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
         const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
         let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
@@ -560,10 +707,8 @@ export class Framebuffer3D {
         } else {
           nx = 0; ny = 0; nz = 1;
         }
-        // Far tris are ≥77% fogged (fog swallows point glow), so skip the
-        // point loop and keep ambient + sun only. Depth is already in hand.
-        const far = z0 > 420 && z1 > 420 && z2 > 420;
-        this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, far ? 0 : 8, spec, shin, sunMul);
+        const farPts = z0 > 420 && z1 > 420 && z2 > 420;
+        this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
         const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
         const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
         if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + sr * 255, g * lg + g * emit + sg * 255, b * lb + b * emit + sb * 255, emit, this.glowFloor);
@@ -577,9 +722,9 @@ export class Framebuffer3D {
         g = g * lg + g * emit + pre.sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + pre.sg * 255);
         b = b * lb + b * emit + pre.sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + pre.sb * 255);
       }
+    } else {
+      this.triGlow = this.glowPaint;
     }
-
-    else this.triGlow = this.glowPaint;
 
     const mist = this.mist;
     if (mist) {
@@ -589,12 +734,6 @@ export class Framebuffer3D {
         this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
       } else this.triMist = 0;
     } else this.triMist = 0;
-
-    // Fast path: all 3 vertices in front of near plane.
-    if (z0 >= near && z1 >= near && z2 >= near) {
-      this.rasterCamTri(cam, x0, y0, z0, x1, y1, z1, x2, y2, z2, r, g, b, doubleSided);
-      return;
-    }
 
     // Sutherland-Hodgman clip against z >= near.
     const pts: ClipV[] = [{ x: x0, y: y0, z: z0 }, { x: x1, y: y1, z: z1 }, { x: x2, y: y2, z: z2 }];
@@ -624,11 +763,11 @@ export class Framebuffer3D {
     const z = dx * cam.fx + dy * cam.fy + dz * cam.fz;
     if (z + rad < cam.near || z - rad > cam.far) return true;
     const x = dx * cam.rx + dy * cam.ry + dz * cam.rz;
+    const kx = rad * cam.sx, axz = cam.ax * z;
+    if (x - axz > kx || -x - axz > kx) return true;
     const y = dx * cam.ux + dy * cam.uy + dz * cam.uz;
-    // Distance from each side plane through the eye; the plane's normal is (1, 0, -a) / |…|.
-    const ax = cam.hw / cam.focal, ay = cam.hh / cam.focal;
-    const kx = rad * Math.sqrt(1 + ax * ax), ky = rad * Math.sqrt(1 + ay * ay);
-    return x - ax * z > kx || -x - ax * z > kx || y - ay * z > ky || -y - ay * z > ky;
+    const ky = rad * cam.sy, ayz = cam.ay * z;
+    return y - ayz > ky || -y - ayz > ky;
   }
 
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
@@ -640,25 +779,24 @@ export class Framebuffer3D {
       if (depth > 0 && (rad * cam.focal) / depth < LOD_PX) mesh = mesh.lod;
     }
     const c = Math.cos(yaw), s = Math.sin(yaw);
-    const tris = mesh.tris;
     const swX = this.swayX, swY = this.swayY, sway = swX !== 0 || swY !== 0;
-    const ih = sway ? 1 / Math.max(1e-3, this.swayH) : 0;
-    const wts = sway ? mesh.sway : undefined;
-    for (let i = 0; i < tris.length; i++) {
-      const t = tris[i];
-      let ax = (t.ax * c - t.ay * s) * scale + tx;
-      let ay = (t.ax * s + t.ay * c) * scale + ty;
-      const az = t.az * scale + tz;
-      let bx = (t.bx * c - t.by * s) * scale + tx;
-      let by = (t.bx * s + t.by * c) * scale + ty;
-      const bz = t.bz * scale + tz;
-      let cx = (t.cx * c - t.cy * s) * scale + tx;
-      let cy = (t.cx * s + t.cy * c) * scale + ty;
-      const cz = t.cz * scale + tz;
-      if (sway) {
+    if (sway) {
+      const tris = mesh.tris;
+      const ih = 1 / Math.max(1e-3, this.swayH);
+      const wts = mesh.sway;
+      for (let i = 0; i < tris.length; i++) {
+        const t = tris[i];
+        let ax = (t.ax * c - t.ay * s) * scale + tx;
+        let ay = (t.ax * s + t.ay * c) * scale + ty;
+        const az = t.az * scale + tz;
+        let bx = (t.bx * c - t.by * s) * scale + tx;
+        let by = (t.bx * s + t.by * c) * scale + ty;
+        const bz = t.bz * scale + tz;
+        let cx = (t.cx * c - t.cy * s) * scale + tx;
+        let cy = (t.cx * s + t.cy * c) * scale + ty;
+        const cz = t.cz * scale + tz;
         let wa: number, wb: number, wc: number;
         if (wts) {
-          // Builder weights, scaled so a weight of 1 moves like the crown (swayH) does.
           wa = wts[i * 3]; wb = wts[i * 3 + 1]; wc = wts[i * 3 + 2];
         } else {
           const ka = t.az > 0 ? t.az * scale * ih : 0, kb = t.bz > 0 ? t.bz * scale * ih : 0, kc = t.cz > 0 ? t.cz * scale * ih : 0;
@@ -667,14 +805,177 @@ export class Framebuffer3D {
         ax += swX * wa; ay += swY * wa;
         bx += swX * wb; by += swY * wb;
         cx += swX * wc; cy += swY * wc;
+        this.drawTri(
+          cam, ax, ay, az, bx, by, bz, cx, cy, cz,
+          tint === 1 ? t.r : Math.min(255, Math.round(t.r * tint)),
+          tint === 1 ? t.g : Math.min(255, Math.round(t.g * tint)),
+          tint === 1 ? t.b : Math.min(255, Math.round(t.b * tint)),
+          false, null, emit, spec, shin, sunMul,
+        );
       }
-      this.drawTri(
-        cam, ax, ay, az, bx, by, bz, cx, cy, cz,
-        Math.min(255, Math.round(t.r * tint)),
-        Math.min(255, Math.round(t.g * tint)),
-        Math.min(255, Math.round(t.b * tint)),
-        false, null, emit, spec, shin, sunMul,
-      );
+      return;
+    }
+
+    const pm = getPackedMesh(mesh);
+    const len = pm.len, pv = pm.v, pn = pm.n, pcol = pm.col;
+    // Camera eye in mesh-local space for early backface culling.
+    const invS = 1 / scale;
+    const edx = (cam.ex - tx) * invS, edy = (cam.ey - ty) * invS, edz = (cam.ez - tz) * invS;
+    const exL = edx * c + edy * s, eyL = -edx * s + edy * c, ezL = edz;
+
+    // Composed Mesh-local -> Camera-space 3x3 matrix + translation.
+    const cs = c * scale, ss = s * scale;
+    const m00 = cs * cam.rx + ss * cam.ry, m01 = -ss * cam.rx + cs * cam.ry, m02 = scale * cam.rz;
+    const m10 = cs * cam.ux + ss * cam.uy, m11 = -ss * cam.ux + cs * cam.uy, m12 = scale * cam.uz;
+    const m20 = cs * cam.fx + ss * cam.fy, m21 = -ss * cam.fx + cs * cam.fy, m22 = scale * cam.fz;
+    const dtx = tx - cam.ex, dty = ty - cam.ey, dtz = tz - cam.ez;
+    const ox = dtx * cam.rx + dty * cam.ry + dtz * cam.rz;
+    const oy = dtx * cam.ux + dty * cam.uy + dtz * cam.uz;
+    const oz = dtx * cam.fx + dty * cam.fy + dtz * cam.fz;
+
+    const near = cam.near, far = cam.far, focal = cam.focal, hw = cam.hw, hh = cam.hh;
+    const camAx = cam.ax, camAy = cam.ay, wLim = this.w - 1, hLim = this.h - 1;
+    const hasLights = this.lights !== null;
+    const mist = this.mist;
+    const noTint = tint === 1;
+    const pmCent = pm.m;
+
+    for (let i = 0; i < len; i++) {
+      const no = i * 4;
+      const nxL = pn[no], nyL = pn[no + 1], nzL = pn[no + 2];
+      // Early backface cull in mesh-local space (~50% of tris).
+      if (nxL * exL + nyL * eyL + nzL * ezL <= pn[no + 3] - 1e-6) continue;
+
+      const vo = i * 9;
+      const lax = pv[vo], lay = pv[vo + 1], laz = pv[vo + 2];
+      const lbx = pv[vo + 3], lby = pv[vo + 4], lbz = pv[vo + 5];
+      const lcx = pv[vo + 6], lcy = pv[vo + 7], lcz = pv[vo + 8];
+
+      const z0 = m20 * lax + m21 * lay + m22 * laz + oz;
+      const z1 = m20 * lbx + m21 * lby + m22 * lbz + oz;
+      const z2 = m20 * lcx + m21 * lcy + m22 * lcz + oz;
+      if (z0 < near && z1 < near && z2 < near) continue;
+      if (z0 > far && z1 > far && z2 > far) continue;
+
+      const x0 = m00 * lax + m01 * lay + m02 * laz + ox;
+      const x1 = m00 * lbx + m01 * lby + m02 * lbz + ox;
+      const x2 = m00 * lcx + m01 * lcy + m02 * lcz + ox;
+      if (z0 >= near && z1 >= near && z2 >= near) {
+        if (x0 < -z0 * camAx && x1 < -z1 * camAx && x2 < -z2 * camAx) continue;
+        if (x0 > z0 * camAx && x1 > z1 * camAx && x2 > z2 * camAx) continue;
+      }
+
+      const y0 = m10 * lax + m11 * lay + m12 * laz + oy;
+      const y1 = m10 * lbx + m11 * lby + m12 * lbz + oy;
+      const y2 = m10 * lcx + m11 * lcy + m12 * lcz + oy;
+      if (z0 >= near && z1 >= near && z2 >= near) {
+        if (y0 < -z0 * camAy && y1 < -z1 * camAy && y2 < -z2 * camAy) continue;
+        if (y0 > z0 * camAy && y1 > z1 * camAy && y2 > z2 * camAy) continue;
+
+        const inv0 = focal / z0, inv1 = focal / z1, inv2 = focal / z2;
+        const sx0 = hw + x0 * inv0, sy0 = hh - y0 * inv0;
+        const sx1 = hw + x1 * inv1, sy1 = hh - y1 * inv1;
+        const sx2 = hw + x2 * inv2, sy2 = hh - y2 * inv2;
+        const area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+        if (area >= 0 || area > -0.25) continue;
+
+        let minX = sx0 < sx1 ? (sx0 < sx2 ? sx0 : sx2) : (sx1 < sx2 ? sx1 : sx2);
+        let maxX = sx0 > sx1 ? (sx0 > sx2 ? sx0 : sx2) : (sx1 > sx2 ? sx1 : sx2);
+        minX = minX <= 0 ? 0 : Math.floor(minX);
+        maxX = maxX >= wLim ? wLim : Math.ceil(maxX);
+        if (minX > maxX) continue;
+
+        let minY = sy0 < sy1 ? (sy0 < sy2 ? sy0 : sy2) : (sy1 < sy2 ? sy1 : sy2);
+        let maxY = sy0 > sy1 ? (sy0 > sy2 ? sy0 : sy2) : (sy1 > sy2 ? sy1 : sy2);
+        minY = minY <= 0 ? 0 : Math.floor(minY);
+        maxY = maxY >= hLim ? hLim : Math.ceil(maxY);
+        if (minY > maxY) continue;
+
+        const mo = i * 3;
+        let r = noTint ? pcol[mo] : Math.min(255, Math.round(pcol[mo] * tint));
+        let g = noTint ? pcol[mo + 1] : Math.min(255, Math.round(pcol[mo + 1] * tint));
+        let b = noTint ? pcol[mo + 2] : Math.min(255, Math.round(pcol[mo + 2] * tint));
+
+        if (hasLights) {
+          const wnx = nxL * c - nyL * s, wny = nxL * s + nyL * c;
+          const lmx = pmCent[mo], lmy = pmCent[mo + 1], lmz = pmCent[mo + 2];
+          const wx = (lmx * c - lmy * s) * scale + tx;
+          const wy = (lmx * s + lmy * c) * scale + ty;
+          const wmz = lmz * scale + tz;
+          const farPts = z0 > 420 && z1 > 420 && z2 > 420;
+          this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
+          const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
+          const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
+          const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
+          if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, emit, this.glowFloor);
+          r = rr >= 255 ? 255 : Math.round(rr);
+          g = gg >= 255 ? 255 : Math.round(gg);
+          b = bb >= 255 ? 255 : Math.round(bb);
+        } else {
+          this.triGlow = this.glowPaint;
+        }
+
+        if (mist) {
+          const wmz = pmCent[mo + 2] * scale + tz;
+          const m = (mist.top - wmz) / mist.depth;
+          if (m > 0) {
+            const n = (z0 + z1 + z2) * 0.3333 / mist.near;
+            this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
+          } else this.triMist = 0;
+        } else this.triMist = 0;
+
+        this.rasterProjected(sx0, sy0, z0, sx1, sy1, z1, sx2, sy2, z2, area, minX, maxX, minY, maxY, r, g, b);
+        continue;
+      }
+
+      // Near-plane crossing: fall back to clipping path.
+      const mo = i * 3;
+      let r = noTint ? pcol[mo] : Math.min(255, Math.round(pcol[mo] * tint));
+      let g = noTint ? pcol[mo + 1] : Math.min(255, Math.round(pcol[mo + 1] * tint));
+      let b = noTint ? pcol[mo + 2] : Math.min(255, Math.round(pcol[mo + 2] * tint));
+      if (hasLights) {
+        const wnx = nxL * c - nyL * s, wny = nxL * s + nyL * c;
+        const lmx = pmCent[mo], lmy = pmCent[mo + 1], lmz = pmCent[mo + 2];
+        const wx = (lmx * c - lmy * s) * scale + tx;
+        const wy = (lmx * s + lmy * c) * scale + ty;
+        const wmz = lmz * scale + tz;
+        const farPts = z0 > 420 && z1 > 420 && z2 > 420;
+        this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
+        const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
+        const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
+        const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
+        if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, emit, this.glowFloor);
+        r = rr >= 255 ? 255 : Math.round(rr);
+        g = gg >= 255 ? 255 : Math.round(gg);
+        b = bb >= 255 ? 255 : Math.round(bb);
+      } else {
+        this.triGlow = this.glowPaint;
+      }
+      if (mist) {
+        const wmz = pmCent[mo + 2] * scale + tz;
+        const m = (mist.top - wmz) / mist.depth;
+        if (m > 0) {
+          const n = (z0 + z1 + z2) * 0.3333 / mist.near;
+          this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
+        } else this.triMist = 0;
+      } else this.triMist = 0;
+
+      const pts: ClipV[] = [{ x: x0, y: y0, z: z0 }, { x: x1, y: y1, z: z1 }, { x: x2, y: y2, z: z2 }];
+      const out: ClipV[] = [];
+      for (let k = 0; k < 3; k++) {
+        const a = pts[k], d = pts[(k + 1) % 3];
+        const aIn = a.z >= near, dIn = d.z >= near;
+        if (aIn) out.push(a);
+        if (aIn !== dIn) {
+          const tt = (near - a.z) / (d.z - a.z);
+          out.push({ x: a.x + (d.x - a.x) * tt, y: a.y + (d.y - a.y) * tt, z: near });
+        }
+      }
+      const o = out[0];
+      for (let k = 1; k + 1 < out.length; k++) {
+        const p = out[k], q = out[k + 1];
+        this.rasterCamTri(cam, o.x, o.y, o.z, p.x, p.y, p.z, q.x, q.y, q.z, r, g, b, false);
+      }
     }
   }
 
@@ -722,21 +1023,21 @@ export class Framebuffer3D {
    */
   drawBox(cam: Cam3D, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number, flat = false, emit = 0): void {
     const sh = (v: number, k: number) => Math.round(v * k);
-    // top
-    this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, true, null, emit);
-    this.drawTri(cam, x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, true, null, emit);
+    // top (+Z)
+    this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, false, null, emit);
+    this.drawTri(cam, x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, false, null, emit);
     // front/back (±y)
     const fr = flat ? r : sh(r, 0.84), fg = flat ? g : sh(g, 0.84), fb = flat ? b : sh(b, 0.84);
-    this.drawTri(cam, x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, true, null, emit);
-    this.drawTri(cam, x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, true, null, emit);
-    this.drawTri(cam, x0, y1, z0, x1, y1, z0, x1, y1, z1, fr, fg, fb, true, null, emit);
-    this.drawTri(cam, x0, y1, z0, x1, y1, z1, x0, y1, z1, fr, fg, fb, true, null, emit);
+    this.drawTri(cam, x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, false, null, emit);
+    this.drawTri(cam, x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, false, null, emit);
+    this.drawTri(cam, x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb, false, null, emit);
+    this.drawTri(cam, x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, false, null, emit);
     // sides (±x)
     const sr = flat ? r : sh(r, 0.72), sg = flat ? g : sh(g, 0.72), sb = flat ? b : sh(b, 0.72);
-    this.drawTri(cam, x0, y0, z0, x0, y1, z0, x0, y1, z1, sr, sg, sb, true, null, emit);
-    this.drawTri(cam, x0, y0, z0, x0, y1, z1, x0, y0, z1, sr, sg, sb, true, null, emit);
-    this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, true, null, emit);
-    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, true, null, emit);
+    this.drawTri(cam, x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, false, null, emit);
+    this.drawTri(cam, x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, false, null, emit);
+    this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, false, null, emit);
+    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, false, null, emit);
   }
 
   /** Draw a ground-hugging octagonal shadow fan under an airborne or grounded entity. */
@@ -753,18 +1054,21 @@ export class Framebuffer3D {
   ): void {
     const cz = zAt(wx, wy);
     const z = cz + 0.35;
-    const ring: [number, number][] = [];
     for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const vx = wx + Math.cos(a) * rad;
-      const vy = wy + Math.sin(a) * rad;
+      const vx = wx + SHADOW_COS[i] * rad;
+      const vy = wy + SHADOW_SIN[i] * rad;
       if (cz - zAt(vx, vy) > maxDrop) return;
-      ring.push([vx, vy]);
+      SHADOW_RX[i] = vx;
+      SHADOW_RY[i] = vy;
+    }
+    let pre: LitRGB | null = null;
+    if (this.lights) {
+      this.litAt(cam, 0, 0, 1, wx, wy, z, LIT_SCRATCH);
+      pre = LIT_SCRATCH;
     }
     for (let i = 0; i < 8; i++) {
-      const [ax, ay] = ring[i];
-      const [bx, by] = ring[(i + 1) % 8];
-      this.drawTri(cam, wx, wy, z, ax, ay, z, bx, by, z, r, g, b, true);
+      const j = (i + 1) & 7;
+      this.drawTri(cam, wx, wy, z, SHADOW_RX[i], SHADOW_RY[i], z, SHADOW_RX[j], SHADOW_RY[j], z, r, g, b, true, pre);
     }
   }
 
@@ -801,14 +1105,14 @@ export class Framebuffer3D {
     const pts = L.points;
     const total = pts.length < 8 ? pts.length : 8;
     const n = maxPoints < total ? maxPoints : total;
+    const ptR2 = this.ptR2, ptInvR = this.ptInvR;
     for (let i = 0; i < n; i++) {
       const p = pts[i];
       const lx = p.x - mx, ly = p.y - my, lz = p.z - mz;
       const d2 = lx * lx + ly * ly + lz * lz;
-      const range = p.range;
-      if (d2 >= range * range) continue;
+      if (d2 >= ptR2[i]) continue;
       const d = Math.sqrt(d2);
-      const u = 1 - d / range;
+      const u = 1 - d * ptInvR[i];
       const atten = p.intensity * u * Math.sqrt(u);
       if (atten <= 0.001) continue;
       let pd = d > 1e-6 ? (lx * nx + ly * ny + lz * nz) / d : 1;
@@ -854,14 +1158,32 @@ export class Framebuffer3D {
 
     const area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
     if (!doubleSided && area >= 0) return;
-    if (Math.abs(area) < 0.25) return;
+    if (area > -0.25 && area < 0.25) return;
 
-    const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
-    const maxX = Math.min(this.w - 1, Math.ceil(Math.max(x0, x1, x2)));
-    const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
-    const maxY = Math.min(this.h - 1, Math.ceil(Math.max(y0, y1, y2)));
-    if (minX > maxX || minY > maxY) return;
+    let minX = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
+    let maxX = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
+    minX = minX <= 0 ? 0 : Math.floor(minX);
+    maxX = maxX >= this.w - 1 ? this.w - 1 : Math.ceil(maxX);
+    if (minX > maxX) return;
 
+    let minY = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
+    let maxY = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+    minY = minY <= 0 ? 0 : Math.floor(minY);
+    maxY = maxY >= this.h - 1 ? this.h - 1 : Math.ceil(maxY);
+    if (minY > maxY) return;
+
+    this.rasterProjected(x0, y0, cz0, x1, y1, cz1, x2, y2, cz2, area, minX, maxX, minY, maxY, r, g, b);
+  }
+
+  private rasterProjected(
+    x0: number, y0: number, cz0: number,
+    x1: number, y1: number, cz1: number,
+    x2: number, y2: number, cz2: number,
+    area: number,
+    minX: number, maxX: number,
+    minY: number, maxY: number,
+    r: number, g: number, b: number,
+  ): void {
     // Fog factor computed per triangle (fast & clean at retro pixel res).
     const avgZ = (cz0 + cz1 + cz2) * 0.3333;
     const fog = clamp((avgZ - this.fogStart) / (this.fogEnd - this.fogStart), 0, 0.85);
@@ -870,9 +1192,9 @@ export class Framebuffer3D {
       const mist = this.mist!;
       r += (mist.r - r) * tm; g += (mist.g - g) * tm; b += (mist.b - b) * tm;
     }
-    const fr = Math.round(r + (this.fogR - r) * fog);
-    const fg = Math.round(g + (this.fogG - g) * fog);
-    const fb = Math.round(b + (this.fogB - b) * fog);
+    const fr = (r + (this.fogR - r) * fog + 0.5) | 0;
+    const fg = (g + (this.fogG - g) * fog + 0.5) | 0;
+    const fb = (b + (this.fogB - b) * fog + 0.5) | 0;
     const packed = this.gradeLUT ? this.grade(fr, fg, fb) : ((255 << 24) | (fb << 16) | (fg << 8) | fr) >>> 0;
     const glow = this.glow;
     // Fog swallows glow the same way it swallows colour.
@@ -884,59 +1206,78 @@ export class Framebuffer3D {
     const zbuf = this.zbuf;
     const buf32 = this.buf32;
 
-    // Barycentric weights are linear in screen space: w0 = a0·px + c0(py),
-    // w1 = a1·px + c1(py), w2 = 1 − w0 − w1. Each row solves for the span
-    // where all three are ≥ −EPS, then steps 1/z across it, so the inner loop
-    // is one add and one depth test per pixel (it matters on Hermes, which
-    // interprets this loop).
     const a0 = (y1 - y2) * invArea, b0 = (x2 - x1) * invArea;
     const a1 = (y2 - y0) * invArea, b1 = (x0 - x2) * invArea;
     const a2 = -a0 - a1;
 
-    // Perspective-correct 1/z depth interpolation eliminates Z-fighting on large/steep tris.
     const iz0 = 1 / cz0, iz1 = 1 / cz1, iz2 = 1 / cz2;
     const dz0 = iz0 - iz2, dz1 = iz1 - iz2;
     const dizdx = a0 * dz0 + a1 * dz1;
     const EPS = 0.001;
     const ia0 = a0 !== 0 ? 1 / a0 : 0, ia1 = a1 !== 0 ? 1 / a1 : 0, ia2 = a2 !== 0 ? 1 / a2 : 0;
 
-    for (let y = minY; y <= maxY; y++) {
-      const py = y + 0.5;
-      const c0 = b0 * (py - y2) - a0 * x2;
-      const c1 = b1 * (py - y0) - a1 * x0;
-      const c2 = 1 - c0 - c1;
-      // Span of pixel centres px with a·px + c ≥ −EPS for every edge.
-      let lo = minX + 0.5, hi = maxX + 0.5;
-      if (a0 > 0) lo = Math.max(lo, (-EPS - c0) * ia0);
-      else if (a0 < 0) hi = Math.min(hi, (-EPS - c0) * ia0);
-      else if (c0 < -EPS) continue;
-      if (a1 > 0) lo = Math.max(lo, (-EPS - c1) * ia1);
-      else if (a1 < 0) hi = Math.min(hi, (-EPS - c1) * ia1);
-      else if (c1 < -EPS) continue;
-      if (a2 > 0) lo = Math.max(lo, (-EPS - c2) * ia2);
-      else if (a2 < 0) hi = Math.min(hi, (-EPS - c2) * ia2);
-      else if (c2 < -EPS) continue;
-      const xs = Math.ceil(lo - 0.5), xe = Math.floor(hi - 0.5);
-      if (xs > xe) continue;
-      const px = xs + 0.5;
-      let iz = iz2 + (a0 * px + c0) * dz0 + (a1 * px + c1) * dz1;
-      const row = y * w;
-      if (this.stipple) {
-        // A separate loop, so solid drawing pays nothing for this.
+    const py0 = minY + 0.5;
+    let c0 = b0 * (py0 - y2) - a0 * x2;
+    let c1 = b1 * (py0 - y0) - a1 * x0;
+    const minLo = minX + 0.5, maxHi = maxX + 0.5;
+    const stipple = this.stipple;
+
+    if (stipple) {
+      const d2iz = dizdx * 2;
+      for (let y = minY; y <= maxY; y++, c0 += b0, c1 += b1) {
+        const c2 = 1 - c0 - c1;
+        let lo = minLo, hi = maxHi;
+        if (a0 > 0) { const t = (-EPS - c0) * ia0; if (t > lo) lo = t; }
+        else if (a0 < 0) { const t = (-EPS - c0) * ia0; if (t < hi) hi = t; }
+        else if (c0 < -EPS) continue;
+        if (a1 > 0) { const t = (-EPS - c1) * ia1; if (t > lo) lo = t; }
+        else if (a1 < 0) { const t = (-EPS - c1) * ia1; if (t < hi) hi = t; }
+        else if (c1 < -EPS) continue;
+        if (a2 > 0) { const t = (-EPS - c2) * ia2; if (t > lo) lo = t; }
+        else if (a2 < 0) { const t = (-EPS - c2) * ia2; if (t < hi) hi = t; }
+        else if (c2 < -EPS) continue;
+        if (lo > hi) continue;
+        const ls = lo - 0.5, li = ls | 0;
+        const xs = ls > li ? li + 1 : li;
+        const xe = (hi - 0.5) | 0;
+        if (xs > xe) continue;
         const skip = (xs + y) & 1;
-        iz += dizdx * skip;
+        const px = xs + skip + 0.5;
+        let iz = iz2 + (a0 * px + c0) * dz0 + (a1 * px + c1) * dz1;
+        const row = y * w;
         for (let idx = row + xs + skip, end = row + xe; idx <= end; idx += 2) {
           if (iz > zbuf[idx]) {
             zbuf[idx] = iz;
             buf32[idx] = packed;
             if (glow) glow[idx] = gv;
           }
-          iz += dizdx * 2;
+          iz += d2iz;
         }
-        continue;
       }
-      if (glow) {
-        // Separate loop so the glow-off path pays nothing.
+      return;
+    }
+
+    if (glow) {
+      for (let y = minY; y <= maxY; y++, c0 += b0, c1 += b1) {
+        const c2 = 1 - c0 - c1;
+        let lo = minLo, hi = maxHi;
+        if (a0 > 0) { const t = (-EPS - c0) * ia0; if (t > lo) lo = t; }
+        else if (a0 < 0) { const t = (-EPS - c0) * ia0; if (t < hi) hi = t; }
+        else if (c0 < -EPS) continue;
+        if (a1 > 0) { const t = (-EPS - c1) * ia1; if (t > lo) lo = t; }
+        else if (a1 < 0) { const t = (-EPS - c1) * ia1; if (t < hi) hi = t; }
+        else if (c1 < -EPS) continue;
+        if (a2 > 0) { const t = (-EPS - c2) * ia2; if (t > lo) lo = t; }
+        else if (a2 < 0) { const t = (-EPS - c2) * ia2; if (t < hi) hi = t; }
+        else if (c2 < -EPS) continue;
+        if (lo > hi) continue;
+        const ls = lo - 0.5, li = ls | 0;
+        const xs = ls > li ? li + 1 : li;
+        const xe = (hi - 0.5) | 0;
+        if (xs > xe) continue;
+        const px = xs + 0.5;
+        let iz = iz2 + (a0 * px + c0) * dz0 + (a1 * px + c1) * dz1;
+        const row = y * w;
         for (let idx = row + xs, end = row + xe; idx <= end; idx++) {
           if (iz > zbuf[idx]) {
             zbuf[idx] = iz;
@@ -945,8 +1286,30 @@ export class Framebuffer3D {
           }
           iz += dizdx;
         }
-        continue;
       }
+      return;
+    }
+
+    for (let y = minY; y <= maxY; y++, c0 += b0, c1 += b1) {
+      const c2 = 1 - c0 - c1;
+      let lo = minLo, hi = maxHi;
+      if (a0 > 0) { const t = (-EPS - c0) * ia0; if (t > lo) lo = t; }
+      else if (a0 < 0) { const t = (-EPS - c0) * ia0; if (t < hi) hi = t; }
+      else if (c0 < -EPS) continue;
+      if (a1 > 0) { const t = (-EPS - c1) * ia1; if (t > lo) lo = t; }
+      else if (a1 < 0) { const t = (-EPS - c1) * ia1; if (t < hi) hi = t; }
+      else if (c1 < -EPS) continue;
+      if (a2 > 0) { const t = (-EPS - c2) * ia2; if (t > lo) lo = t; }
+      else if (a2 < 0) { const t = (-EPS - c2) * ia2; if (t < hi) hi = t; }
+      else if (c2 < -EPS) continue;
+      if (lo > hi) continue;
+      const ls = lo - 0.5, li = ls | 0;
+      const xs = ls > li ? li + 1 : li;
+      const xe = (hi - 0.5) | 0;
+      if (xs > xe) continue;
+      const px = xs + 0.5;
+      let iz = iz2 + (a0 * px + c0) * dz0 + (a1 * px + c1) * dz1;
+      const row = y * w;
       for (let idx = row + xs, end = row + xe; idx <= end; idx++) {
         if (iz > zbuf[idx]) {
           zbuf[idx] = iz;

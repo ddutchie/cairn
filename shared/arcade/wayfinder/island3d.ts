@@ -677,10 +677,12 @@ export class IslandStage3D {
     // Scenery, nearest first is not needed: the Z-buffer sorts it.
     // Pick each prop's detail by its size on screen: skip specks, the coarse mesh until it's close.
     for (const p of b.props) {
-      const rad = p.mesh.rad * p.scale, depth = (p.x - cam.ex) * cam.fx + (p.y - cam.ey) * cam.fy + (p.z + p.mesh.cz * p.scale - cam.ez) * cam.fz;
+      const rad = p.mesh.rad * p.scale, wz = p.z + p.mesh.cz * p.scale;
+      const depth = (p.x - cam.ex) * cam.fx + (p.y - cam.ey) * cam.fy + (wz - cam.ez) * cam.fz;
       if (depth < -rad || depth - rad > far) continue;
       const px = (rad * cam.focal) / Math.max(1, depth);
       if (px < PROP_MIN_PX) continue;
+      if (fb.sphereHidden(cam, p.x, p.y, wz, rad)) continue;
       const mesh = p.mesh.lod && px < PROP_FULL_PX ? p.mesh.lod : p.mesh;
       if (p.sway && wind) {
         const gust = 0.6 + 0.4 * Math.sin(t * 0.035 + p.x * 0.012 + p.y * 0.008);
@@ -726,12 +728,14 @@ export class IslandStage3D {
     anchors.sun = this.project(cap.x + sd.x * 4000, cap.y + sd.y * 4000, capZ + 4000 * (0.32 - day * 0.18));
 
     // Weather into the framebuffer (snow on the tundra, ash and embers off the
-    // volcano), then bloom, grade and vignette, as in the other 3D games.
+    // volcano, rain when a storm is near), then bloom, grade and vignette.
     const fx = arcadeFx();
-    const [wt, wi] = STAGE_WEATHER[e.biome];
+    const [baseWt, baseWi] = STAGE_WEATHER[e.biome];
+    const wt: WeatherType = stormy ? "rain" : baseWt;
+    const wi = stormy ? 0.9 : baseWi;
     const steps = this.weatherT < 0 ? 1 : Math.min(4, Math.max(0, t - this.weatherT));
     this.weatherT = t;
-    for (let i = 0; i < steps; i++) this.weather.step(land < 1 || sim.calm || !fx.weather ? "none" : wt, wi, -0.5, fb.w, fb.h);
+    for (let i = 0; i < steps; i++) this.weather.step(land < 1 || sim.calm || !fx.weather ? "none" : wt, wi, stormy ? -0.9 : -0.5, fb.w, fb.h);
     this.weather.draw(fb);
     this.post.apply(fb, { bloom: fx.bloom ? 0.5 : 0, vignette: vignetteFor(e.mood === "lost" ? 1 : 0.7), grain: 0, seed: 0 });
     return anchors;
@@ -765,46 +769,55 @@ export class IslandStage3D {
 
   private drawGrid(cam: Cam3D, g: Grid, b: IslandBake, reach: number): void {
     const fb = this.fb, S = b.S, cs = g.step * S, t = this.sim.t, nx = g.nx;
-    const X = (i: number) => (g.px0 + i * g.step - b.ox) * S, Y = (j: number) => -(g.py0 + j * g.step - b.oy) * S;
-    // Cull cells outside the view: behind, past `reach`, off either side or below the bottom edge.
-    const ax = cam.hw / cam.focal, ay = cam.hh / cam.focal, m = cs * 0.75 + 4, r2 = reach * reach;
-    const visible = (x: number, y: number, z = 0) => {
-      const dx = x - cam.ex, dy = y - cam.ey, dz = z - cam.ez;
-      const cz = dx * cam.fx + dy * cam.fy + dz * cam.fz;
-      if (cz < -m || dx * dx + dy * dy > r2) return false;
-      const cx = dx * cam.rx + dy * cam.ry + dz * cam.rz, lim = Math.max(0, cz) * ax + m * 1.5;
-      if (cx > lim || -cx > lim) return false;
-      const cy = dx * cam.ux + dy * cam.uy + dz * cam.uz;
-      return cy > -(Math.max(0, cz) * ay + m * 1.5);
-    };
+    const pxBase = (g.px0 - b.ox) * S, pyBase = -(g.py0 - b.oy) * S;
+    const camEx = cam.ex, camEy = cam.ey, camEz = cam.ez;
+    const camFx = cam.fx, camFy = cam.fy, camFz = cam.fz;
+    const camRx = cam.rx, camRy = cam.ry, camRz = cam.rz;
+    const camUx = cam.ux, camUy = cam.uy, camUz = cam.uz;
+    const ax = cam.ax, ay = cam.ay, m = cs * 0.75 + 4, m15 = m * 1.5, r2 = reach * reach;
+    const sea = g.sea;
     // Sea runs, a slow shimmer on the shallows.
-    for (let k = 0; k < g.sea.length; k += 4) {
-      const j = g.sea[k], i0 = g.sea[k + 1], i1 = g.sea[k + 2], c = g.sea[k + 3];
-      const xa = X(i0), xb = X(i1), ya = Y(j), yb = Y(j + 1);
-      // Sample along the run, not just its ends and middle: a long run can cross the view between them.
+    for (let k = 0; k < sea.length; k += 4) {
+      const j = sea[k], i0 = sea[k + 1], i1 = sea[k + 2], c = sea[k + 3];
+      const xa = pxBase + i0 * cs, xb = pxBase + i1 * cs, ya = pyBase - j * cs, yb = ya - cs;
       const samples = Math.max(2, Math.ceil((xb - xa) / (cs * 3)));
       let seen = false;
-      for (let q = 0; q <= samples && !seen; q++) seen = visible(xa + ((xb - xa) * q) / samples, ya);
+      for (let q = 0; q <= samples && !seen; q++) {
+        const vx = xa + ((xb - xa) * q) / samples;
+        const dx = vx - camEx, dy = ya - camEy, dz = -camEz;
+        const cz = dx * camFx + dy * camFy + dz * camFz;
+        if (cz < -m || dx * dx + dy * dy > r2) continue;
+        const cx = dx * camRx + dy * camRy + dz * camRz, lim = (cz > 0 ? cz : 0) * ax + m15;
+        if (cx > lim || -cx > lim) continue;
+        const cy = dx * camUx + dy * camUy + dz * camUz;
+        seen = cy > -((cz > 0 ? cz : 0) * ay + m15);
+      }
       if (!seen) continue;
       const sh = c === WATER[0] ? 0 : Math.sin(t * 0.05 + j * 0.7) * 6;
       const r = Math.min(255, ((c >> 16) & 255) + sh), gg = Math.min(255, ((c >> 8) & 255) + sh), bb = Math.min(255, (c & 255) + sh);
-      fb.drawTri(cam, xa, ya, 0, xb, ya, 0, xb, yb, 0, r, gg, bb, true);
-      fb.drawTri(cam, xa, ya, 0, xb, yb, 0, xa, yb, 0, r, gg, bb, true);
+      fb.drawTri(cam, xa, ya, 0, xb, yb, 0, xb, ya, 0, r, gg, bb, false);
+      fb.drawTri(cam, xa, ya, 0, xa, yb, 0, xb, yb, 0, r, gg, bb, false);
     }
     // Corridor cells: the fine path grid draws them near the camera, the pixel grid beyond (overlapping a little).
     const near2 = (PATH_NEAR + (g.step < 1 ? 14 : -14)) ** 2, wantNear = g.step < 1;
-    const cells = g.cells, z = g.z;
+    const cells = g.cells, z = g.z, halfCs = cs * 0.5;
     for (let c = 0; c < cells.length; c += 4) {
-      const k = cells[c], i = k % nx, j = (k - i) / nx, x = X(i), y = Y(j);
+      const k = cells[c], i = k % nx, j = (k - i) / nx, x = pxBase + i * cs, y = pyBase - j * cs;
       if (cells[c + 3]) {
-        const d2 = (x - cam.ex) ** 2 + (y - cam.ey) ** 2;
-        if (d2 < near2 !== wantNear) continue;
+        const dx = x - camEx, dy = y - camEy;
+        if (dx * dx + dy * dy < near2 !== wantNear) continue;
       }
       const z00 = z[k], z10 = z[k + 1], z01 = z[k + nx], z11 = z[k + nx + 1];
-      if (!visible(x + cs / 2, y - cs / 2, (z00 + z11) / 2)) continue;
+      const dx = x + halfCs - camEx, dy = y - halfCs - camEy, dz = (z00 + z11) * 0.5 - camEz;
+      const cz = dx * camFx + dy * camFy + dz * camFz;
+      if (cz < -m || dx * dx + dy * dy > r2) continue;
+      const cx = dx * camRx + dy * camRy + dz * camRz, lim = (cz > 0 ? cz : 0) * ax + m15;
+      if (cx > lim || -cx > lim) continue;
+      const cy = dx * camUx + dy * camUy + dz * camUz;
+      if (cy <= -((cz > 0 ? cz : 0) * ay + m15)) continue;
       const xn = x + cs, yn = y - cs, ta = cells[c + 1], tb = cells[c + 2];
-      if (ta >= 0) fb.drawTri(cam, x, y, z00, xn, y, z10, xn, yn, z11, (ta >> 16) & 255, (ta >> 8) & 255, ta & 255, true);
-      if (tb >= 0) fb.drawTri(cam, x, y, z00, xn, yn, z11, x, yn, z01, (tb >> 16) & 255, (tb >> 8) & 255, tb & 255, true);
+      if (ta >= 0) fb.drawTri(cam, x, y, z00, xn, yn, z11, xn, y, z10, (ta >> 16) & 255, (ta >> 8) & 255, ta & 255, false);
+      if (tb >= 0) fb.drawTri(cam, x, y, z00, x, yn, z01, xn, yn, z11, (tb >> 16) & 255, (tb >> 8) & 255, tb & 255, false);
     }
   }
 

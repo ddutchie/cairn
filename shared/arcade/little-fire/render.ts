@@ -24,7 +24,7 @@ import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
-import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
+import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, WORLD_SCALE, type BakedGround } from "./ground";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
@@ -44,10 +44,10 @@ import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, WORLD_R, type 
 
 /** Ground grid cell size in world units, and draw radius around the hero. */
 const CELL = 20;
-const GROUND_RADIUS = 250;
-const PROP_RADIUS = 270;
+const GROUND_RADIUS = 300;
+const PROP_RADIUS = 325;
 /** Set dressing is small: drawn only nearer than the trees (square test). */
-const DECOR_RADIUS = 190;
+const DECOR_RADIUS = 225;
 
 export interface RigSun {
   dirX: number; dirY: number; dirZ: number;
@@ -233,6 +233,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private dropBorn = new Map<number, number>();
   private bakedWorld = -1;
   private torchAt = new Map<number, { x: number; y: number; z: number }>();
+  private readonly liveTorch = new Set<number>();
+  private readonly liveDrop = new Set<number>();
+  private scatterWorld = -1;
+  private scatterCache: { x: number; y: number; z: number; pebble: boolean; w: number; h: number }[] = [];
   private readonly tentMesh: Mesh3D;
   private readonly bridgeMesh: Mesh3D;
   /** Reused per-cell lighting scratch (no per-cell allocation on the hot path). */
@@ -241,6 +245,37 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private baked: BakedGround | null = null;
   /** Eased sky state (lerps toward the hero's biome each frame). */
   private sky: SkyState | null = null;
+
+  /** Ground height at the bake grid's vertices, filled lazily per world (NaN = not yet sampled). */
+  private hgrid = new Float32Array((BAKE_N + 1) * (BAKE_N + 1)).fill(NaN);
+  private hgridWorld = -1;
+
+  /** `groundHeight` at a grid vertex (i, j), cached: the noise is the terrain pass's main cost. */
+  private hv(i: number, j: number): number {
+    const k = j * (BAKE_N + 1) + i;
+    let h = this.hgrid[k];
+    if (h !== h) h = this.hgrid[k] = this.sim.groundHeight(i * BAKE_CELL - BAKE_R, j * BAKE_CELL - BAKE_R);
+    return h;
+  }
+
+  /**
+   * Render-side ground height: exact (cached) at grid vertices, bilinear
+   * between them, the sim's own function outside the baked square. Sim code
+   * keeps calling `groundHeight` directly.
+   */
+  private heightAt(x: number, y: number): number {
+    if (this.hgridWorld !== this.sim.worldVersion) {
+      this.hgrid.fill(NaN);
+      this.hgridWorld = this.sim.worldVersion;
+    }
+    const gx = (x + BAKE_R) / BAKE_CELL, gy = (y + BAKE_R) / BAKE_CELL;
+    if (!(gx >= 0 && gy >= 0 && gx < BAKE_N && gy < BAKE_N)) return this.sim.groundHeight(x, y);
+    const i = gx | 0, j = gy | 0, u = gx - i, v = gy - j;
+    if (u === 0 && v === 0) return this.hv(i, j);
+    const a = this.hv(i, j), b = this.hv(i + 1, j), c = this.hv(i, j + 1), d = this.hv(i + 1, j + 1);
+    return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
+  }
+  private readonly heightFn = (x: number, y: number) => this.heightAt(x, y);
 
   /** Baked ground for the current seed, rebaked on seed change. */
   private ground(): BakedGround {
@@ -381,15 +416,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const sway = isTitle ? Math.sin(s.t * 0.01) * 18 : 0;
     const eye = {
       x: tx + sway + jx,
-      y: ty - (isTitle ? 145 : 158),
-      z: tz + (isTitle ? 130 : 146) + jz,
+      y: ty - (isTitle ? 178 : 192),
+      z: tz + (isTitle ? 160 : 178) + jz,
     };
     const target = {
       x: tx,
       y: ty + 14,
       z: tz,
     };
-    return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, 520);
+    return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, 640);
   }
 
   /**
@@ -436,24 +471,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cy = s.state === "title" ? 8 : s.hero.y;
     const pts: { x: number; y: number; z: number; r: number; g: number; b: number; intensity: number; range: number }[] = [];
     if (s.fire.lit && s.fire.fuel > 0) {
-      pts.push({ x: s.fire.x, y: s.fire.y, z: s.groundHeight(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker, range: s.fireLightRadius });
+      pts.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker, range: s.fireLightRadius });
     }
     pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 12, r: 0.55, g: 0.75, b: 0.85, intensity: 0.5, range: 75 });
-    const nearNpcs = [...s.npcs].sort((a, b) => (Math.hypot(a.fireX - cx, a.fireY - cy) - Math.hypot(b.fireX - cx, b.fireY - cy))).slice(0, 3);
+    const nearNpcs = [...s.npcs].sort((a, b) => ((a.fireX - cx) ** 2 + (a.fireY - cy) ** 2 - ((b.fireX - cx) ** 2 + (b.fireY - cy) ** 2))).slice(0, 3);
     for (const n of nearNpcs) {
       pts.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.0 * flicker, range: n.fireRadius });
     }
-    const nearTorches = [...s.torches].sort((a, b) => (Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy))).slice(0, 2);
+    const nearTorches = [...s.torches].sort((a, b) => ((a.x - cx) ** 2 + (a.y - cy) ** 2 - ((b.x - cx) ** 2 + (b.y - cy) ** 2))).slice(0, 2);
     for (const tc of nearTorches) {
       pts.push({ x: tc.x, y: tc.y, z: tc.z + 10, r: 1, g: 0.64, b: 0.27, intensity: 0.85 * flicker, range: 90 });
     }
     // Nearest crystal cluster throws a dim teal pool, so the glow reads as emitted light.
-    let bestC: { x: number; y: number; z: number; d: number } | null = null;
+    const propR2 = PROP_RADIUS * PROP_RADIUS;
+    let bestC: { x: number; y: number; z: number; d2: number } | null = null;
     for (const r of s.rocks) {
       if (r.kind !== "crystal") continue;
-      if (Math.hypot(r.x - cx, r.y - cy) > PROP_RADIUS) continue;
-      const d = Math.hypot(r.x - cx, r.y - cy);
-      if (!bestC || d < bestC.d) bestC = { x: r.x, y: r.y, z: r.z + 12, d };
+      const dx = r.x - cx, dy = r.y - cy, d2 = dx * dx + dy * dy;
+      if (d2 > propR2) continue;
+      if (!bestC || d2 < bestC.d2) bestC = { x: r.x, y: r.y, z: r.z + 12, d2 };
     }
     if (bestC) pts.push({ x: bestC.x, y: bestC.y, z: bestC.z, r: 0.35, g: 0.9, b: 0.8, intensity: 0.55, range: 130 });
     // Stark range: full ambient by day, crushed floor at night so the dark
@@ -488,22 +524,30 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const x1 = Math.ceil((cx + GROUND_RADIUS) / CELL) * CELL;
     const y0 = Math.floor((cy - GROUND_RADIUS + 20) / CELL) * CELL;
     const y1 = Math.ceil((cy + GROUND_RADIUS + 40) / CELL) * CELL;
+    const baked = this.ground();
+    const maxR2 = (GROUND_RADIUS + CELL) * (GROUND_RADIUS + CELL);
+    const L = this.cellLit;
+    const hasLights = fb.lights !== null;
+    const wetK = 1 - 0.22 * this.wet;
+    const scorches = s.scorches;
 
-    for (let y = y0; y < y1; y += CELL) {
-      for (let x = x0; x < x1; x += CELL) {
-        const mx = x + CELL * 0.5, my = y + CELL * 0.5;
-        if (Math.hypot(mx - cx, my - cy) > GROUND_RADIUS + CELL) continue;
-        const z00 = s.groundHeight(x, y);
+    for (let x = x0; x < x1; x += CELL) {
+      const mx = x + CELL * 0.5;
+      const dx = mx - cx, dx2 = dx * dx;
+      const ry = s.riverCenterY(mx);
+      const hw = s.riverHalfWidth(mx);
+      for (let y = y0; y < y1; y += CELL) {
+        const my = y + CELL * 0.5;
+        const dy = my - cy;
+        if (dx2 + dy * dy > maxR2) continue;
+        const z00 = this.heightAt(x, y);
         if (fb.sphereHidden(cam, mx, my, z00, CELL * 0.9)) continue;
 
-        const z10 = s.groundHeight(x + CELL, y);
-        const z01 = s.groundHeight(x, y + CELL);
-        const z11 = s.groundHeight(x + CELL, y + CELL);
+        const z10 = this.heightAt(x + CELL, y);
+        const z01 = this.heightAt(x, y + CELL);
+        const z11 = this.heightAt(x + CELL, y + CELL);
 
-        const baked = this.ground();
-        const ry = s.riverCenterY(mx);
         const rd = Math.abs(my - ry);
-        const hw = s.riverHalfWidth(mx);
 
         // Baked cell: zone water base on the river, land colour + AO ashore.
         const bi = bakeIndex(mx, my);
@@ -517,12 +561,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
 
         if (rd < hw) {
-          // River water with whitewater foam streaks (matching screenshot 2);
-          // foam lifts the baked zone base toward white.
           if (bi < 0) {
             br = 74;
             bg = 138;
-            bb = 158; // outside the baked square: default river blue
+            bb = 158;
           }
           const wz = -1.5;
           const wave = Math.sin(s.t * 0.08 + mx * 0.05 + my * 0.08);
@@ -533,31 +575,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           const r = foam ? fR : Math.round(br);
           const g = foam ? fG : Math.round(bg);
           const b = foam ? fB : Math.round(bb);
-          const L = this.cellLit;
-          // Sun glint on open water (broad shininess, fire shimmer stays screen-space).
-          if (fb.lights) fb.litAt(cam, 0, 0, 1, mx, my, wz, L, 8, 1.0, 6);
+          if (hasLights) fb.litAt(cam, 0, 0, 1, mx, my, wz, L, 8, 1.0, 6);
           else { L.lr = 1; L.lg = 1; L.lb = 1; L.sr = L.sg = L.sb = 0; }
-          fb.drawTri(cam, x, y, wz, x + CELL, y, wz, x + CELL, y + CELL, wz, r, g, b, true, L);
-          fb.drawTri(cam, x, y, wz, x + CELL, y + CELL, wz, x, y + CELL, wz, Math.round(r * 0.94), Math.round(g * 0.96), b, true, L);
+          fb.drawTri(cam, x, y, wz, x + CELL, y, wz, x + CELL, y + CELL, wz, r, g, b, false, L);
+          fb.drawTri(cam, x, y, wz, x + CELL, y + CELL, wz, x, y + CELL, wz, Math.round(r * 0.94), Math.round(g * 0.96), b, false, L);
           continue;
         }
 
-        // Land cell: baked base colour + AO (zone palettes, soil variation,
-        // flagstone, snow/dust cover, creases, prop contact). Dynamic scorch
-        // decals (magic kills, fading TTL) multiply on top.
-        // (br/bg/bb/ao already read from the bake above.)
         let sc = 1;
-        for (const dz of s.scorches) {
-          const ds = Math.hypot(mx - dz.x, my - dz.y);
-          if (ds < dz.r) {
-            const u = 1 - ds / dz.r;
+        for (let i = 0; i < scorches.length; i++) {
+          const dz = scorches[i];
+          const sx = mx - dz.x, sy = my - dz.y, ds2 = sx * sx + sy * sy;
+          if (ds2 < dz.r * dz.r) {
+            const u = 1 - Math.sqrt(ds2) / dz.r;
             sc *= 1 - 0.62 * u * Math.min(1, dz.ttl / 300);
           }
         }
-        // The rig's N·L shades the slopes now; keep a faint second-triangle
-        // darkening so the grid keeps its facets.
-        // AO per tri from the corner grid (mean of its three corners), so
-        // canopy shade and creases fade across the cell instead of stepping.
         let aoA = ao, aoB = ao;
         if (bi >= 0) {
           const m = BAKE_N + 1, c = baked.corner;
@@ -568,7 +601,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
             aoB = (c00 + c11 + c01) / 3;
           }
         }
-        const wk = sc * (1 - 0.22 * this.wet);
+        const wk = sc * wetK;
         const vA = aoA * wk, vB = aoB * wk * 0.95;
         const rA = clamp(Math.round(br * vA), 0, 255);
         const gA = clamp(Math.round(bg * vA), 0, 255);
@@ -578,18 +611,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         const gB = clamp(Math.round(bg * vB), 0, 255);
         const bB = clamp(Math.round(bb * vB), 0, 255);
 
-        // One lighting eval per cell (heightfield normal at the midpoint):
-        // the two facet tris share it, halving rig cost on the biggest tri source.
-        const L = this.cellLit;
-        if (fb.lights) {
+        if (hasLights) {
           const dzdx = ((z10 + z11) - (z00 + z01)) / (2 * CELL);
           const dzdy = ((z01 + z11) - (z00 + z10)) / (2 * CELL);
           const nl = Math.sqrt(dzdx * dzdx + dzdy * dzdy + 1);
-          // Wet ground picks up a soft sun sheen.
           fb.litAt(cam, -dzdx / nl, -dzdy / nl, 1 / nl, mx, my, (z00 + z10 + z01 + z11) * 0.25, L, 8, 0.35 * this.wet, 10);
         } else { L.lr = 1; L.lg = 1; L.lb = 1; L.sr = L.sg = L.sb = 0; }
-        fb.drawTri(cam, x, y, z00, x + CELL, y, z10, x + CELL, y + CELL, z11, rA, gA, bA, true, L);
-        fb.drawTri(cam, x, y, z00, x + CELL, y + CELL, z11, x, y + CELL, z01, rB, gB, bB, true, L);
+        fb.drawTri(cam, x, y, z00, x + CELL, y, z10, x + CELL, y + CELL, z11, rA, gA, bA, false, L);
+        fb.drawTri(cam, x, y, z00, x + CELL, y + CELL, z11, x, y + CELL, z01, rB, gB, bB, false, L);
       }
     }
   }
@@ -606,11 +635,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fb = this.fb;
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
+    const propR2 = PROP_RADIUS * PROP_RADIUS;
 
     for (const f of s.fences) {
-      if (Math.hypot(f.ax - cx, f.ay - cy) > PROP_RADIUS) continue;
-      const za = s.groundHeight(f.ax, f.ay);
-      const zb = s.groundHeight(f.bx, f.by);
+      const fx = f.ax - cx, fy = f.ay - cy;
+      if (fx * fx + fy * fy > propR2) continue;
+      const za = this.heightAt(f.ax, f.ay);
+      const zb = this.heightAt(f.bx, f.by);
       if (fb.sphereHidden(cam, (f.ax + f.bx) * 0.5, (f.ay + f.by) * 0.5, za + 5, 22)) continue;
       const r = 132, g = 92, b = 52;
       // Posts
@@ -650,8 +681,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogR = hr;
     fb.fogG = hg;
     fb.fogB = hb;
-    fb.fogStart = 200 + day * 85;
-    fb.fogEnd = 460 + day * 90;
+    fb.fogStart = 250 + day * 100;
+    fb.fogEnd = 560 + day * 100;
     this.configurePost(hr, hg, hb);
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
@@ -669,9 +700,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
 
+    const propR2 = PROP_RADIUS * PROP_RADIUS;
     // 2. Main Camp Tent, Mastery Banners & Campfire Pit (+ Orbiting Ember Wisps if unlocked)
-    if (Math.hypot(s.fire.x - cx, s.fire.y - cy) <= PROP_RADIUS) {
-      fb.drawMesh(cam, this.tentMesh, s.tent.x, s.tent.y, s.groundHeight(s.tent.x, s.tent.y), s.tent.yaw, 1, 1);
+    if ((s.fire.x - cx) ** 2 + (s.fire.y - cy) ** 2 <= propR2) {
+      fb.drawMesh(cam, this.tentMesh, s.tent.x, s.tent.y, this.heightAt(s.tent.x, s.tent.y), s.tent.yaw, 1, 1);
 
       // Class Mastery Trophy Pennants beside the tent
       let flagIdx = 0;
@@ -679,7 +711,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         if (!s.masteredClasses.has(cls)) continue;
         const fx = s.tent.x + 20 + flagIdx * 8;
         const fy = s.tent.y + 4;
-        const fz = s.groundHeight(fx, fy);
+        const fz = this.heightAt(fx, fy);
         const [cr, cg, cb] = rgb(HERO_SPECS[cls].accent);
         fb.drawBox(cam, fx - 0.8, fy - 0.8, fz, fx + 0.8, fy + 0.8, fz + 22, 96, 62, 34, true);
         fb.drawBox(cam, fx + 0.8, fy - 0.5, fz + 15, fx + 8.5, fy + 0.5, fz + 21, cr, cg, cb, true);
@@ -687,7 +719,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
 
       const pit = s.fire.lit ? this.pitLit : this.pitUnlit;
-      const pitZ = s.groundHeight(s.fire.x, s.fire.y);
+      const pitZ = this.heightAt(s.fire.x, s.fire.y);
       const sinceStart = s.t - this.runStartT;
       if (this.runStartT >= 0 && !s.calm && sinceStart < 60) {
         // The camp's stones drop into place as the run begins.
@@ -721,7 +753,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // 2b. Scattered Wanderer NPCs & Their Own Little Fires
     for (const n of s.npcs) {
-      if (Math.hypot(n.fireX - cx, n.fireY - cy) > PROP_RADIUS) continue;
+      if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;
       // NPC's little fire pit (scaled down 0.78× so it reads as a cozy traveler's fire)
       fb.drawMesh(cam, this.pitLit, n.fireX, n.fireY, n.fireZ, 0.5, 0.78, 1);
       // Its flame is a screen-space billboard (drawn after the blit).
@@ -740,7 +772,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         fb.swayX = sw;
         fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + n.fireY * 0.05);
       }
-      fb.drawMesh(cam, bannerMesh(n.accent), bx, by, s.groundHeight(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.15, 1);
+      fb.drawMesh(cam, bannerMesh(n.accent), bx, by, this.heightAt(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.15, 1);
       fb.swayX = fb.swayY = 0;
     }
 
@@ -748,11 +780,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Slice 23: a new torch drops together piece by piece; a spent one crumbles.
     this.torchPieces ??= splitMesh(this.torchMesh, 2, 3);
     const rise = assemblyTicks(this.torchPieces), fall = assemblyTicks(this.torchPieces, true);
-    const liveTorch = new Set<number>();
+    const liveTorch = this.liveTorch;
+    liveTorch.clear();
     for (const tc of s.torches) {
       liveTorch.add(tc.id);
       if (!this.torchBorn.has(tc.id)) this.torchBorn.set(tc.id, s.state === "play" ? s.t : -1e9);
-      if (Math.hypot(tc.x - cx, tc.y - cy) > PROP_RADIUS) continue;
+      if ((tc.x - cx) ** 2 + (tc.y - cy) ** 2 > propR2) continue;
       const age = s.t - this.torchBorn.get(tc.id)!;
       if (age < rise && !s.calm) drawAssembly(fb, cam, this.torchPieces, age, tc.x, tc.y, tc.z, 0);
       else fb.drawMesh(cam, this.torchMesh, tc.x, tc.y, tc.z, 0, 1, 1);
@@ -770,7 +803,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // 3. Low-Poly Landmarks, Cavern Arches, Crystals, Amber Crags, Ruin Pillars, Boulders & Flowers
     for (const r of s.rocks) {
-      if (Math.hypot(r.x - cx, r.y - cy) > PROP_RADIUS) continue;
+      if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
       let mesh: Mesh3D;
       const tint = 1;
       let emit = 0, spec = 0, shin = 0;
@@ -796,21 +829,30 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // Camp scatter: pebbles and dry tufts seeded around the clearing to break
     // the ground grid where it is barest. Render-only, deterministic, no sim state.
-    for (let k = 0; k < 24; k++) {
-      const px = (hash2(k, 17, 5) - 0.5) * 150;
-      const py = (hash2(k, 41, 6) - 0.5) * 150;
-      if (Math.hypot(px - s.fire.x, py - s.fire.y) < 12) continue;
-      if (Math.hypot(px - s.tent.x, py - s.tent.y) < 13) continue;
-      if (s.isWater(px, py)) continue;
-      if (Math.hypot(px - cx, py - cy) > PROP_RADIUS) continue;
-      const gz = s.groundHeight(px, py);
-      if (hash2(k, 77, 8) < 0.55) {
-        const w = 0.8 + hash2(k, 91, 9) * 1.2;
-        fb.drawBox(cam, px - w, py - w * 0.7, gz, px + w, py + w * 0.7, gz + 1 + hash2(k, 93, 10) * 1.2, 120, 108, 96, true);
+    if (this.scatterWorld !== s.worldVersion) {
+      this.scatterWorld = s.worldVersion;
+      this.scatterCache = [];
+      for (let k = 0; k < 24; k++) {
+        const px = (hash2(k, 17, 5) - 0.5) * 150;
+        const py = (hash2(k, 41, 6) - 0.5) * 150;
+        if ((px - s.fire.x) ** 2 + (py - s.fire.y) ** 2 < 144) continue;
+        if ((px - s.tent.x) ** 2 + (py - s.tent.y) ** 2 < 169) continue;
+        if (s.isWater(px, py)) continue;
+        const gz = this.heightAt(px, py);
+        if (hash2(k, 77, 8) < 0.55) {
+          this.scatterCache.push({ x: px, y: py, z: gz, pebble: true, w: 0.8 + hash2(k, 91, 9) * 1.2, h: 1 + hash2(k, 93, 10) * 1.2 });
+        } else {
+          this.scatterCache.push({ x: px, y: py, z: gz, pebble: false, w: 0.7, h: 2.5 + hash2(k, 95, 11) * 2 });
+        }
+      }
+    }
+    for (const sc of this.scatterCache) {
+      if ((sc.x - cx) ** 2 + (sc.y - cy) ** 2 > propR2) continue;
+      if (sc.pebble) {
+        fb.drawBox(cam, sc.x - sc.w, sc.y - sc.w * 0.7, sc.z, sc.x + sc.w, sc.y + sc.w * 0.7, sc.z + sc.h, 120, 108, 96, true);
       } else {
-        const h = 2.5 + hash2(k, 95, 11) * 2;
-        fb.drawBox(cam, px - 0.7, py - 0.7, gz, px + 0.7, py + 0.7, gz + h, 74, 96, 52, true);
-        fb.drawBox(cam, px - 1.4, py - 0.4, gz, px + 1.4, py + 0.4, gz + h * 0.55, 86, 110, 60, true);
+        fb.drawBox(cam, sc.x - 0.7, sc.y - 0.7, sc.z, sc.x + 0.7, sc.y + 0.7, sc.z + sc.h, 74, 96, 52, true);
+        fb.drawBox(cam, sc.x - 1.4, sc.y - 0.4, sc.z, sc.x + 1.4, sc.y + 0.4, sc.z + sc.h * 0.55, 86, 110, 60, true);
       }
     }
 
@@ -821,6 +863,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const d of s.decor) {
       if (Math.abs(d.x - cx) > DECOR_RADIUS || Math.abs(d.y - cy) > DECOR_RADIUS) continue;
       const mesh = propMesh(d.kind, d.v);
+      if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s)) continue;
       if (mesh.sway && wind) {
         const sw = wind * 1.6 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05 + d.y * 0.03));
         fb.swayX = sw;
@@ -832,8 +875,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // 4. Low-Poly Faceted Trees (or Stumps / Regrowing Saplings)
     const sx = cx - cam.ex, sy = cy - cam.ey, len2 = sx * sx + sy * sy || 1;
+    const invLen = 1 / Math.sqrt(len2);
     for (const tr of s.trees) {
-      if (Math.hypot(tr.x - cx, tr.y - cy) > PROP_RADIUS) continue;
+      if ((tr.x - cx) ** 2 + (tr.y - cy) ** 2 > propR2) continue;
       if (tr.respawnTimer > 0) {
         const mesh = tr.respawnTimer < CYCLE_FRAMES ? forest.sapling : forest.stump;
         fb.drawMesh(cam, mesh, tr.x, tr.y, tr.z, tr.yaw, tr.scale, 1);
@@ -842,15 +886,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
       const mesh = this.treeMeshFor(tr, forest.birchTrees);
       const shakeX = tr.shake > 0 ? Math.sin(tr.shake * 1.7) * 1.8 : 0;
+      if (fb.sphereHidden(cam, tr.x + shakeX, tr.y, tr.z + mesh.cz * tr.scale, mesh.rad * tr.scale)) continue;
 
       const t = ((tr.x - cam.ex) * sx + (tr.y - cam.ey) * sy) / len2;
       fb.stipple =
         s.state === "play" &&
         t > 0.15 &&
         t < 0.98 &&
-        Math.abs((tr.x - cam.ex) * sy - (tr.y - cam.ey) * sx) / Math.sqrt(len2) < 18;
-      // Wind sway (slice 16): a slow gust wave rolls across the forest plus a
-      // quick flutter; crowns bend, trunks stay planted. Off in calm.
+        Math.abs((tr.x - cam.ex) * sy - (tr.y - cam.ey) * sx) * invLen < 18;
       if (!s.calm) {
         const gust = 0.6 + 0.4 * Math.sin(s.t * 0.035 + tr.x * 0.012 + tr.y * 0.008);
         const sw = treeWind(s.weather) * (gust + 0.15 * Math.sin(s.t * 0.21 + tr.x));
@@ -865,11 +908,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // 5. Dropped Firewood Logs
     // Fresh drops pop out and bounce before they settle into the hover bob (slice 23).
-    const liveDrop = new Set<number>();
+    const liveDrop = this.liveDrop;
+    liveDrop.clear();
     for (const d of s.drops) {
       liveDrop.add(d.id);
       if (!this.dropBorn.has(d.id)) this.dropBorn.set(d.id, s.t);
-      if (Math.hypot(d.x - cx, d.y - cy) > PROP_RADIUS) continue;
+      if ((d.x - cx) ** 2 + (d.y - cy) ** 2 > propR2) continue;
       const age = s.t - this.dropBorn.get(d.id)!;
       const hop = s.calm ? 0 : dropHop(age);
       const bob = Math.sin(d.bob) * 1.8 + 2;
@@ -880,7 +924,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // 6. Night Enemies (foeModel faces -Y in mesh space, so rotate by -e.yaw + Math.PI)
     const seen = new Map<number, { kind: FoeKind; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }>();
     for (const e of s.enemies) {
-      if (e.hp <= 0 || Math.hypot(e.x - cx, e.y - cy) > PROP_RADIUS) continue;
+      if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
       const bob = 0;
       // Readability floor scales with the foe's biome darkness; terrain
       // shadow and baked AO apply on top so foes sit in the world light.
@@ -911,7 +955,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     {
       const steps = this.debrisT < 0 ? 1 : Math.min(4, Math.max(0, s.animT - this.debrisT));
       this.debrisT = s.animT;
-      for (let i = 0; i < steps; i++) this.debris.step((x, y) => s.groundHeight(x, y));
+      for (let i = 0; i < steps; i++) this.debris.step(this.heightFn);
       this.debris.draw(fb, cam);
     }
 
@@ -1067,15 +1111,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
-    if (s.fire.lit && s.fire.fuel > 0 && Math.hypot(s.fire.x - cx, s.fire.y - cy) <= PROP_RADIUS) {
-      fn(s.fire.x, s.fire.y, s.groundHeight(s.fire.x, s.fire.y) + 6, 1, clamp(s.fire.fuel / FIRE_MAX, 0.25, 1));
+    const propR2 = PROP_RADIUS * PROP_RADIUS;
+    if (s.fire.lit && s.fire.fuel > 0 && (s.fire.x - cx) ** 2 + (s.fire.y - cy) ** 2 <= propR2) {
+      fn(s.fire.x, s.fire.y, this.heightAt(s.fire.x, s.fire.y) + 6, 1, clamp(s.fire.fuel / FIRE_MAX, 0.25, 1));
     }
     for (const n of s.npcs) {
-      if (Math.hypot(n.fireX - cx, n.fireY - cy) > PROP_RADIUS) continue;
+      if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;
       fn(n.fireX, n.fireY, n.fireZ + 6, 0.78, 0.8);
     }
     for (const tc of s.torches) {
-      if (Math.hypot(tc.x - cx, tc.y - cy) > PROP_RADIUS) continue;
+      if ((tc.x - cx) ** 2 + (tc.y - cy) ** 2 > propR2) continue;
       fn(tc.x, tc.y, tc.z + 11, 0.7, 0.7);
     }
   }
@@ -1090,7 +1135,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const playing = s.state === "play";
     const steps = this.weatherT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.weatherT));
     this.weatherT = s.t;
-    const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? s.groundHeight(s.hero.x, s.hero.y) : 0);
+    const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? this.heightAt(s.hero.x, s.hero.y) : 0);
     const type: WeatherType = s.calm || !playing || !arcadeFx().weather ? "none" : pick.type;
     const wind = s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : -0.15;
     for (let i = 0; i < steps; i++) {
@@ -1121,9 +1166,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const dark = 1 - s.daylight;
     const sun = rigSun(s.daylight, s.cycleTick / CYCLE_FRAMES);
     const warm = clamp((sun.r - sun.b) * 1.6, 0, 1);
-    const ground = s.state === "title" ? 0 : s.groundHeight(s.hero.x, s.hero.y);
+    const ground = s.state === "title" ? 0 : this.heightAt(s.hero.x, s.hero.y);
     this.post.setGrade(fb, phaseGrade(s.daylight, warm));
-    fb.mist = { r: hr, g: hg, b: hb, amount: 0.18 + 0.32 * dark + 0.2 * warm, top: ground + 1, depth: 14, near: 160 };
+    fb.mist = { r: hr, g: hg, b: hb, amount: 0.18 + 0.32 * dark + 0.2 * warm, top: ground + 1, depth: 14, near: 195 };
   }
 
   private drawFireFx(cam: Cam3D): void {
@@ -1192,30 +1237,31 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
       }
       this.fb.stipple = true;
-      this.fb.drawGroundShadow(cam, wx + ox, wy + oy, (x, y) => s.groundHeight(x, y), rad, 14, 18, 30, 20);
+      this.fb.drawGroundShadow(cam, wx + ox, wy + oy, this.heightFn, rad, 14, 18, 30, 20);
       this.fb.stipple = false;
     };
+    const propR2 = PROP_RADIUS * PROP_RADIUS;
     cast(s.fire.x, s.fire.y, 10);
     cast(s.tent.x, s.tent.y, 14);
     for (const n of s.npcs) {
-      if (Math.hypot(n.x - cx, n.y - cy) > PROP_RADIUS) continue;
+      if ((n.x - cx) ** 2 + (n.y - cy) ** 2 > propR2) continue;
       cast(n.x, n.y, 6);
     }
     for (const e of s.enemies) {
-      if (e.hp <= 0 || Math.hypot(e.x - cx, e.y - cy) > PROP_RADIUS) continue;
+      if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
       cast(e.x, e.y, e.kind === "brute" ? 8 : 6);
     }
     cast(s.hero.x, s.hero.y, 7);
     for (const tc of s.torches) {
-      if (Math.hypot(tc.x - cx, tc.y - cy) > PROP_RADIUS) continue;
+      if ((tc.x - cx) ** 2 + (tc.y - cy) ** 2 > propR2) continue;
       cast(tc.x, tc.y, 3);
     }
     for (const tr of s.trees) {
-      if (tr.respawnTimer > 0 || Math.hypot(tr.x - cx, tr.y - cy) > PROP_RADIUS) continue;
+      if (tr.respawnTimer > 0 || (tr.x - cx) ** 2 + (tr.y - cy) ** 2 > propR2) continue;
       cast(tr.x, tr.y, 5);
     }
     for (const r of s.rocks) {
-      if (Math.hypot(r.x - cx, r.y - cy) > PROP_RADIUS) continue;
+      if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
       cast(r.x, r.y, 3 + r.scale * 2);
     }
     this.fb.setLights(rig);
@@ -1438,7 +1484,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const top = f.top.y + 28;
     const R = Math.floor(Math.max(48, Math.min((f.content.rx - f.content.lx) / 2 - 10, (f.bottom.y - top - 44) / 2)));
     const cy = top + 12 + R;
-    const scale = R / 540;
+    const scale = R / (540 * WORLD_SCALE);
     const at = (wx: number, wy: number): [number, number] => [
       Math.round(cx + wx * scale),
       Math.round(cy - wy * scale),

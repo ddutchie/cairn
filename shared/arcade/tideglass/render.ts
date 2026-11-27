@@ -68,7 +68,19 @@ import {
 const DRAW_RANGE = 760;
 /** Scenery is smaller than a pixel or two beyond this, and past this the ground is drawn coarser. */
 const PROP_RANGE = 600;
+const PROP_RANGE2 = PROP_RANGE * PROP_RANGE;
 const DETAIL_RANGE = 330;
+const DETAIL_RANGE2 = DETAIL_RANGE * DETAIL_RANGE;
+const SHAD_COS = new Float64Array(8);
+const SHAD_SIN = new Float64Array(8);
+for (let i = 0; i < 8; i++) {
+  const a = (i / 8) * TAU;
+  SHAD_COS[i] = Math.cos(a);
+  SHAD_SIN[i] = Math.sin(a);
+}
+const SHAD_X = new Float64Array(8);
+const SHAD_Y = new Float64Array(8);
+const SHAD_Z = new Float64Array(8);
 /** Tree wind by phase (sway units, like A Little Fire's `treeWind`). */
 const TG_WIND: Record<TideglassPhase, number> = { calm: -0.6, wind: -1.8, squall: -3, ebb: -1 };
 
@@ -139,8 +151,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly shardMesh: Mesh3D;
   private readonly pineMesh: Mesh3D;
   /** Per tree: species mesh (by altitude) and scale; set dressing (grass on the shore, cairns up high). */
-  private treeLook: { mesh: Mesh3D; scale: number; yaw: number }[] = [];
-  private dressing: { x: number; y: number; mesh: Mesh3D; yaw: number; scale: number; tuft: boolean }[] = [];
+  private treeLook: { mesh: Mesh3D; scale: number; yaw: number; z: number }[] = [];
+  private dressing: { x: number; y: number; z: number; mesh: Mesh3D; yaw: number; scale: number; tuft: boolean }[] = [];
   private readonly rockMesh: Mesh3D;
   private readonly signMesh: Mesh3D;
   private readonly bridgeMesh: Mesh3D;
@@ -150,16 +162,16 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly npcsMap = new Map<string, Mesh3D>();
   private readonly trees: [number, number][];
   /** Broken pines and fallen rock where work is overdue. */
-  private readonly snags: [number, number][];
-  private readonly rubble: [number, number][];
+  private readonly snags: [number, number, number][];
+  private readonly rubble: [number, number, number][];
   /** Where each project's stretch begins: its flag, name and colour. */
   private readonly ground = new Map<number, number>();
-  private readonly flags: { x: number; y: number; name: string; accent: string; mesh: Mesh3D }[];
+  private readonly flags: { x: number; y: number; z: number; yaw: number; name: string; accent: string; mesh: Mesh3D }[];
   private readonly snagMesh: Mesh3D;
   private readonly rubbleMesh: Mesh3D;
-  private readonly rocks: [number, number][];
-  /** Broken rock along the lips: x, y, size. */
-  private readonly lipRocks: [number, number, number][];
+  private readonly rocks: [number, number, number][];
+  /** Broken rock along the lips: x, y, size, z. */
+  private readonly lipRocks: [number, number, number, number][];
 
   constructor(backend: PixelBackend<Img, Frame>, sim: TideglassSim) {
     super(backend, sim.W, sim.H);
@@ -223,27 +235,30 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       return out;
     };
     this.trees = [];
-    this.rocks = [];
-    this.snags = [];
-    this.rubble = [];
+    const rawRocks: [number, number][] = [];
+    const rawSnags: [number, number][] = [];
+    const rawRubble: [number, number][] = [];
     island.stretches.forEach((st, k) => {
       // Overdue work first, so it keeps its place however the pines grow.
       const trouble = Math.min(st.overdue, 5);
-      this.rubble.push(...scatter(st.from, st.to, trouble, 71 + k * 97));
-      this.snags.push(...scatter(st.from, st.to, trouble, 83 + k * 97));
-      this.rocks.push(...scatter(st.from, st.to, 5, 37 + k * 97));
+      rawRubble.push(...scatter(st.from, st.to, trouble, 71 + k * 97));
+      rawSnags.push(...scatter(st.from, st.to, trouble, 83 + k * 97));
+      rawRocks.push(...scatter(st.from, st.to, 5, 37 + k * 97));
       // Notes grow into pines.
       this.trees.push(...scatter(st.from, st.to, 3 + Math.min(st.notes, 8) * 2, 11 + k * 97));
     });
+    this.rocks = rawRocks.map(([x, y]) => [x, y, this.groundZ(x, y)]);
+    this.snags = rawSnags.map(([x, y]) => [x, y, this.groundZ(x, y)]);
+    this.rubble = rawRubble.map(([x, y]) => [x, y, this.groundZ(x, y)]);
     // Trees by altitude (slice 19 flora, baked shade since Tideglass has no
     // light rig): tiered pines up high, broadleaf mixed in through the forest
     // belt, willows trailing along the shore.
     const flora = getFlora(true);
     this.treeLook = this.trees.map(([x, y], i) => {
-      const zone = altZone(island.heightAt(x, y)), h = hash2(x, y, 19), v = Math.floor(hash2(x, y, 23) * 4);
-      if (zone === "SHORE") return { mesh: flora.willow[v % 3], scale: 0.62, yaw: h * TAU };
-      if (zone === "FOREST" && h < 0.45) return { mesh: flora.broadleaf[v], scale: 0.7, yaw: i };
-      return { mesh: flora.pine[v], scale: 0.56 + hash2(x, y, 29) * 0.12, yaw: h * TAU };
+      const hgt = island.heightAt(x, y), zone = altZone(hgt), z = hgt * H_SCALE, h = hash2(x, y, 19), v = Math.floor(hash2(x, y, 23) * 4);
+      if (zone === "SHORE") return { mesh: flora.willow[v % 3], scale: 0.62, yaw: h * TAU, z };
+      if (zone === "FOREST" && h < 0.45) return { mesh: flora.broadleaf[v], scale: 0.7, yaw: i, z };
+      return { mesh: flora.pine[v], scale: 0.56 + hash2(x, y, 29) * 0.12, yaw: h * TAU, z };
     });
     // Set dressing: dune grass on the shore and forest floor, a few stone
     // cairns marking the high trail. Small and render-only; kept off the trail.
@@ -252,18 +267,19 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const turns = 0.05 + hash2(i, 401, island.seed & 1023) * 2.75;
       const p = island.spot(turns, 0.06 + hash2(i, 402, island.seed & 1023) * 0.88);
       if (island.trailDist(p.x, p.y) < 14 || landmarks.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 30)) continue;
-      const zone = altZone(island.heightAt(p.x, p.y));
+      const hgt = island.heightAt(p.x, p.y);
+      const zone = altZone(hgt);
       const high = zone === "ALPINE" || zone === "PEAK";
       if (high && hash2(i, 403, 7) > 0.12) continue;
       const kind = high ? "cairn" : "tuft";
-      this.dressing.push({ x: p.x, y: p.y, mesh: propMesh(kind, i & 3, true), yaw: hash2(i, 404, 7) * TAU, scale: high ? 1.6 : 1.1 + hash2(i, 405, 7) * 0.5, tuft: !high });
+      this.dressing.push({ x: p.x, y: p.y, z: hgt * H_SCALE, mesh: propMesh(kind, i & 3, true), yaw: hash2(i, 404, 7) * TAU, scale: high ? 1.6 : 1.1 + hash2(i, 405, 7) * 0.5, tuft: !high });
     }
 
     // One flag where each project's ground begins (a project may hold two stretches).
     this.flags = island.stretches.filter((st, i) => st.name !== island.stretches[i - 1]?.name).map((st) => {
       const turns = st.from + 0.07;
       const p = island.spot(turns, clamp(island.trailAcross(turns) + 0.2, 0.15, 0.88));
-      return { ...p, name: st.name, accent: st.accent, mesh: meshFromModel(flagModel(st.accent), 1.8, 1.9) };
+      return { ...p, z: this.groundZ(p.x, p.y), yaw: island.pathHeading(p.x, p.y) - Math.PI / 2, name: st.name, accent: st.accent, mesh: meshFromModel(flagModel(st.accent), 1.8, 1.9) };
     });
     this.lipRocks = [];
     for (let i = 0, phi = 0.4; phi < TURNS * TAU; i++) {
@@ -271,7 +287,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const j = hash2(i, 5, 43);
       const p = polarPoint(phi, outer - 9);
       const edges = edgesAt(this.sim.island.shelfAt(p.x, p.y), this.sim.island.heightAt(p.x, p.y));
-      if (edges.lip < 20 && this.sim.island.trailDist(p.x, p.y) > 18 && !this.sim.island.inSpur(p.x, p.y)) this.lipRocks.push([p.x, p.y, 0.32 + j * 0.28]);
+      if (edges.lip < 20 && this.sim.island.trailDist(p.x, p.y) > 18 && !this.sim.island.inSpur(p.x, p.y)) this.lipRocks.push([p.x, p.y, 0.32 + j * 0.28, this.groundZ(p.x, p.y)]);
       phi += (64 + j * 50) / outer;
     }
   }
@@ -325,18 +341,21 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const s = this.sim;
     const fb = this.fb;
     const [tr, tg, tb] = PHASE_TINT[s.phase];
-    const tint = (v: number, k: number): number => Math.min(255, v * k);
+    const wx = s.wick.x, wy = s.wick.y;
 
     // The mountain: only the chunks in view.
     for (const full of mountainChunks(this.sim.island)) {
-      const away = Math.hypot(full.x - s.wick.x, full.y - s.wick.y) - full.rad;
-      if (away > DRAW_RANGE || fb.sphereHidden(cam, full.x, full.y, full.z, full.rad)) continue;
-      const c = away > DETAIL_RANGE && full.far ? full.far : full;
-      const v = c.v;
-      for (let i = 0, o = 0; i < c.col.length; i++, o += 9) {
-        const col = c.col[i];
+      const dx = full.x - wx, dy = full.y - wy, d2 = dx * dx + dy * dy;
+      const maxR = DRAW_RANGE + full.rad;
+      if (d2 > maxR * maxR || fb.sphereHidden(cam, full.x, full.y, full.z, full.rad)) continue;
+      const detR = DETAIL_RANGE + full.rad;
+      const c = d2 > detR * detR && full.far ? full.far : full;
+      const v = c.v, cols = c.col;
+      for (let i = 0, o = 0; i < cols.length; i++, o += 9) {
+        const col = cols[i];
+        const r = ((col >> 16) & 255) * tr, g = ((col >> 8) & 255) * tg, b = (col & 255) * tb;
         fb.drawTri(cam, v[o], v[o + 1], v[o + 2], v[o + 3], v[o + 4], v[o + 5], v[o + 6], v[o + 7], v[o + 8],
-          tint((col >> 16) & 255, tr), tint((col >> 8) & 255, tg), tint(col & 255, tb), true);
+          r > 255 ? 255 : r, g > 255 ? 255 : g, b > 255 ? 255 : b, true);
       }
     }
 
@@ -344,16 +363,19 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const seaZ = 1.2;
     const swell = s.calm ? 0 : s.t * 0.04;
     const step = 80;
-    const near = Math.floor((s.wick.x - DRAW_RANGE) / step) * step, top = Math.floor((s.wick.y - DRAW_RANGE) / step) * step;
-    for (let y = top; y < s.wick.y + DRAW_RANGE; y += step) {
-      for (let x = near; x < s.wick.x + DRAW_RANGE; x += step) {
+    const near = Math.floor((wx - DRAW_RANGE) / step) * step, top = Math.floor((wy - DRAW_RANGE) / step) * step;
+    const xMax = wx + DRAW_RANGE, yMax = wy + DRAW_RANGE;
+    for (let y = top; y < yMax; y += step) {
+      for (let x = near; x < xMax; x += step) {
+        const mx = x + 40, my = y + 40;
+        const cdx = mx - CENTER.x, cdy = my - CENTER.y;
         // Well inside the mountain there is no sea to see.
-        if (Math.hypot(x + step / 2 - CENTER.x, y + step / 2 - CENTER.y) < 500) continue;
-        if (fb.sphereHidden(cam, x + step / 2, y + step / 2, seaZ, step * 0.71)) continue;
+        if (cdx * cdx + cdy * cdy < 250_000) continue;
+        if (fb.sphereHidden(cam, mx, my, seaZ, step * 0.71)) continue;
         const w = Math.sin(swell + x * 0.021 + y * 0.017) * 9;
         const r = clamp((26 + w * 0.5) * tr, 0, 255), g = clamp((92 + w) * tg, 0, 255), b = clamp((128 + w) * tb, 0, 255);
-        fb.drawTri(cam, x, y, seaZ, x + step, y, seaZ, x + step, y + step, seaZ, r, g, b, true);
-        fb.drawTri(cam, x, y, seaZ, x + step, y + step, seaZ, x, y + step, seaZ, r * 0.95, g * 0.96, b * 0.97, true);
+        fb.drawTri(cam, x, y, seaZ, x + step, y + step, seaZ, x + step, y, seaZ, r, g, b, false);
+        fb.drawTri(cam, x, y, seaZ, x, y + step, seaZ, x + step, y + step, seaZ, r * 0.95, g * 0.96, b * 0.97, false);
       }
     }
 
@@ -422,19 +444,19 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     return z;
   }
 
-  private drawShadow3D(cam: Cam3D, wx: number, wy: number, r: number): void {
-    const zc = this.groundZ(wx, wy) + 2.4;
-    const N = 8;
-    for (let i = 0; i < N; i++) {
-      // A shadow hanging over an edge would float in the air, so it stops there.
-      const a0 = (i / N) * Math.PI * 2;
-      const a1 = ((i + 1) / N) * Math.PI * 2;
-      const x0 = wx + Math.cos(a0) * r, y0 = wy + Math.sin(a0) * r;
-      const x1 = wx + Math.cos(a1) * r, y1 = wy + Math.sin(a1) * r;
-      const z0 = this.groundZ(x0, y0) + 2.4;
-      const z1 = this.groundZ(x1, y1) + 2.4;
-      if (Math.abs(z0 - zc) > 10 || Math.abs(z1 - zc) > 10) continue;
-      this.fb.drawTri(cam, wx, wy, zc, x1, y1, z1, x0, y0, z0, 16, 24, 42, true);
+  private drawShadow3D(cam: Cam3D, wx: number, wy: number, r: number, zc = this.groundZ(wx, wy)): void {
+    const cz = zc + 2.4;
+    for (let i = 0; i < 8; i++) {
+      const vx = wx + SHAD_COS[i] * r, vy = wy + SHAD_SIN[i] * r;
+      SHAD_X[i] = vx;
+      SHAD_Y[i] = vy;
+      SHAD_Z[i] = this.groundZ(vx, vy) + 2.4;
+    }
+    for (let i = 0; i < 8; i++) {
+      const j = (i + 1) & 7;
+      const z0 = SHAD_Z[i], z1 = SHAD_Z[j];
+      if (Math.abs(z0 - cz) > 10 || Math.abs(z1 - cz) > 10) continue;
+      this.fb.drawTri(cam, wx, wy, cz, SHAD_X[j], SHAD_Y[j], z1, SHAD_X[i], SHAD_Y[i], z0, 16, 24, 42, true);
     }
   }
 
@@ -460,19 +482,29 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const pt = PHASE_TINT[s.phase];
     const propTint = (pt[0] + pt[1] + pt[2]) / 3;
     // The line from the eye to the Wick, on the ground: whatever stands on it is drawn see-through.
-    const sx = s.wick.x - cam.ex, sy = s.wick.y - cam.ey, len2 = sx * sx + sy * sy || 1;
-    const drawProp = (x: number, y: number, mesh: Mesh3D, yaw = 0, scale = 1, lift = 0, shadowR = 8, tint = propTint, glow = 0) => {
-      if (Math.hypot(x - s.wick.x, y - s.wick.y) > PROP_RANGE) return;
-      const gz = this.groundZ(x, y);
+    const wx = s.wick.x, wy = s.wick.y;
+    const sx = wx - cam.ex, sy = wy - cam.ey, len2 = sx * sx + sy * sy || 1;
+    const invLen = 1 / Math.sqrt(len2);
+    const wickEyeZ = s.wick.z * H_SCALE + 10 - cam.ez;
+    const drawProp = (x: number, y: number, mesh: Mesh3D, yaw = 0, scale = 1, lift = 0, shadowR = 8, tint = propTint, glow = 0, preZ?: number, swayX = 0, swayY = 0) => {
+      const dx = x - wx, dy = y - wy, d2 = dx * dx + dy * dy;
+      if (d2 > PROP_RANGE2) return;
+      const gz = preZ ?? this.groundZ(x, y);
       // Out of view, shadow and all.
       if (fb.sphereHidden(cam, x, y, gz + lift + mesh.cz * scale, mesh.rad * scale + shadowR + Math.abs(lift))) return;
-      if (shadowR > 0) this.drawShadow3D(cam, x, y, shadowR);
+      if (shadowR > 0 && d2 < DETAIL_RANGE2) this.drawShadow3D(cam, x, y, shadowR, gz);
       const t = ((x - cam.ex) * sx + (y - cam.ey) * sy) / len2;
       // Short of the Wick, within the prop's width of the sight line, and tall enough to reach it.
-      fb.stipple = t > 0 && t < 0.97 && Math.abs((x - cam.ex) * sy - (y - cam.ey) * sx) / Math.sqrt(len2) < mesh.rad * scale * 0.6 + 7 &&
-        gz + lift + mesh.cz * 2 * scale > cam.ez + (s.wick.z * H_SCALE + 10 - cam.ez) * t - 6;
+      fb.stipple = t > 0 && t < 0.97 && Math.abs((x - cam.ex) * sy - (y - cam.ey) * sx) * invLen < mesh.rad * scale * 0.6 + 7 &&
+        gz + lift + mesh.cz * 2 * scale > cam.ez + wickEyeZ * t - 6;
       fb.glowPaint = glow;
+      if (swayX !== 0 || swayY !== 0) {
+        fb.swayX = swayX;
+        fb.swayY = swayY;
+        fb.swayH = (mesh.cz + mesh.rad) * scale;
+      }
       fb.drawMesh(cam, mesh, x, y, gz + lift, yaw, scale, tint);
+      fb.swayX = fb.swayY = 0;
       fb.glowPaint = 0;
       fb.stipple = false;
     };
@@ -509,7 +541,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     drawProp(this.sim.island.places.dock.x, this.sim.island.places.dock.y, this.dockMesh, this.sim.island.pathHeading(this.sim.island.places.dock.x, this.sim.island.places.dock.y), 1, 0, 0);
     drawProp(this.sim.island.places.hut.x, this.sim.island.places.hut.y, this.hutMesh(s.islandAccent), this.sim.island.pathHeading(this.sim.island.places.hut.x, this.sim.island.places.hut.y), 1, 0, 11);
     drawProp(this.sim.island.places.vault.x, this.sim.island.places.vault.y, this.vaultMesh, this.sim.island.pathHeading(this.sim.island.places.vault.x, this.sim.island.places.vault.y), 1, 0, 10);
-    for (const [x, y, size] of this.lipRocks) drawProp(x, y, this.rockMesh, size * 17, size, 0, 0);
+    for (const [x, y, size, z] of this.lipRocks) drawProp(x, y, this.rockMesh, size * 17, size, 0, 0, propTint, 0, z);
     // A sign and a stone cairn on the open side before each rib.
     for (const spur of this.sim.island.spurs) {
       const open = spur.from === "in" ? 0.9 : 0.1;
@@ -538,32 +570,35 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     // Wind bends crowns by phase (slice 16 sway): light in the calm, hard in the squall.
     const wind = s.calm ? 0 : TG_WIND[s.phase];
-    this.trees.forEach(([px, py], i) => {
+    for (let i = 0; i < this.trees.length; i++) {
+      const [px, py] = this.trees[i];
+      const dx = px - wx, dy = py - wy, d2 = dx * dx + dy * dy;
+      if (d2 > PROP_RANGE2) continue;
       const look = this.treeLook[i];
+      if (fb.sphereHidden(cam, px, py, look.z + look.mesh.cz * look.scale, look.mesh.rad * look.scale + 7)) continue;
+      let swx = 0, swy = 0;
       if (wind) {
         const gust = 0.6 + 0.4 * Math.sin(s.t * 0.04 + px * 0.012 + py * 0.008);
-        fb.swayX = wind * (gust + 0.15 * Math.sin(s.t * 0.23 + px));
-        fb.swayY = fb.swayX * 0.35;
-        fb.swayH = (look.mesh.cz + look.mesh.rad) * look.scale;
+        swx = wind * (gust + 0.15 * Math.sin(s.t * 0.23 + px));
+        swy = swx * 0.35;
       }
-      drawProp(px, py, look.mesh, look.yaw, look.scale, 0, 7);
-      fb.swayX = fb.swayY = 0;
-    });
+      drawProp(px, py, look.mesh, look.yaw, look.scale, 0, 7, propTint, 0, look.z, swx, swy);
+    }
     for (const d of this.dressing) {
-      if (Math.hypot(d.x - s.wick.x, d.y - s.wick.y) > DETAIL_RANGE) continue;
+      const dx = d.x - wx, dy = d.y - wy;
+      if (dx * dx + dy * dy > DETAIL_RANGE2) continue;
+      if (fb.sphereHidden(cam, d.x, d.y, d.z + d.mesh.cz * d.scale, d.mesh.rad * d.scale + (d.tuft ? 0 : 4))) continue;
+      let swx = 0, swy = 0;
       if (d.tuft && wind) {
-        fb.swayX = wind * 0.8 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05));
-        fb.swayY = fb.swayX * 0.4;
+        swx = wind * 0.8 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05));
+        swy = swx * 0.4;
       }
-      drawProp(d.x, d.y, d.mesh, d.yaw, d.scale, 0, d.tuft ? 0 : 4);
-      fb.swayX = fb.swayY = 0;
+      drawProp(d.x, d.y, d.mesh, d.yaw, d.scale, 0, d.tuft ? 0 : 4, propTint, 0, d.z, swx, swy);
     }
-    for (const [rx, ry] of this.rocks) {
-      drawProp(rx, ry, this.rockMesh, 0, 1, 0, 6);
-    }
-    for (const [x, y] of this.snags) drawProp(x, y, this.snagMesh, x * 0.7, 1, 0, 5);
-    for (const [x, y] of this.rubble) drawProp(x, y, this.rubbleMesh, y * 0.7, 1, 0, 7);
-    for (const f of this.flags) drawProp(f.x, f.y, f.mesh, s.island.pathHeading(f.x, f.y) - Math.PI / 2, 1, 0, 4);
+    for (const [rx, ry, z] of this.rocks) drawProp(rx, ry, this.rockMesh, 0, 1, 0, 6, propTint, 0, z);
+    for (const [x, y, z] of this.snags) drawProp(x, y, this.snagMesh, x * 0.7, 1, 0, 5, propTint, 0, z);
+    for (const [x, y, z] of this.rubble) drawProp(x, y, this.rubbleMesh, y * 0.7, 1, 0, 7, propTint, 0, z);
+    for (const f of this.flags) drawProp(f.x, f.y, f.mesh, f.yaw, 1, 0, 4, propTint, 0, f.z);
 
     for (const n of s.npcs) {
       if (n.gone) continue;

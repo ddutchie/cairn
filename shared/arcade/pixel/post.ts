@@ -64,7 +64,10 @@ export class PostFx {
   private vigK = -1;
   private bloomAny = false;
   private readonly lut = new Uint8Array(768);
-  private lutKey = "";
+  private hasLut = false;
+  private l0 = 0; private l1 = 0; private l2 = 0;
+  private g0 = 0; private g1 = 0; private g2 = 0;
+  private k0 = 0; private k1 = 0; private k2 = 0;
 
   /** Install `g` as the framebuffer's per-tri grade (cached by value). */
   setGrade(fb: Framebuffer3D, g: PostGrade | null): void {
@@ -72,9 +75,17 @@ export class PostFx {
       fb.gradeLUT = null;
       return;
     }
-    const key = `${g.lift}|${g.gamma}|${g.gain}`;
-    if (key !== this.lutKey) {
-      this.lutKey = key;
+    const lf = g.lift, gm = g.gamma, gn = g.gain;
+    if (
+      !this.hasLut ||
+      lf[0] !== this.l0 || lf[1] !== this.l1 || lf[2] !== this.l2 ||
+      gm[0] !== this.g0 || gm[1] !== this.g1 || gm[2] !== this.g2 ||
+      gn[0] !== this.k0 || gn[1] !== this.k1 || gn[2] !== this.k2
+    ) {
+      this.hasLut = true;
+      this.l0 = lf[0]; this.l1 = lf[1]; this.l2 = lf[2];
+      this.g0 = gm[0]; this.g1 = gm[1]; this.g2 = gm[2];
+      this.k0 = gn[0]; this.k1 = gn[1]; this.k2 = gn[2];
       gradeCurves(g, this.lut);
     }
     fb.gradeLUT = this.lut;
@@ -164,7 +175,9 @@ export class PostFx {
           const v = vig[idx];
           if (v >= 256) continue;
           const c = buf32[idx];
-          buf32[idx] = ((255 << 24) | (((((c >>> 16) & 255) * v) >> 8) << 16) | (((((c >>> 8) & 255) * v) >> 8) << 8) | (((c & 255) * v) >> 8)) >>> 0;
+          const rb = (((c & 0x00ff00ff) * v) >>> 8) & 0x00ff00ff;
+          const g = (((c & 0x0000ff00) * v) >>> 8) & 0x0000ff00;
+          buf32[idx] = (0xff000000 | rb | g) >>> 0;
         }
       }
     }
@@ -223,29 +236,57 @@ export class PostFx {
 
     // Upsample quad by quad between cell centres, skipping dark quads, so the
     // cost follows the lit area. Quad (i, j) spans centre i to centre i + 1.
+    const invS = 1 / S;
     for (let j = Math.max(-1, j0 - 1); j <= j1; j++) {
       const ja = j < 0 ? 0 : j, jb = j + 1 > ch - 1 ? ch - 1 : j + 1;
       const py0 = Math.max(0, Math.ceil((j + 0.5) * S - 0.5)), py1 = Math.min(h - 1, Math.ceil((j + 1.5) * S - 0.5) - 1);
+      const jaRow = ja * cw, jbRow = jb * cw, cyOff = (j + 0.5) * S;
       for (let i = Math.max(-1, i0 - 1); i <= i1; i++) {
         const ia = i < 0 ? 0 : i, ib = i + 1 > cw - 1 ? cw - 1 : i + 1;
-        const a = ja * cw + ia, b = ja * cw + ib, c = jb * cw + ia, d = jb * cw + ib;
-        if (br[a] + bg[a] + bb[a] + br[b] + bg[b] + bb[b] + br[c] + bg[c] + bb[c] + br[d] + bg[d] + bb[d] < EPS) continue;
+        const a = jaRow + ia, b = jaRow + ib, c = jbRow + ia, d = jbRow + ib;
+        const bra = br[a], brb = br[b], brc = br[c], brd = br[d];
+        const bga = bg[a], bgb = bg[b], bgc = bg[c], bgd = bg[d];
+        const bba = bb[a], bbb = bb[b], bbc = bb[c], bbd = bb[d];
+        if (bra + bga + bba + brb + bgb + bbb + brc + bgc + bbc + brd + bgd + bbd < EPS) continue;
         const px0 = Math.max(0, Math.ceil((i + 0.5) * S - 0.5)), px1 = Math.min(w - 1, Math.ceil((i + 1.5) * S - 0.5) - 1);
+        const cxOff = (i + 0.5) * S;
         for (let y = py0; y <= py1; y++) {
-          const ty = (y + 0.5 - (j + 0.5) * S) / S;
+          const ty = (y + 0.5 - cyOff) * invS;
           const t = ty < 0 ? 0 : ty > 1 ? 1 : ty;
-          const lr = br[a] + (br[c] - br[a]) * t, rr = br[b] + (br[d] - br[b]) * t;
-          const lg = bg[a] + (bg[c] - bg[a]) * t, rg = bg[b] + (bg[d] - bg[b]) * t;
-          const lb = bb[a] + (bb[c] - bb[a]) * t, rb = bb[b] + (bb[d] - bb[b]) * t;
+          const lr = (bra + (brc - bra) * t) * strength, rr = (brb + (brd - brb) * t) * strength;
+          const lg = (bga + (bgc - bga) * t) * strength, rg = (bgb + (bgd - bgb) * t) * strength;
+          const lb = (bba + (bbc - bba) * t) * strength, rb = (bbb + (bbd - bbb) * t) * strength;
           const row = y * w;
-          for (let x = px0; x <= px1; x++) {
-            const tx0 = (x + 0.5 - (i + 0.5) * S) / S;
-            const tx = tx0 < 0 ? 0 : tx0 > 1 ? 1 : tx0;
-            const ar = (lr + (rr - lr) * tx) * strength, ag = (lg + (rg - lg) * tx) * strength, ab = (lb + (rb - lb) * tx) * strength;
-            if (ar + ag + ab < 1) continue;
-            const idx = row + x, cc = buf32[idx];
-            const r = clamp8((cc & 255) + ar), g = clamp8(((cc >>> 8) & 255) + ag), bl = clamp8(((cc >>> 16) & 255) + ab);
-            buf32[idx] = ((255 << 24) | (bl << 16) | (g << 8) | r) >>> 0;
+          // Fast path when quad interior is unclipped in x (always true for i >= 0 && i < cw - 1).
+          const txStart = (px0 + 0.5 - cxOff) * invS;
+          const txEnd = (px1 + 0.5 - cxOff) * invS;
+          if (txStart >= 0 && txEnd <= 1) {
+            let ar = lr + (rr - lr) * txStart;
+            let ag = lg + (rg - lg) * txStart;
+            let ab = lb + (rb - lb) * txStart;
+            const dar = (rr - lr) * invS, dag = (rg - lg) * invS, dab = (rb - lb) * invS;
+            for (let x = px0; x <= px1; x++, ar += dar, ag += dag, ab += dab) {
+              if (ar + ag + ab < 1) continue;
+              const idx = row + x, cc = buf32[idx];
+              const rSum = (cc & 255) + ar, gSum = ((cc >>> 8) & 255) + ag, bSum = ((cc >>> 16) & 255) + ab;
+              const r = rSum >= 255 ? 255 : rSum | 0;
+              const g = gSum >= 255 ? 255 : gSum | 0;
+              const bl = bSum >= 255 ? 255 : bSum | 0;
+              buf32[idx] = ((255 << 24) | (bl << 16) | (g << 8) | r) >>> 0;
+            }
+          } else {
+            for (let x = px0; x <= px1; x++) {
+              const tx0 = (x + 0.5 - cxOff) * invS;
+              const tx = tx0 < 0 ? 0 : tx0 > 1 ? 1 : tx0;
+              const ar = lr + (rr - lr) * tx, ag = lg + (rg - lg) * tx, ab = lb + (rb - lb) * tx;
+              if (ar + ag + ab < 1) continue;
+              const idx = row + x, cc = buf32[idx];
+              const rSum = (cc & 255) + ar, gSum = ((cc >>> 8) & 255) + ag, bSum = ((cc >>> 16) & 255) + ab;
+              const r = rSum >= 255 ? 255 : rSum | 0;
+              const g = gSum >= 255 ? 255 : gSum | 0;
+              const bl = bSum >= 255 ? 255 : bSum | 0;
+              buf32[idx] = ((255 << 24) | (bl << 16) | (g << 8) | r) >>> 0;
+            }
           }
         }
       }

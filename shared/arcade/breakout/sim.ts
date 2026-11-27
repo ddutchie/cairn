@@ -345,7 +345,7 @@ export class BreakoutSim {
     this.t++;
     this.stateT++;
     this.camR += 0.12;
-    this.terrain.pump(Math.floor(this.camR) + this.H + CHUNK, 3);
+    this.terrain.pump(Math.floor(this.camR) + this.H + CHUNK, 6);
     if (this.freeze > 0) {
       this.freeze--;
       return;

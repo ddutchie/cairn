@@ -34,13 +34,6 @@ const FOG_MARGIN = 32;
 /** How much of the fog edge's width is dithered (1 = all of it). */
 const FOG_DITHER = 0.3;
 const BAYER_MIN = Math.min(...BAYER), BAYER_MAX = Math.max(...BAYER);
-
-const WEATHER: Record<BiomeName, { n: number; vx: number; vy: number; c: string[] }> = {
-  tropic: { n: 10, vx: 0.2, vy: 0.1, c: ["#fff2a0", "#86d94c"] },
-  desert: { n: 22, vx: 1.6, vy: 0.15, c: ["#efc98a", "#d9a866"] },
-  tundra: { n: 36, vx: 0.25, vy: 0.55, c: ["#ffffff", "#dfe9f4"] },
-  volcano: { n: 24, vx: 0.15, vy: -0.45, c: ["#ffb347", "#ef6a24", "#fff2a0"] },
-};
 const BIOME_LABEL: Record<BiomeName, string> = { tropic: "PALM", desert: "DUNE", tundra: "FROST", volcano: "EMBER" };
 const STORM_SZ = STORM_R * 2 + 1;
 
@@ -738,8 +731,6 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
       for (let ang = a0; ang <= a1; ang += 0.08) this.px(cx + 8 + Math.cos(ang) * r, ay + Math.sin(ang) * r * 0.6, "#ffffff", 2, 0.85);
     }
     for (const p of s.parts) this.px(p.x, p.y, p.c);
-    this.drawWeather(e.biome, L.horizon);
-    if (this.stormNear()) this.drawRain(L.horizon);
     // Late in the sea day: warm, then dusk.
     if (day > 0.6) this.rect(0, 0, W, H, "#ff9a4d", Math.min(0.14, (day - 0.6) * 0.5));
     if (day > 0.82) this.rect(0, 0, W, H, "#2a2050", Math.min(0.24, (day - 0.82) * 1.4));
@@ -787,45 +778,6 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const s = this.sim, b = s.boat;
     return s.storms.some((st) => Math.hypot(st.x - b.x, st.y - b.y) < st.r + 180);
   }
-
-  private drawRain(hor: number): void {
-    const t = this.sim.t, W = this.W, H = this.H;
-    this.rect(0, 0, W, H, INK, 0.12);
-    for (let i = 0; i < 46; i++) {
-      const sx = hash2(i, 11, 3) * (W + 30), sy = hash2(i, 12, 3) * H, sp = 3 + hash2(i, 13, 3) * 2;
-      const x = Math.round(((sx - t * sp * 0.4) % (W + 30) + W + 30) % (W + 30)), y = Math.round((sy + t * sp) % H);
-      if (y < hor - 60 && i % 3) continue;
-      for (let k = 0; k < 4; k++) this.px(x - (k >> 1), y + k, "#c7e4ff", 1, 0.45);
-    }
-  }
-
-
-
-
-
-
-
-
-
-
-
-  /** Stage effects: drifting snow, rising embers, blowing dust, or pollen. */
-  private drawWeather(biome: BiomeName, hor: number): void {
-    const t = this.sim.t, W = this.W, H = this.H, w = WEATHER[biome];
-    for (let i = 0; i < w.n; i++) {
-      const sx = hash2(i, 3, 5) * (W + 40), sy = hash2(i, 7, 5) * H, sp = 0.4 + hash2(i, 9, 5) * 0.8;
-      const x = Math.round(((sx + t * w.vx * sp) % (W + 40) + W + 40) % (W + 40)) - 20;
-      const y = Math.round((((sy + t * w.vy * sp) % H) + H) % H);
-      if (w.vy < 0 && y < hor - 40) continue;
-      this.px(x + Math.round(Math.sin(t * 0.03 + i) * 2), y, w.c[i % w.c.length], hash2(i, 1, 1) < 0.2 ? 2 : 1, 0.85);
-    }
-  }
-
-
-
-
-
-
 
   /** The fork's signboards, naming the linked notes each trail leads toward. */
   private drawForkSigns(e: Expedition, x: number, y: number): void {
@@ -880,15 +832,36 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.textC(s.inputMode === "pointer" ? "SAIL ESC" : "SAIL", sail.x + sail.w / 2, sail.y + 5, "#ffffff", 1, null);
   }
 
+  private parchmentImg: { key: string; img: Img } | null = null;
+
   private parchment(r: Rect): void {
-    this.rect(r.x + 2, r.y + 3, r.w, r.h, INK, 0.45);
-    this.rect(r.x, r.y, r.w, r.h, INK);
-    this.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, "#c9a06a");
-    this.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, "#efe6d0");
-    for (let i = 0; i < 18; i++) {
-      const x = r.x + 3 + ((i * 37) % (r.w - 6)), y = r.y + 15 + ((i * 23) % (r.h - 18));
-      this.px(x, y, "#e2d4b4");
+    const key = `${r.w}x${r.h}`;
+    if (!this.parchmentImg || this.parchmentImg.key !== key) {
+      const w = r.w, h = r.h;
+      const px = new Uint8Array(w * h * 4);
+      const buf = new Uint32Array(px.buffer);
+      const pack = (hex: string) => {
+        const [cr, cg, cb] = rgb(hex);
+        return ((255 << 24) | (cb << 16) | (cg << 8) | cr) >>> 0;
+      };
+      const cInk = pack(INK), cTrim = pack("#c9a06a"), cPaper = pack("#efe6d0"), cSpeck = pack("#e2d4b4");
+      buf.fill(cInk);
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * w;
+        buf[row + 1] = cTrim;
+        buf[row + w - 2] = cTrim;
+        const inner = y === 1 || y === h - 2 ? cTrim : cPaper;
+        buf.fill(inner, row + 2, row + w - 2);
+      }
+      for (let i = 0; i < 18; i++) {
+        const x = 3 + ((i * 37) % Math.max(1, w - 6));
+        const y = 15 + ((i * 23) % Math.max(1, h - 18));
+        if (x < w - 2 && y < h - 2) buf[y * w + x] = cSpeck;
+      }
+      this.parchmentImg = { key, img: this.makeImage(w, h, px) };
     }
+    this.rect(r.x + 2, r.y + 3, r.w, r.h, INK, 0.45);
+    this.image(this.parchmentImg.img, r.x, r.y);
   }
 
   private renderCard(L: ExploreLayout, e: Expedition): void {

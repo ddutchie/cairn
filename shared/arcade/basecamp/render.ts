@@ -33,12 +33,14 @@ import {
   type ClockPhase,
 } from "./sim";
 
-function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const vx = bx - ax, vy = by - ay;
-  const len2 = vx * vx + vy * vy;
-  if (len2 === 0) return Math.hypot(px - ax, py - ay);
-  const t = clamp(((px - ax) * vx + (py - ay) * vy) / len2, 0, 1);
-  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+function dist2ToSegment(px: number, py: number, ax: number, ay: number, vx: number, vy: number, invLen2: number): number {
+  const dx = px - ax, dy = py - ay;
+  if (invLen2 === 0) return dx * dx + dy * dy;
+  let t = (dx * vx + dy * vy) * invLen2;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const rx = dx - t * vx, ry = dy - t * vy;
+  return rx * rx + ry * ry;
 }
 
 function setPx(buf: Uint8Array, i: number, c: [number, number, number]): void {
@@ -94,6 +96,8 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
   private readonly settlers = new Map<string, AtlasHandle<Img>>();
   private groundImg: Img | null = null;
   private groundKey = "";
+  private darkBuf = new Uint8Array(0);
+  private darkBuf32 = new Uint32Array(0);
 
   constructor(backend: PixelBackend<Img, Frame>, sim: BasecampSim) {
     super(backend, sim.W, sim.H);
@@ -165,80 +169,110 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     const sluiceOutY = s.sluicePos.y + 34;
     const pondFeedX = s.pondPos.x - 56;
     const pondFeedY = s.pondPos.y - 44;
-    const creekAt = (x: number, y: number): number => Math.min(
-      distToSegment(x, y, sluiceEntryX, sluiceEntryY, s.sluicePos.x, s.sluicePos.y),
-      distToSegment(x, y, s.sluicePos.x, s.sluicePos.y, sluiceOutX, sluiceOutY),
-      distToSegment(x, y, pondFeedX, pondFeedY, s.pondPos.x - 16, s.pondPos.y - 12),
-    );
+    const mkSeg = (ax: number, ay: number, bx: number, by: number) => {
+      const vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+      return {
+        ax, ay, vx, vy, invLen2: l2 === 0 ? 0 : 1 / l2,
+        minX: (ax < bx ? ax : bx) - 10, maxX: (ax > bx ? ax : bx) + 10,
+        minY: (ay < by ? ay : by) - 10, maxY: (ay > by ? ay : by) + 10,
+      };
+    };
+    const c0 = mkSeg(sluiceEntryX, sluiceEntryY, s.sluicePos.x, s.sluicePos.y);
+    const c1 = mkSeg(s.sluicePos.x, s.sluicePos.y, sluiceOutX, sluiceOutY);
+    const c2 = mkSeg(pondFeedX, pondFeedY, s.pondPos.x - 16, s.pondPos.y - 12);
+    const creekAt2 = (x: number, y: number): number => {
+      const d0 = dist2ToSegment(x, y, c0.ax, c0.ay, c0.vx, c0.vy, c0.invLen2);
+      const d1 = dist2ToSegment(x, y, c1.ax, c1.ay, c1.vx, c1.vy, c1.invLen2);
+      const d2 = dist2ToSegment(x, y, c2.ax, c2.ay, c2.vx, c2.vy, c2.invLen2);
+      return d0 < d1 ? (d0 < d2 ? d0 : d2) : (d1 < d2 ? d1 : d2);
+    };
 
-    const paths: [number, number, number, number][] = [
-      [s.plazaPos.x, s.plazaPos.y, s.cairnPos.x, s.cairnPos.y + 10],
-      [s.plazaPos.x, s.plazaPos.y, s.sluicePos.x + 8, s.sluicePos.y + 8],
-      [s.plazaPos.x, s.plazaPos.y, s.bellPos.x - 10, s.bellPos.y + 4],
-      [s.plazaPos.x, s.plazaPos.y, s.radioPos.x + 12, s.radioPos.y - 8],
-      [s.plazaPos.x, s.plazaPos.y, s.pondPos.x - 24, s.pondPos.y - 18],
-      ...s.lodges.map((l): [number, number, number, number] => [s.plazaPos.x, s.plazaPos.y, l.x, l.y]),
+    const paths = [
+      mkSeg(s.plazaPos.x, s.plazaPos.y, s.cairnPos.x, s.cairnPos.y + 10),
+      mkSeg(s.plazaPos.x, s.plazaPos.y, s.sluicePos.x + 8, s.sluicePos.y + 8),
+      mkSeg(s.plazaPos.x, s.plazaPos.y, s.bellPos.x - 10, s.bellPos.y + 4),
+      mkSeg(s.plazaPos.x, s.plazaPos.y, s.radioPos.x + 12, s.radioPos.y - 8),
+      mkSeg(s.plazaPos.x, s.plazaPos.y, s.pondPos.x - 24, s.pondPos.y - 18),
+      ...s.lodges.map((l) => mkSeg(s.plazaPos.x, s.plazaPos.y, l.x, l.y)),
     ];
 
+    const px = s.plazaPos.x, py = s.plazaPos.y;
+    const rx = s.radioPos.x, ry = s.radioPos.y;
+    const cx = s.cairnPos.x, cy = s.cairnPos.y;
+    const bx = s.bellPos.x, by = s.bellPos.y;
+
     for (let y = 0; y < H; y++) {
+      const inUpperCreekY = y > sluiceEntryY - 14 && y < sluiceOutY + 14;
+      const inLowerCreekY = y > pondFeedY - 14 && y < s.pondPos.y + 4;
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4;
         const n = noise.at(x * 0.045, y * 0.045);
         const grain = hash2(x, y, 17);
 
-        const inUpperCreekBox = x < sluiceOutX + 18 && y > sluiceEntryY - 14 && y < sluiceOutY + 14;
-        const inLowerCreekBox = x > pondFeedX - 14 && x < s.pondPos.x + 4 && y > pondFeedY - 14 && y < s.pondPos.y + 4;
-        const creekD = inUpperCreekBox || inLowerCreekBox ? creekAt(x, y) : 99;
-        if (creekD < 8.5) {
+        const inUpperCreekBox = inUpperCreekY && x < sluiceOutX + 18;
+        const inLowerCreekBox = inLowerCreekY && x > pondFeedX - 14 && x < s.pondPos.x + 4;
+        const creekD2 = inUpperCreekBox || inLowerCreekBox ? creekAt2(x, y) : 9801;
+        if (creekD2 < 72.25) {
           let down = 0;
-          while (down < 7 && creekAt(x, y - down - 1) < 8.5) down++;
+          while (down < 7 && creekAt2(x, y - down - 1) < 72.25) down++;
           if (down < 3) setPx(buf, i, down === 0 ? earthTop : earthWall);
           else if (down < 6) setPx(buf, i, creekBank);
           else setPx(buf, i, grain < 0.35 ? creekB : creekA);
           continue;
         }
-        if (creekD < 10.5) {
-          const southLip = creekAt(x, y - 3) < 8.5;
+        if (creekD2 < 110.25) {
+          const southLip = creekAt2(x, y - 3) < 72.25;
           setPx(buf, i, southLip ? (grain < 0.5 ? lipLight : grassB) : grain < 0.45 ? stoneA : grassC);
           continue;
         }
 
-        const hd = Math.hypot(x - s.plazaPos.x, y - s.plazaPos.y);
-        if (hd < 28) {
-          const ring = hd > 19 && hd < 25;
+        const pdx = x - px, pdy = y - py, hd2 = pdx * pdx + pdy * pdy;
+        if (hd2 < 784) {
+          const ring = hd2 > 361 && hd2 < 625;
           setPx(buf, i, ring ? ((x + y) % 3 === 0 ? cobbleA : stoneA) : grain < 0.28 ? pathB : pathA);
           continue;
         }
 
-        if (Math.hypot(x - s.radioPos.x, y - s.radioPos.y) < 18) {
+        const rdx = x - rx, rdy = y - ry;
+        if (rdx * rdx + rdy * rdy < 324) {
           setPx(buf, i, (x + y) % 5 === 0 ? flagDark : stoneA);
           continue;
         }
 
-        const cd = Math.hypot(x - s.cairnPos.x, y - s.cairnPos.y);
+        const cdx = x - cx, cdy = y - cy, cd2 = cdx * cdx + cdy * cdy;
         const plateauR = 26 + (n - 0.5) * 8;
-        if (cd < plateauR) {
-          const onStairs = Math.abs(x - s.cairnPos.x) <= 5 && y > s.cairnPos.y + 14;
-          const onRiser = y > s.cairnPos.y + 16 && !onStairs;
+        if (cd2 < plateauR * plateauR) {
+          const onStairs = Math.abs(cdx) <= 5 && y > cy + 14;
+          const onRiser = y > cy + 16 && !onStairs;
           setPx(buf, i, onStairs ? (y % 3 === 0 ? cobbleA : stair) : onRiser ? riser : stoneA);
           continue;
         }
-        if (Math.hypot(x - s.cairnPos.x, y - (s.cairnPos.y + 4)) < plateauR && y > s.cairnPos.y + 18) {
-          setPx(buf, i, plateauShadow);
-          continue;
+        if (y > cy + 18) {
+          const sdy = y - (cy + 4);
+          if (cdx * cdx + sdy * sdy < plateauR * plateauR) {
+            setPx(buf, i, plateauShadow);
+            continue;
+          }
         }
 
-        const pathR = 6.5 + (n - 0.5) * 3.5;
-        const onPath = paths.some(([ax, ay, bx, by]) =>
-          x >= Math.min(ax, bx) - 10 && x <= Math.max(ax, bx) + 10 && y >= Math.min(ay, by) - 10 && y <= Math.max(ay, by) + 10 &&
-          distToSegment(x, y, ax, ay, bx, by) < pathR);
+        const pathR = 6.5 + (n - 0.5) * 3.5, pathR2 = pathR * pathR;
+        let onPath = false;
+        for (let p = 0; p < paths.length; p++) {
+          const sg = paths[p];
+          if (x >= sg.minX && x <= sg.maxX && y >= sg.minY && y <= sg.maxY &&
+            dist2ToSegment(x, y, sg.ax, sg.ay, sg.vx, sg.vy, sg.invLen2) < pathR2) {
+            onPath = true;
+            break;
+          }
+        }
         if (onPath) {
           setPx(buf, i, grain < 0.28 ? pathB : pathA);
           continue;
         }
 
         const forestEdge = x < 48 || x > W - 48 || y < 44 || y > H - 44;
-        const nearBell = Math.hypot(x - s.bellPos.x, y - s.bellPos.y) < 34;
+        const bdx = x - bx, bdy = y - by;
+        const nearBell = bdx * bdx + bdy * bdy < 1156;
         if (forestEdge || n < 0.38) {
           setPx(buf, i, grain < 0.14 ? grassA : grassC);
         } else if (nearBell && grain > 0.88) {
@@ -334,6 +368,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     // Y-sorted renderables
     const items: { y: number; draw: () => void }[] = [];
     const addProp = (y: number, draw: () => void) => items.push({ y, draw });
+    const onScreen = (sx: number, sy: number, pad = 32) => sx >= -pad && sx <= W + pad && sy >= -pad && sy <= H + pad;
 
     for (const tr of s.trees) {
       const sx = tr.x - cx0, sy = tr.y - cy0;
@@ -348,6 +383,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     for (const b of s.brambles) {
       if (b.cleared) continue;
       const sx = b.x - cx0, sy = b.y - cy0;
+      if (!onScreen(sx, sy, 20)) continue;
       addProp(b.y, () => {
         this.shadow(this.bramble, sx, sy, 0, 2, 2, 0.35);
         this.stack(this.bramble, sx, sy, Math.sin(s.t * 0.04 + b.x) * 0.05);
@@ -357,8 +393,9 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     for (const l of s.lodges) {
       const triple = this.lodges.get(l.id);
       if (!triple) continue;
-      const atlas = triple[l.level - 1];
       const sx = l.x - cx0, sy = l.y - cy0;
+      if (!onScreen(sx, sy, 36)) continue;
+      const atlas = triple[l.level - 1];
       addProp(l.y, () => {
         this.shadow(atlas, sx, sy, 0, 2, 3, 0.36);
         this.stack(atlas, sx, sy, 0, { outline: true });
@@ -376,33 +413,34 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       const atlas = this.settlers.get(st.lodgeId);
       if (!atlas) continue;
       const sx = st.x - cx0, sy = st.y - cy0;
+      if (!onScreen(sx, sy, 18)) continue;
       addProp(st.y, () => {
         this.shadow(atlas, sx, sy, st.a, 1, 2, 0.3);
         this.stack(atlas, sx, sy + Math.sin(s.t * 0.16 + st.homeX) * 0.7, st.a);
       });
     }
 
-    addProp(s.sundialPos.y, () => {
+    if (onScreen(s.sundialPos.x - cx0, s.sundialPos.y - cy0, 24)) addProp(s.sundialPos.y, () => {
       const sx = s.sundialPos.x - cx0, sy = s.sundialPos.y - cy0;
       this.shadow(this.sundial, sx, sy, 0, 1, 2, 0.32);
       this.stack(this.sundial, sx, sy, 0);
     });
 
-    addProp(s.sluicePos.y, () => {
+    if (onScreen(s.sluicePos.x - cx0, s.sluicePos.y - cy0, 28)) addProp(s.sluicePos.y, () => {
       const sx = s.sluicePos.x - cx0, sy = s.sluicePos.y - cy0;
       this.shadow(this.sluice, sx, sy, 0, 2, 2, 0.35);
       this.stack(this.sluice, sx, sy, s.sluiceOpen ? 0.12 : 0);
       if (s.sluiceOpen) this.circle(sx, sy - 12, 2.5, "#47a3e6", 0.9);
     });
 
-    addProp(s.bellPos.y, () => {
+    if (onScreen(s.bellPos.x - cx0, s.bellPos.y - cy0, 28)) addProp(s.bellPos.y, () => {
       const sx = s.bellPos.x - cx0, sy = s.bellPos.y - cy0;
       const swing = s.bellCooldown > 0 ? Math.sin(s.bellCooldown * 0.7) * 0.22 : 0;
       this.shadow(this.bell, sx, sy, swing, 2, 3, 0.35);
       this.stack(this.bell, sx, sy, swing);
     });
 
-    addProp(s.radioPos.y, () => {
+    if (onScreen(s.radioPos.x - cx0, s.radioPos.y - cy0, 28)) addProp(s.radioPos.y, () => {
       const sx = s.radioPos.x - cx0, sy = s.radioPos.y - cy0;
       this.shadow(this.radio, sx, sy, 0, 2, 3, 0.35);
       this.stack(this.radio, sx, sy, 0);
@@ -411,7 +449,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       }
     });
 
-    addProp(s.cairnPos.y, () => {
+    if (onScreen(s.cairnPos.x - cx0, s.cairnPos.y - cy0, 32)) addProp(s.cairnPos.y, () => {
       const sx = s.cairnPos.x - cx0, sy = s.cairnPos.y - cy0;
       this.shadow(this.cairn, sx, sy, 0, 2, 3, 0.38);
       this.stack(this.cairn, sx, sy, 0);
@@ -420,7 +458,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       }
     });
 
-    if (s.causewayOpen && !s.chestOpened) {
+    if (s.causewayOpen && !s.chestOpened && onScreen(s.chestPos.x - cx0, s.chestPos.y - cy0, 20)) {
       addProp(s.chestPos.y, () => {
         const sx = s.chestPos.x - cx0, sy = s.chestPos.y - cy0;
         this.shadow(this.chest, sx, sy, 0, 2, 2, 0.35);
@@ -429,7 +467,9 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     }
 
     for (const p of s.pickups) {
-      const sx = p.x - cx0, sy = p.y - cy0 + Math.sin(p.bob) * 1.6;
+      const sx = p.x - cx0;
+      if (sx < -16 || sx > W + 16 || p.y - cy0 < -16 || p.y - cy0 > H + 16) continue;
+      const sy = p.y - cy0 + Math.sin(p.bob) * 1.6;
       const atlas = p.kind === "spark" ? this.spark : this.timber;
       addProp(p.y, () => {
         this.shadow(atlas, sx, p.y - cy0 + 2, s.t * 0.03, 1, 2, 0.3);
@@ -437,7 +477,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       });
     }
 
-    addProp(s.plazaPos.y, () => {
+    if (onScreen(s.plazaPos.x - cx0, s.plazaPos.y - cy0, 28)) addProp(s.plazaPos.y, () => {
       const sx = s.plazaPos.x - cx0, sy = s.plazaPos.y - cy0;
       this.shadow(this.hearth, sx, sy, 0, 2, 2, 0.35);
       this.stack(this.hearth, sx, sy, 0);
@@ -478,6 +518,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     const warm = 0.08 + depth * 0.3;
     const drawGlow = (wx: number, wy: number, r: number, col = "#ffb347") => {
       const gx = wx - cx0, gy = wy - cy0;
+      if (gx < -r || gx > W + r || gy < -r || gy > H + r) return;
       this.circle(gx, gy, r, col, warm * 0.45);
       this.circle(gx, gy, r * 0.55, "#fff2a0", warm * 0.35);
     };
@@ -490,6 +531,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     if (depth > 0.01) {
       for (const l of s.lodges) {
         const lx = l.x - cx0, ly = l.y - cy0 + 3;
+        if (lx < -12 || lx > W + 12 || ly < -12 || ly > H + 12) continue;
         this.circle(lx, ly, 9, "#ffb347", depth * 0.16);
         this.circle(lx, ly, 4, "#ffd98a", depth * 0.3);
         this.rect(lx - 1, ly - 1, 2, 3, "#fff2a0", depth);
@@ -639,28 +681,37 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
   private drawDarkness(cx0: number, cy0: number, lights: [number, number, number][], max: number): void {
     const W = this.W, H = this.H;
     const cols = Math.ceil(W / DARK_CELL), rows = Math.ceil(H / DARK_CELL);
+    const need = cols * rows;
+    if (this.darkBuf32.length !== need) {
+      this.darkBuf = new Uint8Array(need * 4);
+      this.darkBuf32 = new Uint32Array(this.darkBuf.buffer);
+    }
+    const buf32 = this.darkBuf32;
+    const nLights = lights.length;
+    const maxA = (255 * max) / DARK_STEPS;
     for (let r = 0; r < rows; r++) {
-      const wy = cy0 + r * DARK_CELL + DARK_CELL / 2;
-      let runStart = 0, runLevel = -1;
-      for (let c = 0; c <= cols; c++) {
-        let level = runLevel;
-        if (c < cols) {
-          const wx = cx0 + c * DARK_CELL + DARK_CELL / 2;
-          let lit = 0;
-          for (const [lx, ly, lr] of lights) {
-            const d = Math.hypot(wx - lx, wy - ly);
-            if (d < lr) lit = Math.max(lit, 1 - (d / lr) * (d / lr));
+      const wy = cy0 + r * DARK_CELL + DARK_CELL * 0.5;
+      const row = r * cols;
+      for (let c = 0; c < cols; c++) {
+        const wx = cx0 + c * DARK_CELL + DARK_CELL * 0.5;
+        let lit = 0;
+        for (let i = 0; i < nLights; i++) {
+          const l = lights[i], lr = l[2];
+          const dx = wx - l[0], dy = wy - l[1], d2 = dx * dx + dy * dy;
+          if (d2 < lr * lr) {
+            const v = 1 - d2 / (lr * lr);
+            if (v > lit) lit = v;
           }
-          level = Math.round((1 - lit) * DARK_STEPS);
         }
-        if (c === cols || level !== runLevel) {
-          if (runLevel > 0 && c > runStart) {
-            this.rect(runStart * DARK_CELL, r * DARK_CELL, (c - runStart) * DARK_CELL, DARK_CELL, "#101a55", (runLevel / DARK_STEPS) * max);
-          }
-          runStart = c;
-          runLevel = level;
-        }
+        const level = Math.round((1 - lit) * DARK_STEPS);
+        buf32[row + c] = level > 0 ? (((Math.round(level * maxA) & 255) << 24) | 0x551a10) >>> 0 : 0;
       }
+    }
+    if (this.surface.drawRGBA) {
+      this.surface.drawRGBA(cols, rows, this.darkBuf, 0, 0, cols * DARK_CELL, rows * DARK_CELL);
+    } else {
+      const img = this.makeImage(cols, rows, this.darkBuf);
+      this.imageRect(img, 0, 0, cols, rows, 0, 0, cols * DARK_CELL, rows * DARK_CELL);
     }
   }
 

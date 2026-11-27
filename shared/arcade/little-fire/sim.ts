@@ -23,9 +23,11 @@ import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
+import { BAKE_R, WORLD_SCALE as WS } from "./ground";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
-export const WORLD_R = 760;
+/** World radius; the layout is spread by `WORLD_SCALE` (see ground.ts). */
+export const WORLD_R = BAKE_R;
 /** One full day-night cycle: 90 seconds at 60 Hz (58s day/dusk, 32s night). */
 export const CYCLE_FRAMES = 5400;
 export const DUSK_FRAC = 0.56;
@@ -437,8 +439,8 @@ export class LittleFireSim {
   riverCenterY(x: number): number {
     return (
       this.riverBaseY +
-      Math.sin(x * 0.0085 + this.riverPhase1) * this.riverAmp1 +
-      Math.cos(x * 0.004 + this.riverPhase2) * this.riverAmp2
+      Math.sin((x * 0.0085) / WS + this.riverPhase1) * this.riverAmp1 +
+      Math.cos((x * 0.004) / WS + this.riverPhase2) * this.riverAmp2
     );
   }
 
@@ -454,10 +456,10 @@ export class LittleFireSim {
   zoneAt(x: number, y: number): TerrainZone {
     if (Math.hypot(x, y) < 62) return "clearing";
     const z = this.zoneCenters;
-    if (Math.hypot(x - z.cavern.x, y - z.cavern.y) < 125) return "cavern";
-    if (Math.hypot(x - z.crags.x, y - z.crags.y) < 125) return "crags";
-    if (Math.hypot(x - z.ruins.x, y - z.ruins.y) < 115) return "ruins";
-    if (Math.hypot(x - z.hollow.x, y - z.hollow.y) < 115) return "hollow";
+    if (Math.hypot(x - z.cavern.x, y - z.cavern.y) < 125 * WS) return "cavern";
+    if (Math.hypot(x - z.crags.x, y - z.crags.y) < 125 * WS) return "crags";
+    if (Math.hypot(x - z.ruins.x, y - z.ruins.y) < 115 * WS) return "ruins";
+    if (Math.hypot(x - z.hollow.x, y - z.hollow.y) < 115 * WS) return "hollow";
     return "woods";
   }
 
@@ -516,20 +518,20 @@ export class LittleFireSim {
 
     const zc = this.zoneCenters;
     const dCav = Math.hypot(x - zc.cavern.x, y - zc.cavern.y);
-    if (dCav < 130) {
-      if (dCav < 70) h = 1.5;
-      else if (dCav < 105 && y > zc.cavern.y) h += 16 * (1 - Math.abs(dCav - 88) / 20);
+    if (dCav < 130 * WS) {
+      if (dCav < 70 * WS) h = 1.5;
+      else if (dCav < 105 * WS && y > zc.cavern.y) h += 16 * (1 - Math.abs(dCav - 88 * WS) / (20 * WS));
     }
 
     const dCrag = Math.hypot(x - zc.crags.x, y - zc.crags.y);
-    if (dCrag < 120) {
-      const k = clamp(1 - dCrag / 120, 0, 1);
+    if (dCrag < 120 * WS) {
+      const k = clamp(1 - dCrag / (120 * WS), 0, 1);
       h += Math.round(k * 3) * 4.5;
     }
 
     const dHol = Math.hypot(x - zc.hollow.x, y - zc.hollow.y);
-    if (dHol < 105) {
-      const k = clamp(1 - dHol / 105, 0, 1);
+    if (dHol < 105 * WS) {
+      const k = clamp(1 - dHol / (105 * WS), 0, 1);
       h = Math.max(0.5, h - k * 7);
     }
 
@@ -561,15 +563,15 @@ export class LittleFireSim {
     this.scorches = [];
 
     // Seeded river geometry per workspace
-    this.riverBaseY = 152 + Math.round(this.rand() * 26);
+    this.riverBaseY = Math.round((152 + this.rand() * 26) * WS);
     this.riverPhase1 = (this.rand() - 0.5) * 2.2;
     this.riverPhase2 = (this.rand() - 0.5) * 2.2;
-    this.riverAmp1 = 34 + this.rand() * 18;
-    this.riverAmp2 = 14 + this.rand() * 12;
+    this.riverAmp1 = (34 + this.rand() * 18) * WS;
+    this.riverAmp2 = (14 + this.rand() * 12) * WS;
 
     // 1. Arched wooden bridges driven by active projects (2..4 crossings)
     const bridgeCount = clamp(this.projects.length, 2, 4);
-    const bridgeAnchors = bridgeCount === 2 ? [-120, 120] : bridgeCount === 3 ? [-170, 0, 170] : [-210, -70, 70, 210];
+    const bridgeAnchors = (bridgeCount === 2 ? [-120, 120] : bridgeCount === 3 ? [-170, 0, 170] : [-210, -70, 70, 210]).map((v) => v * WS);
     bridgeAnchors.forEach((baseX, i) => {
       const bx = Math.round(baseX + (this.rand() - 0.5) * 30);
       const by = this.riverCenterY(bx);
@@ -589,14 +591,15 @@ export class LittleFireSim {
 
     // 2. Seeded Biome Quadrant Camps + Wanderer NPCs carrying workspace note lore
     const j = (mag: number) => Math.round((this.rand() * 2 - 1) * mag);
-    const cavX = -210 + j(24);
-    const cavY = Math.max(300 + j(18), Math.round(this.riverCenterY(cavX) + this.riverHalfWidth(cavX) + 92));
-    const cragX = 220 + j(24);
-    const cragY = Math.max(305 + j(18), Math.round(this.riverCenterY(cragX) + this.riverHalfWidth(cragX) + 92));
-    const ruinX = -215 + j(24);
-    const ruinY = Math.min(-185 + j(20), Math.round(this.riverCenterY(ruinX) - this.riverHalfWidth(ruinX) - 96));
-    const holX = 210 + j(24);
-    const holY = Math.min(-180 + j(20), Math.round(this.riverCenterY(holX) - this.riverHalfWidth(holX) - 96));
+    // Camp sites spread with the world (WS); the gap from the river stays walkable.
+    const cavX = Math.round((-210 + j(24)) * WS);
+    const cavY = Math.max(Math.round((300 + j(18)) * WS), Math.round(this.riverCenterY(cavX) + this.riverHalfWidth(cavX) + 92 * WS));
+    const cragX = Math.round((220 + j(24)) * WS);
+    const cragY = Math.max(Math.round((305 + j(18)) * WS), Math.round(this.riverCenterY(cragX) + this.riverHalfWidth(cragX) + 92 * WS));
+    const ruinX = Math.round((-215 + j(24)) * WS);
+    const ruinY = Math.min(Math.round((-185 + j(20)) * WS), Math.round(this.riverCenterY(ruinX) - this.riverHalfWidth(ruinX) - 96 * WS));
+    const holX = Math.round((210 + j(24)) * WS);
+    const holY = Math.min(Math.round((-180 + j(20)) * WS), Math.round(this.riverCenterY(holX) - this.riverHalfWidth(holX) - 96 * WS));
 
     this.zoneCenters = {
       cavern: { x: cavX, y: cavY + 12 },
@@ -772,8 +775,8 @@ export class LittleFireSim {
     const zc = this.zoneCenters;
     this.rocks.push({
       x: zc.cavern.x,
-      y: zc.cavern.y + 32,
-      z: this.groundHeight(zc.cavern.x, zc.cavern.y + 32),
+      y: zc.cavern.y + 32 * WS,
+      z: this.groundHeight(zc.cavern.x, zc.cavern.y + 32 * WS),
       kind: "cavern-arch",
       variant: 0,
       scale: 1.35,
@@ -785,7 +788,7 @@ export class LittleFireSim {
       [-42, -16, 0.85],
       [38, -12, 0.9],
     ] as const) {
-      const rx = zc.cavern.x + ox, ry = zc.cavern.y + oy;
+      const rx = zc.cavern.x + ox * WS, ry = zc.cavern.y + oy * WS;
       this.rocks.push({
         x: rx,
         y: ry,
@@ -800,8 +803,8 @@ export class LittleFireSim {
     // Amber Crags cliff ring
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * Math.PI * 1.35 - 0.3;
-      const rx = Math.round(zc.crags.x + Math.cos(a) * 58);
-      const ry = Math.round(zc.crags.y + Math.sin(a) * 52);
+      const rx = Math.round(zc.crags.x + Math.cos(a) * 58 * WS);
+      const ry = Math.round(zc.crags.y + Math.sin(a) * 52 * WS);
       this.rocks.push({
         x: rx,
         y: ry,
@@ -816,8 +819,8 @@ export class LittleFireSim {
     // Ancient Stone Ruins pillars
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.4;
-      const rx = Math.round(zc.ruins.x + Math.cos(a) * 44);
-      const ry = Math.round(zc.ruins.y + Math.sin(a) * 44);
+      const rx = Math.round(zc.ruins.x + Math.cos(a) * 44 * WS);
+      const ry = Math.round(zc.ruins.y + Math.sin(a) * 44 * WS);
       this.rocks.push({
         x: rx,
         y: ry,
@@ -832,8 +835,8 @@ export class LittleFireSim {
     // Peat Hollow crystal & mushroom ring
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      const rx = Math.round(zc.hollow.x + Math.cos(a) * 42);
-      const ry = Math.round(zc.hollow.y + Math.sin(a) * 42);
+      const rx = Math.round(zc.hollow.x + Math.cos(a) * 42 * WS);
+      const ry = Math.round(zc.hollow.y + Math.sin(a) * 42 * WS);
       this.rocks.push({
         x: rx,
         y: ry,
@@ -847,9 +850,10 @@ export class LittleFireSim {
 
     // 4. Scatter trees in three distance rings, keeping clear of NPC camps and landmarks
     const specs: { count: number; rMin: number; rMax: number; ring: 0 | 1 | 2 }[] = [
-      { count: 16, rMin: 74, rMax: 170, ring: 0 },
-      { count: 38, rMin: 172, rMax: 350, ring: 1 },
-      { count: 64, rMin: 352, rMax: 670, ring: 2 },
+      // Rings spread with the world; counts grow with the area so density holds.
+      { count: 16, rMin: 74, rMax: 170 * WS, ring: 0 },
+      { count: Math.round(38 * WS * WS), rMin: 172 * WS, rMax: 350 * WS, ring: 1 },
+      { count: Math.round(64 * WS * WS), rMin: 352 * WS, rMax: 670 * WS, ring: 2 },
     ];
 
     let treeId = 1;
@@ -896,9 +900,9 @@ export class LittleFireSim {
     }
 
     // 5. General boulders & flower clumps
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < Math.round(80 * WS * WS); i++) {
       const a = this.rand() * Math.PI * 2;
-      const r = 46 + this.rand() * 580;
+      const r = 46 + this.rand() * 580 * WS;
       const x = Math.round(Math.cos(a) * r);
       const y = Math.round(Math.sin(a) * r);
       const ry = this.riverCenterY(x);

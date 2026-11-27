@@ -49,6 +49,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private ctx: CanvasRenderingContext2D;
   private readonly tintedFonts = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
   private readonly tintScratch = mkCanvas(1, 1);
+  private rgbaScratch: HTMLCanvasElement | null = null;
+  private rgbaCtx: CanvasRenderingContext2D | null = null;
+  private rgbaImg: ImageData | null = null;
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number) {
     this.canvas = canvas;
@@ -147,6 +150,20 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
     this.ctx.globalAlpha = alpha;
     this.ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    this.ctx.globalAlpha = 1;
+  }
+
+  drawRGBA(w: number, h: number, rgba: Uint8Array, dx: number, dy: number, dw: number, dh: number, alpha = 1): void {
+    if (w <= 0 || h <= 0 || dw <= 0 || dh <= 0) return;
+    if (!this.rgbaScratch || this.rgbaScratch.width !== w || this.rgbaScratch.height !== h) {
+      this.rgbaScratch = mkCanvas(w, h);
+      this.rgbaCtx = this.rgbaScratch.getContext("2d")!;
+      this.rgbaImg = this.rgbaCtx.createImageData(w, h);
+    }
+    this.rgbaImg!.data.set(rgba);
+    this.rgbaCtx!.putImageData(this.rgbaImg!, 0, 0);
+    this.ctx.globalAlpha = alpha;
+    this.ctx.drawImage(this.rgbaScratch, 0, 0, w, h, dx, dy, dw, dh);
     this.ctx.globalAlpha = 1;
   }
 

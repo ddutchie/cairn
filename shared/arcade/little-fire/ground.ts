@@ -14,8 +14,14 @@ import type { TerrainZone } from "./sim";
 
 /** Bake resolution in world units; the world spans ±BAKE_R. */
 export const BAKE_CELL = 20;
-export const BAKE_R = 760;
-export const BAKE_N = (BAKE_R * 2) / BAKE_CELL; // 76
+/**
+ * How much bigger the world is than its original 760-unit layout (camps, zones,
+ * river bends and forest rings all spread by this). The bake covers the
+ * whole world, so it lives here and the sim takes `WORLD_R` from it.
+ */
+export const WORLD_SCALE = 1000 / 760;
+export const BAKE_R = 1000;
+export const BAKE_N = (BAKE_R * 2) / BAKE_CELL; // 100
 
 /** Static world view the bake needs. LittleFireSim satisfies this structurally. */
 export interface BakedGroundSource {

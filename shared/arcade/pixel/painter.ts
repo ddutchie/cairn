@@ -40,6 +40,7 @@ export interface PixelSurface<Img = unknown, Frame = unknown> {
   drawLine(x1: number, y1: number, x2: number, y2: number, color: string, alpha?: number): void;
   drawImage(img: Img, x: number, y: number, alpha?: number): void;
   drawImageRect(img: Img, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number, alpha?: number): void;
+  drawRGBA?(w: number, h: number, rgba: Uint8Array, dx: number, dy: number, dw: number, dh: number, alpha?: number): void;
   drawTintedImage(img: Img, x: number, y: number, color: string, alpha?: number): void;
   drawSprite(img: Img, sx: number, sy: number, w: number, h: number, tx: number, ty: number, ang: number, alpha?: number): void;
   drawStack(atlas: AtlasHandle<Img>, tx: number, ty: number, ang: number, opts?: StackOptions): void;
@@ -142,6 +143,10 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
     }
   }
   protected blitFB(fb: Framebuffer3D, alpha = 1): void {
+    if (this.surface.drawRGBA) {
+      this.surface.drawRGBA(fb.w, fb.h, fb.rgba, 0, 0, this.W, this.H, alpha);
+      return;
+    }
     const img = this.makeImage(fb.w, fb.h, fb.rgba);
     this.imageRect(img, 0, 0, fb.w, fb.h, 0, 0, this.W, this.H, alpha);
   }

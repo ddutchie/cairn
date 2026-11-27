@@ -8,6 +8,7 @@ import { isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results"
 import { useRouter } from "expo-router";
 import { AppState, PanResponder, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
 import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
+import { useSharedValue, type SharedValue } from "react-native-reanimated";
 import { getMeta, setMeta } from "@/db";
 import { useModalOpenHaptic } from "@/haptics";
 import { hudFromInsets, type PixelHud } from "@/games/pixel/hud";
@@ -141,7 +142,9 @@ function Host<E extends string>({
   const game = holder.game;
   game.calm = motion.reduced;
 
-  const [frame, setFrame] = useState<SkImage | null>(null);
+  const frame = useSharedValue<SkImage | null>(null);
+  const sizeKeyRef = useRef(sizeKey);
+  sizeKeyRef.current = sizeKey;
   const [results, setResults] = useState<ClearedTask[] | null>(null);
   const router = useRouter();
   useEffect(() => releaseArcadeSounds, []);
@@ -163,10 +166,14 @@ function Host<E extends string>({
 
   useEffect(() => {
     let raf = 0, last = performance.now(), acc = 0, saved = loadBest(bestKey), ended = false;
+    let drawnKey = "";
+    let prev1: SkImage | null = null;
+    let prev2: SkImage | null = null;
     const tick = (now: number) => {
       acc += Math.min(100, now - last);
       last = now;
-      if (background.current || held.current) acc = 0;
+      const stalled = background.current || held.current;
+      if (stalled) acc = 0;
       let steps = 0;
       while (acc >= STEP_MS && steps < 3) {
         game.step();
@@ -196,13 +203,25 @@ function Host<E extends string>({
         saved = game.best;
         setMeta(bestKey, String(saved));
       }
-      setFrame(game.draw());
-      updateArcadeAmbience(background.current || held.current || ended ? undefined : game.ambience);
+      if (!stalled || drawnKey !== sizeKeyRef.current) {
+        const next = game.draw();
+        frame.value = next;
+        if (prev2 && prev2 !== next) prev2.dispose();
+        prev2 = prev1;
+        prev1 = next;
+        drawnKey = sizeKeyRef.current;
+      }
+      updateArcadeAmbience(stalled || ended ? undefined : game.ambience);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [game, bestKey]);
+    return () => {
+      cancelAnimationFrame(raf);
+      frame.value = null;
+      if (prev2 && prev2 !== prev1) prev2.dispose();
+      prev1?.dispose();
+    };
+  }, [game, bestKey, frame]);
 
   // Pause whenever the app isn't foregrounded, so time doesn't jump on return.
   useEffect(() => {
@@ -267,10 +286,10 @@ function Host<E extends string>({
   );
 }
 
-const GameCanvas = memo(function GameCanvas({ image, width, height, left }: { image: SkImage | null; width: number; height: number; left: number }) {
+const GameCanvas = memo(function GameCanvas({ image, width, height, left }: { image: SharedValue<SkImage | null>; width: number; height: number; left: number }) {
   return (
     <Canvas style={{ position: "absolute", top: 0, left, width, height }} pointerEvents="none">
-      {image ? <Image image={image} x={0} y={0} width={width} height={height} fit="fill" sampling={SAMPLING} /> : null}
+      <Image image={image} x={0} y={0} width={width} height={height} fit="fill" sampling={SAMPLING} />
     </Canvas>
   );
 });

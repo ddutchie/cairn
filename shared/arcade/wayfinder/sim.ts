@@ -279,8 +279,10 @@ export function buildWorld(projects: ArcadeProject[]) {
       let fx = 0, fy = 0;
       for (const b of all) {
         if (a === b) continue;
-        const dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy) || 1, min = a.r + b.r + 22;
-        if (d < min) {
+        const dx = a.x - b.x, dy = a.y - b.y, min = a.r + b.r + 22;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < min * min) {
+          const d = Math.sqrt(d2) || 1;
           fx += (dx / d) * (min - d) * 0.5;
           fy += (dy / d) * (min - d) * 0.5;
         }
@@ -317,15 +319,21 @@ export function buildWorld(projects: ArcadeProject[]) {
     const y0 = Math.max(0, (is.y - R) | 0);
     const y1 = Math.min(HD - 1, (is.y + R) | 0);
     const wobble = fbmSampler(is.i * 13 + 5);
+    const maxWob = 1.35 * 1.7 * is.r;
+    const maxWob2 = maxWob * maxWob;
     for (let y = y0; y <= y1; y++) {
+      const dy = y - is.y, dy2 = dy * dy;
+      const row = y * WD;
       for (let x = x0; x <= x1; x++) {
-        const dx = x - is.x, dy = y - is.y, wob = 0.75 + wobble.at(x * 0.06, y * 0.06) * 0.6;
-        const d = Math.hypot(dx, dy) / (is.r * wob), o = y * WD + x, e = 1 - d * d;
+        const dx = x - is.x, d2 = dx * dx + dy2;
+        if (d2 >= maxWob2) continue;
+        const wob = 0.75 + wobble.at(x * 0.06, y * 0.06) * 0.6;
+        const d = Math.sqrt(d2) / (is.r * wob), o = row + x, e = 1 - d * d;
         if (e > E[o]) {
           E[o] = e;
           OWN[o] = k;
         }
-        const n = 1 - (d / 1.7) ** 2;
+        const n = 1 - (d / 1.7) * (d / 1.7);
         if (n > NEAR[o]) {
           NEAR[o] = n;
           if (OWN[o] === 255) OWN[o] = k;

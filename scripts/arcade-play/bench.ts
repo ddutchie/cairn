@@ -39,6 +39,7 @@ const backend: PixelBackend<unknown, number> = {
       drawLine: noop,
       drawImage: noop,
       drawImageRect: noop,
+      drawRGBA: noop,
       drawTintedImage: noop,
       drawSprite: noop,
       drawStack: noop,

@@ -96,6 +96,12 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   private rays: Img | null = null;
   private pondBg: Img | null = null;
   private weeds: Weed[] = [];
+  private backWeedImgs: Img[] = [];
+  private backWeedY = 0;
+  private frontLeftImgs: Img[] = [];
+  private frontRightImgs: Img[] = [];
+  private frontRightX = 0;
+  private frontWeedY = 0;
   private bakedFor = "";
   private pondFor = "";
 
@@ -229,6 +235,48 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     // Two tall blades right against the glass, at the edges where they don't hide much.
     for (const [x, segs] of [[6, 22], [W - 9, 18]] as const) {
       this.weeds.push({ x, segs, phase: x * 0.1, c: "#1f5a3a", leaf: "#2f7a4a", front: true });
+    }
+
+    // Bake a 16-frame sway cycle for the weeds so drawTank needs only 3 image draws instead of ~160 rects.
+    const WEED_FRAMES = 16;
+    const maxBackSegs = Math.max(1, ...this.weeds.filter((w) => !w.front).map((w) => w.segs));
+    const backH = maxBackSegs * 3 + 4;
+    this.backWeedY = s.sandY + 2 - backH;
+    this.backWeedImgs = [];
+    const frontStripW = 24;
+    const frontH = 22 * 4 + 4;
+    this.frontWeedY = s.H - frontH;
+    this.frontRightX = W - frontStripW;
+    this.frontLeftImgs = [];
+    this.frontRightImgs = [];
+    for (let f = 0; f < WEED_FRAMES; f++) {
+      const ang = (f / WEED_FRAMES) * Math.PI * 2;
+      const bw = new Bake(W, backH);
+      const fl = new Bake(frontStripW, frontH);
+      const fr = new Bake(frontStripW, frontH);
+      for (const w of this.weeds) {
+        if (!w.front) {
+          for (let i = 0; i < w.segs; i++) {
+            const sway = Math.sin(ang + w.phase + i * 0.4) * i * 0.32;
+            const x = Math.round(w.x + sway), y = s.sandY + 2 - i * 3 - this.backWeedY;
+            bw.rect(x, y - 3, 2, 4, w.c);
+            if (i % 3 === 2) bw.rect(x + (i % 2 ? 2 : -2), y - 2, 2, 2, w.leaf);
+          }
+        } else {
+          const isLeft = w.x < W / 2;
+          const b = isLeft ? fl : fr;
+          const ox = isLeft ? 0 : this.frontRightX;
+          for (let i = 0; i < w.segs; i++) {
+            const sway = Math.sin(ang * (0.025 / 0.03) + w.phase + i * 0.4) * i * 0.45;
+            const x = Math.round(w.x + sway) - ox, y = s.H - i * 4 - this.frontWeedY;
+            b.rect(x, y - 4, 3, 5, w.c);
+            if (i % 3 === 2) b.rect(x + (i % 2 ? 3 : -2), y - 2, 2, 2, w.leaf);
+          }
+        }
+      }
+      this.backWeedImgs.push(this.makeImage(W, backH, bw.px));
+      this.frontLeftImgs.push(this.makeImage(frontStripW, frontH, fl.px));
+      this.frontRightImgs.push(this.makeImage(frontStripW, frontH, fr.px));
     }
   }
 
@@ -434,16 +482,15 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   }
 
   private drawWeeds(front: boolean): void {
-    const s = this.sim, t = s.t;
-    for (const w of this.weeds) {
-      if (w.front !== front) continue;
-      const thick = front ? 3 : 2;
-      for (let i = 0; i < w.segs; i++) {
-        const sway = s.calm ? 0 : Math.sin(t * (front ? 0.025 : 0.03) + w.phase + i * 0.4) * i * (front ? 0.45 : 0.32);
-        const x = Math.round(w.x + sway), y = (front ? s.H : s.sandY + 2) - i * (front ? 4 : 3);
-        this.rect(x, y - (front ? 4 : 3), thick, front ? 5 : 4, w.c);
-        if (i % 3 === 2) this.rect(x + (i % 2 ? thick : -2), y - 2, 2, 2, w.leaf);
-      }
+    const s = this.sim;
+    const idx = s.calm ? 0 : Math.floor((((s.t * 0.03) % (Math.PI * 2)) / (Math.PI * 2)) * 16) & 15;
+    if (!front) {
+      const img = this.backWeedImgs[idx];
+      if (img) this.image(img, 0, this.backWeedY);
+    } else {
+      const fl = this.frontLeftImgs[idx], fr = this.frontRightImgs[idx];
+      if (fl) this.image(fl, 0, this.frontWeedY);
+      if (fr) this.image(fr, this.frontRightX, this.frontWeedY);
     }
   }
 
