@@ -68,7 +68,8 @@ WebGL2 soup + diff heatmap). First measurement: mean abs err 0.12 luma, p95
 0.33, >4 luma 0.23% — projection/depth story holds. Raw WebGL2 instead of
 three.js, phone via WebView instead of expo-gl, lighting baked instead of
 uniformed (see README for why). Next: Gerard's blind comparison, then shader
-`litAt` + WebView-on-Duo.
+`litAt` + WebView-on-Duo. Update 2026-11-27: in-shader lighting measures mean
+0.03 luma in the harness — the remaining risk is the device GPU, not the math.
 
 **Phase 2 — Shared GPU scene library.** Chunked static geometry (one upload per
 world version), dynamic rig path (CPU pose → small streaming vertex buffers;

@@ -61,6 +61,13 @@ mean abs err **0.12 luma** · p95 0.33 · >4 luma **0.23%** of pixels ·
 worst pixel a single 1px tent-door edge (119 luma, edge-rule class).
 Heatmap is edge-only dots, no filled regions. Projection/depth story holds.
 
+Update — in-shader `litAt` + fog (third harness panel: lighting evaluated
+from tri centroids with a flat varying) measures mean **0.03 luma** · p95
+0.00 · >4 luma 0.15%: closer than baked, because baked rounds twice (Uint8
+tile, then framebuffer) while the shader rounds once. f32-vs-f64 is invisible
+at 8-bit output. Worst pixel is the same tent-door edge. Projection, depth
+*and* lighting stories hold; the remaining risk is the device GPU, not math.
+
 Two real bugs found and fixed on the way there (both would have hidden
 behind a looser metric):
 
