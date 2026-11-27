@@ -331,7 +331,7 @@ class SkiaPixelSurface implements PixelSurface<SkImage, SkImage> {
         this.canvas.drawRect(Skia.XYWHRect(0, 0, W, H), p);
       }
       if (opts.grain > 0) {
-        const tile = gpuNoiseTile((opts.seed >>> 1) & 3);
+        const tile = gpuNoiseTile(opts.seed & (GPU_GRAIN_TILES - 1));
         if (!tile) return false;
         const p = Skia.Paint();
         p.setShader(tile.makeShaderOptions(TileMode.Repeat, TileMode.Repeat, FilterMode.Nearest, MipmapMode.None));
@@ -360,8 +360,10 @@ const GPU_BLOOM_SIGMA = 8;
 const GPU_BLOOM_ALPHA = 0.45;
 /** Vignette edge darkness scale (CPU darkens up to ~55% at the corners). */
 const GPU_VIGNETTE_K = 0.6;
-/** Grain tile paint alpha; dots are full white, so this alone sets their strength. */
-const GPU_GRAIN_ALPHA = 0.08;
+/** Grain tile paint alpha: white dots at this alpha match the CPU's ~12 luma. */
+const GPU_GRAIN_ALPHA = 0.05;
+/** Tile count cycled by the frame seed (CPU re-randomizes every 2 ticks; 16 tiles loop invisibly). */
+const GPU_GRAIN_TILES = 16;
 
 /** True when every Skia factory the GPU post path needs exists. */
 function gpuPostCapable(): boolean {
@@ -376,19 +378,18 @@ function gpuPostCapable(): boolean {
   );
 }
 
-/** Four 128×128 sparse-speckle tiles (CPU grain is ~180 dots/frame; tiles cycle with the seed). */
+/** Sparse-speckle tiles matching CPU grain density (~180 dots per 48k px
+ * frame: 60 dots per 16k px tile) and magnitude; cycled by the frame seed. */
 let noiseTiles: SkImage[] | null = null;
 function gpuNoiseTile(i: number): SkImage | null {
   try {
     if (!noiseTiles) {
       noiseTiles = [];
-      for (let t = 0; t < 4; t++) {
+      for (let t = 0; t < GPU_GRAIN_TILES; t++) {
         const S = 128, px = new Uint8Array(S * S * 4);
         let s = 0x12345678 + t * 0x9e3779b9;
-        // ~90 dots per 16k px tile (~0.5% coverage, like the CPU's 180 dots
-        // per 48k px frame): mostly light specks, a few dark ones. Full white
-        // with GPU_GRAIN_ALPHA doing the attenuation; keep counts, tune alpha.
-        for (let k = 0; k < 90; k++) {
+        // 40 white + 20 dark dots per tile (CPU grain dots go both directions).
+        for (let k = 0; k < 60; k++) {
           s = (s * 1664525 + 1013904223) >>> 0;
           const at = (s >>> 8) % (S * S);
           const dark = k % 3 === 2;
@@ -401,7 +402,7 @@ function gpuNoiseTile(i: number): SkImage | null {
         noiseTiles.push(rgbaToImage(S, S, px));
       }
     }
-    return noiseTiles[i & 3];
+    return noiseTiles[i & (GPU_GRAIN_TILES - 1)];
   } catch {
     return null;
   }
