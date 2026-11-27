@@ -1,0 +1,214 @@
+/**
+ * Baked ground surfaces for A Little Fire (slice 8): the static terrain grid
+ * (colours, flagstone, snow/dust cover, ambient occlusion) is computed once
+ * per seed instead of every frame, so the frame loop becomes cache reads.
+ *
+ * Dynamic things stay out of the bake: water foam (animated), scorch decals
+ * (TTL, applied at draw), torch contact (torches are player-planted).
+ */
+
+import { clamp } from "../pixel/kinds";
+import { ROAD_SOIL, ZONE_SOIL, lookOf } from "./biomes";
+import { hash2, rgb } from "../pixel/terrain";
+import type { TerrainZone } from "./sim";
+
+/** Bake resolution in world units; the world spans ±BAKE_R. */
+export const BAKE_CELL = 20;
+export const BAKE_R = 760;
+export const BAKE_N = (BAKE_R * 2) / BAKE_CELL; // 76
+
+/** Static world view the bake needs. LittleFireSim satisfies this structurally. */
+export interface BakedGroundSource {
+  seed: number;
+  groundHeight(x: number, y: number): number;
+  zoneAt(x: number, y: number): TerrainZone;
+  isDirtPath(x: number, y: number): boolean;
+  isWater(x: number, y: number): boolean;
+  riverCenterY(x: number): number;
+  riverHalfWidth(x: number): number;
+  npcFires: { x: number; y: number }[];
+  trees: { x: number; y: number; scale: number }[];
+  rocks: { x: number; y: number; scale: number }[];
+  tent: { x: number; y: number };
+  fire: { x: number; y: number };
+}
+
+export interface BakedGround {
+  seed: number;
+  /** Per cell, 4 floats: base r/g/b (0..255, variation + flagstone + cover, pre-AO), ao (0..1). */
+  data: Float32Array;
+}
+
+/** Cell index for world (x, y), or -1 outside the baked square. */
+export function bakeIndex(x: number, y: number): number {
+  const ix = Math.floor((x + BAKE_R) / BAKE_CELL), iy = Math.floor((y + BAKE_R) / BAKE_CELL);
+  if (ix < 0 || iy < 0 || ix >= BAKE_N || iy >= BAKE_N) return -1;
+  return iy * BAKE_N + ix;
+}
+
+const smooth = (a: number, b: number, x: number): number => {
+  const u = clamp((x - a) / (b - a), 0, 1);
+  return u * u * (3 - 2 * u);
+};
+
+const hash01 = (n: number): number => hash2(n, 7, 3);
+
+/**
+ * Flagstone recipe for ruins/cavern floors: a jittered lattice sampled per
+ * cell gives large stone ids with dark mortar seams, matching the faceted look.
+ */
+function flagstone(mx: number, my: number): number {
+  // Stones span ~3 cells so mortar seams cross cell borders visibly.
+  const P = 64;
+  const cx = Math.floor(mx / P), cy = Math.floor(my / P);
+  let f1 = 1e9, f2 = 1e9, id = 0;
+  for (let jy = cy - 1; jy <= cy + 1; jy++) {
+    for (let ix = cx - 1; ix <= cx + 1; ix++) {
+      const px = (ix + hash2(ix, jy, 1)) * P, py = (jy + hash2(jy, ix, 2)) * P;
+      const d = Math.hypot(mx - px, my - py);
+      const sid = (ix * 73856093) ^ (jy * 19349663);
+      if (d < f1) {
+        f2 = f1;
+        f1 = d;
+        id = sid;
+      } else if (d < f2) {
+        f2 = d;
+      }
+    }
+  }
+  const mortar = clamp((f2 - f1) / 4, 0, 1);
+  const tone = 0.9 + 0.2 * hash01(id);
+  return (0.7 + 0.3 * mortar) * tone;
+}
+
+const PALE: Record<string, [number, number, number]> = {
+  cavern: rgb("#bcc7d8"),
+  crags: rgb("#d9c69c"),
+  default: rgb("#ccd5cc"),
+};
+
+/** Bake every cell of the static grid. Deterministic per seed. */
+export function bakeGround(src: BakedGroundSource): BakedGround {
+  const n = BAKE_N;
+  const data = new Float32Array(n * n * 4);
+  const heights = new Float32Array(n * n);
+
+  // Pass 1: heights.
+  for (let iy = 0; iy < n; iy++) {
+    for (let ix = 0; ix < n; ix++) {
+      const mx = (ix + 0.5) * BAKE_CELL - BAKE_R, my = (iy + 0.5) * BAKE_CELL - BAKE_R;
+      heights[iy * n + ix] = src.groundHeight(mx, my);
+    }
+  }
+
+  // Pass 2: water mask + base colours.
+  for (let iy = 0; iy < n; iy++) {
+    for (let ix = 0; ix < n; ix++) {
+      const i = iy * n + ix;
+      const o = i * 4;
+      const mx = (ix + 0.5) * BAKE_CELL - BAKE_R, my = (iy + 0.5) * BAKE_CELL - BAKE_R;
+      const h = heights[i];
+      const rCamp = Math.hypot(mx, my);
+      const onRoad = src.isDirtPath(mx, my);
+      const zone = src.zoneAt(mx, my);
+      const hw = src.riverHalfWidth(mx);
+      const rd = Math.abs(my - src.riverCenterY(mx));
+      if (src.isWater(mx, my)) {
+        const w = lookOf(zone).water;
+        data[o] = w[0];
+        data[o + 1] = w[1];
+        data[o + 2] = w[2];
+        data[o + 3] = 1;
+        continue;
+      }
+      const nearNpcFire = src.npcFires.some((np) => Math.hypot(mx - np.x, my - np.y) < 28);
+      // Same cell indices the per-frame code hashed, so the familiar mottling stays put.
+      const hx = ix - BAKE_R / BAKE_CELL, hy = iy - BAKE_R / BAKE_CELL;
+      const hh = hash2(hx, hy, 19);
+
+      // Soil triplets come from the biome table (bake + table agree by construction).
+      const soil = ZONE_SOIL[zone];
+      let base: [number, number, number];
+      if (rCamp < 34 || nearNpcFire) {
+        base = hh < 0.5 ? rgb(ZONE_SOIL.clearing[0]) : rgb(ZONE_SOIL.clearing[1]); // warm camp earth
+      } else if (onRoad) {
+        base = hh < 0.45 ? rgb(ROAD_SOIL[0]) : rgb(ROAD_SOIL[1]); // dark rich dirt path
+      } else if (zone === "cavern") {
+        base = hh < 0.35 ? rgb(soil[0]) : hh < 0.7 ? rgb(soil[1]) : rgb(soil[2]);
+      } else if (zone === "crags") {
+        base = hh < 0.4 ? rgb(soil[0]) : hh < 0.75 ? rgb(soil[1]) : rgb(soil[2]);
+      } else if (zone === "ruins") {
+        base = hh < 0.45 ? rgb(soil[0]) : hh < 0.75 ? rgb(soil[1]) : rgb(soil[2]);
+      } else if (zone === "hollow") {
+        base = hh < 0.4 ? rgb("#283d36") : hh < 0.75 ? rgb("#324a3e") : rgb("#1f302b");
+      } else if (rd < hw + 18) {
+        base = hh < 0.5 ? rgb("#5c6346") : rgb("#4e563b"); // rocky riverbank
+      } else {
+        base = hh < 0.33 ? rgb("#4b5d3b") : hh < 0.66 ? rgb("#566942") : rgb("#3f5032");
+      }
+
+      // Soil variation + dark speckle (was per-frame, now baked).
+      const hv = hash2(mx * 0.23 + 11, my * 0.23 + 7, 5) - 0.5;
+      const speck = hash2(mx * 0.9 + 3, my * 0.9 + 1, 9) > 0.86 ? 0.9 : 1;
+      let vm = (1 + hv * 0.18) * speck;
+
+      // Flagstone floors in the ruins + cavern.
+      if (zone === "ruins" || zone === "cavern") vm *= flagstone(mx, my);
+
+      // Snow/dust cover on high cells, tinted per zone.
+      const cover = smooth(15, 23, h + (hash2(mx * 0.5, my * 0.5, 9) - 0.5) * 7);
+      const pale = PALE[zone] ?? PALE.default;
+      const ck = cover * 0.85;
+      data[o] = clamp(Math.round((base[0] * vm * (1 - ck) + pale[0] * ck)), 0, 255);
+      data[o + 1] = clamp(Math.round((base[1] * vm * (1 - ck) + pale[1] * ck)), 0, 255);
+      data[o + 2] = clamp(Math.round((base[2] * vm * (1 - ck) + pale[2] * ck)), 0, 255);
+    }
+  }
+
+  // Pass 3: ambient occlusion — heightfield creases plus prop contact.
+  // Creases come free from the baked height grid; contact darkening walks
+  // each prop's bounding box (all static per seed; torches are
+  // player-planted, so dynamic) instead of testing every prop per cell.
+  for (let iy = 0; iy < n; iy++) {
+    for (let ix = 0; ix < n; ix++) {
+      const i = iy * n + ix;
+      const h = heights[i];
+      const hl = heights[iy * n + Math.max(0, ix - 1)], hr = heights[iy * n + Math.min(n - 1, ix + 1)];
+      const hd = heights[Math.max(0, iy - 1) * n + ix], hu = heights[Math.min(n - 1, iy + 1) * n + ix];
+      const lap = (hl + hr + hd + hu) * 0.25 - h;
+      data[i * 4 + 3] = clamp(1 - Math.max(0, lap) * 0.09, 0.8, 1);
+    }
+  }
+  const props: { x: number; y: number; r: number }[] = [
+    ...src.trees.map((t) => ({ x: t.x, y: t.y, r: 3.5 + t.scale * 2.5 })),
+    ...src.rocks.map((r) => ({ x: r.x, y: r.y, r: 3 + r.scale * 3 })),
+    { x: src.tent.x, y: src.tent.y, r: 18 },
+    { x: src.fire.x, y: src.fire.y, r: 13 },
+    ...src.npcFires.map((f) => ({ x: f.x, y: f.y, r: 10 })),
+  ];
+  for (const p of props) {
+    const ix0 = Math.max(0, Math.floor((p.x - p.r + BAKE_R) / BAKE_CELL));
+    const ix1 = Math.min(n - 1, Math.floor((p.x + p.r + BAKE_R) / BAKE_CELL));
+    const iy0 = Math.max(0, Math.floor((p.y - p.r + BAKE_R) / BAKE_CELL));
+    const iy1 = Math.min(n - 1, Math.floor((p.y + p.r + BAKE_R) / BAKE_CELL));
+    const r2 = p.r * p.r;
+    for (let iy = iy0; iy <= iy1; iy++) {
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const mx = (ix + 0.5) * BAKE_CELL - BAKE_R, my = (iy + 0.5) * BAKE_CELL - BAKE_R;
+        const dx = mx - p.x, dy = my - p.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < r2) {
+          const u = 1 - Math.sqrt(d2) / p.r;
+          const o = (iy * n + ix) * 4;
+          data[o + 3] *= 1 - 0.38 * u * u;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < n * n; i++) {
+    const o = i * 4;
+    if (data[o + 3] < 0.6) data[o + 3] = 0.6;
+  }
+
+  return { seed: src.seed, data };
+}

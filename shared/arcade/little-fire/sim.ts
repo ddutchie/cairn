@@ -124,6 +124,13 @@ export interface WandererCamp {
   sayTimer: number;
 }
 
+export interface ScorchDecal {
+  x: number;
+  y: number;
+  r: number;
+  ttl: number;
+}
+
 export interface WoodDrop {
   id: number;
   x: number;
@@ -171,6 +178,8 @@ export interface Projectile {
   fromWisp?: boolean;
 }
 
+export type ParticleKind = "box" | "ember" | "smoke" | "spark" | "firefly" | "leaf";
+
 export interface Particle3D {
   x: number;
   y: number;
@@ -182,7 +191,12 @@ export interface Particle3D {
   color: string;
   life: number;
   maxLife: number;
+  /** Render behavior; unset behaves like "box" (a tumbling 3D cube). */
+  kind?: ParticleKind;
 }
+
+/** Hard cap on live 3D particles; oldest die first. */
+export const PARTICLE_CAP = 160;
 
 export interface PopText {
   text: string;
@@ -313,6 +327,8 @@ export class LittleFireSim {
   currentZone: TerrainZone = "clearing";
   weather: WeatherKind = "clear";
   showMap = false;
+  /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
+  frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
   masteredClasses = new Set<HeroClass>();
 
@@ -328,6 +344,8 @@ export class LittleFireSim {
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+  /** Scorched-earth decals (arcane kills), fading over ~a day. Render-only TTL. */
+  scorches: ScorchDecal[] = [];
 
   private riverBaseY = 165;
   private riverPhase1 = 0;
@@ -512,6 +530,7 @@ export class LittleFireSim {
     this.projectiles = [];
     this.particles = [];
     this.pops = [];
+    this.scorches = [];
 
     // Seeded river geometry per workspace
     this.riverBaseY = 152 + Math.round(this.rand() * 26);
@@ -920,6 +939,28 @@ export class LittleFireSim {
     return { x: Math.round(f.content.cx - w / 2 - 14), y: f.bottom.y - 24, w, h: 18 };
   }
 
+  /** Debug: the phase label up top (tap to freeze) and the day-cycle bar below it (tap to jump phase while frozen). */
+  phaseRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    return { x: f.top.lx, y: f.top.y, w: 110, h: 10 };
+  }
+  cycleBarRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    return { x: f.top.lx, y: f.top.y + 17, w: f.top.rx - f.top.lx, h: 5 };
+  }
+
+  /** Jump the clock to a phase (debug inspection). */
+  setPhase(p: DayPhase): void {
+    this.phase = p;
+    this.cycleTick = p === "day" ? 0 : p === "dusk" ? Math.floor(CYCLE_FRAMES * (DUSK_FRAC + NIGHT_FRAC) / 2) : Math.floor(CYCLE_FRAMES * (NIGHT_FRAC + 0.94) / 2);
+    this.events.push("phase");
+  }
+
+  /** Cycle day -> dusk -> night for inspection. */
+  cyclePhase(): void {
+    this.setPhase(this.phase === "day" ? "dusk" : this.phase === "dusk" ? "night" : "day");
+  }
+
   /** Start a new run with the chosen hero class. */
   startGame(cls: HeroClass = this.heroClass): void {
     this.heroClass = cls;
@@ -1153,6 +1194,7 @@ export class LittleFireSim {
         color: i % 2 ? "#ffb347" : "#fff2a0",
         life: 32,
         maxLife: 32,
+        kind: "ember",
       });
     }
     return true;
@@ -1172,6 +1214,12 @@ export class LittleFireSim {
     if (f < NIGHT_FRAC) {
       const u = (f - DUSK_FRAC) / (NIGHT_FRAC - DUSK_FRAC);
       return 1 - u * 0.65;
+    }
+    // Ease the nightfall over ~4% of the cycle so the light fails
+    // dramatically instead of snapping 0.35 → 0.16 in one frame.
+    if (f < NIGHT_FRAC + 0.04) {
+      const u = (f - NIGHT_FRAC) / 0.04;
+      return 0.35 + u * (0.16 - 0.35);
     }
     if (f > 0.94) {
       const u = (f - 0.94) / 0.06;
@@ -1357,6 +1405,7 @@ export class LittleFireSim {
 
     if (e.hp <= 0) {
       this.foesSlain++;
+      if (this.heroClass === "magic") this.addScorch(e.x, e.y, 24);
       if (this.heroClass === "melee" && this.hero.hp < this.hero.maxHp) {
         this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 4);
       }
@@ -1397,6 +1446,12 @@ export class LittleFireSim {
     }
   }
 
+  /** Scorch the earth; oldest fades first when over the cap. */
+  addScorch(x: number, y: number, r = 26, ttl = 1800): void {
+    if (this.scorches.length >= 12) this.scorches.shift();
+    this.scorches.push({ x, y, r, ttl });
+  }
+
   private spawnBurst(x: number, y: number, z: number, color: string, count: number): void {
     for (let i = 0; i < count; i++) {
       const a = this.rand() * Math.PI * 2;
@@ -1412,6 +1467,7 @@ export class LittleFireSim {
         color,
         life: 24 + Math.floor(this.rand() * 14),
         maxLife: 38,
+        kind: "spark",
       });
     }
   }
@@ -1506,6 +1562,19 @@ export class LittleFireSim {
     if (this.showMap) {
       this.showMap = false;
       this.events.push("log");
+      return;
+    }
+
+    // Debug: phase label freezes, cycle bar jumps phase while frozen
+    const pr = this.phaseRect();
+    if (x >= pr.x && x <= pr.x + pr.w && y >= pr.y && y <= pr.y + pr.h) {
+      this.frozen = !this.frozen;
+      this.events.push("log");
+      return;
+    }
+    const cb = this.cycleBarRect();
+    if (this.frozen && x >= cb.x && x <= cb.x + cb.w && y >= cb.y - 2 && y <= cb.y + cb.h + 2) {
+      this.cyclePhase();
       return;
     }
 
@@ -1627,6 +1696,15 @@ export class LittleFireSim {
       this.events.push("log");
       return true;
     }
+    if (isDown && code === "KeyP") {
+      this.frozen = !this.frozen;
+      this.events.push("log");
+      return true;
+    }
+    if (isDown && code === "KeyN") {
+      this.cyclePhase();
+      return true;
+    }
     if (isDown && code === "Escape" && this.showMap) {
       this.showMap = false;
       this.events.push("log");
@@ -1678,6 +1756,7 @@ export class LittleFireSim {
   // ── Simulation Step ────────────────────────────────────────────────────────
 
   step(): void {
+    if (this.frozen) return;
     this.t++;
     if (this.bannerTimer > 0) this.bannerTimer--;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
@@ -1726,7 +1805,7 @@ export class LittleFireSim {
       this.fire.level = this.fire.fuel >= 85 ? 3 : this.fire.fuel >= 45 ? 2 : 1;
       if (this.fire.stoked > 0) this.fire.stoked--;
 
-      if ((this.t & 3) === 0) {
+      if ((this.t & 1) === 0) {
         this.particles.push({
           x: this.fire.x + (this.rand() - 0.5) * 7,
           y: this.fire.y + (this.rand() - 0.5) * 7,
@@ -1738,6 +1817,24 @@ export class LittleFireSim {
           color: this.rand() < 0.45 ? "#fff2a0" : this.rand() < 0.8 ? "#ff9e44" : "#ff5232",
           life: 22,
           maxLife: 22,
+          kind: "ember",
+        });
+      }
+
+      // Steam when a squall soaks the fire, smoke when it burns low
+      if ((this.weather === "squall" || this.fire.fuel < 20) && (this.t & 7) === 0) {
+        this.particles.push({
+          x: this.fire.x + (this.rand() - 0.5) * 10,
+          y: this.fire.y + (this.rand() - 0.5) * 10,
+          z: 10,
+          vx: (this.rand() - 0.5) * 0.2,
+          vy: (this.rand() - 0.5) * 0.2,
+          vz: 0.7 + this.rand() * 0.4,
+          size: 3,
+          color: this.weather === "squall" ? "#aebfd4" : "#5a5a62",
+          life: 60,
+          maxLife: 60,
+          kind: "smoke",
         });
       }
 
@@ -1912,6 +2009,7 @@ export class LittleFireSim {
           color: this.rand() < 0.5 ? n.accent : "#ffb347",
           life: 20,
           maxLife: 20,
+          kind: "ember",
         });
       }
     }
@@ -1931,6 +2029,7 @@ export class LittleFireSim {
           color: "#ffb347",
           life: 18,
           maxLife: 18,
+          kind: "ember",
         });
       }
       if (tc.cd === 0) {
@@ -1976,6 +2075,7 @@ export class LittleFireSim {
           color: this.currentZone === "hollow" ? "#2ee6c8" : "#c8ff7a",
           life: 36,
           maxLife: 36,
+          kind: "firefly",
         });
       } else if (this.weather !== "clear") {
         const lx = this.hero.x + (this.rand() - 0.5) * 160;
@@ -1991,6 +2091,7 @@ export class LittleFireSim {
           color: this.rand() < 0.5 ? "#d9823b" : "#c4512d",
           life: 38,
           maxLife: 38,
+          kind: "leaf",
         });
       }
     }
@@ -2115,6 +2216,7 @@ export class LittleFireSim {
           color: "#2ee6c8",
           life: 14,
           maxLife: 14,
+          kind: "spark",
         });
       }
 
@@ -2281,10 +2383,14 @@ export class LittleFireSim {
       p.vy *= 0.94;
       if (--p.life <= 0) this.particles.splice(i, 1);
     }
+    if (this.particles.length > PARTICLE_CAP) this.particles.splice(0, this.particles.length - PARTICLE_CAP);
     for (let i = this.pops.length - 1; i >= 0; i--) {
       const p = this.pops[i];
       p.z += 0.35;
       if (--p.life <= 0) this.pops.splice(i, 1);
+    }
+    for (let i = this.scorches.length - 1; i >= 0; i--) {
+      if (--this.scorches[i].ttl <= 0) this.scorches.splice(i, 1);
     }
   }
 

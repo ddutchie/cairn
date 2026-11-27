@@ -21,6 +21,32 @@ export interface Tri3D {
   r: number; g: number; b: number;
 }
 
+export interface RigPointLight {
+  x: number; y: number; z: number;
+  /** Light colour, 0..1 per channel. */
+  r: number; g: number; b: number;
+  /** Peak multiplier at the light's centre. */
+  intensity: number;
+  /** Falloff range in world units (matches the old `lightAt` radii). */
+  range: number;
+}
+
+export interface LightRig {
+  ambientR: number; ambientG: number; ambientB: number;
+  /** Normalised direction TO the sun. */
+  sunDirX: number; sunDirY: number; sunDirZ: number;
+  sunR: number; sunG: number; sunB: number;
+  /** Engine evaluates the first 8; extra entries are ignored. */
+  points: RigPointLight[];
+}
+
+/** Reusable scratch for per-cell precomputed lighting (avoids per-tri allocation). */
+export interface LitRGB {
+  lr: number; lg: number; lb: number;
+  /** Blinn-Phong sun glint, sun-coloured 0..1. */
+  sr: number; sg: number; sb: number;
+}
+
 export interface Mesh3D {
   tris: Tri3D[];
   /** Bounding sphere in mesh space (centre on the Z axis), for culling whole meshes. */
@@ -46,6 +72,9 @@ export interface Cam3D {
 }
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+/** Module scratch for the per-tri lighting path (written then read immediately; single-threaded). */
+const LIT_SCRATCH: LitRGB = { lr: 1, lg: 1, lb: 1, sr: 0, sg: 0, sb: 0 };
 
 /** Build a right-handed look-at camera where +Z is up in world space. */
 export function makeCam3D(
@@ -179,7 +208,7 @@ export function raycastHeightfield(
  * Visible faces of the same colour that touch on one plane merge into a single
  * rectangle (greedy meshing), so a prop costs tens of triangles, not hundreds.
  */
-export function meshFromModel(m: Model, scale = 1.6, zScale = scale): Mesh3D {
+export function meshFromModel(m: Model, scale = 1.6, zScale = scale, flat = false): Mesh3D {
   const W = m.w, D = m.d, H = m.h;
   // Packed 0xRRGGBB + 1 per voxel, 0 = empty.
   const vox = new Int32Array(W * D * H);
@@ -190,10 +219,10 @@ export function meshFromModel(m: Model, scale = 1.6, zScale = scale): Mesh3D {
       if (buf[o + 3] >= 128) vox[z * W * D + i] = ((buf[o] << 16) | (buf[o + 1] << 8) | buf[o + 2]) + 1;
     }
   }
-  const mesh = meshVoxels(vox, W, D, H, scale, zScale);
+  const mesh = meshVoxels(vox, W, D, H, scale, zScale, flat);
   if (mesh.tris.length > 96 && W > 4 && D > 4 && H > 4) {
     const half = halveVoxels(vox, W, D, H);
-    const lod = meshVoxels(half.vox, half.w, half.d, half.h, scale * (W / half.w), zScale * (H / half.h));
+    const lod = meshVoxels(half.vox, half.w, half.d, half.h, scale * (W / half.w), zScale * (H / half.h), flat);
     // A sparse model can halve to nothing: keep the full mesh then.
     if (lod.tris.length > 0 && lod.tris.length < mesh.tris.length * 0.7) mesh.lod = lod;
   }
@@ -228,7 +257,7 @@ function halveVoxels(vox: Int32Array, W: number, D: number, H: number): { vox: I
   return { vox: out, w, d, h };
 }
 
-function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: number, zScale: number): Mesh3D {
+function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: number, zScale: number, flat = false): Mesh3D {
   const tris: Tri3D[] = [];
   const hw = W * 0.5, hd = D * 0.5;
   const at = (x: number, y: number, z: number): number =>
@@ -282,20 +311,22 @@ function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: num
     return k && !at(x + nx, y + ny, z + nz) ? k : 0;
   };
   // +Z top (u = x, v = y)
+  const top = flat ? 1 : 1.06, north = flat ? 1 : 0.92, south = flat ? 1 : 0.72, west = flat ? 1 : 0.84, east = flat ? 1 : 0.78;
+  // +Z top (u = x, v = y)
   sweep(H, W, D, (z, x, y) => vis(x, y, z, 0, 0, 1),
-    (z, x0, x1, y0, y1) => [X(x0), Y(y0), Z(z + 1), X(x1), Y(y0), Z(z + 1), X(x1), Y(y1), Z(z + 1), X(x0), Y(y1), Z(z + 1)], 1.06);
+    (z, x0, x1, y0, y1) => [X(x0), Y(y0), Z(z + 1), X(x1), Y(y0), Z(z + 1), X(x1), Y(y1), Z(z + 1), X(x0), Y(y1), Z(z + 1)], top);
   // -Y north (u = x, v = z)
   sweep(D, W, H, (y, x, z) => vis(x, y, z, 0, -1, 0),
-    (y, x0, x1, z0, z1) => [X(x0), Y(y), Z(z0), X(x1), Y(y), Z(z0), X(x1), Y(y), Z(z1), X(x0), Y(y), Z(z1)], 0.92);
+    (y, x0, x1, z0, z1) => [X(x0), Y(y), Z(z0), X(x1), Y(y), Z(z0), X(x1), Y(y), Z(z1), X(x0), Y(y), Z(z1)], north);
   // +Y south
   sweep(D, W, H, (y, x, z) => vis(x, y, z, 0, 1, 0),
-    (y, x0, x1, z0, z1) => [X(x1), Y(y + 1), Z(z0), X(x0), Y(y + 1), Z(z0), X(x0), Y(y + 1), Z(z1), X(x1), Y(y + 1), Z(z1)], 0.72);
+    (y, x0, x1, z0, z1) => [X(x1), Y(y + 1), Z(z0), X(x0), Y(y + 1), Z(z0), X(x0), Y(y + 1), Z(z1), X(x1), Y(y + 1), Z(z1)], south);
   // -X west (u = y, v = z)
   sweep(W, D, H, (x, y, z) => vis(x, y, z, -1, 0, 0),
-    (x, y0, y1, z0, z1) => [X(x), Y(y1), Z(z0), X(x), Y(y0), Z(z0), X(x), Y(y0), Z(z1), X(x), Y(y1), Z(z1)], 0.84);
+    (x, y0, y1, z0, z1) => [X(x), Y(y1), Z(z0), X(x), Y(y0), Z(z0), X(x), Y(y0), Z(z1), X(x), Y(y1), Z(z1)], west);
   // +X east
   sweep(W, D, H, (x, y, z) => vis(x, y, z, 1, 0, 0),
-    (x, y0, y1, z0, z1) => [X(x + 1), Y(y0), Z(z0), X(x + 1), Y(y1), Z(z0), X(x + 1), Y(y1), Z(z1), X(x + 1), Y(y0), Z(z1)], 0.78);
+    (x, y0, y1, z0, z1) => [X(x + 1), Y(y0), Z(z0), X(x + 1), Y(y1), Z(z0), X(x + 1), Y(y1), Z(z1), X(x + 1), Y(y0), Z(z1)], east);
 
   const cz = (H * zScale) / 2;
   const rad = Math.hypot(hw * scale, hd * scale, cz);
@@ -337,6 +368,13 @@ export class Framebuffer3D {
   fogEnd = 760;
   /** While set, triangles cover every other pixel: for things that would otherwise hide the player. */
   stipple = false;
+  /** Forward light rig (slice 5). Null = legacy path: vertex colours pass through untouched. */
+  lights: LightRig | null = null;
+
+  /** Install or clear the forward light rig. Only the first 8 point lights are evaluated. */
+  setLights(rig: LightRig | null): void {
+    this.lights = rig;
+  }
 
   constructor(w: number, h: number) {
     this.w = Math.max(1, w | 0);
@@ -362,7 +400,12 @@ export class Framebuffer3D {
     }
   }
 
-  /** Draw a world-space triangle with near-plane clipping, Z-buffer, and distance fog. */
+  /**
+   * Draw a world-space triangle with near-plane clipping, Z-buffer, and distance fog.
+   * `pre` carries precomputed rig multipliers from `litAt` (per-cell terrain
+   * lighting); null evaluates per-tri. `emit` adds unlit base-colour glow
+   * (crystals); `spec`/`shin` add a Blinn-Phong sun glint (water, crystal).
+   */
   drawTri(
     cam: Cam3D,
     ax: number, ay: number, az: number,
@@ -370,6 +413,12 @@ export class Framebuffer3D {
     cx: number, cy: number, cz: number,
     r: number, g: number, b: number,
     doubleSided = false,
+    pre: LitRGB | null = null,
+    emit = 0,
+    spec = 0,
+    shin = 0,
+    /** Sunlight multiplier for dynamic entities in terrain shadow (1 = open). */
+    sunMul = 1,
   ): void {
     // World to camera space, inline (no per-vertex objects on the hot path).
     let dx = ax - cam.ex, dy = ay - cam.ey, dz = az - cam.ez;
@@ -383,6 +432,45 @@ export class Framebuffer3D {
     const far = cam.far;
     if (z0 < near && z1 < near && z2 < near) return;
     if (z0 > far && z1 > far && z2 > far) return;
+
+    if (this.lights) {
+      if (!pre) {
+        // Fast path only: reject single-sided backfaces BEFORE paying for
+        // lighting, using the same area test rasterCamTri applies (replicated
+        // here so behaviour is identical, just earlier). ~Half of closed-mesh
+        // tris are backfaces; skipping their eval is the biggest rig saving.
+        if (!doubleSided && z0 >= near && z1 >= near && z2 >= near) {
+          const ia0 = cam.focal / z0, ia1 = cam.focal / z1, ia2 = cam.focal / z2;
+          const px0 = cam.hw + x0 * ia0, py0 = cam.hh - y0 * ia0;
+          const px1 = cam.hw + x1 * ia1, py1 = cam.hh - y1 * ia1;
+          const px2 = cam.hw + x2 * ia2, py2 = cam.hh - y2 * ia2;
+          if ((px1 - px0) * (py2 - py0) - (py1 - py0) * (px2 - px0) >= 0) return;
+        }
+        const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+        const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+        let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+        const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (nl > 1e-9) {
+          nx /= nl; ny /= nl; nz /= nl;
+        } else {
+          nx = 0; ny = 0; nz = 1;
+        }
+        // Far tris are ≥77% fogged (fog swallows point glow), so skip the
+        // point loop and keep ambient + sun only. Depth is already in hand.
+        const far = z0 > 420 && z1 > 420 && z2 > 420;
+        this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, far ? 0 : 8, spec, shin, sunMul);
+        const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
+        const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
+        r = r * lr + r * emit + sr * 255 > 255 ? 255 : Math.round(r * lr + r * emit + sr * 255);
+        g = g * lg + g * emit + sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + sg * 255);
+        b = b * lb + b * emit + sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + sb * 255);
+      } else {
+        const lr = pre.lr, lg = pre.lg, lb = pre.lb;
+        r = r * lr + r * emit + pre.sr * 255 > 255 ? 255 : Math.round(r * lr + r * emit + pre.sr * 255);
+        g = g * lg + g * emit + pre.sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + pre.sg * 255);
+        b = b * lb + b * emit + pre.sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + pre.sb * 255);
+      }
+    }
 
     // Fast path: all 3 vertices in front of near plane.
     if (z0 >= near && z1 >= near && z2 >= near) {
@@ -426,7 +514,7 @@ export class Framebuffer3D {
   }
 
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
-  drawMesh(cam: Cam3D, mesh: Mesh3D, tx: number, ty: number, tz: number, yaw = 0, scale = 1, tint = 1): void {
+  drawMesh(cam: Cam3D, mesh: Mesh3D, tx: number, ty: number, tz: number, yaw = 0, scale = 1, tint = 1, emit = 0, spec = 0, shin = 0, sunMul = 1): void {
     const wz = tz + mesh.cz * scale, rad = mesh.rad * scale;
     if (this.sphereHidden(cam, tx, ty, wz, rad)) return;
     if (mesh.lod) {
@@ -451,6 +539,7 @@ export class Framebuffer3D {
         Math.min(255, Math.round(t.r * tint)),
         Math.min(255, Math.round(t.g * tint)),
         Math.min(255, Math.round(t.b * tint)),
+        false, null, emit, spec, shin, sunMul,
       );
     }
   }
@@ -491,20 +580,24 @@ export class Framebuffer3D {
     }
   }
 
-  /** An axis-aligned box (no bottom face), for posts, gates and banners. */
-  drawBox(cam: Cam3D, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number): void {
+  /**
+   * An axis-aligned box (no bottom face), for posts, gates and banners.
+   * `flat` skips the baked face shades so the forward light rig does the
+   * shading instead (little-fire); default keeps the legacy baked look.
+   */
+  drawBox(cam: Cam3D, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number, flat = false): void {
     const sh = (v: number, k: number) => Math.round(v * k);
     // top
     this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, true);
     this.drawTri(cam, x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, true);
     // front/back (±y)
-    const fr = sh(r, 0.84), fg = sh(g, 0.84), fb = sh(b, 0.84);
+    const fr = flat ? r : sh(r, 0.84), fg = flat ? g : sh(g, 0.84), fb = flat ? b : sh(b, 0.84);
     this.drawTri(cam, x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, true);
     this.drawTri(cam, x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, true);
     this.drawTri(cam, x0, y1, z0, x1, y1, z0, x1, y1, z1, fr, fg, fb, true);
     this.drawTri(cam, x0, y1, z0, x1, y1, z1, x0, y1, z1, fr, fg, fb, true);
     // sides (±x)
-    const sr = sh(r, 0.72), sg = sh(g, 0.72), sb = sh(b, 0.72);
+    const sr = flat ? r : sh(r, 0.72), sg = flat ? g : sh(g, 0.72), sb = flat ? b : sh(b, 0.72);
     this.drawTri(cam, x0, y0, z0, x0, y1, z0, x0, y1, z1, sr, sg, sb, true);
     this.drawTri(cam, x0, y0, z0, x0, y1, z1, x0, y0, z1, sr, sg, sb, true);
     this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, true);
@@ -537,6 +630,77 @@ export class Framebuffer3D {
       const [ax, ay] = ring[i];
       const [bx, by] = ring[(i + 1) % 8];
       this.drawTri(cam, wx, wy, z, ax, ay, z, bx, by, z, r, g, b, true);
+    }
+  }
+
+  /**
+   * Forward N·L for one surface point with a known normal: flips the normal
+   * toward the viewer for double-sided surfaces, then evaluates ambient +
+   * sun + up to 8 point lights into `out`. Point falloff is
+   * `(1 - d/range)^1.5` (near the old `lightAt` curve, no pow() per light),
+   * blended 45% omnidirectional / 55% directional so facets open up without
+   * losing the hot-core pools. `spec`/`shin` add a Blinn-Phong sun glint
+   * (sun-only: fire shimmer on water stays screen-space); skipped when 0.
+   */
+  litAt(
+    cam: Cam3D,
+    nx: number, ny: number, nz: number,
+    mx: number, my: number, mz: number,
+    out: LitRGB,
+    /** How many of the rig's point lights to evaluate (far/fogged tris pass 0). */
+    maxPoints = 8,
+    /** Blinn-Phong strength (0 = off). */
+    spec = 0,
+    /** Blinn-Phong shininess (tight sparkle vs broad sheen). */
+    shin = 0,
+    /** Sunlight multiplier for entities in terrain shadow (terrain itself passes 1). */
+    sunMul = 1,
+  ): void {
+    const L = this.lights!;
+    if (nx * (mx - cam.ex) + ny * (my - cam.ey) + nz * (mz - cam.ez) > 0) {
+      nx = -nx; ny = -ny; nz = -nz;
+    }
+    const sd = nx * L.sunDirX + ny * L.sunDirY + nz * L.sunDirZ;
+    const sunF = (sd > 0 ? sd : 0) * sunMul;
+    let pr = 0, pg = 0, pb = 0;
+    const pts = L.points;
+    const total = pts.length < 8 ? pts.length : 8;
+    const n = maxPoints < total ? maxPoints : total;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i];
+      const lx = p.x - mx, ly = p.y - my, lz = p.z - mz;
+      const d2 = lx * lx + ly * ly + lz * lz;
+      const range = p.range;
+      if (d2 >= range * range) continue;
+      const d = Math.sqrt(d2);
+      const u = 1 - d / range;
+      const atten = p.intensity * u * Math.sqrt(u);
+      if (atten <= 0.001) continue;
+      let pd = d > 1e-6 ? (lx * nx + ly * ny + lz * nz) / d : 1;
+      if (pd < 0) pd = 0;
+      const f = atten * (0.45 + 0.55 * pd);
+      pr += p.r * f;
+      pg += p.g * f;
+      pb += p.b * f;
+    }
+    out.lr = L.ambientR + L.sunR * sunF + pr;
+    out.lg = L.ambientG + L.sunG * sunF + pg;
+    out.lb = L.ambientB + L.sunB * sunF + pb;
+    out.sr = 0;
+    out.sg = 0;
+    out.sb = 0;
+    if (spec > 0 && shin > 0) {
+      let vx = cam.ex - mx, vy = cam.ey - my, vz = cam.ez - mz;
+      const vl = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1;
+      const hx = L.sunDirX + vx / vl, hy = L.sunDirY + vy / vl, hz = L.sunDirZ + vz / vl;
+      const hl = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1;
+      const d = (nx * hx + ny * hy + nz * hz) / hl;
+      if (d > 0) {
+        const s = Math.pow(d, shin) * spec;
+        out.sr = L.sunR * s;
+        out.sg = L.sunG * s;
+        out.sb = L.sunB * s;
+      }
     }
   }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
-import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
+import { LittleFireRenderer, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES } from "@cairn/shared/arcade/little-fire/sim";
 
 function makeNoopBackend() {
@@ -220,5 +220,193 @@ describe("LittleFireSim", () => {
     renderer.resize(320, 320);
     expect(sim.W).toBe(320);
     expect(renderer.draw()).toBe(3);
+  });
+
+  it("caps particles and tags embers, smoke, fireflies and leaves by kind", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("magic");
+    for (let i = 0; i < 400; i++) sim.step();
+    expect(sim.particles.length).toBeGreaterThan(0);
+    expect(sim.particles.length).toBeLessThanOrEqual(160);
+    expect(sim.particles.some((p) => p.kind === "ember")).toBe(true);
+    // A squall on a lit fire makes steam; a calm night still keeps embers typed
+    sim.weather = "squall";
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.particles.some((p) => p.kind === "smoke")).toBe(true);
+    expect(sim.particles.length).toBeLessThanOrEqual(160);
+  });
+
+  it("draws billboard flames, pools, typed particles and grade at deep night", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("magic");
+    // Deep night with every particle kind alive at once
+    sim.cycleTick = Math.floor(CYCLE_FRAMES * 0.8);
+    const kinds = ["box", "ember", "smoke", "spark", "firefly", "leaf"] as const;
+    kinds.forEach((kind, i) => {
+      sim.particles.push({
+        x: sim.hero.x + i * 6, y: sim.hero.y, z: 10 + i * 2,
+        vx: 0, vy: 0, vz: 0, size: 2, color: "#ffb347", life: 30, maxLife: 30, kind,
+      });
+    });
+    const renderer = new LittleFireRenderer(backend, sim);
+    expect(renderer.draw()).toBe(1);
+    for (let i = 0; i < 30; i++) sim.step();
+    expect(renderer.draw()).toBe(2);
+  });
+  it("freezes the clock on P or phase-label tap and jumps phases on N or bar tap", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("magic");
+    sim.setKey("KeyP", true);
+    expect(sim.frozen).toBe(true);
+    const tick = sim.cycleTick, t = sim.t;
+    for (let i = 0; i < 30; i++) sim.step();
+    expect(sim.cycleTick).toBe(tick);
+    expect(sim.t).toBe(t);
+    // N cycles day -> dusk -> night, jumping the stopped clock to each phase
+    sim.setKey("KeyN", true);
+    expect(sim.phase).toBe("dusk");
+    expect(sim.cycleTick).toBeGreaterThan(tick);
+    const duskTick = sim.cycleTick;
+    for (let i = 0; i < 30; i++) sim.step();
+    expect(sim.cycleTick).toBe(duskTick);
+    sim.setKey("KeyN", true);
+    expect(sim.phase).toBe("night");
+    expect(sim.daylight).toBeLessThan(0.2);
+    sim.setKey("KeyN", true);
+    expect(sim.phase).toBe("day");
+    expect(sim.daylight).toBe(1);
+    // Unfreeze resumes the clock
+    sim.setKey("KeyP", true);
+    expect(sim.frozen).toBe(false);
+    sim.step();
+    expect(sim.cycleTick).toBeGreaterThan(tick);
+  });
+
+  it("taps the phase label to freeze and the cycle bar to jump phase", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("magic");
+    const pr = sim.phaseRect();
+    sim.down(pr.x + 2, pr.y + 2);
+    expect(sim.frozen).toBe(true);
+    const cb = sim.cycleBarRect();
+    sim.down(cb.x + 4, cb.y + 2);
+    expect(sim.phase).toBe("dusk");
+    sim.down(pr.x + 2, pr.y + 2);
+    expect(sim.frozen).toBe(false);
+  });
+
+  it("sends the sun across the sky: high white noon, low amber dusk, dim blue night", () => {
+    const noon = rigSun(1, 0.3);
+    const dusk = rigSun(0.675, 0.61);
+    const night = rigSun(0.16, 0.8);
+    // Elevation drops through the evening.
+    expect(noon.dirZ).toBeGreaterThan(0.8);
+    expect(noon.dirZ).toBeGreaterThan(dusk.dirZ + 0.4);
+    expect(dusk.dirZ).toBeLessThan(0.3);
+    // Noon is near-white; dusk spreads red above green above blue.
+    expect(noon.g / noon.r).toBeGreaterThan(0.95);
+    expect(noon.b / noon.r).toBeGreaterThan(0.9);
+    expect(dusk.r - dusk.g).toBeGreaterThan(noon.r - noon.g + 0.03);
+    expect(dusk.g).toBeGreaterThan(dusk.b);
+    // The sun sets in the west and rises in the east at the same brightness.
+    expect(rigSun(0.5, 0.6).dirX).toBeLessThan(-0.5);
+    expect(rigSun(0.5, 0.95).dirX).toBeGreaterThan(0.5);
+    // Night hands over to dim blue moonlight.
+    expect(night.b).toBeGreaterThan(night.r);
+    expect(night.r).toBeLessThan(0.15);
+    // Continuous along the real daily path (sim-driven daylight): no visible
+    // snap besides the phase jumps the sim itself makes.
+    {
+      const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+      // Step every real frame: bounds the dawn handover swing and the
+      // nightfall ease at exactly the granularity the player sees.
+      let prev = rigSun(1, 0);
+      for (let i = 0; i <= CYCLE_FRAMES; i++) {
+        sim.cycleTick = i;
+        const cur = rigSun(sim.daylight, i / CYCLE_FRAMES);
+        expect(Math.abs(cur.r - prev.r)).toBeLessThan(0.01);
+        expect(Math.abs(cur.dirZ - prev.dirZ)).toBeLessThan(0.02);
+        // Dawn handover peaks ~0.04/tick mid-swing; anything near 1.0 is a teleport.
+        expect(Math.abs(cur.dirX - prev.dirX)).toBeLessThan(0.06);
+        prev = cur;
+      }
+    }
+  });
+
+  it("scorches the earth on arcane kills, caps decals and fades them", () => {
+    const mk = (cls: "magic" | "melee") => {
+      const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+      sim.startGame(cls);
+      return sim;
+    };
+    // Public API: cap at 12, TTL expiry.
+    const sim = mk("magic");
+    for (let i = 0; i < 15; i++) sim.addScorch(i * 10, 0, 20, 100);
+    expect(sim.scorches.length).toBe(12);
+    for (let i = 0; i < 120; i++) sim.step();
+    expect(sim.scorches.length).toBe(0);
+    // A real magic kill leaves a mark; a melee kill does not.
+    for (const cls of ["magic", "melee"] as const) {
+      const g = mk(cls);
+      g.enemies.push({
+        id: 999, kind: "imp", x: g.hero.x + 10, y: g.hero.y, z: g.hero.z,
+        vx: 0, vy: 0, yaw: 0, hp: 1, maxHp: 1, speed: 0, damage: 0,
+        hitFlash: 0, attackCd: 0, accent: "#ff4d6d",
+      });
+      expect(g.performAction()).toBe(true);
+      for (let i = 0; i < 60 && g.enemies.some((e) => e.id === 999); i++) g.step();
+      expect(g.enemies.some((e) => e.id === 999)).toBe(false);
+      expect(g.scorches.length).toBe(cls === "magic" ? 1 : 0);
+    }
+  });
+
+  it("marches sun-visibility rays: open ground stays lit, canyon walls shadow", () => {
+    const flat = () => 0;
+    expect(sunVisibility(flat, 0, 0, 1, 0, 0, 10)).toBe(1);
+    expect(sunVisibility(flat, 0, 0, -1, 0, 0, 10)).toBe(1);
+    // A ridge east of the point blocks the low eastern sun.
+    const ridge = (x: number) => (x > 20 && x < 60 ? 40 : 0);
+    expect(sunVisibility(ridge, 0.9, 0, 0.2, 0, 0, 5)).toBe(0.25);
+    // Same ridge, sun overhead: no shadow.
+    expect(sunVisibility(ridge, 0, 0, 1, 0, 0, 5)).toBe(1);
+  });
+
+  it("eases the nightfall instead of snapping 0.35 to 0.16 in one frame", () => {    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const at = (frac: number) => {
+      sim.cycleTick = Math.floor(CYCLE_FRAMES * frac);
+      return sim.daylight;
+    };
+    expect(at(0.659)).toBeGreaterThan(0.34);
+    expect(at(0.661)).toBeGreaterThan(0.3);
+    expect(Math.abs(at(0.659) - at(0.665))).toBeLessThan(0.06);
+    expect(at(0.8)).toBeCloseTo(0.16, 5);
+  });
+
+  it("lights frozen dusk lower, warmer and western than frozen noon", () => {
+    const backend = makeNoopBackend();
+    const mk = () => {
+      const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+      sim.startGame("magic");
+      return { sim, renderer: new LittleFireRenderer(backend, sim) as unknown as { draw(): unknown; fb: { lights: { sunDirX: number; sunDirZ: number; sunR: number; sunG: number; sunB: number } | null } } };
+    };
+    // True noon: mid-way through the lit span.
+    const noon = mk();
+    noon.sim.setPhase("day");
+    noon.sim.cycleTick = Math.floor(CYCLE_FRAMES * 0.3);
+    noon.renderer.draw();
+    const dusk = mk();
+    dusk.sim.setPhase("dusk");
+    dusk.renderer.draw();
+    const nl = noon.renderer.fb.lights!, dl = dusk.renderer.fb.lights!;
+    expect(nl.sunDirZ).toBeGreaterThan(0.7);
+    expect(dl.sunDirZ).toBeLessThan(0.3);
+    expect(dl.sunR - dl.sunB).toBeGreaterThan(nl.sunR - nl.sunB + 0.03);
+    // Rotation proof end to end: dawn rises east, dusk sets west.
+    const dawn = mk();
+    dawn.sim.setPhase("day");
+    dawn.renderer.draw();
+    expect(dawn.renderer.fb.lights!.sunDirX).toBeGreaterThan(0.5);
+    expect(dl.sunDirX).toBeLessThan(-0.5);
   });
 });

@@ -1,0 +1,110 @@
+# Cinderwatch Borrows — Realism Slices for the Arcade
+
+Techniques borrowed from [cinderwatch](https://github.com/kevintngo/cinderwatch) (MIT), adapted to our CPU voxel painter. Reference clone lives outside the repo at `$TMPDIR/cinderwatch` (scratch only, never committed).
+
+One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, DOM, or React Native imports). Every slice: unit tests in `mobile/src/games/`, `type-check:all`, `arcade:bench` no worse than main (little-fire ~9.2 ms avg), painter-call budget respected (workspace perf test < 200 calls).
+
+| Slice | Scope | Status |
+|---|---|---|
+| 1 | Typed particle kinds on little-fire particles + cap + unit tests (shared `pixel/particles.ts` module deferred to slice 4) | done |
+| 2 | Little-fire billboard flames, ground pools, typed embers/smoke/sparks, vignette + grain, deeper nights, daylight tile-breakup + sun grade, camera pullback | done |
+| 3 | Debug freeze + day/dusk/night jump (KeyP/KeyN, tap phase label/bar) + headless screenshot harness (`scripts/arcade-play` + Playwright + system Chrome) | done |
+| 4 | Grounding shadows via `drawGroundShadow` stippled fans (replaces screen-space blobs; terrain-conforming, z-buffered) | done |
+| 5 | Forward per-tri N·L light rig in raster3d (`fb.setLights`), flat-shade opt-in for little-fire meshes, wire sun/fire/hero lights, drop `lightAt` multiplications | done |
+| 6 | Shared 2D particle batch + workspace adoption (party, dust, rings) | done |
+| 7 | Little-fire biome table refactor | done |
+| 8 | Baked ground (flagstone, snow/dust cover, crease + contact AO, scorch decals) | done |
+| 9 | PBR-lite: emissive + Blinn-Phong sun specular (water shine, crystal glow) | done |
+| 10 | Dynamic GI sampling: sun-shadow raycast + baked AO for hero/enemies (probes/VXGI verdict) | done |
+
+## Rearchitecture decision (locked)
+
+**No full deferred renderer.** A G-buffer + light pass + shadow maps in the software rasterizer was evaluated and rejected: our painter is LDR with alpha-only blending (no HDR/bloom target for deferred to feed), per-frame fullscreen passes + shadow-depth re-renders risk the phone frame budget, and the look is already reachable forward. Revisit only if slice 5 + ground shadows leave a measurable gap.
+
+**Yes to forward per-triangle N·L (slice 5).** Facts established from `shared/arcade/pixel/raster3d.ts`: winding is consistent-outward (backface culling relies on it: `if (!doubleSided && area >= 0) return`), `drawBox` already bakes per-face shades (top 1.0, ±y 0.84, ±x 0.72), `meshVoxels` bakes per-face shades into vertex colors (1.06 top … 0.72 south), and `drawTri` is the single choke point with world coords in hand. Plan: `fb.setLights({ambient, sunDir, sunCol, points[]})`, compute face normal by cross product in `drawTri`, flip toward viewer for double-sided tris, eval ambient + sun + ≤8 point lights with cinderwatch-style falloff (`I / (d² + k)`), specular skipped (facets too big; crystals keep tint boost). `meshFromModel` gains a flat-shade opt-in (drop baked directional shades) used only by little-fire; other raster3d games untouched (`fb.lights` null = legacy path exactly). `drawGroundShadow` (previously unused by any game) covers grounding so shadow maps stay out of scope.
+
+
+Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/20-post.js` (atmo/AO/mist/bloom/dof/comp/up passes), `src/29-biome.js` (BIOMES table, `lookOf`/`applyLook`/`updateBiomeLook`), `src/40-fx.js` (`SpriteBatch`, `DecalBatch`, `addFlame`, emitter pools, `lightFlash`), `src/41-weather.js` (one-draw instanced weather), `src/50-rig.js` (`PartBatch` instancing).
+
+---
+
+## Slice 1 — Typed particle batch (`shared/arcade/pixel/particles.ts`)
+
+- [ ] **Pool**: fixed cap (~64), seeded `mulberry32`, spawn/update/draw, `clear()`, calm-aware (ambient types suppressed under Reduce Motion, gameplay types kept)
+- [ ] **Types** (each 1–3 painter calls): `ember` (wobble rise, additive), `smoke` (grow + fade, alpha), `ring` (expanding ground-projected circle), `spark` (gravity streak), `glow` (soft additive dot), `tongue` (layered white→yellow→orange stacked circles with layered-sine flicker — the hot core)
+- [ ] **Unit tests**: cap enforcement, TTL expiry, deterministic replay under fixed seed, calm suppression, per-type call-count ceiling
+- [ ] **Verification**: `vitest`, `type-check:all`
+
+## Slice 2 — Little-fire flames & combat FX on the batch
+
+- [ ] Campfire + watchfire + wisp flames rebuilt as `tongue` + `glow` + `ember` spawners (flicker from layered sines, cinderwatch `addFlame` pattern: size/layers/embers/glow/on params)
+- [ ] Night-wave hits: `spark` bursts + `ring` shockwaves; cannon/flash events from a small flash pool with quadratic decay (`lightFlash` pattern)
+- [ ] Ember ambient around lit fires (suppressed in calm)
+- [ ] **Verification**: regression tests (flame pool bounded, calm emits nothing ambient), `arcade:bench`, playtest `?g=little-fire` day + night
+
+## Slice 3 — Debug freeze + phase jump + screenshot harness
+
+- [x] Sim `frozen` flag (KeyP / tap phase label), `cyclePhase()` day→dusk→night (KeyN / tap cycle bar while frozen), FROZEN badge in HUD
+- [x] Headless screenshot loop: `arcade:play` serve + Playwright + system Chrome, start game, freeze, step phases, capture day/dusk/night
+- [x] **Verification**: unit tests (freeze halts clock, phase jumps daylight, tap zones), type-check, bench
+
+## Slice 4 — Grounding shadows via `drawGroundShadow`
+
+- [x] Terrain-conforming stippled shadow fans under hero, foes, NPCs, tent, pit, trees, rocks, torches; radially pushed away from the nearest lit fire at night, down-sun by day (replaces screen-space blob circles, fixing the blob-on-canopy artifact)
+- [x] **Verification**: render smoke tests, `arcade:bench` (~10.9 ms), day/night screenshot review (fireflies, pools, vignette confirmed in frame)
+
+## Slice 5 — Forward per-tri N·L light rig (done)
+
+- [x] `fb.setLights({ambient, sunDir, sunCol, points[]})`; face normal by cross product in `drawTri`, flip toward viewer for double-sided tris; eval ambient + sun + ≤8 point lights with `(1 - d/range)^1.5` falloff (close to the old `^1.6` curve, no `pow()` per light); no specular v1 (crystals keep tint boost)
+- [x] `meshFromModel(flat)` + `LowPoly(flat)` + `drawBox(flat)` opt-ins for little-fire (drop baked directional shades); other raster3d games untouched (`fb.lights` null = legacy path exactly)
+- [x] Sun + main fire + nearest 3 NPC fires + nearest 3 torches + hero aura as rig points (capped at 8); `lightAt` removed, base colors passed in; hash soil variation kept; screen-space pools kept as hot-core wash
+- [x] Enemy readability floor as flat pre-light tint (1.25, 2.2 on hit flash); hero 1.1
+- [x] Perf: per-cell `litAt` for terrain/water (halves terrain evals), early backface reject for single-sided tris (same area test as the rasterizer, just earlier), depth gate (z > 420 → sun-only, ≥77% fogged anyway). Bench `--jitless` 10.95 → ~14.6 ms avg (+33% JS time) with painter calls 321 → 203 (−37% native bridge calls, the real device bottleneck); harness JIT draw stays ~2 ms, fits the 30 fps budget. Accepted: the interpreter amplifies all JS ~13×, lighting included — fewer, not cheaper, ops is the only lever left (per-mesh lighting would kill the facets).
+- [x] Exposure fix: rig day total trimmed to ~1.0 on sun-facing slopes (was ~1.12, clipped the tent roof slope to white); tent cream softened (`top` mix 0.25 → 0.12, `topAt` 0.45 → 0.6)
+- [x] Travelling sun (follow-up): high white noon → low amber dusk (warmth ramps the whole dusk span, ambient picks up a dusk kiss) → dim blue moonlight; shadows stretch up to 3.5× as the sun drops; `setPhase` jumps to phase middles (was landing frozen dusk on the daylight-1.0 boundary, so dusk inspected identical to day)
+- [x] Orbital bodies: sun rises east → culminates → sets west on a tilted camera-side plane; moon owns the night on the same road; one directional slot handed sun→moon across the dawn blend (and back at nightfall where both sit near-horizon and dim, so the swap is invisible); shadow fans point away from the live body; nightfall eased 0.35→0.16 over 4% of the cycle (was a single-frame snap); starkness via crushed night floor (ambient ×0.42+0.13·day, dimmer moon) + hotter fire cores (1.25→1.4)
+- [x] **Verification**: raster3d unit tests (legacy path, sun response, falloff, 8-light cap, flat mode), rigSun unit tests (noon/dusk/night values, east-rise vs west-set at equal brightness, per-real-frame continuity sweep, nightfall ease), noon/dusk/dawn rig integration test, 287/287 game tests green, `type-check:all` clean, bench ~14.2 ms (orbital math is once-per-frame), day/dusk/night screenshot review
+
+## Slice 6 — Shared 2D particle batch + workspace adoption (done)
+
+- [x] `shared/arcade/pixel/particles.ts`: seeded `ParticleBatch` (spark/puff/confetti/ring/mote, cap 96, calm-gated spawn at call sites, one painter call per particle)
+- [x] Workspace adoption: swish `sparks` array → batch (plus splash ring at the bin), cairn seat/topple dust → puffs, party confetti loop → batch on celebrate (+ ground ring), manager stir/peek door dust, sunbeam motes → ambient mote spawns. Steam/bubbles/printing stay prop-attached (out of scope)
+- [x] Little-fire keeps its own 3D particle path (voxel/box kinds through the rasterizer); the shared module is 2D billboards and a migration would buy no visual change
+- [x] **Verification**: 5 batch unit tests (cap, TTL, determinism, draw-call ceiling, ring growth), workspace calm test (no sparks/puffs/rings when calm, confetti still lands), 110/110 workspace tests green, perf test < 200 calls, `arcade:bench` workspace ~0.06 ms, party-FX screenshot review
+
+## Slice 7 — Little-fire biome table refactor (done)
+
+- [x] `shared/arcade/little-fire/biomes.ts`: one `BIOMES` table per `TerrainZone` (day/dusk/night sky + horizon, sun/ambient tints, zone water, foe readability floor) + `ZONE_SOIL` triplets and road browns; bake and renderer agree by construction
+- [x] Renderer: eased sky state lerps toward the hero's biome each frame (no border pops), rig sun/ambient tinted per biome (cool cavern, warm crags), water base read from the bake with foam derived from it, foe tint floor per enemy zone
+- [x] Investigated the suspected zone-circle overlap (brown cells in the ruins): it is the dirt road to the NPC fire, not a zone bug — circles are quadrant-separated. No separation fix needed
+- [x] **Verification**: table unit tests (coverage, valid hex, endpoint skies, ease converges without overshoot), bake water-base test, 125/125 little-fire + workspace tests green, cavern-vs-crags screenshot review
+
+## Slice 8 — Baked ground + AO (done)
+
+- [x] `shared/arcade/little-fire/ground.ts`: whole 76×76 static grid baked once per seed (base colours incl. soil variation, flagstone voronoi in ruins/cavern, snow/dust cover on high cells, crease AO from the height Laplacian + contact AO under trees/rocks/tent/fires/NPC fires); frame loop does cache reads + dynamic scorch only
+- [x] Scorch decals with TTL (`sim.scorches`, cap 12, magic kills scorch the earth, fades over the last 300 ticks), verified by pixel-diff before/after
+- [x] AO folded in here per the contact-shadow question: creases darken valleys/riverbeds, prop contact grounds trees and the tent; torches stay dynamic (player-planted, no bake). Wood grain dropped: the voxel log models already carry stripe colours, the equivalent at our res
+- [x] Perf: per-frame avg 14.6 → ~13.5 ms (zone/hash/path branching moved to bake); one-time bake ~59 ms jitless at game open, Space-press stays hitch-free (seed-keyed cache)
+- [x] **Verification**: 6 bake unit tests (determinism, crease darkening, contact AO, snow line, flagstone variance, bounds), scorch sim tests (cap, TTL, magic-kill marks / melee does not), 294/294 game tests green, `type-check:all` clean, camp/ruins/crags/scorch screenshot review (found: ruins-centre cells show crag palette — pre-existing zone-circle overlap in `zoneAt`, NOT the bake; queued for slice 7)
+
+## Slice 9 — PBR-lite: emissive + sun specular (done)
+
+
+- [x] `LitRGB` gains sun-coloured spec channels; `drawTri` takes `pre: LitRGB | null` + `emit`/`spec`/`shin`; `litAt` evaluates a Blinn-Phong sun glint (sun-only — fire shimmer on water stays screen-space, point-spec skipped); `drawMesh` forwards all three
+- [x] Water: sun glint (strength 1.0, shin 6) via the per-cell `litAt` path — noon sheen verified live (`sr=0.189` at the noon rig); amber at dusk automatically via rig sun colour
+- [x] Crystals: emissive 0.55 (unlit teal glow readable in the dark) + tight sun sparkle (1.0/42), replacing the old 1.3× tint hack; nearest crystal cluster throws a dim teal point light (range 130) so the glow reads as emitted light (torch slots trimmed 3→2 to hold the 8-light cap)
+- [x] Explicitly out of scope: metalness/roughness maps, IBL, point-light specular, normal-mapped detail (facets are the detail)
+- [x] **Verification**: 4 new raster3d tests (legacy ignores emit/spec, emissive adds in dark, glint only on facing facets, `drawMesh` forwards emit), 298/298 game tests green, `type-check:all` clean, bench ~14.3 ms (spec is sun-only + flagged tris), river/cavern day/night screenshot review
+
+## Slice 10 — Dynamic GI sampling, probes/VXGI verdict (done)
+
+- [x] Verdict: VXGI is a no (per-tri cone tracing on a CPU interpreter would be seconds per frame); full light probes are redundant (static world already bakes AO; only hero/enemies move). Implemented the equivalent for dynamics instead
+- [x] `sunVisibility()` pure march: 12–140u ray toward the sun, 0.25 when terrain blocks it; threaded through `litAt`/`drawTri`/`drawMesh` as `sunMul` (sun term only — fire/ambient untouched)
+- [x] Hero + enemies sample baked AO (`aoAt`) into their tint and `sunExposure` into `sunMul`: characters darken in canyon shadow and under canopy, stay readable via hit-flash and foe floors. Verified live: 1 → 0.25 walking east off the cavern rim at dusk
+- [x] **Verification**: march unit tests (open stays lit, ridge shadows low sun, overhead clears), 310/310 game tests green, dusk lit-side vs shadow-side screenshot review
+
+---
+
+## Explicitly not porting
+
+- Tilt-shift DoF (phone readability), real shadow maps / SSAO (our baked shadows are the equivalent), GPU bump mapping (no tangents on CPU; baked speckle is the equivalent), VXGI / full probe volumes (slice 10's march + baked-AO sampling covers the dynamic case; statics are baked).

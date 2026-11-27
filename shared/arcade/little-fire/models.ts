@@ -269,7 +269,7 @@ export const LOG_MODEL: Model = makeModel(7, 5, 4, (x, y, z) => {
 /** Campfire stone ring & stacked kindling. */
 export function buildFirePitMesh(lit: boolean): Mesh3D {
   const rand = mulberry32(409);
-  const lp = new LowPoly(rand);
+  const lp = new LowPoly(rand, true);
   // 8 stones in a circle
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
@@ -289,9 +289,9 @@ export function buildFirePitMesh(lit: boolean): Mesh3D {
 /** Camp A-frame tent beside the fire, warm gold/ochre canvas like the original game. */
 export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
   const rand = mulberry32(911);
-  const lp = new LowPoly(rand);
+  const lp = new LowPoly(rand, true);
   const w = 16, d = 19, h = 21;
-  const canvas = { c: accent, top: lerpHex(accent, "#fff2a0", 0.25), topAt: 0.45, vary: 0.05 };
+  const canvas = { c: accent, top: lerpHex(accent, "#fff2a0", 0.12), topAt: 0.6, vary: 0.05 };
   const dark = { c: "#2b1d14", vary: 0.04 };
   const trim = { c: "#7a4e28", vary: 0.04 };
 
@@ -323,7 +323,7 @@ export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
  */
 export function buildBridgeMesh(halfW = 16, halfLen = 40, archH = 10): Mesh3D {
   const rand = mulberry32(707);
-  const lp = new LowPoly(rand);
+  const lp = new LowPoly(rand, true);
   const plankLight = { c: "#8f5e32", top: "#a67140", topAt: 0.5, vary: 0.04 };
   const plankDark = { c: "#784c26", top: "#8f5e32", topAt: 0.5, vary: 0.04 };
   const beamStyle = { c: "#5e3a1c", top: "#784c26", topAt: 0.5, vary: 0.03 };
@@ -437,7 +437,7 @@ export function getForestMeshes(): ForestMeshes {
   const r = (a: number, b: number) => a + rand() * (b - a);
 
   const oakTrees: Mesh3D[] = Array.from({ length: 4 }, (_, i) => {
-    const lp = new LowPoly(rand);
+    const lp = new LowPoly(rand, true);
     const trunkH = r(22, 30);
     const leanX = r(-4, 4), leanY = r(-4, 4);
     lp.column(0, 0, 0, 3.4, 2.2, trunkH, 5, { c: "#3b281a", vary: 0.05 }, { lean: [leanX, leanY] });
@@ -458,7 +458,7 @@ export function getForestMeshes(): ForestMeshes {
   });
 
   const birchTrees: Mesh3D[] = Array.from({ length: 3 }, () => {
-    const lp = new LowPoly(rand);
+    const lp = new LowPoly(rand, true);
     const trunkH = r(24, 32);
     const leanX = r(-3, 3), leanY = r(-3, 3);
     // Segmented silver/white birch bark
@@ -483,17 +483,17 @@ export function getForestMeshes(): ForestMeshes {
     return lp.build();
   });
 
-  const stumpLp = new LowPoly(rand);
+  const stumpLp = new LowPoly(rand, true);
   stumpLp.column(0, 0, 0, 4.2, 3.5, 5.5, 6, { c: "#4a3220", top: "#c89d66", topAt: 0.75, vary: 0.05 });
   const stump = stumpLp.build();
 
-  const sapLp = new LowPoly(rand);
+  const sapLp = new LowPoly(rand, true);
   sapLp.column(0, 0, 0, 2.2, 1.6, 8, 5, { c: "#4a3220", vary: 0.04 });
   sapLp.blob(0, 0, 10, 6.5, 6.5, 6, { c: "#3d663a", top: "#5c8c51", topAt: 0.4, vary: 0.08 }, 0, 0.15);
   const sapling = sapLp.build();
 
   const rocks: Mesh3D[] = Array.from({ length: 4 }, (_, i) => {
-    const lp = new LowPoly(rand);
+    const lp = new LowPoly(rand, true);
     const sz = 7 + (i % 2) * 4;
     lp.blob(
       0,
@@ -511,7 +511,7 @@ export function getForestMeshes(): ForestMeshes {
 
   const flowerCols = ["#d9534f", "#7a52aa", "#e8dfc5"];
   const flowers: Mesh3D[] = flowerCols.map((col) => {
-    const lp = new LowPoly(rand);
+    const lp = new LowPoly(rand, true);
     for (let k = 0; k < 3; k++) {
       const a = (k / 3) * Math.PI * 2 + 0.3;
       const fx = Math.cos(a) * 3.5, fy = Math.sin(a) * 3.5;
@@ -521,7 +521,7 @@ export function getForestMeshes(): ForestMeshes {
   });
 
   // Gloomstone Cavern Arch: dark slate rock mouth with overhanging lintel & side stalagmites
-  const cavLp = new LowPoly(rand);
+  const cavLp = new LowPoly(rand, true);
   const slate = { c: "#3a4252", top: "#58657a", topAt: 0.6, vary: 0.1 };
   cavLp.column(-18, 0, 0, 11, 8, 28, 6, slate, { lean: [5, 0], jitter: 0.22 });
   cavLp.column(18, 0, 0, 11, 8, 28, 6, slate, { lean: [-5, 0], jitter: 0.22 });
@@ -531,21 +531,21 @@ export function getForestMeshes(): ForestMeshes {
   const cavernArch = cavLp.build();
 
   // Glowing cavern crystal spires
-  const cryLp = new LowPoly(rand);
+  const cryLp = new LowPoly(rand, true);
   cryLp.column(0, 0, 0, 4.5, 0, 18, 5, { c: "#2ee6c8", top: "#a8fff0", topAt: 0.4, vary: 0.08 }, { lean: [2, 1] });
   cryLp.column(-4, 2, 0, 3.2, 0, 12, 5, { c: "#7a52aa", top: "#b58cff", topAt: 0.4, vary: 0.08 }, { lean: [-3, 2] });
   cryLp.column(4, -2, 0, 3.0, 0, 11, 5, { c: "#2ee6c8", vary: 0.08 }, { lean: [3, -1] });
   const crystalCluster = cryLp.build();
 
   // Tall Amber Crag Pillar (like the golden-tan faceted cliff columns in screenshot 1)
-  const cragLp = new LowPoly(rand);
+  const cragLp = new LowPoly(rand, true);
   const amberRock = { c: "#9c7a4c", top: "#657848", topAt: 0.72, vary: 0.09 };
   cragLp.column(0, 0, 0, 14, 11, 28, 6, amberRock, { jitter: 0.18, lean: [2, -1] });
   cragLp.column(10, -4, 0, 9, 7, 18, 5, { c: "#82643d", top: "#586b3f", topAt: 0.72, vary: 0.09 }, { jitter: 0.2 });
   const amberCrag = cragLp.build();
 
   // Ancient Mossy Stone Ruin Pillar
-  const ruinLp = new LowPoly(rand);
+  const ruinLp = new LowPoly(rand, true);
   const stone = { c: "#6e7368", top: "#4f6b46", topAt: 0.65, vary: 0.08 };
   ruinLp.column(0, 0, 0, 6.5, 6.0, 4, 6, stone);
   ruinLp.column(0, 0, 4, 4.8, 4.4, 17, 6, stone, { lean: [1.2, -0.8], jitter: 0.1 });

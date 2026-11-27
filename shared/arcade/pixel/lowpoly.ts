@@ -33,7 +33,11 @@ export interface FaceStyle {
 
 export class LowPoly {
   readonly tris: Tri3D[] = [];
-  constructor(private readonly rand: () => number) {}
+  constructor(
+    private readonly rand: () => number,
+    /** When true, skip the baked N·L shade so the forward rig lights the mesh (keeps top-colour picks + vary). */
+    private readonly flat = false,
+  ) {}
 
   /** One flat-shaded triangle, wound to face away from `inside`; `both` adds the back face too. */
   tri(a: V3, b: V3, c: V3, style: FaceStyle, inside: V3 | null, both = false): void {
@@ -59,8 +63,8 @@ export class LowPoly {
 
   private face(a: V3, b: V3, c: V3, nx: number, ny: number, nz: number, style: FaceStyle): void {
     const base = rgb(style.top && nz > (style.topAt ?? 0.62) ? style.top : style.c);
-    const lit = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
-    const k = (0.66 + lit * 0.42) * (1 + (this.rand() - 0.5) * 2 * (style.vary ?? 0.06));
+    const lit = this.flat ? 1 : Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+    const k = (this.flat ? 1 : 0.66 + lit * 0.42) * (1 + (this.rand() - 0.5) * 2 * (style.vary ?? 0.06));
     const ch = (v: number) => Math.max(0, Math.min(255, Math.round(v * k)));
     this.tris.push({ ax: a[0], ay: a[1], az: a[2], bx: b[0], by: b[1], bz: b[2], cx: c[0], cy: c[1], cz: c[2], r: ch(base[0]), g: ch(base[1]), b: ch(base[2]) });
   }
