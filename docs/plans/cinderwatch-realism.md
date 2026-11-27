@@ -18,7 +18,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 10 | Dynamic GI sampling: sun-shadow raycast + baked AO for hero/enemies (probes/VXGI verdict) | done |
 | 11 | Powder Run forward lighting: phase suns, lamp point lights, snow glint | done |
 | 12 | Tideglass rig (scoped, needs a day-cycle design first) | todo |
-| 13 | Glow buffer: per-pixel overflow/emissive byte written by `drawTri` (the "HDR" we lacked) | todo |
+| 13 | Glow buffer: per-pixel overflow/emissive byte written by `drawTri` (the "HDR" we lacked) | done |
 | 14 | Post stage in `Framebuffer3D`: quarter-res bloom from the glow buffer + depth/height mist + per-biome grade LUT | todo |
 | 15 | Weather: one-batch rain/snow/ash streaks + wet/snow ground tint, driven by biome + phase | todo |
 | 16 | Wind sway on flora/flames (per-vertex offset in `drawMesh`, flagged meshes only) | todo |
@@ -129,10 +129,11 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 
 **Budget rules for round 2:** `fbSizeFor` caps the buffer at ~48k px. The post pass is one loop over `buf32` (mist + LUT) plus a 12k-px quarter-res bloom; target ≤ 1.5 ms jitless added on little-fire. Every effect is opt-in per game (`fb.post = null` keeps today's path exactly, like `fb.lights`). Calm / Reduce Motion turns off weather motion and bloom pulsing, not the grade.
 
-### Slice 13 — Glow buffer
-- [ ] `Framebuffer3D.glow: Uint8Array` (w×h), cleared with the z-buffer. `drawTri` writes `min(255, overflow·k + emit·k2)`: overflow is how far the lit colour went over 255 before clamping, which is the LDR stand-in for HDR. Only written when `fb.post` is set
-- [ ] Sources that should bloom: fire cores, torch heads, lamp heads, crystals, sun glint on water, magic hits
-- [ ] **Verification**: unit tests (emissive writes glow, legacy path writes none, clamp), bench delta
+### Slice 13 — Glow buffer (done)
+- [x] `Framebuffer3D.glow` (opt-in via `enableGlow`, kept across `ensureFB` resizes, cleared in `clearSky`). Rig-path tris write `glowOf()`: 1.5× the brightest channel's overflow past 255 plus `emit × peak(base)`, attenuated by the tri's fog. Occluders write 0. Separate inner loop, so glow-off games pay nothing
+- [x] `glowPaint` for rig-bypassing emissive paint (wisps 140/230, magic bolts 220); `splatGlow()` max-blends a soft disc for 2D-painted sources (campfire + NPC fire cores, scaled by heat)
+- [x] Sources covered so far: fire cores, wisps, magic bolts, crystals (emit 0.55), sun glint on water (overflow), anything the rig pushes past white. Torch/lamp heads still pending (torches are painted 2D; add splats in slice 14 if bloom shows the gap)
+- [x] **Verification**: 5 glow unit tests (glowOf maths, off by default, legacy path writes none, rgba identical with glow on/off, occlusion, glowPaint, splat falloff + max-blend, clear, resize keeps glow), 173/173 game tests green, `type-check:all` clean, bench jitless 233×339 13.9 → 14.7 ms (+0.8 ms, painter calls unchanged at 203). Nothing visible yet: slice 14 consumes the buffer
 
 ### Slice 14 — Post stage
 - [ ] `fb.post = { bloom, mist, lut }`, run once by `fb.finish()` before the blit

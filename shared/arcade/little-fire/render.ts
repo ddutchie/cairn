@@ -153,6 +153,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     super(backend, sim.W, sim.H);
     this.sim = sim;
     this.fb = ensureFB(null, sim.W, sim.H, 44_000);
+    this.fb.enableGlow(true);
     sim.raycast = (sx, sy) => this.pickWorld(sx, sy);
 
     this.logMesh = meshFromModel(LOG_MODEL, 1.4, 1.4, true);
@@ -523,8 +524,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           const wz = 12 + Math.sin(s.t * 0.15 + w) * 3;
           const rig = fb.lights;
           fb.setLights(null);
+          fb.glowPaint = 140;
           fb.drawBox(cam, wx - 2.5, wy - 2.5, wz - 2.5, wx + 2.5, wy + 2.5, wz + 2.5, 46, 230, 200);
+          fb.glowPaint = 230;
           fb.drawBox(cam, wx - 1.2, wy - 1.2, wz - 1.2, wx + 1.2, wy + 1.2, wz + 1.2, 200, 255, 245);
+          fb.glowPaint = 0;
           fb.setLights(rig);
         }
       }
@@ -647,8 +651,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       for (const p of s.projectiles) {
         const [pr, pg, pb] = rgb(p.color);
         const sz = p.cls === "magic" ? 2.4 : 1.5;
+        fb.glowPaint = p.cls === "magic" ? 220 : 0;
         fb.drawBox(cam, p.x - sz, p.y - sz, p.z - sz, p.x + sz, p.y + sz, p.z + sz, pr, pg, pb);
       }
+      fb.glowPaint = 0;
       fb.setLights(rig);
     }
 
@@ -721,6 +727,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const t = this.sim.t;
     const fl = this.sim.calm ? 1 : 0.86 + 0.1 * Math.sin(t * 0.35) + 0.06 * Math.sin(t * 0.9 + 1.7);
     const R = (14 + heat * 22) * s * fl;
+    // Hot core feeds the glow buffer (slice 13) for the post-stage bloom.
+    const k = this.fb.w / this.sim.W;
+    this.fb.splatGlow(sp.x * k, (sp.y - R * 0.45) * k, R * 0.7 * k, 150 + heat * 100);
     // Halo breathes with the dark: a whisper at noon, full bloom at night.
     const haloK = 1 - this.sim.daylight * 0.78;
     this.circle(sp.x, sp.y, R, "#ff7a30", 0.16 * haloK);

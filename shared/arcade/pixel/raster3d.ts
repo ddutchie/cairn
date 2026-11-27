@@ -347,11 +347,23 @@ export function fbSizeFor(w: number, h: number, budget = 48_000): { w: number; h
 export function ensureFB(prev: Framebuffer3D | null, w: number, h: number, budget = 48_000): Framebuffer3D {
   const size = fbSizeFor(w, h, budget);
   if (prev && prev.w === size.w && prev.h === size.h) return prev;
-  return new Framebuffer3D(size.w, size.h);
+  const fb = new Framebuffer3D(size.w, size.h);
+  if (prev?.glow) fb.enableGlow(true);
+  return fb;
 }
 
 interface ClipV {
   x: number; y: number; z: number;
+}
+
+/**
+ * Glow byte for one lit tri: overflow past 255 on the brightest channel (×1.5)
+ * plus emissive strength scaled by the base colour's peak. 0..255.
+ */
+export function glowOf(r: number, g: number, b: number, lr: number, lg: number, lb: number, emit: number): number {
+  const over = Math.max(lr, lg, lb) - 255;
+  const v = (over > 0 ? over * 1.5 : 0) + (emit > 0 ? emit * Math.max(r, g, b) : 0);
+  return v >= 255 ? 255 : v <= 0 ? 0 : Math.round(v);
 }
 
 /** Software 3D framebuffer with Z-buffer and sky/fog gradient. */
@@ -371,6 +383,51 @@ export class Framebuffer3D {
   /** Forward light rig (slice 5). Null = legacy path: vertex colours pass through untouched. */
   lights: LightRig | null = null;
 
+  /**
+   * Glow buffer (slice 13): one byte per pixel holding how far the lit colour
+   * overflowed 255 plus emissive strength, the LDR stand-in for an HDR target.
+   * Null until `enableGlow(true)`; only written on the rig path. Opaque tris
+   * with no glow write 0, so occluders hide glow behind them.
+   */
+  glow: Uint8Array | null = null;
+  /** Glow of the tri being rasterised (set by drawTri, read by rasterCamTri). */
+  private triGlow = 0;
+  /**
+   * Glow written by unlit (rig-bypassing) tris: emissive paint such as wisps
+   * and magic bolts. Callers set it around the draw and reset it to 0.
+   */
+  glowPaint = 0;
+
+  enableGlow(on: boolean): void {
+    if (!on) this.glow = null;
+    else if (!this.glow) this.glow = new Uint8Array(this.w * this.h);
+  }
+
+  /**
+   * Max-blend a soft radial glow disc into the glow buffer at framebuffer
+   * pixel (cx, cy). For glow sources painted in 2D after the blit (fire cores).
+   * Ignores depth: callers only splat sources they already decided are visible.
+   */
+  splatGlow(cx: number, cy: number, rad: number, v: number): void {
+    const glow = this.glow;
+    if (!glow || rad <= 0 || v <= 0) return;
+    const w = this.w, h = this.h;
+    const x0 = Math.max(0, Math.floor(cx - rad)), x1 = Math.min(w - 1, Math.ceil(cx + rad));
+    const y0 = Math.max(0, Math.floor(cy - rad)), y1 = Math.min(h - 1, Math.ceil(cy + rad));
+    const ir2 = 1 / (rad * rad);
+    for (let y = y0; y <= y1; y++) {
+      const dy = y + 0.5 - cy;
+      for (let x = x0; x <= x1; x++) {
+        const dx = x + 0.5 - cx;
+        const f = 1 - (dx * dx + dy * dy) * ir2;
+        if (f <= 0) continue;
+        const g = Math.round(v * f * f);
+        const idx = y * w + x;
+        if (g > glow[idx]) glow[idx] = g > 255 ? 255 : g;
+      }
+    }
+  }
+
   /** Install or clear the forward light rig. Only the first 8 point lights are evaluated. */
   setLights(rig: LightRig | null): void {
     this.lights = rig;
@@ -387,6 +444,7 @@ export class Framebuffer3D {
   /** Fill sky-to-horizon vertical gradient and reset 1/Z depth buffer. */
   clearSky(topR: number, topG: number, topB: number, horR: number, horG: number, horB: number, horFrac = 0.45): void {
     this.zbuf.fill(0);
+    if (this.glow) this.glow.fill(0);
     const w = this.w, h = this.h;
     const horY = Math.max(1, Math.round(h * horFrac));
     for (let y = 0; y < h; y++) {
@@ -461,16 +519,20 @@ export class Framebuffer3D {
         this.litAt(cam, nx, ny, nz, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, LIT_SCRATCH, far ? 0 : 8, spec, shin, sunMul);
         const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
         const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
+        if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + sr * 255, g * lg + g * emit + sg * 255, b * lb + b * emit + sb * 255, emit);
         r = r * lr + r * emit + sr * 255 > 255 ? 255 : Math.round(r * lr + r * emit + sr * 255);
         g = g * lg + g * emit + sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + sg * 255);
         b = b * lb + b * emit + sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + sb * 255);
       } else {
         const lr = pre.lr, lg = pre.lg, lb = pre.lb;
+        if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + pre.sr * 255, g * lg + g * emit + pre.sg * 255, b * lb + b * emit + pre.sb * 255, emit);
         r = r * lr + r * emit + pre.sr * 255 > 255 ? 255 : Math.round(r * lr + r * emit + pre.sr * 255);
         g = g * lg + g * emit + pre.sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + pre.sg * 255);
         b = b * lb + b * emit + pre.sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + pre.sb * 255);
       }
     }
+
+    else this.triGlow = this.glowPaint;
 
     // Fast path: all 3 vertices in front of near plane.
     if (z0 >= near && z1 >= near && z2 >= near) {
@@ -735,6 +797,9 @@ export class Framebuffer3D {
     const fg = Math.round(g + (this.fogG - g) * fog);
     const fb = Math.round(b + (this.fogB - b) * fog);
     const packed = ((255 << 24) | (fb << 16) | (fg << 8) | fr) >>> 0;
+    const glow = this.glow;
+    // Fog swallows glow the same way it swallows colour.
+    const gv = glow ? Math.round(this.triGlow * (1 - fog)) : 0;
 
     const invArea = 1 / area;
     const w = this.w;
@@ -786,8 +851,21 @@ export class Framebuffer3D {
           if (iz > zbuf[idx]) {
             zbuf[idx] = iz;
             buf32[idx] = packed;
+            if (glow) glow[idx] = gv;
           }
           iz += dizdx * 2;
+        }
+        continue;
+      }
+      if (glow) {
+        // Separate loop so the glow-off path pays nothing.
+        for (let idx = row + xs, end = row + xe; idx <= end; idx++) {
+          if (iz > zbuf[idx]) {
+            zbuf[idx] = iz;
+            buf32[idx] = packed;
+            glow[idx] = gv;
+          }
+          iz += dizdx;
         }
         continue;
       }
