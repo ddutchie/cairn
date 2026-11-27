@@ -25,6 +25,7 @@ import type { ArcadeGameId, GameFactory } from "./game";
 import { createCanvasBackend } from "./pixel/canvas-backend";
 import { loadBest, PixelScreen } from "./PixelScreen";
 import { isMuted, setMuted } from "./sound";
+import { ArcadeFxPopover, loadArcadeFx } from "./ArcadeFxPopover";
 
 /** The aquarium is kept on this device between visits (the fish, not where they swim). */
 const ANGLER_TANK_KEY = "arcadeAngler:tank";
@@ -115,6 +116,8 @@ export function ArcadeView() {
     return () => setOfficeOpen(false);
   }, [game, setOfficeOpen]);
   const [muted, setMutedState] = useState(isMuted);
+  // Saved visual effects reach the shared setting before any game draws.
+  useState(loadArcadeFx);
   // A task opened from a run's results card sits beside the game, until you leave it.
   const [openedResult, setOpenedResult] = useState(false);
   const openTask = (id: string) => {
@@ -168,6 +171,7 @@ export function ArcadeView() {
         actions={
           <>
             <span className="text-2xs text-[var(--text-tertiary)]">{game ? "Esc for the menu" : "Pick a game"}</span>
+            <ArcadeFxPopover />
             <IconButton
               label={muted ? "Turn sound on" : "Mute sound"}
               pressed={muted}

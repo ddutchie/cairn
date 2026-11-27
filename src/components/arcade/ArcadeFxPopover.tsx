@@ -1,0 +1,68 @@
+"use client";
+
+/**
+ * Visual effects switches for the 3D arcade games, beside the mute button:
+ * vignette level, bloom, film grain and weather. Saved per device and
+ * applied to the running game at once (renderers read `arcadeFx()` each frame).
+ */
+
+import { useState } from "react";
+import { Sparkles } from "lucide-react";
+import { arcadeFx, parseArcadeFx, setArcadeFx, type ArcadeFx, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { storage } from "@/lib/storage";
+import { IconButton } from "@/components/ui/icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Toggle } from "@/components/ui/toggle";
+
+const FX_KEY = "arcadeFx";
+
+/** Load the saved effects into the shared setting (call once before a game starts). */
+export function loadArcadeFx(): ArcadeFx {
+  return setArcadeFx(parseArcadeFx(storage.get<unknown>(FX_KEY)));
+}
+
+const VIGNETTE: { value: VignetteLevel; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "soft", label: "Soft" },
+  { value: "strong", label: "Strong" },
+];
+
+export function ArcadeFxPopover() {
+  const [fx, setFx] = useState<ArcadeFx>(arcadeFx);
+  const update = (patch: Partial<ArcadeFx>) => {
+    const next = setArcadeFx(patch);
+    storage.set(FX_KEY, next);
+    setFx({ ...next });
+  };
+  const row = (label: string, key: "bloom" | "grain" | "weather", hint: string) => (
+    <label className="flex items-center justify-between gap-3">
+      <span className="flex flex-col">
+        <span className="text-sm text-[var(--text-primary)]">{label}</span>
+        <span className="text-2xs text-[var(--text-tertiary)]">{hint}</span>
+      </span>
+      <Toggle checked={fx[key]} onCheckedChange={(v) => update({ [key]: v })} label={label} />
+    </label>
+  );
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <IconButton label="Visual effects" className="size-auto p-1">
+          <Sparkles size={13} />
+        </IconButton>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 p-3">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-[var(--text-primary)]">Vignette</span>
+            <SegmentedControl ariaLabel="Vignette" size="sm" options={VIGNETTE} value={fx.vignette} onChange={(v) => update({ vignette: v })} />
+          </div>
+          {row("Bloom", "bloom", "Glow around fires, lamps and crystals")}
+          {row("Film grain", "grain", "Faint moving speckle")}
+          {row("Weather", "weather", "Rain, snow and drifting ash")}
+          <p className="text-2xs text-[var(--text-tertiary)]">For the 3D games: A Little Fire, Powder Run and Tideglass.</p>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

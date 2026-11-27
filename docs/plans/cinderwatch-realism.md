@@ -164,6 +164,11 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 
 **Order and cost:** 13 → 14 gives most of the visible win; stop there if usage is tight. 15 and 16 are independent of each other and can run in parallel sessions after 14. Each slice is one commit with the usual gates (vitest, `type-check:all`, `arcade:bench`, painter-call budget).
 
+## Player settings (done)
+
+- [x] `shared/arcade/pixel/fx-settings.ts`: `ArcadeFx { vignette: off | soft | strong, bloom, grain, weather }`, read each frame by little-fire, Powder Run and Tideglass (`vignetteFor(base)`: soft = 45% of the tuned strength, the new default after "the vignette feels quite stark"). Desktop: `ArcadeFxPopover` beside Mute (saved in `storage` as `arcadeFx`). Mobile: a Visual effects toolbar menu in `PixelGameRoute` (saved in the meta table as `arcade_fx`). Calm still overrides
+- [x] **Verification**: parse/fallback + vignette-level tests, 138/138 arcade tests, `type-check:all` clean, mobile `tsc` adds no errors (one pre-existing error in `powder-run.test.ts`), lint clean. Not yet checked: the desktop popover in the running app, the mobile menu on a device
+
 ## Round 3 — meshes (slices 18–21, from the second cinderwatch pass)
 
 **What the second pass found:** cinderwatch's look leans as much on *geometry* as on lighting. Its props and flora are built from a few primitives (`gCyl`, `gIco`, `gOct`, `seg`, `ribbon`) through a soup builder that takes per-shape `deform`, `cf` (colour falloff) and `swayf` (sway weight) callbacks (`10-gfx.js`, `32-props.js`, `33-flora.js`). Characters are part rigs: a kit of `PartBatch` parts (pelvis, torso, head, upper and lower limbs) posed every frame by `rigHuman` with stride, lean, twist and eased attack arcs, and `shatter()` turns a dying rig into debris parts (`50-rig.js`, `51-bestiary.js`).

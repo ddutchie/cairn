@@ -9,6 +9,7 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
+import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { WeatherFx } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -418,7 +419,8 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.stepSnow(look);
     this.snow.draw(fb);
     const night = s.sky === "night" ? 1 : s.sky === "dusk" ? 0.6 : 0;
-    this.post.apply(fb, { bloom: 0.4 + 0.4 * night, vignette: s.calm ? 0.8 : 1, grain: 0, seed: 0 });
+    const fx = arcadeFx();
+    this.post.apply(fb, { bloom: fx.bloom ? 0.4 + 0.4 * night : 0, vignette: vignetteFor(s.calm ? 0.8 : 1), grain: 0, seed: 0 });
     this.blitFB(fb);
 
     this.drawWeather(look, speedK);
@@ -443,7 +445,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const steps = this.snowT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.snowT));
     this.snowT = s.t;
     const wind = clamp(-s.rider.vx * 0.25, -1, 1);
-    for (let i = 0; i < steps; i++) this.snow.step(s.calm ? "none" : "snow", look.stars ? 0.75 : 0.5, wind, this.fb.w, this.fb.h);
+    for (let i = 0; i < steps; i++) this.snow.step(s.calm || !arcadeFx().weather ? "none" : "snow", look.stars ? 0.75 : 0.5, wind, this.fb.w, this.fb.h);
   }
 
   private drawWeather(look: SkyLook, speedK: number): void {

@@ -1,8 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { GamePauseContext } from "@/components/game-pause";
 import { Stack, useRouter } from "expo-router";
-import { ICON_CLOSE, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
+import { ICON_APPEARANCE, ICON_CLOSE, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
+import { loadArcadeFx, saveArcadeFx } from "@/games/pixel/arcade-fx";
+import type { ArcadeFx, VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+
+const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 
 /**
  * Chrome for a hidden pixel game's full-screen route: Close is a real toolbar
@@ -17,6 +21,9 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
     setArcadeMuted(!muted);
     setMuted(!muted);
   };
+  // Visual effects for the 3D games; the renderers read the shared setting each frame.
+  const [fx, setFx] = useState<ArcadeFx>(loadArcadeFx);
+  const updateFx = (patch: Partial<ArcadeFx>) => setFx({ ...saveArcadeFx(patch) });
   const pause = useMemo(() => ({ paused, setPaused }), [paused]);
   return (
     <>
@@ -30,6 +37,28 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
           <Stack.Toolbar.Button icon={muted ? ICON_SOUND_OFF : ICON_SOUND_ON} accessibilityLabel={muted ? "Turn sound on" : "Mute sound"} onPress={toggleSound}>
             {muted ? "Sound off" : "Sound on"}
           </Stack.Toolbar.Button>
+        ) : null}
+        {pausable ? (
+          <Stack.Toolbar.Menu icon={ICON_APPEARANCE} accessibilityLabel="Visual effects">
+            <Stack.Toolbar.Menu inline title="Vignette">
+              {VIGNETTE.map(([v, label]) => (
+                <Stack.Toolbar.MenuAction key={v} isOn={fx.vignette === v} onPress={() => updateFx({ vignette: v })}>
+                  {`Vignette: ${label}`}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+            <Stack.Toolbar.Menu inline title="Effects">
+              <Stack.Toolbar.MenuAction isOn={fx.bloom} onPress={() => updateFx({ bloom: !fx.bloom })}>
+                Bloom
+              </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction isOn={fx.grain} onPress={() => updateFx({ grain: !fx.grain })}>
+                Film grain
+              </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction isOn={fx.weather} onPress={() => updateFx({ weather: !fx.weather })}>
+                Weather
+              </Stack.Toolbar.MenuAction>
+            </Stack.Toolbar.Menu>
+          </Stack.Toolbar.Menu>
         ) : null}
         <Stack.Toolbar.Button icon={ICON_CLOSE} accessibilityLabel="Close game" onPress={() => router.back()}>
           Close

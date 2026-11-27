@@ -12,6 +12,7 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
+import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { WeatherFx } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -548,10 +549,11 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     // Squall rain into the framebuffer, then bloom (beam, shards) + vignette.
     const steps = this.rainT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.rainT));
     this.rainT = s.t;
-    for (let i = 0; i < steps; i++) this.rain.step(s.phase === "squall" && !s.calm ? "rain" : "none", 0.9, -0.8, fb.w, fb.h);
+    for (let i = 0; i < steps; i++) this.rain.step(s.phase === "squall" && !s.calm && arcadeFx().weather ? "rain" : "none", 0.9, -0.8, fb.w, fb.h);
     this.rain.draw(fb);
     const dim = s.phase === "squall" || s.phase === "ebb" ? 1 : 0;
-    this.post.apply(fb, { bloom: 0.5 + 0.35 * dim, vignette: s.calm ? 0.8 : 1, grain: 0, seed: 0 });
+    const fx = arcadeFx();
+    this.post.apply(fb, { bloom: fx.bloom ? 0.5 + 0.35 * dim : 0, vignette: vignetteFor(s.calm ? 0.8 : 1), grain: 0, seed: 0 });
 
     // Blit chunky 3D framebuffer scaled nearest-neighbor to full canvas
     this.blitFB(fb);

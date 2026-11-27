@@ -12,6 +12,7 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
+import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -865,7 +866,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const steps = this.weatherT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.weatherT));
     this.weatherT = s.t;
     const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? s.groundHeight(s.hero.x, s.hero.y) : 0);
-    const type: WeatherType = s.calm || !playing ? "none" : pick.type;
+    const type: WeatherType = s.calm || !playing || !arcadeFx().weather ? "none" : pick.type;
     const wind = s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : -0.15;
     for (let i = 0; i < steps; i++) {
       this.weather.step(type, pick.intensity, wind, this.fb.w, this.fb.h);
@@ -885,7 +886,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const R = (14 + heat * 22) * size;
       this.post.addBloom(fb, sp.x * k, (sp.y - R * 0.3) * k, R * 1.1 * k, 255, 150, 60, (0.2 + 0.45 * dark) * heat);
     });
-    this.post.apply(fb, { bloom: 0.45 + 0.35 * dark, vignette: s.calm ? 0.9 : 1.1, grain: s.calm ? 0 : 90, seed: s.t >> 1 });
+    const fx = arcadeFx();
+    this.post.apply(fb, { bloom: fx.bloom ? 0.45 + 0.35 * dark : 0, vignette: vignetteFor(s.calm ? 0.9 : 1.1), grain: s.calm || !fx.grain ? 0 : 90, seed: s.t >> 1 });
   }
 
   /** Per-tri grade + valley mist for this frame (before clearSky, which grades the sky too). */
