@@ -23,6 +23,10 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 15 | Weather: rain/snow/ash drawn into the framebuffer (0 painter calls) + wet ground, driven by weather + zone + height | done |
 | 16 | Wind sway on trees (`fb.swayX/Y/H` around `drawMesh`, height² bend) | done |
 | 17 | Adopt post + weather in Powder Run and Tideglass | done |
+| 18 | `LowPoly` mesh kit upgrades: `seg` (tapered limb between two points), vertex deform hook, centre-to-rim colour falloff, per-vertex sway weights | todo |
+| 19 | Procedural flora from the kit: tiered pines with ragged skirts, branching broadleaf, willow with hanging fronds (replaces voxel oak/birch) | todo |
+| 20 | Cloth panels: ragged banners, tent flaps, flags with sway (camps, lighthouse, Powder Run start gate) | todo |
+| 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | todo |
 
 ## Rearchitecture decision (locked)
 
@@ -159,6 +163,39 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [ ] Tideglass rig (slice 12) stays parked on the day-cycle question; post, mist and weather now give its phases most of the mood a rig would
 
 **Order and cost:** 13 → 14 gives most of the visible win; stop there if usage is tight. 15 and 16 are independent of each other and can run in parallel sessions after 14. Each slice is one commit with the usual gates (vitest, `type-check:all`, `arcade:bench`, painter-call budget).
+
+## Round 3 — meshes (slices 18–21, from the second cinderwatch pass)
+
+**What the second pass found:** cinderwatch's look leans as much on *geometry* as on lighting. Its props and flora are built from a few primitives (`gCyl`, `gIco`, `gOct`, `seg`, `ribbon`) through a soup builder that takes per-shape `deform`, `cf` (colour falloff) and `swayf` (sway weight) callbacks (`10-gfx.js`, `32-props.js`, `33-flora.js`). Characters are part rigs: a kit of `PartBatch` parts (pelvis, torso, head, upper and lower limbs) posed every frame by `rigHuman` with stride, lean, twist and eased attack arcs, and `shatter()` turns a dying rig into debris parts (`50-rig.js`, `51-bestiary.js`).
+
+**What we already have:** `LowPoly` (`pixel/lowpoly.ts`) has `column` (cylinder/cone with lean), `blob` (icosphere) and `frond` (ribbon), with LOD and flat-shade support. So no new builder, just the missing hooks. Our trees and characters are voxel models (`meshFromModel`) with whole-mesh `drawMeshPose`.
+
+**CPU budget rule for round 3:** tris are the cost. Every new mesh ships a LOD (`Mesh3D.lod`), and each slice reports tri count per frame next to the bench. Target: little-fire scene tris no more than +25%.
+
+### Slice 18 — Kit upgrades (`lowpoly.ts`)
+- [ ] `seg(a, b, r0, r1, sides, style)`: tapered column between two arbitrary points (branches, limbs, roots); `column` becomes a special case
+- [ ] Options on every primitive: `deform(v)` (noise the hem of a cone, flatten a blob), `falloff(v) → 0..1` (cinderwatch `cf`: darker toward the core, baked AO for free), `sway(v) → 0..1`
+- [ ] `Mesh3D` gains optional per-vertex sway weights (`Float32Array`, 3 per tri). `drawMesh` uses them when present, else falls back to slice 16's height² rule. Zero cost when absent
+- [ ] **Verification**: builder unit tests (seg endpoints, deform applied, falloff darkens the core, sway weights length), legacy meshes byte-identical
+
+### Slice 19 — Procedural flora
+- [ ] Seeded builders in `little-fire/flora.ts`: pine (trunk `seg` + 4–7 tiered cones with a noise-ragged hem, lighter tips), broadleaf (recursive 3-level `seg` branching, `blob` clumps at the tips), willow (bent trunk chain, flattened blob canopies, hanging `frond` strands with high sway). Leaves sway, trunks don't
+- [ ] Zone mix: pines on the crags and cavern rim, broadleaf in the woods, willows along the river and in the hollow. A handful of variants per kind, baked once per seed like the ground
+- [ ] Keep the chop/stump/sapling states and the see-through stipple. Each variant gets a LOD
+- [ ] **Verification**: determinism, tri budget per tree (LOD ≤ 40%), bench, day/night screenshots
+
+### Slice 20 — Cloth panels
+- [ ] `LowPoly.cloth(x0, x1, top, len, nx, ny, col, emblemCol?, rag)`: double-sided grid, ragged bottom rows, emblem cells, sway weight rising toward the hem (cinderwatch `clothPanel`: `(j/ny)^1.3`)
+- [ ] Uses: NPC camp banners in the wanderers' accent colours and the tent door flap (little-fire), a lighthouse pennant (Tideglass), a start-gate banner (Powder Run)
+- [ ] **Verification**: rag determinism, sway pins the top row, screenshots
+
+### Slice 21 — Part rigs + shatter
+- [ ] `pixel/rig.ts`: a part kit (mesh per part with a pivot), `drawRig(fb, cam, kit, pose)` composing yaw/pitch/roll transforms parent to child (pelvis → torso → head/arms, pelvis → legs). Poses are pure functions: walk (stride, bob, counter-swing), lean, attack arc (wind-up, strike, recover with eased lerps), hit flinch, cast
+- [ ] Little-fire hero (3 classes) and night foes move to rigs built with the kit. The voxel look is kept by building parts from small voxel models
+- [ ] `shatter`: on death, each part becomes a debris piece (velocity from the hit impulse, spin, ground bounce, fade), pooled with a cap. Replaces the death burst particles where it reads better
+- [ ] **Verification**: pose unit tests (walk symmetry, attack returns to rest, child follows parent), debris cap + TTL, tri count, bench, combat screenshots
+
+**Order:** 18 first, since 19–21 all build on it. 19 is the biggest visual win. 20 is small and can ride along with 19. 21 is the largest and riskiest, so do it last and only if the bench holds.
 
 ## Explicitly not porting
 
