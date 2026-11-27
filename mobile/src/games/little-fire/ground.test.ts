@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aoBilinear,
   BAKE_N,
   bakeGround,
   bakeIndex,
@@ -56,6 +57,23 @@ describe("bakeGround", () => {
     const clear = read(g.data, 110, 110);
     expect(under.ao).toBeLessThan(0.85);
     expect(clear.ao).toBe(1);
+  });
+
+  it("shades a tree's canopy wherever it stands in its cell, and fades smoothly", () => {
+    // On a cell corner: a trunk-sized disc used to miss every cell centre.
+    const g = bakeGround({ ...base, trees: [{ x: 0, y: 0, scale: 1 }] });
+    expect(aoBilinear(g, 0, 0)).toBeLessThan(0.9);
+    for (const [x, y] of [[-10, -10], [10, -10], [-10, 10], [10, 10]]) expect(read(g.data, x, y).ao).toBeLessThan(0.9);
+    // Bilinear: monotonic from the trunk out to clear ground, no steps bigger than a few percent.
+    let prev = aoBilinear(g, 0, 0);
+    for (let d = 2; d <= 40; d += 2) {
+      const v = aoBilinear(g, d, 0);
+      expect(v).toBeGreaterThanOrEqual(prev - 1e-6);
+      expect(v - prev).toBeLessThan(0.06);
+      prev = v;
+    }
+    expect(aoBilinear(g, 200, 200)).toBe(1);
+    expect(g.corner.length).toBe((BAKE_N + 1) * (BAKE_N + 1));
   });
 
   it("covers high cells in pale snow and keeps low cells mossy", () => {

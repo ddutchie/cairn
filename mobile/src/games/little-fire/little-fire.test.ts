@@ -475,4 +475,11 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.weather = "squall";
     expect(sim.ambience.wind).toBeGreaterThan(near.wind!);
   });
+
+  it("bumps the world version when a run rebuilds the world (render caches key on it)", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const v = sim.worldVersion;
+    sim.setKey("Space", true);
+    expect(sim.worldVersion).toBe(v + 1);
+  });
 });

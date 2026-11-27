@@ -23,7 +23,7 @@ import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
-import { bakeGround, bakeIndex, type BakedGround } from "./ground";
+import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import { easeSky, lookOf, propFor, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
@@ -231,6 +231,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private crumbles: { x: number; y: number; z: number; t0: number }[] = [];
   private dropBorn = new Map<number, number>();
   /** Slice 24 set dressing: placed once per world, render-only. */
+  private bakedWorld = -1;
   private decor: { kind: PropKind; v: number; x: number; y: number; z: number; yaw: number; s: number }[] | null = null;
   private torchAt = new Map<number, { x: number; y: number; z: number }>();
   private readonly tentMesh: Mesh3D;
@@ -245,8 +246,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Baked ground for the current seed, rebaked on seed change. */
   private ground(): BakedGround {
     const s = this.sim;
-    if (!this.baked || this.baked.seed !== s.seed) {
+    if (!this.baked || this.baked.seed !== s.seed || this.bakedWorld !== s.worldVersion) {
+      // The run's world is rebuilt at start (same seed, new layout): rebake
+      // AO/colour and drop per-world caches, or the shade sits under the
+      // title world's trees.
+      this.bakedWorld = s.worldVersion;
       this.treeMesh.clear(); // tree ids are per world
+      this.decor = null;
       this.baked = bakeGround({
         seed: s.seed,
         groundHeight: (x, y) => s.groundHeight(x, y),
@@ -401,9 +407,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   /** Baked ambient occlusion under a world point (canopy shade, creases). */
   private aoAt(wx: number, wy: number): number {
-    const bi = bakeIndex(wx, wy);
-    if (bi < 0 || !this.baked) return 1;
-    return this.baked.data[bi * 4 + 3];
+    return this.baked ? aoBilinear(this.baked, wx, wy) : 1;
   }
 
   /** Raycast from screen coordinates onto the terrain plane for tap-to-walk / tap-to-chop. */
@@ -553,14 +557,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
         // The rig's N·L shades the slopes now; keep a faint second-triangle
         // darkening so the grid keeps its facets.
-        const vm = ao * sc * (1 - 0.22 * this.wet);
-        const rA = clamp(Math.round(br * vm), 0, 255);
-        const gA = clamp(Math.round(bg * vm), 0, 255);
-        const bA = clamp(Math.round(bb * vm), 0, 255);
+        // AO per tri from the corner grid (mean of its three corners), so
+        // canopy shade and creases fade across the cell instead of stepping.
+        let aoA = ao, aoB = ao;
+        if (bi >= 0) {
+          const m = BAKE_N + 1, c = baked.corner;
+          const cx0 = Math.round((x + BAKE_R) / BAKE_CELL), cy0 = Math.round((y + BAKE_R) / BAKE_CELL);
+          if (cx0 >= 0 && cy0 >= 0 && cx0 < BAKE_N && cy0 < BAKE_N) {
+            const c00 = c[cy0 * m + cx0], c10 = c[cy0 * m + cx0 + 1], c01 = c[(cy0 + 1) * m + cx0], c11 = c[(cy0 + 1) * m + cx0 + 1];
+            aoA = (c00 + c10 + c11) / 3;
+            aoB = (c00 + c11 + c01) / 3;
+          }
+        }
+        const wk = sc * (1 - 0.22 * this.wet);
+        const vA = aoA * wk, vB = aoB * wk * 0.95;
+        const rA = clamp(Math.round(br * vA), 0, 255);
+        const gA = clamp(Math.round(bg * vA), 0, 255);
+        const bA = clamp(Math.round(bb * vA), 0, 255);
 
-        const rB = clamp(Math.round(br * 0.95 * vm), 0, 255);
-        const gB = clamp(Math.round(bg * 0.95 * vm), 0, 255);
-        const bB = clamp(Math.round(bb * 0.95 * vm), 0, 255);
+        const rB = clamp(Math.round(br * vB), 0, 255);
+        const gB = clamp(Math.round(bg * vB), 0, 255);
+        const bB = clamp(Math.round(bb * vB), 0, 255);
 
         // One lighting eval per cell (heightfield normal at the midpoint):
         // the two facet tris share it, halving rig cost on the biggest tri source.

@@ -249,6 +249,10 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] **Verification**: descriptor tests (levels damp toward targets, mute zeroes), manual listen on desktop and mobile
 - Landed: `pixel/ambience.ts` (`renderAmbienceLoop` makes seamless 6 s loops: noise crossfaded over the seam, LFOs in whole cycles; `AmbienceMix` damps toward targets and fades out twice as fast as it swells). `pcmWav` factored out of `renderWav`. Sims expose an `ambience` getter (Little Fire: fire by distance and fuel, wind by weather, tension at night and with foes near, river murmur; Tideglass: wind and surf by phase, tension in the squall). Desktop `src/components/arcade/ambience.ts` (looping buffers on the shared context, staggered starts) and mobile `updateArcadeAmbience` (looping expo-audio players, volume writes only on change). Silent while paused, hidden, backgrounded or after a run ends; mute applies. The Weather toggle doesn't gate ambience. Not yet listened to on a device or in the app (the arcade-play harness has no audio).
 
+### Baked AO fix (after round 4)
+- [x] **Stale bake:** the sim builds its world twice (constructor for the title, again at run start, same seed and different layout), and the bake was keyed on seed only. So AO, the tree-species cache and the slice 24 set dressing all described the title world. Before the fix, 0 of 118 trees had shade under them. Now `sim.worldVersion` is bumped in `buildWorld`, and the renderer rebakes and drops per-world caches on change.
+- [x] **Too small to sample:** tree contact discs (r ≈ 6) were smaller than a 20-unit bake cell, so they usually missed every cell centre. The fix: canopy-sized discs (trees r = 16 + 8·scale, rocks 6 + 4·scale), a `corner` AO grid, per-tri AO from the mean of three corners, and `aoBilinear` for hero and foe tint. After the fix, 117 of 118 trees are shaded and the shade fades smoothly. Bench 18.06 ms.
+
 **Order:** 22 first (cheap, the biggest feel win, builds on slice 21). 24 is the biggest visual win and is independent. 23 reuses 21's split. 25 waits on a design call. 26 touches two platforms, so it is a separate session.
 
 ## Explicitly not porting

@@ -357,6 +357,8 @@ export class LittleFireSim {
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+  /** Bumped each time the world is (re)built: the title world and each run's world differ, so render caches key on it. */
+  worldVersion = 0;
   /** Kills since the renderer last drained them (capped). */
   deaths: FoeDeath[] = [];
   /** Hitstop: gameplay holds for this many ticks after a kill (0 under Calm). */
@@ -536,6 +538,7 @@ export class LittleFireSim {
   }
 
   private buildWorld(): void {
+    this.worldVersion++;
     this.rand = mulberry32(this.seed);
     this.trees = [];
     this.rocks = [];

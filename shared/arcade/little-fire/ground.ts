@@ -37,6 +37,21 @@ export interface BakedGround {
   seed: number;
   /** Per cell, 4 floats: base r/g/b (0..255, variation + flagstone + cover, pre-AO), ao (0..1). */
   data: Float32Array;
+  /**
+   * AO at cell corners, `(BAKE_N + 1)²`, each the mean of the cells that
+   * share it. Terrain tris take the mean of their three corners and dynamics
+   * sample it bilinearly, so shade fades across cells instead of stepping.
+   */
+  corner: Float32Array;
+}
+
+/** AO at world (x, y), bilinear over the corner grid (1 outside the bake). */
+export function aoBilinear(g: BakedGround, x: number, y: number): number {
+  const fx = (x + BAKE_R) / BAKE_CELL, fy = (y + BAKE_R) / BAKE_CELL;
+  if (fx < 0 || fy < 0 || fx >= BAKE_N || fy >= BAKE_N) return 1;
+  const ix = Math.floor(fx), iy = Math.floor(fy), u = fx - ix, v = fy - iy, m = BAKE_N + 1, c = g.corner;
+  const a = c[iy * m + ix], b = c[iy * m + ix + 1], d = c[(iy + 1) * m + ix], e = c[(iy + 1) * m + ix + 1];
+  return (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v;
 }
 
 /** Cell index for world (x, y), or -1 outside the baked square. */
@@ -180,8 +195,11 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
     }
   }
   const props: { x: number; y: number; r: number }[] = [
-    ...src.trees.map((t) => ({ x: t.x, y: t.y, r: 3.5 + t.scale * 2.5 })),
-    ...src.rocks.map((r) => ({ x: r.x, y: r.y, r: 3 + r.scale * 3 })),
+    // Trees shade their whole canopy footprint (crowns reach ~14–22 units),
+    // not just the trunk: a trunk-sized disc was smaller than a bake cell and
+    // usually missed every cell centre.
+    ...src.trees.map((t) => ({ x: t.x, y: t.y, r: 16 + t.scale * 8 })),
+    ...src.rocks.map((r) => ({ x: r.x, y: r.y, r: 6 + r.scale * 4 })),
     { x: src.tent.x, y: src.tent.y, r: 18 },
     { x: src.fire.x, y: src.fire.y, r: 13 },
     ...src.npcFires.map((f) => ({ x: f.x, y: f.y, r: 10 })),
@@ -200,7 +218,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
         if (d2 < r2) {
           const u = 1 - Math.sqrt(d2) / p.r;
           const o = (iy * n + ix) * 4;
-          data[o + 3] *= 1 - 0.38 * u * u;
+          data[o + 3] *= 1 - 0.42 * u * (0.5 + 0.5 * u);
         }
       }
     }
@@ -210,5 +228,21 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
     if (data[o + 3] < 0.6) data[o + 3] = 0.6;
   }
 
-  return { seed: src.seed, data };
+  const m = n + 1, corner = new Float32Array(m * m);
+  for (let cy = 0; cy < m; cy++) {
+    for (let cx = 0; cx < m; cx++) {
+      let sum = 0, k = 0;
+      for (let dy = -1; dy <= 0; dy++) {
+        for (let dx = -1; dx <= 0; dx++) {
+          const ix = cx + dx, iy = cy + dy;
+          if (ix < 0 || iy < 0 || ix >= n || iy >= n) continue;
+          sum += data[(iy * n + ix) * 4 + 3];
+          k++;
+        }
+      }
+      corner[cy * m + cx] = k ? sum / k : 1;
+    }
+  }
+
+  return { seed: src.seed, data, corner };
 }
