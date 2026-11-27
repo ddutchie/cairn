@@ -271,11 +271,13 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
       this.band(s.hud.top + 64, 52, 0.45);
       this.textC("CAIRN", s.W / 2, s.hud.top + 70, "#fff2a0", 4);
       this.textC("STACKER", s.W / 2, s.hud.top + 94, "#ffffff", 2);
-      if ((s.t >> 5) & 1) {
-        const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO STACK" : "TAP TO STACK";
-        this.textC(prompt, s.W / 2, s.hud.top + 154, "#ffffff");
-      }
-      this.textC(`BEST ${s.best}`, s.W / 2, s.hud.top + 168, "#c7d0e6");
+      const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO STACK" : "TAP TO STACK";
+      this.bevelButton(
+        { x: Math.round(s.W / 2 - 54), y: s.hud.top + 148, w: 108, h: 16 },
+        prompt,
+        { bg: "#182848", accent: "#fff2a0", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+      );
+      this.textC(`BEST ${s.best}`, s.W / 2, s.hud.top + 170, "#c7d0e6");
       return this.snapshot();
     }
 
@@ -315,13 +317,17 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     this.textC(`BEST ${s.best}`, s.W / 2, scoreY + 20, s.newBest ? "#fff2a0" : "#c7d0e6");
     if (s.state === "over") {
       const oy = Math.round(s.H * 0.37);
-      this.band(oy - 8, 64, 0.6);
+      this.band(oy - 8, 70, 0.6);
       this.textC("TOPPLED", s.W / 2, oy, "#ef5a24", 3);
       const countText = s.stones === 1 ? "1 STONE" : `${s.stones} STONES`;
       this.textC(s.score === s.stones ? countText : `${countText} · ${s.score} PTS`, s.W / 2, oy + 24, "#ffffff");
       if (s.newBest) this.textC("NEW BEST!", s.W / 2, oy + 34, "#fff2a0");
-      if (s.stateT > 40 && (s.t >> 5) & 1) {
-        this.textC(s.inputMode === "pointer" ? "CLICK TO RETRY" : "TAP TO RETRY", s.W / 2, oy + 44, "#c7d0e6");
+      if (s.stateT > 40) {
+        this.bevelButton(
+          { x: Math.round(s.W / 2 - 44), y: oy + 42, w: 88, h: 15 },
+          s.inputMode === "pointer" ? "CLICK TO RETRY" : "TAP TO RETRY",
+          { bg: "#2e1a18", accent: "#ef5a24", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        );
       }
     }
     return this.snapshot();

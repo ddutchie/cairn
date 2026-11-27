@@ -365,11 +365,7 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   }
 
   private button(r: Rect, label: string, fg: string, bg: string, on = true): void {
-    this.rect(r.x, r.y + 1, r.w, r.h, INK, 0.6);
-    this.rect(r.x, r.y, r.w, r.h, on ? bg : "#2a3048");
-    this.rect(r.x + 1, r.y + 1, r.w - 2, 1, "#ffffff", 0.25);
-    this.strokeRect(r.x, r.y, r.w, r.h, on ? fg : "#4a5068");
-    this.textC(label, r.x + r.w / 2, r.y + Math.round((r.h - 5) / 2), on ? fg : "#7a8098");
+    this.bevelButton(r, label, { bg, accent: fg, fg, disabled: !on, depth: 2 });
   }
 
   // ── The tank ────────────────────────────────────────────────────────────
@@ -500,8 +496,7 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const fr = hudFrame(s.hud, s.W, s.H);
     const w = Math.min(200, fr.content.rx - fr.content.lx - 8);
     const x = Math.round(fr.content.cx - w / 2), y = s.letGoBtn.y - 28;
-    this.rect(x, y, w, 44, INK, 0.82);
-    this.strokeRect(x, y, w, 44, f.accent);
+    this.bevelPanel({ x, y, w, h: 44 }, { bg: "#11192d", border: f.accent, accentBar: f.accent });
     const chars = Math.floor((w - 8) / 4);
     this.text(PixelPainter.clip(f.title, chars), x + 4, y + 4, "#ffffff");
     const what = `${SPECIES[f.species].name} · ${f.kg} KG · ${f.pts} PTS`;
@@ -720,9 +715,7 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       return;
     }
     this.rect(0, 0, s.W, s.H, INK, 0.45);
-    this.rect(c.x, c.y + 2, c.w, c.h, INK, 0.6);
-    this.rect(c.x, c.y, c.w, c.h, "#10182c");
-    this.strokeRect(c.x, c.y, c.w, c.h, fish.accent);
+    this.bevelPanel(c, { bg: "#10182c", border: fish.accent, accentBar: fish.accent });
     this.textC("NEW CATCH!", ex, c.y + 5, "#fff2a0");
     // The fish turns slowly on a pool of light.
     this.circle(Math.round(ex), ey + 8, 16, fish.accent, 0.18);

@@ -911,9 +911,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     if (s.inputMode === "touch") {
       const hb = s.hopButtonRect();
       const held = s.wick.gliding;
-      this.circle(hb.x + hb.w / 2, hb.y + hb.h / 2, hb.w / 2, INK, held ? 0.9 : 0.6);
-      this.circle(hb.x + hb.w / 2, hb.y + hb.h / 2, hb.w / 2, held ? "#e8a33d" : "#a8f4e8", 0.85, true);
-      this.textC(held ? "GLIDE" : "HOP", hb.x + hb.w / 2, hb.y + hb.h / 2 - 2, held ? "#e8a33d" : "#ffffff", 1, null);
+      const cx = Math.round(hb.x + hb.w / 2), cy = Math.round(hb.y + hb.h / 2), rr = Math.round(hb.w / 2);
+      const faceY = held ? cy + 1 : cy;
+      this.circle(cx + 1, cy + 3, rr, INK, 0.5);
+      this.circle(cx, cy + 2, rr, held ? "#4d3514" : "#122338", 0.92);
+      this.circle(cx, faceY, rr, held ? "#3a2b14" : "#182844", 0.94);
+      this.circle(cx, faceY - 1, Math.max(2, rr - 2), held ? "#ffb347" : "#4cc9f0", 0.22);
+      this.circle(cx, faceY, rr, held ? "#ffe08a" : "#a8f4e8", 0.92, true);
+      this.textC(held ? "GLIDE" : "HOP", cx, faceY - 2, held ? "#fff2a0" : "#ffffff");
     }
 
     if (s.t < 300 && !s.nearby && ((s.t >> 5) & 1)) {
@@ -973,9 +978,11 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.band(bot, 46, 0.58);
     this.textC("NO GRIND · NO RESET · ONE DESCENT", cx, bot + 6, "#ff9e44");
     this.textC("DISCOVER WHAT EACH ISLANDER KNOWS", cx, bot + 16, "#fff2a0");
-    if ((s.t >> 5) & 1) {
-      this.textC(s.inputMode === "pointer" ? "CLICK OR SPACE TO DESCEND" : "TAP TO DESCEND", cx, bot + 30, "#ffffff");
-    }
+    this.bevelButton(
+      { x: Math.round(cx - 64), y: bot + 25, w: 128, h: 16 },
+      s.inputMode === "pointer" ? "CLICK OR SPACE TO DESCEND" : "TAP TO DESCEND",
+      { bg: "#1a2f4d", accent: "#a8f4e8", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+    );
     this.textC(`BEST ${s.best}`, cx, this.H - s.hud.bottom - 16, "#c7d0e6");
   }
 
@@ -986,12 +993,15 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const h = 92;
     const x = Math.round((f.content.lx + f.content.rx - w) / 2);
     const y = Math.round((f.top.y + f.bottom.y - h) / 2);
-    this.rect(x - 2, y - 2, w + 4, h + 4, INK, 0.92);
-    this.strokeRect(x - 2, y - 2, w + 4, h + 4, "#fff2a0");
+    this.bevelPanel({ x, y, w, h }, { bg: "#10182b", border: "#fff2a0", accentBar: "#fff2a0" });
     this.textC("DESCENT COMPLETE", f.content.cx, y + 8, "#fff2a0", 2);
     this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 30, "#a8f4e8");
     this.textC(`${s.secrets.size}/5 SECRETS · KEEP WANDERING`, f.content.cx, y + 42, "#8fb8ff");
-    if ((s.t >> 5) & 1) this.textC(s.inputMode === "pointer" ? "CLICK OR SPACE TO CONTINUE" : "TAP TO CONTINUE", f.content.cx, y + 58, "#ffffff");
+    this.bevelButton(
+      { x: Math.round(f.content.cx - 64), y: y + 55, w: 128, h: 16 },
+      s.inputMode === "pointer" ? "CLICK OR SPACE TO CONTINUE" : "TAP TO CONTINUE",
+      { bg: "#1f423c", accent: "#8dff9a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+    );
   }
 
   /**

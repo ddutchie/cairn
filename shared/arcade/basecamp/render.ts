@@ -698,8 +698,7 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     const my = Math.round((this.H - mh) / 2);
 
     this.rect(0, 0, this.W, this.H, INK, 0.65);
-    this.rect(mx, my, mw, mh, "#12182b");
-    this.strokeRect(mx, my, mw, mh, "#5b8dd6");
+    this.bevelPanel({ x: mx, y: my, w: mw, h: mh }, { bg: "#12182b", border: "#5b8dd6", accentBar: "#5b8dd6" });
 
     this.textC("WARDEN FIELD LOG", f.content.cx, my + 7, "#fff2a0");
     this.textC(`DAY ${s.day} · ARCHIVES ${s.monumentsCount} · ${s.secrets.size}/5 SECRETS`, f.content.cx, my + 16, "#a8f4e8");
@@ -739,10 +738,12 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     this.band(bot, 46, 0.58);
     this.textC("SOLVE 5 CLOCKWORK SECRETS · USE THE SUNDIAL", cx, bot + 6, "#fff2a0");
     this.textC("WATCH SETTLER ROUTINES · AWAKEN THE CAIRN", cx, bot + 16, "#ffb347");
-    if ((s.t >> 5) & 1) {
-      const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO EXPLORE CAMP" : "TAP TO EXPLORE CAMP";
-      this.textC(prompt, cx, bot + 30, "#ffffff");
-    }
+    const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO EXPLORE" : "TAP TO EXPLORE CAMP";
+    this.bevelButton(
+      { x: Math.round(cx - 66), y: bot + 25, w: 132, h: 16 },
+      prompt,
+      { bg: "#2b2016", accent: "#ff9e44", fg: "#fff2a0", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+    );
     this.textC(`BEST ${s.best}`, cx, this.H - s.hud.bottom - 16, "#c7d0e6");
   }
 }

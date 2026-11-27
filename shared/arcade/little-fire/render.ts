@@ -477,11 +477,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     const nearNpcs = [...s.npcs].sort((a, b) => ((a.fireX - cx) ** 2 + (a.fireY - cy) ** 2 - ((b.fireX - cx) ** 2 + (b.fireY - cy) ** 2))).slice(0, 3);
     for (const n of nearNpcs) {
-      pts.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.0 * flicker * fa.fire, range: n.fireRadius * fa.range });
+      const dim = n.level > 0 && n.stackFuel < 32 ? 0.68 : 1;
+      pts.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.0 * dim * flicker * fa.fire, range: n.fireRadius * fa.range });
     }
     const nearTorches = [...s.torches].sort((a, b) => ((a.x - cx) ** 2 + (a.y - cy) ** 2 - ((b.x - cx) ** 2 + (b.y - cy) ** 2))).slice(0, 2);
     for (const tc of nearTorches) {
       pts.push({ x: tc.x, y: tc.y, z: tc.z + 10, r: 1, g: 0.64, b: 0.27, intensity: 0.85 * flicker * fa.fire, range: 90 * fa.range });
+    }
+    if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 < 240 * 240) {
+      const [er, eg, eb] = rgb(s.edgeEvent.accent);
+      pts.push({ x: s.edgeEvent.x, y: s.edgeEvent.y, z: s.edgeEvent.z + 14, r: er / 255, g: eg / 255, b: eb / 255, intensity: 0.95 * flicker, range: 135 });
     }
     // Nearest crystal cluster throws a dim teal pool, so the glow reads as emitted light.
     const propR2 = PROP_RADIUS * PROP_RADIUS;
@@ -920,8 +925,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fb.drawMesh(cam, this.pitLit, n.fireX, n.fireY, npz, 0.5, 0.78, 1);
       // Its flame is a screen-space billboard (drawn after the blit).
 
-      // Log seat / anvil / crate beside the NPC
+      // Log seat + stack of firewood beside the NPC's fire scaled by remaining stackFuel
       fb.drawMesh(cam, this.logMesh, n.fireX - (n.x - n.fireX) * 0.6, n.fireY + 12, n.fireZ + 1, 0.8, 1.35, 1);
+      if (n.level > 0) {
+        const logs = Math.max(1, Math.ceil((n.stackFuel / Math.max(1, n.stackMax)) * 4));
+        const sx = n.fireX + (n.fireX - n.x) * 0.55, sy = n.fireY - 8, sz = this.heightAt(sx, sy);
+        for (let k = 0; k < logs; k++) {
+          const row = k >> 1, col = k & 1;
+          const ox = sx + (col - 0.5) * 3.4, oy = sy + row * 0.4, oz = sz + row * 2.2;
+          fb.drawBox(cam, ox - 2.4, oy - 1.3, oz, ox + 2.4, oy + 1.3, oz + 2.0, n.stackFuel < 32 ? 124 : 158, 96, 62, true);
+        }
+      }
 
       // The Wanderer NPC (facing their fire or the hero), jointed with greeting wave nearby.
       const npcKit = this.getNpcRig(n.id, n.accent);
@@ -945,6 +959,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
       fb.drawMesh(cam, bannerMesh(n.accent), bx, by, this.heightAt(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.15, 1);
       fb.swayX = fb.swayY = 0;
+    }
+
+    // 2b-bis. Daytime map-edge anomaly (Meteor / Waystone / Heartwood / Lantern)
+    if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 <= propR2) {
+      const ev = s.edgeEvent;
+      const [er, eg, eb] = rgb(ev.accent);
+      const bob = s.calm ? 0 : Math.sin(s.t * 0.08) * 1.8;
+      fb.drawBox(cam, ev.x - 8, ev.y - 8, ev.z, ev.x + 8, ev.y + 8, ev.z + 3, 74, 78, 92, true);
+      fb.drawBox(cam, ev.x - 5, ev.y - 5, ev.z + 3, ev.x + 5, ev.y + 5, ev.z + 6, 94, 98, 114, true);
+      const rig = fb.lights;
+      fb.setLights(null);
+      fb.glowPaint = 210;
+      fb.drawBox(cam, ev.x - 3.6, ev.y - 3.6, ev.z + 9 + bob, ev.x + 3.6, ev.y + 3.6, ev.z + 18 + bob, er, eg, eb, true);
+      fb.drawBox(cam, ev.x - 1.8, ev.y - 1.8, ev.z + 11 + bob, ev.x + 1.8, ev.y + 1.8, ev.z + 16 + bob, 255, 248, 220, true);
+      fb.glowPaint = 0;
+      fb.setLights(rig);
     }
 
     // 2c. Portable Camp Torches planted along forest trails (flames are screen-space billboards)
@@ -1328,6 +1358,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     } else if (s.state === "play") {
       this.drawHud(cam);
       if (s.showMap) this.drawMap();
+      if (s.showSheet) this.drawCharacterSheet();
     } else if (s.state === "over") {
       this.drawHud(cam);
       this.drawGameOver();
@@ -1371,7 +1402,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return m;
   }
 
-  /** Every visible flame (campfire, NPC fires, torches) with its size, heat, and base Z. */
+  /** Every visible flame (campfire, NPC fires, torches, active rim beacon) with its size, heat, and base Z. */
   private forFires(fn: (wx: number, wy: number, wz: number, size: number, heat: number, baseZ: number) => void): void {
     const s = this.sim;
     const cx = s.state === "title" ? 0 : s.hero.x;
@@ -1384,11 +1415,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const n of s.npcs) {
       if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;
       const pz = Math.max(n.fireZ, this.pitBaseZ(n.fireX, n.fireY));
-      fn(n.fireX, n.fireY, pz + 6.8, 0.75, 0.8, pz + 2.0);
+      fn(n.fireX, n.fireY, pz + 6.8, n.level > 0 && n.stackFuel < 32 ? 0.62 : 0.75, 0.8, pz + 2.0);
     }
     for (const tc of s.torches) {
       if ((tc.x - cx) ** 2 + (tc.y - cy) ** 2 > propR2) continue;
       fn(tc.x + 0.3, tc.y + 0.2, tc.z + 11.2, 0.44, 0.75, tc.z + 10.0);
+    }
+    if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 <= propR2) {
+      const ev = s.edgeEvent;
+      fn(ev.x, ev.y, ev.z + 20, 0.48, 0.9, ev.z + 16);
     }
   }
 
@@ -1657,17 +1692,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.rect(sp.x - w / 2, sp.y, Math.round((w * tr.hp) / tr.maxHp), 2, "#a8e05f");
     }
 
-    // Wanderer NPC name tags, upgrade tier badges & dialogue speech bubbles
+    // Wanderer NPC name tags, upgrade tier/stack badges & dialogue speech bubbles
     for (const n of s.npcs) {
       if (Math.hypot(n.x - s.hero.x, n.y - s.hero.y) > 210) continue;
       const sp = this.toScreen2D(cam, n.x, n.y, n.z + 24);
       if (!sp) continue;
-      const tag = n.level > 0 ? `${n.name} · LV${n.level}` : `${n.name} · ${n.title}`;
-      this.textC(tag, sp.x, sp.y - 4, n.accent);
+      const stackTag = n.level > 0 ? ` (${Math.ceil(n.stackFuel)}%)` : "";
+      const tag = n.level > 0 ? `${n.name} · LV${n.level}${stackTag}` : `${n.name} · ${n.title}`;
+      this.textC(tag, sp.x, sp.y - 4, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
 
       if (n.sayTimer > 0 || Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y) < 62) {
         this.speechBubble(sp.x, sp.y - 18, n.say, { border: n.accent, borderAlpha: 0.6, alpha: 0.88 });
       }
+    }
+
+    // Active daytime map-edge anomaly floating label
+    if (s.edgeEvent && !s.edgeEvent.claimed && Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y) < 220) {
+      const ev = s.edgeEvent;
+      const sp = this.toScreen2D(cam, ev.x, ev.y, ev.z + 26);
+      if (sp) this.textC(`${ev.title} (${ev.rewardLabel})`, sp.x, sp.y - 4, ev.accent);
     }
 
     // Enemy health bars & task labels
@@ -1743,43 +1786,57 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.rect(lx + Math.round(barW * DUSK_FRAC), ty + 17, 1, 4, "#ff9e44");
     this.rect(lx + Math.round(barW * NIGHT_FRAC), ty + 17, 1, 4, "#ff4d6d");
 
-    // Compass Strip (showing bearings to Home Camp, Wanderer Fires, and Night Threats) + MAP button
+    // Compass Strip + HERO character sheet button + MAP button
+    const sb2 = s.sheetButtonRect();
     const mb = s.mapButtonRect();
-    this.drawCompassStrip(cam, lx, mb.x - 6, ty + 23);
+    this.drawCompassStrip(cam, lx, sb2.x - 6, ty + 23);
+    this.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
     this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
 
     if (s.bannerTimer > 0) {
       this.bannerBar(ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx);
     }
 
-    // Trade with Wanderer NPC, Feed/Light Main Fire, OR Place Portable Torch button
+    // Claim Edge Event, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
+    const ev = s.nearbyEdgeEvent;
     const npc = s.nearbyNpc;
-    if (npc) {
+    if (ev) {
       const fb = s.feedButtonRect();
-      const cost = s.npcUpgradeCost(npc);
-      const canAfford = s.hero.wood >= cost && npc.level < npc.maxLevel;
-      this.rect(fb.x, fb.y, fb.w, fb.h, INK, 0.92);
-      this.strokeRect(fb.x, fb.y, fb.w, fb.h, canAfford ? npc.accent : "#5b6b82");
+      this.bevelButton(fb, `CLAIM ${ev.rewardLabel}${s.inputMode === "pointer" ? " (E)" : ""}`, {
+        bg: "#1b2842",
+        accent: ev.accent,
+        fg: "#fff2a0",
+        pulse: ((s.t >> 4) & 1) === 1,
+        depth: 2,
+      });
+    } else if (npc) {
+      const fb = s.feedButtonRect();
+      const act = s.npcActionState(npc);
       const shortUpgrade = npc.upgradeLabel.split(" (")[0];
+      const eSuffix = s.inputMode === "pointer" ? " (E)" : "";
       const label =
-        npc.level >= npc.maxLevel
+        act.mode === "full"
           ? `${npc.name}: MAXED`
-          : `${shortUpgrade} (${cost}W)${s.inputMode === "pointer" ? " (E)" : ""}`;
-      this.textC(PixelPainter.clip(label, Math.floor((fb.w - 6) / 4)), fb.x + fb.w / 2, fb.y + 6, canAfford ? "#fff2a0" : "#8b98bc");
+          : act.mode === "topup"
+            ? `TOP UP ${npc.name} (${act.cost}W)${eSuffix}`
+            : `${shortUpgrade} (${act.cost}W)${eSuffix}`;
+      this.bevelButton(fb, label, {
+        bg: act.mode === "need" || act.mode === "full" ? "#151c2e" : "#1d2a44",
+        accent: act.mode === "need" || act.mode === "full" ? "#5b6b82" : npc.accent,
+        fg: act.mode === "need" || act.mode === "full" ? "#8b98bc" : "#fff2a0",
+        disabled: act.mode === "need",
+        depth: 2,
+      });
     } else if (s.canFeedFire) {
       const fb = s.feedButtonRect();
-      this.rect(fb.x, fb.y, fb.w, fb.h, INK, 0.9);
-      this.strokeRect(fb.x, fb.y, fb.w, fb.h, "#ffb347");
       const label = !s.fire.lit
         ? s.inputMode === "pointer" ? "LIGHT FIRE (E)" : "TAP: LIGHT FIRE"
         : s.inputMode === "pointer" ? "FEED FIRE +1 WOOD (E)" : "TAP: FEED FIRE";
-      this.textC(PixelPainter.clip(label, Math.floor((fb.w - 6) / 4)), fb.x + fb.w / 2, fb.y + 6, "#fff2a0");
+      this.bevelButton(fb, label, { bg: "#2b1d14", accent: "#ffb347", fg: "#fff2a0", depth: 2 });
     } else if (s.canPlaceTorch) {
       const fb = s.feedButtonRect();
-      this.rect(fb.x, fb.y, fb.w, fb.h, INK, 0.92);
-      this.strokeRect(fb.x, fb.y, fb.w, fb.h, "#ffb347");
       const label = s.inputMode === "pointer" ? "PLACE TORCH (2W) (E)" : "PLACE TORCH (2W)";
-      this.textC(PixelPainter.clip(label, Math.floor((fb.w - 6) / 4)), fb.x + fb.w / 2, fb.y + 6, "#fff2a0");
+      this.bevelButton(fb, label, { bg: "#231e16", accent: "#ffb347", fg: "#fff2a0", depth: 2 });
     }
 
     // On-screen action button (Chop / Attack)
@@ -1787,14 +1844,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const spec = HERO_SPECS[s.heroClass];
     const target = s.findActionTarget();
     const actLabel = target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
-    this.rect(ab.x, ab.y, ab.w, ab.h, INK, 0.85);
-    this.strokeRect(ab.x, ab.y, ab.w, ab.h, spec.accent);
-    this.textC(actLabel, ab.x + ab.w / 2, ab.y + 7, spec.accent);
-    this.textC(s.inputMode === "pointer" ? "SPC" : "TAP", ab.x + ab.w / 2, ab.y + 16, "#c7e4ff");
+    this.bevelButton(ab, actLabel, {
+      bg: "#162138",
+      accent: spec.accent,
+      fg: spec.accent,
+      subLabel: s.inputMode === "pointer" ? "SPC" : "TAP",
+      subFg: "#c7e4ff",
+      depth: 3,
+    });
   }
 
   /**
-   * Compass strip below the HUD: pins Home Camp and the 4 Wanderer NPC fires
+   * Compass strip below the HUD: pins Home Camp, the 4 Wanderer NPC fires, and any active Edge Event
    * along the camera's ground-plane bearing.
    */
   private drawCompassStrip(cam: Cam3D, lx: number, rx: number, y: number): void {
@@ -1810,15 +1871,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       },
       ...s.npcs.map((n) => {
         const d = Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y);
+        const low = n.level > 0 && n.stackFuel < 32;
         return {
           x: n.fireX,
           y: n.fireY,
           label: `${n.name} ${Math.round(d / 10)}M`,
-          col: n.accent,
-          hot: s.phase === "day" && s.hero.wood >= s.npcUpgradeCost(n) && n.level < n.maxLevel,
+          col: low ? "#ff9e44" : n.accent,
+          hot: low || (s.phase === "day" && s.hero.wood >= s.npcUpgradeCost(n) && n.level < n.maxLevel),
         };
       }),
     ];
+    if (s.edgeEvent && !s.edgeEvent.claimed) {
+      const d = Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y);
+      markers.push({
+        x: s.edgeEvent.x,
+        y: s.edgeEvent.y,
+        label: `${s.edgeEvent.dirLabel} ${Math.round(d / 10)}M`,
+        col: s.edgeEvent.accent,
+        hot: true,
+        showLabel: true,
+      });
+    }
     this.drawCompass(y, lx, rx, cam, markers, s.hero.x, s.hero.y, s.calm, s.t, 22, 0.22);
   }
 
@@ -1827,7 +1900,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * - River & two project bridges (+ watchfire status)
    * - Standing trees (green dots) vs. chopped regrowing stumps (brown dots)
    * - Central campfire & its light ring
-   * - Four Wanderer NPC fires, their biome names, and upgrade levels
+   * - Four Wanderer NPC fires, their upgrade levels & wood stacks
+   * - Active daytime Edge Event beacon
    * - Hero position & active night enemies
    */
   private drawMap(): void {
@@ -1894,12 +1968,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     this.circle(fx, fy, 3, s.fire.lit ? "#ffb347" : "#8b98bc");
 
-    // 6. Four Wanderer NPC Fires & their upgrade levels
+    // 6. Four Wanderer NPC Fires, their upgrade levels & wood stack status
     for (const n of s.npcs) {
       const [nx, ny] = at(n.fireX, n.fireY);
       this.circle(nx, ny, 2.5, n.accent);
-      const tag = `${n.name}${n.level > 0 ? ` L${n.level}` : ""}`;
-      this.textC(tag, clamp(nx, cx - R + 16, cx + R - 16), ny - 8, n.accent);
+      const tag = n.level > 0 ? `${n.name} L${n.level}` : n.name;
+      this.textC(tag, clamp(nx, cx - R + 16, cx + R - 16), ny - 8, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
+    }
+
+    // 6b. Daytime edge event beacon
+    if (s.edgeEvent && !s.edgeEvent.claimed) {
+      const [ex, ey] = at(s.edgeEvent.x, s.edgeEvent.y);
+      const pulse = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
+      this.rect(ex - 2 - pulse, ey - 2 - pulse, 5 + pulse * 2, 5 + pulse * 2, s.edgeEvent.accent);
+      this.textC(s.edgeEvent.dirLabel, clamp(ex, cx - R + 10, cx + R - 10), ey - 9, s.edgeEvent.accent);
     }
 
     // 7. Night enemies (red dots)
@@ -1916,29 +1998,86 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.circle(hx, hy, 1.8, HERO_SPECS[s.heroClass].accent);
 
     this.textC(`TREES: ${standing} STANDING · ${regrowing} REGROWING (3D)`, cx, cy + R + 8, "#a8e05f");
-    this.textC(`UPGRADES: ATK L${s.upgrades.power} · BOOTS L${s.upgrades.boots} · RESIN L${s.upgrades.hearth} · WISP L${s.upgrades.wisp}`, cx, cy + R + 18, "#c7e4ff");
+    const statusLine = s.edgeEvent
+      ? `RIM EVENT (${s.edgeEvent.dirLabel}): ${s.edgeEvent.title}`
+      : `UPGRADES: ATK L${s.upgrades.power} · BOOTS L${s.upgrades.boots} · RESIN L${s.upgrades.hearth} · WISP L${s.upgrades.wisp}`;
+    this.textC(PixelPainter.clip(statusLine, 54), cx, cy + R + 18, s.edgeEvent ? s.edgeEvent.accent : "#c7e4ff");
     if ((s.t >> 5) & 1) {
       this.textC(s.inputMode === "pointer" ? "PRESS M OR CLICK TO CLOSE" : "TAP TO CLOSE MAP", cx, cy + R + 30, "#ffffff");
     }
+  }
+
+  /** Character sheet modal (`C` or `HERO` button): live hero stats, NPC craft stack bars, and rim boons. */
+  private drawCharacterSheet(): void {
+    const s = this.sim;
+    const f = hudFrame(s.hud, this.W, this.H);
+    const spec = HERO_SPECS[s.heroClass];
+    const mw = Math.min(220, Math.max(166, f.content.rx - f.content.lx - 6));
+    const mh = Math.min(244, this.H - s.hud.top - s.hud.bottom - 24);
+    const mx = Math.round(f.content.cx - mw / 2);
+    const my = Math.round((this.H - mh) / 2);
+
+    this.rect(0, 0, this.W, this.H, INK, 0.72);
+    this.bevelPanel({ x: mx, y: my, w: mw, h: mh }, { bg: "#11192c", border: spec.accent, accentBar: spec.accent });
+
+    this.textC(`${spec.name} · ${spec.id.toUpperCase()}`, f.content.cx, my + 7, spec.accent);
+    this.textC(`DAY ${s.day} · HP ${Math.ceil(s.hero.hp)}/${s.hero.maxHp} · PACK ${s.hero.wood}/${s.hero.maxWood}`, f.content.cx, my + 16, "#c7e4ff");
+
+    const atkDmg = Math.round(spec.damage * (1 + s.upgrades.power * 0.32 + s.boons.meteor * 0.18));
+    const chopDmg = Math.round(14 * spec.chopPower * (1 + s.upgrades.power * 0.35 + s.boons.meteor * 0.18));
+    const spdPct = Math.round((1 + s.upgrades.boots * 0.18 + s.boons.waystone * 0.1) * 100);
+    this.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, f.content.cx, my + 26, "#fff2a0");
+    this.line(mx + 6, my + 34, mx + mw - 6, my + 34, "#273356");
+
+    this.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 39, "#8b98bc");
+    let y = my + 50;
+    const barW = Math.min(62, Math.max(34, mw - 126));
+    const barX = mx + mw - barW - 32;
+    for (const n of s.npcs) {
+      const pct = n.level > 0 ? Math.round((n.stackFuel / Math.max(1, n.stackMax)) * 100) : 0;
+      const barCol = pct > 50 ? "#8dff9a" : pct > 25 ? "#ffb347" : "#ff4d6d";
+      this.text(`${n.name} L${n.level}/${n.maxLevel}`, mx + 8, y, n.accent);
+      this.rect(barX - 1, y, barW + 2, 5, INK);
+      if (n.level > 0) {
+        this.rect(barX, y + 1, Math.round((barW * clamp(n.stackFuel, 0, n.stackMax)) / Math.max(1, n.stackMax)), 3, barCol);
+        this.text(`${pct}%`, barX + barW + 5, y, barCol);
+      } else {
+        this.text("IDLE", barX + barW + 5, y, "#646e84");
+      }
+      this.text(n.upgradeLabel.split(" (")[0], mx + 8, y + 8, "#8b98bc", 1, null);
+      y += 20;
+    }
+
+    this.line(mx + 6, y + 2, mx + mw - 6, y + 2, "#273356");
+    this.text("RIM BOONS", mx + 8, y + 7, "#8b98bc");
+    this.textC(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`, f.content.cx, y + 17, "#a8f4e8");
+    const evLine = s.edgeEvent
+      ? `ACTIVE EVENT: ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`
+      : `DAYTIME RIM EVENTS CLAIMED: ${s.edgeEventsClaimed}`;
+    this.textC(PixelPainter.clip(evLine, Math.floor((mw - 12) / 4)), f.content.cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
+    this.textC(s.inputMode === "pointer" ? "CLICK OR PRESS C TO CLOSE" : "TAP TO CLOSE", f.content.cx, my + mh - 10, "#fff2a0");
   }
 
   private drawTitle(): void {
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
     const cx = f.content.cx;
-    const top = f.top.y + 10;
+    const top = Math.max(f.top.y + 10, 14);
 
     this.band(top - 4, 42, 0.68);
     this.textC("A LITTLE FIRE", cx, top + 2, "#ffb347", 2);
     this.textC("CHOP BY DAY · DEFEND THE FLAME BY NIGHT", cx, top + 20, "#fff2a0");
-    this.textC("SEEK WANDERER FIRES TO TRADE WOOD FOR UPGRADES", cx, top + 29, "#a8e05f");
+    this.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, top + 29, "#a8e05f");
 
     const cards = s.classCardRects();
     for (const c of cards) {
       const spec = HERO_SPECS[c.id];
       const sel = s.heroClass === c.id;
-      this.rect(c.x, c.y, c.w, c.h, sel ? "#1b2838" : INK, 0.9);
-      this.strokeRect(c.x, c.y, c.w, c.h, sel ? spec.accent : "#3a465e");
+      this.bevelPanel(c, {
+        bg: sel ? "#1b2838" : "#111829",
+        border: sel ? spec.accent : "#3a465e",
+        accentBar: sel ? spec.accent : undefined,
+      });
 
       this.textC(spec.id.toUpperCase(), c.x + c.w / 2, c.y + 6, sel ? spec.accent : "#c7d4e6");
       this.textC(spec.name, c.x + c.w / 2, c.y + 16, "#ffffff");
@@ -1965,10 +2104,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     const sb = s.startButtonRect();
-    this.rect(sb.x, sb.y, sb.w, sb.h, "#1b2838", 0.92);
-    this.strokeRect(sb.x, sb.y, sb.w, sb.h, "#ffb347");
     const startText = s.inputMode === "pointer" ? "SPARK THE FIRE (SPACE)" : "TAP TO SPARK THE FIRE";
-    this.textC(startText, sb.x + sb.w / 2, sb.y + 7, (s.t >> 4) & 1 ? "#fff2a0" : "#ffb347");
+    this.bevelButton(sb, startText, {
+      bg: "#2b1d14",
+      accent: "#ffb347",
+      fg: "#fff2a0",
+      pulse: ((s.t >> 4) & 1) === 1,
+      depth: 3,
+    });
 
     if (s.best > 0) {
       this.textC(`BEST ${s.best}`, cx, f.bottom.y - 8, "#c7d4e6");
@@ -1979,22 +2122,23 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
     const w = Math.min(210, f.content.rx - f.content.lx - 12);
-    const h = 104;
+    const h = 112;
     const x = Math.round(f.content.cx - w / 2);
     const midY = (f.top.y + f.bottom.y) / 2;
     const y = Math.round(midY - h / 2);
 
-    this.rect(x, y, w, h, INK, 0.94);
-    this.strokeRect(x, y, w, h, "#ff4d6d");
+    this.bevelPanel({ x, y, w, h }, { bg: "#121829", border: "#ff4d6d", accentBar: "#ff4d6d" });
 
     this.textC("THE FIRE FADED", f.content.cx, y + 10, "#ff4d6d", 2);
     this.textC(PixelPainter.clip(s.bannerText, 32), f.content.cx, y + 28, "#ffb347");
     this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, f.content.cx, y + 42, "#c7e4ff");
-    this.textC(`FOES SLAIN: ${s.foesSlain} · TASKS: ${s.cleared.length}`, f.content.cx, y + 54, "#8dff9a");
+    this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, f.content.cx, y + 54, "#8dff9a");
     this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 68, "#fff2a0");
 
-    if ((s.t >> 4) & 1) {
-      this.textC(s.inputMode === "pointer" ? "SPACE OR CLICK TO TRY AGAIN" : "TAP TO TRY AGAIN", f.content.cx, y + 86, "#ffffff");
-    }
+    this.bevelButton(
+      { x: Math.round(f.content.cx - 58), y: y + 83, w: 116, h: 16 },
+      s.inputMode === "pointer" ? "SPACE OR CLICK RETRY" : "TAP TO TRY AGAIN",
+      { bg: "#2e1624", accent: "#ff4d6d", fg: "#ffffff", pulse: ((s.t >> 4) & 1) === 1, depth: 2 },
+    );
   }
 }

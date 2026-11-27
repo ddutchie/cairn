@@ -525,4 +525,75 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(buildFirePitMesh(true).lod).toBeUndefined();
     expect(buildFirePitMesh(false).lod).toBeUndefined();
   });
+
+  it("slowly drains NPC wood stacks, fades upgrades when empty, and accepts 1-wood top-ups", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("melee");
+    const smith = sim.npcs.find((n) => n.id === "smith")!;
+    sim.hero.x = smith.fireX;
+    sim.hero.y = smith.fireY - 16;
+    sim.hero.wood = 4;
+    expect(sim.tradeWithNpc(smith)).toBe(true);
+    expect(smith.level).toBe(1);
+    expect(smith.stackFuel).toBe(100);
+    expect(sim.upgrades.power).toBe(1);
+
+    // Drain stack partway -> short on upgrade wood (< 5), 1 wood tops up stackFuel
+    smith.stackFuel = 40;
+    sim.hero.wood = 1;
+    expect(sim.npcActionState(smith)).toEqual({ mode: "topup", cost: 1 });
+    expect(sim.tradeWithNpc(smith)).toBe(true);
+    expect(smith.stackFuel).toBe(85);
+    expect(sim.hero.wood).toBe(0);
+
+    // Exhaust stack completely -> craft drops back down a tier & syncs upgrade stats
+    smith.stackFuel = 0.001;
+    sim.fire.fuel = 100;
+    sim.step();
+    expect(smith.level).toBe(0);
+    expect(sim.upgrades.power).toBe(0);
+  });
+
+  it("caps wood drops, expires stale ground logs, and spawns/claims daytime rim events", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("magic");
+    const internal = sim as unknown as { pushDrop(d: { id: number; x: number; y: number; z: number; vx: number; vy: number; bob: number; ttl?: number }): void };
+    for (let i = 0; i < 36; i++) {
+      internal.pushDrop({ id: 900 + i, x: 180 + i, y: 0, z: 0, vx: 0, vy: 0, bob: 0, ttl: 2 });
+    }
+    expect(sim.drops.length).toBe(28);
+    sim.step();
+    sim.step();
+    expect(sim.drops).toHaveLength(0);
+
+    // Daytime edge event spawns at cycleTick 650 and claiming grants boon + craft boost (even breaking max cap)
+    sim.cycleTick = 649;
+    sim.step();
+    expect(sim.edgeEvent).not.toBeNull();
+    const ev = sim.edgeEvent!;
+    const smith = sim.npcs.find((n) => n.id === "smith")!;
+    smith.level = smith.maxLevel;
+    sim.hero.x = ev.x;
+    sim.hero.y = ev.y;
+    expect(sim.claimEdgeEvent()).toBe(true);
+    expect(sim.edgeEvent).toBeNull();
+    expect(sim.edgeEventsClaimed).toBe(1);
+    expect(Object.values(sim.boons).reduce((a, b) => a + b, 0)).toBe(1);
+  });
+
+  it("toggles HERO character sheet via KeyC or button, pauses clock, and renders cleanly", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const ren = new LittleFireRenderer(backend, sim);
+    sim.startGame("range");
+    const sb = sim.sheetButtonRect();
+    sim.down(sb.x + sb.w / 2, sb.y + sb.h / 2);
+    expect(sim.showSheet).toBe(true);
+    const tick = sim.cycleTick;
+    sim.step();
+    expect(sim.cycleTick).toBe(tick);
+    expect(ren.draw()).toBe(1);
+    sim.setKey("KeyC", true);
+    expect(sim.showSheet).toBe(false);
+  });
 });

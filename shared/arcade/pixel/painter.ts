@@ -8,7 +8,7 @@ import { clamp } from "./kinds";
 import type { Model } from "./models";
 import type { Framebuffer3D } from "./raster3d";
 import { CHUNK, MARGIN, chunkTop, visibleChunks, type Terrain } from "./terrain";
-import type { ActionPillOpts, CompassCam, CompassMarker, PillOpts, Rect, SpeechOpts } from "./ui";
+import { shadeHex, type ActionPillOpts, type BevelBtnOpts, type BevelPanelOpts, type CompassCam, type CompassMarker, type PillOpts, type Rect, type SpeechOpts } from "./ui";
 
 export const INK = "#0a0f1e";
 export const FIRE = ["#ffffff", "#fff2a0", "#ffb347", "#ef5a24", "#7a3a2a"];
@@ -150,25 +150,90 @@ export abstract class PixelPainter<Img = unknown, Frame = unknown> {
     const img = this.makeImage(fb.w, fb.h, fb.rgba);
     this.imageRect(img, 0, 0, fb.w, fb.h, 0, 0, this.W, this.H, alpha);
   }
+  /** Draw a pseudo-3D raised beveled card/panel with drop shadow, inner highlight, and optional accent strip. */
+  protected bevelPanel(r: Rect, opts: BevelPanelOpts = {}): void {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    const alpha = opts.alpha ?? 0.96;
+    const bg = opts.bg ?? "#12192b";
+    if (opts.shadow !== false) this.rect(x + 2, y + 3, w, h, INK, 0.45 * alpha);
+    this.rect(x, y, w, h, INK, alpha);
+    if (w > 2 && h > 2) {
+      this.rect(x + 1, y + 1, w - 2, h - 2, bg, alpha);
+      this.rect(x + 1, y + 1, w - 2, 1, "#ffffff", 0.16 * alpha);
+      this.rect(x + 1, y + h - 2, w - 2, 1, shadeHex(bg, 0.48), alpha);
+    }
+    if (opts.border) this.strokeRect(x, y, w, h, opts.border, alpha);
+    if (opts.accentBar && w > 2 && h > 3) {
+      this.rect(x + 1, y + 1, w - 2, 2, opts.accentBar, alpha);
+    }
+  }
+  /** Draw a tactile pseudo-3D beveled pixel button with lower lip, top catchlight, and crisp label. */
+  protected bevelButton(r: Rect, label: string, opts: BevelBtnOpts = {}): void {
+    const x = Math.round(r.x), y = Math.round(r.y), w = Math.round(r.w), h = Math.round(r.h);
+    if (w < 4 || h < 5) return;
+    const disabled = Boolean(opts.disabled);
+    const active = Boolean(opts.active) && !disabled;
+    const pulse = Boolean(opts.pulse) && !disabled;
+    const alpha = opts.alpha ?? 0.96;
+    const baseDepth = opts.depth ?? (h <= 13 ? 1 : h >= 22 ? 3 : 2);
+    const depth = disabled ? 1 : Math.min(Math.max(1, baseDepth), Math.max(1, h - 5));
+    const pressY = active && h > 12 ? 1 : 0;
+    const faceBg = disabled ? "#1e2536" : (opts.bg ?? (active ? "#2d425c" : "#18243d"));
+    const lipBg = shadeHex(faceBg, 0.42);
+    const accent = disabled ? "#465068" : (opts.accent ?? "#4cc9f0");
+    const fg = disabled ? "#7a849c" : (opts.fg ?? (active ? "#fff2a0" : "#ffffff"));
+    // Soft ground shadow directly under button
+    this.rect(x + 1, y + h, Math.max(1, w - 1), h >= 18 ? 2 : 1, INK, 0.45 * alpha);
+    // Outer ink casing
+    this.rect(x, y + pressY, w, h - pressY, INK, alpha);
+    // Underside 3D bevel lip
+    const lipH = Math.max(1, depth - pressY);
+    const fw = Math.max(1, w - 2), fy = y + 1 + pressY, fh = Math.max(2, h - 2 - lipH - pressY);
+    if (w > 2 && h > 4) this.rect(x + 1, y + h - 1 - lipH, fw, lipH, lipBg, alpha);
+    // Main top face
+    this.rect(x + 1, fy, fw, fh, faceBg, alpha);
+    // Accent rim on top + sides (preserving dark ink + bevel lip at bottom)
+    if (opts.accent || pulse) {
+      this.rect(x, y + pressY, w, 1, pulse ? "#fff2a0" : accent, alpha);
+      this.rect(x, y + pressY, 1, h - pressY - 1, accent, alpha * 0.9);
+      this.rect(x + w - 1, y + pressY, 1, h - pressY - 1, accent, alpha * 0.9);
+    }
+    // Top catchlight & subtle left highlight inside face
+    this.rect(x + 1, fy, fw, 1, pulse ? "#ffffff" : shadeHex(accent, 1.15), (pulse ? 0.55 : 0.34) * alpha);
+    if (fh > 3) this.rect(x + 1, fy + 1, 1, fh - 1, "#ffffff", 0.14 * alpha);
+    const shadow = disabled || fg === INK ? null : INK;
+    const maxCh = Math.max(1, Math.floor((w - 6) / 4));
+    const msg = clip(label, maxCh);
+    if (opts.subLabel) {
+      const ly = fh >= 16 ? Math.round(fy + Math.max(1, (fh - 13) / 2)) : fy + 1;
+      this.textC(msg, x + w / 2, ly, fg, 1, shadow);
+      this.textC(clip(opts.subLabel, maxCh), x + w / 2, ly + 8, disabled ? "#646e84" : (opts.subFg ?? "#c7e4ff"), 1, null);
+    } else {
+      const ly = opts.textY ?? Math.round(fy + Math.max(1, (fh - 5) / 2));
+      this.textC(msg, x + w / 2, ly, fg, 1, shadow);
+    }
+  }
   protected pill(r: Rect, label: string, opts: PillOpts = {}): void {
     const active = !!opts.active;
-    const bg = active ? (opts.activeBg ?? "#fff2a0") : (opts.bg ?? INK);
-    const fg = active ? (opts.activeFg ?? INK) : (opts.fg ?? "#ffffff");
-    this.rect(r.x, r.y, r.w, r.h, bg, active ? 1 : (opts.alpha ?? 0.85));
-    if (opts.border) this.strokeRect(r.x, r.y, r.w, r.h, opts.border, opts.borderAlpha ?? 0.7);
-    const msg = clip(label, Math.max(1, Math.floor((r.w - 4) / 4)));
-    this.textC(msg, r.x + r.w / 2, opts.textY ?? (r.y + Math.max(2, Math.floor((r.h - 5) / 2))), fg, 1, null);
+    this.bevelButton(r, label, {
+      bg: active ? (opts.activeBg ?? "#fff2a0") : (opts.bg ?? "#162038"),
+      fg: active ? (opts.activeFg ?? INK) : (opts.fg ?? "#ffffff"),
+      accent: opts.border ?? (active ? "#fff2a0" : "#5b8dd6"),
+      active,
+      alpha: active ? 1 : (opts.alpha ?? 0.92),
+      textY: opts.textY,
+      depth: 1,
+    });
   }
   protected actionPill(r: Rect, label: string, subLabel: string | null = null, opts: ActionPillOpts = {}): void {
-    this.rect(r.x, r.y, r.w, r.h, opts.bg ?? INK, opts.alpha ?? 0.88);
-    this.strokeRect(r.x, r.y, r.w, r.h, opts.border ?? "#2ec4b6");
-    const msg = clip(label, Math.max(1, Math.floor((r.w - 6) / 4)));
-    if (subLabel) {
-      this.textC(msg, r.x + r.w / 2, r.y + 4, opts.fg ?? "#ffffff");
-      this.textC(clip(subLabel, Math.max(1, Math.floor((r.w - 6) / 4))), r.x + r.w / 2, r.y + 12, opts.subFg ?? "#a8f4e8", 1, null);
-    } else {
-      this.textC(msg, r.x + r.w / 2, r.y + Math.max(2, Math.floor((r.h - 5) / 2)), opts.fg ?? "#fff2a0");
-    }
+    this.bevelButton(r, label, {
+      bg: opts.bg ?? "#162438",
+      fg: opts.fg ?? (subLabel ? "#ffffff" : "#fff2a0"),
+      subFg: opts.subFg ?? "#a8f4e8",
+      subLabel,
+      accent: opts.border ?? "#2ec4b6",
+      alpha: opts.alpha ?? 0.94,
+    });
   }
   protected bar(x: number, y: number, w: number, h: number, frac: number, fg: string, bg = INK, border?: string): void {
     if (border) this.rect(x - 1, y - 1, w + 2, h + 2, border, 0.85);

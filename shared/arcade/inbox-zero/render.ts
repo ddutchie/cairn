@@ -261,9 +261,11 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.textC("TRIAGE TASKS BEFORE THE DEADLINE", s.W / 2, lay.topY + 186, "#ffffff");
       const upgradeCopy = s.inputMode === "pointer" ? "CLICK A TAG TO UPGRADE IT" : "DRAG TO PREVIEW · TAP A TAG TO UPGRADE";
       this.textC(upgradeCopy, s.W / 2, lay.topY + 196, "#7f8aa6");
-      if ((s.t >> 5) & 1) {
-        this.textC(s.inputMode === "pointer" ? "CLICK TO START" : "TAP TO START", s.W / 2, lay.shopY - 26, "#ffffff", 2);
-      }
+      this.bevelButton(
+        { x: Math.round(s.W / 2 - 58), y: lay.shopY - 28, w: 116, h: 16 },
+        s.inputMode === "pointer" ? "CLICK TO START" : "TAP TO START",
+        { bg: "#182848", accent: "#8dff9a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+      );
       const bestLine = s.inputMode === "pointer" ? `BEST ${s.best}   KEYS 1-4 PICK A TAG` : `BEST ${s.best}`;
       this.textC(bestLine, s.W / 2, lay.shopY - 8, "#c7d0e6");
       return this.snapshot();
@@ -298,8 +300,10 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.rect(0, lay.shopY - 2, s.W, s.H - lay.shopY + 2, "#0b1020");
     TAGS.forEach((tg, i) => {
       const x = sx0 + i * sw, sel = i === s.picked, can = s.focus >= tg.cost;
-      this.rect(x + 1, lay.shopY, sw - 2, lay.shopH - 2, sel ? tg.c : "#1b2236");
-      this.rect(x + 2, lay.shopY + 1, sw - 4, lay.shopH - 4, sel ? "#0b1020" : "#141a2c");
+      this.bevelPanel(
+        { x: x + 1, y: lay.shopY, w: sw - 2, h: lay.shopH - 2 },
+        { bg: sel ? "#172442" : "#12192c", border: sel ? tg.c : "#2a3554", accentBar: sel ? tg.c : undefined, shadow: false },
+      );
       const stackY = lay.shopY + Math.min(18, Math.round(lay.shopH * 0.5));
       this.stack(this.towerAtlases[tg.id][0], x + pad + 9, stackY, -0.5 + Math.sin(s.t * 0.05 + i) * 0.3);
       this.text(tg.name.slice(1), x + pad + 17, lay.shopY + 4, can ? tg.l : "#59607a", 1, null);
@@ -313,7 +317,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const cy = lay.topY + 90;
     if (s.toast) this.textC(s.toast.s, s.W / 2, s.state === "intro" ? lay.shopY - 26 : lay.shopY - 10, "#ffffff");
     if (s.state === "over" || s.state === "win") {
-      this.band(cy - 10, 74, 0.75);
+      this.band(cy - 10, 82, 0.78);
       if (s.state === "win") {
         this.textC("INBOX ZERO!", s.W / 2, cy - 2, "#8dff9a", 2);
         this.textC("EVERY PROJECT TRIAGED", s.W / 2, cy + 18, "#ffffff");
@@ -323,8 +327,12 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
       }
       this.textC(`${s.triaged} TRIAGED  SCORE ${s.score}`, s.W / 2, cy + 30, "#fff2a0");
       this.textC(`BEST ${s.best}`, s.W / 2, cy + 40, "#c7d0e6");
-      if (s.stateT > 60 && (s.t >> 5) & 1) {
-        this.textC(s.inputMode === "pointer" ? "CLICK TO PLAY AGAIN" : "TAP TO PLAY AGAIN", s.W / 2, cy + 54, "#c7d0e6");
+      if (s.stateT > 60) {
+        this.bevelButton(
+          { x: Math.round(s.W / 2 - 54), y: cy + 51, w: 108, h: 15 },
+          s.inputMode === "pointer" ? "CLICK TO PLAY AGAIN" : "TAP TO PLAY AGAIN",
+          { bg: "#1b2844", accent: s.state === "win" ? "#8dff9a" : "#ff5e8a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        );
       }
     }
     return this.snapshot();

@@ -213,8 +213,11 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     m.cards.forEach((c, i) => {
       const sel = i === m.selected || i === m.chosen;
       const blinkHide = i === m.chosen && (m.blink & 2) !== 0;
-      this.rect(c.x, c.y, c.w, c.h, sel ? c.accent : "#1d2642");
-      this.rect(c.x + 1, c.y + 1, c.w - 2, c.h - 2, blinkHide ? "#1d2848" : "#12182b");
+      this.bevelPanel(c, {
+        bg: blinkHide ? "#1d2848" : sel ? "#17223a" : "#12182b",
+        border: sel ? c.accent : "#273356",
+        accentBar: sel ? c.accent : undefined,
+      });
       this.drawThumb(c, c.x + 5, c.y + 5);
 
       const tx = c.x + 52;
@@ -229,12 +232,8 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (m.pageCount > 1) {
       const pr = m.prevRect();
       const nr = m.nextRect();
-      this.rect(pr.x, pr.y, pr.w, pr.h, "#12182b", 0.9);
-      this.strokeRect(pr.x, pr.y, pr.w, pr.h, "#5b8dd6");
-      this.textC("<", pr.x + pr.w / 2, pr.y + 4, "#fff2a0");
-      this.rect(nr.x, nr.y, nr.w, nr.h, "#12182b", 0.9);
-      this.strokeRect(nr.x, nr.y, nr.w, nr.h, "#5b8dd6");
-      this.textC(">", nr.x + nr.w / 2, nr.y + 4, "#fff2a0");
+      this.bevelButton(pr, "<", { bg: "#18243d", accent: "#5b8dd6", fg: "#fff2a0", depth: 2 });
+      this.bevelButton(nr, ">", { bg: "#18243d", accent: "#5b8dd6", fg: "#fff2a0", depth: 2 });
       this.textC(`PAGE ${m.page + 1}/${m.pageCount}`, cx, m.pageY + 4, "#c7e4ff");
     }
 

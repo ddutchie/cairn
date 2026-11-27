@@ -625,11 +625,12 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.text(sc, rx - textWidth(sc), ty, "#fff2a0");
     for (let i = 0; i < s.voyage.maxHp; i++) this.rect(lx + 24 + i * 6, ty + 1, 4, 3, i < s.voyage.hp ? "#ff3d6e" : "#3a3f55");
 
-    this.rect(lx, ty + 8, 9, 7, "#c9a06a");
-    this.rect(lx + 1, ty + 9, 7, 5, "#e8c890");
-    this.rect(lx + 2, ty + 10, 2, 2, "#5b8dd6");
-    this.rect(lx + 5, ty + 11, 2, 2, "#7cc46a");
-    this.text(`MAP ${s.charted}/${s.islands.length}`, lx + 12, ty + 9, "#c7e4ff");
+    this.bevelPanel({ x: lx - 2, y: ty + 6, w: 66, h: 10 }, { bg: "#17233f", border: "#5b8dd6", shadow: false });
+    this.rect(lx, ty + 7, 9, 7, "#c9a06a");
+    this.rect(lx + 1, ty + 8, 7, 5, "#e8c890");
+    this.rect(lx + 2, ty + 9, 2, 2, "#5b8dd6");
+    this.rect(lx + 5, ty + 10, 2, 2, "#7cc46a");
+    this.text(`MAP ${s.charted}/${s.islands.length}`, lx + 12, ty + 8, "#c7e4ff", 1, null);
     const cargo = `CARGO ${s.delivered}/${s.cargoTotal}`;
     this.text(cargo, rx - textWidth(cargo), ty + 9, "#c9d3ea");
 
@@ -821,11 +822,12 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const fill = e.phase === "summary" || i < e.step ? 1 : i === e.step ? 1 - e.walk / WALK_FRAMES : 0;
       if (fill > 0) this.rect(x, ty + 17, Math.round(seg * fill), 2, "#fff2a0");
     }
-    const sail = L.sail;
-    this.rect(sail.x, sail.y, sail.w, sail.h, INK);
-    this.rect(sail.x + 1, sail.y + 1, sail.w - 2, sail.h - 2, "#1c2742");
-    this.rect(sail.x + 1, sail.y + 1, sail.w - 2, 1, "#4cc9f0");
-    this.textC(s.inputMode === "pointer" ? "SAIL ESC" : "SAIL", sail.x + sail.w / 2, sail.y + 5, "#ffffff", 1, null);
+    this.bevelButton(L.sail, s.inputMode === "pointer" ? "SAIL ESC" : "SAIL", {
+      bg: "#182442",
+      accent: "#4cc9f0",
+      fg: "#ffffff",
+      depth: 2,
+    });
   }
 
   private parchmentImg: { key: string; img: Img } | null = null;
@@ -878,21 +880,26 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const hot = pointer && e.sel === i;
       const by = b.y - slide;
       const hi = i === 0 && parryHot ? "#8dff9a" : hot ? "#fff2a0" : "#4cc9f0";
-      this.rect(b.x, by, b.w, b.h, hot && (t >> 4) & 1 ? "#fff2a0" : INK);
-      this.rect(b.x + 1, by + 1, b.w - 2, b.h - 2, "#1c2742");
-      this.rect(b.x + 1, by + 1, b.w - 2, 1, hi);
-      const n = Math.floor((b.w - 4) / 4);
       const label = pointer ? `${i + 1} ${opt.label}` : opt.label;
-      this.textC(PixelPainter.clip(label, n), b.x + b.w / 2, by + 6, "#ffffff");
-      this.textC(PixelPainter.clip(opt.desc, n), b.x + b.w / 2, by + 14, i === 0 && parryHot ? "#8dff9a" : "#fff2a0", 1, null);
+      this.bevelButton(
+        { x: b.x, y: by, w: b.w, h: b.h },
+        label,
+        {
+          bg: hot ? "#233256" : "#18243f",
+          accent: hi,
+          fg: "#ffffff",
+          subLabel: opt.desc,
+          subFg: i === 0 && parryHot ? "#8dff9a" : "#fff2a0",
+          pulse: hot && ((t >> 4) & 1) === 1,
+          depth: 3,
+        },
+      );
     });
   }
 
   private renderSummary(L: ExploreLayout, e: Expedition): void {
     const s = this.sim, p = L.panel, cx = L.cx;
-    this.rect(p.x + 2, p.y + 3, p.w, p.h, INK, 0.45);
-    this.rect(p.x, p.y, p.w, p.h, INK, 0.92);
-    this.strokeRect(p.x, p.y, p.w, p.h, "#8dff9a");
+    this.bevelPanel(p, { bg: "#10182b", border: "#8dff9a", accentBar: "#8dff9a" });
     this.textC("ISLAND EXPLORED", cx, p.y + 8, "#8dff9a", 2);
     const n = Math.floor((p.w - 8) / 4);
     this.textC(PixelPainter.clip(e.title, n), cx, p.y + 24, "#c7e4ff");
@@ -905,22 +912,30 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     if (e.calmed) lines.push(["AN OVERDUE STORM EASES", "#c7d0e6"]);
     if (!lines.length) lines.push(["SAFE PASSAGE", "#ffffff"]);
     lines.slice(0, 3).forEach(([txt, c], i) => this.textC(PixelPainter.clip(txt, n), cx, p.y + 46 + i * 8, c));
-    const b = L.panelBtn;
-    this.rect(b.x, b.y, b.w, b.h, "#1d4a3a");
-    this.strokeRect(b.x, b.y, b.w, b.h, (s.t >> 4) & 1 ? "#fff2a0" : "#8dff9a");
-    this.textC(s.inputMode === "pointer" ? "BANK & SET SAIL (ENTER)" : "BANK & SET SAIL", cx, b.y + 7, "#ffffff");
+    this.bevelButton(L.panelBtn, s.inputMode === "pointer" ? "BANK & SET SAIL (ENTER)" : "BANK & SET SAIL", {
+      bg: "#1f5440",
+      accent: "#8dff9a",
+      fg: "#ffffff",
+      pulse: ((s.t >> 4) & 1) === 1,
+      depth: 2,
+    });
   }
 
   private renderLandPrompt(): void {
     const s = this.sim, is = s.nearIsland;
     if (!is || s.state !== "sail") return;
     const r = landRect(this.W, this.H, s.hud, s.boat.cargo.length), t = s.t;
-    this.rect(r.x, r.y, r.w, r.h, INK, 0.88);
-    this.strokeRect(r.x, r.y, r.w, r.h, (t >> 4) & 1 ? "#fff2a0" : "#4cc9f0");
     const n = Math.floor((r.w - 8) / 4) - (s.inputMode === "pointer" ? 4 : 0);
     const label = PixelPainter.clip(`LAND AT ${is.title}`, n);
-    this.textC(s.inputMode === "pointer" ? `${label} (E)` : label, r.x + r.w / 2, r.y + 4, "#ffffff");
-    this.textC(is.orphan ? "A LOST NOTE - DEEP RELICS" : `${BIOME_LABEL[is.biome]} ISLAND`, r.x + r.w / 2, r.y + 12, is.orphan ? "#fff2a0" : "#c7e4ff", 1, null);
+    this.bevelButton(r, s.inputMode === "pointer" ? `${label} (E)` : label, {
+      bg: "#162440",
+      accent: "#4cc9f0",
+      fg: "#ffffff",
+      subLabel: is.orphan ? "A LOST NOTE - DEEP RELICS" : `${BIOME_LABEL[is.biome]} ISLAND`,
+      subFg: is.orphan ? "#fff2a0" : "#c7e4ff",
+      pulse: ((t >> 4) & 1) === 1,
+      depth: 2,
+    });
   }
 
   private renderTitle(): void {
@@ -937,7 +952,11 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.band(bot, 46, 0.55);
     this.textC("OVERDUE TASKS ARE STORMS", cx, bot + 6, "#ff9a6b");
     this.textC("UNLINKED NOTES HIDE IN THE FOG", cx, bot + 16, "#fff2a0");
-    if ((t >> 5) & 1) this.textC(s.inputMode === "pointer" ? "CLICK OR SPACE TO SET SAIL" : "TAP TO SET SAIL", cx, bot + 30, "#ffffff");
+    this.bevelButton(
+      { x: Math.round(cx - 58), y: bot + 26, w: 116, h: 16 },
+      s.inputMode === "pointer" ? "CLICK OR SPACE TO SAIL" : "TAP TO SET SAIL",
+      { bg: "#1a3554", accent: "#4cc9f0", fg: "#ffffff", pulse: ((t >> 5) & 1) === 1, depth: 2 },
+    );
     this.textC(`BEST ${s.best}`, cx, H - s.hud.bottom - 16, "#c7d0e6");
   }
 

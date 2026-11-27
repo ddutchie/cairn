@@ -43,6 +43,12 @@ export const BURN_DAY = 0.0085;
 export const BURN_NIGHT = 0.022;
 /** Default wood carry capacity before Trail Pack upgrades. */
 export const BASE_MAX_WOOD = 8;
+/** Wood drop cap and ground lifetime so late-night clearings never stay cluttered. */
+export const MAX_WOOD_DROPS = 28;
+export const WOOD_DROP_TTL = Math.round(CYCLE_FRAMES * 1.5);
+/** Topping up an NPC's craft fire costs 1 wood and restores 45% of its stack. */
+export const NPC_TOPUP_COST = 1;
+export const NPC_TOPUP_GAIN = 45;
 /** Portable camp torches: cost in wood and max active wards. */
 export const TORCH_COST = 2;
 export const MAX_TORCHES = 4;
@@ -53,6 +59,20 @@ export type LittleFireState = "title" | "play" | "over";
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "squall";
+export type EdgeEventKind = "meteor" | "waystone" | "heartwood" | "lantern";
+
+export interface EdgeEvent {
+  id: number;
+  kind: EdgeEventKind;
+  title: string;
+  rewardLabel: string;
+  dirLabel: string;
+  x: number;
+  y: number;
+  z: number;
+  accent: string;
+  claimed: boolean;
+}
 export type LittleFireEvent =
   | "start"
   | "select"
@@ -122,6 +142,9 @@ export interface WandererCamp {
   upgradeLabel: string;
   level: number;
   maxLevel: number;
+  /** Wood stack fueling the active upgrade tier (`0..stackMax`); fades slowly while `level > 0`. */
+  stackFuel: number;
+  stackMax: number;
   baseCost: number;
   discovered: boolean;
   say: string;
@@ -143,6 +166,8 @@ export interface WoodDrop {
   vx: number;
   vy: number;
   bob: number;
+  /** Remaining ticks before decaying back into the forest floor. */
+  ttl?: number;
 }
 
 export interface Enemy {
@@ -308,10 +333,17 @@ export class LittleFireSim {
 
   /** Upgrades traded for wood at scattered NPC camps. */
   upgrades = {
-    power: 0, // +30% attack & chop damage per tier (Smith in Gloomstone Cavern)
+    power: 0, // +32% attack & chop damage per tier (Smith in Gloomstone Cavern)
     boots: 0, // +18% move speed & +25 max HP per tier (Wayfarer in Amber Crags)
-    hearth: 0, // +25 max fire fuel & -18% burn rate per tier (Hearthkeeper in Stone Ruins)
+    hearth: 0, // +25 max fire fuel & -16% burn rate per tier (Hearthkeeper in Stone Ruins)
     wisp: 0, // Orbiting ember wisps around the campfire that zap foes (Mystic in Peat Hollow)
+  };
+  /** Daytime map-edge relic boons that permanently reinforce the hero & camp. */
+  boons = {
+    meteor: 0, // +18% attack & chop damage per stack
+    waystone: 0, // +10% move speed, +2 carry capacity, +10 max HP per stack
+    heartwood: 0, // +15 max fire fuel, -12% NPC wood-stack decay per stack
+    lantern: 0, // +20% torch/wisp damage & faster wisp cadence
   };
   private wispCd = 0;
 
@@ -343,10 +375,15 @@ export class LittleFireSim {
   currentZone: TerrainZone = "clearing";
   weather: WeatherKind = "clear";
   showMap = false;
+  showSheet = false;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
   masteredClasses = new Set<HeroClass>();
+  /** Random daytime map-edge event granting upgrades/boons on the outer rim. */
+  edgeEvent: EdgeEvent | null = null;
+  edgeEventsClaimed = 0;
+  private lastEdgeKind: EdgeEventKind | null = null;
 
   trees: TreeNode[] = [];
   rocks: RockProp[] = [];
@@ -561,6 +598,7 @@ export class LittleFireSim {
     this.particles = [];
     this.pops = [];
     this.scorches = [];
+    this.edgeEvent = null;
 
     // Seeded river geometry per workspace
     this.riverBaseY = Math.round((152 + this.rand() * 26) * WS);
@@ -716,6 +754,8 @@ export class LittleFireSim {
         upgradeLabel: c.upgradeLabel,
         level: 0,
         maxLevel: c.maxLevel,
+        stackFuel: 0,
+        stackMax: 100,
         baseCost: c.baseCost,
         discovered: false,
         say: note?.title ? `${note.title.slice(0, 22)}: ${c.defaultSay}` : c.defaultSay,
@@ -962,13 +1002,19 @@ export class LittleFireSim {
     return { x: f.top.rx - 36, y: f.top.y + 22, w: 36, h: 11 };
   }
 
+  /** Top-right HERO character sheet button left of MAP (pauses the clock while open). */
+  sheetButtonRect(): { x: number; y: number; w: number; h: number } {
+    const mb = this.mapButtonRect();
+    return { x: mb.x - 40, y: mb.y, w: 36, h: mb.h };
+  }
+
   /** On-screen action button for touch/HUD (Attack/Chop). */
   actionButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
     return { x: f.bottom.rx - 44, y: f.bottom.y - 34, w: 42, h: 28 };
   }
 
-  /** Center-bottom prompt button for feeding your fire, trading with an NPC, or planting a torch. */
+  /** Center-bottom prompt button for feeding your fire, trading with an NPC, claiming an event, or planting a torch. */
   feedButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
     const w = Math.min(154, f.content.rx - f.content.lx - 58);
@@ -997,6 +1043,32 @@ export class LittleFireSim {
     this.setPhase(this.phase === "day" ? "dusk" : this.phase === "dusk" ? "night" : "day");
   }
 
+  /** Recompute upgrade tiers and derived caps from active NPC craft levels and edge-event boons. */
+  syncUpgradeStats(): void {
+    const byId = (id: NpcRole) => this.npcs.find((n) => n.id === id)?.level ?? 0;
+    this.upgrades.power = byId("smith");
+    this.upgrades.boots = byId("wayfarer");
+    this.upgrades.hearth = byId("keeper");
+    this.upgrades.wisp = byId("mystic");
+
+    const baseHp = this.heroClass === "melee" ? 120 : 100;
+    const prevMaxHp = this.hero.maxHp;
+    this.hero.maxHp = baseHp + this.upgrades.boots * 25 + this.boons.waystone * 10;
+    if (this.hero.maxHp > prevMaxHp) {
+      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + (this.hero.maxHp - prevMaxHp));
+    } else {
+      this.hero.hp = Math.min(this.hero.hp, this.hero.maxHp);
+    }
+    this.hero.maxWood = BASE_MAX_WOOD + this.upgrades.boots * 4 + this.boons.waystone * 2;
+    this.fire.maxFuel = FIRE_MAX + this.upgrades.hearth * 25 + this.boons.heartwood * 15;
+    this.fire.fuel = Math.min(this.fire.fuel, this.fire.maxFuel);
+  }
+
+  private pushDrop(d: WoodDrop): void {
+    if (this.drops.length >= MAX_WOOD_DROPS) this.drops.shift();
+    this.drops.push(d);
+  }
+
   /** Start a new run with the chosen hero class. */
   startGame(cls: HeroClass = this.heroClass): void {
     this.heroClass = cls;
@@ -1014,11 +1086,16 @@ export class LittleFireSim {
     this.currentZone = "clearing";
     this.weather = "clear";
     this.showMap = false;
+    this.showSheet = false;
     this.taskCursor = 0;
     this.spawnTimer = 0;
     this.waveBudget = 0;
     this.upgrades = { power: 0, boots: 0, hearth: 0, wisp: 0 };
+    this.boons = { meteor: 0, waystone: 0, heartwood: 0, lantern: 0 };
     this.wispCd = 0;
+    this.edgeEvent = null;
+    this.edgeEventsClaimed = 0;
+    this.lastEdgeKind = null;
 
     this.buildWorld();
 
@@ -1067,7 +1144,6 @@ export class LittleFireSim {
     return this.state === "play" && this.hero.wood > 0 && this.heroFireDist <= 56;
   }
 
-  /** Can the player plant a portable Camp Torch here? */
   /**
    * Ambient bed levels (slice 26), read by the host each frame: the fire
    * crackles up close and with fuel, wind follows the day's weather, tension
@@ -1089,6 +1165,7 @@ export class LittleFireSim {
       this.hero.wood >= TORCH_COST &&
       this.torches.length < MAX_TORCHES &&
       !this.nearbyNpc &&
+      !this.nearbyEdgeEvent &&
       !this.canFeedFire &&
       this.heroFireDist > 72 &&
       this.canWalkTo(this.hero.x, this.hero.y)
@@ -1126,6 +1203,104 @@ export class LittleFireSim {
     return true;
   }
 
+  private static readonly EDGE_DEFS: Record<EdgeEventKind, { title: string; rewardLabel: string; accent: string }> = {
+    meteor: { title: "FALLEN METEOR", rewardLabel: "FORGE BOON", accent: "#ff9e44" },
+    waystone: { title: "MOSS WAYSTONE", rewardLabel: "STRIDE BOON", accent: "#a8e05f" },
+    heartwood: { title: "HEARTWOOD SHRINE", rewardLabel: "HEARTH BOON", accent: "#ffb347" },
+    lantern: { title: "GLOW LANTERN", rewardLabel: "WISP BOON", accent: "#2ee6c8" },
+  };
+
+  /** Spawn a random daytime event on the outer rim of the forest. */
+  spawnEdgeEvent(kind?: EdgeEventKind): EdgeEvent | null {
+    const kinds: EdgeEventKind[] = ["meteor", "waystone", "heartwood", "lantern"];
+    let chosen = kind;
+    if (!chosen) {
+      const pool = this.lastEdgeKind ? kinds.filter((k) => k !== this.lastEdgeKind) : kinds;
+      chosen = pool[Math.floor(this.rand() * pool.length) % pool.length];
+    }
+    this.lastEdgeKind = chosen;
+    let ex = 0, ey = 460 * WS, found = false;
+    for (let tries = 0; tries < 28; tries++) {
+      const a = this.rand() * Math.PI * 2;
+      const r = (410 + this.rand() * 105) * WS;
+      const cx = clamp(Math.round(Math.cos(a) * r), -WORLD_R + 36, WORLD_R - 36);
+      const cy = clamp(Math.round(Math.sin(a) * r), -WORLD_R + 36, WORLD_R - 36);
+      if (Math.hypot(cx, cy) < 350 * WS) continue;
+      if (this.isWater(cx, cy)) continue;
+      if (Math.abs(cy - this.riverCenterY(cx)) < this.riverHalfWidth(cx) + 22) continue;
+      if (this.bridges.some((b) => Math.hypot(cx - b.x, cy - b.y) < 42)) continue;
+      if (this.npcs.some((n) => Math.hypot(cx - n.fireX, cy - n.fireY) < 48)) continue;
+      if (!this.canWalkTo(cx, cy)) continue;
+      ex = cx; ey = cy; found = true;
+      break;
+    }
+    if (!found && !this.canWalkTo(ex, ey)) {
+      ex = 0; ey = -440 * WS;
+    }
+    const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    const ang = (Math.atan2(ex, ey) + Math.PI * 2) % (Math.PI * 2);
+    const dirLabel = dirs[Math.round(ang / (Math.PI / 4)) % 8];
+    const def = LittleFireSim.EDGE_DEFS[chosen];
+    const ev: EdgeEvent = {
+      id: this.nextId++,
+      kind: chosen,
+      title: def.title,
+      rewardLabel: def.rewardLabel,
+      dirLabel,
+      x: ex,
+      y: ey,
+      z: this.groundHeight(ex, ey),
+      accent: def.accent,
+      claimed: false,
+    };
+    this.edgeEvent = ev;
+    this.banner(`${def.title} SPOTTED TO THE ${dirLabel}!`, def.accent);
+    return ev;
+  }
+
+  /** Daytime map-edge event within interaction range. */
+  get nearbyEdgeEvent(): EdgeEvent | null {
+    const ev = this.edgeEvent;
+    if (this.state !== "play" || !ev || ev.claimed) return null;
+    return Math.hypot(this.hero.x - ev.x, this.hero.y - ev.y) <= 54 ? ev : null;
+  }
+
+  /** Claim a daytime edge event, unlocking a boon and advancing/overforging its paired craft. */
+  claimEdgeEvent(ev: EdgeEvent | null = this.nearbyEdgeEvent): boolean {
+    if (this.state !== "play" || !ev || ev.claimed) return false;
+    ev.claimed = true;
+    this.edgeEvent = null;
+    this.edgeEventsClaimed++;
+    this.addScore(180);
+    this.events.push("upgrade");
+
+    const roleMap: Record<EdgeEventKind, NpcRole> = {
+      meteor: "smith",
+      waystone: "wayfarer",
+      heartwood: "keeper",
+      lantern: "mystic",
+    };
+    if (ev.kind === "meteor") this.boons.meteor = Math.min(3, this.boons.meteor + 1);
+    else if (ev.kind === "waystone") this.boons.waystone = Math.min(3, this.boons.waystone + 1);
+    else if (ev.kind === "heartwood") this.boons.heartwood = Math.min(3, this.boons.heartwood + 1);
+    else this.boons.lantern = Math.min(3, this.boons.lantern + 1);
+
+    const npc = this.npcs.find((n) => n.id === roleMap[ev.kind]);
+    if (npc) {
+      if (npc.level >= npc.maxLevel && npc.maxLevel < 5) npc.maxLevel++;
+      if (npc.level < npc.maxLevel) npc.level++;
+      npc.stackFuel = npc.stackMax;
+    }
+    this.syncUpgradeStats();
+    if (ev.kind === "waystone") this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 20);
+    if (ev.kind === "heartwood") this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 25);
+
+    this.pops.push({ text: `${ev.rewardLabel}!`, color: ev.accent, x: ev.x, y: ev.y, z: ev.z + 24, life: 70 });
+    this.banner(`${ev.title} CLAIMED · ${ev.rewardLabel} + ${npc?.name ?? "CAMP"} LV${npc?.level ?? 1}`, ev.accent);
+    this.spawnBurst(ev.x, ev.y, ev.z + 10, ev.accent, 18);
+    return true;
+  }
+
   /** Nearest Wanderer NPC camp within interaction range (54 units of the NPC or their fire). */
   get nearbyNpc(): WandererCamp | null {
     if (this.state !== "play") return null;
@@ -1149,23 +1324,56 @@ export class LittleFireSim {
     return npc.baseCost + npc.level * 2;
   }
 
-  /** Trade wood with a Wanderer NPC for their upgrade (or talk if short on wood). */
+  /** Next available craft or wood-stack top-up action at an NPC camp. */
+  npcActionState(npc: WandererCamp): { mode: "upgrade" | "topup" | "full" | "need"; cost: number } {
+    const upCost = this.npcUpgradeCost(npc);
+    if (npc.level < npc.maxLevel && this.hero.wood >= upCost) {
+      return { mode: "upgrade", cost: upCost };
+    }
+    if (npc.level > 0 && npc.stackFuel < 95) {
+      if (this.hero.wood >= NPC_TOPUP_COST) return { mode: "topup", cost: NPC_TOPUP_COST };
+      return { mode: "need", cost: npc.level >= npc.maxLevel ? NPC_TOPUP_COST : upCost };
+    }
+    if (npc.level >= npc.maxLevel) return { mode: "full", cost: 0 };
+    return { mode: "need", cost: upCost };
+  }
+
+  /** Trade wood with a Wanderer NPC to upgrade their craft or top up their fading wood stack. */
   tradeWithNpc(npc: WandererCamp | null = this.nearbyNpc): boolean {
     if (this.state !== "play" || !npc) return false;
     npc.discovered = true;
     npc.sayTimer = 180;
 
-    if (npc.level >= npc.maxLevel) {
-      npc.say = "MY LITTLE FIRE IS FULL, FRIEND. YOU HAVE ALL MY CRAFT!";
-      this.pops.push({ text: "MAX LEVEL", color: "#fff2a0", x: npc.x, y: npc.y, z: npc.z + 22, life: 45 });
+    const action = this.npcActionState(npc);
+    if (action.mode === "full") {
+      npc.say = "MY STACK IS FULL AND MY CRAFT IS AT ITS PEAK!";
+      this.pops.push({ text: "STACK FULL", color: "#fff2a0", x: npc.x, y: npc.y, z: npc.z + 22, life: 45 });
       return false;
     }
 
-    const cost = this.npcUpgradeCost(npc);
-    if (this.hero.wood < cost) {
-      npc.say = `BRING ${cost} WOOD FOR ${npc.upgradeLabel.split(" (")[0]}!`;
+    if (action.mode === "topup") {
+      this.hero.wood -= NPC_TOPUP_COST;
+      npc.stackFuel = Math.min(npc.stackMax, npc.stackFuel + NPC_TOPUP_GAIN);
+      this.addScore(35);
+      this.events.push("feed");
+      npc.say = `GOOD TIMBER! THAT KEEPS LV${npc.level} BURNING BRIGHT.`;
       this.pops.push({
-        text: `NEED ${cost} WOOD`,
+        text: `TOP UP +${NPC_TOPUP_GAIN}%`,
+        color: npc.accent,
+        x: npc.x,
+        y: npc.y,
+        z: npc.z + 24,
+        life: 55,
+      });
+      this.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 10);
+      return true;
+    }
+
+    const cost = this.npcUpgradeCost(npc);
+    if (action.mode === "need" || this.hero.wood < cost) {
+      npc.say = `BRING ${action.cost} WOOD TO ${npc.level >= npc.maxLevel ? "TOP UP MY STACK" : npc.upgradeLabel.split(" (")[0]}!`;
+      this.pops.push({
+        text: `NEED ${action.cost} WOOD`,
         color: "#ffb347",
         x: npc.x,
         y: npc.y,
@@ -1177,26 +1385,21 @@ export class LittleFireSim {
 
     this.hero.wood -= cost;
     npc.level++;
+    npc.stackFuel = npc.stackMax;
     this.tradesMade++;
     this.addScore(80 * npc.level);
     this.events.push("upgrade");
+    this.syncUpgradeStats();
 
     if (npc.id === "smith") {
-      this.upgrades.power = npc.level;
-      npc.say = `TIER ${npc.level} EDGE FORGED! TREES AND FOES WILL FALL FAST.`;
+      npc.say = `TIER ${npc.level} EDGE FORGED! KEEP MY HEARTH FED.`;
     } else if (npc.id === "wayfarer") {
-      this.upgrades.boots = npc.level;
-      this.hero.maxHp += 25;
       this.hero.hp = this.hero.maxHp;
-      this.hero.maxWood = BASE_MAX_WOOD + npc.level * 4;
       npc.say = `TRAIL BOOTS & PACK TIER ${npc.level}! CARRY ${this.hero.maxWood} WOOD.`;
     } else if (npc.id === "keeper") {
-      this.upgrades.hearth = npc.level;
-      this.fire.maxFuel = FIRE_MAX + npc.level * 25;
       this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 30);
       npc.say = `PITCH RESIN TIER ${npc.level}! YOUR HEARTH BURNS DEEPER NOW.`;
     } else if (npc.id === "mystic") {
-      this.upgrades.wisp = npc.level;
       npc.say = `EMBER WISP TIER ${npc.level} AWAKENED AT YOUR CAMPFIRE!`;
     }
 
@@ -1325,7 +1528,7 @@ export class LittleFireSim {
   performAction(aimX?: number, aimY?: number): boolean {
     if (this.state !== "play" || this.hero.attackCd > 0) return false;
     const spec = HERO_SPECS[this.heroClass];
-    const dmgMult = 1 + this.upgrades.power * 0.32;
+    const dmgMult = 1 + this.upgrades.power * 0.32 + this.boons.meteor * 0.18;
     const scaledDamage = Math.round(spec.damage * dmgMult);
 
     const target = this.findActionTarget();
@@ -1408,7 +1611,7 @@ export class LittleFireSim {
 
   private chopTree(tr: TreeNode): void {
     const spec = HERO_SPECS[this.heroClass];
-    const dmg = Math.round(14 * spec.chopPower * (1 + this.upgrades.power * 0.35));
+    const dmg = Math.round(14 * spec.chopPower * (1 + this.upgrades.power * 0.35 + this.boons.meteor * 0.18));
     tr.hp -= dmg;
     tr.shake = 10;
     this.hero.yaw = Math.atan2(tr.x - this.hero.x, tr.y - this.hero.y);
@@ -1433,7 +1636,7 @@ export class LittleFireSim {
       });
       for (let i = 0; i < tr.wood; i++) {
         const a = (i / tr.wood) * Math.PI * 2 + this.rand() * 0.8;
-        this.drops.push({
+        this.pushDrop({
           id: this.nextId++,
           x: tr.x + Math.cos(a) * 6,
           y: tr.y + Math.sin(a) * 6,
@@ -1441,6 +1644,7 @@ export class LittleFireSim {
           vx: Math.cos(a) * (1.1 + this.rand() * 0.8),
           vy: Math.sin(a) * (1.1 + this.rand() * 0.8),
           bob: this.rand() * Math.PI * 2,
+          ttl: WOOD_DROP_TTL,
         });
       }
     }
@@ -1497,8 +1701,8 @@ export class LittleFireSim {
           life: 45,
         });
       }
-      if (e.kind === "brute" || this.rand() < 0.35) {
-        this.drops.push({
+      if (e.kind === "brute" || this.rand() < 0.28) {
+        this.pushDrop({
           id: this.nextId++,
           x: e.x,
           y: e.y,
@@ -1506,6 +1710,7 @@ export class LittleFireSim {
           vx: (this.rand() - 0.5) * 1.2,
           vy: (this.rand() - 0.5) * 1.2,
           bob: 0,
+          ttl: WOOD_DROP_TTL,
         });
       }
     }
@@ -1554,7 +1759,8 @@ export class LittleFireSim {
           : "imp";
 
     const maxHp = kind === "brute" ? 72 + this.day * 14 : kind === "stalker" ? 38 + this.day * 8 : 22 + this.day * 4;
-    const speed = kind === "imp" ? 1.38 : kind === "stalker" ? 1.05 : 0.78;
+    const lateSpd = Math.max(0, this.day - 4) * 0.03;
+    const speed = (kind === "imp" ? 1.38 : kind === "stalker" ? 1.05 : 0.78) + lateSpd;
     const damage = kind === "brute" ? 16 : kind === "stalker" ? 10 : 6;
 
     const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
@@ -1617,15 +1823,24 @@ export class LittleFireSim {
       return;
     }
 
-    // Check MAP toggle button
-    const mb = this.mapButtonRect();
-    if (x >= mb.x - 4 && x <= mb.x + mb.w + 4 && y >= mb.y - 4 && y <= mb.y + mb.h + 4) {
-      this.showMap = !this.showMap;
+    // Check HERO character sheet & MAP toggle buttons
+    const sb2 = this.sheetButtonRect();
+    if (x >= sb2.x - 4 && x <= sb2.x + sb2.w + 4 && y >= sb2.y - 4 && y <= sb2.y + sb2.h + 4) {
+      this.showSheet = !this.showSheet;
+      if (this.showSheet) this.showMap = false;
       this.events.push("log");
       return;
     }
-    if (this.showMap) {
+    const mb = this.mapButtonRect();
+    if (x >= mb.x - 4 && x <= mb.x + mb.w + 4 && y >= mb.y - 4 && y <= mb.y + mb.h + 4) {
+      this.showMap = !this.showMap;
+      if (this.showMap) this.showSheet = false;
+      this.events.push("log");
+      return;
+    }
+    if (this.showMap || this.showSheet) {
       this.showMap = false;
+      this.showSheet = false;
       this.events.push("log");
       return;
     }
@@ -1643,13 +1858,15 @@ export class LittleFireSim {
       return;
     }
 
-    // Check Feed Fire, Trade NPC, or Place Torch prompt button
+    // Check Feed Fire, Claim Edge Event, Trade NPC, or Place Torch prompt button
+    const ev = this.nearbyEdgeEvent;
     const npc = this.nearbyNpc;
     const torchOk = this.canPlaceTorch;
-    if (this.canFeedFire || npc || torchOk) {
+    if (this.canFeedFire || ev || npc || torchOk) {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
-        if (npc) this.tradeWithNpc(npc);
+        if (ev) this.claimEdgeEvent(ev);
+        else if (npc) this.tradeWithNpc(npc);
         else if (this.canFeedFire) this.feedFire();
         else this.placeTorch();
         return;
@@ -1689,8 +1906,11 @@ export class LittleFireSim {
     if (this.state === "play" && this.dragOrigin && !this.dragMoved) {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
       if (w) {
+        const tappedEv = this.edgeEvent && !this.edgeEvent.claimed && Math.hypot(w.x - this.edgeEvent.x, w.y - this.edgeEvent.y) < 34 ? this.edgeEvent : null;
         const tappedNpc = this.npcs.find((n) => Math.hypot(w.x - n.x, w.y - n.y) < 32 || Math.hypot(w.x - n.fireX, w.y - n.fireY) < 28);
-        if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
+        if (tappedEv && Math.hypot(this.hero.x - tappedEv.x, this.hero.y - tappedEv.y) <= 58) {
+          this.claimEdgeEvent(tappedEv);
+        } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
           this.tradeWithNpc(tappedNpc);
         } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
           this.feedFire();
@@ -1758,6 +1978,13 @@ export class LittleFireSim {
 
     if (isDown && (code === "KeyM" || code === "Tab")) {
       this.showMap = !this.showMap;
+      if (this.showMap) this.showSheet = false;
+      this.events.push("log");
+      return true;
+    }
+    if (isDown && code === "KeyC") {
+      this.showSheet = !this.showSheet;
+      if (this.showSheet) this.showMap = false;
       this.events.push("log");
       return true;
     }
@@ -1770,14 +1997,16 @@ export class LittleFireSim {
       this.cyclePhase();
       return true;
     }
-    if (isDown && code === "Escape" && this.showMap) {
+    if (isDown && code === "Escape" && (this.showMap || this.showSheet)) {
       this.showMap = false;
+      this.showSheet = false;
       this.events.push("log");
       return true;
     }
-    if (this.showMap) {
+    if (this.showMap || this.showSheet) {
       if (isDown && (code === "Space" || code === "Enter")) {
         this.showMap = false;
+        this.showSheet = false;
         this.events.push("log");
         return true;
       }
@@ -1785,6 +2014,10 @@ export class LittleFireSim {
     }
 
     if (isDown && (code === "KeyE" || code === "KeyF")) {
+      if (this.nearbyEdgeEvent) {
+        this.claimEdgeEvent(this.nearbyEdgeEvent);
+        return true;
+      }
       if (this.nearbyNpc) {
         this.tradeWithNpc(this.nearbyNpc);
         return true;
@@ -1827,7 +2060,7 @@ export class LittleFireSim {
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
 
-    if (this.state !== "play" || this.showMap) return;
+    if (this.state !== "play" || this.showMap || this.showSheet) return;
     if (this.hitstop > 0) {
       this.hitstop--;
       return;
@@ -1849,17 +2082,22 @@ export class LittleFireSim {
     const f = this.cycleTick / CYCLE_FRAMES;
     const nextPhase: DayPhase = f < DUSK_FRAC ? "day" : f < NIGHT_FRAC ? "dusk" : "night";
 
+    if (this.cycleTick === 650 && !this.edgeEvent) {
+      this.spawnEdgeEvent();
+    }
+
     if (nextPhase !== this.phase) {
       this.phase = nextPhase;
       this.events.push("phase");
       if (nextPhase === "dusk") {
         this.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
+        this.edgeEvent = null;
         if (!this.fire.lit) {
           this.fire.lit = true;
           this.fire.fuel = 28;
         }
-        this.waveBudget = 5 + this.day * 3;
+        this.waveBudget = 5 + this.day * 3 + Math.max(0, this.day - 4) * 2;
         this.spawnTimer = 25;
         this.events.push("wave");
         this.banner(`NIGHT ${this.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
@@ -1919,7 +2157,7 @@ export class LittleFireSim {
       if (--this.spawnTimer <= 0) {
         this.waveBudget--;
         this.spawnWaveEnemy();
-        this.spawnTimer = Math.max(45, 135 - this.day * 12);
+        this.spawnTimer = Math.max(34, 135 - this.day * 12);
       }
     }
 
@@ -1997,7 +2235,7 @@ export class LittleFireSim {
         mx /= l;
         my /= l;
       }
-      const bootMult = 1 + this.upgrades.boots * 0.18;
+      const bootMult = 1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1;
       const spd = spec.speed * bootMult * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
       const nx = clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
       const ny = clamp(h.y + my * spd, -WORLD_R, WORLD_R);
@@ -2047,9 +2285,38 @@ export class LittleFireSim {
   }
 
   private stepNpcsAndWisps(): void {
+    const fadeMult = Math.max(0.55, 1 - this.boons.heartwood * 0.12);
+    const lanternDmgMult = 1 + this.boons.lantern * 0.2;
     for (const n of this.npcs) {
       if (n.sayTimer > 0) n.sayTimer--;
       const d = Math.hypot(this.hero.x - n.fireX, this.hero.y - n.fireY);
+      if (n.level > 0) {
+        const drain = (100 / (CYCLE_FRAMES * 2.8)) * (1 + (n.level - 1) * 0.16) * fadeMult;
+        n.stackFuel = Math.max(0, n.stackFuel - drain);
+        if (n.stackFuel <= 0) {
+          n.level = Math.max(0, n.level - 1);
+          n.stackFuel = n.level > 0 ? 65 : 0;
+          this.syncUpgradeStats();
+          n.sayTimer = 200;
+          n.say = n.level > 0 ? `WOOD STACK SPENT! CRAFT DROPPED TO LV${n.level}.` : "MY WOOD STACK RAN DRY! BRING WOOD TO REFORGE.";
+          this.banner(`${n.name}'S CRAFT FADED${n.level > 0 ? ` TO LV${n.level}` : "!"}`, "#ff9e44");
+          this.pops.push({ text: n.level > 0 ? `FADED LV${n.level}` : "CRAFT FADED", color: "#ff9e44", x: n.x, y: n.y, z: n.z + 24, life: 60 });
+        } else if (n.stackFuel < 32 && (this.t & 15) === 0 && d < 280) {
+          this.particles.push({
+            x: n.fireX + (this.rand() - 0.5) * 4,
+            y: n.fireY + (this.rand() - 0.5) * 4,
+            z: n.fireZ + 8,
+            vx: (this.rand() - 0.5) * 0.15,
+            vy: (this.rand() - 0.5) * 0.15,
+            vz: 0.55 + this.rand() * 0.25,
+            size: 2,
+            color: "#8b98bc",
+            life: 32,
+            maxLife: 32,
+            kind: "smoke",
+          });
+        }
+      }
       if (d < 85 && !n.discovered) {
         n.discovered = true;
         n.sayTimer = 220;
@@ -2085,6 +2352,23 @@ export class LittleFireSim {
       }
     }
 
+    if (this.edgeEvent && !this.edgeEvent.claimed && !this.calm && (this.t & 7) === 0 && Math.hypot(this.hero.x - this.edgeEvent.x, this.hero.y - this.edgeEvent.y) < 300) {
+      const ev = this.edgeEvent;
+      this.particles.push({
+        x: ev.x + (this.rand() - 0.5) * 8,
+        y: ev.y + (this.rand() - 0.5) * 8,
+        z: ev.z + 10,
+        vx: (this.rand() - 0.5) * 0.25,
+        vy: (this.rand() - 0.5) * 0.25,
+        vz: 0.7 + this.rand() * 0.4,
+        size: 2,
+        color: ev.accent,
+        life: 22,
+        maxLife: 22,
+        kind: "spark",
+      });
+    }
+
     // Portable Camp Torches burn brightly and zap approaching enemies within 85 units
     for (const tc of this.torches) {
       if (tc.cd > 0) tc.cd--;
@@ -2118,7 +2402,7 @@ export class LittleFireSim {
             vx: (dx / dist) * 5.0,
             vy: (dy / dist) * 5.0,
             vz: 0,
-            damage: 14,
+            damage: Math.round(14 * lanternDmgMult),
             splash: 16,
             life: 24,
             color: "#ffb347",
@@ -2173,7 +2457,7 @@ export class LittleFireSim {
       if (this.wispCd === 0) {
         const target = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - this.fire.x, e.y - this.fire.y) <= 145);
         if (target) {
-          this.wispCd = Math.max(18, 46 - this.upgrades.wisp * 10);
+          this.wispCd = Math.max(14, 46 - this.upgrades.wisp * 10 - this.boons.lantern * 4);
           const a = this.t * 0.06;
           const wx = this.fire.x + Math.cos(a) * 28;
           const wy = this.fire.y + Math.sin(a) * 28;
@@ -2188,7 +2472,7 @@ export class LittleFireSim {
             vx: (dx / dist) * 5.2,
             vy: (dy / dist) * 5.2,
             vz: 0,
-            damage: 12 + this.upgrades.wisp * 5,
+            damage: Math.round((12 + this.upgrades.wisp * 5) * lanternDmgMult),
             splash: 24,
             life: 36,
             color: "#2ee6c8",
@@ -2245,6 +2529,10 @@ export class LittleFireSim {
 
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
+      if (d.ttl !== undefined && --d.ttl <= 0) {
+        this.drops.splice(i, 1);
+        continue;
+      }
       d.x += d.vx;
       d.y += d.vy;
       d.vx *= 0.84;

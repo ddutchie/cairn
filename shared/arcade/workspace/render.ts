@@ -1682,10 +1682,8 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (v.notesPages > 1) {
       const p = sim.notesPrevBtn;
       const q = sim.notesNextBtn;
-      this.rect(p.x, p.y, p.w, p.h, BTN);
-      this.rect(q.x, q.y, q.w, q.h, BTN);
-      this.text("<", p.x + 3, p.y + 2, TEXT, 1, null);
-      this.text(">", q.x + 3, q.y + 2, TEXT, 1, null);
+      this.button(p, "<");
+      this.button(q, ">");
       const label = `${v.notesPage + 1}/${v.notesPages}`;
       this.text(label, Math.round((p.x + p.w + q.x) / 2 - textWidth(label) / 2), p.y + 2, "#5a4a30", 1, null);
     }
@@ -1697,9 +1695,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const b = this.sim.bubble;
     if (!b) return;
     const r = b.rect;
-    this.rect(r.x + 2, r.y + 2, r.w, r.h, INK, 0.45);
-    this.rect(r.x, r.y, r.w, r.h, "#f4f1e8");
-    this.strokeRect(r.x, r.y, r.w, r.h, INK);
+    this.bevelPanel(r, { bg: "#f4f1e8", border: INK });
     const shirt = b.worker.look.shirt;
     this.rect(r.x + 3, r.y + 3, 4, 4, shirt);
     this.text(b.worker.holder, r.x + 9, r.y + 3, INK, 1, null);
@@ -1717,9 +1713,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const b = sim.boardPanel;
     if (!b) return;
     const r = b.rect;
-    this.rect(r.x + 2, r.y + 2, r.w, r.h, INK, 0.45);
-    this.rect(r.x, r.y, r.w, r.h, "#f4f6fa");
-    this.strokeRect(r.x, r.y, r.w, r.h, "#7d8496");
+    this.bevelPanel(r, { bg: "#f4f6fa", border: "#7d8496" });
     this.text(b.title, r.x + 4, r.y + 3, "#3f7a36", 1, null);
     if (!b.rows.length) this.text("NOTHING YET", r.x + 4, r.y + 13, TEXT_DIM, 1, null);
     for (const row of b.rows) {
@@ -1733,8 +1727,13 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   }
 
   private button(r: Rect, label: string, on = false): void {
-    this.rect(r.x, r.y, r.w, r.h, on ? HOVER : BTN);
-    this.text(label, r.x + Math.round((r.w - textWidth(label)) / 2), r.y + 2, on ? INK : TEXT, 1, null);
+    this.bevelButton(r, label, {
+      bg: on ? HOVER : BTN,
+      fg: on ? INK : TEXT,
+      accent: on ? "#fff2a0" : "#5a6380",
+      active: on,
+      depth: 1,
+    });
   }
 
   private drawHeader(): void {

@@ -70,11 +70,13 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const midY = Math.round(s.H * 0.52);
       this.shadow(this.playerAtlas, s.W / 2, midY, Math.sin(s.t * 0.03) * 0.18, 8, 12, 0.35);
       this.stack(this.playerAtlas, s.W / 2, midY, Math.sin(s.t * 0.03) * 0.18);
-      if ((s.t >> 5) & 1) {
-        const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO FLY" : "TAP TO FLY";
-        this.textC(prompt, s.W / 2, s.H - 64 - s.hudBottom, "#ffffff");
-      }
-      this.textC(`BEST ${s.best}`, s.W / 2, s.H - 48 - s.hudBottom, "#c7d0e6");
+      const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO FLY" : "TAP TO FLY";
+      this.bevelButton(
+        { x: Math.round(s.W / 2 - 52), y: s.H - 68 - s.hudBottom, w: 104, h: 16 },
+        prompt,
+        { bg: "#182848", accent: "#7be3ff", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+      );
+      this.textC(`BEST ${s.best}`, s.W / 2, s.H - 46 - s.hudBottom, "#c7d0e6");
       return this.snapshot();
     }
 
@@ -185,20 +187,28 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.textC("PROJECT SHIPPED!", s.W / 2, bannerY + 6, "#8dff9a", 2);
       this.textC(`+1 LIFE`, s.W / 2, bannerY + 24, "#7be3ff");
     } else if (s.state === "over") {
-      this.band(bannerY - 8, 60, 0.72);
+      this.band(bannerY - 8, 66, 0.72);
       this.textC("MISSION OVER", s.W / 2, bannerY, "#ff5e8a", 2);
       this.textC(`SCORE ${s.score}`, s.W / 2, bannerY + 20, "#fff2a0");
       this.textC(`BEST ${s.best}`, s.W / 2, bannerY + 32, "#c7d0e6");
-      if (s.stateT <= 0 && (s.t >> 5) & 1) {
-        this.textC(s.inputMode === "pointer" ? "CLICK OR SPACE TO RETRY" : "TAP TO RETRY", s.W / 2, bannerY + 46, "#ffffff");
+      if (s.stateT <= 0) {
+        this.bevelButton(
+          { x: Math.round(s.W / 2 - 52), y: bannerY + 42, w: 104, h: 15 },
+          s.inputMode === "pointer" ? "CLICK OR SPACE RETRY" : "TAP TO RETRY",
+          { bg: "#2e1624", accent: "#ff5e8a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        );
       }
     } else if (s.state === "win") {
-      this.band(bannerY - 8, 62, 0.72);
+      this.band(bannerY - 8, 66, 0.72);
       this.textC("ALL CLEAR!", s.W / 2, bannerY, "#8dff9a", 2);
       this.textC(`SCORE ${s.score}`, s.W / 2, bannerY + 20, "#fff2a0");
       this.textC(`BEST ${s.best}`, s.W / 2, bannerY + 32, "#c7d0e6");
-      if (s.stateT <= 0 && (s.t >> 5) & 1) {
-        this.textC(s.inputMode === "pointer" ? "CLICK FOR NEXT LOOP" : "TAP FOR NEXT LOOP", s.W / 2, bannerY + 46, "#ffffff");
+      if (s.stateT <= 0) {
+        this.bevelButton(
+          { x: Math.round(s.W / 2 - 54), y: bannerY + 42, w: 108, h: 15 },
+          s.inputMode === "pointer" ? "CLICK FOR NEXT LOOP" : "TAP FOR NEXT LOOP",
+          { bg: "#18332c", accent: "#8dff9a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        );
       }
     }
     return this.snapshot();

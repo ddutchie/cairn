@@ -652,8 +652,12 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.textC("LAND IT CLEAN OR LOSE A HEART", cx, top + 64, "#ff9e7a");
       const bot = this.H - s.hud.bottom - 64;
       this.band(bot, 42, 0.58);
-      if ((s.t >> 5) & 1) this.textC(pointer ? "CLICK OR SPACE TO DROP IN" : "TAP TO DROP IN", cx, bot + 10, "#ffffff");
-      this.textC(`BEST ${s.best}`, cx, bot + 26, "#c7d0e6");
+      this.bevelButton(
+        { x: Math.round(cx - 58), y: bot + 6, w: 116, h: 16 },
+        pointer ? "CLICK OR SPACE TO DROP" : "TAP TO DROP IN",
+        { bg: "#183052", accent: "#7be3ff", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+      );
+      this.textC(`BEST ${s.best}`, cx, bot + 28, "#c7d0e6");
     } else if (s.state === "intro") {
       const by = Math.round(this.H * 0.4);
       this.band(by - 8, 52, 0.65);
@@ -673,18 +677,28 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       if (s.levelIdx + 1 < s.totalRuns && s.hearts < MAX_HEARTS) this.textC("+1 HEART", cx, by + 67, "#ff5e8a");
     } else if (s.state === "over") {
       const by = Math.round(this.H * 0.38);
-      this.band(by - 8, 58, 0.75);
+      this.band(by - 8, 64, 0.75);
       this.textC("WIPED OUT", cx, by, "#ff5e8a", 2);
       this.textC(`${PixelPainter.clip(s.project.name, 16)} - ${Math.round(s.rider.y / 10)}M OF ${RUN_LEN / 10}M`, cx, by + 18, "#ffffff");
       this.textC(`SCORE ${s.score} - BEST ${s.best}`, cx, by + 28, "#fff2a0");
-      if (s.stateT <= 0 && ((s.t >> 5) & 1)) this.textC(pointer ? "CLICK OR SPACE TO RETRY THIS RUN" : "TAP TO RETRY THIS RUN", cx, by + 40, "#ffffff");
+      if (s.stateT <= 0) {
+        this.bevelButton(
+          { x: Math.round(cx - 56), y: by + 37, w: 112, h: 15 },
+          pointer ? "CLICK OR SPACE TO RETRY" : "TAP TO RETRY",
+          { bg: "#2e1624", accent: "#ff5e8a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        );
+      }
     } else if (s.state === "win") {
       const by = Math.round(this.H * 0.4);
-      this.band(by - 8, 56, 0.72);
+      this.band(by - 8, 60, 0.72);
       this.textC("ALL RUNS CLEARED!", cx, by, "#8dff9a", 2);
       this.textC(`SCORE ${s.score} - BEST ${s.best}`, cx, by + 20, "#fff2a0");
-      if (s.stateT <= 0 && ((s.t >> 5) & 1)) {
-        this.textC(pointer ? "CLICK OR SPACE TO RIDE AGAIN" : "TAP TO RIDE AGAIN", cx, by + 38, "#ffffff");
+      if (s.stateT <= 0) {
+        this.bevelButton(
+          { x: Math.round(cx - 56), y: by + 33, w: 112, h: 15 },
+          pointer ? "CLICK OR SPACE AGAIN" : "TAP TO RIDE AGAIN",
+          { bg: "#18332c", accent: "#8dff9a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        );
       }
     }
   }

@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { DEMO_DATA } from "./arcade-data";
 import { NO_HUD } from "./hud";
 import { makeModel } from "./models";
-import type { PixelBackend, PixelSurface } from "./painter";
+import { PixelPainter, type PixelBackend, type PixelSurface } from "./painter";
 import { DragStick, Juice, KeyAxes, fnv1a, seedFromProjects } from "./sim-kit";
 import { HAPTICS } from "./sound";
-import { inRect } from "./ui";
+import { inRect, shadeHex } from "./ui";
 import { CARTRIDGES } from "../menu";
 import { GAME_REGISTRY, isPlayableGameId, type PlayableGameId } from "../registry";
 
@@ -38,13 +38,46 @@ const noopBackend: PixelBackend<unknown, number> = {
 };
 
 describe("arcade shared kits", () => {
-  it("inRect checks bounds with optional padding", () => {
+  it("inRect checks bounds with optional padding and shadeHex scales colors safely", () => {
     const r = { x: 10, y: 20, w: 30, h: 12 };
     expect(inRect(r, 10, 20)).toBe(true);
     expect(inRect(r, 39, 31)).toBe(true);
     expect(inRect(r, 40, 20)).toBe(false);
     expect(inRect(r, 40, 20, 2)).toBe(true);
     expect(inRect(r, 7, 20, 2)).toBe(false);
+    expect(shadeHex("#804020", 0.5)).toBe("#402010");
+    expect(shadeHex("#ffffff", 2)).toBe("#ffffff");
+    expect(shadeHex("invalid", 0.5)).toBe("invalid");
+  });
+
+  it("bevelButton and bevelPanel emit multi-layer 3D bevels and handle disabled/pressed states", () => {
+    const rects: { y: number; h: number; c: string }[] = [];
+    const spyBackend: PixelBackend<unknown, number> = {
+      ...noopBackend,
+      createSurface(w, h) {
+        const base = noopBackend.createSurface(w, h);
+        return {
+          ...base,
+          drawRect(_x, y, _w, rh, c) { rects.push({ y, h: rh, c }); },
+        };
+      },
+    };
+    class ProbePainter extends PixelPainter<unknown, number> {
+      draw() {
+        this.bevelPanel({ x: 10, y: 10, w: 80, h: 40 }, { bg: "#1a2844", border: "#4cc9f0", accentBar: "#4cc9f0" });
+        this.bevelButton({ x: 14, y: 60, w: 60, h: 18 }, "PLAY", { bg: "#203860", accent: "#ffb347", subLabel: "GO" });
+        this.bevelButton({ x: 14, y: 84, w: 60, h: 14 }, "LOCKED", { disabled: true });
+        this.bevelButton({ x: 14, y: 102, w: 60, h: 16 }, "ON", { active: true });
+        return this.snapshot();
+      }
+    }
+    const p = new ProbePainter(spyBackend, 120, 140);
+    p.draw();
+    expect(rects.length).toBeGreaterThan(12);
+    // Shaded bottom lip color for "#203860" is shadeHex("#203860", 0.42) -> "#0d1728"
+    expect(rects.some((r) => r.c === shadeHex("#203860", 0.42))).toBe(true);
+    // Disabled button renders muted slate face "#1e2536"
+    expect(rects.some((r) => r.c === "#1e2536")).toBe(true);
   });
 
   it("fnv1a and seedFromProjects are deterministic", () => {

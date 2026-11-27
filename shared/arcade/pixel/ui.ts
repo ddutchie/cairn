@@ -14,6 +14,15 @@ export function inRect(r: Rect, x: number, y: number, pad = 0): boolean {
   return x >= r.x - pad && x < r.x + r.w + pad && y >= r.y - pad && y < r.y + r.h + pad;
 }
 
+/** Multiply a `#rrggbb` hex colour's channels by `factor` (clamped `0..255`). */
+export function shadeHex(hex: string, factor: number): string {
+  const clean = hex.startsWith("#") ? hex.slice(1) : hex;
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return hex;
+  const n = parseInt(clean, 16);
+  const c = (shift: number) => Math.max(0, Math.min(255, Math.round(((n >> shift) & 255) * factor)));
+  return `#${((c(16) << 16) | (c(8) << 8) | c(0)).toString(16).padStart(6, "0")}`;
+}
+
 export interface PillOpts {
   bg?: string;
   fg?: string;
@@ -31,6 +40,28 @@ export interface ActionPillOpts {
   fg?: string;
   subFg?: string;
   border?: string;
+  alpha?: number;
+}
+
+export interface BevelBtnOpts {
+  bg?: string;
+  accent?: string;
+  fg?: string;
+  subFg?: string;
+  subLabel?: string | null;
+  depth?: number;
+  active?: boolean;
+  disabled?: boolean;
+  pulse?: boolean;
+  alpha?: number;
+  textY?: number;
+}
+
+export interface BevelPanelOpts {
+  bg?: string;
+  border?: string;
+  accentBar?: string;
+  shadow?: boolean;
   alpha?: number;
 }
 

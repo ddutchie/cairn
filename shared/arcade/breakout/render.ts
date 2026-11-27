@@ -60,13 +60,17 @@ export class BreakoutRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     const sim = this.sim;
     const cx = this.centreX();
     const y = Math.round(sim.padY - 140);
-    this.band(y, 58, 0.65);
+    this.band(y, 66, 0.65);
     this.textC(title, cx, y + 8, col, 2);
     this.textC(sub, cx, y + 26, "#ffffff");
     if (sim.newBest) this.textC("NEW BEST!", cx, y + 36, "#fff2a0");
-    if (sim.stateT > 40 && (sim.t >> 5) & 1) {
-      const again = sim.state === "win" ? "TO CONTINUE" : "TO PLAY AGAIN";
-      this.textC(sim.inputMode === "pointer" ? `CLICK OR SPACE ${again}` : `TAP ${again}`, cx, y + 46, "#c7d0e6");
+    if (sim.stateT > 40) {
+      const again = sim.state === "win" ? "CONTINUE" : "PLAY AGAIN";
+      this.bevelButton(
+        { x: Math.round(cx - 50), y: y + 45, w: 100, h: 15 },
+        sim.inputMode === "pointer" ? `CLICK OR SPACE: ${again}` : `TAP TO ${again}`,
+        { bg: "#182848", accent: col, fg: "#ffffff", pulse: ((sim.t >> 5) & 1) === 1, depth: 2 },
+      );
     }
   }
 
@@ -115,10 +119,12 @@ export class BreakoutRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       this.band(y, 62, 0.6);
       this.textC("CAIRN", cx, y + 6, "#fff2a0", 4);
       this.textC("BREAKOUT", cx, y + 30, "#ffffff", 2);
-      if ((t >> 5) & 1) {
-        this.textC(sim.inputMode === "pointer" ? "CLICK OR SPACE TO PLAY" : "TAP TO PLAY", cx, y + 76, "#ffffff");
-      }
-      this.textC(`BEST ${sim.best}`, cx, y + 90, "#c7d0e6");
+      this.bevelButton(
+        { x: Math.round(cx - 52), y: y + 70, w: 104, h: 16 },
+        sim.inputMode === "pointer" ? "CLICK OR SPACE TO PLAY" : "TAP TO PLAY",
+        { bg: "#182848", accent: "#fff2a0", fg: "#ffffff", pulse: ((t >> 5) & 1) === 1, depth: 2 },
+      );
+      this.textC(`BEST ${sim.best}`, cx, y + 92, "#c7d0e6");
       this.stack(this.paddle, cx + Math.sin(t * 0.03) * 30, sim.padY, Math.cos(t * 0.03) * 0.15);
       return this.snapshot();
     }
