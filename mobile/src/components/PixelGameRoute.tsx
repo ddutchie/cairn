@@ -58,14 +58,6 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
                 Weather
               </Stack.Toolbar.MenuAction>
             </Stack.Toolbar.Menu>
-            <Stack.Toolbar.Menu inline title="Performance">
-              <Stack.Toolbar.MenuAction isOn={fx.lowFps} onPress={() => updateFx({ lowFps: !fx.lowFps })}>
-                30 fps mode
-              </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction isOn={fx.gpuPost} onPress={() => updateFx({ gpuPost: !fx.gpuPost })}>
-                GPU glow
-              </Stack.Toolbar.MenuAction>
-            </Stack.Toolbar.Menu>
           </Stack.Toolbar.Menu>
         ) : null}
         <Stack.Toolbar.Button icon={ICON_CLOSE} accessibilityLabel="Close game" onPress={() => router.back()}>

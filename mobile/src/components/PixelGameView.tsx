@@ -13,7 +13,6 @@ import { getMeta, setMeta } from "@/db";
 import { useModalOpenHaptic } from "@/haptics";
 import { hudFromInsets, type PixelHud } from "@/games/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
-import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { SAMPLING } from "@/games/pixel/skia-backend";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
@@ -170,7 +169,6 @@ function Host<E extends string>({
     let drawnKey = "";
     let prev1: SkImage | null = null;
     let prev2: SkImage | null = null;
-    let frameNo = 0;
     const tick = (now: number) => {
       acc += Math.min(100, now - last);
       last = now;
@@ -206,17 +204,12 @@ function Host<E extends string>({
         setMeta(bestKey, String(saved));
       }
       if (!stalled || drawnKey !== sizeKeyRef.current) {
-        // 30 fps mode (stopgap for hot scenes): the sim still steps at 60 Hz,
-        // only the draw is halved. Reads the live toolbar setting, no restart.
-        frameNo++;
-        if (!arcadeFx().lowFps || (frameNo & 1) === 0 || drawnKey !== sizeKeyRef.current) {
-          const next = game.draw();
-          frame.value = next;
-          if (prev2 && prev2 !== next) prev2.dispose();
-          prev2 = prev1;
-          prev1 = next;
-          drawnKey = sizeKeyRef.current;
-        }
+        const next = game.draw();
+        frame.value = next;
+        if (prev2 && prev2 !== next) prev2.dispose();
+        prev2 = prev1;
+        prev1 = next;
+        drawnKey = sizeKeyRef.current;
       }
       updateArcadeAmbience(stalled || ended ? undefined : game.ambience);
       raf = requestAnimationFrame(tick);

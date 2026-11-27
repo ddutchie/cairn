@@ -227,23 +227,17 @@ describe("LittleFireSim", () => {
   it("falls back to CPU post when the GPU hook throws (and latches after one try)", () => {
     const backend = makeNoopBackend();
     let calls = 0;
-    (backend as Record<string, unknown>).postProcess = () => {
+    (backend as unknown as Record<string, unknown>).postProcess = () => {
       calls++;
       throw new Error("no gpu here");
     };
-    const prev = arcadeFx();
-    setArcadeFx({ gpuPost: true });
-    try {
-      const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
-      const renderer = new LittleFireRenderer(backend, sim);
-      sim.startGame("magic");
-      for (let i = 0; i < 30; i++) sim.step();
-      expect(renderer.draw()).toBe(1);
-      expect(renderer.draw()).toBe(2);
-      expect(calls).toBe(1);
-    } finally {
-      setArcadeFx({ gpuPost: prev.gpuPost });
-    }
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
+    const renderer = new LittleFireRenderer(backend, sim);
+    sim.startGame("magic");
+    for (let i = 0; i < 30; i++) sim.step();
+    expect(renderer.draw()).toBe(1);
+    expect(renderer.draw()).toBe(2);
+    expect(calls).toBe(1);
   });
 
   it("caps particles and tags embers, smoke, fireflies and leaves by kind", () => {

@@ -8,14 +8,11 @@
 import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
 import { playEvents } from "@app/components/arcade/sound";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
-import { arcadeFx, setArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { findGame } from "./games";
 import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
 
 const q = new URLSearchParams(location.search);
 const name = q.get("g") ?? "";
-// `&fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz).
-if (q.get("fps") === "30") setArcadeFx({ lowFps: true });
 const opts = {
   w: q.get("w") ?? "233",
   h: q.get("h") ?? "320",
@@ -120,7 +117,7 @@ bindCanvasInput(canvas, {
   setKey: (code, down) => Boolean(sim.setKey?.(code, down)),
 });
 
-let last = performance.now(), acc = 0, drawT = 0, drawn = 0, frames = 0, frameNo = 0;
+let last = performance.now(), acc = 0, drawT = 0, drawn = 0, frames = 0;
 const tick = (now: number) => {
   acc += Math.min(100, now - last);
   last = now;
@@ -130,13 +127,9 @@ const tick = (now: number) => {
     playEvents(sim.events);
     acc -= 1000 / 60;
   }
-  frameNo++;
-  const halfRate = arcadeFx().lowFps && (frameNo & 1) === 1;
   const t = performance.now();
-  if (!halfRate) {
-    ren.draw();
-    drawn++;
-  }
+  ren.draw();
+  drawn++;
   drawT += performance.now() - t;
   if (opts.prof) prof.frame();
   if (++frames % 30 === 0) {

@@ -141,7 +141,7 @@ function WebHost({
     sendCmd({ type: "calm", calm: motion.reduced });
   }, [motion.reduced]);
 
-  // Live toolbar FX sync (vignette, bloom, grain, weather, lowFps).
+  // Live toolbar FX sync (vignette, bloom, grain, weather).
   useEffect(() => {
     let last = JSON.stringify(arcadeFx());
     const timer = setInterval(() => {

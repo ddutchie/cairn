@@ -27,8 +27,6 @@ const GROUPS: Group[] = [
       { key: "tags", title: "Tags", line: "Rename, recolour and delete", href: "/settings/tags" as Href, icon: Tags },
       { key: "data", title: "Data", line: "Storage and counts on this phone", href: "/settings/data" as Href, icon: Database },
       { key: "sync", title: "Sync", line: "Devices and the shared folder", href: "/settings/sync" as Href, icon: RefreshCw },
-      // Spike-only: the GPU rendering spike's on-device page. Remove with the spike.
-      { key: "gpu-spike", title: "GPU spike", line: "Static camp render test", href: "/arcade/spike" as Href, icon: Wrench },
     ],
   },
 ];

@@ -17,7 +17,7 @@ import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
-import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
@@ -283,7 +283,6 @@ function start(boot: ArcadeBootPayload): void {
 
   let last = performance.now();
   let acc = 0;
-  let frameNo = 0;
 
   const tick = (now: number) => {
     acc += Math.min(100, now - last);
@@ -315,11 +314,8 @@ function start(boot: ArcadeBootPayload): void {
     }
 
     if (!paused || dirtyResize) {
-      frameNo++;
-      if (!arcadeFx().lowFps || (frameNo & 1) === 0 || dirtyResize) {
-        renderer.draw();
-        dirtyResize = false;
-      }
+      renderer.draw();
+      dirtyResize = false;
     }
 
     const nextAmb = paused || ended ? undefined : sim.ambience;

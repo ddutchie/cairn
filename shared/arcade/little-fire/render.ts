@@ -1578,15 +1578,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * latched per toggle so a broken backend costs one frame, not every frame.
    */
   private gpuPostFailed = false;
-  private gpuPostSeen = false;
   private tryGpuPost(): boolean {
-    const fx = arcadeFx();
-    if (!fx.gpuPost || !this.backend.postProcess) {
-      this.gpuPostSeen = fx.gpuPost;
-      return false;
-    }
-    if (this.gpuPostFailed && this.gpuPostSeen === fx.gpuPost) return false;
-    this.gpuPostSeen = fx.gpuPost;
+    if (!this.backend.postProcess || this.gpuPostFailed) return false;
     try {
       this.blitFB(this.fb);
       const st = this.postSettings();
