@@ -175,9 +175,11 @@ if (!gl || !gl2) {
     dyn.drawMs += (drawMs - dyn.drawMs) / Math.min(dyn.n, 30);
     dyn.diffMean += (dd.meanAbs - dyn.diffMean) / Math.min(dyn.n, 30);
     dyn.diffWorst = Math.max(dyn.diffWorst * 0.98, dd.meanAbs);
-    if (dyn.n % 15 === 0) {
+    if (dyn.n % 2 === 0) {
       scratchDyn.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(pxd), W, H), 0, 0);
       if (scratchDyn.parentElement !== dynWrap) dynWrap.replaceChild(scratchDyn, gpuDyn);
+    }
+    if (dyn.n % 15 === 0) {
       dynStats.textContent =
         `t=${dyn.t} walker ${walk.triCount} tris · cpu full redraw + bake ${dyn.bakeMs.toFixed(1)} ms · ` +
         `gpu upload + 2 draws ${dyn.drawMs.toFixed(1)} ms\n` +
