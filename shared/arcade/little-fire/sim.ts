@@ -161,6 +161,18 @@ export interface Enemy {
   accent: string;
 }
 
+/** A foe killed this tick, for the renderer's shatter (drained by it). */
+export interface FoeDeath {
+  id: number;
+  kind: FoeKind;
+  /** Unit direction the killing blow pushed it. */
+  kx: number;
+  ky: number;
+}
+
+/** Heavier foes are pushed less (knockback ∝ 1/√mass, after cinderwatch's `hitMonster`). */
+export const FOE_MASS: Record<FoeKind, number> = { brute: 3.2, stalker: 1, imp: 0.55 };
+
 export interface Projectile {
   id: number;
   cls: HeroClass;
@@ -344,6 +356,12 @@ export class LittleFireSim {
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+  /** Kills since the renderer last drained them (capped). */
+  deaths: FoeDeath[] = [];
+  /** Hitstop: gameplay holds for this many ticks after a kill (0 under Calm). */
+  hitstop = 0;
+  /** Slow motion after the last foe of a night falls: every other tick runs. */
+  slowmo = 0;
   /** Scorched-earth decals (arcane kills), fading over ~a day. Render-only TTL. */
   scorches: ScorchDecal[] = [];
 
@@ -1398,13 +1416,27 @@ export class LittleFireSim {
   private damageEnemy(e: Enemy, dmg: number, kx: number, ky: number): void {
     e.hp -= dmg;
     e.hitFlash = 8;
-    e.x += kx * 5;
-    e.y += ky * 5;
+    const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
+    e.x += kx * kb;
+    e.y += ky * kb;
     this.events.push("hit");
     this.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
     if (e.hp <= 0) {
       this.foesSlain++;
+      const kl = Math.hypot(kx, ky) || 1;
+      this.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
+      if (this.deaths.length > 16) this.deaths.shift();
+      if (!this.calm) {
+        this.hitstop = Math.max(this.hitstop, e.kind === "brute" ? 4 : 2);
+        if (e.kind === "brute") this.shake = Math.max(this.shake, 2.5);
+        const others = this.enemies.some((o) => o !== e && o.hp > 0);
+        if (this.phase === "night" && this.waveBudget <= 0 && !others) this.slowmo = 40;
+      }
+      // Death style per kind: stone dust, a dark splat, or a burst of embers.
+      if (e.kind === "brute") this.spawnBurst(e.x, e.y, e.z + 4, "#8a8178", 10);
+      else if (e.kind === "imp") this.spawnBurst(e.x, e.y, e.z + 8, "#ff8a3d", 10);
+      else this.addScorch(e.x, e.y, 14, 900);
       if (this.heroClass === "magic") this.addScorch(e.x, e.y, 24);
       if (this.heroClass === "melee" && this.hero.hp < this.hero.maxHp) {
         this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 4);
@@ -1763,6 +1795,11 @@ export class LittleFireSim {
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
 
     if (this.state !== "play" || this.showMap) return;
+    if (this.hitstop > 0) {
+      this.hitstop--;
+      return;
+    }
+    if (this.slowmo > 0 && --this.slowmo & 1) return;
 
     this.stepClock();
     this.stepHero();

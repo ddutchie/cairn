@@ -419,4 +419,40 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(pickWeather("breeze", "crags", 10).intensity).toBeGreaterThan(pickWeather("clear", "crags", 10).intensity);
     expect(pickWeather("clear", "woods", 5).type).toBe("none");
   });
+
+  it("combat feel: knockback scales with mass, kills hold for hitstop, Calm skips it", () => {
+    const start = (calm: boolean) => {
+      const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+      sim.setKey("Space", true);
+      sim.calm = calm;
+      return sim;
+    };
+    const sim = start(false) as unknown as {
+      spawnWaveEnemy(): void; enemies: { kind: string; x: number; hp: number; maxHp: number }[];
+      damageEnemy(e: unknown, d: number, kx: number, ky: number): void;
+      deaths: { kind: string }[]; hitstop: number; t: number; step(): void; cycleTick: number;
+    };
+    for (let i = 0; i < 12; i++) sim.spawnWaveEnemy();
+    const brute = sim.enemies.find((e) => e.kind === "brute");
+    const imp = sim.enemies.find((e) => e.kind === "imp");
+    if (brute && imp) {
+      const bx = brute.x, ix = imp.x;
+      sim.damageEnemy(brute, 0, 1, 0);
+      sim.damageEnemy(imp, 0, 1, 0);
+      expect(imp.x - ix).toBeGreaterThan(brute.x - bx);
+    }
+    const e = sim.enemies[0];
+    sim.damageEnemy(e, e.hp + 1, 1, 0);
+    expect(sim.deaths.map((d) => d.kind)).toEqual([e.kind]);
+    expect(sim.hitstop).toBeGreaterThan(0);
+    const clock = sim.cycleTick;
+    sim.step();
+    expect(sim.cycleTick).toBe(clock);
+
+    const calm = start(true) as unknown as typeof sim;
+    calm.spawnWaveEnemy();
+    calm.damageEnemy(calm.enemies[0], 999, 1, 0);
+    expect(calm.hitstop).toBe(0);
+    expect(calm.deaths).toHaveLength(1);
+  });
 });

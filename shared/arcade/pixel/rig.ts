@@ -227,6 +227,12 @@ export function humanoidPose(n: number, slots: Partial<HumanoidSlots>, phase: nu
   return { parts, lift: Math.abs(Math.sin(phase)) * 0.9 * move };
 }
 
+export interface ShatterStyle {
+  spread?: number;
+  up?: number;
+  life?: number;
+}
+
 interface Piece {
   mesh: Mesh3D;
   x: number; y: number; z: number;
@@ -246,9 +252,15 @@ export class Debris {
     return this.pieces.length;
   }
 
-  /** Break a posed rig (transforms from `drawRig`) into pieces flung along (ix, iy). */
-  shatter(kit: RigKit, xf: Xf[], x: number, y: number, z: number, yaw: number, ix: number, iy: number, tint = 1): void {
+  /**
+   * Break a posed rig (transforms from `drawRig`) into pieces flung along
+   * (ix, iy). `style` sets the death's character (cinderwatch's `killMonster`):
+   * `spread` scatters sideways, `up` tosses higher, `life` scales how long
+   * pieces linger.
+   */
+  shatter(kit: RigKit, xf: Xf[], x: number, y: number, z: number, yaw: number, ix: number, iy: number, tint = 1, style: ShatterStyle = {}): void {
     const c = Math.cos(yaw), s = Math.sin(yaw), r = this.rand;
+    const spread = style.spread ?? 1, up = style.up ?? 1, lifeK = style.life ?? 1;
     for (let i = 0; i < kit.parts.length; i++) {
       if (!kit.parts[i].mesh.tris.length) continue;
       if (this.pieces.length >= this.cap) this.pieces.shift();
@@ -256,10 +268,10 @@ export class Debris {
       this.pieces.push({
         mesh: kit.parts[i].mesh,
         x: t[0] * c - t[1] * s + x, y: t[0] * s + t[1] * c + y, z: t[2] + z,
-        vx: ix * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6, vy: iy * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6, vz: 1.4 + r() * 2.2,
+        vx: ix * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vy: iy * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vz: (1.4 + r() * 2.2) * up,
         yaw, pitch: 0, roll: 0,
         wy: (r() - 0.5) * 0.5, wp: (r() - 0.5) * 0.6, wr: (r() - 0.5) * 0.6,
-        life: 70 + Math.floor(r() * 30), tint,
+        life: Math.round((70 + Math.floor(r() * 30)) * lifeK), tint,
       });
     }
   }

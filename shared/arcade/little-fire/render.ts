@@ -16,7 +16,7 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { getFlora, speciesFor } from "./flora";
 import { bannerMesh } from "../pixel/lowpoly";
-import { buildRig, Debris, drawRig, humanoidPose, type HumanoidSlots, type RigKit } from "../pixel/rig";
+import { buildRig, Debris, drawRig, humanoidPose, type HumanoidSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -37,7 +37,7 @@ import {
   type HeroClass,
   type NpcRole,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FIRE_MAX, NIGHT_FRAC, WORLD_R, type BridgeSpec, type LittleFireSim } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, WORLD_R, type BridgeSpec, type LittleFireSim } from "./sim";
 
 /** Ground grid cell size in world units, and draw radius around the hero. */
 const CELL = 20;
@@ -70,6 +70,13 @@ export function sunVisibility(
 }
 
 /** Rig parts for heroes and foes (slice 21): torso is the root; legs hang from the hips. */
+/** Shatter character per foe kind: rock slumps heavy and low, flesh tosses high, ember pieces scatter and burn out fast. */
+const DEATH_STYLE: Record<FoeKind, ShatterStyle> = {
+  brute: { spread: 0.6, up: 0.55, life: 1.2 },
+  stalker: { spread: 1.2, up: 1.3, life: 0.9 },
+  imp: { spread: 1.7, up: 1.1, life: 0.55 },
+};
+
 const HERO_PARTS = [
   { name: "torso", parent: -1, pivot: "bottom" as const },
   { name: "legL", parent: -1, pivot: "top" as const },
@@ -769,15 +776,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8));
       seen.set(e.id, { kind: e.kind, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
     }
-    // A foe gone since last frame at night was killed: it breaks into its parts.
-    if (s.phase !== "day" && s.state === "play") {
-      for (const [id, f] of this.liveFoes) {
-        if (seen.has(id) || !f.xf || s.enemies.some((e) => e.id === id && e.hp > 0)) continue;
-        const dx = f.x - s.hero.x, dy = f.y - s.hero.y, d = Math.hypot(dx, dy) || 1;
-        if (d > 140) continue;
-        this.debris.shatter(this.foeRig(f.kind).kit, f.xf, f.x, f.y, f.z, f.yaw, (dx / d) * 1.4, (dy / d) * 1.4);
-      }
+    // Foes killed this tick break into their parts, each kind in its own way.
+    for (const d of s.deaths) {
+      const f = this.liveFoes.get(d.id) ?? seen.get(d.id);
+      if (!f?.xf) continue;
+      const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
+      this.debris.shatter(this.foeRig(f.kind).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
     }
+    s.deaths.length = 0;
     this.liveFoes = seen;
     {
       const steps = this.debrisT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.debrisT));

@@ -27,7 +27,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 19 | Procedural flora from the kit: tiered pines with ragged skirts, branching broadleaf, willow with hanging fronds (replaces the oak) | done |
 | 20 | Cloth panels: ragged camp banners (little-fire) + lighthouse pennant (Tideglass) with sway | done |
 | 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | done |
-| 22 | Combat feel: hit flash, knockback, hitstop + shake on kills (Reduce Motion gated), per-kind death styles for shatter | todo |
+| 22 | Combat feel: hit flash, knockback, hitstop + shake on kills (Reduce Motion gated), per-kind death styles for shatter | done |
 | 23 | Build-in / crumble: camp and fire upgrades drop into place piece by piece with dust; loot drops as bouncing debris | todo |
 | 24 | Prop kit: graves, carts, bones, cobwebs, fences, wells, signposts, cairns, statues and swaying grass tufts as biome set dressing | todo |
 | 25 | Quadruped and hover rigs: wolf-style four-leg gait, wraith/wisp hover bob, for new or reworked foes | todo |
@@ -217,10 +217,11 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 **What we already have:** `pixel/sim-kit.ts` has shake and hitstop gated by Reduce Motion, but A Little Fire doesn't use them. `pixel/rig.ts` has `Debris` but one death style. `LowPoly` with `seg`/`deform`/`falloff`/`sway` can build every prop. Sound is one-shot synth `Tone`s only (`pixel/sound.ts`, `src/components/arcade/sound.ts`), with no looping beds.
 
 ### Slice 22 — Combat feel
-- [ ] `hitMonster`-style hit: white flash on the rig (`tint` pulse over ~6 ticks), flinch already in, knockback impulse scaled by attack kind and `1/sqrt(mass)` (brute heavy, imp light)
-- [ ] Wire `sim-kit` juice into A Little Fire: short hitstop on kills (2–4 ticks), shake on heavy hits and hero damage, slow motion on the last foe of a wave. All off under Reduce Motion / Calm
-- [ ] Death styles per foe kind, after `killMonster`: brute = rock (heavy, low spread, dust burst, stone chips), stalker = flesh (higher toss, dark ground splat decal), imp = ember (light spread, short life, glow embers). `Debris.shatter` gains `{spread, up, life}`
-- [ ] **Verification**: sim tests for knockback and hitstop counts, Reduce Motion zeroes shake/hitstop, bench
+- [x] `hitMonster`-style hit: white flash on the rig (`tint` pulse over ~6 ticks), flinch already in, knockback impulse scaled by attack kind and `1/sqrt(mass)` (brute heavy, imp light)
+- [x] Wire `sim-kit` juice into A Little Fire: short hitstop on kills (2–4 ticks), shake on heavy hits and hero damage, slow motion on the last foe of a wave. All off under Reduce Motion / Calm
+- [x] Death styles per foe kind, after `killMonster`: brute = rock (heavy, low spread, dust burst, stone chips), stalker = flesh (higher toss, dark ground splat decal), imp = ember (light spread, short life, glow embers). `Debris.shatter` gains `{spread, up, life}`
+- [x] **Verification**: sim tests for knockback and hitstop counts, Reduce Motion zeroes shake/hitstop, bench
+- Landed: `FOE_MASS` (brute 3.2, stalker 1, imp 0.55) scales knockback; kills push `sim.deaths` (drained by the renderer, capped at 16) and hold 2 ticks (brute 4 + shake); the night's last foe gives 40 ticks of half-speed. `Debris.shatter` takes a `ShatterStyle`. Hit flash was already in (`hitFlash` tint). Shatter now happens on every kill, not only at night. Bench 17.97 ms.
 
 ### Slice 23 — Build-in, crumble and loot
 - [ ] Shared `pixel/assemble.ts`: a mesh split into pieces (reuse `buildRig`'s classifier split) that rise into place with an eased drop (`easeOut`, staggered delays), each landing with dust and a small shake; the reverse crumble falls with spin
