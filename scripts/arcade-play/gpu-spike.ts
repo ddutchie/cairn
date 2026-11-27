@@ -10,9 +10,9 @@ import { diffCpuGpu } from "@cairn/shared/arcade/gpu/compare";
 import {
   drawLitSoup,
   drawSoup,
+  litRigFromScene,
   readSoupPixels,
   spikeProgram,
-  type LitRig,
 } from "@cairn/shared/arcade/gpu/shaders";
 
 const scene = buildSpikeScene();
@@ -80,26 +80,7 @@ if (!gl || !gl2) {
 
   // Panel 3: shader lighting (the Phase 2 risk: litAt + fog in GLSL).
   const lit = bakeShaderSoup(scene);
-  const rig: LitRig = {
-    ambient: [scene.rig.ambientR, scene.rig.ambientG, scene.rig.ambientB],
-    ground: [
-      scene.rig.groundR ?? scene.rig.ambientR,
-      scene.rig.groundG ?? scene.rig.ambientG,
-      scene.rig.groundB ?? scene.rig.ambientB,
-    ],
-    sunDir: [scene.rig.sunDirX, scene.rig.sunDirY, scene.rig.sunDirZ],
-    sunCol: [scene.rig.sunR, scene.rig.sunG, scene.rig.sunB],
-    hasFill: scene.rig.fillDirX !== undefined && scene.rig.fillR !== undefined ? 1 : 0,
-    fillDir: [scene.rig.fillDirX ?? 0, scene.rig.fillDirY ?? 0, scene.rig.fillDirZ ?? 0],
-    fillCol: [scene.rig.fillR ?? 0, scene.rig.fillG ?? 0, scene.rig.fillB ?? 0],
-    pts: scene.rig.points.slice(0, 8).map((p) => ({
-      pos: [p.x, p.y, p.z] as [number, number, number],
-      col: [p.r, p.g, p.b] as [number, number, number],
-      prm: [p.intensity, 1 / p.range, p.range * p.range] as [number, number, number],
-    })),
-    fogStart: scene.fogStart, fogEnd: scene.fogEnd,
-    fogCol: [scene.fogR, scene.fogG, scene.fogB],
-  };
+  const rig = litRigFromScene(scene);
   const t2 = performance.now();
   drawLitSoup(gl2, spikeProgram(gl2, true), camU, lit, rig, bg);
   const litMs = performance.now() - t2;

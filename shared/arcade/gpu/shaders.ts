@@ -166,6 +166,7 @@ export function spikeProgram(gl: SpikeGL, lit: boolean): GLProgram {
 }
 
 import type { GLBuffer, GLenum, GLProgram, GLShader, GLUniformLocation, SpikeGL } from "./gl-types";
+import type { SpikeScene } from "./scene";
 
 export interface CamUniforms {
   eye: [number, number, number];
@@ -188,6 +189,27 @@ export interface LitRig {
   pts: Array<{ pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number] }>;
   fogStart: number; fogEnd: number;
   fogCol: [number, number, number];
+}
+
+/** Map a SpikeScene's rig + fog to shader uniforms (shared by harness and phone). */
+export function litRigFromScene(scene: SpikeScene): LitRig {
+  const r = scene.rig;
+  return {
+    ambient: [r.ambientR, r.ambientG, r.ambientB],
+    ground: [r.groundR ?? r.ambientR, r.groundG ?? r.ambientG, r.groundB ?? r.ambientB],
+    sunDir: [r.sunDirX, r.sunDirY, r.sunDirZ],
+    sunCol: [r.sunR, r.sunG, r.sunB],
+    hasFill: r.fillDirX !== undefined && r.fillR !== undefined ? 1 : 0,
+    fillDir: [r.fillDirX ?? 0, r.fillDirY ?? 0, r.fillDirZ ?? 0],
+    fillCol: [r.fillR ?? 0, r.fillG ?? 0, r.fillB ?? 0],
+    pts: r.points.slice(0, 8).map((p) => ({
+      pos: [p.x, p.y, p.z] as [number, number, number],
+      col: [p.r, p.g, p.b] as [number, number, number],
+      prm: [p.intensity, 1 / p.range, p.range * p.range] as [number, number, number],
+    })),
+    fogStart: scene.fogStart, fogEnd: scene.fogEnd,
+    fogCol: [scene.fogR, scene.fogG, scene.fogB],
+  };
 }
 
 /** Draw a ShaderSoup with per-tri lighting evaluated in the vertex shader. */
