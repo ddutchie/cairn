@@ -16,6 +16,8 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 8 | Baked ground (flagstone, snow/dust cover, crease + contact AO, scorch decals) | done |
 | 9 | PBR-lite: emissive + Blinn-Phong sun specular (water shine, crystal glow) | done |
 | 10 | Dynamic GI sampling: sun-shadow raycast + baked AO for hero/enemies (probes/VXGI verdict) | done |
+| 11 | Powder Run forward lighting: phase suns, lamp point lights, snow glint | done |
+| 12 | Tideglass rig (scoped, needs a day-cycle design first) | todo |
 
 ## Rearchitecture decision (locked)
 
@@ -86,6 +88,17 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] AO folded in here per the contact-shadow question: creases darken valleys/riverbeds, prop contact grounds trees and the tent; torches stay dynamic (player-planted, no bake). Wood grain dropped: the voxel log models already carry stripe colours, the equivalent at our res
 - [x] Perf: per-frame avg 14.6 → ~13.5 ms (zone/hash/path branching moved to bake); one-time bake ~59 ms jitless at game open, Space-press stays hitch-free (seed-keyed cache)
 - [x] **Verification**: 6 bake unit tests (determinism, crease darkening, contact AO, snow line, flagstone variance, bounds), scorch sim tests (cap, TTL, magic-kill marks / melee does not), 294/294 game tests green, `type-check:all` clean, camp/ruins/crags/scorch screenshot review (found: ruins-centre cells show crag palette — pre-existing zone-circle overlap in `zoneAt`, NOT the bake; queued for slice 7)
+
+## Slice 11 — Powder Run forward lighting (done)
+
+- [x] `updatePowderRig`: per-phase static sun (high white noon, low amber west dusk / east dawn, dim blue moon) + nearest 3 lamp point lights at dusk/night (range 130) + rider readability aura. No orbit/easing needed — runs are discrete levels with a fixed sky each
+- [x] Flat mesh opt-ins (`meshFromModel` + LowPoly builders), pipe/deck `wallShade` retired in favour of real N·L facets, broad snow glint (1.0/8), gold-rail glints, glowing lamp heads (`drawBox` gains `emit`), emissive gems (0.45), ground-shadow fans bypass the rig like little-fire's
+- [x] **Verification**: rig unit test (noon high/white, dusk low-west vs dawn high-east, night dim blue + lamps on / day off, night darker), existing tests green, bench 3.6 → ~4.1 ms, day/dusk/night/dawn ride screenshots
+
+## Slice 12 — Tideglass rig (scoped, not built)
+
+- [ ] Needs a day-cycle design first: its phases are weather (calm/wind/squall/ebb), not time of day, so there is nothing for a sun to track yet. The prize is a lighthouse point light + ridge silhouettes; cheapest path is a run-timer-driven sun (dawn→dusk across a run) reusing the powder-run pattern. Parked until the day-cycle question is answered
+- [ ] Wayfinder island stage: evaluated, NOT porting. Its scrolling `IslandBake` (per-island sun side, baked N·L grids) is load-bearing for perf, and the fixed per-island sun side is a deliberate feature. Forward N·L would mean unbaking the grids
 
 ## Slice 9 — PBR-lite: emissive + sun specular (done)
 

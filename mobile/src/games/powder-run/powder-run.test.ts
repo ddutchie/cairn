@@ -215,4 +215,51 @@ describe("PowderRunSim", () => {
     expect(soloTundra.levelIdx).toBe(1);
     expect(soloTundra.state).toBe("intro");
   });
+
+  it("lights each phase: high noon, low amber dusk/dawn, lamp pools at night", () => {
+    const backend: PixelBackend<unknown, number> = {
+      createSurface(width: number, height: number): PixelSurface<unknown, number> {
+        return {
+          get W() { return width; },
+          get H() { return height; },
+          resize() {},
+          clear() {},
+          snapshot: () => 1,
+          toImage: () => null,
+          drawRect() {}, drawStrokeRect() {}, drawCircle() {}, drawLine() {},
+          drawImage() {}, drawImageRect() {}, drawTintedImage() {}, drawSprite() {},
+          drawStack() {}, drawShadow() {}, drawGlyphs() {},
+          clipRect(_x: number, _y: number, _w: number, _h: number, fn: () => void) { fn(); },
+        };
+      },
+      makeImage: () => ({}),
+      makeAtlas: (model: unknown) => ({ model, image: {}, shadow: {} }),
+    };
+    type Lights = { sunDirX: number; sunDirZ: number; sunR: number; sunG: number; sunB: number; ambientR: number; points: unknown[] } | null;
+    const rig = (levelIdx: number) => {
+      const sim = new PowderRunSim({ width: 220, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+      sim.levelIdx = levelIdx;
+      const renderer = new PowderRunRenderer(backend, sim) as unknown as { draw(): unknown; fb: { lights: Lights } };
+      renderer.draw();
+      return renderer.fb.lights!;
+    };
+    const noon = rig(0);
+    const dusk = rig(1);
+    const night = rig(2);
+    const dawn = rig(3);
+    expect(noon.sunDirZ).toBeGreaterThan(0.85);
+    expect(noon.sunR).toBeCloseTo(noon.sunG, 1);
+    // Dusk and dawn sit low on opposite horizons, amber not white.
+    expect(dusk.sunDirZ).toBeLessThan(0.3);
+    expect(dusk.sunDirX).toBeLessThan(-0.5);
+    expect(dawn.sunDirX).toBeGreaterThan(0.5);
+    expect(dusk.sunR - dusk.sunB).toBeGreaterThan(0.15);
+    // Night hands to dim blue moonlight plus lamp pools (day has none).
+    expect(night.sunR).toBeLessThan(0.2);
+    expect(night.sunB).toBeGreaterThan(night.sunR);
+    expect(night.points.length).toBeGreaterThan(1);
+    expect(noon.points.length).toBe(1);
+    // Night is darker overall than noon.
+    expect(night.ambientR).toBeLessThan(noon.ambientR);
+  });
 });

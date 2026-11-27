@@ -60,16 +60,16 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     super(backend, sim.W, sim.H);
     this.sim = sim;
     this.fb = ensureFB(null, sim.W, sim.H);
-    this.boarder = meshFromModel(BOARDER_MODEL, 1.75, 1.75);
-    this.note = meshFromModel(NOTE_MODEL, 1.5, 1.5);
+    this.boarder = meshFromModel(BOARDER_MODEL, 1.75, 1.75, true);
+    this.note = meshFromModel(NOTE_MODEL, 1.5, 1.5, true);
     this.pine = buildPowderPineMesh();
     this.boulder = buildPowderBoulderMesh();
     this.ramp = buildPowderRampMesh();
     this.gems = {
-      low: meshFromModel(taskGemModel("low"), 1.6, 1.6),
-      medium: meshFromModel(taskGemModel("medium"), 1.6, 1.6),
-      high: meshFromModel(taskGemModel("high"), 1.6, 1.6),
-      urgent: meshFromModel(taskGemModel("urgent"), 1.6, 1.6),
+      low: meshFromModel(taskGemModel("low"), 1.6, 1.6, true),
+      medium: meshFromModel(taskGemModel("medium"), 1.6, 1.6, true),
+      high: meshFromModel(taskGemModel("high"), 1.6, 1.6, true),
+      urgent: meshFromModel(taskGemModel("urgent"), 1.6, 1.6, true),
     };
   }
 
@@ -128,6 +128,48 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
   }
 
+  /**
+   * Forward light rig for powder runs (slice 11): the phase's sun (high
+   * noon, low amber dusk/dawn, dim blue moon) plus the nearest track lamps
+   * at dusk/night and a readability aura on the rider. Sky stays snapped
+   * per run (runs are discrete levels), so no orbit or easing needed.
+   */
+  private updateRig(): void {
+    const s = this.sim;
+    const sky = s.sky;
+    const sun = {
+      day: { dx: 0, dy: -0.42, dz: 1.0, r: 0.62, g: 0.6, b: 0.57, a: [0.55, 0.55, 0.55] as const },
+      dusk: { dx: -0.85, dy: -0.3, dz: 0.18, r: 0.62, g: 0.42, b: 0.28, a: [0.42, 0.36, 0.38] as const },
+      night: { dx: 0.25, dy: -0.35, dz: 0.75, r: 0.14, g: 0.16, b: 0.22, a: [0.16, 0.18, 0.26] as const },
+      dawn: { dx: 0.85, dy: -0.3, dz: 0.18, r: 0.62, g: 0.48, b: 0.36, a: [0.5, 0.46, 0.44] as const },
+    }[sky];
+    const dl = Math.hypot(sun.dx, sun.dy, sun.dz);
+    const pts: { x: number; y: number; z: number; r: number; g: number; b: number; intensity: number; range: number }[] = [];
+    pts.push({ x: s.rider.x, y: s.rider.y, z: s.rider.z + 8, r: 0.6, g: 0.75, b: 0.9, intensity: 0.5, range: 70 });
+    if (sky === "dusk" || sky === "night") {
+      const lamps: { x: number; y: number; z: number; d: number }[] = [];
+      const from = Math.max(LAMP_EVERY, Math.floor((s.rider.y - 20) / LAMP_EVERY) * LAMP_EVERY);
+      for (let y = from; y <= Math.min(RUN_LEN + 80, s.rider.y + 420); y += LAMP_EVERY) {
+        for (const side of [-1, 1]) {
+          const ly = y + (side > 0 ? LAMP_EVERY / 2 : 0);
+          const x = s.chuteCenterX(ly) + side * (s.chuteHalfW(ly) + 9);
+          const d = Math.hypot(x - s.rider.x, ly - s.rider.y);
+          if (d < 400) lamps.push({ x, y: ly, z: s.surfaceZ(x, ly) + 26, d });
+        }
+      }
+      lamps.sort((a, b) => a.d - b.d);
+      for (const l of lamps.slice(0, 3)) {
+        pts.push({ x: l.x, y: l.y, z: l.z, r: 1, g: 0.75, b: 0.45, intensity: 0.9, range: 130 });
+      }
+    }
+    this.fb.setLights({
+      ambientR: sun.a[0], ambientG: sun.a[1], ambientB: sun.a[2],
+      sunDirX: sun.dx / dl, sunDirY: sun.dy / dl, sunDirZ: sun.dz / dl,
+      sunR: sun.r, sunG: sun.g, sunB: sun.b,
+      points: pts.slice(0, 8),
+    });
+  }
+
   private drawPipe(cam: Cam3D, look: SkyLook): void {
     const s = this.sim;
     const fb = this.fb;
@@ -148,7 +190,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         const z00 = s.surfaceZ(x00, y), z10 = s.surfaceZ(x10, y);
         const z01 = s.surfaceZ(x01, yn), z11 = s.surfaceZ(x11, yn);
         const isRim = i === 0 || i === X_FRACS.length - 2;
-        const wallShade = i === 0 ? 0.84 : i === X_FRACS.length - 2 ? 0.96 : i === 1 ? 0.9 : i === X_FRACS.length - 3 ? 0.98 : 1.0;
+        // The rig's N·L shades the curved walls now (wallShade retired);
+        // snow glints through a broad specular.
+        const spec = 1.0, shin = 8;
         let r = stripe ? 236 : 216;
         let g = stripe ? 244 : 230;
         let b = stripe ? 252 : 244;
@@ -157,22 +201,23 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
           g = Math.round(g * 0.6 + ag * 0.4);
           b = Math.round(b * 0.6 + ab * 0.4);
         }
-        r = clamp(Math.round(r * wallShade * kr), 0, 255);
-        g = clamp(Math.round(g * wallShade * kg), 0, 255);
-        b = clamp(Math.round(b * wallShade * kb), 0, 255);
-        fb.drawTri(cam, x00, y, z00, x10, y, z10, x11, yn, z11, r, g, b);
-        fb.drawTri(cam, x00, y, z00, x11, yn, z11, x01, yn, z01, r, g, b);
+        r = clamp(Math.round(r * kr), 0, 255);
+        g = clamp(Math.round(g * kg), 0, 255);
+        b = clamp(Math.round(b * kb), 0, 255);
+        fb.drawTri(cam, x00, y, z00, x10, y, z10, x11, yn, z11, r, g, b, false, null, 0, spec, shin);
+        fb.drawTri(cam, x00, y, z00, x11, yn, z11, x01, yn, z01, r, g, b, false, null, 0, spec, shin);
       }
       // Outer snowy deck beyond the curved halfpipe rims
+      const spec = 1.0, shin = 8;
       const lRim0 = cx0 - hw0, lRim1 = cx1 - hw1;
       const rRim0 = cx0 + hw0, rRim1 = cx1 + hw1;
       const zL0 = s.surfaceZ(lRim0, y), zL1 = s.surfaceZ(lRim1, yn);
       const zR0 = s.surfaceZ(rRim0, y), zR1 = s.surfaceZ(rRim1, yn);
       const dr = Math.round(195 * kr), dg = Math.round(214 * kg), db = Math.min(255, Math.round(234 * kb));
-      fb.drawTri(cam, cx0 - 260, y, zL0, lRim0, y, zL0, lRim1, yn, zL1, dr, dg, db);
-      fb.drawTri(cam, cx0 - 260, y, zL0, lRim1, yn, zL1, cx1 - 260, yn, zL1, dr, dg, db);
-      fb.drawTri(cam, rRim0, y, zR0, cx0 + 260, y, zR0, cx1 + 260, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8));
-      fb.drawTri(cam, rRim0, y, zR0, cx1 + 260, yn, zR1, rRim1, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8));
+      fb.drawTri(cam, cx0 - 260, y, zL0, lRim0, y, zL0, lRim1, yn, zL1, dr, dg, db, false, null, 0, spec, shin);
+      fb.drawTri(cam, cx0 - 260, y, zL0, lRim1, yn, zL1, cx1 - 260, yn, zL1, dr, dg, db, false, null, 0, spec, shin);
+      fb.drawTri(cam, rRim0, y, zR0, cx0 + 260, y, zR0, cx1 + 260, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8), false, null, 0, spec, shin);
+      fb.drawTri(cam, rRim0, y, zR0, cx1 + 260, yn, zR1, rRim1, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8), false, null, 0, spec, shin);
     }
   }
 
@@ -188,8 +233,8 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const zl = s.surfaceZ(cx - hw, gy), zr = s.surfaceZ(cx + hw, gy);
       const top = Math.max(zl, zr) + 34;
       const px = hw + 4;
-      fb.drawBox(cam, cx - px - 3, gy - 2, zl - 2, cx - px + 3, gy + 2, top, 70, 80, 104);
-      fb.drawBox(cam, cx + px - 3, gy - 2, zr - 2, cx + px + 3, gy + 2, top, 70, 80, 104);
+      fb.drawBox(cam, cx - px - 3, gy - 2, zl - 2, cx - px + 3, gy + 2, top, 70, 80, 104, true);
+      fb.drawBox(cam, cx + px - 3, gy - 2, zr - 2, cx + px + 3, gy + 2, top, 70, 80, 104, true);
       if (finish) {
         // Checkered finish banner.
         const cells = 12, cw = (px * 2) / cells;
@@ -197,7 +242,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
           for (let j = 0; j < 2; j++) {
             const dark = (i + j) & 1;
             const x0 = cx - px + i * cw, z0 = top - 10 + j * 5;
-            fb.drawBox(cam, x0, gy - 1, z0, x0 + cw, gy + 1, z0 + 5, dark ? 24 : 245, dark ? 28 : 245, dark ? 40 : 245);
+            fb.drawBox(cam, x0, gy - 1, z0, x0 + cw, gy + 1, z0 + 5, dark ? 24 : 245, dark ? 28 : 245, dark ? 40 : 245, true);
           }
         }
       } else {
@@ -205,7 +250,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         for (const side of [-1, 1]) {
           for (let i = 0; i < 3; i++) {
             const x0 = cx + side * (px - 3 - i * 5), x1 = cx + side * (px - 8 - i * 5);
-            fb.drawBox(cam, Math.min(x0, x1), gy - 1, top - 9 + i, Math.max(x0, x1), gy + 1, top - i, ar, ag, ab);
+            fb.drawBox(cam, Math.min(x0, x1), gy - 1, top - 9 + i, Math.max(x0, x1), gy + 1, top - i, ar, ag, ab, true);
           }
         }
       }
@@ -216,9 +261,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const fb = this.fb, s = this.sim;
     for (let d = 0; d < RAIL_LEN; d += 25) {
       const z0 = s.surfaceZ(x, y + d) + RAIL_LIFT, z1 = s.surfaceZ(x, y + d + 25) + RAIL_LIFT;
-      fb.drawTri(cam, x - 2, y + d, z0, x + 2, y + d, z0, x + 2, y + d + 25, z1, 255, 196, 40, true);
-      fb.drawTri(cam, x - 2, y + d, z0, x + 2, y + d + 25, z1, x - 2, y + d + 25, z1, 255, 220, 90, true);
-      fb.drawBox(cam, x - 1, y + d, z0 - RAIL_LIFT, x + 1, y + d + 2, z0, 60, 66, 88);
+      fb.drawTri(cam, x - 2, y + d, z0, x + 2, y + d, z0, x + 2, y + d + 25, z1, 255, 196, 40, true, null, 0, 0.5, 20);
+      fb.drawTri(cam, x - 2, y + d, z0, x + 2, y + d + 25, z1, x - 2, y + d + 25, z1, 255, 220, 90, true, null, 0, 0.5, 20);
+      fb.drawBox(cam, x - 1, y + d, z0 - RAIL_LIFT, x + 1, y + d + 2, z0, 60, 66, 88, true);
     }
   }
 
@@ -232,7 +277,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const c = s.surfaceZ(xn, y + GAP_LEN) + lift, d = s.surfaceZ(x, y + GAP_LEN) + lift;
       fb.drawTri(cam, x, y, a, xn, y, b, xn, y + GAP_LEN, c, 22, 44, 82, true);
       fb.drawTri(cam, x, y, a, xn, y + GAP_LEN, c, x, y + GAP_LEN, d, 12, 24, 50, true);
-      fb.drawBox(cam, x, y - 3, a - 1, xn, y, a + 1, 120, 190, 240);
+      fb.drawBox(cam, x, y - 3, a - 1, xn, y, a + 1, 120, 190, 240, true);
     }
   }
 
@@ -244,16 +289,20 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         const ly = y + (side > 0 ? LAMP_EVERY / 2 : 0);
         const x = s.chuteCenterX(ly) + side * (s.chuteHalfW(ly) + 9);
         const z = s.surfaceZ(x, ly);
-        fb.drawBox(cam, x - 1, ly - 1, z, x + 1, ly + 1, z + 24, 40, 44, 60);
-        fb.drawBox(cam, x - 3, ly - 3, z + 24, x + 3, ly + 3, z + 29, 255, 236, 160);
+        fb.drawBox(cam, x - 1, ly - 1, z, x + 1, ly + 1, z + 24, 40, 44, 60, true);
+        fb.drawBox(cam, x - 3, ly - 3, z + 24, x + 3, ly + 3, z + 29, 255, 236, 160, true, 0.9);
       }
     }
   }
 
+  /** Ground shadow fans stay dark paint: bypass the rig so they never get lit. */
   private drawShadow(cam: Cam3D, wx: number, wy: number, r: number, c: [number, number, number] = [42, 62, 96]): void {
+    const rig = this.fb.lights;
+    this.fb.setLights(null);
     const z0 = this.sim.surfaceZ(wx, wy) + 1.5;
     this.fb.drawTri(cam, wx - r, wy - r, z0, wx + r, wy - r, z0, wx + r, wy + r, z0, c[0], c[1], c[2], true);
     this.fb.drawTri(cam, wx - r, wy - r, z0, wx + r, wy + r, z0, wx - r, wy + r, z0, c[0], c[1], c[2], true);
+    this.fb.setLights(rig);
   }
 
   draw(): Frame {
@@ -287,6 +336,8 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       6,
       620,
     );
+
+    this.updateRig();
 
     this.drawPipe(cam, look);
     this.drawGates(cam);
@@ -333,7 +384,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         fb.drawMesh(cam, this.note, it.x, it.y, iz + NOTE_LIFT - 4 + Math.sin(s.t * 0.1 + it.id) * 2, s.t * 0.05, 1.2);
       } else {
         this.drawShadow(cam, it.x, it.y, 5);
-        fb.drawMesh(cam, this.gems[it.pr], it.x, it.y, iz + TASK_LIFT[it.pr] - 1 + Math.sin(s.t * 0.1 + it.id) * 2, s.t * 0.06, it.pr === "urgent" ? 1.4 : 1.15);
+        fb.drawMesh(cam, this.gems[it.pr], it.x, it.y, iz + TASK_LIFT[it.pr] - 1 + Math.sin(s.t * 0.1 + it.id) * 2, s.t * 0.06, it.pr === "urgent" ? 1.4 : 1.15, 1, 0.45);
       }
     }
 

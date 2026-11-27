@@ -583,25 +583,26 @@ export class Framebuffer3D {
   /**
    * An axis-aligned box (no bottom face), for posts, gates and banners.
    * `flat` skips the baked face shades so the forward light rig does the
-   * shading instead (little-fire); default keeps the legacy baked look.
+   * shading instead; `emit` adds unlit glow on top (lamp heads). Default
+   * keeps the legacy baked look.
    */
-  drawBox(cam: Cam3D, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number, flat = false): void {
+  drawBox(cam: Cam3D, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number, flat = false, emit = 0): void {
     const sh = (v: number, k: number) => Math.round(v * k);
     // top
-    this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, true);
-    this.drawTri(cam, x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, true);
+    this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, true, null, emit);
+    this.drawTri(cam, x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, true, null, emit);
     // front/back (±y)
     const fr = flat ? r : sh(r, 0.84), fg = flat ? g : sh(g, 0.84), fb = flat ? b : sh(b, 0.84);
-    this.drawTri(cam, x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, true);
-    this.drawTri(cam, x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, true);
-    this.drawTri(cam, x0, y1, z0, x1, y1, z0, x1, y1, z1, fr, fg, fb, true);
-    this.drawTri(cam, x0, y1, z0, x1, y1, z1, x0, y1, z1, fr, fg, fb, true);
+    this.drawTri(cam, x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, true, null, emit);
+    this.drawTri(cam, x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, true, null, emit);
+    this.drawTri(cam, x0, y1, z0, x1, y1, z0, x1, y1, z1, fr, fg, fb, true, null, emit);
+    this.drawTri(cam, x0, y1, z0, x1, y1, z1, x0, y1, z1, fr, fg, fb, true, null, emit);
     // sides (±x)
     const sr = flat ? r : sh(r, 0.72), sg = flat ? g : sh(g, 0.72), sb = flat ? b : sh(b, 0.72);
-    this.drawTri(cam, x0, y0, z0, x0, y1, z0, x0, y1, z1, sr, sg, sb, true);
-    this.drawTri(cam, x0, y0, z0, x0, y1, z1, x0, y0, z1, sr, sg, sb, true);
-    this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, true);
-    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, true);
+    this.drawTri(cam, x0, y0, z0, x0, y1, z0, x0, y1, z1, sr, sg, sb, true, null, emit);
+    this.drawTri(cam, x0, y0, z0, x0, y1, z1, x0, y0, z1, sr, sg, sb, true, null, emit);
+    this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, true, null, emit);
+    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, true, null, emit);
   }
 
   /** Draw a ground-hugging octagonal shadow fan under an airborne or grounded entity. */

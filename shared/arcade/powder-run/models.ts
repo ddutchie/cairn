@@ -59,7 +59,7 @@ let prRampMesh: Mesh3D | null = null;
 /** Snow-capped faceted low-poly alpine fir for the halfpipe rims. */
 export function buildPowderPineMesh(): Mesh3D {
   if (prPineMesh) return prPineMesh;
-  const lp = new LowPoly(mulberry32(4101));
+  const lp = new LowPoly(mulberry32(4101), true);
   lp.column(0, 0, 0, 2.5, 1.8, 10, 5, { c: "#52301a", vary: 0.04 });
   const tier = { c: "#1f5a3c", top: "#eef5fc", topAt: 0.52, vary: 0.06 };
   lp.column(0, 0, 8, 11.5, 0, 14, 6, tier);
@@ -72,7 +72,7 @@ export function buildPowderPineMesh(): Mesh3D {
 /** Faceted low-poly snow-dusted alpine boulder hazard. */
 export function buildPowderBoulderMesh(): Mesh3D {
   if (prBoulderMesh) return prBoulderMesh;
-  const lp = new LowPoly(mulberry32(4102));
+  const lp = new LowPoly(mulberry32(4102), true);
   lp.blob(0, 0, 5.5, 8.5, 7.8, 6.5, { c: "#434c63", top: "#eaf2fc", topAt: 0.55, vary: 0.08 }, 1, 0.25);
   lp.blob(4.5, -2.5, 3.2, 4.5, 4.0, 3.6, { c: "#353d52", top: "#dce8f8", topAt: 0.55, vary: 0.08 }, 0, 0.22);
   prBoulderMesh = lp.build();
@@ -82,7 +82,7 @@ export function buildPowderBoulderMesh(): Mesh3D {
 /** Smooth 3D low-poly blue-ice kicker ramp with high-visibility orange launch lip. */
 export function buildPowderRampMesh(): Mesh3D {
   if (prRampMesh) return prRampMesh;
-  const lp = new LowPoly(mulberry32(4103));
+  const lp = new LowPoly(mulberry32(4103), true);
   const w = 6.5, y0 = -7, y1 = 7, yLip = 4.2, h = 8.2;
   const hLip = h * ((yLip - y0) / (y1 - y0));
   const ice = { c: "#5b8dd6", top: "#a9cdf2", topAt: 0.4, vary: 0.03 };
