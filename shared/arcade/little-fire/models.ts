@@ -224,19 +224,26 @@ export function foeModel(kind: FoeKind): Model {
           return z === 10 && dx === 2 && dy === 0 ? "#ff4d6d" : null;
         })
       : kind === "stalker"
-        ? makeModel(11, 11, 14, (x, y, z) => {
-            const dx = Math.abs(x - 5), dy = Math.abs(y - 5);
-            if (z < 3) return (dx === 1 || dx === 2) && dy <= 1 ? "#16202a" : null;
-            if (z < 9) {
-              if (dx > 3 || dy > 2) return null;
-              return (x + z) % 2 ? "#263849" : "#1b2836";
+        ? // Forest stalker: a lean four-legged shadow wolf (slice 25), facing −Y.
+          makeModel(9, 16, 11, (x, y, z) => {
+            const dx = Math.abs(x - 4);
+            // Legs: front pair at y 4, back pair at y 11, x 2 and 6.
+            if (z < 4) return (x === 2 || x === 6) && (y === 4 || y === 11) ? "#16202a" : null;
+            // Body: z 4..7 from the shoulders (y 3) to the haunch (y 12), a raised ridge.
+            if (z < 8 && y >= 3 && y <= 12) {
+              if (dx > 2 || (z === 7 && dx > 1)) return null;
+              return z === 7 ? "#2f4659" : (x + y + z) % 2 ? "#263849" : "#1b2836";
             }
-            if (z < 13) {
-              if (dx > 2 || dy > 2) return null;
-              if (z === 10 && y === 3 && dx === 1) return "#7cf5e6";
+            // Head: muzzle forward (y 0..3), eyes in the brow.
+            if (y <= 3 && z >= 5 && z <= 8) {
+              if (dx > 1 || (y === 0 && z > 6)) return null;
+              if (z === 7 && y === 1 && dx === 1) return "#7cf5e6";
               return "#2f4659";
             }
-            return z === 13 && (dx === 2 || dx === 0) && dy <= 1 ? "#527994" : null;
+            if (z === 9 && y === 2 && dx === 1) return "#527994"; // ears
+            // Tail: up and back from the haunch.
+            if (x === 4 && y >= 13 && y <= 15 && z === 6 + (y - 13)) return "#263849";
+            return null;
           })
         : makeModel(13, 13, 16, (x, y, z) => {
             const dx = Math.abs(x - 6), dy = Math.abs(y - 6);

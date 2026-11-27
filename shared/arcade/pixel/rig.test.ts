@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeModel } from "./models";
-import { buildRig, Debris, humanoidPose, partTransforms, type RigKit } from "./rig";
+import { buildRig, Debris, hoverPose, humanoidPose, partTransforms, quadrupedPose, type RigKit } from "./rig";
 import { mulberry32 } from "./terrain";
 
 const SLOTS = { torso: 0, legL: 1, legR: 2, head: 3, armL: 4, armR: 5 };
@@ -84,3 +84,25 @@ describe("Debris", () => {
     expect(d.count).toBe(0);
   });
 });
+
+describe("quadrupedPose / hoverPose", () => {
+  const Q = { body: 0, legFL: 1, legFR: 2, legBL: 3, legBR: 4, head: 5, tail: 6 };
+  it("trots on diagonal pairs", () => {
+    const p = quadrupedPose(7, Q, 1.1, 1, 0).parts;
+    expect(p[1].pitch).toBeCloseTo(p[4].pitch);
+    expect(p[2].pitch).toBeCloseTo(p[3].pitch);
+    expect(p[1].pitch).toBeCloseTo(-p[2].pitch);
+    expect(Math.abs(p[1].pitch)).toBeGreaterThan(0.5);
+    const rest = quadrupedPose(7, Q, 1.1, 0, 0);
+    expect(rest.lift).toBe(0);
+    expect(rest.parts[1].pitch).toBe(0);
+  });
+
+  it("hovers above the ground and bobs, legs trailing", () => {
+    const lifts = [0, 0.5, 1, 1.5, 2].map((t) => hoverPose(6, SLOTS, t, 1, 0, 3).lift);
+    for (const l of lifts) expect(l).toBeGreaterThan(1.5);
+    expect(Math.max(...lifts) - Math.min(...lifts)).toBeGreaterThan(0.5);
+    expect(hoverPose(6, SLOTS, 0, 1, 0).parts[1].pitch).toBeGreaterThan(0.3);
+  });
+});
+

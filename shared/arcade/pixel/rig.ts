@@ -233,6 +233,56 @@ export interface ShatterStyle {
   life?: number;
 }
 
+/** Part slots a quadruped pose drives (body is the root; head and tail hang off it). */
+export interface QuadrupedSlots {
+  body: number; legFL: number; legFR: number; legBL: number; legBR: number; head: number; tail: number;
+}
+
+/**
+ * Four-legged trot (cinderwatch's `rigWolf`), mesh facing −Y: diagonal pairs
+ * move together (front-left with back-right), the body bobs twice per stride
+ * and pitches into it, the head steadies against the body and the tail swings
+ * a beat behind. `flinch` 0..1 rears the body back.
+ */
+export function quadrupedPose(n: number, slots: Partial<QuadrupedSlots>, phase: number, move: number, flinch: number): RigPose {
+  const parts: PartPose[] = Array.from({ length: n }, () => ({ pitch: 0, roll: 0, yaw: 0 }));
+  const set = (slot: keyof QuadrupedSlots, p: Partial<PartPose>) => {
+    const i = slots[slot];
+    if (i !== undefined && i >= 0) Object.assign(parts[i], p);
+  };
+  const a = Math.sin(phase) * 0.75 * move, g = Math.sin(phase * 2);
+  set("legFL", { pitch: a });
+  set("legBR", { pitch: a });
+  set("legFR", { pitch: -a });
+  set("legBL", { pitch: -a });
+  const body = g * 0.05 * move - flinch * 0.4;
+  set("body", { pitch: body, roll: Math.sin(phase) * 0.04 * move });
+  set("head", { pitch: -body * 0.8 + flinch * 0.15, yaw: Math.sin(phase * 0.5) * 0.12 * move });
+  set("tail", { pitch: -0.25 + Math.sin(phase * 2 + 1) * 0.18 * move, yaw: Math.sin(phase + 1) * 0.3 * Math.max(0.3, move) });
+  return { parts, lift: Math.abs(g) * 0.7 * move };
+}
+
+/**
+ * Hover (cinderwatch's `rigWraith`): no stride, the body floats and bobs on
+ * `t` (seconds-ish clock, seeded per foe), sways side to side and leans into
+ * its travel; legs trail back and arms drift. Uses the humanoid slots.
+ */
+export function hoverPose(n: number, slots: Partial<HumanoidSlots>, t: number, move: number, flinch: number, height = 3): RigPose {
+  const parts: PartPose[] = Array.from({ length: n }, () => ({ pitch: 0, roll: 0, yaw: 0 }));
+  const set = (slot: keyof HumanoidSlots, p: Partial<PartPose>) => {
+    const i = slots[slot];
+    if (i !== undefined && i >= 0) Object.assign(parts[i], p);
+  };
+  const trail = 0.35 + 0.25 * move + Math.sin(t * 1.9) * 0.08;
+  set("legL", { pitch: trail, roll: 0.08 });
+  set("legR", { pitch: trail - 0.1, roll: -0.08 });
+  set("armL", { pitch: -0.25 + Math.sin(t * 1.7) * 0.22, roll: -0.25 });
+  set("armR", { pitch: -0.25 + Math.sin(t * 1.7 + 1) * 0.22, roll: 0.25 });
+  set("torso", { pitch: 0.16 * move - flinch * 0.4, roll: Math.sin(t * 1.3) * 0.06 });
+  set("head", { pitch: -0.08 * move + flinch * 0.2, yaw: Math.sin(t * 0.9) * 0.15 });
+  return { parts, lift: height + Math.sin(t * 2.1) * height * 0.3 };
+}
+
 interface Piece {
   mesh: Mesh3D;
   x: number; y: number; z: number;

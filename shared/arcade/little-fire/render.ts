@@ -18,7 +18,7 @@ import { getFlora, speciesFor } from "./flora";
 import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/assemble";
 import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { LARGE_PROPS, propMesh, type PropKind } from "../pixel/props";
-import { buildRig, Debris, drawRig, humanoidPose, type HumanoidSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
+import { buildRig, Debris, drawRig, hoverPose, humanoidPose, quadrupedPose, type HumanoidSlots, type PartSpec, type QuadrupedSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -96,6 +96,18 @@ function buildTorchMesh(): Mesh3D {
   lp.blob(0.3, 0.2, 9.6, 1.4, 1.4, 1.1, { c: "#2a1d14", vary: 0.08 }, 0, 0.15);
   return lp.build();
 }
+
+/** Wolf parts: body root, four legs hanging from the body, head and tail off it. */
+const QUAD_PARTS: PartSpec[] = [
+  { name: "body", parent: -1, pivot: "bottom" },
+  { name: "legFL", parent: 0, pivot: "top" },
+  { name: "legFR", parent: 0, pivot: "top" },
+  { name: "legBL", parent: 0, pivot: "top" },
+  { name: "legBR", parent: 0, pivot: "top" },
+  { name: "head", parent: 0, pivot: "bottom" },
+  { name: "tail", parent: 0, pivot: "bottom" },
+];
+const QUAD_SLOTS: QuadrupedSlots = { body: 0, legFL: 1, legFR: 2, legBL: 3, legBR: 4, head: 5, tail: 6 };
 
 const HERO_PARTS = [
   { name: "torso", parent: -1, pivot: "bottom" as const },
@@ -190,7 +202,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly weather = new WeatherFx(140, 7);
   /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
   private readonly heroRigs = new Map<HeroClass, RigKit>();
-  private readonly foeRigs = new Map<FoeKind, { kit: RigKit; slots: Partial<HumanoidSlots> }>();
+  private readonly foeRigs = new Map<FoeKind, { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean }>();
   private readonly debris = new Debris(48, mulberry32(21));
   private debrisT = -1;
   private heroMove = 0;
@@ -301,19 +313,30 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return k;
   }
 
-  private foeRig(kind: FoeKind): { kit: RigKit; slots: Partial<HumanoidSlots> } {
+  private foeRig(kind: FoeKind): { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean } {
     let r = this.foeRigs.get(kind);
     if (!r) {
       const sc = kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : 1.25;
-      // Per kind: centre column, leg height, head height, arm column (|dx|), voxel models in models.ts.
-      const [c, legZ, headZ, armDx] = kind === "brute" ? [6, 3, 11, 4] : kind === "stalker" ? [5, 3, 9, 3] : [4, 2, 7, 0];
-      const kit = buildRig(foeModel(kind), HERO_PARTS, (x, _y, z) => {
-        if (z < legZ) return x < c ? 1 : 2;
-        if (z >= headZ) return 3;
-        if (armDx && Math.abs(x - c) >= armDx) return x < c ? 4 : 5;
-        return 0;
-      }, sc);
-      r = { kit, slots: HERO_SLOTS };
+      if (kind === "stalker") {
+        // Four-legged wolf (slice 25): legs by quarter, muzzle and ears the head, the tail behind.
+        const kit = buildRig(foeModel(kind), QUAD_PARTS, (x, y, z) => {
+          if (z < 4) return y < 8 ? (x < 4 ? 1 : 2) : x < 4 ? 3 : 4;
+          if ((y <= 3 && z >= 5) || z >= 9) return 5;
+          if (y >= 13) return 6;
+          return 0;
+        }, sc);
+        r = { kit, slots: HERO_SLOTS, quad: true };
+      } else {
+        // Per kind: centre column, leg height, head height, arm column (|dx|), voxel models in models.ts.
+        const [c, legZ, headZ, armDx] = kind === "brute" ? [6, 3, 11, 4] : [4, 2, 7, 0];
+        const kit = buildRig(foeModel(kind), HERO_PARTS, (x, _y, z) => {
+          if (z < legZ) return x < c ? 1 : 2;
+          if (z >= headZ) return 3;
+          if (armDx && Math.abs(x - c) >= armDx) return x < c ? 4 : 5;
+          return 0;
+        }, sc);
+        r = { kit, slots: HERO_SLOTS, quad: false };
+      }
       this.foeRigs.set(kind, r);
     }
     return r;
@@ -871,7 +894,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
       // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
       const fr = this.foeRig(e.kind);
-      const pose = humanoidPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.t * 0.2 + e.id, s.calm ? 0 : 1, -1, e.hitFlash > 0 ? e.hitFlash / 8 : 0);
+      const ph = s.calm ? 0 : s.t * 0.2 + e.id, mv = s.calm ? 0 : 1, flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
+      // Slice 25: the stalker trots on four legs, the imp hovers; the brute walks.
+      const pose = fr.quad
+        ? quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch)
+        : e.kind === "imp"
+          ? hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.t * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3)
+          : humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
       const fyaw = -e.yaw + Math.PI;
       const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8));
       seen.set(e.id, { kind: e.kind, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
