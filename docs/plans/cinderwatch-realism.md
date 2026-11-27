@@ -20,7 +20,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 12 | Tideglass rig (scoped, needs a day-cycle design first) | todo |
 | 13 | Glow buffer: per-pixel overflow/emissive byte written by `drawTri` (the "HDR" we lacked) | done |
 | 14 | Post stage: quarter-res bloom from the glow buffer + per-tri height mist + per-tri phase grade + vignette/grain off the painter | done |
-| 15 | Weather: one-batch rain/snow/ash streaks + wet/snow ground tint, driven by biome + phase | todo |
+| 15 | Weather: rain/snow/ash drawn into the framebuffer (0 painter calls) + wet ground, driven by weather + zone + height | done |
 | 16 | Wind sway on flora/flames (per-vertex offset in `drawMesh`, flagged meshes only) | todo |
 | 17 | Adopt post + weather in Powder Run, then Tideglass (unblocks slice 12) | todo |
 
@@ -142,10 +142,11 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] Tuning: bloom toned down after the first review ("a little extreme"): strength 0.45–0.8 by darkness, fire sources 0.2–0.65; `glowOf` overflow threshold raised 255 → 275 so sunlit slopes nudging white don't bloom
 - [x] **Verification**: 7 post tests (identity curves, no-op without glow, bloom falloff at half and quarter, grid cleared per frame, glow colour carries, vignette corners vs centre, per-tri mist above/below top, sky grade), 224/224 pixel + game tests green, `type-check:all` clean, day/dusk/night screenshot review. Bench jitless 233×339: 14.7 → 17.8 ms, painter calls 203 → 70 (−65%, the device bottleneck). Same trade as slice 5, accepted
 
-### Slice 15 — Weather
-- [ ] Shared `pixel/weather.ts`: pooled streaks (rain), drifting flakes (snow), rising ash (crags), fixed cap, one painter call per 8 streaks; biome table picks the type and chance per phase
-- [ ] Ground response: wet darkening + spec boost (rain), whitening on high cells (snow), baked as a tint on the slice 8 ground cache, not per frame
-- [ ] **Verification**: cap, calm suppression, determinism tests; perf test < 200 calls
+### Slice 15 — Weather (done)
+- [x] `shared/arcade/pixel/weather.ts` `WeatherFx(cap, seed)`: pooled rain streaks (slanted by wind, near drops longer and brighter), snow flakes (sway), drifting ash (30% hot embers that write the glow buffer and bloom). Drawn straight into `fb.buf32` before post, so **0 painter calls**; replaces little-fire's 22 painter rain lines. Stepped per sim tick (max 4 catch-up), prefilled on a type change so weather arrives at once
+- [x] Little-fire `pickWeather(weather, zone, height)`: squall → rain, or snow above the snow line (19); crags → ash (more in a breeze); calm or not playing → none
+- [x] Ground response: `wet` soaks in over ~400 ticks of squall and dries over ~1200; land cells darken up to 22% and pick up a soft sun sheen (spec 0.35 × wet). A per-cell scalar instead of a re-bake: no measurable cost
+- [x] **Verification**: 4 weather tests (cap/intensity/prefill, determinism, none paints nothing, ember glow) + pick test, 83/83 pixel + little-fire tests, `type-check:all`, bench 17.8 ms clear weather (unchanged), dusk squall screenshot review
 
 ### Slice 16 — Wind sway
 - [ ] `Mesh3D.sway` weight per vertex (height above base), offset by layered sines in `drawMesh`; trees, grass tufts, banners, flame meshes. Gust strength comes from weather

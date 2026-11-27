@@ -13,6 +13,7 @@ import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { PostFx, type PostGrade } from "../pixel/post";
+import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
 import { bakeGround, bakeIndex, type BakedGround } from "./ground";
@@ -61,6 +62,16 @@ export function sunVisibility(
     if (heightAt(wx + dirX * t, wy + dirY * t) > wz + dirZ * t + 1.5) return 0.25;
   }
   return 1;
+}
+
+/** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
+const SNOW_LINE = 19;
+
+/** Weather type + intensity for the day's weather at the hero's zone and height. Pure. */
+export function pickWeather(weather: "clear" | "breeze" | "squall", zone: string, height: number): { type: WeatherType; intensity: number } {
+  if (weather === "squall") return height > SNOW_LINE ? { type: "snow", intensity: 0.8 } : { type: "rain", intensity: 0.9 };
+  if (zone === "crags") return { type: "ash", intensity: weather === "breeze" ? 0.4 : 0.22 };
+  return { type: "none", intensity: 0 };
 }
 
 /**
@@ -128,6 +139,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly sim: LittleFireSim;
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
+  private readonly weather = new WeatherFx(140, 7);
+  /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
+  private wet = 0;
+  private weatherT = -1;
   private lastCam: Cam3D | null = null;
   private readonly heroMeshes = new Map<string, Mesh3D>();
   private readonly npcMeshes = new Map<string, Mesh3D>();
@@ -408,7 +423,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
         // The rig's N·L shades the slopes now; keep a faint second-triangle
         // darkening so the grid keeps its facets.
-        const vm = ao * sc;
+        const vm = ao * sc * (1 - 0.22 * this.wet);
         const rA = clamp(Math.round(br * vm), 0, 255);
         const gA = clamp(Math.round(bg * vm), 0, 255);
         const bA = clamp(Math.round(bb * vm), 0, 255);
@@ -424,7 +439,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           const dzdx = ((z10 + z11) - (z00 + z01)) / (2 * CELL);
           const dzdy = ((z01 + z11) - (z00 + z10)) / (2 * CELL);
           const nl = Math.sqrt(dzdx * dzdx + dzdy * dzdy + 1);
-          fb.litAt(cam, -dzdx / nl, -dzdy / nl, 1 / nl, mx, my, (z00 + z10 + z01 + z11) * 0.25, L);
+          // Wet ground picks up a soft sun sheen.
+          fb.litAt(cam, -dzdx / nl, -dzdy / nl, 1 / nl, mx, my, (z00 + z10 + z01 + z11) * 0.25, L, 8, 0.35 * this.wet, 10);
         } else { L.lr = 1; L.lg = 1; L.lb = 1; L.sr = L.sg = L.sb = 0; }
         fb.drawTri(cam, x, y, z00, x + CELL, y, z10, x + CELL, y + CELL, z11, rA, gA, bA, true, L);
         fb.drawTri(cam, x, y, z00, x + CELL, y + CELL, z11, x, y + CELL, z01, rB, gB, bB, true, L);
@@ -492,6 +508,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
     const cam = this.buildCam();
+    this.stepWeather();
     this.lastCam = cam;
     this.updateRig();
 
@@ -709,7 +726,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       );
     }
 
-    // Post stage (slice 14): bloom, valley mist, grade, vignette + grain.
+    // Weather (slice 15) into the framebuffer, then the post stage (slice 14):
+    // bloom, valley mist, grade, vignette + grain.
+    this.weather.draw(fb);
     this.applyPost(cam);
     // Blit 3D Framebuffer to full canvas
     this.blitFB(fb);
@@ -817,6 +836,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const tc of s.torches) {
       if (Math.hypot(tc.x - cx, tc.y - cy) > PROP_RADIUS) continue;
       fn(tc.x, tc.y, tc.z + 11, 0.7, 0.7);
+    }
+  }
+
+  /**
+   * Weather for the hero's spot (slice 15): rain in a squall, snow instead
+   * above the snow line, drifting ash in the crags otherwise. Stepped once per
+   * sim tick (catching up at most 4), so frame rate does not change its speed.
+   */
+  private stepWeather(): void {
+    const s = this.sim;
+    const playing = s.state === "play";
+    const steps = this.weatherT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.weatherT));
+    this.weatherT = s.t;
+    const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? s.groundHeight(s.hero.x, s.hero.y) : 0);
+    const type: WeatherType = s.calm || !playing ? "none" : pick.type;
+    const wind = s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : -0.15;
+    for (let i = 0; i < steps; i++) {
+      this.weather.step(type, pick.intensity, wind, this.fb.w, this.fb.h);
+      this.wet = s.weather === "squall" ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
     }
   }
 
@@ -1017,14 +1055,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (sp) this.textC(p.text, sp.x, sp.y, p.color);
     }
 
-    // Rain streaks during a rain squall
-    if (s.weather === "squall" && !s.calm && s.state === "play") {
-      for (let i = 0; i < 22; i++) {
-        const rx = ((i * 67 + s.t * 3) % (this.W + 16)) - 8;
-        const ry = ((i * 43 + s.t * 7) % (this.H + 16)) - 8;
-        this.line(rx, ry, rx - 3, ry + 7, "#8fb8ff", 0.42);
-      }
-    }
   }
 
   private drawHud(cam: Cam3D): void {

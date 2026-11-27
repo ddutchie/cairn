@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
-import { LittleFireRenderer, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
+import { LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES } from "@cairn/shared/arcade/little-fire/sim";
 
 function makeNoopBackend() {
@@ -408,5 +408,15 @@ describe("LittleFireSim", () => {
     dawn.renderer.draw();
     expect(dawn.renderer.fb.lights!.sunDirX).toBeGreaterThan(0.5);
     expect(dl.sunDirX).toBeLessThan(-0.5);
+  });
+});
+
+describe("little-fire weather pick (slice 15)", () => {
+  it("rains in a squall, snows above the snow line, ash drifts in the crags", () => {
+    expect(pickWeather("squall", "woods", 5).type).toBe("rain");
+    expect(pickWeather("squall", "crags", 25).type).toBe("snow");
+    expect(pickWeather("clear", "crags", 10).type).toBe("ash");
+    expect(pickWeather("breeze", "crags", 10).intensity).toBeGreaterThan(pickWeather("clear", "crags", 10).intensity);
+    expect(pickWeather("clear", "woods", 5).type).toBe("none");
   });
 });
