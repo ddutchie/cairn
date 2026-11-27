@@ -8,27 +8,68 @@
 import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
 import { playEvents } from "@app/components/arcade/sound";
 import { findGame } from "./games";
-import { attachWindowTools, bindCanvasInput, hudFor } from "./harness";
+import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
 
 const q = new URLSearchParams(location.search);
 const name = q.get("g") ?? "";
-const W = +(q.get("w") ?? 233), H = +(q.get("h") ?? 320), K = +(q.get("k") ?? 2);
-const hud = hudFor(q.get("duo") === "1");
+const opts = {
+  w: q.get("w") ?? "233",
+  h: q.get("h") ?? "320",
+  k: q.get("k") ?? "2",
+  touch: q.get("touch") === "1",
+  duo: q.get("duo") === "1",
+};
+const params = (): URLSearchParams => {
+  const p = new URLSearchParams({ g: name, w: opts.w, h: opts.h, k: opts.k });
+  if (opts.touch) p.set("touch", "1");
+  if (opts.duo) p.set("duo", "1");
+  return p;
+};
+let W = +opts.w, H = +opts.h, K = +opts.k;
+const hud = hudFor(opts.duo);
 const canvas = document.getElementById("c") as HTMLCanvasElement;
 canvas.width = W;
 canvas.height = H;
 canvas.style.width = W * K + "px";
 canvas.style.height = H * K + "px";
 const game = findGame(name);
-const touch = q.get("touch") === "1";
+const touch = opts.touch;
 const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data() });
 const ren = new game.Ren(createCanvasBackend(canvas), sim);
 
 const home = document.getElementById("home") as HTMLAnchorElement;
-const back = new URLSearchParams(q);
-back.delete("g");
-home.href = back.toString() ? `./?${back}` : "./";
+const optsEl = document.getElementById("opts")!;
+const syncHomeLink = () => {
+  const back = params();
+  back.delete("g");
+  home.href = back.toString() ? `./?${back}` : "./";
+};
+syncHomeLink();
 home.hidden = false;
+
+const applyCanvasCss = () => {
+  canvas.style.width = W * K + "px";
+  canvas.style.height = H * K + "px";
+};
+
+// Size/zoom/Duo cut-out apply live (resize keeps the run); touch input is a
+// constructor arg, so it reloads with the new params instead.
+mountToolbar(
+  optsEl,
+  opts,
+  () => {
+    W = +opts.w;
+    H = +opts.h;
+    K = +opts.k;
+    history.replaceState(null, "", `?${params()}`);
+    applyCanvasCss();
+    ren.resize(W, H, hudFor(opts.duo));
+    syncHomeLink();
+  },
+  () => {
+    location.search = `?${params()}`;
+  },
+);
 
 attachWindowTools(() => sim, () => ren);
 const win = window as any;

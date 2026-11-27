@@ -6,6 +6,71 @@ export function hudFor(duo: boolean): PixelHud {
   return duo ? { ...NO_HUD, top: 6, right: 28, topLeft: 10, topRight: 30, bottomLeft: 10, bottomRight: 30 } : NO_HUD;
 }
 
+/** Viewport presets shared by the menu and game pages. */
+export const HARNESS_SIZES: [string, string][] = [
+  ["233x320", "Duo folded (233×320)"],
+  ["320x320", "Duo unfolded (320×320)"],
+  ["440x320", "Desktop wide (440×320)"],
+];
+
+export interface HarnessOpts {
+  w: string;
+  h: string;
+  k: string;
+  touch: boolean;
+  duo: boolean;
+}
+
+/**
+ * Mount the Size/Zoom/Touch/Duo toolbar into `optsEl`, wiring changes to
+ * `onLayout` (size, zoom or Duo cut-out: resize in place, keep state) and
+ * `onInputMode` (touch toggles need a fresh sim, so callers rebuild/reload).
+ */
+export function mountToolbar(
+  optsEl: HTMLElement,
+  opts: HarnessOpts,
+  onLayout: () => void,
+  onInputMode: () => void,
+): void {
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...kids);
+    return node;
+  };
+  const size = el("select", {}, ...HARNESS_SIZES.map(([value, label]) => el("option", { value }, label)));
+  const current = `${opts.w}x${opts.h}`;
+  if (!HARNESS_SIZES.some(([v]) => v === current)) size.append(el("option", { value: current }, current.replace("x", "×")));
+  size.value = current;
+  size.onchange = () => {
+    [opts.w, opts.h] = size.value.split("x");
+    onLayout();
+  };
+
+  const zoom = el("select", {}, ...["1", "2", "3", "4"].map((value) => el("option", { value }, `${value}×`)));
+  zoom.value = opts.k;
+  zoom.onchange = () => {
+    opts.k = zoom.value;
+    onLayout();
+  };
+
+  const check = (key: "touch" | "duo", label: string, onChange: () => void) => {
+    const box = el("input", { type: "checkbox", checked: opts[key] });
+    box.onchange = () => {
+      opts[key] = box.checked;
+      onChange();
+    };
+    return el("label", {}, box, label);
+  };
+
+  optsEl.append(
+    el("label", {}, "Size", size),
+    el("label", {}, "Zoom", zoom),
+    check("touch", "Touch input", onInputMode),
+    check("duo", "Duo cut-out", onLayout),
+  );
+  optsEl.hidden = false;
+}
+
 /** Expose `sim`, `ren`, `paused`, `measure(n)` and `calls()` on `window` for console inspection. */
 export function attachWindowTools(getSim: () => any, getRen: () => any): void {
   const win = window as any;

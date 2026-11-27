@@ -8,7 +8,7 @@ npm run arcade:play
 
 It serves `http://localhost:4179` (pass another port as `npm run arcade:play -- 4200` or `PORT=4200`). esbuild rebuilds the page script and everything it imports on each page load, so **refresh the page after an edit**. In the Claude desktop app the `arcade-play` entry in `.claude/launch.json` starts the same server in the browser pane.
 
-The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` + `menu-render.ts`) on the canvas with pickers above it for size (`233×320` Duo folded, `320×320` Duo unfolded, `440×320` Desktop wide), zoom, touch input and the Duo cut-out. "← All games" on a game page returns to the menu with those same options intact.
+The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` + `menu-render.ts`) on the canvas with pickers above it for size (`233×320` Duo folded, `320×320` Duo unfolded, `440×320` Desktop wide), zoom, touch input and the Duo cut-out. The same pickers sit above every game page too, so options can change without going back — size, zoom and the cut-out apply live without losing the run, while touch input reloads the page (it is a constructor arg). "← All games" on a game page returns to the menu with those same options intact.
 
 ## URL parameters
 

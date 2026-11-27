@@ -6,13 +6,7 @@ import { ArcadeMenu, type ArcadeGameId } from "@cairn/shared/arcade/menu";
 import { ArcadeRenderer } from "@cairn/shared/arcade/menu-render";
 import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
 import { playEvents } from "@app/components/arcade/sound";
-import { attachWindowTools, bindCanvasInput, hudFor } from "./harness";
-
-const SIZES: [string, string][] = [
-  ["233x320", "Duo folded (233×320)"],
-  ["320x320", "Duo unfolded (320×320)"],
-  ["440x320", "Desktop wide (440×320)"],
-];
+import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
 
 export function showHome(): void {
   const q = new URLSearchParams(location.search);
@@ -26,12 +20,6 @@ export function showHome(): void {
   let W = +opts.w;
   let H = +opts.h;
   let K = +opts.k;
-
-  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]) => {
-    const node = Object.assign(document.createElement(tag), props);
-    node.append(...kids);
-    return node;
-  };
 
   const params = (): URLSearchParams => {
     const p = new URLSearchParams({ w: opts.w, h: opts.h, k: opts.k });
@@ -96,37 +84,7 @@ export function showHome(): void {
     applyCanvasCss();
   };
 
-  const size = el("select", {}, ...SIZES.map(([value, label]) => el("option", { value }, label)));
-  const current = `${opts.w}x${opts.h}`;
-  if (!SIZES.some(([v]) => v === current)) size.append(el("option", { value: current }, current.replace("x", "×")));
-  size.value = current;
-  size.onchange = () => {
-    [opts.w, opts.h] = size.value.split("x");
-    syncLayout();
-  };
-
-  const zoom = el("select", {}, ...["1", "2", "3", "4"].map((value) => el("option", { value }, `${value}×`)));
-  zoom.value = opts.k;
-  zoom.onchange = () => {
-    opts.k = zoom.value;
-    syncLayout();
-  };
-
-  const check = (key: "touch" | "duo", label: string, onChange: () => void) => {
-    const box = el("input", { type: "checkbox", checked: opts[key] });
-    box.onchange = () => {
-      opts[key] = box.checked;
-      onChange();
-    };
-    return el("label", {}, box, label);
-  };
-
-  optsEl.append(
-    el("label", {}, "Size", size),
-    el("label", {}, "Zoom", zoom),
-    check("touch", "Touch input", rebuildForInputMode),
-    check("duo", "Duo cut-out", syncLayout),
-  );
+  mountToolbar(optsEl, opts, syncLayout, rebuildForInputMode);
 
   attachWindowTools(() => menu, () => ren);
   bindCanvasInput(canvas, {
