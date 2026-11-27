@@ -49,7 +49,7 @@ out vec4 oCol;
 void main() { oCol = vec4(vCol, 1.0); }
 `;
 
-function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
+function compile(gl: SpikeGL, type: GLenum, src: string): GLShader {
   const sh = gl.createShader(type)!;
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
@@ -60,7 +60,7 @@ function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLSh
 }
 
 /** Linked program; fragment precision falls back to mediump when highp is absent. */
-export function spikeProgram(gl: WebGL2RenderingContext): WebGLProgram {
+export function spikeProgram(gl: SpikeGL): GLProgram {
   const prog = gl.createProgram()!;
   gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, SPIKE_VS));
   const high = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
@@ -72,6 +72,8 @@ export function spikeProgram(gl: WebGL2RenderingContext): WebGLProgram {
   return prog;
 }
 
+import type { GLBuffer, GLenum, GLProgram, GLShader, GLUniformLocation, SpikeGL } from "./gl-types";
+
 export interface CamUniforms {
   eye: [number, number, number];
   right: [number, number, number];
@@ -82,8 +84,8 @@ export interface CamUniforms {
 
 /** Upload soup once; draws the whole static scene in one drawArrays call. */
 export function drawSoup(
-  gl: WebGL2RenderingContext,
-  prog: WebGLProgram,
+  gl: SpikeGL,
+  prog: GLProgram,
   cam: CamUniforms,
   pos: Float32Array,
   col: Uint8Array,
@@ -105,7 +107,7 @@ export function drawSoup(
   gl.enableVertexAttribArray(aCol);
   gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0);
 
-  const u = (n: string): WebGLUniformLocation | null => gl.getUniformLocation(prog, n);
+  const u = (n: string): GLUniformLocation | null => gl.getUniformLocation(prog, n);
   gl.useProgram(prog);
   gl.uniform3f(u("uEye"), ...cam.eye);
   gl.uniform3f(u("uRight"), ...cam.right);
@@ -128,7 +130,7 @@ export function drawSoup(
 }
 
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
-export function readSoupPixels(gl: WebGL2RenderingContext, w: number, h: number): Uint8Array {
+export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
   const raw = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
   const out = new Uint8Array(w * h * 4);
