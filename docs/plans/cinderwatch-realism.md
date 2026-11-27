@@ -115,6 +115,7 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] **Call: wind instead.** Pines bend with the phase (`TG_WIND`: calm −0.6 … squall −3) through the slice 16 sway, with per-vertex weights from the flora kit.
 - [x] **Call: trees by altitude.** The slice 19 flora with baked shade (`getFlora(true)`): tiered pines up high, broadleaf through the forest belt (45%), willows on the shore. Placement is unchanged (notes still grow pines).
 - [x] **Call: set dressing.** Dune grass across the shore and forest (it sways) and sparse stone cairns up high, via `propMesh(kind, v, baked)`. Render-only and off the trail. Bench 13.6 → 13.8 ms.
+- [x] **Wayfinder island stage (2026-11-26):** kept the baked lighting, and added the round-2 kit on top. That's a colour grade per biome (`STAGE_GRADE`, moonlit `LOST_GRADE`), snow on tundra and ash and embers on volcano through `WeatherFx` (rain stays the sea renderer's storm overlay), bloom and vignette following the Visual effects settings, and wind sway on trees, bushes and tufts (`STAGE_WIND`, doubled with a storm near). The volcano's mossy band is dusted with ash on the stage. Bench 14.3 → 15.8 ms.
 - [x] Wayfinder island stage: evaluated, NOT porting the forward rig. Its scrolling `IslandBake` (per-island sun side, baked N·L grids) is load-bearing for perf, and the fixed per-island sun side is a deliberate feature.
 
 ## Slice 9 — PBR-lite: emissive + sun specular (done)

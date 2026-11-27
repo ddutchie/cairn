@@ -14,7 +14,10 @@
  * captain's shoulder over `LANDING_FRAMES`.
  */
 
+import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { lerpHex } from "../pixel/kinds";
+import { PostFx, type PostGrade } from "../pixel/post";
+import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { INK } from "../pixel/painter";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, worldToCam, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { BIOMES, fbm, hash2, rgb, type BiomeName } from "../pixel/terrain";
@@ -35,6 +38,20 @@ export const STAGE_SKY: Record<BiomeName, [string, string, string, string]> = {
 export const STAGE_FLOOR: Record<BiomeName, [number, number]> = { tropic: [1, 0], desert: [0, 2], tundra: [4, 0], volcano: [0, 3] };
 /** Fog colour per biome: sea mist, dust haze, freezing fog, volcanic smoke. */
 export const STAGE_FOG: Record<BiomeName, string> = { tropic: "#cfe6ee", desert: "#e8cfa8", tundra: "#e6eef8", volcano: "#6e5a5a" };
+
+/** Colour grade per biome (realism slices 14/17 on the island stage): lush tropic, sun-baked desert, cold tundra, smouldering volcano. */
+export const STAGE_GRADE: Record<BiomeName, PostGrade> = {
+  tropic: { lift: [0, 0.005, 0.01], gamma: [1, 0.98, 1], gain: [1.02, 1.03, 1], sat: 1.12 },
+  desert: { lift: [0.015, 0.008, 0], gamma: [0.97, 1, 1.05], gain: [1.05, 1.01, 0.94], sat: 1.05 },
+  tundra: { lift: [0.01, 0.015, 0.03], gamma: [1.02, 1, 0.97], gain: [0.97, 1, 1.05], sat: 0.85 },
+  volcano: { lift: [0.02, 0, 0], gamma: [0.94, 1.02, 1.06], gain: [1.08, 0.97, 0.92], sat: 1.1 },
+};
+/** Lost islands are moonlit: cool and drained. */
+const LOST_GRADE: PostGrade = { lift: [0, 0.01, 0.04], gamma: [1.08, 1.04, 0.96], gain: [0.86, 0.9, 1.02], sat: 0.7 };
+/** Weather ashore per biome (rain comes from storms near the boat, drawn by the sea renderer). */
+const STAGE_WEATHER: Record<BiomeName, [WeatherType, number]> = { tropic: ["none", 0], desert: ["none", 0], tundra: ["snow", 0.7], volcano: ["ash", 0.8] };
+/** Wind on trees and grass per biome (sway units); a storm near doubles it. */
+const STAGE_WIND: Record<BiomeName, number> = { tropic: -1.3, desert: -0.6, tundra: -1.1, volcano: -0.7 };
 
 const FOV = 55;
 /** The sea map uses tropic water everywhere; the stage's sea matches it. */
@@ -79,6 +96,8 @@ interface Grid {
 }
 
 interface Prop {
+  /** Wind weight: trees 1, bushes and tufts less, rock 0 (slice 16 sway). */
+  sway?: number;
   mesh: Mesh3D;
   x: number;
   y: number;
@@ -150,6 +169,9 @@ export class IslandStage3D {
   private readonly meshes = new Map<Model, Mesh3D>();
   private readonly tents = new Map<string, Mesh3D>();
   private cam: Cam3D | null = null;
+  private readonly post = new PostFx(4);
+  private readonly weather = new WeatherFx(120, 9);
+  private weatherT = -1;
 
   constructor(private readonly sim: WayfinderSim) {
     this.fb = new Framebuffer3D(1, 1);
@@ -337,6 +359,8 @@ export class IslandStage3D {
           const band = steep && em > 0.08 ? 3 : q < 0.1 ? 0 : q < 0.34 ? 1 : q < 0.6 ? 2 : q < 0.82 ? 3 : 4;
           let c = bands[band][shade];
           if (band === 2 && h < 0.18) c = bands[band][0];
+          // Up close the volcano's mossy band reads as lawn: dust it with ash, patchily.
+          if (biome === "volcano" && band === 1) c = lerpHex(c, bands[0][shade], 0.45 + h * 0.35);
           if (path) {
             const p = bands[STAGE_FLOOR[biome][1]];
             c = path === 2 ? p[Math.min(2, shade + (h < 0.3 ? 0 : 1))] : lerpHex(p[0], INK, 0.2);
@@ -524,10 +548,10 @@ export class IslandStage3D {
         if (ev < 0.05) continue;
         const h = hash2(px, py, is.i * 7 + 1), jx = px + hash2(px, py, 3) - 0.5, jy = py + hash2(px, py, 4) - 0.5;
         const du = dist(jx, jy) * S, yaw = hash2(px, py, 5) * 6.283, sc = 0.85 + hash2(px, py, 11) * 0.4;
-        const at = (mesh: Mesh3D, scale: number) => props.push({ mesh, x: (jx - ox) * S, y: -(jy - oy) * S, z: 0, yaw, scale });
+        const at = (mesh: Mesh3D, scale: number, sway = 0) => props.push({ mesh, x: (jx - ox) * S, y: -(jy - oy) * S, z: 0, yaw, scale, sway });
         if (du < PATH_HALF + 2) continue;
         if (du < PATH_HALF + PATH_BANK) {
-          if (h < 0.35) at(pick(set.tuft, h), sc);
+          if (h < 0.35) at(pick(set.tuft, h), sc, 0.6);
           else if (h < 0.42) at(pick(set.rock, h), sc * 0.5);
           continue;
         }
@@ -540,9 +564,9 @@ export class IslandStage3D {
         else if (ev > 0.62) {
           if (h < 0.1) at(pick(set.rock, h * 10), sc * 1.2);
         } else if (ev < 0.17) {
-          if (h < 0.025 + density * 0.9) at(pick(set.low, h * 13), sc);
-        } else if (h < 0.025 + density) at(pick(set.mid, h * 17), sc);
-        else if (h < 0.025 + density * 1.7) at(pick(set.bush, h * 19), sc);
+          if (h < 0.025 + density * 0.9) at(pick(set.low, h * 13), sc, 1);
+        } else if (h < 0.025 + density) at(pick(set.mid, h * 17), sc, 1);
+        else if (h < 0.025 + density * 1.7) at(pick(set.bush, h * 19), sc, 0.5);
       }
     }
     const bake: IslandBake = { key, S, ox, oy, path, fine, coarse, tx, ty, tlen, stepLen, props, beach: [], sun };
@@ -578,7 +602,7 @@ export class IslandStage3D {
    * Draw the stage into `fb` and return where the 2D overlays go. `horizon`
    * is the screen row the horizon should sit on (below the step card).
    */
-  render(e: Expedition, horizon: number, shake: { x: number; y: number }): StageAnchors {
+  render(e: Expedition, horizon: number, shake: { x: number; y: number }, stormy = false): StageAnchors {
     const sim = this.sim, fb = this.fb, W = this.W, H = this.H, t = sim.t;
     const b = this.bakeIsland(e), S = b.S;
     const sky = STAGE_SKY[e.biome], fogHex = lerpHex(sky[1], STAGE_FOG[e.biome], 0.5);
@@ -633,6 +657,7 @@ export class IslandStage3D {
     fb.fogR = hr;
     fb.fogG = hg;
     fb.fogB = hb;
+    this.post.setGrade(fb, e.mood === "lost" ? LOST_GRADE : STAGE_GRADE[e.biome]);
     fb.fogStart = land < 1 ? 1e9 : 340;
     fb.fogEnd = land < 1 ? 2e9 : 1150;
     if (land < 1 && land > 0.7) {
@@ -647,6 +672,8 @@ export class IslandStage3D {
     this.drawGrid(cam, b.fine, b, 1e9);
     this.drawGrid(cam, b.path, b, 1e9);
 
+    // Wind (slice 16): trees bend, tufts flutter; harder with a storm near. Off in calm.
+    const wind = sim.calm || land < 1 ? 0 : STAGE_WIND[e.biome] * (stormy ? 2 : 1);
     // Scenery, nearest first is not needed: the Z-buffer sorts it.
     // Pick each prop's detail by its size on screen: skip specks, the coarse mesh until it's close.
     for (const p of b.props) {
@@ -655,7 +682,14 @@ export class IslandStage3D {
       const px = (rad * cam.focal) / Math.max(1, depth);
       if (px < PROP_MIN_PX) continue;
       const mesh = p.mesh.lod && px < PROP_FULL_PX ? p.mesh.lod : p.mesh;
+      if (p.sway && wind) {
+        const gust = 0.6 + 0.4 * Math.sin(t * 0.035 + p.x * 0.012 + p.y * 0.008);
+        fb.swayX = wind * p.sway * (gust + 0.15 * Math.sin(t * 0.21 + p.x));
+        fb.swayY = fb.swayX * 0.35;
+        fb.swayH = (mesh.cz + mesh.rad) * p.scale;
+      }
       fb.drawMesh(cam, mesh, p.x, p.y, p.z, p.yaw, p.scale);
+      fb.swayX = fb.swayY = 0;
     }
 
     // The ship at anchor, and the rowboat pulled up on the beach.
@@ -690,6 +724,16 @@ export class IslandStage3D {
     const day = Math.max(0, Math.min(1, sim.clock / DAY_FRAMES));
     const sd = { x: b.sun * 0.8 - cap.dx * 0.2, y: 0.6 };
     anchors.sun = this.project(cap.x + sd.x * 4000, cap.y + sd.y * 4000, capZ + 4000 * (0.32 - day * 0.18));
+
+    // Weather into the framebuffer (snow on the tundra, ash and embers off the
+    // volcano), then bloom, grade and vignette, as in the other 3D games.
+    const fx = arcadeFx();
+    const [wt, wi] = STAGE_WEATHER[e.biome];
+    const steps = this.weatherT < 0 ? 1 : Math.min(4, Math.max(0, t - this.weatherT));
+    this.weatherT = t;
+    for (let i = 0; i < steps; i++) this.weather.step(land < 1 || sim.calm || !fx.weather ? "none" : wt, wi, -0.5, fb.w, fb.h);
+    this.weather.draw(fb);
+    this.post.apply(fb, { bloom: fx.bloom ? 0.5 : 0, vignette: vignetteFor(e.mood === "lost" ? 1 : 0.7), grain: 0, seed: 0 });
     return anchors;
   }
 

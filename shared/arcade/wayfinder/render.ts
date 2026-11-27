@@ -691,7 +691,7 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const bob = e.walk > 0 ? Math.abs(Math.sin(t * 0.45)) * 1.2 : 0;
     const shake = s.shake > 0 && !s.calm ? s.shake : 0;
     this.stage.resize(W, H);
-    const a = this.stage.render(e, L.horizon, { x: shake ? this.rng(-shake, shake) * 0.8 : 0, y: (shake ? this.rng(-shake, shake) * 0.5 : 0) + bob });
+    const a = this.stage.render(e, L.horizon, { x: shake ? this.rng(-shake, shake) * 0.8 : 0, y: (shake ? this.rng(-shake, shake) * 0.5 : 0) + bob }, this.stormNear());
     const fb = this.stage.fb;
     this.clear(INK);
     this.blitFB(fb);
