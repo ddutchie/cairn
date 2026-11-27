@@ -15,6 +15,7 @@ import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { WeatherFx } from "../pixel/weather";
+import { bannerMesh } from "../pixel/lowpoly";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { makeModel } from "../pixel/models";
 import { hash2, mulberry32 } from "../pixel/terrain";
@@ -446,6 +447,17 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     };
 
     drawProp(LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y, this.lightMesh, 0, 1, 0, 12);
+    // Pennant on the lantern gallery (slice 20), in the island's colour; it streams harder as the weather builds.
+    if (Math.hypot(LIGHTHOUSE_POS.x - s.wick.x, LIGHTHOUSE_POS.y - s.wick.y) <= PROP_RANGE) {
+      const pz = this.groundZ(LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y) + 52; // on the lantern roof
+      if (!s.calm) {
+        const gust = s.phase === "squall" ? 3.4 : s.phase === "wind" ? 2.6 : s.phase === "ebb" ? 1.2 : 0.7;
+        fb.swayX = gust * (0.75 + 0.25 * Math.sin(s.t * 0.31));
+        fb.swayY = gust * 0.4 * Math.sin(s.t * 0.23);
+      }
+      fb.drawMesh(cam, bannerMesh(s.islandAccent), LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y, pz, Math.atan2(-(cam.ex - LIGHTHOUSE_POS.x), cam.ey - LIGHTHOUSE_POS.y) + 0.45, 0.8, propTint);
+      fb.swayX = fb.swayY = 0;
+    }
     if (s.lampCrank >= 3 || s.beaconHeld) {
       const lh = this.sim.island.heightAt(LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y) * H_SCALE + 44;
       const ba = s.t * 0.03;

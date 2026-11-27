@@ -25,7 +25,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 17 | Adopt post + weather in Powder Run and Tideglass | done |
 | 18 | `LowPoly` mesh kit upgrades: `seg` (tapered limb between two points), vertex deform hook, centre-to-rim colour falloff, per-vertex sway weights | done |
 | 19 | Procedural flora from the kit: tiered pines with ragged skirts, branching broadleaf, willow with hanging fronds (replaces the oak) | done |
-| 20 | Cloth panels: ragged banners, tent flaps, flags with sway (camps, lighthouse, Powder Run start gate) | todo |
+| 20 | Cloth panels: ragged camp banners (little-fire) + lighthouse pennant (Tideglass) with sway | done |
 | 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | todo |
 
 ## Rearchitecture decision (locked)
@@ -189,10 +189,12 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] Sway now comes from the per-vertex weights (slice 18), so trunks stay rooted and strands swing
 - [x] **Verification**: 4 flora tests (≤ 1.35× the old oak's tris, LOD ≤ 40%, rooted lowest vertex, determinism, species pick), 32/32 little-fire tests, `type-check:all`, bench 18.5 → 17.9 ms (the new trees are slightly cheaper), crags/woods/river screenshot review
 
-### Slice 20 — Cloth panels
-- [ ] `LowPoly.cloth(x0, x1, top, len, nx, ny, col, emblemCol?, rag)`: double-sided grid, ragged bottom rows, emblem cells, sway weight rising toward the hem (cinderwatch `clothPanel`: `(j/ny)^1.3`)
-- [ ] Uses: NPC camp banners in the wanderers' accent colours and the tent door flap (little-fire), a lighthouse pennant (Tideglass), a start-gate banner (Powder Run)
-- [ ] **Verification**: rag determinism, sway pins the top row, screenshots
+### Slice 20 — Cloth panels (done)
+- [x] `LowPoly.cloth(x0, x1, y, top, len, nx, ny, style, { emblem, rag, billow })`: double-sided grid, frayed hem (random cells dropped from the last two rows, every other bottom cell), an emblem band on rows 1–2, a slight belly, sway weight `(drop / len)^1.3` so the top edge stays pinned
+- [x] `bannerMesh(col, emblem)` in the shared kit (pole + crossbar + 4×6 cloth, cached per colour, no LOD since thin cloth vanishes in a by-area LOD)
+- [x] Little-fire: a banner in each wanderer's accent colour at the back-left of their fire, turned three-quarters to the camera and snapping with the day's wind. Tideglass: a pennant in the island's colour on the lantern roof that streams harder from calm to squall
+- [x] Dropped: tent door flap (the tent mesh has no opening to hang it from) and the Powder Run start-gate banner (there is no gate mesh yet)
+- [x] **Verification**: cloth test (hem frays, deterministic, top pinned, hem moves), 133 tests, `type-check:all`, benches unchanged (little-fire 17.9 ms, Tideglass 13.3 ms), screenshots of the pennant and banner (small at phone res)
 
 ### Slice 21 — Part rigs + shatter
 - [ ] `pixel/rig.ts`: a part kit (mesh per part with a pivot), `drawRig(fb, cam, kit, pose)` composing yaw/pitch/roll transforms parent to child (pelvis → torso → head/arms, pelvis → legs). Poses are pure functions: walk (stride, bob, counter-swing), lean, attack arc (wind-up, strike, recover with eased lerps), hit flinch, cast

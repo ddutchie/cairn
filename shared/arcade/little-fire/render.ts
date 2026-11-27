@@ -15,6 +15,7 @@ import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { getFlora, speciesFor } from "./flora";
+import { bannerMesh } from "../pixel/lowpoly";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
@@ -592,6 +593,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // The Wanderer NPC (facing their fire or the hero)
       const bob = Math.abs(Math.sin(s.t * 0.05 + n.x)) * 0.7;
       fb.drawMesh(cam, this.getNpcMesh(n.id, n.accent), n.x, n.y, n.z + bob, -n.yaw + Math.PI, 1, 1.1);
+
+      // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
+      const bx = n.fireX - 20, by = n.fireY + 10; // back-left of the fire, clear of the name label
+      if (!s.calm) {
+        const sw = treeWind(s.weather) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + n.fireX * 0.07));
+        fb.swayX = sw;
+        fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + n.fireY * 0.05);
+      }
+      fb.drawMesh(cam, bannerMesh(n.accent), bx, by, s.groundHeight(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.15, 1);
+      fb.swayX = fb.swayY = 0;
     }
 
     // 2c. Portable Camp Torches planted along forest trails (flames are screen-space billboards)

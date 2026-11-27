@@ -11,7 +11,7 @@
  */
 
 import type { Mesh3D, Tri3D } from "./raster3d";
-import { rgb } from "./terrain";
+import { mulberry32, rgb } from "./terrain";
 
 type V3 = [number, number, number];
 
@@ -231,6 +231,36 @@ export class LowPoly {
     this.tri(root, tip, mr, style, null, true);
   }
 
+  /**
+   * A hanging cloth panel (banner, flag, flap), after cinderwatch's
+   * `clothPanel`: an `nx`×`ny` double-sided grid in the x–z plane at `y`,
+   * from x0..x1, hanging `len` down from `top`. The bottom two rows lose
+   * random cells (`rag`, 0..1) and every other bottom cell, for a frayed hem.
+   * `emblem` colours the inner cells of rows 1–2. Sway weight rises toward the
+   * hem as (row / ny)^1.3, so the top edge stays pinned to its pole.
+   */
+  cloth(x0: number, x1: number, y: number, top: number, len: number, nx: number, ny: number, style: FaceStyle, opts: { emblem?: FaceStyle; rag?: number; billow?: number } = {}): void {
+    const rag = opts.rag ?? 0.4, billow = opts.billow ?? 0.6;
+    const zAt = (j: number) => top - (len * j) / ny;
+    const w = (j: number) => Math.pow(j / ny, 1.3);
+    // A gentle belly so the flat panel catches the light unevenly.
+    const yAt = (i: number, j: number) => y + Math.sin((i / nx) * Math.PI) * billow * w(j) * 2;
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        if (j >= ny - 2 && this.rand() < rag) continue;
+        if (j === ny - 1 && i & 1) continue;
+        const xa = x0 + ((x1 - x0) * i) / nx, xb = x0 + ((x1 - x0) * (i + 1)) / nx;
+        const st = opts.emblem && i >= 1 && i < nx - 1 && j >= 1 && j <= 2 ? opts.emblem : style;
+        const p00: V3 = [xa, yAt(i, j), zAt(j)], p10: V3 = [xb, yAt(i + 1, j), zAt(j)];
+        const p01: V3 = [xa, yAt(i, j + 1), zAt(j + 1)], p11: V3 = [xb, yAt(i + 1, j + 1), zAt(j + 1)];
+        this.shape({ sway: (v) => Math.pow(Math.max(0, Math.min(1, (top - v[2]) / len)), 1.3) }, () => {
+          this.tri(p00, p10, p11, st, null, true);
+          this.tri(p00, p11, p01, st, null, true);
+        });
+      }
+    }
+  }
+
   build(): Mesh3D {
     let z0 = Infinity, z1 = -Infinity;
     for (const t of this.tris) {
@@ -267,3 +297,25 @@ export class LowPoly {
     return mesh;
   }
 }
+
+const bannerCache = new Map<string, Mesh3D>();
+
+/**
+ * A banner (realism slice 20): a leaning pole with a crossbar and a ragged cloth
+ * hanging from it in `col`, with an `emblem` band. Cloth sways, pole rooted.
+ */
+export function bannerMesh(col: string, emblem = "#f2e4c4"): Mesh3D {
+  const key = col + emblem;
+  const hit = bannerCache.get(key);
+  if (hit) return hit;
+  const lp = new LowPoly(mulberry32(77), true);
+  const pole = { c: "#4a3220", vary: 0.04 };
+  lp.seg([0, 0, -1], [0, 0, 30], 0.8, 0.6, 4, pole, { sway: () => 0 });
+  lp.seg([-0.5, 0, 28], [10, 0, 28], 0.45, 0.4, 4, pole, { sway: () => 0 });
+  lp.cloth(0.6, 9.6, 0, 27.6, 15, 4, 6, { c: col, vary: 0.07 }, { emblem: { c: emblem, vary: 0.05 }, rag: 0.4 });
+  const m = lp.build();
+  m.lod = undefined; // thin cloth vanishes in a by-area LOD
+  bannerCache.set(key, m);
+  return m;
+}
+

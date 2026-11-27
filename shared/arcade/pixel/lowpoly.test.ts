@@ -72,3 +72,23 @@ describe("LowPoly kit (slice 18)", () => {
     expect(a.build().tris).toEqual(b.build().tris);
   });
 });
+
+describe("cloth panels (slice 20)", () => {
+  it("pins the top edge and frays the hem deterministically", () => {
+    const make = () => {
+      const lp = new LowPoly(mulberry32(5), true);
+      lp.cloth(0, 8, 0, 20, 12, 4, 6, S, { rag: 0.5 });
+      return lp.build();
+    };
+    const m = make();
+    // Full grid would be 4×6 cells × 2 tris × 2 sides; the hem loses some.
+    expect(m.tris.length).toBeLessThan(4 * 6 * 4);
+    expect(m.tris.length).toBeGreaterThan(4 * 4 * 4);
+    expect(make().tris).toEqual(m.tris);
+    m.tris.forEach((t, i) => [t.az, t.bz, t.cz].forEach((z, k) => {
+      const w = m.sway![i * 3 + k];
+      if (Math.abs(z - 20) < 1e-9) expect(w).toBe(0);
+      if (z < 9) expect(w).toBeGreaterThan(0.7);
+    }));
+  });
+});
