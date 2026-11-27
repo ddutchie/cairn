@@ -26,7 +26,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 18 | `LowPoly` mesh kit upgrades: `seg` (tapered limb between two points), vertex deform hook, centre-to-rim colour falloff, per-vertex sway weights | done |
 | 19 | Procedural flora from the kit: tiered pines with ragged skirts, branching broadleaf, willow with hanging fronds (replaces the oak) | done |
 | 20 | Cloth panels: ragged camp banners (little-fire) + lighthouse pennant (Tideglass) with sway | done |
-| 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | todo |
+| 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | done |
 
 ## Rearchitecture decision (locked)
 
@@ -197,10 +197,11 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] **Verification**: cloth test (hem frays, deterministic, top pinned, hem moves), 133 tests, `type-check:all`, benches unchanged (little-fire 17.9 ms, Tideglass 13.3 ms), screenshots of the pennant and banner (small at phone res)
 
 ### Slice 21 — Part rigs + shatter
-- [ ] `pixel/rig.ts`: a part kit (mesh per part with a pivot), `drawRig(fb, cam, kit, pose)` composing yaw/pitch/roll transforms parent to child (pelvis → torso → head/arms, pelvis → legs). Poses are pure functions: walk (stride, bob, counter-swing), lean, attack arc (wind-up, strike, recover with eased lerps), hit flinch, cast
-- [ ] Little-fire hero (3 classes) and night foes move to rigs built with the kit. The voxel look is kept by building parts from small voxel models
-- [ ] `shatter`: on death, each part becomes a debris piece (velocity from the hit impulse, spin, ground bounce, fade), pooled with a cap. Replaces the death burst particles where it reads better
-- [ ] **Verification**: pose unit tests (walk symmetry, attack returns to rest, child follows parent), debris cap + TTL, tri count, bench, combat screenshots
+- [x] `pixel/rig.ts`: a part kit (mesh per part with a pivot), `drawRig(fb, cam, kit, pose)` composing yaw/pitch/roll transforms parent to child (pelvis → torso → head/arms, pelvis → legs). Poses are pure functions: walk (stride, bob, counter-swing), lean, attack arc (wind-up, strike, recover with eased lerps), hit flinch, cast
+- [x] Little-fire hero (3 classes) and night foes move to rigs built with the kit. The voxel look is kept by building parts from small voxel models
+- [x] `shatter`: on death, each part becomes a debris piece (velocity from the hit impulse, spin, ground bounce, fade), pooled with a cap. Replaces the death burst particles where it reads better
+- [x] **Verification**: pose unit tests (walk symmetry, attack returns to rest, child follows parent), debris cap + TTL, tri count, bench, combat screenshots
+- Landed: `pixel/rig.ts` (`buildRig` splits a voxel model into parts by a classifier, so the voxel look stays; `partTransforms`/`drawRig`; `humanoidPose` walk + eased three-phase attack + flinch; `Debris` capped at 48, ~70–100 tick life). Hero has six parts (torso, legs, head, arms); brute/stalker/imp foes split by per-kind joint heights. Foes that vanish at night near the hero shatter away from them. Cast is the same arm arc. Bench little-fire 17.9 → 18.35 ms.
 
 **Order:** 18 first, since 19–21 all build on it. 19 is the biggest visual win. 20 is small and can ride along with 19. 21 is the largest and riskiest, so do it last and only if the bench holds.
 

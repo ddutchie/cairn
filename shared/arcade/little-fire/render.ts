@@ -16,6 +16,8 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { getFlora, speciesFor } from "./flora";
 import { bannerMesh } from "../pixel/lowpoly";
+import { buildRig, Debris, drawRig, humanoidPose, type HumanoidSlots, type RigKit } from "../pixel/rig";
+import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
@@ -66,6 +68,17 @@ export function sunVisibility(
   }
   return 1;
 }
+
+/** Rig parts for heroes and foes (slice 21): torso is the root; legs hang from the hips. */
+const HERO_PARTS = [
+  { name: "torso", parent: -1, pivot: "bottom" as const },
+  { name: "legL", parent: -1, pivot: "top" as const },
+  { name: "legR", parent: -1, pivot: "top" as const },
+  { name: "head", parent: 0, pivot: "bottom" as const },
+  { name: "armL", parent: 0, pivot: "top" as const },
+  { name: "armR", parent: 0, pivot: { top: 13 } },
+];
+const HERO_SLOTS: Partial<HumanoidSlots> = { torso: 0, legL: 1, legR: 2, head: 3, armL: 4, armR: 5 };
 
 /** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
 export function treeWind(weather: "clear" | "breeze" | "squall"): number {
@@ -148,6 +161,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(140, 7);
+  /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
+  private readonly heroRigs = new Map<HeroClass, RigKit>();
+  private readonly foeRigs = new Map<FoeKind, { kit: RigKit; slots: Partial<HumanoidSlots> }>();
+  private readonly debris = new Debris(48, mulberry32(21));
+  private debrisT = -1;
+  private heroMove = 0;
+  private lastWalk = 0;
+  /** Foes drawn last frame (id → where and how), to shatter the ones that vanish at night. */
+  private liveFoes = new Map<number, { kind: FoeKind; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }>();
   /** Tree id → its species mesh (slice 19), picked once from zone + river distance. */
   private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
@@ -221,6 +243,40 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.heroMeshes.set(key, m);
     }
     return m;
+  }
+
+  private heroRig(cls: HeroClass): RigKit {
+    let k = this.heroRigs.get(cls);
+    if (!k) {
+      // Voxel coords: 11×11×16 centred on x = 5; the weapon sits at x ≥ 8 (right hand).
+      k = buildRig(heroModel(cls, 0), HERO_PARTS, (x, _y, z) => {
+        if (x >= 8 && z >= 5) return 5;
+        if (z < 4) return x < 5 ? 1 : 2;
+        if (z >= 10) return 3;
+        if (x <= 2 && z >= 5) return 4;
+        return 0;
+      }, 1.35);
+      this.heroRigs.set(cls, k);
+    }
+    return k;
+  }
+
+  private foeRig(kind: FoeKind): { kit: RigKit; slots: Partial<HumanoidSlots> } {
+    let r = this.foeRigs.get(kind);
+    if (!r) {
+      const sc = kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : 1.25;
+      // Per kind: centre column, leg height, head height, arm column (|dx|), voxel models in models.ts.
+      const [c, legZ, headZ, armDx] = kind === "brute" ? [6, 3, 11, 4] : kind === "stalker" ? [5, 3, 9, 3] : [4, 2, 7, 0];
+      const kit = buildRig(foeModel(kind), HERO_PARTS, (x, _y, z) => {
+        if (z < legZ) return x < c ? 1 : 2;
+        if (z >= headZ) return 3;
+        if (armDx && Math.abs(x - c) >= armDx) return x < c ? 4 : 5;
+        return 0;
+      }, sc);
+      r = { kit, slots: HERO_SLOTS };
+      this.foeRigs.set(kind, r);
+    }
+    return r;
   }
 
   private getNpcMesh(role: NpcRole, accent: string): Mesh3D {
@@ -698,15 +754,36 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // 6. Night Enemies (foeModel faces -Y in mesh space, so rotate by -e.yaw + Math.PI)
+    const seen = new Map<number, { kind: FoeKind; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }>();
     for (const e of s.enemies) {
       if (e.hp <= 0 || Math.hypot(e.x - cx, e.y - cy) > PROP_RADIUS) continue;
-      const mesh = this.getFoeMesh(e.kind);
-      const bob = Math.abs(Math.sin(s.t * 0.2 + e.id)) * 1.6;
+      const bob = 0;
       // Readability floor scales with the foe's biome darkness; terrain
       // shadow and baked AO apply on top so foes sit in the world light.
       const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;
       const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
-      fb.drawMesh(cam, mesh, e.x, e.y, e.z + bob, -e.yaw + Math.PI, 1, tint, 0, 0, 0, this.sunExposure(e.x, e.y, e.z + bob + 8));
+      // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
+      const fr = this.foeRig(e.kind);
+      const pose = humanoidPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.t * 0.2 + e.id, s.calm ? 0 : 1, -1, e.hitFlash > 0 ? e.hitFlash / 8 : 0);
+      const fyaw = -e.yaw + Math.PI;
+      const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8));
+      seen.set(e.id, { kind: e.kind, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
+    }
+    // A foe gone since last frame at night was killed: it breaks into its parts.
+    if (s.phase !== "day" && s.state === "play") {
+      for (const [id, f] of this.liveFoes) {
+        if (seen.has(id) || !f.xf || s.enemies.some((e) => e.id === id && e.hp > 0)) continue;
+        const dx = f.x - s.hero.x, dy = f.y - s.hero.y, d = Math.hypot(dx, dy) || 1;
+        if (d > 140) continue;
+        this.debris.shatter(this.foeRig(f.kind).kit, f.xf, f.x, f.y, f.z, f.yaw, (dx / d) * 1.4, (dy / d) * 1.4);
+      }
+    }
+    this.liveFoes = seen;
+    {
+      const steps = this.debrisT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.debrisT));
+      this.debrisT = s.t;
+      for (let i = 0; i < steps; i++) this.debris.step((x, y) => s.groundHeight(x, y));
+      this.debris.draw(fb, cam);
     }
 
     // 7. Projectiles (Arrows & Teal Magic Bolts) — emissive, bypass the rig
@@ -734,26 +811,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // 9. Hero Character
     {
       const h = s.hero;
-      const swing = Math.sin(h.walkPhase);
-      const pose: 0 | 1 | 2 = h.swingTimer > 0 ? 2 : Math.abs(swing) < 0.35 ? 0 : swing > 0 ? 1 : 2;
-      const bob = Math.abs(swing) * 1.2;
+      // Moving while the walk phase advances; eased so stops settle.
+      const moving = Math.abs(h.walkPhase - this.lastWalk) > 1e-4 ? 1 : 0;
+      this.lastWalk = h.walkPhase;
+      this.heroMove += (moving - this.heroMove) * 0.25;
+      const bob = 0;
       const tint = h.hurtTimer > 0 && (s.t & 2) ? 2.2 : 1.1 * this.aoAt(h.x, h.y);
       const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
       const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
-      fb.drawMesh(
-        cam,
-        this.getHeroMesh(s.heroClass, pose),
-        h.x + lungeX,
-        h.y + lungeY,
-        h.z + bob,
-        -h.yaw + Math.PI,
-        1,
-        tint,
-        0,
-        0,
-        0,
-        this.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8),
-      );
+      const kit = this.heroRig(s.heroClass);
+      const pose = humanoidPose(kit.parts.length, HERO_SLOTS, h.walkPhase, s.calm ? 0 : this.heroMove, h.swingTimer > 0 ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
+      drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob, -h.yaw + Math.PI, tint, this.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8));
     }
 
     // Weather (slice 15) into the framebuffer, then the post stage (slice 14):
