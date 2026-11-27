@@ -212,6 +212,87 @@ export function litRigFromScene(scene: SpikeScene): LitRig {
   };
 }
 
+/** Persistent lit renderer: uniforms set once, then per frame only re-upload
+ * + draw. The static camp uploads once; the walker re-uploads every frame —
+ * the Phase 2 streaming pattern. */
+export interface LitRenderer {
+  /** Clear color + depth (start of frame). */
+  clear(): void;
+  /** Re-upload a soup into the persistent buffers (no draw). */
+  upload(soup: { pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array }): void;
+  /** Draw the currently uploaded soup. */
+  draw(count: number): void;
+}
+
+export function makeLitRenderer(
+  gl: SpikeGL,
+  cam: CamUniforms,
+  rig: LitRig,
+  clearCol: [number, number, number],
+): LitRenderer {
+  const prog = spikeProgram(gl, true);
+  const u = (n: string): GLUniformLocation | null => gl.getUniformLocation(prog, n);
+  gl.useProgram(prog);
+  gl.uniform3f(u("uEye"), ...cam.eye);
+  gl.uniform3f(u("uRight"), ...cam.right);
+  gl.uniform3f(u("uUp"), ...cam.up);
+  gl.uniform3f(u("uFwd"), ...cam.fwd);
+  gl.uniform1f(u("uFocal"), cam.focal);
+  gl.uniform1f(u("uHw"), cam.hw);
+  gl.uniform1f(u("uHh"), cam.hh);
+  gl.uniform1f(u("uNear"), cam.near);
+  gl.uniform1f(u("uFar"), cam.far);
+  gl.uniform3f(u("uAmbient"), ...rig.ambient);
+  gl.uniform3f(u("uGround"), ...rig.ground);
+  gl.uniform3f(u("uSunDir"), ...rig.sunDir);
+  gl.uniform3f(u("uSunCol"), ...rig.sunCol);
+  gl.uniform1f(u("uHasFill"), rig.hasFill);
+  gl.uniform3f(u("uFillDir"), ...rig.fillDir);
+  gl.uniform3f(u("uFillCol"), ...rig.fillCol);
+  const n = Math.min(8, rig.pts.length);
+  gl.uniform1i(u("uPtCount"), n);
+  for (let i = 0; i < n; i++) {
+    gl.uniform3f(u(`uPtPos[${i}]`), ...rig.pts[i].pos);
+    gl.uniform3f(u(`uPtCol[${i}]`), ...rig.pts[i].col);
+    gl.uniform3f(u(`uPtPrm[${i}]`), ...rig.pts[i].prm);
+  }
+  gl.uniform1f(u("uFogStart"), rig.fogStart);
+  gl.uniform1f(u("uFogEnd"), rig.fogEnd);
+  gl.uniform3f(u("uFogCol"), ...rig.fogCol);
+
+  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LESS);
+
+  const bufs: Record<string, GLBuffer | null> = {};
+  const locs: Record<string, number> = {};
+  for (const name of ["aPos", "aCtr", "aNrm", "aCol"]) {
+    bufs[name] = gl.createBuffer();
+    locs[name] = gl.getAttribLocation(prog, name);
+    gl.enableVertexAttribArray(locs[name]);
+  }
+  const up = (name: string, data: Float32Array): void => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufs[name]);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+    gl.vertexAttribPointer(locs[name], 3, gl.FLOAT, false, 0, 0);
+  };
+  return {
+    clear(): void {
+      gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    },
+    upload(soup: { pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array }): void {
+      up("aPos", soup.pos);
+      up("aCtr", soup.ctr);
+      up("aNrm", soup.nrm);
+      up("aCol", soup.base);
+    },
+    draw(count: number): void {
+      gl.drawArrays(gl.TRIANGLES, 0, count * 3);
+    },
+  };
+}
+
 /** Draw a ShaderSoup with per-tri lighting evaluated in the vertex shader. */
 export function drawLitSoup(
   gl: SpikeGL,

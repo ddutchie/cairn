@@ -11,8 +11,8 @@ import { getFlora } from "../pixel/flora";
 import { LowPoly } from "../pixel/lowpoly";
 import { mulberry32 } from "../pixel/terrain";
 import type { Cam3D, LightRig, Mesh3D } from "../pixel/raster3d";
-import { makeCam3D } from "../pixel/raster3d";
-import { buildFirePitMesh, buildTentMesh } from "../little-fire/models";
+import { makeCam3D, meshFromModel } from "../pixel/raster3d";
+import { buildFirePitMesh, buildTentMesh, heroModel } from "../little-fire/models";
 
 export interface Placement {
   mesh: Mesh3D;
@@ -100,5 +100,36 @@ export function buildSpikeScene(): SpikeScene {
       { mesh: flora.broadleaf[1], tx: 68, ty: -55, tz: 0 },
       { mesh: flora.pine[2], tx: -125, ty: 45, tz: 0 },
     ],
+  };
+}
+
+/** Circling mage: the dynamic spike. Rigid walk (pose swap + orbit), the
+ * streaming-upload path Phase 2 needs for every rig. Deterministic in t. */
+export interface WalkerPose {
+  mesh: Mesh3D;
+  tx: number; ty: number; tz: number;
+  yaw: number;
+}
+
+const walkerCache: { meshes?: Mesh3D[] } = {};
+
+function getWalkerMeshes(): Mesh3D[] {
+  if (!walkerCache.meshes) {
+    walkerCache.meshes = [0, 1, 2].map((p) => meshFromModel(heroModel("magic", p as 0 | 1 | 2)));
+  }
+  return walkerCache.meshes;
+}
+
+/** Mage orbits the fire pit (radius 55) on a 3-frame walk cycle. t = ticks. */
+export function walkerPose(t: number): WalkerPose {
+  const meshes = getWalkerMeshes();
+  const a = t * 0.03;
+  const fireX = 30, fireY = 20;
+  return {
+    mesh: meshes[Math.floor(t / 6) % 3],
+    tx: fireX + Math.cos(a) * 55,
+    ty: fireY + Math.sin(a) * 55,
+    tz: 0,
+    yaw: -a,
   };
 }

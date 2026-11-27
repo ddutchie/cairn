@@ -1,16 +1,21 @@
 /**
- * GPU spike standalone (phone WebView bundle): the static camp, lit in-shader,
- * redrawn every animation frame with a frame-time readout. No harness chrome,
- * no CPU reference — the Duo screen IS the blind test.
+ * GPU spike standalone (phone WebView bundle): the static camp plus a mage
+ * circling the fire, lit in-shader, redrawn every animation frame with a
+ * frame-time readout. No harness chrome, no CPU reference — the Duo screen
+ * IS the blind test, and the ms number is the streaming-upload cost.
  */
 
-import { bakeShaderSoup } from "@cairn/shared/arcade/gpu/bake";
+import { bakeShaderSoup, bakeWalkerSoup, drawCpuReference } from "@cairn/shared/arcade/gpu/bake";
 import { buildSpikeScene } from "@cairn/shared/arcade/gpu/scene";
-import { drawLitSoup, litRigFromScene, spikeProgram } from "@cairn/shared/arcade/gpu/shaders";
+import { drawSoup, litRigFromScene, makeLitRenderer, spikeProgram } from "@cairn/shared/arcade/gpu/shaders";
+
+void drawCpuReference;
+void drawSoup;
+void spikeProgram;
 
 const scene = buildSpikeScene();
 const { W, H } = scene;
-const soup = bakeShaderSoup(scene);
+const staticSoup = bakeShaderSoup(scene);
 const rig = litRigFromScene(scene);
 const cam = scene.cam;
 const camU = {
@@ -44,18 +49,26 @@ const gl = canvas.getContext("webgl2", { antialias: false });
 if (!gl) {
   stats.textContent = "no webgl2 on this device";
 } else {
-  const prog = spikeProgram(gl, true);
+  const ren = makeLitRenderer(gl, camU, rig, bg);
   let ema = 0;
   let frames = 0;
+  let t = 0;
   const frame = () => {
     const t0 = performance.now();
-    drawLitSoup(gl, prog, camU, soup, rig, bg);
+    const walk = bakeWalkerSoup(scene, t);
+    ren.clear();
+    ren.upload(staticSoup);
+    ren.draw(staticSoup.triCount);
+    ren.upload(walk);
+    ren.draw(walk.triCount);
     const dt = performance.now() - t0;
     ema = frames === 0 ? dt : ema * 0.95 + dt * 0.05;
     frames++;
+    t++;
     if (frames % 30 === 0) {
       stats.textContent =
-        `gpu-spike ${W}×${H} · ${soup.triCount} tris · frame ${ema.toFixed(2)} ms (drawLitSoup, device GPU)`;
+        `gpu-spike ${W}×${H} · static ${staticSoup.triCount} + walker ${walk.triCount} tris · ` +
+        `frame ${ema.toFixed(2)} ms (bake + upload + 2 draws, device GPU)`;
     }
     requestAnimationFrame(frame);
   };

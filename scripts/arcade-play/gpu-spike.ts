@@ -4,13 +4,14 @@
  * Refresh after edits; poke via `window.spike`.
  */
 
-import { bakeScene, bakeShaderSoup, drawCpuReference } from "@cairn/shared/arcade/gpu/bake";
+import { bakeScene, bakeShaderSoup, bakeWalkerSoup, drawCpuReference } from "@cairn/shared/arcade/gpu/bake";
 import { buildSpikeScene } from "@cairn/shared/arcade/gpu/scene";
 import { diffCpuGpu } from "@cairn/shared/arcade/gpu/compare";
 import {
   drawLitSoup,
   drawSoup,
   litRigFromScene,
+  makeLitRenderer,
   readSoupPixels,
   spikeProgram,
 } from "@cairn/shared/arcade/gpu/shaders";
@@ -118,4 +119,70 @@ if (!gl || !gl2) {
     `gpu lit: ${litMs.toFixed(1)} ms · mean ${dl.meanAbs.toFixed(3)} · p95 ${dl.p95.toFixed(2)} · >4 ${dl.pctGt4.toFixed(2)}%\n` +
     `lit worst: (${dl.worst.x}, ${dl.worst.y}) err ${dl.worst.err.toFixed(1)}`;
   (window as any).spike = { scene, soup, lit, diff: d, litDiff: dl, cpuMs, gpuMs, litMs };
+
+  // Dynamic row: the walker orbits the fire (pose swap + rigid transform per
+  // tick). CPU redraws everything through drawMesh; the GPU re-uploads only
+  // the walker soup and draws static + walker. Rolling 30-frame means.
+  const dynLabel = document.createElement("div");
+  dynLabel.textContent = "dynamic: mage orbit (click either canvas to pause)";
+  document.body.appendChild(dynLabel);
+  const dynWrap = document.createElement("div");
+  dynWrap.style.cssText = "display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap";
+  const cpuDyn = document.createElement("canvas");
+  const gpuDyn = document.createElement("canvas");
+  for (const c of [cpuDyn, gpuDyn]) {
+    c.width = W; c.height = H;
+    c.style.width = W * 2 + "px"; c.style.height = H * 2 + "px";
+    dynWrap.appendChild(c);
+    c.onclick = () => { dyn.paused = !dyn.paused; };
+  }
+  document.body.appendChild(dynWrap);
+  const dynStats = document.createElement("pre");
+  document.body.appendChild(dynStats);
+  const dynCtx = cpuDyn.getContext("2d")!;
+  const gl3 = gpuDyn.getContext("webgl2", { antialias: false })!;
+  const dynRen = makeLitRenderer(gl3, camU, rig, bg);
+  dynRen.upload(lit);
+  const scratchDyn = document.createElement("canvas");
+  scratchDyn.width = W; scratchDyn.height = H;
+  scratchDyn.style.cssText = cpuDyn.style.cssText;
+  const dyn = { paused: false, t: 0, bakeMs: 0, drawMs: 0, diffMean: 0, diffWorst: 0, n: 0 };
+  (window as any).spikeDyn = dyn;
+  let last = performance.now();
+  const step = () => {
+    requestAnimationFrame(step);
+    if (dyn.paused) { last = performance.now(); return; }
+    const now = performance.now();
+    // Advance ~1 tick per 100 ms so the orbit reads at a glance.
+    dyn.t += Math.max(1, Math.round((now - last) / 100));
+    last = now;
+    const b0 = performance.now();
+    const fbd = drawCpuReference(scene, dyn.t);
+    const walk = bakeWalkerSoup(scene, dyn.t);
+    const bakeMs = performance.now() - b0;
+    const r0 = performance.now();
+    dynRen.clear();
+    dynRen.upload(lit);
+    dynRen.draw(lit.triCount);
+    dynRen.upload(walk);
+    dynRen.draw(walk.triCount);
+    const drawMs = performance.now() - r0;
+    dynCtx.putImageData(new ImageData(new Uint8ClampedArray(fbd.rgba), W, H), 0, 0);
+    const pxd = readSoupPixels(gl3, W, H);
+    const dd = diffCpuGpu(fbd.buf32, pxd, W, H);
+    dyn.n++;
+    dyn.bakeMs += (bakeMs - dyn.bakeMs) / Math.min(dyn.n, 30);
+    dyn.drawMs += (drawMs - dyn.drawMs) / Math.min(dyn.n, 30);
+    dyn.diffMean += (dd.meanAbs - dyn.diffMean) / Math.min(dyn.n, 30);
+    dyn.diffWorst = Math.max(dyn.diffWorst * 0.98, dd.meanAbs);
+    if (dyn.n % 15 === 0) {
+      scratchDyn.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(pxd), W, H), 0, 0);
+      if (scratchDyn.parentElement !== dynWrap) dynWrap.replaceChild(scratchDyn, gpuDyn);
+      dynStats.textContent =
+        `t=${dyn.t} walker ${walk.triCount} tris · cpu full redraw + bake ${dyn.bakeMs.toFixed(1)} ms · ` +
+        `gpu upload + 2 draws ${dyn.drawMs.toFixed(1)} ms\n` +
+        `rolling diff mean ${dyn.diffMean.toFixed(3)} luma · recent worst-mean ${dyn.diffWorst.toFixed(2)}`;
+    }
+  };
+  requestAnimationFrame(step);
 }

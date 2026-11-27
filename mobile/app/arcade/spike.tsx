@@ -4,10 +4,11 @@ import { GPU_SPIKE_HTML } from "@/webview-assets/gpu-spike-assets";
 
 /**
  * GPU spike, on-device edition (spike-only screen, not a user feature).
- * Full-screen route like the arcade games (Close in the toolbar, no modal
- * chrome). Renders the static camp through in-shader lighting on the Duo's
- * GPU via WKWebView, with a live frame-time readout. Reached from
- * Settings → Data while the spike is active; remove with the spike.
+ * Lives under the arcade routes so it presents exactly like the games
+ * (transparentModal over full screen — Duo fold-safe). Renders the static
+ * camp through in-shader lighting on the Duo's GPU via WKWebView, with a
+ * live frame-time readout. Reached from Settings → Data while the spike is
+ * active; remove with the spike.
  */
 export default function GpuSpikeScreen() {
   return (

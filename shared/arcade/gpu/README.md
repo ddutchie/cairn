@@ -68,6 +68,13 @@ tile, then framebuffer) while the shader rounds once. f32-vs-f64 is invisible
 at 8-bit output. Worst pixel is the same tent-door edge. Projection, depth
 *and* lighting stories hold; the remaining risk is the device GPU, not math.
 
+Update 2026-11-28 — dynamic (mage orbiting the fire: pose swap + rigid
+transform per tick, rebaked + re-uploaded every frame, static camp resident):
+rolling diff mean **0.02 luma** in the harness. The streaming pattern —
+persistent buffers, uniforms set once, per-frame upload + draw — matches at
+the same epsilon as static geometry. (The spike re-uploads static each frame
+too — honest worst-case; Phase 2 keeps static resident.)
+
 On-device (Duo, Release, `expo run:ios`): **drawLitSoup 0.03–0.23 ms/frame**
 for 685 static tris vs ~30 ms CPU interpreter frame on night 8 — three
 orders of magnitude of headroom on raw raster cost. Look verdict: Gerard's

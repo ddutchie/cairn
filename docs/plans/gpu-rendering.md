@@ -70,6 +70,9 @@ three.js, phone via WebView instead of expo-gl, lighting baked instead of
 uniformed (see README for why). Next: Gerard's blind comparison, then shader
 `litAt` + WebView-on-Duo. Update 2026-11-27: in-shader lighting measures mean
 0.03 luma in the harness — the remaining risk is the device GPU, not the math.
+Update 2026-11-28: dynamic spike (orbiting mage, streaming upload) holds 0.02
+luma rolling in the harness; Duo page animates the same walker with a live
+frame-ms readout.
 
 **Phase 2 — Shared GPU scene library.** Chunked static geometry (one upload per
 world version), dynamic rig path (CPU pose → small streaming vertex buffers;

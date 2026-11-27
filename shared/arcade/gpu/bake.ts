@@ -10,7 +10,8 @@
  */
 
 import { Framebuffer3D, type LitRGB } from "../pixel/raster3d";
-import type { SpikeScene } from "./scene";
+import type { SpikeScene, WalkerPose } from "./scene";
+import { walkerPose } from "./scene";
 
 export interface Soup {
   /** World-space positions, 3 verts per tri. */
@@ -176,7 +177,7 @@ export function bakeShaderSoup(scene: SpikeScene): ShaderSoup {
 }
 
 /** CPU reference: the real drawMesh path (no grade/glow/mist, same as bake). */
-export function drawCpuReference(scene: SpikeScene): Framebuffer3D {
+export function drawCpuReference(scene: SpikeScene, t?: number): Framebuffer3D {
   const fb = new Framebuffer3D(scene.W, scene.H);
   fb.setLights(scene.rig);
   fb.fogStart = scene.fogStart;
@@ -190,5 +191,42 @@ export function drawCpuReference(scene: SpikeScene): Framebuffer3D {
   for (const p of scene.placements) {
     fb.drawMesh(scene.cam, p.mesh, p.tx, p.ty, p.tz, p.yaw ?? 0, p.scale ?? 1, p.tint ?? 1);
   }
+  if (t !== undefined) {
+    const w = walkerPose(t);
+    fb.drawMesh(scene.cam, w.mesh, w.tx, w.ty, w.tz, w.yaw, 1, 1);
+  }
   return fb;
+}
+
+/** Walker-only soup for tick t (streaming path: rebaked + re-uploaded per frame). */
+export function bakeWalkerSoup(scene: SpikeScene, t: number): ShaderSoup {
+  const w: WalkerPose = walkerPose(t);
+  const pseudo: SpikeScene = {
+    ...scene,
+    placements: [{ mesh: w.mesh, tx: w.tx, ty: w.ty, tz: w.tz, yaw: w.yaw }],
+  };
+  let total = 0;
+  for (const p of pseudo.placements) total += p.mesh.tris.length;
+  const pos = new Float32Array(total * 9);
+  const ctr = new Float32Array(total * 9);
+  const nrm = new Float32Array(total * 9);
+  const base = new Float32Array(total * 9);
+  let n = 0;
+  const dropped = eachKeptTri(pseudo, (kt) => {
+    const vo = n * 9;
+    pos[vo] = kt.ax; pos[vo + 1] = kt.ay; pos[vo + 2] = kt.az;
+    pos[vo + 3] = kt.bx; pos[vo + 4] = kt.by; pos[vo + 5] = kt.bz;
+    pos[vo + 6] = kt.cx; pos[vo + 7] = kt.cy; pos[vo + 8] = kt.cz;
+    for (let k = 0; k < 3; k++) {
+      ctr[vo + k * 3] = kt.mx; ctr[vo + k * 3 + 1] = kt.my; ctr[vo + k * 3 + 2] = kt.mz;
+      nrm[vo + k * 3] = kt.nx; nrm[vo + k * 3 + 1] = kt.ny; nrm[vo + k * 3 + 2] = kt.nz;
+      base[vo + k * 3] = kt.r; base[vo + k * 3 + 1] = kt.g; base[vo + k * 3 + 2] = kt.b;
+    }
+    n++;
+  });
+  return {
+    pos: pos.slice(0, n * 9), col: new Uint8Array(0),
+    triCount: n, droppedSlivers: dropped, ctr: ctr.slice(0, n * 9),
+    nrm: nrm.slice(0, n * 9), base: base.slice(0, n * 9),
+  };
 }

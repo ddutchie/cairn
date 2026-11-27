@@ -19,6 +19,7 @@ export interface SpikeGL {
   readonly ARRAY_BUFFER: GLenum;
   readonly FLOAT: GLenum;
   readonly STATIC_DRAW: GLenum;
+  readonly STREAM_DRAW: GLenum;
   readonly CULL_FACE: GLenum;
   readonly DEPTH_TEST: GLenum;
   readonly LESS: GLenum;
