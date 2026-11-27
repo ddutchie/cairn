@@ -16,6 +16,8 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { WeatherFx } from "../pixel/weather";
 import { bannerMesh } from "../pixel/lowpoly";
+import { propMesh } from "../pixel/props";
+import { getFlora } from "../little-fire/flora";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { makeModel } from "../pixel/models";
 import { hash2, mulberry32 } from "../pixel/terrain";
@@ -67,6 +69,8 @@ const DRAW_RANGE = 760;
 /** Scenery is smaller than a pixel or two beyond this, and past this the ground is drawn coarser. */
 const PROP_RANGE = 600;
 const DETAIL_RANGE = 330;
+/** Tree wind by phase (sway units, like A Little Fire's `treeWind`). */
+const TG_WIND: Record<TideglassPhase, number> = { calm: -0.6, wind: -1.8, squall: -3, ebb: -1 };
 
 const CLOUD_MODEL = makeModel(9, 5, 4, (x, y, z) => {
   const dx = (x - 4) / 4, dy = (y - 2) / 2, dz = (z - 1.5) / 1.8;
@@ -134,6 +138,9 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly gearMesh: Mesh3D;
   private readonly shardMesh: Mesh3D;
   private readonly pineMesh: Mesh3D;
+  /** Per tree: species mesh (by altitude) and scale; set dressing (grass on the shore, cairns up high). */
+  private treeLook: { mesh: Mesh3D; scale: number; yaw: number }[] = [];
+  private dressing: { x: number; y: number; mesh: Mesh3D; yaw: number; scale: number; tuft: boolean }[] = [];
   private readonly rockMesh: Mesh3D;
   private readonly signMesh: Mesh3D;
   private readonly bridgeMesh: Mesh3D;
@@ -228,6 +235,30 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       // Notes grow into pines.
       this.trees.push(...scatter(st.from, st.to, 3 + Math.min(st.notes, 8) * 2, 11 + k * 97));
     });
+    // Trees by altitude (slice 19 flora, baked shade since Tideglass has no
+    // light rig): tiered pines up high, broadleaf mixed in through the forest
+    // belt, willows trailing along the shore.
+    const flora = getFlora(true);
+    this.treeLook = this.trees.map(([x, y], i) => {
+      const zone = altZone(island.heightAt(x, y)), h = hash2(x, y, 19), v = Math.floor(hash2(x, y, 23) * 4);
+      if (zone === "SHORE") return { mesh: flora.willow[v % 3], scale: 0.62, yaw: h * TAU };
+      if (zone === "FOREST" && h < 0.45) return { mesh: flora.broadleaf[v], scale: 0.7, yaw: i };
+      return { mesh: flora.pine[v], scale: 0.56 + hash2(x, y, 29) * 0.12, yaw: h * TAU };
+    });
+    // Set dressing: dune grass on the shore and forest floor, a few stone
+    // cairns marking the high trail. Small and render-only; kept off the trail.
+    this.dressing = [];
+    for (let i = 0; i < 900 && this.dressing.length < 160; i++) {
+      const turns = 0.05 + hash2(i, 401, island.seed & 1023) * 2.75;
+      const p = island.spot(turns, 0.06 + hash2(i, 402, island.seed & 1023) * 0.88);
+      if (island.trailDist(p.x, p.y) < 14 || landmarks.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 30)) continue;
+      const zone = altZone(island.heightAt(p.x, p.y));
+      const high = zone === "ALPINE" || zone === "PEAK";
+      if (high && hash2(i, 403, 7) > 0.12) continue;
+      const kind = high ? "cairn" : "tuft";
+      this.dressing.push({ x: p.x, y: p.y, mesh: propMesh(kind, i & 3, true), yaw: hash2(i, 404, 7) * TAU, scale: high ? 1.6 : 1.1 + hash2(i, 405, 7) * 0.5, tuft: !high });
+    }
+
     // One flag where each project's ground begins (a project may hold two stretches).
     this.flags = island.stretches.filter((st, i) => st.name !== island.stretches[i - 1]?.name).map((st) => {
       const turns = st.from + 0.07;
@@ -505,9 +536,27 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       drawProp(pk.x, pk.y, pk.kind === "gear" ? this.gearMesh : this.shardMesh, s.t * 0.04, 1, bob, 4, propTint, pk.kind === "gear" ? 70 : 170);
     }
 
-    for (const [px, py] of this.trees) {
-      const sway = Math.sin(s.t * 0.03 + px * 0.05) * 0.05;
-      drawProp(px, py, this.pineMesh, sway, 1, 0, 7);
+    // Wind bends crowns by phase (slice 16 sway): light in the calm, hard in the squall.
+    const wind = s.calm ? 0 : TG_WIND[s.phase];
+    this.trees.forEach(([px, py], i) => {
+      const look = this.treeLook[i];
+      if (wind) {
+        const gust = 0.6 + 0.4 * Math.sin(s.t * 0.04 + px * 0.012 + py * 0.008);
+        fb.swayX = wind * (gust + 0.15 * Math.sin(s.t * 0.23 + px));
+        fb.swayY = fb.swayX * 0.35;
+        fb.swayH = (look.mesh.cz + look.mesh.rad) * look.scale;
+      }
+      drawProp(px, py, look.mesh, look.yaw, look.scale, 0, 7);
+      fb.swayX = fb.swayY = 0;
+    });
+    for (const d of this.dressing) {
+      if (Math.hypot(d.x - s.wick.x, d.y - s.wick.y) > DETAIL_RANGE) continue;
+      if (d.tuft && wind) {
+        fb.swayX = wind * 0.8 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05));
+        fb.swayY = fb.swayX * 0.4;
+      }
+      drawProp(d.x, d.y, d.mesh, d.yaw, d.scale, 0, d.tuft ? 0 : 4);
+      fb.swayX = fb.swayY = 0;
     }
     for (const [rx, ry] of this.rocks) {
       drawProp(rx, ry, this.rockMesh, 0, 1, 0, 6);

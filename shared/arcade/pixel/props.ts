@@ -115,13 +115,13 @@ const BUILD: Record<PropKind, Builder> = {
 
 const cache = new Map<string, Mesh3D>();
 
-/** Variant `v` (0..3) of a prop, built once per process. */
-export function propMesh(kind: PropKind, v = 0): Mesh3D {
-  const key = `${kind}:${v & 3}`;
+/** Variant `v` (0..3) of a prop, built once per process. `baked` bakes a fixed N·L shade in (games without a light rig). */
+export function propMesh(kind: PropKind, v = 0, baked = false): Mesh3D {
+  const key = `${kind}:${v & 3}:${baked ? 1 : 0}`;
   let m = cache.get(key);
   if (m) return m;
   const rand = mulberry32(0x9e37 + PROP_KINDS.indexOf(kind) * 131 + (v & 3) * 17);
-  const lp = new LowPoly(rand, true);
+  const lp = new LowPoly(rand, !baked);
   BUILD[kind](lp, (a, b) => a + rand() * (b - a));
   m = lp.build();
   cache.set(key, m);

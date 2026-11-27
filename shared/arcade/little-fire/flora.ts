@@ -24,8 +24,8 @@ export interface FloraMeshes {
 const BARK: FaceStyle = { c: "#3b281a", vary: 0.05 };
 const BARK_GREY: FaceStyle = { c: "#4a3f35", vary: 0.05 };
 
-function pine(rand: () => number): Mesh3D {
-  const lp = new LowPoly(rand, true);
+function pine(rand: () => number, flat: boolean): Mesh3D {
+  const lp = new LowPoly(rand, flat);
   const r = (a: number, b: number) => a + rand() * (b - a);
   const h = r(40, 52);
   const lx = r(-1.5, 1.5), ly = r(-1.5, 1.5);
@@ -54,8 +54,8 @@ function pine(rand: () => number): Mesh3D {
   return lp.build();
 }
 
-function broadleaf(rand: () => number, autumn: boolean): Mesh3D {
-  const lp = new LowPoly(rand, true);
+function broadleaf(rand: () => number, autumn: boolean, flat: boolean): Mesh3D {
+  const lp = new LowPoly(rand, flat);
   const r = (a: number, b: number) => a + rand() * (b - a);
   const h = r(22, 28);
   const top: [number, number, number] = [r(-3, 3), r(-3, 3), h];
@@ -81,8 +81,8 @@ function broadleaf(rand: () => number, autumn: boolean): Mesh3D {
   return lp.build();
 }
 
-function willow(rand: () => number): Mesh3D {
-  const lp = new LowPoly(rand, true);
+function willow(rand: () => number, flat: boolean): Mesh3D {
+  const lp = new LowPoly(rand, flat);
   const r = (a: number, b: number) => a + rand() * (b - a);
   // Bent trunk: three segments wandering upward.
   let p: [number, number, number] = [0, 0, -1];
@@ -115,18 +115,24 @@ function willow(rand: () => number): Mesh3D {
   return lp.build();
 }
 
-let cached: FloraMeshes | null = null;
+const cached = new Map<boolean, FloraMeshes>();
 
-/** The species variants, built once per process from a fixed seed. */
-export function getFlora(): FloraMeshes {
-  if (cached) return cached;
-  const rand = mulberry32(4242);
-  cached = {
-    pine: Array.from({ length: 4 }, () => pine(rand)),
-    broadleaf: [broadleaf(rand, false), broadleaf(rand, false), broadleaf(rand, false), broadleaf(rand, true)],
-    willow: Array.from({ length: 3 }, () => willow(rand)),
+/**
+ * The species variants, built once per process from a fixed seed. Default:
+ * flat (lit by a forward rig). `baked` bakes the kit's fixed N·L shade in, for
+ * games without a light rig (Tideglass).
+ */
+export function getFlora(baked = false): FloraMeshes {
+  const hit = cached.get(baked);
+  if (hit) return hit;
+  const rand = mulberry32(4242), flat = !baked;
+  const out = {
+    pine: Array.from({ length: 4 }, () => pine(rand, flat)),
+    broadleaf: [broadleaf(rand, false, flat), broadleaf(rand, false, flat), broadleaf(rand, false, flat), broadleaf(rand, true, flat)],
+    willow: Array.from({ length: 3 }, () => willow(rand, flat)),
   };
-  return cached;
+  cached.set(baked, out);
+  return out;
 }
 
 /**

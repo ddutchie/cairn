@@ -17,7 +17,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 9 | PBR-lite: emissive + Blinn-Phong sun specular (water shine, crystal glow) | done |
 | 10 | Dynamic GI sampling: sun-shadow raycast + baked AO for hero/enemies (probes/VXGI verdict) | done |
 | 11 | Powder Run forward lighting: phase suns, lamp point lights, snow glint | done |
-| 12 | Tideglass rig (scoped, needs a day-cycle design first) | todo |
+| 12 | Tideglass rig: decided against a sun cycle; wind, flora and set dressing instead | done |
 | 13 | Glow buffer: per-pixel overflow/emissive byte written by `drawTri` (the "HDR" we lacked) | done |
 | 14 | Post stage: quarter-res bloom from the glow buffer + per-tri height mist + per-tri phase grade + vignette/grain off the painter | done |
 | 15 | Weather: rain/snow/ash drawn into the framebuffer (0 painter calls) + wet ground, driven by weather + zone + height | done |
@@ -109,10 +109,13 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] Flat mesh opt-ins (`meshFromModel` + LowPoly builders), pipe/deck `wallShade` retired in favour of real N·L facets, broad snow glint (1.0/8), gold-rail glints, glowing lamp heads (`drawBox` gains `emit`), emissive gems (0.45), ground-shadow fans bypass the rig like little-fire's
 - [x] **Verification**: rig unit test (noon high/white, dusk low-west vs dawn high-east, night dim blue + lamps on / day off, night darker), existing tests green, bench 3.6 → ~4.1 ms, day/dusk/night/dawn ride screenshots
 
-## Slice 12 — Tideglass rig (scoped, not built)
+## Slice 12 — Tideglass rig (decided 2026-11-26)
 
-- [ ] Needs a day-cycle design first: its phases are weather (calm/wind/squall/ebb), not time of day, so there is nothing for a sun to track yet. The prize is a lighthouse point light + ridge silhouettes; cheapest path is a run-timer-driven sun (dawn→dusk across a run) reusing the powder-run pattern. Parked until the day-cycle question is answered
-- [ ] Wayfinder island stage: evaluated, NOT porting. Its scrolling `IslandBake` (per-island sun side, baked N·L grids) is load-bearing for perf, and the fixed per-island sun side is a deliberate feature. Forward N·L would mean unbaking the grids
+- [x] **Call: no time-of-day sun.** Tideglass's phases are weather (calm, wind, squall, ebb), and its mountain is baked with a fixed sun in `mesh.ts`. A forward rig would mean un-baking the chunks, at the cost of the 13.6 ms budget, for a cycle the game doesn't have. Weather already carries the mood (phase grade, mist, rain, lamp glow).
+- [x] **Call: wind instead.** Pines bend with the phase (`TG_WIND`: calm −0.6 … squall −3) through the slice 16 sway, with per-vertex weights from the flora kit.
+- [x] **Call: trees by altitude.** The slice 19 flora with baked shade (`getFlora(true)`): tiered pines up high, broadleaf through the forest belt (45%), willows on the shore. Placement is unchanged (notes still grow pines).
+- [x] **Call: set dressing.** Dune grass across the shore and forest (it sways) and sparse stone cairns up high, via `propMesh(kind, v, baked)`. Render-only and off the trail. Bench 13.6 → 13.8 ms.
+- [x] Wayfinder island stage: evaluated, NOT porting the forward rig. Its scrolling `IslandBake` (per-island sun side, baked N·L grids) is load-bearing for perf, and the fixed per-island sun side is a deliberate feature.
 
 ## Slice 9 — PBR-lite: emissive + sun specular (done)
 
