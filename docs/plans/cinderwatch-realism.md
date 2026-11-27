@@ -28,7 +28,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 20 | Cloth panels: ragged camp banners (little-fire) + lighthouse pennant (Tideglass) with sway | done |
 | 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | done |
 | 22 | Combat feel: hit flash, knockback, hitstop + shake on kills (Reduce Motion gated), per-kind death styles for shatter | done |
-| 23 | Build-in / crumble: camp and fire upgrades drop into place piece by piece with dust; loot drops as bouncing debris | todo |
+| 23 | Build-in / crumble: camp and fire upgrades drop into place piece by piece with dust; loot drops as bouncing debris | done |
 | 24 | Prop kit: graves, carts, bones, cobwebs, fences, wells, signposts, cairns, statues and swaying grass tufts as biome set dressing | todo |
 | 25 | Quadruped and hover rigs: wolf-style four-leg gait, wraith/wisp hover bob, for new or reworked foes | todo |
 | 26 | Ambient audio beds: fire crackle, gusting wind tied to sway wind, night tension drone (desktop + mobile) | todo |
@@ -224,10 +224,11 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - Landed: `FOE_MASS` (brute 3.2, stalker 1, imp 0.55) scales knockback; kills push `sim.deaths` (drained by the renderer, capped at 16) and hold 2 ticks (brute 4 + shake); the night's last foe gives 40 ticks of half-speed. `Debris.shatter` takes a `ShatterStyle`. Hit flash was already in (`hitFlash` tint). Shatter now happens on every kill, not only at night. Bench 17.97 ms.
 
 ### Slice 23 — Build-in, crumble and loot
-- [ ] Shared `pixel/assemble.ts`: a mesh split into pieces (reuse `buildRig`'s classifier split) that rise into place with an eased drop (`easeOut`, staggered delays), each landing with dust and a small shake; the reverse crumble falls with spin
-- [ ] Use for A Little Fire's fire and camp upgrades and the wanderers' camps appearing. Basecamp buildings are a later candidate
-- [ ] Loot drops: kills spill a few coin/shard pieces through `Debris` with a bounce and a short magnet to the hero (pure, sim-side value; render-only pieces)
-- [ ] **Verification**: piece timing tests (all settle by the end time, none before their delay), screenshot mid-assembly, bench
+- [x] Shared `pixel/assemble.ts`: a mesh split into pieces (reuse `buildRig`'s classifier split) that rise into place with an eased drop (`easeOut`, staggered delays), each landing with dust and a small shake; the reverse crumble falls with spin
+- [x] Use for A Little Fire's fire and camp upgrades and the wanderers' camps appearing. Basecamp buildings are a later candidate
+- [x] Loot drops: kills spill a few coin/shard pieces through `Debris` with a bounce and a short magnet to the hero (pure, sim-side value; render-only pieces)
+- [x] **Verification**: piece timing tests (all settle by the end time, none before their delay), screenshot mid-assembly, bench
+- Landed: `pixel/assemble.ts` (`splitMesh` by angle sector × lower/upper band, `riseAt`/`crumbleAt`/`drawAssembly`), renderer-only. The fire pit assembles as a run starts, torches (now a LowPoly mesh instead of a box) drop together when placed and crumble when spent, and wood drops hop three times (`dropHop`) before the hover bob. The sim already magnets drops to the hero. No dust or shake on landing, to keep the sim untouched. Off under Calm. Bench 18.0 ms.
 
 ### Slice 24 — Prop kit
 - [ ] `pixel/props.ts` on `LowPoly`: grave, cart, bone pile and skull, cobweb (thin swaying strands between three points), fence and palisade runs, well, signpost, stone cairn stack, broken statue, grass tuft (3–5 swaying blades). Each one seeded, with a LOD

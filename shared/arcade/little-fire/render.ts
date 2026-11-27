@@ -15,7 +15,8 @@ import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { getFlora, speciesFor } from "./flora";
-import { bannerMesh } from "../pixel/lowpoly";
+import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/assemble";
+import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { buildRig, Debris, drawRig, humanoidPose, type HumanoidSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
@@ -76,6 +77,22 @@ const DEATH_STYLE: Record<FoeKind, ShatterStyle> = {
   stalker: { spread: 1.2, up: 1.3, life: 0.9 },
   imp: { spread: 1.7, up: 1.1, life: 0.55 },
 };
+
+/** Loot pop: height above the rest bob `age` ticks after a drop appears (three shrinking hops, then 0). */
+export function dropHop(age: number): number {
+  if (age < 0 || age >= 42) return 0;
+  const hop = Math.floor(age / 14), u = (age % 14) / 14;
+  return 14 * Math.pow(0.4, hop) * 4 * u * (1 - u);
+}
+
+/** Camp torch: a tapered post, a binding and a pitch-soaked head (LowPoly, flat-lit). */
+function buildTorchMesh(): Mesh3D {
+  const lp = new LowPoly(mulberry32(77), true);
+  lp.seg([0, 0, 0], [0.3, 0.2, 9], 1.1, 0.8, 5, { c: "#6c4424", vary: 0.06 }, { cap: false });
+  lp.column(0.3, 0.2, 7.2, 1.15, 1.15, 1.2, 6, { c: "#3a2a1c", vary: 0.04 });
+  lp.blob(0.3, 0.2, 9.6, 1.4, 1.4, 1.1, { c: "#2a1d14", vary: 0.08 }, 0, 0.15);
+  return lp.build();
+}
 
 const HERO_PARTS = [
   { name: "torso", parent: -1, pivot: "bottom" as const },
@@ -189,6 +206,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly logMesh: Mesh3D;
   private readonly pitUnlit: Mesh3D;
   private readonly pitLit: Mesh3D;
+  /** Slice 23: build-in pieces (fire pit at run start, torches as placed) and crumbles. */
+  private pitPieces: { lit: AsmPiece[]; unlit: AsmPiece[] } | null = null;
+  private readonly torchMesh: Mesh3D;
+  private torchPieces: AsmPiece[] | null = null;
+  private runStartT = -1;
+  private prevState = "";
+  private torchBorn = new Map<number, number>();
+  private crumbles: { x: number; y: number; z: number; t0: number }[] = [];
+  private dropBorn = new Map<number, number>();
+  private torchAt = new Map<number, { x: number; y: number; z: number }>();
   private readonly tentMesh: Mesh3D;
   private readonly bridgeMesh: Mesh3D;
   /** Reused per-cell lighting scratch (no per-cell allocation on the hot path). */
@@ -231,6 +258,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.logMesh = meshFromModel(LOG_MODEL, 1.4, 1.4, true);
     this.pitUnlit = buildFirePitMesh(false);
     this.pitLit = buildFirePitMesh(true);
+    this.torchMesh = buildTorchMesh();
     this.tentMesh = buildTentMesh("#d49b4b");
     this.bridgeMesh = buildBridgeMesh(16, 40, 10);
   }
@@ -560,6 +588,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   draw(): Frame {
     const s = this.sim;
     const fb = this.fb;
+    if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
+    this.prevState = s.state;
     const day = s.daylight;
 
     // Sky follows the hero's biome with an eased transition (no pops crossing borders).
@@ -612,16 +642,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         flagIdx++;
       }
 
-      fb.drawMesh(
-        cam,
-        s.fire.lit ? this.pitLit : this.pitUnlit,
-        s.fire.x,
-        s.fire.y,
-        s.groundHeight(s.fire.x, s.fire.y),
-        0,
-        1,
-        1,
-      );
+      const pit = s.fire.lit ? this.pitLit : this.pitUnlit;
+      const pitZ = s.groundHeight(s.fire.x, s.fire.y);
+      const sinceStart = s.t - this.runStartT;
+      if (this.runStartT >= 0 && !s.calm && sinceStart < 60) {
+        // The camp's stones drop into place as the run begins.
+        this.pitPieces ??= { lit: splitMesh(this.pitLit, 4, 3), unlit: splitMesh(this.pitUnlit, 4, 3) };
+        const pieces = s.fire.lit ? this.pitPieces.lit : this.pitPieces.unlit;
+        if (sinceStart < assemblyTicks(pieces)) drawAssembly(fb, cam, pieces, sinceStart, s.fire.x, s.fire.y, pitZ, 0);
+        else fb.drawMesh(cam, pit, s.fire.x, s.fire.y, pitZ, 0, 1, 1);
+      } else {
+        fb.drawMesh(cam, pit, s.fire.x, s.fire.y, pitZ, 0, 1, 1);
+      }
 
       if (s.fire.lit && s.fire.fuel > 0) {
         // The flame itself is a screen-space billboard (drawn after the blit);
@@ -669,10 +701,28 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // 2c. Portable Camp Torches planted along forest trails (flames are screen-space billboards)
+    // Slice 23: a new torch drops together piece by piece; a spent one crumbles.
+    this.torchPieces ??= splitMesh(this.torchMesh, 2, 3);
+    const rise = assemblyTicks(this.torchPieces), fall = assemblyTicks(this.torchPieces, true);
+    const liveTorch = new Set<number>();
     for (const tc of s.torches) {
+      liveTorch.add(tc.id);
+      if (!this.torchBorn.has(tc.id)) this.torchBorn.set(tc.id, s.state === "play" ? s.t : -1e9);
       if (Math.hypot(tc.x - cx, tc.y - cy) > PROP_RADIUS) continue;
-      fb.drawBox(cam, tc.x - 1.2, tc.y - 1.2, tc.z, tc.x + 1.2, tc.y + 1.2, tc.z + 9, 108, 68, 36, true);
+      const age = s.t - this.torchBorn.get(tc.id)!;
+      if (age < rise && !s.calm) drawAssembly(fb, cam, this.torchPieces, age, tc.x, tc.y, tc.z, 0);
+      else fb.drawMesh(cam, this.torchMesh, tc.x, tc.y, tc.z, 0, 1, 1);
     }
+    for (const [id] of this.torchBorn) {
+      if (liveTorch.has(id)) continue;
+      const tc = this.torchAt.get(id);
+      if (tc && !s.calm && s.state === "play") this.crumbles.push({ ...tc, t0: s.t });
+      this.torchBorn.delete(id);
+    }
+    this.torchAt.clear();
+    for (const tc of s.torches) this.torchAt.set(tc.id, { x: tc.x, y: tc.y, z: tc.z });
+    this.crumbles = this.crumbles.filter((c) => s.t - c.t0 < fall);
+    for (const c of this.crumbles) drawAssembly(fb, cam, this.torchPieces, s.t - c.t0, c.x, c.y, c.z, 0, 1, true);
 
     // 3. Low-Poly Landmarks, Cavern Arches, Crystals, Amber Crags, Ruin Pillars, Boulders & Flowers
     for (const r of s.rocks) {
@@ -754,11 +804,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // 5. Dropped Firewood Logs
+    // Fresh drops pop out and bounce before they settle into the hover bob (slice 23).
+    const liveDrop = new Set<number>();
     for (const d of s.drops) {
+      liveDrop.add(d.id);
+      if (!this.dropBorn.has(d.id)) this.dropBorn.set(d.id, s.t);
       if (Math.hypot(d.x - cx, d.y - cy) > PROP_RADIUS) continue;
+      const age = s.t - this.dropBorn.get(d.id)!;
+      const hop = s.calm ? 0 : dropHop(age);
       const bob = Math.sin(d.bob) * 1.8 + 2;
-      fb.drawMesh(cam, this.logMesh, d.x, d.y, d.z + bob, d.bob * 0.4, 1, 1);
+      fb.drawMeshPose(cam, this.logMesh, d.x, d.y, d.z + bob + hop, d.bob * 0.4, hop * 0.08, 0, 1);
     }
+    for (const id of this.dropBorn.keys()) if (!liveDrop.has(id)) this.dropBorn.delete(id);
 
     // 6. Night Enemies (foeModel faces -Y in mesh space, so rotate by -e.yaw + Math.PI)
     const seen = new Map<number, { kind: FoeKind; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }>();

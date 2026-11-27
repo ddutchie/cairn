@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
-import { LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
+import { dropHop, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES } from "@cairn/shared/arcade/little-fire/sim";
 
 function makeNoopBackend() {
@@ -454,5 +454,13 @@ describe("little-fire weather pick (slice 15)", () => {
     calm.damageEnemy(calm.enemies[0], 999, 1, 0);
     expect(calm.hitstop).toBe(0);
     expect(calm.deaths).toHaveLength(1);
+  });
+
+  it("loot drops hop three times, smaller each time, then rest", () => {
+    expect(dropHop(0)).toBe(0);
+    const peaks = [7, 21, 35].map(dropHop);
+    expect(peaks[0]).toBeGreaterThan(peaks[1]);
+    expect(peaks[1]).toBeGreaterThan(peaks[2]);
+    expect(dropHop(42)).toBe(0);
   });
 });
