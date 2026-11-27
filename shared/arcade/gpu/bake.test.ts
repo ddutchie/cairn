@@ -1,6 +1,6 @@
 /** GPU spike baker tests: determinism, tri accounting, sane colours. */
 import { describe, expect, it } from "vitest";
-import { bakeScene, drawCpuReference } from "./bake";
+import { bakeScene, bakeShaderSoup, drawCpuReference } from "./bake";
 import { buildSpikeScene } from "./scene";
 
 describe("gpu spike bake", () => {
@@ -21,6 +21,18 @@ describe("gpu spike bake", () => {
     expect(soup.pos.length).toBe(soup.triCount * 9);
     expect(soup.col.length).toBe(soup.triCount * 9);
     for (const v of soup.pos) expect(Number.isFinite(v)).toBe(true);
+  });
+
+  it("shader soup matches the baked soup's tri selection", () => {
+    const scene = buildSpikeScene();
+    const baked = bakeScene(scene);
+    const lit = bakeShaderSoup(scene);
+    expect(lit.triCount).toBe(baked.triCount);
+    expect(lit.droppedSlivers).toBe(baked.droppedSlivers);
+    expect(lit.pos).toEqual(baked.pos);
+    expect(lit.ctr.length).toBe(lit.triCount * 9);
+    expect(lit.nrm.length).toBe(lit.triCount * 9);
+    expect(lit.base.length).toBe(lit.triCount * 9);
   });
 
   it("CPU reference matches the scene size and is not blank", () => {

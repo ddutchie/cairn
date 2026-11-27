@@ -48,6 +48,7 @@ export interface SpikeGL {
   useProgram(p: GLProgram): void;
   uniform3f(l: GLUniformLocation | null, x: number, y: number, z: number): void;
   uniform1f(l: GLUniformLocation | null, x: number): void;
+  uniform1i(l: GLUniformLocation | null, x: number): void;
   disable(c: GLenum): void;
   enable(c: GLenum): void;
   depthFunc(f: GLenum): void;

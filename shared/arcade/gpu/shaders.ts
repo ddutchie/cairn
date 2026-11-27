@@ -49,6 +49,96 @@ out vec4 oCol;
 void main() { oCol = vec4(vCol, 1.0); }
 `;
 
+/**
+ * Forward lighting vertex shader: a GLSL transcription of
+ * Framebuffer3D.litAt (normal flip, sun, ground hemisphere, fill, up to 8
+ * point lights with the intensity·u·√u falloff and 0.45+0.55·pd wrap) plus
+ * the rasterProjected fog mix. Lighting is anchored at the tri centroid
+ * with a flat varying, exactly like the CPU's per-tri flat colour. Specular
+ * is omitted (the spike rigs use spec 0); grade/glow/mist stay out (README).
+ */
+export const SPIKE_LIT_VS = `#version 300 es
+in vec3 aPos;
+in vec3 aCtr;
+in vec3 aNrm;
+in vec3 aCol;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uNear;
+uniform float uFar;
+uniform vec3 uAmbient;
+uniform vec3 uGround;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform float uHasFill;
+uniform vec3 uFillDir;
+uniform vec3 uFillCol;
+uniform vec3 uPtPos[8];
+uniform vec3 uPtCol[8];
+uniform vec3 uPtPrm[8];
+uniform int uPtCount;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform vec3 uFogCol;
+flat out vec3 vCol;
+void main() {
+  vec3 n = aNrm;
+  if (dot(n, uEye - aCtr) < 0.0) n = -n;
+  float sunF = max(dot(n, uSunDir), 0.0);
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    if (i >= uPtCount) break;
+    vec3 l = uPtPos[i] - aCtr;
+    float d2 = dot(l, l);
+    if (d2 >= uPtPrm[i].z) continue;
+    float d = sqrt(d2);
+    float u = 1.0 - d * uPtPrm[i].y;
+    float atten = uPtPrm[i].x * u * sqrt(u);
+    if (atten <= 0.001) continue;
+    float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
+    acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd));
+  }
+  float h = n.z * 0.5 + 0.5;
+  vec3 amb = mix(uGround, uAmbient, h);
+  vec3 fill = vec3(0.0);
+  if (uHasFill > 0.5) {
+    float fd = dot(n, uFillDir);
+    if (fd > 0.0) fill = uFillCol * fd;
+  }
+  vec3 light = amb + uSunCol * sunF + fill + acc;
+  vec3 lit = min(floor(aCol * light + 0.5), vec3(255.0));
+  float avgZ = dot(aCtr - uEye, uFwd);
+  float fog = clamp((avgZ - uFogStart) / (uFogEnd - uFogStart), 0.0, 0.85);
+  vec3 fogged = floor(lit + (uFogCol - lit) * fog + 0.5);
+  vCol = fogged / 255.0;
+  vec3 d = aPos - uEye;
+  float z = dot(d, uFwd);
+  float cx = dot(d, uRight) * uFocal / uHw;
+  float cy = dot(d, uUp) * uFocal / uHh;
+  float t = (1.0 / z - 1.0 / uFar) / (1.0 / uNear - 1.0 / uFar);
+  gl_Position = vec4(cx, cy, (1.0 - 2.0 * t) * z, z);
+}
+`;
+
+export const SPIKE_LIT_FS_HIGH = `#version 300 es
+precision highp float;
+flat in vec3 vCol;
+out vec4 oCol;
+void main() { oCol = vec4(vCol, 1.0); }
+`;
+
+export const SPIKE_LIT_FS_MED = `#version 300 es
+precision mediump float;
+flat in vec3 vCol;
+out vec4 oCol;
+void main() { oCol = vec4(vCol, 1.0); }
+`;
+
 function compile(gl: SpikeGL, type: GLenum, src: string): GLShader {
   const sh = gl.createShader(type)!;
   gl.shaderSource(sh, src);
@@ -60,11 +150,14 @@ function compile(gl: SpikeGL, type: GLenum, src: string): GLShader {
 }
 
 /** Linked program; fragment precision falls back to mediump when highp is absent. */
-export function spikeProgram(gl: SpikeGL): GLProgram {
+export function spikeProgram(gl: SpikeGL, lit: boolean): GLProgram {
   const prog = gl.createProgram()!;
-  gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, SPIKE_VS));
+  gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, lit ? SPIKE_LIT_VS : SPIKE_VS));
   const high = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
-  gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, high && high.precision > 0 ? SPIKE_FS_HIGH : SPIKE_FS_MED));
+  const fs = lit
+    ? (high && high.precision > 0 ? SPIKE_LIT_FS_HIGH : SPIKE_LIT_FS_MED)
+    : (high && high.precision > 0 ? SPIKE_FS_HIGH : SPIKE_FS_MED);
+  gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, fs));
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     throw new Error(`spike link: ${gl.getProgramInfoLog(prog)}`);
@@ -82,6 +175,81 @@ export interface CamUniforms {
   focal: number; hw: number; hh: number; near: number; far: number;
 }
 
+/** Rig + fog uniforms for the lighting shader, mapped from LightRig. */
+export interface LitRig {
+  ambient: [number, number, number];
+  ground: [number, number, number];
+  sunDir: [number, number, number];
+  sunCol: [number, number, number];
+  hasFill: number;
+  fillDir: [number, number, number];
+  fillCol: [number, number, number];
+  /** Up to 8: pos, colour, (intensity, 1/range, range²). */
+  pts: Array<{ pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number] }>;
+  fogStart: number; fogEnd: number;
+  fogCol: [number, number, number];
+}
+
+/** Draw a ShaderSoup with per-tri lighting evaluated in the vertex shader. */
+export function drawLitSoup(
+  gl: SpikeGL,
+  prog: GLProgram,
+  cam: CamUniforms,
+  soup: { pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array },
+  rig: LitRig,
+  clear: [number, number, number],
+): void {
+  const attr = (name: string, data: Float32Array): void => {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, name);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
+  };
+  // Positions and base colours vary per vertex; centroid/normal are flat per tri.
+  attr("aPos", soup.pos);
+  attr("aCtr", soup.ctr);
+  attr("aNrm", soup.nrm);
+  attr("aCol", soup.base);
+
+  const u = (n: string): GLUniformLocation | null => gl.getUniformLocation(prog, n);
+  gl.useProgram(prog);
+  gl.uniform3f(u("uEye"), ...cam.eye);
+  gl.uniform3f(u("uRight"), ...cam.right);
+  gl.uniform3f(u("uUp"), ...cam.up);
+  gl.uniform3f(u("uFwd"), ...cam.fwd);
+  gl.uniform1f(u("uFocal"), cam.focal);
+  gl.uniform1f(u("uHw"), cam.hw);
+  gl.uniform1f(u("uHh"), cam.hh);
+  gl.uniform1f(u("uNear"), cam.near);
+  gl.uniform1f(u("uFar"), cam.far);
+  gl.uniform3f(u("uAmbient"), ...rig.ambient);
+  gl.uniform3f(u("uGround"), ...rig.ground);
+  gl.uniform3f(u("uSunDir"), ...rig.sunDir);
+  gl.uniform3f(u("uSunCol"), ...rig.sunCol);
+  gl.uniform1f(u("uHasFill"), rig.hasFill);
+  gl.uniform3f(u("uFillDir"), ...rig.fillDir);
+  gl.uniform3f(u("uFillCol"), ...rig.fillCol);
+  const n = Math.min(8, rig.pts.length);
+  gl.uniform1i(u("uPtCount"), n);
+  // Uniform arrays upload element-by-element (keeps SpikeGL structural).
+  for (let i = 0; i < n; i++) {
+    gl.uniform3f(u(`uPtPos[${i}]`), ...rig.pts[i].pos);
+    gl.uniform3f(u(`uPtCol[${i}]`), ...rig.pts[i].col);
+    gl.uniform3f(u(`uPtPrm[${i}]`), ...rig.pts[i].prm);
+  }
+  gl.uniform1f(u("uFogStart"), rig.fogStart);
+  gl.uniform1f(u("uFogEnd"), rig.fogEnd);
+  gl.uniform3f(u("uFogCol"), ...rig.fogCol);
+
+  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LESS);
+  gl.clearColor(clear[0] / 255, clear[1] / 255, clear[2] / 255, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, soup.pos.length / 3);
+}
 /** Upload soup once; draws the whole static scene in one drawArrays call. */
 export function drawSoup(
   gl: SpikeGL,
