@@ -22,6 +22,7 @@ import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
 import type { AmbienceLevels } from "../pixel/ambience";
+import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
 export const WORLD_R = 760;
@@ -357,8 +358,13 @@ export class LittleFireSim {
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+  /** Gameplay clock: stops during hitstop and on skipped slow-motion ticks, so rig poses and debris freeze with the action. */
+  animT = 0;
   /** Bumped each time the world is (re)built: the title world and each run's world differ, so render caches key on it. */
   worldVersion = 0;
+  /** Set dressing (graves, wells, tufts…), placed with the world. */
+  decor: DecorProp[] = [];
+  private decorBlockers: DecorProp[] = [];
   /** Kills since the renderer last drained them (capped). */
   deaths: FoeDeath[] = [];
   /** Hitstop: gameplay holds for this many ticks after a kill (0 under Calm). */
@@ -912,6 +918,10 @@ export class LittleFireSim {
         yaw: this.rand() * Math.PI * 2,
       });
     }
+    // Set dressing last: it keeps clear of everything above and uses position
+    // hashes, not the world RNG.
+    this.decor = placeDecor(this, WORLD_R);
+    this.decorBlockers = this.decor.filter((d) => decorRadius(d) > 0);
   }
 
   /** Class card rectangles on the title screen. */
@@ -1526,7 +1536,7 @@ export class LittleFireSim {
   private spawnWaveEnemy(): void {
     const a = this.rand() * Math.PI * 2;
     const r = 210 + this.rand() * 80;
-    let x = Math.cos(a) * r;
+    const x = Math.cos(a) * r;
     let y = Math.sin(a) * r;
     if (this.isWater(x, y)) {
       y = this.riverCenterY(x) - this.riverHalfWidth(x) - 18;
@@ -1819,6 +1829,7 @@ export class LittleFireSim {
       return;
     }
     if (this.slowmo > 0 && --this.slowmo & 1) return;
+    this.animT++;
 
     this.stepClock();
     this.stepHero();
@@ -2192,6 +2203,7 @@ export class LittleFireSim {
       if (Math.hypot(x - n.fireX, y - n.fireY) < 11) return false;
       if (Math.hypot(x - n.x, y - n.y) < 9) return false;
     }
+    for (const d of this.decorBlockers) if (Math.hypot(x - d.x, y - d.y) < decorRadius(d)) return false;
     // Collide with solid rocks, crags, cavern mouth arch, crystals, and ruin pillars
     for (const r of this.rocks) {
       if (r.kind === "flower") continue;

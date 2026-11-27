@@ -17,14 +17,15 @@ import { PostFx, type PostGrade } from "../pixel/post";
 import { getFlora, speciesFor } from "./flora";
 import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/assemble";
 import { bannerMesh, LowPoly } from "../pixel/lowpoly";
-import { LARGE_PROPS, propMesh, type PropKind } from "../pixel/props";
+import { propMesh } from "../pixel/props";
+import { decorRadius } from "./decor";
 import { buildRig, Debris, drawRig, hoverPose, humanoidPose, quadrupedPose, type HumanoidSlots, type PartSpec, type QuadrupedSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
 import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
-import { easeSky, lookOf, propFor, skyTarget, type SkyState } from "./biomes";
+import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
   buildFirePitMesh,
@@ -230,9 +231,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private torchBorn = new Map<number, number>();
   private crumbles: { x: number; y: number; z: number; t0: number }[] = [];
   private dropBorn = new Map<number, number>();
-  /** Slice 24 set dressing: placed once per world, render-only. */
   private bakedWorld = -1;
-  private decor: { kind: PropKind; v: number; x: number; y: number; z: number; yaw: number; s: number }[] | null = null;
   private torchAt = new Map<number, { x: number; y: number; z: number }>();
   private readonly tentMesh: Mesh3D;
   private readonly bridgeMesh: Mesh3D;
@@ -252,7 +251,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // title world's trees.
       this.bakedWorld = s.worldVersion;
       this.treeMesh.clear(); // tree ids are per world
-      this.decor = null;
       this.baked = bakeGround({
         seed: s.seed,
         groundHeight: (x, y) => s.groundHeight(x, y),
@@ -266,6 +264,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         rocks: s.rocks.map((r) => ({ x: r.x, y: r.y, scale: r.scale })),
         tent: { x: s.tent.x, y: s.tent.y },
         fire: { x: s.fire.x, y: s.fire.y },
+        shade: s.decor.flatMap((d) => (decorRadius(d) > 0 ? [{ x: d.x, y: d.y, r: decorRadius(d) * 1.8 }] : [])),
       });
     }
     return this.baked;
@@ -630,28 +629,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  /** Seed the world's set dressing once: a jittered grid, a zone-weighted pick, kept off water, paths and the camp. */
-  private placeDecor(): { kind: PropKind; v: number; x: number; y: number; z: number; yaw: number; s: number }[] {
-    const s = this.sim, out: { kind: PropKind; v: number; x: number; y: number; z: number; yaw: number; s: number }[] = [];
-    const CELL = 34, lim = WORLD_R - 24;
-    const blockers = [...s.trees.map((t) => [t.x, t.y, 12]), ...s.rocks.map((r) => [r.x, r.y, 14]), ...s.npcs.map((n) => [n.fireX, n.fireY, 30])];
-    for (let gx = -lim; gx < lim; gx += CELL) {
-      for (let gy = -lim; gy < lim; gy += CELL) {
-        const i = Math.round(gx / CELL), j = Math.round(gy / CELL);
-        const x = gx + hash2(i, j, 201) * CELL, y = gy + hash2(i, j, 202) * CELL;
-        if (Math.hypot(x, y) > lim) continue;
-        const kind = propFor(s.zoneAt(x, y), hash2(i, j, 203), hash2(i, j, 204));
-        if (!kind || s.isWater(x, y) || Math.hypot(x - s.fire.x, y - s.fire.y) < 40 || Math.hypot(x - s.tent.x, y - s.tent.y) < 24) continue;
-        if (LARGE_PROPS.has(kind) || kind === "fence" || kind === "web") {
-          if (s.isDirtPath(x, y)) continue;
-        }
-        if (blockers.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < br)) continue;
-        out.push({ kind, v: Math.floor(hash2(i, j, 205) * 4), x, y, z: s.groundHeight(x, y), yaw: hash2(i, j, 206) * Math.PI * 2, s: (kind === "tuft" ? 1 : 1.3) + hash2(i, j, 207) * 0.3 });
-      }
-    }
-    return out;
-  }
-
   draw(): Frame {
     const s = this.sim;
     const fb = this.fb;
@@ -795,7 +772,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const r of s.rocks) {
       if (Math.hypot(r.x - cx, r.y - cy) > PROP_RADIUS) continue;
       let mesh: Mesh3D;
-      let tint = 1, emit = 0, spec = 0, shin = 0;
+      const tint = 1;
+      let emit = 0, spec = 0, shin = 0;
       if (r.kind === "cavern-arch") {
         mesh = forest.cavernArch;
       } else if (r.kind === "crystal") {
@@ -839,9 +817,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // 3b. Set dressing (slice 24): graves, bones, webs, fences, carts, wells,
     // signposts, cairns, statues and grass, by zone. Grass and webs sway.
-    this.decor ??= this.placeDecor();
     const wind = s.calm ? 0 : treeWind(s.weather);
-    for (const d of this.decor) {
+    for (const d of s.decor) {
       if (Math.abs(d.x - cx) > DECOR_RADIUS || Math.abs(d.y - cy) > DECOR_RADIUS) continue;
       const mesh = propMesh(d.kind, d.v);
       if (mesh.sway && wind) {
@@ -911,12 +888,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
       // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
       const fr = this.foeRig(e.kind);
-      const ph = s.calm ? 0 : s.t * 0.2 + e.id, mv = s.calm ? 0 : 1, flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
+      const ph = s.calm ? 0 : s.animT * 0.2 + e.id, mv = s.calm ? 0 : 1, flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
       // Slice 25: the stalker trots on four legs, the imp hovers; the brute walks.
       const pose = fr.quad
         ? quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch)
         : e.kind === "imp"
-          ? hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.t * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3)
+          ? hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.animT * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3)
           : humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
       const fyaw = -e.yaw + Math.PI;
       const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8));
@@ -932,8 +909,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     s.deaths.length = 0;
     this.liveFoes = seen;
     {
-      const steps = this.debrisT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.debrisT));
-      this.debrisT = s.t;
+      const steps = this.debrisT < 0 ? 1 : Math.min(4, Math.max(0, s.animT - this.debrisT));
+      this.debrisT = s.animT;
       for (let i = 0; i < steps; i++) this.debris.step((x, y) => s.groundHeight(x, y));
       this.debris.draw(fb, cam);
     }
@@ -964,9 +941,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     {
       const h = s.hero;
       // Moving while the walk phase advances; eased so stops settle.
-      const moving = Math.abs(h.walkPhase - this.lastWalk) > 1e-4 ? 1 : 0;
-      this.lastWalk = h.walkPhase;
-      this.heroMove += (moving - this.heroMove) * 0.25;
+      // Hold the stride through hitstop rather than easing to a stand.
+      if (s.hitstop <= 0) {
+        const moving = Math.abs(h.walkPhase - this.lastWalk) > 1e-4 ? 1 : 0;
+        this.lastWalk = h.walkPhase;
+        this.heroMove += (moving - this.heroMove) * 0.25;
+      }
       const bob = 0;
       const tint = h.hurtTimer > 0 && (s.t & 2) ? 2.2 : 1.1 * this.aoAt(h.x, h.y);
       const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;

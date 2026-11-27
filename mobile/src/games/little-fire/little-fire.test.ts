@@ -482,4 +482,17 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.setKey("Space", true);
     expect(sim.worldVersion).toBe(v + 1);
   });
+
+  it("places set dressing with the world; large props block movement", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const other = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    expect(sim.decor.length).toBeGreaterThan(50);
+    expect(sim.decor).toEqual(other.decor);
+    const walk = sim as unknown as { canWalkTo(x: number, y: number): boolean };
+    const big = sim.decor.find((d) => d.kind === "well" || d.kind === "statue" || d.kind === "cart");
+    if (big) expect(walk.canWalkTo(big.x, big.y)).toBe(false);
+    const tuft = sim.decor.find((d) => d.kind === "tuft" && walk.canWalkTo(d.x + 0.5, d.y));
+    expect(tuft).toBeTruthy();
+    for (const t of sim.trees) for (const d of sim.decor) expect(Math.hypot(t.x - d.x, t.y - d.y)).toBeGreaterThanOrEqual(12);
+  });
 });

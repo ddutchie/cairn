@@ -31,6 +31,8 @@ export interface BakedGroundSource {
   rocks: { x: number; y: number; scale: number }[];
   tent: { x: number; y: number };
   fire: { x: number; y: number };
+  /** Extra contact shade discs (large set dressing). */
+  shade?: { x: number; y: number; r: number }[];
 }
 
 export interface BakedGround {
@@ -203,6 +205,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
     { x: src.tent.x, y: src.tent.y, r: 18 },
     { x: src.fire.x, y: src.fire.y, r: 13 },
     ...src.npcFires.map((f) => ({ x: f.x, y: f.y, r: 10 })),
+    ...(src.shade ?? []),
   ];
   for (const p of props) {
     const ix0 = Math.max(0, Math.floor((p.x - p.r + BAKE_R) / BAKE_CELL));
