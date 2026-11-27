@@ -712,11 +712,7 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
         const w = 10 + i * 10;
         this.rect(foot.x - w / 2, 0, w, foot.y, "#fff2c0", glow);
       }
-      if ((t >> 3) & 1 && top) this.circle(top.x, top.y + 4, 2, "#4cc9f0", 0.8);
     }
-    if (foot && kind === "camp") for (let i = 0; i < 4; i++) this.px(foot.x - 2 + (i % 2) * 3, foot.y - 3 - (((t >> 2) + i * 3) % 6), i % 2 ? "#ffb347" : "#ff5e3a", 2, 0.9);
-    if (top && kind === "hermit" && (t >> 4) & 1) this.circle(top.x + 4, top.y + 6, 3, "#ffd23c", 0.35);
-    if (top && kind === "overdue") for (let i = 0; i < 3; i++) this.px(top.x - 8 + i * 8 + Math.round(Math.sin(t * 0.2 + i) * 2), top.y - ((t + i * 7) % 12), "#c7d0e6", 2, 0.7);
     if (top && a.landing >= 1 && e.walk === 0) {
       if (kind === "fork" && e.routes) this.drawForkSigns(e, top.x, top.y - 4);
       if (fight) {

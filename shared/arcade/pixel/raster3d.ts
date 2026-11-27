@@ -100,6 +100,10 @@ for (let i = 0; i < 8; i++) {
 }
 const SHADOW_RX = new Float64Array(8);
 const SHADOW_RY = new Float64Array(8);
+const G_SX = new Float64Array(9);
+const G_SY = new Float64Array(9);
+const G_CZ = new Float64Array(9);
+const G_Z = new Float64Array(9);
 
 interface PackedMesh {
   len: number;
@@ -855,6 +859,96 @@ export class Framebuffer3D {
       const p = out[i], q = out[i + 1];
       this.rasterCamTri(cam, o.x, o.y, o.z, p.x, p.y, p.z, q.x, q.y, q.z, r, g, b, doubleSided);
     }
+  }
+
+  /**
+   * Pre-project a 3×3 regular ground patch (`x0 + col*step, y0 + row*step`) once
+   * so all 4 sub-cells share transformed screen coords. Returns `1` when projected,
+   * `-1` when wholly outside the frustum, or `0` when near-plane clipping is needed.
+   */
+  projectGrid3x3(
+    cam: Cam3D,
+    x0: number, y0: number, step: number,
+    z00: number, z10: number, z20: number,
+    z01: number, z11: number, z21: number,
+    z02: number, z12: number, z22: number,
+  ): -1 | 0 | 1 {
+    G_Z[0] = z00; G_Z[1] = z10; G_Z[2] = z20;
+    G_Z[3] = z01; G_Z[4] = z11; G_Z[5] = z21;
+    G_Z[6] = z02; G_Z[7] = z12; G_Z[8] = z22;
+    const near = cam.near, far = cam.far, focal = cam.focal, hw = cam.hw, hh = cam.hh;
+    const ax = cam.ax, ay = cam.ay;
+    let nearCnt = 0, farCnt = 0, lCnt = 0, rCnt = 0, bCnt = 0, tCnt = 0;
+    const rx = cam.rx, ry = cam.ry, rz = cam.rz;
+    const ux = cam.ux, uy = cam.uy, uz = cam.uz;
+    const fx = cam.fx, fy = cam.fy, fz = cam.fz;
+    for (let row = 0, k = 0; row < 3; row++) {
+      const dy = y0 + row * step - cam.ey;
+      for (let col = 0; col < 3; col++, k++) {
+        const dx = x0 + col * step - cam.ex;
+        const dz = G_Z[k] - cam.ez;
+        const cz = dx * fx + dy * fy + dz * fz;
+        if (cz < near) { nearCnt++; continue; }
+        if (cz > far) farCnt++;
+        const cx = dx * rx + dy * ry + dz * rz;
+        if (cx < -cz * ax) lCnt++; else if (cx > cz * ax) rCnt++;
+        const cy = dx * ux + dy * uy + dz * uz;
+        if (cy < -cz * ay) bCnt++; else if (cy > cz * ay) tCnt++;
+        const inv = focal / cz;
+        G_SX[k] = hw + cx * inv;
+        G_SY[k] = hh - cy * inv;
+        G_CZ[k] = cz;
+      }
+    }
+    if (nearCnt === 9 || farCnt === 9 || lCnt === 9 || rCnt === 9 || bCnt === 9 || tCnt === 9) return -1;
+    if (nearCnt > 0) return 0;
+    return 1;
+  }
+
+  /** Rasterize one triangle from the active `projectGrid3x3` patch using precomputed lighting. */
+  drawGridTri(
+    i0: number, i1: number, i2: number,
+    r: number, g: number, b: number,
+    pre: LitRGB | null,
+    wx = 0, wy = 0, wz = 0,
+  ): void {
+    const sx0 = G_SX[i0], sy0 = G_SY[i0], z0 = G_CZ[i0];
+    const sx1 = G_SX[i1], sy1 = G_SY[i1], z1 = G_CZ[i1];
+    const sx2 = G_SX[i2], sy2 = G_SY[i2], z2 = G_CZ[i2];
+    const area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+    if (area >= 0 || area > -0.25) return;
+
+    let minX = sx0 < sx1 ? (sx0 < sx2 ? sx0 : sx2) : (sx1 < sx2 ? sx1 : sx2);
+    let maxX = sx0 > sx1 ? (sx0 > sx2 ? sx0 : sx2) : (sx1 > sx2 ? sx1 : sx2);
+    minX = minX <= 0 ? 0 : Math.floor(minX);
+    maxX = maxX >= this.w - 1 ? this.w - 1 : Math.ceil(maxX);
+    if (minX > maxX) return;
+
+    let minY = sy0 < sy1 ? (sy0 < sy2 ? sy0 : sy2) : (sy1 < sy2 ? sy1 : sy2);
+    let maxY = sy0 > sy1 ? (sy0 > sy2 ? sy0 : sy2) : (sy1 > sy2 ? sy1 : sy2);
+    minY = minY <= 0 ? 0 : Math.floor(minY);
+    maxY = maxY >= this.h - 1 ? this.h - 1 : Math.ceil(maxY);
+    if (minY > maxY) return;
+
+    if (this.lights && pre) {
+      const maxCh = this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
+      const rr = r * pre.lr + pre.sr * 255;
+      const gg = g * pre.lg + pre.sg * 255;
+      const bb = b * pre.lb + pre.sb * 255;
+      if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, 0, this.glowFloor);
+      r = rr >= maxCh ? maxCh : Math.round(rr);
+      g = gg >= maxCh ? maxCh : Math.round(gg);
+      b = bb >= maxCh ? maxCh : Math.round(bb);
+    } else {
+      this.triGlow = this.glowPaint;
+    }
+
+    const mist = this.mist;
+    if (mist && wz < mist.top) {
+      this.evalMist(wx, wy, wz, (z0 + z1 + z2) * 0.3333, pre?.pr ?? 0, pre?.pg ?? 0, pre?.pb ?? 0);
+    } else this.triMist = 0;
+
+    this.rasterProjected(sx0, sy0, z0, sx1, sy1, z1, sx2, sy2, z2, area, minX, maxX, minY, maxY, r, g, b);
   }
 
   /**

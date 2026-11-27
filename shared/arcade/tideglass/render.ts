@@ -16,6 +16,7 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { FootprintTrail, type FootprintKind } from "../pixel/trails";
 import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
+import { VoxelParticles, drawVoxelPlume, type RGB } from "../pixel/voxels";
 import { WeatherFx, type WeatherLight } from "../pixel/weather";
 import { bannerMesh } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
@@ -137,11 +138,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly clearings: WakeClearing[] = [];
   private readonly bendOut = { bx: 0, by: 0, bz: 0 };
   private readonly prints = new FootprintTrail(56);
+  private readonly vfx = new VoxelParticles(32, 23);
   private readonly wxLights: WeatherLight[] = [];
   private rainT = -1;
   private wakeT = -1;
   private prevLoop = 1;
   private prevTgState = "";
+  private prevAir = 0;
+  private prevTaken = -1;
   private readonly fx = mulberry32(71);
   private lastCam: Cam3D | null = null;
   private readonly follow: FollowCamera;
@@ -501,6 +505,9 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.wake.clear();
       this.fog.clear();
       this.prints.clear();
+      this.vfx.clear();
+      this.prevAir = 0;
+      this.prevTaken = -1;
       this.wakeT = s.t;
     }
     this.prevLoop = s.loop;
@@ -589,6 +596,15 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       fb.glowPaint = 200;
       fb.drawTri(cam, LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y, lh, bx1, by1, lh - 18, bx2, by2, lh - 18, 255, 240, 158, true);
       fb.glowPaint = 0;
+      if ((LIGHTHOUSE_POS.x - wx) ** 2 + (LIGHTHOUSE_POS.y - wy) ** 2 <= PROP_RANGE2) {
+        drawVoxelPlume(fb, cam, {
+          x: LIGHTHOUSE_POS.x, y: LIGHTHOUSE_POS.y, baseZ: lh - 3,
+          count: 4, height: 11, spread: 1.5, spiral: 5.5,
+          size: 0.9, endSize: 0.45, speed: 0.024,
+          color: [255, 244, 176], tipColor: [255, 200, 84],
+          glow: 215, t: s.t, calm: s.calm,
+        });
+      }
     }
     drawProp(this.sim.island.places.mill.x, this.sim.island.places.mill.y, this.millMesh, this.sim.island.pathHeading(this.sim.island.places.mill.x, this.sim.island.places.mill.y), 1, 0, 11);
     if (s.bridgeDown) {
@@ -597,7 +613,19 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
     drawProp(this.sim.island.places.radio.x, this.sim.island.places.radio.y, this.radioMesh, 0, 1, 0, 9);
     drawProp(this.sim.island.places.dock.x, this.sim.island.places.dock.y, this.dockMesh, this.sim.island.pathHeading(this.sim.island.places.dock.x, this.sim.island.places.dock.y), 1, 0, 0);
-    drawProp(this.sim.island.places.hut.x, this.sim.island.places.hut.y, this.hutMesh(s.islandAccent), this.sim.island.pathHeading(this.sim.island.places.hut.x, this.sim.island.places.hut.y), 1, 0, 11);
+    const hut = this.sim.island.places.hut;
+    drawProp(hut.x, hut.y, this.hutMesh(s.islandAccent), this.sim.island.pathHeading(hut.x, hut.y), 1, 0, 11);
+    if ((hut.x - wx) ** 2 + (hut.y - wy) ** 2 <= PROP_RANGE2) {
+      const hutWind = s.calm ? 0 : TG_WIND[s.phase];
+      drawVoxelPlume(fb, cam, {
+        x: hut.x, y: hut.y, baseZ: this.groundZ(hut.x, hut.y) + 19,
+        count: 5, height: 24, spread: 1.8,
+        size: 1.1, endSize: 1.9, speed: 0.012,
+        windX: hutWind * 2.2, windY: hutWind * 0.7,
+        color: [216, 224, 234], tipColor: [176, 188, 204],
+        glow: 0, stipple: true, t: s.t, calm: s.calm,
+      });
+    }
     drawProp(this.sim.island.places.vault.x, this.sim.island.places.vault.y, this.vaultMesh, this.sim.island.pathHeading(this.sim.island.places.vault.x, this.sim.island.places.vault.y), 1, 0, 10);
     for (const [x, y, size, z] of this.lipRocks) drawProp(x, y, this.rockMesh, size * 17, size, 0, 0, propTint, 0, z);
     // A sign and a stone cairn on the open side before each rib.
@@ -692,6 +720,29 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
         fb.drawTri(cam, s.wick.x, s.wick.y, wingZ + 2, lx, ly, wingZ - 1, bx, by, wingZ, 232, 163, 61, true);
         fb.drawTri(cam, s.wick.x, s.wick.y, wingZ + 2, rx, ry, wingZ - 1, bx, by, wingZ, 245, 198, 96, true);
       }
+
+      // Dynamic 3D voxel puffs on touchdown + golden-teal sparkles on pickup
+      let takenCount = 0;
+      for (let i = 0; i < s.pickups.length; i++) if (s.pickups[i].taken) takenCount++;
+      if (!s.calm && s.state === "play") {
+        if (this.prevTaken >= 0 && takenCount > this.prevTaken) {
+          this.vfx.burst(wx, wy, wz + 10, 8, [[168, 244, 232], [255, 242, 160], [232, 163, 61]], {
+            speed: 1.7, lift: 1.2, grav: -0.07, size: 1.05, endSize: 0.4, life: 20, glow: 205,
+          });
+        }
+        if (this.prevAir > 0 && s.wick.air === 0) {
+          const zBand = altZone(this.sim.island.heightAt(wx, wy));
+          const puffCol: RGB = zBand === "PEAK" ? [236, 244, 252] : zBand === "SHORE" ? [220, 202, 164] : [196, 198, 174];
+          this.vfx.burst(wx, wy, gz + 1.5, 5, [puffCol], {
+            speed: 1.2, lift: 0.8, grav: -0.09, size: 1.05, endSize: 0.5, life: 16, lit: true, stipple: true, floorZ: gz + 0.5,
+          });
+        }
+      }
+      this.prevTaken = takenCount;
+      this.prevAir = s.wick.air;
+      const vfxWind = s.calm ? 0 : TG_WIND[s.phase];
+      if (wSteps > 0) this.vfx.step(wSteps, vfxWind * 0.02, 0, s.calm);
+      this.vfx.draw(fb, cam);
     }
 
     // 3. Puffy 3D voxel clouds floating far ahead in the sky (never clipping camera)

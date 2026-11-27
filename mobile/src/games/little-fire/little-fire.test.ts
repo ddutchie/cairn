@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
-import { dropHop, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
+import { dropHop, fireLightAtten, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { buildFirePitMesh } from "@cairn/shared/arcade/little-fire/models";
 import { CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES } from "@cairn/shared/arcade/little-fire/sim";
 
@@ -333,6 +333,30 @@ describe("LittleFireSim", () => {
         prev = cur;
       }
     }
+  });
+
+  it("attenuates fire light in full daylight so sun dominates and restores full hearth warmth by night", () => {
+    const day = fireLightAtten(1);
+    const dusk = fireLightAtten(0.6);
+    const night = fireLightAtten(0.16);
+
+    expect(day.fire).toBeLessThanOrEqual(0.1);
+    expect(day.range).toBeLessThan(0.5);
+    expect(day.aura).toBe(0);
+    expect(day.bloom).toBeLessThan(0.08);
+    expect(day.glint).toBe(0);
+    expect(day.shadow).toBe(0);
+
+    for (const key of ["fire", "range", "aura", "bloom", "glint"] as const) {
+      expect(dusk[key]).toBeGreaterThan(day[key]);
+      expect(night[key]).toBeGreaterThan(dusk[key]);
+    }
+
+    expect(night.fire).toBeGreaterThanOrEqual(0.9);
+    expect(night.range).toBe(1);
+    expect(night.aura).toBeGreaterThanOrEqual(0.9);
+    expect(night.glint).toBe(1);
+    expect(night.shadow).toBe(1);
   });
 
   it("scorches the earth on arcane kills, caps decals and fades them", () => {

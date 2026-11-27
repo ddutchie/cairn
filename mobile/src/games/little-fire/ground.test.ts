@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aoBilinear,
+  BAKE_CELL,
   BAKE_N,
   BAKE_R,
   bakeGround,
@@ -64,7 +65,8 @@ describe("bakeGround", () => {
     // On a cell corner: a trunk-sized disc used to miss every cell centre.
     const g = bakeGround({ ...base, trees: [{ x: 0, y: 0, scale: 1 }] });
     expect(aoBilinear(g, 0, 0)).toBeLessThan(0.9);
-    for (const [x, y] of [[-10, -10], [10, -10], [-10, 10], [10, 10]]) expect(read(g.data, x, y).ao).toBeLessThan(0.9);
+    const half = BAKE_CELL / 2;
+    for (const [x, y] of [[-half, -half], [half, -half], [-half, half], [half, half]]) expect(read(g.data, x, y).ao).toBeLessThan(0.9);
     // Bilinear: monotonic from the trunk out to clear ground, no steps bigger than a few percent.
     let prev = aoBilinear(g, 0, 0);
     for (let d = 2; d <= 40; d += 2) {
@@ -139,7 +141,7 @@ describe("bakeGround", () => {
     for (let i = 0; i < roadAndBank.puddles.length; i++) {
       if (roadAndBank.puddles[i] > 0) {
         const iy = Math.floor(i / BAKE_N);
-        const my = (iy + 0.5) * 20 - BAKE_R;
+        const my = (iy + 0.5) * BAKE_CELL - BAKE_R;
         if (Math.abs(my - 200) < 12) anyRoadPuddle = true;
         else anyOffRoadPuddle = true;
       }
@@ -147,8 +149,13 @@ describe("bakeGround", () => {
     expect(anyRoadPuddle).toBe(true);
     expect(anyOffRoadPuddle).toBe(false);
 
-    const bank = read(roadAndBank.data, 10, 475);
-    const inland = read(roadAndBank.data, 10, 10);
-    expect(bank.r + bank.g + bank.b).toBeLessThan(inland.r + inland.g + inland.b);
+    let bankSum = 0, inlandSum = 0;
+    for (let x = 15; x <= 195; x += 20) {
+      const bk = read(roadAndBank.data, x, 475);
+      const il = read(roadAndBank.data, x, 15);
+      bankSum += bk.r + bk.g + bk.b;
+      inlandSum += il.r + il.g + il.b;
+    }
+    expect(bankSum).toBeLessThan(inlandSum);
   });
 });

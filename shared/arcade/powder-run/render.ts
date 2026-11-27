@@ -13,6 +13,7 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { LightFlashPool } from "../pixel/flashes";
 import { SnowCarveTrail } from "../pixel/trails";
+import { VoxelParticles, type RGB } from "../pixel/voxels";
 import { WeatherFx, type WeatherLight } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
@@ -62,6 +63,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly snow = new WeatherFx(70, 11);
   private readonly flashes = new LightFlashPool(2);
   private readonly carve = new SnowCarveTrail();
+  private readonly vfx = new VoxelParticles(44, 19);
   private readonly wxLights: WeatherLight[] = [];
   private snowT = -1;
   private flashT = -1;
@@ -69,6 +71,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private prevCarveLevel = -1;
   private prevCarveY = 0;
   private prevScore = 0;
+  private prevAir = false;
   private readonly boarder: Mesh3D;
   private readonly note: Mesh3D;
   private readonly pine: Mesh3D;
@@ -382,7 +385,8 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const steps = this.flashT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.flashT));
     this.flashT = s.t;
     if (steps > 0) this.flashes.step(steps);
-    if (!s.calm && s.score > this.prevScore) {
+    const scored = !s.calm && s.score > this.prevScore;
+    if (scored) {
       this.flashes.add(r.x, r.y + 8, r.z + 10, 1, 0.88, 0.45, 1.1, 14, 110);
     }
     this.prevScore = s.score;
@@ -391,6 +395,8 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     if (s.levelIdx !== this.prevCarveLevel || s.state === "title" || s.state === "intro" || r.y < this.prevCarveY - 40) {
       this.carve.clear();
+      this.vfx.clear();
+      this.prevAir = false;
       this.carveT = s.t;
     }
     this.prevCarveLevel = s.levelIdx;
@@ -402,6 +408,57 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     for (let i = 0; i < cSteps; i++) {
       this.carve.step(r.x, r.y, r.z, r.vx, r.vy, carveEdge, carveGrounded, s.calm, 1);
     }
+    if (!s.calm && s.state === "ride") {
+      const snowCol: RGB = [
+        Math.min(255, Math.round(244 * look.snow[0])),
+        Math.min(255, Math.round(248 * look.snow[1])),
+        Math.min(255, Math.round(255 * look.snow[2])),
+      ];
+      const iceCol: RGB = [
+        Math.min(255, Math.round(196 * look.snow[0])),
+        Math.min(255, Math.round(220 * look.snow[1])),
+        Math.min(255, Math.round(245 * look.snow[2])),
+      ];
+      const floorZ = s.surfaceZ(r.x, r.y) + 0.6;
+      if (carveGrounded && Math.abs(carveEdge) > 0.35 && (s.t & 1) === 0) {
+        this.vfx.spray(
+          r.x - Math.sign(carveEdge) * 2.5,
+          r.y - 3,
+          r.z + 1.2,
+          -r.vx * 0.5 - Math.sign(carveEdge) * 1.1,
+          r.vy * 0.25,
+          1.35,
+          2,
+          [snowCol, iceCol],
+          { spread: 0.7, grav: -0.14, size: 1.15, endSize: 0.45, life: 16, lit: true, floorZ },
+        );
+      }
+      if (s.grinding) {
+        this.vfx.spray(
+          r.x,
+          r.y - 2,
+          r.z + 0.5,
+          -r.vx * 0.3,
+          r.vy * 0.15,
+          1.1,
+          2,
+          [[255, 236, 130], [255, 168, 56], [120, 235, 255]],
+          { spread: 1.0, grav: -0.12, size: 0.9, endSize: 0.35, life: 14, glow: 220 },
+        );
+      }
+      if (this.prevAir && !r.air) {
+        this.vfx.burst(r.x, r.y, r.z + 1, 8, [snowCol, iceCol], {
+          speed: 1.7, lift: 1.1, grav: -0.12, size: 1.35, endSize: 0.55, life: 20, lit: true, floorZ,
+        });
+      }
+      if (scored) {
+        this.vfx.burst(r.x, r.y + 4, r.z + 8, 7, [[255, 242, 150], [141, 255, 154], [140, 224, 255]], {
+          speed: 1.8, lift: 1.2, grav: -0.06, size: 1.1, endSize: 0.4, life: 18, glow: 215,
+        });
+      }
+    }
+    this.prevAir = r.air;
+    if (cSteps > 0) this.vfx.step(cSteps, 0, 0, s.calm);
 
     this.drawPipe(cam, look);
     this.carve.draw(fb, cam, (x, y) => s.surfaceZ(x, y), look.snow, r.y - 100, r.y + 420, s.calm);
@@ -459,6 +516,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.drawShadow(cam, r.x, r.y, clamp(6 - airH * 0.06, 2.5, 6));
       fb.drawMeshPose(cam, this.boarder, r.x, r.y, r.z, r.yaw, r.pitch, r.roll, 1);
     }
+    this.vfx.draw(fb, cam);
 
     // Slices 15/14/32: lit snow into the framebuffer (no painter calls), then bloom & vignette.
     this.stepSnow(look);

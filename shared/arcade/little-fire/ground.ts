@@ -13,7 +13,7 @@ import { hash2, rgb } from "../pixel/terrain";
 import type { TerrainZone } from "./sim";
 
 /** Bake resolution in world units; the world spans ±BAKE_R. */
-export const BAKE_CELL = 20;
+export const BAKE_CELL = 10;
 /**
  * How much bigger the world is than its original 760-unit layout (camps, zones,
  * river bends and forest rings all spread by this). The bake covers the
@@ -118,33 +118,52 @@ const STRATA_TONE: Record<string, [number, number, number]> = {
   default: [96, 98, 94],
 };
 
+const HOLLOW_RGB = [rgb("#283d36"), rgb("#324a3e"), rgb("#1f302b")] as const;
+const BANK_RGB = [rgb("#5c6346"), rgb("#4e563b")] as const;
+const MOSS_RGB = [rgb("#4b5d3b"), rgb("#566942"), rgb("#3f5032")] as const;
+const CLEARING_RGB = [rgb(ZONE_SOIL.clearing[0]), rgb(ZONE_SOIL.clearing[1])] as const;
+const ROAD_RGB = [rgb(ROAD_SOIL[0]), rgb(ROAD_SOIL[1])] as const;
+const CAVERN_RGB = [rgb(ZONE_SOIL.cavern[0]), rgb(ZONE_SOIL.cavern[1]), rgb(ZONE_SOIL.cavern[2])] as const;
+const CRAGS_RGB = [rgb(ZONE_SOIL.crags[0]), rgb(ZONE_SOIL.crags[1]), rgb(ZONE_SOIL.crags[2])] as const;
+const RUINS_RGB = [rgb(ZONE_SOIL.ruins[0]), rgb(ZONE_SOIL.ruins[1]), rgb(ZONE_SOIL.ruins[2])] as const;
+
 /** Bake every cell of the static grid. Deterministic per seed. */
 export function bakeGround(src: BakedGroundSource): BakedGround {
   const n = BAKE_N;
   const data = new Float32Array(n * n * 4);
   const heights = new Float32Array(n * n);
   const puddles = new Uint8Array(n * n);
+  const riverY = new Float32Array(n);
+  const riverHW = new Float32Array(n);
 
-  // Pass 1: heights.
+  // Pass 1: heights & river column slices.
+  for (let ix = 0; ix < n; ix++) {
+    const mx = (ix + 0.5) * BAKE_CELL - BAKE_R;
+    riverY[ix] = src.riverCenterY(mx);
+    riverHW[ix] = src.riverHalfWidth(mx);
+  }
   for (let iy = 0; iy < n; iy++) {
+    const my = (iy + 0.5) * BAKE_CELL - BAKE_R;
     for (let ix = 0; ix < n; ix++) {
-      const mx = (ix + 0.5) * BAKE_CELL - BAKE_R, my = (iy + 0.5) * BAKE_CELL - BAKE_R;
+      const mx = (ix + 0.5) * BAKE_CELL - BAKE_R;
       heights[iy * n + ix] = src.groundHeight(mx, my);
     }
   }
 
   // Pass 2: water mask + base colours.
   for (let iy = 0; iy < n; iy++) {
+    const my = (iy + 0.5) * BAKE_CELL - BAKE_R;
+    const hy = iy - BAKE_R / BAKE_CELL;
     for (let ix = 0; ix < n; ix++) {
       const i = iy * n + ix;
       const o = i * 4;
-      const mx = (ix + 0.5) * BAKE_CELL - BAKE_R, my = (iy + 0.5) * BAKE_CELL - BAKE_R;
+      const mx = (ix + 0.5) * BAKE_CELL - BAKE_R;
       const h = heights[i];
       const rCamp = Math.hypot(mx, my);
       const onRoad = src.isDirtPath(mx, my);
       const zone = src.zoneAt(mx, my);
-      const hw = src.riverHalfWidth(mx);
-      const rd = Math.abs(my - src.riverCenterY(mx));
+      const hw = riverHW[ix];
+      const rd = Math.abs(my - riverY[ix]);
       if (src.isWater(mx, my)) {
         const w = lookOf(zone).water;
         data[o] = w[0];
@@ -155,29 +174,28 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
       }
       const nearNpcFire = src.npcFires.some((np) => Math.hypot(mx - np.x, my - np.y) < 28);
       // Same cell indices the per-frame code hashed, so the familiar mottling stays put.
-      const hx = ix - BAKE_R / BAKE_CELL, hy = iy - BAKE_R / BAKE_CELL;
+      const hx = ix - BAKE_R / BAKE_CELL;
       const hh = hash2(hx, hy, 19);
 
-      // Soil triplets come from the biome table (bake + table agree by construction).
-      const soil = ZONE_SOIL[zone];
-      let base: [number, number, number];
+      // Soil triplets come from pre-parsed biome tables (zero per-cell hex parsing).
+      let base: readonly [number, number, number];
       if (rCamp < 34 || nearNpcFire) {
-        base = hh < 0.5 ? rgb(ZONE_SOIL.clearing[0]) : rgb(ZONE_SOIL.clearing[1]); // warm camp earth
+        base = hh < 0.5 ? CLEARING_RGB[0] : CLEARING_RGB[1]; // warm camp earth
       } else if (onRoad) {
-        base = hh < 0.45 ? rgb(ROAD_SOIL[0]) : rgb(ROAD_SOIL[1]); // dark rich dirt path
+        base = hh < 0.45 ? ROAD_RGB[0] : ROAD_RGB[1]; // dark rich dirt path
         if (rCamp >= 38 && hash2(ix, iy, 31) > 0.86) puddles[i] = Math.round(140 + hash2(ix, iy, 32) * 115);
       } else if (zone === "cavern") {
-        base = hh < 0.35 ? rgb(soil[0]) : hh < 0.7 ? rgb(soil[1]) : rgb(soil[2]);
+        base = hh < 0.35 ? CAVERN_RGB[0] : hh < 0.7 ? CAVERN_RGB[1] : CAVERN_RGB[2];
       } else if (zone === "crags") {
-        base = hh < 0.4 ? rgb(soil[0]) : hh < 0.75 ? rgb(soil[1]) : rgb(soil[2]);
+        base = hh < 0.4 ? CRAGS_RGB[0] : hh < 0.75 ? CRAGS_RGB[1] : CRAGS_RGB[2];
       } else if (zone === "ruins") {
-        base = hh < 0.45 ? rgb(soil[0]) : hh < 0.75 ? rgb(soil[1]) : rgb(soil[2]);
+        base = hh < 0.45 ? RUINS_RGB[0] : hh < 0.75 ? RUINS_RGB[1] : RUINS_RGB[2];
       } else if (zone === "hollow") {
-        base = hh < 0.4 ? rgb("#283d36") : hh < 0.75 ? rgb("#324a3e") : rgb("#1f302b");
+        base = hh < 0.4 ? HOLLOW_RGB[0] : hh < 0.75 ? HOLLOW_RGB[1] : HOLLOW_RGB[2];
       } else if (rd < hw + 18) {
-        base = hh < 0.5 ? rgb("#5c6346") : rgb("#4e563b"); // rocky riverbank
+        base = hh < 0.5 ? BANK_RGB[0] : BANK_RGB[1]; // rocky riverbank
       } else {
-        base = hh < 0.33 ? rgb("#4b5d3b") : hh < 0.66 ? rgb("#566942") : rgb("#3f5032");
+        base = hh < 0.33 ? MOSS_RGB[0] : hh < 0.66 ? MOSS_RGB[1] : MOSS_RGB[2];
       }
 
       // Soil variation + dark speckle (was per-frame, now baked), plus damp riverbank darkening.
@@ -224,7 +242,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
       const hl = heights[iy * n + Math.max(0, ix - 1)], hr = heights[iy * n + Math.min(n - 1, ix + 1)];
       const hd = heights[Math.max(0, iy - 1) * n + ix], hu = heights[Math.min(n - 1, iy + 1) * n + ix];
       const lap = (hl + hr + hd + hu) * 0.25 - h;
-      data[i * 4 + 3] = clamp(1 - Math.max(0, lap) * 0.09, 0.8, 1);
+      data[i * 4 + 3] = clamp(1 - Math.max(0, lap) * 0.2, 0.8, 1);
     }
   }
   const props: { x: number; y: number; r: number }[] = [

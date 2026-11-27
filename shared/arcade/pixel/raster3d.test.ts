@@ -119,4 +119,26 @@ describe("Software 3D Rasterizer", () => {
     expect(flattened.minY).toBeGreaterThan(upright.minY);
     expect(flattened.maxY).toBe(upright.maxY);
   });
+
+  it("renders a 3x3 shared-vertex patch identically to drawTri", () => {
+    const cam = makeCam3D({ x: 10, y: -50, z: 32 }, { x: 10, y: 10, z: 0 }, 48, 48);
+    const pre = { lr: 0.9, lg: 1.0, lb: 0.85, sr: 0.05, sg: 0.05, sb: 0.05, pr: 0, pg: 0, pb: 0 };
+    const rig = { ambientR: 0.5, ambientG: 0.5, ambientB: 0.5, sunDirX: 0, sunDirY: 0, sunDirZ: 1, sunR: 0.5, sunG: 0.5, sunB: 0.5, points: [] };
+
+    const fbRef = new Framebuffer3D(48, 48);
+    fbRef.clearSky(0, 0, 0, 0, 0, 0);
+    fbRef.setLights(rig);
+    fbRef.drawTri(cam, 0, 0, 0, 10, 0, 1, 10, 10, 2, 120, 160, 100, false, pre);
+    fbRef.drawTri(cam, 0, 0, 0, 10, 10, 2, 0, 10, 1, 120, 160, 100, false, pre);
+
+    const fbGrid = new Framebuffer3D(48, 48);
+    fbGrid.clearSky(0, 0, 0, 0, 0, 0);
+    fbGrid.setLights(rig);
+    const state = fbGrid.projectGrid3x3(cam, 0, 0, 10, 0, 1, 0, 1, 2, 1, 0, 1, 0);
+    expect(state).toBe(1);
+    fbGrid.drawGridTri(0, 1, 4, 120, 160, 100, pre);
+    fbGrid.drawGridTri(0, 4, 3, 120, 160, 100, pre);
+
+    expect(Array.from(fbGrid.buf32)).toEqual(Array.from(fbRef.buf32));
+  });
 });

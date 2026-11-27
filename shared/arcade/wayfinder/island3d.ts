@@ -18,6 +18,7 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { lerpHex } from "../pixel/kinds";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { WeatherFx, type WeatherType } from "../pixel/weather";
+import { VoxelParticles, drawVoxelFlame, drawVoxelPlume } from "../pixel/voxels";
 import { INK } from "../pixel/painter";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, worldToCam, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { BIOMES, fbm, hash2, rgb, type BiomeName } from "../pixel/terrain";
@@ -171,10 +172,16 @@ export class IslandStage3D {
   private cam: Cam3D | null = null;
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(120, 9);
+  private readonly vfx = new VoxelParticles(32, 31);
   private weatherT = -1;
+  private vfxT = -1;
+  private prevHit = 0;
+  private prevIsle = -1;
 
   constructor(private readonly sim: WayfinderSim) {
     this.fb = new Framebuffer3D(1, 1);
+    this.fb.enableGlow(true);
+    this.fb.glowFloor = Infinity;
     this.fb.dither = 1;
   }
 
@@ -723,6 +730,42 @@ export class IslandStage3D {
     // The captain, facing up the trail.
     this.drawCaptain(cam, e, cap, capZ);
 
+    if (e.isleIndex !== this.prevIsle || land < 0.05) {
+      if (e.isleIndex !== this.prevIsle) {
+        this.prevIsle = e.isleIndex;
+        this.vfx.clear();
+        this.prevHit = 0;
+        this.vfxT = t;
+      }
+    }
+    if (e.biome === "volcano") {
+      const sum = this.along(b.tlen[b.tlen.length - 1]);
+      const sd2 = (sum.x - cam.ex) ** 2 + (sum.y - cam.ey) ** 2;
+      if (sd2 < 680 * 680) {
+        const sz = this.groundAt(sum.x, sum.y) + 2;
+        drawVoxelPlume(fb, cam, {
+          x: sum.x, y: sum.y, baseZ: sz,
+          count: 6, height: 46, spread: 5,
+          size: 2.6, endSize: 4.5, speed: 0.011,
+          windX: STAGE_WIND.volcano * 4,
+          color: [98, 72, 68], tipColor: [56, 48, 52],
+          stipple: true, t, calm: sim.calm,
+        });
+        drawVoxelPlume(fb, cam, {
+          x: sum.x, y: sum.y, baseZ: sz + 2,
+          count: 3, height: 34, spread: 3.5, spiral: 4,
+          size: 1.2, endSize: 0.6, speed: 0.019,
+          windX: STAGE_WIND.volcano * 3,
+          color: [255, 168, 56], tipColor: [255, 78, 28],
+          glow: 200, t, calm: sim.calm,
+        });
+      }
+    }
+    const vSteps = this.vfxT < 0 ? 1 : Math.min(4, Math.max(0, t - this.vfxT));
+    this.vfxT = t;
+    if (vSteps > 0) this.vfx.step(vSteps, STAGE_WIND[e.biome] * 0.04, 0, sim.calm);
+    this.vfx.draw(fb, cam);
+
     // The sun, low over the sea on its side of the island.
     const day = Math.max(0, Math.min(1, sim.clock / DAY_FRAMES));
     const sd = { x: b.sun * 0.8 - cap.dx * 0.2, y: 0.6 };
@@ -892,12 +935,23 @@ export class IslandStage3D {
       return this.project(at.x, at.y, gz + 20);
     }
     if (kind === "camp") {
-      // The project's tent beside the trail, a fire before it, and the crate if one waits.
+      // The project's tent beside the trail, a 3D voxel fire before it, and the crate if one waits.
       const tx = at.x + px * side * 26, ty = at.y + py * side * 26, tz = this.groundAt(tx, ty) - 1;
       fb.drawMesh(cam, this.tent(e.project?.accent ?? "#c9a06a"), tx, ty, tz, yaw + Math.PI / 2, 1.7);
       const fx = at.x + px * side * 8, fy = at.y + py * side * 8, fz = this.groundAt(fx, fy);
       fb.drawBox(cam, fx - 3, fy - 1, fz, fx + 3, fy + 1, fz + 1.2, 58, 36, 22);
       fb.drawBox(cam, fx - 1, fy - 3, fz, fx + 1, fy + 3, fz + 1.2, 58, 36, 22);
+      drawVoxelFlame(fb, cam, {
+        x: fx,
+        y: fy,
+        baseZ: fz + 1.0,
+        size: 0.72,
+        heat: 0.85,
+        glowK: 0.75,
+        windX: STAGE_WIND[e.biome] * 1.1,
+        t,
+        calm: this.sim.calm,
+      });
       if (e.crate && !e.crateTaken) {
         const cx = at.x - px * side * 10, cy = at.y - py * side * 10, cz = this.groundAt(cx, cy);
         fb.drawBox(cam, cx - 4, cy - 4, cz, cx + 4, cy + 4, cz + 7, 201, 160, 106);
@@ -915,6 +969,37 @@ export class IslandStage3D {
     const ax = at.x + at.dx * recoil, ay = at.y + at.dy * recoil;
     const flash = e.hit > 0 && (t & 2) > 0;
     fb.drawMesh(cam, mesh, ax, ay, gz - 0.5 + lift + bob, kind === "wreck" ? yaw + 0.6 : yaw, scale, flash ? 2.2 : 1);
+    if (kind === "shrine") {
+      drawVoxelPlume(fb, cam, {
+        x: ax, y: ay, baseZ: gz + 4,
+        count: 6, height: 28, spread: 3, spiral: 7,
+        size: 1.05, endSize: 0.55, speed: 0.018,
+        color: [76, 201, 240], tipColor: [255, 242, 192],
+        glow: 200, t, calm: this.sim.calm,
+      });
+    } else if (kind === "hermit") {
+      drawVoxelPlume(fb, cam, {
+        x: ax + px * 5, y: ay + py * 5, baseZ: gz + 8,
+        count: 3, height: 10, spread: 1.5,
+        size: 0.85, endSize: 0.4, speed: 0.025,
+        color: [255, 224, 110], tipColor: [255, 148, 42],
+        glow: 185, t, calm: this.sim.calm,
+      });
+    } else if (kind === "overdue") {
+      drawVoxelPlume(fb, cam, {
+        x: ax, y: ay, baseZ: gz + 4,
+        count: 4, height: 22, spread: 4, spiral: 6,
+        size: 1.1, endSize: 0.6, speed: 0.016,
+        color: [199, 208, 230], tipColor: [130, 150, 190],
+        glow: 145, stipple: true, t, calm: this.sim.calm,
+      });
+    }
+    if (fight && e.hit > this.prevHit && !this.sim.calm) {
+      this.vfx.burst(ax, ay, gz + 10, 8, [[255, 240, 160], [255, 160, 56], [255, 86, 110]], {
+        speed: 1.9, lift: 1.4, grav: -0.1, size: 1.2, endSize: 0.45, life: 18, glow: 210, floorZ: gz + 0.5,
+      });
+    }
+    this.prevHit = fight ? e.hit : 0;
     return this.project(ax, ay, gz + lift + bob + mesh.cz * 2 * scale + 6);
   }
 
