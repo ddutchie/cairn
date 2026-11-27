@@ -46,13 +46,16 @@ export function placeDecor(s: DecorSource, worldR: number): DecorProp[] {
       const i = Math.round(gx / CELL), j = Math.round(gy / CELL);
       const x = gx + hash2(i, j, 201) * CELL, y = gy + hash2(i, j, 202) * CELL;
       if (Math.hypot(x, y) > lim) continue;
-      const kind = propFor(s.zoneAt(x, y), hash2(i, j, 203), hash2(i, j, 204));
+      let kind = propFor(s.zoneAt(x, y), hash2(i, j, 203), hash2(i, j, 204));
       if (!kind || s.isWater(x, y) || Math.hypot(x - s.fire.x, y - s.fire.y) < 40 || Math.hypot(x - s.tent.x, y - s.tent.y) < 24) continue;
+      if ((s.isWater(x + 18, y) || s.isWater(x - 18, y) || s.isWater(x, y + 18) || s.isWater(x, y - 18)) && hash2(i, j, 208) < 0.65) {
+        kind = "reeds";
+      }
       if (LARGE_PROPS.has(kind) || kind === "fence" || kind === "web") {
         if (s.isDirtPath(x, y)) continue;
       }
       if (blockers.some(([bx, by, br]) => Math.hypot(x - bx, y - by) < br)) continue;
-      out.push({ kind, v: Math.floor(hash2(i, j, 205) * 4), x, y, z: s.groundHeight(x, y), yaw: hash2(i, j, 206) * Math.PI * 2, s: (kind === "tuft" ? 1 : 1.3) + hash2(i, j, 207) * 0.3 });
+      out.push({ kind, v: Math.floor(hash2(i, j, 205) * 4), x, y, z: s.groundHeight(x, y), yaw: hash2(i, j, 206) * Math.PI * 2, s: (kind === "tuft" || kind === "reeds" ? 1 : 1.3) + hash2(i, j, 207) * 0.3 });
     }
   }
   return out;

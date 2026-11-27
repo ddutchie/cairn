@@ -3,6 +3,7 @@ import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/p
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { dropHop, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
+import { buildFirePitMesh } from "@cairn/shared/arcade/little-fire/models";
 import { CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES } from "@cairn/shared/arcade/little-fire/sim";
 
 function makeNoopBackend() {
@@ -494,5 +495,10 @@ describe("little-fire weather pick (slice 15)", () => {
     const tuft = sim.decor.find((d) => d.kind === "tuft" && walk.canWalkTo(d.x + 0.5, d.y));
     expect(tuft).toBeTruthy();
     for (const t of sim.trees) for (const d of sim.decor) expect(Math.hypot(t.x - d.x, t.y - d.y)).toBeGreaterThanOrEqual(12);
+  });
+
+  it("keeps full geometry (no LOD) on fire pit stones", () => {
+    expect(buildFirePitMesh(true).lod).toBeUndefined();
+    expect(buildFirePitMesh(false).lod).toBeUndefined();
   });
 });

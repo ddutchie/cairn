@@ -21,6 +21,8 @@ export interface PostGrade {
   gain: [number, number, number];
   /** 1 = unchanged, 0 = grey. */
   sat: number;
+  /** Optional ACES filmic shoulder blend (0..1); enables 512-entry 2× overbright LUT headroom. */
+  filmic?: number;
 }
 
 export interface PostSettings {
@@ -36,12 +38,39 @@ export const IDENTITY_GRADE: PostGrade = { lift: [0, 0, 0], gamma: [1, 1, 1], ga
 
 /** Cell sum under which a bloom quad is skipped. */
 const EPS = 0.6;
+const BAYER4 = new Int8Array([-8, 0, -6, 2, 4, -4, 6, -2, -5, 3, -7, 1, 7, -1, 5, -3]);
 
 /** Build the 768-byte R|G|B curve table `fb.gradeLUT` reads. */
 export function gradeCurves(g: PostGrade, out = new Uint8Array(768)): Uint8Array {
   for (let ch = 0; ch < 3; ch++) {
     const lift = g.lift[ch], ig = 1 / Math.max(0.05, g.gamma[ch]), gain = g.gain[ch];
     for (let i = 0; i < 256; i++) out[ch * 256 + i] = clamp8(255 * gain * Math.pow(lift + (1 - lift) * (i / 255), ig));
+  }
+  return out;
+}
+
+/**
+ * Build the 1536-byte (3 × 512) R|G|B curve table for overbright HDR lighting
+ * (`0..511`, 2× headroom) with shadow-weighted toe lift and ACES filmic roll-off.
+ */
+export function gradeCurvesHDR(g: PostGrade, out = new Uint8Array(1536)): Uint8Array {
+  const k = Math.max(0, Math.min(1, g.filmic ?? 0));
+  for (let ch = 0; ch < 3; ch++) {
+    const lift = g.lift[ch], ig = 1 / Math.max(0.05, g.gamma[ch]), gain = g.gain[ch];
+    const base = ch * 512;
+    for (let i = 0; i < 512; i++) {
+      const x = i / 255;
+      const u = x < 0.3 ? x / 0.3 : 1;
+      const toe = 1 - u * u * (3 - 2 * u);
+      const e = (x + lift * toe) * gain;
+      const v = e * 1.2;
+      const aceDen = v * (2.43 * v + 0.59) + 0.14;
+      const aceRaw = aceDen > 0 ? (v * (2.51 * v + 0.03)) / aceDen : 0;
+      const ace = aceRaw < 0 ? 0 : aceRaw > 1 ? 1 : aceRaw;
+      const lin = e < 0 ? 0 : e > 1 ? 1 : e;
+      const mapped = lin + (ace - lin) * k;
+      out[base + i] = clamp8(255 * Math.pow(mapped, ig));
+    }
   }
   return out;
 }
@@ -54,20 +83,28 @@ export class PostFx {
   private h = 0;
   private cw = 0;
   private ch = 0;
+  private cw2 = 0;
+  private ch2 = 0;
   private br = new Float32Array(0);
   private bg = new Float32Array(0);
   private bb = new Float32Array(0);
   private tmp = new Float32Array(0);
+  private wr = new Float32Array(0);
+  private wg = new Float32Array(0);
+  private wb = new Float32Array(0);
+  private wtmp = new Float32Array(0);
   private vig = new Uint16Array(0);
   /** Per row: vignette touches x < span[y] and x >= w − span[y]. */
   private span = new Int32Array(0);
   private vigK = -1;
   private bloomAny = false;
   private readonly lut = new Uint8Array(768);
+  private readonly lut512 = new Uint8Array(1536);
   private hasLut = false;
   private l0 = 0; private l1 = 0; private l2 = 0;
   private g0 = 0; private g1 = 0; private g2 = 0;
   private k0 = 0; private k1 = 0; private k2 = 0;
+  private f0 = -1;
 
   /** Install `g` as the framebuffer's per-tri grade (cached by value). */
   setGrade(fb: Framebuffer3D, g: PostGrade | null): void {
@@ -75,20 +112,23 @@ export class PostFx {
       fb.gradeLUT = null;
       return;
     }
-    const lf = g.lift, gm = g.gamma, gn = g.gain;
+    const lf = g.lift, gm = g.gamma, gn = g.gain, fm = g.filmic ?? 0;
     if (
       !this.hasLut ||
       lf[0] !== this.l0 || lf[1] !== this.l1 || lf[2] !== this.l2 ||
       gm[0] !== this.g0 || gm[1] !== this.g1 || gm[2] !== this.g2 ||
-      gn[0] !== this.k0 || gn[1] !== this.k1 || gn[2] !== this.k2
+      gn[0] !== this.k0 || gn[1] !== this.k1 || gn[2] !== this.k2 ||
+      fm !== this.f0
     ) {
       this.hasLut = true;
       this.l0 = lf[0]; this.l1 = lf[1]; this.l2 = lf[2];
       this.g0 = gm[0]; this.g1 = gm[1]; this.g2 = gm[2];
       this.k0 = gn[0]; this.k1 = gn[1]; this.k2 = gn[2];
-      gradeCurves(g, this.lut);
+      this.f0 = fm;
+      if (fm > 0) gradeCurvesHDR(g, this.lut512);
+      else gradeCurves(g, this.lut);
     }
-    fb.gradeLUT = this.lut;
+    fb.gradeLUT = fm > 0 ? this.lut512 : this.lut;
     fb.gradeSat = g.sat;
   }
 
@@ -98,11 +138,18 @@ export class PostFx {
     this.h = fb.h;
     this.cw = Math.ceil(fb.w / this.S);
     this.ch = Math.ceil(fb.h / this.S);
+    this.cw2 = Math.ceil(this.cw / 2);
+    this.ch2 = Math.ceil(this.ch / 2);
     const n = this.cw * this.ch;
+    const n2 = this.cw2 * this.ch2;
     this.br = new Float32Array(n);
     this.bg = new Float32Array(n);
     this.bb = new Float32Array(n);
     this.tmp = new Float32Array(n);
+    this.wr = new Float32Array(n2);
+    this.wg = new Float32Array(n2);
+    this.wb = new Float32Array(n2);
+    this.wtmp = new Float32Array(n2);
     this.vig = new Uint16Array(fb.w * fb.h);
     this.span = new Int32Array(fb.h);
     this.vigK = -1;
@@ -154,7 +201,12 @@ export class PostFx {
         for (let x = 0; x < w; x++) {
           const nx = ((x + 0.5) / w) * 2 - 1;
           const d = Math.max(0, (nx * nx * 0.8 + ny * ny * 0.6 - 0.5) * 1.6);
-          const v = Math.round(256 * (1 - Math.min(0.55, d * k * 0.6)));
+          let v = Math.round(256 * (1 - Math.min(0.55, d * k * 0.6)));
+          if (v < 256) {
+            v += BAYER4[((y & 3) << 2) | (x & 3)] >> 1;
+            if (v < 0) v = 0;
+            else if (v > 255) v = 255;
+          }
           vig[y * w + x] = v;
           if (v < 256 && x < w / 2) sp = x + 1;
         }
@@ -175,9 +227,10 @@ export class PostFx {
           const v = vig[idx];
           if (v >= 256) continue;
           const c = buf32[idx];
-          const rb = (((c & 0x00ff00ff) * v) >>> 8) & 0x00ff00ff;
-          const g = (((c & 0x0000ff00) * v) >>> 8) & 0x0000ff00;
-          buf32[idx] = (0xff000000 | rb | g) >>> 0;
+          const r = ((c & 255) * v) >>> 8;
+          const g = (((c >>> 8) & 255) * v) >>> 8;
+          const b = (((c >>> 16) & 255) * v) >>> 8;
+          buf32[idx] = (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
         }
       }
     }
@@ -190,8 +243,14 @@ export class PostFx {
       h = (h ^ (h << 13)) >>> 0; h = (h ^ (h >>> 17)) >>> 0; h = (h ^ (h << 5)) >>> 0;
       const idx = h % n;
       const c = buf32[idx];
-      const d = h & 0x100000 ? 12 : -12;
-      const r = clamp8((c & 255) + d), g = clamp8(((c >>> 8) & 255) + d), b = clamp8(((c >>> 16) & 255) + d);
+      const cr = c & 255, cg = (c >>> 8) & 255, cb = (c >>> 16) & 255;
+      const luma = (cr * 77 + cg * 150 + cb * 29) >>> 8;
+      const mag = 5 + (((255 - luma) * 14) >>> 8);
+      const d = h & 0x100000 ? mag : -mag;
+      const r0 = cr + d, g0 = cg + d, b0 = cb + d;
+      const r = r0 <= 0 ? 0 : r0 >= 255 ? 255 : r0;
+      const g = g0 <= 0 ? 0 : g0 >= 255 ? 255 : g0;
+      const b = b0 <= 0 ? 0 : b0 >= 255 ? 255 : b0;
       buf32[idx] = ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
     }
   }
@@ -231,12 +290,55 @@ export class PostFx {
     i0 = Math.max(0, i0 - passes); i1 = Math.min(cw - 1, i1 + passes);
     j0 = Math.max(0, j0 - passes); j1 = Math.min(ch - 1, j1 + passes);
     for (let p = 0; p < passes; p++) {
-      this.blur(br, i0, i1, j0, j1); this.blur(bg, i0, i1, j0, j1); this.blur(bb, i0, i1, j0, j1);
+      blurGrid(br, this.tmp, cw, ch, i0, i1, j0, j1);
+      blurGrid(bg, this.tmp, cw, ch, i0, i1, j0, j1);
+      blurGrid(bb, this.tmp, cw, ch, i0, i1, j0, j1);
+    }
+
+    // Wide scatter (1/8-res) blurred over its own lit bbox and blended back before upsample.
+    const cw2 = this.cw2, ch2 = this.ch2;
+    const wr = this.wr, wg = this.wg, wb = this.wb, wtmp = this.wtmp;
+    const wi0 = i0 >> 1, wi1 = Math.min(cw2 - 1, i1 >> 1);
+    const wj0 = j0 >> 1, wj1 = Math.min(ch2 - 1, j1 >> 1);
+    const ex0 = Math.max(0, wi0 - 1), ex1 = Math.min(cw2 - 1, wi1 + 1);
+    const ey0 = Math.max(0, wj0 - 1), ey1 = Math.min(ch2 - 1, wj1 + 1);
+    for (let j = ey0; j <= ey1; j++) {
+      const row = j * cw2;
+      wr.fill(0, row + ex0, row + ex1 + 1);
+      wg.fill(0, row + ex0, row + ex1 + 1);
+      wb.fill(0, row + ex0, row + ex1 + 1);
+    }
+    for (let j = j0; j <= j1; j++) {
+      const srow = j * cw, drow = (j >> 1) * cw2;
+      for (let i = i0; i <= i1; i++) {
+        const si = srow + i, di = drow + (i >> 1);
+        wr[di] += br[si] * 0.25;
+        wg[di] += bg[si] * 0.25;
+        wb[di] += bb[si] * 0.25;
+      }
+    }
+    blurGrid(wr, wtmp, cw2, ch2, ex0, ex1, ey0, ey1);
+    blurGrid(wg, wtmp, cw2, ch2, ex0, ex1, ey0, ey1);
+    blurGrid(wb, wtmp, cw2, ch2, ex0, ex1, ey0, ey1);
+    i0 = Math.max(0, i0 - 2); i1 = Math.min(cw - 1, i1 + 2);
+    j0 = Math.max(0, j0 - 2); j1 = Math.min(ch - 1, j1 + 2);
+    for (let j = j0; j <= j1; j++) {
+      const dj = j * cw, sj = (j >> 1) * cw2;
+      for (let i = i0; i <= i1; i++) {
+        const si = sj + (i >> 1);
+        const vr = wr[si], vg = wg[si], vb = wb[si];
+        if (vr + vg + vb <= 2.0) continue;
+        const di = dj + i;
+        br[di] += vr * 0.48;
+        bg[di] += vg * 0.48;
+        bb[di] += vb * 0.48;
+      }
     }
 
     // Upsample quad by quad between cell centres, skipping dark quads, so the
     // cost follows the lit area. Quad (i, j) spans centre i to centre i + 1.
     const invS = 1 / S;
+    const quadThr = Math.max(EPS, 2.5 / strength);
     for (let j = Math.max(-1, j0 - 1); j <= j1; j++) {
       const ja = j < 0 ? 0 : j, jb = j + 1 > ch - 1 ? ch - 1 : j + 1;
       const py0 = Math.max(0, Math.ceil((j + 0.5) * S - 0.5)), py1 = Math.min(h - 1, Math.ceil((j + 1.5) * S - 0.5) - 1);
@@ -247,7 +349,7 @@ export class PostFx {
         const bra = br[a], brb = br[b], brc = br[c], brd = br[d];
         const bga = bg[a], bgb = bg[b], bgc = bg[c], bgd = bg[d];
         const bba = bb[a], bbb = bb[b], bbc = bb[c], bbd = bb[d];
-        if (bra + bga + bba + brb + bgb + bbb + brc + bgc + bbc + brd + bgd + bbd < EPS) continue;
+        if (bra + bga + bba + brb + bgb + bbb + brc + bgc + bbc + brd + bgd + bbd < quadThr) continue;
         const px0 = Math.max(0, Math.ceil((i + 0.5) * S - 0.5)), px1 = Math.min(w - 1, Math.ceil((i + 1.5) * S - 0.5) - 1);
         const cxOff = (i + 0.5) * S;
         for (let y = py0; y <= py1; y++) {
@@ -292,21 +394,19 @@ export class PostFx {
       }
     }
   }
+}
 
-  /** Separable [1 2 1]/4 blur over cells [i0..i1]×[j0..j1], clamped edges. */
-  private blur(a: Float32Array, i0: number, i1: number, j0: number, j1: number): void {
-    const cw = this.cw, ch = this.ch, t = this.tmp;
-    for (let j = Math.max(0, j0 - 1); j <= Math.min(ch - 1, j1 + 1); j++) {
-      const r = j * cw;
-      for (let i = i0; i <= i1; i++) {
-        const l = i > 0 ? a[r + i - 1] : a[r + i], rr = i < cw - 1 ? a[r + i + 1] : a[r + i];
-        t[r + i] = (l + 2 * a[r + i] + rr) * 0.25;
-      }
+function blurGrid(a: Float32Array, t: Float32Array, cw: number, ch: number, i0: number, i1: number, j0: number, j1: number): void {
+  for (let j = Math.max(0, j0 - 1); j <= Math.min(ch - 1, j1 + 1); j++) {
+    const r = j * cw;
+    for (let i = i0; i <= i1; i++) {
+      const l = i > 0 ? a[r + i - 1] : a[r + i], rr = i < cw - 1 ? a[r + i + 1] : a[r + i];
+      t[r + i] = (l + 2 * a[r + i] + rr) * 0.25;
     }
-    for (let j = j0; j <= j1; j++) {
-      const u = (j > 0 ? j - 1 : j) * cw, m = j * cw, d = (j < ch - 1 ? j + 1 : j) * cw;
-      for (let i = i0; i <= i1; i++) a[m + i] = (t[u + i] + 2 * t[m + i] + t[d + i]) * 0.25;
-    }
+  }
+  for (let j = j0; j <= j1; j++) {
+    const u = (j > 0 ? j - 1 : j) * cw, m = j * cw, d = (j < ch - 1 ? j + 1 : j) * cw;
+    for (let i = i0; i <= i1; i++) a[m + i] = (t[u + i] + 2 * t[m + i] + t[d + i]) * 0.25;
   }
 }
 

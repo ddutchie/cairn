@@ -13,12 +13,13 @@ import { LowPoly, type FaceStyle } from "../pixel/lowpoly";
 import type { Mesh3D } from "../pixel/raster3d";
 import { mulberry32 } from "../pixel/terrain";
 
-export type TreeSpecies = "pine" | "broadleaf" | "willow";
+export type TreeSpecies = "pine" | "broadleaf" | "willow" | "charred";
 
 export interface FloraMeshes {
   pine: Mesh3D[];
   broadleaf: Mesh3D[];
   willow: Mesh3D[];
+  charred: Mesh3D[];
 }
 
 const BARK: FaceStyle = { c: "#3b281a", vary: 0.05 };
@@ -115,6 +116,26 @@ function willow(rand: () => number, flat: boolean): Mesh3D {
   return lp.build();
 }
 
+function charred(rand: () => number, flat: boolean): Mesh3D {
+  const lp = new LowPoly(rand, flat);
+  const r = (a: number, b: number) => a + rand() * (b - a);
+  const darkBark: FaceStyle = { c: "#1d1614", vary: 0.05 };
+  const emberTip: FaceStyle = { c: "#b84418", top: "#ff7a28", topAt: 0.4, vary: 0.08 };
+  const h = r(24, 32);
+  const top: [number, number, number] = [r(-3, 3), r(-3, 3), h * 0.65];
+  lp.seg([0, 0, -1], top, 3.3, 1.9, 5, darkBark, { cap: false, sway: (v) => Math.min(1, Math.max(0, v[2] / h)) });
+  const spin = rand() * 6.283;
+  for (let i = 0; i < 4; i++) {
+    const a = spin + (i / 4) * 6.283 + r(-0.35, 0.35);
+    const reach = r(7, 12), midZ = h * 0.65 + r(5, 10);
+    const mid: [number, number, number] = [top[0] + Math.cos(a) * reach * 0.65, top[1] + Math.sin(a) * reach * 0.65, midZ];
+    lp.seg(top, mid, 1.5, 0.75, 4, darkBark, { cap: false, sway: (v) => Math.min(1, Math.max(0, v[2] / h)) });
+    const tip: [number, number, number] = [mid[0] + Math.cos(a + r(-0.4, 0.4)) * 4.5, mid[1] + Math.sin(a + r(-0.4, 0.4)) * 4.5, midZ + r(3, 6)];
+    lp.seg(mid, tip, 0.75, 0.15, 4, emberTip, { sway: (v) => Math.min(1, Math.max(0, v[2] / h)) });
+  }
+  return lp.build();
+}
+
 const cached = new Map<boolean, FloraMeshes>();
 
 /**
@@ -130,18 +151,20 @@ export function getFlora(baked = false): FloraMeshes {
     pine: Array.from({ length: 4 }, () => pine(rand, flat)),
     broadleaf: [broadleaf(rand, false, flat), broadleaf(rand, false, flat), broadleaf(rand, false, flat), broadleaf(rand, true, flat)],
     willow: Array.from({ length: 3 }, () => willow(rand, flat)),
+    charred: Array.from({ length: 3 }, () => charred(rand, flat)),
   };
   cached.set(baked, out);
   return out;
 }
 
 /**
- * Which species grows here: pines on the crags and the cavern rim, willows
- * along the river and in the hollow, broadleaf elsewhere (birches stay
- * birches). Pure, for the renderer's per-tree cache and tests.
+ * Which species grows here: pines (and charred ember trees from birches) on the
+ * crags, pines on the cavern rim, willows along the river and in the hollow,
+ * broadleaf elsewhere (birches stay birches). Pure, for the renderer's per-tree cache and tests.
  */
 export function speciesFor(kind: "oak" | "birch", zone: string, riverDist: number): TreeSpecies | "birch" {
-  if (zone === "crags" || zone === "cavern") return "pine";
+  if (zone === "crags") return kind === "birch" ? "charred" : "pine";
+  if (zone === "cavern") return "pine";
   if (zone === "hollow" || riverDist < 70) return kind === "birch" ? "birch" : "willow";
   return kind === "birch" ? "birch" : "broadleaf";
 }

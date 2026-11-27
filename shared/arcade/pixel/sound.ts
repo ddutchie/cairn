@@ -15,6 +15,19 @@ export interface Tone {
   v: number;
 }
 
+const MELODIC_EVENTS = new Set([
+  "page", "select", "start", "win", "clear", "over", "miss", "error", "carried",
+  "boss", "boss-down", "perfect", "power", "wave", "note", "bell", "build", "secret",
+  "endure", "phase", "done", "dock", "chart", "lost", "escape", "escape-island",
+  "catch", "keep", "zone", "argue", "log", "turn",
+]);
+
+/** Micro pitch scatter (±5%) for repeated tactile SFX; melodic & UI cues stay at 1. */
+export function pitchJitterFor(event: string, rand = Math.random): number {
+  if (MELODIC_EVENTS.has(event) || !SOUNDS[event]) return 1;
+  return 0.95 + rand() * 0.1;
+}
+
 const tone = (wave: Tone["wave"], f: number, d: number, v: number, at = 0, to?: number): Tone => ({ wave, f, d, v, at, ...(to ? { to } : {}) });
 const run = (freqs: number[], step: number, v: number, wave: Tone["wave"] = "square"): Tone[] =>
   freqs.map((f, i) => tone(wave, f, i === freqs.length - 1 ? step * 2 : step, v, i * step));

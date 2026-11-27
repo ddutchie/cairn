@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDENTITY_GRADE, PostFx, gradeCurves } from "./post";
+import { IDENTITY_GRADE, PostFx, gradeCurves, gradeCurvesHDR } from "./post";
 import { Framebuffer3D, makeCam3D } from "./raster3d";
 
 const flat = (fb: Framebuffer3D, c = 0xff606060) => fb.buf32.fill(c);
@@ -74,5 +74,67 @@ describe("post stage (slice 14)", () => {
     new PostFx().setGrade(fb, { ...IDENTITY_GRADE, gain: [0.5, 0.5, 0.5] });
     fb.clearSky(200, 200, 200, 200, 200, 200);
     expect(fb.buf32[0] & 255).toBe(100);
+  });
+
+  it("gradeCurvesHDR provides 512-entry monotonic ACES shoulder roll-off without hard clipping", () => {
+    const lut = gradeCurvesHDR({ ...IDENTITY_GRADE, filmic: 0.8 });
+    expect(lut.length).toBe(1536);
+    for (let i = 1; i < 512; i++) {
+      expect(lut[i]).toBeGreaterThanOrEqual(lut[i - 1]);
+    }
+    expect(lut[450]).toBeGreaterThan(lut[260]);
+    expect(lut[255]).toBeLessThan(255);
+  });
+
+  it("warms low mist from nearby point lights and scatters dual-radius bloom outward", () => {
+    const cam = makeCam3D({ x: 0, y: -200, z: 40 }, { x: 0, y: 0, z: 0 }, 64, 64);
+    const renderMist = (withLight: boolean) => {
+      const fb = new Framebuffer3D(64, 64);
+      fb.clearSky(0, 0, 0, 0, 0, 0);
+      fb.setLights({
+        ambientR: 0.1, ambientG: 0.1, ambientB: 0.1,
+        sunDirX: 0, sunDirY: 0, sunDirZ: 1,
+        sunR: 0, sunG: 0, sunB: 0,
+        points: withLight ? [{ x: 0, y: 0, z: -10, r: 1, g: 0.4, b: 0.05, intensity: 1.8, range: 180 }] : [],
+      });
+      fb.mist = { r: 20, g: 30, b: 60, amount: 0.85, top: 0, depth: 10, near: 50, lightGain: 0.9 };
+      fb.drawTri(cam, -400, -150, -20, 400, -150, -20, 0, 400, -20, 40, 40, 40, true);
+      const mid = fb.buf32[32 * 64 + 32];
+      return { r: mid & 255, b: (mid >>> 16) & 255 };
+    };
+    const lit = renderMist(true), dark = renderMist(false);
+    expect(lit.r - lit.b).toBeGreaterThan(dark.r - dark.b + 40);
+
+    // Wide scatter lifts pixels beyond the tight 4-px cell core.
+    const fb = new Framebuffer3D(64, 64);
+    flat(fb, 0xff101010);
+    const p = new PostFx(4);
+    p.addBloom(fb, 32, 32, 6, 255, 160, 60, 1);
+    p.apply(fb, { ...OFF, bloom: 1 });
+    expect(fb.buf32[32 * 64 + 48] & 255).toBeGreaterThan(16);
+  });
+
+  it("applies 4x4 ordered Bayer dithering in clearSky and weights film grain toward shadows", () => {
+    const fbPlain = new Framebuffer3D(16, 16);
+    fbPlain.clearSky(40, 80, 120, 120, 160, 200);
+    expect(fbPlain.buf32[0]).toBe(fbPlain.buf32[1]);
+
+    const fbDither = new Framebuffer3D(16, 16);
+    fbDither.dither = 1;
+    fbDither.clearSky(40, 80, 120, 120, 160, 200);
+    expect(fbDither.buf32[0]).not.toBe(fbDither.buf32[1]);
+
+    const deltaFor = (base: number) => {
+      const fb = new Framebuffer3D(64, 64);
+      fb.buf32.fill(((255 << 24) | (base << 16) | (base << 8) | base) >>> 0);
+      new PostFx().apply(fb, { ...OFF, grain: 400, seed: 5 });
+      let maxDelta = 0;
+      for (const c of fb.buf32) {
+        const r = c & 255;
+        maxDelta = Math.max(maxDelta, Math.abs(r - base));
+      }
+      return maxDelta;
+    };
+    expect(deltaFor(16)).toBeGreaterThan(deltaFor(232));
   });
 });

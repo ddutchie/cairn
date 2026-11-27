@@ -32,6 +32,16 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 24 | Prop kit: graves, carts, bones, cobwebs, fences, wells, signposts, cairns, statues and swaying grass tufts as biome set dressing | done |
 | 25 | Quadruped and hover rigs: wolf-style four-leg gait, wraith/wisp hover bob, for new or reworked foes | done |
 | 26 | Ambient audio beds: fire crackle, gusting wind tied to sway wind, night tension drone (desktop + mobile) | done |
+| 27 | Hemisphere ambient (sky-to-ground normal blend) + opposing fill light in forward `LightRig` | done |
+| 28 | ACES filmic tone curve + 512-entry overbright LUT headroom + luminance-weighted shadow toe lift | done |
+| 29 | Light-lit drifting patchy mist + dual-radius tight/wide bloom | done |
+| 30 | Transient `LightFlashPool` (quadratic decay on magic impacts, kill shatter, fire feed, gem/trick score) | done |
+| 31 | Water ripple normals + grazing sky Fresnel + baked wet riverbanks & glistening rain puddles | done |
+| 32 | Fire-lit weather particles + atmospheric `dust` & twinkling `firefly` layers (0 painter calls) | done |
+| 33 | 4×4 ordered Bayer dithering in sky/vignette + luma-weighted shadow grain | done |
+| 34 | Combat ribbons (jagged magic bolts, melee cleave arc), lit smoke, conforming splats, biome flora/props (`charred`, `shroom`, `reeds`, `basalt`, `log`), slope strata & double-damped follow camera | done |
+| 35 | Audio realism: tactile SFX micro pitch jitter (desktop + mobile), optional stereo panning & subtle room reverb | done |
+| Fix | Object disappearance & clipping pass: LOD threshold & hero-prop `lod = undefined`, fire-pit stone elevation + Z-occluded flames, `drawBlobShadows` before `blitFB`, padded `sphereHidden`, Tideglass sea upward winding | done |
 
 ## Rearchitecture decision (locked)
 
@@ -262,3 +272,66 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 ## Explicitly not porting
 
 - Tilt-shift DoF (phone readability), real shadow maps / SSAO (our baked shadows are the equivalent), GPU bump mapping (no tangents on CPU; baked speckle is the equivalent), VXGI / full probe volumes (slice 10's march + baked-AO sampling covers the dynamic case; statics are baked). Catmull-Rom road/stream layout (`30-layout.js`), pixel font and UI (`70`/`72`): our paths, river and HUD already cover them.
+
+---
+
+## Round 5 — lighting, atmosphere, water, pixel finish & scene life (slices 27–34)
+
+Techniques remaining in `cinderwatch` (`10-gfx.js`, `20-post.js`, `29-biome.js`, `31-terrain.js`, `32-props.js`, `33-flora.js`, `40-fx.js`, `41-weather.js`, `90-main.js`), adapted to stay within the 60 fps iPhone Duo folded (`233×339`) and unfolded (`320×320`) mobile Hermes budget (`little-fire` ≤ 13.5 ms, `tideglass` / `wayfinder` ≤ 11.8 ms, `powder-run` ≤ 5.8 ms `--jitless`).
+
+### Slice 27 — Hemisphere ambient + opposing fill light
+- [x] Optional `groundR/G/B` + `fillDirX/Y/Z` + `fillR/G/B` on `LightRig`; `litAt` blends sky↔ground by `nz * 0.5 + 0.5`, adds opposing fill, and outputs point sum `pr/pg/pb` on `LitRGB`.
+- [x] Wire into `little-fire` and `powder-run`; unit tests in `raster3d.test.ts`.
+
+### Slice 28 — ACES filmic tone curve + 512-entry overbright LUT
+- [x] `PostGrade.filmic`, `gradeCurvesHDR` (512 entries per channel for 0..2× overbright headroom, ACES curve + shadow-weighted toe lift); backwards-compatible with 256-entry `gradeCurves`.
+- [x] `Framebuffer3D.grade`, `drawTri`, `drawMesh` preserve overbright range up to 511 when HDR LUT is installed.
+- [x] Enable `filmic` across `little-fire`, `powder-run`, `tideglass`, and `wayfinder`; unit tests in `post.test.ts`.
+
+### Slice 29 — Light-lit patchy mist + dual-radius bloom
+- [x] `Framebuffer3D.mist` gains `windX/windY/patch/lightGain`; `evalMist` warms low mist from `litAt`'s point-light sum and adds drifting 2-wave patchiness.
+- [x] `PostFx` adds a bounding-box-cropped 1/8-res wide bloom scatter blended with the tight 1/4-res core.
+- [x] Wire into `little-fire` and `tideglass`; unit tests in `post.test.ts`.
+
+### Slice 30 — Transient `LightFlashPool`
+- [x] `shared/arcade/pixel/flashes.ts`: fixed-cap quadratic-decay flash pool (`cap = 4`) injecting transient point lights without evicting the primary fire/rider light.
+- [x] Wire into `little-fire` (deaths, magic impacts, fire light/feed) and `powder-run` (gems/notes/tricks); unit tests in `flashes.test.ts`.
+
+### Slice 31 — Water ripple normals + grazing sky Fresnel + wet banks/puddles
+- [x] `little-fire/ground.ts`: deterministic `puddles` mask on dirt roads + darkened damp riverbanks.
+- [x] Animated 2-wave ripple normals + grazing sky Fresnel on `little-fire` river, shimmering Fresnel on `tideglass` & `wayfinder` seas, glistening rain puddles on `little-fire` roads; unit tests in `ground.test.ts`.
+
+### Slice 32 — Fire-lit weather + atmospheric dust & fireflies
+- [x] `WeatherFx`: add `"dust"` and twinkling `"firefly"` types plus `draw(fb, ambient, lights)` lighting drops near projected fires/lamps.
+- [x] Wire into `little-fire`, `powder-run`, `tideglass`, and `wayfinder`; unit tests in `weather.test.ts`.
+
+### Slice 33 — Ordered Bayer dithering + luma-weighted shadow grain
+- [x] `Framebuffer3D.dither` (4×4 Bayer in `clearSky`), Bayer dither folded into `PostFx.vignette`, and shadow-weighted luma grain in `PostFx.grain`; enable across all four 3D games; unit tests in `post.test.ts`.
+
+### Slice 34 — Combat FX, biome flora/strata & damped camera
+- [x] **34a:** `Framebuffer3D.drawRibbon`, jagged magic lightning trails, melee cleave ribbons, fire-lit smoke, and Z-buffered terrain-conforming kill splats in `little-fire`.
+- [x] **34b:** `shroom`, `reeds`, `basalt`, `log` props in `props.ts`; `charred` ember-tip trees in `flora.ts` (for Crags birches); riverbank reeds, glowing mushrooms & slope rock strata in `little-fire`.
+- [x] **34c:** Double-damped follow camera with movement/combat look-ahead and subtle zoom in `little-fire` (Respects Reduce Motion).
+
+### Slice 35 — Audio realism (desktop & mobile)
+- [x] Pure `pitchJitterFor(event)` helper in `pixel/sound.ts` (±5% pitch scatter on tactile/repeated SFX; melodic fanfares unchanged).
+- [x] Desktop `src/components/arcade/sound.ts`: apply `pitchJitterFor`, optional `{ pan, gain, pitch }`, and subtle `ConvolverNode` room reverb for tactile effects.
+- [x] Mobile `mobile/src/games/pixel/arcade-audio.ts`: apply `pitchJitterFor` via `setPlaybackRate` (guarded).
+- [x] Unit tests in `mobile/src/games/pixel/sound.test.ts`.
+
+### Object Disappearance & Clipping Pass
+- [x] Lower `LOD_PX` (`14 → 11`) in `pixel/raster3d.ts` and drop `lod` on hero/camp props (`buildFirePitMesh`, `buildTentMesh`, `flowers`, `stump`, `sapling`, `crystalCluster`, `buildTorchMesh`) so stones/poles/petals never pop out mid-range.
+- [x] Elevate fire-pit stones & anchor `pitBaseZ` cleanly on slopes; Z-buffer-occlude `drawFireGlow` slices behind foreground hero/props.
+- [x] Move `drawBlobShadows` before `applyPost` / `blitFB` in `little-fire/render.ts`.
+- [x] Pad `sphereHidden` in `drawMesh` by sway amplitude (+ early sway backface culling), terrain cells by `zMid` + `CELL * 1.4`, fences by segment length, and decouple tent distance check from fire.
+- [x] Fix Tideglass ocean upward `+Z` triangle winding (`tideglass/render.ts`).
+- [x] Regression tests for `buildFirePitMesh` LOD & Tideglass sea rendering.
+
+### Measured `--jitless` benchmarks (after Round 5 + Clipping Pass, 240 frames)
+
+| Game | Folded (`233×339`) | Unfolded (`320×320`) | Painter calls/frame |
+|---|---|---|---|
+| `little-fire` | 13.77 ms avg (p95 14.92) | 14.14 ms avg (p95 14.59) | 70 |
+| `tideglass` | 10.65 ms avg (p95 10.92) | 12.21 ms avg (p95 14.37) | 45 |
+| `wayfinder` | 10.64 ms avg (p95 15.41) | 11.55 ms avg (p95 17.02) | 53 |
+| `powder-run` | 5.68 ms avg (p95 6.16) | 5.76 ms avg (p95 6.30) | 64 |

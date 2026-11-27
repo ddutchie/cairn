@@ -679,4 +679,49 @@ describe("TideglassSim", () => {
     expect(totalOpen).toBe(6);
     expect(islSolo.spurs).toHaveLength(6); // 1 rib per stretch, not 2*6 = 12
   });
+
+  it("renders upward-facing ocean triangles on the lower slope instead of backface-culling them", () => {
+    let lastRgba: Uint8Array | null = null;
+    const backend: PixelBackend<unknown, number> = {
+      createSurface(width, height): PixelSurface<unknown, number> {
+        let frame = 0;
+        return {
+          get W() { return width; },
+          get H() { return height; },
+          resize() {},
+          clear() {},
+          snapshot: () => ++frame,
+          toImage: () => null,
+          drawRect() {},
+          drawStrokeRect() {},
+          drawCircle() {},
+          drawLine() {},
+          drawImage() {},
+          drawImageRect() {},
+          drawRGBA(_w, _h, rgba) { lastRgba = new Uint8Array(rgba); },
+          drawTintedImage() {},
+          drawSprite() {},
+          drawStack() {},
+          drawShadow() {},
+          drawGlyphs() {},
+          clipRect(_x, _y, _w, _h, fn) { fn(); },
+        };
+      },
+      makeImage: () => ({}),
+      makeAtlas: (model) => ({ model, image: {}, shadow: {} }),
+    };
+    const sim = startSim(200, 240);
+    // Position Wick on the lower dock looking toward the sea.
+    put(sim, places.dock.x, places.dock.y);
+    sim.heading = Math.PI * 0.25;
+    const renderer = new TideglassRenderer(backend, sim);
+    renderer.draw();
+    expect(lastRgba).not.toBeNull();
+    let seaBluePixels = 0;
+    for (let i = 0; i < lastRgba!.length; i += 4) {
+      const r = lastRgba![i], g = lastRgba![i + 1], b = lastRgba![i + 2];
+      if (b > r + 40 && g < 160 && b < 200) seaBluePixels++;
+    }
+    expect(seaBluePixels).toBeGreaterThan(20);
+  });
 });

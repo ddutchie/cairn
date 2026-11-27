@@ -11,8 +11,9 @@ import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
-import { WeatherFx } from "../pixel/weather";
-import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, type Cam3D, type Mesh3D } from "../pixel/raster3d";
+import { LightFlashPool } from "../pixel/flashes";
+import { WeatherFx, type WeatherLight } from "../pixel/weather";
+import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
 import { BOARDER_MODEL, NOTE_MODEL, buildPowderBoulderMesh, buildPowderPineMesh, buildPowderRampMesh, taskGemModel } from "./models";
 import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, type PowderRunSim, type RunSky } from "./sim";
@@ -44,10 +45,10 @@ const SKIES: Record<RunSky, SkyLook> = {
 
 /** Colour grade per sky (realism slice 17): crisp noon, warm dusk, cool night, rosy dawn. */
 const POWDER_GRADE: Record<keyof typeof SKIES, PostGrade> = {
-  day: { lift: [0, 0, 0.01], gamma: [1, 1, 1], gain: [1, 1, 1.02], sat: 1.06 },
-  dusk: { lift: [0.01, 0, 0.02], gamma: [1.04, 0.98, 0.95], gain: [1.05, 0.99, 0.95], sat: 1.12 },
-  night: { lift: [0.01, 0.015, 0.045], gamma: [0.9, 0.92, 0.98], gain: [0.97, 0.98, 1.04], sat: 0.85 },
-  dawn: { lift: [0.015, 0.005, 0.01], gamma: [1.03, 1, 0.98], gain: [1.04, 1, 0.98], sat: 1.08 },
+  day: { lift: [0, 0, 0.01], gamma: [1, 1, 1], gain: [1, 1, 1.02], sat: 1.06, filmic: 0.5 },
+  dusk: { lift: [0.01, 0, 0.02], gamma: [1.04, 0.98, 0.95], gain: [1.05, 0.99, 0.95], sat: 1.12, filmic: 0.72 },
+  night: { lift: [0.01, 0.015, 0.045], gamma: [0.9, 0.92, 0.98], gain: [0.97, 0.98, 1.04], sat: 0.85, filmic: 0.8 },
+  dawn: { lift: [0.015, 0.005, 0.01], gamma: [1.03, 1, 0.98], gain: [1.04, 1, 0.98], sat: 1.08, filmic: 0.65 },
 };
 
 const GRADE_COLOR: Record<string, string> = { S: "#fff2a0", A: "#8dff9a", B: "#a8f4e8", C: "#c7d0e6" };
@@ -58,7 +59,11 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly snow = new WeatherFx(70, 11);
+  private readonly flashes = new LightFlashPool(2);
+  private readonly wxLights: WeatherLight[] = [];
   private snowT = -1;
+  private flashT = -1;
+  private prevScore = 0;
   private readonly boarder: Mesh3D;
   private readonly note: Mesh3D;
   private readonly pine: Mesh3D;
@@ -75,6 +80,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.sim = sim;
     this.fb = ensureFB(null, sim.W, sim.H);
     this.fb.enableGlow(true);
+    this.fb.dither = 1;
     // Snow glint overflows everywhere; only emissive lamps and gems bloom.
     this.fb.glowFloor = Infinity;
     this.boarder = meshFromModel(BOARDER_MODEL, 1.75, 1.75, true);
@@ -180,10 +186,17 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         pts.push({ x: l.x, y: l.y, z: l.z, r: 1, g: 0.75, b: 0.45, intensity: 0.9, range: 130 });
       }
     }
+    this.flashes.appendTo(pts, 8);
+    const fdx = -sun.dx, fdy = 0.4, fdz = 0.35;
+    const fl = Math.hypot(fdx, fdy, fdz) || 1;
+    const fillK = sky === "night" ? 0.06 : 0.12;
     this.fb.setLights({
       ambientR: sun.a[0], ambientG: sun.a[1], ambientB: sun.a[2],
+      groundR: sun.a[0] * 0.7, groundG: sun.a[1] * 0.72, groundB: sun.a[2] * 0.78,
       sunDirX: sun.dx / dl, sunDirY: sun.dy / dl, sunDirZ: sun.dz / dl,
       sunR: sun.r, sunG: sun.g, sunB: sun.b,
+      fillDirX: fdx / fl, fillDirY: fdy / fl, fillDirZ: fdz / fl,
+      fillR: fillK * 0.75, fillG: fillK * 0.85, fillB: fillK * 1.05,
       points: pts.slice(0, 8),
     });
   }
@@ -301,6 +314,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
   private drawLamps(cam: Cam3D): void {
     const s = this.sim, fb = this.fb;
+    this.wxLights.length = 0;
     const from = Math.max(LAMP_EVERY, Math.floor((s.rider.y - 20) / LAMP_EVERY) * LAMP_EVERY);
     for (let y = from; y <= Math.min(RUN_LEN + 80, s.rider.y + 420); y += LAMP_EVERY) {
       for (const side of [-1, 1]) {
@@ -309,6 +323,10 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         const z = s.surfaceZ(x, ly);
         fb.drawBox(cam, x - 1, ly - 1, z, x + 1, ly + 1, z + 24, 40, 44, 60, true);
         fb.drawBox(cam, x - 3, ly - 3, z + 24, x + 3, ly + 3, z + 29, 255, 236, 160, true, 0.9);
+        const sp = worldToScreen(cam, x, ly, z + 26, fb.w, fb.h, fb.w, fb.h);
+        if (sp && sp.z > 0 && sp.z < 360) {
+          this.wxLights.push({ x: sp.x, y: sp.y, rad: Math.max(12, 2400 / sp.z), r: 1.2, g: 0.85, b: 0.4, strength: 1 });
+        }
       }
     }
   }
@@ -355,6 +373,14 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       6,
       620,
     );
+
+    const steps = this.flashT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.flashT));
+    this.flashT = s.t;
+    if (steps > 0) this.flashes.step(steps);
+    if (!s.calm && s.score > this.prevScore) {
+      this.flashes.add(r.x, r.y + 8, r.z + 10, 1, 0.88, 0.45, 1.1, 14, 110);
+    }
+    this.prevScore = s.score;
 
     this.updateRig();
 
@@ -414,10 +440,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       fb.drawMeshPose(cam, this.boarder, r.x, r.y, r.z, r.yaw, r.pitch, r.roll, 1);
     }
 
-    // Slices 15/14: snow into the framebuffer (no painter calls), then bloom
-    // (lamp heads, gems, snow glint), vignette.
+    // Slices 15/14/32: lit snow into the framebuffer (no painter calls), then bloom & vignette.
     this.stepSnow(look);
-    this.snow.draw(fb);
+    this.snow.draw(fb, s.sky === "night" ? 0.45 : s.sky === "dusk" ? 0.75 : 1, look.lamps ? this.wxLights : undefined);
     const night = s.sky === "night" ? 1 : s.sky === "dusk" ? 0.6 : 0;
     const fx = arcadeFx();
     this.post.apply(fb, { bloom: fx.bloom ? 0.4 + 0.4 * night : 0, vignette: vignetteFor(s.calm ? 0.8 : 1), grain: 0, seed: 0 });

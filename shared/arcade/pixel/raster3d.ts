@@ -33,9 +33,14 @@ export interface RigPointLight {
 
 export interface LightRig {
   ambientR: number; ambientG: number; ambientB: number;
+  /** Optional downward/ground hemisphere bounce (blended with sky ambient by surface normal Z). */
+  groundR?: number; groundG?: number; groundB?: number;
   /** Normalised direction TO the sun. */
   sunDirX: number; sunDirY: number; sunDirZ: number;
   sunR: number; sunG: number; sunB: number;
+  /** Optional opposing directional fill light (normalised direction + RGB intensity). */
+  fillDirX?: number; fillDirY?: number; fillDirZ?: number;
+  fillR?: number; fillG?: number; fillB?: number;
   /** Engine evaluates the first 8; extra entries are ignored. */
   points: RigPointLight[];
 }
@@ -45,6 +50,8 @@ export interface LitRGB {
   lr: number; lg: number; lb: number;
   /** Blinn-Phong sun glint, sun-coloured 0..1. */
   sr: number; sg: number; sb: number;
+  /** Summed point-light contribution at this point (reused by light-lit mist). */
+  pr?: number; pg?: number; pb?: number;
 }
 
 export interface Mesh3D {
@@ -59,7 +66,7 @@ export interface Mesh3D {
 }
 
 /** Below this projected radius (framebuffer pixels) a mesh draws its `lod`. */
-export const LOD_PX = 14;
+export const LOD_PX = 11;
 
 export interface Cam3D {
   ex: number; ey: number; ez: number;
@@ -79,9 +86,10 @@ export interface Cam3D {
 }
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+const BAYER4 = new Int8Array([-8, 0, -6, 2, 4, -4, 6, -2, -5, 3, -7, 1, 7, -1, 5, -3]);
 
 /** Module scratch for the per-tri lighting path (written then read immediately; single-threaded). */
-const LIT_SCRATCH: LitRGB = { lr: 1, lg: 1, lb: 1, sr: 0, sg: 0, sb: 0 };
+const LIT_SCRATCH: LitRGB = { lr: 1, lg: 1, lb: 1, sr: 0, sg: 0, sb: 0, pr: 0, pg: 0, pb: 0 };
 
 const SHADOW_COS = new Float64Array(8);
 const SHADOW_SIN = new Float64Array(8);
@@ -421,6 +429,7 @@ export function ensureFB(prev: Framebuffer3D | null, w: number, h: number, budge
   if (prev && prev.w === size.w && prev.h === size.h) return prev;
   const fb = new Framebuffer3D(size.w, size.h);
   if (prev?.glow) fb.enableGlow(true);
+  if (prev) fb.dither = prev.dither;
   return fb;
 }
 
@@ -481,11 +490,20 @@ export class Framebuffer3D {
   glowFloor = 275;
   gradeSat = 1;
   /**
-   * Height mist (slice 14): tris whose average world z sits below `top` mix
-   * toward the mist colour, fading in over `near` camera units. Per tri, like fog.
+   * Height mist (slice 14/29): tris whose average world z sits below `top` mix
+   * toward the mist colour, fading in over `near` camera units. Optional wind
+   * & patch params modulate density in drifting waves; `lightGain` warms mist
+   * using nearby rig point lights.
    */
-  mist: { r: number; g: number; b: number; amount: number; top: number; depth: number; near: number } | null = null;
+  mist: {
+    r: number; g: number; b: number;
+    amount: number; top: number; depth: number; near: number;
+    windX?: number; windY?: number; patch?: number; lightGain?: number;
+  } | null = null;
   private triMist = 0;
+  private triMistR = 0;
+  private triMistG = 0;
+  private triMistB = 0;
   /**
    * Wind sway for the next `drawMesh` calls (slice 16): world-space offset at
    * mesh height `swayH`, scaled by (height / swayH)², so roots stay planted and
@@ -496,6 +514,8 @@ export class Framebuffer3D {
   swayH = 1;
   /** True once any non-zero glow was written since the last clear (lets post skip the scan). */
   glowDirty = false;
+  /** 4×4 ordered Bayer dither amplitude in `clearSky` (0 = off, 1 = standard). */
+  dither = 0;
 
   /** Pack an RGB colour, through the grade when one is set. */
   private grade(r: number, g: number, b: number): number {
@@ -506,9 +526,11 @@ export class Framebuffer3D {
         const l = r * 0.299 + g * 0.587 + b * 0.114;
         r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat;
       }
-      r = lut[r <= 0 ? 0 : r >= 255 ? 255 : r | 0];
-      g = lut[256 + (g <= 0 ? 0 : g >= 255 ? 255 : g | 0)];
-      b = lut[512 + (b <= 0 ? 0 : b >= 255 ? 255 : b | 0)];
+      const stride = lut.length === 1536 ? 512 : 256;
+      const lim = stride - 1;
+      r = lut[r <= 0 ? 0 : r >= lim ? lim : r | 0];
+      g = lut[stride + (g <= 0 ? 0 : g >= lim ? lim : g | 0)];
+      b = lut[stride * 2 + (b <= 0 ? 0 : b >= lim ? lim : b | 0)];
     }
     return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
   }
@@ -577,14 +599,73 @@ export class Framebuffer3D {
     this.glowDirty = false;
     const w = this.w, h = this.h;
     const horY = Math.max(1, Math.round(h * horFrac));
+    const dither = this.dither * 0.5;
     for (let y = 0; y < h; y++) {
       const t = clamp(y / horY, 0, 1);
       const r = Math.round(topR + (horR - topR) * t);
       const g = Math.round(topG + (horG - topG) * t);
       const b = Math.round(topB + (horB - topB) * t);
-      const packed = this.grade(r, g, b);
       const row = y * w;
-      this.buf32.fill(packed, row, row + w);
+      if (dither > 0 && y < horY) {
+        const bo = (y & 3) << 2;
+        const o0 = BAYER4[bo] * dither, o1 = BAYER4[bo + 1] * dither, o2 = BAYER4[bo + 2] * dither, o3 = BAYER4[bo + 3] * dither;
+        const p0 = this.grade(clamp(Math.round(r + o0), 0, 255), clamp(Math.round(g + o0), 0, 255), clamp(Math.round(b + o0), 0, 255));
+        const p1 = this.grade(clamp(Math.round(r + o1), 0, 255), clamp(Math.round(g + o1), 0, 255), clamp(Math.round(b + o1), 0, 255));
+        const p2 = this.grade(clamp(Math.round(r + o2), 0, 255), clamp(Math.round(g + o2), 0, 255), clamp(Math.round(b + o2), 0, 255));
+        const p3 = this.grade(clamp(Math.round(r + o3), 0, 255), clamp(Math.round(g + o3), 0, 255), clamp(Math.round(b + o3), 0, 255));
+        let x = 0;
+        for (; x + 3 < w; x += 4) {
+          this.buf32[row + x] = p0;
+          this.buf32[row + x + 1] = p1;
+          this.buf32[row + x + 2] = p2;
+          this.buf32[row + x + 3] = p3;
+        }
+        if (x < w) this.buf32[row + x] = p0;
+        if (x + 1 < w) this.buf32[row + x + 1] = p1;
+        if (x + 2 < w) this.buf32[row + x + 2] = p2;
+      } else {
+        const packed = this.grade(r, g, b);
+        this.buf32.fill(packed, row, row + w);
+      }
+    }
+  }
+
+  /** Evaluate height mist (with optional drifting patchiness & point-light warmth) per triangle. */
+  private evalMist(wx: number, wy: number, wz: number, avgCamZ: number, pr: number, pg: number, pb: number): void {
+    const mist = this.mist;
+    if (!mist) {
+      this.triMist = 0;
+      return;
+    }
+    const m = (mist.top - wz) / mist.depth;
+    if (m <= 0) {
+      this.triMist = 0;
+      return;
+    }
+    const n = avgCamZ / mist.near;
+    let tm = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
+    const patch = mist.patch ?? 0;
+    if (patch > 0) {
+      const px = wx * 0.022 + (mist.windX ?? 0);
+      const py = wy * 0.022 + (mist.windY ?? 0);
+      const u1 = px * 0.15915 + py * 0.11;
+      const w1 = 1 - 4 * Math.abs(u1 - Math.floor(u1) - 0.5);
+      const u2 = py * 0.2546 - px * 0.1114;
+      const w2 = 1 - 4 * Math.abs(u2 - Math.floor(u2) - 0.5);
+      const wisp = 0.55 + 0.28 * w1 + 0.22 * w2;
+      const pk = wisp < 0.15 ? 0.15 : wisp > 1.15 ? 1.15 : wisp;
+      tm *= 1 - patch + patch * pk;
+    }
+    this.triMist = tm > 1 ? 1 : tm;
+    const lg = (mist.lightGain ?? 0) * 180;
+    if (lg > 0 && pr + pg + pb > 0.001) {
+      this.triMistR = Math.min(255, mist.r + pr * lg);
+      this.triMistG = Math.min(255, mist.g + pg * lg);
+      this.triMistB = Math.min(255, mist.b + pb * lg);
+    } else {
+      this.triMistR = mist.r;
+      this.triMistG = mist.g;
+      this.triMistB = mist.b;
     }
   }
 
@@ -652,6 +733,7 @@ export class Framebuffer3D {
       if (minY > maxY) return;
 
       if (this.lights) {
+        const maxCh = this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
         if (!pre) {
           const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
           const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
@@ -668,16 +750,16 @@ export class Framebuffer3D {
           const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
           const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
           if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, emit, this.glowFloor);
-          r = rr >= 255 ? 255 : Math.round(rr);
-          g = gg >= 255 ? 255 : Math.round(gg);
-          b = bb >= 255 ? 255 : Math.round(bb);
+          r = rr >= maxCh ? maxCh : Math.round(rr);
+          g = gg >= maxCh ? maxCh : Math.round(gg);
+          b = bb >= maxCh ? maxCh : Math.round(bb);
         } else {
           const lr = pre.lr, lg = pre.lg, lb = pre.lb;
           const rr = r * lr + r * emit + pre.sr * 255, gg = g * lg + g * emit + pre.sg * 255, bb = b * lb + b * emit + pre.sb * 255;
           if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, emit, this.glowFloor);
-          r = rr >= 255 ? 255 : Math.round(rr);
-          g = gg >= 255 ? 255 : Math.round(gg);
-          b = bb >= 255 ? 255 : Math.round(bb);
+          r = rr >= maxCh ? maxCh : Math.round(rr);
+          g = gg >= maxCh ? maxCh : Math.round(gg);
+          b = bb >= maxCh ? maxCh : Math.round(bb);
         }
       } else {
         this.triGlow = this.glowPaint;
@@ -685,10 +767,10 @@ export class Framebuffer3D {
 
       const mist = this.mist;
       if (mist) {
-        const m = (mist.top - (az + bz + cz) * 0.3333) / mist.depth;
-        if (m > 0) {
-          const n = (z0 + z1 + z2) * 0.3333 / mist.near;
-          this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
+        const mz = (az + bz + cz) * 0.3333;
+        if (mz < mist.top) {
+          const src = this.lights ? (pre ?? LIT_SCRATCH) : null;
+          this.evalMist((ax + bx + cx) * 0.3333, (ay + by + cy) * 0.3333, mz, (z0 + z1 + z2) * 0.3333, src?.pr ?? 0, src?.pg ?? 0, src?.pb ?? 0);
         } else this.triMist = 0;
       } else this.triMist = 0;
 
@@ -697,6 +779,7 @@ export class Framebuffer3D {
     }
 
     if (this.lights) {
+      const maxCh = this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
       if (!pre) {
         const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
         const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
@@ -712,15 +795,15 @@ export class Framebuffer3D {
         const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
         const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
         if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + sr * 255, g * lg + g * emit + sg * 255, b * lb + b * emit + sb * 255, emit, this.glowFloor);
-        r = r * lr + r * emit + sr * 255 > 255 ? 255 : Math.round(r * lr + r * emit + sr * 255);
-        g = g * lg + g * emit + sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + sg * 255);
-        b = b * lb + b * emit + sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + sb * 255);
+        r = r * lr + r * emit + sr * 255 > maxCh ? maxCh : Math.round(r * lr + r * emit + sr * 255);
+        g = g * lg + g * emit + sg * 255 > maxCh ? maxCh : Math.round(g * lg + g * emit + sg * 255);
+        b = b * lb + b * emit + sb * 255 > maxCh ? maxCh : Math.round(b * lb + b * emit + sb * 255);
       } else {
         const lr = pre.lr, lg = pre.lg, lb = pre.lb;
         if (this.glow) this.triGlow = glowOf(r, g, b, r * lr + r * emit + pre.sr * 255, g * lg + g * emit + pre.sg * 255, b * lb + b * emit + pre.sb * 255, emit, this.glowFloor);
-        r = r * lr + r * emit + pre.sr * 255 > 255 ? 255 : Math.round(r * lr + r * emit + pre.sr * 255);
-        g = g * lg + g * emit + pre.sg * 255 > 255 ? 255 : Math.round(g * lg + g * emit + pre.sg * 255);
-        b = b * lb + b * emit + pre.sb * 255 > 255 ? 255 : Math.round(b * lb + b * emit + pre.sb * 255);
+        r = r * lr + r * emit + pre.sr * 255 > maxCh ? maxCh : Math.round(r * lr + r * emit + pre.sr * 255);
+        g = g * lg + g * emit + pre.sg * 255 > maxCh ? maxCh : Math.round(g * lg + g * emit + pre.sg * 255);
+        b = b * lb + b * emit + pre.sb * 255 > maxCh ? maxCh : Math.round(b * lb + b * emit + pre.sb * 255);
       }
     } else {
       this.triGlow = this.glowPaint;
@@ -728,10 +811,10 @@ export class Framebuffer3D {
 
     const mist = this.mist;
     if (mist) {
-      const m = (mist.top - (az + bz + cz) * 0.3333) / mist.depth;
-      if (m > 0) {
-        const n = (z0 + z1 + z2) * 0.3333 / mist.near;
-        this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
+      const mz = (az + bz + cz) * 0.3333;
+      if (mz < mist.top) {
+        const src = this.lights ? (pre ?? LIT_SCRATCH) : null;
+        this.evalMist((ax + bx + cx) * 0.3333, (ay + by + cy) * 0.3333, mz, (z0 + z1 + z2) * 0.3333, src?.pr ?? 0, src?.pg ?? 0, src?.pb ?? 0);
       } else this.triMist = 0;
     } else this.triMist = 0;
 
@@ -772,19 +855,28 @@ export class Framebuffer3D {
 
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
   drawMesh(cam: Cam3D, mesh: Mesh3D, tx: number, ty: number, tz: number, yaw = 0, scale = 1, tint = 1, emit = 0, spec = 0, shin = 0, sunMul = 1): void {
-    const wz = tz + mesh.cz * scale, rad = mesh.rad * scale;
+    const swPad = Math.abs(this.swayX) + Math.abs(this.swayY);
+    const wz = tz + mesh.cz * scale, rad = mesh.rad * scale + swPad;
     if (this.sphereHidden(cam, tx, ty, wz, rad)) return;
     if (mesh.lod) {
       const depth = (tx - cam.ex) * cam.fx + (ty - cam.ey) * cam.fy + (wz - cam.ez) * cam.fz;
       if (depth > 0 && (rad * cam.focal) / depth < LOD_PX) mesh = mesh.lod;
     }
     const c = Math.cos(yaw), s = Math.sin(yaw);
+    const pm = getPackedMesh(mesh);
+    const pn = pm.n;
+    // Camera eye in mesh-local space for early backface culling.
+    const invS = 1 / scale;
+    const edx = (cam.ex - tx) * invS, edy = (cam.ey - ty) * invS, edz = (cam.ez - tz) * invS;
+    const exL = edx * c + edy * s, eyL = -edx * s + edy * c, ezL = edz;
     const swX = this.swayX, swY = this.swayY, sway = swX !== 0 || swY !== 0;
     if (sway) {
       const tris = mesh.tris;
       const ih = 1 / Math.max(1e-3, this.swayH);
       const wts = mesh.sway;
       for (let i = 0; i < tris.length; i++) {
+        const no = i * 4;
+        if (pn[no] * exL + pn[no + 1] * eyL + pn[no + 2] * ezL <= pn[no + 3] - 0.2) continue;
         const t = tris[i];
         let ax = (t.ax * c - t.ay * s) * scale + tx;
         let ay = (t.ax * s + t.ay * c) * scale + ty;
@@ -816,12 +908,7 @@ export class Framebuffer3D {
       return;
     }
 
-    const pm = getPackedMesh(mesh);
-    const len = pm.len, pv = pm.v, pn = pm.n, pcol = pm.col;
-    // Camera eye in mesh-local space for early backface culling.
-    const invS = 1 / scale;
-    const edx = (cam.ex - tx) * invS, edy = (cam.ey - ty) * invS, edz = (cam.ez - tz) * invS;
-    const exL = edx * c + edy * s, eyL = -edx * s + edy * c, ezL = edz;
+    const len = pm.len, pv = pm.v, pcol = pm.col;
 
     // Composed Mesh-local -> Camera-space 3x3 matrix + translation.
     const cs = c * scale, ss = s * scale;
@@ -836,6 +923,7 @@ export class Framebuffer3D {
     const near = cam.near, far = cam.far, focal = cam.focal, hw = cam.hw, hh = cam.hh;
     const camAx = cam.ax, camAy = cam.ay, wLim = this.w - 1, hLim = this.h - 1;
     const hasLights = this.lights !== null;
+    const maxCh = hasLights && this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
     const mist = this.mist;
     const noTint = tint === 1;
     const pmCent = pm.m;
@@ -896,32 +984,34 @@ export class Framebuffer3D {
         let g = noTint ? pcol[mo + 1] : Math.min(255, Math.round(pcol[mo + 1] * tint));
         let b = noTint ? pcol[mo + 2] : Math.min(255, Math.round(pcol[mo + 2] * tint));
 
+        let wx = 0, wy = 0, wmz = 0;
         if (hasLights) {
           const wnx = nxL * c - nyL * s, wny = nxL * s + nyL * c;
           const lmx = pmCent[mo], lmy = pmCent[mo + 1], lmz = pmCent[mo + 2];
-          const wx = (lmx * c - lmy * s) * scale + tx;
-          const wy = (lmx * s + lmy * c) * scale + ty;
-          const wmz = lmz * scale + tz;
+          wx = (lmx * c - lmy * s) * scale + tx;
+          wy = (lmx * s + lmy * c) * scale + ty;
+          wmz = lmz * scale + tz;
           const farPts = z0 > 420 && z1 > 420 && z2 > 420;
           this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
           const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
           const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
           const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
           if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, emit, this.glowFloor);
-          r = rr >= 255 ? 255 : Math.round(rr);
-          g = gg >= 255 ? 255 : Math.round(gg);
-          b = bb >= 255 ? 255 : Math.round(bb);
+          r = rr >= maxCh ? maxCh : Math.round(rr);
+          g = gg >= maxCh ? maxCh : Math.round(gg);
+          b = bb >= maxCh ? maxCh : Math.round(bb);
         } else {
           this.triGlow = this.glowPaint;
+          if (mist) {
+            const lmx = pmCent[mo], lmy = pmCent[mo + 1], lmz = pmCent[mo + 2];
+            wx = (lmx * c - lmy * s) * scale + tx;
+            wy = (lmx * s + lmy * c) * scale + ty;
+            wmz = lmz * scale + tz;
+          }
         }
 
-        if (mist) {
-          const wmz = pmCent[mo + 2] * scale + tz;
-          const m = (mist.top - wmz) / mist.depth;
-          if (m > 0) {
-            const n = (z0 + z1 + z2) * 0.3333 / mist.near;
-            this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
-          } else this.triMist = 0;
+        if (mist && wmz < mist.top) {
+          this.evalMist(wx, wy, wmz, (z0 + z1 + z2) * 0.3333, hasLights ? (LIT_SCRATCH.pr ?? 0) : 0, hasLights ? (LIT_SCRATCH.pg ?? 0) : 0, hasLights ? (LIT_SCRATCH.pb ?? 0) : 0);
         } else this.triMist = 0;
 
         this.rasterProjected(sx0, sy0, z0, sx1, sy1, z1, sx2, sy2, z2, area, minX, maxX, minY, maxY, r, g, b);
@@ -933,31 +1023,33 @@ export class Framebuffer3D {
       let r = noTint ? pcol[mo] : Math.min(255, Math.round(pcol[mo] * tint));
       let g = noTint ? pcol[mo + 1] : Math.min(255, Math.round(pcol[mo + 1] * tint));
       let b = noTint ? pcol[mo + 2] : Math.min(255, Math.round(pcol[mo + 2] * tint));
+      let wx = 0, wy = 0, wmz = 0;
       if (hasLights) {
         const wnx = nxL * c - nyL * s, wny = nxL * s + nyL * c;
         const lmx = pmCent[mo], lmy = pmCent[mo + 1], lmz = pmCent[mo + 2];
-        const wx = (lmx * c - lmy * s) * scale + tx;
-        const wy = (lmx * s + lmy * c) * scale + ty;
-        const wmz = lmz * scale + tz;
+        wx = (lmx * c - lmy * s) * scale + tx;
+        wy = (lmx * s + lmy * c) * scale + ty;
+        wmz = lmz * scale + tz;
         const farPts = z0 > 420 && z1 > 420 && z2 > 420;
         this.litAt(cam, wnx, wny, nzL, wx, wy, wmz, LIT_SCRATCH, farPts ? 0 : 8, spec, shin, sunMul);
         const lr = LIT_SCRATCH.lr, lg = LIT_SCRATCH.lg, lb = LIT_SCRATCH.lb;
         const sr = LIT_SCRATCH.sr, sg = LIT_SCRATCH.sg, sb = LIT_SCRATCH.sb;
         const rr = r * lr + r * emit + sr * 255, gg = g * lg + g * emit + sg * 255, bb = b * lb + b * emit + sb * 255;
         if (this.glow) this.triGlow = glowOf(r, g, b, rr, gg, bb, emit, this.glowFloor);
-        r = rr >= 255 ? 255 : Math.round(rr);
-        g = gg >= 255 ? 255 : Math.round(gg);
-        b = bb >= 255 ? 255 : Math.round(bb);
+        r = rr >= maxCh ? maxCh : Math.round(rr);
+        g = gg >= maxCh ? maxCh : Math.round(gg);
+        b = bb >= maxCh ? maxCh : Math.round(bb);
       } else {
         this.triGlow = this.glowPaint;
+        if (mist) {
+          const lmx = pmCent[mo], lmy = pmCent[mo + 1], lmz = pmCent[mo + 2];
+          wx = (lmx * c - lmy * s) * scale + tx;
+          wy = (lmx * s + lmy * c) * scale + ty;
+          wmz = lmz * scale + tz;
+        }
       }
-      if (mist) {
-        const wmz = pmCent[mo + 2] * scale + tz;
-        const m = (mist.top - wmz) / mist.depth;
-        if (m > 0) {
-          const n = (z0 + z1 + z2) * 0.3333 / mist.near;
-          this.triMist = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
-        } else this.triMist = 0;
+      if (mist && wmz < mist.top) {
+        this.evalMist(wx, wy, wmz, (z0 + z1 + z2) * 0.3333, hasLights ? (LIT_SCRATCH.pr ?? 0) : 0, hasLights ? (LIT_SCRATCH.pg ?? 0) : 0, hasLights ? (LIT_SCRATCH.pb ?? 0) : 0);
       } else this.triMist = 0;
 
       const pts: ClipV[] = [{ x: x0, y: y0, z: z0 }, { x: x1, y: y1, z: z1 }, { x: x2, y: y2, z: z2 }];
@@ -1038,6 +1130,37 @@ export class Framebuffer3D {
     this.drawTri(cam, x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, false, null, emit);
     this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, false, null, emit);
     this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, false, null, emit);
+  }
+
+  /** Draw a camera-facing glowing 3D quad ribbon between world points A and B (slice 34a). */
+  drawRibbon(
+    cam: Cam3D,
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    halfWidth: number,
+    r: number, g: number, b: number,
+    glow = 0,
+  ): void {
+    if (halfWidth <= 0) return;
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const vx = (ax + bx) * 0.5 - cam.ex;
+    const vy = (ay + by) * 0.5 - cam.ey;
+    const vz = (az + bz) * 0.5 - cam.ez;
+    let px = dy * vz - dz * vy;
+    let py = dz * vx - dx * vz;
+    let pz = dx * vy - dy * vx;
+    const pl = Math.sqrt(px * px + py * py + pz * pz);
+    if (pl < 1e-6) return;
+    const s = halfWidth / pl;
+    px *= s; py *= s; pz *= s;
+    const prevLights = this.lights;
+    const prevGlow = this.glowPaint;
+    this.lights = null;
+    this.glowPaint = glow;
+    this.drawTri(cam, ax - px, ay - py, az - pz, ax + px, ay + py, az + pz, bx + px, by + py, bz + pz, r, g, b, true);
+    this.drawTri(cam, ax - px, ay - py, az - pz, bx + px, by + py, bz + pz, bx - px, by - py, bz - pz, r, g, b, true);
+    this.lights = prevLights;
+    this.glowPaint = prevGlow;
   }
 
   /** Draw a ground-hugging octagonal shadow fan under an airborne or grounded entity. */
@@ -1122,9 +1245,31 @@ export class Framebuffer3D {
       pg += p.g * f;
       pb += p.b * f;
     }
-    out.lr = L.ambientR + L.sunR * sunF + pr;
-    out.lg = L.ambientG + L.sunG * sunF + pg;
-    out.lb = L.ambientB + L.sunB * sunF + pb;
+    let ambR = L.ambientR, ambG = L.ambientG, ambB = L.ambientB;
+    if (L.groundR !== undefined) {
+      const h = nz * 0.5 + 0.5;
+      const gR = L.groundR;
+      const gG = L.groundG ?? gR;
+      const gB = L.groundB ?? gR;
+      ambR = gR + (ambR - gR) * h;
+      ambG = gG + (ambG - gG) * h;
+      ambB = gB + (ambB - gB) * h;
+    }
+    let fillR = 0, fillG = 0, fillB = 0;
+    if (L.fillDirX !== undefined && L.fillR !== undefined) {
+      const fd = nx * L.fillDirX + ny * (L.fillDirY ?? 0) + nz * (L.fillDirZ ?? 0);
+      if (fd > 0) {
+        fillR = L.fillR * fd;
+        fillG = (L.fillG ?? L.fillR) * fd;
+        fillB = (L.fillB ?? L.fillR) * fd;
+      }
+    }
+    out.lr = ambR + L.sunR * sunF + fillR + pr;
+    out.lg = ambG + L.sunG * sunF + fillG + pg;
+    out.lb = ambB + L.sunB * sunF + fillB + pb;
+    out.pr = pr;
+    out.pg = pg;
+    out.pb = pb;
     out.sr = 0;
     out.sg = 0;
     out.sb = 0;
@@ -1189,13 +1334,14 @@ export class Framebuffer3D {
     const fog = clamp((avgZ - this.fogStart) / (this.fogEnd - this.fogStart), 0, 0.85);
     const tm = this.triMist;
     if (tm > 0) {
-      const mist = this.mist!;
-      r += (mist.r - r) * tm; g += (mist.g - g) * tm; b += (mist.b - b) * tm;
+      r += (this.triMistR - r) * tm; g += (this.triMistG - g) * tm; b += (this.triMistB - b) * tm;
     }
     const fr = (r + (this.fogR - r) * fog + 0.5) | 0;
     const fg = (g + (this.fogG - g) * fog + 0.5) | 0;
     const fb = (b + (this.fogB - b) * fog + 0.5) | 0;
-    const packed = this.gradeLUT ? this.grade(fr, fg, fb) : ((255 << 24) | (fb << 16) | (fg << 8) | fr) >>> 0;
+    const packed = this.gradeLUT
+      ? this.grade(fr, fg, fb)
+      : ((255 << 24) | ((fb <= 0 ? 0 : fb >= 255 ? 255 : fb) << 16) | ((fg <= 0 ? 0 : fg >= 255 ? 255 : fg) << 8) | (fr <= 0 ? 0 : fr >= 255 ? 255 : fr)) >>> 0;
     const glow = this.glow;
     // Fog swallows glow the same way it swallows colour.
     const gv = glow ? Math.round(this.triGlow * (1 - fog)) : 0;

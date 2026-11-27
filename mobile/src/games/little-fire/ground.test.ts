@@ -118,4 +118,37 @@ describe("bakeGround", () => {
     const land = read(dry.data, 10, 10);
     expect([land.r, land.g, land.b]).not.toEqual([70, 110, 140]);
   });
+
+  it("marks deterministic road puddles and darkens damp riverbanks", () => {
+    const roadAndBank = bakeGround({
+      ...base,
+      isDirtPath: (_x, y) => Math.abs(y - 200) < 12,
+      riverCenterY: () => 500,
+      riverHalfWidth: () => 20,
+      isWater: (_x, y) => Math.abs(y - 500) < 20,
+    });
+    const roadAgain = bakeGround({
+      ...base,
+      isDirtPath: (_x, y) => Math.abs(y - 200) < 12,
+      riverCenterY: () => 500,
+      riverHalfWidth: () => 20,
+      isWater: (_x, y) => Math.abs(y - 500) < 20,
+    });
+    expect(roadAndBank.puddles).toEqual(roadAgain.puddles);
+    let anyRoadPuddle = false, anyOffRoadPuddle = false;
+    for (let i = 0; i < roadAndBank.puddles.length; i++) {
+      if (roadAndBank.puddles[i] > 0) {
+        const iy = Math.floor(i / BAKE_N);
+        const my = (iy + 0.5) * 20 - BAKE_R;
+        if (Math.abs(my - 200) < 12) anyRoadPuddle = true;
+        else anyOffRoadPuddle = true;
+      }
+    }
+    expect(anyRoadPuddle).toBe(true);
+    expect(anyOffRoadPuddle).toBe(false);
+
+    const bank = read(roadAndBank.data, 10, 475);
+    const inland = read(roadAndBank.data, 10, 10);
+    expect(bank.r + bank.g + bank.b).toBeLessThan(inland.r + inland.g + inland.b);
+  });
 });

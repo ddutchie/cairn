@@ -277,10 +277,10 @@ export const LOG_MODEL: Model = makeModel(7, 5, 4, (x, y, z) => {
 export function buildFirePitMesh(lit: boolean): Mesh3D {
   const rand = mulberry32(409);
   const lp = new LowPoly(rand, true);
-  // 8 stones in a circle
+  // 8 stones in a circle, raised slightly so tops stay proud of uneven camp ground.
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    lp.blob(Math.cos(a) * 10, Math.sin(a) * 10, 2.2, 4.2, 3.6, 2.8, { c: i % 2 ? "#6e737b" : "#555a63", top: "#8e949e", topAt: 0.65 }, 0, 0.2);
+    lp.blob(Math.cos(a) * 10, Math.sin(a) * 10, 2.6, 4.2, 3.6, 3.2, { c: i % 2 ? "#6e737b" : "#555a63", top: "#8e949e", topAt: 0.65 }, 0, 0.2);
   }
   // Ash bed
   lp.column(0, 0, 0, 9.5, 8.5, 1.5, 7, { c: lit ? "#4a2a1c" : "#2c2e33" });
@@ -290,7 +290,9 @@ export function buildFirePitMesh(lit: boolean): Mesh3D {
     const dx = Math.cos(a) * 6, dy = Math.sin(a) * 6;
     lp.column(-dx, -dy, 1.2, 1.8, 1.5, 4.8, 5, { c: lit ? "#8a4b26" : "#5c4028" }, { lean: [dx * 1.6, dy * 1.6] });
   }
-  return lp.build();
+  const mesh = lp.build();
+  mesh.lod = undefined;
+  return mesh;
 }
 
 /** Camp A-frame tent beside the fire, warm gold/ochre canvas like the original game. */
@@ -320,7 +322,9 @@ export function buildTentMesh(accent = "#d49b4b"): Mesh3D {
   lp.tri(fl, fr, tf, dark, [0, 0, 6]);
   // Wooden ridge pole sticking out
   lp.column(0, -d - 2, h - 1.5, 1.1, 1.1, 3, 4, trim);
-  return lp.build();
+  const mesh = lp.build();
+  mesh.lod = undefined;
+  return mesh;
 }
 
 /**
@@ -500,11 +504,13 @@ export function getForestMeshes(): ForestMeshes {
   const stumpLp = new LowPoly(rand, true);
   stumpLp.column(0, 0, 0, 4.2, 3.5, 5.5, 6, { c: "#4a3220", top: "#c89d66", topAt: 0.75, vary: 0.05 });
   const stump = stumpLp.build();
+  stump.lod = undefined;
 
   const sapLp = new LowPoly(rand, true);
   sapLp.column(0, 0, 0, 2.2, 1.6, 8, 5, { c: "#4a3220", vary: 0.04 });
   sapLp.blob(0, 0, 10, 6.5, 6.5, 6, { c: "#3d663a", top: "#5c8c51", topAt: 0.4, vary: 0.08 }, 0, 0.15);
   const sapling = sapLp.build();
+  sapling.lod = undefined;
 
   const rocks: Mesh3D[] = Array.from({ length: 4 }, (_, i) => {
     const lp = new LowPoly(rand, true);
@@ -531,7 +537,9 @@ export function getForestMeshes(): ForestMeshes {
       const fx = Math.cos(a) * 3.5, fy = Math.sin(a) * 3.5;
       lp.blob(fx, fy, 2.2, 2.2, 2.2, 1.8, { c: col, vary: 0.06 }, 0, 0.1);
     }
-    return lp.build();
+    const mesh = lp.build();
+    mesh.lod = undefined;
+    return mesh;
   });
 
   // Gloomstone Cavern Arch: dark slate rock mouth with overhanging lintel & side stalagmites
@@ -550,6 +558,7 @@ export function getForestMeshes(): ForestMeshes {
   cryLp.column(-4, 2, 0, 3.2, 0, 12, 5, { c: "#7a52aa", top: "#b58cff", topAt: 0.4, vary: 0.08 }, { lean: [-3, 2] });
   cryLp.column(4, -2, 0, 3.0, 0, 11, 5, { c: "#2ee6c8", vary: 0.08 }, { lean: [3, -1] });
   const crystalCluster = cryLp.build();
+  crystalCluster.lod = undefined;
 
   // Tall Amber Crag Pillar (like the golden-tan faceted cliff columns in screenshot 1)
   const cragLp = new LowPoly(rand, true);

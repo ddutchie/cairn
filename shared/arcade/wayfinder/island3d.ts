@@ -41,15 +41,15 @@ export const STAGE_FOG: Record<BiomeName, string> = { tropic: "#cfe6ee", desert:
 
 /** Colour grade per biome (realism slices 14/17 on the island stage): lush tropic, sun-baked desert, cold tundra, smouldering volcano. */
 export const STAGE_GRADE: Record<BiomeName, PostGrade> = {
-  tropic: { lift: [0, 0.005, 0.01], gamma: [1, 0.98, 1], gain: [1.02, 1.03, 1], sat: 1.12 },
-  desert: { lift: [0.015, 0.008, 0], gamma: [0.97, 1, 1.05], gain: [1.05, 1.01, 0.94], sat: 1.05 },
-  tundra: { lift: [0.01, 0.015, 0.03], gamma: [1.02, 1, 0.97], gain: [0.97, 1, 1.05], sat: 0.85 },
-  volcano: { lift: [0.02, 0, 0], gamma: [0.94, 1.02, 1.06], gain: [1.08, 0.97, 0.92], sat: 1.1 },
+  tropic: { lift: [0, 0.005, 0.01], gamma: [1, 0.98, 1], gain: [1.02, 1.03, 1], sat: 1.12, filmic: 0.5 },
+  desert: { lift: [0.015, 0.008, 0], gamma: [0.97, 1, 1.05], gain: [1.05, 1.01, 0.94], sat: 1.05, filmic: 0.5 },
+  tundra: { lift: [0.01, 0.015, 0.03], gamma: [1.02, 1, 0.97], gain: [0.97, 1, 1.05], sat: 0.85, filmic: 0.5 },
+  volcano: { lift: [0.02, 0, 0], gamma: [0.94, 1.02, 1.06], gain: [1.08, 0.97, 0.92], sat: 1.1, filmic: 0.7 },
 };
 /** Lost islands are moonlit: cool and drained. */
-const LOST_GRADE: PostGrade = { lift: [0, 0.01, 0.04], gamma: [1.08, 1.04, 0.96], gain: [0.86, 0.9, 1.02], sat: 0.7 };
+const LOST_GRADE: PostGrade = { lift: [0, 0.01, 0.04], gamma: [1.08, 1.04, 0.96], gain: [0.86, 0.9, 1.02], sat: 0.7, filmic: 0.7 };
 /** Weather ashore per biome (rain comes from storms near the boat, drawn by the sea renderer). */
-const STAGE_WEATHER: Record<BiomeName, [WeatherType, number]> = { tropic: ["none", 0], desert: ["none", 0], tundra: ["snow", 0.7], volcano: ["ash", 0.8] };
+const STAGE_WEATHER: Record<BiomeName, [WeatherType, number]> = { tropic: ["none", 0], desert: ["dust", 0.45], tundra: ["snow", 0.7], volcano: ["ash", 0.8] };
 /** Wind on trees and grass per biome (sway units); a storm near doubles it. */
 const STAGE_WIND: Record<BiomeName, number> = { tropic: -1.3, desert: -0.6, tundra: -1.1, volcano: -0.7 };
 
@@ -175,6 +175,7 @@ export class IslandStage3D {
 
   constructor(private readonly sim: WayfinderSim) {
     this.fb = new Framebuffer3D(1, 1);
+    this.fb.dither = 1;
   }
 
   resize(W: number, H: number): void {
@@ -793,8 +794,14 @@ export class IslandStage3D {
         seen = cy > -((cz > 0 ? cz : 0) * ay + m15);
       }
       if (!seen) continue;
-      const sh = c === WATER[0] ? 0 : Math.sin(t * 0.05 + j * 0.7) * 6;
-      const r = Math.min(255, ((c >> 16) & 255) + sh), gg = Math.min(255, ((c >> 8) & 255) + sh), bb = Math.min(255, (c & 255) + sh);
+      const mx = (xa + xb) * 0.5, my = (ya + yb) * 0.5;
+      const vdx = camEx - mx, vdy = camEy - my;
+      const vz = Math.min(1, Math.max(0, camEz / (Math.hypot(vdx, vdy, camEz) || 1)));
+      const fres = 1 - vz;
+      const fk = c === WATER[0] ? 0.06 + 0.24 * fres * fres : 0.04 + 0.16 * fres * fres;
+      const sh = (c === WATER[0] ? 0 : Math.sin(t * 0.05 + j * 0.7) * 6) + Math.sin(t * 0.04 + j * 0.5 + i0 * 0.2) * 3;
+      const br = Math.min(255, ((c >> 16) & 255) + sh), bg = Math.min(255, ((c >> 8) & 255) + sh), bbb = Math.min(255, (c & 255) + sh);
+      const r = Math.round(br + (fb.fogR - br) * fk), gg = Math.round(bg + (fb.fogG - bg) * fk), bb = Math.round(bbb + (fb.fogB - bbb) * fk);
       fb.drawTri(cam, xa, ya, 0, xb, yb, 0, xb, ya, 0, r, gg, bb, false);
       fb.drawTri(cam, xa, ya, 0, xa, yb, 0, xb, yb, 0, r, gg, bb, false);
     }

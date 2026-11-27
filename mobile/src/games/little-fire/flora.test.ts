@@ -4,7 +4,7 @@ import { getForestMeshes } from "@cairn/shared/arcade/little-fire/models";
 
 describe("little-fire procedural flora (slice 19)", () => {
   const flora = getFlora();
-  const all = [...flora.pine, ...flora.broadleaf, ...flora.willow];
+  const all = [...flora.pine, ...flora.broadleaf, ...flora.willow, ...flora.charred];
   const oak = getForestMeshes().oakTrees;
   const oakAvg = oak.reduce((n, m) => n + m.tris.length, 0) / oak.length;
 
@@ -33,6 +33,7 @@ describe("little-fire procedural flora (slice 19)", () => {
 
   it("picks species by zone and river", () => {
     expect(speciesFor("oak", "crags", 500)).toBe("pine");
+    expect(speciesFor("birch", "crags", 500)).toBe("charred");
     expect(speciesFor("birch", "cavern", 500)).toBe("pine");
     expect(speciesFor("oak", "woods", 20)).toBe("willow");
     expect(speciesFor("birch", "woods", 20)).toBe("birch");

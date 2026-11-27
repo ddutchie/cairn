@@ -51,6 +51,8 @@ export interface BakedGround {
    * sample it bilinearly, so shade fades across cells instead of stepping.
    */
   corner: Float32Array;
+  /** Non-zero (140..255) on dirt-road cells that collect puddles during rain. */
+  puddles: Uint8Array;
 }
 
 /** AO at world (x, y), bilinear over the corner grid (1 outside the bake). */
@@ -110,11 +112,18 @@ const PALE: Record<string, [number, number, number]> = {
   default: rgb("#ccd5cc"),
 };
 
+const STRATA_TONE: Record<string, [number, number, number]> = {
+  crags: [122, 92, 64],
+  cavern: [76, 86, 102],
+  default: [96, 98, 94],
+};
+
 /** Bake every cell of the static grid. Deterministic per seed. */
 export function bakeGround(src: BakedGroundSource): BakedGround {
   const n = BAKE_N;
   const data = new Float32Array(n * n * 4);
   const heights = new Float32Array(n * n);
+  const puddles = new Uint8Array(n * n);
 
   // Pass 1: heights.
   for (let iy = 0; iy < n; iy++) {
@@ -156,6 +165,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
         base = hh < 0.5 ? rgb(ZONE_SOIL.clearing[0]) : rgb(ZONE_SOIL.clearing[1]); // warm camp earth
       } else if (onRoad) {
         base = hh < 0.45 ? rgb(ROAD_SOIL[0]) : rgb(ROAD_SOIL[1]); // dark rich dirt path
+        if (rCamp >= 38 && hash2(ix, iy, 31) > 0.86) puddles[i] = Math.round(140 + hash2(ix, iy, 32) * 115);
       } else if (zone === "cavern") {
         base = hh < 0.35 ? rgb(soil[0]) : hh < 0.7 ? rgb(soil[1]) : rgb(soil[2]);
       } else if (zone === "crags") {
@@ -170,21 +180,36 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
         base = hh < 0.33 ? rgb("#4b5d3b") : hh < 0.66 ? rgb("#566942") : rgb("#3f5032");
       }
 
-      // Soil variation + dark speckle (was per-frame, now baked).
+      // Soil variation + dark speckle (was per-frame, now baked), plus damp riverbank darkening.
       const hv = hash2(mx * 0.23 + 11, my * 0.23 + 7, 5) - 0.5;
       const speck = hash2(mx * 0.9 + 3, my * 0.9 + 1, 9) > 0.86 ? 0.9 : 1;
-      let vm = (1 + hv * 0.18) * speck;
+      const bankWet = rd < hw + 14 && rCamp >= 34 ? 0.84 : 1;
+      let vm = (1 + hv * 0.18) * speck * bankWet;
 
       // Flagstone floors in the ruins + cavern.
       if (zone === "ruins" || zone === "cavern") vm *= flagstone(mx, my);
+
+      // Horizontal altitude rock strata bands on steep hillside cells.
+      const hl = heights[iy * n + Math.max(0, ix - 1)], hr = heights[iy * n + Math.min(n - 1, ix + 1)];
+      const hd = heights[Math.max(0, iy - 1) * n + ix], hu = heights[Math.min(n - 1, iy + 1) * n + ix];
+      const slope = Math.hypot(hr - hl, hu - hd) / (2 * BAKE_CELL);
+      let lr = base[0] * vm, lg = base[1] * vm, lb = base[2] * vm;
+      if (slope > 0.3 && !onRoad && rCamp >= 34) {
+        const sk = smooth(0.3, 0.58, slope) * 0.72;
+        const band = 0.88 + 0.16 * Math.sin(h * 0.52 + (zone === "crags" ? 1 : 0));
+        const st = STRATA_TONE[zone] ?? STRATA_TONE.default;
+        lr = lr * (1 - sk) + st[0] * band * sk;
+        lg = lg * (1 - sk) + st[1] * band * sk;
+        lb = lb * (1 - sk) + st[2] * band * sk;
+      }
 
       // Snow/dust cover on high cells, tinted per zone.
       const cover = smooth(15, 23, h + (hash2(mx * 0.5, my * 0.5, 9) - 0.5) * 7);
       const pale = PALE[zone] ?? PALE.default;
       const ck = cover * 0.85;
-      data[o] = clamp(Math.round((base[0] * vm * (1 - ck) + pale[0] * ck)), 0, 255);
-      data[o + 1] = clamp(Math.round((base[1] * vm * (1 - ck) + pale[1] * ck)), 0, 255);
-      data[o + 2] = clamp(Math.round((base[2] * vm * (1 - ck) + pale[2] * ck)), 0, 255);
+      data[o] = clamp(Math.round(lr * (1 - ck) + pale[0] * ck), 0, 255);
+      data[o + 1] = clamp(Math.round(lg * (1 - ck) + pale[1] * ck), 0, 255);
+      data[o + 2] = clamp(Math.round(lb * (1 - ck) + pale[2] * ck), 0, 255);
     }
   }
 
@@ -253,5 +278,5 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
     }
   }
 
-  return { seed: src.seed, data, corner };
+  return { seed: src.seed, data, corner, puddles };
 }

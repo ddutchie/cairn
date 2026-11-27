@@ -14,9 +14,13 @@ import { mulberry32 } from "./terrain";
 
 export type PropKind =
   | "grave" | "bones" | "web" | "fence" | "cart" | "well"
-  | "signpost" | "cairn" | "statue" | "tuft";
+  | "signpost" | "cairn" | "statue" | "tuft"
+  | "shroom" | "reeds" | "basalt" | "log";
 
-export const PROP_KINDS: PropKind[] = ["grave", "bones", "web", "fence", "cart", "well", "signpost", "cairn", "statue", "tuft"];
+export const PROP_KINDS: PropKind[] = [
+  "grave", "bones", "web", "fence", "cart", "well", "signpost", "cairn", "statue", "tuft",
+  "shroom", "reeds", "basalt", "log",
+];
 
 const STONE: FaceStyle = { c: "#7a7670", top: "#5f7a4a", topAt: 0.75, vary: 0.08 };
 const STONE_D: FaceStyle = { c: "#5a5752", vary: 0.07 };
@@ -110,6 +114,48 @@ const BUILD: Record<PropKind, Builder> = {
       // Negative droop: the blade's tip rises.
       lp.frond(Math.cos(a) * 0.6, Math.sin(a) * 0.6, 0, a, r(1.2, 2.2), r(0.5, 0.8), -r(3.5, 5.5), g, { sway: (v) => Math.min(1, v[2] / 4) });
     }
+  },
+  shroom(lp, r) {
+    const cap: FaceStyle = r(0, 1) < 0.5 ? { c: "#3cd4b8", top: "#8cf7e0", topAt: 0.35, vary: 0.08 } : { c: "#58b6f2", top: "#a6e0ff", topAt: 0.35, vary: 0.08 };
+    const stem: FaceStyle = { c: "#c4d0c4", vary: 0.05 };
+    const n = 3 + Math.floor(r(0, 2));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 6.283 + r(-0.4, 0.4), d = k ? r(2.2, 3.8) : 0;
+      const x = Math.cos(a) * d, y = Math.sin(a) * d, hh = r(2.4, 4.8), rad = hh * r(0.45, 0.65);
+      lp.column(x, y, 0, rad * 0.28, rad * 0.22, hh, 4, stem, { cap: false });
+      lp.blob(x, y, hh, rad, rad, rad * 0.6, cap, 0, 0.12);
+    }
+  },
+  reeds(lp, r) {
+    const stalk: FaceStyle = { c: "#5f7a3e", top: "#7f9c4e", topAt: 0.3, vary: 0.1 };
+    const head: FaceStyle = { c: "#543822", vary: 0.06 };
+    const n = 5 + Math.floor(r(0, 3));
+    for (let k = 0; k < n; k++) {
+      const x = r(-2.8, 2.8), y = r(-2.8, 2.8), hh = r(7, 12.5);
+      const lx = r(-1.8, 1.8), ly = r(-1.8, 1.8);
+      lp.seg([x, y, -0.5], [x + lx, y + ly, hh], 0.35, 0.16, 3, stalk, { sway: (v) => Math.min(1, Math.max(0, v[2] / 10)) });
+      if (r(0, 1) < 0.55) {
+        lp.seg([x + lx * 0.78, y + ly * 0.78, hh * 0.78], [x + lx * 0.96, y + ly * 0.96, hh * 0.96], 0.52, 0.45, 4, head, { sway: (v) => Math.min(1, Math.max(0, v[2] / 10)) });
+      }
+    }
+  },
+  basalt(lp, r) {
+    const n = 4 + Math.floor(r(0, 3));
+    const offsets: [number, number][] = [[0, 0], [3.6, 0], [-3.4, 0.8], [1.8, 3.2], [-1.8, -3.1], [3.2, -2.8]];
+    for (let k = 0; k < n; k++) {
+      const [ox, oy] = offsets[k];
+      const hh = r(5, 14) * (k < 2 ? 1.15 : 0.85);
+      lp.column(ox, oy, -0.5, 2.1, 1.95, hh, 6, k & 1 ? STONE : STONE_D, { spin: Math.PI / 6 });
+    }
+  },
+  log(lp, r) {
+    const len = r(12, 18), rad = r(1.5, 2.1);
+    const mossy: FaceStyle = { c: "#4a3322", top: "#536e3b", topAt: 0.6, vary: 0.08 };
+    const cut: FaceStyle = { c: "#c69e68", vary: 0.05 };
+    lp.seg([-len * 0.5, 0, rad * 0.75], [len * 0.5, 0, rad * 0.82], rad, rad * 0.88, 6, mossy, { cap: false });
+    lp.seg([len * 0.5 - 0.3, 0, rad * 0.82], [len * 0.5 + 0.1, 0, rad * 0.82], rad * 0.86, rad * 0.85, 6, cut);
+    lp.seg([-len * 0.5 - 0.1, 0, rad * 0.75], [-len * 0.5 + 0.3, 0, rad * 0.75], rad * 0.95, rad * 0.94, 6, cut);
+    lp.seg([0, 0, rad * 0.9], [r(-2, 2), r(-3, 3), rad * 2.5], rad * 0.4, rad * 0.2, 4, WOOD_D);
   },
 };
 

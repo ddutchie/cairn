@@ -46,4 +46,40 @@ describe("weather (slice 15)", () => {
     expect(fb.glowDirty).toBe(true);
     expect(fb.glow!.some((v) => v > 0)).toBe(true);
   });
+
+  it("modulates drop brightness by ambient & nearby point lights, and supports dust and fireflies", () => {
+    const w = new WeatherFx(80, 3);
+    for (let i = 0; i < 40; i++) w.step("snow", 1, 0, 80, 80);
+    const fb = new Framebuffer3D(80, 80);
+    fb.buf32.fill(0xff000000);
+    w.draw(fb, 0.25, [{ x: 40, y: 40, rad: 30, r: 2, g: 0.8, b: 0.2, strength: 1.5 }]);
+    let warmLit = false, dimFar = false;
+    for (let y = 0; y < 80; y++) {
+      for (let x = 0; x < 80; x++) {
+        const c = fb.buf32[y * 80 + x];
+        if (c === 0xff000000) continue;
+        const r = c & 255, b = (c >>> 16) & 255;
+        if (Math.hypot(x - 40, y - 40) < 20 && r > b + 20) warmLit = true;
+        if (Math.hypot(x - 40, y - 40) > 35 && r < 100) dimFar = true;
+      }
+    }
+    expect(warmLit).toBe(true);
+    expect(dimFar).toBe(true);
+
+    const dust = new WeatherFx(40, 4);
+    dust.step("dust", 1, -0.8, 60, 60);
+    const fbd = new Framebuffer3D(60, 60);
+    fbd.buf32.fill(0xff000000);
+    dust.draw(fbd);
+    expect(fbd.buf32.some((c) => c !== 0xff000000)).toBe(true);
+
+    const ff = new WeatherFx(60, 5);
+    ff.step("firefly", 1, 0, 60, 60);
+    const fbf = new Framebuffer3D(60, 60);
+    fbf.enableGlow(true);
+    fbf.buf32.fill(0xff000000);
+    ff.draw(fbf);
+    expect(fbf.glowDirty).toBe(true);
+    expect(fbf.glow!.some((v) => v > 0)).toBe(true);
+  });
 });

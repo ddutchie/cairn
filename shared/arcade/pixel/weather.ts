@@ -1,17 +1,29 @@
 /**
- * Screen-space weather for software-rasterized games (realism slice 15).
+ * Screen-space weather for software-rasterized games (realism slices 15 & 32).
  *
- * A fixed pool of rain streaks, snow flakes or drifting ash, stepped per sim
- * tick and drawn straight into a `Framebuffer3D` (no painter calls). Ash
- * embers also write the glow buffer, so the post stage blooms them. Seeded,
- * so a fixed seed replays exactly. Calm / Reduce Motion: callers pass "none".
+ * A fixed pool of rain streaks, snow flakes, drifting ash, wind-blown dust, or
+ * twinkling night fireflies, stepped per sim tick and drawn straight into a
+ * `Framebuffer3D` (no painter calls). Ash embers and fireflies also write the
+ * glow buffer, so the post stage blooms them. Optional `ambient` and
+ * `lights` modulate drop colour near projected fires/lamps. Seeded, so a
+ * fixed seed replays exactly. Calm / Reduce Motion: callers pass "none".
  *
  * Pure TypeScript, no DOM.
  */
 import type { Framebuffer3D } from "./raster3d";
 import { mulberry32 } from "./terrain";
 
-export type WeatherType = "none" | "rain" | "snow" | "ash";
+export type WeatherType = "none" | "rain" | "snow" | "ash" | "dust" | "firefly";
+
+export interface WeatherLight {
+  x: number;
+  y: number;
+  rad: number;
+  r: number;
+  g: number;
+  b: number;
+  strength: number;
+}
 
 interface Drop {
   x: number; y: number;
@@ -19,8 +31,10 @@ interface Drop {
   /** 0.4 (far) .. 1 (near): speed, length and opacity scale with it. */
   depth: number;
   life: number;
-  /** Ash: this one is a hot ember (orange, glows). */
+  /** Ash: hot glowing ember; firefly: unused. */
   hot: boolean;
+  /** Twinkle phase seed. */
+  phase: number;
 }
 
 export class WeatherFx {
@@ -41,7 +55,7 @@ export class WeatherFx {
 
   /**
    * One sim tick. `intensity` 0..1 sets the live share of the cap; `wind`
-   * (−1..1, + blows right) slants rain and pushes snow and ash.
+   * (−1..1, + blows right) slants rain and pushes snow, ash, and dust.
    */
   step(type: WeatherType, intensity: number, wind: number, w: number, h: number): void {
     this.w = w;
@@ -63,6 +77,10 @@ export class WeatherFx {
       d.y += d.vy;
       d.life--;
       if (type === "snow") d.x += Math.sin((d.y + d.life) * 0.08) * 0.25 * d.depth;
+      else if (type === "firefly") {
+        d.x += Math.sin(d.life * 0.05 + d.phase) * 0.14;
+        d.y += Math.cos(d.life * 0.06 + d.phase * 1.3) * 0.1;
+      }
       const out = d.life <= 0 || d.y > h + 8 || d.y < -10 || d.x < -12 || d.x > w + 12;
       if (out) {
         if (pool.length > target) pool.splice(i, 1);
@@ -76,38 +94,102 @@ export class WeatherFx {
     const r = this.rnd, w = this.w, h = this.h, wind = this.wind;
     const depth = 0.4 + r() * 0.6;
     const t = this.type;
+    const phase = r() * Math.PI * 2;
     // Spawn upwind of the screen edge so slanted streaks cover the far side.
     const x = r() * (w + 24) - 12 - wind * 10;
     if (t === "rain") {
-      return { x, y: anywhere ? r() * h : -8 - r() * 10, vx: wind * 1.6 * depth, vy: (3.2 + r()) * depth, depth, life: 200, hot: false };
+      return { x, y: anywhere ? r() * h : -8 - r() * 10, vx: wind * 1.6 * depth, vy: (3.2 + r()) * depth, depth, life: 200, hot: false, phase };
     }
     if (t === "snow") {
-      return { x, y: anywhere ? r() * h : -4 - r() * 6, vx: wind * 0.45 * depth, vy: (0.35 + r() * 0.25) * depth, depth, life: 900, hot: false };
+      return { x, y: anywhere ? r() * h : -4 - r() * 6, vx: wind * 0.45 * depth, vy: (0.35 + r() * 0.25) * depth, depth, life: 900, hot: false, phase };
+    }
+    if (t === "dust") {
+      const dir = wind === 0 ? -1 : wind > 0 ? 1 : -1;
+      return {
+        x: anywhere ? r() * w : dir > 0 ? -8 - r() * 10 : w + 8 + r() * 10,
+        y: r() * h,
+        vx: (wind * 2.2 + 0.6 * dir) * depth,
+        vy: (0.1 + (r() - 0.5) * 0.25) * depth,
+        depth,
+        life: 140,
+        hot: false,
+        phase,
+      };
+    }
+    if (t === "firefly") {
+      return {
+        x: r() * w,
+        y: h * (0.28 + r() * 0.68),
+        vx: (r() - 0.5) * 0.25,
+        vy: (r() - 0.5) * 0.2,
+        depth,
+        life: 240 + Math.floor(r() * 360),
+        hot: true,
+        phase,
+      };
     }
     // Ash: drifts up and across, a fraction are hot embers.
     return {
       x, y: anywhere ? r() * h : h + 4 + r() * 6,
       vx: (wind * 0.5 + (r() - 0.5) * 0.2) * depth, vy: -(0.15 + r() * 0.25) * depth,
-      depth, life: 300 + Math.floor(r() * 500), hot: r() < 0.3,
+      depth, life: 300 + Math.floor(r() * 500), hot: r() < 0.3, phase,
     };
   }
 
   /** Draw into the framebuffer (call before post, after the 3D pass). */
-  draw(fb: Framebuffer3D): void {
+  draw(fb: Framebuffer3D, ambient = 1, lights?: readonly WeatherLight[]): void {
     const t = this.type;
     if (t === "none" || this.pool.length === 0) return;
     const buf32 = fb.buf32, w = fb.w, h = fb.h, glow = fb.glow;
+    const hasLights = lights !== undefined && lights.length > 0;
     for (const d of this.pool) {
+      let lr = ambient, lg = ambient, lb = ambient;
+      if (hasLights) {
+        for (let i = 0; i < lights.length; i++) {
+          const L = lights[i];
+          const dx = d.x - L.x, dy = d.y - L.y;
+          const d2 = dx * dx + dy * dy;
+          const r2 = L.rad * L.rad;
+          if (d2 >= r2) continue;
+          const u = 1 - Math.sqrt(d2) / L.rad;
+          const k = u * u * L.strength;
+          lr += L.r * k;
+          lg += L.g * k;
+          lb += L.b * k;
+        }
+      }
       if (t === "rain") {
         // Streak back along the velocity: near drops are longer and brighter.
         const len = 2 + d.depth * 4, a = 0.22 + d.depth * 0.3;
         const sp = Math.hypot(d.vx, d.vy) || 1;
         const ux = d.vx / sp, uy = d.vy / sp;
-        for (let k = 0; k < len; k++) blend(buf32, w, h, d.x - ux * k, d.y - uy * k, 170, 200, 235, a * (1 - k / len));
+        const cr = Math.min(255, Math.round(170 * lr)), cg = Math.min(255, Math.round(200 * lg)), cb = Math.min(255, Math.round(235 * lb));
+        for (let k = 0; k < len; k++) blend(buf32, w, h, d.x - ux * k, d.y - uy * k, cr, cg, cb, a * (1 - k / len));
       } else if (t === "snow") {
         const a = 0.45 + d.depth * 0.45;
-        blend(buf32, w, h, d.x, d.y, 240, 244, 255, a);
-        if (d.depth > 0.85) blend(buf32, w, h, d.x + 1, d.y, 240, 244, 255, a * 0.6);
+        const cr = Math.min(255, Math.round(240 * lr)), cg = Math.min(255, Math.round(244 * lg)), cb = Math.min(255, Math.round(255 * lb));
+        blend(buf32, w, h, d.x, d.y, cr, cg, cb, a);
+        if (d.depth > 0.85) blend(buf32, w, h, d.x + 1, d.y, cr, cg, cb, a * 0.6);
+      } else if (t === "dust") {
+        const len = 2 + d.depth * 2, a = 0.2 + d.depth * 0.24;
+        const sp = Math.hypot(d.vx, d.vy) || 1;
+        const ux = d.vx / sp, uy = d.vy / sp;
+        const cr = Math.min(255, Math.round(224 * lr)), cg = Math.min(255, Math.round(192 * lg)), cb = Math.min(255, Math.round(146 * lb));
+        for (let k = 0; k < len; k++) blend(buf32, w, h, d.x - ux * k, d.y - uy * k, cr, cg, cb, a * (1 - k / len));
+      } else if (t === "firefly") {
+        const s = Math.sin(d.life * 0.08 + d.phase);
+        const tw = s > 0 ? s * s * s * s : 0;
+        if (tw < 0.05) continue;
+        const a = (0.3 + 0.65 * tw) * Math.min(1, d.life / 40);
+        blend(buf32, w, h, d.x, d.y, 185, 255, 110, a);
+        if (glow) {
+          const xi = d.x | 0, yi = d.y | 0;
+          if (xi >= 0 && yi >= 0 && xi < w && yi < h) {
+            const gv = Math.round(190 * tw * d.depth);
+            if (gv > glow[yi * w + xi]) glow[yi * w + xi] = gv;
+            fb.glowDirty = true;
+          }
+        }
       } else {
         const fade = Math.min(1, d.life / 60);
         if (d.hot) {
@@ -121,7 +203,8 @@ export class WeatherFx {
             }
           }
         } else {
-          blend(buf32, w, h, d.x, d.y, 120, 112, 108, 0.5 * fade);
+          const cr = Math.min(255, Math.round(120 * lr)), cg = Math.min(255, Math.round(112 * lg)), cb = Math.min(255, Math.round(108 * lb));
+          blend(buf32, w, h, d.x, d.y, cr, cg, cb, 0.5 * fade);
         }
       }
     }

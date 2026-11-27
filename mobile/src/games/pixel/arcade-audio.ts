@@ -7,7 +7,7 @@
 import { requireOptionalNativeModule } from "expo";
 import { File, Paths } from "expo-file-system";
 import { AMBIENCE_LAYERS, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
-import { pcmWav, renderWav, SOUNDS } from "@cairn/shared/arcade/pixel/sound";
+import { pcmWav, pitchJitterFor, renderWav, SOUNDS } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
 
 const MUTE_KEY = "arcade_muted";
@@ -52,6 +52,8 @@ export function playArcadeSound(event: string): void {
     } else {
       player.seekTo(0).catch(() => {});
     }
+    const rate = pitchJitterFor(event);
+    (player as { setPlaybackRate?: (r: number) => void }).setPlaybackRate?.(rate);
     player.play();
   } catch {
     // Sound is decoration: a full cache or a busy audio session never stops a game.

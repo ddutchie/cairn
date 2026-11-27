@@ -12,8 +12,9 @@ describe("props", () => {
     }
   });
 
-  it("gives grass and cobwebs wind weights, solid props none", () => {
+  it("gives grass, reeds and cobwebs wind weights, solid props none", () => {
     expect(propMesh("tuft").sway).toBeTruthy();
+    expect(propMesh("reeds").sway).toBeTruthy();
     expect(propMesh("web").sway).toBeTruthy();
     expect(propMesh("well").sway).toBeFalsy();
   });

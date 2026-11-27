@@ -138,11 +138,11 @@ export function easeSky(cur: SkyState, target: SkyState, k = 0.12): void {
  */
 export const ZONE_PROPS: Record<TerrainZone, { density: number; kinds: [PropKind, number][] }> = {
   clearing: { density: 0.16, kinds: [["tuft", 6], ["fence", 2], ["signpost", 1], ["cart", 1], ["well", 0.4]] },
-  woods: { density: 0.14, kinds: [["tuft", 6], ["bones", 1], ["web", 1], ["signpost", 0.5], ["cairn", 0.6]] },
-  cavern: { density: 0.12, kinds: [["bones", 3], ["web", 3], ["cairn", 2]] },
-  crags: { density: 0.12, kinds: [["cairn", 4], ["statue", 1], ["bones", 1], ["tuft", 1]] },
+  woods: { density: 0.15, kinds: [["tuft", 6], ["log", 1.2], ["bones", 1], ["web", 1], ["signpost", 0.5], ["cairn", 0.6]] },
+  cavern: { density: 0.14, kinds: [["bones", 3], ["web", 3], ["shroom", 2.5], ["cairn", 2]] },
+  crags: { density: 0.14, kinds: [["cairn", 4], ["basalt", 2.5], ["statue", 1], ["bones", 1], ["tuft", 1]] },
   ruins: { density: 0.16, kinds: [["statue", 3], ["grave", 1], ["cairn", 1], ["fence", 1], ["tuft", 2], ["well", 0.6]] },
-  hollow: { density: 0.18, kinds: [["grave", 5], ["web", 3], ["bones", 2], ["tuft", 1]] },
+  hollow: { density: 0.2, kinds: [["grave", 5], ["web", 3], ["shroom", 2.5], ["bones", 2], ["log", 1.0], ["tuft", 1]] },
 };
 
 /** Which prop (if any) a scatter cell holds, from two 0..1 hashes. Pure. */

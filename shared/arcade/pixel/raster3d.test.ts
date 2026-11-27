@@ -41,4 +41,52 @@ describe("Software 3D Rasterizer", () => {
     expect(ray.dir.y).toBeGreaterThan(0.8);
     expect(ray.dir.z).toBeLessThan(-0.3);
   });
+
+  it("blends hemisphere sky/ground ambient and adds opposing fill light", () => {
+    const fb = new Framebuffer3D(32, 32);
+    const cam = makeCam3D({ x: 0, y: -40, z: 10 }, { x: 0, y: 0, z: 0 }, 32, 32);
+    const out = { lr: 0, lg: 0, lb: 0, sr: 0, sg: 0, sb: 0, pr: 0, pg: 0, pb: 0 };
+
+    fb.setLights({
+      ambientR: 0.8, ambientG: 0.8, ambientB: 0.8,
+      groundR: 0.2, groundG: 0.2, groundB: 0.2,
+      sunDirX: 0, sunDirY: 0, sunDirZ: 1,
+      sunR: 0, sunG: 0, sunB: 0,
+      fillDirX: 1, fillDirY: 0, fillDirZ: 0,
+      fillR: 0.25, fillG: 0.3, fillB: 0.4,
+      points: [],
+    });
+
+    // Upward normal gets full sky ambient.
+    fb.litAt(cam, 0, 0, 1, 0, 0, 0, out);
+    expect(out.lr).toBeCloseTo(0.8, 5);
+    // Horizontal normal pointing away from camera gets mid hemisphere + opposing fill.
+    fb.litAt(cam, 1, 0, 0, 0, 0, 0, out);
+    expect(out.lr).toBeCloseTo(0.5 + 0.25, 5);
+    expect(out.lb).toBeCloseTo(0.5 + 0.4, 5);
+
+    // Omitting ground/fill preserves legacy flat ambient.
+    fb.setLights({
+      ambientR: 0.6, ambientG: 0.5, ambientB: 0.4,
+      sunDirX: 0, sunDirY: 0, sunDirZ: 1,
+      sunR: 0, sunG: 0, sunB: 0,
+      points: [],
+    });
+    fb.litAt(cam, 1, 0, 0, 0, 0, 0, out);
+    expect([out.lr, out.lg, out.lb]).toEqual([0.6, 0.5, 0.4]);
+  });
+
+  it("draws a camera-facing glowing 3D ribbon and restores light state", () => {
+    const fb = new Framebuffer3D(48, 48);
+    fb.enableGlow(true);
+    fb.clearSky(0, 0, 0, 0, 0, 0);
+    const cam = makeCam3D({ x: 0, y: -50, z: 20 }, { x: 0, y: 0, z: 0 }, 48, 48);
+    const rig = { ambientR: 0.2, ambientG: 0.2, ambientB: 0.2, sunDirX: 0, sunDirY: 0, sunDirZ: 1, sunR: 0.5, sunG: 0.5, sunB: 0.5, points: [] };
+    fb.setLights(rig);
+    fb.drawRibbon(cam, -12, 0, 2, 12, 0, 2, 2.5, 100, 240, 220, 210);
+    expect(fb.lights).toBe(rig);
+    expect(fb.glowPaint).toBe(0);
+    expect(fb.glowDirty).toBe(true);
+    expect(fb.buf32.some((c) => c !== 0xff000000)).toBe(true);
+  });
 });

@@ -14,7 +14,7 @@ import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
-import { WeatherFx } from "../pixel/weather";
+import { WeatherFx, type WeatherLight } from "../pixel/weather";
 import { bannerMesh } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
 import { getFlora } from "../little-fire/flora";
@@ -99,10 +99,10 @@ const PHASE_LABEL: Record<TideglassPhase, { label: string; col: string; skyTop: 
 
 /** Colour grade per phase (realism slice 17b): bright calm, golden wind, steely squall, violet ebb. */
 const TG_GRADE: Record<TideglassPhase, PostGrade> = {
-  calm: { lift: [0, 0.005, 0.01], gamma: [1, 1, 1], gain: [1, 1, 1.02], sat: 1.06 },
-  wind: { lift: [0.01, 0.005, 0], gamma: [1.03, 1, 0.97], gain: [1.04, 1.01, 0.96], sat: 1.1 },
-  squall: { lift: [0.01, 0.02, 0.04], gamma: [0.92, 0.95, 1], gain: [0.96, 0.99, 1.04], sat: 0.8 },
-  ebb: { lift: [0.02, 0.01, 0.05], gamma: [0.95, 0.93, 1], gain: [1, 0.97, 1.05], sat: 0.9 },
+  calm: { lift: [0, 0.005, 0.01], gamma: [1, 1, 1], gain: [1, 1, 1.02], sat: 1.06, filmic: 0.45 },
+  wind: { lift: [0.01, 0.005, 0], gamma: [1.03, 1, 0.97], gain: [1.04, 1.01, 0.96], sat: 1.1, filmic: 0.6 },
+  squall: { lift: [0.01, 0.02, 0.04], gamma: [0.92, 0.95, 1], gain: [0.96, 0.99, 1.04], sat: 0.8, filmic: 0.7 },
+  ebb: { lift: [0.02, 0.01, 0.05], gamma: [0.95, 0.93, 1], gain: [1, 0.97, 1.05], sat: 0.9, filmic: 0.75 },
 };
 
 /** Sea mist opacity per phase: rolls in with the squall and lingers through the ebb. */
@@ -130,6 +130,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly rain = new WeatherFx(110, 5);
+  private readonly wxLights: WeatherLight[] = [];
   private rainT = -1;
   private readonly fx = mulberry32(71);
   private lastCam: Cam3D | null = null;
@@ -184,6 +185,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     });
     this.fb = ensureFB(null, sim.W, sim.H);
     this.fb.enableGlow(true);
+    this.fb.dither = 1;
     sim.raycast = (sx, sy) => this.pickWorld(sx, sy);
 
     this.wickMeshes = ([0, 1, 2] as const).map((pose) => {
@@ -362,6 +364,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     // The sea, drawn after the land so most of what lies under it costs only a depth test.
     const seaZ = 1.2;
     const swell = s.calm ? 0 : s.t * 0.04;
+    const [hr, hg, hb] = PHASE_LABEL[s.phase].skyHor;
     const step = 80;
     const near = Math.floor((wx - DRAW_RANGE) / step) * step, top = Math.floor((wy - DRAW_RANGE) / step) * step;
     const xMax = wx + DRAW_RANGE, yMax = wy + DRAW_RANGE;
@@ -372,10 +375,15 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
         // Well inside the mountain there is no sea to see.
         if (cdx * cdx + cdy * cdy < 250_000) continue;
         if (fb.sphereHidden(cam, mx, my, seaZ, step * 0.71)) continue;
-        const w = Math.sin(swell + x * 0.021 + y * 0.017) * 9;
-        const r = clamp((26 + w * 0.5) * tr, 0, 255), g = clamp((92 + w) * tg, 0, 255), b = clamp((128 + w) * tb, 0, 255);
-        fb.drawTri(cam, x, y, seaZ, x + step, y + step, seaZ, x + step, y, seaZ, r, g, b, false);
-        fb.drawTri(cam, x, y, seaZ, x, y + step, seaZ, x + step, y + step, seaZ, r * 0.95, g * 0.96, b * 0.97, false);
+        const w = Math.sin(swell + x * 0.021 + y * 0.017) * 8 + Math.cos(swell * 1.3 - x * 0.014 + y * 0.023) * 4;
+        const vdx = cam.ex - mx, vdy = cam.ey - my, vdz = cam.ez - seaZ;
+        const vz = clamp(vdz / (Math.sqrt(vdx * vdx + vdy * vdy + vdz * vdz) || 1), 0, 1);
+        const fres = 1 - vz;
+        const fk = 0.07 + 0.3 * fres * fres;
+        const r0 = clamp((26 + w * 0.5) * tr, 0, 255), g0 = clamp((92 + w) * tg, 0, 255), b0 = clamp((128 + w) * tb, 0, 255);
+        const r = Math.round(r0 + (hr - r0) * fk), g = Math.round(g0 + (hg - g0) * fk), b = Math.round(b0 + (hb - b0) * fk);
+        fb.drawTri(cam, x, y, seaZ, x + step, y, seaZ, x + step, y + step, seaZ, r, g, b, false);
+        fb.drawTri(cam, x, y, seaZ, x + step, y + step, seaZ, x, y + step, seaZ, r * 0.95, g * 0.96, b * 0.97, false);
       }
     }
 
@@ -469,7 +477,11 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     fb.fogB = pl.skyHor[2];
     // Realism slice 17b: per-phase grade + sea mist (per tri, in the rasterizer).
     this.post.setGrade(fb, TG_GRADE[s.phase]);
-    fb.mist = { r: pl.skyHor[0], g: pl.skyHor[1], b: pl.skyHor[2], amount: TG_MIST[s.phase], top: 8, depth: 10, near: 140 };
+    fb.mist = {
+      r: pl.skyHor[0], g: pl.skyHor[1], b: pl.skyHor[2],
+      amount: TG_MIST[s.phase], top: 8, depth: 10, near: 140,
+      windX: s.calm ? 0 : s.t * 0.006, windY: s.calm ? 0 : s.t * 0.002, patch: 0.35,
+    };
     fb.clearSky(pl.skyTop[0], pl.skyTop[1], pl.skyTop[2], pl.skyHor[0], pl.skyHor[1], pl.skyHor[2], 0.36);
 
     const cam = this.buildCam();
@@ -575,7 +587,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const dx = px - wx, dy = py - wy, d2 = dx * dx + dy * dy;
       if (d2 > PROP_RANGE2) continue;
       const look = this.treeLook[i];
-      if (fb.sphereHidden(cam, px, py, look.z + look.mesh.cz * look.scale, look.mesh.rad * look.scale + 7)) continue;
+      if (fb.sphereHidden(cam, px, py, look.z + look.mesh.cz * look.scale, look.mesh.rad * look.scale + 11)) continue;
       let swx = 0, swy = 0;
       if (wind) {
         const gust = 0.6 + 0.4 * Math.sin(s.t * 0.04 + px * 0.012 + py * 0.008);
@@ -587,7 +599,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     for (const d of this.dressing) {
       const dx = d.x - wx, dy = d.y - wy;
       if (dx * dx + dy * dy > DETAIL_RANGE2) continue;
-      if (fb.sphereHidden(cam, d.x, d.y, d.z + d.mesh.cz * d.scale, d.mesh.rad * d.scale + (d.tuft ? 0 : 4))) continue;
+      if (fb.sphereHidden(cam, d.x, d.y, d.z + d.mesh.cz * d.scale, d.mesh.rad * d.scale + (d.tuft ? 4 : 4))) continue;
       let swx = 0, swy = 0;
       if (d.tuft && wind) {
         swx = wind * 0.8 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05));
@@ -646,7 +658,13 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const steps = this.rainT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.rainT));
     this.rainT = s.t;
     for (let i = 0; i < steps; i++) this.rain.step(s.phase === "squall" && !s.calm && arcadeFx().weather ? "rain" : "none", 0.9, -0.8, fb.w, fb.h);
-    this.rain.draw(fb);
+    const wxLights = this.wxLights;
+    wxLights.length = 0;
+    if (s.lampCrank >= 3 || s.beaconHeld) {
+      const sp = worldToScreen(cam, LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y, this.groundZ(LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y) + 46, fb.w, fb.h, fb.w, fb.h);
+      if (sp && sp.z > 0) wxLights.push({ x: sp.x, y: sp.y, rad: 38, r: 1.2, g: 0.95, b: 0.5, strength: 1.2 });
+    }
+    this.rain.draw(fb, s.phase === "squall" ? 0.65 : s.phase === "ebb" ? 0.6 : 1, wxLights);
     const dim = s.phase === "squall" || s.phase === "ebb" ? 1 : 0;
     const fx = arcadeFx();
     this.post.apply(fb, { bloom: fx.bloom ? 0.5 + 0.35 * dim : 0, vignette: vignetteFor(s.calm ? 0.8 : 1), grain: 0, seed: 0 });
