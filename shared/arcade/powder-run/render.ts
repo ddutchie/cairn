@@ -12,6 +12,7 @@ import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { LightFlashPool } from "../pixel/flashes";
+import { SnowCarveTrail } from "../pixel/trails";
 import { WeatherFx, type WeatherLight } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
@@ -60,9 +61,13 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly post = new PostFx(4);
   private readonly snow = new WeatherFx(70, 11);
   private readonly flashes = new LightFlashPool(2);
+  private readonly carve = new SnowCarveTrail();
   private readonly wxLights: WeatherLight[] = [];
   private snowT = -1;
   private flashT = -1;
+  private carveT = -1;
+  private prevCarveLevel = -1;
+  private prevCarveY = 0;
   private prevScore = 0;
   private readonly boarder: Mesh3D;
   private readonly note: Mesh3D;
@@ -384,7 +389,22 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     this.updateRig();
 
+    if (s.levelIdx !== this.prevCarveLevel || s.state === "title" || s.state === "intro" || r.y < this.prevCarveY - 40) {
+      this.carve.clear();
+      this.carveT = s.t;
+    }
+    this.prevCarveLevel = s.levelIdx;
+    this.prevCarveY = r.y;
+    const cSteps = this.carveT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.carveT));
+    this.carveT = s.t;
+    const carveEdge = clamp(r.vx * 0.28 + r.roll * 0.7, -1, 1);
+    const carveGrounded = s.state === "ride" && !r.air && !s.grinding;
+    for (let i = 0; i < cSteps; i++) {
+      this.carve.step(r.x, r.y, r.z, r.vx, r.vy, carveEdge, carveGrounded, s.calm, 1);
+    }
+
     this.drawPipe(cam, look);
+    this.carve.draw(fb, cam, (x, y) => s.surfaceZ(x, y), look.snow, r.y - 100, r.y + 420, s.calm);
     this.drawGates(cam);
     if (look.lamps) this.drawLamps(cam);
 

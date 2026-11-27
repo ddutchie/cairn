@@ -89,4 +89,34 @@ describe("Software 3D Rasterizer", () => {
     expect(fb.glowDirty).toBe(true);
     expect(fb.buf32.some((c) => c !== 0xff000000)).toBe(true);
   });
+
+  it("flattens upper mesh vertices with swayZ while keeping root vertices anchored", () => {
+    const m = makeModel(1, 1, 3, () => "#68a844");
+    const mesh = meshFromModel(m, 4, 4);
+    const cam = makeCam3D({ x: 0, y: -32, z: 6 }, { x: 0, y: 0, z: 6 }, 48, 48);
+
+    const renderWith = (swayZ: number) => {
+      const fb = new Framebuffer3D(48, 48);
+      fb.clearSky(0, 0, 0, 0, 0, 0);
+      fb.swayH = 12;
+      fb.swayZ = swayZ;
+      fb.drawMesh(cam, mesh, 0, 0, 0);
+      fb.swayZ = 0;
+      let minY = 48, maxY = -1;
+      for (let y = 0; y < 48; y++) {
+        for (let x = 0; x < 48; x++) {
+          if (fb.buf32[y * 48 + x] !== 0xff000000) {
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
+          }
+        }
+      }
+      return { minY, maxY };
+    };
+
+    const upright = renderWith(0);
+    const flattened = renderWith(-7);
+    expect(flattened.minY).toBeGreaterThan(upright.minY);
+    expect(flattened.maxY).toBe(upright.maxY);
+  });
 });

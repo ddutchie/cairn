@@ -14,6 +14,8 @@ import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
+import { FootprintTrail, type FootprintKind } from "../pixel/trails";
+import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { WeatherFx, type WeatherLight } from "../pixel/weather";
 import { bannerMesh } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
@@ -130,8 +132,16 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly rain = new WeatherFx(110, 5);
+  private readonly wake = new WakeField(16);
+  private readonly fog = new GroundFog(22, 13);
+  private readonly clearings: WakeClearing[] = [];
+  private readonly bendOut = { bx: 0, by: 0, bz: 0 };
+  private readonly prints = new FootprintTrail(56);
   private readonly wxLights: WeatherLight[] = [];
   private rainT = -1;
+  private wakeT = -1;
+  private prevLoop = 1;
+  private prevTgState = "";
   private readonly fx = mulberry32(71);
   private lastCam: Cam3D | null = null;
   private readonly follow: FollowCamera;
@@ -487,8 +497,43 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const cam = this.buildCam();
     this.lastCam = cam;
 
+    if (s.loop !== this.prevLoop || (s.state === "play" && this.prevTgState === "title")) {
+      this.wake.clear();
+      this.fog.clear();
+      this.prints.clear();
+      this.wakeT = s.t;
+    }
+    this.prevLoop = s.loop;
+    this.prevTgState = s.state;
+    const wSteps = this.wakeT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.wakeT));
+    this.wakeT = s.t;
+    if (wSteps > 0) {
+      this.wake.step(wSteps);
+      this.prints.step(wSteps);
+    }
+    if (s.state === "play") {
+      if (s.wick.air === 0) {
+        if (Math.abs(s.wick.vx) + Math.abs(s.wick.vy) > 0.1) {
+          this.wake.stamp(s.wick.x, s.wick.y, s.wick.vx, s.wick.vy, 22, 0.9, 90, true);
+        }
+        const wz = altZone(this.sim.island.heightAt(s.wick.x, s.wick.y));
+        const pk: FootprintKind | null = wz === "PEAK" ? "snow" : wz === "SHORE" ? "sand" : null;
+        if (pk) this.prints.record("wick", s.wick.x, s.wick.y, pk, 340);
+      }
+      for (const n of s.npcs) {
+        if (n.gone) continue;
+        this.wake.stamp(n.x, n.y, 0, 0, 16, 0.55, 60, true);
+        const nz = altZone(this.sim.island.heightAt(n.x, n.y));
+        const npk: FootprintKind | null = nz === "PEAK" ? "snow" : nz === "SHORE" ? "sand" : null;
+        if (npk) this.prints.record(`npc:${n.id}`, n.x, n.y, npk, 300);
+      }
+    }
+    this.wake.toClearings(this.clearings);
+    if (fb.mist) fb.mist.clearings = this.clearings;
+
     // 1. 3D Mountain terrain + Ocean
     this.drawTerrain3D(cam);
+    this.prints.draw(fb, cam, (x, y) => this.groundZ(x, y), s.wick.x, s.wick.y, DETAIL_RANGE);
 
     // 2. 3D Landmarks, trees, rocks, pickups, NPCs, and Wick
     const pt = PHASE_TINT[s.phase];
@@ -498,7 +543,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const sx = wx - cam.ex, sy = wy - cam.ey, len2 = sx * sx + sy * sy || 1;
     const invLen = 1 / Math.sqrt(len2);
     const wickEyeZ = s.wick.z * H_SCALE + 10 - cam.ez;
-    const drawProp = (x: number, y: number, mesh: Mesh3D, yaw = 0, scale = 1, lift = 0, shadowR = 8, tint = propTint, glow = 0, preZ?: number, swayX = 0, swayY = 0) => {
+    const drawProp = (x: number, y: number, mesh: Mesh3D, yaw = 0, scale = 1, lift = 0, shadowR = 8, tint = propTint, glow = 0, preZ?: number, swayX = 0, swayY = 0, swayZ = 0) => {
       const dx = x - wx, dy = y - wy, d2 = dx * dx + dy * dy;
       if (d2 > PROP_RANGE2) return;
       const gz = preZ ?? this.groundZ(x, y);
@@ -510,13 +555,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       fb.stipple = t > 0 && t < 0.97 && Math.abs((x - cam.ex) * sy - (y - cam.ey) * sx) * invLen < mesh.rad * scale * 0.6 + 7 &&
         gz + lift + mesh.cz * 2 * scale > cam.ez + wickEyeZ * t - 6;
       fb.glowPaint = glow;
-      if (swayX !== 0 || swayY !== 0) {
+      if (swayX !== 0 || swayY !== 0 || swayZ !== 0) {
         fb.swayX = swayX;
         fb.swayY = swayY;
+        fb.swayZ = swayZ;
         fb.swayH = (mesh.cz + mesh.rad) * scale;
       }
       fb.drawMesh(cam, mesh, x, y, gz + lift, yaw, scale, tint);
-      fb.swayX = fb.swayY = 0;
+      fb.swayX = fb.swayY = fb.swayZ = 0;
       fb.glowPaint = 0;
       fb.stipple = false;
     };
@@ -599,13 +645,19 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     for (const d of this.dressing) {
       const dx = d.x - wx, dy = d.y - wy;
       if (dx * dx + dy * dy > DETAIL_RANGE2) continue;
-      if (fb.sphereHidden(cam, d.x, d.y, d.z + d.mesh.cz * d.scale, d.mesh.rad * d.scale + (d.tuft ? 4 : 4))) continue;
-      let swx = 0, swy = 0;
-      if (d.tuft && wind) {
-        swx = wind * 0.8 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05));
-        swy = swx * 0.4;
+      if (fb.sphereHidden(cam, d.x, d.y, d.z + d.mesh.cz * d.scale, d.mesh.rad * d.scale + 7)) continue;
+      let swx = 0, swy = 0, swz = 0;
+      if (d.tuft) {
+        if (wind) {
+          swx = wind * 0.8 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05));
+          swy = swx * 0.4;
+        }
+        this.wake.bendAt(d.x, d.y, s.calm, this.bendOut);
+        swx += this.bendOut.bx;
+        swy += this.bendOut.by;
+        swz += this.bendOut.bz;
       }
-      drawProp(d.x, d.y, d.mesh, d.yaw, d.scale, 0, d.tuft ? 0 : 4, propTint, 0, d.z, swx, swy);
+      drawProp(d.x, d.y, d.mesh, d.yaw, d.scale, 0, d.tuft ? 0 : 4, propTint, 0, d.z, swx, swy, swz);
     }
     for (const [rx, ry, z] of this.rocks) drawProp(rx, ry, this.rockMesh, 0, 1, 0, 6, propTint, 0, z);
     for (const [x, y, z] of this.snags) drawProp(x, y, this.snagMesh, x * 0.7, 1, 0, 5, propTint, 0, z);
@@ -654,9 +706,18 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       }
     }
 
-    // Squall rain into the framebuffer, then bloom (beam, shards) + vignette.
+    // Coastal ground fog (low shore & squall/ebb), squall rain into the framebuffer, then bloom + vignette.
     const steps = this.rainT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.rainT));
     this.rainT = s.t;
+    const wickAlt = this.sim.island.heightAt(wx, wy);
+    const fogDensity = s.phase === "squall" ? 0.48 : s.phase === "ebb" ? 0.34 : wickAlt < 0.7 ? 0.22 : 0;
+    if (fogDensity > 0) {
+      const fWind = wind * 0.25;
+      for (let i = 0; i < wSteps; i++) {
+        this.fog.step(wx, wy, 220, fWind, Math.abs(fWind) * 0.2, this.clearings, s.calm, 1);
+      }
+      this.fog.draw(fb, cam, (x, y) => this.groundZ(x, y), pl.skyHor[0], pl.skyHor[1], pl.skyHor[2], fogDensity);
+    }
     for (let i = 0; i < steps; i++) this.rain.step(s.phase === "squall" && !s.calm && arcadeFx().weather ? "rain" : "none", 0.9, -0.8, fb.w, fb.h);
     const wxLights = this.wxLights;
     wxLights.length = 0;

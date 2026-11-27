@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Framebuffer3D } from "./raster3d";
-import { WeatherFx } from "./weather";
+import { Framebuffer3D, makeCam3D } from "./raster3d";
+import { WeatherFx, WorldFireflies } from "./weather";
 
 const run = (seed: number, ticks: number) => {
   const w = new WeatherFx(60, seed);
@@ -81,5 +81,39 @@ describe("weather (slice 15)", () => {
     ff.draw(fbf);
     expect(fbf.glowDirty).toBe(true);
     expect(fbf.glow!.some((v) => v > 0)).toBe(true);
+  });
+
+  it("pans screen weather with wrapping and anchors WorldFireflies in world space with Z occlusion", () => {
+    const w = new WeatherFx(24, 6);
+    w.step("rain", 1, 0, 60, 60);
+    const fbA = new Framebuffer3D(60, 60);
+    fbA.buf32.fill(0xff000000);
+    w.draw(fbA);
+    w.pan(18, -14);
+    const fbB = new Framebuffer3D(60, 60);
+    fbB.buf32.fill(0xff000000);
+    w.draw(fbB);
+    expect(fbB.buf32.some((c) => c !== 0xff000000)).toBe(true);
+    expect(Array.from(fbB.buf32)).not.toEqual(Array.from(fbA.buf32));
+
+    // WorldFireflies shift opposite to camera panning and occlude behind foreground walls.
+    const wf = new WorldFireflies(28, 7);
+    for (let i = 0; i < 12; i++) wf.step(true, 0, 0, 60, 1);
+    const sampleScreen = (camX: number, wall: boolean) => {
+      const fb = new Framebuffer3D(64, 64);
+      fb.enableGlow(true);
+      fb.clearSky(0, 0, 0, 0, 0, 0);
+      const cam = makeCam3D({ x: camX, y: -90, z: 35 }, { x: camX, y: 0, z: 4 }, 64, 64);
+      if (wall) {
+        fb.drawTri(cam, camX - 80, -70, -10, camX + 80, -70, -10, camX, -70, 80, 10, 10, 10, true);
+      }
+      wf.draw(fb, cam, () => 0);
+      return Array.from(fb.glow!);
+    };
+    const gLeft = sampleScreen(-25, false);
+    const gRight = sampleScreen(25, false);
+    expect(gLeft.some((v) => v > 0)).toBe(true);
+    expect(gLeft).not.toEqual(gRight);
+    expect(sampleScreen(0, true).every((v) => v === 0)).toBe(true);
   });
 });

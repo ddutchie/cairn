@@ -10,7 +10,7 @@
  *
  * Pure TypeScript, no DOM.
  */
-import type { Framebuffer3D } from "./raster3d";
+import { worldToScreen, type Cam3D, type Framebuffer3D } from "./raster3d";
 import { mulberry32 } from "./terrain";
 
 export type WeatherType = "none" | "rain" | "snow" | "ash" | "dust" | "firefly";
@@ -136,6 +136,25 @@ export class WeatherFx {
     };
   }
 
+  /** Shift screen-space drops opposite to camera panning (with depth parallax) and wrap across viewport edges. */
+  pan(dx: number, dy: number): void {
+    const t = this.type;
+    if (t === "none" || this.pool.length === 0 || (dx === 0 && dy === 0)) return;
+    const w = this.w, h = this.h;
+    const xMin = -10, xSpan = w + 20;
+    const yMin = -8, ySpan = h + 16;
+    const pool = this.pool;
+    for (let i = 0; i < pool.length; i++) {
+      const d = pool[i];
+      let nx = d.x + dx * d.depth;
+      let ny = d.y + dy * d.depth;
+      if (nx < xMin || nx >= xMin + xSpan) nx = xMin + ((((nx - xMin) % xSpan) + xSpan) % xSpan);
+      if (ny < yMin || ny >= yMin + ySpan) ny = yMin + ((((ny - yMin) % ySpan) + ySpan) % ySpan);
+      d.x = nx;
+      d.y = ny;
+    }
+  }
+
   /** Draw into the framebuffer (call before post, after the 3D pass). */
   draw(fb: Framebuffer3D, ambient = 1, lights?: readonly WeatherLight[]): void {
     const t = this.type;
@@ -218,4 +237,112 @@ function blend(buf32: Uint32Array, w: number, h: number, x: number, y: number, r
   const cr = c & 255, cg = (c >>> 8) & 255, cb = (c >>> 16) & 255;
   const nr = (cr + (r - cr) * a) | 0, ng = (cg + (g - cg) * a) | 0, nb = (cb + (b - cb) * a) | 0;
   buf32[idx] = ((255 << 24) | (nb << 16) | (ng << 8) | nr) >>> 0;
+}
+
+interface WorldFirefly {
+  x: number;
+  y: number;
+  zOff: number;
+  vx: number;
+  vy: number;
+  phase: number;
+  life: number;
+  maxLife: number;
+}
+
+/**
+ * World-space twinkling fireflies projected through the active 3D camera and
+ * Z-tested against `fb.zbuf`, so moving the camera leaves fireflies anchored
+ * in the world rather than glued to the lens. Pure TypeScript, 0 painter calls.
+ */
+export class WorldFireflies {
+  private readonly pool: WorldFirefly[] = [];
+  private readonly rnd: () => number;
+
+  constructor(readonly cap = 28, seed = 19) {
+    this.rnd = mulberry32(seed);
+  }
+
+  get count(): number {
+    return this.pool.length;
+  }
+
+  clear(): void {
+    this.pool.length = 0;
+  }
+
+  private spawn(cx: number, cy: number, radius: number): WorldFirefly {
+    const r = this.rnd;
+    const a = r() * Math.PI * 2;
+    const dist = 20 + Math.sqrt(r()) * Math.max(8, radius - 20);
+    const maxLife = 180 + Math.floor(r() * 240);
+    return {
+      x: cx + Math.cos(a) * dist,
+      y: cy + Math.sin(a) * dist,
+      zOff: 5 + r() * 14,
+      vx: (r() - 0.5) * 0.22,
+      vy: (r() - 0.5) * 0.22,
+      phase: r() * Math.PI * 2,
+      life: Math.floor(r() * maxLife),
+      maxLife,
+    };
+  }
+
+  step(active: boolean, cx: number, cy: number, radius: number, dt = 1): void {
+    const pool = this.pool;
+    if (!active) {
+      for (let i = pool.length - 1; i >= 0; i--) {
+        pool[i].life -= dt * 3;
+        if (pool[i].life <= 0) pool.splice(i, 1);
+      }
+      return;
+    }
+    while (pool.length < this.cap) pool.push(this.spawn(cx, cy, radius));
+    const maxR = radius * 1.25;
+    const maxR2 = maxR * maxR;
+    for (let i = 0; i < pool.length; i++) {
+      const f = pool[i];
+      f.life -= dt;
+      f.x += (f.vx + Math.sin(f.life * 0.05 + f.phase) * 0.08) * dt;
+      f.y += (f.vy + Math.cos(f.life * 0.06 + f.phase * 1.3) * 0.08) * dt;
+      const dx = f.x - cx, dy = f.y - cy;
+      if (f.life <= 0 || dx * dx + dy * dy > maxR2) {
+        pool[i] = this.spawn(cx, cy, radius);
+        pool[i].life = pool[i].maxLife;
+      }
+    }
+  }
+
+  draw(
+    fb: Framebuffer3D,
+    cam: Cam3D,
+    heightAt: (x: number, y: number) => number,
+    r = 185,
+    g = 255,
+    b = 110,
+  ): void {
+    if (this.pool.length === 0) return;
+    const w = fb.w, h = fb.h, buf32 = fb.buf32, zbuf = fb.zbuf, glow = fb.glow;
+    for (let i = 0; i < this.pool.length; i++) {
+      const f = this.pool[i];
+      const s = Math.sin(f.life * 0.08 + f.phase);
+      const tw = s > 0 ? s * s * s * s : 0;
+      if (tw < 0.05) continue;
+      const wz = heightAt(f.x, f.y) + f.zOff + Math.sin(f.life * 0.07 + f.phase) * 1.2;
+      const sp = worldToScreen(cam, f.x, f.y, wz, w, h, w, h);
+      if (!sp) continue;
+      const xi = sp.x | 0, yi = sp.y | 0;
+      if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+      const idx = yi * w + xi;
+      const occ = 1 / Math.max(1, sp.z - 2);
+      if (zbuf[idx] > occ) continue;
+      const a = (0.3 + 0.65 * tw) * Math.min(1, f.life / 40);
+      blend(buf32, w, h, xi, yi, r, g, b, a);
+      if (glow) {
+        const gv = Math.round(200 * tw);
+        if (gv > glow[idx]) glow[idx] = gv;
+        fb.glowDirty = true;
+      }
+    }
+  }
 }

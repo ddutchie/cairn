@@ -368,7 +368,7 @@ function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: num
     for (let sl = 0; sl < slices; sl++) {
       for (let v = 0; v < nv; v++) for (let u = 0; u < nu; u++) mask[v * nu + u] = face(sl, u, v);
       for (let v = 0; v < nv; v++) {
-        for (let u = 0; u < nu; ) {
+        for (let u = 0; u < nu;) {
           const key = mask[v * nu + u];
           if (!key) { u++; continue; }
           let du = 1;
@@ -499,18 +499,20 @@ export class Framebuffer3D {
     r: number; g: number; b: number;
     amount: number; top: number; depth: number; near: number;
     windX?: number; windY?: number; patch?: number; lightGain?: number;
+    clearings?: readonly { x: number; y: number; r: number; strength: number }[];
   } | null = null;
   private triMist = 0;
   private triMistR = 0;
   private triMistG = 0;
   private triMistB = 0;
   /**
-   * Wind sway for the next `drawMesh` calls (slice 16): world-space offset at
-   * mesh height `swayH`, scaled by (height / swayH)², so roots stay planted and
-   * crowns bend. Callers set it around flora draws and reset `swayX = swayY = 0`.
+   * Wind & wake sway for the next `drawMesh` calls (slices 16 & 37): world-space offset at
+   * mesh height `swayH`, scaled by `mesh.sway` or (height / swayH)², so roots stay planted
+   * and crowns bend or flatten. Callers set it around flora draws and reset to 0.
    */
   swayX = 0;
   swayY = 0;
+  swayZ = 0;
   swayH = 1;
   /** True once any non-zero glow was written since the last clear (lets post skip the scan). */
   glowDirty = false;
@@ -644,6 +646,24 @@ export class Framebuffer3D {
     }
     const n = avgCamZ / mist.near;
     let tm = (m > 1 ? 1 : m) * mist.amount * (n > 1 ? 1 : n < 0 ? 0 : n);
+    const clearings = mist.clearings;
+    if (clearings && clearings.length > 0) {
+      for (let i = 0; i < clearings.length; i++) {
+        const c = clearings[i];
+        const dx = wx - c.x, dy = wy - c.y;
+        const maxR = c.r * 1.15;
+        if (Math.abs(dx) > maxR || Math.abs(dy) > maxR) continue;
+        const d2 = dx * dx + dy * dy;
+        const r2 = c.r * c.r;
+        if (d2 < r2) {
+          const u = 1 - Math.sqrt(d2) / c.r;
+          tm *= 1 - u * u * c.strength;
+        } else if (d2 < maxR * maxR) {
+          const rim = (maxR - Math.sqrt(d2)) / (c.r * 0.15);
+          tm *= 1 + 0.18 * rim * c.strength;
+        }
+      }
+    }
     const patch = mist.patch ?? 0;
     if (patch > 0) {
       const px = wx * 0.022 + (mist.windX ?? 0);
@@ -855,7 +875,7 @@ export class Framebuffer3D {
 
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
   drawMesh(cam: Cam3D, mesh: Mesh3D, tx: number, ty: number, tz: number, yaw = 0, scale = 1, tint = 1, emit = 0, spec = 0, shin = 0, sunMul = 1): void {
-    const swPad = Math.abs(this.swayX) + Math.abs(this.swayY);
+    const swPad = Math.abs(this.swayX) + Math.abs(this.swayY) + Math.abs(this.swayZ);
     const wz = tz + mesh.cz * scale, rad = mesh.rad * scale + swPad;
     if (this.sphereHidden(cam, tx, ty, wz, rad)) return;
     if (mesh.lod) {
@@ -869,7 +889,7 @@ export class Framebuffer3D {
     const invS = 1 / scale;
     const edx = (cam.ex - tx) * invS, edy = (cam.ey - ty) * invS, edz = (cam.ez - tz) * invS;
     const exL = edx * c + edy * s, eyL = -edx * s + edy * c, ezL = edz;
-    const swX = this.swayX, swY = this.swayY, sway = swX !== 0 || swY !== 0;
+    const swX = this.swayX, swY = this.swayY, swZ = this.swayZ, sway = swX !== 0 || swY !== 0 || swZ !== 0;
     if (sway) {
       const tris = mesh.tris;
       const ih = 1 / Math.max(1e-3, this.swayH);
@@ -880,13 +900,13 @@ export class Framebuffer3D {
         const t = tris[i];
         let ax = (t.ax * c - t.ay * s) * scale + tx;
         let ay = (t.ax * s + t.ay * c) * scale + ty;
-        const az = t.az * scale + tz;
+        let az = t.az * scale + tz;
         let bx = (t.bx * c - t.by * s) * scale + tx;
         let by = (t.bx * s + t.by * c) * scale + ty;
-        const bz = t.bz * scale + tz;
+        let bz = t.bz * scale + tz;
         let cx = (t.cx * c - t.cy * s) * scale + tx;
         let cy = (t.cx * s + t.cy * c) * scale + ty;
-        const cz = t.cz * scale + tz;
+        let cz = t.cz * scale + tz;
         let wa: number, wb: number, wc: number;
         if (wts) {
           wa = wts[i * 3]; wb = wts[i * 3 + 1]; wc = wts[i * 3 + 2];
@@ -897,6 +917,12 @@ export class Framebuffer3D {
         ax += swX * wa; ay += swY * wa;
         bx += swX * wb; by += swY * wb;
         cx += swX * wc; cy += swY * wc;
+        if (swZ !== 0) {
+          const minZ = tz + 0.1;
+          if (wa > 0) az = Math.max(minZ, az + swZ * wa);
+          if (wb > 0) bz = Math.max(minZ, bz + swZ * wb);
+          if (wc > 0) cz = Math.max(minZ, cz + swZ * wc);
+        }
         this.drawTri(
           cam, ax, ay, az, bx, by, bz, cx, cy, cz,
           tint === 1 ? t.r : Math.min(255, Math.round(t.r * tint)),

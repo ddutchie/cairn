@@ -63,7 +63,7 @@ export function gradeCurvesHDR(g: PostGrade, out = new Uint8Array(1536)): Uint8A
       const u = x < 0.3 ? x / 0.3 : 1;
       const toe = 1 - u * u * (3 - 2 * u);
       const e = (x + lift * toe) * gain;
-      const v = e * 1.2;
+      const v = e * 0.86;
       const aceDen = v * (2.43 * v + 0.59) + 0.14;
       const aceRaw = aceDen > 0 ? (v * (2.51 * v + 0.03)) / aceDen : 0;
       const ace = aceRaw < 0 ? 0 : aceRaw > 1 ? 1 : aceRaw;
@@ -77,7 +77,7 @@ export function gradeCurvesHDR(g: PostGrade, out = new Uint8Array(1536)): Uint8A
 
 export class PostFx {
   /** Bloom grid cell size in framebuffer pixels: 2 = half res, 4 = quarter. */
-  constructor(private readonly S = 2) {}
+  constructor(private readonly S = 2) { }
 
   private w = 0;
   private h = 0;

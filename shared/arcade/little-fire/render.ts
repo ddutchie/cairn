@@ -16,13 +16,15 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
 import { getFlora, speciesFor } from "./flora";
 import { LightFlashPool } from "../pixel/flashes";
+import { FootprintTrail, type FootprintKind } from "../pixel/trails";
+import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/assemble";
 import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
 import { decorRadius } from "./decor";
 import { buildRig, Debris, drawRig, hoverPose, humanoidPose, quadrupedPose, type HumanoidSlots, type PartSpec, type QuadrupedSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
-import { WeatherFx, type WeatherLight, type WeatherType } from "../pixel/weather";
+import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
 import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, WORLD_SCALE, type BakedGround } from "./ground";
@@ -206,7 +208,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(140, 7);
+  private readonly fireflies = new WorldFireflies(28, 19);
+  private weatherWorld = -1;
+  private prevWxCamX = 0;
+  private prevWxCamY = 0;
+  private prevWxCamZ = 0;
+  private hasWxCam = false;
   private readonly flashes = new LightFlashPool(3);
+  private readonly wake = new WakeField(20);
+  private readonly fog = new GroundFog(28, 7);
+  private readonly clearings: WakeClearing[] = [];
+  private readonly staticClearings: WakeClearing[] = [];
+  private readonly bendOut = { bx: 0, by: 0, bz: 0 };
+  private wakeT = -1;
+  private wakeWorld = -1;
+  private lastWakeSteps = 1;
+  private readonly prints = new FootprintTrail(48);
   private readonly wxLights: WeatherLight[] = [];
   private splats: { x: number; y: number; r: number; ttl: number; maxTtl: number; col: [number, number, number] }[] = [];
   private splatWorld = -1;
@@ -545,17 +562,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
     const pts: { x: number; y: number; z: number; r: number; g: number; b: number; intensity: number; range: number }[] = [];
+    const ptDay = 0.45 + 0.55 * (1 - day);
     if (s.fire.lit && s.fire.fuel > 0) {
-      pts.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker, range: s.fireLightRadius });
+      pts.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker * ptDay, range: s.fireLightRadius });
     }
-    pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 12, r: 0.55, g: 0.75, b: 0.85, intensity: 0.5, range: 75 });
+    pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 12, r: 0.55, g: 0.75, b: 0.85, intensity: 0.5 * ptDay, range: 75 });
     const nearNpcs = [...s.npcs].sort((a, b) => ((a.fireX - cx) ** 2 + (a.fireY - cy) ** 2 - ((b.fireX - cx) ** 2 + (b.fireY - cy) ** 2))).slice(0, 3);
     for (const n of nearNpcs) {
-      pts.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.0 * flicker, range: n.fireRadius });
+      pts.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.0 * flicker * ptDay, range: n.fireRadius });
     }
     const nearTorches = [...s.torches].sort((a, b) => ((a.x - cx) ** 2 + (a.y - cy) ** 2 - ((b.x - cx) ** 2 + (b.y - cy) ** 2))).slice(0, 2);
     for (const tc of nearTorches) {
-      pts.push({ x: tc.x, y: tc.y, z: tc.z + 10, r: 1, g: 0.64, b: 0.27, intensity: 0.85 * flicker, range: 90 });
+      pts.push({ x: tc.x, y: tc.y, z: tc.z + 10, r: 1, g: 0.64, b: 0.27, intensity: 0.85 * flicker * ptDay, range: 90 });
     }
     // Nearest crystal cluster throws a dim teal pool, so the glow reads as emitted light.
     const propR2 = PROP_RADIUS * PROP_RADIUS;
@@ -581,7 +599,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const ambB = ((0.22 + day * 0.78) * ambK - 0.04 * duskK) * lt.ambTint[2];
     const fdx = -sun.dirX * 0.8, fdy = 0.55, fdz = 0.35;
     const fl = Math.hypot(fdx, fdy, fdz) || 1;
-    const fillK = 0.06 + 0.11 * day;
+    const fillK = 0.05 + 0.04 * day;
     this.fb.setLights({
       ambientR: ambR,
       ambientG: ambG,
@@ -808,13 +826,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
     const cam = this.buildCam();
-    this.stepWeather();
+    this.stepWeather(cam);
     this.stepFlashes();
+    this.stepWakeAndPrints();
     this.lastCam = cam;
     this.updateRig();
 
     // 1. 3D Terrain, Sunken River, Arched Bridges & Split-Rail Fences
     this.drawTerrainAndRiver(cam);
+    this.prints.draw(fb, cam, this.heightFn, s.state === "title" ? 0 : s.hero.x, s.state === "title" ? 8 : s.hero.y, DECOR_RADIUS);
     for (const b of s.bridges) this.drawBridge(cam, b);
     this.drawFences(cam);
 
@@ -947,10 +967,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         mesh = forest.ruinPillar;
       } else if (r.kind === "flower") {
         mesh = forest.flowers[r.variant % forest.flowers.length];
+        if (!s.calm) {
+          const w = treeWind(s.weather) * 0.45 * (0.6 + 0.4 * Math.sin(s.t * 0.08 + r.x * 0.04));
+          fb.swayX = w;
+          fb.swayY = w * 0.35;
+        }
+        this.wake.bendAt(r.x, r.y, s.calm, this.bendOut);
+        fb.swayX += this.bendOut.bx * 0.7;
+        fb.swayY += this.bendOut.by * 0.7;
+        fb.swayZ = this.bendOut.bz * 0.8;
+        fb.swayH = (mesh.cz + mesh.rad) * r.scale;
       } else {
         mesh = forest.rocks[r.variant % forest.rocks.length];
       }
       fb.drawMesh(cam, mesh, r.x, r.y, r.z, r.yaw, r.scale, tint, emit, spec, shin);
+      fb.swayX = fb.swayY = fb.swayZ = 0;
     }
 
     // Camp scatter: pebbles and dry tufts seeded around the clearing to break
@@ -989,14 +1020,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const d of s.decor) {
       if (Math.abs(d.x - cx) > DECOR_RADIUS || Math.abs(d.y - cy) > DECOR_RADIUS) continue;
       const mesh = propMesh(d.kind, d.v);
-      if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s)) continue;
-      if (mesh.sway && wind) {
-        const sw = wind * 1.6 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05 + d.y * 0.03));
-        fb.swayX = sw;
-        fb.swayY = sw * 0.4;
+      if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s + (mesh.sway ? 6 : 0))) continue;
+      if (mesh.sway) {
+        if (wind) {
+          const sw = wind * 1.6 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05 + d.y * 0.03));
+          fb.swayX = sw;
+          fb.swayY = sw * 0.4;
+        }
+        this.wake.bendAt(d.x, d.y, s.calm, this.bendOut);
+        fb.swayX += this.bendOut.bx;
+        fb.swayY += this.bendOut.by;
+        fb.swayZ = this.bendOut.bz;
+        fb.swayH = (mesh.cz + mesh.rad) * d.s;
       }
       fb.drawMesh(cam, mesh, d.x, d.y, d.z, d.yaw, d.s, 1, d.kind === "shroom" ? 0.55 : 0);
-      fb.swayX = fb.swayY = 0;
+      fb.swayX = fb.swayY = fb.swayZ = 0;
     }
 
     // 4. Low-Poly Faceted Trees (or Stumps / Regrowing Saplings)
@@ -1005,8 +1043,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const tr of s.trees) {
       if ((tr.x - cx) ** 2 + (tr.y - cy) ** 2 > propR2) continue;
       if (tr.respawnTimer > 0) {
-        const mesh = tr.respawnTimer < CYCLE_FRAMES ? forest.sapling : forest.stump;
+        const isSap = tr.respawnTimer < CYCLE_FRAMES;
+        const mesh = isSap ? forest.sapling : forest.stump;
+        if (isSap) {
+          if (wind) {
+            fb.swayX = wind * 0.5 * (0.6 + 0.4 * Math.sin(s.t * 0.08 + tr.x * 0.04));
+            fb.swayY = fb.swayX * 0.35;
+          }
+          this.wake.bendAt(tr.x, tr.y, s.calm, this.bendOut);
+          fb.swayX += this.bendOut.bx * 0.7;
+          fb.swayY += this.bendOut.by * 0.7;
+          fb.swayZ = this.bendOut.bz * 0.6;
+          fb.swayH = (mesh.cz + mesh.rad) * tr.scale;
+        }
         fb.drawMesh(cam, mesh, tr.x, tr.y, tr.z, tr.yaw, tr.scale, 1);
+        fb.swayX = fb.swayY = fb.swayZ = 0;
         continue;
       }
 
@@ -1166,8 +1217,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob, -h.yaw + Math.PI, tint, this.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8));
     }
 
-    // Grounding shadows (3D fans in the framebuffer) then weather & post before blit.
+    // Grounding shadows (3D fans in the framebuffer), interactive ground fog, then weather & post before blit.
     this.drawBlobShadows(cam);
+    const fogDark = 1 - s.daylight;
+    const fogZoneK = zHero === "hollow" ? 0.32 : zHero === "woods" ? 0.22 * (0.35 + 0.65 * fogDark) : 0;
+    const fogDensity = Math.min(0.62, fogDark * 0.35 + fogZoneK);
+    if (fogDensity > 0.02) {
+      const wMul = s.weather === "squall" ? 0.85 : s.weather === "breeze" ? 0.42 : 0.16;
+      for (let i = 0; i < this.lastWakeSteps; i++) {
+        this.fog.step(cx, cy, 240, -wMul, wMul * 0.25, this.clearings, s.calm, 1);
+      }
+      this.fog.draw(
+        fb,
+        cam,
+        this.heightFn,
+        Math.round(hr * 0.85),
+        Math.round(hg * 0.9),
+        Math.min(255, Math.round(hb * 1.04)),
+        fogDensity,
+        fb.lights?.points,
+      );
+    }
     const wxLights = this.wxLights;
     wxLights.length = 0;
     const lk = fb.w / s.W;
@@ -1177,6 +1247,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       wxLights.push({ x: sp.x * lk, y: sp.y * lk, rad: (26 + heat * 26) * size * lk, r: 1.2, g: 0.65, b: 0.25, strength: 1.1 * heat });
     });
     this.weather.draw(fb, 0.28 + 0.72 * s.daylight, wxLights);
+    this.fireflies.draw(fb, cam, this.heightFn, zHero === "hollow" ? 96 : 190, 255, zHero === "hollow" ? 215 : 115);
     this.applyPost(cam);
     // Blit 3D Framebuffer to full canvas
     this.blitFB(fb);
@@ -1309,16 +1380,36 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * above the snow line, drifting ash in the crags otherwise. Stepped once per
    * sim tick (catching up at most 4), so frame rate does not change its speed.
    */
-  private stepWeather(): void {
+  private stepWeather(cam: Cam3D): void {
     const s = this.sim;
+    if (this.weatherWorld !== s.worldVersion) {
+      this.weatherWorld = s.worldVersion;
+      this.fireflies.clear();
+      this.hasWxCam = false;
+    }
     const playing = s.state === "play";
+    const cx = playing ? s.hero.x : 0;
+    const cy = playing ? s.hero.y : 8;
+    if (this.hasWxCam) {
+      const pOld = worldToScreen(cam, this.prevWxCamX, this.prevWxCamY, this.prevWxCamZ, this.fb.w, this.fb.h, this.fb.w, this.fb.h);
+      const pNew = worldToScreen(cam, this.camSX, this.camSY, this.camSZ, this.fb.w, this.fb.h, this.fb.w, this.fb.h);
+      if (pOld && pNew) this.weather.pan(pOld.x - pNew.x, pOld.y - pNew.y);
+    }
+    this.prevWxCamX = this.camSX;
+    this.prevWxCamY = this.camSY;
+    this.prevWxCamZ = this.camSZ;
+    this.hasWxCam = true;
+
     const steps = this.weatherT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.weatherT));
     this.weatherT = s.t;
     const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? this.heightAt(s.hero.x, s.hero.y) : 0, playing ? s.daylight : 1);
-    const type: WeatherType = s.calm || !playing || !arcadeFx().weather ? "none" : pick.type;
+    const fxOn = !s.calm && playing && arcadeFx().weather;
+    const type: WeatherType = !fxOn ? "none" : pick.type;
+    const screenType: WeatherType = type === "firefly" ? "none" : type;
     const wind = s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : -0.15;
     for (let i = 0; i < steps; i++) {
-      this.weather.step(type, pick.intensity, wind, this.fb.w, this.fb.h);
+      this.weather.step(screenType, screenType === "none" ? 0 : pick.intensity, wind, this.fb.w, this.fb.h);
+      this.fireflies.step(type === "firefly", cx, cy, 195, 1);
       this.wet = s.weather === "squall" ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
     }
   }
@@ -1346,12 +1437,70 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const sun = rigSun(s.daylight, s.cycleTick / CYCLE_FRAMES);
     const warm = clamp((sun.r - sun.b) * 1.6, 0, 1);
     const ground = s.state === "title" ? 0 : this.heightAt(s.hero.x, s.hero.y);
+    fb.glowFloor = 275 + Math.round(s.daylight * 155);
     this.post.setGrade(fb, phaseGrade(s.daylight, warm));
     fb.mist = {
       r: hr, g: hg, b: hb,
       amount: 0.18 + 0.32 * dark + 0.2 * warm, top: ground + 1, depth: 14, near: 195,
       windX: s.calm ? 0 : s.t * 0.008, windY: s.calm ? 0 : s.t * 0.0035, patch: 0.45, lightGain: 0.85,
+      clearings: this.clearings,
     };
+  }
+
+  /** Stamp mover/attack/magic wakes, static fire clearings, and ground footprints (slices 36/37/39). */
+  private stepWakeAndPrints(): void {
+    const s = this.sim;
+    if (this.wakeWorld !== s.worldVersion) {
+      this.wakeWorld = s.worldVersion;
+      this.wake.clear();
+      this.fog.clear();
+      this.prints.clear();
+      this.wakeT = s.t;
+      this.lastWakeSteps = 1;
+      return;
+    }
+    const steps = this.wakeT < 0 ? 1 : Math.min(4, Math.max(0, s.t - this.wakeT));
+    this.wakeT = s.t;
+    this.lastWakeSteps = steps;
+    if (steps > 0) {
+      this.wake.step(steps);
+      this.prints.step(steps);
+    }
+    if (s.state === "play") {
+      const h = s.hero;
+      if (Math.abs(h.vx) + Math.abs(h.vy) > 0.15) {
+        this.wake.stamp(h.x, h.y, h.vx, h.vy, 24, 0.9, 95, true);
+      }
+      if (!s.isWater(h.x, h.y)) {
+        const hz = this.heightAt(h.x, h.y);
+        const pk: FootprintKind | null = hz > SNOW_LINE ? "snow" : this.wet > 0.22 ? "mud" : s.zoneAt(h.x, h.y) === "crags" ? "ash" : null;
+        if (pk) this.prints.record("hero", h.x, h.y, pk, 340);
+      }
+      if (s.heroClass === "melee" && h.swingTimer > 0) {
+        const fx = Math.sin(h.yaw), fy = Math.cos(h.yaw);
+        this.wake.stamp(h.x + fx * 14, h.y + fy * 14, fx * 2.5, fy * 2.5, 26, 1.0, 65, true);
+      }
+      let stamped = 0;
+      const r2 = DECOR_RADIUS * DECOR_RADIUS;
+      for (let i = 0; i < s.enemies.length && stamped < 6; i++) {
+        const e = s.enemies[i];
+        if (e.hp <= 0) continue;
+        const dx = e.x - h.x, dy = e.y - h.y;
+        if (dx * dx + dy * dy > r2) continue;
+        this.wake.stamp(e.x, e.y, 0, 0, 18, 0.65, 65, true);
+        stamped++;
+      }
+      for (const p of s.projectiles) {
+        if (p.cls === "magic") this.wake.stamp(p.x, p.y, p.vx * 0.4, p.vy * 0.4, 22, 0.85, 55, true);
+      }
+    }
+    const stat = this.staticClearings;
+    stat.length = 0;
+    this.forFires((fx, fy, _fz, size, heat) => {
+      stat.push({ x: fx, y: fy, r: (36 + heat * 24) * size, strength: Math.min(1, 0.88 * heat) });
+    });
+    this.wake.toClearings(this.clearings, stat);
+    if (this.fb.mist) this.fb.mist.clearings = this.clearings;
   }
 
   /** Advance transient flashes and pop bursts for magic impacts or stoked campfires. */

@@ -42,6 +42,10 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 34 | Combat ribbons (jagged magic bolts, melee cleave arc), lit smoke, conforming splats, biome flora/props (`charred`, `shroom`, `reeds`, `basalt`, `log`), slope strata & double-damped follow camera | done |
 | 35 | Audio realism: tactile SFX micro pitch jitter (desktop + mobile), optional stereo panning & subtle room reverb | done |
 | Fix | Object disappearance & clipping pass: LOD threshold & hero-prop `lod = undefined`, fire-pit stone elevation + Z-occluded flames, `drawBlobShadows` before `blitFB`, padded `sphereHidden`, Tideglass sea upward winding | done |
+| 36 | Shared `WakeField` + interactive Z-buffered `GroundFog` (`evalMist` clearings/rim bunching, swirling ground wisps in `little-fire` & `tideglass`) | done |
+| 37 | Reactive vegetation bending (`fb.swayZ` flatten, radial parting, damped spring recovery & combat waves on `tuft`, `reeds`, `flowers`, `web`, `sapling`) | done |
+| 38 | 3D displacement snow trails (`SnowCarveTrail` raised berms, shadowed groove floor, landing craters & carve spray in `powder-run`) | done |
+| 39 | Ground-conforming footprints (`FootprintTrail` on `PEAK` snow & `SHORE` sand for Wick + NPCs in `tideglass`; snow/mud/ash in `little-fire`) | done |
 
 ## Rearchitecture decision (locked)
 
@@ -335,3 +339,32 @@ Techniques remaining in `cinderwatch` (`10-gfx.js`, `20-post.js`, `29-biome.js`,
 | `tideglass` | 10.65 ms avg (p95 10.92) | 12.21 ms avg (p95 14.37) | 45 |
 | `wayfinder` | 10.64 ms avg (p95 15.41) | 11.55 ms avg (p95 17.02) | 53 |
 | `powder-run` | 5.68 ms avg (p95 6.16) | 5.76 ms avg (p95 6.30) | 64 |
+
+---
+
+## Round 6 — interactive ground fog, reactive vegetation & displacement trails (slices 36–39)
+
+### Slice 36 — Shared `WakeField` + Interactive Ground Fog
+- [x] `shared/arcade/pixel/wake.ts`: fixed-cap `WakeField` ring buffer (`cap = 20`) for movers, melee swings & magic bolts plus `GroundFog` Z-buffered swirling ground-fog wisps (0 painter calls).
+- [x] `Framebuffer3D.mist.clearings` + `evalMist` dome suppression and displaced outer rim thickening.
+- [x] Wire into `little-fire` (fires, hero, foes, melee/magic wakes) and `tideglass` (Wick, NPCs, coastal/squall ground fog); unit tests in `wake.test.ts`.
+
+### Slice 37 — Reactive Vegetation Bending
+- [x] `Framebuffer3D.swayZ` in `pixel/raster3d.ts` (underfoot flatten clamped above root ground height); extend `drawMesh` `sphereHidden` sway padding.
+- [x] Hook `WakeField.bendAt` (radial parting, underfoot flatten, spring recoil) into `little-fire` (`tuft`, `reeds`, `web`, `flowers`, `sapling`) and `tideglass` (`tuft` dune grass); unit test in `raster3d.test.ts`.
+
+### Slice 38 — 3D Displacement Snow Trails (`powder-run`)
+- [x] `SnowCarveTrail` in `shared/arcade/pixel/trails.ts`: sculpted icy groove floor (`surfaceZ + 0.55`), left/right 3D raised snow berms (`LightRig` N·L lit + specular), landing impact craters, and edge carve spray.
+- [x] Wire into `powder-run/render.ts`; unit tests in `trails.test.ts`.
+
+### Slice 39 — Ground-Conforming Footprints (`tideglass` & `little-fire`)
+- [x] `FootprintTrail` in `shared/arcade/pixel/trails.ts`: alternating left/right stride aligned to movement direction on `snow`, `sand`, `mud`, and `ash` with stippled fade-out.
+- [x] Wire into `tideglass` (`PEAK` snow & `SHORE` wet sand for Wick and patrolling NPCs) and `little-fire` (snow peaks, wet rain mud, Crags ash); unit tests in `trails.test.ts`.
+
+### Measured `--jitless` benchmarks (after Round 6 + daytime exposure & world-firefly pass, 240 frames)
+
+| Game | Folded (`233×339`) | Unfolded (`320×320`) | Painter calls/frame |
+|---|---|---|---|
+| `little-fire` | 12.77 ms avg (p95 13.25) | 13.74 ms avg (p95 14.46) | 70 |
+| `tideglass` | 10.61 ms avg (p95 10.96) | 12.49 ms avg (p95 15.23) | 45 |
+| `powder-run` | 5.87 ms avg (p95 6.40) | 6.05 ms avg (p95 6.94) | 64 |
