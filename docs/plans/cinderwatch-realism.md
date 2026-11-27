@@ -27,6 +27,11 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 19 | Procedural flora from the kit: tiered pines with ragged skirts, branching broadleaf, willow with hanging fronds (replaces the oak) | done |
 | 20 | Cloth panels: ragged camp banners (little-fire) + lighthouse pennant (Tideglass) with sway | done |
 | 21 | Part rigs: articulated hero/foes from parts with procedural walk/attack poses + shatter-into-parts on death | done |
+| 22 | Combat feel: hit flash, knockback, hitstop + shake on kills (Reduce Motion gated), per-kind death styles for shatter | todo |
+| 23 | Build-in / crumble: camp and fire upgrades drop into place piece by piece with dust; loot drops as bouncing debris | todo |
+| 24 | Prop kit: graves, carts, bones, cobwebs, fences, wells, signposts, cairns, statues and swaying grass tufts as biome set dressing | todo |
+| 25 | Quadruped and hover rigs: wolf-style four-leg gait, wraith/wisp hover bob, for new or reworked foes | todo |
+| 26 | Ambient audio beds: fire crackle, gusting wind tied to sway wind, night tension drone (desktop + mobile) | todo |
 
 ## Rearchitecture decision (locked)
 
@@ -205,6 +210,42 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 
 **Order:** 18 first, since 19–21 all build on it. 19 is the biggest visual win. 20 is small and can ride along with 19. 21 is the largest and riskiest, so do it last and only if the bench holds.
 
+## Round 4 — feel, set dressing and sound (slices 22–26, from the third cinderwatch pass)
+
+**What the third pass found:** the parts of cinderwatch not mined yet are the game layer: `61-monsters.js` (hits and deaths), `62-game.js` (crumble/rise build animation, slow motion), `32-props.js` (about 20 prop builders), `51-bestiary.js` (non-human rigs) and `80-audio.js` (layered ambience). `30-layout.js` (Catmull-Rom roads and streams), `70-pixelfont.js` and `72-ui.js` add nothing we lack.
+
+**What we already have:** `pixel/sim-kit.ts` has shake and hitstop gated by Reduce Motion, but A Little Fire doesn't use them. `pixel/rig.ts` has `Debris` but one death style. `LowPoly` with `seg`/`deform`/`falloff`/`sway` can build every prop. Sound is one-shot synth `Tone`s only (`pixel/sound.ts`, `src/components/arcade/sound.ts`), with no looping beds.
+
+### Slice 22 — Combat feel
+- [ ] `hitMonster`-style hit: white flash on the rig (`tint` pulse over ~6 ticks), flinch already in, knockback impulse scaled by attack kind and `1/sqrt(mass)` (brute heavy, imp light)
+- [ ] Wire `sim-kit` juice into A Little Fire: short hitstop on kills (2–4 ticks), shake on heavy hits and hero damage, slow motion on the last foe of a wave. All off under Reduce Motion / Calm
+- [ ] Death styles per foe kind, after `killMonster`: brute = rock (heavy, low spread, dust burst, stone chips), stalker = flesh (higher toss, dark ground splat decal), imp = ember (light spread, short life, glow embers). `Debris.shatter` gains `{spread, up, life}`
+- [ ] **Verification**: sim tests for knockback and hitstop counts, Reduce Motion zeroes shake/hitstop, bench
+
+### Slice 23 — Build-in, crumble and loot
+- [ ] Shared `pixel/assemble.ts`: a mesh split into pieces (reuse `buildRig`'s classifier split) that rise into place with an eased drop (`easeOut`, staggered delays), each landing with dust and a small shake; the reverse crumble falls with spin
+- [ ] Use for A Little Fire's fire and camp upgrades and the wanderers' camps appearing. Basecamp buildings are a later candidate
+- [ ] Loot drops: kills spill a few coin/shard pieces through `Debris` with a bounce and a short magnet to the hero (pure, sim-side value; render-only pieces)
+- [ ] **Verification**: piece timing tests (all settle by the end time, none before their delay), screenshot mid-assembly, bench
+
+### Slice 24 — Prop kit
+- [ ] `pixel/props.ts` on `LowPoly`: grave, cart, bone pile and skull, cobweb (thin swaying strands between three points), fence and palisade runs, well, signpost, stone cairn stack, broken statue, grass tuft (3–5 swaying blades). Each one seeded, with a LOD
+- [ ] Biome set-dressing table in `little-fire/biomes.ts`: hollow = graves and webs, crags = cairns and statues, meadow = fences, carts and tufts. Placed by the existing scatter, cached per chunk
+- [ ] **Verification**: tri count per frame stays within the round 3 budget (+25%), unit tests for determinism and LOD, screenshots per biome, bench
+
+### Slice 25 — Quadruped and hover rigs
+- [ ] `quadrupedPose`: four legs on diagonal phase pairs (front pair offset 2.6 rad from the back), body bob and pitch, tail counter-swing (`rigWolf`). `hoverPose`: bob and sway on a seeded clock, arms drifting (`rigWraith`/`rigWisp`)
+- [ ] Needs a design call first: rework the stalker as a wolf and the imp as a hovering wisp, or add new foes. Wayfinder's island foes could share the rigs
+- [ ] **Verification**: gait tests (diagonal legs in phase, opposite pairs opposed), screenshots, bench
+
+### Slice 26 — Ambient audio beds
+- [ ] Pure bed descriptor in `pixel/sound.ts`: layers (fire crackle = filtered noise + random pops, wind = brown noise with gust LFO, tension = low detuned drone) with target levels the game sets each tick (`fire`, `wind`, `tension`), damped like cinderwatch's `tgt`/`cur`
+- [ ] Desktop Web Audio player in `src/components/arcade/sound.ts` (looping noise buffers, gain ramps), mobile counterpart beside the existing mobile sound path. Mute and the Weather toggle apply
+- [ ] A Little Fire drives it: fire level from the hero's distance to the fire, wind from `treeWind`, tension at night and in waves. Tideglass gets wind and surf
+- [ ] **Verification**: descriptor tests (levels damp toward targets, mute zeroes), manual listen on desktop and mobile
+
+**Order:** 22 first (cheap, the biggest feel win, builds on slice 21). 24 is the biggest visual win and is independent. 23 reuses 21's split. 25 waits on a design call. 26 touches two platforms, so it is a separate session.
+
 ## Explicitly not porting
 
-- Tilt-shift DoF (phone readability), real shadow maps / SSAO (our baked shadows are the equivalent), GPU bump mapping (no tangents on CPU; baked speckle is the equivalent), VXGI / full probe volumes (slice 10's march + baked-AO sampling covers the dynamic case; statics are baked).
+- Tilt-shift DoF (phone readability), real shadow maps / SSAO (our baked shadows are the equivalent), GPU bump mapping (no tangents on CPU; baked speckle is the equivalent), VXGI / full probe volumes (slice 10's march + baked-AO sampling covers the dynamic case; statics are baked). Catmull-Rom road/stream layout (`30-layout.js`), pixel font and UI (`70`/`72`): our paths, river and HUD already cover them.
