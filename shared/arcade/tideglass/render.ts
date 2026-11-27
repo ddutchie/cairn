@@ -911,14 +911,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     if (s.inputMode === "touch") {
       const hb = s.hopButtonRect();
       const held = s.wick.gliding;
-      const cx = Math.round(hb.x + hb.w / 2), cy = Math.round(hb.y + hb.h / 2), rr = Math.round(hb.w / 2);
-      const faceY = held ? cy + 1 : cy;
-      this.circle(cx + 1, cy + 3, rr, INK, 0.5);
-      this.circle(cx, cy + 2, rr, held ? "#4d3514" : "#122338", 0.92);
-      this.circle(cx, faceY, rr, held ? "#3a2b14" : "#182844", 0.94);
-      this.circle(cx, faceY - 1, Math.max(2, rr - 2), held ? "#ffb347" : "#4cc9f0", 0.22);
-      this.circle(cx, faceY, rr, held ? "#ffe08a" : "#a8f4e8", 0.92, true);
-      this.textC(held ? "GLIDE" : "HOP", cx, faceY - 2, held ? "#fff2a0" : "#ffffff");
+      this.bevelButton(hb, held ? "GLIDE" : "HOP", {
+        shape: "dome",
+        bg: held ? "#9c621e" : "#235c7a",
+        accent: held ? "#ffe08a" : "#8ff0ff",
+        fg: held ? "#fff2a0" : "#ffffff",
+        active: held,
+        depth: 3,
+      });
     }
 
     if (s.t < 300 && !s.nearby && ((s.t >> 5) & 1)) {
@@ -955,11 +955,11 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const s = this.sim;
     if (!s.nearby || s.reading || s.state !== "play") return;
     const r = s.actButtonRect();
-    const label = PixelPainter.clip(s.nearby.prompt, Math.floor((r.w - 10) / 4));
-    const msg = s.inputMode === "pointer" ? `${label} (E)` : label;
-    this.actionPill(r, msg, s.inputMode === "pointer" ? "PRESS SPACE OR E" : "TAP HERE", {
-      border: s.nearby.urgent ? "#fff2a0" : "#2ec4b6",
-      subFg: s.nearby.urgent ? "#fff2a0" : "#a8f4e8",
+    const label = PixelPainter.clip(s.nearby.prompt, Math.floor((r.w - 14) / 4));
+    this.actionPill(r, label, s.inputMode === "pointer" ? "PRESS SPACE OR E" : "TAP HERE", {
+      border: s.nearby.urgent ? "#fff2a0" : "#42e3d0",
+      subFg: s.nearby.urgent ? "#fff2a0" : "#b8fff5",
+      keyBadge: s.inputMode === "pointer" ? "E" : null,
     });
   }
 
@@ -980,8 +980,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.textC("DISCOVER WHAT EACH ISLANDER KNOWS", cx, bot + 16, "#fff2a0");
     this.bevelButton(
       { x: Math.round(cx - 64), y: bot + 25, w: 128, h: 16 },
-      s.inputMode === "pointer" ? "CLICK OR SPACE TO DESCEND" : "TAP TO DESCEND",
-      { bg: "#1a2f4d", accent: "#a8f4e8", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+      s.inputMode === "pointer" ? "CLICK TO DESCEND" : "TAP TO DESCEND",
+      { shape: "chamfer", bg: "#245a7c", accent: "#a8f4e8", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
     );
     this.textC(`BEST ${s.best}`, cx, this.H - s.hud.bottom - 16, "#c7d0e6");
   }
@@ -993,14 +993,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const h = 92;
     const x = Math.round((f.content.lx + f.content.rx - w) / 2);
     const y = Math.round((f.top.y + f.bottom.y - h) / 2);
-    this.bevelPanel({ x, y, w, h }, { bg: "#10182b", border: "#fff2a0", accentBar: "#fff2a0" });
+    this.bevelPanel({ x, y, w, h }, { bg: "#10182b", border: "#fff2a0", accentBar: "#fff2a0", cut: 2 });
     this.textC("DESCENT COMPLETE", f.content.cx, y + 8, "#fff2a0", 2);
     this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 30, "#a8f4e8");
     this.textC(`${s.secrets.size}/5 SECRETS · KEEP WANDERING`, f.content.cx, y + 42, "#8fb8ff");
     this.bevelButton(
       { x: Math.round(f.content.cx - 64), y: y + 55, w: 128, h: 16 },
-      s.inputMode === "pointer" ? "CLICK OR SPACE TO CONTINUE" : "TAP TO CONTINUE",
-      { bg: "#1f423c", accent: "#8dff9a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+      s.inputMode === "pointer" ? "CLICK TO CONTINUE" : "TAP TO CONTINUE",
+      { shape: "chamfer", bg: "#246b56", accent: "#8dff9a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
     );
   }
 

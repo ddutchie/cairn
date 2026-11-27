@@ -438,20 +438,25 @@ export function exploreLayout(W: number, H: number, hud: PixelHud): ExploreLayou
   const cx = Math.round((lx + rx) / 2);
   const avail = rx - lx;
   const barH = ty + 19;
-  const sail = { x: barRx - 38, y: ty, w: 38, h: 15 };
+  const sailW = barRx - barLx >= 140 ? 44 : 36;
+  const sail = { x: barRx - sailW, y: ty, w: sailW, h: 15 };
   const cw = Math.min(196, avail);
-  const card = { x: Math.round(cx - cw / 2), y: barH + 4, w: cw, h: 78 };
+  const card = { x: Math.round(cx - cw / 2), y: barH + 4, w: cw, h: 46 };
   const gap = 6;
-  const bw = Math.floor((cw - 14 - gap) / 2);
-  const a = { x: card.x + 7, y: card.y + 49, w: bw, h: 24 };
-  const b = { x: a.x + bw + gap, y: a.y, w: bw, h: 24 };
-  const horizon = Math.max(card.y + card.h + 16, Math.round(H * 0.6));
-  const captainY = H - Math.max(24, hud.bottom + 18);
+  const btnH = 26;
+  const dw = Math.min(206, avail);
+  const bw = Math.floor((dw - gap) / 2);
+  const btnY = Math.min(F.bottom.y, H - hud.bottom - 2) - btnH;
+  const a = { x: Math.round(cx - dw / 2), y: btnY, w: bw, h: btnH };
+  const b = { x: a.x + bw + gap, y: btnY, w: bw, h: btnH };
+  const horizon = Math.max(card.y + card.h + 14, Math.round(H * 0.48));
+  const captainY = Math.min(btnY - 18, Math.round(H * 0.74));
   const foeY = Math.round(horizon + (captainY - horizon) * 0.42);
   const pw = Math.min(176, avail);
-  const panel = { x: Math.round(cx - pw / 2), y: Math.max(barH + 8, horizon - 34), w: pw, h: 100 };
+  const panelY = Math.max(barH + 8, Math.round((barH + btnY - 104) / 2));
+  const panel = { x: Math.round(cx - pw / 2), y: panelY, w: pw, h: 100 };
   const panelBtn = { x: panel.x + 14, y: panel.y + panel.h - 28, w: pw - 28, h: 20 };
-  const toastY = H - Math.max(14, hud.bottom + 10);
+  const toastY = btnY - 12;
   return { lx, rx, barLx, barRx, ty, cx, barH, sail, card, a, b, panel, panelBtn, horizon, foeY, captainY, toastY };
 }
 

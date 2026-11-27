@@ -1008,17 +1008,19 @@ export class LittleFireSim {
     return { x: mb.x - 40, y: mb.y, w: 36, h: mb.h };
   }
 
-  /** On-screen action button for touch/HUD (Attack/Chop). */
+  /** On-screen action dome for touch/HUD (Attack/Chop). */
   actionButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    return { x: f.bottom.rx - 44, y: f.bottom.y - 34, w: 42, h: 28 };
+    return { x: f.bottom.rx - 40, y: f.bottom.y - 38, w: 38, h: 36 };
   }
 
   /** Center-bottom prompt button for feeding your fire, trading with an NPC, claiming an event, or planting a torch. */
   feedButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
+    const ab = this.actionButtonRect();
     const w = Math.min(154, f.content.rx - f.content.lx - 58);
-    return { x: Math.round(f.content.cx - w / 2 - 14), y: f.bottom.y - 24, w, h: 18 };
+    const x = Math.max(f.content.lx, Math.min(Math.round(f.content.cx - w / 2 - 16), ab.x - w - 6));
+    return { x, y: f.bottom.y - 24, w, h: 20 };
   }
 
   /** Debug: the phase label up top (tap to freeze) and the day-cycle bar below it (tap to jump phase while frozen). */

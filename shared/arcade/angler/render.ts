@@ -364,8 +364,8 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     return this.snapshot();
   }
 
-  private button(r: Rect, label: string, fg: string, bg: string, on = true): void {
-    this.bevelButton(r, label, { bg, accent: fg, fg, disabled: !on, depth: 2 });
+  private button(r: Rect, label: string, fg: string, bg: string, on = true, shape: "chamfer" | "pill" = "chamfer", keyBadge: string | null = null): void {
+    this.bevelButton(r, label, { shape, bg, accent: fg, fg, keyBadge, disabled: !on, depth: shape === "pill" ? 2 : 3 });
   }
 
   // ── The tank ────────────────────────────────────────────────────────────
@@ -470,7 +470,7 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (s.selected && !s.selected.leaving) this.drawInfo(s.selected.spec);
 
     const pulse = s.calm ? 0 : Math.round(Math.sin(t * 0.1));
-    this.button({ ...s.goBtn, y: s.goBtn.y + pulse }, "GO FISH", "#fff2a0", "#2a6fa8");
+    this.button({ ...s.goBtn, y: s.goBtn.y + pulse }, "GO FISH", "#fff2a0", "#2b78b8", true, "chamfer", s.inputMode === "pointer" ? "SPC" : null);
     if (s.inputMode === "pointer") {
       this.rect(f.bottom.cx - 70, s.goBtn.y - 12, 140, 10, INK, 0.7);
       this.textC("SPACE TO FISH  ARROWS PICK A FISH", f.bottom.cx, s.goBtn.y - 9, "#e6eefc", 1, null);
@@ -502,7 +502,7 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const what = `${SPECIES[f.species].name} · ${f.kg} KG · ${f.pts} PTS`;
     this.text(PixelPainter.clip(what, chars), x + 4, y + 12, "#c7e4ff");
     this.text(PixelPainter.clip(`${f.kind === "task" ? "TASK" : "NOTE"} IN ${f.project}`, chars), x + 4, y + 20, f.accent);
-    this.button(s.letGoBtn, s.inputMode === "pointer" ? "LET GO (R)" : "LET GO", "#ffd0c0", "#7a3a3a");
+    this.button(s.letGoBtn, "LET GO", "#ffd0c0", "#923c3c", true, "chamfer", s.inputMode === "pointer" ? "R" : null);
   }
 
   // ── The pond ────────────────────────────────────────────────────────────
@@ -605,10 +605,10 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     // HUD.
     if (s.state !== "catch") {
       this.rect(0, 0, W, f.top.y + 13, INK, 0.45);
-      this.button(s.tankBtn, "TANK", "#c7e4ff", "#1d3a5a");
+      this.button(s.tankBtn, "TANK", "#c7e4ff", "#2a527a", true, "pill");
       if (s.state !== "fight") {
-        this.button(s.prevSpotBtn, "<", "#c7e4ff", "#1d3a5a");
-        this.button(s.spotBtn, ">", "#c7e4ff", "#1d3a5a");
+        this.button(s.prevSpotBtn, "<", "#c7e4ff", "#2a527a", true, "pill");
+        this.button(s.spotBtn, ">", "#c7e4ff", "#2a527a", true, "pill");
         const name = PixelPainter.clip(s.spotProject.name, Math.max(4, Math.floor((s.prevSpotBtn.x - s.tankBtn.x - s.tankBtn.w - 8) / 4)));
         this.textC(name, Math.round((s.tankBtn.x + s.tankBtn.w + s.prevSpotBtn.x) / 2), f.top.y + 3, s.spotProject.accent);
       }
@@ -742,8 +742,8 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.textC(PixelPainter.clip(fish.project, chars), ex, c.y + 96, "#8b98bc", 1, null);
     this.textC(`+${fish.pts} PTS IN THE TANK`, ex, c.y + 104, "#fff2a0", 1, null);
     const full = s.tankFull;
-    this.button(s.keepBtn, full ? "TANK FULL" : "KEEP", "#d8ffd0", "#2f6a3a", !full);
-    this.button(s.releaseBtn, "LET GO", "#ffd0c0", "#7a3a3a");
+    this.button(s.keepBtn, full ? "TANK FULL" : "KEEP", "#d8ffd0", "#2f7c46", !full, "chamfer");
+    this.button(s.releaseBtn, "LET GO", "#ffd0c0", "#923c3c", true, "chamfer");
     if (s.inputMode === "pointer") {
       const r = s.catchChoice === 0 ? s.keepBtn : s.releaseBtn;
       this.strokeRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, "#fff2a0", 0.5 + 0.5 * Math.sin(t * 0.2));

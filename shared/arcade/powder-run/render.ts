@@ -654,8 +654,8 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.band(bot, 42, 0.58);
       this.bevelButton(
         { x: Math.round(cx - 58), y: bot + 6, w: 116, h: 16 },
-        pointer ? "CLICK OR SPACE TO DROP" : "TAP TO DROP IN",
-        { bg: "#183052", accent: "#7be3ff", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        pointer ? "CLICK TO DROP IN" : "TAP TO DROP IN",
+        { shape: "chamfer", bg: "#245880", accent: "#7be3ff", fg: "#ffffff", keyBadge: pointer ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
       );
       this.textC(`BEST ${s.best}`, cx, bot + 28, "#c7d0e6");
     } else if (s.state === "intro") {
@@ -684,8 +684,8 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       if (s.stateT <= 0) {
         this.bevelButton(
           { x: Math.round(cx - 56), y: by + 37, w: 112, h: 15 },
-          pointer ? "CLICK OR SPACE TO RETRY" : "TAP TO RETRY",
-          { bg: "#2e1624", accent: "#ff5e8a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+          pointer ? "CLICK TO RETRY" : "TAP TO RETRY",
+          { shape: "chamfer", bg: "#862842", accent: "#ff5e8a", fg: "#ffffff", keyBadge: pointer ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
         );
       }
     } else if (s.state === "win") {
@@ -696,8 +696,8 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       if (s.stateT <= 0) {
         this.bevelButton(
           { x: Math.round(cx - 56), y: by + 33, w: 112, h: 15 },
-          pointer ? "CLICK OR SPACE AGAIN" : "TAP TO RIDE AGAIN",
-          { bg: "#18332c", accent: "#8dff9a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+          pointer ? "CLICK AGAIN" : "TAP TO RIDE AGAIN",
+          { shape: "chamfer", bg: "#246c4c", accent: "#8dff9a", fg: "#ffffff", keyBadge: pointer ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
         );
       }
     }

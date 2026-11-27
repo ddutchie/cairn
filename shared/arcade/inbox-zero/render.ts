@@ -264,7 +264,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.bevelButton(
         { x: Math.round(s.W / 2 - 58), y: lay.shopY - 28, w: 116, h: 16 },
         s.inputMode === "pointer" ? "CLICK TO START" : "TAP TO START",
-        { bg: "#182848", accent: "#8dff9a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        { shape: "chamfer", bg: "#246c4c", accent: "#8dff9a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
       );
       const bestLine = s.inputMode === "pointer" ? `BEST ${s.best}   KEYS 1-4 PICK A TAG` : `BEST ${s.best}`;
       this.textC(bestLine, s.W / 2, lay.shopY - 8, "#c7d0e6");
@@ -312,7 +312,14 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
     });
 
     if (s.state === "intro") {
-      this.pill(s.startWaveBtnRect(), s.inputMode === "pointer" ? "START WAVE (SPACE)" : "START WAVE", { active: true, fg: "#8dff9a", border: "#8dff9a" });
+      this.bevelButton(s.startWaveBtnRect(), "START WAVE", {
+        shape: "chamfer",
+        bg: "#246e4c",
+        accent: "#8dff9a",
+        fg: "#ffffff",
+        keyBadge: s.inputMode === "pointer" ? "SPC" : null,
+        depth: 2,
+      });
     }
     const cy = lay.topY + 90;
     if (s.toast) this.textC(s.toast.s, s.W / 2, s.state === "intro" ? lay.shopY - 26 : lay.shopY - 10, "#ffffff");
@@ -331,7 +338,7 @@ export class InboxZeroRenderer<Img = unknown, Frame = unknown> extends PixelPain
         this.bevelButton(
           { x: Math.round(s.W / 2 - 54), y: cy + 51, w: 108, h: 15 },
           s.inputMode === "pointer" ? "CLICK TO PLAY AGAIN" : "TAP TO PLAY AGAIN",
-          { bg: "#1b2844", accent: s.state === "win" ? "#8dff9a" : "#ff5e8a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+          { shape: "chamfer", bg: s.state === "win" ? "#246c4c" : "#862842", accent: s.state === "win" ? "#8dff9a" : "#ff5e8a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
         );
       }
     }

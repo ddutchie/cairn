@@ -217,6 +217,7 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         bg: blinkHide ? "#1d2848" : sel ? "#17223a" : "#12182b",
         border: sel ? c.accent : "#273356",
         accentBar: sel ? c.accent : undefined,
+        cut: 2,
       });
       this.drawThumb(c, c.x + 5, c.y + 5);
 
@@ -232,8 +233,8 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (m.pageCount > 1) {
       const pr = m.prevRect();
       const nr = m.nextRect();
-      this.bevelButton(pr, "<", { bg: "#18243d", accent: "#5b8dd6", fg: "#fff2a0", depth: 2 });
-      this.bevelButton(nr, ">", { bg: "#18243d", accent: "#5b8dd6", fg: "#fff2a0", depth: 2 });
+      this.bevelButton(pr, "<", { shape: "pill", bg: "#294778", accent: "#72aef8", fg: "#fff2a0", depth: 2 });
+      this.bevelButton(nr, ">", { shape: "pill", bg: "#294778", accent: "#72aef8", fg: "#fff2a0", depth: 2 });
       this.textC(`PAGE ${m.page + 1}/${m.pageCount}`, cx, m.pageY + 4, "#c7e4ff");
     }
 

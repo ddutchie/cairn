@@ -68,8 +68,8 @@ export class BreakoutRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       const again = sim.state === "win" ? "CONTINUE" : "PLAY AGAIN";
       this.bevelButton(
         { x: Math.round(cx - 50), y: y + 45, w: 100, h: 15 },
-        sim.inputMode === "pointer" ? `CLICK OR SPACE: ${again}` : `TAP TO ${again}`,
-        { bg: "#182848", accent: col, fg: "#ffffff", pulse: ((sim.t >> 5) & 1) === 1, depth: 2 },
+        sim.inputMode === "pointer" ? again : `TAP TO ${again}`,
+        { shape: "chamfer", bg: sim.state === "win" ? "#246c4c" : "#245880", accent: col, fg: "#ffffff", keyBadge: sim.inputMode === "pointer" ? "SPC" : null, pulse: ((sim.t >> 5) & 1) === 1, depth: 3 },
       );
     }
   }
@@ -121,8 +121,8 @@ export class BreakoutRenderer<Img = unknown, Frame = unknown> extends PixelPaint
       this.textC("BREAKOUT", cx, y + 30, "#ffffff", 2);
       this.bevelButton(
         { x: Math.round(cx - 52), y: y + 70, w: 104, h: 16 },
-        sim.inputMode === "pointer" ? "CLICK OR SPACE TO PLAY" : "TAP TO PLAY",
-        { bg: "#182848", accent: "#fff2a0", fg: "#ffffff", pulse: ((t >> 5) & 1) === 1, depth: 2 },
+        sim.inputMode === "pointer" ? "CLICK TO PLAY" : "TAP TO PLAY",
+        { shape: "chamfer", bg: "#245880", accent: "#fff2a0", fg: "#ffffff", keyBadge: sim.inputMode === "pointer" ? "SPC" : null, pulse: ((t >> 5) & 1) === 1, depth: 3 },
       );
       this.textC(`BEST ${sim.best}`, cx, y + 92, "#c7d0e6");
       this.stack(this.paddle, cx + Math.sin(t * 0.03) * 30, sim.padY, Math.cos(t * 0.03) * 0.15);

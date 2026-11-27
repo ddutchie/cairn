@@ -271,11 +271,11 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
       this.band(s.hud.top + 64, 52, 0.45);
       this.textC("CAIRN", s.W / 2, s.hud.top + 70, "#fff2a0", 4);
       this.textC("STACKER", s.W / 2, s.hud.top + 94, "#ffffff", 2);
-      const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO STACK" : "TAP TO STACK";
+      const prompt = s.inputMode === "pointer" ? "CLICK TO STACK" : "TAP TO STACK";
       this.bevelButton(
         { x: Math.round(s.W / 2 - 54), y: s.hud.top + 148, w: 108, h: 16 },
         prompt,
-        { bg: "#182848", accent: "#fff2a0", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        { shape: "chamfer", bg: "#245880", accent: "#fff2a0", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
       );
       this.textC(`BEST ${s.best}`, s.W / 2, s.hud.top + 170, "#c7d0e6");
       return this.snapshot();
@@ -325,8 +325,8 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
       if (s.stateT > 40) {
         this.bevelButton(
           { x: Math.round(s.W / 2 - 44), y: oy + 42, w: 88, h: 15 },
-          s.inputMode === "pointer" ? "CLICK TO RETRY" : "TAP TO RETRY",
-          { bg: "#2e1a18", accent: "#ef5a24", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+          s.inputMode === "pointer" ? "RETRY" : "TAP TO RETRY",
+          { shape: "chamfer", bg: "#863420", accent: "#ef5a24", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
         );
       }
     }

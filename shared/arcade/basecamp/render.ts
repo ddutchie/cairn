@@ -677,11 +677,11 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
 
     if (s.nearby && !s.showLog) {
       const r = s.actButtonRect();
-      const label = PixelPainter.clip(s.nearby.prompt, Math.floor((r.w - 10) / 4));
-      const msg = s.inputMode === "pointer" ? `${label} (E)` : label;
-      this.actionPill(r, msg, s.inputMode === "pointer" ? "PRESS SPACE OR E" : "TAP HERE", {
-        border: s.nearby.urgent ? "#fff2a0" : "#2ec4b6",
-        subFg: s.nearby.urgent ? "#fff2a0" : "#a8f4e8",
+      const label = PixelPainter.clip(s.nearby.prompt, Math.floor((r.w - 14) / 4));
+      this.actionPill(r, label, s.inputMode === "pointer" ? "PRESS SPACE OR E" : "TAP HERE", {
+        border: s.nearby.urgent ? "#fff2a0" : "#42e3d0",
+        subFg: s.nearby.urgent ? "#fff2a0" : "#b8fff5",
+        keyBadge: s.inputMode === "pointer" ? "E" : null,
       });
     } else if (s.t < 300 && ((s.t >> 5) & 1)) {
       const hint = s.inputMode === "pointer" ? "WASD WALK · T SUNDIAL · L LOG" : "DRAG OR TAP TO WALK · NEXT SUNDIAL";
@@ -738,11 +738,11 @@ export class BasecampRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     this.band(bot, 46, 0.58);
     this.textC("SOLVE 5 CLOCKWORK SECRETS · USE THE SUNDIAL", cx, bot + 6, "#fff2a0");
     this.textC("WATCH SETTLER ROUTINES · AWAKEN THE CAIRN", cx, bot + 16, "#ffb347");
-    const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO EXPLORE" : "TAP TO EXPLORE CAMP";
+    const prompt = s.inputMode === "pointer" ? "CLICK TO EXPLORE" : "TAP TO EXPLORE CAMP";
     this.bevelButton(
       { x: Math.round(cx - 66), y: bot + 25, w: 132, h: 16 },
       prompt,
-      { bg: "#2b2016", accent: "#ff9e44", fg: "#fff2a0", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+      { shape: "chamfer", bg: "#85491c", accent: "#ff9e44", fg: "#fff2a0", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
     );
     this.textC(`BEST ${s.best}`, cx, this.H - s.hud.bottom - 16, "#c7d0e6");
   }

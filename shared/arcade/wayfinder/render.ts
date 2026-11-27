@@ -625,7 +625,7 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.text(sc, rx - textWidth(sc), ty, "#fff2a0");
     for (let i = 0; i < s.voyage.maxHp; i++) this.rect(lx + 24 + i * 6, ty + 1, 4, 3, i < s.voyage.hp ? "#ff3d6e" : "#3a3f55");
 
-    this.bevelPanel({ x: lx - 2, y: ty + 6, w: 66, h: 10 }, { bg: "#17233f", border: "#5b8dd6", shadow: false });
+    this.bevelPanel({ x: lx - 2, y: ty + 6, w: 66, h: 10 }, { bg: "#223964", border: "#68a6f0", cut: 1, shadow: false });
     this.rect(lx, ty + 7, 9, 7, "#c9a06a");
     this.rect(lx + 1, ty + 8, 7, 5, "#e8c890");
     this.rect(lx + 2, ty + 9, 2, 2, "#5b8dd6");
@@ -822,10 +822,12 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const fill = e.phase === "summary" || i < e.step ? 1 : i === e.step ? 1 - e.walk / WALK_FRAMES : 0;
       if (fill > 0) this.rect(x, ty + 17, Math.round(seg * fill), 2, "#fff2a0");
     }
-    this.bevelButton(L.sail, s.inputMode === "pointer" ? "SAIL ESC" : "SAIL", {
-      bg: "#182442",
-      accent: "#4cc9f0",
+    this.bevelButton(L.sail, "SAIL", {
+      shape: "pill",
+      bg: "#264370",
+      accent: "#5cd6ff",
       fg: "#ffffff",
+      keyBadge: s.inputMode === "pointer" && L.sail.w >= 44 ? "ESC" : null,
       depth: 2,
     });
   }
@@ -872,24 +874,26 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.text(`${Math.min(e.deck.length, e.step + 1)}/${e.deck.length}`, R.x + R.w - 20, R.y + 6, "#c7e4ff", 1, null);
     const maxCh = Math.floor((R.w - 8) / 4);
     this.textC(PixelPainter.clip(card.title, maxCh), L.cx, R.y + 18, "#2a1a10", 1, null);
-    this.textC(PixelPainter.clip(card.lines[0], maxCh), L.cx, R.y + 28, "#4a3729", 1, null);
-    this.textC(PixelPainter.clip(card.lines[1], maxCh), L.cx, R.y + 36, "#4a3729", 1, null);
+    this.textC(PixelPainter.clip(card.lines[0], maxCh), L.cx, R.y + 27, "#4a3729", 1, null);
+    this.textC(PixelPainter.clip(card.lines[1], maxCh), L.cx, R.y + 35, "#4a3729", 1, null);
     const pointer = s.inputMode === "pointer";
     const parryHot = isFight(card.kind) && e.foeTurn && isFightOpening(e);
     ([["a", L.a, card.a, 0], ["b", L.b, card.b, 1]] as const).forEach(([, b, opt, i]) => {
       const hot = pointer && e.sel === i;
-      const by = b.y - slide;
-      const hi = i === 0 && parryHot ? "#8dff9a" : hot ? "#fff2a0" : "#4cc9f0";
-      const label = pointer ? `${i + 1} ${opt.label}` : opt.label;
+      const by = b.y + slide;
+      const hi = i === 0 && parryHot ? "#8dff9a" : hot ? "#fff2a0" : i === 0 ? "#5ce6d0" : "#6ea6ff";
+      const face = i === 0 ? (hot ? "#2c6b7c" : "#225268") : (hot ? "#36508a" : "#283d6b");
       this.bevelButton(
         { x: b.x, y: by, w: b.w, h: b.h },
-        label,
+        opt.label,
         {
-          bg: hot ? "#233256" : "#18243f",
+          shape: "chamfer",
+          bg: face,
           accent: hi,
           fg: "#ffffff",
           subLabel: opt.desc,
           subFg: i === 0 && parryHot ? "#8dff9a" : "#fff2a0",
+          keyBadge: pointer ? String(i + 1) : null,
           pulse: hot && ((t >> 4) & 1) === 1,
           depth: 3,
         },
@@ -899,7 +903,7 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
   private renderSummary(L: ExploreLayout, e: Expedition): void {
     const s = this.sim, p = L.panel, cx = L.cx;
-    this.bevelPanel(p, { bg: "#10182b", border: "#8dff9a", accentBar: "#8dff9a" });
+    this.bevelPanel(p, { bg: "#10182b", border: "#8dff9a", accentBar: "#8dff9a", cut: 2 });
     this.textC("ISLAND EXPLORED", cx, p.y + 8, "#8dff9a", 2);
     const n = Math.floor((p.w - 8) / 4);
     this.textC(PixelPainter.clip(e.title, n), cx, p.y + 24, "#c7e4ff");
@@ -912,12 +916,14 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     if (e.calmed) lines.push(["AN OVERDUE STORM EASES", "#c7d0e6"]);
     if (!lines.length) lines.push(["SAFE PASSAGE", "#ffffff"]);
     lines.slice(0, 3).forEach(([txt, c], i) => this.textC(PixelPainter.clip(txt, n), cx, p.y + 46 + i * 8, c));
-    this.bevelButton(L.panelBtn, s.inputMode === "pointer" ? "BANK & SET SAIL (ENTER)" : "BANK & SET SAIL", {
-      bg: "#1f5440",
+    this.bevelButton(L.panelBtn, "BANK & SET SAIL", {
+      shape: "chamfer",
+      bg: "#246e4e",
       accent: "#8dff9a",
       fg: "#ffffff",
+      keyBadge: s.inputMode === "pointer" ? "ENT" : null,
       pulse: ((s.t >> 4) & 1) === 1,
-      depth: 2,
+      depth: 3,
     });
   }
 
@@ -927,14 +933,16 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const r = landRect(this.W, this.H, s.hud, s.boat.cargo.length), t = s.t;
     const n = Math.floor((r.w - 8) / 4) - (s.inputMode === "pointer" ? 4 : 0);
     const label = PixelPainter.clip(`LAND AT ${is.title}`, n);
-    this.bevelButton(r, s.inputMode === "pointer" ? `${label} (E)` : label, {
-      bg: "#162440",
-      accent: "#4cc9f0",
+    this.bevelButton(r, label, {
+      shape: "chamfer",
+      bg: "#235278",
+      accent: "#5ce0ff",
       fg: "#ffffff",
       subLabel: is.orphan ? "A LOST NOTE - DEEP RELICS" : `${BIOME_LABEL[is.biome]} ISLAND`,
       subFg: is.orphan ? "#fff2a0" : "#c7e4ff",
+      keyBadge: s.inputMode === "pointer" ? "E" : null,
       pulse: ((t >> 4) & 1) === 1,
-      depth: 2,
+      depth: 3,
     });
   }
 
@@ -954,8 +962,8 @@ export class WayfinderRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.textC("UNLINKED NOTES HIDE IN THE FOG", cx, bot + 16, "#fff2a0");
     this.bevelButton(
       { x: Math.round(cx - 58), y: bot + 26, w: 116, h: 16 },
-      s.inputMode === "pointer" ? "CLICK OR SPACE TO SAIL" : "TAP TO SET SAIL",
-      { bg: "#1a3554", accent: "#4cc9f0", fg: "#ffffff", pulse: ((t >> 5) & 1) === 1, depth: 2 },
+      s.inputMode === "pointer" ? "CLICK TO SAIL" : "TAP TO SET SAIL",
+      { shape: "chamfer", bg: "#24567e", accent: "#5cd6ff", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((t >> 5) & 1) === 1, depth: 3 },
     );
     this.textC(`BEST ${s.best}`, cx, H - s.hud.bottom - 16, "#c7d0e6");
   }

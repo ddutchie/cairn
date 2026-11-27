@@ -436,6 +436,9 @@ describe("Wayfinder island expeditions", () => {
         expect(r.x + r.w).toBeLessThanOrEqual(w - hud.right);
         expect(r.y).toBeGreaterThanOrEqual(hud.top);
       }
+      expect(L.a.y).toBeGreaterThan(L.captainY);
+      expect(L.a.y + L.a.h).toBeLessThanOrEqual(h - hud.bottom);
+      expect(L.horizon).toBeGreaterThan(L.card.y + L.card.h);
       expect(L.captainY).toBeLessThanOrEqual(h - hud.bottom);
       expect(L.barLx).toBeGreaterThanOrEqual(hud.topLeft);
       expect(L.sail.x + L.sail.w).toBeLessThanOrEqual(w - hud.topRight);

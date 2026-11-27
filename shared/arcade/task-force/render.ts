@@ -70,11 +70,11 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const midY = Math.round(s.H * 0.52);
       this.shadow(this.playerAtlas, s.W / 2, midY, Math.sin(s.t * 0.03) * 0.18, 8, 12, 0.35);
       this.stack(this.playerAtlas, s.W / 2, midY, Math.sin(s.t * 0.03) * 0.18);
-      const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO FLY" : "TAP TO FLY";
+      const prompt = s.inputMode === "pointer" ? "CLICK TO FLY" : "TAP TO FLY";
       this.bevelButton(
         { x: Math.round(s.W / 2 - 52), y: s.H - 68 - s.hudBottom, w: 104, h: 16 },
         prompt,
-        { bg: "#182848", accent: "#7be3ff", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+        { shape: "chamfer", bg: "#245880", accent: "#7be3ff", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
       );
       this.textC(`BEST ${s.best}`, s.W / 2, s.H - 46 - s.hudBottom, "#c7d0e6");
       return this.snapshot();
@@ -194,8 +194,8 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       if (s.stateT <= 0) {
         this.bevelButton(
           { x: Math.round(s.W / 2 - 52), y: bannerY + 42, w: 104, h: 15 },
-          s.inputMode === "pointer" ? "CLICK OR SPACE RETRY" : "TAP TO RETRY",
-          { bg: "#2e1624", accent: "#ff5e8a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+          s.inputMode === "pointer" ? "RETRY" : "TAP TO RETRY",
+          { shape: "chamfer", bg: "#862842", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
         );
       }
     } else if (s.state === "win") {
@@ -206,8 +206,8 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       if (s.stateT <= 0) {
         this.bevelButton(
           { x: Math.round(s.W / 2 - 54), y: bannerY + 42, w: 108, h: 15 },
-          s.inputMode === "pointer" ? "CLICK FOR NEXT LOOP" : "TAP FOR NEXT LOOP",
-          { bg: "#18332c", accent: "#8dff9a", fg: "#ffffff", pulse: ((s.t >> 5) & 1) === 1, depth: 2 },
+          s.inputMode === "pointer" ? "NEXT LOOP" : "TAP FOR NEXT LOOP",
+          { shape: "chamfer", bg: "#246c4c", accent: "#8dff9a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
         );
       }
     }

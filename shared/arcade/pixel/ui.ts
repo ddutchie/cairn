@@ -40,15 +40,20 @@ export interface ActionPillOpts {
   fg?: string;
   subFg?: string;
   border?: string;
+  keyBadge?: string | null;
   alpha?: number;
 }
 
+export type BevelBtnShape = "chamfer" | "pill" | "dome";
+
 export interface BevelBtnOpts {
+  shape?: BevelBtnShape;
   bg?: string;
   accent?: string;
   fg?: string;
   subFg?: string;
   subLabel?: string | null;
+  keyBadge?: string | null;
   depth?: number;
   active?: boolean;
   disabled?: boolean;
@@ -61,6 +66,7 @@ export interface BevelPanelOpts {
   bg?: string;
   border?: string;
   accentBar?: string;
+  cut?: number;
   shadow?: boolean;
   alpha?: number;
 }

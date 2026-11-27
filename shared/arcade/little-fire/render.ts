@@ -1800,56 +1800,61 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Claim Edge Event, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
     const ev = s.nearbyEdgeEvent;
     const npc = s.nearbyNpc;
+    const kbE = s.inputMode === "pointer" ? "E" : null;
     if (ev) {
       const fb = s.feedButtonRect();
-      this.bevelButton(fb, `CLAIM ${ev.rewardLabel}${s.inputMode === "pointer" ? " (E)" : ""}`, {
-        bg: "#1b2842",
+      this.bevelButton(fb, `CLAIM ${ev.rewardLabel}`, {
+        shape: "chamfer",
+        bg: "#265a7a",
         accent: ev.accent,
         fg: "#fff2a0",
+        keyBadge: kbE,
         pulse: ((s.t >> 4) & 1) === 1,
-        depth: 2,
+        depth: 3,
       });
     } else if (npc) {
       const fb = s.feedButtonRect();
       const act = s.npcActionState(npc);
       const shortUpgrade = npc.upgradeLabel.split(" (")[0];
-      const eSuffix = s.inputMode === "pointer" ? " (E)" : "";
       const label =
         act.mode === "full"
           ? `${npc.name}: MAXED`
           : act.mode === "topup"
-            ? `TOP UP ${npc.name} (${act.cost}W)${eSuffix}`
-            : `${shortUpgrade} (${act.cost}W)${eSuffix}`;
+            ? `TOP UP ${npc.name} (${act.cost}W)`
+            : `${shortUpgrade} (${act.cost}W)`;
       this.bevelButton(fb, label, {
-        bg: act.mode === "need" || act.mode === "full" ? "#151c2e" : "#1d2a44",
+        shape: "chamfer",
+        bg: act.mode === "need" || act.mode === "full" ? "#222a3d" : "#255372",
         accent: act.mode === "need" || act.mode === "full" ? "#5b6b82" : npc.accent,
         fg: act.mode === "need" || act.mode === "full" ? "#8b98bc" : "#fff2a0",
+        keyBadge: act.mode === "need" || act.mode === "full" ? null : kbE,
         disabled: act.mode === "need",
-        depth: 2,
+        depth: 3,
       });
     } else if (s.canFeedFire) {
       const fb = s.feedButtonRect();
       const label = !s.fire.lit
-        ? s.inputMode === "pointer" ? "LIGHT FIRE (E)" : "TAP: LIGHT FIRE"
-        : s.inputMode === "pointer" ? "FEED FIRE +1 WOOD (E)" : "TAP: FEED FIRE";
-      this.bevelButton(fb, label, { bg: "#2b1d14", accent: "#ffb347", fg: "#fff2a0", depth: 2 });
+        ? s.inputMode === "pointer" ? "LIGHT FIRE" : "TAP: LIGHT FIRE"
+        : s.inputMode === "pointer" ? "FEED FIRE +1W" : "TAP: FEED FIRE";
+      this.bevelButton(fb, label, { shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
     } else if (s.canPlaceTorch) {
       const fb = s.feedButtonRect();
-      const label = s.inputMode === "pointer" ? "PLACE TORCH (2W) (E)" : "PLACE TORCH (2W)";
-      this.bevelButton(fb, label, { bg: "#231e16", accent: "#ffb347", fg: "#fff2a0", depth: 2 });
+      this.bevelButton(fb, "PLACE TORCH (2W)", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
     }
 
-    // On-screen action button (Chop / Attack)
+    // On-screen action arcade dome (Chop / Attack)
     const ab = s.actionButtonRect();
     const spec = HERO_SPECS[s.heroClass];
     const target = s.findActionTarget();
     const actLabel = target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
     this.bevelButton(ab, actLabel, {
-      bg: "#162138",
-      accent: spec.accent,
-      fg: spec.accent,
+      shape: "dome",
+      bg: target?.kind === "enemy" ? "#8c2c3c" : "#245874",
+      accent: target?.kind === "enemy" ? "#ff7a8a" : spec.accent,
+      fg: "#ffffff",
       subLabel: s.inputMode === "pointer" ? "SPC" : "TAP",
-      subFg: "#c7e4ff",
+      subFg: "#d8f2ff",
+      active: s.hero.swingTimer > 0,
       depth: 3,
     });
   }
@@ -2104,11 +2109,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     const sb = s.startButtonRect();
-    const startText = s.inputMode === "pointer" ? "SPARK THE FIRE (SPACE)" : "TAP TO SPARK THE FIRE";
-    this.bevelButton(sb, startText, {
-      bg: "#2b1d14",
+    const pointer = s.inputMode === "pointer";
+    this.bevelButton(sb, pointer ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE", {
+      shape: "chamfer",
+      bg: "#8c4418",
       accent: "#ffb347",
       fg: "#fff2a0",
+      keyBadge: pointer ? "SPC" : null,
       pulse: ((s.t >> 4) & 1) === 1,
       depth: 3,
     });
@@ -2127,7 +2134,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const midY = (f.top.y + f.bottom.y) / 2;
     const y = Math.round(midY - h / 2);
 
-    this.bevelPanel({ x, y, w, h }, { bg: "#121829", border: "#ff4d6d", accentBar: "#ff4d6d" });
+    this.bevelPanel({ x, y, w, h }, { bg: "#121829", border: "#ff4d6d", accentBar: "#ff4d6d", cut: 2 });
 
     this.textC("THE FIRE FADED", f.content.cx, y + 10, "#ff4d6d", 2);
     this.textC(PixelPainter.clip(s.bannerText, 32), f.content.cx, y + 28, "#ffb347");
@@ -2137,8 +2144,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     this.bevelButton(
       { x: Math.round(f.content.cx - 58), y: y + 83, w: 116, h: 16 },
-      s.inputMode === "pointer" ? "SPACE OR CLICK RETRY" : "TAP TO TRY AGAIN",
-      { bg: "#2e1624", accent: "#ff4d6d", fg: "#ffffff", pulse: ((s.t >> 4) & 1) === 1, depth: 2 },
+      s.inputMode === "pointer" ? "CLICK RETRY" : "TAP TO TRY AGAIN",
+      { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
     );
   }
 }

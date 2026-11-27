@@ -1728,11 +1728,12 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
   private button(r: Rect, label: string, on = false): void {
     this.bevelButton(r, label, {
-      bg: on ? HOVER : BTN,
+      shape: "pill",
+      bg: on ? HOVER : "#36466b",
       fg: on ? INK : TEXT,
-      accent: on ? "#fff2a0" : "#5a6380",
+      accent: on ? "#fff2a0" : "#7088b8",
       active: on,
-      depth: 1,
+      depth: r.h <= 11 ? 1 : 2,
     });
   }
 

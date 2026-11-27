@@ -50,8 +50,9 @@ describe("arcade shared kits", () => {
     expect(shadeHex("invalid", 0.5)).toBe("invalid");
   });
 
-  it("bevelButton and bevelPanel emit multi-layer 3D bevels and handle disabled/pressed states", () => {
+  it("bevelButton and bevelPanel emit multi-layer 3D bevels across chamfer, pill, and dome shapes", () => {
     const rects: { y: number; h: number; c: string }[] = [];
+    const circles: { cx: number; cy: number; r: number; c: string; stroke?: boolean }[] = [];
     const spyBackend: PixelBackend<unknown, number> = {
       ...noopBackend,
       createSurface(w, h) {
@@ -59,25 +60,32 @@ describe("arcade shared kits", () => {
         return {
           ...base,
           drawRect(_x, y, _w, rh, c) { rects.push({ y, h: rh, c }); },
+          drawCircle(cx, cy, r, c, _a, stroke) { circles.push({ cx, cy, r, c, stroke }); },
         };
       },
     };
     class ProbePainter extends PixelPainter<unknown, number> {
       draw() {
-        this.bevelPanel({ x: 10, y: 10, w: 80, h: 40 }, { bg: "#1a2844", border: "#4cc9f0", accentBar: "#4cc9f0" });
-        this.bevelButton({ x: 14, y: 60, w: 60, h: 18 }, "PLAY", { bg: "#203860", accent: "#ffb347", subLabel: "GO" });
+        this.bevelPanel({ x: 10, y: 10, w: 80, h: 40 }, { bg: "#1a2844", border: "#4cc9f0", accentBar: "#4cc9f0", cut: 2 });
+        this.bevelButton({ x: 14, y: 60, w: 72, h: 20 }, "PLAY", { shape: "chamfer", bg: "#205070", accent: "#ffb347", subLabel: "GO", keyBadge: "E" });
         this.bevelButton({ x: 14, y: 84, w: 60, h: 14 }, "LOCKED", { disabled: true });
-        this.bevelButton({ x: 14, y: 102, w: 60, h: 16 }, "ON", { active: true });
+        this.bevelButton({ x: 14, y: 102, w: 60, h: 16 }, "ON", { shape: "pill", active: true });
+        this.bevelButton({ x: 14, y: 122, w: 36, h: 36 }, "CHOP", { shape: "dome", bg: "#245874", accent: "#52d1f7" });
         return this.snapshot();
       }
     }
-    const p = new ProbePainter(spyBackend, 120, 140);
+    const p = new ProbePainter(spyBackend, 120, 170);
     p.draw();
-    expect(rects.length).toBeGreaterThan(12);
-    // Shaded bottom lip color for "#203860" is shadeHex("#203860", 0.42) -> "#0d1728"
-    expect(rects.some((r) => r.c === shadeHex("#203860", 0.42))).toBe(true);
-    // Disabled button renders muted slate face "#1e2536"
-    expect(rects.some((r) => r.c === "#1e2536")).toBe(true);
+    expect(rects.length).toBeGreaterThan(20);
+    // Shaded bottom skirt color for "#205070" is shadeHex("#205070", 0.58)
+    expect(rects.some((r) => r.c === shadeHex("#205070", 0.58))).toBe(true);
+    // Embedded keycap badge uses bright ivory "#eef3fc"
+    expect(rects.some((r) => r.c === "#eef3fc")).toBe(true);
+    // Disabled button renders muted slate face "#222a3d"
+    expect(rects.some((r) => r.c === "#222a3d")).toBe(true);
+    // Dome button draws circular cap + coloured skirt circles
+    expect(circles.some((c) => c.c === "#245874")).toBe(true);
+    expect(circles.some((c) => c.c === shadeHex("#245874", 0.58))).toBe(true);
   });
 
   it("fnv1a and seedFromProjects are deterministic", () => {
