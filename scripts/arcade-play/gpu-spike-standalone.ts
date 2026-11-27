@@ -53,6 +53,7 @@ if (!gl) {
   };
   const bg = (): [number, number, number] => [scene.fogR, scene.fogG, scene.fogB];
   let ren = makeLitRenderer(gl, camU(), rig, bg());
+  ren.setSize(W, H);
   const viewDims = (): { vw: number; vh: number } => {
     // Native-driven size wins (injected by the screen from the container's
     // onLayout, like the games); otherwise fall back to the viewport.
@@ -69,6 +70,7 @@ if (!gl) {
     staticSoup = bakeShaderSoup(scene);
     rig = litRigFromScene(scene);
     ren = makeLitRenderer(gl, camU(), rig, bg());
+    ren.setSize(W, H);
     canvas.width = W; canvas.height = H;
     canvas.style.aspectRatio = `${W}/${H}`;
   };
@@ -110,7 +112,7 @@ if (!gl) {
       stats.textContent =
         `gpu-spike ${W}×${H} · static ${staticSoup.triCount} + walker ${walk.triCount} tris · ` +
         `frame ${ema.toFixed(2)} ms (bake + upload + 2 draws, device GPU)\n` +
-        `view ${Math.round(vw)}×${Math.round(vh)}`;
+        `view ${Math.round(vw)}×${Math.round(vh)} · db ${gl.drawingBufferWidth}×${gl.drawingBufferHeight}`;
     }
     requestAnimationFrame(frame);
   };

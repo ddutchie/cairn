@@ -222,6 +222,8 @@ export interface LitRenderer {
   upload(soup: { pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array }): void;
   /** Draw the currently uploaded soup. */
   draw(count: number): void;
+  /** Sync the GL viewport to a canvas resize (a stale viewport squashes). */
+  setSize(w: number, h: number): void;
 }
 
 export function makeLitRenderer(
@@ -271,6 +273,7 @@ export function makeLitRenderer(
     locs[name] = gl.getAttribLocation(prog, name);
     gl.enableVertexAttribArray(locs[name]);
   }
+  const size = { w: 0, h: 0 };
   const up = (name: string, data: Float32Array): void => {
     gl.bindBuffer(gl.ARRAY_BUFFER, bufs[name]);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
@@ -278,6 +281,9 @@ export function makeLitRenderer(
   };
   return {
     clear(): void {
+      // Viewport follows the canvas: a resize reallocates the drawing buffer
+      // but leaves this GL state stale, which squashes the picture.
+      gl.viewport(0, 0, size.w, size.h);
       gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     },
@@ -289,6 +295,10 @@ export function makeLitRenderer(
     },
     draw(count: number): void {
       gl.drawArrays(gl.TRIANGLES, 0, count * 3);
+    },
+    setSize(w: number, h: number): void {
+      size.w = w;
+      size.h = h;
     },
   };
 }
