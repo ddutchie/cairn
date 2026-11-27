@@ -66,7 +66,7 @@ const SCENARIOS: Record<string, Scenario> = {
       if (best && i % 3 === 0) sim.performAction(best.x, best.y);
     },
     describe(sim: any): string {
-      return `day ${sim.day} ${sim.phase} · foes ${sim.enemies.length} · torches ${sim.torches.length} · weather ${sim.weather}`;
+      return `day ${sim.day} ${sim.phase} · foes ${sim.enemies.length} · torches ${sim.torches.length} · scorches ${sim.scorches.length} · weather ${sim.weather}`;
     },
   },
 };

@@ -1415,7 +1415,7 @@ export class Framebuffer3D {
     out.sr = 0;
     out.sg = 0;
     out.sb = 0;
-    if (spec > 0 && shin > 0) {
+    if (spec > 0 && shin > 0 && sunF > 0) {
       let vx = cam.ex - mx, vy = cam.ey - my, vz = cam.ez - mz;
       const vl = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1;
       const hx = L.sunDirX + vx / vl, hy = L.sunDirY + vy / vl, hz = L.sunDirZ + vz / vl;

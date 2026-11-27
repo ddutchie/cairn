@@ -171,23 +171,24 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
   for (let i = 0; i < kit.parts.length; i++) {
     const { r, t } = xf[i];
     const tris = kit.parts[i].mesh.tris;
+    // Per-part (not per-tri): one closure per limb instead of one per facet.
+    const w = (vx: number, vy: number, vz: number, o: number[], j: number) => {
+      const mx = r[0] * vx + r[1] * vy + r[2] * vz + t[0];
+      const my = r[3] * vx + r[4] * vy + r[5] * vz + t[1];
+      const mz = r[6] * vx + r[7] * vy + r[8] * vz + t[2];
+      if (tilted) {
+        const az = mz - pz;
+        o[j] = m00 * mx + m01 * my + m02 * az + x;
+        o[j + 1] = m10 * mx + m11 * my + m12 * az + y;
+        o[j + 2] = m20 * mx + m21 * my + m22 * az + z + pz;
+      } else {
+        o[j] = mx * c - my * s + x;
+        o[j + 1] = mx * s + my * c + y;
+        o[j + 2] = mz + z;
+      }
+    };
     for (let k = 0; k < tris.length; k++) {
       const tr = tris[k];
-      const w = (vx: number, vy: number, vz: number, o: number[], j: number) => {
-        const mx = r[0] * vx + r[1] * vy + r[2] * vz + t[0];
-        const my = r[3] * vx + r[4] * vy + r[5] * vz + t[1];
-        const mz = r[6] * vx + r[7] * vy + r[8] * vz + t[2];
-        if (tilted) {
-          const az = mz - pz;
-          o[j] = m00 * mx + m01 * my + m02 * az + x;
-          o[j + 1] = m10 * mx + m11 * my + m12 * az + y;
-          o[j + 2] = m20 * mx + m21 * my + m22 * az + z + pz;
-        } else {
-          o[j] = mx * c - my * s + x;
-          o[j + 1] = mx * s + my * c + y;
-          o[j + 2] = mz + z;
-        }
-      };
       w(tr.ax, tr.ay, tr.az, V, 0);
       w(tr.bx, tr.by, tr.bz, V, 3);
       w(tr.cx, tr.cy, tr.cz, V, 6);
