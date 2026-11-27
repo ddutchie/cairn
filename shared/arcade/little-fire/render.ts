@@ -1423,12 +1423,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.weather.draw(fb, 0.28 + 0.72 * s.daylight, wxLights);
     this.fireflies.draw(fb, cam, this.heightFn, zHero === "hollow" ? 96 : 190, 255, zHero === "hollow" ? 215 : 115);
     prof?.end("fx");
+    // Blit 3D framebuffer to full canvas (GPU post replaces applyPost on capable backends)
     prof?.begin("post");
-    this.applyPost();
-    prof?.end("post");
-    // Blit 3D Framebuffer to full canvas
-    prof?.begin("blit");
-    this.blitFB(fb);
+    if (this.tryGpuPost()) {
+      prof?.end("post");
+    } else {
+      this.applyPost();
+      prof?.end("post");
+      prof?.begin("blit");
+      this.blitFB(fb);
+    }
 
     this.drawWaterGlints(cam);
     this.drawParticleFx(cam);
@@ -1555,10 +1559,44 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   private applyPost(): void {
-    const s = this.sim, fb = this.fb;
+    const fb = this.fb;
+    this.post.apply(fb, this.postSettings());
+  }
+
+  /** The exact settings the CPU post stage uses; the GPU path mirrors them. */
+  private postSettings(): { bloom: number; vignette: number; grain: number; seed: number } {
+    const s = this.sim;
     const dark = 1 - s.daylight;
     const fx = arcadeFx();
-    this.post.apply(fb, { bloom: fx.bloom ? 0.38 + 0.34 * dark : 0, vignette: vignetteFor(s.calm ? 0.9 : 1.1), grain: s.calm || !fx.grain ? 0 : 180, seed: s.t >> 1 });
+    return { bloom: fx.bloom ? 0.38 + 0.34 * dark : 0, vignette: vignetteFor(s.calm ? 0.9 : 1.1), grain: s.calm || !fx.grain ? 0 : 180, seed: s.t >> 1 };
+  }
+
+  /**
+   * GPU post (mobile Skia): blit the raw framebuffer, then let the backend do
+   * bloom/vignette/grain. Any failure (or a backend without the hook) falls
+   * back to the CPU path, which re-blits over the raw frame. The outcome is
+   * latched per toggle so a broken backend costs one frame, not every frame.
+   */
+  private gpuPostFailed = false;
+  private gpuPostSeen = false;
+  private tryGpuPost(): boolean {
+    const fx = arcadeFx();
+    if (!fx.gpuPost || !this.backend.postProcess) {
+      this.gpuPostSeen = fx.gpuPost;
+      return false;
+    }
+    if (this.gpuPostFailed && this.gpuPostSeen === fx.gpuPost) return false;
+    this.gpuPostSeen = fx.gpuPost;
+    try {
+      this.blitFB(this.fb);
+      const st = this.postSettings();
+      const handled = this.backend.postProcess(this.surface, { bloom: st.bloom, vignette: st.vignette, grain: st.grain, seed: st.seed });
+      if (!handled) this.gpuPostFailed = true;
+      return handled;
+    } catch {
+      this.gpuPostFailed = true;
+      return false;
+    }
   }
 
   /** Per-tri grade + valley mist for this frame (before clearSky, which grades the sky too). */

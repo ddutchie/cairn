@@ -1,9 +1,10 @@
 /**
  * Player-facing visual effect switches for the 3D arcade games (vignette,
- * bloom, film grain, weather). Hosts load the saved choice at start-up and
- * call `setArcadeFx`; renderers read `arcadeFx()` each frame, so a change
- * applies at once without restarting a run. Pure TypeScript, no storage:
- * desktop keeps it in `storage`, mobile in its meta table.
+ * bloom, film grain, weather, frame rate, GPU post). Hosts load the saved
+ * choice at start-up and call `setArcadeFx`; renderers read `arcadeFx()` each
+ * frame, so a change applies at once without restarting a run. Pure
+ * TypeScript, no storage: desktop keeps it in `storage`, mobile in its meta
+ * table.
  */
 
 export type VignetteLevel = "off" | "soft" | "strong";
@@ -13,9 +14,13 @@ export interface ArcadeFx {
   bloom: boolean;
   grain: boolean;
   weather: boolean;
+  /** 30 fps render cap (sim still steps at 60 Hz): stopgap for hot scenes. */
+  lowFps: boolean;
+  /** Run bloom/vignette/grain on the GPU (Skia) instead of the CPU rasterizer. */
+  gpuPost: boolean;
 }
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, lowFps: false, gpuPost: true };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -45,6 +50,8 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
     bloom: typeof o.bloom === "boolean" ? o.bloom : DEFAULT_ARCADE_FX.bloom,
     grain: typeof o.grain === "boolean" ? o.grain : DEFAULT_ARCADE_FX.grain,
     weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
+    lowFps: typeof o.lowFps === "boolean" ? o.lowFps : DEFAULT_ARCADE_FX.lowFps,
+    gpuPost: typeof o.gpuPost === "boolean" ? o.gpuPost : DEFAULT_ARCADE_FX.gpuPost,
   };
 }
 

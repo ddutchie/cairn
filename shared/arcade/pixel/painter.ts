@@ -53,6 +53,22 @@ export interface PixelBackend<Img = unknown, Frame = unknown> {
   createSurface(width: number, height: number): PixelSurface<Img, Frame>;
   makeImage(w: number, h: number, rgba: Uint8Array): Img;
   makeAtlas(m: Model): AtlasHandle<Img>;
+  /**
+   * Optional GPU post stage (mobile Skia): the renderer blits the raw 3D
+   * framebuffer first, then the backend applies bloom/vignette/grain on the
+   * GPU. Return true when handled; false (or throw) falls back to the CPU
+   * `PostFx` path. Backends without this (Canvas2D, bench) always use CPU.
+   */
+  postProcess?(surface: PixelSurface<Img, Frame>, opts: GpuPostOpts): boolean;
+}
+
+/** Post settings for the GPU path; mirrors `PostSettings` (post.ts). */
+export interface GpuPostOpts {
+  bloom: number;
+  vignette: number;
+  /** 0 = off, otherwise the grain dot count (CPU parity). */
+  grain: number;
+  seed: number;
 }
 
 export abstract class PixelPainter<Img = unknown, Frame = unknown> {

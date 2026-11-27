@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
+import { arcadeFx, setArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { dropHop, fireLightAtten, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { buildFirePitMesh } from "@cairn/shared/arcade/little-fire/models";
@@ -221,6 +222,28 @@ describe("LittleFireSim", () => {
     renderer.resize(320, 320);
     expect(sim.W).toBe(320);
     expect(renderer.draw()).toBe(3);
+  });
+
+  it("falls back to CPU post when the GPU hook throws (and latches after one try)", () => {
+    const backend = makeNoopBackend();
+    let calls = 0;
+    (backend as Record<string, unknown>).postProcess = () => {
+      calls++;
+      throw new Error("no gpu here");
+    };
+    const prev = arcadeFx();
+    setArcadeFx({ gpuPost: true });
+    try {
+      const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
+      const renderer = new LittleFireRenderer(backend, sim);
+      sim.startGame("magic");
+      for (let i = 0; i < 30; i++) sim.step();
+      expect(renderer.draw()).toBe(1);
+      expect(renderer.draw()).toBe(2);
+      expect(calls).toBe(1);
+    } finally {
+      setArcadeFx({ gpuPost: prev.gpuPost });
+    }
   });
 
   it("caps particles and tags embers, smoke, fireflies and leaves by kind", () => {
