@@ -27,7 +27,7 @@ import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/
 import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
 import { decorRadius } from "./decor";
-import { buildRig, Debris, drawRig, hoverPose, humanoidPose, quadrupedPose, type HumanoidSlots, type PartSpec, type QuadrupedSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
+import { buildRig, Debris, drawRig, hoverPose, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, QUAD_PARTS, QUAD_SLOTS, quadrupedPose, type HumanoidSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -87,27 +87,11 @@ function buildTorchMesh(): Mesh3D {
   return mesh;
 }
 
-/** Wolf parts: body root, four legs hanging from the body, head and tail off it. */
-const QUAD_PARTS: PartSpec[] = [
-  { name: "body", parent: -1, pivot: "bottom" },
-  { name: "legFL", parent: 0, pivot: "top" },
-  { name: "legFR", parent: 0, pivot: "top" },
-  { name: "legBL", parent: 0, pivot: "top" },
-  { name: "legBR", parent: 0, pivot: "top" },
-  { name: "head", parent: 0, pivot: "bottom" },
-  { name: "tail", parent: 0, pivot: "bottom" },
-];
-const QUAD_SLOTS: QuadrupedSlots = { body: 0, legFL: 1, legFR: 2, legBL: 3, legBR: 4, head: 5, tail: 6 };
-
 const HERO_PARTS = [
-  { name: "torso", parent: -1, pivot: "bottom" as const },
-  { name: "legL", parent: -1, pivot: "top" as const },
-  { name: "legR", parent: -1, pivot: "top" as const },
-  { name: "head", parent: 0, pivot: "bottom" as const },
-  { name: "armL", parent: 0, pivot: "top" as const },
+  ...HUMANOID_PARTS.slice(0, 5),
   { name: "armR", parent: 0, pivot: { top: 13 } },
 ];
-const HERO_SLOTS: Partial<HumanoidSlots> = { torso: 0, legL: 1, legR: 2, head: 3, armL: 4, armR: 5 };
+const HERO_SLOTS: Partial<HumanoidSlots> = HUMANOID_SLOTS;
 
 /** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
 export function treeWind(weather: "clear" | "breeze" | "squall"): number {
@@ -175,7 +159,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private wet = 0;
   private lastCam: Cam3D | null = null;
   private readonly heroMeshes = new Map<string, Mesh3D>();
-  private readonly npcMeshes = new Map<string, Mesh3D>();
+  private readonly npcRigs = new Map<string, RigKit>();
   private readonly foeMeshes = new Map<FoeKind, Mesh3D>();
   private readonly logMesh: Mesh3D;
   private readonly pitUnlit: Mesh3D;
@@ -342,14 +326,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return r;
   }
 
-  private getNpcMesh(role: NpcRole, accent: string): Mesh3D {
+  private getNpcRig(role: NpcRole, accent: string): RigKit {
     const key = `${role}:${accent}`;
-    let m = this.npcMeshes.get(key);
-    if (!m) {
-      m = meshFromModel(npcModel(role, accent), 1.35, 1.35, true);
-      this.npcMeshes.set(key, m);
+    let kit = this.npcRigs.get(key);
+    if (!kit) {
+      // Prop held at (x=8, y=3, z=4..12) rides with armR; boots z<4, cloak arms at x<=2 or x>=8.
+      kit = buildRig(npcModel(role, accent), HUMANOID_PARTS, (x, _y, z) => {
+        if (x >= 8 && z >= 4 && z <= 12) return 5;
+        if (z < 4) return x < 5 ? 1 : 2;
+        if (z >= 10) return 3;
+        if (x <= 2) return 4;
+        return 0;
+      }, 1.35);
+      this.npcRigs.set(key, kit);
     }
-    return m;
+    return kit;
   }
 
   private getFoeMesh(kind: FoeKind): Mesh3D {
@@ -566,6 +557,61 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const wt = s.calm ? 0 : s.t * 0.08;
     const bakeData = baked.data, bakeCorner = baked.corner, bakePuddles = baked.puddles;
 
+    const drawWaterCell = (
+      qx: number, qy: number, step: number, ry: number, hw: number,
+      br: number, bg: number, bb: number,
+    ): void => {
+      const wz = -1.5;
+      const cmx = qx + step * 0.5, cmy = qy + step * 0.5;
+      if (hasLights) {
+        const rnx = Math.sin(wt + cmx * 0.055 + cmy * 0.03) * 0.13 + Math.cos(wt * 1.4 - cmx * 0.09 + cmy * 0.07) * 0.07;
+        const rny = Math.cos(wt * 0.9 + cmy * 0.06 - cmx * 0.035) * 0.13 + Math.sin(wt * 1.3 + cmx * 0.08 + cmy * 0.05) * 0.06;
+        const rnz = 1 - 0.5 * (rnx * rnx + rny * rny);
+        fb.litAt(cam, rnx, rny, rnz, cmx, cmy, wz, L, 8, 1.15, 10);
+      } else { L.lr = 1; L.lg = 1; L.lb = 1; L.sr = L.sg = L.sb = 0; }
+      const vdx = cam.ex - cmx, vdy = cam.ey - cmy, vdz = cam.ez - wz;
+      const vz = clamp(vdz / (Math.sqrt(vdx * vdx + vdy * vdy + vdz * vdz) || 1), 0, 1);
+      const fres = 1 - vz;
+      const fkBase = 0.08 + 0.34 * fres * fres;
+      const fkFoam = fkBase * 0.2;
+      const fR0 = br + (255 - br) * 0.78, fG0 = bg + (255 - bg) * 0.78, fB0 = bb + (255 - bb) * 0.78;
+      const foamR = Math.round(fR0 + (hSkyR - fR0) * fkFoam);
+      const foamG = Math.round(fG0 + (hSkyG - fG0) * fkFoam);
+      const foamB = Math.round(fB0 + (hSkyB - fB0) * fkFoam);
+      const watR = Math.round(br + (hSkyR - br) * fkBase);
+      const watG = Math.round(bg + (hSkyG - bg) * fkBase);
+      const watB = Math.round(bb + (hSkyB - bb) * fkBase);
+      const fineWater = step === FINE && (cmx - cx) ** 2 + (cmy - cy) ** 2 < 95 * 95;
+      if (!fineWater) {
+        const wave = Math.sin(s.t * 0.08 + cmx * 0.05 + cmy * 0.08);
+        const foam = Math.abs(Math.abs(cmy - ry) - hw * 0.45) < 4.5 || wave > 0.72;
+        const r = foam ? foamR : watR, g = foam ? foamG : watG, b = foam ? foamB : watB;
+        fb.drawTri(cam, qx, qy, wz, qx + step, qy, wz, qx + step, qy + step, wz, r, g, b, false, L);
+        fb.drawTri(cam, qx, qy, wz, qx + step, qy + step, wz, qx, qy + step, wz, (r * 0.94) | 0, (g * 0.96) | 0, b, false, L);
+        return;
+      }
+      const sub = step * 0.5;
+      for (let sy = 0; sy < 2; sy++) {
+        const y = qy + sy * sub, smy = y + sub * 0.5;
+        const edgeFoam = Math.abs(Math.abs(smy - ry) - hw * 0.8) < 2.6;
+        for (let sx = 0; sx < 2; sx++) {
+          const x = qx + sx * sub, smx = x + sub * 0.5;
+          const wave = Math.sin(wt * 1.15 + smx * 0.11 + smy * 0.14);
+          let r: number, g: number, b: number;
+          if (edgeFoam || wave > 0.72) {
+            r = foamR; g = foamG; b = foamB;
+          } else {
+            const sh = (wave * 7) | 0;
+            r = clamp(watR + (sh >> 1), 0, 255);
+            g = clamp(watG + sh, 0, 255);
+            b = clamp(watB + sh, 0, 255);
+          }
+          fb.drawTri(cam, x, y, wz, x + sub, y, wz, x + sub, y + sub, wz, r, g, b, false, L);
+          fb.drawTri(cam, x, y, wz, x + sub, y + sub, wz, x, y + sub, wz, (r * 0.94) | 0, (g * 0.96) | 0, b, false, L);
+        }
+      }
+    };
+
     const drawQuad = (
       qx: number, qy: number, step: number,
       z00: number, z10: number, z01: number, z11: number,
@@ -582,29 +628,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
 
       if (rd < hw) {
-        if (bi < 0) { br = 74; bg = 138; bb = 158; }
-        const wz = -1.5;
-        const wave = Math.sin(s.t * 0.08 + mx * 0.05 + my * 0.08);
-        const foam = Math.abs(rd - hw * 0.45) < 4.5 || wave > 0.72;
-        const fR = Math.round(br + (255 - br) * 0.78);
-        const fG = Math.round(bg + (255 - bg) * 0.78);
-        const fB = Math.round(bb + (255 - bb) * 0.78);
-        const vdx = cam.ex - mx, vdy = cam.ey - my, vdz = cam.ez - wz;
-        const vz = clamp(vdz / (Math.sqrt(vdx * vdx + vdy * vdy + vdz * vdz) || 1), 0, 1);
-        const fres = 1 - vz;
-        const fk = (0.08 + 0.34 * fres * fres) * (foam ? 0.2 : 1);
-        const r0 = foam ? fR : br, g0 = foam ? fG : bg, b0 = foam ? fB : bb;
-        const r = Math.round(r0 + (hSkyR - r0) * fk);
-        const g = Math.round(g0 + (hSkyG - g0) * fk);
-        const b = Math.round(b0 + (hSkyB - b0) * fk);
-        if (hasLights) {
-          const rnx = Math.sin(wt + mx * 0.055 + my * 0.03) * 0.13 + Math.cos(wt * 1.4 - mx * 0.09 + my * 0.07) * 0.07;
-          const rny = Math.cos(wt * 0.9 + my * 0.06 - mx * 0.035) * 0.13 + Math.sin(wt * 1.3 + mx * 0.08 + my * 0.05) * 0.06;
-          const rnz = 1 - 0.5 * (rnx * rnx + rny * rny);
-          fb.litAt(cam, rnx, rny, rnz, mx, my, wz, L, 8, 1.15, 10);
-        } else { L.lr = 1; L.lg = 1; L.lb = 1; L.sr = L.sg = L.sb = 0; }
-        fb.drawTri(cam, qx, qy, wz, qx + step, qy, wz, qx + step, qy + step, wz, r, g, b, false, L);
-        fb.drawTri(cam, qx, qy, wz, qx + step, qy + step, wz, qx, qy + step, wz, Math.round(r * 0.94), Math.round(g * 0.96), b, false, L);
+        drawWaterCell(qx, qy, step, ry, hw, bi < 0 ? 74 : br, bi < 0 ? 138 : bg, bi < 0 ? 158 : bb);
         return;
       }
 
@@ -899,9 +923,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // Log seat / anvil / crate beside the NPC
       fb.drawMesh(cam, this.logMesh, n.fireX - (n.x - n.fireX) * 0.6, n.fireY + 12, n.fireZ + 1, 0.8, 1.35, 1);
 
-      // The Wanderer NPC (facing their fire or the hero)
-      const bob = Math.abs(Math.sin(s.t * 0.05 + n.x)) * 0.7;
-      fb.drawMesh(cam, this.getNpcMesh(n.id, n.accent), n.x, n.y, n.z + bob, -n.yaw + Math.PI, 1, 1.1);
+      // The Wanderer NPC (facing their fire or the hero), jointed with greeting wave nearby.
+      const npcKit = this.getNpcRig(n.id, n.accent);
+      const nearHero = (n.x - s.hero.x) ** 2 + (n.y - s.hero.y) ** 2 < 95 * 95;
+      const npcPose = humanoidPose(npcKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + n.x, 0, -1, 0);
+      if (nearHero && !s.calm) {
+        npcPose.parts[4].pitch = -1.15 + Math.sin(s.t * 0.16 + n.x) * 0.35;
+        npcPose.parts[4].roll = -0.35;
+        npcPose.parts[3].yaw = Math.sin(s.t * 0.09 + n.x) * 0.22;
+      } else {
+        npcPose.parts[0].pitch = Math.sin(s.t * 0.05 + n.x) * 0.04;
+      }
+      drawRig(fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
 
       // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
       const bx = n.fireX - 20, by = n.fireY + 10; // back-left of the fire, clear of the name label

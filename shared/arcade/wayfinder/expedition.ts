@@ -133,6 +133,8 @@ export interface Expedition {
   links: { isle: number; title: string }[];
   /** The two trails offered at a fork. */
   routes: [Route, Route] | null;
+  /** Which branch of the fork was taken: `-1` left (A), `1` right (B), or `0` before/without a fork. */
+  forkChoice: -1 | 0 | 1;
   /** Linked islands to chart when the island is cleared. */
   charts: number[];
   project: { name: string; accent: string } | null;

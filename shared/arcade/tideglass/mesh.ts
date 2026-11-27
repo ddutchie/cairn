@@ -170,9 +170,9 @@ function wall(out: ChunkBuilder, a: P, b: P, aLow: number, bLow: number): void {
 }
 
 /** Angular steps per turn of the shelf, and round the summit. */
-const STEPS = 108;
-const SUMMIT_STEPS = 72;
-const RINGS = [0, 0.18, 0.4, 0.6, 0.78, 0.92, 1];
+const STEPS = 140;
+const SUMMIT_STEPS = 96;
+const RINGS = [0, 0.14, 0.29, 0.44, 0.59, 0.74, 0.88, 1];
 
 function buildSummit(island: Island, out: Chunk[]): void {
   const chunk = new ChunkBuilder();

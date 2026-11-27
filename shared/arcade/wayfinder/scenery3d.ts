@@ -34,7 +34,7 @@ export function buildScenery(biome: BiomeName, seed: number): ScenerySet {
   const r = (a: number, b: number) => a + rand() * (b - a);
   const many = (f: (lp: LowPoly, i: number) => void): Mesh3D[] =>
     Array.from({ length: VARIANTS }, (_, i) => {
-      const lp = new LowPoly(rand);
+      const lp = new LowPoly(rand, true);
       f(lp, i);
       return lp.build();
     });

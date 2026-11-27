@@ -155,15 +155,18 @@ describe("Wayfinder island expeditions", () => {
     if (a && b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(4);
     else expect(Boolean(a)).not.toBe(Boolean(b));
     // Internals under test: the shaped trail and the point/heading lookup.
-    const inner = stage as unknown as { trail: { x: number[]; y: number[]; z: number[] }; along(s: number): { x: number; y: number; dx: number; dy: number }; bake: { tlen: Float32Array; stepLen: number } };
-    const tr = inner.trail;
+    const inner = stage as unknown as { trails: { x: number[]; y: number[]; z: number[] }[]; along(s: number, branch?: -1 | 0 | 1): { x: number; y: number; dx: number; dy: number }; bake: { tlen: Float32Array; stepLen: number } };
+    const tr = inner.trails[0];
     for (let i = 1; i < tr.z.length; i++) expect(tr.z[i]).toBeGreaterThanOrEqual(tr.z[i - 1]);
     for (let i = 0; i < tr.x.length; i++) expect(sim.E[Math.round(tr.y[i]) * WD + Math.round(tr.x[i])]).toBeGreaterThan(0);
-    // Level across its width at every station.
-    for (let k = 0; k < exp.deck.length; k++) {
-      const p = inner.along(k * inner.bake.stepLen), w = 8;
-      const l = stage.groundAt(p.x - p.dy * w, p.y + p.dx * w), r = stage.groundAt(p.x + p.dy * w, p.y - p.dx * w);
-      expect(Math.abs(l - r)).toBeLessThan(0.5);
+    // Level across its width at every station along walkable branches.
+    const branches: (-1 | 0 | 1)[] = exp.routes ? [-1, 1] : [0];
+    for (const br of branches) {
+      for (let k = 0; k < exp.deck.length; k++) {
+        const p = inner.along(k * inner.bake.stepLen, br), w = 8;
+        const l = stage.groundAt(p.x - p.dy * w, p.y + p.dx * w), r = stage.groundAt(p.x + p.dy * w, p.y - p.dx * w);
+        expect(Math.abs(l - r)).toBeLessThan(0.5);
+      }
     }
     // Every encounter on the deck draws, and a foe has somewhere to hang its health bar.
     for (let k = 0; k < exp.deck.length; k++) {
@@ -466,6 +469,66 @@ describe("Wayfinder island expeditions", () => {
     sim.setKey("Escape", true);
     expect(sim.state).toBe("sail");
     expect(sim.setKey("Escape", true)).toBe(false);
+  });
+
+  it("branches fork trails into distinct dry-land A/B paths and tracks forkChoice", () => {
+    const { sim, exp } = ashore(180, 320, NO_HUD, ["fork", "ambush"], (o) => !o.explored && o.links.length > 0);
+    const stage = new IslandStage3D(sim);
+    stage.resize(180, 320);
+    const horizon = exploreLayout(180, 320, NO_HUD).horizon;
+    expect(exp.forkChoice).toBe(0);
+    stage.render(exp, horizon, { x: 0, y: 0 });
+    sim.choose("b");
+    settle(sim);
+    expect(kindAt(exp)).toBe("fork");
+    sim.choose("a");
+    expect(exp.forkChoice).toBe(-1);
+    settle(sim);
+    stage.render(exp, horizon, { x: 0, y: 0 });
+
+    const step = stage.trailStepLen;
+    expect(step).toBeGreaterThan(0);
+    const left = stage.trailAt(2.72 * step, -1);
+    const right = stage.trailAt(2.72 * step, 1);
+    expect(Math.hypot(left.x - right.x, left.y - right.y)).toBeGreaterThan(25);
+    expect(stage.groundAt(left.x, left.y)).toBeGreaterThan(0);
+    expect(stage.groundAt(right.x, right.y)).toBeGreaterThan(0);
+
+    // Further up toward the shrine the branches merge back together cleanly
+    const sumL = stage.trailAt(4.7 * step, -1);
+    const sumR = stage.trailAt(4.7 * step, 1);
+    expect(Math.hypot(sumL.x - sumR.x, sumL.y - sumR.y)).toBeLessThan(2);
+
+    // Option B selects the right branch (+1)
+    const runB = ashore(180, 320, NO_HUD, ["fork", "ambush"], (o) => !o.explored && o.links.length > 0);
+    runB.sim.choose("b");
+    settle(runB.sim);
+    runB.sim.choose("b");
+    expect(runB.exp.forkChoice).toBe(1);
+  });
+
+  it("clamps ford streams and bridge gorges inside the island shoreline", () => {
+    const { sim, exp } = ashore(180, 320, NO_HUD, ["ford", "bridge"]);
+    const stage = new IslandStage3D(sim);
+    stage.resize(180, 320);
+    const horizon = exploreLayout(180, 320, NO_HUD).horizon;
+    stage.render(exp, horizon, { x: 0, y: 0 });
+
+    const shore = stage.trailAt(0, 0);
+    const px = -shore.dy, py = shore.dx;
+    const coastRib = stage.terrainRibbon(shore, px, py, 90, 8, 0.03, 0.2);
+    expect(coastRib.length).toBeGreaterThan(0);
+    expect(coastRib.every((pt) => pt.z >= 0.2)).toBe(true);
+    expect(coastRib[coastRib.length - 1].s - coastRib[0].s).toBeLessThan(180);
+
+    sim.choose("a");
+    settle(sim);
+    expect(kindAt(exp)).toBe("ford");
+    expect(stage.render(exp, horizon, { x: 0, y: 0 }).actorFoot).not.toBeNull();
+    sim.choose("a");
+    settle(sim);
+    expect(kindAt(exp)).toBe("bridge");
+    expect(stage.render(exp, horizon, { x: 0, y: 0 }).actorFoot).not.toBeNull();
   });
 });
 

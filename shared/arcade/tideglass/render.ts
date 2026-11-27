@@ -22,6 +22,7 @@ import { bannerMesh } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
 import { getFlora } from "../pixel/flora";
 import { projectToScreen, sightlineOccluded } from "../pixel/camera3d";
+import { buildRig, drawRig, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, type RigKit } from "../pixel/rig";
 import { FxTicker } from "../pixel/scene3d";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { makeModel } from "../pixel/models";
@@ -152,8 +153,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   /** The middle of the shelf all the way down, for the map. */
   private readonly mapPath: { x: number; y: number; turns: number; zone: AltZone }[];
 
-  /** Standing, and the two halves of a stride. */
-  private readonly wickMeshes: Mesh3D[];
+  /** Poseable explorer rig (legs, coat/pack torso, arms, sou'wester head). */
+  private readonly wickRig: RigKit;
   private lastStride = 0;
   private readonly lightMesh: Mesh3D;
   private readonly millMesh: Mesh3D;
@@ -174,7 +175,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly cloudMesh: Mesh3D;
   private readonly glassMesh: Mesh3D;
   private readonly huts = new Map<string, Mesh3D>();
-  private readonly npcsMap = new Map<string, Mesh3D>();
+  private readonly npcRigs = new Map<string, RigKit>();
   private readonly trees: [number, number][];
   /** Broken pines and fallen rock where work is overdue. */
   private readonly snags: [number, number, number][];
@@ -197,17 +198,17 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const turns = i / 20;
       return { ...island.spot(turns, 0.5), turns, zone: altZone(profile(turns)) };
     });
-    this.fb = ensureFB(null, sim.W, sim.H);
+    this.fb = ensureFB(null, sim.W, sim.H, 56_000);
     this.fb.enableGlow(true);
     this.fb.dither = 1;
     sim.raycast = (sx, sy) => this.pickWorld(sx, sy);
 
-    this.wickMeshes = ([0, 1, 2] as const).map((pose) => {
-      const mesh = meshFromModel(wickModel(pose), 1.3, 1.3);
-      // Never the half-size stand-in: this is the one thing always looked at.
-      mesh.lod = undefined;
-      return mesh;
-    });
+    this.wickRig = buildRig(wickModel(0), HUMANOID_PARTS, (x, y, z) => {
+      if (z < 5) return x < 6 ? 1 : 2;
+      if (z >= 12) return 3;
+      if (Math.abs(x - 6) >= 4 && y <= 6 && z >= 5 && z <= 10) return x < 6 ? 4 : 5;
+      return 0;
+    }, 1.3, false);
     this.lightMesh = meshFromModel(LIGHTHOUSE_MODEL, 2.2, 2.4);
     this.millMesh = meshFromModel(MILL_MODEL, 2.0, 2.0);
     this.radioMesh = meshFromModel(RADIO_MODEL, 2.0, 2.2);
@@ -311,7 +312,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   override resize(width: number, height: number, hud?: PixelHud): void {
     this.sim.resize(width, height, hud);
     super.resize(width, height);
-    this.fb = ensureFB(this.fb, width, height);
+    this.fb = ensureFB(this.fb, width, height, 56_000);
   }
 
   private hutMesh(accent: string): Mesh3D {
@@ -323,13 +324,18 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     return m;
   }
 
-  private npcMesh(accent: string): Mesh3D {
-    let m = this.npcsMap.get(accent);
-    if (!m) {
-      m = meshFromModel(npcModel(accent), 1.35, 1.45);
-      this.npcsMap.set(accent, m);
+  private npcRig(accent: string): RigKit {
+    let kit = this.npcRigs.get(accent);
+    if (!kit) {
+      kit = buildRig(npcModel(accent), HUMANOID_PARTS, (x, _y, z) => {
+        if (z < 2) return x < 3 ? 1 : 2;
+        if (z >= 6) return 3;
+        if (Math.abs(x - 3) >= 2) return x < 3 ? 4 : 5;
+        return 0;
+      }, 1.35, false);
+      this.npcRigs.set(accent, kit);
     }
-    return m;
+    return kit;
   }
 
   private buildCam(): Cam3D {
@@ -376,12 +382,28 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
 
     // The sea, drawn after the land so most of what lies under it costs only a depth test.
+    // Near the explorer, tiles split 2×2 (40×40) for crisper swell facets without extra pixel fill.
     const seaZ = 1.2;
     const swell = s.calm ? 0 : s.t * 0.04;
     const [hr, hg, hb] = PHASE_LABEL[s.phase].skyHor;
-    const step = 80;
+    const step = 80, sub = 40, nearSeaR2 = 340 * 340;
     const near = Math.floor((wx - DRAW_RANGE) / step) * step, top = Math.floor((wy - DRAW_RANGE) / step) * step;
     const xMax = wx + DRAW_RANGE, yMax = wy + DRAW_RANGE;
+    const drawSeaTile = (tx: number, ty: number, sz: number): void => {
+      const half = sz * 0.5, tmx = tx + half, tmy = ty + half;
+      const w = Math.sin(swell + tmx * 0.038 + tmy * 0.032) * 9 + Math.cos(swell * 1.35 - tmx * 0.026 + tmy * 0.044) * 5;
+      const crest = sz < step && w > 10.5 ? 14 : 0;
+      const vdx = cam.ex - tmx, vdy = cam.ey - tmy, vdz = cam.ez - seaZ;
+      const vz = clamp(vdz / (Math.sqrt(vdx * vdx + vdy * vdy + vdz * vdz) || 1), 0, 1);
+      const fres = 1 - vz;
+      const fk = 0.07 + 0.3 * fres * fres;
+      const r0 = clamp((26 + w * 0.5 + crest) * tr, 0, 255);
+      const g0 = clamp((92 + w + crest) * tg, 0, 255);
+      const b0 = clamp((128 + w + crest * 0.8) * tb, 0, 255);
+      const r = Math.round(r0 + (hr - r0) * fk), g = Math.round(g0 + (hg - g0) * fk), b = Math.round(b0 + (hb - b0) * fk);
+      fb.drawTri(cam, tx, ty, seaZ, tx + sz, ty, seaZ, tx + sz, ty + sz, seaZ, r, g, b, false);
+      fb.drawTri(cam, tx, ty, seaZ, tx + sz, ty + sz, seaZ, tx, ty + sz, seaZ, r * 0.95, g * 0.96, b * 0.97, false);
+    };
     for (let y = top; y < yMax; y += step) {
       for (let x = near; x < xMax; x += step) {
         const mx = x + 40, my = y + 40;
@@ -389,15 +411,15 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
         // Well inside the mountain there is no sea to see.
         if (cdx * cdx + cdy * cdy < 250_000) continue;
         if (fb.sphereHidden(cam, mx, my, seaZ, step * 0.71)) continue;
-        const w = Math.sin(swell + x * 0.021 + y * 0.017) * 8 + Math.cos(swell * 1.3 - x * 0.014 + y * 0.023) * 4;
-        const vdx = cam.ex - mx, vdy = cam.ey - my, vdz = cam.ez - seaZ;
-        const vz = clamp(vdz / (Math.sqrt(vdx * vdx + vdy * vdy + vdz * vdz) || 1), 0, 1);
-        const fres = 1 - vz;
-        const fk = 0.07 + 0.3 * fres * fres;
-        const r0 = clamp((26 + w * 0.5) * tr, 0, 255), g0 = clamp((92 + w) * tg, 0, 255), b0 = clamp((128 + w) * tb, 0, 255);
-        const r = Math.round(r0 + (hr - r0) * fk), g = Math.round(g0 + (hg - g0) * fk), b = Math.round(b0 + (hb - b0) * fk);
-        fb.drawTri(cam, x, y, seaZ, x + step, y, seaZ, x + step, y + step, seaZ, r, g, b, false);
-        fb.drawTri(cam, x, y, seaZ, x + step, y + step, seaZ, x, y + step, seaZ, r * 0.95, g * 0.96, b * 0.97, false);
+        const ndx = mx - wx, ndy = my - wy;
+        if (ndx * ndx + ndy * ndy < nearSeaR2) {
+          drawSeaTile(x, y, sub);
+          drawSeaTile(x + sub, y, sub);
+          drawSeaTile(x, y + sub, sub);
+          drawSeaTile(x + sub, y + sub, sub);
+        } else {
+          drawSeaTile(x, y, step);
+        }
       }
     }
 
@@ -438,7 +460,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const p = polarPoint(phi + dphi, inner + width * across);
       return [p.x, p.y, this.sim.island.heightAt(p.x, p.y) * H_SCALE + 1.4];
     };
-    const SEGS = 6;
+    const SEGS = 12;
     for (let k = 0; k < SEGS; k++) {
       const a0 = (CHANNEL_REACH * k) / SEGS, a1 = (CHANNEL_REACH * (k + 1)) / SEGS;
       const a = corner(-half, a0), b = corner(half, a0), c = corner(half, a1), d = corner(-half, a1);
@@ -687,7 +709,19 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
 
     for (const n of s.npcs) {
       if (n.gone) continue;
-      drawProp(n.x, n.y, this.npcMesh(n.accent), n.a, 1, 0, 5);
+      const nKit = this.npcRig(n.accent);
+      const nPose = humanoidPose(nKit.parts.length, HUMANOID_SLOTS, s.t * 0.08 + n.x, 0, -1, 0);
+      if (!s.calm) {
+        if (n.sayTimer > 0) {
+          nPose.parts[5].pitch = -1.25 + Math.sin(s.t * 0.2) * 0.35;
+          nPose.parts[5].roll = 0.35;
+          nPose.parts[3].yaw = Math.sin(s.t * 0.1) * 0.2;
+        } else {
+          nPose.parts[0].pitch = Math.sin(s.t * 0.05 + n.x) * 0.04;
+        }
+      }
+      this.drawShadow3D(cam, n.x, n.y, 4.5);
+      drawRig(fb, cam, nKit, nPose, n.x, n.y, this.groundZ(n.x, n.y), n.a);
     }
 
     // Wick + 3D ground shadow + spread oilskin glider wings when soaring
@@ -697,13 +731,21 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const airH = Math.max(0, wz - gz);
       const shR = clamp(7 - airH * 0.05, 3, 7);
       this.drawShadow3D(cam, s.wick.x, s.wick.y, shR);
-      // The stride only plays while the phase is advancing; in the air the legs stay apart.
       const walking = s.wick.walkPhase > this.lastStride + 0.01;
       this.lastStride = s.wick.walkPhase;
-      const swing = Math.sin(s.wick.walkPhase);
-      const pose = s.wick.air > 0 ? 1 : !walking || Math.abs(swing) < 0.35 ? 0 : swing > 0 ? 1 : 2;
-      const bob = walking && s.wick.air === 0 ? Math.abs(swing) * 1.4 : 0;
-      fb.drawMesh(cam, this.wickMeshes[pose], s.wick.x, s.wick.y, wz + bob, s.wick.a, 1);
+      const wPose = humanoidPose(this.wickRig.parts.length, HUMANOID_SLOTS, s.wick.walkPhase, s.calm || s.wick.air > 0 || !walking ? 0 : 1, -1, 0);
+      if (s.wick.gliding) {
+        wPose.parts[4].roll = -1.25; wPose.parts[4].pitch = -0.25;
+        wPose.parts[5].roll = 1.25; wPose.parts[5].pitch = -0.25;
+        wPose.parts[1].pitch = 0.45; wPose.parts[2].pitch = 0.35;
+        wPose.parts[0].pitch = 0.25;
+        wPose.lift = 0;
+      } else if (s.wick.air > 0) {
+        wPose.parts[1].pitch = 0.55; wPose.parts[2].pitch = -0.45;
+        wPose.parts[4].roll = -0.5; wPose.parts[5].roll = 0.5;
+        wPose.lift = 0;
+      }
+      drawRig(fb, cam, this.wickRig, wPose, s.wick.x, s.wick.y, wz, s.wick.a);
       if (s.wick.gliding) {
         const wingZ = wz + 15;
         const c = Math.cos(s.wick.a), sn = Math.sin(s.wick.a);
@@ -771,7 +813,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.rain.draw(fb, s.phase === "squall" ? 0.65 : s.phase === "ebb" ? 0.6 : 1, wxLights);
     const dim = s.phase === "squall" || s.phase === "ebb" ? 1 : 0;
     const fx = arcadeFx();
-    this.post.apply(fb, { bloom: fx.bloom ? 0.5 + 0.35 * dim : 0, vignette: vignetteFor(s.calm ? 0.8 : 1), grain: 0, seed: 0 });
+    this.post.apply(fb, { bloom: fx.bloom ? 0.5 + 0.35 * dim : 0, vignette: vignetteFor(s.calm ? 0.8 : 1), grain: s.calm || !fx.grain ? 0 : 120, seed: s.t >> 1 });
 
     // Blit chunky 3D framebuffer scaled nearest-neighbor to full canvas
     this.blitFB(fb);

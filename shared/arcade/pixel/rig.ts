@@ -59,12 +59,13 @@ export interface PartSpec {
 /**
  * Split a model into parts: `classify` gets unpadded voxel coordinates (−1..w
  * for the outline ring) and returns a part index or −1 to drop the voxel.
- * Parts that come out empty get an empty mesh.
+ * Parts that come out empty get an empty mesh. `flat` defaults to true
+ * (dynamic forward lighting); pass `false` for baked N·L shading.
  */
-export function buildRig(m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number): RigKit {
+export function buildRig(m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number, flat = true): RigKit {
   const PW = m.w, PD = m.d;
   const parts: RigPart[] = [];
-  const whole = meshFromModel(m, scale, scale, true);
+  const whole = meshFromModel(m, scale, scale, flat);
   for (let p = 0; p < specs.length; p++) {
     const layers = m.layers.map((src, z) => {
       const out = new Uint8Array(src.length);
@@ -77,7 +78,7 @@ export function buildRig(m: Model, specs: PartSpec[], classify: (x: number, y: n
       }
       return out;
     });
-    const mesh = meshFromModel({ ...m, layers }, scale, scale, true);
+    const mesh = meshFromModel({ ...m, layers }, scale, scale, flat);
     mesh.lod = undefined;
     // Pivot from the part's bounds (mesh space).
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -149,13 +150,24 @@ export function partTransforms(kit: RigKit, pose: RigPose): Xf[] {
 const ZERO: PartPose = { pitch: 0, roll: 0, yaw: 0 };
 
 /**
- * Draw a posed rig at world (x, y, z) turned by `yaw`. Same lighting inputs
- * as `drawMesh` (tint, emit, sunMul). Returns the transforms (for shatter).
+ * Draw a posed rig at world (x, y, z) turned by `yaw` (and optional world
+ * `pitch`, `roll` around `kit.cz`, matching `drawMeshPose`). Same lighting
+ * inputs as `drawMesh` (tint, sunMul). Returns the transforms (for shatter).
  */
-export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPose, x: number, y: number, z: number, yaw: number, tint = 1, sunMul = 1): Xf[] | null {
+export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPose, x: number, y: number, z: number, yaw: number, tint = 1, sunMul = 1, pitch = 0, roll = 0): Xf[] | null {
   if (fb.sphereHidden(cam, x, y, z + kit.cz, kit.rad)) return null;
   const xf = partTransforms(kit, pose);
   const c = Math.cos(yaw), s = Math.sin(yaw);
+  const tilted = pitch !== 0 || roll !== 0;
+  let m00 = c, m01 = -s, m02 = 0, m10 = s, m11 = c, m12 = 0, m20 = 0, m21 = 0, m22 = 1;
+  const pz = kit.cz;
+  if (tilted) {
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    m00 = c * cr - s * sp * sr; m01 = -s * cp; m02 = c * sr + s * sp * cr;
+    m10 = s * cr + c * sp * sr; m11 = c * cp; m12 = s * sr - c * sp * cr;
+    m20 = -cp * sr; m21 = sp; m22 = cp * cr;
+  }
   for (let i = 0; i < kit.parts.length; i++) {
     const { r, t } = xf[i];
     const tris = kit.parts[i].mesh.tris;
@@ -164,9 +176,17 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
       const w = (vx: number, vy: number, vz: number, o: number[], j: number) => {
         const mx = r[0] * vx + r[1] * vy + r[2] * vz + t[0];
         const my = r[3] * vx + r[4] * vy + r[5] * vz + t[1];
-        o[j] = mx * c - my * s + x;
-        o[j + 1] = mx * s + my * c + y;
-        o[j + 2] = r[6] * vx + r[7] * vy + r[8] * vz + t[2] + z;
+        const mz = r[6] * vx + r[7] * vy + r[8] * vz + t[2];
+        if (tilted) {
+          const az = mz - pz;
+          o[j] = m00 * mx + m01 * my + m02 * az + x;
+          o[j + 1] = m10 * mx + m11 * my + m12 * az + y;
+          o[j + 2] = m20 * mx + m21 * my + m22 * az + z + pz;
+        } else {
+          o[j] = mx * c - my * s + x;
+          o[j + 1] = mx * s + my * c + y;
+          o[j + 2] = mz + z;
+        }
       };
       w(tr.ax, tr.ay, tr.az, V, 0);
       w(tr.bx, tr.by, tr.bz, V, 3);
@@ -260,6 +280,95 @@ export function quadrupedPose(n: number, slots: Partial<QuadrupedSlots>, phase: 
   set("head", { pitch: -body * 0.8 + flinch * 0.15, yaw: Math.sin(phase * 0.5) * 0.12 * move });
   set("tail", { pitch: -0.25 + Math.sin(phase * 2 + 1) * 0.18 * move, yaw: Math.sin(phase + 1) * 0.3 * Math.max(0.3, move) });
   return { parts, lift: Math.abs(g) * 0.7 * move };
+}
+
+/** Standard 6-part biped spec & slot map: torso root, legs independent, arms/head parented to torso. */
+export const HUMANOID_PARTS: PartSpec[] = [
+  { name: "torso", parent: -1, pivot: "bottom" },
+  { name: "legL", parent: -1, pivot: "top" },
+  { name: "legR", parent: -1, pivot: "top" },
+  { name: "head", parent: 0, pivot: "bottom" },
+  { name: "armL", parent: 0, pivot: "top" },
+  { name: "armR", parent: 0, pivot: "top" },
+];
+export const HUMANOID_SLOTS: HumanoidSlots = { torso: 0, legL: 1, legR: 2, head: 3, armL: 4, armR: 5 };
+
+/** Standard 7-part quadruped spec & slot map: body root with four legs, head and tail attached. */
+export const QUAD_PARTS: PartSpec[] = [
+  { name: "body", parent: -1, pivot: "bottom" },
+  { name: "legFL", parent: 0, pivot: "top" },
+  { name: "legFR", parent: 0, pivot: "top" },
+  { name: "legBL", parent: 0, pivot: "top" },
+  { name: "legBR", parent: 0, pivot: "top" },
+  { name: "head", parent: 0, pivot: "bottom" },
+  { name: "tail", parent: 0, pivot: "bottom" },
+];
+export const QUAD_SLOTS: QuadrupedSlots = { body: 0, legFL: 1, legFR: 2, legBL: 3, legBR: 4, head: 5, tail: 6 };
+
+/** Part slots for a snowboarder rig (carve, tuck and grab in air). */
+export interface BoarderSlots {
+  board: number; legs: number; torso: number; head: number; armL: number; armR: number;
+}
+
+/**
+ * Snowboarder pose: leans into `carve` (−1..1), tucks under speed/drag (`tuck`
+ * 0..1), counter-rotates shoulders and head downhill, and bends into a board
+ * `grab` (0..1) while airborne.
+ */
+export function boarderPose(n: number, slots: Partial<BoarderSlots>, t: number, carve: number, tuck: number, grab: number): RigPose {
+  const parts: PartPose[] = Array.from({ length: n }, () => ({ pitch: 0, roll: 0, yaw: 0 }));
+  const set = (slot: keyof BoarderSlots, p: Partial<PartPose>) => {
+    const i = slots[slot];
+    if (i !== undefined && i >= 0) Object.assign(parts[i], p);
+  };
+  const idle = Math.sin(t * 2.2) * 0.04;
+  // BOARDER_MODEL faces +Y (downhill): negative pitch leans standing parts (+Z) forward (+Y).
+  set("board", { roll: carve * 0.14 });
+  set("legs", { pitch: tuck * 0.25 - grab * 0.45, roll: carve * 0.18 });
+  set("torso", { pitch: -(0.16 + tuck * 0.45 + grab * 0.5 + idle), roll: carve * 0.28, yaw: -carve * 0.25 });
+  set("head", { pitch: 0.14 + tuck * 0.22 + grab * 0.25, roll: -carve * 0.12, yaw: carve * 0.35 });
+  set("armL", { pitch: -0.15 - tuck * 0.25 + grab * 0.8 + Math.sin(t * 3.1) * 0.08, roll: -0.55 - Math.abs(carve) * 0.35 + tuck * 0.35 });
+  set("armR", { pitch: -0.15 - tuck * 0.25 + grab * 1.15 - Math.sin(t * 3.1) * 0.08, roll: 0.55 + Math.abs(carve) * 0.35 - tuck * 0.35 });
+  return { parts, lift: -tuck * 0.45 + grab * 0.8 };
+}
+
+/** Part slots for low-slung / segmented crawlers (crabs, scorpions, beetles, snakes, slugs). */
+export interface CreatureSlots {
+  body: number; legsL: number; legsR: number; head: number; tail: number; clawL: number; clawR: number;
+}
+
+/**
+ * Multi-legged / crawling creature pose: opposite-phase lateral leg scuttling,
+ * body roll/rear, tail whip and pincer snap on `attack` (0..1 or <0 at rest).
+ */
+export function creaturePose(n: number, slots: Partial<CreatureSlots>, phase: number, move: number, attack: number, flinch: number): RigPose {
+  const parts: PartPose[] = Array.from({ length: n }, () => ({ pitch: 0, roll: 0, yaw: 0 }));
+  const set = (slot: keyof CreatureSlots, p: Partial<PartPose>) => {
+    const i = slots[slot];
+    if (i !== undefined && i >= 0) Object.assign(parts[i], p);
+  };
+  const sc = Math.sin(phase) * move;
+  set("legsL", { pitch: sc * 0.45, roll: sc * 0.14 });
+  set("legsR", { pitch: -sc * 0.45, roll: sc * 0.14 });
+  let lunge = 0, tailWhip = Math.sin(phase * 0.5 + 0.8) * 0.22 * Math.max(0.25, move), claw = Math.sin(phase) * 0.15;
+  if (attack >= 0 && attack <= 1) {
+    if (attack < 0.4) {
+      const u = ease(attack / 0.4);
+      lunge = -0.25 * u; tailWhip = 0.5 * u; claw = -0.65 * u;
+    } else if (attack < 0.6) {
+      const u = ease((attack - 0.4) / 0.2);
+      lunge = -0.25 + 0.65 * u; tailWhip = 0.5 - 1.45 * u; claw = -0.65 + 1.4 * u;
+    } else {
+      const u = ease((attack - 0.6) / 0.4);
+      lunge = 0.4 * (1 - u); tailWhip = -0.95 * (1 - u) + tailWhip * u; claw = 0.75 * (1 - u) + claw * u;
+    }
+  }
+  set("body", { pitch: lunge - flinch * 0.35, roll: Math.sin(phase) * 0.08 * move });
+  set("head", { pitch: -lunge * 0.4 + flinch * 0.15, yaw: Math.sin(phase * 0.7) * 0.18 * move });
+  set("tail", { pitch: tailWhip, yaw: Math.sin(phase + 1.1) * 0.28 * Math.max(0.25, move) });
+  set("clawL", { pitch: claw, yaw: 0.18 * Math.sin(phase) * move });
+  set("clawR", { pitch: claw, yaw: -0.18 * Math.sin(phase) * move });
+  return { parts, lift: Math.abs(Math.sin(phase * 2)) * 0.45 * move };
 }
 
 /**

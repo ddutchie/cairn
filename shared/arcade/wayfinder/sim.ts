@@ -968,6 +968,7 @@ export class WayfinderSim {
       phase: "step",
       links: info.links,
       routes,
+      forkChoice: 0,
       charts: [],
       project: info.project,
       overdue: info.overdue,
@@ -1078,6 +1079,7 @@ export class WayfinderSim {
         return onward();
       case "fork": {
         const r = e.routes![A ? 0 : 1];
+        e.forkChoice = A ? -1 : 1;
         e.deck.splice(e.step + 1, 0, r.kind);
         if (r.isle >= 0 && !e.charts.includes(r.isle)) e.charts.push(r.isle);
         this.say(r.isle >= 0 ? `TOWARD ${r.title}`.slice(0, 24) : "INTO THE WILD", "#c7e4ff");

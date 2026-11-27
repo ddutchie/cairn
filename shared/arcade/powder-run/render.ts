@@ -11,7 +11,9 @@ import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx, type PostGrade } from "../pixel/post";
+import { castGroundShadow } from "../pixel/decals";
 import { LightFlashPool } from "../pixel/flashes";
+import { boarderPose, buildRig, drawRig, type BoarderSlots, type PartSpec, type RigKit } from "../pixel/rig";
 import { FxTicker } from "../pixel/scene3d";
 import { SnowCarveTrail } from "../pixel/trails";
 import { VoxelParticles, type RGB } from "../pixel/voxels";
@@ -21,8 +23,8 @@ import { mulberry32, rgb } from "../pixel/terrain";
 import { BOARDER_MODEL, NOTE_MODEL, buildPowderBoulderMesh, buildPowderPineMesh, buildPowderRampMesh, taskGemModel } from "./models";
 import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, type PowderRunSim, type RunSky } from "./sim";
 
-const X_FRACS = [-1, -64 / 86, -40 / 86, -16 / 86, 16 / 86, 40 / 86, 64 / 86, 1];
-const Y_STEP = 28;
+const X_FRACS = [-1, -72 / 86, -54 / 86, -36 / 86, -20 / 86, -7 / 86, 7 / 86, 20 / 86, 36 / 86, 54 / 86, 72 / 86, 1];
+const Y_STEP = 16;
 const GATE_EVERY = 640;
 const LAMP_EVERY = 140;
 
@@ -72,7 +74,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private prevCarveY = 0;
   private prevScore = 0;
   private prevAir = false;
-  private readonly boarder: Mesh3D;
+  private readonly boarderRig: RigKit;
   private readonly note: Mesh3D;
   private readonly pine: Mesh3D;
   private readonly boulder: Mesh3D;
@@ -83,15 +85,37 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private ridge = new Float32Array(0);
   private ridgeKey = "";
 
+  private static readonly BOARDER_PARTS: PartSpec[] = [
+    { name: "board", parent: -1, pivot: "bottom" },
+    { name: "legs", parent: -1, pivot: "top" },
+    { name: "torso", parent: -1, pivot: "bottom" },
+    { name: "head", parent: 2, pivot: "bottom" },
+    { name: "armL", parent: 2, pivot: "top" },
+    { name: "armR", parent: 2, pivot: "top" },
+  ];
+  private static readonly BOARDER_SLOTS: BoarderSlots = { board: 0, legs: 1, torso: 2, head: 3, armL: 4, armR: 5 };
+
   constructor(backend: PixelBackend<Img, Frame>, sim: PowderRunSim) {
     super(backend, sim.W, sim.H);
     this.sim = sim;
-    this.fb = ensureFB(null, sim.W, sim.H);
+    this.fb = ensureFB(null, sim.W, sim.H, 64_000);
     this.fb.enableGlow(true);
     this.fb.dither = 1;
     // Snow glint overflows everywhere; only emissive lamps and gems bloom.
     this.fb.glowFloor = Infinity;
-    this.boarder = meshFromModel(BOARDER_MODEL, 1.75, 1.75, true);
+    this.boarderRig = buildRig(
+      BOARDER_MODEL,
+      PowderRunRenderer.BOARDER_PARTS,
+      (x, _y, z) => {
+        if (z === 0) return 0;
+        if (z < 3) return 1;
+        if (z >= 7) return 3;
+        if (z >= 4 && x <= 1) return 4;
+        if (z >= 4 && x >= 5) return 5;
+        return 2;
+      },
+      1.75,
+    );
     this.note = meshFromModel(NOTE_MODEL, 1.5, 1.5, true);
     this.pine = buildPowderPineMesh();
     this.boulder = buildPowderBoulderMesh();
@@ -107,7 +131,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   override resize(width: number, height: number, hud?: PixelHud): void {
     this.sim.resize(width, height, hud);
     super.resize(width, height);
-    this.fb = ensureFB(this.fb, width, height);
+    this.fb = ensureFB(this.fb, width, height, 64_000);
     this.fb.glowFloor = Infinity;
     this.ridgeKey = "";
   }
@@ -221,7 +245,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const yn = y + Y_STEP;
       const cx0 = s.chuteCenterX(y), hw0 = s.chuteHalfW(y);
       const cx1 = s.chuteCenterX(yn), hw1 = s.chuteHalfW(yn);
-      const stripe = ((Math.floor(y / Y_STEP) & 1) === 0);
+      const stripe = ((Math.floor(y / Y_STEP) & 2) === 0);
       for (let i = 0; i < X_FRACS.length - 1; i++) {
         const f0 = X_FRACS[i], f1 = X_FRACS[i + 1];
         const x00 = cx0 + f0 * hw0, x10 = cx0 + f1 * hw0;
@@ -339,16 +363,6 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
   }
 
-  /** Ground shadow fans stay dark paint: bypass the rig so they never get lit. */
-  private drawShadow(cam: Cam3D, wx: number, wy: number, r: number, c: [number, number, number] = [42, 62, 96]): void {
-    const rig = this.fb.lights;
-    this.fb.setLights(null);
-    const z0 = this.sim.surfaceZ(wx, wy) + 1.5;
-    this.fb.drawTri(cam, wx - r, wy - r, z0, wx + r, wy - r, z0, wx + r, wy + r, z0, c[0], c[1], c[2], true);
-    this.fb.drawTri(cam, wx - r, wy - r, z0, wx + r, wy + r, z0, wx - r, wy + r, z0, c[0], c[1], c[2], true);
-    this.fb.setLights(rig);
-  }
-
   draw(): Frame {
     const s = this.sim;
     const fb = this.fb;
@@ -359,6 +373,13 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     fb.fogStart = look.fogStart;
     fb.fogEnd = look.fogEnd;
     this.post.setGrade(fb, POWDER_GRADE[s.sky]);
+    const floorAhead = s.surfaceZ(s.chuteCenterX(s.rider.y + 120), s.rider.y + 120);
+    const mistAmt = s.sky === "night" ? 0.42 : s.sky === "dusk" ? 0.34 : 0;
+    fb.mist = mistAmt > 0 ? {
+      r: look.hor[0], g: look.hor[1], b: look.hor[2],
+      amount: mistAmt, top: floorAhead + 6, depth: 26, near: 90,
+      windX: s.calm ? 0 : s.t * 0.004, windY: s.calm ? 0 : s.t * 0.008, patch: 0.3,
+    } : null;
     fb.clearSky(look.top[0], look.top[1], look.top[2], look.hor[0], look.hor[1], look.hor[2], 0.4);
     this.paintBackdrop(look);
 
@@ -498,22 +519,26 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         fb.drawMesh(cam, this.ramp, it.x, it.y, iz, 0, it.big ? 1.5 : 1);
       } else if (it.kind === "boulder") {
         const pulse = (s.t >> 3) & 1 ? 11 : 9;
-        this.drawShadow(cam, it.x, it.y, pulse, [186, 52, 74]);
+        castGroundShadow(fb, cam, it.x, it.y, pulse, (gx, gy) => s.surfaceZ(gx, gy), 1, 0.5, { col: [186, 52, 74], step: 1.5 });
         fb.drawMesh(cam, this.boulder, it.x, it.y, iz, 0, 1.25);
       } else if (it.kind === "note") {
-        this.drawShadow(cam, it.x, it.y, 5);
+        castGroundShadow(fb, cam, it.x, it.y, 5, (gx, gy) => s.surfaceZ(gx, gy), 1, 0.5, { col: [42, 62, 96], step: 1.5 });
         fb.drawMesh(cam, this.note, it.x, it.y, iz + NOTE_LIFT - 4 + Math.sin(s.t * 0.1 + it.id) * 2, s.t * 0.05, 1.2);
       } else {
-        this.drawShadow(cam, it.x, it.y, 5);
+        castGroundShadow(fb, cam, it.x, it.y, 5, (gx, gy) => s.surfaceZ(gx, gy), 1, 0.5, { col: [42, 62, 96], step: 1.5 });
         fb.drawMesh(cam, this.gems[it.pr], it.x, it.y, iz + TASK_LIFT[it.pr] - 1 + Math.sin(s.t * 0.1 + it.id) * 2, s.t * 0.06, it.pr === "urgent" ? 1.4 : 1.15, 1, 0.45);
       }
     }
 
-    // Rider + ground shadow
+    // Rider + jointed carve/tuck/grab pose + ground shadow
     if (r.inv === 0 || (r.inv & 3) < 2) {
       const airH = Math.max(0, r.z - s.surfaceZ(r.x, r.y));
-      this.drawShadow(cam, r.x, r.y, clamp(6 - airH * 0.06, 2.5, 6));
-      fb.drawMeshPose(cam, this.boarder, r.x, r.y, r.z, r.yaw, r.pitch, r.roll, 1);
+      castGroundShadow(fb, cam, r.x, r.y, clamp(6 - airH * 0.06, 2.5, 6), (gx, gy) => s.surfaceZ(gx, gy), 1, 0.5, { col: [42, 62, 96], step: 1.5 });
+      const carve = clamp(r.vx * 0.25 + r.roll * 0.85, -1, 1);
+      const tuck = r.air || s.calm ? 0 : speedK * 0.85;
+      const grab = s.calm ? 0 : r.air ? clamp(Math.abs(r.pitch) + Math.abs(r.roll) + 0.45, 0.45, 1) : 0;
+      const bPose = boarderPose(this.boarderRig.parts.length, PowderRunRenderer.BOARDER_SLOTS, s.calm ? 0 : s.t * 0.08, carve, tuck, grab);
+      drawRig(fb, cam, this.boarderRig, bPose, r.x, r.y, r.z, r.yaw, 1, 1, r.pitch, r.roll);
     }
     this.vfx.draw(fb, cam);
 
@@ -522,7 +547,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.snow.draw(fb, s.sky === "night" ? 0.45 : s.sky === "dusk" ? 0.75 : 1, look.lamps ? this.wxLights : undefined);
     const night = s.sky === "night" ? 1 : s.sky === "dusk" ? 0.6 : 0;
     const fx = arcadeFx();
-    this.post.apply(fb, { bloom: fx.bloom ? 0.4 + 0.4 * night : 0, vignette: vignetteFor(s.calm ? 0.8 : 1), grain: 0, seed: 0 });
+    this.post.apply(fb, { bloom: fx.bloom ? 0.4 + 0.4 * night : 0, vignette: vignetteFor(s.calm ? 0.8 : 1), grain: s.calm || !fx.grain ? 0 : 120, seed: s.t >> 1 });
     this.blitFB(fb);
 
     this.drawWeather(look, speedK);
