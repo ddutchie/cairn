@@ -54,7 +54,12 @@ if (!gl) {
   const bg = (): [number, number, number] => [scene.fogR, scene.fogG, scene.fogB];
   let ren = makeLitRenderer(gl, camU(), rig, bg());
   const fit = () => {
-    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    // Native-driven size wins (injected by the screen from useWindowDimensions,
+    // like the games' onLayout); otherwise fall back to the viewport.
+    const injected = (window as unknown as { __spikeViewport?: { w: number; h: number } }).__spikeViewport;
+    const vw = injected?.w ?? window.innerWidth;
+    const vh = injected?.h ?? window.innerHeight;
+    const aspect = vw / Math.max(1, vh);
     const h = Math.min(400, Math.max(160, Math.round(BASE_W / aspect)));
     if (h === H) return;
     H = h;
