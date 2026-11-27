@@ -2,7 +2,8 @@ import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { GamePauseContext } from "@/components/game-pause";
 import { RunResultsCard } from "@/components/RunResultsCard";
 import { listClearedTasks } from "@/db/arcade-results";
-import { playArcadeSound, releaseArcadeSounds } from "@/games/pixel/arcade-audio";
+import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
+import { playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
 import { isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { useRouter } from "expo-router";
 import { AppState, PanResponder, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
@@ -34,6 +35,8 @@ export interface PixelGame<E extends string> {
   /** The sim's state, and the task titles cleared this run: together they fill the results card. */
   readonly state?: string;
   readonly cleared?: readonly string[];
+  /** Ambient sound bed levels, when the game has them (fire, wind, tension, surf). */
+  readonly ambience?: AmbienceLevels;
   /** Reduced motion: no shake, no freeze frames. */
   calm: boolean;
   step(): void;
@@ -194,6 +197,7 @@ function Host<E extends string>({
         setMeta(bestKey, String(saved));
       }
       setFrame(game.draw());
+      updateArcadeAmbience(background.current || held.current || ended ? undefined : game.ambience);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

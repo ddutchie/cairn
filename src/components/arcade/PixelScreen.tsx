@@ -11,6 +11,7 @@ import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { storage } from "@/lib/storage";
+import { AmbiencePlayer } from "./ambience";
 import { playEvents } from "./sound";
 import { clearedTasks, type ClearedTask } from "./results";
 import { RunResults } from "./RunResults";
@@ -111,10 +112,12 @@ export function PixelScreen({
     document.addEventListener("visibilitychange", onVisibility);
 
     let ended = false;
+    const ambience = new AmbiencePlayer();
     const frame = (now: number) => {
       if (document.hidden) {
         wasHidden = true;
         acc = 0;
+        ambience.stop();
         raf = requestAnimationFrame(frame);
         return;
       }
@@ -138,6 +141,7 @@ export function PixelScreen({
         setResults(titles.length ? titles : null);
       }
       game.render();
+      ambience.update(game.sim.ambience, pausedRef.current || ended);
       if (game.best > best) {
         best = game.best;
         storage.set(bestKey(id), best);
@@ -200,6 +204,7 @@ export function PixelScreen({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       game.dispose?.();
+      ambience.stop();
       gameRef.current = null;
     };
   }, [id, factory, data, fit]);

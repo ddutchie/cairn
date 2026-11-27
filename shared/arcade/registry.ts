@@ -15,6 +15,7 @@ import { InboxZeroSim } from "./inbox-zero/sim";
 import { LittleFireRenderer } from "./little-fire/render";
 import { LittleFireSim } from "./little-fire/sim";
 import { CARTRIDGES, type ArcadeGameId } from "./menu";
+import type { AmbienceLevels } from "./pixel/ambience";
 import type { ArcadeData } from "./pixel/arcade-data";
 import type { InputMode, PixelHud } from "./pixel/hud";
 import type { PixelBackend } from "./pixel/painter";
@@ -37,6 +38,8 @@ export interface RegistrySim {
   readonly best: number;
   readonly state?: string;
   readonly cleared?: readonly string[];
+  /** Ambient sound bed levels (slice 26), when the game has them. */
+  readonly ambience?: AmbienceLevels;
   calm: boolean;
   step(): void;
   down(x: number, y: number): void;

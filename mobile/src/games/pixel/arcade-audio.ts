@@ -6,7 +6,8 @@
 
 import { requireOptionalNativeModule } from "expo";
 import { File, Paths } from "expo-file-system";
-import { renderWav, SOUNDS } from "@cairn/shared/arcade/pixel/sound";
+import { AMBIENCE_LAYERS, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
+import { pcmWav, renderWav, SOUNDS } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
 
 const MUTE_KEY = "arcade_muted";
@@ -57,8 +58,61 @@ export function playArcadeSound(event: string): void {
   }
 }
 
+const beds = new Map<AmbienceLayer, Player>();
+const bedMix = new AmbienceMix();
+let bedAt = 0;
+let bedVol: Record<string, number> = {};
+
+/**
+ * Ambient beds: each layer a looping file (rendered once into the cache)
+ * whose volume follows the game's levels, damped. Call every frame;
+ * `undefined` fades everything out (paused, backgrounded, run over).
+ */
+export function updateArcadeAmbience(levels: AmbienceLevels | undefined): void {
+  const now = Date.now();
+  const dt = bedAt ? Math.min(0.1, (now - bedAt) / 1000) : 1 / 60;
+  bedAt = now;
+  const cur = bedMix.step(levels, isArcadeMuted(), dt);
+  const audible = AMBIENCE_LAYERS.some((l) => cur[l] > 0);
+  if (!audible && !beds.size) return;
+  const lib = load();
+  if (!lib) return;
+  try {
+    for (const layer of AMBIENCE_LAYERS) {
+      const v = Math.round(cur[layer] * 100) / 100;
+      let player = beds.get(layer);
+      if (!player) {
+        if (v <= 0) continue;
+        const file = new File(Paths.cache, `arcade-bed-${layer}.wav`);
+        if (!file.exists) {
+          file.create({ overwrite: true });
+          file.writeSync(pcmWav(renderAmbienceLoop(layer)));
+        }
+        player = lib.createAudioPlayer(file.uri);
+        player.loop = true;
+        player.volume = 0;
+        player.play();
+        beds.set(layer, player);
+        bedVol[layer] = 0;
+      }
+      // Volume writes cross the native bridge: only when they change.
+      if (bedVol[layer] !== v) {
+        player.volume = v;
+        bedVol[layer] = v;
+      }
+    }
+  } catch {
+    // Ambience is decoration, like the effects.
+  }
+}
+
 /** Free the native players when a game closes. */
 export function releaseArcadeSounds(): void {
   for (const player of players.values()) player.remove();
   players.clear();
+  for (const player of beds.values()) player.remove();
+  beds.clear();
+  bedVol = {};
+  bedAt = 0;
+  for (const l of AMBIENCE_LAYERS) bedMix.cur[l] = 0;
 }

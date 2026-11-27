@@ -21,6 +21,7 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
+import type { AmbienceLevels } from "../pixel/ambience";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
 export const WORLD_R = 760;
@@ -1050,6 +1051,21 @@ export class LittleFireSim {
   }
 
   /** Can the player plant a portable Camp Torch here? */
+  /**
+   * Ambient bed levels (slice 26), read by the host each frame: the fire
+   * crackles up close and with fuel, wind follows the day's weather, tension
+   * rises at night and with foes about, and the river murmurs nearby.
+   */
+  get ambience(): AmbienceLevels {
+    if (this.state !== "play") return { wind: 0.25 };
+    const fire = this.fire.lit ? clamp(1 - this.heroFireDist / 170, 0, 1) * (0.35 + 0.65 * clamp(this.fire.fuel / FIRE_MAX, 0, 1)) : 0;
+    const wind = this.weather === "squall" ? 0.9 : this.weather === "breeze" ? 0.55 : 0.25;
+    const foes = this.enemies.reduce((n, e) => n + (e.hp > 0 && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) < 160 ? 1 : 0), 0);
+    const tension = this.phase === "night" ? clamp(0.35 + foes * 0.15, 0, 1) : this.phase === "dusk" ? 0.15 : 0;
+    const surf = clamp(1 - Math.abs(this.hero.y - this.riverCenterY(this.hero.x)) / 90, 0, 1) * 0.6;
+    return { fire, wind, tension, surf };
+  }
+
   get canPlaceTorch(): boolean {
     return (
       this.state === "play" &&

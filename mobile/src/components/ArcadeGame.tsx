@@ -82,6 +82,9 @@ function createMobileGame(id: PlayableGameId) {
       get best() {
         return sim.best;
       },
+      get ambience() {
+        return sim.ambience;
+      },
       get calm() {
         return sim.calm;
       },

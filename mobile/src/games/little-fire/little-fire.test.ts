@@ -463,4 +463,16 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(peaks[1]).toBeGreaterThan(peaks[2]);
     expect(dropHop(42)).toBe(0);
   });
+
+  it("ambience: crackles by the fire, quiet tension by day, wind with the weather", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.setKey("Space", true);
+    const near = sim.ambience;
+    expect(near.fire).toBeGreaterThan(0.3);
+    expect(near.tension).toBe(0);
+    sim.hero.x += 400;
+    expect(sim.ambience.fire).toBe(0);
+    sim.weather = "squall";
+    expect(sim.ambience.wind).toBeGreaterThan(near.wind!);
+  });
 });

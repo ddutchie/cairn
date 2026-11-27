@@ -236,7 +236,8 @@ export const HAPTICS: Record<string, HapticKind> = {
   spot: "selection",
 };
 
-const RATE = 22050;
+/** Sample rate of every rendered sound (effects and ambience loops). */
+export const RATE = 22050;
 
 /** An effect as a 16-bit mono WAV file, for hosts that play files rather than synthesise live. */
 export function renderWav(tones: Tone[], gain = 0.8): Uint8Array {
@@ -267,6 +268,12 @@ export function renderWav(tones: Tone[], gain = 0.8): Uint8Array {
       mix[from + i] += s * vol * gain;
     }
   }
+  return pcmWav(mix);
+}
+
+/** 16-bit mono PCM WAV at the arcade's sample rate from samples in −1..1. */
+export function pcmWav(mix: Float32Array): Uint8Array {
+  const length = mix.length;
   const out = new Uint8Array(44 + length * 2);
   const view = new DataView(out.buffer);
   const text = (at: number, s: string) => {

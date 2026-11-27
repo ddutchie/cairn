@@ -16,7 +16,8 @@ export const setMuted = (muted: boolean): void => {
   storage.set(MUTE_KEY, muted);
 };
 
-function context(): AudioContext | null {
+/** The shared audio context (created on first use), or null where Web Audio is missing. */
+export function context(): AudioContext | null {
   if (ctx) return ctx;
   if (typeof AudioContext === "undefined") return null;
   ctx = new AudioContext();

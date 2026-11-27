@@ -16,6 +16,7 @@
  * island, and the brass notebook always records this island's frequency.
  */
 
+import type { AmbienceLevels } from "../pixel/ambience";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
@@ -421,6 +422,17 @@ export class TideglassSim {
   }
 
   /** Glide frames on a full oilskin, from the sea glass found. */
+  /** Ambient bed levels (slice 26): wind and surf follow the day's phase; the squall adds tension. */
+  get ambience(): AmbienceLevels {
+    if (this.state === "title") return { surf: 0.4, wind: 0.2 };
+    const p = this.phase;
+    return {
+      wind: p === "squall" ? 1 : p === "wind" ? 0.6 : p === "ebb" ? 0.3 : 0.2,
+      surf: p === "squall" ? 0.9 : p === "ebb" ? 0.35 : 0.55,
+      tension: p === "squall" ? 0.4 : 0,
+    };
+  }
+
   get glideMax(): number {
     return GLIDE_BASE + Math.floor(this.glass / GLASS_PER_TIER) * GLIDE_PER_TIER;
   }

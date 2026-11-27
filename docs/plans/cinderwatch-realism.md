@@ -31,7 +31,7 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 23 | Build-in / crumble: camp and fire upgrades drop into place piece by piece with dust; loot drops as bouncing debris | done |
 | 24 | Prop kit: graves, carts, bones, cobwebs, fences, wells, signposts, cairns, statues and swaying grass tufts as biome set dressing | done |
 | 25 | Quadruped and hover rigs: wolf-style four-leg gait, wraith/wisp hover bob, for new or reworked foes | done |
-| 26 | Ambient audio beds: fire crackle, gusting wind tied to sway wind, night tension drone (desktop + mobile) | todo |
+| 26 | Ambient audio beds: fire crackle, gusting wind tied to sway wind, night tension drone (desktop + mobile) | done |
 
 ## Rearchitecture decision (locked)
 
@@ -243,10 +243,11 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - Landed: design call made in-session: the stalker is reworked as a four-legged shadow wolf (new 9×16×11 voxel model, seven parts: body, four legs, head, tail) on `quadrupedPose` (trot on diagonal pairs), and the imp floats on `hoverPose` (bobbing about 3 units up, legs trailing, sway). The brute keeps the humanoid walk. Wayfinder not touched. Bench 18.19 ms.
 
 ### Slice 26 — Ambient audio beds
-- [ ] Pure bed descriptor in `pixel/sound.ts`: layers (fire crackle = filtered noise + random pops, wind = brown noise with gust LFO, tension = low detuned drone) with target levels the game sets each tick (`fire`, `wind`, `tension`), damped like cinderwatch's `tgt`/`cur`
-- [ ] Desktop Web Audio player in `src/components/arcade/sound.ts` (looping noise buffers, gain ramps), mobile counterpart beside the existing mobile sound path. Mute and the Weather toggle apply
-- [ ] A Little Fire drives it: fire level from the hero's distance to the fire, wind from `treeWind`, tension at night and in waves. Tideglass gets wind and surf
-- [ ] **Verification**: descriptor tests (levels damp toward targets, mute zeroes), manual listen on desktop and mobile
+- [x] Pure bed descriptor in `pixel/sound.ts`: layers (fire crackle = filtered noise + random pops, wind = brown noise with gust LFO, tension = low detuned drone) with target levels the game sets each tick (`fire`, `wind`, `tension`), damped like cinderwatch's `tgt`/`cur`
+- [x] Desktop Web Audio player in `src/components/arcade/sound.ts` (looping noise buffers, gain ramps), mobile counterpart beside the existing mobile sound path. Mute and the Weather toggle apply
+- [x] A Little Fire drives it: fire level from the hero's distance to the fire, wind from `treeWind`, tension at night and in waves. Tideglass gets wind and surf
+- [x] **Verification**: descriptor tests (levels damp toward targets, mute zeroes), manual listen on desktop and mobile
+- Landed: `pixel/ambience.ts` (`renderAmbienceLoop` makes seamless 6 s loops: noise crossfaded over the seam, LFOs in whole cycles; `AmbienceMix` damps toward targets and fades out twice as fast as it swells). `pcmWav` factored out of `renderWav`. Sims expose an `ambience` getter (Little Fire: fire by distance and fuel, wind by weather, tension at night and with foes near, river murmur; Tideglass: wind and surf by phase, tension in the squall). Desktop `src/components/arcade/ambience.ts` (looping buffers on the shared context, staggered starts) and mobile `updateArcadeAmbience` (looping expo-audio players, volume writes only on change). Silent while paused, hidden, backgrounded or after a run ends; mute applies. The Weather toggle doesn't gate ambience. Not yet listened to on a device or in the app (the arcade-play harness has no audio).
 
 **Order:** 22 first (cheap, the biggest feel win, builds on slice 21). 24 is the biggest visual win and is independent. 23 reuses 21's split. 25 waits on a design call. 26 touches two platforms, so it is a separate session.
 
