@@ -18,6 +18,11 @@ One commit per slice. Keep `shared/arcade/` pure TypeScript (no Electron, Node, 
 | 10 | Dynamic GI sampling: sun-shadow raycast + baked AO for hero/enemies (probes/VXGI verdict) | done |
 | 11 | Powder Run forward lighting: phase suns, lamp point lights, snow glint | done |
 | 12 | Tideglass rig (scoped, needs a day-cycle design first) | todo |
+| 13 | Glow buffer: per-pixel overflow/emissive byte written by `drawTri` (the "HDR" we lacked) | todo |
+| 14 | Post stage in `Framebuffer3D`: quarter-res bloom from the glow buffer + depth/height mist + per-biome grade LUT | todo |
+| 15 | Weather: one-batch rain/snow/ash streaks + wet/snow ground tint, driven by biome + phase | todo |
+| 16 | Wind sway on flora/flames (per-vertex offset in `drawMesh`, flagged meshes only) | todo |
+| 17 | Adopt post + weather in Powder Run, then Tideglass (unblocks slice 12) | todo |
 
 ## Rearchitecture decision (locked)
 
@@ -117,6 +122,39 @@ Reference: `src/10-gfx.js` (Soup builder, lit material, detail textures), `src/2
 - [x] **Verification**: march unit tests (open stays lit, ridge shadows low sun, overhead clears), 310/310 game tests green, dusk lit-side vs shadow-side screenshot review
 
 ---
+
+## Round 2 — closing the gap (slices 13–17)
+
+**Why the look still trails cinderwatch:** we ported its *lighting* (slices 5–11) but not its *image* stage. Most of cinderwatch's mood comes from `20-post.js` (atmo, mist, bloom, comp/grade) and `41-weather.js`. We rejected deferred rendering because there was no HDR target to feed; that objection only blocks a G-buffer, not a post stage. So: **no renderer rewrite, one targeted rework** — a glow buffer plus a single post pass at the end of the frame.
+
+**Budget rules for round 2:** `fbSizeFor` caps the buffer at ~48k px. The post pass is one loop over `buf32` (mist + LUT) plus a 12k-px quarter-res bloom; target ≤ 1.5 ms jitless added on little-fire. Every effect is opt-in per game (`fb.post = null` keeps today's path exactly, like `fb.lights`). Calm / Reduce Motion turns off weather motion and bloom pulsing, not the grade.
+
+### Slice 13 — Glow buffer
+- [ ] `Framebuffer3D.glow: Uint8Array` (w×h), cleared with the z-buffer. `drawTri` writes `min(255, overflow·k + emit·k2)`: overflow is how far the lit colour went over 255 before clamping, which is the LDR stand-in for HDR. Only written when `fb.post` is set
+- [ ] Sources that should bloom: fire cores, torch heads, lamp heads, crystals, sun glint on water, magic hits
+- [ ] **Verification**: unit tests (emissive writes glow, legacy path writes none, clamp), bench delta
+
+### Slice 14 — Post stage
+- [ ] `fb.post = { bloom, mist, lut }`, run once by `fb.finish()` before the blit
+- [ ] Bloom: downsample glow ×4 → separable 3-tap blur ×2 → additive upsample tinted by the source pixel. Replaces the screen-space pool "hot-core wash" and the stacked glow circles where it reads better (fewer painter calls)
+- [ ] Mist: fog by `zbuf` plus a screen-y height term, so valleys and the river pool mist at dawn/night; colour from the biome sky horizon
+- [ ] Grade: 16³ LUT per biome × phase, baked once from the `BIOMES` table (lift/gamma/gain + saturation + split-tone). Folds today's vignette and sun grade into one lookup
+- [ ] **Verification**: LUT identity test, bloom energy test (no glow means no change), bench ≤ +1.5 ms jitless, day/dusk/night screenshot diff via `arcade:play`
+
+### Slice 15 — Weather
+- [ ] Shared `pixel/weather.ts`: pooled streaks (rain), drifting flakes (snow), rising ash (crags), fixed cap, one painter call per 8 streaks; biome table picks the type and chance per phase
+- [ ] Ground response: wet darkening + spec boost (rain), whitening on high cells (snow), baked as a tint on the slice 8 ground cache, not per frame
+- [ ] **Verification**: cap, calm suppression, determinism tests; perf test < 200 calls
+
+### Slice 16 — Wind sway
+- [ ] `Mesh3D.sway` weight per vertex (height above base), offset by layered sines in `drawMesh`; trees, grass tufts, banners, flame meshes. Gust strength comes from weather
+- [ ] **Verification**: zero-wind equals static mesh test, bench
+
+### Slice 17 — Spread
+- [ ] Powder Run: post (snow bloom, dusk grade) + snow weather
+- [ ] Tideglass: run-timer sun (dawn → dusk, the powder pattern) answers the slice 12 day-cycle question; weather phases (calm/wind/squall/ebb) map straight onto slice 15 and 16. Lighthouse becomes a point light with bloom
+
+**Order and cost:** 13 → 14 gives most of the visible win; stop there if usage is tight. 15 and 16 are independent of each other and can run in parallel sessions after 14. Each slice is one commit with the usual gates (vitest, `type-check:all`, `arcade:bench`, painter-call budget).
 
 ## Explicitly not porting
 
