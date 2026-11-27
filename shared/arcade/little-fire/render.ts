@@ -851,18 +851,23 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.configurePost(hr, hg, hb);
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
+    const prof = this.fb.prof;
+    prof?.begin("setup");
     const cam = this.buildCam();
     this.stepWeather(cam);
     this.stepFlashes();
     this.stepWakeAndPrints();
     this.lastCam = cam;
     this.updateRig();
+    prof?.end("setup");
 
     // 1. 3D Terrain, Sunken River, Arched Bridges & Split-Rail Fences
+    prof?.begin("terrain");
     this.drawTerrainAndRiver(cam);
     this.prints.draw(fb, cam, this.heightFn, s.state === "title" ? 0 : s.hero.x, s.state === "title" ? 8 : s.hero.y, DECOR_RADIUS);
     for (const b of s.bridges) this.drawBridge(cam, b);
     this.drawFences(cam);
+    prof?.end("terrain");
 
     const forest = getForestMeshes();
     const cx = s.state === "title" ? 0 : s.hero.x;
@@ -870,6 +875,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const propR2 = PROP_RADIUS * PROP_RADIUS;
     const tentR2 = (PROP_RADIUS + 30) * (PROP_RADIUS + 30);
+    prof?.begin("camp");
     // 2. Main Camp Tent & Mastery Banners (gated on tent pos) + Campfire Pit (+ Orbiting Ember Wisps if unlocked)
     if ((s.tent.x - cx) ** 2 + (s.tent.y - cy) ** 2 <= tentR2) {
       fb.drawMesh(cam, this.tentMesh, s.tent.x, s.tent.y, this.heightAt(s.tent.x, s.tent.y), s.tent.yaw, 1, 1);
@@ -1035,6 +1041,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const c of this.crumbles) drawAssembly(fb, cam, this.torchPieces, s.t - c.t0, c.x, c.y, c.z, 0, 1, true);
 
     // 3. Low-Poly Landmarks, Cavern Arches, Crystals, Amber Crags, Ruin Pillars, Boulders & Flowers
+    prof?.end("camp");
+    prof?.begin("props");
     for (const r of s.rocks) {
       if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
       let mesh: Mesh3D;
@@ -1189,6 +1197,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const id of this.dropBorn.keys()) if (!liveDrop.has(id)) this.dropBorn.delete(id);
 
     // 6. Night Enemies (foeModel faces -Y in mesh space, so rotate by -e.yaw + Math.PI)
+    prof?.end("props");
+    prof?.begin("actors");
     const seen = new Map<number, { kind: FoeKind; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }>();
     for (const e of s.enemies) {
       if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
@@ -1376,6 +1386,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // 3D voxel flames depth-tested inside fb so they glow cleanly without 2D halo rings.
+    prof?.end("actors");
+    prof?.begin("fx");
     this.drawVoxelFlames(cam);
 
     // Grounding shadows (3D fans in the framebuffer), boss slam rings, interactive ground fog, then weather & post before blit.
@@ -1410,8 +1422,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     });
     this.weather.draw(fb, 0.28 + 0.72 * s.daylight, wxLights);
     this.fireflies.draw(fb, cam, this.heightFn, zHero === "hollow" ? 96 : 190, 255, zHero === "hollow" ? 215 : 115);
+    prof?.end("fx");
+    prof?.begin("post");
     this.applyPost();
+    prof?.end("post");
     // Blit 3D Framebuffer to full canvas
+    prof?.begin("blit");
     this.blitFB(fb);
 
     this.drawWaterGlints(cam);
@@ -1430,6 +1446,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.drawHud(cam);
       this.drawGameOver();
     }
+    prof?.end("blit");
 
     return this.snapshot();
   }

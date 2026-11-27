@@ -19,18 +19,22 @@ export interface HarnessOpts {
   k: string;
   touch: boolean;
   duo: boolean;
+  prof: boolean;
 }
 
 /**
  * Mount the Size/Zoom/Touch/Duo toolbar into `optsEl`, wiring changes to
  * `onLayout` (size, zoom or Duo cut-out: resize in place, keep state) and
  * `onInputMode` (touch toggles need a fresh sim, so callers rebuild/reload).
+ * Pass `onProf` on game pages to add a live Profiler toggle (engine census +
+ * span table in the status line); the menu page omits it.
  */
 export function mountToolbar(
   optsEl: HTMLElement,
   opts: HarnessOpts,
   onLayout: () => void,
   onInputMode: () => void,
+  onProf?: () => void,
 ): void {
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]) => {
     const node = Object.assign(document.createElement(tag), props);
@@ -53,7 +57,7 @@ export function mountToolbar(
     onLayout();
   };
 
-  const check = (key: "touch" | "duo", label: string, onChange: () => void) => {
+  const check = (key: "touch" | "duo" | "prof", label: string, onChange: () => void) => {
     const box = el("input", { type: "checkbox", checked: opts[key] });
     box.onchange = () => {
       opts[key] = box.checked;
@@ -67,6 +71,7 @@ export function mountToolbar(
     el("label", {}, "Zoom", zoom),
     check("touch", "Touch input", onInputMode),
     check("duo", "Duo cut-out", onLayout),
+    ...(onProf ? [check("prof", "Profiler", onProf)] : []),
   );
   optsEl.hidden = false;
 }

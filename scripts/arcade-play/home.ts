@@ -16,6 +16,7 @@ export function showHome(): void {
     k: q.get("k") ?? "2",
     touch: q.get("touch") === "1",
     duo: q.get("duo") === "1",
+    prof: q.get("prof") === "1",
   };
   let W = +opts.w;
   let H = +opts.h;
@@ -25,6 +26,7 @@ export function showHome(): void {
     const p = new URLSearchParams({ w: opts.w, h: opts.h, k: opts.k });
     if (opts.touch) p.set("touch", "1");
     if (opts.duo) p.set("duo", "1");
+    if (opts.prof) p.set("prof", "1");
     return p;
   };
 

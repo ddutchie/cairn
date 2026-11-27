@@ -7,6 +7,7 @@
  */
 
 import type { Model } from "./models";
+import type { Profiler } from "./prof";
 
 export interface Vec3 {
   x: number;
@@ -468,6 +469,11 @@ export class Framebuffer3D {
   stipple = false;
   /** Forward light rig (slice 5). Null = legacy path: vertex colours pass through untouched. */
   lights: LightRig | null = null;
+  /**
+   * Attached profiler (bench `arcade:stress`, harness `&prof=1`). Null in
+   * production: every hook site is a single branch when this is unset.
+   */
+  prof: Profiler | null = null;
 
   /**
    * Glow buffer (slice 13): one byte per pixel holding how far the lit colour
@@ -713,6 +719,7 @@ export class Framebuffer3D {
     /** Sunlight multiplier for dynamic entities in terrain shadow (1 = open). */
     sunMul = 1,
   ): void {
+    if (this.prof) this.prof.add("tri");
     // World to camera space, inline (no per-vertex objects on the hot path).
     let dx = ax - cam.ex, dy = ay - cam.ey, dz = az - cam.ez;
     const x0 = dx * cam.rx + dy * cam.ry + dz * cam.rz, y0 = dx * cam.ux + dy * cam.uy + dz * cam.uz, z0 = dx * cam.fx + dy * cam.fy + dz * cam.fz;
@@ -758,6 +765,7 @@ export class Framebuffer3D {
 
       if (this.lights) {
         const maxCh = this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
+        if (this.prof && !pre) this.prof.add("trlit");
         if (!pre) {
           const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
           const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
@@ -912,6 +920,7 @@ export class Framebuffer3D {
     pre: LitRGB | null,
     wx = 0, wy = 0, wz = 0,
   ): void {
+    if (this.prof) this.prof.add("grid");
     const sx0 = G_SX[i0], sy0 = G_SY[i0], z0 = G_CZ[i0];
     const sx1 = G_SX[i1], sy1 = G_SY[i1], z1 = G_CZ[i1];
     const sx2 = G_SX[i2], sy2 = G_SY[i2], z2 = G_CZ[i2];
@@ -969,6 +978,7 @@ export class Framebuffer3D {
 
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
   drawMesh(cam: Cam3D, mesh: Mesh3D, tx: number, ty: number, tz: number, yaw = 0, scale = 1, tint = 1, emit = 0, spec = 0, shin = 0, sunMul = 1): void {
+    if (this.prof) { this.prof.add("mesh"); this.prof.add("meshtri", mesh.tris.length); }
     const swPad = Math.abs(this.swayX) + Math.abs(this.swayY) + Math.abs(this.swayZ);
     const wz = tz + mesh.cz * scale, rad = mesh.rad * scale + swPad;
     if (this.sphereHidden(cam, tx, ty, wz, rad)) return;
@@ -1234,22 +1244,23 @@ export class Framebuffer3D {
    * keeps the legacy baked look.
    */
   drawBox(cam: Cam3D, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number, flat = false, emit = 0): void {
+    if (this.prof) this.prof.add("box");
     const sh = (v: number, k: number) => Math.round(v * k);
     // top (+Z)
     this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, false, null, emit);
     this.drawTri(cam, x0, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, false, null, emit);
-    // front/back (±y)
+    // front/back (+-y)
     const fr = flat ? r : sh(r, 0.84), fg = flat ? g : sh(g, 0.84), fb = flat ? b : sh(b, 0.84);
     this.drawTri(cam, x0, y0, z0, x1, y0, z0, x1, y0, z1, fr, fg, fb, false, null, emit);
     this.drawTri(cam, x0, y0, z0, x1, y0, z1, x0, y0, z1, fr, fg, fb, false, null, emit);
     this.drawTri(cam, x1, y1, z0, x0, y1, z0, x0, y1, z1, fr, fg, fb, false, null, emit);
     this.drawTri(cam, x1, y1, z0, x0, y1, z1, x1, y1, z1, fr, fg, fb, false, null, emit);
-    // sides (±x)
+    // sides (+-x)
     const sr = flat ? r : sh(r, 0.72), sg = flat ? g : sh(g, 0.72), sb = flat ? b : sh(b, 0.72);
     this.drawTri(cam, x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, false, null, emit);
     this.drawTri(cam, x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, false, null, emit);
     this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, false, null, emit);
-    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, false, null, emit);
+    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y1, z1, sr, sg, sb, false, null, emit);
   }
 
   /** Draw a camera-facing glowing 3D quad ribbon between world points A and B (slice 34a). */
@@ -1295,6 +1306,7 @@ export class Framebuffer3D {
     b = 34,
     maxDrop = 14,
   ): void {
+    if (this.prof) this.prof.add("shadow");
     const cz = zAt(wx, wy);
     const z = cz + 0.35;
     for (let i = 0; i < 8; i++) {
@@ -1338,6 +1350,7 @@ export class Framebuffer3D {
     /** Sunlight multiplier for entities in terrain shadow (terrain itself passes 1). */
     sunMul = 1,
   ): void {
+    if (this.prof) this.prof.add("lit");
     const L = this.lights!;
     if (nx * (mx - cam.ex) + ny * (my - cam.ey) + nz * (mz - cam.ez) > 0) {
       nx = -nx; ny = -ny; nz = -nz;

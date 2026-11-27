@@ -2,11 +2,12 @@
  * Arcade play harness: runs one shared arcade game (sim + renderer) in a
  * browser canvas, with no Electron or Expo around it. See docs/arcade-play.md.
  *
- * URL: ?g=<game>&w=<width>&h=<height>&k=<zoom>[&duo=1][&touch=1] (no `g`: the live ArcadeMenu)
+ * URL: ?g=<game>&w=<width>&h=<height>&k=<zoom>[&duo=1][&touch=1][&prof=1] (no `g`: the live ArcadeMenu)
  * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder)
  */
 import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
 import { playEvents } from "@app/components/arcade/sound";
+import { Profiler } from "@cairn/shared/arcade/pixel/prof";
 import { findGame } from "./games";
 import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
 
@@ -18,11 +19,13 @@ const opts = {
   k: q.get("k") ?? "2",
   touch: q.get("touch") === "1",
   duo: q.get("duo") === "1",
+  prof: q.get("prof") === "1",
 };
 const params = (): URLSearchParams => {
   const p = new URLSearchParams({ g: name, w: opts.w, h: opts.h, k: opts.k });
   if (opts.touch) p.set("touch", "1");
   if (opts.duo) p.set("duo", "1");
+  if (opts.prof) p.set("prof", "1");
   return p;
 };
 let W = +opts.w, H = +opts.h, K = +opts.k;
@@ -36,6 +39,20 @@ const game = findGame(name);
 const touch = opts.touch;
 const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data() });
 const ren = new game.Ren(createCanvasBackend(canvas), sim);
+// Engine profiler (toolbar toggle, persists `prof=1` in the URL): per-frame
+// tri/light census + span table in the status line. Renderers read `fb.prof`,
+// so only games with spans show a breakdown — every game gets tri/lit counts.
+// Detaching sets `fb.prof` back to null, so the hooks cost nothing when off.
+const prof = new Profiler();
+const setProf = (on: boolean): void => {
+  opts.prof = on;
+  prof.enabled = on;
+  const fb = (ren as any).fb;
+  if (fb) fb.prof = on ? prof : null;
+  if (on) prof.sample(); // move the baseline so the first readout isn't diluted
+  history.replaceState(null, "", `?${params()}`);
+  syncHomeLink();
+};
 
 const home = document.getElementById("home") as HTMLAnchorElement;
 const optsEl = document.getElementById("opts")!;
@@ -69,10 +86,13 @@ mountToolbar(
   () => {
     location.search = `?${params()}`;
   },
+  () => setProf(opts.prof),
 );
+setProf(opts.prof);
 
 attachWindowTools(() => sim, () => ren);
 const win = window as any;
+win.prof = () => prof.sample();
 
 /** Wayfinder: sail alongside island `i` (default: the first unexplored), settle the camera, and land. */
 win.landAt = (i?: number): void => {
@@ -110,8 +130,14 @@ const tick = (now: number) => {
   const t = performance.now();
   ren.draw();
   drawT += performance.now() - t;
+  if (opts.prof) prof.frame();
   if (++frames % 30 === 0) {
-    ms.textContent = `${name} ${W}x${H} draw ${(drawT / 30).toFixed(1)}ms state=${sim.state}`;
+    let extra = "";
+    if (opts.prof) {
+      prof.sample();
+      extra = ` · ${prof.text()}`;
+    }
+    ms.textContent = `${name} ${W}x${H} draw ${(drawT / 30).toFixed(1)}ms state=${sim.state}${extra}`;
     drawT = 0;
   }
   requestAnimationFrame(tick);

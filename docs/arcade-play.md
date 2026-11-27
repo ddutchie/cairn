@@ -36,6 +36,7 @@ Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`
 | `paused` | `paused = true` stops stepping the sim (drawing continues), so a scene holds still |
 | `measure(n = 60)` | Average `ren.draw()` time in ms over `n` frames, advancing only `sim.t` |
 | `calls()` | Surface calls one frame makes (`drawRect`, `drawStack`, `drawImageRect`…) |
+| `prof()` | Engine census + span sample for the last frames (`tri`, `lit`, per-section ms) — only while the Profiler toggle is on |
 | `landAt(i?)` | Wayfinder: park the boat beside island `i` (default: the first unexplored one) and land, to get straight to the 3D island stage |
 
 `measure()` is the CPU cost of drawing in Chrome. **`calls()` is the better predictor of mobile cost:** on the Skia backend every surface call crosses into native code, so a frame of a thousand `drawRect`s is slow on a phone even when Chrome draws it in 2 ms. The 3D games render into a `Framebuffer3D` and hand it over in one `drawImageRect`, which is why they make tens of calls per frame, not thousands. Confirm on a device before trusting either number, or start with the benchmark below.
@@ -57,6 +58,20 @@ npm run arcade:bench -- wayfinder 233 339
 - The painter is a no-op, so the numbers leave out Skia. Keep painter calls per frame low as well (see `calls()` above).
 
 As a guide, a Release build on the iPhone Duo simulator draws in about half to two-thirds of the `--jitless` time (the Wayfinder island: 15.6 ms here, 8–9 ms there). To check an optimisation doesn't change the picture, render the same frames before and after and compare the `Framebuffer3D.buf32` arrays; a rasterizer change should leave them identical.
+
+## Stress (`npm run arcade:stress`) and the profiler (`&prof=1`)
+
+The bench times opening frames. When the heat is late-game (little-fire night 8 runs ~2× its day-1 cost), reach for the stress bench instead:
+
+```bash
+npm run arcade:stress -- little-fire 233 339
+```
+
+`scripts/arcade-play/stress.ts` plays each game into its registered worst-case scenario (`SCENARIOS` at the top of the file — little-fire's is night 8, mid-wave, fully upgraded, torches out, hero fighting) and prints draw avg/p95/max, sim time, the engine census (tris, mesh tris, `litAt` evals, shadow fans, bloom sources), the renderer span table (terrain, actors, props, post…), and painter calls by op. Same `--jitless` default as the bench. With no game it runs the default scenario (little-fire). Add a scenario by exporting `setup(sim)` + optional per-frame `drive(sim, i)`; keep the setup deterministic so before/after numbers compare.
+
+The numbers come from `shared/arcade/pixel/prof.ts`, the engine's central profiler. `Framebuffer3D` counts hot call sites (`tri`, `grid`, `mesh`, `box`, `lit`, `shadow`) into its `prof` field — null in production, so each hook is a single dead branch — and renderers bracket sections with `prof.begin/end`. `PostFx` counts `post`/`bloom` the same way. Any game whose renderer sets `fb.prof` gets the census free; spans appear as games add them (little-fire has terrain/camp/props/actors/fx/post/blit).
+
+In the browser, the toolbar's Profiler checkbox attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes.
 
 ## Adding a game
 
