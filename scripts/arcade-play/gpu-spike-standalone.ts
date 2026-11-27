@@ -53,12 +53,14 @@ if (!gl) {
   };
   const bg = (): [number, number, number] => [scene.fogR, scene.fogG, scene.fogB];
   let ren = makeLitRenderer(gl, camU(), rig, bg());
-  const fit = () => {
-    // Native-driven size wins (injected by the screen from useWindowDimensions,
-    // like the games' onLayout); otherwise fall back to the viewport.
+  const viewDims = (): { vw: number; vh: number } => {
+    // Native-driven size wins (injected by the screen from the container's
+    // onLayout, like the games); otherwise fall back to the viewport.
     const injected = (window as unknown as { __spikeViewport?: { w: number; h: number } }).__spikeViewport;
-    const vw = injected?.w ?? window.innerWidth;
-    const vh = injected?.h ?? window.innerHeight;
+    return { vw: injected?.w ?? window.innerWidth, vh: injected?.h ?? window.innerHeight };
+  };
+  const fit = () => {
+    const { vw, vh } = viewDims();
     const aspect = vw / Math.max(1, vh);
     const h = Math.min(400, Math.max(160, Math.round(BASE_W / aspect)));
     if (h === H) return;
@@ -104,9 +106,11 @@ if (!gl) {
     // event (fold mid-animation reporting stale sizes) still converges.
     if (frames % 30 === 1) fit();
     if (frames % 30 === 0) {
+      const { vw, vh } = viewDims();
       stats.textContent =
         `gpu-spike ${W}×${H} · static ${staticSoup.triCount} + walker ${walk.triCount} tris · ` +
-        `frame ${ema.toFixed(2)} ms (bake + upload + 2 draws, device GPU)`;
+        `frame ${ema.toFixed(2)} ms (bake + upload + 2 draws, device GPU)\n` +
+        `view ${Math.round(vw)}×${Math.round(vh)}`;
     }
     requestAnimationFrame(frame);
   };

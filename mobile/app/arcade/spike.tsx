@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { useWindowDimensions } from "react-native";
+import { useMemo, useState } from "react";
+import { View } from "react-native";
 import { WebView } from "react-native-webview";
 import { PixelGameRoute } from "@/components/PixelGameRoute";
 import { GPU_SPIKE_HTML } from "@/webview-assets/gpu-spike-assets";
@@ -13,30 +13,40 @@ import { GPU_SPIKE_HTML } from "@/webview-assets/gpu-spike-assets";
  * active; remove with the spike.
  *
  * Fold handling follows the games: the framebuffer size is driven by the
- * native container size (`useWindowDimensions`, like PixelGameView's
- * onLayout), not by guessing inside the page. The WebView remounts on size
- * change (a fresh GL context costs milliseconds); the page still converges
- * on its own if an event is missed.
+ * container's onLayout size (PixelGameView does exactly this), NOT the
+ * window — the modal chrome can make those differ, which squashes the
+ * picture. The WebView remounts on size change (a fresh GL context costs
+ * milliseconds); the page still converges on its own if an event is missed.
  */
 export default function GpuSpikeScreen() {
-  const { width, height } = useWindowDimensions();
-  const sizeKey = `${Math.round(width)}x${Math.round(height)}`;
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const sizeKey = size ? `${Math.round(size.w)}x${Math.round(size.h)}` : "none";
   const inject = useMemo(
-    () => `window.__spikeViewport={w:${Math.round(width)},h:${Math.round(height)}};true;`,
+    () => `window.__spikeViewport={w:${Math.round(size?.w ?? 0)},h:${Math.round(size?.h ?? 0)}};true;`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sizeKey],
   );
   return (
     <PixelGameRoute pausable={false}>
-      <WebView
-        key={sizeKey}
-        originWhitelist={["*"]}
-        source={{ html: GPU_SPIKE_HTML }}
-        injectedJavaScriptBeforeContentLoaded={inject}
-        style={{ flex: 1, backgroundColor: "#10162c" }}
-        scrollEnabled={false}
-        javaScriptEnabled
-      />
+      <View
+        style={{ flex: 1 }}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          setSize((prev) => (prev && prev.w === width && prev.h === height ? prev : { w: width, h: height }));
+        }}
+      >
+        {size ? (
+          <WebView
+            key={sizeKey}
+            originWhitelist={["*"]}
+            source={{ html: GPU_SPIKE_HTML }}
+            injectedJavaScriptBeforeContentLoaded={inject}
+            style={{ flex: 1, backgroundColor: "#10162c" }}
+            scrollEnabled={false}
+            javaScriptEnabled
+          />
+        ) : null}
+      </View>
     </PixelGameRoute>
   );
 }
