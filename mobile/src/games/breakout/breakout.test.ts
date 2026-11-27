@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { mulberry32 } from "@cairn/shared/arcade/pixel/terrain";
 import { BOARDS, BreakoutSim, LIVES, MAX_COLS, MIN_COLS, ROWS } from "@cairn/shared/arcade/breakout/sim";
+import { BreakoutRenderer } from "@cairn/shared/arcade/breakout/render";
+import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { PAD_W } from "@cairn/shared/arcade/breakout/models";
+import { INK } from "@cairn/shared/arcade/pixel/painter";
 
 function started(width = 180, seed = 1) {
   const sim = new BreakoutSim({ width, height: 320, rand: mulberry32(seed) });
@@ -165,5 +168,49 @@ describe("breakout", () => {
     expect(isRunOver(sim)).toBe(false);
     sim.state = "over";
     expect(isRunOver(sim)).toBe(true);
+  });
+
+  it("draws visible walls on the ball bounds, even inside a Duo side-rail gap", () => {
+    type Rect = { x: number; y: number; w: number; h: number; color: string; alpha?: number };
+    const seen: Rect[] = [];
+    const rec: PixelBackend<unknown, number> = {
+      createSurface(width: number, height: number): PixelSurface<unknown, number> {
+        let w = width, h = height;
+        return {
+          get W() { return w; },
+          get H() { return h; },
+          resize(nw: number, nh: number) { w = nw; h = nh; },
+          clear() {},
+          snapshot: () => 1,
+          toImage: () => null,
+          drawRect(x: number, y: number, ww: number, hh: number, color: string, alpha?: number) {
+            seen.push({ x, y, w: ww, h: hh, color, alpha });
+          },
+          drawStrokeRect() {}, drawCircle() {}, drawLine() {},
+          drawImage() {}, drawImageRect() {}, drawTintedImage() {}, drawSprite() {},
+          drawStack() {}, drawShadow() {}, drawGlyphs() {},
+          clipRect(_x: number, _y: number, _w: number, _h: number, fn: () => void) { fn(); },
+        };
+      },
+      makeImage: () => ({}),
+      makeAtlas: (model: unknown) => ({ model, image: {}, shadow: {} }),
+    };
+    // Duo-like side rail: the bounce wall sits well inside the screen edge.
+    const sim = new BreakoutSim({ width: 320, height: 320, hud: { ...NO_HUD, right: 30 }, rand: mulberry32(3) });
+    sim.tap();
+    const renderer = new BreakoutRenderer(rec, sim);
+    renderer.draw();
+    const has = (x: number, y: number, color: string) =>
+      seen.some((r) => r.x === x && r.y === y && r.color === color);
+    // Left strip + bright inner edge on the bounce plane.
+    expect(has(sim.left - 3, sim.ceiling, INK)).toBe(true);
+    expect(has(sim.left - 1, sim.ceiling, "#c7e4ff")).toBe(true);
+    // Right wall floats in the rail gap, far from the screen edge.
+    expect(sim.W - sim.right).toBeGreaterThan(10);
+    expect(has(sim.right, sim.ceiling, INK)).toBe(true);
+    expect(has(sim.right, sim.ceiling, "#c7e4ff")).toBe(true);
+    // Ceiling strip + bright lower edge.
+    expect(has(sim.left - 3, sim.ceiling - 3, INK)).toBe(true);
+    expect(has(sim.left - 3, sim.ceiling - 1, "#c7e4ff")).toBe(true);
   });
 });

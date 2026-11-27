@@ -83,6 +83,18 @@ export class BreakoutRenderer<Img = unknown, Frame = unknown> extends PixelPaint
     this.SX = sh > 0 ? Math.round((this.fx() * 2 - 1) * sh) : 0;
     this.SY = sh > 0 ? Math.round((this.fx() * 2 - 1) * sh) : 0;
 
+    // Visible walls: the ball bounces off left/right/ceiling, which sit
+    // inside the screen edge wherever the HUD insets them (the Duo's side
+    // rail leaves a dead gap otherwise). Dark strips with a bright inner
+    // edge, drawn under everything so balls and bricks read against them.
+    const wl = sim.left + this.SX, wr = sim.right + this.SX, wc = sim.ceiling + this.SY;
+    this.rect(wl - 3, wc, 3, H - wc, INK, 0.9);
+    this.rect(wl - 1, wc, 1, H - wc, "#c7e4ff", 0.9);
+    this.rect(wr, wc, 3, H - wc, INK, 0.9);
+    this.rect(wr, wc, 1, H - wc, "#c7e4ff", 0.9);
+    this.rect(wl - 3, wc - 3, wr - wl + 6, 3, INK, 0.9);
+    this.rect(wl - 3, wc - 1, wr - wl + 6, 1, "#c7e4ff", 0.9);
+
     const bricks = sim.state === "title" ? this.demo : sim.bricks;
     for (const b of bricks) this.shadow(this.bricks[b.kind], b.x, b.y, 0, 4, 6, 0.35);
     for (const b of bricks) {
