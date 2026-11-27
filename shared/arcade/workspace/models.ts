@@ -435,25 +435,36 @@ export const COOLER = makeModel(
   OFFICE_STYLE,
 );
 
-/** 2x-density ribbed metal wastebasket (12×12×14) with rolled rim and interior paper edge. */
+/** 2x-density blue office recycling bin (10×10×12): tapered plastic body, rolled rim, open mouth with paper inside, white recycle emblem. */
 export const BIN = makeModel(
+  10,
+  10,
   12,
-  12,
-  14,
   (x, y, z) => {
-    const pad = z < 4 ? 1 : 0;
-    const min = pad, max = 11 - pad;
+    // Taper: inset one voxel per side along the bottom two layers.
+    const pad = z < 2 ? 1 : 0;
+    const min = pad, max = 9 - pad;
     if (x < min || x > max || y < min || y > max) return null;
-    if (z === 0) return "#363c50";
-    if (z === 13) {
-      if (x === min || x === max || y === min || y === max) return CHROME;
+    if (z === 0) return "#1a365d";
+    if (z === 11) {
+      // Rolled rim; open mouth.
+      if (x === min || x === max || y === min || y === max) return "#7fb3e0";
       return null;
     }
     if (x === min || x === max || y === min || y === max) {
-      return z % 2 ? "#5a637a" : "#707a94";
+      // White recycle emblem on the front (+y) face: a small triangle mark.
+      if (y === max && z >= 4 && z <= 8) {
+        const ex = x - min - ((max - min - 1) >> 1);
+        const ez = z - 6;
+        if (Math.abs(ex) + Math.abs(ez) === 2 || (ez === -2 && Math.abs(ex) <= 1)) return "#f4f6fa";
+      }
+      // Vertical ribs pick up the light in turn.
+      if ((x + z) % 3 === 0) return "#2456a0";
+      return "#2b6cb0";
     }
-    if (z <= 3 && x >= 4 && x <= 7 && y >= 4 && y <= 7) {
-      return (x + y + z) % 3 === 0 ? PAPER_D : "#141824";
+    // Crumpled paper visible down the mouth.
+    if (z <= 4 && x >= 3 && x <= 6 && y >= 3 && y <= 6) {
+      return (x + y + z) % 3 === 0 ? PAPER_D : PAPER;
     }
     return z === 1 ? "#10131c" : null;
   },
@@ -489,47 +500,49 @@ export const PRINTER = makeModel(
   OFFICE_STYLE,
 );
 
-/** 2x-density Cairn helper robot (18×10×26): dual wheels, pearl shell, titanium trim, cyan core, wide visor head, and red-tipped antenna. */
+/** 2x-density helper robot (14×8×19): twin wheel pods, pearl shell, titanium trim, cyan core, wide visor head, and red-tipped antenna. */
 export const ROBOT = makeModel(
-  10,
-  6,
   14,
+  8,
+  19,
   (x, y, z) => {
-    // Twin wheel pods.
-    if (z < 2) {
-      if ((x >= 2 && x <= 3 || x >= 6 && x <= 7) && y >= 2 && y <= 3) {
-        return z === 0 ? "#f4dfc0" : DARK;
+    // Twin wheel pods with cream trim.
+    if (z < 3) {
+      if ((x >= 3 && x <= 5) || (x >= 8 && x <= 10)) {
+        if (y >= 3 && y <= 4) return z === 0 ? "#f4dfc0" : DARK;
       }
       return null;
     }
     // Rounded chassis with blue side lights and a glowing chest core.
-    if (z < 6) {
-      if (x < 1 || x > 8 || y < 1 || y > 4) return null;
-      if ((x === 1 || x === 8) && (y === 1 || y === 4)) return null;
-      if ((x === 1 || x === 8) && y >= 2 && y <= 3 && z >= 3 && z <= 4) return "#39c6ff";
-      if (y === 1 && x >= 4 && x <= 5 && z >= 3 && z <= 4) return "#8fe0ff";
-      if (z === 5) return "#c6d2e4";
-      return x <= 1 || x >= 8 ? "#a8b6cc" : "#e6edf7";
+    if (z < 9) {
+      if (x < 1 || x > 12 || y < 1 || y > 6) return null;
+      if ((x === 1 || x === 12) && (y === 1 || y === 6)) return null;
+      if ((x === 1 || x === 12) && y >= 3 && y <= 4 && z >= 5 && z <= 6) return "#39c6ff";
+      if (y === 1 && x >= 5 && x <= 8 && z >= 5 && z <= 6) return "#8fe0ff";
+      if (z === 8) return "#c6d2e4";
+      return x <= 1 || x >= 12 ? "#a8b6cc" : "#e6edf7";
     }
     // Neck servo column.
-    if (z === 6) return x >= 4 && x <= 5 && y >= 2 && y <= 3 ? "#5a637a" : null;
-    // Compact rounded head with a dark visor and two cyan eyes.
-    if (z >= 7 && z <= 11) {
-      if (x < 2 || x > 7 || y < 1 || y > 4) return null;
-      if ((x === 2 || x === 7) && (y === 1 || y === 4)) return null;
+    if (z === 9) return x >= 6 && x <= 7 && y >= 3 && y <= 4 ? "#5a637a" : null;
+    // Wide rounded head with a dark visor and two cyan eyes.
+    if (z >= 10 && z <= 15) {
+      if (x < 2 || x > 11 || y < 1 || y > 6) return null;
+      if ((x === 2 || x === 11) && (y === 1 || y === 6)) return null;
       // Front visor (-y): dark band with glowing eyes.
-      if (y === 1 && x >= 3 && x <= 6 && z >= 8 && z <= 9) {
-        if (z === 9 && (x === 3 || x === 6)) return "#8fe0ff";
+      if (y === 1 && x >= 4 && x <= 9 && z >= 12 && z <= 13) {
+        if (z === 13 && (x === 4 || x === 9)) return "#8fe0ff";
         return "#101420";
       }
       // Rear titanium cooling grille (+y).
-      if (y === 4 && x >= 4 && x <= 5 && z >= 8 && z <= 9) return z % 2 ? "#7f8da6" : "#a8b6cc";
-      return x <= 2 || x >= 7 ? "#a8b6cc" : "#eef3fa";
+      if (y === 6 && x >= 6 && x <= 7 && z >= 12 && z <= 13) return z % 2 ? "#7f8da6" : "#a8b6cc";
+      // Domed top cap, catching the light.
+      if (z === 15) return x <= 2 || x >= 11 ? "#a8b6cc" : "#f4f8ff";
+      return x <= 2 || x >= 11 ? "#a8b6cc" : "#eef3fa";
     }
-    // Antenna & glowing indicator tip.
-    if (x >= 4 && x <= 5 && y >= 2 && y <= 3) {
-      if (z === 12) return "#8a93a8";
-      if (z === 13 && x === 4 && y === 2) return "#ff5a4a";
+    // Antenna with a glowing red indicator tip.
+    if (x >= 6 && x <= 7 && y >= 3 && y <= 4) {
+      if (z <= 17) return "#8a93a8";
+      if (z === 18 && x === 6 && y === 3) return "#ff5a4a";
     }
     return null;
   },

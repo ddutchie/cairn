@@ -98,6 +98,15 @@ export interface FloorLayout {
   rug: Rect | null;
   /** Errand spots: where a worker stands to use each machine. */
   spots: Spot[];
+  /** The manager's hidden sliding door in the left wall (only drawn open while he peeks). */
+  manager: Rect;
+  /** Woven floormats on the floorboards: his tap target, and the janitor closet's. */
+  managerMat: Rect;
+  janitorMat: Rect;
+  /** The main entrance in the right wall: the day crew streams out at dusk and back in at dawn. */
+  entry: Rect;
+  /** Its woven EXIT mat on the floorboards. */
+  entryMat: Rect;
 }
 
 /** Half the width of the cairn's raked-sand tray. */
@@ -306,7 +315,20 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   for (let x = left; x <= right; x += 9) if (free(x)) slots.push(x);
   const plants = slots.slice(0, 1 + Math.max(0, Math.min(6, Math.floor(extraPlants)))).map((x) => ({ x, y: floorTop - 2 }));
   const lightSwitch = { x: 3, y: 12, w: 5, h: 8 };
-  return { w, h, zoom: g.z, desks, page: pg, pageCount, perPage, wall: { x: 0, y: 0, w, h: WALL_H }, doneBoard, clock, windows, coffee, cooler, bin, printer, cairn, lightSwitch, plants, rug, spots };
+  // The manager's hidden sliding door halfway down the side wall, clear of
+  // the desks (which start at `left`). When shut it is only a seam in the
+  // wall; a woven mat on the floorboards marks the spot and is the tap
+  // target. The janitor's closet gets the same treatment above the floor's
+  // bottom edge (clear of the robot's pad), where he comes in after dark.
+  const my = Math.max(WALL_H + 8, Math.round(h * 0.52) - 14);
+  const manager = { x: 0, y: my, w: 10, h: 28 };
+  const managerMat = { x: 8, y: my + 10, w: 16, h: 8 };
+  const janitorMat = { x: 4, y: h - 40, w: 13, h: 7 };
+  // The main entrance in the right wall, mid-floor: desks never reach the
+  // wall, so the doorway and its mat stay clear on any screen size.
+  const entry = { x: w - 10, y: WALL_H + 44, w: 10, h: 30 };
+  const entryMat = { x: w - 28, y: WALL_H + 55, w: 18, h: 8 };
+  return { w, h, zoom: g.z, desks, page: pg, pageCount, perPage, wall: { x: 0, y: 0, w, h: WALL_H }, doneBoard, clock, windows, coffee, cooler, bin, printer, cairn, lightSwitch, plants, rug, spots, manager, managerMat, janitorMat, entry, entryMat };
 }
 
 /**

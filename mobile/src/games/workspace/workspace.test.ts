@@ -8,7 +8,7 @@ import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
 import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
-import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, OfficeSim, PARTY_FRAMES, planterKind, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, seasonAt } from "@cairn/shared/arcade/workspace/sim";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
 import { buildPerson, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, ROBOT } from "@cairn/shared/arcade/workspace/models";
@@ -551,6 +551,25 @@ describe("the agent's robot", () => {
     expect({ x: s.robot.x, y: s.robot.y }).toEqual({ x: d.side.x, y: d.side.y });
   });
 
+  it("announces itself rolling up to the agent's desk", () => {
+    const s = make(office([a(), b()]));
+    s.agentIntent({ type: "task", id: "3" });
+    for (let i = 0; i < 3000 && s.robot.mode === "walk"; i++) s.step();
+    expect(s.robot.mode).toBe("work");
+    expect(ROBOT_WORK).toContain(s.robot.say?.text);
+  });
+
+  it("calls the shot sinking a missed ball", () => {
+    const s = make(office([a(), b()]));
+    s.papers.push({ x: 200, y: 150, sx: 200, sy: 150, tx: 200, ty: 150, t: 0, dur: 1, arcH: 18, state: "floor", scores: false });
+    let heard: string | null = null;
+    for (let i = 0; i < 12000 && !heard; i++) {
+      s.step();
+      if (s.robot.say && ROBOT_SHOOT.includes(s.robot.say.text)) heard = s.robot.say.text;
+    }
+    expect(heard).not.toBeNull();
+  });
+
   it("stays put when the intent names nothing in the office", () => {
     const s = make(office([a()]));
     s.agentIntent({ type: "note", id: "missing" });
@@ -734,8 +753,32 @@ describe("calendar mode", () => {
     s.step();
     expect(s.tossScored).toBe(scored + 1);
     expect(s.pops).toHaveLength(1);
-    expect(s.sparks.length).toBeGreaterThan(0);
-    expect(s.sparks.every((sp) => sp.life > 0 && sp.t0 === s.t)).toBe(true);
+    const kinds = s.batch.parts.map((q) => q.kind);
+    expect(kinds).toContain("spark");
+    expect(kinds).toContain("ring");
+    expect(s.batch.parts.every((q) => q.life > 0)).toBe(true);
+  });
+
+  it("stays calm: no sparks, puffs or rings when calm, but the party label still lands", () => {
+    const s = make();
+    s.calm = true;
+    const F = s.floor;
+    s.papers.push({
+      x: F.bin.x, y: F.bin.y - 10, sx: F.bin.x - 40, sy: F.bin.y - 20,
+      tx: F.bin.x, ty: F.bin.y, t: 0, dur: 1, arcH: 10, state: "fly", scores: true,
+    });
+    s.step();
+    expect(s.batch.count).toBe(0);
+    // The party label (and its confetti) still lands in calm; only hops stop.
+    const before = office([project("a", [card("1", "review", "SAM"), card("2", "doing", "SAM")])]);
+    const c = make(before);
+    c.calm = true;
+    const after = office([project("a", [card("2", "doing", "SAM")])]);
+    after.projects[0].doneThisWeek = 1;
+    c.setData(after);
+    expect(c.party?.project).toBe("a");
+    expect(c.fx.some((f) => f.text === "HIGH FIVE!")).toBe(true);
+    expect(c.batch.parts.some((q) => q.kind === "confetti")).toBe(true);
   });
 
   it("unpins a walker whose exact spot is camped on", () => {
@@ -884,17 +927,17 @@ describe("idle polish", () => {
     expect(s.floor.plants).toHaveLength(7);
   });
 
-  it("builds a knee-high robot with glowing visor eyes", () => {
-    // 10x6x14 voxels with a 1px makeModel border, like the planters above.
-    expect([ROBOT.w, ROBOT.d]).toEqual([12, 8]);
+  it("builds a waist-high robot with glowing visor eyes", () => {
+    // 14x8x19 voxels with a 1px makeModel border, like the planters above.
+    expect([ROBOT.w, ROBOT.d]).toEqual([16, 10]);
     const alpha = (layer: number, x: number, y: number) => ROBOT.layers[layer][((y + 1) * ROBOT.w + (x + 1)) * 4 + 3];
     // Dark visor band with a cyan eye at each end.
-    expect(alpha(9, 4, 1)).toBe(255);
-    expect(alpha(9, 3, 1)).toBe(255);
-    expect(alpha(9, 6, 1)).toBe(255);
+    expect(alpha(13, 6, 1)).toBe(255);
+    expect(alpha(13, 4, 1)).toBe(255);
+    expect(alpha(13, 9, 1)).toBe(255);
     const px = (layer: number, x: number, y: number) => ROBOT.layers[layer].slice(((y + 1) * ROBOT.w + (x + 1)) * 4, ((y + 1) * ROBOT.w + (x + 1)) * 4 + 3);
-    expect(px(9, 3, 1)).toEqual(px(9, 6, 1));
-    expect(px(9, 4, 1)).not.toEqual(px(9, 3, 1));
+    expect(px(13, 4, 1)).toEqual(px(13, 9, 1));
+    expect(px(13, 6, 1)).not.toEqual(px(13, 4, 1));
   });
 
   it("builds office planters: 2x ceramic troughs with soil, bonsai, and variegated leaves", () => {
@@ -1070,7 +1113,7 @@ describe("paper toss", () => {
   it("docks the robot on its charging pad", () => {
     const s = new OfficeSim({ width: 480, height: 320, hud: NO_HUD, inputMode: "pointer", office: live(), clock: noon, seed: 3 });
     expect({ x: s.robot.x, y: s.robot.y }).toEqual(s.dockHome());
-    expect(s.dockHome()).toEqual({ x: 24, y: s.floor.h - 22 });
+    expect(s.dockHome()).toEqual({ x: 24, y: s.floor.h - 13 });
   });
 
   it("stays put in calm mode", () => {
@@ -1376,6 +1419,93 @@ describe("office life", () => {
     expect(seasonAt(new Date(2026, 10, 25))).toBe("leaves");
     expect(seasonAt(new Date(2026, 5, 1))).toBeNull();
     expect(sim().season).toBe("leaves");
+  });
+
+  it("peeks the manager out of his office by day, blinds first, and hides him at night", () => {
+    const s = sim();
+    const M = s.floor.managerMat;
+    // The mat lies on the floorboards by the hidden door, clear of the desks.
+    expect(M.x).toBeGreaterThanOrEqual(4);
+    for (const d of s.floor.desks) expect(inRect(d.hit, M.x + M.w / 2, M.y + M.h / 2)).toBe(false);
+    expect(s.hit(s.area.x + M.x + 4, s.area.y + M.y + 4)).toMatchObject({ k: "manager" });
+    // Tapping the mat parts the blinds: his shadow, one line through the slats.
+    tap(s, M.x + 4, M.y + 4);
+    expect(s.manager.mode).toBe("stir");
+    expect(s.manager.say?.text.length).toBeGreaterThan(0);
+    expect(s.manager.say!.text.length).toBeLessThanOrEqual(24);
+    // Then he bursts out, stays a while, and goes back inside on his own.
+    run(s, MANAGER_STIR + 2);
+    expect(s.manager.mode).toBe("peek");
+    run(s, MANAGER_PEEK + 2);
+    expect(s.manager.mode).toBe("hidden");
+    // He never works nights: a tap after dark gets no answer.
+    const late = sim(crew(), night);
+    const LM = late.floor.managerMat;
+    tap(late, LM.x + 4, LM.y + 4);
+    expect(late.manager.mode).toBe("hidden");
+    expect(late.manager.say).toBeNull();
+  });
+
+  it("streams the day crew out through the entrance at dusk and back in at dawn", () => {
+    const data = office([
+      project("a", [card("1", "doing", "SAM", { overdue: true })]),
+      project("b", [card("2", "doing", "KIM"), card("3", "doing", "ADA")]),
+    ]);
+    let now = noon();
+    const s = sim(data, () => now);
+    expect(s.workers.size).toBe(3);
+    expect(s.doorOpen).toBe(false);
+    // Dusk: everyone but whoever is staying late walks to the entrance.
+    now = night();
+    run(s, 61);
+    expect(s.workers.size).toBe(3);
+    expect(s.doorOpen).toBe(true);
+    run(s, 6000, () => s.workers.size === 1);
+    expect([...s.workers.keys()]).toEqual(["SAM"]);
+    expect(s.workers.get("SAM")!.mode).toBe("sit");
+    expect(s.doorOpen).toBe(false);
+    // Dawn: the crew walks back in through the entrance and sits down.
+    now = noon();
+    run(s, 61);
+    expect(s.workers.size).toBe(3);
+    expect(s.doorOpen).toBe(true);
+    const kim = s.workers.get("KIM")!;
+    expect(kim.arriving).toBe(true);
+    expect(kim.mode).toBe("walk");
+    run(s, 6000, () => [...s.workers.values()].every((w) => w.mode !== "walk"));
+    expect(s.doorOpen).toBe(false);
+    expect([...s.workers.values()].every((w) => w.mode === "sit" || w.mode === "stay")).toBe(true);
+  });
+
+  it("walks a new hire in through the entrance", () => {
+    const s = sim();
+    expect(s.workers.has("ZED")).toBe(false);
+    const next = crew();
+    next.projects.push(project("c", [card("9", "doing", "ZED")]));
+    s.setData(office(next.projects));
+    const zed = s.workers.get("ZED")!;
+    expect(zed.arriving).toBe(true);
+    expect(zed.mode).toBe("walk");
+    expect(s.doorOpen).toBe(true);
+    const door = s.sx(s.floor.entry.x + 4);
+    expect(Math.abs(s.sx(zed.x) - door)).toBeLessThan(30);
+  });
+
+  it("knocks on the janitor's closet: answered at night, noted by day", () => {
+    const day = sim();
+    const J = day.floor.janitorMat;
+    expect(day.hit(day.area.x + J.x + 6, day.area.y + J.y + 3)).toMatchObject({ k: "closet" });
+    tap(day, J.x + 6, J.y + 3);
+    expect(day.pops.some((p) => p.label === "BACK AT NIGHT")).toBe(true);
+    const late = sim(crew(), night);
+    run(late, 5);
+    expect(late.janitor).not.toBeNull();
+    // Shove him off his mat so the knock lands on the closet, not on him.
+    late.janitor!.x = 200;
+    late.janitor!.y = 100;
+    const LJ = late.floor.janitorMat;
+    tap(late, LJ.x + 6, LJ.y + 3);
+    expect(late.janitor!.say).not.toBeNull();
   });
 
   it("keeps every prop on the floor and clear of the desks", () => {

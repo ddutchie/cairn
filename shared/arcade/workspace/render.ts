@@ -14,7 +14,7 @@ import { rgb } from "../pixel/terrain";
 import { CONTRACTOR, type OfficeCard } from "./data";
 import { CAIRN_TRAY, COL_HEAD, type Desk, type Rect } from "./layout";
 import { buildDesk, buildPerson, BIN, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, CAT, CAT_ASLEEP, CHAIR, COFFEE, COOLER, deskKey, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, PRINTER, ROBOT } from "./models";
-import { CAIRN_FALL, CAIRN_SWAY, cairnStone, planterKind, cleanerLook, CLOCK_ZOOM, lookKey, PARTY_FRAMES, PRINT_FRAMES, type Janitor, type OfficeSim, type Robot, type Worker } from "./sim";
+import { CAIRN_FALL, CAIRN_SWAY, cairnStone, planterKind, cleanerLook, CLOCK_ZOOM, lookKey, managerLook, PARTY_FRAMES, PRINT_FRAMES, type Janitor, type OfficeSim, type Robot, type Worker } from "./sim";
 
 const BG = "#10131c";
 const WALL = "#3a4258";
@@ -216,6 +216,25 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
           fillRgb(Math.round(p.x - half + (base + yy) / 3 - base / 3), base + yy, half * 2, 2, shadeRgb, 0.2 * beamLevel * (1 - yy / 36));
         }
       });
+    }
+
+    // The manager's office seeps constant blind-slat window light onto the
+    // boards by day (its window is around the corner, unseen): a soft wedge
+    // slanting down off the top of the hidden door like the sunbeams, baked
+    // in. The shut panel's edges get a faint sliver too.
+    if (level > 0) {
+      const M = sim.floor.manager;
+      const top = M.y - F.wall.h + 3;
+      const sunRgb = rgb(SUN);
+      for (let i = 0; i < 16; i++) {
+        const half = 2 + Math.round((i / 16) * 6);
+        const cyy = top + Math.floor(i * 0.45);
+        const a = 0.07 * level * (1 - i / 16);
+        for (let yy = -half; yy < half; yy += 2) {
+          fillRgb(M.x + M.w + i, cyy + yy, 1, 2, sunRgb, (yy >> 1) % 2 === 0 ? a : a * 0.6);
+        }
+      }
+      fillRgb(M.x + 1, M.y - F.wall.h + 2, 1, M.h - 4, rgb("#ffe2ae"), 0.35 * level);
     }
     const img = this.makeImage(W, H, px);
     this.floorImg = { key, img };
@@ -601,15 +620,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       top += s.h;
     }
 
-    // Little sand/dust puff when a stone seats or topples.
-    const dustAge = sim.t - c.dustAt;
-    if (!sim.calm && dustAge >= 0 && dustAge < 18) {
-      const a = 0.55 * (1 - dustAge / 18);
-      for (let d = -1; d <= 1; d += 2) {
-        this.px(x + d * (6 + Math.floor(dustAge * 0.35)), y - 1 - Math.floor(dustAge * 0.15), "#e6dbc0", 1, a);
-      }
-    }
-
+    // Little sand/dust puffs ride the shared batch now (spawned on seat/topple).
     // Quiet golden shimmer on a new cairn height record.
     const bestAge = sim.t - c.newBestAt;
     if (!sim.calm && bestAge >= 0 && bestAge < 70) {
@@ -768,19 +779,13 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       // Off the wall while the big clock is out (it is the same clock).
       if (!sim.clockShown) this.drawClock(ox + F.clock.x, oy + F.clock.y);
       this.drawLightSwitch(ox + F.lightSwitch.x, oy + F.lightSwitch.y, F.lightSwitch.w, F.lightSwitch.h);
+      this.drawOfficeDoors(ox, oy);
+      this.drawEntryDoor(ox, oy);
+      this.drawDockPad(ox, oy);
 
-      // Sunlit dust motes drifting lazily through open window sunbeams, plus a slow
-      // cloud shadow that dims the sunbeams themselves as it passes window to window.
+      // Sunlit dust motes ride the shared batch now (spawned in step());
+      // the slow cloud shadow below still dims the sunbeams window to window.
       if (day > 0.3 && !sim.calm && !sim.raining) {
-        for (const [wi, w] of F.windows.entries()) {
-          if (sim.blinds.has(wi)) continue;
-          for (let i = 0; i < 2; i++) {
-            const age = (sim.t * 0.25 + i * 29 + wi * 17) % 48;
-            const mx = Math.round(ox + w.x + 4 + ((age * 0.4 + i * 7) % Math.max(4, w.w - 6)) + age * 0.32);
-            const my = Math.round(oy + F.wall.h + 4 + age);
-            this.px(mx, my, "#fff6d6", 1, (0.28 + 0.14 * Math.sin(sim.t / 12 + i)) * day);
-          }
-        }
         const cycle = sim.t % 1200;
         if (cycle < 220) {
           // Same slant as the baked beams (x + 1 per 3px down): only darken where
@@ -862,22 +867,6 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         const kind = planterKind(i);
         prop(this.atlas(`planter-${kind}`, () => (kind === "bonsai" ? PLANTER_BONSAI : kind === "bush" ? PLANTER_BUSH : PLANTER_TALL)), p.x + sway, p.y);
       });
-      // The robot's charging pad, bottom-left: lit while it is docked.
-      if (sim.robot) {
-        const r = sim.robot;
-        const home = sim.dockHome();
-        const docked = r.mode === "idle" && r.desk === null && Math.abs(r.x - home.x) < 1 && Math.abs(r.y - home.y) < 1;
-        items.push({
-          y: home.y - 0.5,
-          draw: () => {
-            this.rect(ox + home.x - 7, oy + home.y - 4, 14, 9, "#20273a");
-            this.rect(ox + home.x - 6, oy + home.y - 3, 12, 7, "#2e3a52");
-            this.rect(ox + home.x - 6, oy + home.y - 3, 12, 1, docked ? "#8fe0ff" : "#4a5068");
-            this.rect(ox + home.x - 6, oy + home.y + 3, 12, 1, docked ? "#8fe0ff" : "#4a5068", docked ? 0.9 : 0.5);
-            if (docked) this.circle(ox + home.x, oy + home.y + 1, 7, "#8fe0ff", 0.12 + 0.05 * Math.sin(sim.t / 9));
-          },
-        });
-      }
       // Crumpled paper: high arcs in flight (tumbling as they go), flat ones the robot hasn't fetched.
       for (const p of sim.papers) {
         const f = p.state === "fly" ? Math.min(1, p.t / p.dur) : 1;
@@ -1012,6 +1001,191 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.rect(x, y, w, h, "#d8dce6");
     this.rect(x, y + h - 1, w, 1, "#8a93a8");
     this.rect(x + 1, y + (on ? 1 : h - 4), w - 2, 3, "#5a6079");
+  }
+
+  /**
+   * The hidden offices in the left wall: the manager's (mid-wall) and the
+   * janitor's closet (bottom-left). Shut, each is only a seam in the wall
+   * with a woven mat on the floorboards marking the spot — the wall shows no
+   * window, but the office window around the corner seeps constant blind-slat
+   * light onto the boards (baked into the floor). Stirring, the blinds part:
+   * the wedge brightens and his shadow shows behind the slats. Peeking, the
+   * doorway spills a full wedge with his shadow in it and he stands in it
+   * facing the room. The closet sits dark and open at night, when he's out.
+   */
+  private drawOfficeDoors(ox: number, oy: number): void {
+    const sim = this.sim;
+    const F = sim.floor;
+    const M = F.manager;
+    const mx = ox + M.x, my = oy + M.y;
+    const stirring = sim.manager.mode === "stir" && !sim.night;
+    const peeking = sim.manager.mode === "peek" && !sim.night;
+    const night = sim.night;
+    const cy = my + Math.floor(M.h / 2);
+    // Woven floormats, flat on the boards: coir field, darker border, name.
+    const mat = (r: Rect, label: string) => {
+      const px = ox + r.x, py = oy + r.y;
+      this.rect(px, py + r.h - 1, r.w, 1, INK, 0.3);
+      this.rect(px, py, r.w, r.h - 1, "#8a6a42");
+      this.rect(px, py, r.w, 1, "#a38052");
+      this.rect(px, py, 1, r.h - 1, "#5e432b");
+      this.rect(px + r.w - 1, py, 1, r.h - 1, "#5e432b");
+      this.text(label, Math.round(px + (r.w - textWidth(label)) / 2), py + 1, "#3a2a1a", 1, null);
+    };
+    mat(F.managerMat, "MGR");
+    mat(F.janitorMat, "JAN");
+    // Stirring: the blinds part — the wedge brightens along the same slant,
+    // with slat shadows banding across it.
+    if (stirring) {
+      const reach = 24;
+      const stop = my + 2;
+      for (let i = 0; i < reach; i++) {
+        const half = 2 + Math.round((i / reach) * 6);
+        const cyy = stop + Math.floor(i * 0.45);
+        this.rect(mx + M.w + i, cyy - half, 1, half * 2, "#ffd9a0", 0.1 * (1 - i / reach));
+      }
+      for (const dy of [-6, -2, 2, 6]) {
+        const i0 = Math.max(0, ((Math.abs(dy) - 2) / 6) * reach);
+        if (i0 >= reach) continue;
+        this.line(
+          Math.round(mx + M.w + i0),
+          Math.round(stop + i0 * 0.45 + dy),
+          Math.round(mx + M.w + reach),
+          Math.round(stop + reach * 0.45 + dy),
+          INK,
+          0.22,
+        );
+      }
+    }
+    // Warm spill first (under everyone), fanning out from the doorway.
+    if (peeking) {
+      const warm = sim.lightsOn ? 0.5 : 0.34;
+      const reach = 44;
+      for (let i = 0; i < reach; i++) {
+        const half = 4 + Math.round((i / reach) * 12);
+        const a = warm * (1 - i / reach);
+        this.rect(mx + M.w + i, cy - half, 1, half * 2, "#ffd9a0", a * 0.5);
+      }
+      // His silhouette shadow stretching into the spill, slanting down.
+      for (let i = 0; i < 26; i++) {
+        this.rect(mx + M.w + 6 + i, cy + 2 + Math.floor(i / 6), 1, 5, INK, 0.22 * (1 - i / 26));
+      }
+      // Dust motes drifting in the doorway light.
+      if (!sim.calm) {
+        for (let i = 0; i < 2; i++) {
+          const age = (sim.t * 0.4 + i * 23) % 36;
+          this.px(Math.round(mx + M.w + 4 + age), Math.round(cy - 8 + ((i * 11 + age * 0.5) % 16)), "#fff6d6", 1, 0.5);
+        }
+      }
+    }
+    // The doorway: a lit recess while he's out, otherwise only a
+    // sliding-panel seam in the side wall.
+    if (peeking) {
+      this.rect(mx - 1, my - 3, M.w + 3, M.h + 5, "#20273a");
+      this.rect(mx, my - 2, M.w + 1, 1, "#4e5875");
+      this.rect(mx, my + M.h + 1, M.w + 1, 1, "#1e2230");
+      // Open doorway: lit interior, panel slid flat against the left jamb.
+      this.rect(mx + 1, my, M.w - 1, M.h, "#ffdf9e");
+      this.rect(mx + 1, my, M.w - 1, 2, "#fff3d0");
+      this.rect(mx, my + 1, 2, M.h - 1, "#7c5534");
+      this.rect(mx + 1, my + 1, 1, M.h - 2, "#4e3420");
+    } else {
+      this.rect(mx + 2, my, 1, M.h, night ? "#1a2130" : "#2e3548");
+      this.rect(mx + 2, my + Math.floor(M.h / 2), 1, 2, "#4a5370");
+    }
+    // Stirring: his soft shadow behind the parted blinds, swaying closer —
+    // slats drawn over him, so he reads as behind them.
+    if (stirring) {
+      const sway = sim.calm ? 0 : Math.round(Math.sin(sim.t / 9) * 1);
+      const sx = mx + 3 + sway, sy = my + 5;
+      this.rect(mx + 1, my + 1, M.w - 2, M.h - 2, "#ffdf9e");
+      this.circle(sx + 2, sy + 2, 2, INK, 0.4);
+      this.rect(sx, sy + 4, 4, 8, INK, 0.4);
+      for (let b = 0; b < 7; b++) this.rect(mx + 1, my + 2 + b * 4, M.w - 2, 1, INK, 0.3);
+    }
+    // He stands in the doorway facing the room (+x), hopping for PARKOUR.
+    if (peeking) {
+      const m = this.atlas("manager", () => buildPerson(managerLook(), false, false));
+      const hopAge = sim.t - sim.manager.hop;
+      const hop = !sim.calm && hopAge >= 0 && hopAge < PARTY_FRAMES ? Math.round(Math.abs(Math.sin(hopAge / 5)) * 3) : 0;
+      const fx = mx + 6, fy = my + M.h - 4 - hop;
+      const z = sim.floor.zoom / 2;
+      this.drawTwoShadow(m, fx, my + M.h - 4, Math.PI / 2, z, z, z);
+      this.stack(m, fx, fy, Math.PI / 2, { k: z });
+    }
+    // The janitor's closet seam below; dark and open at night, when he's out.
+    const J = F.janitorMat;
+    const jx = ox, jy = oy + J.y - 6;
+    if (night && sim.janitor) {
+      this.rect(jx - 1, jy - 2, 9, 22, "#20273a");
+      this.rect(jx + 1, jy, 6, 20, "#10131c");
+    } else {
+      this.rect(jx + 2, jy, 1, 20, "#2e3548");
+    }
+  }
+
+  /**
+   * The robot's charging pad on the front strip: floor paint, drawn with the
+   * architecture so it always sits under the robot (and any paper or feet
+   * crossing it) instead of sorting over them. Lit while it is docked.
+   */
+  private drawDockPad(ox: number, oy: number): void {
+    const sim = this.sim;
+    if (!sim.robot) return;
+    const r = sim.robot;
+    const home = sim.dockHome();
+    const docked = r.mode === "idle" && r.desk === null && Math.abs(r.x - home.x) < 1 && Math.abs(r.y - home.y) < 1;
+    this.rect(ox + home.x - 9, oy + home.y - 5, 18, 11, "#20273a");
+    this.rect(ox + home.x - 8, oy + home.y - 4, 16, 9, "#2e3a52");
+    this.rect(ox + home.x - 8, oy + home.y - 4, 16, 1, docked ? "#8fe0ff" : "#4a5068");
+    this.rect(ox + home.x - 8, oy + home.y + 4, 16, 1, docked ? "#8fe0ff" : "#4a5068", docked ? 0.9 : 0.5);
+    if (docked) this.circle(ox + home.x, oy + home.y + 1, 8, "#8fe0ff", 0.12 + 0.05 * Math.sin(sim.t / 9));
+  }
+
+  /**
+   * The main entrance in the right wall: glass double doors with a green lamp
+   * above and an EXIT mat on the boards. It stands open with a cool spill
+   * while anyone streams through at dusk or dawn.
+   */
+  private drawEntryDoor(ox: number, oy: number): void {
+    const sim = this.sim;
+    const F = sim.floor;
+    const E = F.entry;
+    const x = ox + E.x, y = oy + E.y;
+    const open = sim.doorOpen;
+    const night = sim.night;
+    // EXIT mat on the floorboards to the left of the door.
+    const M = F.entryMat;
+    const px = ox + M.x, py = oy + M.y;
+    this.rect(px, py + M.h - 1, M.w, 1, INK, 0.3);
+    this.rect(px, py, M.w, M.h - 1, "#8a6a42");
+    this.rect(px, py, M.w, 1, "#a38052");
+    this.rect(px, py, 1, M.h - 1, "#5e432b");
+    this.rect(px + M.w - 1, py, 1, M.h - 1, "#5e432b");
+    this.text("EXIT", Math.round(px + (M.w - textWidth("EXIT")) / 2), py + 1, "#3a2a1a", 1, null);
+    // Cool spill while anyone passes through.
+    if (open) {
+      const cy = y + Math.floor(E.h / 2);
+      for (let i = 0; i < 26; i++) {
+        const half = 3 + Math.round((i / 26) * 8);
+        this.rect(x - i, cy - half, 1, half * 2, "#cfe6ff", 0.16 * (1 - i / 26));
+      }
+    }
+    // Glass double doors in a dark recess, meeting stile down the middle.
+    this.rect(x - 1, y - 2, E.w + 2, 2, "#20273a");
+    this.rect(x - 1, y + E.h, E.w + 2, 2, "#1e2230");
+    if (open) {
+      this.rect(x + 1, y, E.w - 1, E.h, night ? "#2b3a55" : "#cfe0ee");
+      this.rect(x + 1, y, 2, E.h, "#7c5534");
+    } else {
+      this.rect(x + 1, y, E.w - 1, E.h, night ? "#1a2130" : "#5a6a80");
+      this.rect(x + 4, y + 1, 1, E.h - 2, "#2c3346");
+      this.rect(x + 1, y + 1, E.w - 2, 1, "#ffffff", 0.12);
+    }
+    // Green lamp above: lit while anyone passes, dim otherwise.
+    this.rect(x + 2, y - 6, 6, 4, open ? "#1d7a3a" : "#173d24");
+    this.rect(x + 3, y - 5, 4, 1, open ? "#7dff9a" : "#2e6b42");
+    if (open && !sim.calm) this.circle(x + 5, y - 4, 5, "#7dff9a", 0.15);
   }
 
   private drawDoneBoard(x: number, y: number, w: number, h: number): void {
@@ -1243,18 +1417,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       if (age < 0 || age >= 50) return;
       for (let k = 0; k < 3; k++) this.rect(Math.round(ox + pl.x - 3 + k * 3), Math.round(oy + pl.y - 22 + ((age + k * 7) % 14)), 1, 2, "#8fd0ff", 0.85);
     });
-    const party = sim.party;
-    const d = party && F.desks.find((x) => x.project.id === party.project);
-    if (party && d) {
-      const age = t - party.t0;
-      const s = F.zoom / 2;
-      const colors = ["#ffe066", "#d9483b", "#5b8dd6", "#7cc46a", "#c45aa8"];
-      for (let i = 0; i < 18; i++) {
-        const fx = ((i * 37) % 60 - 30) * s + Math.sin((age + i * 11) / 7) * 2;
-        const fy = -50 * s + ((age * 1.2 + i * 13) % (60 * s));
-        this.rect(Math.round(ox + d.cx + fx), Math.round(oy + d.cy + fy), 2, 1 + (i % 2), colors[i % colors.length], Math.min(1, (PARTY_FRAMES - age) / 20));
-      }
-    }
+    // Party confetti + rings ride the shared batch now (spawned in celebrate()).
   }
 
   /** Speech bubbles over whoever is talking (workers at the cooler, the cleaner), nudged apart. */
@@ -1265,6 +1428,10 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     for (const w of sim.workers.values()) if (w.say && sim.deskFor(w)) talk.push({ text: w.say.text, x: w.x, y: w.y - (w.mode === "sit" ? 11 : 13) * z });
     const j = sim.janitor;
     if (j?.say) talk.push({ text: j.say.text, x: j.x, y: j.y - 13 * z });
+    if (sim.manager.say && sim.manager.mode !== "hidden") {
+      const M = sim.floor.manager;
+      talk.push({ text: sim.manager.say.text, x: M.x + 18, y: M.y - 4 });
+    }
     if (sim.robot?.say) talk.push({ text: sim.robot.say.text, x: sim.robot.x, y: sim.robot.y - 8 * z });
     if (sim.cat?.say) {
       const ca = sim.catAt();
@@ -1298,13 +1465,17 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const s = z / 2;
     this.drawTwoShadow(m, x, oy + r.y, ang, z, z, s);
     this.stack(m, x, y, ang, { k: s });
-    // A working robot glows blue; a small tag says whose side it is on.
-    if (r.active) this.circle(x, y - 7 * z, 3 * (z / 2), "#8fe0ff", 0.5 + 0.2 * Math.sin(this.sim.t / 9));
-    const label = r.active ? "AGENT" : "IDLE";
-    const w = textWidth(label) + 6;
-    const lx = Math.round(x - w / 2), ly = Math.round(y - 7 * z - 11);
-    this.rect(lx, ly, w, 9, "#1d2232", 0.92);
-    this.text(label, lx + 3, ly + 2, r.active ? "#8fe0ff" : TEXT, 1, null);
+    // A working robot glows blue with an AGENT tag; idle, just a dim standby LED.
+    if (r.active) {
+      this.circle(x, y - 7 * z, 3 * (z / 2), "#8fe0ff", 0.5 + 0.2 * Math.sin(this.sim.t / 9));
+      const w = textWidth("AGENT") + 6;
+      const lx = Math.round(x - w / 2), ly = Math.round(y - 7 * z - 11);
+      this.rect(lx, ly, w, 9, "#1d2232", 0.92);
+      this.text("AGENT", lx + 3, ly + 2, "#8fe0ff", 1, null);
+    } else {
+      const blink = 0.45 + 0.2 * Math.sin(this.sim.t / 14);
+      this.circle(Math.round(x), Math.round(y - 7 * z - 6), 1, "#5a6079", blink);
+    }
   }
 
   private drawNameTag(d: Desk, ox: number, oy: number): void {
@@ -1406,14 +1577,15 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       this.rect(ox + pop.x - w / 2, cy - 16, w, 9, "#f4f1e8");
       this.text(tag, ox + pop.x - w / 2 + 3, cy - 14, INK, 1, null);
     }
-    // Swish sparks: paper bits and stars arcing out of the bin mouth.
-    for (const sp of sim.sparks) {
-      const age = sim.t - sp.t0;
-      if (age < 0 || age >= sp.life) continue;
-      const sx = Math.round(ox + sp.x + sp.vx * age);
-      const sy = Math.round(oy + sp.y + sp.vy * age + 0.08 * age * age);
-      this.rect(sx, sy, sp.size, sp.size, sp.color, 0.9 * (1 - age / sp.life));
-    }
+    // Swish sparks, dust puffs, party confetti and ground rings, one call each.
+    sim.batch.draw(
+      {
+        circle: (x, y, r, color, alpha, stroke) => this.circle(x, y, r, color, alpha, stroke),
+        rect: (x, y, w, h, color, alpha) => this.rect(x, y, w, h, color, alpha),
+      },
+      ox,
+      oy,
+    );
     // Notes being written: a bubble with moving dots, and a pulse on the desk.
     for (const id of sim.writing) {
       const p = sim.projectOfNote(id);

@@ -12,6 +12,7 @@
 
 import { clip, textWidth } from "../pixel/font";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
+import { ParticleBatch } from "../pixel/particles";
 import { mulberry32 } from "../pixel/terrain";
 import { fnv1a } from "../pixel/sim-kit";
 import { CONTRACTOR, DEMO_OFFICE, type OfficeData, type OfficeProject } from "./data";
@@ -66,6 +67,9 @@ export interface Worker {
   /** Steps until this seated worker crumples another sheet (toss heartbeat). */
   tossIn: number;
   homeward: boolean;
+  /** Walking out through the entrance at dusk, or in from it at dawn. */
+  leaving: boolean;
+  arriving: boolean;
   /** Last walking direction, for facing. */
   dx: number;
   dy: number;
@@ -121,6 +125,21 @@ export interface Janitor extends Walker {
   fetchMess: Mess | null;
   say: { text: string; t0: number } | null;
   layoutKey: string;
+}
+
+/** The manager: peeks out of his office door by day with a pep talk, gone at night. */
+export interface Manager {
+  /** `stir`: blinds parting with his shadow behind them; `peek`: door open; `hidden`: shut. */
+  mode: "hidden" | "stir" | "peek";
+  /** Frames until the next stir (hidden) — the peek follows the stir on its own. */
+  timer: number;
+  /** A line he's saying, and the frame he started. */
+  say: { text: string; t0: number } | null;
+  /** Frame the current stir started, and the peek started. */
+  stirAt: number;
+  peekAt: number;
+  /** Frame a PARKOUR hop started. */
+  hop: number;
 }
 
 /** The office cat: wanders by day, curls up on a lit monitor at night. */
@@ -241,6 +260,8 @@ export type Hit =
   | { k: "boardRow"; index: number | null }
   | { k: "janitor" }
   | { k: "cat" }
+  | { k: "manager" }
+  | { k: "closet" }
   | { k: "lights" }
   | { k: "window"; i: number }
   | { k: "card"; ref: Ref; rect: Rect; text: string }
@@ -338,8 +359,6 @@ export interface CairnState {
   nudged: boolean;
   /** Floor origin of the last stone placement for the toss arc. */
   tossFrom: Pt | null;
-  /** Frame the last dust puff started (placement or topple). */
-  dustAt: number;
   /** Frame a new personal best cairn height was reached. */
   newBestAt: number;
   /** Scattered toppled stones with landing destinations & rotation. */
@@ -377,6 +396,28 @@ export const SAY_FRAMES = 160;
 export const CLOCK_ZOOM = 12;
 const REPLIES = ["NICE!", "NO WAY", "HA!", "SAME", "WOW", "TOLD YOU"];
 const CLEANER_LINES = ["EVENING!", "MIND THE FLOOR", "ALL CLEAN", "LATE ONE?", "NIGHT NIGHT"];
+/** What the robot says rolling up to the agent's desk, and sinking a paper ball. */
+export const ROBOT_WORK = ["ON IT!", "GOT IT!"];
+export const ROBOT_SHOOT = ["KOBE!", "SWISH!", "NOTHING BUT NET", "COUNT IT!"];
+/** How long the blinds part before he bursts out, and how long a peek lasts. */
+export const MANAGER_STIR = 70;
+export const MANAGER_PEEK = 300;
+const MANAGER_QUIPS = [
+  "THAT'S WHAT SHE SAID!",
+  "WOULD I LIE TO YOU?",
+  "I DECLARE... PRODUCTIVITY!",
+  "PARKOUR!",
+  "YOU MISS 100% OF THE DEADLINES YOU IGNORE",
+  "DON'T, DON'T, DON'T... DO IT!",
+  "I'M NOT SUPERSTITIOUS, BUT I AM A LITTLE STITIOUS",
+  "SOMETIMES I'LL START A SENTENCE AND I DON'T EVEN KNOW WHERE IT'S GOING",
+  "DID I STUTTER?",
+  "THAT'S WHAT I'M TALKING ABOUT!",
+  "BUSINESS IS BOOMING!",
+  "WINNERS NEVER QUIT!",
+];
+export const MANAGER: Look = { shirt: "#3a4a6a", hair: "#2b2118", skin: "#d9a57a", style: "short" };
+export const managerLook = (): Look => MANAGER;
 const CLEANER: Look = { shirt: "#4f7a4a", hair: "#9aa3b8", skin: "#d9a57a", style: "short" };
 export const cleanerLook = (): Look => CLEANER;
 export type Season = "snow" | "leaves" | null;
@@ -482,8 +523,8 @@ export class OfficeSim {
   private nextMessId = 1;
   /** Swish / toast splashes (ring + label, 40 frames). */
   pops: { x: number; y: number; t0: number; label?: string }[] = [];
-  /** Paper-bit and star particles bursting out of the bin on a swish. */
-  sparks: { x: number; y: number; vx: number; vy: number; t0: number; life: number; color: string; size: number }[] = [];
+  /** Shared 2D particle batch (swish sparks, dust puffs, party confetti, rings, motes). Own RNG stream so game logic stays deterministic. */
+  batch: ParticleBatch;
   /** No-progress watch: walkers pinned nose-to-goal by a camper restep aside and re-route. */
   private stuckWatch = new Map<object, { x: number; y: number; n: number }>();
   /** Toss stats for tests and tuning: made, swished (thrown or robot-sunk). */
@@ -512,6 +553,8 @@ export class OfficeSim {
   events: OfficeEvent[] = [];
   /** The card or note just clicked, for a brief highlight. */
   opened: { ref: Ref; t: number } | null = null;
+  /** New faces walk in through the entrance — but not on first load (the office opens alive). */
+  private booted = false;
   clockText = "";
   daylight = 1;
   backBtn = ZERO;
@@ -533,6 +576,8 @@ export class OfficeSim {
   /** The night cleaner (after dark only) and the office cat. */
   janitor: Janitor | null = null;
   cat!: Cat;
+  /** The manager, peeking out of his office door by day. */
+  manager: Manager = { mode: "hidden", timer: 700, say: null, stirAt: -999, peekAt: -999, hop: -999 };
   /** Papers the cleaner swept up (tests and tuning). */
   swept = 0;
   /** Cups of coffee made today; the counter resets with the date. */
@@ -542,7 +587,7 @@ export class OfficeSim {
   steamAt = -999;
   coolerAt = -999;
   /** The office cairn: people stack stones on it; past five each stone sways it and may topple it. */
-  cairn: CairnState = { stones: 3, best: 3, placedAt: -999, swayAt: -999, falls: false, fallAt: -999, fallen: 0, nudged: false, tossFrom: null, dustAt: -999, newBestAt: -999, fallenStones: [] };
+  cairn: CairnState = { stones: 3, best: 3, placedAt: -999, swayAt: -999, falls: false, fallAt: -999, fallen: 0, nudged: false, tossFrom: null, newBestAt: -999, fallenStones: [] };
   /** Planters by floor index: when last touched (a sway) and watered (drops). */
   plantTouched = new Map<number, number>();
   plantWatered = new Map<number, number>();
@@ -582,6 +627,7 @@ export class OfficeSim {
     this.inputMode = spec.inputMode ?? "touch";
     this.data = spec.office && spec.office.projects.length ? spec.office : DEMO_OFFICE;
     this.rnd = mulberry32(spec.seed ?? 7);
+    this.batch = new ParticleBatch(mulberry32((spec.seed ?? 7) ^ 0x9e3779b9), 96);
     this.clock = spec.clock ?? (() => new Date());
     this.weekAnchor = this.clock();
     this.decor = new Set(spec.decor ?? []);
@@ -590,6 +636,7 @@ export class OfficeSim {
     this.tickClock();
     this.layout();
     this.wasNight = this.night;
+    this.booted = true;
   }
 
   /** After hours the office is empty: everyone went home (the robot keeps working). */
@@ -753,6 +800,15 @@ export class OfficeSim {
     this.party = { project, t0: this.t };
     for (const w of this.workers.values()) if (w.mode !== "walk") w.hop = this.t;
     if (this.fx.length < FX_CAP) this.fx.push({ k: "label", project, text, color: "#ffe066", t0: this.t, life: PARTY_FRAMES, delay: 0 });
+    const d = this.floor.desks.find((x) => x.project.id === project);
+    if (d) {
+      this.batch.confetti(d.cx, d.cy - 20, 60 * (this.floor.zoom / 2), ["#ffe066", "#d9483b", "#5b8dd6", "#7cc46a", "#c45aa8"]);
+      this.batch.ring(d.cx, d.cy, "#ffe066", 30, 40);
+    }
+    // Sometimes the manager pops out to take credit.
+    if (!this.night && this.focus === null && !this.week && this.rnd() < 0.35) {
+      this.peekManager("THAT'S WHAT I'M TALKING ABOUT!");
+    }
   }
 
   /** Start the effects for a refresh's changes: a few per project and kind, and a sample of a flurry. */
@@ -979,6 +1035,18 @@ export class OfficeSim {
     return this.looks.get(holder) ?? lookFor(holder);
   }
 
+  /** The main entrance on the right wall, in floor coords. */
+  private entryDoor(): Pt {
+    const E = this.floor.entry;
+    return { x: E.x + 4, y: E.y + E.h / 2 };
+  }
+
+  /** True while someone is coming or going through the entrance (its door stands open). */
+  get doorOpen(): boolean {
+    for (const w of this.workers.values()) if (w.leaving || w.arriving) return true;
+    return false;
+  }
+
   private syncWorkers(): void {
     // Dress everyone with work in the office, so nobody shares a look (sticky initials match too).
     const people = new Set<string>([CONTRACTOR]);
@@ -992,6 +1060,25 @@ export class OfficeSim {
     const key = `${this.floor.w}x${this.floor.h}p${this.page}`;
     const live = new Set<string>();
     const night = this.night;
+    const entry = this.entryDoor();
+    if (!night) {
+      // Dawn caught them mid-exit: back to their desks.
+      for (const [wk, w] of this.workers) {
+        if (!w.leaving) continue;
+        const d = this.floor.desks.find((dd) => dd.index === w.desk);
+        if (!d) {
+          this.workers.delete(wk);
+          continue;
+        }
+        const home = w.spot === "seat" ? d.seat : d.side;
+        w.leaving = false;
+        w.arriving = true;
+        w.homeward = true;
+        w.dest = { x: home.x, y: home.y };
+        w.path = this.workerPath(w, w.dest);
+        w.mode = "walk";
+      }
+    }
     for (const d of this.floor.desks) {
       // After dark only whoever has overdue work stays on, at their own desk.
       if (night && !d.project.cards.some((c) => c.overdue)) continue;
@@ -1010,14 +1097,29 @@ export class OfficeSim {
         const at = `${key}@${home.x},${home.y}`;
         let w = this.workers.get(wKey);
         if (!w) {
-          w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", timer: this.sitTime(), tossIn: 400 + Math.floor(this.rnd() * 800), homeward: false, dx: 0, dy: -1, layoutKey: at, errand: null, say: null, late: night, hop: -999, spinAt: -999, stretchUntil: 0, bumpCd: 0, dest: null };
+          // New faces walk in through the entrance (unless the room is hidden or still).
+          const walkIn = this.booted && !night && !this.calm && this.focus === null && !this.week;
+          w = { holder, look: this.lookOf(holder), desk: d.index, spot, x: walkIn ? entry.x : home.x, y: walkIn ? entry.y : home.y, path: [], mode: "walk", timer: this.sitTime(), tossIn: 400 + Math.floor(this.rnd() * 800), homeward: walkIn, leaving: false, arriving: walkIn, dx: 0, dy: -1, layoutKey: at, errand: null, say: null, late: night, hop: -999, spinAt: -999, stretchUntil: 0, bumpCd: 0, dest: null };
+          if (walkIn) {
+            w.dest = { x: home.x, y: home.y };
+            w.path = this.workerPath(w, w.dest);
+          } else {
+            w.mode = spot === "seat" ? "sit" : "stay";
+          }
           this.workers.set(wKey, w);
         }
         w.late = night;
         const moved = w.desk !== d.index || w.spot !== spot;
         const newRoom = !w.layoutKey.startsWith(`${key}@`);
         if (newRoom || (!moved && w.layoutKey !== at)) {
-          Object.assign(w, { desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", homeward: false, layoutKey: at, dx: 0, dy: -1, errand: null, say: null, dest: null });
+          // Still walking in from the entrance: keep the walk, just re-anchor it.
+          if (w.arriving) {
+            w.desk = d.index;
+            w.spot = spot;
+            w.layoutKey = at;
+          } else {
+            Object.assign(w, { desk: d.index, spot, x: home.x, y: home.y, path: [], mode: spot === "seat" ? "sit" : "stay", homeward: false, leaving: false, arriving: false, layoutKey: at, dx: 0, dy: -1, errand: null, say: null, dest: null });
+          }
         } else if (moved) {
           w.layoutKey = at;
           // Their work moved to another desk: walk over on the fresh map.
@@ -1026,12 +1128,35 @@ export class OfficeSim {
           w.path = this.workerPath(w, home);
           w.mode = "walk";
           w.homeward = true;
+          w.leaving = false;
+          w.arriving = false;
           w.dest = home;
           w.errand = null;
         }
       }
     }
-    for (const k of [...this.workers.keys()]) if (!live.has(k)) this.workers.delete(k);
+    // Dusk: the day crew heads for the entrance instead of vanishing
+    // (`late` is fresh by now, so whoever stays late is spared).
+    if (night) {
+      for (const w of this.workers.values()) {
+        if (w.leaving || w.late || live.has(workerKey(w.holder, w.desk))) continue;
+        w.leaving = true;
+        w.arriving = false;
+        w.homeward = false;
+        w.errand = null;
+        w.say = null;
+        w.dest = { x: entry.x, y: entry.y };
+        w.path = this.workerPath(w, w.dest);
+        w.mode = "walk";
+      }
+    }
+    // Whoever isn't seated anywhere is gone — unless they're still on their way out.
+    for (const k of [...this.workers.keys()]) {
+      if (live.has(k)) continue;
+      const w = this.workers.get(k)!;
+      if (w.leaving && this.projects.some((_, i) => i === w.desk)) continue;
+      this.workers.delete(k);
+    }
   }
 
   /** The cleaner comes in at the door (bottom left) after dark and leaves by it at dawn. */
@@ -1079,9 +1204,9 @@ export class OfficeSim {
     return Math.min(MAX_EXTRA_PLANTS, this.decor.size);
   }
 
-  /** Where the robot docks: a charging pad in the bottom-left corner. */
+  /** Where the robot docks: a charging pad on the front strip, in line with the coffee machine and the cooler. */
   private dock(): Pt {
-    return { x: 24, y: this.floor.h - 22 };
+    return { x: 24, y: this.floor.h - 13 };
   }
 
   /** The charging pad, in floor coords, for the renderer. */
@@ -1174,7 +1299,15 @@ export class OfficeSim {
     if (this.opened && this.t - this.opened.t > 40) this.opened = null;
     if (this.fx.length) this.fx = this.fx.filter((f) => this.t - f.t0 < f.life + f.delay);
     if (this.pops.length) this.pops = this.pops.filter((p) => this.t - p.t0 < 40);
-    if (this.sparks.length) this.sparks = this.sparks.filter((s) => this.t - s.t0 < s.life);
+    this.batch.update();
+    // Sunbeam motes: a couple alive per open window while the sun is up.
+    if (!this.calm && !this.raining && this.daylight > 0.3 && this.t % 6 === 0) {
+      const open = this.floor.windows.map((w, i) => ({ w, i })).filter(({ i }) => !this.blinds.has(i));
+      if (open.length) {
+        const { w } = open[Math.floor(this.rnd() * open.length)];
+        this.batch.mote(w.x + 4 + this.rnd() * Math.max(4, w.w - 6), this.floor.wall.h + 4);
+      }
+    }
     if (this.fresh.size) for (const [id, t] of this.fresh) if (this.t - t > FRESH_FRAMES) this.fresh.delete(id);
     if (this.intents.size) for (const [id, t] of this.intents) if (this.t - t > AGENT_WINDOW) this.intents.delete(id);
     for (const w of this.workers.values()) this.stepWorker(w);
@@ -1185,6 +1318,7 @@ export class OfficeSim {
     this.stepCairn();
     this.stepJanitor();
     this.stepCat();
+    this.stepManager();
     this.separate();
   }
 
@@ -1311,7 +1445,7 @@ export class OfficeSim {
     prop(F.coffee.x, F.coffee.y, 14, 12);
     prop(F.cooler.x, F.cooler.y, 14, 12);
     prop(F.printer.x, F.printer.y, 16, 12);
-    prop(F.bin.x, F.bin.y, 10, 10);
+    prop(F.bin.x, F.bin.y, 8, 8);
     blocks.push({ x: F.cairn.x - CAIRN_TRAY, y: F.cairn.y - 6, w: CAIRN_TRAY * 2, h: 12 });
     for (const p of F.plants) blocks.push({ x: p.x - 9, y: p.y - 10, w: 18, h: 14 });
     return blocks;
@@ -1327,6 +1461,8 @@ export class OfficeSim {
     blocks.push({ x: 0, y: 0, w: 4, h: F.h });
     blocks.push({ x: F.w - 4, y: 0, w: 4, h: F.h });
     blocks.push({ x: 0, y: F.h - 4, w: F.w, h: 4 });
+    // The entrance doorway itself (leavers step onto its exact point last).
+    blocks.push({ x: F.entry.x, y: F.entry.y, w: F.entry.w, h: F.entry.h });
     return blocks;
   }
 
@@ -1510,7 +1646,11 @@ export class OfficeSim {
       c.newBestAt = this.t;
     }
     c.placedAt = this.t;
-    c.dustAt = this.t;
+    if (!this.calm) {
+      const fc = this.floor.cairn;
+      this.batch.puff(fc.x - 6, fc.y - 1);
+      this.batch.puff(fc.x + 6, fc.y - 1);
+    }
     c.tossFrom = from ? { ...from } : null;
     c.nudged = false;
     if (c.stones > CAIRN_SAFE) {
@@ -1527,7 +1667,12 @@ export class OfficeSim {
     if (!c.falls || this.t - c.swayAt < CAIRN_SWAY) return;
     c.falls = false;
     c.fallAt = this.t;
-    c.dustAt = this.t;
+    if (!this.calm) {
+      const fc = this.floor.cairn;
+      this.batch.puff(fc.x - 8, fc.y - 1);
+      this.batch.puff(fc.x + 8, fc.y - 1);
+      this.batch.puff(fc.x, fc.y - 3);
+    }
     c.fallen = c.stones - CAIRN_BASE;
     const fc = this.floor.cairn;
     let h = cairnHeight(CAIRN_BASE);
@@ -1886,6 +2031,101 @@ export class OfficeSim {
     }
   }
 
+  /** A line for the manager: mostly office-quips, sometimes the workspace talking back. */
+  managerLine(): string {
+    if (this.rnd() < 0.3) {
+      const { done, overdue } = this.boardStats;
+      const busiest = [...this.projects].sort((a, b) => b.cards.length - a.cards.length)[0];
+      const pool: string[] = [];
+      if (this.news.length) pool.push(`HEARD? ${this.news[Math.floor(this.rnd() * this.news.length)]}`);
+      if (busiest) pool.push(`SO... ${clip(busiest.name, 12)} IS BUSY, HUH?`);
+      pool.push(done ? `${done} DONE THIS WEEK!` : "SLOW WEEK, HUH?");
+      if (overdue) pool.push(`${overdue} OVERDUE... YIKES.`);
+      else pool.push("ALL ON TIME! NICE.");
+      const pick = pool[Math.floor(this.rnd() * pool.length)];
+      // The workspace speaks in caps; keep the quips that way too.
+      return clip(pick.toUpperCase(), 24);
+    }
+    return MANAGER_QUIPS[Math.floor(this.rnd() * MANAGER_QUIPS.length)];
+  }
+
+  /** The manager checks the office: first his blinds part with his shadow
+   * behind them and one line through the slats, then the door opens. Tapping
+   * while he's stirring barges straight in; tapping while he's out gets a
+   * fresh line and a longer stay. */
+  private peekManager(text?: string): void {
+    const m = this.manager;
+    if (m.mode === "peek") {
+      m.say = { text: text ?? this.managerLine(), t0: this.t };
+      m.peekAt = this.t;
+      if (m.say.text === "PARKOUR!") m.hop = this.t;
+      return;
+    }
+    if (m.mode === "stir") {
+      m.mode = "peek";
+      m.peekAt = this.t;
+      if (!this.calm) this.batch.puff(this.floor.manager.x + 18, this.floor.manager.y, "#d8cfae");
+      if (m.say?.text === "PARKOUR!") m.hop = this.t;
+      return;
+    }
+    const line = text ?? this.managerLine();
+    m.mode = "stir";
+    m.stirAt = this.t;
+    if (!this.calm) this.batch.puff(this.floor.manager.x + 18, this.floor.manager.y, "#d8cfae");
+    m.say = { text: line, t0: this.t };
+    m.timer = 2400 + Math.floor(this.rnd() * 3600);
+  }
+
+  /** The manager's idle loop: hidden by night or off the floor, stirring then peeking on a daytime cadence. */
+  private stepManager(): void {
+    const m = this.manager;
+    if (m.say && this.t - m.say.t0 > SAY_FRAMES) m.say = null;
+    // Gone at night, and offstage while a desk or the week wall is open.
+    if (this.night || this.focus !== null || this.week) {
+      if (m.mode !== "hidden") {
+        m.mode = "hidden";
+        m.say = null;
+      }
+      return;
+    }
+    if (this.calm) return;
+    if (m.mode === "peek") {
+      if (this.t - m.peekAt > MANAGER_PEEK) {
+        m.mode = "hidden";
+        m.timer = 2400 + Math.floor(this.rnd() * 3600);
+      }
+      return;
+    }
+    if (m.mode === "stir") {
+      // The line was said through the blinds; the hop waits for the burst out.
+      if (this.t - m.stirAt > MANAGER_STIR) {
+        m.mode = "peek";
+        m.peekAt = this.t;
+        if (m.say?.text === "PARKOUR!") m.hop = this.t;
+      }
+      return;
+    }
+    if (--m.timer <= 0) this.peekManager();
+  }
+
+  /** Tapping the mat summons him for a pep talk (or barges straight in while he's stirring). */
+  private tapManager(): void {
+    if (this.night || this.focus !== null || this.week) return;
+    this.peekManager();
+  }
+
+  /** Knocking on the janitor's closet: he answers when he's in, else a note on the door. */
+  private tapCloset(): void {
+    if (this.focus !== null || this.week) return;
+    const j = this.janitor;
+    if (j) {
+      j.say = { text: CLEANER_LINES[Math.floor(this.rnd() * CLEANER_LINES.length)], t0: this.t };
+      return;
+    }
+    const m = this.floor.janitorMat;
+    this.pops.push({ x: m.x + m.w / 2, y: m.y + m.h / 2, t0: this.t, label: "BACK AT NIGHT" });
+  }
+
   /** Tapping the bin makes a seated worker shoot one (misses included). */
   private forceToss(): void {
     if (this.focus !== null || this.week || this.papers.length >= 12) return;
@@ -1928,23 +2168,10 @@ export class OfficeSim {
           this.papers.splice(i, 1);
           this.tossScored++;
           this.pops.push({ x: p.tx, y: p.ty, t0: this.t });
-          // Paper bits and gold stars fountain out of the bin mouth.
-          if (!this.calm && this.sparks.length < 60) {
-            const n = 6 + Math.floor(this.rnd() * 5);
-            for (let k = 0; k < n; k++) {
-              const a = Math.PI * (0.15 + 0.7 * this.rnd());
-              const sp = 0.6 + this.rnd() * 1.4;
-              this.sparks.push({
-                x: p.tx,
-                y: p.ty - 4,
-                vx: Math.cos(a) * sp,
-                vy: -Math.sin(a) * sp - 0.6,
-                t0: this.t,
-                life: 28 + Math.floor(this.rnd() * 18),
-                color: this.rnd() < 0.55 ? "#f3eedf" : this.rnd() < 0.5 ? "#ffe066" : "#8fe0ff",
-                size: this.rnd() < 0.7 ? 1 : 2,
-              });
-            }
+          // Paper bits and gold stars fountain out of the bin mouth, with a splash ring.
+          if (!this.calm) {
+            this.batch.burst(p.tx, p.ty, 6 + Math.floor(this.rnd() * 5), ["#f3eedf", "#ffe066", "#8fe0ff"]);
+            this.batch.ring(this.floor.bin.x, this.floor.bin.y, "#ffe066", 24, 26);
           }
         } else {
           p.state = "floor";
@@ -2052,6 +2279,7 @@ export class OfficeSim {
           r.timer = r.active ? 300 : 120;
           r.dx = 0;
           r.dy = -1;
+          if (r.active && !this.calm) r.say = { text: ROBOT_WORK[Math.floor(this.rnd() * ROBOT_WORK.length)], t0: this.t };
           return;
         }
         r.mode = "idle";
@@ -2210,6 +2438,7 @@ export class OfficeSim {
     const f = flightFor(dist);
     // The same ball thrown again: it was counted when it was first made.
     this.papers.push({ x: r.x, y: r.y - 8, sx: r.x, sy: r.y - 8, tx, ty, t: 0, dur: f.dur, arcH: f.arcH, state: "fly", scores: true });
+    if (!this.calm) r.say = { text: ROBOT_SHOOT[Math.floor(this.rnd() * ROBOT_SHOOT.length)], t0: this.t };
   }
 
   private nearestPaper(r: Robot): Paper | null {
@@ -2228,7 +2457,24 @@ export class OfficeSim {
 
   private stepWorker(w: Worker): void {
     const d = this.deskFor(w);
-    if (!d) return;
+    if (!d) {
+      // A leaver mid-exit whose desk is on another page: keep walking out.
+      if (w.leaving && w.mode === "walk") {
+        if (!this.walkOn(w)) {
+          this.unstick(
+            w,
+            () => {
+              if (w.dest) w.path = this.workerPath(w, w.dest);
+            },
+            true,
+          );
+          return;
+        }
+        this.stuckWatch.delete(w);
+        this.workers.delete(workerKey(w.holder, w.desk));
+      }
+      return;
+    }
     const home = w.spot === "seat" ? d.seat : d.side;
     if (w.say && this.t - w.say.t0 > SAY_FRAMES) w.say = null;
     if (w.bumpCd > 0) w.bumpCd--;
@@ -2271,10 +2517,15 @@ export class OfficeSim {
         w.mode = w.spot === "seat" ? "sit" : "stay";
         w.timer = w.spot === "seat" ? this.sitTime() : 400 + Math.floor(this.rnd() * 600);
         w.homeward = false;
+        w.arriving = false;
         w.errand = null;
         w.dest = null;
         w.dx = 0;
         w.dy = -1;
+      } else if (w.leaving) {
+        // Out through the entrance: gone for the night.
+        this.stuckWatch.delete(w);
+        this.workers.delete(workerKey(w.holder, w.desk));
       } else {
         w.mode = "stay";
         w.timer = 120 + Math.floor(this.rnd() * 200);
@@ -2400,7 +2651,7 @@ export class OfficeSim {
     const r = this.robot;
     if (r) {
       const k = this.floor.zoom / 2;
-      if (lx >= r.x - 6 * k && lx <= r.x + 6 * k && ly >= r.y - 22 * k && ly <= r.y + 2) return { k: "robot" };
+      if (lx >= r.x - 8 * k && lx <= r.x + 8 * k && ly >= r.y - 27 * k && ly <= r.y + 2) return { k: "robot" };
     }
     const k = this.floor.zoom / 2;
     // The cat (small, and it may be curled up on a desk).
@@ -2417,6 +2668,8 @@ export class OfficeSim {
     }
     const j = this.janitor;
     if (j && lx >= j.x - 6 * k && lx <= j.x + 6 * k && ly >= j.y - 24 * k && ly <= j.y + 2) return { k: "janitor" };
+    if (inRect(this.floor.managerMat, lx, ly, 2)) return { k: "manager" };
+    if (inRect(this.floor.janitorMat, lx, ly, 2)) return { k: "closet" };
     for (let i = this.messes.length - 1; i >= 0; i--) {
       const m = this.messes[i];
       if (m.state === "floor" && Math.abs(lx - m.x) <= 6 && Math.abs(ly - m.y) <= 5) return { k: "mess", id: m.id };
@@ -2429,7 +2682,7 @@ export class OfficeSim {
     if (Math.abs(lx - wc.x) <= (this.clockDigital ? 17 : 9) && Math.abs(ly - wc.y) <= 9) return { k: "clock" };
     if (Math.abs(lx - F.coffee.x) < 8 && ly > F.coffee.y - 26 && ly < F.coffee.y + 4) return { k: "coffee" };
     if (Math.abs(lx - F.cooler.x) < 7 && ly > F.cooler.y - 30 && ly < F.cooler.y + 4) return { k: "cooler" };
-    if (Math.abs(lx - F.bin.x) < 7 && ly > F.bin.y - 12 && ly < F.bin.y + 4) return { k: "bin" };
+    if (Math.abs(lx - F.bin.x) < 6 && ly > F.bin.y - 14 && ly < F.bin.y + 4) return { k: "bin" };
     if (Math.abs(lx - F.printer.x) < 9 && ly > F.printer.y - 16 && ly < F.printer.y + 4) return { k: "printer" };
     // The stones, or anywhere on their sand garden.
     if (Math.abs(lx - F.cairn.x) < 7 && ly > F.cairn.y - cairnHeight(this.cairn.stones) - 3 && ly < F.cairn.y + 5) return { k: "cairn" };
@@ -2568,6 +2821,12 @@ export class OfficeSim {
       }
       case "janitor":
         if (this.janitor) this.janitor.say = { text: CLEANER_LINES[Math.floor(this.rnd() * CLEANER_LINES.length)], t0: this.t };
+        return;
+      case "manager":
+        this.tapManager();
+        return;
+      case "closet":
+        this.tapCloset();
         return;
       case "cat":
         this.petCat();
@@ -2807,6 +3066,10 @@ export class OfficeSim {
         return { text: `NIGHT CLEANER · ${this.swept} SWEPT UP · ${tap} TO SAY HI`, rect: null };
       case "cat":
         return { text: this.cat.mode === "sleep" ? `OFFICE CAT · ASLEEP · ${tap} TO PET` : `OFFICE CAT · ${tap} TO PET`, rect: null };
+      case "manager":
+        return { text: this.manager.mode === "peek" ? `MANAGER · ${tap} FOR ANOTHER PEP TALK` : `MANAGER'S OFFICE · ${tap} FOR A PEP TALK`, rect: null };
+      case "closet":
+        return { text: this.janitor ? `JANITOR'S CLOSET · ${tap} TO SAY HI` : `JANITOR'S CLOSET · BACK AT NIGHT`, rect: null };
       case "lights":
         return { text: `LIGHTS ${this.lightsOn ? "ON" : "OFF"} · ${tap} TO SWITCH`, rect: null };
       case "window": {
