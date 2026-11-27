@@ -62,6 +62,14 @@ side-by-side with the CPU frame and a blind comparison Gerard can't call.
 Kill criterion: if the spike can't match the firelit look in the timebox, stop —
 the look is the product.
 
+**Status 2026-11-27:** scaffold live in `shared/arcade/gpu/` (scene/bake/
+shaders/compare + README) with harness `?g=gpu-spike` (CPU reference vs
+WebGL2 soup + diff heatmap). First measurement: mean abs err 0.12 luma, p95
+0.33, >4 luma 0.23% — projection/depth story holds. Raw WebGL2 instead of
+three.js, phone via WebView instead of expo-gl, lighting baked instead of
+uniformed (see README for why). Next: Gerard's blind comparison, then shader
+`litAt` + WebView-on-Duo.
+
 **Phase 2 — Shared GPU scene library.** Chunked static geometry (one upload per
 world version), dynamic rig path (CPU pose → small streaming vertex buffers;
 no GPU skinning needed — pose math is 0.05ms), 8-light rig as uniforms, post
