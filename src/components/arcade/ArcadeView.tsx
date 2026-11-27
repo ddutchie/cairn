@@ -73,6 +73,7 @@ const GAMES: Record<PlayableGameId, GameFactory> = {
   "powder-run": makeGameFactory("powder-run"),
   angler: makeGameFactory("angler"),
   "little-fire": makeGameFactory("little-fire"),
+  "astro-miner": makeGameFactory("astro-miner"),
 };
 
 function makeMenuFactory(onPick: (id: ArcadeGameId) => void, onSelect: (id: ArcadeGameId) => void): GameFactory {

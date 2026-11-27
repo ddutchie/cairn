@@ -4,6 +4,7 @@
  */
 
 import { HEARTH_MODEL, WARDEN_LIT_MODEL } from "./basecamp/models";
+import { PLAYER_SHIP_MODEL } from "./astro-miner/models";
 import { BOARDER_MODEL } from "./powder-run/models";
 import { fishPixels } from "./angler/sprites";
 import type { FishSpec } from "./angler/sim";
@@ -36,6 +37,7 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   private readonly stone: Img;
   private readonly fish: [Img, Img];
   private readonly fishW: number;
+  private readonly minerShip: AtlasHandle<Img>;
   private readonly terrain: Terrain;
 
   constructor(backend: PixelBackend<Img, Frame>, menu: ArcadeMenu) {
@@ -60,6 +62,7 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const fr = fishPixels(koi), fl = fishPixels(koi, true);
     this.fish = [this.makeImage(fr.w, fr.h, fr.pixels), this.makeImage(fl.w, fl.h, fl.pixels)];
     this.fishW = fr.w;
+    this.minerShip = this.makeAtlas(PLAYER_SHIP_MODEL);
     this.terrain = new Terrain(menu.W, "tropic", 19);
   }
 
@@ -188,6 +191,22 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
           this.stack(this.hearth, cx + 3, cy + 7, 0, { k: 0.75 });
           this.px(cx + 9 + Math.sin(t * 0.15) * 4, cy + 2, "#2ee6c8", 2, 0.9);
           this.px(cx - 2, cy - 2 + Math.cos(t * 0.12) * 3, "#a8fff0", 2, 0.85);
+          break;
+        }
+        case "astro-miner": {
+          // Deep starry belt, distant ringed planet, crystal asteroid, and laser-mining skiff.
+          this.rect(rx, ry, rw, rh, "#090f22");
+          this.px(rx + 6, ry + 5, "#9ec4ff");
+          this.px(rx + 18, ry + 9, "#ffffff");
+          this.px(rx + 35, ry + 6, "#ffe08a");
+          this.circle(rx + rw - 10, ry + 8, 6, "#3a7bd5", 0.9);
+          this.line(rx + rw - 17, ry + 10, rx + rw - 3, ry + 6, "#9ed8ff", 0.85);
+          this.circle(rx + rw - 11, cy + 6, 5, "#596580", 0.95);
+          this.px(rx + rw - 12, cy + 2, "#c66bff", 3);
+          this.px(rx + rw - 8, cy + 4, "#42f0ff", 2);
+          const sy = cy + 2 + Math.sin(t * 0.08) * 2;
+          this.line(rx + 17, sy + 1, rx + rw - 12, cy + 4, "#42f0ff", 0.9);
+          this.stack(this.minerShip, rx + 13, sy, Math.PI / 2, { k: 0.72 });
           break;
         }
       }

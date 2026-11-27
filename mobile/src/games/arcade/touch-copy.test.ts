@@ -4,6 +4,8 @@ import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { PixelPainter, type PixelBackend, type PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { AnglerRenderer } from "@cairn/shared/arcade/angler/render";
 import { AnglerSim } from "@cairn/shared/arcade/angler/sim";
+import { AstroMinerRenderer } from "@cairn/shared/arcade/astro-miner/render";
+import { AstroMinerSim } from "@cairn/shared/arcade/astro-miner/sim";
 import { BasecampRenderer } from "@cairn/shared/arcade/basecamp/render";
 import { BasecampSim } from "@cairn/shared/arcade/basecamp/sim";
 import { BreakoutRenderer } from "@cairn/shared/arcade/breakout/render";
@@ -45,6 +47,7 @@ type RenCtor = new (b: PixelBackend<unknown, number>, s: AnySim) => AnyRenderer;
 
 const GAMES: [string, unknown, unknown][] = [
   ["angler", AnglerSim, AnglerRenderer],
+  ["astro-miner", AstroMinerSim, AstroMinerRenderer],
   ["basecamp", BasecampSim, BasecampRenderer],
   ["breakout", BreakoutSim, BreakoutRenderer],
   ["inbox-zero", InboxZeroSim, InboxZeroRenderer],

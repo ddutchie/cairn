@@ -19,7 +19,7 @@ const MELODIC_EVENTS = new Set([
   "page", "select", "start", "win", "clear", "over", "miss", "error", "carried",
   "boss", "boss-down", "perfect", "power", "wave", "note", "bell", "build", "secret",
   "endure", "phase", "done", "dock", "chart", "lost", "escape", "escape-island",
-  "catch", "keep", "zone", "argue", "log", "turn",
+  "catch", "keep", "zone", "argue", "log", "turn", "warp", "repair",
 ]);
 
 /** Micro pitch scatter (±5%) for repeated tactile SFX; melodic & UI cues stay at 1. */
@@ -137,6 +137,16 @@ export const SOUNDS: Record<string, Tone[]> = {
   keep: COIN,
   release: WHOOSH,
   spot: TICK,
+  // Astro Miner
+  pulse: [tone("triangle", 620, 0.22, 0.25, 0, 180), tone("noise", 1200, 0.14, 0.16, 0, 320)],
+  warp: [
+    tone("triangle", 110, 0.34, 0.22, 0, 440),
+    tone("sawtooth", 220, 0.56, 0.24, 0.26, 1240),
+    tone("noise", 420, 0.48, 0.14, 0.30, 2200),
+    ...GOOD.map((t) => ({ ...t, at: t.at + 0.68 })),
+  ],
+  comms: [tone("square", 740, 0.04, 0.14), tone("square", 988, 0.05, 0.14, 0.045)],
+  repair: GOOD,
 };
 
 export type HapticKind =
@@ -247,6 +257,11 @@ export const HAPTICS: Record<string, HapticKind> = {
   release: "impact",
   turn: "selection",
   spot: "selection",
+  // Astro Miner
+  pulse: "impactHeavy",
+  warp: "success",
+  comms: "selection",
+  repair: "impactMedium",
 };
 
 /** Sample rate of every rendered sound (effects and ambience loops). */

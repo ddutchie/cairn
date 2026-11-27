@@ -6,6 +6,8 @@
 
 import { AnglerRenderer } from "./angler/render";
 import { AnglerSim, type AnglerSave } from "./angler/sim";
+import { AstroMinerRenderer } from "./astro-miner/render";
+import { AstroMinerSim } from "./astro-miner/sim";
 import { BasecampRenderer } from "./basecamp/render";
 import { BasecampSim } from "./basecamp/sim";
 import { BreakoutRenderer } from "./breakout/render";
@@ -174,6 +176,7 @@ export const GAME_REGISTRY: Record<PlayableGameId, GameEntry> = {
     },
   },
   "little-fire": standardEntry("little-fire", LittleFireSim, LittleFireRenderer),
+  "astro-miner": standardEntry("astro-miner", AstroMinerSim, AstroMinerRenderer),
 };
 
 export function isPlayableGameId(id: string): id is PlayableGameId {

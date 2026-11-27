@@ -18,7 +18,8 @@ export type ArcadeGameId =
   | "tideglass"
   | "powder-run"
   | "angler"
-  | "little-fire";
+  | "little-fire"
+  | "astro-miner";
 export type ArcadeEvent = "select" | "page" | `open:${ArcadeGameId}`;
 
 export interface Cartridge {
@@ -55,6 +56,7 @@ export const CARTRIDGES: Omit<Cartridge, "best" | "x" | "y" | "w" | "h">[] = [
   { id: "powder-run", name: "POWDER RUN", title: "POWDER RUN", blurb: "3D HALFPIPE & AIR TRICKS", accent: "#ff7242", bestKey: "powderrun_best" },
   { id: "angler", name: "ANGLER", title: "ANGLER", blurb: "FISH YOUR TASKS, STOCK A TANK", accent: "#3fb8d8", bestKey: "angler_best" },
   { id: "little-fire", name: "A LITTLE FIRE", title: "A LITTLE FIRE", blurb: "3D CHOP BY DAY, DEFEND BY NIGHT", accent: "#ffb347", bestKey: "littlefire_best" },
+  { id: "astro-miner", name: "ASTRO MINER", title: "ASTRO MINER", blurb: "3D BELT MINING & WARP ROUTES", accent: "#42e3d0", bestKey: "astrominer_best" },
 ];
 
 export interface MenuSpec {

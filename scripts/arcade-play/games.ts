@@ -30,6 +30,8 @@ import { AnglerSim } from "@cairn/shared/arcade/angler/sim";
 import { AnglerRenderer } from "@cairn/shared/arcade/angler/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
+import { AstroMinerSim } from "@cairn/shared/arcade/astro-miner/sim";
+import { AstroMinerRenderer } from "@cairn/shared/arcade/astro-miner/render";
 import { OfficeSim } from "@cairn/shared/arcade/workspace/sim";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
 
@@ -95,6 +97,7 @@ export const GAMES: HarnessGame[] = [
   game("powder-run", PowderRunSim, PowderRunRenderer),
   game("angler", AnglerSim, AnglerRenderer),
   game("little-fire", LittleFireSim, LittleFireRenderer),
+  game("astro-miner", AstroMinerSim, AstroMinerRenderer),
 ];
 
 export const MENU_GAME: HarnessGame = {

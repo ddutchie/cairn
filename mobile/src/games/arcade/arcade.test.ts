@@ -18,7 +18,7 @@ describe("arcade menu", () => {
     expect(m.cards.map((c) => c.id)).toEqual(["stacker", "breakout", "basecamp", "tideglass"]);
 
     m.setPage(2);
-    expect(m.cards.map((c) => c.id)).toEqual(["powder-run", "angler", "little-fire"]);
+    expect(m.cards.map((c) => c.id)).toEqual(["powder-run", "angler", "little-fire", "astro-miner"]);
 
     // Page-3 layout stability: titleY and pageY do not jump when the last page has fewer cards.
     const mPage1 = new ArcadeMenu({ width: 240, height: 320, hud: { ...NO_HUD, top: 5, right: 30 } });
