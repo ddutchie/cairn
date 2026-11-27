@@ -22,7 +22,7 @@ export function portRig(rig: LightRig | null): RigUniforms | null {
     hasFill: rig.fillDirX !== undefined && rig.fillR !== undefined ? 1 : 0,
     fillDir: [rig.fillDirX ?? 0, rig.fillDirY ?? 0, rig.fillDirZ ?? 0],
     fillCol: [rig.fillR ?? 0, rig.fillG ?? 0, rig.fillB ?? 0],
-    pts: rig.points.slice(0, 8).map((p) => ({
+    pts: rig.points.slice(0, 16).map((p) => ({
       pos: [p.x, p.y, p.z] as [number, number, number],
       col: [p.r, p.g, p.b] as [number, number, number],
       prm: [p.intensity, 1 / p.range, p.range * p.range] as [number, number, number],

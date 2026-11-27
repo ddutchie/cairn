@@ -9,6 +9,9 @@ export type GLUniformLocation = object;
 export type GLShader = object;
 export type GLProgram = object;
 export type GLBuffer = object;
+export type GLTexture = object;
+export type GLFramebuffer = object;
+export type GLRenderbuffer = object;
 
 export interface SpikeGL {
   readonly VERTEX_SHADER: GLenum;
@@ -28,6 +31,22 @@ export interface SpikeGL {
   readonly TRIANGLES: GLenum;
   readonly RGBA: GLenum;
   readonly UNSIGNED_BYTE: GLenum;
+  readonly TEXTURE_2D: GLenum;
+  readonly TEXTURE0: GLenum;
+  readonly TEXTURE_MIN_FILTER: GLenum;
+  readonly TEXTURE_MAG_FILTER: GLenum;
+  readonly TEXTURE_WRAP_S: GLenum;
+  readonly TEXTURE_WRAP_T: GLenum;
+  readonly NEAREST: GLenum;
+  readonly LINEAR: GLenum;
+  readonly CLAMP_TO_EDGE: GLenum;
+  readonly FRAMEBUFFER: GLenum;
+  readonly RENDERBUFFER: GLenum;
+  readonly COLOR_ATTACHMENT0: GLenum;
+  readonly COLOR_ATTACHMENT1: GLenum;
+  readonly DEPTH_ATTACHMENT: GLenum;
+  readonly DEPTH_COMPONENT16: GLenum;
+  readonly FRAMEBUFFER_COMPLETE: GLenum;
   createShader(type: GLenum): GLShader | null;
   shaderSource(sh: GLShader, src: string): void;
   compileShader(sh: GLShader): void;
@@ -48,10 +67,12 @@ export interface SpikeGL {
   bufferData(t: GLenum, d: Float32Array, u: GLenum): void;
   getUniformLocation(p: GLProgram, n: string): GLUniformLocation | null;
   useProgram(p: GLProgram): void;
+  uniform2f(l: GLUniformLocation | null, x: number, y: number): void;
   uniform3f(l: GLUniformLocation | null, x: number, y: number, z: number): void;
   uniform1f(l: GLUniformLocation | null, x: number): void;
   uniform1i(l: GLUniformLocation | null, x: number): void;
   uniform1fv(l: GLUniformLocation | null, v: Float32Array): void;
+  uniformMatrix4fv(l: GLUniformLocation | null, transpose: boolean, v: Float32Array): void;
   disable(c: GLenum): void;
   enable(c: GLenum): void;
   viewport(x: number, y: number, w: number, h: number): void;
@@ -62,4 +83,21 @@ export interface SpikeGL {
   drawArrays(m: GLenum, f: number, n: number): void;
   readPixels(x: number, y: number, w: number, h: number, f: GLenum, t: GLenum, d: Uint8Array): void;
   deleteBuffer(b: GLBuffer | null): void;
+  createTexture(): GLTexture | null;
+  bindTexture(target: GLenum, tex: GLTexture | null): void;
+  texParameteri(target: GLenum, pname: GLenum, param: number): void;
+  texImage2D(target: GLenum, level: number, internalformat: number, width: number, height: number, border: number, format: GLenum, type: GLenum, pixels: Uint8Array | null): void;
+  activeTexture(texture: GLenum): void;
+  deleteTexture(tex: GLTexture | null): void;
+  createFramebuffer(): GLFramebuffer | null;
+  bindFramebuffer(target: GLenum, fb: GLFramebuffer | null): void;
+  framebufferTexture2D(target: GLenum, attachment: GLenum, textarget: GLenum, texture: GLTexture | null, level: number): void;
+  createRenderbuffer(): GLRenderbuffer | null;
+  bindRenderbuffer(target: GLenum, rb: GLRenderbuffer | null): void;
+  renderbufferStorage(target: GLenum, internalformat: GLenum, width: number, height: number): void;
+  framebufferRenderbuffer(target: GLenum, attachment: GLenum, renderbuffertarget: GLenum, renderbuffer: GLRenderbuffer | null): void;
+  checkFramebufferStatus(target: GLenum): GLenum;
+  drawBuffers(buffers: GLenum[]): void;
+  deleteFramebuffer(fb: GLFramebuffer | null): void;
+  deleteRenderbuffer(rb: GLRenderbuffer | null): void;
 }

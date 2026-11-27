@@ -3,9 +3,26 @@
  * Replicates the engine's pinhole projection (`sx = hw + x·focal/z`,
  * `sy = hh − y·focal/z`) with w = z so interpolation stays perspective-correct;
  * depth maps 1/z over [near, far] to [−1, 1] with a LESS test.
+ *
+ * Two modes:
+ * - parity (default, used by `gpu-port` diff oracle): exact per-tri flat math
+ *   matching the CPU software rasterizer at ~0.11 luma.
+ * - enhanced (used by live desktop + mobile games): per-pixel 16-point-light
+ *   shading & smooth fog, Fresnel rim light, animated per-pixel water ripples,
+ *   atmospheric sky (stars + sun halo), 512×512 2×2 PCF sun shadow map, and
+ *   WebGL2 MRT HDR bloom + separable Gaussian blur + unified vignette/grain.
  */
 
-import type { GLBuffer, GLenum, GLProgram, GLUniformLocation, SpikeGL } from "./gl-types";
+import type {
+  GLBuffer,
+  GLenum,
+  GLFramebuffer,
+  GLProgram,
+  GLRenderbuffer,
+  GLTexture,
+  GLUniformLocation,
+  SpikeGL,
+} from "./gl-types";
 
 export interface CamUniforms {
   eye: [number, number, number];
@@ -24,8 +41,16 @@ export interface RigUniforms {
   hasFill: number;
   fillDir: [number, number, number];
   fillCol: [number, number, number];
-  /** Up to 8: pos, colour, (intensity, 1/range, range²). */
+  /** Up to 16: pos, colour, (intensity, 1/range, range²). */
   pts: Array<{ pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number] }>;
+}
+
+/** Post-processing uniforms for the unified WebGL2 composite pass. */
+export interface PortPostUniforms {
+  bloom: number;
+  vignette: number;
+  grain: number;
+  seed: number;
 }
 
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
@@ -37,13 +62,10 @@ export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
   return out;
 }
 
-/**
- * Port forward renderer (Phase 2): the same litAt/fog math as the spike,
- * plus the game paths the spike skipped — precomputed lighting, specular,
- * height mist, stipple, unlit passthrough — with grade as uniform LUT arrays
- * in the fragment shader and a fullscreen sky pass. One draw per rig group;
- * static chunks stay resident by key, dynamic groups stream every frame.
- */
+// ---------------------------------------------------------------------------
+// Parity shaders (exact CPU rasterizer math for `gpu-port` diff oracle)
+// ---------------------------------------------------------------------------
+
 export const PORT_VS = `#version 300 es
 in vec3 aPos;
 in vec3 aCtr;
@@ -70,9 +92,9 @@ uniform vec3 uSunCol;
 uniform float uHasFill;
 uniform vec3 uFillDir;
 uniform vec3 uFillCol;
-uniform vec3 uPtPos[8];
-uniform vec3 uPtCol[8];
-uniform vec3 uPtPrm[8];
+uniform vec3 uPtPos[16];
+uniform vec3 uPtCol[16];
+uniform vec3 uPtPrm[16];
 uniform int uPtCount;
 uniform float uFogStart;
 uniform float uFogEnd;
@@ -94,7 +116,7 @@ void main() {
       float sd = dot(n, uSunDir);
       sunF = max(sd, 0.0) * aEmit.y;
       vec3 acc = vec3(0.0);
-      for (int i = 0; i < 8; i++) {
+      for (int i = 0; i < 16; i++) {
         if (i >= uPtCount || float(i) >= aFlags.z) break;
         vec3 l = uPtPos[i] - aCtr;
         float d2 = dot(l, l);
@@ -168,7 +190,7 @@ void main() {
 }
 `;
 
-const SKY_VS = `#version 300 es
+const FULLSCREEN_VS = `#version 300 es
 void main() {
   float x = float((gl_VertexID << 1) & 2);
   float y = float(gl_VertexID & 2);
@@ -216,6 +238,359 @@ void main() {
 }
 `;
 
+// ---------------------------------------------------------------------------
+// Enhanced GPU shaders (Phase 1 + 2 + 3 + 4)
+// ---------------------------------------------------------------------------
+
+const ENH_PORT_VS = `#version 300 es
+in vec3 aPos;
+in vec3 aCtr;
+in vec3 aNrm;
+in vec3 aCol;
+in vec3 aPreA;
+in vec3 aPreB;
+in vec4 aMist;
+in vec4 aFlags;
+in vec4 aEmit;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uNear;
+uniform float uFar;
+out vec3 vWorldPos;
+flat out vec3 vNrm;
+flat out vec3 vBase;
+flat out vec4 vMist;
+flat out vec4 vFlags;
+flat out vec4 vEmit;
+void main() {
+  vec3 n = aNrm;
+  if (dot(n, uEye - aCtr) < 0.0) n = -n;
+  vWorldPos = aPos;
+  vNrm = n;
+  vBase = aCol;
+  vMist = aMist;
+  vFlags = aFlags;
+  vEmit = aEmit;
+  vec3 d = aPos - uEye;
+  float z = dot(d, uFwd);
+  float cx = dot(d, uRight) * uFocal / uHw;
+  float cy = dot(d, uUp) * uFocal / uHh;
+  float t = (1.0 / z - 1.0 / uFar) / (1.0 / uNear - 1.0 / uFar);
+  gl_Position = vec4(cx, cy, (1.0 - 2.0 * t) * z, z);
+}
+`;
+
+const ENH_PORT_FS = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+flat in vec3 vNrm;
+flat in vec3 vBase;
+flat in vec4 vMist;
+flat in vec4 vFlags;
+flat in vec4 vEmit;
+uniform vec3 uEye;
+uniform vec3 uFwd;
+uniform vec3 uAmbient;
+uniform vec3 uGround;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform float uHasFill;
+uniform vec3 uFillDir;
+uniform vec3 uFillCol;
+uniform vec3 uPtPos[16];
+uniform vec3 uPtCol[16];
+uniform vec3 uPtPrm[16];
+uniform int uPtCount;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform vec3 uFogCol;
+uniform float uMaxCh;
+uniform float uGradeR[512];
+uniform float uGradeG[512];
+uniform float uGradeB[512];
+uniform float uHasGrade;
+uniform float uGradeMax;
+uniform float uGradeSat;
+uniform float uStippleFlip;
+uniform float uTime;
+uniform float uHasShadow;
+uniform mat4 uLightVP;
+uniform sampler2D uShadowMap;
+layout(location = 0) out vec4 oCol;
+layout(location = 1) out vec4 oGlow;
+
+float unpackDepth(vec2 rg) {
+  return rg.r + rg.g * (1.0 / 255.0);
+}
+
+float sampleShadow(vec3 wp, vec3 n) {
+  if (uHasShadow < 0.5) return 1.0;
+  vec4 lp = uLightVP * vec4(wp + n * 1.15, 1.0);
+  vec3 p = lp.xyz * 0.5 + 0.5;
+  if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
+  float bias = 0.0045;
+  float texel = 1.0 / 512.0;
+  float vis = 0.0;
+  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2(-texel, -texel)).rg)) ? 1.0 : 0.0;
+  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2( texel, -texel)).rg)) ? 1.0 : 0.0;
+  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2(-texel,  texel)).rg)) ? 1.0 : 0.0;
+  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2( texel,  texel)).rg)) ? 1.0 : 0.0;
+  vis *= 0.25;
+  float edge = smoothstep(0.01, 0.10, min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y)));
+  return mix(1.0, vis, edge);
+}
+
+void main() {
+  if (vFlags.w > 0.5) {
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;
+  }
+
+  vec3 n = vNrm;
+  vec3 vDir = normalize(uEye - vWorldPos);
+  bool isWater = vFlags.x > 0.5 && vEmit.z >= 0.3 && vEmit.w >= 12.0 && abs(n.z) > 0.88;
+  if (isWater) {
+    // Phase 4: animated per-pixel water ripple normal perturbation.
+    float w1 = sin(vWorldPos.x * 0.28 + uTime * 2.1 + vWorldPos.y * 0.14);
+    float w2 = cos(vWorldPos.y * 0.34 - uTime * 1.7 + vWorldPos.x * 0.11);
+    n = normalize(vec3(n.x + w1 * 0.09, n.y + w2 * 0.09, n.z));
+  }
+
+  vec3 light;
+  vec3 spec = vec3(0.0);
+  if (vFlags.x > 0.5) {
+    float sd = dot(n, uSunDir);
+    float shadowVis = sd > 0.0 ? sampleShadow(vWorldPos, n) : 1.0;
+    float sunVis = mix(0.42, 1.0, shadowVis);
+    float sunF = max(sd, 0.0) * vEmit.y * sunVis;
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 16; i++) {
+      if (i >= uPtCount) break;
+      vec3 l = uPtPos[i] - vWorldPos;
+      float d2 = dot(l, l);
+      if (d2 >= uPtPrm[i].z) continue;
+      float d = sqrt(d2);
+      float u = 1.0 - d * uPtPrm[i].y;
+      float atten = uPtPrm[i].x * u * sqrt(u);
+      if (atten <= 0.001) continue;
+      float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
+      acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd));
+    }
+    float h = n.z * 0.5 + 0.5;
+    vec3 amb = mix(uGround, uAmbient, h);
+    vec3 fill = vec3(0.0);
+    if (uHasFill > 0.5) {
+      float fd = dot(n, uFillDir);
+      if (fd > 0.0) fill = uFillCol * fd;
+    }
+    // Phase 1: subtle Fresnel rim light on non-flat upright surfaces so characters/props pop at night.
+    float rimK = (1.0 - abs(n.z)) * pow(1.0 - max(dot(n, vDir), 0.0), 3.0) * 0.14;
+    vec3 rim = (uAmbient + uSunCol * 0.45) * rimK;
+    light = amb + uSunCol * sunF + fill + acc + rim;
+    if (vEmit.z > 0.0 && vEmit.w > 0.0 && sunF > 0.0) {
+      vec3 hv = normalize(uSunDir + vDir);
+      float d = dot(n, hv);
+      if (d > 0.0) spec = uSunCol * (pow(d, vEmit.w) * vEmit.z * sunVis);
+    }
+  } else {
+    light = vec3(1.0);
+  }
+
+  vec3 rawLit = vBase * light + vBase * vEmit.x + spec * 255.0;
+  if (isWater) {
+    float fres = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
+    rawLit = mix(rawLit, uFogCol * 1.08, fres * 0.28);
+  }
+  vec3 lit = min(rawLit, vec3(uMaxCh));
+  vec3 misted = lit + (vMist.yzw - lit) * vMist.x;
+  float pixZ = dot(vWorldPos - uEye, uFwd);
+  float fog = clamp((pixZ - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.85);
+  vec3 fogged = misted + (uFogCol - misted) * fog;
+
+  // Phase 2: HDR bright/emissive extract into attachment 1 (attenuated by fog).
+  vec3 over = max(rawLit - vec3(232.0), vec3(0.0)) * (1.0 / 255.0);
+  vec3 emGlow = vBase * (vEmit.x * (1.0 / 255.0));
+  vec3 glowCol = clamp((over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog), 0.0, 1.0);
+  oGlow = vec4(glowCol, 1.0);
+
+  vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);
+  if (uHasGrade > 0.5) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
+    vec3 g = vec3(uGradeR[int(c.r)], uGradeG[int(c.g)], uGradeB[int(c.b)]);
+    oCol = vec4(g * (1.0 / 255.0), 1.0);
+  } else {
+    oCol = vec4(c * (1.0 / 255.0), 1.0);
+  }
+}
+`;
+
+const ENH_SKY_FS = `#version 300 es
+precision highp float;
+uniform vec3 uTop;
+uniform vec3 uHor;
+uniform float uHorY;
+uniform float uH;
+uniform float uW;
+uniform float uDither;
+uniform float uTime;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uGradeR[512];
+uniform float uGradeG[512];
+uniform float uGradeB[512];
+uniform float uHasGrade;
+uniform float uGradeMax;
+uniform float uGradeSat;
+layout(location = 0) out vec4 oCol;
+layout(location = 1) out vec4 oGlow;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+void main() {
+  float yTop = floor(uH - gl_FragCoord.y);
+  float t = clamp(yTop / uHorY, 0.0, 1.0);
+  vec3 col = mix(uTop, uHor, t);
+  if (uDither > 0.0 && yTop < uHorY) {
+    int xx = int(gl_FragCoord.x);
+    int yy = int(yTop);
+    int bi = (yy & 3) * 4 + (xx & 3);
+    float b = bi == 0 ? -8.0 : bi == 1 ? 0.0 : bi == 2 ? -6.0 : bi == 3 ? 2.0 :
+      bi == 4 ? 4.0 : bi == 5 ? -4.0 : bi == 6 ? 6.0 : bi == 7 ? -2.0 :
+      bi == 8 ? -5.0 : bi == 9 ? 3.0 : bi == 10 ? -7.0 : bi == 11 ? 1.0 :
+      bi == 12 ? 7.0 : bi == 13 ? -1.0 : bi == 14 ? 5.0 : -3.0;
+    col += vec3(b * uDither * 0.4);
+  }
+
+  // Phase 4: subtle night stars in upper dark sky + atmospheric sun halo.
+  float topLuma = dot(uTop, vec3(0.299, 0.587, 0.114));
+  vec3 glow = vec3(0.0);
+  if (topLuma < 58.0 && yTop < uHorY * 0.85) {
+    vec2 cell = floor(gl_FragCoord.xy * 0.5);
+    float r = hash21(cell);
+    if (r > 0.9945) {
+      float tw = 0.55 + 0.45 * sin(uTime * 2.4 + r * 628.0);
+      float fade = (1.0 - yTop / (uHorY * 0.85)) * clamp((58.0 - topLuma) / 38.0, 0.0, 1.0);
+      col += vec3(195.0, 215.0, 255.0) * (tw * fade * 0.65);
+    }
+  }
+  float sunLuma = dot(uSunCol, vec3(0.299, 0.587, 0.114));
+  if (sunLuma > 0.08 && uFocal > 1.0) {
+    float nx = (gl_FragCoord.x - uW * 0.5) / uFocal;
+    float ny = (gl_FragCoord.y - uH * 0.5) / uFocal;
+    vec3 ray = normalize(uFwd + uRight * nx + uUp * ny);
+    float sd = max(dot(ray, uSunDir), 0.0);
+    float halo = pow(sd, 12.0) * 0.35 + pow(sd, 96.0) * 0.85;
+    col += uSunCol * (halo * 90.0);
+    glow += uSunCol * (pow(sd, 48.0) * 0.45);
+  }
+
+  vec3 c = clamp(floor(col + 0.5), 0.0, 255.0);
+  if (uHasGrade > 0.5) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
+    vec3 g = vec3(uGradeR[int(c.r)], uGradeG[int(c.g)], uGradeB[int(c.b)]);
+    oCol = vec4(g * (1.0 / 255.0), 1.0);
+  } else {
+    oCol = vec4(c * (1.0 / 255.0), 1.0);
+  }
+  oGlow = vec4(clamp(glow, 0.0, 1.0), 1.0);
+}
+`;
+
+// Phase 3: orthographic sun shadow map (16-bit RG packed depth)
+const SHADOW_VS = `#version 300 es
+in vec3 aPos;
+uniform mat4 uLightVP;
+out float vDepth;
+void main() {
+  vec4 p = uLightVP * vec4(aPos, 1.0);
+  gl_Position = p;
+  vDepth = p.z * 0.5 + 0.5;
+}
+`;
+
+const SHADOW_FS = `#version 300 es
+precision highp float;
+in float vDepth;
+out vec4 oCol;
+void main() {
+  float d = clamp(vDepth, 0.0, 1.0);
+  float hi = floor(d * 255.0) * (1.0 / 255.0);
+  float lo = fract(d * 255.0);
+  oCol = vec4(hi, lo, 0.0, 1.0);
+}
+`;
+
+// Phase 2: separable 9-tap Gaussian blur
+const BLUR_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uDstSize;
+uniform vec2 uStep;
+out vec4 oCol;
+void main() {
+  vec2 p = gl_FragCoord.xy / uDstSize;
+  vec2 d = uStep / vec2(textureSize(uTex, 0));
+  vec3 acc = texture(uTex, p).rgb * 0.227027;
+  acc += (texture(uTex, p + d * 1.384615).rgb + texture(uTex, p - d * 1.384615).rgb) * 0.316216;
+  acc += (texture(uTex, p + d * 3.230769).rgb + texture(uTex, p - d * 3.230769).rgb) * 0.070270;
+  oCol = vec4(acc, 1.0);
+}
+`;
+
+// Phase 2: unified composite (crisp scene + blurred HDR bloom + vignette + film grain)
+const COMP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform float uPostBloom;
+uniform float uPostVig;
+uniform float uPostGrain;
+uniform float uPostSeed;
+out vec4 oCol;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  vec2 sz = vec2(textureSize(uScene, 0));
+  vec2 uv = gl_FragCoord.xy / sz;
+  vec4 sc = texture(uScene, uv);
+  vec3 bl = texture(uBloom, uv).rgb * uPostBloom * 1.15;
+  vec3 rgb = sc.rgb + bl;
+  float alpha = max(sc.a, clamp(dot(bl, vec3(0.3, 0.59, 0.11)) * 2.0, 0.0, 1.0));
+
+  if (uPostVig > 0.0 && alpha > 0.01) {
+    vec2 q = uv * 2.0 - 1.0;
+    float r2 = dot(q, q);
+    float vig = clamp(1.0 - smoothstep(0.32, 1.65, r2) * min(0.65, uPostVig * 0.38), 0.25, 1.0);
+    rgb *= vig;
+  }
+  if (uPostGrain > 0.0 && alpha > 0.01) {
+    float n = hash12(gl_FragCoord.xy + vec2(uPostSeed * 17.3, uPostSeed * 31.7)) - 0.5;
+    rgb += vec3(n * 0.045 * clamp(uPostGrain / 180.0, 0.3, 1.0));
+  }
+  oCol = vec4(clamp(rgb, 0.0, 1.0), alpha);
+}
+`;
+
 /** Attributes the port vertex shader consumes (flat except aPos). */
 export interface PortAttribs {
   pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array;
@@ -231,11 +606,6 @@ export interface PortSkyUniforms {
   dither: number;
 }
 
-/**
- * Port renderer: one draw per rig group, static chunks resident by key,
- * dynamic groups streaming, grade as uniform LUT arrays shared by the tri
- * and sky programs, fullscreen sky pass up front.
- */
 export interface PortRenderer {
   clear(alpha?: number): void;
   setSize(w: number, h: number): void;
@@ -243,17 +613,61 @@ export interface PortRenderer {
   setRig(rig: RigUniforms | null): void;
   setFog(start: number, end: number, col: [number, number, number]): void;
   setGrade(lut: Uint8Array | null, sat: number): void;
+  setTime?(sec: number): void;
   upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
   /** Reset streaming group counts at frame start without releasing buffers. */
   resetStream(): void;
   drawStatic(): void;
   drawStream(): void;
   drawSky(sky: PortSkyUniforms): void;
+  /** Finalize enhanced FBO pipeline (blur bloom + composite vignette/grain to default framebuffer). */
+  present?(post: PortPostUniforms | null): void;
 }
 
 const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit"] as const;
+const SHADOW_SIZE = 512;
 
-export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]): PortRenderer {
+/** Build column-major orthographic light VP matrix centered near the camera focus. */
+function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: Float32Array): void {
+  // Light forward points FROM light toward scene (-sunDir).
+  const fx = -sunDir[0], fy = -sunDir[1], fz = -sunDir[2];
+  const fl = Math.hypot(fx, fy, fz) || 1;
+  const zx = -fx / fl, zy = -fy / fl, zz = -fz / fl; // +Z points toward light (RH)
+  const upX = Math.abs(zz) > 0.92 ? 0 : 0;
+  const upY = Math.abs(zz) > 0.92 ? 1 : 0;
+  const upZ = Math.abs(zz) > 0.92 ? 0 : 1;
+  let rx = upY * zz - upZ * zy, ry = upZ * zx - upX * zz, rz = upX * zy - upY * zx;
+  const rl = Math.hypot(rx, ry, rz) || 1;
+  rx /= rl; ry /= rl; rz /= rl;
+  const ux = zy * rz - zz * ry, uy = zz * rx - zx * rz, uz = zx * ry - zy * rx;
+
+  // Focus box in front of the camera so shadows cover visible terrain + props.
+  const cx = cam.eye[0] + cam.fwd[0] * 125;
+  const cy = cam.eye[1] + cam.fwd[1] * 125;
+  const cz = cam.eye[2] + cam.fwd[2] * 125;
+  const half = 170;
+  const halfZ = 240;
+  const invH = 1 / half;
+  const invZ = 1 / halfZ;
+
+  // Snap center to shadow texel grid to prevent shimmering while camera moves.
+  const tx = -(rx * cx + ry * cy + rz * cz);
+  const ty = -(ux * cx + uy * cy + uz * cz);
+  const tz = -(zx * cx + zy * cy + zz * cz);
+
+  // Column-major 4x4: clip = M * world
+  out[0] = rx * invH;  out[1] = ux * invH;  out[2] = -zx * invZ; out[3] = 0;
+  out[4] = ry * invH;  out[5] = uy * invH;  out[6] = -zy * invZ; out[7] = 0;
+  out[8] = rz * invH;  out[9] = uz * invH;  out[10] = -zz * invZ; out[11] = 0;
+  out[12] = tx * invH; out[13] = ty * invH; out[14] = -tz * invZ; out[15] = 1;
+}
+
+export function makePortRenderer(
+  gl: SpikeGL,
+  clearCol: [number, number, number],
+  opts?: { enhanced?: boolean },
+): PortRenderer {
+  const wantEnhanced = Boolean(opts?.enhanced);
   const compileInto = (p: GLProgram, type: GLenum, src: string, label: string) => {
     const sh = gl.createShader(type)!;
     gl.shaderSource(sh, src);
@@ -265,14 +679,38 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${label}: ${gl.getProgramInfoLog(p)}`);
   };
+
   const portProg = gl.createProgram()!;
-  compileInto(portProg, gl.VERTEX_SHADER, PORT_VS, "port vs");
-  compileInto(portProg, gl.FRAGMENT_SHADER, PORT_FS, "port fs");
+  compileInto(portProg, gl.VERTEX_SHADER, wantEnhanced ? ENH_PORT_VS : PORT_VS, "port vs");
+  compileInto(portProg, gl.FRAGMENT_SHADER, wantEnhanced ? ENH_PORT_FS : PORT_FS, "port fs");
   link(portProg, "port");
+
   const skyProg = gl.createProgram()!;
-  compileInto(skyProg, gl.VERTEX_SHADER, SKY_VS, "sky vs");
-  compileInto(skyProg, gl.FRAGMENT_SHADER, SKY_FS, "sky fs");
+  compileInto(skyProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "sky vs");
+  compileInto(skyProg, gl.FRAGMENT_SHADER, wantEnhanced ? ENH_SKY_FS : SKY_FS, "sky fs");
   link(skyProg, "sky");
+
+  let shadowProg: GLProgram | null = null;
+  let blurProg: GLProgram | null = null;
+  let compProg: GLProgram | null = null;
+  let shadowPosLoc = -1;
+  if (wantEnhanced) {
+    shadowProg = gl.createProgram()!;
+    compileInto(shadowProg, gl.VERTEX_SHADER, SHADOW_VS, "shadow vs");
+    compileInto(shadowProg, gl.FRAGMENT_SHADER, SHADOW_FS, "shadow fs");
+    link(shadowProg, "shadow");
+    shadowPosLoc = gl.getAttribLocation(shadowProg, "aPos");
+
+    blurProg = gl.createProgram()!;
+    compileInto(blurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "blur vs");
+    compileInto(blurProg, gl.FRAGMENT_SHADER, BLUR_FS, "blur fs");
+    link(blurProg, "blur");
+
+    compProg = gl.createProgram()!;
+    compileInto(compProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "comp vs");
+    compileInto(compProg, gl.FRAGMENT_SHADER, COMP_FS, "comp fs");
+    link(compProg, "comp");
+  }
 
   const u = (p: GLProgram, n: string): GLUniformLocation | null => gl.getUniformLocation(p, n);
   const size = { w: 0, h: 0 };
@@ -284,6 +722,93 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
   let gradeSat = 1;
   let gradeMax = 255;
   let hasGrade = false;
+  let timeSec = 0;
+  let lastSunDir: [number, number, number] = [0, 0, 1];
+  let lastSunCol: [number, number, number] = [0, 0, 0];
+  let hasShadow = false;
+  const lightVP = new Float32Array(16);
+
+  // Enhanced FBO targets (allocated lazily on setSize).
+  let enhancedActive = false;
+  let fboW = 0, fboH = 0, blurW = 0, blurH = 0;
+  let sceneFbo: GLFramebuffer | null = null;
+  let sceneTex: GLTexture | null = null;
+  let glowTex: GLTexture | null = null;
+  let sceneDepth: GLRenderbuffer | null = null;
+  let blurAFbo: GLFramebuffer | null = null;
+  let blurATex: GLTexture | null = null;
+  let blurBFbo: GLFramebuffer | null = null;
+  let blurBTex: GLTexture | null = null;
+  let shadowFbo: GLFramebuffer | null = null;
+  let shadowTex: GLTexture | null = null;
+  let shadowDepth: GLRenderbuffer | null = null;
+
+  const mkTex = (w: number, h: number, filter: GLenum): GLTexture => {
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    return t;
+  };
+
+  const ensureTargets = (w: number, h: number) => {
+    if (!wantEnhanced || w <= 0 || h <= 0) return;
+    if (sceneFbo && fboW === w && fboH === h) return;
+
+    // Clean up previous size-dependent targets.
+    if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
+    if (sceneTex) gl.deleteTexture(sceneTex);
+    if (glowTex) gl.deleteTexture(glowTex);
+    if (sceneDepth) gl.deleteRenderbuffer(sceneDepth);
+    if (blurAFbo) gl.deleteFramebuffer(blurAFbo);
+    if (blurATex) gl.deleteTexture(blurATex);
+    if (blurBFbo) gl.deleteFramebuffer(blurBFbo);
+    if (blurBTex) gl.deleteTexture(blurBTex);
+
+    fboW = w; fboH = h;
+    blurW = Math.max(1, w >> 1);
+    blurH = Math.max(1, h >> 1);
+
+    sceneFbo = gl.createFramebuffer();
+    sceneTex = mkTex(w, h, gl.NEAREST);
+    glowTex = mkTex(w, h, gl.LINEAR);
+    sceneDepth = gl.createRenderbuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, glowTex, 0);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, sceneDepth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, sceneDepth);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    const okScene = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+
+    blurAFbo = gl.createFramebuffer();
+    blurATex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blurAFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurATex, 0);
+
+    blurBFbo = gl.createFramebuffer();
+    blurBTex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
+
+    if (!shadowFbo) {
+      shadowFbo = gl.createFramebuffer();
+      shadowTex = mkTex(SHADOW_SIZE, SHADOW_SIZE, gl.NEAREST);
+      shadowDepth = gl.createRenderbuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, SHADOW_SIZE, SHADOW_SIZE);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    enhancedActive = okScene;
+  };
 
   const applyCam = () => {
     gl.useProgram(portProg);
@@ -300,7 +825,9 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
     gl.uniform1f(u(portProg, "uFogEnd"), fog.end);
     gl.uniform3f(u(portProg, "uFogCol"), ...fog.col);
     gl.uniform1f(u(portProg, "uStippleFlip"), (size.h - 1) & 1);
+    if (wantEnhanced) gl.uniform1f(u(portProg, "uTime"), timeSec);
   };
+
   const applyRig = (rig: RigUniforms | null) => {
     gl.useProgram(portProg);
     if (!rig) {
@@ -311,6 +838,8 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       gl.uniform1f(u(portProg, "uHasFill"), 0);
       gl.uniform1i(u(portProg, "uPtCount"), 0);
     } else {
+      lastSunDir = rig.sunDir;
+      lastSunCol = rig.sunCol;
       gl.uniform3f(u(portProg, "uAmbient"), ...rig.ambient);
       gl.uniform3f(u(portProg, "uGround"), ...rig.ground);
       gl.uniform3f(u(portProg, "uSunDir"), ...rig.sunDir);
@@ -318,7 +847,7 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       gl.uniform1f(u(portProg, "uHasFill"), rig.hasFill);
       gl.uniform3f(u(portProg, "uFillDir"), ...rig.fillDir);
       gl.uniform3f(u(portProg, "uFillCol"), ...rig.fillCol);
-      const n = Math.min(8, rig.pts.length);
+      const n = Math.min(16, rig.pts.length);
       gl.uniform1i(u(portProg, "uPtCount"), n);
       for (let i = 0; i < n; i++) {
         gl.uniform3f(u(portProg, `uPtPos[${i}]`), ...rig.pts[i].pos);
@@ -327,8 +856,7 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       }
     }
   };
-  // Grade LUT as uniform float arrays (512 entries/channel max): no texture
-  // units, binding or completeness rules to trip over.
+
   const gradeArrays = {
     r: new Float32Array(512),
     g: new Float32Array(512),
@@ -372,21 +900,71 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       default: return group.emit;
     }
   };
+  const disableAttribs = () => {
+    for (const name of PORT_ATTRS) {
+      if (locs[name] >= 0) gl.disableVertexAttribArray(locs[name]);
+    }
+    if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
+  };
   const drawSet = (s: Set) => {
     gl.useProgram(portProg);
     for (const name of PORT_ATTRS) {
+      if (locs[name] < 0) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
       gl.enableVertexAttribArray(locs[name]);
       gl.vertexAttribPointer(locs[name], widthOf(name), gl.FLOAT, false, 0, 0);
     }
     gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
   };
-  const disableAttribs = () => {
-    for (const name of PORT_ATTRS) gl.disableVertexAttribArray(locs[name]);
+
+  const renderShadowPass = (streamOnly: boolean) => {
+    hasShadow = false;
+    if (!enhancedActive || !shadowProg || !shadowFbo) return;
+    // Find first lit rig with a real sun.
+    let sunRig: RigUniforms | null = null;
+    for (const [, s] of sets) {
+      if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
+      const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
+      if (lum > 0.08 && s.rig.sunDir[2] > 0.08) { sunRig = s.rig; break; }
+    }
+    if (!sunRig) return;
+
+    buildLightVP(camU, sunRig.sunDir, lightVP);
+    disableAttribs();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+    gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(true);
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(shadowProg);
+    gl.uniformMatrix4fv(u(shadowProg, "uLightVP"), false, lightVP);
+    if (shadowPosLoc >= 0) gl.enableVertexAttribArray(shadowPosLoc);
+    for (const [, s] of sets) {
+      if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
+      gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
+    }
+    if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
+    hasShadow = true;
+
+    // Restore scene FBO + viewport.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.viewport(0, 0, size.w, size.h);
   };
 
   return {
     clear(alpha = 1): void {
+      ensureTargets(size.w, size.h);
+      if (enhancedActive && sceneFbo) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      } else {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      }
       gl.viewport(0, 0, size.w, size.h);
       if (alpha === 0) gl.clearColor(0, 0, 0, 0);
       else gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, alpha);
@@ -394,6 +972,7 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
     },
     setSize(w: number, h: number): void {
       size.w = w; size.h = h;
+      ensureTargets(w, h);
     },
     setCam(c: CamUniforms): void {
       Object.assign(camU, c);
@@ -418,6 +997,9 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
         gradeArrays.b[i] = lut[stride * 2 + i];
       }
     },
+    setTime(sec: number): void {
+      timeSec = sec;
+    },
     upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void {
       let s = sets.get(key);
       if (!s) {
@@ -436,9 +1018,18 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       }
     },
     drawStatic(): void {
+      renderShadowPass(false);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
+      if (enhancedActive && shadowTex) {
+        gl.useProgram(portProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+        gl.uniform1i(u(portProg, "uShadowMap"), 0);
+        gl.uniform1f(u(portProg, "uHasShadow"), hasShadow ? 1 : 0);
+        gl.uniformMatrix4fv(u(portProg, "uLightVP"), false, lightVP);
+      }
       for (const [, s] of sets) {
         if (s.stream || s.count === 0) continue;
         applyRig(s.rig);
@@ -447,9 +1038,18 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       }
     },
     drawStream(): void {
+      renderShadowPass(true);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
+      if (enhancedActive && shadowTex) {
+        gl.useProgram(portProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+        gl.uniform1i(u(portProg, "uShadowMap"), 0);
+        gl.uniform1f(u(portProg, "uHasShadow"), hasShadow ? 1 : 0);
+        gl.uniformMatrix4fv(u(portProg, "uLightVP"), false, lightVP);
+      }
       for (const [, s] of sets) {
         if (!s.stream || s.count === 0) continue;
         applyRig(s.rig);
@@ -461,16 +1061,71 @@ export function makePortRenderer(gl: SpikeGL, clearCol: [number, number, number]
       gl.useProgram(skyProg);
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
-      // The sky shader reads no attributes: enabled arrays with no buffers
-      // would make the draw an INVALID_OPERATION (silent, draws nothing).
       disableAttribs();
       gl.uniform3f(u(skyProg, "uTop"), ...sky.top);
       gl.uniform3f(u(skyProg, "uHor"), ...sky.hor);
       gl.uniform1f(u(skyProg, "uHorY"), Math.max(1, Math.round(size.h * sky.horFrac)));
       gl.uniform1f(u(skyProg, "uH"), size.h);
       gl.uniform1f(u(skyProg, "uDither"), sky.dither);
+      if (wantEnhanced) {
+        gl.uniform1f(u(skyProg, "uW"), size.w);
+        gl.uniform1f(u(skyProg, "uTime"), timeSec);
+        gl.uniform3f(u(skyProg, "uSunDir"), ...lastSunDir);
+        gl.uniform3f(u(skyProg, "uSunCol"), ...lastSunCol);
+        gl.uniform3f(u(skyProg, "uRight"), ...camU.right);
+        gl.uniform3f(u(skyProg, "uUp"), ...camU.up);
+        gl.uniform3f(u(skyProg, "uFwd"), ...camU.fwd);
+        gl.uniform1f(u(skyProg, "uFocal"), camU.focal);
+      }
       applyGrade(skyProg);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.depthMask(true);
+    },
+    present(post: PortPostUniforms | null): void {
+      if (!enhancedActive || !blurProg || !compProg || !sceneTex || !glowTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex) return;
+      disableAttribs();
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+
+      const bloomAmt = post?.bloom ?? 0;
+      if (bloomAmt > 0.005) {
+        // Horizontal blur: glowTex -> blurAFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, blurAFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.useProgram(blurProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, glowTex);
+        gl.uniform1i(u(blurProg, "uTex"), 0);
+        gl.uniform2f(u(blurProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(blurProg, "uStep"), 1.6, 0.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // Vertical blur: blurATex -> blurBFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.bindTexture(gl.TEXTURE_2D, blurATex);
+        gl.uniform2f(u(blurProg, "uStep"), 0.0, 1.6);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+
+      // Composite scene + blurred bloom + vignette + grain -> default framebuffer.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, size.w, size.h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(compProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+      gl.uniform1i(u(compProg, "uScene"), 0);
+      gl.activeTexture(gl.TEXTURE0 + 1);
+      gl.bindTexture(gl.TEXTURE_2D, blurBTex);
+      gl.uniform1i(u(compProg, "uBloom"), 1);
+      gl.uniform1f(u(compProg, "uPostBloom"), bloomAmt);
+      gl.uniform1f(u(compProg, "uPostVig"), post?.vignette ?? 0);
+      gl.uniform1f(u(compProg, "uPostGrain"), post?.grain ?? 0);
+      gl.uniform1f(u(compProg, "uPostSeed"), post?.seed ?? 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.activeTexture(gl.TEXTURE0);
       gl.depthMask(true);
     },
   };

@@ -187,7 +187,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
           return null;
         }
         this.glCanvas = c;
-        this.glRen = makePortRenderer(gl, [0, 0, 0]);
+        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true });
         this.glRen.setSize(w, h);
       } catch {
         this.glFailed = true;
@@ -221,13 +221,10 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       this.drawRGBA(fb.w, fb.h, fb.rgba, dx, dy, dw, dh, alpha);
     }
 
+    ren.setTime?.(performance.now() * 0.001);
     ren.clear(fb.customBackdrop ? 0 : 1);
     ren.setGrade(fb.gradeLUT, fb.gradeSat);
-    if (!fb.customBackdrop && fb.recordSky) {
-      const s = fb.recordSky;
-      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither });
-    }
-    if (cam && records.length > 0) {
+    if (cam) {
       ren.setCam({
         eye: [cam.ex, cam.ey, cam.ez],
         right: [cam.rx, cam.ry, cam.rz],
@@ -236,6 +233,12 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         focal: cam.focal, hw: cam.hw, hh: cam.hh, near: cam.near, far: cam.far,
       });
       ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
+    }
+    if (!fb.customBackdrop && fb.recordSky) {
+      const s = fb.recordSky;
+      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither });
+    }
+    if (cam && records.length > 0) {
       ren.resetStream();
       const soup = bakePortSoup(records, this.bakeScratch);
       for (let i = 0; i < soup.groups.length; i++) {
@@ -244,6 +247,17 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       }
       ren.drawStream();
     }
+    const post = fb.gpuPost;
+    ren.present?.(
+      post
+        ? {
+            bloom: post.bloom,
+            vignette: fb.customBackdrop ? 0 : post.vignette,
+            grain: fb.customBackdrop ? 0 : post.grain,
+            seed: post.seed,
+          }
+        : null,
+    );
 
     this.ctx.globalAlpha = alpha;
     this.ctx.drawImage(this.glCanvas!, 0, 0, fb.w, fb.h, dx, dy, dw, dh);
@@ -286,7 +300,6 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       }
     }
 
-    const post = fb.gpuPost;
     if (post) {
       if (post.bloom > 0 && fb.gpuBlooms.length > 0) {
         this.ctx.save();
@@ -310,7 +323,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         }
         this.ctx.restore();
       }
-      if (post.vignette > 0) {
+      if (fb.customBackdrop && post.vignette > 0) {
         const cx = dx + dw * 0.5, cy = dy + dh * 0.5;
         const r0 = Math.min(dw, dh) * 0.34, r1 = Math.hypot(dw, dh) * 0.56;
         const grad = this.ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
@@ -318,20 +331,6 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.65, post.vignette * 0.38).toFixed(3)})`);
         this.ctx.fillStyle = grad;
         this.ctx.fillRect(dx, dy, dw, dh);
-      }
-      if (post.grain > 0) {
-        const n = Math.min(180, post.grain | 0);
-        let seed = (post.seed * 2654435761) >>> 0;
-        this.ctx.fillStyle = "#ffffff";
-        this.ctx.globalAlpha = 0.06;
-        for (let i = 0; i < n; i++) {
-          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-          const gx = dx + (seed % Math.max(1, dw | 0));
-          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-          const gy = dy + (seed % Math.max(1, dh | 0));
-          this.ctx.fillRect(gx, gy, 1, 1);
-        }
-        this.ctx.globalAlpha = 1;
       }
     }
     return true;
