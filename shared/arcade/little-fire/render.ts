@@ -1292,9 +1292,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const count = 32;
       for (let i = 0; i < count; i++) {
         const ang = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.12;
-        // Sit just beyond the cozy terrain edge so bases overlap the ground mesh (no sky gap),
-        // close enough to clear the far plane and read above the treetops from the low fireside camera.
-        const r = 840 + rand() * 140;
+        // Decor-only backdrop ring outside the playable world: the hero (clamped to
+        // WORLD_R) can never walk into them, and their tall snow-capped tops read
+        // above the treetops from the low fireside camera.
+        const r = 1090 + rand() * 165;
         const px = Math.cos(ang) * r;
         const py = Math.sin(ang) * r;
         // Part the mountain range around the river canyon exits
@@ -1302,9 +1303,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         this.horizonPeaks.push({
           x: px,
           y: py,
-          z: s.groundHeight(px, py) - 10,
+          z: -4,
           yaw: rand() * Math.PI * 2,
-          scale: 1.0 + rand() * 0.7,
+          scale: 0.85 + rand() * 0.55,
           variant: Math.floor(rand() * 4),
         });
       }
