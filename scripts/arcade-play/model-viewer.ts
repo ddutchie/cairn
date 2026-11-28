@@ -181,7 +181,9 @@ class ViewerRenderer extends PixelPainter<HTMLCanvasElement, void> {
     const dist = Math.max(60, mesh.rad * 3.4 * s.zoomK);
     const cp = Math.cos(s.pitch), sp = Math.sin(s.pitch);
     const eye = { x: Math.cos(s.yaw) * dist * cp, y: Math.sin(s.yaw) * dist * cp, z: mesh.cz + dist * sp };
-    const cam = makeCam3D(eye, target, this.W, this.H, 42, 4, Math.max(2000, dist * 6));
+    // Frame the budgeted framebuffer (ensureFB may shrink it below canvas
+    // size); blitFB then stretches it to the full canvas, keeping center.
+    const cam = makeCam3D(eye, target, fb.w, fb.h, 42, 4, Math.max(2000, dist * 6));
     fb.fogStart = 1e9;
     fb.fogEnd = 2e9;
     fb.setLights({
