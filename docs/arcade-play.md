@@ -46,7 +46,7 @@ Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`
 
 ## Model viewer (`?g=models`)
 
-No sim, no desktop or mobile shell: a turntable for the shared voxel + low-poly model catalogue (heroes per class and pose, NPCs, foes, the penguin, trees, rocks, props, bridges, the tent, fire pits, and the alpine ranges). Drag to orbit, wheel to zoom, `←`/`→` to switch models, `Space` to pause the spin; `window.models()` lists every entry. It lives in `scripts/arcade-play/model-viewer.ts` (harness-only, not a cartridge, so it never ships in the apps) and is the fastest way to inspect a model after editing `shared/arcade/*/models.ts`: refresh the page and it rebuilds. The home toolbar links it as Models (keeping the current viewport size/zoom).
+No sim, no desktop or mobile shell: a turntable for the shared voxel + low-poly model catalogue (heroes per class and pose, NPCs, foes, the penguin, trees, rocks, props, bridges, the tent, fire pits, and the alpine ranges). Drag to orbit, wheel to zoom, `←`/`→` to switch models, `Space` to pause the spin; `window.models()` lists every entry. It lives in `scripts/arcade-play/model-viewer.ts` (harness-only, not a cartridge, so it never ships in the apps) and is the fastest way to inspect a model after editing `shared/arcade/*/models.ts`: refresh the page and it rebuilds. The home toolbar links it as Models (keeping the current viewport size/zoom). A headless contact sheet renders the same scene for review or changelogs: `npm run arcade:sheet -- /tmp/models.png [GROUP]` (GROUP filters to one catalogue group, e.g. `RANGE`).
 
 ## Benchmark (`npm run arcade:bench`)
 

@@ -1,14 +1,214 @@
 /**
- * Render a model contact sheet to PNG (node). Used to visually inspect the
- * shared voxel catalogue without a browser:
- *   npx esbuild scripts/arcade-play/sheet.ts --bundle --platform=node --format=esm --outfile=/tmp/sheet.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/sheet.mjs /tmp/heroes.png
+ * Headless contact sheet for the model catalogue: drives the exact same
+ * ViewerSim + ViewerRenderer as ?g=models through an in-memory PixelBackend,
+ * so captures can never drift from what the viewer shows.
+ *
+ *   npm run arcade:sheet -- /tmp/sheet.png [GROUP]
+ *
+ * GROUP optionally filters to one catalogue group (HERO, FOE, TREE, ...).
+ * Columns per model: face-on front, weapon-side profile, back, front 3/4.
  */
 import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
-import { Framebuffer3D, makeCam3D, meshFromModel, type Mesh3D } from "@cairn/shared/arcade/pixel/raster3d";
+import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
+import type { AtlasHandle, PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
-import { foeModel, getForestMeshes, getMountainRanges, heroModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "@cairn/shared/arcade/little-fire/models";
-import { getFlora } from "@cairn/shared/arcade/little-fire/flora";
+import { buildCatalogue, ViewerRenderer, ViewerSim } from "./viewer-scene";
+
+interface MemImage {
+  w: number;
+  h: number;
+  data: Uint8Array;
+}
+
+function parseColor(c: string): [number, number, number] {
+  let h = c.startsWith("#") ? c.slice(1) : c;
+  if (h.length === 3) h = h.split("").map((ch) => ch + ch).join("");
+  const n = parseInt(h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+class MemSurface implements PixelSurface<MemImage, null> {
+  W: number;
+  H: number;
+  buf: Uint8Array;
+  private clip: { x: number; y: number; w: number; h: number } | null = null;
+
+  constructor(w: number, h: number) {
+    this.W = w;
+    this.H = h;
+    this.buf = new Uint8Array(w * h * 4);
+  }
+
+  resize(w: number, h: number): void {
+    if (w !== this.W || h !== this.H) {
+      this.W = w;
+      this.H = h;
+      this.buf = new Uint8Array(w * h * 4);
+    }
+  }
+
+  clear(color: string): void {
+    const [r, g, b] = parseColor(color);
+    for (let i = 0; i < this.buf.length; i += 4) {
+      this.buf[i] = r;
+      this.buf[i + 1] = g;
+      this.buf[i + 2] = b;
+      this.buf[i + 3] = 255;
+    }
+  }
+
+  snapshot(): null {
+    return null;
+  }
+
+  toImage(): MemImage {
+    return { w: this.W, h: this.H, data: this.buf.slice() };
+  }
+
+  private dot(x: number, y: number, r: number, g: number, b: number, a: number): void {
+    const ix = Math.round(x), iy = Math.round(y);
+    if (ix < 0 || iy < 0 || ix >= this.W || iy >= this.H) return;
+    if (this.clip && (ix < this.clip.x || iy < this.clip.y || ix >= this.clip.x + this.clip.w || iy >= this.clip.y + this.clip.h)) return;
+    const o = (iy * this.W + ix) * 4;
+    if (a >= 1) {
+      this.buf[o] = r;
+      this.buf[o + 1] = g;
+      this.buf[o + 2] = b;
+      this.buf[o + 3] = 255;
+      return;
+    }
+    if (a <= 0) return;
+    this.buf[o] = Math.round(r * a + this.buf[o] * (1 - a));
+    this.buf[o + 1] = Math.round(g * a + this.buf[o + 1] * (1 - a));
+    this.buf[o + 2] = Math.round(b * a + this.buf[o + 2] * (1 - a));
+    this.buf[o + 3] = 255;
+  }
+
+  drawRect(x: number, y: number, w: number, h: number, color: string, alpha = 1): void {
+    const [r, g, b] = parseColor(color);
+    for (let iy = Math.round(y); iy < Math.round(y + h); iy++) {
+      for (let ix = Math.round(x); ix < Math.round(x + w); ix++) this.dot(ix, iy, r, g, b, alpha);
+    }
+  }
+
+  drawStrokeRect(x: number, y: number, w: number, h: number, color: string, alpha = 1): void {
+    const [r, g, b] = parseColor(color);
+    const x0 = Math.round(x), y0 = Math.round(y), x1 = Math.round(x + w), y1 = Math.round(y + h);
+    for (let ix = x0; ix < x1; ix++) {
+      this.dot(ix, y0, r, g, b, alpha);
+      this.dot(ix, y1 - 1, r, g, b, alpha);
+    }
+    for (let iy = y0; iy < y1; iy++) {
+      this.dot(x0, iy, r, g, b, alpha);
+      this.dot(x1 - 1, iy, r, g, b, alpha);
+    }
+  }
+
+  drawCircle(cx: number, cy: number, r: number, color: string, alpha = 1, _stroke = false): void {
+    const [cr, cg, cb] = parseColor(color);
+    for (let iy = Math.floor(cy - r); iy <= Math.ceil(cy + r); iy++) {
+      for (let ix = Math.floor(cx - r); ix <= Math.ceil(cx + r); ix++) {
+        if (Math.hypot(ix - cx, iy - cy) <= r) this.dot(ix, iy, cr, cg, cb, alpha);
+      }
+    }
+  }
+
+  drawLine(x1: number, y1: number, x2: number, y2: number, color: string, alpha = 1): void {
+    const [r, g, b] = parseColor(color);
+    const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1)));
+    for (let i = 0; i <= steps; i++) {
+      this.dot(x1 + ((x2 - x1) * i) / steps, y1 + ((y2 - y1) * i) / steps, r, g, b, alpha);
+    }
+  }
+
+  private blit(src: Uint8Array, sw: number, sh: number, sx: number, sy: number, dx: number, dy: number, dw: number, dh: number, tint: [number, number, number] | null, alpha: number): void {
+    for (let oy = 0; oy < dh; oy++) {
+      for (let ox = 0; ox < dw; ox++) {
+        const px = Math.min(sw - 1, sx + Math.floor((ox * sw) / dw));
+        const py = Math.min(sh - 1, sy + Math.floor((oy * sh) / dh));
+        const si = (py * sw + px) * 4;
+        const a = (src[si + 3] / 255) * alpha;
+        if (a <= 0) continue;
+        const r = tint ? tint[0] : src[si];
+        const g = tint ? tint[1] : src[si + 1];
+        const b = tint ? tint[2] : src[si + 2];
+        this.dot(dx + ox, dy + oy, r, g, b, a);
+      }
+    }
+  }
+
+  drawImage(img: MemImage, x: number, y: number, alpha = 1): void {
+    this.blit(img.data, img.w, img.h, 0, 0, Math.round(x), Math.round(y), img.w, img.h, null, alpha);
+  }
+
+  drawImageRect(img: MemImage, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number, alpha = 1): void {
+    this.blit(img.data, img.w, img.h, sx, sy, Math.round(dx), Math.round(dy), Math.max(1, Math.round(dw)), Math.max(1, Math.round(dh)), null, alpha);
+  }
+
+  drawRGBA(w: number, h: number, rgba: Uint8Array, dx: number, dy: number, dw: number, dh: number, alpha = 1): void {
+    this.blit(rgba, w, h, 0, 0, Math.round(dx), Math.round(dy), Math.max(1, Math.round(dw)), Math.max(1, Math.round(dh)), null, alpha);
+  }
+
+  drawTintedImage(img: MemImage, x: number, y: number, color: string, alpha = 1): void {
+    this.blit(img.data, img.w, img.h, 0, 0, Math.round(x), Math.round(y), img.w, img.h, parseColor(color), alpha);
+  }
+
+  drawSprite(): void {
+    throw new Error("mem backend: drawSprite unused by the viewer");
+  }
+
+  drawStack(): void {
+    throw new Error("mem backend: drawStack unused by the viewer");
+  }
+
+  drawShadow(): void {
+    throw new Error("mem backend: drawShadow unused by the viewer");
+  }
+
+  drawGlyphs(font: MemImage, indices: number[], x: number, y: number, k: number, color: string, alpha = 1): void {
+    if (!indices.length) return;
+    const tint = parseColor(color);
+    for (let i = 0; i < indices.length; i++) {
+      const sx = indices[i] * ADVANCE;
+      for (let gy = 0; gy < GLYPH_H; gy++) {
+        for (let gx = 0; gx < GLYPH_W; gx++) {
+          const a = font.data[(gy * font.w + sx + gx) * 4 + 3] / 255;
+          if (a <= 0) continue;
+          for (let sy = 0; sy < k; sy++) {
+            for (let sx2 = 0; sx2 < k; sx2++) {
+              this.dot(x + i * ADVANCE * k + gx * k + sx2, y + gy * k + sy, tint[0], tint[1], tint[2], a * alpha);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  clipRect(x: number, y: number, w: number, h: number, fn: () => void): void {
+    const prev = this.clip;
+    this.clip = { x: Math.round(x), y: Math.round(y), w: Math.ceil(w), h: Math.ceil(h) };
+    try {
+      fn();
+    } finally {
+      this.clip = prev;
+    }
+  }
+}
+
+class MemBackend implements PixelBackend<MemImage, null> {
+  createSurface(width: number, height: number): MemSurface {
+    return new MemSurface(width, height);
+  }
+
+  makeImage(w: number, h: number, rgba: Uint8Array): MemImage {
+    return { w, h, data: Uint8Array.from(rgba) };
+  }
+
+  makeAtlas(_m: Model): AtlasHandle<MemImage> {
+    throw new Error("mem backend: makeAtlas unused by the viewer");
+  }
+}
 
 function crcTable(): Uint32Array {
   const t = new Uint32Array(256);
@@ -58,89 +258,33 @@ function encodePng(w: number, h: number, rgba: Uint8Array): Uint8Array {
   return out;
 }
 
-const RIG = {
-  ambientR: 0.45, ambientG: 0.45, ambientB: 0.48,
-  sunDirX: 0.45, sunDirY: 0.35, sunDirZ: 0.82,
-  sunR: 0.9, sunG: 0.88, sunB: 0.85, points: [],
-};
-
-function renderMesh(mesh: Mesh3D, yaw: number, W: number, H: number, pitch = 0.38, tzK = 1): Uint8Array {
-  const fb = new Framebuffer3D(W, H);
-  const dist = Math.max(60, mesh.rad * 3.4);
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const eye = { x: Math.cos(yaw) * dist * cp, y: Math.sin(yaw) * dist * cp, z: mesh.cz * tzK + dist * sp };
-  const cam = makeCam3D(eye, { x: 0, y: 0, z: mesh.cz * tzK }, fb.w, fb.h, 42, 4, 2000);
-  fb.setLights(RIG);
-  fb.clearSky(10, 14, 24, 30, 40, 58, 0.4);
-  fb.drawMesh(cam, mesh, 0, 0, 0, 0, 1, 1);
-  return Uint8Array.from(fb.rgba);
-}
-
 const CELL = 96;
-// Eye yaw for each column: face-on front, weapon-side profile, back, front 3/4.
 const yaws = [-Math.PI / 2, 0, Math.PI / 2, -Math.PI / 4];
 const cols = yaws.length;
-const mode = process.argv[3] ?? "heroes";
-const FOE_SCALE: Record<FoeKind, number> = { imp: 1.25, stalker: 1.35, brute: 1.55, titan: 1.85, bat: 1.3 };
-
-interface Job { label: string; mesh: Mesh3D }
-const jobs: Job[] = [];
-if (mode === "foes") {
-  const foes: FoeKind[] = ["imp", "stalker", "brute", "titan", "bat"];
-  for (const kind of foes) {
-    const sc = FOE_SCALE[kind];
-    jobs.push({ label: kind, mesh: meshFromModel(foeModel(kind), sc, sc, true) });
-  }
-} else if (mode === "folk") {
-  const npcAccents: Record<NpcRole, string> = {
-    smith: "#ff9e44", wayfarer: "#a8e05f", keeper: "#ffb347", mystic: "#2ee6c8", peddler: "#c98bff",
-  };
-  for (const role of Object.keys(npcAccents) as NpcRole[]) {
-    jobs.push({ label: role, mesh: meshFromModel(npcModel(role, npcAccents[role]), 1.35, 1.35, true) });
-  }
-  jobs.push({ label: "penguin", mesh: meshFromModel(penguinModel(), 1.1, 1.1, true) });
-} else if (mode === "trees") {
-  const forest = getForestMeshes();
-  forest.oakTrees.forEach((mesh, i) => jobs.push({ label: `oak${i}`, mesh }));
-  forest.birchTrees.forEach((mesh, i) => jobs.push({ label: `birch${i}`, mesh }));
-  jobs.push({ label: "stump", mesh: forest.stump });
-  jobs.push({ label: "sapling", mesh: forest.sapling });
-  const flora = getFlora();
-  flora.pine.forEach((mesh, i) => jobs.push({ label: `pine${i}`, mesh }));
-  flora.broadleaf.forEach((mesh, i) => jobs.push({ label: `broadleaf${i}`, mesh }));
-  flora.willow.forEach((mesh, i) => jobs.push({ label: `willow${i}`, mesh }));
-  flora.charred.forEach((mesh, i) => jobs.push({ label: `charred${i}`, mesh }));
-  forest.rocks.forEach((mesh, i) => jobs.push({ label: `boulder${i}`, mesh }));
-  forest.flowers.forEach((mesh, i) => jobs.push({ label: `flowers${i}`, mesh }));
-  jobs.push({ label: "cavern-arch", mesh: forest.cavernArch });
-  jobs.push({ label: "crystals", mesh: forest.crystalCluster });
-  jobs.push({ label: "crag", mesh: forest.amberCrag });
-  jobs.push({ label: "ruin", mesh: forest.ruinPillar });
-  jobs.push({ label: "runestone", mesh: forest.runestone });
-} else if (mode === "ranges") {
-  getMountainRanges().forEach((mesh, i) => jobs.push({ label: `range${i}`, mesh }));
-} else {
-  const classes: HeroClass[] = ["range", "magic", "melee"];
-  for (const cls of classes) {
-    jobs.push({ label: cls, mesh: meshFromModel(heroModel(cls, 0), 1.35, 1.35, true) });
-  }
+const catalogue = buildCatalogue();
+const onlyGroup = (process.argv[3] ?? "").toUpperCase();
+const entries = onlyGroup ? catalogue.filter((e) => e.group === onlyGroup) : catalogue;
+if (!entries.length) {
+  console.error(`no entries for group "${onlyGroup}"; groups: ${[...new Set(catalogue.map((e) => e.group))].join(", ")}`);
+  process.exit(1);
 }
-const rows = jobs.length;
-// Wide flat ranges read correctly only from the low grazing angle the game
-// uses; everything else suits the default 3/4 aerial orbit.
-const lowAngle = mode === "ranges";
-const pitch = lowAngle ? 0.1 : 0.38;
-const tzK = lowAngle ? 0.45 : 1;
-const sheet = new Uint8Array(cols * CELL * rows * CELL * 4).fill(12);
-for (let r = 0; r < rows; r++) {
+const backend = new MemBackend();
+const sim = new ViewerSim(CELL, CELL, entries.length);
+sim.auto = false;
+const ren = new ViewerRenderer(backend, sim, entries, CELL, CELL);
+const surface = (ren as unknown as { surface: MemSurface }).surface;
+const sheet = new Uint8Array(cols * CELL * entries.length * CELL * 4).fill(12);
+for (let r = 0; r < entries.length; r++) {
+  sim.index = r;
   for (let k = 0; k < yaws.length; k++) {
-    const cell = renderMesh(jobs[r].mesh, yaws[k], CELL, CELL, pitch, tzK);
+    sim.yaw = yaws[k];
+    ren.draw();
     const dx = k * CELL, dy = r * CELL;
     for (let y = 0; y < CELL; y++) {
-      sheet.set(cell.subarray(y * CELL * 4, (y + 1) * CELL * 4), (dy + y) * cols * CELL * 4 + dx * 4);
+      sheet.set(surface.buf.subarray(y * CELL * 4, (y + 1) * CELL * 4), (dy + y) * cols * CELL * 4 + dx * 4);
     }
   }
 }
-const outPath = process.argv[2] ?? "/tmp/heroes.png";
-writeFileSync(outPath, encodePng(cols * CELL, rows * CELL, sheet));
-console.log(`wrote ${outPath} (${cols}x${rows} cells: rows=${jobs.map((j) => j.label).join("/")}, cols=front/profile/back/front34)`);
+const outPath = process.argv[2] ?? "/tmp/models.png";
+writeFileSync(outPath, encodePng(cols * CELL, entries.length * CELL, sheet));
+console.log(`wrote ${outPath} (${cols}x${entries.length}, 1:1 with ?g=models framing)`);
