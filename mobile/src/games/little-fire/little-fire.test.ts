@@ -1130,8 +1130,8 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(peaks.length).toBeGreaterThan(20);
     for (const pk of peaks) {
       const r = Math.hypot(pk.x, pk.y);
-      expect(r).toBeGreaterThanOrEqual(1050);
-      expect(r).toBeLessThanOrEqual(1300);
+      expect(r).toBeGreaterThanOrEqual(1180);
+      expect(r).toBeLessThanOrEqual(1420);
       expect(pk.z).toBe(-4);
     }
     const settledCam = renInt.lastCam;
