@@ -1109,11 +1109,27 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(sim.particles.some((p) => p.kind === "ember")).toBe(true);
     expect(ren.draw()).toBe(1);
 
+    // Cozy Mode extends view distance/fog and fades or hides foreground blockers in front of the low camera
+    const renInt = ren as unknown as {
+      fb: { fogEnd: number };
+      lastCam: { ex: number; ey: number; ez: number };
+      foregroundFade(cam: unknown, fx: number, fy: number, fz: number, ox: number, oy: number, ozTop: number, oRad: number): string;
+    };
+    const cozyFogEnd = renInt.fb.fogEnd;
+    const cam = renInt.lastCam;
+    expect(renInt.foregroundFade(cam, 0, 0, 10, cam.ex * 0.9, cam.ey * 0.9, 44, 18)).toBe("hide");
+    expect(renInt.foregroundFade(cam, 0, 0, 10, cam.ex * 0.45, cam.ey * 0.45, 38, 12)).toBe("stipple");
+    expect(renInt.foregroundFade(cam, 0, 0, 10, -cam.ex * 0.5, -cam.ey * 0.5, 38, 12)).toBe("none");
+
     // Pressing Escape or clicking exits Cozy Mode and restores the hero's exact prior position
     expect(sim.setKey("Escape", true)).toBe(true);
     expect(sim.cozyMode).toBe(false);
     expect(sim.hero.x).toBe(savedX);
     expect(sim.hero.y).toBe(savedY);
     expect(ren.draw()).toBe(2);
+    // Once Cozy Mode blends back out under calm, fog returns to normal distance
+    sim.calm = true;
+    expect(ren.draw()).toBe(3);
+    expect(cozyFogEnd).toBeGreaterThan(renInt.fb.fogEnd);
   });
 });

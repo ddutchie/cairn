@@ -487,9 +487,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const fireZ = this.heightAt(s.fire.x, s.fire.y);
       const drift = s.calm ? 0 : Math.sin(s.t * 0.007) * 0.24;
       const camAng = this.lastCozyAng + Math.PI + drift;
-      const cozyEyeX = s.fire.x + Math.cos(camAng) * 86;
-      const cozyEyeY = s.fire.y + Math.sin(camAng) * 86;
-      const cozyEyeZ = fireZ + 42;
+      const cozyEyeX = s.fire.x + Math.cos(camAng) * 82;
+      const cozyEyeY = s.fire.y + Math.sin(camAng) * 82;
+      const cozyEyeZ = fireZ + 46;
       const cozyTx = s.fire.x + Math.cos(this.lastCozyAng) * 10;
       const cozyTy = s.fire.y + Math.sin(this.lastCozyAng) * 10;
       const cozyTz = fireZ + 9;
@@ -503,7 +503,40 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.z += (cozyTz - target.z) * u;
     }
 
-    return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, 640);
+    const farPlane = this.cozyBlend > 0.05 ? 1050 : this.fb.gpuOnly ? 920 : 640;
+    return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
+  }
+
+  /**
+   * Check whether a foreground prop/tree/rock/tent sits in front of the camera sightline:
+   * - "hide": physically colliding with the near-camera lens in Cozy Mode (prevents giant near-plane ribbons).
+   * - "stipple": standing between the camera and focus point (dither-faded cleanly on CPU & GPU).
+   */
+  private foregroundFade(
+    cam: Cam3D,
+    fx: number,
+    fy: number,
+    fz: number,
+    ox: number,
+    oy: number,
+    ozTop: number,
+    oRad: number,
+  ): "none" | "stipple" | "hide" {
+    if (this.sim.state !== "play") return "none";
+    const cozy = this.cozyBlend > 0.05;
+    const dx = ox - cam.ex, dy = oy - cam.ey;
+    const eyeDist = Math.hypot(dx, dy);
+    if (cozy && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
+
+    const sx = fx - cam.ex, sy = fy - cam.ey;
+    const len2 = sx * sx + sy * sy || 1;
+    const t = (dx * sx + dy * sy) / len2;
+    if (t <= -0.15 || t >= 0.96) return "none";
+    const perp = Math.abs(dx * sy - dy * sx) / Math.sqrt(len2);
+    const sightZ = cam.ez + (fz - cam.ez) * clamp(t, 0, 1);
+    const pad = cozy ? 16 : 8;
+    if (perp < oRad * 0.9 + pad && ozTop > sightZ - 14) return "stipple";
+    return "none";
   }
 
   /**
@@ -624,12 +657,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawTerrainAndRiver(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const cx = s.state === "title" ? 0 : s.hero.x;
-    const cy = s.state === "title" ? 8 : s.hero.y;
-    const groundR = fb.gpuOnly ? 560 : GROUND_RADIUS;
+    const cozy = this.cozyBlend > 0.05;
+    const cx = s.state === "title" ? 0 : cozy ? s.fire.x : s.hero.x;
+    const cy = s.state === "title" ? 8 : cozy ? s.fire.y : s.hero.y;
+    const groundR = cozy ? (fb.gpuOnly ? 860 : 540) : (fb.gpuOnly ? 560 : GROUND_RADIUS);
     const fineRx = fb.gpuOnly ? 260 : FINE_RX;
-    const fineYBack = fb.gpuOnly ? 160 : 80;
-    const fineYFwd = fb.gpuOnly ? 320 : 160;
+    const fineYBack = cozy ? (fb.gpuOnly ? 260 : 140) : (fb.gpuOnly ? 160 : 80);
+    const fineYFwd = cozy ? (fb.gpuOnly ? 260 : 160) : (fb.gpuOnly ? 320 : 160);
     const fineWaterR2 = fb.gpuOnly ? 220 * 220 : 95 * 95;
 
     const x0 = Math.floor((cx - groundR) / CELL) * CELL;
@@ -714,7 +748,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const cellY = Math.floor(cy / CELL);
       const wetStep = Math.round(this.wet * 10);
       const scSig = scorches.length > 0 ? `${scorches.length}:${Math.round(scorches[0].x)}:${ scorches[0].ttl >> 5}` : "0";
-      const lKey = `${s.worldVersion}:${cellX}:${cellY}:${wetStep}:${scSig}`;
+      const lKey = `${s.worldVersion}:${cellX}:${cellY}:${groundR}:${wetStep}:${scSig}`;
       if (lKey !== this.staticLandKey) {
         this.staticLandKey = lKey;
         this.staticLandVer++;
@@ -1106,21 +1140,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return hi > c + 0.4 ? hi - 0.8 : c + 0.6;
   }
 
-  private drawFences(cam: Cam3D): void {
+  private drawFences(cam: Cam3D, fx: number, fy: number, fz: number): void {
     const s = this.sim;
     const fb = this.fb;
-    const cx = s.state === "title" ? 0 : s.hero.x;
-    const cy = s.state === "title" ? 8 : s.hero.y;
-    const propR = fb.gpuOnly ? 500 : PROP_RADIUS;
+    const cozy = this.cozyBlend > 0.05;
+    const cx = s.state === "title" ? 0 : cozy ? s.fire.x : s.hero.x;
+    const cy = s.state === "title" ? 8 : cozy ? s.fire.y : s.hero.y;
+    const propR = cozy ? (fb.gpuOnly ? 820 : 540) : (fb.gpuOnly ? 500 : PROP_RADIUS);
     const propR2 = propR * propR;
 
     for (const f of s.fences) {
-      const fx = f.ax - cx, fy = f.ay - cy;
-      if (fx * fx + fy * fy > propR2) continue;
+      const fdx = f.ax - cx, fdy = f.ay - cy;
+      if (fdx * fdx + fdy * fdy > propR2) continue;
       const za = this.heightAt(f.ax, f.ay);
       const zb = this.heightAt(f.bx, f.by);
+      const mx = (f.ax + f.bx) * 0.5, my = (f.ay + f.by) * 0.5, mz = (za + zb) * 0.5;
       const rad = Math.hypot(f.bx - f.ax, f.by - f.ay, zb - za) * 0.5 + 10;
-      if (fb.sphereHidden(cam, (f.ax + f.bx) * 0.5, (f.ay + f.by) * 0.5, (za + zb) * 0.5 + 5, rad)) continue;
+      if (fb.sphereHidden(cam, mx, my, mz + 5, rad)) continue;
+      const fade = this.foregroundFade(cam, fx, fy, fz, mx, my, mz + 9, rad * 0.7);
+      if (fade === "hide") continue;
+      fb.stipple = fade === "stipple";
       const r = 132, g = 92, b = 52;
       // Posts
       fb.drawBox(cam, f.ax - 1.3, f.ay - 1.3, za, f.ax + 1.3, f.ay + 1.3, za + 8.5, r, g, b, true);
@@ -1135,6 +1174,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           fb.drawBox(cam, rx - 1.6, ry - 2.6, rz - 0.8, rx + 1.6, ry + 2.6, rz + 0.8, r, g, b, true);
         }
       }
+      fb.stipple = false;
     }
   }
 
@@ -1159,14 +1199,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogR = hr;
     fb.fogG = hg;
     fb.fogB = hb;
-    fb.fogStart = fb.gpuOnly ? 320 + day * 120 : 250 + day * 100;
-    fb.fogEnd = fb.gpuOnly ? 800 + day * 180 : 560 + day * 100;
     this.configurePost(hr, hg, hb);
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
     const prof = this.fb.prof;
     prof?.begin("setup");
     const cam = this.buildCam(alpha);
+    const cozy = s.cozyMode || this.cozyBlend > 0.05;
+    fb.fogStart = cozy
+      ? (fb.gpuOnly ? 380 + day * 140 : 280 + day * 110)
+      : (fb.gpuOnly ? 320 + day * 120 : 250 + day * 100);
+    fb.fogEnd = cozy
+      ? (fb.gpuOnly ? 980 + day * 180 : 660 + day * 120)
+      : (fb.gpuOnly ? 800 + day * 180 : 560 + day * 100);
+    const focusX = s.state === "title" ? 0 : this.cozyBlend > 0.05 ? s.fire.x : s.hero.x;
+    const focusY = s.state === "title" ? 8 : this.cozyBlend > 0.05 ? s.fire.y : s.hero.y;
+    const focusZ = s.state === "title" ? 8 : this.cozyBlend > 0.05 ? this.heightAt(s.fire.x, s.fire.y) + 10 : s.hero.z + 10;
     this.stepWeather(cam);
     this.stepFlashes();
     this.stepWakeAndPrints();
@@ -1179,32 +1227,38 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.drawTerrainAndRiver(cam);
     this.prints.draw(fb, cam, this.heightFn, s.state === "title" ? 0 : s.hero.x, s.state === "title" ? 8 : s.hero.y, DECOR_RADIUS);
     for (const b of s.bridges) this.drawBridge(cam, b);
-    this.drawFences(cam);
+    this.drawFences(cam, focusX, focusY, focusZ);
     prof?.end("terrain");
 
     const forest = getForestMeshes();
-    const cx = s.state === "title" ? 0 : s.hero.x;
-    const cy = s.state === "title" ? 8 : s.hero.y;
+    const cx = focusX;
+    const cy = focusY;
 
-    const propR = fb.gpuOnly ? 500 : PROP_RADIUS;
+    const propR = this.cozyBlend > 0.05 ? (fb.gpuOnly ? 820 : 540) : (fb.gpuOnly ? 500 : PROP_RADIUS);
     const propR2 = propR * propR;
     const tentR2 = (propR + 30) * (propR + 30);
     prof?.begin("camp");
     // 2. Main Camp Tent & Mastery Banners (gated on tent pos) + Campfire Pit (+ Orbiting Ember Wisps if unlocked)
     if ((s.tent.x - cx) ** 2 + (s.tent.y - cy) ** 2 <= tentR2) {
-      fb.drawMesh(cam, this.tentMesh, s.tent.x, s.tent.y, this.heightAt(s.tent.x, s.tent.y), s.tent.yaw, 1, 1);
+      const tentZ = this.heightAt(s.tent.x, s.tent.y);
+      const tentFade = this.foregroundFade(cam, focusX, focusY, focusZ, s.tent.x, s.tent.y, tentZ + 22, 22);
+      if (tentFade !== "hide") {
+        fb.stipple = tentFade === "stipple";
+        fb.drawMesh(cam, this.tentMesh, s.tent.x, s.tent.y, tentZ, s.tent.yaw, 1, 1);
 
-      // Class Mastery Trophy Pennants beside the tent
-      let flagIdx = 0;
-      for (const cls of ["range", "magic", "melee"] as const) {
-        if (!s.masteredClasses.has(cls)) continue;
-        const fx = s.tent.x + 20 + flagIdx * 8;
-        const fy = s.tent.y + 4;
-        const fz = this.heightAt(fx, fy);
-        const [cr, cg, cb] = rgb(HERO_SPECS[cls].accent);
-        fb.drawBox(cam, fx - 0.8, fy - 0.8, fz, fx + 0.8, fy + 0.8, fz + 22, 96, 62, 34, true);
-        fb.drawBox(cam, fx + 0.8, fy - 0.5, fz + 15, fx + 8.5, fy + 0.5, fz + 21, cr, cg, cb, true);
-        flagIdx++;
+        // Class Mastery Trophy Pennants beside the tent
+        let flagIdx = 0;
+        for (const cls of ["range", "magic", "melee"] as const) {
+          if (!s.masteredClasses.has(cls)) continue;
+          const fx = s.tent.x + 20 + flagIdx * 8;
+          const fy = s.tent.y + 4;
+          const fz = this.heightAt(fx, fy);
+          const [cr, cg, cb] = rgb(HERO_SPECS[cls].accent);
+          fb.drawBox(cam, fx - 0.8, fy - 0.8, fz, fx + 0.8, fy + 0.8, fz + 22, 96, 62, 34, true);
+          fb.drawBox(cam, fx + 0.8, fy - 0.5, fz + 15, fx + 8.5, fy + 0.5, fz + 21, cr, cg, cb, true);
+          flagIdx++;
+        }
+        fb.stipple = false;
       }
     }
 
@@ -1391,7 +1445,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       } else {
         mesh = forest.rocks[r.variant % forest.rocks.length];
       }
+      const rockFade = r.kind === "flower"
+        ? "none"
+        : this.foregroundFade(cam, focusX, focusY, focusZ, r.x, r.y, r.z + (mesh.cz + mesh.rad) * r.scale, mesh.rad * r.scale);
+      if (rockFade === "hide") { fb.swayX = fb.swayY = fb.swayZ = 0; continue; }
+      fb.stipple = rockFade === "stipple";
       fb.drawMesh(cam, mesh, r.x, r.y, r.z, r.yaw, r.scale, tint, emit, spec, shin);
+      fb.stipple = false;
       fb.swayX = fb.swayY = fb.swayZ = 0;
     }
 
@@ -1451,10 +1511,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // WakeField movement-map bending run 100% in GRASS_VS in 1 single draw call.
     if (fb.gpuOnly) {
       const grassCell = 14;
-      const grassR = 250;
+      const grassR = this.cozyBlend > 0.05 ? 360 : 250;
       const cellX = Math.floor(cx / grassCell);
       const cellY = Math.floor(cy / grassCell);
-      const gKey = `${s.worldVersion}:${cellX}:${cellY}`;
+      const gKey = `${s.worldVersion}:${cellX}:${cellY}:${grassR}`;
       if (gKey !== this.gpuGrassKey) {
         this.gpuGrassKey = gKey;
         const gx0 = Math.floor((cx - grassR) / grassCell) * grassCell;
@@ -1506,11 +1566,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // 3b. Set dressing (slice 24): graves, bones, webs, fences, carts, wells,
     // signposts, cairns, statues and grass, by zone. Grass and webs sway.
-    const decorR = fb.gpuOnly ? 360 : DECOR_RADIUS;
+    const decorR = this.cozyBlend > 0.05 ? (fb.gpuOnly ? 500 : 320) : (fb.gpuOnly ? 360 : DECOR_RADIUS);
     for (const d of s.decor) {
       if (Math.abs(d.x - cx) > decorR || Math.abs(d.y - cy) > decorR) continue;
       const mesh = propMesh(d.kind, d.v);
       if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s + (mesh.sway ? 6 : 0))) continue;
+      const dFade = this.foregroundFade(cam, focusX, focusY, focusZ, d.x, d.y, d.z + (mesh.cz + mesh.rad) * d.s, mesh.rad * d.s);
+      if (dFade === "hide") continue;
+      fb.stipple = dFade === "stipple";
       if (mesh.sway) {
         if (wind) {
           const sw = wind * 1.6 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + d.x * 0.05 + d.y * 0.03));
@@ -1524,17 +1587,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         fb.swayH = (mesh.cz + mesh.rad) * d.s;
       }
       fb.drawMesh(cam, mesh, d.x, d.y, d.z, d.yaw, d.s, 1, d.kind === "shroom" ? 0.55 : 0);
+      fb.stipple = false;
       fb.swayX = fb.swayY = fb.swayZ = 0;
     }
 
     // 4. Low-Poly Faceted Trees (or Stumps / Regrowing Saplings)
-    const sx = cx - cam.ex, sy = cy - cam.ey, len2 = sx * sx + sy * sy || 1;
-    const invLen = 1 / Math.sqrt(len2);
     for (const tr of s.trees) {
       if ((tr.x - cx) ** 2 + (tr.y - cy) ** 2 > propR2) continue;
       if (tr.respawnTimer > 0) {
         const isSap = tr.respawnTimer < CYCLE_FRAMES;
         const mesh = isSap ? forest.sapling : forest.stump;
+        const sFade = isSap
+          ? this.foregroundFade(cam, focusX, focusY, focusZ, tr.x, tr.y, tr.z + (mesh.cz + mesh.rad) * tr.scale, mesh.rad * tr.scale)
+          : "none";
+        if (sFade === "hide") continue;
+        fb.stipple = sFade === "stipple";
         if (isSap) {
           if (wind) {
             fb.swayX = wind * 0.5 * (0.6 + 0.4 * Math.sin(s.t * 0.08 + tr.x * 0.04));
@@ -1547,21 +1614,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           fb.swayH = (mesh.cz + mesh.rad) * tr.scale;
         }
         fb.drawMesh(cam, mesh, tr.x, tr.y, tr.z, tr.yaw, tr.scale, 1);
+        fb.stipple = false;
         fb.swayX = fb.swayY = fb.swayZ = 0;
         continue;
       }
 
       const mesh = this.treeMeshFor(tr, forest.birchTrees);
       const shakeX = tr.shake > 0 ? Math.sin(tr.shake * 1.7) * 1.8 : 0;
+      const trRad = mesh.rad * tr.scale;
+      const trTop = tr.z + (mesh.cz + mesh.rad) * tr.scale;
       // On GPU, let drawMesh run the shadow-zone check so off-screen trees keep casting shadows.
-      if (!fb.gpuOnly && fb.sphereHidden(cam, tr.x + shakeX, tr.y, tr.z + mesh.cz * tr.scale, mesh.rad * tr.scale)) continue;
+      if (!fb.gpuOnly && fb.sphereHidden(cam, tr.x + shakeX, tr.y, tr.z + mesh.cz * tr.scale, trRad)) continue;
 
-      const t = ((tr.x - cam.ex) * sx + (tr.y - cam.ey) * sy) / len2;
-      fb.stipple =
-        s.state === "play" &&
-        t > 0.15 &&
-        t < 0.98 &&
-        Math.abs((tr.x - cam.ex) * sy - (tr.y - cam.ey) * sx) * invLen < 18;
+      const tFade = this.foregroundFade(cam, focusX, focusY, focusZ, tr.x, tr.y, trTop, trRad);
+      if (tFade === "hide") continue;
+      fb.stipple = tFade === "stipple";
       if (!s.calm) {
         const gust = 0.6 + 0.4 * Math.sin(s.t * 0.035 + tr.x * 0.012 + tr.y * 0.008);
         const sw = treeWind(s.weather) * (gust + 0.15 * Math.sin(s.t * 0.21 + tr.x));
