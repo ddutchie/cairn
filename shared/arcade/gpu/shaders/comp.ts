@@ -1,0 +1,231 @@
+/**
+ * Unified composite: crisp scene + bilateral GTAO/SSGI upsample + SSR +
+ * volumetric fog/rays + blurred HDR bloom + vignette/grain, plus the
+ * G-Buffer debug-view isolation ladder (1 scene - 9 shadow).
+ */
+
+// Phase 2 + G-Buffer post: crisp scene + bilateral GTAO/SSGI upsample + SSR + 3D volumetric fog/rays + blurred HDR bloom + vignette + grain
+export const COMP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform sampler2D uNormalMap;
+uniform sampler2D uDepthMap;
+uniform sampler2D uAoGi;
+uniform sampler2D uVol;
+uniform float uPostBloom;
+uniform float uPostVig;
+uniform float uPostGrain;
+uniform float uPostSeed;
+uniform float uHasGodRays;
+uniform vec2 uSunUv;
+uniform float uDebugView;
+uniform float uQuality;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uFar;
+uniform float uNear;
+out vec4 oCol;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// Window depth (custom projection) back to linear view Z (world units).
+float viewZ(vec2 uuv) {
+  float t = 1.0 - texture(uDepthMap, uuv).r;
+  return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
+}
+
+vec3 worldPosAt(vec2 uuv, float z) {
+  vec2 ndc = uuv * 2.0 - 1.0;
+  return uEye + (uRight * (ndc.x * uHw / uFocal) + uUp * (ndc.y * uHh / uFocal) + uFwd) * z;
+}
+
+vec3 projectWorld(vec3 wp) {
+  vec3 d = wp - uEye;
+  float z = dot(d, uFwd);
+  float cx = dot(d, uRight) * uFocal / uHw;
+  float cy = dot(d, uUp) * uFocal / uHh;
+  return vec3((cx / z) * 0.5 + 0.5, (cy / z) * 0.5 + 0.5, z);
+}
+
+void main() {
+  vec2 sz = vec2(textureSize(uScene, 0));
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec2 uv = gl_FragCoord.xy / sz;
+  vec4 sc = texelFetch(uScene, px, 0);
+  vec4 gN = texelFetch(uNormalMap, px, 0);
+  vec3 rgb = sc.rgb;
+
+  float z0 = viewZ(uv);
+  float d0 = clamp(z0 / uFar, 0.0, 1.0);
+  float mat = gN.a;
+  bool hasGeom = mat > 0.01 && d0 > 0.003 && d0 < 0.96;
+
+  vec3 N = vec3(0.0);
+  float aoF = 1.0;
+  vec3 giCol = vec3(0.0);
+  vec3 ssrCol = vec3(0.0);
+  float ssrWeight = 0.0;
+
+  if (hasGeom) {
+    vec3 P = worldPosAt(uv, z0);
+    vec3 V = normalize(uEye - P);
+    vec3 nRaw = gN.rgb * 2.0 - 1.0;
+    float nl = length(nRaw);
+    N = nl > 1e-4 ? nRaw / nl : V;
+    if (dot(N, V) < 0.0) N = -N;
+
+    // --- Direct Full-Res GTAO & SSGI Fetch ---
+    bool useAo = uQuality > 0.5 || (uDebugView > 3.5 && uDebugView < 5.5);
+    bool useGi = uQuality > 1.5 || (uDebugView > 4.5 && uDebugView < 5.5);
+    if (useAo) {
+      vec4 up = texelFetch(uAoGi, px, 0);
+      giCol = useGi ? up.rgb : vec3(0.0);
+      aoF = mat > 0.08 ? up.a : 1.0;
+    }
+
+    // --- Screen-Space Reflections (SSR) on water & glossy/wet surfaces ---
+    bool useSsr = uQuality > 0.5 || (uDebugView > 5.5 && uDebugView < 6.5);
+    if (useSsr && mat > 0.24) {
+      float reflStrength = clamp((mat - 0.18) / 0.82, 0.0, 1.0);
+      vec3 R = reflect(-V, N);
+      if (dot(R, N) > 0.0) {
+        float maxDist = 180.0;
+        float tPrev = 0.0;
+        float tCur = 1.5 + ign(gl_FragCoord.xy + vec2(11.3, 47.9)) * 2.5;
+        vec2 hitUv = vec2(0.0);
+        bool hit = false;
+        for (int s = 0; s < 20; s++) {
+          vec3 q = projectWorld(P + R * tCur);
+          if (q.z <= uNear || q.z >= uFar || q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
+          vec2 qPx = floor(clamp(q.xy * sz, vec2(0.0), sz - 1.0)) + 0.5;
+          float sceneZ = viewZ(qPx / sz);
+          float dt = tCur - tPrev;
+          float dz = q.z - sceneZ;
+          if (dz > 0.0 && dz < max(4.5, dt * 2.4) && sceneZ < uFar * 0.95) {
+            float lo = tPrev, hi = tCur;
+            for (int b = 0; b < 3; b++) {
+              float mid = 0.5 * (lo + hi);
+              vec3 qm = projectWorld(P + R * mid);
+              vec2 mPx = floor(clamp(qm.xy * sz, vec2(0.0), sz - 1.0)) + 0.5;
+              if (qm.z > viewZ(mPx / sz)) hi = mid;
+              else lo = mid;
+            }
+            hitUv = projectWorld(P + R * hi).xy;
+            tCur = hi;
+            hit = true;
+            break;
+          }
+          tPrev = tCur;
+          tCur += 2.2 + float(s) * 0.72;
+          if (tCur > maxDist) break;
+        }
+        if (hit && hitUv.x >= 0.0 && hitUv.x <= 1.0 && hitUv.y >= 0.0 && hitUv.y <= 1.0) {
+          float edge = smoothstep(0.0, 0.08, min(min(hitUv.x, 1.0 - hitUv.x), min(hitUv.y, 1.0 - hitUv.y)));
+          float distFade = 1.0 - smoothstep(0.65, 1.0, tCur / maxDist);
+          float fresnel = 0.28 + 0.72 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+          // Smooth water stays crisp (LOD 0); glossy/wet surfaces sample mip-softened reflections.
+          float ssrLod = (1.0 - reflStrength) * 2.2;
+          ssrCol = textureLod(uScene, hitUv, ssrLod).rgb + texture(uBloom, hitUv).rgb * 0.65;
+          ssrWeight = edge * distFade * fresnel * reflStrength;
+        }
+      }
+    }
+
+    rgb = rgb * aoF + giCol * (0.14 + 0.86 * sc.rgb) * 0.34;
+    rgb = mix(rgb, ssrCol, ssrWeight * 0.78);
+  }
+
+  // Depth-aware bilateral upsample of half-res 3D volumetric fog & light shafts.
+  vec4 volSample = vec4(0.0, 0.0, 0.0, 1.0);
+  if (uQuality > 1.5 || (uDebugView > 7.5 && uDebugView < 8.5)) {
+    volSample = texture(uVol, uv);
+    vec2 volSz = vec2(textureSize(uVol, 0));
+    vec2 baseV = floor(uv * volSz);
+    vec4 vAcc = vec4(0.0);
+    float vW = 0.0;
+    for (int dy = -1; dy <= 1; dy++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        vec2 vPx = clamp(baseV + vec2(float(dx), float(dy)), vec2(0.0), volSz - 1.0);
+        vec2 vUv = (vPx + 0.5) / volSz;
+        vec2 refUv = (floor(clamp(vUv * sz, vec2(0.0), sz - 1.0)) + 0.5) / sz;
+        float zN = viewZ(refUv);
+        float dzW = exp(-abs(zN - z0) / max(10.0, z0 * 0.14));
+        float spW = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.65 : 0.40);
+        float w = spW * dzW;
+        vAcc += texelFetch(uVol, ivec2(vPx), 0) * w;
+        vW += w;
+      }
+    }
+    if (vW > 1e-4) volSample = vAcc / vW;
+  }
+  vec3 volScatter = volSample.rgb;
+  float volT = volSample.a;
+
+  vec3 bl = texture(uBloom, uv).rgb * uPostBloom * 1.15;
+
+  // A3: subtle 6-tap screen-space volumetric god-rays toward projected sun UV (when sun in view)
+  vec3 rays = vec3(0.0);
+  if (uHasGodRays > 0.5 && (uPostBloom > 0.05 || (uDebugView > 7.5 && uDebugView < 8.5))) {
+    vec2 stepUv = (uSunUv - uv) * 0.11;
+    vec2 p = uv;
+    float decay = 0.72;
+    for (int i = 0; i < 6; i++) {
+      p += stepUv;
+      rays += texture(uBloom, clamp(p, 0.0, 1.0)).rgb * decay;
+      decay *= 0.74;
+    }
+    bl += rays * (uPostBloom * 0.14);
+  }
+
+  // Debug / G-Buffer pass isolation:
+  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow
+  if (uDebugView > 0.5) {
+    if (uDebugView < 1.5) { oCol = vec4(sc.rgb, 1.0); return; }
+    float g = (sc.a > 0.5 && d0 < 0.995) ? clamp(1.0 - d0, 0.0, 1.0) : 0.0;
+    if (uDebugView < 2.5) { oCol = vec4(vec3(g), 1.0); return; }
+    if (uDebugView < 3.5) { oCol = vec4(hasGeom ? N * 0.5 + 0.5 : vec3(0.0), 1.0); return; }
+    if (uDebugView < 4.5) { oCol = vec4(vec3(aoF), 1.0); return; }
+    if (uDebugView < 5.5) { oCol = vec4(clamp(giCol * 2.2, 0.0, 1.0), 1.0); return; }
+    if (uDebugView < 6.5) { oCol = vec4(clamp(ssrCol * ssrWeight, 0.0, 1.0), 1.0); return; }
+    if (uDebugView < 7.5) { oCol = vec4(texture(uBloom, uv).rgb, 1.0); return; }
+    if (uDebugView < 8.5) { oCol = vec4(clamp(volScatter * 2.4 + rays * 1.5, 0.0, 1.0), 1.0); return; }
+    // 9 shadow view is painted on the world in the tri shader; empty customBackdrop becomes white.
+    oCol = vec4(mix(vec3(1.0), sc.rgb, sc.a), 1.0);
+    return;
+  }
+
+  // Apply 3D volumetric fog transmittance & in-scattering on geometry + sky.
+  if (sc.a > 0.01) {
+    rgb = rgb * volT + volScatter;
+  }
+
+  rgb += bl;
+  float alpha = max(sc.a, clamp(dot(bl, vec3(0.3, 0.59, 0.11)) * 2.0, 0.0, 1.0));
+
+  if (uPostVig > 0.0 && alpha > 0.01) {
+    vec2 q = uv * 2.0 - 1.0;
+    float r2 = dot(q, q);
+    float vig = clamp(1.0 - smoothstep(0.32, 1.65, r2) * min(0.65, uPostVig * 0.38), 0.25, 1.0);
+    rgb *= vig;
+  }
+  if (uPostGrain > 0.0 && alpha > 0.01) {
+    float n = hash12(gl_FragCoord.xy + vec2(uPostSeed * 17.3, uPostSeed * 31.7)) - 0.5;
+    rgb += vec3(n * 0.045 * clamp(uPostGrain / 180.0, 0.3, 1.0));
+  }
+  oCol = vec4(clamp(rgb, 0.0, 1.0), alpha);
+}
+`;

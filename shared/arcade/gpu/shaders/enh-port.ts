@@ -1,0 +1,269 @@
+/**
+ * Enhanced world shaders (Phase 1 + 4): per-pixel 16-point-light shading,
+ * smooth fog, Fresnel rim, animated water ripples, HDR bright-extract (oGlow)
+ * + G-Buffer normal/material (oNorm).
+ */
+
+export const ENH_PORT_VS = `#version 300 es
+in vec3 aPos;
+in vec3 aCtr;
+in vec3 aNrm;
+in vec3 aCol;
+in vec3 aPreA;
+in vec3 aPreB;
+in vec4 aMist;
+in vec4 aFlags;
+in vec4 aEmit;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uNear;
+uniform float uFar;
+out vec3 vWorldPos;
+flat out vec3 vNrm;
+flat out vec3 vBase;
+flat out vec4 vMist;
+flat out vec4 vFlags;
+flat out vec4 vEmit;
+void main() {
+  vec3 n = aNrm;
+  if (dot(n, uEye - aCtr) < 0.0) n = -n;
+  vWorldPos = aPos;
+  vNrm = n;
+  vBase = aCol;
+  vMist = aMist;
+  vFlags = aFlags;
+  vEmit = aEmit;
+  vec3 d = aPos - uEye;
+  float z = dot(d, uFwd);
+  float cx = dot(d, uRight) * uFocal / uHw;
+  float cy = dot(d, uUp) * uFocal / uHh;
+  // Algebraically identical to (1 - 2*t)*z without dividing by z, so off-screen
+  // shadow-caster triangles crossing z <= 0 behind the camera clip cleanly (no NaN).
+  float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
+  gl_Position = vec4(cx, cy, cz, z);
+}
+`;
+
+export const ENH_PORT_FS = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+flat in vec3 vNrm;
+flat in vec3 vBase;
+flat in vec4 vMist;
+flat in vec4 vFlags;
+flat in vec4 vEmit;
+uniform vec3 uEye;
+uniform vec3 uFwd;
+uniform vec3 uAmbient;
+uniform vec3 uGround;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform float uHasFill;
+uniform vec3 uFillDir;
+uniform vec3 uFillCol;
+uniform vec3 uPtPos[16];
+uniform vec3 uPtCol[16];
+uniform vec3 uPtPrm[16];
+uniform int uPtCount;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform float uFar;
+uniform vec3 uFogCol;
+uniform float uMaxCh;
+uniform sampler2D uGrade;
+uniform float uHasGrade;
+uniform float uGradeMax;
+uniform float uGradeSat;
+uniform float uStippleFlip;
+uniform float uTime;
+uniform float uDebugView;
+uniform float uHasShadow;
+uniform mat4 uLightVP;
+uniform sampler2D uShadowMap;
+uniform float uHasPtShadow;
+uniform float uPtShadowRange;
+uniform sampler2D uPtShadowMap;
+layout(location = 0) out vec4 oCol;
+layout(location = 1) out vec4 oGlow;
+layout(location = 2) out vec4 oNorm;
+
+float unpackDepth(vec2 rg) {
+  return rg.r + rg.g * (1.0 / 255.0);
+}
+
+float samplePtShadow(vec3 wp, vec3 n) {
+  if (uHasPtShadow < 0.5) return 1.0;
+  vec3 v = (wp + n * 1.1) - uPtPos[0];
+  float dist = length(v);
+  if (dist < 14.5 || dist >= uPtShadowRange) return 1.0;
+  float ax = abs(v.x), ay = abs(v.y);
+  vec2 tile;
+  float uCoord, vCoord;
+  if (ax >= ay) {
+    if (v.x >= 0.0) {
+      tile = vec2(0.0, 0.0);
+      uCoord = v.y / ax;
+      vCoord = v.z / ax;
+    } else {
+      tile = vec2(0.5, 0.0);
+      uCoord = -v.y / ax;
+      vCoord = v.z / ax;
+    }
+  } else {
+    if (v.y >= 0.0) {
+      tile = vec2(0.0, 0.5);
+      uCoord = -v.x / ay;
+      vCoord = v.z / ay;
+    } else {
+      tile = vec2(0.5, 0.5);
+      uCoord = v.x / ay;
+      vCoord = v.z / ay;
+    }
+  }
+  if (abs(vCoord) >= 0.98) return 1.0;
+  vec2 localUv = clamp(vec2(uCoord, vCoord) * 0.5 + 0.5, 0.015, 0.985);
+  vec2 baseUv = tile + localUv * 0.5;
+  float cur = dist / uPtShadowRange;
+  float bias = 0.014;
+  float t = 1.0 / 512.0;
+  float vis = 0.0;
+  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2(-t, -t)).rg)) ? 1.0 : 0.0;
+  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2( t, -t)).rg)) ? 1.0 : 0.0;
+  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2(-t,  t)).rg)) ? 1.0 : 0.0;
+  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2( t,  t)).rg)) ? 1.0 : 0.0;
+  float rangeFade = 1.0 - smoothstep(0.84, 1.0, cur);
+  return mix(1.0, vis * 0.25, rangeFade);
+}
+
+float sampleShadow(vec3 wp, vec3 n) {
+  if (uHasShadow < 0.5) return 1.0;
+  vec4 lp = uLightVP * vec4(wp + n * 1.15, 1.0);
+  vec3 p = lp.xyz * 0.5 + 0.5;
+  if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
+  float bias = 0.0038;
+  float texel = 1.0 / 1024.0;
+  float vis = 0.0;
+  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2(-texel, -texel)).rg)) ? 1.0 : 0.0;
+  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2( texel, -texel)).rg)) ? 1.0 : 0.0;
+  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2(-texel,  texel)).rg)) ? 1.0 : 0.0;
+  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2( texel,  texel)).rg)) ? 1.0 : 0.0;
+  vis *= 0.25;
+  float edge = smoothstep(0.01, 0.10, min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y)));
+  return mix(1.0, vis, edge);
+}
+
+void main() {
+  if (vFlags.w > 0.5) {
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;
+  }
+
+  vec3 n = vNrm;
+  vec3 vDir = normalize(uEye - vWorldPos);
+  bool isWater = vEmit.z >= 0.3 && vEmit.w >= 12.0 && abs(n.z) > 0.88;
+  if (isWater) {
+    // Phase 4: animated per-pixel water ripple normal perturbation.
+    float w1 = sin(vWorldPos.x * 0.28 + uTime * 2.1 + vWorldPos.y * 0.14);
+    float w2 = cos(vWorldPos.y * 0.34 - uTime * 1.7 + vWorldPos.x * 0.11);
+    n = normalize(vec3(n.x + w1 * 0.09, n.y + w2 * 0.09, n.z));
+  }
+
+  vec3 light;
+  vec3 spec = vec3(0.0);
+  float dbgSunRaw = 1.0;
+  float dbgPtRaw = 1.0;
+  if (vFlags.x > 0.5) {
+    float sd = dot(n, uSunDir);
+    float shadowVis = sd > 0.0 ? sampleShadow(vWorldPos, n) : 1.0;
+    float sunVis = mix(0.42, 1.0, shadowVis);
+    dbgSunRaw = shadowVis;
+    float sunF = max(sd, 0.0) * vEmit.y * sunVis;
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 16; i++) {
+      if (i >= uPtCount) break;
+      vec3 l = uPtPos[i] - vWorldPos;
+      float d2 = dot(l, l);
+      if (d2 >= uPtPrm[i].z) continue;
+      float d = sqrt(d2);
+      float u = 1.0 - d * uPtPrm[i].y;
+      float atten = uPtPrm[i].x * u * sqrt(u);
+      if (atten <= 0.001) continue;
+      float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
+      float ptRaw = i == 0 ? samplePtShadow(vWorldPos, n) : 1.0;
+      float ptVis = i == 0 ? mix(0.22, 1.0, ptRaw) : 1.0;
+      if (i == 0) dbgPtRaw = ptRaw;
+      acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd) * ptVis);
+    }
+    float h = n.z * 0.5 + 0.5;
+    vec3 amb = mix(uGround, uAmbient, h);
+    vec3 fill = vec3(0.0);
+    if (uHasFill > 0.5) {
+      float fd = dot(n, uFillDir);
+      if (fd > 0.0) fill = uFillCol * fd;
+    }
+    // Phase 1: subtle Fresnel rim light on non-flat upright surfaces so characters/props pop at night.
+    float rimK = (1.0 - abs(n.z)) * pow(1.0 - max(dot(n, vDir), 0.0), 3.0) * 0.14;
+    vec3 rim = (uAmbient + uSunCol * 0.45) * rimK;
+    light = amb + uSunCol * sunF + fill + acc + rim;
+    if (vEmit.z > 0.0 && vEmit.w > 0.0 && sunF > 0.0) {
+      vec3 hv = normalize(uSunDir + vDir);
+      float d = dot(n, hv);
+      if (d > 0.0) spec = uSunCol * (pow(d, vEmit.w) * vEmit.z * sunVis);
+    }
+  } else {
+    light = vec3(1.0);
+  }
+
+  // Debug view 9 (shadow): black shadows on white, straight from the raw
+  // shadow terms (no 0.42/0.22 floor the composite applies).
+  if (uDebugView > 8.5) {
+    float v = dbgSunRaw * dbgPtRaw;
+    oCol = vec4(vec3(v), 1.0);
+    oGlow = vec4(0.0);
+    oNorm = vec4(n * 0.5 + 0.5, 0.12);
+    return;
+  }
+
+  vec3 rawLit = vBase * light + vBase * vEmit.x + spec * 255.0;
+  if (isWater) {
+    float fres = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
+    float shimmer = 0.5 + 0.5 * sin(vWorldPos.x * 0.42 + uTime * 2.8 - vWorldPos.y * 0.25);
+    rawLit = mix(rawLit, uFogCol * (1.06 + shimmer * 0.08), fres * 0.34);
+  }
+  vec3 lit = min(rawLit, vec3(uMaxCh));
+  vec3 misted = lit + (vMist.yzw - lit) * vMist.x;
+  float pixZ = dot(vWorldPos - uEye, uFwd);
+  float fog = clamp((pixZ - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.85);
+  vec3 fogged = misted + (uFogCol - misted) * fog;
+
+  // Phase 2: HDR bright/emissive extract in oGlow + G-Buffer world normal & reflectivity in oNorm.
+  vec3 over = max(rawLit - vec3(232.0), vec3(0.0)) * (1.0 / 255.0);
+  vec3 emGlow = vBase * (vEmit.x * (1.0 / 255.0));
+  vec3 glowCol = clamp((over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog), 0.0, 1.0);
+  oGlow = vec4(glowCol, 1.0);
+  // Material tag: 0 = sky, 0.04 = self-emissive (flames/crystals, skip AO darkening),
+  // 0.12 = matte surface (both lit & pre-shaded games like Tideglass),
+  // 0.12..0.77 = glossy/wet specular (shin >= 11), 1.0 = water (full SSR).
+  float glossy = vEmit.w >= 11.0 ? clamp(vEmit.z * 0.65, 0.0, 0.65) : 0.0;
+  float mat = vEmit.x > 0.25 ? 0.04 : (isWater ? 1.0 : (0.12 + glossy));
+  oNorm = vec4(n * 0.5 + 0.5, mat);
+
+  vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);
+  if (uHasGrade > 0.5) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
+    vec3 g = vec3(
+      texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
+      texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
+      texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
+    oCol = vec4(g, 1.0);
+  } else {
+    oCol = vec4(c * (1.0 / 255.0), 1.0);
+  }
+}
+`;
