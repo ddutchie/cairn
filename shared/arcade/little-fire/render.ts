@@ -40,6 +40,7 @@ import {
   buildTentMesh,
   foeModel,
   getForestMeshes,
+  getMountainRanges,
   HERO_SPECS,
   heroModel,
   LOG_MODEL,
@@ -1261,43 +1262,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  /** 3D faceted snow-capped alpine peaks ringing the outer valley horizon (visible from Cozy Mode & outer woods). */
+  /** 3D faceted alpine ranges ringing the outer valley horizon (visible from Cozy Mode & outer woods). */
   private drawHorizonMountains(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
     if (this.cozyBlend <= 0.05 && !fb.gpuOnly && Math.hypot(s.hero.x, s.hero.y) < 480) return;
 
     if (!this.horizonMeshes) {
-      const rand = mulberry32(8421);
-      const stoneSnow = { c: "#54606e", top: "#dde7f0", topAt: 0.56, vary: 0.08 };
-      const shoulderStyle = { c: "#485360", top: "#cedae4", topAt: 0.62, vary: 0.08 };
-      this.horizonMeshes = Array.from({ length: 4 }, (_, i) => {
-        const lp = new LowPoly(rand, true);
-        // Slim distant spires: narrow footprint so skirts never spill into the
-        // playable ring, tall snow-capped tops to read over the treetops.
-        const mainH = 190 + i * 25;
-        const mainR = 70 + (i % 2) * 18;
-        lp.column(0, 0, 0, mainR, 6, mainH, 5, stoneSnow, { jitter: 0.16, lean: [(rand() - 0.5) * 18, (rand() - 0.5) * 18] });
-        const sx = (i % 2 === 0 ? 1 : -1) * (mainR * 0.62);
-        const sy = (rand() - 0.5) * 45;
-        lp.column(sx, sy, 0, mainR * 0.68, 5, mainH * 0.68, 5, shoulderStyle, { jitter: 0.15 });
-        const m = lp.build();
-        m.lod = undefined;
-        return m;
-      });
+      this.horizonMeshes = getMountainRanges();
     }
 
     if (this.horizonWorld !== s.worldVersion) {
       this.horizonWorld = s.worldVersion;
       this.horizonPeaks = [];
       const rand = mulberry32((s.seed ^ 0x2c1b3c6d) >>> 0);
-      const count = 32;
+      const count = 12;
       for (let i = 0; i < count; i++) {
         const ang = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.12;
         // Square-ring placement: the playspace is a ±WORLD_R square, so a circular
-        // ring still lands inside the corners (r=1400 at 45° -> x=y=990). Project
-        // onto a square hugging the rim, keeping every base (worst skirt ~= 141)
-        // just clear of the boundary.
+        // ring still lands inside the corners. Tangential yaw runs each ridgeline
+        // along the rim so neighbouring ranges overlap into a near-continuous wall.
         const R = 1170 + rand() * 110;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         const k = R / Math.max(Math.abs(ca), Math.abs(sa));
@@ -1309,9 +1293,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           x: px,
           y: py,
           z: -4,
-          yaw: rand() * Math.PI * 2,
-          scale: 1.0 + rand() * 0.6,
-          variant: Math.floor(rand() * 4),
+          yaw: ang + Math.PI / 2 + (rand() - 0.5) * 0.15,
+          scale: 0.95 + rand() * 0.25,
+          variant: Math.floor(rand() * 3),
         });
       }
     }

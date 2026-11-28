@@ -14,7 +14,7 @@ The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` +
 
 | Param | Default | Meaning |
 |-------|---------|---------|
-| `g` | none (live `ArcadeMenu`) | Game: `menu`, `workspace` (or `office`), `task-force`, `wayfinder`, `inbox-zero`, `stacker`, `breakout`, `basecamp`, `tideglass`, `powder-run`, `angler`, `little-fire` |
+| `g` | none (live `ArcadeMenu`) | Game: `menu`, `workspace` (or `office`), `task-force`, `wayfinder`, `inbox-zero`, `stacker`, `breakout`, `basecamp`, `tideglass`, `powder-run`, `angler`, `little-fire` — or `models` for the model viewer (no sim, see below) |
 | `w`, `h` | `233`, `320` | Logical canvas size in game pixels (the Duo folded is about 233×320, unfolded about 320×320) |
 | `k` | `2` | Display zoom (CSS pixels per game pixel) |
 | `duo` | off | `duo=1` applies a rough iPhone Duo HUD cut-out, so HUD placement inside `hudFrame()` can be checked |
@@ -43,6 +43,10 @@ Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`
 | `landAt(i?)` | Wayfinder: park the boat beside island `i` (default: the first unexplored one) and land, to get straight to the 3D island stage |
 
 `measure()` is the CPU cost of drawing in Chrome. **`calls()` is the better predictor of mobile cost:** on the Skia backend every surface call crosses into native code, so a frame of a thousand `drawRect`s is slow on a phone even when Chrome draws it in 2 ms. The 3D games render into a `Framebuffer3D` and hand it over in one `drawImageRect`, which is why they make tens of calls per frame, not thousands. Confirm on a device before trusting either number, or start with the benchmark below.
+
+## Model viewer (`?g=models`)
+
+No sim, no desktop or mobile shell: a turntable for the shared voxel + low-poly model catalogue (heroes per class and pose, NPCs, foes, the penguin, trees, rocks, props, bridges, the tent, fire pits, and the alpine ranges). Drag to orbit, wheel to zoom, `←`/`→` to switch models, `Space` to pause the spin; `window.models()` lists every entry. It lives in `scripts/arcade-play/model-viewer.ts` (harness-only, not a cartridge, so it never ships in the apps) and is the fastest way to inspect a model after editing `shared/arcade/*/models.ts`: refresh the page and it rebuilds. The home toolbar links it as Models (keeping the current viewport size/zoom).
 
 ## Benchmark (`npm run arcade:bench`)
 

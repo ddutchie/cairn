@@ -383,6 +383,55 @@ export function penguinModel(): Model {
   return cachedPenguin;
 }
 
+let cachedRanges: Mesh3D[] | null = null;
+
+/**
+ * Distant alpine ranges (ridgeline along local X, ~760 wide): overlapping
+ * faceted peaks of varying height with snow tops over rocky bases, stitched
+ * by a foothill plinth and shoulder masses so each reads as one continuous
+ * range from afar instead of lone pyramids.
+ */
+export function getMountainRanges(): Mesh3D[] {
+  if (cachedRanges) return cachedRanges;
+  cachedRanges = [6101, 6102, 6103].map((seed) => {
+    const rand = mulberry32(seed);
+    const lp = new LowPoly(rand, true);
+    const r = (a: number, b: number) => a + rand() * (b - a);
+    // Continuous foothill plinth so the peaks never read as separate pyramids.
+    for (let i = 0; i < 8; i++) {
+      const x = -350 + i * 100 + (rand() - 0.5) * 40;
+      lp.column(x, (rand() - 0.5) * 50, -14, r(85, 105), r(70, 90), 36, 6, { c: "#47525f", vary: 0.08 }, { jitter: 0.14 });
+    }
+    // Ridgeline: 6 peaks, tallest near the middle, heights 150–260.
+    const n = 6;
+    for (let i = 0; i < n; i++) {
+      const x = -315 + (i / (n - 1)) * 630 + (rand() - 0.5) * 70;
+      const crown = 1 - Math.abs(i - (n - 1) / 2) / ((n - 1) / 2);
+      const h = 150 + crown * 70 + rand() * 40;
+      const base = 58 + rand() * 30;
+      const snowAt = 0.62 - crown * 0.14;
+      lp.column(
+        x,
+        (rand() - 0.5) * 60,
+        0,
+        base,
+        base * r(0.08, 0.2),
+        h,
+        6,
+        { c: "#525e6e", top: "#e2ebf3", topAt: snowAt, vary: 0.09 },
+        { jitter: 0.16, lean: [(rand() - 0.5) * 22, (rand() - 0.5) * 14] },
+      );
+    }
+    // Squat shoulder masses between peaks to merge the silhouettes.
+    for (let i = 0; i < n - 1; i++) {
+      const x = -315 + ((i + 0.5) / (n - 1)) * 630 + (rand() - 0.5) * 40;
+      lp.column(x, (rand() - 0.5) * 50, 0, r(55, 80), r(20, 34), r(60, 105), 5, { c: "#47525f", top: "#c9d6e2", topAt: 0.66, vary: 0.09 }, { jitter: 0.16 });
+    }
+    return lp.build();
+  });
+  return cachedRanges;
+}
+
 /** Dropped firewood log pickup. */
 export const LOG_MODEL: Model = makeModel(7, 5, 4, (x, y, z) => {
   if (z === 0 || z === 3) return y >= 1 && y <= 3 && x >= 1 && x <= 5 ? "#6e4726" : null;

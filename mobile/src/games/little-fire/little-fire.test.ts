@@ -1127,7 +1127,7 @@ describe("little-fire weather pick (slice 15)", () => {
     const framesBefore = 1;
     for (let i = 0; i < 40; i++) expect(ren.draw()).toBe(framesBefore + 1 + i);
     const peaks = renInt.horizonPeaks;
-    expect(peaks.length).toBeGreaterThan(20);
+    expect(peaks.length).toBeGreaterThan(5);
     for (const pk of peaks) {
       // Square ring outside the ±1000 playspace (circular placement would leak into corners)
       const m = Math.max(Math.abs(pk.x), Math.abs(pk.y));

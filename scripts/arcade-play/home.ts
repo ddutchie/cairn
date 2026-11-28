@@ -91,6 +91,17 @@ export function showHome(): void {
     history.replaceState(null, "", `?${params()}`);
   });
 
+  // Way into the sim-free model viewer (?g=models), keeping the current viewport options.
+  const modelsLink = document.createElement("a");
+  modelsLink.href = "#";
+  modelsLink.textContent = "Models";
+  modelsLink.title = "Inspect the shared model catalogue (?g=models)";
+  modelsLink.onclick = (e) => {
+    e.preventDefault();
+    location.search = `?g=models&${params()}`;
+  };
+  optsEl.append(modelsLink);
+
   attachWindowTools(() => menu, () => ren);
   bindCanvasInput(canvas, {
     getSize: () => ({ W, H }),
