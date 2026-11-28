@@ -18,7 +18,7 @@ import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
-import { ProfilerHud, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
+import { ProfilerHud, HUD_W, hudContentH, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
 import type { PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
@@ -122,38 +122,82 @@ function start(boot: ArcadeBootPayload): void {
   canvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;touch-action:none;";
   document.body.appendChild(canvas);
 
+  // Floating profiler overlay: FPS badge + panel in one touch-draggable
+  // strip (drag anywhere to move it; resize snaps it back to top-left).
+  const overlay = document.createElement("div");
+  overlay.style.cssText =
+    "position:absolute;display:none;flex-direction:column;align-items:flex-start;gap:6px;touch-action:none;";
+  overlay.title = "Drag to move";
+  document.body.appendChild(overlay);
+
   const fpsBadge = document.createElement("div");
   fpsBadge.style.cssText =
-    "position:fixed;left:8px;top:8px;z-index:10;pointer-events:none;padding:3px 7px;border-radius:6px;background:rgba(10,15,30,0.72);color:#eef3fc;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;";
-  document.body.appendChild(fpsBadge);
+    "display:none;pointer-events:none;flex:none;padding:3px 7px;border-radius:6px;background:rgba(10,15,30,0.72);color:#eef3fc;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;";
+  overlay.appendChild(fpsBadge);
 
-  // Profiler overlay: own canvas above the game (pointer-transparent), at
-  // display resolution with integer-scaled glyphs.
+  // Profiler panel canvas: sized to content, painted per frame while profHud is on.
   const hudCanvas = document.createElement("canvas");
-  hudCanvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;pointer-events:none;display:none;";
-  document.body.appendChild(hudCanvas);
+  hudCanvas.style.cssText = "display:block;image-rendering:pixelated;pointer-events:none;";
+  overlay.appendChild(hudCanvas);
   const hudFrame = new ProfilerHud();
+  {
+    // Touch-drag the overlay; the badge is pointer-transparent so every
+    // touch on the strip starts a drag (nothing inside is tappable).
+    let drag: { id: number; px: number; py: number; lx: number; ty: number } | null = null;
+    overlay.addEventListener("touchstart", (e) => {
+      if (drag || e.changedTouches.length === 0) return;
+      const t = e.changedTouches[0];
+      const r = overlay.getBoundingClientRect();
+      drag = { id: t.identifier, px: t.clientX, py: t.clientY, lx: r.left, ty: r.top };
+      e.preventDefault();
+    }, { passive: false });
+    overlay.addEventListener("touchmove", (e) => {
+      if (!drag) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier !== drag.id) continue;
+        overlay.style.left = `${Math.max(0, drag.lx + t.clientX - drag.px)}px`;
+        overlay.style.top = `${Math.max(0, drag.ty + t.clientY - drag.py)}px`;
+        e.preventDefault();
+        break;
+      }
+    }, { passive: false });
+    const endTouch = (e: TouchEvent) => {
+      if (!drag) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === drag.id) {
+          drag = null;
+          break;
+        }
+      }
+    };
+    overlay.addEventListener("touchend", endTouch, { passive: true });
+    overlay.addEventListener("touchcancel", endTouch, { passive: true });
+  }
 
   let gw = boot.width;
   let gh = boot.height;
   let k = boot.k;
   let left = (boot.viewW - gw * k) / 2;
 
-  const layoutCanvas = (hud = boot.hud) => {
+  const layoutCanvas = () => {
     canvas.width = gw;
     canvas.height = gh;
     canvas.style.left = `${left}px`;
     canvas.style.width = `${gw * k}px`;
     canvas.style.height = `${gh * k}px`;
-    hudCanvas.width = Math.max(1, Math.round(gw * k));
-    hudCanvas.height = Math.max(1, Math.round(gh * k));
-    hudCanvas.style.left = `${left}px`;
-    hudCanvas.style.width = `${gw * k}px`;
-    hudCanvas.style.height = `${gh * k}px`;
-    fpsBadge.style.left = `${Math.max(8, Math.round(left + hud.leftTop * k))}px`;
-    fpsBadge.style.top = `${Math.max(8, Math.round(hud.top * k))}px`;
+    // Dock the overlay top-left of the game; reset any drag offset on layout.
+    overlay.style.left = `${left}px`;
+    overlay.style.top = "8px";
+    const hasMem = typeof (performance as unknown as { memory?: unknown }).memory !== "undefined";
+    const s = hudScaleFor(boot.viewW);
+    const w = HUD_W * s, h = hudContentH(hasMem) * s;
+    if (hudCanvas.width !== w || hudCanvas.height !== h) {
+      hudCanvas.width = w;
+      hudCanvas.height = h;
+    }
   };
-  layoutCanvas(boot.hud);
+  layoutCanvas();
 
   setArcadeFx(boot.fx);
   const { sim, renderer } = createGame(boot.id, canvas, boot);
@@ -288,7 +332,7 @@ function start(boot: ArcadeBootPayload): void {
       gh = msg.height;
       k = msg.k;
       left = (msg.viewW - gw * k) / 2;
-      layoutCanvas(msg.hud);
+      layoutCanvas();
       renderer.resize(gw, gh, msg.hud);
       dirtyResize = true;
     } else if (msg.type === "pause") {
@@ -343,15 +387,17 @@ function start(boot: ArcadeBootPayload): void {
       drawMsSum += dt;
       fpsFrames++;
       dirtyResize = false;
+      const wantOverlay = arcadeFx().profHud || arcadeFx().showFps;
+      overlay.style.display = wantOverlay ? "flex" : "none";
       if (arcadeFx().profHud) {
+        hudCanvas.style.display = "block";
         hudFrame.frame(dt);
         const octx = hudCanvas.getContext("2d");
         if (octx) {
           octx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
-          hudFrame.draw(octx, 6, 6, hudScaleFor(gw * k), gpuRenderStats());
+          hudFrame.draw(octx, 0, 0, hudScaleFor(boot.viewW), gpuRenderStats());
         }
-        if (hudCanvas.style.display !== "block") hudCanvas.style.display = "block";
-      } else if (hudCanvas.style.display !== "none") {
+      } else {
         hudCanvas.style.display = "none";
       }
     }

@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { arcadeFx, setArcadeFx, DEBUG3D_VIEWS } from "@cairn/shared/arcade/pixel/fx-settings";
-import { ProfilerHud, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
+import { ProfilerHud, HUD_W, hudContentH, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
 import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
@@ -56,6 +56,10 @@ export function PixelScreen({
   const hudRef = useRef<HTMLCanvasElement>(null);
   const hudFrame = useRef<ProfilerHud | null>(null);
   if (!hudFrame.current) hudFrame.current = new ProfilerHud();
+  // Draggable profiler overlay: imperative left/top (no re-renders while
+  // dragging); null position = default top-left corner. Double-click resets.
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ px: number; py: number; lx: number; ty: number } | null>(null);
   const gameRef = useRef<PixelGame | null>(null);
   const resumeRef = useRef<(() => void) | null>(null);
   const exitRef = useRef(onExit);
@@ -155,22 +159,27 @@ export function PixelScreen({
       const dt = performance.now() - t0;
       drawMsSum += dt;
       fpsFrames++;
-      // Profiler overlay paints every frame on its own top canvas (above
-      // all game UI, at display resolution) — see the overlay element below.
+      // Floating profiler overlay: own canvas + FPS pill in one draggable
+      // strip (grab anywhere but the pill; double-click resets position).
+      const overlay = overlayRef.current;
+      const wantOverlay = arcadeFx().profHud || arcadeFx().showFps;
+      if (overlay) overlay.style.display = wantOverlay ? "flex" : "none";
       const hud = hudRef.current;
       const prof = hudFrame.current;
-      if (hud && prof) {
-        if (arcadeFx().profHud) {
-          prof.frame(dt);
-          const w = hud.width, h = hud.height;
-          const octx = hud.getContext("2d");
-          if (octx) {
-            octx.clearRect(0, 0, w, h);
-            prof.draw(octx, 6, 6, hudScaleFor(w), gpuRenderStats());
-          }
-          if (hud.style.display !== "block") hud.style.display = "block";
-        } else if (hud.style.display !== "none") {
-          hud.style.display = "none";
+      if (hud) hud.style.display = arcadeFx().profHud ? "block" : "none";
+      if (hud && prof && arcadeFx().profHud) {
+        prof.frame(dt);
+        const hasMem = typeof (performance as unknown as { memory?: unknown }).memory !== "undefined";
+        const s = hudScaleFor(boxRef.current?.clientWidth ?? 0);
+        const w = HUD_W * s, h = hudContentH(hasMem) * s;
+        if (hud.width !== w || hud.height !== h) {
+          hud.width = w;
+          hud.height = h;
+        }
+        const octx = hud.getContext("2d");
+        if (octx) {
+          octx.clearRect(0, 0, hud.width, hud.height);
+          prof.draw(octx, 0, 0, s, gpuRenderStats());
         }
       }
       const el = fpsRef.current;
@@ -301,28 +310,60 @@ export function PixelScreen({
           style={{ width: "100%", height: "100%", imageRendering: "pixelated" }}
           aria-label="Arcade game"
         />
+      </div>
+      <div
+        ref={overlayRef}
+        className="absolute left-2 top-2 flex items-start gap-2"
+        style={{ display: "none", touchAction: "none", cursor: "grab" }}
+        title="Drag to move · double-click to reset"
+        onPointerDown={(e) => {
+          if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+          const el = overlayRef.current;
+          if (!el) return;
+          el.setPointerCapture(e.pointerId);
+          const r = el.getBoundingClientRect();
+          const parent = el.parentElement!.getBoundingClientRect();
+          dragRef.current = { px: e.clientX, py: e.clientY, lx: r.left - parent.left, ty: r.top - parent.top };
+          e.preventDefault();
+        }}
+        onPointerMove={(e) => {
+          const d = dragRef.current;
+          const el = overlayRef.current;
+          if (!d || !el || !el.hasPointerCapture(e.pointerId)) return;
+          el.style.left = `${Math.max(0, d.lx + e.clientX - d.px)}px`;
+          el.style.top = `${Math.max(0, d.ty + e.clientY - d.py)}px`;
+        }}
+        onPointerUp={(e) => {
+          dragRef.current = null;
+        }}
+        onDoubleClick={() => {
+          const el = overlayRef.current;
+          if (el) {
+            el.style.left = "";
+            el.style.top = "";
+          }
+        }}
+      >
+        <button
+          ref={fpsRef}
+          hidden
+          type="button"
+          title="Cycle 3D debug pass"
+          aria-label="Cycle 3D debug pass"
+          onClick={() => {
+            const i = DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d);
+            const next = setArcadeFx({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
+            storage.set("arcadeFx", next);
+          }}
+          className="rounded bg-[color-mix(in_srgb,var(--background)_75%,transparent)] px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)] cursor-pointer"
+        />
         <canvas
           ref={hudRef}
-          width={Math.max(1, Math.round(gameW * k))}
-          height={Math.max(1, Math.round(H * k))}
-          className="pointer-events-none absolute inset-0"
-          style={{ width: "100%", height: "100%", imageRendering: "pixelated", display: "none" }}
+          className="block touch-none"
+          style={{ imageRendering: "pixelated" }}
           aria-hidden
         />
       </div>
-      <button
-        ref={fpsRef}
-        hidden
-        type="button"
-        title="Cycle 3D debug pass"
-        aria-label="Cycle 3D debug pass"
-        onClick={() => {
-          const i = DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d);
-          const next = setArcadeFx({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
-          storage.set("arcadeFx", next);
-        }}
-        className="absolute top-2 left-2 rounded bg-[color-mix(in_srgb,var(--background)_75%,transparent)] px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)] cursor-pointer"
-      />
       {results && onOpenTask && <RunResults tasks={results} onOpen={onOpenTask} />}
       {paused && (
         <div

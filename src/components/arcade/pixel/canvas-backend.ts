@@ -263,8 +263,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       lastGlMs = null;
       return false;
     }
-    const crisp = arcadeFx().crisp;
-    const resK = crisp ? 2 : 1;
+    const crispK = arcadeFx().crisp;
+    const resK = crispK || 1;
     const glW = fb.w * resK;
     const glH = fb.h * resK;
     const ren = this.ensureGpu(glW, glH);
@@ -394,9 +394,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     });
 
     this.ctx.globalAlpha = alpha;
-    if (crisp) this.ctx.imageSmoothingEnabled = true;
+    if (crispK) this.ctx.imageSmoothingEnabled = true;
     this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
-    if (crisp) this.ctx.imageSmoothingEnabled = false;
+    if (crispK) this.ctx.imageSmoothingEnabled = false;
     this.ctx.globalAlpha = 1;
     const glElapsed = performance.now() - glStart;
     this.lastCalls = ren.drawCalls();

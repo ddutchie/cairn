@@ -6,7 +6,7 @@
  * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder)
  */
 import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
-import { ProfilerHud, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
+import { ProfilerHud, HUD_W, hudContentH, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
 import { playEvents } from "@app/components/arcade/sound";
 import { DEBUG3D_VIEWS, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
@@ -128,23 +128,58 @@ bindCanvasInput(canvas, {
 let last = performance.now(), acc = 0, drawT = 0, drawn = 0, frames = 0;
 let fpsFrames = 0, fpsSince = last, fpsText = "";
 const profHud = new ProfilerHud();
-// Profiler overlay: its own canvas above the game (pointer-transparent), at
-// display resolution with integer-scaled glyphs — crisper than game pixels
-// and always above game UI. The pill below stays DOM for click-to-cycle.
-const hudCanvas = document.createElement("canvas");
-hudCanvas.style.cssText = "position:fixed;z-index:5;pointer-events:none;image-rendering:pixelated;display:none;";
-document.body.appendChild(hudCanvas);
+// Game view wrapper: positioned anchor for the floating profiler overlay, so
+// the game canvas itself is never touched by overlay layout.
+const gameView = document.createElement("div");
+gameView.style.cssText = "position:relative;display:inline-block;vertical-align:top;";
+canvas.before(gameView);
+gameView.appendChild(canvas);
+// Floating profiler overlay: FPS pill + panel in one draggable strip.
+// Grab anywhere but the pill to move it; double-click resets to top-left.
+const overlay = document.createElement("div");
+overlay.style.cssText = "position:absolute;left:8px;top:8px;display:none;align-items:flex-start;gap:8px;touch-action:none;cursor:grab;";
+overlay.title = "Drag to move · double-click to reset";
+gameView.appendChild(overlay);
 // Harness FPS pill (mirrors PixelScreen): the showFps switch needs a visible
 // target here too, since the profiler HUD is opt-in via a separate toggle.
 const pill = document.createElement("button");
 pill.type = "button";
 pill.title = "Cycle 3D debug pass";
-pill.style.cssText = "position:fixed;z-index:10;display:none;font:10px monospace;padding:2px 8px;border-radius:6px;border:1px solid #2a3348;background:rgba(8,10,16,0.85);color:#e6edf3;cursor:pointer;";
+pill.style.cssText = "display:none;font:10px monospace;padding:2px 8px;border-radius:6px;border:1px solid #2a3348;background:rgba(8,10,16,0.85);color:#e6edf3;cursor:pointer;";
 pill.onclick = () => {
   const i = DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d);
   setArcadeFx({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
 };
-document.body.append(pill);
+overlay.append(pill);
+// Profiler panel canvas: sized to content, painted per frame while profHud is on.
+const hudCanvas = document.createElement("canvas");
+hudCanvas.style.cssText = "display:block;image-rendering:pixelated;pointer-events:none;";
+overlay.append(hudCanvas);
+{
+  // Drag the overlay without stealing pill clicks (presses starting on the
+  // pill skip capture entirely, so click still fires).
+  let drag: { px: number; py: number; lx: number; ty: number } | null = null;
+  overlay.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    overlay.setPointerCapture(e.pointerId);
+    const r = overlay.getBoundingClientRect();
+    const parent = (overlay.parentElement as HTMLElement).getBoundingClientRect();
+    drag = { px: e.clientX, py: e.clientY, lx: r.left - parent.left, ty: r.top - parent.top };
+    e.preventDefault();
+  });
+  overlay.addEventListener("pointermove", (e) => {
+    if (!drag || !overlay.hasPointerCapture(e.pointerId)) return;
+    overlay.style.left = `${Math.max(0, drag.lx + e.clientX - drag.px)}px`;
+    overlay.style.top = `${Math.max(0, drag.ty + e.clientY - drag.py)}px`;
+  });
+  overlay.addEventListener("pointerup", () => {
+    drag = null;
+  });
+  overlay.addEventListener("dblclick", () => {
+    overlay.style.left = "8px";
+    overlay.style.top = "8px";
+  });
+}
 const tick = (now: number) => {
   acc += Math.min(100, now - last);
   last = now;
@@ -160,25 +195,24 @@ const tick = (now: number) => {
   drawn++;
   drawT += dt;
   if (opts.prof) prof.frame();
-  // Profiler overlay samples + paints every presented frame (unlike the
-  // 2Hz status line below) so the frame graph stays live.
+  // Floating overlay paints every presented frame (unlike the 2Hz status
+  // line below) so the frame graph stays live.
+  const wantOverlay = arcadeFx().profHud || arcadeFx().showFps;
+  overlay.style.display = wantOverlay ? "flex" : "none";
   if (arcadeFx().profHud) {
     profHud.frame(dt);
-    const r = canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+    hudCanvas.style.display = "block";
+    const hasMem = typeof (performance as unknown as { memory?: unknown }).memory !== "undefined";
+    const s = hudScaleFor(canvas.getBoundingClientRect().width);
+    const w = HUD_W * s, h = hudContentH(hasMem) * s;
     if (hudCanvas.width !== w || hudCanvas.height !== h) {
       hudCanvas.width = w;
       hudCanvas.height = h;
     }
-    hudCanvas.style.display = "block";
-    hudCanvas.style.left = `${r.left + window.scrollX}px`;
-    hudCanvas.style.top = `${r.top + window.scrollY}px`;
-    hudCanvas.style.width = `${w}px`;
-    hudCanvas.style.height = `${h}px`;
     const octx = hudCanvas.getContext("2d")!;
-    octx.clearRect(0, 0, w, h);
-    profHud.draw(octx, 6, 6, hudScaleFor(w), gpuRenderStats());
-  } else if (hudCanvas.style.display !== "none") {
+    octx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+    profHud.draw(octx, 0, 0, s, gpuRenderStats());
+  } else {
     hudCanvas.style.display = "none";
   }
   if (++frames % 30 === 0) {
@@ -200,12 +234,7 @@ const tick = (now: number) => {
     ms.textContent = `${name} ${W}x${H} draw ${(drawT / Math.max(1, drawn)).toFixed(1)}ms ${path === "gpu" ? "gpu" : `cpu (${gpuNote()})`} state=${sim.state}${extra}`;
     const showPill = arcadeFx().showFps;
     pill.style.display = showPill ? "block" : "none";
-    if (showPill) {
-      const r = canvas.getBoundingClientRect();
-      pill.style.left = `${r.left + window.scrollX + 8}px`;
-      pill.style.top = `${r.top + window.scrollY + 8}px`;
-      pill.textContent = fpsText;
-    }
+    if (showPill) pill.textContent = fpsText;
     drawT = 0;
     drawn = 0;
   }

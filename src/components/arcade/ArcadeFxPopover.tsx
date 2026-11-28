@@ -8,7 +8,7 @@
 
 import { useState } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, parseArcadeFx, setArcadeFx, DEBUG3D_VIEWS, type ArcadeFx, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, parseArcadeFx, setArcadeFx, DEBUG3D_VIEWS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -34,6 +34,12 @@ const QUALITY: { value: QualityTier; label: string }[] = [
   { value: "high", label: "High" },
 ];
 
+const CRISP: { value: CrispLevel; label: string }[] = [
+  { value: 0, label: "Off" },
+  { value: 2, label: "2×" },
+  { value: 4, label: "4×" },
+];
+
 const DEBUG3D: { value: Debug3dView; label: string }[] = [
   { value: "off", label: "Final" },
   { value: "scene", label: "Scene" },
@@ -54,7 +60,7 @@ export function ArcadeFxPopover() {
     storage.set(FX_KEY, next);
     setFx({ ...next });
   };
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "crisp" | "showFps" | "profHud", hint: string) => (
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "showFps" | "profHud", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -84,7 +90,11 @@ export function ArcadeFxPopover() {
           {row("Bloom", "bloom", "Glow around fires, lamps and crystals")}
           {row("Film grain", "grain", "Faint moving speckle")}
           {row("Weather", "weather", "Rain, snow and drifting ash")}
-          {row("Crisp 3D", "crisp", "2× supersampled low-poly edges")}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-[var(--text-primary)]">Crisp 3D</span>
+            <SegmentedControl ariaLabel="Crisp 3D" size="sm" options={CRISP} value={fx.crisp} onChange={(v) => update({ crisp: v })} />
+            <span className="text-2xs text-[var(--text-tertiary)]">Supersampled low-poly edges (4× is slower)</span>
+          </div>
           {row("FPS overlay", "showFps", "Live frame rate and draw time")}
           {row("Profiler HUD", "profHud", "Pixel frame graph, calls, verts, memory")}
           <div className="flex flex-col gap-1.5">

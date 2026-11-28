@@ -4,10 +4,11 @@ import { Stack, useRouter } from "expo-router";
 import { ICON_APPEARANCE, ICON_CLOSE, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { loadArcadeFx, saveArcadeFx } from "@/games/pixel/arcade-fx";
-import type { ArcadeFx, Debug3dView, QualityTier, VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import type { ArcadeFx, CrispLevel, Debug3dView, QualityTier, VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
+const CRISP: [CrispLevel, string][] = [[0, "Off"], [2, "2×"], [4, "4×"]];
 const GBUFFER_PASSES: [Debug3dView, string][] = [
   ["scene", "Scene (lit)"],
   ["depth", "Depth"],
@@ -70,6 +71,13 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
+            <Stack.Toolbar.Menu inline title="Crisp 3D">
+              {CRISP.map(([c, label]) => (
+                <Stack.Toolbar.MenuAction key={c} isOn={fx.crisp === c} onPress={() => updateFx({ crisp: c })}>
+                  {`Crisp: ${label}`}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
             <Stack.Toolbar.Menu inline title="Effects">
               <Stack.Toolbar.MenuAction isOn={fx.bloom} onPress={() => updateFx({ bloom: !fx.bloom })}>
                 Bloom
@@ -79,9 +87,6 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.weather} onPress={() => updateFx({ weather: !fx.weather })}>
                 Weather
-              </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction isOn={fx.crisp} onPress={() => updateFx({ crisp: !fx.crisp })}>
-                Crisp 3D
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.showFps} onPress={() => updateFx({ showFps: !fx.showFps })}>
                 FPS overlay

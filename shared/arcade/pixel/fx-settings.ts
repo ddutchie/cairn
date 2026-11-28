@@ -8,14 +8,16 @@
 
 export type VignetteLevel = "off" | "soft" | "strong";
 export type QualityTier = "low" | "balanced" | "high";
+/** WebGL2 3D supersample factor (0 = native pixels, 2/4 = sharper low-poly). */
+export type CrispLevel = 0 | 2 | 4;
 
 export interface ArcadeFx {
   vignette: VignetteLevel;
   bloom: boolean;
   grain: boolean;
   weather: boolean;
-  /** 2× supersampled WebGL2 3D resolution (smoother edges, sharper low-poly). */
-  crisp: boolean;
+  /** WebGL2 3D supersample factor (0 = native pixels, 2/4 = sharper low-poly). */
+  crisp: CrispLevel;
   /** GPU post-processing quality preset (low = direct+shadows+bloom, balanced = +GTAO+SSR, high = +SSGI+volumetric+dense grass). */
   quality: QualityTier;
   /** Show live FPS and frame-time overlay pill. */
@@ -31,7 +33,7 @@ export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ss
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: false, quality: "high", showFps: false, debug3d: "off", profHud: false };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", showFps: false, debug3d: "off", profHud: false };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -61,7 +63,7 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
     bloom: typeof o.bloom === "boolean" ? o.bloom : DEFAULT_ARCADE_FX.bloom,
     grain: typeof o.grain === "boolean" ? o.grain : DEFAULT_ARCADE_FX.grain,
     weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
-    crisp: typeof o.crisp === "boolean" ? o.crisp : DEFAULT_ARCADE_FX.crisp,
+    crisp: o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : DEFAULT_ARCADE_FX.crisp,
     quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : DEFAULT_ARCADE_FX.quality,
     showFps: typeof o.showFps === "boolean" ? o.showFps : DEFAULT_ARCADE_FX.showFps,
     profHud: typeof o.profHud === "boolean" ? o.profHud : DEFAULT_ARCADE_FX.profHud,
