@@ -7,7 +7,8 @@ import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { Framebuffer3D, makeCam3D, meshFromModel, type Mesh3D } from "@cairn/shared/arcade/pixel/raster3d";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
-import { foeModel, heroModel, type FoeKind, type HeroClass } from "@cairn/shared/arcade/little-fire/models";
+import { foeModel, getForestMeshes, heroModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "@cairn/shared/arcade/little-fire/models";
+import { getFlora } from "@cairn/shared/arcade/little-fire/flora";
 
 function crcTable(): Uint32Array {
   const t = new Uint32Array(256);
@@ -75,28 +76,58 @@ function renderMesh(mesh: Mesh3D, yaw: number, W: number, H: number): Uint8Array
   return Uint8Array.from(fb.rgba);
 }
 
-function renderCell(cls: HeroClass, pose: 0 | 1 | 2, yaw: number, W: number, H: number): Uint8Array {
-  return renderMesh(meshFromModel(heroModel(cls, pose), 1.35, 1.35, true), yaw, W, H);
-}
-
-const FOE_SCALE: Record<FoeKind, number> = { imp: 1.25, stalker: 1.35, brute: 1.55, titan: 1.85, bat: 1.3 };
-function renderFoe(kind: FoeKind, yaw: number, W: number, H: number): Uint8Array {
-  const sc = FOE_SCALE[kind];
-  return renderMesh(meshFromModel(foeModel(kind), sc, sc, true), yaw, W, H);
-}
-
 const CELL = 96;
-const classes: HeroClass[] = ["range", "magic", "melee"];
-const foes: FoeKind[] = ["imp", "stalker", "brute", "titan", "bat"];
 // Eye yaw for each column: face-on front, weapon-side profile, back, front 3/4.
 const yaws = [-Math.PI / 2, 0, Math.PI / 2, -Math.PI / 4];
 const cols = yaws.length;
 const mode = process.argv[3] ?? "heroes";
-const rows = mode === "foes" ? foes.length : classes.length;
+const FOE_SCALE: Record<FoeKind, number> = { imp: 1.25, stalker: 1.35, brute: 1.55, titan: 1.85, bat: 1.3 };
+
+interface Job { label: string; mesh: Mesh3D }
+const jobs: Job[] = [];
+if (mode === "foes") {
+  const foes: FoeKind[] = ["imp", "stalker", "brute", "titan", "bat"];
+  for (const kind of foes) {
+    const sc = FOE_SCALE[kind];
+    jobs.push({ label: kind, mesh: meshFromModel(foeModel(kind), sc, sc, true) });
+  }
+} else if (mode === "folk") {
+  const npcAccents: Record<NpcRole, string> = {
+    smith: "#ff9e44", wayfarer: "#a8e05f", keeper: "#ffb347", mystic: "#2ee6c8", peddler: "#c98bff",
+  };
+  for (const role of Object.keys(npcAccents) as NpcRole[]) {
+    jobs.push({ label: role, mesh: meshFromModel(npcModel(role, npcAccents[role]), 1.35, 1.35, true) });
+  }
+  jobs.push({ label: "penguin", mesh: meshFromModel(penguinModel(), 1.1, 1.1, true) });
+} else if (mode === "trees") {
+  const forest = getForestMeshes();
+  forest.oakTrees.forEach((mesh, i) => jobs.push({ label: `oak${i}`, mesh }));
+  forest.birchTrees.forEach((mesh, i) => jobs.push({ label: `birch${i}`, mesh }));
+  jobs.push({ label: "stump", mesh: forest.stump });
+  jobs.push({ label: "sapling", mesh: forest.sapling });
+  const flora = getFlora();
+  flora.pine.forEach((mesh, i) => jobs.push({ label: `pine${i}`, mesh }));
+  flora.broadleaf.forEach((mesh, i) => jobs.push({ label: `broadleaf${i}`, mesh }));
+  flora.willow.forEach((mesh, i) => jobs.push({ label: `willow${i}`, mesh }));
+  flora.charred.forEach((mesh, i) => jobs.push({ label: `charred${i}`, mesh }));
+  forest.rocks.forEach((mesh, i) => jobs.push({ label: `boulder${i}`, mesh }));
+  forest.flowers.forEach((mesh, i) => jobs.push({ label: `flowers${i}`, mesh }));
+  jobs.push({ label: "cavern-arch", mesh: forest.cavernArch });
+  jobs.push({ label: "crystals", mesh: forest.crystalCluster });
+  jobs.push({ label: "crag", mesh: forest.amberCrag });
+  jobs.push({ label: "ruin", mesh: forest.ruinPillar });
+  jobs.push({ label: "runestone", mesh: forest.runestone });
+} else {
+  const classes: HeroClass[] = ["range", "magic", "melee"];
+  for (const cls of classes) {
+    jobs.push({ label: cls, mesh: meshFromModel(heroModel(cls, 0), 1.35, 1.35, true) });
+  }
+}
+const rows = jobs.length;
 const sheet = new Uint8Array(cols * CELL * rows * CELL * 4).fill(12);
 for (let r = 0; r < rows; r++) {
   for (let k = 0; k < yaws.length; k++) {
-    const cell = mode === "foes" ? renderFoe(foes[r], yaws[k], CELL, CELL) : renderCell(classes[r], 0, yaws[k], CELL, CELL);
+    const cell = renderMesh(jobs[r].mesh, yaws[k], CELL, CELL);
     const dx = k * CELL, dy = r * CELL;
     for (let y = 0; y < CELL; y++) {
       sheet.set(cell.subarray(y * CELL * 4, (y + 1) * CELL * 4), (dy + y) * cols * CELL * 4 + dx * 4);
@@ -105,4 +136,4 @@ for (let r = 0; r < rows; r++) {
 }
 const outPath = process.argv[2] ?? "/tmp/heroes.png";
 writeFileSync(outPath, encodePng(cols * CELL, rows * CELL, sheet));
-console.log(`wrote ${outPath} (${cols}x${rows} cells: rows=${mode === "foes" ? "imp/stalker/brute/titan/bat" : "range/magic/melee"}, cols=front/profile/back/front34)`);
+console.log(`wrote ${outPath} (${cols}x${rows} cells: rows=${jobs.map((j) => j.label).join("/")}, cols=front/profile/back/front34)`);

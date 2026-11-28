@@ -260,7 +260,8 @@ export function foeModel(kind: FoeKind): Model {
           if (z < 7) return dx + dy <= 3 ? (z % 2 ? "#2d1f44" : "#3f2b5e") : null;
           if (z < 10) {
             if (dx > 2 || dy > 2) return null;
-            if (z === 8 && y === 2 && dx === 1) return "#ff4d6d";
+            // Big hot-pink gaze: two voxels tall so it reads at night distance.
+            if ((z === 8 || z === 9) && y === 2 && dx === 1) return "#ff6b8a";
             return "#241838";
           }
           // Horns
