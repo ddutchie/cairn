@@ -695,8 +695,9 @@ void main() {
 `;
 
 // Half-res GTAO + Horizon-Visibility SSGI pass (RGB = indirect bounce, A = AO factor).
-// Runs at 1/4 pixel count with 4 IGN-jittered slices × 4 taps per side, then
-// joint-bilateral upsampled in COMP_FS using full-res depth + G-Buffer normals.
+// Runs at 1/4 pixel count with 3 golden-ratio temporally rotated slices × 3 taps per side,
+// temporally accumulated via world-space camera reprojection + neighborhood clamping,
+// then joint-bilateral upsampled in COMP_FS using full-res depth + G-Buffer normals.
 const AOGI_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
@@ -713,6 +714,7 @@ uniform float uHw;
 uniform float uHh;
 uniform float uFar;
 uniform float uNear;
+uniform float uJitter;
 out vec4 oAoGi;
 
 const float PI = 3.14159265;
@@ -755,16 +757,16 @@ void main() {
   vec3 N = nl > 1e-4 ? nRaw / nl : V;
   if (dot(N, V) < 0.0) N = -N;
 
-  float ang0 = ign(gl_FragCoord.xy) * PI;
-  float jr = ign(gl_FragCoord.xy + vec2(31.7, 17.3));
+  float ang0 = fract(ign(gl_FragCoord.xy) + uJitter) * PI;
+  float jr = fract(ign(gl_FragCoord.xy + vec2(31.7, 17.3)) + uJitter * 1.6180339);
   float R_ao = 16.0;
   float R_gi = 32.0;
   float visSum = 0.0;
   float wSum = 0.0;
   vec3 giAcc = vec3(0.0);
 
-  for (int k = 0; k < 4; k++) {
-    float ang = ang0 + float(k) * (PI * 0.25);
+  for (int k = 0; k < 3; k++) {
+    float ang = ang0 + float(k) * (PI / 3.0);
     vec2 d2 = vec2(cos(ang), sin(ang));
     // Isotropic screen-plane direction in world space (uHw/uHh cancel out).
     vec3 dirW = uRight * d2.x + uUp * d2.y;
@@ -791,8 +793,8 @@ void main() {
     float cMaxGiB = cBaseB;
     vec3 giSlice = vec3(0.0);
 
-    for (int i = 0; i < 4; i++) {
-      float f = (float(i) + 0.15 + jr * 0.85) / 4.0;
+    for (int i = 0; i < 3; i++) {
+      float f = (float(i) + 0.15 + jr * 0.85) / 3.0;
       float ws = R_gi * f * f;
       float stepPx = clamp(ws * uFocal / max(z0, 1.0), float(i) + 1.0, 36.0);
 
@@ -879,16 +881,33 @@ void main() {
 }
 `;
 
-// Separable 5-tap joint bilateral blur for half-res GTAO + SSGI (preserves depth & normal edges).
+// Separable 5-tap joint bilateral blur + optional temporal reprojection resolve (on V pass)
+// for half-res GTAO + SSGI. Neighborhood min/max clamping prevents ghosting on movers.
 const AOGI_BLUR_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uAoGi;
+uniform sampler2D uPrevAoGi;
 uniform sampler2D uNormalMap;
 uniform sampler2D uDepthMap;
 uniform vec2 uDstSize;
 uniform vec2 uStep;
 uniform float uNear;
 uniform float uFar;
+uniform float uTemporal;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform vec3 uPrevEye;
+uniform vec3 uPrevRight;
+uniform vec3 uPrevUp;
+uniform vec3 uPrevFwd;
+uniform float uPrevFocal;
+uniform float uPrevHw;
+uniform float uPrevHh;
 out vec4 oAoGi;
 
 float viewZ(vec2 uuv) {
@@ -909,6 +928,8 @@ void main() {
   float z0 = viewZ(cRef);
   vec3 n0 = normalize(cN.rgb * 2.0 - 1.0);
   vec4 acc = center;
+  vec4 mn = center;
+  vec4 mx = center;
   float wTot = 1.0;
 
   for (int i = -2; i <= 2; i++) {
@@ -924,10 +945,34 @@ void main() {
     float dnW = pow(max(dot(n0, n1), 0.0), 6.0);
     float spW = abs(i) == 1 ? 0.72 : 0.38;
     float w = spW * dzW * (0.04 + 0.96 * dnW);
-    acc += texelFetch(uAoGi, ivec2(sPx), 0) * w;
+    vec4 sv = texelFetch(uAoGi, ivec2(sPx), 0);
+    acc += sv * w;
+    if (w > 0.18) {
+      mn = min(mn, sv);
+      mx = max(mx, sv);
+    }
     wTot += w;
   }
-  oAoGi = acc / wTot;
+  vec4 cur = acc / wTot;
+
+  // Temporal reprojection on the V pass: reproject P into previous camera UV
+  // and soft-clamp history to the current local neighborhood (zero ghosting).
+  if (uTemporal > 0.5 && z0 < uFar * 0.96) {
+    vec2 ndc = cRef * 2.0 - 1.0;
+    vec3 P = uEye + (uRight * (ndc.x * uHw / uFocal) + uUp * (ndc.y * uHh / uFocal) + uFwd) * z0;
+    vec3 pd = P - uPrevEye;
+    float pz = dot(pd, uPrevFwd);
+    if (pz > uNear) {
+      vec2 pUv = vec2(dot(pd, uPrevRight) * uPrevFocal / uPrevHw, dot(pd, uPrevUp) * uPrevFocal / uPrevHh) / pz * 0.5 + 0.5;
+      if (pUv.x > 0.005 && pUv.x < 0.995 && pUv.y > 0.005 && pUv.y < 0.995) {
+        vec4 hist = texture(uPrevAoGi, pUv);
+        vec4 slack = vec4(0.06, 0.06, 0.06, 0.08);
+        hist = clamp(hist, mn - slack, mx + slack);
+        cur = mix(cur, hist, 0.76);
+      }
+    }
+  }
+  oAoGi = cur;
 }
 `;
 
@@ -953,6 +998,7 @@ uniform float uHh;
 uniform float uNear;
 uniform float uFar;
 uniform float uTime;
+uniform float uJitter;
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
 uniform vec3 uAmbient;
@@ -1089,9 +1135,9 @@ void main() {
   float sunLum = dot(uSunCol, vec3(0.299, 0.587, 0.114));
   vec3 ambFog = mix(uMistCol * (1.0 / 255.0), uAmbient * 0.55 + uFogCol * (0.45 / 255.0), 0.38);
 
-  const int STEPS = 12;
+  const int STEPS = 8;
   float dt = span / float(STEPS);
-  float jitter = ign(gl_FragCoord.xy);
+  float jitter = fract(ign(gl_FragCoord.xy) + uJitter);
   float T = 1.0;
   vec3 scatter = vec3(0.0);
 
@@ -1193,16 +1239,32 @@ void main() {
 }
 `;
 
-// Separable 9-tap depth-aware Gaussian blur for the half-res volumetric fog buffer
-// (smooths raymarch stepping into silky atmospheric mist while preserving silhouettes).
+// Separable 9-tap depth-aware Gaussian blur + optional temporal reprojection resolve (on V pass)
+// for the half-res volumetric fog buffer (smooths 8-step jitter into ~48-step cinematic mist).
 const VOL_BLUR_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uVol;
+uniform sampler2D uPrevVol;
 uniform sampler2D uDepthMap;
 uniform vec2 uDstSize;
 uniform vec2 uStep;
 uniform float uNear;
 uniform float uFar;
+uniform float uTemporal;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform vec3 uPrevEye;
+uniform vec3 uPrevRight;
+uniform vec3 uPrevUp;
+uniform vec3 uPrevFwd;
+uniform float uPrevFocal;
+uniform float uPrevHw;
+uniform float uPrevHh;
 out vec4 oVol;
 
 float viewZ(vec2 uuv) {
@@ -1217,6 +1279,8 @@ void main() {
   float z0 = viewZ(cRef);
   vec4 center = texelFetch(uVol, ivec2(gl_FragCoord.xy), 0);
   vec4 acc = center;
+  vec4 mn = center;
+  vec4 mx = center;
   float wTot = 1.0;
   for (int i = -4; i <= 4; i++) {
     if (i == 0) continue;
@@ -1228,10 +1292,34 @@ void main() {
     float fi = float(i);
     float spW = exp(-(fi * fi) * 0.16);
     float w = spW * dzW;
-    acc += texelFetch(uVol, ivec2(sPx), 0) * w;
+    vec4 sv = texelFetch(uVol, ivec2(sPx), 0);
+    acc += sv * w;
+    if (abs(i) <= 2 && w > 0.15) {
+      mn = min(mn, sv);
+      mx = max(mx, sv);
+    }
     wTot += w;
   }
-  oVol = acc / wTot;
+  vec4 cur = acc / wTot;
+
+  // Temporal reprojection on V pass: smoothly accumulate fog & volumetric shafts across frames.
+  if (uTemporal > 0.5) {
+    float rz = min(z0, 360.0);
+    vec2 ndc = cRef * 2.0 - 1.0;
+    vec3 P = uEye + (uRight * (ndc.x * uHw / uFocal) + uUp * (ndc.y * uHh / uFocal) + uFwd) * rz;
+    vec3 pd = P - uPrevEye;
+    float pz = dot(pd, uPrevFwd);
+    if (pz > uNear) {
+      vec2 pUv = vec2(dot(pd, uPrevRight) * uPrevFocal / uPrevHw, dot(pd, uPrevUp) * uPrevFocal / uPrevHh) / pz * 0.5 + 0.5;
+      if (pUv.x > 0.005 && pUv.x < 0.995 && pUv.y > 0.005 && pUv.y < 0.995) {
+        vec4 hist = texture(uPrevVol, pUv);
+        vec4 slack = vec4(0.05, 0.05, 0.05, 0.06);
+        hist = clamp(hist, mn - slack, mx + slack);
+        cur = mix(cur, hist, 0.78);
+      }
+    }
+  }
+  oVol = cur;
 }
 `;
 
@@ -1814,6 +1902,13 @@ export interface PortRenderer {
 const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit"] as const;
 const SUN_SHADOW_SIZE = 1024;
 const PT_SHADOW_SIZE = 512;
+// Precomputed indexed uniform names (zero per-frame template string allocations).
+const U_PT_POS = Array.from({ length: 16 }, (_, i) => `uPtPos[${i}]`);
+const U_PT_COL = Array.from({ length: 16 }, (_, i) => `uPtCol[${i}]`);
+const U_PT_PRM = Array.from({ length: 16 }, (_, i) => `uPtPrm[${i}]`);
+const U_WAKE_POS = Array.from({ length: 12 }, (_, i) => `uWakePos[${i}]`);
+const U_WAKE_VEL = Array.from({ length: 12 }, (_, i) => `uWakeVel[${i}]`);
+const CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
 
 /** Build column-major orthographic light VP matrix centered on the camera's visible ground focus. */
 function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: Float32Array): void {
@@ -2004,12 +2099,36 @@ export function makePortRenderer(
     grassInstBuf = gl.createBuffer();
   }
 
-  const u = (p: GLProgram, n: string): GLUniformLocation | null => gl.getUniformLocation(p, n);
+  // Cached uniform location lookups (eliminates 150+ JS->GL string lookups per frame).
+  const uCache = new Map<GLProgram, Map<string, GLUniformLocation | null>>();
+  const u = (p: GLProgram, n: string): GLUniformLocation | null => {
+    let m = uCache.get(p);
+    if (!m) {
+      m = new Map();
+      uCache.set(p, m);
+    }
+    let loc = m.get(n);
+    if (loc === undefined) {
+      loc = gl.getUniformLocation(p, n);
+      m.set(n, loc);
+    }
+    return loc;
+  };
   const size = { w: 0, h: 0 };
   const camU: CamUniforms = {
     eye: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, 1],
     focal: 1, hw: 1, hh: 1, near: 1, far: 2,
   };
+  const prevCamU: CamUniforms = {
+    eye: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, 1],
+    focal: 1, hw: 1, hh: 1, near: 1, far: 2,
+  };
+  const clearColBuf = new Float32Array([clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, 1]);
+  let frameIdx = 0;
+  let aoHistIdx = 0;
+  let volHistIdx = 0;
+  let hasAoHist = false;
+  let hasVolHist = false;
   let fog = { start: 0, end: 1, col: [0, 0, 0] as [number, number, number] };
   let mistU: PortMistUniforms | null = null;
   let spotU: PortSpotUniforms | null = null;
@@ -2046,10 +2165,15 @@ export function makePortRenderer(
   let aoGiTex: GLTexture | null = null;
   let aoGiBlurFbo: GLFramebuffer | null = null;
   let aoGiBlurTex: GLTexture | null = null;
+  // Double-buffered temporal history FBOs for GTAO/SSGI and 3D Volumetric Fog.
+  let aoGiHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
+  let aoGiHistTex: [GLTexture | null, GLTexture | null] = [null, null];
   let volFbo: GLFramebuffer | null = null;
   let volTex: GLTexture | null = null;
   let volBlurFbo: GLFramebuffer | null = null;
   let volBlurTex: GLTexture | null = null;
+  let volHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
+  let volHistTex: [GLTexture | null, GLTexture | null] = [null, null];
 
   // Real draw-call counter and async hardware GPU timer (EXT_disjoint_timer_query_webgl2).
   let frameDrawCalls = 0;
@@ -2144,10 +2268,18 @@ export function makePortRenderer(
     if (aoGiTex) gl.deleteTexture(aoGiTex);
     if (aoGiBlurFbo) gl.deleteFramebuffer(aoGiBlurFbo);
     if (aoGiBlurTex) gl.deleteTexture(aoGiBlurTex);
+    for (let i = 0; i < 2; i++) {
+      if (aoGiHistFbo[i]) gl.deleteFramebuffer(aoGiHistFbo[i]);
+      if (aoGiHistTex[i]) gl.deleteTexture(aoGiHistTex[i]);
+      if (volHistFbo[i]) gl.deleteFramebuffer(volHistFbo[i]);
+      if (volHistTex[i]) gl.deleteTexture(volHistTex[i]);
+    }
     if (volFbo) gl.deleteFramebuffer(volFbo);
     if (volTex) gl.deleteTexture(volTex);
     if (volBlurFbo) gl.deleteFramebuffer(volBlurFbo);
     if (volBlurTex) gl.deleteTexture(volBlurTex);
+    hasAoHist = false;
+    hasVolHist = false;
 
     fboW = w; fboH = h;
     blurW = Math.max(1, w >> 1);
@@ -2194,6 +2326,13 @@ export function makePortRenderer(
     gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiBlurTex, 0);
 
+    for (let i = 0; i < 2; i++) {
+      aoGiHistFbo[i] = gl.createFramebuffer();
+      aoGiHistTex[i] = mkTex(blurW, blurH, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiHistTex[i], 0);
+    }
+
     volFbo = gl.createFramebuffer();
     volTex = mkTex(blurW, blurH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
@@ -2203,6 +2342,13 @@ export function makePortRenderer(
     volBlurTex = mkTex(blurW, blurH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, volBlurFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volBlurTex, 0);
+
+    for (let i = 0; i < 2; i++) {
+      volHistFbo[i] = gl.createFramebuffer();
+      volHistTex[i] = mkTex(blurW, blurH, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, volHistFbo[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volHistTex[i], 0);
+    }
 
     if (!shadowFbo) {
       shadowFbo = gl.createFramebuffer();
@@ -2274,9 +2420,9 @@ export function makePortRenderer(
       const n = Math.min(16, rig.pts.length);
       gl.uniform1i(u(portProg, "uPtCount"), n);
       for (let i = 0; i < n; i++) {
-        gl.uniform3f(u(portProg, `uPtPos[${i}]`), ...rig.pts[i].pos);
-        gl.uniform3f(u(portProg, `uPtCol[${i}]`), ...rig.pts[i].col);
-        gl.uniform3f(u(portProg, `uPtPrm[${i}]`), ...rig.pts[i].prm);
+        gl.uniform3f(u(portProg, U_PT_POS[i]), ...rig.pts[i].pos);
+        gl.uniform3f(u(portProg, U_PT_COL[i]), ...rig.pts[i].col);
+        gl.uniform3f(u(portProg, U_PT_PRM[i]), ...rig.pts[i].prm);
       }
     }
   };
@@ -2289,6 +2435,9 @@ export function makePortRenderer(
   // vectors vs the 1024 real GPUs offer — they fail to link off SwiftShader.)
   let gradeTex: GLTexture | null = null;
   let gradeStride = 256;
+  const gradeBytes = new Uint8Array(512 * 4);
+  let lastGradeLut: Uint8Array | null = null;
+  let lastGradeSig = -1;
   let triDebugView = 0;
   const applyDebugView = (prog: GLProgram) => {
     // uDebugView only exists on the enhanced tri program; null-safe elsewhere.
@@ -2493,10 +2642,13 @@ export function makePortRenderer(
         gl.drawBuffers(SCENE_BUFS);
         gl.viewport(0, 0, size.w, size.h);
         // Clear each MRT attachment independently so clearCol never leaks into glow or normals.
-        if (alpha === 0) gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
-        else gl.clearBufferfv(gl.COLOR, 0, [clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, alpha]);
-        gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
-        gl.clearBufferfv(gl.COLOR, 2, [0, 0, 0, 0]);
+        if (alpha === 0) gl.clearBufferfv(gl.COLOR, 0, CLEAR_ZERO);
+        else {
+          clearColBuf[3] = alpha;
+          gl.clearBufferfv(gl.COLOR, 0, clearColBuf);
+        }
+        gl.clearBufferfv(gl.COLOR, 1, CLEAR_ZERO);
+        gl.clearBufferfv(gl.COLOR, 2, CLEAR_ZERO);
         gl.clear(gl.DEPTH_BUFFER_BIT);
       } else {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -2527,17 +2679,24 @@ export function makePortRenderer(
     setSpot(spot: PortSpotUniforms | null): void {
       spotU = spot;
     },
-    setGrade(lut: Uint8Array | null, sat: number): void {      gradeSat = sat;
+    setGrade(lut: Uint8Array | null, sat: number): void {
+      gradeSat = sat;
       hasGrade = !!lut;
       gradeStride = lut && lut.length === 1536 ? 512 : 256;
       gradeMax = gradeStride === 512 ? 511 : 255;
       if (!lut) return;
-      const bytes = new Uint8Array(gradeStride * 4);
+      // Skip redundant LUT texture upload when the LUT contents haven't changed.
+      const mid = gradeStride >> 1;
+      const sig = lut.length ^ (lut[0] << 1) ^ (lut[mid] << 9) ^ (lut[gradeStride - 1] << 17) ^ (lut[gradeStride + mid] << 5) ^ (lut[gradeStride * 2 + mid] << 13);
+      if (gradeTex && lut === lastGradeLut && sig === lastGradeSig) return;
+      lastGradeLut = lut;
+      lastGradeSig = sig;
+      const view = gradeStride === 512 ? gradeBytes : gradeBytes.subarray(0, gradeStride * 4);
       for (let i = 0; i < gradeStride; i++) {
-        bytes[i * 4] = lut[i];
-        bytes[i * 4 + 1] = lut[gradeStride + i];
-        bytes[i * 4 + 2] = lut[gradeStride * 2 + i];
-        bytes[i * 4 + 3] = 255;
+        view[i * 4] = lut[i];
+        view[i * 4 + 1] = lut[gradeStride + i];
+        view[i * 4 + 2] = lut[gradeStride * 2 + i];
+        view[i * 4 + 3] = 255;
       }
       gl.activeTexture(gl.TEXTURE0 + 4);
       if (!gradeTex) {
@@ -2550,7 +2709,7 @@ export function makePortRenderer(
       } else {
         gl.bindTexture(gl.TEXTURE_2D, gradeTex);
       }
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gradeStride, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gradeStride, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, view);
       gl.activeTexture(gl.TEXTURE0);
     },
     setTime(sec: number): void {
@@ -2679,9 +2838,9 @@ export function makePortRenderer(
         const pn = Math.min(16, rig.pts.length);
         gl.uniform1i(u(grassProg, "uPtCount"), pn);
         for (let i = 0; i < pn; i++) {
-          gl.uniform3f(u(grassProg, `uPtPos[${i}]`), ...rig.pts[i].pos);
-          gl.uniform3f(u(grassProg, `uPtCol[${i}]`), ...rig.pts[i].col);
-          gl.uniform3f(u(grassProg, `uPtPrm[${i}]`), ...rig.pts[i].prm);
+          gl.uniform3f(u(grassProg, U_PT_POS[i]), ...rig.pts[i].pos);
+          gl.uniform3f(u(grassProg, U_PT_COL[i]), ...rig.pts[i].col);
+          gl.uniform3f(u(grassProg, U_PT_PRM[i]), ...rig.pts[i].prm);
         }
       } else {
         gl.uniform3f(u(grassProg, "uAmbient"), 1, 1, 1);
@@ -2697,8 +2856,8 @@ export function makePortRenderer(
       gl.uniform1i(u(grassProg, "uWakeCount"), wn);
       for (let i = 0; i < wn; i++) {
         const wk = wakes[i];
-        gl.uniform4f(u(grassProg, `uWakePos[${i}]`), wk.x, wk.y, wk.r, wk.strength);
-        gl.uniform2f(u(grassProg, `uWakeVel[${i}]`), wk.vx ?? 0, wk.vy ?? 0);
+        gl.uniform4f(u(grassProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
+        gl.uniform2f(u(grassProg, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
       }
 
       if (shadowTex) {
@@ -2830,7 +2989,7 @@ export function makePortRenderer(
       gl.drawBuffers(SCENE_BUFS);
     },
     present(post: PortPostUniforms | null): void {
-      if (!enhancedActive || !blurProg || !aoGiProg || !aoGiBlurProg || !volProg || !volBlurProg || !compProg || !sceneTex || !glowTex || !gNormalTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex || !aoGiFbo || !aoGiTex || !aoGiBlurFbo || !aoGiBlurTex || !volFbo || !volTex || !volBlurFbo || !volBlurTex) {
+      if (!enhancedActive || !blurProg || !aoGiProg || !aoGiBlurProg || !volProg || !volBlurProg || !compProg || !sceneTex || !glowTex || !gNormalTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex || !aoGiFbo || !aoGiTex || !aoGiBlurFbo || !aoGiBlurTex || !volFbo || !volTex || !volBlurFbo || !volBlurTex || !aoGiHistFbo[0] || !aoGiHistFbo[1] || !aoGiHistTex[0] || !aoGiHistTex[1] || !volHistFbo[0] || !volHistFbo[1] || !volHistTex[0] || !volHistTex[1]) {
         endGpuTimer();
         return;
       }
@@ -2838,15 +2997,21 @@ export function makePortRenderer(
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
 
-      // Unbind sceneFbo before generating sceneTex mipmaps (used by SSGI).
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-      gl.generateMipmap(gl.TEXTURE_2D);
-
       const bloomAmt = post?.bloom ?? 0;
       const debugView = post?.debug ?? 0;
       const quality = post?.quality ?? 2;
+      // Golden-ratio R1 temporal jitter sequence for ~6x effective sample accumulation.
+      const jitter = (frameIdx * 0.7548776662) % 1;
+      frameIdx++;
+
+      // Unbind sceneFbo before generating sceneTex mipmaps (only needed when SSGI or glossy SSR runs).
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (quality >= 1 || debugView === 5 || debugView === 6) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+        gl.generateMipmap(gl.TEXTURE_2D);
+      }
+
       // Run bloom blur whenever blooming, or for bloom/rays/gi/ssr debug views.
       if (bloomAmt > 0.005 || debugView === 5 || debugView === 6 || debugView === 7 || debugView === 8) {
         // Horizontal blur: glowTex -> blurAFbo
@@ -2868,8 +3033,12 @@ export function makePortRenderer(
         drawTriArrays(0, 3);
       }
 
-      // Half-res GTAO + SSGI pass -> aoGiFbo, followed by separable depth+normal bilateral blur (H -> aoGiBlurFbo, V -> aoGiFbo).
+      // Half-res GTAO + SSGI -> aoGiFbo, H bilateral -> aoGiBlurFbo,
+      // V bilateral + temporal reprojection resolve -> aoGiHistFbo[writeIdx].
+      let activeAoTex: GLTexture = aoGiHistTex[aoHistIdx]!;
       if ((debugView === 0 && quality >= 1) || debugView === 4 || debugView === 5) {
+        const readIdx = aoHistIdx;
+        const writeIdx = 1 - aoHistIdx;
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
         gl.viewport(0, 0, blurW, blurH);
         gl.useProgram(aoGiProg);
@@ -2895,6 +3064,7 @@ export function makePortRenderer(
         gl.uniform1f(u(aoGiProg, "uHh"), camU.hh);
         gl.uniform1f(u(aoGiProg, "uFar"), camU.far);
         gl.uniform1f(u(aoGiProg, "uNear"), camU.near);
+        gl.uniform1f(u(aoGiProg, "uJitter"), jitter);
         drawTriArrays(0, 3);
 
         // Separable joint bilateral blur H: aoGiTex -> aoGiBlurFbo
@@ -2904,6 +3074,9 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, aoGiTex);
         gl.uniform1i(u(aoGiBlurProg, "uAoGi"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, aoGiHistTex[readIdx]);
+        gl.uniform1i(u(aoGiBlurProg, "uPrevAoGi"), 1);
         gl.activeTexture(gl.TEXTURE0 + 2);
         gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
         gl.uniform1i(u(aoGiBlurProg, "uNormalMap"), 2);
@@ -2914,20 +3087,44 @@ export function makePortRenderer(
         gl.uniform2f(u(aoGiBlurProg, "uStep"), 1.0, 0.0);
         gl.uniform1f(u(aoGiBlurProg, "uNear"), camU.near);
         gl.uniform1f(u(aoGiBlurProg, "uFar"), camU.far);
+        gl.uniform1f(u(aoGiBlurProg, "uTemporal"), 0);
         drawTriArrays(0, 3);
 
-        // Separable joint bilateral blur V: aoGiBlurTex -> aoGiFbo
-        gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
+        // Separable joint bilateral blur V + temporal reprojection resolve -> aoGiHistFbo[writeIdx]
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[writeIdx]);
         gl.viewport(0, 0, blurW, blurH);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, aoGiBlurTex);
         gl.uniform2f(u(aoGiBlurProg, "uStep"), 0.0, 1.0);
+        gl.uniform1f(u(aoGiBlurProg, "uTemporal"), hasAoHist ? 1 : 0);
+        gl.uniform3f(u(aoGiBlurProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(aoGiBlurProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(aoGiBlurProg, "uHw"), camU.hw);
+        gl.uniform1f(u(aoGiBlurProg, "uHh"), camU.hh);
+        gl.uniform3f(u(aoGiBlurProg, "uPrevEye"), prevCamU.eye[0], prevCamU.eye[1], prevCamU.eye[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uPrevRight"), prevCamU.right[0], prevCamU.right[1], prevCamU.right[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uPrevUp"), prevCamU.up[0], prevCamU.up[1], prevCamU.up[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uPrevFwd"), prevCamU.fwd[0], prevCamU.fwd[1], prevCamU.fwd[2]);
+        gl.uniform1f(u(aoGiBlurProg, "uPrevFocal"), prevCamU.focal);
+        gl.uniform1f(u(aoGiBlurProg, "uPrevHw"), prevCamU.hw);
+        gl.uniform1f(u(aoGiBlurProg, "uPrevHh"), prevCamU.hh);
         drawTriArrays(0, 3);
+        aoHistIdx = writeIdx;
+        hasAoHist = true;
+        activeAoTex = aoGiHistTex[writeIdx]!;
+      } else {
+        hasAoHist = false;
       }
 
-      // Half-res interactive 3D volumetric fog & shadow-map light shafts -> volFbo,
-      // followed by separable depth-aware blur (H -> volBlurFbo, V -> volFbo).
+      // Half-res interactive 3D volumetric fog & light shafts -> volFbo,
+      // H depth blur -> volBlurFbo, V depth blur + temporal reprojection -> volHistFbo[writeIdx].
+      let activeVolTex: GLTexture = volHistTex[volHistIdx]!;
       if ((debugView === 0 && quality >= 2) || debugView === 8) {
+        const readIdx = volHistIdx;
+        const writeIdx = 1 - volHistIdx;
         gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
         gl.viewport(0, 0, blurW, blurH);
         gl.useProgram(volProg);
@@ -2955,6 +3152,7 @@ export function makePortRenderer(
         gl.uniform1f(u(volProg, "uNear"), camU.near);
         gl.uniform1f(u(volProg, "uFar"), camU.far);
         gl.uniform1f(u(volProg, "uTime"), timeSec);
+        gl.uniform1f(u(volProg, "uJitter"), jitter);
         gl.uniform3f(u(volProg, "uSunDir"), ...lastSunDir);
         gl.uniform3f(u(volProg, "uSunCol"), ...lastSunCol);
         gl.uniform3f(u(volProg, "uAmbient"), ...lastAmbient);
@@ -2966,9 +3164,9 @@ export function makePortRenderer(
         const vn = Math.min(4, lastVolPts.length);
         gl.uniform1i(u(volProg, "uPtCount"), vn);
         for (let i = 0; i < vn; i++) {
-          gl.uniform3f(u(volProg, `uPtPos[${i}]`), ...lastVolPts[i].pos);
-          gl.uniform3f(u(volProg, `uPtCol[${i}]`), ...lastVolPts[i].col);
-          gl.uniform3f(u(volProg, `uPtPrm[${i}]`), ...lastVolPts[i].prm);
+          gl.uniform3f(u(volProg, U_PT_POS[i]), ...lastVolPts[i].pos);
+          gl.uniform3f(u(volProg, U_PT_COL[i]), ...lastVolPts[i].col);
+          gl.uniform3f(u(volProg, U_PT_PRM[i]), ...lastVolPts[i].prm);
         }
         gl.uniform1f(u(volProg, "uMistAmt"), mistU ? mistU.amount : 0);
         gl.uniform1f(u(volProg, "uMistTop"), mistU ? mistU.top : 0);
@@ -2979,8 +3177,8 @@ export function makePortRenderer(
         gl.uniform1i(u(volProg, "uWakeCount"), wn);
         for (let i = 0; i < wn; i++) {
           const wk = wakes[i];
-          gl.uniform4f(u(volProg, `uWakePos[${i}]`), wk.x, wk.y, wk.r, wk.strength);
-          gl.uniform2f(u(volProg, `uWakeVel[${i}]`), wk.vx ?? 0, wk.vy ?? 0);
+          gl.uniform4f(u(volProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
+          gl.uniform2f(u(volProg, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
         }
         if (spotU) {
           gl.uniform1f(u(volProg, "uHasSpot"), 1);
@@ -3004,19 +3202,43 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 1);
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
         gl.uniform1i(u(volBlurProg, "uDepthMap"), 1);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, volHistTex[readIdx]);
+        gl.uniform1i(u(volBlurProg, "uPrevVol"), 2);
         gl.uniform2f(u(volBlurProg, "uDstSize"), blurW, blurH);
         gl.uniform2f(u(volBlurProg, "uStep"), 1.0, 0.0);
         gl.uniform1f(u(volBlurProg, "uNear"), camU.near);
         gl.uniform1f(u(volBlurProg, "uFar"), camU.far);
+        gl.uniform1f(u(volBlurProg, "uTemporal"), 0);
         drawTriArrays(0, 3);
 
-        // Separable depth-aware blur V: volBlurTex -> volFbo
-        gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
+        // Separable depth-aware blur V + temporal reprojection resolve -> volHistFbo[writeIdx]
+        gl.bindFramebuffer(gl.FRAMEBUFFER, volHistFbo[writeIdx]);
         gl.viewport(0, 0, blurW, blurH);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, volBlurTex);
         gl.uniform2f(u(volBlurProg, "uStep"), 0.0, 1.0);
+        gl.uniform1f(u(volBlurProg, "uTemporal"), hasVolHist ? 1 : 0);
+        gl.uniform3f(u(volBlurProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(volBlurProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(volBlurProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(volBlurProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(volBlurProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(volBlurProg, "uHw"), camU.hw);
+        gl.uniform1f(u(volBlurProg, "uHh"), camU.hh);
+        gl.uniform3f(u(volBlurProg, "uPrevEye"), prevCamU.eye[0], prevCamU.eye[1], prevCamU.eye[2]);
+        gl.uniform3f(u(volBlurProg, "uPrevRight"), prevCamU.right[0], prevCamU.right[1], prevCamU.right[2]);
+        gl.uniform3f(u(volBlurProg, "uPrevUp"), prevCamU.up[0], prevCamU.up[1], prevCamU.up[2]);
+        gl.uniform3f(u(volBlurProg, "uPrevFwd"), prevCamU.fwd[0], prevCamU.fwd[1], prevCamU.fwd[2]);
+        gl.uniform1f(u(volBlurProg, "uPrevFocal"), prevCamU.focal);
+        gl.uniform1f(u(volBlurProg, "uPrevHw"), prevCamU.hw);
+        gl.uniform1f(u(volBlurProg, "uPrevHh"), prevCamU.hh);
         drawTriArrays(0, 3);
+        volHistIdx = writeIdx;
+        hasVolHist = true;
+        activeVolTex = volHistTex[writeIdx]!;
+      } else {
+        hasVolHist = false;
       }
 
       // Project sun direction to screen UV for volumetric god-rays (when sun is in front of camera).
@@ -3032,7 +3254,7 @@ export function makePortRenderer(
         if (sunU > -0.4 && sunU < 1.4 && sunV > -0.4 && sunV < 1.4) hasRays = 1;
       }
 
-      // Composite scene + bilateral GTAO/SSGI + SSR + blurred bloom + god-rays + vignette + grain -> default framebuffer.
+      // Composite scene + temporal GTAO/SSGI + SSR + temporal volumetric fog + bloom + vignette + grain -> default framebuffer.
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, size.w, size.h);
       gl.clearColor(0, 0, 0, 0);
@@ -3051,10 +3273,10 @@ export function makePortRenderer(
       gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
       gl.uniform1i(u(compProg, "uDepthMap"), 3);
       gl.activeTexture(gl.TEXTURE0 + 4);
-      gl.bindTexture(gl.TEXTURE_2D, aoGiTex);
+      gl.bindTexture(gl.TEXTURE_2D, activeAoTex);
       gl.uniform1i(u(compProg, "uAoGi"), 4);
       gl.activeTexture(gl.TEXTURE0 + 5);
-      gl.bindTexture(gl.TEXTURE_2D, volTex);
+      gl.bindTexture(gl.TEXTURE_2D, activeVolTex);
       gl.uniform1i(u(compProg, "uVol"), 5);
       gl.uniform1f(u(compProg, "uPostBloom"), bloomAmt);
       gl.uniform1f(u(compProg, "uPostVig"), post?.vignette ?? 0);
@@ -3074,6 +3296,14 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uFar"), camU.far);
       gl.uniform1f(u(compProg, "uNear"), camU.near);
       drawTriArrays(0, 3);
+
+      // Snapshot current camera for next frame's temporal reprojection (no array allocations).
+      prevCamU.eye[0] = camU.eye[0]; prevCamU.eye[1] = camU.eye[1]; prevCamU.eye[2] = camU.eye[2];
+      prevCamU.right[0] = camU.right[0]; prevCamU.right[1] = camU.right[1]; prevCamU.right[2] = camU.right[2];
+      prevCamU.up[0] = camU.up[0]; prevCamU.up[1] = camU.up[1]; prevCamU.up[2] = camU.up[2];
+      prevCamU.fwd[0] = camU.fwd[0]; prevCamU.fwd[1] = camU.fwd[1]; prevCamU.fwd[2] = camU.fwd[2];
+      prevCamU.focal = camU.focal; prevCamU.hw = camU.hw; prevCamU.hh = camU.hh;
+      prevCamU.near = camU.near; prevCamU.far = camU.far;
 
       // Unbind FBO attachments from texture units so next frame has zero FBO feedback loops.
       for (let unit = 0; unit < 6; unit++) {

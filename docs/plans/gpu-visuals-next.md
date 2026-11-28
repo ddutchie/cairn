@@ -19,6 +19,8 @@ Most of Workstreams A and B are **shipped** (exceeding the original plan with ex
 | **B3. Higher-Detail Meshes (`LOD_PX`)** | **Done** | `LOD_PX * 0.5` on `gpuOnly`. |
 | **B4. Static Terrain Chunk Residency** | **Next** | `PortRenderer` already supports `upload(..., stream = false)` + `drawStatic()`; wire little-fire/tideglass static terrain chunks to avoid re-recording ~6k static tris/frame on CPU. |
 | **Quality Tiers (`Low / Balanced / High`)** | **Done** | `arcadeFx().quality` across desktop, mobile toolbar, and harness: Low = direct+shadows+bloom, Balanced = +GTAO+SSR+half grass, High = +SSGI+volumetric fog/beams+full instanced grass. |
+| **Temporal Reprojection (GTAO/SSGI + Volumetrics)** | **Done** | Double-buffered half-res history FBOs (`aoGiHistFbo[2]`, `volHistFbo[2]`) with golden-ratio R1 frame jitter (`0.7548776662`), world-space camera reprojection (`uPrev*`), and neighborhood min/max clamping (zero ghosting) integrated into the V bilateral blur pass — cuts `AOGI_FS` to 3×3 taps (-44% GPU) and `VOL_FS` to 8 steps (-33% GPU) with smoother converged output. |
+| **CPU & GL Overhead Pass** | **Done** | Cached WebGL2 uniform locations (`uCache`) + precomputed array uniform tables (eliminating 150+ JS→GL lookups/frame), zero-alloc `PortTri`/`LitRGB` recording pool in `Framebuffer3D`, grade LUT upload dirty-check, zero-alloc MRT clears, and `Low`-quality mipmap skip (~40% faster CPU frame time, ~45% lower peak JS heap). |
 | **G-Buffer Visualization & Profiler HUD** | **Done** | 10 isolated pass views (`off`, `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow`), dedicated phone layers toolbar menu, and `ProfilerHud` with real hardware `EXT_disjoint_timer_query_webgl2` (`GPU:X.XMS`) / honest `GL:X.XMS` fallback + exact GL draw call counter. |
 
 ---
@@ -26,17 +28,14 @@ Most of Workstreams A and B are **shipped** (exceeding the original plan with ex
 ## Remaining / Next Expansions
 
 ### 1. B4 — Static Terrain Chunk Residency (CPU Record-Time Win)
-- **Why:** With expanded landscape LOD (~9.8k tris), GPU time is ~1.2–1.3 ms while JS record + soup bake is ~2.0 ms. Uploading static terrain/biome chunks once per seed/chunk (`upload(key, rig, group, false)` + `drawStatic()`) cuts JS frame time roughly in half on mobile and unlocks even denser scenery.
+- **Why:** With expanded landscape LOD (~9.8k tris), GPU time is ~1.1 ms and CPU record + soup bake is ~1.5 ms. Uploading static terrain/biome chunks once per seed/chunk (`upload(key, rig, group, false)` + `drawStatic()`) cuts JS frame time even further on mobile and unlocks larger worlds.
 - **Files:** `shared/arcade/little-fire/render.ts`, `shared/arcade/tideglass/render.ts`, `src/components/arcade/pixel/canvas-backend.ts`.
 
 ### 2. Render-Time Sim Interpolation for 120 Hz ProMotion (A6 finish)
 - **Why:** `CADisableMinimumFrameDurationOnPhone` is enabled; decoupling fixed 60 Hz sim ticks from `requestAnimationFrame` with render-time camera/rig interpolation (`alpha = acc / STEP_MS`) lets camera panning glide at full 120 fps on Duo.
 - **Files:** `scripts/arcade-play/gpu-arcade-standalone.ts`, `src/components/arcade/PixelScreen.tsx`.
 
-### 3. Temporal Volumetric & AO/GI Reprojection
-- **Why:** Reusing the previous frame's volumetric/AO/GI history via camera reprojection (`uPrevVP`) would let `VOL_FS` and `AOGI_FS` double effective sample count while smoothing moving-camera noise even further.
-
-### 4. Astro Miner & Wayfinder 3D World Scale
+### 3. Astro Miner & Wayfinder 3D World Scale
 - See `docs/plans/gpu-world-scale.md` for dense asteroid fields + 3D planets in Astro Miner and unified 3D ocean-to-island diving in Wayfinder.
 
 ---

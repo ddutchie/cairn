@@ -608,6 +608,10 @@ export class Framebuffer3D {
    * yields both the CPU reference image and the GPU soup. Null = off.
    */
   record: PortTri[] | null = null;
+  /** Reusable backing pools for `gpuOnly` recording (zero per-frame PortTri/LitRGB allocations). */
+  private readonly gpuRecordArr: PortTri[] = [];
+  private readonly recordPool: PortTri[] = [];
+  private readonly prePool: LitRGB[] = [];
   /** Last clearSky args while recording (sky pass inputs). */
   recordSky: PortSky | null = null;
   /** Last camera seen while recording (for GPU projection without changing blitFB). */
@@ -685,6 +689,43 @@ export class Framebuffer3D {
     // torches, shrine crystals, voxel bursts) to the GPU emissive channel so
     // they bloom, skip AO darkening, and bounce light in SSGI/SSR.
     // Keep `gpuOnly === false` untouched so the CPU parity oracle stays exact.
+    if (this.gpuOnly && rec === this.gpuRecordArr) {
+      const idx = rec.length;
+      const effEmit = emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
+      let preCopy: LitRGB | null = null;
+      if (pre) {
+        let p = this.prePool[idx];
+        if (!p) {
+          p = { lr: pre.lr, lg: pre.lg, lb: pre.lb, sr: pre.sr, sg: pre.sg, sb: pre.sb };
+          this.prePool[idx] = p;
+        } else {
+          p.lr = pre.lr; p.lg = pre.lg; p.lb = pre.lb;
+          p.sr = pre.sr; p.sg = pre.sg; p.sb = pre.sb;
+        }
+        preCopy = p;
+      }
+      let t = this.recordPool[idx];
+      if (!t) {
+        t = {
+          ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, lights,
+          pre: preCopy, emit: effEmit, spec, shin, sunMul, maxPoints,
+          mist: this.triMist, mistR: this.triMistR, mistG: this.triMistG, mistB: this.triMistB,
+          stipple,
+        };
+        this.recordPool[idx] = t;
+      } else {
+        t.ax = ax; t.ay = ay; t.az = az;
+        t.bx = bx; t.by = by; t.bz = bz;
+        t.cx = cx; t.cy = cy; t.cz = cz;
+        t.r = r; t.g = g; t.b = b;
+        t.lights = lights; t.pre = preCopy;
+        t.emit = effEmit; t.spec = spec; t.shin = shin; t.sunMul = sunMul; t.maxPoints = maxPoints;
+        t.mist = this.triMist; t.mistR = this.triMistR; t.mistG = this.triMistG; t.mistB = this.triMistB;
+        t.stipple = stipple;
+      }
+      rec.push(t);
+      return;
+    }
     const effEmit = this.gpuOnly && emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
     rec.push({
       ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, lights,
@@ -759,7 +800,8 @@ export class Framebuffer3D {
   /** Fill sky-to-horizon vertical gradient and reset 1/Z depth buffer. */
   clearSky(topR: number, topG: number, topB: number, horR: number, horG: number, horB: number, horFrac = 0.45): void {
     if (this.gpuOnly) {
-      this.record = [];
+      this.gpuRecordArr.length = 0;
+      this.record = this.gpuRecordArr;
       this.recordSky = { topR, topG, topB, horR, horG, horB, horFrac, dither: this.dither };
       this.recordCam = null;
       this.gpuPost = null;
