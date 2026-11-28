@@ -395,72 +395,96 @@ export function penguinModel(): Model {
 let cachedRanges: Mesh3D[] | null = null;
 
 /**
- * Distant alpine ranges (ridgeline along local X, ~700 wide): overlapping
- * faceted peaks stitched by high saddles and a foothill mass, with broad
- * snowfields rather than glints, so each reads as one continuous range.
+ * Distant alpine ranges: three distinct archetypes sharing one ridgeline
+ * footprint (~700 wide along local X) so the horizon never reads as triplets —
+ * a broad snow dome massif, a cluster of leaning rock needles, and a
+ * serrated knife-edge ridge — all over a dark forested foothill mass.
+ * (Poly budget assumes the GPU path; the auto-LOD still covers software.)
  */
 export function getMountainRanges(): Mesh3D[] {
   if (cachedRanges) return cachedRanges;
-  cachedRanges = [6101, 6102, 6103].map((seed) => {
-    const rand = mulberry32(seed);
+  const snow: FaceStyle = { c: "#dfe8f2", vary: 0.07 };
+  const rock: FaceStyle = { c: "#1f2733", vary: 0.1 };
+  const forest: FaceStyle = { c: "#2f3a2c", vary: 0.09 };
+  const foothills = (lp: LowPoly, rand: () => number, r: (a: number, b: number) => number): void => {
+    for (let i = 0; i < 6; i++) {
+      const x = -250 + i * 100 + (rand() - 0.5) * 30;
+      lp.column(x, (rand() - 0.5) * 44, -20, r(72, 88), r(58, 74), r(48, 62), 7, forest, { jitter: 0.14 });
+    }
+  };
+  // Broad snow dome massif: a few huge smooth shoulders, minimal rock.
+  const dome = (): Mesh3D => {
+    const rand = mulberry32(6101);
     const lp = new LowPoly(rand, true);
     const r = (a: number, b: number) => a + rand() * (b - a);
-    const rock: FaceStyle = { c: "#3f4a58", vary: 0.09 };
-    // Foothill mass tucked under the ridgeline (inset ends, sunk base).
-    for (let i = 0; i < 7; i++) {
-      const x = -270 + i * 90 + (rand() - 0.5) * 30;
-      lp.column(x, (rand() - 0.5) * 44, -20, r(72, 88), r(58, 74), r(48, 62), 6, rock, { jitter: 0.14 });
+    foothills(lp, rand, r);
+    const domes: [number, number, number][] = [[-160, 190, 0], [30, 235, 10], [200, 175, -10]];
+    for (const [x, h, y] of domes) {
+      lp.column(x, y, 0, r(120, 135), r(28, 40), h, 8, snow, { jitter: 0.08, lean: [r(-14, 14), r(-10, 10)] });
     }
-    // Ridgeline: 6 overlapping rock spires, tallest near the middle, each
-    // wearing a separate snowcap section (explicit geometry, not a normal
-    // trick, so snow sits exactly on the summits from every angle).
-    const n = 6;
+    // A single dark headwall breaks one flank so it is not a snowball.
+    lp.column(-60, 24, 40, 34, 12, 120, 5, rock, { jitter: 0.12, lean: [14, 4] });
+    return lp.build();
+  };
+  // Leaning rock needles: tall thin spires with white summit caps.
+  const needles = (): Mesh3D => {
+    const rand = mulberry32(6102);
+    const lp = new LowPoly(rand, true);
+    const r = (a: number, b: number) => a + rand() * (b - a);
+    foothills(lp, rand, r);
+    for (let i = 0; i < 7; i++) {
+      const x = -270 + (i / 6) * 540 + (rand() - 0.5) * 36;
+      const h = 185 + (i % 2 === 0 ? r(20, 55) : r(-15, 15));
+      const y = (rand() - 0.5) * 44;
+      const lean: [number, number] = [r(-26, 26), r(-14, 14)];
+      lp.column(x, y, 0, r(34, 46), r(6, 12), h, 6, rock, { jitter: 0.12, lean });
+      // Snow summit cap riding the leaning tip (every third spire stays bare rock).
+      if (i % 3 !== 2) {
+        const capBase = h * r(0.72, 0.8);
+        const capH = h - capBase + 14;
+        lp.column(
+          x + (lean[0] * capBase) / h,
+          y + (lean[1] * capBase) / h,
+          capBase,
+          30,
+          5,
+          capH,
+          6,
+          snow,
+          { jitter: 0.08, lean: [(lean[0] * capH) / h, (lean[1] * capH) / h] },
+        );
+      }
+    }
+    return lp.build();
+  };
+  // Serrated knife-edge ridge: many small teeth fused by high snowy saddles.
+  const ridge = (): Mesh3D => {
+    const rand = mulberry32(6103);
+    const lp = new LowPoly(rand, true);
+    const r = (a: number, b: number) => a + rand() * (b - a);
+    foothills(lp, rand, r);
+    const n = 9;
     const xs: number[] = [];
     const hs: number[] = [];
     for (let i = 0; i < n; i++) {
-      const x = -275 + (i / (n - 1)) * 550 + (rand() - 0.5) * 24;
-      const crown = 1 - Math.abs(i - (n - 1) / 2) / ((n - 1) / 2);
-      const h = 165 + crown * 65 + rand() * 30;
-      const y = (rand() - 0.5) * 36;
-      const base = 80 + rand() * 24;
-      const tip = 14 + rand() * 8;
-      const lean: [number, number] = [(rand() - 0.5) * 18, (rand() - 0.5) * 12];
+      const x = -280 + (i / (n - 1)) * 560 + (rand() - 0.5) * 16;
+      const h = 150 + ((i * 37) % 40) + rand() * 14;
       xs.push(x);
       hs.push(h);
-      lp.column(x, y, 0, base, tip, h, 6, { c: "#3f4a58", vary: 0.09 }, { jitter: 0.12, lean });
-      const z0 = h * r(0.6, 0.68) - 8;
-      const rockRAt = (z: number): number => base + (tip - base) * (z / h);
-      const cx = x + (lean[0] * z0) / h, cy = y + (lean[1] * z0) / h;
-      const capH = h + 4 - z0;
-      lp.column(
-        cx,
-        cy,
-        z0,
-        rockRAt(z0) * 1.15,
-        tip * 1.25,
-        capH,
-        6,
-        { c: "#e9eff7", vary: 0.06 },
-        { jitter: 0.08, lean: [(lean[0] * capH) / h, (lean[1] * capH) / h] },
-      );
+      lp.column(x, (rand() - 0.5) * 28, 0, r(52, 64), r(10, 18), h, 6, snow, { jitter: 0.12, lean: [(rand() - 0.5) * 16, (rand() - 0.5) * 10] });
     }
-    // High rock saddles between neighbours so the skyline never drops to the base.
     for (let i = 0; i < n - 1; i++) {
-      const h = Math.min(hs[i], hs[i + 1]) * r(0.65, 0.75);
-      lp.column(
-        (xs[i] + xs[i + 1]) / 2,
-        (rand() - 0.5) * 30,
-        0,
-        r(62, 76),
-        r(28, 40),
-        h,
-        6,
-        { c: "#3f4a58", vary: 0.09 },
-        { jitter: 0.12 },
-      );
+      const h = Math.min(hs[i], hs[i + 1]) * r(0.78, 0.88);
+      lp.column((xs[i] + xs[i + 1]) / 2, (rand() - 0.5) * 24, 0, r(46, 58), r(18, 30), h, 6, snow, { jitter: 0.12 });
+    }
+    // A few dark teeth break the whiteness.
+    for (let i = 0; i < 3; i++) {
+      const x = -180 + i * 170 + rand() * 30;
+      lp.column(x, r(-20, 20), 20, r(16, 24), r(5, 9), r(90, 130), 5, rock, { jitter: 0.12 });
     }
     return lp.build();
-  });
+  };
+  cachedRanges = [dome(), needles(), ridge()];
   return cachedRanges;
 }
 

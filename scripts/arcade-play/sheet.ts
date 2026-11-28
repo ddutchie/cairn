@@ -64,12 +64,12 @@ const RIG = {
   sunR: 0.9, sunG: 0.88, sunB: 0.85, points: [],
 };
 
-function renderMesh(mesh: Mesh3D, yaw: number, W: number, H: number): Uint8Array {
+function renderMesh(mesh: Mesh3D, yaw: number, W: number, H: number, pitch = 0.38, tzK = 1): Uint8Array {
   const fb = new Framebuffer3D(W, H);
   const dist = Math.max(60, mesh.rad * 3.4);
-  const cp = Math.cos(0.38), sp = Math.sin(0.38);
-  const eye = { x: Math.cos(yaw) * dist * cp, y: Math.sin(yaw) * dist * cp, z: mesh.cz + dist * sp };
-  const cam = makeCam3D(eye, { x: 0, y: 0, z: mesh.cz }, fb.w, fb.h, 42, 4, 2000);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const eye = { x: Math.cos(yaw) * dist * cp, y: Math.sin(yaw) * dist * cp, z: mesh.cz * tzK + dist * sp };
+  const cam = makeCam3D(eye, { x: 0, y: 0, z: mesh.cz * tzK }, fb.w, fb.h, 42, 4, 2000);
   fb.setLights(RIG);
   fb.clearSky(10, 14, 24, 30, 40, 58, 0.4);
   fb.drawMesh(cam, mesh, 0, 0, 0, 0, 1, 1);
@@ -126,10 +126,15 @@ if (mode === "foes") {
   }
 }
 const rows = jobs.length;
+// Wide flat ranges read correctly only from the low grazing angle the game
+// uses; everything else suits the default 3/4 aerial orbit.
+const lowAngle = mode === "ranges";
+const pitch = lowAngle ? 0.1 : 0.38;
+const tzK = lowAngle ? 0.45 : 1;
 const sheet = new Uint8Array(cols * CELL * rows * CELL * 4).fill(12);
 for (let r = 0; r < rows; r++) {
   for (let k = 0; k < yaws.length; k++) {
-    const cell = renderMesh(jobs[r].mesh, yaws[k], CELL, CELL);
+    const cell = renderMesh(jobs[r].mesh, yaws[k], CELL, CELL, pitch, tzK);
     const dx = k * CELL, dy = r * CELL;
     for (let y = 0; y < CELL; y++) {
       sheet.set(cell.subarray(y * CELL * 4, (y + 1) * CELL * 4), (dy + y) * cols * CELL * 4 + dx * 4);
