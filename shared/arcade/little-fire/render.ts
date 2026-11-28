@@ -685,6 +685,45 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const hSkyR = horSky[0], hSkyG = horSky[1], hSkyB = horSky[2];
     const wt = s.calm ? 0 : s.t * 0.08;
     const bakeData = baked.data, bakeCorner = baked.corner, bakePuddles = baked.puddles;
+    const salt = (s.seed >>> 0) % 9973;
+    const cellCol = { r: 75, g: 93, b: 59, ao: 1 };
+    const sampleCell = (mx: number, my: number, bi: number, z00: number, z10: number, z01: number, z11: number, step: number): void => {
+      if (bi >= 0) {
+        const o = bi * 4;
+        cellCol.r = bakeData[o];
+        cellCol.g = bakeData[o + 1];
+        cellCol.b = bakeData[o + 2];
+        cellCol.ao = bakeData[o + 3];
+        return;
+      }
+      // Outside ±BAKE_R: clamp to the exact rim cell (eliminating the stark green seam) and
+      // blend seamlessly into faceted alpine snow & mountain rock as the outer peaks rise.
+      const cmx = clamp(mx, -BAKE_R + 1, BAKE_R - 1);
+      const cmy = clamp(my, -BAKE_R + 1, BAKE_R - 1);
+      const cbi = bakeIndex(cmx, cmy);
+      let br = 204, bg = 213, bb = 204, ao = 1;
+      if (cbi >= 0) {
+        const o = cbi * 4;
+        br = bakeData[o]; bg = bakeData[o + 1]; bb = bakeData[o + 2]; ao = bakeData[o + 3];
+      }
+      const zMean = (z00 + z10 + z01 + z11) * 0.25;
+      const slope = (Math.abs(z10 - z00) + Math.abs(z01 - z00)) / (2 * step);
+      const outU = clamp((Math.max(Math.abs(mx), Math.abs(my)) - BAKE_R) / 180, 0, 1);
+      const snowK = clamp((zMean - 14) / 12, 0, 1);
+      const rockK = clamp((slope - 0.28) / 0.35, 0, 0.85);
+      // Target alpine palette: cool mountain snow on ridges, weathered slate on steep canyon walls
+      let tr = 124 + (214 - 124) * snowK;
+      let tg = 132 + (222 - 132) * snowK;
+      let tb = 128 + (228 - 128) * snowK;
+      tr = tr + (98 - tr) * rockK;
+      tg = tg + (104 - tg) * rockK;
+      tb = tb + (112 - tb) * rockK;
+      const grain = 0.94 + hash2(Math.floor(mx / BAKE_CELL), Math.floor(my / BAKE_CELL), 17 + salt) * 0.12;
+      cellCol.r = (br + (tr * grain - br) * outU);
+      cellCol.g = (bg + (tg * grain - bg) * outU);
+      cellCol.b = (bb + (tb * grain - bb) * outU);
+      cellCol.ao = ao + (1 - ao) * outU;
+    };
 
     const drawWaterCell = (
       qx: number, qy: number, step: number, ry: number, hw: number,
@@ -794,11 +833,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           const mx = qx + step * 0.5, my = qy + step * 0.5;
           const rd = Math.abs(my - ry);
           const bi = bakeIndex(mx, my);
-          let br = 75, bg = 93, bb = 59, ao = 1;
-          if (bi >= 0) {
-            const o = bi * 4;
-            br = bakeData[o]; bg = bakeData[o + 1]; bb = bakeData[o + 2]; ao = bakeData[o + 3];
-          }
+          sampleCell(mx, my, bi, z00, z10, z01, z11, step);
+          const br = cellCol.r, bg = cellCol.g, bb = cellCol.b, ao = cellCol.ao;
           if (rd < hw) {
             waterCells.push({
               qx, qy, step, ry, hw,
@@ -951,11 +987,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const mx = qx + step * 0.5, my = qy + step * 0.5;
       const rd = Math.abs(my - ry);
       const bi = bakeIndex(mx, my);
-      let br = 75, bg = 93, bb = 59, ao = 1;
-      if (bi >= 0) {
-        const o = bi * 4;
-        br = bakeData[o]; bg = bakeData[o + 1]; bb = bakeData[o + 2]; ao = bakeData[o + 3];
-      }
+      sampleCell(mx, my, bi, z00, z10, z01, z11, step);
+      const br = cellCol.r, bg = cellCol.g, bb = cellCol.b, ao = cellCol.ao;
 
       if (rd < hw) {
         drawWaterCell(qx, qy, step, ry, hw, bi < 0 ? 74 : br, bi < 0 ? 138 : bg, bi < 0 ? 158 : bb);

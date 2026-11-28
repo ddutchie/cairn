@@ -690,12 +690,20 @@ export class LittleFireSim {
       h = Math.max(0.5, h - k * 7);
     }
 
-    // Gentle perimeter ridge framing the square map edges without choking the river channel
-    const edge = Math.max(Math.abs(x), Math.abs(y));
-    if (edge > 830) {
-      const u = clamp((edge - 830) / 170, 0, 1);
+    // Organic perimeter mountain ridge framing the valley edges without choking the river gorge
+    const edgeWave =
+      (Math.sin((x + y) * 0.0085 + this.terrainSalt) + Math.cos((x - y) * 0.0115 + this.terrainSalt * 0.7)) * 28;
+    const edge = Math.max(Math.abs(x), Math.abs(y)) + edgeWave;
+    if (edge > 820) {
+      const u = clamp((edge - 820) / 180, 0, 1);
       const riverAtten = clamp((rd - hw) / 48, 0, 1);
       h += u * u * (3 - 2 * u) * 18 * riverAtten;
+      // Beyond the playable rim, keep climbing into alpine peaks that frame the horizon seamlessly
+      if (edge > 980) {
+        const outU = clamp((edge - 980) / 280, 0, 1);
+        const peak = 0.55 + 0.45 * Math.sin(x * 0.013 + y * 0.011 + this.terrainSalt);
+        h += outU * outU * (3 - 2 * outU) * (34 + peak * 28) * riverAtten;
+      }
     }
 
     return h;

@@ -1132,4 +1132,22 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(ren.draw()).toBe(3);
     expect(cozyFogEnd).toBeGreaterThan(renInt.fb.fogEnd);
   });
+
+  it("continues mountain peaks seamlessly beyond the playable world rim without flat green drop-offs", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const ren = new LittleFireRenderer(backend, sim);
+    sim.startGame("magic");
+
+    // Pick a y well clear of the river channel and inspect ground elevation past ±WORLD_R
+    const sampleY = -sim.riverSide * 450;
+    const hInner = sim.groundHeight(980, sampleY);
+    const hOuter = sim.groundHeight(1220, sampleY);
+    expect(hOuter).toBeGreaterThan(hInner + 15);
+
+    // Standing right at the western rim renders seamlessly across the ±BAKE_R boundary
+    sim.hero.x = -990;
+    sim.hero.y = sampleY;
+    expect(ren.draw()).toBe(1);
+  });
 });

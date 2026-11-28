@@ -190,4 +190,23 @@ describe("Software 3D Rasterizer", () => {
     });
     expect(fbGrid.record[0].pre).toMatchObject({ lr: 0.9, lg: 1.0, lb: 0.85 });
   });
+
+  it("drawBox emits complete, non-degenerate quads on all visible faces including +X", () => {
+    const cam = makeCam3D({ x: 30, y: 0, z: 4 }, { x: 0, y: 0, z: 4 }, 48, 48);
+    const fb = new Framebuffer3D(48, 48);
+    fb.record = [];
+    fb.clearSky(0, 0, 0, 0, 0, 0);
+    fb.drawBox(cam, -4, -4, 0, 4, 4, 8, 255, 180, 60);
+
+    // Viewing straight at the +X face must produce 2 visible, non-degenerate triangles
+    expect(fb.record.length).toBeGreaterThanOrEqual(2);
+    for (const tri of fb.record) {
+      const abx = tri.bx - tri.ax, aby = tri.by - tri.ay, abz = tri.bz - tri.az;
+      const acx = tri.cx - tri.ax, acy = tri.cy - tri.ay, acz = tri.cz - tri.az;
+      const nx = aby * acz - abz * acy;
+      const ny = abz * acx - abx * acz;
+      const nz = abx * acy - aby * acx;
+      expect(Math.hypot(nx, ny, nz)).toBeGreaterThan(1);
+    }
+  });
 });

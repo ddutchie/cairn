@@ -1686,7 +1686,7 @@ export class Framebuffer3D {
     this.drawTri(cam, x0, y1, z0, x0, y0, z0, x0, y0, z1, sr, sg, sb, false, null, emit);
     this.drawTri(cam, x0, y1, z0, x0, y0, z1, x0, y1, z1, sr, sg, sb, false, null, emit);
     this.drawTri(cam, x1, y0, z0, x1, y1, z0, x1, y1, z1, sr, sg, sb, false, null, emit);
-    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y1, z1, sr, sg, sb, false, null, emit);
+    this.drawTri(cam, x1, y0, z0, x1, y1, z1, x1, y0, z1, sr, sg, sb, false, null, emit);
   }
 
   /** Draw a camera-facing glowing 3D quad ribbon between world points A and B (slice 34a). */
