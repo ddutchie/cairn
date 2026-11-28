@@ -1071,4 +1071,49 @@ describe("little-fire weather pick (slice 15)", () => {
     }
     expect(minFireDist).toBeGreaterThanOrEqual(17.9);
   });
+
+  it("enters ambient Cozy Mode when clicking a campfire penguin, pauses clock/combat with warm ambience, zooms camera, and restores cleanly on exit", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const ren = new LittleFireRenderer(backend, sim);
+    sim.startGame("magic");
+    sim.fire.fuel = 80;
+
+    // Place a penguin warming up by the fire and hero further away
+    const peng = sim.spawnPenguin();
+    peng.x = 26;
+    peng.y = 0;
+    peng.state = "cozy";
+    sim.hero.x = 95;
+    sim.hero.y = 40;
+    const savedX = sim.hero.x, savedY = sim.hero.y;
+
+    // Clicking the penguin via world raycast enters Cozy Mode
+    sim.raycast = () => ({ x: peng.x + 2, y: peng.y });
+    sim.down(120, 160);
+    sim.up();
+    expect(sim.cozyMode).toBe(true);
+    expect(sim.cozyPenguinId).toBe(peng.id);
+    // Hero sits beside the fire with the penguin
+    expect(Math.hypot(sim.hero.x - sim.fire.x, sim.hero.y - sim.fire.y)).toBeLessThan(36);
+    // Ambience switches to warm fire crackle with zero tension
+    expect(sim.ambience.fire).toBeGreaterThan(0.8);
+    expect(sim.ambience.tension).toBe(0);
+
+    // Stepping in Cozy Mode holds clock & fuel while still emitting ambient embers and rendering cleanly
+    const tickBefore = sim.cycleTick;
+    const fuelBefore = sim.fire.fuel;
+    for (let i = 0; i < 40; i++) sim.step();
+    expect(sim.cycleTick).toBe(tickBefore);
+    expect(sim.fire.fuel).toBe(fuelBefore);
+    expect(sim.particles.some((p) => p.kind === "ember")).toBe(true);
+    expect(ren.draw()).toBe(1);
+
+    // Pressing Escape or clicking exits Cozy Mode and restores the hero's exact prior position
+    expect(sim.setKey("Escape", true)).toBe(true);
+    expect(sim.cozyMode).toBe(false);
+    expect(sim.hero.x).toBe(savedX);
+    expect(sim.hero.y).toBe(savedY);
+    expect(ren.draw()).toBe(2);
+  });
 });

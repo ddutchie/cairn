@@ -467,6 +467,10 @@ export class LittleFireSim {
   weather: WeatherKind = "clear";
   showMap = false;
   showSheet = false;
+  /** Ambient fireside break: zoomed in on hero + penguin + campfire while gameplay pauses safely. */
+  cozyMode = false;
+  cozyPenguinId: number | null = null;
+  private cozySavedHero: { x: number; y: number; z: number; yaw: number } | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
@@ -718,6 +722,9 @@ export class LittleFireSim {
     this.enemies = [];
     this.penguins = [];
     this.penguinSpawnCd = 180;
+    this.cozyMode = false;
+    this.cozyPenguinId = null;
+    this.cozySavedHero = null;
     this.shockwaves = [];
     this.projectiles = [];
     this.particles = [];
@@ -1341,6 +1348,9 @@ export class LittleFireSim {
     this.weather = "clear";
     this.showMap = false;
     this.showSheet = false;
+    this.cozyMode = false;
+    this.cozyPenguinId = null;
+    this.cozySavedHero = null;
     this.taskCursor = 0;
     this.spawnTimer = 0;
     this.waveBudget = 0;
@@ -1410,12 +1420,101 @@ export class LittleFireSim {
    */
   get ambience(): AmbienceLevels {
     if (this.state !== "play") return { wind: 0.25 };
+    if (this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, surf: 0.22 };
     const fire = this.fire.lit ? clamp(1 - this.heroFireDist / 170, 0, 1) * (0.35 + 0.65 * clamp(this.fire.fuel / FIRE_MAX, 0, 1)) : 0;
     const wind = this.weather === "squall" ? 0.9 : this.weather === "breeze" ? 0.55 : 0.25;
     const foes = this.enemies.reduce((n, e) => n + (e.hp > 0 && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) < 160 ? 1 : 0), 0);
     const tension = this.phase === "night" ? clamp(0.35 + foes * 0.15, 0, 1) : this.phase === "dusk" ? 0.15 : 0;
     const surf = clamp(1 - Math.abs(this.hero.y - this.riverCenterY(this.hero.x)) / 90, 0, 1) * 0.6;
     return { fire, wind, tension, surf };
+  }
+
+  /** Friendly penguin warming up near the campfire within reach of the hero. */
+  get nearbyCozyPenguin(): Penguin | null {
+    if (this.state !== "play" || !this.fire.lit || this.cozyMode) return null;
+    let best: Penguin | null = null;
+    let bestD = 44;
+    for (const p of this.penguins) {
+      if (Math.hypot(p.x - this.fire.x, p.y - this.fire.y) > 64) continue;
+      const d = Math.hypot(p.x - this.hero.x, p.y - this.hero.y);
+      if (d <= bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /** Zoom into a calm, ambient fireside break beside the campfire and a penguin (pauses combat & clock). */
+  enterCozyMode(p: Penguin): boolean {
+    if (this.state !== "play" || !this.fire.lit) return false;
+    if (Math.hypot(p.x - this.fire.x, p.y - this.fire.y) > 68) return false;
+    this.cozyMode = true;
+    this.cozyPenguinId = p.id;
+    this.showMap = false;
+    this.showSheet = false;
+    this.keys.clear();
+    this.moveTarget = null;
+    this.dragOrigin = null;
+    this.dragCurrent = null;
+    this.dragMoved = false;
+
+    this.cozySavedHero = { x: this.hero.x, y: this.hero.y, z: this.hero.z, yaw: this.hero.yaw };
+
+    // Settle the penguin right at the hearth facing the flames
+    const pDist = Math.hypot(p.x - this.fire.x, p.y - this.fire.y);
+    if (pDist > 34 || pDist < 20) {
+      const pa = Math.atan2(p.y - this.fire.y, p.x - this.fire.x);
+      p.x = this.fire.x + Math.cos(pa) * 26;
+      p.y = this.fire.y + Math.sin(pa) * 26;
+      p.z = this.surfaceZ(p.x, p.y);
+    }
+    p.state = "cozy";
+    p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
+    p.hopTimer = 22;
+
+    // Place hero beside the penguin around the fire pit, facing the flames
+    const pAng = Math.atan2(p.y - this.fire.y, p.x - this.fire.x);
+    let hx = this.fire.x + Math.cos(pAng + 0.92) * 28;
+    let hy = this.fire.y + Math.sin(pAng + 0.92) * 28;
+    for (const off of [0.92, -0.92, 1.25, -1.25, 0.68, -0.68]) {
+      const cx = this.fire.x + Math.cos(pAng + off) * 28;
+      const cy = this.fire.y + Math.sin(pAng + off) * 28;
+      if (this.canWalkTo(cx, cy)) {
+        hx = cx;
+        hy = cy;
+        break;
+      }
+    }
+    this.hero.x = hx;
+    this.hero.y = hy;
+    this.hero.z = this.surfaceZ(hx, hy);
+    this.hero.vx = 0;
+    this.hero.vy = 0;
+    this.hero.swingTimer = 0;
+    this.hero.yaw = Math.atan2(this.fire.x - hx, this.fire.y - hy);
+
+    this.events.push("select");
+    this.pops.push({ text: "COZY BY THE FIRE", color: "#fff2a0", x: p.x, y: p.y, z: p.z + 20, life: 70 });
+    return true;
+  }
+
+  /** Leave Cozy Mode and return seamlessly to the active run. */
+  exitCozyMode(): boolean {
+    if (!this.cozyMode) return false;
+    this.cozyMode = false;
+    if (this.cozySavedHero) {
+      this.hero.x = this.cozySavedHero.x;
+      this.hero.y = this.cozySavedHero.y;
+      this.hero.z = this.cozySavedHero.z;
+      this.hero.yaw = this.cozySavedHero.yaw;
+      this.cozySavedHero = null;
+    }
+    const p = this.penguins.find((q) => q.id === this.cozyPenguinId);
+    if (p) p.hopTimer = 14;
+    this.cozyPenguinId = null;
+    this.events.push("log");
+    return true;
   }
 
   get canPlaceTorch(): boolean {
@@ -2418,6 +2517,11 @@ export class LittleFireSim {
       return;
     }
 
+    if (this.cozyMode) {
+      this.exitCozyMode();
+      return;
+    }
+
     // Check HERO character sheet & MAP toggle buttons
     const sb2 = this.sheetButtonRect();
     if (x >= sb2.x - 4 && x <= sb2.x + sb2.w + 4 && y >= sb2.y - 4 && y <= sb2.y + sb2.h + 4) {
@@ -2453,19 +2557,21 @@ export class LittleFireSim {
       return;
     }
 
-    // Check Feed Fire, Claim Edge Event, Trade Bram, Trade NPC, or Place Torch prompt button
+    // Check Feed Fire, Claim Edge Event, Trade Bram, Trade NPC, Place Torch, or Cozy Penguin prompt button
     const ev = this.nearbyEdgeEvent;
     const nomad = this.nearbyRimNomad;
     const npc = this.nearbyNpc;
     const torchOk = this.canPlaceTorch;
-    if (this.canFeedFire || ev || nomad || npc || torchOk) {
+    const cozyPeng = this.nearbyCozyPenguin;
+    if (this.canFeedFire || ev || nomad || npc || torchOk || cozyPeng) {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
         if (ev) this.claimEdgeEvent(ev);
         else if (nomad) this.tradeWithRimNomad(nomad);
         else if (npc) this.tradeWithNpc(npc);
         else if (this.canFeedFire) this.feedFire();
-        else this.placeTorch();
+        else if (torchOk) this.placeTorch();
+        else if (cozyPeng) this.enterCozyMode(cozyPeng);
         return;
       }
     }
@@ -2507,12 +2613,19 @@ export class LittleFireSim {
         const nm = this.rimNomad;
         const tappedNomad = nm && (Math.hypot(w.x - nm.x, w.y - nm.y) < 32 || Math.hypot(w.x - nm.fireX, w.y - nm.fireY) < 28) ? nm : null;
         const tappedNpc = this.npcs.find((n) => Math.hypot(w.x - n.x, w.y - n.y) < 32 || Math.hypot(w.x - n.fireX, w.y - n.fireY) < 28);
+        const tappedPenguin = this.fire.lit
+          ? this.penguins.find(
+              (p) => Math.hypot(p.x - this.fire.x, p.y - this.fire.y) <= 64 && Math.hypot(w.x - p.x, w.y - p.y) < 28,
+            )
+          : undefined;
         if (tappedEv && Math.hypot(this.hero.x - tappedEv.x, this.hero.y - tappedEv.y) <= 58) {
           this.claimEdgeEvent(tappedEv);
         } else if (tappedNomad && Math.hypot(this.hero.x - tappedNomad.fireX, this.hero.y - tappedNomad.fireY) <= 58) {
           this.tradeWithRimNomad(tappedNomad);
         } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
           this.tradeWithNpc(tappedNpc);
+        } else if (tappedPenguin) {
+          this.enterCozyMode(tappedPenguin);
         } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
           this.feedFire();
         } else {
@@ -2577,6 +2690,19 @@ export class LittleFireSim {
       return false;
     }
 
+    if (this.cozyMode) {
+      if (
+        isDown &&
+        (code === "Escape" || code === "Space" || code === "Enter" || code === "KeyE" || code === "KeyF" ||
+          code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" ||
+          code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD")
+      ) {
+        this.exitCozyMode();
+        return true;
+      }
+      return false;
+    }
+
     if (isDown && (code === "KeyM" || code === "Tab")) {
       this.showMap = !this.showMap;
       if (this.showMap) this.showSheet = false;
@@ -2635,6 +2761,10 @@ export class LittleFireSim {
         this.placeTorch();
         return true;
       }
+      if (this.nearbyCozyPenguin) {
+        this.enterCozyMode(this.nearbyCozyPenguin);
+        return true;
+      }
     }
     if (isDown && (code === "Space" || code === "Enter" || code === "KeyJ")) {
       this.performAction();
@@ -2666,6 +2796,12 @@ export class LittleFireSim {
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
 
     if (this.state !== "play" || this.showMap || this.showSheet) return;
+    if (this.cozyMode) {
+      this.animT++;
+      this.stepCozyAmbient();
+      this.stepParticles();
+      return;
+    }
     if (this.hitstop > 0) {
       this.hitstop--;
       return;
@@ -2681,6 +2817,51 @@ export class LittleFireSim {
     this.stepProjectiles();
     this.stepEnemies();
     this.stepParticles();
+  }
+
+  /** Ambient campfire embers, fireflies, and cozy penguin hops during Cozy Mode (clock & combat paused). */
+  private stepCozyAmbient(): void {
+    if (this.fire.lit && (this.t & 1) === 0) {
+      this.particles.push({
+        x: this.fire.x + (this.rand() - 0.5) * 7,
+        y: this.fire.y + (this.rand() - 0.5) * 7,
+        z: 4,
+        vx: (this.rand() - 0.5) * 0.22,
+        vy: (this.rand() - 0.5) * 0.22,
+        vz: 0.6 + this.rand() * 0.5,
+        size: this.fire.level >= 2 ? 3 : 2,
+        color: this.rand() < 0.45 ? "#fff2a0" : this.rand() < 0.8 ? "#ff9e44" : "#ff5232",
+        life: 26,
+        maxLife: 26,
+        kind: "ember",
+      });
+    }
+    if (!this.calm && (this.t & 9) === 0) {
+      const a = this.rand() * Math.PI * 2;
+      const r = 22 + this.rand() * 88;
+      const fx = this.fire.x + Math.cos(a) * r;
+      const fy = this.fire.y + Math.sin(a) * r;
+      this.particles.push({
+        x: fx,
+        y: fy,
+        z: this.groundHeight(fx, fy) + 6 + this.rand() * 14,
+        vx: (this.rand() - 0.5) * 0.25,
+        vy: (this.rand() - 0.5) * 0.25,
+        vz: (this.rand() - 0.5) * 0.16,
+        size: 2,
+        color: this.rand() < 0.5 ? "#ffe58a" : "#c8ff7a",
+        life: 48,
+        maxLife: 48,
+        kind: "firefly",
+      });
+    }
+    for (const p of this.penguins) {
+      if (p.hopTimer > 0) p.hopTimer--;
+      if (p.state === "cozy") {
+        p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
+        if (p.hopTimer === 0 && this.rand() < 0.008) p.hopTimer = 18;
+      }
+    }
   }
 
   private stepClock(): void {

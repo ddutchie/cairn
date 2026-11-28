@@ -155,6 +155,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camSY = 8;
   private camSZ = 6;
   private camZoom = 1;
+  private cozyBlend = 0;
+  private lastCozyAng = Math.PI * 0.5;
   private readonly camTick = new FxTicker();
   private readonly flashTick = new FxTicker();
   private readonly weatherTick = new FxTicker();
@@ -434,18 +436,21 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     const camRes = this.camTick.tick(s.t, s.worldVersion);
+    const cozyTargetBlend = s.cozyMode ? 1 : 0;
     if (camRes.reset || s.calm || isTitle) {
       this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
       this.camFY = this.camSY = ry;
       this.camFZ = this.camSZ = rz;
       this.camZoom = 1;
+      this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
     } else {
       const dt = camRes.steps > 0 ? camRes.steps : (subDt > 0 ? 0.5 : 0);
       if (dt > 0) {
         const k1 = 1 - Math.exp(-0.22 * dt);
         const k2 = 1 - Math.exp(-0.26 * dt);
         const kz = 1 - Math.exp(-0.06 * dt);
+        const kc = 1 - Math.exp(-0.08 * dt);
         this.camFX += (rx - this.camFX) * k1;
         this.camFY += (ry - this.camFY) * k1;
         this.camFZ += (rz - this.camFZ) * k1;
@@ -453,12 +458,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         this.camSY += (this.camFY - this.camSY) * k2;
         this.camSZ += (this.camFZ - this.camSZ) * k2;
         this.camZoom += (zt - this.camZoom) * kz;
+        this.cozyBlend += (cozyTargetBlend - this.cozyBlend) * kc;
+        if (Math.abs(cozyTargetBlend - this.cozyBlend) < 0.002) this.cozyBlend = cozyTargetBlend;
       }
     }
 
     const tx = this.camSX, ty = this.camSY, tz = this.camSZ;
-    const jx = s.shake > 0 && !s.calm ? Math.sin(s.t * 1.9) * s.shake * 1.5 : 0;
-    const jz = s.shake > 0 && !s.calm ? Math.cos(s.t * 2.3) * s.shake * 1.1 : 0;
+    const jx = s.shake > 0 && !s.calm && !s.cozyMode ? Math.sin(s.t * 1.9) * s.shake * 1.5 : 0;
+    const jz = s.shake > 0 && !s.calm && !s.cozyMode ? Math.cos(s.t * 2.3) * s.shake * 1.1 : 0;
 
     const sway = isTitle ? Math.sin(s.t * 0.01) * 18 : 0;
     const eye = {
@@ -471,6 +478,31 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       y: ty + 14,
       z: tz,
     };
+
+    if (this.cozyBlend > 0.001) {
+      const peng = s.penguins.find((p) => p.id === s.cozyPenguinId) ?? s.penguins[0];
+      if (s.cozyMode && peng) {
+        this.lastCozyAng = Math.atan2(s.hero.y + peng.y - 2 * s.fire.y, s.hero.x + peng.x - 2 * s.fire.x);
+      }
+      const fireZ = this.heightAt(s.fire.x, s.fire.y);
+      const drift = s.calm ? 0 : Math.sin(s.t * 0.007) * 0.24;
+      const camAng = this.lastCozyAng + Math.PI + drift;
+      const cozyEyeX = s.fire.x + Math.cos(camAng) * 86;
+      const cozyEyeY = s.fire.y + Math.sin(camAng) * 86;
+      const cozyEyeZ = fireZ + 42;
+      const cozyTx = s.fire.x + Math.cos(this.lastCozyAng) * 10;
+      const cozyTy = s.fire.y + Math.sin(this.lastCozyAng) * 10;
+      const cozyTz = fireZ + 9;
+      const b = this.cozyBlend;
+      const u = b * b * (3 - 2 * b);
+      eye.x += (cozyEyeX - eye.x) * u;
+      eye.y += (cozyEyeY - eye.y) * u;
+      eye.z += (cozyEyeZ - eye.z) * u;
+      target.x += (cozyTx - target.x) * u;
+      target.y += (cozyTy - target.y) * u;
+      target.z += (cozyTz - target.z) * u;
+    }
+
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, 640);
   }
 
@@ -1561,7 +1593,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     prof?.end("props");
     prof?.begin("actors");
     const seen = new Map<number, { kind: FoeKind; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }>();
-    for (const e of s.enemies) {
+    if (!s.cozyMode) for (const e of s.enemies) {
       if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
       const bob = 0;
       // Readability floor scales with the foe's biome darkness; terrain
@@ -1693,7 +1725,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // 7. Projectiles (Arrows & Teal Magic Bolts + jagged arc trails) — emissive, bypass the rig
-    {
+    if (!s.cozyMode) {
       const rig = fb.lights;
       fb.setLights(null);
       for (const p of s.projectiles) {
@@ -2217,7 +2249,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.rimNomad && (s.rimNomad.x - cx) ** 2 + (s.rimNomad.y - cy) ** 2 <= propR2) {
       cast(s.rimNomad.x, s.rimNomad.y, 6);
     }
-    for (const e of s.enemies) {
+    if (!s.cozyMode) for (const e of s.enemies) {
       if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
       const rad = e.kind === "titan" ? 12 : e.kind === "brute" ? 8 : e.kind === "bat" ? Math.max(3.5, 6.5 - (e.altitude ?? 18) * 0.14) : 6;
       cast(e.x, e.y, rad);
@@ -2245,6 +2277,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Draw ground-draped slam windup telegraph rings and impact shockwaves inside `fb`. */
   private drawSlamRings(cam: Cam3D): void {
     const s = this.sim;
+    if (s.cozyMode) return;
     const fb = this.fb;
     const hasWindup = s.enemies.some((e) => e.hp > 0 && (e.slamWindup ?? 0) > 0);
     if (!hasWindup && s.shockwaves.length === 0) return;
@@ -2318,6 +2351,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   private drawWorldOverlays(cam: Cam3D): void {
     const s = this.sim;
+    if (s.cozyMode) {
+      for (const p of s.pops) {
+        const sp = this.toScreen2D(cam, p.x, p.y, p.z);
+        if (sp) this.textC(p.text, sp.x, sp.y, p.color);
+      }
+      return;
+    }
 
     // Damaged tree health bars
     for (const tr of s.trees) {
@@ -2378,7 +2418,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // Enemy health bars & task labels (plus Titan boss nameplate)
-    for (const e of s.enemies) {
+    if (!s.cozyMode) for (const e of s.enemies) {
       if (e.hp <= 0) continue;
       const sp = this.toScreen2D(cam, e.x, e.y, e.z + (e.kind === "titan" ? 34 : 24));
       if (!sp) continue;
@@ -2425,6 +2465,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawHud(cam: Cam3D): void {
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
+
+    // Ambient Cozy Mode: hide all combat HUD clutter and leave only a subtle return caption
+    if (s.cozyMode) {
+      const hint = s.inputMode === "pointer" ? "COZY BY THE FIRE · CLICK OR ESC TO RETURN" : "COZY BY THE FIRE · TAP TO RETURN";
+      const tw = textWidth(hint);
+      const pw = Math.min(f.content.rx - f.content.lx, tw + 14);
+      const px = Math.round(f.content.cx - pw / 2);
+      const py = f.bottom.y - 16;
+      this.rect(px, py, pw, 12, INK, 0.55);
+      this.textC(hint, f.content.cx, py + 3, "#ffe8b0");
+      return;
+    }
+
     const lx = f.top.lx, rx = f.top.rx, ty = f.top.y;
 
     this.band(0, ty + 24, 0.65);
@@ -2554,6 +2607,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     } else if (s.canPlaceTorch) {
       const fb = s.feedButtonRect();
       this.bevelButton(fb, "PLACE TORCH (2W)", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
+    } else if (s.nearbyCozyPenguin) {
+      const fb = s.feedButtonRect();
+      this.bevelButton(fb, "SIT WITH PENGUIN", { shape: "chamfer", bg: "#24465e", accent: "#c7e4ff", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
     }
 
     // On-screen action arcade dome (Chop / Attack / Knocked Down)
