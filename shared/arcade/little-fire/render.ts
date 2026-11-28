@@ -537,7 +537,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fillR: fillK * 0.72 * lt.ambTint[0],
       fillG: fillK * 0.84 * lt.ambTint[1],
       fillB: fillK * 1.05 * lt.ambTint[2],
-      points: pts.slice(0, 8),
+      points: pts.slice(0, this.fb.gpuOnly ? 16 : 8),
     });
   }
 
@@ -546,17 +546,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fb = this.fb;
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
+    const groundR = fb.gpuOnly ? 480 : GROUND_RADIUS;
 
-    const x0 = Math.floor((cx - GROUND_RADIUS) / CELL) * CELL;
-    const x1 = Math.ceil((cx + GROUND_RADIUS) / CELL) * CELL;
-    const y0 = Math.floor((cy - GROUND_RADIUS + 20) / CELL) * CELL;
-    const y1 = Math.ceil((cy + GROUND_RADIUS + 40) / CELL) * CELL;
+    const x0 = Math.floor((cx - groundR) / CELL) * CELL;
+    const x1 = Math.ceil((cx + groundR) / CELL) * CELL;
+    const y0 = Math.floor((cy - groundR + 20) / CELL) * CELL;
+    const y1 = Math.ceil((cy + groundR + 40) / CELL) * CELL;
     const fx0 = Math.floor((cx - FINE_RX) / CELL) * CELL;
     const fx1 = Math.ceil((cx + FINE_RX) / CELL) * CELL;
     const fy0 = Math.floor((cy - 80) / CELL) * CELL;
     const fy1 = Math.ceil((cy + 160) / CELL) * CELL;
     const baked = this.ground();
-    const maxR2 = (GROUND_RADIUS + CELL) * (GROUND_RADIUS + CELL);
+    const maxR2 = (groundR + CELL) * (groundR + CELL);
     const L = this.cellLit;
     const SL = this.sharedCellLit;
     const hasLights = fb.lights !== null;
@@ -846,8 +847,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogR = hr;
     fb.fogG = hg;
     fb.fogB = hb;
-    fb.fogStart = 250 + day * 100;
-    fb.fogEnd = 560 + day * 100;
+    fb.fogStart = fb.gpuOnly ? 320 + day * 120 : 250 + day * 100;
+    fb.fogEnd = fb.gpuOnly ? 800 + day * 180 : 560 + day * 100;
     this.configurePost(hr, hg, hb);
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
@@ -873,8 +874,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
 
-    const propR2 = PROP_RADIUS * PROP_RADIUS;
-    const tentR2 = (PROP_RADIUS + 30) * (PROP_RADIUS + 30);
+    const propR = fb.gpuOnly ? 500 : PROP_RADIUS;
+    const propR2 = propR * propR;
+    const tentR2 = (propR + 30) * (propR + 30);
     prof?.begin("camp");
     // 2. Main Camp Tent & Mastery Banners (gated on tent pos) + Campfire Pit (+ Orbiting Ember Wisps if unlocked)
     if ((s.tent.x - cx) ** 2 + (s.tent.y - cy) ** 2 <= tentR2) {

@@ -25,6 +25,9 @@ export interface SpikeGL {
   readonly STREAM_DRAW: GLenum;
   readonly CULL_FACE: GLenum;
   readonly DEPTH_TEST: GLenum;
+  readonly BLEND: GLenum;
+  readonly SRC_ALPHA: GLenum;
+  readonly ONE_MINUS_SRC_ALPHA: GLenum;
   readonly LESS: GLenum;
   readonly COLOR_BUFFER_BIT: GLenum;
   readonly DEPTH_BUFFER_BIT: GLenum;
@@ -78,6 +81,7 @@ export interface SpikeGL {
   viewport(x: number, y: number, w: number, h: number): void;
   depthMask(flag: boolean): void;
   depthFunc(f: GLenum): void;
+  blendFunc(sfactor: GLenum, dfactor: GLenum): void;
   clearColor(r: number, g: number, b: number, a: number): void;
   clear(m: GLenum): void;
   drawArrays(m: GLenum, f: number, n: number): void;

@@ -5,6 +5,7 @@
  */
 
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
+import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
@@ -203,7 +204,11 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 
   drawFB(fb: Framebuffer3D, dx: number, dy: number, dw: number, dh: number, alpha = 1): boolean {
     if (!this.gpu3DEnabled || this.glFailed) return false;
-    const ren = this.ensureGpu(fb.w, fb.h);
+    const crisp = arcadeFx().crisp;
+    const resK = crisp ? 2 : 1;
+    const glW = fb.w * resK;
+    const glH = fb.h * resK;
+    const ren = this.ensureGpu(glW, glH);
     if (!ren) return false;
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
@@ -230,7 +235,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         right: [cam.rx, cam.ry, cam.rz],
         up: [cam.ux, cam.uy, cam.uz],
         fwd: [cam.fx, cam.fy, cam.fz],
-        focal: cam.focal, hw: cam.hw, hh: cam.hh, near: cam.near, far: cam.far,
+        focal: cam.focal * resK, hw: cam.hw * resK, hh: cam.hh * resK, near: cam.near, far: cam.far,
       });
       ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
     }
@@ -246,6 +251,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         ren.upload(`g${i}`, portRig(g.rig), g, true);
       }
       ren.drawStream();
+      if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
     }
     const post = fb.gpuPost;
     ren.present?.(
@@ -260,7 +266,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     );
 
     this.ctx.globalAlpha = alpha;
-    this.ctx.drawImage(this.glCanvas!, 0, 0, fb.w, fb.h, dx, dy, dw, dh);
+    if (crisp) this.ctx.imageSmoothingEnabled = true;
+    this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
+    if (crisp) this.ctx.imageSmoothingEnabled = false;
     this.ctx.globalAlpha = 1;
 
     const sx = dw / Math.max(1, fb.w);

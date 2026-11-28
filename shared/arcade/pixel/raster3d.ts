@@ -91,11 +91,19 @@ export interface GpuBloom {
   r: number; g: number; b: number; v: number;
 }
 
-/** Lightweight 2D-in-fb overlay primitive captured in `gpuOnly` mode (weather, fireflies, fog wisps). */
+/** Lightweight 2D-in-fb overlay primitive captured in `gpuOnly` mode (screen-space weather). */
 export type GpuOverlay =
   | { kind: "line"; x0: number; y0: number; x1: number; y1: number; r: number; g: number; b: number; a: number }
   | { kind: "dot"; x: number; y: number; w: number; r: number; g: number; b: number; a: number }
   | { kind: "ellipse"; x: number; y: number; rx: number; ry: number; r: number; g: number; b: number; a: number };
+
+/** World-space Z-buffered 3D billboard captured in `gpuOnly` mode (fireflies, ground fog wisps). */
+export interface GpuBillboard {
+  x: number; y: number; z: number;
+  rx: number; ry: number;
+  r: number; g: number; b: number; a: number;
+  glow: number;
+}
 
 /** Reusable scratch for per-cell precomputed lighting (avoids per-tri allocation). */
 export interface LitRGB {
@@ -610,8 +618,10 @@ export class Framebuffer3D {
   gpuPost: { bloom: number; vignette: number; grain: number; seed: number } | null = null;
   /** Bloom halo sources captured during a `gpuOnly` frame. */
   gpuBlooms: GpuBloom[] = [];
-  /** Weather streaks, fireflies and ground fog wisps captured during a `gpuOnly` frame. */
+  /** Weather streaks captured during a `gpuOnly` frame. */
   gpuOverlays: GpuOverlay[] = [];
+  /** World-space Z-buffered 3D billboards (fireflies, ground fog wisps) captured during a `gpuOnly` frame. */
+  gpuBillboards: GpuBillboard[] = [];
 
   /** Pack an RGB colour, through the grade when one is set. */
   private grade(r: number, g: number, b: number): number {
@@ -728,6 +738,7 @@ export class Framebuffer3D {
       this.gpuPost = null;
       this.gpuBlooms.length = 0;
       this.gpuOverlays.length = 0;
+      this.gpuBillboards.length = 0;
       this.glowDirty = false;
       if (!this.customBackdrop) return;
     }
@@ -1200,7 +1211,8 @@ export class Framebuffer3D {
     if (this.sphereHidden(cam, tx, ty, wz, rad)) return;
     if (mesh.lod) {
       const depth = (tx - cam.ex) * cam.fx + (ty - cam.ey) * cam.fy + (wz - cam.ez) * cam.fz;
-      if (depth > 0 && (rad * cam.focal) / depth < LOD_PX) mesh = mesh.lod;
+      const lodPx = this.gpuOnly ? LOD_PX * 0.5 : LOD_PX;
+      if (depth > 0 && (rad * cam.focal) / depth < lodPx) mesh = mesh.lod;
     }
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const pm = getPackedMesh(mesh);

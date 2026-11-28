@@ -285,7 +285,13 @@ export class GroundFog {
       }
 
       if (fb.gpuOnly) {
-        fb.gpuOverlays.push({ kind: "ellipse", x: sp.x, y: sp.y, rx, ry, r: fr | 0, g: fg | 0, b: fbCol | 0, a: clamp(strength * 0.45, 0, 0.32) });
+        fb.gpuBillboards.push({
+          x: wp.x, y: wp.y, z: wz,
+          rx: wp.rad, ry: wp.rad * 0.52,
+          r: fr | 0, g: fg | 0, b: fbCol | 0,
+          a: clamp(strength * 0.42, 0, 0.30),
+          glow: 0,
+        });
         continue;
       }
       const irx2 = 1 / (rx * rx), iry2 = 1 / (ry * ry);

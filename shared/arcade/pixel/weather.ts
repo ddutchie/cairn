@@ -361,8 +361,7 @@ export class WorldFireflies {
       if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
       const a = (0.3 + 0.65 * tw) * Math.min(1, f.life / 40);
       if (fb.gpuOnly) {
-        fb.gpuOverlays.push({ kind: "dot", x: xi, y: yi, w: 1, r, g, b, a });
-        fb.gpuBlooms.push({ x: xi, y: yi, rad: 7, r, g, b, v: 0.55 * tw });
+        fb.gpuBillboards.push({ x: f.x, y: f.y, z: wz, rx: 1.5, ry: 1.5, r, g, b, a, glow: 0.9 * tw });
         continue;
       }
       const idx = yi * w + xi;
