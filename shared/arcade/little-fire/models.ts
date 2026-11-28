@@ -92,9 +92,17 @@ export function heroModel(cls: HeroClass, pose: 0 | 1 | 2): Model {
     // Weapon held on the right hand (+X side, extending forward toward -Y)
     if (x >= 8 && z >= 5 && z <= 13) {
       if (cls === "range") {
-        // Bow arc at x=8, y=2..6
-        if (x === 8 && y >= 2 && y <= 6 && (z === 6 || z === 11 || y === 2)) return "#c98a4b";
-        if (x === 8 && y === 5 && z >= 7 && z <= 10) return "#e8eef5";
+        // Tall curved hunting bow in the x=8 plane (belly drawn toward -Y)
+        // with a bright full-length string and a chunkier grip.
+        if (x === 8 && z >= 4 && z <= 13) {
+          const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
+          if (Math.abs(y - arcY) < 0.6) return "#c98a4b";
+          if (y === 5) return "#eef3fc";
+        }
+        if (x === 9 && z >= 7 && z <= 10) {
+          const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
+          if (Math.abs(y - arcY) < 0.9) return "#a8713a";
+        }
       } else if (cls === "magic") {
         // Staff shaft + glowing teal crystal head
         if (x === 8 && y === 3 && z >= 4 && z <= 11) return "#6e4726";
