@@ -41,6 +41,38 @@ Adapted from the original Unity project (`/Volumes/WD_Black/SLEE_AMD_DATA/Unity_
 
 Shunting puzzler, the lineup's only pure logic game: today's tasks roll in as cars, tap junctions to route each onto its project track before the yard clogs; overdue arrive as expresses that can't be held. No reflexes, no fail cascade — a thinking game for the collection.
 
+## GPU-Unlocked Ideas (WebGL2 Engine)
+
+Now that all 3D cartridges run on the shared WebGL2 `PortRenderer` (16 per-pixel point lights, radial point-light shadows, PCF sun shadows, MRT HDR bloom, ~0.5–1 ms frames on iPhone Duo), genres that were impossible on the CPU rasterizer open up:
+
+### Torchlight Delve (3D dungeon roguelite)
+Explore a procedural low-poly stone dungeon built from your workspace: each project is a wing of corridors and vaults, open tasks are patrolling stone sentinels or locked chests, notes are ancient lore tablets that reveal secret doors or weapon runes, and overdue tasks stalk the halls as shadow wardens. Your torch is a real **radial shadow-casting point light** (`uPtPos[0]` 4-face shadow atlas), so pillars, corners, and enemies cast dramatic moving shadows down dark corridors.
+
+- **Workspace data:** Projects = dungeon wings (tinted by project accent); open tasks = room encounters/loot scaled by priority; notes = rune shrines & shortcut keys (wikilinks open secret passages between wings); overdue tasks = cursed wardens that dim your torch until cleared.
+- **One-thumb phone play:** Drag to move/aim your lantern; auto-strike or tap-dash when enemies step into the light cone.
+- **Why it fits:** Showcases the new radial point-light shadow atlas better than any other genre; tight, tense exploration loop distinct from A Little Fire's open camp defense.
+
+### Cairn Rally (3D downhill marble / kart racer)
+A fast, tactile 3D downhill track generated from your active projects: each project is a themed sector (alpine, canyon, coastal, neon) linked by jump ramps and banked turns. Roll or steer a low-poly kart/marble down the course, chaining priority task boost pads, grabbing note-powered shortcuts, and dodging overdue roadblocks under crisp real-time sun shadows and 120 Hz camera flow.
+
+- **Workspace data:** Projects = track stages in sequence; tasks = boost gates and split-line pickups (high-priority tasks sit on risky elevated ramps); overdue tasks = hazard barriers or rival pace-karts; notes = shortcut bridges connecting linked projects.
+- **One-thumb phone play:** Drag left/right to carve, tap/hold to drift-boost; instant restart for time-trial mastery.
+- **Why it fits:** Pure arcade speed and physics feel that contrasts with Powder Run's trick-scoring halfpipe and Tideglass's meditative descent.
+
+### Skystead (3D rotatable village builder)
+A true 3D low-poly successor to Basecamp: each project is a terraced hillside village you can orbit and zoom around. Place workshops, windmills, bridges, and lantern-lit paths as tasks move through your board; watch settlers commute between linked project islands by day and warm windows + lanterns glow across the hills at night under real shadows and HDR bloom.
+
+- **Workspace data:** Projects = floating or terraced islands connected by wikilinked rope/stone bridges; completed tasks this week upgrade buildings; open tasks appear as active construction sites; overdue tasks spawn storm clouds over their island until tended.
+- **One-thumb phone play:** Tap to place/upgrade, drag to orbit the diorama, pinch to zoom; calm, no fail state.
+- **Why it fits:** Cozy diorama showcase for SSAO, sun shadows, and night bloom — pairs naturally with the Reduce Motion / calm crowd.
+
+### Duo Split (2-player split-screen 3D on unfolded iPhone Duo)
+With ~90% of the GPU frame budget free, one WebGL2 context can render **two independent viewports** (left/right or face-to-face across the hinge on an unfolded iPhone Duo) at 60 fps: e.g. head-to-head **Powder Run** downhill races, co-op **Astro Miner** asteroid-belt defense, or **Cairn Rally** split-screen duels.
+
+- **Workspace data:** Both players race or co-op through the same seeded workspace run (comparing cleared tasks and combos at the finish).
+- **Phone play:** Each half of the unfolded Duo owns its own touch zone (reusing `SharedSplit` / `duo-shared-screen` seating rules).
+- **Why it fits:** A signature hardware showcase for iPhone Duo that zero other productivity apps have.
+
 ## Parked
 
 - **Beacon:** Lighthouse keeper (rotate lamp to guide today's ship tasks into project harbors before hitting rocks; overdue = storm nights with a narrower beam; showcase for 2D `DarknessMask` cutout lighting in `fx2d.ts`). Parked while Astro Miner & Neon Ninja lead.
