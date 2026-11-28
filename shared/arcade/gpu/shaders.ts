@@ -18,8 +18,10 @@ import type {
   GLenum,
   GLFramebuffer,
   GLProgram,
+  GLQuery,
   GLRenderbuffer,
   GLTexture,
+  GLTimerQueryExt,
   GLUniformLocation,
   SpikeGL,
 } from "./gl-types";
@@ -51,6 +53,8 @@ export interface PortPostUniforms {
   vignette: number;
   grain: number;
   seed: number;
+  /** Isolated pipeline pass to show instead of the final composite (0 = final). */
+  debug?: number;
 }
 
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
@@ -165,9 +169,7 @@ export const PORT_FS = `#version 300 es
 precision highp float;
 flat in vec3 vLit;
 flat in float vStipple;
-uniform float uGradeR[512];
-uniform float uGradeG[512];
-uniform float uGradeB[512];
+uniform sampler2D uGrade;
 uniform float uHasGrade;
 uniform float uGradeMax;
 uniform float uGradeSat;
@@ -182,8 +184,11 @@ void main() {
   if (uHasGrade > 0.5) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
-    vec3 g = vec3(uGradeR[int(c.r)], uGradeG[int(c.g)], uGradeB[int(c.b)]);
-    oCol = vec4(g * (1.0 / 255.0), 1.0);
+    vec3 g = vec3(
+      texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
+      texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
+      texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
+    oCol = vec4(g, 1.0);
   } else {
     oCol = vec4(c * (1.0 / 255.0), 1.0);
   }
@@ -205,9 +210,7 @@ uniform vec3 uHor;
 uniform float uHorY;
 uniform float uH;
 uniform float uDither;
-uniform float uGradeR[512];
-uniform float uGradeG[512];
-uniform float uGradeB[512];
+uniform sampler2D uGrade;
 uniform float uHasGrade;
 uniform float uGradeMax;
 uniform float uGradeSat;
@@ -230,8 +233,11 @@ void main() {
   if (uHasGrade > 0.5) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
-    vec3 g = vec3(uGradeR[int(c.r)], uGradeG[int(c.g)], uGradeB[int(c.b)]);
-    oCol = vec4(g * (1.0 / 255.0), 1.0);
+    vec3 g = vec3(
+      texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
+      texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
+      texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
+    oCol = vec4(g, 1.0);
   } else {
     oCol = vec4(c * (1.0 / 255.0), 1.0);
   }
@@ -280,8 +286,10 @@ void main() {
   float z = dot(d, uFwd);
   float cx = dot(d, uRight) * uFocal / uHw;
   float cy = dot(d, uUp) * uFocal / uHh;
-  float t = (1.0 / z - 1.0 / uFar) / (1.0 / uNear - 1.0 / uFar);
-  gl_Position = vec4(cx, cy, (1.0 - 2.0 * t) * z, z);
+  // Algebraically identical to (1 - 2*t)*z without dividing by z, so off-screen
+  // shadow-caster triangles crossing z <= 0 behind the camera clip cleanly (no NaN).
+  float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
+  gl_Position = vec4(cx, cy, cz, z);
 }
 `;
 
@@ -311,14 +319,13 @@ uniform float uFogEnd;
 uniform float uFar;
 uniform vec3 uFogCol;
 uniform float uMaxCh;
-uniform float uGradeR[512];
-uniform float uGradeG[512];
-uniform float uGradeB[512];
+uniform sampler2D uGrade;
 uniform float uHasGrade;
 uniform float uGradeMax;
 uniform float uGradeSat;
 uniform float uStippleFlip;
 uniform float uTime;
+uniform float uDebugView;
 uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
@@ -327,6 +334,7 @@ uniform float uPtShadowRange;
 uniform sampler2D uPtShadowMap;
 layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
+layout(location = 2) out vec4 oNorm;
 
 float unpackDepth(vec2 rg) {
   return rg.r + rg.g * (1.0 / 255.0);
@@ -336,7 +344,7 @@ float samplePtShadow(vec3 wp, vec3 n) {
   if (uHasPtShadow < 0.5) return 1.0;
   vec3 v = (wp + n * 1.1) - uPtPos[0];
   float dist = length(v);
-  if (dist < 11.5 || dist >= uPtShadowRange) return 1.0;
+  if (dist < 14.5 || dist >= uPtShadowRange) return 1.0;
   float ax = abs(v.x), ay = abs(v.y);
   vec2 tile;
   float uCoord, vCoord;
@@ -372,7 +380,8 @@ float samplePtShadow(vec3 wp, vec3 n) {
   vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2( t, -t)).rg)) ? 1.0 : 0.0;
   vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2(-t,  t)).rg)) ? 1.0 : 0.0;
   vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2( t,  t)).rg)) ? 1.0 : 0.0;
-  return vis * 0.25;
+  float rangeFade = 1.0 - smoothstep(0.84, 1.0, cur);
+  return mix(1.0, vis * 0.25, rangeFade);
 }
 
 float sampleShadow(vec3 wp, vec3 n) {
@@ -400,7 +409,7 @@ void main() {
 
   vec3 n = vNrm;
   vec3 vDir = normalize(uEye - vWorldPos);
-  bool isWater = vFlags.x > 0.5 && vEmit.z >= 0.3 && vEmit.w >= 12.0 && abs(n.z) > 0.88;
+  bool isWater = vEmit.z >= 0.3 && vEmit.w >= 12.0 && abs(n.z) > 0.88;
   if (isWater) {
     // Phase 4: animated per-pixel water ripple normal perturbation.
     float w1 = sin(vWorldPos.x * 0.28 + uTime * 2.1 + vWorldPos.y * 0.14);
@@ -410,10 +419,13 @@ void main() {
 
   vec3 light;
   vec3 spec = vec3(0.0);
+  float dbgSunRaw = 1.0;
+  float dbgPtRaw = 1.0;
   if (vFlags.x > 0.5) {
     float sd = dot(n, uSunDir);
     float shadowVis = sd > 0.0 ? sampleShadow(vWorldPos, n) : 1.0;
     float sunVis = mix(0.42, 1.0, shadowVis);
+    dbgSunRaw = shadowVis;
     float sunF = max(sd, 0.0) * vEmit.y * sunVis;
     vec3 acc = vec3(0.0);
     for (int i = 0; i < 16; i++) {
@@ -426,7 +438,9 @@ void main() {
       float atten = uPtPrm[i].x * u * sqrt(u);
       if (atten <= 0.001) continue;
       float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
-      float ptVis = i == 0 ? mix(0.22, 1.0, samplePtShadow(vWorldPos, n)) : 1.0;
+      float ptRaw = i == 0 ? samplePtShadow(vWorldPos, n) : 1.0;
+      float ptVis = i == 0 ? mix(0.22, 1.0, ptRaw) : 1.0;
+      if (i == 0) dbgPtRaw = ptRaw;
       acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd) * ptVis);
     }
     float h = n.z * 0.5 + 0.5;
@@ -449,6 +463,16 @@ void main() {
     light = vec3(1.0);
   }
 
+  // Debug view 9 (shadow): black shadows on white, straight from the raw
+  // shadow terms (no 0.42/0.22 floor the composite applies).
+  if (uDebugView > 8.5) {
+    float v = dbgSunRaw * dbgPtRaw;
+    oCol = vec4(vec3(v), 1.0);
+    oGlow = vec4(0.0);
+    oNorm = vec4(n * 0.5 + 0.5, 0.12);
+    return;
+  }
+
   vec3 rawLit = vBase * light + vBase * vEmit.x + spec * 255.0;
   if (isWater) {
     float fres = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
@@ -461,19 +485,27 @@ void main() {
   float fog = clamp((pixZ - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.85);
   vec3 fogged = misted + (uFogCol - misted) * fog;
 
-  // Phase 2 + A1: HDR bright/emissive extract in RGB + linear depth in A (for SSAO).
+  // Phase 2: HDR bright/emissive extract in oGlow + G-Buffer world normal & reflectivity in oNorm.
   vec3 over = max(rawLit - vec3(232.0), vec3(0.0)) * (1.0 / 255.0);
   vec3 emGlow = vBase * (vEmit.x * (1.0 / 255.0));
   vec3 glowCol = clamp((over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog), 0.0, 1.0);
-  float linDepth = clamp(pixZ / max(1.0, uFar), 0.0, 1.0);
-  oGlow = vec4(glowCol, linDepth);
+  oGlow = vec4(glowCol, 1.0);
+  // Material tag: 0 = sky, 0.04 = self-emissive (flames/crystals, skip AO darkening),
+  // 0.12 = matte surface (both lit & pre-shaded games like Tideglass),
+  // 0.12..0.77 = glossy/wet specular (shin >= 11), 1.0 = water (full SSR).
+  float glossy = vEmit.w >= 11.0 ? clamp(vEmit.z * 0.65, 0.0, 0.65) : 0.0;
+  float mat = vEmit.x > 0.25 ? 0.04 : (isWater ? 1.0 : (0.12 + glossy));
+  oNorm = vec4(n * 0.5 + 0.5, mat);
 
   vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);
   if (uHasGrade > 0.5) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
-    vec3 g = vec3(uGradeR[int(c.r)], uGradeG[int(c.g)], uGradeB[int(c.b)]);
-    oCol = vec4(g * (1.0 / 255.0), 1.0);
+    vec3 g = vec3(
+      texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
+      texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
+      texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
+    oCol = vec4(g, 1.0);
   } else {
     oCol = vec4(c * (1.0 / 255.0), 1.0);
   }
@@ -495,14 +527,14 @@ uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uFwd;
 uniform float uFocal;
-uniform float uGradeR[512];
-uniform float uGradeG[512];
-uniform float uGradeB[512];
+uniform sampler2D uGrade;
 uniform float uHasGrade;
 uniform float uGradeMax;
 uniform float uGradeSat;
+uniform float uDebugView;
 layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
+layout(location = 2) out vec4 oNorm;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -511,6 +543,13 @@ float hash21(vec2 p) {
 }
 
 void main() {
+  oNorm = vec4(0.0);
+  // Shadow debug view: white sky to match the black-shadows-on-white world.
+  if (uDebugView > 8.5) {
+    oCol = vec4(1.0);
+    oGlow = vec4(0.0);
+    return;
+  }
   float yTop = floor(uH - gl_FragCoord.y);
   float t = clamp(yTop / uHorY, 0.0, 1.0);
   vec3 col = mix(uTop, uHor, t);
@@ -552,8 +591,11 @@ void main() {
   if (uHasGrade > 0.5) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
-    vec3 g = vec3(uGradeR[int(c.r)], uGradeG[int(c.g)], uGradeB[int(c.b)]);
-    oCol = vec4(g * (1.0 / 255.0), 1.0);
+    vec3 g = vec3(
+      texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
+      texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
+      texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
+    oCol = vec4(g, 1.0);
   } else {
     oCol = vec4(c * (1.0 / 255.0), 1.0);
   }
@@ -613,7 +655,11 @@ in vec3 vRel;
 uniform float uPtFar;
 out vec4 oCol;
 void main() {
-  float d = clamp(length(vRel) / uPtFar, 0.0, 1.0);
+  float r = length(vRel);
+  // Spherical inner exclusion around the light origin so campfire logs/ring
+  // stones don't cast 4-axis near-plane star shadows.
+  if (r < 14.0) discard;
+  float d = clamp(r / uPtFar, 0.0, 1.0);
   float hi = floor(d * 255.0) * (1.0 / 255.0);
   float lo = fract(d * 255.0);
   oCol = vec4(hi, lo, 0.0, 1.0);
@@ -637,18 +683,267 @@ void main() {
 }
 `;
 
-// Phase 2 + A1/A3: unified composite (crisp scene + depth SSAO + blurred HDR bloom + god-rays + vignette + grain)
+// Half-res GTAO + Horizon-Visibility SSGI pass (RGB = indirect bounce, A = AO factor).
+// Runs at 1/4 pixel count with 4 IGN-jittered slices × 4 taps per side, then
+// joint-bilateral upsampled in COMP_FS using full-res depth + G-Buffer normals.
+const AOGI_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform sampler2D uNormalMap;
+uniform sampler2D uDepthMap;
+uniform vec2 uDstSize;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uFar;
+uniform float uNear;
+out vec4 oAoGi;
+
+const float PI = 3.14159265;
+
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float viewZ(vec2 uuv) {
+  float t = 1.0 - texture(uDepthMap, uuv).r;
+  return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
+}
+
+vec3 worldPosAt(vec2 uuv, float z) {
+  vec2 ndc = uuv * 2.0 - 1.0;
+  return uEye + (uRight * (ndc.x * uHw / uFocal) + uUp * (ndc.y * uHh / uFocal) + uFwd) * z;
+}
+
+void main() {
+  vec2 fullSz = vec2(textureSize(uDepthMap, 0));
+  vec2 uv = gl_FragCoord.xy / uDstSize;
+  // Snap center read to exact full-res depth/normal texel center so worldPosAt matches NEAREST depth.
+  vec2 cPx = floor(clamp(uv * fullSz, vec2(0.0), fullSz - 1.0)) + 0.5;
+  vec2 cUv = cPx / fullSz;
+
+  vec4 gN = texture(uNormalMap, cUv);
+  float z0 = viewZ(cUv);
+  float d0 = clamp(z0 / uFar, 0.0, 1.0);
+  float mat = gN.a;
+  if (mat <= 0.01 || d0 <= 0.003 || d0 >= 0.96) {
+    oAoGi = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+
+  vec3 P = worldPosAt(cUv, z0);
+  // V points FROM surface point P TOWARD camera eye.
+  vec3 V = normalize(uEye - P);
+  vec3 nRaw = gN.rgb * 2.0 - 1.0;
+  float nl = length(nRaw);
+  vec3 N = nl > 1e-4 ? nRaw / nl : V;
+  if (dot(N, V) < 0.0) N = -N;
+
+  float ang0 = ign(gl_FragCoord.xy) * PI;
+  float jr = ign(gl_FragCoord.xy + vec2(31.7, 17.3));
+  float R_ao = 16.0;
+  float R_gi = 32.0;
+  float visSum = 0.0;
+  float wSum = 0.0;
+  vec3 giAcc = vec3(0.0);
+
+  for (int k = 0; k < 4; k++) {
+    float ang = ang0 + float(k) * (PI * 0.25);
+    vec2 d2 = vec2(cos(ang), sin(ang));
+    // Isotropic screen-plane direction in world space (uHw/uHh cancel out).
+    vec3 dirW = uRight * d2.x + uUp * d2.y;
+    vec3 orthoDir = dirW - V * dot(dirW, V);
+    float ol = length(orthoDir);
+    if (ol < 1e-5) continue;
+    orthoDir /= ol;
+    vec3 sliceN = cross(V, orthoDir);
+    vec3 projN = N - sliceN * dot(N, sliceN);
+    float projNLen = length(projN);
+    if (projNLen < 1e-5) continue;
+    vec3 nSlice = projN / projNLen;
+
+    float cosN = clamp(dot(nSlice, V), 0.0, 1.0);
+    float sinN = clamp(dot(nSlice, orthoDir), -1.0, 1.0);
+    float nAng = atan(sinN, cosN);
+
+    // Tangent-plane horizon cosines: cos(n + pi/2) = -sin(n), cos(pi/2 - n) = +sin(n).
+    float cBaseF = -sinN;
+    float cBaseB = sinN;
+    float cMaxAoF = cBaseF;
+    float cMaxAoB = cBaseB;
+    float cMaxGiF = cBaseF;
+    float cMaxGiB = cBaseB;
+    vec3 giSlice = vec3(0.0);
+
+    for (int i = 0; i < 4; i++) {
+      float f = (float(i) + 0.15 + jr * 0.85) / 4.0;
+      float ws = R_gi * f * f;
+      float stepPx = clamp(ws * uFocal / max(z0, 1.0), float(i) + 1.0, 36.0);
+
+      // Forward (+d2) tap
+      vec2 sPx = floor(clamp(cPx + d2 * stepPx, vec2(0.0), fullSz - 1.0)) + 0.5;
+      vec2 suv = sPx / fullSz;
+      float z1 = viewZ(suv);
+      if (z1 < uFar * 0.96) {
+        vec3 W = worldPosAt(suv, z1) - P;
+        float dist = length(W);
+        if (dist > 0.25 && dist < R_gi) {
+          vec3 L = W / dist;
+          float rawCos = dot(L, V) - 0.035;
+          if (dist < R_ao) {
+            float uAo = dist / R_ao;
+            float fallAo = clamp(1.0 - uAo * uAo, 0.0, 1.0);
+            cMaxAoF = max(cMaxAoF, mix(cBaseF, rawCos, fallAo));
+          }
+          if (rawCos > cMaxGiF) {
+            float nDotL = max(dot(N, L), 0.0);
+            if (nDotL > 0.02) {
+              vec4 sN = texture(uNormalMap, suv);
+              float emitFace = sN.a < 0.08 ? 1.0 : max(dot(normalize(sN.rgb * 2.0 - 1.0), -L), 0.0);
+              float uGi = dist / R_gi;
+              float fallGi = (1.0 - uGi * uGi) * (1.0 - uGi * uGi);
+              float dVis = clamp(rawCos - cMaxGiF, 0.0, 1.0);
+              vec3 rad = textureLod(uScene, suv, 1.5).rgb + texture(uBloom, suv).rgb * 1.4;
+              giSlice += rad * (nDotL * (0.20 + 0.80 * emitFace) * fallGi * dVis);
+            }
+            cMaxGiF = rawCos;
+          }
+        }
+      }
+
+      // Backward (-d2) tap
+      sPx = floor(clamp(cPx - d2 * stepPx, vec2(0.0), fullSz - 1.0)) + 0.5;
+      suv = sPx / fullSz;
+      z1 = viewZ(suv);
+      if (z1 < uFar * 0.96) {
+        vec3 W = worldPosAt(suv, z1) - P;
+        float dist = length(W);
+        if (dist > 0.25 && dist < R_gi) {
+          vec3 L = W / dist;
+          float rawCos = dot(L, V) - 0.035;
+          if (dist < R_ao) {
+            float uAo = dist / R_ao;
+            float fallAo = clamp(1.0 - uAo * uAo, 0.0, 1.0);
+            cMaxAoB = max(cMaxAoB, mix(cBaseB, rawCos, fallAo));
+          }
+          if (rawCos > cMaxGiB) {
+            float nDotL = max(dot(N, L), 0.0);
+            if (nDotL > 0.02) {
+              vec4 sN = texture(uNormalMap, suv);
+              float emitFace = sN.a < 0.08 ? 1.0 : max(dot(normalize(sN.rgb * 2.0 - 1.0), -L), 0.0);
+              float uGi = dist / R_gi;
+              float fallGi = (1.0 - uGi * uGi) * (1.0 - uGi * uGi);
+              float dVis = clamp(rawCos - cMaxGiB, 0.0, 1.0);
+              vec3 rad = textureLod(uScene, suv, 1.5).rgb + texture(uBloom, suv).rgb * 1.4;
+              giSlice += rad * (nDotL * (0.20 + 0.80 * emitFace) * fallGi * dVis);
+            }
+            cMaxGiB = rawCos;
+          }
+        }
+      }
+    }
+
+    float h1 = acos(clamp(cMaxAoF, -1.0, 1.0));
+    float h2 = acos(clamp(cMaxAoB, -1.0, 1.0));
+    float arc1 = 0.25 * (-cos(2.0 * h1 - nAng) + cosN + 2.0 * h1 * sinN);
+    float arc2 = 0.25 * (-cos(2.0 * h2 + nAng) + cosN - 2.0 * h2 * sinN);
+    float maxArc = max(cosN + nAng * sinN, 1e-4);
+    visSum += projNLen * clamp((arc1 + arc2) / maxArc, 0.0, 1.0);
+    wSum += projNLen;
+    giAcc += giSlice * projNLen;
+  }
+
+  float aoF = 1.0;
+  if (mat > 0.08) {
+    float rawAo = clamp(visSum / max(wSum, 1e-4), 0.0, 1.0);
+    aoF = mix(1.0, pow(rawAo, 1.35), 0.78);
+  }
+  vec3 giCol = clamp(giAcc * (1.6 / max(wSum, 1e-4)), 0.0, 1.0);
+  oAoGi = vec4(giCol, aoF);
+}
+`;
+
+// Separable 5-tap joint bilateral blur for half-res GTAO + SSGI (preserves depth & normal edges).
+const AOGI_BLUR_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uAoGi;
+uniform sampler2D uNormalMap;
+uniform sampler2D uDepthMap;
+uniform vec2 uDstSize;
+uniform vec2 uStep;
+uniform float uNear;
+uniform float uFar;
+out vec4 oAoGi;
+
+float viewZ(vec2 uuv) {
+  float t = 1.0 - texture(uDepthMap, uuv).r;
+  return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
+}
+
+void main() {
+  vec2 fullSz = vec2(textureSize(uDepthMap, 0));
+  vec2 uv = gl_FragCoord.xy / uDstSize;
+  vec2 cRef = (floor(clamp(uv * fullSz, vec2(0.0), fullSz - 1.0)) + 0.5) / fullSz;
+  vec4 cN = texture(uNormalMap, cRef);
+  vec4 center = texelFetch(uAoGi, ivec2(gl_FragCoord.xy), 0);
+  if (cN.a <= 0.01) {
+    oAoGi = center;
+    return;
+  }
+  float z0 = viewZ(cRef);
+  vec3 n0 = normalize(cN.rgb * 2.0 - 1.0);
+  vec4 acc = center;
+  float wTot = 1.0;
+
+  for (int i = -2; i <= 2; i++) {
+    if (i == 0) continue;
+    vec2 sPx = clamp(floor(gl_FragCoord.xy) + uStep * float(i), vec2(0.0), uDstSize - 1.0);
+    vec2 sUv = (sPx + 0.5) / uDstSize;
+    vec2 refUv = (floor(clamp(sUv * fullSz, vec2(0.0), fullSz - 1.0)) + 0.5) / fullSz;
+    vec4 sN = texture(uNormalMap, refUv);
+    if (sN.a <= 0.01) continue;
+    float z1 = viewZ(refUv);
+    vec3 n1 = normalize(sN.rgb * 2.0 - 1.0);
+    float dzW = exp(-abs(z1 - z0) / max(1.8, z0 * 0.045));
+    float dnW = pow(max(dot(n0, n1), 0.0), 6.0);
+    float spW = abs(i) == 1 ? 0.72 : 0.38;
+    float w = spW * dzW * (0.04 + 0.96 * dnW);
+    acc += texelFetch(uAoGi, ivec2(sPx), 0) * w;
+    wTot += w;
+  }
+  oAoGi = acc / wTot;
+}
+`;
+
+// Phase 2 + G-Buffer post: crisp scene + bilateral GTAO/SSGI upsample + SSR + blurred HDR bloom + god-rays + vignette + grain
 const COMP_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
-uniform sampler2D uDepthGlow;
+uniform sampler2D uNormalMap;
+uniform sampler2D uDepthMap;
+uniform sampler2D uAoGi;
 uniform float uPostBloom;
 uniform float uPostVig;
 uniform float uPostGrain;
 uniform float uPostSeed;
 uniform float uHasGodRays;
 uniform vec2 uSunUv;
+uniform float uDebugView;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uFar;
+uniform float uNear;
 out vec4 oCol;
 
 float hash12(vec2 p) {
@@ -657,43 +952,143 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// Window depth (custom projection) back to linear view Z (world units).
+float viewZ(vec2 uuv) {
+  float t = 1.0 - texture(uDepthMap, uuv).r;
+  return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
+}
+
+vec3 worldPosAt(vec2 uuv, float z) {
+  vec2 ndc = uuv * 2.0 - 1.0;
+  return uEye + (uRight * (ndc.x * uHw / uFocal) + uUp * (ndc.y * uHh / uFocal) + uFwd) * z;
+}
+
+vec3 projectWorld(vec3 wp) {
+  vec3 d = wp - uEye;
+  float z = dot(d, uFwd);
+  float cx = dot(d, uRight) * uFocal / uHw;
+  float cy = dot(d, uUp) * uFocal / uHh;
+  return vec3((cx / z) * 0.5 + 0.5, (cy / z) * 0.5 + 0.5, z);
+}
+
 void main() {
   vec2 sz = vec2(textureSize(uScene, 0));
+  vec2 aoSz = vec2(textureSize(uAoGi, 0));
+  ivec2 px = ivec2(gl_FragCoord.xy);
   vec2 uv = gl_FragCoord.xy / sz;
-  vec4 sc = texture(uScene, uv);
+  vec4 sc = texelFetch(uScene, px, 0);
+  vec4 gN = texelFetch(uNormalMap, px, 0);
   vec3 rgb = sc.rgb;
 
-  // A1: lightweight 8-tap depth-only crease SSAO from linear depth packed in uDepthGlow.a
-  float d0 = texture(uDepthGlow, uv).a;
-  if (sc.a > 0.5 && d0 > 0.005 && d0 < 0.96) {
-    vec2 rad = vec2(2.2) / sz;
-    float occ = 0.0;
-    float s0 = d0 - texture(uDepthGlow, uv + vec2( rad.x,  0.0)).a;
-    float s1 = d0 - texture(uDepthGlow, uv + vec2(-rad.x,  0.0)).a;
-    float s2 = d0 - texture(uDepthGlow, uv + vec2( 0.0,  rad.y)).a;
-    float s3 = d0 - texture(uDepthGlow, uv + vec2( 0.0, -rad.y)).a;
-    float s4 = d0 - texture(uDepthGlow, uv + vec2( rad.x,  rad.y) * 0.7).a;
-    float s5 = d0 - texture(uDepthGlow, uv + vec2(-rad.x,  rad.y) * 0.7).a;
-    float s6 = d0 - texture(uDepthGlow, uv + vec2( rad.x, -rad.y) * 0.7).a;
-    float s7 = d0 - texture(uDepthGlow, uv + vec2(-rad.x, -rad.y) * 0.7).a;
-    occ += smoothstep(0.003, 0.018, s0) * (1.0 - smoothstep(0.025, 0.06, s0));
-    occ += smoothstep(0.003, 0.018, s1) * (1.0 - smoothstep(0.025, 0.06, s1));
-    occ += smoothstep(0.003, 0.018, s2) * (1.0 - smoothstep(0.025, 0.06, s2));
-    occ += smoothstep(0.003, 0.018, s3) * (1.0 - smoothstep(0.025, 0.06, s3));
-    occ += smoothstep(0.003, 0.018, s4) * (1.0 - smoothstep(0.025, 0.06, s4));
-    occ += smoothstep(0.003, 0.018, s5) * (1.0 - smoothstep(0.025, 0.06, s5));
-    occ += smoothstep(0.003, 0.018, s6) * (1.0 - smoothstep(0.025, 0.06, s6));
-    occ += smoothstep(0.003, 0.018, s7) * (1.0 - smoothstep(0.025, 0.06, s7));
-    rgb *= 1.0 - (occ * 0.125) * 0.34;
+  float z0 = viewZ(uv);
+  float d0 = clamp(z0 / uFar, 0.0, 1.0);
+  float mat = gN.a;
+  bool hasGeom = mat > 0.01 && d0 > 0.003 && d0 < 0.96;
+
+  vec3 N = vec3(0.0);
+  float aoF = 1.0;
+  vec3 giCol = vec3(0.0);
+  vec3 ssrCol = vec3(0.0);
+  float ssrWeight = 0.0;
+
+  if (hasGeom) {
+    vec3 P = worldPosAt(uv, z0);
+    vec3 V = normalize(uEye - P);
+    vec3 nRaw = gN.rgb * 2.0 - 1.0;
+    float nl = length(nRaw);
+    N = nl > 1e-4 ? nRaw / nl : V;
+    if (dot(N, V) < 0.0) N = -N;
+
+    // --- 3×3 Joint Bilateral Depth + Normal Upsample of Half-Res GTAO & SSGI ---
+    vec2 baseAo = floor(uv * aoSz);
+    vec4 accAoGi = vec4(0.0);
+    float wTot = 0.0;
+    for (int dy = -1; dy <= 1; dy++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        vec2 aoPx = clamp(baseAo + vec2(float(dx), float(dy)), vec2(0.0), aoSz - 1.0);
+        vec2 aoUv = (aoPx + 0.5) / aoSz;
+        vec2 refPx = floor(clamp(aoUv * sz, vec2(0.0), sz - 1.0)) + 0.5;
+        vec2 refUv = refPx / sz;
+        vec4 rN = texture(uNormalMap, refUv);
+        if (rN.a <= 0.01) continue;
+        float zN = viewZ(refUv);
+        vec3 nS = normalize(rN.rgb * 2.0 - 1.0);
+        float dzW = exp(-abs(zN - z0) / max(1.8, z0 * 0.045));
+        float dnW = pow(max(dot(N, nS), 0.0), 6.0);
+        float spW = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.65 : 0.40);
+        float w = spW * dzW * (0.04 + 0.96 * dnW);
+        accAoGi += texelFetch(uAoGi, ivec2(aoPx), 0) * w;
+        wTot += w;
+      }
+    }
+    if (wTot > 1e-4) {
+      vec4 up = accAoGi / wTot;
+      giCol = up.rgb;
+      aoF = mat > 0.08 ? up.a : 1.0;
+    }
+
+    // --- Screen-Space Reflections (SSR) on water & glossy/wet surfaces ---
+    if (mat > 0.24) {
+      float reflStrength = clamp((mat - 0.18) / 0.82, 0.0, 1.0);
+      vec3 R = reflect(-V, N);
+      if (dot(R, N) > 0.0) {
+        float maxDist = 180.0;
+        float tPrev = 0.0;
+        float tCur = 1.5 + ign(gl_FragCoord.xy + vec2(11.3, 47.9)) * 2.5;
+        vec2 hitUv = vec2(0.0);
+        bool hit = false;
+        for (int s = 0; s < 20; s++) {
+          vec3 q = projectWorld(P + R * tCur);
+          if (q.z <= uNear || q.z >= uFar || q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
+          vec2 qPx = floor(clamp(q.xy * sz, vec2(0.0), sz - 1.0)) + 0.5;
+          float sceneZ = viewZ(qPx / sz);
+          float dt = tCur - tPrev;
+          float dz = q.z - sceneZ;
+          if (dz > 0.0 && dz < max(4.5, dt * 2.4) && sceneZ < uFar * 0.95) {
+            float lo = tPrev, hi = tCur;
+            for (int b = 0; b < 3; b++) {
+              float mid = 0.5 * (lo + hi);
+              vec3 qm = projectWorld(P + R * mid);
+              vec2 mPx = floor(clamp(qm.xy * sz, vec2(0.0), sz - 1.0)) + 0.5;
+              if (qm.z > viewZ(mPx / sz)) hi = mid;
+              else lo = mid;
+            }
+            hitUv = projectWorld(P + R * hi).xy;
+            tCur = hi;
+            hit = true;
+            break;
+          }
+          tPrev = tCur;
+          tCur += 2.2 + float(s) * 0.72;
+          if (tCur > maxDist) break;
+        }
+        if (hit && hitUv.x >= 0.0 && hitUv.x <= 1.0 && hitUv.y >= 0.0 && hitUv.y <= 1.0) {
+          float edge = smoothstep(0.0, 0.08, min(min(hitUv.x, 1.0 - hitUv.x), min(hitUv.y, 1.0 - hitUv.y)));
+          float distFade = 1.0 - smoothstep(0.65, 1.0, tCur / maxDist);
+          float fresnel = 0.28 + 0.72 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+          // Smooth water stays crisp (LOD 0); glossy/wet surfaces sample mip-softened reflections.
+          float ssrLod = (1.0 - reflStrength) * 2.2;
+          ssrCol = textureLod(uScene, hitUv, ssrLod).rgb + texture(uBloom, hitUv).rgb * 0.65;
+          ssrWeight = edge * distFade * fresnel * reflStrength;
+        }
+      }
+    }
+
+    rgb = rgb * aoF + giCol * (0.14 + 0.86 * sc.rgb) * 0.34;
+    rgb = mix(rgb, ssrCol, ssrWeight * 0.78);
   }
 
   vec3 bl = texture(uBloom, uv).rgb * uPostBloom * 1.15;
 
   // A3: subtle 6-tap screen-space volumetric god-rays toward projected sun UV
-  if (uHasGodRays > 0.5 && uPostBloom > 0.05) {
+  vec3 rays = vec3(0.0);
+  if (uHasGodRays > 0.5 && (uPostBloom > 0.05 || (uDebugView > 7.5 && uDebugView < 8.5))) {
     vec2 stepUv = (uSunUv - uv) * 0.11;
     vec2 p = uv;
-    vec3 rays = vec3(0.0);
     float decay = 0.72;
     for (int i = 0; i < 6; i++) {
       p += stepUv;
@@ -701,6 +1096,23 @@ void main() {
       decay *= 0.74;
     }
     bl += rays * (uPostBloom * 0.14);
+  }
+
+  // Debug / G-Buffer pass isolation:
+  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow
+  if (uDebugView > 0.5) {
+    if (uDebugView < 1.5) { oCol = vec4(sc.rgb, 1.0); return; }
+    float g = (sc.a > 0.5 && d0 < 0.995) ? clamp(1.0 - d0, 0.0, 1.0) : 0.0;
+    if (uDebugView < 2.5) { oCol = vec4(vec3(g), 1.0); return; }
+    if (uDebugView < 3.5) { oCol = vec4(hasGeom ? N * 0.5 + 0.5 : vec3(0.0), 1.0); return; }
+    if (uDebugView < 4.5) { oCol = vec4(vec3(aoF), 1.0); return; }
+    if (uDebugView < 5.5) { oCol = vec4(clamp(giCol * 2.2, 0.0, 1.0), 1.0); return; }
+    if (uDebugView < 6.5) { oCol = vec4(clamp(ssrCol * ssrWeight, 0.0, 1.0), 1.0); return; }
+    if (uDebugView < 7.5) { oCol = vec4(texture(uBloom, uv).rgb, 1.0); return; }
+    if (uDebugView < 8.5) { oCol = vec4(clamp(rays * 2.0, 0.0, 1.0), 1.0); return; }
+    // 9 shadow view is painted on the world in the tri shader; empty customBackdrop becomes white.
+    oCol = vec4(mix(vec3(1.0), sc.rgb, sc.a), 1.0);
+    return;
   }
 
   rgb += bl;
@@ -765,7 +1177,7 @@ void main() {
   float a = vCol.a * fall * fall;
   if (a < 0.01) discard;
   oCol = vec4(vCol.rgb, a);
-  oGlow = vec4(vCol.rgb * (vGlow * fall), 1.0);
+  oGlow = vec4(vCol.rgb * min(vGlow * 1.5, 1.5), clamp(vCol.a * fall, 0.0, 1.0));
 }
 `;
 
@@ -809,6 +1221,14 @@ export interface PortRenderer {
   drawBillboards?(items: readonly PortBillboard[]): void;
   /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */
   present?(post: PortPostUniforms | null): void;
+  /** Isolated pipeline pass for the tri programs (shadow-on-world reads it). */
+  setDebugView(v: number): void;
+  /** Whether the last static/stream draws ran real shadow maps. */
+  shadowsActive(): boolean;
+  /** Exact GL draw calls issued during the current/last frame. */
+  drawCalls(): number;
+  /** Hardware GPU frame time in ms (via EXT_disjoint_timer_query_webgl2), or null if unsupported. */
+  gpuMs(): number | null;
 }
 
 const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit"] as const;
@@ -838,8 +1258,9 @@ function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: F
   const invZ = 1 / halfZ;
 
   // Snap center to shadow texel grid to prevent shimmering while camera moves.
-  const tx = -(rx * cx + ry * cy + rz * cz);
-  const ty = -(ux * cx + uy * cy + uz * cz);
+  const texelWorld = (2 * half) / SHADOW_SIZE;
+  const tx = -Math.round((rx * cx + ry * cy + rz * cz) / texelWorld) * texelWorld;
+  const ty = -Math.round((ux * cx + uy * cy + uz * cz) / texelWorld) * texelWorld;
   const tz = -(zx * cx + zy * cy + zz * cz);
 
   // Column-major 4x4: clip = M * world
@@ -880,6 +1301,8 @@ export function makePortRenderer(
   let shadowProg: GLProgram | null = null;
   let ptShadowProg: GLProgram | null = null;
   let blurProg: GLProgram | null = null;
+  let aoGiProg: GLProgram | null = null;
+  let aoGiBlurProg: GLProgram | null = null;
   let compProg: GLProgram | null = null;
   let bbProg: GLProgram | null = null;
   let shadowPosLoc = -1;
@@ -910,6 +1333,16 @@ export function makePortRenderer(
     compileInto(blurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "blur vs");
     compileInto(blurProg, gl.FRAGMENT_SHADER, BLUR_FS, "blur fs");
     link(blurProg, "blur");
+
+    aoGiProg = gl.createProgram()!;
+    compileInto(aoGiProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "aogi vs");
+    compileInto(aoGiProg, gl.FRAGMENT_SHADER, AOGI_FS, "aogi fs");
+    link(aoGiProg, "aogi");
+
+    aoGiBlurProg = gl.createProgram()!;
+    compileInto(aoGiBlurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "aogi blur vs");
+    compileInto(aoGiBlurProg, gl.FRAGMENT_SHADER, AOGI_BLUR_FS, "aogi blur fs");
+    link(aoGiBlurProg, "aogi blur");
 
     compProg = gl.createProgram()!;
     compileInto(compProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "comp vs");
@@ -953,23 +1386,89 @@ export function makePortRenderer(
   let sceneFbo: GLFramebuffer | null = null;
   let sceneTex: GLTexture | null = null;
   let glowTex: GLTexture | null = null;
-  let sceneDepth: GLRenderbuffer | null = null;
+  // G-Buffer world normal (RGB = N*0.5+0.5) + material reflectivity tag (A).
+  let gNormalTex: GLTexture | null = null;
+  // Scene depth as a sampleable texture (DEPTH_COMPONENT24) instead of a
+  // renderbuffer: GTAO, SSGI and SSR need full-precision depth.
+  let sceneDepthTex: GLTexture | null = null;
   let blurAFbo: GLFramebuffer | null = null;
   let blurATex: GLTexture | null = null;
   let blurBFbo: GLFramebuffer | null = null;
   let blurBTex: GLTexture | null = null;
+  let aoGiFbo: GLFramebuffer | null = null;
+  let aoGiTex: GLTexture | null = null;
+  let aoGiBlurFbo: GLFramebuffer | null = null;
+  let aoGiBlurTex: GLTexture | null = null;
+
+  // Real draw-call counter and async hardware GPU timer (EXT_disjoint_timer_query_webgl2).
+  let frameDrawCalls = 0;
+  const drawTriArrays = (first: number, count: number): void => {
+    frameDrawCalls++;
+    gl.drawArrays(gl.TRIANGLES, first, count);
+  };
+  const timerExt = (
+    wantEnhanced &&
+    gl.getExtension &&
+    gl.createQuery &&
+    gl.beginQuery &&
+    gl.endQuery &&
+    gl.getQueryParameter &&
+    gl.getParameter &&
+    gl.QUERY_RESULT !== undefined &&
+    gl.QUERY_RESULT_AVAILABLE !== undefined
+      ? (gl.getExtension("EXT_disjoint_timer_query_webgl2") as GLTimerQueryExt | null)
+      : null
+  );
+  const pendingQueries: GLQuery[] = [];
+  let activeQuery: GLQuery | null = null;
+  let lastGpuMs: number | null = null;
+
+  const pollGpuQueries = (): void => {
+    if (!timerExt || !gl.getQueryParameter || !gl.getParameter || !gl.deleteQuery) return;
+    const disjoint = Boolean(gl.getParameter(timerExt.GPU_DISJOINT_EXT));
+    while (pendingQueries.length > 0) {
+      const q = pendingQueries[0];
+      const avail = Boolean(gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE!));
+      if (!avail) break;
+      pendingQueries.shift();
+      if (!disjoint) {
+        const ns = Number(gl.getQueryParameter(q, gl.QUERY_RESULT!));
+        if (Number.isFinite(ns) && ns >= 0) {
+          const ms = ns / 1e6;
+          lastGpuMs = lastGpuMs === null ? ms : lastGpuMs + (ms - lastGpuMs) * 0.15;
+        }
+      }
+      gl.deleteQuery(q);
+    }
+  };
+  const beginGpuTimer = (): void => {
+    if (!timerExt || !gl.createQuery || !gl.beginQuery) return;
+    pollGpuQueries();
+    if (activeQuery || pendingQueries.length >= 4) return;
+    const q = gl.createQuery();
+    if (!q) return;
+    gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
+    activeQuery = q;
+  };
+  const endGpuTimer = (): void => {
+    if (!timerExt || !gl.endQuery || !activeQuery) return;
+    gl.endQuery(timerExt.TIME_ELAPSED_EXT);
+    pendingQueries.push(activeQuery);
+    activeQuery = null;
+  };
   let shadowFbo: GLFramebuffer | null = null;
   let shadowTex: GLTexture | null = null;
   let shadowDepth: GLRenderbuffer | null = null;
   let ptShadowFbo: GLFramebuffer | null = null;
   let ptShadowTex: GLTexture | null = null;
   let ptShadowDepth: GLRenderbuffer | null = null;
+  const SCENE_BUFS = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2];
 
-  const mkTex = (w: number, h: number, filter: GLenum): GLTexture => {
+  const mkTex = (w: number, h: number, minFilter: GLenum, magFilter: GLenum = minFilter): GLTexture => {
     const t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -984,27 +1483,40 @@ export function makePortRenderer(
     if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
     if (sceneTex) gl.deleteTexture(sceneTex);
     if (glowTex) gl.deleteTexture(glowTex);
-    if (sceneDepth) gl.deleteRenderbuffer(sceneDepth);
+    if (gNormalTex) gl.deleteTexture(gNormalTex);
+    if (sceneDepthTex) gl.deleteTexture(sceneDepthTex);
     if (blurAFbo) gl.deleteFramebuffer(blurAFbo);
     if (blurATex) gl.deleteTexture(blurATex);
     if (blurBFbo) gl.deleteFramebuffer(blurBFbo);
     if (blurBTex) gl.deleteTexture(blurBTex);
+    if (aoGiFbo) gl.deleteFramebuffer(aoGiFbo);
+    if (aoGiTex) gl.deleteTexture(aoGiTex);
+    if (aoGiBlurFbo) gl.deleteFramebuffer(aoGiBlurFbo);
+    if (aoGiBlurTex) gl.deleteTexture(aoGiBlurTex);
 
     fboW = w; fboH = h;
     blurW = Math.max(1, w >> 1);
     blurH = Math.max(1, h >> 1);
 
     sceneFbo = gl.createFramebuffer();
-    sceneTex = mkTex(w, h, gl.NEAREST);
+    // Mipmapped scene texture: base pixel uses texelFetch(LOD 0), SSR uses LOD 0,
+    // and SSGI reads LOD 1.5 for smooth pre-filtered diffuse bounce.
+    sceneTex = mkTex(w, h, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
     glowTex = mkTex(w, h, gl.LINEAR);
-    sceneDepth = gl.createRenderbuffer();
+    gNormalTex = mkTex(w, h, gl.NEAREST);
+    sceneDepthTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, glowTex, 0);
-    gl.bindRenderbuffer(gl.RENDERBUFFER, sceneDepth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, sceneDepth);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, gNormalTex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, sceneDepthTex, 0);
+    gl.drawBuffers(SCENE_BUFS);
     const okScene = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
 
     blurAFbo = gl.createFramebuffer();
@@ -1017,6 +1529,16 @@ export function makePortRenderer(
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
 
+    aoGiFbo = gl.createFramebuffer();
+    aoGiTex = mkTex(blurW, blurH, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiTex, 0);
+
+    aoGiBlurFbo = gl.createFramebuffer();
+    aoGiBlurTex = mkTex(blurW, blurH, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiBlurTex, 0);
+
     if (!shadowFbo) {
       shadowFbo = gl.createFramebuffer();
       shadowTex = mkTex(SHADOW_SIZE, SHADOW_SIZE, gl.NEAREST);
@@ -1024,7 +1546,7 @@ export function makePortRenderer(
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
       gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, SHADOW_SIZE, SHADOW_SIZE);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
     }
 
@@ -1035,11 +1557,12 @@ export function makePortRenderer(
       gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ptShadowTex, 0);
       gl.bindRenderbuffer(gl.RENDERBUFFER, ptShadowDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, SHADOW_SIZE, SHADOW_SIZE);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, ptShadowDepth);
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     enhancedActive = okScene;
   };
 
@@ -1090,20 +1613,31 @@ export function makePortRenderer(
     }
   };
 
-  const gradeArrays = {
-    r: new Float32Array(512),
-    g: new Float32Array(512),
-    b: new Float32Array(512),
-  };
-  const applyGrade = (prog: GLProgram) => {
+  // Grade LUT as a stride×1 RGBA texture on unit 4 (units 0/1 are shadow
+  // maps, 0-2 are scene/bloom/depth in composite). Bound in applyGrade so
+  // every tri/sky draw sees it no matter what present() rebound — this was
+  // the original texture-path bug (upload bound unit 0, composite stole it).
+  // (Uniform float arrays were tried instead but need 1536 fragment uniform
+  // vectors vs the 1024 real GPUs offer — they fail to link off SwiftShader.)
+  let gradeTex: GLTexture | null = null;
+  let gradeStride = 256;
+  let triDebugView = 0;
+  const applyDebugView = (prog: GLProgram) => {
+    // uDebugView only exists on the enhanced tri program; null-safe elsewhere.
     gl.useProgram(prog);
+    gl.uniform1f(u(prog, "uDebugView"), triDebugView);
+  };
+  const applyGrade = (prog: GLProgram) => {    gl.useProgram(prog);
     gl.uniform1f(u(prog, "uHasGrade"), hasGrade ? 1 : 0);
     gl.uniform1f(u(prog, "uGradeMax"), gradeMax);
     gl.uniform1f(u(prog, "uMaxCh"), gradeMax);
     gl.uniform1f(u(prog, "uGradeSat"), gradeSat);
-    gl.uniform1fv(u(prog, "uGradeR"), gradeArrays.r);
-    gl.uniform1fv(u(prog, "uGradeG"), gradeArrays.g);
-    gl.uniform1fv(u(prog, "uGradeB"), gradeArrays.b);
+    gl.uniform1i(u(prog, "uGrade"), 4);
+    if (gradeTex) {
+      gl.activeTexture(gl.TEXTURE0 + 4);
+      gl.bindTexture(gl.TEXTURE_2D, gradeTex);
+      gl.activeTexture(gl.TEXTURE0);
+    }
   };
 
   interface Set { bufs: Record<string, GLBuffer | null>; count: number; rig: RigUniforms | null; stream: boolean; filled: boolean }
@@ -1152,7 +1686,7 @@ export function makePortRenderer(
       gl.enableVertexAttribArray(locs[name]);
       gl.vertexAttribPointer(locs[name], widthOf(name), gl.FLOAT, false, 0, 0);
     }
-    gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
+    drawTriArrays(0, s.count * 3);
   };
 
   const PT_FACES: ReadonlyArray<{
@@ -1177,7 +1711,9 @@ export function makePortRenderer(
       if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
       if (!sunRig) {
         const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
-        if (lum > 0.08 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
+        // Low threshold so the moon (dim blue, ~0.08 luma) holds a shadow
+        // map all night instead of flickering at the day cutoff.
+        if (lum > 0.045 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
       }
       if (!ptRig && s.rig.pts.length > 0 && s.rig.pts[0].prm[0] > 0.25) {
         ptRig = s.rig;
@@ -1201,7 +1737,7 @@ export function makePortRenderer(
         if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
         gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
         gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
+        drawTriArrays(0, s.count * 3);
       }
       if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
       hasShadow = true;
@@ -1222,7 +1758,7 @@ export function makePortRenderer(
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(ptShadowProg);
       gl.uniform3f(u(ptShadowProg, "uPtOrigin"), ...p0.pos);
-      gl.uniform1f(u(ptShadowProg, "uPtNear"), 11.0);
+      gl.uniform1f(u(ptShadowProg, "uPtNear"), 4.0);
       gl.uniform1f(u(ptShadowProg, "uPtFar"), ptShadowRange);
       if (ptShadowPosLoc >= 0) gl.enableVertexAttribArray(ptShadowPosLoc);
       for (const face of PT_FACES) {
@@ -1234,7 +1770,7 @@ export function makePortRenderer(
           if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
           gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
           gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
-          gl.drawArrays(gl.TRIANGLES, 0, s.count * 3);
+          drawTriArrays(0, s.count * 3);
         }
       }
       if (ptShadowPosLoc >= 0) gl.disableVertexAttribArray(ptShadowPosLoc);
@@ -1244,7 +1780,7 @@ export function makePortRenderer(
     // Restore scene FBO + viewport.
     if (hasShadow || hasPtShadow) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      gl.drawBuffers(SCENE_BUFS);
       gl.viewport(0, 0, size.w, size.h);
     }
   };
@@ -1271,17 +1807,26 @@ export function makePortRenderer(
 
   return {
     clear(alpha = 1): void {
+      frameDrawCalls = 0;
       ensureTargets(size.w, size.h);
+      beginGpuTimer();
       if (enhancedActive && sceneFbo) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
-        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        gl.drawBuffers(SCENE_BUFS);
+        gl.viewport(0, 0, size.w, size.h);
+        // Clear each MRT attachment independently so clearCol never leaks into glow or normals.
+        if (alpha === 0) gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+        else gl.clearBufferfv(gl.COLOR, 0, [clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, alpha]);
+        gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
+        gl.clearBufferfv(gl.COLOR, 2, [0, 0, 0, 0]);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
       } else {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, size.w, size.h);
+        if (alpha === 0) gl.clearColor(0, 0, 0, 0);
+        else gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, alpha);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       }
-      gl.viewport(0, 0, size.w, size.h);
-      if (alpha === 0) gl.clearColor(0, 0, 0, 0);
-      else gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, alpha);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     },
     setSize(w: number, h: number): void {
       size.w = w; size.h = h;
@@ -1298,20 +1843,48 @@ export function makePortRenderer(
       fog = { start, end, col };
       applyCam();
     },
-    setGrade(lut: Uint8Array | null, sat: number): void {
-      gradeSat = sat;
+    setGrade(lut: Uint8Array | null, sat: number): void {      gradeSat = sat;
       hasGrade = !!lut;
-      const stride = lut && lut.length === 1536 ? 512 : 256;
-      gradeMax = stride === 512 ? 511 : 255;
+      gradeStride = lut && lut.length === 1536 ? 512 : 256;
+      gradeMax = gradeStride === 512 ? 511 : 255;
       if (!lut) return;
-      for (let i = 0; i < stride; i++) {
-        gradeArrays.r[i] = lut[i];
-        gradeArrays.g[i] = lut[stride + i];
-        gradeArrays.b[i] = lut[stride * 2 + i];
+      const bytes = new Uint8Array(gradeStride * 4);
+      for (let i = 0; i < gradeStride; i++) {
+        bytes[i * 4] = lut[i];
+        bytes[i * 4 + 1] = lut[gradeStride + i];
+        bytes[i * 4 + 2] = lut[gradeStride * 2 + i];
+        bytes[i * 4 + 3] = 255;
       }
+      gl.activeTexture(gl.TEXTURE0 + 4);
+      if (!gradeTex) {
+        gradeTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, gradeTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      } else {
+        gl.bindTexture(gl.TEXTURE_2D, gradeTex);
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gradeStride, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      gl.activeTexture(gl.TEXTURE0);
     },
     setTime(sec: number): void {
       timeSec = sec;
+    },
+    /** Isolated pass for the tri programs (used before drawing each frame). */
+    setDebugView(v: number): void {
+      triDebugView = v;
+    },
+    /** Whether the last static/stream draws ran real shadow maps. */
+    shadowsActive(): boolean {
+      return hasShadow || hasPtShadow;
+    },
+    drawCalls(): number {
+      return frameDrawCalls;
+    },
+    gpuMs(): number | null {
+      return lastGpuMs;
     },
     upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void {
       let s = sets.get(key);
@@ -1340,6 +1913,7 @@ export function makePortRenderer(
         if (s.stream || s.count === 0) continue;
         applyRig(s.rig);
         applyGrade(portProg);
+        applyDebugView(portProg);
         drawSet(s);
       }
     },
@@ -1353,6 +1927,7 @@ export function makePortRenderer(
         if (!s.stream || s.count === 0) continue;
         applyRig(s.rig);
         applyGrade(portProg);
+        applyDebugView(portProg);
         drawSet(s);
       }
     },
@@ -1377,11 +1952,12 @@ export function makePortRenderer(
         gl.uniform1f(u(skyProg, "uFocal"), camU.focal);
       }
       applyGrade(skyProg);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      applyDebugView(skyProg);
+      drawTriArrays(0, 3);
       gl.depthMask(true);
     },
     drawBillboards(items: readonly PortBillboard[]): void {
-      if (!enhancedActive || !bbProg || items.length === 0) return;
+      if (!enhancedActive || !bbProg || items.length === 0 || triDebugView > 8.5) return;
       const n = items.length;
       if (n > bbCap) {
         bbCap = Math.max(n, bbCap * 2, 64);
@@ -1454,22 +2030,37 @@ export function makePortRenderer(
       gl.enableVertexAttribArray(bbLocs.aGlow);
       gl.vertexAttribPointer(bbLocs.aGlow, 1, gl.FLOAT, false, 0, 0);
 
+      // Leave COLOR_ATTACHMENT2 (gNormalTex) untouched by billboards and preserve
+      // opaque scene coverage alpha via blendFuncSeparate.
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawArrays(gl.TRIANGLES, 0, n * 6);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      drawTriArrays(0, n * 6);
       gl.disable(gl.BLEND);
       gl.depthMask(true);
+      gl.drawBuffers(SCENE_BUFS);
     },
     present(post: PortPostUniforms | null): void {
-      if (!enhancedActive || !blurProg || !compProg || !sceneTex || !glowTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex) return;
+      if (!enhancedActive || !blurProg || !aoGiProg || !aoGiBlurProg || !compProg || !sceneTex || !glowTex || !gNormalTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex || !aoGiFbo || !aoGiTex || !aoGiBlurFbo || !aoGiBlurTex) {
+        endGpuTimer();
+        return;
+      }
       disableAttribs();
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
 
+      // Unbind sceneFbo before generating sceneTex mipmaps (used by SSGI).
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+      gl.generateMipmap(gl.TEXTURE_2D);
+
       const bloomAmt = post?.bloom ?? 0;
-      if (bloomAmt > 0.005) {
+      const debugView = post?.debug ?? 0;
+      // Run bloom blur whenever blooming, or for bloom/rays/gi/ssr debug views.
+      if (bloomAmt > 0.005 || debugView === 5 || debugView === 6 || debugView === 7 || debugView === 8) {
         // Horizontal blur: glowTex -> blurAFbo
         gl.bindFramebuffer(gl.FRAMEBUFFER, blurAFbo);
         gl.viewport(0, 0, blurW, blurH);
@@ -1479,14 +2070,71 @@ export function makePortRenderer(
         gl.uniform1i(u(blurProg, "uTex"), 0);
         gl.uniform2f(u(blurProg, "uDstSize"), blurW, blurH);
         gl.uniform2f(u(blurProg, "uStep"), 1.6, 0.0);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        drawTriArrays(0, 3);
 
         // Vertical blur: blurATex -> blurBFbo
         gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
         gl.viewport(0, 0, blurW, blurH);
         gl.bindTexture(gl.TEXTURE_2D, blurATex);
         gl.uniform2f(u(blurProg, "uStep"), 0.0, 1.6);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        drawTriArrays(0, 3);
+      }
+
+      // Half-res GTAO + SSGI pass -> aoGiFbo, followed by separable depth+normal bilateral blur (H -> aoGiBlurFbo, V -> aoGiFbo).
+      if (debugView === 0 || debugView === 4 || debugView === 5) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.useProgram(aoGiProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+        gl.uniform1i(u(aoGiProg, "uScene"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, blurBTex);
+        gl.uniform1i(u(aoGiProg, "uBloom"), 1);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
+        gl.uniform1i(u(aoGiProg, "uNormalMap"), 2);
+        gl.activeTexture(gl.TEXTURE0 + 3);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(aoGiProg, "uDepthMap"), 3);
+        gl.uniform2f(u(aoGiProg, "uDstSize"), blurW, blurH);
+        gl.uniform3f(u(aoGiProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(aoGiProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(aoGiProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(aoGiProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(aoGiProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(aoGiProg, "uHw"), camU.hw);
+        gl.uniform1f(u(aoGiProg, "uHh"), camU.hh);
+        gl.uniform1f(u(aoGiProg, "uFar"), camU.far);
+        gl.uniform1f(u(aoGiProg, "uNear"), camU.near);
+        drawTriArrays(0, 3);
+
+        // Separable joint bilateral blur H: aoGiTex -> aoGiBlurFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.useProgram(aoGiBlurProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, aoGiTex);
+        gl.uniform1i(u(aoGiBlurProg, "uAoGi"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
+        gl.uniform1i(u(aoGiBlurProg, "uNormalMap"), 2);
+        gl.activeTexture(gl.TEXTURE0 + 3);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(aoGiBlurProg, "uDepthMap"), 3);
+        gl.uniform2f(u(aoGiBlurProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(aoGiBlurProg, "uStep"), 1.0, 0.0);
+        gl.uniform1f(u(aoGiBlurProg, "uNear"), camU.near);
+        gl.uniform1f(u(aoGiBlurProg, "uFar"), camU.far);
+        drawTriArrays(0, 3);
+
+        // Separable joint bilateral blur V: aoGiBlurTex -> aoGiFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, aoGiBlurTex);
+        gl.uniform2f(u(aoGiBlurProg, "uStep"), 0.0, 1.0);
+        drawTriArrays(0, 3);
       }
 
       // Project sun direction to screen UV for volumetric god-rays (when sun is in front of camera).
@@ -1502,7 +2150,7 @@ export function makePortRenderer(
         if (sunU > -0.4 && sunU < 1.4 && sunV > -0.4 && sunV < 1.4) hasRays = 1;
       }
 
-      // Composite scene + SSAO + blurred bloom + god-rays + vignette + grain -> default framebuffer.
+      // Composite scene + bilateral GTAO/SSGI + SSR + blurred bloom + god-rays + vignette + grain -> default framebuffer.
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, size.w, size.h);
       gl.clearColor(0, 0, 0, 0);
@@ -1515,17 +2163,40 @@ export function makePortRenderer(
       gl.bindTexture(gl.TEXTURE_2D, blurBTex);
       gl.uniform1i(u(compProg, "uBloom"), 1);
       gl.activeTexture(gl.TEXTURE0 + 2);
-      gl.bindTexture(gl.TEXTURE_2D, glowTex);
-      gl.uniform1i(u(compProg, "uDepthGlow"), 2);
+      gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
+      gl.uniform1i(u(compProg, "uNormalMap"), 2);
+      gl.activeTexture(gl.TEXTURE0 + 3);
+      gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+      gl.uniform1i(u(compProg, "uDepthMap"), 3);
+      gl.activeTexture(gl.TEXTURE0 + 4);
+      gl.bindTexture(gl.TEXTURE_2D, aoGiTex);
+      gl.uniform1i(u(compProg, "uAoGi"), 4);
       gl.uniform1f(u(compProg, "uPostBloom"), bloomAmt);
       gl.uniform1f(u(compProg, "uPostVig"), post?.vignette ?? 0);
       gl.uniform1f(u(compProg, "uPostGrain"), post?.grain ?? 0);
       gl.uniform1f(u(compProg, "uPostSeed"), post?.seed ?? 0);
       gl.uniform1f(u(compProg, "uHasGodRays"), hasRays);
       gl.uniform2f(u(compProg, "uSunUv"), sunU, sunV);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.uniform1f(u(compProg, "uDebugView"), debugView);
+      gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+      gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+      gl.uniform3f(u(compProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+      gl.uniform3f(u(compProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+      gl.uniform1f(u(compProg, "uFocal"), camU.focal);
+      gl.uniform1f(u(compProg, "uHw"), camU.hw);
+      gl.uniform1f(u(compProg, "uHh"), camU.hh);
+      gl.uniform1f(u(compProg, "uFar"), camU.far);
+      gl.uniform1f(u(compProg, "uNear"), camU.near);
+      drawTriArrays(0, 3);
+
+      // Unbind FBO attachments from texture units so next frame has zero FBO feedback loops.
+      for (let unit = 0; unit < 5; unit++) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
       gl.activeTexture(gl.TEXTURE0);
       gl.depthMask(true);
+      endGpuTimer();
     },
   };
 }

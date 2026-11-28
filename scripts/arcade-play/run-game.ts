@@ -5,8 +5,10 @@
  * URL: ?g=<game>&w=<width>&h=<height>&k=<zoom>[&duo=1][&touch=1][&prof=1] (no `g`: the live ArcadeMenu)
  * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder)
  */
-import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
+import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { ProfilerHud, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
 import { playEvents } from "@app/components/arcade/sound";
+import { DEBUG3D_VIEWS, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
 import { findGame } from "./games";
 import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
@@ -36,6 +38,11 @@ canvas.height = H;
 canvas.style.width = W * K + "px";
 canvas.style.height = H * K + "px";
 const game = findGame(name);
+// Permanent URL hook for the GPU pass-isolation debug views (see
+// ArcadeFxPopover "3D debug pass"): ?g=little-fire&debug3d=depth
+const dbg = q.get("debug3d");
+if (dbg && (DEBUG3D_VIEWS as readonly string[]).includes(dbg)) setArcadeFx({ debug3d: dbg as Debug3dView });
+if (q.get("hud") === "1") setArcadeFx({ profHud: true });
 const touch = opts.touch;
 const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data() });
 const ren = new game.Ren(createCanvasBackend(canvas, { gpu3D: q.get("cpu") !== "1" }), sim);
@@ -92,6 +99,7 @@ setProf(opts.prof);
 
 attachWindowTools(() => sim, () => ren);
 const win = window as any;
+win.fx = () => ({ ...arcadeFx() });
 win.prof = () => prof.sample();
 
 /** Wayfinder: sail alongside island `i` (default: the first unexplored), settle the camera, and land. */
@@ -118,6 +126,25 @@ bindCanvasInput(canvas, {
 });
 
 let last = performance.now(), acc = 0, drawT = 0, drawn = 0, frames = 0;
+let fpsFrames = 0, fpsSince = last, fpsText = "";
+const profHud = new ProfilerHud();
+// Profiler overlay: its own canvas above the game (pointer-transparent), at
+// display resolution with integer-scaled glyphs — crisper than game pixels
+// and always above game UI. The pill below stays DOM for click-to-cycle.
+const hudCanvas = document.createElement("canvas");
+hudCanvas.style.cssText = "position:fixed;z-index:5;pointer-events:none;image-rendering:pixelated;display:none;";
+document.body.appendChild(hudCanvas);
+// Harness FPS pill (mirrors PixelScreen): the showFps switch needs a visible
+// target here too, since the profiler HUD is opt-in via a separate toggle.
+const pill = document.createElement("button");
+pill.type = "button";
+pill.title = "Cycle 3D debug pass";
+pill.style.cssText = "position:fixed;z-index:10;display:none;font:10px monospace;padding:2px 8px;border-radius:6px;border:1px solid #2a3348;background:rgba(8,10,16,0.85);color:#e6edf3;cursor:pointer;";
+pill.onclick = () => {
+  const i = DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d);
+  setArcadeFx({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
+};
+document.body.append(pill);
 const tick = (now: number) => {
   acc += Math.min(100, now - last);
   last = now;
@@ -129,19 +156,60 @@ const tick = (now: number) => {
   }
   const t = performance.now();
   ren.draw();
+  const dt = performance.now() - t;
   drawn++;
-  drawT += performance.now() - t;
+  drawT += dt;
   if (opts.prof) prof.frame();
+  // Profiler overlay samples + paints every presented frame (unlike the
+  // 2Hz status line below) so the frame graph stays live.
+  if (arcadeFx().profHud) {
+    profHud.frame(dt);
+    const r = canvas.getBoundingClientRect();
+    const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+    if (hudCanvas.width !== w || hudCanvas.height !== h) {
+      hudCanvas.width = w;
+      hudCanvas.height = h;
+    }
+    hudCanvas.style.display = "block";
+    hudCanvas.style.left = `${r.left + window.scrollX}px`;
+    hudCanvas.style.top = `${r.top + window.scrollY}px`;
+    hudCanvas.style.width = `${w}px`;
+    hudCanvas.style.height = `${h}px`;
+    const octx = hudCanvas.getContext("2d")!;
+    octx.clearRect(0, 0, w, h);
+    profHud.draw(octx, 6, 6, hudScaleFor(w), gpuRenderStats());
+  } else if (hudCanvas.style.display !== "none") {
+    hudCanvas.style.display = "none";
+  }
   if (++frames % 30 === 0) {
     let extra = "";
     if (opts.prof) {
       prof.sample();
       extra = ` · ${prof.text()}`;
     }
-    ms.textContent = `${name} ${W}x${H} draw ${(drawT / Math.max(1, drawn)).toFixed(1)}ms state=${sim.state}${extra}`;
+    const fpsElapsed = now - fpsSince;
+    if (fpsElapsed >= 500) {
+      const fps = Math.round((fpsFrames * 1000) / Math.max(1, fpsElapsed));
+      const avgMs = drawT / Math.max(1, drawn);
+      const dbg = arcadeFx().debug3d;
+      fpsText = dbg === "off" ? `${fps} fps · ${avgMs.toFixed(1)} ms` : `${fps} fps · ${avgMs.toFixed(1)} ms · ${dbg}`;
+      fpsFrames = 0;
+      fpsSince = now;
+    }
+    const path = gpuPath();
+    ms.textContent = `${name} ${W}x${H} draw ${(drawT / Math.max(1, drawn)).toFixed(1)}ms ${path === "gpu" ? "gpu" : `cpu (${gpuNote()})`} state=${sim.state}${extra}`;
+    const showPill = arcadeFx().showFps;
+    pill.style.display = showPill ? "block" : "none";
+    if (showPill) {
+      const r = canvas.getBoundingClientRect();
+      pill.style.left = `${r.left + window.scrollX + 8}px`;
+      pill.style.top = `${r.top + window.scrollY + 8}px`;
+      pill.textContent = fpsText;
+    }
     drawT = 0;
     drawn = 0;
   }
+  fpsFrames++;
   requestAnimationFrame(tick);
 };
 requestAnimationFrame(tick);

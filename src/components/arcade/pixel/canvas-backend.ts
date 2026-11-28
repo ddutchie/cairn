@@ -5,7 +5,7 @@
  */
 
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
-import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_VIEWS } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
@@ -17,6 +17,33 @@ function mkCanvas(w: number, h: number): HTMLCanvasElement {
   c.width = w;
   c.height = h;
   return c;
+}
+
+/** Which raster path the last 3D frame took (for harness status + debugging). */
+let lastGpuPath: "gpu" | "cpu" = "cpu";
+/** Last frame's GPU render census (draw calls, tris, hardware GPU ms, GL submit+blit ms) for the profiler HUD. */
+let lastGpuCalls = 0;
+let lastGpuTris = 0;
+let lastGpuMs: number | null = null;
+let lastGlMs: number | null = null;
+export const gpuRenderStats = (): { calls: number; tris: number; gpuMs: number | null; glMs: number | null } => ({
+  calls: lastGpuCalls,
+  tris: lastGpuTris,
+  gpuMs: lastGpuMs,
+  glMs: lastGlMs,
+});
+/** Why the CPU path is active (null-context, init exception, …). */
+let lastGpuNote = "startup";
+let gpuWarned = false;
+export const gpuPath = (): "gpu" | "cpu" => lastGpuPath;
+export const gpuNote = (): string => lastGpuNote;
+function noteCpu(reason: string): void {
+  lastGpuPath = "cpu";
+  lastGpuNote = reason;
+  if (!gpuWarned) {
+    gpuWarned = true;
+    console.warn(`[arcade] CPU fallback: ${reason}`);
+  }
 }
 
 function rgbaToCanvas(w: number, h: number, rgba: Uint8Array): HTMLCanvasElement {
@@ -61,6 +88,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private glRen: PortRenderer | null = null;
   private glFailed = false;
   private readonly bakeScratch = createPortSoupScratch();
+  private lastCalls = 0;
+  private lastTris = 0;
 
   constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true) {
     this.canvas = canvas;
@@ -178,20 +207,38 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   }
 
   private ensureGpu(w: number, h: number): PortRenderer | null {
-    if (!this.gpu3DEnabled || this.glFailed) return null;
+    if (!this.gpu3DEnabled || this.glFailed) {
+      if (!this.gpu3DEnabled) noteCpu("gpu3D disabled (?cpu=1)");
+      return null;
+    }
     if (!this.glCanvas) {
       try {
         const c = mkCanvas(w, h);
-        const gl = c.getContext("webgl2", { antialias: false, alpha: true, premultipliedAlpha: false });
+        const gl = c.getContext("webgl2", { antialias: false, alpha: true, premultipliedAlpha: false }) as WebGL2RenderingContext | null;
         if (!gl) {
           this.glFailed = true;
+          let hint = "browser gave no WebGL2 context (GPU blocklisted or software GL disabled)";
+          try {
+            const probe = mkCanvas(1, 1).getContext("webgl");
+            hint = probe ? "WebGL2 unavailable (only WebGL1 offered)" : `${hint}; WebGL1 also unavailable — WebGL is fully off`;
+          } catch {
+            hint = `${hint}; WebGL1 probe threw — WebGL is fully off`;
+          }
+          noteCpu(hint);
           return null;
         }
         this.glCanvas = c;
-        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true });
+        try {
+          this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true });
+        } catch (e) {
+          this.glFailed = true;
+          noteCpu(`renderer init failed: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
+          return null;
+        }
         this.glRen.setSize(w, h);
-      } catch {
+      } catch (e) {
         this.glFailed = true;
+        noteCpu(`context setup threw: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
         return null;
       }
     } else if (this.glCanvas.width !== w || this.glCanvas.height !== h) {
@@ -203,22 +250,41 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   }
 
   drawFB(fb: Framebuffer3D, dx: number, dy: number, dw: number, dh: number, alpha = 1): boolean {
-    if (!this.gpu3DEnabled || this.glFailed) return false;
+    if (!this.gpu3DEnabled || this.glFailed) {
+      if (!this.gpu3DEnabled) noteCpu("gpu3D disabled (?cpu=1)");
+      else lastGpuPath = "cpu";
+      lastGpuCalls = 0;
+      lastGpuTris = 0;
+      lastGpuMs = null;
+      lastGlMs = null;
+      return false;
+    }
     const crisp = arcadeFx().crisp;
     const resK = crisp ? 2 : 1;
     const glW = fb.w * resK;
     const glH = fb.h * resK;
     const ren = this.ensureGpu(glW, glH);
-    if (!ren) return false;
+    if (!ren) {
+      lastGpuPath = "cpu";
+      return false;
+    }
+    // Isolated pass for the tri programs (shadow-on-world reads it here;
+    // the composite pass reads the same index in present()).
+    const debugIdx = Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
+    ren.setDebugView(debugIdx);
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
       // all subsequent frames and let blitFB present the CPU buffer once.
       fb.gpuOnly = true;
       return false;
     }
+    lastGpuPath = "gpu";
     const cam = fb.recordCam;
     const records = fb.record;
-    if (!records) return false;
+    if (!records) {
+      fb.shadowActive = false;
+      return false;
+    }
 
     if (fb.customBackdrop) {
       // Pre-3D CPU backdrop (stars, mountain ridges, planets): blit first, then
@@ -226,7 +292,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       this.drawRGBA(fb.w, fb.h, fb.rgba, dx, dy, dw, dh, alpha);
     }
 
-    ren.setTime?.(performance.now() * 0.001);
+    const glStart = performance.now();
+    ren.setTime?.(glStart * 0.001);
     ren.clear(fb.customBackdrop ? 0 : 1);
     ren.setGrade(fb.gradeLUT, fb.gradeSat);
     if (cam) {
@@ -252,30 +319,35 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       }
       ren.drawStream();
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
+      this.lastTris = soup.triCount;
+    } else {
+      this.lastTris = 0;
     }
     const post = fb.gpuPost;
-    ren.present?.(
-      post
-        ? {
-            bloom: post.bloom,
-            vignette: fb.customBackdrop ? 0 : post.vignette,
-            grain: fb.customBackdrop ? 0 : post.grain,
-            seed: post.seed,
-          }
-        : null,
-    );
+    ren.present?.({
+      bloom: post?.bloom ?? 0,
+      vignette: !post || fb.customBackdrop ? 0 : post.vignette,
+      grain: !post || fb.customBackdrop ? 0 : post.grain,
+      seed: post?.seed ?? 0,
+      debug: debugIdx,
+    });
 
     this.ctx.globalAlpha = alpha;
     if (crisp) this.ctx.imageSmoothingEnabled = true;
     this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
     if (crisp) this.ctx.imageSmoothingEnabled = false;
     this.ctx.globalAlpha = 1;
+    const glElapsed = performance.now() - glStart;
+    this.lastCalls = ren.drawCalls();
+    lastGpuMs = ren.gpuMs();
+    lastGlMs = lastGlMs === null ? glElapsed : lastGlMs + (glElapsed - lastGlMs) * 0.15;
 
     const sx = dw / Math.max(1, fb.w);
     const sy = dh / Math.max(1, fb.h);
 
     // 2D-in-fb overlays (ground fog wisps, rain/dust streaks, snow, ash, fireflies).
-    if (fb.gpuOverlays.length > 0) {
+    // Skip when isolating a GPU G-Buffer / render pass so the buffer reads cleanly.
+    if (debugIdx === 0 && fb.gpuOverlays.length > 0) {
       for (let i = 0; i < fb.gpuOverlays.length; i++) {
         const o = fb.gpuOverlays[i];
         if (o.kind === "ellipse") {
@@ -308,7 +380,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       }
     }
 
-    if (post) {
+    if (debugIdx === 0 && post) {
       if (post.bloom > 0 && fb.gpuBlooms.length > 0) {
         this.ctx.save();
         this.ctx.globalCompositeOperation = "lighter";
@@ -341,6 +413,13 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         this.ctx.fillRect(dx, dy, dw, dh);
       }
     }
+    // Publish the render census for the host-drawn profiler overlay; the
+    // overlay itself lives in the host (above all game UI, at display
+    // resolution) — see run-game.ts / PixelScreen / gpu-arcade-standalone.
+    lastGpuCalls = this.lastCalls;
+    lastGpuTris = this.lastTris;
+    // Previous-frame shadow state for games deciding on fake blob shadows.
+    fb.shadowActive = ren.shadowsActive();
     return true;
   }
 

@@ -8,7 +8,7 @@
 
 import { useState } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, parseArcadeFx, setArcadeFx, type ArcadeFx, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, parseArcadeFx, setArcadeFx, DEBUG3D_VIEWS, type ArcadeFx, type Debug3dView, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -28,6 +28,19 @@ const VIGNETTE: { value: VignetteLevel; label: string }[] = [
   { value: "strong", label: "Strong" },
 ];
 
+const DEBUG3D: { value: Debug3dView; label: string }[] = [
+  { value: "off", label: "Final" },
+  { value: "scene", label: "Scene" },
+  { value: "depth", label: "Depth" },
+  { value: "normal", label: "Normal" },
+  { value: "ao", label: "GTAO" },
+  { value: "gi", label: "SSGI" },
+  { value: "ssr", label: "SSR" },
+  { value: "bloom", label: "Bloom" },
+  { value: "rays", label: "Rays" },
+  { value: "shadow", label: "Shadow" },
+];
+
 export function ArcadeFxPopover() {
   const [fx, setFx] = useState<ArcadeFx>(arcadeFx);
   const update = (patch: Partial<ArcadeFx>) => {
@@ -35,7 +48,7 @@ export function ArcadeFxPopover() {
     storage.set(FX_KEY, next);
     setFx({ ...next });
   };
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "crisp" | "showFps", hint: string) => (
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "crisp" | "showFps" | "profHud", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -62,6 +75,32 @@ export function ArcadeFxPopover() {
           {row("Weather", "weather", "Rain, snow and drifting ash")}
           {row("Crisp 3D", "crisp", "2× supersampled low-poly edges")}
           {row("FPS overlay", "showFps", "Live frame rate and draw time")}
+          {row("Profiler HUD", "profHud", "Pixel frame graph, calls, verts, memory")}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-[var(--text-primary)]">G-Buffer & passes</span>
+            <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-label="G-Buffer & passes">
+              {DEBUG3D.map((opt) => {
+                const active = fx.debug3d === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => update({ debug3d: opt.value })}
+                    className={`rounded px-1.5 py-1 text-2xs transition-colors ${
+                      active
+                        ? "bg-[var(--accent)] text-[var(--accent-foreground)] font-medium"
+                        : "bg-[var(--surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-2xs text-[var(--text-tertiary)]">Isolate one GPU stage, or tap the FPS pill to cycle</span>
+          </div>
           <p className="text-2xs text-[var(--text-tertiary)]">For the 3D games: A Little Fire, Powder Run and Tideglass.</p>
         </div>
       </PopoverContent>

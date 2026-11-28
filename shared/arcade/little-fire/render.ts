@@ -546,16 +546,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fb = this.fb;
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
-    const groundR = fb.gpuOnly ? 480 : GROUND_RADIUS;
+    const groundR = fb.gpuOnly ? 560 : GROUND_RADIUS;
+    const fineRx = fb.gpuOnly ? 260 : FINE_RX;
+    const fineYBack = fb.gpuOnly ? 160 : 80;
+    const fineYFwd = fb.gpuOnly ? 320 : 160;
+    const fineWaterR2 = fb.gpuOnly ? 220 * 220 : 95 * 95;
 
     const x0 = Math.floor((cx - groundR) / CELL) * CELL;
     const x1 = Math.ceil((cx + groundR) / CELL) * CELL;
     const y0 = Math.floor((cy - groundR + 20) / CELL) * CELL;
     const y1 = Math.ceil((cy + groundR + 40) / CELL) * CELL;
-    const fx0 = Math.floor((cx - FINE_RX) / CELL) * CELL;
-    const fx1 = Math.ceil((cx + FINE_RX) / CELL) * CELL;
-    const fy0 = Math.floor((cy - 80) / CELL) * CELL;
-    const fy1 = Math.ceil((cy + 160) / CELL) * CELL;
+    const fx0 = Math.floor((cx - fineRx) / CELL) * CELL;
+    const fx1 = Math.ceil((cx + fineRx) / CELL) * CELL;
+    const fy0 = Math.floor((cy - fineYBack) / CELL) * CELL;
+    const fy1 = Math.ceil((cy + fineYFwd) / CELL) * CELL;
     const baked = this.ground();
     const maxR2 = (groundR + CELL) * (groundR + CELL);
     const L = this.cellLit;
@@ -592,13 +596,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const watR = Math.round(br + (hSkyR - br) * fkBase);
       const watG = Math.round(bg + (hSkyG - bg) * fkBase);
       const watB = Math.round(bb + (hSkyB - bb) * fkBase);
-      const fineWater = step === FINE && (cmx - cx) ** 2 + (cmy - cy) ** 2 < 95 * 95;
+      const fineWater = step === FINE && (cmx - cx) ** 2 + (cmy - cy) ** 2 < fineWaterR2;
       if (!fineWater) {
         const wave = Math.sin(s.t * 0.08 + cmx * 0.05 + cmy * 0.08);
         const foam = Math.abs(Math.abs(cmy - ry) - hw * 0.45) < 4.5 || wave > 0.72;
         const r = foam ? foamR : watR, g = foam ? foamG : watG, b = foam ? foamB : watB;
-        fb.drawTri(cam, qx, qy, wz, qx + step, qy, wz, qx + step, qy + step, wz, r, g, b, false, L);
-        fb.drawTri(cam, qx, qy, wz, qx + step, qy + step, wz, qx, qy + step, wz, (r * 0.94) | 0, (g * 0.96) | 0, b, false, L);
+        fb.drawTri(cam, qx, qy, wz, qx + step, qy, wz, qx + step, qy + step, wz, r, g, b, false, L, 0, 1.15, 14);
+        fb.drawTri(cam, qx, qy, wz, qx + step, qy + step, wz, qx, qy + step, wz, (r * 0.94) | 0, (g * 0.96) | 0, b, false, L, 0, 1.15, 14);
         return;
       }
       const sub = step * 0.5;
@@ -617,8 +621,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
             g = clamp(watG + sh, 0, 255);
             b = clamp(watB + sh, 0, 255);
           }
-          fb.drawTri(cam, x, y, wz, x + sub, y, wz, x + sub, y + sub, wz, r, g, b, false, L);
-          fb.drawTri(cam, x, y, wz, x + sub, y + sub, wz, x, y + sub, wz, (r * 0.94) | 0, (g * 0.96) | 0, b, false, L);
+          fb.drawTri(cam, x, y, wz, x + sub, y, wz, x + sub, y + sub, wz, r, g, b, false, L, 0, 1.15, 14);
+          fb.drawTri(cam, x, y, wz, x + sub, y + sub, wz, x, y + sub, wz, (r * 0.94) | 0, (g * 0.96) | 0, b, false, L, 0, 1.15, 14);
         }
       }
     };
@@ -800,7 +804,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fb = this.fb;
     const cx = s.state === "title" ? 0 : s.hero.x;
     const cy = s.state === "title" ? 8 : s.hero.y;
-    const propR2 = PROP_RADIUS * PROP_RADIUS;
+    const propR = fb.gpuOnly ? 500 : PROP_RADIUS;
+    const propR2 = propR * propR;
 
     for (const f of s.fences) {
       const fx = f.ax - cx, fy = f.ay - cy;
@@ -1163,7 +1168,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
       const mesh = this.treeMeshFor(tr, forest.birchTrees);
       const shakeX = tr.shake > 0 ? Math.sin(tr.shake * 1.7) * 1.8 : 0;
-      if (fb.sphereHidden(cam, tr.x + shakeX, tr.y, tr.z + mesh.cz * tr.scale, mesh.rad * tr.scale)) continue;
+      // On GPU, let drawMesh run the shadow-zone check so off-screen trees keep casting shadows.
+      if (!fb.gpuOnly && fb.sphereHidden(cam, tr.x + shakeX, tr.y, tr.z + mesh.cz * tr.scale, mesh.rad * tr.scale)) continue;
 
       const t = ((tr.x - cam.ex) * sx + (tr.y - cam.ey) * sy) / len2;
       fb.stipple =
@@ -1345,6 +1351,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           fb.stipple = true;
           fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs, p.x + hs, p.y + hs, p.z + hs, sr, sg, sb);
           fb.stipple = false;
+        } else if (fb.gpuOnly && kind === "spark") {
+          if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
+          const [pr, pg, pb] = rgb(p.color);
+          const tx = p.x - p.vx * 3, ty = p.y - p.vy * 3, tz = p.z - p.vz * 3;
+          if (Math.hypot(p.vx, p.vy, p.vz) > 0.15) {
+            fb.drawRibbon(cam, tx, ty, tz, p.x, p.y, p.z, 0.75, pr, pg, pb, 220);
+          } else {
+            fb.glowPaint = 220;
+            fb.drawBox(cam, p.x - 0.8, p.y - 0.8, p.z - 0.8, p.x + 0.8, p.y + 0.8, p.z + 0.8, pr, pg, pb);
+          }
+        } else if (fb.gpuOnly && kind === "firefly") {
+          const [pr, pg, pb] = rgb(p.color);
+          const tw = 0.35 + 0.65 * Math.abs(Math.sin(s.t * 0.25 + p.x * 0.11 + p.y * 0.07));
+          const rad = Math.max(1.3, p.size * 0.95 * tw);
+          fb.gpuBillboards.push({ x: p.x, y: p.y, z: p.z, rx: rad, ry: rad, r: pr, g: pg, b: pb, a: 0.4 + 0.6 * tw, glow: 1.0 * tw });
+        } else if (fb.gpuOnly && kind === "leaf") {
+          if (lightsOff) { fb.glowPaint = 0; fb.setLights(prevLights); lightsOff = false; }
+          const [pr, pg, pb] = rgb(p.color);
+          const sway = s.calm ? 0 : Math.sin(s.t * 0.3 + p.x * 0.1 + p.y * 0.13) * 1.5;
+          fb.drawBox(cam, p.x + sway - 0.85, p.y - 0.85, p.z - 0.3, p.x + sway + 0.85, p.y + 0.85, p.z + 0.3, pr, pg, pb, true);
         }
       }
       if (lightsOff) {
@@ -1436,8 +1462,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.blitFB(fb);
     }
 
-    this.drawWaterGlints(cam);
-    this.drawParticleFx(cam);
+    // On the GPU path, SSR handles river reflections and sparks/fireflies/leaves
+    // already render inside the 3D framebuffer (depth, bloom, GI, SSR).
+    if (!fb.gpuOnly) {
+      this.drawWaterGlints(cam);
+      this.drawParticleFx(cam);
+    }
 
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
     this.drawWorldOverlays(cam);
@@ -1743,9 +1773,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const splatRes = this.splatTick.tick(s.t, s.worldVersion);
     if (splatRes.reset) this.decals.clear();
     else if (splatRes.steps > 0) this.decals.step(splatRes.steps);
-    this.decals.draw(this.fb, cam, this.heightFn, cx, cy, PROP_RADIUS);
+    this.decals.draw(this.fb, cam, this.heightFn, cx, cy, this.fb.gpuOnly ? 460 : PROP_RADIUS);
     // Shadow fans are dark paint: bypass the rig so they never get lit.
     const rig = this.fb.lights;
+    // Real shadow maps (sun by day, moon by night, campfire atlas) replace
+    // the painted fans whenever the GPU ran them last frame; the CPU path
+    // and pre-first-frame keep blobs as the only grounding.
+    if (this.fb.gpuOnly && this.fb.shadowActive) return;
     this.fb.setLights(null);
     const fireShadowK = fireLightAtten(day).shadow;
     const cast = (wx: number, wy: number, rad: number) => {

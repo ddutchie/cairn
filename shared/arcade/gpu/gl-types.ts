@@ -12,6 +12,12 @@ export type GLBuffer = object;
 export type GLTexture = object;
 export type GLFramebuffer = object;
 export type GLRenderbuffer = object;
+export type GLQuery = object;
+
+export interface GLTimerQueryExt {
+  readonly TIME_ELAPSED_EXT: GLenum;
+  readonly GPU_DISJOINT_EXT: GLenum;
+}
 
 export interface SpikeGL {
   readonly VERTEX_SHADER: GLenum;
@@ -26,9 +32,11 @@ export interface SpikeGL {
   readonly CULL_FACE: GLenum;
   readonly DEPTH_TEST: GLenum;
   readonly BLEND: GLenum;
+  readonly ONE: GLenum;
   readonly SRC_ALPHA: GLenum;
   readonly ONE_MINUS_SRC_ALPHA: GLenum;
   readonly LESS: GLenum;
+  readonly COLOR: GLenum;
   readonly COLOR_BUFFER_BIT: GLenum;
   readonly DEPTH_BUFFER_BIT: GLenum;
   readonly TRIANGLES: GLenum;
@@ -42,14 +50,28 @@ export interface SpikeGL {
   readonly TEXTURE_WRAP_T: GLenum;
   readonly NEAREST: GLenum;
   readonly LINEAR: GLenum;
+  readonly LINEAR_MIPMAP_LINEAR: GLenum;
   readonly CLAMP_TO_EDGE: GLenum;
   readonly FRAMEBUFFER: GLenum;
   readonly RENDERBUFFER: GLenum;
   readonly COLOR_ATTACHMENT0: GLenum;
   readonly COLOR_ATTACHMENT1: GLenum;
+  readonly COLOR_ATTACHMENT2: GLenum;
   readonly DEPTH_ATTACHMENT: GLenum;
   readonly DEPTH_COMPONENT16: GLenum;
+  readonly DEPTH_COMPONENT24: GLenum;
+  readonly DEPTH_COMPONENT: GLenum;
+  readonly UNSIGNED_INT: GLenum;
   readonly FRAMEBUFFER_COMPLETE: GLenum;
+  readonly QUERY_RESULT?: GLenum;
+  readonly QUERY_RESULT_AVAILABLE?: GLenum;
+  getExtension?(name: string): unknown;
+  getParameter?(pname: GLenum): unknown;
+  createQuery?(): GLQuery | null;
+  deleteQuery?(q: GLQuery | null): void;
+  beginQuery?(target: GLenum, q: GLQuery): void;
+  endQuery?(target: GLenum): void;
+  getQueryParameter?(q: GLQuery, pname: GLenum): unknown;
   createShader(type: GLenum): GLShader | null;
   shaderSource(sh: GLShader, src: string): void;
   compileShader(sh: GLShader): void;
@@ -82,7 +104,9 @@ export interface SpikeGL {
   depthMask(flag: boolean): void;
   depthFunc(f: GLenum): void;
   blendFunc(sfactor: GLenum, dfactor: GLenum): void;
+  blendFuncSeparate(srcRGB: GLenum, dstRGB: GLenum, srcAlpha: GLenum, dstAlpha: GLenum): void;
   clearColor(r: number, g: number, b: number, a: number): void;
+  clearBufferfv(buffer: GLenum, drawbuffer: number, values: Float32Array | number[]): void;
   clear(m: GLenum): void;
   drawArrays(m: GLenum, f: number, n: number): void;
   readPixels(x: number, y: number, w: number, h: number, f: GLenum, t: GLenum, d: Uint8Array): void;
@@ -91,6 +115,7 @@ export interface SpikeGL {
   bindTexture(target: GLenum, tex: GLTexture | null): void;
   texParameteri(target: GLenum, pname: GLenum, param: number): void;
   texImage2D(target: GLenum, level: number, internalformat: number, width: number, height: number, border: number, format: GLenum, type: GLenum, pixels: Uint8Array | null): void;
+  generateMipmap(target: GLenum): void;
   activeTexture(texture: GLenum): void;
   deleteTexture(tex: GLTexture | null): void;
   createFramebuffer(): GLFramebuffer | null;

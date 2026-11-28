@@ -1096,7 +1096,7 @@ export class IslandStage3D {
     const ax = cam.ax, ay = cam.ay, m = cs * 0.75 + 4, m15 = m * 1.5, r2 = reach * reach;
     const sea = g.sea, rig = fb.lights;
     // Sea runs: split near-shore strips on the fine grid into 0.5× half-cell tiles for crisp coastal chop.
-    const nearSeaR = 260, sub = cs * 0.5, subLim = Math.max(m15, sub * 1.2);
+    const nearSeaR = fb.gpuOnly ? 480 : 260, sub = cs * 0.5, subLim = Math.max(m15, sub * 1.2);
     const seaLit = rig ? { lr: 1, lg: 1, lb: 1, sr: 0, sg: 0, sb: 0 } : null;
     const baseFk = (mx: number, my: number, c: number) => {
       const vdx = camEx - mx, vdy = camEy - my;
@@ -1112,8 +1112,9 @@ export class IslandStage3D {
       const bb0 = Math.min(255, Math.max(0, (c & 255) + sh));
       const r = Math.round(br + (fb.fogR - br) * fk), gg = Math.round(bg + (fb.fogG - bg) * fk), bb = Math.round(bb0 + (fb.fogB - bb0) * fk);
       if (seaLit) fb.litAt(cam, 0, 0, 1, mx, my, 0, seaLit, 0, spec, spec > 0 ? 14 : 0);
-      fb.drawTri(cam, sx0, sy0, 0, sx1, sy1, 0, sx1, sy0, 0, r, gg, bb, false, seaLit);
-      fb.drawTri(cam, sx0, sy0, 0, sx0, sy1, 0, sx1, sy1, 0, Math.round(r * 0.96), Math.round(gg * 0.97), bb, false, seaLit);
+      const gpuSpec = spec > 0 ? spec : 0.75;
+      fb.drawTri(cam, sx0, sy0, 0, sx1, sy1, 0, sx1, sy0, 0, r, gg, bb, false, seaLit, 0, gpuSpec, 14);
+      fb.drawTri(cam, sx0, sy0, 0, sx0, sy1, 0, sx1, sy1, 0, Math.round(r * 0.96), Math.round(gg * 0.97), bb, false, seaLit, 0, gpuSpec, 14);
     };
     const shallow = (c: number) => c === WATER[2] || c === WATER[3];
     for (let k = 0; k < sea.length; k += 4) {
@@ -1156,7 +1157,8 @@ export class IslandStage3D {
       if (xb > nx1) drawSeaQuad(nx1, xb, ya, yb, c, shStrip);
     }
     // Corridor cells: the fine path grid draws them near the camera, the pixel grid beyond (overlapping a little).
-    const near2 = (PATH_NEAR + (g.step < 1 ? 14 : -14)) ** 2, wantNear = g.step < 1;
+    const pathNear = fb.gpuOnly ? 480 : PATH_NEAR;
+    const near2 = (pathNear + (g.step < 1 ? 14 : -14)) ** 2, wantNear = g.step < 1;
     const cells = g.cells, z = g.z, halfCs = cs * 0.5, inv2Cs = 1 / (2 * cs);
     const p0 = rig && rig.points.length === 1 ? rig.points[0] : null;
     const p0R2 = p0 ? (p0.range + cs) * (p0.range + cs) : 0;

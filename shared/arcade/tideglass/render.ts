@@ -344,7 +344,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const jx = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake * 1.4 : 0;
     const jz = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake * 0.8 : 0;
     const { eye, target } = this.follow.update(s.wick.x, s.wick.y, feet, s.heading);
-    return makeCam3D({ x: eye.x + jx, y: eye.y, z: eye.z + jz }, target, this.fb.w, this.fb.h, 55, 8, 860);
+    return makeCam3D({ x: eye.x + jx, y: eye.y, z: eye.z + jz }, target, this.fb.w, this.fb.h, 55, 8, this.fb.gpuOnly ? 1050 : 860);
   }
 
   /** Raycast from full-screen (sx, sy) onto the 3D mountain heightfield. */
@@ -365,12 +365,15 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const [tr, tg, tb] = PHASE_TINT[s.phase];
     const wx = s.wick.x, wy = s.wick.y;
 
+    const drawRange = fb.gpuOnly ? 920 : DRAW_RANGE;
+    const detailRange = fb.gpuOnly ? 640 : DETAIL_RANGE;
+
     // The mountain: only the chunks in view.
     for (const full of mountainChunks(this.sim.island)) {
       const dx = full.x - wx, dy = full.y - wy, d2 = dx * dx + dy * dy;
-      const maxR = DRAW_RANGE + full.rad;
+      const maxR = drawRange + full.rad;
       if (d2 > maxR * maxR || fb.sphereHidden(cam, full.x, full.y, full.z, full.rad)) continue;
-      const detR = DETAIL_RANGE + full.rad;
+      const detR = detailRange + full.rad;
       const c = d2 > detR * detR && full.far ? full.far : full;
       const v = c.v, cols = c.col;
       for (let i = 0, o = 0; i < cols.length; i++, o += 9) {
@@ -386,9 +389,9 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const seaZ = 1.2;
     const swell = s.calm ? 0 : s.t * 0.04;
     const [hr, hg, hb] = PHASE_LABEL[s.phase].skyHor;
-    const step = 80, sub = 40, nearSeaR2 = 340 * 340;
-    const near = Math.floor((wx - DRAW_RANGE) / step) * step, top = Math.floor((wy - DRAW_RANGE) / step) * step;
-    const xMax = wx + DRAW_RANGE, yMax = wy + DRAW_RANGE;
+    const step = 80, sub = 40, nearSeaR2 = fb.gpuOnly ? 620 * 620 : 340 * 340;
+    const near = Math.floor((wx - drawRange) / step) * step, top = Math.floor((wy - drawRange) / step) * step;
+    const xMax = wx + drawRange, yMax = wy + drawRange;
     const drawSeaTile = (tx: number, ty: number, sz: number): void => {
       const half = sz * 0.5, tmx = tx + half, tmy = ty + half;
       const w = Math.sin(swell + tmx * 0.038 + tmy * 0.032) * 9 + Math.cos(swell * 1.35 - tmx * 0.026 + tmy * 0.044) * 5;
@@ -401,8 +404,8 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const g0 = clamp((92 + w + crest) * tg, 0, 255);
       const b0 = clamp((128 + w + crest * 0.8) * tb, 0, 255);
       const r = Math.round(r0 + (hr - r0) * fk), g = Math.round(g0 + (hg - g0) * fk), b = Math.round(b0 + (hb - b0) * fk);
-      fb.drawTri(cam, tx, ty, seaZ, tx + sz, ty, seaZ, tx + sz, ty + sz, seaZ, r, g, b, false);
-      fb.drawTri(cam, tx, ty, seaZ, tx + sz, ty + sz, seaZ, tx, ty + sz, seaZ, r * 0.95, g * 0.96, b * 0.97, false);
+      fb.drawTri(cam, tx, ty, seaZ, tx + sz, ty, seaZ, tx + sz, ty + sz, seaZ, r, g, b, false, null, 0, fb.gpuOnly ? 0.85 : 0, fb.gpuOnly ? 16 : 0);
+      fb.drawTri(cam, tx, ty, seaZ, tx + sz, ty + sz, seaZ, tx, ty + sz, seaZ, r * 0.95, g * 0.96, b * 0.97, false, null, 0, fb.gpuOnly ? 0.85 : 0, fb.gpuOnly ? 16 : 0);
     };
     for (let y = top; y < yMax; y += step) {
       for (let x = near; x < xMax; x += step) {

@@ -1,12 +1,27 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { GamePauseContext } from "@/components/game-pause";
 import { Stack, useRouter } from "expo-router";
-import { ICON_APPEARANCE, ICON_CLOSE, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
+import { ICON_APPEARANCE, ICON_CLOSE, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { loadArcadeFx, saveArcadeFx } from "@/games/pixel/arcade-fx";
-import type { ArcadeFx, VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import type { ArcadeFx, Debug3dView, VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
+const GBUFFER_PASSES: [Debug3dView, string][] = [
+  ["scene", "Scene (lit)"],
+  ["depth", "Depth"],
+  ["normal", "Normals"],
+];
+const LIGHTING_PASSES: [Debug3dView, string][] = [
+  ["ao", "GTAO"],
+  ["gi", "SSGI"],
+  ["ssr", "SSR"],
+];
+const POST_PASSES: [Debug3dView, string][] = [
+  ["bloom", "Bloom"],
+  ["rays", "God rays"],
+  ["shadow", "Shadows"],
+];
 
 /**
  * Chrome for a hidden pixel game's full-screen route: Close is a real toolbar
@@ -63,6 +78,37 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               <Stack.Toolbar.MenuAction isOn={fx.showFps} onPress={() => updateFx({ showFps: !fx.showFps })}>
                 FPS overlay
               </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction isOn={fx.profHud} onPress={() => updateFx({ profHud: !fx.profHud })}>
+                Profiler HUD
+              </Stack.Toolbar.MenuAction>
+            </Stack.Toolbar.Menu>
+          </Stack.Toolbar.Menu>
+        ) : null}
+        {pausable ? (
+          <Stack.Toolbar.Menu icon={ICON_LAYERS} accessibilityLabel="G-Buffer and render passes">
+            <Stack.Toolbar.MenuAction isOn={fx.debug3d === "off"} onPress={() => updateFx({ debug3d: "off" })}>
+              Final composite
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.Menu inline title="G-Buffer">
+              {GBUFFER_PASSES.map(([v, label]) => (
+                <Stack.Toolbar.MenuAction key={v} isOn={fx.debug3d === v} onPress={() => updateFx({ debug3d: v })}>
+                  {label}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+            <Stack.Toolbar.Menu inline title="Screen-space lighting">
+              {LIGHTING_PASSES.map(([v, label]) => (
+                <Stack.Toolbar.MenuAction key={v} isOn={fx.debug3d === v} onPress={() => updateFx({ debug3d: v })}>
+                  {label}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+            <Stack.Toolbar.Menu inline title="Post & shadows">
+              {POST_PASSES.map(([v, label]) => (
+                <Stack.Toolbar.MenuAction key={v} isOn={fx.debug3d === v} onPress={() => updateFx({ debug3d: v })}>
+                  {label}
+                </Stack.Toolbar.MenuAction>
+              ))}
             </Stack.Toolbar.Menu>
           </Stack.Toolbar.Menu>
         ) : null}

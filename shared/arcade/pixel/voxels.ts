@@ -118,9 +118,12 @@ function drawCube(
   g: number,
   b: number,
   glow: number,
+  emit = glow / 255,
 ): void {
   fb.glowPaint = glow;
-  fb.drawBox(cam, x - hs, y - hs, z - hz, x + hs, y + hs, z + hz, r, g, b, false);
+  // The same heat reaches the GPU emissive channel (recorded per-tri), so
+  // voxel flames/plumes bloom on WebGL instead of only in the CPU buffer.
+  fb.drawBox(cam, x - hs, y - hs, z - hz, x + hs, y + hs, z + hz, r, g, b, false, emit);
 }
 
 /**

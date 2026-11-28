@@ -51,6 +51,7 @@ import AutoAwesomeXml from "@expo/material-symbols/bolt.xml";
 import TextIncreaseXml from "@expo/material-symbols/text_increase.xml";
 import TextDecreaseXml from "@expo/material-symbols/text_decrease.xml";
 import InfoXml from "@expo/material-symbols/info.xml";
+import LayersXml from "@expo/material-symbols/layers.xml";
 /** An icon usable by both platforms via the toolbar `icon` prop. */
 export type ToolbarIcon = SFSymbol | ImageSourcePropType;
 
@@ -87,6 +88,8 @@ export const ICON_SETTINGS: ToolbarIcon = ios ? "gearshape" : SettingsXml;
 export const ICON_AI: ToolbarIcon = ios ? "gearshape" : SettingsXml;
 /** Appearance settings (theme, text size): a palette, not a gear, so it isn't read as general Settings. */
 export const ICON_APPEARANCE: ToolbarIcon = ios ? "paintpalette" : SettingsXml;
+/** G-Buffer / render passes debug menu (3D arcade games). */
+export const ICON_LAYERS: ToolbarIcon = ios ? "square.3.layers.3d" : LayersXml;
 /** Quick capture (drop something in; Cairn files it). A create glyph, not the
  *  inbox tray, which read as "download". */
 export const ICON_CAPTURE: ToolbarIcon = ios ? "square.and.pencil" : AddXml;

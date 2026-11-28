@@ -622,6 +622,12 @@ export class Framebuffer3D {
   gpuOverlays: GpuOverlay[] = [];
   /** World-space Z-buffered 3D billboards (fireflies, ground fog wisps) captured during a `gpuOnly` frame. */
   gpuBillboards: GpuBillboard[] = [];
+  /**
+   * Set by the GPU backend after a frame that ran real shadow maps
+   * (sun/moon and/or point-light atlas). Games read the *previous* frame's
+   * value to skip their fake blob shadows when real ones are on.
+   */
+  shadowActive = false;
 
   /** Pack an RGB colour, through the grade when one is set. */
   private grade(r: number, g: number, b: number): number {
@@ -659,10 +665,15 @@ export class Framebuffer3D {
   ): void {
     const rec = this.record;
     if (!rec) return;
+    // In live GPU mode, forward CPU `glowPaint` (magic bolts, ribbons, embers,
+    // torches, shrine crystals, voxel bursts) to the GPU emissive channel so
+    // they bloom, skip AO darkening, and bounce light in SSGI/SSR.
+    // Keep `gpuOnly === false` untouched so the CPU parity oracle stays exact.
+    const effEmit = this.gpuOnly && emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
     rec.push({
       ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, lights,
       pre: pre ? { lr: pre.lr, lg: pre.lg, lb: pre.lb, sr: pre.sr, sg: pre.sg, sb: pre.sb } : null,
-      emit, spec, shin, sunMul, maxPoints,
+      emit: effEmit, spec, shin, sunMul, maxPoints,
       mist: this.triMist, mistR: this.triMistR, mistG: this.triMistG, mistB: this.triMistB,
       stipple,
     });
@@ -1202,13 +1213,56 @@ export class Framebuffer3D {
     return y - ayz > ky || -y - ayz > ky;
   }
 
+  /**
+   * True when an off-screen lit mesh still lies inside the GPU sun shadow box
+   * or primary point-light shadow range so its shadow shouldn't pop out.
+   */
+  private inShadowZone(cam: Cam3D, wx: number, wy: number, wz: number, rad: number): boolean {
+    const fx = cam.ex + cam.fx * 125;
+    const fy = cam.ey + cam.fy * 125;
+    const fz = cam.ez + cam.fz * 125;
+    const lim = 220 + rad;
+    const dx = wx - fx, dy = wy - fy, dz = wz - fz;
+    if (dx * dx + dy * dy + dz * dz <= lim * lim) return true;
+    const pts = this.lights?.points;
+    if (pts && pts.length > 0 && pts[0].intensity > 0.25) {
+      const p0 = pts[0];
+      const plim = p0.range + rad;
+      const px = wx - p0.x, py = wy - p0.y, pz = wz - p0.z;
+      if (px * px + py * py + pz * pz <= plim * plim) return true;
+    }
+    return false;
+  }
+
   /** Draw a Mesh3D at world (tx, ty, tz) rotated around Z by `yaw`. */
   drawMesh(cam: Cam3D, mesh: Mesh3D, tx: number, ty: number, tz: number, yaw = 0, scale = 1, tint = 1, emit = 0, spec = 0, shin = 0, sunMul = 1): void {
     if (this.prof) { this.prof.add("mesh"); this.prof.add("meshtri", mesh.tris.length); }
     if (this.gpuOnly) this.recordCam = cam;
     const swPad = Math.abs(this.swayX) + Math.abs(this.swayY) + Math.abs(this.swayZ);
     const wz = tz + mesh.cz * scale, rad = mesh.rad * scale + swPad;
-    if (this.sphereHidden(cam, tx, ty, wz, rad)) return;
+    if (this.sphereHidden(cam, tx, ty, wz, rad)) {
+      // Off-screen shadow casters: submit coarse LOD directly to GPU record so
+      // sun & campfire shadows don't pop out when a tree/prop leaves the view.
+      if (this.gpuOnly && this.lights !== null && this.inShadowZone(cam, tx, ty, wz, rad)) {
+        const sm = mesh.lod ?? mesh;
+        const c = Math.cos(yaw), s = Math.sin(yaw);
+        const tris = sm.tris;
+        this.triMist = 0;
+        for (let i = 0; i < tris.length; i++) {
+          const t = tris[i];
+          this.capture(
+            (t.ax * c - t.ay * s) * scale + tx, (t.ax * s + t.ay * c) * scale + ty, t.az * scale + tz,
+            (t.bx * c - t.by * s) * scale + tx, (t.bx * s + t.by * c) * scale + ty, t.bz * scale + tz,
+            (t.cx * c - t.cy * s) * scale + tx, (t.cx * s + t.cy * c) * scale + ty, t.cz * scale + tz,
+            tint === 1 ? t.r : Math.min(255, Math.round(t.r * tint)),
+            tint === 1 ? t.g : Math.min(255, Math.round(t.g * tint)),
+            tint === 1 ? t.b : Math.min(255, Math.round(t.b * tint)),
+            this.lights, null, emit, spec, shin, sunMul, 0, false,
+          );
+        }
+      }
+      return;
+    }
     if (mesh.lod) {
       const depth = (tx - cam.ex) * cam.fx + (ty - cam.ey) * cam.fy + (wz - cam.ez) * cam.fz;
       const lodPx = this.gpuOnly ? LOD_PX * 0.5 : LOD_PX;
@@ -1255,13 +1309,23 @@ export class Framebuffer3D {
           if (wb > 0) bz = Math.max(minZ, bz + swZ * wb);
           if (wc > 0) cz = Math.max(minZ, cz + swZ * wc);
         }
-        this.drawTri(
-          cam, ax, ay, az, bx, by, bz, cx, cy, cz,
-          tint === 1 ? t.r : Math.min(255, Math.round(t.r * tint)),
-          tint === 1 ? t.g : Math.min(255, Math.round(t.g * tint)),
-          tint === 1 ? t.b : Math.min(255, Math.round(t.b * tint)),
-          false, null, emit, spec, shin, sunMul,
-        );
+        const rr = tint === 1 ? t.r : Math.min(255, Math.round(t.r * tint));
+        const gg = tint === 1 ? t.g : Math.min(255, Math.round(t.g * tint));
+        const bb = tint === 1 ? t.b : Math.min(255, Math.round(t.b * tint));
+        if (this.gpuOnly && this.lights !== null) {
+          const mist = this.mist;
+          if (mist) {
+            const mz = (az + bz + cz) * 0.3333;
+            if (mz < mist.top) {
+              const mx = (ax + bx + cx) * 0.3333, my = (ay + by + cy) * 0.3333;
+              const czAvg = (mx - cam.ex) * cam.fx + (my - cam.ey) * cam.fy + (mz - cam.ez) * cam.fz;
+              this.evalMist(mx, my, mz, Math.max(cam.near, czAvg), 0, 0, 0);
+            } else this.triMist = 0;
+          } else this.triMist = 0;
+          this.capture(ax, ay, az, bx, by, bz, cx, cy, cz, rr, gg, bb, this.lights, null, emit, spec, shin, sunMul, 8, this.stipple);
+          continue;
+        }
+        this.drawTri(cam, ax, ay, az, bx, by, bz, cx, cy, cz, rr, gg, bb, false, null, emit, spec, shin, sunMul);
       }
       return;
     }
@@ -1306,7 +1370,8 @@ export class Framebuffer3D {
       const x0 = m00 * lax + m01 * lay + m02 * laz + ox;
       const x1 = m00 * lbx + m01 * lby + m02 * lbz + ox;
       const x2 = m00 * lcx + m01 * lcy + m02 * lcz + ox;
-      if (z0 >= near && z1 >= near && z2 >= near) {
+      const skipEdgeCull = this.gpuOnly && hasLights;
+      if (!skipEdgeCull && z0 >= near && z1 >= near && z2 >= near) {
         if (x0 < -z0 * camAx && x1 < -z1 * camAx && x2 < -z2 * camAx) continue;
         if (x0 > z0 * camAx && x1 > z1 * camAx && x2 > z2 * camAx) continue;
       }
@@ -1315,8 +1380,10 @@ export class Framebuffer3D {
       const y1 = m10 * lbx + m11 * lby + m12 * lbz + oy;
       const y2 = m10 * lcx + m11 * lcy + m12 * lcz + oy;
       if (z0 >= near && z1 >= near && z2 >= near) {
-        if (y0 < -z0 * camAy && y1 < -z1 * camAy && y2 < -z2 * camAy) continue;
-        if (y0 > z0 * camAy && y1 > z1 * camAy && y2 > z2 * camAy) continue;
+        if (!skipEdgeCull) {
+          if (y0 < -z0 * camAy && y1 < -z1 * camAy && y2 < -z2 * camAy) continue;
+          if (y0 > z0 * camAy && y1 > z1 * camAy && y2 > z2 * camAy) continue;
+        }
 
         const inv0 = focal / z0, inv1 = focal / z1, inv2 = focal / z2;
         const sx0 = hw + x0 * inv0, sy0 = hh - y0 * inv0;
@@ -1329,13 +1396,13 @@ export class Framebuffer3D {
         let maxX = sx0 > sx1 ? (sx0 > sx2 ? sx0 : sx2) : (sx1 > sx2 ? sx1 : sx2);
         minX = minX <= 0 ? 0 : Math.floor(minX);
         maxX = maxX >= wLim ? wLim : Math.ceil(maxX);
-        if (minX > maxX) continue;
+        if (!skipEdgeCull && minX > maxX) continue;
 
         let minY = sy0 < sy1 ? (sy0 < sy2 ? sy0 : sy2) : (sy1 < sy2 ? sy1 : sy2);
         let maxY = sy0 > sy1 ? (sy0 > sy2 ? sy0 : sy2) : (sy1 > sy2 ? sy1 : sy2);
         minY = minY <= 0 ? 0 : Math.floor(minY);
         maxY = maxY >= hLim ? hLim : Math.ceil(maxY);
-        if (minY > maxY) continue;
+        if (!skipEdgeCull && minY > maxY) continue;
 
         const mo = i * 3;
         let r = noTint ? pcol[mo] : Math.min(255, Math.round(pcol[mo] * tint));

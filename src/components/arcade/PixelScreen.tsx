@@ -8,7 +8,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
-import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, setArcadeFx, DEBUG3D_VIEWS } from "@cairn/shared/arcade/pixel/fx-settings";
+import { ProfilerHud, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
+import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { storage } from "@/lib/storage";
@@ -50,7 +52,10 @@ export function PixelScreen({
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const fpsRef = useRef<HTMLDivElement>(null);
+  const fpsRef = useRef<HTMLButtonElement>(null);
+  const hudRef = useRef<HTMLCanvasElement>(null);
+  const hudFrame = useRef<ProfilerHud | null>(null);
+  if (!hudFrame.current) hudFrame.current = new ProfilerHud();
   const gameRef = useRef<PixelGame | null>(null);
   const resumeRef = useRef<(() => void) | null>(null);
   const exitRef = useRef(onExit);
@@ -147,8 +152,27 @@ export function PixelScreen({
       }
       const t0 = performance.now();
       game.render();
-      drawMsSum += performance.now() - t0;
+      const dt = performance.now() - t0;
+      drawMsSum += dt;
       fpsFrames++;
+      // Profiler overlay paints every frame on its own top canvas (above
+      // all game UI, at display resolution) — see the overlay element below.
+      const hud = hudRef.current;
+      const prof = hudFrame.current;
+      if (hud && prof) {
+        if (arcadeFx().profHud) {
+          prof.frame(dt);
+          const w = hud.width, h = hud.height;
+          const octx = hud.getContext("2d");
+          if (octx) {
+            octx.clearRect(0, 0, w, h);
+            prof.draw(octx, 6, 6, hudScaleFor(w), gpuRenderStats());
+          }
+          if (hud.style.display !== "block") hud.style.display = "block";
+        } else if (hud.style.display !== "none") {
+          hud.style.display = "none";
+        }
+      }
       const el = fpsRef.current;
       if (el) {
         const show = arcadeFx().showFps;
@@ -160,7 +184,8 @@ export function PixelScreen({
           if (elapsed >= 500) {
             const fps = Math.round((fpsFrames * 1000) / elapsed);
             const avgMs = drawMsSum / Math.max(1, fpsFrames);
-            el.textContent = `${fps} fps · ${avgMs.toFixed(1)} ms`;
+            const dbg = arcadeFx().debug3d;
+            el.textContent = dbg === "off" ? `${fps} fps · ${avgMs.toFixed(1)} ms` : `${fps} fps · ${avgMs.toFixed(1)} ms · ${dbg}`;
             fpsFrames = 0;
             drawMsSum = 0;
             fpsSince = now;
@@ -269,16 +294,34 @@ export function PixelScreen({
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <canvas
-        ref={canvasRef}
-        className="block touch-none"
-        style={{ width: gameW * k, height: H * k, imageRendering: "pixelated" }}
-        aria-label="Arcade game"
-      />
-      <div
+      <div className="relative" style={{ width: gameW * k, height: H * k }}>
+        <canvas
+          ref={canvasRef}
+          className="block touch-none"
+          style={{ width: "100%", height: "100%", imageRendering: "pixelated" }}
+          aria-label="Arcade game"
+        />
+        <canvas
+          ref={hudRef}
+          width={Math.max(1, Math.round(gameW * k))}
+          height={Math.max(1, Math.round(H * k))}
+          className="pointer-events-none absolute inset-0"
+          style={{ width: "100%", height: "100%", imageRendering: "pixelated", display: "none" }}
+          aria-hidden
+        />
+      </div>
+      <button
         ref={fpsRef}
         hidden
-        className="pointer-events-none absolute top-2 left-2 rounded bg-[color-mix(in_srgb,var(--background)_75%,transparent)] px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)]"
+        type="button"
+        title="Cycle 3D debug pass"
+        aria-label="Cycle 3D debug pass"
+        onClick={() => {
+          const i = DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d);
+          const next = setArcadeFx({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
+          storage.set("arcadeFx", next);
+        }}
+        className="absolute top-2 left-2 rounded bg-[color-mix(in_srgb,var(--background)_75%,transparent)] px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)] cursor-pointer"
       />
       {results && onOpenTask && <RunResults tasks={results} onOpen={onOpenTask} />}
       {paused && (

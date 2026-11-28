@@ -10,7 +10,7 @@
  * `mobile/scripts/gen-gpu-arcade.js`.
  */
 
-import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
+import { createCanvasBackend, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
 import { AstroMinerRenderer } from "@cairn/shared/arcade/astro-miner/render";
 import { AstroMinerSim } from "@cairn/shared/arcade/astro-miner/sim";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
@@ -18,6 +18,7 @@ import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { ProfilerHud, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
 import type { PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
@@ -126,6 +127,13 @@ function start(boot: ArcadeBootPayload): void {
     "position:fixed;left:8px;top:8px;z-index:10;pointer-events:none;padding:3px 7px;border-radius:6px;background:rgba(10,15,30,0.72);color:#eef3fc;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;";
   document.body.appendChild(fpsBadge);
 
+  // Profiler overlay: own canvas above the game (pointer-transparent), at
+  // display resolution with integer-scaled glyphs.
+  const hudCanvas = document.createElement("canvas");
+  hudCanvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;pointer-events:none;display:none;";
+  document.body.appendChild(hudCanvas);
+  const hudFrame = new ProfilerHud();
+
   let gw = boot.width;
   let gh = boot.height;
   let k = boot.k;
@@ -137,6 +145,11 @@ function start(boot: ArcadeBootPayload): void {
     canvas.style.left = `${left}px`;
     canvas.style.width = `${gw * k}px`;
     canvas.style.height = `${gh * k}px`;
+    hudCanvas.width = Math.max(1, Math.round(gw * k));
+    hudCanvas.height = Math.max(1, Math.round(gh * k));
+    hudCanvas.style.left = `${left}px`;
+    hudCanvas.style.width = `${gw * k}px`;
+    hudCanvas.style.height = `${gh * k}px`;
     fpsBadge.style.left = `${Math.max(8, Math.round(left + hud.leftTop * k))}px`;
     fpsBadge.style.top = `${Math.max(8, Math.round(hud.top * k))}px`;
   };
@@ -326,9 +339,21 @@ function start(boot: ArcadeBootPayload): void {
     if (!paused || dirtyResize) {
       const t0 = performance.now();
       renderer.draw();
-      drawMsSum += performance.now() - t0;
+      const dt = performance.now() - t0;
+      drawMsSum += dt;
       fpsFrames++;
       dirtyResize = false;
+      if (arcadeFx().profHud) {
+        hudFrame.frame(dt);
+        const octx = hudCanvas.getContext("2d");
+        if (octx) {
+          octx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+          hudFrame.draw(octx, 6, 6, hudScaleFor(gw * k), gpuRenderStats());
+        }
+        if (hudCanvas.style.display !== "block") hudCanvas.style.display = "block";
+      } else if (hudCanvas.style.display !== "none") {
+        hudCanvas.style.display = "none";
+      }
     }
 
     const showFps = arcadeFx().showFps;

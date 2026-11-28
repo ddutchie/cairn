@@ -63,12 +63,21 @@ Key design decisions (see plan doc for the why):
 
 - **Recorded tris:** 4,384 in 2 rig groups (`lit:4088`, `unlit:296`).
 - **Diff vs CPU `buf32` (grade-only post):**
-  - `mean abs err`: **0.110 luma**
+  - `mean abs err`: **0.228 luma** (was 0.110 before flame emissive; the
+    delta is the fire-core pixels, now intentionally HDR on both paths —
+    CPU/GPU rounding through the grade differs slightly there)
   - `p95`: **0.00 luma**
-  - `>4 luma`: **0.47%** (1px silhouette/seam tie-breaking only; sky is 0.00)
+  - `>4 luma`: **0.80%** (fire core + 1px silhouette/seam tie-breaking;
+    sky is 0.00)
 - **GPU port draw time (SwiftShader):** ~2.1 ms.
 - **Root causes resolved:**
-  1. Replaced grade 2D texture sampling with `uGradeR/G/B[512]` uniform arrays.
+  1. Grade 2D texture sampling with the texture (re)bound in `applyGrade`
+     on unit 4 at every tri/sky draw (units 0/1 are shadow maps, 0–2 are
+     scene/bloom/depth in composite — the original texture attempt bound
+     unit 0 at upload time and composite stole it, sampling zeros).
+     (Uniform float arrays were tried instead but need 1536 fragment
+     uniform vectors vs the 1024 real GPUs offer — they fail to link off
+     SwiftShader. Texture LUT is the portable path.)
   2. Added missing `this.capture(...)` hook in `Framebuffer3D.drawGridTri`
      (with world `G_WX`/`G_WY` saved in `projectGrid3x3`), which had omitted
      the fine foreground terrain around the campfire (dropping error from
@@ -92,3 +101,34 @@ node scripts/arcade-play/shot.mjs 'http://localhost:4191/?g=gpu-port' /tmp/port.
   fine for v1 parity gating.
 - `drawBox` with `flat=false` bakes 0.84/0.72 shades into base colors; the
   shader lights them again — matches CPU (same double application), keep.
+
+## 6. G-Buffer, screen-space lighting & profiler HUD (post-parity)
+
+- **G-Buffer MRT (`sceneFbo`)**: 3 color attachments + 24-bit hardware depth:
+  - `COLOR_ATTACHMENT0` (`sceneTex`, mipmapped RGBA8): lit/graded scene RGB + coverage alpha.
+  - `COLOR_ATTACHMENT1` (`glowTex`, RGBA8): HDR bright/emissive extract (`fb.glowPaint` forwarded to `emit` in `capture()` when `gpuOnly`, so magic bolts, ribbons, sparks, embers, torches, beacons and voxel bursts bloom and bounce light).
+  - `COLOR_ATTACHMENT2` (`gNormalTex`, RGBA8): exact world-space normal (`N * 0.5 + 0.5`, including per-pixel water ripples) + material/reflectivity tag in A (`0` sky, `0.04` self-emissive, `0.12` matte, `0.12..0.77` glossy/wet `shin >= 11`, `1.0` water).
+  - `DEPTH_ATTACHMENT` (`sceneDepthTex`, `DEPTH_COMPONENT24`, `NEAREST`).
+- **GTAO + Horizon-Visibility SSGI (`AOGI_FS` → `aoGiFbo` at half-res, separable 5-tap depth+normal bilateral blur H+V `AOGI_BLUR_FS`, then joint bilateral 3×3 upsample in `COMP_FS`)**:
+  - 4 IGN-jittered slices × 4 quadratically spaced taps per side, snapped to exact full-res `NEAREST` depth texel centers so depth and reconstructed ray match identically.
+  - Exact Jimenez 2016 cosine-weighted horizon-arc integral normalized per slice (`cos(n) + n·sin(n)`) with `V = normalize(uEye - P)` and exact G-Buffer normals — flat planes read `1.000` with zero silhouette halos.
+  - Horizon-gated 1-bounce SSGI samples mipmapped `uScene` (LOD 1.5) + `uBloom` so campfires, magic bolts, lighthouse walls and foliage bounce soft indirect color without leaking through blockers.
+- **SSR (`COMP_FS`)**: 20-step perspective-correct world-space ray march + 3-step binary search on reflective surfaces (`mat > 0.24`: rivers, seas, wet puddles, metallic rails) using the ripple-perturbed G-Buffer normal (crisp LOD 0 on water; roughness-scaled mip LOD on glossy/wet surfaces).
+- **Shadow & buffer fixes**: spherical inner exclusion (`r < 14`) in `PT_SHADOW_FS` removes 4-axis campfire near-plane star artifacts; texel-grid snapping in `buildLightVP`; `DEPTH_COMPONENT24` shadow renderbuffers; `clearBufferfv` per MRT attachment; `blendFuncSeparate` + 2-attachment drawBuffers for billboards so fog wisps never erode `sceneTex.a` or overwrite `gNormalTex`; explicit texture-unit unbind after `present()`; 3D GPU sparks/fireflies/leaves in little-fire.
+- **G-Buffer & pass isolation (`uDebugView`)**: `0` final · `1` lit scene · `2` linear depth · `3` world normals · `4` GTAO · `5` SSGI · `6` SSR · `7` blurred bloom · `8` god-rays · `9` shadow visibility.
+- Driven by `PortPostUniforms.debug` ← `arcadeFx().debug3d`
+  (`shared/arcade/pixel/fx-settings.ts`, `DEBUG3D_VIEWS`).
+- Surfaces: desktop Visual effects popover + tap-the-FPS-pill to cycle,
+  phone dedicated **G-Buffer & render passes** toolbar menu (`ICON_LAYERS`, separate from Visual effects),
+  harness `?debug3d=<view>` URL param + Pass dropdown in the toolbar FX row.
+- `ProfilerHud` (`shared/arcade/pixel/profiler-hud.ts`): chunky overlay on
+  its own top canvas (above all game UI, at display resolution with
+  integer-scaled glyphs — 2× once the game is ≥360px wide): frame-history
+  strip with red X on over-budget frames, exact GL draw calls (`PortRenderer.drawCalls()`),
+  verts, JS heap vs limit, and real hardware GPU frame time (`GPU:X.XMS` via
+  async `EXT_disjoint_timer_query_webgl2` ring buffer; honest `GL:X.XMS`
+  submit+blit fallback on WKWebView/Safari where timer queries are absent).
+  Sampled + painted every frame by the host (`run-game.ts`, `PixelScreen`,
+  `gpu-arcade-standalone`); render census via `gpuRenderStats()` from
+  `canvas-backend`. Enabled by `arcadeFx().profHud`. Harness: `?hud=1` +
+  HUD checkbox.

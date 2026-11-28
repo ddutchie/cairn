@@ -17,9 +17,17 @@ export interface ArcadeFx {
   crisp: boolean;
   /** Show live FPS and frame-time overlay pill. */
   showFps: boolean;
+  /** Pixel-style GPU profiler HUD (frame graph, calls, verts, memory). */
+  profHud: boolean;
+  /** Isolated GPU pipeline pass shown instead of the final composite (debug). */
+  debug3d: Debug3dView;
 }
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: false, showFps: false };
+/** GPU composite debug views: final image plus G-buffer and screen-space passes. */
+export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow"] as const;
+export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
+
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: false, showFps: false, debug3d: "off", profHud: false };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -51,6 +59,8 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
     weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
     crisp: typeof o.crisp === "boolean" ? o.crisp : DEFAULT_ARCADE_FX.crisp,
     showFps: typeof o.showFps === "boolean" ? o.showFps : DEFAULT_ARCADE_FX.showFps,
+    profHud: typeof o.profHud === "boolean" ? o.profHud : DEFAULT_ARCADE_FX.profHud,
+    debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : DEFAULT_ARCADE_FX.debug3d,
   };
 }
 
