@@ -457,6 +457,7 @@ describe("little-fire weather pick (slice 15)", () => {
   it("rains in a squall, snows above the snow line, ash drifts in the crags", () => {
     expect(pickWeather("squall", "woods", 5).type).toBe("rain");
     expect(pickWeather("squall", "crags", 25).type).toBe("snow");
+    expect(pickWeather("snow", "clearing", 0).type).toBe("snow");
     expect(pickWeather("clear", "crags", 10).type).toBe("ash");
     expect(pickWeather("breeze", "crags", 10).intensity).toBeGreaterThan(pickWeather("clear", "crags", 10).intensity);
     expect(pickWeather("clear", "woods", 5).type).toBe("none");
@@ -1149,5 +1150,52 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.hero.x = -990;
     sim.hero.y = sampleY;
     expect(ren.draw()).toBe(1);
+  });
+
+  it("accumulates snow during snowfall, melts warm rings around the campfire and torches, and washes away in rain", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const ren = new LittleFireRenderer(backend, sim);
+    sim.startGame("magic");
+
+    // Day 3 rolls snow weather on dawn
+    sim.day = 2;
+    sim.fire.fuel = 100;
+    sim.cycleTick = CYCLE_FRAMES - 1;
+    sim.step();
+    expect(sim.day).toBe(3);
+    expect(sim.weather).toBe("snow");
+
+    // Snow accumulates over time during snowfall
+    expect(sim.snowCover).toBe(0);
+    for (let i = 0; i < 450; i++) {
+      sim.fire.fuel = 100;
+      sim.step();
+    }
+    expect(sim.snowCover).toBeGreaterThan(0.45);
+
+    // Campfire melts snow completely near the hearth, while deep woods stay snow-covered
+    expect(sim.snowDepthAt(sim.fire.x + 12, sim.fire.y)).toBe(0);
+    expect(sim.snowDepthAt(160, 0)).toBeCloseTo(sim.snowCover, 2);
+
+    // Stronger fire fuel expands the warm melt radius
+    const fullMeltR = sim.fireMeltRadius;
+    sim.fire.fuel = 20;
+    expect(sim.fireMeltRadius).toBeLessThan(fullMeltR - 20);
+    sim.fire.fuel = 100;
+
+    // Planting a portable Camp Torch in the snowy woods melts a warm ring right around it
+    sim.torches.push({ id: 9876, x: 160, y: 0, z: 0, nightsLeft: 2, cd: 0 });
+    expect(sim.snowDepthAt(160, 0)).toBe(0);
+    expect(ren.draw()).toBe(1);
+
+    // Rain squall washes snow away faster than clear sun
+    const beforeRain = sim.snowCover;
+    sim.weather = "squall";
+    for (let i = 0; i < 120; i++) {
+      sim.fire.fuel = 100;
+      sim.step();
+    }
+    expect(sim.snowCover).toBeLessThan(beforeRain - 0.2);
   });
 });

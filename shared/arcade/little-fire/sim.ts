@@ -64,7 +64,7 @@ export const MAX_PENGUINS = 3;
 export type LittleFireState = "title" | "play" | "over";
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
-export type WeatherKind = "clear" | "breeze" | "squall";
+export type WeatherKind = "clear" | "breeze" | "squall" | "snow";
 export type EdgeEventKind = "meteor" | "waystone" | "heartwood" | "lantern";
 export type RimOfferKind = "stoke-all" | "torches" | "relic" | "hearth-surge";
 
@@ -465,6 +465,8 @@ export class LittleFireSim {
   furthestDist = 0;
   currentZone: TerrainZone = "clearing";
   weather: WeatherKind = "clear";
+  /** Dynamic snow blanket depth across the valley (`0..1`), built up during snowfalls and melted by sun, rain, and fires. */
+  snowCover = 0;
   showMap = false;
   showSheet = false;
   /** Ambient fireside break: zoomed in on hero + penguin + campfire while gameplay pauses safely. */
@@ -1354,6 +1356,7 @@ export class LittleFireSim {
     this.furthestDist = 0;
     this.currentZone = "clearing";
     this.weather = "clear";
+    this.snowCover = 0;
     this.showMap = false;
     this.showSheet = false;
     this.cozyMode = false;
@@ -1430,11 +1433,42 @@ export class LittleFireSim {
     if (this.state !== "play") return { wind: 0.25 };
     if (this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, surf: 0.22 };
     const fire = this.fire.lit ? clamp(1 - this.heroFireDist / 170, 0, 1) * (0.35 + 0.65 * clamp(this.fire.fuel / FIRE_MAX, 0, 1)) : 0;
-    const wind = this.weather === "squall" ? 0.9 : this.weather === "breeze" ? 0.55 : 0.25;
+    const wind = this.weather === "squall" ? 0.9 : this.weather === "breeze" ? 0.55 : this.weather === "snow" ? 0.45 : 0.25;
     const foes = this.enemies.reduce((n, e) => n + (e.hp > 0 && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) < 160 ? 1 : 0), 0);
     const tension = this.phase === "night" ? clamp(0.35 + foes * 0.15, 0, 1) : this.phase === "dusk" ? 0.15 : 0;
     const surf = clamp(1 - Math.abs(this.hero.y - this.riverCenterY(this.hero.x)) / 90, 0, 1) * 0.6;
     return { fire, wind, tension, surf };
+  }
+
+  /** Radius around the main campfire where hearth heat melts snow (scales with fuel). */
+  get fireMeltRadius(): number {
+    if (!this.fire.lit || this.fire.fuel <= 0) return 0;
+    return 32 + clamp(this.fire.fuel / FIRE_MAX, 0.15, 1.35) * 46;
+  }
+
+  /** Local ground snow depth (`0..1`) at `(x, y)` after accounting for warm melt rings around fires and torches. */
+  snowDepthAt(x: number, y: number): number {
+    if (this.snowCover <= 0.01) return 0;
+    let melt = 0;
+    const mainR = this.fireMeltRadius;
+    if (mainR > 0) {
+      const d = Math.hypot(x - this.fire.x, y - this.fire.y);
+      if (d < mainR) melt = Math.max(melt, clamp((mainR - d) / (mainR * 0.45), 0, 1));
+    }
+    for (const n of this.npcs) {
+      const nr = n.level > 0 && n.stackFuel < 32 ? 34 : 46;
+      const d = Math.hypot(x - n.fireX, y - n.fireY);
+      if (d < nr) melt = Math.max(melt, clamp((nr - d) / (nr * 0.45), 0, 1));
+    }
+    if (this.rimNomad) {
+      const d = Math.hypot(x - this.rimNomad.fireX, y - this.rimNomad.fireY);
+      if (d < 42) melt = Math.max(melt, clamp((42 - d) / 19, 0, 1));
+    }
+    for (const tc of this.torches) {
+      const d = Math.hypot(x - tc.x, y - tc.y);
+      if (d < 28) melt = Math.max(melt, clamp((28 - d) / 13, 0, 1));
+    }
+    return clamp(this.snowCover * (1 - melt), 0, 1);
   }
 
   /** Friendly penguin warming up near the campfire within reach of the hero. */
@@ -2900,11 +2934,20 @@ export class LittleFireSim {
       }
     }
 
-    // Fire fuel burn (scales up each day as nights grow colder + weather squalls; reduced by Hearthkeeper pitch resin)
+    // Accumulate snow during snowfall; rain washes it away quickly, sun melts it slowly
+    if (this.weather === "snow") {
+      this.snowCover = Math.min(1, this.snowCover + 1 / 900);
+    } else if (this.weather === "squall") {
+      this.snowCover = Math.max(0, this.snowCover - 1 / 420);
+    } else if (this.snowCover > 0) {
+      this.snowCover = Math.max(0, this.snowCover - (this.phase === "day" ? 1 / 1800 : 1 / 3600));
+    }
+
+    // Fire fuel burn (scales up each day as nights grow colder + weather squalls/snow; reduced by Hearthkeeper pitch resin)
     if (this.fire.lit) {
       const burnMult = Math.max(0.45, 1 - this.upgrades.hearth * 0.16);
       const dayChill = 1 + (this.day - 1) * 0.24;
-      const weatherMult = this.weather === "squall" ? 1.32 : this.weather === "breeze" ? 1.12 : 1;
+      const weatherMult = this.weather === "squall" ? 1.32 : this.weather === "snow" ? 1.22 : this.weather === "breeze" ? 1.12 : 1;
       const rate = (this.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult;
       this.fire.fuel = Math.max(0, this.fire.fuel - rate);
       this.fire.level = this.fire.fuel >= 85 ? 3 : this.fire.fuel >= 45 ? 2 : 1;
@@ -2926,8 +2969,9 @@ export class LittleFireSim {
         });
       }
 
-      // Steam when a squall soaks the fire, smoke when it burns low
-      if ((this.weather === "squall" || this.fire.fuel < 20) && (this.t & 7) === 0) {
+      // Steam when rain or snow hits the fire, smoke when it burns low
+      const steamy = this.weather === "squall" || (this.weather === "snow" && (this.t & 15) === 0);
+      if ((steamy || this.fire.fuel < 20) && (this.t & 7) === 0) {
         this.particles.push({
           x: this.fire.x + (this.rand() - 0.5) * 10,
           y: this.fire.y + (this.rand() - 0.5) * 10,
@@ -2936,7 +2980,7 @@ export class LittleFireSim {
           vy: (this.rand() - 0.5) * 0.2,
           vz: 0.7 + this.rand() * 0.4,
           size: 3,
-          color: this.weather === "squall" ? "#aebfd4" : "#5a5a62",
+          color: steamy ? "#c8d8ea" : "#5a5a62",
           life: 60,
           maxLife: 60,
           kind: "smoke",
@@ -2991,9 +3035,9 @@ export class LittleFireSim {
         if (--this.torches[i].nightsLeft <= 0) this.torches.splice(i, 1);
       }
 
-      // Roll daily weather & move Bram the Rim Peddler to a fresh outer quadrant
-      this.weather =
-        this.day % 3 === 0 ? "squall" : this.day % 2 === 0 ? "breeze" : "clear";
+      // Roll daily weather (4-day cycle: clear -> breeze -> snow -> squall) & move Bram to a fresh outer quadrant
+      const cycle: readonly WeatherKind[] = ["clear", "breeze", "snow", "squall"];
+      this.weather = cycle[(this.day - 1) % cycle.length];
       this.relocateRimNomad();
 
       if (this.nightsSurvived === SURVIVE_NIGHTS) {
@@ -3003,8 +3047,16 @@ export class LittleFireSim {
         this.addScore(500);
       } else {
         this.events.push("clear");
-        const wNote = this.weather === "squall" ? " · RAIN SQUALL (+BURN)" : this.weather === "breeze" ? " · AUTUMN WIND" : "";
-        this.banner(`DAWN · DAY ${this.day}${wNote}`, this.weather === "squall" ? "#8fb8ff" : "#a8f4e8");
+        const wNote =
+          this.weather === "squall"
+            ? " · RAIN SQUALL (+BURN)"
+            : this.weather === "snow"
+              ? " · SNOWFALL (+CHILL)"
+              : this.weather === "breeze"
+                ? " · AUTUMN WIND"
+                : "";
+        const wCol = this.weather === "snow" ? "#d6ecff" : this.weather === "squall" ? "#8fb8ff" : "#a8f4e8";
+        this.banner(`DAWN · DAY ${this.day}${wNote}`, wCol);
       }
     }
   }
@@ -3452,12 +3504,13 @@ export class LittleFireSim {
   }
 
   private stepPenguins(): void {
-    // Periodically invite cozy campfire penguins when the fire is warm
+    // Periodically invite cozy campfire penguins when the fire is warm (snow draws them in faster!)
     if (this.fire.lit && this.fire.fuel >= 20 && this.penguins.length < MAX_PENGUINS) {
       if (--this.penguinSpawnCd <= 0) {
         const nightSlow = this.phase === "night" ? 1.8 : 1;
+        const snowBoost = this.weather === "snow" || this.snowCover > 0.25 ? 0.65 : 1;
         this.spawnPenguin();
-        this.penguinSpawnCd = Math.round((420 + this.rand() * 360) * nightSlow);
+        this.penguinSpawnCd = Math.round((420 + this.rand() * 360) * nightSlow * snowBoost);
       }
     }
 

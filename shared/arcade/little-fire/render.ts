@@ -49,7 +49,7 @@ import {
   type HeroClass,
   type NpcRole,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, type BridgeSpec, type LittleFireSim } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, type BridgeSpec, type LittleFireSim, type WeatherKind } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -111,15 +111,16 @@ const HERO_PARTS = [
 const HERO_SLOTS: Partial<HumanoidSlots> = HUMANOID_SLOTS;
 
 /** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
-export function treeWind(weather: "clear" | "breeze" | "squall"): number {
-  return weather === "squall" ? -3.2 : weather === "breeze" ? -2 : -0.7;
+export function treeWind(weather: WeatherKind): number {
+  return weather === "squall" ? -3.2 : weather === "breeze" ? -2 : weather === "snow" ? -1.4 : -0.7;
 }
 
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
 const SNOW_LINE = 19;
 
 /** Weather type + intensity for the day's weather at the hero's zone and height. Pure. */
-export function pickWeather(weather: "clear" | "breeze" | "squall", zone: string, height: number, daylight = 1): { type: WeatherType; intensity: number } {
+export function pickWeather(weather: WeatherKind, zone: string, height: number, daylight = 1): { type: WeatherType; intensity: number } {
+  if (weather === "snow") return { type: "snow", intensity: 0.88 };
   if (weather === "squall") return height > SNOW_LINE ? { type: "snow", intensity: 0.8 } : { type: "rain", intensity: 0.9 };
   if (zone === "crags") return { type: "ash", intensity: weather === "breeze" ? 0.4 : 0.22 };
   if (weather === "clear" && daylight < 0.55 && (zone === "hollow" || zone === "woods")) return { type: "firefly", intensity: 0.45 };
@@ -686,7 +687,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const wt = s.calm ? 0 : s.t * 0.08;
     const bakeData = baked.data, bakeCorner = baked.corner, bakePuddles = baked.puddles;
     const salt = (s.seed >>> 0) % 9973;
-    const cellCol = { r: 75, g: 93, b: 59, ao: 1 };
+    const snowCov = s.snowCover;
+    const heats: { x: number; y: number; r: number; r2: number }[] = [];
+    if (snowCov > 0.01) {
+      const mainR = s.fireMeltRadius;
+      if (mainR > 0) heats.push({ x: s.fire.x, y: s.fire.y, r: mainR, r2: mainR * mainR });
+      for (const n of s.npcs) {
+        const nr = n.level > 0 && n.stackFuel < 32 ? 34 : 46;
+        heats.push({ x: n.fireX, y: n.fireY, r: nr, r2: nr * nr });
+      }
+      if (s.rimNomad) heats.push({ x: s.rimNomad.fireX, y: s.rimNomad.fireY, r: 42, r2: 42 * 42 });
+      for (const tc of s.torches) heats.push({ x: tc.x, y: tc.y, r: 28, r2: 28 * 28 });
+    }
+    const cellCol = { r: 75, g: 93, b: 59, ao: 1, snow: 0 };
     const sampleCell = (mx: number, my: number, bi: number, z00: number, z10: number, z01: number, z11: number, step: number): void => {
       if (bi >= 0) {
         const o = bi * 4;
@@ -694,35 +707,67 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         cellCol.g = bakeData[o + 1];
         cellCol.b = bakeData[o + 2];
         cellCol.ao = bakeData[o + 3];
-        return;
+      } else {
+        // Outside ±BAKE_R: clamp to the exact rim cell (eliminating the stark green seam) and
+        // blend seamlessly into faceted alpine snow & mountain rock as the outer peaks rise.
+        const cmx = clamp(mx, -BAKE_R + 1, BAKE_R - 1);
+        const cmy = clamp(my, -BAKE_R + 1, BAKE_R - 1);
+        const cbi = bakeIndex(cmx, cmy);
+        let br = 204, bg = 213, bb = 204, ao = 1;
+        if (cbi >= 0) {
+          const o = cbi * 4;
+          br = bakeData[o]; bg = bakeData[o + 1]; bb = bakeData[o + 2]; ao = bakeData[o + 3];
+        }
+        const zMean = (z00 + z10 + z01 + z11) * 0.25;
+        const slope = (Math.abs(z10 - z00) + Math.abs(z01 - z00)) / (2 * step);
+        const outU = clamp((Math.max(Math.abs(mx), Math.abs(my)) - BAKE_R) / 180, 0, 1);
+        const snowK = clamp((zMean - 14) / 12, 0, 1);
+        const rockK = clamp((slope - 0.28) / 0.35, 0, 0.85);
+        // Target alpine palette: cool mountain snow on ridges, weathered slate on steep canyon walls
+        let tr = 124 + (214 - 124) * snowK;
+        let tg = 132 + (222 - 132) * snowK;
+        let tb = 128 + (228 - 128) * snowK;
+        tr = tr + (98 - tr) * rockK;
+        tg = tg + (104 - tg) * rockK;
+        tb = tb + (112 - tb) * rockK;
+        const grain = 0.94 + hash2(Math.floor(mx / BAKE_CELL), Math.floor(my / BAKE_CELL), 17 + salt) * 0.12;
+        cellCol.r = br + (tr * grain - br) * outU;
+        cellCol.g = bg + (tg * grain - bg) * outU;
+        cellCol.b = bb + (tb * grain - bb) * outU;
+        cellCol.ao = ao + (1 - ao) * outU;
       }
-      // Outside ±BAKE_R: clamp to the exact rim cell (eliminating the stark green seam) and
-      // blend seamlessly into faceted alpine snow & mountain rock as the outer peaks rise.
-      const cmx = clamp(mx, -BAKE_R + 1, BAKE_R - 1);
-      const cmy = clamp(my, -BAKE_R + 1, BAKE_R - 1);
-      const cbi = bakeIndex(cmx, cmy);
-      let br = 204, bg = 213, bb = 204, ao = 1;
-      if (cbi >= 0) {
-        const o = cbi * 4;
-        br = bakeData[o]; bg = bakeData[o + 1]; bb = bakeData[o + 2]; ao = bakeData[o + 3];
+
+      cellCol.snow = 0;
+      if (snowCov > 0.01) {
+        const hCell = hash2(Math.floor(mx / BAKE_CELL), Math.floor(my / BAKE_CELL), 53 + salt);
+        let melt = 0;
+        for (let hi = 0; hi < heats.length; hi++) {
+          const h = heats[hi];
+          const hx = mx - h.x, hy = my - h.y;
+          const d2 = hx * hx + hy * hy;
+          const rr = h.r + (hCell - 0.5) * 8;
+          if (d2 < rr * rr) {
+            const d = Math.sqrt(d2);
+            const m = clamp((rr - d) / (rr * 0.45), 0, 1);
+            if (m > melt) melt = m;
+          }
+        }
+        const localSnow = clamp(snowCov * (1 - melt) * (0.86 + 0.24 * hCell), 0, 1);
+        cellCol.snow = localSnow;
+        // Warm damp earth halo right along the melt edge around fires & torches
+        if (melt > 0.1 && melt < 0.92) {
+          const damp = 1 - 0.16 * melt * (1 - melt) * 4 * snowCov;
+          cellCol.r *= damp;
+          cellCol.g *= damp;
+          cellCol.b *= damp;
+        }
+        if (localSnow > 0.01) {
+          const sg = 0.95 + hCell * 0.08;
+          cellCol.r += (220 * sg - cellCol.r) * localSnow;
+          cellCol.g += (229 * sg - cellCol.g) * localSnow;
+          cellCol.b += (238 * sg - cellCol.b) * localSnow;
+        }
       }
-      const zMean = (z00 + z10 + z01 + z11) * 0.25;
-      const slope = (Math.abs(z10 - z00) + Math.abs(z01 - z00)) / (2 * step);
-      const outU = clamp((Math.max(Math.abs(mx), Math.abs(my)) - BAKE_R) / 180, 0, 1);
-      const snowK = clamp((zMean - 14) / 12, 0, 1);
-      const rockK = clamp((slope - 0.28) / 0.35, 0, 0.85);
-      // Target alpine palette: cool mountain snow on ridges, weathered slate on steep canyon walls
-      let tr = 124 + (214 - 124) * snowK;
-      let tg = 132 + (222 - 132) * snowK;
-      let tb = 128 + (228 - 128) * snowK;
-      tr = tr + (98 - tr) * rockK;
-      tg = tg + (104 - tg) * rockK;
-      tb = tb + (112 - tb) * rockK;
-      const grain = 0.94 + hash2(Math.floor(mx / BAKE_CELL), Math.floor(my / BAKE_CELL), 17 + salt) * 0.12;
-      cellCol.r = (br + (tr * grain - br) * outU);
-      cellCol.g = (bg + (tg * grain - bg) * outU);
-      cellCol.b = (bb + (tb * grain - bb) * outU);
-      cellCol.ao = ao + (1 - ao) * outU;
     };
 
     const drawWaterCell = (
@@ -786,8 +831,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const cellX = Math.floor(cx / CELL);
       const cellY = Math.floor(cy / CELL);
       const wetStep = Math.round(this.wet * 10);
+      const snowStep = Math.round(snowCov * 12);
+      const meltStep = snowCov > 0.01 ? `${Math.round(s.fireMeltRadius / 6)}:${s.torches.length}` : "0";
       const scSig = scorches.length > 0 ? `${scorches.length}:${Math.round(scorches[0].x)}:${ scorches[0].ttl >> 5}` : "0";
-      const lKey = `${s.worldVersion}:${cellX}:${cellY}:${groundR}:${wetStep}:${scSig}`;
+      const lKey = `${s.worldVersion}:${cellX}:${cellY}:${groundR}:${wetStep}:${snowStep}:${meltStep}:${scSig}`;
       if (lKey !== this.staticLandKey) {
         this.staticLandKey = lKey;
         this.staticLandVer++;
@@ -895,7 +942,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
             rA = Math.round(rA + (hSkyR - rA) * pk); gA = Math.round(gA + (hSkyG - gA) * pk); bA = Math.round(bA + (hSkyB - bA) * pk);
             rB = Math.round(rB + (hSkyR - rB) * pk); gB = Math.round(gB + (hSkyG - gB) * pk); bB = Math.round(bB + (hSkyB - bB) * pk);
           }
-          const landSpec = 0.35 * this.wet + 0.65 * puddle;
+          const landSpec = 0.35 * this.wet + 0.65 * puddle + 0.28 * cellCol.snow;
           const landShin = puddle > 0 ? 14 : 10;
           if (stitchMask === 0) {
             pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, rA, gA, bA, landSpec, landShin);
@@ -1061,7 +1108,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           const dzdx = ((z10 + z11) - (z00 + z01)) / (2 * step);
           const dzdy = ((z01 + z11) - (z00 + z10)) / (2 * step);
           const nl = Math.sqrt(dzdx * dzdx + dzdy * dzdy + 1);
-          const landSpec = 0.35 * this.wet + 0.65 * puddle;
+          const landSpec = 0.35 * this.wet + 0.65 * puddle + 0.28 * cellCol.snow;
           const landShin = puddle > 0 ? 14 : 10;
           fb.litAt(cam, -dzdx / nl, -dzdy / nl, 1 / nl, mx, my, (z00 + z10 + z01 + z11) * 0.25, L, 8, landSpec, landShin);
         }
@@ -1547,7 +1594,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const grassR = this.cozyBlend > 0.05 ? 360 : 250;
       const cellX = Math.floor(cx / grassCell);
       const cellY = Math.floor(cy / grassCell);
-      const gKey = `${s.worldVersion}:${cellX}:${cellY}:${grassR}`;
+      const gSnowStep = Math.round(s.snowCover * 8);
+      const gMeltStep = s.snowCover > 0.05 ? `${Math.round(s.fireMeltRadius / 10)}:${s.torches.length}` : "0";
+      const gKey = `${s.worldVersion}:${cellX}:${cellY}:${grassR}:${gSnowStep}:${gMeltStep}`;
       if (gKey !== this.gpuGrassKey) {
         this.gpuGrassKey = gKey;
         const gx0 = Math.floor((cx - grassR) / grassCell) * grassCell;
@@ -1574,7 +1623,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
             if (gKind === 0) continue;
             const pz = this.heightAt(px, py);
             const isReed = gKind === 2 && h0 > 0.56 ? 1 : 0;
-            const sc = isReed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85;
+            const localSnow = s.snowCover > 0.05 ? s.snowDepthAt(px, py) : 0;
+            const sc = (isReed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85) * (1 - localSnow * 0.55);
             const yaw = hash2(ci, cj, 73 + ss) * 6.283;
             const o = count * 6;
             out[o] = px;
@@ -2045,7 +2095,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawVoxelFlames(cam: Cam3D): void {
     const s = this.sim, fb = this.fb;
     const nightK = clamp(fireLightAtten(s.daylight).bloom / 0.58, 0, 1);
-    const windX = s.weather === "squall" ? -2.8 : s.weather === "breeze" ? -1.5 : -0.45;
+    const windX = s.weather === "squall" ? -2.8 : s.weather === "breeze" ? -1.5 : s.weather === "snow" ? -1.2 : -0.45;
     this.forFires((wx, wy, _wz, size, heat, baseZ) => {
       drawVoxelFlame(fb, cam, {
         x: wx,
@@ -2076,9 +2126,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Every visible flame (campfire, NPC fires, torches, active rim beacon) with its size, heat, and base Z. */
   private forFires(fn: (wx: number, wy: number, wz: number, size: number, heat: number, baseZ: number) => void): void {
     const s = this.sim;
-    const cx = s.state === "title" ? 0 : s.hero.x;
-    const cy = s.state === "title" ? 8 : s.hero.y;
-    const propR2 = PROP_RADIUS * PROP_RADIUS;
+    const cozy = this.cozyBlend > 0.05;
+    const cx = s.state === "title" ? 0 : cozy ? s.fire.x : s.hero.x;
+    const cy = s.state === "title" ? 8 : cozy ? s.fire.y : s.hero.y;
+    const fireR = cozy ? (this.fb.gpuOnly ? 820 : 540) : (this.fb.gpuOnly ? 500 : PROP_RADIUS);
+    const propR2 = fireR * fireR;
     if (s.fire.lit && s.fire.fuel > 0 && (s.fire.x - cx) ** 2 + (s.fire.y - cy) ** 2 <= propR2) {
       const pz = this.pitBaseZ(s.fire.x, s.fire.y);
       fn(s.fire.x, s.fire.y, pz + 7.5, 1, clamp(s.fire.fuel / FIRE_MAX, 0.25, 1), pz + 2.4);
@@ -2133,7 +2185,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fxOn = !s.calm && playing && arcadeFx().weather;
     const type: WeatherType = !fxOn ? "none" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
-    const wind = s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : -0.15;
+    const wind = s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
       this.weather.step(screenType, screenType === "none" ? 0 : pick.intensity, wind, this.fb.w, this.fb.h);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
@@ -2219,7 +2271,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
       if (!s.isWater(h.x, h.y)) {
         const hz = this.heightAt(h.x, h.y);
-        const pk: FootprintKind | null = hz > SNOW_LINE ? "snow" : this.wet > 0.22 ? "mud" : s.zoneAt(h.x, h.y) === "crags" ? "ash" : null;
+        const localSnow = s.snowDepthAt(h.x, h.y);
+        const meltMud = s.snowCover > 0.25 && localSnow < 0.15;
+        const pk: FootprintKind | null =
+          localSnow > 0.22 || hz > SNOW_LINE ? "snow" : this.wet > 0.22 || meltMud ? "mud" : s.zoneAt(h.x, h.y) === "crags" ? "ash" : null;
         if (pk) this.prints.record("hero", h.x, h.y, pk, 340);
       }
       if (s.heroClass === "melee" && h.swingTimer > 0) {
@@ -2583,7 +2638,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.band(0, ty + 24, 0.65);
 
     const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
-    const weatherTag = s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
+    const weatherTag = s.weather === "snow" ? " · SNOW" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
     const phaseLabel = `DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
     this.circle(lx + 3, ty + 3, 3, phaseCol);
     this.text(phaseLabel, lx + 9, ty + 1, phaseCol);
