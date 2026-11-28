@@ -5,11 +5,10 @@ Architectural notes for lifting CPU-era world-size, triangle-count, and draw-dis
 ---
 
 ## 1. Tideglass — Full-Mountain Sightlines
-- **Current CPU bottleneck:** Terrain rings and coastal cliffs are aggressively clipped (`fogEnd` and ring span) to stay under ~4k tris on Hermes, so the lower turns of the mountain and the sea flats fade out early.
-- **GPU unlock:**
-  - Expand visible mountain turns so from the summit lighthouse you can see the path winding all the way down to the beach, sea stacks, and ebb causeway.
-  - Keep full-detail pines, broadleaf trees, willows, and stone cairns visible across lower switchbacks (`LOD_PX` reduced in `gpuOnly`).
-  - Add real-time lighthouse beam rotation casting a bright volumetric sweep (using `uPtPos[0]` or a directional cone in `ENH_PORT_FS` + god-rays in `COMP_FS`) that sweeps over the mountain during squalls and dusk.
+- **Progress (2026-11-28):** GPU `drawRange` (920), `detailRange` (640), `nearSeaR` (620), camera `far` (1050), sea SSR + ripples, and G-Buffer GTAO/SSGI are live.
+- **Next GPU unlocks:**
+  - Expand visible mountain turns further so from the summit lighthouse you can see the path winding all the way down to the beach, sea stacks, and ebb causeway (pair with static terrain chunk residency).
+  - Add a real-time rotating **volumetric lighthouse beam** (`uSpotPos`/`uSpotDir` cone inside `VOL_FS`) sweeping through coastal squall mist and dusk fog.
 
 ## 2. Powder Run — Deeper Canyon & Longer Halfpipe
 - **Current CPU bottleneck:** Halfpipe look-ahead is capped (`fogEnd` 470–560) and alpine forest density along the rims is sparse to keep frame times down.
