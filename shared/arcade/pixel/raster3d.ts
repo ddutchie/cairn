@@ -105,6 +105,15 @@ export interface GpuBillboard {
   glow: number;
 }
 
+/** Optional 3D volumetric spotlight cone (e.g. Tideglass rotating lighthouse beam). */
+export interface GpuSpotLight {
+  x: number; y: number; z: number;
+  dx: number; dy: number; dz: number;
+  cosHalf: number;
+  range: number;
+  r: number; g: number; b: number;
+}
+
 /** Reusable scratch for per-cell precomputed lighting (avoids per-tri allocation). */
 export interface LitRGB {
   lr: number; lg: number; lb: number;
@@ -622,6 +631,13 @@ export class Framebuffer3D {
   gpuOverlays: GpuOverlay[] = [];
   /** World-space Z-buffered 3D billboards (fireflies, ground fog wisps) captured during a `gpuOnly` frame. */
   gpuBillboards: GpuBillboard[] = [];
+  /** Packed GPU-instanced grass buffer (6 floats per tuft: x, y, z, scale, yaw, kind), uploaded only when `gpuGrassVersion` changes. */
+  gpuGrass: Float32Array | null = null;
+  gpuGrassCount = 0;
+  gpuGrassVersion = 0;
+  gpuGrassWind = 0;
+  /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */
+  gpuSpot: GpuSpotLight | null = null;
   /**
    * Set by the GPU backend after a frame that ran real shadow maps
    * (sun/moon and/or point-light atlas). Games read the *previous* frame's
@@ -750,6 +766,7 @@ export class Framebuffer3D {
       this.gpuBlooms.length = 0;
       this.gpuOverlays.length = 0;
       this.gpuBillboards.length = 0;
+      this.gpuSpot = null;
       this.glowDirty = false;
       if (!this.customBackdrop) return;
     }

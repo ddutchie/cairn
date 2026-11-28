@@ -7,6 +7,7 @@
  */
 
 export type VignetteLevel = "off" | "soft" | "strong";
+export type QualityTier = "low" | "balanced" | "high";
 
 export interface ArcadeFx {
   vignette: VignetteLevel;
@@ -15,6 +16,8 @@ export interface ArcadeFx {
   weather: boolean;
   /** 2× supersampled WebGL2 3D resolution (smoother edges, sharper low-poly). */
   crisp: boolean;
+  /** GPU post-processing quality preset (low = direct+shadows+bloom, balanced = +GTAO+SSR, high = +SSGI+volumetric+dense grass). */
+  quality: QualityTier;
   /** Show live FPS and frame-time overlay pill. */
   showFps: boolean;
   /** Pixel-style GPU profiler HUD (frame graph, calls, verts, memory). */
@@ -26,8 +29,9 @@ export interface ArcadeFx {
 /** GPU composite debug views: final image plus G-buffer and screen-space passes. */
 export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow"] as const;
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
+export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: false, showFps: false, debug3d: "off", profHud: false };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: false, quality: "high", showFps: false, debug3d: "off", profHud: false };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -58,6 +62,7 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
     grain: typeof o.grain === "boolean" ? o.grain : DEFAULT_ARCADE_FX.grain,
     weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
     crisp: typeof o.crisp === "boolean" ? o.crisp : DEFAULT_ARCADE_FX.crisp,
+    quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : DEFAULT_ARCADE_FX.quality,
     showFps: typeof o.showFps === "boolean" ? o.showFps : DEFAULT_ARCADE_FX.showFps,
     profHud: typeof o.profHud === "boolean" ? o.profHud : DEFAULT_ARCADE_FX.profHud,
     debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : DEFAULT_ARCADE_FX.debug3d,

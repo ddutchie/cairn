@@ -5,7 +5,7 @@
  */
 
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
-import { arcadeFx, DEBUG3D_VIEWS } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
@@ -316,11 +316,23 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
             }
           : null,
       );
+      ren.setSpot?.(
+        fb.gpuSpot
+          ? {
+              pos: [fb.gpuSpot.x, fb.gpuSpot.y, fb.gpuSpot.z],
+              dir: [fb.gpuSpot.dx, fb.gpuSpot.dy, fb.gpuSpot.dz],
+              cosHalf: fb.gpuSpot.cosHalf,
+              range: fb.gpuSpot.range,
+              col: [fb.gpuSpot.r, fb.gpuSpot.g, fb.gpuSpot.b],
+            }
+          : null,
+      );
     }
     if (!fb.customBackdrop && fb.recordSky) {
       const s = fb.recordSky;
       ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither });
     }
+    const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     if (cam && records.length > 0) {
       ren.resetStream();
       const soup = bakePortSoup(records, this.bakeScratch);
@@ -329,8 +341,14 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         ren.upload(`g${i}`, portRig(g.rig), g, true);
       }
       ren.drawStream();
+      let grassTris = 0;
+      if (fb.gpuGrass && fb.gpuGrassCount > 0 && qualIdx >= 1) {
+        const gCount = qualIdx >= 2 ? fb.gpuGrassCount : (fb.gpuGrassCount >> 1);
+        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind);
+        grassTris = gCount * 4;
+      }
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
-      this.lastTris = soup.triCount;
+      this.lastTris = soup.triCount + grassTris;
     } else {
       this.lastTris = 0;
     }
@@ -341,6 +359,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       grain: !post || fb.customBackdrop ? 0 : post.grain,
       seed: post?.seed ?? 0,
       debug: debugIdx,
+      quality: qualIdx,
     });
 
     this.ctx.globalAlpha = alpha;

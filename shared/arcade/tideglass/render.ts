@@ -611,9 +611,22 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const by1 = LIGHTHOUSE_POS.y + Math.sin(ba - 0.14) * 140;
       const bx2 = LIGHTHOUSE_POS.x + Math.cos(ba + 0.14) * 140;
       const by2 = LIGHTHOUSE_POS.y + Math.sin(ba + 0.14) * 140;
-      fb.glowPaint = 200;
-      fb.drawTri(cam, LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y, lh, bx1, by1, lh - 18, bx2, by2, lh - 18, 255, 240, 158, true);
-      fb.glowPaint = 0;
+      if (fb.gpuOnly) {
+        const dz = -18 / 140;
+        const dLen = Math.hypot(Math.cos(ba), Math.sin(ba), dz);
+        fb.gpuSpot = {
+          x: LIGHTHOUSE_POS.x, y: LIGHTHOUSE_POS.y, z: lh,
+          dx: Math.cos(ba) / dLen, dy: Math.sin(ba) / dLen, dz: dz / dLen,
+          cosHalf: 0.96, range: 360,
+          r: 1.0, g: 0.92, b: 0.58,
+        };
+      }
+      // On GPU High quality, the real 3D volumetric spotlight cone replaces the flat opaque triangle.
+      if (!fb.gpuOnly || arcadeFx().quality !== "high") {
+        fb.glowPaint = 200;
+        fb.drawTri(cam, LIGHTHOUSE_POS.x, LIGHTHOUSE_POS.y, lh, bx1, by1, lh - 18, bx2, by2, lh - 18, 255, 240, 158, true);
+        fb.glowPaint = 0;
+      }
       if ((LIGHTHOUSE_POS.x - wx) ** 2 + (LIGHTHOUSE_POS.y - wy) ** 2 <= PROP_RANGE2) {
         drawVoxelPlume(fb, cam, {
           x: LIGHTHOUSE_POS.x, y: LIGHTHOUSE_POS.y, baseZ: lh - 3,

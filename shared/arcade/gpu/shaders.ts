@@ -55,6 +55,17 @@ export interface PortPostUniforms {
   seed: number;
   /** Isolated pipeline pass to show instead of the final composite (0 = final). */
   debug?: number;
+  /** Quality tier: 0 = low (direct+shadows+bloom), 1 = balanced (+GTAO+SSR), 2 = high (+SSGI+volumetric+dense grass). */
+  quality?: number;
+}
+
+/** Optional 3D volumetric spotlight cone (e.g. Tideglass rotating lighthouse beam). */
+export interface PortSpotUniforms {
+  pos: [number, number, number];
+  dir: [number, number, number];
+  cosHalf: number;
+  range: number;
+  col: [number, number, number];
 }
 
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
@@ -961,6 +972,12 @@ uniform vec3 uMistCol;
 uniform vec4 uWakePos[12];
 uniform vec2 uWakeVel[12];
 uniform int uWakeCount;
+uniform float uHasSpot;
+uniform vec3 uSpotPos;
+uniform vec3 uSpotDir;
+uniform float uSpotCos;
+uniform float uSpotRange;
+uniform vec3 uSpotCol;
 out vec4 oVol;
 
 float ign(vec2 p) {
@@ -1024,7 +1041,7 @@ float samplePtShadowVol(vec3 wp) {
 }
 
 void main() {
-  if (uMistAmt <= 0.01 && uHasShadow < 0.5 && uPtCount == 0) {
+  if (uMistAmt <= 0.01 && uHasShadow < 0.5 && uPtCount == 0 && uHasSpot < 0.5) {
     oVol = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
@@ -1043,7 +1060,7 @@ void main() {
   // Intersect the camera ray with the atmospheric fog slab (Q.z <= fogCeil)
   // so all 12 steps concentrate inside the fog, tree-canopy shafts, and
   // interactive wake layer instead of wasting steps in empty high air!
-  float fogCeil = uMistTop + 46.0;
+  float fogCeil = max(uMistTop + 46.0, uHasSpot > 0.5 ? uSpotPos.z + 24.0 : -1e9);
   float tBegin = max(uNear * rayScale, 14.0);
   float tEnd = surfDist;
   if (rayDir.z < -1e-4) {
@@ -1063,11 +1080,12 @@ void main() {
   }
 
   // Dusk/night/dawn drive: mistAmt ~0.18 at midday stays whisper-subtle;
-  // rises smoothly to rich atmospheric valley mist from dusk through night to dawn.
-  float volK = smoothstep(0.18, 0.48, uMistAmt);
-  float baseSigma = (0.0005 + 0.0155 * volK);
+  // rises smoothly to atmospheric valley mist from dusk through night to dawn
+  // without washing out deep night contrast.
+  float volK = smoothstep(0.20, 0.52, uMistAmt);
+  float baseSigma = (0.00025 + 0.0092 * volK);
   float cosSun = dot(rayDir, uSunDir);
-  float sunPhase = mix(0.38, 1.0, clamp(hgPhase(cosSun, 0.52) * 1.65, 0.0, 1.75));
+  float sunPhase = mix(0.34, 1.0, clamp(hgPhase(cosSun, 0.56) * 1.55, 0.0, 1.75));
   float sunLum = dot(uSunCol, vec3(0.299, 0.587, 0.114));
   vec3 ambFog = mix(uMistCol * (1.0 / 255.0), uAmbient * 0.55 + uFogCol * (0.45 / 255.0), 0.38);
 
@@ -1080,6 +1098,23 @@ void main() {
   for (int i = 0; i < STEPS; i++) {
     float t = tBegin + (float(i) + jitter) * dt;
     vec3 Q = uEye + rayDir * t;
+
+    // Optional volumetric spotlight cone (e.g. Tideglass summit lighthouse beam):
+    // evaluated even above the low valley fog slab so high summit beacons sweep cleanly!
+    if (uHasSpot > 0.5) {
+      vec3 sv = Q - uSpotPos;
+      float sd = length(sv);
+      if (sd > 2.0 && sd < uSpotRange) {
+        vec3 sdir = sv / sd;
+        float align = dot(sdir, uSpotDir);
+        if (align > uSpotCos) {
+          float cone = smoothstep(uSpotCos, min(0.999, uSpotCos + 0.045), align);
+          float fall = 1.0 - sd / uSpotRange;
+          float beam = cone * fall * fall;
+          scatter += T * uSpotCol * (beam * 0.0085 * dt);
+        }
+      }
+    }
 
     // Height-layered valley mist: thickest near ground & river (Q.z <= uMistTop + 10),
     // tapering cleanly through the tree canopies so treetops poke out of the mist.
@@ -1124,13 +1159,13 @@ void main() {
     float sigma = baseSigma * hDensity * n3 * (wakePart + rimPile);
     if (sigma < 1e-5) continue;
 
-    // 1. Ambient valley mist illumination (cool twilight/moon mist over river & woods)
-    vec3 stepLight = ambFog * (0.42 + 0.58 * volK);
+    // 1. Ambient valley mist illumination (subtle cool twilight/moon mist over river & woods)
+    vec3 stepLight = ambFog * (0.20 + 0.32 * volK);
 
     // 2. Real 3D shadow-map volumetric sun/moon shafts
     if (sunLum > 0.03) {
       float sVis = sampleSunShadowVol(Q);
-      stepLight += uSunCol * (sVis * sunPhase * (0.95 + 1.65 * volK));
+      stepLight += uSunCol * (sVis * sunPhase * (0.75 + 1.35 * volK));
     }
 
     // 3. Real 3D volumetric campfire & torch light cones
@@ -1145,20 +1180,21 @@ void main() {
       if (atten <= 0.005) continue;
       float pVis = (p == 0) ? samplePtShadowVol(Q) : 1.0;
       float pPhase = 0.45 + 0.55 * clamp(hgPhase(dot(rayDir, lv / max(ld, 0.1)), 0.35) * 2.0, 0.0, 1.5);
-      stepLight += uPtCol[p] * (atten * pVis * pPhase * (1.15 + 1.15 * volK));
+      stepLight += uPtCol[p] * (atten * pVis * pPhase * (0.78 + 0.85 * volK));
     }
 
     float stepT = exp(-sigma * dt);
     scatter += T * stepLight * (1.0 - stepT);
     T *= stepT;
-    if (T < 0.16) break;
+    if (T < 0.25) break;
   }
 
-  oVol = vec4(clamp(scatter, 0.0, 1.0), clamp(T, 0.22, 1.0));
+  oVol = vec4(clamp(scatter, 0.0, 1.0), clamp(T, 0.38, 1.0));
 }
 `;
 
-// Separable 5-tap depth-aware blur for the half-res volumetric fog buffer (removes raymarch stepping).
+// Separable 9-tap depth-aware Gaussian blur for the half-res volumetric fog buffer
+// (smooths raymarch stepping into silky atmospheric mist while preserving silhouettes).
 const VOL_BLUR_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uVol;
@@ -1182,14 +1218,15 @@ void main() {
   vec4 center = texelFetch(uVol, ivec2(gl_FragCoord.xy), 0);
   vec4 acc = center;
   float wTot = 1.0;
-  for (int i = -2; i <= 2; i++) {
+  for (int i = -4; i <= 4; i++) {
     if (i == 0) continue;
     vec2 sPx = clamp(floor(gl_FragCoord.xy) + uStep * float(i), vec2(0.0), uDstSize - 1.0);
     vec2 sUv = (sPx + 0.5) / uDstSize;
     vec2 refUv = (floor(clamp(sUv * fullSz, vec2(0.0), fullSz - 1.0)) + 0.5) / fullSz;
     float z1 = viewZ(refUv);
-    float dzW = exp(-abs(z1 - z0) / max(8.0, z0 * 0.12));
-    float spW = abs(i) == 1 ? 0.78 : 0.42;
+    float dzW = exp(-abs(z1 - z0) / max(10.0, z0 * 0.14));
+    float fi = float(i);
+    float spW = exp(-(fi * fi) * 0.16);
     float w = spW * dzW;
     acc += texelFetch(uVol, ivec2(sPx), 0) * w;
     wTot += w;
@@ -1214,6 +1251,7 @@ uniform float uPostSeed;
 uniform float uHasGodRays;
 uniform vec2 uSunUv;
 uniform float uDebugView;
+uniform float uQuality;
 uniform vec3 uEye;
 uniform vec3 uRight;
 uniform vec3 uUp;
@@ -1283,35 +1321,40 @@ void main() {
     if (dot(N, V) < 0.0) N = -N;
 
     // --- 3×3 Joint Bilateral Depth + Normal Upsample of Half-Res GTAO & SSGI ---
-    vec2 baseAo = floor(uv * aoSz);
-    vec4 accAoGi = vec4(0.0);
-    float wTot = 0.0;
-    for (int dy = -1; dy <= 1; dy++) {
-      for (int dx = -1; dx <= 1; dx++) {
-        vec2 aoPx = clamp(baseAo + vec2(float(dx), float(dy)), vec2(0.0), aoSz - 1.0);
-        vec2 aoUv = (aoPx + 0.5) / aoSz;
-        vec2 refPx = floor(clamp(aoUv * sz, vec2(0.0), sz - 1.0)) + 0.5;
-        vec2 refUv = refPx / sz;
-        vec4 rN = texture(uNormalMap, refUv);
-        if (rN.a <= 0.01) continue;
-        float zN = viewZ(refUv);
-        vec3 nS = normalize(rN.rgb * 2.0 - 1.0);
-        float dzW = exp(-abs(zN - z0) / max(1.8, z0 * 0.045));
-        float dnW = pow(max(dot(N, nS), 0.0), 6.0);
-        float spW = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.65 : 0.40);
-        float w = spW * dzW * (0.04 + 0.96 * dnW);
-        accAoGi += texelFetch(uAoGi, ivec2(aoPx), 0) * w;
-        wTot += w;
+    bool useAo = uQuality > 0.5 || (uDebugView > 3.5 && uDebugView < 5.5);
+    bool useGi = uQuality > 1.5 || (uDebugView > 4.5 && uDebugView < 5.5);
+    if (useAo) {
+      vec2 baseAo = floor(uv * aoSz);
+      vec4 accAoGi = vec4(0.0);
+      float wTot = 0.0;
+      for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+          vec2 aoPx = clamp(baseAo + vec2(float(dx), float(dy)), vec2(0.0), aoSz - 1.0);
+          vec2 aoUv = (aoPx + 0.5) / aoSz;
+          vec2 refPx = floor(clamp(aoUv * sz, vec2(0.0), sz - 1.0)) + 0.5;
+          vec2 refUv = refPx / sz;
+          vec4 rN = texture(uNormalMap, refUv);
+          if (rN.a <= 0.01) continue;
+          float zN = viewZ(refUv);
+          vec3 nS = normalize(rN.rgb * 2.0 - 1.0);
+          float dzW = exp(-abs(zN - z0) / max(1.8, z0 * 0.045));
+          float dnW = pow(max(dot(N, nS), 0.0), 6.0);
+          float spW = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.65 : 0.40);
+          float w = spW * dzW * (0.04 + 0.96 * dnW);
+          accAoGi += texelFetch(uAoGi, ivec2(aoPx), 0) * w;
+          wTot += w;
+        }
       }
-    }
-    if (wTot > 1e-4) {
-      vec4 up = accAoGi / wTot;
-      giCol = up.rgb;
-      aoF = mat > 0.08 ? up.a : 1.0;
+      if (wTot > 1e-4) {
+        vec4 up = accAoGi / wTot;
+        giCol = useGi ? up.rgb : vec3(0.0);
+        aoF = mat > 0.08 ? up.a : 1.0;
+      }
     }
 
     // --- Screen-Space Reflections (SSR) on water & glossy/wet surfaces ---
-    if (mat > 0.24) {
+    bool useSsr = uQuality > 0.5 || (uDebugView > 5.5 && uDebugView < 6.5);
+    if (useSsr && mat > 0.24) {
       float reflStrength = clamp((mat - 0.18) / 0.82, 0.0, 1.0);
       vec3 R = reflect(-V, N);
       if (dot(R, N) > 0.0) {
@@ -1362,8 +1405,9 @@ void main() {
   }
 
   // Depth-aware bilateral upsample of half-res 3D volumetric fog & light shafts.
-  vec4 volSample = texture(uVol, uv);
-  {
+  vec4 volSample = vec4(0.0, 0.0, 0.0, 1.0);
+  if (uQuality > 1.5 || (uDebugView > 7.5 && uDebugView < 8.5)) {
+    volSample = texture(uVol, uv);
     vec2 volSz = vec2(textureSize(uVol, 0));
     vec2 baseV = floor(uv * volSz);
     vec4 vAcc = vec4(0.0);
@@ -1490,6 +1534,221 @@ void main() {
 }
 `;
 
+// Single-draw-call GPU-instanced interactive meadow grass & riverbank reeds.
+// Per-vertex local blade (aLocal.xyz, aTip), per-instance world tuft (aInstPos.xyz, aInstPrm = scale, yaw, kind).
+// Animated directly in VS by traveling wind waves + live WakeField movement map (uWakePos/uWakeVel).
+const GRASS_VS = `#version 300 es
+in vec3 aLocal;
+in float aTip;
+in vec3 aInstPos;
+in vec3 aInstPrm;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uNear;
+uniform float uFar;
+uniform float uTime;
+uniform float uWind;
+uniform vec4 uWakePos[12];
+uniform vec2 uWakeVel[12];
+uniform int uWakeCount;
+out vec3 vWorldPos;
+out vec3 vNrm;
+out vec3 vBase;
+void main() {
+  float sc = aInstPrm.x;
+  float yaw = aInstPrm.y;
+  float kind = aInstPrm.z;
+  float c = cos(yaw), s = sin(yaw);
+  // Reeds (kind > 0.5) grow taller and slimmer.
+  vec3 loc = aLocal * vec3(kind > 0.5 ? 0.72 : 1.0, kind > 0.5 ? 0.72 : 1.0, kind > 0.5 ? 1.45 : 1.0) * sc;
+  vec3 wp = aInstPos + vec3(loc.x * c - loc.y * s, loc.x * s + loc.y * c, loc.z);
+
+  float bend = aTip * aTip;
+  if (bend > 0.001) {
+    // Traveling wind gust wave across the meadow.
+    float gust = 0.65 + 0.35 * sin(uTime * 1.9 + aInstPos.x * 0.045 + aInstPos.y * 0.032);
+    float flt = sin(uTime * 3.4 + aInstPos.x * 0.11 - aInstPos.y * 0.09) * 0.35;
+    vec2 sway = vec2(uWind * (gust + flt), uWind * 0.42 * (gust - flt * 0.5));
+    float dz = 0.0;
+    // Live movement-map interaction: radial parting + directional push + underfoot flatten.
+    for (int w = 0; w < 12; w++) {
+      if (w >= uWakeCount) break;
+      vec4 wk = uWakePos[w];
+      vec2 d = aInstPos.xy - wk.xy;
+      float r = wk.z;
+      float d2 = dot(d, d);
+      if (d2 >= r * r) continue;
+      float dist = sqrt(d2);
+      float u = 1.0 - dist / max(r, 1.0);
+      float f = u * u * wk.w;
+      vec2 dir = dist > 0.1 ? d / dist : vec2(1.0, 0.0);
+      sway += (dir * 6.8 + uWakeVel[w] * 1.6) * f;
+      if (dist < 11.0) dz -= (1.0 - dist / 11.0) * 4.2 * wk.w;
+    }
+    sway = clamp(sway, vec2(-9.5), vec2(9.5));
+    wp.x += sway.x * bend;
+    wp.y += sway.y * bend;
+    wp.z = max(aInstPos.z + 0.25, wp.z + clamp(dz, -5.0, 0.0) * bend);
+  }
+
+  // Soft upward-biased grass normal (tilts gently with blade lean for crisp highlights & AO).
+  vec3 n = normalize(vec3((wp.x - aInstPos.x) * 0.14, (wp.y - aInstPos.y) * 0.14, 1.0));
+  if (dot(n, uEye - wp) < 0.0) n = -n;
+  vWorldPos = wp;
+  vNrm = n;
+  // Subtle seeded colour variety per tuft + darker root to bright sunlit tip.
+  float tint = 0.88 + 0.24 * fract(sin(dot(aInstPos.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  vec3 rootCol = kind > 0.5 ? vec3(62.0, 82.0, 40.0) : vec3(68.0, 92.0, 44.0);
+  vec3 tipCol  = kind > 0.5 ? vec3(138.0, 146.0, 74.0) : vec3(134.0, 168.0, 78.0);
+  vBase = mix(rootCol, tipCol, aTip) * tint;
+
+  vec3 d = wp - uEye;
+  float z = dot(d, uFwd);
+  float cx = dot(d, uRight) * uFocal / uHw;
+  float cy = dot(d, uUp) * uFocal / uHh;
+  float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
+  gl_Position = vec4(cx, cy, cz, z);
+}
+`;
+
+const GRASS_FS = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec3 vNrm;
+in vec3 vBase;
+uniform vec3 uEye;
+uniform vec3 uFwd;
+uniform vec3 uAmbient;
+uniform vec3 uGround;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform float uHasFill;
+uniform vec3 uFillDir;
+uniform vec3 uFillCol;
+uniform vec3 uPtPos[16];
+uniform vec3 uPtCol[16];
+uniform vec3 uPtPrm[16];
+uniform int uPtCount;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform vec3 uFogCol;
+uniform float uMaxCh;
+uniform sampler2D uGrade;
+uniform float uHasGrade;
+uniform float uGradeMax;
+uniform float uGradeSat;
+uniform float uDebugView;
+uniform float uHasShadow;
+uniform mat4 uLightVP;
+uniform sampler2D uShadowMap;
+uniform float uHasPtShadow;
+uniform float uPtShadowRange;
+uniform sampler2D uPtShadowMap;
+layout(location = 0) out vec4 oCol;
+layout(location = 1) out vec4 oGlow;
+layout(location = 2) out vec4 oNorm;
+
+float unpackDepth(vec2 rg) {
+  return rg.r + rg.g * (1.0 / 255.0);
+}
+
+float sampleShadow(vec3 wp, vec3 n) {
+  if (uHasShadow < 0.5) return 1.0;
+  vec4 lp = uLightVP * vec4(wp + n * 1.15, 1.0);
+  vec3 p = lp.xyz * 0.5 + 0.5;
+  if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
+  float d = unpackDepth(texture(uShadowMap, p.xy).rg);
+  float vis = (p.z - 0.004 <= d) ? 1.0 : 0.0;
+  float edge = smoothstep(0.01, 0.10, min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y)));
+  return mix(1.0, vis, edge);
+}
+
+float samplePtShadow(vec3 wp, vec3 n) {
+  if (uHasPtShadow < 0.5) return 1.0;
+  vec3 v = (wp + n * 1.1) - uPtPos[0];
+  float dist = length(v);
+  if (dist < 14.5 || dist >= uPtShadowRange) return 1.0;
+  float ax = abs(v.x), ay = abs(v.y);
+  vec2 tile;
+  float uCoord, vCoord;
+  if (ax >= ay) {
+    if (v.x >= 0.0) { tile = vec2(0.0, 0.0); uCoord = v.y / ax; vCoord = v.z / ax; }
+    else            { tile = vec2(0.5, 0.0); uCoord = -v.y / ax; vCoord = v.z / ax; }
+  } else {
+    if (v.y >= 0.0) { tile = vec2(0.0, 0.5); uCoord = -v.x / ay; vCoord = v.z / ay; }
+    else            { tile = vec2(0.5, 0.5); uCoord = v.x / ay; vCoord = v.z / ay; }
+  }
+  if (abs(vCoord) >= 0.98) return 1.0;
+  vec2 localUv = clamp(vec2(uCoord, vCoord) * 0.5 + 0.5, 0.015, 0.985);
+  float cur = dist / uPtShadowRange;
+  float d = unpackDepth(texture(uPtShadowMap, tile + localUv * 0.5).rg);
+  float vis = (cur - 0.014 <= d) ? 1.0 : 0.0;
+  return mix(1.0, vis, 1.0 - smoothstep(0.84, 1.0, cur));
+}
+
+void main() {
+  vec3 n = normalize(vNrm);
+  float sd = dot(n, uSunDir);
+  float shadowVis = sd > 0.0 ? sampleShadow(vWorldPos, n) : 1.0;
+  float sunVis = mix(0.42, 1.0, shadowVis);
+  float sunF = max(sd, 0.0) * sunVis;
+  float dbgPtRaw = 1.0;
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 16; i++) {
+    if (i >= uPtCount) break;
+    vec3 l = uPtPos[i] - vWorldPos;
+    float d2 = dot(l, l);
+    if (d2 >= uPtPrm[i].z) continue;
+    float d = sqrt(d2);
+    float u = 1.0 - d * uPtPrm[i].y;
+    float atten = uPtPrm[i].x * u * sqrt(u);
+    if (atten <= 0.001) continue;
+    float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
+    float ptRaw = i == 0 ? samplePtShadow(vWorldPos, n) : 1.0;
+    float ptVis = i == 0 ? mix(0.22, 1.0, ptRaw) : 1.0;
+    if (i == 0) dbgPtRaw = ptRaw;
+    acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd) * ptVis);
+  }
+  float h = n.z * 0.5 + 0.5;
+  vec3 amb = mix(uGround, uAmbient, h);
+  vec3 fill = uHasFill > 0.5 ? uFillCol * max(dot(n, uFillDir), 0.0) : vec3(0.0);
+  vec3 light = amb + uSunCol * sunF + fill + acc;
+
+  if (uDebugView > 8.5) {
+    oCol = vec4(vec3(shadowVis * dbgPtRaw), 1.0);
+    oGlow = vec4(0.0);
+    oNorm = vec4(n * 0.5 + 0.5, 0.12);
+    return;
+  }
+
+  vec3 rawLit = vBase * light;
+  vec3 lit = min(rawLit, vec3(uMaxCh));
+  float pixZ = dot(vWorldPos - uEye, uFwd);
+  float fog = clamp((pixZ - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.85);
+  vec3 fogged = lit + (uFogCol - lit) * fog;
+  oGlow = vec4(0.0, 0.0, 0.0, 1.0);
+  oNorm = vec4(n * 0.5 + 0.5, 0.12);
+
+  vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);
+  if (uHasGrade > 0.5) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
+    vec3 g = vec3(
+      texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
+      texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
+      texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
+    oCol = vec4(g, 1.0);
+  } else {
+    oCol = vec4(c * (1.0 / 255.0), 1.0);
+  }
+}
+`;
+
 /** Attributes the port vertex shader consumes (flat except aPos). */
 export interface PortAttribs {
   pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array;
@@ -1527,6 +1786,7 @@ export interface PortRenderer {
   setRig(rig: RigUniforms | null): void;
   setFog(start: number, end: number, col: [number, number, number]): void;
   setMist?(mist: PortMistUniforms | null): void;
+  setSpot?(spot: PortSpotUniforms | null): void;
   setGrade(lut: Uint8Array | null, sat: number): void;
   setTime?(sec: number): void;
   upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
@@ -1535,6 +1795,8 @@ export interface PortRenderer {
   drawStatic(): void;
   drawStream(): void;
   drawSky(sky: PortSkyUniforms): void;
+  /** Draw GPU-instanced interactive grass tufts in 1 draw call (uploaded only when `version` changes). */
+  drawGrass?(data: Float32Array, count: number, version: number, wind: number): void;
   /** Draw Z-buffered 3D camera-facing billboards (fireflies, ground fog wisps) into the scene FBO. */
   drawBillboards?(items: readonly PortBillboard[]): void;
   /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */
@@ -1628,6 +1890,7 @@ export function makePortRenderer(
   let aoGiBlurProg: GLProgram | null = null;
   let volProg: GLProgram | null = null;
   let volBlurProg: GLProgram | null = null;
+  let grassProg: GLProgram | null = null;
   let compProg: GLProgram | null = null;
   let bbProg: GLProgram | null = null;
   let shadowPosLoc = -1;
@@ -1636,6 +1899,12 @@ export function makePortRenderer(
   let bbBufs: { pos: GLBuffer | null; uv: GLBuffer | null; col: GLBuffer | null; glow: GLBuffer | null } = {
     pos: null, uv: null, col: null, glow: null,
   };
+  let grassLocs = { aLocal: -1, aTip: -1, aInstPos: -1, aInstPrm: -1 };
+  let grassTemplateBuf: GLBuffer | null = null;
+  let grassTipBuf: GLBuffer | null = null;
+  let grassInstBuf: GLBuffer | null = null;
+  let grassUploadedVersion = -1;
+  const GRASS_VERTS = 12;
   let bbCap = 0;
   let bbPosArr = new Float32Array(0);
   let bbUvArr = new Float32Array(0);
@@ -1695,6 +1964,44 @@ export function makePortRenderer(
       aGlow: gl.getAttribLocation(bbProg, "aGlow"),
     };
     bbBufs = { pos: gl.createBuffer(), uv: gl.createBuffer(), col: gl.createBuffer(), glow: gl.createBuffer() };
+
+    grassProg = gl.createProgram()!;
+    compileInto(grassProg, gl.VERTEX_SHADER, GRASS_VS, "grass vs");
+    compileInto(grassProg, gl.FRAGMENT_SHADER, GRASS_FS, "grass fs");
+    link(grassProg, "grass");
+    grassLocs = {
+      aLocal: gl.getAttribLocation(grassProg, "aLocal"),
+      aTip: gl.getAttribLocation(grassProg, "aTip"),
+      aInstPos: gl.getAttribLocation(grassProg, "aInstPos"),
+      aInstPrm: gl.getAttribLocation(grassProg, "aInstPrm"),
+    };
+    // Static 4-blade crossed grass tuft template (12 verts, uploaded once).
+    const blades: ReadonlyArray<[number, number, number, number]> = [
+      [0.0, 0.58, 1.5, 5.4],
+      [1.42, 0.52, 1.8, 6.4],
+      [2.85, 0.56, 1.4, 4.8],
+      [4.45, 0.50, 1.7, 5.9],
+    ];
+    const gPos = new Float32Array(GRASS_VERTS * 3);
+    const gTip = new Float32Array(GRASS_VERTS);
+    for (let b = 0; b < blades.length; b++) {
+      const [ang, hw, splay, h] = blades[b];
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const ox = ca * 0.55, oy = sa * 0.55;
+      const px = -sa * hw, py = ca * hw;
+      const o = b * 9;
+      gPos[o] = ox - px; gPos[o + 1] = oy - py; gPos[o + 2] = -0.2;
+      gPos[o + 3] = ox + px; gPos[o + 4] = oy + py; gPos[o + 5] = -0.2;
+      gPos[o + 6] = ox + ca * splay; gPos[o + 7] = oy + sa * splay; gPos[o + 8] = h;
+      gTip[b * 3] = 0; gTip[b * 3 + 1] = 0; gTip[b * 3 + 2] = 1;
+    }
+    grassTemplateBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, grassTemplateBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, gPos, gl.STATIC_DRAW);
+    grassTipBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, grassTipBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, gTip, gl.STATIC_DRAW);
+    grassInstBuf = gl.createBuffer();
   }
 
   const u = (p: GLProgram, n: string): GLUniformLocation | null => gl.getUniformLocation(p, n);
@@ -1705,6 +2012,8 @@ export function makePortRenderer(
   };
   let fog = { start: 0, end: 1, col: [0, 0, 0] as [number, number, number] };
   let mistU: PortMistUniforms | null = null;
+  let spotU: PortSpotUniforms | null = null;
+  let lastRig: RigUniforms | null = null;
   let gradeSat = 1;
   let gradeMax = 255;
   let hasGrade = false;
@@ -1950,6 +2259,7 @@ export function makePortRenderer(
       gl.uniform1f(u(portProg, "uHasFill"), 0);
       gl.uniform1i(u(portProg, "uPtCount"), 0);
     } else {
+      lastRig = rig;
       lastSunDir = rig.sunDir;
       lastSunCol = rig.sunCol;
       lastAmbient = rig.ambient;
@@ -2035,6 +2345,16 @@ export function makePortRenderer(
     if (bbLocs.aUv >= 0) gl.disableVertexAttribArray(bbLocs.aUv);
     if (bbLocs.aCol >= 0) gl.disableVertexAttribArray(bbLocs.aCol);
     if (bbLocs.aGlow >= 0) gl.disableVertexAttribArray(bbLocs.aGlow);
+    if (grassLocs.aLocal >= 0) gl.disableVertexAttribArray(grassLocs.aLocal);
+    if (grassLocs.aTip >= 0) gl.disableVertexAttribArray(grassLocs.aTip);
+    if (grassLocs.aInstPos >= 0) {
+      gl.vertexAttribDivisor?.(grassLocs.aInstPos, 0);
+      gl.disableVertexAttribArray(grassLocs.aInstPos);
+    }
+    if (grassLocs.aInstPrm >= 0) {
+      gl.vertexAttribDivisor?.(grassLocs.aInstPrm, 0);
+      gl.disableVertexAttribArray(grassLocs.aInstPrm);
+    }
   };
   const drawSet = (s: Set) => {
     gl.useProgram(portProg);
@@ -2204,6 +2524,9 @@ export function makePortRenderer(
     setMist(mist: PortMistUniforms | null): void {
       mistU = mist;
     },
+    setSpot(spot: PortSpotUniforms | null): void {
+      spotU = spot;
+    },
     setGrade(lut: Uint8Array | null, sat: number): void {      gradeSat = sat;
       hasGrade = !!lut;
       gradeStride = lut && lut.length === 1536 ? 512 : 256;
@@ -2317,6 +2640,109 @@ export function makePortRenderer(
       drawTriArrays(0, 3);
       gl.depthMask(true);
     },
+    drawGrass(data: Float32Array, count: number, version: number, wind: number): void {
+      if (!enhancedActive || !grassProg || !grassTemplateBuf || !grassTipBuf || !grassInstBuf || count <= 0 || !gl.drawArraysInstanced || !gl.vertexAttribDivisor) return;
+      disableAttribs();
+      if (version !== grassUploadedVersion) {
+        grassUploadedVersion = version;
+        gl.bindBuffer(gl.ARRAY_BUFFER, grassInstBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, count * 6), gl.STATIC_DRAW);
+      }
+      gl.useProgram(grassProg);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      gl.uniform3f(u(grassProg, "uEye"), ...camU.eye);
+      gl.uniform3f(u(grassProg, "uRight"), ...camU.right);
+      gl.uniform3f(u(grassProg, "uUp"), ...camU.up);
+      gl.uniform3f(u(grassProg, "uFwd"), ...camU.fwd);
+      gl.uniform1f(u(grassProg, "uFocal"), camU.focal);
+      gl.uniform1f(u(grassProg, "uHw"), camU.hw);
+      gl.uniform1f(u(grassProg, "uHh"), camU.hh);
+      gl.uniform1f(u(grassProg, "uNear"), camU.near);
+      gl.uniform1f(u(grassProg, "uFar"), camU.far);
+      gl.uniform1f(u(grassProg, "uTime"), timeSec);
+      gl.uniform1f(u(grassProg, "uWind"), wind);
+      gl.uniform1f(u(grassProg, "uFogStart"), fog.start);
+      gl.uniform1f(u(grassProg, "uFogEnd"), fog.end);
+      gl.uniform3f(u(grassProg, "uFogCol"), ...fog.col);
+
+      const rig = lastRig;
+      if (rig) {
+        gl.uniform3f(u(grassProg, "uAmbient"), ...rig.ambient);
+        gl.uniform3f(u(grassProg, "uGround"), ...rig.ground);
+        gl.uniform3f(u(grassProg, "uSunDir"), ...rig.sunDir);
+        gl.uniform3f(u(grassProg, "uSunCol"), ...rig.sunCol);
+        gl.uniform1f(u(grassProg, "uHasFill"), rig.hasFill);
+        gl.uniform3f(u(grassProg, "uFillDir"), ...rig.fillDir);
+        gl.uniform3f(u(grassProg, "uFillCol"), ...rig.fillCol);
+        const pn = Math.min(16, rig.pts.length);
+        gl.uniform1i(u(grassProg, "uPtCount"), pn);
+        for (let i = 0; i < pn; i++) {
+          gl.uniform3f(u(grassProg, `uPtPos[${i}]`), ...rig.pts[i].pos);
+          gl.uniform3f(u(grassProg, `uPtCol[${i}]`), ...rig.pts[i].col);
+          gl.uniform3f(u(grassProg, `uPtPrm[${i}]`), ...rig.pts[i].prm);
+        }
+      } else {
+        gl.uniform3f(u(grassProg, "uAmbient"), 1, 1, 1);
+        gl.uniform3f(u(grassProg, "uGround"), 0.5, 0.5, 0.5);
+        gl.uniform3f(u(grassProg, "uSunDir"), 0, 0, 1);
+        gl.uniform3f(u(grassProg, "uSunCol"), 0, 0, 0);
+        gl.uniform1f(u(grassProg, "uHasFill"), 0);
+        gl.uniform1i(u(grassProg, "uPtCount"), 0);
+      }
+
+      const wakes = mistU?.clearings ?? [];
+      const wn = Math.min(12, wakes.length);
+      gl.uniform1i(u(grassProg, "uWakeCount"), wn);
+      for (let i = 0; i < wn; i++) {
+        const wk = wakes[i];
+        gl.uniform4f(u(grassProg, `uWakePos[${i}]`), wk.x, wk.y, wk.r, wk.strength);
+        gl.uniform2f(u(grassProg, `uWakeVel[${i}]`), wk.vx ?? 0, wk.vy ?? 0);
+      }
+
+      if (shadowTex) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+        gl.uniform1i(u(grassProg, "uShadowMap"), 0);
+        gl.uniform1f(u(grassProg, "uHasShadow"), hasShadow ? 1 : 0);
+        gl.uniformMatrix4fv(u(grassProg, "uLightVP"), false, lightVP);
+      }
+      if (ptShadowTex) {
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
+        gl.uniform1i(u(grassProg, "uPtShadowMap"), 1);
+        gl.uniform1f(u(grassProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
+        gl.uniform1f(u(grassProg, "uPtShadowRange"), ptShadowRange);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      applyGrade(grassProg);
+      applyDebugView(grassProg);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, grassTemplateBuf);
+      gl.enableVertexAttribArray(grassLocs.aLocal);
+      gl.vertexAttribPointer(grassLocs.aLocal, 3, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(grassLocs.aLocal, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, grassTipBuf);
+      gl.enableVertexAttribArray(grassLocs.aTip);
+      gl.vertexAttribPointer(grassLocs.aTip, 1, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(grassLocs.aTip, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, grassInstBuf);
+      gl.enableVertexAttribArray(grassLocs.aInstPos);
+      gl.vertexAttribPointer(grassLocs.aInstPos, 3, gl.FLOAT, false, 24, 0);
+      gl.vertexAttribDivisor(grassLocs.aInstPos, 1);
+
+      gl.enableVertexAttribArray(grassLocs.aInstPrm);
+      gl.vertexAttribPointer(grassLocs.aInstPrm, 3, gl.FLOAT, false, 24, 12);
+      gl.vertexAttribDivisor(grassLocs.aInstPrm, 1);
+
+      frameDrawCalls++;
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, GRASS_VERTS, count);
+      gl.vertexAttribDivisor(grassLocs.aInstPos, 0);
+      gl.vertexAttribDivisor(grassLocs.aInstPrm, 0);
+    },
     drawBillboards(items: readonly PortBillboard[]): void {
       if (!enhancedActive || !bbProg || items.length === 0 || triDebugView > 8.5) return;
       const n = items.length;
@@ -2420,6 +2846,7 @@ export function makePortRenderer(
 
       const bloomAmt = post?.bloom ?? 0;
       const debugView = post?.debug ?? 0;
+      const quality = post?.quality ?? 2;
       // Run bloom blur whenever blooming, or for bloom/rays/gi/ssr debug views.
       if (bloomAmt > 0.005 || debugView === 5 || debugView === 6 || debugView === 7 || debugView === 8) {
         // Horizontal blur: glowTex -> blurAFbo
@@ -2442,7 +2869,7 @@ export function makePortRenderer(
       }
 
       // Half-res GTAO + SSGI pass -> aoGiFbo, followed by separable depth+normal bilateral blur (H -> aoGiBlurFbo, V -> aoGiFbo).
-      if (debugView === 0 || debugView === 4 || debugView === 5) {
+      if ((debugView === 0 && quality >= 1) || debugView === 4 || debugView === 5) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
         gl.viewport(0, 0, blurW, blurH);
         gl.useProgram(aoGiProg);
@@ -2500,7 +2927,7 @@ export function makePortRenderer(
 
       // Half-res interactive 3D volumetric fog & shadow-map light shafts -> volFbo,
       // followed by separable depth-aware blur (H -> volBlurFbo, V -> volFbo).
-      if (debugView === 0 || debugView === 8) {
+      if ((debugView === 0 && quality >= 2) || debugView === 8) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
         gl.viewport(0, 0, blurW, blurH);
         gl.useProgram(volProg);
@@ -2554,6 +2981,16 @@ export function makePortRenderer(
           const wk = wakes[i];
           gl.uniform4f(u(volProg, `uWakePos[${i}]`), wk.x, wk.y, wk.r, wk.strength);
           gl.uniform2f(u(volProg, `uWakeVel[${i}]`), wk.vx ?? 0, wk.vy ?? 0);
+        }
+        if (spotU) {
+          gl.uniform1f(u(volProg, "uHasSpot"), 1);
+          gl.uniform3f(u(volProg, "uSpotPos"), ...spotU.pos);
+          gl.uniform3f(u(volProg, "uSpotDir"), ...spotU.dir);
+          gl.uniform1f(u(volProg, "uSpotCos"), spotU.cosHalf);
+          gl.uniform1f(u(volProg, "uSpotRange"), spotU.range);
+          gl.uniform3f(u(volProg, "uSpotCol"), ...spotU.col);
+        } else {
+          gl.uniform1f(u(volProg, "uHasSpot"), 0);
         }
         drawTriArrays(0, 3);
 
@@ -2626,6 +3063,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uHasGodRays"), hasRays);
       gl.uniform2f(u(compProg, "uSunUv"), sunU, sunV);
       gl.uniform1f(u(compProg, "uDebugView"), debugView);
+      gl.uniform1f(u(compProg, "uQuality"), quality);
       gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
       gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
       gl.uniform3f(u(compProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);

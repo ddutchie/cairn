@@ -87,6 +87,7 @@ export interface SpikeGL {
   enableVertexAttribArray(i: number): void;
   disableVertexAttribArray(i: number): void;
   vertexAttribPointer(i: number, n: number, t: GLenum, norm: boolean, s: number, o: number): void;
+  vertexAttribDivisor?(i: number, divisor: number): void;
   createBuffer(): GLBuffer | null;
   bindBuffer(t: GLenum, b: GLBuffer | null): void;
   bufferData(t: GLenum, d: Float32Array, u: GLenum): void;
@@ -110,6 +111,7 @@ export interface SpikeGL {
   clearBufferfv(buffer: GLenum, drawbuffer: number, values: Float32Array | number[]): void;
   clear(m: GLenum): void;
   drawArrays(m: GLenum, f: number, n: number): void;
+  drawArraysInstanced?(m: GLenum, f: number, n: number, instanceCount: number): void;
   readPixels(x: number, y: number, w: number, h: number, f: GLenum, t: GLenum, d: Uint8Array): void;
   deleteBuffer(b: GLBuffer | null): void;
   createTexture(): GLTexture | null;

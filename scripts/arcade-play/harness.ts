@@ -16,8 +16,10 @@ import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import {
   arcadeFx,
   DEBUG3D_VIEWS,
+  QUALITY_TIERS,
   setArcadeFx,
   type Debug3dView,
+  type QualityTier,
   type VignetteLevel,
 } from "@cairn/shared/arcade/pixel/fx-settings";
 
@@ -155,6 +157,7 @@ function buildFxControls(el: ElFn): (Node | string)[] {
   const pretty = (v: Debug3dView) => PASS_LABEL[v] ?? v;
   return [
     el("strong", {}, "Visuals"),
+    el("label", {}, "Quality:", sel<QualityTier>(fx.quality, QUALITY_TIERS, (v) => v[0].toUpperCase() + v.slice(1), (v) => setArcadeFx({ quality: v }))),
     el("label", {}, "Vig:", sel<VignetteLevel>(fx.vignette, ["off", "soft", "strong"], (v) => v, (v) => setArcadeFx({ vignette: v }))),
     box("Bloom", fx.bloom, () => setArcadeFx({ bloom: !arcadeFx().bloom })),
     box("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),

@@ -185,8 +185,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Reused per-cell lighting scratch (no per-cell allocation on the hot path). */
   private readonly cellLit = { lr: 1, lg: 1, lb: 1, sr: 0, sg: 0, sb: 0, pr: 0, pg: 0, pb: 0 };
   private readonly sharedCellLit = { lr: 1, lg: 1, lb: 1, sr: 0, sg: 0, sb: 0, pr: 0, pg: 0, pb: 0 };
-  /** Baked static ground (base colours, AO, water mask), rebuilt when the seed changes. */
+  /** Baked static ground (base colours, AO, water mask, grass mask), rebuilt when the seed changes. */
   private baked: BakedGround | null = null;
+  /** Cached GPU-instanced meadow grass (rebuilt only when hero crosses a cell boundary or world changes). */
+  private gpuGrassBuf = new Float32Array(2048 * 6);
+  private gpuGrassCount = 0;
+  private gpuGrassKey = "";
+  private gpuGrassVer = 0;
   /** Eased sky state (lerps toward the hero's biome each frame). */
   private sky: SkyState | null = null;
 
@@ -644,6 +649,32 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
       if (rd < hw) {
         drawWaterCell(qx, qy, step, ry, hw, bi < 0 ? 74 : br, bi < 0 ? 138 : bg, bi < 0 ? 158 : bb);
+        // Seal riverbank vertical seams on GPU: where a water cell meets a higher
+        // north/east/west bank quad, drop a wet earthen bank skirt down to water level.
+        if (fb.gpuOnly) {
+          const wz = -1.5;
+          const x2 = qx + step, y2 = qy + step;
+          if (z01 > wz + 0.25 || z11 > wz + 0.25) {
+            const za = Math.max(wz, z01), zb = Math.max(wz, z11);
+            fb.drawTri(cam, qx, y2, wz, x2, y2, wz, x2, y2, zb, 70, 66, 52, true, L);
+            fb.drawTri(cam, qx, y2, wz, x2, y2, zb, qx, y2, za, 70, 66, 52, true, L);
+          }
+          if (z10 > wz + 0.25 || z11 > wz + 0.25) {
+            const za = Math.max(wz, z10), zb = Math.max(wz, z11);
+            fb.drawTri(cam, x2, qy, wz, x2, y2, wz, x2, y2, zb, 66, 62, 48, true, L);
+            fb.drawTri(cam, x2, qy, wz, x2, y2, zb, x2, qy, za, 66, 62, 48, true, L);
+          }
+          if (z00 > wz + 0.25 || z01 > wz + 0.25) {
+            const za = Math.max(wz, z00), zb = Math.max(wz, z01);
+            fb.drawTri(cam, qx, qy, wz, qx, y2, wz, qx, y2, zb, 66, 62, 48, true, L);
+            fb.drawTri(cam, qx, qy, wz, qx, y2, zb, qx, qy, za, 66, 62, 48, true, L);
+          }
+          if (z00 > wz + 0.25 || z10 > wz + 0.25) {
+            const za = Math.max(wz, z00), zb = Math.max(wz, z10);
+            fb.drawTri(cam, qx, qy, wz, x2, qy, wz, x2, qy, zb, 64, 60, 46, true, L);
+            fb.drawTri(cam, qx, qy, wz, x2, qy, zb, qx, qy, za, 64, 60, 46, true, L);
+          }
+        }
         return;
       }
 
@@ -1138,49 +1169,63 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
-    // GPU interactive grass: taller blades strictly contained to baked grass &
-    // riverbank reed surfaces (never on dirt paths, camp dirt, ruins, or snow),
-    // swaying in the wind and bowing/springing back from the movement wake map.
+    // GPU-instanced interactive grass: dense taller blades strictly contained to
+    // baked grass & riverbank reed surfaces (never on dirt paths, camp dirt, ruins,
+    // or snow). Rebuilt only when hero crosses a cell boundary; wind sway +
+    // WakeField movement-map bending run 100% in GRASS_VS in 1 single draw call.
     if (fb.gpuOnly) {
-      const grassCell = 22;
-      const grassR = 235;
-      const gx0 = Math.floor((cx - grassR) / grassCell) * grassCell;
-      const gx1 = Math.ceil((cx + grassR) / grassCell) * grassCell;
-      const gy0 = Math.floor((cy - grassR) / grassCell) * grassCell;
-      const gy1 = Math.ceil((cy + grassR) / grassCell) * grassCell;
-      const ss = (s.seed >>> 0) % 7919;
-      for (let gx = gx0; gx <= gx1; gx += grassCell) {
-        for (let gy = gy0; gy <= gy1; gy += grassCell) {
-          const ci = gx / grassCell, cj = gy / grassCell;
-          const h0 = hash2(ci, cj, 31 + ss);
-          if (h0 < 0.28) continue;
-          const px = gx + (hash2(ci, cj, 47 + ss) - 0.5) * grassCell * 0.85;
-          const py = gy + (hash2(ci, cj, 61 + ss) - 0.5) * grassCell * 0.85;
-          if ((px - cx) ** 2 + (py - cy) ** 2 > grassR * grassR) continue;
-          if ((px - s.tent.x) ** 2 + (py - s.tent.y) ** 2 < 450) continue;
-          const bi = bakeIndex(px, py);
-          if (bi < 0) continue;
-          const gKind = bakedGrass[bi];
-          if (gKind === 0) continue;
-          const pz = this.heightAt(px, py);
-          const isReed = gKind === 2 && h0 > 0.62;
-          const mesh = propMesh(isReed ? "reeds" : "tuft", ((ci * 7 + cj * 13) & 3));
-          const sc = isReed ? 1.15 : 1.35 + (h0 - 0.28) * 0.72;
-          if (fb.sphereHidden(cam, px, py, pz + mesh.cz * sc, mesh.rad * sc + 8)) continue;
-          if (wind) {
-            const sw = wind * 2.1 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + px * 0.05 + py * 0.03));
-            fb.swayX = sw;
-            fb.swayY = sw * 0.4;
+      const grassCell = 14;
+      const grassR = 250;
+      const cellX = Math.floor(cx / grassCell);
+      const cellY = Math.floor(cy / grassCell);
+      const gKey = `${s.worldVersion}:${cellX}:${cellY}`;
+      if (gKey !== this.gpuGrassKey) {
+        this.gpuGrassKey = gKey;
+        const gx0 = Math.floor((cx - grassR) / grassCell) * grassCell;
+        const gx1 = Math.ceil((cx + grassR) / grassCell) * grassCell;
+        const gy0 = Math.floor((cy - grassR) / grassCell) * grassCell;
+        const gy1 = Math.ceil((cy + grassR) / grassCell) * grassCell;
+        const ss = (s.seed >>> 0) % 7919;
+        const r2Max = grassR * grassR;
+        const out = this.gpuGrassBuf;
+        const maxCap = (out.length / 6) | 0;
+        let count = 0;
+        for (let gx = gx0; gx <= gx1 && count < maxCap; gx += grassCell) {
+          for (let gy = gy0; gy <= gy1 && count < maxCap; gy += grassCell) {
+            const ci = gx / grassCell, cj = gy / grassCell;
+            const h0 = hash2(ci, cj, 31 + ss);
+            if (h0 < 0.24) continue;
+            const px = gx + (hash2(ci, cj, 47 + ss) - 0.5) * grassCell * 0.9;
+            const py = gy + (hash2(ci, cj, 61 + ss) - 0.5) * grassCell * 0.9;
+            if ((px - cx) ** 2 + (py - cy) ** 2 > r2Max) continue;
+            if ((px - s.tent.x) ** 2 + (py - s.tent.y) ** 2 < 450) continue;
+            const bi = bakeIndex(px, py);
+            if (bi < 0) continue;
+            const gKind = bakedGrass[bi];
+            if (gKind === 0) continue;
+            const pz = this.heightAt(px, py);
+            const isReed = gKind === 2 && h0 > 0.56 ? 1 : 0;
+            const sc = isReed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85;
+            const yaw = hash2(ci, cj, 73 + ss) * 6.283;
+            const o = count * 6;
+            out[o] = px;
+            out[o + 1] = py;
+            out[o + 2] = pz;
+            out[o + 3] = sc;
+            out[o + 4] = yaw;
+            out[o + 5] = isReed;
+            count++;
           }
-          this.wake.bendAt(px, py, s.calm, this.bendOut);
-          fb.swayX += this.bendOut.bx * 2.1;
-          fb.swayY += this.bendOut.by * 2.1;
-          fb.swayZ = this.bendOut.bz * 1.8;
-          fb.swayH = (mesh.cz + mesh.rad) * sc;
-          fb.drawMesh(cam, mesh, px, py, pz, hash2(ci, cj, 73 + ss) * 6.28, sc, 1);
-          fb.swayX = fb.swayY = fb.swayZ = 0;
         }
+        this.gpuGrassCount = count;
+        this.gpuGrassVer++;
       }
+      fb.gpuGrass = this.gpuGrassBuf;
+      fb.gpuGrassCount = this.gpuGrassCount;
+      fb.gpuGrassVersion = this.gpuGrassVer;
+      fb.gpuGrassWind = wind * 2.4;
+    } else {
+      fb.gpuGrassCount = 0;
     }
 
     // 3b. Set dressing (slice 24): graves, bones, webs, fences, carts, wells,

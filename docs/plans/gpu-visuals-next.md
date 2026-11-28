@@ -10,14 +10,15 @@ Most of Workstreams A and B are **shipped** (exceeding the original plan with ex
 |---|---|---|
 | **A1. Half-Res GTAO + SSGI** | **Done** | Upgraded beyond depth-only SSAO: 3-target G-Buffer MRT (`gNormalTex` + `DEPTH_COMPONENT24`), half-res 4×4 Jimenez 2016 GTAO + horizon-visibility 1-bounce SSGI, separable 5-tap depth+normal bilateral blur, 3×3 bilateral upsample. |
 | **A2. Crisp 2× toggle** | **Done** | `arcadeFx().crisp` renders WebGL2 FBOs at 2× with proportional `focal`/`hw`/`hh`. |
-| **A3. Interactive 3D Volumetric Fog & Light Shafts** | **Done** | Upgraded beyond 2D bloom god-rays: half-res 12-step slab-intersected 3D raymarch (`VOL_FS` + `VOL_BLUR_FS`) sampling `uShadowMap` (dusk/moon/dawn shafts) & `uPtShadowMap` (campfire cones) with `WakeField` interactive parting and vortex swirl. |
+| **A3. Interactive 3D Volumetric Fog & Light Shafts** | **Done** | Upgraded beyond 2D bloom god-rays: half-res 12-step slab-intersected 3D raymarch (`VOL_FS`) + 9-tap separable depth-aware Gaussian blur (`VOL_BLUR_FS`) sampling `uShadowMap` (dusk/moon/dawn shafts), `uPtShadowMap` (campfire cones), `uSpot*` (Tideglass rotating volumetric lighthouse beam), and `WakeField` interactive parting & vortex swirl. |
 | **A4. 3D Z-Buffered Billboards & Particles** | **Done** | `drawBillboards` (with `blendFuncSeparate`, 2-buffer MRT mask) + `fb.glowPaint` → `emit` forwarding for bolts, ribbons, sparks, embers, fireflies, and 3D leaves. |
 | **A5. Water Reflections (SSR)** | **Done** | 20-step perspective-correct world-space SSR with 3-step binary refinement using ripple-perturbed G-Buffer normals; roughness-mip reflections on glossy/wet surfaces (`shin >= 11`). |
-| **A6. 120 Hz ProMotion Pacing** | **Next** | Decouple fixed 60 Hz sim from render-time camera/rig interpolation (`alpha = acc / STEP_MS`) + `CADisableMinimumFrameDurationOnPhone`. |
-| **B1. Wider Terrain & Landscape LOD** | **Done** | GPU-expanded terrain/fine-grid/water/decor radii in Little Fire, Tideglass, and Wayfinder; baked `grass` mask + taller wake-interactive meadow/riverbank grass; 1024×1024 ground-focused sun shadows + off-screen caster retention. |
+| **A6. 120 Hz ProMotion Pacing** | **Partial** | `CADisableMinimumFrameDurationOnPhone: true` enabled in `mobile/app.json` + `Info.plist`; render-time sim interpolation (`alpha = acc / STEP_MS`) remains optional next polish. |
+| **B1. Wider Terrain, Instanced Grass & Riverbank Seams** | **Done** | GPU-expanded terrain/fine-grid/water/decor radii in Little Fire, Tideglass, and Wayfinder; baked `grass` mask + single-draw-call GPU-instanced interactive grass (`GRASS_VS`/`GRASS_FS`, ~500+ tufts in 1 draw call driven by wind + `uWakePos`/`uWakeVel`); 1024×1024 ground-focused sun shadows + off-screen caster retention; riverbank vertical skirts sealing depth seams. |
 | **B2. Distant Watchfires & Camp Beacons** | **Done** | 16-point-light rig + HDR emissive flames visible across the valley. |
 | **B3. Higher-Detail Meshes (`LOD_PX`)** | **Done** | `LOD_PX * 0.5` on `gpuOnly`. |
 | **B4. Static Terrain Chunk Residency** | **Next** | `PortRenderer` already supports `upload(..., stream = false)` + `drawStatic()`; wire little-fire/tideglass static terrain chunks to avoid re-recording ~6k static tris/frame on CPU. |
+| **Quality Tiers (`Low / Balanced / High`)** | **Done** | `arcadeFx().quality` across desktop, mobile toolbar, and harness: Low = direct+shadows+bloom, Balanced = +GTAO+SSR+half grass, High = +SSGI+volumetric fog/beams+full instanced grass. |
 | **G-Buffer Visualization & Profiler HUD** | **Done** | 10 isolated pass views (`off`, `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow`), dedicated phone layers toolbar menu, and `ProfilerHud` with real hardware `EXT_disjoint_timer_query_webgl2` (`GPU:X.XMS`) / honest `GL:X.XMS` fallback + exact GL draw call counter. |
 
 ---
@@ -25,31 +26,18 @@ Most of Workstreams A and B are **shipped** (exceeding the original plan with ex
 ## Remaining / Next Expansions
 
 ### 1. B4 — Static Terrain Chunk Residency (CPU Record-Time Win)
-- **Why:** With expanded landscape LOD + interactive grass (~8k–11k tris), GPU time is ~1.1–2.0 ms while JS record + soup bake is ~2.0–2.5 ms. Uploading static terrain/biome chunks once per seed/chunk (`upload(key, rig, group, false)` + `drawStatic()`) cuts JS frame time roughly in half on mobile and unlocks even denser scenery.
+- **Why:** With expanded landscape LOD (~9.8k tris), GPU time is ~1.2–1.3 ms while JS record + soup bake is ~2.0 ms. Uploading static terrain/biome chunks once per seed/chunk (`upload(key, rig, group, false)` + `drawStatic()`) cuts JS frame time roughly in half on mobile and unlocks even denser scenery.
 - **Files:** `shared/arcade/little-fire/render.ts`, `shared/arcade/tideglass/render.ts`, `src/components/arcade/pixel/canvas-backend.ts`.
 
-### 2. A6 — 120 Hz ProMotion Pacing & Render Interpolation
-- **Why:** On iPhone Duo / ProMotion displays, decoupling fixed 60 Hz sim ticks from `requestAnimationFrame` with render-time interpolation (`alpha = acc / STEP_MS`) lets camera panning, grass sway, and fog swirl glide at 120 fps.
-- **Files:** `scripts/arcade-play/gpu-arcade-standalone.ts`, `src/components/arcade/PixelScreen.tsx`, `mobile/app.json`.
+### 2. Render-Time Sim Interpolation for 120 Hz ProMotion (A6 finish)
+- **Why:** `CADisableMinimumFrameDurationOnPhone` is enabled; decoupling fixed 60 Hz sim ticks from `requestAnimationFrame` with render-time camera/rig interpolation (`alpha = acc / STEP_MS`) lets camera panning glide at full 120 fps on Duo.
+- **Files:** `scripts/arcade-play/gpu-arcade-standalone.ts`, `src/components/arcade/PixelScreen.tsx`.
 
-### 3. Per-Pass Effect Toggles / Quality Tiers (`Low / Balanced / High`)
-- **Why:** Now that GTAO, SSGI, SSR, and 3D Volumetric Fog are modular passes in `PortRenderer`, exposing a quality preset (or individual toggles) in Visual Effects lets users on older hardware or low battery dial back half-res volumetric/GI passes while keeping Pro/Duo at full visuals.
-- **Files:** `shared/arcade/pixel/fx-settings.ts`, `shared/arcade/gpu/shaders.ts`, `src/components/arcade/ArcadeFxPopover.tsx`, `mobile/src/components/PixelGameRoute.tsx`.
+### 3. Temporal Volumetric & AO/GI Reprojection
+- **Why:** Reusing the previous frame's volumetric/AO/GI history via camera reprojection (`uPrevVP`) would let `VOL_FS` and `AOGI_FS` double effective sample count while smoothing moving-camera noise even further.
 
-### 4. GPU-Driven Instanced Grass & Foliage (Zero CPU Per-Tuft Loop)
-- **Why:** The new interactive meadow grass in A Little Fire currently submits ~90–140 tufts/frame through CPU `drawMesh` + `wake.bendAt`. Moving meadow grass to a single instanced WebGL2 draw call (reading the same `uWakePos[12]` / `uWakeVel[12]` uniforms as `VOL_FS` in the vertex shader!) unlocks **1,500–3,000 dense waving grass blades** in 1 draw call at <0.15 ms!
-- **Files:** `shared/arcade/gpu/shaders.ts`, `shared/arcade/gpu/gl-types.ts`, `shared/arcade/little-fire/render.ts`.
-
-### 5. Volumetric Lighthouse Beam & Storm Lightning (Tideglass + Wayfinder)
-- **Why:** `VOL_FS` already marches 3D world-space rays with `uShadowMap` and point lights. Adding a spotlight cone uniform (`uSpotPos`, `uSpotDir`, `uSpotCos`, `uSpotCol`) immediately gives Tideglass a sweeping 3D volumetric lighthouse beam slicing through coastal squall mist and Wayfinder lighthouse beacons visible from open sea.
-- **Files:** `shared/arcade/gpu/shaders.ts`, `shared/arcade/tideglass/render.ts`.
-
-### 6. Temporal Anti-Aliasing / Sub-Pixel Jitter for `crisp` Mode + Volumetric Reprojection
-- **Why:** Reusing the previous frame's volumetric/AO/GI history via camera reprojection (`uPrevVP`) would let `VOL_FS` and `AOGI_FS` double effective sample count while smoothing moving-camera noise to zero.
-
-### 7. Fix Riverbank Terrain Seam Cracks in A Little Fire
-- **Why:** The depth buffer (`?debug3d=depth`) revealed small sky-colored cracks along Little Fire's river edges where flat water quads (`wz = -1.5`, `rd < hw`) meet higher sloping riverbank quads (`rd >= hw`) with no vertical skirt. Dropping a 1-quad shoreline skirt or clamping bank inner vertices to `<= wz` seals the mesh completely.
-- **Files:** `shared/arcade/little-fire/render.ts`.
+### 4. Astro Miner & Wayfinder 3D World Scale
+- See `docs/plans/gpu-world-scale.md` for dense asteroid fields + 3D planets in Astro Miner and unified 3D ocean-to-island diving in Wayfinder.
 
 ---
 

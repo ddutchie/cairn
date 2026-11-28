@@ -8,7 +8,7 @@
 
 import { useState } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, parseArcadeFx, setArcadeFx, DEBUG3D_VIEWS, type ArcadeFx, type Debug3dView, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, parseArcadeFx, setArcadeFx, DEBUG3D_VIEWS, type ArcadeFx, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -26,6 +26,12 @@ const VIGNETTE: { value: VignetteLevel; label: string }[] = [
   { value: "off", label: "Off" },
   { value: "soft", label: "Soft" },
   { value: "strong", label: "Strong" },
+];
+
+const QUALITY: { value: QualityTier; label: string }[] = [
+  { value: "low", label: "Low" },
+  { value: "balanced", label: "Balanced" },
+  { value: "high", label: "High" },
 ];
 
 const DEBUG3D: { value: Debug3dView; label: string }[] = [
@@ -66,6 +72,11 @@ export function ArcadeFxPopover() {
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 p-3">
         <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-[var(--text-primary)]">3D quality</span>
+            <SegmentedControl ariaLabel="3D quality" size="sm" options={QUALITY} value={fx.quality} onChange={(v) => update({ quality: v })} />
+            <span className="text-2xs text-[var(--text-tertiary)]">Low skips AO/SSR; High adds SSGI, volumetric fog & dense grass</span>
+          </div>
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">Vignette</span>
             <SegmentedControl ariaLabel="Vignette" size="sm" options={VIGNETTE} value={fx.vignette} onChange={(v) => update({ vignette: v })} />
