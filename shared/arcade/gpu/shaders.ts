@@ -389,8 +389,8 @@ float sampleShadow(vec3 wp, vec3 n) {
   vec4 lp = uLightVP * vec4(wp + n * 1.15, 1.0);
   vec3 p = lp.xyz * 0.5 + 0.5;
   if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
-  float bias = 0.0045;
-  float texel = 1.0 / 512.0;
+  float bias = 0.0038;
+  float texel = 1.0 / 1024.0;
   float vis = 0.0;
   vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2(-texel, -texel)).rg)) ? 1.0 : 0.0;
   vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2( texel, -texel)).rg)) ? 1.0 : 0.0;
@@ -920,7 +920,272 @@ void main() {
 }
 `;
 
-// Phase 2 + G-Buffer post: crisp scene + bilateral GTAO/SSGI upsample + SSR + blurred HDR bloom + god-rays + vignette + grain
+// Half-res 3D world-space volumetric fog & shadow-map light-scattering pass.
+// Outputs vec4(inScatterRGB, transmittance) at blurW x blurH:
+// - Height-layered dusk/night/dawn valley fog drifting with 3D wind noise
+// - Interactive wake parting & tangential vortex swirl around player/fire/spell wakes
+// - Real 3D sun/moon god-rays sampled from the directional shadow map
+// - Volumetric campfire & torch light cones sampled from the point-light shadow atlas
+const VOL_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uDepthMap;
+uniform sampler2D uShadowMap;
+uniform sampler2D uPtShadowMap;
+uniform vec2 uDstSize;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uNear;
+uniform float uFar;
+uniform float uTime;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform vec3 uAmbient;
+uniform vec3 uFogCol;
+uniform float uHasShadow;
+uniform mat4 uLightVP;
+uniform float uHasPtShadow;
+uniform float uPtShadowRange;
+uniform vec3 uPtPos[4];
+uniform vec3 uPtCol[4];
+uniform vec3 uPtPrm[4];
+uniform int uPtCount;
+uniform float uMistAmt;
+uniform float uMistTop;
+uniform float uMistDepth;
+uniform vec3 uMistCol;
+uniform vec4 uWakePos[12];
+uniform vec2 uWakeVel[12];
+uniform int uWakeCount;
+out vec4 oVol;
+
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float viewZ(vec2 uuv) {
+  float t = 1.0 - texture(uDepthMap, uuv).r;
+  return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
+}
+
+float unpackDepth(vec2 rg) {
+  return rg.r + rg.g * (1.0 / 255.0);
+}
+
+// Henyey-Greenstein forward scattering phase function.
+float hgPhase(float cosTheta, float g) {
+  float g2 = g * g;
+  float denom = max(0.08, 1.0 + g2 - 2.0 * g * cosTheta);
+  return (1.0 - g2) / (4.0 * 3.14159265 * denom * sqrt(denom));
+}
+
+// Smooth drifting 3D cloud density with crisp billow contrast for visible swirl tendrils.
+float fogNoise3D(vec3 p, float t) {
+  vec3 q = p * vec3(0.026, 0.026, 0.048) + vec3(t * 0.22, t * 0.09, t * 0.04);
+  float n1 = sin(q.x + cos(q.y * 1.13 + q.z)) * cos(q.y - sin(q.x * 0.87 - q.z * 0.7));
+  vec3 q2 = p * vec3(0.062, 0.058, 0.085) - vec3(t * 0.30, -t * 0.18, t * 0.06);
+  float n2 = sin(q2.x + q2.y * 0.7) * cos(q2.y - q2.x * 0.6 + q2.z);
+  return clamp(0.72 + 0.54 * n1 + 0.34 * n2, 0.12, 1.65);
+}
+
+float sampleSunShadowVol(vec3 wp) {
+  if (uHasShadow < 0.5) return 1.0;
+  vec4 lp = uLightVP * vec4(wp, 1.0);
+  vec3 p = lp.xyz * 0.5 + 0.5;
+  if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
+  float d = unpackDepth(texture(uShadowMap, p.xy).rg);
+  return (p.z - 0.004 <= d) ? 1.0 : 0.0;
+}
+
+float samplePtShadowVol(vec3 wp) {
+  if (uHasPtShadow < 0.5) return 1.0;
+  vec3 v = wp - uPtPos[0];
+  float dist = length(v);
+  if (dist < 14.5 || dist >= uPtShadowRange) return 1.0;
+  float ax = abs(v.x), ay = abs(v.y);
+  vec2 tile;
+  float uCoord, vCoord;
+  if (ax >= ay) {
+    if (v.x >= 0.0) { tile = vec2(0.0, 0.0); uCoord = v.y / ax; vCoord = v.z / ax; }
+    else            { tile = vec2(0.5, 0.0); uCoord = -v.y / ax; vCoord = v.z / ax; }
+  } else {
+    if (v.y >= 0.0) { tile = vec2(0.0, 0.5); uCoord = -v.x / ay; vCoord = v.z / ay; }
+    else            { tile = vec2(0.5, 0.5); uCoord = v.x / ay; vCoord = v.z / ay; }
+  }
+  if (abs(vCoord) >= 0.98) return 1.0;
+  vec2 localUv = clamp(vec2(uCoord, vCoord) * 0.5 + 0.5, 0.015, 0.985);
+  float cur = dist / uPtShadowRange;
+  float d = unpackDepth(texture(uPtShadowMap, tile + localUv * 0.5).rg);
+  return (cur - 0.016 <= d) ? 1.0 : 0.0;
+}
+
+void main() {
+  if (uMistAmt <= 0.01 && uHasShadow < 0.5 && uPtCount == 0) {
+    oVol = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+  vec2 fullSz = vec2(textureSize(uDepthMap, 0));
+  vec2 uv = gl_FragCoord.xy / uDstSize;
+  vec2 cUv = (floor(clamp(uv * fullSz, vec2(0.0), fullSz - 1.0)) + 0.5) / fullSz;
+  float z0 = viewZ(cUv);
+  vec2 ndc = cUv * 2.0 - 1.0;
+  vec3 rayVec = uRight * (ndc.x * uHw / uFocal) + uUp * (ndc.y * uHh / uFocal) + uFwd;
+  float rayScale = length(rayVec);
+  vec3 rayDir = rayVec / rayScale;
+
+  // March up to the hit surface (or 380 world units through sky/horizon).
+  float surfDist = (z0 >= uFar * 0.96) ? 380.0 : min(z0 * rayScale, 440.0);
+  float tStart = max(uNear * rayScale, 16.0);
+  float span = max(0.0, surfDist - tStart);
+  if (span < 2.0) {
+    oVol = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+
+  // Dusk/night/dawn drive: mistAmt ~0.18 at midday stays whisper-subtle;
+  // rises smoothly to rich atmospheric valley mist from dusk through night to dawn.
+  float volK = smoothstep(0.18, 0.54, uMistAmt);
+  float baseSigma = (0.00035 + 0.0072 * volK);
+  float cosSun = dot(rayDir, uSunDir);
+  float sunPhase = mix(0.32, 1.0, clamp(hgPhase(cosSun, 0.52) * 1.55, 0.0, 1.7));
+  float sunLum = dot(uSunCol, vec3(0.299, 0.587, 0.114));
+  vec3 ambFog = mix(uMistCol * (1.0 / 255.0), uAmbient * 0.6 + uFogCol * (0.4 / 255.0), 0.42);
+
+  const int STEPS = 12;
+  float dt = span / float(STEPS);
+  float jitter = ign(gl_FragCoord.xy + fract(uTime * 0.0) * vec2(13.1, 7.3));
+  float T = 1.0;
+  vec3 scatter = vec3(0.0);
+
+  for (int i = 0; i < STEPS; i++) {
+    float t = tStart + (float(i) + jitter) * dt;
+    vec3 Q = uEye + rayDir * t;
+
+    // Height-layered valley mist: thickest near ground & river (Q.z <= uMistTop + 8),
+    // tapering cleanly above tree canopies so sky stays crisp.
+    float hRel = Q.z - uMistTop;
+    float hLayer = exp(-max(0.0, hRel) / max(12.0, uMistDepth * 1.65));
+    // Extra dense low river/hollow ribbon right near ground level.
+    float lowRibbon = smoothstep(18.0, -3.0, hRel);
+    float hDensity = hLayer * (0.38 + 0.95 * lowRibbon);
+    if (hDensity < 0.015) continue;
+
+    // Interactive wakes: part the mist where player/fires/spells pass and swirl
+    // the 3D noise coordinates tangentially along moving wakes!
+    float wakePart = 1.0;
+    float rimPile = 0.0;
+    vec2 swirlOff = vec2(0.0);
+    for (int w = 0; w < 12; w++) {
+      if (w >= uWakeCount) break;
+      vec4 wp = uWakePos[w];
+      vec2 d = Q.xy - wp.xy;
+      float rr = wp.z * 1.45;
+      float d2 = dot(d, d);
+      if (d2 >= rr * rr) continue;
+      float dist = sqrt(d2);
+      float u = clamp(dist / max(wp.z, 1.0), 0.0, 1.45);
+      // Hollow out the center of the wake/fire dome.
+      float clearK = (1.0 - smoothstep(0.15, 1.05, u)) * wp.w;
+      wakePart *= (1.0 - clearK * 0.78);
+      // Swirling rim crest + tangential vortex curl around moving wakes.
+      vec2 vel = uWakeVel[w];
+      float speed = length(vel);
+      float ring = exp(-((u - 0.92) * (u - 0.92)) * 7.0) * wp.w;
+      if (speed > 0.05) {
+        vec2 perp = dist > 0.1 ? vec2(-d.y, d.x) / dist : vec2(0.0);
+        swirlOff += (vel * 9.0 + perp * (speed * 7.5)) * ring;
+        rimPile += ring * min(0.55, speed * 0.32);
+      } else {
+        // Gentle thermal updraft curl around static campfires.
+        vec2 perp = dist > 0.1 ? vec2(-d.y, d.x) / dist : vec2(0.0);
+        swirlOff += perp * (ring * 5.0);
+      }
+    }
+
+    float n3 = fogNoise3D(Q + vec3(swirlOff, 0.0), uTime);
+    float sigma = baseSigma * hDensity * n3 * (wakePart + rimPile);
+    if (sigma < 1e-5) continue;
+
+    // 1. Ambient valley mist illumination (cool moon/twilight mist over river & woods)
+    vec3 stepLight = ambFog * (0.35 + 0.55 * volK);
+
+    // 2. Real 3D shadow-map volumetric sun/moon shafts
+    if (sunLum > 0.03) {
+      float sVis = sampleSunShadowVol(Q);
+      // Warm dusk/dawn shafts & silvery moonlight shafts
+      stepLight += uSunCol * (sVis * sunPhase * (0.65 + 1.35 * volK));
+    }
+
+    // 3. Real 3D volumetric campfire & torch light cones
+    for (int p = 0; p < 4; p++) {
+      if (p >= uPtCount) break;
+      vec3 lv = uPtPos[p] - Q;
+      float ld2 = dot(lv, lv);
+      if (ld2 >= uPtPrm[p].z) continue;
+      float ld = sqrt(ld2);
+      float lu = 1.0 - ld * uPtPrm[p].y;
+      float atten = uPtPrm[p].x * lu * lu;
+      if (atten <= 0.005) continue;
+      float pVis = (p == 0) ? samplePtShadowVol(Q) : 1.0;
+      float pPhase = 0.45 + 0.55 * clamp(hgPhase(dot(rayDir, lv / max(ld, 0.1)), 0.35) * 2.0, 0.0, 1.5);
+      stepLight += uPtCol[p] * (atten * pVis * pPhase * (0.85 + 0.95 * volK));
+    }
+
+    float stepT = exp(-sigma * dt);
+    scatter += T * stepLight * (1.0 - stepT);
+    T *= stepT;
+    if (T < 0.08) break;
+  }
+
+  oVol = vec4(clamp(scatter, 0.0, 2.0), clamp(T, 0.15, 1.0));
+}
+`;
+
+// Separable 5-tap depth-aware blur for the half-res volumetric fog buffer (removes raymarch stepping).
+const VOL_BLUR_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uVol;
+uniform sampler2D uDepthMap;
+uniform vec2 uDstSize;
+uniform vec2 uStep;
+uniform float uNear;
+uniform float uFar;
+out vec4 oVol;
+
+float viewZ(vec2 uuv) {
+  float t = 1.0 - texture(uDepthMap, uuv).r;
+  return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
+}
+
+void main() {
+  vec2 fullSz = vec2(textureSize(uDepthMap, 0));
+  vec2 uv = gl_FragCoord.xy / uDstSize;
+  vec2 cRef = (floor(clamp(uv * fullSz, vec2(0.0), fullSz - 1.0)) + 0.5) / fullSz;
+  float z0 = viewZ(cRef);
+  vec4 center = texelFetch(uVol, ivec2(gl_FragCoord.xy), 0);
+  vec4 acc = center;
+  float wTot = 1.0;
+  for (int i = -2; i <= 2; i++) {
+    if (i == 0) continue;
+    vec2 sPx = clamp(floor(gl_FragCoord.xy) + uStep * float(i), vec2(0.0), uDstSize - 1.0);
+    vec2 sUv = (sPx + 0.5) / uDstSize;
+    vec2 refUv = (floor(clamp(sUv * fullSz, vec2(0.0), fullSz - 1.0)) + 0.5) / fullSz;
+    float z1 = viewZ(refUv);
+    float dzW = exp(-abs(z1 - z0) / max(8.0, z0 * 0.12));
+    float spW = abs(i) == 1 ? 0.78 : 0.42;
+    float w = spW * dzW;
+    acc += texelFetch(uVol, ivec2(sPx), 0) * w;
+    wTot += w;
+  }
+  oVol = acc / wTot;
+}
+`;
+
+// Phase 2 + G-Buffer post: crisp scene + bilateral GTAO/SSGI upsample + SSR + 3D volumetric fog/rays + blurred HDR bloom + vignette + grain
 const COMP_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
@@ -928,6 +1193,7 @@ uniform sampler2D uBloom;
 uniform sampler2D uNormalMap;
 uniform sampler2D uDepthMap;
 uniform sampler2D uAoGi;
+uniform sampler2D uVol;
 uniform float uPostBloom;
 uniform float uPostVig;
 uniform float uPostGrain;
@@ -1082,9 +1348,34 @@ void main() {
     rgb = mix(rgb, ssrCol, ssrWeight * 0.78);
   }
 
+  // Depth-aware bilateral upsample of half-res 3D volumetric fog & light shafts.
+  vec4 volSample = texture(uVol, uv);
+  {
+    vec2 volSz = vec2(textureSize(uVol, 0));
+    vec2 baseV = floor(uv * volSz);
+    vec4 vAcc = vec4(0.0);
+    float vW = 0.0;
+    for (int dy = -1; dy <= 1; dy++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        vec2 vPx = clamp(baseV + vec2(float(dx), float(dy)), vec2(0.0), volSz - 1.0);
+        vec2 vUv = (vPx + 0.5) / volSz;
+        vec2 refUv = (floor(clamp(vUv * sz, vec2(0.0), sz - 1.0)) + 0.5) / sz;
+        float zN = viewZ(refUv);
+        float dzW = exp(-abs(zN - z0) / max(10.0, z0 * 0.14));
+        float spW = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.65 : 0.40);
+        float w = spW * dzW;
+        vAcc += texelFetch(uVol, ivec2(vPx), 0) * w;
+        vW += w;
+      }
+    }
+    if (vW > 1e-4) volSample = vAcc / vW;
+  }
+  vec3 volScatter = volSample.rgb;
+  float volT = volSample.a;
+
   vec3 bl = texture(uBloom, uv).rgb * uPostBloom * 1.15;
 
-  // A3: subtle 6-tap screen-space volumetric god-rays toward projected sun UV
+  // A3: subtle 6-tap screen-space volumetric god-rays toward projected sun UV (when sun in view)
   vec3 rays = vec3(0.0);
   if (uHasGodRays > 0.5 && (uPostBloom > 0.05 || (uDebugView > 7.5 && uDebugView < 8.5))) {
     vec2 stepUv = (uSunUv - uv) * 0.11;
@@ -1109,10 +1400,15 @@ void main() {
     if (uDebugView < 5.5) { oCol = vec4(clamp(giCol * 2.2, 0.0, 1.0), 1.0); return; }
     if (uDebugView < 6.5) { oCol = vec4(clamp(ssrCol * ssrWeight, 0.0, 1.0), 1.0); return; }
     if (uDebugView < 7.5) { oCol = vec4(texture(uBloom, uv).rgb, 1.0); return; }
-    if (uDebugView < 8.5) { oCol = vec4(clamp(rays * 2.0, 0.0, 1.0), 1.0); return; }
+    if (uDebugView < 8.5) { oCol = vec4(clamp(volScatter * 2.4 + rays * 1.5, 0.0, 1.0), 1.0); return; }
     // 9 shadow view is painted on the world in the tri shader; empty customBackdrop becomes white.
     oCol = vec4(mix(vec3(1.0), sc.rgb, sc.a), 1.0);
     return;
+  }
+
+  // Apply 3D volumetric fog transmittance & in-scattering on geometry + sky.
+  if (sc.a > 0.01) {
+    rgb = rgb * volT + volScatter;
   }
 
   rgb += bl;
@@ -1203,12 +1499,21 @@ export interface PortBillboard {
   glow: number;
 }
 
+export interface PortMistUniforms {
+  amount: number;
+  top: number;
+  depth: number;
+  col: [number, number, number];
+  clearings?: ReadonlyArray<{ x: number; y: number; r: number; strength: number; vx?: number; vy?: number }>;
+}
+
 export interface PortRenderer {
   clear(alpha?: number): void;
   setSize(w: number, h: number): void;
   setCam(cam: CamUniforms): void;
   setRig(rig: RigUniforms | null): void;
   setFog(start: number, end: number, col: [number, number, number]): void;
+  setMist?(mist: PortMistUniforms | null): void;
   setGrade(lut: Uint8Array | null, sat: number): void;
   setTime?(sec: number): void;
   upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
@@ -1232,9 +1537,10 @@ export interface PortRenderer {
 }
 
 const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit"] as const;
-const SHADOW_SIZE = 512;
+const SUN_SHADOW_SIZE = 1024;
+const PT_SHADOW_SIZE = 512;
 
-/** Build column-major orthographic light VP matrix centered near the camera focus. */
+/** Build column-major orthographic light VP matrix centered on the camera's visible ground focus. */
 function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: Float32Array): void {
   // Light forward points FROM light toward scene (-sunDir).
   const fx = -sunDir[0], fy = -sunDir[1], fz = -sunDir[2];
@@ -1248,17 +1554,21 @@ function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: F
   rx /= rl; ry /= rl; rz /= rl;
   const ux = zy * rz - zz * ry, uy = zz * rx - zx * rz, uz = zx * ry - zy * rx;
 
-  // Focus box in front of the camera so shadows cover visible terrain + props.
-  const cx = cam.eye[0] + cam.fwd[0] * 125;
-  const cy = cam.eye[1] + cam.fwd[1] * 125;
-  const cz = cam.eye[2] + cam.fwd[2] * 125;
-  const half = 170;
-  const halfZ = 240;
+  // Focus box on the camera's ground intersection (top-down / 3/4 views) so shadows
+  // cover the entire screen from foreground to upper horizon without fading out.
+  const focusDist = cam.fwd[2] < -0.05
+    ? Math.max(140, Math.min(290, cam.eye[2] / Math.max(0.25, -cam.fwd[2])))
+    : 180;
+  const cx = cam.eye[0] + cam.fwd[0] * focusDist;
+  const cy = cam.eye[1] + cam.fwd[1] * focusDist;
+  const cz = cam.eye[2] + cam.fwd[2] * focusDist;
+  const half = 320;
+  const halfZ = 340;
   const invH = 1 / half;
   const invZ = 1 / halfZ;
 
   // Snap center to shadow texel grid to prevent shimmering while camera moves.
-  const texelWorld = (2 * half) / SHADOW_SIZE;
+  const texelWorld = (2 * half) / SUN_SHADOW_SIZE;
   const tx = -Math.round((rx * cx + ry * cy + rz * cz) / texelWorld) * texelWorld;
   const ty = -Math.round((ux * cx + uy * cy + uz * cz) / texelWorld) * texelWorld;
   const tz = -(zx * cx + zy * cy + zz * cz);
@@ -1303,6 +1613,8 @@ export function makePortRenderer(
   let blurProg: GLProgram | null = null;
   let aoGiProg: GLProgram | null = null;
   let aoGiBlurProg: GLProgram | null = null;
+  let volProg: GLProgram | null = null;
+  let volBlurProg: GLProgram | null = null;
   let compProg: GLProgram | null = null;
   let bbProg: GLProgram | null = null;
   let shadowPosLoc = -1;
@@ -1344,6 +1656,16 @@ export function makePortRenderer(
     compileInto(aoGiBlurProg, gl.FRAGMENT_SHADER, AOGI_BLUR_FS, "aogi blur fs");
     link(aoGiBlurProg, "aogi blur");
 
+    volProg = gl.createProgram()!;
+    compileInto(volProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "vol vs");
+    compileInto(volProg, gl.FRAGMENT_SHADER, VOL_FS, "vol fs");
+    link(volProg, "vol");
+
+    volBlurProg = gl.createProgram()!;
+    compileInto(volBlurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "vol blur vs");
+    compileInto(volBlurProg, gl.FRAGMENT_SHADER, VOL_BLUR_FS, "vol blur fs");
+    link(volBlurProg, "vol blur");
+
     compProg = gl.createProgram()!;
     compileInto(compProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "comp vs");
     compileInto(compProg, gl.FRAGMENT_SHADER, COMP_FS, "comp fs");
@@ -1369,12 +1691,15 @@ export function makePortRenderer(
     focal: 1, hw: 1, hh: 1, near: 1, far: 2,
   };
   let fog = { start: 0, end: 1, col: [0, 0, 0] as [number, number, number] };
+  let mistU: PortMistUniforms | null = null;
   let gradeSat = 1;
   let gradeMax = 255;
   let hasGrade = false;
   let timeSec = 0;
   let lastSunDir: [number, number, number] = [0, 0, 1];
   let lastSunCol: [number, number, number] = [0, 0, 0];
+  let lastAmbient: [number, number, number] = [0.25, 0.28, 0.35];
+  let lastVolPts: Array<{ pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number] }> = [];
   let hasShadow = false;
   let hasPtShadow = false;
   let ptShadowRange = 180;
@@ -1399,6 +1724,10 @@ export function makePortRenderer(
   let aoGiTex: GLTexture | null = null;
   let aoGiBlurFbo: GLFramebuffer | null = null;
   let aoGiBlurTex: GLTexture | null = null;
+  let volFbo: GLFramebuffer | null = null;
+  let volTex: GLTexture | null = null;
+  let volBlurFbo: GLFramebuffer | null = null;
+  let volBlurTex: GLTexture | null = null;
 
   // Real draw-call counter and async hardware GPU timer (EXT_disjoint_timer_query_webgl2).
   let frameDrawCalls = 0;
@@ -1493,6 +1822,10 @@ export function makePortRenderer(
     if (aoGiTex) gl.deleteTexture(aoGiTex);
     if (aoGiBlurFbo) gl.deleteFramebuffer(aoGiBlurFbo);
     if (aoGiBlurTex) gl.deleteTexture(aoGiBlurTex);
+    if (volFbo) gl.deleteFramebuffer(volFbo);
+    if (volTex) gl.deleteTexture(volTex);
+    if (volBlurFbo) gl.deleteFramebuffer(volBlurFbo);
+    if (volBlurTex) gl.deleteTexture(volBlurTex);
 
     fboW = w; fboH = h;
     blurW = Math.max(1, w >> 1);
@@ -1539,25 +1872,35 @@ export function makePortRenderer(
     gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiBlurTex, 0);
 
+    volFbo = gl.createFramebuffer();
+    volTex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volTex, 0);
+
+    volBlurFbo = gl.createFramebuffer();
+    volBlurTex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, volBlurFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volBlurTex, 0);
+
     if (!shadowFbo) {
       shadowFbo = gl.createFramebuffer();
-      shadowTex = mkTex(SHADOW_SIZE, SHADOW_SIZE, gl.NEAREST);
+      shadowTex = mkTex(SUN_SHADOW_SIZE, SUN_SHADOW_SIZE, gl.NEAREST);
       shadowDepth = gl.createRenderbuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
       gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SUN_SHADOW_SIZE, SUN_SHADOW_SIZE);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
     }
 
     if (!ptShadowFbo) {
       ptShadowFbo = gl.createFramebuffer();
-      ptShadowTex = mkTex(SHADOW_SIZE, SHADOW_SIZE, gl.NEAREST);
+      ptShadowTex = mkTex(PT_SHADOW_SIZE, PT_SHADOW_SIZE, gl.NEAREST);
       ptShadowDepth = gl.createRenderbuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ptShadowTex, 0);
       gl.bindRenderbuffer(gl.RENDERBUFFER, ptShadowDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, PT_SHADOW_SIZE, PT_SHADOW_SIZE);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, ptShadowDepth);
     }
 
@@ -1596,6 +1939,8 @@ export function makePortRenderer(
     } else {
       lastSunDir = rig.sunDir;
       lastSunCol = rig.sunCol;
+      lastAmbient = rig.ambient;
+      lastVolPts = rig.pts.slice(0, 4);
       gl.uniform3f(u(portProg, "uAmbient"), ...rig.ambient);
       gl.uniform3f(u(portProg, "uGround"), ...rig.ground);
       gl.uniform3f(u(portProg, "uSunDir"), ...rig.sunDir);
@@ -1724,7 +2069,7 @@ export function makePortRenderer(
       buildLightVP(camU, sunRig.sunDir, lightVP);
       disableAttribs();
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
-      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.viewport(0, 0, SUN_SHADOW_SIZE, SUN_SHADOW_SIZE);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
@@ -1750,7 +2095,7 @@ export function makePortRenderer(
       ptShadowRange = Math.max(24, range);
       disableAttribs();
       gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
-      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.viewport(0, 0, PT_SHADOW_SIZE, PT_SHADOW_SIZE);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
@@ -1842,6 +2187,9 @@ export function makePortRenderer(
     setFog(start: number, end: number, col: [number, number, number]): void {
       fog = { start, end, col };
       applyCam();
+    },
+    setMist(mist: PortMistUniforms | null): void {
+      mistU = mist;
     },
     setGrade(lut: Uint8Array | null, sat: number): void {      gradeSat = sat;
       hasGrade = !!lut;
@@ -2043,7 +2391,7 @@ export function makePortRenderer(
       gl.drawBuffers(SCENE_BUFS);
     },
     present(post: PortPostUniforms | null): void {
-      if (!enhancedActive || !blurProg || !aoGiProg || !aoGiBlurProg || !compProg || !sceneTex || !glowTex || !gNormalTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex || !aoGiFbo || !aoGiTex || !aoGiBlurFbo || !aoGiBlurTex) {
+      if (!enhancedActive || !blurProg || !aoGiProg || !aoGiBlurProg || !volProg || !volBlurProg || !compProg || !sceneTex || !glowTex || !gNormalTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex || !aoGiFbo || !aoGiTex || !aoGiBlurFbo || !aoGiBlurTex || !volFbo || !volTex || !volBlurFbo || !volBlurTex) {
         endGpuTimer();
         return;
       }
@@ -2137,6 +2485,90 @@ export function makePortRenderer(
         drawTriArrays(0, 3);
       }
 
+      // Half-res interactive 3D volumetric fog & shadow-map light shafts -> volFbo,
+      // followed by separable depth-aware blur (H -> volBlurFbo, V -> volFbo).
+      if (debugView === 0 || debugView === 8) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.useProgram(volProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(volProg, "uDepthMap"), 0);
+        if (shadowTex) {
+          gl.activeTexture(gl.TEXTURE0 + 1);
+          gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+          gl.uniform1i(u(volProg, "uShadowMap"), 1);
+        }
+        if (ptShadowTex) {
+          gl.activeTexture(gl.TEXTURE0 + 2);
+          gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
+          gl.uniform1i(u(volProg, "uPtShadowMap"), 2);
+        }
+        gl.uniform2f(u(volProg, "uDstSize"), blurW, blurH);
+        gl.uniform3f(u(volProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(volProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(volProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(volProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(volProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(volProg, "uHw"), camU.hw);
+        gl.uniform1f(u(volProg, "uHh"), camU.hh);
+        gl.uniform1f(u(volProg, "uNear"), camU.near);
+        gl.uniform1f(u(volProg, "uFar"), camU.far);
+        gl.uniform1f(u(volProg, "uTime"), timeSec);
+        gl.uniform3f(u(volProg, "uSunDir"), ...lastSunDir);
+        gl.uniform3f(u(volProg, "uSunCol"), ...lastSunCol);
+        gl.uniform3f(u(volProg, "uAmbient"), ...lastAmbient);
+        gl.uniform3f(u(volProg, "uFogCol"), ...fog.col);
+        gl.uniform1f(u(volProg, "uHasShadow"), hasShadow ? 1 : 0);
+        gl.uniformMatrix4fv(u(volProg, "uLightVP"), false, lightVP);
+        gl.uniform1f(u(volProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
+        gl.uniform1f(u(volProg, "uPtShadowRange"), ptShadowRange);
+        const vn = Math.min(4, lastVolPts.length);
+        gl.uniform1i(u(volProg, "uPtCount"), vn);
+        for (let i = 0; i < vn; i++) {
+          gl.uniform3f(u(volProg, `uPtPos[${i}]`), ...lastVolPts[i].pos);
+          gl.uniform3f(u(volProg, `uPtCol[${i}]`), ...lastVolPts[i].col);
+          gl.uniform3f(u(volProg, `uPtPrm[${i}]`), ...lastVolPts[i].prm);
+        }
+        gl.uniform1f(u(volProg, "uMistAmt"), mistU ? mistU.amount : 0);
+        gl.uniform1f(u(volProg, "uMistTop"), mistU ? mistU.top : 0);
+        gl.uniform1f(u(volProg, "uMistDepth"), mistU ? mistU.depth : 14);
+        gl.uniform3f(u(volProg, "uMistCol"), ...(mistU ? mistU.col : fog.col));
+        const wakes = mistU?.clearings ?? [];
+        const wn = Math.min(12, wakes.length);
+        gl.uniform1i(u(volProg, "uWakeCount"), wn);
+        for (let i = 0; i < wn; i++) {
+          const wk = wakes[i];
+          gl.uniform4f(u(volProg, `uWakePos[${i}]`), wk.x, wk.y, wk.r, wk.strength);
+          gl.uniform2f(u(volProg, `uWakeVel[${i}]`), wk.vx ?? 0, wk.vy ?? 0);
+        }
+        drawTriArrays(0, 3);
+
+        // Separable depth-aware blur H: volTex -> volBlurFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, volBlurFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.useProgram(volBlurProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, volTex);
+        gl.uniform1i(u(volBlurProg, "uVol"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(volBlurProg, "uDepthMap"), 1);
+        gl.uniform2f(u(volBlurProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(volBlurProg, "uStep"), 1.0, 0.0);
+        gl.uniform1f(u(volBlurProg, "uNear"), camU.near);
+        gl.uniform1f(u(volBlurProg, "uFar"), camU.far);
+        drawTriArrays(0, 3);
+
+        // Separable depth-aware blur V: volBlurTex -> volFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, volBlurTex);
+        gl.uniform2f(u(volBlurProg, "uStep"), 0.0, 1.0);
+        drawTriArrays(0, 3);
+      }
+
       // Project sun direction to screen UV for volumetric god-rays (when sun is in front of camera).
       const sunZ = lastSunDir[0] * camU.fwd[0] + lastSunDir[1] * camU.fwd[1] + lastSunDir[2] * camU.fwd[2];
       const sunLum = lastSunCol[0] * 0.299 + lastSunCol[1] * 0.587 + lastSunCol[2] * 0.114;
@@ -2171,6 +2603,9 @@ export function makePortRenderer(
       gl.activeTexture(gl.TEXTURE0 + 4);
       gl.bindTexture(gl.TEXTURE_2D, aoGiTex);
       gl.uniform1i(u(compProg, "uAoGi"), 4);
+      gl.activeTexture(gl.TEXTURE0 + 5);
+      gl.bindTexture(gl.TEXTURE_2D, volTex);
+      gl.uniform1i(u(compProg, "uVol"), 5);
       gl.uniform1f(u(compProg, "uPostBloom"), bloomAmt);
       gl.uniform1f(u(compProg, "uPostVig"), post?.vignette ?? 0);
       gl.uniform1f(u(compProg, "uPostGrain"), post?.grain ?? 0);
@@ -2190,7 +2625,7 @@ export function makePortRenderer(
       drawTriArrays(0, 3);
 
       // Unbind FBO attachments from texture units so next frame has zero FBO feedback loops.
-      for (let unit = 0; unit < 5; unit++) {
+      for (let unit = 0; unit < 6; unit++) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }

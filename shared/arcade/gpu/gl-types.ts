@@ -94,6 +94,7 @@ export interface SpikeGL {
   useProgram(p: GLProgram): void;
   uniform2f(l: GLUniformLocation | null, x: number, y: number): void;
   uniform3f(l: GLUniformLocation | null, x: number, y: number, z: number): void;
+  uniform4f(l: GLUniformLocation | null, x: number, y: number, z: number, w: number): void;
   uniform1f(l: GLUniformLocation | null, x: number): void;
   uniform1i(l: GLUniformLocation | null, x: number): void;
   uniform1fv(l: GLUniformLocation | null, v: Float32Array): void;

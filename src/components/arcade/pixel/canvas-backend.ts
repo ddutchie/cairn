@@ -305,6 +305,17 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         focal: cam.focal * resK, hw: cam.hw * resK, hh: cam.hh * resK, near: cam.near, far: cam.far,
       });
       ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
+      ren.setMist?.(
+        fb.mist
+          ? {
+              amount: fb.mist.amount,
+              top: fb.mist.top,
+              depth: fb.mist.depth,
+              col: [fb.mist.r, fb.mist.g, fb.mist.b],
+              clearings: fb.mist.clearings,
+            }
+          : null,
+      );
     }
     if (!fb.customBackdrop && fb.recordSky) {
       const s = fb.recordSky;

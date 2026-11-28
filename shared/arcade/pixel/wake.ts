@@ -14,6 +14,9 @@ export interface WakeClearing {
   y: number;
   r: number;
   strength: number;
+  /** Optional world-space motion velocity for directional fog swirl. */
+  vx?: number;
+  vy?: number;
 }
 
 export interface WakeBend {
@@ -93,7 +96,7 @@ export class WakeField {
       const st = s[i];
       const decay = 1 - st.age / st.maxAge;
       if (decay <= 0.02) continue;
-      out.push({ x: st.x, y: st.y, r: st.r, strength: clamp(st.strength * decay, 0, 1) });
+      out.push({ x: st.x, y: st.y, r: st.r, strength: clamp(st.strength * decay, 0, 1), vx: st.vx, vy: st.vy });
     }
   }
 

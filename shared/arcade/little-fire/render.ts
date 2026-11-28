@@ -1108,22 +1108,81 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
       }
     }
-    for (const sc of this.scatterCache) {
+    const wind = s.calm ? 0 : treeWind(s.weather);
+    for (let si = 0; si < this.scatterCache.length; si++) {
+      const sc = this.scatterCache[si];
       if ((sc.x - cx) ** 2 + (sc.y - cy) ** 2 > propR2) continue;
       if (sc.pebble) {
         fb.drawBox(cam, sc.x - sc.w, sc.y - sc.w * 0.7, sc.z, sc.x + sc.w, sc.y + sc.w * 0.7, sc.z + sc.h, 120, 108, 96, true);
+      } else if (fb.gpuOnly) {
+        const mesh = propMesh("tuft", si & 3);
+        if (wind) {
+          const sw = wind * 1.7 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + sc.x * 0.05 + sc.y * 0.03));
+          fb.swayX = sw;
+          fb.swayY = sw * 0.4;
+        }
+        this.wake.bendAt(sc.x, sc.y, s.calm, this.bendOut);
+        fb.swayX += this.bendOut.bx * 1.25;
+        fb.swayY += this.bendOut.by * 1.25;
+        fb.swayZ = this.bendOut.bz;
+        fb.swayH = (mesh.cz + mesh.rad) * 0.85;
+        fb.drawMesh(cam, mesh, sc.x, sc.y, sc.z, (si * 1.7) % 6.28, 0.85, 1);
+        fb.swayX = fb.swayY = fb.swayZ = 0;
       } else {
         fb.drawBox(cam, sc.x - 0.7, sc.y - 0.7, sc.z, sc.x + 0.7, sc.y + 0.7, sc.z + sc.h, 74, 96, 52, true);
         fb.drawBox(cam, sc.x - 1.4, sc.y - 0.4, sc.z, sc.x + 1.4, sc.y + 0.4, sc.z + sc.h * 0.55, 86, 110, 60, true);
       }
     }
 
+    // GPU interactive meadow grass: dense deterministic tufts around the hero
+    // that sway in the wind and bend/spring back underfoot via WakeField.
+    if (fb.gpuOnly) {
+      const grassCell = 28;
+      const grassR = 230;
+      const gx0 = Math.floor((cx - grassR) / grassCell) * grassCell;
+      const gx1 = Math.ceil((cx + grassR) / grassCell) * grassCell;
+      const gy0 = Math.floor((cy - grassR) / grassCell) * grassCell;
+      const gy1 = Math.ceil((cy + grassR) / grassCell) * grassCell;
+      const ss = (s.seed >>> 0) % 7919;
+      for (let gx = gx0; gx <= gx1; gx += grassCell) {
+        for (let gy = gy0; gy <= gy1; gy += grassCell) {
+          const ci = gx / grassCell, cj = gy / grassCell;
+          const h0 = hash2(ci, cj, 31 + ss);
+          if (h0 < 0.34) continue;
+          const px = gx + (hash2(ci, cj, 47 + ss) - 0.5) * grassCell * 0.85;
+          const py = gy + (hash2(ci, cj, 61 + ss) - 0.5) * grassCell * 0.85;
+          if ((px - cx) ** 2 + (py - cy) ** 2 > grassR * grassR) continue;
+          if ((px - s.fire.x) ** 2 + (py - s.fire.y) ** 2 < 1400) continue;
+          if ((px - s.tent.x) ** 2 + (py - s.tent.y) ** 2 < 450) continue;
+          if (s.isWater(px, py)) continue;
+          const zone = s.zoneAt(px, py);
+          if (zone === "cavern" || zone === "crags") continue;
+          const pz = this.heightAt(px, py);
+          const nearRiver = Math.abs(py - s.riverCenterY(px)) < s.riverHalfWidth(px) + 22;
+          const mesh = propMesh(nearRiver && h0 > 0.72 ? "reeds" : "tuft", ((ci * 7 + cj * 13) & 3));
+          const sc = nearRiver ? 0.92 : 0.72 + (h0 - 0.34) * 0.55;
+          if (fb.sphereHidden(cam, px, py, pz + mesh.cz * sc, mesh.rad * sc + 6)) continue;
+          if (wind) {
+            const sw = wind * 1.75 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + px * 0.05 + py * 0.03));
+            fb.swayX = sw;
+            fb.swayY = sw * 0.4;
+          }
+          this.wake.bendAt(px, py, s.calm, this.bendOut);
+          fb.swayX += this.bendOut.bx * 1.3;
+          fb.swayY += this.bendOut.by * 1.3;
+          fb.swayZ = this.bendOut.bz * 1.1;
+          fb.swayH = (mesh.cz + mesh.rad) * sc;
+          fb.drawMesh(cam, mesh, px, py, pz, hash2(ci, cj, 73 + ss) * 6.28, sc, 1);
+          fb.swayX = fb.swayY = fb.swayZ = 0;
+        }
+      }
+    }
 
     // 3b. Set dressing (slice 24): graves, bones, webs, fences, carts, wells,
     // signposts, cairns, statues and grass, by zone. Grass and webs sway.
-    const wind = s.calm ? 0 : treeWind(s.weather);
+    const decorR = fb.gpuOnly ? 360 : DECOR_RADIUS;
     for (const d of s.decor) {
-      if (Math.abs(d.x - cx) > DECOR_RADIUS || Math.abs(d.y - cy) > DECOR_RADIUS) continue;
+      if (Math.abs(d.x - cx) > decorR || Math.abs(d.y - cy) > decorR) continue;
       const mesh = propMesh(d.kind, d.v);
       if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s + (mesh.sway ? 6 : 0))) continue;
       if (mesh.sway) {

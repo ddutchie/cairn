@@ -1218,10 +1218,13 @@ export class Framebuffer3D {
    * or primary point-light shadow range so its shadow shouldn't pop out.
    */
   private inShadowZone(cam: Cam3D, wx: number, wy: number, wz: number, rad: number): boolean {
-    const fx = cam.ex + cam.fx * 125;
-    const fy = cam.ey + cam.fy * 125;
-    const fz = cam.ez + cam.fz * 125;
-    const lim = 220 + rad;
+    const focusDist = cam.fz < -0.05
+      ? Math.max(140, Math.min(290, cam.ez / Math.max(0.25, -cam.fz)))
+      : 180;
+    const fx = cam.ex + cam.fx * focusDist;
+    const fy = cam.ey + cam.fy * focusDist;
+    const fz = cam.ez + cam.fz * focusDist;
+    const lim = 340 + rad;
     const dx = wx - fx, dy = wy - fy, dz = wz - fz;
     if (dx * dx + dy * dy + dz * dz <= lim * lim) return true;
     const pts = this.lights?.points;
