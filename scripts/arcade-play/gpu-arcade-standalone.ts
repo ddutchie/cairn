@@ -338,7 +338,7 @@ function start(boot: ArcadeBootPayload): void {
 
     if (!paused || dirtyResize) {
       const t0 = performance.now();
-      renderer.draw();
+      renderer.draw(paused ? 0 : acc / STEP_MS);
       const dt = performance.now() - t0;
       drawMsSum += dt;
       fpsFrames++;

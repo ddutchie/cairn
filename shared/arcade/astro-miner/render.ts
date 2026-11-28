@@ -28,6 +28,7 @@ import {
   getAsteroidMeshes,
   getBeaconMesh,
   getDroneMesh,
+  getPlanetMesh,
   getShardMesh,
   getShipMesh,
   type CommsSpeaker,
@@ -71,8 +72,8 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly sim: AstroMinerSim;
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
-  private readonly flashes = new LightFlashPool(4);
-  private readonly vfx = new VoxelParticles(64, 919);
+  private readonly flashes = new LightFlashPool(8);
+  private readonly vfx = new VoxelParticles(96, 919);
 
   private readonly shipMesh: Mesh3D;
   private readonly droneMesh: Mesh3D;
@@ -191,6 +192,8 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // 2. Distant shaded planet sphere (shrinks away on punch-in, destination planet rushes in after swap)
+    // On GPU, a real 3D faceted planet sphere + tilted planetary ring mesh renders in render3DScene().
+    if (fb.gpuOnly) return;
     let planetScale = 1;
     let cxFrac = 0.76;
     let cyFrac = 0.23;
@@ -369,7 +372,7 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  private render3DScene(): Cam3D {
+  private render3DScene(alpha = 0): Cam3D {
     const s = this.sim;
     const fb = this.fb;
     const fx = arcadeFx();
@@ -383,16 +386,18 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const tunnelK = warping ? smoothstep(0.24, 0.34, warpU) * (1 - smoothstep(0.74, 0.84, warpU)) : 0;
 
     // Follow camera tracks ship with subtle velocity look-ahead; snaps cleanly during warp swap
-    const lookAheadX = s.state === "play" ? s.ship.vx * 8 : 0;
-    const lookAheadY = s.state === "play" ? s.ship.vy * 8 : 0;
+    const sub = s.state === "play" && !s.calm ? alpha : 0;
+    const lookAheadX = s.state === "play" ? s.ship.vx * (8 + sub) : 0;
+    const lookAheadY = s.state === "play" ? s.ship.vy * (8 + sub) : 0;
     const targetX = s.state === "title" ? Math.cos(s.t * 0.008) * 35 : s.ship.x + lookAheadX;
     const targetY = s.state === "title" ? Math.sin(s.t * 0.008) * 28 : s.ship.y + lookAheadY;
     if (warping) {
       this.camX = targetX;
       this.camY = targetY;
     } else {
-      this.camX += (targetX - this.camX) * 0.16;
-      this.camY += (targetY - this.camY) * 0.16;
+      const k = sub > 0 ? 0.1 : 0.16;
+      this.camX += (targetX - this.camX) * k;
+      this.camY += (targetY - this.camY) * k;
     }
 
     const shakeAmp = !warping || s.calm ? 0
@@ -454,7 +459,8 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.clearSky(skyTopR, skyTopG, skyTopB, skyHorR, skyHorG, skyHorB, 0.55);
     this.drawCosmicBackdrop(fb, warpU, tunnelK);
 
-    // Dynamic point lights
+    // Dynamic point lights (up to 16 on GPU: ship, beacon, mining laser, drones, bolts, crystal gleams)
+    const maxPts = fb.gpuOnly ? 16 : 8;
     const pts: RigPointLight[] = [
       { x: s.ship.x, y: s.ship.y - chaseK * 14, z: 4, r: 0.35, g: 0.9, b: 1.0, intensity: s.ship.thrusting ? (0.9 + tunnelK * 0.32) : 0.68, range: 65 + tunnelK * 25 },
       { x: 0, y: 0, z: 10, r: 0.26, g: 0.88, b: 0.82, intensity: 1.1, range: 120 },
@@ -462,10 +468,15 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.ship.miningTargetKind) {
       pts.push({ x: s.ship.miningX, y: s.ship.miningY, z: s.ship.miningZ + 4, r: 0.4, g: 0.96, b: 0.95, intensity: 1.25, range: 70 });
     }
-    for (const d of s.drones.slice(0, 2)) {
-      pts.push({ x: d.x, y: d.y, z: 8, r: 1, g: 0.25, b: 0.3, intensity: 0.9, range: 55 });
+    for (const d of s.drones.slice(0, fb.gpuOnly ? 6 : 2)) {
+      pts.push({ x: d.x, y: d.y, z: 8, r: 1, g: 0.25, b: 0.3, intensity: 0.9, range: 58 });
     }
-    this.flashes.appendTo(pts, 8);
+    if (fb.gpuOnly) {
+      for (const b of s.bolts.slice(0, 4)) {
+        pts.push({ x: b.x, y: b.y, z: b.z + 2, r: 1, g: 0.32, b: 0.36, intensity: 0.85, range: 44 });
+      }
+    }
+    this.flashes.appendTo(pts, maxPts);
 
     fb.setLights({
       ambientR: 0.24 + tunnelK * 0.12,
@@ -490,6 +501,85 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     });
 
     const hideBelt = tunnelK > 0.72;
+
+    // GPU-only 3D Cosmic Vista: real 3D rotating planet sphere + tilted planetary ring +
+    // layered outer debris asteroid ring + Z-buffered volumetric nebula clouds.
+    if (fb.gpuOnly) {
+      let pScale = 1;
+      let pxOff = 128;
+      let pyOff = 230;
+      let pzOff = -125;
+      if (warping) {
+        if (!s.warpSwapped) {
+          pScale = Math.max(0, 1 - smoothstep(0.18, 0.34, warpU));
+        } else {
+          const arr = smoothstep(0.58, 0.96, warpU);
+          pScale = 0.22 + 0.78 * arr;
+          pxOff = 36 + (128 - 36) * arr;
+          pyOff = 290 + (230 - 290) * arr;
+          pzOff = -65 + (-125 + 65) * arr;
+        }
+      }
+      if (pScale > 0.04) {
+        const pm = getPlanetMesh(sys.index, sys.planetBody, sys.planetBand, sys.hasRing);
+        const wx = this.camX * 0.82 + pxOff;
+        const wy = this.camY * 0.82 + pyOff;
+        const wz = pzOff;
+        const pYaw = s.calm ? 0.4 : s.t * 0.0035;
+        fb.drawMesh(cam, pm.body, wx, wy, wz, pYaw, 1.35 * pScale, 1, 0.05, 0.28, 12);
+        if (pm.ring) {
+          fb.drawMesh(cam, pm.ring, wx, wy, wz, pYaw * 0.6 + 0.5, 1.35 * pScale, 1, 0.08, 0.45, 16);
+        }
+      }
+
+      if (!hideBelt) {
+        // Layered background debris ring (64 tumbling low-poly boulders & crystal fragments)
+        const bgCount = 64;
+        const spinT = s.calm ? 0 : s.t;
+        for (let i = 0; i < bgCount; i++) {
+          const seedA = ((i * 97 + sys.index * 53) * 2654435761) >>> 0;
+          const baseAng = (i / bgCount) * Math.PI * 2 + (seedA & 255) * 0.002;
+          const orbSpeed = (i & 1 ? 1 : -1) * (0.00018 + (i % 5) * 0.00004);
+          const ang = baseAng + spinT * orbSpeed;
+          const ringLayer = i % 3;
+          const rad = ringLayer === 0 ? 52 + (i * 19) % 210 : ringLayer === 1 ? 240 + (i * 29) % 150 : 340 + (i * 37) % 140;
+          const dz = ringLayer === 0 ? -24 - (i % 7) * 5 : -14 - (i % 9) * 5;
+          const rx = Math.cos(ang) * rad;
+          const ry = Math.sin(ang) * rad;
+          if (Math.abs(rx - this.camX) > 360 || Math.abs(ry - this.camY) > 360) continue;
+          const set = getAsteroidMeshes(i & 3);
+          const sc = 0.34 + (i % 5) * 0.11;
+          const yaw = (seedA & 1023) * 0.006 + spinT * (0.007 + (i % 4) * 0.003);
+          fb.drawMesh(cam, set.rock, rx, ry, dz, yaw, sc, 0.86, 0, 0.18, 8);
+          if (i % 3 === 0) {
+            const tier = CRYSTAL_ORDER[(i + sys.index) % CRYSTAL_ORDER.length]!;
+            fb.drawMesh(cam, set.crystals[tier], rx, ry, dz, yaw, sc * 0.78, 0.92, 0.58, 0.55, 18);
+          }
+        }
+
+        // World-space Z-buffered 3D nebula clouds & cosmic dust wisps
+        const [acR, acG, acB] = rgb(sys.accent);
+        const nebCount = 26;
+        for (let i = 0; i < nebCount; i++) {
+          const ang = (i / nebCount) * Math.PI * 2 + sys.index * 0.7;
+          const rad = 65 + ((i * 67 + sys.index * 29) % 260);
+          const nx = Math.cos(ang) * rad;
+          const ny = Math.sin(ang) * rad;
+          const nz = -16 + ((i * 13) % 24);
+          const br = i & 1 ? acR : sys.planetBand[0];
+          const bg = i & 1 ? acG : sys.planetBand[1];
+          const bb = i & 1 ? acB : sys.planetBand[2];
+          const sz = 24 + (i % 4) * 9;
+          fb.gpuBillboards.push({
+            x: nx, y: ny, z: nz,
+            rx: sz, ry: sz * 0.68,
+            r: br, g: bg, b: bb,
+            a: 0.11 + (i % 3) * 0.03,
+            glow: 0.32,
+          });
+        }
+      }
+    }
 
     if (!hideBelt) {
       // 1. Sector Relay Beacon at origin
@@ -1381,9 +1471,9 @@ export class AstroMinerRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  draw(): Frame {
+  draw(alpha = 0): Frame {
     this.consumeSimVfx();
-    const cam = this.render3DScene();
+    const cam = this.render3DScene(alpha);
 
     if (this.sim.state === "play") {
       this.drawWorldLabels(cam);

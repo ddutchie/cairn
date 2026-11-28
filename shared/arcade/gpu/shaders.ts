@@ -821,7 +821,7 @@ void main() {
               float uGi = dist / R_gi;
               float fallGi = (1.0 - uGi * uGi) * (1.0 - uGi * uGi);
               float dVis = clamp(rawCos - cMaxGiF, 0.0, 1.0);
-              vec3 rad = textureLod(uScene, suv, 1.5).rgb + texture(uBloom, suv).rgb * 1.4;
+              vec3 rad = textureLod(uScene, suv, 0.75).rgb + texture(uBloom, suv).rgb * 1.4;
               giSlice += rad * (nDotL * (0.20 + 0.80 * emitFace) * fallGi * dVis);
             }
             cMaxGiF = rawCos;
@@ -852,7 +852,7 @@ void main() {
               float uGi = dist / R_gi;
               float fallGi = (1.0 - uGi * uGi) * (1.0 - uGi * uGi);
               float dVis = clamp(rawCos - cMaxGiB, 0.0, 1.0);
-              vec3 rad = textureLod(uScene, suv, 1.5).rgb + texture(uBloom, suv).rgb * 1.4;
+              vec3 rad = textureLod(uScene, suv, 0.75).rgb + texture(uBloom, suv).rgb * 1.4;
               giSlice += rad * (nDotL * (0.20 + 0.80 * emitFace) * fallGi * dVis);
             }
             cMaxGiB = rawCos;
@@ -1382,7 +1382,6 @@ vec3 projectWorld(vec3 wp) {
 
 void main() {
   vec2 sz = vec2(textureSize(uScene, 0));
-  vec2 aoSz = vec2(textureSize(uAoGi, 0));
   ivec2 px = ivec2(gl_FragCoord.xy);
   vec2 uv = gl_FragCoord.xy / sz;
   vec4 sc = texelFetch(uScene, px, 0);
@@ -1408,36 +1407,13 @@ void main() {
     N = nl > 1e-4 ? nRaw / nl : V;
     if (dot(N, V) < 0.0) N = -N;
 
-    // --- 3×3 Joint Bilateral Depth + Normal Upsample of Half-Res GTAO & SSGI ---
+    // --- Direct Full-Res GTAO & SSGI Fetch ---
     bool useAo = uQuality > 0.5 || (uDebugView > 3.5 && uDebugView < 5.5);
     bool useGi = uQuality > 1.5 || (uDebugView > 4.5 && uDebugView < 5.5);
     if (useAo) {
-      vec2 baseAo = floor(uv * aoSz);
-      vec4 accAoGi = vec4(0.0);
-      float wTot = 0.0;
-      for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
-          vec2 aoPx = clamp(baseAo + vec2(float(dx), float(dy)), vec2(0.0), aoSz - 1.0);
-          vec2 aoUv = (aoPx + 0.5) / aoSz;
-          vec2 refPx = floor(clamp(aoUv * sz, vec2(0.0), sz - 1.0)) + 0.5;
-          vec2 refUv = refPx / sz;
-          vec4 rN = texture(uNormalMap, refUv);
-          if (rN.a <= 0.01) continue;
-          float zN = viewZ(refUv);
-          vec3 nS = normalize(rN.rgb * 2.0 - 1.0);
-          float dzW = exp(-abs(zN - z0) / max(1.8, z0 * 0.045));
-          float dnW = pow(max(dot(N, nS), 0.0), 6.0);
-          float spW = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.65 : 0.40);
-          float w = spW * dzW * (0.04 + 0.96 * dnW);
-          accAoGi += texelFetch(uAoGi, ivec2(aoPx), 0) * w;
-          wTot += w;
-        }
-      }
-      if (wTot > 1e-4) {
-        vec4 up = accAoGi / wTot;
-        giCol = useGi ? up.rgb : vec3(0.0);
-        aoF = mat > 0.08 ? up.a : 1.0;
-      }
+      vec4 up = texelFetch(uAoGi, px, 0);
+      giCol = useGi ? up.rgb : vec3(0.0);
+      aoF = mat > 0.08 ? up.a : 1.0;
     }
 
     // --- Screen-Space Reflections (SSR) on water & glossy/wet surfaces ---
@@ -1880,6 +1856,8 @@ export interface PortRenderer {
   upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
   /** Reset streaming group counts at frame start without releasing buffers. */
   resetStream(): void;
+  /** Reset resident static VBO groups when a new terrain chunk version is uploaded. */
+  resetStatic?(): void;
   drawStatic(): void;
   drawStream(): void;
   drawSky(sky: PortSkyUniforms): void;
@@ -2317,18 +2295,18 @@ export function makePortRenderer(
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
 
     aoGiFbo = gl.createFramebuffer();
-    aoGiTex = mkTex(blurW, blurH, gl.NEAREST);
+    aoGiTex = mkTex(w, h, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiTex, 0);
 
     aoGiBlurFbo = gl.createFramebuffer();
-    aoGiBlurTex = mkTex(blurW, blurH, gl.NEAREST);
+    aoGiBlurTex = mkTex(w, h, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiBlurTex, 0);
 
     for (let i = 0; i < 2; i++) {
       aoGiHistFbo[i] = gl.createFramebuffer();
-      aoGiHistTex[i] = mkTex(blurW, blurH, gl.LINEAR);
+      aoGiHistTex[i] = mkTex(w, h, gl.LINEAR);
       gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[i]);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiHistTex[i], 0);
     }
@@ -2531,11 +2509,11 @@ export function makePortRenderer(
     hasPtShadow = false;
     if (!enhancedActive) return;
 
-    // 1. Directional sun shadow pass
+    // 1. Directional sun shadow pass (includes resident static VBOs + active pass)
     let sunRig: RigUniforms | null = null;
     let ptRig: RigUniforms | null = null;
     for (const [, s] of sets) {
-      if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
+      if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
       if (!sunRig) {
         const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
         // Low threshold so the moon (dim blue, ~0.08 luma) holds a shadow
@@ -2561,7 +2539,7 @@ export function makePortRenderer(
       gl.uniformMatrix4fv(u(shadowProg, "uLightVP"), false, lightVP);
       if (shadowPosLoc >= 0) gl.enableVertexAttribArray(shadowPosLoc);
       for (const [, s] of sets) {
-        if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
+        if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
         gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
         gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
         drawTriArrays(0, s.count * 3);
@@ -2594,7 +2572,7 @@ export function makePortRenderer(
         gl.uniform3f(u(ptShadowProg, "uFaceUp"), ...face.u);
         gl.uniform3f(u(ptShadowProg, "uFaceFwd"), ...face.f);
         for (const [, s] of sets) {
-          if (s.count === 0 || s.stream !== streamOnly || !s.rig) continue;
+          if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
           gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
           gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
           drawTriArrays(0, s.count * 3);
@@ -2746,6 +2724,14 @@ export function makePortRenderer(
         if (s.stream) s.count = 0;
       }
     },
+    resetStatic(): void {
+      for (const [, s] of sets) {
+        if (!s.stream) {
+          s.count = 0;
+          s.filled = false;
+        }
+      }
+    },
     drawStatic(): void {
       renderShadowPass(false);
       gl.enable(gl.DEPTH_TEST);
@@ -2767,7 +2753,7 @@ export function makePortRenderer(
       gl.depthMask(true);
       bindShadowUniforms();
       for (const [, s] of sets) {
-        if (!s.stream || s.count === 0) continue;
+        if (s.count === 0) continue;
         applyRig(s.rig);
         applyGrade(portProg);
         applyDebugView(portProg);
@@ -3033,14 +3019,14 @@ export function makePortRenderer(
         drawTriArrays(0, 3);
       }
 
-      // Half-res GTAO + SSGI -> aoGiFbo, H bilateral -> aoGiBlurFbo,
+      // Full-res GTAO + SSGI -> aoGiFbo, H bilateral -> aoGiBlurFbo,
       // V bilateral + temporal reprojection resolve -> aoGiHistFbo[writeIdx].
       let activeAoTex: GLTexture = aoGiHistTex[aoHistIdx]!;
       if ((debugView === 0 && quality >= 1) || debugView === 4 || debugView === 5) {
         const readIdx = aoHistIdx;
         const writeIdx = 1 - aoHistIdx;
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
-        gl.viewport(0, 0, blurW, blurH);
+        gl.viewport(0, 0, size.w, size.h);
         gl.useProgram(aoGiProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, sceneTex);
@@ -3054,7 +3040,7 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 3);
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
         gl.uniform1i(u(aoGiProg, "uDepthMap"), 3);
-        gl.uniform2f(u(aoGiProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(aoGiProg, "uDstSize"), size.w, size.h);
         gl.uniform3f(u(aoGiProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
         gl.uniform3f(u(aoGiProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
         gl.uniform3f(u(aoGiProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
@@ -3069,7 +3055,7 @@ export function makePortRenderer(
 
         // Separable joint bilateral blur H: aoGiTex -> aoGiBlurFbo
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
-        gl.viewport(0, 0, blurW, blurH);
+        gl.viewport(0, 0, size.w, size.h);
         gl.useProgram(aoGiBlurProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, aoGiTex);
@@ -3083,7 +3069,7 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 3);
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
         gl.uniform1i(u(aoGiBlurProg, "uDepthMap"), 3);
-        gl.uniform2f(u(aoGiBlurProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(aoGiBlurProg, "uDstSize"), size.w, size.h);
         gl.uniform2f(u(aoGiBlurProg, "uStep"), 1.0, 0.0);
         gl.uniform1f(u(aoGiBlurProg, "uNear"), camU.near);
         gl.uniform1f(u(aoGiBlurProg, "uFar"), camU.far);
@@ -3092,7 +3078,7 @@ export function makePortRenderer(
 
         // Separable joint bilateral blur V + temporal reprojection resolve -> aoGiHistFbo[writeIdx]
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[writeIdx]);
-        gl.viewport(0, 0, blurW, blurH);
+        gl.viewport(0, 0, size.w, size.h);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, aoGiBlurTex);
         gl.uniform2f(u(aoGiBlurProg, "uStep"), 0.0, 1.0);

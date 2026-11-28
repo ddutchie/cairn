@@ -11,7 +11,7 @@ export type { ArcadeGameId };
 
 export interface PixelGame {
   update(): void;
-  render(): void;
+  render(alpha?: number): void;
   /** Pointer pressed / moved / released, in game pixels. */
   down(x: number, y: number): void;
   move(x: number, y: number, dx?: number, dy?: number): void;

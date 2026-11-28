@@ -640,6 +640,8 @@ export class Framebuffer3D {
   gpuGrassCount = 0;
   gpuGrassVersion = 0;
   gpuGrassWind = 0;
+  /** Optional static GPU VBO chunk (re-baked/uploaded only when `version` changes, drawn before dynamic stream). */
+  gpuStatic: { key: string; version: number; records: PortTri[] } | null = null;
   /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */
   gpuSpot: GpuSpotLight | null = null;
   /**
@@ -808,6 +810,7 @@ export class Framebuffer3D {
       this.gpuBlooms.length = 0;
       this.gpuOverlays.length = 0;
       this.gpuBillboards.length = 0;
+      this.gpuStatic = null;
       this.gpuSpot = null;
       this.glowDirty = false;
       if (!this.customBackdrop) return;

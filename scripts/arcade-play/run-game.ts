@@ -155,7 +155,7 @@ const tick = (now: number) => {
     acc -= 1000 / 60;
   }
   const t = performance.now();
-  ren.draw();
+  ren.draw(win.paused ? 0 : acc / (1000 / 60));
   const dt = performance.now() - t;
   drawn++;
   drawT += dt;

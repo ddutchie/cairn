@@ -88,6 +88,10 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private glRen: PortRenderer | null = null;
   private glFailed = false;
   private readonly bakeScratch = createPortSoupScratch();
+  private readonly staticBakeScratch = createPortSoupScratch();
+  private lastStaticKey = "";
+  private lastStaticVersion = -1;
+  private lastStaticTris = 0;
   private lastCalls = 0;
   private lastTris = 0;
 
@@ -333,12 +337,39 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither });
     }
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
-    if (cam && records.length > 0) {
+    const st = fb.gpuStatic;
+    if (st && st.records.length > 0) {
+      if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
+        ren.resetStatic?.();
+        const stSoup = bakePortSoup(st.records, this.staticBakeScratch);
+        for (let i = 0; i < stSoup.groups.length; i++) {
+          const g = stSoup.groups[i];
+          ren.upload(`st${i}`, portRig(g.rig), g, false);
+        }
+        this.lastStaticKey = st.key;
+        this.lastStaticVersion = st.version;
+        this.lastStaticTris = stSoup.triCount;
+      } else if (fb.lights) {
+        // Keep static group lighting rig current even when VBO geometry stays resident.
+        const curRig = portRig(fb.lights);
+        ren.upload("st0", curRig, { triCount: this.lastStaticTris } as never, false);
+      }
+    } else if (this.lastStaticTris > 0) {
+      ren.resetStatic?.();
+      this.lastStaticKey = "";
+      this.lastStaticVersion = -1;
+      this.lastStaticTris = 0;
+    }
+    if (cam && (records.length > 0 || this.lastStaticTris > 0)) {
       ren.resetStream();
-      const soup = bakePortSoup(records, this.bakeScratch);
-      for (let i = 0; i < soup.groups.length; i++) {
-        const g = soup.groups[i];
-        ren.upload(`g${i}`, portRig(g.rig), g, true);
+      let streamTris = 0;
+      if (records.length > 0) {
+        const soup = bakePortSoup(records, this.bakeScratch);
+        for (let i = 0; i < soup.groups.length; i++) {
+          const g = soup.groups[i];
+          ren.upload(`g${i}`, portRig(g.rig), g, true);
+        }
+        streamTris = soup.triCount;
       }
       ren.drawStream();
       let grassTris = 0;
@@ -348,7 +379,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         grassTris = gCount * 4;
       }
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
-      this.lastTris = soup.triCount + grassTris;
+      this.lastTris = this.lastStaticTris + streamTris + grassTris;
     } else {
       this.lastTris = 0;
     }

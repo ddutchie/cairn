@@ -66,7 +66,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly snow = new WeatherFx(70, 11);
   private readonly flashes = new LightFlashPool(2);
   private readonly carve = new SnowCarveTrail();
-  private readonly vfx = new VoxelParticles(44, 19);
+  private readonly vfx = new VoxelParticles(88, 19);
   private readonly wxLights: WeatherLight[] = [];
   private readonly snowTick = new FxTicker();
   private readonly flashTick = new FxTicker();
@@ -193,7 +193,10 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
    */
   private updateRig(): void {
     const s = this.sim;
+    const fb = this.fb;
     const sky = s.sky;
+    const maxPts = fb.gpuOnly ? 16 : 8;
+    const lampReach = fb.gpuOnly ? 780 : 420;
     const sun = {
       day: { dx: 0, dy: -0.42, dz: 1.0, r: 0.62, g: 0.6, b: 0.57, a: [0.55, 0.55, 0.55] as const },
       dusk: { dx: -0.85, dy: -0.3, dz: 0.18, r: 0.62, g: 0.42, b: 0.28, a: [0.42, 0.36, 0.38] as const },
@@ -206,20 +209,21 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     if (sky === "dusk" || sky === "night") {
       const lamps: { x: number; y: number; z: number; d: number }[] = [];
       const from = Math.max(LAMP_EVERY, Math.floor((s.rider.y - 20) / LAMP_EVERY) * LAMP_EVERY);
-      for (let y = from; y <= Math.min(RUN_LEN + 80, s.rider.y + 420); y += LAMP_EVERY) {
+      for (let y = from; y <= Math.min(RUN_LEN + 80, s.rider.y + lampReach); y += LAMP_EVERY) {
         for (const side of [-1, 1]) {
           const ly = y + (side > 0 ? LAMP_EVERY / 2 : 0);
           const x = s.chuteCenterX(ly) + side * (s.chuteHalfW(ly) + 9);
           const d = Math.hypot(x - s.rider.x, ly - s.rider.y);
-          if (d < 400) lamps.push({ x, y: ly, z: s.surfaceZ(x, ly) + 26, d });
+          if (d < lampReach) lamps.push({ x, y: ly, z: s.surfaceZ(x, ly) + 26, d });
         }
       }
       lamps.sort((a, b) => a.d - b.d);
-      for (const l of lamps.slice(0, 3)) {
-        pts.push({ x: l.x, y: l.y, z: l.z, r: 1, g: 0.75, b: 0.45, intensity: 0.9, range: 130 });
+      const keepLamps = fb.gpuOnly ? 12 : 3;
+      for (const l of lamps.slice(0, keepLamps)) {
+        pts.push({ x: l.x, y: l.y, z: l.z, r: 1, g: 0.75, b: 0.45, intensity: 0.95, range: 138 });
       }
     }
-    this.flashes.appendTo(pts, 8);
+    this.flashes.appendTo(pts, maxPts);
     const fdx = -sun.dx, fdy = 0.4, fdz = 0.35;
     const fl = Math.hypot(fdx, fdy, fdz) || 1;
     const fillK = sky === "night" ? 0.06 : 0.12;
@@ -230,7 +234,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       sunR: sun.r, sunG: sun.g, sunB: sun.b,
       fillDirX: fdx / fl, fillDirY: fdy / fl, fillDirZ: fdz / fl,
       fillR: fillK * 0.75, fillG: fillK * 0.85, fillB: fillK * 1.05,
-      points: pts.slice(0, 8),
+      points: pts.slice(0, maxPts),
     });
   }
 
@@ -239,8 +243,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const fb = this.fb;
     const [ar, ag, ab] = rgb(s.project.accent);
     const [kr, kg, kb] = look.snow;
+    const lookAhead = fb.gpuOnly ? 860 : 520;
     const y0 = Math.max(0, Math.floor((s.rider.y - 120) / Y_STEP) * Y_STEP);
-    const y1 = Math.min(RUN_LEN + 200, Math.ceil((s.rider.y + 520) / Y_STEP) * Y_STEP);
+    const y1 = Math.min(RUN_LEN + 240, Math.ceil((s.rider.y + lookAhead) / Y_STEP) * Y_STEP);
 
     for (let y = y0; y < y1; y += Y_STEP) {
       const yn = y + Y_STEP;
@@ -278,10 +283,21 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const zL0 = s.surfaceZ(lRim0, y), zL1 = s.surfaceZ(lRim1, yn);
       const zR0 = s.surfaceZ(rRim0, y), zR1 = s.surfaceZ(rRim1, yn);
       const dr = Math.round(195 * kr), dg = Math.round(214 * kg), db = Math.min(255, Math.round(234 * kb));
-      fb.drawTri(cam, cx0 - 260, y, zL0, lRim0, y, zL0, lRim1, yn, zL1, dr, dg, db, false, null, 0, spec, shin);
-      fb.drawTri(cam, cx0 - 260, y, zL0, lRim1, yn, zL1, cx1 - 260, yn, zL1, dr, dg, db, false, null, 0, spec, shin);
-      fb.drawTri(cam, rRim0, y, zR0, cx0 + 260, y, zR0, cx1 + 260, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8), false, null, 0, spec, shin);
-      fb.drawTri(cam, rRim0, y, zR0, cx1 + 260, yn, zR1, rRim1, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8), false, null, 0, spec, shin);
+      const deckW = fb.gpuOnly ? 165 : 260;
+      fb.drawTri(cam, cx0 - deckW, y, zL0, lRim0, y, zL0, lRim1, yn, zL1, dr, dg, db, false, null, 0, spec, shin);
+      fb.drawTri(cam, cx0 - deckW, y, zL0, lRim1, yn, zL1, cx1 - deckW, yn, zL1, dr, dg, db, false, null, 0, spec, shin);
+      fb.drawTri(cam, rRim0, y, zR0, cx0 + deckW, y, zR0, cx1 + deckW, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8), false, null, 0, spec, shin);
+      fb.drawTri(cam, rRim0, y, zR0, cx1 + deckW, yn, zR1, rRim1, yn, zR1, dr + 10, dg + 10, Math.min(255, db + 8), false, null, 0, spec, shin);
+      // On GPU, rise faceted alpine canyon walls beyond the forest deck so the halfpipe winds through a real gorge.
+      if (fb.gpuOnly) {
+        const wOut = 290;
+        const cRise0 = 58 + Math.sin(y * 0.018) * 18, cRise1 = 58 + Math.sin(yn * 0.018) * 18;
+        const wr = clamp(Math.round(142 * kr), 0, 255), wg = clamp(Math.round(160 * kg), 0, 255), wb = clamp(Math.round(192 * kb), 0, 255);
+        fb.drawTri(cam, cx0 - wOut, y, zL0 + cRise0, cx0 - deckW, y, zL0, cx1 - deckW, yn, zL1, wr, wg, wb, false, null, 0, 0.35, 10);
+        fb.drawTri(cam, cx0 - wOut, y, zL0 + cRise0, cx1 - deckW, yn, zL1, cx1 - wOut, yn, zL1 + cRise1, (wr * 0.92) | 0, (wg * 0.94) | 0, wb, false, null, 0, 0.35, 10);
+        fb.drawTri(cam, cx0 + deckW, y, zR0, cx0 + wOut, y, zR0 + cRise0, cx1 + wOut, yn, zR1 + cRise1, wr + 10, wg + 10, Math.min(255, wb + 10), false, null, 0, 0.35, 10);
+        fb.drawTri(cam, cx0 + deckW, y, zR0, cx1 + wOut, yn, zR1 + cRise1, cx1 + deckW, yn, zR1, wr, wg, wb, false, null, 0, 0.35, 10);
+      }
     }
   }
 
@@ -289,8 +305,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private drawGates(cam: Cam3D): void {
     const s = this.sim, fb = this.fb;
     const [ar, ag, ab] = rgb(s.project.accent);
+    const gateReach = fb.gpuOnly ? 820 : 480;
     const from = Math.ceil((s.rider.y - 20) / GATE_EVERY) * GATE_EVERY;
-    for (let y = Math.max(GATE_EVERY, from); y <= Math.min(RUN_LEN, s.rider.y + 480); y += GATE_EVERY) {
+    for (let y = Math.max(GATE_EVERY, from); y <= Math.min(RUN_LEN, s.rider.y + gateReach); y += GATE_EVERY) {
       const finish = y >= RUN_LEN - GATE_EVERY / 2;
       const gy = finish ? RUN_LEN : y;
       const cx = s.chuteCenterX(gy), hw = s.chuteHalfW(gy);
@@ -348,8 +365,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private drawLamps(cam: Cam3D): void {
     const s = this.sim, fb = this.fb;
     this.wxLights.length = 0;
+    const lampReach = fb.gpuOnly ? 820 : 420;
     const from = Math.max(LAMP_EVERY, Math.floor((s.rider.y - 20) / LAMP_EVERY) * LAMP_EVERY);
-    for (let y = from; y <= Math.min(RUN_LEN + 80, s.rider.y + 420); y += LAMP_EVERY) {
+    for (let y = from; y <= Math.min(RUN_LEN + 80, s.rider.y + lampReach); y += LAMP_EVERY) {
       for (const side of [-1, 1]) {
         const ly = y + (side > 0 ? LAMP_EVERY / 2 : 0);
         const x = s.chuteCenterX(ly) + side * (s.chuteHalfW(ly) + 9);
@@ -364,15 +382,15 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
   }
 
-  draw(): Frame {
+  draw(alpha = 0): Frame {
     const s = this.sim;
     const fb = this.fb;
     const look = SKIES[s.sky];
     fb.fogR = look.hor[0];
     fb.fogG = look.hor[1];
     fb.fogB = look.hor[2];
-    fb.fogStart = look.fogStart;
-    fb.fogEnd = look.fogEnd;
+    fb.fogStart = fb.gpuOnly ? look.fogStart + 140 : look.fogStart;
+    fb.fogEnd = fb.gpuOnly ? look.fogEnd + 360 : look.fogEnd;
     this.post.setGrade(fb, POWDER_GRADE[s.sky]);
     const floorAhead = s.surfaceZ(s.chuteCenterX(s.rider.y + 120), s.rider.y + 120);
     const mistAmt = s.sky === "night" ? 0.42 : s.sky === "dusk" ? 0.34 : 0;
@@ -385,23 +403,27 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.paintBackdrop(look);
 
     const r = s.rider;
+    const sub = !s.calm && s.state === "ride" ? alpha : 0;
+    const rx = r.x + r.vx * sub;
+    const ry = r.y + r.vy * sub;
+    const rz = r.z + r.vz * sub;
     const jx = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake : 0;
     const speedK = clamp((r.vy - CRUISE) / (MAX_SPEED - CRUISE), 0, 1);
     const back = 78 + speedK * 18;
     const fov = 58 + speedK * 8;
-    const rCx = s.chuteCenterX(r.y);
-    const fCx = s.chuteCenterX(r.y + 84);
-    const camX = rCx + (r.x - rCx) * 0.55;
-    const aimX = fCx + (r.x - rCx) * 0.65;
-    const camZ = Math.max(s.surfaceZ(camX, r.y) + 52, r.z + 26);
+    const rCx = s.chuteCenterX(ry);
+    const fCx = s.chuteCenterX(ry + 84);
+    const camX = rCx + (rx - rCx) * 0.55;
+    const aimX = fCx + (rx - rCx) * 0.65;
+    const camZ = Math.max(s.surfaceZ(camX, ry) + 52, rz + 26);
     const cam = makeCam3D(
-      { x: camX + jx, y: r.y - back, z: camZ },
-      { x: aimX, y: r.y + 84, z: Math.max(s.surfaceZ(aimX, r.y + 84) + 10, r.z - 30) },
+      { x: camX + jx, y: ry - back, z: camZ },
+      { x: aimX, y: ry + 84, z: Math.max(s.surfaceZ(aimX, ry + 84) + 10, rz - 30) },
       fb.w,
       fb.h,
       fov,
       6,
-      620,
+      fb.gpuOnly ? 960 : 620,
     );
 
     const { steps } = this.flashTick.tick(s.t);
@@ -441,7 +463,7 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
         Math.min(255, Math.round(245 * look.snow[2])),
       ];
       const floorZ = s.surfaceZ(r.x, r.y) + 0.6;
-      if (carveGrounded && Math.abs(carveEdge) > 0.35 && (s.t & 1) === 0) {
+      if (carveGrounded && Math.abs(carveEdge) > 0.35 && (fb.gpuOnly || (s.t & 1) === 0)) {
         this.vfx.spray(
           r.x - Math.sign(carveEdge) * 2.5,
           r.y - 3,
@@ -449,9 +471,9 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
           -r.vx * 0.5 - Math.sign(carveEdge) * 1.1,
           r.vy * 0.25,
           1.35,
-          2,
+          fb.gpuOnly ? 3 : 2,
           [snowCol, iceCol],
-          { spread: 0.7, grav: -0.14, size: 1.15, endSize: 0.45, life: 16, lit: true, floorZ },
+          { spread: 0.75, grav: -0.14, size: 1.2, endSize: 0.45, life: 18, lit: true, floorZ },
         );
       }
       if (s.grinding) {
@@ -462,18 +484,18 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
           -r.vx * 0.3,
           r.vy * 0.15,
           1.1,
-          2,
+          fb.gpuOnly ? 3 : 2,
           [[255, 236, 130], [255, 168, 56], [120, 235, 255]],
           { spread: 1.0, grav: -0.12, size: 0.9, endSize: 0.35, life: 14, glow: 220 },
         );
       }
       if (this.prevAir && !r.air) {
-        this.vfx.burst(r.x, r.y, r.z + 1, 8, [snowCol, iceCol], {
-          speed: 1.7, lift: 1.1, grav: -0.12, size: 1.35, endSize: 0.55, life: 20, lit: true, floorZ,
+        this.vfx.burst(r.x, r.y, r.z + 1, fb.gpuOnly ? 14 : 8, [snowCol, iceCol], {
+          speed: 1.85, lift: 1.2, grav: -0.12, size: 1.4, endSize: 0.55, life: 22, lit: true, floorZ,
         });
       }
       if (scored) {
-        this.vfx.burst(r.x, r.y + 4, r.z + 8, 7, [[255, 242, 150], [141, 255, 154], [140, 224, 255]], {
+        this.vfx.burst(r.x, r.y + 4, r.z + 8, fb.gpuOnly ? 11 : 7, [[255, 242, 150], [141, 255, 154], [140, 224, 255]], {
           speed: 1.8, lift: 1.2, grav: -0.06, size: 1.1, endSize: 0.4, life: 18, glow: 215,
         });
       }
@@ -482,39 +504,45 @@ export class PowderRunRenderer<Img = unknown, Frame = unknown> extends PixelPain
     if (cSteps > 0) this.vfx.step(cSteps, 0, 0, s.calm);
 
     this.drawPipe(cam, look);
-    this.carve.draw(fb, cam, (x, y) => s.surfaceZ(x, y), look.snow, r.y - 100, r.y + 420, s.calm);
+    this.carve.draw(fb, cam, (x, y) => s.surfaceZ(x, y), look.snow, r.y - 100, r.y + (fb.gpuOnly ? 640 : 420), s.calm);
     this.drawGates(cam);
     if (look.lamps) this.drawLamps(cam);
 
-    // Pines lining both curved rims of the halfpipe
-    const pineY1 = Math.min(RUN_LEN + 80, r.y + 460);
-    for (let row = Math.max(0, Math.floor((r.y - 60) / 70)); 40 + row * 70 <= pineY1; row++) {
-      const y = 40 + row * 70;
+    // Pines lining both curved rims of the halfpipe (2.5x denser multi-row alpine forest on GPU)
+    const propReach = fb.gpuOnly ? 800 : 460;
+    const pineStep = fb.gpuOnly ? 44 : 70;
+    const pineY1 = Math.min(RUN_LEN + 80, r.y + propReach);
+    for (let row = Math.max(0, Math.floor((r.y - 60) / pineStep)); 40 + row * pineStep <= pineY1; row++) {
+      const y = 40 + row * pineStep;
       const cxL = s.chuteCenterX(y), hwL = s.chuteHalfW(y);
-      const cxR = s.chuteCenterX(y + 32), hwR = s.chuteHalfW(y + 32);
+      const cxR = s.chuteCenterX(y + 22), hwR = s.chuteHalfW(y + 22);
       const lx = cxL - hwL - 14;
       const rx = cxR + hwR + 14;
       const zl = s.surfaceZ(lx, y);
-      const zr = s.surfaceZ(rx, y + 32);
-      fb.drawMesh(cam, this.pine, lx, y, zl, 0, 1);
-      fb.drawMesh(cam, this.pine, rx, y + 32, zr, 0, 1);
-      if ((row & 1) === 0) {
-        fb.drawMesh(cam, this.pine, cxL - hwL - 40, y + 20, zl, 0, 1.3);
-        fb.drawMesh(cam, this.pine, cxR + hwR + 44, y + 52, zr, 0, 1.2);
+      const zr = s.surfaceZ(rx, y + 22);
+      fb.drawMesh(cam, this.pine, lx, y, zl, (row * 1.3) % 6.28, 1);
+      fb.drawMesh(cam, this.pine, rx, y + 22, zr, (row * 1.7) % 6.28, 1);
+      if ((row & 1) === 0 || fb.gpuOnly) {
+        fb.drawMesh(cam, this.pine, cxL - hwL - 40, y + 16, zl, (row * 2.1) % 6.28, 1.3);
+        fb.drawMesh(cam, this.pine, cxR + hwR + 44, y + 36, zr, (row * 2.5) % 6.28, 1.2);
+      }
+      if (fb.gpuOnly && (row % 2 === 0)) {
+        fb.drawMesh(cam, this.pine, cxL - hwL - 78, y + 8, zl + 4, (row * 0.9) % 6.28, 1.48);
+        fb.drawMesh(cam, this.pine, cxR + hwR + 82, y + 28, zr + 4, (row * 1.1) % 6.28, 1.42);
       }
     }
 
     // Collectibles, ramps, boulders
     for (const it of s.items) {
       if (it.kind === "rail") {
-        if (it.y + RAIL_LEN > r.y - 30 && it.y < r.y + 460) this.drawRail(cam, it.x, it.y);
+        if (it.y + RAIL_LEN > r.y - 30 && it.y < r.y + propReach) this.drawRail(cam, it.x, it.y);
         continue;
       }
       if (it.kind === "gap") {
-        if (it.y + GAP_LEN > r.y - 30 && it.y < r.y + 460) this.drawGap(cam, it.x, it.y);
+        if (it.y + GAP_LEN > r.y - 30 && it.y < r.y + propReach) this.drawGap(cam, it.x, it.y);
         continue;
       }
-      if (it.taken || it.y < r.y - 30 || it.y > r.y + 460) continue;
+      if (it.taken || it.y < r.y - 30 || it.y > r.y + propReach) continue;
       const iz = s.surfaceZ(it.x, it.y);
       if (it.kind === "ramp") {
         fb.drawMesh(cam, this.ramp, it.x, it.y, iz, 0, it.big ? 1.5 : 1);

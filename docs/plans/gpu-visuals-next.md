@@ -8,18 +8,19 @@ Most of Workstreams A and B are **shipped** (exceeding the original plan with ex
 
 | Item | Status | Notes |
 |---|---|---|
-| **A1. Half-Res GTAO + SSGI** | **Done** | Upgraded beyond depth-only SSAO: 3-target G-Buffer MRT (`gNormalTex` + `DEPTH_COMPONENT24`), half-res 4×4 Jimenez 2016 GTAO + horizon-visibility 1-bounce SSGI, separable 5-tap depth+normal bilateral blur, 3×3 bilateral upsample. |
+| **A1. Full-Res GTAO + SSGI** | **Done** | Upgraded to full framebuffer resolution (`size.w × size.h`, 1:1 with G-Buffer depth & normals): 3-target G-Buffer MRT (`gNormalTex` + `DEPTH_COMPONENT24`), full-res Jimenez 2016 GTAO + horizon-visibility 1-bounce SSGI (`LOD 0.75`), separable 5-tap depth+normal bilateral blur + temporal reprojection resolve. |
 | **A2. Crisp 2× toggle** | **Done** | `arcadeFx().crisp` renders WebGL2 FBOs at 2× with proportional `focal`/`hw`/`hh`. |
-| **A3. Interactive 3D Volumetric Fog & Light Shafts** | **Done** | Upgraded beyond 2D bloom god-rays: half-res 12-step slab-intersected 3D raymarch (`VOL_FS`) + 9-tap separable depth-aware Gaussian blur (`VOL_BLUR_FS`) sampling `uShadowMap` (dusk/moon/dawn shafts), `uPtShadowMap` (campfire cones), `uSpot*` (Tideglass rotating volumetric lighthouse beam), and `WakeField` interactive parting & vortex swirl. |
+| **A3. Interactive 3D Volumetric Fog & Light Shafts** | **Done** | Upgraded beyond 2D bloom god-rays: half-res 8-step slab-intersected 3D raymarch (`VOL_FS`) + 9-tap separable depth-aware Gaussian blur (`VOL_BLUR_FS`) + temporal reprojection sampling `uShadowMap` (dusk/moon/dawn shafts), `uPtShadowMap` (campfire cones), `uSpot*` (Tideglass rotating volumetric lighthouse beam), and `WakeField` interactive parting & vortex swirl. |
 | **A4. 3D Z-Buffered Billboards & Particles** | **Done** | `drawBillboards` (with `blendFuncSeparate`, 2-buffer MRT mask) + `fb.glowPaint` → `emit` forwarding for bolts, ribbons, sparks, embers, fireflies, and 3D leaves. |
 | **A5. Water Reflections (SSR)** | **Done** | 20-step perspective-correct world-space SSR with 3-step binary refinement using ripple-perturbed G-Buffer normals; roughness-mip reflections on glossy/wet surfaces (`shin >= 11`). |
-| **A6. 120 Hz ProMotion Pacing** | **Partial** | `CADisableMinimumFrameDurationOnPhone: true` enabled in `mobile/app.json` + `Info.plist`; render-time sim interpolation (`alpha = acc / STEP_MS`) remains optional next polish. |
-| **B1. Wider Terrain, Instanced Grass & Riverbank Seams** | **Done** | GPU-expanded terrain/fine-grid/water/decor radii in Little Fire, Tideglass, and Wayfinder; baked `grass` mask + single-draw-call GPU-instanced interactive grass (`GRASS_VS`/`GRASS_FS`, ~500+ tufts in 1 draw call driven by wind + `uWakePos`/`uWakeVel`); 1024×1024 ground-focused sun shadows + off-screen caster retention; riverbank vertical skirts sealing depth seams. |
+| **A6. 120 Hz ProMotion Pacing & Render Interpolation** | **Done** | `CADisableMinimumFrameDurationOnPhone: true` enabled in `mobile/app.json` + `Info.plist`; render-time sub-frame camera interpolation (`alpha = acc / STEP_MS`) wired across `gpu-arcade-standalone.ts`, `PixelScreen.tsx`, `run-game.ts`, and the 3D game cameras. |
+| **B1. Wider Terrain, Instanced Grass & Riverbank Seams** | **Done** | GPU-expanded terrain/fine-grid/water/decor radii in Little Fire, Tideglass, Powder Run, Astro Miner, and Wayfinder; baked `grass` mask + single-draw-call GPU-instanced interactive grass (`GRASS_VS`/`GRASS_FS`, ~500+ tufts in 1 draw call driven by wind + `uWakePos`/`uWakeVel`); 1024×1024 ground-focused sun shadows + off-screen caster retention; riverbank vertical skirts sealing depth seams. |
 | **B2. Distant Watchfires & Camp Beacons** | **Done** | 16-point-light rig + HDR emissive flames visible across the valley. |
 | **B3. Higher-Detail Meshes (`LOD_PX`)** | **Done** | `LOD_PX * 0.5` on `gpuOnly`. |
-| **B4. Static Terrain Chunk Residency** | **Next** | `PortRenderer` already supports `upload(..., stream = false)` + `drawStatic()`; wire little-fire/tideglass static terrain chunks to avoid re-recording ~6k static tris/frame on CPU. |
+| **B4. Static Terrain Chunk Residency** | **Done** | `fb.gpuStatic` + `PortRenderer.resetStatic()` keep Little Fire's land/riverbank terrain (~6k tris) and Tideglass's mountain chunks (~11k tris) resident in GPU `STATIC` VBOs across frames, rebuilt only when crossing a cell boundary (~1.07 ms CPU in Little Fire, ~0.62 ms in Tideglass). |
+| **Powder Run & Astro Miner 3D World Scale** | **Done** | Powder Run adds 860-unit halfpipe look-ahead, 3D outer alpine canyon walls, 2.5× multi-row pine rim forests, 16-light dusk/night lamp pools, and 88-particle snow spray. Astro Miner adds real 3D faceted rotating planets with tilted rings (`getPlanetMesh`), 24–32 interactive + 64 background tumbling crystal-veined asteroids, 26 Z-buffered 3D volumetric nebula clouds, and 16-light combat/laser illumination. |
 | **Quality Tiers (`Low / Balanced / High`)** | **Done** | `arcadeFx().quality` across desktop, mobile toolbar, and harness: Low = direct+shadows+bloom, Balanced = +GTAO+SSR+half grass, High = +SSGI+volumetric fog/beams+full instanced grass. |
-| **Temporal Reprojection (GTAO/SSGI + Volumetrics)** | **Done** | Double-buffered half-res history FBOs (`aoGiHistFbo[2]`, `volHistFbo[2]`) with golden-ratio R1 frame jitter (`0.7548776662`), world-space camera reprojection (`uPrev*`), and neighborhood min/max clamping (zero ghosting) integrated into the V bilateral blur pass — cuts `AOGI_FS` to 3×3 taps (-44% GPU) and `VOL_FS` to 8 steps (-33% GPU) with smoother converged output. |
+| **Temporal Reprojection (GTAO/SSGI + Volumetrics)** | **Done** | Double-buffered history FBOs (`aoGiHistFbo[2]` full-res, `volHistFbo[2]` half-res) with golden-ratio R1 frame jitter (`0.7548776662`), world-space camera reprojection (`uPrev*`), and neighborhood min/max clamping (zero ghosting) integrated into the V bilateral blur pass. |
 | **CPU & GL Overhead Pass** | **Done** | Cached WebGL2 uniform locations (`uCache`) + precomputed array uniform tables (eliminating 150+ JS→GL lookups/frame), zero-alloc `PortTri`/`LitRGB` recording pool in `Framebuffer3D`, grade LUT upload dirty-check, zero-alloc MRT clears, and `Low`-quality mipmap skip (~40% faster CPU frame time, ~45% lower peak JS heap). |
 | **G-Buffer Visualization & Profiler HUD** | **Done** | 10 isolated pass views (`off`, `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow`), dedicated phone layers toolbar menu, and `ProfilerHud` with real hardware `EXT_disjoint_timer_query_webgl2` (`GPU:X.XMS`) / honest `GL:X.XMS` fallback + exact GL draw call counter. |
 
@@ -27,16 +28,8 @@ Most of Workstreams A and B are **shipped** (exceeding the original plan with ex
 
 ## Remaining / Next Expansions
 
-### 1. B4 — Static Terrain Chunk Residency (CPU Record-Time Win)
-- **Why:** With expanded landscape LOD (~9.8k tris), GPU time is ~1.1 ms and CPU record + soup bake is ~1.5 ms. Uploading static terrain/biome chunks once per seed/chunk (`upload(key, rig, group, false)` + `drawStatic()`) cuts JS frame time even further on mobile and unlocks larger worlds.
-- **Files:** `shared/arcade/little-fire/render.ts`, `shared/arcade/tideglass/render.ts`, `src/components/arcade/pixel/canvas-backend.ts`.
-
-### 2. Render-Time Sim Interpolation for 120 Hz ProMotion (A6 finish)
-- **Why:** `CADisableMinimumFrameDurationOnPhone` is enabled; decoupling fixed 60 Hz sim ticks from `requestAnimationFrame` with render-time camera/rig interpolation (`alpha = acc / STEP_MS`) lets camera panning glide at full 120 fps on Duo.
-- **Files:** `scripts/arcade-play/gpu-arcade-standalone.ts`, `src/components/arcade/PixelScreen.tsx`.
-
-### 3. Astro Miner & Wayfinder 3D World Scale
-- See `docs/plans/gpu-world-scale.md` for dense asteroid fields + 3D planets in Astro Miner and unified 3D ocean-to-island diving in Wayfinder.
+### 1. Wayfinder Seamless 3D Ocean Sailing → Island Dive
+- See `docs/plans/gpu-world-scale.md` for rendering the open sea itself in 3D via `PortRenderer` (animated waves, 3D schooner, islands rising on the horizon, continuous camera dive onto island beaches).
 
 ---
 

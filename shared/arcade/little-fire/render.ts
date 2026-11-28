@@ -192,6 +192,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private gpuGrassCount = 0;
   private gpuGrassKey = "";
   private gpuGrassVer = 0;
+  /** Cached GPU static land terrain VBO records (rebuilt only when hero crosses a 20-unit cell or wetness/scorch changes). */
+  private staticLandRecs: import("../pixel/raster3d").PortTri[] = [];
+  private staticLandPool: import("../pixel/raster3d").PortTri[] = [];
+  private staticWaterCells: { qx: number; qy: number; step: number; ry: number; hw: number; br: number; bg: number; bb: number }[] = [];
+  private staticLandKey = "";
+  private staticLandVer = 0;
   /** Eased sky state (lerps toward the hero's biome each frame). */
   private sky: SkyState | null = null;
 
@@ -360,11 +366,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   /** Elevated isometric-style 3D camera with double damping, subtle look-ahead & combat zoom (slice 34c). */
-  private buildCam(): Cam3D {
+  private buildCam(alpha = 0): Cam3D {
     const s = this.sim;
     const isTitle = s.state === "title";
-    let rx = isTitle ? 0 : s.hero.x;
-    let ry = isTitle ? 8 : s.hero.y;
+    const subDt = !isTitle && !s.calm ? alpha : 0;
+    let rx = isTitle ? 0 : s.hero.x + s.hero.vx * subDt;
+    let ry = isTitle ? 8 : s.hero.y + s.hero.vy * subDt;
     const rz = isTitle ? 6 : s.hero.z + 8;
 
     let zt = 1;
@@ -398,7 +405,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.camFZ = this.camSZ = rz;
       this.camZoom = 1;
     } else {
-      const dt = camRes.steps;
+      const dt = camRes.steps > 0 ? camRes.steps : (subDt > 0 ? 0.5 : 0);
       if (dt > 0) {
         const k1 = 1 - Math.exp(-0.22 * dt);
         const k2 = 1 - Math.exp(-0.26 * dt);
@@ -583,7 +590,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     ): void => {
       const wz = -1.5;
       const cmx = qx + step * 0.5, cmy = qy + step * 0.5;
-      if (hasLights) {
+      if (!fb.gpuOnly && hasLights) {
         const rnx = Math.sin(wt + cmx * 0.055 + cmy * 0.03) * 0.13 + Math.cos(wt * 1.4 - cmx * 0.09 + cmy * 0.07) * 0.07;
         const rny = Math.cos(wt * 0.9 + cmy * 0.06 - cmx * 0.035) * 0.13 + Math.sin(wt * 1.3 + cmx * 0.08 + cmy * 0.05) * 0.06;
         const rnz = 1 - 0.5 * (rnx * rnx + rny * rny);
@@ -631,6 +638,207 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
       }
     };
+
+    // On GPU, keep all land & riverbank skirt triangles resident in a static VBO (`fb.gpuStatic`)
+    // rebuilt only when the hero crosses a 20-unit cell boundary, wetness shifts, or a scorch appears.
+    if (fb.gpuOnly) {
+      const cellX = Math.floor(cx / CELL);
+      const cellY = Math.floor(cy / CELL);
+      const wetStep = Math.round(this.wet * 10);
+      const scSig = scorches.length > 0 ? `${scorches.length}:${Math.round(scorches[0].x)}:${ scorches[0].ttl >> 5}` : "0";
+      const lKey = `${s.worldVersion}:${cellX}:${cellY}:${wetStep}:${scSig}`;
+      if (lKey !== this.staticLandKey) {
+        this.staticLandKey = lKey;
+        this.staticLandVer++;
+        const recs = this.staticLandRecs;
+        const pool = this.staticLandPool;
+        const waterCells = this.staticWaterCells;
+        recs.length = 0;
+        waterCells.length = 0;
+
+        const pushLandTri = (
+          ax: number, ay: number, az: number,
+          bx: number, by: number, bz: number,
+          tx: number, ty: number, tz: number,
+          r: number, g: number, b: number,
+          spec: number, shin: number,
+        ): void => {
+          const idx = recs.length;
+          let t = pool[idx];
+          if (!t) {
+            t = {
+              ax, ay, az, bx, by, bz, cx: tx, cy: ty, cz: tz,
+              r, g, b, lights: fb.lights, pre: null,
+              emit: 0, spec, shin, sunMul: 1, maxPoints: 16,
+              mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false,
+            };
+            pool[idx] = t;
+          } else {
+            t.ax = ax; t.ay = ay; t.az = az;
+            t.bx = bx; t.by = by; t.bz = bz;
+            t.cx = tx; t.cy = ty; t.cz = tz;
+            t.r = r; t.g = g; t.b = b;
+            t.lights = fb.lights;
+            t.spec = spec; t.shin = shin;
+          }
+          recs.push(t);
+        };
+
+        const buildStaticQuad = (
+          qx: number, qy: number, step: number,
+          z00: number, z10: number, z01: number, z11: number,
+          ry: number, hw: number, stitchMask: number,
+        ): void => {
+          const mx = qx + step * 0.5, my = qy + step * 0.5;
+          const rd = Math.abs(my - ry);
+          const bi = bakeIndex(mx, my);
+          let br = 75, bg = 93, bb = 59, ao = 1;
+          if (bi >= 0) {
+            const o = bi * 4;
+            br = bakeData[o]; bg = bakeData[o + 1]; bb = bakeData[o + 2]; ao = bakeData[o + 3];
+          }
+          if (rd < hw) {
+            waterCells.push({
+              qx, qy, step, ry, hw,
+              br: bi < 0 ? 74 : br, bg: bi < 0 ? 138 : bg, bb: bi < 0 ? 158 : bb,
+            });
+            const wz = -1.5;
+            const x2 = qx + step, y2 = qy + step;
+            if (z01 > wz + 0.25 || z11 > wz + 0.25) {
+              const za = Math.max(wz, z01), zb = Math.max(wz, z11);
+              pushLandTri(qx, y2, wz, x2, y2, wz, x2, y2, zb, 70, 66, 52, 0.2, 10);
+              pushLandTri(qx, y2, wz, x2, y2, zb, qx, y2, za, 70, 66, 52, 0.2, 10);
+            }
+            if (z10 > wz + 0.25 || z11 > wz + 0.25) {
+              const za = Math.max(wz, z10), zb = Math.max(wz, z11);
+              pushLandTri(x2, qy, wz, x2, y2, wz, x2, y2, zb, 66, 62, 48, 0.2, 10);
+              pushLandTri(x2, qy, wz, x2, y2, zb, x2, qy, za, 66, 62, 48, 0.2, 10);
+            }
+            if (z00 > wz + 0.25 || z01 > wz + 0.25) {
+              const za = Math.max(wz, z00), zb = Math.max(wz, z01);
+              pushLandTri(qx, qy, wz, qx, y2, wz, qx, y2, zb, 66, 62, 48, 0.2, 10);
+              pushLandTri(qx, qy, wz, qx, y2, zb, qx, qy, za, 66, 62, 48, 0.2, 10);
+            }
+            if (z00 > wz + 0.25 || z10 > wz + 0.25) {
+              const za = Math.max(wz, z00), zb = Math.max(wz, z10);
+              pushLandTri(qx, qy, wz, x2, qy, wz, x2, qy, zb, 64, 60, 46, 0.2, 10);
+              pushLandTri(qx, qy, wz, x2, qy, zb, qx, qy, za, 64, 60, 46, 0.2, 10);
+            }
+            return;
+          }
+          let sc = 1;
+          for (let i = 0; i < scorches.length; i++) {
+            const dz = scorches[i];
+            const sx = mx - dz.x, sy = my - dz.y, ds2 = sx * sx + sy * sy;
+            if (ds2 < dz.r * dz.r) {
+              const u = 1 - Math.sqrt(ds2) / dz.r;
+              sc *= 1 - 0.62 * u * Math.min(1, dz.ttl / 300);
+            }
+          }
+          let aoA = ao, aoB = ao;
+          if (bi >= 0) {
+            const m = BAKE_N + 1;
+            const cx0 = Math.round((qx + BAKE_R) / BAKE_CELL), cy0 = Math.round((qy + BAKE_R) / BAKE_CELL);
+            const span = Math.max(1, Math.round(step / BAKE_CELL));
+            if (cx0 >= 0 && cy0 >= 0 && cx0 + span <= BAKE_N && cy0 + span <= BAKE_N) {
+              const c00 = bakeCorner[cy0 * m + cx0], c10 = bakeCorner[cy0 * m + cx0 + span];
+              const c01 = bakeCorner[(cy0 + span) * m + cx0], c11 = bakeCorner[(cy0 + span) * m + cx0 + span];
+              aoA = (c00 + c10 + c11) / 3;
+              aoB = (c00 + c11 + c01) / 3;
+            }
+          }
+          const puddle = bi >= 0 && this.wet > 0.12 ? (bakePuddles[bi] / 255) * this.wet : 0;
+          const wk = sc * wetK * (1 - 0.16 * puddle);
+          const vA = aoA * wk, vB = aoB * wk * 0.95;
+          let rA = clamp(Math.round(br * vA), 0, 255), gA = clamp(Math.round(bg * vA), 0, 255), bA = clamp(Math.round(bb * vA), 0, 255);
+          let rB = clamp(Math.round(br * vB), 0, 255), gB = clamp(Math.round(bg * vB), 0, 255), bB = clamp(Math.round(bb * vB), 0, 255);
+          if (puddle > 0) {
+            const pk = 0.22 * puddle;
+            rA = Math.round(rA + (hSkyR - rA) * pk); gA = Math.round(gA + (hSkyG - gA) * pk); bA = Math.round(bA + (hSkyB - bA) * pk);
+            rB = Math.round(rB + (hSkyR - rB) * pk); gB = Math.round(gB + (hSkyG - gB) * pk); bB = Math.round(bB + (hSkyB - bB) * pk);
+          }
+          const landSpec = 0.35 * this.wet + 0.65 * puddle;
+          const landShin = puddle > 0 ? 14 : 10;
+          if (stitchMask === 0) {
+            pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, rA, gA, bA, landSpec, landShin);
+            pushLandTri(qx, qy, z00, qx + step, qy + step, z11, qx, qy + step, z01, rB, gB, bB, landSpec, landShin);
+          } else {
+            const zc = this.heightAt(mx, my);
+            const x2 = qx + step, y2 = qy + step;
+            if (stitchMask & 1) {
+              const zm = this.heightAt(mx, qy);
+              pushLandTri(mx, my, zc, qx, qy, z00, mx, qy, zm, rA, gA, bA, landSpec, landShin);
+              pushLandTri(mx, my, zc, mx, qy, zm, x2, qy, z10, rA, gA, bA, landSpec, landShin);
+            } else pushLandTri(mx, my, zc, qx, qy, z00, x2, qy, z10, rA, gA, bA, landSpec, landShin);
+            if (stitchMask & 2) {
+              const zm = this.heightAt(x2, my);
+              pushLandTri(mx, my, zc, x2, qy, z10, x2, my, zm, rA, gA, bA, landSpec, landShin);
+              pushLandTri(mx, my, zc, x2, my, zm, x2, y2, z11, rB, gB, bB, landSpec, landShin);
+            } else pushLandTri(mx, my, zc, x2, qy, z10, x2, y2, z11, rA, gA, bA, landSpec, landShin);
+            if (stitchMask & 4) {
+              const zm = this.heightAt(mx, y2);
+              pushLandTri(mx, my, zc, x2, y2, z11, mx, y2, zm, rB, gB, bB, landSpec, landShin);
+              pushLandTri(mx, my, zc, mx, y2, zm, qx, y2, z01, rB, gB, bB, landSpec, landShin);
+            } else pushLandTri(mx, my, zc, x2, y2, z11, qx, y2, z01, rB, gB, bB, landSpec, landShin);
+            if (stitchMask & 8) {
+              const zm = this.heightAt(qx, my);
+              pushLandTri(mx, my, zc, qx, y2, z01, qx, my, zm, rB, gB, bB, landSpec, landShin);
+              pushLandTri(mx, my, zc, qx, my, zm, qx, qy, z00, rA, gA, bA, landSpec, landShin);
+            } else pushLandTri(mx, my, zc, qx, y2, z01, qx, qy, z00, rB, gB, bB, landSpec, landShin);
+          }
+        };
+
+        for (let x = x0; x < x1; x += CELL) {
+          const mx = x + CELL * 0.5;
+          const dx = mx - cx, dx2 = dx * dx;
+          const inFineX = x >= fx0 && x < fx1;
+          const ryM = s.riverCenterY(mx), hwM = s.riverHalfWidth(mx);
+          const ryL = inFineX ? s.riverCenterY(x + FINE * 0.5) : ryM;
+          const hwL = inFineX ? s.riverHalfWidth(x + FINE * 0.5) : hwM;
+          const ryR = inFineX ? s.riverCenterY(x + FINE * 1.5) : ryM;
+          const hwR = inFineX ? s.riverHalfWidth(x + FINE * 1.5) : hwM;
+          for (let y = y0; y < y1; y += CELL) {
+            const my = y + CELL * 0.5;
+            const dy = my - cy;
+            if (dx2 + dy * dy > maxR2) continue;
+            const inFineY = y >= fy0 && y < fy1;
+            if (inFineX && inFineY) {
+              const z00 = this.heightAt(x, y), z10 = this.heightAt(x + FINE, y), z20 = this.heightAt(x + CELL, y);
+              const z01 = this.heightAt(x, y + FINE), z11 = this.heightAt(mx, my), z21 = this.heightAt(x + CELL, y + FINE);
+              const z02 = this.heightAt(x, y + CELL), z12 = this.heightAt(x + FINE, y + CELL), z22 = this.heightAt(x + CELL, y + CELL);
+              buildStaticQuad(x, y, FINE, z00, z10, z01, z11, ryL, hwL, 0);
+              buildStaticQuad(x + FINE, y, FINE, z10, z20, z11, z21, ryR, hwR, 0);
+              buildStaticQuad(x, y + FINE, FINE, z01, z11, z02, z12, ryL, hwL, 0);
+              buildStaticQuad(x + FINE, y + FINE, FINE, z11, z21, z12, z22, ryR, hwR, 0);
+            } else {
+              let mask = 0;
+              if (inFineX) {
+                if (y + CELL === fy0) mask |= 4;
+                else if (y === fy1) mask |= 1;
+              }
+              if (inFineY) {
+                if (x + CELL === fx0) mask |= 2;
+                else if (x === fx1) mask |= 8;
+              }
+              const z00 = this.heightAt(x, y), z20 = this.heightAt(x + CELL, y);
+              const z02 = this.heightAt(x, y + CELL), z22 = this.heightAt(x + CELL, y + CELL);
+              buildStaticQuad(x, y, CELL, z00, z20, z02, z22, ryM, hwM, mask);
+            }
+          }
+        }
+      }
+      // Keep static land rig pointer current for the active frame's light rig.
+      const recs = this.staticLandRecs;
+      for (let i = 0; i < recs.length; i++) recs[i].lights = fb.lights;
+      fb.gpuStatic = { key: "lf-land", version: this.staticLandVer, records: recs };
+      // Stream only the animated river water cells each frame.
+      const waterCells = this.staticWaterCells;
+      for (let i = 0; i < waterCells.length; i++) {
+        const w = waterCells[i];
+        drawWaterCell(w.qx, w.qy, w.step, w.ry, w.hw, w.br, w.bg, w.bb);
+      }
+      return;
+    }
 
     const drawQuad = (
       qx: number, qy: number, step: number,
@@ -862,7 +1070,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  draw(): Frame {
+  draw(alpha = 0): Frame {
     const s = this.sim;
     const fb = this.fb;
     if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
@@ -890,7 +1098,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const prof = this.fb.prof;
     prof?.begin("setup");
-    const cam = this.buildCam();
+    const cam = this.buildCam(alpha);
     this.stepWeather(cam);
     this.stepFlashes();
     this.stepWakeAndPrints();

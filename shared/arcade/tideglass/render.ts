@@ -147,7 +147,12 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
   private readonly wakeTick = new FxTicker();
   private prevAir = 0;
   private prevTaken = -1;
+  /** Cached static mountain terrain VBO records (rebuilt only when Wick crosses a 40-unit cell or phase changes). */
   private readonly fx = mulberry32(71);
+  private staticMountainRecs: import("../pixel/raster3d").PortTri[] = [];
+  private staticMountainPool: import("../pixel/raster3d").PortTri[] = [];
+  private staticMountainKey = "";
+  private staticMountainVer = 0;
   private lastCam: Cam3D | null = null;
   private readonly follow: FollowCamera;
   /** The middle of the shelf all the way down, for the map. */
@@ -338,12 +343,15 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     return kit;
   }
 
-  private buildCam(): Cam3D {
+  private buildCam(alpha = 0): Cam3D {
     const s = this.sim;
-    const feet = Math.max(this.sim.island.heightAt(s.wick.x, s.wick.y), s.wick.z) * H_SCALE;
+    const sub = !s.calm && s.state === "play" ? alpha : 0;
+    const wx = s.wick.x + s.wick.vx * sub;
+    const wy = s.wick.y + s.wick.vy * sub;
+    const feet = Math.max(this.sim.island.heightAt(wx, wy), s.wick.z + s.wick.vz * sub) * H_SCALE;
     const jx = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake * 1.4 : 0;
     const jz = s.shake > 0 && !s.calm ? (this.fx() * 2 - 1) * s.shake * 0.8 : 0;
-    const { eye, target } = this.follow.update(s.wick.x, s.wick.y, feet, s.heading);
+    const { eye, target } = this.follow.update(wx, wy, feet, s.heading);
     return makeCam3D({ x: eye.x + jx, y: eye.y, z: eye.z + jz }, target, this.fb.w, this.fb.h, 55, 8, this.fb.gpuOnly ? 1050 : 860);
   }
 
@@ -368,19 +376,78 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     const drawRange = fb.gpuOnly ? 920 : DRAW_RANGE;
     const detailRange = fb.gpuOnly ? 640 : DETAIL_RANGE;
 
-    // The mountain: only the chunks in view.
-    for (const full of mountainChunks(this.sim.island)) {
-      const dx = full.x - wx, dy = full.y - wy, d2 = dx * dx + dy * dy;
-      const maxR = drawRange + full.rad;
-      if (d2 > maxR * maxR || fb.sphereHidden(cam, full.x, full.y, full.z, full.rad)) continue;
-      const detR = detailRange + full.rad;
-      const c = d2 > detR * detR && full.far ? full.far : full;
-      const v = c.v, cols = c.col;
-      for (let i = 0, o = 0; i < cols.length; i++, o += 9) {
-        const col = cols[i];
-        const r = ((col >> 16) & 255) * tr, g = ((col >> 8) & 255) * tg, b = (col & 255) * tb;
-        fb.drawTri(cam, v[o], v[o + 1], v[o + 2], v[o + 3], v[o + 4], v[o + 5], v[o + 6], v[o + 7], v[o + 8],
-          r > 255 ? 255 : r, g > 255 ? 255 : g, b > 255 ? 255 : b, true);
+    // On GPU, cache the entire mountain terrain in a resident static VBO (`fb.gpuStatic`)
+    // rebuilt only when the Wick crosses a 60-unit cell or the phase tint changes.
+    if (fb.gpuOnly) {
+      const cell = 60;
+      const mKey = `tg:${s.island.seed}:${s.phase}:${Math.floor(wx / cell)}:${Math.floor(wy / cell)}`;
+      if (mKey !== this.staticMountainKey) {
+        this.staticMountainKey = mKey;
+        this.staticMountainVer++;
+        const recs = this.staticMountainRecs;
+        const pool = this.staticMountainPool;
+        recs.length = 0;
+        const pl = PHASE_LABEL[s.phase];
+        const mTop = 8, mDepth = 10, mAmt = TG_MIST[s.phase];
+        const mR = pl.skyHor[0], mG = pl.skyHor[1], mB = pl.skyHor[2];
+        for (const full of mountainChunks(this.sim.island)) {
+          const dx = full.x - wx, dy = full.y - wy, d2 = dx * dx + dy * dy;
+          const maxR = drawRange + full.rad + cell;
+          if (d2 > maxR * maxR) continue;
+          const detR = detailRange + full.rad;
+          const c = d2 > detR * detR && full.far ? full.far : full;
+          const v = c.v, cols = c.col;
+          for (let i = 0, o = 0; i < cols.length; i++, o += 9) {
+            const col = cols[i];
+            const r = Math.min(255, ((col >> 16) & 255) * tr);
+            const g = Math.min(255, ((col >> 8) & 255) * tg);
+            const b = Math.min(255, (col & 255) * tb);
+            const az = v[o + 2], bz = v[o + 5], cz = v[o + 8];
+            const mz = (az + bz + cz) * 0.3333;
+            let tm = 0;
+            if (mz < mTop) {
+              const m = (mTop - mz) / mDepth;
+              tm = (m > 1 ? 1 : m) * mAmt;
+            }
+            const idx = recs.length;
+            let t = pool[idx];
+            if (!t) {
+              t = {
+                ax: v[o], ay: v[o + 1], az,
+                bx: v[o + 3], by: v[o + 4], bz,
+                cx: v[o + 6], cy: v[o + 7], cz,
+                r, g, b, lights: null, pre: null,
+                emit: 0, spec: 0, shin: 0, sunMul: 1, maxPoints: 0,
+                mist: tm, mistR: mR, mistG: mG, mistB: mB, stipple: false,
+              };
+              pool[idx] = t;
+            } else {
+              t.ax = v[o]; t.ay = v[o + 1]; t.az = az;
+              t.bx = v[o + 3]; t.by = v[o + 4]; t.bz = bz;
+              t.cx = v[o + 6]; t.cy = v[o + 7]; t.cz = cz;
+              t.r = r; t.g = g; t.b = b;
+              t.mist = tm; t.mistR = mR; t.mistG = mG; t.mistB = mB;
+            }
+            recs.push(t);
+          }
+        }
+      }
+      fb.gpuStatic = { key: "tg-mountain", version: this.staticMountainVer, records: this.staticMountainRecs };
+    } else {
+      // The mountain: only the chunks in view.
+      for (const full of mountainChunks(this.sim.island)) {
+        const dx = full.x - wx, dy = full.y - wy, d2 = dx * dx + dy * dy;
+        const maxR = drawRange + full.rad;
+        if (d2 > maxR * maxR || fb.sphereHidden(cam, full.x, full.y, full.z, full.rad)) continue;
+        const detR = detailRange + full.rad;
+        const c = d2 > detR * detR && full.far ? full.far : full;
+        const v = c.v, cols = c.col;
+        for (let i = 0, o = 0; i < cols.length; i++, o += 9) {
+          const col = cols[i];
+          const r = ((col >> 16) & 255) * tr, g = ((col >> 8) & 255) * tg, b = (col & 255) * tb;
+          fb.drawTri(cam, v[o], v[o + 1], v[o + 2], v[o + 3], v[o + 4], v[o + 5], v[o + 6], v[o + 7], v[o + 8],
+            r > 255 ? 255 : r, g > 255 ? 255 : g, b > 255 ? 255 : b, true);
+        }
       }
     }
 
@@ -507,7 +574,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
   }
 
-  draw(): Frame {
+  draw(alpha = 0): Frame {
     const s = this.sim;
     const pl = PHASE_LABEL[s.phase];
     const fb = this.fb;
@@ -523,7 +590,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
     };
     fb.clearSky(pl.skyTop[0], pl.skyTop[1], pl.skyTop[2], pl.skyHor[0], pl.skyHor[1], pl.skyHor[2], 0.36);
 
-    const cam = this.buildCam();
+    const cam = this.buildCam(alpha);
     this.lastCam = cam;
 
     const wakeKey = `${s.loop}|${s.state === "play" ? "play" : "other"}`;

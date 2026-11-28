@@ -56,7 +56,7 @@ export interface RegistrySim {
 }
 
 export interface RegistryRenderer<Frame = unknown> {
-  draw(): Frame;
+  draw(alpha?: number): Frame;
   resize(width: number, height: number, hud?: PixelHud): void;
 }
 

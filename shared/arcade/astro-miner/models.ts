@@ -138,7 +138,66 @@ export interface AsteroidMeshSet {
 
 const asteroidCache = new Map<number, AsteroidMeshSet>();
 const shardCache = new Map<CrystalTier, Mesh3D>();
+const planetCache = new Map<string, { body: Mesh3D; ring: Mesh3D | null }>();
 let beaconCache: Mesh3D | null = null;
+
+function toHex(c: readonly [number, number, number]): string {
+  const h = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+  return `#${h(c[0])}${h(c[1])}${h(c[2])}`;
+}
+
+/** Cached 3D faceted planet sphere + optional tilted planetary ring for GPU cosmic vistas. */
+export function getPlanetMesh(
+  sysIdx: number,
+  bodyRgb: readonly [number, number, number],
+  bandRgb: readonly [number, number, number],
+  hasRing: boolean,
+): { body: Mesh3D; ring: Mesh3D | null } {
+  const key = `${sysIdx}:${bodyRgb.join(",")}:${bandRgb.join(",")}:${hasRing ? 1 : 0}`;
+  const hit = planetCache.get(key);
+  if (hit) return hit;
+
+  const lp = new LowPoly(mulberry32(701 + sysIdx * 131), true);
+  const bodyHex = toHex(bodyRgb);
+  const bandHex = toHex(bandRgb);
+  lp.blob(0, 0, 0, 38, 38, 36, { c: bodyHex, top: bandHex, topAt: 0.25, vary: 0.1 }, 1, 0.04);
+  // Equatorial cloud/continent band
+  lp.column(0, 0, -6, 39.2, 39.2, 12, 14, { c: bandHex, vary: 0.08 }, { cap: false });
+  const body = lp.build();
+  body.lod = undefined;
+
+  let ring: Mesh3D | null = null;
+  if (hasRing) {
+    const rlp = new LowPoly(mulberry32(911 + sysIdx * 73), true);
+    const segs = 18;
+    const rIn = 52;
+    const rOut = 74;
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const am = (a0 + a1) * 0.5;
+      const rm = (rIn + rOut) * 0.5;
+      const arcLen = ((Math.PI * 2) / segs) * rm * 1.05;
+      const tiltZ = Math.sin(am) * 11;
+      rlp.box(
+        Math.cos(am) * rm,
+        Math.sin(am) * rm,
+        tiltZ,
+        rOut - rIn,
+        arcLen,
+        1.6,
+        { c: i % 2 === 0 ? bandHex : bodyHex, vary: 0.06 },
+        am,
+      );
+    }
+    ring = rlp.build();
+    ring.lod = undefined;
+  }
+
+  const out = { body, ring };
+  planetCache.set(key, out);
+  return out;
+}
 
 /** Cached faceted LowPoly asteroid rock + per-tier glowing crystal spires for `variant` (`0..3`). */
 export function getAsteroidMeshes(variant: number): AsteroidMeshSet {

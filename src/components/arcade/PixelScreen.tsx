@@ -151,7 +151,7 @@ export function PixelScreen({
         setResults(titles.length ? titles : null);
       }
       const t0 = performance.now();
-      game.render();
+      game.render(pausedRef.current ? 0 : acc / STEP);
       const dt = performance.now() - t0;
       drawMsSum += dt;
       fpsFrames++;

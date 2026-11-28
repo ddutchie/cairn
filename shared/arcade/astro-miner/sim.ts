@@ -546,11 +546,11 @@ export class AstroMinerSim {
 
     const openTasks = sys.tasks.filter((t) => !t.overdue);
     const overdueTasks = sys.tasks.filter((t) => t.overdue);
-    const desiredRocks = Math.max(13, Math.min(18, openTasks.length + 7));
+    const desiredRocks = Math.max(24, Math.min(32, openTasks.length * 2 + 16));
     const placed: { x: number; y: number; r: number }[] = [];
 
     for (let i = 0; i < desiredRocks; i++) {
-      let tier: CrystalTier = "carbon";
+      let tier: CrystalTier = CRYSTAL_ORDER[(i + sys.index) % 4]!;
       let taskTitle: string | undefined;
       let taskId: string | undefined;
       if (i < openTasks.length) {
@@ -558,33 +558,33 @@ export class AstroMinerSim {
         tier = tierForPriority(task.priority);
         taskTitle = fontSafe(task.title) || "CONTRACT ORE";
         taskId = task.id;
-      } else if (i === openTasks.length || i === openTasks.length + 1) {
+      } else if (i === openTasks.length || i === openTasks.length + 1 || i % 11 === 0) {
         tier = "gold";
       }
 
       // Place nearest contract rock close enough to engage right away
-      const baseRing = i === 0 ? 96 : 92 + ((i * 197) % 192);
+      const baseRing = i === 0 ? 96 : 86 + ((i * 173) % 210);
       let ax = 0;
       let ay = 0;
       let angle = i === 0 ? Math.PI * 0.48 : r() * Math.PI * 2;
       let orbR = baseRing;
-      for (let attempt = 0; attempt < 24; attempt++) {
+      for (let attempt = 0; attempt < 28; attempt++) {
         ax = Math.cos(angle) * orbR;
         ay = Math.sin(angle) * orbR;
-        if (Math.hypot(ax - this.ship.x, ay - this.ship.y) > 95 && !placed.some((p) => Math.hypot(p.x - ax, p.y - ay) < 42)) {
+        if (Math.hypot(ax - this.ship.x, ay - this.ship.y) > 90 && !placed.some((p) => Math.hypot(p.x - ax, p.y - ay) < 34)) {
           break;
         }
-        angle += 0.57;
-        orbR = Math.min(BELT_R - 30, orbR + 14);
+        angle += 0.49;
+        orbR = Math.min(BELT_R - 24, orbR + 11);
       }
-      placed.push({ x: ax, y: ay, r: 16 });
-      const radius = tier === "gold" ? 15 : tier === "amethyst" || tier === "ruby" ? 14.5 : 13;
+      placed.push({ x: ax, y: ay, r: 15 });
+      const radius = tier === "gold" ? 15 : tier === "amethyst" || tier === "ruby" ? 14.5 : 11.5 + (i % 3) * 1.2;
       const maxHp = (tier === "amethyst" ? 3.8 : tier === "ruby" ? 3.3 : tier === "gold" ? 3.4 : tier === "sapphire" ? 2.7 : 2.1) * (1 + 0.1 * this.jumps);
       this.asteroids.push({
         id: this.nextEntityId++,
         x: ax,
         y: ay,
-        z: (r() - 0.5) * 6,
+        z: (r() - 0.5) * 10,
         orbitR: Math.hypot(ax, ay),
         orbitAngle: Math.atan2(ay, ax),
         orbitSpeed: (0.00045 + r() * 0.00055) * (r() < 0.5 ? 1 : -1),
@@ -603,9 +603,9 @@ export class AstroMinerSim {
     }
 
     const droneTargets = overdueTasks.length > 0
-      ? overdueTasks.slice(0, 3)
+      ? overdueTasks.slice(0, 4)
       : [{ title: `BELT PATROL ${this.sectorLoop}`, overdue: true, priority: "medium" as const, dueMin: -60 }];
-    const droneCount = Math.min(5, droneTargets.length + Math.floor(this.jumps / 2) + (this.sectorLoop > 1 ? 1 : 0));
+    const droneCount = Math.min(6, droneTargets.length + 1 + Math.floor(this.jumps / 2) + (this.sectorLoop > 1 ? 1 : 0));
     for (let i = 0; i < droneCount; i++) {
       const ang = (i / Math.max(1, droneCount)) * Math.PI * 2 + 0.9;
       const dist = 165 + i * 38;
