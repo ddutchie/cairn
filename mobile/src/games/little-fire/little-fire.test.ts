@@ -1130,9 +1130,16 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(peaks.length).toBeGreaterThan(20);
     for (const pk of peaks) {
       const r = Math.hypot(pk.x, pk.y);
-      expect(r).toBeGreaterThanOrEqual(1180);
-      expect(r).toBeLessThanOrEqual(1420);
+      expect(r).toBeGreaterThanOrEqual(1360);
+      expect(r).toBeLessThanOrEqual(1640);
       expect(pk.z).toBe(-4);
+    }
+    // Even the widest spire skirt must stay clear of the playable ring
+    const peakMeshes = (renInt as unknown as { horizonMeshes: { rad: number }[] }).horizonMeshes;
+    for (const pk of peaks) {
+      const full = pk as unknown as { x: number; y: number; scale: number; variant: number };
+      const innerEdge = Math.hypot(full.x, full.y) - peakMeshes[full.variant].rad * full.scale;
+      expect(innerEdge).toBeGreaterThan(1000);
     }
     const settledCam = renInt.lastCam;
     const ahead = peaks.some((pk) => {

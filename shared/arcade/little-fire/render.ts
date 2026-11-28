@@ -507,7 +507,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.z += (cozyTz - target.z) * u;
     }
 
-    const farPlane = this.cozyBlend > 0.05 ? 1650 : this.fb.gpuOnly ? 1500 : 1350;
+    const farPlane = this.cozyBlend > 0.05 ? 2200 : this.fb.gpuOnly ? 2000 : 2000;
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
   }
 
@@ -1273,8 +1273,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const shoulderStyle = { c: "#485360", top: "#cedae4", topAt: 0.62, vary: 0.08 };
       this.horizonMeshes = Array.from({ length: 4 }, (_, i) => {
         const lp = new LowPoly(rand, true);
-        const mainH = 145 + i * 22;
-        const mainR = 115 + (i % 2) * 28;
+        // Slim distant spires: narrow footprint so skirts never spill into the
+        // playable ring, tall snow-capped tops to read over the treetops.
+        const mainH = 190 + i * 25;
+        const mainR = 70 + (i % 2) * 18;
         lp.column(0, 0, 0, mainR, 6, mainH, 5, stoneSnow, { jitter: 0.16, lean: [(rand() - 0.5) * 18, (rand() - 0.5) * 18] });
         const sx = (i % 2 === 0 ? 1 : -1) * (mainR * 0.62);
         const sy = (rand() - 0.5) * 45;
@@ -1292,11 +1294,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const count = 32;
       for (let i = 0; i < count; i++) {
         const ang = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.12;
-        // Decor-only backdrop ring fully outside the playable world: even the widest
-        // peak base (mainR ~143 x scale ~1.4 ~= 200) stays clear of WORLD_R = 1000,
-        // so the hero can never walk into them. Their tall snow-capped tops read
-        // above the treetops from the low fireside camera.
-        const r = 1220 + rand() * 160;
+        // Far decor-only backdrop: worst-case inner skirt edge (~88 x 1.6 ~= 141)
+        // stays hundreds of units clear of WORLD_R = 1000, so the hero can never
+        // reach or clip through them.
+        const r = 1400 + rand() * 200;
         const px = Math.cos(ang) * r;
         const py = Math.sin(ang) * r;
         // Part the mountain range around the river canyon exits
@@ -1306,7 +1307,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           y: py,
           z: -4,
           yaw: rand() * Math.PI * 2,
-          scale: 0.85 + rand() * 0.55,
+          scale: 1.0 + rand() * 0.6,
           variant: Math.floor(rand() * 4),
         });
       }
@@ -1315,8 +1316,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const prevFogStart = fb.fogStart;
     const prevFogEnd = fb.fogEnd;
     // Soft aerial perspective so distant snow-capped peaks stay readable above the treetops
-    fb.fogStart = 640;
-    fb.fogEnd = 2250;
+    fb.fogStart = 700;
+    fb.fogEnd = 2600;
     for (const pk of this.horizonPeaks) {
       const mesh = this.horizonMeshes[pk.variant];
       if (fb.sphereHidden(cam, pk.x, pk.y, pk.z + mesh.cz * pk.scale, mesh.rad * pk.scale)) continue;
