@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { Framebuffer3D, makeCam3D, meshFromModel, type Mesh3D } from "@cairn/shared/arcade/pixel/raster3d";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
-import { foeModel, getForestMeshes, heroModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "@cairn/shared/arcade/little-fire/models";
+import { foeModel, getForestMeshes, getMountainRanges, heroModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "@cairn/shared/arcade/little-fire/models";
 import { getFlora } from "@cairn/shared/arcade/little-fire/flora";
 
 function crcTable(): Uint32Array {
@@ -59,9 +59,9 @@ function encodePng(w: number, h: number, rgba: Uint8Array): Uint8Array {
 }
 
 const RIG = {
-  ambientR: 0.62, ambientG: 0.62, ambientB: 0.66,
+  ambientR: 0.45, ambientG: 0.45, ambientB: 0.48,
   sunDirX: 0.45, sunDirY: 0.35, sunDirZ: 0.82,
-  sunR: 1.05, sunG: 1.0, sunB: 0.95, points: [],
+  sunR: 0.9, sunG: 0.88, sunB: 0.85, points: [],
 };
 
 function renderMesh(mesh: Mesh3D, yaw: number, W: number, H: number): Uint8Array {
@@ -117,6 +117,8 @@ if (mode === "foes") {
   jobs.push({ label: "crag", mesh: forest.amberCrag });
   jobs.push({ label: "ruin", mesh: forest.ruinPillar });
   jobs.push({ label: "runestone", mesh: forest.runestone });
+} else if (mode === "ranges") {
+  getMountainRanges().forEach((mesh, i) => jobs.push({ label: `range${i}`, mesh }));
 } else {
   const classes: HeroClass[] = ["range", "magic", "melee"];
   for (const cls of classes) {

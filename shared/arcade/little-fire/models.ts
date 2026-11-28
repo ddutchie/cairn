@@ -9,7 +9,7 @@
  */
 
 import { lerpHex } from "../pixel/kinds";
-import { LowPoly } from "../pixel/lowpoly";
+import { LowPoly, type FaceStyle } from "../pixel/lowpoly";
 import { makeModel, type Model } from "../pixel/models";
 import { meshFromModel, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32 } from "../pixel/terrain";
@@ -395,10 +395,9 @@ export function penguinModel(): Model {
 let cachedRanges: Mesh3D[] | null = null;
 
 /**
- * Distant alpine ranges (ridgeline along local X, ~760 wide): overlapping
- * faceted peaks of varying height with snow tops over rocky bases, stitched
- * by a foothill plinth and shoulder masses so each reads as one continuous
- * range from afar instead of lone pyramids.
+ * Distant alpine ranges (ridgeline along local X, ~700 wide): overlapping
+ * faceted peaks stitched by high saddles and a foothill mass, with broad
+ * snowfields rather than glints, so each reads as one continuous range.
  */
 export function getMountainRanges(): Mesh3D[] {
   if (cachedRanges) return cachedRanges;
@@ -406,35 +405,59 @@ export function getMountainRanges(): Mesh3D[] {
     const rand = mulberry32(seed);
     const lp = new LowPoly(rand, true);
     const r = (a: number, b: number) => a + rand() * (b - a);
-    // Continuous foothill plinth so the peaks never read as separate pyramids.
-    for (let i = 0; i < 8; i++) {
-      const x = -350 + i * 100 + (rand() - 0.5) * 40;
-      lp.column(x, (rand() - 0.5) * 50, -14, r(85, 105), r(70, 90), 36, 6, { c: "#47525f", vary: 0.08 }, { jitter: 0.14 });
+    const rock: FaceStyle = { c: "#3f4a58", vary: 0.09 };
+    // Foothill mass tucked under the ridgeline (inset ends, sunk base).
+    for (let i = 0; i < 7; i++) {
+      const x = -270 + i * 90 + (rand() - 0.5) * 30;
+      lp.column(x, (rand() - 0.5) * 44, -20, r(72, 88), r(58, 74), r(48, 62), 6, rock, { jitter: 0.14 });
     }
-    // Ridgeline: 6 peaks, tallest near the middle, heights 150–260.
+    // Ridgeline: 6 overlapping rock spires, tallest near the middle, each
+    // wearing a separate snowcap section (explicit geometry, not a normal
+    // trick, so snow sits exactly on the summits from every angle).
     const n = 6;
+    const xs: number[] = [];
+    const hs: number[] = [];
     for (let i = 0; i < n; i++) {
-      const x = -315 + (i / (n - 1)) * 630 + (rand() - 0.5) * 70;
+      const x = -275 + (i / (n - 1)) * 550 + (rand() - 0.5) * 24;
       const crown = 1 - Math.abs(i - (n - 1) / 2) / ((n - 1) / 2);
-      const h = 150 + crown * 70 + rand() * 40;
-      const base = 58 + rand() * 30;
-      const snowAt = 0.62 - crown * 0.14;
+      const h = 165 + crown * 65 + rand() * 30;
+      const y = (rand() - 0.5) * 36;
+      const base = 80 + rand() * 24;
+      const tip = 14 + rand() * 8;
+      const lean: [number, number] = [(rand() - 0.5) * 18, (rand() - 0.5) * 12];
+      xs.push(x);
+      hs.push(h);
+      lp.column(x, y, 0, base, tip, h, 6, { c: "#3f4a58", vary: 0.09 }, { jitter: 0.12, lean });
+      const z0 = h * r(0.6, 0.68) - 8;
+      const rockRAt = (z: number): number => base + (tip - base) * (z / h);
+      const cx = x + (lean[0] * z0) / h, cy = y + (lean[1] * z0) / h;
+      const capH = h + 4 - z0;
       lp.column(
-        x,
-        (rand() - 0.5) * 60,
-        0,
-        base,
-        base * r(0.08, 0.2),
-        h,
+        cx,
+        cy,
+        z0,
+        rockRAt(z0) * 1.15,
+        tip * 1.25,
+        capH,
         6,
-        { c: "#525e6e", top: "#e2ebf3", topAt: snowAt, vary: 0.09 },
-        { jitter: 0.16, lean: [(rand() - 0.5) * 22, (rand() - 0.5) * 14] },
+        { c: "#e9eff7", vary: 0.06 },
+        { jitter: 0.08, lean: [(lean[0] * capH) / h, (lean[1] * capH) / h] },
       );
     }
-    // Squat shoulder masses between peaks to merge the silhouettes.
+    // High rock saddles between neighbours so the skyline never drops to the base.
     for (let i = 0; i < n - 1; i++) {
-      const x = -315 + ((i + 0.5) / (n - 1)) * 630 + (rand() - 0.5) * 40;
-      lp.column(x, (rand() - 0.5) * 50, 0, r(55, 80), r(20, 34), r(60, 105), 5, { c: "#47525f", top: "#c9d6e2", topAt: 0.66, vary: 0.09 }, { jitter: 0.16 });
+      const h = Math.min(hs[i], hs[i + 1]) * r(0.65, 0.75);
+      lp.column(
+        (xs[i] + xs[i + 1]) / 2,
+        (rand() - 0.5) * 30,
+        0,
+        r(62, 76),
+        r(28, 40),
+        h,
+        6,
+        { c: "#3f4a58", vary: 0.09 },
+        { jitter: 0.12 },
+      );
     }
     return lp.build();
   });
