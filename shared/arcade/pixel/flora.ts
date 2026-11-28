@@ -82,20 +82,18 @@ function willow(rand: () => number, flat: boolean): Mesh3D {
   const lp = new LowPoly(rand, flat);
   const r = (a: number, b: number) => a + rand() * (b - a);
   let p: [number, number, number] = [0, 0, -1];
+  // Start each section a few units back inside the previous tapered tube, so
+  // the open rings hide inside one continuous trunk instead of gapping at bends.
+  let start: [number, number, number] = [0, 0, -1];
   let rad = 3.6;
-  // Knuckle joint seals the open tube ends where the trunk bends (cap:false
-  // segments leave wedge gaps on the outside of a bend). Only the middle bend
-  // needs one: the base is buried and the top hides under the canopy.
-  let knuckle: { p: [number, number, number]; r: number } | null = null;
   for (let k = 0; k < 3; k++) {
     const q: [number, number, number] = [p[0] + r(-3, 3), p[1] + r(-3, 3), p[2] + r(8, 10)];
-    lp.seg(p, q, rad, rad * 0.78, 5, BARK_GREY, { cap: false });
-    if (k === 0) knuckle = { p: [q[0], q[1], q[2]], r: rad * 0.78 };
+    lp.seg(start, q, rad, rad * 0.78, 5, BARK_GREY, { cap: false });
+    const dx = q[0] - start[0], dy = q[1] - start[1], dz = q[2] - start[2];
+    const len = Math.hypot(dx, dy, dz) || 1;
+    start = [q[0] - (dx / len) * 3, q[1] - (dy / len) * 3, q[2] - (dz / len) * 3];
     p = q;
     rad *= 0.78;
-  }
-  if (knuckle) {
-    lp.blob(knuckle.p[0], knuckle.p[1], knuckle.p[2], knuckle.r * 1.18, knuckle.r * 1.18, knuckle.r * 1.05, BARK_GREY, 0, 0.15);
   }
   const leaf: FaceStyle = { c: "#4f6b34", top: "#7d9a4a", topAt: 0.4, vary: 0.09 };
   const strand: FaceStyle = { c: "#5f7d3c", vary: 0.12 };
