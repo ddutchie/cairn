@@ -28,8 +28,8 @@ Most of Workstreams A and B are **shipped** (exceeding the original plan with ex
 
 ## Remaining / Next Expansions
 
-### 1. Wayfinder Seamless 3D Ocean Sailing → Island Dive
-- See `docs/plans/gpu-world-scale.md` for rendering the open sea itself in 3D via `PortRenderer` (animated waves, 3D schooner, islands rising on the horizon, continuous camera dive onto island beaches).
+### 1. Wayfinder Seamless 3D Ocean Sailing → Island Dive (Dropped — see `docs/plans/gpu-world-scale.md` §4)
+- A side-by-side harness experiment showed the 2D sea already reads better than a 3D conversion of the same top-down view. The 2D sea stays; only a landing-only dive transition would be worth revisiting.
 
 ---
 
