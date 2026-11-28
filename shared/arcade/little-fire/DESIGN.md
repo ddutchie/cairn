@@ -6,20 +6,22 @@
 You start in a mossy forest clearing beside a crackling campfire pit and your tent. Choose one of three hero classes:
 - **Range (`RANGER` · Oak Bow):** Fast long-range arrows (`range: 135`, `cooldown: 16`, `speed: 2.15`) for kiting night waves. Trees must still be chopped at close range.
 - **Magic (`MYSTIC` · Teal Staff):** Arcane bursts with teal diamond particles and splash damage (`range: 112`, `splash: 36`, `damage: 18`) against grouped waves. Trees must be chopped at close range.
-- **Melee (`WARDEN` · Hearth Axe):** High-damage wide axe cleave (`range: 48`, `damage: 34`), 1.8× tree-chopping power, `120` max HP, 25% incoming damage armor, and `+4 HP` sustain per kill.
+- **Melee (`WARDEN` · Hearth Axe):** Wide forward axe cleave (`range: 48`, `damage: 26`), 1.8× tree-chopping power, `120` max HP, 25% incoming damage armor, and `+4 HP` sustain per kill.
 
 ## The Core Loop
 1. **Lit Campfire Start:** Dawn of Day 1 begins with a live campfire (`fire.lit = true`, `fuel = FIRE_START`) so fuel burns steadily from frame 1. Gather wood to keep it blazing through night waves.
 2. **Day (56% of the 90-second cycle) & Dusk (10%):**
    - Chop down faceted low-poly oak and birch trees at close range to collect firewood logs.
    - **Multi-Day Tree Regrowth (`TREE_RESPAWN_DAYS = 3`):** Outer-wood trips become essential from Day 2 onward.
-   - **Portable Camp Torches (`2` wood, max `4`, lasts `2` nights):** Plant torches along river approaches or deep trails to illuminate dark zones and zap approaching night foes.
-   - **Seeded River, Project Bridges & Wanderer Camps:** Your workspace projects deterministically seed the winding river, 2–4 arched bridges named after active projects, split-rail roadside fences, and the 4 outer biome camps carrying workspace note lore (`noteTitle`):
+   - **Portable Camp Torches (`2` wood, max `4`, lasts `2` nights, placed outside camp):** Plant torches along river approaches or deep trails to illuminate dark zones and chip approaching night foes.
+   - **Campfire Penguins:** Friendly penguins waddle and swim up from the river to cozy up beside the fire pit, warming their flippers and occasionally sneaking off with a glowing ember (`-3` fuel, never extinguishing a low fire). Walk up to an ember thief to playfully shoo it and reclaim the ember (`+3` fuel, `+25` score).
+   - **Seeded River, Project Bridges & Wanderer Camps:** Your workspace projects deterministically seed the winding river, 2–4 arched bridges named after active projects, split-rail roadside fences, daytime outer-rim events (from Day 2+), Bram the nomadic Rim Peddler, and the 4 outer biome camps carrying workspace note lore (`noteTitle`):
      - **Gloomstone Cavern (`TORIN · CAVERN SMITH`):** Weapon & Chop upgrades.
      - **Amber Crags (`LYRA · CRAG WAYFARER`):** Trail Boots & HP upgrades.
      - **Ancient Stone Ruins (`ORIN · RUIN KEEPER`):** Pitch Resin fire longevity upgrades.
      - **Peat Hollow (`VELA · HOLLOW MYSTIC`):** Orbiting Ember Wisp guardians.
 3. **Night (34% of the cycle):**
-   - Waves of Shadow Imps, Forest Stalkers, and Task Brutes steer around terrain obstacles and route over bridges to extinguish the campfire or strike the hero.
+   - Raiding packs of **Shadow Imps** (pack flankers), **Forest Stalkers** (hero-hunting wolves with a lunging pounce), **Dusk Bats** (flying enemies from Night 2+ that cross the river unimpeded and swoop low to strike), and **Task Brutes** (high-poise fire siege tanks) spread around terrain obstacles and route cleanly across bridges to extinguish the campfire or strike the hero.
+   - **Cinder Titan Boss (Night 3+):** Arrives with flanking imps, resists passive camp turrets (`50%`) and knockback, surges forward with **Cinder Charge** if kited from range, gains super-armor during its telegraphed **Ground Slam** (knocking the hero flat for 1s if not dodged), and enrages below 50% HP.
 4. **Dawn & Progression:**
    - Surviving until dawn banishes remaining foes, restores `+35 HP`, ticks down portable torch lifetimes, and awards `150 × nightsSurvived + fire.fuel` points (`SURVIVE_NIGHTS = 5` victory milestone + endless score).

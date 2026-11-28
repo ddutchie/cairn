@@ -583,7 +583,11 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.step();
     expect(sim.drops).toHaveLength(0);
 
-    // Daytime edge event spawns at cycleTick 650 and claiming grants boon + craft boost (even breaking max cap)
+    // Daytime edge events stay quiet on Day 1 (avoiding early snowball) and spawn at cycleTick 650 from Day 2+
+    sim.cycleTick = 649;
+    sim.step();
+    expect(sim.edgeEvent).toBeNull();
+    sim.day = 2;
     sim.cycleTick = 649;
     sim.step();
     expect(sim.edgeEvent).not.toBeNull();
@@ -831,5 +835,240 @@ describe("little-fire weather pick (slice 15)", () => {
     const brute = sim.enemies.find((e) => e.id === 777)!;
     expect(brute).toBeDefined();
     expect(Math.hypot(brute.x - sim.fire.x, brute.y - sim.fire.y)).toBeLessThan(35);
+  });
+
+  it("ensures the Night 3 Cinder Titan survives upgraded hero + turrets long enough to execute a Ground Slam across all 3 classes", () => {
+    for (const cls of ["range", "magic", "melee"] as const) {
+      const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+      sim.startGame(cls);
+      sim.day = 3;
+      sim.upgrades = { power: 2, boots: 1, hearth: 1, wisp: 2 };
+      sim.boons = { meteor: 1, waystone: 0, heartwood: 0, lantern: 0 };
+      sim.syncUpgradeStats();
+      sim.fire.fuel = sim.fire.maxFuel;
+
+      // Plant 2 torches on the clearing perimeter
+      sim.torches.push(
+        { id: 9001, x: 95, y: 0, z: 0, nightsLeft: 2, cd: 0 },
+        { id: 9002, x: -95, y: 0, z: 0, nightsLeft: 2, cd: 0 },
+      );
+
+      // Spawn the boss at a clear approach position on the near side of the river
+      const boss = sim.spawnBoss();
+      boss.x = 0;
+      boss.y = -sim.riverSide * 190;
+      boss.z = sim.surfaceZ(boss.x, boss.y);
+
+      // Place hero defending the campfire (melee steps forward to engage, ranged/magic stands near camp)
+      sim.hero.x = 0;
+      sim.hero.y = cls === "melee" ? -sim.riverSide * 85 : -sim.riverSide * 38;
+      sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
+
+      let slamStarted = false;
+      let slamFired = false;
+      for (let tick = 0; tick < 600 && boss.hp > 0; tick++) {
+        sim.fire.fuel = sim.fire.maxFuel;
+        sim.hero.hp = sim.hero.maxHp;
+        sim.step();
+        if ((boss.slamWindup ?? 0) > 0) slamStarted = true;
+        if (sim.shockwaves.length > 0) slamFired = true;
+      }
+
+      expect(slamStarted, `${cls} should see Titan wind up a Ground Slam`).toBe(true);
+      expect(slamFired, `${cls} should see Titan complete a Ground Slam shockwave`).toBe(true);
+    }
+  });
+
+  it("gives the Titan windup super-armor, knockback immunity, Cinder Charge when kited, and Phase 2 enrage", () => {
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("range");
+    sim.day = 3;
+    const boss = sim.spawnBoss();
+    const internal = sim as unknown as {
+      damageEnemy(e: typeof boss, dmg: number, kx: number, ky: number, fromHero?: boolean, fromTurret?: boolean): void;
+    };
+
+    // Turret damage is halved on bosses
+    const hp0 = boss.hp;
+    internal.damageEnemy(boss, 20, 1, 0, false, true);
+    expect(hp0 - boss.hp).toBe(10);
+
+    // During slam windup: super-armor reduces damage to 55% and knockback is ignored
+    boss.slamWindup = 44;
+    const bx = boss.x, by = boss.y, hpBeforeWindup = boss.hp;
+    internal.damageEnemy(boss, 20, 1, 0, true, false);
+    expect(hpBeforeWindup - boss.hp).toBe(11);
+    expect(boss.x).toBe(bx);
+    expect(boss.y).toBe(by);
+
+    // Poking from afar triggers Cinder Charge gap-closer
+    boss.slamWindup = 0;
+    boss.chargeCd = 0;
+    boss.x = sim.hero.x;
+    boss.y = sim.hero.y + 110;
+    for (let k = 0; k < 3; k++) internal.damageEnemy(boss, 10, 0, 1, true, false);
+    sim.step();
+    expect(boss.chargeTimer).toBeGreaterThan(0);
+
+    // Dropping below 50% HP triggers Phase 2 Enrage
+    expect(boss.enraged).toBe(false);
+    internal.damageEnemy(boss, Math.ceil(boss.maxHp * 0.55), 0, 1, true, false);
+    expect(boss.enraged).toBe(true);
+  });
+
+  it("differentiates enemy AI archetypes (Stalker hunt/lunge, Brute fire-focus, separation, and bridge crossing)", () => {
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("range");
+    sim.day = 3;
+
+    // Stalker actively hunts hero from 80 units away and lunges
+    sim.hero.x = 120;
+    sim.hero.y = 0;
+    const stalker = sim.spawnWaveEnemy("stalker");
+    stalker.x = 40;
+    stalker.y = 0;
+    stalker.lungeCd = 0;
+    sim.step();
+    expect(stalker.lungeTimer).toBeGreaterThan(0);
+    expect(stalker.x).toBeGreaterThan(40); // moved east toward hero, not west toward fire
+
+    // Brute ignores hero 65 units away and marches straight toward campfire
+    sim.enemies = [];
+    const brute = sim.spawnWaveEnemy("brute");
+    brute.x = 60;
+    brute.y = 0;
+    const beforeFireD = Math.hypot(brute.x, brute.y);
+    for (let i = 0; i < 15; i++) sim.step();
+    expect(Math.hypot(brute.x, brute.y)).toBeLessThan(beforeFireD);
+
+    // Pairwise separation pushes overlapping imps apart
+    sim.enemies = [];
+    const impA = sim.spawnWaveEnemy("imp");
+    const impB = sim.spawnWaveEnemy("imp");
+    impA.x = -80; impA.y = -80;
+    impB.x = -80; impB.y = -80;
+    for (let i = 0; i < 12; i++) sim.step();
+    expect(Math.hypot(impA.x - impB.x, impA.y - impB.y)).toBeGreaterThan(2);
+
+    // River crossing: enemy placed across the river crosses a bridge cleanly toward camp
+    sim.enemies = [];
+    sim.hero.x = 300;
+    sim.hero.y = 300;
+    const br = sim.bridges[0];
+    const walker = sim.spawnWaveEnemy("stalker");
+    walker.x = br.x + 12;
+    walker.y = br.y + sim.riverSide * (br.halfLen + 35);
+    for (let i = 0; i < 240; i++) {
+      sim.fire.fuel = 100;
+      sim.step();
+    }
+    // Should now be on the camp side of the river (same sign as 0 relative to riverCenterY)
+    const onCampSide = (walker.y - sim.riverCenterY(walker.x)) * sim.riverSide < 0;
+    expect(onCampSide).toBe(true);
+  });
+
+  it("spawns flying Dusk Bats that cross water unimpeded, swoop low to attack, and render cleanly", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const ren = new LittleFireRenderer(backend, sim);
+    sim.startGame("melee");
+    sim.day = 2;
+
+    const bat = sim.spawnWaveEnemy("bat");
+    expect(bat.flying).toBe(true);
+    expect(bat.altitude).toBeGreaterThanOrEqual(15);
+
+    // Place bat right over the river channel: flying enemies cross water freely
+    const riverX = 0;
+    const riverY = sim.riverCenterY(riverX);
+    bat.x = riverX;
+    bat.y = riverY;
+    const distBefore = Math.hypot(bat.x - sim.hero.x, bat.y - sim.hero.y);
+    for (let i = 0; i < 15; i++) sim.step();
+    expect(Math.hypot(bat.x - sim.hero.x, bat.y - sim.hero.y)).toBeLessThan(distBefore);
+    expect(ren.draw()).toBe(1);
+
+    // When close to hero, bat dives low and Melee Warden can cleave it during its swoop
+    bat.x = sim.hero.x;
+    bat.y = sim.hero.y + 46;
+    bat.altitude = 18;
+    bat.attackCd = 0;
+    bat.swoopPhase = "cruise";
+    const hpBefore = bat.hp;
+    let minAlt = bat.altitude;
+    for (let i = 0; i < 20 && bat.hp > 0; i++) {
+      sim.step();
+      minAlt = Math.min(minAlt, bat.altitude ?? 18);
+    }
+    expect(minAlt).toBeLessThanOrEqual(10);
+    expect(bat.hp).toBeLessThan(hpBefore);
+  });
+
+  it("invites cozy campfire penguins that warm up, sometimes leave with an ember, can be shooed to recover it, and never take combat damage", () => {
+    const backend = makeNoopBackend();
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    const ren = new LittleFireRenderer(backend, sim);
+    sim.startGame("range");
+    sim.fire.fuel = 80;
+
+    // Spawn a penguin near camp and let it waddle into cozy state
+    const peng = sim.spawnPenguin();
+    peng.x = 38;
+    peng.y = 0;
+    peng.spotAngle = 0;
+    peng.spotDist = 26;
+    for (let i = 0; i < 40 && peng.state === "approach"; i++) sim.step();
+    expect(peng.state).toBe("cozy");
+    expect(ren.draw()).toBe(1);
+
+    // Auto-attack and wisps never target penguins
+    sim.upgrades.wisp = 2;
+    sim.hero.x = peng.x + 15;
+    sim.hero.y = peng.y;
+    sim.hero.attackCd = 0;
+    for (let i = 0; i < 20; i++) sim.step();
+    expect(sim.projectiles).toHaveLength(0);
+    expect(sim.penguins).toContain(peng);
+
+    // Force an ember thief departure and verify hero can playfully recover the ember
+    peng.state = "leave";
+    peng.carryingEmber = true;
+    peng.homeX = 220;
+    peng.homeY = 0;
+    sim.hero.x = 120;
+    sim.hero.y = 120;
+    sim.step();
+    expect(ren.draw()).toBe(2);
+
+    const fuelBefore = sim.fire.fuel;
+    const scoreBefore = sim.score;
+    sim.hero.x = peng.x + 8;
+    sim.hero.y = peng.y;
+    sim.step();
+    expect(peng.carryingEmber).toBe(false);
+    expect(sim.fire.fuel).toBeGreaterThan(fuelBefore);
+    expect(sim.score - scoreBefore).toBe(25);
+
+    // Penguins never walk through the campfire pit even when approaching/leaving across the opposite side
+    const crossPeng = sim.spawnPenguin();
+    crossPeng.x = -45;
+    crossPeng.y = 0;
+    crossPeng.spotAngle = 0;
+    crossPeng.spotDist = 26;
+    crossPeng.homeX = -140;
+    crossPeng.homeY = 0;
+    let minFireDist = Infinity;
+    for (let i = 0; i < 160 && crossPeng.state === "approach"; i++) {
+      sim.step();
+      minFireDist = Math.min(minFireDist, Math.hypot(crossPeng.x - sim.fire.x, crossPeng.y - sim.fire.y));
+    }
+    expect(crossPeng.state).toBe("cozy");
+    expect(minFireDist).toBeGreaterThanOrEqual(17.9);
+    crossPeng.state = "leave";
+    for (let i = 0; i < 180 && sim.penguins.includes(crossPeng); i++) {
+      sim.step();
+      minFireDist = Math.min(minFireDist, Math.hypot(crossPeng.x - sim.fire.x, crossPeng.y - sim.fire.y));
+    }
+    expect(minFireDist).toBeGreaterThanOrEqual(17.9);
   });
 });

@@ -66,7 +66,7 @@ export const HERO_SPECS: Record<HeroClass, HeroSpec> = {
     cloak: "#8f3d24",
     range: 48,
     cooldown: 18,
-    damage: 34,
+    damage: 26,
     chopPower: 1.8,
     speed: 2.12,
   },
@@ -208,8 +208,8 @@ export function npcModel(role: NpcRole, accent: string): Model {
   return m;
 }
 
-/** Enemy kinds: shadow imp (fast), stalker (medium), task brute (armored/overdue), cinder titan (boss). */
-export type FoeKind = "imp" | "stalker" | "brute" | "titan";
+/** Enemy kinds: shadow imp (fast), stalker (hunter wolf), dusk bat (flying swooper), task brute (siege tank), cinder titan (boss). */
+export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat";
 
 const foeCache = new Map<FoeKind, Model>();
 
@@ -218,7 +218,34 @@ export function foeModel(kind: FoeKind): Model {
   if (hit) return hit;
 
   const m =
-    kind === "imp"
+    kind === "bat"
+      ? // Dusk bat (13x9x9), facing -Y: compact violet-charcoal body with wide scalloped wings & magenta eyes
+        makeModel(13, 9, 9, (x, y, z) => {
+          const dx = Math.abs(x - 6);
+          // Central body + pointed ears (x 5..7)
+          if (dx <= 1) {
+            if (z >= 2 && z <= 6 && y >= 2 && y <= 6) {
+              if (y === 2 && z === 5 && dx === 1) return "#ff4d9e"; // glowing eyes
+              if (y === 2 && z === 4 && dx === 0) return "#1c1328"; // snout
+              return (x + y + z) % 2 ? "#2c1e3e" : "#1e142c";
+            }
+            if (z === 7 && y === 3 && dx === 1) return "#4a2c63"; // pointed ears
+            return null;
+          }
+          // Wide bat wings (x 0..4 and x 8..12)
+          if (dx >= 2 && dx <= 6 && y >= 3 && y <= 6) {
+            const topZ = dx <= 4 ? 6 : 5;
+            const botZ = dx === 2 ? 3 : dx === 3 ? 2 : dx === 4 ? 3 : dx === 5 ? 2 : 3;
+            if (z >= botZ && z <= topZ) {
+              // Leading bone edge along y=3, z=topZ
+              if (y === 3 && z === topZ) return "#4a3066";
+              if (y === 6 && z === botZ) return null; // scalloped trailing edge
+              return (x + z) % 2 ? "#28193b" : "#3a2352";
+            }
+          }
+          return null;
+        })
+      : kind === "imp"
       ? makeModel(9, 9, 11, (x, y, z) => {
           const dx = Math.abs(x - 4), dy = Math.abs(y - 4);
           if (z < 2) return dx === 1 && dy <= 1 ? "#1a1228" : null;
@@ -299,6 +326,61 @@ export function foeModel(kind: FoeKind): Model {
 
   foeCache.set(kind, m);
   return m;
+}
+
+let cachedPenguin: Model | null = null;
+
+/**
+ * Friendly campfire penguin (9×9×13), facing -Y.
+ * Waddles in to cozy up by the hearth and sometimes leaves carrying a glowing ember.
+ */
+export function penguinModel(): Model {
+  if (cachedPenguin) return cachedPenguin;
+  cachedPenguin = makeModel(9, 9, 13, (x, y, z) => {
+    const dx = x - 4, dy = y - 4;
+    const adx = Math.abs(dx), ady = Math.abs(dy);
+
+    // Webbed orange feet
+    if (z < 2) {
+      if ((x === 2 || x === 3 || x === 5 || x === 6) && y >= 2 && y <= 5) {
+        return z === 0 ? "#e07020" : "#ff9436";
+      }
+      return null;
+    }
+
+    // Side flippers (classified separately in the penguin rig)
+    if (adx === 3 && y >= 3 && y <= 5 && z >= 3 && z <= 7) {
+      return z <= 4 ? "#2c3852" : "#1c2436";
+    }
+
+    // Little tail stub at back (+Y)
+    if (x === 4 && y === 7 && z >= 2 && z <= 3) return "#1c2436";
+
+    // Plump oval torso with crisp white belly on front (-Y)
+    if (z < 9) {
+      if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
+      if (y <= 3 && adx <= 1) return z === 2 ? "#d7e2ec" : "#f0f5fa";
+      if (y === 2 && adx === 2 && z >= 3 && z <= 7) return "#dce6f0";
+      return (x + y + z) % 2 ? "#253047" : "#1a2233";
+    }
+
+    // Orange beak sticking forward at -Y
+    if (x === 4 && y <= 1 && z === 10) return y === 0 ? "#ffb347" : "#ff8c32";
+
+    // Rounded head + bright eyes + white cheeks
+    if (z <= 11) {
+      if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
+      if (z === 11 && y === 2 && adx === 1) return "#0b0f18"; // eyes
+      if (z === 10 && y === 2 && adx <= 1) return "#eef4fa"; // bright face/cheeks
+      if (z === 10 && y === 3 && adx === 2) return "#dde7f0";
+      return (x + z) % 2 ? "#242e44" : "#1a2233";
+    }
+
+    // Crown top
+    if (z === 12 && adx <= 1 && ady <= 1) return "#242e44";
+    return null;
+  });
+  return cachedPenguin;
 }
 
 /** Dropped firewood log pickup. */

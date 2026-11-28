@@ -55,6 +55,11 @@ export const TORCH_COST = 2;
 export const MAX_TORCHES = 4;
 /** Surviving 5 nights marks a full victory milestone (play continues for high score). */
 export const SURVIVE_NIGHTS = 5;
+/** Cinder Titan Ground Slam timing (shared by sim and renderer telegraph/pose). */
+export const TITAN_SLAM_WINDUP = 44;
+export const TITAN_SLAM_RECOVER = 28;
+/** Max friendly penguins visiting the campfire at once. */
+export const MAX_PENGUINS = 3;
 
 export type LittleFireState = "title" | "play" | "over";
 export type DayPhase = "day" | "dusk" | "night";
@@ -219,9 +224,46 @@ export interface Enemy {
   slamWindup?: number;
   slamRecover?: number;
   slamRadius?: number;
+  /** Boss Cinder Charge gap-closer when kited from afar + Phase 2 enrage (<50% HP). */
+  chargeTimer?: number;
+  chargeCd?: number;
+  kitedTicks?: number;
+  enraged?: boolean;
+  /** Ticks remaining to prioritize the hero after taking direct hero damage. */
+  aggroTimer?: number;
+  /** Stalker hunter-lunge state. */
+  lungeTimer?: number;
+  lungeCd?: number;
+  /** Imp flank offset sign so packs wrap around instead of single-file stacking. */
+  flankSign?: 1 | -1;
+  /** Flying enemy state (Dusk Bat): ignores river/rocks and swoops down to strike. */
+  flying?: boolean;
+  altitude?: number;
+  swoopPhase?: "cruise" | "dive" | "climb";
+  swoopTimer?: number;
   steerDir?: 1 | -1;
   steerTimer?: number;
   stuckTicks?: number;
+}
+
+export type PenguinState = "approach" | "cozy" | "leave";
+
+/** Friendly campfire visitor that waddles in to warm up and sometimes leaves with a glowing ember. */
+export interface Penguin {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  state: PenguinState;
+  spotAngle: number;
+  spotDist: number;
+  cozyTimer: number;
+  carryingEmber: boolean;
+  waddlePhase: number;
+  hopTimer: number;
+  homeX: number;
+  homeY: number;
 }
 
 export interface Shockwave {
@@ -245,7 +287,7 @@ export interface FoeDeath {
 }
 
 /** Heavier foes are pushed less (knockback ∝ 1/√mass, after cinderwatch's `hitMonster`). */
-export const FOE_MASS: Record<FoeKind, number> = { titan: 6.5, brute: 3.2, stalker: 1, imp: 0.55 };
+export const FOE_MASS: Record<FoeKind, number> = { titan: 25, brute: 6.0, stalker: 1, imp: 0.55, bat: 0.45 };
 
 export interface Projectile {
   id: number;
@@ -382,17 +424,17 @@ export class LittleFireSim {
 
   /** Upgrades traded for wood at scattered NPC camps. */
   upgrades = {
-    power: 0, // +32% attack & chop damage per tier (Smith in Gloomstone Cavern)
+    power: 0, // +22% attack & +28% chop damage per tier (Smith in Gloomstone Cavern)
     boots: 0, // +18% move speed & +25 max HP per tier (Wayfarer in Amber Crags)
     hearth: 0, // +25 max fire fuel & -16% burn rate per tier (Hearthkeeper in Stone Ruins)
     wisp: 0, // Orbiting ember wisps around the campfire that zap foes (Mystic in Peat Hollow)
   };
   /** Daytime map-edge relic boons that permanently reinforce the hero & camp. */
   boons = {
-    meteor: 0, // +18% attack & chop damage per stack
+    meteor: 0, // +12% attack & chop damage per stack
     waystone: 0, // +10% move speed, +2 carry capacity, +10 max HP per stack
     heartwood: 0, // +15 max fire fuel, -12% NPC wood-stack decay per stack
-    lantern: 0, // +20% torch/wisp damage & faster wisp cadence
+    lantern: 0, // +15% torch/wisp damage & faster wisp cadence
   };
   private wispCd = 0;
 
@@ -446,10 +488,12 @@ export class LittleFireSim {
   fences: FencePost[] = [];
   drops: WoodDrop[] = [];
   enemies: Enemy[] = [];
+  penguins: Penguin[] = [];
   shockwaves: Shockwave[] = [];
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+  private penguinSpawnCd = 180;
   /** Gameplay clock: stops during hitstop and on skipped slow-motion ticks, so rig poses and debris freeze with the action. */
   animT = 0;
   /** Bumped each time the world is (re)built: the title world and each run's world differ, so render caches key on it. */
@@ -672,6 +716,8 @@ export class LittleFireSim {
     this.fences = [];
     this.drops = [];
     this.enemies = [];
+    this.penguins = [];
+    this.penguinSpawnCd = 180;
     this.shockwaves = [];
     this.projectiles = [];
     this.particles = [];
@@ -1255,6 +1301,23 @@ export class LittleFireSim {
     this.fire.fuel = Math.min(this.fire.fuel, this.fire.maxFuel);
   }
 
+  /** Current scaled attack damage (single source of truth for combat and HUD/sheet). */
+  get heroAttackDamage(): number {
+    const spec = HERO_SPECS[this.heroClass];
+    return Math.round(spec.damage * (1 + this.upgrades.power * 0.22 + this.boons.meteor * 0.12));
+  }
+
+  /** Current scaled tree-chop damage (single source of truth for chopping and HUD/sheet). */
+  get heroChopDamage(): number {
+    const spec = HERO_SPECS[this.heroClass];
+    return Math.round(14 * spec.chopPower * (1 + this.upgrades.power * 0.28 + this.boons.meteor * 0.12));
+  }
+
+  /** Current movement speed multiplier before dirt-path bonus. */
+  get heroSpeedMult(): number {
+    return 1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1;
+  }
+
   private pushDrop(d: WoodDrop): void {
     if (this.drops.length >= MAX_WOOD_DROPS) this.drops.shift();
     this.drops.push(d);
@@ -1364,7 +1427,7 @@ export class LittleFireSim {
       !this.nearbyRimNomad &&
       !this.nearbyEdgeEvent &&
       !this.canFeedFire &&
-      this.heroFireDist > 72 &&
+      this.heroFireDist > 92 &&
       this.canWalkTo(this.hero.x, this.hero.y)
     );
   }
@@ -1896,11 +1959,11 @@ export class LittleFireSim {
   performAction(aimX?: number, aimY?: number): boolean {
     if (this.state !== "play" || this.hero.attackCd > 0 || this.hero.knockdownTimer > 0) return false;
     const spec = HERO_SPECS[this.heroClass];
-    const dmgMult = 1 + this.upgrades.power * 0.32 + this.boons.meteor * 0.18;
-    const scaledDamage = Math.round(spec.damage * dmgMult);
+    const scaledDamage = this.heroAttackDamage;
 
     const target = this.findActionTarget();
     let tx = aimX, ty = aimY;
+    let aimEnemy: Enemy | null = target?.kind === "enemy" ? target.enemy : null;
     if (tx === undefined || ty === undefined) {
       if (target?.kind === "enemy") {
         tx = target.enemy.x;
@@ -1912,10 +1975,20 @@ export class LittleFireSim {
         tx = this.hero.x + Math.sin(this.hero.yaw) * 40;
         ty = this.hero.y + Math.cos(this.hero.yaw) * 40;
       }
+    } else {
+      // Find an enemy near the explicit aim point so 3D projectiles track flying altitude
+      let bestD = 26;
+      aimEnemy = null;
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        const d = Math.hypot(e.x - tx, e.y - ty);
+        if (d < bestD) { bestD = d; aimEnemy = e; }
+      }
     }
 
     const dx = tx - this.hero.x, dy = ty - this.hero.y;
     const dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist, uy = dy / dist;
     this.hero.yaw = Math.atan2(dx, dy);
     this.hero.attackCd = spec.cooldown;
     this.hero.swingTimer = 12;
@@ -1936,37 +2009,46 @@ export class LittleFireSim {
 
     if (this.heroClass === "melee") {
       this.events.push("attack");
-      const cleaveR = spec.range + 10;
+      const cleaveR = spec.range + 4;
       let hitAny = false;
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
-        const ed = Math.hypot(e.x - this.hero.x, e.y - this.hero.y);
+        if (e.flying && (e.altitude ?? 0) > 14) continue;
+        const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
+        const ed = Math.hypot(ex, ey);
         if (ed <= cleaveR) {
-          this.damageEnemy(e, scaledDamage, (e.x - this.hero.x) / (ed || 1), (e.y - this.hero.y) / (ed || 1));
-          hitAny = true;
+          // Wide forward cleave arc (~195°) plus point-blank ring so enemies right on top always connect
+          const dot = ed > 0.01 ? (ex * ux + ey * uy) / ed : 1;
+          if (ed <= 18 || dot >= -0.15) {
+            this.damageEnemy(e, scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
+            hitAny = true;
+          }
         }
       }
       if (!hitAny && nearTree && nearTree.d <= cleaveR + 8) {
         this.chopTree(nearTree.tr);
       }
-      this.spawnBurst(this.hero.x + (dx / dist) * 20, this.hero.y + (dy / dist) * 20, this.hero.z + 10, "#ff9e44", 7);
+      this.spawnBurst(this.hero.x + ux * 20, this.hero.y + uy * 20, this.hero.z + 10, "#ff9e44", 7);
       return true;
     }
 
     this.events.push("attack");
     const speed = this.heroClass === "range" ? 6.2 : 4.8;
-    const ux = dx / dist, uy = dy / dist;
+    const startZ = this.hero.z + 11;
+    const targetZ = aimEnemy ? aimEnemy.z + (aimEnemy.flying ? 5 : 8) : startZ;
+    const travelTicks = Math.max(4, dist / speed);
+    const vz = aimEnemy ? clamp((targetZ - startZ) / travelTicks, -2.2, 2.2) : 0;
     this.projectiles.push({
       id: this.nextId++,
       cls: this.heroClass,
       x: this.hero.x + ux * 10,
       y: this.hero.y + uy * 10,
-      z: this.hero.z + 11,
+      z: startZ,
       vx: ux * speed,
       vy: uy * speed,
-      vz: 0,
+      vz,
       damage: scaledDamage,
-      splash: this.heroClass === "magic" ? 36 + this.upgrades.power * 6 : 0,
+      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 : 0,
       life: Math.ceil(spec.range / speed) + 8,
       color: spec.accent,
     });
@@ -1978,8 +2060,7 @@ export class LittleFireSim {
   }
 
   private chopTree(tr: TreeNode): void {
-    const spec = HERO_SPECS[this.heroClass];
-    const dmg = Math.round(14 * spec.chopPower * (1 + this.upgrades.power * 0.35 + this.boons.meteor * 0.18));
+    const dmg = this.heroChopDamage;
     tr.hp -= dmg;
     tr.shake = 10;
     this.hero.yaw = Math.atan2(tr.x - this.hero.x, tr.y - this.hero.y);
@@ -2018,14 +2099,53 @@ export class LittleFireSim {
     }
   }
 
-  private damageEnemy(e: Enemy, dmg: number, kx: number, ky: number): void {
-    e.hp -= dmg;
+  private damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, fromHero = true, fromTurret = false): void {
+    let finalDmg = dmg;
+    // Bosses resist passive camp turrets (wisps/torches) so the hero must fight them directly
+    if (e.isBoss && fromTurret) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
+    // Cinder Titan gains super-armor during Ground Slam windup so it completes its telegraph
+    if (e.kind === "titan" && (e.slamWindup ?? 0) > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.55));
+
+    e.hp -= finalDmg;
     e.hitFlash = 8;
-    const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
-    e.x += kx * kb;
-    e.y += ky * kb;
+
+    if (fromHero) {
+      e.aggroTimer = 150;
+      if (e.kind === "titan" && (e.slamWindup ?? 0) <= 0) {
+        const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
+        if (dHero > (e.slamRadius ?? 76)) {
+          e.kitedTicks = (e.kitedTicks ?? 0) + 18;
+        }
+      }
+    }
+
+    // Unstoppable boss states ignore knockback; regular ground knockback respects solid blockers
+    const unstoppable = e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || (e.chargeTimer ?? 0) > 0);
+    if (!unstoppable) {
+      const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
+      const nx = clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
+      const ny = clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
+      if (e.flying || !this.isEnemyBlocked(nx, ny)) {
+        e.x = nx;
+        e.y = ny;
+      } else if (!this.isEnemyBlocked(nx, e.y)) {
+        e.x = nx;
+      } else if (!this.isEnemyBlocked(e.x, ny)) {
+        e.y = ny;
+      }
+    }
+
     this.events.push("hit");
     this.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
+
+    // Phase 2 Enrage at <=50% HP
+    if (e.kind === "titan" && !e.enraged && e.hp > 0 && e.hp <= e.maxHp * 0.5) {
+      e.enraged = true;
+      e.slamCd = Math.min(e.slamCd ?? 0, 40);
+      this.spawnBurst(e.x, e.y, e.z + 14, "#ff5a2a", 16);
+      this.pops.push({ text: "TITAN ENRAGED!", color: "#ff5a2a", x: e.x, y: e.y, z: e.z + 44, life: 60 });
+      if (!this.calm) this.shake = Math.max(this.shake, 3.0);
+    }
 
     if (e.hp <= 0) {
       this.foesSlain++;
@@ -2039,19 +2159,20 @@ export class LittleFireSim {
         const others = this.enemies.some((o) => o !== e && o.hp > 0);
         if (this.phase === "night" && this.waveBudget <= 0 && !others) this.slowmo = 40;
       }
-      // Death style per kind: molten basalt explosion, stone dust, a dark splat, or a burst of embers.
+      // Death style per kind: molten basalt explosion, stone dust, violet burst, dark splat, or embers.
       if (e.kind === "titan") {
         this.spawnBurst(e.x, e.y, e.z + 10, "#ff7242", 22);
         this.spawnBurst(e.x, e.y, e.z + 6, "#8a8178", 12);
         this.addScorch(e.x, e.y, 30, 1400);
       } else if (e.kind === "brute") this.spawnBurst(e.x, e.y, e.z + 4, "#8a8178", 10);
+      else if (e.kind === "bat") this.spawnBurst(e.x, e.y, e.z + 8, "#c86dff", 10);
       else if (e.kind === "imp") this.spawnBurst(e.x, e.y, e.z + 8, "#ff8a3d", 10);
       else this.addScorch(e.x, e.y, 14, 900);
       if (this.heroClass === "magic") this.addScorch(e.x, e.y, 24);
       if (this.heroClass === "melee" && this.hero.hp < this.hero.maxHp) {
         this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 4);
       }
-      const pts = e.kind === "titan" ? 350 : e.kind === "brute" ? 120 : e.kind === "stalker" ? 70 : 40;
+      const pts = e.kind === "titan" ? 350 : e.kind === "brute" ? 120 : e.kind === "stalker" ? 70 : e.kind === "bat" ? 55 : 40;
       this.addScore(pts);
       this.events.push("kill");
       if (e.kind === "titan") {
@@ -2084,19 +2205,19 @@ export class LittleFireSim {
             id: this.nextId++,
             x: e.x + Math.cos(da) * 8,
             y: e.y + Math.sin(da) * 8,
-            z: e.z + 4,
+            z: this.surfaceZ(e.x + Math.cos(da) * 8, e.y + Math.sin(da) * 8) + 4,
             vx: Math.cos(da) * 1.4,
             vy: Math.sin(da) * 1.4,
             bob: k,
             ttl: WOOD_DROP_TTL,
           });
         }
-      } else if (e.kind === "brute" || this.rand() < 0.28) {
+      } else if (e.kind === "brute" || this.rand() < (e.kind === "bat" ? 0.22 : 0.28)) {
         this.pushDrop({
           id: this.nextId++,
           x: e.x,
           y: e.y,
-          z: e.z + 3,
+          z: this.surfaceZ(e.x, e.y) + 3,
           vx: (this.rand() - 0.5) * 1.2,
           vy: (this.rand() - 0.5) * 1.2,
           bob: 0,
@@ -2132,38 +2253,56 @@ export class LittleFireSim {
     }
   }
 
-  private spawnWaveEnemy(): void {
+  spawnWaveEnemy(forcedKind?: FoeKind, angleHint?: number): Enemy {
+    const roll = this.rand();
+    const kind: FoeKind =
+      forcedKind ??
+      (this.day >= 2 && roll < 0.20 + this.day * 0.04
+        ? "brute"
+        : this.day >= 2 && roll < 0.42 + this.day * 0.04
+          ? "bat"
+          : roll < 0.68 + this.day * 0.05
+            ? "stalker"
+            : "imp");
+    const flying = kind === "bat";
+
     let x = 0, y = 240;
     for (let tries = 0; tries < 12; tries++) {
-      const a = this.rand() * Math.PI * 2;
-      const r = 210 + this.rand() * 80;
+      const a = angleHint !== undefined ? angleHint + (this.rand() - 0.5) * 0.65 : this.rand() * Math.PI * 2;
+      const r = flying ? 225 + this.rand() * 65 : 210 + this.rand() * 80;
       x = Math.cos(a) * r;
       y = Math.sin(a) * r;
+      if (flying) break;
       if (this.isWater(x, y)) {
         y = this.riverCenterY(x) - this.riverSide * (this.riverHalfWidth(x) + 18);
       }
       if (!this.isEnemyBlocked(x, y)) break;
     }
-    const roll = this.rand();
-    const kind: FoeKind =
-      this.day >= 2 && roll < 0.22 + this.day * 0.05
-        ? "brute"
-        : roll < 0.55 + this.day * 0.06
-          ? "stalker"
-          : "imp";
 
-    const maxHp = kind === "brute" ? 72 + this.day * 14 : kind === "stalker" ? 38 + this.day * 8 : 22 + this.day * 4;
+    const maxHp =
+      kind === "brute"
+        ? 85 + this.day * 18
+        : kind === "stalker"
+          ? 42 + this.day * 9
+          : kind === "bat"
+            ? 26 + this.day * 5
+            : 24 + this.day * 5;
     const lateSpd = Math.max(0, this.day - 4) * 0.03;
-    const speed = (kind === "imp" ? 1.38 : kind === "stalker" ? 1.05 : 0.78) + lateSpd;
-    const damage = kind === "brute" ? 16 : kind === "stalker" ? 10 : 6;
+    const speed =
+      (kind === "bat" ? 1.48 : kind === "imp" ? 1.42 : kind === "stalker" ? 1.1 : 0.8) + lateSpd;
+    const dayDmgMult = 1 + (this.day - 1) * 0.1;
+    const baseDamage = kind === "brute" ? 16 : kind === "stalker" ? 10 : kind === "bat" ? 8 : 6;
+    const damage = Math.round(baseDamage * dayDmgMult);
 
     const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
-    this.enemies.push({
-      id: this.nextId++,
+    const id = this.nextId++;
+    const altitude = flying ? 18 : 0;
+    const foe: Enemy = {
+      id,
       kind,
       x,
       y,
-      z: this.surfaceZ(x, y),
+      z: this.surfaceZ(x, y) + altitude,
       vx: 0,
       vy: 0,
       yaw: Math.atan2(-x, -y),
@@ -2173,12 +2312,20 @@ export class LittleFireSim {
       damage,
       hitFlash: 0,
       attackCd: 0,
-      taskTitle: kind === "brute" || kind === "stalker" ? task?.title : undefined,
-      accent: task?.accent ?? "#ff4d6d",
-    });
+      taskTitle: kind === "brute" || kind === "stalker" || kind === "bat" ? task?.title : undefined,
+      accent: kind === "bat" ? "#c86dff" : (task?.accent ?? "#ff4d6d"),
+      flankSign: (id & 1) === 0 ? 1 : -1,
+      flying,
+      altitude,
+      swoopPhase: flying ? "cruise" : undefined,
+      swoopTimer: 0,
+      lungeCd: kind === "stalker" ? 45 : 0,
+    };
+    this.enemies.push(foe);
+    return foe;
   }
 
-  /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam & knockdown. */
+  /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam, Cinder Charge & knockdown. */
   spawnBoss(): Enemy {
     let x = 0, y = 250;
     for (let tries = 0; tries < 12; tries++) {
@@ -2191,8 +2338,9 @@ export class LittleFireSim {
       }
       if (!this.isEnemyBlocked(x, y)) break;
     }
-    const maxHp = 210 + this.day * 45;
-    const speed = 0.66 + Math.max(0, this.day - 4) * 0.025;
+    const maxHp = 420 + this.day * 85;
+    const speed = 0.82 + Math.max(0, this.day - 4) * 0.03;
+    const damage = Math.round(20 * (1 + (this.day - 1) * 0.08));
     const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
     const boss: Enemy = {
       id: this.nextId++,
@@ -2206,16 +2354,20 @@ export class LittleFireSim {
       hp: maxHp,
       maxHp,
       speed,
-      damage: 20,
+      damage,
       hitFlash: 0,
       attackCd: 0,
       taskTitle: task?.title,
       accent: "#ff5a2a",
       isBoss: true,
-      slamCd: 90,
+      slamCd: 35,
       slamWindup: 0,
       slamRecover: 0,
-      slamRadius: 68,
+      slamRadius: 76,
+      chargeTimer: 0,
+      chargeCd: 80,
+      kitedTicks: 0,
+      enraged: false,
     };
     this.enemies.push(boss);
     this.events.push("wave");
@@ -2524,6 +2676,7 @@ export class LittleFireSim {
     this.stepClock();
     this.stepHero();
     this.stepNpcsAndWisps();
+    this.stepPenguins();
     this.stepTreesAndDrops();
     this.stepProjectiles();
     this.stepEnemies();
@@ -2535,7 +2688,7 @@ export class LittleFireSim {
     const f = this.cycleTick / CYCLE_FRAMES;
     const nextPhase: DayPhase = f < DUSK_FRAC ? "day" : f < NIGHT_FRAC ? "dusk" : "night";
 
-    if (this.cycleTick === 650 && !this.edgeEvent) {
+    if (this.day >= 2 && this.cycleTick === 650 && !this.edgeEvent) {
       this.spawnEdgeEvent();
     }
 
@@ -2551,7 +2704,7 @@ export class LittleFireSim {
           this.fire.lit = true;
           this.fire.fuel = 28;
         }
-        this.waveBudget = 5 + this.day * 3 + Math.max(0, this.day - 4) * 2;
+        this.waveBudget = 6 + this.day * 4 + Math.max(0, this.day - 4) * 2;
         this.spawnTimer = 25;
         this.events.push("wave");
         this.banner(`NIGHT ${this.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
@@ -2609,13 +2762,23 @@ export class LittleFireSim {
 
     if (this.phase === "night" && this.waveBudget > 0) {
       if (--this.spawnTimer <= 0) {
-        this.waveBudget--;
-        this.spawnWaveEnemy();
-        this.spawnTimer = Math.max(34, 135 - this.day * 12);
-        const totalNightBudget = 5 + this.day * 3 + Math.max(0, this.day - 4) * 2;
+        const totalNightBudget = 6 + this.day * 4 + Math.max(0, this.day - 4) * 2;
+        // Spawn raiding packs (2-3 foes from a shared bearing) instead of a slow 1-by-1 trickle
+        const packMax = this.day >= 3 ? 3 : 2;
+        const packCount = Math.min(this.waveBudget, this.day === 1 ? (this.rand() < 0.55 ? 2 : 1) : 1 + Math.floor(this.rand() * packMax));
+        const bearing = this.rand() * Math.PI * 2;
+        for (let k = 0; k < packCount; k++) {
+          this.waveBudget--;
+          this.spawnWaveEnemy(undefined, bearing);
+        }
+        this.spawnTimer = Math.max(58, 165 - this.day * 14);
         if (!this.bossSpawnedTonight && this.day >= 3 && (this.day % 2 === 1 || this.day >= 6) && this.waveBudget <= Math.floor(totalNightBudget * 0.65)) {
           this.bossSpawnedTonight = true;
-          this.spawnBoss();
+          const boss = this.spawnBoss();
+          // Flanking escort keeps turrets & auto-fire busy as the Titan marches in
+          const bossAng = Math.atan2(boss.y, boss.x);
+          this.spawnWaveEnemy("imp", bossAng + 0.45);
+          this.spawnWaveEnemy("imp", bossAng - 0.45);
         }
       }
     }
@@ -2717,8 +2880,7 @@ export class LittleFireSim {
         mx /= l;
         my /= l;
       }
-      const bootMult = 1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1;
-      const spd = spec.speed * bootMult * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
+      const spd = spec.speed * this.heroSpeedMult * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
       const nx = clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
       const ny = clamp(h.y + my * spd, -WORLD_R, WORLD_R);
 
@@ -2754,7 +2916,12 @@ export class LittleFireSim {
     }
 
     if (h.attackCd === 0) {
-      const nearEnemy = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - h.x, e.y - h.y) <= spec.range * 0.92);
+      const nearEnemy = this.enemies.find(
+        (e) =>
+          e.hp > 0 &&
+          !(this.heroClass === "melee" && e.flying && (e.altitude ?? 0) > 14) &&
+          Math.hypot(e.x - h.x, e.y - h.y) <= spec.range * 0.92,
+      );
       if (nearEnemy) {
         this.performAction(nearEnemy.x, nearEnemy.y);
       } else if (mx === 0 && my === 0) {
@@ -2768,12 +2935,12 @@ export class LittleFireSim {
 
   private stepNpcsAndWisps(): void {
     const fadeMult = Math.max(0.55, 1 - this.boons.heartwood * 0.12);
-    const lanternDmgMult = 1 + this.boons.lantern * 0.2;
+    const lanternDmgMult = 1 + this.boons.lantern * 0.15;
     for (const n of this.npcs) {
       if (n.sayTimer > 0) n.sayTimer--;
       const d = Math.hypot(this.hero.x - n.fireX, this.hero.y - n.fireY);
       if (n.level > 0) {
-        const drain = (100 / (CYCLE_FRAMES * 2.8)) * (1 + (n.level - 1) * 0.16) * fadeMult;
+        const drain = (100 / (CYCLE_FRAMES * 2.8)) * (1 + (n.level - 1) * 0.28) * fadeMult;
         n.stackFuel = Math.max(0, n.stackFuel - drain);
         if (n.stackFuel <= 0) {
           n.level = Math.max(0, n.level - 1);
@@ -2908,20 +3075,23 @@ export class LittleFireSim {
       if (tc.cd === 0) {
         const foe = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - tc.x, e.y - tc.y) <= 85);
         if (foe) {
-          tc.cd = 42;
+          tc.cd = 54;
           const dx = foe.x - tc.x, dy = foe.y - tc.y;
           const dist = Math.hypot(dx, dy) || 1;
+          const startZ = tc.z + 11;
+          const targetZ = foe.z + (foe.flying ? 5 : 8);
+          const vz = clamp((targetZ - startZ) / Math.max(4, dist / 5.0), -2.2, 2.2);
           this.projectiles.push({
             id: this.nextId++,
             cls: "magic",
             x: tc.x,
             y: tc.y,
-            z: tc.z + 11,
+            z: startZ,
             vx: (dx / dist) * 5.0,
             vy: (dy / dist) * 5.0,
-            vz: 0,
-            damage: Math.round(14 * lanternDmgMult),
-            splash: 16,
+            vz,
+            damage: Math.round(9 * lanternDmgMult),
+            splash: 0,
             life: 24,
             color: "#ffb347",
             fromWisp: true,
@@ -2975,12 +3145,14 @@ export class LittleFireSim {
       if (this.wispCd === 0) {
         const target = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - this.fire.x, e.y - this.fire.y) <= 145);
         if (target) {
-          this.wispCd = Math.max(14, 46 - this.upgrades.wisp * 10 - this.boons.lantern * 4);
+          this.wispCd = Math.max(22, 48 - this.upgrades.wisp * 6 - this.boons.lantern * 3);
           const a = this.t * 0.06;
           const wx = this.fire.x + Math.cos(a) * 28;
           const wy = this.fire.y + Math.sin(a) * 28;
           const dx = target.x - wx, dy = target.y - wy;
           const dist = Math.hypot(dx, dy) || 1;
+          const targetZ = target.z + (target.flying ? 5 : 8);
+          const vz = clamp((targetZ - 14) / Math.max(4, dist / 5.2), -2.2, 2.2);
           this.projectiles.push({
             id: this.nextId++,
             cls: "magic",
@@ -2989,15 +3161,210 @@ export class LittleFireSim {
             z: 14,
             vx: (dx / dist) * 5.2,
             vy: (dy / dist) * 5.2,
-            vz: 0,
-            damage: Math.round((12 + this.upgrades.wisp * 5) * lanternDmgMult),
-            splash: 24,
+            vz,
+            damage: Math.round((10 + this.upgrades.wisp * 3) * lanternDmgMult),
+            splash: 20,
             life: 36,
             color: "#2ee6c8",
             fromWisp: true,
           });
         }
       }
+    }
+  }
+
+  /** Spawn a friendly penguin from the river/woods to come cozy up by the campfire. */
+  spawnPenguin(): Penguin {
+    // Prefer arriving from the riverbank side so they waddle/swim up to camp
+    const useRiver = this.rand() < 0.7;
+    let x: number, y: number;
+    if (useRiver) {
+      x = (this.rand() - 0.5) * 220;
+      y = this.riverCenterY(x);
+    } else {
+      const a = this.rand() * Math.PI * 2;
+      const r = 155 + this.rand() * 45;
+      x = Math.cos(a) * r;
+      y = Math.sin(a) * r;
+    }
+    // Pick a cozy spot angle biased toward the penguin's arrival side and away from the tent & peers
+    const arrivalAng = Math.atan2(y - this.fire.y, x - this.fire.x);
+    let spotAngle = arrivalAng;
+    for (let tries = 0; tries < 12; tries++) {
+      const spread = tries < 6 ? 1.15 : Math.PI;
+      const cand = arrivalAng + (this.rand() * 2 - 1) * spread;
+      const sx = Math.cos(cand) * 28;
+      const sy = Math.sin(cand) * 28;
+      const nearTent = Math.hypot(sx - this.tent.x, sy - this.tent.y) < 26;
+      const nearPeer = this.penguins.some((p) => Math.hypot(Math.cos(p.spotAngle) * p.spotDist - sx, Math.sin(p.spotAngle) * p.spotDist - sy) < 16);
+      if (!nearTent && !nearPeer) { spotAngle = cand; break; }
+    }
+    const p: Penguin = {
+      id: this.nextId++,
+      x,
+      y,
+      z: this.surfaceZ(x, y),
+      yaw: Math.atan2(-x, -y),
+      state: "approach",
+      spotAngle,
+      spotDist: 24 + this.rand() * 9,
+      cozyTimer: 480 + Math.floor(this.rand() * 360),
+      carryingEmber: false,
+      waddlePhase: this.rand() * Math.PI * 2,
+      hopTimer: 0,
+      homeX: x,
+      homeY: y,
+    };
+    this.penguins.push(p);
+    return p;
+  }
+
+  /** Penguins swim freely through water, but stay outside fire pits, tent, and solid rocks. */
+  private isPenguinBlocked(x: number, y: number): boolean {
+    if (Math.hypot(x - this.fire.x, y - this.fire.y) < 18) return true;
+    for (const n of this.npcs) {
+      if (Math.hypot(x - n.fireX, y - n.fireY) < 14) return true;
+    }
+    if (this.rimNomad && Math.hypot(x - this.rimNomad.fireX, y - this.rimNomad.fireY) < 14) return true;
+    if (this.isWater(x, y)) return false;
+    return this.isEnemyBlocked(x, y);
+  }
+
+  /** Advance a penguin toward (tx, ty), skirting cleanly around fire pits, rocks, and tent. */
+  private movePenguinToward(p: Penguin, tx: number, ty: number, spd: number): void {
+    const dx = tx - p.x, dy = ty - p.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const baseAng = Math.atan2(dy, dx);
+    const nx = clamp(p.x + (dx / dist) * spd, -WORLD_R, WORLD_R);
+    const ny = clamp(p.y + (dy / dist) * spd, -WORLD_R, WORLD_R);
+    const look = Math.min(dist, Math.max(spd * 4, 8));
+    const aheadX = clamp(p.x + Math.cos(baseAng) * look, -WORLD_R, WORLD_R);
+    const aheadY = clamp(p.y + Math.sin(baseAng) * look, -WORLD_R, WORLD_R);
+    if (!this.isPenguinBlocked(nx, ny) && !this.isPenguinBlocked(aheadX, aheadY)) {
+      p.x = nx;
+      p.y = ny;
+      p.yaw = Math.atan2(dx, dy);
+      return;
+    }
+    // Choose a consistent tangent side curving away from the fire pit / obstacle
+    const cross = (this.fire.x - p.x) * dy - (this.fire.y - p.y) * dx;
+    const pref: 1 | -1 = Math.abs(cross) > 1 ? (cross > 0 ? 1 : -1) : ((p.id & 1) === 0 ? 1 : -1);
+    const offsets = [0.65 * pref, 1.05 * pref, 1.45 * pref, 1.85 * pref, -0.85 * pref, -1.45 * pref, 2.25 * pref, -2.25 * pref];
+    for (const off of offsets) {
+      const sx = clamp(p.x + Math.cos(baseAng + off) * spd, -WORLD_R, WORLD_R);
+      const sy = clamp(p.y + Math.sin(baseAng + off) * spd, -WORLD_R, WORLD_R);
+      if (!this.isPenguinBlocked(sx, sy)) {
+        p.yaw = Math.atan2(sx - p.x, sy - p.y);
+        p.x = sx;
+        p.y = sy;
+        return;
+      }
+    }
+  }
+
+  private stepPenguins(): void {
+    // Periodically invite cozy campfire penguins when the fire is warm
+    if (this.fire.lit && this.fire.fuel >= 20 && this.penguins.length < MAX_PENGUINS) {
+      if (--this.penguinSpawnCd <= 0) {
+        const nightSlow = this.phase === "night" ? 1.8 : 1;
+        this.spawnPenguin();
+        this.penguinSpawnCd = Math.round((420 + this.rand() * 360) * nightSlow);
+      }
+    }
+
+    for (let i = this.penguins.length - 1; i >= 0; i--) {
+      const p = this.penguins[i];
+      if (p.hopTimer > 0) p.hopTimer--;
+
+      const dHero = Math.hypot(this.hero.x - p.x, this.hero.y - p.y);
+      const nearDanger = this.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) < 44);
+
+      if (p.state === "approach") {
+        if (!this.fire.lit || this.fire.fuel < 14 || nearDanger) {
+          p.state = "leave";
+          continue;
+        }
+        const tx = this.fire.x + Math.cos(p.spotAngle) * p.spotDist;
+        const ty = this.fire.y + Math.sin(p.spotAngle) * p.spotDist;
+        const dx = tx - p.x, dy = ty - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 5) {
+          p.state = "cozy";
+          p.hopTimer = 18;
+          p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
+        } else {
+          const inWater = this.isWater(p.x, p.y);
+          const spd = inWater ? 1.05 : 0.78;
+          this.movePenguinToward(p, tx, ty, spd);
+          p.waddlePhase += inWater ? 0.16 : 0.24;
+        }
+      } else if (p.state === "cozy") {
+        // Face the hearth and warm flippers
+        p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
+        p.cozyTimer--;
+        if (dHero < 22 && p.hopTimer === 0 && (this.t & 31) === 0) {
+          p.hopTimer = 18;
+        } else if (p.hopTimer === 0 && this.rand() < 0.004) {
+          p.hopTimer = 16;
+        }
+        if (nearDanger || !this.fire.lit || this.fire.fuel < 15) {
+          p.state = "leave";
+          p.hopTimer = 16;
+          this.pops.push({ text: "NOOT!", color: "#c7e4ff", x: p.x, y: p.y, z: p.z + 18, life: 36 });
+        } else if (p.cozyTimer <= 0) {
+          p.state = "leave";
+          // Sometimes snatch a tiny glowing ember on the way out (never extinguishes a low fire)
+          if (this.fire.fuel >= 28 && this.rand() < 0.45) {
+            p.carryingEmber = true;
+            p.hopTimer = 20;
+            this.fire.fuel = Math.max(20, this.fire.fuel - 3);
+            this.pops.push({ text: "EMBER THIEF!", color: "#ffb347", x: p.x, y: p.y, z: p.z + 20, life: 52 });
+            this.spawnBurst(p.x, p.y, p.z + 10, "#ffb347", 6);
+          }
+        }
+      } else {
+        // Leaving camp back toward the river/woods
+        if (p.carryingEmber) {
+          // Hero can playfully shoo/intercept an ember-carrying penguin to reclaim the ember
+          if (dHero < 20) {
+            p.carryingEmber = false;
+            p.hopTimer = 22;
+            this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 3);
+            this.addScore(25);
+            this.events.push("pickup");
+            this.pops.push({ text: "NOOT! +3 FIRE", color: "#fff2a0", x: p.x, y: p.y, z: p.z + 20, life: 50 });
+            this.spawnBurst(p.x, p.y, p.z + 10, "#fff2a0", 8);
+          } else if (!this.calm && (this.t & 7) === 0) {
+            // Trailing sparks from the ember in its beak
+            this.particles.push({
+              x: p.x + Math.sin(p.yaw) * 6,
+              y: p.y + Math.cos(p.yaw) * 6,
+              z: p.z + 10,
+              vx: (this.rand() - 0.5) * 0.25,
+              vy: (this.rand() - 0.5) * 0.25,
+              vz: 0.45 + this.rand() * 0.3,
+              size: 2,
+              color: this.rand() < 0.5 ? "#ffb347" : "#fff2a0",
+              life: 20,
+              maxLife: 20,
+              kind: "ember",
+            });
+          }
+        }
+
+        const dx = p.homeX - p.x, dy = p.homeY - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 12 || Math.hypot(p.x, p.y) > 280) {
+          this.penguins.splice(i, 1);
+          continue;
+        }
+        const inWater = this.isWater(p.x, p.y);
+        const spd = (p.carryingEmber ? 0.92 : 0.84) * (inWater ? 1.25 : 1);
+        this.movePenguinToward(p, p.homeX, p.homeY, spd);
+        p.waddlePhase += inWater ? 0.18 : 0.28;
+      }
+
+      p.z = this.isWater(p.x, p.y) ? -2.2 : this.surfaceZ(p.x, p.y);
     }
   }
 
@@ -3103,17 +3470,19 @@ export class LittleFireSim {
       }
 
       let hit = false;
+      const fromHero = !p.fromWisp;
+      const fromTurret = Boolean(p.fromWisp);
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= 16) {
           hit = true;
           const l = Math.hypot(p.vx, p.vy) || 1;
-          this.damageEnemy(e, p.damage, p.vx / l, p.vy / l);
+          this.damageEnemy(e, p.damage, p.vx / l, p.vy / l, fromHero, fromTurret);
           if (p.splash > 0) {
             for (const other of this.enemies) {
               if (other === e || other.hp <= 0) continue;
               if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splash) {
-                this.damageEnemy(other, Math.round(p.damage * 0.65), p.vx / l, p.vy / l);
+                this.damageEnemy(other, Math.round(p.damage * 0.65), p.vx / l, p.vy / l, fromHero, fromTurret);
               }
             }
           }
@@ -3157,13 +3526,99 @@ export class LittleFireSim {
       }
       if (e.hitFlash > 0) e.hitFlash--;
       if (e.attackCd > 0) e.attackCd--;
+      if (e.aggroTimer && e.aggroTimer > 0) e.aggroTimer--;
+      if (e.lungeTimer && e.lungeTimer > 0) e.lungeTimer--;
+      if (e.lungeCd && e.lungeCd > 0) e.lungeCd--;
+      if (e.chargeTimer && e.chargeTimer > 0) e.chargeTimer--;
+      if (e.chargeCd && e.chargeCd > 0) e.chargeCd--;
+      if (e.kitedTicks && e.kitedTicks > 0 && (this.t & 3) === 0) e.kitedTicks--;
 
       const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
       const dFire = Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
 
-      // Boss Ground Slam: windup telegraph -> shockwave impact + 1-second hero knockdown
+      // ── Flying Enemy (Dusk Bat): ignores river/rocks, cruises high & swoops down to strike ──
+      if (e.flying) {
+        const targetHero = dHero < 140 || (e.aggroTimer ?? 0) > 0;
+        const tx = targetHero ? this.hero.x : this.fire.x;
+        const ty = targetHero ? this.hero.y : this.fire.y;
+        const dx = tx - e.x, dy = ty - e.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const phase = e.swoopPhase ?? "cruise";
+        let alt = e.altitude ?? 18;
+        let moveSpd = e.speed;
+        let moveAng = Math.atan2(dy, dx);
+
+        if (phase === "cruise") {
+          alt += (18 - alt) * 0.12;
+          moveAng += Math.sin(this.animT * 0.1 + e.id * 1.7) * 0.32;
+          if (dist <= 64 && e.attackCd <= 10) {
+            e.swoopPhase = "dive";
+            e.swoopTimer = 48;
+          }
+        } else if (phase === "dive") {
+          alt += (4 - alt) * 0.18;
+          moveSpd *= 1.35;
+          if (e.swoopTimer !== undefined && --e.swoopTimer <= 0) {
+            e.swoopPhase = "climb";
+            e.swoopTimer = 36;
+          }
+        } else {
+          // Climb & wheel tangentially out before setting up the next swoop
+          alt += (18 - alt) * 0.14;
+          moveSpd *= 1.15;
+          moveAng += Math.PI * 0.65 * (e.flankSign ?? 1);
+          if (e.swoopTimer !== undefined && --e.swoopTimer <= 0) {
+            e.swoopPhase = "cruise";
+          }
+        }
+
+        const nx = clamp(e.x + Math.cos(moveAng) * moveSpd, -WORLD_R, WORLD_R);
+        const ny = clamp(e.y + Math.sin(moveAng) * moveSpd, -WORLD_R, WORLD_R);
+        e.vx = nx - e.x;
+        e.vy = ny - e.y;
+        e.x = nx;
+        e.y = ny;
+        e.yaw = Math.atan2(e.vx, e.vy);
+        e.altitude = alt;
+        e.z = this.surfaceZ(e.x, e.y) + alt;
+
+        const dHeroNow = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
+        const dFireNow = Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
+        if (alt <= 10 && e.attackCd === 0) {
+          if (dHeroNow <= 22) {
+            e.attackCd = 48;
+            e.swoopPhase = "climb";
+            e.swoopTimer = 36;
+            const taken = this.heroClass === "melee" ? Math.max(1, Math.round(e.damage * 0.75)) : e.damage;
+            this.hero.hp = Math.max(0, this.hero.hp - taken);
+            this.hero.hurtTimer = 14;
+            this.events.push("hurt");
+            if (!this.calm) this.shake = Math.max(this.shake, 2.0);
+            this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: this.hero.z + 22, life: 40 });
+            if (this.hero.hp <= 0) {
+              this.endRun("FALLEN IN THE DARK WOODS");
+              return;
+            }
+          } else if (dFireNow <= 24) {
+            e.attackCd = 52;
+            e.swoopPhase = "climb";
+            e.swoopTimer = 36;
+            this.fire.fuel = Math.max(0, this.fire.fuel - e.damage);
+            this.events.push("hurt");
+            if (!this.calm) this.shake = Math.max(this.shake, 2.2);
+            this.pops.push({ text: `-${e.damage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
+            if (this.fire.fuel <= 0) {
+              this.endRun("THE LITTLE FIRE WAS EXTINGUISHED");
+              return;
+            }
+          }
+        }
+        continue;
+      }
+
+      // ── Boss Ground Slam & Cinder Charge (Cinder Titan) ──
       if (e.kind === "titan") {
-        const slamRadius = e.slamRadius ?? 68;
+        const slamRadius = e.slamRadius ?? 76;
         if (e.slamCd && e.slamCd > 0) e.slamCd--;
         if (e.slamWindup && e.slamWindup > 0) {
           const sx = dHero <= slamRadius + 30 ? this.hero.x : this.fire.x;
@@ -3186,8 +3641,8 @@ export class LittleFireSim {
             });
           }
           if (e.slamWindup === 0) {
-            e.slamRecover = 28;
-            e.slamCd = 185;
+            e.slamRecover = TITAN_SLAM_RECOVER;
+            e.slamCd = e.enraged ? 130 : 185;
             this.shockwaves.push({
               x: e.x,
               y: e.y,
@@ -3240,7 +3695,7 @@ export class LittleFireSim {
               }
             }
 
-            if (dFire <= slamRadius * 0.75) {
+            if (dFire <= slamRadius * 0.78) {
               this.fire.fuel = Math.max(0, this.fire.fuel - e.damage);
               this.pops.push({
                 text: `-${e.damage} FIRE`,
@@ -3262,18 +3717,68 @@ export class LittleFireSim {
           e.slamRecover--;
           continue;
         }
-        if ((e.slamCd ?? 0) <= 0 && (dHero <= slamRadius * 0.88 || dFire <= slamRadius * 0.65)) {
-          e.slamWindup = 44;
+        if ((e.slamCd ?? 0) <= 0 && (dHero <= slamRadius * 0.95 || dFire <= slamRadius * 0.82)) {
+          e.slamWindup = TITAN_SLAM_WINDUP;
+          e.chargeTimer = 0;
+          e.kitedTicks = 0;
           this.pops.push({ text: "GROUND SLAM!", color: "#ffb347", x: e.x, y: e.y, z: e.z + 46, life: 42 });
           continue;
         }
+        // Cinder Charge gap-closer when poked from range outside slam radius
+        if ((e.chargeCd ?? 0) <= 0 && (e.chargeTimer ?? 0) <= 0 && (e.kitedTicks ?? 0) >= 45 && dHero > slamRadius * 0.9) {
+          e.chargeTimer = 40;
+          e.chargeCd = 190;
+          e.kitedTicks = 0;
+          this.pops.push({ text: "CINDER CHARGE!", color: "#ff7242", x: e.x, y: e.y, z: e.z + 44, life: 42 });
+          this.spawnBurst(e.x, e.y, e.z + 10, "#ff7242", 10);
+        }
+        if ((e.chargeTimer ?? 0) > 0 && !this.calm && (this.t & 3) === 0) {
+          this.particles.push({
+            x: e.x + (this.rand() - 0.5) * 10,
+            y: e.y + (this.rand() - 0.5) * 10,
+            z: e.z + 8,
+            vx: (this.rand() - 0.5) * 0.4,
+            vy: (this.rand() - 0.5) * 0.4,
+            vz: 0.7 + this.rand() * 0.4,
+            size: 2,
+            color: "#ff7242",
+            life: 16,
+            maxLife: 16,
+            kind: "ember",
+          });
+        }
       }
-      const targetHero = dHero < 68 && dHero < dFire;
+
+      // ── Archetype Target Selection ──
+      let targetHero = false;
+      if (e.kind === "brute") {
+        // Siege tank: focuses the campfire unless the hero blocks right in front of it
+        targetHero = dHero < 42;
+      } else if (e.kind === "stalker") {
+        // Hunter wolf: actively stalks the hero from far range & lunges to close the gap
+        targetHero = dHero < 135 || (e.aggroTimer ?? 0) > 0;
+        if (targetHero && dHero >= 42 && dHero <= 95 && (e.lungeCd ?? 0) <= 0 && (e.lungeTimer ?? 0) <= 0) {
+          e.lungeTimer = 18;
+          e.lungeCd = 110;
+          this.spawnBurst(e.x, e.y, e.z + 6, "#7cf5e6", 5);
+        }
+      } else if (e.kind === "titan") {
+        targetHero = (e.chargeTimer ?? 0) > 0 || (dFire > 55 && (dHero < 125 || (e.aggroTimer ?? 0) > 0));
+      } else {
+        // Imp: skirmisher that retaliates when hit or close
+        targetHero = (dHero < 72 && dHero < dFire + 15) || ((e.aggroTimer ?? 0) > 0 && dHero < 120);
+      }
+
       let tx = targetHero ? this.hero.x : this.fire.x;
       let ty = targetHero ? this.hero.y : this.fire.y;
 
-      const ry = this.riverCenterY(e.x);
-      if ((e.y > ry + 10 && ty < ry - 10) || (e.y < ry - 10 && ty > ry + 10)) {
+      // ── River & Bridge Routing (evaluate river Y at each point's own X; clear the far bank before turning) ──
+      let routingBridge = false;
+      const ryEnemy = this.riverCenterY(e.x);
+      const ryTarget = this.riverCenterY(tx);
+      const acrossRiver = (e.y > ryEnemy + 10 && ty < ryTarget - 10) || (e.y < ryEnemy - 10 && ty > ryTarget + 10);
+      const onDeck = this.bridgeDeckAt(e.x, e.y).onBridge;
+      if (acrossRiver || onDeck) {
         let nearB = this.bridges[0];
         let bd = Infinity;
         for (const b of this.bridges) {
@@ -3283,9 +3788,18 @@ export class LittleFireSim {
             nearB = b;
           }
         }
-        if (nearB && bd > 22) {
-          tx = nearB.x;
-          ty = nearB.y;
+        if (nearB) {
+          const crossDir = ty > ryTarget ? 1 : -1;
+          const exitY = nearB.y + crossDir * (nearB.halfLen + 10);
+          const entryY = nearB.y - crossDir * (nearB.halfLen + 6);
+          const pastExit = (e.y - exitY) * crossDir >= 0;
+          if (!pastExit) {
+            routingBridge = true;
+            const alignedX = Math.abs(e.x - nearB.x) <= nearB.halfW - 3;
+            const beforeEntry = (e.y - entryY) * crossDir < 0;
+            tx = nearB.x;
+            ty = !alignedX && beforeEntry ? entryY : exitY;
+          }
         }
       }
 
@@ -3293,16 +3807,28 @@ export class LittleFireSim {
       const dist = Math.hypot(dx, dy) || 1;
       e.yaw = Math.atan2(dx, dy);
 
+      // Compute effective move speed for lunge / charge / enrage
+      let moveSpeed = e.speed;
+      if (e.kind === "stalker" && (e.lungeTimer ?? 0) > 0) moveSpeed *= 1.85;
+      if (e.kind === "titan") {
+        if (e.enraged) moveSpeed *= 1.2;
+        if ((e.chargeTimer ?? 0) > 0) moveSpeed *= 1.7;
+      }
+
       if (dist > 18) {
         const prevX = e.x, prevY = e.y;
-        const ux = dx / dist, uy = dy / dist;
-        const baseAng = Math.atan2(uy, ux);
-        const nx = e.x + ux * e.speed;
-        const ny = e.y + uy * e.speed;
-        const lookDist = Math.min(dist - 12, Math.max(e.speed * 2, 10));
+        let baseAng = Math.atan2(dy, dx);
+        // Imp flanking weave so packs wrap around the camp instead of lining up single-file
+        if (e.kind === "imp" && !routingBridge && dist > 52) {
+          baseAng += (e.flankSign ?? 1) * 0.42;
+        }
+        const ux = Math.cos(baseAng), uy = Math.sin(baseAng);
+        const nx = e.x + ux * moveSpeed;
+        const ny = e.y + uy * moveSpeed;
+        const lookDist = Math.min(dist - 12, Math.max(moveSpeed * 2, 10));
         const directBlocked =
           this.isEnemyBlocked(nx, ny) ||
-          (lookDist > e.speed && this.isEnemyBlocked(e.x + ux * lookDist, e.y + uy * lookDist));
+          (lookDist > moveSpeed && this.isEnemyBlocked(e.x + ux * lookDist, e.y + uy * lookDist));
 
         if (e.steerTimer && e.steerTimer > 0) {
           e.steerTimer--;
@@ -3328,8 +3854,8 @@ export class LittleFireSim {
           const angles = [0.55 * dir, 0.95 * dir, 1.35 * dir, 1.75 * dir, 2.15 * dir, -0.85 * dir, -1.55 * dir, -2.15 * dir];
           let stepped = false;
           for (const off of angles) {
-            const sx = e.x + Math.cos(baseAng + off) * e.speed;
-            const sy = e.y + Math.sin(baseAng + off) * e.speed;
+            const sx = e.x + Math.cos(baseAng + off) * moveSpeed;
+            const sy = e.y + Math.sin(baseAng + off) * moveSpeed;
             if (!this.isEnemyBlocked(sx, sy)) {
               e.x = sx;
               e.y = sy;
@@ -3345,8 +3871,8 @@ export class LittleFireSim {
               // If knocked into a stone/tent radius, gently nudge back out toward open ground
               for (let k = 0; k < 8; k++) {
                 const a = (k / 8) * Math.PI * 2;
-                const ex = e.x + Math.cos(a) * Math.max(2.5, e.speed * 2);
-                const ey = e.y + Math.sin(a) * Math.max(2.5, e.speed * 2);
+                const ex = e.x + Math.cos(a) * Math.max(2.5, moveSpeed * 2);
+                const ey = e.y + Math.sin(a) * Math.max(2.5, moveSpeed * 2);
                 if (!this.isEnemyBlocked(ex, ey)) { e.x = ex; e.y = ey; break; }
               }
             }
@@ -3354,7 +3880,7 @@ export class LittleFireSim {
         }
 
         const moved = Math.hypot(e.x - prevX, e.y - prevY);
-        if (moved < e.speed * 0.25) {
+        if (moved < moveSpeed * 0.25) {
           e.stuckTicks = (e.stuckTicks ?? 0) + 1;
           if (e.stuckTicks >= 16) {
             e.steerDir = e.steerDir === 1 ? -1 : 1;
@@ -3405,6 +3931,29 @@ export class LittleFireSim {
           this.endRun("FALLEN IN THE DARK WOODS");
           return;
         }
+      }
+    }
+
+    // Soft pairwise separation so ground foes spread into arcs instead of stacking on one pixel
+    const len = this.enemies.length;
+    for (let i = 0; i < len; i++) {
+      const a = this.enemies[i];
+      if (a.hp <= 0 || a.flying || (a.slamWindup ?? 0) > 0) continue;
+      for (let j = i + 1; j < len; j++) {
+        const b = this.enemies[j];
+        if (b.hp <= 0 || b.flying || (b.slamWindup ?? 0) > 0) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const minSep = a.isBoss || b.isBoss ? 22 : 15;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= minSep * minSep) continue;
+        const d = Math.sqrt(d2) || 0.01;
+        const push = Math.min(1.1, (minSep - d) * 0.14);
+        const ux = d > 0.05 ? dx / d : Math.cos(a.id + b.id);
+        const uy = d > 0.05 ? dy / d : Math.sin(a.id + b.id);
+        const ax = a.x - ux * push, ay = a.y - uy * push;
+        const bx = b.x + ux * push, by = b.y + uy * push;
+        if (!a.isBoss && !this.isEnemyBlocked(ax, ay)) { a.x = ax; a.y = ay; }
+        if (!b.isBoss && !this.isEnemyBlocked(bx, by)) { b.x = bx; b.y = by; }
       }
     }
   }

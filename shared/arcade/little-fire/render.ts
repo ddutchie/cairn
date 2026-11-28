@@ -27,7 +27,7 @@ import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/
 import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
 import { decorRadius } from "./decor";
-import { buildRig, Debris, drawRig, hoverPose, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, QUAD_PARTS, QUAD_SLOTS, quadrupedPose, type HumanoidSlots, type RigKit, type ShatterStyle } from "../pixel/rig";
+import { buildRig, Debris, drawRig, hoverPose, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, QUAD_PARTS, QUAD_SLOTS, quadrupedPose, type HumanoidSlots, type PartSpec, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -44,11 +44,12 @@ import {
   heroModel,
   LOG_MODEL,
   npcModel,
+  penguinModel,
   type FoeKind,
   type HeroClass,
   type NpcRole,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, WORLD_R, type BridgeSpec, type LittleFireSim } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, type BridgeSpec, type LittleFireSim } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -67,8 +68,23 @@ const DEATH_STYLE: Record<FoeKind, ShatterStyle> = {
   titan: { spread: 0.75, up: 0.7, life: 1.4 },
   brute: { spread: 0.6, up: 0.55, life: 1.2 },
   stalker: { spread: 1.2, up: 1.3, life: 0.9 },
+  bat: { spread: 1.5, up: 1.4, life: 0.7 },
   imp: { spread: 1.7, up: 1.1, life: 0.55 },
 };
+
+const BAT_PARTS: PartSpec[] = [
+  { name: "body", parent: -1, pivot: "bottom" },
+  { name: "wingL", parent: 0, pivot: [-2.0, 0, 5.8] },
+  { name: "wingR", parent: 0, pivot: [2.0, 0, 5.8] },
+];
+
+const PENGUIN_PARTS: PartSpec[] = [
+  { name: "body", parent: -1, pivot: "bottom" },
+  { name: "footL", parent: 0, pivot: "top" },
+  { name: "footR", parent: 0, pivot: "top" },
+  { name: "flipperL", parent: 0, pivot: "top" },
+  { name: "flipperR", parent: 0, pivot: "top" },
+];
 
 /** Loot pop: height above the rest bob `age` ticks after a drop appears (three shrinking hops, then 0). */
 export function dropHop(age: number): number {
@@ -148,7 +164,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private prevMagic = new Map<number, { x: number; y: number; z: number }>();
   /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
   private readonly heroRigs = new Map<HeroClass, RigKit>();
-  private readonly foeRigs = new Map<FoeKind, { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean }>();
+  private readonly foeRigs = new Map<FoeKind, { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean }>();
+  private penguinRigKit: RigKit | null = null;
   private readonly debris = new Debris(48, mulberry32(21));
   private heroMove = 0;
   private lastWalk = 0;
@@ -309,11 +326,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return k;
   }
 
-  private foeRig(kind: FoeKind): { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean } {
+  private foeRig(kind: FoeKind): { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean } {
     let r = this.foeRigs.get(kind);
     if (!r) {
-      const sc = kind === "titan" ? 1.85 : kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : 1.25;
-      if (kind === "stalker") {
+      const sc = kind === "titan" ? 1.85 : kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : kind === "bat" ? 1.3 : 1.25;
+      if (kind === "bat") {
+        // Winged flying Dusk Bat: body + left/right flapping wings hinged at shoulders.
+        const kit = buildRig(foeModel(kind), BAT_PARTS, (x) => {
+          if (x <= 4) return 1;
+          if (x >= 8) return 2;
+          return 0;
+        }, sc);
+        r = { kit, slots: HERO_SLOTS, quad: false, winged: true };
+      } else if (kind === "stalker") {
         // Four-legged wolf (slice 25): legs by quarter, muzzle and ears the head, the tail behind.
         const kit = buildRig(foeModel(kind), QUAD_PARTS, (x, y, z) => {
           if (z < 4) return y < 8 ? (x < 4 ? 1 : 2) : x < 4 ? 3 : 4;
@@ -321,7 +346,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           if (y >= 13) return 6;
           return 0;
         }, sc);
-        r = { kit, slots: HERO_SLOTS, quad: true };
+        r = { kit, slots: HERO_SLOTS, quad: true, winged: false };
       } else {
         // Per kind: centre column, leg height, head height, arm column (|dx|), voxel models in models.ts.
         const [c, legZ, headZ, armDx] = kind === "titan" ? [7, 4, 14, 4] : kind === "brute" ? [6, 3, 11, 4] : [4, 2, 7, 0];
@@ -331,11 +356,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           if (armDx && Math.abs(x - c) >= armDx) return x < c ? 4 : 5;
           return 0;
         }, sc);
-        r = { kit, slots: HERO_SLOTS, quad: false };
+        r = { kit, slots: HERO_SLOTS, quad: false, winged: false };
       }
       this.foeRigs.set(kind, r);
     }
     return r;
+  }
+
+  private getPenguinRig(): RigKit {
+    if (!this.penguinRigKit) {
+      this.penguinRigKit = buildRig(penguinModel(), PENGUIN_PARTS, (x, _y, z) => {
+        if (z < 2) return x < 4 ? 1 : 2;
+        if (z >= 3 && z <= 7 && (x <= 1 || x >= 7)) return x <= 1 ? 3 : 4;
+        return 0;
+      }, 1.1);
+    }
+    return this.penguinRigKit;
   }
 
   private getNpcRig(role: NpcRole, accent: string): RigKit {
@@ -358,7 +394,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private getFoeMesh(kind: FoeKind): Mesh3D {
     let m = this.foeMeshes.get(kind);
     if (!m) {
-      const sc = kind === "titan" ? 1.85 : kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : 1.25;
+      const sc = kind === "titan" ? 1.85 : kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : kind === "bat" ? 1.3 : 1.25;
       m = meshFromModel(foeModel(kind), sc, sc, true);
       this.foeMeshes.set(kind, m);
     }
@@ -1531,33 +1567,61 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // Readability floor scales with the foe's biome darkness; terrain
       // shadow and baked AO apply on top so foes sit in the world light.
       const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;
-      const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
+      const chargeBoost = e.kind === "titan" && ((e.chargeTimer ?? 0) > 0 || e.enraged) ? 1.2 : 1;
+      const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * chargeBoost * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
       // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
       const fr = this.foeRig(e.kind);
-      const ph = s.calm ? 0 : s.animT * 0.2 + e.id, mv = s.calm || (e.slamWindup ?? 0) > 0 || (e.slamRecover ?? 0) > 0 ? 0 : 1, flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
-      // Slice 25: the stalker trots on four legs, the imp hovers; the brute and cinder titan walk.
-      const pose = fr.quad
-        ? quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch)
-        : e.kind === "imp"
-          ? hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.animT * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3)
-          : humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
+      const strideRate = e.kind === "stalker" && (e.lungeTimer ?? 0) > 0 ? 0.36 : e.kind === "titan" && (e.chargeTimer ?? 0) > 0 ? 0.3 : 0.2;
+      const ph = s.calm ? 0 : s.animT * strideRate + e.id;
+      const mv = s.calm || (e.slamWindup ?? 0) > 0 || (e.slamRecover ?? 0) > 0 ? 0 : 1;
+      const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
+      // Slice 25: the stalker trots on four legs, the imp hovers, the dusk bat flaps wings; brute and cinder titan walk.
+      let pose: RigPose;
+      let worldPitch = 0;
+      if (fr.winged) {
+        const flap = s.calm ? 0.2 : Math.sin(s.animT * 0.48 + e.id * 1.9) * 0.78;
+        const divePitch = e.swoopPhase === "dive" ? 0.45 : e.swoopPhase === "climb" ? -0.25 : 0.1;
+        pose = {
+          parts: [
+            { pitch: flinch * -0.35, roll: 0, yaw: 0 },
+            { pitch: 0, roll: flap, yaw: 0 },
+            { pitch: 0, roll: -flap, yaw: 0 },
+          ],
+          lift: s.calm ? 0 : Math.sin(s.animT * 0.24 + e.id) * 1.4,
+        };
+        worldPitch = divePitch;
+      } else if (fr.quad) {
+        pose = quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch);
+        if ((e.lungeTimer ?? 0) > 0) {
+          pose.parts[0].pitch = 0.28;
+          pose.lift += 1.6;
+        }
+      } else if (e.kind === "imp") {
+        pose = hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.animT * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3);
+      } else {
+        pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
+      }
       if (e.kind === "titan") {
         if (e.slamWindup && e.slamWindup > 0) {
-          const u = clamp(1 - e.slamWindup / 44, 0, 1);
+          const u = clamp(1 - e.slamWindup / TITAN_SLAM_WINDUP, 0, 1);
           pose.parts[4].pitch = -2.35 * u;
           pose.parts[5].pitch = -2.35 * u;
           pose.parts[0].pitch = -0.3 * u;
           pose.lift = 2.5 * u;
         } else if (e.slamRecover && e.slamRecover > 0) {
-          const u = clamp(e.slamRecover / 28, 0, 1);
+          const u = clamp(e.slamRecover / TITAN_SLAM_RECOVER, 0, 1);
           pose.parts[4].pitch = 1.25 * u;
           pose.parts[5].pitch = 1.25 * u;
           pose.parts[0].pitch = 0.32 * u;
           pose.lift = -1.5 * u;
+        } else if ((e.chargeTimer ?? 0) > 0) {
+          pose.parts[0].pitch = 0.26;
+          pose.parts[4].pitch = -0.7;
+          pose.parts[5].pitch = -0.7;
         }
       }
       const fyaw = -e.yaw + Math.PI;
-      const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8));
+      const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0);
       seen.set(e.id, { kind: e.kind, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
     }
     // Foes killed this tick break into their parts, each kind in its own way.
@@ -1569,6 +1633,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (!s.calm) {
         if (d.kind === "titan") this.flashes.add(f.x, f.y, f.z + 12, 1, 0.45, 0.18, 1.8, 34, 175);
         else if (d.kind === "imp") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.55, 0.18, 1.35, 22, 115);
+        else if (d.kind === "bat") this.flashes.add(f.x, f.y, f.z + 10, 0.85, 0.35, 1, 1.35, 22, 120);
         else if (d.kind === "brute") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.72, 0.35, 1.45, 26, 130);
         else this.flashes.add(f.x, f.y, f.z + 10, 0.55, 0.8, 1.0, 1.1, 20, 105);
       }
@@ -1588,6 +1653,43 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const { steps } = this.debrisTick.tick(s.animT, s.worldVersion);
       for (let i = 0; i < steps; i++) this.debris.step(this.heightFn);
       this.debris.draw(fb, cam);
+    }
+
+    // 6b. Friendly Campfire Penguins (cozy up to the hearth, sometimes waddle off carrying a glowing ember)
+    if (s.penguins.length > 0) {
+      const pKit = this.getPenguinRig();
+      for (const p of s.penguins) {
+        if ((p.x - cx) ** 2 + (p.y - cy) ** 2 > propR2) continue;
+        const moving = p.state !== "cozy";
+        const inWater = s.isWater(p.x, p.y);
+        const waddle = s.calm ? 0 : moving ? Math.sin(p.waddlePhase) : Math.sin(s.t * 0.08 + p.id) * 0.3;
+        const hopLift = p.hopTimer > 0 && !s.calm ? Math.sin((p.hopTimer / 20) * Math.PI) * 4.5 : 0;
+        const flap = p.hopTimer > 0 && !s.calm ? 0.55 + Math.abs(Math.sin(p.hopTimer * 0.7)) * 0.5 : moving ? 0.2 + Math.abs(waddle) * 0.25 : 0.08;
+        const pPose: RigPose = {
+          parts: [
+            { pitch: 0, roll: moving && !inWater ? waddle * 0.16 : waddle * 0.06, yaw: 0 },
+            { pitch: moving ? waddle * 0.45 : 0, roll: 0, yaw: 0 },
+            { pitch: moving ? -waddle * 0.45 : 0, roll: 0, yaw: 0 },
+            { pitch: 0, roll: -flap, yaw: 0 },
+            { pitch: 0, roll: flap, yaw: 0 },
+          ],
+          lift: hopLift,
+        };
+        const pyaw = -p.yaw + Math.PI;
+        const swimPitch = inWater ? 0.85 : 0;
+        drawRig(fb, cam, pKit, pPose, p.x, p.y, p.z, pyaw, 1.15, this.sunExposure(p.x, p.y, p.z + 8), swimPitch, 0);
+        if (p.carryingEmber) {
+          const ex = p.x + Math.sin(p.yaw) * 6.2;
+          const ey = p.y + Math.cos(p.yaw) * 6.2;
+          const ez = p.z + (inWater ? 5.5 : 10.5) + hopLift;
+          const rig = fb.lights;
+          fb.setLights(null);
+          fb.glowPaint = 230;
+          fb.drawBox(cam, ex - 1.5, ey - 1.5, ez - 1.5, ex + 1.5, ey + 1.5, ez + 1.5, 255, 185, 72);
+          fb.glowPaint = 0;
+          fb.setLights(rig);
+        }
+      }
     }
 
     // 7. Projectiles (Arrows & Teal Magic Bolts + jagged arc trails) — emissive, bypass the rig
@@ -2117,7 +2219,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     for (const e of s.enemies) {
       if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
-      cast(e.x, e.y, e.kind === "titan" ? 12 : e.kind === "brute" ? 8 : 6);
+      const rad = e.kind === "titan" ? 12 : e.kind === "brute" ? 8 : e.kind === "bat" ? Math.max(3.5, 6.5 - (e.altitude ?? 18) * 0.14) : 6;
+      cast(e.x, e.y, rad);
+    }
+    for (const p of s.penguins) {
+      if ((p.x - cx) ** 2 + (p.y - cy) ** 2 > propR2 || s.isWater(p.x, p.y)) continue;
+      cast(p.x, p.y, 4);
     }
     cast(s.hero.x, s.hero.y, 7);
     for (const tc of s.torches) {
@@ -2167,8 +2274,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     for (const e of s.enemies) {
       if (e.hp <= 0 || !e.slamWindup || e.slamWindup <= 0) continue;
-      const slamR = e.slamRadius ?? 68;
-      const u = clamp(1 - e.slamWindup / 44, 0, 1);
+      const slamR = e.slamRadius ?? 76;
+      const u = clamp(1 - e.slamWindup / TITAN_SLAM_WINDUP, 0, 1);
       drawGroundRing(e.x, e.y, slamR - 3.5, slamR, 255, 72, 68);
       const fillR = slamR * u;
       drawGroundRing(e.x, e.y, Math.max(2, fillR - 4.5), fillR, 255, 170, 56);
@@ -2371,8 +2478,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const bx = Math.round(f.content.cx - bw / 2);
       const by = ty + 39;
       const windup = (boss.slamWindup ?? 0) > 0;
-      const hpCol = windup && ((s.t >> 2) & 1) ? "#ffb347" : "#ff5a2a";
-      this.text("CINDER TITAN", bx, by, windup ? "#ffb347" : "#ff8d5c");
+      const charging = (boss.chargeTimer ?? 0) > 0;
+      const hpCol = windup && ((s.t >> 2) & 1) ? "#ffb347" : boss.enraged ? "#ff3b2f" : "#ff5a2a";
+      const bossLabel = windup ? "CINDER TITAN · SLAM!" : charging ? "CINDER TITAN · CHARGE!" : boss.enraged ? "CINDER TITAN · ENRAGED" : "CINDER TITAN";
+      this.text(bossLabel, bx, by, windup ? "#ffb347" : boss.enraged ? "#ff6b4a" : "#ff8d5c");
       const bHpStr = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
       this.text(bHpStr, bx + bw - textWidth(bHpStr), by, "#fff2a0");
       this.rect(bx - 1, by + 7, bw + 2, 5, INK, 0.9);
@@ -2686,9 +2795,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.textC(`${spec.name} · ${spec.id.toUpperCase()}`, f.content.cx, my + 7, spec.accent);
     this.textC(`DAY ${s.day} · HP ${Math.ceil(s.hero.hp)}/${s.hero.maxHp} · PACK ${s.hero.wood}/${s.hero.maxWood}`, f.content.cx, my + 16, "#c7e4ff");
 
-    const atkDmg = Math.round(spec.damage * (1 + s.upgrades.power * 0.32 + s.boons.meteor * 0.18));
-    const chopDmg = Math.round(14 * spec.chopPower * (1 + s.upgrades.power * 0.35 + s.boons.meteor * 0.18));
-    const spdPct = Math.round((1 + s.upgrades.boots * 0.18 + s.boons.waystone * 0.1) * 100);
+    const atkDmg = s.heroAttackDamage;
+    const chopDmg = s.heroChopDamage;
+    const spdPct = Math.round(s.heroSpeedMult * 100);
     this.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, f.content.cx, my + 26, "#fff2a0");
     this.line(mx + 6, my + 34, mx + mw - 6, my + 34, "#273356");
 
