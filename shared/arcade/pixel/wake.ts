@@ -122,19 +122,19 @@ export class WakeField {
       }
       if (d > 1e-3) {
         const inv = 1 / d;
-        out.bx += (dx * inv * 3.4 + st.vx * 0.55) * f;
-        out.by += (dy * inv * 3.4 + st.vy * 0.55) * f;
+        out.bx += (dx * inv * 4.8 + st.vx * 0.85) * f;
+        out.by += (dy * inv * 4.8 + st.vy * 0.85) * f;
       } else {
-        out.bx += st.vx * 0.7 * f;
-        out.by += st.vy * 0.7 * f;
+        out.bx += st.vx * 0.95 * f;
+        out.by += st.vy * 0.95 * f;
       }
-      if (d < 6) {
-        out.bz -= (1 - d / 6) * 2.6 * decay * st.strength;
+      if (d < 9) {
+        out.bz -= (1 - d / 9) * 3.8 * decay * st.strength;
       }
     }
-    out.bx = clamp(out.bx, -6, 6);
-    out.by = clamp(out.by, -6, 6);
-    if (out.bz < -3.5) out.bz = -3.5;
+    out.bx = clamp(out.bx, -10, 10);
+    out.by = clamp(out.by, -10, 10);
+    if (out.bz < -5.5) out.bz = -5.5;
   }
 }
 

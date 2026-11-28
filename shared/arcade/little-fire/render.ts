@@ -1109,24 +1109,28 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
     const wind = s.calm ? 0 : treeWind(s.weather);
+    const bakedGrass = this.ground().grass;
     for (let si = 0; si < this.scatterCache.length; si++) {
       const sc = this.scatterCache[si];
       if ((sc.x - cx) ** 2 + (sc.y - cy) ** 2 > propR2) continue;
       if (sc.pebble) {
         fb.drawBox(cam, sc.x - sc.w, sc.y - sc.w * 0.7, sc.z, sc.x + sc.w, sc.y + sc.w * 0.7, sc.z + sc.h, 120, 108, 96, true);
       } else if (fb.gpuOnly) {
+        const bi = bakeIndex(sc.x, sc.y);
+        if (bi < 0 || bakedGrass[bi] === 0) continue;
         const mesh = propMesh("tuft", si & 3);
+        const gScale = 1.45;
         if (wind) {
-          const sw = wind * 1.7 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + sc.x * 0.05 + sc.y * 0.03));
+          const sw = wind * 2.1 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + sc.x * 0.05 + sc.y * 0.03));
           fb.swayX = sw;
           fb.swayY = sw * 0.4;
         }
         this.wake.bendAt(sc.x, sc.y, s.calm, this.bendOut);
-        fb.swayX += this.bendOut.bx * 1.25;
-        fb.swayY += this.bendOut.by * 1.25;
-        fb.swayZ = this.bendOut.bz;
-        fb.swayH = (mesh.cz + mesh.rad) * 0.85;
-        fb.drawMesh(cam, mesh, sc.x, sc.y, sc.z, (si * 1.7) % 6.28, 0.85, 1);
+        fb.swayX += this.bendOut.bx * 1.9;
+        fb.swayY += this.bendOut.by * 1.9;
+        fb.swayZ = this.bendOut.bz * 1.6;
+        fb.swayH = (mesh.cz + mesh.rad) * gScale;
+        fb.drawMesh(cam, mesh, sc.x, sc.y, sc.z, (si * 1.7) % 6.28, gScale, 1);
         fb.swayX = fb.swayY = fb.swayZ = 0;
       } else {
         fb.drawBox(cam, sc.x - 0.7, sc.y - 0.7, sc.z, sc.x + 0.7, sc.y + 0.7, sc.z + sc.h, 74, 96, 52, true);
@@ -1134,11 +1138,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
-    // GPU interactive meadow grass: dense deterministic tufts around the hero
-    // that sway in the wind and bend/spring back underfoot via WakeField.
+    // GPU interactive grass: taller blades strictly contained to baked grass &
+    // riverbank reed surfaces (never on dirt paths, camp dirt, ruins, or snow),
+    // swaying in the wind and bowing/springing back from the movement wake map.
     if (fb.gpuOnly) {
-      const grassCell = 28;
-      const grassR = 230;
+      const grassCell = 22;
+      const grassR = 235;
       const gx0 = Math.floor((cx - grassR) / grassCell) * grassCell;
       const gx1 = Math.ceil((cx + grassR) / grassCell) * grassCell;
       const gy0 = Math.floor((cy - grassR) / grassCell) * grassCell;
@@ -1148,29 +1153,29 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         for (let gy = gy0; gy <= gy1; gy += grassCell) {
           const ci = gx / grassCell, cj = gy / grassCell;
           const h0 = hash2(ci, cj, 31 + ss);
-          if (h0 < 0.34) continue;
+          if (h0 < 0.28) continue;
           const px = gx + (hash2(ci, cj, 47 + ss) - 0.5) * grassCell * 0.85;
           const py = gy + (hash2(ci, cj, 61 + ss) - 0.5) * grassCell * 0.85;
           if ((px - cx) ** 2 + (py - cy) ** 2 > grassR * grassR) continue;
-          if ((px - s.fire.x) ** 2 + (py - s.fire.y) ** 2 < 1400) continue;
           if ((px - s.tent.x) ** 2 + (py - s.tent.y) ** 2 < 450) continue;
-          if (s.isWater(px, py)) continue;
-          const zone = s.zoneAt(px, py);
-          if (zone === "cavern" || zone === "crags") continue;
+          const bi = bakeIndex(px, py);
+          if (bi < 0) continue;
+          const gKind = bakedGrass[bi];
+          if (gKind === 0) continue;
           const pz = this.heightAt(px, py);
-          const nearRiver = Math.abs(py - s.riverCenterY(px)) < s.riverHalfWidth(px) + 22;
-          const mesh = propMesh(nearRiver && h0 > 0.72 ? "reeds" : "tuft", ((ci * 7 + cj * 13) & 3));
-          const sc = nearRiver ? 0.92 : 0.72 + (h0 - 0.34) * 0.55;
-          if (fb.sphereHidden(cam, px, py, pz + mesh.cz * sc, mesh.rad * sc + 6)) continue;
+          const isReed = gKind === 2 && h0 > 0.62;
+          const mesh = propMesh(isReed ? "reeds" : "tuft", ((ci * 7 + cj * 13) & 3));
+          const sc = isReed ? 1.15 : 1.35 + (h0 - 0.28) * 0.72;
+          if (fb.sphereHidden(cam, px, py, pz + mesh.cz * sc, mesh.rad * sc + 8)) continue;
           if (wind) {
-            const sw = wind * 1.75 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + px * 0.05 + py * 0.03));
+            const sw = wind * 2.1 * (0.6 + 0.4 * Math.sin(s.t * 0.09 + px * 0.05 + py * 0.03));
             fb.swayX = sw;
             fb.swayY = sw * 0.4;
           }
           this.wake.bendAt(px, py, s.calm, this.bendOut);
-          fb.swayX += this.bendOut.bx * 1.3;
-          fb.swayY += this.bendOut.by * 1.3;
-          fb.swayZ = this.bendOut.bz * 1.1;
+          fb.swayX += this.bendOut.bx * 2.1;
+          fb.swayY += this.bendOut.by * 2.1;
+          fb.swayZ = this.bendOut.bz * 1.8;
           fb.swayH = (mesh.cz + mesh.rad) * sc;
           fb.drawMesh(cam, mesh, px, py, pz, hash2(ci, cj, 73 + ss) * 6.28, sc, 1);
           fb.swayX = fb.swayY = fb.swayZ = 0;
@@ -1720,7 +1725,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.state === "play") {
       const h = s.hero;
       if (Math.abs(h.vx) + Math.abs(h.vy) > 0.15) {
-        this.wake.stamp(h.x, h.y, h.vx, h.vy, 24, 0.9, 95, true);
+        this.wake.stamp(h.x, h.y, h.vx, h.vy, 28, 1.0, 110, true);
+      } else {
+        // Keep grass & fog gently parted right around the standing hero too.
+        this.wake.stamp(h.x, h.y, 0, 0, 15, 0.75, 18, false);
       }
       if (!s.isWater(h.x, h.y)) {
         const hz = this.heightAt(h.x, h.y);

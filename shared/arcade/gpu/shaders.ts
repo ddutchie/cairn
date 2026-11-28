@@ -1037,41 +1037,56 @@ void main() {
   float rayScale = length(rayVec);
   vec3 rayDir = rayVec / rayScale;
 
-  // March up to the hit surface (or 380 world units through sky/horizon).
-  float surfDist = (z0 >= uFar * 0.96) ? 380.0 : min(z0 * rayScale, 440.0);
-  float tStart = max(uNear * rayScale, 16.0);
-  float span = max(0.0, surfDist - tStart);
-  if (span < 2.0) {
+  // March up to the hit surface (or 420 world units through sky/horizon).
+  float surfDist = (z0 >= uFar * 0.96) ? 420.0 : min(z0 * rayScale, 460.0);
+
+  // Intersect the camera ray with the atmospheric fog slab (Q.z <= fogCeil)
+  // so all 12 steps concentrate inside the fog, tree-canopy shafts, and
+  // interactive wake layer instead of wasting steps in empty high air!
+  float fogCeil = uMistTop + 46.0;
+  float tBegin = max(uNear * rayScale, 14.0);
+  float tEnd = surfDist;
+  if (rayDir.z < -1e-4) {
+    float tEnter = (fogCeil - uEye.z) / rayDir.z;
+    tBegin = max(tBegin, tEnter);
+  } else if (rayDir.z > 1e-4) {
+    float tExit = (fogCeil - uEye.z) / rayDir.z;
+    tEnd = min(tEnd, tExit);
+  } else if (uEye.z > fogCeil) {
+    oVol = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+  float span = max(0.0, tEnd - tBegin);
+  if (span < 1.5) {
     oVol = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
 
   // Dusk/night/dawn drive: mistAmt ~0.18 at midday stays whisper-subtle;
   // rises smoothly to rich atmospheric valley mist from dusk through night to dawn.
-  float volK = smoothstep(0.18, 0.54, uMistAmt);
-  float baseSigma = (0.00035 + 0.0072 * volK);
+  float volK = smoothstep(0.18, 0.48, uMistAmt);
+  float baseSigma = (0.0005 + 0.0155 * volK);
   float cosSun = dot(rayDir, uSunDir);
-  float sunPhase = mix(0.32, 1.0, clamp(hgPhase(cosSun, 0.52) * 1.55, 0.0, 1.7));
+  float sunPhase = mix(0.38, 1.0, clamp(hgPhase(cosSun, 0.52) * 1.65, 0.0, 1.75));
   float sunLum = dot(uSunCol, vec3(0.299, 0.587, 0.114));
-  vec3 ambFog = mix(uMistCol * (1.0 / 255.0), uAmbient * 0.6 + uFogCol * (0.4 / 255.0), 0.42);
+  vec3 ambFog = mix(uMistCol * (1.0 / 255.0), uAmbient * 0.55 + uFogCol * (0.45 / 255.0), 0.38);
 
   const int STEPS = 12;
   float dt = span / float(STEPS);
-  float jitter = ign(gl_FragCoord.xy + fract(uTime * 0.0) * vec2(13.1, 7.3));
+  float jitter = ign(gl_FragCoord.xy);
   float T = 1.0;
   vec3 scatter = vec3(0.0);
 
   for (int i = 0; i < STEPS; i++) {
-    float t = tStart + (float(i) + jitter) * dt;
+    float t = tBegin + (float(i) + jitter) * dt;
     vec3 Q = uEye + rayDir * t;
 
-    // Height-layered valley mist: thickest near ground & river (Q.z <= uMistTop + 8),
-    // tapering cleanly above tree canopies so sky stays crisp.
+    // Height-layered valley mist: thickest near ground & river (Q.z <= uMistTop + 10),
+    // tapering cleanly through the tree canopies so treetops poke out of the mist.
     float hRel = Q.z - uMistTop;
-    float hLayer = exp(-max(0.0, hRel) / max(12.0, uMistDepth * 1.65));
-    // Extra dense low river/hollow ribbon right near ground level.
-    float lowRibbon = smoothstep(18.0, -3.0, hRel);
-    float hDensity = hLayer * (0.38 + 0.95 * lowRibbon);
+    float hLayer = exp(-max(0.0, hRel) / max(15.0, uMistDepth * 1.75));
+    float lowRibbon = smoothstep(20.0, -3.0, hRel);
+    float hDensity = hLayer * (0.42 + 1.05 * lowRibbon);
     if (hDensity < 0.015) continue;
 
     // Interactive wakes: part the mist where player/fires/spells pass and swirl
@@ -1083,26 +1098,25 @@ void main() {
       if (w >= uWakeCount) break;
       vec4 wp = uWakePos[w];
       vec2 d = Q.xy - wp.xy;
-      float rr = wp.z * 1.45;
+      float rr = wp.z * 1.5;
       float d2 = dot(d, d);
       if (d2 >= rr * rr) continue;
       float dist = sqrt(d2);
-      float u = clamp(dist / max(wp.z, 1.0), 0.0, 1.45);
+      float u = clamp(dist / max(wp.z, 1.0), 0.0, 1.5);
       // Hollow out the center of the wake/fire dome.
-      float clearK = (1.0 - smoothstep(0.15, 1.05, u)) * wp.w;
-      wakePart *= (1.0 - clearK * 0.78);
+      float clearK = (1.0 - smoothstep(0.12, 1.02, u)) * wp.w;
+      wakePart *= (1.0 - clearK * 0.88);
       // Swirling rim crest + tangential vortex curl around moving wakes.
       vec2 vel = uWakeVel[w];
       float speed = length(vel);
-      float ring = exp(-((u - 0.92) * (u - 0.92)) * 7.0) * wp.w;
+      float ring = exp(-((u - 0.94) * (u - 0.94)) * 6.5) * wp.w;
       if (speed > 0.05) {
         vec2 perp = dist > 0.1 ? vec2(-d.y, d.x) / dist : vec2(0.0);
-        swirlOff += (vel * 9.0 + perp * (speed * 7.5)) * ring;
-        rimPile += ring * min(0.55, speed * 0.32);
+        swirlOff += (vel * 14.0 + perp * (speed * 12.0)) * ring;
+        rimPile += ring * min(0.85, speed * 0.5);
       } else {
-        // Gentle thermal updraft curl around static campfires.
         vec2 perp = dist > 0.1 ? vec2(-d.y, d.x) / dist : vec2(0.0);
-        swirlOff += perp * (ring * 5.0);
+        swirlOff += perp * (ring * 6.5);
       }
     }
 
@@ -1110,14 +1124,13 @@ void main() {
     float sigma = baseSigma * hDensity * n3 * (wakePart + rimPile);
     if (sigma < 1e-5) continue;
 
-    // 1. Ambient valley mist illumination (cool moon/twilight mist over river & woods)
-    vec3 stepLight = ambFog * (0.35 + 0.55 * volK);
+    // 1. Ambient valley mist illumination (cool twilight/moon mist over river & woods)
+    vec3 stepLight = ambFog * (0.42 + 0.58 * volK);
 
     // 2. Real 3D shadow-map volumetric sun/moon shafts
     if (sunLum > 0.03) {
       float sVis = sampleSunShadowVol(Q);
-      // Warm dusk/dawn shafts & silvery moonlight shafts
-      stepLight += uSunCol * (sVis * sunPhase * (0.65 + 1.35 * volK));
+      stepLight += uSunCol * (sVis * sunPhase * (0.95 + 1.65 * volK));
     }
 
     // 3. Real 3D volumetric campfire & torch light cones
@@ -1132,16 +1145,16 @@ void main() {
       if (atten <= 0.005) continue;
       float pVis = (p == 0) ? samplePtShadowVol(Q) : 1.0;
       float pPhase = 0.45 + 0.55 * clamp(hgPhase(dot(rayDir, lv / max(ld, 0.1)), 0.35) * 2.0, 0.0, 1.5);
-      stepLight += uPtCol[p] * (atten * pVis * pPhase * (0.85 + 0.95 * volK));
+      stepLight += uPtCol[p] * (atten * pVis * pPhase * (1.15 + 1.15 * volK));
     }
 
     float stepT = exp(-sigma * dt);
     scatter += T * stepLight * (1.0 - stepT);
     T *= stepT;
-    if (T < 0.08) break;
+    if (T < 0.16) break;
   }
 
-  oVol = vec4(clamp(scatter, 0.0, 2.0), clamp(T, 0.15, 1.0));
+  oVol = vec4(clamp(scatter, 0.0, 1.0), clamp(T, 0.22, 1.0));
 }
 `;
 

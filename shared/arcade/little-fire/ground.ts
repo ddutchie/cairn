@@ -53,6 +53,8 @@ export interface BakedGround {
   corner: Float32Array;
   /** Non-zero (140..255) on dirt-road cells that collect puddles during rain. */
   puddles: Uint8Array;
+  /** Surface vegetation mask: 0 = dirt/road/stone/water/snow, 1 = meadow/hollow grass, 2 = riverbank reeds. */
+  grass: Uint8Array;
 }
 
 /** AO at world (x, y), bilinear over the corner grid (1 outside the bake). */
@@ -134,6 +136,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
   const data = new Float32Array(n * n * 4);
   const heights = new Float32Array(n * n);
   const puddles = new Uint8Array(n * n);
+  const grass = new Uint8Array(n * n);
   const riverY = new Float32Array(n);
   const riverHW = new Float32Array(n);
 
@@ -180,6 +183,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
 
       // Soil triplets come from pre-parsed biome tables (zero per-cell hex parsing).
       let base: readonly [number, number, number];
+      let grassKind = 0;
       if (rCamp < 34 || nearNpcFire) {
         base = hh < 0.5 ? CLEARING_RGB[0] : CLEARING_RGB[1]; // warm camp earth
       } else if (onRoad) {
@@ -193,10 +197,13 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
         base = hh < 0.45 ? RUINS_RGB[0] : hh < 0.75 ? RUINS_RGB[1] : RUINS_RGB[2];
       } else if (zone === "hollow") {
         base = hh < 0.4 ? HOLLOW_RGB[0] : hh < 0.75 ? HOLLOW_RGB[1] : HOLLOW_RGB[2];
+        grassKind = 1;
       } else if (rd < hw + 18) {
         base = hh < 0.5 ? BANK_RGB[0] : BANK_RGB[1]; // rocky riverbank
+        grassKind = rd < hw + 12 ? 2 : 1;
       } else {
         base = hh < 0.33 ? MOSS_RGB[0] : hh < 0.66 ? MOSS_RGB[1] : MOSS_RGB[2];
+        grassKind = 1;
       }
 
       // Soil variation + dark speckle (was per-frame, now baked), plus damp riverbank darkening.
@@ -224,6 +231,7 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
 
       // Snow/dust cover on high cells, tinted per zone.
       const cover = smooth(15, 23, h + (hash2(mx * 0.5, my * 0.5, 9 + salt) - 0.5) * 7);
+      if (grassKind > 0 && slope <= 0.38 && cover < 0.25) grass[i] = grassKind;
       const pale = PALE[zone] ?? PALE.default;
       const ck = cover * 0.85;
       data[o] = clamp(Math.round(lr * (1 - ck) + pale[0] * ck), 0, 255);
@@ -297,5 +305,5 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
     }
   }
 
-  return { seed: src.seed, data, corner, puddles };
+  return { seed: src.seed, data, corner, puddles, grass };
 }
