@@ -200,6 +200,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly liveDrop = new Set<number>();
   private scatterWorld = -1;
   private scatterCache: { x: number; y: number; z: number; pebble: boolean; w: number; h: number }[] = [];
+  private horizonWorld = -1;
+  private horizonMeshes: Mesh3D[] | null = null;
+  private horizonPeaks: { x: number; y: number; z: number; yaw: number; scale: number; variant: number }[] = [];
   private readonly tentMesh: Mesh3D;
   private readonly bridgeMesh: Mesh3D;
   /** Reused per-cell lighting scratch (no per-cell allocation on the hot path). */
@@ -490,10 +493,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const camAng = this.lastCozyAng + Math.PI + drift;
       const cozyEyeX = s.fire.x + Math.cos(camAng) * 82;
       const cozyEyeY = s.fire.y + Math.sin(camAng) * 82;
-      const cozyEyeZ = fireZ + 46;
+      const cozyEyeZ = fireZ + 38;
       const cozyTx = s.fire.x + Math.cos(this.lastCozyAng) * 10;
       const cozyTy = s.fire.y + Math.sin(this.lastCozyAng) * 10;
-      const cozyTz = fireZ + 9;
+      const cozyTz = fireZ + 12;
       const b = this.cozyBlend;
       const u = b * b * (3 - 2 * b);
       eye.x += (cozyEyeX - eye.x) * u;
@@ -504,7 +507,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.z += (cozyTz - target.z) * u;
     }
 
-    const farPlane = this.cozyBlend > 0.05 ? 1050 : this.fb.gpuOnly ? 920 : 640;
+    const farPlane = this.cozyBlend > 0.05 ? 1650 : this.fb.gpuOnly ? 1400 : 860;
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
   }
 
@@ -661,7 +664,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cozy = this.cozyBlend > 0.05;
     const cx = s.state === "title" ? 0 : cozy ? s.fire.x : s.hero.x;
     const cy = s.state === "title" ? 8 : cozy ? s.fire.y : s.hero.y;
-    const groundR = cozy ? (fb.gpuOnly ? 860 : 540) : (fb.gpuOnly ? 560 : GROUND_RADIUS);
+    const groundR = cozy ? (fb.gpuOnly ? 860 : 700) : (fb.gpuOnly ? 560 : GROUND_RADIUS);
     const fineRx = fb.gpuOnly ? 260 : FINE_RX;
     const fineYBack = cozy ? (fb.gpuOnly ? 260 : 140) : (fb.gpuOnly ? 160 : 80);
     const fineYFwd = cozy ? (fb.gpuOnly ? 260 : 160) : (fb.gpuOnly ? 320 : 160);
@@ -1258,6 +1261,69 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
+  /** 3D faceted snow-capped alpine peaks ringing the outer valley horizon (visible from Cozy Mode & outer woods). */
+  private drawHorizonMountains(cam: Cam3D): void {
+    const s = this.sim;
+    const fb = this.fb;
+    if (this.cozyBlend <= 0.05 && !fb.gpuOnly && Math.hypot(s.hero.x, s.hero.y) < 480) return;
+
+    if (!this.horizonMeshes) {
+      const rand = mulberry32(8421);
+      const stoneSnow = { c: "#54606e", top: "#dde7f0", topAt: 0.56, vary: 0.08 };
+      const shoulderStyle = { c: "#485360", top: "#cedae4", topAt: 0.62, vary: 0.08 };
+      this.horizonMeshes = Array.from({ length: 4 }, (_, i) => {
+        const lp = new LowPoly(rand, true);
+        const mainH = 145 + i * 22;
+        const mainR = 115 + (i % 2) * 28;
+        lp.column(0, 0, 0, mainR, 6, mainH, 5, stoneSnow, { jitter: 0.16, lean: [(rand() - 0.5) * 18, (rand() - 0.5) * 18] });
+        const sx = (i % 2 === 0 ? 1 : -1) * (mainR * 0.62);
+        const sy = (rand() - 0.5) * 45;
+        lp.column(sx, sy, 0, mainR * 0.68, 5, mainH * 0.68, 5, shoulderStyle, { jitter: 0.15 });
+        const m = lp.build();
+        m.lod = undefined;
+        return m;
+      });
+    }
+
+    if (this.horizonWorld !== s.worldVersion) {
+      this.horizonWorld = s.worldVersion;
+      this.horizonPeaks = [];
+      const rand = mulberry32((s.seed ^ 0x2c1b3c6d) >>> 0);
+      const count = 32;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.12;
+        // Sit just beyond the cozy terrain edge so bases overlap the ground mesh (no sky gap),
+        // close enough to clear the far plane and read above the treetops from the low fireside camera.
+        const r = 840 + rand() * 140;
+        const px = Math.cos(ang) * r;
+        const py = Math.sin(ang) * r;
+        // Part the mountain range around the river canyon exits
+        if (Math.abs(py - s.riverCenterY(px)) < 95) continue;
+        this.horizonPeaks.push({
+          x: px,
+          y: py,
+          z: s.groundHeight(px, py) - 10,
+          yaw: rand() * Math.PI * 2,
+          scale: 1.0 + rand() * 0.7,
+          variant: Math.floor(rand() * 4),
+        });
+      }
+    }
+
+    const prevFogStart = fb.fogStart;
+    const prevFogEnd = fb.fogEnd;
+    // Soft aerial perspective so distant snow-capped peaks stay readable above the treetops
+    fb.fogStart = 640;
+    fb.fogEnd = 2250;
+    for (const pk of this.horizonPeaks) {
+      const mesh = this.horizonMeshes[pk.variant];
+      if (fb.sphereHidden(cam, pk.x, pk.y, pk.z + mesh.cz * pk.scale, mesh.rad * pk.scale)) continue;
+      fb.drawMesh(cam, mesh, pk.x, pk.y, pk.z, pk.yaw, pk.scale, 1);
+    }
+    fb.fogStart = prevFogStart;
+    fb.fogEnd = prevFogEnd;
+  }
+
   draw(alpha = 0): Frame {
     const s = this.sim;
     const fb = this.fb;
@@ -1302,9 +1368,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.updateRig();
     prof?.end("setup");
 
-    // 1. 3D Terrain, Sunken River, Arched Bridges & Split-Rail Fences
+    // 1. 3D Terrain, Distant Alpine Horizon Peaks, Sunken River, Arched Bridges & Split-Rail Fences
     prof?.begin("terrain");
     this.drawTerrainAndRiver(cam);
+    this.drawHorizonMountains(cam);
     this.prints.draw(fb, cam, this.heightFn, s.state === "title" ? 0 : s.hero.x, s.state === "title" ? 8 : s.hero.y, DECOR_RADIUS);
     for (const b of s.bridges) this.drawBridge(cam, b);
     this.drawFences(cam, focusX, focusY, focusZ);

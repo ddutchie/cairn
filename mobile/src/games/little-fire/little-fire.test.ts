@@ -1113,7 +1113,8 @@ describe("little-fire weather pick (slice 15)", () => {
     // Cozy Mode extends view distance/fog and fades or hides foreground blockers in front of the low camera
     const renInt = ren as unknown as {
       fb: { fogEnd: number };
-      lastCam: { ex: number; ey: number; ez: number };
+      lastCam: { ex: number; ey: number; ez: number; fx: number; fy: number; fz: number; far: number };
+      horizonPeaks: { x: number; y: number; z: number }[];
       foregroundFade(cam: unknown, fx: number, fy: number, fz: number, ox: number, oy: number, ozTop: number, oRad: number): string;
     };
     const cozyFogEnd = renInt.fb.fogEnd;
@@ -1122,15 +1123,35 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(renInt.foregroundFade(cam, 0, 0, 10, cam.ex * 0.45, cam.ey * 0.45, 38, 12)).toBe("stipple");
     expect(renInt.foregroundFade(cam, 0, 0, 10, -cam.ex * 0.5, -cam.ey * 0.5, 38, 12)).toBe("none");
 
+    // Let the cozy camera glide settle, then the alpine horizon ring must sit grounded ahead of the lens
+    const framesBefore = 1;
+    for (let i = 0; i < 40; i++) expect(ren.draw()).toBe(framesBefore + 1 + i);
+    const peaks = renInt.horizonPeaks;
+    expect(peaks.length).toBeGreaterThan(20);
+    for (const pk of peaks) {
+      const r = Math.hypot(pk.x, pk.y);
+      expect(r).toBeGreaterThanOrEqual(800);
+      expect(r).toBeLessThanOrEqual(1020);
+      expect(Math.abs(pk.z - (sim.groundHeight(pk.x, pk.y) - 10))).toBeLessThanOrEqual(1.5);
+    }
+    const settledCam = renInt.lastCam;
+    const ahead = peaks.some((pk) => {
+      const dx = pk.x - settledCam.ex, dy = pk.y - settledCam.ey, dz = pk.z + 120 - settledCam.ez;
+      const dist = Math.hypot(dx, dy, dz);
+      return dist < settledCam.far && dx * settledCam.fx + dy * settledCam.fy + dz * settledCam.fz > 0;
+    });
+    expect(ahead).toBe(true);
+
     // Pressing Escape or clicking exits Cozy Mode and restores the hero's exact prior position
     expect(sim.setKey("Escape", true)).toBe(true);
     expect(sim.cozyMode).toBe(false);
     expect(sim.hero.x).toBe(savedX);
     expect(sim.hero.y).toBe(savedY);
-    expect(ren.draw()).toBe(2);
+    const framesAfterSettle = 1 + 40;
+    expect(ren.draw()).toBe(framesAfterSettle + 1);
     // Once Cozy Mode blends back out under calm, fog returns to normal distance
     sim.calm = true;
-    expect(ren.draw()).toBe(3);
+    expect(ren.draw()).toBe(framesAfterSettle + 2);
     expect(cozyFogEnd).toBeGreaterThan(renInt.fb.fogEnd);
   });
 
