@@ -210,8 +210,7 @@ class ViewerRenderer extends PixelPainter<HTMLCanvasElement, void> {
 
 const q = new URLSearchParams(location.search);
 const opts = { w: q.get("w") ?? "320", h: q.get("h") ?? "320", k: q.get("k") ?? "2", touch: false, duo: false, prof: false };
-let W = +opts.w, H = +opts.h;
-const K = +opts.k;
+let W = +opts.w, H = +opts.h, K = +opts.k;
 const canvas = document.getElementById("c") as HTMLCanvasElement;
 canvas.width = W;
 canvas.height = H;
@@ -221,17 +220,29 @@ const catalogue = buildCatalogue();
 const sim = new ViewerSim(W, H, catalogue.length);
 const ren = new ViewerRenderer(createCanvasBackend(canvas, { gpu3D: false }), sim, catalogue, W, H);
 
+const applyCanvasCss = (): void => {
+  canvas.style.width = `${W * K}px`;
+  canvas.style.height = `${H * K}px`;
+};
+
 const home = document.getElementById("home") as HTMLAnchorElement;
 const optsEl = document.getElementById("opts")!;
+const ms = document.getElementById("ms")!;
+const syncStatus = (): void => {
+  ms.textContent = `models ${W}x${H} · ${catalogue.length} entries`;
+};
 mountToolbar(
   optsEl,
   opts,
   () => {
     W = +opts.w;
     H = +opts.h;
+    K = +opts.k;
+    applyCanvasCss();
     sim.W = W;
     sim.H = H;
     ren.resize(W, H);
+    syncStatus();
   },
   () => {},
 );
@@ -256,8 +267,7 @@ bindCanvasInput(canvas, {
   setKey: (code, down) => sim.setKey(code, down),
 });
 
-const ms = document.getElementById("ms")!;
-ms.textContent = `models ${W}x${H} · ${catalogue.length} entries`;
+syncStatus();
 const tick = (): void => {
   if (!(win as unknown as { paused?: boolean }).paused) sim.step();
   ren.draw();
