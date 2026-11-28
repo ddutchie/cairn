@@ -1296,8 +1296,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         const ang = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.12;
         // Square-ring placement: the playspace is a ±WORLD_R square, so a circular
         // ring still lands inside the corners (r=1400 at 45° -> x=y=990). Project
-        // onto a square instead, keeping every base (worst skirt ~= 141) clear.
-        const R = 1220 + rand() * 160;
+        // onto a square hugging the rim, keeping every base (worst skirt ~= 141)
+        // just clear of the boundary.
+        const R = 1170 + rand() * 110;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         const k = R / Math.max(Math.abs(ca), Math.abs(sa));
         const px = ca * k;

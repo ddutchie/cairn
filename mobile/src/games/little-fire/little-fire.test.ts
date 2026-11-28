@@ -1131,8 +1131,8 @@ describe("little-fire weather pick (slice 15)", () => {
     for (const pk of peaks) {
       // Square ring outside the ±1000 playspace (circular placement would leak into corners)
       const m = Math.max(Math.abs(pk.x), Math.abs(pk.y));
-      expect(m).toBeGreaterThanOrEqual(1180);
-      expect(m).toBeLessThanOrEqual(1420);
+      expect(m).toBeGreaterThanOrEqual(1160);
+      expect(m).toBeLessThanOrEqual(1320);
       expect(pk.z).toBe(-4);
     }
     // Every spire base (worst-case horizontal skirt ~= 141) must stay clear of
