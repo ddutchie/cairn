@@ -1294,12 +1294,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const count = 32;
       for (let i = 0; i < count; i++) {
         const ang = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.12;
-        // Far decor-only backdrop: worst-case inner skirt edge (~88 x 1.6 ~= 141)
-        // stays hundreds of units clear of WORLD_R = 1000, so the hero can never
-        // reach or clip through them.
-        const r = 1400 + rand() * 200;
-        const px = Math.cos(ang) * r;
-        const py = Math.sin(ang) * r;
+        // Square-ring placement: the playspace is a ±WORLD_R square, so a circular
+        // ring still lands inside the corners (r=1400 at 45° -> x=y=990). Project
+        // onto a square instead, keeping every base (worst skirt ~= 141) clear.
+        const R = 1220 + rand() * 160;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const k = R / Math.max(Math.abs(ca), Math.abs(sa));
+        const px = ca * k;
+        const py = sa * k;
         // Part the mountain range around the river canyon exits
         if (Math.abs(py - s.riverCenterY(px)) < 95) continue;
         this.horizonPeaks.push({
