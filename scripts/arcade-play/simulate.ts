@@ -26,16 +26,61 @@ function print(r: NightReport, sim: LittleFireSim): void {
   console.log(`${r.cls.padEnd(6)} ${String(r.day).padStart(3)}  ${hp} ${fuel} ${String(r.kills).padEnd(5)} ${String(r.slams).padEnd(5)} ${r.boss.padEnd(8)} ${String(r.maxAttackers).padEnd(3)} ${r.upgrades}/${r.topUps}       ${crafts} ${boons}  L${sim.heroLevel} ${gear.padEnd(20)} ${supplies} > ${sim.hero.wood}W  ${r.endState}`);
 }
 
+// Travel is deliberately skipped here so the comparison isolates combat and loot.
+function playCaveFixture(sim: LittleFireSim, retreat: boolean): void {
+  sim.discoverCave();
+  const mouth = sim.caveEntrance;
+  if (!mouth) throw new Error("No walkable cavern entrance");
+  const previous = { x: sim.hero.x, y: sim.hero.y, z: sim.hero.z };
+  Object.assign(sim.hero, mouth);
+  if (!sim.enterCave()) throw new Error("Could not enter the cavern");
+  for (let frame = 0; frame < 4800 && sim.cave && sim.state === "play"; frame++) {
+    const room = sim.caveRoom!;
+    if (sim.caveChestOpen) {
+      sim.chooseCaveReward(0);
+      break;
+    }
+    if (sim.advanceCave()) continue;
+    if (retreat && sim.cave.cleared) {
+      sim.leaveCave();
+      break;
+    }
+    const foe = sim.enemies.find(e => e.hp > 0);
+    if (!foe) {
+      sim.moveTarget = { x: room.offset, y: room.halfLength - 10 };
+    } else {
+      const dx = foe.x - sim.hero.x;
+      const dy = foe.y - sim.hero.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const minimum = foe.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
+      const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 ? 1 : 0;
+      sim.moveTarget = {
+        x: Math.max(-room.halfWidth, Math.min(room.halfWidth, sim.hero.x + 24 * direction * dx / dist)),
+        y: Math.max(-room.halfLength, Math.min(room.halfLength, sim.hero.y + 24 * direction * dy / dist)),
+      };
+    }
+    sim.step();
+  }
+  const result = sim.state === "over" ? "fallen" : sim.caveReward ? sim.caveReward.name : sim.cave ? "timed out" : "retreated";
+  console.log(`  cavern: ${result} · ${sim.hero.hp}/${sim.hero.maxHp} HP`);
+  if (sim.state === "play") {
+    sim.leaveCave();
+    Object.assign(sim.hero, previous);
+  }
+}
+
 const args = process.argv.slice(2);
 const fullRun = args[0] === "--run";
 if (fullRun) args.shift();
 const night = Number(args[0] ?? (fullRun ? 10 : 3));
 const clsArg = args[1] ?? "all";
 const worlds = Number(args[2] ?? 1);
+const caveMode = args[3] ?? "skip";
 const classes: HeroClass[] = ["range", "magic", "melee"];
 if (!Number.isInteger(night) || night < 1 || !Number.isInteger(worlds) || worlds < 1 ||
+    (!["skip", "retreat", "clear"].includes(caveMode) || (!fullRun && caveMode !== "skip")) ||
     (clsArg !== "all" && !classes.some(cls => cls === clsArg))) {
-  throw new Error("Usage: arcade:sim -- [--run] [night] [all|range|magic|melee] [worlds]");
+  throw new Error("Usage: arcade:sim -- [--run] [night] [all|range|magic|melee] [worlds] [skip|retreat|clear]");
 }
 
 for (let world = 0; world < worlds; world++) {
@@ -50,6 +95,8 @@ for (let world = 0; world < worlds; world++) {
     const bot = new Autopilot();
     sim.startGame(cls);
     while (sim.state === "play" && sim.day <= night) {
+      if (sim.day === 2 && caveMode !== "skip") playCaveFixture(sim, caveMode === "retreat");
+      if (sim.state !== "play") break;
       const report = playDay(sim, bot);
       print(report, sim);
       if (!report.survived) break;

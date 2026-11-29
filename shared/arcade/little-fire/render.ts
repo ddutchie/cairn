@@ -159,9 +159,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camSZ = 6;
   private camZoom = 1;
   private cozyBlend = 0;
-  private unlockBlend = 0;
-  private unlockShot: {
-    unlock: NpcUnlock;
+  private npcBlend = 0;
+  private npcShot: {
+    npc: WandererCamp;
     eye: { x: number; y: number; z: number };
     target: { x: number; y: number; z: number };
   } | null = null;
@@ -423,7 +423,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private detailFocus(): { x: number; y: number; z: number } {
     const s = this.sim;
     if (s.state === "title") return { x: 0, y: 8, z: 8 };
-    if (this.unlockShot && this.unlockBlend > 0.05) return this.unlockShot.target;
+    if (this.npcShot && this.npcBlend > 0.05) return this.npcShot.target;
     if (this.cozyBlend > 0.05) return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     if (s.state === "over" && s.overFocus === "fire") return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     return { x: s.hero.x, y: s.hero.y, z: s.hero.z + 10 };
@@ -472,7 +472,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const camRes = this.camTick.tick(s.t, s.worldVersion);
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
-    const unlockTargetBlend = s.npcUnlock ? 1 : 0;
+    const focusNpc = s.npcUnlock?.npc ?? s.npcTrade;
+    const npcTargetBlend = focusNpc ? 1 : 0;
     if (camRes.reset || s.calm || isTitle) {
       this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
@@ -480,7 +481,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.camFZ = this.camSZ = rz;
       this.camZoom = 1;
       this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
-      this.unlockBlend = isTitle ? 0 : unlockTargetBlend;
+      this.npcBlend = isTitle ? 0 : npcTargetBlend;
     } else {
       const dt = camRes.steps > 0 ? camRes.steps : (subDt > 0 ? 0.5 : 0);
       if (dt > 0) {
@@ -497,13 +498,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         this.camZoom += (zt - this.camZoom) * kz;
         this.cozyBlend += (cozyTargetBlend - this.cozyBlend) * kc;
         if (Math.abs(cozyTargetBlend - this.cozyBlend) < 0.002) this.cozyBlend = cozyTargetBlend;
-        this.unlockBlend += (unlockTargetBlend - this.unlockBlend) * kc;
-        if (Math.abs(unlockTargetBlend - this.unlockBlend) < 0.002) this.unlockBlend = unlockTargetBlend;
+        this.npcBlend += (npcTargetBlend - this.npcBlend) * kc;
+        if (Math.abs(npcTargetBlend - this.npcBlend) < 0.002) this.npcBlend = npcTargetBlend;
       }
     }
 
     const tx = this.camSX, ty = this.camSY, tz = this.camSZ;
-    const shake = s.calm || s.cozyMode || s.npcUnlock ? 0 : s.shake;
+    const shake = s.calm || s.cozyMode || focusNpc ? 0 : s.shake;
     const jx = Math.sin(s.t * 1.9) * shake * 1.5;
     const jz = Math.cos(s.t * 2.3) * shake * 1.1;
 
@@ -542,8 +543,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.y += (cozyTy - target.y) * u;
       target.z += (cozyTz - target.z) * u;
     }
-    if (s.npcUnlock && this.unlockShot?.unlock !== s.npcUnlock) {
-      const { npc } = s.npcUnlock;
+    if (focusNpc && this.npcShot?.npc !== focusNpc) {
+      const npc = focusNpc;
       // Shoot across the hearth toward the NPC, with a side angle to separate
       // the silhouettes of the fire, speaker and hero.
       const a = Math.atan2(npc.fireY - npc.y, npc.fireX - npc.x);
@@ -556,17 +557,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const distance = 96 + Math.max(0, Math.hypot(hx, hy) - 36) * 0.6;
       const ex = x + Math.cos(angle) * distance;
       const ey = y + Math.sin(angle) * distance;
-      this.unlockShot = {
-        unlock: s.npcUnlock,
+      this.npcShot = {
+        npc,
         eye: { x: ex, y: ey, z: Math.max(z + 40, this.heightAt(ex, ey) + 24) },
         target: { x, y, z: z + 9 },
       };
     }
-    if (this.unlockBlend === 0 && !s.npcUnlock) this.unlockShot = null;
-    if (this.unlockShot && this.unlockBlend > 0) {
-      const b = this.unlockBlend;
+    if (this.npcBlend === 0 && !focusNpc) this.npcShot = null;
+    if (this.npcShot && this.npcBlend > 0) {
+      const b = this.npcBlend;
       const u = b * b * (3 - 2 * b);
-      const shot = this.unlockShot;
+      const shot = this.npcShot;
       eye.x += (shot.eye.x - eye.x) * u;
       eye.y += (shot.eye.y - eye.y) * u;
       eye.z += (shot.eye.z - eye.z) * u;
@@ -693,7 +694,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     oRad: number,
   ): "none" | "stipple" | "hide" {
     if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
-    const close = this.cozyBlend > 0.05 || this.unlockBlend > 0.05;
+    const close = this.cozyBlend > 0.05 || this.npcBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
     const eyeDist = Math.hypot(dx, dy);
     if (close && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
@@ -1487,6 +1488,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fb = this.fb;
     if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
     this.prevState = s.state;
+    if (s.cave) return this.drawCave();
     const day = s.daylight;
 
     // Sky follows the hero's biome with an eased transition (no pops crossing borders).
@@ -1545,6 +1547,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // 1. 3D Terrain, Distant Alpine Horizon Peaks, Sunken River, Arched Bridges & Split-Rail Fences
     prof?.begin("terrain");
     this.drawTerrainAndRiver(cam);
+    const arch = getForestMeshes().cavernArch;
+    for (const entrance of s.caveEntrances) {
+      if (Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) >= 280) continue;
+      const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
+      const { x, y, z } = entrance;
+      fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);
+      if (!open) fb.drawBox(cam, x - 9, y + 2, z, x + 9, y + 10, z + 20, 66, 63, 68);
+      else fb.drawBox(cam, x - 3, y - 8, z + 15, x + 3, y - 5, z + 21, 121, 228, 245);
+    }
     this.drawHorizonMountains(cam);
     this.prints.draw(fb, cam, this.heightFn, focusX, focusY, DECOR_RADIUS);
     for (const b of s.bridges) this.drawBridge(cam, b);
@@ -2364,6 +2375,138 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return this.snapshot();
   }
 
+  private drawCave(): Frame {
+    const s = this.sim, fb = this.fb, hero = s.hero;
+    const room = s.caveRoom!;
+    const cave = s.cave!;
+
+    const cam = makeCam3D(
+      { x: hero.x, y: hero.y - 105, z: 155 },
+      { x: hero.x, y: hero.y + 22, z: 0 }, fb.w, fb.h, 50, 8, 440,
+    );
+    this.lastCam = cam;
+    fb.fogR = 16; fb.fogG = 15; fb.fogB = 27;
+    fb.fogStart = 235; fb.fogEnd = 440;
+    fb.setLights(null);
+    this.configurePost(16, 15, 27);
+    fb.clearSky(10, 9, 17, 18, 15, 28, 0.35);
+
+    const { halfWidth: w, halfLength: l, offset } = room;
+    for (let y = -l; y < l; y += 12) {
+      for (let x = -w; x < w; x += 12) {
+        const shade = 39 + Math.round(hash2(x, y, s.seed) * 15);
+        fb.drawBox(cam, x, y, -3, Math.min(w, x + 12), Math.min(l, y + 12), 0, shade, shade - 3, shade + 9);
+      }
+    }
+    for (const side of [-1, 1]) {
+      for (let y = -l; y < l; y += 13) {
+        const x = side * (w + 5);
+        const height = 12 + hash2(x, y, s.seed) * 21;
+        fb.drawBox(cam, x - 5, y, -3, x + 5, y + 13, height, 50, 43, 67);
+      }
+    }
+    const crystals = getForestMeshes().crystalCluster;
+    for (const side of [-1, 1]) {
+      const x = side * (w + 2);
+      for (const y of [-l + 31, offset, l - 24]) {
+        const size = 0.7 + hash2(x, y, s.seed) * 0.5;
+        fb.drawMesh(cam, crystals, x, y, 14, side * 0.8, size, 1.15);
+      }
+    }
+    // Cracked stone supports break up the sight lines across each chamber.
+    for (const pillar of room.pillars) {
+      const { x, y, radius } = pillar;
+      fb.drawBox(cam, x - radius, y - radius, 0, x + radius, y + radius, 4, 69, 64, 82);
+      for (let z = 4; z < 28; z += 8) {
+        const r = radius - 2 - Math.floor(z / 9);
+        fb.drawBox(cam, x - r, y - r, z, x + r, y + r, z + 8, 74 + z, 68 + z, 91 + z);
+      }
+    }
+    for (const pot of room.pots) {
+      const { x, y } = pot;
+      if (pot.broken) {
+        fb.drawBox(cam, x - 5, y - 2, 0, x - 1, y + 1, 1, 130, 82, 66);
+        fb.drawBox(cam, x + 2, y + 1, 0, x + 6, y + 4, 2, 155, 98, 73);
+        continue;
+      }
+      fb.drawBox(cam, x - 4, y - 4, 0, x + 4, y + 4, 3, 127, 78, 57);
+      fb.drawBox(cam, x - 6, y - 5, 3, x + 6, y + 5, 10, 164, 105, 76);
+      fb.drawBox(cam, x - 3, y - 3, 10, x + 3, y + 3, 13, 187, 124, 83);
+    }
+    const open = cave.cleared;
+    fb.drawBox(cam, offset - 19, l, 0, offset - 13, l + 7, 26, 86, 75, 105);
+    fb.drawBox(cam, offset + 13, l, 0, offset + 19, l + 7, 26, 86, 75, 105);
+    fb.drawBox(cam, offset - 19, l, 26, offset + 19, l + 7, 32, 86, 75, 105);
+    if (!open) fb.drawBox(cam, offset - 13, l + 2, 0, offset + 13, l + 6, 26, 39, 31, 52);
+    if (open && cave.index === 2) {
+      fb.drawBox(cam, offset - 9, l - 24, 0, offset + 9, l - 12, 9, 156, 95, 45);
+      fb.drawBox(cam, offset - 10, l - 25, 9, offset + 10, l - 11, 12, 230, 177, 78);
+    }
+    for (const e of s.enemies) {
+      if (e.hp <= 0) continue;
+      const rig = this.foeRig(e.kind);
+      const phase = s.animT * 0.2 + e.id;
+      const swing = e.slamWindup ? 1 - e.slamWindup / TITAN_SLAM_WINDUP : -1;
+      const pose = rig.quad
+        ? quadrupedPose(rig.kit.parts.length, QUAD_SLOTS, phase, 1, e.hitFlash / 8)
+        : humanoidPose(rig.kit.parts.length, rig.slots, phase, e.slamWindup ? 0 : 1, swing, e.hitFlash / 8);
+      drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, -e.yaw + Math.PI, e.hitFlash ? 2 : 1.2);
+    }
+    const kit = this.heroRig(s.heroClass, s.armor, s.weapon);
+    const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
+    const pose = humanoidPose(kit.parts.length, HERO_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
+    drawRig(fb, cam, kit, pose, hero.x, hero.y, hero.z, -hero.yaw + Math.PI, 1.3);
+    for (const p of s.projectiles) {
+      fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,
+        p.x, p.y, p.z, 2, 130, 239, 223, 235);
+    }
+    for (const p of s.particles) {
+      const [r, g, b] = rgb(p.color);
+      const size = Math.max(0.6, p.size * 0.45);
+      fb.drawBox(cam, p.x - size, p.y - size, p.z - size, p.x + size, p.y + size, p.z + size, r, g, b);
+    }
+    this.drawSlamRings(cam);
+    if (!this.tryGpuPost()) {
+      this.applyPost();
+      this.blitFB(fb);
+    }
+    for (const p of s.pops) {
+      const point = this.toScreen2D(cam, p.x, p.y, p.z);
+      if (point) this.textC(p.text, point.x, point.y, p.color);
+    }
+    const hud = hudFrame(s.hud, this.W, this.H);
+    this.rect(hud.top.lx, hud.top.y, hud.top.rx - hud.top.lx, 22, "#15121f", 0.9);
+    this.text(`CAVERN ${cave.index + 1}/3`, hud.top.lx + 5, hud.top.y + 4, "#b8d8ff");
+    this.text(`HP ${Math.ceil(hero.hp)}/${hero.maxHp}`, hud.top.lx + 5, hud.top.y + 13, "#a8edb3");
+    const boss = s.enemies.find(e => e.isBoss && e.hp > 0);
+    if (boss) {
+      const x = hud.top.rx - 79, y = hud.top.y + 14;
+      this.text("BASALT GUARDIAN", x, y - 9, "#ffc29c");
+      this.rect(x, y, 72, 3, "#4a3037");
+      this.rect(x, y, Math.ceil(72 * boss.hp / boss.maxHp), 3, "#ed8564");
+    }
+    if (s.state === "over") {
+      this.drawGameOver();
+    } else if (s.caveChestOpen) {
+      const cards = s.caveRewardRects();
+      const { x, y, w } = cards[0];
+      this.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: 107 }, { bg: "#171523", border: "#a98659" });
+      this.textC("CHOOSE ONE REWARD", this.W / 2, y - 15, "#ffd58c");
+      cards.forEach((rect, i) => {
+        const reward = s.cave!.rewards[i];
+        this.bevelPanel(rect, { bg: "#272137", border: "#655674" });
+        this.text(`${i + 1}  ${reward.name.toUpperCase()}`, rect.x + 5, rect.y + 4, "#ffeac3");
+        this.text(reward.effect.toUpperCase(), rect.x + 5, rect.y + 13, "#c7d4e6");
+      });
+    } else {
+      this.bevelButton(s.sheetButtonRect(), "EXIT", { bg: "#392a43", accent: "#b198c4", fg: "#f4e9ff", depth: 2 });
+      this.bevelButton(s.actionButtonRect(), "ATTACK", { bg: "#284459", accent: "#a8d7ff", fg: "#eff8ff", depth: 3 });
+      if (s.caveDoorReady) this.bevelButton(s.feedButtonRect(), "NEXT ROOM", { bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", depth: 3 });
+      if (open) this.textC(cave.index === 2 ? "CHEST AHEAD" : "ROOM CLEAR · DOOR AHEAD", this.W / 2, hud.top.y + 29, "#ffd58c");
+    }
+    return this.snapshot();
+  }
+
   /**
    * 3D voxel-block flames (shared `drawVoxelFlame`) drawn inside `fb` with
    * `glowPaint` so they depth-test against rocks/logs and bloom organically.
@@ -2392,7 +2535,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     let m = this.treeMesh.get(tr.id);
     if (m) return m;
     const s = this.sim;
-    const sp = speciesFor(tr.kind, s.zoneAt(tr.x, tr.y), Math.abs(tr.y - s.riverCenterY(tr.x)));
+    const species = speciesFor(tr.kind, s.zoneAt(tr.x, tr.y), Math.abs(tr.y - s.riverCenterY(tr.x)));
+    const conifer = species === "broadleaf" && hash2(tr.id, 13, s.seed) < 0.36;
+    const sp = conifer ? "pine" : species;
     const list = sp === "birch" ? birch : getFlora()[sp];
     m = list[tr.variant % list.length];
     this.treeMesh.set(tr.id, m);
@@ -2721,6 +2866,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.glowPaint = 185;
     fb.stipple = true;
 
+    const ringHeight = s.cave ? () => 0 : this.heightFn;
     const drawGroundRing = (wx: number, wy: number, rIn: number, rOut: number, rCol: number, gCol: number, bCol: number, segs = 18) => {
       if (rOut <= rIn) return;
       for (let i = 0; i < segs; i++) {
@@ -2730,10 +2876,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         const x1i = wx + Math.cos(a1) * rIn, y1i = wy + Math.sin(a1) * rIn;
         const x0o = wx + Math.cos(a0) * rOut, y0o = wy + Math.sin(a0) * rOut;
         const x1o = wx + Math.cos(a1) * rOut, y1o = wy + Math.sin(a1) * rOut;
-        const z0i = this.heightAt(x0i, y0i) + 0.85;
-        const z1i = this.heightAt(x1i, y1i) + 0.85;
-        const z0o = this.heightAt(x0o, y0o) + 0.85;
-        const z1o = this.heightAt(x1o, y1o) + 0.85;
+        const z0i = ringHeight(x0i, y0i) + 0.85;
+        const z1i = ringHeight(x1i, y1i) + 0.85;
+        const z0o = ringHeight(x0o, y0o) + 0.85;
+        const z1o = ringHeight(x1o, y1o) + 0.85;
         fb.drawTri(cam, x0i, y0i, z0i, x0o, y0o, z0o, x1o, y1o, z1o, rCol, gCol, bCol, false, null);
         fb.drawTri(cam, x0i, y0i, z0i, x1o, y1o, z1o, x1i, y1i, z1i, rCol, gCol, bCol, false, null);
       }
@@ -3060,7 +3206,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const nomad = s.nearbyRimNomad;
     const npc = s.nearbyNpc;
     const kbE = s.inputMode === "pointer" ? "E" : null;
-    if (ev) {
+    if (s.canEnterCave) {
+      this.bevelButton(s.feedButtonRect(), "ENTER CAVERN", {
+        bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: kbE, depth: 3,
+      });
+    } else if (ev) {
       const fb = s.feedButtonRect();
       this.bevelButton(fb, `CLAIM ${ev.rewardLabel}`, {
         shape: "chamfer",
@@ -3149,6 +3299,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         };
       }),
     ];
+    if (s.caveEntrance && !s.hasAttemptedCave && s.phase === "day") {
+      markers.push({ ...s.caveEntrance, label: "CAVERN", col: "#a8d7ff", hot: true, showLabel: true });
+    }
     if (s.edgeEvent && !s.edgeEvent.claimed) {
       const d = Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y);
       markers.push({
@@ -3283,6 +3436,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     // 6b. Daytime edge event beacon & Bram the Rim Peddler
+    for (const entrance of s.caveEntrances) {
+      const [x, y] = at(entrance.x, entrance.y);
+      const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
+      this.rect(x - 2, y - 2, 5, 5, open ? "#a8d7ff" : "#666981");
+      if (open) this.textC("CAVERN", clamp(x, cx - R + 15, cx + R - 15), y - 9, "#a8d7ff");
+    }
     if (s.edgeEvent && !s.edgeEvent.claimed) {
       const [ex, ey] = at(s.edgeEvent.x, s.edgeEvent.y);
       const pulse = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
@@ -3417,7 +3576,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.inputMode === "pointer") {
       this.textC("TAB TO SWITCH · ARROWS TO SELECT", x + w / 2, y + h - 8, "#a7b6d8");
     }
-    if (s.nightsSurvived === 0) {
+    if (s.caveReward) {
+      this.textC(s.caveReward.name.toUpperCase(), x + w / 2, y + 153, "#ffd58c");
+      this.textC(s.caveReward.effect.toUpperCase(), x + w / 2, y + 162, "#c7d4e6");
+    } else if (s.nightsSurvived === 0) {
       this.textC("ARMOR UNLOCKS AFTER NIGHT 1", x + w / 2, y + 158, "#a7b6d8");
     } else if (!s.hasForgedWeapon) {
       this.textC("FORGE AT TORIN OR FELL A TITAN", x + w / 2, y + 158, "#a7b6d8");

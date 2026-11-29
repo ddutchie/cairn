@@ -279,6 +279,19 @@ const FEATURES = [
       "Org chart by team: Highlight one team, or switch to the team tree; group the list by team or place, and spin the globe.",
     ],
   },
+  {
+    id: "v3.3.0-little-fire-cavern",
+    version: "v3.3.0",
+    title: "Cavern expeditions in A Little Fire",
+    category: "Arcade",
+    description: "Follow a daytime discovery into a seeded cavern while your camp and the day-night clock pause.",
+    highlights: [
+      "One of four permanent entrances opens each day.",
+      "Smash pots, fight through two chambers, and face the Basalt Guardian.",
+      "Choose a weapon modifier, armor modifier, or boon that lasts for the run.",
+      "A dungeon defeat sends you back to the entrance without your wood.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };

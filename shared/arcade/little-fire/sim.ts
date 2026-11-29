@@ -25,6 +25,7 @@ import { inRect, tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
+import { buildCave } from "./cave";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
@@ -502,6 +503,17 @@ export class LittleFireSim {
   };
 
   day = 1;
+  caveEntrances: { x: number; y: number; z: number }[] = [];
+  caveEntrance: { x: number; y: number; z: number } | null = null;
+  cave: (ReturnType<typeof buildCave> & { index: number; cleared: boolean }) | null = null;
+  caveReward: ReturnType<typeof buildCave>["rewards"][number] | null = null;
+  private restoreSurface: (() => void) | null = null;
+  private caveAttempted = false;
+  private caveRun = -1;
+
+  private get caveSeed(): number {
+    return this.seed ^ Math.imul(this.caveRun, 0x9e3779b9) ^ Math.imul(this.day, 0x85ebca6b);
+  }
   cycleTick = 0;
   phase: DayPhase = "day";
   nightsSurvived = 0;
@@ -577,6 +589,7 @@ export class LittleFireSim {
   private terrainOffX = 900;
   private terrainOffY = 900;
   private terrainRelief = 38;
+  private campHills: { x: number; y: number; radius: number; height: number }[] = [];
   riverSide: 1 | -1 = 1;
   private riverBaseY = 165;
   private riverSlope = 0;
@@ -615,6 +628,7 @@ export class LittleFireSim {
   overAt = 0;
 
   private keys = new Set<string>();
+  private dismissingTrade = false;
   dragOrigin: { x: number; y: number } | null = null;
   dragCurrent: { x: number; y: number } | null = null;
   private dragMoved = false;
@@ -697,6 +711,7 @@ export class LittleFireSim {
 
   /** True if (x, y) is in the water channel and NOT on a bridge. */
   isWater(x: number, y: number): boolean {
+    if (this.cave) return false;
     const ry = this.riverCenterY(x);
     const hw = this.riverHalfWidth(x);
     if (Math.abs(y - ry) > hw) return false;
@@ -705,11 +720,12 @@ export class LittleFireSim {
 
   /** A swept step hits either rail even when both endpoints sit outside the deck. */
   crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean {
-    return this.bridges.some(b => bridgeRailHit(b, px, py, nx, ny));
+    return !this.cave && this.bridges.some(b => bridgeRailHit(b, px, py, nx, ny));
   }
 
   /** A held drag into a bank-side rail can slide around the open end. */
   private slideAroundBridgeMouth(x: number, y: number, dx: number, dy: number): { x: number; y: number } | null {
+    if (this.cave) return null;
     const stride = Math.hypot(dx, dy);
     for (const bridge of this.bridges) {
       const c = Math.cos(bridge.yaw), s = Math.sin(bridge.yaw);
@@ -748,6 +764,7 @@ export class LittleFireSim {
 
   /** Route a ground mover through the bridge mouths before it turns toward its target. */
   private bridgeWaypoint(px: number, py: number, tx: number, ty: number, enemy: boolean): { x: number; y: number } | null {
+    if (this.cave) return null;
     const sourceSide = Math.sign(py - this.riverCenterY(px));
     const targetSide = Math.sign(ty - this.riverCenterY(tx));
     const sourceDeck = this.bridgeDeckAt(px, py).bridge;
@@ -830,6 +847,15 @@ export class LittleFireSim {
     const n = fbm((x + this.terrainOffX) * 0.0045, (y + this.terrainOffY) * 0.0045, this.terrainSalt);
     let h = (2.5 + Math.max(0, n - 0.42) * this.terrainRelief) * clearingFlat;
 
+    if (r < 410) {
+      const bankBlend = clamp((rd - hw - 12) / 50, 0, 1);
+      for (const hill of this.campHills) {
+        const dx = x - hill.x, dy = y - hill.y;
+        const slope = Math.max(0, 1 - (dx * dx + dy * dy) / (hill.radius * hill.radius));
+        h += hill.height * slope * slope * bankBlend * clearingFlat;
+      }
+    }
+
     const zc = this.zoneCenters;
     const dCav = Math.hypot(x - zc.cavern.x, y - zc.cavern.y);
     if (dCav < 130 * WS) {
@@ -872,6 +898,7 @@ export class LittleFireSim {
 
   /** Walkable surface Z (bridge deck or ground). */
   surfaceZ(x: number, y: number): number {
+    if (this.cave) return 0;
     const br = this.bridgeDeckAt(x, y);
     if (br.onBridge) return Math.max(this.groundHeight(x, y), br.z);
     return this.groundHeight(x, y);
@@ -910,6 +937,14 @@ export class LittleFireSim {
     this.terrainOffX = 900 + ((this.seed >>> 4) % 900);
     this.terrainOffY = 900 + ((this.seed >>> 13) % 900);
     this.terrainRelief = 32 + ((this.seed >>> 20) % 15);
+    const hillAngle = this.terrainSalt * 2.39996;
+    this.campHills = [
+      { angle: hillAngle, reach: 153, radius: 100, height: 20 },
+      { angle: hillAngle + 2.35, reach: 226, radius: 152, height: 32 },
+      { angle: hillAngle + 4.4, reach: 171, radius: 112, height: 23 },
+    ].map(({ angle, reach, radius, height }) => ({
+      x: Math.cos(angle) * reach, y: Math.sin(angle) * reach, radius, height,
+    }));
 
     // Seeded river geometry per workspace (north or south of camp, gently slanted + winding)
     this.riverSide = this.rand() < 0.5 ? 1 : -1;
@@ -1536,7 +1571,7 @@ export class LittleFireSim {
   }
 
   get heroAttackRange(): number {
-    return HERO_SPECS[this.heroClass].range + WEAPONS[this.heroClass][this.weapon].cleave;
+    return (HERO_SPECS[this.heroClass].range + WEAPONS[this.heroClass][this.weapon].cleave) * (this.caveReward?.reach ?? 1);
   }
 
   private unlockForgedWeapon(): boolean {
@@ -1556,7 +1591,7 @@ export class LittleFireSim {
 
     const baseHp = this.heroClass === "melee" ? 120 : 100;
     const prevMaxHp = this.hero.maxHp;
-    this.hero.maxHp = baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10;
+    this.hero.maxHp = baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10 + (this.caveReward?.health ?? 0);
     if (this.hero.maxHp > prevMaxHp) {
       this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + (this.hero.maxHp - prevMaxHp));
     } else {
@@ -1575,7 +1610,7 @@ export class LittleFireSim {
   attackDamageFor(weapon: WeaponId): number {
     const spec = HERO_SPECS[this.heroClass];
     const growth = 1 + (this.heroLevel - 1) * 0.06 + this.upgrades.power * 0.22 + this.boons.meteor * 0.12;
-    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage);
+    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage * (this.caveReward?.power ?? 1));
   }
 
   /** Current scaled tree-chop damage (single source of truth for chopping and HUD/sheet). */
@@ -1590,7 +1625,7 @@ export class LittleFireSim {
   }
 
   speedFor(armor: ArmorId): number {
-    return (1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1) * ARMOR[armor].speed;
+    return (1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1) * ARMOR[armor].speed * (this.caveReward?.speed ?? 1);
   }
 
   get hearthWard(): number {
@@ -1602,7 +1637,7 @@ export class LittleFireSim {
   }
 
   private damageToHero(damage: number, classMultiplier: number): number {
-    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.armor].guard)));
+    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.armor].guard) * (this.caveReward?.guard ?? 1)));
   }
 
   private pushDrop(d: WoodDrop): void {
@@ -1612,6 +1647,14 @@ export class LittleFireSim {
 
   /** Start a new run with the chosen hero class. */
   startGame(cls: HeroClass = this.heroClass): void {
+    this.restoreSurface?.();
+    this.restoreSurface = null;
+    this.cave = null;
+    this.caveEntrance = null;
+    this.caveEntrances = [];
+    this.caveReward = null;
+    this.caveAttempted = false;
+    this.caveRun++;
     this.heroClass = cls;
     this.state = "play";
     this.score = 0;
@@ -1652,6 +1695,8 @@ export class LittleFireSim {
     this.prevNomadQuad = -1;
 
     this.buildWorld();
+    this.placeCaveEntrances();
+    this.discoverCave(false);
 
     const maxHp = cls === "melee" ? 120 : 100;
     this.hero = {
@@ -2405,6 +2450,7 @@ export class LittleFireSim {
     const scaledDamage = this.heroAttackDamage;
 
     const target = this.findActionTarget();
+    const pot = this.caveRoom?.pots.find(pot => !pot.broken && Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= range);
     let tx = aimX, ty = aimY;
     let aimEnemy: Enemy | null = target?.kind === "enemy" ? target.enemy : null;
     if (tx === undefined || ty === undefined) {
@@ -2414,6 +2460,9 @@ export class LittleFireSim {
       } else if (target?.kind === "tree") {
         tx = target.tree.x;
         ty = target.tree.y;
+      } else if (pot) {
+        tx = pot.x;
+        ty = pot.y;
       } else {
         tx = this.hero.x + Math.sin(this.hero.yaw) * 40;
         ty = this.hero.y + Math.cos(this.hero.yaw) * 40;
@@ -2472,6 +2521,14 @@ export class LittleFireSim {
           }
         }
       }
+      for (const pot of this.caveRoom?.pots ?? []) {
+        if (pot.broken) continue;
+        const px = pot.x - this.hero.x, py = pot.y - this.hero.y;
+        const distance = Math.hypot(px, py);
+        if (distance <= cleaveR && (distance <= 18 || px * ux + py * uy > -distance * 0.15)) {
+          this.breakCavePot(pot);
+        }
+      }
       if (!hitAny && nearTree && nearTree.d <= cleaveR + 8) {
         this.hero.forgedSwing = false;
         this.chopTree(nearTree.tr);
@@ -2509,6 +2566,17 @@ export class LittleFireSim {
       this.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, forged ? "#ffad58" : "#2ee6c8", 12);
     }
     return true;
+  }
+
+  private breakCavePot(pot: { x: number; y: number; healing: number; broken: boolean }): void {
+    pot.broken = true;
+    this.events.push("hit");
+    this.spawnBurst(pot.x, pot.y, 5, "#c98d64", 11);
+    if (pot.healing > 0 && this.hero.hp < this.hero.maxHp) {
+      const healed = Math.min(pot.healing, this.hero.maxHp - this.hero.hp);
+      this.hero.hp += healed;
+      this.pops.push({ text: `+${healed} HP`, color: "#a8edb3", x: pot.x, y: pot.y, z: 16, life: 45 });
+    }
   }
 
   private chopTree(tr: TreeNode): void {
@@ -2627,7 +2695,7 @@ export class LittleFireSim {
       const pts = e.kind === "titan" ? 350 : e.kind === "brute" ? 120 : e.kind === "stalker" ? 70 : e.kind === "bat" ? 55 : 40;
       this.addScore(pts);
       this.events.push("kill");
-      if (e.kind === "titan") {
+      if (e.kind === "titan" && !this.cave) {
         const forged = this.unlockForgedWeapon();
         this.banner(forged ? "TITAN SLAIN · WEAPON UNLOCKED IN HERO" : "CINDER TITAN SLAIN! (+350)", "#ffb347");
         this.pops.push({ text: "TITAN SLAIN +350!", color: "#fff2a0", x: e.x, y: e.y, z: e.z + 28, life: 75 });
@@ -2737,7 +2805,7 @@ export class LittleFireSim {
     const baseDamage = kind === "brute" ? 14 : kind === "stalker" ? 10 : kind === "bat" ? 8 : 6;
     const damage = Math.round(baseDamage * dayDmgMult);
 
-    const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
+    const task = !this.cave && this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
     const id = this.nextId++;
     const altitude = flying ? 18 : 0;
     const foe: Enemy = {
@@ -2785,7 +2853,7 @@ export class LittleFireSim {
     const maxHp = 230 + threat * 39;
     const speed = 0.82 + Math.max(0, threat - 4) * 0.018;
     const damage = Math.round(18 * (1 + (threat - 1) * 0.05));
-    const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
+    const task = !this.cave && this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
     const boss: Enemy = {
       id: this.nextId++,
       kind: "titan",
@@ -2830,9 +2898,7 @@ export class LittleFireSim {
     this.W = width;
     this.H = height;
     if (hud) this.hud = hud;
-    this.dragOrigin = null;
-    this.dragCurrent = null;
-    this.dragMoved = false;
+    this.cancel();
   }
 
   down(x: number, y: number): void {
@@ -2861,9 +2927,32 @@ export class LittleFireSim {
       // character selection, so taps admiring the death shot don't skip it.
       const rb = this.retryButtonRect();
       if (x >= rb.x - 8 && x <= rb.x + rb.w + 8 && y >= rb.y - 8 && y <= rb.y + rb.h + 8) {
+        this.leaveCave();
         this.state = "title";
         this.events.push("select");
       }
+      return;
+    }
+
+    if (this.cave) {
+      if (this.caveChestOpen) {
+        const index = this.caveRewardRects().findIndex(rect => inRect(rect, x, y));
+        this.chooseCaveReward(index);
+      } else if (inRect(this.sheetButtonRect(), x, y)) {
+        this.leaveCave();
+      } else if (this.caveDoorReady && inRect(this.feedButtonRect(), x, y)) {
+        this.advanceCave();
+      } else if (inRect(this.actionButtonRect(), x, y)) {
+        this.performAction();
+      } else {
+        this.dragOrigin = this.dragCurrent = { x, y };
+        this.dragMoved = false;
+        this.moveTarget = null;
+      }
+      return;
+    }
+    if (this.canEnterCave && inRect(this.feedButtonRect(), x, y)) {
+      this.enterCave();
       return;
     }
 
@@ -2878,9 +2967,15 @@ export class LittleFireSim {
 
     if (this.npcTrade) {
       const layout = this.npcTradeLayout();
-      if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) this.npcTrade = null;
+      if (inRect(layout.close, x, y)) this.npcTrade = null;
       else if (inRect(layout.upgrade, x, y)) this.tradeWithNpc("upgrade", this.npcTrade);
       else if (inRect(layout.topup, x, y)) this.tradeWithNpc("topup", this.npcTrade);
+      else if (!inRect(layout.panel, x, y)) {
+        this.npcTrade = null;
+        this.dragOrigin = this.dragCurrent = { x, y };
+        this.dragMoved = false;
+        this.dismissingTrade = true;
+      }
       return;
     }
 
@@ -2971,9 +3066,22 @@ export class LittleFireSim {
   }
 
   up(): void {
-    if (this.state === "play" && this.dragOrigin && !this.dragMoved) {
+    if (this.state === "play" && this.dragOrigin && !this.dragMoved && !this.dismissingTrade && !this.caveChestOpen) {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
       if (w) {
+        if (this.cave) {
+          const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 18);
+          if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange) {
+            this.performAction(foe.x, foe.y);
+          } else {
+            const pot = this.caveRoom?.pots.find(pot => !pot.broken && Math.hypot(pot.x - w.x, pot.y - w.y) < 12 &&
+              Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= this.heroAttackRange);
+            if (pot) this.performAction(pot.x, pot.y);
+            else if (this.canWalkTo(w.x, w.y)) this.moveTarget = w;
+          }
+          this.cancel();
+          return;
+        }
         const tappedEv = this.edgeEvent && !this.edgeEvent.claimed && Math.hypot(w.x - this.edgeEvent.x, w.y - this.edgeEvent.y) < 34 ? this.edgeEvent : null;
         const nm = this.rimNomad;
         const tappedNomad = nm && (Math.hypot(w.x - nm.x, w.y - nm.y) < 32 || Math.hypot(w.x - nm.fireX, w.y - nm.fireY) < 28) ? nm : null;
@@ -3008,12 +3116,11 @@ export class LittleFireSim {
         this.performAction();
       }
     }
-    this.dragOrigin = null;
-    this.dragCurrent = null;
-    this.dragMoved = false;
+    this.cancel();
   }
 
   cancel(): void {
+    this.dismissingTrade = false;
     this.dragOrigin = null;
     this.dragCurrent = null;
     this.dragMoved = false;
@@ -3053,11 +3160,27 @@ export class LittleFireSim {
 
     if (this.state === "over") {
       if (isDown && (code === "Space" || code === "Enter")) {
+        this.leaveCave();
         this.state = "title";
         this.events.push("select");
         return true;
       }
       return false;
+    }
+
+    if (this.cave) {
+      if (isDown && this.caveChestOpen) {
+        this.chooseCaveReward(["Digit1", "Digit2", "Digit3"].indexOf(code));
+        return true;
+      }
+      if (isDown && code === "Escape") { this.leaveCave(); return true; }
+      if (isDown && (code === "KeyE" || code === "KeyF")) { this.advanceCave(); return true; }
+      if (code === "Space") {
+        if (isDown) this.performAction();
+        return true;
+      }
+      const movement = /^(Arrow(Up|Down|Left|Right)|Key[WASD])$/.test(code);
+      if (!movement) return true;
     }
 
     if (this.npcUnlock) {
@@ -3079,6 +3202,10 @@ export class LittleFireSim {
       return false;
     }
 
+    const moveKey =
+      code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" ||
+      code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD";
+    if (this.npcTrade && isDown && moveKey) this.npcTrade = null;
     if (this.npcTrade) {
       if (isDown && code === "Escape") this.npcTrade = null;
       else if (isDown && code === "Digit1") this.tradeWithNpc("upgrade", this.npcTrade);
@@ -3138,6 +3265,7 @@ export class LittleFireSim {
     }
 
     if (isDown && (code === "KeyE" || code === "KeyF")) {
+      if (this.enterCave()) return true;
       if (this.nearbyEdgeEvent) {
         this.claimEdgeEvent(this.nearbyEdgeEvent);
         return true;
@@ -3168,10 +3296,7 @@ export class LittleFireSim {
       return true;
     }
 
-    if (
-      code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" ||
-      code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD"
-    ) {
+    if (moveKey) {
       if (isDown) {
         this.keys.add(code);
         this.moveTarget = null;
@@ -3186,7 +3311,7 @@ export class LittleFireSim {
   // ── Simulation Step ────────────────────────────────────────────────────────
 
   step(): void {
-    if (this.frozen && !this.npcUnlock) return;
+    if (this.frozen && !this.npcUnlock && !this.cave) return;
     this.t++;
     if (this.bannerTimer > 0) this.bannerTimer--;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
@@ -3211,6 +3336,16 @@ export class LittleFireSim {
     if (this.slowmo > 0 && --this.slowmo & 1) return;
     this.animT++;
 
+    if (this.cave) {
+      if (this.caveChestOpen) return;
+      this.stepHero();
+      this.stepProjectiles();
+      this.stepEnemies();
+      if (!this.cave) return;
+      this.stepParticles();
+      if (this.state === "play" && this.enemies.length === 0) this.cave.cleared = true;
+      return;
+    }
     this.stepClock();
     this.stepHero();
     this.stepNpcsAndWisps();
@@ -3266,10 +3401,142 @@ export class LittleFireSim {
     }
   }
 
+  private placeCaveEntrances(): void {
+    const roll = mulberry32(this.seed ^ 0x418ee707);
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        for (let i = 0; i < 100; i++) {
+          const x = sx * WORLD_R * (0.62 + roll() * 0.23);
+          const y = sy * WORLD_R * (0.62 + roll() * 0.23);
+          if (!this.canWalkTo(x, y) || !this.canWalkTo(x, y - 24) ||
+              Math.abs(y - this.riverCenterY(x)) < this.riverHalfWidth(x) + 32) continue;
+          this.caveEntrances.push({ x, y, z: this.groundHeight(x, y) });
+          break;
+        }
+      }
+    }
+  }
+
+  discoverCave(announce = true): void {
+    if (this.cave || this.caveAttempted) return;
+    if (this.caveEntrances.length === 0) this.placeCaveEntrances();
+    if (this.caveEntrances.length === 0) return;
+    const roll = mulberry32(this.caveSeed ^ 0x43415645);
+    const entrance = this.caveEntrance ?? this.caveEntrances[Math.floor(roll() * this.caveEntrances.length)];
+    this.caveEntrance = entrance;
+    if (announce) this.banner(`CAVERN OPENED · ${entrance.y > 0 ? "N" : "S"}${entrance.x > 0 ? "E" : "W"}`, "#a8d7ff");
+  }
+
+  get hasAttemptedCave(): boolean { return this.caveAttempted; }
+
+  get canEnterCave(): boolean {
+    const entrance = this.caveEntrance;
+    return this.state === "play" && this.phase === "day" && !this.caveAttempted && !!entrance &&
+      Math.hypot(this.hero.x - entrance.x, this.hero.y - entrance.y) <= 42;
+  }
+
+  enterCave(): boolean {
+    if (!this.canEnterCave) return false;
+    const surfaceHero = { ...this.hero };
+    const { enemies, projectiles, particles, pops, shockwaves, scorches, drops, deaths, trees, rand } = this;
+    const { t, animT, nextId, hitstop, slowmo, shake, flash, furthestDist } = this;
+    this.restoreSurface = () => {
+      Object.assign(this, { t, animT, nextId, hitstop, slowmo, shake, flash, furthestDist });
+      Object.assign(this, { enemies, projectiles, particles, pops, shockwaves, scorches, drops, deaths, trees, rand });
+      const hp = this.hero.hp, maxHp = this.hero.maxHp;
+      Object.assign(this.hero, surfaceHero, { hp, maxHp });
+    };
+    Object.assign(this, { enemies: [], projectiles: [], particles: [], pops: [], shockwaves: [],
+      scorches: [], drops: [], deaths: [], trees: [], rand: mulberry32(this.caveSeed ^ 0xcafe) });
+    this.hitstop = this.slowmo = this.shake = this.flash = 0;
+    this.caveAttempted = true;
+    this.cave = { ...buildCave(this.caveSeed), index: 0, cleared: false };
+    this.startCaveRoom();
+    return true;
+  }
+
+  get caveRoom() {
+    return this.cave?.rooms[this.cave.index];
+  }
+
+  private startCaveRoom(): void {
+    const cave = this.cave!;
+    const room = this.caveRoom!;
+    this.cancel();
+    this.moveTarget = null;
+    this.keys.clear();
+    this.enemies = [];
+    this.projectiles = [];
+    this.shockwaves = [];
+    this.particles = [];
+    this.pops = [];
+    this.scorches = [];
+    Object.assign(this.hero, { x: 0, y: -room.halfLength + 24, z: 0, yaw: 0 });
+    cave.cleared = false;
+    if (cave.index === 2) {
+      const boss = this.spawnBoss();
+      Object.assign(boss, { x: room.offset, y: 37, z: 0, hp: 195, maxHp: 195, damage: 15, chargeCd: 99999 });
+      this.banner("THE BASALT GUARDIAN", "#ffaf74");
+    } else {
+      const foes: FoeKind[] = cave.index === 0 ? ["imp", "imp"] :
+        cave.mixedPack ? ["brute", "imp"] : ["stalker", "stalker"];
+      foes.forEach((kind, i) => Object.assign(this.spawnWaveEnemy(kind), {
+        x: room.offset + (i === 0 ? -22 : 22), y: 30 + i * 18, z: 0,
+      }));
+      this.banner(cave.index === 0 ? "CAVERN ENTRY" : "DEEPER INTO THE CAVERN", "#a8d7ff");
+    }
+  }
+
+  get caveDoorReady(): boolean {
+    return !!this.cave?.cleared && this.hero.y > (this.caveRoom?.halfLength ?? 0) - 44;
+  }
+
+  advanceCave(): boolean {
+    if (!this.cave || !this.caveDoorReady || this.cave.index >= 2) return false;
+    this.cave.index++;
+    this.startCaveRoom();
+    return true;
+  }
+
+  caveRewardRects() {
+    const w = Math.min(164, this.W - 32);
+    return [0, 1, 2].map(i => ({ x: (this.W - w) / 2, y: this.H / 2 - 34 + i * 27, w, h: 23 }));
+  }
+
+  get caveChestOpen(): boolean {
+    return this.cave?.index === 2 && this.caveDoorReady;
+  }
+
+  chooseCaveReward(index: number): boolean {
+    const reward = this.cave?.rewards[index];
+    if (this.state !== "play" || !this.caveChestOpen || !reward) return false;
+    this.caveReward = reward;
+    this.syncUpgradeStats();
+    this.leaveCave();
+    this.events.push("upgrade");
+    this.banner(`FOUND ${reward.name.toUpperCase()}`, "#ffd58c");
+    return true;
+  }
+
+  leaveCave(): void {
+    if (!this.cave) return;
+    this.restoreSurface?.();
+    this.restoreSurface = null;
+    this.cave = null;
+    this.cancel();
+    this.moveTarget = null;
+    this.keys.clear();
+    this.banner("BACK ON THE SURFACE", "#a8d7ff");
+  }
+
   private stepClock(): void {
     this.cycleTick++;
     const f = this.cycleTick / CYCLE_FRAMES;
     const nextPhase: DayPhase = f < DUSK_FRAC ? "day" : f < NIGHT_FRAC ? "dusk" : "night";
+
+    if (this.cycleTick === 300 && !this.caveAttempted) {
+      this.discoverCave();
+    }
 
     if (this.day >= 2 && this.cycleTick === 650 && !this.edgeEvent) {
       this.spawnEdgeEvent();
@@ -3383,10 +3650,13 @@ export class LittleFireSim {
       const oldLevel = this.heroLevel;
       this.nightsSurvived++;
       this.day++;
+      this.caveEntrance = null;
+      this.caveAttempted = false;
+      this.discoverCave(false);
       if (this.heroLevel !== oldLevel) this.syncUpgradeStats();
       if (this.nightsSurvived === 1 && this.selectedItem === "standard") this.selectedItem = "trailcoat";
       this.addScore(150 * this.nightsSurvived + Math.round(this.fire.fuel));
-      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 35);
+      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 35 + (this.caveReward?.heal ?? 0));
 
       for (const e of this.enemies) {
         this.spawnBurst(e.x, e.y, e.z + 8, "#fff2a0", 6);
@@ -3528,7 +3798,7 @@ export class LittleFireSim {
     if (distFromFire > this.furthestDist) this.furthestDist = distFromFire;
 
     // Zone discovery banner
-    const zone = this.zoneAt(h.x, h.y);
+    const zone = this.cave ? this.currentZone : this.zoneAt(h.x, h.y);
     if (zone !== this.currentZone) {
       this.currentZone = zone;
       if (zone !== "clearing" && zone !== "woods") {
@@ -3994,6 +4264,9 @@ export class LittleFireSim {
   }
 
   canWalkTo(x: number, y: number): boolean {
+    const room = this.caveRoom;
+    if (room) return Math.abs(x) <= room.halfWidth && Math.abs(y) <= room.halfLength &&
+      !room.pillars.some(pillar => Math.hypot(x - pillar.x, y - pillar.y) < pillar.radius);
     if (this.isWater(x, y)) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 20) return false;
@@ -4094,6 +4367,17 @@ export class LittleFireSim {
         });
       }
 
+      const room = this.caveRoom;
+      if (room && !this.canWalkTo(p.x, p.y)) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+      const pot = room?.pots.find(pot => !pot.broken && Math.hypot(p.x - pot.x, p.y - pot.y) < 7);
+      if (pot) {
+        this.breakCavePot(pot);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
       let hit = false;
       const fromHero = !p.fromWisp;
       const fromTurret = Boolean(p.fromWisp);
@@ -4127,6 +4411,7 @@ export class LittleFireSim {
   }
 
   private isEnemyBlocked(x: number, y: number): boolean {
+    if (this.cave) return !this.canWalkTo(x, y);
     if (this.isWater(x, y)) return true;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 19) return true;
     for (const r of this.rocks) {
@@ -4164,7 +4449,7 @@ export class LittleFireSim {
       if (e.kitedTicks && e.kitedTicks > 0 && (this.t & 3) === 0) e.kitedTicks--;
 
       const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
-      const dFire = Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
+      const dFire = this.cave ? Infinity : Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
 
       // ── Flying Enemy (Dusk Bat): ignores river/rocks, cruises high & swoops down to strike ──
       if (e.flying) {
@@ -4409,6 +4694,7 @@ export class LittleFireSim {
         targetHero = (dHero < 72 && dHero < dFire + 15) || ((e.aggroTimer ?? 0) > 0 && dHero < 120);
       }
 
+      targetHero ||= !!this.cave;
       let tx = targetHero ? this.hero.x : this.fire.x;
       let ty = targetHero ? this.hero.y : this.fire.y;
 
@@ -4607,6 +4893,20 @@ export class LittleFireSim {
   }
 
   private endRun(reason: string, focus: "hero" | "fire"): void {
+    if (this.cave) {
+      const mouth = this.caveEntrance;
+      this.leaveCave();
+      if (mouth) {
+        this.hero.x = mouth.x;
+        this.hero.y = mouth.y - 24;
+        this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
+      }
+      this.hero.wood = 0;
+      this.hero.hp = Math.ceil(this.hero.maxHp * 0.35);
+      this.banner("ESCAPED THE CAVERN · ALL WOOD LOST", "#ffab82");
+      this.events.push("hurt");
+      return;
+    }
     this.state = "over";
     this.bannerText = reason;
     this.bannerColor = "#ff4d6d";

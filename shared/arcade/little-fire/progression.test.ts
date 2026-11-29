@@ -127,6 +127,32 @@ describe("A Little Fire progression", () => {
     expect(sim.campTopUps).toBe(1);
   });
 
+  it("lets the hero walk or drag away from the camp trade panel", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    const npc = sim.npcs.find(n => n.id === "smith")!;
+    sim.hero.x = npc.fireX;
+    sim.hero.y = npc.fireY + 20;
+    sim.setKey("KeyE", true);
+    expect(sim.npcTrade).toBe(npc);
+    const y = sim.hero.y;
+    sim.setKey("ArrowUp", true);
+    sim.step();
+    sim.setKey("ArrowUp", false);
+    expect(sim.npcTrade).toBeNull();
+    expect(sim.hero.y).toBeGreaterThan(y);
+
+    sim.setKey("KeyE", true);
+    expect(sim.npcTrade).toBe(npc);
+    const dragY = sim.hero.y;
+    sim.down(84, 100);
+    sim.move(84, 74);
+    sim.step();
+    sim.up();
+    expect(sim.npcTrade).toBeNull();
+    expect(sim.hero.y).toBeGreaterThan(dragY);
+  });
+
   it("plays the forged weapon cue for a shot and uses the usual animation to chop", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     sim.startGame("range");
@@ -179,5 +205,133 @@ describe("A Little Fire progression", () => {
     expect(titan.slamEcho).toBe("released");
     expect(titan.slamRadius).toBeGreaterThan(76);
     expect(titan.slamWindup).toBeGreaterThan(0);
+  });
+});
+
+describe("Cavern expedition", () => {
+  function openCave() {
+    const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
+    sim.startGame("range");
+    dawn(sim);
+    sim.cycleTick = 299;
+    sim.step();
+    const mouth = sim.caveEntrance!;
+    expect(mouth).toBeTruthy();
+    expect(sim.canWalkTo(mouth.x, mouth.y)).toBe(true);
+    Object.assign(sim.hero, { x: mouth.x, y: mouth.y, z: mouth.z });
+    tap(sim, sim.feedButtonRect());
+    expect(sim.cave).toBeTruthy();
+    return sim;
+  }
+
+  it("keeps four permanent entrances and selects one on each day", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    const mouths = sim.caveEntrances;
+    expect(mouths).toHaveLength(4);
+    const quadrants = new Set(mouths.map(mouth => `${Math.sign(mouth.x)},${Math.sign(mouth.y)}`));
+    expect(quadrants.size).toBe(4);
+    const opened = new Set();
+    for (let day = 1; day <= 12; day++) {
+      const mouth = sim.caveEntrance!;
+      opened.add(mouth);
+      expect(mouths).toContain(mouth);
+      expect(sim.canWalkTo(mouth.x, mouth.y - 24)).toBe(true);
+      Object.assign(sim.hero, mouths.find(entrance => entrance !== mouth));
+      expect(sim.canEnterCave).toBe(false);
+      dawn(sim);
+      expect(sim.caveEntrances).toBe(mouths);
+    }
+    expect(opened.size).toBeGreaterThan(1);
+  });
+
+  it("returns a defeated hero to the open entrance, losing wood but keeping the run", () => {
+    const sim = openCave();
+    const mouth = sim.caveEntrance!;
+    const clock = sim.cycleTick;
+    const fuel = sim.fire.fuel;
+    sim.hero.hp = 1;
+    sim.hero.wood = 8;
+    sim.hero.attackCd = 100;
+    Object.assign(sim.enemies[0], { x: sim.hero.x + 4, y: sim.hero.y });
+    sim.step();
+    expect(sim.state).toBe("play");
+    expect(sim.cave).toBeNull();
+    expect(sim.hero.x).toBe(mouth.x);
+    expect(sim.hero.y).toBe(mouth.y - 24);
+    expect(sim.hero.wood).toBe(0);
+    expect(sim.hero.hp).toBe(Math.ceil(sim.hero.maxHp * 0.35));
+    expect(sim.cycleTick).toBe(clock);
+    expect(sim.fire.fuel).toBe(fuel);
+    expect(sim.enterCave()).toBe(false);
+    dawn(sim);
+    expect(sim.hasAttemptedCave).toBe(false);
+  });
+
+  it("breaks a healing pot on hit and leaves its shards", () => {
+    const sim = openCave();
+    const pot = sim.caveRoom!.pots.find(pot => pot.healing > 0)!;
+    sim.enemies = [];
+    sim.hero.x = pot.x;
+    sim.hero.y = pot.y + 20;
+    sim.hero.hp -= 15;
+    const hp = sim.hero.hp;
+    expect(sim.performAction(pot.x, pot.y)).toBe(true);
+    for (let frame = 0; frame < 10; frame++) sim.step();
+    expect(pot.broken).toBe(true);
+    expect(sim.hero.hp).toBe(hp + pot.healing);
+  });
+
+  it("freezes the surface on retreat and carries damage back without a reward", () => {
+    const sim = openCave();
+    const clock = sim.cycleTick;
+    const fuel = sim.fire.fuel;
+    for (let i = 0; i < 120; i++) sim.step();
+    const hp = sim.hero.hp;
+    tap(sim, sim.sheetButtonRect());
+    expect(sim.cave).toBeNull();
+    expect(sim.caveReward).toBeNull();
+    expect(sim.cycleTick).toBe(clock);
+    expect(sim.fire.fuel).toBe(fuel);
+    expect(sim.hero.hp).toBe(hp);
+    expect(sim.enterCave()).toBe(false);
+    sim.step();
+    expect(sim.cycleTick).toBe(clock + 1);
+  });
+
+  it("clears two rooms and the guardian with real attacks and claims one reward", () => {
+    const sim = openCave();
+    const clock = sim.cycleTick;
+    expect(sim.chooseCaveReward(0)).toBe(false);
+    for (let index = 0; index < 3; index++) {
+      const room = sim.caveRoom!;
+      for (let frame = 0; frame < 2600 && !sim.cave?.cleared && sim.state === "play"; frame++) {
+        const foe = sim.enemies.find(e => e.hp > 0);
+        if (foe) {
+          const dx = foe.x - sim.hero.x, dy = foe.y - sim.hero.y;
+          const distance = Math.hypot(dx, dy) || 1;
+          const direction = distance > sim.heroAttackRange * 0.88 ? 1 : distance < 55 ? -1 : 0;
+          sim.moveTarget = {
+            x: Math.max(-room.halfWidth, Math.min(room.halfWidth, sim.hero.x + 22 * direction * dx / distance)),
+            y: Math.max(-room.halfLength, Math.min(room.halfLength, sim.hero.y + 22 * direction * dy / distance)),
+          };
+        }
+        sim.step();
+      }
+      expect(sim.cave?.cleared, `room ${index + 1}`).toBe(true);
+      sim.setKey("ArrowUp", true);
+      for (let i = 0; i < 180 && !sim.caveDoorReady; i++) sim.step();
+      sim.setKey("ArrowUp", false);
+      expect(sim.caveDoorReady).toBe(true);
+      if (index !== 2) tap(sim, sim.feedButtonRect());
+    }
+    expect(sim.caveChestOpen).toBe(true);
+    const baseDamage = sim.heroAttackDamage;
+    tap(sim, sim.caveRewardRects()[0]);
+    expect(sim.caveReward).toBeTruthy();
+    expect(sim.heroAttackDamage).not.toBe(baseDamage);
+    expect(sim.chooseCaveReward(1)).toBe(false);
+    expect(sim.cave).toBeNull();
+    expect(sim.cycleTick).toBe(clock);
   });
 });
