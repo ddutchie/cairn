@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
+import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { PowderRunRenderer } from "@cairn/shared/arcade/powder-run/render";
 import { PowderRunSim, RUN_LEN, gradeRun, pipeHeightAt } from "@cairn/shared/arcade/powder-run/sim";
@@ -233,7 +234,7 @@ describe("PowderRunSim", () => {
         };
       },
       makeImage: () => ({}),
-      makeAtlas: (model: unknown) => ({ model, image: {}, shadow: {} }),
+      makeAtlas: (model: Model) => ({ model, image: {}, shadow: {} }),
     };
     type Lights = { sunDirX: number; sunDirZ: number; sunR: number; sunG: number; sunB: number; ambientR: number; points: unknown[] } | null;
     const rig = (levelIdx: number) => {

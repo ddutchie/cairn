@@ -3,7 +3,7 @@ import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { AstroMinerRenderer } from "@cairn/shared/arcade/astro-miner/render";
-import { AstroMinerSim, WARP_DURATION } from "@cairn/shared/arcade/astro-miner/sim";
+import { AstroMinerSim, LOCK_FRAMES, WARP_DURATION } from "@cairn/shared/arcade/astro-miner/sim";
 import { CRYSTAL_TIERS, buildPortraitRGBA, tierForPriority } from "@cairn/shared/arcade/astro-miner/models";
 
 const noopBackend: PixelBackend<unknown, number> = {
@@ -54,14 +54,17 @@ describe("astro-miner simulation & renderer", () => {
     sim.startRun();
     // Dismiss opening comms so movement/CTA aren't obscured
     while (sim.comms) sim.advanceComms();
+    // The beam is locked out briefly on arrival; skip the grace so this tests mining, not waiting.
+    sim.arrivalGrace = 0;
 
     const target = sim.asteroids.find((a) => Boolean(a.taskTitle))!;
     expect(target).toBeDefined();
     target.hp = 0.25;
-    sim.ship.x = target.x - 24;
-    sim.ship.y = target.y;
+    // The ship faces +Y on arrival, so sit below the rock to keep it in the beam cone.
+    sim.ship.x = target.x;
+    sim.ship.y = target.y - 24;
 
-    for (let i = 0; i < 16; i++) sim.step();
+    for (let i = 0; i < LOCK_FRAMES + 8; i++) sim.step();
     expect(sim.asteroids.some((a) => a.id === target.id)).toBe(false);
     expect(sim.cleared).toContain(target.taskTitle);
 

@@ -3,6 +3,7 @@ import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { mulberry32 } from "@cairn/shared/arcade/pixel/terrain";
 import { BOARDS, BreakoutSim, LIVES, MAX_COLS, MIN_COLS, ROWS } from "@cairn/shared/arcade/breakout/sim";
 import { BreakoutRenderer } from "@cairn/shared/arcade/breakout/render";
+import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { PAD_W } from "@cairn/shared/arcade/breakout/models";
@@ -193,7 +194,7 @@ describe("breakout", () => {
         };
       },
       makeImage: () => ({}),
-      makeAtlas: (model: unknown) => ({ model, image: {}, shadow: {} }),
+      makeAtlas: (model: Model) => ({ model, image: {}, shadow: {} }),
     };
     // Duo-like side rail: the bounce wall sits well inside the screen edge.
     const sim = new BreakoutSim({ width: 320, height: 320, hud: { ...NO_HUD, right: 30 }, rand: mulberry32(3) });

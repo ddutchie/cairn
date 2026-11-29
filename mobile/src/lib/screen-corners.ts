@@ -67,3 +67,17 @@ export function cornerSafeInsets(
     bottomRight: Math.ceil(Math.max(insets.right, bottomCurve)),
   };
 }
+
+/**
+ * Frame for a bottom-anchored panel. Uses the bottom-corner clearances rather
+ * than the raw side insets so the panel clears both the rounded corner and an
+ * iPhone Duo side rail; each edge stays independent because the rail is on one
+ * side only.
+ */
+export function bottomPanelFrame(s: CornerSafeInsets, pad = 12): Pick<Edges, "left" | "right" | "bottom"> {
+  return {
+    right: s.bottomRight + pad,
+    bottom: s.bottom + pad,
+    left: s.bottomLeft + pad,
+  };
+}

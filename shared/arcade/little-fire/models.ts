@@ -410,205 +410,222 @@ export function getMountainRanges(): Mesh3D[] {
   if (cachedRanges) return cachedRanges;
   const SNOW = "#dfe8f2";
   const ROCK = "#1f2733";
-  /** Snow on anything gentler than `topAt`, bare rock on the steep faces. */
-  const alpine = (topAt: number): FaceStyle => ({ c: ROCK, top: SNOW, topAt, vary: 0.05 });
-  const rock: FaceStyle = { c: ROCK, vary: 0.1 };
-  const scree: FaceStyle = { c: "#2a3340", vary: 0.1 };
-  const forest: FaceStyle = { c: "#1c2620", vary: 0.1 };
+  const SLATE = "#283242";
+  /** Snow on anything gentler than `topAt`, dark rock on the steep cliffs. */
+  const alpine = (topAt: number, cliff = SLATE): FaceStyle => ({ c: cliff, top: SNOW, topAt, vary: 0.05 });
+  const rock: FaceStyle = { c: ROCK, top: SLATE, topAt: 0.52, vary: 0.08 };
+  const forest: FaceStyle = { c: "#1a241e", top: "#26362b", topAt: 0.42, vary: 0.08 };
   type R = (a: number, b: number) => number;
-  /** Build, clipping every face to the ground plane so no skirts or
-   * undersides hang below z = 0 (from a low camera they read as floating
-   * mirrors under the range). Winding and flat face colour are preserved. */
-  const build = (lp: LowPoly): Mesh3D => {
-    const clipped: typeof lp.tris = [];
-    for (const t of lp.tris) {
-      const px = [t.ax, t.bx, t.cx], py = [t.ay, t.by, t.cy], pz = [t.az, t.bz, t.cz];
-      const pw = t.sw ?? [0, 0, 0];
-      // Sutherland–Hodgman against z >= 0.
-      const qx: number[] = [], qy: number[] = [], qz: number[] = [], qw: number[] = [];
-      for (let i = 0; i < 3; i++) {
-        const j = (i + 1) % 3;
-        const sz = pz[i], ez = pz[j];
-        const sin = sz >= 0, ein = ez >= 0;
-        if (sin && ein) {
-          qx.push(px[j]); qy.push(py[j]); qz.push(ez); qw.push(pw[j]);
-        } else if (sin !== ein) {
-          const k = sz / (sz - ez);
-          qx.push(px[i] + (px[j] - px[i]) * k);
-          qy.push(py[i] + (py[j] - py[i]) * k);
-          qz.push(0);
-          qw.push(pw[i] + (pw[j] - pw[i]) * k);
-          if (ein) {
-            qx.push(px[j]); qy.push(py[j]); qz.push(ez); qw.push(pw[j]);
-          }
-        }
-      }
-      for (let i = 1; i + 1 < qx.length; i++) {
-        // Skip slivers flattened onto the plane (zero area -> NaN raster).
-        const ux = qx[i] - qx[0], uy = qy[i] - qy[0], uz = qz[i] - qz[0];
-        const vx = qx[i + 1] - qx[0], vy = qy[i + 1] - qy[0], vz = qz[i + 1] - qz[0];
-        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        if (nx * nx + ny * ny + nz * nz < 1e-6) continue;
-        clipped.push({
-          ax: qx[0], ay: qy[0], az: qz[0],
-          bx: qx[i], by: qy[i], bz: qz[i],
-          cx: qx[i + 1], cy: qy[i + 1], cz: qz[i + 1],
-          r: t.r, g: t.g, b: t.b,
-          ...(t.sw ? { sw: [qw[0], qw[i], qw[i + 1]] as [number, number, number] } : {}),
-        });
-      }
-    }
-    lp.tris.length = 0;
-    lp.tris.push(...clipped);
-    return lp.build();
+
+  /**
+   * Pin base vertices to z = 0 and scale local X/Y around (cx, cy).
+   * Because every column is rooted at z0 = 0 and its bottom ring is snapped
+   * to z = 0, no face can ever terminate in mid-air above the base.
+   */
+  const groundDeform = (cx: number, cy: number, sx: number, sy: number, pinZ = 22) => (v: [number, number, number]): void => {
+    v[0] = cx + (v[0] - cx) * sx;
+    v[1] = cy + (v[1] - cy) * sy;
+    if (v[2] < pinZ) v[2] = 0;
   };
 
-  /** Dark forested foothill mass skirting the base, front and back. */
+  /**
+   * Dark forested foothill mass hugging the base of the range (front, core,
+   * and back) so the snow slopes rise directly out of the timberline with no
+   * gap in profile or 3/4 views.
+   */
   const foothills = (lp: LowPoly, r: R): void => {
     for (let i = 0; i < 9; i++) {
-      const x = -320 + i * 80 + r(-14, 14);
-      lp.blob(x, r(-80, -64), 0, r(78, 92), r(38, 46), r(36, 52), forest, 0, 0.2);
-      lp.blob(x + 40, r(64, 80), 0, r(78, 92), r(38, 46), r(36, 52), forest, 0, 0.2);
+      const x = -315 + i * 78 + r(-12, 12);
+      const rf = r(62, 76), rb = r(62, 76);
+      lp.column(x, r(-48, -36), 0, rf, rf * 0.18, r(36, 50), 6, forest, {
+        jitter: 0.22,
+        lean: [r(-10, 10), r(-6, 4)],
+        deform: groundDeform(x, -42, 1.15, 0.72, 10),
+      });
+      lp.column(x + 36, r(36, 48), 0, rb, rb * 0.18, r(36, 50), 6, forest, {
+        jitter: 0.22,
+        lean: [r(-10, 10), r(-4, 6)],
+        deform: groundDeform(x + 36, 42, 1.15, 0.72, 10),
+      });
     }
   };
 
   /**
-   * One summit: a broad faceted cone (snow on its shoulders, rock where it
-   * steepens) over a wide snowfield apron, with dark ribs running down the
-   * steep faces from just under the top.
+   * High snowy saddle connecting two summits: a ground-rooted ridge frustum
+   * stretched along X so its snowfields sweep continuously from the ridge
+   * crest all the way down into the foothills (no overhanging blob equator).
    */
-  const peak = (lp: LowPoly, r: R, x: number, y: number, h: number, ribs: number, steep = 0.38): void => {
-    const lean: [number, number] = [r(-18, 18), r(-8, 8)];
-    const r0 = h * r(0.66, 0.78);
-    // Squash the footprint across the ridge (local Y): keeps the range a
-    // shallow wall and steepens the faces the ring actually shows.
-    const deform = (v: [number, number, number]): void => {
-      v[1] = y + (v[1] - y) * 0.56;
-    };
-    lp.column(x, y, 0, r0, 0, h, 7, alpine(steep), { jitter: 0.2, lean, deform });
-    // Snow mantle hugging the upper cone (same apex). Its base ring matches
-    // the body radius so jitter weaves it through the surface: the snowline
-    // reads as snow poking out of rock, never a shell hovering over it.
-    const f = r(0.3, 0.4);
-    lp.column(x + lean[0] * f, y + lean[1] * f, h * f, r0 * (1 - f), 0, h * (1 - f), 7, alpine(0.22), {
-      deform,
-      jitter: 0.18,
-      lean: [lean[0] * (1 - f), lean[1] * (1 - f)],
+  const saddle = (lp: LowPoly, r: R, x0: number, x1: number, y: number, crest: number, steep = 0.28): void => {
+    const xm = (x0 + x1) * 0.5;
+    const span = Math.abs(x1 - x0);
+    const rad = r(88, 102);
+    lp.column(xm, y, 0, rad, rad * 0.12, crest, 6, alpine(steep), {
+      jitter: 0.16,
+      lean: [r(-12, 12), r(-6, 6)],
+      deform: groundDeform(xm, y, (span * 0.72) / rad, 0.78, 24),
     });
-    // Lower apron: broad shoulders, snow well down the flanks.
-    lp.column(x + r(-20, 20), y + r(-10, 10), 0, h * r(0.62, 0.72), h * 0.1, h * r(0.34, 0.42), 7, alpine(0.55), { jitter: 0.2, deform });
+  };
+
+  /**
+   * One alpine summit: a broad ground-rooted cone (snow on its sweeping
+   * flanks, exposed rock on its steeper headwall) plus full-height dark rock
+   * buttresses/ribs rooted at z = 0 that break through the upper snow faces.
+   */
+  const peak = (lp: LowPoly, r: R, x: number, y: number, h: number, ribs: number, steep = 0.34, ySquash = 0.64): void => {
+    const lean: [number, number] = [r(-22, 22), r(-12, 12)];
+    const r0 = h * r(0.68, 0.8);
+    const deform = groundDeform(x, y, 1, ySquash, 26);
+    lp.column(x, y, 0, r0, 0, h, 7, alpine(steep), { jitter: 0.18, lean, deform });
+    // Broad glacial apron shoulder rooted at z = 0 to flare the lower snowfields.
+    const sx = x + r(-24, 24), sy = y + r(-10, 10);
+    lp.column(sx, sy, 0, r0 * r(0.75, 0.88), 0, h * r(0.58, 0.68), 6, alpine(0.26), {
+      jitter: 0.18,
+      lean: [lean[0] * 0.7 + r(-14, 14), lean[1] * 0.5],
+      deform: groundDeform(sx, sy, 1.08, ySquash, 22),
+    });
     for (let k = 0; k < ribs; k++) {
-      // Ribs face the ring's inside/outside (local ±Y), where they are seen.
-      // Rooted inside the cone so the buttress emerges from the snowfield.
-      const a = (k % 2 ? Math.PI / 2 : -Math.PI / 2) + r(-0.9, 0.9);
-      const fb = r(0.18, 0.28), ft = r(0.78, 0.9);
-      const cb = (r0 * (1 - fb)) * 0.8, ct = (r0 * (1 - ft)) * 0.85;
-      const bx = x + lean[0] * fb + Math.cos(a) * cb, by = y + lean[1] * fb + Math.sin(a) * cb;
+      // Ribs face ±Y (toward the viewer on the horizon ring) and are rooted at
+      // z = 0 inside the base, emerging proud of the upper snow slope as dark
+      // angular rock buttresses.
+      const a = (k % 2 ? Math.PI / 2 : -Math.PI / 2) + r(-0.75, 0.75);
+      const ft = r(0.72, 0.88);
+      const cb = r0 * 0.48;
+      const ct = r0 * (1 - ft) * 1.12;
+      const bx = x + Math.cos(a) * cb, by = y + Math.sin(a) * cb;
       const tx = x + lean[0] * ft + Math.cos(a) * ct, ty = y + lean[1] * ft + Math.sin(a) * ct;
-      // A rib: dark rock buttress standing proud of the snow up the steep face.
-      lp.column(bx, by, h * fb, r(10, 15), r(3, 5), h * (ft - fb), 4, rock, { jitter: 0.22, lean: [tx - bx, ty - by], deform });
+      lp.column(bx, by, 0, r(20, 28), 0, h * ft, 4, rock, {
+        jitter: 0.2,
+        lean: [tx - bx, ty - by],
+        deform,
+      });
     }
   };
 
-  /** High saddle between two summits: a faceted snow ridge stretched along X. */
-  const saddle = (lp: LowPoly, r: R, x0: number, x1: number, y: number, crest: number): void => {
-    // Equator on the ground so only the upper, snow-catching facets show.
-    lp.blob((x0 + x1) / 2, y, 0, Math.abs(x1 - x0) * 0.72, r(80, 92), crest, alpine(0.22), 1, 0.2);
-  };
-
-  // Broad snow dome massif (Denali-like): one huge white summit flanked by
-  // lesser peaks, all fused by high saddles.
+  // Variant 0 — Broad snow dome massif (Denali-like): one dominant snow
+  // summit flanked by overlapping sub-peaks and high glacial saddles.
   const dome = (): Mesh3D => {
     const rand = mulberry32(6101);
     const lp = new LowPoly(rand, true);
     const r: R = (a, b) => a + rand() * (b - a);
     foothills(lp, r);
-    const peaks: [number, number, number][] = [[-255, 0, 158], [-150, 14, 200], [-20, -6, 252], [110, 10, 214], [245, -4, 170]];
+    const peaks: [number, number, number][] = [
+      [-260, -4, 162],
+      [-145, 10, 206],
+      [-15, -6, 254],
+      [115, 8, 216],
+      [250, -4, 168],
+    ];
     for (let i = 0; i < peaks.length - 1; i++) {
       const [xa, ya, ha] = peaks[i];
       const [xb, yb, hb] = peaks[i + 1];
-      saddle(lp, r, xa, xb, (ya + yb) / 2, Math.min(ha, hb) * r(0.78, 0.86));
+      saddle(lp, r, xa, xb, (ya + yb) * 0.5, Math.min(ha, hb) * r(0.76, 0.84), 0.26);
     }
-    for (const [x, y, h] of peaks) peak(lp, r, x, y, h, h > 200 ? 4 : 3);
-    // Back-row shoulders overlapping the front summits so the massif layers.
-    const back: [number, number, number][] = [[-205, 30, 176], [-80, 32, 214], [55, 30, 228], [185, 26, 188]];
-    for (const [x, y, h] of back) peak(lp, r, x, y, h, 2);
-    return build(lp);
+    for (const [x, y, h] of peaks) peak(lp, r, x, y, h, h > 200 ? 4 : 3, 0.34);
+    // Back-row shoulders offset in X and +Y so the massif layers in depth.
+    const back: [number, number, number][] = [
+      [-205, 24, 182],
+      [-78, 26, 224],
+      [58, 24, 232],
+      [188, 20, 188],
+    ];
+    for (const [x, y, h] of back) peak(lp, r, x, y, h, 2, 0.33);
+    return lp.build();
   };
 
-  // Rock needles (Moose's Tooth / Cathedral Spires): a high glaciated shelf
-  // with dark granite spires punching out of it.
+  // Variant 1 — Glaciated massif with craggy granite spires/horns (Moose's
+  // Tooth / Ruth Gorge): a continuous snow-covered range out of which steep,
+  // snow-streaked dark rock horns and needles rise — every spire rooted at z=0.
   const needles = (): Mesh3D => {
     const rand = mulberry32(6102);
     const lp = new LowPoly(rand, true);
     const r: R = (a, b) => a + rand() * (b - a);
     foothills(lp, r);
-    // Glacier shelf: three overlapping snow massifs carrying the spires.
-    const shelf: [number, number][] = [[-210, 138], [-15, 160], [185, 146]];
-    for (let i = 0; i < shelf.length - 1; i++) saddle(lp, r, shelf[i][0], shelf[i + 1][0], 0, Math.min(shelf[i][1], shelf[i + 1][1]) * 0.86);
-    for (const [x, h] of shelf) peak(lp, r, x, r(-10, 10), h, 1, 0.32);
-    // Spires rising out of the shelf, tallest in the middle, leaning together.
-    // Roots start deep (40-80) so every spire is buried in the shelf mass.
+    // Continuous snow massif backbone carrying the horns.
+    const shelf: [number, number, number][] = [
+      [-250, -4, 152],
+      [-120, 8, 178],
+      [10, -6, 192],
+      [135, 8, 176],
+      [255, -4, 148],
+    ];
+    for (let i = 0; i < shelf.length - 1; i++) {
+      const [xa, ya, ha] = shelf[i];
+      const [xb, yb, hb] = shelf[i + 1];
+      saddle(lp, r, xa, xb, (ya + yb) * 0.5, Math.min(ha, hb) * r(0.8, 0.88), 0.25);
+    }
+    for (const [x, y, h] of shelf) peak(lp, r, x, y, h, 2, 0.3);
+
+    // 7 tall angular horns/spires rooted at z = 0, leaning asymmetrically so
+    // their windward faces carry steep snowfields and their leeward faces are
+    // sheer dark granite cliffs.
     const n = 7;
     for (let i = 0; i < n; i++) {
       const t = i / (n - 1);
-      const x = -255 + t * 510 + r(-16, 16);
-      const y = r(-26, 6);
-      const base = 40 + 40 * Math.sin(t * Math.PI);
-      const top = 195 + 65 * Math.sin(t * Math.PI) + r(-30, 30);
-      const h = top - base;
-      const lean: [number, number] = [r(-16, 16) - (t - 0.5) * 34, r(-6, 6)];
-      const rb = r(40, 50);
-      lp.column(x, y, base, rb, r(6, 12), h, 5, alpine(0.3), { jitter: 0.28, lean });
-      // A snow patch plastered on the spire's show face, breaking up the rock.
-      const pf = r(0.42, 0.6);
-      const pr = rb + (r(6, 12) - rb) * pf;
-      lp.blob(x + lean[0] * pf + r(-8, 8), y + lean[1] * pf + (i % 2 ? pr * 0.55 : -pr * 0.55), base + h * pf, r(16, 22), r(9, 13), r(13, 17), alpine(0.15), 0, 0.18);
-      // A twin blade fused to the flank: makes the spire a craggy cluster.
-      if (i % 3 !== 1) {
-        const s2 = i % 2 ? 1 : -1;
-        lp.column(x + s2 * rb * 0.55, y + r(-6, 6), base, rb * 0.55, r(3, 6), h * r(0.5, 0.65), 5, rock, { jitter: 0.22, lean: [lean[0] + s2 * 10, lean[1]] });
-      }
-      // Snow streaking down the upper spire (two in three), bare rock below.
-      // Base ring matches the spire radius so it weaves through the surface.
-      if (i % 3 !== 2) {
-        const f = r(0.34, 0.44);
-        const cr = rb + (r(6, 12) - rb) * f;
-        lp.column(x + lean[0] * f, y + lean[1] * f, base + h * f, cr, 0, h * (1 - f) + 8, 5, alpine(0.28), {
-          jitter: 0.18,
-          lean: [lean[0] * (1 - f), lean[1] * (1 - f)],
-        });
-      }
+      const x = -245 + t * 490 + r(-14, 14);
+      const y = r(-16, 14);
+      const h = 198 + 56 * Math.sin(t * Math.PI) + (i % 2 ? r(-18, -4) : r(6, 22));
+      const rb = h * r(0.36, 0.44);
+      const leanX = (i % 2 ? 1 : -1) * r(18, 30) - (t - 0.5) * 22;
+      const leanY = (i % 2 ? 1 : -1) * r(14, 22);
+      const deform = groundDeform(x, y, 1, 0.72, 24);
+      // Main horn: 5-sided pyramid with snow on the gentler windward flank,
+      // dark rock on the steep leeward cliff faces.
+      lp.column(x, y, 0, rb, 0, h, 5, alpine(0.28, ROCK), {
+        jitter: 0.22,
+        lean: [leanX, leanY],
+        deform,
+      });
+      // Adjacent dark rock gendarme / buttress blade fused to the horn, also rooted at z = 0.
+      const s2 = i % 2 ? 1 : -1;
+      lp.column(x + s2 * rb * 0.35, y - leanY * 0.35, 0, rb * 0.58, 0, h * r(0.76, 0.88), 4, rock, {
+        jitter: 0.2,
+        lean: [leanX + s2 * 14, -leanY * 0.5],
+        deform,
+      });
     }
-    // Moraine scree hugging the shelf toe, bellies on the ground.
-    for (let i = 0; i < 4; i++) lp.blob(-210 + i * 140 + r(-20, 20), r(-30, 30), 8, r(40, 60), r(22, 30), r(18, 26), scree, 0, 0.2);
-    return build(lp);
+    return lp.build();
   };
 
-  // Serrated knife-edge ridge: a long angular snow crest with a saw of
-  // sharp rock-ribbed teeth along it.
+  // Variant 2 — Serrated knife-edge ridge: a long, continuous, jagged alpine
+  // arête of overlapping ground-rooted triangular summits and dark rock ribs.
   const ridge = (): Mesh3D => {
     const rand = mulberry32(6103);
     const lp = new LowPoly(rand, true);
     const r: R = (a, b) => a + rand() * (b - a);
     foothills(lp, r);
-    // Main crest: overlapping knife-edge ridges stepping up toward the west end.
-    const crest: [number, number, number][] = [[-290, -120, 150], [-150, 20, 178], [-10, 150, 186], [130, 290, 162]];
-    for (const [x0, x1, c] of crest) saddle(lp, r, x0, x1, r(-8, 8), c);
-    // Two anchoring summits so the saw sits on real mass.
-    peak(lp, r, -95, -8, 222, 3);
-    peak(lp, r, 175, 10, 198, 2);
-    // Teeth: sharp faceted cones sawing along the crest line, broad enough
-    // to hold snow on their gentle faces and show rock on the steep ones.
-    // Roots start deep inside the crest so no tooth floats above it.
+    // High continuous knife-edge spine spanning the full range.
+    const spine: [number, number, number][] = [
+      [-270, -6, 164],
+      [-155, 8, 196],
+      [-35, -8, 224],
+      [90, 10, 212],
+      [205, -6, 188],
+      [275, 4, 156],
+    ];
+    for (let i = 0; i < spine.length - 1; i++) {
+      const [xa, ya, ha] = spine[i];
+      const [xb, yb, hb] = spine[i + 1];
+      saddle(lp, r, xa, xb, (ya + yb) * 0.5, Math.min(ha, hb) * r(0.8, 0.88), 0.28);
+    }
+    for (const [x, y, h] of spine) peak(lp, r, x, y, h, 2, 0.36, 0.58);
+    // Serrated gendarmes / ridge teeth along the crest — every tooth is rooted
+    // at z = 0 and compressed in Y so it forms a sharp sawtooth ridge line
+    // with snow on one face and dark rock on the steep cleaved face.
     const n = 9;
     for (let i = 0; i < n; i++) {
-      const x = -265 + (i / (n - 1)) * 530 + r(-12, 12);
-      const base = 55 + r(0, 15);
-      const h = 70 + ((i * 37) % 50) + r(0, 15);
-      lp.column(x, r(-12, 8), base, h * r(0.62, 0.75), 0, h, 5, alpine(0.32), { jitter: 0.2, lean: [r(-18, 18), r(-5, 5)] });
+      const t = i / (n - 1);
+      const x = -255 + t * 510 + r(-10, 10);
+      const y = r(-14, 14);
+      const h = 168 + 46 * Math.sin(t * Math.PI) + ((i * 29) % 28) - 10;
+      const r0 = h * r(0.48, 0.58);
+      const side = i % 2 ? 1 : -1;
+      lp.column(x, y, 0, r0, 0, h, 5, alpine(0.34, ROCK), {
+        jitter: 0.2,
+        lean: [side * r(16, 26), -side * r(10, 16)],
+        deform: groundDeform(x, y, 1, 0.56, 24),
+      });
     }
-    return build(lp);
+    return lp.build();
   };
 
   cachedRanges = [dome(), needles(), ridge()];

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
-import { arcadeFx, setArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { dropHop, fireLightAtten, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { Autopilot, playNight } from "@cairn/shared/arcade/little-fire/autopilot";
@@ -153,7 +152,7 @@ describe("LittleFireSim", () => {
     };
     const b = sim.bridges[0];
     expect(b.yaw).toBe(0);
-    const hw = b.halfW + 3, hl = b.halfLen + 4;
+    const _hw = b.halfW + 3, hl = b.halfLen + 4;
 
     // Pure geometry: side cuts blocked, end entries and deck strolls allowed.
     expect(internal.crossesBridgeRail(b.x - 30, b.y, b.x, b.y)).toBe(true);
@@ -762,7 +761,7 @@ describe("little-fire weather pick (slice 15)", () => {
 
   it("varies terrain heights, undergrowth, biome quadrants and river side across workspaces while keeping geometry valid", () => {
     const mkProj = (id: string, name: string): ArcadeProject[] => [
-      { id, name, accent: "#2ec4b6", biome: "tropic", tasks: [{ id: "t1", title: `${name} task`, priority: "high", overdue: false }], notes: [{ id: "n1", title: `${name} Note`, words: 100, links: [] }] },
+      { id, name, accent: "#2ec4b6", biome: "tropic", tasks: [{ id: "t1", title: `${name} task`, priority: "high", dueMin: 120, overdue: false }], notes: [{ id: "n1", title: `${name} Note`, words: 100, links: [] }] },
       { id: `${id}-2`, name: `${name} TWO`, accent: "#ff9e44", biome: "volcano", tasks: [], notes: [] },
     ];
     const sims = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"].map(
@@ -1354,7 +1353,7 @@ describe("little-fire weather pick (slice 15)", () => {
 });
 
 describe("little-fire autopilot survival (difficulty lab)", () => {
-  const mk = (cls: HeroClass) => {
+  const mk = (_cls: HeroClass) => {
     const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
     return sim;
   };

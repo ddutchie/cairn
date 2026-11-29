@@ -168,7 +168,9 @@ function WebHost({
   }, []);
 
   const emitRef = useRef(onEvent);
-  emitRef.current = onEvent;
+  useEffect(() => {
+    emitRef.current = onEvent;
+  }, [onEvent]);
 
   const handleMessage = (ev: WebViewMessageEvent) => {
     let msg: WebToNativeMsg;
@@ -218,8 +220,9 @@ function WebHost({
       {results ? (
         <RunResultsCard
           tasks={results}
-          bottom={safe.bottom + 12}
+          insets={safe}
           onOpen={(cardId) => router.push({ pathname: "/card/[id]", params: { id: cardId } })}
+          onDismiss={() => setResults(null)}
         />
       ) : null}
       {paused ? (

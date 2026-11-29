@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cornerClearance, cornerSafeInsets } from "./screen-corners";
+import { bottomPanelFrame, cornerClearance, cornerSafeInsets } from "./screen-corners";
 
 describe("screen corners", () => {
   it("needs no clearance past the curve, the full radius at the edge", () => {
@@ -27,5 +27,15 @@ describe("screen corners", () => {
     // The rail already clears the right-hand corners.
     expect(s.topRight).toBe(62);
     expect(s.left).toBe(0);
+  });
+
+  it("keeps a bottom panel clear of the Duo rail on just the rail side", () => {
+    const s = cornerSafeInsets({ top: 0, right: 62, bottom: 0, left: 0 }, { maxBottom: 12 });
+    const frame = bottomPanelFrame(s);
+    // The rail is on the right, so only that edge gets the wide inset.
+    expect(frame.right).toBe(74);
+    expect(frame.left).toBeGreaterThan(12);
+    expect(frame.left).toBeLessThan(frame.right);
+    expect(frame.bottom).toBe(22);
   });
 });

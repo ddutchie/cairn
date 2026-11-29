@@ -144,7 +144,9 @@ function Host<E extends string>({
 
   const frame = useSharedValue<SkImage | null>(null);
   const sizeKeyRef = useRef(sizeKey);
-  sizeKeyRef.current = sizeKey;
+  useEffect(() => {
+    sizeKeyRef.current = sizeKey;
+  }, [sizeKey]);
   const [results, setResults] = useState<ClearedTask[] | null>(null);
   const router = useRouter();
   useEffect(() => releaseArcadeSounds, []);
@@ -275,7 +277,14 @@ function Host<E extends string>({
       <View style={StyleSheet.absoluteFill} {...(touch ?? pan.panHandlers)}>
         <GameCanvas image={frame} width={gw * k} height={gh * k} left={left} />
       </View>
-      {results ? <RunResultsCard tasks={results} bottom={safe.bottom + 12} onOpen={(id) => router.push({ pathname: "/card/[id]", params: { id } })} /> : null}
+      {results ? (
+        <RunResultsCard
+          tasks={results}
+          insets={safe}
+          onOpen={(id) => router.push({ pathname: "/card/[id]", params: { id } })}
+          onDismiss={() => setResults(null)}
+        />
+      ) : null}
       {paused ? (
         <Pressable style={styles.paused} onPress={() => setPaused(false)} accessibilityRole="button" accessibilityLabel="Resume game">
           <Text style={styles.pausedTitle}>PAUSED</Text>
