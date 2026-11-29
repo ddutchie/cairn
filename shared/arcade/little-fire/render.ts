@@ -26,6 +26,7 @@ import { drawVoxelFlame } from "../pixel/voxels";
 import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/assemble";
 import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
+import { ARMOR, WEAPONS, type ArmorId, type WeaponId } from "./equipment";
 import { decorRadius } from "./decor";
 import { buildRig, Debris, drawRig, hoverPose, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, QUAD_PARTS, QUAD_SLOTS, quadrupedPose, type HumanoidSlots, type PartSpec, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
@@ -50,7 +51,7 @@ import {
   type HeroClass,
   type NpcRole,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, type BridgeSpec, type LittleFireSim, type NpcUnlock, type WeatherKind } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, type BridgeSpec, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -173,7 +174,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private prevFuel = 0;
   private prevMagic = new Map<number, { x: number; y: number; z: number }>();
   /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
-  private readonly heroRigs = new Map<HeroClass, RigKit>();
+  private readonly heroRigs = new Map<string, RigKit>();
   private readonly foeRigs = new Map<FoeKind, { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean }>();
   private penguinRigKit: RigKit | null = null;
   private readonly debris = new Debris(48, mulberry32(21));
@@ -323,18 +324,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return m;
   }
 
-  private heroRig(cls: HeroClass): RigKit {
-    let k = this.heroRigs.get(cls);
+  private heroRig(cls: HeroClass, armor: ArmorId, weapon: WeaponId): RigKit {
+    const key = `${cls}:${armor}:${weapon}`;
+    let k = this.heroRigs.get(key);
     if (!k) {
       // Voxel coords: 11×11×16 centred on x = 5; the weapon sits at x ≥ 8 (right hand).
-      k = buildRig(heroModel(cls, 0), HERO_PARTS, (x, _y, z) => {
+      k = buildRig(heroModel(cls, 0, armor, weapon), HERO_PARTS, (x, _y, z) => {
         if (x >= 8 && z >= 5) return 5;
         if (z < 4) return x < 5 ? 1 : 2;
         if (z >= 10) return 3;
         if (x <= 2 && z >= 5) return 4;
         return 0;
       }, 1.35);
-      this.heroRigs.set(cls, k);
+      this.heroRigs.set(key, k);
     }
     return k;
   }
@@ -2113,11 +2115,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const rig = fb.lights;
       fb.setLights(null);
       for (const p of s.projectiles) {
-        const [pr, pg, pb] = rgb(p.color);
+        const cinderBolt = p.forged && p.cls === "magic";
+        const [pr, pg, pb] = rgb(cinderBolt ? "#ffad58" : p.color);
         const sz = p.cls === "magic" ? 2.4 : 1.5;
         fb.glowPaint = p.cls === "magic" ? 220 : 0;
         fb.drawBox(cam, p.x - sz, p.y - sz, p.z - sz, p.x + sz, p.y + sz, p.z + sz, pr, pg, pb);
-        if (p.cls === "magic" && !s.calm) {
+        if (p.cls === "range" && p.forged && !s.calm) {
+          fb.drawRibbon(cam, p.x - p.vx * 2.5, p.y - p.vy * 2.5, p.z - p.vz * 2.5,
+            p.x, p.y, p.z, 1.0, 206, 242, 131, 190);
+        } else if (p.cls === "magic" && !s.calm) {
           const sp = Math.hypot(p.vx, p.vy, p.vz) || 1;
           const bx = -p.vx / sp, by = -p.vy / sp, bz = -p.vz / sp;
           let px = p.x, py = p.y, pz = p.z;
@@ -2125,22 +2131,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
             const jx = Math.sin(s.t * 0.9 + k * 2.1 + p.id) * 2.4;
             const jy = Math.cos(s.t * 1.1 + k * 1.7 + p.id) * 2.4;
             const nx = p.x + bx * k * 5.5 + jx, ny = p.y + by * k * 5.5 + jy, nz = p.z + bz * k * 5.5;
-            fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 1.5 * (1 - k * 0.2), 46, 230, 200, 160);
-            fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 0.7 * (1 - k * 0.2), 170, 255, 248, 230);
+            fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 1.5 * (1 - k * 0.2),
+              cinderBolt ? pr : 46, cinderBolt ? pg : 230, cinderBolt ? pb : 200, 160);
+            fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 0.7 * (1 - k * 0.2),
+              cinderBolt ? 255 : 170, cinderBolt ? 234 : 255, cinderBolt ? 155 : 248, 230);
             px = nx; py = ny; pz = nz;
           }
         }
       }
       if (s.heroClass === "melee" && s.hero.swingTimer > 0 && !s.calm) {
         const k = s.hero.swingTimer / 12;
-        const rad = 15, baseA = s.hero.yaw;
-        for (let i = 0; i < 4; i++) {
-          const a0 = baseA - 1.0 + i * 0.5, a1 = a0 + 0.5;
+        const forged = s.hero.forgedSwing;
+        const rad = forged ? 26 : 15;
+        const segments = forged ? 7 : 4;
+        const baseA = forged ? s.hero.yaw - 1.95 + (1 - k) * 0.8 : s.hero.yaw - 1;
+        for (let i = 0; i < segments; i++) {
+          const a0 = baseA + i * 0.5, a1 = a0 + 0.5;
           fb.drawRibbon(
             cam,
             s.hero.x + Math.sin(a0) * rad, s.hero.y + Math.cos(a0) * rad, s.hero.z + 10,
             s.hero.x + Math.sin(a1) * rad, s.hero.y + Math.cos(a1) * rad, s.hero.z + 10,
-            1.4 * k, 255, 224, 155, Math.round(150 * k),
+            (forged ? 2.4 : 1.4) * k, 255, forged ? 177 : 224, forged ? 83 : 155, Math.round(150 * k),
           );
         }
       }
@@ -2228,8 +2239,32 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const tint = h.hurtTimer > 0 && (s.t & 2) ? 2.2 : 1.1 * this.aoAt(h.x, h.y);
       const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
       const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
-      const kit = this.heroRig(s.heroClass);
-      const pose = humanoidPose(kit.parts.length, HERO_SLOTS, h.walkPhase, s.calm ? 0 : this.heroMove, h.swingTimer > 0 ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
+      const kit = this.heroRig(s.heroClass, s.armor, s.weapon);
+      const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
+      const pose = humanoidPose(kit.parts.length, HERO_SLOTS, h.walkPhase, s.calm ? 0 : this.heroMove,
+        h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
+      if (forgedSwing) {
+        const release = h.swingTimer / 12;
+        const armR = pose.parts[HUMANOID_SLOTS.armR];
+        const armL = pose.parts[HUMANOID_SLOTS.armL];
+        const torso = pose.parts[HUMANOID_SLOTS.torso];
+        if (s.heroClass === "range") {
+          armR.pitch -= 0.55 * release;
+          armR.yaw -= 0.62 * release;
+          armL.pitch -= 1.1 * release;
+          torso.yaw -= 0.36 * release;
+        } else if (s.heroClass === "magic") {
+          armR.pitch -= 1.3 * release;
+          armR.roll += 0.22 * release;
+          armL.pitch -= 0.6 * release;
+          torso.pitch += 0.22 * release;
+        } else {
+          armR.pitch -= 0.72 * release;
+          armR.yaw += (1.5 - 2.65 * release) * release;
+          armR.roll += 0.8 * release;
+          torso.yaw += (1.35 - 2.3 * release) * release;
+        }
+      }
       let heroPitch = 0;
       let heroZOff = 0;
       if (h.knockdownTimer > 0) {
@@ -2745,7 +2780,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   private drawWorldOverlays(cam: Cam3D): void {
     const s = this.sim;
-    if (s.npcUnlock) return;
+    if (s.npcUnlock || s.npcTrade) return;
     if (s.cozyMode) {
       for (const p of s.pops) {
         const sp = this.toScreen2D(cam, p.x, p.y, p.z);
@@ -2882,11 +2917,45 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const line of hint) { this.textC(line, bottom.cx, ty, "#d5c1a4"); ty += lineH; }
   }
 
+  private drawNpcTrade(npc: WandererCamp): void {
+    const s = this.sim;
+    const layout = s.npcTradeLayout();
+    const { x, y, w } = layout.panel;
+    const options = s.npcTradeOptions(npc);
+    const keyHints = s.inputMode === "pointer";
+    const upgrade = options.upgrade;
+    const topup = options.topup;
+    const stack = Math.ceil(npc.stackFuel / npc.stackMax * 100);
+    this.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: npc.accent, cut: 3 });
+    this.text(npc.name, x + 9, y + 9, npc.accent);
+    const wood = `PACK ${s.hero.wood}W`;
+    this.text(wood, x + w - 9 - textWidth(wood), y + 9, "#fff0d3");
+    const craft = `${npc.upgradeLabel.split(" (")[0]} · TIER ${npc.level}/${npc.maxLevel}`;
+    this.text(PixelPainter.clip(craft, Math.floor((w - 18) / ADVANCE)), x + 9, y + 21, "#fff0d3");
+    const refill = Math.round(topup.gain / npc.stackMax * 100);
+    const stackLabel = npc.level === 0 ? "UNLOCK A TIER TO START THE STACK"
+      : topup.available ? `STACK ${stack}% · TOP UP +${refill}%` : `STACK ${stack}%`;
+    this.text(stackLabel, x + 9, y + 33, "#d5c1a4");
+
+    this.bevelButton(layout.upgrade, upgrade.available ? `UPGRADE ${upgrade.cost}W` : "TIER MAXED", {
+      bg: "#4d3828", accent: "#efbd78", disabled: !upgrade.enabled, keyBadge: keyHints && upgrade.enabled ? "1" : null,
+    });
+    this.bevelButton(layout.topup, npc.level > 0 && !topup.available ? "STACK FULL" : `TOP UP ${topup.cost}W`, {
+      bg: "#334a38", accent: "#9ecc8a", disabled: !topup.enabled, keyBadge: keyHints && topup.enabled ? "2" : null,
+    });
+    this.pill(layout.close, keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
+  }
+
   private drawHud(cam: Cam3D): void {
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
     if (s.npcUnlock) {
       this.drawNpcUnlock(s.npcUnlock, f.bottom);
+      return;
+    }
+
+    if (s.npcTrade) {
+      this.drawNpcTrade(s.npcTrade);
       return;
     }
 
@@ -3012,22 +3081,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       });
     } else if (npc) {
       const fb = s.feedButtonRect();
-      const act = s.npcActionState(npc);
-      const shortUpgrade = npc.upgradeLabel.split(" (")[0];
-      const label =
-        act.mode === "full"
-          ? `${npc.name}: MAXED`
-          : act.mode === "topup"
-            ? `TOP UP ${npc.name} (${act.cost}W)`
-            : `${shortUpgrade} (${act.cost}W)`;
-      this.bevelButton(fb, label, {
-        shape: "chamfer",
-        bg: act.mode === "need" || act.mode === "full" ? "#222a3d" : "#255372",
-        accent: act.mode === "need" || act.mode === "full" ? "#5b6b82" : npc.accent,
-        fg: act.mode === "need" || act.mode === "full" ? "#8b98bc" : "#fff2a0",
-        keyBadge: act.mode === "need" || act.mode === "full" ? null : kbE,
-        disabled: act.mode === "need",
-        depth: 3,
+      this.bevelButton(fb, `TRADE WITH ${npc.name}`, {
+        shape: "chamfer", bg: "#255372", accent: npc.accent, fg: "#fff2a0", keyBadge: kbE, depth: 3,
       });
     } else if (s.canFeedFire) {
       const fb = s.feedButtonRect();
@@ -3271,25 +3326,30 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
     const spec = HERO_SPECS[s.heroClass];
-    const mw = Math.min(220, Math.max(166, f.content.rx - f.content.lx - 6));
-    const mh = Math.min(244, this.H - s.hud.top - s.hud.bottom - 24);
-    const mx = Math.round(f.content.cx - mw / 2);
-    const my = Math.round((this.H - mh) / 2);
+    const layout = s.sheetLayout();
+    const { x: mx, y: my, w: mw, h: mh } = layout.panel;
 
     this.rect(0, 0, this.W, this.H, INK, 0.72);
-    this.bevelPanel({ x: mx, y: my, w: mw, h: mh }, { bg: "#11192c", border: spec.accent, accentBar: spec.accent });
+    this.bevelPanel(layout.panel, { bg: "#11192c", border: spec.accent, accentBar: spec.accent });
+    this.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: spec.accent });
+    this.pill(layout.equipment, "EQUIPMENT", { active: s.sheetTab === "equipment", border: spec.accent });
+    this.pill(layout.close, "CLOSE", { border: "#657495" });
+    if (s.sheetTab === "equipment") {
+      this.drawEquipment(layout);
+      return;
+    }
 
-    this.textC(`${spec.name} · ${spec.id.toUpperCase()}`, f.content.cx, my + 7, spec.accent);
-    this.textC(`DAY ${s.day} · HP ${Math.ceil(s.hero.hp)}/${s.hero.maxHp} · PACK ${s.hero.wood}/${s.hero.maxWood}`, f.content.cx, my + 16, "#c7e4ff");
+    this.textC(`${spec.name} · LEVEL ${s.heroLevel}`, f.content.cx, my + 33, spec.accent);
+    this.textC(`DAY ${s.day} · HP ${Math.ceil(s.hero.hp)}/${s.hero.maxHp} · PACK ${s.hero.wood}/${s.hero.maxWood}`, f.content.cx, my + 43, "#c7e4ff");
 
     const atkDmg = s.heroAttackDamage;
     const chopDmg = s.heroChopDamage;
     const spdPct = Math.round(s.heroSpeedMult * 100);
-    this.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, f.content.cx, my + 26, "#fff2a0");
-    this.line(mx + 6, my + 34, mx + mw - 6, my + 34, "#273356");
+    this.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, f.content.cx, my + 53, "#fff2a0");
+    this.line(mx + 6, my + 62, mx + mw - 6, my + 62, "#273356");
 
-    this.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 39, "#8b98bc");
-    let y = my + 50;
+    this.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 67, "#8b98bc");
+    let y = my + 78;
     const barW = Math.min(62, Math.max(34, mw - 126));
     const barX = mx + mw - barW - 32;
     for (const n of s.npcs) {
@@ -3304,7 +3364,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         this.text("IDLE", barX + barW + 5, y, "#646e84");
       }
       this.text(n.upgradeLabel.split(" (")[0], mx + 8, y + 8, "#8b98bc", 1, null);
-      y += 20;
+      y += 17;
     }
 
     this.line(mx + 6, y + 2, mx + mw - 6, y + 2, "#273356");
@@ -3314,11 +3374,49 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       ? `ACTIVE EVENT: ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`
       : `DAYTIME RIM EVENTS CLAIMED: ${s.edgeEventsClaimed}`;
     this.textC(PixelPainter.clip(evLine, Math.floor((mw - 12) / 4)), f.content.cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
+    if (s.hearthWard > 0) {
+      this.textC(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DAMAGE`, f.content.cx, my + mh - 15, "#ffd58c");
+    }
     if (s.rimNomad && my + mh - (y + 39) >= 16) {
       const pedLine = `PEDDLER (${s.rimNomad.dirLabel}): ${s.rimNomad.tradedToday ? "TRADED TODAY" : `${s.rimNomad.offerLabel} ${s.rimNomad.offerCost}W`}`;
       this.textC(PixelPainter.clip(pedLine, Math.floor((mw - 12) / 4)), f.content.cx, y + 37, s.rimNomad.accent);
     }
-    this.textC(s.inputMode === "pointer" ? "CLICK OR PRESS C TO CLOSE" : "TAP TO CLOSE", f.content.cx, my + mh - 10, "#fff2a0");
+  }
+
+  private drawEquipment(layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
+    const s = this.sim;
+    const spec = HERO_SPECS[s.heroClass];
+    const { x, y, w, h } = layout.panel;
+    for (const entry of layout.items) {
+      const id = entry.id;
+      const weapon = id === "standard" || id === "forge";
+      const item = weapon ? WEAPONS[s.heroClass][id] : ARMOR[id];
+      const equipped = id === s.weapon || id === s.armor;
+      const selected = id === s.selectedItem;
+      this.bevelPanel(entry, { bg: selected ? "#2b354c" : "#182136", border: selected ? spec.accent : "#36445e", shadow: false });
+      this.text(item.name.toUpperCase(), x + 14, entry.y + 4, equipped ? "#fff2a0" : "#ecf2ff");
+      const tag = equipped ? "EQUIPPED" : weapon ? "WEAPON" : "ARMOR";
+      this.text(tag, x + w - 14 - textWidth(tag), entry.y + 4, equipped ? "#fff2a0" : "#a7b6d8");
+      this.text(PixelPainter.clip(item.effect.toUpperCase(), Math.max(1, Math.floor((w - 28) / ADVANCE))), x + 14, entry.y + 12, "#c7d4e6");
+    }
+
+    const id = s.selectedItem;
+    const isCurrent = id === s.weapon || id === s.armor;
+    const comparison = id === "standard" || id === "forge"
+      ? `ATK ${s.heroAttackDamage} > ${s.attackDamageFor(id)}`
+      : `SPD ${Math.round(s.heroSpeedMult * 100)}% > ${Math.round(s.speedFor(id) * 100)}% · GUARD ${Math.round(ARMOR[s.armor].guard * 100)}% > ${Math.round(ARMOR[id].guard * 100)}%`;
+    this.textC(comparison, x + w / 2, y + h - 44, "#fff0d3");
+    if (isCurrent) this.pill(layout.equip, "EQUIPPED", { border: "#657495" });
+    else this.bevelButton(layout.equip, "EQUIP", { bg: "#384660", accent: spec.accent, fg: "#fff2a0", depth: 2 });
+
+    if (s.inputMode === "pointer") {
+      this.textC("TAB TO SWITCH · ARROWS TO SELECT", x + w / 2, y + h - 8, "#a7b6d8");
+    }
+    if (s.nightsSurvived === 0) {
+      this.textC("ARMOR UNLOCKS AFTER NIGHT 1", x + w / 2, y + 158, "#a7b6d8");
+    } else if (!s.hasForgedWeapon) {
+      this.textC("FORGE AT TORIN OR FELL A TITAN", x + w / 2, y + 158, "#a7b6d8");
+    }
   }
 
   private drawTitle(): void {

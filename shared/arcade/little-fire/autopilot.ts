@@ -12,8 +12,7 @@
  * firing, so the policy only decides where to stand and when to spend wood.
  */
 import { HERO_SPECS, type HeroClass } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC, type LittleFireSim } from "./sim";
-import { WORLD_R } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, NIGHT_FRAC, WOOD_FUEL, WORLD_R, type EdgeEvent, type LittleFireSim, type NpcTradeAction, type WandererCamp } from "./sim";
 
 export interface AutopilotOptions {
   /** Trade affordable NPC upgrades/top-ups when visiting camps (default true). */
@@ -37,9 +36,13 @@ export class Autopilot {
   private readonly guardRadius: number;
   private readonly feedReserve: number;
   private readonly feedThreshold: number;
-  private lastX = 0;
-  private lastY = 0;
-  private stuckTicks = 0;
+  private day = 0;
+  private excursion: WandererCamp | EdgeEvent | null = null;
+  private ventured = false;
+  private waypoint: { x: number; y: number } | null = null;
+  private destination: { x: number; y: number } | null = null;
+  private waypointDeadline = 0;
+  private blockedWaypoint: { x: number; y: number } | null = null;
   private treeId: number | null = null;
 
   constructor(opts: AutopilotOptions = {}) {
@@ -48,56 +51,29 @@ export class Autopilot {
     this.claimEvents = opts.claimEvents ?? true;
     this.guardRadius = opts.guardRadius ?? 30;
     this.feedReserve = opts.feedReserve ?? 2;
-    this.feedThreshold = opts.feedThreshold ?? 0.55;
+    this.feedThreshold = opts.feedThreshold ?? 0.78;
   }
 
   tick(sim: LittleFireSim): void {
-    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.showMap || sim.showSheet) return;
-    const h = sim.hero;
-
-    // Stuck detection: barely moved while holding a move order.
-    if (sim.moveTarget) {
-      if (Math.hypot(h.x - this.lastX, h.y - this.lastY) < 0.6) this.stuckTicks++;
-      else this.stuckTicks = 0;
-      if (this.stuckTicks > 70) {
-        this.stuckTicks = 0;
-        this.treeId = null;
-        sim.moveTarget = null;
-      }
-    } else {
-      this.stuckTicks = 0;
-    }
-    this.lastX = h.x;
-    this.lastY = h.y;
-
-    // Feed the fire before it gets scary (keep a wood reserve for later).
-    if (sim.canFeedFire && sim.fire.fuel < sim.fire.maxFuel * this.feedThreshold && h.wood > this.feedReserve) {
-      sim.feedFire();
+    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.showMap || sim.showSheet) return;
+    if (sim.hasForgedWeapon && sim.weapon !== "forge") sim.equipItem("forge");
+    if (sim.nightsSurvived > 0 && sim.armor === "clothes") {
+      sim.equipItem(sim.heroClass === "melee" ? "hearthplate" : "trailcoat");
     }
 
-    // Free daytime boon.
-    if (this.claimEvents && sim.nearbyEdgeEvent) {
-      sim.claimEdgeEvent();
+    if (this.day !== sim.day) {
+      this.day = sim.day;
+      this.ventured = false;
+      this.excursion = null;
+      this.treeId = null;
     }
-
-    // Trade an affordable craft when standing at a camp.
-    if (this.tradeUpgrades) {
-      const npc = sim.nearbyNpc;
-      if (npc) {
-        const action = sim.npcActionState(npc);
-        if (action.mode !== "full" && action.mode !== "need" && h.wood > action.cost + this.feedReserve) {
-          sim.tradeWithNpc(npc, { showUnlock: false });
-        }
-      }
-    }
-
-    // Plant a torch or two while wood is plentiful (light wards for the night).
-    if (this.placeTorches && sim.torches.length < 2 && sim.canPlaceTorch && h.wood >= 6) {
-      sim.placeTorch();
-    }
+    const fuelTarget = sim.phase === "night" ? sim.fire.maxFuel * this.feedThreshold : sim.fire.maxFuel - WOOD_FUEL / 2;
+    if (sim.canFeedFire && sim.fire.fuel < fuelTarget) sim.feedFire();
 
     if (sim.phase === "night") {
-      if (!this.dodgeSlam(sim)) this.nightMove(sim);
+      if (sim.fire.fuel < sim.fire.maxFuel * 0.28 && sim.hero.wood > 0 && !sim.canFeedFire) {
+        this.returnToFire(sim);
+      } else if (!this.dodgeSlam(sim)) this.nightMove(sim);
     } else this.dayMove(sim);
 
     this.focusFire(sim);
@@ -108,15 +84,14 @@ export class Autopilot {
   private focusFire(sim: LittleFireSim): void {
     const h = sim.hero;
     if (h.attackCd > 0 || h.knockdownTimer > 0) return;
-    const spec = HERO_SPECS[sim.heroClass];
     let bx = 0, by = 0, best = Infinity, found = false;
     for (const e of sim.enemies) {
       if (e.hp <= 0) continue;
       const d = Math.hypot(e.x - h.x, e.y - h.y);
-      if (d > spec.range + 4) continue;
+      if (d > sim.heroAttackRange + 4) continue;
       if (sim.heroClass === "melee" && e.flying && (e.altitude ?? 0) > 14) continue;
       const dFire = Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y);
-      const score = d - (e.isBoss ? 45 : 0) - (dFire < 60 ? 30 : 0);
+      const score = d - (dFire < 68 ? 43 : 0) - (e.isBoss ? 21 : 0) - (e.hp <= sim.heroAttackDamage ? 23 : 0);
       if (score < best) {
         best = score;
         bx = e.x;
@@ -148,7 +123,7 @@ export class Autopilot {
 
   private nightMove(sim: LittleFireSim): void {
     const h = sim.hero;
-    const spec = HERO_SPECS[sim.heroClass];
+    const range = sim.heroAttackRange;
     let nearest: { x: number; y: number; d: number } | null = null;
     for (const e of sim.enemies) {
       if (e.hp <= 0) continue;
@@ -156,20 +131,20 @@ export class Autopilot {
       if (!nearest || d < nearest.d) nearest = { x: e.x, y: e.y, d };
     }
 
-    // Ranged heroes kite anything that closes in — but orbit the fire instead of
-    // fleeing it, so turrets keep covering the pack and the fire stays defended.
-    if (sim.heroClass !== "melee" && nearest && nearest.d < 30) {
-      const dx = h.x - nearest.x, dy = h.y - nearest.y;
-      const l = Math.hypot(dx, dy) || 1;
-      const ax = dx / l, ay = dy / l;
-      const fx = (sim.fire.x - h.x) / (Math.hypot(h.x - sim.fire.x, h.y - sim.fire.y) || 1);
-      const fy = (sim.fire.y - h.y) / (Math.hypot(h.x - sim.fire.x, h.y - sim.fire.y) || 1);
-      let mx = ax + fx * 0.8, my = ay + fy * 0.8;
-      const ml = Math.hypot(mx, my) || 1;
-      this.routeTo(sim, h.x + (mx / ml) * 46, h.y + (my / ml) * 46);
+    // Strafe around the fire rather than backing straight into trees or
+    // another pack. Move in short steps so the policy can react to a lunge.
+    const wantsFuel = h.wood > 0 && sim.fire.fuel < sim.fire.maxFuel * 0.48;
+    const kiteRadius = sim.heroClass === "melee" ? 22 : 39;
+    if (nearest && nearest.d < kiteRadius && (sim.heroClass !== "melee" || h.hp < h.maxHp * 0.55)) {
+      this.retreat(sim, nearest, wantsFuel);
       return;
     }
-    if (sim.heroClass === "melee" && nearest && nearest.d > spec.range * 0.8 && nearest.d < 110) {
+    if (wantsFuel && !sim.canFeedFire) {
+      this.returnToFire(sim);
+      return;
+    }
+    if (sim.heroClass === "melee" && nearest && nearest.d > range * 0.8 && nearest.d < 100 &&
+        Math.hypot(nearest.x - sim.fire.x, nearest.y - sim.fire.y) <= 88) {
       this.routeTo(sim, nearest.x, nearest.y);
       return;
     }
@@ -180,88 +155,206 @@ export class Autopilot {
       const gx = sim.fire.x + ((h.x - sim.fire.x) / (fireD || 1)) * this.guardRadius;
       const gy = sim.fire.y + ((h.y - sim.fire.y) / (fireD || 1)) * this.guardRadius;
       this.routeTo(sim, gx, gy);
-    } else if (!nearest || nearest.d > spec.range) {
+    } else if (!nearest || nearest.d > range) {
       sim.moveTarget = null;
     }
   }
 
+  private retreat(sim: LittleFireSim, threat: { x: number; y: number }, wantsFuel: boolean): void {
+    const h = sim.hero;
+    const away = Math.atan2(h.y - threat.y, h.x - threat.x);
+    let best = -Infinity;
+    let target = { x: h.x, y: h.y };
+    for (const turn of [0, -0.65, 0.65, -1.3, 1.3, -1.95, 1.95]) {
+      const dx = Math.cos(away + turn), dy = Math.sin(away + turn);
+      const x = h.x + dx * 24, y = h.y + dy * 24;
+      if (!sim.canWalkTo(x, y) || !sim.canWalkTo(h.x + dx * 8, h.y + dy * 8) ||
+          sim.crossesBridgeRail(h.x, h.y, x, y)) continue;
+      let space = 90;
+      for (const foe of sim.enemies) {
+        if (foe.hp > 0) space = Math.min(space, Math.hypot(foe.x - x, foe.y - y));
+      }
+      const fireD = Math.hypot(x - sim.fire.x, y - sim.fire.y);
+      const score = space - (wantsFuel ? 1.6 : 1.15) * Math.max(0, fireD - 40);
+      if (score > best) {
+        best = score;
+        target = { x, y };
+      }
+    }
+    this.routeTo(sim, target.x, target.y);
+  }
+
   private dayMove(sim: LittleFireSim): void {
     const h = sim.hero;
-    // Head home as dusk settles so the night starts at the fire, fed and ready.
-    const f = sim.cycleTick / 5400;
-    if (f > 0.6) {
-      const fireD = Math.hypot(h.x - sim.fire.x, h.y - sim.fire.y);
-      if (fireD > this.guardRadius) {
-        this.routeTo(sim, sim.fire.x + 24, sim.fire.y + 8);
+    const f = sim.cycleTick / CYCLE_FRAMES;
+    const fireD = sim.heroFireDist;
+    const home = () => this.returnToFire(sim);
+    const nightPrep = f >= NIGHT_FRAC - 0.07 || (sim.phase === "dusk" && fireD > 145);
+    const lowFuel = sim.fire.fuel < Math.min(58, sim.fire.maxFuel * 0.6);
+    if (sim.phase === "dusk" && !nightPrep && this.placeTorches && sim.torches.length < 2 && h.wood >= this.feedReserve + 4 && sim.fire.fuel > 62) {
+      const side = sim.torches.some(t => t.x > sim.fire.x) ? -1 : 1;
+      if (sim.canPlaceTorch && Math.sign(h.x - sim.fire.x) === side && fireD < 125 &&
+          sim.torches.every(t => Math.hypot(t.x - h.x, t.y - h.y) > 76)) {
+        sim.placeTorch();
       } else {
-        sim.moveTarget = null;
+        this.travelTo(sim, sim.fire.x + side * 102, sim.fire.y - 15);
+        return;
       }
+    }
+
+    if (nightPrep || (lowFuel && h.wood > 0)) {
+      this.excursion = null;
+      home();
       return;
     }
 
-    // Chop the nearest standing tree (prefer close ones so trips stay short).
-    let tree = sim.trees.find((t) => t.id === this.treeId && t.respawnTimer === 0) ?? null;
+    if (!this.ventured && f < DUSK_FRAC - 0.19 && sim.fire.fuel > sim.fire.maxFuel * 0.72 && h.wood >= h.maxWood - 1) {
+      const waitingForRimEvent = this.claimEvents && sim.day % 3 === 0 && sim.cycleTick < 650;
+      if (!waitingForRimEvent) this.excursion ??= this.chooseExcursion(sim);
+    }
+    if (this.excursion) {
+      const goal = this.excursion;
+      const dx = goal.x - h.x, dy = goal.y - h.y;
+      const travelTicks = (Math.hypot(dx, dy) + Math.hypot(goal.x, goal.y)) / (HERO_SPECS[sim.heroClass].speed * sim.heroSpeedMult);
+      if (sim.cycleTick + travelTicks * 1.28 > CYCLE_FRAMES * (NIGHT_FRAC - 0.07)) {
+        this.excursion = null;
+        this.ventured = true;
+      } else if ("fireX" in goal ? sim.nearbyNpc === goal : sim.nearbyEdgeEvent === goal) {
+        if ("fireX" in goal) {
+          const action = this.chooseCampAction(sim, goal);
+          if (action) sim.tradeWithNpc(action, goal, { showUnlock: false });
+        } else sim.claimEdgeEvent(goal);
+        this.excursion = null;
+        this.ventured = true;
+      } else {
+        this.travelTo(sim, goal.x, goal.y);
+        return;
+      }
+    }
+
+    if (h.wood >= h.maxWood) {
+      if (sim.fire.fuel < sim.fire.maxFuel - WOOD_FUEL / 2) home();
+      else sim.moveTarget = null;
+      return;
+    }
+
+    // Collect loose logs before attacking a new tree, then favor stands that
+    // leave time to get home before nightfall.
+    const nearDrop = sim.drops.some(d => Math.hypot(d.x - h.x, d.y - h.y) < 32);
+    if (nearDrop) {
+      sim.moveTarget = null;
+      return;
+    }
+    let tree = sim.trees.find(t => t.id === this.treeId && t.respawnTimer === 0);
     if (!tree) {
       let best = Infinity;
       for (const t of sim.trees) {
         if (t.respawnTimer > 0) continue;
-        const d = Math.hypot(t.x - h.x, t.y - h.y);
-        if (d < best) {
-          best = d;
+        const distance = Math.hypot(t.x - h.x, t.y - h.y) + Math.hypot(t.x, t.y) * 0.7;
+        if (distance < best) {
+          best = distance;
           tree = t;
         }
       }
       this.treeId = tree?.id ?? null;
     }
-    if (tree) {
-      const d = Math.hypot(tree.x - h.x, tree.y - h.y);
-      if (d > 26) this.routeTo(sim, tree.x, tree.y);
-      else sim.moveTarget = null; // in range: auto-chop takes over, drops magnet in
-    } else if (Math.hypot(h.x - sim.fire.x, h.y - sim.fire.y) > this.guardRadius) {
-      this.routeTo(sim, sim.fire.x + 24, sim.fire.y + 8);
-    } else {
+    if (!tree) home();
+    else if (Math.hypot(tree.x - h.x, tree.y - h.y) > 28) this.travelTo(sim, tree.x, tree.y);
+    else sim.moveTarget = null;
+  }
+
+  private chooseCampAction(sim: LittleFireSim, npc: WandererCamp): NpcTradeAction | null {
+    const { upgrade, topup } = sim.npcTradeOptions(npc);
+    const spareWood = sim.hero.wood - this.feedReserve;
+    const canUpgrade = upgrade.enabled && upgrade.cost <= spareWood;
+    const canTopUp = topup.enabled && topup.cost <= spareWood;
+    const desiredTier = npc.id === "keeper" ? 2 : 1;
+    if (canTopUp && npc.stackFuel <= npc.stackMax * 0.62 && (npc.level >= desiredTier || !canUpgrade)) return "topup";
+    if (canUpgrade && npc.level < desiredTier) return "upgrade";
+    return null;
+  }
+
+  private chooseExcursion(sim: LittleFireSim): WandererCamp | EdgeEvent | null {
+    if (this.claimEvents && sim.edgeEvent && sim.day % 3 === 0 && Math.hypot(sim.edgeEvent.x, sim.edgeEvent.y) < 930) return sim.edgeEvent;
+    if (!this.tradeUpgrades) return null;
+    let best: WandererCamp | null = null;
+    let bestScore = -Infinity;
+    for (const npc of sim.npcs) {
+      const action = this.chooseCampAction(sim, npc);
+      if (!action) continue;
+      const priority = npc.id === "keeper" ? 2 : npc.id === "mystic" && sim.day >= 2 ? 1.92 : npc.id === "wayfarer" ? 1.72 : 1.6;
+      const upkeep = action === "topup" ? 0.24 + (1 - npc.stackFuel / npc.stackMax) * 0.18 : 0;
+      const score = priority - npc.level * 0.42 + upkeep + (npc.discovered ? 0 : 0.22) - Math.hypot(npc.x, npc.y) / 1100;
+      if (score > bestScore) {
+        best = npc;
+        bestScore = score;
+      }
+    }
+    return best ?? (this.claimEvents ? sim.edgeEvent : null);
+  }
+
+  private returnToFire(sim: LittleFireSim): void {
+    const h = sim.hero;
+    if (sim.heroFireDist <= FIRE_FEED_RANGE) {
       sim.moveTarget = null;
+      return;
+    }
+    // Aim for the near side of the fueling radius instead of forcing every
+    // approach through one point in a seeded clearing.
+    const heading = Math.round(Math.atan2(h.y - sim.fire.y, h.x - sim.fire.x) / (Math.PI / 4));
+    for (const turn of [0, -1, 1, -2, 2, 3, -3, 4]) {
+      const a = (heading + turn) * Math.PI / 4;
+      const x = sim.fire.x + Math.cos(a) * (FIRE_FEED_RANGE - 9), y = sim.fire.y + Math.sin(a) * (FIRE_FEED_RANGE - 9);
+      if (sim.canWalkTo(x, y)) {
+        this.travelTo(sim, x, y);
+        return;
+      }
     }
   }
 
-  /** Straight-line order, detouring via the nearest bridge when the river is in the way. */
-  private routeTo(sim: LittleFireSim, tx: number, ty: number): void {
-    tx = Math.max(-WORLD_R, Math.min(WORLD_R, tx));
-    ty = Math.max(-WORLD_R, Math.min(WORLD_R, ty));
-    const h = sim.hero;
-    const ryH = sim.riverCenterY(h.x);
-    const ryT = sim.riverCenterY(tx);
-    const across = (h.y > ryH + 10 && ty < ryT - 10) || (h.y < ryH - 10 && ty > ryT + 10);
-    const onDeck = sim.bridgeDeckAt(h.x, h.y).onBridge;
-    if (across || onDeck) {
-      let near = sim.bridges[0];
-      let bd = Infinity;
-      for (const b of sim.bridges) {
-        const d = Math.hypot(h.x - b.x, h.y - b.y);
-        if (d < bd) {
-          bd = d;
-          near = b;
-        }
-      }
-      if (near) {
-        const crossDir = ty > ryT ? 1 : -1;
-        const exitY = near.y + crossDir * (near.halfLen + 10);
-        const entryY = near.y - crossDir * (near.halfLen + 6);
-        const pastExit = (h.y - exitY) * crossDir >= 0;
-        if (!pastExit && !onDeck) {
-          const alignedX = Math.abs(h.x - near.x) <= near.halfW - 3;
-          const beforeEntry = (h.y - entryY) * crossDir < 0;
-          sim.moveTarget = { x: near.x, y: !alignedX && beforeEntry ? entryY : exitY };
-          return;
-        }
-        if (onDeck) {
-          sim.moveTarget = { x: near.x, y: exitY };
-          return;
-        }
-      }
+  private travelTo(sim: LittleFireSim, tx: number, ty: number): void {
+    const { x, y } = sim.hero;
+    if (this.destination?.x !== tx || this.destination.y !== ty) {
+      this.waypoint = null;
+      this.blockedWaypoint = null;
+      this.destination = { x: tx, y: ty };
     }
-    sim.moveTarget = { x: tx, y: ty };
+    if (this.waypoint && Math.hypot(this.waypoint.x - x, this.waypoint.y - y) > 8) {
+      if (sim.moveTarget && sim.t < this.waypointDeadline) return;
+      this.blockedWaypoint = this.waypoint;
+    }
+    this.waypoint = null;
+
+    const next = sim.routeMoveTarget(x, y, tx, ty);
+    const a = Math.atan2(next.y - y, next.x - x);
+    const length = Math.min(38, Math.hypot(next.x - x, next.y - y));
+    for (const turn of [0, -0.55, 0.55, -1.05, 1.05, -1.65, 1.65, Math.PI]) {
+      const dx = Math.cos(a + turn), dy = Math.sin(a + turn);
+      const endX = x + dx * length, endY = y + dy * length;
+      if (this.blockedWaypoint && Math.hypot(endX - this.blockedWaypoint.x, endY - this.blockedWaypoint.y) < 13) continue;
+      if (sim.crossesBridgeRail(x, y, endX, endY)) continue;
+      const steps = Math.max(1, Math.ceil(length / 5));
+      let clear = true;
+      for (let step = 1; step <= steps; step++) {
+        const d = length * step / steps;
+        if (!sim.canWalkTo(x + dx * d, y + dy * d)) {
+          clear = false;
+          break;
+        }
+      }
+      if (!clear) continue;
+      this.waypoint = { x: endX, y: endY };
+      this.waypointDeadline = sim.t + 42;
+      sim.moveTarget = this.waypoint;
+      return;
+    }
+    this.routeTo(sim, tx, ty);
   }
+
+  private routeTo(sim: LittleFireSim, x: number, y: number): void {
+    sim.moveTarget = { x: Math.max(-WORLD_R, Math.min(WORLD_R, x)), y: Math.max(-WORLD_R, Math.min(WORLD_R, y)) };
+  }
+
 }
 
 export interface NightReport {
@@ -275,8 +368,11 @@ export interface NightReport {
   maxFuel: number;
   kills: number;
   slams: number;
-  boss: "unseen" | "banished" | "slain";
+  boss: "unseen" | "banished" | "slain" | "alive";
   maxAttackers: number;
+  nightfall: { wood: number; torches: number } | null;
+  upgrades: number;
+  topUps: number;
 }
 
 /**
@@ -287,7 +383,9 @@ export interface NightReport {
 export function setupNight(sim: LittleFireSim, cls: HeroClass, day: number, upgraded: boolean): void {
   sim.startGame(cls);
   sim.day = day;
+  sim.nightsSurvived = day - 1;
   if (upgraded) {
+    sim.hasForgedWeapon = true;
     for (const [id, level] of [["smith", 3], ["wayfarer", 2], ["keeper", 2], ["mystic", 3]] as const) {
       const npc = sim.npcs.find((n) => n.id === id)!;
       npc.level = level;
@@ -314,19 +412,42 @@ export function setupNight(sim: LittleFireSim, cls: HeroClass, day: number, upgr
 /** Play one night (dusk -> next dawn) through the autopilot and report what happened. */
 export function playNight(sim: LittleFireSim, cls: HeroClass, day: number, upgraded: boolean, bot: Autopilot = new Autopilot()): NightReport {
   setupNight(sim, cls, day, upgraded);
+  return playDay(sim, bot);
+}
+
+/** Run the rest of the current day against the real simulation. */
+export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
+  const { day, heroClass: cls } = sim;
   let minHp = sim.hero.hp;
+  let maxHpAtMin = sim.hero.maxHp;
   let minFuel = sim.fire.fuel;
+  let maxFuelAtMin = sim.fire.maxFuel;
   let slams = 0;
   let lastShockwaves = 0;
   let maxAttackers = 0;
+  let nightfall = sim.phase === "night" ? { wood: sim.hero.wood, torches: sim.torches.length } : null;
   const bossIds = new Set<number>();
+  const slainBossIds = new Set<number>();
+  const priorDeaths = new Set(sim.deaths.map(death => death.id));
   const kills0 = sim.foesSlain;
-  const maxTicks = Math.floor(CYCLE_FRAMES * (1 - (DUSK_FRAC + NIGHT_FRAC) / 2)) + 500;
+  const upgrades0 = sim.tradesMade;
+  const topUps0 = sim.campTopUps;
+  const maxTicks = CYCLE_FRAMES - sim.cycleTick + 1500;
   for (let i = 0; i < maxTicks && sim.state === "play" && sim.day === day; i++) {
+    const phase = sim.phase;
     bot.tick(sim);
     sim.step();
-    if (sim.hero.hp < minHp) minHp = sim.hero.hp;
-    if (sim.fire.fuel < minFuel) minFuel = sim.fire.fuel;
+    if (phase !== "night" && sim.phase === "night") {
+      nightfall = { wood: sim.hero.wood, torches: sim.torches.length };
+    }
+    if (sim.hero.hp / sim.hero.maxHp < minHp / maxHpAtMin) {
+      minHp = sim.hero.hp;
+      maxHpAtMin = sim.hero.maxHp;
+    }
+    if (sim.fire.fuel / sim.fire.maxFuel < minFuel / maxFuelAtMin) {
+      minFuel = sim.fire.fuel;
+      maxFuelAtMin = sim.fire.maxFuel;
+    }
     if (sim.shockwaves.length > lastShockwaves) slams += sim.shockwaves.length - lastShockwaves;
     lastShockwaves = sim.shockwaves.length;
     let attackers = 0;
@@ -335,23 +456,28 @@ export function playNight(sim: LittleFireSim, cls: HeroClass, day: number, upgra
       if (e.kind === "titan") bossIds.add(e.id);
       if (Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y) <= 26) attackers++;
     }
+    for (const death of sim.deaths) {
+      if (death.kind === "titan" && !priorDeaths.has(death.id)) slainBossIds.add(death.id);
+    }
     if (attackers > maxAttackers) maxAttackers = attackers;
     if (sim.fire.fuel <= 0 || sim.hero.hp <= 0) break;
   }
   const survived = sim.state === "play" && sim.day === day + 1;
-  const aliveBoss = sim.enemies.some((e) => e.isBoss && e.hp > 0);
   return {
     cls,
     day,
     survived,
     endState: sim.state === "play" ? (sim.day === day + 1 ? "dawn" : "stuck") : sim.bannerText,
     minHp: Math.round(minHp),
-    maxHp: sim.hero.maxHp,
+    maxHp: maxHpAtMin,
     minFuel: Math.round(minFuel),
-    maxFuel: sim.fire.maxFuel,
+    maxFuel: maxFuelAtMin,
     kills: sim.foesSlain - kills0,
     slams,
-    boss: bossIds.size === 0 ? "unseen" : aliveBoss ? "banished" : "slain",
+    boss: slainBossIds.size ? "slain" : bossIds.size === 0 ? "unseen" : survived ? "banished" : "alive",
     maxAttackers,
+    nightfall,
+    upgrades: sim.tradesMade - upgrades0,
+    topUps: sim.campTopUps - topUps0,
   };
 }

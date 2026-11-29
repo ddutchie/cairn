@@ -48,6 +48,15 @@ Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`
 
 No sim, no desktop or mobile shell: a turntable for the shared voxel + low-poly model catalogue (heroes per class and pose, NPCs, foes, the penguin, trees, rocks, props, bridges, the tent, fire pits, and the alpine ranges). Drag to orbit, wheel to zoom, `←`/`→` to switch models, `Space` to pause the spin; `window.models()` lists every entry. It lives in `scripts/arcade-play/model-viewer.ts` (harness-only, not a cartridge, so it never ships in the apps) and is the fastest way to inspect a model after editing `shared/arcade/*/models.ts`: refresh the page and it rebuilds. The home toolbar links it as Models (keeping the current viewport size/zoom). A headless contact sheet renders the same scene for review or changelogs: `npm run arcade:sheet -- /tmp/models.png [GROUP]` (GROUP filters to one catalogue group, e.g. `RANGE`).
 
+## A Little Fire difficulty sim
+
+```bash
+npm run arcade:sim -- 10 all
+npm run arcade:sim -- --run 10 all 7
+```
+
+The first command starts each class at dusk with a prepared loadout. The second runs all three classes from day 1 through night 10 across seven deterministic worlds. The bot gathers wood, feeds the fire, travels to Wanderers and rim events, and equips earned gear. At Wanderer camps it chooses between buying a tier and topping up an existing wood stack while keeping wood for the main fire. The report lists paid upgrades and top-ups separately from active tiers and rim boons. It also shows the lowest health and fuel fractions, supplies at nightfall and at the end of the night, and whether the Titan was slain, survived, or vanished at dawn. Continuous results reflect the bot's choices and route through the world.
+
 ## Benchmark (`npm run arcade:bench`)
 
 ```bash

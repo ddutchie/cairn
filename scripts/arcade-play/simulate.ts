@@ -1,36 +1,58 @@
 /**
- * Headless difficulty lab for A Little Fire: plays scripted nights with the
- * shared Autopilot and reports survival margins, so tuning is measured, not
- * guessed. Runs in node (pure sim, no backend):
+ * Headless difficulty lab for A Little Fire. The isolated scenario starts at
+ * dusk. The full-run mode earns and carries its own supplies and upgrades.
  *
  *   npm run arcade:sim -- [night=3] [class=all]
+ *   npm run arcade:sim -- --run [nights=10] [class=all] [worlds=1]
  */
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
-import { playNight, type NightReport } from "@cairn/shared/arcade/little-fire/autopilot";
+import { Autopilot, playDay, playNight, type NightReport } from "@cairn/shared/arcade/little-fire/autopilot";
 import type { HeroClass } from "@cairn/shared/arcade/little-fire/models";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 
-function verdict(r: NightReport): string {
-  if (!r.survived) return "DIED      ";
-  const hpFrac = r.minHp / r.maxHp;
-  const fuelFrac = r.minFuel / r.maxFuel;
-  if (hpFrac > 0.6 && fuelFrac > 0.5) return "comfortable";
-  if (hpFrac > 0.3 && fuelFrac > 0.25) return "tough-but-fair";
-  return "near-death ";
+function makeSim(world: number): LittleFireSim {
+  const projects = world === 0 ? DEMO_ARCADE_PROJECTS : DEMO_ARCADE_PROJECTS.map(p => ({ ...p, id: `${p.id}-world-${world}` }));
+  return new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", projects });
 }
 
-const nightArg = Number(process.argv[2] ?? 3);
-const classArg = process.argv[3] ?? "all";
-const classes: HeroClass[] = classArg === "all" ? ["range", "magic", "melee"] : [classArg as HeroClass];
-const upgraded = nightArg >= 3;
-
-console.log(`night ${nightArg} ${upgraded ? "(fully upgraded + 2 torches)" : "(no upgrades)"} — autopilot guard/kiting`);
-console.log("class  result        minHP      minFuel  kills slams boss     atk end");
-for (const cls of classes) {
-  const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
-  const r = playNight(sim, cls, nightArg, upgraded);
-  const hp = `${r.minHp}/${r.maxHp}`.padEnd(11);
+function print(r: NightReport, sim: LittleFireSim): void {
+  const hp = `${r.minHp}/${r.maxHp}`.padEnd(9);
   const fuel = `${r.minFuel}/${r.maxFuel}`.padEnd(9);
-  console.log(`${cls.padEnd(6)} ${verdict(r)} ${hp} ${fuel} ${String(r.kills).padEnd(5)} ${String(r.slams).padEnd(5)} ${r.boss.padEnd(8)} ${r.maxAttackers}   ${r.endState}`);
+  const supplies = r.nightfall ? `${r.nightfall.wood}W/${r.nightfall.torches}T` : "-";
+  const gear = `${sim.weapon}/${sim.armor}`;
+  const crafts = sim.npcs.map(n => n.level).join("/");
+  const boons = Object.values(sim.boons).reduce((a, b) => a + b, 0);
+  console.log(`${r.cls.padEnd(6)} ${String(r.day).padStart(3)}  ${hp} ${fuel} ${String(r.kills).padEnd(5)} ${String(r.slams).padEnd(5)} ${r.boss.padEnd(8)} ${String(r.maxAttackers).padEnd(3)} ${r.upgrades}/${r.topUps}       ${crafts} ${boons}  L${sim.heroLevel} ${gear.padEnd(20)} ${supplies} > ${sim.hero.wood}W  ${r.endState}`);
+}
+
+const args = process.argv.slice(2);
+const fullRun = args[0] === "--run";
+if (fullRun) args.shift();
+const night = Number(args[0] ?? (fullRun ? 10 : 3));
+const clsArg = args[1] ?? "all";
+const worlds = Number(args[2] ?? 1);
+const classes: HeroClass[] = ["range", "magic", "melee"];
+if (!Number.isInteger(night) || night < 1 || !Number.isInteger(worlds) || worlds < 1 ||
+    (clsArg !== "all" && !classes.some(cls => cls === clsArg))) {
+  throw new Error("Usage: arcade:sim -- [--run] [night] [all|range|magic|melee] [worlds]");
+}
+
+for (let world = 0; world < worlds; world++) {
+  console.log(fullRun ? `continuous run through night ${night} · world ${world + 1}` : `night ${night} dusk fixture · world ${world + 1}`);
+  console.log("class  day  minHP     minFuel   kills slams titan    atk up/topup  crafts boons level gear                 supplies    result");
+  for (const cls of classes.filter(cls => clsArg === "all" || cls === clsArg)) {
+    const sim = makeSim(world);
+    if (!fullRun) {
+      print(playNight(sim, cls, night, night >= 3), sim);
+      continue;
+    }
+    const bot = new Autopilot();
+    sim.startGame(cls);
+    while (sim.state === "play" && sim.day <= night) {
+      const report = playDay(sim, bot);
+      print(report, sim);
+      if (!report.survived) break;
+    }
+  }
 }

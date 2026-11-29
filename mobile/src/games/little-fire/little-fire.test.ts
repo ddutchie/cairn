@@ -247,12 +247,12 @@ describe("LittleFireSim", () => {
     // Hero death focuses the fallen hero
     const sim2 = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
     sim2.startGame("melee");
-    const internal = sim2 as unknown as { spawnWaveEnemy(kind?: string): { x: number; y: number; attackCd: number } };
-    const foe = internal.spawnWaveEnemy("imp");
+    const foe = sim2.spawnWaveEnemy("imp");
     foe.x = sim2.hero.x;
     foe.y = sim2.hero.y + 10;
     foe.attackCd = 0;
     sim2.hero.hp = 1;
+    sim2.hero.attackCd = 60;
     for (let i = 0; i < 60 && sim2.state === "play"; i++) {
       sim2.fire.fuel = 100;
       sim2.step();
@@ -284,7 +284,7 @@ describe("LittleFireSim", () => {
     simA.hero.wood = 5;
     simA.step();
     expect(simA.nearbyNpc?.id).toBe("smith");
-    expect(simA.tradeWithNpc()).toBe(true);
+    expect(simA.tradeWithNpc("upgrade", smith, { showUnlock: false })).toBe(true);
     expect(simA.upgrades.power).toBe(1);
 
     // Solid props block movement
@@ -675,18 +675,19 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.hero.x = smith.fireX;
     sim.hero.y = smith.fireY - 16;
     sim.hero.wood = 4;
-    expect(sim.tradeWithNpc(smith)).toBe(true);
+    expect(sim.tradeWithNpc("upgrade", smith, { showUnlock: false })).toBe(true);
     expect(smith.level).toBe(1);
     expect(smith.stackFuel).toBe(100);
     expect(sim.upgrades.power).toBe(1);
 
-    // Drain stack partway -> short on upgrade wood (< 5), 1 wood tops up stackFuel
+    // A top-up is available even while carrying enough wood to upgrade.
     smith.stackFuel = 40;
-    sim.hero.wood = 1;
-    expect(sim.npcActionState(smith)).toEqual({ mode: "topup", cost: 1 });
-    expect(sim.tradeWithNpc(smith)).toBe(true);
+    sim.hero.wood = 6;
+    expect(sim.npcTradeOptions(smith).upgrade.enabled).toBe(true);
+    expect(sim.tradeWithNpc("topup", smith)).toBe(true);
+    expect(smith.level).toBe(1);
     expect(smith.stackFuel).toBe(85);
-    expect(sim.hero.wood).toBe(0);
+    expect(sim.hero.wood).toBe(5);
 
     // Exhaust stack completely -> craft drops back down a tier & syncs upgrade stats
     smith.stackFuel = 0.001;

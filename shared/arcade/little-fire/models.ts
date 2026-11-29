@@ -13,6 +13,7 @@ import { LowPoly, type FaceStyle } from "../pixel/lowpoly";
 import { makeModel, type Model } from "../pixel/models";
 import { meshFromModel, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32 } from "../pixel/terrain";
+import type { ArmorId, WeaponId } from "./equipment";
 
 export type HeroClass = "range" | "magic" | "melee";
 
@@ -74,12 +75,37 @@ export const HERO_SPECS: Record<HeroClass, HeroSpec> = {
 
 const heroCache = new Map<string, Model>();
 
+function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): string | null {
+  // Keep the entire weapon inside the right-arm section of the hero rig.
+  if (x < 8 || z < 5) return null;
+  if (x === 8 && y === 3 && z >= 8 && z <= 9) return "#814f30"; // hand grip
+  if (cls === "range") {
+    if (x === 9 && z <= 15) {
+      const arc = 5.5 - 3.6 * Math.sin(Math.PI * (z - 5) / 10);
+      if (Math.abs(y - arc) < 0.8) return z <= 6 || z >= 14 ? "#d9e6a0" : "#805335";
+      if (y === 6) return "#f3e7b8";
+    }
+    if (x >= 8 && y === 2 && z >= 9 && z <= 11) return "#72a556";
+  } else if (cls === "magic") {
+    if (x === 9 && y === 3 && z <= 12) return z === 8 || z === 11 ? "#d99f54" : "#754423";
+    if (z >= 12 && (z <= 14 || x === 9) && Math.abs(x - 9) + Math.abs(y - 3) <= 1) {
+      return z === 14 ? "#fff0b2" : y === 3 ? "#ff7137" : "#c66d38";
+    }
+  } else {
+    if (x === 9 && y === 3 && z <= 12) return z === 8 ? "#d59450" : "#603924";
+    if (x >= 9 && z >= 10 && z <= 14 && y >= (z === 14 || z === 10 ? 1 : 0) && y <= 3) {
+      return y <= 1 ? "#fff0c6" : x === 9 && z === 12 ? "#e38035" : "#96a4ba";
+    }
+  }
+  return null;
+}
+
 /**
  * Hero voxel model (11×11×16), facing -Y in local model coordinates.
  * Pose 0 = idle, 1 = left stride, 2 = right stride / swing.
  */
-export function heroModel(cls: HeroClass, pose: 0 | 1 | 2): Model {
-  const key = `${cls}:${pose}`;
+export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clothes", weapon: WeaponId = "standard"): Model {
+  const key = `${cls}:${pose}:${armor}:${weapon}`;
   const hit = heroCache.get(key);
   if (hit) return hit;
 
@@ -90,7 +116,10 @@ export function heroModel(cls: HeroClass, pose: 0 | 1 | 2): Model {
     const adx = Math.abs(dx), ady = Math.abs(dy);
 
     // Weapon held on the right hand (+X side, extending forward toward -Y)
-    if (x >= 8 && z >= 5 && z <= 13) {
+    if (weapon === "forge") {
+      const forgedVoxel = forgedWeaponVoxel(cls, x, y, z);
+      if (forgedVoxel) return forgedVoxel;
+    } else if (x >= 8 && z >= 5 && z <= 13) {
       if (cls === "range") {
         // Tall curved hunting bow in the x=8 plane (belly drawn toward -Y)
         // with a bright full-length string and a chunkier grip.
@@ -124,8 +153,27 @@ export function heroModel(cls: HeroClass, pose: 0 | 1 | 2): Model {
       return null;
     }
 
-    // Tunic & cloak
+    // Layer each outfit over the base tunic. The class hat stays visible.
     if (z < 10) {
+      if (armor === "trailcoat") {
+        if (z === 4 && dy >= 1 && dy <= 3 && adx <= 2) return "#e6b16d";
+        if (dy === 3 && adx <= 2 && z <= 8) return z === 5 ? "#d69e61" : "#9a643e";
+        if (adx <= 3 && ady <= 2 && (adx < 3 || ady < 2)) {
+          if (z === 6 && adx <= 2) return adx === 0 && dy === -2 ? "#f3cd83" : "#583823";
+          if (z >= 8 && (dy === -2 || adx === 3)) return z === 9 ? "#f2bf76" : "#c78245";
+          return dy > 0 ? "#ae713e" : "#8e5534";
+        }
+      } else if (armor === "hearthplate") {
+        if (adx >= 3 && adx <= 4 && ady <= 1 && z >= 8) {
+          return z === 9 || adx === 4 ? "#dec397" : "#657d91";
+        }
+        if (adx <= 2 && ady <= 3 && z >= 7) {
+          if (adx === 2 && ady >= 2) return "#bd9e75";
+          if (adx === 0 && ady === 3 && z === 8) return "#f7b963";
+          return z === 7 ? "#495d72" : "#a5b9cc";
+        }
+        if (adx <= 2 && ady <= 2 && z >= 5) return z === 6 ? "#574535" : "#56677b";
+      }
       if (adx > 3 || ady > 2) return null;
       if (adx === 3 && ady === 2) return null;
       if (z === 6 && adx <= 2 && ady <= 2) return "#52331c"; // belt

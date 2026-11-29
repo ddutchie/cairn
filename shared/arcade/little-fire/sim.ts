@@ -25,6 +25,7 @@ import { inRect, tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
+import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
 /** World radius; the layout is spread by `WORLD_SCALE` (see ground.ts). */
@@ -40,6 +41,7 @@ export const TREE_RESPAWN_FRAMES = CYCLE_FRAMES * TREE_RESPAWN_DAYS;
 export const FIRE_MAX = 100;
 export const FIRE_START = 65;
 export const WOOD_FUEL = 18;
+export const FIRE_FEED_RANGE = 56;
 export const BURN_DAY = 0.0085;
 export const BURN_NIGHT = 0.022;
 /** Default wood carry capacity before Trail Pack upgrades. */
@@ -55,6 +57,16 @@ export const TORCH_COST = 2;
 export const MAX_TORCHES = 4;
 /** Surviving 5 nights marks a full victory milestone (play continues for high score). */
 export const SURVIVE_NIGHTS = 5;
+export const CINDER_TRIAL_NIGHT = 10;
+
+function raidersForNight(night: number): number {
+  return Math.min(34, 9 + Math.floor(night * 1.6) + Math.max(0, night - CINDER_TRIAL_NIGHT));
+}
+
+function hasTitan(night: number): boolean {
+  return night === 3 || night === 5 || night === 8 || night === CINDER_TRIAL_NIGHT ||
+    (night > CINDER_TRIAL_NIGHT && (night - CINDER_TRIAL_NIGHT) % 3 === 0);
+}
 /** Cinder Titan Ground Slam timing (shared by sim and renderer telegraph/pose). */
 export const TITAN_SLAM_WINDUP = 44;
 export const TITAN_SLAM_RECOVER = 28;
@@ -182,6 +194,8 @@ export interface WandererCamp {
   sayDuration: number;
 }
 
+export type NpcTradeAction = "upgrade" | "topup";
+
 export interface NpcUnlock {
   npc: WandererCamp;
   reward: string;
@@ -225,6 +239,7 @@ export interface Enemy {
   taskTitle?: string;
   accent: string;
   isBoss?: boolean;
+  slamEcho?: "queued" | "released";
   slamCd?: number;
   slamWindup?: number;
   slamRecover?: number;
@@ -309,6 +324,9 @@ export interface Projectile {
   color: string;
   /** Fired by an orbiting Ember Wisp: targets enemies only, never chops trees. */
   fromWisp?: boolean;
+  forged?: boolean;
+  pierce?: boolean;
+  piercedFoe?: number;
 }
 
 export type ParticleKind = "box" | "ember" | "smoke" | "spark" | "firefly" | "leaf";
@@ -420,6 +438,7 @@ export class LittleFireSim {
     walkPhase: 0,
     attackCd: 0,
     swingTimer: 0,
+    forgedSwing: false,
     hurtTimer: 0,
     knockdownTimer: 0,
     knockVx: 0,
@@ -452,6 +471,7 @@ export class LittleFireSim {
     maxFuel: FIRE_MAX,
     level: 1,
     stoked: 0,
+    hurtTimer: 0,
   };
 
   tent = {
@@ -467,6 +487,7 @@ export class LittleFireSim {
   treesChopped = 0;
   foesSlain = 0;
   tradesMade = 0;
+  campTopUps = 0;
   furthestDist = 0;
   currentZone: TerrainZone = "clearing";
   weather: WeatherKind = "clear";
@@ -474,12 +495,18 @@ export class LittleFireSim {
   snowCover = 0;
   showMap = false;
   showSheet = false;
+  sheetTab: "hero" | "equipment" = "hero";
+  selectedItem: EquipmentId = "standard";
+  weapon: WeaponId = "standard";
+  armor: ArmorId = "clothes";
+  hasForgedWeapon = false;
   /** Debug collision overlay (Backquote): bridge deck + rail rects, river band, blocker radii. */
   showColliders = false;
   /** Ambient fireside break: zoomed in on hero + penguin + campfire while gameplay pauses safely. */
   cozyMode = false;
   cozyPenguinId: number | null = null;
   npcUnlock: NpcUnlock | null = null;
+  npcTrade: WandererCamp | null = null;
   private cozySavedHero: { x: number; y: number; z: number; yaw: number } | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   frozen = false;
@@ -662,7 +689,7 @@ export class LittleFireSim {
    * Both endpoints inside (walking along the deck) or both outside are always
    * fine; exact corner grazes count as the end and are allowed. Flyers skip this.
    */
-  private crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean {
+  crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean {
     if (px === nx && py === ny) return false;
     for (const b of this.bridges) {
       const c = Math.cos(-b.yaw), s = Math.sin(-b.yaw);
@@ -712,7 +739,7 @@ export class LittleFireSim {
    * Route tap-to-walk through a bridge mouth when the straight path crosses
    * the river or would cut a bridge rail — otherwise the hero strands on the rail.
    */
-  private routeMoveTarget(px: number, py: number, tx: number, ty: number): { x: number; y: number } {
+  routeMoveTarget(px: number, py: number, tx: number, ty: number): { x: number; y: number } {
     const ryP = this.riverCenterY(px), ryT = this.riverCenterY(tx);
     const across = (py > ryP + 10 && ty < ryT - 10) || (py < ryP - 10 && ty > ryT + 10);
     if (!across && !this.crossesBridgeRail(px, py, tx, ty)) return { x: tx, y: ty };
@@ -830,6 +857,7 @@ export class LittleFireSim {
     this.cozyMode = false;
     this.cozyPenguinId = null;
     this.npcUnlock = null;
+    this.npcTrade = null;
     this.cozySavedHero = null;
     this.shockwaves = [];
     this.projectiles = [];
@@ -1407,6 +1435,80 @@ export class LittleFireSim {
     this.setPhase(this.phase === "day" ? "dusk" : this.phase === "dusk" ? "night" : "day");
   }
 
+  get heroLevel(): number {
+    return Math.min(6, 1 + Math.floor((this.nightsSurvived + 1) / 2));
+  }
+
+  get ownedEquipment(): EquipmentId[] {
+    const weapons: WeaponId[] = this.hasForgedWeapon ? ["standard", "forge"] : ["standard"];
+    const armor: ArmorId[] = this.nightsSurvived >= 1 ? ["clothes", "trailcoat", "hearthplate"] : ["clothes"];
+    return [...weapons, ...armor];
+  }
+
+  equipItem(item: EquipmentId): boolean {
+    if (this.state !== "play" || !this.ownedEquipment.includes(item) || item === this.weapon || item === this.armor) return false;
+    if (item === "standard" || item === "forge") this.weapon = item;
+    else this.armor = item;
+    this.events.push("select");
+    return true;
+  }
+
+  sheetLayout() {
+    const f = hudFrame(this.hud, this.W, this.H);
+    const w = Math.max(1, Math.min(220, f.content.rx - f.content.lx - 6));
+    const h = Math.min(244, this.H - this.hud.top - this.hud.bottom - 24);
+    const x = Math.round(f.content.cx - w / 2);
+    const y = this.hud.top + Math.round((this.H - this.hud.top - this.hud.bottom - h) / 2);
+    const panel = { x, y, w, h };
+    const items = this.ownedEquipment.map((id, idx) => ({
+      id, x: x + 8, y: y + 33 + idx * 23, w: w - 16, h: 21,
+    }));
+    return {
+      panel, items,
+      hero: { x: x + 8, y: y + 8, w: 48, h: 17 },
+      equipment: { x: x + 60, y: y + 8, w: 60, h: 17 },
+      close: { x: x + w - 43, y: y + 8, w: 35, h: 17 },
+      equip: { x: x + 8, y: y + h - 31, w: w - 16, h: 20 },
+    };
+  }
+
+  private toggleSheet(): void {
+    this.showSheet = !this.showSheet;
+    if (this.showSheet) {
+      this.showMap = false;
+      this.keys.clear();
+      this.moveTarget = null;
+      this.cancel();
+    }
+    this.events.push("log");
+  }
+
+  private onSheetDown(x: number, y: number): void {
+    const layout = this.sheetLayout();
+    if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) {
+      this.toggleSheet();
+    } else if (inRect(layout.hero, x, y)) {
+      this.sheetTab = "hero";
+    } else if (inRect(layout.equipment, x, y)) {
+      this.sheetTab = "equipment";
+    } else if (this.sheetTab === "equipment") {
+      const item = layout.items.find(rect => inRect(rect, x, y));
+      if (item) this.selectedItem = item.id;
+      else if (inRect(layout.equip, x, y)) this.equipItem(this.selectedItem);
+    }
+  }
+
+  get heroAttackRange(): number {
+    return HERO_SPECS[this.heroClass].range + WEAPONS[this.heroClass][this.weapon].cleave;
+  }
+
+  private unlockForgedWeapon(): boolean {
+    if (this.hasForgedWeapon) return false;
+    this.hasForgedWeapon = true;
+    this.selectedItem = "forge";
+    return true;
+  }
+
   /** Recompute upgrade tiers and derived caps from active NPC craft levels and edge-event boons. */
   syncUpgradeStats(): void {
     const byId = (id: NpcRole) => this.npcs.find((n) => n.id === id)?.level ?? 0;
@@ -1417,7 +1519,7 @@ export class LittleFireSim {
 
     const baseHp = this.heroClass === "melee" ? 120 : 100;
     const prevMaxHp = this.hero.maxHp;
-    this.hero.maxHp = baseHp + this.upgrades.boots * 25 + this.boons.waystone * 10;
+    this.hero.maxHp = baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10;
     if (this.hero.maxHp > prevMaxHp) {
       this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + (this.hero.maxHp - prevMaxHp));
     } else {
@@ -1430,8 +1532,13 @@ export class LittleFireSim {
 
   /** Current scaled attack damage (single source of truth for combat and HUD/sheet). */
   get heroAttackDamage(): number {
+    return this.attackDamageFor(this.weapon);
+  }
+
+  attackDamageFor(weapon: WeaponId): number {
     const spec = HERO_SPECS[this.heroClass];
-    return Math.round(spec.damage * (1 + this.upgrades.power * 0.22 + this.boons.meteor * 0.12));
+    const growth = 1 + (this.heroLevel - 1) * 0.06 + this.upgrades.power * 0.22 + this.boons.meteor * 0.12;
+    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage);
   }
 
   /** Current scaled tree-chop damage (single source of truth for chopping and HUD/sheet). */
@@ -1442,7 +1549,23 @@ export class LittleFireSim {
 
   /** Current movement speed multiplier before dirt-path bonus. */
   get heroSpeedMult(): number {
-    return 1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1;
+    return this.speedFor(this.armor);
+  }
+
+  speedFor(armor: ArmorId): number {
+    return (1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1) * ARMOR[armor].speed;
+  }
+
+  get hearthWard(): number {
+    return this.nightsSurvived >= SURVIVE_NIGHTS ? 0.20 : 0;
+  }
+
+  private damageToFire(damage: number): number {
+    return Math.max(1, Math.round(damage * (1 - this.hearthWard)));
+  }
+
+  private damageToHero(damage: number, classMultiplier: number): number {
+    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.armor].guard)));
   }
 
   private pushDrop(d: WoodDrop): void {
@@ -1463,15 +1586,22 @@ export class LittleFireSim {
     this.treesChopped = 0;
     this.foesSlain = 0;
     this.tradesMade = 0;
+    this.campTopUps = 0;
     this.furthestDist = 0;
     this.currentZone = "clearing";
     this.weather = "clear";
     this.snowCover = 0;
     this.showMap = false;
     this.showSheet = false;
+    this.sheetTab = "hero";
+    this.selectedItem = "standard";
+    this.weapon = "standard";
+    this.armor = "clothes";
+    this.hasForgedWeapon = false;
     this.cozyMode = false;
     this.cozyPenguinId = null;
     this.npcUnlock = null;
+    this.npcTrade = null;
     this.cozySavedHero = null;
     this.taskCursor = 0;
     this.spawnTimer = 0;
@@ -1501,6 +1631,7 @@ export class LittleFireSim {
       walkPhase: 0,
       attackCd: 0,
       swingTimer: 0,
+      forgedSwing: false,
       hurtTimer: 0,
       knockdownTimer: 0,
       knockVx: 0,
@@ -1516,6 +1647,7 @@ export class LittleFireSim {
       maxFuel: FIRE_MAX,
       level: 2,
       stoked: 15,
+      hurtTimer: 0,
     };
 
     this.moveTarget = null;
@@ -1532,7 +1664,7 @@ export class LittleFireSim {
 
   /** Can the player stoke / light the main fire right now? */
   get canFeedFire(): boolean {
-    return this.state === "play" && this.hero.wood > 0 && this.heroFireDist <= 56;
+    return this.state === "play" && this.hero.wood > 0 && this.heroFireDist <= FIRE_FEED_RANGE;
   }
 
   /**
@@ -1601,7 +1733,7 @@ export class LittleFireSim {
 
   /** Zoom into a calm, ambient fireside break beside the campfire and a penguin (pauses combat & clock). */
   enterCozyMode(p: Penguin): boolean {
-    if (this.state !== "play" || !this.fire.lit || this.npcUnlock) return false;
+    if (this.state !== "play" || !this.fire.lit || this.npcUnlock || this.npcTrade) return false;
     if (Math.hypot(p.x - this.fire.x, p.y - this.fire.y) > 68) return false;
     this.cozyMode = true;
     this.cozyPenguinId = p.id;
@@ -2002,18 +2134,41 @@ export class LittleFireSim {
     return npc.baseCost + npc.level * 2;
   }
 
-  /** Next available craft or wood-stack top-up action at an NPC camp. */
-  npcActionState(npc: WandererCamp): { mode: "upgrade" | "topup" | "full" | "need"; cost: number } {
-    const upCost = this.npcUpgradeCost(npc);
-    if (npc.level < npc.maxLevel && this.hero.wood >= upCost) {
-      return { mode: "upgrade", cost: upCost };
-    }
-    if (npc.level > 0 && npc.stackFuel < 95) {
-      if (this.hero.wood >= NPC_TOPUP_COST) return { mode: "topup", cost: NPC_TOPUP_COST };
-      return { mode: "need", cost: npc.level >= npc.maxLevel ? NPC_TOPUP_COST : upCost };
-    }
-    if (npc.level >= npc.maxLevel) return { mode: "full", cost: 0 };
-    return { mode: "need", cost: upCost };
+  npcTradeOptions(npc: WandererCamp) {
+    const cost = this.npcUpgradeCost(npc);
+    const canUpgrade = npc.level < npc.maxLevel;
+    const canTopUp = npc.level > 0 && npc.stackFuel < npc.stackMax * 0.95;
+    return {
+      upgrade: { cost, available: canUpgrade, enabled: canUpgrade && this.hero.wood >= cost },
+      topup: {
+        cost: NPC_TOPUP_COST,
+        gain: Math.min(NPC_TOPUP_GAIN, npc.stackMax - npc.stackFuel),
+        available: canTopUp,
+        enabled: canTopUp && this.hero.wood >= NPC_TOPUP_COST,
+      },
+    };
+  }
+
+  npcTradeLayout() {
+    const { bottom } = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(220, bottom.rx - bottom.lx);
+    const h = 99;
+    const x = Math.round(bottom.cx - w / 2), y = bottom.y - h - 3;
+    const buttonW = Math.floor((w - 24) / 2);
+    return {
+      panel: { x, y, w, h },
+      upgrade: { x: x + 9, y: y + 50, w: buttonW, h: 23 },
+      topup: { x: x + w - 9 - buttonW, y: y + 50, w: buttonW, h: 23 },
+      close: { x: x + 9, y: y + 79, w: w - 18, h: 14 },
+    };
+  }
+
+  private openNpcTrade(npc: WandererCamp): void {
+    this.npcTrade = npc;
+    this.keys.clear();
+    this.moveTarget = null;
+    this.cancel();
+    this.events.push("log");
   }
 
   private setNpcSay(npc: WandererCamp, text: string, minFrames = 180): void {
@@ -2022,26 +2177,25 @@ export class LittleFireSim {
     npc.sayTimer = npc.sayDuration;
   }
 
-  /** Trade wood with a Wanderer NPC to upgrade their craft or top up their fading wood stack. */
-  tradeWithNpc(npc: WandererCamp | null = this.nearbyNpc, { showUnlock = true } = {}): boolean {
+  /** Spend wood on the specified camp action. */
+  tradeWithNpc(action: NpcTradeAction, npc: WandererCamp | null = this.nearbyNpc, { showUnlock = true } = {}): boolean {
     if (this.state !== "play" || !npc || this.npcUnlock || this.cozyMode) return false;
+    const options = this.npcTradeOptions(npc);
+    const offer = options[action];
+    if (!offer.enabled) return false;
     npc.discovered = true;
+    this.npcTrade = null;
+    this.hero.wood -= offer.cost;
 
-    const action = this.npcActionState(npc);
-    if (action.mode === "full") {
-      this.setNpcSay(npc, "MY STACK IS FULL AND MY CRAFT IS AT ITS PEAK!", 180);
-      this.pops.push({ text: "STACK FULL", color: "#fff2a0", x: npc.x, y: npc.y, z: npc.z + 22, life: 45 });
-      return false;
-    }
-
-    if (action.mode === "topup") {
-      this.hero.wood -= NPC_TOPUP_COST;
-      npc.stackFuel = Math.min(npc.stackMax, npc.stackFuel + NPC_TOPUP_GAIN);
+    if (action === "topup") {
+      const { gain } = options.topup;
+      npc.stackFuel += gain;
+      this.campTopUps++;
       this.addScore(35);
       this.events.push("feed");
       this.setNpcSay(npc, `GOOD TIMBER! THAT KEEPS LV${npc.level} BURNING BRIGHT.`, 180);
       this.pops.push({
-        text: `TOP UP +${NPC_TOPUP_GAIN}%`,
+        text: `TOP UP +${Math.round(gain / npc.stackMax * 100)}%`,
         color: npc.accent,
         x: npc.x,
         y: npc.y,
@@ -2052,21 +2206,6 @@ export class LittleFireSim {
       return true;
     }
 
-    const cost = this.npcUpgradeCost(npc);
-    if (action.mode === "need" || this.hero.wood < cost) {
-      this.setNpcSay(npc, `BRING ${action.cost} WOOD TO ${npc.level >= npc.maxLevel ? "TOP UP MY STACK" : npc.upgradeLabel.split(" (")[0]}!`, 180);
-      this.pops.push({
-        text: `NEED ${action.cost} WOOD`,
-        color: "#ffb347",
-        x: npc.x,
-        y: npc.y,
-        z: npc.z + 22,
-        life: 45,
-      });
-      return false;
-    }
-
-    this.hero.wood -= cost;
     npc.level++;
     npc.stackFuel = npc.stackMax;
     this.tradesMade++;
@@ -2076,8 +2215,9 @@ export class LittleFireSim {
 
     let reward: string;
     if (npc.id === "smith") {
-      this.setNpcSay(npc, `TIER ${npc.level} EDGE FORGED! KEEP MY HEARTH FED.`, 180);
-      reward = `${this.heroAttackDamage} ATK · ${this.heroChopDamage} CHOP`;
+      const forged = this.unlockForgedWeapon();
+      this.setNpcSay(npc, forged ? "I FORGED YOU A NEW WEAPON. TRY IT FROM YOUR HERO SHEET." : `TIER ${npc.level} EDGE FORGED! KEEP MY HEARTH FED.`, 180);
+      reward = forged ? `${WEAPONS[this.heroClass].forge.name.toUpperCase()} UNLOCKED` : `${this.heroAttackDamage} ATK · ${this.heroChopDamage} CHOP`;
     } else if (npc.id === "wayfarer") {
       this.hero.hp = this.hero.maxHp;
       this.setNpcSay(npc, "THESE BOOTS WILL CARRY YOU FARTHER. KEEP MY STACK FED!", 180);
@@ -2191,7 +2331,7 @@ export class LittleFireSim {
   /** Nearest living enemy within range, or nearest standing tree. */
   findActionTarget(maxRange?: number): { kind: "enemy"; enemy: Enemy; dist: number } | { kind: "tree"; tree: TreeNode; dist: number } | null {
     const spec = HERO_SPECS[this.heroClass];
-    const reach = maxRange ?? spec.range;
+    const reach = maxRange ?? this.heroAttackRange;
     let bestEnemy: Enemy | null = null;
     let bestED = reach + 1;
     for (const e of this.enemies) {
@@ -2223,6 +2363,8 @@ export class LittleFireSim {
   performAction(aimX?: number, aimY?: number): boolean {
     if (this.state !== "play" || this.hero.attackCd > 0 || this.hero.knockdownTimer > 0) return false;
     const spec = HERO_SPECS[this.heroClass];
+    const weapon = WEAPONS[this.heroClass][this.weapon];
+    const range = this.heroAttackRange;
     const scaledDamage = this.heroAttackDamage;
 
     const target = this.findActionTarget();
@@ -2256,6 +2398,7 @@ export class LittleFireSim {
     this.hero.yaw = Math.atan2(dx, dy);
     this.hero.attackCd = spec.cooldown;
     this.hero.swingTimer = 12;
+    this.hero.forgedSwing = false;
 
     const nearTree = this.trees
       .filter((tr) => tr.respawnTimer === 0)
@@ -2266,14 +2409,17 @@ export class LittleFireSim {
       .map((e) => ({ e, d: Math.hypot(e.x - this.hero.x, e.y - this.hero.y) }))
       .sort((a, b) => a.d - b.d)[0];
 
-    if (nearTree && nearTree.d <= 46 && (!nearEnemy || nearEnemy.d > spec.range)) {
+    if (nearTree && nearTree.d <= 46 && (!nearEnemy || nearEnemy.d > range)) {
       this.chopTree(nearTree.tr);
       return true;
     }
 
+    const forged = this.weapon === "forge";
+    this.hero.forgedSwing = forged;
     if (this.heroClass === "melee") {
       this.events.push("attack");
-      const cleaveR = spec.range + 4;
+      this.hero.attackCd += weapon.cooldown;
+      const cleaveR = range + 4;
       let hitAny = false;
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
@@ -2283,13 +2429,14 @@ export class LittleFireSim {
         if (ed <= cleaveR) {
           // Wide forward cleave arc (~195°) plus point-blank ring so enemies right on top always connect
           const dot = ed > 0.01 ? (ex * ux + ey * uy) / ed : 1;
-          if (ed <= 18 || dot >= -0.15) {
+          if (ed <= 18 || dot >= (weapon.cleave ? -0.45 : -0.15)) {
             this.damageEnemy(e, scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
             hitAny = true;
           }
         }
       }
       if (!hitAny && nearTree && nearTree.d <= cleaveR + 8) {
+        this.hero.forgedSwing = false;
         this.chopTree(nearTree.tr);
       }
       this.spawnBurst(this.hero.x + ux * 20, this.hero.y + uy * 20, this.hero.z + 10, "#ff9e44", 7);
@@ -2297,6 +2444,7 @@ export class LittleFireSim {
     }
 
     this.events.push("attack");
+    this.hero.attackCd += weapon.cooldown;
     // Mystic bolts are quickened to land reliably on swooping bats and lunging stalkers.
     const speed = this.heroClass === "range" ? 6.2 : this.heroClass === "magic" ? 5.4 : 4.8;
     const startZ = this.hero.z + 11;
@@ -2313,13 +2461,15 @@ export class LittleFireSim {
       vy: uy * speed,
       vz,
       damage: scaledDamage,
-      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 : 0,
-      life: Math.ceil(spec.range / speed) + 8,
+      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + weapon.splash : 0,
+      forged,
+      pierce: weapon.pierce,
+      life: Math.ceil(range / speed) + 8,
       color: spec.accent,
     });
 
     if (this.heroClass === "magic") {
-      this.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, "#2ee6c8", 12);
+      this.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, forged ? "#ffad58" : "#2ee6c8", 12);
     }
     return true;
   }
@@ -2441,7 +2591,8 @@ export class LittleFireSim {
       this.addScore(pts);
       this.events.push("kill");
       if (e.kind === "titan") {
-        this.banner("CINDER TITAN SLAIN! (+350)", "#ffb347");
+        const forged = this.unlockForgedWeapon();
+        this.banner(forged ? "TITAN SLAIN · WEAPON UNLOCKED IN HERO" : "CINDER TITAN SLAIN! (+350)", "#ffb347");
         this.pops.push({ text: "TITAN SLAIN +350!", color: "#fff2a0", x: e.x, y: e.y, z: e.z + 28, life: 75 });
       } else if (e.taskTitle) {
         this.cleared.push(e.taskTitle);
@@ -2520,15 +2671,12 @@ export class LittleFireSim {
 
   spawnWaveEnemy(forcedKind?: FoeKind, angleHint?: number): Enemy {
     const roll = this.rand();
-    const kind: FoeKind =
-      forcedKind ??
-      (this.day >= 2 && roll < 0.20 + this.day * 0.04
-        ? "brute"
-        : this.day >= 2 && roll < 0.42 + this.day * 0.04
-          ? "bat"
-          : roll < 0.68 + this.day * 0.05
-            ? "stalker"
-            : "imp");
+    const siegeChance = Math.min(0.29, 0.12 + this.day * 0.015);
+    const kind: FoeKind = forcedKind ?? (
+      this.day >= 2 && roll < siegeChance ? "brute" :
+      this.day >= 2 && roll < siegeChance + 0.2 ? "bat" :
+      this.day >= 2 && roll < 0.72 ? "stalker" : "imp"
+    );
     const flying = kind === "bat";
 
     let x = 0, y = 240;
@@ -2544,19 +2692,12 @@ export class LittleFireSim {
       if (!this.isEnemyBlocked(x, y)) break;
     }
 
-    const maxHp =
-      kind === "brute"
-        ? 85 + this.day * 18
-        : kind === "stalker"
-          ? 42 + this.day * 9
-          : kind === "bat"
-            ? 26 + this.day * 5
-            : 24 + this.day * 5;
-    const lateSpd = Math.max(0, this.day - 4) * 0.03;
-    const speed =
-      (kind === "bat" ? 1.48 : kind === "imp" ? 1.42 : kind === "stalker" ? 1.1 : 0.8) + lateSpd;
-    const dayDmgMult = 1 + (this.day - 1) * 0.1;
-    const baseDamage = kind === "brute" ? 16 : kind === "stalker" ? 10 : kind === "bat" ? 8 : 6;
+    const threat = Math.min(this.day, CINDER_TRIAL_NIGHT + 5);
+    const maxHp = kind === "brute" ? 70 + threat * 9 : kind === "stalker" ? 36 + threat * 5 : 22 + threat * 3;
+    const lateSpd = Math.max(0, threat - 4) * 0.014;
+    const speed = (kind === "bat" ? 1.48 : kind === "imp" ? 1.42 : kind === "stalker" ? 1.1 : 0.8) + lateSpd;
+    const dayDmgMult = 1 + (threat - 1) * 0.05;
+    const baseDamage = kind === "brute" ? 14 : kind === "stalker" ? 10 : kind === "bat" ? 8 : 6;
     const damage = Math.round(baseDamage * dayDmgMult);
 
     const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
@@ -2603,9 +2744,10 @@ export class LittleFireSim {
       }
       if (!this.isEnemyBlocked(x, y)) break;
     }
-    const maxHp = 420 + this.day * 85;
-    const speed = 0.82 + Math.max(0, this.day - 4) * 0.03;
-    const damage = Math.round(20 * (1 + (this.day - 1) * 0.08));
+    const threat = Math.min(this.day, CINDER_TRIAL_NIGHT + 5);
+    const maxHp = 230 + threat * 39;
+    const speed = 0.82 + Math.max(0, threat - 4) * 0.018;
+    const damage = Math.round(18 * (1 + (threat - 1) * 0.05));
     const task = this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
     const boss: Enemy = {
       id: this.nextId++,
@@ -2697,12 +2839,23 @@ export class LittleFireSim {
       return;
     }
 
+    if (this.npcTrade) {
+      const layout = this.npcTradeLayout();
+      if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) this.npcTrade = null;
+      else if (inRect(layout.upgrade, x, y)) this.tradeWithNpc("upgrade", this.npcTrade);
+      else if (inRect(layout.topup, x, y)) this.tradeWithNpc("topup", this.npcTrade);
+      return;
+    }
+
+    if (this.showSheet) {
+      this.onSheetDown(x, y);
+      return;
+    }
+
     // Check HERO character sheet & MAP toggle buttons
     const sb2 = this.sheetButtonRect();
     if (inRect(sb2, x, y)) {
-      this.showSheet = !this.showSheet;
-      if (this.showSheet) this.showMap = false;
-      this.events.push("log");
+      this.toggleSheet();
       return;
     }
     const mb = this.mapButtonRect();
@@ -2743,7 +2896,7 @@ export class LittleFireSim {
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
         if (ev) this.claimEdgeEvent(ev);
         else if (nomad) this.tradeWithRimNomad(nomad);
-        else if (npc) this.tradeWithNpc(npc);
+        else if (npc) this.openNpcTrade(npc);
         else if (this.canFeedFire) this.feedFire();
         else if (torchOk) this.placeTorch();
         else if (cozyPeng) this.enterCozyMode(cozyPeng);
@@ -2798,7 +2951,7 @@ export class LittleFireSim {
         } else if (tappedNomad && Math.hypot(this.hero.x - tappedNomad.fireX, this.hero.y - tappedNomad.fireY) <= 58) {
           this.tradeWithRimNomad(tappedNomad);
         } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
-          this.tradeWithNpc(tappedNpc);
+          this.openNpcTrade(tappedNpc);
         } else if (tappedPenguin) {
           this.enterCozyMode(tappedPenguin);
         } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
@@ -2806,8 +2959,7 @@ export class LittleFireSim {
         } else {
           const tappedEnemy = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 26);
           const tappedTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - w.x, tr.y - w.y) < 24);
-          const spec = HERO_SPECS[this.heroClass];
-          if (tappedEnemy && Math.hypot(tappedEnemy.x - this.hero.x, tappedEnemy.y - this.hero.y) <= spec.range + 12) {
+          if (tappedEnemy && Math.hypot(tappedEnemy.x - this.hero.x, tappedEnemy.y - this.hero.y) <= this.heroAttackRange + 12) {
             this.performAction(tappedEnemy.x, tappedEnemy.y);
           } else if (tappedTree && Math.hypot(tappedTree.x - this.hero.x, tappedTree.y - this.hero.y) <= 52) {
             this.performAction(tappedTree.x, tappedTree.y);
@@ -2890,6 +3042,17 @@ export class LittleFireSim {
       return false;
     }
 
+    if (this.npcTrade) {
+      if (isDown && code === "Escape") this.npcTrade = null;
+      else if (isDown && code === "Digit1") this.tradeWithNpc("upgrade", this.npcTrade);
+      else if (isDown && code === "Digit2") this.tradeWithNpc("topup", this.npcTrade);
+      return true;
+    }
+
+    if (isDown && this.showSheet && code === "Tab") {
+      this.sheetTab = this.sheetTab === "hero" ? "equipment" : "hero";
+      return true;
+    }
     if (isDown && (code === "KeyM" || code === "Tab")) {
       this.showMap = !this.showMap;
       if (this.showMap) this.showSheet = false;
@@ -2897,9 +3060,7 @@ export class LittleFireSim {
       return true;
     }
     if (isDown && code === "KeyC") {
-      this.showSheet = !this.showSheet;
-      if (this.showSheet) this.showMap = false;
-      this.events.push("log");
+      this.toggleSheet();
       return true;
     }
     if (isDown && code === "KeyP") {
@@ -2916,6 +3077,18 @@ export class LittleFireSim {
       this.showSheet = false;
       this.events.push("log");
       return true;
+    }
+    if (this.showSheet && this.sheetTab === "equipment" && isDown) {
+      if (code === "ArrowUp" || code === "ArrowDown") {
+        const items = this.ownedEquipment;
+        const next = items.indexOf(this.selectedItem) + (code === "ArrowUp" ? -1 : 1);
+        this.selectedItem = items[(next + items.length) % items.length];
+        return true;
+      }
+      if (code === "Enter" || code === "Space") {
+        this.equipItem(this.selectedItem);
+        return true;
+      }
     }
     if (this.showMap || this.showSheet) {
       if (isDown && (code === "Space" || code === "Enter")) {
@@ -2937,7 +3110,7 @@ export class LittleFireSim {
         return true;
       }
       if (this.nearbyNpc) {
-        this.tradeWithNpc(this.nearbyNpc);
+        this.openNpcTrade(this.nearbyNpc);
         return true;
       }
       if (this.canFeedFire) {
@@ -2982,7 +3155,7 @@ export class LittleFireSim {
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
 
-    if (this.state !== "play" || this.showMap || this.showSheet) return;
+    if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade) return;
     if (this.npcUnlock) {
       this.animT++;
       this.stepParticles();
@@ -3077,10 +3250,10 @@ export class LittleFireSim {
           this.fire.lit = true;
           this.fire.fuel = 28;
         }
-        this.waveBudget = 6 + this.day * 4 + Math.max(0, this.day - 4) * 2;
+        this.waveBudget = raidersForNight(this.day);
         this.spawnTimer = 25;
         this.events.push("wave");
-        this.banner(`NIGHT ${this.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
+        this.banner(this.day === CINDER_TRIAL_NIGHT ? "NIGHT 10 · THE CINDER TRIAL" : `NIGHT ${this.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
       }
     }
 
@@ -3096,12 +3269,13 @@ export class LittleFireSim {
     // Fire fuel burn (scales up each day as nights grow colder + weather squalls/snow; reduced by Hearthkeeper pitch resin)
     if (this.fire.lit) {
       const burnMult = Math.max(0.45, 1 - this.upgrades.hearth * 0.16);
-      const dayChill = 1 + (this.day - 1) * 0.24;
+      const dayChill = Math.min(2.15, 1 + (this.day - 1) * 0.10);
       const weatherMult = this.weather === "squall" ? 1.32 : this.weather === "snow" ? 1.22 : this.weather === "breeze" ? 1.12 : 1;
       const rate = (this.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult;
       this.fire.fuel = Math.max(0, this.fire.fuel - rate);
       this.fire.level = this.fire.fuel >= 85 ? 3 : this.fire.fuel >= 45 ? 2 : 1;
       if (this.fire.stoked > 0) this.fire.stoked--;
+      if (this.fire.hurtTimer > 0) this.fire.hurtTimer--;
 
       if ((this.t & 1) === 0) {
         this.particles.push({
@@ -3145,23 +3319,23 @@ export class LittleFireSim {
 
     if (this.phase === "night" && this.waveBudget > 0) {
       if (--this.spawnTimer <= 0) {
-        const totalNightBudget = 6 + this.day * 4 + Math.max(0, this.day - 4) * 2;
-        // Spawn raiding packs (2-3 foes from a shared bearing) instead of a slow 1-by-1 trickle
-        const packMax = this.day >= 4 ? 3 : 2;
-        const packCount = Math.min(this.waveBudget, this.day === 1 ? (this.rand() < 0.55 ? 2 : 1) : 1 + Math.floor(this.rand() * packMax));
-        const bearing = this.rand() * Math.PI * 2;
-        for (let k = 0; k < packCount; k++) {
-          this.waveBudget--;
-          this.spawnWaveEnemy(undefined, bearing);
-        }
-        this.spawnTimer = Math.max(62, 170 - this.day * 13);
-        if (!this.bossSpawnedTonight && this.day >= 3 && (this.day % 2 === 1 || this.day >= 6) && this.waveBudget <= Math.floor(totalNightBudget * 0.65)) {
-          this.bossSpawnedTonight = true;
-          const boss = this.spawnBoss();
-          // Flanking escort keeps turrets & auto-fire busy as the Titan marches in
-          const bossAng = Math.atan2(boss.y, boss.x);
-          this.spawnWaveEnemy("imp", bossAng + 0.45);
-          this.spawnWaveEnemy("imp", bossAng - 0.45);
+        const active = this.enemies.reduce((count, e) => count + Number(e.hp > 0 && !e.isBoss), 0);
+        const capacity = 5 + Math.min(3, Math.floor(this.day / 3)) - active;
+        if (capacity <= 0) {
+          this.spawnTimer = 24;
+        } else {
+          const rolled = this.day <= 2 ? 1 + Number(this.rand() < 0.45) : 2 + Number(this.day >= 6 && this.rand() < 0.42);
+          const pack = Math.min(this.waveBudget, rolled, capacity);
+          const bearing = this.rand() * Math.PI * 2;
+          for (let k = 0; k < pack; k++) this.spawnWaveEnemy(undefined, bearing);
+          this.waveBudget -= pack;
+          this.spawnTimer = Math.max(111, 168 - this.day * 5);
+          if (!this.bossSpawnedTonight && hasTitan(this.day) && this.waveBudget <= Math.floor(raidersForNight(this.day) * 0.79)) {
+            this.bossSpawnedTonight = true;
+            const boss = this.spawnBoss();
+            this.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);
+            this.spawnTimer += 145;
+          }
         }
       }
     }
@@ -3169,8 +3343,11 @@ export class LittleFireSim {
     if (this.cycleTick >= CYCLE_FRAMES) {
       this.cycleTick = 0;
       this.phase = "day";
+      const oldLevel = this.heroLevel;
       this.nightsSurvived++;
       this.day++;
+      if (this.heroLevel !== oldLevel) this.syncUpgradeStats();
+      if (this.nightsSurvived === 1 && this.selectedItem === "standard") this.selectedItem = "trailcoat";
       this.addScore(150 * this.nightsSurvived + Math.round(this.fire.fuel));
       this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 35);
 
@@ -3193,8 +3370,18 @@ export class LittleFireSim {
       if (this.nightsSurvived === SURVIVE_NIGHTS) {
         this.masteredClasses.add(this.heroClass);
         this.events.push("win");
-        this.banner("DAWN 5 · THE LITTLE FIRE ENDURES! (+500)", "#8dff9a");
+        this.banner("FIVE NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
         this.addScore(500);
+      } else if (this.nightsSurvived === CINDER_TRIAL_NIGHT) {
+        this.events.push("win");
+        this.banner("TEN NIGHTS · THE CINDER TRIAL IS OVER! (+1000)", "#ffe49e");
+        this.addScore(1000);
+      } else if (this.nightsSurvived === 1) {
+        this.events.push("clear");
+        this.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
+      } else if (this.heroLevel !== oldLevel) {
+        this.events.push("clear");
+        this.banner(`DAWN · HERO LEVEL ${this.heroLevel}`, "#ffe49e");
       } else {
         this.events.push("clear");
         const wNote =
@@ -3312,7 +3499,7 @@ export class LittleFireSim {
         (e) =>
           e.hp > 0 &&
           !(this.heroClass === "melee" && e.flying && (e.altitude ?? 0) > 14) &&
-          Math.hypot(e.x - h.x, e.y - h.y) <= spec.range * 0.92,
+          Math.hypot(e.x - h.x, e.y - h.y) <= this.heroAttackRange * 0.92,
       );
       if (nearEnemy) {
         this.performAction(nearEnemy.x, nearEnemy.y);
@@ -3761,7 +3948,7 @@ export class LittleFireSim {
     }
   }
 
-  private canWalkTo(x: number, y: number): boolean {
+  canWalkTo(x: number, y: number): boolean {
     if (this.isWater(x, y)) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 20) return false;
@@ -3855,7 +4042,7 @@ export class LittleFireSim {
           vy: (this.rand() - 0.5) * 0.4,
           vz: 0.3,
           size: 2,
-          color: "#2ee6c8",
+          color: p.forged ? "#ffad58" : "#2ee6c8",
           life: 14,
           maxLife: 14,
           kind: "spark",
@@ -3866,7 +4053,7 @@ export class LittleFireSim {
       const fromHero = !p.fromWisp;
       const fromTurret = Boolean(p.fromWisp);
       for (const e of this.enemies) {
-        if (e.hp <= 0) continue;
+        if (e.hp <= 0 || p.piercedFoe === e.id) continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= 16) {
           hit = true;
           const l = Math.hypot(p.vx, p.vy) || 1;
@@ -3878,6 +4065,11 @@ export class LittleFireSim {
                 this.damageEnemy(other, Math.round(p.damage * 0.65), p.vx / l, p.vy / l, fromHero, fromTurret);
               }
             }
+          }
+          if (p.pierce && p.piercedFoe === undefined) {
+            p.piercedFoe = e.id;
+            p.damage = Math.round(p.damage * 0.75);
+            hit = false;
           }
           break;
         }
@@ -3978,11 +4170,11 @@ export class LittleFireSim {
         const dHeroNow = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
         const dFireNow = Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
         if (alt <= 10 && e.attackCd === 0) {
-          if (dHeroNow <= 22) {
+          if (dHeroNow <= 22 && this.hero.hurtTimer <= 0) {
             e.attackCd = 48;
             e.swoopPhase = "climb";
             e.swoopTimer = 36;
-            const taken = this.heroClass === "melee" ? Math.max(1, Math.round(e.damage * 0.75)) : e.damage;
+            const taken = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.75 : 1);
             this.hero.hp = Math.max(0, this.hero.hp - taken);
             this.hero.hurtTimer = 14;
             this.events.push("hurt");
@@ -3992,14 +4184,16 @@ export class LittleFireSim {
               this.endRun("FALLEN IN THE DARK WOODS", "hero");
               return;
             }
-          } else if (dFireNow <= 24) {
+          } else if (dHeroNow > 22 && dFireNow <= 24 && this.fire.hurtTimer === 0) {
+            this.fire.hurtTimer = 18;
             e.attackCd = 52;
             e.swoopPhase = "climb";
             e.swoopTimer = 36;
-            this.fire.fuel = Math.max(0, this.fire.fuel - e.damage);
+            const fireDamage = this.damageToFire(e.damage * 0.8);
+            this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
             this.events.push("hurt");
             if (!this.calm) this.shake = Math.max(this.shake, 2.2);
-            this.pops.push({ text: `-${e.damage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
+            this.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
             if (this.fire.fuel <= 0) {
               this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
               return;
@@ -4036,6 +4230,10 @@ export class LittleFireSim {
           if (e.slamWindup === 0) {
             e.slamRecover = TITAN_SLAM_RECOVER;
             e.slamCd = e.enraged ? 130 : 185;
+            if (this.day >= CINDER_TRIAL_NIGHT && e.enraged && !e.slamEcho) {
+              e.slamEcho = "queued";
+              e.slamCd = 42;
+            }
             this.shockwaves.push({
               x: e.x,
               y: e.y,
@@ -4052,7 +4250,7 @@ export class LittleFireSim {
             if (!this.calm) this.shake = Math.max(this.shake, 5.5);
 
             if (dHero <= slamRadius) {
-              const slamDmg = this.heroClass === "melee" ? Math.round(e.damage * 0.85) : Math.round(e.damage * 1.1);
+              const slamDmg = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1.1);
               this.hero.hp = Math.max(0, this.hero.hp - slamDmg);
               this.hero.hurtTimer = 18;
               this.pops.push({
@@ -4088,10 +4286,11 @@ export class LittleFireSim {
               }
             }
 
-            if (dFire <= slamRadius * 0.78) {
-              this.fire.fuel = Math.max(0, this.fire.fuel - e.damage);
+            if (dFire <= 58) {
+              const fireDamage = this.damageToFire(e.damage * (1 - dFire / 75) * 0.7);
+              this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
               this.pops.push({
-                text: `-${e.damage} FIRE`,
+                text: `-${fireDamage} FIRE`,
                 color: "#ff4d6d",
                 x: this.fire.x,
                 y: this.fire.y,
@@ -4110,11 +4309,14 @@ export class LittleFireSim {
           e.slamRecover--;
           continue;
         }
-        if ((e.slamCd ?? 0) <= 0 && (dHero <= slamRadius * 0.95 || dFire <= slamRadius * 0.82)) {
+        const echo = e.slamEcho === "queued";
+        if ((e.slamCd ?? 0) <= 0 && (echo || dHero <= 76 * 0.95 || dFire <= 76 * 0.82)) {
+          e.slamRadius = echo ? 98 : 76;
+          if (echo) e.slamEcho = "released";
           e.slamWindup = TITAN_SLAM_WINDUP;
           e.chargeTimer = 0;
           e.kitedTicks = 0;
-          this.pops.push({ text: "GROUND SLAM!", color: "#ffb347", x: e.x, y: e.y, z: e.z + 46, life: 42 });
+          this.pops.push({ text: echo ? "CINDER ECHO!" : "GROUND SLAM!", color: "#ffb347", x: e.x, y: e.y, z: e.z + 46, life: 42 });
           continue;
         }
         // Cinder Charge gap-closer when poked from range outside slam radius
@@ -4299,13 +4501,15 @@ export class LittleFireSim {
       }
       e.z = this.surfaceZ(e.x, e.y);
 
-      if (dFire <= 22 && e.attackCd === 0) {
+      if (dFire <= 22 && e.attackCd === 0 && this.fire.hurtTimer === 0) {
         e.attackCd = 54;
-        this.fire.fuel = Math.max(0, this.fire.fuel - e.damage);
+        this.fire.hurtTimer = 18;
+        const fireDamage = this.damageToFire(e.damage * (e.kind === "brute" ? 0.88 : 0.78));
+        this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
         this.events.push("hurt");
         if (!this.calm) this.shake = Math.max(this.shake, 3);
         this.pops.push({
-          text: `-${e.damage} FIRE`,
+          text: `-${fireDamage} FIRE`,
           color: "#ff4d6d",
           x: this.fire.x,
           y: this.fire.y,
@@ -4318,9 +4522,9 @@ export class LittleFireSim {
         }
       }
 
-      if (dHero <= 20 && e.attackCd === 0) {
+      if (dHero <= 20 && e.attackCd === 0 && this.hero.hurtTimer <= 0) {
         e.attackCd = 45;
-        const taken = this.heroClass === "melee" ? Math.max(1, Math.round(e.damage * 0.75)) : e.damage;
+        const taken = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.75 : 1);
         this.hero.hp = Math.max(0, this.hero.hp - taken);
         this.hero.hurtTimer = 14;
         this.events.push("hurt");
