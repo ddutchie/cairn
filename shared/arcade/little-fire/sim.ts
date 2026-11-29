@@ -469,6 +469,8 @@ export class LittleFireSim {
   snowCover = 0;
   showMap = false;
   showSheet = false;
+  /** Debug collision overlay (Backquote): bridge deck + rail rects, river band, blocker radii. */
+  showColliders = false;
   /** Ambient fireside break: zoomed in on hero + penguin + campfire while gameplay pauses safely. */
   cozyMode = false;
   cozyPenguinId: number | null = null;
@@ -506,7 +508,7 @@ export class LittleFireSim {
   worldVersion = 0;
   /** Set dressing (graves, wells, tufts…), placed with the world. */
   decor: DecorProp[] = [];
-  private decorBlockers: DecorProp[] = [];
+  decorBlockers: DecorProp[] = [];
   /** Kills since the renderer last drained them (capped). */
   deaths: FoeDeath[] = [];
   /** Hitstop: gameplay holds for this many ticks after a kill (0 under Calm). */
@@ -553,6 +555,10 @@ export class LittleFireSim {
   bannerDuration = 160;
   shake = 0;
   flash = 0;
+  /** What ended the run: orbit the fallen hero or the dead fire on the game-over shot. */
+  overFocus: "hero" | "fire" = "hero";
+  /** Sim tick when the run ended (orbit phase starts here so the camera never snaps). */
+  overAt = 0;
 
   private keys = new Set<string>();
   dragOrigin: { x: number; y: number } | null = null;
@@ -640,6 +646,89 @@ export class LittleFireSim {
     const hw = this.riverHalfWidth(x);
     if (Math.abs(y - ry) > hw) return false;
     return !this.bridgeDeckAt(x, y).onBridge;
+  }
+
+  /**
+   * True if the step from (px,py) to (nx,ny) cuts through a bridge's side rail:
+   * entering or leaving the railed span anywhere but through the two short ends.
+   * The rail span matches the visual posts + handrails (|lx| <= halfW-1.4,
+   * |ly| <= halfLen-3); the open mouth strips beyond the last posts stay free.
+   * Both endpoints inside (walking along the deck) or both outside are always
+   * fine; exact corner grazes count as the end and are allowed. Flyers skip this.
+   */
+  private crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean {
+    if (px === nx && py === ny) return false;
+    for (const b of this.bridges) {
+      const c = Math.cos(-b.yaw), s = Math.sin(-b.yaw);
+      const alx = (px - b.x) * c - (py - b.y) * s;
+      const aly = (px - b.x) * s + (py - b.y) * c;
+      const dlx = (nx - b.x) * c - (ny - b.y) * s;
+      const dly = (nx - b.x) * s + (ny - b.y) * c;
+      const rw = b.halfW - 1.4, rl = b.halfLen - 3;
+      const inA = Math.abs(alx) <= rw && Math.abs(aly) <= rl;
+      const inD = Math.abs(dlx) <= rw && Math.abs(dly) <= rl;
+      if (inA === inD) continue;
+      // Endpoints straddle the railed span: find which boundary is pierced
+      // first coming from the outside point (side rail blocks, end allows).
+      const ox = inA ? dlx : alx, oy = inA ? dly : aly;
+      const ix = inA ? alx : dlx, iy = inA ? aly : dly;
+      let tSide = Infinity, tEnd = Infinity;
+      if (ox !== ix) {
+        const edge = ox > 0 ? rw : -rw;
+        const t = (edge - ox) / (ix - ox);
+        if (t >= 0 && t <= 1 && Math.abs(oy + (iy - oy) * t) <= rl) tSide = t;
+      }
+      if (oy !== iy) {
+        const edge = oy > 0 ? rl : -rl;
+        const t = (edge - oy) / (iy - oy);
+        if (t >= 0 && t <= 1 && Math.abs(ox + (ix - ox) * t) <= rw) tEnd = t;
+      }
+      if (!isFinite(tSide) && !isFinite(tEnd)) continue;
+      if (tSide < tEnd) return true;
+    }
+    return false;
+  }
+
+  /** Nearest point to (x,y) within r that isn't blocked (spiral search); null if none. */
+  private nearestOpen(x: number, y: number, r: number, blocked: (x: number, y: number) => boolean): { x: number; y: number } | null {
+    if (!blocked(x, y)) return { x, y };
+    for (let rad = 4; rad <= r; rad += 4) {
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const cx = x + Math.cos(a) * rad, cy = y + Math.sin(a) * rad;
+        if (!blocked(cx, cy)) return { x: cx, y: cy };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Route tap-to-walk through a bridge mouth when the straight path crosses
+   * the river or would cut a bridge rail — otherwise the hero strands on the rail.
+   */
+  private routeMoveTarget(px: number, py: number, tx: number, ty: number): { x: number; y: number } {
+    const ryP = this.riverCenterY(px), ryT = this.riverCenterY(tx);
+    const across = (py > ryP + 10 && ty < ryT - 10) || (py < ryP - 10 && ty > ryT + 10);
+    if (!across && !this.crossesBridgeRail(px, py, tx, ty)) return { x: tx, y: ty };
+    let nearB = this.bridges[0];
+    let bd = Infinity;
+    for (const b of this.bridges) {
+      const d = Math.hypot(px - b.x, py - b.y);
+      if (d < bd) {
+        bd = d;
+        nearB = b;
+      }
+    }
+    if (!nearB) return { x: tx, y: ty };
+    const crossDir = ty > ryT ? 1 : -1;
+    const exit = { x: nearB.x, y: nearB.y + crossDir * (nearB.halfLen + 10) };
+    const entry = { x: nearB.x, y: nearB.y - crossDir * (nearB.halfLen + 6) };
+    if ((py - exit.y) * crossDir >= 0) return { x: tx, y: ty };
+    const aligned = Math.abs(px - nearB.x) <= nearB.halfW - 3;
+    const beforeEntry = (py - entry.y) * crossDir < 0;
+    const wp = !aligned && beforeEntry ? entry : exit;
+    const open = this.nearestOpen(wp.x, wp.y, 26, (x, y) => !this.canWalkTo(x, y));
+    return open ?? { x: tx, y: ty };
   }
 
   /** True if (x, y) is along one of the dirt paths connecting the camp, bridges, and NPC fires. */
@@ -1253,7 +1342,7 @@ export class LittleFireSim {
     const f = hudFrame(this.hud, this.W, this.H);
     const w = Math.min(132, f.content.rx - f.content.lx - 24);
     const h = 18;
-    // Panel is h=100 docked at bottom.y-h-14; button sits 10px above panel bottom.
+    // Panel is h=80 docked at bottom.y-h-14; button sits 10px above panel bottom.
     const y = f.bottom.y - 14 - 10 - h;
     return { x: Math.round(f.content.cx - w / 2), y, w, h };
   }
@@ -2280,9 +2369,9 @@ export class LittleFireSim {
       if (e.flying || !this.isEnemyBlocked(nx, ny)) {
         e.x = nx;
         e.y = ny;
-      } else if (!this.isEnemyBlocked(nx, e.y)) {
+      } else if (!this.isEnemyBlocked(nx, e.y) && !this.crossesBridgeRail(e.x, e.y, nx, e.y)) {
         e.x = nx;
-      } else if (!this.isEnemyBlocked(e.x, ny)) {
+      } else if (!this.isEnemyBlocked(e.x, ny) && !this.crossesBridgeRail(e.x, e.y, e.x, ny)) {
         e.y = ny;
       }
     }
@@ -2714,6 +2803,12 @@ export class LittleFireSim {
   }
 
   setKey(code: string, isDown: boolean): boolean {
+    // Collision overlay toggle works in every state (D strafes, so this lives on Backquote).
+    if (isDown && code === "Backquote") {
+      this.showColliders = !this.showColliders;
+      this.events.push("log");
+      return true;
+    }
     if (this.state === "title") {
       if (!isDown) return false;
       const classes: HeroClass[] = ["range", "magic", "melee"];
@@ -3004,7 +3099,7 @@ export class LittleFireSim {
       }
 
       if (this.fire.fuel <= 0) {
-        this.endRun("THE LITTLE FIRE WENT OUT");
+        this.endRun("THE LITTLE FIRE WENT OUT", "fire");
         return;
       }
     }
@@ -3090,12 +3185,12 @@ export class LittleFireSim {
       h.knockdownTimer--;
       const nx = clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
       const ny = clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
-      if (this.canWalkTo(nx, ny)) {
+      if (this.canWalkTo(nx, ny) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
         h.x = nx;
         h.y = ny;
-      } else if (this.canWalkTo(nx, h.y)) {
+      } else if (this.canWalkTo(nx, h.y) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
         h.x = nx;
-      } else if (this.canWalkTo(h.x, ny)) {
+      } else if (this.canWalkTo(h.x, ny) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
         h.y = ny;
       }
       h.knockVx *= 0.84;
@@ -3120,8 +3215,9 @@ export class LittleFireSim {
         my = (dy / l) * k;
       }
     } else if (mx === 0 && my === 0 && this.moveTarget) {
-      const dx = this.moveTarget.x - h.x;
-      const dy = this.moveTarget.y - h.y;
+      const routed = this.routeMoveTarget(h.x, h.y, this.moveTarget.x, this.moveTarget.y);
+      const dx = routed.x - h.x;
+      const dy = routed.y - h.y;
       const d = Math.hypot(dx, dy);
       if (d < 6) {
         this.moveTarget = null;
@@ -3141,12 +3237,12 @@ export class LittleFireSim {
       const nx = clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
       const ny = clamp(h.y + my * spd, -WORLD_R, WORLD_R);
 
-      if (this.canWalkTo(nx, ny)) {
+      if (this.canWalkTo(nx, ny) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
         h.x = nx;
         h.y = ny;
-      } else if (this.canWalkTo(nx, h.y)) {
+      } else if (this.canWalkTo(nx, h.y) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
         h.x = nx;
-      } else if (this.canWalkTo(h.x, ny)) {
+      } else if (this.canWalkTo(h.x, ny) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
         h.y = ny;
       } else {
         this.moveTarget = null;
@@ -3854,7 +3950,7 @@ export class LittleFireSim {
             if (!this.calm) this.shake = Math.max(this.shake, 2.0);
             this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: this.hero.z + 22, life: 40 });
             if (this.hero.hp <= 0) {
-              this.endRun("FALLEN IN THE DARK WOODS");
+              this.endRun("FALLEN IN THE DARK WOODS", "hero");
               return;
             }
           } else if (dFireNow <= 24) {
@@ -3866,7 +3962,7 @@ export class LittleFireSim {
             if (!this.calm) this.shake = Math.max(this.shake, 2.2);
             this.pops.push({ text: `-${e.damage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
             if (this.fire.fuel <= 0) {
-              this.endRun("THE LITTLE FIRE WAS EXTINGUISHED");
+              this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
               return;
             }
           }
@@ -3929,7 +4025,7 @@ export class LittleFireSim {
                 life: 45,
               });
               if (this.hero.hp <= 0) {
-                this.endRun("CRUSHED BY THE CINDER TITAN");
+                this.endRun("CRUSHED BY THE CINDER TITAN", "hero");
                 return;
               }
               if (this.hero.knockGrace <= 0) {
@@ -3964,7 +4060,7 @@ export class LittleFireSim {
                 life: 45,
               });
               if (this.fire.fuel <= 0) {
-                this.endRun("THE LITTLE FIRE WAS EXTINGUISHED");
+                this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
                 return;
               }
             }
@@ -4053,10 +4149,23 @@ export class LittleFireSim {
           const pastExit = (e.y - exitY) * crossDir >= 0;
           if (!pastExit) {
             routingBridge = true;
+            // A stalled foe stops sidling at the mouth and commits straight
+            // through the deck center instead of pacing the bank.
+            const stalled = (e.stuckTicks ?? 0) >= 12;
+            if (stalled) e.steerTimer = 0;
             const alignedX = Math.abs(e.x - nearB.x) <= nearB.halfW - 3;
             const beforeEntry = (e.y - entryY) * crossDir < 0;
             tx = nearB.x;
-            ty = !alignedX && beforeEntry ? entryY : exitY;
+            ty = !alignedX && beforeEntry && !stalled ? entryY : exitY;
+            // Mouths must be standable: nudge a blocked waypoint (rock/tree at
+            // the bridge mouth) to the nearest open ground.
+            if (this.isEnemyBlocked(tx, ty)) {
+              const alt = this.nearestOpen(tx, ty, 26, (x, y) => this.isEnemyBlocked(x, y));
+              if (alt) {
+                tx = alt.x;
+                ty = alt.y;
+              }
+            }
           }
         }
       }
@@ -4095,7 +4204,7 @@ export class LittleFireSim {
           }
         }
 
-        if (!directBlocked && !(e.steerTimer && e.steerTimer > 0)) {
+        if (!directBlocked && !(e.steerTimer && e.steerTimer > 0) && !this.crossesBridgeRail(prevX, prevY, nx, ny)) {
           e.x = nx;
           e.y = ny;
         } else {
@@ -4114,7 +4223,7 @@ export class LittleFireSim {
           for (const off of angles) {
             const sx = e.x + Math.cos(baseAng + off) * moveSpeed;
             const sy = e.y + Math.sin(baseAng + off) * moveSpeed;
-            if (!this.isEnemyBlocked(sx, sy)) {
+            if (!this.isEnemyBlocked(sx, sy) && !this.crossesBridgeRail(e.x, e.y, sx, sy)) {
               e.x = sx;
               e.y = sy;
               e.yaw = Math.atan2(sx - prevX, sy - prevY);
@@ -4123,15 +4232,15 @@ export class LittleFireSim {
             }
           }
           if (!stepped) {
-            if (!this.isEnemyBlocked(nx, e.y)) e.x = nx;
-            else if (!this.isEnemyBlocked(e.x, ny)) e.y = ny;
+            if (!this.isEnemyBlocked(nx, e.y) && !this.crossesBridgeRail(e.x, e.y, nx, e.y)) e.x = nx;
+            else if (!this.isEnemyBlocked(e.x, ny) && !this.crossesBridgeRail(e.x, e.y, e.x, ny)) e.y = ny;
             else if (this.isEnemyBlocked(e.x, e.y)) {
               // If knocked into a stone/tent radius, gently nudge back out toward open ground
               for (let k = 0; k < 8; k++) {
                 const a = (k / 8) * Math.PI * 2;
                 const ex = e.x + Math.cos(a) * Math.max(2.5, moveSpeed * 2);
                 const ey = e.y + Math.sin(a) * Math.max(2.5, moveSpeed * 2);
-                if (!this.isEnemyBlocked(ex, ey)) { e.x = ex; e.y = ey; break; }
+                if (!this.isEnemyBlocked(ex, ey) && !this.crossesBridgeRail(e.x, e.y, ex, ey)) { e.x = ex; e.y = ey; break; }
               }
             }
           }
@@ -4165,7 +4274,7 @@ export class LittleFireSim {
           life: 45,
         });
         if (this.fire.fuel <= 0) {
-          this.endRun("THE LITTLE FIRE WAS EXTINGUISHED");
+          this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
           return;
         }
       }
@@ -4186,7 +4295,7 @@ export class LittleFireSim {
           life: 40,
         });
         if (this.hero.hp <= 0) {
-          this.endRun("FALLEN IN THE DARK WOODS");
+          this.endRun("FALLEN IN THE DARK WOODS", "hero");
           return;
         }
       }
@@ -4210,8 +4319,8 @@ export class LittleFireSim {
         const uy = d > 0.05 ? dy / d : Math.sin(a.id + b.id);
         const ax = a.x - ux * push, ay = a.y - uy * push;
         const bx = b.x + ux * push, by = b.y + uy * push;
-        if (!a.isBoss && !this.isEnemyBlocked(ax, ay)) { a.x = ax; a.y = ay; }
-        if (!b.isBoss && !this.isEnemyBlocked(bx, by)) { b.x = bx; b.y = by; }
+        if (!a.isBoss && !this.isEnemyBlocked(ax, ay) && !this.crossesBridgeRail(a.x, a.y, ax, ay)) { a.x = ax; a.y = ay; }
+        if (!b.isBoss && !this.isEnemyBlocked(bx, by) && !this.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
       }
     }
   }
@@ -4245,10 +4354,12 @@ export class LittleFireSim {
     }
   }
 
-  private endRun(reason: string): void {
+  private endRun(reason: string, focus: "hero" | "fire"): void {
     this.state = "over";
     this.bannerText = reason;
     this.bannerColor = "#ff4d6d";
+    this.overFocus = focus;
+    this.overAt = this.t;
     this.events.push("over");
   }
 }

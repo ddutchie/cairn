@@ -408,17 +408,35 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return m;
   }
 
+  /**
+   * Detail focus for culling, lighting and weather: the title camp, the cozy
+   * fire, the death focus when the run is over — otherwise the hero.
+   */
+  private detailFocus(): { x: number; y: number; z: number } {
+    const s = this.sim;
+    if (s.state === "title") return { x: 0, y: 8, z: 8 };
+    if (this.cozyBlend > 0.05) return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
+    if (s.state === "over" && s.overFocus === "fire") return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
+    return { x: s.hero.x, y: s.hero.y, z: s.hero.z + 10 };
+  }
+
   /** Elevated isometric-style 3D camera with double damping, subtle look-ahead & combat zoom (slice 34c). */
   private buildCam(alpha = 0): Cam3D {
     const s = this.sim;
     const isTitle = s.state === "title";
+    const isOver = s.state === "over";
+    const overFire = isOver && s.overFocus === "fire";
     const subDt = !isTitle && !s.calm ? alpha : 0;
-    let rx = isTitle ? 0 : s.hero.x + s.hero.vx * subDt;
-    let ry = isTitle ? 8 : s.hero.y + s.hero.vy * subDt;
-    const rz = isTitle ? 6 : s.hero.z + 8;
+    // Death cam tracks whatever ended the run: the fallen hero or the dead fire.
+    const fx = overFire ? s.fire.x : s.hero.x;
+    const fy = overFire ? s.fire.y : s.hero.y;
+    const fz = overFire ? this.heightAt(s.fire.x, s.fire.y) : s.hero.z;
+    let rx = isTitle ? 0 : fx + (overFire ? 0 : s.hero.vx * subDt);
+    let ry = isTitle ? 8 : fy + (overFire ? 0 : s.hero.vy * subDt);
+    const rz = isTitle ? 6 : fz + 8;
 
     let zt = 1;
-    if (s.state === "over") {
+    if (isOver) {
       // Death cam: push in for a true action shot of where the hero fell.
       zt = 1.3;
     } else if (!isTitle && !s.calm) {
@@ -512,6 +530,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     const farPlane = this.cozyBlend > 0.05 ? 2200 : this.fb.gpuOnly ? 2000 : 2000;
+    if (isOver) {
+      // Slow cinematic orbit around whatever ended the run. Phase starts at
+      // death (overAt) so the camera glides in without snapping: one full
+      // turn every 12 seconds (60 ticks/sec).
+      const orbit = ((s.t - s.overAt) * Math.PI * 2) / 720;
+      const c = Math.cos(orbit), n = Math.sin(orbit);
+      const ox = eye.x - target.x, oy = eye.y - target.y;
+      eye.x = target.x + ox * c - oy * n;
+      eye.y = target.y + ox * n + oy * c;
+    }
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
   }
 
@@ -520,6 +548,89 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * - "hide": physically colliding with the near-camera lens in Cozy Mode (prevents giant near-plane ribbons).
    * - "stipple": standing between the camera and focus point (dither-faded cleanly on CPU & GPU).
    */
+  /**
+   * Debug collision overlay (Backquote): bridge deck rects in blue with the
+   * post-matched rail spans in pink, the river band, and blocker radii for the
+   * tent, fires, NPCs, rocks, trees and set dressing — so rail seals and bridge
+   * mouths can be verified against what is drawn.
+   */
+  private drawColliders(cam: Cam3D): void {
+    const s = this.sim;
+    if (!s.showColliders) return;
+    const pt = (x: number, y: number, z: number) => this.toScreen2D(cam, x, y, z);
+    const spot = (x: number, y: number, z: number, r: number, color: string) => {
+      const p0 = pt(x, y, z);
+      if (!p0) return;
+      const p1 = pt(x + r, y, z);
+      const pr = p1 ? Math.max(2, Math.hypot(p1.x - p0.x, p1.y - p0.y)) : 3;
+      this.circle(p0.x, p0.y, pr, color, 0.85, true);
+    };
+
+    // River band edges.
+    let pT: { x: number; y: number } | null = null;
+    let pB: { x: number; y: number } | null = null;
+    for (let wx = -260; wx <= 260; wx += 20) {
+      const ry = s.riverCenterY(wx), hw = s.riverHalfWidth(wx);
+      const z = this.heightAt(wx, ry) + 3;
+      const a = pt(wx, ry - hw, z), b = pt(wx, ry + hw, z);
+      if (a && pT) this.line(pT.x, pT.y, a.x, a.y, "#4a8a9e");
+      if (b && pB) this.line(pB.x, pB.y, b.x, b.y, "#4a8a9e");
+      pT = a;
+      pB = b;
+    }
+
+    // Bridges: walkable deck rect (blue) + railed span between the posts (pink).
+    for (const b of s.bridges) {
+      const c = Math.cos(-b.yaw), sn = Math.sin(-b.yaw);
+      const z = s.surfaceZ(b.x, b.y) + 14;
+      const corner = (lx: number, ly: number) => pt(b.x + lx * c + ly * sn, b.y - lx * sn + ly * c, z);
+      const rect = (hw: number, hl: number, color: string) => {
+        const p1 = corner(-hw, -hl), p2 = corner(hw, -hl), p3 = corner(hw, hl), p4 = corner(-hw, hl);
+        if (p1 && p2) this.line(p1.x, p1.y, p2.x, p2.y, color);
+        if (p2 && p3) this.line(p2.x, p2.y, p3.x, p3.y, color);
+        if (p3 && p4) this.line(p3.x, p3.y, p4.x, p4.y, color);
+        if (p4 && p1) this.line(p4.x, p4.y, p1.x, p1.y, color);
+      };
+      rect(b.halfW + 3, b.halfLen + 4, "#8fb8ff");
+      rect(b.halfW - 1.4, b.halfLen - 3, "#ff5e8a");
+    }
+
+    const gz = (x: number, y: number) => this.heightAt(x, y) + 3;
+    // Camp blockers.
+    spot(s.tent.x, s.tent.y, gz(s.tent.x, s.tent.y), 20, "#ff9e44");
+    spot(s.fire.x, s.fire.y, gz(s.fire.x, s.fire.y), 13, "#ffb347");
+    for (const n of s.npcs) {
+      spot(n.fireX, n.fireY, gz(n.fireX, n.fireY), 11, "#ff8a5c");
+      spot(n.x, n.y, gz(n.x, n.y), 9, "#ff8a5c");
+    }
+    if (s.rimNomad) {
+      const nm = s.rimNomad;
+      spot(nm.fireX, nm.fireY, gz(nm.fireX, nm.fireY), 11, "#c88aff");
+      spot(nm.x, nm.y, gz(nm.x, nm.y), 9, "#c88aff");
+    }
+    // Rocks mirror the sim's solid radii.
+    for (const r of s.rocks) {
+      if (r.kind === "flower") continue;
+      if (Math.abs(r.x) > 700 && Math.abs(r.y) > 700) continue;
+      const rad =
+        r.kind === "cavern-arch" ? 24 * r.scale
+        : r.kind === "crag" ? 14 * r.scale
+        : r.kind === "ruin" ? 8.5 * r.scale
+        : r.kind === "crystal" ? 7.5 * r.scale
+        : 9.5 * r.scale;
+      spot(r.x, r.y, gz(r.x, r.y), rad, "#ff4d6d");
+    }
+    for (const d of s.decorBlockers) spot(d.x, d.y, gz(d.x, d.y), decorRadius(d), "#c8a24a");
+    // Tree trunks (brown = regrowing stump, still walkable).
+    for (const tr of s.trees) {
+      const p = pt(tr.x, tr.y, gz(tr.x, tr.y));
+      if (p) this.px(p.x, p.y, tr.respawnTimer > 0 ? "#7a5230" : "#7cc46a", 2);
+    }
+    // Hero marker.
+    const hp = pt(s.hero.x, s.hero.y, s.hero.z + 6);
+    if (hp) this.circle(hp.x, hp.y, 3, "#ffffff");
+  }
+
   private foregroundFade(
     cam: Cam3D,
     fx: number,
@@ -587,8 +698,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const day = s.daylight;
     const f = s.cycleTick / CYCLE_FRAMES;
     const flicker = 1 + Math.sin(s.t * 0.22) * 0.04 + Math.sin(s.t * 0.53 + 1.3) * 0.03;
-    const cx = s.state === "title" ? 0 : s.hero.x;
-    const cy = s.state === "title" ? 8 : s.hero.y;
+    const df = this.detailFocus();
+    const cx = df.x;
+    const cy = df.y;
     const pts: { x: number; y: number; z: number; r: number; g: number; b: number; intensity: number; range: number }[] = [];
     const fa = fireLightAtten(day);
     if (s.fire.lit && s.fire.fuel > 0) {
@@ -666,8 +778,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const fb = this.fb;
     const cozy = this.cozyBlend > 0.05;
-    const cx = s.state === "title" ? 0 : cozy ? s.fire.x : s.hero.x;
-    const cy = s.state === "title" ? 8 : cozy ? s.fire.y : s.hero.y;
+    const df = this.detailFocus();
+    const cx = df.x;
+    const cy = df.y;
     const groundR = cozy ? (fb.gpuOnly ? 860 : 700) : (fb.gpuOnly ? 560 : GROUND_RADIUS);
     const fineRx = fb.gpuOnly ? 260 : FINE_RX;
     const fineYBack = cozy ? (fb.gpuOnly ? 260 : 140) : (fb.gpuOnly ? 160 : 80);
@@ -1231,8 +1344,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const fb = this.fb;
     const cozy = this.cozyBlend > 0.05;
-    const cx = s.state === "title" ? 0 : cozy ? s.fire.x : s.hero.x;
-    const cy = s.state === "title" ? 8 : cozy ? s.fire.y : s.hero.y;
+    const df = this.detailFocus();
+    const cx = df.x;
+    const cy = df.y;
     const propR = cozy ? (fb.gpuOnly ? 820 : 540) : (fb.gpuOnly ? 500 : PROP_RADIUS);
     const propR2 = propR * propR;
 
@@ -1325,7 +1439,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const day = s.daylight;
 
     // Sky follows the hero's biome with an eased transition (no pops crossing borders).
-    const zHero = s.zoneAt(s.state === "title" ? 0 : s.hero.x, s.state === "title" ? 8 : s.hero.y);
+    const dfSky = this.detailFocus();
+    const zHero = s.zoneAt(dfSky.x, dfSky.y);
     const skyT = skyTarget(zHero, day);
     if (!this.sky) {
       this.sky = { top: [...skyT.top] as [number, number, number], hor: [...skyT.hor] as [number, number, number] };
@@ -1351,9 +1466,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogEnd = cozy
       ? (fb.gpuOnly ? 980 + day * 180 : 660 + day * 120)
       : (fb.gpuOnly ? 800 + day * 180 : 560 + day * 100);
-    const focusX = s.state === "title" ? 0 : this.cozyBlend > 0.05 ? s.fire.x : s.hero.x;
-    const focusY = s.state === "title" ? 8 : this.cozyBlend > 0.05 ? s.fire.y : s.hero.y;
-    const focusZ = s.state === "title" ? 8 : this.cozyBlend > 0.05 ? this.heightAt(s.fire.x, s.fire.y) + 10 : s.hero.z + 10;
+    const dfCam = this.detailFocus();
+    const focusX = dfCam.x;
+    const focusY = dfCam.y;
+    const focusZ = dfCam.z;
     this.stepWeather(cam);
     this.stepFlashes();
     this.stepWakeAndPrints();
@@ -1365,7 +1481,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     prof?.begin("terrain");
     this.drawTerrainAndRiver(cam);
     this.drawHorizonMountains(cam);
-    this.prints.draw(fb, cam, this.heightFn, s.state === "title" ? 0 : s.hero.x, s.state === "title" ? 8 : s.hero.y, DECOR_RADIUS);
+    this.prints.draw(fb, cam, this.heightFn, focusX, focusY, DECOR_RADIUS);
     for (const b of s.bridges) this.drawBridge(cam, b);
     this.drawFences(cam, focusX, focusY, focusZ);
     prof?.end("terrain");
@@ -2132,6 +2248,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
     this.drawWorldOverlays(cam);
+    // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
+    this.drawColliders(cam);
 
     if (s.state === "title") {
       this.drawTitle();
@@ -2187,8 +2305,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private forFires(fn: (wx: number, wy: number, wz: number, size: number, heat: number, baseZ: number) => void): void {
     const s = this.sim;
     const cozy = this.cozyBlend > 0.05;
-    const cx = s.state === "title" ? 0 : cozy ? s.fire.x : s.hero.x;
-    const cy = s.state === "title" ? 8 : cozy ? s.fire.y : s.hero.y;
+    const df = this.detailFocus();
+    const cx = df.x;
+    const cy = df.y;
     const fireR = cozy ? (this.fb.gpuOnly ? 820 : 540) : (this.fb.gpuOnly ? 500 : PROP_RADIUS);
     const propR2 = fireR * fireR;
     if (s.fire.lit && s.fire.fuel > 0 && (s.fire.x - cx) ** 2 + (s.fire.y - cy) ** 2 <= propR2) {
@@ -2293,7 +2412,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const dark = 1 - s.daylight;
     const sun = rigSun(s.daylight, s.cycleTick / CYCLE_FRAMES);
     const warm = clamp((sun.r - sun.b) * 1.6, 0, 1);
-    const ground = s.state === "title" ? 0 : this.heightAt(s.hero.x, s.hero.y);
+    const dfp = this.detailFocus();
+    const ground = s.state === "title" ? 0 : this.heightAt(dfp.x, dfp.y);
     fb.glowFloor = 275 + Math.round(s.daylight * 155);
     this.post.setGrade(fb, phaseGrade(s.daylight, warm));
     fb.mist = {
@@ -2431,8 +2551,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fires = [{ x: s.fire.x, y: s.fire.y, r: s.fireLightRadius, on: s.fire.lit && s.fire.fuel > 0 }];
     for (const n of s.npcs) fires.push({ x: n.fireX, y: n.fireY, r: n.fireRadius, on: true });
     if (s.rimNomad) fires.push({ x: s.rimNomad.fireX, y: s.rimNomad.fireY, r: s.rimNomad.fireRadius, on: true });
-    const cx = s.state === "title" ? 0 : s.hero.x;
-    const cy = s.state === "title" ? 8 : s.hero.y;
+    const df = this.detailFocus();
+    const cx = df.x;
+    const cy = df.y;
     // Shadows stretch as the sun drops and swing around it: short at noon,
     // long toward dawn/dusk, following the orbital sun (or moon at night).
     const sun = rigSun(day, s.cycleTick / CYCLE_FRAMES);
@@ -3179,19 +3300,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawGameOver(): void {
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
-    const w = Math.min(210, f.content.rx - f.content.lx - 12);
-    const h = 100;
+    const w = Math.min(168, f.content.rx - f.content.lx - 12);
+    const h = 80;
     const x = Math.round(f.content.cx - w / 2);
     // Bottom-docked so the death spot stays visible: panel hugs the bottom HUD.
     const y = Math.round(f.bottom.y - h - 14);
 
     this.bevelPanel({ x, y, w, h }, { bg: "#121829", border: "#ff4d6d", accentBar: "#ff4d6d", cut: 2 });
 
-    this.textC("THE FIRE FADED", f.content.cx, y + 8, "#ff4d6d", 2);
-    this.tickerText(x + 8, y + 24, w - 16, s.bannerText, "#ffb347", s.t, { center: true, calm: s.calm, loop: true });
-    this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, f.content.cx, y + 38, "#c7e4ff");
-    this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, f.content.cx, y + 50, "#8dff9a");
-    this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 62, "#fff2a0");
+    this.textC("THE FIRE FADED", f.content.cx, y + 6, "#ff4d6d");
+    this.tickerText(x + 8, y + 15, w - 16, s.bannerText, "#ffb347", s.t, { center: true, calm: s.calm, loop: true });
+    this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, f.content.cx, y + 24, "#c7e4ff");
+    this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, f.content.cx, y + 33, "#8dff9a");
+    this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 42, "#fff2a0");
 
     this.bevelButton(
       s.retryButtonRect(),

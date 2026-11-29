@@ -140,6 +140,130 @@ describe("LittleFireSim", () => {
     expect(sim.state).toBe("title");
   });
 
+  it("rails bridge sides: heroes and foes enter only through the mouths, and stalled foes still cross", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("melee");
+    const internal = sim as unknown as {
+      crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean;
+      canWalkTo(x: number, y: number): boolean;
+      isEnemyBlocked(x: number, y: number): boolean;
+      bridgeDeckAt(x: number, y: number): { onBridge: boolean };
+      nearestOpen(x: number, y: number, r: number, blocked: (x: number, y: number) => boolean): { x: number; y: number } | null;
+      spawnWaveEnemy(kind?: string): { x: number; y: number };
+    };
+    const b = sim.bridges[0];
+    expect(b.yaw).toBe(0);
+    const hw = b.halfW + 3, hl = b.halfLen + 4;
+
+    // Pure geometry: side cuts blocked, end entries and deck strolls allowed.
+    expect(internal.crossesBridgeRail(b.x - 30, b.y, b.x, b.y)).toBe(true);
+    expect(internal.crossesBridgeRail(b.x, b.y - 60, b.x, b.y)).toBe(false);
+    expect(internal.crossesBridgeRail(b.x, b.y, b.x + 5, b.y)).toBe(false);
+    expect(internal.crossesBridgeRail(b.x - 30, b.y + 60, b.x - 40, b.y + 70)).toBe(false);
+    // Rail-span side exit blocked; open mouth strip beyond the last posts is free.
+    expect(internal.crossesBridgeRail(b.x, b.y - (b.halfLen - 3), b.x - 30, b.y - (b.halfLen - 3))).toBe(true);
+    expect(internal.crossesBridgeRail(b.x, b.y - (b.halfLen + 4), b.x - 30, b.y - (b.halfLen + 4))).toBe(false);
+
+    // A blocked mouth waypoint gets nudged to open ground (tent radius is blocked).
+    const rescued = internal.nearestOpen(sim.tent.x, sim.tent.y, 26, (x, y) => internal.isEnemyBlocked(x, y))!;
+    expect(rescued).toBeTruthy();
+    expect(internal.isEnemyBlocked(rescued.x, rescued.y)).toBe(false);
+
+    // Hero funnel: tap-to-walk at the deck from the bank slides around the rail
+    // and in through the mouth — never clipping the side.
+    let hx = b.x - 30, hy = b.y + 60;
+    while (!internal.canWalkTo(hx, hy) && hy < b.y + 140) hy += 5;
+    expect(internal.canWalkTo(hx, hy)).toBe(true);
+    sim.hero.x = hx;
+    sim.hero.y = hy;
+    sim.hero.z = sim.surfaceZ(hx, hy);
+    sim.moveTarget = { x: b.x, y: b.y };
+    // Off-deck -> on-deck transitions must come longitudinally from beyond an end.
+    const assertCleanEntries = (prev: { x: number; y: number }, cur: { x: number; y: number }) => {
+      const wasOn = internal.bridgeDeckAt(prev.x, prev.y).onBridge;
+      const nowOn = internal.bridgeDeckAt(cur.x, cur.y).onBridge;
+      if (!wasOn && nowOn) expect(Math.abs(prev.y - b.y)).toBeGreaterThanOrEqual(hl);
+    };
+    let prev = { x: hx, y: hy };
+    let arrived = false;
+    for (let i = 0; i < 900 && !arrived; i++) {
+      sim.fire.fuel = sim.fire.maxFuel;
+      sim.step();
+      const cur = { x: sim.hero.x, y: sim.hero.y };
+      assertCleanEntries(prev, cur);
+      prev = cur;
+      if (Math.hypot(cur.x - b.x, cur.y - b.y) < 12) arrived = true;
+    }
+    expect(arrived).toBe(true);
+
+    // Foe crossing: a brute forced onto the far bank still reaches the camp side.
+    const sim2 = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim2.startGame("melee");
+    const internal2 = sim2 as unknown as typeof internal;
+    const br = sim2.bridges[0];
+    const hl2 = br.halfLen + 4;
+    const foe = internal2.spawnWaveEnemy("brute");
+    foe.x = br.x + 12;
+    foe.y = br.y + sim2.riverSide * (br.halfLen + 90);
+    let fprev = { x: foe.x, y: foe.y };
+    for (let i = 0; i < 600; i++) {
+      sim2.fire.fuel = sim2.fire.maxFuel;
+      sim2.hero.hp = sim2.hero.maxHp;
+      sim2.step();
+      const fcur = { x: foe.x, y: foe.y };
+      const wasOn = internal2.bridgeDeckAt(fprev.x, fprev.y).onBridge;
+      const nowOn = internal2.bridgeDeckAt(fcur.x, fcur.y).onBridge;
+      if (!wasOn && nowOn) expect(Math.abs(fprev.y - br.y)).toBeGreaterThanOrEqual(hl2);
+      fprev = fcur;
+    }
+    expect((foe.y - sim2.riverCenterY(foe.x)) * sim2.riverSide).toBeLessThan(0);
+  });
+
+  it("orbits the death cam around what ended the run, and retries only from the button", () => {
+    const backend = makeNoopBackend();
+    // Fire-out death focuses the dead fire
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("range");
+    sim.hero.x = 200;
+    sim.hero.y = 200;
+    sim.fire.fuel = 0.001;
+    sim.step();
+    expect(sim.state).toBe("over");
+    expect(sim.overFocus).toBe("fire");
+    const ren = new LittleFireRenderer(backend, sim);
+    expect(ren.draw()).toBe(1);
+    // Orbit + zoom settle over a few frames without errors
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(ren.draw()).toBe(2);
+
+    // Tap away from the retry button: stays on the death shot
+    sim.down(5, 5);
+    expect(sim.state).toBe("over");
+    // Tap the retry button: back to character selection
+    const rb = sim.retryButtonRect();
+    expect(rb.y + rb.h).toBeLessThanOrEqual(320);
+    sim.down(rb.x + rb.w / 2, rb.y + rb.h / 2);
+    expect(sim.state).toBe("title");
+
+    // Hero death focuses the fallen hero
+    const sim2 = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim2.startGame("melee");
+    const internal = sim2 as unknown as { spawnWaveEnemy(kind?: string): { x: number; y: number; attackCd: number } };
+    const foe = internal.spawnWaveEnemy("imp");
+    foe.x = sim2.hero.x;
+    foe.y = sim2.hero.y + 10;
+    foe.attackCd = 0;
+    sim2.hero.hp = 1;
+    for (let i = 0; i < 60 && sim2.state === "play"; i++) {
+      sim2.fire.fuel = 100;
+      sim2.step();
+    }
+    expect(sim2.state).toBe("over");
+    expect(sim2.overFocus).toBe("hero");
+    const ren2 = new LittleFireRenderer(makeNoopBackend(), sim2);
+    expect(ren2.draw()).toBe(1);
+  });
+
   it("seeds river bends, biome camps & project bridges per workspace and carries noteTitle lore", () => {
     const alt: ArcadeProject[] = [
       { id: "alt-a", name: "NORTH STAR", accent: "#2ec4b6", biome: "tundra", tasks: [], notes: [{ id: "n1", title: "Winter Gear Checklist", words: 200, links: [] }] },
