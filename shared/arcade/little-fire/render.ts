@@ -418,7 +418,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const rz = isTitle ? 6 : s.hero.z + 8;
 
     let zt = 1;
-    if (!isTitle && !s.calm) {
+    if (s.state === "over") {
+      // Death cam: push in for a true action shot of where the hero fell.
+      zt = 1.3;
+    } else if (!isTitle && !s.calm) {
       if (Math.abs(s.hero.vx) + Math.abs(s.hero.vy) > 0.15) {
         rx += Math.sin(s.hero.yaw) * 8;
         ry += Math.cos(s.hero.yaw) * 8;
@@ -527,7 +530,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     ozTop: number,
     oRad: number,
   ): "none" | "stipple" | "hide" {
-    if (this.sim.state !== "play") return "none";
+    if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
     const cozy = this.cozyBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
     const eyeDist = Math.hypot(dx, dy);
@@ -2056,7 +2059,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       let heroPitch = 0;
       let heroZOff = 0;
       if (h.knockdownTimer > 0) {
-        const elapsed = 60 - h.knockdownTimer;
+        const elapsed = 45 - h.knockdownTimer;
         const fall = clamp(elapsed / 8, 0, 1);
         const rise = clamp(h.knockdownTimer / 18, 0, 1);
         const downK = Math.min(fall, rise);
@@ -2730,12 +2733,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.rect(lx + Math.round(barW * DUSK_FRAC), ty + 17, 1, 4, "#ff9e44");
     this.rect(lx + Math.round(barW * NIGHT_FRAC), ty + 17, 1, 4, "#ff4d6d");
 
-    // Compass Strip + HERO character sheet button + MAP button
-    const sb2 = s.sheetButtonRect();
-    const mb = s.mapButtonRect();
-    this.drawCompassStrip(cam, lx, sb2.x - 6, ty + 23);
-    this.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-    this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+    // Compass Strip + HERO character sheet button + MAP button (hidden on the
+    // death panel so the retry dock owns the bottom and taps can't mis-hit).
+    if (s.state !== "over") {
+      const sb2 = s.sheetButtonRect();
+      const mb = s.mapButtonRect();
+      this.drawCompassStrip(cam, lx, sb2.x - 6, ty + 23);
+      this.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
+      this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+    }
 
     const boss = s.enemies.find((e) => e.isBoss && e.hp > 0);
     if (boss) {
@@ -2761,6 +2767,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         rx: f.content.rx,
       });
     }
+
+    // Death panel owns the bottom of the screen: no feed/prompt buttons or
+    // action dome under the retry dock.
+    if (s.state === "over") return;
 
     // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
     const ev = s.nearbyEdgeEvent;
@@ -3114,6 +3124,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, top + 29, "#a8e05f");
 
     const cards = s.classCardRects();
+    // Dim only the bottom dock so the world action above stays visible.
+    this.rect(0, cards[0].y - 8, this.W, this.H - (cards[0].y - 8), INK, 0.55);
     for (const c of cards) {
       const spec = HERO_SPECS[c.id];
       const sel = s.heroClass === c.id;
@@ -3160,7 +3172,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     });
 
     if (s.best > 0) {
-      this.textC(`BEST ${s.best}`, cx, f.bottom.y - 8, "#c7d4e6");
+      this.textC(`BEST ${s.best}`, cx, cards[0].y - 16, "#c7d4e6");
     }
   }
 
@@ -3168,22 +3180,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
     const w = Math.min(210, f.content.rx - f.content.lx - 12);
-    const h = 112;
+    const h = 100;
     const x = Math.round(f.content.cx - w / 2);
-    const midY = (f.top.y + f.bottom.y) / 2;
-    const y = Math.round(midY - h / 2);
+    // Bottom-docked so the death spot stays visible: panel hugs the bottom HUD.
+    const y = Math.round(f.bottom.y - h - 14);
 
     this.bevelPanel({ x, y, w, h }, { bg: "#121829", border: "#ff4d6d", accentBar: "#ff4d6d", cut: 2 });
 
-    this.textC("THE FIRE FADED", f.content.cx, y + 10, "#ff4d6d", 2);
-    this.tickerText(x + 8, y + 28, w - 16, s.bannerText, "#ffb347", s.t, { center: true, calm: s.calm, loop: true });
-    this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, f.content.cx, y + 42, "#c7e4ff");
-    this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, f.content.cx, y + 54, "#8dff9a");
-    this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 68, "#fff2a0");
+    this.textC("THE FIRE FADED", f.content.cx, y + 8, "#ff4d6d", 2);
+    this.tickerText(x + 8, y + 24, w - 16, s.bannerText, "#ffb347", s.t, { center: true, calm: s.calm, loop: true });
+    this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, f.content.cx, y + 38, "#c7e4ff");
+    this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, f.content.cx, y + 50, "#8dff9a");
+    this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 62, "#fff2a0");
 
     this.bevelButton(
-      { x: Math.round(f.content.cx - 58), y: y + 83, w: 116, h: 16 },
-      s.inputMode === "pointer" ? "CLICK RETRY" : "TAP TO TRY AGAIN",
+      s.retryButtonRect(),
+      s.inputMode === "pointer" ? "RETRY" : "TAP TO RETRY",
       { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
     );
   }

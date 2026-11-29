@@ -1220,7 +1220,7 @@ export class LittleFireSim {
     this.relocateRimNomad();
   }
 
-  /** Class card rectangles on the title screen. */
+  /** Class card rectangles on the title screen (bottom-docked so the death/action stays visible mid-screen). */
   classCardRects(): { id: HeroClass; x: number; y: number; w: number; h: number }[] {
     const f = hudFrame(this.hud, this.W, this.H);
     const availW = f.content.rx - f.content.lx - 12;
@@ -1228,8 +1228,9 @@ export class LittleFireSim {
     const cardW = Math.min(68, Math.floor((availW - gap * 2) / 3));
     const totalW = cardW * 3 + gap * 2;
     const x0 = Math.round(f.content.cx - totalW / 2);
-    const midY = (f.top.y + f.bottom.y) / 2;
-    const y0 = Math.round(midY - 18);
+    // Dock above the start button: button sits at bottom.y-28 (h 20),
+    // cards sit 6px above it so the middle of the screen stays clear.
+    const y0 = Math.round(f.bottom.y - 28 - 6 - 74);
     const classes: HeroClass[] = ["range", "magic", "melee"];
     return classes.map((id, i) => ({
       id,
@@ -1243,9 +1244,18 @@ export class LittleFireSim {
   startButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
     const w = Math.min(148, f.content.rx - f.content.lx - 24);
-    const cards = this.classCardRects();
-    const y = Math.min(f.bottom.y - 28, cards[0].y + cards[0].h + 12);
+    const y = f.bottom.y - 28;
     return { x: Math.round(f.content.cx - w / 2), y, w, h: 20 };
+  }
+
+  /** Retry button on the game-over panel (bottom-docked with the panel). */
+  retryButtonRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(132, f.content.rx - f.content.lx - 24);
+    const h = 18;
+    // Panel is h=100 docked at bottom.y-h-14; button sits 10px above panel bottom.
+    const y = f.bottom.y - 14 - 10 - h;
+    return { x: Math.round(f.content.cx - w / 2), y, w, h };
   }
 
   /** Top-right MAP button rectangle (pauses the clock while viewing the forest map). */
@@ -2174,7 +2184,8 @@ export class LittleFireSim {
     }
 
     this.events.push("attack");
-    const speed = this.heroClass === "range" ? 6.2 : 4.8;
+    // Mystic bolts are quickened to land reliably on swooping bats and lunging stalkers.
+    const speed = this.heroClass === "range" ? 6.2 : this.heroClass === "magic" ? 5.4 : 4.8;
     const startZ = this.hero.z + 11;
     const targetZ = aimEnemy ? aimEnemy.z + (aimEnemy.flying ? 5 : 8) : startZ;
     const travelTicks = Math.max(4, dist / speed);
@@ -2554,8 +2565,13 @@ export class LittleFireSim {
     }
 
     if (this.state === "over") {
-      this.state = "title";
-      this.events.push("select");
+      // Bottom-docked retry: only the button (generous padding) advances to
+      // character selection, so taps admiring the death shot don't skip it.
+      const rb = this.retryButtonRect();
+      if (x >= rb.x - 8 && x <= rb.x + rb.w + 8 && y >= rb.y - 8 && y <= rb.y + rb.h + 8) {
+        this.state = "title";
+        this.events.push("select");
+      }
       return;
     }
 
@@ -2997,14 +3013,14 @@ export class LittleFireSim {
       if (--this.spawnTimer <= 0) {
         const totalNightBudget = 6 + this.day * 4 + Math.max(0, this.day - 4) * 2;
         // Spawn raiding packs (2-3 foes from a shared bearing) instead of a slow 1-by-1 trickle
-        const packMax = this.day >= 3 ? 3 : 2;
+        const packMax = this.day >= 4 ? 3 : 2;
         const packCount = Math.min(this.waveBudget, this.day === 1 ? (this.rand() < 0.55 ? 2 : 1) : 1 + Math.floor(this.rand() * packMax));
         const bearing = this.rand() * Math.PI * 2;
         for (let k = 0; k < packCount; k++) {
           this.waveBudget--;
           this.spawnWaveEnemy(undefined, bearing);
         }
-        this.spawnTimer = Math.max(58, 165 - this.day * 14);
+        this.spawnTimer = Math.max(62, 170 - this.day * 13);
         if (!this.bossSpawnedTonight && this.day >= 3 && (this.day % 2 === 1 || this.day >= 6) && this.waveBudget <= Math.floor(totalNightBudget * 0.65)) {
           this.bossSpawnedTonight = true;
           const boss = this.spawnBoss();
@@ -3331,7 +3347,7 @@ export class LittleFireSim {
             vx: (dx / dist) * 5.0,
             vy: (dy / dist) * 5.0,
             vz,
-            damage: Math.round(9 * lanternDmgMult),
+            damage: Math.round(11 * lanternDmgMult),
             splash: 0,
             life: 24,
             color: "#ffb347",
@@ -3917,8 +3933,8 @@ export class LittleFireSim {
                 return;
               }
               if (this.hero.knockGrace <= 0) {
-                this.hero.knockdownTimer = 60;
-                this.hero.knockGrace = 105;
+                this.hero.knockdownTimer = 45;
+                this.hero.knockGrace = 150;
                 const kd = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
                 const ux = kd > 0.1 ? (this.hero.x - e.x) / kd : 0;
                 const uy = kd > 0.1 ? (this.hero.y - e.y) / kd : -1;
@@ -4136,7 +4152,7 @@ export class LittleFireSim {
       e.z = this.surfaceZ(e.x, e.y);
 
       if (dFire <= 22 && e.attackCd === 0) {
-        e.attackCd = 48;
+        e.attackCd = 54;
         this.fire.fuel = Math.max(0, this.fire.fuel - e.damage);
         this.events.push("hurt");
         if (!this.calm) this.shake = Math.max(this.shake, 3);

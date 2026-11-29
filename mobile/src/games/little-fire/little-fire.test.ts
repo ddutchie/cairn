@@ -4,7 +4,8 @@ import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { arcadeFx, setArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { dropHop, fireLightAtten, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
-import { buildFirePitMesh } from "@cairn/shared/arcade/little-fire/models";
+import { Autopilot, playNight } from "@cairn/shared/arcade/little-fire/autopilot";
+import { buildFirePitMesh, type HeroClass } from "@cairn/shared/arcade/little-fire/models";
 import { CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES } from "@cairn/shared/arcade/little-fire/sim";
 
 function makeNoopBackend() {
@@ -756,20 +757,20 @@ describe("little-fire weather pick (slice 15)", () => {
     const hpBeforeSlam = sim.hero.hp;
     expect(ren.draw()).toBe(1);
 
-    // Finish windup -> Ground Slam fires shockwave, hurts hero, and puts them on their back for 60 ticks (1s)
+    // Finish windup -> Ground Slam fires shockwave, hurts hero, and puts them on their back for 45 ticks
     for (let i = 0; i < 44; i++) sim.step();
     expect(boss.slamWindup).toBe(0);
     expect(boss.slamRecover).toBe(28);
     expect(sim.shockwaves).toHaveLength(1);
     expect(sim.hero.hp).toBeLessThan(hpBeforeSlam);
-    expect(sim.hero.knockdownTimer).toBe(60);
-    expect(sim.hero.knockGrace).toBe(105);
+    expect(sim.hero.knockdownTimer).toBe(45);
+    expect(sim.hero.knockGrace).toBe(150);
     // Mid-knockdown: movement & actions are locked while lying on back
     expect(sim.performAction()).toBe(false);
     expect(ren.draw()).toBe(2);
 
-    // After 60 ticks hero stands back up cleanly
-    for (let i = 0; i < 60; i++) sim.step();
+    // After 45 ticks hero stands back up cleanly
+    for (let i = 0; i < 45; i++) sim.step();
     expect(sim.hero.knockdownTimer).toBe(0);
 
     // Stepping outside slamRadius during windup dodges both damage and knockdown
@@ -1225,5 +1226,42 @@ describe("little-fire weather pick (slice 15)", () => {
       sim.step();
     }
     expect(sim.snowCover).toBeLessThan(beforeRain - 0.2);
+  });
+});
+
+describe("little-fire autopilot survival (difficulty lab)", () => {
+  const mk = (cls: HeroClass) => {
+    const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    return sim;
+  };
+
+  it("survives night 1 with no upgrades on all classes", () => {
+    for (const cls of ["range", "magic", "melee"] as const) {
+      const r = playNight(mk(cls), cls, 1, false);
+      expect(r.survived, `${cls} night 1 (${r.endState})`).toBe(true);
+    }
+  });
+
+  it("survives a fully-upgraded night 3 on all classes and meets the Cinder Titan", () => {
+    for (const cls of ["range", "magic", "melee"] as const) {
+      const sim = mk(cls);
+      const r = playNight(sim, cls, 3, true);
+      expect(r.survived, `${cls} night 3 (${r.endState})`).toBe(true);
+      expect(r.boss, `${cls} never met the boss`).not.toBe("unseen");
+    }
+  });
+
+  it("works a full dawn-to-dawn day 1: chops wood, feeds the fire, and lives to day 2", () => {
+    const sim = mk("range");
+    sim.startGame("range");
+    const bot = new Autopilot();
+    for (let i = 0; i < CYCLE_FRAMES + 600 && sim.state === "play" && sim.day === 1; i++) {
+      bot.tick(sim);
+      sim.step();
+    }
+    expect(sim.state).toBe("play");
+    expect(sim.day).toBe(2);
+    expect(sim.treesChopped).toBeGreaterThan(0);
+    expect(sim.fire.lit).toBe(true);
   });
 });
