@@ -52,7 +52,7 @@ export class Autopilot {
   }
 
   tick(sim: LittleFireSim): void {
-    if (sim.state !== "play" || sim.cozyMode || sim.showMap || sim.showSheet) return;
+    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.showMap || sim.showSheet) return;
     const h = sim.hero;
 
     // Stuck detection: barely moved while holding a move order.
@@ -86,7 +86,7 @@ export class Autopilot {
       if (npc) {
         const action = sim.npcActionState(npc);
         if (action.mode !== "full" && action.mode !== "need" && h.wood > action.cost + this.feedReserve) {
-          sim.tradeWithNpc(npc);
+          sim.tradeWithNpc(npc, { showUnlock: false });
         }
       }
     }

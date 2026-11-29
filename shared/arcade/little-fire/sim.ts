@@ -21,7 +21,7 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
-import { tickerDuration } from "../pixel/ui";
+import { inRect, tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
@@ -180,6 +180,11 @@ export interface WandererCamp {
   say: string;
   sayTimer: number;
   sayDuration: number;
+}
+
+export interface NpcUnlock {
+  npc: WandererCamp;
+  reward: string;
 }
 
 export interface ScorchDecal {
@@ -474,6 +479,7 @@ export class LittleFireSim {
   /** Ambient fireside break: zoomed in on hero + penguin + campfire while gameplay pauses safely. */
   cozyMode = false;
   cozyPenguinId: number | null = null;
+  npcUnlock: NpcUnlock | null = null;
   private cozySavedHero: { x: number; y: number; z: number; yaw: number } | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   frozen = false;
@@ -823,6 +829,7 @@ export class LittleFireSim {
     this.penguinSpawnCd = 180;
     this.cozyMode = false;
     this.cozyPenguinId = null;
+    this.npcUnlock = null;
     this.cozySavedHero = null;
     this.shockwaves = [];
     this.projectiles = [];
@@ -1347,16 +1354,16 @@ export class LittleFireSim {
     return { x: Math.round(f.content.cx - w / 2), y, w, h };
   }
 
-  /** Top-right MAP button rectangle (pauses the clock while viewing the forest map). */
+  /** Bottom-left MAP button (pauses the clock while viewing the forest map). */
   mapButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    return { x: f.top.rx - 36, y: f.top.y + 22, w: 36, h: 11 };
+    return { x: f.bottom.lx, y: f.bottom.y - 17, w: 32, h: 17 };
   }
 
-  /** Top-right HERO character sheet button left of MAP (pauses the clock while open). */
+  /** HERO character sheet button above MAP (pauses the clock while open). */
   sheetButtonRect(): { x: number; y: number; w: number; h: number } {
     const mb = this.mapButtonRect();
-    return { x: mb.x - 40, y: mb.y, w: 36, h: mb.h };
+    return { ...mb, y: mb.y - mb.h - 2 };
   }
 
   /** On-screen action dome for touch/HUD (Attack/Chop). */
@@ -1369,8 +1376,12 @@ export class LittleFireSim {
   feedButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
     const ab = this.actionButtonRect();
-    const w = Math.min(154, f.content.rx - f.content.lx - 58);
-    const x = Math.max(f.content.lx, Math.min(Math.round(f.content.cx - w / 2 - 16), ab.x - w - 6));
+    const mb = this.mapButtonRect();
+    // Leave room for the prompt's 6 px hit padding and the action button's padding.
+    const left = mb.x + mb.w + 6;
+    const right = ab.x - 12;
+    const w = Math.min(154, Math.max(0, right - left));
+    const x = Math.max(left, Math.min(Math.round(f.content.cx - w / 2 - 16), right - w));
     return { x, y: f.bottom.y - 24, w, h: 20 };
   }
 
@@ -1460,6 +1471,7 @@ export class LittleFireSim {
     this.showSheet = false;
     this.cozyMode = false;
     this.cozyPenguinId = null;
+    this.npcUnlock = null;
     this.cozySavedHero = null;
     this.taskCursor = 0;
     this.spawnTimer = 0;
@@ -1531,6 +1543,7 @@ export class LittleFireSim {
   get ambience(): AmbienceLevels {
     if (this.state !== "play") return { wind: 0.25 };
     if (this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, surf: 0.22 };
+    if (this.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
     const fire = this.fire.lit ? clamp(1 - this.heroFireDist / 170, 0, 1) * (0.35 + 0.65 * clamp(this.fire.fuel / FIRE_MAX, 0, 1)) : 0;
     const wind = this.weather === "squall" ? 0.9 : this.weather === "breeze" ? 0.55 : this.weather === "snow" ? 0.45 : 0.25;
     const foes = this.enemies.reduce((n, e) => n + (e.hp > 0 && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) < 160 ? 1 : 0), 0);
@@ -1588,7 +1601,7 @@ export class LittleFireSim {
 
   /** Zoom into a calm, ambient fireside break beside the campfire and a penguin (pauses combat & clock). */
   enterCozyMode(p: Penguin): boolean {
-    if (this.state !== "play" || !this.fire.lit) return false;
+    if (this.state !== "play" || !this.fire.lit || this.npcUnlock) return false;
     if (Math.hypot(p.x - this.fire.x, p.y - this.fire.y) > 68) return false;
     this.cozyMode = true;
     this.cozyPenguinId = p.id;
@@ -2010,8 +2023,8 @@ export class LittleFireSim {
   }
 
   /** Trade wood with a Wanderer NPC to upgrade their craft or top up their fading wood stack. */
-  tradeWithNpc(npc: WandererCamp | null = this.nearbyNpc): boolean {
-    if (this.state !== "play" || !npc) return false;
+  tradeWithNpc(npc: WandererCamp | null = this.nearbyNpc, { showUnlock = true } = {}): boolean {
+    if (this.state !== "play" || !npc || this.npcUnlock || this.cozyMode) return false;
     npc.discovered = true;
 
     const action = this.npcActionState(npc);
@@ -2061,16 +2074,21 @@ export class LittleFireSim {
     this.events.push("upgrade");
     this.syncUpgradeStats();
 
+    let reward: string;
     if (npc.id === "smith") {
       this.setNpcSay(npc, `TIER ${npc.level} EDGE FORGED! KEEP MY HEARTH FED.`, 180);
+      reward = `${this.heroAttackDamage} ATK · ${this.heroChopDamage} CHOP`;
     } else if (npc.id === "wayfarer") {
       this.hero.hp = this.hero.maxHp;
-      this.setNpcSay(npc, `TRAIL BOOTS & PACK TIER ${npc.level}! CARRY ${this.hero.maxWood} WOOD.`, 180);
+      this.setNpcSay(npc, "THESE BOOTS WILL CARRY YOU FARTHER. KEEP MY STACK FED!", 180);
+      reward = `${this.hero.maxWood} WOOD CAPACITY · ${this.hero.maxHp} MAX HP`;
     } else if (npc.id === "keeper") {
       this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 30);
-      this.setNpcSay(npc, `PITCH RESIN TIER ${npc.level}! YOUR HEARTH BURNS DEEPER NOW.`, 180);
-    } else if (npc.id === "mystic") {
-      this.setNpcSay(npc, `EMBER WISP TIER ${npc.level} AWAKENED AT YOUR CAMPFIRE!`, 180);
+      this.setNpcSay(npc, "THIS RESIN WILL KEEP YOUR HEARTH BURNING LONGER.", 180);
+      reward = `${this.fire.maxFuel} MAX FIRE FUEL`;
+    } else {
+      this.setNpcSay(npc, "ANOTHER SPARK TO WATCH OVER YOUR HEARTH.", 180);
+      reward = `${this.upgrades.wisp} CAMPFIRE ${this.upgrades.wisp === 1 ? "WISP" : "WISPS"}`;
     }
 
     this.pops.push({
@@ -2082,6 +2100,12 @@ export class LittleFireSim {
       life: 65,
     });
     this.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
+    if (showUnlock) {
+      this.npcUnlock = { npc, reward };
+      this.keys.clear();
+      this.moveTarget = null;
+      this.cancel();
+    }
     return true;
   }
 
@@ -2664,6 +2688,10 @@ export class LittleFireSim {
       return;
     }
 
+    if (this.npcUnlock) {
+      this.npcUnlock = null;
+      return;
+    }
     if (this.cozyMode) {
       this.exitCozyMode();
       return;
@@ -2671,14 +2699,14 @@ export class LittleFireSim {
 
     // Check HERO character sheet & MAP toggle buttons
     const sb2 = this.sheetButtonRect();
-    if (x >= sb2.x - 4 && x <= sb2.x + sb2.w + 4 && y >= sb2.y - 4 && y <= sb2.y + sb2.h + 4) {
+    if (inRect(sb2, x, y)) {
       this.showSheet = !this.showSheet;
       if (this.showSheet) this.showMap = false;
       this.events.push("log");
       return;
     }
     const mb = this.mapButtonRect();
-    if (x >= mb.x - 4 && x <= mb.x + mb.w + 4 && y >= mb.y - 4 && y <= mb.y + mb.h + 4) {
+    if (inRect(mb, x, y)) {
       this.showMap = !this.showMap;
       if (this.showMap) this.showSheet = false;
       this.events.push("log");
@@ -2843,6 +2871,12 @@ export class LittleFireSim {
       return false;
     }
 
+    if (this.npcUnlock) {
+      if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) {
+        this.npcUnlock = null;
+      }
+      return true;
+    }
     if (this.cozyMode) {
       if (
         isDown &&
@@ -2942,13 +2976,18 @@ export class LittleFireSim {
   // ── Simulation Step ────────────────────────────────────────────────────────
 
   step(): void {
-    if (this.frozen) return;
+    if (this.frozen && !this.npcUnlock) return;
     this.t++;
     if (this.bannerTimer > 0) this.bannerTimer--;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
 
     if (this.state !== "play" || this.showMap || this.showSheet) return;
+    if (this.npcUnlock) {
+      this.animT++;
+      this.stepParticles();
+      return;
+    }
     if (this.cozyMode) {
       this.animT++;
       this.stepCozyAmbient();

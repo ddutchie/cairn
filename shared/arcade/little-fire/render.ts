@@ -8,8 +8,8 @@
  * Peat Hollow), day-to-night lighting with warm multi-fire falloff, and particles.
  */
 
-import { textWidth } from "../pixel/font";
-import { hudFrame, type PixelHud } from "../pixel/hud";
+import { ADVANCE, textWidth, wrap } from "../pixel/font";
+import { hudFrame, type HudRow, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
@@ -50,7 +50,7 @@ import {
   type HeroClass,
   type NpcRole,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, type BridgeSpec, type LittleFireSim, type WeatherKind } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, type BridgeSpec, type LittleFireSim, type NpcUnlock, type WeatherKind } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -158,6 +158,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camSZ = 6;
   private camZoom = 1;
   private cozyBlend = 0;
+  private unlockBlend = 0;
+  private unlockShot: {
+    unlock: NpcUnlock;
+    eye: { x: number; y: number; z: number };
+    target: { x: number; y: number; z: number };
+  } | null = null;
   private lastCozyAng = Math.PI * 0.5;
   private readonly camTick = new FxTicker();
   private readonly flashTick = new FxTicker();
@@ -415,6 +421,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private detailFocus(): { x: number; y: number; z: number } {
     const s = this.sim;
     if (s.state === "title") return { x: 0, y: 8, z: 8 };
+    if (this.unlockShot && this.unlockBlend > 0.05) return this.unlockShot.target;
     if (this.cozyBlend > 0.05) return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     if (s.state === "over" && s.overFocus === "fire") return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     return { x: s.hero.x, y: s.hero.y, z: s.hero.z + 10 };
@@ -463,6 +470,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const camRes = this.camTick.tick(s.t, s.worldVersion);
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
+    const unlockTargetBlend = s.npcUnlock ? 1 : 0;
     if (camRes.reset || s.calm || isTitle) {
       this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
@@ -470,6 +478,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.camFZ = this.camSZ = rz;
       this.camZoom = 1;
       this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
+      this.unlockBlend = isTitle ? 0 : unlockTargetBlend;
     } else {
       const dt = camRes.steps > 0 ? camRes.steps : (subDt > 0 ? 0.5 : 0);
       if (dt > 0) {
@@ -486,12 +495,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         this.camZoom += (zt - this.camZoom) * kz;
         this.cozyBlend += (cozyTargetBlend - this.cozyBlend) * kc;
         if (Math.abs(cozyTargetBlend - this.cozyBlend) < 0.002) this.cozyBlend = cozyTargetBlend;
+        this.unlockBlend += (unlockTargetBlend - this.unlockBlend) * kc;
+        if (Math.abs(unlockTargetBlend - this.unlockBlend) < 0.002) this.unlockBlend = unlockTargetBlend;
       }
     }
 
     const tx = this.camSX, ty = this.camSY, tz = this.camSZ;
-    const jx = s.shake > 0 && !s.calm && !s.cozyMode ? Math.sin(s.t * 1.9) * s.shake * 1.5 : 0;
-    const jz = s.shake > 0 && !s.calm && !s.cozyMode ? Math.cos(s.t * 2.3) * s.shake * 1.1 : 0;
+    const shake = s.calm || s.cozyMode || s.npcUnlock ? 0 : s.shake;
+    const jx = Math.sin(s.t * 1.9) * shake * 1.5;
+    const jz = Math.cos(s.t * 2.3) * shake * 1.1;
 
     const sway = isTitle ? Math.sin(s.t * 0.01) * 18 : 0;
     const eye = {
@@ -527,6 +539,38 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.x += (cozyTx - target.x) * u;
       target.y += (cozyTy - target.y) * u;
       target.z += (cozyTz - target.z) * u;
+    }
+    if (s.npcUnlock && this.unlockShot?.unlock !== s.npcUnlock) {
+      const { npc } = s.npcUnlock;
+      // Shoot across the hearth toward the NPC, with a side angle to separate
+      // the silhouettes of the fire, speaker and hero.
+      const a = Math.atan2(npc.fireY - npc.y, npc.fireX - npc.x);
+      const hx = s.hero.x - npc.x, hy = s.hero.y - npc.y;
+      const side = hx * -Math.sin(a) + hy * Math.cos(a);
+      const angle = a + (side > 0 ? -0.5 : 0.5);
+      const x = npc.x * 0.68 + npc.fireX * 0.22 + s.hero.x * 0.1;
+      const y = npc.y * 0.68 + npc.fireY * 0.22 + s.hero.y * 0.1;
+      const z = npc.z * 0.68 + npc.fireZ * 0.32;
+      const distance = 96 + Math.max(0, Math.hypot(hx, hy) - 36) * 0.6;
+      const ex = x + Math.cos(angle) * distance;
+      const ey = y + Math.sin(angle) * distance;
+      this.unlockShot = {
+        unlock: s.npcUnlock,
+        eye: { x: ex, y: ey, z: Math.max(z + 40, this.heightAt(ex, ey) + 24) },
+        target: { x, y, z: z + 9 },
+      };
+    }
+    if (this.unlockBlend === 0 && !s.npcUnlock) this.unlockShot = null;
+    if (this.unlockShot && this.unlockBlend > 0) {
+      const b = this.unlockBlend;
+      const u = b * b * (3 - 2 * b);
+      const shot = this.unlockShot;
+      eye.x += (shot.eye.x - eye.x) * u;
+      eye.y += (shot.eye.y - eye.y) * u;
+      eye.z += (shot.eye.z - eye.z) * u;
+      target.x += (shot.target.x - target.x) * u;
+      target.y += (shot.target.y - target.y) * u;
+      target.z += (shot.target.z - target.z) * u;
     }
 
     const farPlane = this.cozyBlend > 0.05 ? 2200 : this.fb.gpuOnly ? 2000 : 2000;
@@ -642,10 +686,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     oRad: number,
   ): "none" | "stipple" | "hide" {
     if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
-    const cozy = this.cozyBlend > 0.05;
+    const close = this.cozyBlend > 0.05 || this.unlockBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
     const eyeDist = Math.hypot(dx, dy);
-    if (cozy && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
+    if (close && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
 
     const sx = fx - cam.ex, sy = fy - cam.ey;
     const len2 = sx * sx + sy * sy || 1;
@@ -653,7 +697,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (t <= -0.15 || t >= 0.96) return "none";
     const perp = Math.abs(dx * sy - dy * sx) / Math.sqrt(len2);
     const sightZ = cam.ez + (fz - cam.ez) * clamp(t, 0, 1);
-    const pad = cozy ? 16 : 8;
+    const pad = close ? 16 : 8;
     if (perp < oRad * 0.9 + pad && ozTop > sightZ - 14) return "stipple";
     return "none";
   }
@@ -2701,6 +2745,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   private drawWorldOverlays(cam: Cam3D): void {
     const s = this.sim;
+    if (s.npcUnlock) return;
     if (s.cozyMode) {
       for (const p of s.pops) {
         const sp = this.toScreen2D(cam, p.x, p.y, p.z);
@@ -2812,9 +2857,38 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   }
 
+  private drawNpcUnlock({ npc, reward }: NpcUnlock, bottom: HudRow): void {
+    const w = Math.min(236, bottom.rx - bottom.lx);
+    const x = Math.round(bottom.cx - w / 2);
+    const chars = Math.max(1, Math.floor((w - 20) / ADVANCE));
+    const title = wrap(`${npc.name} · ${npc.title}`, chars);
+    const speech = wrap(npc.say, chars);
+    const upgrade = wrap(`${npc.upgradeLabel.split(" (")[0]} · TIER ${npc.level}`, chars);
+    const stats = wrap(reward, chars);
+    const hint = wrap(this.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
+    const lineH = 9;
+    const h = 25 + (title.length + speech.length + upgrade.length + stats.length + hint.length) * lineH;
+    const y = bottom.y - h - 3;
+    this.bevelPanel({ x, y, w, h }, { bg: "#171614", border: "#9c7954", accentBar: npc.accent, cut: 3 });
+    let ty = y + 9;
+    for (const line of title) { this.text(line, x + 10, ty, npc.accent); ty += lineH; }
+    ty += 3;
+    for (const line of speech) { this.text(line, x + 10, ty, "#fff0d3"); ty += lineH; }
+    this.rect(x + 10, ty + 1, w - 20, 1, "#9c7954", 0.55);
+    ty += 6;
+    for (const line of upgrade) { this.text(line, x + 10, ty, "#ffd58c"); ty += lineH; }
+    for (const line of stats) { this.text(line, x + 10, ty, "#fff0d3"); ty += lineH; }
+    ty += 4;
+    for (const line of hint) { this.textC(line, bottom.cx, ty, "#d5c1a4"); ty += lineH; }
+  }
+
   private drawHud(cam: Cam3D): void {
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
+    if (s.npcUnlock) {
+      this.drawNpcUnlock(s.npcUnlock, f.bottom);
+      return;
+    }
 
     // Ambient Cozy Mode: hide all combat HUD clutter and leave only a subtle return caption
     if (s.cozyMode) {
@@ -2873,7 +2947,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.state !== "over") {
       const sb2 = s.sheetButtonRect();
       const mb = s.mapButtonRect();
-      this.drawCompassStrip(cam, lx, sb2.x - 6, ty + 23);
+      this.drawCompassStrip(cam, lx, rx, ty + 23);
       this.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
       this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
     }
