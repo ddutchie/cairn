@@ -155,6 +155,14 @@ export interface Cam3D {
 }
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+/** Deterministic 2D hash for starfields: uniform coverage, mirrored between
+ *  the CPU sky painter and the GPU sky shader (exact cells may differ by
+ *  float precision, but the density is the same). */
+const starHash = (x: number, y: number): number => {
+  const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+};
 const BAYER4 = new Int8Array([-8, 0, -6, 2, 4, -4, 6, -2, -5, 3, -7, 1, 7, -1, 5, -3]);
 
 /** Module scratch for the per-tri lighting path (written then read immediately; single-threaded). */
@@ -850,6 +858,105 @@ export class Framebuffer3D {
       } else {
         const packed = this.grade(r, g, b);
         this.buf32.fill(packed, row, row + w);
+      }
+    }
+  }
+
+  /**
+   * Sun/moon disc, halo and night stars painted into the cleared sky, driven
+   * by the same light rig as the GPU enhanced sky: a single bright body that
+   * is the sun by day and the moon by night (see `rigSun`'s handoff). Call
+   * right after `clearSky`, before any geometry. No-op on the GPU path (the
+   * sky shader computes the same bodies from its sun uniforms).
+   */
+  paintSkyBodies(
+    cam: Cam3D,
+    o: {
+      dirX: number;
+      dirY: number;
+      dirZ: number;
+      /** Light colour in 0..1 (same space as the GPU uSunCol). */
+      r: number;
+      g: number;
+      b: number;
+      /** 0 by day, 1 in deep night: gates the stars and moon palette. */
+      darkness: number;
+      /** Seconds, for star twinkle. */
+      time: number;
+      /** Sky gradient horizon fraction (mirrors the clearSky call). */
+      horFrac: number;
+    },
+  ): void {
+    if (this.gpuOnly) return;
+    const luma = o.r * 0.299 + o.g * 0.587 + o.b * 0.114;
+    const moonK = clamp((0.3 - luma) / 0.2, 0, 1);
+    const cosR = moonK > 0.5 ? 0.99896 : 0.99939;
+    const w = this.w, h = this.h;
+    const horY = Math.max(1, Math.round(h * o.horFrac));
+    const sr = o.r * 255, sg = o.g * 255, sb = o.b * 255;
+    for (let y = 0; y < h; y++) {
+      const ny = (h * 0.5 - (y + 0.5)) / cam.focal;
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const nx = (x + 0.5 - w * 0.5) / cam.focal;
+        // Camera basis (world-space): ray = fwd + right*nx + up*ny.
+        const wx = cam.fx + cam.rx * nx + cam.ux * ny;
+        const wy = cam.fy + cam.ry * nx + cam.uy * ny;
+        const wz = cam.fz + cam.rz * nx + cam.uz * ny;
+        const wl = Math.hypot(wx, wy, wz) || 1;
+        const sd = (wx * o.dirX + wy * o.dirY + wz * o.dirZ) / wl;
+        const i = row + x;
+        const p = this.buf32[i];
+        let r = p & 255, g = (p >> 8) & 255, b = (p >> 16) & 255;
+        // Bright-body disc with a soft limb and cratered maria on the moon.
+        if (sd > cosR) {
+          let dr = 255, dg = 252, db = 240;
+          if (moonK > 0.01) {
+            dr = 232;
+            dg = 238;
+            db = 248;
+            const mx = Math.floor(x * 0.25), my = Math.floor(y * 0.25);
+            if (starHash(mx + 7, my + 7) > 0.55) {
+              // Darker maria blotches on the face.
+              dr = Math.round(dr * 0.86);
+              dg = Math.round(dg * 0.86);
+              db = Math.round(db * 0.86);
+            }
+          }
+          let u = (sd - cosR) / Math.max(1 - cosR, 1e-4);
+          u = u < 0 ? 0 : u > 1 ? 1 : u * u * (3 - 2 * u);
+          r = Math.round(r + (dr - r) * u);
+          g = Math.round(g + (dg - g) * u);
+          b = Math.round(b + (db - b) * u);
+          if (this.glow) {
+            const gl = Math.round(u * (0.9 - moonK * 0.45) * 255);
+            if (gl > this.glow[i]) this.glow[i] = gl;
+          }
+        }
+        // Atmospheric halo around the body (mirrors the GPU sky shader).
+        if (sd > 0) {
+          const halo = Math.pow(sd, 24) * 0.3 + Math.pow(sd, 180) * 0.9;
+          if (halo > 0.004) {
+            const k = halo * (1 - moonK * 0.55);
+            r = Math.min(255, Math.round(r + sr * k));
+            g = Math.min(255, Math.round(g + sg * k));
+            b = Math.min(255, Math.round(b + sb * k));
+          }
+        }
+        // Night stars, twinkling (mirrors the GPU sky shader recipe).
+        if (o.darkness > 0.02 && y < horY * 0.85) {
+          const cx = Math.floor(x * 0.5), cy = Math.floor(y * 0.5);
+          const hr = starHash(cx, cy);
+          if (hr > 0.9935) {
+            const tw = 0.55 + 0.45 * Math.sin(o.time * 2.4 + hr * 628);
+            const fade = (1 - y / (horY * 0.85)) * o.darkness;
+            const twf = tw * fade * 0.65;
+            r = Math.min(255, Math.round(r + 195 * twf));
+            g = Math.min(255, Math.round(g + 215 * twf));
+            b = Math.min(255, Math.round(b + 255 * twf));
+          }
+        }
+        this.buf32[i] = this.grade(clamp(Math.round(r), 0, 255), clamp(Math.round(g), 0, 255), clamp(Math.round(b), 0, 255));
       }
     }
   }

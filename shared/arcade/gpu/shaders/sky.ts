@@ -69,9 +69,7 @@ layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
 
 float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+  return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
 void main() {
@@ -102,21 +100,36 @@ void main() {
   if (topLuma < 58.0 && yTop < uHorY * 0.85) {
     vec2 cell = floor(gl_FragCoord.xy * 0.5);
     float r = hash21(cell);
-    if (r > 0.9945) {
+    if (r > 0.9935) {
       float tw = 0.55 + 0.45 * sin(uTime * 2.4 + r * 628.0);
       float fade = (1.0 - yTop / (uHorY * 0.85)) * clamp((58.0 - topLuma) / 38.0, 0.0, 1.0);
       col += vec3(195.0, 215.0, 255.0) * (tw * fade * 0.65);
     }
   }
   float sunLuma = dot(uSunCol, vec3(0.299, 0.587, 0.114));
+  float nx0 = (gl_FragCoord.x - uW * 0.5) / uFocal;
+  float ny0 = (gl_FragCoord.y - uH * 0.5) / uFocal;
+  vec3 ray0 = normalize(uFwd + uRight * nx0 + uUp * ny0);
+  float sd0 = max(dot(ray0, uSunDir), 0.0);
   if (sunLuma > 0.08 && uFocal > 1.0) {
-    float nx = (gl_FragCoord.x - uW * 0.5) / uFocal;
-    float ny = (gl_FragCoord.y - uH * 0.5) / uFocal;
-    vec3 ray = normalize(uFwd + uRight * nx + uUp * ny);
-    float sd = max(dot(ray, uSunDir), 0.0);
-    float halo = pow(sd, 12.0) * 0.35 + pow(sd, 96.0) * 0.85;
+    float halo = pow(sd0, 12.0) * 0.35 + pow(sd0, 96.0) * 0.85;
     col += uSunCol * (halo * 90.0);
-    glow += uSunCol * (pow(sd, 48.0) * 0.45);
+    glow += uSunCol * (pow(sd0, 48.0) * 0.45);
+  }
+
+  // Bright-body disc: the sun by day, the moon by night (one handoff slot).
+  float moonK = clamp((0.3 - sunLuma) / 0.2, 0.0, 1.0);
+  float cosR = mix(0.99939, 0.99896, moonK);
+  if (sd0 > cosR) {
+    vec3 disc = mix(vec3(255.0, 252.0, 240.0), vec3(232.0, 238.0, 248.0), moonK);
+    if (moonK > 0.01) {
+      float mr = hash21(floor(gl_FragCoord.xy * 0.25) + 7.0);
+      if (mr > 0.55) disc *= 0.86;
+    }
+    float limbU = clamp((sd0 - cosR) / max(1.0 - cosR, 0.0001), 0.0, 1.0);
+    float limb = limbU * limbU * (3.0 - 2.0 * limbU);
+    col = mix(col, disc, limb);
+    glow += disc * (limb * (0.9 - moonK * 0.45));
   }
 
   vec3 c = clamp(floor(col + 0.5), 0.0, 255.0);

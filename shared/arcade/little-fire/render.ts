@@ -1470,6 +1470,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const focusX = dfCam.x;
     const focusY = dfCam.y;
     const focusZ = dfCam.z;
+    // Sun by day, moon by night (+ stars): painted into the cleared sky on
+    // the CPU path; the GPU sky shader computes the same bodies itself.
+    const bodySun = rigSun(day, s.cycleTick / CYCLE_FRAMES);
+    fb.paintSkyBodies(cam, {
+      dirX: bodySun.dirX,
+      dirY: bodySun.dirY,
+      dirZ: bodySun.dirZ,
+      r: bodySun.r,
+      g: bodySun.g,
+      b: bodySun.b,
+      darkness: clamp((0.45 - day) / 0.35, 0, 1),
+      time: s.t / 60,
+      horFrac: 0.35,
+    });
     this.stepWeather(cam);
     this.stepFlashes();
     this.stepWakeAndPrints();
