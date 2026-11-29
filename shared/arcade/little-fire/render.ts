@@ -51,7 +51,7 @@ import {
   type HeroClass,
   type NpcRole,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, type BridgeSpec, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, bridgeBounds, type BridgeSpec, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -625,20 +625,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       pB = b;
     }
 
-    // Bridges: walkable deck rect (blue) + railed span between the posts (pink).
+    // Blue marks the open mouths, pink traces the swept rails along the arch.
     for (const b of s.bridges) {
-      const c = Math.cos(-b.yaw), sn = Math.sin(-b.yaw);
-      const z = s.surfaceZ(b.x, b.y) + 14;
-      const corner = (lx: number, ly: number) => pt(b.x + lx * c + ly * sn, b.y - lx * sn + ly * c, z);
-      const rect = (hw: number, hl: number, color: string) => {
-        const p1 = corner(-hw, -hl), p2 = corner(hw, -hl), p3 = corner(hw, hl), p4 = corner(-hw, hl);
-        if (p1 && p2) this.line(p1.x, p1.y, p2.x, p2.y, color);
-        if (p2 && p3) this.line(p2.x, p2.y, p3.x, p3.y, color);
-        if (p3 && p4) this.line(p3.x, p3.y, p4.x, p4.y, color);
-        if (p4 && p1) this.line(p4.x, p4.y, p1.x, p1.y, color);
+      const c = Math.cos(b.yaw), sn = Math.sin(b.yaw);
+      const { halfW, halfLen, railLen } = bridgeBounds(b);
+      const point = (lx: number, ly: number) => {
+        const x = b.x + lx * c - ly * sn, y = b.y + lx * sn + ly * c;
+        return pt(x, y, s.surfaceZ(x, y) + 0.5);
       };
-      rect(b.halfW + 3, b.halfLen + 4, "#8fb8ff");
-      rect(b.halfW - 1.4, b.halfLen - 3, "#ff5e8a");
+      for (const side of [-1, 1]) {
+        const mouthL = point(-halfW, side * halfLen), mouthR = point(halfW, side * halfLen);
+        if (mouthL && mouthR) this.line(mouthL.x, mouthL.y, mouthR.x, mouthR.y, "#8fb8ff");
+        const x = side * halfW;
+        let prev = point(x, -railLen);
+        for (let step = 1; step <= 8; step++) {
+          const next = point(x, railLen * (step / 4 - 1));
+          if (prev && next) this.line(prev.x, prev.y, next.x, next.y, "#ff5e8a");
+          prev = next;
+        }
+      }
     }
 
     const gz = (x: number, y: number) => this.heightAt(x, y) + 3;

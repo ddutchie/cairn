@@ -370,6 +370,27 @@ export interface BridgeSpec {
   accent: string;
 }
 
+/** Walkable center corridor, with room between a character's feet and the rail. */
+export function bridgeBounds(bridge: BridgeSpec) {
+  return { halfW: bridge.halfW - 3.5, halfLen: bridge.halfLen, railLen: bridge.halfLen - 2 };
+}
+
+function bridgeRailHit(b: BridgeSpec, px: number, py: number, nx: number, ny: number): boolean {
+  const c = Math.cos(b.yaw), s = Math.sin(b.yaw);
+  const ax = (px - b.x) * c + (py - b.y) * s;
+  const ay = (py - b.y) * c - (px - b.x) * s;
+  const bx = (nx - b.x) * c + (ny - b.y) * s;
+  const by = (ny - b.y) * c - (nx - b.x) * s;
+  const { halfW, railLen } = bridgeBounds(b);
+  const crossesSide = (side: number) => {
+    if ((ax * side <= halfW) === (bx * side <= halfW)) return false;
+    const edge = halfW * side;
+    const t = (edge - ax) / (bx - ax);
+    return Math.abs(ay + (by - ay) * t) <= railLen;
+  };
+  return crossesSide(-1) || crossesSide(1);
+}
+
 export interface TorchWard {
   id: number;
   x: number;
@@ -664,7 +685,8 @@ export class LittleFireSim {
       const c = Math.cos(-b.yaw), s = Math.sin(-b.yaw);
       const lx = dx * c - dy * s;
       const ly = dx * s + dy * c;
-      if (Math.abs(lx) <= b.halfW + 3 && Math.abs(ly) <= b.halfLen + 4) {
+      const { halfW, halfLen } = bridgeBounds(b);
+      if (Math.abs(lx) <= halfW && Math.abs(ly) <= halfLen) {
         const u = clamp(ly / b.halfLen, -1, 1);
         const arch = Math.max(0, 1 - u * u) * b.archH;
         return { onBridge: true, z: 2.5 + arch, bridge: b };
@@ -681,45 +703,34 @@ export class LittleFireSim {
     return !this.bridgeDeckAt(x, y).onBridge;
   }
 
-  /**
-   * True if the step from (px,py) to (nx,ny) cuts through a bridge's side rail:
-   * entering or leaving the railed span anywhere but through the two short ends.
-   * The rail span matches the visual posts + handrails (|lx| <= halfW-1.4,
-   * |ly| <= halfLen-3); the open mouth strips beyond the last posts stay free.
-   * Both endpoints inside (walking along the deck) or both outside are always
-   * fine; exact corner grazes count as the end and are allowed. Flyers skip this.
-   */
+  /** A swept step hits either rail even when both endpoints sit outside the deck. */
   crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean {
-    if (px === nx && py === ny) return false;
-    for (const b of this.bridges) {
-      const c = Math.cos(-b.yaw), s = Math.sin(-b.yaw);
-      const alx = (px - b.x) * c - (py - b.y) * s;
-      const aly = (px - b.x) * s + (py - b.y) * c;
-      const dlx = (nx - b.x) * c - (ny - b.y) * s;
-      const dly = (nx - b.x) * s + (ny - b.y) * c;
-      const rw = b.halfW - 1.4, rl = b.halfLen - 3;
-      const inA = Math.abs(alx) <= rw && Math.abs(aly) <= rl;
-      const inD = Math.abs(dlx) <= rw && Math.abs(dly) <= rl;
-      if (inA === inD) continue;
-      // Endpoints straddle the railed span: find which boundary is pierced
-      // first coming from the outside point (side rail blocks, end allows).
-      const ox = inA ? dlx : alx, oy = inA ? dly : aly;
-      const ix = inA ? alx : dlx, iy = inA ? aly : dly;
-      let tSide = Infinity, tEnd = Infinity;
-      if (ox !== ix) {
-        const edge = ox > 0 ? rw : -rw;
-        const t = (edge - ox) / (ix - ox);
-        if (t >= 0 && t <= 1 && Math.abs(oy + (iy - oy) * t) <= rl) tSide = t;
-      }
-      if (oy !== iy) {
-        const edge = oy > 0 ? rl : -rl;
-        const t = (edge - oy) / (iy - oy);
-        if (t >= 0 && t <= 1 && Math.abs(ox + (ix - ox) * t) <= rw) tEnd = t;
-      }
-      if (!isFinite(tSide) && !isFinite(tEnd)) continue;
-      if (tSide < tEnd) return true;
+    return this.bridges.some(b => bridgeRailHit(b, px, py, nx, ny));
+  }
+
+  /** A held drag into a bank-side rail can slide around the open end. */
+  private slideAroundBridgeMouth(x: number, y: number, dx: number, dy: number): { x: number; y: number } | null {
+    const stride = Math.hypot(dx, dy);
+    for (const bridge of this.bridges) {
+      const c = Math.cos(bridge.yaw), s = Math.sin(bridge.yaw);
+      const lx = (x - bridge.x) * c + (y - bridge.y) * s;
+      const ly = (y - bridge.y) * c - (x - bridge.x) * s;
+      const { halfW, railLen } = bridgeBounds(bridge);
+      if (Math.abs(lx) <= halfW || Math.abs(lx) > halfW + 8 ||
+          Math.abs(ly) < railLen - 16 || Math.abs(ly) > railLen + 3) continue;
+      const towardDeck = (dx * c + dy * s) * -Math.sign(lx);
+      if (towardDeck <= stride * 0.2) continue;
+
+      // Clear the last rail post first, then slide inward along the dry mouth.
+      const endY = Math.sign(ly) * (railLen + 1.25);
+      const along = Math.abs(ly) < Math.abs(endY);
+      const sx = along ? lx : lx - Math.sign(lx) * towardDeck;
+      const sy = along ? ly + clamp(endY - ly, -stride, stride) : ly;
+      const nx = bridge.x + sx * c - sy * s;
+      const ny = bridge.y + sx * s + sy * c;
+      if (this.canWalkTo(nx, ny) && !bridgeRailHit(bridge, x, y, nx, ny)) return { x: nx, y: ny };
     }
-    return false;
+    return null;
   }
 
   /** Nearest point to (x,y) within r that isn't blocked (spiral search); null if none. */
@@ -735,33 +746,59 @@ export class LittleFireSim {
     return null;
   }
 
-  /**
-   * Route tap-to-walk through a bridge mouth when the straight path crosses
-   * the river or would cut a bridge rail — otherwise the hero strands on the rail.
-   */
-  routeMoveTarget(px: number, py: number, tx: number, ty: number): { x: number; y: number } {
-    const ryP = this.riverCenterY(px), ryT = this.riverCenterY(tx);
-    const across = (py > ryP + 10 && ty < ryT - 10) || (py < ryP - 10 && ty > ryT + 10);
-    if (!across && !this.crossesBridgeRail(px, py, tx, ty)) return { x: tx, y: ty };
-    let nearB = this.bridges[0];
-    let bd = Infinity;
-    for (const b of this.bridges) {
-      const d = Math.hypot(px - b.x, py - b.y);
-      if (d < bd) {
-        bd = d;
-        nearB = b;
+  /** Route a ground mover through the bridge mouths before it turns toward its target. */
+  private bridgeWaypoint(px: number, py: number, tx: number, ty: number, enemy: boolean): { x: number; y: number } | null {
+    const sourceSide = Math.sign(py - this.riverCenterY(px));
+    const targetSide = Math.sign(ty - this.riverCenterY(tx));
+    const sourceDeck = this.bridgeDeckAt(px, py).bridge;
+    const targetDeck = this.bridgeDeckAt(tx, ty).bridge;
+    if (sourceDeck && sourceDeck === targetDeck) return null;
+
+    const crossing = sourceSide !== targetSide;
+    const railBridge = crossing || sourceDeck || targetDeck ? undefined
+      : this.bridges.find(b => bridgeRailHit(b, px, py, tx, ty));
+    if (!crossing && !sourceDeck && !targetDeck && !railBridge) return null;
+
+    let bridge = sourceDeck ?? targetDeck ?? railBridge;
+    if (!bridge) {
+      let best = Infinity;
+      for (const b of this.bridges) {
+        const distance = Math.hypot(px - b.x, py - b.y) + Math.hypot(tx - b.x, ty - b.y);
+        if (distance < best) {
+          bridge = b;
+          best = distance;
+        }
       }
     }
-    if (!nearB) return { x: tx, y: ty };
-    const crossDir = ty > ryT ? 1 : -1;
-    const exit = { x: nearB.x, y: nearB.y + crossDir * (nearB.halfLen + 10) };
-    const entry = { x: nearB.x, y: nearB.y - crossDir * (nearB.halfLen + 6) };
-    if ((py - exit.y) * crossDir >= 0) return { x: tx, y: ty };
-    const aligned = Math.abs(px - nearB.x) <= nearB.halfW - 3;
-    const beforeEntry = (py - entry.y) * crossDir < 0;
-    const wp = !aligned && beforeEntry ? entry : exit;
-    const open = this.nearestOpen(wp.x, wp.y, 26, (x, y) => !this.canWalkTo(x, y));
-    return open ?? { x: tx, y: ty };
+    if (!bridge) return null;
+
+    const { halfW, halfLen } = bridgeBounds(bridge);
+    const c = Math.cos(bridge.yaw), s = Math.sin(bridge.yaw);
+    const lx = (px - bridge.x) * c + (py - bridge.y) * s;
+    const ly = (py - bridge.y) * c - (px - bridge.x) * s;
+    const side = Math.sign(ly) || sourceSide || 1;
+    const exitSide = Math.sign((ty - bridge.y) * c - (tx - bridge.x) * s) || targetSide || -side;
+    const mouth = halfLen + 9;
+    if (railBridge && Math.abs(ly) >= mouth - 2) return null;
+
+    const align = !sourceDeck && Math.abs(lx) > halfW - 3;
+    if (!align && targetDeck) return null;
+    const bank = align || railBridge ? side : exitSide;
+    const wx = bridge.x - s * mouth * bank;
+    const wy = bridge.y + c * mouth * bank;
+    const blocked = (x: number, y: number) => {
+      // Keep a blocked-mouth adjustment on the same bank and clear of rails.
+      const localX = (x - bridge.x) * c + (y - bridge.y) * s;
+      const localY = (y - bridge.y) * c - (x - bridge.x) * s;
+      return Math.abs(localX) > halfW - 3 || localY * bank < halfLen + 3 ||
+        (enemy ? this.isEnemyBlocked(x, y) : !this.canWalkTo(x, y));
+    };
+    const point = this.nearestOpen(wx, wy, 24, blocked);
+    return point && Math.hypot(px - point.x, py - point.y) > 2 ? point : null;
+  }
+
+  routeMoveTarget(px: number, py: number, tx: number, ty: number): { x: number; y: number } {
+    return this.bridgeWaypoint(px, py, tx, ty, false) ?? { x: tx, y: ty };
   }
 
   /** True if (x, y) is along one of the dirt paths connecting the camp, bridges, and NPC fires. */
@@ -2540,7 +2577,7 @@ export class LittleFireSim {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
       const nx = clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
       const ny = clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
-      if (e.flying || !this.isEnemyBlocked(nx, ny)) {
+      if (e.flying || (!this.isEnemyBlocked(nx, ny) && !this.crossesBridgeRail(e.x, e.y, nx, ny))) {
         e.x = nx;
         e.y = ny;
       } else if (!this.isEnemyBlocked(nx, e.y) && !this.crossesBridgeRail(e.x, e.y, nx, e.y)) {
@@ -3431,6 +3468,7 @@ export class LittleFireSim {
     if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) my += 1;
     if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) my -= 1;
 
+    let dragging = false;
     if (mx === 0 && my === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
       const dx = this.dragCurrent.x - this.dragOrigin.x;
       const dy = -(this.dragCurrent.y - this.dragOrigin.y);
@@ -3439,13 +3477,14 @@ export class LittleFireSim {
         const k = Math.min(1, l / 28);
         mx = (dx / l) * k;
         my = (dy / l) * k;
+        dragging = true;
       }
     } else if (mx === 0 && my === 0 && this.moveTarget) {
-      const routed = this.routeMoveTarget(h.x, h.y, this.moveTarget.x, this.moveTarget.y);
+      const routed = this.bridgeWaypoint(h.x, h.y, this.moveTarget.x, this.moveTarget.y, false) ?? this.moveTarget;
       const dx = routed.x - h.x;
       const dy = routed.y - h.y;
       const d = Math.hypot(dx, dy);
-      if (d < 6) {
+      if (d < (routed === this.moveTarget ? 6 : 2)) {
         this.moveTarget = null;
       } else {
         mx = dx / d;
@@ -3466,12 +3505,18 @@ export class LittleFireSim {
       if (this.canWalkTo(nx, ny) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
         h.x = nx;
         h.y = ny;
-      } else if (this.canWalkTo(nx, h.y) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
-        h.x = nx;
-      } else if (this.canWalkTo(h.x, ny) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
-        h.y = ny;
       } else {
-        this.moveTarget = null;
+        const aroundMouth = dragging ? this.slideAroundBridgeMouth(h.x, h.y, nx - h.x, ny - h.y) : null;
+        if (aroundMouth) {
+          h.x = aroundMouth.x;
+          h.y = aroundMouth.y;
+        } else if (this.canWalkTo(nx, h.y) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
+          h.x = nx;
+        } else if (this.canWalkTo(h.x, ny) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
+          h.y = ny;
+        } else {
+          this.moveTarget = null;
+        }
       }
 
       h.yaw = Math.atan2(mx, my);
@@ -4367,48 +4412,10 @@ export class LittleFireSim {
       let tx = targetHero ? this.hero.x : this.fire.x;
       let ty = targetHero ? this.hero.y : this.fire.y;
 
-      // ── River & Bridge Routing (evaluate river Y at each point's own X; clear the far bank before turning) ──
-      let routingBridge = false;
-      const ryEnemy = this.riverCenterY(e.x);
-      const ryTarget = this.riverCenterY(tx);
-      const acrossRiver = (e.y > ryEnemy + 10 && ty < ryTarget - 10) || (e.y < ryEnemy - 10 && ty > ryTarget + 10);
-      const onDeck = this.bridgeDeckAt(e.x, e.y).onBridge;
-      if (acrossRiver || onDeck) {
-        let nearB = this.bridges[0];
-        let bd = Infinity;
-        for (const b of this.bridges) {
-          const d = Math.hypot(e.x - b.x, e.y - b.y);
-          if (d < bd) {
-            bd = d;
-            nearB = b;
-          }
-        }
-        if (nearB) {
-          const crossDir = ty > ryTarget ? 1 : -1;
-          const exitY = nearB.y + crossDir * (nearB.halfLen + 10);
-          const entryY = nearB.y - crossDir * (nearB.halfLen + 6);
-          const pastExit = (e.y - exitY) * crossDir >= 0;
-          if (!pastExit) {
-            routingBridge = true;
-            // A stalled foe stops sidling at the mouth and commits straight
-            // through the deck center instead of pacing the bank.
-            const stalled = (e.stuckTicks ?? 0) >= 12;
-            if (stalled) e.steerTimer = 0;
-            const alignedX = Math.abs(e.x - nearB.x) <= nearB.halfW - 3;
-            const beforeEntry = (e.y - entryY) * crossDir < 0;
-            tx = nearB.x;
-            ty = !alignedX && beforeEntry && !stalled ? entryY : exitY;
-            // Mouths must be standable: nudge a blocked waypoint (rock/tree at
-            // the bridge mouth) to the nearest open ground.
-            if (this.isEnemyBlocked(tx, ty)) {
-              const alt = this.nearestOpen(tx, ty, 26, (x, y) => this.isEnemyBlocked(x, y));
-              if (alt) {
-                tx = alt.x;
-                ty = alt.y;
-              }
-            }
-          }
-        }
+      const waypoint = this.bridgeWaypoint(e.x, e.y, tx, ty, true);
+      if (waypoint) {
+        tx = waypoint.x;
+        ty = waypoint.y;
       }
 
       const dx = tx - e.x, dy = ty - e.y;
@@ -4423,24 +4430,26 @@ export class LittleFireSim {
         if ((e.chargeTimer ?? 0) > 0) moveSpeed *= 1.7;
       }
 
-      if (dist > 18) {
+      // Bridge mouths are transit points, so keep moving past melee range.
+      if (dist > (waypoint ? 1 : 18)) {
+        if (waypoint) moveSpeed = Math.min(moveSpeed, dist);
         const prevX = e.x, prevY = e.y;
         let baseAng = Math.atan2(dy, dx);
         // Imp flanking weave so packs wrap around the camp instead of lining up single-file
-        if (e.kind === "imp" && !routingBridge && dist > 52) {
+        if (e.kind === "imp" && !waypoint && dist > 52) {
           baseAng += (e.flankSign ?? 1) * 0.42;
         }
         const ux = Math.cos(baseAng), uy = Math.sin(baseAng);
         const nx = e.x + ux * moveSpeed;
         const ny = e.y + uy * moveSpeed;
-        const lookDist = Math.min(dist - 12, Math.max(moveSpeed * 2, 10));
+        const lookDist = Math.min(dist - (waypoint ? 1 : 12), Math.max(moveSpeed * 2, 10));
         const directBlocked =
           this.isEnemyBlocked(nx, ny) ||
           (lookDist > moveSpeed && this.isEnemyBlocked(e.x + ux * lookDist, e.y + uy * lookDist));
 
         if (e.steerTimer && e.steerTimer > 0) {
           e.steerTimer--;
-          if (!directBlocked && !this.isEnemyBlocked(e.x + ux * 16, e.y + uy * 16)) {
+          if (!directBlocked && (waypoint || !this.isEnemyBlocked(e.x + ux * 16, e.y + uy * 16))) {
             e.steerTimer = 0;
           }
         }

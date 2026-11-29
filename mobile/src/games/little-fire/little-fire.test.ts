@@ -5,7 +5,7 @@ import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/pain
 import { dropHop, fireLightAtten, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { Autopilot, playNight } from "@cairn/shared/arcade/little-fire/autopilot";
 import { buildFirePitMesh, type HeroClass } from "@cairn/shared/arcade/little-fire/models";
-import { CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES } from "@cairn/shared/arcade/little-fire/sim";
+import { bridgeBounds, CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES, type BridgeSpec } from "@cairn/shared/arcade/little-fire/sim";
 
 function makeNoopBackend() {
   let snapshots = 0;
@@ -146,16 +146,28 @@ describe("LittleFireSim", () => {
       crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean;
       canWalkTo(x: number, y: number): boolean;
       isEnemyBlocked(x: number, y: number): boolean;
-      bridgeDeckAt(x: number, y: number): { onBridge: boolean };
+      bridgeDeckAt(x: number, y: number): { onBridge: boolean; bridge?: BridgeSpec };
       nearestOpen(x: number, y: number, r: number, blocked: (x: number, y: number) => boolean): { x: number; y: number } | null;
       spawnWaveEnemy(kind?: string): { x: number; y: number };
     };
     const b = sim.bridges[0];
     expect(b.yaw).toBe(0);
-    const _hw = b.halfW + 3, hl = b.halfLen + 4;
+    const { halfW: hw, halfLen: hl } = bridgeBounds(b);
 
     // Pure geometry: side cuts blocked, end entries and deck strolls allowed.
     expect(internal.crossesBridgeRail(b.x - 30, b.y, b.x, b.y)).toBe(true);
+    expect(internal.crossesBridgeRail(b.x - 30, b.y, b.x + 30, b.y)).toBe(true);
+    expect(internal.bridgeDeckAt(b.x + hw + 1, b.y).onBridge).toBe(false);
+    expect(internal.canWalkTo(b.x + b.halfW, b.y)).toBe(false);
+
+    // An approach along the outside cannot gain the bridge's water exemption.
+    sim.hero.x = b.x + b.halfW;
+    sim.hero.y = b.y + hl + 20;
+    sim.setKey("ArrowDown", true);
+    for (let i = 0; i < 85; i++) sim.step();
+    sim.setKey("ArrowDown", false);
+    expect(sim.hero.y).toBeGreaterThan(b.y);
+    expect(internal.bridgeDeckAt(sim.hero.x, sim.hero.y).onBridge).toBe(false);
     expect(internal.crossesBridgeRail(b.x, b.y - 60, b.x, b.y)).toBe(false);
     expect(internal.crossesBridgeRail(b.x, b.y, b.x + 5, b.y)).toBe(false);
     expect(internal.crossesBridgeRail(b.x - 30, b.y + 60, b.x - 40, b.y + 70)).toBe(false);
@@ -200,22 +212,61 @@ describe("LittleFireSim", () => {
     sim2.startGame("melee");
     const internal2 = sim2 as unknown as typeof internal;
     const br = sim2.bridges[0];
-    const hl2 = br.halfLen + 4;
     const foe = internal2.spawnWaveEnemy("brute");
     foe.x = br.x + 12;
     foe.y = br.y + sim2.riverSide * (br.halfLen + 90);
+    // Keep the hero away so the brute keeps the fire as its target.
+    sim2.hero.x = 900;
+    sim2.hero.y = 900;
     let fprev = { x: foe.x, y: foe.y };
+    let crossed = false;
     for (let i = 0; i < 600; i++) {
       sim2.fire.fuel = sim2.fire.maxFuel;
       sim2.hero.hp = sim2.hero.maxHp;
       sim2.step();
       const fcur = { x: foe.x, y: foe.y };
       const wasOn = internal2.bridgeDeckAt(fprev.x, fprev.y).onBridge;
-      const nowOn = internal2.bridgeDeckAt(fcur.x, fcur.y).onBridge;
-      if (!wasOn && nowOn) expect(Math.abs(fprev.y - br.y)).toBeGreaterThanOrEqual(hl2);
+      const onBridge = internal2.bridgeDeckAt(fcur.x, fcur.y).bridge;
+      if (!wasOn && onBridge) {
+        crossed = true;
+        expect(Math.abs(fprev.y - onBridge.y)).toBeGreaterThanOrEqual(bridgeBounds(onBridge).halfLen);
+      }
       fprev = fcur;
     }
+    expect(crossed).toBe(true);
     expect((foe.y - sim2.riverCenterY(foe.x)) * sim2.riverSide).toBeLessThan(0);
+    // Clearing the centerline is insufficient: the foe must finish the exit
+    // waypoint and reach the camp, instead of stopping near our bridge mouth.
+    expect(Math.hypot(foe.x - sim2.fire.x, foe.y - sim2.fire.y)).toBeLessThan(40);
+  });
+
+  it("slides a held drag around the near rail end and onto the bridge", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("magic");
+    const b = sim.bridges[0];
+    const { halfW, railLen } = bridgeBounds(b);
+    sim.hero.x = b.x - halfW - 7;
+    sim.hero.y = b.y - railLen + 4;
+    expect(sim.canWalkTo(sim.hero.x, sim.hero.y)).toBe(true);
+
+    sim.down(102, 118);
+    sim.move(135, 109);
+    let entered = false;
+    for (let i = 0; i < 30; i++) {
+      const { x, y } = sim.hero;
+      sim.step();
+      expect(sim.crossesBridgeRail(x, y, sim.hero.x, sim.hero.y)).toBe(false);
+      if (sim.bridgeDeckAt(sim.hero.x, sim.hero.y).bridge === b) {
+        entered = true;
+        break;
+      }
+    }
+    expect(entered).toBe(true);
+
+    sim.move(102, 83);
+    for (let i = 0; i < 48; i++) sim.step();
+    sim.up();
+    expect(sim.hero.y).toBeGreaterThan(b.y + b.halfLen);
   });
 
   it("orbits the death cam around what ended the run, and retries only from the button", () => {
