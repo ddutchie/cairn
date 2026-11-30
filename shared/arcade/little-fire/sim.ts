@@ -25,6 +25,7 @@ import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
 import { nextAmbientCall } from "./soundscape";
+import { babblePlan, type BabbleStep, type Utterance, type VoiceName } from "../pixel/voices";
 import { inRect, tickerDuration } from "../pixel/ui";
 import type { LittleFireCue } from "../pixel/sound";
 import { isReflectiveImpact, type AcousticEcho, type AcousticProbe, type AcousticReflection, type AcousticSpace } from "../pixel/acoustics";
@@ -364,6 +365,8 @@ export interface Penguin {
   spotDist: number;
   cozyTimer: number;
   carryingEmber: boolean;
+  /** In the water last tick (for the splash as it slips in); unset until first stepped. */
+  wet?: boolean;
   waddlePhase: number;
   hopTimer: number;
   homeX: number;
@@ -1013,6 +1016,7 @@ export class LittleFireSim {
     this.cozyPenguinId = null;
     this.npcUnlock = null;
     this.npcTrade = null;
+    this.babbles = [];
     this.cozySavedHero = null;
     this.shockwaves = [];
     this.projectiles = [];
@@ -1790,6 +1794,7 @@ export class LittleFireSim {
     this.cozyPenguinId = null;
     this.npcUnlock = null;
     this.npcTrade = null;
+    this.babbles = [];
     this.cozySavedHero = null;
     this.taskCursor = 0;
     this.spawnTimer = 0;
@@ -1864,6 +1869,8 @@ export class LittleFireSim {
   /** Sound's own randomness, so the soundscape never shifts the seeded gameplay. */
   private soundRand = mulberry32(0x50da);
   private nextAmbientCallAt = 240;
+  /** Who is babbling right now (one line per speaker), and what is left to say. */
+  private babbles: { who: object; voice: VoiceName; at: { x: number; y: number }; plan: BabbleStep[]; next: number }[] = [];
   private nextEnemyCall = 0;
   private lastGateSound = -1;
   private chestSoundPlayed = false;
@@ -2078,6 +2085,7 @@ export class LittleFireSim {
     if (Math.hypot(p.x - this.fire.x, p.y - this.fire.y) > 68) return false;
     this.cozyMode = true;
     this.cozyPenguinId = p.id;
+    this.soundAt("penguin-noot", p);
     this.showMap = false;
     this.showSheet = false;
     this.keys.clear();
@@ -2391,6 +2399,38 @@ export class LittleFireSim {
     nomad.say = text;
     nomad.sayDuration = tickerDuration(text, 120, minFrames);
     nomad.sayTimer = nomad.sayDuration;
+    this.babble(nomad, "nomad", { x: nomad.x, y: nomad.y }, text);
+  }
+
+  /** A speaker voices a short utterance (a hum or a grunt) where they stand. */
+  private voice(voice: VoiceName, at: { x: number; y: number }, u: Utterance): void {
+    this.soundAt(`voice-${voice}-${u}`, at);
+  }
+
+  /** Start a speaker babbling `text` (replacing what they were saying); only within earshot. */
+  private babble(who: object, voice: VoiceName, at: { x: number; y: number }, text: string, delay = 0): void {
+    this.babbles = this.babbles.filter(b => b.who !== who);
+    if (Math.hypot(at.x - this.hero.x, at.y - this.hero.y) > 150) return;
+    this.babbles.push({ who, voice, at, plan: babblePlan(text), next: this.t + delay });
+  }
+
+  /** One syllable every 5–7 ticks, a longer gap between words. */
+  private stepBabble(): void {
+    for (let i = this.babbles.length - 1; i >= 0; i--) {
+      const b = this.babbles[i];
+      if (this.t < b.next) continue;
+      const step = b.plan.shift();
+      if (!step) {
+        this.babbles.splice(i, 1);
+        continue;
+      }
+      if (step === "pause") {
+        b.next = this.t + 4;
+        continue;
+      }
+      this.voice(b.voice, b.at, step);
+      b.next = this.t + 5 + Math.floor(this.soundRand() * 3);
+    }
   }
 
   /** Complete Bram's daily zero-upkeep outer-rim trade. */
@@ -2506,16 +2546,18 @@ export class LittleFireSim {
 
   private openNpcTrade(npc: WandererCamp): void {
     this.npcTrade = npc;
+    this.voice(npc.id, npc, "hum");
     this.keys.clear();
     this.moveTarget = null;
     this.cancel();
     this.events.push("panel");
   }
 
-  private setNpcSay(npc: WandererCamp, text: string, minFrames = 180): void {
+  private setNpcSay(npc: WandererCamp, text: string, minFrames = 180, delay = 0): void {
     npc.say = text;
     npc.sayDuration = tickerDuration(text, 120, minFrames);
     npc.sayTimer = npc.sayDuration;
+    this.babble(npc, npc.id, { x: npc.x, y: npc.y }, text, delay);
   }
 
   /** Spend wood on the specified camp action. */
@@ -2534,7 +2576,8 @@ export class LittleFireSim {
       this.campTopUps++;
       this.addScore(35);
       this.events.push("feed");
-      this.setNpcSay(npc, `GOOD TIMBER! THAT KEEPS LV${npc.level} BURNING BRIGHT.`, 180);
+      this.voice(npc.id, npc, "huh");
+      this.setNpcSay(npc, `GOOD TIMBER! THAT KEEPS LV${npc.level} BURNING BRIGHT.`, 180, 12);
       this.pops.push({
         text: `TOP UP +${Math.round(gain / npc.stackMax * 100)}%`,
         color: npc.accent,
@@ -2582,6 +2625,7 @@ export class LittleFireSim {
     });
     this.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
     if (showUnlock) {
+      this.voice(npc.id, npc, "huh");
       this.npcUnlock = { npc, reward };
       this.keys.clear();
       this.moveTarget = null;
@@ -3684,6 +3728,8 @@ export class LittleFireSim {
     if (this.bannerTimer > 0) this.bannerTimer--;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
+    // Speakers keep talking through the trade and upgrade close-ups, which hold the world still.
+    if (this.state === "play") this.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade) return;
     if (this.npcUnlock) {
@@ -3765,6 +3811,9 @@ export class LittleFireSim {
 
   /** Ambient campfire embers, fireflies, and cozy penguin hops during Cozy Mode (clock & combat paused). */
   private stepCozyAmbient(): void {
+    // The penguin beside you chirps and flaps now and then.
+    const buddy = this.penguins.find(q => q.id === this.cozyPenguinId);
+    if (buddy && this.soundRand() < 0.006) this.soundAt(this.soundRand() < 0.65 ? "penguin-chirp" : "penguin-flap", buddy);
     if (this.fire.lit && (this.t & 1) === 0) {
       this.particles.push({
         x: this.fire.x + (this.rand() - 0.5) * 7,
@@ -4683,6 +4732,7 @@ export class LittleFireSim {
 
     for (let i = this.penguins.length - 1; i >= 0; i--) {
       const p = this.penguins[i];
+      const waddleBefore = p.waddlePhase;
       if (p.hopTimer > 0) p.hopTimer--;
 
       const dHero = Math.hypot(this.hero.x - p.x, this.hero.y - p.y);
@@ -4700,6 +4750,7 @@ export class LittleFireSim {
         if (dist <= 5) {
           p.state = "cozy";
           p.hopTimer = 18;
+          this.soundAt("penguin-chirp", p);
           p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
         } else {
           const inWater = this.isWater(p.x, p.y);
@@ -4713,12 +4764,15 @@ export class LittleFireSim {
         p.cozyTimer--;
         if (dHero < 22 && p.hopTimer === 0 && (this.t & 31) === 0) {
           p.hopTimer = 18;
+          this.soundAt(this.soundRand() < 0.5 ? "penguin-chirp" : "penguin-flap", p);
         } else if (p.hopTimer === 0 && this.rand() < 0.004) {
           p.hopTimer = 16;
+          this.soundAt("penguin-chirp", p);
         }
         if (nearDanger || !this.fire.lit || this.fire.fuel < 15) {
           p.state = "leave";
           p.hopTimer = 16;
+          this.soundAt("penguin-noot", p);
           this.pops.push({ text: "NOOT!", color: "#c7e4ff", x: p.x, y: p.y, z: p.z + 18, life: 36 });
         } else if (p.cozyTimer <= 0) {
           p.state = "leave";
@@ -4727,6 +4781,7 @@ export class LittleFireSim {
             p.carryingEmber = true;
             p.hopTimer = 20;
             this.fire.fuel = Math.max(20, this.fire.fuel - 3);
+            this.soundAt("penguin-snicker", p);
             this.pops.push({ text: "EMBER THIEF!", color: "#ffb347", x: p.x, y: p.y, z: p.z + 20, life: 52 });
             this.spawnBurst(p.x, p.y, p.z + 10, "#ffb347", 6);
           }
@@ -4741,6 +4796,7 @@ export class LittleFireSim {
             this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 3);
             this.addScore(25);
             this.events.push("ember-reclaim");
+            this.soundAt("penguin-noot", p);
             this.pops.push({ text: "NOOT! +3 FIRE", color: "#fff2a0", x: p.x, y: p.y, z: p.z + 20, life: 50 });
             this.spawnBurst(p.x, p.y, p.z + 10, "#fff2a0", 8);
           } else if (!this.calm && (this.t & 7) === 0) {
@@ -4773,7 +4829,14 @@ export class LittleFireSim {
         p.waddlePhase += inWater ? 0.18 : 0.28;
       }
 
-      p.z = this.isWater(p.x, p.y) ? -2.2 : this.surfaceZ(p.x, p.y);
+      const wet = this.isWater(p.x, p.y);
+      p.z = wet ? -2.2 : this.surfaceZ(p.x, p.y);
+      if (wet && p.wet === false) this.soundAt("penguin-splash", p);
+      p.wet = wet;
+      // Little flipper-feet pats for penguins waddling close by.
+      if (!wet && p.state !== "cozy" && dHero < 70 && Math.floor(p.waddlePhase / Math.PI) !== Math.floor(waddleBefore / Math.PI)) {
+        this.soundAt("penguin-pat", p);
+      }
     }
   }
 

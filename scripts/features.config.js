@@ -328,8 +328,8 @@ const FEATURES = [
     highlights: [
       "Rooms: open air, ruins, caves, crypt halls and the boss chamber each have their own reverb.",
       "World: river, rain, crickets, birds, owls, thunder, and falling stones underground.",
+      "Voices: wanderers babble their lines and penguins noot, chirp and splash.",
       "Cues: dusk, nightfall, war drums, the boss and dawn; a heartbeat at low health and a sputtering fire.",
-      "Volumes: separate Effects and Background volume in Visual effects.",
     ],
   },
 ];

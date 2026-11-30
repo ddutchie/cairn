@@ -173,6 +173,45 @@ describe("LittleFireSim", () => {
     expect(sim.events).not.toContain("log");
   });
 
+  it("has wanderers hum, grunt and babble their lines, and penguins noot", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    const npc = sim.npcs[0];
+    sim.hero.x = npc.x + 12;
+    sim.hero.y = npc.y;
+    const heard: string[] = [];
+    const listen = (ticks: number) => {
+      for (let i = 0; i < ticks; i++) {
+        sim.step();
+        heard.push(...sim.soundCues.map(cue => cue.event));
+        sim.soundCues.length = 0;
+      }
+    };
+    listen(30);
+    // Walking up to a camp, the wanderer greets you in their own voice.
+    expect(heard.some(e => e.startsWith(`voice-${npc.id}-`) && !e.endsWith("hum") && !e.endsWith("huh"))).toBe(true);
+    // Their babble keeps going while the trade close-up holds the world still.
+    (sim as unknown as { openNpcTrade(n: typeof npc): void }).openNpcTrade(npc);
+    expect(sim.soundCues.map(cue => cue.event)).toContain(`voice-${npc.id}-hum`);
+    (sim as unknown as { setNpcSay(n: typeof npc, text: string): void }).setNpcSay(npc, "GOOD TIMBER FOR THE HEARTH");
+    heard.length = 0;
+    listen(60);
+    expect(heard.filter(e => e.startsWith(`voice-${npc.id}-`)).length).toBeGreaterThanOrEqual(4);
+
+    // A penguin by the fire noots when danger sends it off.
+    sim.npcTrade = null;
+    const peng = { id: 99, x: sim.fire.x + 8, y: sim.fire.y, z: 0, yaw: 0, state: "cozy" as const, spotAngle: 0, spotDist: 8,
+      cozyTimer: 500, carryingEmber: false, waddlePhase: 0, hopTimer: 0, homeX: 200, homeY: 200 };
+    sim.penguins = [peng];
+    sim.hero.x = sim.fire.x - 20;
+    sim.hero.y = sim.fire.y;
+    const foe = sim.spawnBoss();
+    Object.assign(foe, { x: peng.x + 10, y: peng.y });
+    heard.length = 0;
+    listen(2);
+    expect(heard).toContain("penguin-noot");
+  });
+
   it("schedules distant calls around the hero", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     sim.startGame("range");

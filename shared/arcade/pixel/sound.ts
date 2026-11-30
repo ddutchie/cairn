@@ -1,5 +1,6 @@
 import { muffleCutoff, SPACES, type AcousticReflection, type AcousticSpace } from "./acoustics";
 import { lowpassPcm, RATE, renderPcm, reverbPcm, type Tone } from "./synth";
+import { voiceSounds, type VoiceCue } from "./voices";
 
 export { RATE, type Tone };
 
@@ -160,6 +161,16 @@ const LITTLE_FIRE_CUES = {
     shape("noise", 3000, 0.2, 0.25, 0.25, undefined, { filter: "band", q: 2 }),
     shape("sawtooth", 110, 0.7, 0.2, 0.05, 55, { filter: "low", cut: 600 }),
   ],
+  // Campfire penguins.
+  "penguin-noot": [
+    shape("sawtooth", 520, 0.11, 0.26, 0, 610, { a: 0.01, filter: "band", cut: 1100, q: 3, vib: 0.03, vibHz: 18 }),
+    shape("sawtooth", 600, 0.16, 0.28, 0.12, 470, { a: 0.01, filter: "band", cut: 1000, q: 3, vib: 0.03, vibHz: 18 }),
+  ],
+  "penguin-chirp": [shape("triangle", 900, 0.09, 0.16, 0, 1250, { a: 0.01, vib: 0.04, vibHz: 22 }), shape("triangle", 1100, 0.07, 0.12, 0.1, 1400, { a: 0.01 })],
+  "penguin-snicker": [0, 0.07, 0.14].map((at, i) => shape("sawtooth", 760 - i * 70, 0.05, 0.16, at, 640 - i * 70, { filter: "band", cut: 1300, q: 3, a: 0.005 })),
+  "penguin-pat": [shape("noise", 1300, 0.03, 0.07, 0, 700, { filter: "band", q: 1.2, a: 0.002 })],
+  "penguin-flap": [0, 0.05, 0.1].map((at) => shape("noise", 900, 0.035, 0.12, at, undefined, { filter: "band", q: 1.5, a: 0.003 })),
+  "penguin-splash": [tone("noise", 2600, 0.2, 0.24, 0, 600), shape("sine", 340, 0.12, 0.12, 0.05, 820, { a: 0.005 })],
   // Distant one-offs (little-fire/soundscape.ts): quiet, and placed in the world.
   "amb-bird-chirp": [shape("sine", 3200, 0.06, 0.12, 0, 4300, { a: 0.008 }), shape("sine", 3450, 0.05, 0.1, 0.09, 4600, { a: 0.006 })],
   "amb-bird-trill": [shape("sine", 2850, 0.34, 0.1, 0, 2950, { a: 0.02, hold: 0.2, vib: 0.07, vibHz: 27 }), shape("sine", 3650, 0.12, 0.09, 0.38, 3200, { a: 0.01 })],
@@ -197,7 +208,7 @@ const LITTLE_FIRE_CUES = {
 };
 
 export interface LittleFireCue {
-  event: keyof typeof LITTLE_FIRE_CUES;
+  event: keyof typeof LITTLE_FIRE_CUES | VoiceCue;
   x: number;
   y: number;
   gain: number;
@@ -264,6 +275,7 @@ export const SOUNDS: Record<string, Tone[]> = {
   // Basecamp & A Little Fire
   ...LITTLE_FIRE_WEAPONS,
   ...LITTLE_FIRE_CUES,
+  ...voiceSounds(),
   "fire-impact": FIRE_IMPACT,
   "hit-bow": [shape("noise", 2800, 0.06, 0.3, 0, 900, { filter: "band", q: 1.5 }), tone("triangle", 240, 0.07, 0.25, 0, 120)],
   "hit-blade": [tone("noise", 1500, 0.1, 0.32, 0, 400), tone("triangle", 180, 0.09, 0.3, 0, 80)],
