@@ -253,6 +253,18 @@ export function humanizeTool(name: string, args: ToolArgs = {}, lookup: CairnNam
       : { pre: "Added to writing style" };
     case "suggest_connections": return { pre: "Suggested connections" };
     case "codebase_reindex": return { pre: "Reindexed the codebase" };
+    case "codebase_map": {
+      const what: Record<string, string> = {
+        part: "Read a part of the codebase map", file: "Read a file in the codebase map",
+        path: "Traced an import path", findings: "Read the codebase health findings",
+      };
+      return { pre: what[String(args.action)] ?? "Read the codebase map" };
+    }
+    case "codebase_annotate": {
+      // What was saved once the result is in (some items can be skipped), else what was asked for.
+      const n = typeof args.saved === "number" ? args.saved : Array.isArray(args.items) ? args.items.length : 0;
+      return { pre: n === 1 ? "Described 1 entry in the codebase map" : `Described ${n} entries in the codebase map` };
+    }
     case "codebase_query": return { pre: "Searched the codebase for", obj: `“${short(args.query, "a symbol")}”` };
     // Today's brief tools.
     case "today_read": return { pre: "Read the brief so far" };

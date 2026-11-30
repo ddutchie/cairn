@@ -23,7 +23,7 @@ const CAIRN_WRITE_TOOLS = new Set<string>([
   "ensure_note", "edit_note", "update_notes",
   "create_task", "update_tasks", "task_progress", "spawn_tasks_from_note",
   "upsert_project", "delete", "edit_idea_flow",
-  "codebase_reindex", "suggest_connections", "update_user_writing_style",
+  "codebase_reindex", "codebase_annotate", "suggest_connections", "update_user_writing_style",
   "people",
 ]);
 const EXEC_TOOLS = new Set<string>(["bash", "subagent"]);
@@ -126,7 +126,7 @@ describe("tool-risk classifier — set membership", () => {
   it("read-only Cairn tools do NOT prompt for approval", () => {
     // Sanity list — the exact names that used to fall through.
     for (const name of [
-      "get_context", "get_item", "get_graph", "codebase_query",
+      "get_context", "get_item", "get_graph", "codebase_query", "codebase_map",
     ]) {
       expect(needsApproval(name), `${name} should be gate-free (read-only)`).toBe(false);
       expect(riskForTool(name)).toBe("READ");
@@ -146,8 +146,8 @@ describe("tool-risk classifier — set membership", () => {
     expect(approvalPreview("people", { action: "link", link: "attendee", name: "Ana Ruiz" })).toBe("link attendee Ana Ruiz");
   });
 
-  it("layout_idea_flow and codebase_reindex are WRITE (they mutate local data)", () => {
-    for (const name of ["layout_idea_flow", "codebase_reindex"]) {
+  it("layout_idea_flow, codebase_reindex and codebase_annotate are WRITE (they mutate local data)", () => {
+    for (const name of ["layout_idea_flow", "codebase_reindex", "codebase_annotate"]) {
       expect(riskForTool(name)).toBe("WRITE_LOCAL");
       expect(needsApproval(name)).toBe(true);
       expect(approvalGrantScope(name)).toBe("session");

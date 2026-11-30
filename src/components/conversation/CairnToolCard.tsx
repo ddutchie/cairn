@@ -26,7 +26,11 @@ export function CairnToolCard({ toolCall, cairnRef }: { toolCall: ConversationTo
   const resultText = toolCall.output ?? toolCall.error;
   const parsed = parseObject(resultText);
   // A people call names its person by an opaque id: read the name from the result when the call didn't carry one.
-  const summaryArgs = toolCall.name === "people" ? withOutcome(withPersonName(toolCall.args, parsed), parsed) : toolCall.args;
+  const summaryArgs = toolCall.name === "people"
+    ? withOutcome(withPersonName(toolCall.args, parsed), parsed)
+    : toolCall.name === "codebase_annotate" && typeof parsed?.saved === "number"
+      ? { ...toolCall.args, saved: parsed.saved }
+      : toolCall.args;
   const base = toolCall.viewTitle ? { pre: toolCall.viewTitle } : humanizeTool(toolCall.name, summaryArgs, cairnNameLookup);
   // A style rule that was already in the guide must not read as "Added".
   const hitCount = toolCall.ok && (toolCall.name === "search_notes" || toolCall.name === "search_tasks") ? searchResultCount(resultText) : undefined;

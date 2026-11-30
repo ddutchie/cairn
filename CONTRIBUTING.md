@@ -382,7 +382,6 @@ Shared modules live in `src/components/graph/`: `analyticsUtils.ts` (constants, 
 | `src/lib/events.ts` | Typed `CairnEvents` helpers for internal custom event dispatch |
 | `src/types/index.ts` | All shared types: `IpcResult<T>`, etc. |
 | `src/components/onboarding/create-workspace.tsx` | First-launch folder picker + workspace creation |
-| `src/components/layout/MigrationModal.tsx` | Glassmorphism modal blocking interactions and showing progress during workspace migration |
 | `src/components/notes/note-editor.tsx` | Split-pane markdown editor + AI text toolbar |
 | `src/components/layout/project-overview/useProjectMetrics.ts` | Derived metrics hook (due dates, priority counts, activity grouping) |
 | `src/components/settings/settings-view.tsx` | Settings shell; section components in `settings/` directory |

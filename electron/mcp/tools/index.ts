@@ -20,7 +20,9 @@ import {
   codebase_search_symbols,
   codebase_get_symbol_definition,
   codebase_get_references,
-  codebase_get_file_symbols
+  codebase_get_file_symbols,
+  codebase_map,
+  codebase_annotate
 } from "./codebase";
 import { getUserStyle, appendUserStyleObservation } from "../../db/queries";
 import { CONSOLIDATED_TOOLS, runConsolidatedTool } from "./consolidated";
@@ -227,6 +229,12 @@ function dispatchTool(db: Database.Database, workspacePath: string, toolName: st
 
     case "codebase_get_file_symbols":
       return codebase_get_file_symbols(db, args as Parameters<typeof codebase_get_file_symbols>[1]);
+
+    case "codebase_map":
+      return codebase_map(db, args as Parameters<typeof codebase_map>[1]);
+
+    case "codebase_annotate":
+      return codebase_annotate(db, args as Parameters<typeof codebase_annotate>[1]);
 
     case "get_user_writing_style": {
       const mode = (args.mode as "cheatsheet" | "full" | undefined) ?? "cheatsheet";

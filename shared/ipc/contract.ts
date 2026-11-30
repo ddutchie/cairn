@@ -62,7 +62,8 @@ import type {
 } from "../types/app";
 import type { CreditInfo } from "../chat/provider-credits";
 import type {
-  CodebaseGraph, CodebaseModuleGraph, CodebaseOverview, CodebaseRelations, CodebaseSymbol,
+  CodebaseAnnotateResult, CodebaseAnnotationInput, CodebaseFocus, CodebaseGraph, CodebaseMap, CodebaseModuleGraph, CodebaseOverview,
+  CodebaseRelations, CodebaseSymbol,
 } from "../types/codebase";
 import type {
   AgentSpawnInput, CodingAgent, CodingAgentInput, DirEntry, FileSearchResult, ModelPtyEvent, ModelTerminal,
@@ -683,6 +684,9 @@ export interface IpcContract {
   "agent:codebaseReindex": { args: [req: { folder: string }]; result: CodebaseOverview };
   /** False when the file isn't indexable. */
   "agent:codebaseReindexFile": { args: [req: { folder: string; filePath: string }]; result: boolean };
+  "agent:codebaseMap": { args: [req: { folder: string }]; result: CodebaseMap };
+  "agent:codebaseFocus": { args: [req: { folder: string; partId: string; path?: string | null }]; result: CodebaseFocus };
+  "agent:codebaseAnnotate": { args: [req: { folder: string; items: CodebaseAnnotationInput[] }]; result: CodebaseAnnotateResult };
 
   // ── Terminals (output arrives on `agent:data` / `agent:exit`) ─────────────
   "agent:spawn": { args: [input: AgentSpawnInput]; result: { sessionId: string } };
@@ -1234,6 +1238,9 @@ const CHANNELS: ChannelRecord = {
   "agent:codebaseRelations": "read",
   "agent:codebaseReindex": "read",
   "agent:codebaseReindexFile": "read",
+  "agent:codebaseMap": "read",
+  "agent:codebaseFocus": "read",
+  "agent:codebaseAnnotate": "read",
   "agent:spawn": "read",
   "agent:spawnShell": "read",
   "agent:input": "read",

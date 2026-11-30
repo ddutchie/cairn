@@ -11,9 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
  * (for a11y), scrollable body, and optional footer.
  *
  * Extracted in P3-1 of the cleanup plan. The standard chrome for all modal
- * dialogs; `MigrationModal` (blocking, non-dismissible) and `card-detail`
- * (VisuallyHidden title, two-column body) are structurally different and stay
- * bespoke.
+ * dialogs; `card-detail` (VisuallyHidden title, two-column body) is
+ * structurally different and stays bespoke.
  */
 
 export interface ModalShellProps {

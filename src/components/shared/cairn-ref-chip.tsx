@@ -220,7 +220,7 @@ function hostOf(url: string): string {
  * Clickable chip for a linkable artefact returned by an MCP-server / custom-HTTP
  * -service tool call (a Confluence page, web-search hit, GitHub PR, …). Opens the
  * URL in the system browser. The URL is already http(s)-validated at extraction
- * time (electron/lib/external-ref.ts) and re-guarded at the openExternal IPC.
+ * time (shared/chat/external-ref.ts) and re-guarded at the openExternal IPC.
  */
 export function ExternalRefChip({ toolName, externalRef }: { toolName?: string; externalRef: ExternalRef }) {
   const label = externalRef.title || hostOf(externalRef.url);
