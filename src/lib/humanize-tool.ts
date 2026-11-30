@@ -261,7 +261,8 @@ export function humanizeTool(name: string, args: ToolArgs = {}, lookup: CairnNam
       return { pre: what[String(args.action)] ?? "Read the codebase map" };
     }
     case "codebase_annotate": {
-      const n = Array.isArray(args.items) ? args.items.length : 0;
+      // What was saved once the result is in (some items can be skipped), else what was asked for.
+      const n = typeof args.saved === "number" ? args.saved : Array.isArray(args.items) ? args.items.length : 0;
       return { pre: n === 1 ? "Described 1 entry in the codebase map" : `Described ${n} entries in the codebase map` };
     }
     case "codebase_query": return { pre: "Searched the codebase for", obj: `“${short(args.query, "a symbol")}”` };

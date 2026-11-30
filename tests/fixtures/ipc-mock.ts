@@ -484,6 +484,7 @@ export function buildIpcMock(opts?: { needsWorkspaceSetup?: boolean }): string {
       codebaseReindex:  noop,
       codebaseReindexFile: noop,
       codebaseMap: () => Promise.resolve(null),
+      codebaseFocus: () => Promise.resolve(null),
       codebaseAnnotate: () => Promise.resolve({ saved: 0, skipped: [] }),
       modelTerminals:   () => Promise.resolve([]),
       saveCodingAgent:  noop,

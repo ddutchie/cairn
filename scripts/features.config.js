@@ -287,7 +287,7 @@ const FEATURES = [
     description:
       "The Architecture tab opens on a map of your code's main parts and how they depend on each other, with health findings beside it. It's built from your imports and git history, and the coding agent adds plain descriptions as it works.",
     highlights: [
-      "Parts and links: Each part sits above the parts it uses, with arrows that follow real imports.",
+      "Parts and links: Each part sits above the parts it uses. Click one to see what uses it, what's inside and what it uses.",
       "Health: Hotspots, import cycles, very large files and files nothing imports, found without an AI.",
       "Described as you go: The coding agent writes one line for each part and file it reads, and you can edit any of them.",
       "For agents too: Coding agents and MCP clients read the map with codebase_map before they search.",

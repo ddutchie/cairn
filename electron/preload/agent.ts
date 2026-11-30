@@ -30,6 +30,8 @@ export const agentApi = {
     codebaseReindexFile: (folder: string, filePath: string) =>
       invokeContract("agent:codebaseReindexFile", { folder, filePath }),
     codebaseMap: (folder: string) => invokeContract("agent:codebaseMap", { folder }),
+    codebaseFocus: (folder: string, partId: string, path?: string | null) =>
+      invokeContract("agent:codebaseFocus", { folder, partId, path }),
     codebaseAnnotate: (folder: string, items: CodebaseAnnotationInput[]) =>
       invokeContract("agent:codebaseAnnotate", { folder, items }),
     /** null when cancelled. */

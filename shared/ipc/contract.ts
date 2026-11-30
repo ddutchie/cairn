@@ -62,7 +62,7 @@ import type {
 } from "../types/app";
 import type { CreditInfo } from "../chat/provider-credits";
 import type {
-  CodebaseAnnotateResult, CodebaseAnnotationInput, CodebaseGraph, CodebaseMap, CodebaseModuleGraph, CodebaseOverview,
+  CodebaseAnnotateResult, CodebaseAnnotationInput, CodebaseFocus, CodebaseGraph, CodebaseMap, CodebaseModuleGraph, CodebaseOverview,
   CodebaseRelations, CodebaseSymbol,
 } from "../types/codebase";
 import type {
@@ -685,6 +685,7 @@ export interface IpcContract {
   /** False when the file isn't indexable. */
   "agent:codebaseReindexFile": { args: [req: { folder: string; filePath: string }]; result: boolean };
   "agent:codebaseMap": { args: [req: { folder: string }]; result: CodebaseMap };
+  "agent:codebaseFocus": { args: [req: { folder: string; partId: string; path?: string | null }]; result: CodebaseFocus };
   "agent:codebaseAnnotate": { args: [req: { folder: string; items: CodebaseAnnotationInput[] }]; result: CodebaseAnnotateResult };
 
   // ── Terminals (output arrives on `agent:data` / `agent:exit`) ─────────────
@@ -1238,6 +1239,7 @@ const CHANNELS: ChannelRecord = {
   "agent:codebaseReindex": "read",
   "agent:codebaseReindexFile": "read",
   "agent:codebaseMap": "read",
+  "agent:codebaseFocus": "read",
   "agent:codebaseAnnotate": "read",
   "agent:spawn": "read",
   "agent:spawnShell": "read",

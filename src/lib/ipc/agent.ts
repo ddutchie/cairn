@@ -41,6 +41,9 @@ export const agentClient = {
   codebaseReindexFile: (folder: string, filePath: string) =>
     agent((a) => a.codebaseReindexFile(folder, filePath)),
   codebaseMap: (folder: string) => agent((a) => a.codebaseMap(folder)),
+  /** One part, or a folder inside it, with what uses it and what it uses. */
+  codebaseFocus: (folder: string, partId: string, path?: string | null) =>
+    agent((a) => a.codebaseFocus(folder, partId, path)),
   /** Save descriptions as the user. An empty summary clears one. */
   codebaseAnnotate: (folder: string, items: CodebaseAnnotationInput[]) =>
     agent((a) => a.codebaseAnnotate(folder, items)),

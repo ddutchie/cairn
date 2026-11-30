@@ -62,6 +62,69 @@ function stripCComments(content: string): string {
     .join("\n");
 }
 
+/** Prefix for a Python `from pkg import name` candidate that may be a submodule or just a symbol. */
+const PY_CANDIDATE = "?";
+
+/**
+ * Python source as logical lines, comments dropped: a parenthesised import
+ * list or a backslash continuation becomes one line.
+ */
+function pythonLogicalLines(content: string): string[] {
+  const out: string[] = [];
+  let pending: string | null = null;
+  for (const raw of content.split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, "").trim();
+    if (pending != null) {
+      pending += ` ${line.replace(/\\$/, "")}`;
+      if (line.includes(")") || (!pending.includes("(") && !line.endsWith("\\"))) { out.push(pending); pending = null; }
+      continue;
+    }
+    if (/^from\s+\S+\s+import\s*\(/.test(line) && !line.includes(")")) { pending = line; continue; }
+    if (/^(?:from|import)\s/.test(line) && line.endsWith("\\")) { pending = line.slice(0, -1); continue; }
+    out.push(line);
+  }
+  if (pending != null) out.push(pending);
+  return out;
+}
+
+/**
+ * The paths in a Rust `use` tree: `crate::{a::B, c::{D, E}}` gives `crate::a::B`,
+ * `crate::c::D` and `crate::c::E`. `self` in a group means the prefix itself.
+ */
+export function expandRustUse(tree: string): string[] {
+  const t = tree.replace(/\s+as\s+\w+/g, "").replace(/\s+/g, "");
+  const open = t.indexOf("{");
+  if (open === -1) {
+    const p = t.replace(/::\*?$/, "");
+    return p ? [p] : [];
+  }
+  const prefix = t.slice(0, open);
+  const inner = t.slice(open + 1, t.lastIndexOf("}") === -1 ? t.length : t.lastIndexOf("}"));
+  const items: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i <= inner.length; i++) {
+    const c = inner[i];
+    if (c === "{") depth++;
+    else if (c === "}") depth--;
+    else if ((c === "," || i === inner.length) && depth === 0) {
+      const item = inner.slice(start, i);
+      if (item) items.push(item);
+      start = i + 1;
+    }
+  }
+  const out: string[] = [];
+  for (const item of items) {
+    if (item === "self") {
+      const p = prefix.replace(/::$/, "");
+      if (p) out.push(p);
+    } else {
+      out.push(...expandRustUse(prefix + item));
+    }
+  }
+  return out;
+}
+
 /** Raw import specifiers in a file, deduplicated, in source order. */
 export function extractImports(content: string, ext: string): string[] {
   const lang = importLanguage(ext);
@@ -80,17 +143,17 @@ export function extractImports(content: string, ext: string): string[] {
       break;
     }
     case "py": {
-      for (const raw of content.split(/\r?\n/)) {
-        const line = raw.replace(/#.*$/, "").trim();
+      for (const line of pythonLogicalLines(content)) {
         const from = line.match(/^from\s+(\.*[\w.]*)\s+import\s+\(?([\w\s,*]+)\)?/);
         if (from) {
           const mod = from[1];
           if (mod && /[\w]/.test(mod)) out.add(mod);
-          // `from pkg import sub` may name a submodule: keep both, the resolver drops what isn't a file.
+          // `from pkg import sub` may name a submodule. Mark it as a candidate:
+          // the resolver keeps it only when it is a file, never as a package.
           for (const name of from[2].split(",")) {
             const n = name.trim().split(/\s+as\s+/)[0]?.trim();
             if (!n || n === "*") continue;
-            out.add(mod.endsWith(".") ? `${mod}${n}` : `${mod}.${n}`);
+            out.add(`${PY_CANDIDATE}${mod.endsWith(".") ? `${mod}${n}` : `${mod}.${n}`}`);
           }
           continue;
         }
@@ -120,11 +183,10 @@ export function extractImports(content: string, ext: string): string[] {
       const mods = [...out].map((m) => `mod:${m}`);
       out.clear();
       for (const m of mods) out.add(m);
-      const useRe = /^\s*(?:pub(?:\([\w\s]+\))?\s+)?use\s+([\w:]+)/gm;
+      const useRe = /^\s*(?:pub(?:\([\w\s]+\))?\s+)?use\s+([^;]+);/gm;
       let u: RegExpExecArray | null;
       while ((u = useRe.exec(text)) !== null && out.size < MAX_SPECIFIERS) {
-        const p = u[1].replace(/::$/, "");
-        if (p) out.add(p);
+        for (const p of expandRustUse(u[1])) if (out.size < MAX_SPECIFIERS) out.add(p);
       }
       break;
     }
@@ -244,6 +306,11 @@ function resolveJs(fromRel: string, spec: string, ctx: ResolveContext): Resolved
 }
 
 function resolvePy(fromRel: string, spec: string, ctx: ResolveContext): Resolved {
+  if (spec.startsWith(PY_CANDIDATE)) {
+    // A name imported from a module: a submodule file, or just a symbol (never a package of its own).
+    const r = resolvePy(fromRel, spec.slice(PY_CANDIDATE.length), ctx);
+    return r.files.length ? { files: r.files } : NONE;
+  }
   const tryModule = (baseDir: string, dotted: string): string | null => {
     const rel = dotted.split(".").filter(Boolean).join("/");
     if (!rel) {
@@ -404,7 +471,10 @@ export function tsAliasesFrom(config: unknown, configDirRel: string, extendsAlia
   const baseUrl = typeof opts?.baseUrl === "string" ? opts.baseUrl : null;
   const rawPaths = opts?.paths && typeof opts.paths === "object" ? opts.paths as Record<string, unknown> : null;
   if (!baseUrl && !rawPaths) return extendsAliases;
-  const baseDir = baseUrl != null ? (join(configDirRel, baseUrl) ?? configDirRel) : (extendsAliases?.baseDir ?? configDirRel);
+  // Paths resolve against baseUrl (this config's, else an inherited one), else against the config that sets them.
+  const baseDir = baseUrl != null
+    ? (join(configDirRel, baseUrl) ?? configDirRel)
+    : extendsAliases?.hasBaseUrl ? extendsAliases.baseDir : configDirRel;
   const paths = rawPaths
     ? Object.entries(rawPaths).map(([pattern, targets]) => ({
       pattern,

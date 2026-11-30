@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { CodebaseMap } from "../../../shared/types/codebase";
+import type { CodebaseFocus, CodebaseMap } from "../../../shared/types/codebase";
 
 const openEditorFile = vi.fn();
 vi.mock("@/store", () => ({ useCairnStore: { getState: () => ({ openEditorFile }) } }));
@@ -28,9 +28,39 @@ const MAP: CodebaseMap = {
   coverage: { parts: 2, partsDescribed: 1, files: 3, filesDescribed: 1, filesStale: 1 },
 };
 
+const FOCUS: CodebaseFocus = {
+  folder: "/repo",
+  partId: "server",
+  path: null,
+  title: "Server",
+  summary: "Logging and the API.",
+  crumbs: [{ label: "Server", path: null }],
+  nodes: [
+    { id: "n:server/api.ts", kind: "file", path: "server/api.ts", label: "api.ts", name: null, summary: null, stale: false, files: 1, lines: 100, hotspot: 0, changedRecently: false, layer: 1 },
+    { id: "n:server/log", kind: "group", path: "server/log", label: "log", name: null, summary: null, stale: true, files: 3, lines: 200, hotspot: 0.9, changedRecently: true, layer: 0 },
+  ],
+  usedBy: [{ id: "p:web", kind: "part", label: "web", partId: "web" }],
+  uses: [{ id: "x:zod", kind: "package", label: "zod" }],
+  edges: [
+    { source: "p:web", target: "n:server/log", weight: 2 },
+    { source: "n:server/api.ts", target: "n:server/log", weight: 1 },
+    { source: "n:server/log", target: "x:zod", weight: 1 },
+  ],
+  hiddenFiles: 0,
+};
+
 const codebaseMap = vi.fn(async () => MAP);
+const codebaseFocus = vi.fn(async (_folder: string, _part: string, path?: string | null) => (
+  path ? { ...FOCUS, path, title: "Server / log", crumbs: [...FOCUS.crumbs, { label: "log", path }], nodes: [] } : FOCUS
+));
 const codebaseAnnotate = vi.fn(async () => ({ saved: 1, skipped: [] }));
-vi.mock("@/lib/ipc/agent", () => ({ agentClient: { codebaseMap: (...a: unknown[]) => codebaseMap(...(a as [])), codebaseAnnotate: (...a: unknown[]) => codebaseAnnotate(...(a as [])) } }));
+vi.mock("@/lib/ipc/agent", () => ({
+  agentClient: {
+    codebaseMap: (...a: unknown[]) => codebaseMap(...(a as [])),
+    codebaseFocus: (...a: unknown[]) => codebaseFocus(...(a as [string, string, string | null])),
+    codebaseAnnotate: (...a: unknown[]) => codebaseAnnotate(...(a as [])),
+  },
+}));
 
 import { PartsMap } from "./PartsMap";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -41,6 +71,7 @@ const renderMap = (props: Partial<React.ComponentProps<typeof PartsMap>> = {}) =
 describe("PartsMap", () => {
   beforeEach(() => {
     codebaseMap.mockClear();
+    codebaseFocus.mockClear();
     codebaseAnnotate.mockClear();
     openEditorFile.mockClear();
   });
@@ -56,16 +87,48 @@ describe("PartsMap", () => {
     expect(screen.getByText(/1 of 2 parts and 1 of 3 files, 1 out of date/)).toBeTruthy();
   });
 
-  it("opens a part's panel with its links and files, and saves an edited description as the user", async () => {
+  it("opens a part's focus view and panel, drills into a folder and goes back", async () => {
     renderMap();
     fireEvent.click(await screen.findByText("Server"));
-    expect(screen.getByText("Used by")).toBeTruthy();
-    expect(screen.getByText("zod")).toBeTruthy();
+    expect(await screen.findByText("Inside Server")).toBeTruthy();
+    expect(codebaseFocus).toHaveBeenCalledWith("/repo", "server", null);
+    // Column heading in the focus view, and the panel's section.
+    expect(screen.getAllByText("Used by").length).toBe(2);
+    expect(screen.getByText("Changed this week")).toBeTruthy();
+    expect(screen.getByText("Out of date")).toBeTruthy();
+
+    // A file card opens the file; a folder card drills in.
+    fireEvent.click(screen.getAllByText("api.ts")[0]);
+    expect(openEditorFile).toHaveBeenCalledWith("/repo/server/api.ts");
+    fireEvent.click(screen.getByText("log"));
+    await waitFor(() => expect(codebaseFocus).toHaveBeenCalledWith("/repo", "server", "server/log"));
+    expect(await screen.findByText("Inside Server / log")).toBeTruthy();
+
+    // The breadcrumb steps back up, then out to all parts.
+    fireEvent.click(screen.getAllByRole("button", { name: "Server" })[0]);
+    expect(await screen.findByText("Inside Server")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All parts" }));
+    expect(screen.queryByText("Inside Server")).toBeNull();
+    expect(screen.getByText("Hotspots")).toBeTruthy();
+  });
+
+  it("shows a part's files in the panel and saves an edited description as the user", async () => {
+    renderMap();
+    fireEvent.click(await screen.findByText("Server"));
     expect(screen.getByText("log.ts")).toBeTruthy();
     expect(screen.getByText(/out of date: the file changed since/)).toBeTruthy();
 
     fireEvent.click(screen.getByText("log.ts"));
     expect(openEditorFile).toHaveBeenCalledWith("/repo/server/log.ts");
+
+    // A failed save keeps the editor open with the text.
+    codebaseAnnotate.mockRejectedValueOnce(new Error("disk full"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit description" })[0]);
+    fireEvent.change(screen.getByPlaceholderText("One sentence: what it does and why it exists"), { target: { value: "Draft." } });
+    fireEvent.click(screen.getByText("Save"));
+    expect(await screen.findByText("disk full")).toBeTruthy();
+    expect((screen.getByPlaceholderText("One sentence: what it does and why it exists") as HTMLTextAreaElement).value).toBe("Draft.");
+    fireEvent.click(screen.getByText("Cancel"));
 
     fireEvent.click(screen.getAllByRole("button", { name: "Edit description" })[0]);
     const box = screen.getByPlaceholderText("One sentence: what it does and why it exists");

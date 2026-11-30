@@ -20,9 +20,9 @@ const PARSER_VERSION = 3;
 
 // Supported file extensions for codebase indexing
 const SUPPORTED_EXTENSIONS = new Set([
-  ".ts", ".tsx", ".js", ".jsx",
+  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
   ".py", ".rs", ".go", ".rb",
-  ".java", ".cpp", ".hpp", ".h",
+  ".java", ".c", ".cc", ".cpp", ".hpp", ".h",
   ".cs", ".sh", ".md"
 ]);
 
@@ -141,18 +141,91 @@ export interface ExtractedSymbol {
   docstring: string | null;
 }
 
+/** Kinds whose members are part of their shape (an interface's fields, an enum's values). */
+const MEMBER_KINDS = new Set<ExtractedSymbol["kind"]>(["interface", "enum", "struct"]);
+/** Never read further than this past a declaration looking for its closing brace. */
+const MAX_MEMBER_LINES = 400;
+
 /**
- * What the codebase map stores per file. The shape hash covers its symbols'
- * kinds, names and signatures but not line numbers or bodies, so a description
- * goes stale when the file's public shape changes, not on every edit.
+ * A declaration line without its body or value: `function run(a: number): string`
+ * from `function run(a: number): string { return ""; }`, `const limit` from
+ * `const limit = 5`, and the parameters and return type of an arrow function.
+ */
+export function declarationHead(signature: string, kind: ExtractedSymbol["kind"]): string {
+  let sig = signature;
+  if (kind === "variable") {
+    const arrow = sig.indexOf("=>");
+    if (arrow !== -1) {
+      sig = sig.slice(0, arrow);
+    } else {
+      const eq = sig.search(/[^=!<>]=(?![=>])/);
+      if (eq !== -1) sig = sig.slice(0, eq + 1);
+    }
+  }
+  if (kind !== "type") {
+    // The body starts at the first brace outside the parameter list.
+    let depth = 0;
+    for (let i = 0; i < sig.length; i++) {
+      const c = sig[i];
+      if (c === "(") depth++;
+      else if (c === ")") depth = Math.max(0, depth - 1);
+      else if (c === "{" && depth === 0) { sig = sig.slice(0, i); break; }
+    }
+  }
+  return sig.replace(/\s+/g, " ").trim();
+}
+
+/** The member lines of a braced declaration starting at `line` (1-based), comments dropped. */
+function declarationMembers(lines: string[], line: number): string {
+  const out: string[] = [];
+  let depth = 0;
+  let opened = false;
+  let inComment = false;
+  for (let i = line - 1; i < lines.length && i < line - 1 + MAX_MEMBER_LINES; i++) {
+    let t = lines[i];
+    if (inComment) {
+      const end = t.indexOf("*/");
+      if (end === -1) continue;
+      t = t.slice(end + 2);
+      inComment = false;
+    }
+    t = t.replace(/\/\*.*?\*\//g, "");
+    const open = t.indexOf("/*");
+    if (open !== -1) { t = t.slice(0, open); inComment = true; }
+    t = t.replace(/\/\/.*$/, "").replace(/#.*$/, "").trim();
+    if (i === line - 1) {
+      // Members only for a body that opens on the declaration line (not `struct Unit;`).
+      const brace = t.indexOf("{");
+      if (brace === -1) return "";
+      t = t.slice(brace);
+    }
+    for (const c of t) {
+      if (c === "{") { depth++; opened = true; } else if (c === "}") depth--;
+    }
+    if (t) out.push(t);
+    if (opened && depth <= 0) break;
+  }
+  return out.join(" ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * What the codebase map stores per file. The shape hash covers each symbol's
+ * kind, name and declaration (without bodies or values), plus the members of
+ * interfaces, enums and structs. Line numbers and whitespace don't count, so a
+ * description goes stale when the file's public shape changes, not on every edit.
  */
 export function fileMapData(content: string, ext: string, symbols: ExtractedSymbol[]): { lineCount: number; shapeHash: string; imports: string[] } {
+  const lines = content.split(/\r?\n/);
   const shape = symbols
-    .map((s) => `${s.kind}:${s.name}:${s.signature.replace(/\s+/g, " ").trim()}`)
+    .map((s) => {
+      const head = `${s.kind}:${s.name}:${declarationHead(s.signature, s.kind)}`;
+      const members = MEMBER_KINDS.has(s.kind) || s.kind === "type" ? declarationMembers(lines, s.line) : "";
+      return members ? `${head} ${members}` : head;
+    })
     .sort()
     .join("\n");
   return {
-    lineCount: content.length === 0 ? 0 : content.split(/\r?\n/).length,
+    lineCount: content.length === 0 ? 0 : lines.length,
     shapeHash: createHash("sha1").update(shape).digest("hex").slice(0, 16),
     imports: extractImports(content, ext),
   };
@@ -192,6 +265,9 @@ export function parseFile(filePath: string): ExtractedSymbol[] {
   return parseFileContent(content, path.extname(filePath).toLowerCase());
 }
 
+const JS_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+const C_EXTS = new Set([".c", ".cc", ".cpp", ".hpp", ".h"]);
+
 export function parseFileContent(content: string, ext: string): ExtractedSymbol[] {
   const lines = content.split(/\r?\n/);
   
@@ -213,12 +289,12 @@ export function parseFileContent(content: string, ext: string): ExtractedSymbol[
         commentBuffer.push(trimmed.slice(1).trim());
         continue;
       }
-    } else if (ext === ".go" || ext === ".rs" || ext === ".cpp" || ext === ".hpp" || ext === ".h" || ext === ".cs" || ext === ".java" || ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx") {
+    } else if (ext === ".go" || ext === ".rs" || C_EXTS.has(ext) || ext === ".cs" || ext === ".java" || JS_EXTS.has(ext)) {
       if (trimmed.startsWith("//")) {
         commentBuffer.push(trimmed.slice(2).trim());
         continue;
       }
-      if (ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx" || ext === ".java" || ext === ".cs") {
+      if (JS_EXTS.has(ext) || ext === ".java" || ext === ".cs") {
         if (trimmed.startsWith("/**") || trimmed.startsWith("/*")) {
           inBlockComment = true;
           const c = trimmed.replace(/^\/\*\*?/, "").replace(/\*\/$/, "").trim();
@@ -250,7 +326,7 @@ export function parseFileContent(content: string, ext: string): ExtractedSymbol[
     const signature = trimmed;
     
     // TS/JS Parsing
-    if (ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx") {
+    if (JS_EXTS.has(ext)) {
       const classMatch = trimmed.match(/(?:export\s+)?(?:default\s+)?class\s+([a-zA-Z0-9_$]+)/);
       if (classMatch) {
         name = classMatch[1];
@@ -398,7 +474,7 @@ export function parseFileContent(content: string, ext: string): ExtractedSymbol[
     }
     
     // C++ Parsing
-    if (ext === ".cpp" || ext === ".hpp" || ext === ".h") {
+    if (C_EXTS.has(ext)) {
       const classMatch = trimmed.match(/^(?:class|struct)\s+([a-zA-Z0-9_]+)/);
       if (classMatch) {
         name = classMatch[1];

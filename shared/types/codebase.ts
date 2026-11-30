@@ -184,3 +184,61 @@ export interface CodebaseAnnotateResult {
   saved: number;
   skipped: Array<{ target: string; reason: string }>;
 }
+
+// ── Part focus: one part (or a folder inside it) with what uses it and what it uses ──
+
+/** A file or a folder group inside the focused scope. */
+export interface CodebaseFocusNode {
+  /** `n:<path>`. */
+  id: string;
+  kind: "file" | "group";
+  /** Root-relative path of the file or folder. */
+  path: string;
+  /** File name or folder name. */
+  label: string;
+  /** Description name and summary, when one exists. */
+  name: string | null;
+  summary: string | null;
+  stale: boolean;
+  files: number;
+  lines: number;
+  hotspot: number;
+  /** A file in it was committed in the last week. */
+  changedRecently: boolean;
+  /** 0 = uses nothing else inside the scope; higher layers use lower ones. */
+  layer: number;
+}
+
+/** Something outside the scope: another part, the rest of this part, the tests, or a package. */
+export interface CodebaseFocusOuter {
+  /** `p:<partId>`, `r:<partId>`, `t:tests` or `x:<package>`. */
+  id: string;
+  kind: "part" | "rest" | "tests" | "package";
+  label: string;
+  /** For parts and the rest of this part: the part to focus on click. */
+  partId?: string;
+}
+
+export interface CodebaseFocusEdge {
+  source: string;
+  target: string;
+  /** File-to-file imports behind it. */
+  weight: number;
+}
+
+export interface CodebaseFocus {
+  folder: string;
+  partId: string;
+  /** Folder inside the part when drilled in, else null. */
+  path: string | null;
+  title: string;
+  summary: string | null;
+  /** From the part down to the current folder. */
+  crumbs: Array<{ label: string; path: string | null }>;
+  nodes: CodebaseFocusNode[];
+  usedBy: CodebaseFocusOuter[];
+  uses: CodebaseFocusOuter[];
+  edges: CodebaseFocusEdge[];
+  /** Files in the scope left out to keep the picture readable. */
+  hiddenFiles: number;
+}

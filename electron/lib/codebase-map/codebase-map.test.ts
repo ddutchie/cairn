@@ -4,12 +4,13 @@ import * as path from "path";
 import * as os from "os";
 import type Database from "better-sqlite3";
 import { makeDb } from "../../test-support/db";
-import { indexCodebase } from "../codebase-index";
+import { declarationHead, fileMapData, indexCodebase, parseFileContent } from "../codebase-index";
 import {
   buildJavaIndex, extractImports, parseJsonc, resolveImport, tsAliasesFrom, type ResolveContext,
 } from "./imports";
 import { assignParts, dependencyLayers, importPath, stronglyConnected, analyzeCodebase } from "./analyze";
-import { annotateCodebase, buildCodebaseMap, clearCodebaseMapCache } from "./build";
+import { annotateCodebase, buildCodebaseMap, clearCodebaseMapCache, unquoteGitPath } from "./build";
+import { buildCodebaseFocus, UnknownFocusError } from "./focus";
 import { codebase_annotate, codebase_map } from "../../mcp/tools/codebase";
 
 function ctxFor(files: string[], aliases: ReturnType<typeof tsAliasesFrom> = null): ResolveContext {
@@ -47,11 +48,15 @@ describe("extractImports", () => {
 
   it("reads Python, Go, Rust, C, Ruby and Java imports", () => {
     expect(extractImports("from .models import User, Group\nimport os, app.util as u\nfrom . import views", ".py"))
-      .toEqual([".models", ".models.User", ".models.Group", "os", "app.util", ".views"]);
+      .toEqual([".models", "?.models.User", "?.models.Group", "os", "app.util", "?.views"]);
+    expect(extractImports("from app.models import (\n    User,  # the account\n    Group as G,\n)\nimport app.util", ".py"))
+      .toEqual(["app.models", "?app.models.User", "?app.models.Group", "app.util"]);
     expect(extractImports('import (\n  "fmt"\n  db "example.com/app/store"\n)\nimport "example.com/app/x"', ".go"))
       .toEqual(["fmt", "example.com/app/store", "example.com/app/x"]);
     expect(extractImports("mod parser;\npub mod lexer;\nuse crate::ast::Node;\nuse serde::Serialize;", ".rs"))
       .toEqual(["mod:parser", "mod:lexer", "crate::ast::Node", "serde::Serialize"]);
+    expect(extractImports("use crate::{ast::Node, lexer::{self, Token as T}};\nuse std::io::*;", ".rs"))
+      .toEqual(["crate::ast::Node", "crate::lexer", "crate::lexer::Token", "std::io"]);
     expect(extractImports('#include "util.h"\n#include <stdio.h>', ".cpp")).toEqual(["util.h"]);
     expect(extractImports("require_relative 'lib/thing'", ".rb")).toEqual(["lib/thing"]);
     expect(extractImports("import com.acme.Foo;\nimport static com.acme.Bar.baz;", ".java")).toEqual(["java:com.acme.Foo", "java:com.acme.Bar.baz"]);
@@ -83,7 +88,9 @@ describe("resolveImport", () => {
       "java/com/acme/Foo.java",
     ]);
     expect(resolveImport("app/views.py", ".models", ctx)).toEqual({ files: ["app/models.py"] });
-    expect(resolveImport("app/views.py", ".models.User", ctx)).toEqual({ files: [] });
+    expect(resolveImport("app/views.py", "?.models.User", ctx)).toEqual({ files: [] });
+    expect(resolveImport("app/views.py", "?numpy.linalg", ctx)).toEqual({ files: [] });
+    expect(resolveImport("app/__init__.py", "?.views", ctx)).toEqual({ files: ["app/views.py"] });
     expect(resolveImport("app/views.py", "app.util", ctx)).toEqual({ files: ["app/util/__init__.py"] });
     expect(resolveImport("app/views.py", "numpy", ctx)).toEqual({ files: [], external: "numpy" });
     expect(resolveImport("app/views.py", "os.path", ctx)).toEqual({ files: [] });
@@ -92,6 +99,43 @@ describe("resolveImport", () => {
     expect(resolveImport("src/main.rs", "mod:parser", ctx)).toEqual({ files: ["src/parser.rs"] });
     expect(resolveImport("src/parser.rs", "crate::ast::Node", ctx)).toEqual({ files: ["src/ast/mod.rs"] });
     expect(resolveImport("java/com/acme/Bar.java", "java:com.acme.Foo", ctx)).toEqual({ files: ["java/com/acme/Foo.java"] });
+  });
+});
+
+describe("tsconfig aliases", () => {
+  it("resolves paths without baseUrl against the config that sets them", () => {
+    const parent = tsAliasesFrom({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }, "", null);
+    expect(parent?.baseDir).toBe("");
+    const child = tsAliasesFrom({ compilerOptions: { paths: { "~/*": ["./lib/*"] } } }, "pkg", parent);
+    expect(child?.baseDir).toBe("pkg");
+    // An inherited baseUrl still wins.
+    const based = tsAliasesFrom({ compilerOptions: { baseUrl: "src" } }, "", null);
+    expect(tsAliasesFrom({ compilerOptions: { paths: { "~/*": ["./lib/*"] } } }, "pkg", based)?.baseDir).toBe("src");
+  });
+});
+
+describe("shape hash", () => {
+  const hash = (src: string) => fileMapData(src, ".ts", parseFileContent(src, ".ts")).shapeHash;
+
+  it("ignores bodies, values and whitespace", () => {
+    expect(declarationHead("export function run(a: number): string { return \"1\"; }", "function")).toBe("export function run(a: number): string");
+    expect(declarationHead("export const limit = 5;", "variable")).toBe("export const limit");
+    expect(hash("export function run() { return 1; }")).toBe(hash("export function run() { return 2; }"));
+    expect(hash("export function run(a: number) {}")).not.toBe(hash("export function run(a: string) {}"));
+    expect(hash("export interface Options {\n  value: string;\n}")).toBe(hash("export interface Options {\n    value:   string; // the value\n}"));
+  });
+
+  it("changes when an interface member changes", () => {
+    expect(hash("export interface Options {\n  value: string;\n}")).not.toBe(hash("export interface Options {\n  value: number;\n}"));
+  });
+});
+
+describe("git paths", () => {
+  it("unquotes C-quoted names", () => {
+    expect(unquoteGitPath("src/plain name.ts")).toBe("src/plain name.ts");
+    expect(unquoteGitPath('"src/a\\"b.ts"')).toBe('src/a"b.ts');
+    expect(unquoteGitPath('"src/caf\\303\\251.ts"')).toBe("src/café.ts");
+    expect(unquoteGitPath('"tab\\there.ts"')).toBe("tab\there.ts");
   });
 });
 
@@ -232,6 +276,56 @@ describe("buildCodebaseMap + tools", () => {
     const part = await codebase_map(db, { action: "part", folder: tmp, part: "server" }) as { name?: string; files: Array<{ path: string; summary?: string }> };
     expect(part.name).toBe("Server");
     expect(part.files.find((f) => f.path === "server/log.ts")?.summary).toBe("Writes log lines.");
+  });
+
+  it("checks paths and keeps a saved name when an edit leaves it out", async () => {
+    await indexCodebase(db, tmp);
+    expect(await codebase_map(db, { action: "path", folder: tmp, path: "web/app.ts", to: "README.md" }))
+      .toMatchObject({ error: expect.stringContaining("README.md") });
+
+    const r = await annotateCodebase(db, tmp, [
+      { path: "server/log.ts", name: "Logger", summary: "Writes log lines." },
+      { path: "README.md", summary: "Not code." },
+    ], "user");
+    expect(r.saved).toBe(1);
+    expect(r.skipped.map((s) => s.target)).toEqual(["README.md"]);
+
+    await annotateCodebase(db, tmp, [{ path: "server/log.ts", summary: "Writes log lines to disk." }], "user");
+    const { map } = await buildCodebaseMap(db, tmp);
+    expect(map.files.find((f) => f.path === "server/log.ts")?.annotation).toMatchObject({ name: "Logger", summary: "Writes log lines to disk." });
+  });
+
+  it("stops at a nested tsconfig even when it has no aliases", async () => {
+    fs.mkdirSync(path.join(tmp, "pkg"));
+    fs.writeFileSync(path.join(tmp, "pkg", "tsconfig.json"), '{ "compilerOptions": { "strict": true } }');
+    fs.writeFileSync(path.join(tmp, "pkg", "main.ts"), 'import { store } from "@/state/store";\nexport function main() { store(); }');
+    await indexCodebase(db, tmp);
+    const { imports } = await buildCodebaseMap(db, tmp);
+    expect([...(imports.get("pkg/main.ts") ?? [])]).toEqual([]);
+    expect([...imports.get("web/app.ts")!]).toContain("web/state/store.ts");
+  });
+
+  it("focuses on a part: what uses it, what's inside, and what it uses", async () => {
+    await indexCodebase(db, tmp);
+    const built = await buildCodebaseMap(db, tmp);
+    const web = buildCodebaseFocus(built, "web");
+    expect(web.nodes.map((n) => [n.path, n.kind, n.layer])).toEqual([["web/app.ts", "file", 1], ["web/state/store.ts", "file", 0]]);
+    expect(web.edges).toContainEqual({ source: "n:web/app.ts", target: "n:web/state/store.ts", weight: 1 });
+    expect(web.uses.map((o) => o.id)).toEqual(["p:server"]);
+    expect(web.usedBy).toEqual([]);
+
+    const server = buildCodebaseFocus(built, "server");
+    expect(server.usedBy.map((o) => [o.id, o.partId])).toEqual([["p:web", "web"]]);
+    expect(server.edges).toContainEqual({ source: "p:web", target: "n:server/log.ts", weight: 2 });
+
+    // Inside a folder, the rest of the part sits outside.
+    const state = buildCodebaseFocus(built, "web", "web/state");
+    expect(state.nodes.map((n) => n.path)).toEqual(["web/state/store.ts"]);
+    expect(state.usedBy.map((o) => o.id)).toEqual(["r:web"]);
+    expect(state.crumbs).toEqual([{ label: "web", path: null }, { label: "state", path: "web/state" }]);
+
+    expect(() => buildCodebaseFocus(built, "nope")).toThrow(UnknownFocusError);
+    expect(() => buildCodebaseFocus(built, "web", "web/missing")).toThrow(UnknownFocusError);
   });
 
   it("keeps a person's description from the agent until the file changes shape", async () => {

@@ -10,8 +10,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FileCode, Pencil, X } from "lucide-react";
-import type { CodebaseFinding, CodebaseMap, CodebaseMapFile, CodebaseMapPart } from "../../../shared/types/codebase";
+import { ChevronRight, FileCode, Pencil, X } from "lucide-react";
+import type { CodebaseFinding, CodebaseFocus, CodebaseMap, CodebaseMapFile, CodebaseMapPart } from "../../../shared/types/codebase";
 import { agentClient } from "@/lib/ipc/agent";
 import { CairnEvents } from "@/lib/events";
 import { useFontScale } from "@/lib/viz/hooks";
@@ -24,6 +24,8 @@ import { Input } from "@/components/ui/input";
 import { MicroLabel, SectionLabel } from "@/components/ui/labels";
 import { RefreshSpin } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
+import { PartFocus } from "./PartFocus";
+import { assignPorts, Lanes, roundedPath, type Pt } from "./parts-routing";
 
 interface Props {
   cwd: string;
@@ -35,8 +37,8 @@ interface Props {
 
 const CARD_W = 212;
 const CARD_H = 104;
-const GAP_X = 28;
-const GAP_Y = 64;
+const GAP_X = 40;
+const GAP_Y = 96;
 const PAD = 24;
 const MAX_PER_ROW = 6;
 
@@ -66,7 +68,7 @@ function openFile(root: string, rel: string) {
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
-interface Placed { part: CodebaseMapPart; x: number; y: number }
+interface Placed { part: CodebaseMapPart; x: number; y: number; row: number; col: number }
 
 /**
  * Rows from the highest layer down to layer 0. Within a layer, parts are
@@ -90,6 +92,7 @@ function layoutParts(map: CodebaseMap, cardH: number): { placed: Placed[]; width
   const placed: Placed[] = [];
   let y = PAD;
   let width = 0;
+  let rowIndex = 0;
   for (const layer of layers) {
     const parts = byLayer.get(layer)!;
     const score = (p: CodebaseMapPart) => {
@@ -102,13 +105,69 @@ function layoutParts(map: CodebaseMap, cardH: number): { placed: Placed[]; width
       row.forEach((part, j) => {
         const x = PAD + j * (CARD_W + GAP_X);
         xOf.set(part.id, x + CARD_W / 2);
-        placed.push({ part, x, y });
+        placed.push({ part, x, y, row: rowIndex, col: j });
         width = Math.max(width, x + CARD_W + PAD);
       });
       y += cardH + GAP_Y;
+      rowIndex++;
     }
   }
   return { placed, width, height: y - GAP_Y + PAD };
+}
+
+interface OverviewRoute { key: string; source: string; target: string; d: string; ends: Pt[]; mutual: boolean; width: number }
+
+/**
+ * Right-angle links between rows: out of a port on the source's bottom, along
+ * the gutter below its row, down a gap between columns when rows lie between
+ * (or back up, for a link against the flow), along the gutter above the
+ * target's row, and into a port on its top. Gutters and gaps hand out lanes so
+ * parallel links don't draw over each other.
+ */
+export function routeOverview(map: CodebaseMap, placed: Placed[], cardH: number): OverviewRoute[] {
+  const pos = new Map(placed.map((p) => [p.part.id, p]));
+  const edges = map.edges.filter((e) => pos.has(e.source) && pos.has(e.target));
+  const outEnds = new Map<string, Array<{ key: string; other: number }>>();
+  const inEnds = new Map<string, Array<{ key: string; other: number }>>();
+  for (const e of edges) {
+    const s = pos.get(e.source)!, t = pos.get(e.target)!;
+    const key = `${e.source}>${e.target}`;
+    if (!outEnds.has(s.part.id)) outEnds.set(s.part.id, []);
+    outEnds.get(s.part.id)!.push({ key, other: t.x });
+    if (!inEnds.has(t.part.id)) inEnds.set(t.part.id, []);
+    inEnds.get(t.part.id)!.push({ key, other: s.x });
+  }
+  const outPort = new Map<string, number>();
+  const inPort = new Map<string, number>();
+  for (const [id, ends] of outEnds) for (const [k, x] of assignPorts(ends, pos.get(id)!.x, CARD_W)) outPort.set(k, x);
+  for (const [id, ends] of inEnds) for (const [k, x] of assignPorts(ends, pos.get(id)!.x, CARD_W)) inPort.set(k, x);
+
+  const lanes = new Lanes(5, 8);
+  const gutterBelow = (r: number) => PAD + r * (cardH + GAP_Y) + cardH + GAP_Y / 2;
+  /** x of the gap left of column `c` (0 is the left margin). */
+  const gapX = (c: number) => PAD + c * (CARD_W + GAP_X) - GAP_X / 2;
+
+  return edges.map((e) => {
+    const s = pos.get(e.source)!, t = pos.get(e.target)!;
+    const key = `${e.source}>${e.target}`;
+    const sx = outPort.get(key)!, sy = s.y + cardH;
+    const tx = inPort.get(key)!, ty = t.y;
+    let pts: Pt[];
+    if (t.row === s.row + 1) {
+      const gy = gutterBelow(s.row) + lanes.next(`row${s.row}`);
+      pts = [[sx, sy], [sx, gy], [tx, gy], [tx, ty]];
+    } else {
+      const gy1 = gutterBelow(s.row) + lanes.next(`row${s.row}`);
+      const gy2 = gutterBelow(t.row - 1) + lanes.next(`row${t.row - 1}`);
+      const c = Math.max(0, Math.round(((sx + tx) / 2 - PAD + GAP_X / 2) / (CARD_W + GAP_X)));
+      const vx = gapX(c) + lanes.next(`col${c}`);
+      pts = [[sx, sy], [sx, gy1], [vx, gy1], [vx, gy2], [tx, gy2], [tx, ty]];
+    }
+    return {
+      key, source: e.source, target: e.target, d: roundedPath(pts, 7), ends: [[sx, sy], [tx, ty]], mutual: e.mutual,
+      width: Math.min(3, 1.25 + Math.log2(e.weight) / 3),
+    };
+  });
 }
 
 // ── Component ───────────────────────────────────────────────────────────────
@@ -120,6 +179,14 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  /** Folder inside the selected part the focus view has opened, or null for the whole part. */
+  const [focusPath, setFocusPath] = useState<string | null>(null);
+  const [focusData, setFocusData] = useState<CodebaseFocus | null>(null);
+
+  const selectPart = useCallback((id: string | null) => {
+    setSelected(id);
+    setFocusPath(null);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -138,19 +205,32 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
     void load();
   }, [load, refreshKey]);
 
-  const saveAnnotation = useCallback(async (item: { part?: string; path?: string; name?: string | null; summary: string }) => {
+  useEffect(() => {
+    if (!selected || !map) return;
+    let cancelled = false;
+    agentClient.codebaseFocus(cwd, selected, focusPath).then(
+      (d) => { if (!cancelled) setFocusData(d); },
+      (e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)); },
+    );
+    return () => { cancelled = true; };
+  }, [cwd, selected, focusPath, map]);
+
+  /** Resolves true once saved, so an editor stays open with its text when saving fails. */
+  const saveAnnotation = useCallback(async (item: { part?: string; path?: string; name?: string | null; summary: string }): Promise<boolean> => {
     try {
       await agentClient.codebaseAnnotate(cwd, [item]);
       await load();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     }
   }, [cwd, load]);
 
   const cardH = Math.round(CARD_H * fontScale);
   const layout = useMemo(() => (map ? layoutParts(map, cardH) : null), [map, cardH]);
-  const pos = useMemo(() => new Map(layout?.placed.map((p) => [p.part.id, p]) ?? []), [layout]);
-  const focus = hovered ?? selected;
+  const routes = useMemo(() => (map && layout ? routeOverview(map, layout.placed, cardH) : []), [map, layout, cardH]);
+  const focus = hovered;
   const linked = useMemo(() => {
     const s = new Set<string>();
     if (!map || !focus) return s;
@@ -179,6 +259,8 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
   // An index built before the map existed has no imports or line counts yet.
   const needsReindex = map.files.length > 0 && map.files.every((f) => f.lines === 0);
   const selectedPart = selected ? map.parts.find((p) => p.id === selected) ?? null : null;
+  // The last focus fetched for this part; a drill-in loads in the background over it.
+  const shownFocus = selectedPart && focusData?.partId === selectedPart.id ? focusData : null;
 
   return (
     <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -192,63 +274,73 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
           </div>
         )}
         {error && <div className="px-4 py-2 text-xs text-[var(--danger)] border-b border-[var(--border-subtle)]">{error}</div>}
-        <div className="flex-1 min-h-0 overflow-auto" onClick={() => setSelected(null)}>
-          <div className="relative" style={{ width: layout.width, height: layout.height }}>
-            <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={layout.height} aria-hidden>
-              <defs>
-                {(["muted", "accent", "danger"] as const).map((k) => (
-                  <marker key={k} id={`parts-arrow-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                    <path d="M0,0 L8,4 L0,8 z" fill={k === "muted" ? "var(--text-tertiary)" : `var(--${k})`} />
-                  </marker>
-                ))}
-              </defs>
-              {map.edges.map((e) => {
-                const s = pos.get(e.source), t = pos.get(e.target);
-                if (!s || !t) return null;
-                const sx = s.x + CARD_W / 2, tx = t.x + CARD_W / 2;
-                let d: string;
-                if (t.y > s.y) {
-                  const sy = s.y + cardH, ty = t.y;
-                  const dy = Math.max(24, (ty - sy) / 2);
-                  d = `M${sx},${sy} C${sx},${sy + dy} ${tx},${ty - dy} ${tx},${ty}`;
-                } else {
-                  // Same row (a cycle) or upward: arc below the cards.
-                  const sy = s.y + cardH, ty = t.y + cardH;
-                  d = `M${sx},${sy} C${sx},${sy + 40} ${tx},${ty + 40} ${tx},${ty}`;
-                }
-                const on = focus != null && (e.source === focus || e.target === focus);
-                const kind = e.mutual ? "danger" : on ? "accent" : "muted";
-                const stroke = kind === "muted" ? "var(--border)" : `var(--${kind})`;
-                return (
-                  <path
-                    key={`${e.source}>${e.target}`}
-                    d={d}
-                    fill="none"
-                    stroke={stroke}
-                    strokeWidth={Math.min(4, 1 + Math.log2(e.weight) / 2)}
-                    opacity={focus == null ? 0.75 : on ? 1 : 0.12}
-                    markerEnd={`url(#parts-arrow-${kind})`}
-                  />
-                );
-              })}
-            </svg>
-            {layout.placed.map(({ part, x, y }) => (
-              <PartCard
-                key={part.id}
-                part={part}
-                x={x}
-                y={y}
-                height={cardH}
-                selected={selected === part.id}
-                dimmed={focus != null && focus !== part.id && !linked.has(part.id)}
-                onHover={setHovered}
-                onSelect={setSelected}
-              />
+        {selectedPart && (
+          <nav aria-label="Map location" className="flex items-center gap-1 px-4 py-2 text-xs border-b border-[var(--border-subtle)] flex-shrink-0 min-w-0">
+            <button type="button" className="text-[var(--accent)] hover:underline flex-shrink-0" onClick={() => selectPart(null)}>All parts</button>
+            {(shownFocus ? shownFocus.crumbs : [{ label: partTitle(selectedPart), path: null }]).map((c, i, all) => (
+              <span key={c.path ?? "."} className="flex items-center gap-1 min-w-0">
+                <ChevronRight size={12} className="text-[var(--text-tertiary)] flex-shrink-0" />
+                {i === all.length - 1 ? (
+                  <span className="text-[var(--text-primary)] truncate">{c.label}</span>
+                ) : (
+                  <button type="button" className="text-[var(--accent)] hover:underline truncate" onClick={() => setFocusPath(c.path)}>{c.label}</button>
+                )}
+              </span>
             ))}
+          </nav>
+        )}
+        {selectedPart ? (
+          <div className="flex-1 min-h-0 overflow-auto">
+            {shownFocus ? (
+              <PartFocus
+                focus={shownFocus}
+                fontScale={fontScale}
+                onOpenPart={(id) => (id === selectedPart.id ? setFocusPath(null) : selectPart(id))}
+                onDrill={setFocusPath}
+                onOpenFile={(p) => openFile(map.folder, p)}
+              />
+            ) : (
+              <div className="p-6 flex items-center gap-2 text-sm text-[var(--text-tertiary)]">
+                <RefreshSpin size={14} /> Opening {partTitle(selectedPart)}…
+              </div>
+            )}
           </div>
-        </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-auto">
+            <div className="relative" style={{ width: layout.width, height: layout.height }}>
+              <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={layout.height} aria-hidden>
+                {routes.map((r) => {
+                  const on = focus != null && (r.source === focus || r.target === focus);
+                  const stroke = r.mutual ? "var(--danger)" : on ? "var(--accent)" : "var(--text-tertiary)";
+                  return (
+                    <g key={r.key} opacity={focus == null ? (r.mutual ? 0.8 : 0.45) : on ? 1 : 0.08}>
+                      <path d={r.d} fill="none" stroke={stroke} strokeWidth={r.width} />
+                      {r.ends.map(([px, py], i) => (
+                        <circle key={i} cx={px} cy={py} r={2.75} fill="var(--background)" stroke={stroke} strokeWidth={1.25} />
+                      ))}
+                    </g>
+                  );
+                })}
+              </svg>
+              {layout.placed.map(({ part, x, y }) => (
+                <PartCard
+                  key={part.id}
+                  part={part}
+                  x={x}
+                  y={y}
+                  height={cardH}
+                  dimmed={focus != null && focus !== part.id && !linked.has(part.id)}
+                  onHover={setHovered}
+                  onSelect={selectPart}
+                />
+              ))}
+            </div>
+          </div>
+        )}
         <div className="px-4 py-1.5 text-2xs text-[var(--text-tertiary)] border-t border-[var(--border-subtle)] flex-shrink-0">
-          Each part sits above the parts it uses. Arrows follow imports; red marks two parts that import each other.
+          {selectedPart
+            ? "Read left to right: what uses it, what's inside it, and what it uses. A red link runs against the flow, which means a cycle."
+            : "Each part sits above the parts it uses. Lines follow imports; red marks two parts that import each other. Click a part to look inside."}
         </div>
       </div>
 
@@ -257,12 +349,12 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
           <PartPanel
             map={map}
             part={selectedPart}
-            onClose={() => setSelected(null)}
-            onSelectPart={setSelected}
+            onClose={() => selectPart(null)}
+            onSelectPart={selectPart}
             onSave={saveAnnotation}
           />
         ) : (
-          <HealthPanel map={map} onSelectPart={setSelected} />
+          <HealthPanel map={map} onSelectPart={selectPart} />
         )}
       </aside>
     </div>
@@ -271,8 +363,8 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
 
 // ── Cards ───────────────────────────────────────────────────────────────────
 
-function PartCard({ part, x, y, height, selected, dimmed, onHover, onSelect }: {
-  part: CodebaseMapPart; x: number; y: number; height: number; selected: boolean; dimmed: boolean;
+function PartCard({ part, x, y, height, dimmed, onHover, onSelect }: {
+  part: CodebaseMapPart; x: number; y: number; height: number; dimmed: boolean;
   onHover: (id: string | null) => void; onSelect: (id: string) => void;
 }) {
   const heat = hotspotColor(part.hotspot);
@@ -282,7 +374,7 @@ function PartCard({ part, x, y, height, selected, dimmed, onHover, onSelect }: {
       className={cn(
         "absolute text-left rounded-lg border px-3 py-2 flex flex-col gap-1 transition-[opacity,box-shadow,border-color]",
         "bg-[var(--surface-2)] shadow-elev-1 hover:shadow-elev-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
-        selected ? "border-[var(--accent)]" : "border-[var(--border-subtle)]",
+        "border-[var(--border-subtle)]",
         dimmed && "opacity-40",
       )}
       style={{ left: x, top: y, width: CARD_W, height }}
@@ -290,7 +382,7 @@ function PartCard({ part, x, y, height, selected, dimmed, onHover, onSelect }: {
       onMouseLeave={() => onHover(null)}
       onFocus={() => onHover(part.id)}
       onBlur={() => onHover(null)}
-      onClick={(e) => { e.stopPropagation(); onSelect(part.id); }}
+      onClick={() => onSelect(part.id)}
     >
       <div className="flex items-center gap-1.5 min-w-0">
         <span className="text-sm font-medium text-[var(--text-primary)] truncate">{partTitle(part)}</span>
@@ -424,14 +516,25 @@ function PartChips({ ids, map, onSelect }: { ids: Array<{ id: string; weight: nu
 
 function AnnotationEditor({ initialName, initialSummary, withName, onSave, onCancel }: {
   initialName: string; initialSummary: string; withName: boolean;
-  onSave: (name: string, summary: string) => void; onCancel: () => void;
+  /** Resolves true when saved; the editor closes itself through the parent then. */
+  onSave: (name: string, summary: string) => Promise<boolean>; onCancel: () => void;
 }) {
   const [name, setName] = useState(initialName);
   const [summary, setSummary] = useState(initialSummary);
+  const [saving, setSaving] = useState(false);
+  const save = async (n: string, s: string) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSave(n, s);
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
     <form
       className="space-y-2"
-      onSubmit={(e) => { e.preventDefault(); onSave(name, summary); }}
+      onSubmit={(e) => { e.preventDefault(); void save(name, summary); }}
     >
       {withName && <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. Agent engine" maxLength={80} />}
       <textarea
@@ -444,10 +547,10 @@ function AnnotationEditor({ initialName, initialSummary, withName, onSave, onCan
         className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] resize-y"
       />
       <div className="flex gap-2">
-        <Button type="submit" size="xs" variant="accent">Save</Button>
-        <Button type="button" size="xs" variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" size="xs" variant="accent" disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
+        <Button type="button" size="xs" variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
         {initialSummary && (
-          <Button type="button" size="xs" variant="ghost" className="ml-auto" onClick={() => onSave("", "")}>Clear</Button>
+          <Button type="button" size="xs" variant="ghost" className="ml-auto" disabled={saving} onClick={() => void save("", "")}>Clear</Button>
         )}
       </div>
     </form>
@@ -456,7 +559,7 @@ function AnnotationEditor({ initialName, initialSummary, withName, onSave, onCan
 
 function PartPanel({ map, part, onClose, onSelectPart, onSave }: {
   map: CodebaseMap; part: CodebaseMapPart; onClose: () => void; onSelectPart: (id: string) => void;
-  onSave: (item: { part?: string; path?: string; name?: string | null; summary: string }) => Promise<void>;
+  onSave: (item: { part?: string; path?: string; name?: string | null; summary: string }) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState<string | null>(null); // "part" or a file path
   // eslint-disable-next-line react-hooks/set-state-in-effect -- close any open editor when another part is selected
@@ -487,7 +590,11 @@ function PartPanel({ map, part, onClose, onSelectPart, onSave }: {
             initialName={part.annotation?.name ?? ""}
             initialSummary={part.annotation?.summary ?? ""}
             onCancel={() => setEditing(null)}
-            onSave={(name, summary) => { setEditing(null); void onSave({ part: part.id, name: name || null, summary }); }}
+            onSave={async (name, summary) => {
+              const ok = await onSave({ part: part.id, name: name || null, summary });
+              if (ok) setEditing(null);
+              return ok;
+            }}
           />
         ) : (
           <div className="flex items-start gap-1.5">
@@ -535,7 +642,12 @@ function PartPanel({ map, part, onClose, onSelectPart, onSave }: {
               editing={editing === f.path}
               onEdit={() => setEditing(f.path)}
               onCancel={() => setEditing(null)}
-              onSave={(summary) => { setEditing(null); void onSave({ path: f.path, summary }); }}
+              onSave={async (summary) => {
+                // No name here: leaving it out keeps any name the file already has.
+                const ok = await onSave({ path: f.path, summary });
+                if (ok) setEditing(null);
+                return ok;
+              }}
             />
           ))}
         </ul>
@@ -546,7 +658,7 @@ function PartPanel({ map, part, onClose, onSelectPart, onSave }: {
 
 function FileRow({ root, file, label, editing, onEdit, onCancel, onSave }: {
   root: string; file: CodebaseMapFile; label: string; editing: boolean;
-  onEdit: () => void; onCancel: () => void; onSave: (summary: string) => void;
+  onEdit: () => void; onCancel: () => void; onSave: (summary: string) => Promise<boolean>;
 }) {
   const heat = hotspotColor(file.hotspot);
   const meta = [

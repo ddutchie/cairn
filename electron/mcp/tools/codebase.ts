@@ -152,6 +152,9 @@ export async function codebase_map(
         const from = args.path ? relWithinRoot(root, args.path) : null;
         const to = args.to ? relWithinRoot(root, args.to) : null;
         if (!from || !to) return { error: "Give path (from) and to, both files under the folder" };
+        const known = new Set(map.files.map((f) => f.path));
+        const missing = [from, to].filter((p) => !known.has(p));
+        if (missing.length) return { error: `Not a code file in the map: ${missing.join(", ")}. Check the paths with codebase_map file or part.` };
         const chain = importPath(from, to, imports);
         if (chain) return { from, to, chain };
         const reverse = importPath(to, from, imports);

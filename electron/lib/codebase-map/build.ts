@@ -33,9 +33,13 @@ export interface BuiltCodebaseMap {
   imports: Map<string, Set<string>>;
   /** File → files that import it. */
   importedBy: Map<string, Set<string>>;
+  /** File → packages it imports. */
+  externals: Map<string, Set<string>>;
 }
 
-const cache = new Map<string, { key: string; built: BuiltCodebaseMap }>();
+const cache = new Map<string, { key: string; at: number; built: BuiltCodebaseMap }>();
+/** Rebuild at least this often, so the churn window rolls forward without a new commit. */
+const CACHE_MAX_AGE_MS = 60 * 60 * 1000;
 
 export function toRel(root: string, abs: string): string {
   return path.relative(root, abs).split(path.sep).join("/");
@@ -79,11 +83,13 @@ function makeTsAliasLoader(root: string): (fileRel: string) => TsAliases | null 
   const forDir = (dirRel: string): TsAliases | null => {
     if (byDir.has(dirRel)) return byDir.get(dirRel)!;
     let result: TsAliases | null = null;
+    let found = false;
     for (const name of ["tsconfig.json", "jsconfig.json"]) {
       const abs = path.join(root, dirRel, name);
-      if (fs.existsSync(abs)) { result = loadConfig(abs, 0); break; }
+      if (fs.existsSync(abs)) { result = loadConfig(abs, 0); found = true; break; }
     }
-    if (result == null && dirRel !== "") {
+    // The nearest config wins even without aliases: configs only inherit through `extends`.
+    if (!found && dirRel !== "") {
       const parent = path.posix.dirname(dirRel);
       result = forDir(parent === "." ? "" : parent);
     }
@@ -120,27 +126,61 @@ function findGoModules(root: string, dirs: Iterable<string>): Array<{ module: st
 
 // ── Git churn ────────────────────────────────────────────────────────────────
 
-async function readChurn(root: string): Promise<{ head: string; churn: Map<string, { commits: number; last: string | null }> } | null> {
+/**
+ * Git still C-quotes a path with a quote, backslash or control character in it
+ * even with `core.quotePath=false`: `"a\"b.ts"`, octal escapes for raw bytes.
+ */
+export function unquoteGitPath(name: string): string {
+  if (name.length < 2 || !name.startsWith('"') || !name.endsWith('"')) return name;
+  const body = name.slice(1, -1);
+  const bytes: number[] = [];
+  const simple: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+  for (let i = 0; i < body.length; i++) {
+    const c = String.fromCodePoint(body.codePointAt(i)!);
+    if (c !== "\\" || i === body.length - 1) {
+      bytes.push(...Buffer.from(c, "utf-8"));
+      i += c.length - 1;
+      continue;
+    }
+    const n = body[i + 1];
+    if (/[0-7]/.test(n) && /^[0-7]{3}$/.test(body.slice(i + 1, i + 4))) {
+      bytes.push(parseInt(body.slice(i + 1, i + 4), 8));
+      i += 3;
+    } else if (n in simple) {
+      bytes.push(simple[n]);
+      i += 1;
+    } else {
+      bytes.push(92);
+    }
+  }
+  return Buffer.from(bytes).toString("utf-8");
+}
+
+async function readHead(root: string): Promise<string | null> {
   const head = await gitSafe(["rev-parse", "HEAD"], root, 5_000);
-  if (head.status !== 0 || !head.stdout) return null;
+  return head.status === 0 && head.stdout ? head.stdout.trim() : null;
+}
+
+async function readChurn(root: string): Promise<Map<string, { commits: number; last: string | null }> | null> {
   const log = await gitSafe(
-    ["log", `--since=${CHURN_DAYS}.days`, "--no-merges", "--format=%x1e%ct", "--name-only", "--relative", "--", "."],
+    ["-c", "core.quotePath=false", "log", `--since=${CHURN_DAYS}.days`, "--no-merges", "--format=%x1e%ct", "--name-only", "--relative", "--", "."],
     root,
     30_000,
   );
   if (log.status !== 0) return null;
   const churn = new Map<string, { commits: number; last: string | null }>();
   for (const record of log.stdout.split("\x1e")) {
-    const lines = record.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    // File names keep their spaces; only the line ending goes.
+    const lines = record.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l !== "");
     if (lines.length < 2) continue;
-    const when = new Date(Number(lines[0]) * 1000).toISOString();
-    for (const file of lines.slice(1)) {
+    const when = new Date(Number(lines[0].trim()) * 1000).toISOString();
+    for (const file of lines.slice(1).map(unquoteGitPath)) {
       const cur = churn.get(file);
       if (cur) { cur.commits += 1; if (!cur.last || when > cur.last) cur.last = when; }
       else churn.set(file, { commits: 1, last: when });
     }
   }
-  return { head: head.stdout.trim(), churn };
+  return churn;
 }
 
 // ── Build ────────────────────────────────────────────────────────────────────
@@ -156,10 +196,12 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
   const root = q.findCodebaseRoot(db, folder);
   if (!root) throw new CodebaseNotIndexedError(folder);
 
-  const git = await readChurn(root);
-  const key = `${q.getCodebaseMapStamp(db, root)}:${git?.head ?? "nogit"}`;
+  // Only HEAD is read for the cache key; the history scan waits for a miss.
+  const head = await readHead(root);
+  const key = `${q.getCodebaseMapStamp(db, root)}:${head ?? "nogit"}`;
   const hit = cache.get(root);
-  if (!opts.force && hit && hit.key === key) return hit.built;
+  if (!opts.force && hit && hit.key === key && Date.now() - hit.at < CACHE_MAX_AGE_MS) return hit.built;
+  const churn = head ? await readChurn(root) : null;
 
   const { files: rows, imports: importRows } = q.getCodebaseMapRows(db, root);
   const byId = new Map<string, { rel: string; row: (typeof rows)[number] }>();
@@ -195,6 +237,7 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
 
   const imports = new Map<string, Set<string>>();
   const importedBy = new Map<string, Set<string>>();
+  const externalsByFile = new Map<string, Set<string>>();
   const inputs: AnalyzeFileInput[] = [];
   for (const { rel, row } of byId.values()) {
     const targets = new Set<string>();
@@ -205,6 +248,7 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
       if (r.external) externals.add(r.external);
     }
     imports.set(rel, targets);
+    externalsByFile.set(rel, externals);
     for (const t of targets) {
       if (!importedBy.has(t)) importedBy.set(t, new Set());
       importedBy.get(t)!.add(rel);
@@ -220,9 +264,9 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
     shapeHash: a.shape_hash, source: a.source, updatedAt: a.updated_at,
   }));
 
-  const map = analyzeCodebase({ folder: root, files: inputs, churn: git?.churn ?? null, churnDays: CHURN_DAYS, annotations });
-  const built: BuiltCodebaseMap = { map, root, imports, importedBy };
-  cache.set(root, { key, built });
+  const map = analyzeCodebase({ folder: root, files: inputs, churn, churnDays: CHURN_DAYS, annotations });
+  const built: BuiltCodebaseMap = { map, root, imports, importedBy, externals: externalsByFile };
+  cache.set(root, { key, at: Date.now(), built });
   return built;
 }
 
@@ -246,6 +290,7 @@ export async function annotateCodebase(
 ): Promise<CodebaseAnnotateResult> {
   const { root, map } = await buildCodebaseMap(db, folder);
   const partIds = new Set(map.parts.map((p) => p.id));
+  const mapFiles = new Set(map.files.map((f) => f.path));
   const result: CodebaseAnnotateResult = { saved: 0, skipped: [] };
 
   db.transaction(() => {
@@ -253,7 +298,6 @@ export async function annotateCodebase(
       const isPart = typeof item.part === "string" && item.part.length > 0;
       const label = isPart ? item.part! : item.path ?? "";
       const summary = (item.summary ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_SUMMARY);
-      const name = typeof item.name === "string" ? item.name.replace(/\s+/g, " ").trim().slice(0, MAX_NAME) || null : null;
 
       let kind: "part" | "file";
       let target: string;
@@ -264,7 +308,7 @@ export async function annotateCodebase(
       } else if (item.path) {
         const rel = relWithinRoot(root, item.path);
         const row = rel ? q.getCodebaseFileByPath(db, path.join(root, ...rel.split("/"))) : undefined;
-        if (!rel || !row) { result.skipped.push({ target: label, reason: "not an indexed file under this folder" }); continue; }
+        if (!rel || !row || !mapFiles.has(rel)) { result.skipped.push({ target: label, reason: "not a code file in the map under this folder" }); continue; }
         kind = "file"; target = rel; shapeHash = row.shape_hash ?? null;
       } else {
         result.skipped.push({ target: "(none)", reason: "give path or part" });
@@ -278,6 +322,10 @@ export async function annotateCodebase(
       }
 
       const existing = q.getCodebaseAnnotation(db, root, kind, target);
+      // Leaving the name out keeps the one already saved; null or "" clears it.
+      const name = item.name === undefined
+        ? existing?.name ?? null
+        : typeof item.name === "string" ? item.name.replace(/\s+/g, " ").trim().slice(0, MAX_NAME) || null : null;
       if (source === "agent" && existing?.source === "user") {
         const shapeMoved = kind === "file" && existing.shape_hash != null && shapeHash != null && existing.shape_hash !== shapeHash;
         if (!shapeMoved) { result.skipped.push({ target, reason: "kept the description a person wrote" }); continue; }

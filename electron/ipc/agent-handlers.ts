@@ -30,6 +30,7 @@ import * as q from "../db/queries";
 import { newId } from "../db/utils";
 import { indexCodebase, reindexFile } from "../lib/codebase-index";
 import { annotateCodebase, buildCodebaseMap } from "../lib/codebase-map/build";
+import { buildCodebaseFocus } from "../lib/codebase-map/focus";
 import {
   assertWithinCodeDirectory,
   getPtySession,
@@ -245,17 +246,34 @@ export function registerAgentHandlers(ctx: DbContext): void {
     })
   );
 
+  /**
+   * The indexed root a folder belongs to, checked against the code directories
+   * as well: a folder inside a registered directory can sit under a broader
+   * index whose other files are outside it.
+   */
+  const indexedRoot = async (folder: string): Promise<string> => {
+    const realPath = await assertWithinCodeDirectory(ctx.db, folder);
+    const root = q.findCodebaseRoot(ctx.db, realPath);
+    if (!root) return realPath;
+    await assertWithinCodeDirectory(ctx.db, root);
+    return root;
+  };
+
   registerContractHandle("agent:codebaseMap", (_e, { folder }) =>
     handle(async () => {
-      const realPath = await assertWithinCodeDirectory(ctx.db, folder);
-      return (await buildCodebaseMap(ctx.db, realPath)).map;
+      return (await buildCodebaseMap(ctx.db, await indexedRoot(folder))).map;
+    })
+  );
+
+  registerContractHandle("agent:codebaseFocus", (_e, { folder, partId, path: scopePath }) =>
+    handle(async () => {
+      return buildCodebaseFocus(await buildCodebaseMap(ctx.db, await indexedRoot(folder)), partId, scopePath ?? null);
     })
   );
 
   registerContractHandle("agent:codebaseAnnotate", (_e, { folder, items }) =>
     handle(async () => {
-      const realPath = await assertWithinCodeDirectory(ctx.db, folder);
-      return annotateCodebase(ctx.db, realPath, Array.isArray(items) ? items.slice(0, 50) : [], "user");
+      return annotateCodebase(ctx.db, await indexedRoot(folder), Array.isArray(items) ? items.slice(0, 50) : [], "user");
     })
   );
 
