@@ -758,7 +758,15 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         <div className={cn("flex-shrink-0", sessionPresentation === "center" && "max-w-3xl mx-auto w-full")}>
           {pendingApprovals.length > 0 && (
             <div className="max-h-[50vh] overflow-y-auto px-3 pt-2 space-y-2">
-              {pendingApprovals.map((call) => <ConversationToolCall key={call.callId} toolCall={toConversationToolCall(call)} sessionId={session.sessionId} connectors={connectorMap} />)}
+              {pendingApprovals.map(({ call, subagentId }) => (
+                <ConversationToolCall
+                  key={`${subagentId ?? "parent"}:${call.callId}`}
+                  toolCall={toConversationToolCall(call)}
+                  sessionId={session.sessionId}
+                  connectors={connectorMap}
+                  subagentId={subagentId}
+                />
+              ))}
             </div>
           )}
           {isLoading && !pendingQuestions && pendingApprovals.length === 0 && <ConversationWorkingStatus phase={overallPhase({ retrying: Boolean(retryInfo), compacting: isCompacting })} label={isCompacting ? "Compacting context — you can queue messages below" : "Agent is working — you can queue messages below"} />}

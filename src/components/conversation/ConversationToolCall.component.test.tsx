@@ -53,6 +53,25 @@ describe("connector approval card", () => {
   });
 });
 
+describe("docked approval origin", () => {
+  it("names the subagent that raised the ask", () => {
+    render(<ConversationToolCall
+      sessionId="s1"
+      subagentId="child-1234abcd"
+      toolCall={call({ name: "bash", args: { command: "ls" }, confirmRequired: true })}
+    />);
+    expect(screen.getByTestId("approval-subagent").textContent).toContain("child-12");
+  });
+
+  it("leaves the parent's own ask unlabelled", () => {
+    render(<ConversationToolCall
+      sessionId="s1"
+      toolCall={call({ name: "bash", args: { command: "ls" }, confirmRequired: true })}
+    />);
+    expect(screen.queryByTestId("approval-subagent")).toBeNull();
+  });
+});
+
 describe("skill chip", () => {
   it("renders a settled skill call as the standard tool chip", () => {
     const { container } = render(<ConversationToolCall

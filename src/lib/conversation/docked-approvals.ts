@@ -13,12 +13,32 @@ import type { AgentMessage } from "@/types";
 
 export type AgentToolCallRecord = NonNullable<AgentMessage["toolCalls"]>[number];
 
+export interface PendingApproval {
+  call: AgentToolCallRecord;
+  /**
+   * Child session that raised the ask. A subagent block is collapsed by
+   * default, so the dock is the only place the user sees its card; naming the
+   * child keeps two subagents' asks distinguishable.
+   */
+  subagentId?: string;
+}
+
 /** Every approval the user still has to answer, including subagent asks. */
-export function collectPendingApprovals(messages: readonly AgentMessage[]): AgentToolCallRecord[] {
-  return messages.flatMap((message) => [
-    ...(message.toolCalls ?? []),
-    ...(message.subagents ?? []).flatMap((sub) => sub.messages.flatMap((m) => m.toolCalls ?? [])),
-  ]).filter((call) => call.confirmRequired);
+export function collectPendingApprovals(messages: readonly AgentMessage[]): PendingApproval[] {
+  const pending: PendingApproval[] = [];
+  for (const message of messages) {
+    for (const call of message.toolCalls ?? []) {
+      if (call.confirmRequired) pending.push({ call });
+    }
+    for (const subagent of message.subagents ?? []) {
+      for (const child of subagent.messages) {
+        for (const call of child.toolCalls ?? []) {
+          if (call.confirmRequired) pending.push({ call, subagentId: subagent.childSessionId });
+        }
+      }
+    }
+  }
+  return pending;
 }
 
 function withoutInlineApproval(call: AgentToolCallRecord): AgentToolCallRecord {

@@ -29,19 +29,35 @@ describe("collectPendingApprovals", () => {
   it("returns top-level asks and ignores settled calls", () => {
     const pending = call({ callId: "ask", confirmRequired: true, approvalNonce: "n1" });
     const settled = call({ callId: "done", running: false });
-    expect(collectPendingApprovals([message({ toolCalls: [pending, settled] })])).toEqual([pending]);
+    expect(collectPendingApprovals([message({ toolCalls: [pending, settled] })])).toEqual([
+      { call: pending },
+    ]);
   });
 
-  it("includes an ask raised inside a subagent", () => {
+  it("names the subagent that raised the ask", () => {
     const subAsk = call({ callId: "sub-ask", confirmRequired: true, approvalNonce: "n2" });
     const parent = message({
       subagents: [{
-        childSessionId: "child",
+        childSessionId: "child-1234abcd",
         running: true,
         messages: [message({ id: "child-1", toolCalls: [subAsk] })],
       }],
     });
-    expect(collectPendingApprovals([parent]).map((c) => c.callId)).toEqual(["sub-ask"]);
+    expect(collectPendingApprovals([parent])).toEqual([
+      { call: subAsk, subagentId: "child-1234abcd" },
+    ]);
+  });
+
+  it("keeps two subagents' asks distinguishable", () => {
+    const askA = call({ callId: "a", confirmRequired: true, approvalNonce: "na" });
+    const askB = call({ callId: "b", confirmRequired: true, approvalNonce: "nb" });
+    const parent = message({
+      subagents: [
+        { childSessionId: "child-a", running: true, messages: [message({ id: "a1", toolCalls: [askA] })] },
+        { childSessionId: "child-b", running: true, messages: [message({ id: "b1", toolCalls: [askB] })] },
+      ],
+    });
+    expect(collectPendingApprovals([parent]).map((p) => p.subagentId)).toEqual(["child-a", "child-b"]);
   });
 
   it("returns nothing when the turn has no ask", () => {
