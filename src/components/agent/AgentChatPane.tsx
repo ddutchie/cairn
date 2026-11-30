@@ -44,7 +44,9 @@ import { getModelInfo, prewarmModelCatalog, subscribeModelCatalog, getModelCatal
 import { hasPromptFired, markPromptFired } from "@/lib/agent-prompt-guard";
 import type { TerminalSession, TokenBreakdown, RegistryFetchResult } from "@/types";
 import { redactAgentToolCall } from "@/lib/redact-agent-transcript";
-import { toConversationMessage } from "@/lib/conversation/message";
+import { toConversationMessage, toConversationToolCall } from "@/lib/conversation/message";
+import { collectPendingApprovals, suppressInlineApprovals } from "@/lib/conversation/docked-approvals";
+import { ConversationToolCall } from "@/components/conversation/ConversationToolCall";
 import { ConversationEmptyState } from "@/components/conversation/ConversationEmptyState";
 import { ConversationPane } from "@/components/conversation/ConversationPane";
 import { overallPhase } from "@/lib/conversation/work-phase";
@@ -163,7 +165,13 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
   );
 
   const messages = session.messages ?? [];
-  const conversationMessages = useMemo(() => (session.messages ?? []).map((message) => toConversationMessage(message)), [session.messages]);
+  // Pending approvals are docked above the composer: a turn is one long message
+  // with its tool chips at the top, so an inline card scrolls out of sight (#346).
+  const pendingApprovals = useMemo(() => collectPendingApprovals(session.messages ?? []), [session.messages]);
+  const conversationMessages = useMemo(
+    () => suppressInlineApprovals(session.messages ?? []).map((message) => toConversationMessage(message)),
+    [session.messages],
+  );
 
   // ── Virtualized transcript (react-virtuoso) ───────────────────────────────
   // Only messages near the viewport are mounted, so a session with thousands of
@@ -748,7 +756,20 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
       )}
       composerBefore={(
         <div className={cn("flex-shrink-0", sessionPresentation === "center" && "max-w-3xl mx-auto w-full")}>
-          {isLoading && !pendingQuestions && <ConversationWorkingStatus phase={overallPhase({ retrying: Boolean(retryInfo), compacting: isCompacting })} label={isCompacting ? "Compacting context — you can queue messages below" : "Agent is working — you can queue messages below"} />}
+          {pendingApprovals.length > 0 && (
+            <div className="max-h-[50vh] overflow-y-auto px-3 pt-2 space-y-2">
+              {pendingApprovals.map(({ call, subagentId }) => (
+                <ConversationToolCall
+                  key={`${subagentId ?? "parent"}:${call.callId}`}
+                  toolCall={toConversationToolCall(call)}
+                  sessionId={session.sessionId}
+                  connectors={connectorMap}
+                  subagentId={subagentId}
+                />
+              ))}
+            </div>
+          )}
+          {isLoading && !pendingQuestions && pendingApprovals.length === 0 && <ConversationWorkingStatus phase={overallPhase({ retrying: Boolean(retryInfo), compacting: isCompacting })} label={isCompacting ? "Compacting context — you can queue messages below" : "Agent is working — you can queue messages below"} />}
           <ConversationQueueDock items={queued as ConversationQueuedItem[]} expanded={queueExpanded} onToggle={() => setQueueExpanded((v) => !v)} onRemove={removeQueued} onSendNow={handleSendQueuedNow} busy={isLoading} noun="message" />
           {session.mode === "execute" && planNoteContent && <PlanTaskList content={planNoteContent} />}
           <AgentGoalChip goal={sessionGoal} />
@@ -770,7 +791,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         // composer footer, same spot as chat's approvals picker. Keyed by
         // session so a switch never flashes the previous session's preset.
         approvalControl: <AgentPermissionSelect key={session.sessionId} sessionId={session.sessionId} />,
-        statusText: retryInfo ? `Transient error — retrying (${retryInfo.attempt}/${retryInfo.maxRetries}) in ${Math.round(retryInfo.delayMs / 1000)}s…` : pendingQuestions ? "Waiting for your answers…" : isCompacting ? "Compacting context…" : isLoading ? "Working… click ◼ to stop" : "Shift+Enter for new line · Enter to send",
+        statusText: retryInfo ? `Transient error — retrying (${retryInfo.attempt}/${retryInfo.maxRetries}) in ${Math.round(retryInfo.delayMs / 1000)}s…` : pendingQuestions ? "Waiting for your answers…" : pendingApprovals.length > 0 ? "Waiting for your approval…" : isCompacting ? "Compacting context…" : isLoading ? "Working… click ◼ to stop" : "Shift+Enter for new line · Enter to send",
       }}
     />
   );

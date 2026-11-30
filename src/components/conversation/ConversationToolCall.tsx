@@ -30,6 +30,11 @@ interface ConversationToolCallProps {
   toolCall: ConversationToolCall;
   sessionId?: string;
   connectors?: Record<string, ConnectorMeta>;
+  /**
+   * Set when the ask was raised inside a subagent. Its block is collapsed by
+   * default, so the dock names the child here to keep asks distinguishable.
+   */
+  subagentId?: string;
 }
 
 function connectorForTool(name: string, connectors?: Record<string, ConnectorMeta>): ConnectorMeta | undefined {
@@ -51,7 +56,7 @@ function referencedPath(toolCall: ConversationToolCall): string | undefined {
   return undefined;
 }
 
-function ApprovalCard({ toolCall, sessionId, connectors }: ConversationToolCallProps) {
+function ApprovalCard({ toolCall, sessionId, connectors, subagentId }: ConversationToolCallProps) {
   const [pending, setPending] = useState<null | "allow" | "deny" | "always" | "command">(null);
   const risk = riskForTool(toolCall.name);
   const connector = connectorForTool(toolCall.name, connectors);
@@ -98,6 +103,11 @@ function ApprovalCard({ toolCall, sessionId, connectors }: ConversationToolCallP
           {connector && (
             <p data-testid="approval-connector" className="text-2xs text-[var(--text-tertiary)]">
               <span className="font-semibold text-[var(--text-secondary)]">{connector.label || connector.name}</span> via {connector.kind === "mcp" ? "MCP" : "HTTP service"}
+            </p>
+          )}
+          {subagentId && (
+            <p data-testid="approval-subagent" className="text-2xs text-[var(--text-tertiary)]" title={subagentId}>
+              Asked by sub-agent <span className="font-mono text-[var(--text-secondary)]">{subagentId.slice(0, 8)}</span>
             </p>
           )}
           <p data-testid="approval-title" className="text-sm font-medium text-[var(--text-primary)] break-words">
@@ -208,11 +218,11 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
 }
 
 /** Render a tool from its durable/live state, independent of session kind. */
-export function ConversationToolCall({ toolCall, sessionId, connectors }: ConversationToolCallProps) {
+export function ConversationToolCall({ toolCall, sessionId, connectors, subagentId }: ConversationToolCallProps) {
   // Keyed by the per-ask nonce: engine can ask twice for one callId (the tool
   // gate, then a sandbox escalation), and the second ask must get fresh
   // buttons rather than inherit the first card's "Allowed — running…" state.
-  if (toolCall.confirmRequired) return <ApprovalCard key={toolCall.approvalNonce ?? "ask"} toolCall={toolCall} sessionId={sessionId} connectors={connectors} />;
+  if (toolCall.confirmRequired) return <ApprovalCard key={toolCall.approvalNonce ?? "ask"} toolCall={toolCall} sessionId={sessionId} connectors={connectors} subagentId={subagentId} />;
   if (toolCall.running) return <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--surface-2)] border border-[var(--border)] w-fit"><Spinner size={9} tone="accent" /><span className="text-xs text-[var(--text-secondary)]">{prettifyToolLabel(toolCall.label)}</span></div>;
   if (toolCall.name === "get_user_writing_style" && writingStyleNeedsSetup(toolCall.output)) return <WritingStylePromptChip output={toolCall.output} />;
   const ref = toolCall.cairnRef ?? extractCairnRef(toolCall.name, toolCall.output);

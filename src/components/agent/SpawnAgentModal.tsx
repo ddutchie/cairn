@@ -12,7 +12,7 @@
  *   "pty" — External PTY agent (xterm.js terminal)
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Terminal, MessageSquare, AlertTriangle } from "lucide-react";
 import { DialogClose } from "@/components/ui/dialog";
 import { ModalShell } from "@/components/ui/modal-shell";
@@ -60,6 +60,9 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
   const [prompt, setPrompt]             = useState("");
   const [spawning, setSpawning]         = useState(false);
   const [spawnError, setSpawnError]     = useState<string | null>(null);
+  // The tab default is chosen once per open: a user with a default external
+  // CLI (pi.dev, Claude Code, …) means that CLI, not the built-in agent.
+  const tabInitialised = useRef(false);
 
   // Fetch agents on open
   useEffect(() => {
@@ -84,6 +87,19 @@ export function SpawnAgentModal({ card, open, onClose }: SpawnAgentModalProps) {
   const canSpawnPty = agents.length > 0 && !!codeDirectory && !!selectedAgentId && hasElectron();
   const canSpawnCoding = !!codeDirectory && hasElectron();
   const canSpawn        = sessionType === "coding" ? canSpawnCoding : canSpawnPty;
+
+  // A default external CLI selects the External Agent tab when the modal
+  // opens; switching tabs afterwards is left alone (including when the agent
+  // list refreshes).
+  useEffect(() => {
+    if (!open) {
+      tabInitialised.current = false;
+      return;
+    }
+    if (tabInitialised.current) return;
+    tabInitialised.current = true;
+    setSessionType(agents.some((a) => a.isDefault) ? "pty" : "coding");
+  }, [open, agents]);
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId);
 

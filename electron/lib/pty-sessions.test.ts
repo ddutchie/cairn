@@ -70,9 +70,9 @@ function makeFakePty(pid = 4242): FakePty {
 }
 
 function makeFakeSpawn() {
-  const spawned: Array<{ file: string; args: string[]; cwd: string }> = [];
+  const spawned: Array<{ file: string; args: string | string[]; cwd: string }> = [];
   const fakes: FakePty[] = [];
-  const fn = (file: string, args: string[], opts: PtySpawnOptions): PtyHandle => {
+  const fn = (file: string, args: string | string[], opts: PtySpawnOptions): PtyHandle => {
     const fake = makeFakePty(5000 + fakes.length);
     spawned.push({ file, args, cwd: opts.cwd });
     fakes.push(fake);
@@ -113,6 +113,15 @@ describe("pty-sessions", () => {
     expect(isSafePath("/usr/local/bin/agent")).toBe(true);
     expect(isSafePath("/bin/evil; rm -rf /")).toBe(false);
     expect(isSafePath("/bin/evil | cat")).toBe(false);
+  });
+
+  it("accepts Windows drive and UNC paths with either separator", () => {
+    expect(isSafePath("C:\\Users\\me\\project")).toBe(true);
+    expect(isSafePath("C:/Users/me/project")).toBe(true);
+    expect(isSafePath("\\\\server\\share\\project")).toBe(true);
+    expect(isSafePath("//server/share/project")).toBe(true);
+    expect(isSafePath("C:\\Users\\me & calc")).toBe(false);
+    expect(isSafePath("relative\\path")).toBe(false);
   });
 
   it("confines cwd to registered code directories", async () => {

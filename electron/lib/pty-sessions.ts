@@ -56,7 +56,7 @@ export interface PtySpawnOptions {
   env: Record<string, string>;
 }
 
-type SpawnFn = (file: string, args: string[], opts: PtySpawnOptions) => PtyHandle;
+type SpawnFn = (file: string, args: string | string[], opts: PtySpawnOptions) => PtyHandle;
 
 let spawnOverride: SpawnFn | undefined;
 
@@ -75,7 +75,7 @@ function spawnFn(): SpawnFn {
  * `electron/ipc/agent-handlers.ts` use this, then `registerPtySession`). Prefer
  * `spawnShellPty` for interactive shells.
  */
-export function spawnRawPty(file: string, args: string[], opts: PtySpawnOptions): PtyHandle {
+export function spawnRawPty(file: string, args: string | string[], opts: PtySpawnOptions): PtyHandle {
   return spawnFn()(file, args, opts);
 }
 
@@ -167,9 +167,16 @@ export function __clearPtySessionsForTest(): void {
 
 // ── Security (verbatim from electron/ipc/agent-handlers.ts) ────────────────────────────
 
-/** Absolute path with no shell metacharacters */
+/** POSIX absolute path with no shell metacharacters. */
 const SAFE_PATH_RE = /^\/[^;&|`$<>'"\\*?[\]{}!]+$/;
-const SAFE_PATH_WIN_RE = /^[A-Za-z]:\\[^;&|`$<>'"*?[\]{}!]+$/;
+/**
+ * Windows drive-absolute (`C:\x`, `C:/x`) or UNC (`\\server\share`,
+ * `//server/share`) path, either separator, no shell metacharacters. Both
+ * separators are accepted because a code directory may be typed or synced from
+ * another platform.
+ */
+const SAFE_PATH_WIN_RE =
+  /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|[\\/]{2}[^\\/]+[\\/][^\\/]+)[^;&|`$<>'"*?[\]{}!]*$/;
 
 export function isSafePath(p: string): boolean {
   return SAFE_PATH_RE.test(p) || SAFE_PATH_WIN_RE.test(p);
@@ -218,6 +225,13 @@ export async function assertWithinCodeDirectory(
     throw new Error(`Unsafe path: ${filePath}`);
   }
   const normalised = await getRealPath(filePath, isWrite);
+  const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const isInside = (child: string, dir: string): boolean => {
+    const rel = path.relative(fold(dir), fold(child));
+    // Same directory (""), or a descendant. `..`/absolute means outside, and
+    // `path.relative` handles both separators and drive letters.
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  };
   const codeDirs = db
     .prepare("SELECT code_directory FROM projects WHERE code_directory IS NOT NULL")
     .all() as { code_directory: string }[];
@@ -225,7 +239,7 @@ export async function assertWithinCodeDirectory(
     codeDirs.map(async ({ code_directory }) => {
       try {
         const dir = await fs.promises.realpath(code_directory);
-        return normalised === dir || normalised.startsWith(dir + path.sep);
+        return isInside(normalised, dir);
       } catch {
         return false;
       }
