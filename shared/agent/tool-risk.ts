@@ -35,7 +35,7 @@ export function isShellTool(name: string): boolean {
 export const APPROVAL_SAFE_TOOLS = new Set<string>([
   "read", "read_image", "glob", "grep", "plan", "exit_plan_mode",
   "get_context", "get_item", "search_notes", "search_tasks",
-  "get_user_writing_style", "get_idea_flow", "get_graph", "get_today", "codebase_query",
+  "get_user_writing_style", "get_idea_flow", "get_graph", "get_today", "codebase_query", "codebase_map",
   "ask_questions", "skill",
   // Read-only continuable-child discovery (engine-tool-subagent-control/list-agents).
   "list_agents",
@@ -60,8 +60,8 @@ const CAIRN_WRITE_TOOLS = new Set<string>([
   "ensure_note", "edit_note", "update_notes",
   "create_task", "update_tasks", "task_progress", "spawn_tasks_from_note",
   "upsert_project", "delete", "edit_idea_flow",
-  // codebase_reindex writes the local semantic index → mutating (local data).
-  "codebase_reindex", "suggest_connections", "update_user_writing_style",
+  // codebase_reindex and codebase_annotate write the local index → mutating (local data).
+  "codebase_reindex", "codebase_annotate", "suggest_connections", "update_user_writing_style",
   // People layer: one tool for reads and writes; its read actions are READ per call (riskForCall).
   "people",
 ]);

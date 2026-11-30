@@ -341,6 +341,30 @@ export const TOOL_SCHEMAS = {
     }),
   },
 
+  codebase_map: {
+    description: "Map of an indexed codebase, built from its imports and git history. Start here before broad searches. action 'overview': the main parts, which parts use which (layer 0 = foundations), health findings and how much is described; 'part': one part's files with metrics and descriptions; 'file': a file's imports, importers, history and description; 'path': the shortest import chain from path to to; 'findings': every hotspot, import cycle, large file, hub and file nothing imports.",
+    schema: z.object({
+      action: z.enum(["overview", "part", "file", "path", "findings"]),
+      folder: sStr.describe("Absolute path of the indexed codebase root"),
+      part:   sStrOpt.describe("Part id from 'overview' (for 'part')"),
+      path:   sStrOpt.describe("File path, absolute or relative to folder (for 'file', and the start for 'path')"),
+      to:     sStrOpt.describe("File path the chain should reach (for 'path')"),
+    }),
+  },
+
+  codebase_annotate: {
+    description: "Describe parts and files of the codebase map so later sessions and people understand them at a glance. Call it for files and parts you have read whose description is missing or stale. Summary: one plain sentence on what it does and why, not how. A person's description is kept unless the file changed shape.",
+    schema: z.object({
+      folder: sStr.describe("Absolute path of the indexed codebase root"),
+      items:  z.array(z.object({
+        path:    sStrOpt.describe("File path, absolute or relative to folder"),
+        part:    sStrOpt.describe("Part id from codebase_map overview"),
+        name:    sStrOpt.describe("Short plain name, for parts (e.g. 'Agent engine')"),
+        summary: sStr.describe("One sentence, under 200 characters"),
+      })).max(50),
+    }),
+  },
+
   // ── Chat-only ────────────────────────────────────────────────────────────────
 
   ask_questions: {
@@ -403,6 +427,8 @@ export type ToolName = keyof typeof TOOL_SCHEMAS;
 export const CHAT_EXCLUDED_TOOLS: ToolName[] = [
   "codebase_reindex",
   "codebase_query",
+  "codebase_map",
+  "codebase_annotate",
 ];
 
 // Chat-only tools (not exposed via MCP)

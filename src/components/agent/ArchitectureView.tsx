@@ -29,6 +29,7 @@ import {
   Share2,
   Grid3x3,
   LayoutGrid,
+  Network,
 } from "lucide-react";
 import { RefreshSpin } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,7 @@ import { agentClient } from "@/lib/ipc/agent";
 import { DependencyMatrix } from "./DependencyMatrix";
 import { formatWhenAbsent } from "../../../shared/format/date";
 import { ModuleMap } from "./ModuleMap";
+import { PartsMap } from "./PartsMap";
 import type {
   CodebaseGraph, CodebaseOverview, CodebaseOverviewFile, CodebaseRelationEdge, CodebaseRelations, CodebaseSymbol,
 } from "../../../shared/types/codebase";
@@ -103,8 +105,10 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
   // Files with no extracted symbols (e.g. plain .md docs, config) are hidden by
   // default — they'd otherwise clutter the list with "0" rows. Toggleable.
   const [showEmpty, setShowEmpty] = useState(false);
-  // Map (module overview, default) · Matrix (DSM) · Graph (spotlight) · List.
-  const [view, setView] = useState<"map" | "list" | "matrix" | "graph">("map");
+  // Parts (codebase map, default) · Map (module overview) · Matrix (DSM) · Graph (spotlight) · List.
+  const [view, setView] = useState<"parts" | "map" | "list" | "matrix" | "graph">("parts");
+  // Bumped after a reindex so the parts map rebuilds.
+  const [mapRefresh, setMapRefresh] = useState(0);
   const [graph, setGraph] = useState<CodebaseGraph | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
 
@@ -158,6 +162,7 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
         setRelations(null);
         setGraph(null); // force graph refetch next time graph view opens
         setSelectedFileId(null);
+        setMapRefresh((n) => n + 1);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -271,11 +276,24 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
         <div className="ml-auto flex items-center gap-2 flex-shrink-0">
           {/* Map / Matrix / Graph / List view toggle */}
           <div className="flex items-center rounded-md border border-[var(--border)] overflow-hidden">
+            <Tooltip content="Parts, their links and health">
+              <button
+                onClick={() => setView("parts")}
+                className={cn(
+                  "flex items-center gap-1 px-2 py-1 text-xs font-semibold transition-colors",
+                  view === "parts"
+                    ? "bg-[var(--surface-3)] text-[var(--text-primary)]"
+                    : "text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]",
+                )}
+              >
+                <Network size={12} /> Parts
+              </button>
+            </Tooltip>
             <Tooltip content="Module map (overview)">
               <button
                 onClick={() => setView("map")}
                 className={cn(
-                  "flex items-center gap-1 px-2 py-1 text-xs font-semibold transition-colors",
+                  "flex items-center gap-1 px-2 py-1 text-xs font-semibold transition-colors border-l border-[var(--border)]",
                   view === "map"
                     ? "bg-[var(--surface-3)] text-[var(--text-primary)]"
                     : "text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]",
@@ -361,6 +379,8 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
             </Button>
           }
         />
+      ) : overview && view === "parts" ? (
+        <PartsMap cwd={cwd} refreshKey={mapRefresh} onReindex={reindex} reindexing={reindexing} />
       ) : overview && view === "map" ? (
         <ModuleMap cwd={cwd} />
       ) : overview && view === "matrix" ? (

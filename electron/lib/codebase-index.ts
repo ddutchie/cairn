@@ -4,6 +4,8 @@ import type Database from "better-sqlite3";
 import * as q from "../db/queries";
 import { newId } from "../db/utils";
 import { resolveWithinRoot } from "../ipc/path-safety";
+import { createHash } from "crypto";
+import { extractImports } from "./codebase-map/imports";
 
 /**
  * Bump when the symbol/relation EXTRACTION logic changes (new kinds, regex
@@ -12,8 +14,9 @@ import { resolveWithinRoot } from "../ipc/path-safety";
  * files whose content (size+mtime) hasn't changed keep symbols parsed by the
  * OLD binary and `codebase_reindex` silently no-ops them.
  *   v2: capture exported const/let/var (variable), type-alias, enum.
+ *   v3: store import specifiers, line count and shape hash (codebase map).
  */
-const PARSER_VERSION = 2;
+const PARSER_VERSION = 3;
 
 // Supported file extensions for codebase indexing
 const SUPPORTED_EXTENSIONS = new Set([
@@ -44,6 +47,8 @@ const IGNORED_DIRS = new Set([
   "viz",
   // Cairn chat-artifact dir (.chat/viz/…) + app dir inside a workspace (skills).
   ".chat", ".cairn",
+  // Agent tool folders: .claude/worktrees holds whole extra checkouts of the repo.
+  ".claude", ".worktrees",
 ]);
 
 // Ignored directory PREFIXES. Packaged/build output in this repo (and many
@@ -134,6 +139,23 @@ export interface ExtractedSymbol {
   line: number;
   signature: string;
   docstring: string | null;
+}
+
+/**
+ * What the codebase map stores per file. The shape hash covers its symbols'
+ * kinds, names and signatures but not line numbers or bodies, so a description
+ * goes stale when the file's public shape changes, not on every edit.
+ */
+export function fileMapData(content: string, ext: string, symbols: ExtractedSymbol[]): { lineCount: number; shapeHash: string; imports: string[] } {
+  const shape = symbols
+    .map((s) => `${s.kind}:${s.name}:${s.signature.replace(/\s+/g, " ").trim()}`)
+    .sort()
+    .join("\n");
+  return {
+    lineCount: content.length === 0 ? 0 : content.split(/\r?\n/).length,
+    shapeHash: createHash("sha1").update(shape).digest("hex").slice(0, 16),
+    imports: extractImports(content, ext),
+  };
 }
 
 export async function walkDir(dir: string, fileList: string[] = []): Promise<string[]> {
@@ -517,7 +539,7 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
   const parsedFileIds: string[] = [];
   const filesToScan: string[] = [];
   
-  const saveFileSymbolsTx = db.transaction((fileId: string, filePath: string, hash: string, symbols: ExtractedSymbol[]) => {
+  const saveFileSymbolsTx = db.transaction((fileId: string, filePath: string, hash: string, symbols: ExtractedSymbol[], mapData: ReturnType<typeof fileMapData>) => {
     q.upsertCodebaseFile(db, { id: fileId, rootPath: absoluteRoot, filePath, hash });
     q.clearCodebaseFileData(db, fileId);
     for (const sym of symbols) {
@@ -531,6 +553,7 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
         docstring: sym.docstring
       });
     }
+    q.setCodebaseFileMapData(db, fileId, mapData);
   });
   
   // 3. Process each file on disk
@@ -557,8 +580,9 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
       
       try {
         const content = await fs.promises.readFile(filePath, "utf-8");
-        const symbols = parseFileContent(content, path.extname(filePath).toLowerCase());
-        saveFileSymbolsTx(fileId, filePath, hash, symbols);
+        const ext = path.extname(filePath).toLowerCase();
+        const symbols = parseFileContent(content, ext);
+        saveFileSymbolsTx(fileId, filePath, hash, symbols, fileMapData(content, ext, symbols));
       } catch (err) {
         console.error(`[codebase-indexer] Failed to parse file ${filePath}:`, err);
       }
@@ -737,6 +761,7 @@ export async function reindexFile(
         line: sym.line, signature: sym.signature, docstring: sym.docstring,
       });
     }
+    q.setCodebaseFileMapData(db, fileId, fileMapData(content, ext, symbols));
   })();
 
   // Recompute this file's outgoing relations against all known symbol names in

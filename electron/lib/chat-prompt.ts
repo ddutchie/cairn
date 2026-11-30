@@ -60,6 +60,8 @@ export const TOOL_LABELS: Record<string, (args: ToolArgs) => string> = {
   get_today:              (a) => a.date ? `Reading the Today brief for ${a.date}` : "Reading the Today brief",
   codebase_reindex:       (a) => `Indexing codebase folder "${a.folder}"`,
   codebase_query:         (a) => `Codebase ${a.action ?? "query"}: "${a.query}"`,
+  codebase_map:           (a) => `Codebase map: ${a.action ?? "overview"}`,
+  codebase_annotate:      (a) => `Describing ${Array.isArray(a.items) ? a.items.length : 0} codebase entries`,
   ask_questions:          (a) => `Asking ${(a.questions as unknown[])?.length ?? ""} question${(a.questions as unknown[])?.length !== 1 ? "s" : ""}`,
   suggest_connections:    (a) => `Suggesting ${(a.actions as unknown[])?.length ?? ""} connection${(a.actions as unknown[])?.length !== 1 ? "s" : ""}`,
   spawn_tasks_from_note:  () => "Spawning tasks from note",

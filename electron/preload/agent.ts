@@ -2,6 +2,7 @@
 
 import { invokeContract, onIpcEvent } from "./ipc";
 import type { AgentSpawnInput, CodingAgentInput, ModelPtyEvent, PtyDataEvent, PtyExitEvent } from "../../shared/types/coding-agent";
+import type { CodebaseAnnotationInput } from "../../shared/types/codebase";
 
 export const agentApi = {
   // ── Agent / coding sessions ───────────────────
@@ -28,6 +29,9 @@ export const agentApi = {
     codebaseReindex: (folder: string) => invokeContract("agent:codebaseReindex", { folder }),
     codebaseReindexFile: (folder: string, filePath: string) =>
       invokeContract("agent:codebaseReindexFile", { folder, filePath }),
+    codebaseMap: (folder: string) => invokeContract("agent:codebaseMap", { folder }),
+    codebaseAnnotate: (folder: string, items: CodebaseAnnotationInput[]) =>
+      invokeContract("agent:codebaseAnnotate", { folder, items }),
     /** null when cancelled. */
     pickDirectory: () => invokeContract("agent:pickDirectory"),
     pickFile: () => invokeContract("agent:pickFile"),

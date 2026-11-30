@@ -29,6 +29,7 @@ import { gitSafe } from "../lib/git-exec";
 import * as q from "../db/queries";
 import { newId } from "../db/utils";
 import { indexCodebase, reindexFile } from "../lib/codebase-index";
+import { annotateCodebase, buildCodebaseMap } from "../lib/codebase-map/build";
 import {
   assertWithinCodeDirectory,
   getPtySession,
@@ -241,6 +242,20 @@ export function registerAgentHandlers(ctx: DbContext): void {
       const realFolder = await assertWithinCodeDirectory(ctx.db, folder);
       const realFile = await assertWithinCodeDirectory(ctx.db, filePath);
       return reindexFile(ctx.db, realFolder, realFile);
+    })
+  );
+
+  registerContractHandle("agent:codebaseMap", (_e, { folder }) =>
+    handle(async () => {
+      const realPath = await assertWithinCodeDirectory(ctx.db, folder);
+      return (await buildCodebaseMap(ctx.db, realPath)).map;
+    })
+  );
+
+  registerContractHandle("agent:codebaseAnnotate", (_e, { folder, items }) =>
+    handle(async () => {
+      const realPath = await assertWithinCodeDirectory(ctx.db, folder);
+      return annotateCodebase(ctx.db, realPath, Array.isArray(items) ? items.slice(0, 50) : [], "user");
     })
   );
 

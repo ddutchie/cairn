@@ -279,6 +279,20 @@ const FEATURES = [
       "Org chart by team: Highlight one team, or switch to the team tree; group the list by team or place, and spin the globe.",
     ],
   },
+  {
+    id: "v3.3.0-codebase-map",
+    version: "v3.3.0",
+    title: "A map of your codebase",
+    category: "Coding",
+    description:
+      "The Architecture tab opens on a map of your code's main parts and how they depend on each other, with health findings beside it. It's built from your imports and git history, and the coding agent adds plain descriptions as it works.",
+    highlights: [
+      "Parts and links: Each part sits above the parts it uses, with arrows that follow real imports.",
+      "Health: Hotspots, import cycles, very large files and files nothing imports, found without an AI.",
+      "Described as you go: The coding agent writes one line for each part and file it reads, and you can edit any of them.",
+      "For agents too: Coding agents and MCP clients read the map with codebase_map before they search.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };
