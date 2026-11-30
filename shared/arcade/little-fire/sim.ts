@@ -1,3 +1,4 @@
+import { nearbyCaveScenery } from "./cave-scenery";
 import { caveAttackHits, caveBossFor, planCaveBossAttack, type CaveBossAttack } from "./cave-boss";
 /**
  * A Little Fire — simulation.
@@ -26,7 +27,7 @@ import { inRect, tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
-import { buildCave, caveHeight, caveTileKey } from "./cave";
+import { buildCave, CAVE_TILE, caveTileKey } from "./cave";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
@@ -859,7 +860,7 @@ export class LittleFireSim {
 
   /** Walkable surface Z (bridge deck or ground). */
   surfaceZ(x: number, y: number): number {
-    if (this.caveRoom) return caveHeight(this.caveRoom, x);
+    if (this.caveRoom) return this.caveRoom.floor.get(caveTileKey(x, y))?.z ?? 0;
     const br = this.bridgeDeckAt(x, y);
     if (br.onBridge) return Math.max(this.groundHeight(x, y), br.z);
     return this.groundHeight(x, y);
@@ -1210,7 +1211,7 @@ export class LittleFireSim {
       });
     }
 
-    // Ancient Stone Ruins pillars
+    // Ancient Stone Ruins courtyard remnants
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.4;
       const rx = Math.round(zc.ruins.x + Math.cos(a) * 44 * WS);
@@ -2408,17 +2409,47 @@ export class LittleFireSim {
     return null;
   }
 
+  get canDrainCaveLake(): boolean {
+    const sluice = this.cave?.sluice;
+    return !!sluice && !sluice.drained && Math.hypot(this.hero.x - sluice.x, this.hero.y - sluice.y) < 23;
+  }
+
+  private drainCaveLake(): void {
+    const cave = this.cave!;
+    cave.sluice.drained = true;
+    for (const step of cave.sluice.stairs) {
+      const cell = cave.world.floor.get(caveTileKey(step.x, step.y));
+      if (cell) cell.z = step.z;
+    }
+    this.banner("WATER LOWERED · CROSS THE STEPS", "#8fffe0");
+    this.events.push("select");
+  }
+
+  get nearbyCrackedWall() {
+    return this.caveRoom?.secrets.find(wall => wall.hits > 0 &&
+      Math.abs(this.hero.y - wall.y) < 19 && Math.hypot(this.hero.x - wall.x, this.hero.y - wall.y) <= 34);
+  }
+
   /** Perform hero's attack (against enemies) or chop (against trees). */
   performAction(aimX?: number, aimY?: number): boolean {
-    if (this.state !== "play" || this.hero.attackCd > 0 || this.hero.knockdownTimer > 0) return false;
+    if (this.state !== "play" || this.hero.knockdownTimer > 0) return false;
+    if (this.canDrainCaveLake && (aimX === undefined || aimY === undefined ||
+      Math.hypot(this.cave!.sluice.x - aimX, this.cave!.sluice.y - aimY) < 18)) {
+      this.drainCaveLake();
+      return true;
+    }
+    if (this.hero.attackCd > 0) return false;
     const spec = HERO_SPECS[this.heroClass];
     const weapon = WEAPONS[this.heroClass][this.weapon];
     const range = this.heroAttackRange;
     const scaledDamage = this.heroAttackDamage;
 
     const target = this.findActionTarget();
+    const wall = this.nearbyCrackedWall;
+    const wallAim = wall && ((aimX === undefined || aimY === undefined)
+      ? !target : Math.hypot(wall.x - aimX, wall.y - aimY) < 16);
     const pot = this.caveRoom?.pots.find(pot => !pot.broken && Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= range);
-    let tx = aimX, ty = aimY;
+    let tx = wallAim ? wall.x : aimX, ty = wallAim ? wall.y : aimY;
     let aimEnemy: Enemy | null = target?.kind === "enemy" ? target.enemy : null;
     if (tx === undefined || ty === undefined) {
       if (target?.kind === "enemy") {
@@ -2452,6 +2483,14 @@ export class LittleFireSim {
     this.hero.attackCd = spec.cooldown;
     this.hero.swingTimer = 12;
     this.hero.forgedSwing = false;
+
+    if (wallAim) {
+      wall.hits--;
+      this.events.push("hit");
+      this.spawnBurst(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 10, "#c0aa8b", wall.hits ? 6 : 15);
+      if (!wall.hits) this.banner("HIDDEN ALCOVE", "#ffd58c");
+      return true;
+    }
 
     const nearTree = this.trees
       .filter((tr) => tr.respawnTimer === 0)
@@ -2610,8 +2649,8 @@ export class LittleFireSim {
     const unstoppable = e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || (e.chargeTimer ?? 0) > 0 || !!e.caveAttack);
     if (!unstoppable) {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
-      const nx = clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
-      const ny = clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
+      const nx = this.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
+      const ny = this.cave ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
       if (e.flying || (!this.isEnemyBlocked(nx, ny) && !this.crossesBridgeRail(e.x, e.y, nx, ny))) {
         e.x = nx;
         e.y = ny;
@@ -2907,8 +2946,6 @@ export class LittleFireSim {
         this.chooseCaveReward(index);
       } else if (inRect(this.sheetButtonRect(), x, y)) {
         this.leaveCave();
-      } else if (this.caveDoorReady && inRect(this.feedButtonRect(), x, y)) {
-        this.advanceCave();
       } else if (this.isActionButtonHit(x, y)) {
         this.performAction();
       } else {
@@ -3039,6 +3076,10 @@ export class LittleFireSim {
           const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 18);
           if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange) {
             this.performAction(foe.x, foe.y);
+          } else if (this.canDrainCaveLake && Math.hypot(this.cave.sluice.x - w.x, this.cave.sluice.y - w.y) < 18) {
+            this.performAction(this.cave.sluice.x, this.cave.sluice.y);
+          } else if (this.nearbyCrackedWall && Math.hypot(this.nearbyCrackedWall.x - w.x, this.nearbyCrackedWall.y - w.y) < 16) {
+            this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
           } else {
             const pot = this.caveRoom?.pots.find(pot => !pot.broken && Math.hypot(pot.x - w.x, pot.y - w.y) < 12 &&
               Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= this.heroAttackRange);
@@ -3075,7 +3116,7 @@ export class LittleFireSim {
           } else if (tappedTree && Math.hypot(tappedTree.x - this.hero.x, tappedTree.y - this.hero.y) <= 52) {
             this.performAction(tappedTree.x, tappedTree.y);
           } else {
-            this.moveTarget = { x: clamp(w.x, -WORLD_R, WORLD_R), y: clamp(w.y, -WORLD_R, WORLD_R) };
+            this.moveTarget = this.cave ? w : { x: clamp(w.x, -WORLD_R, WORLD_R), y: clamp(w.y, -WORLD_R, WORLD_R) };
           }
         }
       } else {
@@ -3140,7 +3181,6 @@ export class LittleFireSim {
         return true;
       }
       if (isDown && code === "Escape") { this.leaveCave(); return true; }
-      if (isDown && (code === "KeyE" || code === "KeyF")) { this.advanceCave(); return true; }
       if (code === "Space") {
         if (isDown) this.performAction();
         return true;
@@ -3305,11 +3345,29 @@ export class LittleFireSim {
     if (this.cave) {
       if (this.caveChestOpen) return;
       this.stepHero();
+      const ward = this.cave.wards[this.cave.index];
+      if (ward && !ward.lit && Math.hypot(this.hero.x - ward.x, this.hero.y - ward.y) < 14) {
+        ward.lit = true;
+        this.events.push("select");
+        this.banner("WARDSTONE LIT", "#8fffe0");
+      }
+      for (const spring of nearbyCaveScenery(this.cave.scenery.springs, this.hero.y, 30)) {
+        if (spring.used || this.hero.hp >= this.hero.maxHp || Math.hypot(this.hero.x - spring.x, this.hero.y - spring.y) > (spring.kind === "lake" ? 30 : 18)) continue;
+        spring.used = true;
+        this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 24);
+        this.events.push("select");
+        this.banner("RESTORED AT THE SPRING", "#8fffe0");
+      }
       this.stepProjectiles();
       this.stepEnemies();
       if (!this.cave) return;
       this.stepParticles();
-      if (this.state === "play" && this.enemies.length === 0) this.cave.cleared = true;
+      if (this.enemies.length === 0) this.cave.cleared = true;
+      const next = this.cave.regions[this.cave.index + 1];
+      if (this.cavePathOpen && next && this.hero.y >= next.origin - 72) {
+        this.cave.index++;
+        this.startCaveEncounter();
+      }
       return;
     }
     this.stepClock();
@@ -3424,55 +3482,46 @@ export class LittleFireSim {
     this.caveAttempted = true;
     const quadrant = (this.caveEntrance!.x > 0 ? 2 : 0) + (this.caveEntrance!.y > 0 ? 1 : 0);
     this.cave = { ...buildCave(this.caveSeed, quadrant), index: 0, cleared: false };
-    this.startCaveRoom();
+    Object.assign(this.hero, { x: 0, y: -this.cave.rooms[0].halfLength + 24, z: 0, yaw: 0 });
+    this.cancel();
+    this.moveTarget = null;
+    this.keys.clear();
+    this.startCaveEncounter();
     return true;
   }
 
   get caveRoom() {
-    return this.cave?.rooms[this.cave.index];
+    return this.cave?.world;
   }
 
-  private startCaveRoom(): void {
+  private startCaveEncounter(): void {
     const cave = this.cave!;
-    const room = this.caveRoom!;
-    this.cancel();
-    this.moveTarget = null;
-    this.keys.clear();
-    this.enemies = [];
-    this.projectiles = [];
-    this.shockwaves = [];
-    this.particles = [];
-    this.pops = [];
-    this.scorches = [];
-    Object.assign(this.hero, { x: 0, y: -room.halfLength + 24, z: 0, yaw: 0 });
+    const region = cave.regions[cave.index];
+    const { origin } = region;
     cave.cleared = false;
-    if (cave.index === 2) {
+    if (cave.index === cave.regions.length - 1) {
       const boss = this.spawnBoss();
       const caveBoss = caveBossFor(this.caveSeed);
       Object.assign(boss, {
-        x: 0, y: 37, z: 0, hp: 195, maxHp: 195, damage: 15, chargeCd: 99999,
+        x: region.x, y: origin + 37, z: 0, hp: 195, maxHp: 195, damage: 15, chargeCd: 99999,
         caveBoss, speed: caveBoss.speed, accent: caveBoss.color,
       });
       this.banner(caveBoss.name.toUpperCase(), caveBoss.color);
-    } else {
-      const foes: FoeKind[] = cave.index === 0 ? ["imp", "imp"] :
-        cave.mixedPack ? ["brute", "imp"] : ["stalker", "stalker"];
-      foes.forEach((kind, i) => Object.assign(this.spawnWaveEnemy(kind), {
-        x: i === 0 ? -22 : 22, y: 30 + i * 18, z: 0,
-      }));
-      this.banner(cave.index === 0 ? "CAVERN ENTRY" : "DEEPER INTO THE CAVERN", "#a8d7ff");
+      return;
     }
-  }
-
-  get caveDoorReady(): boolean {
-    return !!this.cave?.cleared && Math.abs(this.hero.x) < 22 && this.hero.y > (this.caveRoom?.halfLength ?? 0) - 31;
-  }
-
-  advanceCave(): boolean {
-    if (!this.cave || !this.caveDoorReady || this.cave.index >= 2) return false;
-    this.cave.index++;
-    this.startCaveRoom();
-    return true;
+    this.banner(region.name, "#a8d7ff");
+    if (region.sanctuary) {
+      cave.cleared = true;
+      return;
+    }
+    const packs: FoeKind[][] = [
+      ["imp", "imp"], ["stalker", "imp"], ["brute", "imp"],
+    ];
+    const pack = cave.index === 0 ? packs[0] : [...packs[cave.regions[cave.index].pack]];
+    if (cave.index >= 6) pack.push("imp");
+    pack.forEach((kind, index) => Object.assign(this.spawnWaveEnemy(kind), {
+      x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: 0,
+    }));
   }
 
   caveRewardRects() {
@@ -3481,8 +3530,18 @@ export class LittleFireSim {
     return [0, 1, 2].map(i => ({ x: bottom.cx - w / 2, y: bottom.y - 83 + i * 27, w, h: 23 }));
   }
 
+  get cavePathOpen(): boolean {
+    const cave = this.cave;
+    if (!cave?.cleared) return false;
+    const ward = cave.wards[cave.index];
+    if (cave.index === cave.sluice.index && !cave.sluice.drained) return false;
+    return !ward || ward.lit;
+  }
+
   get caveChestOpen(): boolean {
-    return this.cave?.index === 2 && this.caveDoorReady;
+    const cave = this.cave;
+    return !!cave?.cleared && cave.index === cave.regions.length - 1
+      && Math.abs(this.hero.x - cave.chest.x) < 22 && this.hero.y > cave.chest.y - 13;
   }
 
   chooseCaveReward(index: number): boolean {
@@ -3694,8 +3753,8 @@ export class LittleFireSim {
     // Flat on back after a boss ground slam: slide out initial knockback, lock move/actions for ~1s.
     if (h.knockdownTimer > 0) {
       h.knockdownTimer--;
-      const nx = clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
-      const ny = clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
+      const nx = this.cave ? h.x + h.knockVx : clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
+      const ny = this.cave ? h.y + h.knockVy : clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
       if (this.canWalkTo(nx, ny) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
         h.x = nx;
         h.y = ny;
@@ -3728,11 +3787,11 @@ export class LittleFireSim {
         dragging = true;
       }
     } else if (mx === 0 && my === 0 && this.moveTarget) {
-      const routed = this.bridgeWaypoint(h.x, h.y, this.moveTarget.x, this.moveTarget.y, false) ?? this.moveTarget;
+      const routed = (!this.cave && this.bridgeWaypoint(h.x, h.y, this.moveTarget.x, this.moveTarget.y, false)) || this.moveTarget;
       const dx = routed.x - h.x;
       const dy = routed.y - h.y;
       const d = Math.hypot(dx, dy);
-      if (d < (routed === this.moveTarget ? 6 : 2)) {
+      if (d < (!this.cave && routed === this.moveTarget ? 6 : 2)) {
         this.moveTarget = null;
       } else {
         mx = dx / d;
@@ -3747,14 +3806,14 @@ export class LittleFireSim {
         my /= l;
       }
       const spd = spec.speed * this.heroSpeedMult * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
-      const nx = clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
-      const ny = clamp(h.y + my * spd, -WORLD_R, WORLD_R);
+      const nx = this.cave ? h.x + mx * spd : clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
+      const ny = this.cave ? h.y + my * spd : clamp(h.y + my * spd, -WORLD_R, WORLD_R);
 
       if (this.canWalkTo(nx, ny) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
         h.x = nx;
         h.y = ny;
       } else {
-        const aroundMouth = dragging ? this.slideAroundBridgeMouth(h.x, h.y, nx - h.x, ny - h.y) : null;
+        const aroundMouth = dragging && !this.cave ? this.slideAroundBridgeMouth(h.x, h.y, nx - h.x, ny - h.y) : null;
         if (aroundMouth) {
           h.x = aroundMouth.x;
           h.y = aroundMouth.y;
@@ -4242,9 +4301,28 @@ export class LittleFireSim {
   }
 
   canWalkTo(x: number, y: number): boolean {
-    const room = this.caveRoom;
-    if (room) return room.floor.has(caveTileKey(x, y)) &&
-      !room.pillars.some(pillar => Math.hypot(x - pillar.x, y - pillar.y) < pillar.radius);
+    const cave = this.cave;
+    if (cave) {
+      const { sluice } = cave;
+      if ((!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) ||
+        (!this.cavePathOpen && y >= cave.regions[cave.index].gateY - CAVE_TILE) ||
+        !cave.world.floor.has(caveTileKey(x, y))) return false;
+      const { scenery } = cave;
+      for (const wall of nearbyCaveScenery(scenery.secrets, y, 12)) {
+        if (wall.hits > 0 && Math.abs(x - wall.x) < 5 && Math.abs(y - wall.y) <= 12) return false;
+      }
+      for (const pillar of nearbyCaveScenery(scenery.pillars, y, 14)) {
+        if (Math.hypot(x - pillar.x, y - pillar.y) < pillar.radius) return false;
+      }
+      for (const spring of nearbyCaveScenery(scenery.springs, y, 9)) {
+        if (spring.kind === "fountain" && Math.abs(x - spring.x) < 9 && Math.abs(y - spring.y) < 9) return false;
+      }
+      for (const ruin of nearbyCaveScenery(scenery.ruins, y, 9)) {
+        const radius = ruin.kind === "column" ? 4 : ruin.kind === "fountain" ? 9 : 0;
+        if (Math.abs(x - ruin.x) < radius && Math.abs(y - ruin.y) < radius) return false;
+      }
+      return true;
+    }
     if (this.isWater(x, y)) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 20) return false;
@@ -4266,7 +4344,7 @@ export class LittleFireSim {
           : r.kind === "crag"
             ? 14 * r.scale
             : r.kind === "ruin"
-              ? 8.5 * r.scale
+              ? (r.variant === 1 ? 13 : (r.variant === 4 ? 12 : 8.5) * r.scale)
               : r.kind === "crystal"
                 ? 7.5 * r.scale
                 : 9.5 * r.scale;
@@ -4401,7 +4479,7 @@ export class LittleFireSim {
           : r.kind === "crag"
             ? 14 * r.scale
             : r.kind === "ruin"
-              ? 8.5 * r.scale
+              ? (r.variant === 1 ? 13 : (r.variant === 4 ? 12 : 8.5) * r.scale)
               : r.kind === "crystal"
                 ? 7.5 * r.scale
                 : 9.5 * r.scale;
@@ -4530,8 +4608,8 @@ export class LittleFireSim {
           }
         }
 
-        const nx = clamp(e.x + Math.cos(moveAng) * moveSpd, -WORLD_R, WORLD_R);
-        const ny = clamp(e.y + Math.sin(moveAng) * moveSpd, -WORLD_R, WORLD_R);
+        const nx = this.cave ? e.x + Math.cos(moveAng) * moveSpd : clamp(e.x + Math.cos(moveAng) * moveSpd, -WORLD_R, WORLD_R);
+        const ny = this.cave ? e.y + Math.sin(moveAng) * moveSpd : clamp(e.y + Math.sin(moveAng) * moveSpd, -WORLD_R, WORLD_R);
         e.vx = nx - e.x;
         e.vy = ny - e.y;
         e.x = nx;

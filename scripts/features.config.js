@@ -287,7 +287,7 @@ const FEATURES = [
     description: "Follow a daytime discovery into a seeded cavern while your camp and the day-night clock pause.",
     highlights: [
       "One of four permanent entrances opens each day.",
-      "Smash pots, fight through two chambers, and face one of 15 cavern bosses.",
+      "Explore connected galleries, discover healing springs, and face one of 15 cavern bosses.",
       "Choose a weapon modifier, armor modifier, or boon that lasts for the run.",
       "A dungeon defeat sends you back to the entrance without your wood.",
     ],

@@ -7,7 +7,7 @@
  */
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
-import { Autopilot, playDay, playNight, type NightReport } from "@cairn/shared/arcade/little-fire/autopilot";
+import { Autopilot, caveTravelTarget, playDay, playNight, type NightReport } from "@cairn/shared/arcade/little-fire/autopilot";
 import type { HeroClass } from "@cairn/shared/arcade/little-fire/models";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 
@@ -34,20 +34,24 @@ function playCaveFixture(sim: LittleFireSim, retreat: boolean): void {
   const previous = { x: sim.hero.x, y: sim.hero.y, z: sim.hero.z };
   Object.assign(sim.hero, mouth);
   if (!sim.enterCave()) throw new Error("Could not enter the cavern");
-  for (let frame = 0; frame < 4800 && sim.cave && sim.state === "play"; frame++) {
+  let frame = 0;
+  let result = "timed out";
+  for (; frame < 36000 && sim.cave && sim.state === "play"; frame++) {
     const room = sim.caveRoom!;
     if (sim.caveChestOpen) {
-      sim.chooseCaveReward(0);
+      if (sim.chooseCaveReward(0)) result = sim.caveReward!.name;
       break;
     }
-    if (sim.advanceCave()) continue;
     if (retreat && sim.cave.cleared) {
       sim.leaveCave();
+      result = "retreated";
       break;
     }
+    if (sim.canDrainCaveLake) sim.performAction();
     const foe = sim.enemies.find(e => e.hp > 0);
-    if (!foe) {
-      sim.moveTarget = { x: 0, y: room.halfLength - 10 };
+    const region = sim.cave.regions[sim.cave.index];
+    if (!foe || sim.hero.y < region.origin - 55) {
+      sim.moveTarget = foe ? { x: region.x, y: region.origin - 35 } : caveTravelTarget(sim);
     } else {
       const dx = foe.x - sim.hero.x;
       const dy = foe.y - sim.hero.y;
@@ -60,9 +64,13 @@ function playCaveFixture(sim: LittleFireSim, retreat: boolean): void {
       };
     }
     sim.step();
+    if (!sim.cave) result = "defeated";
   }
-  const result = sim.state === "over" ? "fallen" : sim.caveReward ? sim.caveReward.name : sim.cave ? "timed out" : "retreated";
-  console.log(`  cavern: ${result} · ${sim.hero.hp}/${sim.hero.maxHp} HP`);
+  if (sim.cave && result === "timed out") {
+    const region = sim.cave.regions[sim.cave.index];
+    result += ` in ${region.name}`;
+  }
+  console.log(`  cavern: ${result} · ${sim.hero.hp}/${sim.hero.maxHp} HP · ${(frame / 60).toFixed(1)}s`);
   if (sim.state === "play") {
     sim.leaveCave();
     Object.assign(sim.hero, previous);

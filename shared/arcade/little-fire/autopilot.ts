@@ -1,3 +1,4 @@
+import { CAVE_TILE, caveTileKey } from "./cave";
 /**
  * Competent-player autopilot for A Little Fire (shared, deterministic).
  *
@@ -480,4 +481,63 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
     upgrades: sim.tradesMade - upgrades0,
     topUps: sim.campTopUps - topUps0,
   };
+}
+
+
+type CavePoint = { x: number; y: number };
+const wardRoutes = new WeakMap<LittleFireSim, { cave: LittleFireSim["cave"]; destination: string; steps: CavePoint[] }>();
+
+function caveDetourTarget(sim: LittleFireSim, destination: CavePoint): CavePoint {
+  const key = caveTileKey(destination.x, destination.y);
+  const cached = wardRoutes.get(sim);
+  if (cached?.cave === sim.cave && cached.destination === key) {
+    while (cached.steps.length && Math.hypot(sim.hero.x - cached.steps[0].x, sim.hero.y - cached.steps[0].y) < 2.5) cached.steps.shift();
+    return cached.steps[0] ?? destination;
+  }
+
+  const room = sim.caveRoom!;
+  const start = room.floor.get(caveTileKey(sim.hero.x, sim.hero.y));
+  const queue = start ? [start] : [];
+  const parents = new Map<string, string>();
+  if (start) parents.set(caveTileKey(start.x, start.y), "");
+  for (let i = 0; i < queue.length && !parents.has(key); i++) {
+    const { x, y } = queue[i];
+    for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+      const nextKey = caveTileKey(x + dx, y + dy);
+      const cell = room.floor.get(nextKey);
+      if (!cell || parents.has(nextKey) || !sim.canWalkTo(cell.x + 6, cell.y + 6) ||
+        !sim.canWalkTo(x + 6 + dx / 2, y + 6 + dy / 2)) continue;
+      parents.set(nextKey, caveTileKey(x, y));
+      queue.push(cell);
+    }
+  }
+  const steps: CavePoint[] = [];
+  for (let next = key; parents.get(next); next = parents.get(next)!) {
+    const cell = room.floor.get(next)!;
+    steps.push({ x: cell.x + 6, y: cell.y + 6 });
+  }
+  steps.reverse();
+  if (start && sim.canWalkTo(start.x + 6, start.y + 6) && Math.hypot(sim.hero.x - start.x - 6, sim.hero.y - start.y - 6) > 2.5) {
+    steps.unshift({ x: start.x + 6, y: start.y + 6 });
+  }
+  wardRoutes.set(sim, { cave: sim.cave, destination: key, steps });
+  return steps[0] ?? destination;
+}
+
+/** Follow the generated passage centreline once the active encounter is clear. */
+export function caveTravelTarget(sim: LittleFireSim): { x: number; y: number } {
+  const cave = sim.cave!;
+  const region = cave.regions[cave.index];
+  const { x, y } = sim.hero;
+  const ward = cave.wards[cave.index];
+  const sluiceHere = cave.sluice.index === cave.index;
+  if (sluiceHere && !cave.sluice.drained) return caveDetourTarget(sim, cave.sluice);
+  if (ward && !ward.lit) return caveDetourTarget(sim, ward);
+  if ((ward || sluiceHere) && y < region.gateY - 30) return caveDetourTarget(sim, { x: region.x, y: region.gateY - 12 });
+  if (region.sanctuary && cave.springs[cave.index]?.kind === "fountain" && y < region.origin + 24) {
+    const side = region.x + 18;
+    return { x: side, y: x < region.x + 11 ? y : region.origin + 35 };
+  }
+  if (y < region.gateY - 30 && Math.abs(x - region.x) > 14) return { x: region.x, y };
+  return region.passage.find(point => point.y > y + 8) ?? cave.chest;
 }
