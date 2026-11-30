@@ -45,6 +45,7 @@ import {
   unregisterPtySession,
   writePtySession,
 } from "../lib/pty-sessions";
+import { agentPtyEnv, buildAgentLaunch } from "../lib/external-agent";
 
 // Kept as a re-export: unit tests (and any external caller) import the guard
 // from here; the implementation lives in the shared PTY manager.
@@ -406,90 +407,33 @@ export function registerAgentHandlers(ctx: DbContext): void {
       const agent = q.getCodingAgentById(ctx.db, payload.agentId);
       if (!agent) throw new Error(`Agent not found: ${payload.agentId}`);
 
-      // Security: validate binaryPath
-      if (!isSafePath(agent.binaryPath)) {
-        throw new Error(`Unsafe binaryPath: ${agent.binaryPath}`);
-      }
+      // Build the spawn plan: absolute path or a command on PATH, argv on
+      // POSIX (no shell, so the prompt is never re-parsed), and a quoted
+      // command line through cmd.exe for a Windows .cmd/.bat shim.
+      const launch = buildAgentLaunch({
+        binaryPath: agent.binaryPath,
+        args: agent.args,
+        prompt: payload.prompt,
+        platform: process.platform,
+      });
+
+      // A non-executable file is the most common misconfiguration (e.g. a
+      // directory picked by mistake); fail with a message the user can act on.
       try {
-        await fs.promises.access(agent.binaryPath, fs.constants.F_OK);
+        await fs.promises.access(
+          launch.file,
+          process.platform === "win32" ? fs.constants.F_OK : fs.constants.X_OK,
+        );
       } catch {
-        throw new Error(`Agent binary not found: ${agent.binaryPath}`);
+        throw new Error(`Agent binary is not executable: ${launch.file}`);
       }
 
-      // Build the spawn command.
-      //
-      // We always use `exec sh -c '...'` when a prompt is involved so that:
-      //   1. The prompt is passed as a properly single-quoted shell argument —
-      //      safe for any length, newlines, colons, etc.
-      //   2. `exec` replaces sh with the agent binary, so sh is never sitting
-      //      on the PTY echoing stray mouse-tracking escape sequences back to
-      //      the terminal.
-      //
-      // Args field conventions (examples):
-      //   args = ""
-      //     → interactive TUI, spawn binary directly with no args
-      //   args = "{prompt}"
-      //     → exec binary 'prompt text'
-      //        opencode: first positional pre-fills the TUI message
-      //   args = "--prompt {prompt}"
-      //     → exec binary --prompt 'prompt text'
-      //        opencode: explicit flag, identical result to above
-      //   args = "--message {prompt}"
-      //     → exec binary --message 'prompt text'
-      //        claude / aider style
-      //   args = "run"  (no placeholder)
-      //     → exec binary run 'prompt text'   (prompt appended as last arg)
-      //
-      // Single-quote escaping: replace every ' in the value with '\''
-      // (end quote, escaped quote, reopen quote) — works in all POSIX shells.
-
-      const shellEscape = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
-
-      let spawnBin: string;
-      let spawnArgs: string[];
-
-      const trimmedArgs = agent.args.trim();
-
-      if (!trimmedArgs) {
-        // Empty args → pure interactive TUI, spawn binary directly
-        spawnBin = agent.binaryPath;
-        spawnArgs = [];
-      } else {
-        // Build token list, substituting {prompt} in-place or appending at end.
-        // Check for the placeholder as a substring first (handles --flag={prompt}),
-        // then replace it within each token rather than requiring an exact match.
-        const PLACEHOLDER = "{prompt}";
-        const hasPlaceholder = trimmedArgs.includes(PLACEHOLDER);
-        const tokens = trimmedArgs.split(/\s+/).filter(Boolean);
-
-        const finalTokens = hasPlaceholder
-          ? tokens.map((t) => t.includes(PLACEHOLDER) ? t.replace(PLACEHOLDER, payload.prompt) : t)
-          : [...tokens, payload.prompt];
-
-        // Build: exec binary arg1 arg2 'prompt...'
-        // exec replaces sh so it never sits on the PTY after the binary starts.
-        const shellCmd = [
-          "exec",
-          shellEscape(agent.binaryPath),
-          ...finalTokens.slice(0, finalTokens.length - 1).map(shellEscape),
-          shellEscape(finalTokens[finalTokens.length - 1]),
-        ].join(" ");
-
-        if (process.platform === "win32") {
-          spawnBin = "cmd.exe";
-          spawnArgs = ["/c", shellCmd.replace(/^exec /, "")]; // cmd has no exec
-        } else {
-          spawnBin = "/bin/sh";
-          spawnArgs = ["-c", shellCmd];
-        }
-      }
-
-      const pty = spawnRawPty(spawnBin, spawnArgs, {
+      const pty = spawnRawPty(launch.file, launch.args, {
         name: "xterm-256color",
         cols: 120,
         rows: 30,
         cwd: realCwd,
-        env: process.env as Record<string, string>,
+        env: agentPtyEnv(),
       });
 
       const sessionId = newId();

@@ -106,6 +106,7 @@ function AgentForm({ initial, onSave, onCancel }: AgentFormProps) {
             className="w-full rounded border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] text-sm px-3 py-1.5 font-mono focus:outline-none"
           />
           <p className="mt-1 text-xs text-[var(--text-tertiary)]">
+            Binary may be a command on PATH (<code className="text-[var(--accent)]">pi</code>, <code className="text-[var(--accent)]">claude</code>) or a full path.{" "}
             Claude Code: binary <code className="text-[var(--accent)]">claude</code>, args <code className="text-[var(--accent)]">-p {"{prompt}"}</code>.{" "}
             OpenCode: binary <code className="text-[var(--accent)]">opencode</code>, args <code className="text-[var(--accent)]">--prompt {"{prompt}"}</code>.{" "}
             Aider: binary <code className="text-[var(--accent)]">aider</code>, args <code className="text-[var(--accent)]">--message {"{prompt}"}</code>.{" "}
