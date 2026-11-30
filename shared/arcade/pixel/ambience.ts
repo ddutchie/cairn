@@ -7,6 +7,7 @@
  *
  * Pure TypeScript, no DOM.
  */
+import type { AcousticSpace } from "./acoustics";
 import { RATE } from "./sound";
 
 export type AmbienceLayer = "fire" | "wind" | "tension" | "surf" | "cave";
@@ -16,6 +17,8 @@ export const AMBIENCE_LAYERS: AmbienceLayer[] = ["fire", "wind", "tension", "sur
 export type AmbienceLevels = Partial<Record<AmbienceLayer, number>> & {
   firePan?: number;
   surfPan?: number;
+  /** The listener's space: sets the reverb on effects. Open air when absent. */
+  space?: AcousticSpace;
 };
 
 export function ambiencePan(levels: AmbienceLevels | undefined, layer: AmbienceLayer): number | undefined {

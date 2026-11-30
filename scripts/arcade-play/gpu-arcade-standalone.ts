@@ -112,7 +112,10 @@ function ambienceChanged(a: AmbienceLevels | undefined, b: AmbienceLevels | unde
   if (!a || !b) return true;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AmbienceLevels>;
   for (const k of keys) {
-    if (Math.abs((a[k] ?? 0) - (b[k] ?? 0)) > 0.03) return true;
+    const x = a[k], y = b[k];
+    if (typeof x === "string" || typeof y === "string") {
+      if (x !== y) return true;
+    } else if (Math.abs((x ?? 0) - (y ?? 0)) > 0.03) return true;
   }
   return false;
 }

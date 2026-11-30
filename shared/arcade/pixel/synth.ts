@@ -156,3 +156,93 @@ export function peakOf(pcm: Float32Array): number {
   for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
   return peak;
 }
+
+/** Low-pass `pcm` in place at `cutoff` (a gentle 12 dB/octave slope): a far or blocked source loses its top end. */
+export function lowpassPcm(pcm: Float32Array, cutoff: number, rate = RATE): Float32Array {
+  const filter = new Biquad("low", cutoff, 0.71, rate);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = filter.run(pcm[i]);
+  return pcm;
+}
+
+/** A room's reverb: tail length (to −60 dB), wet level, how dark the tail is, and the gap before it. */
+export interface RoomReverb {
+  decay: number;
+  wet: number;
+  damp: number;
+  predelay: number;
+}
+
+const COMBS = [1116, 1188, 1277, 1356, 1422, 1491];
+const ALLPASSES = [556, 441, 341];
+/** Right-channel offset (samples at 44.1 kHz), so the tail is wide. */
+const SPREAD = 23;
+
+/**
+ * Schroeder/Freeverb-style reverb: parallel damped combs into series
+ * allpasses, one set per ear. Returns only the wet tail (no dry), normalised
+ * so a unit impulse comes out with unit energy, which keeps `wet` meaning the
+ * same on both hosts (desktop convolves with `renderImpulse`, mobile runs this
+ * on each effect).
+ */
+export function reverbPcm(pcm: Float32Array, room: RoomReverb, rate = RATE): [Float32Array, Float32Array] {
+  const tail = Math.ceil((room.decay + room.predelay) * rate);
+  const length = pcm.length + tail;
+  const scale = rate / 44100;
+  const pre = Math.floor(room.predelay * rate);
+  // One-pole damping in each comb's loop: the tail darkens as it decays.
+  const damp = Math.exp((-2 * Math.PI * room.damp) / rate);
+  const norm = reverbNorm(room, rate);
+  const ear = (offset: number): Float32Array => {
+    const out = new Float32Array(length);
+    const combs = COMBS.map((d) => {
+      const size = Math.max(1, Math.round((d + offset) * scale));
+      return { buf: new Float32Array(size), i: 0, store: 0, g: Math.pow(10, (-3 * size) / (room.decay * rate)) };
+    });
+    const alls = ALLPASSES.map((d) => ({ buf: new Float32Array(Math.max(1, Math.round((d + offset) * scale))), i: 0 }));
+    for (let n = 0; n < length; n++) {
+      const x = n - pre >= 0 && n - pre < pcm.length ? pcm[n - pre] * 0.15 : 0;
+      let y = 0;
+      for (const c of combs) {
+        const o = c.buf[c.i];
+        c.store = o * (1 - damp) + c.store * damp;
+        c.buf[c.i] = x + c.store * c.g;
+        c.i = (c.i + 1) % c.buf.length;
+        y += o;
+      }
+      for (const a of alls) {
+        const o = a.buf[a.i];
+        a.buf[a.i] = y + o * 0.5;
+        a.i = (a.i + 1) % a.buf.length;
+        y = o - y * 0.5;
+      }
+      out[n] = y * norm;
+    }
+    return out;
+  };
+  return [ear(0), ear(SPREAD)];
+}
+
+const normCache = new Map<string, number>();
+
+/** Gain that gives the reverb of a unit impulse unit energy (averaged over both ears). */
+function reverbNorm(room: RoomReverb, rate: number): number {
+  const key = `${room.decay}/${room.damp}/${room.predelay}/${rate}`;
+  const hit = normCache.get(key);
+  if (hit !== undefined) return hit;
+  normCache.set(key, 1);
+  const impulse = new Float32Array(1);
+  impulse[0] = 1;
+  const [l, r] = reverbPcm(impulse, room, rate);
+  let energy = 0;
+  for (let i = 0; i < l.length; i++) energy += (l[i] * l[i] + r[i] * r[i]) / 2;
+  const norm = energy > 0 ? 1 / Math.sqrt(energy) : 1;
+  normCache.set(key, norm);
+  return norm;
+}
+
+/** The room's impulse response (stereo), for a host that convolves. */
+export function renderImpulse(room: RoomReverb, rate = RATE): [Float32Array, Float32Array] {
+  const impulse = new Float32Array(1);
+  impulse[0] = 1;
+  return reverbPcm(impulse, room, rate);
+}

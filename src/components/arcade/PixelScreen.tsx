@@ -155,7 +155,7 @@ export function PixelScreen({
         }
         playEvents(sim.events, fx.acoustics ? reflection : undefined);
         if (sim instanceof LittleFireSim) {
-          for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan });
+          for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle });
           sim.soundCues.length = 0;
         }
         acc -= STEP;

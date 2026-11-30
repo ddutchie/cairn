@@ -6,7 +6,7 @@
  * budget turns down a pile-up instead of letting it clip. Pure TypeScript.
  */
 
-import { cuePriority } from "./sound";
+import { cuePriority, isTactile } from "./sound";
 
 /** The same effect from the same side again this soon is dropped. */
 export const REPEAT_MS = 50;
@@ -79,6 +79,11 @@ export function voiceToSteal<V extends Voice>(voices: Iterable<V>, priority: num
     if (!victim || v.priority < victim.priority || (v.priority === victim.priority && v.started < victim.started)) victim = v;
   }
   return victim && victim.priority <= priority ? victim : undefined;
+}
+
+/** How much of an effect reaches the room's reverb: world sounds fully, UI and fanfares not at all. */
+export function reverbSend(event: string): number {
+  return isTactile(event) ? 1 : 0;
 }
 
 export { cuePriority };

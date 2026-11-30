@@ -6,11 +6,11 @@
 
 import { requireOptionalNativeModule } from "expo";
 import { File, Paths } from "expo-file-system";
-import { reflectedWeapon, remainingEchoDelay, type AcousticEcho, type AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
+import { isAcousticSpace, MUFFLE_STEPS, muffleStep, reflectedWeapon, remainingEchoDelay, type AcousticEcho, type AcousticReflection, type AcousticSpace } from "@cairn/shared/arcade/pixel/acoustics";
 import { AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
-import { CueGate, LoudnessBudget, MAX_VOICES, panStep } from "@cairn/shared/arcade/pixel/mix";
-import { cuePriority, pcmWav, pitchJitterFor, renderPannedWav, renderReflectedWav, renderWav, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { CueGate, LoudnessBudget, MAX_VOICES, panStep, reverbSend } from "@cairn/shared/arcade/pixel/mix";
+import { cuePriority, pcmWav, pitchJitterFor, renderCueWav, renderPannedWav, renderReflectedWav, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
 import { ArcadeVoices } from "./arcade-voices";
 
@@ -25,6 +25,8 @@ let audio: Audio | null | undefined;
 const voices = new ArcadeVoices<Player>(MAX_VOICES);
 const gate = new CueGate();
 const budget = new LoudnessBudget();
+/** The listener's space, from the game's ambience: the room baked into each effect. */
+let space: AcousticSpace = "open";
 
 export const isArcadeMuted = (): boolean => getMeta(MUTE_KEY) === "1";
 export const setArcadeMuted = (muted: boolean): void => setMeta(MUTE_KEY, muted ? "1" : "0");
@@ -64,7 +66,7 @@ function cueFile(key: string, render: () => Uint8Array): string {
   return file.uri;
 }
 
-export function playArcadeSound(event: string, reflection?: AcousticReflection, gain = 1, pan = 0): void {
+export function playArcadeSound(event: string, reflection?: AcousticReflection, gain = 1, pan = 0, muffle = 0): void {
   const takes = soundTakes(event);
   if (!takes.length || isArcadeMuted()) return;
   const volume = arcadeFx().sfxVolume;
@@ -77,14 +79,17 @@ export function playArcadeSound(event: string, reflection?: AcousticReflection, 
   const take = Math.floor(Math.random() * takes.length);
   const tones = takes[take];
   const stereo = panStep(pan);
+  const step = muffleStep(muffle);
+  const send = reverbSend(event);
   const base = `${event}~${take}`;
-  const key = stereo ? `${base}-pan-${stereo}` : base;
+  // Each distinct render is its own cached file: take, side, muffle step and room.
+  const key = `${base}-p${stereo}-m${step}${send ? `-${space}` : ""}`;
   const priority = cuePriority(event);
   const level = gain * budget.admit(gain, now, priority) * volume;
   if (reflection && playReflected(lib, base, event, tones, reflection)) return;
   voices.play(
     key,
-    () => lib.createAudioPlayer(cueFile(key, () => stereo ? renderPannedWav(tones, stereo) : renderWav(tones))),
+    () => lib.createAudioPlayer(cueFile(key, () => renderCueWav(tones, { pan: stereo, muffle: MUFFLE_STEPS[step], space, send }))),
     (player) => {
       player.setPlaybackRate(pitchJitterFor(event));
       player.volume = level;
@@ -139,6 +144,7 @@ function mixBed(lib: Audio, layer: AmbienceLayer, side: "left" | "right" | "mono
 
 /** Mix directional sources independently from the one-shot voice budget. */
 export function updateArcadeAmbience(levels: AmbienceLevels | undefined): void {
+  if (levels) space = isAcousticSpace(levels.space) ? levels.space : "open";
   const now = Date.now();
   const dt = bedAt ? Math.min(0.1, (now - bedAt) / 1000) : 1 / 60;
   bedAt = now;
@@ -172,6 +178,7 @@ export function releaseArcadeSounds(): void {
   voices.clear();
   gate.clear();
   budget.reset();
+  space = "open";
   for (const { player } of beds.values()) player.remove();
   beds.clear();
   bedPan.clear();

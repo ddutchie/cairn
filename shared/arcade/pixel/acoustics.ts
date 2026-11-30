@@ -1,3 +1,33 @@
+import type { RoomReverb } from "./synth";
+
+/** The kind of space the listener is in: picks the reverb every effect is heard through. */
+export type AcousticSpace = "open" | "ruins" | "cave" | "crypt" | "chamber";
+
+export const SPACES: Record<AcousticSpace, RoomReverb> = {
+  open: { decay: 0.45, wet: 0.12, damp: 3800, predelay: 0.006 },
+  ruins: { decay: 0.8, wet: 0.24, damp: 4200, predelay: 0.012 },
+  cave: { decay: 1.7, wet: 0.48, damp: 2600, predelay: 0.022 },
+  crypt: { decay: 1.15, wet: 0.4, damp: 3400, predelay: 0.016 },
+  chamber: { decay: 2.4, wet: 0.56, damp: 2200, predelay: 0.03 },
+};
+
+export const isAcousticSpace = (v: unknown): v is AcousticSpace => typeof v === "string" && v in SPACES;
+
+/**
+ * Muffle 0..1 (0 = clear) as a low-pass cutoff: from 12 kHz down to 700 Hz,
+ * evenly in pitch. Distance takes off the top end; rock in the way, more.
+ */
+export function muffleCutoff(muffle: number): number {
+  return 12000 * Math.pow(700 / 12000, Math.max(0, Math.min(1, muffle)));
+}
+
+/** Muffle in three steps (clear, dulled, behind rock), for hosts that pre-render each. */
+export function muffleStep(muffle: number): 0 | 1 | 2 {
+  return muffle < 0.25 ? 0 : muffle < 0.7 ? 1 : 2;
+}
+
+export const MUFFLE_STEPS = [0, 0.5, 0.9] as const;
+
 export type AcousticPoint = [number, number, number];
 
 export interface AcousticProbe {
@@ -62,7 +92,6 @@ export function strongestReflection(samples: Uint8Array, directMeters: number): 
 
 /** Weapon attacks at the hero's position are the first emitters to use the probe. */
 export function reflectedWeapon(event: string): string | undefined {
-  const dry = event.replace(/-cave$/, "");
-  if (dry === "fire-bow" || dry === "fire-blade" || dry === "fire-forge") return dry;
+  if (event === "fire-bow" || event === "fire-blade" || event === "fire-forge") return event;
   return undefined;
 }

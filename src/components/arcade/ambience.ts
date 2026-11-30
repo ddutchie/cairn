@@ -2,7 +2,7 @@
 
 import { AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import { RATE } from "@cairn/shared/arcade/pixel/sound";
-import { ambienceBus, context, isMuted } from "./sound";
+import { ambienceBus, context, isMuted, setAcousticSpace } from "./sound";
 
 let buffers: Map<AmbienceLayer, AudioBuffer> | null = null;
 
@@ -28,6 +28,7 @@ export class AmbiencePlayer {
     const now = performance.now();
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 1 / 60;
     this.last = now;
+    if (!paused) setAcousticSpace(levels?.space);
     const cur = this.mix.step(paused ? undefined : levels, isMuted(), dt);
     const audible = AMBIENCE_LAYERS.some((l) => cur[l] > 0);
     if (!audible && !this.nodes) return;

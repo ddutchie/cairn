@@ -242,7 +242,7 @@ function WebHost({
       if (!effectivePaused && msg.audible) playArcadeImpactEcho(msg.echo);
       if (msg.debug) console.debug("Arcade impact acoustics", msg.echo);
     } else if (msg.type === "soundCues") {
-      if (!effectivePaused) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan);
+      if (!effectivePaused) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan, cue.muffle);
     } else if (msg.type === "events") {
       for (const e of msg.list) {
         emitRef.current(e);

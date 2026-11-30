@@ -1,5 +1,5 @@
-import type { AcousticReflection } from "./acoustics";
-import { RATE, renderPcm, type Tone } from "./synth";
+import { muffleCutoff, SPACES, type AcousticReflection, type AcousticSpace } from "./acoustics";
+import { lowpassPcm, RATE, renderPcm, reverbPcm, type Tone } from "./synth";
 
 export { RATE, type Tone };
 
@@ -99,14 +99,6 @@ const LITTLE_FIRE_WEAPONS = {
   "fire-magic": [tone("triangle", 285, 0.24, 0.25, 0, 1200), tone("triangle", 650, 0.19, 0.14, 0.03, 340), tone("noise", 1500, 0.12, 0.12, 0.055, 440)],
 };
 
-function caveEcho(tones: Tone[]): Tone[] {
-  return [
-    ...tones,
-    ...tones.map((t) => ({ ...t, at: t.at + 0.075, f: t.f * 0.76, to: t.to === undefined ? undefined : t.to * 0.76, v: t.v * 0.26 })),
-    ...tones.map((t) => ({ ...t, at: t.at + 0.16, f: t.f * 0.56, to: t.to === undefined ? undefined : t.to * 0.56, v: t.v * 0.12 })),
-  ];
-}
-
 const LITTLE_FIRE_CUES = {
   "world-fire-light": [tone("noise", 480, 0.34, 0.37, 0, 2100), tone("noise", 4300, 0.045, 0.25, 0.16, 850)],
   "world-pot-break": [tone("noise", 4500, 0.12, 0.37, 0, 970), tone("triangle", 740, 0.12, 0.18, 0, 290), tone("noise", 2600, 0.07, 0.2, 0.09, 820)],
@@ -152,6 +144,8 @@ export interface LittleFireCue {
   y: number;
   gain: number;
   pan: number;
+  /** 0 = clear, 1 = far and behind rock (see `muffleCutoff`). */
+  muffle: number;
 }
 
 export function cuePriority(event: string): number {
@@ -211,12 +205,7 @@ export const SOUNDS: Record<string, Tone[]> = {
   // Basecamp & A Little Fire
   ...LITTLE_FIRE_WEAPONS,
   ...LITTLE_FIRE_CUES,
-  "fire-bow-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-bow"]),
-  "fire-blade-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-blade"]),
-  "fire-forge-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-forge"]),
-  "fire-magic-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-magic"]),
   "fire-impact": FIRE_IMPACT,
-  "fire-impact-cave": caveEcho(FIRE_IMPACT),
   chop: [...THUD, tone("noise", 2500, 0.11, 0.31, 0, 390)],
   fell: [...THUD, ...POP],
   spark: COIN,
@@ -332,15 +321,10 @@ export const HAPTICS: Record<string, HapticKind> = {
   bail: "impactHeavy",
   // Basecamp & A Little Fire
   "fire-bow": "impact",
-  "fire-bow-cave": "impact",
   "fire-blade": "impact",
-  "fire-blade-cave": "impact",
   "fire-forge": "impact",
-  "fire-forge-cave": "impact",
   "fire-magic": "impact",
-  "fire-magic-cave": "impact",
   "fire-impact": "warning",
-  "fire-impact-cave": "warning",
   chop: "impact",
   fell: "impactMedium",
   spark: "impact",
@@ -407,6 +391,43 @@ export const HAPTICS: Record<string, HapticKind> = {
 /** An effect as a 16-bit mono WAV file, for hosts that play files rather than synthesise live. */
 export function renderWav(tones: Tone[], gain = 0.8): Uint8Array {
   return pcmWav(renderPcm(tones, gain));
+}
+
+export interface CueRender {
+  pan?: number;
+  muffle?: number;
+  space?: AcousticSpace;
+  /** How much of the effect reaches the room (0 for UI and fanfares). */
+  send?: number;
+}
+
+/**
+ * One take as a finished stereo WAV for a host without live filters (mobile):
+ * muffled, panned, and with the room's reverb tail baked in, the same
+ * processing the desktop graph applies live.
+ */
+export function renderCueWav(tones: Tone[], opts: CueRender = {}): Uint8Array {
+  const dry = renderPcm(tones, 0.8);
+  if (opts.muffle) lowpassPcm(dry, muffleCutoff(opts.muffle));
+  const pan = opts.pan ?? 0;
+  const room = opts.space && opts.send ? SPACES[opts.space] : undefined;
+  if (!room && !pan) return pcmWav(dry);
+  const [wetL, wetR] = room ? reverbPcm(dry, room) : [new Float32Array(0), new Float32Array(0)];
+  const length = Math.max(dry.length, wetL.length);
+  const left = new Float32Array(length), right = new Float32Array(length);
+  const gl = Math.min(1, 1 - pan), gr = Math.min(1, 1 + pan);
+  for (let i = 0; i < dry.length; i++) {
+    left[i] = dry[i] * gl;
+    right[i] = dry[i] * gr;
+  }
+  if (room) {
+    const wet = room.wet * (opts.send ?? 1);
+    for (let i = 0; i < wetL.length; i++) {
+      left[i] += wetL[i] * wet;
+      right[i] += wetR[i] * wet;
+    }
+  }
+  return pcmWav(left, right);
 }
 
 /** Stereo WAV for hosts that don't provide a pan control on the native player. */

@@ -3,25 +3,33 @@
  * Each take is rendered once by the shared synth (`pixel/synth.ts`, the same
  * one mobile uses) into an AudioBuffer. Routing: effects and background beds
  * each have a bus (volumes from the arcade settings) into a master limiter,
- * so a pile-up gets turned down instead of clipping.
+ * so a pile-up gets turned down instead of clipping. World effects also feed
+ * the reverb of the space the listener is in (open air, ruins, cave, crypt,
+ * boss chamber); changing space crossfades rooms, so tails ring out.
  */
 
-import { reflectedWeapon, remainingEchoDelay, type AcousticEcho, type AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
+import { muffleCutoff, reflectedWeapon, remainingEchoDelay, SPACES, type AcousticEcho, type AcousticReflection, type AcousticSpace } from "@cairn/shared/arcade/pixel/acoustics";
 import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
-import { CueGate, LoudnessBudget, MAX_VOICES, voiceToSteal } from "@cairn/shared/arcade/pixel/mix";
+import { CueGate, LoudnessBudget, MAX_VOICES, reverbSend, voiceToSteal } from "@cairn/shared/arcade/pixel/mix";
 import { cuePriority, pitchJitterFor, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
-import { renderPcm } from "@cairn/shared/arcade/pixel/synth";
+import { renderImpulse, renderPcm } from "@cairn/shared/arcade/pixel/synth";
 import { storage } from "@/lib/storage";
 
 const MUTE_KEY = "arcadeMuted";
 /** Effects are written with peaks near 0.5; this sits them under the beds' headroom. */
 const LEVEL = 0.35;
 
+interface Room {
+  input: ConvolverNode;
+  wet: GainNode;
+}
+
 interface Graph {
   ac: AudioContext;
   sfx: GainNode;
   ambience: GainNode;
-  reverb: ConvolverNode | null;
+  rooms: Map<AcousticSpace, Room>;
+  space: AcousticSpace;
 }
 
 interface Playing {
@@ -42,21 +50,34 @@ export const setMuted = (muted: boolean): void => {
   storage.set(MUTE_KEY, muted);
 };
 
-function roomReverb(ac: AudioContext): ConvolverNode | null {
+/** The space's reverb (built on first use): a convolver with the shared synth's impulse response. */
+function room(g: Graph, space: AcousticSpace): Room | null {
+  const have = g.rooms.get(space);
+  if (have) return have;
+  const { ac } = g;
   if (typeof ac.createConvolver !== "function") return null;
-  const len = Math.max(1, Math.floor(ac.sampleRate * 0.55));
-  const ir = ac.createBuffer(2, len, ac.sampleRate);
-  for (let ch = 0; ch < 2; ch++) {
-    const data = ir.getChannelData(ch);
-    let lp = 0;
-    for (let i = 0; i < len; i++) {
-      lp += (Math.random() * 2 - 1 - lp) * 0.35;
-      data[i] = lp * Math.exp((-i / len) * 5.2);
-    }
-  }
-  const node = ac.createConvolver();
-  node.buffer = ir;
-  return node;
+  const [left, right] = renderImpulse(SPACES[space], ac.sampleRate);
+  const ir = ac.createBuffer(2, left.length, ac.sampleRate);
+  ir.getChannelData(0).set(left);
+  ir.getChannelData(1).set(right);
+  const input = ac.createConvolver();
+  // The impulse is already normalised the way mobile's baked reverb is.
+  input.normalize = false;
+  input.buffer = ir;
+  const wet = ac.createGain();
+  wet.gain.value = space === g.space ? SPACES[space].wet : 0;
+  input.connect(wet).connect(g.sfx);
+  const made = { input, wet };
+  g.rooms.set(space, made);
+  return made;
+}
+
+/** Hear effects through `space` from now on; the previous room's tail rings out. */
+export function setAcousticSpace(space: AcousticSpace = "open"): void {
+  const g = graph;
+  if (!g || g.space === space) return;
+  g.space = space;
+  for (const [name, r] of g.rooms) r.wet.gain.setTargetAtTime(name === space ? SPACES[name].wet : 0, g.ac.currentTime, 0.25);
 }
 
 function build(): Graph | null {
@@ -82,13 +103,7 @@ function build(): Graph | null {
   const ambience = ac.createGain();
   sfx.connect(master);
   ambience.connect(master);
-  const reverb = roomReverb(ac);
-  if (reverb) {
-    const wet = ac.createGain();
-    wet.gain.value = 0.12;
-    reverb.connect(wet).connect(sfx);
-  }
-  graph = { ac, sfx, ambience, reverb };
+  graph = { ac, sfx, ambience, rooms: new Map(), space: "open" };
   return graph;
 }
 
@@ -128,7 +143,9 @@ interface Voice {
   rate?: number;
   gain: number;
   pan?: number;
-  wet?: boolean;
+  /** Share sent to the current room's reverb. */
+  send?: number;
+  muffle?: number;
   priority: number;
 }
 
@@ -151,7 +168,15 @@ function start(g: Graph, buf: AudioBuffer, v: Voice): void {
   src.playbackRate.value = v.rate ?? 1;
   const gain = ac.createGain();
   gain.gain.value = v.gain * LEVEL;
-  src.connect(gain);
+  let head: AudioNode = src;
+  if (v.muffle && v.muffle > 0.02) {
+    const lp = ac.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.Q.value = 0.71;
+    lp.frequency.value = muffleCutoff(v.muffle);
+    head = src.connect(lp);
+  }
+  head.connect(gain);
   let tail: AudioNode = gain;
   if (v.pan !== undefined && typeof ac.createStereoPanner === "function") {
     const panner = ac.createStereoPanner();
@@ -159,7 +184,15 @@ function start(g: Graph, buf: AudioBuffer, v: Voice): void {
     tail = gain.connect(panner);
   }
   tail.connect(g.sfx);
-  if (v.wet && g.reverb) tail.connect(g.reverb);
+  const r = v.send ? room(g, g.space) : null;
+  if (r) {
+    if (v.send === 1) tail.connect(r.input);
+    else {
+      const send = ac.createGain();
+      send.gain.value = v.send!;
+      tail.connect(send).connect(r.input);
+    }
+  }
   const at = now + (v.delay ?? 0);
   src.start(at);
   playing.push({ src, priority: v.priority, started: performance.now(), end: at + buf.duration / (v.rate ?? 1) });
@@ -169,6 +202,7 @@ export interface PlaySoundOpts {
   pan?: number;
   gain?: number;
   pitch?: number;
+  muffle?: number;
   reflection?: AcousticReflection;
 }
 
@@ -187,7 +221,7 @@ export function playSound(event: string, opts?: PlaySoundOpts): void {
   const priority = cuePriority(event);
   const level = opts?.gain ?? 1;
   const gain = level * budget.admit(level, now, priority);
-  start(g, bufferFor(g.ac, `${event}#${take}`, takes[take]), { rate, gain, pan: opts?.pan, wet: jitter !== 1, priority });
+  start(g, bufferFor(g.ac, `${event}#${take}`, takes[take]), { rate, gain, pan: opts?.pan, muffle: opts?.muffle, send: reverbSend(event), priority });
   const echo = opts?.reflection;
   const dry = echo && reflectedWeapon(event);
   if (dry) {

@@ -143,6 +143,7 @@ describe("LittleFireSim", () => {
     sim.startGame("range");
     sim.trees = [];
     expect(sim.ambience.fire).toBeGreaterThan(0);
+    expect(sim.ambience.space).toBe("open");
     expect(sim.performAction(sim.hero.x, sim.hero.y + 20)).toBe(true);
     expect(sim.events).toContain("fire-bow");
 
@@ -150,9 +151,12 @@ describe("LittleFireSim", () => {
     expect(sim.enterCave()).toBe(true);
     expect(sim.ambience.cave).toBeGreaterThan(0);
     expect(sim.ambience.wind).toBeUndefined();
+    // Underground the weapon is the same sound, heard through the cave's reverb.
+    expect(sim.ambience.space).toBe("cave");
+    sim.events.length = 0;
     sim.hero.attackCd = 0;
     expect(sim.performAction(sim.hero.x, sim.hero.y + 20)).toBe(true);
-    expect(sim.events).toContain("fire-bow-cave");
+    expect(sim.events).toContain("fire-bow");
   });
 
   it("requires explicit title selection/start, starts with a lit fire, and feeds wood", () => {

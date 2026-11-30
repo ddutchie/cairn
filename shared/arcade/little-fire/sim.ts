@@ -26,12 +26,12 @@ import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import type { LittleFireCue } from "../pixel/sound";
-import { isReflectiveImpact, type AcousticEcho, type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
+import { isReflectiveImpact, type AcousticEcho, type AcousticProbe, type AcousticReflection, type AcousticSpace } from "../pixel/acoustics";
 import { arcadeFx } from "../pixel/fx-settings";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
-import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, caveTileKey } from "./cave";
+import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, caveTileKey, CRYPT_FROM } from "./cave";
 import { CaveFlow, caveSurfaceAt, onCliffLip } from "./cave-nav";
 import { stepCaveTraps, TRAP_DAMAGE, type CaveTrap, type TrapWalker } from "./cave-traps";
 import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
@@ -123,7 +123,7 @@ export type LittleFireEvent =
   | "pickup"
   | "feed"
   | "upgrade"
-  | `fire-${"blade" | "bow" | "forge" | "magic" | "impact"}${"" | "-cave"}`
+  | `fire-${"blade" | "bow" | "forge" | "magic" | "impact"}`
   | "kill"
   | "hurt"
   | "wave"
@@ -1848,7 +1848,9 @@ export class LittleFireSim {
     const falloff = 1 - distance / (foe ? 340 : 280);
     const gain = warning ? Math.max(0.44, falloff * (blocked ? 0.64 : 1))
       : falloff * (blocked ? 0.45 : 1);
-    this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y) });
+    // Air takes the top end off far sounds; rock in the way takes more.
+    const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
+    this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle });
     if (isReflectiveImpact(event) && (arcadeFx().acoustics || arcadeFx().debug3d === "acoustics")) {
       this.impactProbe = {
         source: [x, y, (source.z ?? this.surfaceZ(x, y)) + 3],
@@ -1906,7 +1908,18 @@ export class LittleFireSim {
    * Ambient beds follow nearby fires and water, weather and enemy pressure.
    * Underground, the cave floor and encounter gates soften blocked sources.
    */
+  /** The space the hero hears through: reverb on every world effect. */
+  get acousticSpace(): AcousticSpace {
+    const cave = this.cave;
+    if (cave) return cave.index === cave.regions.length - 1 ? "chamber" : cave.index >= CRYPT_FROM ? "crypt" : "cave";
+    return this.zoneAt(this.hero.x, this.hero.y) === "ruins" ? "ruins" : "open";
+  }
+
   get ambience(): AmbienceLevels {
+    return { ...this.ambienceBeds, space: this.acousticSpace };
+  }
+
+  private get ambienceBeds(): AmbienceLevels {
     if (this.state !== "play") return { wind: 0.25 };
     if (!this.cave && this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, surf: 0.22 };
     if (!this.cave && this.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
@@ -2722,7 +2735,7 @@ export class LittleFireSim {
     const forged = this.weapon === "forge";
     const sound = this.heroClass === "melee" ? (forged ? "fire-forge" : "fire-blade")
       : this.heroClass === "magic" ? "fire-magic" : "fire-bow";
-    this.events.push(this.cave ? `${sound}-cave` : sound);
+    this.events.push(sound);
     this.hero.forgedSwing = forged;
     if (this.heroClass === "melee") {
       this.hero.attackCd += weapon.cooldown;
@@ -2882,7 +2895,7 @@ export class LittleFireSim {
       }
     }
 
-    this.events.push(this.cave ? "fire-impact-cave" : "fire-impact");
+    this.events.push("fire-impact");
     this.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
     // Phase 2 Enrage at <=50% HP
