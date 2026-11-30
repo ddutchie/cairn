@@ -143,6 +143,23 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
   const persistentSession = terminalSessions.find((t) => t.sessionId === activeCodingSessionId && t.sessionType === "coding");
   const ptySessions = terminalSessions.filter((t) => t.sessionType === "pty");
 
+  // Each coding session keeps its own pane once shown, hidden when another is
+  // selected. A running turn's events, approval cards and busy state live in
+  // the pane, so sharing one across sessions mixed them up (#346).
+  // automation-dev sessions have their own modal pane, so they are not kept.
+  const [shownIds, setShownIds] = useState<string[]>([]);
+  const activeCodingId = persistentSession?.sessionId;
+  const activeCodingRole = persistentSession?.role;
+  // Adjusting state during render (React's documented "derive from props"
+  // pattern) — no effect round-trip, and the current session is mounted on the
+  // very first render.
+  if (activeCodingId && activeCodingRole !== "automation-dev" && !shownIds.includes(activeCodingId)) {
+    setShownIds([...shownIds, activeCodingId]);
+  }
+  const mountedSessions = terminalSessions.filter((t) => t.sessionType === "coding" && (
+    t.sessionId === activeCodingId || (shownIds.includes(t.sessionId) && t.role !== "automation-dev")
+  ));
+
   // Collapse to hamburger when the panel is narrow (<360) — a scrollWidth
   // check flickers when we hide content, so use a width threshold.
   useResizeObserver(headerRef, (el) => setHeaderOverflows(el.clientWidth < 360), [ptySessions.length, activeSessionId]);
@@ -404,35 +421,39 @@ export function SessionPane({ isRightPanel = false, chatPrefill = null, onPrefil
           )}
         </div>
 
-        {hasCodeDirectory && (
-          persistentSession ? (
+        {hasCodeDirectory && mountedSessions.map((session) => {
+          const current = session.sessionId === persistentSession?.sessionId;
+          const visible = current && pinnedIsActive;
+          return (
             <div
+              key={session.sessionId}
               role="tabpanel"
-              id="panel-agent"
-              aria-labelledby="tab-agent"
-              hidden={!pinnedIsActive}
-              aria-hidden={!pinnedIsActive}
-              {...(!pinnedIsActive ? ({ inert: true } as unknown as React.HTMLAttributes<HTMLDivElement>) : {})}
-              className={pinnedIsActive ? "flex flex-col flex-1 min-h-0 overflow-hidden" : "hidden"}
+              id={current ? "panel-agent" : undefined}
+              aria-labelledby={current ? "tab-agent" : undefined}
+              hidden={!visible}
+              aria-hidden={!visible}
+              {...(!visible ? ({ inert: true } as unknown as React.HTMLAttributes<HTMLDivElement>) : {})}
+              className={visible ? "flex flex-col flex-1 min-h-0 overflow-hidden" : "hidden"}
             >
-              {chatPoppedOut && (persistentSession.sessionId === activeSessionId || activeSessionId === "agent") ? (
+              {current && chatPoppedOut && (session.sessionId === activeSessionId || activeSessionId === "agent") ? (
                 <div className="flex flex-col items-center justify-center flex-1 gap-2 text-center px-6">
                   <ExternalLink size={20} className="text-[var(--text-tertiary)]" />
                   <p className="text-xs text-[var(--text-secondary)]">Session is in a pop-out window</p>
                   <button onClick={handlePopIn} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs text-[var(--text-primary)] bg-[var(--surface-3)] hover:bg-[var(--surface-4)] transition-colors"><ArrowLeftFromLine size={11} /> Pop in</button>
                 </div>
-              ) : <AgentChatPane session={persistentSession} isActive={pinnedIsActive} />}
+              ) : <AgentChatPane session={session} isActive={visible} />}
             </div>
-          ) : pinnedIsActive ? (
-            <div
-              role="tabpanel"
-              id="panel-agent"
-              aria-labelledby="tab-agent"
-              className="flex-1 min-h-0 overflow-hidden"
-            >
-              <AgentEmptyState />
-            </div>
-          ) : null
+          );
+        })}
+        {hasCodeDirectory && !persistentSession && pinnedIsActive && (
+          <div
+            role="tabpanel"
+            id="panel-agent"
+            aria-labelledby="tab-agent"
+            className="flex-1 min-h-0 overflow-hidden"
+          >
+            <AgentEmptyState />
+          </div>
         )}
 
         {ptySessions.map((session) => {

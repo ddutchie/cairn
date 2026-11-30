@@ -55,8 +55,9 @@ export function createTray(getWin: MainWindowGetter): TrayHandle {
       },
       {
         label: "Quick capture…",
-        accelerator: "CommandOrControl+Shift+Space",
-        registerAccelerator: false,
+        // Display hint only. GTK tray menus have no accelerator group, so Linux
+        // logs a GTK_IS_ACCEL_GROUP assertion for any accelerator here (#347).
+        ...(process.platform === "linux" ? {} : { accelerator: "CommandOrControl+Shift+Space", registerAccelerator: false }),
         click: () => openQuickCapture(getWin),
       },
       { type: "separator" },
