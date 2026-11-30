@@ -16,6 +16,8 @@ export const OVERPASS_RISE = 18;
 
 /** Chambers that hold a ruined courtyard. */
 const RUIN_ROOMS = [7, 9, 10, 11];
+/** The first chamber of the built crypt: it and every chamber after it are dressed stone, down to the sanctum. */
+export const CRYPT_FROM = 7;
 
 /** Tile columns and rows stay well inside ±2048 (a cavern is ~100 tiles wide, ~900 long). */
 const KEY_SPAN = 4096;
@@ -109,12 +111,29 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     };
     // Stagger the chamber edge in tile-sized shelves, preserving the open
     // centre for combat and the entrances at either end.
+    // A crypt hall is laid out square: straight walls and a chamfer at each corner.
+    // A natural chamber's walls wander: each side swells and pinches on two
+    // waves of its own, up to two tiles in and one out, so no two rows match.
+    const crypt = index >= CRYPT_FROM;
+    const wobble = (y: number, wall: number) => {
+      const phase = hash2(index, wall, seed ^ 0x6f726761) * Math.PI * 2;
+      const wave = 1.25 * Math.sin(y / 47 + phase) + 0.85 * Math.sin(y / 19 + phase * 2.3) + 0.35;
+      return Math.max(-1, Math.min(2, Math.round(wave))) * CAVE_TILE;
+    };
     for (let y = -chamberDepth; y < chamberDepth; y += CAVE_TILE) {
       const edge = Math.abs(y + CAVE_TILE / 2) / chamberDepth;
-      const inset = edge > 0.8 ? 2 * CAVE_TILE : edge > 0.6 ? CAVE_TILE : 0;
-      const edgeCut = edge > 0.45 && Math.sin(y / 36 + index) > 0.3 ? CAVE_TILE : 0;
-      carve(-chamberWidth + inset + (side < 0 ? edgeCut : 0), y,
-        chamberWidth - inset - (side > 0 ? edgeCut : 0), y + CAVE_TILE);
+      if (crypt) {
+        const inset = edge > 0.93 ? CAVE_TILE : 0;
+        carve(-chamberWidth + inset, y, chamberWidth - inset, y + CAVE_TILE);
+        continue;
+      }
+      // A rounded hall: wide through the middle, curving in to the passage
+      // mouths, never narrower than the neck. Its middle stretch wanders.
+      const round = chamberWidth * (1 - Math.pow(1 - Math.min(1, edge) ** 4, 0.25));
+      const wander = edge < 0.7 ? 1 : 0;
+      const halfAt = (wall: number) => Math.max(2 * NECK_HALF_WIDTH,
+        Math.floor((chamberWidth - round - wander * wobble(y, wall)) / CAVE_TILE) * CAVE_TILE);
+      carve(-halfAt(-1), y, halfAt(1), y + CAVE_TILE);
     }
     // Height features only reshape tiles with two tiles of chamber on every
     // side and clear of the neck mouths, so edge routes stay at floor level.
@@ -138,11 +157,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     carve(-NECK_HALF_WIDTH, -halfLength, NECK_HALF_WIDTH, -chamberDepth);
     carve(-NECK_HALF_WIDTH, chamberDepth, NECK_HALF_WIDTH, halfLength);
     // Side galleries climb toward a spring and loop back into the cavern.
-    carveSide(chamberWidth, spurY - 12, pocketX + 12, spurY + 12);
+    // Every side way reaches three tiles into the hall, past the deepest pinch of its wall.
+    carveSide(chamberWidth - 36, spurY - 12, pocketX + 12, spurY + 12);
     carveSide(pocketX - 12, Math.min(spurY, pocketY) - 12, pocketX + 12, Math.max(spurY, pocketY) + 12);
     carveSide(pocketX - 24, pocketY - 24, pocketX + 36, pocketY + 24);
     // A second winding side passage makes the chamber part of a wider cave.
-    carveSide(-chamberWidth - 72, -48, -chamberWidth, -12);
+    carveSide(-chamberWidth - 72, -48, -chamberWidth + 36, -12);
     carveSide(-chamberWidth - 96, -84, -chamberWidth - 48, -24);
     carveSide(-chamberWidth - 120, -108, -chamberWidth - 48, -60);
 
@@ -158,14 +178,23 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       }
       return true;
     });
+    // A pot that would hang over a curve of the wall slides toward the middle of the hall until it stands on floor.
+    const settle = (pot: { x: number; y: number }) => {
+      const onFloor = (x: number, y: number) => [-6, 6].every(dx => [-6, 6].every(dy => floor.has(caveTileKey(x + dx, y + dy))));
+      for (let step = 0; step < 12; step++) {
+        const x = pot.x * (1 - step / 12), y = pot.y * (1 - step / 24);
+        if (onFloor(x, y)) return { x: Math.round(x), y: Math.round(y) };
+      }
+      return pot;
+    };
     const pots = [
-      { x: -chamberWidth + 42, y: -chamberDepth + 24 },
-      { x: chamberWidth - 42, y: chamberDepth - 31 },
+      { x: -chamberWidth + 54, y: -chamberDepth + 24 },
+      { x: chamberWidth - 54, y: chamberDepth - 31 },
       // The spring pocket's pots sit in its lower corners, clear of the lane
       // through it (the ward stone and the gallery exit share its middle).
       { x: (pocketX + 28) * side, y: pocketY - 17 },
       { x: (pocketX - 16) * side, y: pocketY - 17 },
-    ].map((pot, i) => ({ ...pot, healing: i === 2 ? 8 : 0, broken: false }));
+    ].map((pot, i) => ({ ...settle(pot), healing: i === 2 ? 8 : 0, broken: false }));
     const secrets = [];
     if (hasSecret) {
       // The alcove touches the existing gallery only at this narrow throat.
@@ -184,7 +213,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     ].filter(({ x, y }) => [-9, 9].every(dx => [-9, 9].every(dy => floor.has(caveTileKey(x + dx, y + dy)))));
     if (index > 0) {
       // An outer gallery loops back into the main chamber.
-      carveSide(chamberWidth - 24, spurY - 48, pocketX, spurY - 24);
+      carveSide(chamberWidth - 36, spurY - 48, pocketX, spurY - 24);
       carveSide(pocketX - 24, spurY - 48, pocketX, spurY + 12);
     }
     // Shallow wet ground is cosmetic and never removes a walkable tile.
@@ -520,6 +549,108 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       return null;
     }
   });
+  // The crypt: from CRYPT_FROM down, the chambers, their necks, the stairs
+  // between them and the overpasses are built stone. The side ways (spurs,
+  // springs, galleries, tunnels) stay natural cave, and so do a few patches
+  // along the walls where the cave has broken back in.
+  const built = new Set<number>();
+  const cellPots: { x: number; y: number; healing: number; broken: boolean }[] = [];
+  /** Side vaults off the crypt stairs: the doorway tile and the vault's far end. */
+  const cryptCells: { door: { x: number; y: number }; x: number; y: number; z: number; index: number }[] = [];
+  const cryptRoll = mulberry32(seed ^ 0x63727970);
+  const vaultTiles = new Set<number>();
+  for (const [index, region] of regions.entries()) {
+    if (index < CRYPT_FROM) continue;
+    const room = rooms[index];
+    for (const tile of room.floor.values()) {
+      const inHall = Math.abs(tile.x + 6) < room.chamberWidth && Math.abs(tile.y + 6) < room.chamberDepth;
+      const inNeck = Math.abs(tile.x + 6) < NECK_HALF_WIDTH;
+      if (inHall || inNeck) built.add(caveTileKey(tile.x + region.x, tile.y + region.origin));
+    }
+    const next = regions[index + 1];
+    if (!next) continue;
+    const gapStart = region.gateY, gapEnd = 2 * next.origin - next.gateY;
+    for (const key of mainPassage) {
+      const cell = floor.get(key)!;
+      if (cell.y >= gapStart && cell.y < gapEnd) built.add(key);
+    }
+    for (const key of overpassTiles) {
+      const cell = floor.get(key)!;
+      if (cell.y >= gapStart && cell.y < gapEnd) built.add(key);
+    }
+    // Side cells: a small vault off the stair, through a one-tile doorway, with a pot inside.
+    const rows = new Map<number, number[]>();
+    for (const key of mainPassage) {
+      const cell = floor.get(key)!;
+      if (cell.y < gapStart + 4 * CAVE_TILE || cell.y >= gapEnd - 4 * CAVE_TILE) continue;
+      const xs = rows.get(cell.y) ?? [];
+      xs.push(cell.x);
+      rows.set(cell.y, xs);
+    }
+    let cells = 0;
+    for (const y of [...rows.keys()].sort((a, b) => a - b)) {
+      if (cells >= 2 || cryptRoll() > 0.4) continue;
+      const side = cryptRoll() < 0.5 ? -1 : 1;
+      const xs = rows.get(y)!;
+      const edge = side > 0 ? Math.max(...xs) : Math.min(...xs);
+      const z = floor.get(caveTileKey(edge, y))!.z;
+      const door = { x: edge + side * CAVE_TILE, y };
+      const vault: { x: number; y: number }[] = [];
+      for (let dx = 2; dx <= 4; dx++) for (const dy of [0, CAVE_TILE]) vault.push({ x: edge + side * dx * CAVE_TILE, y: y + dy });
+      const mine = new Set([door, ...vault].map(cell => caveTileKey(cell.x, cell.y)));
+      // Solid rock all round, but for the doorway onto the stair.
+      const clear = [door, ...vault].every(cell => {
+        for (let dy = -CAVE_TILE; dy <= CAVE_TILE; dy += CAVE_TILE) {
+          for (let dx = -CAVE_TILE; dx <= CAVE_TILE; dx += CAVE_TILE) {
+            const key = caveTileKey(cell.x + dx, cell.y + dy);
+            if (mine.has(key) || !floor.has(key)) continue;
+            if (cell === door && mainPassage.has(key) && floor.get(key)!.z === z && dy === 0) continue;
+            if (cell === door && mainPassage.has(key) && dx !== 0 && dy !== 0) continue;
+            return false;
+          }
+        }
+        return true;
+      });
+      if (!clear) continue;
+      for (const cell of [door, ...vault]) {
+        const key = caveTileKey(cell.x, cell.y);
+        floor.set(key, { ...cell, z, base: z });
+        built.add(key);
+        vaultTiles.add(key);
+      }
+      const far = edge + side * 4 * CAVE_TILE + 6;
+      cellPots.push({ x: far, y: y + 12, healing: cells % 2 ? 0 : 12, broken: false });
+      cryptCells.push({ door, x: far, y: y + 12, z, index });
+      lamps.push({ x: far + side * 4, y: y + 18, z: z + 13 });
+      cells++;
+    }
+  }
+  // Crypt halls are lit: lanterns down both side walls and either side of the north door.
+  for (const [index, region] of regions.entries()) {
+    if (index < CRYPT_FROM) continue;
+    const room = rooms[index];
+    const edge = room.chamberWidth - 4;
+    const spots = [-0.5, 0, 0.5].flatMap(f => [-1, 1].map(side => ({ x: region.x + side * edge, y: region.origin + f * room.chamberDepth })));
+    spots.push(...[-1, 1].map(side => ({ x: region.x + side * 40, y: region.origin + room.chamberDepth - 4 })));
+    for (const spot of spots) {
+      const cell = floor.get(caveTileKey(spot.x, spot.y));
+      if (cell) lamps.push({ x: spot.x, y: spot.y, z: cell.z + 16 });
+    }
+  }
+  // Collapses: blobs of the hall's edge where rock has fallen in and the walls are raw cave again.
+  for (const key of [...built]) {
+    if (vaultTiles.has(key)) continue;
+    const cell = floor.get(key)!;
+    const blob = hash2(Math.floor(cell.x / 48), Math.floor(cell.y / 48), seed ^ 0x636f6c6c);
+    if (blob < 0.82) continue;
+    let nearWall = false;
+    for (let dy = -2 * CAVE_TILE; dy <= 2 * CAVE_TILE && !nearWall; dy += CAVE_TILE) {
+      for (let dx = -2 * CAVE_TILE; dx <= 2 * CAVE_TILE && !nearWall; dx += CAVE_TILE) {
+        nearWall = !floor.has(caveTileKey(cell.x + dx, cell.y + dy));
+      }
+    }
+    if (nearWall) built.delete(key);
+  }
   // Ruined courtyards: each one is set down whole on level, dry ground, or
   // not at all, so a plaza never breaks up over a ledge or into the water.
   const ruinRoll = mulberry32(seed ^ 0x7275696e);
@@ -590,6 +721,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     pillars: rooms.flatMap((room, index) => place(room.pillars, index)),
     pots: [
       ...rooms.flatMap((room, index) => place(room.pots, index)),
+      ...cellPots,
       // A cache in each grotto: one pot holds a draught of healing.
       ...wings.flatMap((wing, i) => [
         { x: wing.x - 26, y: wing.y + 26, healing: i % 2 ? 0 : 16, broken: false },
@@ -737,7 +869,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const vitality = roll() < 0.5;
   return {
     style: CAVE_STYLES[styleIndex] ?? CAVE_STYLES[0],
-    rooms, regions, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery,
+    rooms, regions, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, built, cryptCells, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery,
     rewards: [
       { name: heavy ? "Heavy edge" : "Long reach", effect: heavy ? "+20% power · shorter reach" : "+18% reach · less power",
         power: heavy ? 1.2 : 0.94, reach: heavy ? 0.88 : 1.18, guard: 1, speed: 1, health: 0, heal: 0 },

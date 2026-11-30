@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCave, caveBodyAt, CAVE_DESCENT, CAVE_TILE, caveTileKey, OVERPASS_RISE } from "./cave";
+import { buildCave, caveBodyAt, CAVE_DESCENT, CAVE_TILE, caveTileKey, CRYPT_FROM, OVERPASS_RISE } from "./cave";
 import { CaveFlow, DECK_NODE, onCliffLip } from "./cave-nav";
 import { CAVE_STEP } from "./cave-relief";
 import { LittleFireSim } from "./sim";
@@ -191,6 +191,61 @@ describe("cavern layout", () => {
     walk("KeyW", 30);
     expect(sim.hero.z).toBe(deck.z);
     expect(decks.has(caveTileKey(sim.hero.x, sim.hero.y))).toBe(true);
+  });
+
+  it("builds the crypt square in dressed stone, with side vaults and collapses, while the raw cave wanders", () => {
+    let vaults = 0, collapsed = 0;
+    for (const seed of SEEDS) {
+      const cave = buildCave(seed);
+      const { floor } = cave.world;
+      for (const key of cave.built) {
+        const cell = floor.get(key)!;
+        // Only the crypt stretch is built, and never a side way through the rock.
+        const first = cave.regions[CRYPT_FROM];
+        expect(cell.y, `seed ${seed}`).toBeGreaterThanOrEqual(2 * first.origin - first.gateY);
+        expect(cave.tunnelTiles.has(key), `seed ${seed}: tunnel built`).toBe(false);
+      }
+      for (const [index, region] of cave.regions.entries()) {
+        const room = cave.rooms[index];
+        let hall = 0, dressed = 0;
+        const edges = new Set<number>();
+        for (const tile of room.floor.values()) {
+          if (Math.abs(tile.x + 6) >= room.chamberWidth || Math.abs(tile.y + 6) >= room.chamberDepth) continue;
+          hall++;
+          if (cave.built.has(caveTileKey(tile.x + region.x, tile.y + region.origin))) dressed++;
+          // The east wall of the middle of the hall: one straight line in the crypt.
+          if (Math.abs(tile.y + 6) < room.chamberDepth * 0.8 && !room.floor.has(caveTileKey(tile.x + CAVE_TILE, tile.y))
+            && tile.x > 0) edges.add(tile.x);
+        }
+        if (index < CRYPT_FROM) {
+          expect(dressed, `seed ${seed} chamber ${index}`).toBe(0);
+          // Raw cave wanders: the same wall steps in and out down the hall.
+          if (index > 0) expect(edges.size, `seed ${seed} chamber ${index}: organic east wall`).toBeGreaterThanOrEqual(2);
+          continue;
+        }
+        expect(dressed / hall, `seed ${seed} chamber ${index}`).toBeGreaterThan(0.8);
+        collapsed += hall - dressed;
+        expect(edges.size, `seed ${seed} chamber ${index}: straight east wall`).toBeLessThanOrEqual(2);
+      }
+      for (const vault of cave.cryptCells) {
+        expect(cave.built.has(caveTileKey(vault.door.x, vault.door.y))).toBe(true);
+        expect(cave.world.pots.some(pot => pot.x === vault.x && pot.y === vault.y)).toBe(true);
+      }
+      vaults += cave.cryptCells.length;
+    }
+    expect(vaults / SEEDS.length).toBeGreaterThan(2.5);
+    expect(collapsed).toBeGreaterThan(SEEDS.length * 10);
+  });
+
+  it("stands every pot, pillar, brazier and courtyard stone on floor, curved walls or not", () => {
+    for (const seed of SEEDS) {
+      const cave = buildCave(seed);
+      for (const prop of [...cave.world.pots, ...cave.world.pillars, ...cave.ruins, ...cave.world.decor]) {
+        for (const [dx, dy] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) {
+          expect(cave.world.floor.has(caveTileKey(prop.x + dx, prop.y + dy)), `seed ${seed} ${prop.x},${prop.y}`).toBe(true);
+        }
+      }
+    }
   });
 
   it("makes braziers, ward stones, pots and the sluice lever solid", () => {

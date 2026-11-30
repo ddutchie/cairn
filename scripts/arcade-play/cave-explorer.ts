@@ -32,8 +32,9 @@ const state = {
 // ---------------------------------------------------------------- layout
 
 document.body.style.cssText += "height:100vh;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden";
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]) => {
-  const node = Object.assign(document.createElement(tag), props);
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
+  // Plain props: `style` may be a CSS string, which the DOM types reject.
+  const node: HTMLElementTagNameMap[K] = Object.assign(document.createElement(tag), props);
   node.append(...kids);
   return node;
 };
@@ -70,7 +71,7 @@ colorSelect.value = state.color;
 const button = (label: string, onclick: () => void) => el("button", { onclick }, label);
 
 const LAYERS = {
-  edges: ["Ledges", true], bridges: ["Bridges", true], water: ["Water", true], blocked: ["Solid", false], props: ["Props", true], crystals: ["Crystals", true],
+  edges: ["Ledges", true], bridges: ["Bridges", true], water: ["Water", true], crypt: ["Crypt", false], blocked: ["Solid", false], props: ["Props", true], crystals: ["Crystals", true],
   lamps: ["Lamps", false], routes: ["Routes", true], gates: ["Gates", true], labels: ["Labels", true],
 } as const satisfies Record<string, readonly [string, boolean]>;
 type Layer = keyof typeof LAYERS;
@@ -264,7 +265,7 @@ function tileColor(key: number, tile: Tile): string {
 }
 
 function drawLegend(): void {
-  const swatch = (color: string, label: string) => el("span", {}, el("i", { style: `background:${color}` } as Partial<HTMLElement>), label);
+  const swatch = (color: string, label: string) => el("span", {}, el("i", { style: `background:${color}` }), label);
   const items: HTMLElement[] = [];
   if (state.color === "route") for (const [name, color] of Object.entries(ROUTE_COLORS)) items.push(swatch(color, name));
   else if (state.color === "relief") items.push(swatch(hsl(35, 60, 55), "raised"), swatch("#3a3f4f", "level"), swatch(hsl(210, 55, 35), "sunk"));
@@ -314,6 +315,26 @@ function drawMap(): void {
       ctx.moveTo(p.x, p.y + size);
       ctx.lineTo(p.x + size, p.y);
       ctx.stroke();
+    }
+  }
+  // Built crypt stone: an inset outline per dressed tile, and a gold box round each side vault.
+  if (layers.crypt) {
+    ctx.strokeStyle = "rgba(240,226,190,0.7)";
+    ctx.lineWidth = 1;
+    for (const key of cave.built) {
+      const tile = floor.get(key);
+      if (!tile || !visible(tile.x, tile.y)) continue;
+      const p = toScreen(tile.x, tile.y + CAVE_TILE);
+      ctx.strokeRect(p.x + 1.5, p.y + 1.5, Math.max(1, size - 3), Math.max(1, size - 3));
+    }
+    ctx.strokeStyle = "#ffcf5a";
+    ctx.lineWidth = 2;
+    for (const cell of cave.cryptCells) {
+      if (!visible(cell.x, cell.y)) continue;
+      // The doorway tile through the far vault tile (centred on cell.x), two rows deep.
+      const x0 = Math.min(cell.door.x, cell.x - 6), x1 = Math.max(cell.door.x, cell.x - 6) + CAVE_TILE;
+      const a = toScreen(x0, cell.door.y + 2 * CAVE_TILE), b = toScreen(x1, cell.door.y);
+      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
     }
   }
   if (layers.blocked) {
@@ -502,6 +523,7 @@ function describe(x: number, y: number): string {
     cave.world.water.some(cell => cell.x === tile.x && cell.y === tile.y) ? "water" : "",
     cave.sluice.lakeCells.has(key) ? "lake" : "",
     cave.blocked.has(key) ? "solid" : "",
+    cave.built.has(key) ? "built" : "",
   ].filter(Boolean);
   return [
     `tile ${tile.x}, ${tile.y} (col ${tile.x / CAVE_TILE}, row ${tile.y / CAVE_TILE})`,

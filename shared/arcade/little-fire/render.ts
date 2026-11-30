@@ -6,7 +6,7 @@ import { CharacterRigs } from "./character-rigs";
 import type { CaveBossAttack } from "./cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
-import { CAVE_TILE, caveTileKey } from "./cave";
+import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "./cave";
 import { CAVE_STEP } from "./cave-relief";
 import { CAVE_CHUNK, CaveChunkCache } from "./cave-chunks";
 /**
@@ -2277,6 +2277,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * colony wheeling under the roof of the current chamber. All derived from
    * `animT`, so it costs no sim state.
    */
+  /**
+   * A crypt doorway across a gate line at (x, y): dressed jambs on plinths
+   * with capitals, and a lintel with a keystone in the cave's trim colour.
+   */
+  private drawCryptDoorway(cam: Cam3D, x: number, y: number, g: number, gap: number,
+    style: { wall: readonly number[]; trim: readonly number[] }): void {
+    const fb = this.fb;
+    const [wr, wg, wb] = style.wall, [tr, tg, tb] = style.trim;
+    const sr = wr * 0.8 + tr * 0.2 + 18, sg = wg * 0.8 + tg * 0.2 + 18, sb = wb * 0.8 + tb * 0.2 + 18;
+    for (const side of [-1, 1]) {
+      const inner = x + side * gap, outer = x + side * 30;
+      const x0 = Math.min(inner, outer), x1 = Math.max(inner, outer);
+      fb.drawBox(cam, x0 - 1, y - 1, g - 3, x1 + 1, y + 7, g + 3, sr * 0.7, sg * 0.7, sb * 0.7);
+      fb.drawBox(cam, x0, y, g + 3, x1, y + 6, g + 26, sr, sg, sb);
+      fb.drawBox(cam, x0 - 1, y - 1, g + 24, x1 + 1, y + 7, g + 27, sr + 14, sg + 14, sb + 14);
+    }
+    fb.drawBox(cam, x - gap - 6, y - 1, g + 27, x + gap + 6, y + 7, g + 33, sr + 6, sg + 6, sb + 6);
+    fb.drawBox(cam, x - 3, y - 1.5, g + 26, x + 3, y + 7.5, g + 34, tr * 0.6 + sr * 0.5, tg * 0.6 + sg * 0.5, tb * 0.6 + sb * 0.5);
+  }
+
   private drawCaveAmbience(cam: Cam3D, cave: NonNullable<LittleFireSim["cave"]>, drained: (x: number, y: number) => boolean): void {
     const s = this.sim, fb = this.fb, hero = s.hero, t = s.animT;
     for (const { x, y, phase } of nearbyCaveScenery(cave.scenery.drips, hero.y, 170)) {
@@ -2512,7 +2532,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // what reshapes it — sealed walls and the sluice — invalidates the cache.
     const stamp = `${sealed.length}|${sluice.drained}`;
     const chunkInput = () => ({
-      floor: room.floor, decks: room.decks, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
+      floor: room.floor, decks: room.decks, built: cave.built, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
       trimRgb: style.trim, prop: style.prop, seed: s.seed, hidden, drained,
       surfaceZ: (x: number, y: number) => s.surfaceZ(x, y),
       water: scenery.water, plants: scenery.plants, growth: scenery.growth,
@@ -2700,13 +2720,23 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const gap = final ? 12 : 24;
       const link = cave.galleryLinks[index];
       const tunnel = cave.tunnels[index], overpass = cave.overpasses[index];
+      const crypt = index >= CRYPT_FROM;
       for (const x of [region.x, ...[link, tunnel, overpass].flatMap(route => route ? [route.x] : [])]) {
         if (Math.abs(x - hero.x) > 180) continue;
         const g = s.surfaceZ(x, y - 3);
-        fb.drawBox(cam, x - 26, y, g - 3, x - gap, y + 6, g + 28, wr, wg, wb);
-        fb.drawBox(cam, x + gap, y, g - 3, x + 26, y + 6, g + 28, wr, wg, wb);
-        fb.drawBox(cam, x - gap, y, g + 24, x + gap, y + 6, g + 30, wr, wg, wb);
+        // Side ways out of a crypt hall are still cut through raw rock.
+        if (crypt && cave.built.has(caveTileKey(x, y - 3))) this.drawCryptDoorway(cam, x, y, g, gap, style);
+        else {
+          fb.drawBox(cam, x - 26, y, g - 3, x - gap, y + 6, g + 28, wr, wg, wb);
+          fb.drawBox(cam, x + gap, y, g - 3, x + 26, y + 6, g + 28, wr, wg, wb);
+          fb.drawBox(cam, x - gap, y, g + 24, x + gap, y + 6, g + 30, wr, wg, wb);
+        }
         if (!unlocked) fb.drawBox(cam, x - gap, y, g, x + gap, y + 4, g + 24, wr - 15, wg - 15, wb - 15);
+      }
+      // Every crypt hall is entered through a doorway at its south mouth.
+      const mouthY = region.origin - cave.rooms[index].chamberDepth - 6;
+      if (crypt && Math.abs(mouthY - hero.y) < 200 && Math.abs(region.x - hero.x) < 180) {
+        this.drawCryptDoorway(cam, region.x, mouthY, s.surfaceZ(region.x, mouthY + 9), 24, style);
       }
       if (unlocked && final) drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
     }

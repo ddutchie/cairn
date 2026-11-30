@@ -135,6 +135,33 @@ for later: climbers never step up onto a deck.
 
 ### 4. Build the dungeon: crypt stretches between the natural caves
 
+**Status: done, with the courtyards left as props.** From `CRYPT_FROM` (7)
+down, every chamber, including the sanctum, is a crypt hall. Crypt halls are
+carved square, and their necks, the main-passage stairs and any overpass
+in those bands are marked `built`. Tunnels and grottoes stay natural rock.
+The chunk baker reads `built` as a material:
+
+- flagstone floors with joints, laid per tile;
+- walls of one height, dressed with a plinth, a cornice, a pilaster every
+  third tile and a candle niche every fourth;
+- dressed retaining walls on the risers;
+- a lit coping strip along the top.
+
+Gates in the crypt are drawn as doorways, with jambs on plinths, capitals,
+a lintel and a keystone, and each crypt hall has another at its south mouth.
+Crypt halls get three lanterns per side wall and a pair at the north door.
+Up to two side vaults per band (`cryptCells`) open off the crypt stairs:
+3×2 tiles behind a one-tile doorway, each with a lamp and a pot. Blobs of
+built tiles within two tiles of rock are knocked back to cave, so the
+natural rock breaks through. The natural chambers above the crypt got
+organic outlines in exchange: a superellipse that narrows into the mouths,
+with walls that wander a tile or two in and out mid-hall, so the change of
+material reads at a glance. Pots are settled onto the curved floor. The
+ruined courtyards stay props: they now sit on flagstones inside built halls,
+which reads well enough, and turning them into walled rooms is left for later.
+The cave explorer has a Crypt layer (built tiles and vaults). Stress rose from
+8.9 to 9.8 ms per frame.
+
 - Alternate materials along the run: natural cavern, then a built crypt
   stretch (chambers 7–11, where the ruins already are), then the sanctum.
 - Built stretches get:

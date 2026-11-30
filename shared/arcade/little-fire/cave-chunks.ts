@@ -15,6 +15,8 @@ type FloorCell = { x: number; y: number; z: number; base: number };
 
 export interface CaveChunkInput {
   floor: ReadonlyMap<number, FloorCell>;
+  /** Crypt tiles: dressed stone walls, flagstones and retaining walls instead of raw rock. */
+  built: ReadonlySet<number>;
   /** Bridge decks over the passage: baked into their own layer, which the renderer drops while the hero is under one. */
   decks: ReadonlyMap<number, FloorCell>;
   /** World `halfLength`: the far wall of the last chamber is left open for the chest view. */
@@ -117,8 +119,14 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   // Walls rise in runs three tiles long with a little per-tile grain, so the
   // rock reads as solid masses rather than a row of random teeth.
   // Deeper halls are taller: the walls gain height as the cavern descends.
-  const wallHeight = (x: number, y: number, base: number) => base + Math.min(14, -base / 8) +
-    17 + Math.floor(hash2(Math.floor(y / 36), Math.floor(x / 36), seed ^ 0x77616c6c) * 4) * 3 + hash2(y, x, seed) * 2;
+  // Crypt walls are dressed to one height, so their tops run level.
+  const isBuilt = (x: number, y: number) => input.built.has(caveTileKey(x, y));
+  const wallHeight = (x: number, y: number, base: number) => base + Math.min(14, -base / 8) + (isBuilt(x, y) ? 26 :
+    17 + Math.floor(hash2(Math.floor(y / 36), Math.floor(x / 36), seed ^ 0x77616c6c) * 4) * 3 + hash2(y, x, seed) * 2);
+  /** Dressed stone: the wall colour lifted toward the trim. */
+  const [sr, sg, sb] = [wr * 0.8 + tr * 0.2 + 18, wg * 0.8 + tg * 0.2 + 18, wb * 0.8 + tb * 0.2 + 18];
+  /** Flagstones: between the floor and the dressed stone. */
+  const [pr, pg, pb] = [fr * 0.55 + sr * 0.45 + 6, fg * 0.55 + sg * 0.45 + 6, fb * 0.55 + sb * 0.45 + 6];
   /**
    * Side faces of neighbouring wall slabs are buried in each other up to the
    * shorter slab's height; only the part that sticks out is emitted.
@@ -171,12 +179,67 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
       if (first && block.every(cell => open(cell) && cell.z === first.z && dry(cell) && !atCliff(cell))) {
         const { x, y, z } = first;
         const shade = Math.round(hash2(x, y, seed) * 14) - 7 + heightTone(z);
-        quad([x, y, z], [x + 2 * tile, y, z], [x + 2 * tile, y + 2 * tile, z], [x, y + 2 * tile, z],
-          fr + shade, fg + shade, fb + shade, 0, 0, 1);
+        if (block.every(cell => isBuilt(cell!.x, cell!.y))) {
+          // One flagstone, its joint along the south and west edges.
+          quad([x, y, z], [x + 2 * tile, y, z], [x + 2 * tile, y + 2 * tile, z], [x, y + 2 * tile, z],
+            pr + shade, pg + shade, pb + shade, 0, 0, 1);
+          flagJoints(x, y, z, 2 * tile);
+        } else {
+          quad([x, y, z], [x + 2 * tile, y, z], [x + 2 * tile, y + 2 * tile, z], [x, y + 2 * tile, z],
+            fr + shade, fg + shade, fb + shade, 0, 0, 1);
+        }
         for (const cell of block) bakeEdges(cell!, false);
       } else {
         for (const cell of block) if (open(cell)) bakeEdges(cell, true);
       }
+    }
+  }
+
+  /** The mortar joint along a flagstone's south and west edges. */
+  function flagJoints(x: number, y: number, z: number, size: number): void {
+    const j = 0.8, k = 0.62;
+    quad([x, y, z + 0.04], [x + size, y, z + 0.04], [x + size, y + j, z + 0.04], [x, y + j, z + 0.04], pr * k, pg * k, pb * k, 0, 0, 1);
+    quad([x, y, z + 0.04], [x + j, y, z + 0.04], [x + j, y + size, z + 0.04], [x, y + size, z + 0.04], pr * k, pg * k, pb * k, 0, 0, 1);
+  }
+
+  /**
+   * Dressing on a crypt wall's face, the run from (ax, ay) to (bx, by) with
+   * the room toward (nx, ny): a dark plinth, a cornice under the top, a
+   * pilaster every third tile and a lit niche every fourth.
+   */
+  function dress(ax: number, ay: number, bx: number, by: number, nx: number, ny: number, height: number, step: number,
+    base: number): void {
+    const beat = (n: number) => ((step % n) + n) % n;
+    const lo = (a: number, b: number) => Math.min(a, b), hi = (a: number, b: number) => Math.max(a, b);
+    const out = (d: number) => [nx * d, ny * d];
+    const [ox1, oy1] = out(0.3), [ox2, oy2] = out(1.2);
+    // Plinth: a darker course along the foot of the wall.
+    box(lo(ax, bx + ox1), lo(ay, by + oy1), base - 3, hi(ax, bx + ox1), hi(ay, by + oy1), base + 3, sr * 0.7, sg * 0.7, sb * 0.7);
+    // Cornice: a lit moulding standing out under the wall top.
+    box(lo(ax, bx + ox2), lo(ay, by + oy2), height - 3, hi(ax, bx + ox2), hi(ay, by + oy2), height - 1.5,
+      tr * 0.35 + sr * 0.7, tg * 0.35 + sg * 0.7, tb * 0.35 + sb * 0.7);
+    const mx = (ax + bx) / 2, my = (ay + by) / 2;
+    const tx = (bx - ax) / tile, ty = (by - ay) / tile;
+    if (beat(3) === 0) {
+      // Pilaster: a square pier proud of the wall, with a capital.
+      const [px, py] = out(2.2);
+      const x0 = lo(mx - tx * 2, mx - tx * 2 + px), x1 = hi(mx + tx * 2, mx + tx * 2 + px);
+      const y0 = lo(my - ty * 2, my - ty * 2 + py), y1 = hi(my + ty * 2, my + ty * 2 + py);
+      box(lo(x0, x1), lo(y0, y1), base - 3, hi(x0, x1), hi(y0, y1), height - 3, sr + 8, sg + 8, sb + 8);
+      const [cx, cy] = out(3);
+      box(lo(mx - tx * 2.6, mx + tx * 2.6 + cx), lo(my - ty * 2.6, my + ty * 2.6 + cy), height - 5,
+        hi(mx - tx * 2.6, mx + tx * 2.6 + cx), hi(my - ty * 2.6, my + ty * 2.6 + cy), height - 3, sr + 14, sg + 14, sb + 14);
+    } else if (beat(4) === 2) {
+      // Niche: a dark recess with a candle burning on its sill.
+      const [dx, dy] = out(0.15);
+      const x0 = mx - tx * 2.5 + dx, x1 = mx + tx * 2.5 + dx, y0 = my - ty * 2.5 + dy, y1 = my + ty * 2.5 + dy;
+      quad([x0, y0, base + 6], [x1, y1, base + 6], [x1, y1, base + 15], [x0, y0, base + 15], 22, 18, 20, nx, ny, 0);
+      const [sx, sy] = out(1.2);
+      box(lo(x0, x1 + sx), lo(y0, y1 + sy), base + 5, hi(x0, x1 + sx), hi(y0, y1 + sy), base + 6, sr + 10, sg + 10, sb + 10);
+      tris = glow;
+      const [gx, gy] = out(0.8);
+      box(mx + gx - 0.6, my + gy - 0.6, base + 6, mx + gx + 0.6, my + gy + 0.6, base + 8.5, 255, 214, 140);
+      tris = rock;
     }
   }
 
@@ -189,8 +252,21 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
     const east = cellAt(x + tile, y);
     const north = cellAt(x, y + tile);
     // Step risers face down-slope toward the lower neighbour.
+    const dressed = isBuilt(x, y);
     const riser = (neighborZ: number, ax: number, ay: number, bx: number, by: number, nx: number, ny: number) => {
       if (neighborZ >= z) return;
+      if (dressed && z - neighborZ > CAVE_STEP) {
+        // A retaining wall: level courses of dressed stone under a lit coping.
+        for (let course = neighborZ, i = 0; course < z; course += 4, i++) {
+          const top = Math.min(z, course + 4);
+          const k = (i & 1) ? 0.8 : 0.9;
+          quad([ax, ay, course], [bx, by, course], [bx, by, top], [ax, ay, top], sr * k, sg * k, sb * k, nx, ny, 0);
+        }
+        const inX = -nx * 2, inY = -ny * 2;
+        quad([ax, ay, z + 0.06], [bx, by, z + 0.06], [bx + inX, by + inY, z + 0.06], [ax + inX, ay + inY, z + 0.06],
+          tr * 0.45 + sr * 0.6, tg * 0.45 + sg * 0.6, tb * 0.45 + sb * 0.6, 0, 0, 1);
+        return;
+      }
       if (z - neighborZ <= CAVE_STEP) {
         // A tread: the step face takes the floor's colour, a shade darker.
         const k = 0.72;
@@ -221,8 +297,18 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
     riser(north?.z ?? footing, x + tile, y + tile, x, y + tile, 0, 1);
     if (withFloor && dry(cell)) {
       // Floor at the foot of a cliff sits in its shadow.
-      const shade = Math.round(hash2(x, y, seed) * 14) - 7 + heightTone(z) - (cliffAbove(cell) ? 16 : 0);
-      quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z], fr + shade, fg + shade, fb + shade, 0, 0, 1);
+      if (dressed) {
+        // Flagstones span two tiles: shade by the stone, joints on its edges.
+        const sx = Math.floor(x / (2 * tile)) * 2 * tile, sy = Math.floor(y / (2 * tile)) * 2 * tile;
+        const shade = Math.round(hash2(sx, sy, seed) * 14) - 7 + heightTone(z) - (cliffAbove(cell) ? 16 : 0);
+        quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z], pr + shade, pg + shade, pb + shade, 0, 0, 1);
+        const j = 0.8, k = 0.62;
+        if (y === sy) quad([x, y, z + 0.04], [x + tile, y, z + 0.04], [x + tile, y + j, z + 0.04], [x, y + j, z + 0.04], pr * k, pg * k, pb * k, 0, 0, 1);
+        if (x === sx) quad([x, y, z + 0.04], [x + j, y, z + 0.04], [x + j, y + tile, z + 0.04], [x, y + tile, z + 0.04], pr * k, pg * k, pb * k, 0, 0, 1);
+      } else {
+        const shade = Math.round(hash2(x, y, seed) * 14) - 7 + heightTone(z) - (cliffAbove(cell) ? 16 : 0);
+        quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z], fr + shade, fg + shade, fb + shade, 0, 0, 1);
+      }
     }
     const height = wallHeight(x, y, base);
     // A neighbouring slab on the same wall run hides this slab's end up to its own height.
@@ -231,6 +317,29 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
       const next = cellAt(x, ny);
       return next && !cellAt(x + side, ny) ? wallHeight(x, ny, next.base) : -Infinity;
     };
+    if (dressed) {
+      if (!west) {
+        slab(x - 6, y, x, y + tile, footing, height, sr, sg, sb, "x1", sideRun(-tile, -tile), sideRun(tile, -tile));
+        dress(x, y, x, y + tile, 1, 0, height, Math.floor(y / tile), z);
+      }
+      if (!east) {
+        slab(x + tile, y, x + tile + 6, y + tile, footing, height, sr, sg, sb, "x0", sideRun(-tile, tile), sideRun(tile, tile));
+        dress(x + tile, y + tile, x + tile, y, -1, 0, height, Math.floor(y / tile), z);
+      }
+      if (!south) {
+        box(x, y - 6, footing, x + tile, y, base + 7, sr - 14, sg - 14, sb - 14);
+        box(x, y - 1.5, base + 7, x + tile, y + 0.5, base + 8, tr * 0.4 + sr * 0.6, tg * 0.4 + sg * 0.6, tb * 0.4 + sb * 0.6);
+      }
+      if (!north && y + tile !== halfLength) {
+        const farRun = (dx: number) => {
+          const side = cellAt(x + dx, y);
+          return side && !cellAt(x + dx, y + tile) ? wallHeight(x + dx, y, side.base) : -Infinity;
+        };
+        slab(x, y + tile, x + tile, y + tile + 6, footing, height, sr + 6, sg + 6, sb + 6, "y0", farRun(-tile), farRun(tile));
+        dress(x + tile, y + tile, x, y + tile, 0, -1, height, Math.floor(x / tile), z);
+      }
+      return;
+    }
     if (!west) {
       slab(x - 6, y, x, y + tile, footing, height, wr, wg, wb, "x1", sideRun(-tile, -tile), sideRun(tile, -tile));
     }
