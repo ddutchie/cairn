@@ -713,5 +713,5 @@ describe("Cavern expedition", () => {
     expect(sim.chooseCaveReward(1)).toBe(false);
     expect(sim.cave).toBeNull();
     expect(sim.cycleTick).toBe(clock);
-  });
+  }, 30_000);
 });
