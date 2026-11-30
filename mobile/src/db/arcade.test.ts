@@ -53,6 +53,16 @@ describe("listArcadeProjects", () => {
     expect(projs[0].notes[0].links).toEqual(["n2"]);
   });
 
+  it("uses real tasks for Task Force with a single open card", () => {
+    project("p1", "Cairn Mobile", "2026-11-24T12:00:00.000Z");
+    task("t1", "p1", "Fix sync", "urgent", null);
+
+    expect(loadArcadeProjects(NOW).demo).toBe(true);
+    const result = loadArcadeProjects(NOW, "open-task");
+    expect(result.demo).toBe(false);
+    expect(result.projects[0].tasks[0].id).toBe("t1");
+  });
+
   it("falls back to demo projects when workspace is thin", () => {
     const res = loadArcadeProjects(NOW);
     expect(res.demo).toBe(true);

@@ -6,7 +6,6 @@
  *
  * Run from the repo root:  node mobile/scripts/gen-gpu-arcade.js
  */
-const esbuild = require("../../node_modules/esbuild/lib/main.js");
 const fs = require("fs");
 const path = require("path");
 
@@ -14,6 +13,12 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const OUT = path.join(__dirname, "..", "src", "webview-assets", "gpu-arcade-assets.ts");
 
 async function main() {
+  const esbuildPath = path.join(ROOT, "node_modules", "esbuild", "lib", "main.js");
+  if (process.argv.includes("--if-available") && !fs.existsSync(esbuildPath) && fs.existsSync(OUT)) {
+    console.log("[gen-gpu-arcade] using the checked-in bundle");
+    return;
+  }
+  const esbuild = require(esbuildPath);
   const result = await esbuild.build({
     entryPoints: [path.join(ROOT, "scripts", "arcade-play", "gpu-arcade-standalone.ts")],
     bundle: true,

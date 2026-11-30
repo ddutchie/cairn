@@ -1,3 +1,5 @@
+import type { ArcadeData } from "./arcade-data";
+
 /** What a finished run cleared, matched back to task cards so each can be opened. */
 
 export interface ClearedTask {
@@ -12,6 +14,27 @@ export function matchCleared(titles: readonly string[], ids: ReadonlyMap<string,
     const id = ids.get(title);
     return id ? { title, id } : { title };
   });
+}
+
+/** Resolve only unique titles in the data used by the run. */
+export function clearedTasks(titles: readonly string[], data: ArcadeData): ClearedTask[] {
+  const ids = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  if (!data.demo) {
+    for (const project of data.projects) {
+      for (const task of project.tasks) {
+        if (!task.id || ambiguous.has(task.title)) continue;
+        const previous = ids.get(task.title);
+        if (previous && previous !== task.id) {
+          ids.delete(task.title);
+          ambiguous.add(task.title);
+        } else {
+          ids.set(task.title, task.id);
+        }
+      }
+    }
+  }
+  return matchCleared(titles, ids);
 }
 
 /** True only when the whole run is over (suppressing mid-run board-clear overlays such as Breakout's). */

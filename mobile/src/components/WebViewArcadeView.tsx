@@ -1,11 +1,10 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { useRouter } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 import { GamePauseContext } from "@/components/game-pause";
 import { RunResultsCard } from "@/components/RunResultsCard";
 import { getMeta, setMeta } from "@/db";
-import { listClearedTasks } from "@/db/arcade-results";
 import { playArcadeImpactEcho, playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
 import { hudFromInsets } from "@/games/pixel/hud";
 import { useModalOpenHaptic } from "@/haptics";
@@ -18,7 +17,7 @@ import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
-import type { ClearedTask } from "@cairn/shared/arcade/pixel/results";
+import { clearedTasks, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 
 export type Gpu3DGameId = "little-fire" | "powder-run" | "tideglass" | "astro-miner" | "wayfinder";
 
@@ -120,7 +119,8 @@ function WebHost({
   const gh = Math.ceil(height / k);
   const hud = useMemo(() => hudFromInsets(safe, k), [safe, k]);
 
-  const effectivePaused = paused || background;
+  const focused = useIsFocused();
+  const effectivePaused = paused || background || !focused;
   // Snapshot the latest layout and settings whenever a fresh document boots.
   const bootScript = useMemo(() => {
     const payload = {
@@ -137,7 +137,7 @@ function WebHost({
       fx: arcadeFx(),
       data,
     };
-    return `window.__arcadeBoot=${JSON.stringify(payload)};true;`;
+    return `window.__arcadeBoot ??= ${JSON.stringify(payload)};true;`;
   }, [id, gw, gh, width, height, k, hud, bestKey, motion.reduced, effectivePaused, data]);
 
   const sendCmd = useCallback((cmd: Record<string, unknown>) => {
@@ -253,12 +253,7 @@ function WebHost({
         setMeta(bestKey, String(msg.best));
       }
     } else if (msg.type === "over") {
-      let found: ClearedTask[] = [];
-      try {
-        if (msg.over && msg.cleared?.length) found = listClearedTasks(msg.cleared);
-      } catch {
-        // No database to match against: the game's own end screen is enough.
-      }
+      const found = msg.over ? clearedTasks(msg.cleared ?? [], data) : [];
       setResults(found.length ? found : null);
     } else if (msg.type === "ambience") {
       ambience.current = effectivePaused ? undefined : msg.ambience;
@@ -273,6 +268,7 @@ function WebHost({
         originWhitelist={["*"]}
         source={{ html: GPU_ARCADE_HTML }}
         injectedJavaScriptBeforeContentLoaded={bootScript}
+        onLoadEnd={() => webRef.current?.injectJavaScript(bootScript)}
         onMessage={handleMessage}
         onContentProcessDidTerminate={handleTerminate}
         onRenderProcessGone={handleTerminate}

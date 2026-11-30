@@ -1,6 +1,6 @@
 "use client";
 
-import type { ClearedTask } from "./results";
+import type { ClearedTask } from "@cairn/shared/arcade/pixel/results";
 
 /** The card shown when a run ends: the tasks you cleared, each opening beside the game. */
 export function RunResults({ tasks, onOpen }: { tasks: ClearedTask[]; onOpen: (id: string) => void }) {

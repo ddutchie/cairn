@@ -39,6 +39,7 @@ export interface RegistrySim {
   readonly events: string[];
   readonly best: number;
   readonly state?: string;
+  readonly runEnded?: boolean;
   readonly cleared?: readonly string[];
   /** Ambient sound bed levels (slice 26), when the game has them. */
   readonly ambience?: AmbienceLevels;

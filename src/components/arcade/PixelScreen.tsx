@@ -14,11 +14,10 @@ import { arcadeFx, setArcadeFx, DEBUG3D_VIEWS } from "@cairn/shared/arcade/pixel
 import { ProfilerHud, HUD_W, hudContentH, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
 import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
-import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { storage } from "@/lib/storage";
 import { AmbiencePlayer } from "./ambience";
 import { playEvents, playImpactEcho, playSound } from "./sound";
-import { clearedTasks, type ClearedTask } from "./results";
+import { clearedTasks, isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
 import type { ArcadeData } from "./data";

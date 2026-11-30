@@ -184,7 +184,8 @@ function start(boot: ArcadeBootPayload): void {
   let gw = boot.width;
   let gh = boot.height;
   let k = boot.k;
-  let left = (boot.viewW - gw * k) / 2;
+  let viewW = boot.viewW;
+  let left = (viewW - gw * k) / 2;
 
   const layoutCanvas = () => {
     if (canvas.width !== gw) canvas.width = gw;
@@ -196,7 +197,7 @@ function start(boot: ArcadeBootPayload): void {
     overlay.style.left = `${left}px`;
     overlay.style.top = "8px";
     const hasMem = typeof (performance as unknown as { memory?: unknown }).memory !== "undefined";
-    const s = hudScaleFor(boot.viewW);
+    const s = hudScaleFor(viewW);
     const w = HUD_W * s, h = hudContentH(hasMem) * s;
     if (hudCanvas.width !== w || hudCanvas.height !== h) {
       hudCanvas.width = w;
@@ -357,7 +358,8 @@ function start(boot: ArcadeBootPayload): void {
       gw = msg.width;
       gh = msg.height;
       k = msg.k;
-      left = (msg.viewW - gw * k) / 2;
+      viewW = msg.viewW;
+      left = (viewW - gw * k) / 2;
       layoutCanvas();
       renderer.resize(gw, gh, msg.hud);
       dirtyResize = true;
@@ -450,7 +452,7 @@ function start(boot: ArcadeBootPayload): void {
         const octx = hudCanvas.getContext("2d");
         if (octx) {
           octx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
-          hudFrame.draw(octx, 0, 0, hudScaleFor(boot.viewW), gpuRenderStats());
+          hudFrame.draw(octx, 0, 0, hudScaleFor(viewW), gpuRenderStats());
         }
       } else {
         hudCanvas.style.display = "none";

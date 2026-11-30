@@ -6,9 +6,9 @@
   "scripts": {
     "postinstall": "node scripts/link-shared.js",
     "link-shared": "node scripts/link-shared.js",
-    "prestart": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js",
-    "preios": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js",
-    "preandroid": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js",
+    "prestart": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js --if-available",
+    "preios": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js --if-available",
+    "preandroid": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js --if-available",
     "prebuild": "node scripts/link-shared.js",
     "start": "expo start",
     "android": "expo run:android",

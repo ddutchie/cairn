@@ -1,11 +1,10 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { GamePauseContext } from "@/components/game-pause";
 import { RunResultsCard } from "@/components/RunResultsCard";
-import { listClearedTasks } from "@/db/arcade-results";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import { playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
 import { isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
-import { useRouter } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 import { AppState, PanResponder, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
 import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
 import { useSharedValue, type SharedValue } from "react-native-reanimated";
@@ -35,7 +34,8 @@ export interface PixelGame<E extends string> {
   readonly best: number;
   /** The sim's state, and the task titles cleared this run: together they fill the results card. */
   readonly state?: string;
-  readonly cleared?: readonly string[];
+  readonly runEnded?: boolean;
+  results?(): ClearedTask[];
   /** Ambient sound bed levels, when the game has them (fire, wind, tension, surf). */
   readonly ambience?: AmbienceLevels;
   /** Reduced motion: no shake, no freeze frames. */
@@ -152,15 +152,18 @@ function Host<E extends string>({
   useEffect(() => releaseArcadeSounds, []);
   const background = useRef(AppState.currentState !== "active");
   const { paused, setPaused } = useContext(GamePauseContext);
-  const held = useRef(paused);
+  const focused = useIsFocused();
+  const stalledByRoute = paused || !focused;
+  const held = useRef(stalledByRoute);
   useEffect(() => {
-    held.current = paused;
+    held.current = stalledByRoute;
     // Let go of any drag, so nothing keeps steering when play resumes.
-    if (paused) {
+    if (stalledByRoute) {
+      releaseArcadeSounds();
       if (game.cancel) game.cancel();
       else game.up?.();
     }
-  }, [paused, game]);
+  }, [stalledByRoute, game]);
   const emit = useRef(onEvent);
   useEffect(() => {
     emit.current = onEvent;
@@ -193,13 +196,8 @@ function Host<E extends string>({
       const over = isRunOver(game);
       if (over !== ended) {
         ended = over;
-        let found: ClearedTask[] = [];
-        try {
-          if (over && game.cleared?.length) found = listClearedTasks(game.cleared);
-        } catch {
-          // No database to match against: the game's own end screen is enough.
-        }
-        setResults(found.length ? found : null);
+        const found = over ? game.results?.() : undefined;
+        setResults(found?.length ? found : null);
       }
       if (game.best > saved) {
         saved = game.best;

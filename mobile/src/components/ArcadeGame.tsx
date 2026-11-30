@@ -6,6 +6,7 @@ import { PixelGameView, type PixelGame, type PixelGameSpec } from "@/components/
 import { WebViewArcadeView, type Gpu3DGameId } from "@/components/WebViewArcadeView";
 import { skiaBackend } from "@/games/pixel/skia-backend";
 import { interleave } from "@cairn/shared/arcade/pixel/arcade-data";
+import { clearedTasks } from "@cairn/shared/arcade/pixel/results";
 import { HAPTICS } from "@cairn/shared/arcade/pixel/sound";
 import { GAME_REGISTRY, type PlayableGameId } from "@cairn/shared/arcade/registry";
 import type { AnglerSave } from "@cairn/shared/arcade/angler/sim";
@@ -57,7 +58,7 @@ function onEvent(e: string): void {
 function createMobileGame(id: PlayableGameId) {
   const entry = GAME_REGISTRY[id];
   return ({ width, height, hud, best }: PixelGameSpec): PixelGame<string> => {
-    const { projects, demo } = loadArcadeProjects();
+    const { projects, demo } = loadArcadeProjects(undefined, id === "task-force" ? "open-task" : "workspace");
     const labels = interleave({ projects, tags: [] });
     const data = {
       projects,
@@ -86,9 +87,10 @@ function createMobileGame(id: PlayableGameId) {
       get state() {
         return sim.state;
       },
-      get cleared() {
-        return sim.cleared;
+      get runEnded() {
+        return sim.runEnded;
       },
+      results: () => clearedTasks(sim.cleared ?? [], data),
       get best() {
         return sim.best;
       },

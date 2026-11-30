@@ -33,7 +33,7 @@ function parseIds(raw: string | null): string[] {
   }
 }
 
-export function listArcadeProjects(now = new Date()): ArcadeProject[] {
+export function listArcadeProjects(now = new Date(), requireOpenTask = false): ArcadeProject[] {
   const db = getDb();
   const projects = db.getAllSync<{ id: string; name: string }>(
     `SELECT p.id, p.name FROM projects p
@@ -41,7 +41,7 @@ export function listArcadeProjects(now = new Date()): ArcadeProject[] {
      ORDER BY p.updated_at DESC`,
   );
 
-  const entries = projects.map((p) => {
+  const entries = projects.flatMap((p) => {
     const tasks = db.getAllSync<{ id: string; title: string; priority: string; due_date: string | null }>(
       `SELECT c.id, c.title, c.priority, c.due_date FROM task_cards c LEFT JOIN board_columns col ON col.id = c.column_id
        WHERE c.project_id = ? AND c.deleted_at IS NULL AND c.archived_at IS NULL
@@ -49,6 +49,7 @@ export function listArcadeProjects(now = new Date()): ArcadeProject[] {
        ORDER BY c."order" ASC, c.updated_at DESC`,
       p.id,
     );
+    if (requireOpenTask && !tasks.length) return [];
     const notes = db.getAllSync<{ id: string; title: string; content: string | null; linked_note_ids: string; is_pinned: number; updated_at: string }>(
       `SELECT id, title, content, linked_note_ids, is_pinned, updated_at FROM notes
        WHERE project_id = ? AND type = 'note' AND ${LIVE} AND ${NOT_CONFLICT}
@@ -56,7 +57,7 @@ export function listArcadeProjects(now = new Date()): ArcadeProject[] {
        LIMIT ${MAX_NOTES}`,
       p.id,
     );
-    return {
+    return [{
       id: p.id,
       name: p.name,
       tasks: tasks.map((t, order) => ({
@@ -74,7 +75,7 @@ export function listArcadeProjects(now = new Date()): ArcadeProject[] {
         isPinned: n.is_pinned === 1,
         updatedAt: n.updated_at ?? "",
       })),
-    };
+    }];
   });
 
   return buildArcadeProjects(entries, now);
@@ -102,10 +103,12 @@ export function listArcadeLiveIds(projectIds: string[]): string[] {
 }
 
 /** Load live workspace projects if rich enough for Wayfinder / Inbox Zero, else fall back to demo. */
-export function loadArcadeProjects(now = new Date()): { projects: ArcadeProject[]; demo: boolean } {
+export function loadArcadeProjects(now = new Date(), minimum: "workspace" | "open-task" = "workspace"): { projects: ArcadeProject[]; demo: boolean } {
   try {
-    const projects = listArcadeProjects(now);
-    if (isEnoughArcadeProjects(projects)) return { projects, demo: false };
+    const requireOpenTask = minimum === "open-task";
+    const projects = listArcadeProjects(now, requireOpenTask);
+    const playable = requireOpenTask ? projects.length > 0 : isEnoughArcadeProjects(projects);
+    if (playable) return { projects, demo: false };
   } catch {
     // DB unavailable or empty — play the demo workspace.
   }
