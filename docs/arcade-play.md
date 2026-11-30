@@ -46,7 +46,11 @@ Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`
 
 ## Model viewer (`?g=models`)
 
-No sim, no desktop or mobile shell: a turntable for the shared voxel + low-poly model catalogue (heroes per class and pose, NPCs, foes, the penguin, trees, rocks, props, bridges, the tent, fire pits, and the alpine ranges). Drag to orbit, wheel to zoom, `←`/`→` to switch models, `Space` to pause the spin; `window.models()` lists every entry. It lives in `scripts/arcade-play/model-viewer.ts` (harness-only, not a cartridge, so it never ships in the apps) and is the fastest way to inspect a model after editing `shared/arcade/*/models.ts`: refresh the page and it rebuilds. The home toolbar links it as Models (keeping the current viewport size/zoom). A headless contact sheet renders the same scene for review or changelogs: `npm run arcade:sheet -- /tmp/models.png [GROUP]` (GROUP filters to one catalogue group, e.g. `RANGE`).
+The viewer draws its game and model pickers in the canvas. Tap either picker, choose an entry and use the page buttons for longer lists. Drag to orbit, use the zoom buttons or wheel, and use Spin and Pause to control the preview. Left and Right switch models in the selected game. `window.models()` lists the catalogue. The harness is at `?g=models`; the reusable scene and input state are in `shared/arcade/model-viewer/`.
+
+Export a voxel `Model` from a registered game's `models.ts` and the viewer discovers it automatically, including models in records and arrays. Register a new game's model module once in `catalogue.ts`. Factories requiring arguments, procedural meshes and animated rigs need explicit preview entries. A Little Fire's existing variants and boss attack previews live in `little-fire-catalogue.ts`; those previews reuse the game's boss rig, attack planning and drawing code. Games with sprites or assets embedded in renderers need an adapter or extraction before those assets can appear.
+
+A headless contact sheet uses the same scene: `npm run arcade:sheet -- /tmp/models.png [GROUP]`. The optional group filter selects entries across games.
 
 ## A Little Fire difficulty sim
 

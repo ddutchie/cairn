@@ -1,3 +1,4 @@
+import { caveAttackHits, caveBossFor, planCaveBossAttack, type CaveBossAttack } from "./cave-boss";
 /**
  * A Little Fire — simulation.
  *
@@ -25,9 +26,14 @@ import { inRect, tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
-import { buildCave } from "./cave";
+import { buildCave, caveTileKey } from "./cave";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
+import { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, raidersForNight, hasTitan, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP } from "./night-waves";
+
+export { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, TITAN_SLAM_WINDUP, TITAN_SLAM_RECOVER } from "./night-waves";
+export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
 
 /** World radius; the layout is spread by `WORLD_SCALE` (see ground.ts). */
 export const WORLD_R = BAKE_R;
@@ -56,21 +62,6 @@ export const NPC_TOPUP_GAIN = 45;
 /** Portable camp torches: cost in wood and max active wards. */
 export const TORCH_COST = 2;
 export const MAX_TORCHES = 4;
-/** Surviving 5 nights marks a full victory milestone (play continues for high score). */
-export const SURVIVE_NIGHTS = 5;
-export const CINDER_TRIAL_NIGHT = 10;
-
-function raidersForNight(night: number): number {
-  return Math.min(34, 9 + Math.floor(night * 1.6) + Math.max(0, night - CINDER_TRIAL_NIGHT));
-}
-
-function hasTitan(night: number): boolean {
-  return night === 3 || night === 5 || night === 8 || night === CINDER_TRIAL_NIGHT ||
-    (night > CINDER_TRIAL_NIGHT && (night - CINDER_TRIAL_NIGHT) % 3 === 0);
-}
-/** Cinder Titan Ground Slam timing (shared by sim and renderer telegraph/pose). */
-export const TITAN_SLAM_WINDUP = 44;
-export const TITAN_SLAM_RECOVER = 28;
 /** Max friendly penguins visiting the campfire at once. */
 export const MAX_PENGUINS = 3;
 
@@ -240,6 +231,9 @@ export interface Enemy {
   taskTitle?: string;
   accent: string;
   isBoss?: boolean;
+  caveBoss?: ReturnType<typeof caveBossFor>;
+  caveAttack?: CaveBossAttack;
+  caveMoveCount?: number;
   slamEcho?: "queued" | "released";
   slamCd?: number;
   slamWindup?: number;
@@ -357,39 +351,6 @@ export interface PopText {
   y: number;
   z: number;
   life: number;
-}
-
-export interface BridgeSpec {
-  id: string;
-  x: number;
-  y: number;
-  yaw: number;
-  halfLen: number;
-  halfW: number;
-  archH: number;
-  projectName: string;
-  accent: string;
-}
-
-/** Walkable center corridor, with room between a character's feet and the rail. */
-export function bridgeBounds(bridge: BridgeSpec) {
-  return { halfW: bridge.halfW - 3.5, halfLen: bridge.halfLen, railLen: bridge.halfLen - 2 };
-}
-
-function bridgeRailHit(b: BridgeSpec, px: number, py: number, nx: number, ny: number): boolean {
-  const c = Math.cos(b.yaw), s = Math.sin(b.yaw);
-  const ax = (px - b.x) * c + (py - b.y) * s;
-  const ay = (py - b.y) * c - (px - b.x) * s;
-  const bx = (nx - b.x) * c + (ny - b.y) * s;
-  const by = (ny - b.y) * c - (nx - b.x) * s;
-  const { halfW, railLen } = bridgeBounds(b);
-  const crossesSide = (side: number) => {
-    if ((ax * side <= halfW) === (bx * side <= halfW)) return false;
-    const edge = halfW * side;
-    const t = (edge - ax) / (bx - ax);
-    return Math.abs(ay + (by - ay) * t) <= railLen;
-  };
-  return crossesSide(-1) || crossesSide(1);
 }
 
 export interface TorchWard {
@@ -1467,6 +1428,12 @@ export class LittleFireSim {
   }
 
   /** On-screen action dome for touch/HUD (Attack/Chop). */
+  private isActionButtonHit(x: number, y: number): boolean {
+    const button = this.actionButtonRect();
+    return x >= button.x - 6 && x <= button.x + button.w + 6 &&
+      y >= button.y - 6 && y <= button.y + button.h + 6;
+  }
+
   actionButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
     return { x: f.bottom.rx - 40, y: f.bottom.y - 38, w: 38, h: 36 };
@@ -2624,7 +2591,7 @@ export class LittleFireSim {
     // Bosses resist passive camp turrets (wisps/torches) so the hero must fight them directly
     if (e.isBoss && fromTurret) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
     // Cinder Titan gains super-armor during Ground Slam windup so it completes its telegraph
-    if (e.kind === "titan" && (e.slamWindup ?? 0) > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.55));
+    if (e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || e.caveAttack)) finalDmg = Math.max(1, Math.round(finalDmg * 0.55));
 
     e.hp -= finalDmg;
     e.hitFlash = 8;
@@ -2640,7 +2607,7 @@ export class LittleFireSim {
     }
 
     // Unstoppable boss states ignore knockback; regular ground knockback respects solid blockers
-    const unstoppable = e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || (e.chargeTimer ?? 0) > 0);
+    const unstoppable = e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || (e.chargeTimer ?? 0) > 0 || !!e.caveAttack);
     if (!unstoppable) {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
       const nx = clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
@@ -2942,7 +2909,7 @@ export class LittleFireSim {
         this.leaveCave();
       } else if (this.caveDoorReady && inRect(this.feedButtonRect(), x, y)) {
         this.advanceCave();
-      } else if (inRect(this.actionButtonRect(), x, y)) {
+      } else if (this.isActionButtonHit(x, y)) {
         this.performAction();
       } else {
         this.dragOrigin = this.dragCurrent = { x, y };
@@ -3037,8 +3004,7 @@ export class LittleFireSim {
     }
 
     // Check on-screen Attack/Chop button
-    const ab = this.actionButtonRect();
-    if (x >= ab.x - 6 && x <= ab.x + ab.w + 6 && y >= ab.y - 6 && y <= ab.y + ab.h + 6) {
+    if (this.isActionButtonHit(x, y)) {
       this.performAction();
       return;
     }
@@ -3415,6 +3381,12 @@ export class LittleFireSim {
         }
       }
     }
+
+    // Keep the arch and approach clear of crowns as well as trunks.
+    this.trees = this.trees.filter(tree => !this.caveEntrances.some(entrance => {
+      const approachY = clamp(tree.y, entrance.y - 28, entrance.y + 8);
+      return Math.hypot(tree.x - entrance.x, tree.y - approachY) < 24 + 24 * tree.scale;
+    }));
   }
 
   discoverCave(announce = true): void {
@@ -3450,7 +3422,8 @@ export class LittleFireSim {
       scorches: [], drops: [], deaths: [], trees: [], rand: mulberry32(this.caveSeed ^ 0xcafe) });
     this.hitstop = this.slowmo = this.shake = this.flash = 0;
     this.caveAttempted = true;
-    this.cave = { ...buildCave(this.caveSeed), index: 0, cleared: false };
+    const quadrant = (this.caveEntrance!.x > 0 ? 2 : 0) + (this.caveEntrance!.y > 0 ? 1 : 0);
+    this.cave = { ...buildCave(this.caveSeed, quadrant), index: 0, cleared: false };
     this.startCaveRoom();
     return true;
   }
@@ -3475,20 +3448,24 @@ export class LittleFireSim {
     cave.cleared = false;
     if (cave.index === 2) {
       const boss = this.spawnBoss();
-      Object.assign(boss, { x: room.offset, y: 37, z: 0, hp: 195, maxHp: 195, damage: 15, chargeCd: 99999 });
-      this.banner("THE BASALT GUARDIAN", "#ffaf74");
+      const caveBoss = caveBossFor(this.caveSeed);
+      Object.assign(boss, {
+        x: 0, y: 37, z: 0, hp: 195, maxHp: 195, damage: 15, chargeCd: 99999,
+        caveBoss, speed: caveBoss.speed, accent: caveBoss.color,
+      });
+      this.banner(caveBoss.name.toUpperCase(), caveBoss.color);
     } else {
       const foes: FoeKind[] = cave.index === 0 ? ["imp", "imp"] :
         cave.mixedPack ? ["brute", "imp"] : ["stalker", "stalker"];
       foes.forEach((kind, i) => Object.assign(this.spawnWaveEnemy(kind), {
-        x: room.offset + (i === 0 ? -22 : 22), y: 30 + i * 18, z: 0,
+        x: i === 0 ? -22 : 22, y: 30 + i * 18, z: 0,
       }));
       this.banner(cave.index === 0 ? "CAVERN ENTRY" : "DEEPER INTO THE CAVERN", "#a8d7ff");
     }
   }
 
   get caveDoorReady(): boolean {
-    return !!this.cave?.cleared && this.hero.y > (this.caveRoom?.halfLength ?? 0) - 44;
+    return !!this.cave?.cleared && Math.abs(this.hero.x) < 22 && this.hero.y > (this.caveRoom?.halfLength ?? 0) - 31;
   }
 
   advanceCave(): boolean {
@@ -4265,7 +4242,7 @@ export class LittleFireSim {
 
   canWalkTo(x: number, y: number): boolean {
     const room = this.caveRoom;
-    if (room) return Math.abs(x) <= room.halfWidth && Math.abs(y) <= room.halfLength &&
+    if (room) return room.floor.has(caveTileKey(x, y)) &&
       !room.pillars.some(pillar => Math.hypot(x - pillar.x, y - pillar.y) < pillar.radius);
     if (this.isWater(x, y)) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
@@ -4432,6 +4409,71 @@ export class LittleFireSim {
     return false;
   }
 
+  private knockHeroDown(x: number, y: number): void {
+    const hero = this.hero;
+    if (hero.knockGrace > 0) return;
+    const distance = Math.hypot(hero.x - x, hero.y - y);
+    const dx = distance > 0.1 ? (hero.x - x) / distance : 0;
+    const dy = distance > 0.1 ? (hero.y - y) / distance : -1;
+    hero.knockdownTimer = 45;
+    hero.knockGrace = 150;
+    hero.knockVx = dx * 3.4;
+    hero.knockVy = dy * 3.4;
+    hero.yaw = Math.atan2(-dx, -dy);
+    this.moveTarget = null;
+    this.pops.push({ text: "KNOCKED DOWN!", color: "#ff7242", x: hero.x, y: hero.y, z: hero.z + 28, life: 55 });
+  }
+
+  private stepCaveBoss(e: Enemy, distance: number): boolean {
+    const boss = e.caveBoss!;
+    if (e.caveAttack) {
+      const attack = e.caveAttack;
+      if (--attack.remaining > 0) return true;
+      e.caveAttack = undefined;
+      e.slamRecover = boss.recovery;
+      e.slamCd = e.enraged ? 90 : 125;
+      this.spawnBurst(attack.x, attack.y, 5, boss.color, 14);
+      if (attack.shape === "line") {
+        for (let step = 6; step <= attack.reach; step += 6) {
+          const x = attack.x + attack.dx * step, y = attack.y + attack.dy * step;
+          if (Math.hypot(x - this.hero.x, y - this.hero.y) < 18 || !this.canWalkTo(x, y)) break;
+          e.x = x;
+          e.y = y;
+        }
+      }
+      if (caveAttackHits(attack, this.hero.x, this.hero.y)) {
+        const damage = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1);
+        this.hero.hp = Math.max(0, this.hero.hp - damage);
+        this.hero.hurtTimer = 18;
+        this.events.push("hurt");
+        this.pops.push({ text: `-${damage} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: 20, life: 45 });
+        if (this.hero.hp <= 0) this.endRun("FALLEN IN THE CAVERN", "hero");
+        else this.knockHeroDown(attack.x, attack.y);
+      }
+      return true;
+    }
+    if ((e.slamRecover ?? 0) > 0) {
+      e.slamRecover!--;
+      return true;
+    }
+    e.slamCd = Math.max(0, (e.slamCd ?? 0) - 1);
+    if (e.slamCd > 0 || distance > boss.reach + 15) return false;
+    const count = e.caveMoveCount ?? 0;
+    const attack = planCaveBossAttack(boss, count, e.x, e.y, this.hero.x, this.hero.y);
+    e.yaw = Math.atan2(attack.dx, attack.dy);
+    if (attack.shape === "line") {
+      for (let step = 6; step <= attack.reach; step += 6) {
+        if (!this.canWalkTo(e.x + attack.dx * step, e.y + attack.dy * step)) {
+          attack.reach = step - 6;
+          break;
+        }
+      }
+    }
+    e.caveAttack = attack;
+    e.caveMoveCount = count + 1;
+    return true;
+  }
+
   private stepEnemies(): void {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -4533,8 +4575,13 @@ export class LittleFireSim {
         continue;
       }
 
+      if (e.caveBoss && this.stepCaveBoss(e, dHero)) {
+        if (!this.cave) return;
+        continue;
+      }
+
       // ── Boss Ground Slam & Cinder Charge (Cinder Titan) ──
-      if (e.kind === "titan") {
+      if (e.kind === "titan" && !e.caveBoss) {
         const slamRadius = e.slamRadius ?? 76;
         if (e.slamCd && e.slamCd > 0) e.slamCd--;
         if (e.slamWindup && e.slamWindup > 0) {
@@ -4595,25 +4642,7 @@ export class LittleFireSim {
                 this.endRun("CRUSHED BY THE CINDER TITAN", "hero");
                 return;
               }
-              if (this.hero.knockGrace <= 0) {
-                this.hero.knockdownTimer = 45;
-                this.hero.knockGrace = 150;
-                const kd = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
-                const ux = kd > 0.1 ? (this.hero.x - e.x) / kd : 0;
-                const uy = kd > 0.1 ? (this.hero.y - e.y) / kd : -1;
-                this.hero.knockVx = ux * 3.4;
-                this.hero.knockVy = uy * 3.4;
-                this.hero.yaw = Math.atan2(-ux, -uy);
-                this.moveTarget = null;
-                this.pops.push({
-                  text: "KNOCKED DOWN!",
-                  color: "#ff7242",
-                  x: this.hero.x,
-                  y: this.hero.y,
-                  z: this.hero.z + 28,
-                  life: 55,
-                });
-              }
+              this.knockHeroDown(e.x, e.y);
             }
 
             if (dFire <= 58) {

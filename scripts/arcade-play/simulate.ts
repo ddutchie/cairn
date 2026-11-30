@@ -47,7 +47,7 @@ function playCaveFixture(sim: LittleFireSim, retreat: boolean): void {
     }
     const foe = sim.enemies.find(e => e.hp > 0);
     if (!foe) {
-      sim.moveTarget = { x: room.offset, y: room.halfLength - 10 };
+      sim.moveTarget = { x: 0, y: room.halfLength - 10 };
     } else {
       const dx = foe.x - sim.hero.x;
       const dy = foe.y - sim.hero.y;

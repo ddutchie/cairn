@@ -13,24 +13,15 @@ import { clamp } from "../pixel/kinds";
 import { makeCloud, type CloudSprite } from "../pixel/models";
 import { CHUNK, Terrain, mulberry32 } from "../pixel/terrain";
 import { BOSS_ORDER, DEMO_LEVELS, ENEMY_CFG, FORMATIONS, PRI_WEIGHT, buildTaskForceLevels, type BossKind, type FormationShape, type Level, type LevelTask } from "./models";
+import { angDiff, toScreen } from "./flight-geometry";
+
+export { toScreen, angDiff } from "./flight-geometry";
 
 export const SCROLL = 0.7;
 const FIRE_EVERY = 9;
 const MAX_LIVES = 5;
 const SPREAD_FRAMES = 540;
 export const CLOUD_SPRITES = 10;
-
-export function toScreen(px0: number, py0: number, ang: number, lx: number, ly: number): [number, number] {
-  const c = Math.cos(ang), s = Math.sin(ang);
-  return [px0 + lx * c - ly * s, py0 + lx * s + ly * c];
-}
-
-export function angDiff(a: number, b: number): number {
-  let d = a - b;
-  while (d > Math.PI) d -= 2 * Math.PI;
-  while (d < -Math.PI) d += 2 * Math.PI;
-  return d;
-}
 
 export interface Enemy {
   task: LevelTask;

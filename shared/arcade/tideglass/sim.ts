@@ -42,15 +42,11 @@ import {
   WORLD_W,
   type AltZone,
 } from "./terrain";
+import { type TideglassPhase, CYCLE_FRAMES, EBB_F, LOCK_F, FLARE_F, FLARE_END_F, MOVE_F, loopClock, phaseAt, MOVE_GRACE } from "./loop-clock";
+
+export { CYCLE_FRAMES, LOCK_F, MOVE_F, MOVE_GRACE, FLARE_F, FLARE_END_F, EBB_F, type TideglassPhase, phaseAt, loopClock } from "./loop-clock";
 
 export * from "./terrain";
-
-/** One slow day, no loop: dawn holds at ebb once the day is spent. */
-export const CYCLE_FRAMES = 60 * 720; // 12-minute day
-export const LOCK_F = 0.22; // Mira locks the sluice
-export const MOVE_F = 0.45; // crate is moved (or on first dock approach)
-/** Once the move is due, how long it waits for the culprit to reach the dock before the crate goes unseen. */
-export const MOVE_GRACE = 2400;
 /** How early (fraction of the day) the culprit heads down for the crate, and how fast islanders walk. */
 const CULPRIT_LEAD = 0.1;
 const NPC_SPEED = 1.4;
@@ -63,9 +59,6 @@ const SPOTS = {
   piotrDock: [2.482, 0.66],
   piotrAboard: [2.514, 0.68],
 } as const;
-export const FLARE_F = 0.6; // flare window 0.60–0.78
-export const FLARE_END_F = 0.78;
-export const EBB_F = 0.8; // tide drops, causeway walkable
 
 export const FREQS = ["84", "88", "91", "95"];
 
@@ -95,8 +88,6 @@ export function seedFromWorkspace(projects: ArcadeProject[]): number {
   }
   return h >>> 0;
 }
-
-export type TideglassPhase = "calm" | "wind" | "squall" | "ebb";
 export type TideglassState = "title" | "play";
 export type SecretId = "stayed-bridge" | "missed-ferry" | "moved-crate" | "lit-beacon" | "tideglass";
 export type TideglassEvent = "start" | "step" | "crank" | "tune" | "jam" | "lock" | "argue" | "flare" | "intercept" | "witness" | "secret" | "log" | "phase" | "shard" | "glass" | "drop" | "zone" | "win";
@@ -169,21 +160,6 @@ export interface TideglassSpec {
   inputMode?: InputMode;
   best?: number;
   projects?: ArcadeProject[];
-}
-
-export function phaseAt(cycleTick: number): TideglassPhase {
-  // One-way day: dawn holds at ebb once the day is spent, no loop.
-  const f = Math.min(cycleTick / CYCLE_FRAMES, 1);
-  if (f < 0.3) return "calm";
-  if (f < 0.55) return "wind";
-  if (f < EBB_F) return "squall";
-  return "ebb";
-}
-
-export function loopClock(cycleTick: number): string {
-  // The day is one-way: once it's spent the clock holds at its end, never wraps to 0:00.
-  const s = Math.floor(Math.min(Math.max(0, cycleTick), CYCLE_FRAMES) / 60);
-  return `${String((s / 60) | 0).padStart(1, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
 // ── Sea glass & glide ───────────────────────────────────────────────

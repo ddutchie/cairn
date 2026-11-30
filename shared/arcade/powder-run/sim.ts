@@ -17,9 +17,11 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32, type BiomeName } from "../pixel/terrain";
+import { type Grade, type TrickKind, TRICK_DEFS, gradeRun, GRADE_BONUS } from "./run-scoring";
+import { pipeHeightAt, PIPE_HALF_W, pipeWallZ } from "./pipe-profile";
 
-export const PIPE_HALF_W = 86;
-export const PIPE_WALL_H = 44;
+export { type TrickKind, type TrickDef, TRICK_DEFS, TRICKS, type Grade, GRADE_BONUS, gradeRun } from "./run-scoring";
+export { PIPE_HALF_W, PIPE_WALL_H, pipeWallZ, pipeHeightAt } from "./pipe-profile";
 export const RUN_LEN = 3200;
 export const MAX_HEARTS = 3;
 export const GRAVITY = 0.14;
@@ -34,8 +36,6 @@ export const MAX_SPEED = 6.8;
 export type PowderState = "title" | "intro" | "ride" | "clear" | "over" | "win";
 export type PowderEvent = "start" | "collect" | "note" | "trick" | "land" | "bail" | "hurt" | "clear" | "over" | "win";
 
-export type TrickKind = "spin-l" | "spin-r" | "flip" | "grab";
-
 /** Rails: how long, how high above the snow, and what each frame of grinding holds. */
 export const RAIL_LEN = 150;
 export const RAIL_LIFT = 5;
@@ -43,20 +43,6 @@ export const GRIND_PTS = 3;
 /** Half the width of a crevasse across the floor of the pipe, and its length. */
 export const GAP_HALF_W = 40;
 export const GAP_LEN = 26;
-export interface TrickDef {
-  name: string;
-  /** Frames to complete. Landing before the trick finishes is a bail. */
-  frames: number;
-  pts: number;
-}
-export const TRICK_DEFS: Record<TrickKind, TrickDef> = {
-  "spin-l": { name: "360", frames: 30, pts: 40 },
-  "spin-r": { name: "360", frames: 30, pts: 40 },
-  flip: { name: "BACKFLIP", frames: 36, pts: 60 },
-  grab: { name: "METHOD", frames: 16, pts: 25 },
-};
-/** Kept for the menu blurb and older callers. */
-export const TRICKS = ["360", "720", "BACKFLIP", "METHOD", "SPIN FLIP"] as const;
 
 /** What a gem is worth: the gems are the score, tricks only multiply them. */
 export const TASK_PTS: Record<Priority, number> = { low: 100, medium: 200, high: 350, urgent: 600 };
@@ -69,9 +55,6 @@ export const NOTE_PTS = 500;
 export const TASK_LIFT: Record<Priority, number> = { low: 6, medium: 6, high: 15, urgent: 26 };
 export const NOTE_LIFT = 24;
 const TASK_LINE: Record<Priority, number> = { low: 0.25, medium: 0.45, high: 0.62, urgent: 0.78 };
-
-export type Grade = "S" | "A" | "B" | "C";
-export const GRADE_BONUS: Record<Grade, number> = { S: 3000, A: 1500, B: 700, C: 200 };
 
 /** Time of day per run, cycling through the projects. */
 export type RunSky = "dawn" | "day" | "dusk" | "night";
@@ -115,26 +98,6 @@ export interface PowderSpec {
   inputMode?: InputMode;
   best?: number;
   projects?: ArcadeProject[];
-}
-
-/** U-shaped halfpipe cross-section height at lateral x (world Z). */
-export function pipeWallZ(x: number): number {
-  const u = clamp(Math.abs(x) / PIPE_HALF_W, 0, 1);
-  return Math.pow(u, 2.3) * PIPE_WALL_H;
-}
-
-/** Halfpipe floor/wall Z at world (x, y) — gentle continuous downhill slope. */
-export function pipeHeightAt(x: number, y: number): number {
-  return Math.max(0, 380 - y * 0.11) + pipeWallZ(x);
-}
-
-/** A run's grade: how much of the project you collected, and how cleanly. */
-export function gradeRun(collected: number, total: number, bails: number): Grade {
-  const share = total > 0 ? collected / total : 1;
-  if (share >= 0.85 && bails === 0) return "S";
-  if (share >= 0.7 && bails <= 1) return "A";
-  if (share >= 0.45) return "B";
-  return "C";
 }
 
 /** Biome halfpipe width multipliers so each biome feels subtly distinct. */

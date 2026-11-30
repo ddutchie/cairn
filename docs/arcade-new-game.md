@@ -8,15 +8,29 @@ Play-test it in a browser as you go: [`docs/arcade-play.md`](arcade-play.md).
 
 ```
 shared/arcade/<game>/
-  sim.ts      the game: state, rules, input, events. No drawing, no platform code.
-  render.ts   the picture: a PixelPainter subclass that draws the sim's state.
-  models.ts   voxel models (optional): characters and props as stacked slices.
+  sim.ts      fixed-step state, input and system orchestration
+  render.ts   frame orchestration and drawing from simulation state
+  models.ts   exported voxel assets and model factories (optional)
   DESIGN.md   what the game is, its loop, and the tuning notes behind its numbers.
 ```
 
 Keep the split strict. The sim never draws, and the renderer never changes game state (it may keep its own caches and animation timers). Tests drive the sim alone, and the harness and both apps drive the same pair.
 
 Everything under `shared/` must be pure TypeScript: no Electron, Node, DOM or React Native APIs.
+
+### Where to put a new system
+
+Keep `sim.ts` and `render.ts` as the game entry points. As a system grows, give it a game-local module named for its responsibility. Pass the state it needs as arguments and return the result. A system such as world generation should be usable from tests without constructing the simulation.
+
+| Responsibility | Example |
+|---|---|
+| Build a seeded world or answer geometry queries | `wayfinder/world.ts`, `little-fire/bridge-collision.ts`, `angler/lake-shape.ts` |
+| Define game rules, tuning, and scoring | `astro-miner/economy.ts`, `powder-run/run-scoring.ts` |
+| Define assets, joints, and reusable poses | `little-fire/character-rigs.ts`, `pixel/rig-animation.ts` |
+
+Export voxel models through the game's `models.ts` so the model viewer can discover them. Register a new game's model module once in the viewer catalogue. For parameterized or animated models, add a preview that calls the same rig and animation code as gameplay. Keep game-specific attack timing in the game and put animation primitives used across games in `pixel/`.
+
+When extracting existing code, keep its import surface compatible where callers rely on it. New consumers should import directly from the module that owns the behavior. Run the arcade tests and exercise the game through its normal entry point. Use the simulation bench for changes to seeded gameplay and the model viewer for changes to rigs and poses.
 
 ## 2. The sim
 

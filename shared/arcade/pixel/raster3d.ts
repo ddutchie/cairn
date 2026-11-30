@@ -371,7 +371,7 @@ export function raycastHeightfield(
  * Visible faces of the same colour that touch on one plane merge into a single
  * rectangle (greedy meshing), so a prop costs tens of triangles, not hundreds.
  */
-export function meshFromModel(m: Model, scale = 1.6, zScale = scale, flat = false): Mesh3D {
+export function meshFromModel(m: Model, scale = 1.6, zScale = scale, flat = false, closeBottom = false): Mesh3D {
   const W = m.w, D = m.d, H = m.h;
   // Packed 0xRRGGBB + 1 per voxel, 0 = empty.
   const vox = new Int32Array(W * D * H);
@@ -382,10 +382,10 @@ export function meshFromModel(m: Model, scale = 1.6, zScale = scale, flat = fals
       if (buf[o + 3] >= 128) vox[z * W * D + i] = ((buf[o] << 16) | (buf[o + 1] << 8) | buf[o + 2]) + 1;
     }
   }
-  const mesh = meshVoxels(vox, W, D, H, scale, zScale, flat);
+  const mesh = meshVoxels(vox, W, D, H, scale, zScale, flat, closeBottom);
   if (mesh.tris.length > 96 && W > 4 && D > 4 && H > 4) {
     const half = halveVoxels(vox, W, D, H);
-    const lod = meshVoxels(half.vox, half.w, half.d, half.h, scale * (W / half.w), zScale * (H / half.h), flat);
+    const lod = meshVoxels(half.vox, half.w, half.d, half.h, scale * (W / half.w), zScale * (H / half.h), flat, closeBottom);
     // A sparse model can halve to nothing: keep the full mesh then.
     if (lod.tris.length > 0 && lod.tris.length < mesh.tris.length * 0.7) mesh.lod = lod;
   }
@@ -420,7 +420,7 @@ function halveVoxels(vox: Int32Array, W: number, D: number, H: number): { vox: I
   return { vox: out, w, d, h };
 }
 
-function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: number, zScale: number, flat = false): Mesh3D {
+function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: number, zScale: number, flat: boolean, closeBottom: boolean): Mesh3D {
   const tris: Tri3D[] = [];
   const hw = W * 0.5, hd = D * 0.5;
   const at = (x: number, y: number, z: number): number =>
@@ -478,6 +478,9 @@ function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: num
   // +Z top (u = x, v = y)
   sweep(H, W, D, (z, x, y) => vis(x, y, z, 0, 0, 1),
     (z, x0, x1, y0, y1) => [X(x0), Y(y0), Z(z + 1), X(x1), Y(y0), Z(z + 1), X(x1), Y(y1), Z(z + 1), X(x0), Y(y1), Z(z + 1)], top);
+  // Articulated parts can rotate up and expose their underside.
+  if (closeBottom) sweep(H, W, D, (z, x, y) => vis(x, y, z, 0, 0, -1),
+    (z, x0, x1, y0, y1) => [X(x1), Y(y0), Z(z), X(x0), Y(y0), Z(z), X(x0), Y(y1), Z(z), X(x1), Y(y1), Z(z)], flat ? 1 : 0.64);
   // -Y north (u = x, v = z)
   sweep(D, W, H, (y, x, z) => vis(x, y, z, 0, -1, 0),
     (y, x0, x1, z0, z1) => [X(x0), Y(y), Z(z0), X(x1), Y(y), Z(z0), X(x1), Y(y), Z(z1), X(x0), Y(y), Z(z1)], north);

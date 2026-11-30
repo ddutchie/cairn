@@ -23,6 +23,12 @@ canvas.style.width = `${W * K}px`;
 canvas.style.height = `${H * K}px`;
 const catalogue = buildCatalogue();
 const sim = new ViewerSim(W, H, catalogue.length);
+const bossParam = q.get("boss");
+if (bossParam !== null) {
+  const bosses = catalogue.filter((entry) => entry.group === "CAVE BOSS");
+  const index = catalogue.indexOf(bosses[Number(bossParam)]);
+  if (index >= 0) sim.index = index;
+}
 const ren = new ViewerRenderer(createCanvasBackend(canvas, { gpu3D: false }), sim, catalogue, W, H);
 
 const applyCanvasCss = (): void => {

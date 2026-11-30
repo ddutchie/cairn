@@ -1,28 +1,77 @@
 import { mulberry32 } from "../pixel/terrain";
 
-export function buildCave(seed: number) {
+export const CAVE_TILE = 12;
+
+export function caveTileKey(x: number, y: number): string {
+  return `${Math.floor(x / CAVE_TILE)},${Math.floor(y / CAVE_TILE)}`;
+}
+
+export const CAVE_STYLES = [
+  { name: "Frost Grotto", floor: [42, 60, 78], wall: [68, 91, 111], trim: [131, 192, 211], prop: "ice" },
+  { name: "Ember Vault", floor: [62, 40, 38], wall: [87, 54, 51], trim: [231, 139, 70], prop: "brazier" },
+  { name: "Moss Hollow", floor: [47, 61, 47], wall: [67, 84, 62], trim: [153, 202, 111], prop: "roots" },
+  { name: "Buried Shrine", floor: [61, 51, 66], wall: [88, 72, 94], trim: [203, 160, 214], prop: "relic" },
+] as const;
+
+export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.length) {
   const roll = mulberry32(seed ^ 0x526f636b);
   const mirrored = roll() < 0.5 ? -1 : 1;
   const rooms = Array.from({ length: 3 }, (_, index) => {
-    const halfWidth = [62, 84, 94][index] + Math.floor(roll() * 3) * 5;
-    const halfLength = [84, 110, 92][index] + Math.floor(roll() * 3) * 5;
-    const offset = Math.round((roll() - 0.5) * 40);
+    const chamberWidth = [84, 108, 120][index] + Math.floor(roll() * 3) * CAVE_TILE;
+    const chamberDepth = [72, 96, 84][index] + Math.floor(roll() * 3) * CAVE_TILE;
+    const halfLength = chamberDepth + 60;
+    const side = index === 1 ? -mirrored : mirrored;
+    const spurLength = 48 + Math.floor(roll() * 3) * CAVE_TILE;
+    const halfWidth = chamberWidth + spurLength + 36;
+    const spurY = index === 0 ? 0 : index === 1 ? -36 : 24;
+    const pocketX = chamberWidth + spurLength;
+    const pocketY = spurY + (index === 1 ? -48 : 48);
+    const floor = new Map<string, { x: number; y: number }>();
+    const carve = (left: number, bottom: number, right: number, top: number) => {
+      for (let y = bottom; y < top; y += CAVE_TILE) {
+        for (let x = left; x < right; x += CAVE_TILE) floor.set(caveTileKey(x, y), { x, y });
+      }
+    };
+    const carveSide = (left: number, bottom: number, right: number, top: number) => {
+      if (side > 0) carve(left, bottom, right, top);
+      else carve(-right, bottom, -left, top);
+    };
+    carve(-chamberWidth, -chamberDepth, chamberWidth, chamberDepth);
+    carve(-24, -halfLength, 24, -chamberDepth);
+    carve(-24, chamberDepth, 24, halfLength);
+    // A narrow spur turns into a pocket with a single way back out.
+    carveSide(chamberWidth, spurY - 12, pocketX + 12, spurY + 12);
+    carveSide(pocketX - 12, Math.min(spurY, pocketY) - 12, pocketX + 12, Math.max(spurY, pocketY) + 12);
+    carveSide(pocketX - 24, pocketY - 24, pocketX + 36, pocketY + 24);
+    if (index === 1) carveSide(-chamberWidth - 48, 24, -chamberWidth, 60);
+
     const pillar = (x: number, y: number, radius: number) => ({ x: x * mirrored, y, radius });
-    const pillars = index === 0 ? [pillar(-36, 2, 9)] : index === 1
-      ? [pillar(-40, -24, 13), pillar(40, 22, 13), pillar(-42, 53, 10)]
-      : [pillar(-57, 15, 10), pillar(57, 15, 10)];
-    const pots = [-1, 1, -1, 1].map((side, i) => ({
-      x: side * (halfWidth - 15 - Math.round(roll() * 9)),
-      y: -halfLength + 32 + i * Math.round((halfLength * 2 - 52) / 4),
-      healing: i === index ? 8 : 0,
-      broken: false,
-    }));
-    return { halfWidth, halfLength, offset, pillars, pots };
+    const pillars = index === 0 ? [pillar(-38, 2, 10)] : index === 1
+      ? [pillar(-43, -24, 14), pillar(43, 22, 14), pillar(-47, 53, 10)]
+      : [pillar(-62, 15, 12), pillar(62, 15, 12)];
+    const pots = [
+      { x: -chamberWidth + 18, y: -chamberDepth + 24 },
+      { x: chamberWidth - 20, y: chamberDepth - 31 },
+      { x: (pocketX + 17) * side, y: pocketY },
+      { x: (pocketX - 11) * side, y: pocketY + 12 },
+    ].map((pot, i) => ({ ...pot, healing: i === 2 ? 8 : 0, broken: false }));
+    const decor = [
+      { x: -12, y: -chamberDepth - 18 },
+      { x: 12, y: chamberDepth + 18 },
+      { x: -chamberWidth + 12, y: -10 },
+      { x: chamberWidth - 12, y: 10 },
+      { x: (pocketX + 16) * side, y: pocketY + 13 },
+    ].filter(({ x, y }) => [-9, 9].every(dx => [-9, 9].every(dy => floor.has(caveTileKey(x + dx, y + dy)))));
+    return {
+      decor, halfWidth, halfLength, floor, pillars, pots,
+      pocket: { x: pocketX * side, y: pocketY },
+    };
   });
   const heavy = roll() < 0.5;
   const plated = roll() < 0.5;
   const vitality = roll() < 0.5;
   return {
+    style: CAVE_STYLES[styleIndex] ?? CAVE_STYLES[0],
     rooms,
     rewards: [
       { name: heavy ? "Heavy edge" : "Long reach", effect: heavy ? "+20% power · shorter reach" : "+18% reach · less power",

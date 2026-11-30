@@ -17,17 +17,17 @@ import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32 } from "../pixel/terrain";
 import { textWidth } from "../pixel/font";
 import { tickerDuration, type Rect } from "../pixel/ui";
+import { type ClockPhase, CYCLE_FRAMES, NIGHT_F, phaseAt } from "./day-cycle";
+
+export { CYCLE_FRAMES, type ClockPhase, NIGHT_F, phaseAt } from "./day-cycle";
 
 export const WORLD_W = 420;
 export const WORLD_H = 420;
-
-export const CYCLE_FRAMES = 7200; // two minutes at 60 Hz; night is the last 35%
 export const UPGRADE_TIMBER = 2;
 export const MONUMENT_TIMBER = 3;
 export const MONUMENT_SPARKS = 1;
 
 export type BasecampState = "title" | "play" | "over";
-export type ClockPhase = "dawn" | "noon" | "dusk" | "night";
 export type SecretId = "workshops" | "monument" | "causeway" | "dusk-bell" | "cairn";
 export type BasecampEvent =
   | "start"
@@ -144,16 +144,6 @@ export interface BasecampSpec {
   inputMode?: InputMode;
   best?: number;
   projects?: ArcadeProject[];
-}
-
-export const NIGHT_F = 0.65;
-
-export function phaseAt(cycleTick: number): ClockPhase {
-  const f = (cycleTick % CYCLE_FRAMES) / CYCLE_FRAMES;
-  if (f < 0.15) return "dawn";
-  if (f < 0.45) return "noon";
-  if (f < NIGHT_F) return "dusk";
-  return "night";
 }
 
 export class BasecampSim {

@@ -1,3 +1,7 @@
+import { CharacterRigs } from "./character-rigs";
+import { drawCaveBoss, drawCaveTelegraph } from "./cave-boss-visual";
+import { buildCaveBossRig } from "./cave-boss-models";
+import { CAVE_TILE, caveTileKey } from "./cave";
 /**
  * A Little Fire — 3D renderer.
  *
@@ -26,9 +30,9 @@ import { drawVoxelFlame } from "../pixel/voxels";
 import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/assemble";
 import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
-import { ARMOR, WEAPONS, type ArmorId, type WeaponId } from "./equipment";
+import { ARMOR, WEAPONS } from "./equipment";
 import { decorRadius } from "./decor";
-import { buildRig, Debris, drawRig, hoverPose, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, QUAD_PARTS, QUAD_SLOTS, quadrupedPose, type HumanoidSlots, type PartSpec, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
+import { Debris, drawRig, hoverPose, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -45,11 +49,8 @@ import {
   HERO_SPECS,
   heroModel,
   LOG_MODEL,
-  npcModel,
-  penguinModel,
   type FoeKind,
   type HeroClass,
-  type NpcRole,
 } from "./models";
 import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, bridgeBounds, type BridgeSpec, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
 
@@ -74,20 +75,6 @@ const DEATH_STYLE: Record<FoeKind, ShatterStyle> = {
   imp: { spread: 1.7, up: 1.1, life: 0.55 },
 };
 
-const BAT_PARTS: PartSpec[] = [
-  { name: "body", parent: -1, pivot: "bottom" },
-  { name: "wingL", parent: 0, pivot: [-2.0, 0, 5.8] },
-  { name: "wingR", parent: 0, pivot: [2.0, 0, 5.8] },
-];
-
-const PENGUIN_PARTS: PartSpec[] = [
-  { name: "body", parent: -1, pivot: "bottom" },
-  { name: "footL", parent: 0, pivot: "top" },
-  { name: "footR", parent: 0, pivot: "top" },
-  { name: "flipperL", parent: 0, pivot: "top" },
-  { name: "flipperR", parent: 0, pivot: "top" },
-];
-
 /** Loot pop: height above the rest bob `age` ticks after a drop appears (three shrinking hops, then 0). */
 export function dropHop(age: number): number {
   if (age < 0 || age >= 42) return 0;
@@ -105,12 +92,6 @@ function buildTorchMesh(): Mesh3D {
   mesh.lod = undefined;
   return mesh;
 }
-
-const HERO_PARTS = [
-  ...HUMANOID_PARTS.slice(0, 5),
-  { name: "armR", parent: 0, pivot: { top: 13 } },
-];
-const HERO_SLOTS: Partial<HumanoidSlots> = HUMANOID_SLOTS;
 
 /** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
 export function treeWind(weather: WeatherKind): number {
@@ -174,9 +155,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private prevFuel = 0;
   private prevMagic = new Map<number, { x: number; y: number; z: number }>();
   /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
-  private readonly heroRigs = new Map<string, RigKit>();
-  private readonly foeRigs = new Map<FoeKind, { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean }>();
-  private penguinRigKit: RigKit | null = null;
+  private readonly characterRigs = new CharacterRigs();
+  private readonly caveBossRigs = new Map<string, RigKit>();
   private readonly debris = new Debris(48, mulberry32(21));
   private heroMove = 0;
   private lastWalk = 0;
@@ -188,7 +168,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private wet = 0;
   private lastCam: Cam3D | null = null;
   private readonly heroMeshes = new Map<string, Mesh3D>();
-  private readonly npcRigs = new Map<string, RigKit>();
   private readonly foeMeshes = new Map<FoeKind, Mesh3D>();
   private readonly logMesh: Mesh3D;
   private readonly pitUnlit: Mesh3D;
@@ -322,88 +301,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.heroMeshes.set(key, m);
     }
     return m;
-  }
-
-  private heroRig(cls: HeroClass, armor: ArmorId, weapon: WeaponId): RigKit {
-    const key = `${cls}:${armor}:${weapon}`;
-    let k = this.heroRigs.get(key);
-    if (!k) {
-      // Voxel coords: 11×11×16 centred on x = 5; the weapon sits at x ≥ 8 (right hand).
-      k = buildRig(heroModel(cls, 0, armor, weapon), HERO_PARTS, (x, _y, z) => {
-        if (x >= 8 && z >= 5) return 5;
-        if (z < 4) return x < 5 ? 1 : 2;
-        if (z >= 10) return 3;
-        if (x <= 2 && z >= 5) return 4;
-        return 0;
-      }, 1.35);
-      this.heroRigs.set(key, k);
-    }
-    return k;
-  }
-
-  private foeRig(kind: FoeKind): { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean } {
-    let r = this.foeRigs.get(kind);
-    if (!r) {
-      const sc = kind === "titan" ? 1.85 : kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : kind === "bat" ? 1.3 : 1.25;
-      if (kind === "bat") {
-        // Winged flying Dusk Bat: body + left/right flapping wings hinged at shoulders.
-        const kit = buildRig(foeModel(kind), BAT_PARTS, (x) => {
-          if (x <= 4) return 1;
-          if (x >= 8) return 2;
-          return 0;
-        }, sc);
-        r = { kit, slots: HERO_SLOTS, quad: false, winged: true };
-      } else if (kind === "stalker") {
-        // Four-legged wolf (slice 25): legs by quarter, muzzle and ears the head, the tail behind.
-        const kit = buildRig(foeModel(kind), QUAD_PARTS, (x, y, z) => {
-          if (z < 4) return y < 8 ? (x < 4 ? 1 : 2) : x < 4 ? 3 : 4;
-          if ((y <= 3 && z >= 5) || z >= 9) return 5;
-          if (y >= 13) return 6;
-          return 0;
-        }, sc);
-        r = { kit, slots: HERO_SLOTS, quad: true, winged: false };
-      } else {
-        // Per kind: centre column, leg height, head height, arm column (|dx|), voxel models in models.ts.
-        const [c, legZ, headZ, armDx] = kind === "titan" ? [7, 4, 14, 4] : kind === "brute" ? [6, 3, 11, 4] : [4, 2, 7, 0];
-        const kit = buildRig(foeModel(kind), HERO_PARTS, (x, _y, z) => {
-          if (z < legZ) return x < c ? 1 : 2;
-          if (z >= headZ) return 3;
-          if (armDx && Math.abs(x - c) >= armDx) return x < c ? 4 : 5;
-          return 0;
-        }, sc);
-        r = { kit, slots: HERO_SLOTS, quad: false, winged: false };
-      }
-      this.foeRigs.set(kind, r);
-    }
-    return r;
-  }
-
-  private getPenguinRig(): RigKit {
-    if (!this.penguinRigKit) {
-      this.penguinRigKit = buildRig(penguinModel(), PENGUIN_PARTS, (x, _y, z) => {
-        if (z < 2) return x < 4 ? 1 : 2;
-        if (z >= 3 && z <= 7 && (x <= 1 || x >= 7)) return x <= 1 ? 3 : 4;
-        return 0;
-      }, 1.1);
-    }
-    return this.penguinRigKit;
-  }
-
-  private getNpcRig(role: NpcRole, accent: string): RigKit {
-    const key = `${role}:${accent}`;
-    let kit = this.npcRigs.get(key);
-    if (!kit) {
-      // Prop held at (x=8, y=3, z=4..12) rides with armR; boots z<4, cloak arms at x<=2 or x>=8.
-      kit = buildRig(npcModel(role, accent), HUMANOID_PARTS, (x, _y, z) => {
-        if (x >= 8 && z >= 4 && z <= 12) return 5;
-        if (z < 4) return x < 5 ? 1 : 2;
-        if (z >= 10) return 3;
-        if (x <= 2) return 4;
-        return 0;
-      }, 1.35);
-      this.npcRigs.set(key, kit);
-    }
-    return kit;
   }
 
   private getFoeMesh(kind: FoeKind): Mesh3D {
@@ -1554,7 +1451,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const { x, y, z } = entrance;
       fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);
       if (!open) fb.drawBox(cam, x - 9, y + 2, z, x + 9, y + 10, z + 20, 66, 63, 68);
-      else fb.drawBox(cam, x - 3, y - 8, z + 15, x + 3, y - 5, z + 21, 121, 228, 245);
+      else {
+        const lights = fb.lights;
+        const glow = fb.glowPaint;
+        fb.setLights(null);
+        fb.glowPaint = 230;
+        for (const side of [-1, 1]) {
+          const bx = x + side * 12;
+          fb.drawBox(cam, bx - 2, y - 9, z + 7, bx + 2, y - 5, z + 19, 83, 216, 248);
+          fb.drawBox(cam, bx - 1, y - 10, z + 12, bx + 1, y - 9, z + 17, 205, 252, 255);
+        }
+        fb.glowPaint = glow;
+        fb.setLights(lights);
+      }
     }
     this.drawHorizonMountains(cam);
     this.prints.draw(fb, cam, this.heightFn, focusX, focusY, DECOR_RADIUS);
@@ -1649,7 +1558,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
 
       // The Wanderer NPC (facing their fire or the hero), jointed with greeting wave nearby.
-      const npcKit = this.getNpcRig(n.id, n.accent);
+      const npcKit = this.characterRigs.getNpcRig(n.id, n.accent);
       const nearHero = (n.x - s.hero.x) ** 2 + (n.y - s.hero.y) ** 2 < 95 * 95;
       const npcPose = humanoidPose(npcKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + n.x, 0, -1, 0);
       if (nearHero && !s.calm) {
@@ -1678,7 +1587,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const npz = Math.max(nm.fireZ, this.pitBaseZ(nm.fireX, nm.fireY));
       fb.drawMesh(cam, this.pitLit, nm.fireX, nm.fireY, npz, 0.3, 0.72, 1);
       fb.drawMesh(cam, this.logMesh, nm.fireX - (nm.x - nm.fireX) * 0.6, nm.fireY + 12, nm.fireZ + 1, 0.8, 1.3, 1);
-      const rigKit = this.getNpcRig("peddler", nm.accent);
+      const rigKit = this.characterRigs.getNpcRig("peddler", nm.accent);
       const nearHero = (nm.x - s.hero.x) ** 2 + (nm.y - s.hero.y) ** 2 < 95 * 95;
       const pose = humanoidPose(rigKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + nm.x, 0, -1, 0);
       if (nearHero && !s.calm) {
@@ -2004,7 +1913,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const chargeBoost = e.kind === "titan" && ((e.chargeTimer ?? 0) > 0 || e.enraged) ? 1.2 : 1;
       const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * chargeBoost * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
       // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
-      const fr = this.foeRig(e.kind);
+      const fr = this.characterRigs.foeRig(e.kind);
       const strideRate = e.kind === "stalker" && (e.lungeTimer ?? 0) > 0 ? 0.36 : e.kind === "titan" && (e.chargeTimer ?? 0) > 0 ? 0.3 : 0.2;
       const ph = s.calm ? 0 : s.animT * strideRate + e.id;
       const mv = s.calm || (e.slamWindup ?? 0) > 0 || (e.slamRecover ?? 0) > 0 ? 0 : 1;
@@ -2063,7 +1972,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const f = this.liveFoes.get(d.id) ?? seen.get(d.id);
       if (!f?.xf) continue;
       const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-      this.debris.shatter(this.foeRig(f.kind).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
+      this.debris.shatter(this.characterRigs.foeRig(f.kind).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
       if (!s.calm) {
         if (d.kind === "titan") this.flashes.add(f.x, f.y, f.z + 12, 1, 0.45, 0.18, 1.8, 34, 175);
         else if (d.kind === "imp") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.55, 0.18, 1.35, 22, 115);
@@ -2091,7 +2000,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     // 6b. Friendly Campfire Penguins (cozy up to the hearth, sometimes waddle off carrying a glowing ember)
     if (s.penguins.length > 0) {
-      const pKit = this.getPenguinRig();
+      const pKit = this.characterRigs.getPenguinRig();
       for (const p of s.penguins) {
         if ((p.x - cx) ** 2 + (p.y - cy) ** 2 > propR2) continue;
         const moving = p.state !== "cozy";
@@ -2255,9 +2164,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const tint = h.hurtTimer > 0 && (s.t & 2) ? 2.2 : 1.1 * this.aoAt(h.x, h.y);
       const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
       const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
-      const kit = this.heroRig(s.heroClass, s.armor, s.weapon);
+      const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
       const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
-      const pose = humanoidPose(kit.parts.length, HERO_SLOTS, h.walkPhase, s.calm ? 0 : this.heroMove,
+      const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, h.walkPhase, s.calm ? 0 : this.heroMove,
         h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
       if (forgedSwing) {
         const release = h.swingTimer / 12;
@@ -2281,21 +2190,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           torso.yaw += (1.35 - 2.3 * release) * release;
         }
       }
-      let heroPitch = 0;
-      let heroZOff = 0;
-      if (h.knockdownTimer > 0) {
-        const elapsed = 45 - h.knockdownTimer;
-        const fall = clamp(elapsed / 8, 0, 1);
-        const rise = clamp(h.knockdownTimer / 18, 0, 1);
-        const downK = Math.min(fall, rise);
-        heroPitch = -Math.PI * 0.48 * downK;
-        heroZOff = -6.5 * downK;
-        pose.parts[1].pitch = -0.35 * downK;
-        pose.parts[2].pitch = -0.2 * downK;
-        pose.parts[4].pitch = -0.6 * downK;
-        pose.parts[5].pitch = -0.5 * downK;
-        pose.lift = 0;
-      }
+      const downK = this.knockdownPose(pose);
+      const heroPitch = -Math.PI * 0.48 * downK;
+      const heroZOff = -6.5 * downK;
       drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, this.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
     }
 
@@ -2385,41 +2282,76 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       { x: hero.x, y: hero.y + 22, z: 0 }, fb.w, fb.h, 50, 8, 440,
     );
     this.lastCam = cam;
-    fb.fogR = 16; fb.fogG = 15; fb.fogB = 27;
+    fb.gpuGrassCount = 0;
+    const { style } = cave;
+    const [fr, fg, fbBlue] = style.floor;
+    const [wr, wg, wb] = style.wall;
+    const [tr, tg, tb] = style.trim;
+    fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
     fb.fogStart = 235; fb.fogEnd = 440;
     fb.setLights(null);
-    this.configurePost(16, 15, 27);
-    fb.clearSky(10, 9, 17, 18, 15, 28, 0.35);
+    this.configurePost(fb.fogR, fb.fogG, fb.fogB);
+    fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
 
-    const { halfWidth: w, halfLength: l, offset } = room;
-    for (let y = -l; y < l; y += 12) {
-      for (let x = -w; x < w; x += 12) {
-        const shade = 39 + Math.round(hash2(x, y, s.seed) * 15);
-        fb.drawBox(cam, x, y, -3, Math.min(w, x + 12), Math.min(l, y + 12), 0, shade, shade - 3, shade + 9);
+    const l = room.halfLength;
+    const tile = CAVE_TILE;
+    for (const { x, y } of room.floor.values()) {
+      if (Math.abs(x - hero.x) > 170 || Math.abs(y - hero.y) > 200) continue;
+      const shade = Math.round(hash2(x, y, s.seed) * 14) - 7;
+      fb.drawTri(cam, x, y, 0, x + tile, y, 0, x + tile, y + tile, 0, fr + shade, fg + shade, fbBlue + shade, false, null);
+      fb.drawTri(cam, x, y, 0, x + tile, y + tile, 0, x, y + tile, 0, fr + shade, fg + shade, fbBlue + shade, false, null);
+      const height = 15 + hash2(y, x, s.seed) * 14;
+      if (!room.floor.has(caveTileKey(x - tile, y))) {
+        fb.drawBox(cam, x - 6, y, -3, x, y + tile, height, wr, wg, wb);
+      }
+      if (!room.floor.has(caveTileKey(x + tile, y))) {
+        fb.drawBox(cam, x + tile, y, -3, x + tile + 6, y + tile, height, wr, wg, wb);
+      }
+      if (!room.floor.has(caveTileKey(x, y - tile))) {
+        fb.drawBox(cam, x, y - 6, -3, x + tile, y, 7, wr - 9, wg - 9, wb - 9);
+      }
+      if (!room.floor.has(caveTileKey(x, y + tile)) && y + tile !== l) {
+        fb.drawBox(cam, x, y + tile, -3, x + tile, y + tile + 6, height, wr + 6, wg + 6, wb + 6);
+        if (hash2(y, x, s.seed ^ 43) > 0.91) {
+          fb.drawBox(cam, x + 4, y + tile - 1, height - 9, x + 7, y + tile + 2, height - 4, tr, tg, tb);
+        }
       }
     }
-    for (const side of [-1, 1]) {
-      for (let y = -l; y < l; y += 13) {
-        const x = side * (w + 5);
-        const height = 12 + hash2(x, y, s.seed) * 21;
-        fb.drawBox(cam, x - 5, y, -3, x + 5, y + 13, height, 50, 43, 67);
-      }
-    }
-    const crystals = getForestMeshes().crystalCluster;
-    for (const side of [-1, 1]) {
-      const x = side * (w + 2);
-      for (const y of [-l + 31, offset, l - 24]) {
-        const size = 0.7 + hash2(x, y, s.seed) * 0.5;
-        fb.drawMesh(cam, crystals, x, y, 14, side * 0.8, size, 1.15);
+    for (const { x, y } of room.decor) {
+      const box = (dx: number, dy: number, z: number, width: number, depth: number, height: number,
+        r: number, g: number, b: number) => {
+        fb.drawBox(cam, x + dx, y + dy, z, x + dx + width, y + dy + depth, z + height, r, g, b);
+      };
+      if (style.prop === "ice") {
+        fb.drawMesh(cam, getForestMeshes().crystalCluster, x, y, 0, 0.4, 0.82, 1.3);
+        box(-8, -6, 0, 16, 13, 1, 80, 139, 173);
+      } else if (style.prop === "brazier") {
+        box(-4, -4, 0, 8, 8, 10, wr, wg, wb);
+        box(-6, -6, 10, 12, 12, 4, 116, 76, 53);
+        const flicker = s.calm ? 0 : ((s.t + Math.round(x)) >> 3) & 1;
+        fb.glowPaint = 235;
+        box(-3, -3, 14, 6, 6, 5 + flicker * 3, tr, tg, tb);
+        box(-1, -2, 16, 3, 3, 5, 255, 217, 127);
+        fb.glowPaint = 0;
+      } else if (style.prop === "roots") {
+        box(-7, -6, 0, 14, 12, 2, 69, 105, 57);
+        box(-4, -3, 2, 8, 5, 9, 91, 70, 50);
+        box(-6, -4, 10, 12, 7, 4, tr, tg, tb);
+        box(4, 3, 1, 5, 5, 5, 122, 159, 82);
+      } else {
+        box(-8, -6, 0, 16, 12, 3, wr, wg, wb);
+        box(-5, -4, 3, 10, 8, 13, wr + 24, wg + 24, wb + 24);
+        box(-2, -5, 8, 4, 1, 5, tr, tg, tb);
+        box(-7, -5, 16, 14, 10, 3, wr, wg, wb);
       }
     }
     // Cracked stone supports break up the sight lines across each chamber.
     for (const pillar of room.pillars) {
       const { x, y, radius } = pillar;
-      fb.drawBox(cam, x - radius, y - radius, 0, x + radius, y + radius, 4, 69, 64, 82);
+      fb.drawBox(cam, x - radius, y - radius, 0, x + radius, y + radius, 4, wr + 7, wg + 7, wb + 7);
       for (let z = 4; z < 28; z += 8) {
         const r = radius - 2 - Math.floor(z / 9);
-        fb.drawBox(cam, x - r, y - r, z, x + r, y + r, z + 8, 74 + z, 68 + z, 91 + z);
+        fb.drawBox(cam, x - r, y - r, z, x + r, y + r, z + 8, wr + z, wg + z, wb + z);
       }
     }
     for (const pot of room.pots) {
@@ -2434,28 +2366,49 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fb.drawBox(cam, x - 3, y - 3, 10, x + 3, y + 3, 13, 187, 124, 83);
     }
     const open = cave.cleared;
-    fb.drawBox(cam, offset - 19, l, 0, offset - 13, l + 7, 26, 86, 75, 105);
-    fb.drawBox(cam, offset + 13, l, 0, offset + 19, l + 7, 26, 86, 75, 105);
-    fb.drawBox(cam, offset - 19, l, 26, offset + 19, l + 7, 32, 86, 75, 105);
-    if (!open) fb.drawBox(cam, offset - 13, l + 2, 0, offset + 13, l + 6, 26, 39, 31, 52);
+    // The end wall seals the width of the exit corridor. Only its doorway opens.
+    fb.drawBox(cam, -30, l, -3, -12, l + 9, 33, wr, wg, wb);
+    fb.drawBox(cam, 12, l, -3, 30, l + 9, 33, wr, wg, wb);
+    fb.drawBox(cam, -12, l, 24, 12, l + 9, 33, wr, wg, wb);
+    fb.drawBox(cam, -15, l - 1, 0, -12, l + 2, 26, tr, tg, tb);
+    fb.drawBox(cam, 12, l - 1, 0, 15, l + 2, 26, tr, tg, tb);
+    fb.drawBox(cam, -15, l - 1, 24, 15, l + 2, 27, tr, tg, tb);
+    if (!open) {
+      fb.drawBox(cam, -12, l + 3, 0, 12, l + 7, 24, wr - 17, wg - 17, wb - 17);
+      for (const x of [-8, 0, 8]) fb.drawBox(cam, x - 1, l + 1, 0, x + 1, l + 3, 24, wr + 8, wg + 8, wb + 8);
+    }
     if (open && cave.index === 2) {
-      fb.drawBox(cam, offset - 9, l - 24, 0, offset + 9, l - 12, 9, 156, 95, 45);
-      fb.drawBox(cam, offset - 10, l - 25, 9, offset + 10, l - 11, 12, 230, 177, 78);
+      fb.drawBox(cam, -9, l - 24, 0, 9, l - 12, 9, 156, 95, 45);
+      fb.drawBox(cam, -10, l - 25, 9, 10, l - 11, 12, 230, 177, 78);
+    }
+    for (const e of s.enemies) {
+      if (e.caveAttack && e.hp > 0) {
+        drawCaveTelegraph(fb, cam, e.caveAttack, e.accent, (x, y) => room.floor.has(caveTileKey(x, y)));
+      }
     }
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
-      const rig = this.foeRig(e.kind);
       const phase = s.animT * 0.2 + e.id;
-      const swing = e.slamWindup ? 1 - e.slamWindup / TITAN_SLAM_WINDUP : -1;
+      if (e.caveBoss) {
+        let rig = this.caveBossRigs.get(e.accent);
+        if (!rig) {
+          rig = buildCaveBossRig(e.caveBoss);
+          this.caveBossRigs.set(e.accent, rig);
+        }
+        drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, e.slamRecover ?? 0, e.hitFlash);
+        continue;
+      }
+      const rig = this.characterRigs.foeRig(e.kind);
       const pose = rig.quad
         ? quadrupedPose(rig.kit.parts.length, QUAD_SLOTS, phase, 1, e.hitFlash / 8)
-        : humanoidPose(rig.kit.parts.length, rig.slots, phase, e.slamWindup ? 0 : 1, swing, e.hitFlash / 8);
+        : humanoidPose(rig.kit.parts.length, rig.slots, phase, 1, -1, e.hitFlash / 8);
       drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, -e.yaw + Math.PI, e.hitFlash ? 2 : 1.2);
     }
-    const kit = this.heroRig(s.heroClass, s.armor, s.weapon);
+    const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
     const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
-    const pose = humanoidPose(kit.parts.length, HERO_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
-    drawRig(fb, cam, kit, pose, hero.x, hero.y, hero.z, -hero.yaw + Math.PI, 1.3);
+    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
+    const downK = this.knockdownPose(pose);
+    drawRig(fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
     for (const p of s.projectiles) {
       fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,
         p.x, p.y, p.z, 2, 130, 239, 223, 235);
@@ -2474,35 +2427,46 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const point = this.toScreen2D(cam, p.x, p.y, p.z);
       if (point) this.textC(p.text, point.x, point.y, p.color);
     }
+    this.drawEnemyHealthBars(cam);
+    this.drawKnockdownStars(cam);
     const hud = hudFrame(s.hud, this.W, this.H);
-    this.rect(hud.top.lx, hud.top.y, hud.top.rx - hud.top.lx, 22, "#15121f", 0.9);
-    this.text(`CAVERN ${cave.index + 1}/3`, hud.top.lx + 5, hud.top.y + 4, "#b8d8ff");
-    this.text(`HP ${Math.ceil(hero.hp)}/${hero.maxHp}`, hud.top.lx + 5, hud.top.y + 13, "#a8edb3");
-    const boss = s.enemies.find(e => e.isBoss && e.hp > 0);
-    if (boss) {
-      const x = hud.top.rx - 79, y = hud.top.y + 14;
-      this.text("BASALT GUARDIAN", x, y - 9, "#ffc29c");
-      this.rect(x, y, 72, 3, "#4a3037");
-      this.rect(x, y, Math.ceil(72 * boss.hp / boss.maxHp), 3, "#ed8564");
+    const { lx, rx, y: top } = hud.top;
+    const accent = "#a8eaff";
+    this.band(0, top + 24, 0.65);
+    this.circle(lx + 3, top + 3, 3, accent);
+    this.text(`${style.name.toUpperCase()} · ${cave.index + 1}/${cave.rooms.length}`, lx + 9, top + 1, accent);
+    this.drawHudHealth(rx, top + 10);
+    this.text(open ? "ROOM CLEAR" : "CLEAR THE ROOM", lx, top + 10, open ? "#8dff9a" : "#fff2a0");
+
+    for (let i = 0; i < cave.rooms.length; i++) {
+      const x = lx + Math.round(i * (rx - lx) / cave.rooms.length);
+      const right = lx + Math.round((i + 1) * (rx - lx) / cave.rooms.length);
+      const color = i < cave.index || (i === cave.index && open) ? "#8dff9a" : i === cave.index ? accent : "#151c2e";
+      this.rect(x, top + 18, right - x - 2, 2, color);
     }
+    this.drawBossBar(hud, top + 29, "CAVERN BOSS");
     if (s.state === "over") {
       this.drawGameOver();
     } else if (s.caveChestOpen) {
       const cards = s.caveRewardRects();
       const { x, y, w } = cards[0];
-      this.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: 107 }, { bg: "#171523", border: "#a98659" });
+      this.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: 107 }, { bg: "#182136", border: "#d9b078" });
       this.textC("CHOOSE ONE REWARD", this.W / 2, y - 15, "#ffd58c");
       cards.forEach((rect, i) => {
-        const reward = s.cave!.rewards[i];
-        this.bevelPanel(rect, { bg: "#272137", border: "#655674" });
+        const reward = cave.rewards[i];
+        this.bevelPanel(rect, { bg: "#2b354c", border: "#657495" });
         this.text(`${i + 1}  ${reward.name.toUpperCase()}`, rect.x + 5, rect.y + 4, "#ffeac3");
         this.text(reward.effect.toUpperCase(), rect.x + 5, rect.y + 13, "#c7d4e6");
       });
     } else {
-      this.bevelButton(s.sheetButtonRect(), "EXIT", { bg: "#392a43", accent: "#b198c4", fg: "#f4e9ff", depth: 2 });
-      this.bevelButton(s.actionButtonRect(), "ATTACK", { bg: "#284459", accent: "#a8d7ff", fg: "#eff8ff", depth: 3 });
-      if (s.caveDoorReady) this.bevelButton(s.feedButtonRect(), "NEXT ROOM", { bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", depth: 3 });
-      if (open) this.textC(cave.index === 2 ? "CHEST AHEAD" : "ROOM CLEAR · DOOR AHEAD", this.W / 2, hud.top.y + 29, "#ffd58c");
+      this.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
+      this.drawActionButton();
+      if (s.caveDoorReady) this.bevelButton(s.feedButtonRect(), "NEXT ROOM", { shape: "chamfer", bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: s.inputMode === "pointer" ? "E" : null, depth: 3 });
+      if (open && !s.caveDoorReady) {
+        this.bannerBar(top + 29, cave.index === 2 ? "CHEST AHEAD" : "DOOR AHEAD", "#ffd58c", 0.6, 38, hud.content.cx, {
+          calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
+        });
+      }
     }
     return this.snapshot();
   }
@@ -2929,6 +2893,50 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
+  private knockdownPose(pose: RigPose): number {
+    const remaining = this.sim.hero.knockdownTimer;
+    if (remaining <= 0) return 0;
+    const down = Math.min(clamp((45 - remaining) / 8, 0, 1), clamp(remaining / 18, 0, 1));
+    pose.parts[1].pitch = -0.35 * down;
+    pose.parts[2].pitch = -0.2 * down;
+    pose.parts[4].pitch = -0.6 * down;
+    pose.parts[5].pitch = -0.5 * down;
+    pose.lift = 0;
+    return down;
+  }
+
+  private drawKnockdownStars(cam: Cam3D): void {
+    const s = this.sim;
+    if (s.hero.knockdownTimer > 0) {
+      const sp = this.toScreen2D(cam, s.hero.x, s.hero.y, s.hero.z + 12);
+      if (sp) {
+        for (let i = 0; i < 3; i++) {
+          const a = s.t * 0.24 + (i * Math.PI * 2) / 3;
+          const sx = sp.x + Math.cos(a) * 7;
+          const sy = sp.y + Math.sin(a) * 3 - 4;
+          this.px(sx, sy, i % 2 ? "#fff2a0" : "#ffb347", 2);
+        }
+      }
+    }
+  }
+
+  private drawEnemyHealthBars(cam: Cam3D): void {
+    const s = this.sim;
+    for (const e of s.enemies) {
+      if (e.hp <= 0) continue;
+      const sp = this.toScreen2D(cam, e.x, e.y, e.z + (e.kind === "titan" ? 34 : 24));
+      if (!sp) continue;
+      const w = e.kind === "titan" ? 32 : e.kind === "brute" ? 24 : 16;
+      this.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
+      this.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
+      if (e.isBoss) {
+        this.textC(e.caveBoss?.name.toUpperCase() ?? "CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
+      } else if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
+        this.textC(PixelPainter.clip(e.taskTitle, 14), sp.x, sp.y - 8, e.accent);
+      }
+    }
+  }
+
   private drawWorldOverlays(cam: Cam3D): void {
     const s = this.sim;
     if (s.npcUnlock || s.npcTrade) return;
@@ -2938,6 +2946,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         if (sp) this.textC(p.text, sp.x, sp.y, p.color);
       }
       return;
+    }
+
+    const entrance = s.caveEntrance;
+    if (entrance && s.phase === "day" && !s.hasAttemptedCave &&
+        Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) < 125) {
+      const point = this.toScreen2D(cam, entrance.x, entrance.y, entrance.z + 34);
+      if (point) {
+        const label = "OPEN CAVERN";
+        const width = textWidth(label) + 10;
+        const x = clamp(point.x, width / 2, this.W - width / 2);
+        this.rect(x - width / 2, point.y - 3, width, 11, "#13283e", 0.92);
+        this.textC(label, x, point.y, "#c3f5ff");
+      }
     }
 
     // Damaged tree health bars
@@ -2998,33 +3019,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (sp) this.textC(`${ev.title} (${ev.rewardLabel})`, sp.x, sp.y - 4, ev.accent);
     }
 
-    // Enemy health bars & task labels (plus Titan boss nameplate)
-    if (!s.cozyMode) for (const e of s.enemies) {
-      if (e.hp <= 0) continue;
-      const sp = this.toScreen2D(cam, e.x, e.y, e.z + (e.kind === "titan" ? 34 : 24));
-      if (!sp) continue;
-      const w = e.kind === "titan" ? 32 : e.kind === "brute" ? 24 : 16;
-      this.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
-      this.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
-      if (e.isBoss) {
-        this.textC("CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
-      } else if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
-        this.textC(PixelPainter.clip(e.taskTitle, 14), sp.x, sp.y - 8, e.accent);
-      }
-    }
+    this.drawEnemyHealthBars(cam);
 
-    // Orbiting dizzy stars when knocked onto back by a boss Ground Slam
-    if (s.hero.knockdownTimer > 0) {
-      const sp = this.toScreen2D(cam, s.hero.x, s.hero.y, s.hero.z + 12);
-      if (sp) {
-        for (let i = 0; i < 3; i++) {
-          const a = s.t * 0.24 + (i * Math.PI * 2) / 3;
-          const sx = sp.x + Math.cos(a) * 7;
-          const sy = sp.y + Math.sin(a) * 3 - 4;
-          this.px(sx, sy, i % 2 ? "#fff2a0" : "#ffb347", 2);
-        }
-      }
-    }
+    this.drawKnockdownStars(cam);
 
     // Bridge project sign labels when near a crossing
     for (const b of s.bridges) {
@@ -3151,8 +3148,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const woodStr = `WOOD ${s.hero.wood}/${s.hero.maxWood}`;
     this.text(woodStr, lx + 72, ty + 10, woodFull ? "#ffb347" : "#d9b078");
 
-    const hpStr = `HP ${Math.ceil(s.hero.hp)}`;
-    this.text(hpStr, rx - textWidth(hpStr), ty + 10, s.hero.hp < 35 ? "#ff4d6d" : "#8dff9a");
+    this.drawHudHealth(rx, ty + 10);
 
     // Day-to-night cycle progress bar
     const frac = clamp(s.cycleTick / CYCLE_FRAMES, 0, 1);
@@ -3172,21 +3168,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
     }
 
-    const boss = s.enemies.find((e) => e.isBoss && e.hp > 0);
-    if (boss) {
-      const bw = Math.min(168, f.content.rx - f.content.lx - 8);
-      const bx = Math.round(f.content.cx - bw / 2);
-      const by = ty + 39;
-      const windup = (boss.slamWindup ?? 0) > 0;
-      const charging = (boss.chargeTimer ?? 0) > 0;
-      const hpCol = windup && ((s.t >> 2) & 1) ? "#ffb347" : boss.enraged ? "#ff3b2f" : "#ff5a2a";
-      const bossLabel = windup ? "CINDER TITAN · SLAM!" : charging ? "CINDER TITAN · CHARGE!" : boss.enraged ? "CINDER TITAN · ENRAGED" : "CINDER TITAN";
-      this.text(bossLabel, bx, by, windup ? "#ffb347" : boss.enraged ? "#ff6b4a" : "#ff8d5c");
-      const bHpStr = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
-      this.text(bHpStr, bx + bw - textWidth(bHpStr), by, "#fff2a0");
-      this.rect(bx - 1, by + 7, bw + 2, 5, INK, 0.9);
-      this.rect(bx, by + 8, Math.max(2, Math.round((bw * clamp(boss.hp, 0, boss.maxHp)) / boss.maxHp)), 3, hpCol);
-    }
+    const boss = this.drawBossBar(f, ty + 39, "CINDER TITAN");
 
     if (s.bannerTimer > 0) {
       this.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx, {
@@ -3253,7 +3235,36 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.bevelButton(fb, "SIT WITH PENGUIN", { shape: "chamfer", bg: "#24465e", accent: "#c7e4ff", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
     }
 
-    // On-screen action arcade dome (Chop / Attack / Knocked Down)
+    this.drawActionButton();
+  }
+
+  private drawHudHealth(rx: number, y: number): void {
+    const hp = this.sim.hero.hp;
+    const label = `HP ${Math.ceil(hp)}`;
+    this.text(label, rx - textWidth(label), y, hp < 35 ? "#ff4d6d" : "#8dff9a");
+  }
+
+  private drawBossBar(hud: ReturnType<typeof hudFrame>, y: number, name: string): boolean {
+    const s = this.sim;
+    const boss = s.enemies.find(e => e.isBoss && e.hp > 0);
+    if (!boss) return false;
+    const width = Math.min(168, hud.content.rx - hud.content.lx - 8);
+    const x = Math.round(hud.content.cx - width / 2);
+    const windup = (boss.slamWindup ?? 0) > 0;
+    const charging = (boss.chargeTimer ?? 0) > 0;
+    const hpColor = boss.caveBoss?.color ?? (windup && ((s.t >> 2) & 1) ? "#ffb347" : boss.enraged ? "#ff3b2f" : "#ff5a2a");
+    const label = boss.caveBoss?.name.toUpperCase() ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : boss.enraged ? " · ENRAGED" : ""));
+    const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
+    this.text(label, x, y, windup ? "#ffb347" : boss.enraged ? "#ff6b4a" : "#ff8d5c");
+    this.text(hp, x + width - textWidth(hp), y, "#fff2a0");
+    this.rect(x - 1, y + 7, width + 2, 5, INK, 0.9);
+    this.rect(x, y + 8, Math.max(2, Math.round(width * clamp(boss.hp / boss.maxHp, 0, 1))), 3, hpColor);
+    if (boss.caveAttack) this.textC(boss.caveAttack.shape.toUpperCase(), hud.content.cx, y + 15, hpColor);
+    return true;
+  }
+
+  private drawActionButton(): void {
+    const s = this.sim;
     const ab = s.actionButtonRect();
     const spec = HERO_SPECS[s.heroClass];
     const target = s.findActionTarget();
@@ -3300,7 +3311,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }),
     ];
     if (s.caveEntrance && !s.hasAttemptedCave && s.phase === "day") {
-      markers.push({ ...s.caveEntrance, label: "CAVERN", col: "#a8d7ff", hot: true, showLabel: true });
+      markers.push({ ...s.caveEntrance, label: "OPEN CAVE", col: "#a8eaff", hot: true, showLabel: true });
     }
     if (s.edgeEvent && !s.edgeEvent.claimed) {
       const d = Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y);
@@ -3440,7 +3451,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const [x, y] = at(entrance.x, entrance.y);
       const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
       this.rect(x - 2, y - 2, 5, 5, open ? "#a8d7ff" : "#666981");
-      if (open) this.textC("CAVERN", clamp(x, cx - R + 15, cx + R - 15), y - 9, "#a8d7ff");
+      if (open) {
+        this.strokeRect(x - 4, y - 4, 9, 9, "#a8eaff");
+        this.textC("OPEN CAVE", clamp(x, cx - R + 20, cx + R - 20), y - 12, "#a8eaff");
+      }
     }
     if (s.edgeEvent && !s.edgeEvent.claimed) {
       const [ex, ey] = at(s.edgeEvent.x, s.edgeEvent.y);

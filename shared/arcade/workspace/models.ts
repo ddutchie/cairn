@@ -7,7 +7,7 @@
  */
 
 import { makeModel, type Model, type ModelStyle } from "../pixel/models";
-import type { Look } from "./sim";
+import type { Look } from "./character-looks";
 
 const WOOD = "#a87a4c";
 const WOOD_D = "#7c5534";

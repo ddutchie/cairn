@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { caveAttackHits, caveBossFor } from "./cave-boss";
+import { buildCave, CAVE_TILE, caveTileKey } from "./cave";
 import { Autopilot } from "./autopilot";
 import { CINDER_TRIAL_NIGHT, CYCLE_FRAMES, FIRE_FEED_RANGE, LittleFireSim, SURVIVE_NIGHTS } from "./sim";
 
@@ -224,11 +226,98 @@ describe("Cavern expedition", () => {
     return sim;
   }
 
+  it("has 15 distinct boss identities across five attack patterns", () => {
+    const roster = Array.from({ length: 15 }, (_, i) => caveBossFor(i));
+    expect(new Set(roster.map(boss => boss.name)).size).toBe(15);
+    expect(new Set(roster.map(boss => boss.color)).size).toBe(15);
+    expect(new Set(roster.map(boss => boss.move)).size).toBe(5);
+    const attack = { x: 0, y: 0, dx: 0, dy: 1, reach: 60, duration: 50, remaining: 50 };
+    expect(caveAttackHits({ ...attack, shape: "line" }, 0, 40)).toBe(true);
+    expect(caveAttackHits({ ...attack, shape: "line" }, 35, 40)).toBe(false);
+    expect(caveAttackHits({ ...attack, shape: "ring" }, 0, 0)).toBe(false);
+    expect(caveAttackHits({ ...attack, shape: "ring" }, 0, 40)).toBe(true);
+  });
+
+  it.each([0, 1, 2, 3, 4])("knocks the hero down with archetype %i’s telegraphed strike", index => {
+    const sim = openCave();
+    for (let i = 0; i < 2; i++) {
+      sim.cave!.cleared = true;
+      sim.hero.y = sim.caveRoom!.halfLength - 22;
+      expect(sim.advanceCave()).toBe(true);
+    }
+    const boss = sim.enemies[0];
+    boss.caveBoss = caveBossFor(index);
+    boss.slamCd = 0;
+    sim.hero.x = boss.x;
+    sim.hero.y = boss.y - 45;
+    sim.hero.attackCd = 200;
+    const hp = sim.hero.hp;
+    sim.step();
+    expect(boss.caveAttack?.shape).toBe(boss.caveBoss.move);
+    expect(sim.hero.hp).toBe(hp);
+    for (let i = 0; i < boss.caveBoss.windup; i++) sim.step();
+    expect(sim.hero.hp).toBeLessThan(hp);
+    expect(sim.hero.knockdownTimer).toBe(45);
+    expect(sim.performAction()).toBe(false);
+    for (let i = 0; i < 45; i++) sim.step();
+    expect(sim.hero.knockdownTimer).toBe(0);
+  });
+
+  it("connects all floor tiles, doors and dead-end pockets across seeds", () => {
+    for (let seed = 0; seed < 24; seed++) {
+      for (const room of buildCave(seed).rooms) {
+        const start = { x: 0, y: -room.halfLength + CAVE_TILE };
+        const cells = [start];
+        const visited = new Set([caveTileKey(start.x, start.y)]);
+        for (const { x, y } of cells) {
+          for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+            const key = caveTileKey(x + dx, y + dy);
+            if (!room.floor.has(key) || visited.has(key)) continue;
+            visited.add(key);
+            cells.push({ x: x + dx, y: y + dy });
+          }
+        }
+        expect(visited.size).toBe(room.floor.size);
+        expect(visited.has(caveTileKey(0, room.halfLength - CAVE_TILE))).toBe(true);
+        expect(visited.has(caveTileKey(room.pocket.x, room.pocket.y))).toBe(true);
+        expect(visited.has(caveTileKey(36, start.y))).toBe(false);
+        for (const pot of room.pots) expect(visited.has(caveTileKey(pot.x, pot.y))).toBe(true);
+      }
+    }
+  });
+
+  it("assigns a distinct dungeon style to each corner entrance", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    const styles = new Set<string>();
+    for (let index = 0; index < 4; index++) {
+      sim.startGame("range");
+      const entrance = sim.caveEntrances[index];
+      sim.caveEntrance = entrance;
+      Object.assign(sim.hero, entrance);
+      expect(sim.enterCave()).toBe(true);
+      styles.add(sim.cave!.style.name);
+      for (const room of sim.cave!.rooms) {
+        for (const prop of room.decor) {
+          for (const dx of [-9, 9]) for (const dy of [-9, 9]) {
+            expect(room.floor.has(caveTileKey(prop.x + dx, prop.y + dy))).toBe(true);
+          }
+        }
+      }
+    }
+    expect(styles.size).toBe(4);
+  });
+
   it("keeps four permanent entrances and selects one on each day", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     sim.startGame("range");
     const mouths = sim.caveEntrances;
     expect(mouths).toHaveLength(4);
+    for (const mouth of mouths) {
+      expect(sim.trees.some(tree => {
+        const approachY = Math.max(mouth.y - 28, Math.min(tree.y, mouth.y + 8));
+        return Math.hypot(tree.x - mouth.x, tree.y - approachY) < 24 + 24 * tree.scale;
+      })).toBe(false);
+    }
     const quadrants = new Set(mouths.map(mouth => `${Math.sign(mouth.x)},${Math.sign(mouth.y)}`));
     expect(quadrants.size).toBe(4);
     const opened = new Set();

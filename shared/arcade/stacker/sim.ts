@@ -11,48 +11,11 @@ import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { DEMO_LABELS, type Label } from "../pixel/kinds";
 import { mulberry32 } from "../pixel/terrain";
 import { BASE_W, PERFECT, SH } from "./sprites";
+import { type Stone, type Mover, type Debris, type StoneSpriteSpec, type StoneSpec, OVERDUE_BONUS, OVERDUE_SPEED } from "./stone-state";
+
+export { OVERDUE_SPEED, OVERDUE_BONUS, type StoneSpec, type Stone, type Mover, type Debris } from "./stone-state";
 
 export type StackerEvent = "start" | "drop" | "perfect" | "slice" | "over";
-
-/** An overdue slab slides faster, and a perfect drop pays extra. */
-export const OVERDUE_SPEED = 1.15;
-export const OVERDUE_BONUS = 2;
-
-export interface StoneSpec {
-  id: number;
-  w0: number;
-  kind: Label["kind"];
-  label: string;
-  /** Slides faster; landing it perfectly pays a bonus. */
-  overdue?: boolean;
-  seed: number;
-}
-
-export interface Stone {
-  sprite: StoneSpec;
-  sx: number;
-  w: number;
-  x: number;
-  lvl: number;
-  cut: "left" | "right" | null;
-}
-
-export interface Mover extends Stone {
-  dir: number;
-}
-
-export interface Debris {
-  sprite: StoneSpec;
-  sx: number;
-  w: number;
-  cut: "left" | "right" | null;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  a: number;
-  va: number;
-}
 
 export interface Particle {
   x: number;
@@ -436,5 +399,3 @@ export class StackerSim {
     if (this.squash > 0) this.squash--;
   }
 }
-
-type StoneSpriteSpec = StoneSpec;
