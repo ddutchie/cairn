@@ -42,6 +42,8 @@ export interface OfficeColumn {
   zone: Zone;
 }
 
+export const PLANT_MILESTONE = 10;
+
 export interface OfficeProject {
   id: string;
   name: string;
@@ -55,6 +57,8 @@ export interface OfficeProject {
   doneThisWeek: number;
   /** Cards finished ever (done columns): decor milestones, not a score. */
   doneTotal: number;
+  /** The cards currently in Done, for distinguishing completions from removals. */
+  doneIds?: string[];
 }
 
 export interface OfficeData {
@@ -62,6 +66,8 @@ export interface OfficeData {
   projects: OfficeProject[];
   /** The demo office: clicks open nothing, and the host says so. */
   demo: boolean;
+  /** Use all-time totals when completion dates are unavailable. */
+  doneTotalOnly?: boolean;
 }
 
 
@@ -160,3 +166,6 @@ export const DEMO_OFFICE: OfficeData = {
     },
   ],
 };
+
+/** Display label for an assignee whose identity stays intact in the model. */
+export const assigneeLabel = (name: string): string => officeTitle(name) || "ASSIGNEE";

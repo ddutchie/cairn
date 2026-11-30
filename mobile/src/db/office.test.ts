@@ -52,14 +52,15 @@ describe("loadOfficeData", () => {
     const p1 = office.projects.find((p) => p.id === "p1")!;
     expect(p1.cards.map((c) => c.id).sort()).toEqual(["t1", "t2"]);
     const t1 = p1.cards.find((c) => c.id === "t1")!;
-    expect(t1).toMatchObject({ zone: "backlog", assignee: "SAM", overdue: true, dueKey: "2026-11-20" });
+    expect(t1).toMatchObject({ zone: "backlog", assignee: "Sam", overdue: true, dueKey: "2026-11-20" });
     expect(p1.cards.find((c) => c.id === "t2")).toMatchObject({ zone: "doing" });
     expect(p1.notes.map((n) => n.id)).toEqual(["n1"]);
   });
 
-  it("counts a recently-touched done card for the done board", () => {
+  it("counts a recently edited done card only in the all-time total", () => {
     const { office } = loadOfficeData(new Date(NOW));
-    expect(office.projects.find((p) => p.id === "p1")!.doneThisWeek).toBe(1);
+    expect(office.doneTotalOnly).toBe(true);
+    expect(office.projects.find((p) => p.id === "p1")!.doneThisWeek).toBe(0);
     expect(office.projects.find((p) => p.id === "p1")!.doneTotal).toBe(1);
   });
 

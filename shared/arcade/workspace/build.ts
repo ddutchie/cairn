@@ -9,7 +9,7 @@ import type { Project } from "../../types/workspace";
 import { getDueDateStatus, parseIsoLocal } from "../../format/date";
 import { toDateKey } from "./week";
 import { ACCENTS } from "../pixel/arcade-data";
-import { officeTitle, zoneForColumn, type OfficeCard, type OfficeColumn, type OfficeData, type OfficeProject, type Zone } from "./data";
+import { officeTitle, PLANT_MILESTONE, zoneForColumn, type OfficeCard, type OfficeColumn, type OfficeData, type OfficeProject, type Zone } from "./data";
 
 export interface OfficeSource {
   workspaceName: string;
@@ -19,6 +19,7 @@ export interface OfficeSource {
   cards: readonly TaskCard[];
   notes: readonly Note[];
   now?: Date;
+  doneTotalOnly?: boolean;
 }
 
 const WEEK_MS = 7 * 86_400_000;
@@ -52,14 +53,14 @@ export function buildOffice(src: OfficeSource): OfficeData {
     const cards: OfficeCard[] = [];
     const order = new Map<string, number>();
     let doneThisWeek = 0;
-    let doneTotal = 0;
+    const doneIds: string[] = [];
     for (const c of src.cards) {
       if (c.projectId !== p.id || c.archivedAt) continue;
       const z = zone.get(c.columnId) ?? "backlog";
       if (z === "done") {
-        doneTotal++;
-        const at = c.completedAt ? Date.parse(c.completedAt) : NaN;
-        if (Number.isFinite(at) && now.getTime() - at < WEEK_MS) doneThisWeek++;
+        doneIds.push(c.id);
+        const age = c.completedAt ? now.getTime() - Date.parse(c.completedAt) : NaN;
+        if (age >= 0 && age < WEEK_MS) doneThisWeek++;
         continue;
       }
       const due = getDueDateStatus(c.dueDate, now.getTime());
@@ -69,7 +70,7 @@ export function buildOffice(src: OfficeSource): OfficeData {
         columnId: c.columnId,
         priority: c.priority,
         zone: z,
-        assignee: officeTitle(c.assignee ?? "") || null,
+        assignee: c.assignee?.trim() || null,
         overdue: due === "overdue",
         dueToday: due === "today",
         // The same calendar day the overdue flag compares, whether the card stores a date or a date-time.
@@ -83,11 +84,11 @@ export function buildOffice(src: OfficeSource): OfficeData {
       .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt.localeCompare(a.updatedAt))
       .map((n) => ({ id: n.id, title: officeTitle(n.title) || "UNTITLED", pinned: n.isPinned, rev: n.updatedAt }));
     const columns: OfficeColumn[] = (byProject.get(p.id) ?? []).map((c) => ({ id: c.id, name: officeTitle(c.name) || "COLUMN", zone: zone.get(c.id) ?? "backlog" }));
-    projects.push({ id: p.id, name: officeTitle(p.name) || "UNTITLED", accent: "", columns, cards, notes, doneThisWeek, doneTotal });
+    projects.push({ id: p.id, name: officeTitle(p.name) || "UNTITLED", accent: "", columns, cards, notes, doneThisWeek, doneTotal: doneIds.length, doneIds });
   }
   // Busiest rooms first; colours follow that order so a room keeps its colour while the order holds.
   projects.sort((a, b) => b.cards.length + b.notes.length - (a.cards.length + a.notes.length));
-  const shown = projects.filter((p) => p.cards.length || p.notes.length || p.doneThisWeek);
+  const shown = projects.filter((p) => p.cards.length || p.notes.length || p.doneThisWeek || p.doneTotal >= PLANT_MILESTONE || (src.doneTotalOnly && p.doneTotal > 0));
   shown.forEach((p, i) => (p.accent = ACCENTS[i % ACCENTS.length]));
-  return { workspace: officeTitle(src.workspaceName) || "WORKSPACE", projects: shown, demo: false };
+  return { workspace: officeTitle(src.workspaceName) || "WORKSPACE", projects: shown, demo: false, doneTotalOnly: src.doneTotalOnly };
 }

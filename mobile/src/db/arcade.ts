@@ -125,8 +125,7 @@ export interface OfficeLoad {
 
 /**
  * The idle office's mirror of the phone's workspace, via `buildOffice`.
- * Mobile has no `completed_at` on cards, so a done-column card counts for the
- * done board when it was touched in the last seven days (an edit also counts).
+ * Mobile uses all-time totals because it has no completion timestamps.
  */
 export function loadOfficeData(now = new Date()): OfficeLoad {
   const db = getDb();
@@ -139,9 +138,9 @@ export function loadOfficeData(now = new Date()): OfficeLoad {
   );
   const cards = db.getAllSync<{
     id: string; project_id: string; column_id: string; title: string; priority: string;
-    due_date: string | null; assignee: string | null; order: number; updated_at: string; archived_at: string | null;
+    due_date: string | null; assignee: string | null; order: number; archived_at: string | null;
   }>(
-    `SELECT id, project_id, column_id, title, priority, due_date, assignee, "order", updated_at, archived_at
+    `SELECT id, project_id, column_id, title, priority, due_date, assignee, "order", archived_at
      FROM task_cards WHERE deleted_at IS NULL`,
   );
   const notes = db.getAllSync<{ id: string; project_id: string; title: string; is_pinned: number; updated_at: string }>(
@@ -156,13 +155,14 @@ export function loadOfficeData(now = new Date()): OfficeLoad {
     cards: cards.map((c) => ({
       id: c.id, projectId: c.project_id, columnId: c.column_id, workspaceId: "", title: c.title,
       priority: c.priority, dueDate: c.due_date, assignee: c.assignee, order: c.order,
-      updatedAt: c.updated_at, archivedAt: c.archived_at, completedAt: c.updated_at,
+      archivedAt: c.archived_at,
     }) as never),
     notes: notes.map((n) => ({
       id: n.id, projectId: n.project_id, workspaceId: "", title: n.title,
       isPinned: n.is_pinned === 1, updatedAt: n.updated_at,
     }) as never),
     now,
+    doneTotalOnly: true,
   };
   const office = buildOffice(src);
   // Everything the office draws, plus the date: an older-stamped peer edit, a

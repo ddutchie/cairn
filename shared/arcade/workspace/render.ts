@@ -11,7 +11,7 @@ import { lerpHex, PRIORITY_PAL } from "../pixel/kinds";
 import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel/painter";
 import type { Model } from "../pixel/models";
 import { rgb } from "../pixel/terrain";
-import { type OfficeCard } from "./data";
+import { assigneeLabel, type OfficeCard } from "./data";
 import { CAIRN_TRAY, COL_HEAD, type Desk, type Rect } from "./layout";
 import { buildDesk, buildPerson, BIN, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, CAT, CAT_ASLEEP, CHAIR, COFFEE, COOLER, deskKey, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, PRINTER, ROBOT } from "./models";
 import { CAIRN_FALL, CAIRN_SWAY, cairnStone, planterKind, cleanerLook, CLOCK_ZOOM, lookKey, managerLook, PARTY_FRAMES, PRINT_FRAMES, type Janitor, type OfficeSim, type Robot, type Worker } from "./sim";
@@ -1195,7 +1195,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.rect(x - 1, y - 1, w + 2, h + 2, "#7d8496");
     this.rect(x, y, w, h, "#f4f6fa");
     this.text("DONE", x + 3, y + 3, "#3f7a36", 1, null);
-    this.text("THIS WEEK", x + 3, y + 11, TEXT_DIM, 1, null);
+    this.text(sim.donePeriod, x + 3, y + 11, TEXT_DIM, 1, null);
     const n = `${done}`;
     this.text(n, x + w - textWidth(n, 2) - 3, y + 3 - (popping ? Math.round(3 * Math.sin((pop / 40) * Math.PI)) : 0), popping && pop % 8 < 4 ? "#ffb347" : "#3f7a36", 2, null);
     this.text(clip(`OVERDUE ${overdue}`, Math.floor((w - 6) / 4)), x + 3, y + h - 8, overdue > 0 ? "#d9483b" : TEXT_DIM, 1, null);
@@ -1626,7 +1626,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       if (c.done) {
         const n = `${c.count}`;
         this.text(n, Math.round(c.x + c.w / 2 - textWidth(n, 3) / 2), c.y + 30, "#f4f6fa", 3, null);
-        this.textC("THIS WEEK", c.x + c.w / 2, c.y + 50, "#e8ecf4", 1, null);
+        this.textC(sim.donePeriod, c.x + c.w / 2, c.y + 50, "#e8ecf4", 1, null);
         continue;
       }
       for (const s of c.stickies) this.drawSticky(s.x, s.y, s.w, s.h, s.card);
@@ -1646,7 +1646,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.rect(x, y + h - 1 - lift, w, 1, INK, 0.12);
     const pin = c.overdue ? "#ff3b30" : c.dueToday ? "#ffb347" : pal.h;
     this.rect(x + Math.floor(w / 2), y - 1 - lift, 2, 2, pin);
-    const initials = c.assignee ? c.assignee.split(" ").map((s) => s[0]).join("").slice(0, 2) : "";
+    const initials = c.assignee ? assigneeLabel(c.assignee).split(" ").map((s) => s[0]).join("").slice(0, 2) : "";
     const room = Math.floor((w - 6 - (initials ? textWidth(initials) + 5 : 0)) / 4);
     this.text(clip(c.title, Math.max(1, room)), x + 4, y + 4 - lift, INK, 1, null);
     if (initials) {
@@ -1703,7 +1703,7 @@ export class OfficeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.bevelPanel(r, { bg: "#f4f1e8", border: INK });
     const shirt = b.worker.look.shirt;
     this.rect(r.x + 3, r.y + 3, 4, 4, shirt);
-    this.text(b.worker.holder, r.x + 9, r.y + 3, INK, 1, null);
+    this.text(assigneeLabel(b.worker.holder), r.x + 9, r.y + 3, INK, 1, null);
     for (const l of b.lines) {
       this.rect(l.rect.x + 2, l.rect.y + 3, 2, 2, "#5b8dd6");
       this.text(l.title, l.rect.x + 7, l.rect.y + 1, INK, 1, null);

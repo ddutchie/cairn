@@ -76,13 +76,17 @@ export function diffOffice(prev: OfficeData, next: OfficeData): OfficeChange[] {
     const nextNotes = new Set(p.notes.map((n) => n.id));
     for (const n of was.notes) if (!nextNotes.has(n.id)) out.push({ k: "note.removed", project: p.id, id: n.id });
   }
-  // Cards that left a project's open cards: finished (the week's done count rose) or deleted.
+  // A sync refresh can move a card to Done in a different project.
+  const doneIds = new Set(next.projects.flatMap((p) => p.doneIds ?? []));
   for (const was of prev.projects) {
     const now = next.projects.find((p) => p.id === was.id);
     if (!now) continue;
     const gone = was.cards.filter((c) => !nextCards.has(c.id));
     let finished = Math.max(0, now.doneThisWeek - was.doneThisWeek);
-    for (const c of gone) out.push(finished-- > 0 ? { k: "task.done", project: was.id, id: c.id } : { k: "task.removed", project: was.id, id: c.id });
+    for (const c of gone) {
+      const completed = doneIds.has(c.id) || (now.doneIds === undefined && finished-- > 0);
+      out.push({ k: completed ? "task.done" : "task.removed", project: was.id, id: c.id });
+    }
   }
   return out;
 }

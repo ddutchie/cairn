@@ -205,7 +205,8 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   const right = w - 16;
   // Desks stand between the back wall's props and the front strip.
   const deskTop = floorTop + BACK_GAP;
-  const room = h - FRONT_STRIP - deskTop;
+  const frontStrip = Math.min(FRONT_STRIP, h - deskTop - deskHeight(1));
+  const room = h - frontStrip - deskTop;
   // Bigger desks when the workspace is small enough to fit them.
   const fit = (z: number) => {
     const k = z / 2;
@@ -214,7 +215,7 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
     return { z, k, maxCols, maxRows, per: maxCols * maxRows };
   };
   const big = fit(3);
-  const g = projects.length <= big.per ? big : fit(2);
+  const g = room >= deskHeight(big.k) && projects.length <= big.per ? big : fit(2);
   const { k, maxCols, maxRows } = g;
   const perPage = g.per;
   const pageCount = Math.max(1, Math.ceil(projects.length / perPage));
@@ -232,7 +233,7 @@ export function layoutFloor(projects: readonly OfficeProject[], w: number, h: nu
   const lounge = spare >= 56;
   const y0 = deskTop + Math.max(0, Math.floor(spare * (lounge ? 0.2 : 0.5)));
   const rugY = y0 + rows * stepY + 6;
-  const rugH = Math.min(70, h - FRONT_STRIP - rugY - 4);
+  const rugH = Math.min(70, h - frontStrip - rugY - 4);
   const rugW = Math.min(160, w - 64);
   const rug = lounge && rugH >= 30 ? { x: Math.floor((w - rugW) / 2), y: rugY, w: rugW, h: rugH } : null;
   const crew = staff(projects);
@@ -477,7 +478,7 @@ const COL_GAP = 5;
 export const NOTE_ROW_H = 11;
 const NOTE_COL_W = 128;
 
-export function layoutDesk(p: OfficeProject, area: Rect, notesPage: number): DeskView {
+export function layoutDesk(p: OfficeProject, area: Rect, notesPage: number, doneCount = p.doneThisWeek): DeskView {
   // Board: one column per board column (done columns show the week's count, not cards).
   const cols = p.columns.length ? p.columns : [{ id: "", name: "OPEN", zone: "backlog" as const }];
   const minW = 44;
@@ -495,7 +496,7 @@ export function layoutDesk(p: OfficeProject, area: Rect, notesPage: number): Des
       w: cw,
       h: area.h,
       name: c.name,
-      count: done ? p.doneThisWeek : cards.length,
+      count: done ? doneCount : cards.length,
       done,
       stickies: cards.slice(0, shown).map((card, k) => ({ card, x: x + 3, y: area.y + COL_HEAD + 3 + k * (STICKY_H + 2), w: cw - 6, h: STICKY_H })),
       more: cards.length - shown,

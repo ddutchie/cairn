@@ -8,7 +8,7 @@ import { buildOffice } from "@cairn/shared/arcade/workspace/build";
 import { CONTRACTOR, DEMO_OFFICE, zoneForColumn, type OfficeCard, type OfficeData, type OfficeProject } from "@cairn/shared/arcade/workspace/data";
 import { BACK_GAP, DESK_DOWN, DESK_UP, FRONT_STRIP, inRect, layoutDesk, layoutFloor, pileHeight, TAG_H, WALL_H, routeFree, staff } from "@cairn/shared/arcade/workspace/layout";
 import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
-import { CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
+import { AGENT_WINDOW, CAIRN_BASE, CAIRN_FALL, CAIRN_MAX, CAIRN_SWAY, castLooks, daylightAt, isRainyAt, lookFor, MANAGER_PEEK, MANAGER_STIR, OfficeSim, PARTY_FRAMES, planterKind, ROBOT_SHOOT, ROBOT_WORK, SAY_MAX_PX, sayDuration, seasonAt } from "@cairn/shared/arcade/workspace/sim";
 import { burstLabel, diffOffice, FLURRY, groupChanges } from "@cairn/shared/arcade/workspace/events";
 import { bucketWeek, dayShort, toDateKey, weekDates, withDemoDates } from "@cairn/shared/arcade/workspace/week";
 import { buildPerson, CAIRN_STONE_MODELS, CARRY_BROOM, CARRY_CAN, CARRY_MUG, CARRY_PAPER, CARRY_STONE, PLANTER_BONSAI, PLANTER_BUSH, PLANTER_TALL, ROBOT } from "@cairn/shared/arcade/workspace/models";
@@ -97,7 +97,25 @@ describe("building the office from the workspace", () => {
     const by = Object.fromEntries(o.projects[0].cards.map((c) => [c.id, c]));
     expect(by.a.overdue).toBe(true);
     expect(by.c.dueToday).toBe(true);
-    expect(by.c.assignee).toBe("SAM");
+    expect(by.c.assignee).toBe("Sam");
+  });
+
+  it("keeps completed-only milestone desks and excludes future completions from the week", () => {
+    const old = Array.from({ length: 10 }, (_, i) => tc(`old-${i}`, "done", { completedAt: "2026-10-01T10:00:00Z" }));
+    const future = tc("future", "done", { completedAt: "2026-12-01T10:00:00Z" });
+    const data = buildOffice({ workspaceName: "Work", workspaceId: "ws", projects, columns, cards: [...old, future], notes: [], now: NOW });
+    expect(data.projects[0]).toMatchObject({ id: "p1", doneTotal: 11, doneThisWeek: 0 });
+    expect(make(data).decor.has("plant:p1")).toBe(true);
+  });
+
+  it("keeps people with the same clipped name distinct", () => {
+    const first = "ABCDEFGHIJKLMNOPQRSTUVWXYZ12 Alice";
+    const second = "ABCDEFGHIJKLMNOPQRSTUVWXYZ12 Bob";
+    const data = buildOffice({ workspaceName: "Work", workspaceId: "ws", projects, columns, cards: [
+      tc("a", "doing", { assignee: first }),
+      tc("b", "doing", { assignee: second }),
+    ], notes: [], now: NOW });
+    expect(staff(data.projects)[0]).toEqual({ holder: first, visitor: second });
   });
 
   it("keeps live, titled notes only", () => {
@@ -140,6 +158,12 @@ describe("the floor plan", () => {
         }
       }
     }
+  });
+
+  it("uses a compact desk where a large model would overlap the front props", () => {
+    const floor = layoutFloor([project("a", [])], 160, 150, 0);
+    expect(floor.zoom).toBe(2);
+    expect(floor.desks[0].cy + DESK_DOWN + TAG_H).toBeLessThan(floor.coffee.y);
   });
 
   it("grows the piles with the counts, capped", () => {
@@ -476,6 +500,23 @@ describe("what changed", () => {
     s.setData(big);
     expect(s.fx.length).toBeLessThanOrEqual(24);
     expect(s.fresh.size).toBeLessThanOrEqual(FLURRY);
+  });
+
+  it("distinguishes a task completed in another project from a deletion in the same refresh", () => {
+    const before = office([project("a", [card("moved", "doing"), card("deleted", "doing")]), project("b", [])]);
+    const after = office([{ ...project("a", []), doneIds: [] }, { ...project("b", []), doneIds: ["moved"], doneTotal: 1 }]);
+    expect(diffOffice(before, after)).toEqual([
+      { k: "task.done", project: "a", id: "moved" },
+      { k: "task.removed", project: "a", id: "deleted" },
+    ]);
+  });
+
+  it("does not celebrate a column emptied by deletion during a separate move", () => {
+    const before = office([project("a", [card("delete", "review"), card("stay", "doing"), card("move", "doing")])]);
+    const s = make(before);
+    const after = office([project("a", [card("stay", "doing"), card("move", "backlog")])]);
+    s.setData(after);
+    expect(s.party).toBeNull();
   });
 
   it("pops the done board when a card is finished", () => {
@@ -919,6 +960,15 @@ describe("idle polish", () => {
     expect(s.floor.plants).toHaveLength(2);
   });
 
+  it("shows demo planters without marking the workspace decor dirty", () => {
+    const s = make(office([]));
+    expect(s.floor.plants.length).toBeGreaterThan(1);
+    expect([...s.decor]).toEqual([]);
+    expect(s.decorDirty).toBe(false);
+    s.setDecor(["plant:demo-app", "plant:real"]);
+    expect([...s.decor]).toEqual(["plant:real"]);
+  });
+
   it("caps the milestone plants at six extra", () => {
     const ps = Array.from({ length: 10 }, (_, i) => project(`p${i}`, []));
     for (const p of ps) p.doneTotal = 30;
@@ -1147,28 +1197,33 @@ describe("review fixes", () => {
     const o = source([{ title: "日本", assignee: "日本" }]);
     expect(o.workspace).toBe("WORKSPACE");
     expect(o.projects[0].columns[0].name).toBe("COLUMN");
-    expect(o.projects[0].cards[0]).toMatchObject({ title: "UNTITLED", assignee: null });
+    expect(o.projects[0].cards[0]).toMatchObject({ title: "UNTITLED", assignee: "日本" });
   });
 
   it("stops crediting the agent once its window has passed", () => {
     const before = office([project("a", [card("x", "doing")])]);
     const s = make(before);
     s.agentIntent({ type: "task", id: "x" });
-    for (let i = 0; i < 400; i++) s.step();
+    s.setData(office([project("a", [card("x", "doing", null, { title: "RENAMED BY AGENT" })])]));
+    expect(s.fx.some((f) => f.agent)).toBe(true);
+
+    for (let i = 0; i <= AGENT_WINDOW; i++) s.step();
+    const existing = new Set(s.fx);
     s.setData(office([project("a", [card("x", "doing", null, { title: "RENAMED BY HAND" })])]));
-    expect(s.fx.length).toBeGreaterThan(0);
-    expect(s.fx.every((f) => !f.agent)).toBe(true);
+    const added = s.fx.filter((f) => !existing.has(f));
+    expect(added.length).toBeGreaterThan(0);
+    expect(added.every((f) => !f.agent)).toBe(true);
   });
 
   it("returns to the page holding the desk you left, when the last page isn't full", () => {
-    const ps = Array.from({ length: 9 }, (_, i) => project(`p${i}`, []));
-    const s = make(office(ps), 240, 240);
-    const { perPage, pageCount } = s.floor;
-    expect(pageCount).toBeGreaterThan(1);
-    const last = perPage - 1;
-    s.setFocus(last);
+    const ps = Array.from({ length: 4 }, (_, i) => project(`p${i}`, []));
+    const s = make(office(ps), 260, 240);
+    expect(s.floor).toMatchObject({ perPage: 3, pageCount: 2, page: 0 });
+    expect(s.floor.desks.map((d) => d.index)).toEqual([0, 1, 2]);
+    s.setFocus(2);
     s.setFocus(null);
-    expect(s.floor.desks.map((d) => d.index)).toContain(last);
+    expect(s.floor.page).toBe(0);
+    expect(s.floor.desks.map((d) => d.index)).toContain(2);
   });
 });
 
@@ -1293,6 +1348,16 @@ describe("office life", () => {
     expect(s.boardPanel).toBeNull();
   });
 
+  it("closes the done-board panel when switching to the week wall by keyboard", () => {
+    const s = sim();
+    const board = s.floor.doneBoard;
+    tap(s, board.x + 4, board.y + 4);
+    expect(s.boardPanel).not.toBeNull();
+    s.setKey("KeyC", true);
+    expect(s.week).toBe(true);
+    expect(s.boardPanel).toBeNull();
+  });
+
   it("prints a new note and carries it to its desk", () => {
     const s = sim();
     const next = crew();
@@ -1302,8 +1367,16 @@ describe("office life", () => {
     expect(s.printing?.project).toBe("b");
     run(s, 60);
     expect([...s.workers.values()].some((w) => w.errand?.k === "print")).toBe(true);
-    run(s, 4000, () => [...s.workers.values()].some((w) => w.errand?.k === "deliver"));
-    expect([...s.workers.values()].some((w) => w.errand?.k === "deliver")).toBe(true);
+    const carrier = [...s.workers.values()].find((w) => w.errand?.k === "print")!;
+    run(s, 4000, () => carrier.errand?.k === "deliver");
+    expect(carrier.errand).toEqual({ k: "deliver", project: "b" });
+    const desk = s.floor.desks.find((d) => d.project.id === "b")!;
+    expect(carrier.dest).toEqual(desk.side);
+
+    run(s, 4000, () => carrier.errand === null);
+    expect(carrier.errand).toBeNull();
+    expect(carrier.x).toBeCloseTo(desk.side.x);
+    expect(carrier.y).toBeCloseTo(desk.side.y);
   });
 
   it("celebrates a cleared column with hops and confetti", () => {

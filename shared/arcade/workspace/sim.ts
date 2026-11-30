@@ -16,7 +16,7 @@ import { ParticleBatch } from "../pixel/particles";
 import { mulberry32 } from "../pixel/terrain";
 import { fnv1a } from "../pixel/sim-kit";
 import { tickerDuration } from "../pixel/ui";
-import { CONTRACTOR, DEMO_OFFICE, type OfficeData, type OfficeProject } from "./data";
+import { CONTRACTOR, DEMO_OFFICE, assigneeLabel, PLANT_MILESTONE, type OfficeData, type OfficeProject } from "./data";
 import { burstLabel, diffOffice, FLURRY, groupChanges, type Burst, type OfficeChange } from "./events";
 import { CAIRN_TRAY, inRect, layoutDesk, layoutFloor, layoutWeek, routeFree, type Desk, type DeskTab, type DeskView, type FloorLayout, type Pt, type Rect, type Ref, type SpotKind, type WeekView } from "./layout";
 import { bucketWeek, toDateKey, weekDates, withDemoDates, type WeekDay } from "./week";
@@ -296,10 +296,11 @@ const HEADER = 13;
 const FX_CAP = 24;
 const FRESH_FRAMES = 150;
 /** Done cards that earn a project its plant (kept once unlocked). */
-export const PLANT_MILESTONE = 10;
+export { PLANT_MILESTONE } from "./data";
 /** Extra plants on the floor, at most (two corners are always there). */
 const MAX_EXTRA_PLANTS = 6;
 const plantId = (projectId: string) => `plant:${projectId}`;
+const DEMO_PLANTS = DEMO_OFFICE.projects.filter((p) => p.doneTotal >= PLANT_MILESTONE).map((p) => plantId(p.id));
 
 /** Flight time and arc height for a throw of `dist` pixels. */
 const flightFor = (dist: number) => ({
@@ -578,7 +579,7 @@ export class OfficeSim {
     this.batch = new ParticleBatch(mulberry32((spec.seed ?? 7) ^ 0x9e3779b9), 96);
     this.clock = spec.clock ?? (() => new Date());
     this.weekAnchor = this.clock();
-    this.decor = new Set(spec.decor ?? []);
+    this.decor = new Set((spec.decor ?? []).filter((id) => !DEMO_PLANTS.includes(id)));
     if (spec.best && spec.best > this.cairn.best) this.cairn.best = Math.floor(spec.best);
     this.best = this.cairn.best;
     this.tickClock();
@@ -609,7 +610,15 @@ export class OfficeSim {
   get boardStats(): { done: number; overdue: number } {
     let overdue = 0;
     for (const p of this.projects) for (const c of p.cards) if (c.overdue) overdue++;
-    return { done: this.projects.reduce((s, p) => s + p.doneThisWeek, 0), overdue };
+    return { done: this.projects.reduce((s, p) => s + this.doneCount(p), 0), overdue };
+  }
+
+  get donePeriod(): string {
+    return this.data.doneTotalOnly ? "ALL TIME" : "THIS WEEK";
+  }
+
+  private doneCount(p: OfficeProject): number {
+    return this.data.doneTotalOnly ? p.doneTotal : p.doneThisWeek;
   }
 
   /** The overlay's frame, in screen coords (null when closed). Up to 220 px wide. */
@@ -663,7 +672,7 @@ export class OfficeSim {
 
   /** Replace the unlocked decor (host load / workspace switch) and re-lay the floor. */
   setDecor(ids: string[]): void {
-    this.decor = new Set(ids);
+    this.decor = new Set(ids.filter((id) => !DEMO_PLANTS.includes(id)));
     this.decorDirty = false;
     this.layout();
   }
@@ -712,6 +721,7 @@ export class OfficeSim {
     if (was) {
       const i = this.projects.findIndex((p) => p.id === was);
       this.focus = i >= 0 ? i : null;
+      this.lastFocus = this.focus;
       this.state = this.focus === null ? "floor" : "desk";
     }
     this.bubble = null;
@@ -729,15 +739,14 @@ export class OfficeSim {
 
   /** A project whose open column just emptied through work finished or moved on (not deletions). */
   private emptiedColumn(prev: OfficeData): string | null {
-    const worked = new Set(this.lastChanges.filter((c) => c.k === "task.done" || c.k === "task.moved").map((c) => c.project));
+    const worked = new Set(this.lastChanges.filter((c) => c.k === "task.done" || c.k === "task.moved").map((c) => c.id));
     for (const p of this.projects) {
-      if (!worked.has(p.id)) continue;
       const was = prev.projects.find((q) => q.id === p.id);
       if (!was) continue;
       for (const col of p.columns) {
         if (col.zone === "done") continue;
-        const before = was.cards.filter((c) => c.columnId === col.id).length;
-        if (before > 0 && !p.cards.some((c) => c.columnId === col.id)) return p.id;
+        const before = was.cards.filter((c) => c.columnId === col.id);
+        if (before.some((c) => worked.has(c.id)) && !p.cards.some((c) => c.columnId === col.id)) return p.id;
       }
     }
     return null;
@@ -862,10 +871,15 @@ export class OfficeSim {
   layout(): void {
     const a = this.area;
     const extra = this.syncDecor();
+    const previousWindows = this.floor?.windows;
     this.floor = layoutFloor(this.projects, a.w, a.h, this.page, extra);
+    const windows = this.floor.windows;
+    if (previousWindows && (previousWindows.length !== windows.length || previousWindows.some((w, i) => w.x !== windows[i].x || w.w !== windows[i].w))) {
+      this.blinds.clear();
+    }
     this.page = this.floor.page;
     const p = this.focused;
-    this.view = p ? layoutDesk(p, this.deskArea, this.notesPage) : null;
+    this.view = p ? layoutDesk(p, this.deskArea, this.notesPage, this.doneCount(p)) : null;
     if (this.view) this.notesPage = this.view.notesPage;
     this.syncWorkers();
     this.syncRobot();
@@ -917,6 +931,7 @@ export class OfficeSim {
   setWeek(on: boolean): void {
     if (this.focus !== null) return;
     this.week = on;
+    this.boardPanel = null;
     if (on) {
       this.weekAnchor = this.clock();
       this.weekDayOffset = Math.max(0, Math.min(4, this.weekAnchor.getDay() - 1));
@@ -1142,6 +1157,7 @@ export class OfficeSim {
   /** Mint plants for projects past the done milestone; returns the floor's extra plant count. */
   private syncDecor(): number {
     this.unlocked = [];
+    if (this.data.demo) return Math.min(MAX_EXTRA_PLANTS, DEMO_PLANTS.length);
     for (const p of this.projects) {
       if (p.doneTotal >= PLANT_MILESTONE && !this.decor.has(plantId(p.id))) {
         this.decor.add(plantId(p.id));
@@ -1445,7 +1461,8 @@ export class OfficeSim {
   /** Planter `i`'s name: the corner one is the office's, the rest are projects' milestones. */
   plantLabel(i: number): string {
     if (i === 0) return "OFFICE PLANT";
-    const id = [...this.decor][i - 1];
+    const ids = this.data.demo ? DEMO_PLANTS : [...this.decor];
+    const id = ids[i - 1];
     const p = id ? this.projects.find((q) => plantId(q.id) === id) : undefined;
     return p ? `${p.name} · ${p.doneTotal} DONE` : "A FINISHED PROJECT";
   }
@@ -1575,7 +1592,7 @@ export class OfficeSim {
   /** The cairn is swaying from its last stone, or its stones are still on the floor. */
   get cairnBusy(): boolean {
     const c = this.cairn;
-    return this.t - c.swayAt < CAIRN_SWAY || this.t - c.fallAt < CAIRN_FALL;
+    return c.falls || this.t - c.swayAt < CAIRN_SWAY || this.t - c.fallAt < CAIRN_FALL;
   }
 
   /** Swaying toward a fall right now. */
@@ -1747,13 +1764,13 @@ export class OfficeSim {
     const a = this.area;
     const F = this.floor;
     const rows = this.projects
-      .map((p, index) => ({ p, index }))
-      .filter((r) => r.p.doneThisWeek > 0)
-      .sort((x, y) => y.p.doneThisWeek - x.p.doneThisWeek || x.index - y.index)
+      .map((p, index) => ({ p, index, n: this.doneCount(p) }))
+      .filter((r) => r.n > 0)
+      .sort((x, y) => y.n - x.n || x.index - y.index)
       .slice(0, 8);
-    const title = `DONE THIS WEEK · ${this.boardStats.done}`;
+    const title = `DONE ${this.donePeriod} · ${this.boardStats.done}`;
     const names = rows.map((r) => clip(r.p.name, 16));
-    const width = Math.min(a.w - 8, Math.max(textWidth(title) + 8, textWidth("NOTHING YET") + 8, ...rows.map((r, i) => textWidth(names[i]) + textWidth(`${r.p.doneThisWeek}`) + 22)));
+    const width = Math.min(a.w - 8, Math.max(textWidth(title) + 8, textWidth("NOTHING YET") + 8, ...rows.map((r, i) => textWidth(names[i]) + textWidth(`${r.n}`) + 22)));
     const height = 12 + Math.max(1, rows.length) * 9 + 3;
     const cx = this.sx(F.doneBoard.x + F.doneBoard.w / 2);
     const x = Math.round(Math.max(a.x + 2, Math.min(a.x + a.w - width - 2, cx - width / 2)));
@@ -1761,7 +1778,7 @@ export class OfficeSim {
     this.boardPanel = {
       rect: { x, y, w: width, h: height },
       title,
-      rows: rows.map((r, i) => ({ index: r.index, name: names[i], n: r.p.doneThisWeek, accent: r.p.accent, rect: { x: x + 2, y: y + 12 + i * 9, w: width - 4, h: 9 } })),
+      rows: rows.map((r, i) => ({ index: r.index, name: names[i], n: r.n, accent: r.p.accent, rect: { x: x + 2, y: y + 12 + i * 9, w: width - 4, h: 9 } })),
     };
   }
 
@@ -2666,7 +2683,7 @@ export class OfficeSim {
         if (!s) continue;
         const card = s.card;
         const bits = [card.title];
-        if (card.assignee) bits.push(card.assignee);
+        if (card.assignee) bits.push(assigneeLabel(card.assignee));
         if (card.overdue) bits.push("OVERDUE");
         else if (card.dueToday) bits.push("DUE TODAY");
         if (card.priority === "urgent" || card.priority === "high") bits.push(card.priority.toUpperCase());
@@ -2977,7 +2994,7 @@ export class OfficeSim {
       }
       case "worker": {
         const mine = this.cardsOf(h.worker.holder, h.worker.desk);
-        const who = h.worker.holder === CONTRACTOR ? "UNASSIGNED WORK" : h.worker.holder;
+        const who = h.worker.holder === CONTRACTOR ? "UNASSIGNED WORK" : assigneeLabel(h.worker.holder);
         const p = this.projects[h.worker.desk];
         if (h.worker.late && p) return { text: `${who} · WORKING LATE · ${p.cards.filter((c) => c.overdue).length} OVERDUE AT ${p.name}`, rect: null };
         const where = p?.name ?? "";
