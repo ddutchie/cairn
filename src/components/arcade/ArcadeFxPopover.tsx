@@ -2,13 +2,13 @@
 
 /**
  * Visual effects switches for the 3D arcade games, beside the mute button:
- * vignette level, bloom, film grain and weather. Saved per device and
+ * vignette level, bloom, film grain, weather and the two sound volumes. Saved per device and
  * applied to the running game at once (renderers read `arcadeFx()` each frame).
  */
 
 import { useState } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, parseArcadeFx, setArcadeFx, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, parseArcadeFx, setArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -39,6 +39,8 @@ const CRISP: { value: CrispLevel; label: string }[] = [
   { value: 2, label: "2×" },
   { value: 4, label: "4×" },
 ];
+
+const VOLUME: { value: VolumeLevel; label: string }[] = VOLUME_LEVELS.map(([value, label]) => ({ value, label }));
 
 const DEBUG3D: { value: Debug3dView; label: string }[] = [
   { value: "off", label: "Final" },
@@ -87,6 +89,15 @@ export function ArcadeFxPopover() {
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">Vignette</span>
             <SegmentedControl ariaLabel="Vignette" size="sm" options={VIGNETTE} value={fx.vignette} onChange={(v) => update({ vignette: v })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-[var(--text-primary)]">Effects volume</span>
+            <SegmentedControl ariaLabel="Effects volume" size="sm" options={VOLUME} value={fx.sfxVolume} onChange={(v) => update({ sfxVolume: v })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-[var(--text-primary)]">Background volume</span>
+            <SegmentedControl ariaLabel="Background volume" size="sm" options={VOLUME} value={fx.ambienceVolume} onChange={(v) => update({ ambienceVolume: v })} />
+            <span className="text-2xs text-[var(--text-tertiary)]">Fire, wind, water, night and cave sounds</span>
           </div>
           {row("Bloom", "bloom", "Glow around fires, lamps and crystals")}
           {row("Film grain", "grain", "Faint moving speckle")}

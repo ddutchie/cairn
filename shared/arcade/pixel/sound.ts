@@ -1,21 +1,12 @@
 import type { AcousticReflection } from "./acoustics";
+import { RATE, renderPcm, type Tone } from "./synth";
+
+export { RATE, type Tone };
 
 /**
  * The arcade's sound effects as data: a few synthesised notes per game event.
  * No audio files, and no player here — each host turns the notes into sound.
  */
-
-export interface Tone {
-  wave: "square" | "triangle" | "sawtooth" | "noise";
-  /** Frequency in Hz, and where it slides to by the end. */
-  f: number;
-  to?: number;
-  /** Seconds from the start of the effect, and length. */
-  at: number;
-  d: number;
-  /** Peak volume, 0 to 1. */
-  v: number;
-}
 
 const MELODIC_EVENTS = new Set([
   "page", "select", "start", "win", "clear", "over", "miss", "error", "carried",
@@ -28,6 +19,59 @@ const MELODIC_EVENTS = new Set([
 export function pitchJitterFor(event: string, rand = Math.random): number {
   if (MELODIC_EVENTS.has(event) || !SOUNDS[event]) return 1;
   return 0.95 + rand() * 0.1;
+}
+
+/** True for effects heard over and over (steps, hits, impacts): they get several takes and pitch scatter. */
+export function isTactile(event: string): boolean {
+  return !MELODIC_EVENTS.has(event) && !!SOUNDS[event];
+}
+
+/** How many takes a tactile effect has; the host picks one at random each time. */
+export const TAKES = 3;
+
+function hashString(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/**
+ * A slightly different performance of the same effect: each note a touch
+ * sharper or flatter, longer or shorter, louder or softer. Deterministic, so
+ * a take renders the same file every time. Take 0 is the effect as written.
+ */
+export function humanize(tones: Tone[], take: number, salt: string): Tone[] {
+  if (take === 0) return tones;
+  let h = hashString(`${salt}#${take}`) || 1;
+  const r = () => {
+    h ^= h << 13; h ^= h >>> 17; h ^= h << 5;
+    return ((h >>> 0) / 4294967296) * 2 - 1;
+  };
+  return tones.map((t) => {
+    const pitch = 1 + r() * 0.06;
+    const d = t.d * (1 + r() * 0.1);
+    return {
+      ...t,
+      f: t.f * pitch,
+      ...(t.to ? { to: t.to * (pitch + r() * 0.05) } : {}),
+      ...(t.cut ? { cut: t.cut * (1 + r() * 0.12) } : {}),
+      d: Math.min(d, 1 - t.at),
+      v: Math.min(0.5, t.v * (1 + r() * 0.12)),
+    };
+  });
+}
+
+const takeCache = new Map<string, Tone[][]>();
+
+/** Every take of an effect (one for melodic cues, `TAKES` for tactile ones, or a hand-written set). Empty when silent. */
+export function soundTakes(event: string): Tone[][] {
+  const hit = takeCache.get(event);
+  if (hit) return hit;
+  const written = WRITTEN_TAKES[event];
+  const base = SOUNDS[event];
+  const takes = written ?? (!base ? [] : isTactile(event) ? Array.from({ length: TAKES }, (_, i) => humanize(base, i, event)) : [base]);
+  takeCache.set(event, takes);
+  return takes;
 }
 
 const tone = (wave: Tone["wave"], f: number, d: number, v: number, at = 0, to?: number): Tone => ({ wave, f, d, v, at, ...(to ? { to } : {}) });
@@ -97,7 +141,7 @@ const LITTLE_FIRE_CUES = {
   "foe-spit-splash": [tone("noise", 2400, 0.23, 0.41, 0, 330), tone("triangle", 175, 0.13, 0.2, 0, 57)],
   "foe-ward": [tone("triangle", 365, 0.34, 0.25, 0, 605), tone("triangle", 543, 0.3, 0.16, 0.075, 444)],
   "foe-titan-tell": [tone("triangle", 87, 0.48, 0.4, 0, 54), tone("noise", 310, 0.33, 0.34, 0.08, 135)],
-  "foe-titan-slam": [tone("triangle", 124, 0.32, 0.52, 0, 45), tone("noise", 1600, 0.38, 0.5, 0, 180)],
+  "foe-titan-slam": [tone("triangle", 124, 0.32, 0.5, 0, 45), tone("noise", 1600, 0.38, 0.5, 0, 180)],
   "foe-melee-tell": [tone("noise", 310, 0.15, 0.24, 0, 700)],
   "foe-melee-strike": [tone("noise", 1000, 0.12, 0.26, 0, 180)],
 };
@@ -118,6 +162,9 @@ export function cuePriority(event: string): number {
 }
 
 const FIRE_IMPACT = [tone("noise", 1300, 0.12, 0.28, 0, 220), tone("triangle", 155, 0.12, 0.29, 0, 70)];
+
+/** Effects with hand-written takes instead of humanized copies (each still listed in `SOUNDS` as take 0). */
+const WRITTEN_TAKES: Record<string, Tone[][]> = {};
 
 /** Event name (as a sim reports it) to effect. Anything not listed is silent. */
 export const SOUNDS: Record<string, Tone[]> = {
@@ -357,43 +404,9 @@ export const HAPTICS: Record<string, HapticKind> = {
   repair: "impactMedium",
 };
 
-/** Sample rate of every rendered sound (effects and ambience loops). */
-export const RATE = 22050;
-
 /** An effect as a 16-bit mono WAV file, for hosts that play files rather than synthesise live. */
 export function renderWav(tones: Tone[], gain = 0.8): Uint8Array {
   return pcmWav(renderPcm(tones, gain));
-}
-
-function renderPcm(tones: Tone[], gain: number): Float32Array {
-  const length = Math.max(1, Math.ceil(Math.max(...tones.map((t) => t.at + t.d)) * RATE));
-  const mix = new Float32Array(length);
-  // A fixed noise sequence, so an effect is the same file every time.
-  let seed = 1;
-  const noise = (): number => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed / 2147483647) * 2 - 1;
-  };
-  for (const t of tones) {
-    const from = Math.floor(t.at * RATE), n = Math.floor(t.d * RATE);
-    let phase = 0, low = 0;
-    for (let i = 0; i < n && from + i < length; i++) {
-      const p = i / n;
-      // Frequency and volume slide exponentially, as the live synth does.
-      const f = t.to ? t.f * Math.pow(t.to / t.f, p) : t.f;
-      const vol = t.v * Math.pow(0.001 / t.v, p);
-      let s: number;
-      if (t.wave === "noise") {
-        low += (noise() - low) * Math.min(1, (2 * Math.PI * f) / RATE);
-        s = low;
-      } else {
-        phase = (phase + f / RATE) % 1;
-        s = t.wave === "square" ? (phase < 0.5 ? 1 : -1) : t.wave === "sawtooth" ? phase * 2 - 1 : 1 - 4 * Math.abs(phase - 0.5);
-      }
-      mix[from + i] += s * vol * gain;
-    }
-  }
-  return mix;
 }
 
 /** Stereo WAV for hosts that don't provide a pan control on the native player. */

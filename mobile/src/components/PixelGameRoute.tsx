@@ -4,7 +4,7 @@ import { Stack, useRouter } from "expo-router";
 import { ICON_APPEARANCE, ICON_CLOSE, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { loadArcadeFx, saveArcadeFx } from "@/games/pixel/arcade-fx";
-import type { ArcadeFx, CrispLevel, Debug3dView, QualityTier, VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
@@ -76,6 +76,20 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               {CRISP.map(([c, label]) => (
                 <Stack.Toolbar.MenuAction key={c} isOn={fx.crisp === c} onPress={() => updateFx({ crisp: c })}>
                   {`Crisp: ${label}`}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+            <Stack.Toolbar.Menu inline title="Effects volume">
+              {VOLUME_LEVELS.map(([v, label]) => (
+                <Stack.Toolbar.MenuAction key={v} isOn={fx.sfxVolume === v} onPress={() => updateFx({ sfxVolume: v })}>
+                  {`Effects: ${label}`}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+            <Stack.Toolbar.Menu inline title="Background volume">
+              {VOLUME_LEVELS.map(([v, label]) => (
+                <Stack.Toolbar.MenuAction key={v} isOn={fx.ambienceVolume === v} onPress={() => updateFx({ ambienceVolume: v })}>
+                  {`Background: ${label}`}
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>

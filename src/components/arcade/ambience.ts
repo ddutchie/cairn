@@ -2,7 +2,7 @@
 
 import { AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import { RATE } from "@cairn/shared/arcade/pixel/sound";
-import { context, isMuted } from "./sound";
+import { ambienceBus, context, isMuted } from "./sound";
 
 let buffers: Map<AmbienceLayer, AudioBuffer> | null = null;
 
@@ -45,14 +45,16 @@ export class AmbiencePlayer {
         const gain = ac.createGain();
         gain.gain.value = 0;
         const pan = typeof ac.createStereoPanner === "function" ? ac.createStereoPanner() : undefined;
+        const bus = ambienceBus() ?? ac.destination;
         src.connect(gain);
-        if (pan) gain.connect(pan).connect(ac.destination);
-        else gain.connect(ac.destination);
+        if (pan) gain.connect(pan).connect(bus);
+        else gain.connect(bus);
         // Stagger the loop starts so the layers' seams never coincide.
         src.start(0, AMBIENCE_LAYERS.indexOf(layer) * 1.37);
         this.nodes.set(layer, { src, gain, pan });
       }
     }
+    ambienceBus();
     for (const [layer, n] of this.nodes) {
       n.gain.gain.setTargetAtTime(cur[layer], ac.currentTime, 0.05);
       n.pan?.pan.setTargetAtTime(ambiencePan(levels, layer) ?? 0, ac.currentTime, 0.1);

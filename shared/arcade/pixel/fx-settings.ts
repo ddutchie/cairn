@@ -28,14 +28,23 @@ export interface ArcadeFx {
   debug3d: Debug3dView;
   /** Experimental early reflections from the G-buffer. */
   acoustics: boolean;
+  /** Effects volume (hits, steps, cues). */
+  sfxVolume: VolumeLevel;
+  /** Background volume (fire, wind, water, night and cave beds). */
+  ambienceVolume: VolumeLevel;
 }
+
+/** Bus volume steps: off, low, medium, full. */
+export type VolumeLevel = 0 | 0.35 | 0.7 | 1;
+export const VOLUME_LEVELS: readonly [VolumeLevel, string][] = [[0, "Off"], [0.35, "Low"], [0.7, "Medium"], [1, "Full"]];
+const isVolume = (v: unknown): v is VolumeLevel => VOLUME_LEVELS.some(([level]) => level === v);
 
 /** GPU composite debug views: final image plus G-buffer and screen-space passes. */
 export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics"] as const;
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", showFps: false, debug3d: "off", profHud: false, acoustics: false };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", showFps: false, debug3d: "off", profHud: false, acoustics: false, sfxVolume: 1, ambienceVolume: 1 };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -70,6 +79,8 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
     showFps: typeof o.showFps === "boolean" ? o.showFps : DEFAULT_ARCADE_FX.showFps,
     acoustics: o.acoustics === true,
     profHud: typeof o.profHud === "boolean" ? o.profHud : DEFAULT_ARCADE_FX.profHud,
+    sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : DEFAULT_ARCADE_FX.sfxVolume,
+    ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : DEFAULT_ARCADE_FX.ambienceVolume,
     debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : DEFAULT_ARCADE_FX.debug3d,
   };
 }

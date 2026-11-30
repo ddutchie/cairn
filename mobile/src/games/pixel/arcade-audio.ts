@@ -8,19 +8,23 @@ import { requireOptionalNativeModule } from "expo";
 import { File, Paths } from "expo-file-system";
 import { reflectedWeapon, remainingEchoDelay, type AcousticEcho, type AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import { AMBIENCE_LAYERS, ambiencePan, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
-import { cuePriority, pcmWav, pitchJitterFor, renderPannedWav, renderReflectedWav, renderWav, SOUNDS, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { CueGate, LoudnessBudget, MAX_VOICES, panStep } from "@cairn/shared/arcade/pixel/mix";
+import { cuePriority, pcmWav, pitchJitterFor, renderPannedWav, renderReflectedWav, renderWav, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
 import { ArcadeVoices } from "./arcade-voices";
 
 const MUTE_KEY = "arcade_muted";
-const REPEAT_MS = 60;
+/** Bumped when the synth changes, so stale renders in the cache aren't reused. */
+const CACHE = "arcade-sfx-v3";
 
 type Audio = typeof import("expo-audio");
 type Player = ReturnType<Audio["createAudioPlayer"]>;
 
 let audio: Audio | null | undefined;
-const voices = new ArcadeVoices<Player>();
-const lastAt = new Map<string, number>();
+const voices = new ArcadeVoices<Player>(MAX_VOICES);
+const gate = new CueGate();
+const budget = new LoudnessBudget();
 
 export const isArcadeMuted = (): boolean => getMeta(MUTE_KEY) === "1";
 export const setArcadeMuted = (muted: boolean): void => setMeta(MUTE_KEY, muted ? "1" : "0");
@@ -35,7 +39,7 @@ function load(): Audio | null {
   return audio;
 }
 
-function playReflected(lib: Audio, event: string, tones: Tone[], reflection: AcousticReflection): boolean {
+function playReflected(lib: Audio, key: string, event: string, tones: Tone[], reflection: AcousticReflection): boolean {
   const dry = reflectedWeapon(event);
   if (!dry) return false;
   // Quantize the clip so small camera changes reuse the same cached WAV.
@@ -44,13 +48,14 @@ function playReflected(lib: Audio, event: string, tones: Tone[], reflection: Aco
   const pan = Math.round(reflection.pan * 2) / 2;
   if (gainStep === 0) return false;
 
-  const key = `reflection-${event}-${delayMs}-${gainStep}-${pan}`;
-  return voices.play(key, () => lib.createAudioPlayer(cueFile(key, () =>
-    renderReflectedWav(tones, SOUNDS[dry], { delayMs, gain: gainStep / 40, pan }))));
+  const file = `reflection-${key}-${delayMs}-${gainStep}-${pan}`;
+  return voices.play(file, () => lib.createAudioPlayer(cueFile(file, () =>
+    renderReflectedWav(tones, soundTakes(dry)[0], { delayMs, gain: gainStep / 40, pan }))),
+  (player) => { player.volume = arcadeFx().sfxVolume; });
 }
 
 function cueFile(key: string, render: () => Uint8Array): string {
-  const file = new File(Paths.cache, `arcade-sfx-v2-${key}.wav`);
+  const file = new File(Paths.cache, `${CACHE}-${key}.wav`);
   if (!file.exists || !file.size) {
     const wav = render();
     file.create({ overwrite: true });
@@ -60,32 +65,37 @@ function cueFile(key: string, render: () => Uint8Array): string {
 }
 
 export function playArcadeSound(event: string, reflection?: AcousticReflection, gain = 1, pan = 0): void {
-  const tones = SOUNDS[event];
-  if (!tones || isArcadeMuted()) return;
-  // Sim steps can be delivered in a burst after a slow WebView frame. Each
-  // chop and weapon release still needs its own cue.
-  const throttle = !(event === "chop" || event === "fire-magic" || event === "fire-magic-cave" || reflectedWeapon(event));
-  const stereo = Math.round(pan * 2) / 2;
-  const key = stereo ? `${event}-pan-${stereo}` : event;
+  const takes = soundTakes(event);
+  if (!takes.length || isArcadeMuted()) return;
+  const volume = arcadeFx().sfxVolume;
   const now = Date.now();
-  if (throttle && now - (lastAt.get(key) ?? -REPEAT_MS) < REPEAT_MS) return;
+  // Sim steps can be delivered in a burst after a slow WebView frame; the
+  // gate still lets every chop and weapon release through.
+  if (!volume || !gate.allow(event, pan, now)) return;
   const lib = load();
   if (!lib) return;
-  const played = (reflection && playReflected(lib, event, tones, reflection)) || voices.play(
+  const take = Math.floor(Math.random() * takes.length);
+  const tones = takes[take];
+  const stereo = panStep(pan);
+  const base = `${event}~${take}`;
+  const key = stereo ? `${base}-pan-${stereo}` : base;
+  const priority = cuePriority(event);
+  const level = gain * budget.admit(gain, now, priority) * volume;
+  if (reflection && playReflected(lib, base, event, tones, reflection)) return;
+  voices.play(
     key,
     () => lib.createAudioPlayer(cueFile(key, () => stereo ? renderPannedWav(tones, stereo) : renderWav(tones))),
     (player) => {
       player.setPlaybackRate(pitchJitterFor(event));
-      player.volume = gain;
+      player.volume = level;
     },
-    cuePriority(event),
+    priority,
   );
-  if (played && throttle) lastAt.set(key, now);
 }
 
 export function playArcadeImpactEcho(echo: AcousticEcho): void {
   const delay = remainingEchoDelay(echo);
-  const tones = SOUNDS[echo.event];
+  const [tones] = soundTakes(echo.event);
   if (delay === undefined || !tones || isArcadeMuted()) return;
   const lib = load();
   if (!lib) return;
@@ -93,7 +103,7 @@ export function playArcadeImpactEcho(echo: AcousticEcho): void {
   const pan = Math.round(echo.reflection.pan * 2) / 2;
   const key = `impact-echo-${echo.event}-${delayMs}-${pan}`;
   voices.play(key, () => lib.createAudioPlayer(cueFile(key, () => renderPannedWav(tones, pan, delayMs))),
-    player => { player.volume = echo.gain * echo.reflection.gain; }, 0);
+    player => { player.volume = echo.gain * echo.reflection.gain * arcadeFx().sfxVolume; }, 0);
 }
 
 const beds = new Map<string, { player: Player; volume: number }>();
@@ -132,7 +142,9 @@ export function updateArcadeAmbience(levels: AmbienceLevels | undefined): void {
   const now = Date.now();
   const dt = bedAt ? Math.min(0.1, (now - bedAt) / 1000) : 1 / 60;
   bedAt = now;
-  const cur = bedMix.step(levels, isArcadeMuted(), dt);
+  const cur = { ...bedMix.step(levels, isArcadeMuted(), dt) };
+  const bedVolume = arcadeFx().ambienceVolume;
+  for (const layer of AMBIENCE_LAYERS) cur[layer] *= bedVolume;
   if (!beds.size && !AMBIENCE_LAYERS.some(layer => cur[layer] > 0)) return;
   const lib = load();
   if (!lib) return;
@@ -158,7 +170,8 @@ export function updateArcadeAmbience(levels: AmbienceLevels | undefined): void {
 /** Free the native players when a game closes. */
 export function releaseArcadeSounds(): void {
   voices.clear();
-  lastAt.clear();
+  gate.clear();
+  budget.reset();
   for (const { player } of beds.values()) player.remove();
   beds.clear();
   bedPan.clear();

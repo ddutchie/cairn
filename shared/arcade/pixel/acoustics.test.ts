@@ -24,8 +24,9 @@ describe("arcade acoustics", () => {
   it("places a fully panned cue in only the requested speaker", () => {
     const data = new DataView(renderPannedWav(SOUNDS["foe-bat-tell"], -1).buffer);
     expect(data.getUint16(22, true)).toBe(2);
-    expect(data.getInt16(44, true)).not.toBe(0);
-    expect(data.getInt16(46, true)).toBe(0);
+    // A few samples in: every note swells in from silence over its attack.
+    expect(data.getInt16(44 + 4 * 20, true)).not.toBe(0);
+    expect(data.getInt16(46 + 4 * 20, true)).toBe(0);
   });
 
   it("keeps the direct sound centered and starts the panned echo at the requested delay", () => {
@@ -37,8 +38,8 @@ describe("arcade acoustics", () => {
     for (let i = 0; i < offset; i++) {
       expect(data.getInt16(44 + 4 * i, true)).toBe(data.getInt16(46 + 4 * i, true));
     }
-    const left = data.getInt16(44 + 4 * offset, true);
-    const right = data.getInt16(46 + 4 * offset, true);
+    const left = data.getInt16(44 + 4 * (offset + 20), true);
+    const right = data.getInt16(46 + 4 * (offset + 20), true);
     expect(right).not.toBe(left);
   });
 });

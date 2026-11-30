@@ -1,54 +1,168 @@
-/** Plays the arcade's synthesised effects with Web Audio, and remembers the mute switch. */
+/**
+ * Plays the arcade's effects with Web Audio, and remembers the mute switch.
+ * Each take is rendered once by the shared synth (`pixel/synth.ts`, the same
+ * one mobile uses) into an AudioBuffer. Routing: effects and background beds
+ * each have a bus (volumes from the arcade settings) into a master limiter,
+ * so a pile-up gets turned down instead of clipping.
+ */
 
 import { reflectedWeapon, remainingEchoDelay, type AcousticEcho, type AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
-import { pitchJitterFor, SOUNDS, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { CueGate, LoudnessBudget, MAX_VOICES, voiceToSteal } from "@cairn/shared/arcade/pixel/mix";
+import { cuePriority, pitchJitterFor, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
+import { renderPcm } from "@cairn/shared/arcade/pixel/synth";
 import { storage } from "@/lib/storage";
 
 const MUTE_KEY = "arcadeMuted";
-/** The same effect again this soon is dropped, so a burst of kills is not a wall of noise. */
-const REPEAT_MS = 45;
+/** Effects are written with peaks near 0.5; this sits them under the beds' headroom. */
+const LEVEL = 0.35;
 
-let ctx: AudioContext | null = null;
-let noise: AudioBuffer | null = null;
-let reverb: ConvolverNode | null = null;
-let reverbWet: GainNode | null = null;
-const lastAt = new Map<string, number>();
+interface Graph {
+  ac: AudioContext;
+  sfx: GainNode;
+  ambience: GainNode;
+  reverb: ConvolverNode | null;
+}
+
+interface Playing {
+  src: AudioBufferSourceNode;
+  priority: number;
+  started: number;
+  end: number;
+}
+
+let graph: Graph | null = null;
+const buffers = new Map<string, AudioBuffer>();
+const gate = new CueGate();
+const budget = new LoudnessBudget();
+let playing: Playing[] = [];
 
 export const isMuted = (): boolean => storage.get<boolean>(MUTE_KEY) === true;
 export const setMuted = (muted: boolean): void => {
   storage.set(MUTE_KEY, muted);
 };
 
-function ensureReverb(ac: AudioContext): void {
-  if (reverb || typeof ac.createConvolver !== "function") return;
+function roomReverb(ac: AudioContext): ConvolverNode | null {
+  if (typeof ac.createConvolver !== "function") return null;
   const len = Math.max(1, Math.floor(ac.sampleRate * 0.55));
   const ir = ac.createBuffer(2, len, ac.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const data = ir.getChannelData(ch);
     let lp = 0;
     for (let i = 0; i < len; i++) {
-      const env = Math.exp((-i / len) * 5.2);
       lp += (Math.random() * 2 - 1 - lp) * 0.35;
-      data[i] = lp * env;
+      data[i] = lp * Math.exp((-i / len) * 5.2);
     }
   }
-  reverb = ac.createConvolver();
-  reverb.buffer = ir;
-  reverbWet = ac.createGain();
-  reverbWet.gain.value = 0.12;
-  reverb.connect(reverbWet).connect(ac.destination);
+  const node = ac.createConvolver();
+  node.buffer = ir;
+  return node;
+}
+
+function build(): Graph | null {
+  if (graph) return graph;
+  if (typeof AudioContext === "undefined") return null;
+  const ac = new AudioContext();
+  const master = ac.createGain();
+  master.gain.value = 0.9;
+  let out: AudioNode = ac.destination;
+  if (typeof ac.createDynamicsCompressor === "function") {
+    // A fast, hard knee near full scale: a limiter, untouched by single effects.
+    const limiter = ac.createDynamicsCompressor();
+    limiter.threshold.value = -8;
+    limiter.knee.value = 4;
+    limiter.ratio.value = 16;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.15;
+    limiter.connect(ac.destination);
+    out = limiter;
+  }
+  master.connect(out);
+  const sfx = ac.createGain();
+  const ambience = ac.createGain();
+  sfx.connect(master);
+  ambience.connect(master);
+  const reverb = roomReverb(ac);
+  if (reverb) {
+    const wet = ac.createGain();
+    wet.gain.value = 0.12;
+    reverb.connect(wet).connect(sfx);
+  }
+  graph = { ac, sfx, ambience, reverb };
+  return graph;
+}
+
+/** Follow the volume settings (cheap; called whenever something plays). */
+function syncBuses(g: Graph): void {
+  const fx = arcadeFx();
+  g.sfx.gain.setTargetAtTime(fx.sfxVolume, g.ac.currentTime, 0.03);
+  g.ambience.gain.setTargetAtTime(fx.ambienceVolume, g.ac.currentTime, 0.03);
 }
 
 /** The shared audio context (created on first use), or null where Web Audio is missing. */
 export function context(): AudioContext | null {
-  if (ctx) return ctx;
-  if (typeof AudioContext === "undefined") return null;
-  ctx = new AudioContext();
-  noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-  const data = noise.getChannelData(0);
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-  ensureReverb(ctx);
-  return ctx;
+  return build()?.ac ?? null;
+}
+
+/** Where the background beds connect: the background bus, at the settings' volume. */
+export function ambienceBus(): AudioNode | null {
+  const g = build();
+  if (!g) return null;
+  syncBuses(g);
+  return g.ambience;
+}
+
+function bufferFor(ac: AudioContext, key: string, tones: Tone[]): AudioBuffer {
+  let buf = buffers.get(key);
+  if (!buf) {
+    const pcm = renderPcm(tones, 1, ac.sampleRate);
+    buf = ac.createBuffer(1, pcm.length, ac.sampleRate);
+    buf.getChannelData(0).set(pcm);
+    buffers.set(key, buf);
+  }
+  return buf;
+}
+
+interface Voice {
+  delay?: number;
+  rate?: number;
+  gain: number;
+  pan?: number;
+  wet?: boolean;
+  priority: number;
+}
+
+function start(g: Graph, buf: AudioBuffer, v: Voice): void {
+  const { ac } = g;
+  const now = ac.currentTime;
+  playing = playing.filter((p) => p.end > now);
+  if (playing.length >= MAX_VOICES) {
+    const victim = voiceToSteal(playing, v.priority);
+    if (!victim) return;
+    try {
+      victim.src.stop();
+    } catch {
+      // already stopped
+    }
+    playing.splice(playing.indexOf(victim), 1);
+  }
+  const src = ac.createBufferSource();
+  src.buffer = buf;
+  src.playbackRate.value = v.rate ?? 1;
+  const gain = ac.createGain();
+  gain.gain.value = v.gain * LEVEL;
+  src.connect(gain);
+  let tail: AudioNode = gain;
+  if (v.pan !== undefined && typeof ac.createStereoPanner === "function") {
+    const panner = ac.createStereoPanner();
+    panner.pan.value = Math.max(-1, Math.min(1, v.pan));
+    tail = gain.connect(panner);
+  }
+  tail.connect(g.sfx);
+  if (v.wet && g.reverb) tail.connect(g.reverb);
+  const at = now + (v.delay ?? 0);
+  src.start(at);
+  playing.push({ src, priority: v.priority, started: performance.now(), end: at + buf.duration / (v.rate ?? 1) });
 }
 
 export interface PlaySoundOpts {
@@ -58,74 +172,39 @@ export interface PlaySoundOpts {
   reflection?: AcousticReflection;
 }
 
-function playTone(ac: AudioContext, t: Tone, pitch: number, gainScale: number, pan: number | undefined, wetRoom: boolean): void {
-  const start = ac.currentTime + t.at;
-  const end = start + t.d;
-  const gain = ac.createGain();
-  gain.gain.setValueAtTime(t.v * 0.35 * gainScale, start);
-  gain.gain.exponentialRampToValueAtTime(0.001, end);
-  if (pan !== undefined && typeof ac.createStereoPanner === "function") {
-    const panner = ac.createStereoPanner();
-    panner.pan.value = Math.max(-1, Math.min(1, pan));
-    gain.connect(panner).connect(ac.destination);
-    if (wetRoom && reverb) panner.connect(reverb);
-  } else {
-    gain.connect(ac.destination);
-    if (wetRoom && reverb) gain.connect(reverb);
-  }
-  if (t.wave === "noise") {
-    const src = ac.createBufferSource();
-    src.buffer = noise;
-    const filter = ac.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.setValueAtTime(Math.max(40, t.f * pitch), start);
-    if (t.to) filter.frequency.exponentialRampToValueAtTime(Math.max(40, t.to * pitch), end);
-    src.connect(filter).connect(gain);
-    src.start(start);
-    src.stop(end);
-    return;
-  }
-  const osc = ac.createOscillator();
-  osc.type = t.wave;
-  osc.frequency.setValueAtTime(Math.max(20, t.f * pitch), start);
-  if (t.to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, t.to * pitch), end);
-  osc.connect(gain);
-  osc.start(start);
-  osc.stop(end);
-}
-
 export function playSound(event: string, opts?: PlaySoundOpts): void {
-  const tones = SOUNDS[event];
-  if (!tones || isMuted()) return;
+  const takes = soundTakes(event);
+  if (!takes.length || isMuted()) return;
   const now = performance.now();
-  if (now - (lastAt.get(event) ?? -REPEAT_MS) < REPEAT_MS) return;
-  lastAt.set(event, now);
-  const ac = context();
-  if (!ac) return;
-  if (ac.state === "suspended") void ac.resume();
+  if (!gate.allow(event, opts?.pan ?? 0, now)) return;
+  const g = build();
+  if (!g) return;
+  if (g.ac.state === "suspended") void g.ac.resume();
+  syncBuses(g);
+  const take = Math.floor(Math.random() * takes.length);
   const jitter = pitchJitterFor(event);
-  const pitch = opts?.pitch ?? jitter;
-  const gainScale = opts?.gain ?? 1;
-  const wetRoom = jitter !== 1;
-  for (const t of tones) playTone(ac, t, pitch, gainScale, opts?.pan, wetRoom);
+  const rate = opts?.pitch ?? jitter;
+  const priority = cuePriority(event);
+  const level = opts?.gain ?? 1;
+  const gain = level * budget.admit(level, now, priority);
+  start(g, bufferFor(g.ac, `${event}#${take}`, takes[take]), { rate, gain, pan: opts?.pan, wet: jitter !== 1, priority });
   const echo = opts?.reflection;
   const dry = echo && reflectedWeapon(event);
   if (dry) {
-    for (const t of SOUNDS[dry]) {
-      playTone(ac, { ...t, at: t.at + echo.delayMs / 1000 }, pitch, gainScale * echo.gain, echo.pan, false);
-    }
+    const [tones] = soundTakes(dry);
+    start(g, bufferFor(g.ac, `${dry}#0`, tones), { delay: echo.delayMs / 1000, rate, gain: gain * echo.gain, pan: echo.pan, priority: 0 });
   }
 }
 
 export function playImpactEcho(echo: AcousticEcho): void {
   const delay = remainingEchoDelay(echo);
-  const tones = SOUNDS[echo.event];
+  const [tones] = soundTakes(echo.event);
   if (delay === undefined || !tones || isMuted()) return;
-  const ac = context();
-  if (!ac || ac.state !== "running") return;
-  for (const t of tones) {
-    playTone(ac, { ...t, at: t.at + delay / 1000 }, 1, echo.gain * echo.reflection.gain, echo.reflection.pan, false);
-  }
+  const g = build();
+  if (!g || g.ac.state !== "running") return;
+  start(g, bufferFor(g.ac, `${echo.event}#0`, tones), {
+    delay: delay / 1000, gain: echo.gain * echo.reflection.gain, pan: echo.reflection.pan, priority: 0,
+  });
 }
 
 /** Play and clear what a sim reported. Sims whose events aren't names (the office) are left alone. */
