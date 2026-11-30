@@ -104,11 +104,15 @@ export function PixelScreen({
 
     // Keys the game is holding, let go when it pauses so nothing stays stuck down.
     const held = new Set<string>();
+    const cancelPointer = () => {
+      if (game.cancel) game.cancel();
+      else game.up();
+    };
     const setPause = (next: boolean) => {
       if (next) {
         for (const code of held) game.key(code, false);
         held.clear();
-        game.up();
+        cancelPointer();
       }
       pausedRef.current = next;
       setPaused(next);
@@ -271,7 +275,7 @@ export function PixelScreen({
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKey);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointercancel", cancelPointer);
 
     return () => {
       cancelAnimationFrame(raf);
@@ -280,7 +284,7 @@ export function PixelScreen({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointercancel", cancelPointer);
       game.dispose?.();
       ambience.stop();
       gameRef.current = null;

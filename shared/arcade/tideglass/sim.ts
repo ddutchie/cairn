@@ -614,7 +614,7 @@ export class TideglassSim {
     this.keys.delete("Jump");
   }
 
-  down(x: number, y: number): void {
+  down(x: number, y: number, handleButtons = true): void {
     if (this.state === "title") {
       this.state = "play";
       this.events.push("start");
@@ -627,7 +627,8 @@ export class TideglassSim {
       this.events.push("log");
       return;
     }
-    if (this.pressButton(x, y)) return;
+    if (handleButtons && this.pressButton(x, y)) return;
+    if (!handleButtons && this.hopHeld && inRect(this.hopButtonRect(), x, y, 6)) return;
     if (this.reading) {
       this.showLog = this.showMap = false;
       this.events.push("log");
@@ -654,9 +655,9 @@ export class TideglassSim {
     }
   }
 
-  up(): void {
+  up(releaseButton = true): void {
     // With one finger, lifting off the hop button releases it. A steering finger lifting leaves another's hop held.
-    if (this.hopHeld && !this.dragOrigin) {
+    if (releaseButton && this.hopHeld && !this.dragOrigin) {
       this.releaseHop();
       return;
     }

@@ -3293,11 +3293,6 @@ export class LittleFireSim {
       }
       return;
     }
-    if (this.canEnterCave && inRect(this.feedButtonRect(), x, y)) {
-      this.enterCave();
-      return;
-    }
-
     if (this.npcUnlock) {
       this.npcUnlock = null;
       return;
@@ -3343,6 +3338,11 @@ export class LittleFireSim {
       this.showMap = false;
       this.showSheet = false;
       this.events.push("panel");
+      return;
+    }
+
+    if (this.canEnterCave && inRect(this.feedButtonRect(), x, y)) {
+      this.enterCave();
       return;
     }
 
@@ -3478,6 +3478,7 @@ export class LittleFireSim {
   }
 
   cancel(): void {
+    this.caveMapDrag = null;
     this.dismissingTrade = false;
     this.dragOrigin = null;
     this.dragCurrent = null;

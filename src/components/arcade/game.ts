@@ -16,6 +16,7 @@ export interface PixelGame {
   down(x: number, y: number): void;
   move(x: number, y: number, dx?: number, dy?: number): void;
   up(): void;
+  cancel?(): void;
   /** A key went down or up; returns true when the game used it. */
   key(code: string, down: boolean): boolean;
   /** Optional hook when the host canvas width changes mid-run. */

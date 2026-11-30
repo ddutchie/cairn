@@ -124,7 +124,7 @@ function createMobileGame(id: PlayableGameId) {
                 if (button === null && pressButton(x, y)) button = pid;
                 else if (steer === null) {
                   steer = pid;
-                  sim.down(x, y);
+                  sim.down(x, y, false);
                 }
               },
               move: (pid, x, y) => {
@@ -136,7 +136,7 @@ function createMobileGame(id: PlayableGameId) {
                   releaseHop();
                 } else if (pid === steer) {
                   steer = null;
-                  sim.up();
+                  sim.up(false);
                 }
               },
             },

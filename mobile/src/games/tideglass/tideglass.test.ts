@@ -495,6 +495,21 @@ describe("TideglassSim", () => {
     sim.releaseHop();
   });
 
+  it("keeps Hop held when a second finger taps the same button", () => {
+    const sim = new TideglassSim({ width: 220, height: 320, hud: NO_HUD, inputMode: "touch" });
+    sim.down(110, 160);
+    const hop = sim.hopButtonRect();
+    const x = hop.x + hop.w / 2;
+    const y = hop.y + hop.h / 2;
+    expect(sim.pressButton(x, y)).toBe(true);
+    sim.down(x, y, false);
+    expect(sim.dragOrigin).toBeNull();
+    sim.up(false);
+    expect(sim["hopHeld"]).toBe(true);
+    sim.releaseHop();
+    expect(sim["hopHeld"]).toBe(false);
+  });
+
   it("opens the map from its button or M, holding the day still", () => {
     const sim = startSim();
     sim.step();

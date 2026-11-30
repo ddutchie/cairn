@@ -52,6 +52,7 @@ function makeGameFactory(id: PlayableGameId): GameFactory {
       down: (x, y) => sim.down(x, y),
       move: (x, y, dx = 0, dy = 0) => sim.move(x, y, dx, dy),
       up: () => sim.up(),
+      cancel: () => sim.cancel(),
       key: (code, down) => sim.setKey(code, down),
       resize: (w, h) => renderer.resize(w, h),
       get best() {

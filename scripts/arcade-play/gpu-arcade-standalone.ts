@@ -263,7 +263,7 @@ function start(boot: ArcadeBootPayload): void {
           if (buttonId === null && pressButton(x, y)) buttonId = t.identifier;
           else if (steerId === null) {
             steerId = t.identifier;
-            sim.down(x, y);
+            sim.down(x, y, false);
           }
         }
       },
@@ -292,7 +292,7 @@ function start(boot: ArcadeBootPayload): void {
           releaseHop();
         } else if (t.identifier === steerId) {
           steerId = null;
-          sim.up();
+          sim.up(false);
         }
       }
     };

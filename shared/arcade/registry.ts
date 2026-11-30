@@ -45,9 +45,9 @@ export interface RegistrySim {
   readonly ambience?: AmbienceLevels;
   calm: boolean;
   step(): void;
-  down(x: number, y: number): void;
+  down(x: number, y: number, handleButtons?: boolean): void;
   move(x: number, y: number, dx?: number, dy?: number): void;
-  up(): void;
+  up(releaseButton?: boolean): void;
   cancel(): void;
   setKey(code: string, down: boolean): boolean;
   resize(width: number, height: number, hud?: PixelHud): void;

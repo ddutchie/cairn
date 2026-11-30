@@ -213,7 +213,7 @@ describe("A Little Fire progression", () => {
 });
 
 describe("Cavern expedition", () => {
-  function openCave() {
+  function atCaveEntrance() {
     const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
     sim.startGame("range");
     dawn(sim);
@@ -223,10 +223,32 @@ describe("Cavern expedition", () => {
     expect(mouth).toBeTruthy();
     expect(sim.canWalkTo(mouth.x, mouth.y)).toBe(true);
     Object.assign(sim.hero, { x: mouth.x, y: mouth.y, z: mouth.z });
+    return sim;
+  }
+
+  function openCave() {
+    const sim = atCaveEntrance();
     tap(sim, sim.feedButtonRect());
     expect(sim.cave).toBeTruthy();
     return sim;
   }
+
+  it("does not enter a cave through the open Hero sheet", () => {
+    const sim = atCaveEntrance();
+    tap(sim, sim.sheetButtonRect());
+    expect(sim.showSheet).toBe(true);
+    tap(sim, sim.feedButtonRect());
+    expect(sim.cave).toBeNull();
+  });
+
+  it("discards a cancelled cave map touch", () => {
+    const sim = openCave();
+    tap(sim, sim.mapButtonRect());
+    sim.down(150, 150);
+    sim.cancel();
+    sim.up();
+    expect(sim.showMap).toBe(true);
+  });
 
   it("has 15 distinct boss identities across five attack patterns", () => {
     const roster = Array.from({ length: 15 }, (_, i) => caveBossFor(i));
