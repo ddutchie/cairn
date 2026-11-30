@@ -1537,6 +1537,15 @@ export class LittleFireSim {
       y >= button.y - 6 && y <= button.y + button.h + 6;
   }
 
+  /** Claim an action touch independently of the finger driving the drag. */
+  pressActionButton(x: number, y: number): boolean {
+    if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock ||
+      this.npcTrade || this.cozyMode || this.caveChestOpen || !this.isActionButtonHit(x, y)) return false;
+    this.performAction();
+    // The button owns this touch even if the attack is still on cooldown.
+    return true;
+  }
+
   actionButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
     return { x: f.bottom.rx - 40, y: f.bottom.y - 38, w: 38, h: 36 };

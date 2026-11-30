@@ -42,6 +42,32 @@ function makeNoopBackend() {
 }
 
 describe("LittleFireSim", () => {
+  it("casts with a separate touch without interrupting a steering drag", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
+    sim.startGame("magic");
+    sim.trees = [];
+    sim.hero.x = 40;
+    sim.hero.y = 0;
+    sim.down(55, 140);
+    sim.move(85, 140);
+    sim.step();
+    const beforeCast = sim.hero.x;
+    expect(beforeCast).toBeGreaterThan(40);
+
+    const { x, y } = sim.actionButtonRect();
+    expect(sim.pressActionButton(x + 10, y + 10)).toBe(true);
+    expect(sim.events).toContain("fire-magic");
+    expect(sim.pressActionButton(x + 10, y + 10)).toBe(true);
+    expect(sim.events.filter(event => event === "fire-magic")).toHaveLength(1);
+    sim.step();
+    expect(sim.hero.x).toBeGreaterThan(beforeCast);
+
+    sim.up();
+    const afterRelease = sim.hero.x;
+    sim.step();
+    expect(sim.hero.x).toBe(afterRelease);
+  });
+
   it("plays a cave drop when it lands and no longer plays it on the drained lake", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     sim.startGame("range");

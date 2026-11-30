@@ -54,9 +54,35 @@ Rules of thumb:
 - **Lay out against `hudFrame(hud, W, H)`** (`pixel/hud.ts`). It returns the `top`, `bottom` and `content` rows clear of the iPhone Duo's rails, sensor housing and safe areas. Never hard-code a margin.
 - **`inputMode`** is `"touch"` on mobile and `"pointer"` on desktop: touch needs on-screen buttons and swipes where desktop has keys.
 
-Sound: report moments by pushing names onto `sim.events`. Both apps and the harness play whatever `shared/arcade/pixel/sound.ts` lists for that name (add an entry for a new one); the host clears the list.
+Sound effects and haptics start with named events on `sim.events`. See [Arcade audio](#arcade-audio) for cue design, spatial playback, ambience, and reflections.
 
 Results card: a game whose runs clear tasks pushes each title onto `sim.cleared` and empties it when a new run starts; both apps list them when the run ends (mobile also needs `state` and `cleared` getters on its `PixelGame`).
+
+### Arcade audio
+
+#### Start with named cues
+
+Push a cue when the action happens in `step()` or an input handler. For an attack, emit a tell when the dodge window opens and an impact when the blow lands, including a miss. Emit damage separately when health changes. Tie footsteps to the movement animation and water drops to their landing tick. A renderer may redraw or skip a frame, so a draw call should never be the source of a gameplay cue.
+
+Add a game-specific name and a short tone or noise recipe to [the shared sound bank](../shared/arcade/pixel/sound.ts). Emit that string on `sim.events` for a centered effect. The desktop app, native mobile game host, WebView host, and browser harness consume these events. Add a `HAPTICS` entry for a cue that also needs tactile feedback on mobile. The host drains the events, so producers should append once per occurrence. Use a separate sound-only cue when an effect shouldn't vibrate the device.
+
+#### Position sources and mix ambience
+
+[A Little Fire's sim](../shared/arcade/little-fire/sim.ts) is the reference for positional effects. At the source event, calculate distance gain, stereo pan in camera/listener coordinates, and attenuation from world geometry. Send the resolved cue with its event, position, gain (0–1), and pan (−1 to +1). Geometry should continue to affect sounds outside the viewport. Keep enemy warnings intelligible and cap idle calls so a crowd doesn't mask the next attack.
+
+Positional one-shots currently have explicit Little Fire dispatch in [the desktop game loop](../src/components/arcade/PixelScreen.tsx) and [the mobile WebView runtime](../scripts/arcade-play/gpu-arcade-standalone.ts). To adopt them in another game, extend the host contract to drain that game's positional cues alongside its regular events. Forward gain and pan to desktop `playSound` or mobile `playArcadeSound`. The browser harness and native `PixelGameView` currently play the centered event path, so extend those hosts if your game needs positional audio there too.
+
+For continuous sound, expose `sim.ambience` with [layer targets](../shared/arcade/pixel/ambience.ts) between 0 and 1. The hosts smooth the levels. Fire and surf support `firePan` and `surfPan`. Reserve loops for sustained sounds such as wind, fire, or a waterfall. Use one-shots for individually timed sounds such as footsteps or water drops. Mix ambience below essential cues with conservative layer gains.
+
+#### Keep playback in the hosts
+
+Desktop uses Web Audio. Mobile synthesizes and caches WAVs, quantizes stereo placement for reuse, and keeps [16 pooled effect voices](../mobile/src/games/pixel/arcade-voices.ts) separate from ambience. A voice is available after its completion event and rewind. At capacity the mixer evicts an idle voice first, or a lower-priority active voice. Put new cues in an appropriate class in `cuePriority()` if they should interrupt a footstep or yield to a warning. Preserve intentional rapid repeats when a WebView delivers several fixed steps together. Changing a cached sound recipe may require incrementing the WAV cache key in [the mobile player](../mobile/src/games/pixel/arcade-audio.ts).
+
+#### Add reflections selectively
+
+[Screen-space acoustics](arcade-play.md#screen-space-acoustics-in-a-little-fire) is an opt-in WebGL enhancement. Supply source and listener positions, units per meter, and a space identity on the framebuffer's `gpuAcoustics` probe. The renderer samples depth and normals and reads results back asynchronously. Follow the Little Fire probe wiring for reusable weapon reflections near the hero and one-shot impact reflections at the actual source. Play the direct cue immediately. Extra echoes may be dropped when the sample is stale or the surface is outside the camera's view. Use the Acoustics render view and logs to check delay, confidence, and direction.
+
+For a new game, test cue timing in the sim and verify the host drains a burst without repeats or stuck voices. Listen on a phone speaker and headphones with ambience on. Check that a danger cue, a missed impact, and the next player action are all audible during a busy encounter.
 
 ## 3. The renderer
 

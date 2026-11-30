@@ -75,7 +75,9 @@ The first command starts each class at dusk with a prepared loadout. The second 
 
 ## Screen-space acoustics in A Little Fire
 
-In the game’s visual effects, turn on **Acoustic reflections** to add a directional echo to bow and blade cues. Choose **Acoustics** under render passes to see sampled surfaces, the selected path and an impulse plot. The yellow marker is the hero, gray points are rejected candidates, and the green line identifies the strongest bounce. Fire a shot with the debug view active to log the path length, delay, gain, pan and confidence to the host console.
+For new games, see the [arcade audio integration guide](arcade-new-game.md#arcade-audio).
+
+In the game’s visual effects, turn on **Acoustic reflections** to add directional echoes to bows, blades, and selected impacts such as magic hits and Titan slams. Choose **Acoustics** under render passes to see sampled surfaces, the selected path and an impulse plot. The yellow marker is the hero, gray points are rejected candidates, and the green line identifies the strongest bounce. Fire a shot with the debug view active to log the path length, delay, gain, pan and confidence to the host console.
 
 ```bash
 node scripts/arcade-play/check-acoustics.mjs /tmp/cairn-acoustics.png

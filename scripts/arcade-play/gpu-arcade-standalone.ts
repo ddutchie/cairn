@@ -222,7 +222,7 @@ function start(boot: ArcadeBootPayload): void {
   let lastAmb: AmbienceLevels | undefined;
   let lastAmbAt = 0;
 
-  // Touch input — mirrors mobile ArcadeGame.tsx (single-finger drag OR dual-finger button+steer).
+  // Touch input: steering drag, optional held button, and Little Fire's instant action.
   const pressButton = sim.pressButton?.bind(sim);
   const releaseHop = sim.releaseHop?.bind(sim);
   let steerId: number | null = null;
@@ -300,14 +300,16 @@ function start(boot: ArcadeBootPayload): void {
       (e) => {
         if (paused) return;
         e.preventDefault();
-        if (dragId !== null) return;
-        const t = e.changedTouches[0];
-        if (!t) return;
-        dragId = t.identifier;
-        const [x, y] = toGame(t);
-        lastX = x;
-        lastY = y;
-        sim.down(x, y);
+        for (const t of Array.from(e.changedTouches)) {
+          const [x, y] = toGame(t);
+          if (sim instanceof LittleFireSim && sim.pressActionButton(x, y)) continue;
+          if (dragId !== null) continue;
+          dragId = t.identifier;
+          lastX = x;
+          lastY = y;
+          sim.down(x, y);
+          if (!(sim instanceof LittleFireSim)) break;
+        }
       },
       { passive: false },
     );
@@ -342,7 +344,9 @@ function start(boot: ArcadeBootPayload): void {
       },
       { passive: true },
     );
-    window.addEventListener("touchcancel", cancelInput, { passive: true });
+    window.addEventListener("touchcancel", (e) => {
+      if (Array.from(e.changedTouches).some(t => t.identifier === dragId)) cancelInput();
+    }, { passive: true });
   }
 
   window.__arcadeCmd = (msg: NativeToWebMsg) => {
