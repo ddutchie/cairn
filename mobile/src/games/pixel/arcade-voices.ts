@@ -1,8 +1,10 @@
 interface VoicePlayer {
   play(): void;
   pause?(): void;
+  replace(source: string): void;
   seekTo(seconds: number, before?: number, after?: number): Promise<void>;
   remove(): void;
+  release(): void;
   addListener(event: "playbackStatusUpdate", listener: (status: { didJustFinish: boolean }) => void): { remove(): void };
 }
 
@@ -17,13 +19,26 @@ interface Voice<P> {
 
 const STALLED_MS = 5_000;
 
-/** Effects may overlap. Only voices which have finished rewinding can be replayed. */
+/**
+ * `remove()` only drops expo-audio's own reference. The native AVPlayer lives
+ * until the JS object is collected unless `release()` is called too.
+ */
+export function disposePlayer(player: { remove(): void; release(): void }): void {
+  player.remove();
+  player.release();
+}
+
+/**
+ * Effects may overlap. Only voices which have finished rewinding can be replayed.
+ * A full pool loads the new sound into an existing player: iOS gives every
+ * AVPlayer a thread of its own, and making them during play ran the app out.
+ */
 export class ArcadeVoices<P extends VoicePlayer> {
   private readonly voices = new Set<Voice<P>>();
 
-  constructor(private readonly capacity = 16) {}
+  constructor(private readonly create: (source: string) => P, private readonly capacity = 16) {}
 
-  play(key: string, create: () => P, configure?: (player: P) => void, priority = 1): boolean {
+  play(key: string, source: () => string, configure?: (player: P) => void, priority = 1): boolean {
     const now = Date.now();
     let ready: Voice<P> | undefined;
     let interruptible: Voice<P> | undefined;
@@ -40,26 +55,22 @@ export class ArcadeVoices<P extends VoicePlayer> {
       }
     }
 
+    let reuse: Voice<P> | undefined;
     if (!ready && this.voices.size >= this.capacity) {
-      const replace = oldestIdle ?? interruptible;
-      if (!replace) return false;
-      this.remove(replace);
+      reuse = oldestIdle ?? interruptible;
+      if (!reuse) return false;
     }
-    let voice = ready;
+    let voice = ready ?? reuse;
     try {
-      if (!voice) {
-        const player = create();
-        const created: Voice<P> = { key, player, state: "playing", started: now, priority, unsubscribe: () => {} };
-        voice = created;
-        this.voices.add(created);
-        const sub = player.addListener("playbackStatusUpdate", ({ didJustFinish }) => {
-          if (didJustFinish && created.state === "playing" && this.voices.has(created)) {
-            created.state = "rewinding";
-            void this.rewind(created);
-          }
-        });
-        created.unsubscribe = () => sub.remove();
+      if (reuse) {
+        // A new record, so a rewind still pending for the old sound is ignored.
+        this.voices.delete(reuse);
+        reuse.unsubscribe();
+        voice = this.add(key, reuse.player);
+        reuse.player.pause?.();
+        reuse.player.replace(source());
       }
+      voice ??= this.add(key, this.create(source()));
       voice.state = "playing";
       voice.started = now;
       voice.priority = priority;
@@ -76,6 +87,19 @@ export class ArcadeVoices<P extends VoicePlayer> {
 
   clear(): void {
     for (const voice of this.voices) this.remove(voice);
+  }
+
+  private add(key: string, player: P): Voice<P> {
+    const voice: Voice<P> = { key, player, state: "playing", started: 0, priority: 1, unsubscribe: () => {} };
+    this.voices.add(voice);
+    const sub = player.addListener("playbackStatusUpdate", ({ didJustFinish }) => {
+      if (didJustFinish && voice.state === "playing" && this.voices.has(voice)) {
+        voice.state = "rewinding";
+        void this.rewind(voice);
+      }
+    });
+    voice.unsubscribe = () => sub.remove();
+    return voice;
   }
 
   private async rewind(voice: Voice<P>): Promise<void> {
@@ -96,6 +120,6 @@ export class ArcadeVoices<P extends VoicePlayer> {
     } catch {
       // already gone
     }
-    voice.player.remove();
+    disposePlayer(voice.player);
   }
 }

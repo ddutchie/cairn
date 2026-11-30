@@ -12,7 +12,7 @@ import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { CueGate, LoudnessBudget, MAX_VOICES, panStep, reverbSend } from "@cairn/shared/arcade/pixel/mix";
 import { cuePriority, pcmWav, pitchJitterFor, renderCueWav, renderPannedWav, renderReflectedWav, soundTakes, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
-import { ArcadeVoices } from "./arcade-voices";
+import { ArcadeVoices, disposePlayer } from "./arcade-voices";
 
 const MUTE_KEY = "arcade_muted";
 /** Bumped when the synth changes, so stale renders in the cache aren't reused. */
@@ -22,7 +22,8 @@ type Audio = typeof import("expo-audio");
 type Player = ReturnType<Audio["createAudioPlayer"]>;
 
 let audio: Audio | null | undefined;
-const voices = new ArcadeVoices<Player>(MAX_VOICES);
+// Only reached after load() has found the module.
+const voices = new ArcadeVoices<Player>((uri) => audio!.createAudioPlayer(uri), MAX_VOICES);
 const gate = new CueGate();
 const budget = new LoudnessBudget();
 /** The listener's space, from the game's ambience: the room baked into each effect. */
@@ -41,7 +42,7 @@ function load(): Audio | null {
   return audio;
 }
 
-function playReflected(lib: Audio, key: string, event: string, tones: Tone[], reflection: AcousticReflection): boolean {
+function playReflected(key: string, event: string, tones: Tone[], reflection: AcousticReflection): boolean {
   const dry = reflectedWeapon(event);
   if (!dry) return false;
   // Quantize the clip so small camera changes reuse the same cached WAV.
@@ -51,8 +52,8 @@ function playReflected(lib: Audio, key: string, event: string, tones: Tone[], re
   if (gainStep === 0) return false;
 
   const file = `reflection-${key}-${delayMs}-${gainStep}-${pan}`;
-  return voices.play(file, () => lib.createAudioPlayer(cueFile(file, () =>
-    renderReflectedWav(tones, soundTakes(dry)[0], { delayMs, gain: gainStep / 40, pan }))),
+  return voices.play(file, () => cueFile(file, () =>
+    renderReflectedWav(tones, soundTakes(dry)[0], { delayMs, gain: gainStep / 40, pan })),
   (player) => { player.volume = arcadeFx().sfxVolume; });
 }
 
@@ -74,8 +75,7 @@ export function playArcadeSound(event: string, reflection?: AcousticReflection, 
   // Sim steps can be delivered in a burst after a slow WebView frame; the
   // gate still lets every chop and weapon release through.
   if (!volume || !gate.allow(event, pan, now)) return;
-  const lib = load();
-  if (!lib) return;
+  if (!load()) return;
   const take = Math.floor(Math.random() * takes.length);
   const tones = takes[take];
   const stereo = panStep(pan);
@@ -86,10 +86,10 @@ export function playArcadeSound(event: string, reflection?: AcousticReflection, 
   const key = `${base}-p${stereo}-m${step}${send ? `-${space}` : ""}`;
   const priority = cuePriority(event);
   const level = gain * budget.admit(gain, now, priority) * volume;
-  if (reflection && playReflected(lib, base, event, tones, reflection)) return;
+  if (reflection && playReflected(base, event, tones, reflection)) return;
   voices.play(
     key,
-    () => lib.createAudioPlayer(cueFile(key, () => renderCueWav(tones, { pan: stereo, muffle: MUFFLE_STEPS[step], space, send }))),
+    () => cueFile(key, () => renderCueWav(tones, { pan: stereo, muffle: MUFFLE_STEPS[step], space, send })),
     (player) => {
       player.setPlaybackRate(pitchJitterFor(event));
       player.volume = level;
@@ -102,12 +102,11 @@ export function playArcadeImpactEcho(echo: AcousticEcho): void {
   const delay = remainingEchoDelay(echo);
   const [tones] = soundTakes(echo.event);
   if (delay === undefined || !tones || isArcadeMuted()) return;
-  const lib = load();
-  if (!lib) return;
+  if (!load()) return;
   const delayMs = Math.round(delay / 8) * 8;
   const pan = Math.round(echo.reflection.pan * 2) / 2;
   const key = `impact-echo-${echo.event}-${delayMs}-${pan}`;
-  voices.play(key, () => lib.createAudioPlayer(cueFile(key, () => renderPannedWav(tones, pan, delayMs))),
+  voices.play(key, () => cueFile(key, () => renderPannedWav(tones, pan, delayMs)),
     player => { player.volume = echo.gain * echo.reflection.gain * arcadeFx().sfxVolume; }, 0);
 }
 
@@ -185,7 +184,7 @@ export function releaseArcadeSounds(): void {
     } catch {
       // already gone
     }
-    player.remove();
+    disposePlayer(player);
   }
   beds.clear();
   bedPan.clear();
