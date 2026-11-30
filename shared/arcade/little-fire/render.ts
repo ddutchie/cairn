@@ -1,3 +1,4 @@
+import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
 import { drawCaveBoss, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
@@ -2272,14 +2273,32 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return this.snapshot();
   }
 
+  private chestRevealRoom: LittleFireSim["caveRoom"];
+  private chestRevealStart = 0;
+
   private drawCave(): Frame {
     const s = this.sim, fb = this.fb, hero = s.hero;
     const room = s.caveRoom!;
     const cave = s.cave!;
 
+    const revealing = s.caveChestOpen && s.state === "play";
+    if (revealing && this.chestRevealRoom !== room) {
+      this.chestRevealRoom = room;
+      this.chestRevealStart = s.animT;
+    }
+    const chestY = room.halfLength - 18;
+    const elapsed = s.animT - this.chestRevealStart;
+    const ease = (t: number) => {
+      const progress = clamp(t, 0, 1);
+      return progress * progress * (3 - 2 * progress);
+    };
+    const zoom = revealing ? (s.calm ? 1 : ease(elapsed / 26)) : 0;
+    const opening = revealing ? (s.calm ? 1 : ease((elapsed - 6) / 22)) : 0;
+    const blend = (from: number, to: number) => from + (to - from) * zoom;
     const cam = makeCam3D(
-      { x: hero.x, y: hero.y - 105, z: 155 },
-      { x: hero.x, y: hero.y + 22, z: 0 }, fb.w, fb.h, 50, 8, 440,
+      { x: blend(hero.x, 29), y: blend(hero.y - 105, chestY - 48), z: blend(155, 37) },
+      { x: blend(hero.x, 0), y: blend(hero.y + 22, chestY), z: blend(0, 1) },
+      fb.w, fb.h, 50, 8, 440,
     );
     this.lastCam = cam;
     fb.gpuGrassCount = 0;
@@ -2378,8 +2397,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       for (const x of [-8, 0, 8]) fb.drawBox(cam, x - 1, l + 1, 0, x + 1, l + 3, 24, wr + 8, wg + 8, wb + 8);
     }
     if (open && cave.index === 2) {
-      fb.drawBox(cam, -9, l - 24, 0, 9, l - 12, 9, 156, 95, 45);
-      fb.drawBox(cam, -10, l - 25, 9, 10, l - 11, 12, 230, 177, 78);
+      drawCaveChest(fb, cam, chestY, opening);
     }
     for (const e of s.enemies) {
       if (e.caveAttack && e.hp > 0) {
@@ -2404,11 +2422,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         : humanoidPose(rig.kit.parts.length, rig.slots, phase, 1, -1, e.hitFlash / 8);
       drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, -e.yaw + Math.PI, e.hitFlash ? 2 : 1.2);
     }
-    const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
-    const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
-    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
-    const downK = this.knockdownPose(pose);
-    drawRig(fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+    if (zoom < 0.65) {
+      const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
+      const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
+      const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
+      const downK = this.knockdownPose(pose);
+      drawRig(fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+    }
     for (const p of s.projectiles) {
       fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,
         p.x, p.y, p.z, 2, 130, 239, 223, 235);
@@ -2430,6 +2450,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.drawEnemyHealthBars(cam);
     this.drawKnockdownStars(cam);
     const hud = hudFrame(s.hud, this.W, this.H);
+    if (revealing) {
+      this.drawCaveRewards(cave);
+      return this.snapshot();
+    }
     const { lx, rx, y: top } = hud.top;
     const accent = "#a8eaff";
     this.band(0, top + 24, 0.65);
@@ -2447,17 +2471,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.drawBossBar(hud, top + 29, "CAVERN BOSS");
     if (s.state === "over") {
       this.drawGameOver();
-    } else if (s.caveChestOpen) {
-      const cards = s.caveRewardRects();
-      const { x, y, w } = cards[0];
-      this.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: 107 }, { bg: "#182136", border: "#d9b078" });
-      this.textC("CHOOSE ONE REWARD", this.W / 2, y - 15, "#ffd58c");
-      cards.forEach((rect, i) => {
-        const reward = cave.rewards[i];
-        this.bevelPanel(rect, { bg: "#2b354c", border: "#657495" });
-        this.text(`${i + 1}  ${reward.name.toUpperCase()}`, rect.x + 5, rect.y + 4, "#ffeac3");
-        this.text(reward.effect.toUpperCase(), rect.x + 5, rect.y + 13, "#c7d4e6");
-      });
     } else {
       this.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
       this.drawActionButton();
@@ -2469,6 +2482,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
     return this.snapshot();
+  }
+
+  private drawCaveRewards(cave: NonNullable<LittleFireSim["cave"]>): void {
+    const cards = this.sim.caveRewardRects();
+    const { x, y, w } = cards[0];
+    this.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: 107 }, { bg: "#182136", border: "#d9b078" });
+    this.textC("CHOOSE ONE REWARD", x + w / 2, y - 15, "#ffd58c");
+    cards.forEach((rect, i) => {
+      const reward = cave.rewards[i];
+      this.bevelPanel(rect, { bg: "#2b354c", border: "#657495" });
+      this.text(`${i + 1}  ${reward.name.toUpperCase()}`, rect.x + 5, rect.y + 4, "#ffeac3");
+      this.text(reward.effect.toUpperCase(), rect.x + 5, rect.y + 13, "#c7d4e6");
+    });
   }
 
   /**

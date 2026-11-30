@@ -57,7 +57,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     ].map((pot, i) => ({ ...pot, healing: i === 2 ? 8 : 0, broken: false }));
     const decor = [
       { x: -12, y: -chamberDepth - 18 },
-      { x: 12, y: chamberDepth + 18 },
+      // The final corridor needs a clear view of the reward chest.
+      ...(index === 2 ? [] : [{ x: 12, y: chamberDepth + 18 }]),
       { x: -chamberWidth + 12, y: -10 },
       { x: chamberWidth - 12, y: 10 },
       { x: (pocketX + 16) * side, y: pocketY + 13 },

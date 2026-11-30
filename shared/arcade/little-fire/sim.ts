@@ -3476,8 +3476,9 @@ export class LittleFireSim {
   }
 
   caveRewardRects() {
-    const w = Math.min(164, this.W - 32);
-    return [0, 1, 2].map(i => ({ x: (this.W - w) / 2, y: this.H / 2 - 34 + i * 27, w, h: 23 }));
+    const { bottom } = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(164, bottom.rx - bottom.lx - 16);
+    return [0, 1, 2].map(i => ({ x: bottom.cx - w / 2, y: bottom.y - 83 + i * 27, w, h: 23 }));
   }
 
   get caveChestOpen(): boolean {
