@@ -179,7 +179,14 @@ export function releaseArcadeSounds(): void {
   gate.clear();
   budget.reset();
   space = "open";
-  for (const { player } of beds.values()) player.remove();
+  for (const { player } of beds.values()) {
+    try {
+      player.pause();
+    } catch {
+      // already gone
+    }
+    player.remove();
+  }
   beds.clear();
   bedPan.clear();
   bedAt = 0;

@@ -16,7 +16,7 @@ import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
 import { AmbiencePlayer } from "./ambience";
-import { playEvents, playImpactEcho, playSound } from "./sound";
+import { playEvents, playImpactEcho, playSound, setSoundPaused } from "./sound";
 import { clearedTasks, isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
@@ -115,6 +115,7 @@ export function PixelScreen({
         cancelPointer();
       }
       pausedRef.current = next;
+      setSoundPaused(next);
       setPaused(next);
     };
     setPause(false);
@@ -287,6 +288,7 @@ export function PixelScreen({
       window.removeEventListener("pointercancel", cancelPointer);
       game.dispose?.();
       ambience.stop();
+      setSoundPaused(false);
       gameRef.current = null;
     };
   }, [id, factory, data, fit]);

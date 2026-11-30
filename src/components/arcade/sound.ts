@@ -44,6 +44,21 @@ const buffers = new Map<string, AudioBuffer>();
 const gate = new CueGate();
 const budget = new LoudnessBudget();
 let playing: Playing[] = [];
+/** The game is paused: the whole audio graph is suspended, tails and beds included. */
+let soundPaused = false;
+
+/**
+ * Pause or resume all arcade sound at once. Suspending the context freezes
+ * every playing effect, reverb tail and background loop where it is, so a
+ * paused game goes silent immediately and picks up where it left off.
+ */
+export function setSoundPaused(paused: boolean): void {
+  soundPaused = paused;
+  const ac = graph?.ac;
+  if (!ac) return;
+  if (paused && ac.state === "running") void ac.suspend();
+  else if (!paused && ac.state === "suspended") void ac.resume();
+}
 
 export const isMuted = (): boolean => storage.get<boolean>(MUTE_KEY) === true;
 export const setMuted = (muted: boolean): void => {
@@ -212,7 +227,7 @@ export function playSound(event: string, opts?: PlaySoundOpts): void {
   const now = performance.now();
   if (!gate.allow(event, opts?.pan ?? 0, now)) return;
   const g = build();
-  if (!g) return;
+  if (!g || soundPaused) return;
   if (g.ac.state === "suspended") void g.ac.resume();
   syncBuses(g);
   const take = Math.floor(Math.random() * takes.length);

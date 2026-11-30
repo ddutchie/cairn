@@ -1,5 +1,6 @@
 interface VoicePlayer {
   play(): void;
+  pause?(): void;
   seekTo(seconds: number, before?: number, after?: number): Promise<void>;
   remove(): void;
   addListener(event: "playbackStatusUpdate", listener: (status: { didJustFinish: boolean }) => void): { remove(): void };
@@ -89,6 +90,12 @@ export class ArcadeVoices<P extends VoicePlayer> {
   private remove(voice: Voice<P>): void {
     if (!this.voices.delete(voice)) return;
     voice.unsubscribe();
+    // Stop it now: a released native player may otherwise finish its sound.
+    try {
+      voice.player.pause?.();
+    } catch {
+      // already gone
+    }
     voice.player.remove();
   }
 }
