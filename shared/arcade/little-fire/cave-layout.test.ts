@@ -193,6 +193,56 @@ describe("cavern layout", () => {
     expect(decks.has(caveTileKey(sim.hero.x, sim.hero.y))).toBe(true);
   });
 
+  it("maps what the hero has seen, glimpses the side routes, and holds still while the map is open", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("melee");
+    sim.discoverCave();
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    expect(sim.caveSeen.has(caveTileKey(sim.hero.x, sim.hero.y))).toBe(true);
+    expect([...sim.caveSeen].some(key => cave.world.floor.get(key)!.y > cave.regions[2].origin)).toBe(false);
+    // Any glimpse of a side tunnel marks the whole tunnel.
+    const band = cave.tunnels.findIndex(Boolean);
+    const tile = cave.world.floor.get(cave.tunnels[band]!.tiles[10])!;
+    cave.index = band;
+    cave.cleared = true;
+    Object.assign(sim.hero, { x: tile.x + 6, y: tile.y + 6, z: tile.z, hp: 999, maxHp: 999 });
+    sim.enemies.length = 0;
+    sim.step();
+    expect(sim.caveGlimpsed.has(`t${band}`)).toBe(true);
+    // M opens the map and the cave holds still; Escape closes it without leaving the cave.
+    sim.setKey("KeyM", true);
+    sim.setKey("KeyM", false);
+    expect(sim.showMap).toBe(true);
+    const at = { x: sim.hero.x, y: sim.hero.y };
+    sim.setKey("KeyW", true);
+    for (let i = 0; i < 20; i++) sim.step();
+    expect({ x: sim.hero.x, y: sim.hero.y }).toEqual(at);
+    sim.setKey("Escape", true);
+    expect(sim.showMap).toBe(false);
+    expect(sim.cave).not.toBeNull();
+  });
+
+  it("lights each route in its own colour: violet down the tunnels, blue along the high roads", () => {
+    for (const seed of SEEDS) {
+      const cave = buildCave(seed, seed % 4);
+      const lamps = [...cave.scenery.lamps.values()].flat();
+      const near = (keys: Iterable<number>, lamp: { x: number; y: number }) => [...keys].some(key => {
+        const tile = cave.world.floor.get(key) ?? cave.world.decks.get(key);
+        return !!tile && Math.abs(tile.x + 6 - lamp.x) < 40 && Math.abs(tile.y + 6 - lamp.y) < 14;
+      });
+      const violet = lamps.filter(lamp => lamp.tint === "violet"), blue = lamps.filter(lamp => lamp.tint === "blue");
+      const tunnels = cave.tunnels.filter(tunnel => tunnel !== null), overpasses = cave.overpasses.filter(overpass => overpass !== null);
+      expect(violet.length, `seed ${seed}`).toBeGreaterThanOrEqual(tunnels.length * 4);
+      expect(blue.length, `seed ${seed}`).toBeGreaterThanOrEqual(overpasses.length * 4);
+      expect(violet.every(lamp => near(cave.tunnelTiles, lamp)), `seed ${seed}`).toBe(true);
+      expect(blue.every(lamp => overpasses.some(overpass => near(overpass.tiles, lamp))), `seed ${seed}`).toBe(true);
+      // The main stairs keep their amber lanterns.
+      expect(lamps.some(lamp => !lamp.tint && near(cave.mainPassage, lamp)), `seed ${seed}`).toBe(true);
+    }
+  });
+
   it("builds the crypt square in dressed stone, with side vaults and collapses, while the raw cave wanders", () => {
     let vaults = 0, collapsed = 0;
     for (const seed of SEEDS) {
@@ -243,6 +293,18 @@ describe("cavern layout", () => {
       for (const prop of [...cave.world.pots, ...cave.world.pillars, ...cave.ruins, ...cave.world.decor]) {
         for (const [dx, dy] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) {
           expect(cave.world.floor.has(caveTileKey(prop.x + dx, prop.y + dy)), `seed ${seed} ${prop.x},${prop.y}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("keeps routes out of every tile a courtyard column stands on, even on a tile corner", () => {
+    for (const seed of SEEDS) {
+      const cave = buildCave(seed, seed % 4);
+      for (const ruin of cave.ruins.filter(ruin => ruin.kind === "column")) {
+        for (const [dx, dy] of [[-4, -4], [3.9, -4], [-4, 3.9], [3.9, 3.9]]) {
+          const key = caveTileKey(ruin.x + dx, ruin.y + dy);
+          if (cave.world.floor.has(key)) expect(cave.blocked.has(key), `seed ${seed} column ${ruin.x},${ruin.y}`).toBe(true);
         }
       }
     }

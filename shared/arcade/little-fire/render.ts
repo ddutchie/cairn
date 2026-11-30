@@ -6,7 +6,7 @@ import { CharacterRigs } from "./character-rigs";
 import type { CaveBossAttack } from "./cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
-import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "./cave";
+import { CAVE_TILE, caveCellKey, caveTileKey, CRYPT_FROM } from "./cave";
 import { CAVE_STEP } from "./cave-relief";
 import { CAVE_CHUNK, CaveChunkCache } from "./cave-chunks";
 /**
@@ -129,6 +129,18 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
 
 /** How long a cave boss's landed blow keeps rippling across the floor, animT ticks. */
 const CAVE_IMPACT_TICKS = 24;
+/** Each cave route's light, shared by its wall lights and the cave map (see `CaveLamp`). */
+const LAMP_FLAME = { amber: [255, 190, 96], violet: [214, 128, 255], blue: [168, 214, 255] } as const;
+/** Cave map colours: each route matches its wall lights. */
+const CAVE_MAP_COLORS = {
+  floor: "#566078", ledge: "#7c87a3", pit: "#3a4054", water: "#2f7fc4", crypt: "#a39579",
+  stair: "#e0a85a", tunnel: "#c27ae8", overpass: "#7fc4ff", deck: "#d8e8ff",
+} as const;
+const LAMP_LIGHT = {
+  amber: { r: 1, g: 0.62, b: 0.3, intensity: 0.95 },
+  violet: { r: 0.72, g: 0.36, b: 1, intensity: 0.9 },
+  blue: { r: 0.5, g: 0.78, b: 1, intensity: 0.95 },
+} as const;
 
 export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: LittleFireSim;
@@ -2483,8 +2495,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       ...[...nearby(scenery.crystals)].filter(c => Math.hypot(c.x - hero.x, c.y - hero.y) < 150)
         .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
         .slice(0, 2).map(({ x, y, z }) => ({ x, y, z: z + 10, r: 0.42, g: 0.8, b: 1, intensity: 1.05, range: 78 })),
-      ...[...nearby(scenery.lamps)].filter(({ x, y }) => Math.hypot(x - hero.x, y - hero.y) < 150).map(({ x, y, z }) => ({
-        x, y, z, r: 1, g: 0.62, b: 0.3, intensity: 0.95, range: 70,
+      ...[...nearby(scenery.lamps)].filter(({ x, y }) => Math.hypot(x - hero.x, y - hero.y) < 150).map(({ x, y, z, tint }) => ({
+        x, y, z, ...LAMP_LIGHT[tint ?? "amber"], range: 70,
       })),
       ...[...nearby(scenery.decor)].filter(({ x, y }) => Math.hypot(x - hero.x, y - hero.y) < 170).map(({ x, y }) => ({
         x, y, z: s.surfaceZ(x, y) + 22, r: tr / 255, g: tg / 255, b: tb / 255,
@@ -2623,12 +2635,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
     // Stair lanterns: an iron bracket on the wall and a flame.
-    for (const { x, y, z } of nearby(scenery.lamps)) {
+    // Wall lights: a lantern on an iron bracket, or in the side tunnels a
+    // glow-cap (a pale stalk and a domed violet cap).
+    for (const { x, y, z, tint } of nearby(scenery.lamps)) {
       if (Math.abs(x - hero.x) > 180 || Math.abs(y - hero.y) > 210) continue;
-      fb.drawBox(cam, x - 1.5, y - 1.5, z - 4, x + 1.5, y + 1.5, z - 1, 58, 48, 44);
+      const [fr, fg, fbl] = LAMP_FLAME[tint ?? "amber"];
       const flicker = s.calm ? 0 : ((s.t + Math.round(y)) >> 3) & 1;
+      if (tint === "violet") {
+        fb.drawBox(cam, x - 0.6, y - 0.6, z - 5, x + 0.6, y + 0.6, z - 1, 170, 150, 190);
+        fb.glowPaint = 200;
+        fb.drawBox(cam, x - 1.8, y - 1.8, z - 1, x + 1.8, y + 1.8, z + 0.5 + flicker * 0.5, fr, fg, fbl, false, 1);
+        fb.glowPaint = 0;
+        continue;
+      }
+      fb.drawBox(cam, x - 1.5, y - 1.5, z - 4, x + 1.5, y + 1.5, z - 1, 58, 48, 44);
       fb.glowPaint = 230;
-      fb.drawBox(cam, x - 1, y - 1, z - 1, x + 1, y + 1, z + 1.5 + flicker, 255, 190, 96, false, 1);
+      fb.drawBox(cam, x - 1, y - 1, z - 1, x + 1, y + 1, z + 1.5 + flicker, fr, fg, fbl, false, 1);
       fb.glowPaint = 0;
     }
     for (const { x, y, z, scale, yaw } of nearby(scenery.crystals)) {
@@ -2859,6 +2881,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     } else {
       this.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
       this.drawActionButton();
+      this.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+      if (s.showMap) {
+        this.drawCaveMap(cave);
+        this.pill(s.mapButtonRect(), "MAP", { active: true, fg: "#c7e4ff", border: "#c7e4ff" });
+        return this.snapshot();
+      }
 
       if (open) {
         this.bannerBar(top + 29, cave.index === cave.regions.length - 1 ? "CHEST AHEAD" : "PATH AHEAD", "#ffd58c", 0.6, 38, hud.content.cx, {
@@ -3844,6 +3872,176 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * - Active daytime Edge Event beacon
    * - Hero position & active night enemies
    */
+  /**
+   * The cave map (`M` or the MAP button underground): the floor the hero has
+   * seen, coloured by route in the same colours as each route's wall lights,
+   * so loops and levels read as a system. Side tunnels and high roads the
+   * hero has glimpsed are drawn faintly the rest of their way. North is up;
+   * dragging or W/S scrolls it.
+   */
+  private drawCaveMap(cave: NonNullable<LittleFireSim["cave"]>): void {
+    const s = this.sim;
+    const f = hudFrame(s.hud, this.W, this.H);
+    this.rect(0, 0, this.W, this.H, INK, 0.92);
+    const top = f.top.y + 30, bottom = f.bottom.y - 44;
+    const left = f.content.lx + 2, right = f.content.rx - 16;
+    const cell = 3, scale = cell / CAVE_TILE;
+    const regions = cave.regions, last = regions[regions.length - 1];
+    // Centre on the hero, scrolled by the drag, kept within the cave.
+    const viewH = (bottom - top) / scale, viewW = (right - left) / scale;
+    const southY = regions[0].origin - regions[0].depth, northY = last.origin + last.depth;
+    const centreY = northY - southY <= viewH ? (northY + southY) / 2
+      : clamp(s.hero.y + s.caveMapPan / scale, southY + viewH / 2, northY - viewH / 2);
+    const westX = Math.min(...regions.map(region => region.x - region.width)) - 48;
+    const eastX = Math.max(...regions.map(region => region.x + region.width)) + 48;
+    const centreX = eastX - westX <= viewW ? (eastX + westX) / 2 : clamp(s.hero.x, westX + viewW / 2, eastX - viewW / 2);
+    const cx = Math.round((left + right) / 2), cy = Math.round((top + bottom) / 2);
+    const sx = (wx: number) => Math.round(cx + (wx - centreX) * scale);
+    const sy = (wy: number) => Math.round(cy - (wy - centreY) * scale);
+    const seenAt = (x: number, y: number) => s.caveSeen.has(caveTileKey(x, y));
+
+    this.textC(`${cave.style.name.toUpperCase()} · MAP`, (left + right) / 2, f.top.y + 14, "#c7e4ff");
+    const { floor, decks } = cave.world;
+    const wet = this.caveMapWater(cave);
+    this.clip(left, top, right - left, bottom - top, () => {
+      const c0 = Math.floor((centreX - (cx - left) / scale) / CAVE_TILE) - 1;
+      const c1 = Math.ceil((centreX + (right - cx) / scale) / CAVE_TILE) + 1;
+      const r0 = Math.floor((centreY - (bottom - cy) / scale) / CAVE_TILE) - 1;
+      const r1 = Math.ceil((centreY + (cy - top) / scale) / CAVE_TILE) + 1;
+      const glimpsed = this.caveMapGlimpsed(cave, s.caveGlimpsed);
+      for (let row = r0; row <= r1; row++) {
+        const y = sy((row + 1) * CAVE_TILE);
+        let runColor = "", runAlpha = 0, runStart = 0, runEnd = 0;
+        const flush = () => {
+          if (runColor) this.rect(runStart, y, runEnd - runStart, cell, runColor, runAlpha);
+          runColor = "";
+        };
+        for (let column = c0; column <= c1; column++) {
+          const key = caveCellKey(column, row);
+          const tile = floor.get(key);
+          let color = "", alpha = 1;
+          if (tile) {
+            const seen = s.caveSeen.has(key);
+            if (seen || glimpsed.has(key)) {
+              color = decks.has(key) ? CAVE_MAP_COLORS.deck
+                : cave.tunnelTiles.has(key) ? CAVE_MAP_COLORS.tunnel
+                : cave.overpassTiles.has(key) ? CAVE_MAP_COLORS.overpass
+                : wet.has(key) ? CAVE_MAP_COLORS.water
+                : cave.mainPassage.has(key) ? CAVE_MAP_COLORS.stair
+                : cave.built.has(key) ? CAVE_MAP_COLORS.crypt
+                : tile.z - tile.base >= CAVE_STEP ? CAVE_MAP_COLORS.ledge
+                : tile.z - tile.base <= -CAVE_STEP ? CAVE_MAP_COLORS.pit : CAVE_MAP_COLORS.floor;
+              if (!seen) alpha = 0.3;
+            }
+          }
+          const x = sx(column * CAVE_TILE);
+          if (color === runColor && alpha === runAlpha) {
+            runEnd = x + cell;
+            continue;
+          }
+          flush();
+          if (color) {
+            runColor = color;
+            runAlpha = alpha;
+            runStart = x;
+            runEnd = x + cell;
+          }
+        }
+        flush();
+      }
+      // The gate ahead, while it holds.
+      const region = regions[cave.index];
+      if (!s.cavePathOpen && regions[cave.index + 1]) {
+        this.rect(sx(region.x - region.width), sy(region.gateY), Math.round(region.width * 2 * scale), 1, "#ff5a6e");
+      }
+      for (const bucket of cave.scenery.springs.values()) {
+        for (const spring of bucket) {
+          if (seenAt(spring.x, spring.y)) this.circle(sx(spring.x), sy(spring.y), 2, spring.used ? "#5f6b78" : "#8fffe0");
+        }
+      }
+      for (const ward of cave.wards) {
+        if (!ward || !seenAt(ward.x, ward.y)) continue;
+        const wx = sx(ward.x), wy = sy(ward.y);
+        const color = ward.lit ? "#8fffe0" : "#fff2a0";
+        this.px(wx, wy - 2, color);
+        this.rect(wx - 1, wy - 1, 3, 1, color);
+        this.rect(wx - 2, wy, 5, 1, color);
+        this.rect(wx - 1, wy + 1, 3, 1, color);
+        this.px(wx, wy + 2, color);
+      }
+      if (seenAt(cave.sluice.x, cave.sluice.y)) {
+        this.strokeRect(sx(cave.sluice.x) - 2, sy(cave.sluice.y) - 2, 5, 5, cave.sluice.drained ? "#5f6b78" : "#3fa9ff");
+      }
+      if (seenAt(cave.chest.x, cave.chest.y)) this.rect(sx(cave.chest.x) - 2, sy(cave.chest.y) - 2, 5, 4, "#ffcf5a");
+      // Chamber names, once the hero has reached them: beside the west wall, clear of the stairs.
+      for (let i = 0; i <= cave.index; i++) {
+        const r = regions[i], label = `${i + 1} ${r.name.toUpperCase()}`;
+        const x = Math.max(left + 2, sx(r.x - r.width) - 4 - label.length * PixelPainter.advance());
+        this.text(label, x, sy(r.origin) - 3, i === cave.index ? "#c7e4ff" : "#8b98bc");
+      }
+      const hx = sx(s.hero.x), hy = sy(s.hero.y);
+      const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
+      this.circle(hx, hy, 3 + pulse, "#ffffff");
+      this.circle(hx, hy, 1.8, HERO_SPECS[s.heroClass].accent);
+    });
+    this.strokeRect(left - 1, top - 1, right - left + 2, bottom - top + 2, "#3a4660");
+
+    // Depth gauge: one notch per chamber, south at the bottom, the hero's lit.
+    const gx = right + 6, gh = bottom - top;
+    for (let i = 0; i < regions.length; i++) {
+      const y = Math.round(bottom - (i + 0.5) * gh / regions.length);
+      const color = i === cave.index ? "#ffffff" : i < cave.index ? "#8b98bc" : "#2a3248";
+      this.rect(gx, y - 1, 6, 3, color);
+    }
+    this.text(`${regions[cave.index].level}`, gx - 2, top - 10, "#8b98bc");
+
+    // Legend in the routes' own light colours, then how to work it.
+    const legend: [string, string][] = [
+      ["STAIRS", CAVE_MAP_COLORS.stair], ["TUNNEL", CAVE_MAP_COLORS.tunnel], ["HIGH ROAD", CAVE_MAP_COLORS.overpass],
+      ...(cave.index >= CRYPT_FROM - 1 ? [["CRYPT", CAVE_MAP_COLORS.crypt] as [string, string]] : []),
+    ];
+    const gap = 8;
+    const widths = legend.map(([label]) => label.length * PixelPainter.advance());
+    let lx = Math.round((left + right) / 2 - (widths.reduce((a, b) => a + b, 0) + gap * (legend.length - 1)) / 2);
+    legend.forEach(([label, color], i) => {
+      this.text(label, lx, bottom + 6, color);
+      lx += widths[i] + gap;
+    });
+    if ((s.t >> 5) & 1 || s.calm) {
+      this.textC(s.inputMode === "pointer" ? "M TO CLOSE · W/S OR DRAG TO SCROLL" : "DRAG TO SCROLL · TAP TO CLOSE",
+        (left + right) / 2, bottom + 18, "#ffffff");
+    }
+  }
+
+  private caveMapCache: { cave: object; water: Set<number>; glimpsedKey: string; glimpsed: Set<number> } | null = null;
+
+  /** Water tiles of a cave, cached for the map. */
+  private caveMapWater(cave: NonNullable<LittleFireSim["cave"]>): Set<number> {
+    if (this.caveMapCache?.cave !== cave) {
+      this.caveMapCache = {
+        cave, water: new Set(cave.world.water.map(cell => caveTileKey(cell.x, cell.y))), glimpsedKey: "", glimpsed: new Set(),
+      };
+    }
+    return this.caveMapCache.water;
+  }
+
+  /** Every tile of the side routes the hero has glimpsed, rebuilt only when that list grows. */
+  private caveMapGlimpsed(cave: NonNullable<LittleFireSim["cave"]>, routes: ReadonlySet<string>): Set<number> {
+    this.caveMapWater(cave);
+    const cache = this.caveMapCache!;
+    const key = [...routes].join();
+    if (cache.glimpsedKey !== key) {
+      cache.glimpsedKey = key;
+      cache.glimpsed = new Set();
+      for (const route of routes) {
+        const band = Number(route.slice(1));
+        const tiles = route[0] === "t" ? cave.tunnels[band]?.tiles : cave.overpasses[band]?.tiles;
+        for (const tile of tiles ?? []) cache.glimpsed.add(tile);
+      }
+    }
+    return cache.glimpsed;
+  }
+
   private drawMap(): void {
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);

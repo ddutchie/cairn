@@ -319,6 +319,8 @@ const SPIT_NEAR = 48, SPIT_FAR = 108;
 /** Shaman: how far its ward reaches, how long it holds, how often it is cast. */
 export const WARD_RANGE = 80;
 const WARD_TICKS = 210;
+/** How far the hero sees underground, in tiles: the reach of the torch, and what the cave map reveals. */
+const CAVE_SIGHT_TILES = 8;
 export const WARD_EVERY = 250;
 
 export type PenguinState = "approach" | "cozy" | "leave";
@@ -532,6 +534,16 @@ export class LittleFireSim {
   caveReward: ReturnType<typeof buildCave>["rewards"][number] | null = null;
   private restoreSurface: (() => void) | null = null;
   private caveAttempted = false;
+  /** Cave floor tiles the hero has been within sight of: the cave map's fog of war. */
+  caveSeen = new Set<number>();
+  /** Side tunnels (`t<band>`) and overpasses (`o<band>`) the hero has glimpsed: the map shows the rest of their way faintly. */
+  caveGlimpsed = new Set<string>();
+  /** Which side route each tunnel or overpass tile belongs to. */
+  private caveRouteTiles = new Map<number, string>();
+  private caveSightKey = -1;
+  /** How far the cave map is dragged north of the hero, in screen pixels. */
+  caveMapPan = 0;
+  private caveMapDrag: { y: number; pan: number; moved: boolean } | null = null;
   private caveRun = -1;
 
   private get caveSeed(): number {
@@ -3067,6 +3079,10 @@ export class LittleFireSim {
       if (this.caveChestOpen) {
         const index = this.caveRewardRects().findIndex(rect => inRect(rect, x, y));
         this.chooseCaveReward(index);
+      } else if (inRect(this.mapButtonRect(), x, y)) {
+        this.toggleCaveMap();
+      } else if (this.showMap) {
+        this.caveMapDrag = { y, pan: this.caveMapPan, moved: false };
       } else if (inRect(this.sheetButtonRect(), x, y)) {
         this.leaveCave();
       } else if (this.isActionButtonHit(x, y)) {
@@ -3183,6 +3199,11 @@ export class LittleFireSim {
       }
       return;
     }
+    if (this.caveMapDrag) {
+      if (Math.abs(y - this.caveMapDrag.y) >= 4) this.caveMapDrag.moved = true;
+      if (this.caveMapDrag.moved) this.caveMapPan = this.caveMapDrag.pan + y - this.caveMapDrag.y;
+      return;
+    }
     if (this.state !== "play" || !this.dragOrigin) return;
     this.dragCurrent = { x, y };
     if (Math.hypot(x - this.dragOrigin.x, y - this.dragOrigin.y) >= 6) {
@@ -3192,6 +3213,12 @@ export class LittleFireSim {
   }
 
   up(): void {
+    if (this.caveMapDrag) {
+      // A tap on the cave map closes it; a drag only pans.
+      if (!this.caveMapDrag.moved) this.toggleCaveMap();
+      this.caveMapDrag = null;
+      return;
+    }
     if (this.state === "play" && this.dragOrigin && !this.dragMoved && !this.dismissingTrade && !this.caveChestOpen) {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
       if (w) {
@@ -3303,6 +3330,16 @@ export class LittleFireSim {
     if (this.cave) {
       if (isDown && this.caveChestOpen) {
         this.chooseCaveReward(["Digit1", "Digit2", "Digit3"].indexOf(code));
+        return true;
+      }
+      if (isDown && (code === "KeyM" || code === "Tab")) {
+        this.toggleCaveMap();
+        return true;
+      }
+      if (this.showMap) {
+        if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) this.toggleCaveMap();
+        else if (isDown && (code === "ArrowUp" || code === "KeyW")) this.caveMapPan += 24;
+        else if (isDown && (code === "ArrowDown" || code === "KeyS")) this.caveMapPan -= 24;
         return true;
       }
       if (isDown && code === "Escape") { this.leaveCave(); return true; }
@@ -3470,6 +3507,7 @@ export class LittleFireSim {
     if (this.cave) {
       if (this.caveChestOpen) return;
       this.stepHero();
+      this.revealCave();
       const ward = this.cave.wards[this.cave.index];
       if (ward && !ward.lit && Math.hypot(this.hero.x - ward.x, this.hero.y - ward.y) < 14) {
         ward.lit = true;
@@ -3609,11 +3647,52 @@ export class LittleFireSim {
     const quadrant = (this.caveEntrance!.x > 0 ? 2 : 0) + (this.caveEntrance!.y > 0 ? 1 : 0);
     this.cave = { ...buildCave(this.caveSeed, quadrant), index: 0, cleared: false };
     Object.assign(this.hero, { x: 0, y: -this.cave.rooms[0].halfLength + 24, z: 0, yaw: 0 });
+    this.caveSeen.clear();
+    this.caveGlimpsed.clear();
+    this.caveRouteTiles.clear();
+    this.cave.tunnels.forEach((tunnel, band) => tunnel?.tiles.forEach(key => this.caveRouteTiles.set(key, `t${band}`)));
+    this.cave.overpasses.forEach((overpass, band) => overpass?.tiles.forEach(key => this.caveRouteTiles.set(key, `o${band}`)));
+    this.caveSightKey = -1;
+    this.revealCave();
     this.cancel();
     this.moveTarget = null;
     this.keys.clear();
     this.startCaveEncounter();
     return true;
+  }
+
+  /** Opens or closes the cave map. The sim holds still while it is open, as on the surface. */
+  private toggleCaveMap(): void {
+    this.showMap = !this.showMap;
+    this.caveMapPan = 0;
+    this.caveMapDrag = null;
+    this.moveTarget = null;
+    this.keys.clear();
+    this.cancel();
+    this.events.push("log");
+  }
+
+  /**
+   * Marks the cave floor within sight of the hero as seen, once per tile
+   * stepped onto. A glimpse of any part of a side tunnel or overpass marks
+   * that whole route as glimpsed.
+   */
+  private revealCave(): void {
+    const floor = this.cave!.world.floor;
+    const column = Math.floor(this.hero.x / CAVE_TILE), row = Math.floor(this.hero.y / CAVE_TILE);
+    const here = caveCellKey(column, row);
+    if (here === this.caveSightKey) return;
+    this.caveSightKey = here;
+    for (let dr = -CAVE_SIGHT_TILES; dr <= CAVE_SIGHT_TILES; dr++) {
+      for (let dc = -CAVE_SIGHT_TILES; dc <= CAVE_SIGHT_TILES; dc++) {
+        if (dc * dc + dr * dr > CAVE_SIGHT_TILES * CAVE_SIGHT_TILES) continue;
+        const key = caveCellKey(column + dc, row + dr);
+        if (!floor.has(key)) continue;
+        this.caveSeen.add(key);
+        const route = this.caveRouteTiles.get(key);
+        if (route) this.caveGlimpsed.add(route);
+      }
+    }
   }
 
   get caveRoom() {
@@ -3714,6 +3793,8 @@ export class LittleFireSim {
     this.restoreSurface?.();
     this.restoreSurface = null;
     this.cave = null;
+    this.showMap = false;
+    this.caveMapDrag = null;
     this.cancel();
     this.moveTarget = null;
     this.keys.clear();

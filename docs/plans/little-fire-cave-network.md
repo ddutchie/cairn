@@ -179,12 +179,104 @@ The cave explorer has a Crypt layer (built tiles and vaults). Stress rose from
 
 ### 5. Orientation: a cave map that shows the system
 
+**Status: done, landmarks as light colours.** Underground, the MAP pill
+(bottom left, under EXIT) or `M`/`Tab` opens the cave map, and the sim holds
+still as it does on the surface. The sim keeps `caveSeen`: every floor tile
+within `CAVE_SIGHT_TILES` (8) of the hero, updated once per tile stepped
+onto. A glimpse of any tile of a side tunnel or overpass adds it to
+`caveGlimpsed` (`t<band>` / `o<band>`; each tunnel and overpass now carries
+its `tiles`), and the map draws the rest of that route at low alpha, so a
+fork you passed shows where it goes. The map is north-up at 3 px a tile,
+centred on the hero. Dragging or `W`/`S` scrolls it, and a tap, `Escape` or
+`M` closes it. It colours tiles by route:
+
+- amber for the main stairs;
+- violet for tunnels;
+- blue for overpasses, with pale decks;
+- stone for the crypt;
+- slate for natural floor, lighter on ledges and darker in pits;
+- blue for water.
+
+It marks springs (dimmed once used), ward stones (lit or not), the sluice,
+the sanctum chest, the closed gate ahead, the names of the chambers reached
+and the hero. Beside the map, a depth gauge shows one notch per chamber.
+
+Rather than placed props, each route's recurring landmark is its light,
+and the map uses the same colours:
+
+- amber lanterns on the main stairs (and in the crypt);
+- violet glow-caps every fourth row of a tunnel and in its grotto;
+- pale blue lamps at the bridge heads and down every third tread of a
+  high road's far leg.
+
+`CaveLamp.tint` carries the colour, and the renderer sets each flame and
+point light from it. Waterfall lines and crystal veins as further landmarks
+are left out; the colours turned out to be enough to tell the routes apart.
+
+Fixed along the way: a courtyard column standing on a tile corner blocked
+±4 but marked no tile as blocked, so a route could run through it. That left
+the ranged hero stuck in the Ruined Court for one `arcade:sim` world after
+phase 4. Columns now block within 7.
+
 - A fog-of-war map overlay (on the HUD sheet button) draws the chambers,
   passages, loops and levels the player has seen. It marks springs, wards,
   the sluice and the sanctum.
 - Each route through the cave gets a recurring landmark, so one route can be
   told from another: a waterfall line, a crystal vein, a collapsed bridge.
 - Done when: a new player can say where the loops are without being told.
+
+### 6. Traps: the crypt fights back
+
+Not started. Added 2026-11-30: the crypt now reads as built, so it should
+behave like a tomb that was made to keep people out. Traps belong to the
+built stretch (chambers 7 onward) and the side vaults, not the natural cave.
+Each trap gets a tell the player can read before it fires, and the hero gets
+a way through it that rewards attention.
+
+- **Pressure plates** in the flagstones of a crypt stair or a vault doorway,
+  drawn as a slightly raised, cracked flag. Stepping on one fires the trap it
+  is wired to after a short delay.
+- **Dart walls.** Slots in the dressed wall (the niches are already there)
+  shoot a line of darts across the stair. A ground marker shows the lane, as
+  the foes' telegraphs do.
+- **Rolling boulder.** One per crypt run, on a long straight stretch of the
+  main stair. A plate near the top starts a boulder rolling down after the
+  hero, so the escape is forward, into the next hall or a side vault. It
+  crushes foes too.
+- **Collapsing floor.** Flagstones near a collapse crumble a beat after the
+  hero steps on them and drop to the level below (a pit with a way back up),
+  which ties in with the descend layers.
+- **Swinging blades or spikes** in vault doorways, on a fixed rhythm, guarding
+  the vault pots.
+
+What the code needs:
+
+- Trap placement in `buildCave` (dry-run style, on `built` tiles away from
+  encounter gates), with a test that every trap has a safe way round or
+  through.
+- A trap step in the sim, with the hero (and foes) as triggers and targets,
+  and damage that respects `guard`.
+- `CaveFlow` and the autopilot avoid armed tiles, so `arcade:sim` keeps
+  clearing.
+- Readable telegraphs in the renderer: the trap's look, the warning, the
+  hit.
+- On the cave map: traps that have been sprung, once seen.
+
+Done when: a crypt stretch has three or more trap kinds, each one readable
+before it fires and avoidable by a player who is watching, and the sim still
+clears every cavern.
+
+## Still open from earlier phases
+
+- Shortcuts back (phase 2): a sealed door or rubble slope that opens toward
+  an earlier chamber once a chamber is cleared. They pair well with the map,
+  which could show the door as opened.
+- Autopilot follows the main passage rather than routing by `CaveFlow`
+  (phase 2).
+- Spitters holding galleries and crawlers climbing between levels (phase 3).
+- Overpasses end on chamber floor rather than on a balcony (phase 3).
+- Ruined courtyards as walled crypt rooms rather than props on flagstones
+  (phase 4).
 
 ## Risks
 

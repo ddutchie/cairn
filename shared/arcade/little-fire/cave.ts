@@ -19,6 +19,9 @@ const RUIN_ROOMS = [7, 9, 10, 11];
 /** The first chamber of the built crypt: it and every chamber after it are dressed stone, down to the sanctum. */
 export const CRYPT_FROM = 7;
 
+/** A wall light. No tint is an amber lantern; violet marks a side tunnel, blue a high road. */
+export type CaveLamp = { x: number; y: number; z: number; tint?: "violet" | "blue" };
+
 /** Tile columns and rows stay well inside ±2048 (a cavern is ~100 tiles wide, ~900 long). */
 const KEY_SPAN = 4096;
 const KEY_BIAS = 2048;
@@ -253,8 +256,13 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const floor = new Map<number, { x: number; y: number; z: number; base: number }>();
   /** Tiles of the main passages, so tests can prove the other routes stand on their own. */
   const mainPassage = new Set<number>();
-  /** Wall lanterns down each stair: one at every tread, on alternating walls. */
-  const lamps: { x: number; y: number; z: number }[] = [];
+  /**
+   * Wall lights. Each route has its own colour, so one can be told from
+   * another at a glance and on the cave map: amber lanterns down the main
+   * stairs (and in the crypt), violet glow-caps through the side tunnels, and
+   * pale blue lamps along the high roads.
+   */
+  const lamps: CaveLamp[] = [];
   const lakeIndex = rooms.findIndex(room => room.springKind === "lake");
   let offset = 0;
   let centerX = 0;
@@ -370,6 +378,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     // Carved as a dry run first: a tunnel that would brush the main passage
     // merges into it rather than making a second way, so it is dropped.
     const carved = new Map<number, { x: number; y: number; z: number; base: number }>();
+    const glows: CaveLamp[] = [];
     const cell = (x: number, y: number, z: number) => {
       const key = caveTileKey(x, y);
       if (!floor.has(key) && !carved.has(key)) carved.set(key, { x, y, z, base: z });
@@ -401,6 +410,11 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       if (row === wingRow) wingX = walkX;
       const z = zAt(row);
       for (let x = Math.min(before, walkX) - 12; x < Math.max(before, walkX) + 12; x += CAVE_TILE) cell(x, y, z);
+      // Glow-caps every few rows on alternating walls, clear of the grotto's own sconces.
+      if (row % 4 === 2 && Math.abs(row - wingRow) > wingHalf + 1) {
+        const west = (row >> 2) % 2 === 0;
+        glows.push({ x: west ? Math.min(before, walkX) - 10 : Math.max(before, walkX) + 10, y: y + 6, z: z + 12, tint: "violet" });
+      }
     }
     // The grotto: a flat hall the tunnel runs through.
     const wingY = region.gateY + CAVE_TILE + wingRow * CAVE_TILE;
@@ -426,10 +440,11 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       floor.set(key, tile);
       tunnelTiles.add(key);
     }
+    lamps.push(...glows);
     wings.push({ x: wingX, y: wingY, z: wingZ });
     // A sconce on each wall, so the grotto reads from the stair.
-    lamps.push({ x: wingX - 34, y: wingY + 6, z: wingZ + 15 }, { x: wingX + 34, y: wingY + 6, z: wingZ + 15 });
-    return { x: startX, index, start: { x: startX, y: startY }, end: { x: endX, y: endY } };
+    lamps.push({ x: wingX - 34, y: wingY + 6, z: wingZ + 15, tint: "violet" }, { x: wingX + 34, y: wingY + 6, z: wingZ + 15, tint: "violet" });
+    return { x: startX, index, start: { x: startX, y: startY }, end: { x: endX, y: endY }, tiles: [...carved.keys()] };
   });
   // High overpasses: a stair climbs out of a chamber's corner to a ledge
   // OVERPASS_RISE above the floor, crosses the main passage on a rock bridge
@@ -467,9 +482,15 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         const bridgeY = rowY(bridgeRow);
         const deckXs = [...plan.decks.values()].map(deck => deck.x);
         const west = Math.min(...deckXs) - CAVE_TILE / 2, east = Math.max(...deckXs) + CAVE_TILE * 1.5;
-        lamps.push({ x: west, y: bridgeY + 2, z: top + 15 }, { x: east, y: bridgeY + 2, z: top + 15 },
-          { x: startX - swing * 10, y: rowY(5) + 6, z: top + 15 });
-        return { x: startX, index, start: { x: startX, y: startY }, end: { x: endX, y: endY }, bridgeY, top };
+        lamps.push({ x: west, y: bridgeY + 2, z: top + 15, tint: "blue" }, { x: east, y: bridgeY + 2, z: top + 15, tint: "blue" },
+          { x: startX - swing * 10, y: rowY(5) + 6, z: top + 15, tint: "blue" });
+        // Down the far leg, a blue lamp every third tread while it is cut through rock (not on chamber floor).
+        for (let row = bridgeRow + 4; row < rows - 1 && inGap(rowY(row)); row += 3) {
+          const z = Math.max(next.level, top - 3 * (row - bridgeRow - 1));
+          lamps.push({ x: endX + swing * 10, y: rowY(row) + 6, z: z + 15, tint: "blue" });
+        }
+        return { x: startX, index, start: { x: startX, y: startY }, end: { x: endX, y: endY }, bridgeY, top,
+          tiles: [...plan.carved.keys(), ...plan.decks.keys()] };
       }
     }
     return null;
@@ -835,7 +856,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     }
   };
   for (const pillar of world.pillars) block(pillar.x, pillar.y, pillar.radius + 2);
-  for (const ruin of ruins) if (ruin.kind === "column" || ruin.kind === "fountain") block(ruin.x, ruin.y, ruin.kind === "column" ? 6 : 11);
+  // A column fills ±4 round its centre, which can sit on a tile corner: 7 reaches
+  // the four tile centres round a corner (about 6.3 away), so no route runs through it.
+  for (const ruin of ruins) if (ruin.kind === "column" || ruin.kind === "fountain") block(ruin.x, ruin.y, ruin.kind === "column" ? 7 : 11);
   for (const spring of springs) if (spring.kind === "fountain") block(spring.x, spring.y, 11);
   for (const prop of world.decor) block(prop.x, prop.y, DECOR_HALF + 2);
   for (const ward of wards) if (ward) block(ward.x, ward.y, WARD_HALF + 2);

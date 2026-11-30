@@ -430,7 +430,7 @@ function drawMap(): void {
       for (const crystal of bucket) diamond(crystal.x, crystal.y, crystal.scale * 4, "#7ff4ff", crystal.scale >= 0.6 ? "#fff" : undefined);
     }
   }
-  if (layers.lamps) for (const bucket of cave.scenery.lamps.values()) for (const lamp of bucket) dot(lamp.x, lamp.y, 2.5, "#ffe066");
+  if (layers.lamps) for (const bucket of cave.scenery.lamps.values()) for (const lamp of bucket) dot(lamp.x, lamp.y, 2.5, lamp.tint === "violet" ? "#c27ae8" : lamp.tint === "blue" ? "#7fc4ff" : "#ffe066");
 
   if (layers.routes) {
     ctx.setLineDash([]);
