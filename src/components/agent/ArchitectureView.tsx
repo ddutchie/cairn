@@ -28,7 +28,6 @@ import {
   List,
   Share2,
   Grid3x3,
-  LayoutGrid,
   Network,
 } from "lucide-react";
 import { RefreshSpin } from "@/components/ui/spinner";
@@ -38,14 +37,15 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { SectionLabel } from "@/components/ui/labels";
 import { useCairnStore } from "@/store";
 import { CairnEvents } from "@/lib/events";
+import { Combobox } from "@/components/ui/combobox";
+import { architectureGraphData } from "./architecture-graph-data";
 import { ArchitectureGraphCanvas } from "./ArchitectureGraphCanvas";
 import { agentClient } from "@/lib/ipc/agent";
 import { DependencyMatrix } from "./DependencyMatrix";
 import { formatWhenAbsent } from "../../../shared/format/date";
-import { ModuleMap } from "./ModuleMap";
 import { PartsMap } from "./PartsMap";
 import type {
-  CodebaseGraph, CodebaseOverview, CodebaseOverviewFile, CodebaseRelationEdge, CodebaseRelations, CodebaseSymbol,
+  CodebaseGraph, CodebaseIndexProgress, CodebaseOverview, CodebaseOverviewFile, CodebaseRelationEdge, CodebaseRelations, CodebaseSymbol,
 } from "../../../shared/types/codebase";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -99,14 +99,15 @@ function formatWhen(iso: string | null): string {
 export function ArchitectureView({ cwd }: ArchitectureViewProps) {
   const [overview, setOverview] = useState<CodebaseOverview | null>(null);
   const [loading, setLoading] = useState(false);
-  const [reindexing, setReindexing] = useState(false);
+  const [indexProgress, setIndexProgress] = useState<CodebaseIndexProgress | null>(null);
+  const reindexing = indexProgress != null;
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   // Files with no extracted symbols (e.g. plain .md docs, config) are hidden by
   // default — they'd otherwise clutter the list with "0" rows. Toggleable.
   const [showEmpty, setShowEmpty] = useState(false);
   // Parts (codebase map, default) · Map (module overview) · Matrix (DSM) · Graph (spotlight) · List.
-  const [view, setView] = useState<"parts" | "map" | "list" | "matrix" | "graph">("parts");
+  const [view, setView] = useState<"parts" | "list" | "matrix" | "graph">("parts");
   // Bumped after a reindex so the parts map rebuilds.
   const [mapRefresh, setMapRefresh] = useState(0);
   const [graph, setGraph] = useState<CodebaseGraph | null>(null);
@@ -150,10 +151,14 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
 
   const reindex = useCallback(async () => {
     if (!cwd || reindexing) return;
-    setReindexing(true);
+    const requestId = crypto.randomUUID();
+    const unsubscribe = agentClient.onCodebaseIndexProgress((event) => {
+      if (event.requestId === requestId) setIndexProgress(event.progress);
+    });
+    setIndexProgress({ phase: "discovering" });
     setError(null);
     try {
-      const data = await agentClient.codebaseReindex(cwd);
+      const data = await agentClient.codebaseReindex(cwd, requestId);
       if (data) {
         setOverview(data);
         setExpanded(new Set());
@@ -167,7 +172,8 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setReindexing(false);
+      unsubscribe();
+      setIndexProgress(null);
     }
   }, [cwd, reindexing]);
 
@@ -229,6 +235,13 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
   }, [fileSymbols]);
 
   const root = overview?.roots[0] ?? overview?.folder ?? cwd;
+  const graphData = useMemo(() => view === "graph" && graph
+    ? architectureGraphData(graph.nodes, graph.edges, selectedFileId)
+    : { nodes: [], edges: [], eligibleFiles: 0 }, [view, graph, selectedFileId]);
+  const graphFileOptions = useMemo(() => view === "graph"
+    ? (graph?.nodes ?? []).map((node) => ({ value: node.id, label: relPath(node.file_path, root) }))
+    : [], [view, graph, root]);
+  const selectedGraphFile = graph?.nodes.find((node) => node.id === selectedFileId);
   const maxKind = useMemo(
     () => Math.max(1, ...(overview?.kinds.map((k) => k.count) ?? [1])),
     [overview],
@@ -274,7 +287,6 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
           </span>
         </div>
         <div className="ml-auto flex items-center gap-2 flex-shrink-0">
-          {/* Map / Matrix / Graph / List view toggle */}
           <div className="flex items-center rounded-md border border-[var(--border)] overflow-hidden">
             <Tooltip content="Parts, their links and health">
               <button
@@ -287,19 +299,6 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
                 )}
               >
                 <Network size={12} /> Parts
-              </button>
-            </Tooltip>
-            <Tooltip content="Module map (overview)">
-              <button
-                onClick={() => setView("map")}
-                className={cn(
-                  "flex items-center gap-1 px-2 py-1 text-xs font-semibold transition-colors border-l border-[var(--border)]",
-                  view === "map"
-                    ? "bg-[var(--surface-3)] text-[var(--text-primary)]"
-                    : "text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]",
-                )}
-              >
-                <LayoutGrid size={12} /> Map
               </button>
             </Tooltip>
             <Tooltip content="Dependency matrix">
@@ -363,6 +362,7 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
         </div>
       )}
 
+      <div className="relative flex flex-1 min-h-0 flex-col">
       {loading && !overview ? (
         <div className="flex-1 flex items-center justify-center text-sm text-[var(--text-tertiary)] gap-2">
           <RefreshSpin size={14} /> Loading index…
@@ -381,8 +381,6 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
         />
       ) : overview && view === "parts" ? (
         <PartsMap cwd={cwd} refreshKey={mapRefresh} onReindex={reindex} reindexing={reindexing} />
-      ) : overview && view === "map" ? (
-        <ModuleMap cwd={cwd} />
       ) : overview && view === "matrix" ? (
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {graphLoading && !graph ? (
@@ -413,7 +411,7 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
               />
             ) : (
               <div className="p-4 text-center text-xs text-[var(--text-tertiary)]">
-                Rows and columns are files (ordered by path). A cell means the row&apos;s file references the column&apos;s file — darker = more references. Red marks a dependency cycle. Click a row to inspect a file.
+                Rows and columns are files (ordered by path). A cell means the row&apos;s file imports or references the column&apos;s file — darker = more references. Red marks a dependency cycle. Click a row to inspect a file.
               </div>
             )}
           </div>
@@ -426,26 +424,48 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
             </div>
           ) : (
             <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-              {/* Spotlight banner when focused on one file */}
+              <div className="flex items-center gap-3 px-3 py-1.5 border-b border-[var(--border)] text-xs">
+                <Combobox
+                  ariaLabel="Focus a graph file"
+                  placeholder="Find a file…"
+                  className="max-w-xs"
+                  options={graphFileOptions}
+                  maxResults={50}
+                  value={selectedFileId}
+                  onChange={(id) => {
+                    setSelectedFileId(id);
+                    const node = graph?.nodes.find((file) => file.id === id);
+                    if (node) void openFileInPanel(node.id, node.file_path);
+                  }}
+                />
+                {!selectedFileId && graph && (graphData.nodes.length < graph.nodes.length || graphData.edges.length < graph.edges.length) && (
+                  <span className="text-[var(--text-secondary)]">
+                    Overview shows {graphData.nodes.length.toLocaleString()} of {graph.nodes.length.toLocaleString()} files and {graphData.edges.length.toLocaleString()} of {graph.edges.length.toLocaleString()} links.
+                  </span>
+                )}
+              </div>
               {selectedFileId && (
                 <div className="flex items-center gap-2 px-3 py-1.5 border-b border-[var(--border)] bg-[var(--surface-2)] flex-shrink-0 text-xs">
                   <Share2 size={12} className="text-[var(--accent)]" />
                   <span className="text-[var(--text-secondary)]">
-                    Focused on <span className="font-mono">{relPath(graph?.nodes.find((n) => n.id === selectedFileId)?.file_path ?? "", root)}</span> and its direct dependencies
+                    Focused on <span className="font-mono">{relPath(selectedGraphFile?.file_path ?? "", root)}</span> and its direct connections
+                    {graphData.eligibleFiles > graphData.nodes.length && ` · showing ${graphData.nodes.length.toLocaleString()} of ${graphData.eligibleFiles.toLocaleString()} files`}
                   </span>
                   <button
                     onClick={() => setSelectedFileId(null)}
                     className="ml-auto text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
                   >
-                    Show all
+                    Back to overview
                   </button>
                 </div>
               )}
+              {selectedFileId && graphData.nodes.length === 1 && (
+                <p className="px-3 py-1.5 text-xs text-[var(--text-secondary)]">No indexed imports or symbol references connect this file to other files.</p>
+              )}
               <ArchitectureGraphCanvas
-                nodes={graph?.nodes ?? []}
-                edges={graph?.edges ?? []}
+                nodes={graphData.nodes}
+                edges={graphData.edges}
                 root={root}
-                focusId={selectedFileId}
                 selectedId={selectedFileId}
                 onSelect={(n) => {
                   setSelectedFileId(n?.id ?? null);
@@ -464,7 +484,8 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
               />
             ) : (
               <div className="p-4 text-center text-xs text-[var(--text-tertiary)]">
-                Click a file node to spotlight it — the graph will focus on that file and its direct dependencies. Node size = number of symbols; arrows point from a file to the files it references.
+                Click a file node to spotlight it — the graph will focus on that file and its direct connections
+                    {graphData.eligibleFiles > graphData.nodes.length && ` · showing ${graphData.nodes.length.toLocaleString()} of ${graphData.eligibleFiles.toLocaleString()} files`}. Node size = number of symbols; arrows point from a file to the files it references.
               </div>
             )}
           </div>
@@ -641,11 +662,39 @@ export function ArchitectureView({ cwd }: ArchitectureViewProps) {
           </div>
         </div>
       ) : null}
+        {indexProgress && <IndexProgressOverlay progress={indexProgress} />}
+      </div>
     </div>
   );
 }
 
 // ── Sub-components ──────────────────────────────────────────────────────────
+
+function IndexProgressOverlay({ progress }: { progress: CodebaseIndexProgress }) {
+  const label = progress.phase === "discovering" ? "Discovering files"
+    : progress.phase === "linking" ? "Resolving symbol references"
+    : progress.phase === "mapping" ? "Building the Parts map"
+    : "Indexing files";
+  const counts = progress.phase === "indexing" ? progress : null;
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[color-mix(in_srgb,var(--background)_66%,transparent)] p-4">
+      <div className="w-full max-w-xs rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 shadow-elev-2">
+        <div role="status" className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+          <RefreshSpin size={14} spinning />
+          {label}…
+        </div>
+        {counts && (
+          <>
+            <progress aria-label={label} className="mt-3 block h-2 w-full accent-[var(--accent)]" max={counts.total} value={counts.completed} />
+            <p className="mt-1.5 text-xs tabular-nums text-[var(--text-secondary)]">
+              {counts.completed.toLocaleString()} of {counts.total.toLocaleString()} files checked
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /** Shared side panel: the selected file's path + its symbols (matrix + graph). */
 function SelectedFilePanel({

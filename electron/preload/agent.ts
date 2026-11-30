@@ -2,6 +2,7 @@
 
 import { invokeContract, onIpcEvent } from "./ipc";
 import type { AgentSpawnInput, CodingAgentInput, ModelPtyEvent, PtyDataEvent, PtyExitEvent } from "../../shared/types/coding-agent";
+import type { IpcEvents } from "../../shared/ipc/contract";
 import type { CodebaseAnnotationInput } from "../../shared/types/codebase";
 
 export const agentApi = {
@@ -23,10 +24,11 @@ export const agentApi = {
     // Codebase index (Architecture tab) — read-only views over the semantic index.
     codebaseOverview: (folder: string) => invokeContract("agent:codebaseOverview", { folder }),
     codebaseGraph: (folder: string) => invokeContract("agent:codebaseGraph", { folder }),
-    codebaseModuleGraph: (folder: string, depth?: number) => invokeContract("agent:codebaseModuleGraph", { folder, depth }),
     codebaseFileSymbols: (filePath: string) => invokeContract("agent:codebaseFileSymbols", { filePath }),
     codebaseRelations: (name: string, folder?: string) => invokeContract("agent:codebaseRelations", { name, folder }),
-    codebaseReindex: (folder: string) => invokeContract("agent:codebaseReindex", { folder }),
+    codebaseReindex: (folder: string, requestId?: string) => invokeContract("agent:codebaseReindex", { folder, requestId }),
+    onCodebaseIndexProgress: (cb: (event: IpcEvents["agent:codebase-index-progress"]) => void) =>
+      onIpcEvent("agent:codebase-index-progress", cb),
     codebaseReindexFile: (folder: string, filePath: string) =>
       invokeContract("agent:codebaseReindexFile", { folder, filePath }),
     codebaseMap: (folder: string) => invokeContract("agent:codebaseMap", { folder }),

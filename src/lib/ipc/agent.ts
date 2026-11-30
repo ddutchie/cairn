@@ -11,6 +11,7 @@ import type {
   PtyDataEvent,
   PtyExitEvent,
 } from "../../../shared/types/coding-agent";
+import type { IpcEvents } from "../../../shared/ipc/contract";
 import type { CodebaseAnnotationInput } from "../../../shared/types/codebase";
 import { domainCall, type ElectronApi } from "./client";
 
@@ -34,10 +35,11 @@ export const agentClient = {
 
   codebaseOverview: (folder: string) => agent((a) => a.codebaseOverview(folder)),
   codebaseGraph: (folder: string) => agent((a) => a.codebaseGraph(folder)),
-  codebaseModuleGraph: (folder: string, depth?: number) => agent((a) => a.codebaseModuleGraph(folder, depth)),
   codebaseFileSymbols: (filePath: string) => agent((a) => a.codebaseFileSymbols(filePath)),
   codebaseRelations: (name: string, folder?: string) => agent((a) => a.codebaseRelations(name, folder)),
-  codebaseReindex: (folder: string) => agent((a) => a.codebaseReindex(folder)),
+  codebaseReindex: (folder: string, requestId?: string) => agent((a) => a.codebaseReindex(folder, requestId)),
+  onCodebaseIndexProgress: (cb: (event: IpcEvents["agent:codebase-index-progress"]) => void): (() => void) =>
+    window.electron?.agent?.onCodebaseIndexProgress?.(cb) ?? (() => {}),
   codebaseReindexFile: (folder: string, filePath: string) =>
     agent((a) => a.codebaseReindexFile(folder, filePath)),
   codebaseMap: (folder: string) => agent((a) => a.codebaseMap(folder)),

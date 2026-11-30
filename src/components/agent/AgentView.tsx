@@ -237,7 +237,7 @@ export function AgentView() {
           {/* Architecture content */}
           {codeDirectory && (
             <div className={cn("flex-1 min-h-0 overflow-hidden flex flex-col", centreTab !== "architecture" && "hidden")}>
-              <ArchitectureView cwd={codeDirectory} />
+              <ArchitectureView key={codeDirectory} cwd={codeDirectory} />
             </div>
           )}
         </div>

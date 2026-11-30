@@ -29,7 +29,9 @@ import { gitSafe } from "../lib/git-exec";
 import * as q from "../db/queries";
 import { newId } from "../db/utils";
 import { indexCodebase, reindexFile } from "../lib/codebase-index";
+import type { CodebaseIndexProgress } from "../../shared/types/codebase";
 import { annotateCodebase, buildCodebaseMap } from "../lib/codebase-map/build";
+import { buildArchitectureGraph } from "../lib/codebase-map/graph";
 import { buildCodebaseFocus } from "../lib/codebase-map/focus";
 import {
   assertWithinCodeDirectory,
@@ -206,14 +208,7 @@ export function registerAgentHandlers(ctx: DbContext): void {
   registerContractHandle("agent:codebaseGraph", (_e, { folder }) =>
     handle(async () => {
       const realPath = await assertWithinCodeDirectory(ctx.db, folder);
-      return q.getCodebaseGraph(ctx.db, realPath);
-    })
-  );
-
-  registerContractHandle("agent:codebaseModuleGraph", (_e, { folder, depth }) =>
-    handle(async () => {
-      const realPath = await assertWithinCodeDirectory(ctx.db, folder);
-      return q.getCodebaseModuleGraph(ctx.db, realPath, depth ?? 1);
+      return buildArchitectureGraph(ctx.db, realPath);
     })
   );
 
@@ -231,10 +226,17 @@ export function registerAgentHandlers(ctx: DbContext): void {
     })
   );
 
-  registerContractHandle("agent:codebaseReindex", (_e, { folder }) =>
+  registerContractHandle("agent:codebaseReindex", (event, { folder, requestId }) =>
     handle(async () => {
+      const report = (progress: CodebaseIndexProgress) => {
+        if (requestId && !event.sender.isDestroyed()) {
+          sendIpcEvent(event.sender, "agent:codebase-index-progress", { requestId, progress });
+        }
+      };
       const realPath = await assertWithinCodeDirectory(ctx.db, folder);
-      await indexCodebase(ctx.db, realPath);
+      await indexCodebase(ctx.db, realPath, { onProgress: report });
+      report({ phase: "mapping" });
+      await buildCodebaseMap(ctx.db, realPath);
       return q.getCodebaseOverview(ctx.db, realPath);
     })
   );

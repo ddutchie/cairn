@@ -15,6 +15,10 @@ import * as path from "path";
 import { builtinModules } from "module";
 import { addPythonFrom, analyzeSource, expandRustUse, PY_CANDIDATE } from "./syntax";
 
+import { buildCppIndex, CPP_EXTS, isGeneratedCppHeader, UNREAL_DEPENDENCY, unrealModuleName } from "./cpp";
+
+import { workspaceTargets, type WorkspacePackage } from "./workspace-packages";
+
 export { expandRustUse };
 
 const MAX_SPECIFIERS = 500;
@@ -33,18 +37,22 @@ const PY_STDLIB = new Set([
 
 const RUST_STD = new Set(["std", "core", "alloc", "self", "super", "crate"]);
 
-const JS_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+const JS_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]);
 
 /** The language family that decides how a file's imports are read and resolved. */
-export function importLanguage(ext: string): "js" | "py" | "go" | "rs" | "c" | "rb" | "java" | null {
+export function importLanguage(ext: string): "js" | "py" | "go" | "rs" | "c" | "rb" | "java" | "swift" | "lua" | "html" | "css" | null {
   const e = ext.toLowerCase();
   if (JS_EXTS.has(e)) return "js";
   if (e === ".py") return "py";
   if (e === ".go") return "go";
   if (e === ".rs") return "rs";
-  if (e === ".c" || e === ".cpp" || e === ".cc" || e === ".h" || e === ".hpp") return "c";
+  if (CPP_EXTS.has(e)) return "c";
   if (e === ".rb") return "rb";
   if (e === ".java") return "java";
+  if (e === ".swift") return "swift";
+  if (e === ".lua") return "lua";
+  if (e === ".html" || e === ".htm") return "html";
+  if (e === ".css") return "css";
   return null;
 }
 
@@ -89,7 +97,19 @@ function pythonLogicalLines(content: string): string[] {
 }
 
 /** Raw import specifiers in a file, deduplicated, in source order. */
-export function extractImports(content: string, ext: string): string[] {
+export function extractImports(content: string, ext: string, file?: string): string[] {
+  if (file && unrealModuleName(file)) {
+    const out = new Set<string>();
+    const rules = stripCComments(content).replace(/\/\/[^\n]*/g, "");
+    const declarations = /\b(?:Public|Private)DependencyModuleNames\s*\.\s*(?:Add|AddRange)\s*\(\s*("(?:\w+)"|new\s*(?:string\s*)?\[\s*\]\s*\{[\s\w",]+\})\s*\)/g;
+    for (const declaration of rules.matchAll(declarations)) {
+      for (const name of declaration[1].matchAll(/"([A-Za-z_][\w]*)"/g)) {
+        if (out.size >= MAX_SPECIFIERS) return [...out];
+        out.add(UNREAL_DEPENDENCY + name[1]);
+      }
+    }
+    return [...out];
+  }
   const lang = importLanguage(ext);
   if (!lang) return [];
   const tree = analyzeSource(content, ext);
@@ -153,10 +173,46 @@ export function scanImports(content: string, lang: NonNullable<ReturnType<typeof
       break;
     }
     case "c":
-      pushAll(out, /^\s*#\s*include\s+"([^"\n]+)"/gm, content);
+      const text = stripCComments(content);
+      pushAll(out, /^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"/gm, text);
+      pushAll(out, /^[ \t]*#[ \t]*include[ \t]*<([^>\n]+)>/gm, text);
       break;
     case "rb":
       pushAll(out, /^\s*require_relative\s*\(?\s*["']([^"'\n]+)["']/gm, content);
+      break;
+    case "swift":
+      pushAll(out, /^\s*(?:@[\w]+\s+)*(?:(?:public|internal|package|private|fileprivate)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?([A-Za-z_]\w*)/gm, stripCComments(content));
+      break;
+    case "lua": {
+      // Tokenize comments and strings alongside literal requires so source text inside them is skipped.
+      const tokens = /--\[(=*)\[[\s\S]*?\]\1\]|--[^\r\n]*|\[(=*)\[[\s\S]*?\]\2\]|\brequire\s*(?:\(\s*)?(?:"([\w./-]+)"|'([\w./-]+)')|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g;
+      for (const token of content.matchAll(tokens)) {
+        const specifier = token[3] ?? token[4];
+        if (specifier) out.add(specifier);
+        if (out.size >= MAX_SPECIFIERS) break;
+      }
+      break;
+    }
+    case "html": {
+      const tags = /<!--[\s\S]*?-->|<(script|style)\b((?:"[^"]*"|'[^']*'|[^'">])*)>[\s\S]*?<\/\1\s*>|<(link)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+      for (const tag of content.matchAll(tags)) {
+        const name = (tag[1] ?? tag[3])?.toLowerCase();
+        if (name !== "script" && name !== "link") continue;
+        const attrs = new Map<string, string>();
+        for (const attr of (tag[2] ?? tag[4]).matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g)) {
+          const name = attr[1].toLowerCase();
+          if (!attrs.has(name)) attrs.set(name, attr[2] ?? attr[3] ?? attr[4] ?? "");
+        }
+        const stylesheet = attrs.get("rel")?.toLowerCase().split(/\s+/).includes("stylesheet");
+        const specifier = name === "script" ? attrs.get("src") : stylesheet ? attrs.get("href") : null;
+        if (specifier?.trim()) out.add(specifier.trim());
+        if (out.size >= MAX_SPECIFIERS) break;
+      }
+      break;
+    }
+    case "css":
+      pushAll(out, /@import\s+(?:url\(\s*)?["']([^"']+)["']/gi, content.replace(/\/\*[\s\S]*?\*\//g, ""));
+      pushAll(out, /@import\s+url\(\s*([^\s"')]+)\s*\)/gi, content.replace(/\/\*[\s\S]*?\*\//g, ""));
       break;
     case "java": {
       const re = /^\s*import\s+(?:static\s+)?([\w.]+)\s*;/gm;
@@ -190,6 +246,9 @@ export interface ResolveContext {
   goModules: ReadonlyArray<{ module: string; dir: string }>;
   /** Java files keyed by their path without extension (`com/acme/Foo`), for suffix lookup. */
   javaIndex: ReadonlyMap<string, string>;
+  cpp?: ReturnType<typeof buildCppIndex>;
+  workspacePackages?: ReadonlyMap<string, WorkspacePackage | null>;
+  swiftModules?: ReadonlyMap<string, string | null>;
 }
 
 export interface Resolved {
@@ -211,7 +270,7 @@ function join(dir: string, rel: string): string | null {
   return norm(dir ? `${dir}/${rel}` : rel);
 }
 
-const TS_TRY_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".d.ts"];
+const TS_TRY_EXTS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".d.ts"];
 
 function tryJsFile(candidate: string | null, files: ReadonlySet<string>): string | null {
   if (candidate == null) return null;
@@ -264,7 +323,19 @@ function resolveJs(fromRel: string, spec: string, ctx: ResolveContext): Resolved
     }
   }
   if (/^[@~#]\//.test(spec) || spec.startsWith("#")) return NONE;
-  return { files: [], external: packageName(spec) };
+  const name = packageName(spec);
+  const pkg = ctx.workspacePackages?.get(name);
+  if (pkg) {
+    const targets = workspaceTargets(pkg, spec.slice(name.length + 1));
+    for (const target of targets) {
+      const relative = norm(target);
+      if (relative == null) continue;
+      const file = tryJsFile(join(pkg.dir, relative), ctx.files);
+      if (file) return { files: [file] };
+    }
+    return NONE;
+  }
+  return { files: [], external: name };
 }
 
 function resolvePy(fromRel: string, spec: string, ctx: ResolveContext): Resolved {
@@ -350,12 +421,27 @@ function resolveRust(fromRel: string, spec: string, ctx: ResolveContext): Resolv
 }
 
 function resolveC(fromRel: string, spec: string, ctx: ResolveContext): Resolved {
-  const fromDir = path.posix.dirname(fromRel) === "." ? "" : path.posix.dirname(fromRel);
-  for (const base of [fromDir, "", "include", "src"]) {
-    const p = join(base, spec);
-    if (p && ctx.files.has(p)) return { files: [p] };
+  const include = spec.replace(/\\/g, "/");
+  if (path.posix.isAbsolute(include) || /^[A-Za-z]:/.test(include) || isGeneratedCppHeader(include)) return NONE;
+  const fromDir = path.posix.dirname(fromRel);
+  const moduleDir = ctx.cpp?.moduleFor(fromRel);
+  const local = [fromDir, ...(moduleDir ? [`${moduleDir}/Private`, `${moduleDir}/Public`, `${moduleDir}/Classes`, moduleDir] : [])];
+  for (const base of [...local, "", "include", "src"]) {
+    const file = join(base, include);
+    if (file && ctx.files.has(file)) return { files: [file] };
   }
-  return NONE;
+  const normalized = norm(include);
+  const candidates = normalized ? ctx.cpp?.includes.get(normalized) ?? [] : [];
+  if (moduleDir && ctx.cpp && candidates.length > 1) {
+    const { dependencies, moduleFor } = ctx.cpp;
+    const declared = dependencies.get(moduleDir);
+    const matching = candidates.filter((file) => {
+      const dir = moduleFor(file);
+      return dir && declared?.has(path.posix.basename(dir));
+    });
+    if (matching.length === 1) return { files: matching };
+  }
+  return candidates.length === 1 ? { files: candidates } : NONE;
 }
 
 function resolveRuby(fromRel: string, spec: string, ctx: ResolveContext): Resolved {
@@ -376,8 +462,44 @@ function resolveJava(spec: string, ctx: ResolveContext): Resolved {
   return NONE;
 }
 
+function resolveLua(fromRel: string, spec: string, ctx: ResolveContext): Resolved {
+  const modulePath = spec.endsWith(".lua") ? spec.slice(0, -4) : spec.replace(/\./g, "/");
+  for (const base of [path.posix.dirname(fromRel), "", "frontend", "common"]) {
+    for (const filename of [`${modulePath}.lua`, `${modulePath}/init.lua`]) {
+      const file = join(base, filename);
+      if (file && ctx.files.has(file)) return { files: [file] };
+    }
+  }
+  return NONE;
+}
+
+function resolveWeb(fromRel: string, spec: string, ctx: ResolveContext): Resolved {
+  if (/^(?:[A-Za-z][A-Za-z\d+.-]*:|\/\/|#)/.test(spec)) return NONE;
+  let resource: string;
+  try { resource = decodeURIComponent(spec.split(/[?#]/, 1)[0]); }
+  catch { return NONE; }
+  if (!resource || resource.includes("\\")) return NONE;
+  const file = resource.startsWith("/") ? norm(resource.slice(1)) : join(path.posix.dirname(fromRel), resource);
+  return file && ctx.files.has(file) ? { files: [file] } : NONE;
+}
+
+/** Use only an unambiguous, named target entry as the module's file anchor. */
+export function buildSwiftIndex(files: Iterable<string>): Map<string, string | null> {
+  const modules = new Map<string, string | null>();
+  for (const file of files) {
+    const entry = file.match(/(?:^|\/)Sources\/([^/]+)\/\1\.swift$/);
+    if (entry) modules.set(entry[1], modules.has(entry[1]) ? null : file);
+  }
+  return modules;
+}
+
 /** Resolve one stored specifier from `fromRel` to files in the index (or a package name). */
 export function resolveImport(fromRel: string, spec: string, ctx: ResolveContext): Resolved {
+  if (spec.startsWith(UNREAL_DEPENDENCY) && unrealModuleName(fromRel)) {
+    const name = spec.slice(UNREAL_DEPENDENCY.length);
+    const rules = ctx.cpp?.rules.get(name);
+    return rules ? { files: [rules] } : ctx.cpp?.rules.has(name) ? NONE : { files: [], external: name };
+  }
   switch (importLanguage(path.posix.extname(fromRel))) {
     case "js": return resolveJs(fromRel, spec, ctx);
     case "py": return resolvePy(fromRel, spec, ctx);
@@ -386,6 +508,12 @@ export function resolveImport(fromRel: string, spec: string, ctx: ResolveContext
     case "c": return resolveC(fromRel, spec, ctx);
     case "rb": return resolveRuby(fromRel, spec, ctx);
     case "java": return resolveJava(spec, ctx);
+    case "lua": return resolveLua(fromRel, spec, ctx);
+    case "swift": {
+      const file = ctx.swiftModules?.get(spec);
+      return file ? { files: [file] } : { files: [], external: spec };
+    }
+    case "html": case "css": return resolveWeb(fromRel, spec, ctx);
     default: return NONE;
   }
 }

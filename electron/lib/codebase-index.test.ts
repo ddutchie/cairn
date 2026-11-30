@@ -6,7 +6,8 @@ import BetterSqlite3 from "better-sqlite3";
 import type Database from "better-sqlite3";
 import { applySchema } from "../db/schema";
 import * as q from "../db/queries";
-import { indexCodebase, parseFile, walkDir, isIgnoredDir, isGeneratedOrMinifiedSource } from "./codebase-index";
+import { git } from "./git-exec";
+import { indexCodebase, reindexFile, parseFile, walkDir, isIgnoredDir, isGeneratedOrMinifiedSource } from "./codebase-index";
 
 let tmpDir: string;
 let db: Database.Database;
@@ -361,6 +362,47 @@ def format_username(user):
   });
 
   describe("Call Graph / Relation Building & Incremental Sync", () => {
+    it("reuses the file ID when a full scan claims a previously indexed nested file", async () => {
+      const nested = path.join(tmpDir, "mobile");
+      fs.mkdirSync(nested);
+      const source = path.join(nested, "screen.ts");
+      fs.writeFileSync(source, "export function screen() {}");
+      await indexCodebase(db, nested);
+      const id = q.getCodebaseFileByPath(db, source)?.id;
+      expect(id).toBeDefined();
+
+      await indexCodebase(db, tmpDir);
+      expect(q.getCodebaseFileByPath(db, source)).toMatchObject({ id, root_path: tmpDir });
+      expect(q.getCodebaseFileSymbols(db, source).map((symbol) => symbol.name)).toEqual(["screen"]);
+      fs.writeFileSync(source, "export function updatedScreen() {}");
+      expect(await reindexFile(db, nested, source)).toBe(true);
+      expect(q.getCodebaseFileByPath(db, source)).toMatchObject({ id, root_path: tmpDir });
+      expect(q.getCodebaseFileSymbols(db, source).map((symbol) => symbol.name)).toEqual(["updatedScreen"]);
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+    });
+
+    it("prunes newly ignored files and keeps tracked and non-ignored local code", async () => {
+      await git(["init", "-q"], tmpDir);
+      const tracked = path.join(tmpDir, "tracked.ts");
+      const local = path.join(tmpDir, "local.ts");
+      const scratch = path.join(tmpDir, "scratch", "experiment.ts");
+      fs.mkdirSync(path.dirname(scratch));
+      for (const file of [tracked, local, scratch]) fs.writeFileSync(file, "export const sample = 1;");
+      await git(["add", "tracked.ts"], tmpDir);
+      await indexCodebase(db, tmpDir);
+      expect(q.getCodebaseFilesByRoot(db, tmpDir)).toHaveLength(3);
+
+      fs.writeFileSync(path.join(tmpDir, ".gitignore"), "/scratch/\n/tracked.ts\n");
+      const phases: string[] = [];
+      await indexCodebase(db, tmpDir, { onProgress: (progress) => phases.push(progress.phase) });
+      expect(phases[0]).toBe("discovering");
+      expect(phases).toContain("indexing");
+      expect(phases.at(-1)).toBe("linking");
+      expect(q.getCodebaseFilesByRoot(db, tmpDir).map((file) => file.file_path).sort()).toEqual([local, tracked]);
+      expect(await reindexFile(db, tmpDir, scratch)).toBe(false);
+      expect(await reindexFile(db, tmpDir, tracked)).toBe(true);
+    });
+
     it("populates files, symbols, relations, and performs incremental scanning", async () => {
       fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
       const mainFile = path.join(tmpDir, "src", "main.ts");

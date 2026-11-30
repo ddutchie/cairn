@@ -1,12 +1,12 @@
 /**
  * Cairn — codebase semantic-indexing SQLite queries (files, symbols, relations,
- * overview + graph rollups for the Architecture / ModuleMap views and the
+ * overview + graph rollups for the Architecture views and the
  * codebase MCP tools).
  *
  * Extracted from db/queries.ts to keep that file focused on the core app domain.
  * Re-exported from db/queries.ts (`export * from "./codebase-queries"`) so every
  * existing `../db/queries` / `./queries` import (lib/codebase-index.ts,
- * mcp/tools/codebase.ts, ipc/agent-handlers.ts, components/agent/ModuleMap.tsx) is
+ * mcp/tools/codebase.ts, ipc/agent-handlers.ts, components/agent/ArchitectureView.tsx) is
  * unchanged.
  *
  * Same governance as db/queries.ts: NEVER construct a Database here — these run
@@ -16,7 +16,7 @@
 import type Database from "better-sqlite3";
 import * as path from "path";
 import { ts } from "./utils";
-import type { CodebaseGraph, CodebaseModuleGraph, CodebaseOverview, CodebaseRelations, CodebaseSymbol } from "../../shared/types/codebase";
+import type { CodebaseGraph, CodebaseOverview, CodebaseRelations, CodebaseSymbol } from "../../shared/types/codebase";
 
 // ── Codebase Semantic Indexing ─────────────────────────
 
@@ -34,14 +34,15 @@ export function getCodebaseFileByPath(db: Database.Database, filePath: string) {
 
 export function upsertCodebaseFile(db: Database.Database, file: { id: string; rootPath: string; filePath: string; hash: string }) {
   const now = ts();
-  db.prepare(`
+  return db.prepare(`
     INSERT INTO codebase_files (id, root_path, file_path, hash, indexed_at)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(file_path) DO UPDATE SET
+      root_path = excluded.root_path,
       hash = excluded.hash,
       indexed_at = excluded.indexed_at
-  `).run(file.id, file.rootPath, file.filePath, file.hash, now);
-  return db.prepare("SELECT * FROM codebase_files WHERE id = ?").get(file.id) as {
+    RETURNING id, root_path, file_path, hash, indexed_at
+  `).get(file.id, file.rootPath, file.filePath, file.hash, now) as {
     id: string;
     root_path: string;
     file_path: string;
@@ -452,96 +453,23 @@ export function getCodebaseGraph(db: Database.Database, folder: string): Codebas
   // file, so linking it to all of them is noise; we drop those. Self-references
   // are excluded. Both endpoints must be in scope.
   const edges = db.prepare(`
-    WITH scoped_syms AS (
-      SELECT s.id, s.name, s.file_id
-      FROM codebase_symbols s
-      JOIN codebase_files f ON s.file_id = f.id
-      WHERE ${scope}
+    WITH scoped_files AS MATERIALIZED (
+      SELECT f.id FROM codebase_files f WHERE ${scope}
     ),
-    unambiguous AS (
-      SELECT name FROM scoped_syms GROUP BY name HAVING COUNT(DISTINCT file_id) = 1
+    unique_targets AS MATERIALIZED (
+      SELECT s.name, MIN(s.file_id) AS file_id
+      FROM scoped_files f JOIN codebase_symbols s ON s.file_id = f.id
+      GROUP BY s.name HAVING MIN(s.file_id) = MAX(s.file_id)
     )
-    SELECT sf.id AS source, ts.file_id AS target, COUNT(*) AS weight
-    FROM codebase_relations r
-    JOIN scoped_syms ss ON r.source_id = ss.id
-    JOIN codebase_files sf ON ss.file_id = sf.id
-    JOIN scoped_syms ts ON ts.name = r.target_name
-    WHERE r.target_name IN (SELECT name FROM unambiguous)
-      AND ss.file_id != ts.file_id
-    GROUP BY sf.id, ts.file_id
+    SELECT s.file_id AS source, target.file_id AS target, COUNT(*) AS weight
+    FROM scoped_files f
+    JOIN codebase_symbols s ON s.file_id = f.id
+    JOIN codebase_relations r ON r.source_id = s.id
+    JOIN unique_targets target ON target.name = r.target_name AND target.file_id != s.file_id
+    GROUP BY s.file_id, target.file_id
   `).all(...scopeParams) as Array<{
     source: string; target: string; weight: number;
   }>;
 
   return { folder: normalized, nodes, edges };
 }
-
-/**
- * Directory-aggregated MODULE graph for the Architecture overview (module map).
- * Rolls the de-noised file→file dependency graph up to "modules" — directory
- * paths truncated to `depth` segments (relative to the scoped root) — and
- * aggregates weighted inter-module edges (intra-module edges are dropped; they
- * become the module's internal cohesion count instead). Module size is the
- * total symbol count of its files.
- *
- * Grouping is done in JS (not SQL) so the strategy stays pluggable: today it's
- * directory-based; a future import-clustering strategy can slot in here without
- * touching the renderer. Reuses getCodebaseGraph for the (already unambiguous,
- * call-syntax-only) file edges.
- */
-export function getCodebaseModuleGraph(
-  db: Database.Database,
-  folder: string,
-  depth = 1,
-): CodebaseModuleGraph {
-  const { folder: normalized, nodes: files, edges: fileEdges } = getCodebaseGraph(db, folder);
-  const d = Math.max(1, Math.floor(depth));
-
-  // Map a file → its module id (directory truncated to `depth` segments).
-  const moduleOf = (filePath: string): string => {
-    let rel = filePath;
-    if (normalized && filePath.startsWith(normalized)) {
-      rel = filePath.slice(normalized.length).replace(/^[/\\]/, "");
-    }
-    const parts = rel.split(/[/\\]/);
-    if (parts.length <= 1) return "(root)";
-    return parts.slice(0, -1).slice(0, d).join("/") || "(root)";
-  };
-
-  // Build module nodes: aggregate symbol + file counts.
-  const modules = new Map<string, { id: string; label: string; fileCount: number; symbolCount: number; internalRefs: number }>();
-  const fileModule = new Map<string, string>();
-  for (const f of files) {
-    const m = moduleOf(f.file_path);
-    fileModule.set(f.id, m);
-    const node = modules.get(m) ?? { id: m, label: m, fileCount: 0, symbolCount: 0, internalRefs: 0 };
-    node.fileCount += 1;
-    node.symbolCount += f.symbol_count;
-    modules.set(m, node);
-  }
-
-  // Aggregate inter-module edges; count intra-module edges as cohesion.
-  const edgeMap = new Map<string, { source: string; target: string; weight: number }>();
-  for (const e of fileEdges) {
-    const sm = fileModule.get(e.source), tm = fileModule.get(e.target);
-    if (sm == null || tm == null) continue;
-    if (sm === tm) {
-      const node = modules.get(sm);
-      if (node) node.internalRefs += e.weight;
-      continue;
-    }
-    const key = `${sm}\u0000${tm}`;
-    const agg = edgeMap.get(key) ?? { source: sm, target: tm, weight: 0 };
-    agg.weight += e.weight;
-    edgeMap.set(key, agg);
-  }
-
-  return {
-    folder: normalized,
-    depth: d,
-    grouping: "directory" as const,
-    nodes: Array.from(modules.values()).sort((a, b) => a.id.localeCompare(b.id)),
-    edges: Array.from(edgeMap.values()),
-  };
-}
-

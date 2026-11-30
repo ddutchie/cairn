@@ -14,10 +14,13 @@ import type Database from "better-sqlite3";
 import * as q from "../../db/queries";
 import { gitSafe } from "../git-exec";
 import type { CodebaseAnnotateResult, CodebaseAnnotationInput, CodebaseAnnotationSource, CodebaseMap } from "../../../shared/types/codebase";
+import { buildCppIndex, CPP_EXTS, isGeneratedCppHeader } from "./cpp";
 import { analyzeCodebase, type AnalyzeFileInput } from "./analyze";
 import {
-  buildJavaIndex, parseJsonc, resolveImport, tsAliasesFrom, type ResolveContext, type TsAliases,
+  buildJavaIndex, buildSwiftIndex, parseJsonc, resolveImport, tsAliasesFrom, type ResolveContext, type TsAliases,
 } from "./imports";
+
+import { readWorkspacePackages } from "./workspace-packages";
 
 export const CHURN_DAYS = 180;
 const MAX_SUMMARY = 400;
@@ -219,14 +222,6 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
     dirFiles.get(d)!.push(rel);
   }
   const goDirs = [...dirFiles.entries()].filter(([, fs_]) => fs_.some((f) => f.endsWith(".go"))).map(([d]) => d);
-  const ctx: ResolveContext = {
-    files: fileSet,
-    dirFiles,
-    tsAliasesFor: makeTsAliasLoader(root),
-    goModules: goDirs.length ? findGoModules(root, goDirs) : [],
-    javaIndex: buildJavaIndex(fileSet),
-  };
-
   const specsByFile = new Map<string, string[]>();
   for (const { file_id, specifier } of importRows) {
     const f = byId.get(file_id);
@@ -235,15 +230,37 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
     specsByFile.get(f.rel)!.push(specifier);
   }
 
+  const cpp = buildCppIndex(fileSet, specsByFile);
+  const ctx: ResolveContext = {
+    cpp,
+    files: fileSet,
+    dirFiles,
+    tsAliasesFor: makeTsAliasLoader(root),
+    goModules: goDirs.length ? findGoModules(root, goDirs) : [],
+    javaIndex: buildJavaIndex(fileSet),
+    swiftModules: buildSwiftIndex(fileSet),
+    workspacePackages: readWorkspacePackages(root, dirFiles.keys()),
+  };
+
   const imports = new Map<string, Set<string>>();
   const importedBy = new Map<string, Set<string>>();
   const externalsByFile = new Map<string, Set<string>>();
   const inputs: AnalyzeFileInput[] = [];
+  const cppIncludes: NonNullable<CodebaseMap["cppIncludes"]> = { resolved: 0, unresolved: 0, examples: [] };
   for (const { rel, row } of byId.values()) {
     const targets = new Set<string>();
+    const isCpp = CPP_EXTS.has(path.posix.extname(rel).toLowerCase());
     const externals = new Set<string>();
     for (const spec of specsByFile.get(rel) ?? []) {
       const r = resolveImport(rel, spec, ctx);
+      if (isCpp && !isGeneratedCppHeader(spec)) {
+        if (r.files.length) {
+          cppIncludes.resolved++;
+        } else {
+          cppIncludes.unresolved++;
+          if (cppIncludes.examples.length < 20) cppIncludes.examples.push({ from: rel, include: spec });
+        }
+      }
       for (const t of r.files) if (t !== rel) targets.add(t);
       if (r.external) externals.add(r.external);
     }
@@ -255,7 +272,7 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
     }
     inputs.push({
       path: rel, lines: row.line_count, symbols: row.symbol_count, shapeHash: row.shape_hash,
-      imports: [...targets], externals: [...externals],
+      imports: [...targets], externals: [...externals], module: cpp.moduleFor(rel) ?? undefined,
     });
   }
 
@@ -265,14 +282,16 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
   }));
 
   const map = analyzeCodebase({ folder: root, files: inputs, churn, churnDays: CHURN_DAYS, annotations });
+  if (cppIncludes.resolved || cppIncludes.unresolved) map.cppIncludes = cppIncludes;
   const built: BuiltCodebaseMap = { map, root, imports, importedBy, externals: externalsByFile };
   cache.set(root, { key, at: Date.now(), built });
   return built;
 }
 
 /** Test hook. */
-export function clearCodebaseMapCache(): void {
-  cache.clear();
+export function clearCodebaseMapCache(root?: string): void {
+  if (root) cache.delete(root);
+  else cache.clear();
 }
 
 // ── Descriptions ─────────────────────────────────────────────────────────────

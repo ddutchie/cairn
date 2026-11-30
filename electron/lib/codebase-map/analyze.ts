@@ -25,6 +25,8 @@ const MIN_PART_FILES = 3;
 export interface AnalyzeFileInput {
   /** Root-relative, posix. */
   path: string;
+  /** Explicit module boundary when provided by the project. */
+  module?: string;
   lines: number;
   symbols: number;
   shapeHash: string | null;
@@ -269,7 +271,7 @@ function importsAreComplete(p: string): boolean {
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
-function buildFindings(files: CodebaseMapFile[], adj: Map<string, Set<string>>, churnDays: number, hasGit: boolean): CodebaseFinding[] {
+function buildFindings(files: CodebaseMapFile[], adj: Map<string, Set<string>>, cycles: string[][], churnDays: number, hasGit: boolean): CodebaseFinding[] {
   const out: CodebaseFinding[] = [];
 
   if (hasGit) {
@@ -284,9 +286,7 @@ function buildFindings(files: CodebaseMapFile[], adj: Map<string, Set<string>>, 
     }
   }
 
-  const nodes = files.map((f) => f.path);
-  const cycles = stronglyConnected(nodes, adj).filter((c) => c.length > 1).sort((a, b) => b.length - a.length).slice(0, 8);
-  for (const comp of cycles) {
+  for (const comp of cycles.slice(0, 8)) {
     // Order the files along a real loop where one exists, starting from the first path.
     const sorted = [...comp].sort();
     const inComp = new Set(comp);
@@ -355,7 +355,8 @@ export function analyzeCodebase(input: AnalyzeInput): CodebaseMap {
   const { files: inFiles, churn, churnDays } = input;
   const paths = inFiles.map((f) => f.path).sort();
   const known = new Set(paths);
-  const partOf = assignParts(paths);
+  const partOf = assignParts(inFiles.filter((file) => !file.module).map((file) => file.path).sort());
+  for (const file of inFiles) if (file.module) partOf.set(file.path, file.module);
 
   const adj = new Map<string, Set<string>>();
   const rev = new Map<string, Set<string>>();
@@ -401,6 +402,12 @@ export function analyzeCodebase(input: AnalyzeInput): CodebaseMap {
     if (!partFiles.has(f.partId)) partFiles.set(f.partId, []);
     partFiles.get(f.partId)!.push(f);
   }
+  const cycles = stronglyConnected(files.map((f) => f.path), adj)
+    .filter((component) => component.length > 1)
+    .sort((a, b) => b.length - a.length);
+  const cycleOf = new Map<string, string[]>();
+  for (const component of cycles) for (const file of component) cycleOf.set(file, component);
+  const cycleEdges = new Set<string>();
   const edgeWeight = new Map<string, number>();
   const partAdj = new Map<string, Set<string>>();
   for (const [src, targets] of adj) {
@@ -410,6 +417,7 @@ export function analyzeCodebase(input: AnalyzeInput): CodebaseMap {
       const tp = partOf.get(t)!;
       if (sp === tp) continue;
       const key = `${sp}\u0000${tp}`;
+      if (cycleOf.has(src) && cycleOf.get(src) === cycleOf.get(t)) cycleEdges.add(key);
       edgeWeight.set(key, (edgeWeight.get(key) ?? 0) + 1);
       if (!partAdj.has(sp)) partAdj.set(sp, new Set());
       partAdj.get(sp)!.add(tp);
@@ -444,7 +452,7 @@ export function analyzeCodebase(input: AnalyzeInput): CodebaseMap {
 
   const edges: CodebaseMapEdge[] = [...edgeWeight.entries()].map(([key, weight]) => {
     const [source, target] = key.split("\u0000");
-    return { source, target, weight, mutual: edgeWeight.has(`${target}\u0000${source}`) };
+    return { source, target, weight, mutual: edgeWeight.has(`${target}\u0000${source}`), cycle: cycleEdges.has(key) };
   }).sort((a, b) => b.weight - a.weight);
 
   const hasGit = churn != null;
@@ -456,7 +464,7 @@ export function analyzeCodebase(input: AnalyzeInput): CodebaseMap {
     parts,
     edges,
     files,
-    findings: buildFindings(files, adj, churnDays, hasGit),
+    findings: buildFindings(files, adj, cycles, churnDays, hasGit),
     coverage: {
       parts: parts.length,
       partsDescribed: parts.filter((p) => p.annotation).length,

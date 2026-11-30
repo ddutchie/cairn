@@ -7,7 +7,7 @@
  * sized by symbol count, directed call/reference edges drawn with arrowheads).
  *
  * Data comes from agent:codebaseGraph (file→file edges aggregated from the
- * symbol call graph). Clicking a node selects a file; the parent decides what
+ * symbol call graph and resolved imports). Clicking a node selects a file; the parent decides what
  * to do (show its symbols in the side panel). Self-contained: no store slice.
  */
 
@@ -19,26 +19,14 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 
-export interface ArchGraphNode {
-  id: string;
-  file_path: string;
-  root_path: string;
-  symbol_count: number;
-}
-export interface ArchGraphEdge {
-  source: string;
-  target: string;
-  weight: number;
-}
+import type { CodebaseGraphEdge, CodebaseGraphNode } from "../../../shared/types/codebase";
 
 interface Props {
-  nodes: ArchGraphNode[];
-  edges: ArchGraphEdge[];
+  nodes: CodebaseGraphNode[];
+  edges: CodebaseGraphEdge[];
   root: string;
   selectedId: string | null;
-  onSelect: (node: ArchGraphNode | null) => void;
-  /** When set, render only this file + its direct neighbours (spotlight mode). */
-  focusId?: string | null;
+  onSelect: (node: CodebaseGraphNode | null) => void;
 }
 
 type SimNode = d3.SimulationNodeDatum & {
@@ -77,33 +65,17 @@ function radiusFor(symbolCount: number): number {
   return 5 + Math.sqrt(symbolCount) * 2.2;
 }
 
-export function ArchitectureGraphCanvas({ nodes: allNodes, edges: allEdges, root, selectedId, onSelect, focusId }: Props) {
+export function ArchitectureGraphCanvas({ nodes, edges, root, selectedId, onSelect }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dims = useContainerDims(containerRef);
   const fs = useFontScale();
-
-  // Spotlight mode: restrict to the focus node + its direct neighbours so the
-  // graph is always legible ("what touches this file?") instead of a hairball.
-  const { nodes, edges } = useMemo(() => {
-    if (!focusId) return { nodes: allNodes, edges: allEdges };
-    const keep = new Set<string>([focusId]);
-    for (const e of allEdges) {
-      if (e.source === focusId) keep.add(e.target);
-      if (e.target === focusId) keep.add(e.source);
-    }
-    return {
-      nodes: allNodes.filter((n) => keep.has(n.id)),
-      edges: allEdges.filter((e) => keep.has(e.source) && keep.has(e.target)),
-    };
-  }, [allNodes, allEdges, focusId]);
 
   const [hoverLabel, setHoverLabel] = useState<string | null>(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
 
   const transformRef = useRef<d3.ZoomTransform>(d3.zoomIdentity);
   const hoveredRef = useRef<string | null>(null);
-  const simRef = useRef<d3.Simulation<SimNode, SimLink> | null>(null);
   const nodesRef = useRef<SimNode[]>([]);
   const linksRef = useRef<SimLink[]>([]);
   const drawRef = useRef<() => void>(() => {});
@@ -146,11 +118,6 @@ export function ArchitectureGraphCanvas({ nodes: allNodes, edges: allEdges, root
   // eslint-disable-next-line react-hooks/refs -- keep latest value for ref-only consumers (render loop)
   connectedRef.current = connectedIds;
 
-  const nodeFingerprint = useMemo(() => nodes.map((n) => n.id).join("|"), [nodes]);
-  const edgeFingerprint = useMemo(
-    () => edges.map((e) => `${e.source}>${e.target}`).join("|"),
-    [edges],
-  );
 
   // ── fit-to-view ──
   const zoomFit = useCallback((animate = true) => {
@@ -194,6 +161,8 @@ export function ArchitectureGraphCanvas({ nodes: allNodes, edges: allEdges, root
     linksRef.current = simLinks;
 
     simRunningRef.current = true;
+    userInteractedRef.current = false;
+    let tick = 0;
     const sim = d3.forceSimulation<SimNode>(simNodes)
       .force("charge", d3.forceManyBody<SimNode>().strength((n) => -120 - n.degree * 20))
       .force("link", d3.forceLink<SimNode, SimLink>(simLinks).id((d) => d.id).distance(90).strength(0.4))
@@ -203,18 +172,16 @@ export function ArchitectureGraphCanvas({ nodes: allNodes, edges: allEdges, root
       .force("y", d3.forceY(0).strength(0.04))
       .alphaDecay(0.03)
       .on("tick", () => {
-        if (!userInteractedRef.current) zoomFit(false);
+        if (!userInteractedRef.current && tick++ % 4 === 0) zoomFit(false);
         scheduleDraw();
       });
-    simRef.current = sim;
     sim.on("end", () => {
       simRunningRef.current = false;
       if (!userInteractedRef.current) zoomFit(true);
       scheduleDraw(); // redraw at rest resolution
     });
     return () => { sim.stop(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodeFingerprint, edgeFingerprint]);
+  }, [nodes, edges, zoomFit, scheduleDraw]);
 
   // ── draw ──
   const draw = useCallback(() => {

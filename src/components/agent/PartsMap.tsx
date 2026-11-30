@@ -40,6 +40,7 @@ const CARD_H = 104;
 const GAP_X = 40;
 const GAP_Y = 96;
 const PAD = 24;
+const PAD_Y = 48;
 const MAX_PER_ROW = 6;
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -90,7 +91,7 @@ function layoutParts(map: CodebaseMap, cardH: number): { placed: Placed[]; width
 
   const xOf = new Map<string, number>();
   const placed: Placed[] = [];
-  let y = PAD;
+  let y = PAD_Y;
   let width = 0;
   let rowIndex = 0;
   for (const layer of layers) {
@@ -112,10 +113,10 @@ function layoutParts(map: CodebaseMap, cardH: number): { placed: Placed[]; width
       rowIndex++;
     }
   }
-  return { placed, width, height: y - GAP_Y + PAD };
+  return { placed, width, height: y - GAP_Y + PAD_Y };
 }
 
-interface OverviewRoute { key: string; source: string; target: string; d: string; ends: Pt[]; mutual: boolean; width: number }
+interface OverviewRoute { key: string; source: string; target: string; d: string; start: Pt; end: Pt; entersFromBelow: boolean; mutual: boolean; cycle: boolean; width: number }
 
 /**
  * Right-angle links between rows: out of a port on the source's bottom, along
@@ -126,46 +127,73 @@ interface OverviewRoute { key: string; source: string; target: string; d: string
  */
 export function routeOverview(map: CodebaseMap, placed: Placed[], cardH: number): OverviewRoute[] {
   const pos = new Map(placed.map((p) => [p.part.id, p]));
-  const edges = map.edges.filter((e) => pos.has(e.source) && pos.has(e.target));
+  const edges = map.edges.filter((e) => {
+    const source = pos.get(e.source);
+    const target = pos.get(e.target);
+    if (!source || !target) return false;
+    if (!e.mutual) return true;
+    return source.row < target.row || (source.row === target.row && source.x < target.x);
+  });
+  const reverseEdges = new Map(map.edges.map((edge) => [`${edge.target}>${edge.source}`, edge]));
   const outEnds = new Map<string, Array<{ key: string; other: number }>>();
+  const bottomEnds = new Map<string, Array<{ key: string; other: number }>>();
   const inEnds = new Map<string, Array<{ key: string; other: number }>>();
   for (const e of edges) {
     const s = pos.get(e.source)!, t = pos.get(e.target)!;
     const key = `${e.source}>${e.target}`;
     if (!outEnds.has(s.part.id)) outEnds.set(s.part.id, []);
     outEnds.get(s.part.id)!.push({ key, other: t.x });
-    if (!inEnds.has(t.part.id)) inEnds.set(t.part.id, []);
-    inEnds.get(t.part.id)!.push({ key, other: s.x });
+    const targetEnds = s.row === t.row ? bottomEnds : inEnds;
+    if (!targetEnds.has(t.part.id)) targetEnds.set(t.part.id, []);
+    targetEnds.get(t.part.id)!.push({ key, other: s.x });
   }
   const outPort = new Map<string, number>();
   const inPort = new Map<string, number>();
-  for (const [id, ends] of outEnds) for (const [k, x] of assignPorts(ends, pos.get(id)!.x, CARD_W)) outPort.set(k, x);
+  for (const [id, outgoing] of outEnds) {
+    const bottom = assignPorts([...outgoing, ...(bottomEnds.get(id) ?? [])], pos.get(id)!.x, CARD_W);
+    for (const { key } of outgoing) outPort.set(key, bottom.get(key)!);
+    for (const { key } of bottomEnds.get(id) ?? []) inPort.set(key, bottom.get(key)!);
+  }
+  for (const [id, incoming] of bottomEnds) {
+    if (outEnds.has(id)) continue;
+    for (const [k, x] of assignPorts(incoming, pos.get(id)!.x, CARD_W)) inPort.set(k, x);
+  }
   for (const [id, ends] of inEnds) for (const [k, x] of assignPorts(ends, pos.get(id)!.x, CARD_W)) inPort.set(k, x);
 
-  const lanes = new Lanes(5, 8);
-  const gutterBelow = (r: number) => PAD + r * (cardH + GAP_Y) + cardH + GAP_Y / 2;
+  const rowLanes = new Lanes(4, 8);
+  const boundaryLanes = new Lanes(3, 5);
+  const columnLanes = new Lanes(2, 7);
+  const lastRow = placed.at(-1)?.row ?? 0;
+  const gutterLane = (row: number) => {
+    const boundary = row === -1 || row === lastRow;
+    const gap = boundary ? PAD_Y : GAP_Y;
+    const center = PAD_Y + row * (cardH + GAP_Y) + cardH + (row === -1 ? GAP_Y - gap / 2 : gap / 2);
+    return center + (boundary ? boundaryLanes : rowLanes).next(`row${row}`);
+  };
   /** x of the gap left of column `c` (0 is the left margin). */
-  const gapX = (c: number) => PAD + c * (CARD_W + GAP_X) - GAP_X / 2;
+  const gapX = (c: number) => c === 0 ? PAD / 2 : PAD + c * (CARD_W + GAP_X) - GAP_X / 2;
 
   return edges.map((e) => {
     const s = pos.get(e.source)!, t = pos.get(e.target)!;
     const key = `${e.source}>${e.target}`;
     const sx = outPort.get(key)!, sy = s.y + cardH;
-    const tx = inPort.get(key)!, ty = t.y;
+    const sameRow = s.row === t.row;
+    const tx = inPort.get(key)!, ty = t.y + (sameRow ? cardH : 0);
     let pts: Pt[];
-    if (t.row === s.row + 1) {
-      const gy = gutterBelow(s.row) + lanes.next(`row${s.row}`);
+    if (sameRow || t.row === s.row + 1) {
+      const gy = gutterLane(s.row);
       pts = [[sx, sy], [sx, gy], [tx, gy], [tx, ty]];
     } else {
-      const gy1 = gutterBelow(s.row) + lanes.next(`row${s.row}`);
-      const gy2 = gutterBelow(t.row - 1) + lanes.next(`row${t.row - 1}`);
+      const gy1 = gutterLane(s.row);
+      const gy2 = gutterLane(t.row - 1);
       const c = Math.max(0, Math.round(((sx + tx) / 2 - PAD + GAP_X / 2) / (CARD_W + GAP_X)));
-      const vx = gapX(c) + lanes.next(`col${c}`);
+      const vx = gapX(c) + columnLanes.next(`col${c}`) * (c === 0 ? 0.65 : 1);
       pts = [[sx, sy], [sx, gy1], [vx, gy1], [vx, gy2], [tx, gy2], [tx, ty]];
     }
     return {
-      key, source: e.source, target: e.target, d: roundedPath(pts, 7), ends: [[sx, sy], [tx, ty]], mutual: e.mutual,
-      width: Math.min(3, 1.25 + Math.log2(e.weight) / 3),
+      key, source: e.source, target: e.target, d: roundedPath(pts, 7), start: [sx, sy], end: [tx, ty], entersFromBelow: sameRow, mutual: e.mutual,
+      cycle: Boolean(e.cycle || (e.mutual && reverseEdges.get(key)?.cycle)),
+      width: Math.min(2.5, 1 + Math.log2(e.weight + (e.mutual ? reverseEdges.get(key)?.weight ?? 0 : 0)) / 4),
     };
   });
 }
@@ -317,13 +345,13 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
               <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={layout.height} aria-hidden>
                 {routes.map((r) => {
                   const on = focus != null && (r.source === focus || r.target === focus);
-                  const stroke = r.mutual ? "var(--danger)" : on ? "var(--accent)" : "var(--text-tertiary)";
+                  const stroke = r.cycle ? "var(--danger)" : on ? "var(--accent)" : "var(--text-tertiary)";
+                  const arrowBase = r.end[1] + (r.entersFromBelow ? 8 : -8);
                   return (
-                    <g key={r.key} opacity={focus == null ? (r.mutual ? 0.8 : 0.45) : on ? 1 : 0.08}>
+                    <g key={r.key} opacity={focus == null ? (r.cycle ? 0.55 : 0.3) : on ? 1 : 0.06}>
                       <path d={r.d} fill="none" stroke={stroke} strokeWidth={r.width} />
-                      {r.ends.map(([px, py], i) => (
-                        <circle key={i} cx={px} cy={py} r={2.75} fill="var(--background)" stroke={stroke} strokeWidth={1.25} />
-                      ))}
+                      <polygon fill={stroke} points={`${r.end[0]},${r.end[1]} ${r.end[0] - 4},${arrowBase} ${r.end[0] + 4},${arrowBase}`} />
+                      {r.mutual && <polygon fill={stroke} points={`${r.start[0]},${r.start[1]} ${r.start[0] - 4},${r.start[1] + 8} ${r.start[0] + 4},${r.start[1] + 8}`} />}
                     </g>
                   );
                 })}
@@ -345,8 +373,12 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
         )}
         <div className="px-4 py-1.5 text-2xs text-[var(--text-tertiary)] border-t border-[var(--border-subtle)] flex-shrink-0">
           {selectedPart
-            ? "Read left to right: what uses it, what's inside it, and what it uses. A red link runs against the flow, which means a cycle."
-            : "Each part sits above the parts it uses. Lines follow imports; red marks two parts that import each other. Click a part to look inside."}
+            ? "Arrows point toward the imported files or parts. Hover or focus a card to trace its links."
+            : map.edges.length
+              ? "Arrows point toward dependencies. Two arrowheads mark reciprocal imports. Red marks a file-level import cycle."
+              : map.files.some((file) => file.fanOut > 0)
+                ? "Resolved dependencies stay within parts. Open a part to see its file links."
+                : "No dependencies resolved between indexed files."}
         </div>
       </div>
 
@@ -437,6 +469,20 @@ function HealthPanel({ map, onSelectPart }: { map: CodebaseMap; onSelectPart: (i
         </p>
       </section>
 
+      {map.cppIncludes && (
+        <section className="space-y-1.5">
+          <SectionLabel>C and C++ includes</SectionLabel>
+          <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+            {fmt(map.cppIncludes.resolved)} linked · {fmt(map.cppIncludes.unresolved)} unresolved
+          </p>
+          {map.cppIncludes.unresolved > 0 && (
+            <p className="text-2xs text-[var(--text-tertiary)]">
+              Unresolved includes can point to engine or system headers, use custom include paths, or match multiple files.
+            </p>
+          )}
+        </section>
+      )}
+
       <section className="space-y-3">
         <SectionLabel>Health</SectionLabel>
         {!map.hasGit && <p className="text-2xs text-[var(--text-tertiary)]">No git history here, so hotspots aren&apos;t shown.</p>}
@@ -509,7 +555,7 @@ function PartChips({ ids, map, onSelect }: { ids: Array<{ id: string; weight: nu
             onClick={() => onSelect(id)}
             className={cn(
               "rounded-md border px-1.5 py-0.5 text-2xs hover:border-[var(--accent)]",
-              mutual ? "border-[color-mix(in_srgb,var(--danger)_40%,transparent)] text-[var(--danger)]" : "border-[var(--border-subtle)] text-[var(--text-secondary)]",
+              "border-[var(--border-subtle)] text-[var(--text-secondary)]",
             )}
           >
             {byId.get(id) ? partTitle(byId.get(id)!) : id}
