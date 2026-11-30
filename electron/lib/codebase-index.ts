@@ -147,8 +147,24 @@ const MEMBER_KINDS = new Set<ExtractedSymbol["kind"]>(["interface", "enum", "str
 const MAX_MEMBER_LINES = 400;
 
 /** Whitespace that can't change meaning: runs collapse, and none sits next to punctuation. */
+/** String literals on one line: "…", '…' and `…`, with escapes. */
+const LITERAL_RE = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
+
+/** Whitespace that can't change meaning: runs collapse and none sits next to punctuation. String literals stay as written. */
 function canonical(text: string): string {
-  return text.replace(/\s+/g, " ").replace(/ ?([^\w\s$]) ?/g, "$1").trim();
+  const squash = (t: string) => t.replace(/\s+/g, " ").replace(/ ?([^\w\s$]) ?/g, "$1").trim();
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(LITERAL_RE)) {
+    out += squash(text.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + squash(text.slice(last));
+}
+
+/** The text with each string literal's contents blanked, same length, so braces inside strings don't count. */
+function maskLiterals(text: string): string {
+  return text.replace(LITERAL_RE, (m) => m[0] + "_".repeat(m.length - 2) + m[m.length - 1]);
 }
 
 /**
@@ -184,8 +200,11 @@ export function declarationHead(signature: string, kind: ExtractedSymbol["kind"]
       const c = head[i];
       if (c === "=" && head[i + 1] === ">") { i++; continue; }
       if (c === "{" && depth === 0) {
-        const before = head.slice(0, i).trimEnd().slice(-1);
-        if (!":|&,<=(".includes(before) || before === "") { head = head.slice(0, i); break; }
+        const prefix = head.slice(0, i).trimEnd();
+        const before = prefix.slice(-1);
+        // After `:`, `|`, `=>` and the like a brace opens an object type, as in `(): () => { value: string }`.
+        const typeStart = prefix.endsWith("=>") || (before !== "" && ":|&,<=(".includes(before));
+        if (!typeStart) { head = head.slice(0, i); break; }
         depth++;
       } else if ("([{<".includes(c)) depth++;
       else if (")]}>".includes(c)) depth = Math.max(0, depth - 1);
@@ -232,7 +251,7 @@ function declarationMembers(lines: string[], line: number): string {
     let t = stripped.text.trim();
     if (!opened) {
       // The body opens on the declaration line or the next one (not `struct Unit;`).
-      const brace = t.indexOf("{");
+      const brace = maskLiterals(t).indexOf("{");
       if (brace === -1) {
         if (i === line - 1) continue;
         if (t) return "";
@@ -240,7 +259,7 @@ function declarationMembers(lines: string[], line: number): string {
       }
       t = t.slice(brace);
     }
-    for (const c of t) {
+    for (const c of maskLiterals(t)) {
       if (c === "{") { depth++; opened = true; } else if (c === "}") depth--;
     }
     if (t) out.push(t);

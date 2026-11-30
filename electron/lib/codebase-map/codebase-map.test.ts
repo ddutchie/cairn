@@ -132,6 +132,9 @@ describe("shape hash", () => {
     // Comment markers inside string literal types are part of the type.
     expect(hash('export interface Link {\n  url: "https://a"; // where\n}')).not.toBe(hash('export interface Link {\n  url: "https://b";\n}'));
     expect(hash('export interface Link {\n  url: "https://a"; // where\n}')).toBe(hash('export interface Link {\n  /* where */ url: "https://a";\n}'));
+    // A brace inside a string doesn't end the members, and spacing inside a string counts.
+    expect(hash('export interface Split {\n  delimiter: "}";\n  value: string;\n}')).not.toBe(hash('export interface Split {\n  delimiter: "}";\n  value: number;\n}'));
+    expect(hash('export interface Label {\n  text: "a b";\n}')).not.toBe(hash('export interface Label {\n  text: "a  b";\n}'));
     // Spacing next to punctuation doesn't count.
     expect(hash("export interface Options {\n  value: string;\n}")).toBe(hash("export interface Options {\n  value:string;\n}"));
   });
@@ -146,6 +149,8 @@ describe("shape hash", () => {
     // A function-valued return type stays in the head.
     expect(declarationHead("export function make(): () => string { return f; }", "function")).toBe("export function make():()=>string");
     expect(hash("export function make(): () => string { return f; }")).not.toBe(hash("export function make(): () => number { return f; }"));
+    expect(declarationHead("export function make(): () => { value: string } {", "function")).toBe("export function make():()=>{value:string}");
+    expect(hash("export function make(): () => { value: string } {\n  return g;\n}")).not.toBe(hash("export function make(): () => { value: number } {\n  return g;\n}"));
   });
 });
 
