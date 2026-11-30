@@ -6,6 +6,7 @@ import { newId } from "../db/utils";
 import { resolveWithinRoot } from "../ipc/path-safety";
 import { createHash } from "crypto";
 import { extractImports } from "./codebase-map/imports";
+import { analyzeSource } from "./codebase-map/syntax";
 
 /**
  * Bump when the symbol/relation EXTRACTION logic changes (new kinds, regex
@@ -15,8 +16,10 @@ import { extractImports } from "./codebase-map/imports";
  * OLD binary and `codebase_reindex` silently no-ops them.
  *   v2: capture exported const/let/var (variable), type-alias, enum.
  *   v3: store import specifiers, line count and shape hash (codebase map).
+ *   v4: shape hash edge cases (literals, arrow bodies, object return types).
+ *   v5: symbols, shape and imports from Lezer syntax trees where a grammar exists.
  */
-const PARSER_VERSION = 4;
+const PARSER_VERSION = 5;
 
 // Supported file extensions for codebase indexing
 const SUPPORTED_EXTENSIONS = new Set([
@@ -277,7 +280,19 @@ function declarationMembers(lines: string[], line: number): string {
  */
 export function fileMapData(content: string, ext: string, symbols: ExtractedSymbol[]): { lineCount: number; shapeHash: string; imports: string[] } {
   const lines = content.split(/\r?\n/);
-  const shape = symbols
+  // From the syntax tree when a grammar covers the file, else from the scanned symbols.
+  const tree = analyzeSource(content, ext);
+  const shape = tree ? [...tree.shape].sort().join("\n") : scannedShape(lines, symbols);
+  return {
+    lineCount: content.length === 0 ? 0 : lines.length,
+    shapeHash: createHash("sha1").update(shape).digest("hex").slice(0, 16),
+    imports: extractImports(content, ext),
+  };
+}
+
+/** The shape from the line scanner's symbols: each declaration head, plus members of braced types. */
+function scannedShape(lines: string[], symbols: ExtractedSymbol[]): string {
+  return symbols
     .map((s) => {
       const head = `${s.kind}:${s.name}:${declarationHead(s.signature, s.kind)}`;
       const members = MEMBER_KINDS.has(s.kind) || s.kind === "type" ? declarationMembers(lines, s.line) : "";
@@ -285,11 +300,6 @@ export function fileMapData(content: string, ext: string, symbols: ExtractedSymb
     })
     .sort()
     .join("\n");
-  return {
-    lineCount: content.length === 0 ? 0 : lines.length,
-    shapeHash: createHash("sha1").update(shape).digest("hex").slice(0, 16),
-    imports: extractImports(content, ext),
-  };
 }
 
 export async function walkDir(dir: string, fileList: string[] = []): Promise<string[]> {
@@ -330,6 +340,13 @@ const JS_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
 const C_EXTS = new Set([".c", ".cc", ".cpp", ".hpp", ".h"]);
 
 export function parseFileContent(content: string, ext: string): ExtractedSymbol[] {
+  const tree = analyzeSource(content, ext);
+  if (tree) return tree.symbols.filter((s) => !REJECTED_RELATION_TARGETS.has(s.name));
+  return scanSymbols(content, ext);
+}
+
+/** The line-scanner fallback for languages without a grammar (Ruby, C#, shell) and unusable parses. */
+export function scanSymbols(content: string, ext: string): ExtractedSymbol[] {
   const lines = content.split(/\r?\n/);
   
   const symbols: ExtractedSymbol[] = [];

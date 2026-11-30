@@ -1,9 +1,10 @@
 /**
  * Import extraction and resolution for the codebase map
- * (docs/plans/codebase-map.md). Pattern matching, not a compiler: it reads the
- * import statements of each language and resolves them to files in the index,
- * so the map's links come from what a file actually imports rather than from
- * call names that happen to match.
+ * (docs/plans/codebase-map.md). Specifiers come from the syntax tree where a
+ * Lezer grammar covers the language (`syntax.ts`), else from the pattern
+ * matching below (Ruby, and any file the parser gives up on). They resolve to
+ * files in the index, so the map's links come from what a file actually
+ * imports rather than from call names that happen to match.
  *
  * `extractImports` runs at index time and stores raw specifiers. Resolution runs
  * when the map is built (it needs the whole file set and the tsconfig aliases),
@@ -12,6 +13,9 @@
 
 import * as path from "path";
 import { builtinModules } from "module";
+import { addPythonFrom, analyzeSource, expandRustUse, PY_CANDIDATE } from "./syntax";
+
+export { expandRustUse };
 
 const MAX_SPECIFIERS = 500;
 
@@ -62,9 +66,6 @@ function stripCComments(content: string): string {
     .join("\n");
 }
 
-/** Prefix for a Python `from pkg import name` candidate that may be a submodule or just a symbol. */
-const PY_CANDIDATE = "?";
-
 /**
  * Python source as logical lines, comments dropped: a parenthesised import
  * list or a backslash continuation becomes one line.
@@ -87,48 +88,17 @@ function pythonLogicalLines(content: string): string[] {
   return out;
 }
 
-/**
- * The paths in a Rust `use` tree: `crate::{a::B, c::{D, E}}` gives `crate::a::B`,
- * `crate::c::D` and `crate::c::E`. `self` in a group means the prefix itself.
- */
-export function expandRustUse(tree: string): string[] {
-  const t = tree.replace(/\s+as\s+\w+/g, "").replace(/\s+/g, "");
-  const open = t.indexOf("{");
-  if (open === -1) {
-    const p = t.replace(/::\*?$/, "");
-    return p ? [p] : [];
-  }
-  const prefix = t.slice(0, open);
-  const inner = t.slice(open + 1, t.lastIndexOf("}") === -1 ? t.length : t.lastIndexOf("}"));
-  const items: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i <= inner.length; i++) {
-    const c = inner[i];
-    if (c === "{") depth++;
-    else if (c === "}") depth--;
-    else if ((c === "," || i === inner.length) && depth === 0) {
-      const item = inner.slice(start, i);
-      if (item) items.push(item);
-      start = i + 1;
-    }
-  }
-  const out: string[] = [];
-  for (const item of items) {
-    if (item === "self") {
-      const p = prefix.replace(/::$/, "");
-      if (p) out.push(p);
-    } else {
-      out.push(...expandRustUse(prefix + item));
-    }
-  }
-  return out;
-}
-
 /** Raw import specifiers in a file, deduplicated, in source order. */
 export function extractImports(content: string, ext: string): string[] {
   const lang = importLanguage(ext);
   if (!lang) return [];
+  const tree = analyzeSource(content, ext);
+  if (tree) return tree.imports;
+  return scanImports(content, lang);
+}
+
+/** The line-scanner fallback for `extractImports`. */
+export function scanImports(content: string, lang: NonNullable<ReturnType<typeof importLanguage>>): string[] {
   const out = new Set<string>();
 
   switch (lang) {
@@ -146,15 +116,7 @@ export function extractImports(content: string, ext: string): string[] {
       for (const line of pythonLogicalLines(content)) {
         const from = line.match(/^from\s+(\.*[\w.]*)\s+import\s+\(?([\w\s,*]+)\)?/);
         if (from) {
-          const mod = from[1];
-          if (mod && /[\w]/.test(mod)) out.add(mod);
-          // `from pkg import sub` may name a submodule. Mark it as a candidate:
-          // the resolver keeps it only when it is a file, never as a package.
-          for (const name of from[2].split(",")) {
-            const n = name.trim().split(/\s+as\s+/)[0]?.trim();
-            if (!n || n === "*") continue;
-            out.add(`${PY_CANDIDATE}${mod.endsWith(".") ? `${mod}${n}` : `${mod}.${n}`}`);
-          }
+          addPythonFrom(out, from[1], from[2].split(",").map((name) => name.trim().split(/\s+as\s+/)[0] ?? ""));
           continue;
         }
         const imp = line.match(/^import\s+([\w.\s,]+)$/);
