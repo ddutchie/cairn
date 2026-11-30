@@ -27,7 +27,9 @@ import { inRect, tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
-import { buildCave, CAVE_TILE, caveTileKey } from "./cave";
+import { buildCave, CAVE_TILE, caveCellKey, caveTileKey } from "./cave";
+import { CaveFlow, onCliffLip } from "./cave-nav";
+import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
@@ -260,6 +262,12 @@ export interface Enemy {
   steerDir?: 1 | -1;
   steerTimer?: number;
   stuckTicks?: number;
+  /** Cavern ambush: ticks it holds still, unless the hero comes near or strikes it first. */
+  dormant?: number;
+  /** Cavern burrow: never moves, sends an imp every `timer` ticks while the hero is near. */
+  nest?: { timer: number };
+  /** The burrow that sent this imp. */
+  parentId?: number;
 }
 
 export type PenguinState = "approach" | "cozy" | "leave";
@@ -595,6 +603,12 @@ export class LittleFireSim {
   dragCurrent: { x: number; y: number } | null = null;
   private dragMoved = false;
   moveTarget: { x: number; y: number } | null = null;
+  /** Tread routes in the cavern: toward the tapped point, and from every tile toward the hero. */
+  private readonly heroFlow = new CaveFlow();
+  private readonly foeFlow = new CaveFlow();
+  private heroFlowStamp = "";
+  private foeFlowStamp = "";
+  private foeFlowTick = -Infinity;
   raycast: ((sx: number, sy: number) => { x: number; y: number } | null) | null = null;
 
   constructor(spec: LittleFireSpec) {
@@ -2387,7 +2401,7 @@ export class LittleFireSim {
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
       const d = Math.hypot(e.x - this.hero.x, e.y - this.hero.y);
-      if (d <= bestED) {
+      if (d <= bestED && this.hasClearAttackLine(e.x, e.y)) {
         bestED = d;
         bestEnemy = e;
       }
@@ -2448,7 +2462,8 @@ export class LittleFireSim {
     const wall = this.nearbyCrackedWall;
     const wallAim = wall && ((aimX === undefined || aimY === undefined)
       ? !target : Math.hypot(wall.x - aimX, wall.y - aimY) < 16);
-    const pot = this.caveRoom?.pots.find(pot => !pot.broken && Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= range);
+    const pot = this.caveRoom?.pots.find(pot => !pot.broken &&
+      Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= range && this.hasClearAttackLine(pot.x, pot.y));
     let tx = wallAim ? wall.x : aimX, ty = wallAim ? wall.y : aimY;
     let aimEnemy: Enemy | null = target?.kind === "enemy" ? target.enemy : null;
     if (tx === undefined || ty === undefined) {
@@ -2472,7 +2487,7 @@ export class LittleFireSim {
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
         const d = Math.hypot(e.x - tx, e.y - ty);
-        if (d < bestD) { bestD = d; aimEnemy = e; }
+        if (d < bestD && this.hasClearAttackLine(e.x, e.y)) { bestD = d; aimEnemy = e; }
       }
     }
 
@@ -2521,7 +2536,7 @@ export class LittleFireSim {
         if (ed <= cleaveR) {
           // Wide forward cleave arc (~195°) plus point-blank ring so enemies right on top always connect
           const dot = ed > 0.01 ? (ex * ux + ey * uy) / ed : 1;
-          if (ed <= 18 || dot >= (weapon.cleave ? -0.45 : -0.15)) {
+          if ((ed <= 18 || dot >= (weapon.cleave ? -0.45 : -0.15)) && this.hasClearAttackLine(e.x, e.y)) {
             this.damageEnemy(e, scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
             hitAny = true;
           }
@@ -2531,7 +2546,8 @@ export class LittleFireSim {
         if (pot.broken) continue;
         const px = pot.x - this.hero.x, py = pot.y - this.hero.y;
         const distance = Math.hypot(px, py);
-        if (distance <= cleaveR && (distance <= 18 || px * ux + py * uy > -distance * 0.15)) {
+        if (distance <= cleaveR && (distance <= 18 || px * ux + py * uy > -distance * 0.15) &&
+          this.hasClearAttackLine(pot.x, pot.y)) {
           this.breakCavePot(pot);
         }
       }
@@ -2551,11 +2567,13 @@ export class LittleFireSim {
     const targetZ = aimEnemy ? aimEnemy.z + (aimEnemy.flying ? 5 : 8) : startZ;
     const travelTicks = Math.max(4, dist / speed);
     const vz = aimEnemy ? clamp((targetZ - startZ) / travelTicks, -2.2, 2.2) : 0;
+    const startX = this.hero.x + ux * 10, startY = this.hero.y + uy * 10;
+    if (!this.hasClearAttackLine(startX, startY)) return true;
     this.projectiles.push({
       id: this.nextId++,
       cls: this.heroClass,
-      x: this.hero.x + ux * 10,
-      y: this.hero.y + uy * 10,
+      x: startX,
+      y: startY,
       z: startZ,
       vx: ux * speed,
       vy: uy * speed,
@@ -2646,7 +2664,8 @@ export class LittleFireSim {
     }
 
     // Unstoppable boss states ignore knockback; regular ground knockback respects solid blockers
-    const unstoppable = e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || (e.chargeTimer ?? 0) > 0 || !!e.caveAttack);
+    const unstoppable = !!e.nest ||
+      (e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || (e.chargeTimer ?? 0) > 0 || !!e.caveAttack));
     if (!unstoppable) {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
       const nx = this.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
@@ -2676,7 +2695,8 @@ export class LittleFireSim {
     if (e.hp <= 0) {
       this.foesSlain++;
       const kl = Math.hypot(kx, ky) || 1;
-      this.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
+      if (e.nest) this.spawnBurst(e.x, e.y, e.z + 4, "#8a6a52", 18);
+      else this.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
       if (this.deaths.length > 16) this.deaths.shift();
       if (!this.calm) {
         this.hitstop = Math.max(this.hitstop, e.kind === "titan" ? 6 : e.kind === "brute" ? 4 : 2);
@@ -3073,7 +3093,8 @@ export class LittleFireSim {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
       if (w) {
         if (this.cave) {
-          const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 18);
+          const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 18 &&
+            this.hasClearAttackLine(e.x, e.y));
           if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange) {
             this.performAction(foe.x, foe.y);
           } else if (this.canDrainCaveLake && Math.hypot(this.cave.sluice.x - w.x, this.cave.sluice.y - w.y) < 18) {
@@ -3082,7 +3103,8 @@ export class LittleFireSim {
             this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
           } else {
             const pot = this.caveRoom?.pots.find(pot => !pot.broken && Math.hypot(pot.x - w.x, pot.y - w.y) < 12 &&
-              Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= this.heroAttackRange);
+              Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= this.heroAttackRange &&
+              this.hasClearAttackLine(pot.x, pot.y));
             if (pot) this.performAction(pot.x, pot.y);
             else if (this.canWalkTo(w.x, w.y)) this.moveTarget = w;
           }
@@ -3364,7 +3386,8 @@ export class LittleFireSim {
       this.stepParticles();
       if (this.enemies.length === 0) this.cave.cleared = true;
       const next = this.cave.regions[this.cave.index + 1];
-      if (this.cavePathOpen && next && this.hero.y >= next.origin - 72) {
+      if (this.cavePathOpen && next && this.hero.y >= next.origin - 72 &&
+        Math.abs(this.hero.x - next.x) < next.width) {
         this.cave.index++;
         this.startCaveEncounter();
       }
@@ -3514,14 +3537,42 @@ export class LittleFireSim {
       cave.cleared = true;
       return;
     }
-    const packs: FoeKind[][] = [
-      ["imp", "imp"], ["stalker", "imp"], ["brute", "imp"],
-    ];
-    const pack = cave.index === 0 ? packs[0] : [...packs[cave.regions[cave.index].pack]];
-    if (cave.index >= 6) pack.push("imp");
-    pack.forEach((kind, index) => Object.assign(this.spawnWaveEnemy(kind), {
-      x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: 0,
-    }));
+    const plan = planCaveEncounter(region.kind, cave.index, this.rand);
+    // Candidate tiles inside the chamber, clear of the south entrance and props.
+    const candidates = [...cave.world.floor.values()].filter(cell =>
+      Math.abs(cell.x + 6 - region.x) < region.width - 18 && Math.abs(cell.y + 6 - origin) < region.depth - 18 &&
+      cell.y + 6 > origin - region.depth + 54 && !cave.blocked.has(caveTileKey(cell.x, cell.y)) &&
+      this.canWalkTo(cell.x + 6, cell.y + 6));
+    const take = (low: number, high: number, northOnly = false) => {
+      const pool = candidates.filter(cell => cell.z >= low && cell.z <= high && (!northOnly || cell.y > origin));
+      if (!pool.length) return null;
+      const cell = pool[Math.floor(this.rand() * pool.length)];
+      // Spread the pack: nothing else lands within two tiles.
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        if (Math.abs(candidates[i].x - cell.x) <= 24 && Math.abs(candidates[i].y - cell.y) <= 24) candidates.splice(i, 1);
+      }
+      return { x: cell.x + 6, y: cell.y + 6, z: cell.z };
+    };
+    for (const [index, foe] of plan.foes.entries()) {
+      const [low, high] = PERCH_BANDS[foe.perch];
+      const spot = take(low, high) ?? take(...PERCH_BANDS.floor)
+        ?? { x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: 0 };
+      const enemy = this.spawnWaveEnemy(foe.kind);
+      const altitude = enemy.flying ? (foe.dormant ? 30 : 18) : 0;
+      // Sleepers stir on their own after a while, so a hidden one never stalls the room.
+      const dormant = foe.dormant ? 480 + Math.floor(this.rand() * 240) : undefined;
+      Object.assign(enemy, { ...spot, z: spot.z + altitude, altitude: enemy.flying ? altitude : undefined, dormant });
+    }
+    if (plan.nest) {
+      const spot = take(...PERCH_BANDS.floor, true);
+      if (spot) {
+        const hp = 50 + cave.index * 6;
+        Object.assign(this.spawnWaveEnemy("brute"), {
+          ...spot, hp, maxHp: hp, speed: 0, damage: 0, nest: { timer: 90 },
+        });
+        this.pops.push({ text: "A BURROW STIRS", color: "#ffb38a", x: spot.x, y: spot.y, z: spot.z + 20, life: 70 });
+      }
+    }
   }
 
   caveRewardRects() {
@@ -3787,12 +3838,15 @@ export class LittleFireSim {
         dragging = true;
       }
     } else if (mx === 0 && my === 0 && this.moveTarget) {
-      const routed = (!this.cave && this.bridgeWaypoint(h.x, h.y, this.moveTarget.x, this.moveTarget.y, false)) || this.moveTarget;
+      const routed = this.cave
+        ? this.caveHeroWaypoint(this.moveTarget.x, this.moveTarget.y)
+        : this.bridgeWaypoint(h.x, h.y, this.moveTarget.x, this.moveTarget.y, false) || this.moveTarget;
       const dx = routed.x - h.x;
       const dy = routed.y - h.y;
       const d = Math.hypot(dx, dy);
       if (d < (!this.cave && routed === this.moveTarget ? 6 : 2)) {
-        this.moveTarget = null;
+        // A cave route waypoint is a step on the way, not the destination.
+        if (!this.cave || Math.hypot(this.moveTarget.x - h.x, this.moveTarget.y - h.y) < 2) this.moveTarget = null;
       } else {
         mx = dx / d;
         my = dy / d;
@@ -3851,7 +3905,8 @@ export class LittleFireSim {
         (e) =>
           e.hp > 0 &&
           !(this.heroClass === "melee" && e.flying && (e.altitude ?? 0) > 14) &&
-          Math.hypot(e.x - h.x, e.y - h.y) <= this.heroAttackRange * 0.92,
+          Math.hypot(e.x - h.x, e.y - h.y) <= this.heroAttackRange * 0.92 &&
+          this.hasClearAttackLine(e.x, e.y),
       );
       if (nearEnemy) {
         this.performAction(nearEnemy.x, nearEnemy.y);
@@ -4300,28 +4355,93 @@ export class LittleFireSim {
     }
   }
 
+  private hasClearAttackLine(x: number, y: number): boolean {
+    return this.caveLineIsClear(this.hero.x, this.hero.y, x, y);
+  }
+
+  private caveLineIsClear(fromX: number, fromY: number, toX: number, toY: number): boolean {
+    const cave = this.cave;
+    if (!cave) return true;
+    const dx = toX - fromX, dy = toY - fromY;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 2));
+    const closedGateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
+    for (let i = 1; i <= steps; i++) {
+      if (this.caveSolidAt(fromX + dx * i / steps, fromY + dy * i / steps, closedGateY, false)) return false;
+    }
+    return true;
+  }
+
+  private caveSolidAt(x: number, y: number, closedGateY: number, walking = true): boolean {
+    const { world, scenery } = this.cave!;
+    if (y >= closedGateY || !world.floor.has(caveTileKey(x, y))) return true;
+    if (walking && onCliffLip(world.floor, x, y)) return true;
+    for (const wall of nearbyCaveScenery(scenery.secrets, y, 12)) {
+      if (wall.hits > 0 && Math.abs(x - wall.x) < 5 && Math.abs(y - wall.y) <= 12) return true;
+    }
+    for (const pillar of nearbyCaveScenery(scenery.pillars, y, 14)) {
+      if (Math.hypot(x - pillar.x, y - pillar.y) < pillar.radius) return true;
+    }
+    for (const spring of nearbyCaveScenery(scenery.springs, y, 9)) {
+      if (spring.kind === "fountain" && Math.abs(x - spring.x) < 9 && Math.abs(y - spring.y) < 9) return true;
+    }
+    for (const ruin of nearbyCaveScenery(scenery.ruins, y, 9)) {
+      const radius = ruin.kind === "column" ? 4 : ruin.kind === "fountain" ? 9 : 0;
+      if (Math.abs(x - ruin.x) < radius && Math.abs(y - ruin.y) < radius) return true;
+    }
+    return false;
+  }
+
+  /** Cheap per-tile veto for cave routing: closed encounter gates and the flooded crossing. */
+  private caveTileOpen(column: number, row: number): boolean {
+    const cave = this.cave!;
+    if (cave.blocked.has(caveCellKey(column, row))) return false;
+    const y = row * CAVE_TILE + CAVE_TILE / 2;
+    const { sluice } = cave;
+    if (!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) return false;
+    return this.cavePathOpen || y < cave.regions[cave.index].gateY - CAVE_TILE;
+  }
+
+  private caveRouteStamp(goalX: number, goalY: number): string {
+    const cave = this.cave!;
+    return `${caveTileKey(goalX, goalY)}|${cave.index}|${this.cavePathOpen}|${cave.sluice.drained}`;
+  }
+
+  /**
+   * Where to head next toward (tx, ty) in the cavern: straight there when it's
+   * near, otherwise along the tread route, so taps onto ledges and pits take
+   * the ramp instead of grinding against the lip.
+   */
+  private caveHeroWaypoint(tx: number, ty: number): { x: number; y: number } {
+    const cave = this.cave!;
+    const stamp = this.caveRouteStamp(tx, ty);
+    if (stamp !== this.heroFlowStamp) {
+      this.heroFlowStamp = stamp;
+      this.heroFlow.build(cave.world.floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r));
+    }
+    return this.heroFlow.next(cave.world.floor, this.hero.x, this.hero.y) ?? { x: tx, y: ty };
+  }
+
+  /** Foes route toward the hero over treads; rebuilt as the hero changes tile. */
+  private caveFoeWaypoint(x: number, y: number): { x: number; y: number } | null {
+    const cave = this.cave!;
+    const stamp = this.caveRouteStamp(this.hero.x, this.hero.y);
+    // Long enough to walk a balcony's length to its stair and back; rebuilt at
+    // most every 10 ticks while the hero moves.
+    if (stamp !== this.foeFlowStamp && (this.t - this.foeFlowTick >= 10 || !this.foeFlow.dist.size)) {
+      this.foeFlowStamp = stamp;
+      this.foeFlowTick = this.t;
+      this.foeFlow.build(cave.world.floor, this.hero.x, this.hero.y, 64, (c, r) => this.caveTileOpen(c, r));
+    }
+    return this.foeFlow.next(cave.world.floor, x, y);
+  }
+
   canWalkTo(x: number, y: number): boolean {
     const cave = this.cave;
     if (cave) {
       const { sluice } = cave;
-      if ((!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) ||
-        (!this.cavePathOpen && y >= cave.regions[cave.index].gateY - CAVE_TILE) ||
-        !cave.world.floor.has(caveTileKey(x, y))) return false;
-      const { scenery } = cave;
-      for (const wall of nearbyCaveScenery(scenery.secrets, y, 12)) {
-        if (wall.hits > 0 && Math.abs(x - wall.x) < 5 && Math.abs(y - wall.y) <= 12) return false;
-      }
-      for (const pillar of nearbyCaveScenery(scenery.pillars, y, 14)) {
-        if (Math.hypot(x - pillar.x, y - pillar.y) < pillar.radius) return false;
-      }
-      for (const spring of nearbyCaveScenery(scenery.springs, y, 9)) {
-        if (spring.kind === "fountain" && Math.abs(x - spring.x) < 9 && Math.abs(y - spring.y) < 9) return false;
-      }
-      for (const ruin of nearbyCaveScenery(scenery.ruins, y, 9)) {
-        const radius = ruin.kind === "column" ? 4 : ruin.kind === "fountain" ? 9 : 0;
-        if (Math.abs(x - ruin.x) < radius && Math.abs(y - ruin.y) < radius) return false;
-      }
-      return true;
+      if (!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) return false;
+      const closedGateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
+      return !this.caveSolidAt(x, y, closedGateY);
     }
     if (this.isWater(x, y)) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
@@ -4402,6 +4522,10 @@ export class LittleFireSim {
   private stepProjectiles(): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      if (!this.caveLineIsClear(p.x, p.y, p.x + p.vx, p.y + p.vy)) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
       p.x += p.vx;
       p.y += p.vy;
       p.z += p.vz;
@@ -4424,11 +4548,8 @@ export class LittleFireSim {
       }
 
       const room = this.caveRoom;
-      if (room && !this.canWalkTo(p.x, p.y)) {
-        this.projectiles.splice(i, 1);
-        continue;
-      }
-      const pot = room?.pots.find(pot => !pot.broken && Math.hypot(p.x - pot.x, p.y - pot.y) < 7);
+      const pot = room?.pots.find(pot => !pot.broken && Math.hypot(p.x - pot.x, p.y - pot.y) < 7 &&
+        this.caveLineIsClear(p.x, p.y, pot.x, pot.y));
       if (pot) {
         this.breakCavePot(pot);
         this.projectiles.splice(i, 1);
@@ -4439,14 +4560,15 @@ export class LittleFireSim {
       const fromTurret = Boolean(p.fromWisp);
       for (const e of this.enemies) {
         if (e.hp <= 0 || p.piercedFoe === e.id) continue;
-        if (Math.hypot(e.x - p.x, e.y - p.y) <= 16) {
+        if (Math.hypot(e.x - p.x, e.y - p.y) <= 16 && this.caveLineIsClear(p.x, p.y, e.x, e.y)) {
           hit = true;
           const l = Math.hypot(p.vx, p.vy) || 1;
           this.damageEnemy(e, p.damage, p.vx / l, p.vy / l, fromHero, fromTurret);
           if (p.splash > 0) {
             for (const other of this.enemies) {
               if (other === e || other.hp <= 0) continue;
-              if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splash) {
+              if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splash &&
+                this.caveLineIsClear(p.x, p.y, other.x, other.y)) {
                 this.damageEnemy(other, Math.round(p.damage * 0.65), p.vx / l, p.vy / l, fromHero, fromTurret);
               }
             }
@@ -4572,6 +4694,29 @@ export class LittleFireSim {
       const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
       const dFire = this.cave ? Infinity : Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
 
+      if (e.nest) {
+        // A burrow wakes when the hero comes into the room and keeps two imps out at most.
+        if (dHero < 200 && --e.nest.timer <= 0) {
+          e.nest.timer = 260;
+          const brood = this.enemies.filter(o => o.parentId === e.id && o.hp > 0).length;
+          if (brood < 2) {
+            const imp = this.spawnWaveEnemy("imp");
+            const a = this.rand() * Math.PI * 2;
+            const x = e.x + Math.cos(a) * 10, y = e.y + Math.sin(a) * 10;
+            Object.assign(imp, this.canWalkTo(x, y) ? { x, y } : { x: e.x, y: e.y }, { parentId: e.id, aggroTimer: 120 });
+            imp.z = this.surfaceZ(imp.x, imp.y);
+            this.spawnBurst(e.x, e.y, e.z + 6, "#c98a5a", 7);
+          }
+        }
+        continue;
+      }
+      if (e.dormant) {
+        if (--e.dormant > 0 && dHero > 84 && (e.aggroTimer ?? 0) <= 0) continue;
+        e.dormant = 0;
+        e.aggroTimer = 90;
+        this.pops.push({ text: "!", color: "#ffd58c", x: e.x, y: e.y, z: e.z + 18, life: 30 });
+      }
+
       // ── Flying Enemy (Dusk Bat): ignores river/rocks, cruises high & swoops down to strike ──
       if (e.flying) {
         const targetHero = dHero < 140 || (e.aggroTimer ?? 0) > 0;
@@ -4608,8 +4753,14 @@ export class LittleFireSim {
           }
         }
 
-        const nx = this.cave ? e.x + Math.cos(moveAng) * moveSpd : clamp(e.x + Math.cos(moveAng) * moveSpd, -WORLD_R, WORLD_R);
-        const ny = this.cave ? e.y + Math.sin(moveAng) * moveSpd : clamp(e.y + Math.sin(moveAng) * moveSpd, -WORLD_R, WORLD_R);
+        let nx = this.cave ? e.x + Math.cos(moveAng) * moveSpd : clamp(e.x + Math.cos(moveAng) * moveSpd, -WORLD_R, WORLD_R);
+        let ny = this.cave ? e.y + Math.sin(moveAng) * moveSpd : clamp(e.y + Math.sin(moveAng) * moveSpd, -WORLD_R, WORLD_R);
+        // Underground, bats wheel back at the rock instead of flying through it.
+        if (this.cave && !this.cave.world.floor.has(caveTileKey(nx, ny))) {
+          e.flankSign = e.flankSign === 1 ? -1 : 1;
+          nx = e.x;
+          ny = e.y;
+        }
         e.vx = nx - e.x;
         e.vy = ny - e.y;
         e.x = nx;
@@ -4806,7 +4957,9 @@ export class LittleFireSim {
       let tx = targetHero ? this.hero.x : this.fire.x;
       let ty = targetHero ? this.hero.y : this.fire.y;
 
-      const waypoint = this.bridgeWaypoint(e.x, e.y, tx, ty, true);
+      const waypoint = this.cave
+        ? (e.flying ? null : this.caveFoeWaypoint(e.x, e.y))
+        : this.bridgeWaypoint(e.x, e.y, tx, ty, true);
       if (waypoint) {
         tx = waypoint.x;
         ty = waypoint.y;
@@ -4965,8 +5118,9 @@ export class LittleFireSim {
         const uy = d > 0.05 ? dy / d : Math.sin(a.id + b.id);
         const ax = a.x - ux * push, ay = a.y - uy * push;
         const bx = b.x + ux * push, by = b.y + uy * push;
-        if (!a.isBoss && !this.isEnemyBlocked(ax, ay) && !this.crossesBridgeRail(a.x, a.y, ax, ay)) { a.x = ax; a.y = ay; }
-        if (!b.isBoss && !this.isEnemyBlocked(bx, by) && !this.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
+        // Burrows are rooted in the rock.
+        if (!a.isBoss && !a.nest && !this.isEnemyBlocked(ax, ay) && !this.crossesBridgeRail(a.x, a.y, ax, ay)) { a.x = ax; a.y = ay; }
+        if (!b.isBoss && !b.nest && !this.isEnemyBlocked(bx, by) && !this.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
       }
     }
   }

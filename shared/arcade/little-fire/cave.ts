@@ -1,14 +1,24 @@
 import type { CaveGrowth } from "./cave-habitats";
 import { bucketCaveScenery } from "./cave-scenery";
 import { collapseRuin } from "./cave-ruins";
+import { CHAMBER_NAMES, COMBAT_CHAMBERS, chamberRelief, type ChamberKind } from "./cave-relief";
 import { hash2, mulberry32 } from "../pixel/terrain";
 
 export const CAVE_TILE = 12;
 const NECK_HALF_WIDTH = 2 * CAVE_TILE;
 const NECK_LENGTH = 5 * CAVE_TILE;
 
-export function caveTileKey(x: number, y: number): string {
-  return `${Math.floor(x / CAVE_TILE)},${Math.floor(y / CAVE_TILE)}`;
+/** Tile columns and rows stay well inside ±2048 (a cavern is ~100 tiles wide, ~900 long). */
+const KEY_SPAN = 4096;
+const KEY_BIAS = 2048;
+
+/** Numeric tile key: no string allocation on the per-frame collision and render paths. */
+export function caveTileKey(x: number, y: number): number {
+  return caveCellKey(Math.floor(x / CAVE_TILE), Math.floor(y / CAVE_TILE));
+}
+
+export function caveCellKey(column: number, row: number): number {
+  return (row + KEY_BIAS) * KEY_SPAN + column + KEY_BIAS;
 }
 
 export function caveHeight(room: { stairStart: number; stairSide: number }, x: number): number {
@@ -26,7 +36,7 @@ export const CAVE_STYLES = [
 export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.length) {
   const roll = mulberry32(seed ^ 0x526f636b);
   const mirrored = roll() < 0.5 ? -1 : 1;
-  const layouts = [
+  const layouts: { name: string; width: number; depth: number; sanctuary?: boolean }[] = [
     { name: "LANTERN DESCENT", width: 96, depth: 120 },
     { name: "FLOODED GALLERY", width: 180, depth: 144 },
     { name: "SPRING BASIN", width: 144, depth: 156, sanctuary: true },
@@ -40,6 +50,32 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     { name: "THE LOWER VAULT", width: 156, depth: 192 },
     { name: "GUARDIAN'S SANCTUM", width: 180, depth: 216 },
   ];
+  // Combat chambers draw their shape from a shuffled deck on their own random
+  // stream, so the rest of the layout (passages, props) keeps its seed.
+  const reliefRoll = mulberry32(seed ^ 0x72656c66);
+  const deck = [...COMBAT_CHAMBERS];
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(reliefRoll() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  let dealt = 0;
+  const kinds = layouts.map(({ sanctuary }, index): ChamberKind | null => {
+    if (index === 0 || sanctuary || index === layouts.length - 1) return null;
+    // The first fight stays readable: no rifts or balconies yet.
+    if (index === 1) {
+      const kind = (["craters", "hall", "terraces"] as const)[Math.floor(reliefRoll() * 3)];
+      // Deal the opener's shape last so the deeper rooms show the other five first.
+      deck.splice(deck.indexOf(kind), 1);
+      deck.push(kind);
+      return kind;
+    }
+    return deck[dealt++ % deck.length];
+  });
+  for (const [index, kind] of kinds.entries()) {
+    if (!kind) continue;
+    const names = CHAMBER_NAMES[kind];
+    layouts[index].name = names[Math.floor(reliefRoll() * names.length)];
+  }
   const rooms = layouts.map(({ width, depth, sanctuary }, index) => {
     const springKind = sanctuary ? ((index + seed) % 2 === 0 ? "lake" : "fountain") : "seep";
     const chamberWidth = width + Math.floor(roll() * 3) * CAVE_TILE;
@@ -47,12 +83,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const halfLength = chamberDepth + NECK_LENGTH;
     const side = index % 2 ? -mirrored : mirrored;
     const spurLength = 72 + Math.floor(roll() * 5) * CAVE_TILE;
-    const hasSecret = index > 0 && index < layouts.length - 1 && (index + seed) % 4 === 1;
+    const hasSecret = index > 0 && index < layouts.length - 1 && ((index + seed) & 3) === 1;
     const halfWidth = chamberWidth + Math.max(spurLength + 36, hasSecret ? 228 : 120);
     const spurY = index === 0 ? 0 : (Math.floor(roll() * 5) - 2) * CAVE_TILE;
     const pocketX = chamberWidth + spurLength;
     const pocketY = spurY + (roll() < 0.5 ? -1 : 1) * (48 + Math.floor(roll() * 4) * CAVE_TILE);
-    const floor = new Map<string, { x: number; y: number }>();
+    const floor = new Map<number, { x: number; y: number }>();
     const carve = (left: number, bottom: number, right: number, top: number) => {
       for (let y = bottom; y < top; y += CAVE_TILE) {
         for (let x = left; x < right; x += CAVE_TILE) floor.set(caveTileKey(x, y), { x, y });
@@ -71,6 +107,20 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       carve(-chamberWidth + inset + (side < 0 ? edgeCut : 0), y,
         chamberWidth - inset - (side > 0 ? edgeCut : 0), y + CAVE_TILE);
     }
+    // Height features only reshape tiles with two tiles of chamber on every
+    // side and clear of the neck mouths, so edge routes stay at floor level.
+    const chamber = new Set(floor.keys());
+    const interior = (x: number, y: number) => {
+      if (Math.abs(x + 6) < 42 && Math.abs(y + 6) > chamberDepth - 54) return false;
+      for (let dy = -24; dy <= 24; dy += CAVE_TILE) {
+        for (let dx = -24; dx <= 24; dx += CAVE_TILE) if (!chamber.has(caveTileKey(x + dx, y + dy))) return false;
+      }
+      return true;
+    };
+    const kind = kinds[index];
+    const relief = kind
+      ? chamberRelief(kind, chamberWidth, chamberDepth, reliefRoll, [...floor.values()], interior)
+      : new Map<string, number>();
     carve(-NECK_HALF_WIDTH, -halfLength, NECK_HALF_WIDTH, -chamberDepth);
     carve(-NECK_HALF_WIDTH, chamberDepth, NECK_HALF_WIDTH, halfLength);
     // Side galleries climb toward a spring and loop back into the cavern.
@@ -86,6 +136,14 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const pillars = index === 0 ? [pillar(-38, 2, 10)] : index === 1
       ? [pillar(-43, -24, 14), pillar(43, 22, 14), pillar(-47, 53, 10)]
       : [pillar(-62, 15, 12), pillar(62, 15, 12)];
+    // A pillar on a ramp, ledge lip or land bridge would plug the only way across.
+    const level = (x: number, y: number) => relief.get(`${Math.floor(x / CAVE_TILE) * CAVE_TILE},${Math.floor(y / CAVE_TILE) * CAVE_TILE}`) ?? 0;
+    const standing = pillars.filter(({ x, y, radius }) => {
+      for (let dy = -radius - 12; dy <= radius + 12; dy += CAVE_TILE / 2) {
+        for (let dx = -radius - 12; dx <= radius + 12; dx += CAVE_TILE / 2) if (level(x + dx, y + dy) !== 0) return false;
+      }
+      return true;
+    });
     const pots = [
       { x: -chamberWidth + 42, y: -chamberDepth + 24 },
       { x: chamberWidth - 42, y: chamberDepth - 31 },
@@ -124,7 +182,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     // Keep the room-layout random stream independent of wet-bank dressing.
     const plants = water.filter(({ x, y }) => hash2(x, y, seed + index) < 0.28 &&
       floor.has(caveTileKey(x + CAVE_TILE, y + CAVE_TILE)));
-    const lake = new Set<string>();
+    const lake = new Set<number>();
     if (springKind === "lake") {
       for (const cell of floor.values()) {
         const dx = cell.x + CAVE_TILE / 2, dy = cell.y + CAVE_TILE / 2;
@@ -136,11 +194,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       }
     }
     return {
-      springKind, lake, secrets, stairStart: chamberWidth + 12, stairSide: side, water, plants, decor, halfWidth, halfLength, floor, pillars, pots,
+      kind, relief, springKind, lake, secrets, stairStart: chamberWidth + 12, stairSide: side, water, plants, decor, halfWidth, halfLength, floor,
+      pillars: standing, pots,
       pocket: { x: pocketX * side, y: pocketY },
     };
   });
-  const floor = new Map<string, { x: number; y: number; z: number }>();
+  const floor = new Map<number, { x: number; y: number; z: number }>();
   const lakeIndex = rooms.findIndex(room => room.springKind === "lake");
   let offset = 0;
   let centerX = 0;
@@ -152,7 +211,10 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       const lake = room.lake.has(caveTileKey(tile.x, tile.y));
       const shore = !lake && [[0, 12], [12, 0], [0, -12], [-12, 0]]
         .some(([dx, dy]) => room.lake.has(caveTileKey(tile.x + dx, tile.y + dy)));
-      floor.set(caveTileKey(px, py), { x: px, y: py, z: lake ? -8 : shore ? -3 : caveHeight(room, tile.x + CAVE_TILE / 2) });
+      const raised = room.relief.get(`${tile.x},${tile.y}`);
+      floor.set(caveTileKey(px, py), {
+        x: px, y: py, z: lake ? -8 : shore ? -3 : raised ?? caveHeight(room, tile.x + CAVE_TILE / 2),
+      });
     }
     const gateY = origin + room.halfLength;
     const next = rooms[index + 1];
@@ -177,31 +239,44 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
         }
         passage.push({ x: walkX, y: y + 6 });
       }
-      // Some tunnels split around a raised rock island and meet again.
-      if (index % 3 !== 1) {
-        const side = nextX >= x ? -1 : 1;
-        const first = 4, last = rows - 3;
-        for (let row = first; row <= last; row++) {
-          const point = passage[row + 1];
-          const previous = passage[row];
-          const y = point.y - CAVE_TILE / 2;
-          const lateral = side * 84;
-          const joinsMain = row === first || row === last;
-          const inner = joinsMain ? 0 : lateral;
-          const left = Math.min(point.x, previous.x) + Math.min(lateral, inner) - 12;
-          const right = Math.max(point.x, previous.x) + Math.max(lateral, inner) + 12;
-          const z = Math.min(row - first, last - row, 3) * 3;
-          for (let bank = left; bank < right; bank += CAVE_TILE) {
-            const key = caveTileKey(bank, y);
-            if (!floor.has(key)) floor.set(key, { x: bank, y, z });
-          }
-        }
-      }
       centerX = nextX;
       offset = gateY + gap + next.halfLength;
       passage.push({ x: centerX, y: offset - 60 });
     }
-    return { x, origin, gateY, passage, ...layouts[index], pack: Math.floor(roll() * 3) };
+    return { x, origin, gateY, passage, ...layouts[index], kind: room.kind, pack: Math.floor(roll() * 3) };
+  });
+  const galleryLinks = regions.map((region, index) => {
+    const next = regions[index + 1];
+    if (!next || index % 3 !== 1) return null;
+    const room = rooms[index];
+    const side = room.stairSide;
+    const start = { x: region.x + room.pocket.x, y: region.origin + room.pocket.y };
+    const end = { x: next.x, y: next.origin - 24 };
+    // Keep this route beyond both chambers' outer galleries until it can join
+    // the next region's side entrance. Each end has its own chamber approach.
+    const outerX = side * (Math.max(side * region.x + room.halfWidth,
+      side * next.x + rooms[index + 1].halfWidth) + 3 * CAVE_TILE);
+    const addTile = (x: number, y: number, z: number) => {
+      const key = caveTileKey(x, y);
+      if (!floor.has(key)) floor.set(key, { x, y, z });
+    };
+    const carveLeg = (x: number, y: number, z: number) => {
+      for (let row = y - CAVE_TILE; row < y + CAVE_TILE; row += CAVE_TILE) {
+        for (let col = Math.min(x, outerX) - NECK_HALF_WIDTH; col < Math.max(x, outerX) + NECK_HALF_WIDTH; col += CAVE_TILE) {
+          addTile(col, row, z);
+        }
+      }
+    };
+    const startZ = caveHeight(room, room.pocket.x);
+    carveLeg(start.x, start.y, startZ);
+    for (let y = start.y; y < end.y + CAVE_TILE; y += CAVE_TILE) {
+      const z = Math.max(0, startZ - 3 * ((y - start.y) / CAVE_TILE));
+      for (let x = outerX - NECK_HALF_WIDTH; x < outerX + NECK_HALF_WIDTH; x += CAVE_TILE) {
+        addTile(x, y, z);
+      }
+    }
+    carveLeg(end.x, end.y, 0);
+    return { x: outerX, start, end };
   });
   const place = <T extends { x: number; y: number }>(items: T[], index: number) =>
     items.map(item => ({ ...item, x: item.x + regions[index].x, y: item.y + regions[index].origin }));
@@ -215,7 +290,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       : room.decor, index)),
     water: rooms.flatMap((room, index) => place(room.water, index)),
     plants: rooms.flatMap((room, index) => place(room.plants, index)),
-    halfWidth: Math.max(...rooms.map((room, index) => room.halfWidth + Math.abs(regions[index].x))),
+    halfWidth: Math.max(...rooms.map((room, index) => room.halfWidth + Math.abs(regions[index].x)),
+      ...galleryLinks.map(link => link ? Math.abs(link.x) + NECK_HALF_WIDTH : 0)),
     halfLength: regions[regions.length - 1].gateY,
   };
   const springs = rooms.slice(0, -1).map((room, index) => ({
@@ -237,6 +313,11 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const ruins = [7, 9, 10, 11].flatMap(index => {
     const region = regions[index];
     return collapseRuin(region.x - rooms[index].stairSide * 90, region.origin - 75, ruinRoll);
+  }).filter(({ x, y }) => {
+    // Courtyard stones only settle on level ground, never across a ledge.
+    const z = floor.get(caveTileKey(x, y))?.z;
+    return z !== undefined && [-CAVE_TILE, 0, CAVE_TILE].every(dx => [-CAVE_TILE, 0, CAVE_TILE].every(dy =>
+      (floor.get(caveTileKey(x + dx, y + dy))?.z ?? z) === z));
   });
   const wards = regions.map((region, index) => {
     if (index === 0 || index === regions.length - 1 || index % 3 === 2) return null;
@@ -286,6 +367,33 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const kind: CaveGrowth = patch > 0.63 ? "fungi" : "reeds";
     return [{ x: x + 6, y: y + 6, z, kind, variant: Math.min(2, Math.floor(detail * 3)), scale: 0.75 + detail * 0.45 }];
   });
+  // Glowing crystal clusters crown ledges and line the pits, so height carries
+  // its own light. Only on level ground away from a lip.
+  const level = (cell: { x: number; y: number; z: number }) => [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]
+    .every(([dx, dy]) => floor.get(caveTileKey(cell.x + dx, cell.y + dy))?.z === cell.z);
+  const crystals = [...floor.values()].flatMap(cell => {
+    const roll = hash2(cell.x, cell.y, seed ^ 0x63727973);
+    const perch = cell.z >= 12 || cell.z <= -12;
+    if (!(perch ? roll < 0.07 : roll < 0.004) || wetTiles.has(caveTileKey(cell.x, cell.y)) || !level(cell)) return [];
+    return [{ x: cell.x + 6, y: cell.y + 6, z: cell.z, scale: 0.5 + roll * 6, yaw: roll * 90 }];
+  });
+  // Drip points over still water: the renderer times a falling drop and its ripple.
+  const drips = world.water.filter(({ x, y }) => hash2(x, y, seed ^ 0x64726970) < 0.05)
+    .map(({ x, y }) => ({ x: x + 6, y: y + 6, phase: Math.floor(hash2(y, x, seed) * 240) }));
+  // Tiles a solid prop fills, for routing (collision itself stays per point).
+  const blocked = new Set<number>();
+  const block = (x: number, y: number, radius: number) => {
+    for (let dy = -radius; dy <= radius; dy += CAVE_TILE / 2) {
+      for (let dx = -radius; dx <= radius; dx += CAVE_TILE / 2) {
+        const key = caveTileKey(x + dx, y + dy);
+        const cell = floor.get(key);
+        if (cell && Math.hypot(cell.x + 6 - x, cell.y + 6 - y) < radius) blocked.add(key);
+      }
+    }
+  };
+  for (const pillar of world.pillars) block(pillar.x, pillar.y, pillar.radius + 2);
+  for (const ruin of ruins) if (ruin.kind === "column" || ruin.kind === "fountain") block(ruin.x, ruin.y, ruin.kind === "column" ? 6 : 11);
+  for (const spring of springs) if (spring.kind === "fountain") block(spring.x, spring.y, 11);
   const scenery = {
     growth: bucketCaveScenery(growth),
     water: bucketCaveScenery(world.water),
@@ -299,6 +407,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     minnows: bucketCaveScenery(minnows),
     ruins: bucketCaveScenery(ruins),
     wards: bucketCaveScenery(wards.filter(ward => ward !== null)),
+    crystals: bucketCaveScenery(crystals),
+    drips: bucketCaveScenery(drips),
   };
   const chest = { x: regions[regions.length - 1].x, y: world.halfLength - 18 };
   const heavy = roll() < 0.5;
@@ -306,7 +416,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const vitality = roll() < 0.5;
   return {
     style: CAVE_STYLES[styleIndex] ?? CAVE_STYLES[0],
-    rooms, regions, world, springs, falls, minnows, ruins, wards, chest, sluice, scenery,
+    rooms, regions, galleryLinks, world, blocked, springs, falls, minnows, ruins, wards, chest, sluice, scenery,
     rewards: [
       { name: heavy ? "Heavy edge" : "Long reach", effect: heavy ? "+20% power · shorter reach" : "+18% reach · less power",
         power: heavy ? 1.2 : 0.94, reach: heavy ? 0.88 : 1.18, guard: 1, speed: 1, health: 0, heal: 0 },

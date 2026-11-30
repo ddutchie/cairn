@@ -15,7 +15,9 @@ import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/pain
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
 import { findGame, setupNight8 } from "./games";
 
-const [name = "little-fire", w = "233", h = "339", n = "240"] = process.argv.slice(2);
+const [arg = "little-fire", w = "233", h = "339", n = "240"] = process.argv.slice(2);
+// `little-fire:cave` picks a named scenario of a game.
+const [name] = arg.split(":");
 const W = +w, H = +h, FRAMES = +n;
 const game = findGame(name);
 
@@ -33,7 +35,37 @@ interface Scenario {
  * with the GPU port harness so bench and port measure the same frame).
  */
 
+/** Floor tiles on a 48-unit lattice along the whole cavern, sampled to one per measured frame. */
+let caveRoute: { x: number; y: number; z: number }[] = [];
+
 const SCENARIOS: Record<string, Scenario> = {
+  /**
+   * Walks the hero through every chamber of a seeded cavern, one lattice
+   * point per frame, so avg/p95/max cover the whole cave (lake rooms,
+   * necks looking into chambers, side galleries).
+   */
+  "little-fire:cave": {
+    setup(sim: any): void {
+      sim.down(W / 2, H / 2);
+      sim.up?.();
+      sim.startGame("magic");
+      sim.discoverCave();
+      Object.assign(sim.hero, sim.caveEntrance);
+      if (!sim.enterCave()) throw new Error("Could not enter the cavern");
+      for (let i = 0; i < 30; i++) sim.step();
+      const lattice = [...sim.cave.world.floor.values()]
+        .filter((t: any) => t.x % 48 === 0 && t.y % 48 === 0)
+        .sort((a: any, b: any) => a.y - b.y || a.x - b.x);
+      caveRoute = Array.from({ length: FRAMES }, (_, i) => lattice[Math.floor(i * lattice.length / FRAMES)]);
+    },
+    drive(sim: any, i: number): void {
+      const tile = caveRoute[i];
+      Object.assign(sim.hero, { x: tile.x + 6, y: tile.y + 6, z: tile.z });
+    },
+    describe(sim: any): string {
+      return `cave ${sim.cave.style.name} · ${sim.cave.rooms.length} chambers · ${sim.cave.world.floor.size} tiles`;
+    },
+  },
   "little-fire": {
     setup(sim: any): void {
       setupNight8(sim, W, H);
@@ -100,7 +132,7 @@ const backend: PixelBackend<unknown, number> = {
 
 const sim = new game.Sim({ width: W, height: H, hud: NO_HUD, inputMode: "touch", ...game.data() });
 const ren = new game.Ren(backend, sim);
-const scenario = SCENARIOS[name] ?? defaultScenario();
+const scenario = SCENARIOS[arg] ?? SCENARIOS[name] ?? defaultScenario();
 scenario.setup(sim);
 
 const prof = new Profiler();
@@ -130,7 +162,7 @@ const sample = prof.sample();
 times.sort((a, b) => a - b);
 const avg = times.reduce((a, b) => a + b, 0) / times.length;
 const pct = (p: number) => times[Math.min(times.length - 1, Math.floor(times.length * p))];
-console.log(`STRESS ${name} ${W}x${H} (${scenario.describe(sim)}): draw avg ${avg.toFixed(2)} ms · p50 ${pct(0.5).toFixed(2)} · p95 ${pct(0.95).toFixed(2)} · max ${times[times.length - 1].toFixed(2)} · sim ${(stepTime / FRAMES).toFixed(2)} ms · ${(callSum / FRAMES).toFixed(0)} painter calls/frame`);
+console.log(`STRESS ${arg} ${W}x${H} (${scenario.describe(sim)}): draw avg ${avg.toFixed(2)} ms · p50 ${pct(0.5).toFixed(2)} · p95 ${pct(0.95).toFixed(2)} · max ${times[times.length - 1].toFixed(2)} · sim ${(stepTime / FRAMES).toFixed(2)} ms · ${(callSum / FRAMES).toFixed(0)} painter calls/frame`);
 const counts = Object.entries(sample.counts).sort((a, b) => b[1] - a[1]);
 if (counts.length) console.log(`  engine/frame: ${counts.map(([k, v]) => `${k}=${v.toFixed(v < 20 ? 1 : 0)}`).join(" ")}`);
 const spans = Object.entries(sample.spans).sort((a, b) => b[1] - a[1]);

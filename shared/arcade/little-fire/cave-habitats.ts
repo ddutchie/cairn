@@ -1,6 +1,6 @@
 import { LowPoly } from "../pixel/lowpoly";
 import { mulberry32 } from "../pixel/terrain";
-import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
+import type { Cam3D, Framebuffer3D, Mesh3D } from "../pixel/raster3d";
 
 export type CaveGrowth = "fungi" | "reeds" | "roots" | "dripstone";
 
@@ -43,6 +43,10 @@ const variants = [11, 37, 89].map(seed => {
   return { fungi: fungi.build(), reeds: reeds.build(), roots: roots.build(), dripstone: dripstone.build() };
 });
 
+export function caveGrowthMesh(kind: CaveGrowth, variant: number): Mesh3D {
+  return variants[variant][kind];
+}
+
 export function drawCaveGrowth(fb: Framebuffer3D, cam: Cam3D, kind: CaveGrowth,
   x: number, y: number, z: number, variant: number, scale: number, yaw = 0): void {
   fb.drawMesh(cam, variants[variant][kind], x, y, z, yaw, scale, 1, kind === "fungi" ? 0.45 : 0);
@@ -66,4 +70,29 @@ export function drawCaveCascade(fb: Framebuffer3D, cam: Cam3D, x: number, y: num
     fb.drawBox(cam, x - reach * 0.55, y - 0.7, z + h - 2, x + reach * 0.38, y, z + h, 109, 197, 184, true, 0.55);
   }
   fb.drawBox(cam, x - reach * 1.32, y - 3, z + 0.4, x + reach * 1.32, y - 1.8, z + 0.9, 126, 198, 180, true, 0.25);
+}
+
+/** A foe burrow: a heaped mound of broken rock around a dark mouth with ember-lit edges. */
+const burrow = (() => {
+  const lp = new LowPoly(mulberry32(433), true);
+  const heap = { c: "#5b4a42", vary: 0.2 };
+  const mouth = { c: "#120c0b", vary: 0.05 };
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2;
+    lp.blob(Math.cos(a) * 7, Math.sin(a) * 6, 1.5, 4.2, 3.6, 3.4 + (i % 3), heap, 0);
+  }
+  lp.blob(0, 0, 0.4, 5.2, 4.4, 1.2, mouth, 0);
+  lp.blob(-2, 8, 2, 3, 2.4, 2.6, { c: "#7a5c4c", vary: 0.18 }, 0);
+  return lp.build();
+})();
+const ember = (() => {
+  const lp = new LowPoly(mulberry32(91), true);
+  for (const [x, y] of [[-3, -2], [2.5, -3], [3.5, 2], [-2.5, 3]]) lp.box(x, y, 1.4, 1.2, 1.2, 0.8, { c: "#ff8a3c", vary: 0.1 });
+  return lp.build();
+})();
+
+/** `pulse` 0..1 brightens the embers when the burrow is about to send a foe. */
+export function drawCaveBurrow(fb: Framebuffer3D, cam: Cam3D, x: number, y: number, z: number, pulse: number, flash: number): void {
+  fb.drawMesh(cam, burrow, x, y, z, 0, 1, flash ? 1.6 : 1);
+  fb.drawMesh(cam, ember, x, y, z, 0, 1, 1, 0.5 + pulse * 0.5);
 }

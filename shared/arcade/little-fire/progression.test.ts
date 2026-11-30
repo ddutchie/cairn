@@ -2,6 +2,7 @@ import { nearbyCaveScenery } from "./cave-scenery";
 import { describe, expect, it } from "vitest";
 import { caveAttackHits, caveBossFor } from "./cave-boss";
 import { buildCave, CAVE_TILE, caveTileKey } from "./cave";
+import { CAVE_STEP } from "./cave-relief";
 import { Autopilot, caveTravelTarget } from "./autopilot";
 import { CINDER_TRIAL_NIGHT, CYCLE_FRAMES, FIRE_FEED_RANGE, LittleFireSim, SURVIVE_NIGHTS } from "./sim";
 
@@ -293,6 +294,47 @@ describe("Cavern expedition", () => {
     }
   });
 
+  it("reaches every tile, landmark and the chest over treads, never up a cliff", () => {
+    const kinds = new Set<string>();
+    for (let seed = 0; seed < 24; seed++) {
+      const cave = buildCave(seed);
+      const { floor } = cave.world;
+      // The sluice lowers the flooded steps before anyone crosses.
+      for (const step of cave.sluice.stairs) floor.get(caveTileKey(step.x, step.y))!.z = step.z;
+      for (const region of cave.regions) if (region.kind) kinds.add(region.kind);
+      const start = floor.get(caveTileKey(0, -cave.rooms[0].halfLength + CAVE_TILE))!;
+      const visited = new Set([caveTileKey(start.x, start.y)]);
+      const queue = [start];
+      for (let i = 0; i < queue.length; i++) {
+        const cell = queue[i];
+        for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+          const key = caveTileKey(cell.x + dx, cell.y + dy);
+          const next = floor.get(key);
+          if (!next || visited.has(key) || Math.abs(next.z - cell.z) > CAVE_STEP) continue;
+          visited.add(key);
+          queue.push(next);
+        }
+      }
+      expect(visited.size, `seed ${seed}`).toBe(floor.size);
+      const relief = [...floor.values()].filter(cell => cell.z >= 12 || cell.z <= -12);
+      expect(relief.length, `seed ${seed} has real height`).toBeGreaterThan(40);
+      // Pillars never stand on a ledge lip, where they could plug a ramp or bridge.
+      for (const pillar of cave.world.pillars) {
+        for (let dy = -pillar.radius; dy <= pillar.radius; dy += CAVE_TILE / 2) {
+          for (let dx = -pillar.radius; dx <= pillar.radius; dx += CAVE_TILE / 2) {
+            const cell = floor.get(caveTileKey(pillar.x + dx, pillar.y + dy));
+            if (!cell) continue;
+            for (const [ex, ey] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+              const side = floor.get(caveTileKey(cell.x + ex, cell.y + ey))?.z ?? cell.z;
+              expect(Math.abs(side - cell.z)).toBeLessThanOrEqual(CAVE_STEP);
+            }
+          }
+        }
+      }
+    }
+    expect(kinds.size).toBe(6);
+  });
+
   it("assigns a distinct dungeon style to each corner entrance", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     const styles = new Set<string>();
@@ -392,6 +434,34 @@ describe("Cavern expedition", () => {
     expect(spring.used).toBe(true);
   });
 
+  it("generates sealed caches for positive and negative cave seeds", () => {
+    for (const seed of [100, 101, 102, 103, -100, -101, -102, -103]) {
+      const cave = buildCave(seed);
+      expect(cave.world.secrets.length).toBeGreaterThanOrEqual(2);
+      // Block both tiles across each crack and flood from the entrance. A side
+      // gallery must never connect to the far side of a sealed alcove.
+      const blocked = new Set(cave.world.secrets.flatMap(wall =>
+        [-6, 6].map(dy => caveTileKey(wall.x, wall.y + dy))));
+      expect([...blocked].every(key => cave.world.floor.has(key))).toBe(true);
+      const start = caveTileKey(0, 0);
+      const queue = [cave.world.floor.get(start)!];
+      const visited = new Set([start]);
+      for (let i = 0; i < queue.length; i++) {
+        const { x, y } = queue[i];
+        for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+          const key = caveTileKey(x + dx, y + dy);
+          const cell = cave.world.floor.get(key);
+          if (!cell || visited.has(key) || blocked.has(key)) continue;
+          visited.add(key);
+          queue.push(cell);
+        }
+      }
+      for (const pot of cave.world.pots.filter(pot => pot.healing === 32)) {
+        expect(visited.has(caveTileKey(pot.x, pot.y))).toBe(false);
+      }
+    }
+  });
+
   it.each(["range", "magic", "melee"] as const)("reveals a secret cache with %s attacks", heroClass => {
     const sim = openCave();
     sim.heroClass = heroClass;
@@ -410,6 +480,72 @@ describe("Cavern expedition", () => {
     const cache = sim.caveRoom!.pots.find(pot => pot.healing === 32 && pot.y === wall.y)!;
     expect(sim.canWalkTo(cache.x, cache.y)).toBe(true);
     expect(cache.broken).toBe(false);
+  });
+
+  it("keeps a nearer enemy behind solid rock out of tap targeting and melee cleaves", () => {
+    const sim = openCave();
+    sim.heroClass = "melee";
+    sim.cave!.world.floor.delete(caveTileKey(12, 0));
+    Object.assign(sim.hero, { x: 5, y: 6 });
+    const [hidden, exposed] = sim.enemies;
+    Object.assign(hidden, { x: 25, y: 6 });
+    Object.assign(exposed, { x: 8, y: 32 });
+    const hiddenHp = hidden.hp, exposedHp = exposed.hp;
+    expect(sim.findActionTarget()).toMatchObject({ kind: "enemy", enemy: exposed });
+    sim.raycast = () => ({ x: hidden.x, y: hidden.y });
+    sim.down(110, 150);
+    sim.up();
+    expect(sim.hero.attackCd).toBe(0);
+    sim.performAction(hidden.x, hidden.y);
+    expect(hidden.hp).toBe(hiddenHp);
+    expect(exposed.hp).toBeLessThan(exposedHp);
+  });
+
+  it("blocks shots and magic splash across a cave wall", () => {
+    const sim = openCave();
+    sim.heroClass = "magic";
+    sim.cave!.world.floor.delete(caveTileKey(12, 0));
+    Object.assign(sim.hero, { x: 5, y: 6 });
+    const [hidden, exposed] = sim.enemies;
+    Object.assign(hidden, { x: 25, y: 6, speed: 0 });
+    Object.assign(exposed, { x: 5, y: 32, speed: 0 });
+    const hiddenHp = hidden.hp, exposedHp = exposed.hp;
+    sim.performAction(hidden.x, hidden.y);
+    expect(sim.projectiles).toHaveLength(0);
+    sim.hero.attackCd = 0;
+    sim.performAction(exposed.x, exposed.y);
+    sim.step();
+    expect(exposed.hp).toBeLessThan(exposedHp);
+    expect(hidden.hp).toBe(hiddenHp);
+  });
+
+  it("opens a side gallery into the next chamber and lets the hero walk back through it", () => {
+    const sim = openCave();
+    const cave = sim.cave!;
+    const index = 1;
+    const link = cave.galleryLinks[index]!;
+    const gateY = cave.regions[index].gateY;
+    cave.index = index;
+    cave.cleared = true;
+    sim.enemies.length = 0;
+    expect(sim.canWalkTo(link.x, gateY)).toBe(false);
+    cave.wards[index]!.lit = true;
+    expect(sim.canWalkTo(link.x, gateY)).toBe(true);
+    Object.assign(sim.hero, link.start);
+    const walkTo = (x: number, y: number) => {
+      sim.moveTarget = { x, y };
+      for (let frame = 0; frame < 1000 && Math.hypot(sim.hero.x - x, sim.hero.y - y) >= 2; frame++) sim.step();
+      expect(Math.hypot(sim.hero.x - x, sim.hero.y - y)).toBeLessThan(2);
+    };
+    walkTo(link.x, link.start.y);
+    walkTo(link.x, link.end.y);
+    expect(cave.index).toBe(index);
+    walkTo(link.end.x, link.end.y);
+    expect(cave.index).toBe(index + 1);
+    sim.enemies.length = 0;
+    walkTo(link.x, link.end.y);
+    walkTo(link.x, link.start.y);
+    walkTo(link.start.x, link.start.y);
   });
 
   it("requires the sluice to cross the flooded passage and exposes walkable stairs", () => {

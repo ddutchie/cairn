@@ -485,7 +485,7 @@ export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
 
 
 type CavePoint = { x: number; y: number };
-const wardRoutes = new WeakMap<LittleFireSim, { cave: LittleFireSim["cave"]; destination: string; steps: CavePoint[] }>();
+const wardRoutes = new WeakMap<LittleFireSim, { cave: LittleFireSim["cave"]; destination: number; steps: CavePoint[] }>();
 
 function caveDetourTarget(sim: LittleFireSim, destination: CavePoint): CavePoint {
   const key = caveTileKey(destination.x, destination.y);
@@ -498,8 +498,8 @@ function caveDetourTarget(sim: LittleFireSim, destination: CavePoint): CavePoint
   const room = sim.caveRoom!;
   const start = room.floor.get(caveTileKey(sim.hero.x, sim.hero.y));
   const queue = start ? [start] : [];
-  const parents = new Map<string, string>();
-  if (start) parents.set(caveTileKey(start.x, start.y), "");
+  const parents = new Map<number, number>();
+  if (start) parents.set(caveTileKey(start.x, start.y), -1);
   for (let i = 0; i < queue.length && !parents.has(key); i++) {
     const { x, y } = queue[i];
     for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
@@ -512,7 +512,7 @@ function caveDetourTarget(sim: LittleFireSim, destination: CavePoint): CavePoint
     }
   }
   const steps: CavePoint[] = [];
-  for (let next = key; parents.get(next); next = parents.get(next)!) {
+  for (let next = key; (parents.get(next) ?? -1) >= 0; next = parents.get(next)!) {
     const cell = room.floor.get(next)!;
     steps.push({ x: cell.x + 6, y: cell.y + 6 });
   }

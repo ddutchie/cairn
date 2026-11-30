@@ -37,7 +37,6 @@ function playCaveFixture(sim: LittleFireSim, retreat: boolean): void {
   let frame = 0;
   let result = "timed out";
   for (; frame < 36000 && sim.cave && sim.state === "play"; frame++) {
-    const room = sim.caveRoom!;
     if (sim.caveChestOpen) {
       if (sim.chooseCaveReward(0)) result = sim.caveReward!.name;
       break;
@@ -48,20 +47,24 @@ function playCaveFixture(sim: LittleFireSim, retreat: boolean): void {
       break;
     }
     if (sim.canDrainCaveLake) sim.performAction();
-    const foe = sim.enemies.find(e => e.hp > 0);
-    const region = sim.cave.regions[sim.cave.index];
-    if (!foe || sim.hero.y < region.origin - 55) {
-      sim.moveTarget = foe ? { x: region.x, y: region.origin - 35 } : caveTravelTarget(sim);
+    // The nearest foe; the hero's tap-to-move route finds the way round cliffs.
+    let foe: (typeof sim.enemies)[number] | undefined;
+    for (const e of sim.enemies) {
+      if (e.hp > 0 && (!foe || Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < Math.hypot(foe.x - sim.hero.x, foe.y - sim.hero.y))) foe = e;
+    }
+    if (!foe) {
+      sim.moveTarget = caveTravelTarget(sim);
     } else {
       const dx = foe.x - sim.hero.x;
       const dy = foe.y - sim.hero.y;
       const dist = Math.hypot(dx, dy) || 1;
       const minimum = foe.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
-      const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 ? 1 : 0;
-      sim.moveTarget = {
-        x: Math.max(-room.halfWidth, Math.min(room.halfWidth, sim.hero.x + 24 * direction * dx / dist)),
-        y: Math.max(-room.halfLength, Math.min(room.halfLength, sim.hero.y + 24 * direction * dy / dist)),
-      };
+      // Keep closing while rock blocks the shot, as a player would step round it.
+      const sighted = (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(foe.x, foe.y);
+      const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 || !sighted ? 1 : 0;
+      sim.moveTarget = direction > 0 ? { x: foe.x, y: foe.y }
+        : direction < 0 ? { x: sim.hero.x - 24 * dx / dist, y: sim.hero.y - 24 * dy / dist }
+        : null;
     }
     sim.step();
     if (!sim.cave) result = "defeated";

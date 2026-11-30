@@ -1,0 +1,321 @@
+import type { Mesh3D, Tri3D } from "../pixel/raster3d";
+import { hash2 } from "../pixel/terrain";
+import { CAVE_TILE, caveCellKey, caveTileKey } from "./cave";
+import { caveGrowthMesh, type CaveGrowth } from "./cave-habitats";
+import { CAVE_STEP } from "./cave-relief";
+import { nearbyCaveScenery } from "./cave-scenery";
+
+/** Tiles per chunk side. 4 tiles = 48 units: small enough to cull, big enough to batch. */
+export const CAVE_CHUNK_TILES = 4;
+export const CAVE_CHUNK = CAVE_CHUNK_TILES * CAVE_TILE;
+
+type Rgb = readonly [number, number, number];
+type FloorCell = { x: number; y: number; z: number };
+
+export interface CaveChunkInput {
+  floor: ReadonlyMap<number, FloorCell>;
+  /** World `halfLength`: the far wall of the last chamber is left open for the chest view. */
+  halfLength: number;
+  floorRgb: Rgb;
+  wallRgb: Rgb;
+  trimRgb: Rgb;
+  /** Wall growth kind follows the cave style. */
+  prop: string;
+  /** Renderer seed for per-tile shade and crag rolls (unchanged from the per-tile renderer). */
+  seed: number;
+  /** Tiles behind a sealed secret wall stay out of the mesh until it breaks. */
+  hidden: (x: number, y: number) => boolean;
+  /** Lake cells emptied by the sluice lose their water and plants. */
+  drained: (x: number, y: number) => boolean;
+  surfaceZ: (x: number, y: number) => number;
+  water: ReadonlyMap<number, { x: number; y: number }[]>;
+  plants: ReadonlyMap<number, { x: number; y: number }[]>;
+  growth: ReadonlyMap<number, { x: number; y: number; z: number; kind: CaveGrowth; variant: number; scale: number }[]>;
+}
+
+export interface CaveChunkLayer {
+  mesh: Mesh3D;
+  emit: number;
+  spec: number;
+  shin: number;
+}
+
+export interface CaveChunk {
+  /** Chunk centre: the mesh is built relative to it so its bounding sphere culls tightly. */
+  x: number;
+  y: number;
+  /** Rock (matte), glowing fungi (emissive) and water (specular): one draw call each. */
+  layers: CaveChunkLayer[];
+}
+
+/**
+ * Static cavern terrain for one chunk: floor quads, step risers, wall slabs,
+ * crags and their hanging growth, as one mesh. Built once and drawn through
+ * the packed-mesh path, it replaces ~30 map lookups, ~14 `drawBox`/`drawTri`
+ * calls and a closure per visible tile per frame. Mirrors the old per-tile
+ * output: same colours, same hash rolls, same face shading as `drawBox`.
+ */
+export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number): CaveChunk | null {
+  const { floor, halfLength, seed, hidden } = input;
+  const [fr, fg, fb] = input.floorRgb;
+  const [wr, wg, wb] = input.wallRgb;
+  const [tr, tg, tb] = input.trimRgb;
+  const tile = CAVE_TILE;
+  const ox = (column + 0.5) * CAVE_CHUNK, oy = (row + 0.5) * CAVE_CHUNK;
+  const rock: Tri3D[] = [], glow: Tri3D[] = [], wet: Tri3D[] = [];
+  let tris = rock;
+
+  /** One triangle wound so its normal faces (nx, ny, nz), as the packed-mesh backface cull expects. */
+  const tri = (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number, r: number, g: number, b: number, nx: number, ny: number, nz: number) => {
+    const e1x = bx - ax, e1y = by - ay, e1z = bz - az, e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+    const facing = (e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz;
+    if (facing === 0) return;
+    const [px, py, pz, qx, qy, qz] = facing > 0 ? [bx, by, bz, cx, cy, cz] : [cx, cy, cz, bx, by, bz];
+    tris.push({ ax: ax - ox, ay: ay - oy, az, bx: px - ox, by: py - oy, bz: pz, cx: qx - ox, cy: qy - oy, cz: qz,
+      r: clamp8(r), g: clamp8(g), b: clamp8(b) });
+  };
+  /** Quad a→b→c→d (either winding) facing (nx, ny, nz). */
+  const quad = (a: number[], b: number[], c: number[], d: number[], r: number, g: number, bl: number,
+    nx: number, ny: number, nz: number) => {
+    tri(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], r, g, bl, nx, ny, nz);
+    tri(a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2], r, g, bl, nx, ny, nz);
+  };
+  /** `Framebuffer3D.drawBox` faces (top + four sides, no bottom) with its 0.84 / 0.72 side shading. */
+  const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number) => {
+    if (z1 <= z0) return;
+    quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], r, g, b, 0, 0, 1);
+    const yr = Math.round(r * 0.84), yg = Math.round(g * 0.84), yb = Math.round(b * 0.84);
+    quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], yr, yg, yb, 0, -1, 0);
+    quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], yr, yg, yb, 0, 1, 0);
+    const xr = Math.round(r * 0.72), xg = Math.round(g * 0.72), xb = Math.round(b * 0.72);
+    quad([x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1], xr, xg, xb, -1, 0, 0);
+    quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], xr, xg, xb, 1, 0, 0);
+  };
+  /** A growth mesh placed as `drawCaveGrowth` would; fungi go to the emissive layer. */
+  const growth = (kind: CaveGrowth, x: number, y: number, z: number, variant: number, scale: number, yaw = 0, lod = false) => {
+    const out = kind === "fungi" ? glow : rock;
+    const mesh = caveGrowthMesh(kind, variant);
+    const c = Math.cos(yaw) * scale, s = Math.sin(yaw) * scale;
+    for (const t of (lod ? mesh.lod ?? mesh : mesh).tris) {
+      out.push({
+        ax: t.ax * c - t.ay * s + x - ox, ay: t.ax * s + t.ay * c + y - oy, az: t.az * scale + z,
+        bx: t.bx * c - t.by * s + x - ox, by: t.bx * s + t.by * c + y - oy, bz: t.bz * scale + z,
+        cx: t.cx * c - t.cy * s + x - ox, cy: t.cx * s + t.cy * c + y - oy, cz: t.cz * scale + z,
+        r: t.r, g: t.g, b: t.b,
+      });
+    }
+  };
+
+  const cellAt = (x: number, y: number) => floor.get(caveTileKey(x, y));
+  const open = (cell: FloorCell | undefined): cell is FloorCell => !!cell && !hidden(cell.x + 6, cell.y + 6);
+  const wallHeight = (x: number, y: number) => 15 + hash2(y, x, seed) * 14;
+  /**
+   * Side faces of neighbouring wall slabs are buried in each other up to the
+   * shorter slab's height; only the part that sticks out is emitted.
+   */
+  const sideFace = (a: number[], b: number[], from: number, to: number, r: number, g: number, bl: number,
+    nx: number, ny: number) => {
+    if (to <= from) return;
+    quad([a[0], a[1], from], [b[0], b[1], from], [b[0], b[1], to], [a[0], a[1], to], r, g, bl, nx, ny, 0);
+  };
+  /** A wall slab: top, the face toward the floor, and the two ends above their neighbours. */
+  const slab = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, r: number, g: number, b: number,
+    face: "x0" | "x1" | "y0", endLow: number, endHigh: number) => {
+    quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], r, g, b, 0, 0, 1);
+    const yr = Math.round(r * 0.84), yg = Math.round(g * 0.84), yb = Math.round(b * 0.84);
+    const xr = Math.round(r * 0.72), xg = Math.round(g * 0.72), xb = Math.round(b * 0.72);
+    if (face === "y0") {
+      // Far wall: the front faces the camera; its ends meet the next slab along x.
+      sideFace([x0, y0], [x1, y0], z0, z1, yr, yg, yb, 0, -1);
+      sideFace([x0, y0], [x0, y1], Math.max(z0, endLow), z1, xr, xg, xb, -1, 0);
+      sideFace([x1, y0], [x1, y1], Math.max(z0, endHigh), z1, xr, xg, xb, 1, 0);
+    } else {
+      // Side wall: the face toward the floor, ends meet the next slab along y.
+      const fx = face === "x0" ? x0 : x1;
+      sideFace([fx, y0], [fx, y1], z0, z1, xr, xg, xb, face === "x0" ? -1 : 1, 0);
+      sideFace([x0, y0], [x1, y0], Math.max(z0, endLow), z1, yr, yg, yb, 0, -1);
+      sideFace([x0, y1], [x1, y1], Math.max(z0, endHigh), z1, yr, yg, yb, 0, 1);
+    }
+  };
+
+  // Water is opaque: the floor under it is never seen, so it is not filled twice.
+  const wetKeys = new Set<number>();
+  for (const { x, y } of nearbyCaveScenery(input.water, oy, CAVE_CHUNK)) {
+    if (!input.drained(x, y)) wetKeys.add(caveTileKey(x, y));
+  }
+  const dry = (cell: FloorCell) => !wetKeys.has(caveTileKey(cell.x, cell.y));
+  /** Higher ground reads lighter, pits darker: the camera is steep, so tone carries the height. */
+  const heightTone = (z: number) => Math.round(Math.max(-24, Math.min(24, z)) * 1.1);
+  const cliffAbove = (cell: FloorCell) => [[tile, 0], [-tile, 0], [0, tile], [0, -tile]]
+    .some(([dx, dy]) => (cellAt(cell.x + dx, cell.y + dy)?.z ?? cell.z) - cell.z > CAVE_STEP);
+  const cliffBelow = (cell: FloorCell) => [[tile, 0], [-tile, 0], [0, tile], [0, -tile]]
+    .some(([dx, dy]) => cell.z - (cellAt(cell.x + dx, cell.y + dy)?.z ?? cell.z) > CAVE_STEP);
+  const atCliff = (cell: FloorCell) => cliffAbove(cell) || cliffBelow(cell);
+  const baseColumn = column * CAVE_CHUNK_TILES, baseRow = row * CAVE_CHUNK_TILES;
+  for (let r = 0; r < CAVE_CHUNK_TILES; r += 2) {
+    for (let c = 0; c < CAVE_CHUNK_TILES; c += 2) {
+      // Flat 2×2 patches share one quad: on screen a tile is ~8 px, so the
+      // per-triangle cost, not the fill, is what the floor pays for.
+      const block = [0, 1, 2, 3].map(i => floor.get(caveCellKey(baseColumn + c + (i & 1), baseRow + r + (i >> 1))));
+      const first = block[0];
+      if (first && block.every(cell => open(cell) && cell.z === first.z && dry(cell) && !atCliff(cell))) {
+        const { x, y, z } = first;
+        const shade = Math.round(hash2(x, y, seed) * 14) - 7 + heightTone(z);
+        quad([x, y, z], [x + 2 * tile, y, z], [x + 2 * tile, y + 2 * tile, z], [x, y + 2 * tile, z],
+          fr + shade, fg + shade, fb + shade, 0, 0, 1);
+        for (const cell of block) bakeEdges(cell!, false);
+      } else {
+        for (const cell of block) if (open(cell)) bakeEdges(cell, true);
+      }
+    }
+  }
+
+  function bakeEdges(cell: FloorCell, withFloor: boolean): void {
+    const { x, y, z } = cell;
+    const south = cellAt(x, y - tile);
+    const west = cellAt(x - tile, y);
+    const east = cellAt(x + tile, y);
+    const north = cellAt(x, y + tile);
+    // Step risers face down-slope toward the lower neighbour.
+    const riser = (neighborZ: number, ax: number, ay: number, bx: number, by: number, nx: number, ny: number) => {
+      if (neighborZ >= z) return;
+      if (z - neighborZ <= CAVE_STEP) {
+        // A tread: the step face takes the floor's colour, a shade darker.
+        const k = 0.72;
+        quad([ax, ay, neighborZ], [bx, by, neighborZ], [bx, by, z], [ax, ay, z],
+          (fr + heightTone(z)) * k, (fg + heightTone(z)) * k, (fb + heightTone(z)) * k, nx, ny, 0);
+        return;
+      }
+      // A cliff face: banded strata, so a tall drop reads as rock, not a seam.
+      for (let base = neighborZ; base < z; base += 6) {
+        const top = Math.min(z, base + 6);
+        const band = (Math.floor(base / 6) & 1) ? 0.78 : 0.95;
+        const grit = hash2(ax + base, ay, seed ^ 0x5157) * 10 - 5;
+        quad([ax, ay, base], [bx, by, base], [bx, by, top], [ax, ay, top],
+          wr * band + grit, wg * band + grit, wb * band + grit, nx, ny, 0);
+      }
+      // The lit lip along the top edge of the drop.
+      const inX = -nx * 2, inY = -ny * 2;
+      quad([ax, ay, z + 0.05], [bx, by, z + 0.05], [bx + inX, by + inY, z + 0.05], [ax + inX, ay + inY, z + 0.05],
+        tr * 0.55 + fr * 0.45, tg * 0.55 + fg * 0.45, tb * 0.55 + fb * 0.45, 0, 0, 1);
+    };
+    riser(south?.z ?? -3, x, y, x + tile, y, 0, -1);
+    riser(west?.z ?? -3, x, y + tile, x, y, -1, 0);
+    riser(east?.z ?? -3, x + tile, y, x + tile, y + tile, 1, 0);
+    riser(north?.z ?? -3, x + tile, y + tile, x, y + tile, 0, 1);
+    if (withFloor && dry(cell)) {
+      // Floor at the foot of a cliff sits in its shadow.
+      const shade = Math.round(hash2(x, y, seed) * 14) - 7 + heightTone(z) - (cliffAbove(cell) ? 16 : 0);
+      quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z], fr + shade, fg + shade, fb + shade, 0, 0, 1);
+    }
+    const height = wallHeight(x, y);
+    // A neighbouring slab on the same wall run hides this slab's end up to its own height.
+    const sideRun = (dy: number, side: number) => {
+      const ny = y + dy;
+      return cellAt(x, ny) && !cellAt(x + side, ny) ? wallHeight(x, ny) : -Infinity;
+    };
+    if (!west) {
+      slab(x - 6, y, x, y + tile, Math.min(z, -3), height, wr, wg, wb, "x1", sideRun(-tile, -tile), sideRun(tile, -tile));
+    }
+    if (!east) {
+      slab(x + tile, y, x + tile + 6, y + tile, Math.min(z, -3), height, wr, wg, wb, "x0",
+        sideRun(-tile, tile), sideRun(tile, tile));
+    }
+    if (!south) box(x, y - 6, -3, x + tile, y, 7, wr - 9, wg - 9, wb - 9);
+    if (!north && y + tile !== halfLength) {
+      const farRun = (dx: number) => cellAt(x + dx, y) && !cellAt(x + dx, y + tile) && y + tile !== halfLength
+        ? wallHeight(x + dx, y) : -Infinity;
+      slab(x, y + tile, x + tile, y + tile + 6, -3, height, wr + 6, wg + 6, wb + 6, "y0", farRun(-tile), farRun(tile));
+      // Broken rock teeth and hanging growth give the far wall depth.
+      const crag = hash2(x, y, seed ^ 71);
+      if (crag > 0.55) {
+        const ridge = 8 + Math.floor(crag * 15);
+        box(x + 2, y + tile - 2, height - 3, x + 9, y + tile + 4, height + ridge, wr + 3, wg + 3, wb + 3);
+        const kind = input.prop === "roots" || (input.prop === "relic" && crag < 0.82) ? "roots" : "dripstone";
+        growth(kind, x + 6, y + tile - 1, height + ridge - 3, Math.min(2, Math.floor(crag * 3)), 0.7 + crag * 0.55);
+      }
+      if (hash2(y, x, seed ^ 43) > 0.91) box(x + 4, y + tile - 1, height - 9, x + 7, y + tile + 2, height - 4, tr, tg, tb);
+    }
+  }
+
+  // Static dressing that used to be drawn item by item every frame.
+  const inChunk = (x: number, y: number) => x >= ox - CAVE_CHUNK / 2 && x < ox + CAVE_CHUNK / 2
+    && y >= oy - CAVE_CHUNK / 2 && y < oy + CAVE_CHUNK / 2;
+  const nearby = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
+    nearbyCaveScenery(buckets, oy, CAVE_CHUNK);
+  tris = wet;
+  for (const { x, y } of nearby(input.water)) {
+    if (!inChunk(x, y) || input.drained(x, y)) continue;
+    const surface = input.surfaceZ(x + 6, y + 6);
+    const level = surface < -3 ? -4 : surface + 0.2;
+    tri(x, y, level, x + tile, y, level, x + tile, y + tile, level, 38, 91, 102, 0, 0, 1);
+    tri(x, y, level, x + tile, y + tile, level, x, y + tile, level, 32, 76, 91, 0, 0, 1);
+    if (hash2(x, y, seed) > 0.68) box(x + 2, y + 5, level + 0.2, x + 8, y + 6, level + 0.5, 104, 164, 164);
+  }
+  tris = rock;
+  for (const { x, y } of nearby(input.plants)) {
+    if (!inChunk(x, y) || input.drained(x, y)) continue;
+    const detail = hash2(x, y, seed ^ 96);
+    const px = x + 4 + 4 * detail, py = y + 6;
+    const kind = detail > 0.55 && input.prop !== "brazier" ? "fungi" : "reeds";
+    const z = input.surfaceZ(px, py);
+    growth(kind, px, py, z, Math.min(2, Math.floor(detail * 3)), (z < -3 ? 1.2 : 0.7) + detail * 0.35, detail * Math.PI * 2, true);
+  }
+  for (const item of nearby(input.growth)) {
+    if (!inChunk(item.x, item.y) || hidden(item.x, item.y)) continue;
+    growth(item.kind, item.x, item.y, item.z, item.variant, item.scale, 0, true);
+  }
+
+  const layers: CaveChunkLayer[] = [];
+  if (rock.length) layers.push({ mesh: packMesh(rock), emit: 0, spec: 0, shin: 0 });
+  if (glow.length) layers.push({ mesh: packMesh(glow), emit: 0.45, spec: 0, shin: 0 });
+  if (wet.length) layers.push({ mesh: packMesh(wet), emit: 0, spec: 1.15, shin: 14 });
+  return layers.length ? { x: ox, y: oy, layers } : null;
+}
+
+/** Bounding sphere about the Z axis, as `LowPoly.build` computes it. */
+function packMesh(tris: Tri3D[]): Mesh3D {
+  let z0 = Infinity, z1 = -Infinity;
+  for (const t of tris) {
+    z0 = Math.min(z0, t.az, t.bz, t.cz);
+    z1 = Math.max(z1, t.az, t.bz, t.cz);
+  }
+  const cz = (z0 + z1) / 2;
+  let rad = 0;
+  for (const t of tris) {
+    rad = Math.max(rad, Math.hypot(t.ax, t.ay, t.az - cz), Math.hypot(t.bx, t.by, t.bz - cz), Math.hypot(t.cx, t.cy, t.cz - cz));
+  }
+  return { tris, cz, rad };
+}
+
+function clamp8(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+/**
+ * Lazily baked chunks for the current cavern. Everything that reshapes the
+ * static terrain (a secret wall breaking, the sluice lowering the steps, a new
+ * cave) changes `stamp`, which drops the cache; chunks rebake as they come
+ * into view.
+ */
+export class CaveChunkCache {
+  private chunks = new Map<number, CaveChunk | null>();
+  private stamp = "";
+  private world: object | null = null;
+
+  get(world: object, stamp: string, input: () => CaveChunkInput, column: number, row: number): CaveChunk | null {
+    if (world !== this.world || stamp !== this.stamp) {
+      this.world = world;
+      this.stamp = stamp;
+      this.chunks.clear();
+    }
+    const key = caveCellKey(column, row);
+    let chunk = this.chunks.get(key);
+    if (chunk === undefined) {
+      chunk = bakeCaveChunk(input(), column, row);
+      this.chunks.set(key, chunk);
+    }
+    return chunk;
+  }
+}

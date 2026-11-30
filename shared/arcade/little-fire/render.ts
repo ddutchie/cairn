@@ -1,4 +1,4 @@
-import { drawCaveCascade, drawCaveGrowth } from "./cave-habitats";
+import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "./cave-habitats";
 import { nearbyCaveScenery } from "./cave-scenery";
 import { drawCaveRuin, ruinMeshes } from "./cave-ruin-models";
 import { drawCaveChest } from "./cave-chest-visual";
@@ -6,6 +6,7 @@ import { CharacterRigs } from "./character-rigs";
 import { drawCaveBoss, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
 import { CAVE_TILE, caveTileKey } from "./cave";
+import { CAVE_CHUNK, CaveChunkCache } from "./cave-chunks";
 /**
  * A Little Fire — 3D renderer.
  *
@@ -21,9 +22,9 @@ import { hudFrame, type HudRow, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
-import { PostFx, type PostGrade } from "../pixel/post";
+import { PostFx } from "../pixel/post";
 import { projectToScreen } from "../pixel/camera3d";
-import { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
+import { fireLightAtten, phaseGrade, rigSun, sunVisibility } from "../pixel/daycycle";
 import { GroundDecals, castGroundShadow } from "../pixel/decals";
 import { getFlora, speciesFor } from "../pixel/flora";
 import { FxTicker } from "../pixel/scene3d";
@@ -39,9 +40,9 @@ import { decorRadius } from "./decor";
 import { Debris, drawRig, hoverPose, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
-import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { hash2, rgb } from "../pixel/terrain";
-import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, WORLD_SCALE, type BakedGround } from "./ground";
+import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
@@ -56,7 +57,7 @@ import {
   type FoeKind,
   type HeroClass,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, bridgeBounds, type BridgeSpec, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -161,6 +162,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
   private readonly characterRigs = new CharacterRigs();
   private readonly caveBossRigs = new Map<string, RigKit>();
+  private readonly caveChunks = new CaveChunkCache();
   private readonly debris = new Debris(48, mulberry32(21));
   private heroMove = 0;
   private lastWalk = 0;
@@ -1927,31 +1929,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const mv = s.calm || (e.slamWindup ?? 0) > 0 || (e.slamRecover ?? 0) > 0 ? 0 : 1;
       const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
       // Slice 25: the stalker trots on four legs, the imp hovers, the dusk bat flaps wings; brute and cinder titan walk.
-      let pose: RigPose;
-      let worldPitch = 0;
-      if (fr.winged) {
-        const flap = s.calm ? 0.2 : Math.sin(s.animT * 0.48 + e.id * 1.9) * 0.78;
-        const divePitch = e.swoopPhase === "dive" ? 0.45 : e.swoopPhase === "climb" ? -0.25 : 0.1;
-        pose = {
-          parts: [
-            { pitch: flinch * -0.35, roll: 0, yaw: 0 },
-            { pitch: 0, roll: flap, yaw: 0 },
-            { pitch: 0, roll: -flap, yaw: 0 },
-          ],
-          lift: s.calm ? 0 : Math.sin(s.animT * 0.24 + e.id) * 1.4,
-        };
-        worldPitch = divePitch;
-      } else if (fr.quad) {
-        pose = quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch);
-        if ((e.lungeTimer ?? 0) > 0) {
-          pose.parts[0].pitch = 0.28;
-          pose.lift += 1.6;
-        }
-      } else if (e.kind === "imp") {
-        pose = hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.animT * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3);
-      } else {
-        pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
-      }
+      const { pose, pitch: worldPitch } = this.foePose(e, fr, ph, mv, flinch);
       if (e.kind === "titan") {
         if (e.slamWindup && e.slamWindup > 0) {
           const u = clamp(1 - e.slamWindup / TITAN_SLAM_WINDUP, 0, 1);
@@ -2280,6 +2258,97 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return this.snapshot();
   }
 
+  /**
+   * Small motion that makes a cavern feel lived in: drops falling into still
+   * water with a ripple, spores drifting up from glowing fungi, and a bat
+   * colony wheeling under the roof of the current chamber. All derived from
+   * `animT`, so it costs no sim state.
+   */
+  private drawCaveAmbience(cam: Cam3D, cave: NonNullable<LittleFireSim["cave"]>, drained: (x: number, y: number) => boolean): void {
+    const s = this.sim, fb = this.fb, hero = s.hero, t = s.animT;
+    for (const { x, y, phase } of nearbyCaveScenery(cave.scenery.drips, hero.y, 170)) {
+      if (Math.abs(x - hero.x) > 160 || drained(x, y)) continue;
+      const level = s.surfaceZ(x, y) < -3 ? -4 : s.surfaceZ(x, y) + 0.2;
+      const cycle = (t + phase) % 240;
+      if (cycle < 30) {
+        const k = cycle / 30;
+        const z = 70 - k * k * (70 - level);
+        fb.glowPaint = 170;
+        fb.drawBox(cam, x - 0.5, y - 0.5, z, x + 0.5, y + 0.5, z + 1.6, 170, 228, 226);
+        fb.glowPaint = 0;
+      } else if (cycle < 70) {
+        const k = (cycle - 30) / 40, r = 1.5 + k * 8, w = 0.6;
+        const mix = (a: number, b: number) => Math.round(a + (b - a) * k);
+        const cr = mix(150, 40), cg = mix(214, 96), cb = mix(208, 108), z = level + 0.3;
+        fb.drawBox(cam, x - r, y - r, z, x + r, y - r + w, z + 0.1, cr, cg, cb, true);
+        fb.drawBox(cam, x - r, y + r - w, z, x + r, y + r, z + 0.1, cr, cg, cb, true);
+        fb.drawBox(cam, x - r, y - r, z, x - r + w, y + r, z + 0.1, cr, cg, cb, true);
+        fb.drawBox(cam, x + r - w, y - r, z, x + r, y + r, z + 0.1, cr, cg, cb, true);
+      }
+    }
+    let spores = 0;
+    fb.glowPaint = 210;
+    for (const item of nearbyCaveScenery(cave.scenery.growth, hero.y, 130)) {
+      if (item.kind !== "fungi" || spores >= 10 || Math.hypot(item.x - hero.x, item.y - hero.y) > 130) continue;
+      spores++;
+      const seed = (item.x * 7 + item.y * 13) & 255;
+      const life = (t * 0.6 + seed) % 160;
+      const px = item.x + Math.sin(life * 0.06 + seed) * 3, py = item.y + Math.cos(life * 0.05 + seed) * 2;
+      const pz = item.z + 5 + life * 0.22;
+      const fade = 1 - life / 160;
+      fb.drawBox(cam, px - 0.4, py - 0.4, pz, px + 0.4, py + 0.4, pz + 0.8,
+        Math.round(80 + 90 * fade), Math.round(150 + 90 * fade), Math.round(140 + 80 * fade));
+    }
+    fb.glowPaint = 0;
+    // The colony circles the chamber the hero is in, high above the fight.
+    const region = cave.regions[cave.index];
+    if (Math.abs(region.origin - hero.y) < 260) {
+      for (let i = 0; i < 5; i++) {
+        const a = t * (0.012 + i * 0.002) + i * 1.3;
+        const r = 40 + ((i * 23) % 45);
+        const bx = region.x + Math.cos(a) * r, by = region.origin + Math.sin(a) * r * 0.7, bz = 50 + (i % 3) * 6;
+        const flap = Math.sin(t * 0.5 + i * 2) * 2.2;
+        const hx = -Math.sin(a) * 2, hy = Math.cos(a) * 2;
+        fb.drawBox(cam, bx - 0.8, by - 0.8, bz - 0.6, bx + 0.8, by + 0.8, bz + 0.6, 26, 21, 30);
+        for (const side of [-1, 1]) {
+          const wx = bx + hy * side * 2.6, wy = by - hx * side * 2.6;
+          fb.drawTri(cam, bx + hx, by + hy, bz, bx - hx, by - hy, bz, wx, wy, bz + flap, 34, 27, 38, true);
+        }
+      }
+    }
+  }
+
+  /** Slice 25 foe poses: the stalker trots on four legs, the imp hovers, the bat flaps; others walk. */
+  private foePose(e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
+    const s = this.sim;
+    let pose: RigPose;
+    let worldPitch = 0;
+    if (fr.winged) {
+      const flap = s.calm ? 0.2 : Math.sin(s.animT * 0.48 + e.id * 1.9) * 0.78;
+      const divePitch = e.swoopPhase === "dive" ? 0.45 : e.swoopPhase === "climb" ? -0.25 : 0.1;
+      pose = {
+        parts: [
+          { pitch: flinch * -0.35, roll: 0, yaw: 0 },
+          { pitch: 0, roll: flap, yaw: 0 },
+          { pitch: 0, roll: -flap, yaw: 0 },
+        ],
+        lift: s.calm ? 0 : Math.sin(s.animT * 0.24 + e.id) * 1.4,
+      };
+      worldPitch = divePitch;
+    } else if (fr.quad) {
+      pose = quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch);
+      if ((e.lungeTimer ?? 0) > 0) {
+        pose.parts[0].pitch = 0.28;
+        pose.lift += 1.6;
+      }
+    } else if (e.kind === "imp") {
+      pose = hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.animT * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3);
+    } else {
+      pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
+    }
+    return { pose, pitch: worldPitch };
+  }
+
   private chestRevealRoom: LittleFireSim["caveRoom"];
   private chestRevealStart = 0;
 
@@ -2288,6 +2357,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const room = s.caveRoom!;
     const cave = s.cave!;
     const { scenery, sluice } = cave;
+    const prof = fb.prof;
+    prof?.begin("setup");
     const nearby = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
       nearbyCaveScenery(buckets, hero.y);
     const drained = (x: number, y: number) => sluice.drained && sluice.lakeCells.has(caveTileKey(x, y));
@@ -2319,18 +2390,28 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const [tr, tg, tb] = style.trim;
     fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
     fb.fogStart = 235; fb.fogEnd = 440;
-    const points = [
-      { x: hero.x, y: hero.y, z: 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 },
+    const glows = [
       ...[...nearby(scenery.springs)].filter(spring => spring.kind !== "seep" && Math.hypot(spring.x - hero.x, spring.y - hero.y) < 145)
         .map(({ x, y, used }) => ({ x, y, z: 24, r: 0.35, g: 0.85, b: 0.75, intensity: used ? 0.75 : 1.55, range: 115 })),
       ...[...nearby(scenery.growth)].filter(item => item.kind === "fungi" &&
         item.variant === 2 && Math.hypot(item.x - hero.x, item.y - hero.y) < 85)
         .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
         .slice(0, 2).map(({ x, y, z }) => ({ x, y, z: z + 9, r: 0.28, g: 0.82, b: 0.72, intensity: 0.7, range: 54 })),
+      // The nearest crystal clusters light their ledge or pit.
+      ...[...nearby(scenery.crystals)].filter(c => Math.hypot(c.x - hero.x, c.y - hero.y) < 150)
+        .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
+        .slice(0, 2).map(({ x, y, z }) => ({ x, y, z: z + 10, r: 0.42, g: 0.8, b: 1, intensity: 1.05, range: 78 })),
       ...[...nearby(scenery.decor)].filter(({ x, y }) => Math.hypot(x - hero.x, y - hero.y) < 170).map(({ x, y }) => ({
         x, y, z: s.surfaceZ(x, y) + 22, r: tr / 255, g: tg / 255, b: tb / 255,
         intensity: 1.25, range: 105,
       })),
+    ];
+    // Every point light costs each lit triangle, so the cave keeps the hero's
+    // torch plus the four nearest glows.
+    const heroD2 = (p: { x: number; y: number }) => (p.x - hero.x) ** 2 + (p.y - hero.y) ** 2;
+    const points = [
+      { x: hero.x, y: hero.y, z: 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 },
+      ...glows.sort((a, b) => heroD2(a) - heroD2(b)).slice(0, 4),
     ];
     fb.setLights({
       ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
@@ -2340,75 +2421,43 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       points,
     });
     this.configurePost(fb.fogR, fb.fogG, fb.fogB);
+    // configurePost sizes the valley mist from overworld terrain; underground it
+    // pools as a low haze over the water and sunken floors instead.
+    if (fb.mist) Object.assign(fb.mist, { top: -1, depth: 7, amount: 0.38, near: 120, clearings: undefined });
     fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
 
     const sealed = [...nearby(scenery.secrets)].filter(wall => wall.hits && Math.abs(wall.y - hero.y) < 240);
-    const hidden = (x: number, y: number) => sealed.some(wall =>
-      (x - wall.x) * wall.direction > 4 && Math.abs(y - wall.y) < 36);
-    const l = room.halfLength;
+    const hidden = (x: number, y: number) => sealed.some(wall => {
+      const depth = (x - wall.x) * wall.direction;
+      return depth > 4 && depth < 90 && Math.abs(y - wall.y) < 36;
+    });
+    prof?.end("setup");
+    prof?.begin("terrain");
     const tile = CAVE_TILE;
-    const left = Math.floor((hero.x - 170) / tile);
-    const right = Math.floor((hero.x + 170) / tile);
-    const near = Math.floor((hero.y - 200) / tile);
-    const far = Math.floor((hero.y + 200) / tile);
+    // Static terrain is baked per 4×4-tile chunk (see cave-chunks.ts); only
+    // what reshapes it — sealed walls and the sluice — invalidates the cache.
+    const stamp = `${sealed.length}|${sluice.drained}`;
+    const chunkInput = () => ({
+      floor: room.floor, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
+      trimRgb: style.trim, prop: style.prop, seed: s.seed, hidden, drained,
+      surfaceZ: (x: number, y: number) => s.surfaceZ(x, y),
+      water: scenery.water, plants: scenery.plants, growth: scenery.growth,
+    });
+    const left = Math.floor((hero.x - 170) / CAVE_CHUNK);
+    const right = Math.floor((hero.x + 170) / CAVE_CHUNK);
+    const near = Math.floor((hero.y - 200) / CAVE_CHUNK);
+    const far = Math.floor((hero.y + 200) / CAVE_CHUNK);
     for (let row = near; row <= far; row++) {
       for (let column = left; column <= right; column++) {
-        const cell = room.floor.get(`${column},${row}`);
-        if (!cell || hidden(cell.x + 6, cell.y + 6)) continue;
-        const { x, y, z } = cell;
-        const shade = Math.round(hash2(x, y, s.seed) * 14) - 7;
-        const south = room.floor.get(caveTileKey(x, y - tile));
-        const west = room.floor.get(caveTileKey(x - tile, y));
-        const east = room.floor.get(caveTileKey(x + tile, y));
-        const north = room.floor.get(caveTileKey(x, y + tile));
-        const riser = (neighborZ: number, ax: number, ay: number, bx: number, by: number) => {
-          if (neighborZ >= z) return;
-          fb.drawTri(cam, ax, ay, neighborZ, bx, by, neighborZ, bx, by, z, wr, wg, wb, true);
-          fb.drawTri(cam, ax, ay, neighborZ, bx, by, z, ax, ay, z, wr, wg, wb, true);
-        };
-        riser(south?.z ?? -3, x, y, x + tile, y);
-        riser(west?.z ?? -3, x, y + tile, x, y);
-        riser(east?.z ?? -3, x + tile, y, x + tile, y + tile);
-        riser(north?.z ?? -3, x + tile, y + tile, x, y + tile);
-        fb.drawTri(cam, x, y, z, x + tile, y, z, x + tile, y + tile, z, fr + shade, fg + shade, fbBlue + shade, false, null);
-        fb.drawTri(cam, x, y, z, x + tile, y + tile, z, x, y + tile, z, fr + shade, fg + shade, fbBlue + shade, false, null);
-        const height = 15 + hash2(y, x, s.seed) * 14;
-        if (!room.floor.has(caveTileKey(x - tile, y))) {
-          fb.drawBox(cam, x - 6, y, Math.min(z, -3), x, y + tile, height, wr, wg, wb);
-        }
-        if (!room.floor.has(caveTileKey(x + tile, y))) {
-          fb.drawBox(cam, x + tile, y, Math.min(z, -3), x + tile + 6, y + tile, height, wr, wg, wb);
-        }
-        if (!room.floor.has(caveTileKey(x, y - tile))) {
-          fb.drawBox(cam, x, y - 6, -3, x + tile, y, 7, wr - 9, wg - 9, wb - 9);
-        }
-        if (!room.floor.has(caveTileKey(x, y + tile)) && y + tile !== l) {
-          fb.drawBox(cam, x, y + tile, -3, x + tile, y + tile + 6, height, wr + 6, wg + 6, wb + 6);
-          // Broken rock teeth and hanging growth give the far wall depth.
-          const crag = hash2(x, y, s.seed ^ 71);
-          if (crag > 0.55) {
-            const ridge = 8 + Math.floor(crag * 15);
-            fb.drawBox(cam, x + 2, y + tile - 2, height - 3, x + 9, y + tile + 4, height + ridge, wr + 3, wg + 3, wb + 3);
-            const kind = style.prop === "roots" || (style.prop === "relic" && crag < 0.82) ? "roots" : "dripstone";
-            drawCaveGrowth(fb, cam, kind, x + 6, y + tile - 1, height + ridge - 3,
-              Math.min(2, Math.floor(crag * 3)), 0.7 + crag * 0.55);
-          }
-          if (hash2(y, x, s.seed ^ 43) > 0.91) {
-            fb.drawBox(cam, x + 4, y + tile - 1, height - 9, x + 7, y + tile + 2, height - 4, tr, tg, tb);
-          }
+        const chunk = this.caveChunks.get(room, stamp, chunkInput, column, row);
+        if (!chunk) continue;
+        for (const { mesh, emit, spec, shin } of chunk.layers) {
+          fb.drawMesh(cam, mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
         }
       }
     }
-    for (const { x, y } of nearby(scenery.water)) {
-      if (drained(x, y)) continue;
-      if (Math.abs(x - hero.x) > 170 || Math.abs(y - hero.y) > 200) continue;
-      const level = s.surfaceZ(x + 6, y + 6) < -3 ? -4 : s.surfaceZ(x + 6, y + 6) + 0.2;
-      fb.drawTri(cam, x, y, level, x + tile, y, level, x + tile, y + tile, level, 38, 91, 102, false, null, 0, 1.15, 14);
-      fb.drawTri(cam, x, y, level, x + tile, y + tile, level, x, y + tile, level, 32, 76, 91, false, null, 0, 1.15, 14);
-      if (hash2(x, y, s.seed) > 0.68) {
-        fb.drawBox(cam, x + 2, y + 5, level + 0.2, x + 8, y + 6, level + 0.5, 104, 164, 164);
-      }
-    }
+    prof?.end("terrain");
+    prof?.begin("props");
     for (const { x, y, phase } of nearby(scenery.minnows)) {
       if (drained(x, y)) continue;
       if (Math.hypot(x - hero.x, y - hero.y) > 160) continue;
@@ -2416,19 +2465,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const px = x + 3 * Math.cos(time), py = y + 3 * Math.sin(time);
       const level = s.surfaceZ(x, y) < -3 ? -4 : s.surfaceZ(x, y) + 0.2;
       fb.drawBox(cam, px - 1.5, py - 0.7, level + 0.1, px + 1.5, py + 0.7, level + 0.8, 93, 164, 141, false, 0.25);
-    }
-    for (const { x, y } of nearby(scenery.plants)) {
-      if (Math.abs(x - hero.x) > 170 || Math.abs(y - hero.y) > 200 || drained(x, y)) continue;
-      const detail = hash2(x, y, s.seed ^ 96);
-      const px = x + 4 + 4 * detail, py = y + 6;
-      const kind = detail > 0.55 && style.prop !== "brazier" ? "fungi" : "reeds";
-      const z = s.surfaceZ(px, py);
-      drawCaveGrowth(fb, cam, kind, px, py, z, Math.min(2, Math.floor(detail * 3)),
-        (z < -3 ? 1.2 : 0.7) + detail * 0.35, detail * Math.PI * 2);
-    }
-    for (const item of nearby(scenery.growth)) {
-      if (Math.hypot(item.x - hero.x, item.y - hero.y) > 165 || hidden(item.x, item.y)) continue;
-      drawCaveGrowth(fb, cam, item.kind, item.x, item.y, item.z, item.variant, item.scale);
     }
     for (const { x, y, width } of nearby(scenery.falls)) {
       if (Math.hypot(x - hero.x, y - hero.y) > 185) continue;
@@ -2480,6 +2516,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         box(-7, -5, 16, 14, 10, 3, wr, wg, wb);
       }
     }
+    for (const { x, y, z, scale, yaw } of nearby(scenery.crystals)) {
+      if (Math.abs(x - hero.x) > 180 || Math.abs(y - hero.y) > 210) continue;
+      fb.drawMesh(cam, getForestMeshes().crystalCluster, x, y, z, yaw, scale, 1.3, 0.55);
+    }
     // Cracked stone supports break up the sight lines across each chamber.
     for (const pillar of nearby(scenery.pillars)) {
       const { x, y, radius } = pillar;
@@ -2518,11 +2558,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const z = s.surfaceZ(x, y);
       if (hits) {
         fb.drawBox(cam, x - 4, y - 12, z, x + 4, y + 12, z + 25, wr + 9, wg + 8, wb + 7);
+        const approachX = x - wall.direction * 7;
+        fb.drawBox(cam, approachX - 2, y - 8, z, approachX + 2, y - 4, z + 4, wr + 12, wg + 9, wb + 7);
+        fb.drawBox(cam, approachX - 4, y + 4, z, approachX, y + 8, z + 3, wr + 16, wg + 12, wb + 9);
         for (const face of [-1, 1]) {
           const edgeX = x + face * 4.1;
-          fb.drawRibbon(cam, edgeX, y - 4, z + 22, edgeX, y + 3, z + 16, 1.6, 26, 22, 23, 255);
-          fb.drawRibbon(cam, edgeX, y + 3, z + 16, edgeX, y - 2, z + 9, 1.6, 26, 22, 23, 255);
-          fb.drawRibbon(cam, edgeX, y - 2, z + 9, edgeX, y + 4, z + 3, 1.4, 26, 22, 23, 255);
+          fb.drawRibbon(cam, edgeX, y - 4, z + 22, edgeX, y + 3, z + 16, 2.4, 18, 15, 16, 255);
+          fb.drawRibbon(cam, edgeX, y + 3, z + 16, edgeX, y - 2, z + 9, 2.4, 18, 15, 16, 255);
+          fb.drawRibbon(cam, edgeX, y - 2, z + 9, edgeX, y + 4, z + 3, 2, 18, 15, 16, 255);
+          fb.drawRibbon(cam, edgeX, y + 3, z + 16, edgeX, y + 9, z + 12, 1.5, 18, 15, 16, 255);
         }
       } else {
         fb.drawBox(cam, x - 5, y - 10, z, x + 2, y - 4, z + 3, wr, wg, wb);
@@ -2558,13 +2602,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (Math.abs(y - hero.y) > 200) continue;
       const unlocked = index < cave.index || (index === cave.index && open);
       const gap = final ? 12 : 24;
-      const x = region.x;
-      fb.drawBox(cam, x - 26, y, -3, x - gap, y + 6, 28, wr, wg, wb);
-      fb.drawBox(cam, x + gap, y, -3, x + 26, y + 6, 28, wr, wg, wb);
-      fb.drawBox(cam, x - gap, y, 24, x + gap, y + 6, 30, wr, wg, wb);
-      if (!unlocked) fb.drawBox(cam, x - gap, y, 0, x + gap, y + 4, 24, wr - 15, wg - 15, wb - 15);
+      const link = cave.galleryLinks[index];
+      for (const x of link ? [region.x, link.x] : [region.x]) {
+        if (Math.abs(x - hero.x) > 180) continue;
+        fb.drawBox(cam, x - 26, y, -3, x - gap, y + 6, 28, wr, wg, wb);
+        fb.drawBox(cam, x + gap, y, -3, x + 26, y + 6, 28, wr, wg, wb);
+        fb.drawBox(cam, x - gap, y, 24, x + gap, y + 6, 30, wr, wg, wb);
+        if (!unlocked) fb.drawBox(cam, x - gap, y, 0, x + gap, y + 4, 24, wr - 15, wg - 15, wb - 15);
+      }
       if (unlocked && final) drawCaveChest(fb, cam, chestX, chestY, opening);
     }
+    if (!s.calm) this.drawCaveAmbience(cam, cave, drained);
+    prof?.end("props");
+    prof?.begin("actors");
     for (const e of s.enemies) {
       if (e.caveAttack && e.hp > 0) {
         drawCaveTelegraph(fb, cam, e.caveAttack, e.accent, (x, y) => room.floor.has(caveTileKey(x, y)));
@@ -2582,11 +2632,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, e.slamRecover ?? 0, e.hitFlash);
         continue;
       }
+      if (e.nest) {
+        const pulse = s.calm ? 0.5 : clamp(1 - e.nest.timer / 60, 0, 1);
+        drawCaveBurrow(fb, cam, e.x, e.y, e.z, pulse, e.hitFlash);
+        continue;
+      }
       const rig = this.characterRigs.foeRig(e.kind);
-      const pose = rig.quad
-        ? quadrupedPose(rig.kit.parts.length, QUAD_SLOTS, phase, 1, e.hitFlash / 8)
-        : humanoidPose(rig.kit.parts.length, rig.slots, phase, 1, -1, e.hitFlash / 8);
-      drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, -e.yaw + Math.PI, e.hitFlash ? 2 : 1.2);
+      // Sleepers hold still and sit darker until they stir.
+      const asleep = (e.dormant ?? 0) > 0;
+      const { pose, pitch } = this.foePose(e, rig, asleep || s.calm ? e.id : phase, asleep ? 0 : 1, e.hitFlash / 8);
+      drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, -e.yaw + Math.PI, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch);
     }
     if (zoom < 0.65) {
       const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
@@ -2605,9 +2660,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fb.drawBox(cam, p.x - size, p.y - size, p.z - size, p.x + size, p.y + size, p.z + size, r, g, b);
     }
     this.drawSlamRings(cam);
-    if (!this.tryGpuPost()) {
+    prof?.end("actors");
+    prof?.begin("post");
+    if (this.tryGpuPost()) {
+      prof?.end("post");
+    } else {
       this.applyPost();
+      prof?.end("post");
+      prof?.begin("blit");
       this.blitFB(fb);
+      prof?.end("blit");
     }
     for (const p of s.pops) {
       const point = this.toScreen2D(cam, p.x, p.y, p.z);
