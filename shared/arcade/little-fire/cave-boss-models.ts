@@ -1,91 +1,13 @@
 import { lerpHex } from "../pixel/kinds";
 import { makeModel } from "../pixel/models";
-import { buildRig, HUMANOID_PARTS, QUAD_PARTS } from "../pixel/rig";
+import { buildRig, HUMANOID_PARTS, QUAD_PARTS, type PartSpec } from "../pixel/rig";
 import type { caveBossFor } from "./cave-boss";
 
 type Profile = ReturnType<typeof caveBossFor>;
-type Material = "body" | "trim" | "core" | "shadow" | "vein";
-type Volume = {
-  part: number;
-  material: Material;
-  center: [number, number, number];
-  radius: [number, number, number];
-  rounded: boolean;
-};
+type Material = "body" | "plate" | "trim" | "shadow" | "vein" | "core";
+type VoxelCell = { part: number; mat: Material } | null;
 
-function volume(part: number, material: Material, x: number, y: number, z: number,
-  rx: number, ry: number, rz: number, rounded = false): Volume {
-  return { part, material, center: [x, y, z], radius: [rx, ry, rz], rounded };
-}
-
-const silhouettes: Record<Profile["move"], Volume[]> = {
-  slam: [
-    volume(1, "shadow", -5, -1, 3, 3, 4, 3), volume(2, "shadow", 5, -1, 3, 3, 4, 3),
-    volume(0, "body", 0, 0, 11, 8, 5, 7, true),
-    volume(0, "trim", 0, -4, 14, 6, 2, 3, true),
-    volume(0, "core", 0, -6, 13, 1, 0, 2),
-    volume(3, "body", 0, -1, 20, 5, 4, 4, true),
-    volume(3, "trim", -4, 0, 23, 2, 2, 2, true), volume(3, "trim", 4, 0, 23, 2, 2, 2, true),
-    volume(3, "shadow", 0, -5, 20, 4, 0, 2),
-    volume(3, "core", -2, -5, 20, 1, 0, 0), volume(3, "core", 2, -5, 20, 1, 0, 0),
-    volume(4, "body", -9, 0, 12, 4, 4, 5, true), volume(5, "body", 9, 0, 12, 4, 4, 5, true),
-    volume(4, "trim", -10, -2, 7, 3, 3, 3, true), volume(5, "trim", 10, -2, 7, 3, 3, 3, true),
-    volume(4, "body", -8, -4, 8, 1, 1, 2, true), volume(5, "body", 8, -4, 8, 1, 1, 2, true),
-  ],
-  line: [
-    volume(1, "shadow", -4, 0, 4, 3, 5, 4), volume(2, "shadow", 4, 0, 4, 3, 5, 4),
-    volume(0, "body", 0, 0, 12, 7, 6, 7),
-    volume(0, "trim", 0, -5, 13, 6, 1, 5),
-    volume(0, "core", 0, -7, 14, 1, 0, 1),
-    volume(3, "shadow", 0, -4, 18, 4, 4, 3),
-    volume(3, "trim", -4, -3, 21, 2, 2, 3, true), volume(3, "trim", 4, -3, 21, 2, 2, 3, true),
-    volume(3, "core", -2, -8, 18, 1, 0, 0), volume(3, "core", 2, -8, 18, 1, 0, 0),
-    volume(4, "trim", -10, 0, 15, 5, 5, 4, true), volume(5, "trim", 10, 0, 15, 5, 5, 4, true),
-    volume(4, "body", -10, -4, 11, 3, 5, 3, true), volume(5, "body", 10, -4, 11, 3, 5, 3, true),
-    volume(4, "trim", -10, -8, 10, 2, 3, 2, true), volume(5, "trim", 10, -8, 10, 2, 3, 2, true),
-    volume(4, "shadow", -8, -8, 10, 1, 1, 1, true), volume(5, "shadow", 8, -8, 10, 1, 1, 1, true),
-  ],
-  mark: [
-    volume(0, "shadow", 0, 1, 7, 7, 4, 5, true),
-    volume(0, "body", 0, 0, 12, 5, 3, 8, true),
-    volume(3, "trim", 0, 0, 21, 4, 4, 6, true),
-    volume(3, "shadow", 0, -3, 20, 3, 1, 3),
-    volume(3, "trim", 0, 0, 26, 2, 2, 2, true),
-    volume(3, "core", -1, -5, 20, 0, 0, 1), volume(3, "core", 1, -5, 20, 0, 0, 1),
-    volume(4, "body", -6, 0, 15, 2, 2, 5, true), volume(5, "body", 6, 0, 15, 2, 2, 5, true),
-    volume(5, "shadow", 9, -2, 13, 0, 1, 11),
-    volume(5, "trim", 9, -2, 24, 3, 3, 4, true),
-    volume(5, "core", 9, -4, 24, 1, 2, 2, true),
-  ],
-  ring: [
-    volume(0, "body", 0, 0, 9, 6, 10, 5, true),
-    volume(1, "body", -4, -5, 5, 1, 2, 4, true), volume(2, "body", 4, -5, 5, 1, 2, 4, true),
-    volume(3, "body", -4, 5, 5, 1, 2, 4, true), volume(4, "body", 4, 5, 5, 1, 2, 4, true),
-    volume(1, "shadow", -4, -6, 1, 1, 1, 1, true), volume(2, "shadow", 4, -6, 1, 1, 1, 1, true),
-    volume(3, "shadow", -4, 4, 1, 1, 1, 1, true), volume(4, "shadow", 4, 4, 1, 1, 1, 1, true),
-    volume(5, "trim", 0, -7, 10, 4, 5, 4, true),
-    volume(5, "body", 0, -10, 8, 3, 2, 2),
-    volume(5, "core", -2, -11, 10, 0, 1, 1), volume(5, "core", 2, -11, 10, 0, 1, 1),
-    volume(0, "trim", 0, -3, 14, 3, 3, 4, true), volume(0, "trim", 0, 3, 13, 3, 3, 4, true),
-    volume(5, "trim", -3, -6, 13, 1, 2, 3, true), volume(5, "trim", 3, -6, 13, 1, 2, 3, true),
-    volume(6, "body", 0, 10, 7, 2, 2, 2, true),
-    volume(6, "trim", 0, 11, 9, 1, 1, 2, true),
-  ],
-  cross: [
-    volume(0, "body", 0, 0, 15, 6, 5, 8, true),
-    volume(0, "trim", 0, 0, 24, 2, 2, 3, true),
-    volume(0, "shadow", 0, -4, 15, 5, 2, 4, true),
-    volume(0, "core", 0, -6, 15, 3, 1, 3, true),
-    volume(0, "shadow", 0, -7, 15, 1, 0, 2),
-    volume(0, "trim", -5, 0, 23, 2, 2, 3, true), volume(0, "trim", 5, 0, 23, 2, 2, 3, true),
-    volume(0, "trim", 0, 0, 5, 3, 3, 3, true),
-    volume(0, "core", 0, -2, 4, 1, 1, 1, true),
-    volume(4, "trim", -11, 0, 16, 3, 2, 7, true), volume(5, "trim", 11, 0, 16, 3, 2, 7, true),
-    volume(4, "body", -11, -1, 16, 2, 1, 3, true), volume(5, "body", 11, -1, 16, 2, 1, 3, true),
-  ],
-};
-
-/** Push a colour away from grey, so a boss's accents burn as hot as the overworld foes' magma. */
+/** Push a colour away from grey so boss runes & cores burn as bright as overworld magma. */
 function saturate(hex: string, amount: number): string {
   const n = parseInt(hex.slice(1), 16);
   const c = [n >> 16, (n >> 8) & 255, n & 255];
@@ -93,69 +15,563 @@ function saturate(hex: string, amount: number): string {
   return "#" + c.map(v => Math.round(Math.min(255, Math.max(0, grey + (v - grey) * amount))).toString(16).padStart(2, "0")).join("");
 }
 
-/** Silhouettes are authored on a fine 31×25×29 grid and sampled onto a coarser one at this ratio. */
-const SAMPLE = 0.74;
-/** The cinder titan's voxel size, so a boss is built from the same blocks as the foes above ground. */
+/** Exact same voxel scale as Cinder Titan so every boss belongs to the same craft. */
 const VOXEL_SCALE = 1.85;
 
+/** Variant base stone palettes: volcanic obsidian (Ash), glacial slate (Rime), eldritch basalt (Hollow). */
+const VARIANT_STONE = [
+  { hideA: "#2d1a22", hideB: "#1f1118", plate: "#482934", trim: "#693c46", shadow: "#160d12" },
+  { hideA: "#1c2a3a", hideB: "#131e2c", plate: "#2c4157", trim: "#476580", shadow: "#0d1520" },
+  { hideA: "#251c35", hideB: "#181226", plate: "#3a2d52", trim: "#584476", shadow: "#120d1c" },
+] as const;
+
+interface BossBlueprint {
+  w: number;
+  d: number;
+  h: number;
+  scale: number;
+  quad?: boolean;
+  /** Optional custom arm shoulder pivots in voxel units (relative to model centre X, ground Z). */
+  shoulder?: { x: number; z: number };
+  sample: (x: number, y: number, z: number, variant: number) => VoxelCell;
+}
+
+const cell = (part: number, mat: Material): VoxelCell => ({ part, mat });
+
+const BLUEPRINTS: Record<Profile["move"], BossBlueprint> = {
+  /**
+   * Guardian (slam): Heavy horned cavern colossus with tapered obsidian torso,
+   * glowing furnace ribcage, massive stone smash-gauntlets and a variant crown.
+   */
+  slam: {
+    w: 19, d: 13, h: 22, scale: VOXEL_SCALE,
+    shoulder: { x: 5.5, z: 13.5 },
+    sample(x, y, z, variant) {
+      const dx = x - 9, dy = y - 6;
+      const adx = Math.abs(dx), ady = Math.abs(dy);
+
+      // Planted greaves & boots (parts 1, 2)
+      if (z < 5) {
+        if (adx >= 2 && adx <= 4 && ady <= 2 && !(adx === 4 && ady === 2)) {
+          const leg = dx < 0 ? 1 : 2;
+          if (z < 2) return cell(leg, dy === -2 ? "plate" : "shadow");
+          if (z === 3 && dy === -2 && adx === 3) return cell(leg, "vein");
+          return cell(leg, adx === 4 || dy === -2 ? "plate" : "body");
+        }
+        return null;
+      }
+
+      // Massive shoulders & weighted smash-gauntlets (parts 4, 5)
+      if (adx >= 5 && z >= 4 && z <= 15) {
+        const arm = dx < 0 ? 4 : 5;
+        // Layered pauldrons
+        if (z >= 11 && z <= 15 && adx <= 8 && ady <= 3) {
+          if (z === 15 && (adx < 6 || adx > 7 || ady > 1)) return null;
+          if (adx === 8 && ady >= 2) return null;
+          if (z === 13 && (adx === 8 || dy === -3)) return cell(arm, "vein");
+          if (z >= 14) return cell(arm, variant === 1 ? "core" : "trim");
+          return cell(arm, adx >= 7 ? "trim" : "plate");
+        }
+        // Upper arm bridge
+        if (z >= 8 && z <= 10 && adx >= 6 && adx <= 7 && ady <= 2) {
+          return cell(arm, "body");
+        }
+        // Heavy slam gauntlets jutting slightly forward (-Y)
+        if (z >= 4 && z <= 7 && adx >= 6 && adx <= 8 && dy >= -3 && dy <= 1) {
+          if (adx === 8 && (dy === -3 || dy === 1)) return null;
+          if (z === 5 && dy === -3) return cell(arm, "vein");
+          if (z === 4) return cell(arm, "shadow");
+          return cell(arm, z === 7 || adx === 8 ? "trim" : "plate");
+        }
+        return null;
+      }
+
+      // Tapered torso with furnace ribcage & dorsal plates (part 0)
+      if (z >= 5 && z <= 14) {
+        const maxX = z <= 6 ? 3 : 4;
+        const maxY = z <= 6 ? 2 : 3;
+        if (adx <= maxX && ady <= maxY && !(adx === maxX && ady === maxY)) {
+          // Glowing furnace core & rib bars on chest (-Y)
+          if (dy <= -2 && z >= 8 && z <= 12 && adx <= 2) {
+            if (adx === 0 && z >= 9 && z <= 11) return cell(0, "core");
+            if (adx === 1 && (z === 9 || z === 11)) return cell(0, "vein");
+            if (adx === 1 && z === 10) return cell(0, "core");
+            if (z === 8 || z === 12) return cell(0, "trim");
+          }
+          // Belt clasp
+          if (z === 6) return cell(0, dy === -2 && adx <= 1 ? "vein" : "shadow");
+          // Collar & dorsal spine
+          if (z === 14 && (dy >= 1 || adx >= 3)) return cell(0, "trim");
+          if (dy === maxY && adx <= 1 && z >= 8 && z <= 13 && z % 2 === 1) return cell(0, "trim");
+          return cell(0, adx === maxX ? "plate" : "body");
+        }
+        return null;
+      }
+
+      // Armoured helm & variant horns/crown (part 3)
+      if (z >= 15 && z <= 21) {
+        // Base helm block
+        if (z <= 18 && adx <= 2 && ady <= 2 && !(adx === 2 && ady === 2)) {
+          if (z === 16 && dy === -2) return cell(3, adx === 1 ? "core" : "shadow");
+          if (z === 17 && dy === -2 && adx <= 1) return cell(3, "trim");
+          return cell(3, z === 18 ? "plate" : "body");
+        }
+        // Variant-specific horns / crown
+        if (variant === 0) {
+          // Ash: forward-sweeping bull horns
+          if (z === 18 && adx === 3 && ady <= 1) return cell(3, "trim");
+          if (z === 19 && adx === 4 && dy >= -1 && dy <= 0) return cell(3, "vein");
+          if (z === 20 && adx === 4 && dy === -2) return cell(3, "core");
+          if (z === 19 && adx === 0 && dy <= 1 && dy >= -1) return cell(3, "trim");
+        } else if (variant === 1) {
+          // Rime: 3-prong jagged frost crystal crown
+          if (adx === 0 && ady === 0 && z >= 19 && z <= 21) return cell(3, z === 21 ? "core" : "vein");
+          if (adx === 2 && ady <= 1 && z >= 19 && z <= 20) return cell(3, z === 20 ? "core" : "vein");
+          if (adx === 3 && dy === 0 && z === 18) return cell(3, "trim");
+        } else {
+          // Hollow: tall twin forked obelisk horns
+          if (adx === 3 && dy === 0 && z >= 17 && z <= 20) return cell(3, z >= 19 ? "vein" : "trim");
+          if (adx === 2 && dy === 0 && z === 21) return cell(3, "core");
+          if (adx === 0 && dy === 1 && z === 19) return cell(3, "vein");
+        }
+      }
+      return null;
+    },
+  },
+
+  /**
+   * Breaker (line): Hunched, forward-driving siege charger with massive wedge
+   * pauldrons, armoured forearm rams, low visor and forward-jutting tusks.
+   */
+  line: {
+    w: 19, d: 15, h: 19, scale: VOXEL_SCALE,
+    shoulder: { x: 5.5, z: 12 },
+    sample(x, y, z, variant) {
+      const dx = x - 9, dy = y - 7;
+      const adx = Math.abs(dx), ady = Math.abs(dy);
+
+      // Braced charger legs (parts 1, 2)
+      if (z < 5) {
+        if (adx >= 2 && adx <= 4 && dy >= -1 && dy <= 3 && !(adx === 4 && (dy === -1 || dy === 3))) {
+          const leg = dx < 0 ? 1 : 2;
+          if (z < 2) return cell(leg, "shadow");
+          return cell(leg, dy === -1 ? "trim" : "body");
+        }
+        return null;
+      }
+
+      // Low forward-jutting head, visor & ramming tusks (part 3)
+      if (dy <= -3 && z >= 9 && z <= 16) {
+        // Forward tusks / battering horns
+        if (adx === 3 && dy >= -7 && dy <= -4 && z >= 10 && z <= 12) {
+          if (dy <= -6 && z !== 11) return null;
+          return cell(3, dy <= -6 ? "core" : dy === -5 ? "vein" : "trim");
+        }
+        // Main armoured brow & jaw
+        if (adx <= 2 && dy >= -5 && dy <= -3 && z >= 10 && z <= 14) {
+          if (z === 12 && dy === -5) return cell(3, adx === 1 ? "core" : "shadow");
+          if (z === 13 && dy === -5) return cell(3, "trim");
+          if (z === 10 && dy === -5 && adx === 0) return cell(3, "shadow");
+          return cell(3, z === 14 ? "trim" : "plate");
+        }
+        // Variant crest above brow
+        if (z === 15 && dy === -3 && (variant === 1 ? adx <= 1 : adx === 0)) return cell(3, "vein");
+        if (variant === 2 && z === 15 && adx === 2 && dy === -4) return cell(3, "vein");
+      }
+
+      // Massive wedge ramming pauldrons & shield forearms (parts 4, 5)
+      if (adx >= 5 && z >= 5 && z <= 16) {
+        const arm = dx < 0 ? 4 : 5;
+        // Towering sloped shoulder wedges
+        if (z >= 10 && z <= 15 && adx <= 8 && dy >= -3 && dy <= 3) {
+          const cut = z - 10;
+          if (adx === 8 && (dy < -1 || dy > 2 || z === 15)) return null;
+          if (z === 15 && (adx < 6 || dy < -1 || dy > 1)) return null;
+          if (dy === -3 && adx <= 7 && z >= 11 && z <= 13) return cell(arm, z === 12 ? "vein" : "trim");
+          if (z === 15 && variant !== 0) return cell(arm, "vein");
+          if (cut >= 4 && adx === 7) return cell(arm, "trim");
+          return cell(arm, adx >= 7 ? "trim" : "plate");
+        }
+        // Heavy shield-ram forearms jutting forward
+        if (z >= 5 && z <= 9 && adx >= 6 && adx <= 8 && dy >= -5 && dy <= 0) {
+          if (adx === 8 && (dy === -5 || dy === 0)) return null;
+          if (dy === -5 && z >= 6 && z <= 8) return cell(arm, z === 7 ? "core" : "vein");
+          if (z === 5) return cell(arm, "shadow");
+          return cell(arm, adx === 8 ? "trim" : "plate");
+        }
+        return null;
+      }
+
+      // Hunched armoured carapace torso with dorsal ridge (part 0)
+      if (z >= 5 && z <= 16) {
+        const maxX = z <= 6 ? 3 : 4;
+        const minY = z >= 13 ? -2 : -3;
+        const maxY = z >= 14 ? 3 : 4;
+        if (adx <= maxX && dy >= minY && dy <= maxY && !(adx === maxX && (dy === minY || dy === maxY))) {
+          if (z >= 15 && (adx > 2 || dy < 0)) return null;
+          // Glowing chest core & side exhaust vents
+          if (dy === -3 && adx <= 1 && z >= 7 && z <= 9) return cell(0, adx === 0 && z === 8 ? "core" : "vein");
+          if (adx === 4 && dy === 0 && z === 9) return cell(0, "vein");
+          // Variant dorsal ridge spines down the hunched back
+          if (adx === 0 && dy >= 1 && z >= 13) {
+            const ridge = variant === 0 ? dy % 2 === 1 : variant === 1 ? z >= 15 : dy === 2;
+            if (ridge) return cell(0, z === 16 ? "core" : "vein");
+          }
+          if (z === 6) return cell(0, "shadow");
+          return cell(0, z >= 14 || dy === maxY ? "trim" : adx === maxX ? "plate" : "body");
+        }
+      }
+      // Tall variant back spikes at z = 16..18
+      if (z >= 16 && z <= 18 && adx === 0 && dy >= 0 && dy <= 3) {
+        if (variant === 0 && (dy === 0 || dy === 2) && z <= 17) return cell(0, z === 17 ? "vein" : "trim");
+        if (variant === 1 && dy === 1 && z <= 18) return cell(0, z === 18 ? "core" : "vein");
+        if (variant === 2 && (dy === 1 || dy === 3) && z <= 17) return cell(0, "vein");
+      }
+      return null;
+    },
+  },
+
+  /**
+   * Hexer (mark): Tall, slender floating lich-oracle in layered ritual robes,
+   * tattered lower hem, antlered/crowned hood, offhand hex orb and hooked staff.
+   */
+  mark: {
+    w: 17, d: 13, h: 24, scale: VOXEL_SCALE,
+    shoulder: { x: 4.2, z: 15.5 },
+    sample(x, y, z, variant) {
+      const dx = x - 8, dy = y - 6;
+      const adx = Math.abs(dx), ady = Math.abs(dy);
+
+      // Trailing tattered lower robe hems (parts 1, 2 — hover 1 voxel off floor)
+      if (z >= 1 && z <= 5) {
+        const taper = z === 1 ? 1 : z === 2 ? 2 : 3;
+        if (adx >= 1 && adx <= taper && ady <= 2 && !(adx === taper && ady === 2)) {
+          if (z === 1 && (x + y) % 2 === 0) return null;
+          const part = dx < 0 ? 1 : 2;
+          if (z === 3 && dy === -2) return cell(part, "vein");
+          return cell(part, z <= 2 ? "shadow" : "body");
+        }
+        return null;
+      }
+
+      // Right arm + crooked ritual staff with glowing crystal lantern (part 5)
+      if (dx >= 4) {
+        // Draped sleeve
+        if (dx <= 5 && dy >= -2 && dy <= 1 && z >= 11 && z <= 15) {
+          return cell(5, z === 15 ? "trim" : "plate");
+        }
+        // Staff shaft (x = 14..15, y = 4)
+        if (dx === 6 && dy === -2 && z >= 4 && z <= 20) {
+          if (z === 12 || z === 18) return cell(5, "trim");
+          return cell(5, "shadow");
+        }
+        // Crooked staff finial framing a glowing orb (z = 19..23)
+        if (z >= 19 && z <= 23 && dy >= -3 && dy <= -1) {
+          if (dx === 6 && dy === -2 && z >= 20 && z <= 21) return cell(5, "core");
+          if (dx === 7 && dy === -2 && z >= 19 && z <= 22) return cell(5, z === 22 ? "vein" : "trim");
+          if (dx === 6 && dy === -2 && z === 23) return cell(5, "vein");
+          if (dx === 5 && dy === -2 && (z === 19 || z === 22)) return cell(5, "trim");
+        }
+        return null;
+      }
+
+      // Left arm + hovering hex-censer orb (part 4)
+      if (dx <= -4) {
+        if (dx >= -5 && dy >= -2 && dy <= 1 && z >= 10 && z <= 15) {
+          return cell(4, z === 15 ? "trim" : "plate");
+        }
+        if (dx <= -6 && dx >= -7 && dy >= -3 && dy <= -2 && z >= 10 && z <= 11) {
+          return cell(4, dx === -6 && z === 11 ? "core" : "vein");
+        }
+        return null;
+      }
+
+      // Layered ritual robes, high collar & glowing vertical rune stole (part 0)
+      if (z >= 5 && z <= 16) {
+        const maxX = z <= 7 ? 3 : z <= 11 ? 2 : 3;
+        const maxY = z <= 11 ? 2 : 2;
+        if (adx <= maxX && ady <= maxY && !(adx === maxX && ady === maxY)) {
+          // High swept collar behind neck
+          if (z >= 15 && dy < 0) return null;
+          if (z >= 14 && (dy >= 1 || adx === 3)) return cell(0, z === 16 ? "vein" : "trim");
+          // Vertical glowing rune stole down the front (-Y)
+          if (dy === -2 && adx === 0 && z >= 6 && z <= 13) {
+            return cell(0, z === 11 || z === 12 ? "core" : "vein");
+          }
+          if (z === 9 && dy === -2 && adx === 1) return cell(0, "trim");
+          return cell(0, z <= 6 ? "shadow" : adx === maxX ? "plate" : "body");
+        }
+        return null;
+      }
+
+      // Deep shadowed hood, glowing eyes & variant headdress (part 3)
+      if (z >= 16 && z <= 23) {
+        if (z <= 20 && adx <= 2 && ady <= 2 && !(adx === 2 && ady === 2)) {
+          if (z === 20 && (adx > 1 || ady > 1)) return null;
+          if (dy === -2 && z >= 17 && z <= 18) {
+            if (z === 18 && adx === 1) return cell(3, "core");
+            return cell(3, "shadow");
+          }
+          return cell(3, z === 19 && dy === -2 ? "trim" : "plate");
+        }
+        // Variant headdress
+        if (variant === 0) {
+          // Ash: tall ember mitre & floating spark crown
+          if (z === 21 && adx <= 1 && ady <= 1 && (adx === 0 || ady === 0)) return cell(3, "vein");
+          if (z === 22 && adx === 0 && ady === 0) return cell(3, "core");
+          if (z === 20 && adx === 2 && dy === 0) return cell(3, "vein");
+        } else if (variant === 1) {
+          // Rime: jagged frost crystal spire crown
+          if (adx === 0 && dy === 0 && z >= 21 && z <= 23) return cell(3, z === 23 ? "core" : "vein");
+          if (adx === 2 && dy === 0 && z >= 19 && z <= 21) return cell(3, z === 21 ? "core" : "trim");
+        } else {
+          // Hollow: wide branching stag antlers
+          if (adx === 2 && dy === 0 && z === 19) return cell(3, "trim");
+          if (adx === 3 && dy === 0 && z >= 20 && z <= 22) return cell(3, z === 22 ? "vein" : "trim");
+          if (adx === 4 && dy === 0 && (z === 21 || z === 23)) return cell(3, z === 23 ? "core" : "vein");
+          if (adx === 2 && dy === 0 && z === 22) return cell(3, "vein");
+        }
+      }
+      return null;
+    },
+  },
+
+  /**
+   * Reaver (ring): Muscular four-legged subterranean drake / basilisk hound
+   * with sculpted fanged snout, swept horns, dorsal spine ridge and barbed tail.
+   */
+  ring: {
+    w: 17, d: 21, h: 16, scale: VOXEL_SCALE * 1.15, quad: true,
+    sample(x, y, z, variant) {
+      const dx = x - 8;
+      const adx = Math.abs(dx);
+
+      // Four muscular legs with clawed feet (parts 1 FL, 2 FR, 3 BL, 4 BR)
+      if (z < 7) {
+        const front = y >= 5 && y <= 8;
+        const back = y >= 13 && y <= 16;
+        if ((front || back) && adx >= 3 && adx <= 5) {
+          const part = front ? (dx < 0 ? 1 : 2) : (dx < 0 ? 3 : 4);
+          // Upper haunches/shoulders thicker, lower legs tapered
+          if (z <= 1) {
+            // Splayed clawed paws slightly forward
+            if (adx <= 5 && ((front && y <= 7) || (back && y <= 15))) {
+              return cell(part, (front && y === 5) || (back && y === 13) ? "trim" : "shadow");
+            }
+            return null;
+          }
+          if (z <= 4) {
+            if (adx >= 4 && ((front && y >= 6 && y <= 7) || (back && y >= 14 && y <= 15))) {
+              return cell(part, z === 3 && adx === 5 ? "vein" : "body");
+            }
+            return null;
+          }
+          // Upper haunch / shoulder joint (z = 5..6)
+          if (adx >= 3 && adx <= 5 && ((front && y >= 5 && y <= 8) || (back && y >= 13 && y <= 16))) {
+            return cell(part, adx === 5 ? "plate" : "body");
+          }
+        }
+      }
+
+      // Sculpted fanged drake head, brow & swept horns (part 5)
+      if (y <= 5 && z >= 6 && z <= 15) {
+        // Swept-back horns / crest ears
+        if (y >= 3 && y <= 5 && adx >= 2 && adx <= 4 && z >= 11) {
+          const hz = 11 + (y - 3);
+          if (z === hz || (z === hz + 1 && adx === y)) {
+            return cell(5, y === 5 ? "core" : variant === 1 ? "vein" : "trim");
+          }
+        }
+        // Cranium & brow ridge (y = 2..5, z = 7..11)
+        if (y >= 2 && y <= 5 && adx <= 3 && z >= 7 && z <= 11) {
+          if (adx === 3 && (z === 11 || y === 2 || y === 5)) return null;
+          if (y === 2 && z === 10 && adx === 2) return cell(5, "core"); // glowing eyes
+          if (y === 2 && z === 11 && adx <= 2) return cell(5, "trim"); // heavy brow
+          return cell(5, z >= 10 ? "plate" : "body");
+        }
+        // Tapered snout & glowing fangs (y = 0..2, z = 6..9)
+        if (y <= 2 && adx <= 2 && z >= 6 && z <= 9) {
+          if (y === 0 && (adx === 2 || z === 9)) return null;
+          if (z === 6 && y <= 1 && adx === 1) return cell(5, "core"); // fangs
+          if (z === 6) return null;
+          return cell(5, z === 9 ? "trim" : "plate");
+        }
+      }
+
+      // Sweeping spiked tail (part 6)
+      if (y >= 16 && y <= 20) {
+        const ty = y - 16; // 0..4
+        const tz = 8 + Math.floor(ty * 0.75);
+        const rad = ty <= 1 ? 1 : 0;
+        const thick = ty <= 2 ? 1 : 0;
+        if (adx <= rad && z >= tz - thick && z <= tz + (ty >= 2 ? 1 : 0)) {
+          if (ty === 4 && z > tz) return cell(6, "core");
+          if (ty >= 3) return cell(6, z > tz ? "core" : "vein");
+          return cell(6, z >= tz ? "trim" : "body");
+        }
+        // Tail blade barb
+        if (ty === 3 && adx === 1 && z === tz) return cell(6, "vein");
+        return null;
+      }
+
+      // Muscular body: deep chest narrowing to flanks + dorsal spine ridge (part 0)
+      if (y >= 5 && y <= 15 && z >= 5 && z <= 14) {
+        const chest = y <= 10;
+        const maxX = chest ? 4 : 3;
+        const minZ = chest ? 5 : 6;
+        const maxZ = chest ? 11 : 10;
+        // Variant dorsal crest spines along the spine
+        if (z > maxZ && adx === 0 && y >= 6 && y <= 14) {
+          const spike = variant === 0 ? y % 2 === 0 && z <= 13
+            : variant === 1 ? (y === 7 || y === 10 || y === 13) && z <= 14
+            : y >= 7 && y <= 13 && y % 2 === 1 && z <= 13;
+          if (spike) return cell(0, z >= 13 ? "core" : "vein");
+          return null;
+        }
+        if (z >= minZ && z <= maxZ && adx <= maxX) {
+          if (adx === maxX && (z === minZ || z === maxZ)) return null;
+          // Glowing rib/vent stripes along the flanks
+          if (adx === maxX && z === 8 && (y === 7 || y === 9 || y === 12)) return cell(0, "vein");
+          // Glowing chest core
+          if (y === 5 && adx <= 1 && z >= 6 && z <= 7) return cell(0, "vein");
+          // Armoured saddle plates on back
+          if (z === maxZ) return cell(0, adx <= 1 ? "trim" : "plate");
+          return cell(0, "body");
+        }
+      }
+      return null;
+    },
+  },
+
+  /**
+   * Sentinel (cross): Ancient floating rune-construct / seraph monolith with a
+   * cruciform blazing core, floating crown/halo, lower obelisk shards and swept
+   * articulated wing-pylons that flare during its cross-beam cast.
+   */
+  cross: {
+    w: 21, d: 11, h: 23, scale: VOXEL_SCALE,
+    shoulder: { x: 6.5, z: 13 },
+    sample(x, y, z, variant) {
+      const dx = x - 10, dy = y - 5;
+      const adx = Math.abs(dx), ady = Math.abs(dy);
+
+      // Twin hovering lower pendulum shards (parts 1, 2)
+      if (z >= 2 && z <= 7 && adx >= 3 && adx <= 4 && ady <= 1) {
+        if (z === 2 && adx === 4) return null;
+        if (z === 7 && adx === 3) return null;
+        const part = dx < 0 ? 1 : 2;
+        return cell(part, z === 4 && dy === -1 ? "vein" : z <= 3 ? "trim" : "plate");
+      }
+
+      // Swept detached wing-pylons (parts 4, 5) — flare open on cast
+      if (adx >= 6 && adx <= 10 && z >= 7 && z <= 19) {
+        const arm = dx < 0 ? 4 : 5;
+        // Swept upward wing contour: outer tip rises higher
+        const minZ = 7 + (adx - 6);
+        const maxZ = 15 + (adx - 6);
+        if (z >= minZ && z <= maxZ && ady <= (adx >= 9 ? 1 : 2)) {
+          if (ady === 2 && (z === minZ || z === maxZ)) return null;
+          // Inner energy edge & outer stone feather blade
+          if (adx === 6 && z >= 10 && z <= 13 && dy <= 0) return cell(arm, "vein");
+          if (adx === 10 && z === maxZ) return cell(arm, "core");
+          if (z === maxZ || z === minZ) return cell(arm, "trim");
+          if (variant === 1 && adx === 8 && z === 13) return cell(arm, "vein");
+          return cell(arm, adx >= 8 ? "plate" : "body");
+        }
+        return null;
+      }
+
+      // Floating crown / halo construct (part 3)
+      if (z >= 19 && z <= 22) {
+        if (variant === 0) {
+          // Ash: crucible horns flanking a central blazing capstone
+          if (adx === 0 && ady === 0 && z <= 21) return cell(3, z === 21 ? "core" : "vein");
+          if (adx === 3 && ady <= 1 && z >= 19 && z <= 21) return cell(3, z === 21 ? "vein" : "trim");
+        } else if (variant === 1) {
+          // Rime: tall diamond ice obelisk spire
+          if (adx + ady <= Math.max(0, 22 - z)) return cell(3, z >= 21 ? "core" : "vein");
+        } else {
+          // Hollow: floating segmented crescent halo
+          if ((adx === 3 && z >= 19 && z <= 21 && ady === 0) || (adx <= 2 && z === 22 && ady === 0)) {
+            return cell(3, adx === 0 ? "core" : "vein");
+          }
+        }
+        return null;
+      }
+
+      // Central stepped rune-monolith torso with blazing cruciform core (part 0)
+      if (z >= 4 && z <= 18) {
+        // Diamond/hexagonal taper from bottom tip (z=4) to wide heart (z=12) to crown (z=18)
+        const distFromMid = Math.abs(z - 12);
+        const maxX = distFromMid <= 3 ? 4 : distFromMid <= 5 ? 3 : distFromMid <= 6 ? 2 : 1;
+        const maxY = distFromMid <= 4 ? 3 : distFromMid <= 6 ? 2 : 1;
+        if (adx <= maxX && ady <= maxY && !(adx === maxX && ady === maxY)) {
+          // Recessed cruciform energy channels on both front (-Y) and back (+Y)
+          const onFace = dy === -maxY || (dy === maxY && distFromMid <= 4);
+          if (onFace) {
+            if (adx === 0 && distFromMid === 0) return cell(0, "core");
+            if (adx <= 1 && distFromMid <= 1 && dy === -maxY) return cell(0, adx === 0 || distFromMid === 0 ? "core" : "shadow");
+            if (adx === 0 && distFromMid <= 4) return cell(0, "vein");
+            if (distFromMid === 0 && adx <= 3) return cell(0, "vein");
+          }
+          // Stepped corner trim
+          if (z === 17 || z === 7) return cell(0, "trim");
+          return cell(0, adx === maxX ? "plate" : "body");
+        }
+      }
+      return null;
+    },
+  },
+};
+
 export function buildCaveBossRig(boss: Profile) {
-  const volumes = silhouettes[boss.move];
-  const w = Math.round(31 * SAMPLE), d = Math.round(25 * SAMPLE), h = Math.round(29 * SAMPLE);
-  // The overworld foes' grammar: dithered near-black hide, plates a step
-  // lighter, and the boss's colour reserved for what glows: a hot band
-  // across the chest and a white-hot core.
-  const hot = saturate(boss.color, 1.9);
-  const hide = [lerpHex("#2d1924", hot, 0.12), lerpHex("#1f1119", hot, 0.08)];
-  const material: Record<Material, string> = {
-    body: hide[0],
-    trim: lerpHex("#3a222e", hot, 0.3),
-    core: lerpHex(hot, "#fff2d0", 0.6),
-    shadow: lerpHex("#1c121a", hot, 0.05),
+  const bp = BLUEPRINTS[boss.move];
+  const stone = VARIANT_STONE[boss.variant] ?? VARIANT_STONE[0];
+  const hot = saturate(boss.color, 1.85);
+  const hideA = lerpHex(stone.hideA, hot, 0.1);
+  const hideB = lerpHex(stone.hideB, hot, 0.06);
+  const palette: Record<Material, string> = {
+    body: hideA,
+    plate: lerpHex(stone.plate, hot, 0.14),
+    trim: lerpHex(stone.trim, hot, 0.24),
+    shadow: stone.shadow,
     vein: hot,
+    core: lerpHex(hot, "#fff6dc", 0.65),
   };
-  const voxels: (Volume | undefined)[] = Array(w * d * h);
-  const index = (x: number, y: number, z: number) => (z * d + y) * w + x;
-  // Half a coarse voxel in fine units, so one-voxel details (eyes, cores) are never skipped.
-  const pad = 0.5 / SAMPLE - 0.05;
+
+  const { w, d, h } = bp;
+  const grid: VoxelCell[] = Array(w * d * h).fill(null);
+  const idx = (x: number, y: number, z: number) => (z * d + y) * w + x;
   for (let z = 0; z < h; z++) {
     for (let y = 0; y < d; y++) {
       for (let x = 0; x < w; x++) {
-        const dx = (x + 0.5) / SAMPLE - 0.5 - 15, dy = (y + 0.5) / SAMPLE - 0.5 - 12, fz = (z + 0.5) / SAMPLE - 0.5;
-        for (const v of volumes) {
-          const [cx, cy, cz] = v.center, [rx, ry, rz] = v.radius;
-          const ax = Math.abs(dx - cx), ay = Math.abs(dy - cy), az = Math.abs(fz - cz);
-          if (ax > rx + pad || ay > ry + pad || az > rz + pad) continue;
-          // Clip the outer corners in stepped planes, like the titan's chamfers.
-          if (v.rounded && (ax / (rx + pad) + ay / (ry + pad) + az / (rz + pad) > 2.35)) continue;
-          voxels[index(x, y, z)] = v;
-        }
+        grid[idx(x, y, z)] = bp.sample(x, y, z, boss.variant);
       }
     }
   }
-  const open = (x: number, y: number, z: number) =>
-    x < 0 || y < 0 || z < 0 || x >= w || y >= d || z >= h || !voxels[index(x, y, z)];
-  const band = Math.floor(9.5 * SAMPLE);
-  const model = makeModel(w, d, h, (x, y, z) => {
-    const voxel = voxels[index(x, y, z)];
-    if (!voxel) return null;
-    if (voxel.material === "body") {
-      // A magma band across the chest where the hide shows, as on the titan and the brute.
-      const side = open(x - 1, y, z) || open(x + 1, y, z) || open(x, y - 1, z) || open(x, y + 1, z);
-      if (z === band && side) return material.vein;
-      return hide[(x + y + z) % 2];
-    }
-    return material[voxel.material];
-  }, { emissive: new Set([material.core, material.vein]) });
-  const scale = VOXEL_SCALE * (boss.move === "ring" ? 1.2 : 1);
-  const fine = scale * SAMPLE;
-  // Attach arms at the torso seam, independent of fist, armor or staff bounds.
-  const shoulder = boss.move === "mark" ? { x: 5, z: 17 } :
-    boss.move === "cross" ? { x: 10, z: 16 } : { x: 7.5, z: 15.5 };
-  const parts = boss.move === "ring" ? QUAD_PARTS : HUMANOID_PARTS.map((part, i) =>
-    i === 4 || i === 5
-      ? { ...part, pivot: [(i === 4 ? -1 : 1) * shoulder.x * fine, 0, shoulder.z * fine] as [number, number, number] }
-      : part);
 
-  return buildRig(model, parts, (x, y, z) => x < 0 || x >= w || y < 0 || y >= d ? -1 :
-    voxels[index(x, y, z)]?.part ?? -1, scale, true, true, { [material.core]: 1, [material.vein]: 0.6 });
+  const model = makeModel(w, d, h, (x, y, z) => {
+    const c = grid[idx(x, y, z)];
+    if (!c) return null;
+    if (c.mat === "body") return (x + y + z) % 2 ? hideA : hideB;
+    return palette[c.mat];
+  }, { emissive: new Set([palette.core, palette.vein]) });
+
+  const parts: PartSpec[] = bp.quad
+    ? QUAD_PARTS
+    : HUMANOID_PARTS.map((part, i) =>
+        (i === 4 || i === 5) && bp.shoulder
+          ? { ...part, pivot: [(i === 4 ? -1 : 1) * bp.shoulder.x * bp.scale, 0, bp.shoulder.z * bp.scale] as [number, number, number] }
+          : part,
+      );
+
+  return buildRig(
+    model,
+    parts,
+    (x, y, z) => (x < 0 || x >= w || y < 0 || y >= d || z < 0 || z >= h ? -1 : grid[idx(x, y, z)]?.part ?? -1),
+    bp.scale,
+    true,
+    true,
+    { [palette.core]: 1, [palette.vein]: 0.65 },
+  );
 }
