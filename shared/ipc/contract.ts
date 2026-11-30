@@ -62,7 +62,7 @@ import type {
 } from "../types/app";
 import type { CreditInfo } from "../chat/provider-credits";
 import type {
-  CodebaseAnnotateResult, CodebaseAnnotationInput, CodebaseFocus, CodebaseGraph, CodebaseMap, CodebaseModuleGraph, CodebaseOverview,
+  CodebaseAnnotateResult, CodebaseAnnotationInput, CodebaseFocus, CodebaseGraph, CodebaseIndexProgress, CodebaseMap, CodebaseOverview,
   CodebaseRelations, CodebaseSymbol,
 } from "../types/codebase";
 import type {
@@ -676,12 +676,10 @@ export interface IpcContract {
   // ── Codebase index (Architecture tab) ────────────────────────────────────
   "agent:codebaseOverview": { args: [req: { folder: string }]; result: CodebaseOverview };
   "agent:codebaseGraph": { args: [req: { folder: string }]; result: CodebaseGraph };
-  /** `depth` defaults to 1. */
-  "agent:codebaseModuleGraph": { args: [req: { folder: string; depth?: number }]; result: CodebaseModuleGraph };
   "agent:codebaseFileSymbols": { args: [req: { filePath: string }]; result: CodebaseSymbol[] };
   "agent:codebaseRelations": { args: [req: { name: string; folder?: string }]; result: CodebaseRelations };
   /** Re-indexes the folder and returns the fresh overview. */
-  "agent:codebaseReindex": { args: [req: { folder: string }]; result: CodebaseOverview };
+  "agent:codebaseReindex": { args: [req: { folder: string; requestId?: string }]; result: CodebaseOverview };
   /** False when the file isn't indexable. */
   "agent:codebaseReindexFile": { args: [req: { folder: string; filePath: string }]; result: boolean };
   "agent:codebaseMap": { args: [req: { folder: string }]; result: CodebaseMap };
@@ -867,6 +865,8 @@ export interface IpcEvents {
   /** Output from a PTY this renderer spawned (agent run or shell). */
   "agent:data": PtyDataEvent;
   "agent:exit": PtyExitEvent;
+  /** Progress sent to the invoking renderer for a request with a nonempty requestId. */
+  "agent:codebase-index-progress": { requestId: string; progress: CodebaseIndexProgress };
   /** Agent-owned terminals, broadcast to every window (observe only). */
   "agent:model-terminal": ModelPtyEvent;
   "chat:poppedIn": { sessionId: string };
@@ -1233,7 +1233,6 @@ const CHANNELS: ChannelRecord = {
   "agent:pickFile": "read",
   "agent:codebaseOverview": "read",
   "agent:codebaseGraph": "read",
-  "agent:codebaseModuleGraph": "read",
   "agent:codebaseFileSymbols": "read",
   "agent:codebaseRelations": "read",
   "agent:codebaseReindex": "read",

@@ -104,7 +104,7 @@ function layoutFocus(focus: CodebaseFocus, nodeH: number): Layout {
   };
 }
 
-interface Route { key: string; source: string; target: string; d: string; ends: Pt[]; back: boolean; width: number }
+interface Route { key: string; source: string; target: string; d: string; end: Pt; width: number }
 
 function routeEdges(focus: CodebaseFocus, layout: Layout): Route[] {
   const { boxes, cols } = layout;
@@ -151,7 +151,7 @@ function routeEdges(focus: CodebaseFocus, layout: Layout): Route[] {
       pts = [[sx, sy], [x1, sy], [x1, gy], [x2, gy], [x2, ty], [tx, ty]];
     }
     return {
-      key, source: e.source, target: e.target, d: roundedPath(pts, 7), ends: [[sx, sy], [tx, ty]], back,
+      key, source: e.source, target: e.target, d: roundedPath(pts, 7), end: [tx, ty],
       width: 1.25 + Math.min(1.75, Math.log2(e.weight + 1) * 0.45),
     };
   });
@@ -190,13 +190,11 @@ export function PartFocus({ focus, fontScale, onOpenPart, onDrill, onOpenFile }:
       <svg className="absolute inset-0 pointer-events-none" width={layout.width} height={layout.height} aria-hidden>
         {routes.map((r) => {
           const on = hovered != null && (r.source === hovered || r.target === hovered);
-          const stroke = r.back ? "var(--danger)" : on ? "var(--accent)" : "var(--text-tertiary)";
+          const stroke = on ? "var(--accent)" : "var(--text-tertiary)";
           return (
-            <g key={r.key} opacity={hovered == null ? (r.back ? 0.8 : 0.5) : on ? 1 : 0.08}>
+            <g key={r.key} opacity={hovered == null ? 0.3 : on ? 1 : 0.08}>
               <path d={r.d} fill="none" stroke={stroke} strokeWidth={r.width} />
-              {r.ends.map(([px, py], i) => (
-                <circle key={i} cx={px} cy={py} r={2.75} fill="var(--background)" stroke={stroke} strokeWidth={1.25} />
-              ))}
+              <polygon fill={stroke} points={`${r.end[0]},${r.end[1]} ${r.end[0] - 8},${r.end[1] - 4} ${r.end[0] - 8},${r.end[1] + 4}`} />
             </g>
           );
         })}

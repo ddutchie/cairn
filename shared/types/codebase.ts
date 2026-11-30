@@ -68,23 +68,6 @@ export interface CodebaseGraph {
   edges: CodebaseGraphEdge[];
 }
 
-export interface CodebaseModuleNode {
-  id: string;
-  label: string;
-  fileCount: number;
-  symbolCount: number;
-  internalRefs: number;
-}
-
-/** Files grouped into directory modules `depth` levels deep. */
-export interface CodebaseModuleGraph {
-  folder: string;
-  depth: number;
-  grouping: "directory";
-  nodes: CodebaseModuleNode[];
-  edges: CodebaseGraphEdge[];
-}
-
 // ── Codebase map (docs/plans/codebase-map.md) ──────────────────────────────
 
 /** Where a description came from. People's edits are kept over the agent's. */
@@ -145,6 +128,8 @@ export interface CodebaseMapEdge {
   weight: number;
   /** The target also depends on the source. */
   mutual: boolean;
+  /** A file-level import on this link participates in a cycle. */
+  cycle?: boolean;
 }
 
 export type CodebaseFindingKind = "hotspot" | "cycle" | "large-file" | "hub" | "orphan";
@@ -169,6 +154,7 @@ export interface CodebaseMap {
   edges: CodebaseMapEdge[];
   files: CodebaseMapFile[];
   findings: CodebaseFinding[];
+  cppIncludes?: { resolved: number; unresolved: number; examples: Array<{ from: string; include: string }> };
   coverage: { parts: number; partsDescribed: number; files: number; filesDescribed: number; filesStale: number };
 }
 
@@ -242,3 +228,7 @@ export interface CodebaseFocus {
   /** Files in the scope left out to keep the picture readable. */
   hiddenFiles: number;
 }
+
+export type CodebaseIndexProgress =
+  | { phase: "discovering" | "linking" | "mapping" }
+  | { phase: "indexing"; completed: number; total: number };

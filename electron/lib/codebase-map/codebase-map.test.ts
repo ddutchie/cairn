@@ -10,6 +10,7 @@ import {
 } from "./imports";
 import { assignParts, dependencyLayers, importPath, stronglyConnected, analyzeCodebase } from "./analyze";
 import { annotateCodebase, buildCodebaseMap, clearCodebaseMapCache, unquoteGitPath } from "./build";
+import { buildArchitectureGraph } from "./graph";
 import { buildCodebaseFocus, UnknownFocusError } from "./focus";
 import { codebase_annotate, codebase_map } from "../../mcp/tools/codebase";
 
@@ -57,7 +58,7 @@ describe("extractImports", () => {
       .toEqual(["mod:parser", "mod:lexer", "crate::ast::Node", "serde::Serialize"]);
     expect(extractImports("use crate::{ast::Node, lexer::{self, Token as T}};\nuse std::io::*;", ".rs"))
       .toEqual(["crate::ast::Node", "crate::lexer", "crate::lexer::Token", "std::io"]);
-    expect(extractImports('#include "util.h"\n#include <stdio.h>', ".cpp")).toEqual(["util.h"]);
+    expect(extractImports('#include "util.h"\n#include <stdio.h>', ".cpp")).toEqual(["util.h", "cpp-angle:stdio.h"]);
     expect(extractImports("require_relative 'lib/thing'", ".rb")).toEqual(["lib/thing"]);
     expect(extractImports("import com.acme.Foo;\nimport static com.acme.Bar.baz;", ".java")).toEqual(["java:com.acme.Foo", "java:com.acme.Bar.baz"]);
   });
@@ -65,11 +66,14 @@ describe("extractImports", () => {
 
 describe("resolveImport", () => {
   it("resolves relative paths, index files, ESM .js specifiers and tsconfig aliases", () => {
-    const files = ["src/a.ts", "src/lib/index.ts", "src/lib/util.ts", "src/types.ts", "src/comp.tsx"];
+    const files = ["src/a.ts", "src/lib/index.ts", "src/lib/util.ts", "src/types.ts", "src/comp.tsx", "src/common.cts", "src/module.mts"];
     const aliases = tsAliasesFrom(parseJsonc('{ "compilerOptions": { "paths": { "@/*": ["./src/*"] }, }, // comment\n }'), "", null);
     const ctx = ctxFor(files, aliases);
     expect(resolveImport("src/a.ts", "./lib", ctx)).toEqual({ files: ["src/lib/index.ts"] });
     expect(resolveImport("src/a.ts", "./lib/util.js", ctx)).toEqual({ files: ["src/lib/util.ts"] });
+    expect(resolveImport("src/a.ts", "./common.cjs", ctx)).toEqual({ files: ["src/common.cts"] });
+    expect(resolveImport("src/a.ts", "./module.mjs", ctx)).toEqual({ files: ["src/module.mts"] });
+    expect(resolveImport("src/a.ts", "./lib/util.mjs", ctx)).toEqual({ files: [] });
     expect(resolveImport("src/lib/util.ts", "../comp", ctx)).toEqual({ files: ["src/comp.tsx"] });
     expect(resolveImport("src/a.ts", "@/types", ctx)).toEqual({ files: ["src/types.ts"] });
     expect(resolveImport("src/a.ts", "@/missing", ctx)).toEqual({ files: [] });
@@ -329,10 +333,123 @@ describe("buildCodebaseMap + tools", () => {
     const { map, imports } = await buildCodebaseMap(db, tmp);
     expect(map.files.map((f) => f.path)).toEqual(["server/api.ts", "server/log.ts", "web/app.ts", "web/state/store.ts"]);
     expect([...imports.get("web/app.ts")!].sort()).toEqual(["server/log.ts", "web/state/store.ts"]);
-    expect(map.edges).toContainEqual({ source: "web", target: "server", weight: 2, mutual: false });
+    expect(map.edges).toContainEqual({ source: "web", target: "server", weight: 2, mutual: false, cycle: false });
     expect(map.parts.find((p) => p.id === "server")?.layer).toBe(0);
     expect(map.parts.find((p) => p.id === "web")?.layer).toBe(1);
     expect(map.files.find((f) => f.path === "server/log.ts")?.fanIn).toBe(3);
+  });
+
+  it("resolves workspace exports, local web assets, Lua requires and Swift target imports", async () => {
+    const files = {
+      "app/main.mts": 'import { fromLocal } from "@local/lib/foo.js"; import "@local/lib";',
+      "packages/lib/package.json": '{"name":"@local/lib","exports":{".":{"import":"./src/index.ts"},"./*.js":"./src/*.ts"}}',
+      "packages/lib/src/foo.ts": "export const fromLocal = 1;",
+      "packages/lib/src/index.ts": "export const lib = 1;",
+      "site/index.html": `<!-- <script src="ignored.js"></script> -->
+        <link href='/site/styles.css?v=2' rel='stylesheet'>
+        <script type=module src=app.js></script>
+        <script>const snippet = '<link rel="stylesheet" href="ignored.css">';</script>
+        <link rel="stylesheet" href="https://example.test/style.css">
+      `,
+      "site/app.js": "export function boot() {}",
+      "site/styles.css": '@import url(./theme.css); /* @import "ignored.css"; */',
+      "site/theme.css": "body {}",
+      "site/ignored.css": "body {}",
+      "frontend/ui/main.lua": `local utils = require("util.format")
+        --[[ require("ignored") ]]
+        local text = 'require("ignored")'
+        local function start() end
+      `,
+      "frontend/util/format.lua": "local function format() end",
+      "frontend/ignored.lua": "local function ignored() end",
+      "apple/Sources/Feature/Feature.swift": "import BaseKit\npublic struct Feature {}",
+      "apple/Sources/BaseKit/BaseKit.swift": "public struct BaseKit {}",
+    };
+    for (const [relative, content] of Object.entries(files)) {
+      const file = path.join(tmp, relative);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+    }
+    await indexCodebase(db, tmp);
+    const { imports } = await buildCodebaseMap(db, tmp);
+    expect(imports.get("app/main.mts")).toEqual(new Set(["packages/lib/src/foo.ts", "packages/lib/src/index.ts"]));
+    expect(imports.get("site/index.html")).toEqual(new Set(["site/styles.css", "site/app.js"]));
+    expect(imports.get("site/styles.css")).toEqual(new Set(["site/theme.css"]));
+    expect(imports.get("frontend/ui/main.lua")).toEqual(new Set(["frontend/util/format.lua"]));
+    expect(imports.get("apple/Sources/Feature/Feature.swift")).toEqual(new Set(["apple/Sources/BaseKit/BaseKit.swift"]));
+
+    const graph = await buildArchitectureGraph(db, tmp);
+    const ids = new Map(graph.nodes.map((node) => [path.relative(tmp, node.file_path).split(path.sep).join("/"), node.id]));
+    expect(graph.edges).toContainEqual({ source: ids.get("site/index.html"), target: ids.get("site/styles.css"), weight: 1 });
+    const node = graph.nodes.find((entry) => entry.id === ids.get("frontend/ui/main.lua"));
+    expect(node?.symbol_count).toBe(1);
+
+    fs.writeFileSync(path.join(tmp, "packages/lib/package.json"), '{"name":"@local/lib","exports":{".":"./src/foo.ts"}}');
+    await indexCodebase(db, tmp);
+    expect((await buildCodebaseMap(db, tmp)).imports.get("app/main.mts")).toEqual(new Set(["packages/lib/src/foo.ts"]));
+  });
+
+  it("maps Unreal project and plugin modules, headers and build-rule dependencies", async () => {
+    const files = {
+      "Source/Game/Game.Build.cs": `
+        PublicDependencyModuleNames.AddRange(new string[] { "Physics", "Engine" });
+        PrivateDependencyModuleNames.Add("Core");
+        // PrivateDependencyModuleNames.Add("Ignored");
+      `,
+      "Source/Game/Private/Game.cpp": `
+        #include "Player.h"
+        #include <Collision/Solver.hxx>
+        #include "Shared.h"
+        #include "Ambiguous.h"
+        #include "Player.generated.h"
+        #include "Engine/World.h"
+        #include <vector>
+      `,
+      "Source/Game/Public/Player.h": "#pragma once",
+      "Source/Game/Public/Player.generated.h": "#pragma once",
+      "Plugins/Tools/Source/Physics/Physics.Build.cs": "",
+      "Plugins/Tools/Source/Physics/Public/Collision/Solver.hxx": "#pragma once",
+      "Plugins/Tools/Source/Physics/Public/Shared.h": "#pragma once",
+      "Plugins/Tools/Source/Editor/Editor.Build.cs": "",
+      "Plugins/Tools/Source/Editor/Public/Ambiguous.h": "#pragma once",
+      "Plugins/Tools/Source/Other/Other.Build.cs": "",
+      "Plugins/Tools/Source/Other/Public/Ambiguous.h": "#pragma once",
+      "Plugins/Tools/Source/Editor/Public/Shared.h": "#pragma once",
+    };
+    for (const [relative, content] of Object.entries(files)) {
+      const file = path.join(tmp, relative);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+    }
+    await indexCodebase(db, tmp);
+    const { map, imports, externals } = await buildCodebaseMap(db, tmp);
+    expect(imports.get("Source/Game/Private/Game.cpp")).toEqual(new Set([
+      "Source/Game/Public/Player.h", "Plugins/Tools/Source/Physics/Public/Collision/Solver.hxx",
+      "Plugins/Tools/Source/Physics/Public/Shared.h",
+    ]));
+    expect(imports.get("Source/Game/Game.Build.cs")).toEqual(new Set(["Plugins/Tools/Source/Physics/Physics.Build.cs"]));
+    expect(externals.get("Source/Game/Game.Build.cs")).toEqual(new Set(["Engine", "Core"]));
+    expect(map.edges).toContainEqual(expect.objectContaining({ source: "Source/Game", target: "Plugins/Tools/Source/Physics", weight: 3 }));
+    expect(map.cppIncludes).toEqual({ resolved: 3, unresolved: 2, examples: [
+      { from: "Source/Game/Private/Game.cpp", include: "Ambiguous.h" },
+      { from: "Source/Game/Private/Game.cpp", include: "Engine/World.h" },
+    ] });
+    expect(map.files.some((file) => file.path.endsWith(".generated.h"))).toBe(false);
+  });
+
+  it("distinguishes reciprocal part imports from a file-level cycle", async () => {
+    const api = path.join(tmp, "server/api.ts");
+    fs.appendFileSync(api, '\nimport "../web/app";');
+    await indexCodebase(db, tmp);
+    const reciprocal = (await buildCodebaseMap(db, tmp)).map.edges;
+    expect(reciprocal).toHaveLength(2);
+    expect(reciprocal.every((edge) => edge.mutual && !edge.cycle)).toBe(true);
+
+    fs.appendFileSync(path.join(tmp, "server/log.ts"), '\nimport "../web/app";');
+    await indexCodebase(db, tmp);
+    const cyclic = (await buildCodebaseMap(db, tmp)).map.edges;
+    expect(cyclic).toHaveLength(2);
+    expect(cyclic.every((edge) => edge.mutual && edge.cycle)).toBe(true);
   });
 
   it("answers codebase_map actions and saves descriptions", async () => {

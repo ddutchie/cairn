@@ -23,6 +23,7 @@ import { parser as goParser } from "@lezer/go";
 import { parser as rustParser } from "@lezer/rust";
 import { parser as javaParser } from "@lezer/java";
 import { parser as cppParser } from "@lezer/cpp";
+import { CPP_ANGLED, CPP_EXTS } from "./cpp";
 import type { ExtractedSymbol } from "../codebase-index";
 
 type Kind = ExtractedSymbol["kind"];
@@ -65,8 +66,7 @@ function parserFor(ext: string): { lang: Lang; parser: LRParser } | null {
     case ".go": return pick("go", "go", () => goParser);
     case ".rs": return pick("rs", "rs", () => rustParser);
     case ".java": return pick("java", "java", () => javaParser);
-    case ".c": case ".cc": case ".cpp": case ".h": case ".hpp": return pick("cpp", "cpp", () => cppParser);
-    default: return null;
+    default: return CPP_EXTS.has(ext.toLowerCase()) ? pick("cpp", "cpp", () => cppParser) : null;
   }
 }
 
@@ -749,7 +749,9 @@ class Walker {
     switch (node.name) {
       case "PreprocDirective": {
         if (child(node, "#include")) {
-          const spec = this.unquote(child(node, "String"));
+          const quoted = this.unquote(child(node, "String"));
+          const angled = child(node, "SystemLibString");
+          const spec = quoted ?? (angled ? CPP_ANGLED + this.text(angled).slice(1, -1).trim() : null);
           if (spec) this.addImport(spec);
         }
         return true;

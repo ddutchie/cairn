@@ -39,6 +39,7 @@ export interface ComboboxProps<V extends string> {
   placeholder?: string;
   searchPlaceholder?: string;
   emptyText?: string;
+  maxResults?: number;
   /** Required: names the trigger and the listbox for assistive tech. */
   ariaLabel: string;
   /** Custom trigger content; defaults to the selected option's icon + label. */
@@ -69,6 +70,7 @@ export function Combobox<V extends string>({
   placeholder = "Select…",
   searchPlaceholder = "Search",
   emptyText = "No matches",
+  maxResults,
   ariaLabel,
   renderTrigger,
   size = "sm",
@@ -86,7 +88,7 @@ export function Combobox<V extends string>({
   const listId = useId();
 
   const selected = options.find((o) => o.value === value);
-  const visible = useMemo(() => options.filter((o) => matches(o, query.trim())), [options, query]);
+  const visible = useMemo(() => options.filter((o) => matches(o, query.trim())).slice(0, maxResults), [options, query, maxResults]);
   const enabled = visible.filter((o) => !o.disabled);
 
   function setOpen(next: boolean) {

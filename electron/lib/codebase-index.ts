@@ -6,8 +6,12 @@ import { newId } from "../db/utils";
 import { resolveWithinRoot } from "../ipc/path-safety";
 import { createHash } from "crypto";
 import { extractImports } from "./codebase-map/imports";
+import { CPP_EXTENSIONS, CPP_EXTS } from "./codebase-map/cpp";
+import { withoutLuaComments, withoutSwiftComments } from "./codebase-map/script-comments";
 import { analyzeSource } from "./codebase-map/syntax";
-import { toRel } from "./codebase-map/build";
+import { gitSafe } from "./git-exec";
+import type { CodebaseIndexProgress } from "../../shared/types/codebase";
+import { clearCodebaseMapCache, toRel } from "./codebase-map/build";
 
 /**
  * Bump when the symbol/relation EXTRACTION logic changes (new kinds, regex
@@ -20,14 +24,15 @@ import { toRel } from "./codebase-map/build";
  *   v4: shape hash edge cases (literals, arrow bodies, object return types).
  *   v5: symbols, shape and imports from Lezer syntax trees where a grammar exists.
  */
-const PARSER_VERSION = 5;
+//   v8: distinguish angle includes and skip nested Swift and Lua comments.
+const PARSER_VERSION = 8;
 
 // Supported file extensions for codebase indexing
 const SUPPORTED_EXTENSIONS = new Set([
-  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
-  ".py", ".rs", ".go", ".rb",
-  ".java", ".c", ".cc", ".cpp", ".hpp", ".h",
-  ".cs", ".sh", ".md"
+  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+  ".swift", ".lua", ".py", ".rs", ".go", ".rb",
+  ".java", ...CPP_EXTENSIONS,
+  ".cs", ".sh", ".md", ".html", ".htm", ".css"
 ]);
 
 // Ignored directory names (exact match). Covers VCS, dependency, build/output,
@@ -79,7 +84,7 @@ const IGNORED_FILE_SUFFIXES = [
   "-assets.ts", "-assets.js",           // our generated webview asset bundles
   ".min.js", ".min.css", ".min.ts",
   ".bundle.js", ".bundle.ts",
-  ".generated.ts", ".generated.js",
+  ".generated.ts", ".generated.js", ".generated.h", ".gen.cpp",
   ".d.ts",                               // type decls — not implementation
 ];
 
@@ -279,7 +284,7 @@ function declarationMembers(lines: string[], line: number): string {
  * interfaces, enums and structs. Line numbers and whitespace don't count, so a
  * description goes stale when the file's public shape changes, not on every edit.
  */
-export function fileMapData(content: string, ext: string, symbols: ExtractedSymbol[]): { lineCount: number; shapeHash: string; imports: string[] } {
+export function fileMapData(content: string, ext: string, symbols: ExtractedSymbol[], file?: string): { lineCount: number; shapeHash: string; imports: string[] } {
   const lines = content.split(/\r?\n/);
   // From the syntax tree when a grammar covers the file, else from the scanned symbols.
   const tree = analyzeSource(content, ext);
@@ -287,7 +292,7 @@ export function fileMapData(content: string, ext: string, symbols: ExtractedSymb
   return {
     lineCount: content.length === 0 ? 0 : lines.length,
     shapeHash: createHash("sha1").update(shape).digest("hex").slice(0, 16),
-    imports: extractImports(content, ext),
+    imports: extractImports(content, ext, file),
   };
 }
 
@@ -337,8 +342,7 @@ export function parseFile(filePath: string): ExtractedSymbol[] {
   return parseFileContent(content, path.extname(filePath).toLowerCase());
 }
 
-const JS_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
-const C_EXTS = new Set([".c", ".cc", ".cpp", ".hpp", ".h"]);
+const JS_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 
 export function parseFileContent(content: string, ext: string): ExtractedSymbol[] {
   const tree = analyzeSource(content, ext);
@@ -348,8 +352,9 @@ export function parseFileContent(content: string, ext: string): ExtractedSymbol[
 
 /** The line-scanner fallback for languages without a grammar (Ruby, C#, shell) and unusable parses. */
 export function scanSymbols(content: string, ext: string): ExtractedSymbol[] {
-  const lines = content.split(/\r?\n/);
-  
+  const source = ext === ".swift" ? withoutSwiftComments(content) : ext === ".lua" ? withoutLuaComments(content) : content;
+  const lines = source.split(/\r?\n/);
+
   const symbols: ExtractedSymbol[] = [];
   let commentBuffer: string[] = [];
   let inBlockComment = false;
@@ -368,7 +373,7 @@ export function scanSymbols(content: string, ext: string): ExtractedSymbol[] {
         commentBuffer.push(trimmed.slice(1).trim());
         continue;
       }
-    } else if (ext === ".go" || ext === ".rs" || C_EXTS.has(ext) || ext === ".cs" || ext === ".java" || JS_EXTS.has(ext)) {
+    } else if (ext === ".go" || ext === ".rs" || CPP_EXTS.has(ext) || ext === ".cs" || ext === ".java" || ext === ".swift" || JS_EXTS.has(ext)) {
       if (trimmed.startsWith("//")) {
         commentBuffer.push(trimmed.slice(2).trim());
         continue;
@@ -404,6 +409,23 @@ export function scanSymbols(content: string, ext: string): ExtractedSymbol[] {
     let kind: ExtractedSymbol["kind"] = "function";
     const signature = trimmed;
     
+    if (ext === ".swift") {
+      const declaration = trimmed.match(/^(?:(?:[\w]+|@\w+)\s+)*(class|struct|actor|enum|protocol|typealias|func)\s+([A-Za-z_]\w*)/);
+      if (declaration) {
+        matched = true;
+        name = declaration[2];
+        kind = declaration[1] === "func" ? "function" : declaration[1] === "protocol" ? "interface"
+          : declaration[1] === "enum" ? "enum" : declaration[1] === "typealias" ? "type" : declaration[1] === "struct" ? "struct" : "class";
+      }
+    }
+    if (ext === ".lua") {
+      const declaration = trimmed.match(/^(?:local\s+)?function\s+(?:[\w]+[.:])*([A-Za-z_]\w*)\s*\(/);
+      if (declaration) {
+        matched = true;
+        name = declaration[1];
+      }
+    }
+
     // TS/JS Parsing
     if (JS_EXTS.has(ext)) {
       const classMatch = trimmed.match(/(?:export\s+)?(?:default\s+)?class\s+([a-zA-Z0-9_$]+)/);
@@ -553,7 +575,7 @@ export function scanSymbols(content: string, ext: string): ExtractedSymbol[] {
     }
     
     // C++ Parsing
-    if (C_EXTS.has(ext)) {
+    if (CPP_EXTS.has(ext)) {
       const classMatch = trimmed.match(/^(?:class|struct)\s+([a-zA-Z0-9_]+)/);
       if (classMatch) {
         name = classMatch[1];
@@ -673,45 +695,95 @@ function carryAnnotations(db: Database.Database, root: string, filePath: string,
   if (fromHash && fromHash !== toHash) q.carryCodebaseAnnotationShape(db, root, toRel(root, filePath), fromHash, toHash);
 }
 
-export async function indexCodebase(db: Database.Database, rootPath: string, opts: { force?: boolean } = {}): Promise<void> {
-  const absoluteRoot = path.resolve(rootPath);
-  
-  // 1. Walk files
-  const files = await walkDir(absoluteRoot);
-  const filePathsSet = new Set(files);
-  
-  // 2. Fetch existing files in DB
-  let dbFiles = q.getCodebaseFilesByRoot(db, absoluteRoot);
-  // What each file looked like before this run, kept through `force` for carrying descriptions over.
-  const previous = new Map(dbFiles.map((f) => [f.file_path, f]));
+function gitWorktree(dir: string): string | null {
+  for (;;) {
+    if (fs.existsSync(path.join(dir, ".git"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
 
-  // force: drop all cached rows for this root so every file is re-parsed
-  // (escape hatch when the on-disk content is unchanged but the index is
-  // stale — e.g. a manual DB edit; the PARSER_VERSION bump handles the
-  // parser-upgrade case automatically).
-  if (opts.force && dbFiles.length > 0) {
-    db.transaction(() => {
-      for (const dbFile of dbFiles) q.deleteCodebaseFile(db, dbFile.id);
-    })();
-    dbFiles = [];
+async function discoverFiles(root: string): Promise<string[]> {
+  const [tracked, untracked] = await Promise.all([
+    gitSafe(["-c", "core.fsmonitor=false", "ls-files", "-z", "--stage", "--", "."], root),
+    gitSafe(["-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--exclude-standard", "--", "."], root),
+  ]);
+  if (tracked.status !== 0 || untracked.status !== 0) {
+    if (!gitWorktree(root)) return walkDir(root);
+    throw new Error("Could not list source files in the Git working tree. The previous index was kept.");
   }
 
-  const dbFilesMap = new Map(dbFiles.map(f => [f.file_path, f]));
+  const files = new Set(untracked.stdout.split("\0"));
+  const submodules = new Set<string>();
+  for (const entry of tracked.stdout.split("\0")) {
+    const tab = entry.indexOf("\t");
+    if (tab < 0) continue;
+    const relative = entry.slice(tab + 1);
+    if (entry.startsWith("160000 ")) submodules.add(relative);
+    else files.add(relative);
+  }
+  const candidates = [...files].filter((file) => SUPPORTED_EXTENSIONS.has(path.extname(file).toLowerCase())
+    && !file.split("/").some(isIgnoredDir)).map((file) => path.join(root, file));
+  for (const relative of submodules) {
+    if (relative.split("/").some(isIgnoredDir)) continue;
+    const dir = resolveWithinRoot(root, relative);
+    if (!dir) continue;
+    const stat = await fs.promises.lstat(dir).catch(() => null);
+    if (stat?.isDirectory() && fs.existsSync(path.join(dir, ".git"))) {
+      candidates.push(...await discoverFiles(dir));
+    }
+  }
+  return candidates;
+}
+
+type IndexOptions = { force?: boolean; onProgress?: (progress: CodebaseIndexProgress) => void };
+
+const indexWrites = new WeakMap<Database.Database, Promise<void>>();
+
+// Overlapping roots can share file rows and symbol relations.
+async function queueIndexWrite<T>(db: Database.Database, run: () => Promise<T>): Promise<T> {
+  const result = (indexWrites.get(db) ?? Promise.resolve()).then(run);
+  const tail = result.then(() => {}, () => {});
+  indexWrites.set(db, tail);
+  try {
+    return await result;
+  } finally {
+    if (indexWrites.get(db) === tail) indexWrites.delete(db);
+  }
+}
+
+export function indexCodebase(db: Database.Database, rootPath: string, opts: IndexOptions = {}): Promise<void> {
+  const root = path.resolve(rootPath);
+  return queueIndexWrite(db, async () => {
+    await scanCodebase(db, root, opts);
+    clearCodebaseMapCache(root);
+  });
+}
+
+async function scanCodebase(db: Database.Database, absoluteRoot: string, opts: IndexOptions): Promise<void> {
   
-  // Clean up any files that no longer exist on disk (wrapped in transaction)
+  // 1. Walk files
+  opts.onProgress?.({ phase: "discovering" });
+  const files = await discoverFiles(absoluteRoot);
+  const filePathsSet = new Set(files);
+  const realRoot = files.length > 0 ? await fs.promises.realpath(absoluteRoot) : absoluteRoot;
+  
+  // The parent overview includes nested indexes, so reconcile those paths too.
+  const dbFiles = q.getCodebaseFilesByRoot(db, absoluteRoot, true);
+  const previous = new Map(dbFiles.map((file) => [file.file_path, file]));
   db.transaction(() => {
-    for (const dbFile of dbFiles) {
-      if (!filePathsSet.has(dbFile.file_path)) {
-        q.deleteCodebaseFile(db, dbFile.id);
-      }
+    for (const file of dbFiles) {
+      if (!filePathsSet.has(file.file_path)) q.deleteCodebaseFile(db, file.id);
     }
   })();
-  
-  const parsedFileIds: string[] = [];
+
   const filesToScan: string[] = [];
   
-  const saveFileSymbolsTx = db.transaction((fileId: string, filePath: string, hash: string, symbols: ExtractedSymbol[], mapData: ReturnType<typeof fileMapData>, carryFrom: string | null) => {
-    q.upsertCodebaseFile(db, { id: fileId, rootPath: absoluteRoot, filePath, hash });
+  const saveFileSymbolsTx = db.transaction((filePath: string, hash: string, symbols: ExtractedSymbol[], mapData: ReturnType<typeof fileMapData>, carryFrom: string | null) => {
+    const { id: fileId } = q.upsertCodebaseFile(db, {
+      id: newId(), rootPath: absoluteRoot, filePath, hash,
+    });
     q.clearCodebaseFileData(db, fileId);
     for (const sym of symbols) {
       q.insertCodebaseSymbol(db, {
@@ -729,53 +801,54 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
   });
   
   // 3. Process each file on disk
-  for (const filePath of files) {
+  let nextUpdate = 0;
+  for (const [completed, filePath] of files.entries()) {
+    if (opts.onProgress && Date.now() >= nextUpdate) {
+      opts.onProgress({ phase: "indexing", completed, total: files.length });
+      nextUpdate = Date.now() + 100;
+    }
     let stat: fs.Stats;
+    let realFile: string;
     try {
       stat = await fs.promises.lstat(filePath);
-    } catch {
+      realFile = await fs.promises.realpath(filePath);
+    } catch (error) {
+      const missing = previous.get(filePath);
+      const code = (error as NodeJS.ErrnoException).code;
+      if (missing && (code === "ENOENT" || code === "ENOTDIR")) q.deleteCodebaseFile(db, missing.id);
       continue;
     }
-    if (stat.isSymbolicLink()) continue;
-    if (resolveWithinRoot(absoluteRoot, path.relative(absoluteRoot, filePath)) === null) continue;
+    // Git can list a tracked path whose working-tree parent became a symlink.
+    if (!stat.isFile() || realFile !== path.resolve(realRoot, path.relative(absoluteRoot, filePath))
+      || isGeneratedOrMinifiedSource(realFile)) {
+      const removed = previous.get(filePath);
+      if (removed) q.deleteCodebaseFile(db, removed.id);
+      continue;
+    }
     
     const hash = `${stat.size}-${stat.mtimeMs}-p${PARSER_VERSION}`;
-    const dbFile = dbFilesMap.get(filePath);
+    const dbFile = previous.get(filePath);
     
-    let fileId: string;
-    
-    if (dbFile && dbFile.hash === hash) {
-      fileId = dbFile.id;
-    } else {
-      fileId = dbFile ? dbFile.id : newId();
-      filesToScan.push(filePath);
-      
+    if (opts.force || dbFile?.hash !== hash) {
       try {
         const content = await fs.promises.readFile(filePath, "utf-8");
         const ext = path.extname(filePath).toLowerCase();
         const symbols = parseFileContent(content, ext);
-        saveFileSymbolsTx(fileId, filePath, hash, symbols, fileMapData(content, ext, symbols), parserOnlyChange(previous.get(filePath), stat));
+        saveFileSymbolsTx(filePath, hash, symbols, fileMapData(content, ext, symbols, toRel(absoluteRoot, filePath)), parserOnlyChange(previous.get(filePath), stat));
+        filesToScan.push(filePath);
       } catch (err) {
-        console.error(`[codebase-indexer] Failed to parse file ${filePath}:`, err);
+        console.error(`[codebase-indexer] Failed to index file ${filePath}:`, err);
       }
-      
-      parsedFileIds.push(fileId);
     }
-    
+
     // Yield to the event loop after every single file to guarantee Electron responsiveness
     await new Promise(resolve => setImmediate(resolve));
   }
   
+  opts.onProgress?.({ phase: "linking" });
   // 4. Resolve Relations (Call Graph)
-  const allSymbols = db.prepare(`
-    SELECT s.id, s.name, s.file_id, s.line
-    FROM codebase_symbols s
-    JOIN codebase_files f ON s.file_id = f.id
-    WHERE f.root_path = ?
-  `).all(absoluteRoot) as Array<{ id: string; name: string; file_id: string; line: number }>;
-  
-  const knownSymbolNames = new Set(allSymbols.map(s => s.name));
-  
+  const knownSymbolNames = new Set(q.getCodebaseSymbolNames(db, absoluteRoot));
+
   const saveFileRelationsTx = db.transaction((relations: Array<{ sourceId: string; targetName: string }>) => {
     for (const rel of relations) {
       q.insertCodebaseRelation(db, {
@@ -788,7 +861,7 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
   
   for (const filePath of filesToScan) {
     const dbFile = q.getCodebaseFileByPath(db, filePath);
-    if (!dbFile) continue;
+    if (dbFile?.root_path !== absoluteRoot) continue;
     
     const fileSymbols = q.getCodebaseFileSymbols(db, filePath);
     if (fileSymbols.length === 0) continue;
@@ -889,28 +962,50 @@ function extractFileRelations(
  * ignored/generated files and unsupported extensions. Returns true if the file
  * was (re)indexed.
  */
-export async function reindexFile(
-  db: Database.Database,
-  rootPath: string,
-  filePath: string,
-): Promise<boolean> {
-  const absoluteRoot = path.resolve(rootPath);
-  const absFile = path.resolve(filePath);
+export function reindexFile(db: Database.Database, rootPath: string, filePath: string): Promise<boolean> {
+  const root = path.resolve(rootPath);
+  const file = path.resolve(filePath);
+  if (resolveWithinRoot(root, file) === null) return Promise.resolve(false);
+  return queueIndexWrite(db, () => {
+    const owner = q.getCodebaseFileByPath(db, file)?.root_path ?? root;
+    return scanFile(db, owner, file);
+  });
+}
+
+async function scanFile(db: Database.Database, absoluteRoot: string, absFile: string): Promise<boolean> {
   const ext = path.extname(absFile).toLowerCase();
   if (!SUPPORTED_EXTENSIONS.has(ext)) return false;
-  if (isGeneratedOrMinifiedSource(absFile)) return false;
+
+  const relative = path.relative(absoluteRoot, absFile);
+  if (resolveWithinRoot(absoluteRoot, relative) === null) return false;
+  const existing = q.getCodebaseFileByPath(db, absFile);
+  if (existing && existing.root_path !== absoluteRoot) return false;
 
   let stat: fs.Stats;
   try {
     stat = await fs.promises.lstat(absFile);
-  } catch {
-    // File gone — drop it from the index.
-    const existing = q.getCodebaseFileByPath(db, absFile);
+    const realRoot = await fs.promises.realpath(absoluteRoot);
+    const realFile = await fs.promises.realpath(absFile);
+    if (!stat.isFile() || realFile !== path.resolve(realRoot, relative)) {
+      if (existing) q.deleteCodebaseFile(db, existing.id);
+      return false;
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (existing && (code === "ENOENT" || code === "ENOTDIR")) q.deleteCodebaseFile(db, existing.id);
+    return false;
+  }
+
+  const gitRoot = gitWorktree(path.dirname(absFile));
+  const ignoreResult = gitRoot
+    ? await gitSafe(["-c", "core.fsmonitor=false", "check-ignore", "-q", "--", `./${toRel(gitRoot, absFile)}`], gitRoot)
+    : null;
+  if (ignoreResult && ignoreResult.status !== 0 && ignoreResult.status !== 1) return false;
+  const ignored = relative.split(path.sep).some(isIgnoredDir) || ignoreResult?.status === 0;
+  if (ignored || isGeneratedOrMinifiedSource(absFile)) {
     if (existing) q.deleteCodebaseFile(db, existing.id);
     return false;
   }
-  if (stat.isSymbolicLink()) return false;
-  if (resolveWithinRoot(absoluteRoot, path.relative(absoluteRoot, absFile)) === null) return false;
 
   let content: string;
   try {
@@ -920,14 +1015,12 @@ export async function reindexFile(
   }
 
   const symbols = parseFileContent(content, ext);
-  const existing = q.getCodebaseFileByPath(db, absFile);
-  const fileId = existing?.id ?? newId();
   const hash = `${stat.size}-${stat.mtimeMs}-p${PARSER_VERSION}`;
-  const mapData = fileMapData(content, ext, symbols);
+  const mapData = fileMapData(content, ext, symbols, toRel(absoluteRoot, absFile));
   const carryFrom = existing?.root_path === absoluteRoot ? parserOnlyChange(existing, stat) : null;
 
   db.transaction(() => {
-    q.upsertCodebaseFile(db, { id: fileId, rootPath: absoluteRoot, filePath: absFile, hash });
+    const { id: fileId } = q.upsertCodebaseFile(db, { id: newId(), rootPath: absoluteRoot, filePath: absFile, hash });
     q.clearCodebaseFileData(db, fileId); // clears this file's symbols (+ cascades its relations)
     for (const sym of symbols) {
       q.insertCodebaseSymbol(db, {

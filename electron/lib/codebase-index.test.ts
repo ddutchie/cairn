@@ -6,7 +6,8 @@ import BetterSqlite3 from "better-sqlite3";
 import type Database from "better-sqlite3";
 import { applySchema } from "../db/schema";
 import * as q from "../db/queries";
-import { indexCodebase, parseFile, walkDir, isIgnoredDir, isGeneratedOrMinifiedSource } from "./codebase-index";
+import { git } from "./git-exec";
+import { indexCodebase, reindexFile, scanSymbols, parseFile, walkDir, isIgnoredDir, isGeneratedOrMinifiedSource } from "./codebase-index";
 
 let tmpDir: string;
 let db: Database.Database;
@@ -22,6 +23,16 @@ afterEach(() => {
 });
 
 describe("Codebase Semantic Indexer", () => {
+  it("finds fallback TypeScript declarations and skips nested Swift and Lua comments", () => {
+    for (const ext of [".mts", ".cts"]) {
+      expect(scanSymbols("export function bootstrap() {}", ext).map((symbol) => symbol.name)).toEqual(["bootstrap"]);
+    }
+    expect(scanSymbols("/* outer /* inner */\nstruct Hidden {}\n*/\nstruct Visible {}", ".swift")
+      .map((symbol) => [symbol.name, symbol.line])).toEqual([["Visible", 4]]);
+    expect(scanSymbols("--[=[ comment\nlocal function hidden() end\n]=]\nlocal function visible() end", ".lua")
+      .map((symbol) => [symbol.name, symbol.line])).toEqual([["visible", 4]]);
+  });
+
   describe("Directory Walker", () => {
     it("recursively finds files with supported extensions and ignores ignored directories", async () => {
       // Create subdirectories
@@ -361,6 +372,93 @@ def format_username(user):
   });
 
   describe("Call Graph / Relation Building & Incremental Sync", () => {
+    it("keeps the nested file identity and removes ignored descendants from the parent index", async () => {
+      await git(["init", "-q"], tmpDir);
+      const nested = path.join(tmpDir, "mobile");
+      fs.mkdirSync(nested);
+      const source = path.join(nested, "screen.ts");
+      fs.writeFileSync(source, "export function screen() {}");
+      await indexCodebase(db, nested);
+      const id = q.getCodebaseFileByPath(db, source)?.id;
+      expect(id).toBeDefined();
+
+      await indexCodebase(db, tmpDir);
+      expect(q.getCodebaseFileByPath(db, source)).toMatchObject({ id, root_path: nested });
+      expect(q.getCodebaseMapRows(db, tmpDir).files.map((file) => file.id)).toContain(id);
+      expect(q.getCodebaseFileSymbols(db, source).map((symbol) => symbol.name)).toEqual(["screen"]);
+      fs.writeFileSync(source, "export function updatedScreen() {}");
+      expect(await reindexFile(db, tmpDir, source)).toBe(true);
+      expect(q.getCodebaseFileByPath(db, source)).toMatchObject({ id, root_path: nested });
+      expect(q.getCodebaseFileSymbols(db, source).map((symbol) => symbol.name)).toEqual(["updatedScreen"]);
+
+      fs.writeFileSync(path.join(tmpDir, ".gitignore"), "/mobile/\n");
+      await indexCodebase(db, tmpDir);
+      expect(q.getCodebaseFileByPath(db, source)).toBeUndefined();
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+    });
+
+    it("indexes initialized Git submodules and respects their ignore rules", async () => {
+      await git(["init", "-q"], tmpDir);
+      const submodule = path.join(tmpDir, "deps", "local");
+      fs.mkdirSync(submodule, { recursive: true });
+      await git(["init", "-q"], submodule);
+      fs.writeFileSync(path.join(submodule, "module.ts"), "export const moduleValue = 1;");
+      fs.writeFileSync(path.join(submodule, ".gitignore"), "ignored.ts\n");
+      fs.writeFileSync(path.join(submodule, "ignored.ts"), "export const ignored = 1;");
+      await git(["add", "module.ts"], submodule);
+      await git(["-c", "user.name=Cairn Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture"], submodule);
+      const head = await git(["rev-parse", "HEAD"], submodule);
+      await git(["update-index", "--add", "--cacheinfo", `160000,${head},deps/local`], tmpDir);
+
+      await indexCodebase(db, tmpDir);
+      expect(q.getCodebaseFilesByRoot(db, tmpDir).map((file) => file.file_path)).toEqual([path.join(submodule, "module.ts")]);
+      await indexCodebase(db, tmpDir);
+      expect(await reindexFile(db, tmpDir, path.join(submodule, "ignored.ts"))).toBe(false);
+      expect(q.getCodebaseFilesByRoot(db, tmpDir)).toHaveLength(1);
+    });
+
+    it("keeps the previous index when Git cannot enumerate the checkout", async () => {
+      await git(["init", "-q"], tmpDir);
+      const source = path.join(tmpDir, "source.ts");
+      fs.writeFileSync(source, "export const value = 1;");
+      await git(["add", "source.ts"], tmpDir);
+      await indexCodebase(db, tmpDir);
+      fs.writeFileSync(path.join(tmpDir, ".git", "index"), "invalid");
+      await expect(indexCodebase(db, tmpDir)).rejects.toThrow("The previous index was kept");
+      expect(q.getCodebaseFileByPath(db, source)).toBeDefined();
+    });
+
+    it("removes a file when it becomes generated during single-file reindex", async () => {
+      const source = path.join(tmpDir, "source.ts");
+      fs.writeFileSync(source, "export const value = 1;");
+      await indexCodebase(db, tmpDir);
+      fs.writeFileSync(source, "// @generated\nexport const value = 2;");
+      expect(await reindexFile(db, tmpDir, source)).toBe(false);
+      expect(q.getCodebaseFileByPath(db, source)).toBeUndefined();
+    });
+
+    it("prunes newly ignored files and keeps tracked and non-ignored local code", async () => {
+      await git(["init", "-q"], tmpDir);
+      const tracked = path.join(tmpDir, "tracked.ts");
+      const local = path.join(tmpDir, "local.ts");
+      const scratch = path.join(tmpDir, "scratch", "experiment.ts");
+      fs.mkdirSync(path.dirname(scratch));
+      for (const file of [tracked, local, scratch]) fs.writeFileSync(file, "export const sample = 1;");
+      await git(["add", "tracked.ts"], tmpDir);
+      await indexCodebase(db, tmpDir);
+      expect(q.getCodebaseFilesByRoot(db, tmpDir)).toHaveLength(3);
+
+      fs.writeFileSync(path.join(tmpDir, ".gitignore"), "/scratch/\n/tracked.ts\n");
+      const phases: string[] = [];
+      await indexCodebase(db, tmpDir, { onProgress: (progress) => phases.push(progress.phase) });
+      expect(phases[0]).toBe("discovering");
+      expect(phases).toContain("indexing");
+      expect(phases.at(-1)).toBe("linking");
+      expect(q.getCodebaseFilesByRoot(db, tmpDir).map((file) => file.file_path).sort()).toEqual([local, tracked]);
+      expect(await reindexFile(db, tmpDir, scratch)).toBe(false);
+      expect(await reindexFile(db, tmpDir, tracked)).toBe(true);
+    });
+
     it("populates files, symbols, relations, and performs incremental scanning", async () => {
       fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
       const mainFile = path.join(tmpDir, "src", "main.ts");
