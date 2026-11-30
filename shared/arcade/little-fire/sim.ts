@@ -1503,6 +1503,8 @@ export class LittleFireSim {
     // hashes seeded by this workspace's `seed`, not the world RNG.
     this.decor = placeDecor(this, WORLD_R);
     this.decorBlockers = this.decor.filter((d) => decorRadius(d) > 0);
+    this.caveEntrances = [];
+    this.placeCaveEntrances();
     // Place the nomadic zero-upkeep rim peddler in a deep outer quadrant.
     this.relocateRimNomad();
   }
@@ -1801,7 +1803,6 @@ export class LittleFireSim {
     this.prevNomadQuad = -1;
 
     this.buildWorld();
-    this.placeCaveEntrances();
     this.discoverCave(false);
 
     const maxHp = cls === "melee" ? 120 : 100;
@@ -4926,7 +4927,26 @@ export class LittleFireSim {
       if (tr.respawnTimer > 0) continue;
       if (Math.hypot(x - tr.x, y - tr.y) < 7.5) return false;
     }
+    if (this.isCaveEntranceBlocked(x, y)) return false;
     return true;
+  }
+
+  /**
+   * Overworld cave entrance arch collider: blocks the two stone pillars and the
+   * dark cave hollow / back wall while leaving the front threshold (entrance.x, entrance.y)
+   * walkable so the hero can step right into the portal mouth.
+   */
+  isCaveEntranceBlocked(x: number, y: number): boolean {
+    for (const entrance of this.caveEntrances) {
+      const dx = Math.abs(x - entrance.x);
+      const dy = y - entrance.y;
+      if (dx > 38 || Math.abs(dy) > 30) continue;
+      // Left and right stone arch jambs (±22, radius 13)
+      if (Math.hypot(dx - 22, dy) < 13) return true;
+      // Rear rock wall / sealed cave hollow behind the threshold
+      if (dy > 2.5 && dy < 22 && dx < 24) return true;
+    }
+    return false;
   }
 
   private stepTreesAndDrops(): void {
@@ -5205,6 +5225,7 @@ export class LittleFireSim {
                 : 9.5 * r.scale;
       if (Math.hypot(x - r.x, y - r.y) < rad) return true;
     }
+    if (this.isCaveEntranceBlocked(x, y)) return true;
     return false;
   }
 

@@ -609,6 +609,24 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       spot(r.x, r.y, gz(r.x, r.y), rad, "#ff4d6d");
     }
     for (const d of s.decorBlockers) spot(d.x, d.y, gz(d.x, d.y), decorRadius(d), "#c8a24a");
+    for (const entrance of s.caveEntrances) {
+      if (Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) > 300) continue;
+      for (const side of [-1, 1]) {
+        const px = entrance.x + side * 22;
+        spot(px, entrance.y, gz(px, entrance.y), 13, "#7fc4ff");
+      }
+      const z = gz(entrance.x, entrance.y + 12);
+      const corners = [
+        pt(entrance.x - 24, entrance.y + 2.5, z),
+        pt(entrance.x + 24, entrance.y + 2.5, z),
+        pt(entrance.x + 24, entrance.y + 22, z),
+        pt(entrance.x - 24, entrance.y + 22, z),
+      ];
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i], b = corners[(i + 1) % 4];
+        if (a && b) this.line(a.x, a.y, b.x, b.y, "#7fc4ff");
+      }
+    }
     // Tree trunks (brown = regrowing stump, still walkable).
     for (const tr of s.trees) {
       const p = pt(tr.x, tr.y, gz(tr.x, tr.y));

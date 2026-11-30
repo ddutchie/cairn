@@ -383,7 +383,12 @@ describe("Cavern expedition", () => {
       const mouth = sim.caveEntrance!;
       opened.add(mouth);
       expect(mouths).toContain(mouth);
+      expect(sim.canWalkTo(mouth.x, mouth.y)).toBe(true);
       expect(sim.canWalkTo(mouth.x, mouth.y - 24)).toBe(true);
+      // Both rock jambs and the rear wall behind the mouth are solid.
+      expect(sim.canWalkTo(mouth.x - 22, mouth.y)).toBe(false);
+      expect(sim.canWalkTo(mouth.x + 22, mouth.y)).toBe(false);
+      expect(sim.canWalkTo(mouth.x, mouth.y + 10)).toBe(false);
       Object.assign(sim.hero, mouths.find(entrance => entrance !== mouth));
       expect(sim.canEnterCave).toBe(false);
       dawn(sim);
