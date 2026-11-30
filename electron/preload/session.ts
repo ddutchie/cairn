@@ -1,8 +1,6 @@
 /** Cairn native agent sessions (chat + coding). */
 
-import { invokeContract, onIpcEvent, sendContract } from "./ipc";
-import type { SessionEventEnvelope } from "../../shared/agent/session-event";
-import type { SessionProjection } from "../../shared/agent/session-projection";
+import { invokeContract, sendContract, shareIpcEvent } from "./ipc";
 import type { CodingSessionCreateInput } from "../../shared/agent/session-wire";
 
 export const sessionApi = {
@@ -11,7 +9,7 @@ export const sessionApi = {
     /** Send a prompt to an existing or new session. Fire-and-forget. */
     prompt: (req: unknown) => sendContract("session:prompt", req),
     /** Canonical raw engine session/event stream shared by Chat and Coding. */
-    onEvent: (cb: (e: SessionEventEnvelope) => void) => onIpcEvent("session:event", cb),
+    onEvent: shareIpcEvent("session:event"),
     /** Reasoning-provenance snapshot for the agent panel's Context Ring badge */
     contextRing: (sessionId: string) => invokeContract("session:context-ring", { sessionId }),
     isRunning: (sessionId: string) => invokeContract("session:is-running", { sessionId }),
@@ -28,7 +26,7 @@ export const sessionApi = {
     /** Trigger immediate LLM-based compaction on demand (/compact command). */
     compactNow: (req: unknown) => sendContract("session:compact-now", req),
 
-    onProjection: (cb: (projection: SessionProjection) => void) => onIpcEvent("session:projection", cb),
+    onProjection: shareIpcEvent("session:projection"),
     /** Latest folded session title (chat-only). Null before first eligible title. */
     title: (threadId: string) => invokeContract("session:title", { threadId }),
     /** Pin a manual title (kind:'user' — stops auto-titling). Chat-only. */

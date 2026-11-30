@@ -27,6 +27,28 @@ export function onIpcEvent<E extends IpcEventChannel>(channel: E, cb: (payload: 
   return () => { ipcRenderer.off(channel, handler); };
 }
 
+/** Give a high-fanout channel one Electron listener per renderer. */
+export function shareIpcEvent<E extends IpcEventChannel>(channel: E) {
+  type Callback = (payload: IpcEvents[E]) => void;
+  const subscribers = new Set<Callback>();
+  let disconnect: (() => void) | undefined;
+
+  return (callback: Callback): (() => void) => {
+    // Each registration owns its cleanup, even when a callback is reused.
+    const subscriber: Callback = (payload) => callback(payload);
+    subscribers.add(subscriber);
+    disconnect ??= onIpcEvent(channel, (payload) => {
+      for (const notify of [...subscribers]) notify(payload);
+    });
+
+    return () => {
+      if (!subscribers.delete(subscriber) || subscribers.size > 0) return;
+      disconnect?.();
+      disconnect = undefined;
+    };
+  };
+}
+
 /** Fire-and-forget message to a main-process `registerIpcOn` listener. */
 export function sendContract<S extends IpcSendChannel>(channel: S, ...args: IpcSendArgs<S>): void {
   ipcRenderer.send(channel, ...args);

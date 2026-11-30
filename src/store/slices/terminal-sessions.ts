@@ -214,10 +214,17 @@ export const createTerminalSessionsSlice: StateCreator<CairnStore, [], [], Termi
   sessionLoad: { status: "idle" },
 
   addTerminalSession(session) {
-    set((s) => ({
-      terminalSessions: [...s.terminalSessions, session],
-      activeSessionId: session.sessionId,
-    }));
+    set((s) => {
+      // Startup restore and an explicit resume can finish for the same session.
+      // Keep the mounted session and any turn state it has collected.
+      if (s.terminalSessions.some((entry) => entry.sessionId === session.sessionId)) {
+        return s.activeSessionId === session.sessionId ? s : { activeSessionId: session.sessionId };
+      }
+      return {
+        terminalSessions: [...s.terminalSessions, session],
+        activeSessionId: session.sessionId,
+      };
+    });
   },
 
   removeTerminalSession(sessionId) {
