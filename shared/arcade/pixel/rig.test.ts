@@ -140,4 +140,3 @@ describe("baked buildRig, drawRig world tilt, boarderPose and creaturePose", () 
     expect(strike.parts[5].pitch).toBeGreaterThan(0.3);
   });
 });
-

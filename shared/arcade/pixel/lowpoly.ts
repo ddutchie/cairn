@@ -340,4 +340,3 @@ export function bannerMesh(col: string, emblem = "#f2e4c4"): Mesh3D {
   bannerCache.set(key, m);
   return m;
 }
-
