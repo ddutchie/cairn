@@ -143,6 +143,36 @@ describe("LittleFireSim", () => {
     expect(sim.ambience.night).toBe(0);
   });
 
+  it("gives Little Fire its own deaths, hits, warnings and stingers", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.enemies = [];
+    sim.setPhase("night");
+    expect(sim.events).toContain("sting-night");
+    // A heartbeat under 30% health.
+    sim.events.length = 0;
+    sim.hero.hp = Math.floor(sim.hero.maxHp * 0.2);
+    for (let i = 0; i < 80; i++) sim.step();
+    expect(sim.events).toContain("heartbeat");
+    // The campfire sputters when it runs low.
+    sim.hero.hp = sim.hero.maxHp;
+    sim.hero.x = sim.fire.x + 10;
+    sim.hero.y = sim.fire.y;
+    sim.fire.fuel = sim.fire.maxFuel * 0.1;
+    const cues: string[] = [];
+    for (let i = 0; i < 300; i++) {
+      sim.step();
+      cues.push(...sim.soundCues.map(cue => cue.event));
+      sim.soundCues.length = 0;
+    }
+    expect(cues).toContain("fire-sputter");
+    // UI toggles click, and nothing in Little Fire falls back on the shared "log" or "kill" names.
+    sim.events.length = 0;
+    sim.setKey("KeyM", true);
+    expect(sim.events).toContain("panel");
+    expect(sim.events).not.toContain("log");
+  });
+
   it("schedules distant calls around the hero", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     sim.startGame("range");

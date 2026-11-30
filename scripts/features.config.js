@@ -305,6 +305,19 @@ const FEATURES = [
       "Cave crawlers: climb the cliffs underground, alongside a pale cavern breed of every foe.",
     ],
   },
+  {
+    id: "v3.3.0-little-fire-soundscape",
+    version: "v3.3.0",
+    title: "A Little Fire you can hear",
+    category: "Arcade",
+    description: "A new sound engine for the arcade, and a full soundscape for A Little Fire: rooms that echo, a living world and cues for every big moment.",
+    highlights: [
+      "Rooms: open air, ruins, caves, crypt halls and the boss chamber each have their own reverb.",
+      "World: river, rain, crickets, birds, owls, thunder, and falling stones underground.",
+      "Cues: dusk, nightfall, war drums, the boss and dawn; a heartbeat at low health and a sputtering fire.",
+      "Volumes: separate Effects and Background volume in Visual effects.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };

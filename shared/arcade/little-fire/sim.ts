@@ -116,6 +116,19 @@ export interface RimNomad {
   sayTimer: number;
   sayDuration: number;
 }
+/** Each kind of foe falls with its own sound. */
+function foeDeathCue(e: { kind: FoeKind; isBoss?: boolean }): LittleFireCue["event"] {
+  if (e.isBoss || e.kind === "titan") return "foe-death-titan";
+  switch (e.kind) {
+    case "bat": return "foe-death-bat";
+    case "stalker": return "foe-death-stalker";
+    case "spitter": return "foe-death-spitter";
+    case "shaman": return "foe-death-shaman";
+    case "brute": return "foe-death-brute";
+    default: return "foe-death-small";
+  }
+}
+
 export type LittleFireEvent =
   | "start"
   | "select"
@@ -125,10 +138,20 @@ export type LittleFireEvent =
   | "feed"
   | "upgrade"
   | `fire-${"blade" | "bow" | "forge" | "magic" | "impact"}`
+  | `hit-${"bow" | "blade" | "magic"}`
   | "kill"
+  | "foe-fell"
   | "hurt"
+  | "hero-hurt"
+  | "heartbeat"
   | "wave"
   | "phase"
+  | `sting-${"dawn" | "dusk" | "night" | "wave" | "cleared" | "boss" | "cave"}`
+  | "wood-pickup"
+  | "ember-reclaim"
+  | "trade"
+  | "boon"
+  | "panel"
   | "log"
   | "clear"
   | "win"
@@ -629,6 +652,8 @@ export class LittleFireSim {
   /** Scorched-earth decals (arcane kills), fading over ~a day. Render-only TTL. */
   scorches: ScorchDecal[] = [];
   private bossSpawnedTonight = false;
+  /** The night's last raider has fallen: the "cleared" sting has played. */
+  private waveClearedTonight = false;
 
   private terrainSalt = 3;
   private terrainOffX = 900;
@@ -1580,7 +1605,7 @@ export class LittleFireSim {
   setPhase(p: DayPhase): void {
     this.phase = p;
     this.cycleTick = p === "day" ? 0 : p === "dusk" ? Math.floor(CYCLE_FRAMES * (DUSK_FRAC + NIGHT_FRAC) / 2) : Math.floor(CYCLE_FRAMES * (NIGHT_FRAC + 0.94) / 2);
-    this.events.push("phase");
+    this.events.push(p === "night" ? "sting-night" : p === "dusk" ? "sting-dusk" : "sting-dawn");
   }
 
   /** Cycle day -> dusk -> night for inspection. */
@@ -1633,7 +1658,7 @@ export class LittleFireSim {
       this.moveTarget = null;
       this.cancel();
     }
-    this.events.push("log");
+    this.events.push("panel");
   }
 
   private onSheetDown(x: number, y: number): void {
@@ -2114,7 +2139,7 @@ export class LittleFireSim {
     const p = this.penguins.find((q) => q.id === this.cozyPenguinId);
     if (p) p.hopTimer = 14;
     this.cozyPenguinId = null;
-    this.events.push("log");
+    this.events.push("panel");
     return true;
   }
 
@@ -2232,7 +2257,7 @@ export class LittleFireSim {
     this.edgeEvent = null;
     this.edgeEventsClaimed++;
     this.addScore(180);
-    this.events.push("upgrade");
+    this.events.push("boon");
 
     const roleMap: Record<EdgeEventKind, NpcRole> = {
       meteor: "smith",
@@ -2385,7 +2410,7 @@ export class LittleFireSim {
     this.hero.wood -= nomad.offerCost;
     nomad.tradedToday = true;
     this.tradesMade++;
-    this.events.push("upgrade");
+    this.events.push("trade");
 
     if (nomad.offerKind === "stoke-all") {
       for (const n of this.npcs) {
@@ -2483,7 +2508,7 @@ export class LittleFireSim {
     this.keys.clear();
     this.moveTarget = null;
     this.cancel();
-    this.events.push("log");
+    this.events.push("panel");
   }
 
   private setNpcSay(npc: WandererCamp, text: string, minFrames = 180): void {
@@ -2525,7 +2550,7 @@ export class LittleFireSim {
     npc.stackFuel = npc.stackMax;
     this.tradesMade++;
     this.addScore(80 * npc.level);
-    this.events.push("upgrade");
+    this.events.push("trade");
     this.syncUpgradeStats();
 
     let reward: string;
@@ -2937,7 +2962,7 @@ export class LittleFireSim {
       }
     }
 
-    this.events.push("fire-impact");
+    this.events.push(!fromHero ? "fire-impact" : this.heroClass === "magic" ? "hit-magic" : this.heroClass === "melee" ? "hit-blade" : "hit-bow");
     this.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
     // Phase 2 Enrage at <=50% HP
@@ -2985,7 +3010,8 @@ export class LittleFireSim {
       const pts = e.kind === "titan" ? 350 : e.kind === "brute" ? 120 : e.kind === "shaman" ? 90
         : e.kind === "stalker" || e.kind === "spitter" ? 70 : e.kind === "crawler" ? 65 : e.kind === "bat" ? 55 : 40;
       this.addScore(pts);
-      this.events.push("kill");
+      this.events.push("foe-fell");
+      this.soundAt(foeDeathCue(e), e);
       if (e.kind === "titan" && !this.cave) {
         const forged = this.unlockForgedWeapon();
         this.banner(forged ? "TITAN SLAIN · WEAPON UNLOCKED IN HERO" : "CINDER TITAN SLAIN! (+350)", "#ffb347");
@@ -3195,7 +3221,7 @@ export class LittleFireSim {
       enraged: false,
     };
     this.enemies.push(boss);
-    this.events.push("wave");
+    this.events.push("sting-boss");
     if (!this.calm) this.shake = Math.max(this.shake, 3.5);
     this.banner(
       task?.title ? `BOSS: CINDER TITAN · ${task.title.slice(0, 18).toUpperCase()}` : "BOSS: CINDER TITAN APPROACHES!",
@@ -3309,13 +3335,13 @@ export class LittleFireSim {
     if (inRect(mb, x, y)) {
       this.showMap = !this.showMap;
       if (this.showMap) this.showSheet = false;
-      this.events.push("log");
+      this.events.push("panel");
       return;
     }
     if (this.showMap || this.showSheet) {
       this.showMap = false;
       this.showSheet = false;
-      this.events.push("log");
+      this.events.push("panel");
       return;
     }
 
@@ -3323,7 +3349,7 @@ export class LittleFireSim {
     const pr = this.phaseRect();
     if (x >= pr.x && x <= pr.x + pr.w && y >= pr.y && y <= pr.y + pr.h) {
       this.frozen = !this.frozen;
-      this.events.push("log");
+      this.events.push("panel");
       return;
     }
     const cb = this.cycleBarRect();
@@ -3461,7 +3487,7 @@ export class LittleFireSim {
     // Collision overlay toggle works in every state (D strafes, so this lives on Backquote).
     if (isDown && code === "Backquote") {
       this.keyboardColliders = !this.keyboardColliders;
-      this.events.push("log");
+      this.events.push("panel");
       return true;
     }
     if (this.state === "title") {
@@ -3560,7 +3586,7 @@ export class LittleFireSim {
     if (isDown && (code === "KeyM" || code === "Tab")) {
       this.showMap = !this.showMap;
       if (this.showMap) this.showSheet = false;
-      this.events.push("log");
+      this.events.push("panel");
       return true;
     }
     if (isDown && code === "KeyC") {
@@ -3569,7 +3595,7 @@ export class LittleFireSim {
     }
     if (isDown && code === "KeyP") {
       this.frozen = !this.frozen;
-      this.events.push("log");
+      this.events.push("panel");
       return true;
     }
     if (isDown && code === "KeyN") {
@@ -3579,7 +3605,7 @@ export class LittleFireSim {
     if (isDown && code === "Escape" && (this.showMap || this.showSheet)) {
       this.showMap = false;
       this.showSheet = false;
-      this.events.push("log");
+      this.events.push("panel");
       return true;
     }
     if (this.showSheet && this.sheetTab === "equipment" && isDown) {
@@ -3598,7 +3624,7 @@ export class LittleFireSim {
       if (isDown && (code === "Space" || code === "Enter")) {
         this.showMap = false;
         this.showSheet = false;
-        this.events.push("log");
+        this.events.push("panel");
         return true;
       }
       return false;
@@ -3705,6 +3731,7 @@ export class LittleFireSim {
       this.stepCaveDrips();
       this.stepEnemyCall();
       this.stepSoundscape();
+      this.stepWarnings();
       this.stepParticles();
       if (this.enemies.length === 0) this.cave.cleared = true;
       if (this.caveChestOpen) this.soundCaveChest();
@@ -3730,6 +3757,7 @@ export class LittleFireSim {
     this.stepEnemies();
     this.stepEnemyCall();
     this.stepSoundscape();
+    this.stepWarnings();
     this.stepParticles();
   }
 
@@ -3849,6 +3877,7 @@ export class LittleFireSim {
     this.moveTarget = null;
     this.keys.clear();
     this.startCaveEncounter();
+    this.events.push("sting-cave");
     return true;
   }
 
@@ -3860,7 +3889,7 @@ export class LittleFireSim {
     this.moveTarget = null;
     this.keys.clear();
     this.cancel();
-    this.events.push("log");
+    this.events.push("panel");
   }
 
   /**
@@ -3980,7 +4009,7 @@ export class LittleFireSim {
     this.caveReward = reward;
     this.syncUpgradeStats();
     this.leaveCave();
-    this.events.push("upgrade");
+    this.events.push("boon");
     this.banner(`FOUND ${reward.name.toUpperCase()}`, "#ffd58c");
     return true;
   }
@@ -4013,7 +4042,7 @@ export class LittleFireSim {
 
     if (nextPhase !== this.phase) {
       this.phase = nextPhase;
-      this.events.push("phase");
+      this.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
       if (nextPhase === "dusk") {
         this.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
@@ -4025,7 +4054,7 @@ export class LittleFireSim {
         }
         this.waveBudget = raidersForNight(this.day);
         this.spawnTimer = 25;
-        this.events.push("wave");
+        this.waveClearedTonight = false;
         this.banner(this.day === CINDER_TRIAL_NIGHT ? "NIGHT 10 · THE CINDER TRIAL" : `NIGHT ${this.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
       }
     }
@@ -4100,6 +4129,7 @@ export class LittleFireSim {
           const rolled = this.day <= 2 ? 1 + Number(this.rand() < 0.45) : 2 + Number(this.day >= 6 && this.rand() < 0.42);
           const pack = Math.min(this.waveBudget, rolled, capacity);
           const bearing = this.rand() * Math.PI * 2;
+          if (this.waveBudget === raidersForNight(this.day)) this.events.push("sting-wave");
           for (let k = 0; k < pack; k++) this.spawnWaveEnemy(undefined, bearing);
           this.waveBudget -= pack;
           this.spawnTimer = Math.max(111, 168 - this.day * 5);
@@ -4111,6 +4141,11 @@ export class LittleFireSim {
           }
         }
       }
+    }
+
+    if (this.phase === "night" && this.waveBudget <= 0 && !this.waveClearedTonight && !this.enemies.some(e => e.hp > 0)) {
+      this.waveClearedTonight = true;
+      this.events.push("sting-cleared");
     }
 
     if (this.cycleTick >= CYCLE_FRAMES) {
@@ -4153,13 +4188,13 @@ export class LittleFireSim {
         this.banner("TEN NIGHTS · THE CINDER TRIAL IS OVER! (+1000)", "#ffe49e");
         this.addScore(1000);
       } else if (this.nightsSurvived === 1) {
-        this.events.push("clear");
+        this.events.push("sting-dawn");
         this.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
       } else if (this.heroLevel !== oldLevel) {
-        this.events.push("clear");
+        this.events.push("sting-dawn");
         this.banner(`DAWN · HERO LEVEL ${this.heroLevel}`, "#ffe49e");
       } else {
-        this.events.push("clear");
+        this.events.push("sting-dawn");
         const wNote =
           this.weather === "squall"
             ? " · RAIN SQUALL (+BURN)"
@@ -4703,7 +4738,7 @@ export class LittleFireSim {
             p.hopTimer = 22;
             this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 3);
             this.addScore(25);
-            this.events.push("pickup");
+            this.events.push("ember-reclaim");
             this.pops.push({ text: "NOOT! +3 FIRE", color: "#fff2a0", x: p.x, y: p.y, z: p.z + 20, life: 50 });
             this.spawnBurst(p.x, p.y, p.z + 10, "#fff2a0", 8);
           } else if (!this.calm && (this.t & 7) === 0) {
@@ -4928,7 +4963,7 @@ export class LittleFireSim {
         if (dist < 15) {
           this.hero.wood++;
           this.addScore(10);
-          this.events.push("pickup");
+          this.events.push("wood-pickup");
           this.drops.splice(i, 1);
         }
       }
@@ -4980,7 +5015,7 @@ export class LittleFireSim {
     const taken = this.damageToHero(damage.hero, 1);
     hero.hp = Math.max(0, hero.hp - taken);
     hero.hurtTimer = 18;
-    this.events.push("hurt");
+    this.events.push("hero-hurt");
     if (!this.calm) this.shake = Math.max(this.shake, trap.kind === "boulder" ? 5 : 2.5);
     this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: hero.x, y: hero.y, z: hero.z + 22, life: 45 });
     if (hero.hp <= 0) {
@@ -5039,6 +5074,28 @@ export class LittleFireSim {
     });
   }
 
+  private nextHeartbeatAt = 0;
+  private nextSputterAt = 0;
+
+  /**
+   * Warnings you hear before you see: a heartbeat under 30% health that
+   * quickens as it falls, and the campfire sputtering when it runs low.
+   */
+  private stepWarnings(): void {
+    if (this.state !== "play" || this.cozyMode) return;
+    const hero = this.hero;
+    const health = hero.hp / hero.maxHp;
+    if (hero.hp > 0 && health < 0.3 && this.animT >= this.nextHeartbeatAt) {
+      this.events.push("heartbeat");
+      this.nextHeartbeatAt = this.animT + Math.round(40 + 100 * health);
+    }
+    const fire = this.fire;
+    if (!this.cave && fire.lit && fire.fuel > 0 && fire.fuel < fire.maxFuel * 0.2 && this.animT >= this.nextSputterAt) {
+      this.soundAt("fire-sputter", fire);
+      this.nextSputterAt = this.animT + 150 + Math.round(this.soundRand() * 110);
+    }
+  }
+
   private stepSound(): void {
     const h = this.hero;
     const cave = this.cave;
@@ -5051,7 +5108,10 @@ export class LittleFireSim {
     } else if (this.bridgeDeckAt(h.x, h.y).onBridge) {
       this.soundAt("step-wood", h);
     } else {
-      this.soundAt(this.isWater(h.x, h.y) ? "step-water" : this.zoneAt(h.x, h.y) === "ruins" ? "step-stone" : "step-dirt", h);
+      const zone = this.zoneAt(h.x, h.y);
+      this.soundAt(this.isWater(h.x, h.y) ? "step-water" : this.snowDepthAt(h.x, h.y) > 0.35 ? "step-snow"
+        : zone === "ruins" ? "step-stone" : zone === "crags" ? "step-gravel"
+        : zone === "woods" || zone === "hollow" ? "step-grass" : "step-dirt", h);
     }
   }
 
@@ -5151,6 +5211,7 @@ export class LittleFireSim {
   private knockHeroDown(x: number, y: number): void {
     const hero = this.hero;
     if (hero.knockGrace > 0) return;
+    this.soundAt("body-fall", hero);
     const distance = Math.hypot(hero.x - x, hero.y - y);
     const dx = distance > 0.1 ? (hero.x - x) / distance : 0;
     const dy = distance > 0.1 ? (hero.y - y) / distance : -1;
@@ -5196,7 +5257,7 @@ export class LittleFireSim {
         const damage = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1);
         this.hero.hp = Math.max(0, this.hero.hp - damage);
         this.hero.hurtTimer = 18;
-        this.events.push("hurt");
+        this.events.push("hero-hurt");
         this.pops.push({ text: `-${damage} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: 20, life: 45 });
         if (this.hero.hp <= 0) {
           this.endRun("FALLEN IN THE CAVERN", "hero");
@@ -5401,7 +5462,7 @@ export class LittleFireSim {
             const taken = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.75 : 1);
             this.hero.hp = Math.max(0, this.hero.hp - taken);
             this.hero.hurtTimer = 14;
-            this.events.push("hurt");
+            this.events.push("hero-hurt");
             if (!this.calm) this.shake = Math.max(this.shake, 2.0);
             this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: this.hero.z + 22, life: 40 });
             if (this.hero.hp <= 0) {
@@ -5416,7 +5477,7 @@ export class LittleFireSim {
             e.swoopTimer = 36;
             const fireDamage = this.damageToFire(e.damage * 0.8);
             this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
-            this.events.push("hurt");
+            this.events.push("hero-hurt");
             if (!this.calm) this.shake = Math.max(this.shake, 2.2);
             this.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
             if (this.fire.fuel <= 0) {
@@ -5483,7 +5544,7 @@ export class LittleFireSim {
               const slamDmg = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1.1);
               this.hero.hp = Math.max(0, this.hero.hp - slamDmg);
               this.hero.hurtTimer = 18;
-              this.events.push("hurt");
+              this.events.push("hero-hurt");
               this.pops.push({
                 text: `-${slamDmg} HP`,
                 color: "#ff4d6d",
@@ -5726,7 +5787,7 @@ export class LittleFireSim {
         this.fire.hurtTimer = 18;
         const fireDamage = this.damageToFire(e.damage * (e.kind === "brute" ? 0.88 : 0.78));
         this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
-        this.events.push("hurt");
+        this.events.push("hero-hurt");
         if (!this.calm) this.shake = Math.max(this.shake, 3);
         this.pops.push({
           text: `-${fireDamage} FIRE`,
@@ -5784,7 +5845,7 @@ export class LittleFireSim {
     const taken = this.damageToHero(damage, this.heroClass === "melee" ? 0.75 : 1);
     this.hero.hp = Math.max(0, this.hero.hp - taken);
     this.hero.hurtTimer = 14;
-    this.events.push("hurt");
+    this.events.push("hero-hurt");
     if (!this.calm) this.shake = Math.max(this.shake, 2.5);
     this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: this.hero.z + 22, life: 40 });
     if (this.hero.hp > 0) return false;
@@ -5821,7 +5882,7 @@ export class LittleFireSim {
           this.fire.hurtTimer = 18;
           const fireDamage = this.damageToFire(shot.damage);
           this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
-          this.events.push("hurt");
+          this.events.push("hero-hurt");
           this.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
           if (this.fire.fuel <= 0) {
             this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
@@ -5892,7 +5953,7 @@ export class LittleFireSim {
       this.hero.wood = 0;
       this.hero.hp = Math.ceil(this.hero.maxHp * 0.35);
       this.banner("ESCAPED THE CAVERN · ALL WOOD LOST", "#ffab82");
-      this.events.push("hurt");
+      this.events.push("hero-hurt");
       return;
     }
     this.state = "over";

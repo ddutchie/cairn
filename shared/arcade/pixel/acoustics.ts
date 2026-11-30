@@ -54,8 +54,14 @@ export interface AcousticEcho {
   reflection: AcousticReflection;
 }
 
+/** Heavy, sharp world sounds whose echo off nearby rock the screen-space probe looks for. */
+const REFLECTIVE = new Set([
+  "impact-magic", "foe-titan-slam", "foe-spit-splash",
+  "foe-death-brute", "foe-death-titan", "trap-crash", "amb-thunder",
+]);
+
 export function isReflectiveImpact(event: string): boolean {
-  return event === "impact-magic" || event === "foe-titan-slam" || event === "foe-spit-splash";
+  return REFLECTIVE.has(event);
 }
 
 /** Late GPU results are discarded so an echo doesn't sound like a second hit. */

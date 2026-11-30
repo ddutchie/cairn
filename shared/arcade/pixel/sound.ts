@@ -13,6 +13,9 @@ const MELODIC_EVENTS = new Set([
   "boss", "boss-down", "perfect", "power", "wave", "note", "bell", "build", "secret",
   "endure", "phase", "done", "dock", "chart", "lost", "escape", "escape-island",
   "catch", "keep", "zone", "argue", "log", "turn", "warp", "repair",
+  // A Little Fire's cues and stingers: written, not scattered, and dry (no room).
+  "panel", "ember-reclaim", "trade", "boon", "heartbeat",
+  "sting-dawn", "sting-dusk", "sting-night", "sting-wave", "sting-cleared", "sting-boss", "sting-cave",
 ]);
 
 /** Micro pitch scatter (±5%) for repeated tactile SFX; melodic & UI cues stay at 1. */
@@ -139,6 +142,24 @@ const LITTLE_FIRE_CUES = {
   "foe-titan-slam": [tone("triangle", 124, 0.32, 0.5, 0, 45), tone("noise", 1600, 0.38, 0.5, 0, 180)],
   "foe-melee-tell": [tone("noise", 310, 0.15, 0.24, 0, 700)],
   "foe-melee-strike": [tone("noise", 1000, 0.12, 0.26, 0, 180)],
+  "step-snow": [shape("noise", 1300, 0.12, 0.17, 0, 600, { filter: "band", q: 0.9, a: 0.02 }), shape("noise", 3600, 0.05, 0.06, 0.01, undefined, { filter: "high" })],
+  "step-grass": [shape("noise", 1900, 0.09, 0.13, 0, 900, { filter: "band", q: 0.8, a: 0.01 })],
+  "step-gravel": [shape("noise", 2600, 0.07, 0.16, 0, undefined, { filter: "band", q: 1.5 }), shape("noise", 4200, 0.04, 0.1, 0.02, undefined, { filter: "high" })],
+  "body-fall": [tone("triangle", 110, 0.25, 0.45, 0, 45), tone("noise", 700, 0.25, 0.35, 0, 150)],
+  "fire-sputter": [tone("noise", 900, 0.25, 0.22, 0, 300), shape("noise", 3500, 0.06, 0.15, 0.08, undefined, { filter: "band", q: 2 }), tone("triangle", 120, 0.15, 0.15, 0.02, 70)],
+  // Each foe falls its own way.
+  "foe-death-small": [tone("noise", 1400, 0.18, 0.3, 0, 300), tone("triangle", 380, 0.16, 0.2, 0, 120)],
+  "foe-death-bat": [shape("triangle", 2200, 0.14, 0.2, 0, 700, { vib: 0.05, vibHz: 24 }), shape("noise", 3000, 0.1, 0.15, 0, undefined, { filter: "band", q: 2 })],
+  "foe-death-stalker": [shape("sawtooth", 260, 0.4, 0.25, 0, 90, { filter: "low", cut: 1200, vib: 0.05, vibHz: 9 }), tone("noise", 500, 0.2, 0.2, 0)],
+  "foe-death-spitter": [tone("noise", 2400, 0.3, 0.32, 0, 400), shape("sine", 180, 0.25, 0.3, 0.02, 60, {})],
+  "foe-death-shaman": [shape("triangle", 660, 0.45, 0.2, 0, 330, { hold: 0.05, detune: 25 }), shape("noise", 5000, 0.2, 0.15, 0, undefined, { filter: "high" })],
+  "foe-death-brute": [tone("noise", 600, 0.5, 0.4, 0, 120), tone("triangle", 90, 0.4, 0.4, 0, 40), shape("noise", 2600, 0.12, 0.2, 0.12, undefined, { filter: "band", q: 2 })],
+  "foe-death-titan": [
+    shape("triangle", 70, 0.9, 0.5, 0, 30, { a: 0.02 }),
+    tone("noise", 400, 0.9, 0.45, 0, 60),
+    shape("noise", 3000, 0.2, 0.25, 0.25, undefined, { filter: "band", q: 2 }),
+    shape("sawtooth", 110, 0.7, 0.2, 0.05, 55, { filter: "low", cut: 600 }),
+  ],
   // Distant one-offs (little-fire/soundscape.ts): quiet, and placed in the world.
   "amb-bird-chirp": [shape("sine", 3200, 0.06, 0.12, 0, 4300, { a: 0.008 }), shape("sine", 3450, 0.05, 0.1, 0.09, 4600, { a: 0.006 })],
   "amb-bird-trill": [shape("sine", 2850, 0.34, 0.1, 0, 2950, { a: 0.02, hold: 0.2, vib: 0.07, vibHz: 27 }), shape("sine", 3650, 0.12, 0.09, 0.38, 3200, { a: 0.01 })],
@@ -186,7 +207,8 @@ export interface LittleFireCue {
 }
 
 export function cuePriority(event: string): number {
-  if (event === "hurt") return 3;
+  if (event === "hurt" || event === "hero-hurt" || event === "heartbeat") return 3;
+  if (event.startsWith("sting-")) return 2;
   if (event.startsWith("foe-") && event.endsWith("-tell")) return 2;
   if (event.startsWith("step-") || event.startsWith("foe-ambient-") || event.startsWith("water-drop-") || event.startsWith("amb-")) return 0;
   return 1;
@@ -243,6 +265,40 @@ export const SOUNDS: Record<string, Tone[]> = {
   ...LITTLE_FIRE_WEAPONS,
   ...LITTLE_FIRE_CUES,
   "fire-impact": FIRE_IMPACT,
+  "hit-bow": [shape("noise", 2800, 0.06, 0.3, 0, 900, { filter: "band", q: 1.5 }), tone("triangle", 240, 0.07, 0.25, 0, 120)],
+  "hit-blade": [tone("noise", 1500, 0.1, 0.32, 0, 400), tone("triangle", 180, 0.09, 0.3, 0, 80)],
+  "hit-magic": [shape("sine", 900, 0.14, 0.22, 0, 400, {}), shape("noise", 4000, 0.1, 0.18, 0, undefined, { filter: "high" }), tone("triangle", 300, 0.1, 0.2, 0, 150)],
+  "hero-hurt": [tone("triangle", 140, 0.12, 0.45, 0, 70), shape("sawtooth", 380, 0.18, 0.3, 0.01, 200, { filter: "band", cut: 900, q: 3, vib: 0.06, vibHz: 30 })],
+  "wood-pickup": [tone("triangle", 330, 0.07, 0.3, 0, 260), tone("triangle", 420, 0.07, 0.25, 0.06, 330), shape("noise", 1500, 0.03, 0.15, 0, undefined, { filter: "band", q: 2 })],
+  "ember-reclaim": [shape("sine", 880, 0.3, 0.2, 0, undefined, { a: 0.01 }), shape("sine", 1320, 0.3, 0.15, 0.08, undefined, { a: 0.01 }), shape("noise", 3000, 0.2, 0.1, 0, undefined, { filter: "band", q: 3 })],
+  trade: [tone("triangle", 160, 0.1, 0.35, 0, 90), shape("sine", 1318, 0.25, 0.18, 0.1, undefined, {}), shape("sine", 1760, 0.3, 0.16, 0.18, undefined, {})],
+  boon: [...run([523, 659, 784, 1047, 1319], 0.07, 0.18, "sine"), shape("noise", 6000, 0.5, 0.1, 0.05, undefined, { filter: "high", a: 0.1 })],
+  panel: [tone("triangle", 520, 0.05, 0.14, 0, 600), shape("noise", 2500, 0.04, 0.08, 0, undefined, { filter: "band", q: 2 })],
+  heartbeat: [shape("sine", 60, 0.12, 0.45, 0, 40, { a: 0.004 }), shape("sine", 55, 0.12, 0.35, 0.16, 38, { a: 0.004 })],
+  "sting-dawn": [...run([392, 494, 587, 784], 0.12, 0.2, "triangle").map((t) => ({ ...t, a: 0.02 })), shape("sine", 1568, 0.5, 0.08, 0.4, undefined, { a: 0.05, hold: 0.1 })],
+  "sting-dusk": [shape("triangle", 392, 0.5, 0.2, 0, undefined, { a: 0.05, hold: 0.15 }), shape("triangle", 330, 0.6, 0.2, 0.35, undefined, { a: 0.05, hold: 0.15, detune: 8 })],
+  "sting-night": [
+    shape("sawtooth", 147, 0.9, 0.2, 0, undefined, { a: 0.08, filter: "low", cut: 700, detune: 10 }),
+    shape("triangle", 175, 0.8, 0.16, 0.15, undefined, { a: 0.06 }),
+    shape("triangle", 208, 0.65, 0.14, 0.3, undefined, { a: 0.06 }),
+    shape("noise", 120, 0.9, 0.15, 0, undefined, { a: 0.2 }),
+  ],
+  "sting-wave": [
+    ...[0, 0.25, 0.5].flatMap((at) => [tone("triangle", 90, 0.2, 0.45, at, 45), tone("noise", 500, 0.15, 0.25, at, 100)]),
+    shape("sawtooth", 110, 0.45, 0.2, 0.5, undefined, { a: 0.04, filter: "low", cut: 900, detune: 15 }),
+  ],
+  "sting-cleared": [...run([523, 659, 784], 0.1, 0.2, "triangle"), shape("sine", 1047, 0.55, 0.14, 0.3, undefined, { a: 0.02, hold: 0.1 })],
+  "sting-boss": [
+    shape("triangle", 55, 0.9, 0.5, 0, 40, { a: 0.02 }),
+    shape("sawtooth", 110, 0.9, 0.25, 0, undefined, { a: 0.1, filter: "low", cut: 500, detune: 20 }),
+    shape("sawtooth", 116.5, 0.6, 0.18, 0.3, undefined, { a: 0.08, filter: "low", cut: 700 }),
+    tone("noise", 300, 0.6, 0.25, 0),
+  ],
+  "sting-cave": [
+    shape("sine", 196, 0.9, 0.2, 0, undefined, { a: 0.15, hold: 0.2, vib: 0.01, vibHz: 4 }),
+    shape("sine", 294, 0.7, 0.14, 0.2, undefined, { a: 0.15 }),
+    shape("noise", 400, 0.9, 0.15, 0, undefined, { a: 0.3 }),
+  ],
   chop: [...THUD, tone("noise", 2500, 0.11, 0.31, 0, 390)],
   fell: [...THUD, ...POP],
   spark: COIN,
@@ -362,6 +418,24 @@ export const HAPTICS: Record<string, HapticKind> = {
   "fire-forge": "impact",
   "fire-magic": "impact",
   "fire-impact": "warning",
+  "hit-bow": "impact",
+  "hit-blade": "impact",
+  "hit-magic": "impact",
+  "hero-hurt": "warning",
+  "foe-fell": "impact",
+  "wood-pickup": "selection",
+  "ember-reclaim": "impact",
+  trade: "impactMedium",
+  boon: "success",
+  panel: "selection",
+  heartbeat: "soft",
+  "sting-dawn": "impactMedium",
+  "sting-dusk": "selection",
+  "sting-night": "impactMedium",
+  "sting-wave": "impactHeavy",
+  "sting-cleared": "success",
+  "sting-boss": "impactHeavy",
+  "sting-cave": "impactMedium",
   chop: "impact",
   fell: "impactMedium",
   spark: "impact",

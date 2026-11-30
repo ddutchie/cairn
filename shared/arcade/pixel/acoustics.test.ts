@@ -6,6 +6,8 @@ describe("arcade acoustics", () => {
   it("only schedules supported one-shot impacts and discards late GPU results", () => {
     expect(isReflectiveImpact("impact-magic")).toBe(true);
     expect(isReflectiveImpact("foe-titan-slam")).toBe(true);
+    expect(isReflectiveImpact("trap-crash")).toBe(true);
+    expect(isReflectiveImpact("foe-death-titan")).toBe(true);
     expect(isReflectiveImpact("step-dirt")).toBe(false);
     const echo = { event: "impact-magic", at: 1000, gain: 0.8,
       reflection: { delayMs: 48, gain: 0.2, pan: 0, confidence: 0.8, pathMeters: 20 } };
