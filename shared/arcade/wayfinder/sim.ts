@@ -167,6 +167,11 @@ export class WayfinderSim {
   charted = 0;
   /** Delivered task titles this voyage, for the results card. */
   cleared: string[] = [];
+
+  get runEnded(): boolean {
+    return this.state === "log";
+  }
+
   shake = 0;
   flash = 0;
   calm = false;

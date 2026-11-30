@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
+import { isRunOver } from "@cairn/shared/arcade/pixel/results";
+import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { fbm, fbmSampler } from "@cairn/shared/arcade/pixel/terrain";
 import { KO_PENALTY, LANDING_FRAMES, MAX_HP, RETREAT_PENALTY, applyRelic, dealDeck, exploreLayout, freshVoyage, goldFor, isFight, kindAt, landRect, type StepKind } from "@cairn/shared/arcade/wayfinder/expedition";
 import { IslandStage3D } from "@cairn/shared/arcade/wayfinder/island3d";
-import { WD, WayfinderSim, type Isle } from "@cairn/shared/arcade/wayfinder/sim";
+import { DAY_FRAMES, WD, WayfinderSim, type Isle } from "@cairn/shared/arcade/wayfinder/sim";
 
 describe("WayfinderSim", () => {
   it("builds harbours, note islands, crates, and overdue storms from workspace projects", () => {
@@ -614,5 +616,15 @@ describe("Wayfinder world build", () => {
     sim.boat.y = h.y;
     sim.step();
     expect(sim.cleared).toContain("SHIP FEATURE");
+    expect(isRunOver(sim)).toBe(false);
+    sim.clock = DAY_FRAMES - 1;
+    sim.step();
+    expect(isRunOver(sim)).toBe(true);
+    expect(canPause(sim.state)).toBe(false);
+
+    for (let i = 0; i < 61; i++) sim.step();
+    sim.down(100, 180);
+    expect(isRunOver(sim)).toBe(false);
+    expect(sim.cleared).toEqual([]);
   });
 });
