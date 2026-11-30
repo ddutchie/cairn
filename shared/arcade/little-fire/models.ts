@@ -1073,47 +1073,52 @@ export interface ForestMeshes {
   runestone: Mesh3D;
 }
 
-/** Carved faceted low-poly Nordic granite runestone monolith with crimson-ochre runes and mossy base boulders. */
+/** Carved Nordic granite runestone monolith with iron-oxide knotwork, rune ticks, and base anchor rocks. */
 export function buildRunestoneMesh(): Mesh3D {
-  const rand = mulberry32(4811);
-  const lp = new LowPoly(rand, true);
-  const granite: FaceStyle = { c: "#88908c", top: "#5c7450", topAt: 0.72, vary: 0.08 };
-  const darkGranite: FaceStyle = { c: "#69716d", top: "#4f6845", topAt: 0.65, vary: 0.08 };
-  const runeRed: FaceStyle = { c: "#8f3927", vary: 0.06 };
-  const runeBright: FaceStyle = { c: "#a84932", vary: 0.05 };
+  const m = makeModel(13, 7, 22, (x, y, z) => {
+    // Low mossy anchor boulders flanking the foot of the slab
+    if (y <= 2 && z <= 3) {
+      if ((x <= 2 && x + y + z <= 4) || (x >= 10 && 12 - x + y + z <= 3)) {
+        return z >= 2 && (x === 1 || x === 11) ? "#566b4c" : "#676f6c";
+      }
+    }
 
-  // Main faceted monolith slab: flattened 6-sided tapered column leaning slightly
-  const slabDeform = (v: [number, number, number]): void => {
-    v[1] *= 0.44;
-    if (v[2] < 1) v[2] = -0.8;
-  };
-  lp.column(0, 0, 0, 7.2, 5.2, 18.5, 6, granite, { lean: [-0.8, 0.2], jitter: 0.09, deform: slabDeform });
-  // Tapered asymmetric granite crown
-  lp.column(-0.8, 0.08, 18.2, 5.1, 1.4, 7.5, 6, granite, { lean: [0.5, 0], jitter: 0.11, deform: slabDeform });
+    const dx = x - 6;
+    const adx = Math.abs(dx);
+    // Asymmetric rounded monolith taper toward a slightly lopsided granite crown
+    const tilt = z > 15 ? (dx < 0 ? 0.45 : -0.15) : 0;
+    const t = z / 21;
+    const halfW = 5.3 - t * t * 3.1 - (z > 17 ? (z - 17) * 0.55 : 0) + tilt;
+    if (adx > halfW) return null;
 
-  // Mossy anchor boulders gripping the foot of the runestone
-  lp.blob(-6.2, -1.2, 1.8, 3.8, 3.0, 2.8, darkGranite, 0, 0.2);
-  lp.blob(5.8, -0.8, 1.5, 3.2, 2.6, 2.4, darkGranite, 0, 0.2);
-  lp.blob(1.4, 2.8, 1.4, 3.6, 2.4, 2.1, darkGranite, 0, 0.2);
+    // Flat broad front face at y = 1 facing −Y; slightly rounded back/crown
+    const minY = z >= 19 ? 2 : 1;
+    const maxY = z >= 18 ? 4 : adx >= halfW - 0.8 ? 4 : 5;
+    if (y < minY || y > maxY) return null;
 
-  // Carved iron-oxide Nordic knotwork border & central rune spine flush with the tapered front face (-Y)
-  // Slab front face slopes from y ≈ -2.9 at z = 3 to y ≈ -2.1 at z = 16.
-  const frontAt = (z: number) => -2.95 + ((z - 3) / 13) * 0.78;
-  lp.seg([-3.3, frontAt(3.2), 3.2], [-2.5, frontAt(16.2), 16.2], 0.48, 0.44, 4, runeRed);
-  lp.seg([3.1, frontAt(3.2), 3.2], [2.1, frontAt(16.2), 16.2], 0.48, 0.44, 4, runeRed);
-  lp.seg([-3.3, frontAt(3.2), 3.2], [3.1, frontAt(3.2), 3.2], 0.48, 0.48, 4, runeRed);
-  lp.seg([-2.5, frontAt(16.2), 16.2], [2.1, frontAt(16.2), 16.2], 0.45, 0.45, 4, runeRed);
-  // Central vertical stave + diamond knotwork & diagonal rune branches
-  lp.seg([-0.15, frontAt(5.0) - 0.08, 5.0], [-0.35, frontAt(14.8) - 0.08, 14.8], 0.42, 0.4, 4, runeBright);
-  lp.seg([-1.7, frontAt(10.6) - 0.08, 10.6], [1.2, frontAt(13.2) - 0.08, 13.2], 0.36, 0.36, 4, runeBright);
-  lp.seg([1.2, frontAt(10.6) - 0.08, 10.6], [-1.7, frontAt(13.2) - 0.08, 13.2], 0.36, 0.36, 4, runeBright);
-  lp.seg([-1.6, frontAt(6.6) - 0.08, 6.6], [1.3, frontAt(9.2) - 0.08, 9.2], 0.36, 0.36, 4, runeBright);
-  lp.seg([1.3, frontAt(6.6) - 0.08, 6.6], [-1.6, frontAt(9.2) - 0.08, 9.2], 0.36, 0.36, 4, runeBright);
-  // Subtle rear rune glyph echo (+Y)
-  lp.seg([-0.2, 2.55, 6.2], [-0.35, 2.25, 13.8], 0.36, 0.34, 4, runeRed);
-  lp.seg([-1.4, 2.4, 9.4], [1.1, 2.35, 11.4], 0.34, 0.34, 4, runeRed);
+    // Carved crimson-ochre Nordic knotwork & runes on the front face (y = 1) and subtle rear echo (y = 5)
+    const carvedFace = y === 1 || (y === 5 && z >= 6 && z <= 14);
+    if (carvedFace) {
+      const borderBand = z >= 2 && z <= 17 && (Math.abs(adx - (halfW - 1.1)) < 0.7 || z === 3 || (z >= 15 && z <= 16 && adx <= 2));
+      // Interlaced serpent / figure-8 rings down the heart of the stone
+      const r1 = Math.hypot(dx, (z - 12.2) * 0.95);
+      const r2 = Math.hypot(dx, (z - 7.4) * 0.95);
+      const serpentLoop = (r1 >= 1.9 && r1 <= 3.1) || (r2 >= 1.9 && r2 <= 3.1);
+      const runeTicks = adx <= 1 && ((z >= 5 && z <= 14 && (z + adx) % 2 === 0) || (z === 4 && adx === 1));
+      if (y === 1 && (borderBand || serpentLoop || runeTicks)) {
+        return z >= 8 && z <= 13 && (serpentLoop || runeTicks) ? "#994330" : (x + z) % 3 === 0 ? "#522119" : "#7a3122";
+      }
+      if (y === 5 && serpentLoop && adx <= 2) return "#6b3126";
+    }
 
-  const mesh = lp.build();
+    // Weathered Nordic granite + subtle damp foot & moss flecks
+    if (z <= 2) return (x + y) % 2 === 0 ? "#5d6460" : "#566b4c";
+    if (z >= 19) return "#aeb5b0";
+    if ((z >= 15 || z <= 4) && ((x * 7 + y * 13 + z * 5) % 11 === 0)) return "#566b4c";
+    return (x + y * 2 + z * 3) % 5 === 0 ? "#7c8480" : (x + z) % 2 === 0 ? "#9aa19d" : "#8c9390";
+  });
+
+  const mesh = meshFromModel(m, 1.25, 1.25, true);
   mesh.lod = undefined;
   return mesh;
 }
