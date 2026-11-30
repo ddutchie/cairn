@@ -3,7 +3,7 @@ import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/p
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { AnglerRenderer } from "@cairn/shared/arcade/angler/render";
-import { AnglerSim, SPECIES, TANK_MAX, fishFromProjects, type AnglerSim as Sim } from "@cairn/shared/arcade/angler/sim";
+import { AnglerSim, SPECIES, TANK_MAX, fishFromProjects, lakeShape, type AnglerSim as Sim } from "@cairn/shared/arcade/angler/sim";
 import { fishPixels } from "@cairn/shared/arcade/angler/sprites";
 import { fishModel } from "@cairn/shared/arcade/angler/models";
 
@@ -351,5 +351,59 @@ describe("angler", () => {
     const row = Math.floor(right.h / 2);
     const at = (p: typeof right, x: number) => p.pixels[(row * p.w + x) * 4 + 3];
     for (let x = 0; x < right.w; x++) expect(at(left, x)).toBe(at(right, right.w - 1 - x));
+  });
+
+  it("keeps steady crank while holding Space, supports TANK exit during fight, and seeds ponds by project id", () => {
+    const rev = make({ projects: [...projects].reverse() });
+    const fwd = make({ projects });
+    tap(rev, rev.goBtn.x + 4, rev.goBtn.y + 4);
+    tap(fwd, fwd.goBtn.x + 4, fwd.goBtn.y + 4);
+    // Find matching project in both runs
+    const fwdSeed = fwd.lake.seed;
+    for (let i = 0; i < projects.length && rev.spotProject.id !== fwd.spotProject.id; i++) rev.setKey("KeyN", true);
+    expect(rev.spotProject.id).toBe(fwd.spotProject.id);
+    expect(rev.lake.seed).toBe(fwdSeed);
+
+    cast(fwd);
+    for (let i = 0; i < 2000 && fwd.state !== "fight"; i++) {
+      fwd.step();
+      if (fwd.state === "wait" && fwd.biteWindow > 0) tap(fwd, 5, 150);
+    }
+    expect(fwd.state).toBe("fight");
+    fwd.setKey("Space", true);
+    for (let i = 0; i < 20; i++) fwd.step();
+    expect(fwd.crank).toBeGreaterThanOrEqual(0.65);
+    expect(fwd.setKey("KeyT", true)).toBe(true);
+    expect(fwd.state).toBe("tank");
+  });
+
+  it("varies seeded shorelines, boosts bites near cover hotspots, supports prevSpot (< / KeyP), and spawns wild fish when empty", () => {
+    const s = make();
+    tap(s, s.goBtn.x + 4, s.goBtn.y + 4);
+    const spot0 = s.spotProject.id;
+    const shape0 = lakeShape(s.lake, 0.7);
+    expect(s.coverSpots.length).toBeGreaterThanOrEqual(3);
+
+    // Move next then previous back via prevSpotBtn & KeyP
+    tap(s, s.spotBtn.x + 4, s.spotBtn.y + 4);
+    expect(s.spotProject.id).not.toBe(spot0);
+    expect(lakeShape(s.lake, 0.7)).not.toBe(shape0);
+    tap(s, s.prevSpotBtn.x + 4, s.prevSpotBtn.y + 4);
+    expect(s.spotProject.id).toBe(spot0);
+    expect(s.setKey("KeyP", true)).toBe(true);
+    expect(s.spotProject.id).not.toBe(spot0);
+
+    // Empty workspace pool -> wild fish fallback still stocks the pond
+    s.pool = [];
+    s.shadows = [];
+    for (let i = 0; i < 5; i++) s.step();
+    expect(s.shadows.length).toBeGreaterThan(0);
+    expect(s.shadows[0].spec.id.startsWith("wild:")).toBe(true);
+
+    // Cast directly onto a cover spot -> bite message announces cover bonus
+    const cov = s.coverSpots[0];
+    tap(s, cov.x, cov.y);
+    for (let i = 0; i < 30 && s.state === "cast"; i++) s.step();
+    expect(s.msg?.text).toBe("GOOD COVER!");
   });
 });

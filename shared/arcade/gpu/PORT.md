@@ -1,0 +1,138 @@
+# GPU port — state of play (handoff doc)
+
+Phase 2 of `docs/plans/gpu-rendering.md`: run real little-fire frames through
+the GPU and gate on pixel parity with the CPU path. **Status: parity achieved
+and cleanup complete — night-8 frame matches CPU at 0.110 mean luma error
+(p95 0.00, 0.47% >4 luma, 4,384 tris in 2 rig groups).**
+
+## 1. Architecture
+
+```
+LittleFireRenderer.draw()  (unchanged game code)
+  │  Framebuffer3D.record = []  →  record-AND-render (CPU image unaffected)
+  ▼
+PortTri[]  (world-space tris + lighting inputs, per kept tri)
+  │  bakePortSoup()  →  per-rig groups (game toggles lights mid-frame)
+  ▼
+PortRenderer  (sky pass → per-group tri draws → grade LUT uniform arrays)
+  │  readPixels
+  ▼
+diffCpuGpu() vs fb.buf32  (post forced to grade-only via arcadeFx)
+```
+
+Key design decisions (see plan doc for the why):
+
+- **Recorder lives inside `Framebuffer3D`** (`shared/arcade/pixel/raster3d.ts`:
+  `PortTri`, `record: PortTri[] | null`, `recordSky`, `capture()` + 6 hook
+  sites covering `drawTri` fast/clip, `drawGridTri`, and `drawMesh` fast/clip).
+  Keep-rules, sway, LOD, culling are exact by construction — only kept tris
+  are logged, and rasterization is untouched (`record === null` is a single
+  branch per tri; all rasterizer tests pass unchanged).
+- **No game logic reimplemented.** Terrain (`drawTri` + `drawGridTri` with
+  precomputed `pre` lighting), meshes (`drawMesh`, tint/emit/spec/shin/sunMul),
+  boxes, shadows, rigs (`drawRig` → `drawTri`), stipple, mist (evaluated by
+  the real `evalMist` at record time), near-plane clips (original tri
+  recorded, GL clips it) — all flow through the hooks.
+- **Grade LUT as uniform float arrays (`uGradeR/G/B`, 512 entries/channel):**
+  avoids WebGL2 texture-unit/completeness pitfalls while keeping exact
+  integer LUT indexing and `floor(l + (c - l) * sat)` saturation matching CPU
+  `Framebuffer3D.grade()`.
+- **Known deltas (documented, not bugs):** 2D-in-fb effects the recorder
+  skips by design (weather streaks, fog wisps, footprints, fireflies if
+  pixel-drawn — all direct `buf32` writes), glow-buffer bloom (post
+  composite, disabled here), 2D canvas overlay/HUD (outside fb), sub-pixel
+  raster edge tie-breaking (CPU scanline vs GL top-left rule), near-clip fog
+  reference (CPU uses clipped avgZ, GPU original — epsilon).
+
+## 2. Files
+
+| File | Role |
+|---|---|
+| `shared/arcade/pixel/raster3d.ts` | `PortTri`/`PortSky`, `record`/`recordSky`, `capture()`, 6 hooks (`drawTri`, `drawGridTri`, `drawMesh`), `maxPointsTier()` |
+| `shared/arcade/pixel/raster3d.test.ts` | Record-mode tests: bit-identical image, base colors + rig refs + `drawGridTri` world verts & `pre` logged |
+| `shared/arcade/gpu/port.ts` | `PortGroup`, `bakePortSoup()` (rig grouping, normals, centroids), `portRig()` |
+| `shared/arcade/gpu/port.test.ts` | Baker tests: rig grouping, tri accounting, flat attributes, `pre`/mist passthrough |
+| `shared/arcade/gpu/shaders.ts` | `PORT_VS` (lit/pre/unlit/spec/mist/stipple/fog), `PORT_FS` (+grade LUT uniform arrays + CPU-matched stipple parity), sky programs, `PortRenderer` (static-resident + streaming sets, per-group uniforms) |
+| `shared/arcade/gpu/gl-types.ts` | Structural WebGL2 types (`disableVertexAttribArray`, `uniform1fv`, `depthMask`) |
+| `scripts/arcade-play/gpu-port.ts` | Harness page (`?g=gpu-port`): night-8 setup, record, draw, diff, heatmap |
+| `scripts/arcade-play/games.ts` | `setupNight8()` shared by stress bench and port page |
+| `scripts/arcade-play/play.ts` | `gpu-port` route |
+| `scripts/arcade-play/shot.mjs` | Playwright SwiftShader capture script |
+
+## 3. Parity results (night-8, 187×257)
+
+- **Recorded tris:** 4,384 in 2 rig groups (`lit:4088`, `unlit:296`).
+- **Diff vs CPU `buf32` (grade-only post):**
+  - `mean abs err`: **0.228 luma** (was 0.110 before flame emissive; the
+    delta is the fire-core pixels, now intentionally HDR on both paths —
+    CPU/GPU rounding through the grade differs slightly there)
+  - `p95`: **0.00 luma**
+  - `>4 luma`: **0.80%** (fire core + 1px silhouette/seam tie-breaking;
+    sky is 0.00)
+- **GPU port draw time (SwiftShader):** ~2.1 ms.
+- **Root causes resolved:**
+  1. Grade 2D texture sampling with the texture (re)bound in `applyGrade`
+     on unit 4 at every tri/sky draw (units 0/1 are shadow maps, 0–2 are
+     scene/bloom/depth in composite — the original texture attempt bound
+     unit 0 at upload time and composite stole it, sampling zeros).
+     (Uniform float arrays were tried instead but need 1536 fragment
+     uniform vectors vs the 1024 real GPUs offer — they fail to link off
+     SwiftShader. Texture LUT is the portable path.)
+  2. Added missing `this.capture(...)` hook in `Framebuffer3D.drawGridTri`
+     (with world `G_WX`/`G_WY` saved in `projectGrid3x3`), which had omitted
+     the fine foreground terrain around the campfire (dropping error from
+     17.21 → 0.135 luma).
+  3. Matched CPU `clearSky` row/rounding (`floor(uH - gl_FragCoord.y)` and
+     rounded gradient before Bayer dither) and `grade()` saturation truncation
+     (`floor(...)` instead of `+ 0.5`).
+  4. Fixed inverted stipple parity in `PORT_FS` (`!= 0` instead of `== 0`,
+     dropping error from 0.135 → 0.110 luma and `>4 luma` from 0.57% → 0.47%).
+
+## 4. How to run
+
+```bash
+npm run arcade:play -- 4191          # http://localhost:4191/?g=gpu-port
+node scripts/arcade-play/shot.mjs 'http://localhost:4191/?g=gpu-port' /tmp/port.png 8000
+```
+
+## 5. Notes kept from review
+
+- The port page records + draws once at load with `sim.t = Math.ceil(sim.t)` —
+  fine for v1 parity gating.
+- `drawBox` with `flat=false` bakes 0.84/0.72 shades into base colors; the
+  shader lights them again — matches CPU (same double application), keep.
+
+## 6. G-Buffer, screen-space lighting & profiler HUD (post-parity)
+
+- **G-Buffer MRT (`sceneFbo`)**: 3 color attachments + 24-bit hardware depth:
+  - `COLOR_ATTACHMENT0` (`sceneTex`, mipmapped RGBA8): lit/graded scene RGB + coverage alpha.
+  - `COLOR_ATTACHMENT1` (`glowTex`, RGBA8): HDR bright/emissive extract (`fb.glowPaint` forwarded to `emit` in `capture()` when `gpuOnly`, so magic bolts, ribbons, sparks, embers, torches, beacons and voxel bursts bloom and bounce light).
+  - `COLOR_ATTACHMENT2` (`gNormalTex`, RGBA8): exact world-space normal (`N * 0.5 + 0.5`, including per-pixel water ripples) + material/reflectivity tag in A (`0` sky, `0.04` self-emissive, `0.12` matte, `0.12..0.77` glossy/wet `shin >= 11`, `1.0` water).
+  - `DEPTH_ATTACHMENT` (`sceneDepthTex`, `DEPTH_COMPONENT24`, `NEAREST`).
+- **GTAO + Horizon-Visibility SSGI (`AOGI_FS` → `aoGiFbo` at half-res, separable 5-tap depth+normal bilateral blur H+V `AOGI_BLUR_FS`, then joint bilateral 3×3 upsample in `COMP_FS`)**:
+  - 4 IGN-jittered slices × 4 quadratically spaced taps per side, snapped to exact full-res `NEAREST` depth texel centers so depth and reconstructed ray match identically.
+  - Exact Jimenez 2016 cosine-weighted horizon-arc integral normalized per slice (`cos(n) + n·sin(n)`) with `V = normalize(uEye - P)` and exact G-Buffer normals — flat planes read `1.000` with zero silhouette halos.
+  - Horizon-gated 1-bounce SSGI samples mipmapped `uScene` (LOD 1.5) + `uBloom` so campfires, magic bolts, lighthouse walls and foliage bounce soft indirect color without leaking through blockers.
+- **SSR (`COMP_FS`)**: 20-step perspective-correct world-space ray march + 3-step binary search on reflective surfaces (`mat > 0.24`: rivers, seas, wet puddles, metallic rails) using the ripple-perturbed G-Buffer normal (crisp LOD 0 on water; roughness-scaled mip LOD on glossy/wet surfaces).
+- **3D Volumetric Fog, Light Shafts & Lighthouse Beam (`VOL_FS` → `volFbo` + 9-tap separable depth-aware Gaussian blur `VOL_BLUR_FS`)**: 12 IGN-jittered slab-intersected 3D raymarch steps at half-res with balanced dusk-to-dawn valley fog (driven by `fb.mist`), interactive wake parting and tangential vortex swirl (`uWakePos[12]` / `uWakeVel[12]`), shadow-map sampled 3D sun/moon shafts, point-light shadow-map campfire/torch cones, and optional volumetric spotlight cone (`uSpot*`, powering Tideglass's rotating summit lighthouse beam). Exposed in the `rays` debug pass.
+- **GPU-Instanced Interactive Grass (`GRASS_VS` / `GRASS_FS`)**: single `drawArraysInstanced` call rendering ~500+ crossed 4-blade meadow tufts and riverbank reeds strictly on baked grass cells (`baked.grass > 0`), rebuilt only on cell boundary crossings and animated 100% on GPU by wind waves + `uWakePos[12]`/`uWakeVel[12]`.
+- **Temporal Reprojection & Perf Pass**: double-buffered history FBOs (`aoGiHistFbo[2]` at full resolution `size.w × size.h`, `volHistFbo[2]` at half resolution) with golden-ratio R1 frame jitter + world-space camera reprojection + neighborhood min/max clamping inside `AOGI_BLUR_FS`/`VOL_BLUR_FS` V passes (`AOGI_FS` runs 3×3 taps at full res, `VOL_FS` runs 8 steps at half res); static terrain VBO residency (`fb.gpuStatic` + `resetStatic()`) for Little Fire land & Tideglass mountain chunks; 120 Hz ProMotion sub-frame camera interpolation (`draw(alpha)`); cached WebGL2 uniform locations (`uCache`) + static uniform name tables; zero-alloc `PortTri`/`LitRGB` recording pool in `Framebuffer3D`; grade LUT upload dirty-check; skip `generateMipmap` on `Low` quality.
+- **Quality tiers (`arcadeFx().quality`)**: `low` (direct + shadows + bloom), `balanced` (+ GTAO + SSR + half instanced grass), `high` (+ SSGI + 3D volumetric fog/beams + full instanced grass).
+- **Shadow & buffer fixes**: 1024×1024 directional sun shadow map centered on the camera's ground look-at focus with `half = 320` (full-screen shadow coverage to the top horizon with texel-grid snapping); spherical inner exclusion (`r < 14`) in `PT_SHADOW_FS` removes 4-axis campfire near-plane star artifacts; `DEPTH_COMPONENT24` shadow renderbuffers; `clearBufferfv` per MRT attachment; `blendFuncSeparate` + 2-attachment drawBuffers for billboards so fog wisps never erode `sceneTex.a` or overwrite `gNormalTex`; explicit texture-unit unbind after `present()`; 3D GPU sparks/fireflies/leaves and dense interactive meadow grass tufts (`wake.bendAt`) in little-fire.
+- **G-Buffer & pass isolation (`uDebugView`)**: `0` final · `1` lit scene · `2` linear depth · `3` world normals · `4` GTAO · `5` SSGI · `6` SSR · `7` blurred bloom · `8` god-rays · `9` shadow visibility.
+- Driven by `PortPostUniforms.debug` ← `arcadeFx().debug3d`
+  (`shared/arcade/pixel/fx-settings.ts`, `DEBUG3D_VIEWS`).
+- Surfaces: desktop Visual effects popover + tap-the-FPS-pill to cycle,
+  phone dedicated **G-Buffer & render passes** toolbar menu (`ICON_LAYERS`, separate from Visual effects),
+  harness `?debug3d=<view>` URL param + Pass dropdown in the toolbar FX row.
+- `ProfilerHud` (`shared/arcade/pixel/profiler-hud.ts`): chunky overlay on
+  its own top canvas (above all game UI, at display resolution with
+  integer-scaled glyphs — 2× once the game is ≥360px wide): frame-history
+  strip with red X on over-budget frames, exact GL draw calls (`PortRenderer.drawCalls()`),
+  verts, JS heap vs limit, and real hardware GPU frame time (`GPU:X.XMS` via
+  async `EXT_disjoint_timer_query_webgl2` ring buffer; honest `GL:X.XMS`
+  submit+blit fallback on WKWebView/Safari where timer queries are absent).
+  Sampled + painted every frame by the host (`run-game.ts`, `PixelScreen`,
+  `gpu-arcade-standalone`); render census via `gpuRenderStats()` from
+  `canvas-backend`. Enabled by `arcadeFx().profHud`. Harness: `?hud=1` +
+  HUD checkbox.

@@ -28,3 +28,10 @@ Slabs are labelled with the workspace's projects, notes, task cards and tags, cy
 - Policy: drop when `|mover.x - top.x| <= 1.0` px (near-perfect play).
 - 32 perfect drops in 10,800 frames (180 s), avg ~72 frames/drop; combo x32; speed 1.25 → 3.06 px/frame (cap 3.1 × 233/180 ≈ 4.01).
 - The 1 px window stalls past ~3 px/frame (the mover steps over it), so the run stops gaining after drop 32. A wider-window or predictive bot is needed to probe the speed cap; widening `PERFECT` or lowering the +0.045/drop ramp should show up here as more drops/180 s.
+
+## Overdue
+An overdue task's slab has red edges, slides 1.15× faster and pays 2 extra on a perfect drop (`OVERDUE_SPEED`, `OVERDUE_BONUS`). Overdue tasks sort first among the labels, so a cap never drops them.
+
+## Height and streaks
+- The sky runs from day to space over `SKY_LEVELS` (32) slabs, with sights at heights: birds (about 6), a cloud bank (14), aurora and shooting stars (26 and up).
+- Every third perfect drop in a row grows the slab by `STREAK_GROW`, never past the base's width.

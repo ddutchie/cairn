@@ -24,6 +24,17 @@ export interface Model {
   shadow: Uint8Array;
 }
 
+export interface ModelStyle {
+  /** "crisp" (default): opaque #0d1426 ring. "soft": tinted, darkened neighbor-derived outline with semi-transparent alpha. "none": no outline. */
+  outline?: "crisp" | "soft" | "none";
+  /** "flat" (default): classic 3-step shading. "lit": warm top-left sun, cool shadow fill, neighbor AO at creases, subtle vertical height gradient. */
+  shading?: "flat" | "lit";
+  /** AO strength multiplier when shading === "lit" (default 1). */
+  ao?: number;
+  /** Hex colours that are self-lit (screens, bulbs, LEDs): skip AO/darkening. */
+  emissive?: ReadonlySet<string>;
+}
+
 const OUTLINE = rgb("#0d1426");
 const SHADOW = rgb("#06122a");
 
@@ -34,11 +45,22 @@ export function put(buf: Uint8Array, i: number, r: number, g: number, b: number)
   buf[i + 3] = 255;
 }
 
-export function makeModel(w: number, d: number, h: number, fn: VoxelFn): Model {
+export function putAlpha(buf: Uint8Array, i: number, r: number, g: number, b: number, a: number): void {
+  buf[i] = r < 0 ? 0 : r < 255 ? r : 255;
+  buf[i + 1] = g < 0 ? 0 : g < 255 ? g : 255;
+  buf[i + 2] = b < 0 ? 0 : b < 255 ? b : 255;
+  buf[i + 3] = a < 0 ? 0 : a < 255 ? a : 255;
+}
+
+export function makeModel(w: number, d: number, h: number, fn: VoxelFn, style?: ModelStyle): Model {
   const V: (string | null)[] = new Array(w * d * h);
   for (let z = 0; z < h; z++) for (let y = 0; y < d; y++) for (let x = 0; x < w; x++) V[(z * d + y) * w + x] = fn(x, y, z) || null;
   const at = (x: number, y: number, z: number) =>
     x >= 0 && y >= 0 && z >= 0 && x < w && y < d && z < h ? V[(z * d + y) * w + x] : null;
+  const outlineMode = style?.outline ?? "crisp";
+  const shadingMode = style?.shading ?? "flat";
+  const aoStr = style?.ao ?? 1;
+  const emissive = style?.emissive;
   const PW = w + 2, PD = d + 2;
   const layers: Uint8Array[] = [], flash: Uint8Array[] = [], outline: Uint8Array[] = [];
   const shadow = new Uint8Array(PW * PD * 4);
@@ -48,16 +70,103 @@ export function makeModel(w: number, d: number, h: number, fn: VoxelFn): Model {
       const i = ((y + 1) * PW + x + 1) * 4;
       const v = at(x, y, z);
       if (!v) {
-        if (at(x - 1, y, z) || at(x + 1, y, z) || at(x, y - 1, z) || at(x, y + 1, z)) put(ol, i, ...OUTLINE);
+        if (outlineMode === "none") continue;
+        const n0 = at(x - 1, y, z), n1 = at(x + 1, y, z), n2 = at(x, y - 1, z), n3 = at(x, y + 1, z);
+        if (n0 || n1 || n2 || n3) {
+          if (outlineMode === "soft") {
+            let sr = 0, sg = 0, sb = 0, cnt = 0;
+            for (const nv of [n0, n1, n2, n3]) {
+              if (!nv) continue;
+              const [nr, ng, nb] = rgb(nv);
+              sr += nr;
+              sg += ng;
+              sb += nb;
+              cnt++;
+            }
+            putAlpha(ol, i, (sr / cnt) * 0.3 + 6, (sg / cnt) * 0.32 + 8, (sb / cnt) * 0.38 + 14, 145);
+          } else {
+            put(ol, i, ...OUTLINE);
+          }
+        }
         continue;
       }
       const [r, g, b] = rgb(v);
-      let f = 1;
-      if (at(x, y, z + 1)) f = 0.7;
-      else if (!at(x, y - 1, z)) f = 1.14;
-      else if (!at(x, y + 1, z)) f = 0.86;
-      put(lay, i, r * f, g * f, b * f);
-      put(fl, i, r * f * 0.35 + 166, g * f * 0.35 + 166, b * f * 0.35 + 166);
+      let rr: number, gg: number, bb: number;
+      if (shadingMode === "lit") {
+        if (emissive?.has(v)) {
+          rr = r * 1.04;
+          gg = g * 1.04;
+          bb = b * 1.04;
+        } else {
+          const topOpen = !at(x, y, z + 1);
+          const leftOpen = !at(x - 1, y, z);
+          const backOpen = !at(x, y - 1, z);
+          const rightOpen = !at(x + 1, y, z);
+          const frontOpen = !at(x, y + 1, z);
+          let lr: number, lg: number, lb: number;
+          if (topOpen) {
+            lr = 1.06;
+            lg = 1.04;
+            lb = 1.0;
+            if (leftOpen || backOpen) {
+              lr += 0.07;
+              lg += 0.05;
+              lb += 0.01;
+            }
+            if ((rightOpen || frontOpen) && !(leftOpen && backOpen)) {
+              lr -= 0.04;
+              lg -= 0.04;
+              lb -= 0.02;
+            }
+          } else {
+            lr = 0.76;
+            lg = 0.78;
+            lb = 0.85;
+            if (leftOpen) {
+              lr += 0.13;
+              lg += 0.11;
+              lb += 0.04;
+            }
+            if (frontOpen) {
+              lr += 0.05;
+              lg += 0.05;
+              lb += 0.06;
+            }
+            if (rightOpen && !leftOpen) {
+              lr -= 0.08;
+              lg -= 0.07;
+              lb -= 0.04;
+            }
+          }
+          const occ =
+            (at(x - 1, y, z + 1) ? 1 : 0) +
+            (at(x, y - 1, z + 1) ? 1 : 0) +
+            (at(x + 1, y, z + 1) ? 0.5 : 0) +
+            (at(x, y + 1, z + 1) ? 0.5 : 0) +
+            (at(x - 1, y - 1, z + 1) ? 0.5 : 0);
+          const aoF = 1 - Math.min(0.32, occ * 0.085 * aoStr);
+          lr *= aoF;
+          lg *= aoF * 0.99 + 0.01;
+          lb *= aoF * 0.95 + 0.05;
+          const hz = h > 1 ? z / (h - 1) : 1;
+          const hs = 0.89 + 0.14 * hz;
+          rr = r * lr * hs;
+          gg = g * lg * hs;
+          bb = b * lb * hs;
+        }
+      } else {
+        let f = 1;
+        // Emissive voxels keep their exact colour (rigs find them by it).
+        if (emissive?.has(v)) f = 1;
+        else if (at(x, y, z + 1)) f = 0.7;
+        else if (!at(x, y - 1, z)) f = 1.14;
+        else if (!at(x, y + 1, z)) f = 0.86;
+        rr = r * f;
+        gg = g * f;
+        bb = b * f;
+      }
+      put(lay, i, rr, gg, bb);
+      put(fl, i, rr * 0.35 + 166, gg * 0.35 + 166, bb * 0.35 + 166);
       put(shadow, i, ...SHADOW);
     }
     layers.push(lay);

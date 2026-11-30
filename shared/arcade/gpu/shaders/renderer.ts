@@ -1,0 +1,1590 @@
+/**
+ * WebGL2 forward renderer for Cairn Arcade 3D games: raw WebGL2, no three.js.
+ * Replicates the engine's pinhole projection (`sx = hw + x·focal/z`,
+ * `sy = hh − y·focal/z`) with w = z so interpolation stays perspective-correct;
+ * depth maps 1/z over [near, far] to [−1, 1] with a LESS test.
+ *
+ * Two modes:
+ * - parity (default, used by `gpu-port` diff oracle): exact per-tri flat math
+ *   matching the CPU software rasterizer at ~0.11 luma.
+ * - enhanced (used by live desktop + mobile games): per-pixel 16-point-light
+ *   shading & smooth fog, Fresnel rim light, animated per-pixel water ripples,
+ *   atmospheric sky (stars + sun halo), 512×512 2×2 PCF sun shadow map, and
+ *   WebGL2 MRT HDR bloom + separable Gaussian blur + unified vignette/grain.
+ */
+
+import type {
+  GLBuffer,
+  GLenum,
+  GLFramebuffer,
+  GLProgram,
+  GLQuery,
+  GLRenderbuffer,
+  GLTexture,
+  GLTimerQueryExt,
+  GLUniformLocation,
+  SpikeGL,
+} from "../gl-types";
+import type {
+  CamUniforms,
+  PortAttribs,
+  PortBillboard,
+  PortMistUniforms,
+  PortPostUniforms,
+  PortRenderer,
+  PortSkyUniforms,
+  PortSpotUniforms,
+  RigUniforms,
+} from "./types";
+import { ACOUSTIC_GRID, type AcousticProbe } from "../../pixel/acoustics";
+import { ACOUSTICS_FS } from "./acoustics";
+import { FULLSCREEN_VS } from "./fullscreen";
+import { ENH_PORT_FS, ENH_PORT_VS } from "./enh-port";
+import { PORT_FS, PORT_VS } from "./parity";
+import { ENH_SKY_FS, SKY_FS } from "./sky";
+import { PT_SHADOW_FS, PT_SHADOW_VS, SHADOW_FS, SHADOW_VS } from "./shadow";
+import { BLUR_FS } from "./blur";
+import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
+import { VOL_BLUR_FS, VOL_FS } from "./vol";
+import { COMP_FS } from "./comp";
+import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
+import { GRASS_FS, GRASS_VS } from "./grass";
+
+/** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
+export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
+  const raw = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+  const out = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) out.set(raw.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+  return out;
+}
+
+/** Capability used only by browser WebGL2. The native parity harness can omit it. */
+interface AcousticReadbackGL {
+  readonly PIXEL_PACK_BUFFER: GLenum;
+  readonly STREAM_READ: GLenum;
+  readonly SYNC_GPU_COMMANDS_COMPLETE: GLenum;
+  readonly TIMEOUT_EXPIRED: GLenum;
+  readonly WAIT_FAILED: GLenum;
+  bufferData(target: GLenum, bytes: number, usage: GLenum): void;
+  readPixels(x: number, y: number, w: number, h: number, format: GLenum, type: GLenum, offset: number): void;
+  getBufferSubData(target: GLenum, offset: number, output: Uint8Array): void;
+  fenceSync(condition: GLenum, flags: number): object | null;
+  clientWaitSync(sync: object, flags: number, timeout: number): GLenum;
+  deleteSync(sync: object): void;
+  flush(): void;
+}
+
+const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit"] as const;
+const SUN_SHADOW_SIZE = 1024;
+const PT_SHADOW_SIZE = 512;
+// Precomputed indexed uniform names (zero per-frame template string allocations).
+const U_PT_POS = Array.from({ length: 16 }, (_, i) => `uPtPos[${i}]`);
+const U_PT_COL = Array.from({ length: 16 }, (_, i) => `uPtCol[${i}]`);
+const U_PT_PRM = Array.from({ length: 16 }, (_, i) => `uPtPrm[${i}]`);
+const U_WAKE_POS = Array.from({ length: 12 }, (_, i) => `uWakePos[${i}]`);
+const U_WAKE_VEL = Array.from({ length: 12 }, (_, i) => `uWakeVel[${i}]`);
+const CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
+
+/** Build column-major orthographic light VP matrix centered on the camera's visible ground focus. */
+function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: Float32Array): void {
+  // Light forward points FROM light toward scene (-sunDir).
+  const fx = -sunDir[0], fy = -sunDir[1], fz = -sunDir[2];
+  const fl = Math.hypot(fx, fy, fz) || 1;
+  const zx = -fx / fl, zy = -fy / fl, zz = -fz / fl; // +Z points toward light (RH)
+  const upX = Math.abs(zz) > 0.92 ? 0 : 0;
+  const upY = Math.abs(zz) > 0.92 ? 1 : 0;
+  const upZ = Math.abs(zz) > 0.92 ? 0 : 1;
+  let rx = upY * zz - upZ * zy, ry = upZ * zx - upX * zz, rz = upX * zy - upY * zx;
+  const rl = Math.hypot(rx, ry, rz) || 1;
+  rx /= rl; ry /= rl; rz /= rl;
+  const ux = zy * rz - zz * ry, uy = zz * rx - zx * rz, uz = zx * ry - zy * rx;
+
+  // Focus box on the camera's ground intersection (top-down / 3/4 views) so shadows
+  // cover the entire screen from foreground to upper horizon without fading out.
+  const focusDist = cam.fwd[2] < -0.05
+    ? Math.max(140, Math.min(290, cam.eye[2] / Math.max(0.25, -cam.fwd[2])))
+    : 180;
+  const cx = cam.eye[0] + cam.fwd[0] * focusDist;
+  const cy = cam.eye[1] + cam.fwd[1] * focusDist;
+  const cz = cam.eye[2] + cam.fwd[2] * focusDist;
+  const half = 320;
+  const halfZ = 340;
+  const invH = 1 / half;
+  const invZ = 1 / halfZ;
+
+  // Snap center to shadow texel grid to prevent shimmering while camera moves.
+  const texelWorld = (2 * half) / SUN_SHADOW_SIZE;
+  const tx = -Math.round((rx * cx + ry * cy + rz * cz) / texelWorld) * texelWorld;
+  const ty = -Math.round((ux * cx + uy * cy + uz * cz) / texelWorld) * texelWorld;
+  const tz = -(zx * cx + zy * cy + zz * cz);
+
+  // Column-major 4x4: clip = M * world
+  out[0] = rx * invH;  out[1] = ux * invH;  out[2] = -zx * invZ; out[3] = 0;
+  out[4] = ry * invH;  out[5] = uy * invH;  out[6] = -zy * invZ; out[7] = 0;
+  out[8] = rz * invH;  out[9] = uz * invH;  out[10] = -zz * invZ; out[11] = 0;
+  out[12] = tx * invH; out[13] = ty * invH; out[14] = -tz * invZ; out[15] = 1;
+}
+
+export function makePortRenderer(
+  gl: SpikeGL,
+  clearCol: [number, number, number],
+  opts?: { enhanced?: boolean },
+): PortRenderer {
+  const wantEnhanced = Boolean(opts?.enhanced);
+  const compileInto = (p: GLProgram, type: GLenum, src: string, label: string) => {
+    const sh = gl.createShader(type)!;
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(`${label}: ${gl.getShaderInfoLog(sh)}`);
+    gl.attachShader(p, sh);
+  };
+  const link = (p: GLProgram, label: string) => {
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${label}: ${gl.getProgramInfoLog(p)}`);
+  };
+
+  const portProg = gl.createProgram()!;
+  compileInto(portProg, gl.VERTEX_SHADER, wantEnhanced ? ENH_PORT_VS : PORT_VS, "port vs");
+  compileInto(portProg, gl.FRAGMENT_SHADER, wantEnhanced ? ENH_PORT_FS : PORT_FS, "port fs");
+  link(portProg, "port");
+
+  const skyProg = gl.createProgram()!;
+  compileInto(skyProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "sky vs");
+  compileInto(skyProg, gl.FRAGMENT_SHADER, wantEnhanced ? ENH_SKY_FS : SKY_FS, "sky fs");
+  link(skyProg, "sky");
+
+  let shadowProg: GLProgram | null = null;
+  let ptShadowProg: GLProgram | null = null;
+  let blurProg: GLProgram | null = null;
+  let aoGiProg: GLProgram | null = null;
+  let aoGiBlurProg: GLProgram | null = null;
+  let volProg: GLProgram | null = null;
+  let volBlurProg: GLProgram | null = null;
+  let grassProg: GLProgram | null = null;
+  let compProg: GLProgram | null = null;
+  let bbProg: GLProgram | null = null;
+  let shadowPosLoc = -1;
+  let ptShadowPosLoc = -1;
+  let bbLocs = { aPos: -1, aUv: -1, aCol: -1, aGlow: -1 };
+  let bbBufs: { pos: GLBuffer | null; uv: GLBuffer | null; col: GLBuffer | null; glow: GLBuffer | null } = {
+    pos: null, uv: null, col: null, glow: null,
+  };
+  let grassLocs = { aLocal: -1, aTip: -1, aInstPos: -1, aInstPrm: -1 };
+  let grassTemplateBuf: GLBuffer | null = null;
+  let grassTipBuf: GLBuffer | null = null;
+  let grassInstBuf: GLBuffer | null = null;
+  let grassUploadedVersion = -1;
+  const GRASS_VERTS = 12;
+  let bbCap = 0;
+  let bbPosArr = new Float32Array(0);
+  let bbUvArr = new Float32Array(0);
+  let bbColArr = new Float32Array(0);
+  let bbGlowArr = new Float32Array(0);
+  if (wantEnhanced) {
+    shadowProg = gl.createProgram()!;
+    compileInto(shadowProg, gl.VERTEX_SHADER, SHADOW_VS, "shadow vs");
+    compileInto(shadowProg, gl.FRAGMENT_SHADER, SHADOW_FS, "shadow fs");
+    link(shadowProg, "shadow");
+    shadowPosLoc = gl.getAttribLocation(shadowProg, "aPos");
+
+    ptShadowProg = gl.createProgram()!;
+    compileInto(ptShadowProg, gl.VERTEX_SHADER, PT_SHADOW_VS, "pt shadow vs");
+    compileInto(ptShadowProg, gl.FRAGMENT_SHADER, PT_SHADOW_FS, "pt shadow fs");
+    link(ptShadowProg, "pt shadow");
+    ptShadowPosLoc = gl.getAttribLocation(ptShadowProg, "aPos");
+
+    blurProg = gl.createProgram()!;
+    compileInto(blurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "blur vs");
+    compileInto(blurProg, gl.FRAGMENT_SHADER, BLUR_FS, "blur fs");
+    link(blurProg, "blur");
+
+    aoGiProg = gl.createProgram()!;
+    compileInto(aoGiProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "aogi vs");
+    compileInto(aoGiProg, gl.FRAGMENT_SHADER, AOGI_FS, "aogi fs");
+    link(aoGiProg, "aogi");
+
+    aoGiBlurProg = gl.createProgram()!;
+    compileInto(aoGiBlurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "aogi blur vs");
+    compileInto(aoGiBlurProg, gl.FRAGMENT_SHADER, AOGI_BLUR_FS, "aogi blur fs");
+    link(aoGiBlurProg, "aogi blur");
+
+    volProg = gl.createProgram()!;
+    compileInto(volProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "vol vs");
+    compileInto(volProg, gl.FRAGMENT_SHADER, VOL_FS, "vol fs");
+    link(volProg, "vol");
+
+    volBlurProg = gl.createProgram()!;
+    compileInto(volBlurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "vol blur vs");
+    compileInto(volBlurProg, gl.FRAGMENT_SHADER, VOL_BLUR_FS, "vol blur fs");
+    link(volBlurProg, "vol blur");
+
+    compProg = gl.createProgram()!;
+    compileInto(compProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "comp vs");
+    compileInto(compProg, gl.FRAGMENT_SHADER, COMP_FS, "comp fs");
+    link(compProg, "comp");
+
+    bbProg = gl.createProgram()!;
+    compileInto(bbProg, gl.VERTEX_SHADER, BILLBOARD_VS, "billboard vs");
+    compileInto(bbProg, gl.FRAGMENT_SHADER, BILLBOARD_FS, "billboard fs");
+    link(bbProg, "billboard");
+    bbLocs = {
+      aPos: gl.getAttribLocation(bbProg, "aPos"),
+      aUv: gl.getAttribLocation(bbProg, "aUv"),
+      aCol: gl.getAttribLocation(bbProg, "aCol"),
+      aGlow: gl.getAttribLocation(bbProg, "aGlow"),
+    };
+    bbBufs = { pos: gl.createBuffer(), uv: gl.createBuffer(), col: gl.createBuffer(), glow: gl.createBuffer() };
+
+    grassProg = gl.createProgram()!;
+    compileInto(grassProg, gl.VERTEX_SHADER, GRASS_VS, "grass vs");
+    compileInto(grassProg, gl.FRAGMENT_SHADER, GRASS_FS, "grass fs");
+    link(grassProg, "grass");
+    grassLocs = {
+      aLocal: gl.getAttribLocation(grassProg, "aLocal"),
+      aTip: gl.getAttribLocation(grassProg, "aTip"),
+      aInstPos: gl.getAttribLocation(grassProg, "aInstPos"),
+      aInstPrm: gl.getAttribLocation(grassProg, "aInstPrm"),
+    };
+    // Static 4-blade crossed grass tuft template (12 verts, uploaded once).
+    const blades: ReadonlyArray<[number, number, number, number]> = [
+      [0.0, 0.58, 1.5, 5.4],
+      [1.42, 0.52, 1.8, 6.4],
+      [2.85, 0.56, 1.4, 4.8],
+      [4.45, 0.50, 1.7, 5.9],
+    ];
+    const gPos = new Float32Array(GRASS_VERTS * 3);
+    const gTip = new Float32Array(GRASS_VERTS);
+    for (let b = 0; b < blades.length; b++) {
+      const [ang, hw, splay, h] = blades[b];
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const ox = ca * 0.55, oy = sa * 0.55;
+      const px = -sa * hw, py = ca * hw;
+      const o = b * 9;
+      gPos[o] = ox - px; gPos[o + 1] = oy - py; gPos[o + 2] = -0.2;
+      gPos[o + 3] = ox + px; gPos[o + 4] = oy + py; gPos[o + 5] = -0.2;
+      gPos[o + 6] = ox + ca * splay; gPos[o + 7] = oy + sa * splay; gPos[o + 8] = h;
+      gTip[b * 3] = 0; gTip[b * 3 + 1] = 0; gTip[b * 3 + 2] = 1;
+    }
+    grassTemplateBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, grassTemplateBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, gPos, gl.STATIC_DRAW);
+    grassTipBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, grassTipBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, gTip, gl.STATIC_DRAW);
+    grassInstBuf = gl.createBuffer();
+  }
+
+  // Cached uniform location lookups (eliminates 150+ JS->GL string lookups per frame).
+  const uCache = new Map<GLProgram, Map<string, GLUniformLocation | null>>();
+  const u = (p: GLProgram, n: string): GLUniformLocation | null => {
+    let m = uCache.get(p);
+    if (!m) {
+      m = new Map();
+      uCache.set(p, m);
+    }
+    let loc = m.get(n);
+    if (loc === undefined) {
+      loc = gl.getUniformLocation(p, n);
+      m.set(n, loc);
+    }
+    return loc;
+  };
+  const size = { w: 0, h: 0 };
+  const camU: CamUniforms = {
+    eye: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, 1],
+    focal: 1, hw: 1, hh: 1, near: 1, far: 2,
+  };
+  const prevCamU: CamUniforms = {
+    eye: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, 1],
+    focal: 1, hw: 1, hh: 1, near: 1, far: 2,
+  };
+  const clearColBuf = new Float32Array([clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, 1]);
+  let frameIdx = 0;
+  let aoHistIdx = 0;
+  let volHistIdx = 0;
+  let hasAoHist = false;
+  let hasVolHist = false;
+  let fog = { start: 0, end: 1, col: [0, 0, 0] as [number, number, number] };
+  let mistU: PortMistUniforms | null = null;
+  let spotU: PortSpotUniforms | null = null;
+  let lastRig: RigUniforms | null = null;
+  let gradeSat = 1;
+  let gradeMax = 255;
+  let hasGrade = false;
+  let timeSec = 0;
+  let lastSunDir: [number, number, number] = [0, 0, 1];
+  let lastSunCol: [number, number, number] = [0, 0, 0];
+  let lastAmbient: [number, number, number] = [0.25, 0.28, 0.35];
+  let lastVolPts: Array<{ pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number] }> = [];
+  let hasShadow = false;
+  let hasPtShadow = false;
+  let ptShadowRange = 180;
+  const lightVP = new Float32Array(16);
+
+  // Enhanced FBO targets (allocated lazily on setSize).
+  let enhancedActive = false;
+  let fboW = 0, fboH = 0, blurW = 0, blurH = 0;
+  let sceneFbo: GLFramebuffer | null = null;
+  let sceneTex: GLTexture | null = null;
+  let glowTex: GLTexture | null = null;
+  // G-Buffer world normal (RGB = N*0.5+0.5) + material reflectivity tag (A).
+  let gNormalTex: GLTexture | null = null;
+  // Scene depth as a sampleable texture (DEPTH_COMPONENT24) instead of a
+  // renderbuffer: GTAO, SSGI and SSR need full-precision depth.
+  let sceneDepthTex: GLTexture | null = null;
+  let blurAFbo: GLFramebuffer | null = null;
+  let blurATex: GLTexture | null = null;
+  let blurBFbo: GLFramebuffer | null = null;
+  let blurBTex: GLTexture | null = null;
+  let aoGiFbo: GLFramebuffer | null = null;
+  let aoGiTex: GLTexture | null = null;
+  let aoGiBlurFbo: GLFramebuffer | null = null;
+  let aoGiBlurTex: GLTexture | null = null;
+  // Double-buffered temporal history FBOs for GTAO/SSGI and 3D Volumetric Fog.
+  const aoGiHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
+  const aoGiHistTex: [GLTexture | null, GLTexture | null] = [null, null];
+  let volFbo: GLFramebuffer | null = null;
+  let volTex: GLTexture | null = null;
+  let volBlurFbo: GLFramebuffer | null = null;
+  let volBlurTex: GLTexture | null = null;
+  const volHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
+  const volHistTex: [GLTexture | null, GLTexture | null] = [null, null];
+
+  // Real draw-call counter and async hardware GPU timer (EXT_disjoint_timer_query_webgl2).
+  let frameDrawCalls = 0;
+  const drawTriArrays = (first: number, count: number): void => {
+    frameDrawCalls++;
+    gl.drawArrays(gl.TRIANGLES, first, count);
+  };
+  const timerExt = (
+    wantEnhanced &&
+    gl.getExtension &&
+    gl.createQuery &&
+    gl.beginQuery &&
+    gl.endQuery &&
+    gl.getQueryParameter &&
+    gl.getParameter &&
+    gl.QUERY_RESULT !== undefined &&
+    gl.QUERY_RESULT_AVAILABLE !== undefined
+      ? (gl.getExtension("EXT_disjoint_timer_query_webgl2") as GLTimerQueryExt | null)
+      : null
+  );
+  const pendingQueries: GLQuery[] = [];
+  let activeQuery: GLQuery | null = null;
+  let lastGpuMs: number | null = null;
+
+  const pollGpuQueries = (): void => {
+    if (!timerExt || !gl.getQueryParameter || !gl.getParameter || !gl.deleteQuery) return;
+    const disjoint = Boolean(gl.getParameter(timerExt.GPU_DISJOINT_EXT));
+    while (pendingQueries.length > 0) {
+      const q = pendingQueries[0];
+      const avail = Boolean(gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE!));
+      if (!avail) break;
+      pendingQueries.shift();
+      if (!disjoint) {
+        const ns = Number(gl.getQueryParameter(q, gl.QUERY_RESULT!));
+        if (Number.isFinite(ns) && ns >= 0) {
+          const ms = ns / 1e6;
+          lastGpuMs = lastGpuMs === null ? ms : lastGpuMs + (ms - lastGpuMs) * 0.15;
+        }
+      }
+      gl.deleteQuery(q);
+    }
+  };
+  const beginGpuTimer = (): void => {
+    if (!timerExt || !gl.createQuery || !gl.beginQuery) return;
+    pollGpuQueries();
+    if (activeQuery || pendingQueries.length >= 4) return;
+    const q = gl.createQuery();
+    if (!q) return;
+    gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
+    activeQuery = q;
+  };
+  const endGpuTimer = (): void => {
+    if (!timerExt || !gl.endQuery || !activeQuery) return;
+    gl.endQuery(timerExt.TIME_ELAPSED_EXT);
+    pendingQueries.push(activeQuery);
+    activeQuery = null;
+  };
+  let shadowFbo: GLFramebuffer | null = null;
+  let shadowTex: GLTexture | null = null;
+  let shadowDepth: GLRenderbuffer | null = null;
+  let ptShadowFbo: GLFramebuffer | null = null;
+  let ptShadowTex: GLTexture | null = null;
+  let ptShadowDepth: GLRenderbuffer | null = null;
+  const SCENE_BUFS = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2];
+
+  const mkTex = (w: number, h: number, minFilter: GLenum, magFilter: GLenum = minFilter): GLTexture => {
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    return t;
+  };
+
+  const readback = gl as unknown as AcousticReadbackGL;
+  const acousticBytes = new Uint8Array(ACOUSTIC_GRID * ACOUSTIC_GRID * 4);
+  let acousticGpu: { program: GLProgram; framebuffer: GLFramebuffer; buffer: GLBuffer } | null = null;
+  let acousticPending: { sync: object; probe: AcousticProbe; at: number } | null = null;
+  let acousticUnavailable = typeof readback.fenceSync !== "function" || typeof readback.getBufferSubData !== "function";
+  let acousticNextAt = 0;
+
+  const sampleAcoustics = (probe?: AcousticProbe, accept?: (request: AcousticProbe, samples: Uint8Array) => void) => {
+    if (acousticUnavailable || (!probe && !acousticPending) || !gNormalTex || !sceneDepthTex) return;
+    const now = performance.now();
+    const target = readback.PIXEL_PACK_BUFFER;
+    let completedImpact: AcousticProbe | undefined;
+    if (acousticPending && acousticGpu) {
+      const { sync, probe: request, at } = acousticPending;
+      const status = readback.clientWaitSync(sync, 0, 0);
+      if (status === readback.TIMEOUT_EXPIRED) return;
+      acousticPending = null;
+      if (request.impact) completedImpact = request;
+      readback.deleteSync(sync);
+      if (status === readback.WAIT_FAILED) {
+        acousticUnavailable = true;
+        return;
+      }
+      gl.bindBuffer(target, acousticGpu.buffer);
+      readback.getBufferSubData(target, 0, acousticBytes);
+      gl.bindBuffer(target, null);
+      if (probe?.space === request.space && now - at <= 350 && accept) {
+        accept(request, acousticBytes);
+      }
+    }
+    if (!probe || (probe.impact ? probe === completedImpact : now < acousticNextAt)) return;
+    acousticNextAt = now + 120;
+    if (!acousticGpu) {
+      try {
+        const program = gl.createProgram()!;
+        compileInto(program, gl.VERTEX_SHADER, FULLSCREEN_VS, "acoustics vs");
+        compileInto(program, gl.FRAGMENT_SHADER, ACOUSTICS_FS, "acoustics fs");
+        link(program, "acoustics");
+        gl.activeTexture(gl.TEXTURE0);
+        const color = mkTex(ACOUSTIC_GRID, ACOUSTIC_GRID, gl.NEAREST);
+        const framebuffer = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
+        const buffer = gl.createBuffer()!;
+        if (!buffer || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("Acoustics framebuffer unavailable");
+        gl.bindBuffer(target, buffer);
+        readback.bufferData(target, acousticBytes.length, readback.STREAM_READ);
+        gl.bindBuffer(target, null);
+        acousticGpu = { program, framebuffer, buffer };
+      } catch {
+        acousticUnavailable = true;
+        return;
+      }
+    }
+    const { program, framebuffer, buffer } = acousticGpu;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, ACOUSTIC_GRID, ACOUSTIC_GRID);
+    gl.useProgram(program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
+    gl.uniform1i(u(program, "uNormals"), 0);
+    gl.activeTexture(gl.TEXTURE0 + 1);
+    gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+    gl.uniform1i(u(program, "uDepth"), 1);
+    gl.uniform3f(u(program, "uEye"), ...camU.eye);
+    gl.uniform3f(u(program, "uRight"), ...camU.right);
+    gl.uniform3f(u(program, "uUp"), ...camU.up);
+    gl.uniform3f(u(program, "uForward"), ...camU.fwd);
+    gl.uniform2f(u(program, "uProjection"), camU.hw / camU.focal, camU.hh / camU.focal);
+    gl.uniform2f(u(program, "uClip"), camU.near, camU.far);
+    gl.uniform3f(u(program, "uSource"), ...probe.source);
+    gl.uniform3f(u(program, "uListener"), ...probe.listener);
+    gl.uniform1f(u(program, "uUnitsPerMeter"), probe.unitsPerMeter);
+    drawTriArrays(0, 3);
+    gl.bindBuffer(target, buffer);
+    readback.readPixels(0, 0, ACOUSTIC_GRID, ACOUSTIC_GRID, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(target, null);
+    const sync = readback.fenceSync(readback.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (sync) {
+      acousticPending = { sync, probe, at: now };
+      readback.flush();
+    } else {
+      acousticUnavailable = true;
+    }
+  };
+
+  const ensureTargets = (w: number, h: number) => {
+    if (!wantEnhanced || w <= 0 || h <= 0) return;
+    if (sceneFbo && fboW === w && fboH === h) return;
+
+    // Clean up previous size-dependent targets.
+    if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
+    if (sceneTex) gl.deleteTexture(sceneTex);
+    if (glowTex) gl.deleteTexture(glowTex);
+    if (gNormalTex) gl.deleteTexture(gNormalTex);
+    if (sceneDepthTex) gl.deleteTexture(sceneDepthTex);
+    if (blurAFbo) gl.deleteFramebuffer(blurAFbo);
+    if (blurATex) gl.deleteTexture(blurATex);
+    if (blurBFbo) gl.deleteFramebuffer(blurBFbo);
+    if (blurBTex) gl.deleteTexture(blurBTex);
+    if (aoGiFbo) gl.deleteFramebuffer(aoGiFbo);
+    if (aoGiTex) gl.deleteTexture(aoGiTex);
+    if (aoGiBlurFbo) gl.deleteFramebuffer(aoGiBlurFbo);
+    if (aoGiBlurTex) gl.deleteTexture(aoGiBlurTex);
+    for (let i = 0; i < 2; i++) {
+      if (aoGiHistFbo[i]) gl.deleteFramebuffer(aoGiHistFbo[i]);
+      if (aoGiHistTex[i]) gl.deleteTexture(aoGiHistTex[i]);
+      if (volHistFbo[i]) gl.deleteFramebuffer(volHistFbo[i]);
+      if (volHistTex[i]) gl.deleteTexture(volHistTex[i]);
+    }
+    if (volFbo) gl.deleteFramebuffer(volFbo);
+    if (volTex) gl.deleteTexture(volTex);
+    if (volBlurFbo) gl.deleteFramebuffer(volBlurFbo);
+    if (volBlurTex) gl.deleteTexture(volBlurTex);
+    hasAoHist = false;
+    hasVolHist = false;
+
+    fboW = w; fboH = h;
+    blurW = Math.max(1, w >> 1);
+    blurH = Math.max(1, h >> 1);
+
+    sceneFbo = gl.createFramebuffer();
+    // Mipmapped scene texture: base pixel uses texelFetch(LOD 0), SSR uses LOD 0,
+    // and SSGI reads LOD 1.5 for smooth pre-filtered diffuse bounce.
+    sceneTex = mkTex(w, h, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
+    glowTex = mkTex(w, h, gl.LINEAR);
+    gNormalTex = mkTex(w, h, gl.NEAREST);
+    sceneDepthTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, glowTex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, gNormalTex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, sceneDepthTex, 0);
+    gl.drawBuffers(SCENE_BUFS);
+    const okScene = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+
+    blurAFbo = gl.createFramebuffer();
+    blurATex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blurAFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurATex, 0);
+
+    blurBFbo = gl.createFramebuffer();
+    blurBTex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
+
+    aoGiFbo = gl.createFramebuffer();
+    aoGiTex = mkTex(w, h, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiTex, 0);
+
+    aoGiBlurFbo = gl.createFramebuffer();
+    aoGiBlurTex = mkTex(w, h, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiBlurTex, 0);
+
+    for (let i = 0; i < 2; i++) {
+      aoGiHistFbo[i] = gl.createFramebuffer();
+      aoGiHistTex[i] = mkTex(w, h, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiHistTex[i], 0);
+    }
+
+    volFbo = gl.createFramebuffer();
+    volTex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volTex, 0);
+
+    volBlurFbo = gl.createFramebuffer();
+    volBlurTex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, volBlurFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volBlurTex, 0);
+
+    for (let i = 0; i < 2; i++) {
+      volHistFbo[i] = gl.createFramebuffer();
+      volHistTex[i] = mkTex(blurW, blurH, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, volHistFbo[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volHistTex[i], 0);
+    }
+
+    if (!shadowFbo) {
+      shadowFbo = gl.createFramebuffer();
+      shadowTex = mkTex(SUN_SHADOW_SIZE, SUN_SHADOW_SIZE, gl.NEAREST);
+      shadowDepth = gl.createRenderbuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowTex, 0);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SUN_SHADOW_SIZE, SUN_SHADOW_SIZE);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepth);
+    }
+
+    if (!ptShadowFbo) {
+      ptShadowFbo = gl.createFramebuffer();
+      ptShadowTex = mkTex(PT_SHADOW_SIZE, PT_SHADOW_SIZE, gl.NEAREST);
+      ptShadowDepth = gl.createRenderbuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ptShadowTex, 0);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, ptShadowDepth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, PT_SHADOW_SIZE, PT_SHADOW_SIZE);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, ptShadowDepth);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    enhancedActive = okScene;
+  };
+
+  const applyCam = () => {
+    gl.useProgram(portProg);
+    gl.uniform3f(u(portProg, "uEye"), ...camU.eye);
+    gl.uniform3f(u(portProg, "uRight"), ...camU.right);
+    gl.uniform3f(u(portProg, "uUp"), ...camU.up);
+    gl.uniform3f(u(portProg, "uFwd"), ...camU.fwd);
+    gl.uniform1f(u(portProg, "uFocal"), camU.focal);
+    gl.uniform1f(u(portProg, "uHw"), camU.hw);
+    gl.uniform1f(u(portProg, "uHh"), camU.hh);
+    gl.uniform1f(u(portProg, "uNear"), camU.near);
+    gl.uniform1f(u(portProg, "uFar"), camU.far);
+    gl.uniform1f(u(portProg, "uFogStart"), fog.start);
+    gl.uniform1f(u(portProg, "uFogEnd"), fog.end);
+    gl.uniform3f(u(portProg, "uFogCol"), ...fog.col);
+    gl.uniform1f(u(portProg, "uStippleFlip"), (size.h - 1) & 1);
+    if (wantEnhanced) gl.uniform1f(u(portProg, "uTime"), timeSec);
+  };
+
+  const applyRig = (rig: RigUniforms | null) => {
+    gl.useProgram(portProg);
+    if (!rig) {
+      gl.uniform3f(u(portProg, "uAmbient"), 1, 1, 1);
+      gl.uniform3f(u(portProg, "uGround"), 0, 0, 0);
+      gl.uniform3f(u(portProg, "uSunDir"), 0, 0, 1);
+      gl.uniform3f(u(portProg, "uSunCol"), 0, 0, 0);
+      gl.uniform1f(u(portProg, "uHasFill"), 0);
+      gl.uniform1i(u(portProg, "uPtCount"), 0);
+    } else {
+      lastRig = rig;
+      lastSunDir = rig.sunDir;
+      lastSunCol = rig.sunCol;
+      lastAmbient = rig.ambient;
+      lastVolPts = rig.pts.slice(0, 4);
+      gl.uniform3f(u(portProg, "uAmbient"), ...rig.ambient);
+      gl.uniform3f(u(portProg, "uGround"), ...rig.ground);
+      gl.uniform3f(u(portProg, "uSunDir"), ...rig.sunDir);
+      gl.uniform3f(u(portProg, "uSunCol"), ...rig.sunCol);
+      gl.uniform1f(u(portProg, "uHasFill"), rig.hasFill);
+      gl.uniform3f(u(portProg, "uFillDir"), ...rig.fillDir);
+      gl.uniform3f(u(portProg, "uFillCol"), ...rig.fillCol);
+      const n = Math.min(16, rig.pts.length);
+      gl.uniform1i(u(portProg, "uPtCount"), n);
+      for (let i = 0; i < n; i++) {
+        gl.uniform3f(u(portProg, U_PT_POS[i]), ...rig.pts[i].pos);
+        gl.uniform3f(u(portProg, U_PT_COL[i]), ...rig.pts[i].col);
+        gl.uniform3f(u(portProg, U_PT_PRM[i]), ...rig.pts[i].prm);
+      }
+    }
+  };
+
+  // Grade LUT as a stride×1 RGBA texture on unit 4 (units 0/1 are shadow
+  // maps, 0-2 are scene/bloom/depth in composite). Bound in applyGrade so
+  // every tri/sky draw sees it no matter what present() rebound — this was
+  // the original texture-path bug (upload bound unit 0, composite stole it).
+  // (Uniform float arrays were tried instead but need 1536 fragment uniform
+  // vectors vs the 1024 real GPUs offer — they fail to link off SwiftShader.)
+  let gradeTex: GLTexture | null = null;
+  let gradeStride = 256;
+  const gradeBytes = new Uint8Array(512 * 4);
+  let lastGradeLut: Uint8Array | null = null;
+  let lastGradeSig = -1;
+  let triDebugView = 0;
+  const applyDebugView = (prog: GLProgram) => {
+    // uDebugView only exists on the enhanced tri program; null-safe elsewhere.
+    gl.useProgram(prog);
+    gl.uniform1f(u(prog, "uDebugView"), triDebugView);
+  };
+  const applyGrade = (prog: GLProgram) => {    gl.useProgram(prog);
+    gl.uniform1f(u(prog, "uHasGrade"), hasGrade ? 1 : 0);
+    gl.uniform1f(u(prog, "uGradeMax"), gradeMax);
+    gl.uniform1f(u(prog, "uMaxCh"), gradeMax);
+    gl.uniform1f(u(prog, "uGradeSat"), gradeSat);
+    gl.uniform1i(u(prog, "uGrade"), 4);
+    if (gradeTex) {
+      gl.activeTexture(gl.TEXTURE0 + 4);
+      gl.bindTexture(gl.TEXTURE_2D, gradeTex);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+  };
+
+  interface Set { bufs: Record<string, GLBuffer | null>; count: number; rig: RigUniforms | null; stream: boolean; filled: boolean }
+  const sets = new Map<string, Set>();
+  const locs: Record<string, number> = {};
+  for (const name of PORT_ATTRS) locs[name] = gl.getAttribLocation(portProg, name);
+  const widthOf = (name: string): number => (name === "aMist" || name === "aFlags" || name === "aEmit" ? 4 : 3);
+  const uploadInto = (into: Record<string, GLBuffer | null>, name: string, data: Float32Array): void => {
+    let b = into[name];
+    if (!b) {
+      b = gl.createBuffer();
+      into[name] = b;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+  };
+  const dataOf = (group: { triCount: number } & PortAttribs, name: string): Float32Array => {
+    switch (name) {
+      case "aPos": return group.pos;
+      case "aCtr": return group.ctr;
+      case "aNrm": return group.nrm;
+      case "aCol": return group.base;
+      case "aPreA": return group.preA;
+      case "aPreB": return group.preB;
+      case "aMist": return group.mist;
+      case "aFlags": return group.flags;
+      default: return group.emit;
+    }
+  };
+  const disableAttribs = () => {
+    for (const name of PORT_ATTRS) {
+      if (locs[name] >= 0) gl.disableVertexAttribArray(locs[name]);
+    }
+    if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
+    if (ptShadowPosLoc >= 0) gl.disableVertexAttribArray(ptShadowPosLoc);
+    if (bbLocs.aPos >= 0) gl.disableVertexAttribArray(bbLocs.aPos);
+    if (bbLocs.aUv >= 0) gl.disableVertexAttribArray(bbLocs.aUv);
+    if (bbLocs.aCol >= 0) gl.disableVertexAttribArray(bbLocs.aCol);
+    if (bbLocs.aGlow >= 0) gl.disableVertexAttribArray(bbLocs.aGlow);
+    if (grassLocs.aLocal >= 0) gl.disableVertexAttribArray(grassLocs.aLocal);
+    if (grassLocs.aTip >= 0) gl.disableVertexAttribArray(grassLocs.aTip);
+    if (grassLocs.aInstPos >= 0) {
+      gl.vertexAttribDivisor?.(grassLocs.aInstPos, 0);
+      gl.disableVertexAttribArray(grassLocs.aInstPos);
+    }
+    if (grassLocs.aInstPrm >= 0) {
+      gl.vertexAttribDivisor?.(grassLocs.aInstPrm, 0);
+      gl.disableVertexAttribArray(grassLocs.aInstPrm);
+    }
+  };
+  const drawSet = (s: Set) => {
+    gl.useProgram(portProg);
+    for (const name of PORT_ATTRS) {
+      if (locs[name] < 0) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
+      gl.enableVertexAttribArray(locs[name]);
+      gl.vertexAttribPointer(locs[name], widthOf(name), gl.FLOAT, false, 0, 0);
+    }
+    drawTriArrays(0, s.count * 3);
+  };
+
+  const PT_FACES: ReadonlyArray<{
+    qx: number; qy: number;
+    r: [number, number, number]; u: [number, number, number]; f: [number, number, number];
+  }> = [
+    { qx: 0, qy: 0, r: [0, 1, 0], u: [0, 0, 1], f: [1, 0, 0] },
+    { qx: 256, qy: 0, r: [0, -1, 0], u: [0, 0, 1], f: [-1, 0, 0] },
+    { qx: 0, qy: 256, r: [-1, 0, 0], u: [0, 0, 1], f: [0, 1, 0] },
+    { qx: 256, qy: 256, r: [1, 0, 0], u: [0, 0, 1], f: [0, -1, 0] },
+  ];
+
+  const renderShadowPass = (streamOnly: boolean) => {
+    hasShadow = false;
+    hasPtShadow = false;
+    if (!enhancedActive) return;
+
+    // 1. Directional sun shadow pass (includes resident static VBOs + active pass)
+    let sunRig: RigUniforms | null = null;
+    let ptRig: RigUniforms | null = null;
+    for (const [, s] of sets) {
+      if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
+      if (!sunRig) {
+        const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
+        // Low threshold so the moon (dim blue, ~0.08 luma) holds a shadow
+        // map all night instead of flickering at the day cutoff.
+        if (lum > 0.045 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
+      }
+      if (!ptRig && s.rig.pts.length > 0 && s.rig.pts[0].prm[0] > 0.25) {
+        ptRig = s.rig;
+      }
+    }
+
+    if (sunRig && shadowProg && shadowFbo) {
+      buildLightVP(camU, sunRig.sunDir, lightVP);
+      disableAttribs();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+      gl.viewport(0, 0, SUN_SHADOW_SIZE, SUN_SHADOW_SIZE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(shadowProg);
+      gl.uniformMatrix4fv(u(shadowProg, "uLightVP"), false, lightVP);
+      if (shadowPosLoc >= 0) gl.enableVertexAttribArray(shadowPosLoc);
+      for (const [, s] of sets) {
+        if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
+        gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
+        gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
+        drawTriArrays(0, s.count * 3);
+      }
+      if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
+      hasShadow = true;
+    }
+
+    // 2. Primary point-light 4-face radial shadow atlas (campfire / track lamp)
+    if (ptRig && ptShadowProg && ptShadowFbo) {
+      const p0 = ptRig.pts[0];
+      const range = p0.prm[1] > 0 ? 1 / p0.prm[1] : 180;
+      ptShadowRange = Math.max(24, range);
+      disableAttribs();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
+      gl.viewport(0, 0, PT_SHADOW_SIZE, PT_SHADOW_SIZE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(ptShadowProg);
+      gl.uniform3f(u(ptShadowProg, "uPtOrigin"), ...p0.pos);
+      gl.uniform1f(u(ptShadowProg, "uPtNear"), 4.0);
+      gl.uniform1f(u(ptShadowProg, "uPtFar"), ptShadowRange);
+      if (ptShadowPosLoc >= 0) gl.enableVertexAttribArray(ptShadowPosLoc);
+      for (const face of PT_FACES) {
+        gl.viewport(face.qx, face.qy, 256, 256);
+        gl.uniform3f(u(ptShadowProg, "uFaceRight"), ...face.r);
+        gl.uniform3f(u(ptShadowProg, "uFaceUp"), ...face.u);
+        gl.uniform3f(u(ptShadowProg, "uFaceFwd"), ...face.f);
+        for (const [, s] of sets) {
+          if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
+          gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
+          gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
+          drawTriArrays(0, s.count * 3);
+        }
+      }
+      if (ptShadowPosLoc >= 0) gl.disableVertexAttribArray(ptShadowPosLoc);
+      hasPtShadow = true;
+    }
+
+    // Restore scene FBO + viewport.
+    if (hasShadow || hasPtShadow) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+      gl.drawBuffers(SCENE_BUFS);
+      gl.viewport(0, 0, size.w, size.h);
+    }
+  };
+
+  const bindShadowUniforms = () => {
+    if (!enhancedActive) return;
+    gl.useProgram(portProg);
+    if (shadowTex) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+      gl.uniform1i(u(portProg, "uShadowMap"), 0);
+      gl.uniform1f(u(portProg, "uHasShadow"), hasShadow ? 1 : 0);
+      gl.uniformMatrix4fv(u(portProg, "uLightVP"), false, lightVP);
+    }
+    if (ptShadowTex) {
+      gl.activeTexture(gl.TEXTURE0 + 1);
+      gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
+      gl.uniform1i(u(portProg, "uPtShadowMap"), 1);
+      gl.uniform1f(u(portProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
+      gl.uniform1f(u(portProg, "uPtShadowRange"), ptShadowRange);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+  };
+
+  return {
+    clear(alpha = 1): void {
+      frameDrawCalls = 0;
+      ensureTargets(size.w, size.h);
+      beginGpuTimer();
+      if (enhancedActive && sceneFbo) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+        gl.drawBuffers(SCENE_BUFS);
+        gl.viewport(0, 0, size.w, size.h);
+        // Clear each MRT attachment independently so clearCol never leaks into glow or normals.
+        if (alpha === 0) gl.clearBufferfv(gl.COLOR, 0, CLEAR_ZERO);
+        else {
+          clearColBuf[3] = alpha;
+          gl.clearBufferfv(gl.COLOR, 0, clearColBuf);
+        }
+        gl.clearBufferfv(gl.COLOR, 1, CLEAR_ZERO);
+        gl.clearBufferfv(gl.COLOR, 2, CLEAR_ZERO);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+      } else {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, size.w, size.h);
+        if (alpha === 0) gl.clearColor(0, 0, 0, 0);
+        else gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, alpha);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      }
+    },
+    setSize(w: number, h: number): void {
+      size.w = w; size.h = h;
+      ensureTargets(w, h);
+    },
+    setCam(c: CamUniforms): void {
+      Object.assign(camU, c);
+      applyCam();
+    },
+    setRig(rig: RigUniforms | null): void {
+      applyRig(rig);
+    },
+    setFog(start: number, end: number, col: [number, number, number]): void {
+      fog = { start, end, col };
+      applyCam();
+    },
+    setMist(mist: PortMistUniforms | null): void {
+      mistU = mist;
+    },
+    setSpot(spot: PortSpotUniforms | null): void {
+      spotU = spot;
+    },
+    setGrade(lut: Uint8Array | null, sat: number): void {
+      gradeSat = sat;
+      hasGrade = !!lut;
+      gradeStride = lut && lut.length === 1536 ? 512 : 256;
+      gradeMax = gradeStride === 512 ? 511 : 255;
+      if (!lut) return;
+      // Skip redundant LUT texture upload when the LUT contents haven't changed.
+      const mid = gradeStride >> 1;
+      const sig = lut.length ^ (lut[0] << 1) ^ (lut[mid] << 9) ^ (lut[gradeStride - 1] << 17) ^ (lut[gradeStride + mid] << 5) ^ (lut[gradeStride * 2 + mid] << 13);
+      if (gradeTex && lut === lastGradeLut && sig === lastGradeSig) return;
+      lastGradeLut = lut;
+      lastGradeSig = sig;
+      const view = gradeStride === 512 ? gradeBytes : gradeBytes.subarray(0, gradeStride * 4);
+      for (let i = 0; i < gradeStride; i++) {
+        view[i * 4] = lut[i];
+        view[i * 4 + 1] = lut[gradeStride + i];
+        view[i * 4 + 2] = lut[gradeStride * 2 + i];
+        view[i * 4 + 3] = 255;
+      }
+      gl.activeTexture(gl.TEXTURE0 + 4);
+      if (!gradeTex) {
+        gradeTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, gradeTex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      } else {
+        gl.bindTexture(gl.TEXTURE_2D, gradeTex);
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gradeStride, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, view);
+      gl.activeTexture(gl.TEXTURE0);
+    },
+    setTime(sec: number): void {
+      timeSec = sec;
+    },
+    /** Isolated pass for the tri programs (used before drawing each frame). */
+    setDebugView(v: number): void {
+      triDebugView = v;
+    },
+    /** Whether the last static/stream draws ran real shadow maps. */
+    shadowsActive(): boolean {
+      return hasShadow || hasPtShadow;
+    },
+    drawCalls(): number {
+      return frameDrawCalls;
+    },
+    gpuMs(): number | null {
+      return lastGpuMs;
+    },
+    upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void {
+      let s = sets.get(key);
+      if (!s) {
+        s = { bufs: {}, count: group.triCount, rig, stream, filled: false };
+        sets.set(key, s);
+      }
+      s.rig = rig;
+      if (!stream && s.filled) return;
+      for (const name of PORT_ATTRS) uploadInto(s.bufs, name, dataOf(group, name));
+      s.count = group.triCount;
+      s.filled = true;
+    },
+    resetStream(): void {
+      for (const [, s] of sets) {
+        if (s.stream) s.count = 0;
+      }
+    },
+    resetStatic(): void {
+      for (const [, s] of sets) {
+        if (!s.stream) {
+          s.count = 0;
+          s.filled = false;
+        }
+      }
+    },
+    drawStatic(): void {
+      renderShadowPass(false);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      bindShadowUniforms();
+      for (const [, s] of sets) {
+        if (s.stream || s.count === 0) continue;
+        applyRig(s.rig);
+        applyGrade(portProg);
+        applyDebugView(portProg);
+        drawSet(s);
+      }
+    },
+    drawStream(): void {
+      renderShadowPass(true);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      bindShadowUniforms();
+      for (const [, s] of sets) {
+        if (s.count === 0) continue;
+        applyRig(s.rig);
+        applyGrade(portProg);
+        applyDebugView(portProg);
+        drawSet(s);
+      }
+    },
+    drawSky(sky: PortSkyUniforms): void {
+      gl.useProgram(skyProg);
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      disableAttribs();
+      gl.uniform3f(u(skyProg, "uTop"), ...sky.top);
+      gl.uniform3f(u(skyProg, "uHor"), ...sky.hor);
+      gl.uniform1f(u(skyProg, "uHorY"), Math.max(1, Math.round(size.h * sky.horFrac)));
+      gl.uniform1f(u(skyProg, "uH"), size.h);
+      gl.uniform1f(u(skyProg, "uDither"), sky.dither);
+      if (wantEnhanced) {
+        gl.uniform1f(u(skyProg, "uW"), size.w);
+        gl.uniform1f(u(skyProg, "uTime"), timeSec);
+        gl.uniform3f(u(skyProg, "uSunDir"), ...lastSunDir);
+        gl.uniform3f(u(skyProg, "uSunCol"), ...lastSunCol);
+        gl.uniform3f(u(skyProg, "uRight"), ...camU.right);
+        gl.uniform3f(u(skyProg, "uUp"), ...camU.up);
+        gl.uniform3f(u(skyProg, "uFwd"), ...camU.fwd);
+        gl.uniform1f(u(skyProg, "uFocal"), camU.focal);
+      }
+      applyGrade(skyProg);
+      applyDebugView(skyProg);
+      drawTriArrays(0, 3);
+      gl.depthMask(true);
+    },
+    drawGrass(data: Float32Array, count: number, version: number, wind: number): void {
+      if (!enhancedActive || !grassProg || !grassTemplateBuf || !grassTipBuf || !grassInstBuf || count <= 0 || !gl.drawArraysInstanced || !gl.vertexAttribDivisor) return;
+      disableAttribs();
+      if (version !== grassUploadedVersion) {
+        grassUploadedVersion = version;
+        gl.bindBuffer(gl.ARRAY_BUFFER, grassInstBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, count * 6), gl.STATIC_DRAW);
+      }
+      gl.useProgram(grassProg);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      gl.uniform3f(u(grassProg, "uEye"), ...camU.eye);
+      gl.uniform3f(u(grassProg, "uRight"), ...camU.right);
+      gl.uniform3f(u(grassProg, "uUp"), ...camU.up);
+      gl.uniform3f(u(grassProg, "uFwd"), ...camU.fwd);
+      gl.uniform1f(u(grassProg, "uFocal"), camU.focal);
+      gl.uniform1f(u(grassProg, "uHw"), camU.hw);
+      gl.uniform1f(u(grassProg, "uHh"), camU.hh);
+      gl.uniform1f(u(grassProg, "uNear"), camU.near);
+      gl.uniform1f(u(grassProg, "uFar"), camU.far);
+      gl.uniform1f(u(grassProg, "uTime"), timeSec);
+      gl.uniform1f(u(grassProg, "uWind"), wind);
+      gl.uniform1f(u(grassProg, "uFogStart"), fog.start);
+      gl.uniform1f(u(grassProg, "uFogEnd"), fog.end);
+      gl.uniform3f(u(grassProg, "uFogCol"), ...fog.col);
+
+      const rig = lastRig;
+      if (rig) {
+        gl.uniform3f(u(grassProg, "uAmbient"), ...rig.ambient);
+        gl.uniform3f(u(grassProg, "uGround"), ...rig.ground);
+        gl.uniform3f(u(grassProg, "uSunDir"), ...rig.sunDir);
+        gl.uniform3f(u(grassProg, "uSunCol"), ...rig.sunCol);
+        gl.uniform1f(u(grassProg, "uHasFill"), rig.hasFill);
+        gl.uniform3f(u(grassProg, "uFillDir"), ...rig.fillDir);
+        gl.uniform3f(u(grassProg, "uFillCol"), ...rig.fillCol);
+        const pn = Math.min(16, rig.pts.length);
+        gl.uniform1i(u(grassProg, "uPtCount"), pn);
+        for (let i = 0; i < pn; i++) {
+          gl.uniform3f(u(grassProg, U_PT_POS[i]), ...rig.pts[i].pos);
+          gl.uniform3f(u(grassProg, U_PT_COL[i]), ...rig.pts[i].col);
+          gl.uniform3f(u(grassProg, U_PT_PRM[i]), ...rig.pts[i].prm);
+        }
+      } else {
+        gl.uniform3f(u(grassProg, "uAmbient"), 1, 1, 1);
+        gl.uniform3f(u(grassProg, "uGround"), 0.5, 0.5, 0.5);
+        gl.uniform3f(u(grassProg, "uSunDir"), 0, 0, 1);
+        gl.uniform3f(u(grassProg, "uSunCol"), 0, 0, 0);
+        gl.uniform1f(u(grassProg, "uHasFill"), 0);
+        gl.uniform1i(u(grassProg, "uPtCount"), 0);
+      }
+
+      const wakes = mistU?.clearings ?? [];
+      const wn = Math.min(12, wakes.length);
+      gl.uniform1i(u(grassProg, "uWakeCount"), wn);
+      for (let i = 0; i < wn; i++) {
+        const wk = wakes[i];
+        gl.uniform4f(u(grassProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
+        gl.uniform2f(u(grassProg, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
+      }
+
+      if (shadowTex) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+        gl.uniform1i(u(grassProg, "uShadowMap"), 0);
+        gl.uniform1f(u(grassProg, "uHasShadow"), hasShadow ? 1 : 0);
+        gl.uniformMatrix4fv(u(grassProg, "uLightVP"), false, lightVP);
+      }
+      if (ptShadowTex) {
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
+        gl.uniform1i(u(grassProg, "uPtShadowMap"), 1);
+        gl.uniform1f(u(grassProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
+        gl.uniform1f(u(grassProg, "uPtShadowRange"), ptShadowRange);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      applyGrade(grassProg);
+      applyDebugView(grassProg);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, grassTemplateBuf);
+      gl.enableVertexAttribArray(grassLocs.aLocal);
+      gl.vertexAttribPointer(grassLocs.aLocal, 3, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(grassLocs.aLocal, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, grassTipBuf);
+      gl.enableVertexAttribArray(grassLocs.aTip);
+      gl.vertexAttribPointer(grassLocs.aTip, 1, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(grassLocs.aTip, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, grassInstBuf);
+      gl.enableVertexAttribArray(grassLocs.aInstPos);
+      gl.vertexAttribPointer(grassLocs.aInstPos, 3, gl.FLOAT, false, 24, 0);
+      gl.vertexAttribDivisor(grassLocs.aInstPos, 1);
+
+      gl.enableVertexAttribArray(grassLocs.aInstPrm);
+      gl.vertexAttribPointer(grassLocs.aInstPrm, 3, gl.FLOAT, false, 24, 12);
+      gl.vertexAttribDivisor(grassLocs.aInstPrm, 1);
+
+      frameDrawCalls++;
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, GRASS_VERTS, count);
+      gl.vertexAttribDivisor(grassLocs.aInstPos, 0);
+      gl.vertexAttribDivisor(grassLocs.aInstPrm, 0);
+    },
+    drawBillboards(items: readonly PortBillboard[]): void {
+      if (!enhancedActive || !bbProg || items.length === 0 || triDebugView > 8.5) return;
+      const n = items.length;
+      if (n > bbCap) {
+        bbCap = Math.max(n, bbCap * 2, 64);
+        bbPosArr = new Float32Array(bbCap * 18);
+        bbUvArr = new Float32Array(bbCap * 12);
+        bbColArr = new Float32Array(bbCap * 24);
+        bbGlowArr = new Float32Array(bbCap * 6);
+      }
+      const rx0 = camU.right[0], ry0 = camU.right[1], rz0 = camU.right[2];
+      const ux0 = camU.up[0], uy0 = camU.up[1], uz0 = camU.up[2];
+      for (let i = 0; i < n; i++) {
+        const b = items[i];
+        const rx = rx0 * b.rx, ry = ry0 * b.rx, rz = rz0 * b.rx;
+        const ux = ux0 * b.ry, uy = uy0 * b.ry, uz = uz0 * b.ry;
+        const x0 = b.x - rx - ux, y0 = b.y - ry - uy, z0 = b.z - rz - uz;
+        const x1 = b.x + rx - ux, y1 = b.y + ry - uy, z1 = b.z + rz - uz;
+        const x2 = b.x + rx + ux, y2 = b.y + ry + uy, z2 = b.z + rz + uz;
+        const x3 = b.x - rx + ux, y3 = b.y - ry + uy, z3 = b.z - rz + uz;
+        const po = i * 18, uo = i * 12, co = i * 24, go = i * 6;
+        bbPosArr[po] = x0; bbPosArr[po + 1] = y0; bbPosArr[po + 2] = z0;
+        bbPosArr[po + 3] = x1; bbPosArr[po + 4] = y1; bbPosArr[po + 5] = z1;
+        bbPosArr[po + 6] = x2; bbPosArr[po + 7] = y2; bbPosArr[po + 8] = z2;
+        bbPosArr[po + 9] = x0; bbPosArr[po + 10] = y0; bbPosArr[po + 11] = z0;
+        bbPosArr[po + 12] = x2; bbPosArr[po + 13] = y2; bbPosArr[po + 14] = z2;
+        bbPosArr[po + 15] = x3; bbPosArr[po + 16] = y3; bbPosArr[po + 17] = z3;
+        bbUvArr[uo] = -1; bbUvArr[uo + 1] = -1;
+        bbUvArr[uo + 2] = 1; bbUvArr[uo + 3] = -1;
+        bbUvArr[uo + 4] = 1; bbUvArr[uo + 5] = 1;
+        bbUvArr[uo + 6] = -1; bbUvArr[uo + 7] = -1;
+        bbUvArr[uo + 8] = 1; bbUvArr[uo + 9] = 1;
+        bbUvArr[uo + 10] = -1; bbUvArr[uo + 11] = 1;
+        const cr = b.r / 255, cg = b.g / 255, cb = b.b / 255;
+        for (let k = 0; k < 6; k++) {
+          bbColArr[co + k * 4] = cr;
+          bbColArr[co + k * 4 + 1] = cg;
+          bbColArr[co + k * 4 + 2] = cb;
+          bbColArr[co + k * 4 + 3] = b.a;
+          bbGlowArr[go + k] = b.glow;
+        }
+      }
+      disableAttribs();
+      gl.useProgram(bbProg);
+      gl.uniform3f(u(bbProg, "uEye"), ...camU.eye);
+      gl.uniform3f(u(bbProg, "uRight"), ...camU.right);
+      gl.uniform3f(u(bbProg, "uUp"), ...camU.up);
+      gl.uniform3f(u(bbProg, "uFwd"), ...camU.fwd);
+      gl.uniform1f(u(bbProg, "uFocal"), camU.focal);
+      gl.uniform1f(u(bbProg, "uHw"), camU.hw);
+      gl.uniform1f(u(bbProg, "uHh"), camU.hh);
+      gl.uniform1f(u(bbProg, "uNear"), camU.near);
+      gl.uniform1f(u(bbProg, "uFar"), camU.far);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, bbBufs.pos);
+      gl.bufferData(gl.ARRAY_BUFFER, bbPosArr.subarray(0, n * 18), gl.STREAM_DRAW);
+      gl.enableVertexAttribArray(bbLocs.aPos);
+      gl.vertexAttribPointer(bbLocs.aPos, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, bbBufs.uv);
+      gl.bufferData(gl.ARRAY_BUFFER, bbUvArr.subarray(0, n * 12), gl.STREAM_DRAW);
+      gl.enableVertexAttribArray(bbLocs.aUv);
+      gl.vertexAttribPointer(bbLocs.aUv, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, bbBufs.col);
+      gl.bufferData(gl.ARRAY_BUFFER, bbColArr.subarray(0, n * 24), gl.STREAM_DRAW);
+      gl.enableVertexAttribArray(bbLocs.aCol);
+      gl.vertexAttribPointer(bbLocs.aCol, 4, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, bbBufs.glow);
+      gl.bufferData(gl.ARRAY_BUFFER, bbGlowArr.subarray(0, n * 6), gl.STREAM_DRAW);
+      gl.enableVertexAttribArray(bbLocs.aGlow);
+      gl.vertexAttribPointer(bbLocs.aGlow, 1, gl.FLOAT, false, 0, 0);
+
+      // Leave COLOR_ATTACHMENT2 (gNormalTex) untouched by billboards and preserve
+      // opaque scene coverage alpha via blendFuncSeparate.
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      drawTriArrays(0, n * 6);
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      gl.drawBuffers(SCENE_BUFS);
+    },
+    present(post: PortPostUniforms | null, acoustics?: AcousticProbe, onAcoustics?: (probe: AcousticProbe, samples: Uint8Array) => void): void {
+      if (!enhancedActive || !blurProg || !aoGiProg || !aoGiBlurProg || !volProg || !volBlurProg || !compProg || !sceneTex || !glowTex || !gNormalTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex || !aoGiFbo || !aoGiTex || !aoGiBlurFbo || !aoGiBlurTex || !volFbo || !volTex || !volBlurFbo || !volBlurTex || !aoGiHistFbo[0] || !aoGiHistFbo[1] || !aoGiHistTex[0] || !aoGiHistTex[1] || !volHistFbo[0] || !volHistFbo[1] || !volHistTex[0] || !volHistTex[1]) {
+        endGpuTimer();
+        return;
+      }
+      disableAttribs();
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+
+      const bloomAmt = post?.bloom ?? 0;
+      const debugView = post?.debug ?? 0;
+      const quality = post?.quality ?? 2;
+      // Golden-ratio R1 temporal jitter sequence for ~6x effective sample accumulation.
+      const jitter = (frameIdx * 0.7548776662) % 1;
+      frameIdx++;
+
+      sampleAcoustics(acoustics, onAcoustics);
+
+      // Unbind sceneFbo before generating sceneTex mipmaps (only needed when SSGI or glossy SSR runs).
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const useSceneMips = quality >= 1 || debugView === 5 || debugView === 6;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, useSceneMips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+      if (useSceneMips) gl.generateMipmap(gl.TEXTURE_2D);
+
+      // Run bloom blur whenever blooming, or for bloom/rays/gi/ssr debug views.
+      if (bloomAmt > 0.005 || debugView === 5 || debugView === 6 || debugView === 7 || debugView === 8) {
+        // Horizontal blur: glowTex -> blurAFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, blurAFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.useProgram(blurProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, glowTex);
+        gl.uniform1i(u(blurProg, "uTex"), 0);
+        gl.uniform2f(u(blurProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(blurProg, "uStep"), 1.6, 0.0);
+        drawTriArrays(0, 3);
+
+        // Vertical blur: blurATex -> blurBFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.bindTexture(gl.TEXTURE_2D, blurATex);
+        gl.uniform2f(u(blurProg, "uStep"), 0.0, 1.6);
+        drawTriArrays(0, 3);
+      }
+
+      // Full-res GTAO + SSGI -> aoGiFbo, H bilateral -> aoGiBlurFbo,
+      // V bilateral + temporal reprojection resolve -> aoGiHistFbo[writeIdx].
+      let activeAoTex: GLTexture = aoGiHistTex[aoHistIdx]!;
+      if ((debugView === 0 && quality >= 1) || debugView === 4 || debugView === 5) {
+        const readIdx = aoHistIdx;
+        const writeIdx = 1 - aoHistIdx;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
+        gl.viewport(0, 0, size.w, size.h);
+        gl.useProgram(aoGiProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+        gl.uniform1i(u(aoGiProg, "uScene"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, blurBTex);
+        gl.uniform1i(u(aoGiProg, "uBloom"), 1);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
+        gl.uniform1i(u(aoGiProg, "uNormalMap"), 2);
+        gl.activeTexture(gl.TEXTURE0 + 3);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(aoGiProg, "uDepthMap"), 3);
+        gl.uniform2f(u(aoGiProg, "uDstSize"), size.w, size.h);
+        gl.uniform3f(u(aoGiProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(aoGiProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(aoGiProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(aoGiProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(aoGiProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(aoGiProg, "uHw"), camU.hw);
+        gl.uniform1f(u(aoGiProg, "uHh"), camU.hh);
+        gl.uniform1f(u(aoGiProg, "uFar"), camU.far);
+        gl.uniform1f(u(aoGiProg, "uNear"), camU.near);
+        gl.uniform1f(u(aoGiProg, "uJitter"), jitter);
+        drawTriArrays(0, 3);
+
+        // Separable joint bilateral blur H: aoGiTex -> aoGiBlurFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
+        gl.viewport(0, 0, size.w, size.h);
+        gl.useProgram(aoGiBlurProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, aoGiTex);
+        gl.uniform1i(u(aoGiBlurProg, "uAoGi"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, aoGiHistTex[readIdx]);
+        gl.uniform1i(u(aoGiBlurProg, "uPrevAoGi"), 1);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
+        gl.uniform1i(u(aoGiBlurProg, "uNormalMap"), 2);
+        gl.activeTexture(gl.TEXTURE0 + 3);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(aoGiBlurProg, "uDepthMap"), 3);
+        gl.uniform2f(u(aoGiBlurProg, "uDstSize"), size.w, size.h);
+        gl.uniform2f(u(aoGiBlurProg, "uStep"), 1.0, 0.0);
+        gl.uniform1f(u(aoGiBlurProg, "uNear"), camU.near);
+        gl.uniform1f(u(aoGiBlurProg, "uFar"), camU.far);
+        gl.uniform1f(u(aoGiBlurProg, "uTemporal"), 0);
+        drawTriArrays(0, 3);
+
+        // Separable joint bilateral blur V + temporal reprojection resolve -> aoGiHistFbo[writeIdx]
+        gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[writeIdx]);
+        gl.viewport(0, 0, size.w, size.h);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, aoGiBlurTex);
+        gl.uniform2f(u(aoGiBlurProg, "uStep"), 0.0, 1.0);
+        gl.uniform1f(u(aoGiBlurProg, "uTemporal"), hasAoHist ? 1 : 0);
+        gl.uniform3f(u(aoGiBlurProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(aoGiBlurProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(aoGiBlurProg, "uHw"), camU.hw);
+        gl.uniform1f(u(aoGiBlurProg, "uHh"), camU.hh);
+        gl.uniform3f(u(aoGiBlurProg, "uPrevEye"), prevCamU.eye[0], prevCamU.eye[1], prevCamU.eye[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uPrevRight"), prevCamU.right[0], prevCamU.right[1], prevCamU.right[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uPrevUp"), prevCamU.up[0], prevCamU.up[1], prevCamU.up[2]);
+        gl.uniform3f(u(aoGiBlurProg, "uPrevFwd"), prevCamU.fwd[0], prevCamU.fwd[1], prevCamU.fwd[2]);
+        gl.uniform1f(u(aoGiBlurProg, "uPrevFocal"), prevCamU.focal);
+        gl.uniform1f(u(aoGiBlurProg, "uPrevHw"), prevCamU.hw);
+        gl.uniform1f(u(aoGiBlurProg, "uPrevHh"), prevCamU.hh);
+        drawTriArrays(0, 3);
+        aoHistIdx = writeIdx;
+        hasAoHist = true;
+        activeAoTex = aoGiHistTex[writeIdx]!;
+      } else {
+        hasAoHist = false;
+      }
+
+      // Half-res interactive 3D volumetric fog & light shafts -> volFbo,
+      // H depth blur -> volBlurFbo, V depth blur + temporal reprojection -> volHistFbo[writeIdx].
+      let activeVolTex: GLTexture = volHistTex[volHistIdx]!;
+      if ((debugView === 0 && quality >= 2) || debugView === 8) {
+        const readIdx = volHistIdx;
+        const writeIdx = 1 - volHistIdx;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.useProgram(volProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(volProg, "uDepthMap"), 0);
+        if (shadowTex) {
+          gl.activeTexture(gl.TEXTURE0 + 1);
+          gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+          gl.uniform1i(u(volProg, "uShadowMap"), 1);
+        }
+        if (ptShadowTex) {
+          gl.activeTexture(gl.TEXTURE0 + 2);
+          gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
+          gl.uniform1i(u(volProg, "uPtShadowMap"), 2);
+        }
+        gl.uniform2f(u(volProg, "uDstSize"), blurW, blurH);
+        gl.uniform3f(u(volProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(volProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(volProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(volProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(volProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(volProg, "uHw"), camU.hw);
+        gl.uniform1f(u(volProg, "uHh"), camU.hh);
+        gl.uniform1f(u(volProg, "uNear"), camU.near);
+        gl.uniform1f(u(volProg, "uFar"), camU.far);
+        gl.uniform1f(u(volProg, "uTime"), timeSec);
+        gl.uniform1f(u(volProg, "uJitter"), jitter);
+        gl.uniform3f(u(volProg, "uSunDir"), ...lastSunDir);
+        gl.uniform3f(u(volProg, "uSunCol"), ...lastSunCol);
+        gl.uniform3f(u(volProg, "uAmbient"), ...lastAmbient);
+        gl.uniform3f(u(volProg, "uFogCol"), ...fog.col);
+        gl.uniform1f(u(volProg, "uHasShadow"), hasShadow ? 1 : 0);
+        gl.uniformMatrix4fv(u(volProg, "uLightVP"), false, lightVP);
+        gl.uniform1f(u(volProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
+        gl.uniform1f(u(volProg, "uPtShadowRange"), ptShadowRange);
+        const vn = Math.min(4, lastVolPts.length);
+        gl.uniform1i(u(volProg, "uPtCount"), vn);
+        for (let i = 0; i < vn; i++) {
+          gl.uniform3f(u(volProg, U_PT_POS[i]), ...lastVolPts[i].pos);
+          gl.uniform3f(u(volProg, U_PT_COL[i]), ...lastVolPts[i].col);
+          gl.uniform3f(u(volProg, U_PT_PRM[i]), ...lastVolPts[i].prm);
+        }
+        gl.uniform1f(u(volProg, "uMistAmt"), mistU ? mistU.amount : 0);
+        gl.uniform1f(u(volProg, "uMistTop"), mistU ? mistU.top : 0);
+        gl.uniform1f(u(volProg, "uMistDepth"), mistU ? mistU.depth : 14);
+        gl.uniform3f(u(volProg, "uMistCol"), ...(mistU ? mistU.col : fog.col));
+        const wakes = mistU?.clearings ?? [];
+        const wn = Math.min(12, wakes.length);
+        gl.uniform1i(u(volProg, "uWakeCount"), wn);
+        for (let i = 0; i < wn; i++) {
+          const wk = wakes[i];
+          gl.uniform4f(u(volProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
+          gl.uniform2f(u(volProg, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
+        }
+        if (spotU) {
+          gl.uniform1f(u(volProg, "uHasSpot"), 1);
+          gl.uniform3f(u(volProg, "uSpotPos"), ...spotU.pos);
+          gl.uniform3f(u(volProg, "uSpotDir"), ...spotU.dir);
+          gl.uniform1f(u(volProg, "uSpotCos"), spotU.cosHalf);
+          gl.uniform1f(u(volProg, "uSpotRange"), spotU.range);
+          gl.uniform3f(u(volProg, "uSpotCol"), ...spotU.col);
+        } else {
+          gl.uniform1f(u(volProg, "uHasSpot"), 0);
+        }
+        drawTriArrays(0, 3);
+
+        // Separable depth-aware blur H: volTex -> volBlurFbo
+        gl.bindFramebuffer(gl.FRAMEBUFFER, volBlurFbo);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.useProgram(volBlurProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, volTex);
+        gl.uniform1i(u(volBlurProg, "uVol"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(volBlurProg, "uDepthMap"), 1);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, volHistTex[readIdx]);
+        gl.uniform1i(u(volBlurProg, "uPrevVol"), 2);
+        gl.uniform2f(u(volBlurProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(volBlurProg, "uStep"), 1.0, 0.0);
+        gl.uniform1f(u(volBlurProg, "uNear"), camU.near);
+        gl.uniform1f(u(volBlurProg, "uFar"), camU.far);
+        gl.uniform1f(u(volBlurProg, "uTemporal"), 0);
+        drawTriArrays(0, 3);
+
+        // Separable depth-aware blur V + temporal reprojection resolve -> volHistFbo[writeIdx]
+        gl.bindFramebuffer(gl.FRAMEBUFFER, volHistFbo[writeIdx]);
+        gl.viewport(0, 0, blurW, blurH);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, volBlurTex);
+        gl.uniform2f(u(volBlurProg, "uStep"), 0.0, 1.0);
+        gl.uniform1f(u(volBlurProg, "uTemporal"), hasVolHist ? 1 : 0);
+        gl.uniform3f(u(volBlurProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+        gl.uniform3f(u(volBlurProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+        gl.uniform3f(u(volBlurProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+        gl.uniform3f(u(volBlurProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+        gl.uniform1f(u(volBlurProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(volBlurProg, "uHw"), camU.hw);
+        gl.uniform1f(u(volBlurProg, "uHh"), camU.hh);
+        gl.uniform3f(u(volBlurProg, "uPrevEye"), prevCamU.eye[0], prevCamU.eye[1], prevCamU.eye[2]);
+        gl.uniform3f(u(volBlurProg, "uPrevRight"), prevCamU.right[0], prevCamU.right[1], prevCamU.right[2]);
+        gl.uniform3f(u(volBlurProg, "uPrevUp"), prevCamU.up[0], prevCamU.up[1], prevCamU.up[2]);
+        gl.uniform3f(u(volBlurProg, "uPrevFwd"), prevCamU.fwd[0], prevCamU.fwd[1], prevCamU.fwd[2]);
+        gl.uniform1f(u(volBlurProg, "uPrevFocal"), prevCamU.focal);
+        gl.uniform1f(u(volBlurProg, "uPrevHw"), prevCamU.hw);
+        gl.uniform1f(u(volBlurProg, "uPrevHh"), prevCamU.hh);
+        drawTriArrays(0, 3);
+        volHistIdx = writeIdx;
+        hasVolHist = true;
+        activeVolTex = volHistTex[writeIdx]!;
+      } else {
+        hasVolHist = false;
+      }
+
+      // Project sun direction to screen UV for volumetric god-rays (when sun is in front of camera).
+      const sunZ = lastSunDir[0] * camU.fwd[0] + lastSunDir[1] * camU.fwd[1] + lastSunDir[2] * camU.fwd[2];
+      const sunLum = lastSunCol[0] * 0.299 + lastSunCol[1] * 0.587 + lastSunCol[2] * 0.114;
+      let hasRays = 0;
+      let sunU = 0.5, sunV = 0.85;
+      if (sunZ > 0.15 && sunLum > 0.12) {
+        const sunX = lastSunDir[0] * camU.right[0] + lastSunDir[1] * camU.right[1] + lastSunDir[2] * camU.right[2];
+        const sunY = lastSunDir[0] * camU.up[0] + lastSunDir[1] * camU.up[1] + lastSunDir[2] * camU.up[2];
+        sunU = 0.5 + (sunX * camU.focal) / (sunZ * Math.max(1, size.w));
+        sunV = 0.5 + (sunY * camU.focal) / (sunZ * Math.max(1, size.h));
+        if (sunU > -0.4 && sunU < 1.4 && sunV > -0.4 && sunV < 1.4) hasRays = 1;
+      }
+
+      // Composite scene + temporal GTAO/SSGI + SSR + temporal volumetric fog + bloom + vignette + grain -> default framebuffer.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, size.w, size.h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(compProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+      gl.uniform1i(u(compProg, "uScene"), 0);
+      gl.activeTexture(gl.TEXTURE0 + 1);
+      gl.bindTexture(gl.TEXTURE_2D, blurBTex);
+      gl.uniform1i(u(compProg, "uBloom"), 1);
+      gl.activeTexture(gl.TEXTURE0 + 2);
+      gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
+      gl.uniform1i(u(compProg, "uNormalMap"), 2);
+      gl.activeTexture(gl.TEXTURE0 + 3);
+      gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+      gl.uniform1i(u(compProg, "uDepthMap"), 3);
+      gl.activeTexture(gl.TEXTURE0 + 4);
+      gl.bindTexture(gl.TEXTURE_2D, activeAoTex);
+      gl.uniform1i(u(compProg, "uAoGi"), 4);
+      gl.activeTexture(gl.TEXTURE0 + 5);
+      gl.bindTexture(gl.TEXTURE_2D, activeVolTex);
+      gl.uniform1i(u(compProg, "uVol"), 5);
+      gl.uniform1f(u(compProg, "uPostBloom"), bloomAmt);
+      gl.uniform1f(u(compProg, "uPostVig"), post?.vignette ?? 0);
+      gl.uniform1f(u(compProg, "uPostGrain"), post?.grain ?? 0);
+      gl.uniform1f(u(compProg, "uPostSeed"), post?.seed ?? 0);
+      gl.uniform1f(u(compProg, "uHasGodRays"), hasRays);
+      gl.uniform2f(u(compProg, "uSunUv"), sunU, sunV);
+      gl.uniform1f(u(compProg, "uDebugView"), debugView);
+      gl.uniform1f(u(compProg, "uQuality"), quality);
+      gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
+      gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
+      gl.uniform3f(u(compProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
+      gl.uniform3f(u(compProg, "uFwd"), camU.fwd[0], camU.fwd[1], camU.fwd[2]);
+      gl.uniform1f(u(compProg, "uFocal"), camU.focal);
+      gl.uniform1f(u(compProg, "uHw"), camU.hw);
+      gl.uniform1f(u(compProg, "uHh"), camU.hh);
+      gl.uniform1f(u(compProg, "uFar"), camU.far);
+      gl.uniform1f(u(compProg, "uNear"), camU.near);
+      drawTriArrays(0, 3);
+
+      // Snapshot current camera for next frame's temporal reprojection (no array allocations).
+      prevCamU.eye[0] = camU.eye[0]; prevCamU.eye[1] = camU.eye[1]; prevCamU.eye[2] = camU.eye[2];
+      prevCamU.right[0] = camU.right[0]; prevCamU.right[1] = camU.right[1]; prevCamU.right[2] = camU.right[2];
+      prevCamU.up[0] = camU.up[0]; prevCamU.up[1] = camU.up[1]; prevCamU.up[2] = camU.up[2];
+      prevCamU.fwd[0] = camU.fwd[0]; prevCamU.fwd[1] = camU.fwd[1]; prevCamU.fwd[2] = camU.fwd[2];
+      prevCamU.focal = camU.focal; prevCamU.hw = camU.hw; prevCamU.hh = camU.hh;
+      prevCamU.near = camU.near; prevCamU.far = camU.far;
+
+      // Unbind FBO attachments from texture units so next frame has zero FBO feedback loops.
+      for (let unit = 0; unit < 6; unit++) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      gl.depthMask(true);
+      endGpuTimer();
+    },
+  };
+}

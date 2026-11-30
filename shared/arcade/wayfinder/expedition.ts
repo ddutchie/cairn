@@ -6,6 +6,8 @@
 
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { hash2, mulberry32, type BiomeName } from "../pixel/terrain";
+import { inRect, type Rect } from "../pixel/ui";
+export { inRect, type Rect };
 import type { Priority } from "../../types/domain";
 import { FOE_ROSTER, GHOST_FOE } from "./models";
 
@@ -38,9 +40,16 @@ export const MAX_HP = 3;
 export const MAX_SUPPLIES = 5;
 export const OFFER_COST = 10;
 export const TRADE_COST = 10;
-/** Sea-clock frames lost when the captain turns back, or is knocked out. */
+/** Sea-clock frames lost when the captain turns back, is knocked out, or banks an island. */
 export const RETREAT_PENALTY = 180;
 export const KO_PENALTY = 360;
+export const EXPLORE_TIME_COST = 240;
+
+/** Frames when the enemy leaves an opening during its counterattack turn: striking now parries cleanly. */
+export function isFightOpening(e: Expedition): boolean {
+  const c = e.t % 70;
+  return c >= 28 && c < 54;
+}
 /** Frames between two choices, so a double tap can't skip a step. */
 export const CHOICE_COOLDOWN = 10;
 export const WALK_FRAMES = 24;
@@ -124,6 +133,8 @@ export interface Expedition {
   links: { isle: number; title: string }[];
   /** The two trails offered at a fork. */
   routes: [Route, Route] | null;
+  /** Which branch of the fork was taken: `-1` left (A), `1` right (B), or `0` before/without a fork. */
+  forkChoice: -1 | 0 | 1;
   /** Linked islands to chart when the island is cleared. */
   charts: number[];
   project: { name: string; accent: string } | null;
@@ -153,7 +164,7 @@ export interface Expedition {
   hit: number;
   hurt: number;
   cool: number;
-  toast: { s: string; c: string; t: number } | null;
+  toast: { s: string; c: string; t: number; dur?: number } | null;
 }
 
 export interface ChoiceText {
@@ -313,12 +324,13 @@ export function stepCard(e: Expedition, v: Voyage): StepCard {
     case "den":
     case "overdue": {
       const foe = foeName(e);
+      const opening = e.foeTurn && isFightOpening(e);
       return {
         kind,
         tag: kind === "den" ? "BEAST DEN" : kind === "overdue" ? "OVERDUE!" : e.foe < 0 ? "HAUNTED!" : "AMBUSH!",
         title: foe,
         lines: kind === "overdue" ? ["AN OVERDUE TASK", "BREWS A STORM"] : kind === "den" ? ["A HUGE BEAST", "GUARDS ITS DEN"] : [`${clip(foe, 14)} BLOCKS`, "THE NARROW PASS"],
-        a: { label: "STRIKE", desc: `CUTLASS ${e.foeHp}/${e.foeMax}` },
+        a: { label: "STRIKE", desc: opening ? "OPENING! PARRY" : `CUTLASS ${e.foeHp}/${e.foeMax}` },
         b: kind === "den" ? { label: "SNEAK PAST", desc: v.supplies > 0 ? "-1 SUPPLY" : "-1 HEART" } : flee,
       };
     }
@@ -397,15 +409,6 @@ export function stepCard(e: Expedition, v: Voyage): StepCard {
   }
 }
 
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export const inRect = (r: Rect, x: number, y: number) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-
 export interface ExploreLayout {
   lx: number;
   rx: number;
@@ -435,20 +438,25 @@ export function exploreLayout(W: number, H: number, hud: PixelHud): ExploreLayou
   const cx = Math.round((lx + rx) / 2);
   const avail = rx - lx;
   const barH = ty + 19;
-  const sail = { x: barRx - 38, y: ty, w: 38, h: 15 };
+  const sailW = barRx - barLx >= 140 ? 44 : 36;
+  const sail = { x: barRx - sailW, y: ty, w: sailW, h: 15 };
   const cw = Math.min(196, avail);
-  const card = { x: Math.round(cx - cw / 2), y: barH + 4, w: cw, h: 78 };
+  const card = { x: Math.round(cx - cw / 2), y: barH + 4, w: cw, h: 46 };
   const gap = 6;
-  const bw = Math.floor((cw - 14 - gap) / 2);
-  const a = { x: card.x + 7, y: card.y + 49, w: bw, h: 24 };
-  const b = { x: a.x + bw + gap, y: a.y, w: bw, h: 24 };
-  const horizon = Math.max(card.y + card.h + 16, Math.round(H * 0.6));
-  const captainY = H - Math.max(24, hud.bottom + 18);
+  const btnH = 26;
+  const dw = Math.min(206, avail);
+  const bw = Math.floor((dw - gap) / 2);
+  const btnY = Math.min(F.bottom.y, H - hud.bottom - 2) - btnH;
+  const a = { x: Math.round(cx - dw / 2), y: btnY, w: bw, h: btnH };
+  const b = { x: a.x + bw + gap, y: btnY, w: bw, h: btnH };
+  const horizon = Math.max(card.y + card.h + 14, Math.round(H * 0.48));
+  const captainY = Math.min(btnY - 18, Math.round(H * 0.74));
   const foeY = Math.round(horizon + (captainY - horizon) * 0.42);
   const pw = Math.min(176, avail);
-  const panel = { x: Math.round(cx - pw / 2), y: Math.max(barH + 8, horizon - 34), w: pw, h: 100 };
+  const panelY = Math.max(barH + 8, Math.round((barH + btnY - 104) / 2));
+  const panel = { x: Math.round(cx - pw / 2), y: panelY, w: pw, h: 100 };
   const panelBtn = { x: panel.x + 14, y: panel.y + panel.h - 28, w: pw - 28, h: 20 };
-  const toastY = H - Math.max(14, hud.bottom + 10);
+  const toastY = btnY - 12;
   return { lx, rx, barLx, barRx, ty, cx, barH, sail, card, a, b, panel, panelBtn, horizon, foeY, captainY, toastY };
 }
 

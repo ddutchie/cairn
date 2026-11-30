@@ -1,0 +1,548 @@
+import { CAVE_TILE, caveTileKey } from "./cave";
+import { trapHoldsWay } from "./cave-traps";
+/**
+ * Competent-player autopilot for A Little Fire (shared, deterministic).
+ *
+ * Drives a run through `LittleFireSim` the way a decent player would: chop
+ * nearby trees by day, trade affordable NPC crafts, head home at dusk, guard
+ * the campfire at night (kiting as ranged/magic, holding as melee), feed the
+ * fire and claim free edge-event boons. Used by the headless difficulty lab
+ * (`scripts/arcade-play/simulate.ts`) and by sim survival tests.
+ *
+ * Movement goes through `sim.moveTarget` (straight-line stepping with bridge
+ * routing across the river); the sim's own auto-attack/auto-chop handles
+ * firing, so the policy only decides where to stand and when to spend wood.
+ */
+import { HERO_SPECS, type HeroClass } from "./models";
+import { CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, NIGHT_FRAC, WOOD_FUEL, WORLD_R, type EdgeEvent, type LittleFireSim, type NpcTradeAction, type WandererCamp } from "./sim";
+
+export interface AutopilotOptions {
+  /** Trade affordable NPC upgrades/top-ups when visiting camps (default true). */
+  tradeUpgrades?: boolean;
+  /** Plant up to 2 camp torches when wood allows (default true). */
+  placeTorches?: boolean;
+  /** Claim free daytime edge-event boons when in range (default true). */
+  claimEvents?: boolean;
+  /** Guard distance from the campfire at night (default 30). */
+  guardRadius?: number;
+  /** Wood to keep in reserve instead of spending (default 2). */
+  feedReserve?: number;
+  /** Feed the fire while below this fraction of max fuel (default 0.55). */
+  feedThreshold?: number;
+}
+
+export class Autopilot {
+  private readonly tradeUpgrades: boolean;
+  private readonly placeTorches: boolean;
+  private readonly claimEvents: boolean;
+  private readonly guardRadius: number;
+  private readonly feedReserve: number;
+  private readonly feedThreshold: number;
+  private day = 0;
+  private excursion: WandererCamp | EdgeEvent | null = null;
+  private ventured = false;
+  private waypoint: { x: number; y: number } | null = null;
+  private destination: { x: number; y: number } | null = null;
+  private waypointDeadline = 0;
+  private blockedWaypoint: { x: number; y: number } | null = null;
+  private treeId: number | null = null;
+
+  constructor(opts: AutopilotOptions = {}) {
+    this.tradeUpgrades = opts.tradeUpgrades ?? true;
+    this.placeTorches = opts.placeTorches ?? true;
+    this.claimEvents = opts.claimEvents ?? true;
+    this.guardRadius = opts.guardRadius ?? 30;
+    this.feedReserve = opts.feedReserve ?? 2;
+    this.feedThreshold = opts.feedThreshold ?? 0.78;
+  }
+
+  tick(sim: LittleFireSim): void {
+    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.showMap || sim.showSheet) return;
+    if (sim.hasForgedWeapon && sim.weapon !== "forge") sim.equipItem("forge");
+    if (sim.nightsSurvived > 0 && sim.armor === "clothes") {
+      sim.equipItem(sim.heroClass === "melee" ? "hearthplate" : "trailcoat");
+    }
+
+    if (this.day !== sim.day) {
+      this.day = sim.day;
+      this.ventured = false;
+      this.excursion = null;
+      this.treeId = null;
+    }
+    const fuelTarget = sim.phase === "night" ? sim.fire.maxFuel * this.feedThreshold : sim.fire.maxFuel - WOOD_FUEL / 2;
+    if (sim.canFeedFire && sim.fire.fuel < fuelTarget) sim.feedFire();
+
+    if (sim.phase === "night") {
+      if (sim.fire.fuel < sim.fire.maxFuel * 0.28 && sim.hero.wood > 0 && !sim.canFeedFire) {
+        this.returnToFire(sim);
+      } else if (!this.dodgeSlam(sim)) this.nightMove(sim);
+    } else this.dayMove(sim);
+
+    this.focusFire(sim);
+  }
+
+  /** Focus fire like a competent player: prefer the boss and anything chewing
+   *  the fire, but never ignore what's closest — a soft bonus, not an override. */
+  private focusFire(sim: LittleFireSim): void {
+    const h = sim.hero;
+    if (h.attackCd > 0 || h.knockdownTimer > 0) return;
+    let bx = 0, by = 0, best = Infinity, found = false;
+    for (const e of sim.enemies) {
+      if (e.hp <= 0) continue;
+      const d = Math.hypot(e.x - h.x, e.y - h.y);
+      if (d > sim.heroAttackRange + 4) continue;
+      if (sim.heroClass === "melee" && e.flying && (e.altitude ?? 0) > 14) continue;
+      const dFire = Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y);
+      const score = d - (dFire < 68 ? 43 : 0) - (e.isBoss ? 21 : 0) - (e.hp <= sim.heroAttackDamage ? 23 : 0);
+      if (score < best) {
+        best = score;
+        bx = e.x;
+        by = e.y;
+        found = true;
+      }
+    }
+    if (found) sim.performAction(bx, by);
+  }
+
+  /** Dodge an incoming Cinder Titan Ground Slam: sprint clear of the telegraph ring during windup. */
+  private dodgeSlam(sim: LittleFireSim): boolean {
+    const h = sim.hero;
+    for (const e of sim.enemies) {
+      if (e.kind !== "titan" || e.hp <= 0 || !e.slamWindup || e.slamWindup <= 0) continue;
+      const slamR = e.slamRadius ?? 76;
+      const d = Math.hypot(h.x - e.x, h.y - e.y);
+      if (d > slamR + 12) continue;
+      const dx = h.x - e.x, dy = h.y - e.y;
+      const l = Math.hypot(dx, dy) || 1;
+      // Run just past the ring edge, staying walkable.
+      const nx = e.x + (dx / l) * (slamR + 22);
+      const ny = e.y + (dy / l) * (slamR + 22);
+      this.routeTo(sim, nx, ny);
+      return true;
+    }
+    return false;
+  }
+
+  private nightMove(sim: LittleFireSim): void {
+    const h = sim.hero;
+    const range = sim.heroAttackRange;
+    let nearest: { x: number; y: number; d: number } | null = null;
+    for (const e of sim.enemies) {
+      if (e.hp <= 0) continue;
+      const d = Math.hypot(e.x - h.x, e.y - h.y);
+      if (!nearest || d < nearest.d) nearest = { x: e.x, y: e.y, d };
+    }
+
+    // Strafe around the fire rather than backing straight into trees or
+    // another pack. Move in short steps so the policy can react to a lunge.
+    const wantsFuel = h.wood > 0 && sim.fire.fuel < sim.fire.maxFuel * 0.48;
+    const kiteRadius = sim.heroClass === "melee" ? 22 : 39;
+    if (nearest && nearest.d < kiteRadius && (sim.heroClass !== "melee" || h.hp < h.maxHp * 0.55)) {
+      this.retreat(sim, nearest, wantsFuel);
+      return;
+    }
+    if (wantsFuel && !sim.canFeedFire) {
+      this.returnToFire(sim);
+      return;
+    }
+    if (sim.heroClass === "melee" && nearest && nearest.d > range * 0.8 && nearest.d < 100 &&
+        Math.hypot(nearest.x - sim.fire.x, nearest.y - sim.fire.y) <= 88) {
+      this.routeTo(sim, nearest.x, nearest.y);
+      return;
+    }
+
+    // Otherwise hold a guard spot near the fire (stand still so auto-attack fires).
+    const fireD = Math.hypot(h.x - sim.fire.x, h.y - sim.fire.y);
+    if (fireD > this.guardRadius + 12) {
+      const gx = sim.fire.x + ((h.x - sim.fire.x) / (fireD || 1)) * this.guardRadius;
+      const gy = sim.fire.y + ((h.y - sim.fire.y) / (fireD || 1)) * this.guardRadius;
+      this.routeTo(sim, gx, gy);
+    } else if (!nearest || nearest.d > range) {
+      sim.moveTarget = null;
+    }
+  }
+
+  private retreat(sim: LittleFireSim, threat: { x: number; y: number }, wantsFuel: boolean): void {
+    const h = sim.hero;
+    const away = Math.atan2(h.y - threat.y, h.x - threat.x);
+    let best = -Infinity;
+    let target = { x: h.x, y: h.y };
+    for (const turn of [0, -0.65, 0.65, -1.3, 1.3, -1.95, 1.95]) {
+      const dx = Math.cos(away + turn), dy = Math.sin(away + turn);
+      const x = h.x + dx * 24, y = h.y + dy * 24;
+      if (!sim.canWalkTo(x, y) || !sim.canWalkTo(h.x + dx * 8, h.y + dy * 8) ||
+          sim.crossesBridgeRail(h.x, h.y, x, y)) continue;
+      let space = 90;
+      for (const foe of sim.enemies) {
+        if (foe.hp > 0) space = Math.min(space, Math.hypot(foe.x - x, foe.y - y));
+      }
+      const fireD = Math.hypot(x - sim.fire.x, y - sim.fire.y);
+      const score = space - (wantsFuel ? 1.6 : 1.15) * Math.max(0, fireD - 40);
+      if (score > best) {
+        best = score;
+        target = { x, y };
+      }
+    }
+    this.routeTo(sim, target.x, target.y);
+  }
+
+  private dayMove(sim: LittleFireSim): void {
+    const h = sim.hero;
+    const f = sim.cycleTick / CYCLE_FRAMES;
+    const fireD = sim.heroFireDist;
+    const home = () => this.returnToFire(sim);
+    const nightPrep = f >= NIGHT_FRAC - 0.07 || (sim.phase === "dusk" && fireD > 145);
+    const lowFuel = sim.fire.fuel < Math.min(58, sim.fire.maxFuel * 0.6);
+    if (sim.phase === "dusk" && !nightPrep && this.placeTorches && sim.torches.length < 2 && h.wood >= this.feedReserve + 4 && sim.fire.fuel > 62) {
+      const side = sim.torches.some(t => t.x > sim.fire.x) ? -1 : 1;
+      if (sim.canPlaceTorch && Math.sign(h.x - sim.fire.x) === side && fireD < 125 &&
+          sim.torches.every(t => Math.hypot(t.x - h.x, t.y - h.y) > 76)) {
+        sim.placeTorch();
+      } else {
+        this.travelTo(sim, sim.fire.x + side * 102, sim.fire.y - 15);
+        return;
+      }
+    }
+
+    if (nightPrep || (lowFuel && h.wood > 0)) {
+      this.excursion = null;
+      home();
+      return;
+    }
+
+    if (!this.ventured && f < DUSK_FRAC - 0.19 && sim.fire.fuel > sim.fire.maxFuel * 0.72 && h.wood >= h.maxWood - 1) {
+      const waitingForRimEvent = this.claimEvents && sim.day % 3 === 0 && sim.cycleTick < 650;
+      if (!waitingForRimEvent) this.excursion ??= this.chooseExcursion(sim);
+    }
+    if (this.excursion) {
+      const goal = this.excursion;
+      const dx = goal.x - h.x, dy = goal.y - h.y;
+      const travelTicks = (Math.hypot(dx, dy) + Math.hypot(goal.x, goal.y)) / (HERO_SPECS[sim.heroClass].speed * sim.heroSpeedMult);
+      if (sim.cycleTick + travelTicks * 1.28 > CYCLE_FRAMES * (NIGHT_FRAC - 0.07)) {
+        this.excursion = null;
+        this.ventured = true;
+      } else if ("fireX" in goal ? sim.nearbyNpc === goal : sim.nearbyEdgeEvent === goal) {
+        if ("fireX" in goal) {
+          const action = this.chooseCampAction(sim, goal);
+          if (action) sim.tradeWithNpc(action, goal, { showUnlock: false });
+        } else sim.claimEdgeEvent(goal);
+        this.excursion = null;
+        this.ventured = true;
+      } else {
+        this.travelTo(sim, goal.x, goal.y);
+        return;
+      }
+    }
+
+    if (h.wood >= h.maxWood) {
+      if (sim.fire.fuel < sim.fire.maxFuel - WOOD_FUEL / 2) home();
+      else sim.moveTarget = null;
+      return;
+    }
+
+    // Collect loose logs before attacking a new tree, then favor stands that
+    // leave time to get home before nightfall.
+    const nearDrop = sim.drops.some(d => Math.hypot(d.x - h.x, d.y - h.y) < 32);
+    if (nearDrop) {
+      sim.moveTarget = null;
+      return;
+    }
+    let tree = sim.trees.find(t => t.id === this.treeId && t.respawnTimer === 0);
+    if (!tree) {
+      let best = Infinity;
+      for (const t of sim.trees) {
+        if (t.respawnTimer > 0) continue;
+        const distance = Math.hypot(t.x - h.x, t.y - h.y) + Math.hypot(t.x, t.y) * 0.7;
+        if (distance < best) {
+          best = distance;
+          tree = t;
+        }
+      }
+      this.treeId = tree?.id ?? null;
+    }
+    if (!tree) home();
+    else if (Math.hypot(tree.x - h.x, tree.y - h.y) > 28) this.travelTo(sim, tree.x, tree.y);
+    else sim.moveTarget = null;
+  }
+
+  private chooseCampAction(sim: LittleFireSim, npc: WandererCamp): NpcTradeAction | null {
+    const { upgrade, topup } = sim.npcTradeOptions(npc);
+    const spareWood = sim.hero.wood - this.feedReserve;
+    const canUpgrade = upgrade.enabled && upgrade.cost <= spareWood;
+    const canTopUp = topup.enabled && topup.cost <= spareWood;
+    const desiredTier = npc.id === "keeper" ? 2 : 1;
+    if (canTopUp && npc.stackFuel <= npc.stackMax * 0.62 && (npc.level >= desiredTier || !canUpgrade)) return "topup";
+    if (canUpgrade && npc.level < desiredTier) return "upgrade";
+    return null;
+  }
+
+  private chooseExcursion(sim: LittleFireSim): WandererCamp | EdgeEvent | null {
+    if (this.claimEvents && sim.edgeEvent && sim.day % 3 === 0 && Math.hypot(sim.edgeEvent.x, sim.edgeEvent.y) < 930) return sim.edgeEvent;
+    if (!this.tradeUpgrades) return null;
+    let best: WandererCamp | null = null;
+    let bestScore = -Infinity;
+    for (const npc of sim.npcs) {
+      const action = this.chooseCampAction(sim, npc);
+      if (!action) continue;
+      const priority = npc.id === "keeper" ? 2 : npc.id === "mystic" && sim.day >= 2 ? 1.92 : npc.id === "wayfarer" ? 1.72 : 1.6;
+      const upkeep = action === "topup" ? 0.24 + (1 - npc.stackFuel / npc.stackMax) * 0.18 : 0;
+      const score = priority - npc.level * 0.42 + upkeep + (npc.discovered ? 0 : 0.22) - Math.hypot(npc.x, npc.y) / 1100;
+      if (score > bestScore) {
+        best = npc;
+        bestScore = score;
+      }
+    }
+    return best ?? (this.claimEvents ? sim.edgeEvent : null);
+  }
+
+  private returnToFire(sim: LittleFireSim): void {
+    const h = sim.hero;
+    if (sim.heroFireDist <= FIRE_FEED_RANGE) {
+      sim.moveTarget = null;
+      return;
+    }
+    // Aim for the near side of the fueling radius instead of forcing every
+    // approach through one point in a seeded clearing.
+    const heading = Math.round(Math.atan2(h.y - sim.fire.y, h.x - sim.fire.x) / (Math.PI / 4));
+    for (const turn of [0, -1, 1, -2, 2, 3, -3, 4]) {
+      const a = (heading + turn) * Math.PI / 4;
+      const x = sim.fire.x + Math.cos(a) * (FIRE_FEED_RANGE - 9), y = sim.fire.y + Math.sin(a) * (FIRE_FEED_RANGE - 9);
+      if (sim.canWalkTo(x, y)) {
+        this.travelTo(sim, x, y);
+        return;
+      }
+    }
+  }
+
+  private travelTo(sim: LittleFireSim, tx: number, ty: number): void {
+    const { x, y } = sim.hero;
+    if (this.destination?.x !== tx || this.destination.y !== ty) {
+      this.waypoint = null;
+      this.blockedWaypoint = null;
+      this.destination = { x: tx, y: ty };
+    }
+    if (this.waypoint && Math.hypot(this.waypoint.x - x, this.waypoint.y - y) > 8) {
+      if (sim.moveTarget && sim.t < this.waypointDeadline) return;
+      this.blockedWaypoint = this.waypoint;
+    }
+    this.waypoint = null;
+
+    const next = sim.routeMoveTarget(x, y, tx, ty);
+    const a = Math.atan2(next.y - y, next.x - x);
+    const length = Math.min(38, Math.hypot(next.x - x, next.y - y));
+    for (const turn of [0, -0.55, 0.55, -1.05, 1.05, -1.65, 1.65, Math.PI]) {
+      const dx = Math.cos(a + turn), dy = Math.sin(a + turn);
+      const endX = x + dx * length, endY = y + dy * length;
+      if (this.blockedWaypoint && Math.hypot(endX - this.blockedWaypoint.x, endY - this.blockedWaypoint.y) < 13) continue;
+      if (sim.crossesBridgeRail(x, y, endX, endY)) continue;
+      const steps = Math.max(1, Math.ceil(length / 5));
+      let clear = true;
+      for (let step = 1; step <= steps; step++) {
+        const d = length * step / steps;
+        if (!sim.canWalkTo(x + dx * d, y + dy * d)) {
+          clear = false;
+          break;
+        }
+      }
+      if (!clear) continue;
+      this.waypoint = { x: endX, y: endY };
+      this.waypointDeadline = sim.t + 42;
+      sim.moveTarget = this.waypoint;
+      return;
+    }
+    this.routeTo(sim, tx, ty);
+  }
+
+  private routeTo(sim: LittleFireSim, x: number, y: number): void {
+    sim.moveTarget = { x: Math.max(-WORLD_R, Math.min(WORLD_R, x)), y: Math.max(-WORLD_R, Math.min(WORLD_R, y)) };
+  }
+
+}
+
+export interface NightReport {
+  cls: string;
+  day: number;
+  survived: boolean;
+  endState: string;
+  minHp: number;
+  maxHp: number;
+  minFuel: number;
+  maxFuel: number;
+  kills: number;
+  slams: number;
+  boss: "unseen" | "banished" | "slain" | "alive";
+  maxAttackers: number;
+  nightfall: { wood: number; torches: number } | null;
+  upgrades: number;
+  topUps: number;
+}
+
+/**
+ * Set up a night scenario the honest way: real NPC craft levels (so upkeep
+ * decay applies), boons, pre-placed torches, then jump to dusk and let the
+ * night play out live through the autopilot.
+ */
+export function setupNight(sim: LittleFireSim, cls: HeroClass, day: number, upgraded: boolean): void {
+  sim.startGame(cls);
+  sim.day = day;
+  sim.nightsSurvived = day - 1;
+  if (upgraded) {
+    sim.hasForgedWeapon = true;
+    for (const [id, level] of [["smith", 3], ["wayfarer", 2], ["keeper", 2], ["mystic", 3]] as const) {
+      const npc = sim.npcs.find((n) => n.id === id)!;
+      npc.level = level;
+      npc.stackFuel = npc.stackMax;
+    }
+    sim.boons = { meteor: 2, waystone: 1, heartwood: 1, lantern: 1 };
+    sim.syncUpgradeStats();
+    sim.hero.wood = sim.hero.maxWood;
+    // Torch line a player would have planted by now.
+    sim.torches.push(
+      { id: 9001, x: 95, y: 0, z: sim.surfaceZ(95, 0), nightsLeft: 2, cd: 0 },
+      { id: 9002, x: -95, y: 0, z: sim.surfaceZ(-95, 0), nightsLeft: 2, cd: 0 },
+    );
+    sim.hero.x = 0;
+    sim.hero.y = -40;
+    sim.hero.z = sim.surfaceZ(0, -40);
+  }
+  sim.fire.fuel = sim.fire.maxFuel;
+  sim.hero.hp = sim.hero.maxHp;
+  sim.cycleTick = Math.floor(CYCLE_FRAMES * ((DUSK_FRAC + NIGHT_FRAC) / 2));
+  sim.phase = "dusk";
+}
+
+/** Play one night (dusk -> next dawn) through the autopilot and report what happened. */
+export function playNight(sim: LittleFireSim, cls: HeroClass, day: number, upgraded: boolean, bot: Autopilot = new Autopilot()): NightReport {
+  setupNight(sim, cls, day, upgraded);
+  return playDay(sim, bot);
+}
+
+/** Run the rest of the current day against the real simulation. */
+export function playDay(sim: LittleFireSim, bot: Autopilot): NightReport {
+  const { day, heroClass: cls } = sim;
+  let minHp = sim.hero.hp;
+  let maxHpAtMin = sim.hero.maxHp;
+  let minFuel = sim.fire.fuel;
+  let maxFuelAtMin = sim.fire.maxFuel;
+  let slams = 0;
+  let lastShockwaves = 0;
+  let maxAttackers = 0;
+  let nightfall = sim.phase === "night" ? { wood: sim.hero.wood, torches: sim.torches.length } : null;
+  const bossIds = new Set<number>();
+  const slainBossIds = new Set<number>();
+  const priorDeaths = new Set(sim.deaths.map(death => death.id));
+  const kills0 = sim.foesSlain;
+  const upgrades0 = sim.tradesMade;
+  const topUps0 = sim.campTopUps;
+  const maxTicks = CYCLE_FRAMES - sim.cycleTick + 1500;
+  for (let i = 0; i < maxTicks && sim.state === "play" && sim.day === day; i++) {
+    const phase = sim.phase;
+    bot.tick(sim);
+    sim.step();
+    if (phase !== "night" && sim.phase === "night") {
+      nightfall = { wood: sim.hero.wood, torches: sim.torches.length };
+    }
+    if (sim.hero.hp / sim.hero.maxHp < minHp / maxHpAtMin) {
+      minHp = sim.hero.hp;
+      maxHpAtMin = sim.hero.maxHp;
+    }
+    if (sim.fire.fuel / sim.fire.maxFuel < minFuel / maxFuelAtMin) {
+      minFuel = sim.fire.fuel;
+      maxFuelAtMin = sim.fire.maxFuel;
+    }
+    if (sim.shockwaves.length > lastShockwaves) slams += sim.shockwaves.length - lastShockwaves;
+    lastShockwaves = sim.shockwaves.length;
+    let attackers = 0;
+    for (const e of sim.enemies) {
+      if (e.hp <= 0) continue;
+      if (e.kind === "titan") bossIds.add(e.id);
+      if (Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y) <= 26) attackers++;
+    }
+    for (const death of sim.deaths) {
+      if (death.kind === "titan" && !priorDeaths.has(death.id)) slainBossIds.add(death.id);
+    }
+    if (attackers > maxAttackers) maxAttackers = attackers;
+    if (sim.fire.fuel <= 0 || sim.hero.hp <= 0) break;
+  }
+  const survived = sim.state === "play" && sim.day === day + 1;
+  return {
+    cls,
+    day,
+    survived,
+    endState: sim.state === "play" ? (sim.day === day + 1 ? "dawn" : "stuck") : sim.bannerText,
+    minHp: Math.round(minHp),
+    maxHp: maxHpAtMin,
+    minFuel: Math.round(minFuel),
+    maxFuel: maxFuelAtMin,
+    kills: sim.foesSlain - kills0,
+    slams,
+    boss: slainBossIds.size ? "slain" : bossIds.size === 0 ? "unseen" : survived ? "banished" : "alive",
+    maxAttackers,
+    nightfall,
+    upgrades: sim.tradesMade - upgrades0,
+    topUps: sim.campTopUps - topUps0,
+  };
+}
+
+
+type CavePoint = { x: number; y: number };
+const wardRoutes = new WeakMap<LittleFireSim, { cave: LittleFireSim["cave"]; destination: number; steps: CavePoint[] }>();
+
+function caveDetourTarget(sim: LittleFireSim, destination: CavePoint): CavePoint {
+  const key = caveTileKey(destination.x, destination.y);
+  const cached = wardRoutes.get(sim);
+  if (cached?.cave === sim.cave && cached.destination === key) {
+    while (cached.steps.length && Math.hypot(sim.hero.x - cached.steps[0].x, sim.hero.y - cached.steps[0].y) < 2.5) cached.steps.shift();
+    return cached.steps[0] ?? destination;
+  }
+
+  const room = sim.caveRoom!;
+  const start = room.floor.get(caveTileKey(sim.hero.x, sim.hero.y));
+  const queue = start ? [start] : [];
+  const parents = new Map<number, number>();
+  if (start) parents.set(caveTileKey(start.x, start.y), -1);
+  for (let i = 0; i < queue.length && !parents.has(key); i++) {
+    const { x, y } = queue[i];
+    for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+      const nextKey = caveTileKey(x + dx, y + dy);
+      const cell = room.floor.get(nextKey);
+      if (!cell || parents.has(nextKey) || !sim.canWalkTo(cell.x + 6, cell.y + 6) ||
+        !sim.canWalkTo(x + 6 + dx / 2, y + 6 + dy / 2)) continue;
+      parents.set(nextKey, caveTileKey(x, y));
+      queue.push(cell);
+    }
+  }
+  const steps: CavePoint[] = [];
+  for (let next = key; (parents.get(next) ?? -1) >= 0; next = parents.get(next)!) {
+    const cell = room.floor.get(next)!;
+    steps.push({ x: cell.x + 6, y: cell.y + 6 });
+  }
+  steps.reverse();
+  if (start && sim.canWalkTo(start.x + 6, start.y + 6) && Math.hypot(sim.hero.x - start.x - 6, sim.hero.y - start.y - 6) > 2.5) {
+    steps.unshift({ x: start.x + 6, y: start.y + 6 });
+  }
+  wardRoutes.set(sim, { cave: sim.cave, destination: key, steps });
+  return steps[0] ?? destination;
+}
+
+/** Follow the generated passage centreline once the active encounter is clear. */
+export function caveTravelTarget(sim: LittleFireSim): { x: number; y: number } {
+  const cave = sim.cave!;
+  const region = cave.regions[cave.index];
+  const { x, y } = sim.hero;
+  const ward = cave.wards[cave.index];
+  const sluiceHere = cave.sluice.index === cave.index;
+  if (sluiceHere && !cave.sluice.drained) return caveDetourTarget(sim, cave.sluice);
+  if (ward && !ward.lit) return caveDetourTarget(sim, ward);
+  if ((ward || sluiceHere) && y < region.gateY - 30) return caveDetourTarget(sim, { x: region.x, y: region.gateY - 12 });
+  if (region.sanctuary && cave.springs[cave.index]?.kind === "fountain" && y < region.origin + 24) {
+    const side = region.x + 18;
+    return { x: side, y: x < region.x + 11 ? y : region.origin + 35 };
+  }
+  if (y < region.gateY - 30 && Math.abs(x - region.x) > 14) return { x: region.x, y };
+  // Passage points on a plate or cracked flags are skipped: the route to the
+  // next one steps round them, and aiming at one would flip-flop with it.
+  const next = region.passage.find(point => point.y > y + 8 && !cave.trapAvoid.has(caveTileKey(point.x, point.y))) ?? cave.chest;
+  // Wait out a dart lane or spikes ahead rather than walk into them.
+  return trapHoldsWay(cave.traps, sim.animT, x, y, next.x, next.y) ? { x, y } : next;
+}

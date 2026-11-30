@@ -4,21 +4,28 @@
  */
 
 import type { ArcadeGameId } from "@cairn/shared/arcade/menu";
+import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "./data";
 
 export type { ArcadeGameId };
 
 export interface PixelGame {
   update(): void;
-  render(): void;
+  render(alpha?: number): void;
   /** Pointer pressed / moved / released, in game pixels. */
   down(x: number, y: number): void;
-  move(x: number, y: number): void;
+  move(x: number, y: number, dx?: number, dy?: number): void;
   up(): void;
+  cancel?(): void;
   /** A key went down or up; returns true when the game used it. */
   key(code: string, down: boolean): boolean;
   /** Optional hook when the host canvas width changes mid-run. */
   resize?(width: number, height: number): void;
+  /** Called when the host tears the game down (stop listening to the store, timers). */
+  dispose?(): void;
+  /** The running sim. The host sets `calm` (Reduce Motion) on it and reads `state` to know when it can pause. Its `events` are played as sounds,
+   * and what it `cleared` fills the results card when a run ends. Its `ambience`, when present, sets the looping sound beds. */
+  readonly sim: { calm: boolean; state?: string; events?: unknown[]; cleared?: readonly string[]; ambience?: AmbienceLevels };
   /** Best score so far (the host persists it when it rises). */
   readonly best: number;
 }

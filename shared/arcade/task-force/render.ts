@@ -8,14 +8,14 @@ import { hudFrame, type PixelHud } from "../pixel/hud";
 import { PRIORITY_PAL } from "../pixel/kinds";
 import { FIRE, INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel/painter";
 import { BIOMES } from "../pixel/terrain";
-import { BOSS_MODEL, ENEMY_MODELS, PICKUP_MODEL, PLAYER_MODEL } from "./models";
+import { BOSSES, BOSS_NAMES, BOSS_ORDER, ENEMY_MODELS, PICKUP_MODEL, PLAYER_MODEL, type BossKind } from "./models";
 import { toScreen, type TaskForceSim } from "./sim";
 
 export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: TaskForceSim;
   private readonly playerAtlas: AtlasHandle<Img>;
   private readonly enemyAtlases: Record<Priority, AtlasHandle<Img>>;
-  private readonly bossAtlas: AtlasHandle<Img>;
+  private readonly bossAtlases: Record<BossKind, AtlasHandle<Img>>;
   private readonly pickupAtlas: AtlasHandle<Img>;
   private readonly clouds: { img: Img; shadow: Img }[];
 
@@ -29,7 +29,7 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       high: this.makeAtlas(ENEMY_MODELS.high),
       urgent: this.makeAtlas(ENEMY_MODELS.urgent),
     };
-    this.bossAtlas = this.makeAtlas(BOSS_MODEL);
+    this.bossAtlases = Object.fromEntries(BOSS_ORDER.map((k) => [k, this.makeAtlas(BOSSES[k])])) as Record<BossKind, AtlasHandle<Img>>;
     this.pickupAtlas = this.makeAtlas(PICKUP_MODEL);
     this.clouds = sim.cloudSprites.map((c) => ({
       img: this.makeImage(c.w, c.h, c.pixels),
@@ -70,11 +70,13 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const midY = Math.round(s.H * 0.52);
       this.shadow(this.playerAtlas, s.W / 2, midY, Math.sin(s.t * 0.03) * 0.18, 8, 12, 0.35);
       this.stack(this.playerAtlas, s.W / 2, midY, Math.sin(s.t * 0.03) * 0.18);
-      if ((s.t >> 5) & 1) {
-        const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO FLY" : "TAP TO FLY";
-        this.textC(prompt, s.W / 2, s.H - 64 - s.hudBottom, "#ffffff");
-      }
-      this.textC(`BEST ${s.best}`, s.W / 2, s.H - 48 - s.hudBottom, "#c7d0e6");
+      const prompt = s.inputMode === "pointer" ? "CLICK TO FLY" : "TAP TO FLY";
+      this.bevelButton(
+        { x: Math.round(s.W / 2 - 52), y: s.H - 68 - s.hudBottom, w: 104, h: 16 },
+        prompt,
+        { shape: "chamfer", bg: "#245880", accent: "#7be3ff", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
+      );
+      this.textC(`BEST ${s.best}`, s.W / 2, s.H - 46 - s.hudBottom, "#c7d0e6");
       return this.snapshot();
     }
 
@@ -89,8 +91,8 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
     }
     if (s.boss) {
       const b = s.boss;
-      this.shadow(this.bossAtlas, b.x, b.y, b.ang, 9, 13, 0.35);
-      this.stack(this.bossAtlas, b.x, b.y, b.ang, { flash: b.flash > 0 });
+      this.shadow(this.bossAtlases[b.kind], b.x, b.y, b.ang, 9, 13, 0.35);
+      this.stack(this.bossAtlases[b.kind], b.x, b.y, b.ang, { flash: b.flash > 0 });
     }
 
     const p = s.player;
@@ -135,10 +137,12 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
     this.drawClouds(true);
 
     for (const e of s.enemies) {
-      if (e.hp > 0 && (e.pr === "urgent" || e.pr === "high")) {
+      if (e.hp > 0 && (e.pr === "urgent" || e.pr === "high" || e.task.overdue)) {
         const label = PixelPainter.clip(fontSafe(e.task.title), 14);
-        this.textIn(label, e.x, e.y - 16, PRIORITY_PAL[e.pr].a);
+        this.textIn(label, e.x, e.y - 16, e.task.overdue ? "#ff6b6b" : PRIORITY_PAL[e.pr].a);
       }
+      // A blinking red ring marks an overdue ship.
+      if (e.hp > 0 && e.task.overdue && (s.t >> 3) & 1) this.circle(Math.round(e.x), Math.round(e.y), e.r + 4, "#ff3d3d", 0.9, true);
     }
     for (const tx of s.texts) {
       if (tx.l < 20 && tx.l & 2) continue;
@@ -153,6 +157,12 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
     for (let i = 0; i < s.lives; i++) {
       this.rect(row.rx - 5 - i * 8, hudY, 5, 5, "#7be3ff");
     }
+    // Which project this is and how far through it, between the score and the lives.
+    if (s.state === "play" || s.state === "clear") {
+      const progress = ` ${s.done}/${s.total}`;
+      const room = Math.max(0, Math.floor((row.rx - row.lx - 80) / 4) - progress.length);
+      if (room >= 4) this.textC(PixelPainter.clip(fontSafe(s.level.name), room) + progress, (row.lx + row.rx) / 2, hudY, "#c7d0e6");
+    }
     if (s.boss) {
       const bw = Math.min(100, s.W - 36);
       const bx = Math.round((s.W - bw) / 2);
@@ -165,29 +175,40 @@ export class TaskForceRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.band(bannerY - 8, 46, 0.65);
       this.textC(`PROJECT ${s.levelIdx + 1} OF ${s.levels.length}`, s.W / 2, bannerY, "#c7d0e6");
       this.textC(PixelPainter.clip(fontSafe(s.level.name), 22), s.W / 2, bannerY + 11, "#fff2a0", 2);
-      this.textC(`${s.total} TASKS TO CLEAR`, s.W / 2, bannerY + 30, "#ffffff");
+      const late = s.level.tasks.filter((k) => k.overdue).length;
+      this.textC(`${s.total} TASKS TO CLEAR${late ? `  ${late} OVERDUE` : ""}`, s.W / 2, bannerY + 30, late ? "#ff9a9a" : "#ffffff");
     } else if (s.state === "boss" && s.stateT > 0) {
       this.band(bannerY, 26, 0.65);
-      this.textC("DEADLINE APPROACHING", s.W / 2, bannerY + 6, "#ff3d6e", 2);
+      const name = BOSS_NAMES[s.boss?.kind ?? "review"];
+      this.textC(name, s.W / 2, bannerY + 4, "#ff3d6e", 2);
+      this.textC("STANDS BETWEEN YOU AND SHIPPING", s.W / 2, bannerY + 18, "#ffffff");
     } else if (s.state === "clear") {
       this.band(bannerY, 34, 0.65);
       this.textC("PROJECT SHIPPED!", s.W / 2, bannerY + 6, "#8dff9a", 2);
       this.textC(`+1 LIFE`, s.W / 2, bannerY + 24, "#7be3ff");
     } else if (s.state === "over") {
-      this.band(bannerY - 8, 60, 0.72);
+      this.band(bannerY - 8, 66, 0.72);
       this.textC("MISSION OVER", s.W / 2, bannerY, "#ff5e8a", 2);
       this.textC(`SCORE ${s.score}`, s.W / 2, bannerY + 20, "#fff2a0");
       this.textC(`BEST ${s.best}`, s.W / 2, bannerY + 32, "#c7d0e6");
-      if (s.stateT <= 0 && (s.t >> 5) & 1) {
-        this.textC(s.inputMode === "pointer" ? "CLICK OR SPACE TO RETRY" : "TAP TO RETRY", s.W / 2, bannerY + 46, "#ffffff");
+      if (s.stateT <= 0) {
+        this.bevelButton(
+          { x: Math.round(s.W / 2 - 52), y: bannerY + 42, w: 104, h: 15 },
+          s.inputMode === "pointer" ? "RETRY" : "TAP TO RETRY",
+          { shape: "chamfer", bg: "#862842", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
+        );
       }
     } else if (s.state === "win") {
-      this.band(bannerY - 8, 62, 0.72);
+      this.band(bannerY - 8, 66, 0.72);
       this.textC("ALL CLEAR!", s.W / 2, bannerY, "#8dff9a", 2);
       this.textC(`SCORE ${s.score}`, s.W / 2, bannerY + 20, "#fff2a0");
       this.textC(`BEST ${s.best}`, s.W / 2, bannerY + 32, "#c7d0e6");
-      if (s.stateT <= 0 && (s.t >> 5) & 1) {
-        this.textC(s.inputMode === "pointer" ? "CLICK FOR NEXT LOOP" : "TAP FOR NEXT LOOP", s.W / 2, bannerY + 46, "#ffffff");
+      if (s.stateT <= 0) {
+        this.bevelButton(
+          { x: Math.round(s.W / 2 - 54), y: bannerY + 42, w: 108, h: 15 },
+          s.inputMode === "pointer" ? "NEXT LOOP" : "TAP FOR NEXT LOOP",
+          { shape: "chamfer", bg: "#246c4c", accent: "#8dff9a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
+        );
       }
     }
     return this.snapshot();

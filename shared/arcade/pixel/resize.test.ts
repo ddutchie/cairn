@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS } from "./arcade-data";
 import { NO_HUD, type PixelHud } from "./hud";
 import { AnglerSim } from "../angler/sim";
+import { AstroMinerSim } from "../astro-miner/sim";
 import { BasecampSim } from "../basecamp/sim";
 import { BreakoutSim } from "../breakout/sim";
 import { InboxZeroSim } from "../inbox-zero/sim";
 import { PowderRunSim } from "../powder-run/sim";
+import { LittleFireSim } from "../little-fire/sim";
 import { StackerSim } from "../stacker/sim";
 import { TaskForceSim } from "../task-force/sim";
 import { TideglassSim } from "../tideglass/sim";
@@ -26,7 +28,7 @@ interface ResizableSim {
 type SimOptions = { width: number; height: number; hud: PixelHud; inputMode: "touch"; projects: typeof DEMO_ARCADE_PROJECTS };
 
 const sims = {
-  angler: AnglerSim, basecamp: BasecampSim, breakout: BreakoutSim, "inbox-zero": InboxZeroSim, "powder-run": PowderRunSim,
+  angler: AnglerSim, "astro-miner": AstroMinerSim, basecamp: BasecampSim, breakout: BreakoutSim, "inbox-zero": InboxZeroSim, "little-fire": LittleFireSim, "powder-run": PowderRunSim,
   stacker: StackerSim, "task-force": TaskForceSim, tideglass: TideglassSim, wayfinder: WayfinderSim,
 } as const;
 

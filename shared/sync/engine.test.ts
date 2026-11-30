@@ -22,7 +22,7 @@ import { SYNCABLE_TABLES } from "./schema";
 import * as q from "../../electron/db/queries";
 import { SyncEngine, SYNC_ACTIVITY_LIMIT, SYNC_PROTOCOL_VERSION } from "./engine";
 import { writeOplogFile, readPeerOplogs } from "./transport";
-import { compareHlc } from "./hlc";
+import { compareHlc, encodeHlc } from "./hlc";
 
 // A controllable clock so we can force skew and deterministic ordering.
 function clockFrom(start: number) {
@@ -239,6 +239,53 @@ describe("sync engine — Phase 0 convergence spike", () => {
         .all() as { id: string }[];
       expect(nested).toHaveLength(0);
     }
+  });
+
+  it("applies old-protocol puts missing a newer NOT NULL-defaulted column (fresh-device replay)", () => {
+    // Regression: a reinstall replayed pre-`projects.links` oplogs into a
+    // new-schema DB and died with "NOT NULL constraint failed:
+    // projects.links". Missing fields must fall back to the DB default — and a
+    // winning old put must not zero a local value the old peer never knew.
+    const clkA = clockFrom(9_100_000);
+    const clkB = clockFrom(9_100_000);
+    const A = makeDevice("A", clkA.now);
+    const B = makeDevice("B", clkB.now);
+    // B is an old build: its projects table predates the links column.
+    seedBase(A.engine);
+    seedBase(B.engine);
+    B.db.exec("ALTER TABLE projects DROP COLUMN links");
+
+    // Case 1: row absent locally, remote payload lacks links -> DB default '[]'.
+    clkB.advance(10);
+    B.engine.put("projects", { id: "p2", workspace_id: "ws1", name: "Old peer project", created_at: "t", updated_at: "t" });
+    A.engine.applyRemote(B.engine.exportOplog());
+    const fresh = A.db.prepare("SELECT links FROM projects WHERE id = 'p2'").get() as { links: string };
+    expect(fresh.links).toBe("[]");
+
+    // Case 2: local row HAS links, winning old put lacks them -> preserved, not zeroed.
+    clkA.advance(1);
+    A.engine.put("projects", { id: "p3", workspace_id: "ws1", name: "Linked", created_at: "t", updated_at: "t", links: '["x"]' });
+    clkB.advance(20);
+    B.engine.put("projects", { id: "p3", workspace_id: "ws1", name: "Linked (renamed by old peer)", created_at: "t", updated_at: "t" });
+    A.engine.applyRemote(B.engine.exportOplog());
+    const kept = A.db.prepare("SELECT name, links FROM projects WHERE id = 'p3'").get() as { name: string; links: string };
+    expect(kept.name).toBe("Linked (renamed by old peer)");
+    expect(kept.links).toBe('["x"]');
+  });
+
+  it("annotates apply failures with entity/id/op (fresh-device diagnosis)", () => {
+    const clk = clockFrom(9_200_000);
+    const A = makeDevice("A", clk.now);
+    seedBase(A.engine);
+    // A put with an explicit NULL for a NOT NULL column: must fail, and the
+    // error must say which row killed the batch (was: bare SQLite error).
+    const hlc = encodeHlc({ physical: 9_200_001, counter: 0, deviceId: "B" });
+    const bad = {
+      hlc, origin: "B", entity: "teams", entity_id: "t-bad", op: "put",
+      payload: { id: "t-bad", workspace_id: "ws1", name: null, created_at: "t", updated_at: "t" },
+      observed: {},
+    };
+    expect(() => A.engine.applyRemote([bad as never])).toThrow("sync apply put teams/t-bad from B");
   });
 
   it("does NOT create a conflict for a one-sided remote edit (no local change)", () => {

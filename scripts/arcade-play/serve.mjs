@@ -19,5 +19,6 @@ const ctx = await esbuild.context({
   alias: { "@cairn/shared": join(root, "shared"), "@app": join(root, "src") },
   logLevel: "warning",
 });
+await ctx.watch();
 const { port: bound } = await ctx.serve({ servedir: here, host: "127.0.0.1", port });
-console.log(`arcade play: http://localhost:${bound}/?g=wayfinder&w=320&h=320&k=2`);
+console.log(`arcade play: http://localhost:${bound}/?g=wayfinder&w=320&h=320&k=2 (rebuilds on edit)`);

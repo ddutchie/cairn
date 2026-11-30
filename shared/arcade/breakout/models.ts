@@ -26,12 +26,20 @@ export const BRICKS: Record<EntityKind, Model> = {
   tag: brick("tag"),
 };
 
-export const PADDLE: Model = makeModel(PAD_W, 7, 3, (x, y, z) => {
-  const edge = x === 0 || x === PAD_W - 1;
-  if (z === 0) return x > 2 && x < PAD_W - 3 ? "#343b4c" : null;
+/** The paddle while a WIDE capsule lasts. */
+export const WIDE_PAD_W = 48;
+
+function paddle(w: number): Model {
+  return makeModel(w, 7, 3, (x, y, z) => {
+  const edge = x === 0 || x === w - 1;
+  if (z === 0) return x > 2 && x < w - 3 ? "#343b4c" : null;
   if (z === 1) return edge && (y < 1 || y > 5) ? null : "#6b7488";
   if (y === 0 || y === 6 || edge) return null;
-  if (y === 3 && (x < 4 || x > PAD_W - 5)) return "#2ec4b6";
-  if (y === 3 && x > 12 && x < PAD_W - 13) return "#a8f4ff";
+  if (y === 3 && (x < 4 || x > w - 5)) return "#2ec4b6";
+  if (y === 3 && x > 12 && x < w - 13) return "#a8f4ff";
   return y === 1 ? "#d6dceb" : "#b8c2d6";
-});
+  });
+}
+
+export const PADDLE: Model = paddle(PAD_W);
+export const WIDE_PADDLE: Model = paddle(WIDE_PAD_W);

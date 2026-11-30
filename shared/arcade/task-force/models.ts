@@ -34,6 +34,7 @@ export const ENEMY_CFG: Record<Priority, EnemySpec> = {
 export interface LevelTask {
   title: string;
   priority: Priority;
+  overdue?: boolean;
 }
 
 export interface Level {
@@ -66,7 +67,7 @@ export function buildTaskForceLevels(projects: readonly ArcadeProject[]): Level[
   return active.slice(0, 6).map((p, i) => ({
     name: p.name,
     biome: p.biome ?? BIOME_ORDER[i % BIOME_ORDER.length],
-    tasks: p.tasks.slice(0, 24).map((t) => ({ title: t.title, priority: t.priority })),
+    tasks: p.tasks.slice(0, 24).map((t) => ({ title: t.title, priority: t.priority, overdue: t.overdue })),
     notes: p.notes.map((n) => n.title),
   }));
 }
@@ -137,7 +138,9 @@ export const ENEMIES: Record<Priority, Model> = {
   }),
 };
 
-export const BOSS: Model = makeModel(41, 33, 9, (x, y, z) => {
+/** Hull colours: rim dark, the two rim stripes, deck, dome and light. */
+function bossModel(dark: string, stripeA: string, stripeB: string, deck: string, eye: string): Model {
+  return makeModel(41, 33, 9, (x, y, z) => {
   const ex = (x - 20) / 20, ey = (y - 16) / 16, rr = ex * ex + ey * ey;
   const sc = [1, 0.97, 0.9, 0.75, 0.6, 0.45, 0.32, 0.2, 0.1][z];
   for (let i = 0; i < 6; i++) {
@@ -145,14 +148,33 @@ export const BOSS: Model = makeModel(41, 33, 9, (x, y, z) => {
     if ((z === 3 || z === 4) && (x - tx) ** 2 + (y - ty) ** 2 <= 2.3) return z === 4 ? GUN : "#4a5068";
   }
   if (rr > sc * sc) return null;
-  if (z === 0) return "#3a2340";
+  if (z === 0) return dark;
   if (z <= 2) {
     const a = Math.atan2(y - 16, x - 20);
-    return ((((a / Math.PI) * 8) | 0) + 16) % 2 ? "#8f3a7a" : "#c45aa8";
+    return ((((a / Math.PI) * 8) | 0) + 16) % 2 ? stripeA : stripeB;
   }
-  if (z <= 5) return rr < 0.2 ? "#9aa3bd" : "#e0e4f0";
-  return z === 8 ? "#ffd2e0" : EYE;
-});
+  if (z <= 5) return rr < 0.2 ? "#9aa3bd" : deck;
+  return z === 8 ? "#fff2f6" : eye;
+  });
+}
+
+/** One boss per project, in turn: its look, its name and how it attacks. */
+export type BossKind = "review" | "deadline" | "creep";
+export const BOSS_ORDER: BossKind[] = ["review", "deadline", "creep"];
+export const BOSS_NAMES: Record<BossKind, string> = { review: "THE REVIEW", deadline: "THE DEADLINE", creep: "SCOPE CREEP" };
+export const BOSSES: Record<BossKind, Model> = {
+  review: bossModel("#3a2340", "#8f3a7a", "#c45aa8", "#e0e4f0", EYE),
+  deadline: bossModel("#401a14", "#a8321f", "#ef5a24", "#f4ddc8", "#ffd23f"),
+  creep: bossModel("#123a2a", "#1f7a4e", "#4fc07a", "#d8f0dc", "#b06cff"),
+};
+
+export type FormationShape = "vee" | "line" | "echelon";
+/** Where three ships of a formation sit: sideways from its centre, and how far above the entry line. */
+export const FORMATIONS: Record<FormationShape, [number, number][]> = {
+  vee: [[0, 0], [-20, 12], [20, 12]],
+  line: [[-26, 0], [0, 0], [26, 0]],
+  echelon: [[-20, 0], [0, 8], [20, 16]],
+};
 
 export const NOTE: Model = makeModel(9, 11, 3, (x, y, z) => {
   if (x >= 7 && y <= 1) return z === 0 ? "#cbbd96" : null;
@@ -163,5 +185,4 @@ export const NOTE: Model = makeModel(9, 11, 3, (x, y, z) => {
 
 export const PLAYER_MODEL = PLAYER;
 export const ENEMY_MODELS = ENEMIES;
-export const BOSS_MODEL = BOSS;
 export const PICKUP_MODEL = NOTE;

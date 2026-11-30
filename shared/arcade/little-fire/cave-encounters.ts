@@ -1,0 +1,87 @@
+import type { ChamberKind } from "./cave-relief";
+import type { FoeKind } from "./models";
+
+/** Where in the chamber a foe waits, by floor height. */
+export type FoePerch = "floor" | "low" | "high" | "top";
+
+export interface CaveFoePlan {
+  kind: FoeKind;
+  perch: FoePerch;
+  /** Asleep until the hero comes near or hits it: an ambush the room's shape hides. */
+  dormant: boolean;
+}
+
+export interface CaveEncounterPlan {
+  foes: CaveFoePlan[];
+  /** A burrow that keeps sending imps until it is broken. */
+  nest: boolean;
+}
+
+/** Height bands a perch accepts (inclusive), matched against tile z. */
+export const PERCH_BANDS: Record<FoePerch, [number, number]> = {
+  floor: [-6, 6],
+  low: [-48, -12],
+  high: [12, 18],
+  top: [19, 48],
+};
+
+const COST: Partial<Record<FoeKind, number>> = { imp: 1, bat: 1, stalker: 2, spitter: 2, crawler: 2, shaman: 2, brute: 3 };
+
+/**
+ * The fight a chamber holds. Each room shape hides its foes where that shape
+ * makes them interesting: a pack asleep in a basin with crawlers that climb
+ * out of it, bats over a rift, spitters on balconies and high terraces where
+ * the hero must find the stair to reach them. The budget grows with depth.
+ */
+export function planCaveEncounter(kind: ChamberKind | null | undefined, index: number, roll: () => number): CaveEncounterPlan {
+  const budget = 2 + Math.floor(index / 3) + (index >= 9 ? 1 : 0);
+  const foes: CaveFoePlan[] = [];
+  const add = (foe: FoeKind, perch: FoePerch, dormant = false) => foes.push({ kind: foe, perch, dormant });
+  switch (kind) {
+    case "sunken":
+      add("stalker", "low", true);
+      add(index >= 2 ? "crawler" : "imp", "low", true);
+      if (index >= 4) add("brute", "low", true);
+      break;
+    case "chasm":
+      add("bat", "low", true);
+      add("bat", "low", true);
+      add(index >= 3 ? "crawler" : "imp", index >= 3 ? "low" : "floor", index >= 3);
+      break;
+    case "balconies":
+      add("spitter", "high", true);
+      add(index >= 4 ? "spitter" : "stalker", "high", true);
+      add("imp", "floor");
+      break;
+    case "terraces":
+      add("spitter", "top", true);
+      add("stalker", "high");
+      if (index >= 6) add("brute", "floor");
+      break;
+    case "hall":
+      if (index >= 3) add("brute", "floor");
+      if (index >= 5) add("shaman", "floor");
+      add("imp", "floor");
+      add("imp", "floor");
+      break;
+    default:
+      add("imp", "floor");
+      add(index >= 4 ? "crawler" : "stalker", "floor");
+      break;
+  }
+  // Spend what's left of the budget on skirmishers, mixing in the deep-cave kinds further down.
+  let spent = foes.reduce((sum, foe) => sum + (COST[foe.kind] ?? 1), 0);
+  let shamans = foes.filter(foe => foe.kind === "shaman").length;
+  while (spent < budget) {
+    const r = roll();
+    const extra: FoeKind = index >= 6 && !shamans && r < 0.12 ? "shaman"
+      : index >= 5 && r < 0.3 ? "bat"
+        : index >= 4 && r < 0.45 ? "spitter"
+          : index >= 3 && r < 0.6 ? "crawler"
+            : r < 0.8 ? "stalker" : "imp";
+    if (extra === "shaman") shamans++;
+    add(extra, "floor");
+    spent += COST[extra] ?? 1;
+  }
+  return { foes, nest: index >= 3 && roll() < 0.5 };
+}

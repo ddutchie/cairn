@@ -1,6 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, PanResponder, StyleSheet, View } from "react-native";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { GamePauseContext } from "@/components/game-pause";
+import { RunResultsCard } from "@/components/RunResultsCard";
+import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
+import { playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
+import { isRunOver, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
+import { useIsFocused, useRouter } from "expo-router";
+import { AppState, PanResponder, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
 import { Canvas, Image, type SkImage } from "@shopify/react-native-skia";
+import { useSharedValue, type SharedValue } from "react-native-reanimated";
 import { getMeta, setMeta } from "@/db";
 import { useModalOpenHaptic } from "@/haptics";
 import { hudFromInsets, type PixelHud } from "@/games/pixel/hud";
@@ -25,6 +32,12 @@ export interface PixelGame<E extends string> {
   /** Events since the last frame; the host drains this (haptics). */
   readonly events: E[];
   readonly best: number;
+  /** The sim's state, and the task titles cleared this run: together they fill the results card. */
+  readonly state?: string;
+  readonly runEnded?: boolean;
+  results?(): ClearedTask[];
+  /** Ambient sound bed levels, when the game has them (fire, wind, tension, surf). */
+  readonly ambience?: AmbienceLevels;
   /** Reduced motion: no shake, no freeze frames. */
   calm: boolean;
   step(): void;
@@ -39,6 +52,15 @@ export interface PixelGame<E extends string> {
   up?(): void;
   /** Gesture cancelled by OS / parent responder. */
   cancel?(): void;
+  /**
+   * For games played with more than one finger (move and jump at once): each
+   * finger by its own id, used instead of `down` / `move` / `up` above.
+   */
+  pointers?: {
+    down(id: string, x: number, y: number): void;
+    move(id: string, x: number, y: number): void;
+    up(id: string): void;
+  };
 }
 
 const STEP_MS = 1000 / 60;
@@ -120,19 +142,43 @@ function Host<E extends string>({
   const game = holder.game;
   game.calm = motion.reduced;
 
-  const [frame, setFrame] = useState<SkImage | null>(null);
-  const paused = useRef(AppState.currentState !== "active");
+  const frame = useSharedValue<SkImage | null>(null);
+  const sizeKeyRef = useRef(sizeKey);
+  useEffect(() => {
+    sizeKeyRef.current = sizeKey;
+  }, [sizeKey]);
+  const [results, setResults] = useState<ClearedTask[] | null>(null);
+  const router = useRouter();
+  useEffect(() => releaseArcadeSounds, []);
+  const background = useRef(AppState.currentState !== "active");
+  const { paused, setPaused } = useContext(GamePauseContext);
+  const focused = useIsFocused();
+  const stalledByRoute = paused || !focused;
+  const held = useRef(stalledByRoute);
+  useEffect(() => {
+    held.current = stalledByRoute;
+    // Let go of any drag, so nothing keeps steering when play resumes.
+    if (stalledByRoute) {
+      releaseArcadeSounds();
+      if (game.cancel) game.cancel();
+      else game.up?.();
+    }
+  }, [stalledByRoute, game]);
   const emit = useRef(onEvent);
   useEffect(() => {
     emit.current = onEvent;
   }, [onEvent]);
 
   useEffect(() => {
-    let raf = 0, last = performance.now(), acc = 0, saved = loadBest(bestKey);
+    let raf = 0, last = performance.now(), acc = 0, saved = loadBest(bestKey), ended = false;
+    let drawnKey = "";
+    let prev1: SkImage | null = null;
+    let prev2: SkImage | null = null;
     const tick = (now: number) => {
       acc += Math.min(100, now - last);
       last = now;
-      if (paused.current) acc = 0;
+      const stalled = background.current || held.current;
+      if (stalled) acc = 0;
       let steps = 0;
       while (acc >= STEP_MS && steps < 3) {
         game.step();
@@ -141,24 +187,46 @@ function Host<E extends string>({
       }
       if (steps === 3) acc = 0;
       if (game.events.length) {
-        for (const e of game.events) emit.current(e);
+        for (const e of game.events) {
+          emit.current(e);
+          playArcadeSound(e);
+        }
         game.events.length = 0;
+      }
+      const over = isRunOver(game);
+      if (over !== ended) {
+        ended = over;
+        const found = over ? game.results?.() : undefined;
+        setResults(found?.length ? found : null);
       }
       if (game.best > saved) {
         saved = game.best;
         setMeta(bestKey, String(saved));
       }
-      setFrame(game.draw());
+      if (!stalled || drawnKey !== sizeKeyRef.current) {
+        const next = game.draw();
+        frame.value = next;
+        if (prev2 && prev2 !== next) prev2.dispose();
+        prev2 = prev1;
+        prev1 = next;
+        drawnKey = sizeKeyRef.current;
+      }
+      updateArcadeAmbience(stalled || ended ? undefined : game.ambience);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [game, bestKey]);
+    return () => {
+      cancelAnimationFrame(raf);
+      frame.value = null;
+      if (prev2 && prev2 !== prev1) prev2.dispose();
+      prev1?.dispose();
+    };
+  }, [game, bestKey, frame]);
 
   // Pause whenever the app isn't foregrounded, so time doesn't jump on return.
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => {
-      paused.current = s !== "active";
+      background.current = s !== "active";
     });
     return () => sub.remove();
   }, []);
@@ -186,17 +254,49 @@ function Host<E extends string>({
     });
   }, [game, k, left]);
 
+  const touch = useMemo(() => {
+    const fingers = game.pointers;
+    if (!fingers) return null;
+    const each = (e: GestureResponderEvent, fn: (id: string, x: number, y: number) => void) => {
+      for (const t of e.nativeEvent.changedTouches) fn(String(t.identifier), (t.locationX - left) / k, t.locationY / k);
+    };
+    return {
+      onStartShouldSetResponder: () => true,
+      onTouchStart: (e: GestureResponderEvent) => each(e, (id, x, y) => fingers.down(id, x, y)),
+      onTouchMove: (e: GestureResponderEvent) => each(e, (id, x, y) => fingers.move(id, x, y)),
+      onTouchEnd: (e: GestureResponderEvent) => each(e, (id) => fingers.up(id)),
+      onTouchCancel: () => game.cancel?.(),
+    };
+  }, [game, k, left]);
+
   return (
-    <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
-      <GameCanvas image={frame} width={gw * k} height={gh * k} left={left} />
+    <View style={StyleSheet.absoluteFill}>
+      {/* The card sits beside the touch surface, so pressing it is not a tap on the game. */}
+      <View style={StyleSheet.absoluteFill} {...(touch ?? pan.panHandlers)}>
+        <GameCanvas image={frame} width={gw * k} height={gh * k} left={left} />
+      </View>
+      {results ? (
+        <RunResultsCard
+          tasks={results}
+          insets={safe}
+          onOpen={(id) => router.push({ pathname: "/card/[id]", params: { id } })}
+          onDismiss={() => setResults(null)}
+        />
+      ) : null}
+      {paused ? (
+        <Pressable style={styles.paused} onPress={() => setPaused(false)} accessibilityRole="button" accessibilityLabel="Resume game">
+          <Text style={styles.pausedTitle}>PAUSED</Text>
+          <Text style={styles.pausedHint}>Tap to resume</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-const GameCanvas = memo(function GameCanvas({ image, width, height, left }: { image: SkImage | null; width: number; height: number; left: number }) {
+const GameCanvas = memo(function GameCanvas({ image, width, height, left }: { image: SharedValue<SkImage | null>; width: number; height: number; left: number }) {
   return (
     <Canvas style={{ position: "absolute", top: 0, left, width, height }} pointerEvents="none">
-      {image ? <Image image={image} x={0} y={0} width={width} height={height} fit="fill" sampling={SAMPLING} /> : null}
+      <Image image={image} x={0} y={0} width={width} height={height} fit="fill" sampling={SAMPLING} />
     </Canvas>
   );
 });
@@ -205,4 +305,8 @@ const styles = StyleSheet.create({
   // The games paint every pixel with their own fixed palette; this is their
   // ink, shown only before the first frame.
   root: { flex: 1, backgroundColor: INK, overflow: "hidden" },
+  // Over the game's own palette, not the app theme.
+  paused: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "rgba(11,13,20,0.72)" },
+  pausedTitle: { color: "#fff2a0", fontSize: 28, fontWeight: "800", letterSpacing: 2 },
+  pausedHint: { color: "#ffffff", fontSize: 15 },
 });

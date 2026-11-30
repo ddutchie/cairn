@@ -293,6 +293,45 @@ const FEATURES = [
       "For agents too: Coding agents and MCP clients read the map with codebase_map before they search.",
     ],
   },
+  {
+    id: "v3.3.0-little-fire-cavern",
+    version: "v3.3.0",
+    title: "Cavern expeditions in A Little Fire",
+    category: "Arcade",
+    description: "Follow a daytime discovery into a seeded cavern while your camp and the day-night clock pause.",
+    highlights: [
+      "One of four permanent entrances opens each day.",
+      "Explore connected galleries, discover healing springs, and face one of 15 cavern bosses.",
+      "Choose a weapon modifier, armor modifier, or boon that lasts for the run.",
+      "A dungeon defeat sends you back to the entrance without your wood.",
+    ],
+  },
+  {
+    id: "v3.3.0-little-fire-foes",
+    version: "v3.3.0",
+    title: "Foes you can read in A Little Fire",
+    category: "Arcade",
+    description: "Every foe shows where its blow will land, glows in its own colour at night, and three new kinds join the fight.",
+    highlights: [
+      "Tells: red rings, pounce lanes and dive marks show each attack before it lands.",
+      "Ember spitters: lob globs at a marked spot from range, at you or the fire.",
+      "Hollow shamans: ward nearby foes so they take half damage.",
+      "Cave crawlers: climb the cliffs underground, alongside a pale cavern breed of every foe.",
+    ],
+  },
+  {
+    id: "v3.3.0-little-fire-soundscape",
+    version: "v3.3.0",
+    title: "A Little Fire you can hear",
+    category: "Arcade",
+    description: "A new sound engine for the arcade, and a full soundscape for A Little Fire: rooms that echo, a living world and cues for every big moment.",
+    highlights: [
+      "Rooms: open air, ruins, caves, crypt halls and the boss chamber each have their own reverb.",
+      "World: river, rain, crickets, birds, owls, thunder, and falling stones underground.",
+      "Voices: wanderers babble their lines and penguins noot, chirp and splash.",
+      "Cues: dusk, nightfall, war drums, the boss and dawn; a heartbeat at low health and a sputtering fire.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };

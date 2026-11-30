@@ -1,41 +1,46 @@
 import { describe, expect, it } from "vitest";
-import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
+import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { BasecampRenderer } from "@cairn/shared/arcade/basecamp/render";
 import {
-  BELL_POS,
   BasecampSim,
-  CAIRN_POS,
-  CHEST_POS,
   CYCLE_FRAMES,
-  FEED_FUEL,
-  HEARTH_POS,
-  RADIO_POS,
-  SLUICE_POS,
+  MONUMENT_SPARKS,
+  MONUMENT_TIMBER,
   UPGRADE_TIMBER,
 } from "@cairn/shared/arcade/basecamp/sim";
 
-function startSim(width = 220, height = 320, inputMode: "touch" | "pointer" = "pointer"): BasecampSim {
-  const sim = new BasecampSim({
-    width,
-    height,
-    hud: NO_HUD,
-    inputMode,
-    projects: DEMO_ARCADE_PROJECTS,
-  });
+function startSim(width = 220, height = 320, inputMode: "touch" | "pointer" = "pointer", projects = DEMO_ARCADE_PROJECTS): BasecampSim {
+  const sim = new BasecampSim({ width, height, hud: NO_HUD, inputMode, projects });
   sim.down(width / 2, height / 2);
   expect(sim.state).toBe("play");
   return sim;
 }
 
 describe("BasecampSim", () => {
-  it("seeds lodges, settlers, and overdue brambles from Cairn workspace projects", () => {
-    const sim = startSim();
-    expect(sim.lodges.length).toBeGreaterThanOrEqual(4);
-    expect(sim.settlers).toHaveLength(sim.lodges.length);
-    expect(sim.brambles.length).toBeGreaterThan(0);
-    expect(sim.braziers).toHaveLength(3);
+  it("scales seeded procedural valley across 1, 5, and 8 projects deterministically", () => {
+    const p1 = DEMO_ARCADE_PROJECTS.slice(0, 1);
+    const p8: ArcadeProject[] = Array.from({ length: 8 }, (_, i) => ({
+      id: `proj-${i}`,
+      name: `CAMP ${i}`,
+      accent: "#47a3e6",
+      biome: "tropic",
+      tasks: [{ title: `Task ${i}`, priority: "medium", dueMin: 60, overdue: i % 2 === 0 }],
+      notes: [{ id: `n-${i}`, title: `Archive Note ${i}`, words: 120, links: [] }],
+    }));
+
+    const s1 = new BasecampSim({ width: 220, height: 320, hud: NO_HUD, projects: p1 });
+    expect(s1.lodges).toHaveLength(1);
+    expect(s1.worldW).toBe(420);
+
+    const s8a = new BasecampSim({ width: 220, height: 320, hud: NO_HUD, projects: p8 });
+    const s8b = new BasecampSim({ width: 220, height: 320, hud: NO_HUD, projects: p8 });
+    expect(s8a.lodges).toHaveLength(8);
+    expect(s8a.worldW).toBe(480);
+    expect(s8a.seed).toBe(s8b.seed);
+    expect(s8a.lodges.map((l) => [l.x, l.y])).toEqual(s8b.lodges.map((l) => [l.x, l.y]));
+    expect(s8a.cairnPos).not.toEqual(s1.cairnPos);
   });
 
   it("grows a bramble from a known overdue workspace task", () => {
@@ -47,13 +52,13 @@ describe("BasecampSim", () => {
     expect(b!.overdue).toBe(true);
   });
 
-  it("moves the Warden with WASD and quick-tap walk target", () => {
+  it("moves the Warden with WASD, blocks solid obstacles, and quick-tap walks", () => {
     const sim = startSim(240, 320, "pointer");
     const startY = sim.warden.y;
-    sim.setKey("KeyW", true);
+    sim.setKey("ArrowDown", true);
     for (let i = 0; i < 12; i++) sim.step();
-    sim.setKey("KeyW", false);
-    expect(sim.warden.y).toBeLessThan(startY);
+    sim.setKey("ArrowDown", false);
+    expect(sim.warden.y).toBeGreaterThan(startY);
 
     // Quick tap to set walkTarget
     const beforeX = sim.warden.x;
@@ -61,45 +66,56 @@ describe("BasecampSim", () => {
     sim.up();
     for (let i = 0; i < 12; i++) sim.step();
     expect(sim.warden.x).toBeGreaterThan(beforeX);
+
+    // Cannot walk straight through a lodge core
+    const lodge = sim.lodges[0];
+    sim.warden.x = lodge.x;
+    sim.warden.y = lodge.y + 13;
+    sim.setKey("KeyW", true);
+    for (let i = 0; i < 20; i++) sim.step();
+    sim.setKey("KeyW", false);
+    expect(Math.hypot(sim.warden.x - lodge.x, sim.warden.y - lodge.y)).toBeGreaterThanOrEqual(10.5);
   });
 
-  it("unlocks Watchfires after carrying Hearth ember to all 3 braziers", () => {
+  it("fast-forwards cleanly between Dawn, Noon, Dusk, and Night via Sundial / wait button / KeyT", () => {
     const sim = startSim();
-    // Near Hearthfire -> ember lights
-    sim.warden.x = HEARTH_POS.x + 14;
-    sim.warden.y = HEARTH_POS.y;
+    expect(sim.phase).toBe("dawn");
+
+    const wb = sim.waitButtonRect();
+    sim.down(wb.x + 4, wb.y + 4);
+    expect(sim.phase).toBe("noon");
+
+    sim.setKey("KeyT", true);
+    expect(sim.phase).toBe("dusk");
+
+    sim.warden.x = sim.sundialPos.x;
+    sim.warden.y = sim.sundialPos.y + 10;
     sim.step();
-    expect(sim.warden.hasEmber).toBe(true);
+    expect(sim.nearby?.kind).toBe("sundial");
+    expect(sim.interact()).toBe(true);
+    expect(sim.phase).toBe("night");
 
-    for (const br of sim.braziers) {
-      sim.warden.x = br.x;
-      sim.warden.y = br.y + 8;
-      sim.step();
-      expect(sim.interact()).toBe(true);
-    }
-
-    expect(sim.litBraziersCount).toBe(3);
-    expect(sim.secrets.has("watchfires")).toBe(true);
+    expect(sim.waitToNextPhase()).toBe(true);
+    expect(sim.phase).toBe("dawn");
+    expect(sim.day).toBe(2);
+    expect(sim.state).toBe("play");
   });
 
   it("drains the pond when Sluice opens and reveals the Sunken Chest at Night", () => {
     const sim = startSim();
-    // Flip Mill Sluice
-    sim.warden.x = SLUICE_POS.x;
-    sim.warden.y = SLUICE_POS.y + 10;
+    sim.warden.x = sim.sluicePos.x;
+    sim.warden.y = sim.sluicePos.y + 10;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.sluiceOpen).toBe(true);
     expect(sim.causewayOpen).toBe(false);
 
-    // Advance into Night phase
     sim.advanceClock(Math.round(CYCLE_FRAMES * 0.8));
     expect(sim.phase).toBe("night");
     expect(sim.causewayOpen).toBe(true);
 
-    // Walk across stepping stones and open Sunken Chest
-    sim.warden.x = CHEST_POS.x;
-    sim.warden.y = CHEST_POS.y;
+    sim.warden.x = sim.chestPos.x;
+    sim.warden.y = sim.chestPos.y;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.chestOpened).toBe(true);
@@ -108,32 +124,29 @@ describe("BasecampSim", () => {
 
   it("unlocks Dusk Broadcast when East Bell rings at Dusk and South Tower is tuned", () => {
     const sim = startSim();
-    // Advance into Dusk (~0.6 of cycle)
     sim.advanceClock(Math.round(CYCLE_FRAMES * 0.55));
     expect(sim.phase).toBe("dusk");
 
-    sim.warden.x = BELL_POS.x;
-    sim.warden.y = BELL_POS.y + 10;
+    sim.warden.x = sim.bellPos.x;
+    sim.warden.y = sim.bellPos.y + 10;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.duskBellRung).toBe(true);
 
-    sim.warden.x = RADIO_POS.x;
-    sim.warden.y = RADIO_POS.y + 10;
+    sim.warden.x = sim.radioPos.x;
+    sim.warden.y = sim.radioPos.y + 10;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.secrets.has("dusk-bell")).toBe(true);
   });
 
-  it("clears brambles, upgrades lodges, awakens the Fifth Cairn, and toggles Field Log", () => {
+  it("clears brambles, builds Workshops (Lvl 2) and Archive Monuments (Lvl 3), and awakens the Fifth Cairn", () => {
     const sim = startSim();
-    // Open & close Field Log via top-right pill + Escape
     const lb = sim.logButtonRect();
     sim.down(lb.x + 2, lb.y + 2);
     expect(sim.showLog).toBe(true);
     expect(sim.setKey("Escape", true)).toBe(true);
     expect(sim.showLog).toBe(false);
-    // Escape when log is closed yields back to menu
     expect(sim.setKey("Escape", true)).toBe(false);
 
     // Clear a bramble
@@ -144,32 +157,32 @@ describe("BasecampSim", () => {
     expect(sim.interact()).toBe(true);
     expect(bramble.cleared).toBe(true);
 
-    // Upgrade 3 lodges to unlock Camp Thriving
-    sim.timber = UPGRADE_TIMBER * 3;
+    // Upgrade 3 lodges to Lvl 2 Workshops -> unlocks THRIVING VALLEY
+    sim.timber = UPGRADE_TIMBER * 3 + MONUMENT_TIMBER;
+    sim.sparks = MONUMENT_SPARKS + 3;
     for (let i = 0; i < 3; i++) {
       const l = sim.lodges[i];
       sim.warden.x = l.x;
-      sim.warden.y = l.y + 10;
+      sim.warden.y = l.y + 12;
       sim.step();
       expect(sim.interact()).toBe(true);
       expect(l.level).toBe(2);
     }
     expect(sim.secrets.has("workshops")).toBe(true);
 
-    // Awaken Fifth Cairn with 3 sparks + >=2 secrets
-    sim.sparks = 3;
-    // Unlock a second secret first via watchfires
-    sim.warden.hasEmber = true;
-    for (const br of sim.braziers) {
-      sim.warden.x = br.x;
-      sim.warden.y = br.y + 8;
-      sim.step();
-      sim.interact();
-    }
-    expect(sim.secrets.size).toBeGreaterThanOrEqual(2);
+    // Raise lodge 0 into a Lvl 3 Archive Monument -> unlocks VALLEY ARCHIVE
+    const archive = sim.lodges[0];
+    sim.warden.x = archive.x;
+    sim.warden.y = archive.y + 12;
+    sim.step();
+    expect(sim.interact()).toBe(true);
+    expect(archive.level).toBe(3);
+    expect(sim.monumentsCount).toBe(1);
+    expect(sim.secrets.has("monument")).toBe(true);
 
-    sim.warden.x = CAIRN_POS.x;
-    sim.warden.y = CAIRN_POS.y + 10;
+    // Awaken Fifth Cairn with 3 sparks + >=2 secrets
+    sim.warden.x = sim.cairnPos.x;
+    sim.warden.y = sim.cairnPos.y + 10;
     sim.step();
     expect(sim.interact()).toBe(true);
     expect(sim.cairnAwakened).toBe(true);
@@ -177,8 +190,9 @@ describe("BasecampSim", () => {
     expect(sim.score).toBeGreaterThan(1000);
   });
 
-  it("renders title, play, dusk/night causeway, Field Log, and Duo resize without errors", () => {
+  it("centers wide viewports and never calls drawImageRect with negative source coordinates during shake", () => {
     let snapshots = 0;
+    const srcCoords: { sx: number; sy: number }[] = [];
     const noopBackend: PixelBackend<unknown, number> = {
       createSurface(width, height): PixelSurface<unknown, number> {
         let w = width, h = height;
@@ -194,7 +208,7 @@ describe("BasecampSim", () => {
           drawCircle() {},
           drawLine() {},
           drawImage() {},
-          drawImageRect() {},
+          drawImageRect(_img, sx, sy) { srcCoords.push({ sx, sy }); },
           drawTintedImage() {},
           drawSprite() {},
           drawStack() {},
@@ -211,64 +225,21 @@ describe("BasecampSim", () => {
     const renderer = new BasecampRenderer(noopBackend, sim);
     expect(renderer.draw()).toBe(1);
 
+    // Wide Duo layout centers valley (camX < 0) and clamps drawImageRect safely even with active shake
     sim.down(90, 160);
-    sim.advanceClock(Math.round(CYCLE_FRAMES * 0.8));
-    sim.sluiceOpen = true;
+    sim.warden.x = 24;
+    sim.shake = 6;
     sim.step();
+    renderer.resize(520, 320);
+    expect(sim.camX).toBeLessThan(0);
     expect(renderer.draw()).toBe(2);
 
     sim.showLog = true;
     expect(renderer.draw()).toBe(3);
 
-    // Unfold to wide Duo layout
-    renderer.resize(520, 320);
-    expect(sim.W).toBe(520);
-    expect(renderer.draw()).toBe(4);
-  });
-
-  it("feeds the hearth with timber and loses the camp when it goes out", () => {
-    const sim = startSim();
-    sim.timber = 1;
-    sim.fuel = 40;
-    sim.warden.x = HEARTH_POS.x + 16;
-    sim.warden.y = HEARTH_POS.y;
-    sim.step();
-    expect(sim.nearby?.kind).toBe("hearth");
-    expect(sim.interact()).toBe(true);
-    expect(sim.timber).toBe(0);
-    expect(sim.fuel).toBeGreaterThan(40 + FEED_FUEL - 1);
-
-    sim.fuel = 0.001;
-    sim.step();
-    expect(sim.state).toBe("over");
-    expect(sim.events).toContain("over");
-    for (let i = 0; i < 100; i++) sim.step();
-    sim.down(10, 10);
-    expect(sim.state).toBe("play");
-    expect(sim.day).toBe(1);
-  });
-
-  it("sends the Twilight at night; light burns wisps and dawn counts the night", () => {
-    const sim = startSim();
-    sim.advanceClock(Math.round(CYCLE_FRAMES * 0.6));
-    expect(sim.phase).toBe("night");
-    sim.fuel = 100;
-    for (let i = 0; i < 400; i++) sim.step();
-    expect(sim.wisps.length + sim.dispelled).toBeGreaterThan(0);
-
-    // A wisp inside a lit watchfire's reach burns away.
-    const br = sim.braziers[0];
-    br.lit = true;
-    sim.wisps = [{ id: 999, x: br.x + 10, y: br.y, hp: 1, speed: 0, wob: 0 }];
-    const before = sim.dispelled;
-    for (let i = 0; i < 60; i++) sim.step();
-    expect(sim.dispelled).toBeGreaterThan(before);
-
-    // Through to dawn: the night is counted and the watchfires burn out.
-    sim.fuel = 100;
-    sim.advanceClock(CYCLE_FRAMES - (sim.cycleTick % CYCLE_FRAMES));
-    expect(sim.nightsSurvived).toBe(1);
-    expect(sim.wisps).toHaveLength(0);
-    expect(sim.litBraziersCount).toBe(0);
+    for (const c of srcCoords) {
+      expect(c.sx).toBeGreaterThanOrEqual(0);
+      expect(c.sy).toBeGreaterThanOrEqual(0);
+    }
   });
 });

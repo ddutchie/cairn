@@ -15,45 +15,18 @@
  * empties the tank over time.
  */
 
-import type { Priority } from "../../types/domain";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { mulberry32, type BiomeName } from "../pixel/terrain";
+import { fnv1a } from "../pixel/sim-kit";
+export type { Rect } from "../pixel/ui";
+import type { Rect } from "../pixel/ui";
+import { type FishSpec, fishFromProjects, validFish, SPECIES, type Species, makeFish } from "./fish-species";
+import { lakeInside, type Lake } from "./lake-shape";
 
-export type Species = "minnow" | "perch" | "bass" | "pike" | "angel" | "puffer" | "koi";
-
-export interface SpeciesDef {
-  name: string;
-  /** Body length in pixels at size 1. */
-  len: number;
-  /** Body height (side view) as a share of its length. */
-  ratio: number;
-  /** Body width (seen from above) as a share of its length. */
-  girth: number;
-  kg: number;
-  /** How hard it pulls the line (tension). */
-  pull: number;
-  /** Frames of a perfect lean it takes to tire it. */
-  stamina: number;
-  /** Swim speed in the tank and on the line. */
-  speed: number;
-  pts: number;
-}
-
-export const SPECIES: Record<Species, SpeciesDef> = {
-  minnow: { name: "MINNOW", len: 9, ratio: 0.34, girth: 0.3, kg: 0.2, pull: 0.6, stamina: 220, speed: 0.55, pts: 50 },
-  perch: { name: "PERCH", len: 12, ratio: 0.44, girth: 0.34, kg: 0.6, pull: 0.8, stamina: 320, speed: 0.48, pts: 120 },
-  bass: { name: "BASS", len: 15, ratio: 0.42, girth: 0.34, kg: 1.8, pull: 1, stamina: 430, speed: 0.44, pts: 250 },
-  pike: { name: "PIKE", len: 21, ratio: 0.24, girth: 0.22, kg: 4, pull: 1.25, stamina: 560, speed: 0.6, pts: 450 },
-  angel: { name: "ANGELFISH", len: 10, ratio: 0.9, girth: 0.26, kg: 0.3, pull: 0.7, stamina: 280, speed: 0.36, pts: 180 },
-  puffer: { name: "PUFFER", len: 11, ratio: 0.78, girth: 0.66, kg: 0.8, pull: 0.9, stamina: 380, speed: 0.3, pts: 260 },
-  koi: { name: "KOI", len: 18, ratio: 0.38, girth: 0.36, kg: 3, pull: 1.1, stamina: 500, speed: 0.4, pts: 400 },
-};
-
-export const TASK_SPECIES: Record<Priority, Species> = { low: "minnow", medium: "perch", high: "bass", urgent: "pike" };
-/** Short notes are angelfish, longer ones puffers, the long reads koi. */
-export const noteSpecies = (words: number): Species => (words < 400 ? "angel" : words < 1200 ? "puffer" : "koi");
+export { lakeShape, lakeInside, type Lake } from "./lake-shape";
+export { type Species, type SpeciesDef, SPECIES, TASK_SPECIES, noteSpecies, type FishSpec, fishFromProjects } from "./fish-species";
 
 export const TANK_MAX = 16;
 /** Point the rod within about 75° of the fish's heading and it tires; wider and the line strains. */
@@ -64,44 +37,6 @@ export const RECOVER_FRAMES = 150;
 export const BITE_WINDOW = 48;
 /** A strike this many frames early still counts when the plunge comes. */
 export const STRIKE_BUFFER = 10;
-
-/** A fish: one task or note. Also what the tank saves. */
-export interface FishSpec {
-  id: string;
-  kind: "task" | "note";
-  title: string;
-  project: string;
-  projectId?: string;
-  accent: string;
-  species: Species;
-  priority?: Priority;
-  overdue: boolean;
-  kg: number;
-  /** Body length in pixels. */
-  size: number;
-  pts: number;
-  seed: number;
-}
-
-const MAX_FISH_SIZE = Math.ceil(Math.max(...Object.values(SPECIES).map((s) => s.len)) * 1.2) + 1;
-
-/** A saved fish the sim and renderer can draw: an own species, a whole-pixel size in range, real numbers. */
-function validFish(f: unknown): f is FishSpec {
-  if (!f || typeof f !== "object") return false;
-  const x = f as Partial<FishSpec>;
-  const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
-  return (
-    typeof x.id === "string" &&
-    (x.kind === "task" || x.kind === "note") &&
-    typeof x.title === "string" &&
-    typeof x.project === "string" &&
-    typeof x.accent === "string" && /^#[0-9a-f]{6}$/i.test(x.accent) &&
-    typeof x.species === "string" && Object.prototype.hasOwnProperty.call(SPECIES, x.species) &&
-    Number.isInteger(x.size) && (x.size as number) >= 4 && (x.size as number) <= MAX_FISH_SIZE &&
-    num(x.kg) && num(x.pts) && num(x.seed) &&
-    typeof x.overdue === "boolean"
-  );
-}
 
 /** What the host stores between visits: the fish in the tank. Where they swim is not kept. */
 export interface AnglerSave {
@@ -191,33 +126,10 @@ export interface Ripple {
   max: number;
 }
 
-export interface Rect {
+export interface CoverSpot {
   x: number;
   y: number;
-  w: number;
-  h: number;
-}
-
-/** The pond's shore: an ellipse with a wobble, the same for the sim and the picture. */
-export interface Lake {
-  cx: number;
-  cy: number;
-  rx: number;
-  ry: number;
-  seed: number;
-}
-
-/** The shore's radius (as a share of the ellipse) at angle `th`. */
-export function lakeShape(l: Lake, th: number): number {
-  const s = (l.seed % 628) / 100;
-  return 0.9 + 0.06 * Math.sin(3 * th + s) + 0.04 * Math.sin(5 * th + 2 * s);
-}
-
-/** How far inside the shore a point is: 1 at the centre, 0 on the shore, negative on land. */
-export function lakeInside(l: Lake, x: number, y: number): number {
-  const nx = (x - l.cx) / l.rx, ny = (y - l.cy) / l.ry;
-  const r = lakeShape(l, Math.atan2(ny, nx));
-  return 1 - Math.hypot(nx, ny) / r;
+  r: number;
 }
 
 export type AnglerState = "tank" | "aim" | "cast" | "wait" | "fight" | "lost" | "catch";
@@ -264,55 +176,12 @@ const CAST_FRAMES = 26;
 export const LEAP_FRAMES = 46;
 const TURN_RATE = 0.07;
 
-function strHash(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-
 /** Turn `a` toward `b` by at most `max` radians. */
 function turnToward(a: number, b: number, max: number): number {
   let d = b - a;
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return a + clamp(d, -max, max);
-}
-
-/** Every task and note in play, as fish. */
-export function fishFromProjects(projects: ArcadeProject[]): FishSpec[] {
-  const out: FishSpec[] = [];
-  for (const p of projects) {
-    for (const t of p.tasks) {
-      const id = t.id ?? `${p.id}:${t.title}`;
-      out.push(makeFish(id, "task", t.title, p, TASK_SPECIES[t.priority], t.overdue, t.priority));
-    }
-    for (const n of p.notes) out.push(makeFish(n.id, "note", n.title, p, noteSpecies(n.words), false));
-  }
-  return out;
-}
-
-function makeFish(id: string, kind: FishSpec["kind"], title: string, p: ArcadeProject, species: Species, overdue: boolean, priority?: Priority): FishSpec {
-  const seed = strHash(id);
-  const r = mulberry32(seed);
-  const def = SPECIES[species];
-  const g = r();
-  const scale = 0.85 + g * 0.35;
-  const kg = Math.round(def.kg * (0.7 + g * 0.7) * 10) / 10 || 0.1;
-  return {
-    id,
-    kind,
-    title,
-    project: p.name,
-    projectId: p.id,
-    accent: p.accent,
-    species,
-    priority,
-    overdue,
-    kg,
-    size: Math.round(def.len * scale),
-    pts: Math.round((def.pts * (0.8 + g * 0.4) * (overdue ? 1.5 : 1)) / 5) * 5,
-    seed,
-  };
 }
 
 export class AnglerSim {
@@ -344,6 +213,8 @@ export class AnglerSim {
   /** Which project's pond you are at. */
   spot = -1;
   shadows: PondFish[] = [];
+  coverSpots: CoverSpot[] = [];
+  private nextWildId = 1;
   bobber: Bobber | null = null;
   biter: PondFish | null = null;
   /** Frames until a fish comes for the bait. */
@@ -392,6 +263,7 @@ export class AnglerSim {
   reel = { x: 0, y: 0, r: 16 };
   goBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
   tankBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
+  prevSpotBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
   spotBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
   keepBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
   releaseBtn: Rect = { x: 0, y: 0, w: 0, h: 0 };
@@ -407,7 +279,8 @@ export class AnglerSim {
     this.best = spec.best ?? 0;
     this.demo = spec.demo ?? !spec.projects?.length;
     this.projects = spec.projects?.length ? spec.projects : DEMO_DATA.projects;
-    this.rand = mulberry32(spec.seed ?? strHash(this.projects.map((p) => p.id).join("|")));
+    this.rand = mulberry32(spec.seed ?? fnv1a(this.projects.map((p) => p.id).join("|")));
+    this.lake.seed = fnv1a(this.projects[0]?.id ?? "0") || 7919;
     this.relayout();
 
     const live = fishFromProjects(this.projects);
@@ -425,8 +298,8 @@ export class AnglerSim {
       // A fish whose task is done (or whose note is gone) swims off. The demo keeps what it has, and so
       // does a fish from a project that isn't open here (another workspace): this one can't tell if it's done.
       if (now) this.tank.push({ ...f, title: now.title, project: now.project, projectId: now.projectId, accent: now.accent });
-      // Still open, just past the cap on what the game shows: it stays as caught.
-      else if (this.demo || !stillLive || stillLive.has(f.id) || !f.projectId || !here.has(f.projectId)) this.tank.push(f);
+      // Still open, past the cap, from another workspace, or a wild catch: it stays in the tank.
+      else if (f.id.startsWith("wild:") || this.demo || !stillLive || stillLive.has(f.id) || !f.projectId || !here.has(f.projectId)) this.tank.push(f);
       else gone.push(f);
     }
     const kept = new Set(this.tank.map((f) => f.id));
@@ -517,7 +390,8 @@ export class AnglerSim {
     this.angler = { x: f.content.cx - 14, y: Math.round(cy + this.lake.ry * 0.5) };
     this.reel = { x: f.bottom.rx - 20, y: f.bottom.y - 22, r: 17 };
     this.tankBtn = { x: f.top.lx, y: f.top.y, w: 30, h: 11 };
-    this.spotBtn = { x: f.top.rx - 34, y: f.top.y, w: 34, h: 11 };
+    this.prevSpotBtn = { x: f.top.rx - 36, y: f.top.y, w: 17, h: 11 };
+    this.spotBtn = { x: f.top.rx - 17, y: f.top.y, w: 17, h: 11 };
     const cw = Math.min(170, rx - lx - 12);
     const ch = 132;
     this.card = { x: Math.round((lx + rx - cw) / 2), y: Math.round(Math.max(f.top.y + 14, (this.H - ch) / 2 - 10)), w: cw, h: ch };
@@ -554,7 +428,30 @@ export class AnglerSim {
       this.bobber.fly = CAST_FRAMES;
     }
     if (this.hooked) map(this.hooked);
+    this.buildCoverSpots();
     this.ripples = [];
+  }
+
+  private buildCoverSpots(): void {
+    const l = this.lake;
+    const seed = (l.seed >>> 0) || 7919;
+    const r = mulberry32(seed ^ 0x517cc1b7);
+    const count = 3 + Math.floor(r() * 3);
+    this.coverSpots = [];
+    for (let i = 0; i < count; i++) {
+      for (let tries = 0; tries < 16; tries++) {
+        const th = r() * Math.PI * 2;
+        const rad = 0.42 + r() * 0.34;
+        const x = Math.round(l.cx + Math.cos(th) * l.rx * rad);
+        const y = Math.round(l.cy + Math.sin(th) * l.ry * rad);
+        if (lakeInside(l, x, y) <= 0.14) continue;
+        if (Math.hypot(x - this.angler.x, y - this.angler.y) < 28) continue;
+        if (y > l.cy && Math.abs(x - this.angler.x) < 18) continue;
+        if (this.coverSpots.some((c) => Math.hypot(c.x - x, c.y - y) < 20)) continue;
+        this.coverSpots.push({ x, y, r: Math.round(4 + r() * 3) });
+        break;
+      }
+    }
   }
 
   private rr(a: number, b: number): number {
@@ -716,14 +613,29 @@ export class AnglerSim {
 
   private refillShadows(): void {
     const pool = this.spotPool;
-    const want = Math.min(4, pool.length);
-    while (this.shadows.length < want) {
-      // The hooked fish stays in the pool (it comes back after a snap) but isn't in the water twice.
-      const taken = new Set(this.shadows.map((s) => s.spec.id));
-      if (this.hooked) taken.add(this.hooked.spec.id);
-      const free = pool.filter((f) => !taken.has(f.id));
-      if (!free.length) break;
-      const spec = free[Math.floor(this.rand() * free.length)];
+    const taken = new Set(this.shadows.map((s) => s.spec.id));
+    if (this.hooked) taken.add(this.hooked.spec.id);
+    if (pool.length > 0) {
+      const want = Math.min(4, pool.length);
+      while (this.shadows.length < want) {
+        const free = pool.filter((f) => !taken.has(f.id));
+        if (!free.length) break;
+        const spec = free[Math.floor(this.rand() * free.length)];
+        taken.add(spec.id);
+        const p = this.pondPoint(0.2);
+        const q = this.pondPoint(0.2);
+        this.shadows.push({ spec, x: p.x, y: p.y, a: Math.atan2(q.y - p.y, q.x - p.x), depth: this.rr(0.5, 1), tx: q.x, ty: q.y, flee: 0 });
+      }
+      return;
+    }
+
+    // Wild fish fallback when all workspace tasks/notes in this pond have been caught
+    const wildSpecies: Species[] = ["minnow", "perch", "bass", "angel", "koi"];
+    const proj = this.spotProject;
+    while (this.shadows.length < 3) {
+      const sp = wildSpecies[Math.floor(this.rand() * wildSpecies.length)];
+      const id = `wild:${proj.id}:${this.nextWildId++}`;
+      const spec = makeFish(id, "note", `WILD ${SPECIES[sp].name}`, proj, sp, false);
       const p = this.pondPoint(0.2);
       const q = this.pondPoint(0.2);
       this.shadows.push({ spec, x: p.x, y: p.y, a: Math.atan2(q.y - p.y, q.x - p.x), depth: this.rr(0.5, 1), tx: q.x, ty: q.y, flee: 0 });
@@ -745,8 +657,10 @@ export class AnglerSim {
         continue;
       }
       if (s === this.biter && this.bobber) {
-        // Straight to the bait, stopping with its nose on it.
+        // Straight to the bait, stopping with its nose on it; faster from far away.
         const b = this.bobber;
+        const dist = Math.hypot(b.x - s.x, b.y - s.y);
+        speed = Math.max(sp.speed * 0.95, Math.min(1.4, dist * 0.018));
         s.depth += (0.35 - s.depth) * 0.04;
         const d = Math.hypot(b.x - s.x, b.y - s.y), want = s.spec.size / 2;
         const toward = Math.atan2(b.y - s.y, b.x - s.x);
@@ -777,7 +691,9 @@ export class AnglerSim {
         this.ripple(b.x, b.y, 34);
         this.splash(b.x, b.y, 5);
         this.setState("wait");
-        this.biteT = Math.round(this.rr(40, 120));
+        const inCover = this.coverSpots.some((c) => Math.hypot(b.x - c.x, b.y - c.y) <= c.r + 16);
+        this.biteT = Math.round(this.rr(40, 120) * (inCover ? 0.6 : 1));
+        if (inCover) this.msg = { text: "GOOD COVER!", t: 0 };
         this.biter = null;
       }
       return;
@@ -917,8 +833,9 @@ export class AnglerSim {
     const tip = this.rodTip();
 
     this.reeling = this.reelPtr !== null || this.reelKey;
-    // Cranking keeps the rate up; stop turning (held or not) and it eases back to a plain hold.
-    if (!this.cranked) this.crank *= this.reelPtr === null ? 0.8 : 0.9;
+    // Holding the reel key maintains steady crank power; pointer drags boost higher.
+    if (this.reelKey && !this.cranked) this.crank = Math.max(this.crank * 0.9, 0.65);
+    else if (!this.cranked) this.crank *= this.reelPtr === null ? 0.8 : 0.9;
     this.cranked = false;
 
     if (--h.turnT <= 0) {
@@ -1080,7 +997,20 @@ export class AnglerSim {
         break;
       }
     }
-    this.lake.seed = (this.spot + 1) * 7919;
+    this.lake.seed = fnv1a(this.projects[this.spot]?.id ?? String(this.spot)) || 7919;
+    this.buildCoverSpots();
+    this.shadows = [];
+    this.bobber = null;
+    this.biter = null;
+    this.ripples = [];
+  }
+
+  /** Move to the previous project's pond (or wrap round). */
+  prevSpot(): void {
+    const n = this.projects.length;
+    this.spot = (Math.max(0, this.spot) - 1 + n) % n;
+    this.lake.seed = fnv1a(this.projects[this.spot]?.id ?? String(this.spot)) || 7919;
+    this.buildCoverSpots();
     this.shadows = [];
     this.bobber = null;
     this.biter = null;
@@ -1141,6 +1071,12 @@ export class AnglerSim {
       case "wait":
       case "lost":
         if (AnglerSim.hit(this.tankBtn, x, y)) return this.backToTank();
+        if (AnglerSim.hit(this.prevSpotBtn, x, y) && this.state !== "lost") {
+          this.prevSpot();
+          this.setState("aim");
+          this.events.push("spot");
+          return;
+        }
         if (AnglerSim.hit(this.spotBtn, x, y) && this.state !== "lost") {
           this.nextSpot();
           this.setState("aim");
@@ -1155,6 +1091,10 @@ export class AnglerSim {
         if (AnglerSim.hit(this.tankBtn, x, y)) this.backToTank();
         return;
       case "fight":
+        if (AnglerSim.hit(this.tankBtn, x, y)) {
+          this.backToTank();
+          return;
+        }
         if (this.onReel(x, y)) {
           this.reelPtr = Math.atan2(y - this.reel.y, x - this.reel.x);
           return;
@@ -1233,9 +1173,13 @@ export class AnglerSim {
       return true;
     }
     if (this.state === "fight") {
+      if (code === "KeyT" || code === "Backspace") {
+        this.backToTank();
+        return true;
+      }
       if (act || code === "KeyR") {
         this.reelKey = isDown;
-        if (isDown) this.crank = Math.max(this.crank, 0.5);
+        if (isDown) this.crank = Math.max(this.crank, 0.75);
         return true;
       }
       return false;
@@ -1268,7 +1212,14 @@ export class AnglerSim {
           this.backToTank();
           return true;
         }
-        if (code === "KeyN" || code === "Tab") {
+        if (code === "KeyP" || code === "BracketLeft") {
+          if (this.state === "lost" || this.state === "cast") return true;
+          this.prevSpot();
+          this.setState("aim");
+          this.events.push("spot");
+          return true;
+        }
+        if (code === "KeyN" || code === "Tab" || code === "BracketRight") {
           if (this.state === "lost" || this.state === "cast") return true;
           this.nextSpot();
           this.setState("aim");

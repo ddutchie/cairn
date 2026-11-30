@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
+import { isRunOver } from "@cairn/shared/arcade/pixel/results";
+import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { fbm, fbmSampler } from "@cairn/shared/arcade/pixel/terrain";
 import { KO_PENALTY, LANDING_FRAMES, MAX_HP, RETREAT_PENALTY, applyRelic, dealDeck, exploreLayout, freshVoyage, goldFor, isFight, kindAt, landRect, type StepKind } from "@cairn/shared/arcade/wayfinder/expedition";
 import { IslandStage3D } from "@cairn/shared/arcade/wayfinder/island3d";
-import { WD, WayfinderSim, type Isle } from "@cairn/shared/arcade/wayfinder/sim";
+import { DAY_FRAMES, WD, WayfinderSim, type Isle } from "@cairn/shared/arcade/wayfinder/sim";
 
 describe("WayfinderSim", () => {
   it("builds harbours, note islands, crates, and overdue storms from workspace projects", () => {
@@ -155,15 +157,18 @@ describe("Wayfinder island expeditions", () => {
     if (a && b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(4);
     else expect(Boolean(a)).not.toBe(Boolean(b));
     // Internals under test: the shaped trail and the point/heading lookup.
-    const inner = stage as unknown as { trail: { x: number[]; y: number[]; z: number[] }; along(s: number): { x: number; y: number; dx: number; dy: number }; bake: { tlen: Float32Array; stepLen: number } };
-    const tr = inner.trail;
+    const inner = stage as unknown as { trails: { x: number[]; y: number[]; z: number[] }[]; along(s: number, branch?: -1 | 0 | 1): { x: number; y: number; dx: number; dy: number }; bake: { tlen: Float32Array; stepLen: number } };
+    const tr = inner.trails[0];
     for (let i = 1; i < tr.z.length; i++) expect(tr.z[i]).toBeGreaterThanOrEqual(tr.z[i - 1]);
     for (let i = 0; i < tr.x.length; i++) expect(sim.E[Math.round(tr.y[i]) * WD + Math.round(tr.x[i])]).toBeGreaterThan(0);
-    // Level across its width at every station.
-    for (let k = 0; k < exp.deck.length; k++) {
-      const p = inner.along(k * inner.bake.stepLen), w = 8;
-      const l = stage.groundAt(p.x - p.dy * w, p.y + p.dx * w), r = stage.groundAt(p.x + p.dy * w, p.y - p.dx * w);
-      expect(Math.abs(l - r)).toBeLessThan(0.5);
+    // Level across its width at every station along walkable branches.
+    const branches: (-1 | 0 | 1)[] = exp.routes ? [-1, 1] : [0];
+    for (const br of branches) {
+      for (let k = 0; k < exp.deck.length; k++) {
+        const p = inner.along(k * inner.bake.stepLen, br), w = 8;
+        const l = stage.groundAt(p.x - p.dy * w, p.y + p.dx * w), r = stage.groundAt(p.x + p.dy * w, p.y - p.dx * w);
+        expect(Math.abs(l - r)).toBeLessThan(0.5);
+      }
     }
     // Every encounter on the deck draws, and a foe has somewhere to hang its health bar.
     for (let k = 0; k < exp.deck.length; k++) {
@@ -433,6 +438,9 @@ describe("Wayfinder island expeditions", () => {
         expect(r.x + r.w).toBeLessThanOrEqual(w - hud.right);
         expect(r.y).toBeGreaterThanOrEqual(hud.top);
       }
+      expect(L.a.y).toBeGreaterThan(L.captainY);
+      expect(L.a.y + L.a.h).toBeLessThanOrEqual(h - hud.bottom);
+      expect(L.horizon).toBeGreaterThan(L.card.y + L.card.h);
       expect(L.captainY).toBeLessThanOrEqual(h - hud.bottom);
       expect(L.barLx).toBeGreaterThanOrEqual(hud.topLeft);
       expect(L.sail.x + L.sail.w).toBeLessThanOrEqual(w - hud.topRight);
@@ -467,6 +475,66 @@ describe("Wayfinder island expeditions", () => {
     expect(sim.state).toBe("sail");
     expect(sim.setKey("Escape", true)).toBe(false);
   });
+
+  it("branches fork trails into distinct dry-land A/B paths and tracks forkChoice", () => {
+    const { sim, exp } = ashore(180, 320, NO_HUD, ["fork", "ambush"], (o) => !o.explored && o.links.length > 0);
+    const stage = new IslandStage3D(sim);
+    stage.resize(180, 320);
+    const horizon = exploreLayout(180, 320, NO_HUD).horizon;
+    expect(exp.forkChoice).toBe(0);
+    stage.render(exp, horizon, { x: 0, y: 0 });
+    sim.choose("b");
+    settle(sim);
+    expect(kindAt(exp)).toBe("fork");
+    sim.choose("a");
+    expect(exp.forkChoice).toBe(-1);
+    settle(sim);
+    stage.render(exp, horizon, { x: 0, y: 0 });
+
+    const step = stage.trailStepLen;
+    expect(step).toBeGreaterThan(0);
+    const left = stage.trailAt(2.72 * step, -1);
+    const right = stage.trailAt(2.72 * step, 1);
+    expect(Math.hypot(left.x - right.x, left.y - right.y)).toBeGreaterThan(25);
+    expect(stage.groundAt(left.x, left.y)).toBeGreaterThan(0);
+    expect(stage.groundAt(right.x, right.y)).toBeGreaterThan(0);
+
+    // Further up toward the shrine the branches merge back together cleanly
+    const sumL = stage.trailAt(4.7 * step, -1);
+    const sumR = stage.trailAt(4.7 * step, 1);
+    expect(Math.hypot(sumL.x - sumR.x, sumL.y - sumR.y)).toBeLessThan(2);
+
+    // Option B selects the right branch (+1)
+    const runB = ashore(180, 320, NO_HUD, ["fork", "ambush"], (o) => !o.explored && o.links.length > 0);
+    runB.sim.choose("b");
+    settle(runB.sim);
+    runB.sim.choose("b");
+    expect(runB.exp.forkChoice).toBe(1);
+  });
+
+  it("clamps ford streams and bridge gorges inside the island shoreline", () => {
+    const { sim, exp } = ashore(180, 320, NO_HUD, ["ford", "bridge"]);
+    const stage = new IslandStage3D(sim);
+    stage.resize(180, 320);
+    const horizon = exploreLayout(180, 320, NO_HUD).horizon;
+    stage.render(exp, horizon, { x: 0, y: 0 });
+
+    const shore = stage.trailAt(0, 0);
+    const px = -shore.dy, py = shore.dx;
+    const coastRib = stage.terrainRibbon(shore, px, py, 90, 8, 0.03, 0.2);
+    expect(coastRib.length).toBeGreaterThan(0);
+    expect(coastRib.every((pt) => pt.z >= 0.2)).toBe(true);
+    expect(coastRib[coastRib.length - 1].s - coastRib[0].s).toBeLessThan(180);
+
+    sim.choose("a");
+    settle(sim);
+    expect(kindAt(exp)).toBe("ford");
+    expect(stage.render(exp, horizon, { x: 0, y: 0 }).actorFoot).not.toBeNull();
+    sim.choose("a");
+    settle(sim);
+    expect(kindAt(exp)).toBe("bridge");
+    expect(stage.render(exp, horizon, { x: 0, y: 0 }).actorFoot).not.toBeNull();
+  });
 });
 
 describe("Wayfinder world build", () => {
@@ -490,5 +558,73 @@ describe("Wayfinder world build", () => {
     expect(b.islands[0].charted).toBe(false);
     expect(b.all).toContain(b.today);
     expect(b.all).not.toContain(a.today);
+  });
+
+  it("guards empty workspaces, round-robins notes, supports brake & parry, records cleared crates, and centers tall camY", () => {
+    // Empty workspace does not end on frame 1
+    const empty = new WayfinderSim({ width: 220, height: 1100, projects: [{ id: "e", name: "EMPTY", accent: "#2ec4b6", biome: "tropic", tasks: [], notes: [] }] });
+    expect(empty.camY).toBe((900 - 1100) / 2);
+    empty.down(100, 100);
+    empty.step();
+    expect(empty.state).toBe("sail");
+
+    // Round-robin keeps second project's notes even when first has 40 notes
+    const manyNotes = Array.from({ length: 40 }, (_, i) => ({ id: `a${i}`, title: `A${i}`, words: 100, links: [] }));
+    const twoProj = new WayfinderSim({
+      width: 220,
+      height: 320,
+      projects: [
+        { id: "p1", name: "ONE", accent: "#2ec4b6", biome: "tropic", tasks: [], notes: manyNotes },
+        { id: "p2", name: "TWO", accent: "#ff9e44", biome: "desert", tasks: [], notes: [{ id: "b0", title: "SECOND PROJ", words: 100, links: [] }] },
+      ],
+    });
+    expect(twoProj.islands.some((is) => is.title === "SECOND PROJ")).toBe(true);
+
+    // ArrowDown brakes the boat and bank() costs clock time + parry during opening prevents damage
+    const sim = new WayfinderSim({ width: 220, height: 320, projects: DEMO_ARCADE_PROJECTS });
+    sim.down(100, 100);
+    sim.boat.v = 1.5;
+    sim.setKey("ArrowDown", true);
+    sim.step();
+    expect(sim.boat.v).toBeLessThan(1.35);
+
+    const isle = sim.islands[0];
+    sim.land(isle);
+    const exp = sim.exp!;
+    exp.deck = ["shore", "ambush", "shrine"];
+    exp.step = 1;
+    exp.foe = 0;
+    exp.foeHp = 3;
+    exp.foeMax = 3;
+    exp.foeTurn = true;
+    exp.cool = 0;
+    exp.t = 32; // inside parry opening (28..54)
+    const hpBefore = sim.voyage.hp;
+    expect(sim.choose("a")).toBe(true);
+    expect(sim.voyage.hp).toBe(hpBefore);
+
+    exp.phase = "summary";
+    const clockBefore = sim.clock;
+    sim.bank();
+    expect(sim.clock).toBeGreaterThan(clockBefore);
+
+    // Harbour delivery records sim.cleared
+    const h = sim.harbours[0];
+    const crate = { title: "SHIP FEATURE", p: h.p!, pr: "high" as const, due: 120 };
+    sim.boat.cargo.push(crate);
+    sim.boat.x = h.x;
+    sim.boat.y = h.y;
+    sim.step();
+    expect(sim.cleared).toContain("SHIP FEATURE");
+    expect(isRunOver(sim)).toBe(false);
+    sim.clock = DAY_FRAMES - 1;
+    sim.step();
+    expect(isRunOver(sim)).toBe(true);
+    expect(canPause(sim.state)).toBe(false);
+
+    for (let i = 0; i < 61; i++) sim.step();
+    sim.down(100, 180);
+    expect(isRunOver(sim)).toBe(false);
+    expect(sim.cleared).toEqual([]);
   });
 });

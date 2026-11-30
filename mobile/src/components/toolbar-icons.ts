@@ -18,6 +18,10 @@ import type { SFSymbol } from "sf-symbols-typescript";
 import AddXml from "@expo/material-symbols/add.xml";
 import CheckXml from "@expo/material-symbols/check.xml";
 import CloseXml from "@expo/material-symbols/close.xml";
+import PauseXml from "@expo/material-symbols/pause.xml";
+import PlayXml from "@expo/material-symbols/play_arrow.xml";
+import VolumeOnXml from "@expo/material-symbols/volume_up.xml";
+import VolumeOffXml from "@expo/material-symbols/volume_off.xml";
 import EditXml from "@expo/material-symbols/edit.xml";
 import MoreVertXml from "@expo/material-symbols/more_vert.xml";
 import DeleteXml from "@expo/material-symbols/delete.xml";
@@ -47,6 +51,7 @@ import AutoAwesomeXml from "@expo/material-symbols/bolt.xml";
 import TextIncreaseXml from "@expo/material-symbols/text_increase.xml";
 import TextDecreaseXml from "@expo/material-symbols/text_decrease.xml";
 import InfoXml from "@expo/material-symbols/info.xml";
+import LayersXml from "@expo/material-symbols/layers.xml";
 /** An icon usable by both platforms via the toolbar `icon` prop. */
 export type ToolbarIcon = SFSymbol | ImageSourcePropType;
 
@@ -60,6 +65,12 @@ export const ICON_ADD: ToolbarIcon = ios ? "plus" : AddXml;
 export const ICON_CHECK: ToolbarIcon = ios ? "checkmark" : CheckXml;
 /** Cancel / close. */
 export const ICON_CLOSE: ToolbarIcon = ios ? "xmark" : CloseXml;
+/** Pause / resume (the pixel games). */
+export const ICON_PAUSE: ToolbarIcon = ios ? "pause" : PauseXml;
+export const ICON_PLAY: ToolbarIcon = ios ? "play" : PlayXml;
+/** Sound on / muted (the pixel games). */
+export const ICON_SOUND_ON: ToolbarIcon = ios ? "speaker.wave.2" : VolumeOnXml;
+export const ICON_SOUND_OFF: ToolbarIcon = ios ? "speaker.slash" : VolumeOffXml;
 /** Edit (pencil). */
 export const ICON_EDIT: ToolbarIcon = ios ? "pencil" : EditXml;
 /** Overflow / more actions (ellipsis). */
@@ -77,6 +88,8 @@ export const ICON_SETTINGS: ToolbarIcon = ios ? "gearshape" : SettingsXml;
 export const ICON_AI: ToolbarIcon = ios ? "gearshape" : SettingsXml;
 /** Appearance settings (theme, text size): a palette, not a gear, so it isn't read as general Settings. */
 export const ICON_APPEARANCE: ToolbarIcon = ios ? "paintpalette" : SettingsXml;
+/** G-Buffer / render passes debug menu (3D arcade games). */
+export const ICON_LAYERS: ToolbarIcon = ios ? "square.3.layers.3d" : LayersXml;
 /** Quick capture (drop something in; Cairn files it). A create glyph, not the
  *  inbox tray, which read as "download". */
 export const ICON_CAPTURE: ToolbarIcon = ios ? "square.and.pencil" : AddXml;

@@ -9,33 +9,14 @@
  * Args: <game> <width> <height> [frames]. For Wayfinder it lands on each of
  * the first islands and walks the trail, so it times the 3D island stage.
  */
-import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
-import { TideglassSim } from "@cairn/shared/arcade/tideglass/sim";
-import { TideglassRenderer } from "@cairn/shared/arcade/tideglass/render";
-import { PowderRunSim } from "@cairn/shared/arcade/powder-run/sim";
-import { PowderRunRenderer } from "@cairn/shared/arcade/powder-run/render";
-import { AnglerSim } from "@cairn/shared/arcade/angler/sim";
-import { AnglerRenderer } from "@cairn/shared/arcade/angler/render";
-import { BasecampSim } from "@cairn/shared/arcade/basecamp/sim";
-import { BasecampRenderer } from "@cairn/shared/arcade/basecamp/render";
-import { WayfinderSim } from "@cairn/shared/arcade/wayfinder/sim";
-import { WayfinderRenderer } from "@cairn/shared/arcade/wayfinder/render";
 import { LANDING_FRAMES } from "@cairn/shared/arcade/wayfinder/expedition";
-
-const GAMES: Record<string, [any, any]> = {
-  tideglass: [TideglassSim, TideglassRenderer],
-  "powder-run": [PowderRunSim, PowderRunRenderer],
-  angler: [AnglerSim, AnglerRenderer],
-  basecamp: [BasecampSim, BasecampRenderer],
-  wayfinder: [WayfinderSim, WayfinderRenderer],
-};
+import { findGame } from "./games";
 
 const [name = "wayfinder", w = "233", h = "339", n = "240"] = process.argv.slice(2);
 const W = +w, H = +h, FRAMES = +n;
-if (!GAMES[name]) throw new Error(`unknown game "${name}": ${Object.keys(GAMES).join(", ")}`);
-const [Sim, Ren] = GAMES[name];
+const game = findGame(name);
 
 /** Counts painter calls: on mobile each one is a native Skia call, so this is the other half of the cost. */
 let calls = 0;
@@ -58,6 +39,7 @@ const backend: PixelBackend<unknown, number> = {
       drawLine: noop,
       drawImage: noop,
       drawImageRect: noop,
+      drawRGBA: noop,
       drawTintedImage: noop,
       drawSprite: noop,
       drawStack: noop,
@@ -85,11 +67,10 @@ function run(sim: { step(): void; t?: number }, ren: { draw(): unknown }, frames
 }
 
 function make() {
-  const sim = new Sim({ width: W, height: H, hud: NO_HUD, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
-  const ren = new Ren(backend, sim);
+  const sim = new game.Sim({ width: W, height: H, hud: NO_HUD, inputMode: "touch", ...game.data() });
+  const ren = new game.Ren(backend, sim);
   // Past the title screen.
-  sim.down(W / 2, H / 2);
-  sim.up();
+  game.start(sim, W, H);
   return { sim, ren };
 }
 

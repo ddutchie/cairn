@@ -6,46 +6,16 @@
  * snaps cleanly and builds a combo multiplier.
  */
 
+import { interleave, type ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { DEMO_LABELS, type Label } from "../pixel/kinds";
 import { mulberry32 } from "../pixel/terrain";
 import { BASE_W, PERFECT, SH } from "./sprites";
+import { type Stone, type Mover, type Debris, type StoneSpriteSpec, type StoneSpec, OVERDUE_BONUS, OVERDUE_SPEED } from "./stone-state";
+
+export { OVERDUE_SPEED, OVERDUE_BONUS, type StoneSpec, type Stone, type Mover, type Debris } from "./stone-state";
 
 export type StackerEvent = "start" | "drop" | "perfect" | "slice" | "over";
-
-export interface StoneSpec {
-  id: number;
-  w0: number;
-  kind: Label["kind"];
-  label: string;
-  seed: number;
-}
-
-export interface Stone {
-  sprite: StoneSpec;
-  sx: number;
-  w: number;
-  x: number;
-  lvl: number;
-  cut: "left" | "right" | null;
-}
-
-export interface Mover extends Stone {
-  dir: number;
-}
-
-export interface Debris {
-  sprite: StoneSpec;
-  sx: number;
-  w: number;
-  cut: "left" | "right" | null;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  a: number;
-  va: number;
-}
 
 export interface Particle {
   x: number;
@@ -71,7 +41,10 @@ export interface Pop {
 }
 
 export { PERFECT, SH } from "./sprites";
-export const SKY_LEVELS = 70;
+export const SKY_LEVELS = 32;
+/** Every this many perfect drops in a row, the slab grows back by this much. */
+export const STREAK = 3;
+export const STREAK_GROW = 8;
 
 export interface StackerSpec {
   width: number;
@@ -80,6 +53,7 @@ export interface StackerSpec {
   inputMode?: InputMode;
   best?: number;
   labels?: Label[];
+  projects?: ArcadeProject[];
   seed?: number;
   rand?: () => number;
 }
@@ -106,9 +80,11 @@ export class StackerSim {
   pop: Pop | null = null;
 
   score = 0;
+  /** Titles of the tasks cleared this run, for the results card. */
+  cleared: string[] = [];
   best = 0;
   combo = 0;
-  speed = 1.25;
+  speed = 1.35;
   labelI = 0;
   side = 0;
   cam = 0;
@@ -119,7 +95,7 @@ export class StackerSim {
   newBest = false;
   calm = false;
 
-  readonly demo: { spec: StoneSpriteSpec & { w0: number }; xOff: number }[];
+  demo: { spec: StoneSpriteSpec & { w0: number }; xOff: number }[] = [];
   readonly events: StackerEvent[] = [];
   private nextSpriteId = 1;
 
@@ -129,7 +105,8 @@ export class StackerSim {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.labels = spec.labels?.length ? spec.labels : DEMO_LABELS;
+    const derived = spec.projects?.length ? interleave({ projects: spec.projects, tags: [] }) : null;
+    this.labels = spec.labels?.length ? spec.labels : derived?.length ? derived : DEMO_LABELS;
     this.rand = spec.rand ?? mulberry32(spec.seed ?? 90210);
 
     this.ground = this.H - Math.max(44, this.hud.bottom + 36);
@@ -138,7 +115,10 @@ export class StackerSim {
     this.camT = Math.max(0, keepY - (this.ground - (topLvl + 1) * SH));
     this.cam = this.camT;
     this.baseW = Math.min(BASE_W, Math.round(this.W * 0.56));
+    this.buildDemo();
+  }
 
+  private buildDemo(): void {
     const demoSpecs: [string, Label["kind"], number][] = [
       ["WORKSPACE", "project", 104],
       ["RELEASE CHECKLIST", "note", 92],
@@ -156,12 +136,23 @@ export class StackerSim {
     });
   }
 
+  /** Horizontal slide span stays consistent with `baseW` so desktop speed matches mobile. */
+  private slideBounds(w: number): [number, number] {
+    const span = Math.min(this.W, Math.max(180, Math.round(this.baseW * 2.1)));
+    const cx = this.W / 2;
+    return [cx - span / 2 - w * 0.25, cx + span / 2 - w * 0.75];
+  }
+
+  get stones(): number {
+    return Math.max(0, this.tower.length - 1);
+  }
+
   private rr(a: number, b: number): number {
     return a + this.rand() * (b - a);
   }
 
-  private makeSpec(w0: number, l: Label, seed: number): StoneSpec {
-    return { id: this.nextSpriteId++, w0: Math.max(1, Math.round(w0)), kind: l.kind, label: l.label, seed };
+  private makeSpec(w0: number, l: Pick<Label, "kind" | "label" | "overdue">, seed: number): StoneSpec {
+    return { id: this.nextSpriteId++, w0: Math.max(1, Math.round(w0)), kind: l.kind, label: l.label, overdue: l.overdue, seed };
   }
 
   private nextLabel(): Label {
@@ -187,6 +178,8 @@ export class StackerSim {
     const dx = (width - prevW) / 2;
     this.W = width;
     this.H = height;
+    this.baseW = Math.min(BASE_W, Math.round(this.W * 0.56));
+    if (this.state === "title") this.buildDemo();
     this.ground = this.H - Math.max(44, this.hud.bottom + 36);
     const topLvl = this.mover ? this.mover.lvl : this.tower.length ? this.tower[this.tower.length - 1].lvl + 1 : 1;
     const keepY = Math.round(this.H * 0.42);
@@ -200,6 +193,10 @@ export class StackerSim {
       for (const p of this.parts) p.x += dx;
       if (this.pop) this.pop.x += dx;
     }
+    if (this.mover) {
+      const [lo, hi] = this.slideBounds(this.mover.w);
+      this.mover.x = Math.max(lo, Math.min(hi, this.mover.x));
+    }
   }
 
   private reset(): void {
@@ -211,11 +208,12 @@ export class StackerSim {
     this.pop = null;
     this.score = 0;
     this.combo = 0;
-    this.speed = 1.25 * (this.W / 180);
+    this.speed = 1.35;
     this.labelI = 0;
     this.side = 0;
     this.cam = this.camT = 0;
     this.newBest = false;
+    this.cleared = [];
     this.spawn();
   }
 
@@ -223,11 +221,12 @@ export class StackerSim {
     const top = this.top;
     this.side ^= 1;
     const sp = this.makeSpec(top.w, this.nextLabel(), (top.lvl + 1) * 7 + 3);
+    const [lo, hi] = this.slideBounds(sp.w0);
     this.mover = {
       sprite: sp,
       sx: 0,
       w: sp.w0,
-      x: this.side ? -top.w * 0.6 : this.W - top.w * 0.4,
+      x: this.side ? lo : hi,
       lvl: top.lvl + 1,
       cut: null,
       dir: this.side ? 1 : -1,
@@ -246,6 +245,24 @@ export class StackerSim {
     }
   }
 
+  down(_x = 0, _y = 0): void {
+    this.tap();
+  }
+
+  move(_x = 0, _y = 0, _dx = 0, _dy = 0): void {}
+
+  up(): void {}
+
+  cancel(): void {}
+
+  setKey(code: string, down: boolean): boolean {
+    if (down && (code === "Space" || code === "Enter")) {
+      this.tap();
+      return true;
+    }
+    return code === "Space";
+  }
+
   private drop(): void {
     const top = this.top;
     const m = this.mover;
@@ -253,10 +270,19 @@ export class StackerSim {
     if (Math.abs(m.x - top.x) <= PERFECT) {
       m.x = top.x;
       this.combo++;
+      // A streak wins width back, up to the base slab's.
+      const wider = this.combo % STREAK === 0 ? Math.min(this.baseW, m.w + STREAK_GROW) : m.w;
+      if (wider > m.w) {
+        m.x = Math.round(m.x - (wider - m.w) / 2);
+        m.w = wider;
+        m.sx = 0;
+        m.sprite = this.makeSpec(wider, m.sprite, m.sprite.seed);
+      }
+      if (m.sprite.overdue) this.score += OVERDUE_BONUS;
       this.tower.push({ sprite: m.sprite, sx: 0, w: m.w, x: m.x, lvl: m.lvl, cut: null });
       const y = this.levelY(m.lvl);
       this.rings.push({ x: m.x, y, w: m.w, t: 0 });
-      this.pop = { s: this.combo > 1 ? `PERFECT x${this.combo}` : "PERFECT", x: m.x + m.w / 2, y: y - 6, t: 0 };
+      this.pop = { s: m.w > top.w ? "STREAK! WIDER" : m.sprite.overdue ? `OVERDUE CLEARED +${OVERDUE_BONUS}` : this.combo > 1 ? `PERFECT x${this.combo}` : "PERFECT", x: m.x + m.w / 2, y: y - 6, t: 0 };
       if (!this.calm) this.freeze = 3;
       for (let i = 0; i < 10; i++) {
         this.parts.push({ x: m.x + this.rand() * m.w, y, vx: this.rr(-0.6, 0.6), vy: this.rr(-1.4, -0.4), life: 24, c: i % 2 ? "#ffb347" : "#fff2a0" });
@@ -289,9 +315,10 @@ export class StackerSim {
       this.dust(overLeft ? left : left + w, y + SH - 2, "#c9b48a");
       this.events.push("slice");
     }
+    if (m.sprite.kind === "card") this.cleared.push(m.sprite.label);
     this.score++;
     this.squash = 6;
-    this.speed = Math.min(3.1 * (this.W / 180), this.speed + 0.045);
+    this.speed = Math.min(3.2, this.speed + 0.045);
     this.camT = Math.max(0, (this.tower.length - 1) * SH - (this.ground - Math.round(this.H * 0.47)));
     if (this.score > this.best) {
       this.best = this.score;
@@ -339,9 +366,8 @@ export class StackerSim {
     }
     const m = this.mover;
     if (this.state === "play" && m) {
-      m.x += m.dir * this.speed;
-      const lo = -m.w * 0.6;
-      const hi = this.W - m.w * 0.4;
+      m.x += m.dir * this.speed * (m.sprite.overdue ? OVERDUE_SPEED : 1);
+      const [lo, hi] = this.slideBounds(m.w);
       if (m.x < lo) {
         m.x = lo;
         m.dir = 1;
@@ -373,5 +399,3 @@ export class StackerSim {
     if (this.squash > 0) this.squash--;
   }
 }
-
-type StoneSpriteSpec = StoneSpec;

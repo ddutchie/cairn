@@ -199,6 +199,12 @@ export class Terrain {
   private readonly rowId = new Int32Array(RING).fill(-1e9);
   private readonly chunks = new Map<number, Chunk>();
   private highRow = -1e9;
+  private readonly bakeRows = new Int32Array(CHUNK + KMAX * 2);
+  private readonly rowOy0 = new Int32Array(6);
+  private readonly rowOy1 = new Int32Array(6);
+  private readonly rowOv = new Float64Array(6);
+  private readonly rowScale = new Float64Array(6);
+  private readonly rowOffX = new Float64Array(6);
 
   constructor(viewWidth: number, biome: BiomeName, seed: number) {
     this.biome = biome;
@@ -250,7 +256,68 @@ export class Terrain {
     if (this.rawId[slot] !== r) {
       this.rawId[slot] = r;
       const o0 = slot * this.width;
-      for (let i = 0; i < this.width; i++) this.rawH[o0 + i] = this.heightAt(i - MARGIN, r);
+      const L = this.lat;
+      const oy0 = this.rowOy0, oy1 = this.rowOy1, ov = this.rowOv, sc = this.rowScale, ox = this.rowOffX;
+      let f = 1 / 56;
+      for (let o = 0; o < 5; o++, f *= 2.03) {
+        const y = r * f, yi = Math.floor(y), yf = y - yi;
+        oy0[o] = (yi & (LAT - 1)) * LAT;
+        oy1[o] = ((yi + 1) & (LAT - 1)) * LAT;
+        ov[o] = yf * yf * (3 - 2 * yf);
+        sc[o] = f;
+        ox[o] = 0;
+      }
+      {
+        const y = r / 180, yi = Math.floor(y), yf = y - yi;
+        oy0[5] = (yi & (LAT - 1)) * LAT;
+        oy1[5] = ((yi + 1) & (LAT - 1)) * LAT;
+        ov[5] = yf * yf * (3 - 2 * yf);
+        sc[5] = 1 / 140;
+        ox[5] = 3.1;
+      }
+      const norm = 0.5 + 0.25 + 0.125 + 0.0625 + 0.03125;
+      const invNorm = 1 / norm;
+      const oy0_0 = oy0[0], oy1_0 = oy1[0], v0 = ov[0], sc0 = sc[0];
+      const oy0_1 = oy0[1], oy1_1 = oy1[1], v1 = ov[1], sc1 = sc[1];
+      const oy0_2 = oy0[2], oy1_2 = oy1[2], v2 = ov[2], sc2 = sc[2];
+      const oy0_3 = oy0[3], oy1_3 = oy1[3], v3 = ov[3], sc3 = sc[3];
+      const oy0_4 = oy0[4], oy1_4 = oy1[4], v4 = ov[4], sc4 = sc[4];
+      const oy0_5 = oy0[5], oy1_5 = oy1[5], v5 = ov[5], sc5 = sc[5];
+      const rawH = this.rawH;
+      for (let i = 0; i < this.width; i++) {
+        const x = i - MARGIN;
+        let px = x * sc0, xi = Math.floor(px), xf = px - xi, u = xf * xf * (3 - 2 * xf);
+        let x0 = xi & (LAT - 1), x1 = (xi + 1) & (LAT - 1);
+        let a = L[oy0_0 + x0], b = L[oy0_0 + x1], c = L[oy1_0 + x0], d = L[oy1_0 + x1];
+        let h = (a + (b - a) * u + (c - a) * v0 + (a - b - c + d) * u * v0) * 0.5;
+
+        px = x * sc1; xi = Math.floor(px); xf = px - xi; u = xf * xf * (3 - 2 * xf);
+        x0 = xi & (LAT - 1); x1 = (xi + 1) & (LAT - 1);
+        a = L[oy0_1 + x0]; b = L[oy0_1 + x1]; c = L[oy1_1 + x0]; d = L[oy1_1 + x1];
+        h += (a + (b - a) * u + (c - a) * v1 + (a - b - c + d) * u * v1) * 0.25;
+
+        px = x * sc2; xi = Math.floor(px); xf = px - xi; u = xf * xf * (3 - 2 * xf);
+        x0 = xi & (LAT - 1); x1 = (xi + 1) & (LAT - 1);
+        a = L[oy0_2 + x0]; b = L[oy0_2 + x1]; c = L[oy1_2 + x0]; d = L[oy1_2 + x1];
+        h += (a + (b - a) * u + (c - a) * v2 + (a - b - c + d) * u * v2) * 0.125;
+
+        px = x * sc3; xi = Math.floor(px); xf = px - xi; u = xf * xf * (3 - 2 * xf);
+        x0 = xi & (LAT - 1); x1 = (xi + 1) & (LAT - 1);
+        a = L[oy0_3 + x0]; b = L[oy0_3 + x1]; c = L[oy1_3 + x0]; d = L[oy1_3 + x1];
+        h += (a + (b - a) * u + (c - a) * v3 + (a - b - c + d) * u * v3) * 0.0625;
+
+        px = x * sc4; xi = Math.floor(px); xf = px - xi; u = xf * xf * (3 - 2 * xf);
+        x0 = xi & (LAT - 1); x1 = (xi + 1) & (LAT - 1);
+        a = L[oy0_4 + x0]; b = L[oy0_4 + x1]; c = L[oy1_4 + x0]; d = L[oy1_4 + x1];
+        h += (a + (b - a) * u + (c - a) * v4 + (a - b - c + d) * u * v4) * 0.03125;
+
+        px = x * sc5 + 3.1; xi = Math.floor(px); xf = px - xi; u = xf * xf * (3 - 2 * xf);
+        x0 = xi & (LAT - 1); x1 = (xi + 1) & (LAT - 1);
+        a = L[oy0_5 + x0]; b = L[oy0_5 + x1]; c = L[oy1_5 + x0]; d = L[oy1_5 + x1];
+        const l = a + (b - a) * u + (c - a) * v5 + (a - b - c + d) * u * v5;
+
+        rawH[o0 + i] = (h * invNorm + (l - 0.5) * 0.36 - 0.572) * 1.4 + SEA;
+      }
     }
     return slot * this.width;
   }
@@ -314,23 +381,32 @@ export class Terrain {
     b0.fill(deep);
     b1.fill(deep);
 
+    const rows = this.bakeRows;
+    for (let k = -KMAX; k < CHUNK + KMAX; k++) rows[k + KMAX] = this.shadeRow(rBase + k);
+    const rowH = this.rowH, rowW = this.rowW, rowC = this.rowC, rowS = this.rowS, w3 = w[3];
+
     for (let x = 0; x < W; x++) {
       let yb = CHUNK;
+      const xm = x - MARGIN;
       for (let k = -KMAX; k < CHUNK + KMAX; k++) {
-        const r = rBase + k, o = this.shadeRow(r) + x;
-        const y = CHUNK - 1 - k - (this.rowH[o] | 0);
+        const o = rows[k + KMAX] + x;
+        const y = CHUNK - 1 - k - (rowH[o] | 0);
         if (y >= yb) continue;
         const top = y < 0 ? 0 : y;
-        const wc = this.rowW[o], c0 = this.rowC[o];
-        const c1 = wc === 5 ? w[3] : c0;
-        const phase = ((hash2(x - MARGIN, r, 7) * 6) | 0) & 1;
+        const wc = rowW[o], c0 = rowC[o];
         if (top < yb) {
           const idx = top * W + x;
-          b0[idx] = phase ? c1 : c0;
-          b1[idx] = phase ? c0 : c1;
+          if (wc === 5) {
+            const phase = ((hash2(xm, rBase + k, 7) * 6) | 0) & 1;
+            b0[idx] = phase ? w3 : c0;
+            b1[idx] = phase ? c0 : w3;
+          } else {
+            b0[idx] = c0;
+            b1[idx] = c0;
+          }
           water[idx] = wc;
         }
-        const sc = this.rowS[o];
+        const sc = rowS[o];
         for (let yy = top + 1; yy < yb; yy++) {
           const idx = yy * W + x;
           b0[idx] = b1[idx] = sc;

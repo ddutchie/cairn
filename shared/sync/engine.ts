@@ -930,7 +930,19 @@ export class SyncEngine {
         if (!(SYNCABLE_TABLES as readonly string[]).includes(entry.entity)) continue;
         this.hlc.receive(entry.hlc);
         if (entry.op === "delete") this.markObservedDelete(entry.entity, entry.entity_id, entry.hlc);
-        const res = this.reconcileOne(entry);
+        let res;
+        try {
+          res = this.reconcileOne(entry);
+        } catch (e) {
+          // Annotate with the failing op: a fresh-device replay otherwise
+          // reports a bare SQLite error with no clue which row killed the batch.
+          const msg = e instanceof Error ? e.message : String(e);
+          const annotated = new Error(
+            `sync apply ${entry.op} ${entry.entity}/${entry.entity_id} from ${entry.origin ?? "?"}: ${msg}`,
+          );
+          (annotated as { cause?: unknown }).cause = e;
+          throw annotated;
+        }
         if (res.applied) applied.push({ entity: entry.entity, entity_id: entry.entity_id, op: entry.op });
         if (res.conflictCopyId) conflictCopies.push(res.conflictCopyId);
         // Telemetry must never be able to roll back real data ops.
@@ -1210,7 +1222,10 @@ export class SyncEngine {
   }
 
   private writeRow(entity: string, row: Record<string, unknown>): void {
-    const cols = tableColumns(this.db, entity).filter((c) => c in row);
+    // Omit `undefined` (old-protocol puts predate the column: SQLite applies the
+    // DB default, and a local value survives instead of being zeroed). Explicit
+    // `null` still writes NULL (e.g. clearing `deleted_at` on a live row).
+    const cols = tableColumns(this.db, entity).filter((c) => c in row && row[c] !== undefined);
     const placeholders = cols.map(() => "?").join(", ");
     const assignments = cols.map((c) => `"${c}" = excluded."${c}"`).join(", ");
     this.db

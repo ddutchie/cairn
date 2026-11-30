@@ -51,9 +51,82 @@ export interface ArcadeData {
 }
 
 export const ACCENTS = ["#2ec4b6", "#e3a23b", "#5b8dd6", "#d9483b", "#7cc46a", "#c45aa8"];
+export const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+export const MAX_PROJECTS = 6;
+export const MAX_TASKS = 12;
+export const MAX_NOTES = 8;
 const MAX_TITLE = 28;
 
 export const cleanArcadeTitle = (s: string): string => fontSafe(s).slice(0, MAX_TITLE) || "UNTITLED";
+
+export interface RawArcadeTask {
+  id: string;
+  title: string;
+  priority: Priority;
+  dueDate: string | null | undefined;
+  order?: number;
+}
+
+export interface RawArcadeNote {
+  id: string;
+  title: string;
+  body: string | null | undefined;
+  linkedIds: readonly string[];
+  isPinned: boolean;
+  updatedAt: string;
+  /** Optional precomputed word count (falls back to estimating from `body`). */
+  words?: number;
+}
+
+export interface RawArcadeProjectEntry {
+  id: string;
+  name: string;
+  tasks: RawArcadeTask[];
+  notes: RawArcadeNote[];
+}
+
+/** Sort, cap, resolve wikilinks and compute due-date buckets for live workspace projects. */
+export function buildArcadeProjects(entries: readonly RawArcadeProjectEntry[], now = new Date()): ArcadeProject[] {
+  const picked = entries
+    .filter((x) => x.tasks.length > 0 || x.notes.length > 0)
+    .sort((a, b) => b.tasks.length + b.notes.length - (a.tasks.length + a.notes.length))
+    .slice(0, MAX_PROJECTS)
+    .map((x) => ({
+      id: x.id,
+      name: x.name,
+      tasks: [...x.tasks]
+        .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || (a.order ?? 0) - (b.order ?? 0))
+        .slice(0, MAX_TASKS),
+      notes: [...x.notes]
+        .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, MAX_NOTES),
+    }));
+
+  const links = arcadeNoteLinks(picked.flatMap((x) => x.notes.map((n) => ({ id: n.id, title: n.title, body: n.body, linkedIds: n.linkedIds }))));
+  return picked.map((x, i) => ({
+    id: x.id,
+    name: cleanArcadeTitle(x.name),
+    accent: ACCENTS[i % ACCENTS.length],
+    biome: BIOME_ORDER[i % BIOME_ORDER.length],
+    tasks: x.tasks.map((c, k) => ({
+      id: c.id,
+      title: cleanArcadeTitle(c.title),
+      priority: c.priority,
+      ...dueMinutes(c.dueDate, now, i * 31 + k),
+    })),
+    notes: x.notes.map((n) => ({
+      id: n.id,
+      title: cleanArcadeTitle(n.title),
+      words: n.words ?? Math.max(80, Math.round((n.body?.trim().length ?? 0) / 5)),
+      links: links.get(n.id) ?? [],
+    })),
+  }));
+}
+
+export function isEnoughArcadeProjects(projects: readonly ArcadeProject[], labelsCount?: number): boolean {
+  const tasks = projects.reduce((s, p) => s + p.tasks.length, 0);
+  return projects.length >= 2 && tasks >= 6 && (labelsCount === undefined || labelsCount >= 12);
+}
 
 /** A note as the loaders read it, before it becomes an `ArcadeNote`. */
 export interface ArcadeNoteSource {
@@ -114,7 +187,10 @@ export function interleave(d: Pick<ArcadeData, "projects" | "tags">): Label[] {
   const lists: Label[][] = [
     d.projects.map((p) => ({ label: p.name, kind: "project" as const })),
     d.projects.flatMap((p) => p.notes.map((n) => ({ label: n.title, kind: "note" as const }))),
-    d.projects.flatMap((p) => p.tasks.map((t) => ({ label: t.title, kind: "card" as const }))),
+    // Overdue tasks first, so the cap never drops them.
+    d.projects
+      .flatMap((p) => p.tasks.map((t) => ({ label: t.title, kind: "card" as const, ...(t.overdue ? { overdue: true } : {}), ...(t.priority === "high" || t.priority === "urgent" ? { high: true } : {}) })))
+      .sort((a, b) => Number(!!b.overdue) - Number(!!a.overdue)),
     d.tags.map((t) => ({ label: t, kind: "tag" as const })),
   ];
   const out: Label[] = [];

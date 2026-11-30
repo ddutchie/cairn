@@ -7,29 +7,21 @@
  */
 
 import type { Priority } from "../../types/domain";
+import type { ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { makeCloud, type CloudSprite } from "../pixel/models";
 import { CHUNK, Terrain, mulberry32 } from "../pixel/terrain";
-import { DEMO_LEVELS, ENEMY_CFG, PRI_WEIGHT, type Level, type LevelTask } from "./models";
+import { BOSS_ORDER, DEMO_LEVELS, ENEMY_CFG, FORMATIONS, PRI_WEIGHT, buildTaskForceLevels, type BossKind, type FormationShape, type Level, type LevelTask } from "./models";
+import { angDiff, toScreen } from "./flight-geometry";
+
+export { toScreen, angDiff } from "./flight-geometry";
 
 export const SCROLL = 0.7;
 const FIRE_EVERY = 9;
 const MAX_LIVES = 5;
 const SPREAD_FRAMES = 540;
 export const CLOUD_SPRITES = 10;
-
-export function toScreen(px0: number, py0: number, ang: number, lx: number, ly: number): [number, number] {
-  const c = Math.cos(ang), s = Math.sin(ang);
-  return [px0 + lx * c - ly * s, py0 + lx * s + ly * c];
-}
-
-export function angDiff(a: number, b: number): number {
-  let d = a - b;
-  while (d > Math.PI) d -= 2 * Math.PI;
-  while (d < -Math.PI) d += 2 * Math.PI;
-  return d;
-}
 
 export interface Enemy {
   task: LevelTask;
@@ -50,6 +42,9 @@ export interface Enemy {
 }
 
 export interface Boss {
+  kind: BossKind;
+  /** Frames since the entrance ended. */
+  sway: number;
   x: number;
   y: number;
   hp: number;
@@ -116,6 +111,10 @@ export interface TrailPoint {
   l: number;
 }
 
+/** Overdue tasks: more hull, more points. */
+export const OVERDUE_HP = 1.5;
+export const OVERDUE_SCORE = 2;
+
 export type TaskForceEvent =
   | "start"
   | "hit"
@@ -135,6 +134,7 @@ export interface TaskForceSpec {
   inputMode?: InputMode;
   best?: number;
   levels?: Level[];
+  projects?: ArcadeProject[];
   seed?: number;
   rand?: () => number;
 }
@@ -182,8 +182,11 @@ export class TaskForceSim {
   noteQ: string[] = [];
   total = 0;
   done = 0;
+  /** Titles of the tasks cleared this run, for the results card. */
+  cleared: string[] = [];
   spawnT = 0;
   noteT = 0;
+  private formations = 0;
 
   private keys: Record<string, boolean> = {};
   readonly events: TaskForceEvent[] = [];
@@ -194,8 +197,8 @@ export class TaskForceSim {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.levels = spec.levels?.length ? spec.levels : DEMO_LEVELS;
-    this.rand = spec.rand ?? mulberry32(spec.seed ?? 1337);
+    this.levels = spec.levels?.length ? spec.levels : spec.projects?.length ? buildTaskForceLevels(spec.projects) : DEMO_LEVELS;
+    this.rand = spec.rand ?? mulberry32(spec.seed ?? ((Date.now() ^ 0x517cc1b7) >>> 0));
     this.cloudSprites = Array.from({ length: CLOUD_SPRITES }, () => makeCloud(this.rand));
     const lv0 = this.levels[0];
     this.terrain = new Terrain(this.W, lv0.biome, 3);
@@ -270,6 +273,7 @@ export class TaskForceSim {
       this.lives = 3;
       this.levelIdx = 0;
       this.loop = 0;
+      this.cleared = [];
       this.startLevel();
       this.events.push("start");
     } else if (this.state === "win" && this.stateT <= 0) {
@@ -291,6 +295,25 @@ export class TaskForceSim {
     p.tx = clamp(x, 8, this.W - 8);
     p.ty = clamp(y, this.hudTop + 40, this.H - 16 - this.hudBottom);
   }
+
+  down(x: number, y: number): void {
+    this.tap();
+    if (this.inputMode === "pointer") this.steer(x, y);
+  }
+
+  move(x: number, y: number, dx = 0, dy = 0): void {
+    if (this.inputMode === "touch") {
+      if (this.state === "play" || this.state === "boss" || this.state === "intro" || this.state === "clear") {
+        this.nudge(dx, dy);
+      }
+      return;
+    }
+    this.steer(x, y);
+  }
+
+  up(): void {}
+
+  cancel(): void {}
 
   setKey(code: string, down: boolean): boolean {
     if (code === "ArrowLeft" || code === "KeyA" || code === "ArrowRight" || code === "KeyD" || code === "ArrowUp" || code === "KeyW" || code === "ArrowDown" || code === "KeyS") {
@@ -327,6 +350,7 @@ export class TaskForceSim {
     this.boss = null;
     this.resetPlayer();
     this.spawnT = 30;
+    this.formations = 0;
     this.noteT = 360;
     this.state = "intro";
     this.stateT = 150;
@@ -337,7 +361,11 @@ export class TaskForceSim {
   }
 
   private addText(s: string, x: number, y: number, c: string, life = 70): void {
-    this.texts.push({ s, x, y, c, l: life });
+    // Lift a new label clear of any recent one it would print over.
+    let at = y;
+    for (let i = 0; i < 4 && this.texts.some((o) => Math.abs(o.y - at) < 7 && Math.abs(o.x - x) < 60 && o.l > life - 30); i++) at -= 8;
+    this.texts.push({ s, x, y: at, c, l: life });
+    if (this.texts.length > 5) this.texts.shift();
   }
 
   explode(x: number, y: number, size: number): void {
@@ -384,22 +412,45 @@ export class TaskForceSim {
     for (let i = 0; i < n; i++) this.shoot(e.x, e.y, ((i + o) / n) * 6.283, sp);
   }
 
-  private spawn(task: LevelTask): void {
+  /**
+   * The next wave: light ships of one priority arrive three abreast in a
+   * formation, heavier ones on their own. Returns the frames to the next.
+   */
+  private spawnWave(): number {
+    const first = this.queue.shift()!;
+    const gap = ENEMY_CFG[first.priority].gap;
+    const light = first.priority === "low" || first.priority === "medium";
+    const wing = [first];
+    while (light && wing.length < 3 && this.queue[0]?.priority === first.priority) wing.push(this.queue.shift()!);
+    if (wing.length < 3) {
+      for (const task of wing) this.spawn(task, this.rr(24, this.W - 24), 0, this.rr(0, 6.28));
+      return gap * wing.length;
+    }
+    const shapes = Object.keys(FORMATIONS) as FormationShape[];
+    const shape = FORMATIONS[shapes[this.formations++ % shapes.length]];
+    const x = this.rr(52, Math.max(53, this.W - 52));
+    // One phase for the wing, so they weave together.
+    const ph = this.rr(0, 6.28);
+    wing.forEach((task, i) => this.spawn(task, x + shape[i][0], shape[i][1], ph));
+    return gap * 2.5;
+  }
+
+  private spawn(task: LevelTask, x: number, up: number, ph: number): void {
     const c = ENEMY_CFG[task.priority];
-    const x = this.rr(24, this.W - 24);
     this.enemies.push({
       task,
       pr: task.priority,
       x,
       x0: x,
-      y: this.hudTop - 16,
-      hp: Math.ceil(c.hp * (1 + this.loop * 0.5)),
+      y: this.hudTop - 16 - up,
+      // An overdue task comes back tougher.
+      hp: Math.ceil(c.hp * (1 + this.loop * 0.5) * (task.overdue ? OVERDUE_HP : 1)),
       r: c.r,
       t: 0,
       ang: Math.PI,
       flash: 0,
       ft: this.rr(60, 100),
-      ph: this.rr(0, 6.28),
+      ph,
       mode: 0,
       mt: 0,
       ty: this.hudTop + this.rr(50, 100),
@@ -407,8 +458,10 @@ export class TaskForceSim {
   }
 
   private spawnBoss(): void {
-    const hp = Math.ceil(70 * (1 + this.loop * 0.5));
-    this.boss = { x: this.W / 2, y: this.hudTop - 30, hp, max: hp, t: 0, ang: Math.PI, flash: 0, r: 17, dying: 0 };
+    // A bigger project is a tougher boss.
+    const hp = Math.ceil(clamp(40 + this.total * 4, 50, 120) * (1 + this.loop * 0.5));
+    const kind = BOSS_ORDER[this.levelIdx % BOSS_ORDER.length];
+    this.boss = { kind, x: this.W / 2, y: this.hudTop - 30, hp, max: hp, t: 0, sway: 0, ang: Math.PI, flash: 0, r: 17, dying: 0 };
     this.state = "boss";
     this.stateT = 120;
     this.events.push("boss");
@@ -439,11 +492,27 @@ export class TaskForceSim {
   private killEnemy(e: Enemy): void {
     const c = ENEMY_CFG[e.pr];
     this.explode(e.x, e.y, c.size);
-    this.score += c.score * (1 + this.loop);
+    this.score += Math.round(c.score * (1 + this.loop) * (e.task.overdue ? OVERDUE_SCORE : 1));
     this.done++;
+    this.cleared.push(e.task.title);
     if (c.size >= 2 && !this.calm) this.hitstop = c.size >= 3 ? 6 : 3;
     this.events.push(c.size >= 2 ? "kill-big" : "kill");
     this.addText("DONE: " + e.task.title, e.x, e.y - 12, "#8dff9a", 80);
+  }
+
+  private bossFire(b: Boss): void {
+    if (b.kind === "review") {
+      if (b.t % 55 === 0) this.fan(b, 3, 0.5, 1.8);
+      if (b.t % 150 === 0) this.ringShot(b, 14, 1.2);
+    } else if (b.kind === "deadline") {
+      // Quick aimed bursts, then a breather.
+      if (b.t % 120 < 40 && b.t % 10 === 0) this.aimShot(b, 2.4);
+      if (b.t % 120 === 80) this.fan(b, 5, 1.2, 1.5);
+    } else {
+      // A slow spiral that keeps spreading.
+      if (b.t % 9 === 0) for (const a of [0, Math.PI]) this.shoot(b.x, b.y, b.t * 0.045 + a, 1.15 * (1 + this.loop * 0.15));
+      if (b.t % 110 === 0) this.aimShot(b, 1.7);
+    }
   }
 
   private updEnemy(e: Enemy): void {
@@ -465,8 +534,11 @@ export class TaskForceSim {
           }
         } else {
           if (++e.mt < 50) e.ang += angDiff(this.aimAt(e.x, e.y), e.ang) * 0.08;
+          // Keep diving ships moving downward within screen bounds so they don't exit upwards/sideways to endlessly re-queue.
+          const offset = clamp(angDiff(Math.PI, e.ang), -1.15, 1.15);
+          e.ang = Math.PI - offset;
           const sp = 2.1 * L;
-          e.x += Math.sin(e.ang) * sp;
+          e.x = clamp(e.x + Math.sin(e.ang) * sp, 12, this.W - 12);
           e.y -= Math.cos(e.ang) * sp;
         }
         break;
@@ -512,7 +584,7 @@ export class TaskForceSim {
       return;
     }
     this.camR += SCROLL;
-    this.terrain.pump(Math.floor(this.camR) + this.H + CHUNK, 3);
+    this.terrain.pump(Math.floor(this.camR) + this.H + CHUNK, 6);
     for (const c of this.clouds) {
       c.y += c.hi ? SCROLL * 2.6 : SCROLL * 1.5;
       if (c.y > this.H + 30) {
@@ -562,22 +634,19 @@ export class TaskForceSim {
 
     if (this.state === "intro" && --this.stateT <= 0) this.state = "play";
     if (this.state === "play") {
-      if (--this.spawnT <= 0 && this.queue.length) {
-        const task = this.queue.shift()!;
-        this.spawn(task);
-        this.spawnT = ENEMY_CFG[task.priority].gap / (1 + this.loop * 0.25);
-      }
+      if (--this.spawnT <= 0 && this.queue.length) this.spawnT = this.spawnWave() / (1 + this.loop * 0.25);
       if (!this.queue.length && !this.enemies.length) this.spawnBoss();
     }
-    if ((this.state === "play" || this.state === "boss") && --this.noteT <= 0 && this.noteQ.length) {
-      this.pickups.push({ x: this.rr(20, this.W - 20), y: this.hudTop - 10, ang: 0, title: this.noteQ.shift()! });
-      this.noteT = this.rr(420, 620);
+    if ((this.state === "play" || this.state === "boss") && --this.noteT <= 0) {
+      const title = this.noteQ.length ? this.noteQ.shift()! : "SUPPLY DROP";
+      this.pickups.push({ x: this.rr(20, this.W - 20), y: this.hudTop - 10, ang: 0, title });
+      this.noteT = this.noteQ.length ? this.rr(420, 620) : this.rr(540, 720);
     }
 
     for (const e of this.enemies) this.updEnemy(e);
     this.enemies = this.enemies.filter((e) => {
       if (e.hp <= 0) return false;
-      if (e.y > this.H + 24 || e.y < this.hudTop - 36 || e.x < -30 || e.x > this.W + 30) {
+      if (e.y > this.H + 24 || e.y < this.hudTop - 40 || e.x < -30 || e.x > this.W + 30) {
         this.queue.push(e.task);
         this.addText("CARRIED OVER", clamp(e.x, 28, this.W - 28), this.H - 34 - this.hudBottom, "#ff9a6b", 60);
         this.events.push("carried");
@@ -606,9 +675,10 @@ export class TaskForceSim {
         const restY = this.hudTop + 50;
         if (b.y < restY) b.y += 0.6;
         else {
-          b.x = this.W / 2 + Math.sin(b.t * 0.012) * Math.min(48, this.W / 2 - 24);
-          if (b.t % 55 === 0) this.fan(b, 3, 0.5, 1.8);
-          if (b.t % 150 === 0) this.ringShot(b, 14, 1.2);
+          // Timed from arrival, so the sway starts where the entrance left off.
+          b.sway++;
+          b.x = this.W / 2 + Math.sin(b.sway * (b.kind === "deadline" ? 0.022 : 0.012)) * Math.min(48, this.W / 2 - 24);
+          this.bossFire(b);
         }
         b.ang = Math.PI + Math.sin(b.t * 0.025) * 0.28;
       }
@@ -671,7 +741,7 @@ export class TaskForceSim {
         }
       }
       const boss = this.boss;
-      if (!b.dead && boss && !boss.dying && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r) {
+      if (!b.dead && boss && !boss.dying && boss.sway > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r) {
         b.dead = true;
         boss.hp--;
         boss.flash = 3;
@@ -692,12 +762,18 @@ export class TaskForceSim {
           this.hitPlayer();
         }
       }
-      for (const e of this.enemies) {
-        if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) < e.r + 5) {
-          e.hp -= 3;
-          e.flash = 3;
+      if (p.inv === 0) {
+        for (const e of this.enemies) {
+          if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) < e.r + 5) {
+            e.hp -= 3;
+            e.flash = 3;
+            this.hitPlayer();
+            if (e.hp <= 0) this.killEnemy(e);
+            break;
+          }
+        }
+        if (this.boss && !this.boss.dying && this.boss.sway > 0 && Math.hypot(this.boss.x - p.x, this.boss.y - p.y) < this.boss.r + 5) {
           this.hitPlayer();
-          if (e.hp <= 0) this.killEnemy(e);
         }
       }
     }

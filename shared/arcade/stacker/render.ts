@@ -6,9 +6,10 @@ import type { PixelHud } from "../pixel/hud";
 
 import { clamp, lerpHex } from "../pixel/kinds";
 import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
-import { BAYER, fbm, hash2 } from "../pixel/terrain";
+import { BAYER, fbm, hash2, rgb } from "../pixel/terrain";
 import type { StackerSim, StoneSpec } from "./sim";
 import { SH, buildStonePixels } from "./sprites";
+import { SKY_LEVELS } from "./sim";
 
 const SKY_STOPS: [number, string, string][] = [
   [0.0, "#3f8fd2", "#b9e3f2"],
@@ -28,15 +29,10 @@ function skyAt(f: number): [string, string] {
   return [lerpHex(ta, tb, k), lerpHex(ba, bb, k)];
 }
 
-function hexBytes(h: string): [number, number, number] {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
 export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: StackerSim;
   private readonly sprites = new Map<number, Img>();
-  private readonly stars: { x: number; y: number; twOff: number; b: string; thr: number }[];
+  private readonly stars: { nx: number; ny: number; twOff: number; b: string; thr: number }[];
 
   private skyF = -1;
   private skyImg: Img | null = null;
@@ -51,8 +47,8 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     super(backend, sim.W, sim.H);
     this.sim = sim;
     this.stars = Array.from({ length: 70 }, (_, i) => ({
-      x: (hash2(i, 1, 9) * sim.W) | 0,
-      y: hash2(i, 2, 9) * sim.H * 1.4,
+      nx: hash2(i, 1, 9),
+      ny: hash2(i, 2, 9) * 1.4,
       twOff: i * 13,
       b: hash2(i, 4, 9) > 0.7 ? "#c7e4ff" : "#8b93b8",
       thr: hash2(i, 3, 9),
@@ -73,7 +69,7 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
   private spriteImg(spec: StoneSpec): Img {
     let img = this.sprites.get(spec.id);
     if (!img) {
-      const { w, h, pixels } = buildStonePixels(spec.w0, spec.kind, spec.label, spec.seed);
+      const { w, h, pixels } = buildStonePixels(spec.w0, spec.kind, spec.label, spec.seed, spec.overdue);
       img = this.makeImage(w, h, pixels);
       this.sprites.set(spec.id, img);
       if (this.sprites.size > 48) {
@@ -106,7 +102,7 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
                 ? "#5a4433"
                 : "#4a3729";
         if (d >= 6 && hash2(x, d, 4) < 0.05) c = "#6b5440";
-        const [r, g, b] = hexBytes(c);
+        const [r, g, b] = rgb(c);
         const i = (d * W + x) * 4;
         gpx[i] = r;
         gpx[i + 1] = g;
@@ -128,7 +124,7 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     for (const [amp, freq, seed, col] of specs) {
       const h = amp + H;
       const px = new Uint8Array(W * h * 4);
-      const [r, g, b] = hexBytes(col);
+      const [r, g, b] = rgb(col);
       for (let x = 0; x < W; x++) {
         const y0 = amp - Math.round(fbm(x * freq, 3.3, seed) * amp);
         for (let y = y0; y < h; y++) {
@@ -154,7 +150,7 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
       const [top, bot] = skyAt(q);
       const steps = 7;
       const cols: [number, number, number][] = [];
-      for (let i = 0; i <= steps; i++) cols.push(hexBytes(lerpHex(top, bot, i / steps)));
+      for (let i = 0; i <= steps; i++) cols.push(rgb(lerpHex(top, bot, i / steps)));
       const px = new Uint8Array(W * H * 4);
       for (let y = 0; y < H; y++) {
         const qy = (y / H) * steps;
@@ -176,10 +172,10 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     const sa = clamp((f - 0.55) / 0.3, 0, 1);
     if (sa > 0) {
       for (const st of this.stars) {
-        const y = (st.y + this.sim.cam * 0.08) % (H * 1.4);
+        const y = (st.ny * H + this.sim.cam * 0.08) % (H * 1.4);
         if (y >= H || st.thr > sa) continue;
         const tw = (this.sim.t + st.twOff) % 90 < 6;
-        this.px(st.x % W, y, tw ? "#ffffff" : st.b);
+        this.px((st.nx * W) | 0, y, tw ? "#ffffff" : st.b);
       }
     }
     const sy = 40 + f * 330 + this.sim.cam * 0.02;
@@ -191,6 +187,43 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     if (f > 0.6 && my > -20) {
       this.circle(Math.round(W * 0.24), Math.round(my), 7, "#b8c2d6");
       this.circle(Math.round(W * 0.24), Math.round(my), 5, "#e8ecf5");
+    }
+  }
+
+  /** What passes the tower on the way up: birds, then a cloud bank, then an aurora and shooting stars. */
+  private drawAloft(): void {
+    const s = this.sim;
+    const W = s.W, H = s.H;
+    const level = s.cam / SH;
+    const t = s.calm ? 0 : s.t;
+    // Each sits at a height on the climb and scrolls past with the camera.
+    const at = (lvl: number): number => Math.round(H * 0.3 + (level - lvl) * SH * 0.7);
+    for (let i = 0; i < 5; i++) {
+      const y = at(6 + i * 2) + (i % 3) * 7;
+      if (y < -8 || y > H) continue;
+      const x = Math.round(((i * 61 + t * (0.5 + (i % 3) * 0.15)) % (W + 40)) - 20);
+      const flap = (s.t >> 3) & 1 ? 1 : -1;
+      this.line(x - 4, y - flap, x, y + 1, INK, 0.8);
+      this.line(x, y + 1, x + 4, y - flap, INK, 0.8);
+    }
+    for (let i = 0; i < 7; i++) {
+      const y = at(14 + i * 1.6);
+      if (y < -20 || y > H + 10) continue;
+      const x = Math.round(((i * 83 + t * (0.12 + (i % 2) * 0.1)) % (W + 80)) - 40);
+      for (const [dx, dy, r] of [[-11, 2, 7], [0, -2, 10], [12, 2, 8]] as const) this.circle(x + dx, y + dy, r, "#fff4ee", 0.5);
+    }
+    if (level > 26) {
+      const a = clamp((level - 26) / 8, 0, 1);
+      for (let x = 0; x < W; x += 3) {
+        const y = 44 + Math.sin(x * 0.04 + t * 0.012) * 12 + Math.sin(x * 0.11) * 4;
+        this.rect(x, y, 3, 18, "#4dffb0", a * 0.14);
+        this.rect(x, y + 6, 3, 6, "#7be3ff", a * 0.18);
+      }
+      const k = s.t % 170;
+      if (k < 20 && !s.calm) {
+        const x = W - 20 - k * 6, y = 60 + k * 3;
+        this.line(x, y, x + 12, y - 6, "#ffffff", 1 - k / 20);
+      }
     }
   }
 
@@ -222,9 +255,10 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
 
   draw(): Frame {
     const s = this.sim;
-    const f = s.cam / (SH * 70);
+    const f = s.cam / (SH * SKY_LEVELS);
     this.SX = this.SY = 0;
     this.drawSky(f);
+    this.drawAloft();
     this.drawHills();
     this.SX = s.shake > 0 ? Math.round((s.rand() * 2 - 1) * s.shake) : 0;
     this.SY = s.shake > 0 ? Math.round((s.rand() * 2 - 1) * s.shake * 0.5) : 0;
@@ -237,11 +271,13 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
       this.band(s.hud.top + 64, 52, 0.45);
       this.textC("CAIRN", s.W / 2, s.hud.top + 70, "#fff2a0", 4);
       this.textC("STACKER", s.W / 2, s.hud.top + 94, "#ffffff", 2);
-      if ((s.t >> 5) & 1) {
-        const prompt = s.inputMode === "pointer" ? "CLICK OR SPACE TO STACK" : "TAP TO STACK";
-        this.textC(prompt, s.W / 2, s.hud.top + 154, "#ffffff");
-      }
-      this.textC(`BEST ${s.best}`, s.W / 2, s.hud.top + 168, "#c7d0e6");
+      const prompt = s.inputMode === "pointer" ? "CLICK TO STACK" : "TAP TO STACK";
+      this.bevelButton(
+        { x: Math.round(s.W / 2 - 54), y: s.hud.top + 148, w: 108, h: 16 },
+        prompt,
+        { shape: "chamfer", bg: "#245880", accent: "#fff2a0", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
+      );
+      this.textC(`BEST ${s.best}`, s.W / 2, s.hud.top + 170, "#c7d0e6");
       return this.snapshot();
     }
 
@@ -281,12 +317,17 @@ export class StackerRenderer<Img = unknown, Frame = unknown> extends PixelPainte
     this.textC(`BEST ${s.best}`, s.W / 2, scoreY + 20, s.newBest ? "#fff2a0" : "#c7d0e6");
     if (s.state === "over") {
       const oy = Math.round(s.H * 0.37);
-      this.band(oy - 8, 64, 0.6);
+      this.band(oy - 8, 70, 0.6);
       this.textC("TOPPLED", s.W / 2, oy, "#ef5a24", 3);
-      this.textC(s.score === 1 ? "1 STONE" : `${s.score} STONES`, s.W / 2, oy + 24, "#ffffff");
+      const countText = s.stones === 1 ? "1 STONE" : `${s.stones} STONES`;
+      this.textC(s.score === s.stones ? countText : `${countText} · ${s.score} PTS`, s.W / 2, oy + 24, "#ffffff");
       if (s.newBest) this.textC("NEW BEST!", s.W / 2, oy + 34, "#fff2a0");
-      if (s.stateT > 40 && (s.t >> 5) & 1) {
-        this.textC(s.inputMode === "pointer" ? "CLICK TO RETRY" : "TAP TO RETRY", s.W / 2, oy + 44, "#c7d0e6");
+      if (s.stateT > 40) {
+        this.bevelButton(
+          { x: Math.round(s.W / 2 - 44), y: oy + 42, w: 88, h: 15 },
+          s.inputMode === "pointer" ? "RETRY" : "TAP TO RETRY",
+          { shape: "chamfer", bg: "#863420", accent: "#ef5a24", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 5) & 1) === 1, depth: 3 },
+        );
       }
     }
     return this.snapshot();

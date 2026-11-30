@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import { CAVE_TILE, caveCellKey } from "./cave";
+import { CaveFlow } from "./cave-nav";
+import { CharacterRigs, FOE_RIG_SCALE } from "./character-rigs";
+import type { FoeKind } from "./models";
+import { LittleFireSim, SPIT_WINDUP, type Enemy } from "./sim";
+
+/** A daytime field with the hero by the fire and no wave running. */
+function field(): LittleFireSim {
+  const sim = new LittleFireSim({ width: 233, height: 320 });
+  sim.startGame("melee");
+  sim.enemies = [];
+  Object.assign(sim.hero, { x: 0, y: 60, attackCd: 1e6 });
+  return sim;
+}
+
+function foe(sim: LittleFireSim, kind: Enemy["kind"], dx: number, dy: number): Enemy {
+  const e = sim.spawnWaveEnemy(kind);
+  Object.assign(e, { x: sim.hero.x + dx, y: sim.hero.y + dy, speed: 0, attackCd: 0, hp: 999, maxHp: 999 });
+  return e;
+}
+
+describe("A Little Fire foes", () => {
+  it("gives every kind, above and below ground, glowing parts that read at night", () => {
+    const rigs = new CharacterRigs();
+    for (const kind of Object.keys(FOE_RIG_SCALE) as FoeKind[]) {
+      for (const cave of [false, true]) {
+        const tris = rigs.foeRig(kind, cave).kit.parts.flatMap(part => part.mesh.tris);
+        expect(tris.filter(tri => tri.emit).length, `${kind}${cave ? " (cave)" : ""}`).toBeGreaterThan(10);
+      }
+    }
+  });
+
+  it("winds up every melee strike, and the hero can step out of its reach", () => {
+    for (const dodge of [false, true]) {
+      const sim = field();
+      const imp = foe(sim, "imp", 10, 0);
+      const hp = sim.hero.hp;
+      for (let i = 0; i < 4 && !imp.windup; i++) sim.step();
+      expect(imp.windup).toBeGreaterThan(0);
+      expect(sim.hero.hp).toBe(hp);
+      if (dodge) sim.hero.x += 40;
+      for (let i = 0; i < 20; i++) sim.step();
+      expect(sim.hero.hp < hp).toBe(!dodge);
+    }
+  });
+
+  it("lobs a spitter's glob at the spot it marked, so moving off it dodges", () => {
+    for (const dodge of [false, true]) {
+      const sim = field();
+      const spitter = foe(sim, "spitter", 0, 80);
+      const hp = sim.hero.hp;
+      for (let i = 0; i < 4 && !spitter.aim; i++) sim.step();
+      expect(spitter.aim).toBeTruthy();
+      expect(spitter.windupMax).toBe(SPIT_WINDUP);
+      if (dodge) sim.hero.x += 40;
+      for (let i = 0; i < SPIT_WINDUP + 60; i++) sim.step();
+      expect(sim.foeShots).toHaveLength(0);
+      expect(sim.hero.hp < hp).toBe(!dodge);
+    }
+  });
+
+  it("lets a shaman ward its allies so they take half damage", () => {
+    const sim = field();
+    const brute = foe(sim, "brute", 60, 60);
+    const shaman = foe(sim, "shaman", 90, 60);
+    const hit = (e: Enemy) => {
+      const before = e.hp;
+      (sim as unknown as { damageEnemy(e: Enemy, d: number, kx: number, ky: number): void }).damageEnemy(e, 20, 0, 0);
+      return before - e.hp;
+    };
+    expect(hit(brute)).toBe(20);
+    (sim as unknown as { castWard(e: Enemy): void }).castWard(shaman);
+    expect(brute.warded).toBeGreaterThan(0);
+    expect(hit(brute)).toBe(10);
+  });
+
+  it("routes a crawler up a cliff that walkers must go round", () => {
+    // Two floor levels 18 apart, joined only by a ramp at the far east end.
+    const ramp = [0, 0, 0, 6, 12, 18];
+    const floor = new Map<number, { x: number; y: number; z: number }>();
+    for (let c = 0; c < 10; c++) {
+      for (let r = 0; r < 6; r++) {
+        floor.set(caveCellKey(c, r), { x: c * CAVE_TILE, y: r * CAVE_TILE, z: c === 9 ? ramp[r] : r < 3 ? 0 : 18 });
+      }
+    }
+    const open = () => true;
+    const walk = new CaveFlow(), climb = new CaveFlow(Infinity);
+    walk.build(floor, 2 * CAVE_TILE, 5 * CAVE_TILE, 64, open);
+    climb.build(floor, 2 * CAVE_TILE, 5 * CAVE_TILE, 64, open);
+    const start = caveCellKey(2, 0);
+    expect(climb.dist.get(start)).toBe(5);
+    expect(walk.dist.get(start)! > 10).toBe(true);
+  });
+});

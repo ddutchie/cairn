@@ -14,7 +14,7 @@
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp, lerpHex } from "../pixel/kinds";
 import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel/painter";
-import { BAYER, BIOMES, hash2 } from "../pixel/terrain";
+import { BAYER, BIOMES, hash2, rgb } from "../pixel/terrain";
 import { ANGLER_MODEL, TACKLE_MODEL, fishModel } from "./models";
 import { MATCH, SPECIES, TANK_MAX, lakeInside, type AnglerSim, type FishSpec, type Rect, type Swimmer } from "./sim";
 import { fishPixels } from "./sprites";
@@ -36,11 +36,8 @@ interface Weed {
 }
 
 const TANK_WATER = "#1d5f8e";
-
-function hexBytes(h: string): [number, number, number] {
-  const n = parseInt(h.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
+/** Pond shadows are drawn larger than the fish, so size can be judged before casting. */
+const SHADOW_SCALE = 1.4;
 
 /** A little RGBA canvas for baking scenery. */
 class Bake {
@@ -52,7 +49,7 @@ class Bake {
     x |= 0;
     y |= 0;
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
-    const [r, g, b] = hexBytes(c);
+    const [r, g, b] = rgb(c);
     const o = (y * this.w + x) * 4;
     const k = a / 255, inv = 1 - k;
     this.px[o] = Math.round(r * k + this.px[o] * inv);
@@ -99,6 +96,12 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   private rays: Img | null = null;
   private pondBg: Img | null = null;
   private weeds: Weed[] = [];
+  private backWeedImgs: Img[] = [];
+  private backWeedY = 0;
+  private frontLeftImgs: Img[] = [];
+  private frontRightImgs: Img[] = [];
+  private frontRightX = 0;
+  private frontWeedY = 0;
   private bakedFor = "";
   private pondFor = "";
 
@@ -233,6 +236,48 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     for (const [x, segs] of [[6, 22], [W - 9, 18]] as const) {
       this.weeds.push({ x, segs, phase: x * 0.1, c: "#1f5a3a", leaf: "#2f7a4a", front: true });
     }
+
+    // Bake a 16-frame sway cycle for the weeds so drawTank needs only 3 image draws instead of ~160 rects.
+    const WEED_FRAMES = 16;
+    const maxBackSegs = Math.max(1, ...this.weeds.filter((w) => !w.front).map((w) => w.segs));
+    const backH = maxBackSegs * 3 + 4;
+    this.backWeedY = s.sandY + 2 - backH;
+    this.backWeedImgs = [];
+    const frontStripW = 24;
+    const frontH = 22 * 4 + 4;
+    this.frontWeedY = s.H - frontH;
+    this.frontRightX = W - frontStripW;
+    this.frontLeftImgs = [];
+    this.frontRightImgs = [];
+    for (let f = 0; f < WEED_FRAMES; f++) {
+      const ang = (f / WEED_FRAMES) * Math.PI * 2;
+      const bw = new Bake(W, backH);
+      const fl = new Bake(frontStripW, frontH);
+      const fr = new Bake(frontStripW, frontH);
+      for (const w of this.weeds) {
+        if (!w.front) {
+          for (let i = 0; i < w.segs; i++) {
+            const sway = Math.sin(ang + w.phase + i * 0.4) * i * 0.32;
+            const x = Math.round(w.x + sway), y = s.sandY + 2 - i * 3 - this.backWeedY;
+            bw.rect(x, y - 3, 2, 4, w.c);
+            if (i % 3 === 2) bw.rect(x + (i % 2 ? 2 : -2), y - 2, 2, 2, w.leaf);
+          }
+        } else {
+          const isLeft = w.x < W / 2;
+          const b = isLeft ? fl : fr;
+          const ox = isLeft ? 0 : this.frontRightX;
+          for (let i = 0; i < w.segs; i++) {
+            const sway = Math.sin(ang * (0.025 / 0.03) + w.phase + i * 0.4) * i * 0.45;
+            const x = Math.round(w.x + sway) - ox, y = s.H - i * 4 - this.frontWeedY;
+            b.rect(x, y - 4, 3, 5, w.c);
+            if (i % 3 === 2) b.rect(x + (i % 2 ? 3 : -2), y - 2, 2, 2, w.leaf);
+          }
+        }
+      }
+      this.backWeedImgs.push(this.makeImage(W, backH, bw.px));
+      this.frontLeftImgs.push(this.makeImage(frontStripW, frontH, fl.px));
+      this.frontRightImgs.push(this.makeImage(frontStripW, frontH, fr.px));
+    }
   }
 
   /** The pond from above: banks in the project's biome, the water darkening with depth, the dock. */
@@ -264,18 +309,21 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         p.put(x, y, v < 0.015 ? B.water[4] : B.water[3 - Math.floor(depth * 4)] ?? B.water[0]);
       }
     }
-    // Lily pads (or ice floes, or rocks) floating near the banks.
+    // Lily pads (or ice floes, or rocks): exact CoverSpot hotspots first so players can cast to them
     const floaty = biome === "tundra" ? ["#e6f2ff", "#b8c8dc"] : biome === "volcano" ? ["#3a3436", "#231e20"] : ["#5cb83a", "#3f8f2e"];
-    for (let i = 0; i < 9; i++) {
-      const a = hash2(i, 1, seed) * Math.PI * 2;
-      const r = 0.68 + hash2(i, 2, seed) * 0.18;
-      const x = l.cx + Math.cos(a) * l.rx * r * 0.9, y = l.cy + Math.sin(a) * l.ry * r * 0.9;
-      if (Math.abs(x - s.angler.x) < 16 && y > l.cy) continue;
-      const rad = 2.5 + hash2(i, 3, seed) * 2;
+    const drawPad = (x: number, y: number, rad: number, blossom: boolean) => {
       p.blob(x + 1, y + 1, rad, rad * 0.8, "#06122a", "#06122a", 70);
       p.blob(x, y, rad, rad * 0.8, floaty[0], floaty[1]);
       if (biome !== "volcano" && biome !== "tundra") p.put(x + 1, y, B.water[2]);
-      if (i % 3 === 0 && biome === "tropic") p.put(x - 1, y - 1, "#f4a8c8");
+      if (blossom) p.put(x - 1, y - 1, biome === "tropic" ? "#f4a8c8" : "#fff2a0");
+    };
+    s.coverSpots.forEach((c, i) => drawPad(c.x, c.y, c.r, i % 2 === 0));
+    for (let i = 0; i < 4; i++) {
+      const a = hash2(i, 1, seed) * Math.PI * 2;
+      const r = 0.72 + hash2(i, 2, seed) * 0.14;
+      const x = l.cx + Math.cos(a) * l.rx * r * 0.9, y = l.cy + Math.sin(a) * l.ry * r * 0.9;
+      if (Math.abs(x - s.angler.x) < 16 && y > l.cy) continue;
+      drawPad(x, y, 2 + hash2(i, 3, seed) * 1.5, false);
     }
     // Trees (and rocks) on the banks, lit from the top-left with shadows down-right.
     // Denser further from the water, so the pond sits in a clearing.
@@ -316,12 +364,8 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     return this.snapshot();
   }
 
-  private button(r: Rect, label: string, fg: string, bg: string, on = true): void {
-    this.rect(r.x, r.y + 1, r.w, r.h, INK, 0.6);
-    this.rect(r.x, r.y, r.w, r.h, on ? bg : "#2a3048");
-    this.rect(r.x + 1, r.y + 1, r.w - 2, 1, "#ffffff", 0.25);
-    this.strokeRect(r.x, r.y, r.w, r.h, on ? fg : "#4a5068");
-    this.textC(label, r.x + r.w / 2, r.y + Math.round((r.h - 5) / 2), on ? fg : "#7a8098");
+  private button(r: Rect, label: string, fg: string, bg: string, on = true, shape: "chamfer" | "pill" = "chamfer", keyBadge: string | null = null): void {
+    this.bevelButton(r, label, { shape, bg, accent: fg, fg, keyBadge, disabled: !on, depth: shape === "pill" ? 2 : 3 });
   }
 
   // ── The tank ────────────────────────────────────────────────────────────
@@ -426,21 +470,23 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (s.selected && !s.selected.leaving) this.drawInfo(s.selected.spec);
 
     const pulse = s.calm ? 0 : Math.round(Math.sin(t * 0.1));
-    this.button({ ...s.goBtn, y: s.goBtn.y + pulse }, "GO FISH", "#fff2a0", "#2a6fa8");
-    if (s.inputMode === "pointer") this.textC("SPACE TO FISH  ARROWS PICK A FISH", f.bottom.cx, s.goBtn.y - 9, "#8b98bc", 1, null);
+    this.button({ ...s.goBtn, y: s.goBtn.y + pulse }, "GO FISH", "#fff2a0", "#2b78b8", true, "chamfer", s.inputMode === "pointer" ? "SPC" : null);
+    if (s.inputMode === "pointer") {
+      this.rect(f.bottom.cx - 70, s.goBtn.y - 12, 140, 10, INK, 0.7);
+      this.textC("SPACE TO FISH  ARROWS PICK A FISH", f.bottom.cx, s.goBtn.y - 9, "#e6eefc", 1, null);
+    }
   }
 
   private drawWeeds(front: boolean): void {
-    const s = this.sim, t = s.t;
-    for (const w of this.weeds) {
-      if (w.front !== front) continue;
-      const thick = front ? 3 : 2;
-      for (let i = 0; i < w.segs; i++) {
-        const sway = s.calm ? 0 : Math.sin(t * (front ? 0.025 : 0.03) + w.phase + i * 0.4) * i * (front ? 0.45 : 0.32);
-        const x = Math.round(w.x + sway), y = (front ? s.H : s.sandY + 2) - i * (front ? 4 : 3);
-        this.rect(x, y - (front ? 4 : 3), thick, front ? 5 : 4, w.c);
-        if (i % 3 === 2) this.rect(x + (i % 2 ? thick : -2), y - 2, 2, 2, w.leaf);
-      }
+    const s = this.sim;
+    const idx = s.calm ? 0 : Math.floor((((s.t * 0.03) % (Math.PI * 2)) / (Math.PI * 2)) * 16) & 15;
+    if (!front) {
+      const img = this.backWeedImgs[idx];
+      if (img) this.image(img, 0, this.backWeedY);
+    } else {
+      const fl = this.frontLeftImgs[idx], fr = this.frontRightImgs[idx];
+      if (fl) this.image(fl, 0, this.frontWeedY);
+      if (fr) this.image(fr, this.frontRightX, this.frontWeedY);
     }
   }
 
@@ -450,14 +496,13 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const fr = hudFrame(s.hud, s.W, s.H);
     const w = Math.min(200, fr.content.rx - fr.content.lx - 8);
     const x = Math.round(fr.content.cx - w / 2), y = s.letGoBtn.y - 28;
-    this.rect(x, y, w, 44, INK, 0.82);
-    this.strokeRect(x, y, w, 44, f.accent);
+    this.bevelPanel({ x, y, w, h: 44 }, { bg: "#11192d", border: f.accent, accentBar: f.accent });
     const chars = Math.floor((w - 8) / 4);
     this.text(PixelPainter.clip(f.title, chars), x + 4, y + 4, "#ffffff");
     const what = `${SPECIES[f.species].name} · ${f.kg} KG · ${f.pts} PTS`;
     this.text(PixelPainter.clip(what, chars), x + 4, y + 12, "#c7e4ff");
     this.text(PixelPainter.clip(`${f.kind === "task" ? "TASK" : "NOTE"} IN ${f.project}`, chars), x + 4, y + 20, f.accent);
-    this.button(s.letGoBtn, s.inputMode === "pointer" ? "LET GO (R)" : "LET GO", "#ffd0c0", "#7a3a3a");
+    this.button(s.letGoBtn, "LET GO", "#ffd0c0", "#923c3c", true, "chamfer", s.inputMode === "pointer" ? "R" : null);
   }
 
   // ── The pond ────────────────────────────────────────────────────────────
@@ -465,7 +510,12 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   /** A fish under the water: its shadow, darker the nearer the surface. */
   private underwater(f: FishSpec, x: number, y: number, a: number, depth: number, fade = 1): void {
     const alpha = clamp(0.62 - depth * 0.3, 0.12, 0.62) * fade;
-    this.shadow(this.fishAtlas(f), x, y, a, 0, 0, alpha, 1);
+    this.shadow(this.fishAtlas(f), x, y, a, 0, 0, alpha, SHADOW_SCALE);
+    // An overdue task's fish shows a red eye glint, so it can be picked out before casting.
+    if (f.overdue && fade > 0.5 && (this.sim.t >> 4) % 4 === 0) {
+      const head = (f.size * SHADOW_SCALE) / 2 - 2;
+      this.rect(Math.round(x + Math.cos(a) * head), Math.round(y + Math.sin(a) * head), 2, 2, "#ff5e5e");
+    }
   }
 
   /** A line with a little sag toward the viewer (down the screen), slack lines sagging more. */
@@ -555,11 +605,12 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     // HUD.
     if (s.state !== "catch") {
       this.rect(0, 0, W, f.top.y + 13, INK, 0.45);
-      this.button(s.tankBtn, "TANK", "#c7e4ff", "#1d3a5a");
+      this.button(s.tankBtn, "TANK", "#c7e4ff", "#2a527a", true, "pill");
       if (s.state !== "fight") {
-        this.button(s.spotBtn, "SPOT >", "#c7e4ff", "#1d3a5a");
-        const name = PixelPainter.clip(s.spotProject.name, Math.max(4, Math.floor((s.spotBtn.x - s.tankBtn.x - s.tankBtn.w - 8) / 4)));
-        this.textC(name, Math.round((s.tankBtn.x + s.tankBtn.w + s.spotBtn.x) / 2), f.top.y + 3, s.spotProject.accent);
+        this.button(s.prevSpotBtn, "<", "#c7e4ff", "#2a527a", true, "pill");
+        this.button(s.spotBtn, ">", "#c7e4ff", "#2a527a", true, "pill");
+        const name = PixelPainter.clip(s.spotProject.name, Math.max(4, Math.floor((s.prevSpotBtn.x - s.tankBtn.x - s.tankBtn.w - 8) / 4)));
+        this.textC(name, Math.round((s.tankBtn.x + s.tankBtn.w + s.prevSpotBtn.x) / 2), f.top.y + 3, s.spotProject.accent);
       }
       let hint = "";
       if (s.state === "aim") hint = s.inputMode === "pointer" ? "CLICK THE WATER (OR SPACE) TO CAST" : "TAP THE WATER TO CAST";
@@ -570,9 +621,8 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
         this.textC(hint, f.content.cx, hy, "#ffffff", 1, null);
       }
       if (s.state !== "fight" && !s.spotHasFish) {
-        // Another pond with fish: go there. None anywhere: the only way to get fish back is to let one go.
-        const text = s.pool.length ? "FISHED OUT HERE. TRY ANOTHER SPOT" : s.tank.length ? "ALL FISHED OUT. LET ONE GO IN THE TANK" : "ALL FISHED OUT";
-        this.textC(text, f.content.cx, l.cy, "#fff2a0");
+        const text = s.pool.length ? "WILD WATERS · TRY OTHER SPOTS" : "WILD WATERS (ALL TASKS CAUGHT)";
+        this.textC(text, f.content.cx, f.top.y + 15, "#a8f4e8", 1, null);
       }
     }
     if (s.msg) {
@@ -665,9 +715,7 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
       return;
     }
     this.rect(0, 0, s.W, s.H, INK, 0.45);
-    this.rect(c.x, c.y + 2, c.w, c.h, INK, 0.6);
-    this.rect(c.x, c.y, c.w, c.h, "#10182c");
-    this.strokeRect(c.x, c.y, c.w, c.h, fish.accent);
+    this.bevelPanel(c, { bg: "#10182c", border: fish.accent, accentBar: fish.accent });
     this.textC("NEW CATCH!", ex, c.y + 5, "#fff2a0");
     // The fish turns slowly on a pool of light.
     this.circle(Math.round(ex), ey + 8, 16, fish.accent, 0.18);
@@ -694,8 +742,8 @@ export class AnglerRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.textC(PixelPainter.clip(fish.project, chars), ex, c.y + 96, "#8b98bc", 1, null);
     this.textC(`+${fish.pts} PTS IN THE TANK`, ex, c.y + 104, "#fff2a0", 1, null);
     const full = s.tankFull;
-    this.button(s.keepBtn, full ? "TANK FULL" : "KEEP", "#d8ffd0", "#2f6a3a", !full);
-    this.button(s.releaseBtn, "LET GO", "#ffd0c0", "#7a3a3a");
+    this.button(s.keepBtn, full ? "TANK FULL" : "KEEP", "#d8ffd0", "#2f7c46", !full, "chamfer");
+    this.button(s.releaseBtn, "LET GO", "#ffd0c0", "#923c3c", true, "chamfer");
     if (s.inputMode === "pointer") {
       const r = s.catchChoice === 0 ? s.keepBtn : s.releaseBtn;
       this.strokeRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, "#fff2a0", 0.5 + 0.5 * Math.sin(t * 0.2));

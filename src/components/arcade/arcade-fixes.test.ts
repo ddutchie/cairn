@@ -114,7 +114,7 @@ describe("arcade PR review fixes", () => {
     for (let r = 0; r < 7; r++) {
       for (let c = 0; c < cols; c++) {
         if (r === 0 && c < 12) continue;
-        bricks.push({ x: bx0 + c * 28, y: 62 + r * 12, kind: "card", label: `B${r}-${c}`, ph: 0 });
+        bricks.push({ x: bx0 + c * 28, y: 62 + r * 12, kind: "card", label: `B${r}-${c}`, ph: 0, hp: 1 });
       }
     }
     expect(bricks).toHaveLength(100);

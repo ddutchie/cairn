@@ -1,0 +1,219 @@
+/**
+ * GPU-instanced interactive meadow grass & riverbank reeds: per-vertex local
+ * blade, per-instance world tuft, wind gusts + WakeField parting in the VS.
+ */
+
+// Single-draw-call GPU-instanced interactive meadow grass & riverbank reeds.
+// Per-vertex local blade (aLocal.xyz, aTip), per-instance world tuft (aInstPos.xyz, aInstPrm = scale, yaw, kind).
+// Animated directly in VS by traveling wind waves + live WakeField movement map (uWakePos/uWakeVel).
+export const GRASS_VS = `#version 300 es
+in vec3 aLocal;
+in float aTip;
+in vec3 aInstPos;
+in vec3 aInstPrm;
+uniform vec3 uEye;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform float uFocal;
+uniform float uHw;
+uniform float uHh;
+uniform float uNear;
+uniform float uFar;
+uniform float uTime;
+uniform float uWind;
+uniform vec4 uWakePos[12];
+uniform vec2 uWakeVel[12];
+uniform int uWakeCount;
+out vec3 vWorldPos;
+out vec3 vNrm;
+out vec3 vBase;
+void main() {
+  float sc = aInstPrm.x;
+  float yaw = aInstPrm.y;
+  float kind = aInstPrm.z;
+  float c = cos(yaw), s = sin(yaw);
+  // Reeds (kind > 0.5) grow taller and slimmer.
+  vec3 loc = aLocal * vec3(kind > 0.5 ? 0.72 : 1.0, kind > 0.5 ? 0.72 : 1.0, kind > 0.5 ? 1.45 : 1.0) * sc;
+  vec3 wp = aInstPos + vec3(loc.x * c - loc.y * s, loc.x * s + loc.y * c, loc.z);
+
+  float bend = aTip * aTip;
+  if (bend > 0.001) {
+    // Traveling wind gust wave across the meadow.
+    float gust = 0.65 + 0.35 * sin(uTime * 1.9 + aInstPos.x * 0.045 + aInstPos.y * 0.032);
+    float flt = sin(uTime * 3.4 + aInstPos.x * 0.11 - aInstPos.y * 0.09) * 0.35;
+    vec2 sway = vec2(uWind * (gust + flt), uWind * 0.42 * (gust - flt * 0.5));
+    float dz = 0.0;
+    // Live movement-map interaction: radial parting + directional push + underfoot flatten.
+    for (int w = 0; w < 12; w++) {
+      if (w >= uWakeCount) break;
+      vec4 wk = uWakePos[w];
+      vec2 d = aInstPos.xy - wk.xy;
+      float r = wk.z;
+      float d2 = dot(d, d);
+      if (d2 >= r * r) continue;
+      float dist = sqrt(d2);
+      float u = 1.0 - dist / max(r, 1.0);
+      float f = u * u * wk.w;
+      vec2 dir = dist > 0.1 ? d / dist : vec2(1.0, 0.0);
+      sway += (dir * 6.8 + uWakeVel[w] * 1.6) * f;
+      if (dist < 11.0) dz -= (1.0 - dist / 11.0) * 4.2 * wk.w;
+    }
+    sway = clamp(sway, vec2(-9.5), vec2(9.5));
+    wp.x += sway.x * bend;
+    wp.y += sway.y * bend;
+    wp.z = max(aInstPos.z + 0.25, wp.z + clamp(dz, -5.0, 0.0) * bend);
+  }
+
+  // Soft upward-biased grass normal (tilts gently with blade lean for crisp highlights & AO).
+  vec3 n = normalize(vec3((wp.x - aInstPos.x) * 0.14, (wp.y - aInstPos.y) * 0.14, 1.0));
+  if (dot(n, uEye - wp) < 0.0) n = -n;
+  vWorldPos = wp;
+  vNrm = n;
+  // Subtle seeded colour variety per tuft + darker root to bright sunlit tip.
+  float tint = 0.88 + 0.24 * fract(sin(dot(aInstPos.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  vec3 rootCol = kind > 0.5 ? vec3(62.0, 82.0, 40.0) : vec3(68.0, 92.0, 44.0);
+  vec3 tipCol  = kind > 0.5 ? vec3(138.0, 146.0, 74.0) : vec3(134.0, 168.0, 78.0);
+  vBase = mix(rootCol, tipCol, aTip) * tint;
+
+  vec3 d = wp - uEye;
+  float z = dot(d, uFwd);
+  float cx = dot(d, uRight) * uFocal / uHw;
+  float cy = dot(d, uUp) * uFocal / uHh;
+  float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
+  gl_Position = vec4(cx, cy, cz, z);
+}
+`;
+
+export const GRASS_FS = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+in vec3 vNrm;
+in vec3 vBase;
+uniform vec3 uEye;
+uniform vec3 uFwd;
+uniform vec3 uAmbient;
+uniform vec3 uGround;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform float uHasFill;
+uniform vec3 uFillDir;
+uniform vec3 uFillCol;
+uniform vec3 uPtPos[16];
+uniform vec3 uPtCol[16];
+uniform vec3 uPtPrm[16];
+uniform int uPtCount;
+uniform float uFogStart;
+uniform float uFogEnd;
+uniform vec3 uFogCol;
+uniform float uMaxCh;
+uniform sampler2D uGrade;
+uniform float uHasGrade;
+uniform float uGradeMax;
+uniform float uGradeSat;
+uniform float uDebugView;
+uniform float uHasShadow;
+uniform mat4 uLightVP;
+uniform sampler2D uShadowMap;
+uniform float uHasPtShadow;
+uniform float uPtShadowRange;
+uniform sampler2D uPtShadowMap;
+layout(location = 0) out vec4 oCol;
+layout(location = 1) out vec4 oGlow;
+layout(location = 2) out vec4 oNorm;
+
+float unpackDepth(vec2 rg) {
+  return rg.r + rg.g * (1.0 / 255.0);
+}
+
+float sampleShadow(vec3 wp, vec3 n) {
+  if (uHasShadow < 0.5) return 1.0;
+  vec4 lp = uLightVP * vec4(wp + n * 1.15, 1.0);
+  vec3 p = lp.xyz * 0.5 + 0.5;
+  if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
+  float d = unpackDepth(texture(uShadowMap, p.xy).rg);
+  float vis = (p.z - 0.004 <= d) ? 1.0 : 0.0;
+  float edge = smoothstep(0.01, 0.10, min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y)));
+  return mix(1.0, vis, edge);
+}
+
+float samplePtShadow(vec3 wp, vec3 n) {
+  if (uHasPtShadow < 0.5) return 1.0;
+  vec3 v = (wp + n * 1.1) - uPtPos[0];
+  float dist = length(v);
+  if (dist < 14.5 || dist >= uPtShadowRange) return 1.0;
+  float ax = abs(v.x), ay = abs(v.y);
+  vec2 tile;
+  float uCoord, vCoord;
+  if (ax >= ay) {
+    if (v.x >= 0.0) { tile = vec2(0.0, 0.0); uCoord = v.y / ax; vCoord = v.z / ax; }
+    else            { tile = vec2(0.5, 0.0); uCoord = -v.y / ax; vCoord = v.z / ax; }
+  } else {
+    if (v.y >= 0.0) { tile = vec2(0.0, 0.5); uCoord = -v.x / ay; vCoord = v.z / ay; }
+    else            { tile = vec2(0.5, 0.5); uCoord = v.x / ay; vCoord = v.z / ay; }
+  }
+  if (abs(vCoord) >= 0.98) return 1.0;
+  vec2 localUv = clamp(vec2(uCoord, vCoord) * 0.5 + 0.5, 0.015, 0.985);
+  float cur = dist / uPtShadowRange;
+  float d = unpackDepth(texture(uPtShadowMap, tile + localUv * 0.5).rg);
+  float vis = (cur - 0.014 <= d) ? 1.0 : 0.0;
+  return mix(1.0, vis, 1.0 - smoothstep(0.84, 1.0, cur));
+}
+
+void main() {
+  vec3 n = normalize(vNrm);
+  float sd = dot(n, uSunDir);
+  float shadowVis = sd > 0.0 ? sampleShadow(vWorldPos, n) : 1.0;
+  float sunVis = mix(0.42, 1.0, shadowVis);
+  float sunF = max(sd, 0.0) * sunVis;
+  float dbgPtRaw = 1.0;
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 16; i++) {
+    if (i >= uPtCount) break;
+    vec3 l = uPtPos[i] - vWorldPos;
+    float d2 = dot(l, l);
+    if (d2 >= uPtPrm[i].z) continue;
+    float d = sqrt(d2);
+    float u = 1.0 - d * uPtPrm[i].y;
+    float atten = uPtPrm[i].x * u * sqrt(u);
+    if (atten <= 0.001) continue;
+    float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
+    float ptRaw = i == 0 ? samplePtShadow(vWorldPos, n) : 1.0;
+    float ptVis = i == 0 ? mix(0.22, 1.0, ptRaw) : 1.0;
+    if (i == 0) dbgPtRaw = ptRaw;
+    acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd) * ptVis);
+  }
+  float h = n.z * 0.5 + 0.5;
+  vec3 amb = mix(uGround, uAmbient, h);
+  vec3 fill = uHasFill > 0.5 ? uFillCol * max(dot(n, uFillDir), 0.0) : vec3(0.0);
+  vec3 light = amb + uSunCol * sunF + fill + acc;
+
+  if (uDebugView > 8.5) {
+    oCol = vec4(vec3(shadowVis * dbgPtRaw), 1.0);
+    oGlow = vec4(0.0);
+    oNorm = vec4(n * 0.5 + 0.5, 0.12);
+    return;
+  }
+
+  vec3 rawLit = vBase * light;
+  vec3 lit = min(rawLit, vec3(uMaxCh));
+  float pixZ = dot(vWorldPos - uEye, uFwd);
+  float fog = clamp((pixZ - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.85);
+  vec3 fogged = lit + (uFogCol - lit) * fog;
+  oGlow = vec4(0.0, 0.0, 0.0, 1.0);
+  oNorm = vec4(n * 0.5 + 0.5, 0.12);
+
+  vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);
+  if (uHasGrade > 0.5) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
+    vec3 g = vec3(
+      texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
+      texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
+      texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
+    oCol = vec4(g, 1.0);
+  } else {
+    oCol = vec4(c * (1.0 / 255.0), 1.0);
+  }
+}
+`;

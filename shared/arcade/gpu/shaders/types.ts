@@ -1,0 +1,112 @@
+/**
+ * Shared WebGL2 port types: camera/rig/post/spot uniforms, geometry
+ * attributes, and the PortRenderer surface (implemented in renderer.ts).
+ */
+
+import type { AcousticProbe } from "../../pixel/acoustics";
+
+export interface CamUniforms {
+  eye: [number, number, number];
+  right: [number, number, number];
+  up: [number, number, number];
+  fwd: [number, number, number];
+  focal: number; hw: number; hh: number; near: number; far: number;
+}
+
+/** Rig uniforms without fog (fog is per-frame global state). */
+export interface RigUniforms {
+  ambient: [number, number, number];
+  ground: [number, number, number];
+  sunDir: [number, number, number];
+  sunCol: [number, number, number];
+  hasFill: number;
+  fillDir: [number, number, number];
+  fillCol: [number, number, number];
+  /** Up to 16: pos, colour, (intensity, 1/range, range²). */
+  pts: Array<{ pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number] }>;
+}
+
+/** Post-processing uniforms for the unified WebGL2 composite pass. */
+export interface PortPostUniforms {
+  bloom: number;
+  vignette: number;
+  grain: number;
+  seed: number;
+  /** Isolated pipeline pass to show instead of the final composite (0 = final). */
+  debug?: number;
+  /** Quality tier: 0 = low (direct+shadows+bloom), 1 = balanced (+GTAO+SSR), 2 = high (+SSGI+volumetric+dense grass). */
+  quality?: number;
+}
+
+/** Optional 3D volumetric spotlight cone (e.g. Tideglass rotating lighthouse beam). */
+export interface PortSpotUniforms {
+  pos: [number, number, number];
+  dir: [number, number, number];
+  cosHalf: number;
+  range: number;
+  col: [number, number, number];
+}
+
+/** Attributes the port vertex shader consumes (flat except aPos). */
+export interface PortAttribs {
+  pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array;
+  preA: Float32Array; preB: Float32Array;
+  mist: Float32Array; flags: Float32Array; emit: Float32Array;
+}
+
+/** Sky pass inputs (from the recorded clearSky call + grade state). */
+export interface PortSkyUniforms {
+  top: [number, number, number];
+  hor: [number, number, number];
+  horFrac: number;
+  dither: number;
+}
+
+export interface PortBillboard {
+  x: number; y: number; z: number;
+  rx: number; ry: number;
+  r: number; g: number; b: number; a: number;
+  glow: number;
+}
+
+export interface PortMistUniforms {
+  amount: number;
+  top: number;
+  depth: number;
+  col: [number, number, number];
+  clearings?: ReadonlyArray<{ x: number; y: number; r: number; strength: number; vx?: number; vy?: number }>;
+}
+
+export interface PortRenderer {
+  clear(alpha?: number): void;
+  setSize(w: number, h: number): void;
+  setCam(cam: CamUniforms): void;
+  setRig(rig: RigUniforms | null): void;
+  setFog(start: number, end: number, col: [number, number, number]): void;
+  setMist?(mist: PortMistUniforms | null): void;
+  setSpot?(spot: PortSpotUniforms | null): void;
+  setGrade(lut: Uint8Array | null, sat: number): void;
+  setTime?(sec: number): void;
+  upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
+  /** Reset streaming group counts at frame start without releasing buffers. */
+  resetStream(): void;
+  /** Reset resident static VBO groups when a new terrain chunk version is uploaded. */
+  resetStatic?(): void;
+  drawStatic(): void;
+  drawStream(): void;
+  drawSky(sky: PortSkyUniforms): void;
+  /** Draw GPU-instanced interactive grass tufts in 1 draw call (uploaded only when `version` changes). */
+  drawGrass?(data: Float32Array, count: number, version: number, wind: number): void;
+  /** Draw Z-buffered 3D camera-facing billboards (fireflies, ground fog wisps) into the scene FBO. */
+  drawBillboards?(items: readonly PortBillboard[]): void;
+  /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */
+  present?(post: PortPostUniforms | null, acoustics?: AcousticProbe, onAcoustics?: (probe: AcousticProbe, samples: Uint8Array) => void): void;
+  /** Isolated pipeline pass for the tri programs (shadow-on-world reads it). */
+  setDebugView(v: number): void;
+  /** Whether the last static/stream draws ran real shadow maps. */
+  shadowsActive(): boolean;
+  /** Exact GL draw calls issued during the current/last frame. */
+  drawCalls(): number;
+  /** Hardware GPU frame time in ms (via EXT_disjoint_timer_query_webgl2), or null if unsupported. */
+  gpuMs(): number | null;
+}

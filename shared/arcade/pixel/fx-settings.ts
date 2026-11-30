@@ -1,0 +1,92 @@
+/**
+ * Player-facing visual effect switches for the 3D arcade games (vignette,
+ * bloom, film grain, weather). Hosts load the saved choice at start-up and
+ * call `setArcadeFx`; renderers read `arcadeFx()` each frame, so a change
+ * applies at once without restarting a run. Pure TypeScript, no storage:
+ * desktop keeps it in `storage`, mobile in its meta table.
+ */
+
+export type VignetteLevel = "off" | "soft" | "strong";
+export type QualityTier = "low" | "balanced" | "high";
+/** WebGL2 3D supersample factor (0 = native pixels, 2/4 = sharper low-poly). */
+export type CrispLevel = 0 | 2 | 4;
+
+export interface ArcadeFx {
+  vignette: VignetteLevel;
+  bloom: boolean;
+  grain: boolean;
+  weather: boolean;
+  /** WebGL2 3D supersample factor (0 = native pixels, 2/4 = sharper low-poly). */
+  crisp: CrispLevel;
+  /** GPU post-processing quality preset (low = direct+shadows+bloom, balanced = +GTAO+SSR, high = +SSGI+volumetric+dense grass). */
+  quality: QualityTier;
+  /** Show live FPS and frame-time overlay pill. */
+  showFps: boolean;
+  /** Pixel-style GPU profiler HUD (frame graph, calls, verts, memory). */
+  profHud: boolean;
+  /** Isolated GPU pipeline pass shown instead of the final composite (debug). */
+  debug3d: Debug3dView;
+  /** Experimental early reflections from the G-buffer. */
+  acoustics: boolean;
+  /** Effects volume (hits, steps, cues). */
+  sfxVolume: VolumeLevel;
+  /** Background volume (fire, wind, water, night and cave beds). */
+  ambienceVolume: VolumeLevel;
+}
+
+/** Bus volume steps: off, low, medium, full. */
+export type VolumeLevel = 0 | 0.35 | 0.7 | 1;
+export const VOLUME_LEVELS: readonly [VolumeLevel, string][] = [[0, "Off"], [0.35, "Low"], [0.7, "Medium"], [1, "Full"]];
+const isVolume = (v: unknown): v is VolumeLevel => VOLUME_LEVELS.some(([level]) => level === v);
+
+/** GPU composite debug views: final image plus G-buffer and screen-space passes. */
+export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics"] as const;
+export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
+export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
+
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", showFps: false, debug3d: "off", profHud: false, acoustics: false, sfxVolume: 1, ambienceVolume: 1 };
+
+let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
+
+export function arcadeFx(): ArcadeFx {
+  return current;
+}
+
+export function setArcadeFx(fx: Partial<ArcadeFx>): ArcadeFx {
+  current = { ...current, ...fx };
+  return current;
+}
+
+/** Parse a saved value (JSON from either host), falling back field by field to the defaults. */
+export function parseArcadeFx(raw: unknown): ArcadeFx {
+  let v: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      v = JSON.parse(raw);
+    } catch {
+      v = null;
+    }
+  }
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const vig = o.vignette;
+  return {
+    vignette: vig === "off" || vig === "soft" || vig === "strong" ? vig : DEFAULT_ARCADE_FX.vignette,
+    bloom: typeof o.bloom === "boolean" ? o.bloom : DEFAULT_ARCADE_FX.bloom,
+    grain: typeof o.grain === "boolean" ? o.grain : DEFAULT_ARCADE_FX.grain,
+    weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
+    crisp: o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : DEFAULT_ARCADE_FX.crisp,
+    quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : DEFAULT_ARCADE_FX.quality,
+    showFps: typeof o.showFps === "boolean" ? o.showFps : DEFAULT_ARCADE_FX.showFps,
+    acoustics: o.acoustics === true,
+    profHud: typeof o.profHud === "boolean" ? o.profHud : DEFAULT_ARCADE_FX.profHud,
+    sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : DEFAULT_ARCADE_FX.sfxVolume,
+    ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : DEFAULT_ARCADE_FX.ambienceVolume,
+    debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : DEFAULT_ARCADE_FX.debug3d,
+  };
+}
+
+/** A game's tuned vignette strength scaled by the player's level (soft is under half). */
+export function vignetteFor(base: number): number {
+  const v = current.vignette;
+  return v === "off" ? 0 : v === "soft" ? base * 0.45 : base;
+}

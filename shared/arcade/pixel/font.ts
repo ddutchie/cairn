@@ -27,11 +27,18 @@ export const FONT: Record<string, string> = {
 export const CHARSET = Object.keys(FONT);
 const INDEX = new Map(CHARSET.map((c, i) => [c, i]));
 
+const GLYPH_CACHE = new Map<string, number[]>();
+
 /** Atlas cell index for each character of `s` (upper-casing unless lone `x` / `xN`). */
 export function glyphIndices(s: string): number[] {
+  let cached = GLYPH_CACHE.get(s);
+  if (cached) return cached;
   const unknown = INDEX.get("?") ?? 0;
   const normalized = s === "x" || /^x\d/.test(s) ? s : s.toUpperCase();
-  return [...normalized].map((ch) => INDEX.get(ch) ?? unknown);
+  cached = [...normalized].map((ch) => INDEX.get(ch) ?? unknown);
+  if (GLYPH_CACHE.size >= 512) GLYPH_CACHE.clear();
+  GLYPH_CACHE.set(s, cached);
+  return cached;
 }
 
 export const textWidth = (s: string, k = 1) => Math.max(0, (s.length * ADVANCE - 1) * k);

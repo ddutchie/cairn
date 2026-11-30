@@ -8,15 +8,29 @@ Play-test it in a browser as you go: [`docs/arcade-play.md`](arcade-play.md).
 
 ```
 shared/arcade/<game>/
-  sim.ts      the game: state, rules, input, events. No drawing, no platform code.
-  render.ts   the picture: a PixelPainter subclass that draws the sim's state.
-  models.ts   voxel models (optional): characters and props as stacked slices.
+  sim.ts      fixed-step state, input and system orchestration
+  render.ts   frame orchestration and drawing from simulation state
+  models.ts   exported voxel assets and model factories (optional)
   DESIGN.md   what the game is, its loop, and the tuning notes behind its numbers.
 ```
 
 Keep the split strict. The sim never draws, and the renderer never changes game state (it may keep its own caches and animation timers). Tests drive the sim alone, and the harness and both apps drive the same pair.
 
 Everything under `shared/` must be pure TypeScript: no Electron, Node, DOM or React Native APIs.
+
+### Where to put a new system
+
+Keep `sim.ts` and `render.ts` as the game entry points. As a system grows, give it a game-local module named for its responsibility. Pass the state it needs as arguments and return the result. A system such as world generation should be usable from tests without constructing the simulation.
+
+| Responsibility | Example |
+|---|---|
+| Build a seeded world or answer geometry queries | `wayfinder/world.ts`, `little-fire/bridge-collision.ts`, `angler/lake-shape.ts` |
+| Define game rules, tuning, and scoring | `astro-miner/economy.ts`, `powder-run/run-scoring.ts` |
+| Define assets, joints, and reusable poses | `little-fire/character-rigs.ts`, `pixel/rig-animation.ts` |
+
+Export voxel models through the game's `models.ts` so the model viewer can discover them. Register a new game's model module once in the viewer catalogue. For parameterized or animated models, add a preview that calls the same rig and animation code as gameplay. Keep game-specific attack timing in the game and put animation primitives used across games in `pixel/`.
+
+When extracting existing code, keep its import surface compatible where callers rely on it. New consumers should import directly from the module that owns the behavior. Run the arcade tests and exercise the game through its normal entry point. Use the simulation bench for changes to seeded gameplay and the model viewer for changes to rigs and poses.
 
 ## 2. The sim
 
@@ -40,6 +54,36 @@ Rules of thumb:
 - **Lay out against `hudFrame(hud, W, H)`** (`pixel/hud.ts`). It returns the `top`, `bottom` and `content` rows clear of the iPhone Duo's rails, sensor housing and safe areas. Never hard-code a margin.
 - **`inputMode`** is `"touch"` on mobile and `"pointer"` on desktop: touch needs on-screen buttons and swipes where desktop has keys.
 
+Sound effects and haptics start with named events on `sim.events`. See [Arcade audio](#arcade-audio) for cue design, spatial playback, ambience, and reflections.
+
+Results card: a game whose runs clear tasks pushes each title onto `sim.cleared` and empties it when a new run starts; both apps list them when the run ends (mobile also needs `state` and `cleared` getters on its `PixelGame`).
+
+### Arcade audio
+
+#### Start with named cues
+
+Push a cue when the action happens in `step()` or an input handler. For an attack, emit a tell when the dodge window opens and an impact when the blow lands, including a miss. Emit damage separately when health changes. Tie footsteps to the movement animation and water drops to their landing tick. A renderer may redraw or skip a frame, so a draw call should never be the source of a gameplay cue.
+
+Add a game-specific name and a short tone or noise recipe to [the shared sound bank](../shared/arcade/pixel/sound.ts). Emit that string on `sim.events` for a centered effect. The desktop app, native mobile game host, WebView host, and browser harness consume these events. Add a `HAPTICS` entry for a cue that also needs tactile feedback on mobile. The host drains the events, so producers should append once per occurrence. Use a separate sound-only cue when an effect shouldn't vibrate the device.
+
+#### Position sources and mix ambience
+
+[A Little Fire's sim](../shared/arcade/little-fire/sim.ts) is the reference for positional effects. At the source event, calculate distance gain, stereo pan in camera/listener coordinates, and attenuation from world geometry. Send the resolved cue with its event, position, gain (0–1), and pan (−1 to +1). Geometry should continue to affect sounds outside the viewport. Keep enemy warnings intelligible and cap idle calls so a crowd doesn't mask the next attack.
+
+Positional one-shots currently have explicit Little Fire dispatch in [the desktop game loop](../src/components/arcade/PixelScreen.tsx) and [the mobile WebView runtime](../scripts/arcade-play/gpu-arcade-standalone.ts). To adopt them in another game, extend the host contract to drain that game's positional cues alongside its regular events. Forward gain and pan to desktop `playSound` or mobile `playArcadeSound`. The browser harness and native `PixelGameView` currently play the centered event path, so extend those hosts if your game needs positional audio there too.
+
+For continuous sound, expose `sim.ambience` with [layer targets](../shared/arcade/pixel/ambience.ts) between 0 and 1. The hosts smooth the levels. Fire and surf support `firePan` and `surfPan`. Reserve loops for sustained sounds such as wind, fire, or a waterfall. Use one-shots for individually timed sounds such as footsteps or water drops. Mix ambience below essential cues with conservative layer gains.
+
+#### Keep playback in the hosts
+
+Desktop uses Web Audio. Mobile synthesizes and caches WAVs, quantizes stereo placement for reuse, and keeps [16 pooled effect voices](../mobile/src/games/pixel/arcade-voices.ts) separate from ambience. A voice is available after its completion event and rewind. At capacity the mixer evicts an idle voice first, or a lower-priority active voice. Put new cues in an appropriate class in `cuePriority()` if they should interrupt a footstep or yield to a warning. Preserve intentional rapid repeats when a WebView delivers several fixed steps together. Changing a cached sound recipe may require incrementing the WAV cache key in [the mobile player](../mobile/src/games/pixel/arcade-audio.ts).
+
+#### Add reflections selectively
+
+[Screen-space acoustics](arcade-play.md#screen-space-acoustics-in-a-little-fire) is an opt-in WebGL enhancement. Supply source and listener positions, units per meter, and a space identity on the framebuffer's `gpuAcoustics` probe. The renderer samples depth and normals and reads results back asynchronously. Follow the Little Fire probe wiring for reusable weapon reflections near the hero and one-shot impact reflections at the actual source. Play the direct cue immediately. Extra echoes may be dropped when the sample is stale or the surface is outside the camera's view. Use the Acoustics render view and logs to check delay, confidence, and direction.
+
+For a new game, test cue timing in the sim and verify the host drains a burst without repeats or stuck voices. Listen on a phone speaker and headphones with ambience on. Check that a danger cue, a missed impact, and the next player action are all audible during a busy encounter.
+
 ## 3. The renderer
 
 Subclass `PixelPainter` (`pixel/painter.ts`). It gives you `rect`, `circle`, `line`, `text`/`textC` (the 3×5 font in `pixel/font.ts`; add a glyph there if you need a character, or it renders as `?`), `image`/`imageRect`, and `stack` for voxel models drawn as stacked slices. `draw()` paints a frame and returns `this.snapshot()`.
@@ -48,6 +92,24 @@ Two ways to draw a world:
 
 - **2D and stacked voxels** (Task Force, Stacker, Wayfinder's sea). Cheap when the scene is a few hundred calls. Every painter call is a native call on mobile, so a frame of a thousand `rect`s is slow on a phone even when Chrome draws it in 2 ms. Bake anything static into an image once (`makeImage(w, h, rgba)`) and draw that.
 - **Real 3D** (Tideglass, Powder Run, Wayfinder's islands). Render into a `Framebuffer3D` (`pixel/raster3d.ts`), sized with `fbSizeFor(W, H)`, then hand it over in one `imageRect`. Use `makeCam3D` for the camera (+Z up), `drawTri` for ground, `drawMesh` for models, and `fogR/G/B` with `fogStart`/`fogEnd` for distance haze. Then draw the 2D HUD on top. `project()`-style helpers (see `wayfinder/island3d.ts`) hang 2D labels on 3D points.
+
+### Shared FX & Prototyping Kit (`shared/arcade/pixel/`)
+
+Prefer reusing the shared kits below instead of writing game-local copies:
+
+| Module | What it gives you |
+|---|---|
+| `raster3d.ts` | Software Z-buffer 3D rasterizer, `Framebuffer3D`, `ensureFB`, `makeCam3D`, `meshFromModel`, `raycastHeightfield`, `projectGrid3x3` |
+| `lowpoly.ts` / `flora.ts` / `props.ts` | Procedural flat-shaded trees (`getFlora`), trunks, rocks, cairns, fences, lanterns, signs (`propMesh`, `bannerMesh`) |
+| `rig.ts` / `assemble.ts` | Articulated voxel part rigs (`buildRig`, `drawRig`, humanoid/quadruped/hover poses), shatter debris, build-in / crumble assembly |
+| `daycycle.ts` | Orbital sun/moon `rigSun`, `phaseGrade` ACES filmic grading, `fireLightAtten`, `skyBandTarget`, `easeSky`, `sunVisibility` |
+| `camera3d.ts` | Terrain-avoiding `FollowCamera`, `projectToScreen`, `sightlineOccluded` foreground fade |
+| `decals.ts` | `GroundDecals` (scorch/impact splats) and `castGroundShadow` (sun-to-fire blended grounding shadows) |
+| `voxels.ts` | 3D voxel fires (`drawVoxelFlame`), continuous chimneys/motes/plumes (`drawVoxelPlume`), and pooled `VoxelParticles` (`burst`, `spray`) |
+| `weather.ts` / `wake.ts` / `trails.ts` | Rain/snow/ash/dust/fireflies (`WeatherFx`, `WorldFireflies`), reactive grass bend & ground fog (`WakeField`, `GroundFog`), footprints (`FootprintTrail`, `SnowCarveTrail`) |
+| `flashes.ts` / `post.ts` | Transient point-light pops (`LightFlashPool`) and half-res bloom + vignette + grain (`PostFx`) |
+| `scene3d.ts` | Frame-rate-safe catch-up stepper & reset detector (`FxTicker`) |
+| `particles.ts` / `fx2d.ts` | 2D pooled particles (`ParticleBatch`), `DarknessMask` cutout lighting, and `drawFlame2D` for 2D/stacked-voxel games |
 
 For 3D models:
 
@@ -66,7 +128,7 @@ Colours: arcade pixel code uses hex strings (the CSS-variable rule is for the ap
    - `mobile/src/components/<Name>Game.tsx`: a `create<Name>` factory returning a `PixelGame`, an `onEvent` that maps events to `haptics`, and a view wrapping `PixelGameView` with a `bestKey`.
    - `mobile/app/<id>.tsx`: the route, wrapping the view in `PixelGameRoute`. The file name must be the game id: the menu opens `/<id>`.
    - Add the id to `PIXEL_GAME_ROUTES` in `mobile/app/_layout.tsx`.
-4. **Harness:** add the pair to `GAMES` in `scripts/arcade-play/play.ts` and `scripts/arcade-play/bench.ts`.
+4. **Harness:** add the pair to `GAMES` in `scripts/arcade-play/games.ts`, and the id to the default list in `scripts/arcade-play/bench.mjs`.
 
 ## 5. Tests
 

@@ -10,64 +10,29 @@ import type { Priority } from "../../types/domain";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
+import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32 } from "../pixel/terrain";
+import { inRect, type Rect } from "../pixel/ui";
 import {
   CELL,
   CORE_GY,
   MAX_WAVES,
-  PATH_LEN,
+  FLOWS,
   PRIO,
   TAGS,
   alongFlow,
   canBuildCore,
   fullBoardLayout,
+  generateFlow,
   isOnPath,
   type BoardLayout,
-  type TagDef,
-  type TagId,
+  type Flow,
 } from "./models";
+import { type Wave, type Card, type Tower, type Shot, OVERDUE_REWARD, OVERDUE_SPEED } from "./combat-state";
 
-export { CELL, CORE_GX, CORE_GY, canBuildCore, isOnPath } from "./models";
+export { type Card, type Tower, type Shot, type Wave, OVERDUE_SPEED, OVERDUE_REWARD } from "./combat-state";
 
-export interface Card {
-  title: string;
-  pr: Priority;
-  d: number;
-  hp: number;
-  max: number;
-  slow: number;
-  flash: number;
-  x: number;
-  y: number;
-  dir: number;
-  gone?: boolean;
-}
-
-export interface Tower {
-  id: TagId;
-  c: number;
-  r: number;
-  x: number;
-  y: number;
-  lvl: number;
-  a: number;
-  cd: number;
-  kick: number;
-}
-
-export interface Shot {
-  beam?: boolean;
-  x: number;
-  y: number;
-  tx?: number;
-  ty?: number;
-  target?: Card;
-  dmg?: number;
-  T?: TagDef;
-  v?: number;
-  life: number;
-  c: string;
-}
+export { CELL, CORE_GX, CORE_GY, FLOWS, canBuildCore, generateFlow, isOnPath } from "./models";
 
 export interface Particle {
   x: number;
@@ -95,12 +60,6 @@ export interface Ring {
   c: string;
 }
 
-export interface Wave {
-  name: string;
-  accent: string;
-  tasks: { title: string; pr: Priority }[];
-}
-
 export type InboxZeroEvent = "start" | "pick" | "place" | "upgrade" | "error" | "triage" | "leak" | "wave" | "win" | "over";
 
 export interface InboxZeroSpec {
@@ -120,9 +79,12 @@ export class InboxZeroSim {
   readonly inputMode: InputMode;
   readonly rand: () => number;
   readonly waves: Wave[];
+  readonly flows: Flow[];
 
   lay: BoardLayout;
   boardGen = 1;
+  /** Which flow the board shows: each project has its own. */
+  flow = 0;
 
   state: "title" | "intro" | "wave" | "over" | "win" = "title";
   t = 0;
@@ -140,6 +102,8 @@ export class InboxZeroSim {
   hearts = 5;
   focus = 40;
   triaged = 0;
+  /** Titles of the tasks cleared this run, for the results card. */
+  cleared: string[] = [];
   leaked = 0;
   score = 0;
   best = 0;
@@ -150,6 +114,7 @@ export class InboxZeroSim {
   cursor: { x: number; y: number } | null = null;
   dragging = false;
   toast: { s: string; t: number } | null = null;
+  private introMax = 120;
   readonly events: InboxZeroEvent[] = [];
 
   constructor(spec: InboxZeroSpec) {
@@ -158,20 +123,26 @@ export class InboxZeroSim {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.rand = mulberry32(spec.seed ?? 42);
+    this.rand = mulberry32(spec.seed ?? ((Date.now() ^ 0x9e3779b9) >>> 0));
     const shopH = this.inputMode === "pointer" ? 40 : 32;
     this.lay = fullBoardLayout(this.W, this.H, this.hud.top, this.hud.bottom, this.hud.left, this.hud.right, shopH);
 
     const src = (spec.projects?.length ? spec.projects : DEMO_DATA.projects).filter((p) => p.tasks.length > 0);
     const nonEmpty = src.length ? src : DEMO_DATA.projects.filter((p) => p.tasks.length > 0);
-    this.waves = nonEmpty
+    const ordered = [...nonEmpty]
+      .sort((a, b) => b.tasks.length - a.tasks.length)
       .slice(0, MAX_WAVES)
-      .sort((a, b) => a.tasks.length - b.tasks.length)
-      .map((p) => ({
-        name: p.name,
-        accent: p.accent,
-        tasks: p.tasks.map((t) => ({ title: t.title, pr: t.priority })),
-      }));
+      .reverse();
+    this.waves = ordered.map((p) => ({
+      name: p.name,
+      accent: p.accent,
+      tasks: p.tasks.map((t) => ({ title: t.title, pr: t.priority, overdue: t.overdue })),
+    }));
+    this.flows = ordered.map((p, idx) => generateFlow(fnv1a(`${p.id}:${idx}`)));
+  }
+
+  get currentFlow(): Flow {
+    return this.flows[this.flow] ?? FLOWS[this.flow % FLOWS.length];
   }
 
   get coreX(): number { return this.lay.coreX; }
@@ -206,8 +177,8 @@ export class InboxZeroSim {
       c.y += dy;
     }
     for (const tw of this.towers) {
-      tw.x = this.lay.coreX + tw.c * CELL + CELL / 2;
-      tw.y = this.lay.topY + tw.r * CELL + CELL / 2 + 2;
+      tw.x = this.lay.coreX + tw.c * this.lay.cell + this.lay.cell / 2;
+      tw.y = this.lay.topY + tw.r * this.lay.cell + this.lay.cell / 2 + 2;
     }
     for (const s of this.shots) {
       s.x += dx;
@@ -250,7 +221,14 @@ export class InboxZeroSim {
     if (this.score > this.best) this.best = this.score;
   }
 
+  private setFlow(flow: number): void {
+    if (flow === this.flow) return;
+    this.flow = flow;
+    this.boardGen++;
+  }
+
   private reset(): void {
+    this.setFlow(0);
     this.wave = 0;
     this.cards = [];
     this.towers = [];
@@ -261,6 +239,7 @@ export class InboxZeroSim {
     this.hearts = 5;
     this.focus = 40;
     this.triaged = 0;
+    this.cleared = [];
     this.leaked = 0;
     this.score = 0;
     this.picked = 0;
@@ -269,12 +248,33 @@ export class InboxZeroSim {
   }
 
   private startWave(): void {
+    const flow = this.wave % Math.max(1, this.flows.length);
+    const refunded = flow !== this.flow && this.towers.length > 0;
+    if (refunded) {
+      this.focus += this.towers.reduce((n, tw) => n + tw.spent, 0);
+      this.towers = [];
+      this.shots = [];
+      this.say("NEW FLOW - TAGS REFUNDED");
+    }
+    this.introMax = refunded ? 420 : 120;
+    this.setFlow(flow);
     this.queue = this.waves[this.wave].tasks.map((x) => ({ ...x }));
     this.queue.sort((a, b) => PRIO[a.pr].hp - PRIO[b.pr].hp + (this.rand() - 0.5) * 6);
     this.state = "intro";
     this.stateT = 0;
     this.spawnT = 0;
     this.events.push("wave");
+  }
+
+  startWaveBtnRect(): Rect {
+    return { x: Math.round(this.W / 2 - 42), y: this.lay.shopY - 16, w: 84, h: 13 };
+  }
+
+  launchWaveNow(): boolean {
+    if (this.state !== "intro") return false;
+    this.state = "wave";
+    this.stateT = 0;
+    return true;
   }
 
   selectTag(idx: number): void {
@@ -290,6 +290,9 @@ export class InboxZeroSim {
     if (n) {
       this.selectTag(Number(n[1]) - 1);
       return true;
+    }
+    if ((code === "Space" || code === "Enter") && this.state === "intro") {
+      return this.launchWaveNow();
     }
     if ((code === "Space" || code === "Enter") && (this.state === "title" || ((this.state === "over" || this.state === "win") && this.stateT > 60))) {
       this.cards = [];
@@ -309,8 +312,9 @@ export class InboxZeroSim {
       }
       return;
     }
-    const c = Math.floor((x - this.lay.coreX) / CELL);
-    const r = Math.floor((y - this.lay.topY) / CELL);
+    const cell = this.lay.cell;
+    const c = Math.floor((x - this.lay.coreX) / cell);
+    const r = Math.floor((y - this.lay.topY) / cell);
     if (c < this.lay.minC || c > this.lay.maxC || r < 0 || r >= CORE_GY) return;
 
     const tw = this.tagAt(c, r);
@@ -327,18 +331,19 @@ export class InboxZeroSim {
         return;
       }
       this.focus -= cost;
+      tw.spent += cost;
       tw.lvl++;
       this.ring(tw.x, tw.y, "#fff2a0");
       this.say("UPGRADED");
       this.events.push("upgrade");
       return;
     }
-    if (isOnPath(c, r)) {
+    if (isOnPath(c, r, this.currentFlow)) {
       this.say("THAT'S THE FLOW");
       this.events.push("error");
       return;
     }
-    if (!canBuildCore(c, r)) {
+    if (!canBuildCore(c, r, this.currentFlow)) {
       this.say("TOO FAR FROM FLOW");
       this.events.push("error");
       return;
@@ -350,9 +355,9 @@ export class InboxZeroSim {
       return;
     }
     this.focus -= tag.cost;
-    const tx = this.lay.coreX + c * CELL + CELL / 2;
-    const ty = this.lay.topY + r * CELL + CELL / 2;
-    this.towers.push({ id: tag.id, c, r, x: tx, y: ty + 2, lvl: 0, a: Math.PI, cd: 0, kick: 0 });
+    const tx = this.lay.coreX + c * cell + cell / 2;
+    const ty = this.lay.topY + r * cell + cell / 2;
+    this.towers.push({ id: tag.id, c, r, x: tx, y: ty + 2, lvl: 0, spent: tag.cost, a: Math.PI, cd: 0, kick: 0 });
     this.ring(tx, ty, tag.c);
     this.events.push("place");
   }
@@ -366,6 +371,10 @@ export class InboxZeroSim {
       return;
     }
     if (this.state === "over" || this.state === "win") return;
+    if (this.state === "intro" && inRect(this.startWaveBtnRect(), x, y, 2)) {
+      this.launchWaveNow();
+      return;
+    }
     if (this.inputMode === "pointer") {
       this.placeOrUpgradeAt(x, y);
       return;
@@ -411,9 +420,11 @@ export class InboxZeroSim {
     if (c.hp > 0) return;
     c.gone = true;
     this.triaged++;
+    this.cleared.push(c.title);
     const P = PRIO[c.pr];
-    this.focus += P.reward;
-    this.addScore(P.reward * 10);
+    const reward = Math.round(P.reward * (c.overdue ? OVERDUE_REWARD : 1));
+    this.focus += reward;
+    this.addScore(reward * 10);
     this.pops.push({ s: "DONE", title: c.title, c: "#8dff9a", x: c.x, y: c.y - 10, t: 0 });
     for (let i = 0; i < 12; i++) {
       this.parts.push({ x: c.x, y: c.y - 3, vx: this.rr(-1, 1), vy: this.rr(-1.6, -0.2), g: 0.08, life: 20 + (i % 8), c: ["#fffaf0", "#efe6d0", P.h][i % 3] });
@@ -423,19 +434,20 @@ export class InboxZeroSim {
   }
 
   private titleTick(): void {
+    const flow = this.currentFlow;
     if (this.t % 60 === 0) {
       const pr = (["low", "medium", "high", "urgent"] as const)[((this.t / 60) | 0) % 4];
-      const p0 = alongFlow(0, this.lay);
+      const p0 = alongFlow(0, this.lay, flow);
       this.cards.push({ title: "", pr, d: 0, hp: 1, max: 1, slow: 0, flash: 0, x: p0.x, y: p0.y, dir: 0 });
     }
     for (const c of this.cards) {
       c.d += 0.6;
-      const p = alongFlow(c.d, this.lay);
+      const p = alongFlow(c.d, this.lay, flow);
       c.x = p.x;
       c.y = p.y;
       c.dir = p.dir;
     }
-    this.cards = this.cards.filter((c) => c.d < PATH_LEN);
+    this.cards = this.cards.filter((c) => c.d < flow.len);
   }
 
   step(): void {
@@ -458,29 +470,30 @@ export class InboxZeroSim {
       this.titleTick();
       return;
     }
-    if (this.state === "intro" && this.stateT > 120) {
+    if (this.state === "intro" && this.stateT > this.introMax) {
       this.state = "wave";
       this.stateT = 0;
     }
     if (this.state !== "wave" && this.state !== "intro") return;
 
+    const flow = this.currentFlow;
     if (this.state === "wave" && this.queue.length && --this.spawnT <= 0) {
       const q = this.queue.shift()!;
       const P = PRIO[q.pr];
       const hp = P.hp * (1 + this.wave * 0.15);
-      const p0 = alongFlow(0, this.lay);
+      const p0 = alongFlow(0, this.lay, flow);
       this.cards.push({ ...q, d: 0, hp, max: hp, slow: 0, flash: 0, x: p0.x, y: p0.y, dir: Math.PI });
       this.spawnT = 70 - this.wave * 6;
     }
     for (const c of this.cards) {
-      c.d += PRIO[c.pr].v * (c.slow > 0 ? 0.45 : 1);
+      c.d += PRIO[c.pr].v * (c.slow > 0 ? 0.45 : 1) * (c.overdue ? OVERDUE_SPEED : 1);
       if (c.slow > 0) c.slow--;
       if (c.flash > 0) c.flash--;
-      const p = alongFlow(c.d, this.lay);
+      const p = alongFlow(c.d, this.lay, flow);
       c.x = p.x;
       c.y = p.y;
       c.dir = p.dir;
-      if (c.d >= PATH_LEN) {
+      if (c.d >= flow.len) {
         c.gone = true;
         this.hearts--;
         this.leaked++;
@@ -495,13 +508,25 @@ export class InboxZeroSim {
       }
     }
 
+    const scale = this.lay.cell / CELL;
     for (const tw of this.towers) {
       const T = TAGS.find((x) => x.id === tw.id)!;
-      const range = T.range * (1 + tw.lvl * 0.15);
+      const range = T.range * scale * (1 + tw.lvl * 0.15);
       if (tw.kick > 0) tw.kick--;
       let target: Card | null = null;
       for (const c of this.cards) {
-        if (!c.gone && Math.hypot(c.x - tw.x, c.y - tw.y) <= range && (!target || c.d > target.d)) target = c;
+        if (c.gone || Math.hypot(c.x - tw.x, c.y - tw.y) > range) continue;
+        if (!target) {
+          target = c;
+          continue;
+        }
+        if (T.id === "bug") {
+          if ((c.slow <= 0) !== (target.slow <= 0) ? c.slow <= 0 : c.d > target.d) target = c;
+        } else if (T.id === "focus") {
+          if (c.hp !== target.hp ? c.hp > target.hp : c.d > target.d) target = c;
+        } else if (c.d > target.d) {
+          target = c;
+        }
       }
       if (!target) continue;
       let da = Math.atan2(target.x - tw.x, -(target.y - tw.y)) - tw.a;
@@ -519,8 +544,11 @@ export class InboxZeroSim {
         this.shots.push({
           x: tw.x + Math.sin(tw.a) * 5,
           y: tw.y - 5 - Math.cos(tw.a) * 5,
+          tx: target.x,
+          ty: target.y,
           target,
           dmg,
+          slow: T.slow ? Math.round(T.slow * (1 + tw.lvl * 0.35)) : undefined,
           T,
           v: T.id === "batch" ? 1.8 : 3,
           life: 90,
@@ -531,25 +559,30 @@ export class InboxZeroSim {
 
     for (const s of this.shots) {
       s.life--;
-      if (s.beam || !s.target || !s.T) continue;
+      if (s.beam || !s.T) continue;
       const tg = s.target, T = s.T;
-      if (tg.gone && !T.splash) {
+      if (tg && !tg.gone) {
+        s.tx = tg.x;
+        s.ty = tg.y;
+      } else if (!T.splash) {
         s.life = 0;
         continue;
       }
-      const dx = tg.x - s.x, dy = tg.y - s.y, d = Math.hypot(dx, dy), v = s.v ?? 3;
+      const aimX = s.tx ?? s.x, aimY = s.ty ?? s.y;
+      const dx = aimX - s.x, dy = aimY - s.y, d = Math.hypot(dx, dy), v = s.v ?? 3;
       if (d < v + 1) {
         s.life = 0;
         if (T.splash) {
-          this.ring(tg.x, tg.y, "#ffb347");
+          const sr = T.splash * scale;
+          this.ring(aimX, aimY, "#ffb347");
           for (let i = 0; i < 10; i++) {
-            this.parts.push({ x: tg.x, y: tg.y, vx: this.rr(-1.2, 1.2), vy: this.rr(-1.2, 1.2), g: 0, life: 14, c: ["#fff2a0", "#ffb347", "#ef5a24"][i % 3] });
+            this.parts.push({ x: aimX, y: aimY, vx: this.rr(-1.2, 1.2), vy: this.rr(-1.2, 1.2), g: 0, life: 14, c: ["#fff2a0", "#ffb347", "#ef5a24"][i % 3] });
           }
-          for (const c of this.cards) if (!c.gone && Math.hypot(c.x - tg.x, c.y - tg.y) <= T.splash) this.hit(c, s.dmg ?? 0);
-        } else {
+          for (const c of this.cards) if (!c.gone && Math.hypot(c.x - aimX, c.y - aimY) <= sr) this.hit(c, s.dmg ?? 0);
+        } else if (tg) {
           this.hit(tg, s.dmg ?? 0);
-          if (T.slow) {
-            tg.slow = T.slow;
+          if (s.slow) {
+            tg.slow = s.slow;
             for (let i = 0; i < 4; i++) {
               this.parts.push({ x: tg.x, y: tg.y, vx: this.rr(-0.6, 0.6), vy: this.rr(-0.6, 0.3), g: 0.02, life: 16, c: "#ffd2f0" });
             }

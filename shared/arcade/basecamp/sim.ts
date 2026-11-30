@@ -1,77 +1,49 @@
 /**
- * Basecamp simulation — keep the light. Pure TypeScript.
+ * Basecamp simulation — cozy settlement-builder & clockwork valley mystery.
+ * Pure TypeScript.
  *
- * Your workspace is a camp in a forest valley: each project a lodge with a
- * settler, each open task a bramble. By day you clear brambles for timber,
- * build up lodges and feed the hearth. By night the Twilight creeps out of
- * the forest as wisps that dim lodges, regrow brambles and drain the hearth.
- * Lit watchfires burn them, upgraded lodges keep a settler on watch, and the
- * Warden can swat them with an ember. If the hearth goes out the camp is
- * lost; every night is harder. The valley's old secrets (sluice, bell,
- * cairn) are side paths that pay in sparks.
+ * Your workspace seeds a living meadow valley: up to 8 active projects become
+ * lodges arranged around the Hearthfire Plaza, with resident settlers on
+ * clockwork daily routines, and open/overdue tasks become Twilight Brambles to
+ * clear for timber and sparks. Upgrade tents into Workshops (Lvl 2) and Archive
+ * Monuments (Lvl 3), use the Sundial to step through Dawn → Noon → Dusk →
+ * Night at your own pace, and uncover all 5 interlocking valley secrets.
  */
 
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
-import { hash2, mulberry32 } from "../pixel/terrain";
+import { fnv1a } from "../pixel/sim-kit";
+import { mulberry32 } from "../pixel/terrain";
+import { textWidth } from "../pixel/font";
+import { tickerDuration, type Rect } from "../pixel/ui";
+import { type ClockPhase, CYCLE_FRAMES, NIGHT_F, phaseAt } from "./day-cycle";
+
+export { CYCLE_FRAMES, type ClockPhase, NIGHT_F, phaseAt } from "./day-cycle";
 
 export const WORLD_W = 420;
 export const WORLD_H = 420;
-export const HEARTH_POS = { x: 210, y: 224 };
-export const CAIRN_POS = { x: 210, y: 82 };
-export const SLUICE_POS = { x: 96, y: 118 };
-export const BELL_POS = { x: 338, y: 178 };
-export const RADIO_POS = { x: 92, y: 326 };
-export const POND_POS = { x: 326, y: 318 };
-export const CHEST_POS = { x: 336, y: 332 };
-
-export const CYCLE_FRAMES = 7200; // two minutes at 60 Hz; night is the last 35%
 export const UPGRADE_TIMBER = 2;
-
-/** The hearth: fuel 0…100, what a log adds, and how fast it burns by day and by night. */
-export const HEARTH_MAX = 100;
-export const HEARTH_START = 70;
-export const FEED_FUEL = 25;
-export const BURN_DAY = 0.008;
-export const BURN_NIGHT = 0.014;
-/** How far light reaches against wisps: a lit watchfire, a settler on watch, the Warden's ember. */
-export const BRAZIER_REACH = 54;
-export const WATCH_REACH = 34;
-export const EMBER_REACH = 13;
-/** Nights to see through for the camp to endure (play carries on after). */
-export const ENDURE_NIGHTS = 5;
+export const MONUMENT_TIMBER = 3;
+export const MONUMENT_SPARKS = 1;
 
 export type BasecampState = "title" | "play" | "over";
-export type ClockPhase = "dawn" | "noon" | "dusk" | "night";
-export type SecretId = "watchfires" | "causeway" | "dusk-bell" | "workshops" | "cairn";
+export type SecretId = "workshops" | "monument" | "causeway" | "dusk-bell" | "cairn";
 export type BasecampEvent =
   | "start"
   | "step"
   | "chop"
   | "spark"
-  | "ember"
   | "bell"
   | "sluice"
   | "build"
   | "secret"
   | "log"
-  | "phase"
-  | "feed"
-  | "dispel"
-  | "dim"
-  | "endure"
-  | "over";
+  | "phase";
 
-/** A piece of the Twilight drifting toward the camp. */
-export interface BasecampWisp {
-  id: number;
+export interface Point2 {
   x: number;
   y: number;
-  /** Burns down in the light; gone at 0. */
-  hp: number;
-  speed: number;
-  wob: number;
 }
 
 export interface BasecampLodge {
@@ -79,8 +51,9 @@ export interface BasecampLodge {
   project: ArcadeProject;
   x: number;
   y: number;
-  level: 1 | 2;
+  level: 1 | 2 | 3;
   notesCount: number;
+  topNoteTitle: string;
 }
 
 export interface BasecampSettler {
@@ -94,6 +67,7 @@ export interface BasecampSettler {
   homeY: number;
   say: string;
   sayTimer: number;
+  sayDuration: number;
 }
 
 export interface BasecampBramble {
@@ -103,14 +77,6 @@ export interface BasecampBramble {
   y: number;
   cleared: boolean;
   overdue: boolean;
-}
-
-export interface BasecampBrazier {
-  id: string;
-  label: string;
-  x: number;
-  y: number;
-  lit: boolean;
 }
 
 export interface BasecampPickup {
@@ -148,7 +114,7 @@ export interface SoundRing {
 }
 
 export interface InteractTarget {
-  kind: "brazier" | "sluice" | "bell" | "radio" | "chest" | "lodge" | "bramble" | "cairn" | "settler" | "hearth";
+  kind: "sundial" | "sluice" | "bell" | "radio" | "chest" | "lodge" | "bramble" | "cairn" | "settler";
   id: string;
   x: number;
   y: number;
@@ -164,10 +130,10 @@ export interface SecretInfo {
 }
 
 export const SECRET_DEFS: Omit<SecretInfo, "unlocked">[] = [
-  { id: "watchfires", title: "WATCHFIRES LIT", clue: "CARRY HEARTH EMBER TO ALL 3 BRAZIERS BEFORE DAWN" },
-  { id: "causeway", title: "SUNKEN CAUSEWAY", clue: "OPEN MILL SLUICE, THEN CROSS THE POND AT NIGHT" },
-  { id: "dusk-bell", title: "DUSK BROADCAST", clue: "RING EAST BELL AT DUSK, THEN TUNE SOUTH TOWER" },
-  { id: "workshops", title: "CAMP THRIVING", clue: "CHOP BRAMBLES & UPGRADE PROJECT LODGES (LVL 2)" },
+  { id: "workshops", title: "THRIVING VALLEY", clue: "UPGRADE PROJECT LODGES INTO WORKSHOPS (LVL 2)" },
+  { id: "monument", title: "VALLEY ARCHIVE", clue: "RAISE A WORKSHOP TO AN ARCHIVE MONUMENT (LVL 3)" },
+  { id: "causeway", title: "SUNKEN RELIC", clue: "OPEN MILL SLUICE, THEN CROSS SE POND AT NIGHT" },
+  { id: "dusk-bell", title: "DUSK BROADCAST", clue: "RING EAST BELL AT DUSK, THEN TUNE SW RADIO TOWER" },
   { id: "cairn", title: "THE FIFTH CAIRN", clue: "BRING 3 SPARKS + 2 SECRETS TO THE NORTH CAIRN" },
 ];
 
@@ -180,24 +146,26 @@ export interface BasecampSpec {
   projects?: ArcadeProject[];
 }
 
-export const NIGHT_F = 0.65;
-
-export function phaseAt(cycleTick: number): ClockPhase {
-  const f = (cycleTick % CYCLE_FRAMES) / CYCLE_FRAMES;
-  if (f < 0.15) return "dawn";
-  if (f < 0.45) return "noon";
-  if (f < NIGHT_F) return "dusk";
-  return "night";
-}
-
 export class BasecampSim {
   W: number;
   H: number;
   hud: PixelHud;
   readonly inputMode: InputMode;
   private readonly projects: ArcadeProject[];
-  private rand = mulberry32(4179);
+  readonly seed: number;
+  private rand: () => number;
   private nextPickupId = 1;
+
+  readonly worldW: number;
+  readonly worldH: number;
+  plazaPos!: Point2;
+  sundialPos!: Point2;
+  cairnPos!: Point2;
+  sluicePos!: Point2;
+  bellPos!: Point2;
+  radioPos!: Point2;
+  pondPos!: Point2;
+  chestPos!: Point2;
 
   state: BasecampState = "title";
   calm = false;
@@ -210,36 +178,25 @@ export class BasecampSim {
   events: BasecampEvent[] = [];
 
   warden = {
-    x: HEARTH_POS.x,
-    y: HEARTH_POS.y + 34,
+    x: 210,
+    y: 234,
     vx: 0,
     vy: 0,
     a: 0,
     walkPhase: 0,
-    hasEmber: false,
-    emberTimer: 0,
   };
 
   camX = 0;
   camY = 0;
   timber = 0;
   sparks = 0;
-  /** Hearth fuel; at 0 the camp is lost. */
-  fuel = HEARTH_START;
-  wisps: BasecampWisp[] = [];
-  nightsSurvived = 0;
-  dispelled = 0;
   shake = 0;
-  overT = 0;
-  private nextWispId = 1;
-  private wispTimer = 0;
 
   lodges: BasecampLodge[] = [];
   settlers: BasecampSettler[] = [];
   brambles: BasecampBramble[] = [];
-  braziers: BasecampBrazier[] = [];
   pickups: BasecampPickup[] = [];
-  trees: { x: number; y: number }[] = [];
+  trees: Point2[] = [];
   pops: BasecampPop[] = [];
   particles: BasecampParticle[] = [];
   rings: SoundRing[] = [];
@@ -258,13 +215,14 @@ export class BasecampSim {
   bannerText = "";
   bannerColor = "#fff2a0";
   bannerTimer = 0;
+  bannerDuration = 170;
 
   // Input state
   private keys = new Set<string>();
-  dragOrigin: { x: number; y: number } | null = null;
-  dragCurrent: { x: number; y: number } | null = null;
+  dragOrigin: Point2 | null = null;
+  dragCurrent: Point2 | null = null;
   private dragMoved = false;
-  walkTarget: { x: number; y: number } | null = null;
+  walkTarget: Point2 | null = null;
   nearby: InteractTarget | null = null;
 
   constructor(spec: BasecampSpec) {
@@ -273,21 +231,77 @@ export class BasecampSim {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.projects = spec.projects?.length ? spec.projects.slice(0, 5) : DEMO_DATA.projects.slice(0, 5);
+    const raw = spec.projects?.length ? spec.projects.slice(0, 8) : DEMO_DATA.projects.slice(0, 8);
+    this.projects = raw;
+    this.seed = fnv1a(this.projects.map((p) => p.id).join("|")) || 4179;
+    this.rand = mulberry32(this.seed);
+    this.worldW = this.projects.length > 5 ? 480 : 420;
+    this.worldH = this.projects.length > 5 ? 480 : 420;
     this.buildWorld();
     this.centerCamera();
   }
 
-  private buildWorld(): void {
-    const lodgeCoords: [number, number][] = [
-      [134, 156],
-      [286, 156],
-      [112, 238],
-      [304, 240],
-      [210, 326],
+  private jitter(mag: number): number {
+    return Math.round((this.rand() * 2 - 1) * mag);
+  }
+
+  private landmarks(): Point2[] {
+    return [
+      this.plazaPos,
+      this.sundialPos,
+      this.cairnPos,
+      this.sluicePos,
+      this.bellPos,
+      this.radioPos,
+      this.pondPos,
     ];
+  }
+
+  private buildWorld(): void {
+    this.rand = mulberry32(this.seed);
+    const W = this.worldW;
+    const H = this.worldH;
+
+    this.plazaPos = { x: Math.round(W / 2), y: Math.round(H / 2) };
+    this.sundialPos = { x: this.plazaPos.x + 28, y: this.plazaPos.y + 4 };
+    this.cairnPos = { x: this.plazaPos.x + this.jitter(12), y: Math.round(H * 0.17) + this.jitter(10) };
+    this.sluicePos = { x: Math.round(W * 0.24) + this.jitter(12), y: Math.round(H * 0.28) + this.jitter(10) };
+    this.bellPos = { x: Math.round(W * 0.83) + this.jitter(10), y: Math.round(H * 0.45) + this.jitter(12) };
+    this.radioPos = { x: Math.round(W * 0.22) + this.jitter(12), y: Math.round(H * 0.78) + this.jitter(10) };
+    this.pondPos = { x: Math.round(W * 0.76) + this.jitter(10), y: Math.round(H * 0.77) + this.jitter(10) };
+    this.chestPos = { x: this.pondPos.x + 12, y: this.pondPos.y + 10 };
+
+    // Spawn Warden cleanly just south of the hearth pit, clear of sundial
+    this.warden.x = this.plazaPos.x;
+    this.warden.y = this.plazaPos.y + 24;
+    this.warden.a = 0;
+    this.warden.walkPhase = 0;
+
+    // Distribute up to 8 project lodges around an organic ring clear of all landmarks
+    const count = this.projects.length;
+    const baseRing = count <= 2 ? 72 : count <= 5 ? 86 : 104;
+    const baseAngle = (this.rand() - 0.5) * 0.6 - Math.PI / 2;
+    const landmarks = this.landmarks();
+
+    const lodgePositions: Point2[] = [];
     this.lodges = this.projects.map((p, i) => {
-      const [x, y] = lodgeCoords[i % lodgeCoords.length];
+      let ang = baseAngle + (Math.PI * 2 * i) / count + (this.rand() - 0.5) * 0.18;
+      let r = baseRing + this.jitter(8);
+      let x = this.plazaPos.x + Math.round(Math.cos(ang) * r);
+      let y = this.plazaPos.y + Math.round(Math.sin(ang) * r);
+
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const hitLandmark = landmarks.some((lm) => Math.hypot(x - lm.x, y - lm.y) < (lm === this.pondPos ? 54 : 44));
+        const hitSibling = lodgePositions.some((pos) => Math.hypot(x - pos.x, y - pos.y) < 38);
+        const outOfBounds = x < 44 || x > W - 44 || y < 52 || y > H - 44;
+        if (!hitLandmark && !hitSibling && !outOfBounds) break;
+        ang += 0.26;
+        r = baseRing + (attempt % 3) * 10;
+        x = clamp(this.plazaPos.x + Math.round(Math.cos(ang) * r), 46, W - 46);
+        y = clamp(this.plazaPos.y + Math.round(Math.sin(ang) * r), 54, H - 46);
+      }
+
+      lodgePositions.push({ x, y });
       return {
         id: p.id,
         project: p,
@@ -295,115 +309,90 @@ export class BasecampSim {
         y,
         level: 1,
         notesCount: p.notes.length,
+        topNoteTitle: p.notes[0]?.title ?? "",
       };
     });
 
-    this.settlers = this.lodges.map((l, i) => ({
-      lodgeId: l.id,
-      name: l.project.name.slice(0, 12),
-      accent: l.project.accent,
-      x: l.x + (i % 2 === 0 ? 16 : -16),
-      y: l.y + 14,
-      a: 0,
-      homeX: l.x + (i % 2 === 0 ? 16 : -16),
-      homeY: l.y + 14,
-      say: "",
-      sayTimer: 0,
-    }));
+    this.settlers = this.lodges.map((l, i) => {
+      const hx = l.x + (i % 2 === 0 ? 15 : -15);
+      const hy = l.y + 13;
+      return {
+        lodgeId: l.id,
+        name: l.project.name.slice(0, 12),
+        accent: l.project.accent,
+        x: hx,
+        y: hy,
+        a: 0,
+        homeX: hx,
+        homeY: hy,
+        say: "",
+        sayTimer: 0,
+        sayDuration: 180,
+      };
+    });
 
-    // West and east watchfires stand between two lodges each; the south one guards the southern lodge.
-    this.braziers = [
-      { id: "b-west", label: "WEST WATCHFIRE", x: 124, y: 198, lit: false },
-      { id: "b-south", label: "SOUTH WATCHFIRE", x: 210, y: 292, lit: false },
-      { id: "b-east", label: "EAST WATCHFIRE", x: 296, y: 198, lit: false },
-    ];
-
-    // Seed Twilight Brambles from real open/overdue tasks around perimeter paths
+    // Seed Twilight Brambles from real open/overdue tasks on outer footpaths
     const tasks = this.projects.flatMap((p) =>
-      p.tasks.map((t) => ({ title: t.title, overdue: t.overdue, priority: t.priority })),
+      p.tasks.map((t) => ({ title: t.title, overdue: t.overdue })),
     );
     tasks.sort((a, b) => Number(b.overdue) - Number(a.overdue));
-    const brambleSlots: [number, number][] = [
-      [74, 174],
-      [154, 102],
-      [268, 104],
-      [350, 134],
-      [356, 232],
-      [268, 344],
-      [154, 346],
-      [68, 272],
-    ];
-    this.brambles = brambleSlots.map(([x, y], i) => {
+    const desiredBrambles = clamp(Math.max(tasks.length, 6), 6, 10);
+    this.brambles = [];
+    for (let i = 0; i < desiredBrambles; i++) {
+      let ang = (Math.PI * 2 * i) / desiredBrambles + (this.rand() - 0.5) * 0.28;
+      let dist = (this.worldW * 0.34) + (this.rand() - 0.5) * 32;
+      let bx = clamp(this.plazaPos.x + Math.round(Math.cos(ang) * dist), 40, W - 40);
+      let by = clamp(this.plazaPos.y + Math.round(Math.sin(ang) * dist), 46, H - 40);
+      for (let tries = 0; tries < 18; tries++) {
+        const badLodge = this.lodges.some((l) => Math.hypot(bx - l.x, by - l.y) < 30);
+        const badLandmark =
+          landmarks.some((lm) => Math.hypot(bx - lm.x, by - lm.y) < (lm === this.pondPos ? 46 : 32)) ||
+          Math.hypot(bx - this.warden.x, by - this.warden.y) < 28;
+        const badSibling = this.brambles.some((b) => Math.hypot(bx - b.x, by - b.y) < 28);
+        if (!badLodge && !badLandmark && !badSibling) break;
+        ang += 0.31;
+        dist = clamp(dist + 8, 95, this.worldW * 0.42);
+        bx = clamp(this.plazaPos.x + Math.round(Math.cos(ang) * dist), 40, W - 40);
+        by = clamp(this.plazaPos.y + Math.round(Math.sin(ang) * dist), 46, H - 40);
+      }
       const task = tasks[i];
-      return {
+      this.brambles.push({
         id: `br-${i}`,
         title: task ? task.title : `TANGLE ${i + 1}`,
-        x,
-        y,
+        x: bx,
+        y: by,
         cleared: false,
         overdue: Boolean(task?.overdue),
-      };
-    });
+      });
+    }
 
-    // Drop starter timber bundles near camp so early exploration immediately rewards
-    this.spawnPickup("timber", 162, 242);
-    this.spawnPickup("timber", 254, 214);
-    this.spawnPickup("spark", 210, 168);
+    // Starter bundles around the plaza so players can explore right away
+    this.pickups = [];
+    this.spawnPickup("timber", this.plazaPos.x - 40, this.plazaPos.y + 18);
+    this.spawnPickup("timber", this.plazaPos.x + 42, this.plazaPos.y - 16);
+    this.spawnPickup("spark", this.plazaPos.x, this.plazaPos.y - 44);
 
-    // Forest perimeter pines (avoid blocking landmarks, pond, cairn, or lodges)
+    // Forest perimeter pines + sparse glade pines (clear of landmarks, lodges, brambles, plaza)
     this.trees = [];
-    for (let gy = 26; gy <= WORLD_H - 24; gy += 30) {
-      for (let gx = 24; gx <= WORLD_W - 24; gx += 30) {
-        const edge = gx < 56 || gx > WORLD_W - 56 || gy < 54 || gy > WORLD_H - 52;
-        if (!edge) continue;
-        const px = gx + Math.round((hash2(gx, gy, 7) - 0.5) * 14);
-        const py = gy + Math.round((hash2(gx, gy, 13) - 0.5) * 14);
-        if (Math.hypot(px - CAIRN_POS.x, py - CAIRN_POS.y) < 42) continue;
-        if (Math.hypot(px - SLUICE_POS.x, py - SLUICE_POS.y) < 42) continue;
-        if (Math.hypot(px - RADIO_POS.x, py - RADIO_POS.y) < 44) continue;
-        if (Math.hypot(px - BELL_POS.x, py - BELL_POS.y) < 44) continue;
-        if (Math.hypot(px - POND_POS.x, py - POND_POS.y) < 58) continue;
+    for (let gy = 26; gy <= H - 24; gy += 30) {
+      for (let gx = 24; gx <= W - 24; gx += 30) {
+        const edge = gx < 56 || gx > W - 56 || gy < 54 || gy > H - 52;
+        if (!edge && this.rand() > 0.14) continue;
+        const px = gx + Math.round((this.rand() - 0.5) * 14);
+        const py = gy + Math.round((this.rand() - 0.5) * 14);
+        if (Math.hypot(px - this.cairnPos.x, py - this.cairnPos.y) < 40) continue;
+        if (Math.hypot(px - this.sluicePos.x, py - this.sluicePos.y) < 38) continue;
+        if (Math.hypot(px - this.radioPos.x, py - this.radioPos.y) < 40) continue;
+        if (Math.hypot(px - this.bellPos.x, py - this.bellPos.y) < 40) continue;
+        if (Math.hypot(px - this.pondPos.x, py - this.pondPos.y) < 54) continue;
+        if (Math.hypot(px - this.plazaPos.x, py - this.plazaPos.y) < 54) continue;
+        if (this.lodges.some((l) => Math.hypot(px - l.x, py - l.y) < 30)) continue;
+        if (this.brambles.some((b) => Math.hypot(px - b.x, py - b.y) < 24)) continue;
         this.trees.push({ x: px, y: py });
       }
     }
 
     this.nearby = this.findNearbyTarget();
-  }
-
-  /** Start over after the hearth goes out: same valley, fresh camp. */
-  private restart(): void {
-    this.day = 1;
-    this.cycleTick = 420;
-    this.phase = phaseAt(this.cycleTick);
-    this.score = 0;
-    this.timber = 0;
-    this.sparks = 0;
-    this.fuel = HEARTH_START;
-    this.wisps = [];
-    this.nightsSurvived = 0;
-    this.dispelled = 0;
-    this.pickups = [];
-    this.secrets.clear();
-    this.sluiceOpen = false;
-    this.duskBellRung = false;
-    this.radioTuned = false;
-    this.chestOpened = false;
-    this.cairnAwakened = false;
-    Object.assign(this.warden, { x: HEARTH_POS.x, y: HEARTH_POS.y + 34, hasEmber: false, emberTimer: 0 });
-    // The last camp's tap waypoint and drag don't carry over.
-    this.walkTarget = null;
-    this.dragOrigin = null;
-    this.dragCurrent = null;
-    this.dragMoved = false;
-    this.buildWorld();
-    this.state = "play";
-    this.events.push("start");
-    this.banner("A NEW FIRE · KEEP IT BURNING", "#a8f4e8");
-  }
-
-  /** Overdue tasks in the workspace: they feed the dark. */
-  private get overdueCount(): number {
-    return this.projects.reduce((n, p) => n + p.tasks.filter((t) => t.overdue).length, 0);
   }
 
   private spawnPickup(kind: "timber" | "spark", x: number, y: number): void {
@@ -422,7 +411,8 @@ export class BasecampSim {
   private banner(text: string, color = "#fff2a0"): void {
     this.bannerText = text;
     this.bannerColor = color;
-    this.bannerTimer = 170;
+    this.bannerDuration = tickerDuration(text, Math.max(120, this.W - 16), 170);
+    this.bannerTimer = this.bannerDuration;
   }
 
   private burst(x: number, y: number, color: string, count = 10): void {
@@ -455,12 +445,16 @@ export class BasecampSim {
     return (this.phase === "night" && this.sluiceOpen) || this.secrets.has("causeway");
   }
 
-  get upgradedLodgesCount(): number {
-    return this.lodges.filter((l) => l.level === 2).length;
+  get workshopsCount(): number {
+    return this.lodges.filter((l) => l.level >= 2).length;
   }
 
-  get litBraziersCount(): number {
-    return this.braziers.filter((b) => b.lit).length;
+  get monumentsCount(): number {
+    return this.lodges.filter((l) => l.level === 3).length;
+  }
+
+  get upgradedLodgesCount(): number {
+    return this.workshopsCount;
   }
 
   getSecretList(): SecretInfo[] {
@@ -468,15 +462,21 @@ export class BasecampSim {
   }
 
   /** Button rect for top-right Field Log pill in screen pixels. */
-  logButtonRect(): { x: number; y: number; w: number; h: number } {
+  logButtonRect(): Rect {
     const f = hudFrame(this.hud, this.W, this.H);
     return { x: f.top.rx - 44, y: f.top.y - 1, w: 44, h: 11 };
   }
 
+  /** Button rect for top-right Sundial NEXT phase pill beside Field Log. */
+  waitButtonRect(): Rect {
+    const lb = this.logButtonRect();
+    return { x: lb.x - 34, y: lb.y, w: 32, h: lb.h };
+  }
+
   /** Button rect for bottom centered contextual ACT pill in screen pixels. */
-  actButtonRect(): { x: number; y: number; w: number; h: number } {
+  actButtonRect(): Rect {
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = Math.min(156, Math.max(96, f.content.rx - f.content.lx - 16));
+    const w = Math.min(168, Math.max(96, f.content.rx - f.content.lx - 16));
     return { x: Math.round(f.content.cx - w / 2), y: f.bottom.y - 22, w, h: 20 };
   }
 
@@ -486,7 +486,6 @@ export class BasecampSim {
     this.H = height;
     if (hud) this.hud = hud;
     this.centerCamera();
-    // A drag in progress was measured in the old screen: drop it (not a tap), and the next touch starts fresh.
     this.dragOrigin = null;
     this.dragCurrent = null;
     this.dragMoved = false;
@@ -494,23 +493,35 @@ export class BasecampSim {
 
   private centerCamera(): void {
     const f = hudFrame(this.hud, this.W, this.H);
-    const cx = (f.content.lx + f.content.rx) / 2;
-    const cy = this.H / 2;
-    this.camX = clamp(this.warden.x - cx, 0, Math.max(0, WORLD_W - this.W));
-    this.camY = clamp(this.warden.y - cy, 0, Math.max(0, WORLD_H - this.H));
+    this.camX = this.W >= this.worldW
+      ? Math.round((this.worldW - this.W) / 2)
+      : clamp(Math.round(this.warden.x - f.content.cx), 0, this.worldW - this.W);
+    this.camY = this.H >= this.worldH
+      ? Math.round((this.worldH - this.H) / 2)
+      : clamp(Math.round(this.warden.y - this.H / 2), 0, this.worldH - this.H);
+  }
+
+  /** Fast-forward cleanly to the start of the next clockwork phase (Dawn -> Noon -> Dusk -> Night). */
+  waitToNextPhase(): boolean {
+    if (this.state !== "play" || this.showLog) return false;
+    const mod = this.cycleTick % CYCLE_FRAMES;
+    const f = mod / CYCLE_FRAMES;
+    const nextFrac = f < 0.15 ? 0.15 : f < 0.45 ? 0.45 : f < NIGHT_F ? NIGHT_F : 1;
+    const delta = Math.max(1, Math.ceil(nextFrac * CYCLE_FRAMES) - mod + 2);
+    this.advanceClock(delta);
+    this.events.push("bell");
+    this.rings.push({ x: this.sundialPos.x, y: this.sundialPos.y, r: 5, color: "#fff2a0", life: 36 });
+    return true;
   }
 
   down(x: number, y: number): void {
-    if (this.state === "over") {
-      if (this.overT <= 0) this.restart();
-      return;
-    }
     if (this.state === "title") {
       this.state = "play";
       this.events.push("start");
       this.banner("DAWN BREAKS OVER BASECAMP", "#a8f4e8");
       return;
     }
+    if (this.state !== "play") return;
 
     const lb = this.logButtonRect();
     if (x >= lb.x - 4 && x <= lb.x + lb.w + 4 && y >= lb.y - 4 && y <= lb.y + lb.h + 4) {
@@ -522,6 +533,12 @@ export class BasecampSim {
     if (this.showLog) {
       this.showLog = false;
       this.events.push("log");
+      return;
+    }
+
+    const wb = this.waitButtonRect();
+    if (x >= wb.x - 3 && x <= wb.x + wb.w + 3 && y >= wb.y - 4 && y <= wb.y + wb.h + 4) {
+      this.waitToNextPhase();
       return;
     }
 
@@ -555,10 +572,9 @@ export class BasecampSim {
 
   up(): void {
     if (this.state === "play" && !this.showLog && this.dragOrigin && !this.dragMoved) {
-      // Quick tap -> walk directly to tapped world coordinate
       this.walkTarget = {
-        x: clamp(this.dragOrigin.x + this.camX, 24, WORLD_W - 24),
-        y: clamp(this.dragOrigin.y + this.camY, 30, WORLD_H - 24),
+        x: clamp(this.dragOrigin.x + this.camX, 24, this.worldW - 24),
+        y: clamp(this.dragOrigin.y + this.camY, 30, this.worldH - 24),
       };
     }
     this.dragOrigin = null;
@@ -566,14 +582,14 @@ export class BasecampSim {
     this.dragMoved = false;
   }
 
+  cancel(): void {
+    this.dragOrigin = null;
+    this.dragCurrent = null;
+    this.dragMoved = false;
+    this.walkTarget = null;
+  }
+
   setKey(code: string, isDown: boolean): boolean {
-    if (isDown && this.state === "over") {
-      if ((code === "Space" || code === "Enter") && this.overT <= 0) {
-        this.restart();
-        return true;
-      }
-      return false;
-    }
     if (isDown && this.state === "title") {
       if (code === "Space" || code === "Enter") {
         this.state = "play";
@@ -583,11 +599,16 @@ export class BasecampSim {
       }
       return false;
     }
+    if (this.state !== "play") return false;
 
     if (isDown && (code === "KeyL" || code === "Tab")) {
       this.showLog = !this.showLog;
       this.events.push("log");
       return true;
+    }
+
+    if (isDown && code === "KeyT") {
+      return this.waitToNextPhase();
     }
 
     if (isDown && code === "Escape") {
@@ -650,13 +671,13 @@ export class BasecampSim {
 
   private onPhaseEnter(p: ClockPhase): void {
     this.events.push("phase");
-    if (p === "noon") this.banner("HIGH NOON · CLEAR, BUILD, FEED THE FIRE", "#fff2a0");
-    if (p === "dusk") this.banner("DUSK · CARRY EMBER TO THE WATCHFIRES", "#ff9e44");
+    if (p === "noon") this.banner("HIGH NOON · BUILD WORKSHOPS & ARCHIVES", "#fff2a0");
+    if (p === "dusk") this.banner("DUSK · THE EAST BRONZE BELL RESONATES", "#ff9e44");
     if (p === "night") {
-      this.wispTimer = 30;
-      // Brambles left standing feed the dark: every second one sends a wisp now.
-      this.brambles.filter((b) => !b.cleared).forEach((b, i) => { if (i % 2 === 0) this.spawnWisp(b.x, b.y); });
-      this.banner(this.sluiceOpen ? "NIGHT · THE TWILIGHT COMES · POND STONES BARE" : "NIGHT · THE TWILIGHT COMES", "#c45aa8");
+      this.banner(
+        this.sluiceOpen ? "NIGHT · FIREFLIES RISE · POND STONES BARE" : "NIGHT · LANTERNS LIT ACROSS THE VALLEY",
+        "#8fb8ff",
+      );
     }
   }
 
@@ -665,134 +686,34 @@ export class BasecampSim {
     this.duskBellRung = false;
     this.radioTuned = false;
 
-    // The night is over: what's left of the Twilight fades.
-    this.wisps = [];
-    if (this.state === "play") {
-      this.nightsSurvived++;
-      const intact = this.upgradedLodgesCount;
-      const bonus = 100 * this.nightsSurvived + 50 * intact;
-      this.addScore(bonus);
-      this.pop(`NIGHT ${this.nightsSurvived} SURVIVED +${bonus}`, "#fff2a0", HEARTH_POS.x, HEARTH_POS.y - 16);
-      if (this.nightsSurvived === ENDURE_NIGHTS) {
-        this.addScore(1000);
-        this.events.push("endure");
-        this.banner(`${ENDURE_NIGHTS} NIGHTS · THE CAMP ENDURES +1000`, "#fff2a0");
-      }
-    }
-    // Watchfires burn out by morning; relight them each dusk.
-    for (const b of this.braziers) b.lit = false;
-
-    // Workshops turn out timber and a spark; deadfall drops at the forest edge.
+    // Workshops turn out timber; Archive Monuments turn out both timber and sparks.
     for (const l of this.lodges) {
-      if (l.level === 2 && this.pickups.length < 18) {
-        this.spawnPickup("spark", l.x + (this.rand() - 0.5) * 18, l.y + 18);
-        this.spawnPickup("timber", l.x + (this.rand() - 0.5) * 18, l.y + 22);
+      if (l.level >= 2 && this.pickups.length < 22) {
+        this.spawnPickup("timber", l.x + (this.rand() - 0.5) * 18, l.y + 20);
+      }
+      if (l.level === 3 && this.pickups.length < 22) {
+        this.spawnPickup("spark", l.x + (this.rand() - 0.5) * 16, l.y + 18);
       }
     }
-    for (let i = 0; i < 2 && this.pickups.length < 20; i++) {
+    // Gentle deadfall around the outer meadow so timber never runs dry.
+    for (let i = 0; i < 2 && this.pickups.length < 22; i++) {
       const a = this.rand() * Math.PI * 2;
-      this.spawnPickup("timber", clamp(HEARTH_POS.x + Math.cos(a) * 150, 40, WORLD_W - 40), clamp(HEARTH_POS.y + Math.sin(a) * 140, 50, WORLD_H - 40));
+      this.spawnPickup(
+        "timber",
+        clamp(this.plazaPos.x + Math.cos(a) * 145, 38, this.worldW - 38),
+        clamp(this.plazaPos.y + Math.sin(a) * 135, 48, this.worldH - 38),
+      );
     }
-    // Tasks left undone grow back: one bramble, plus one per overdue task (up to 3).
-    const regrow = 1 + Math.min(3, this.overdueCount);
+    // Regrow 1-2 cleared brambles at dawn so tasks can keep supplying sparks & timber.
     const cleared = this.brambles.filter((b) => b.cleared);
-    for (let i = 0; i < regrow && cleared.length; i++) {
+    const regrow = Math.min(2, cleared.length);
+    for (let i = 0; i < regrow; i++) {
       cleared.splice(Math.floor(this.rand() * cleared.length), 1)[0].cleared = false;
     }
     if (!this.secrets.has("causeway")) {
       this.sluiceOpen = false;
     }
-    if (this.nightsSurvived !== ENDURE_NIGHTS) this.banner(`DAY ${this.day} · DAWN · THE FIRE NEEDS WOOD`, "#a8f4e8");
-  }
-
-  // ── The Twilight ────────────────────────────────────────────────────
-
-  /** A wisp out of the forest: from `x,y` if given, else a random point on the treeline. */
-  private spawnWisp(x?: number, y?: number): void {
-    if (x === undefined || y === undefined) {
-      const a = this.rand() * Math.PI * 2;
-      x = clamp(HEARTH_POS.x + Math.cos(a) * 200, 14, WORLD_W - 14);
-      y = clamp(HEARTH_POS.y + Math.sin(a) * 200, 18, WORLD_H - 14);
-    }
-    this.wisps.push({ id: this.nextWispId++, x, y, hp: 1, speed: 0.28 + this.day * 0.05 + this.rand() * 0.08, wob: this.rand() * 6 });
-  }
-
-  /** The wisp's mark: the nearest lodge, or the hearth when it is nearer. */
-  private wispTarget(w: BasecampWisp): { x: number; y: number; lodge: BasecampLodge | null } {
-    let best: BasecampLodge | null = null, bd = Math.hypot(w.x - HEARTH_POS.x, w.y - HEARTH_POS.y);
-    for (const l of this.lodges) {
-      const d = Math.hypot(w.x - l.x, w.y - l.y);
-      if (d < bd) {
-        bd = d;
-        best = l;
-      }
-    }
-    return best ? { x: best.x, y: best.y, lodge: best } : { x: HEARTH_POS.x, y: HEARTH_POS.y, lodge: null };
-  }
-
-  private stepTwilight(): void {
-    if (this.phase === "night" && --this.wispTimer <= 0) {
-      this.spawnWisp();
-      this.wispTimer = Math.max(45, 240 - this.day * 30);
-    }
-    for (let i = this.wisps.length - 1; i >= 0; i--) {
-      const w = this.wisps[i];
-      w.wob += 0.08;
-      const tg = this.wispTarget(w);
-      const dx = tg.x - w.x, dy = tg.y - w.y, d = Math.hypot(dx, dy) || 1;
-      w.x += (dx / d) * w.speed + Math.cos(w.wob) * 0.25;
-      w.y += (dy / d) * w.speed + Math.sin(w.wob * 1.3) * 0.25;
-
-      // Light burns it down.
-      let burn = 0;
-      for (const b of this.braziers) if (b.lit && Math.hypot(w.x - b.x, w.y - b.y) < BRAZIER_REACH) burn += 1 / 45;
-      for (const l of this.lodges) if (l.level === 2 && Math.hypot(w.x - l.x, w.y - l.y) < WATCH_REACH) burn += 1 / 70;
-      w.hp -= burn;
-      if (this.warden.hasEmber && Math.hypot(w.x - this.warden.x, w.y - (this.warden.y - 4)) < EMBER_REACH) w.hp = 0;
-      if (w.hp <= 0) {
-        this.wisps.splice(i, 1);
-        this.dispelled++;
-        this.addScore(20);
-        this.events.push("dispel");
-        this.burst(w.x, w.y, "#c45aa8", 8);
-        continue;
-      }
-
-      if (d < 10) {
-        this.wisps.splice(i, 1);
-        if (!this.calm) this.shake = Math.max(this.shake, 2.5);
-        this.events.push("dim");
-        if (tg.lodge) {
-          const l = tg.lodge;
-          if (l.level === 2) {
-            l.level = 1;
-            this.pop(`${l.project.name.slice(0, 10)} DIMMED`, "#c45aa8", l.x, l.y - 16);
-          } else {
-            // A lodge with no light left gets overgrown: a cleared bramble nearby grows back.
-            const near = this.brambles.filter((b) => b.cleared).sort((a, b) => Math.hypot(a.x - l.x, a.y - l.y) - Math.hypot(b.x - l.x, b.y - l.y))[0];
-            if (near) near.cleared = false;
-            this.fuel -= 4;
-            this.pop("OVERGROWN", "#c45aa8", l.x, l.y - 16);
-          }
-        } else {
-          this.fuel -= 12;
-          this.pop("THE FIRE GUTTERS", "#c45aa8", HEARTH_POS.x, HEARTH_POS.y - 16);
-        }
-        this.burst(w.x, w.y, "#3a1a52", 10);
-      }
-    }
-  }
-
-  private stepHearth(): void {
-    this.fuel -= this.phase === "night" ? BURN_NIGHT : BURN_DAY;
-    if (this.fuel <= 0 && this.state === "play") {
-      this.fuel = 0;
-      this.state = "over";
-      this.overT = 90;
-      this.showLog = false;
-      this.events.push("over");
-      this.banner("THE HEARTH WENT OUT", "#c45aa8");
-    }
+    this.banner(`DAY ${this.day} · DAWN · NEW RESOURCES AT LODGES`, "#a8f4e8");
   }
 
   private findNearbyTarget(): InteractTarget | null {
@@ -815,19 +736,6 @@ export class BasecampSim {
       });
     }
 
-    for (const br of this.braziers) {
-      if (!br.lit && this.warden.hasEmber) {
-        push(Math.hypot(wx - br.x, wy - br.y), 26, {
-          kind: "brazier",
-          id: br.id,
-          x: br.x,
-          y: br.y,
-          prompt: "LIGHT WATCHFIRE",
-          urgent: true,
-        });
-      }
-    }
-
     for (const l of this.lodges) {
       if (l.level === 1 && this.timber >= UPGRADE_TIMBER) {
         push(Math.hypot(wx - l.x, wy - l.y), 30, {
@@ -838,62 +746,68 @@ export class BasecampSim {
           prompt: `BUILD WORKSHOP (${UPGRADE_TIMBER} WOOD)`,
           urgent: true,
         });
+      } else if (l.level === 2 && this.timber >= MONUMENT_TIMBER && this.sparks >= MONUMENT_SPARKS) {
+        push(Math.hypot(wx - l.x, wy - l.y), 30, {
+          kind: "lodge",
+          id: l.id,
+          x: l.x,
+          y: l.y,
+          prompt: `RAISE ARCHIVE (${MONUMENT_TIMBER}W ${MONUMENT_SPARKS}SP)`,
+          urgent: true,
+        });
       }
     }
 
     if (this.causewayOpen && !this.chestOpened) {
-      push(Math.hypot(wx - CHEST_POS.x, wy - CHEST_POS.y), 26, {
+      push(Math.hypot(wx - this.chestPos.x, wy - this.chestPos.y), 26, {
         kind: "chest",
         id: "chest",
-        x: CHEST_POS.x,
-        y: CHEST_POS.y,
+        x: this.chestPos.x,
+        y: this.chestPos.y,
         prompt: "OPEN SUNKEN CHEST",
         urgent: true,
       });
     }
 
-    if (this.timber > 0 && this.fuel < HEARTH_MAX - 8) {
-      push(Math.hypot(wx - HEARTH_POS.x, wy - HEARTH_POS.y), 30, {
-        kind: "hearth",
-        id: "hearth",
-        x: HEARTH_POS.x,
-        y: HEARTH_POS.y,
-        prompt: "FEED THE HEARTH (1 WOOD)",
-        urgent: this.fuel < 40,
-      });
-    }
+    push(Math.hypot(wx - this.sundialPos.x, wy - this.sundialPos.y), 24, {
+      kind: "sundial",
+      id: "sundial",
+      x: this.sundialPos.x,
+      y: this.sundialPos.y,
+      prompt: "ADVANCE SUNDIAL",
+    });
 
-    push(Math.hypot(wx - SLUICE_POS.x, wy - SLUICE_POS.y), 28, {
+    push(Math.hypot(wx - this.sluicePos.x, wy - this.sluicePos.y), 28, {
       kind: "sluice",
       id: "sluice",
-      x: SLUICE_POS.x,
-      y: SLUICE_POS.y,
+      x: this.sluicePos.x,
+      y: this.sluicePos.y,
       prompt: this.sluiceOpen ? "CLOSE SLUICE" : "OPEN MILL SLUICE",
     });
 
-    push(Math.hypot(wx - BELL_POS.x, wy - BELL_POS.y), 28, {
+    push(Math.hypot(wx - this.bellPos.x, wy - this.bellPos.y), 28, {
       kind: "bell",
       id: "bell",
-      x: BELL_POS.x,
-      y: BELL_POS.y,
+      x: this.bellPos.x,
+      y: this.bellPos.y,
       prompt: this.phase === "dusk" ? "RING DUSK BELL" : "RING BRONZE BELL",
       urgent: this.phase === "dusk" && !this.duskBellRung,
     });
 
-    push(Math.hypot(wx - RADIO_POS.x, wy - RADIO_POS.y), 28, {
+    push(Math.hypot(wx - this.radioPos.x, wy - this.radioPos.y), 28, {
       kind: "radio",
       id: "radio",
-      x: RADIO_POS.x,
-      y: RADIO_POS.y,
+      x: this.radioPos.x,
+      y: this.radioPos.y,
       prompt: this.duskBellRung && !this.radioTuned ? "TUNE DUSK SIGNAL" : "INSPECT TOWER",
       urgent: this.duskBellRung && !this.radioTuned,
     });
 
-    push(Math.hypot(wx - CAIRN_POS.x, wy - CAIRN_POS.y), 28, {
+    push(Math.hypot(wx - this.cairnPos.x, wy - this.cairnPos.y), 28, {
       kind: "cairn",
       id: "cairn",
-      x: CAIRN_POS.x,
-      y: CAIRN_POS.y,
+      x: this.cairnPos.x,
+      y: this.cairnPos.y,
       prompt: this.cairnAwakened ? "VALLEY BEACON" : "AWAKEN CAIRN",
       urgent: !this.cairnAwakened && this.sparks >= 3 && this.secrets.size >= 2,
     });
@@ -930,48 +844,53 @@ export class BasecampSim {
         this.pop(`CLEARED +${pts}`, "#7cc46a", b.x, b.y - 10);
         this.burst(b.x, b.y, "#c45aa8", 10);
         this.spawnPickup("timber", b.x - 4, b.y + 4);
-        if (b.overdue || this.rand() < 0.45) this.spawnPickup("spark", b.x + 6, b.y - 2);
-        return true;
-      }
-
-      case "brazier": {
-        const br = this.braziers.find((item) => item.id === t.id && !item.lit);
-        if (!br || !this.warden.hasEmber) return false;
-        br.lit = true;
-        this.addScore(75);
-        this.events.push("ember");
-        this.pop("WATCHFIRE LIT +75", "#ffb347", br.x, br.y - 12);
-        this.burst(br.x, br.y, "#ffb347", 12);
-        if (this.braziers.every((item) => item.lit)) {
-          this.unlockSecret("watchfires", 250, "WATCHFIRES LIT", br.x, br.y);
-        }
+        if (b.overdue || this.rand() < 0.5) this.spawnPickup("spark", b.x + 6, b.y - 2);
         return true;
       }
 
       case "lodge": {
-        const l = this.lodges.find((item) => item.id === t.id && item.level === 1);
-        if (!l || this.timber < UPGRADE_TIMBER) return false;
-        this.timber -= UPGRADE_TIMBER;
-        l.level = 2;
-        this.addScore(150);
-        this.events.push("build");
-        this.pop(`${l.project.name.slice(0, 10)} LVL 2!`, l.project.accent, l.x, l.y - 14);
-        this.burst(l.x, l.y, l.project.accent, 14);
-        this.spawnPickup("spark", l.x, l.y + 18);
-        const goal = Math.min(this.lodges.length, 3);
-        if (this.upgradedLodgesCount >= goal) {
-          this.unlockSecret("workshops", 250, "CAMP THRIVING", l.x, l.y);
+        const l = this.lodges.find((item) => item.id === t.id && item.level < 3);
+        if (!l) return false;
+        if (l.level === 1 && this.timber >= UPGRADE_TIMBER) {
+          this.timber -= UPGRADE_TIMBER;
+          l.level = 2;
+          this.addScore(150);
+          this.events.push("build");
+          this.pop(`${l.project.name.slice(0, 10)} LVL 2!`, l.project.accent, l.x, l.y - 14);
+          this.burst(l.x, l.y, l.project.accent, 14);
+          this.spawnPickup("spark", l.x, l.y + 18);
+          const goal = Math.min(this.lodges.length, 3);
+          if (this.workshopsCount >= goal) {
+            this.unlockSecret("workshops", 250, "THRIVING VALLEY", l.x, l.y);
+          }
+          return true;
         }
-        return true;
+        if (l.level === 2 && this.timber >= MONUMENT_TIMBER && this.sparks >= MONUMENT_SPARKS) {
+          this.timber -= MONUMENT_TIMBER;
+          this.sparks -= MONUMENT_SPARKS;
+          l.level = 3;
+          this.addScore(250);
+          this.events.push("build");
+          const lore = l.topNoteTitle ? `ARCHIVE: ${l.topNoteTitle.slice(0, 14)}` : `${l.project.name.slice(0, 10)} ARCHIVE!`;
+          this.pop(lore, "#fff2a0", l.x, l.y - 16);
+          this.burst(l.x, l.y, "#fff2a0", 18);
+          this.unlockSecret("monument", 250, "VALLEY ARCHIVE", l.x, l.y);
+          return true;
+        }
+        return false;
+      }
+
+      case "sundial": {
+        return this.waitToNextPhase();
       }
 
       case "sluice": {
         this.sluiceOpen = !this.sluiceOpen;
         this.events.push("sluice");
-        this.burst(SLUICE_POS.x, SLUICE_POS.y, "#47a3e6", 8);
-        this.pop(this.sluiceOpen ? "CREEK DIVERTED" : "SLUICE CLOSED", "#47a3e6", SLUICE_POS.x, SLUICE_POS.y - 12);
+        this.burst(this.sluicePos.x, this.sluicePos.y, "#47a3e6", 8);
+        this.pop(this.sluiceOpen ? "CREEK DIVERTED" : "SLUICE CLOSED", "#47a3e6", this.sluicePos.x, this.sluicePos.y - 12);
         if (this.sluiceOpen) {
-          this.banner("MILL SLUICE OPEN · WATCH SE POND AT NIGHT", "#47a3e6");
+          this.banner("MILL SLUICE OPEN · CHECK SE POND AT NIGHT", "#47a3e6");
         }
         return true;
       }
@@ -980,14 +899,14 @@ export class BasecampSim {
         if (this.bellCooldown > 0) return false;
         this.bellCooldown = 40;
         this.events.push("bell");
-        this.rings.push({ x: BELL_POS.x, y: BELL_POS.y, r: 6, color: "#fff2a0", life: 45 });
+        this.rings.push({ x: this.bellPos.x, y: this.bellPos.y, r: 6, color: "#fff2a0", life: 45 });
         if (this.phase === "dusk") {
           this.duskBellRung = true;
           this.addScore(80);
-          this.pop("DUSK CHIME +80", "#fff2a0", BELL_POS.x, BELL_POS.y - 14);
-          this.banner("BELL RESONATES TO SOUTH RADIO TOWER!", "#ff9e44");
+          this.pop("DUSK CHIME +80", "#fff2a0", this.bellPos.x, this.bellPos.y - 14);
+          this.banner("BELL RESONATES TO SW RADIO TOWER!", "#ff9e44");
         } else {
-          this.pop("CLANG! TRY AT DUSK", "#e3a23b", BELL_POS.x, BELL_POS.y - 12);
+          this.pop("CLANG! TRY AT DUSK", "#e3a23b", this.bellPos.x, this.bellPos.y - 12);
         }
         return true;
       }
@@ -997,12 +916,12 @@ export class BasecampSim {
           this.radioTuned = true;
           this.sparks += 2;
           this.events.push("spark");
-          this.rings.push({ x: RADIO_POS.x, y: RADIO_POS.y, r: 5, color: "#2ec4b6", life: 45 });
-          this.unlockSecret("dusk-bell", 350, "DUSK BROADCAST", RADIO_POS.x, RADIO_POS.y);
+          this.rings.push({ x: this.radioPos.x, y: this.radioPos.y, r: 5, color: "#2ec4b6", life: 45 });
+          this.unlockSecret("dusk-bell", 350, "DUSK BROADCAST", this.radioPos.x, this.radioPos.y);
         } else if (this.secrets.has("dusk-bell")) {
-          this.pop("SIGNAL LOCKED", "#2ec4b6", RADIO_POS.x, RADIO_POS.y - 12);
+          this.pop("SIGNAL LOCKED", "#2ec4b6", this.radioPos.x, this.radioPos.y - 12);
         } else {
-          this.pop("NEEDS DUSK BELL ECHO", "#8fb8ff", RADIO_POS.x, RADIO_POS.y - 12);
+          this.pop("NEEDS DUSK BELL ECHO", "#8fb8ff", this.radioPos.x, this.radioPos.y - 12);
         }
         return true;
       }
@@ -1012,43 +931,34 @@ export class BasecampSim {
         this.chestOpened = true;
         this.sparks += 2;
         this.timber += 1;
-        this.unlockSecret("causeway", 300, "SUNKEN RELIC", CHEST_POS.x, CHEST_POS.y);
+        this.unlockSecret("causeway", 300, "SUNKEN RELIC", this.chestPos.x, this.chestPos.y);
         return true;
       }
 
       case "cairn": {
         if (this.cairnAwakened) {
-          this.pop("VALLEY BEACON SHINES", "#a8f4e8", CAIRN_POS.x, CAIRN_POS.y - 14);
+          this.pop("VALLEY BEACON SHINES", "#a8f4e8", this.cairnPos.x, this.cairnPos.y - 14);
           return true;
         }
         if (this.sparks >= 3 && this.secrets.size >= 2) {
           this.sparks -= 3;
           this.cairnAwakened = true;
-          this.auroraTimer = 420;
-          this.unlockSecret("cairn", 600, "THE FIFTH CAIRN!", CAIRN_POS.x, CAIRN_POS.y);
-          this.banner("VALLEY AWAKENED! KEEP EXPLORING FOR HIGH SCORE", "#a8f4e8");
+          this.auroraTimer = 480;
+          this.unlockSecret("cairn", 600, "THE FIFTH CAIRN!", this.cairnPos.x, this.cairnPos.y);
+          this.banner("VALLEY AWAKENED! AURORA OVER BASECAMP", "#a8f4e8");
         } else {
-          this.pop(`NEED 3 SPARKS (${this.sparks}/3) & 2 SECRETS`, "#c7e4ff", CAIRN_POS.x, CAIRN_POS.y - 14);
+          this.pop(`NEED 3 SPARKS (${this.sparks}/3) & 2 SECRETS`, "#c7e4ff", this.cairnPos.x, this.cairnPos.y - 14);
         }
-        return true;
-      }
-
-      case "hearth": {
-        if (this.timber <= 0 || this.fuel >= HEARTH_MAX - 8) return false;
-        this.timber--;
-        this.fuel = Math.min(HEARTH_MAX, this.fuel + FEED_FUEL);
-        this.addScore(10);
-        this.events.push("feed");
-        this.pop(`FIRE ${Math.round(this.fuel)}`, "#ffb347", HEARTH_POS.x, HEARTH_POS.y - 14);
-        this.burst(HEARTH_POS.x, HEARTH_POS.y - 4, "#ffb347", 12);
         return true;
       }
 
       case "settler": {
         const s = this.settlers.find((item) => item.lodgeId === t.id);
         if (!s) return false;
+        if (s.sayTimer > 0 && textWidth(s.say) > 104) return false;
         s.say = this.settlerHint(s);
-        s.sayTimer = 180;
+        s.sayDuration = tickerDuration(s.say, 104, 180);
+        s.sayTimer = s.sayDuration;
         this.events.push("log");
         return true;
       }
@@ -1061,31 +971,47 @@ export class BasecampSim {
   private settlerHint(s: BasecampSettler): string {
     const lodge = this.lodges.find((l) => l.id === s.lodgeId);
     if (lodge && lodge.level === 1 && this.timber >= UPGRADE_TIMBER) {
-      return `UPGRADE ${s.name} WITH WOOD!`;
+      return `UPGRADE ${s.name} TO WORKSHOP!`;
     }
-    if (this.fuel < 40) return "THE FIRE'S LOW. BRING WOOD!";
+    if (lodge && lodge.level === 2 && this.timber >= MONUMENT_TIMBER && this.sparks >= MONUMENT_SPARKS) {
+      return `RAISE ${s.name} INTO AN ARCHIVE!`;
+    }
+    if (lodge && lodge.level === 3 && lodge.topNoteTitle) {
+      return `ARCHIVE READS: ${lodge.topNoteTitle.slice(0, 18)}`;
+    }
     switch (this.phase) {
       case "dawn":
-        return this.day > 1 ? "THE BRAMBLES GREW BACK" : "OPEN THE SLUICE BEFORE NIGHT";
+        return !this.sluiceOpen ? "OPEN THE NW SLUICE FOR TONIGHT" : "TIMBER GROWS BY EVERY LODGE";
       case "noon":
-        return lodge && lodge.level === 1 ? "A WORKSHOP KEEPS ONE ON WATCH" : "THE BELL SINGS AT DUSK";
+        return "CHECK THE SUNDIAL TO STEP FORWARD";
       case "dusk":
-        return "LIGHT THE WATCHFIRES. IT'S COMING.";
+        return !this.duskBellRung ? "RING EAST BELL FOR SW RADIO ECHO!" : "TUNE THE SW RADIO TOWER NOW!";
       case "night":
-        return this.sluiceOpen ? "THE POND STONES ARE BARE" : "SWAT THEM WITH YOUR EMBER";
+        return this.sluiceOpen ? "THE SE POND STONES ARE BARE" : "FIREFLIES DANCE IN THE GLADE";
     }
   }
 
   private blockedAt(x: number, y: number): boolean {
-    if (x < 18 || x > WORLD_W - 18 || y < 22 || y > WORLD_H - 18) return true;
+    if (x < 18 || x > this.worldW - 18 || y < 22 || y > this.worldH - 18) return true;
     // South-east pond blocks walking unless causeway stepping stones are raised
-    // (A Warden already inside when it closes may still wade toward shore.)
-    if (!this.causewayOpen && Math.hypot(x - POND_POS.x, y - POND_POS.y) < 34) {
+    if (!this.causewayOpen && Math.hypot(x - this.pondPos.x, y - this.pondPos.y) < 34) {
       const w = this.warden;
-      if (Math.hypot(w.x - POND_POS.x, w.y - POND_POS.y) >= 34 || Math.hypot(x - POND_POS.x, y - POND_POS.y) < Math.hypot(w.x - POND_POS.x, w.y - POND_POS.y)) return true;
+      if (Math.hypot(w.x - this.pondPos.x, w.y - this.pondPos.y) >= 34 || Math.hypot(x - this.pondPos.x, y - this.pondPos.y) < Math.hypot(w.x - this.pondPos.x, w.y - this.pondPos.y)) {
+        return true;
+      }
     }
-    // Central Hearthfire pit solid core
-    if (Math.hypot(x - HEARTH_POS.x, y - HEARTH_POS.y) < 12) return true;
+    if (Math.hypot(x - this.plazaPos.x, y - this.plazaPos.y) < 11) return true;
+    if (Math.hypot(x - this.sundialPos.x, y - this.sundialPos.y) < 8) return true;
+    if (Math.hypot(x - this.cairnPos.x, y - this.cairnPos.y) < 10) return true;
+    if (Math.hypot(x - this.sluicePos.x, y - this.sluicePos.y) < 9) return true;
+    if (Math.hypot(x - this.bellPos.x, y - this.bellPos.y) < 9) return true;
+    if (Math.hypot(x - this.radioPos.x, y - this.radioPos.y) < 9) return true;
+    for (const l of this.lodges) {
+      if (Math.hypot(x - l.x, y - l.y) < 11) return true;
+    }
+    for (const tr of this.trees) {
+      if (Math.hypot(x - tr.x, y - tr.y) < 6) return true;
+    }
     return false;
   }
 
@@ -1124,26 +1050,21 @@ export class BasecampSim {
       const ny = (dy / len) * spd;
       const candX = this.warden.x + nx;
       const candY = this.warden.y + ny;
-      if (!this.blockedAt(candX, this.warden.y)) this.warden.x = candX;
-      if (!this.blockedAt(this.warden.x, candY)) this.warden.y = candY;
+      let moved = false;
+      if (!this.blockedAt(candX, this.warden.y)) {
+        this.warden.x = candX;
+        moved = true;
+      }
+      if (!this.blockedAt(this.warden.x, candY)) {
+        this.warden.y = candY;
+        moved = true;
+      }
+      if (!moved) this.walkTarget = null;
       this.warden.a = Math.atan2(ny, nx) + Math.PI / 2;
       this.warden.walkPhase += 0.22;
       if (this.t % 18 === 0) this.events.push("step");
     } else {
       this.warden.walkPhase *= 0.8;
-    }
-
-    // Refuel Ember near central Hearthfire
-    if (Math.hypot(this.warden.x - HEARTH_POS.x, this.warden.y - HEARTH_POS.y) <= 26) {
-      if (!this.warden.hasEmber) {
-        this.warden.hasEmber = true;
-        this.events.push("ember");
-        this.pop("EMBER LIT", "#ffb347", this.warden.x, this.warden.y - 12);
-      }
-      this.warden.emberTimer = 720;
-    } else if (this.warden.emberTimer > 0) {
-      this.warden.emberTimer--;
-      if (this.warden.emberTimer === 0) this.warden.hasEmber = false;
     }
 
     // Auto-collect timber & sparks
@@ -1172,39 +1093,37 @@ export class BasecampSim {
     for (let i = 0; i < this.settlers.length; i++) {
       const s = this.settlers[i];
       if (s.sayTimer > 0) s.sayTimer--;
-      // Clockwork waypoint schedule per phase
       let tx = s.homeX;
       let ty = s.homeY;
       if (this.phase === "dawn") {
         if (i === 0) {
-          tx = SLUICE_POS.x + 14;
-          ty = SLUICE_POS.y + 18;
+          tx = this.sluicePos.x + 14;
+          ty = this.sluicePos.y + 18;
         } else {
           tx = s.homeX + Math.sin(this.t * 0.015 + i) * 14;
           ty = s.homeY + 10;
         }
       } else if (this.phase === "noon") {
         const ang = (Math.PI * 2 * i) / Math.max(1, this.settlers.length) + this.t * 0.004;
-        tx = HEARTH_POS.x + Math.cos(ang) * 30;
-        ty = HEARTH_POS.y + Math.sin(ang) * 26;
+        tx = this.plazaPos.x + Math.cos(ang) * 30;
+        ty = this.plazaPos.y + Math.sin(ang) * 26;
       } else if (this.phase === "dusk") {
         if (i === 1 % this.settlers.length) {
-          tx = BELL_POS.x - 16;
-          ty = BELL_POS.y + 12;
+          tx = this.bellPos.x - 16;
+          ty = this.bellPos.y + 12;
         } else if (i === 2 % this.settlers.length) {
-          tx = RADIO_POS.x + 18;
-          ty = RADIO_POS.y - 8;
+          tx = this.radioPos.x + 18;
+          ty = this.radioPos.y - 8;
         }
       } else {
-        // Night: workshop settlers keep watch at their lodge; the rest huddle by the hearth.
         const lodge = this.lodges.find((l) => l.id === s.lodgeId);
         const ang = (Math.PI * 2 * i) / Math.max(1, this.settlers.length);
-        if (lodge && lodge.level === 2) {
+        if (lodge && lodge.level >= 2) {
           tx = lodge.x + Math.cos(this.t * 0.02 + i) * 14;
           ty = lodge.y + 12 + Math.sin(this.t * 0.02 + i) * 6;
         } else {
-          tx = HEARTH_POS.x + Math.cos(ang) * 20;
-          ty = HEARTH_POS.y + Math.sin(ang) * 18;
+          tx = this.plazaPos.x + Math.cos(ang) * 22;
+          ty = this.plazaPos.y + Math.sin(ang) * 20;
         }
       }
 
@@ -1246,14 +1165,12 @@ export class BasecampSim {
     }
 
     if (this.state === "title") {
-      // Cozy animated campfire scene behind the title overlay
       this.stepSettlers();
       this.centerCamera();
       return;
     }
 
-    if (this.state === "over") {
-      if (this.overT > 0) this.overT--;
+    if (this.state !== "play") {
       this.stepSettlers();
       this.centerCamera();
       return;
@@ -1263,8 +1180,6 @@ export class BasecampSim {
       this.advanceClock(1);
       this.stepWarden();
       this.stepSettlers();
-      this.stepTwilight();
-      this.stepHearth();
     }
     this.nearby = this.findNearbyTarget();
     this.centerCamera();

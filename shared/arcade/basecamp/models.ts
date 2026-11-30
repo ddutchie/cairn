@@ -69,16 +69,22 @@ export function settlerModel(accent: string): Model {
   if (m) return m;
   const dark = lerpHex(accent, INKY, 0.35);
   const bright = lerpHex(accent, "#ffffff", 0.28);
-  m = makeModel(7, 7, 11, (x, y, z) => {
-    const dx = Math.abs(x - 3), dy = Math.abs(y - 3);
-    if (z < 2) return dx === 1 && dy === 0 ? "#3a2416" : null;
-    if (z < 6) return dx <= 2 && dy <= 1 ? (dx === 2 ? dark : accent) : null;
-    if (z < 9) {
-      if (dx > 1 || dy > 1) return null;
-      if (y === 2 && z === 7) return "#f0c8a0";
-      return z === 8 ? bright : accent;
+  // Two legs, shoulders with swinging hands, a bare head and a wide-brimmed
+  // hat, so a settler reads as a person from above and from any side.
+  m = makeModel(11, 9, 13, (x, y, z) => {
+    const cx = 5, cy = 4;
+    const dx = Math.abs(x - cx), dy = Math.abs(y - cy);
+    if (z < 3) return dx >= 1 && dx <= 2 && dy <= 1 ? (z === 0 ? "#2a1a10" : "#4a3a5a") : null;
+    if (z < 7) {
+      if (dx === 4 && dy === 0) return z === 3 ? "#f0c8a0" : z >= 4 ? dark : null;
+      return dx <= 3 && dy <= 1 && (dx < 3 || z >= 5) ? (dx === 3 ? dark : accent) : null;
     }
-    return z === 9 && dx <= 1 && dy <= 1 ? bright : null;
+    if (z < 10) {
+      if (dx > 2 || dy > 2 || dx + dy > 3) return null;
+      return y > cy && z === 8 && dx === 1 ? "#2a1a10" : "#f0c8a0";
+    }
+    if (z === 10) return dx * dx + dy * dy <= 14 ? bright : null;
+    return z < 13 && dx <= 2 && dy <= 2 && dx + dy <= 3 ? (z === 11 ? dark : bright) : null;
   });
   settlerCache.set(accent, m);
   return m;
@@ -99,8 +105,8 @@ export const HEARTH_MODEL: Model = makeModel(11, 11, 6, (x, y, z) => {
 });
 
 const lodgeCache = new Map<string, Model>();
-/** Project Camp (stage 1 = pitched canvas tent, stage 2 = timber workshop with warm windows & chimney). */
-export function lodgeModel(accent: string, level: 1 | 2): Model {
+/** Project Lodge (1 = canvas tent, 2 = timber workshop, 3 = stone-and-timber archive monument). */
+export function lodgeModel(accent: string, level: 1 | 2 | 3): Model {
   const key = `${accent}:${level}`;
   let m = lodgeCache.get(key);
   if (m) return m;
@@ -117,7 +123,7 @@ export function lodgeModel(accent: string, level: 1 | 2): Model {
       if (z < h - 1.2 && y > 1 && y < 11) return null;
       return (dx >> 1) % 2 ? stripe : y === 11 ? "#efe4c8" : "#d8ccb0";
     });
-  } else {
+  } else if (level === 2) {
     m = makeModel(17, 15, 15, (x, y, z) => {
       const dx = Math.abs(x - 8), dy = Math.abs(y - 7);
       // Chimney at back-right
@@ -138,18 +144,58 @@ export function lodgeModel(accent: string, level: 1 | 2): Model {
       if (z === 14 && dx <= 1) return "#fff2a0";
       return dx >= maxX - 1.1 ? roofDark : ((x + z) % 3 === 0 ? stripe : accent);
     });
+  } else {
+    // Stage 3: Archive / Observatory Monument — stone plinth, upper hall, amber bay windows, lantern spire
+    m = makeModel(19, 17, 19, (x, y, z) => {
+      const dx = Math.abs(x - 9), dy = Math.abs(y - 8);
+      // Central lantern spire
+      if (z >= 14) {
+        if (dx <= 1 && dy <= 1) {
+          if (z === 18) return dx === 0 && dy === 0 ? "#fff2a0" : null;
+          if (z >= 16) return dx === 0 || dy === 0 ? "#fff2a0" : roofDark;
+          return STONE_L;
+        }
+        return null;
+      }
+      // Stone foundation & corner buttresses (z 0..3)
+      if (z < 4) {
+        if (dx > 7 || dy > 6) return null;
+        if (y === 14 && dx <= 1) return z === 3 ? WOOD_L : "#2b190f";
+        if (dx === 7 && dy === 6) return STONE_L;
+        return (x + y + z) % 2 ? STONE : STONE_D;
+      }
+      // Timber upper hall with arched amber bay windows (z 4..9)
+      if (z < 10) {
+        if (dx > 7 || dy > 6) return null;
+        if (y === 14 && dx <= 1 && z < 6) return z === 5 ? "#e3a23b" : "#3a2214";
+        if ((dx === 7 && dy <= 2 && z >= 5 && z <= 8) || (y === 14 && dx >= 3 && dx <= 4 && z >= 6 && z <= 8)) {
+          return z === 7 ? "#fff2a0" : "#ffbe55";
+        }
+        if (dx === 7 && dy === 6) return STONE_L;
+        return dx === 7 || dy === 6 ? (z % 2 ? WOOD_L : WOOD) : null;
+      }
+      // Steep gabled monument roof in project accent (z 10..13)
+      const maxX = 8 - (z - 10) * 1.35;
+      const maxY = 7 - (z - 10) * 0.6;
+      if (dx > maxX || dy > maxY) return null;
+      if (z === 13 && dx <= 2) return "#e3a23b";
+      return dx >= maxX - 1.2 || dy >= maxY - 0.8 ? roofDark : ((x + z) % 3 === 0 ? stripe : accent);
+    });
   }
   lodgeCache.set(key, m);
   return m;
 }
 
-/** Watchfire Brazier (stone basin — fire sprite animates above when lit). */
-export const BRAZIER_MODEL: Model = makeModel(9, 9, 9, (x, y, z) => {
-  const r = Math.hypot(x - 4, y - 4);
+/** Valley Sundial plinth beside the Hearthfire Plaza for advancing time to the next phase. */
+export const SUNDIAL_MODEL: Model = makeModel(9, 9, 11, (x, y, z) => {
+  const dx = Math.abs(x - 4), dy = Math.abs(y - 4);
+  const r = Math.hypot(dx, dy);
   if (z <= 1) return r <= 3.6 ? STONE_D : null;
-  if (z <= 4) return r <= 2.1 ? STONE : null;
-  if (z <= 7) return r <= 3.5 && (z < 7 || r >= 2.2) ? (z === 7 ? STONE_L : STONE_D) : null;
-  if (z === 8 && r < 2.2) return "#4a3022";
+  if (z <= 5) return r <= 1.8 ? (z % 2 ? STONE : STONE_L) : null;
+  if (z === 6) return r <= 3.3 ? (r >= 2.4 ? "#e3a23b" : STONE_L) : null;
+  if (z === 7 && r <= 2.5) return "#e3a23b";
+  // Slanted brass gnomon pointing north (-y)
+  if (z >= 8 && z <= 10 && dx === 0 && y === 4 - (z - 7)) return z === 10 ? "#fff2a0" : "#e3a23b";
   return null;
 });
 

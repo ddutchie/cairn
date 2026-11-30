@@ -4,15 +4,47 @@
  * offscreen or live 2D canvas with nearest-neighbour rendering.
  */
 
+import { ACOUSTIC_GRID, MAX_ECHO_MS, strongestReflection, type AcousticPoint, type AcousticProbe } from "@cairn/shared/arcade/pixel/acoustics";
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
+import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
+import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
+import { bakePortSoup, createPortSoupScratch, portRig } from "@cairn/shared/arcade/gpu/port";
+import { makePortRenderer, type PortRenderer } from "@cairn/shared/arcade/gpu/shaders";
 
 function mkCanvas(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
   return c;
+}
+
+/** Which raster path the last 3D frame took (for harness status + debugging). */
+let lastGpuPath: "gpu" | "cpu" = "cpu";
+/** Last frame's GPU render census (draw calls, tris, hardware GPU ms, GL submit+blit ms) for the profiler HUD. */
+let lastGpuCalls = 0;
+let lastGpuTris = 0;
+let lastGpuMs: number | null = null;
+let lastGlMs: number | null = null;
+export const gpuRenderStats = (): { calls: number; tris: number; gpuMs: number | null; glMs: number | null } => ({
+  calls: lastGpuCalls,
+  tris: lastGpuTris,
+  gpuMs: lastGpuMs,
+  glMs: lastGlMs,
+});
+/** Why the CPU path is active (null-context, init exception, …). */
+let lastGpuNote = "startup";
+let gpuWarned = false;
+export const gpuPath = (): "gpu" | "cpu" => lastGpuPath;
+export const gpuNote = (): string => lastGpuNote;
+function noteCpu(reason: string): void {
+  lastGpuPath = "cpu";
+  lastGpuNote = reason;
+  if (!gpuWarned) {
+    gpuWarned = true;
+    console.warn(`[arcade] CPU fallback: ${reason}`);
+  }
 }
 
 function rgbaToCanvas(w: number, h: number, rgba: Uint8Array): HTMLCanvasElement {
@@ -49,9 +81,26 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private ctx: CanvasRenderingContext2D;
   private readonly tintedFonts = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
   private readonly tintScratch = mkCanvas(1, 1);
+  private rgbaScratch: HTMLCanvasElement | null = null;
+  private rgbaCtx: CanvasRenderingContext2D | null = null;
+  private rgbaImg: ImageData | null = null;
+  private readonly gpu3DEnabled: boolean;
+  private glCanvas: HTMLCanvasElement | null = null;
+  private glRen: PortRenderer | null = null;
+  private gl: WebGL2RenderingContext | null = null;
+  private glFailed = false;
+  private acousticDebug: { probe: AcousticProbe; samples: Uint8Array; result: ReturnType<typeof strongestReflection> } | null = null;
+  private readonly bakeScratch = createPortSoupScratch();
+  private readonly staticBakeScratch = createPortSoupScratch();
+  private lastStaticKey = "";
+  private lastStaticVersion = -1;
+  private lastStaticTris = 0;
+  private lastCalls = 0;
+  private lastTris = 0;
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number) {
+  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true) {
     this.canvas = canvas;
+    this.gpu3DEnabled = gpu3D;
     this.W = width;
     this.H = height;
     this.canvas.width = width;
@@ -148,6 +197,398 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.ctx.globalAlpha = alpha;
     this.ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
     this.ctx.globalAlpha = 1;
+  }
+
+  drawRGBA(w: number, h: number, rgba: Uint8Array, dx: number, dy: number, dw: number, dh: number, alpha = 1): void {
+    if (w <= 0 || h <= 0 || dw <= 0 || dh <= 0) return;
+    if (!this.rgbaScratch || this.rgbaScratch.width !== w || this.rgbaScratch.height !== h) {
+      this.rgbaScratch = mkCanvas(w, h);
+      this.rgbaCtx = this.rgbaScratch.getContext("2d")!;
+      this.rgbaImg = this.rgbaCtx.createImageData(w, h);
+    }
+    this.rgbaImg!.data.set(rgba);
+    this.rgbaCtx!.putImageData(this.rgbaImg!, 0, 0);
+    this.ctx.globalAlpha = alpha;
+    this.ctx.drawImage(this.rgbaScratch, 0, 0, w, h, dx, dy, dw, dh);
+    this.ctx.globalAlpha = 1;
+  }
+
+  private ensureGpu(w: number, h: number): PortRenderer | null {
+    if (!this.gpu3DEnabled || this.glFailed) {
+      if (!this.gpu3DEnabled) noteCpu("gpu3D disabled (?cpu=1)");
+      return null;
+    }
+    if (!this.glCanvas) {
+      try {
+        const c = mkCanvas(w, h);
+        const gl = c.getContext("webgl2", { antialias: false, alpha: true, premultipliedAlpha: false }) as WebGL2RenderingContext | null;
+        if (!gl) {
+          this.glFailed = true;
+          let hint = "browser gave no WebGL2 context (GPU blocklisted or software GL disabled)";
+          try {
+            const probe = mkCanvas(1, 1).getContext("webgl");
+            hint = probe ? "WebGL2 unavailable (only WebGL1 offered)" : `${hint}; WebGL1 also unavailable — WebGL is fully off`;
+          } catch {
+            hint = `${hint}; WebGL1 probe threw — WebGL is fully off`;
+          }
+          noteCpu(hint);
+          return null;
+        }
+        this.glCanvas = c;
+        this.gl = gl;
+        c.addEventListener("webglcontextlost", (event) => {
+          event.preventDefault();
+          this.glRen = null;
+          this.acousticDebug = null;
+        });
+        c.addEventListener("webglcontextrestored", () => {
+          this.glRen = null;
+          this.glFailed = false;
+        });
+      } catch (e) {
+        this.glFailed = true;
+        noteCpu(`context setup threw: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
+        return null;
+      }
+    }
+    const gl = this.gl!;
+    if (gl.isContextLost()) {
+      this.glRen = null;
+      return null;
+    }
+    const canvas = this.glCanvas!;
+    const resized = canvas.width !== w || canvas.height !== h;
+    if (resized) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    try {
+      if (!this.glRen) {
+        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true });
+        this.lastStaticKey = "";
+        this.lastStaticVersion = -1;
+        this.lastStaticTris = 0;
+        this.glRen.setSize(w, h);
+      } else if (resized) {
+        this.glRen.setSize(w, h);
+      }
+    } catch (e) {
+      this.glRen = null;
+      this.glFailed = !gl.isContextLost();
+      noteCpu(`renderer setup failed: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
+    }
+    return this.glRen;
+  }
+
+  private drawAcousticDebug(probe: AcousticProbe, x: number, y: number, w: number, h: number, px: number, py: number, source?: [number, number]): void {
+    const ctx = this.ctx;
+    const debug = this.acousticDebug?.probe.space === probe.space ? this.acousticDebug : null;
+    const result = debug?.result;
+    ctx.save();
+    ctx.fillStyle = "#ffcf67";
+    ctx.fillRect(px - 2, py - 2, 5, 5);
+    if (source) {
+      ctx.fillStyle = "#e890ff";
+      ctx.fillRect(source[0] - 2, source[1] - 2, 5, 5);
+    }
+    if (debug) {
+      for (let i = 0; i < debug.samples.length / 4; i++) {
+        const confidence = debug.samples[i * 4 + 3];
+        if (!confidence) continue;
+        const gx = x + ((i % ACOUSTIC_GRID) + 0.5) * w / ACOUSTIC_GRID;
+        const gy = y + (1 - (Math.floor(i / ACOUSTIC_GRID) + 0.5) / ACOUSTIC_GRID) * h;
+        ctx.fillStyle = confidence > 1 ? "#65deb0" : "#b0b5bf";
+        ctx.fillRect(gx - 1, gy - 1, 2, 2);
+        if (i === result?.index) {
+          ctx.strokeStyle = "#65deb0";
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(gx, gy);
+          if (source) ctx.lineTo(source[0], source[1]);
+          ctx.stroke();
+          ctx.fillRect(gx - 2, gy - 2, 5, 5);
+        }
+      }
+    }
+    const left = x + 8;
+    const top = y + h * 0.2;
+    const width = Math.min(w - 16, 170);
+    ctx.fillStyle = "#121826";
+    ctx.fillRect(left, top, width, 41);
+    ctx.font = "8px monospace";
+    ctx.fillStyle = "#eef3fc";
+    ctx.fillText(result ? `Echo ${result.delayMs.toFixed(0)} ms · ${result.pathMeters.toFixed(1)} m` : "No stable reflection", left + 4, top + 10);
+    if (result) ctx.fillText(`Gain ${result.gain.toFixed(2)} · Pan ${result.pan.toFixed(2)} · Conf. ${result.confidence.toFixed(2)}`, left + 4, top + 20, width - 8);
+    const baseline = top + 36;
+    ctx.fillStyle = "#b0b5bf";
+    ctx.fillRect(left + 5, baseline, width - 10, 1);
+    ctx.fillStyle = "#ffcf67";
+    ctx.fillRect(left + 5, baseline - 12, 1, 12);
+    if (result) {
+      ctx.fillStyle = "#65deb0";
+      const echoHeight = Math.max(2, Math.round(result.gain * 16));
+      ctx.fillRect(left + 5 + result.delayMs / MAX_ECHO_MS * (width - 12), baseline - echoHeight, 2, echoHeight);
+    }
+    ctx.restore();
+  }
+
+  drawFB(fb: Framebuffer3D, dx: number, dy: number, dw: number, dh: number, alpha = 1): boolean {
+    if (!this.gpu3DEnabled || this.glFailed) {
+      fb.gpuOnly = false;
+      if (!this.gpu3DEnabled) noteCpu("gpu3D disabled (?cpu=1)");
+      else lastGpuPath = "cpu";
+      lastGpuCalls = 0;
+      lastGpuTris = 0;
+      lastGpuMs = null;
+      lastGlMs = null;
+      return false;
+    }
+    const crispK = arcadeFx().crisp;
+    const resK = crispK || 1;
+    const glW = fb.w * resK;
+    const glH = fb.h * resK;
+    const ren = this.ensureGpu(glW, glH);
+    if (!ren) {
+      fb.gpuOnly = false;
+      lastGpuPath = "cpu";
+      return false;
+    }
+    // Isolated pass for the tri programs (shadow-on-world reads it here;
+    // the composite pass reads the same index in present()).
+    const debugAcoustics = arcadeFx().debug3d === "acoustics";
+    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
+    ren.setDebugView(debugIdx);
+    if (!fb.gpuOnly) {
+      // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
+      // all subsequent frames and let blitFB present the CPU buffer once.
+      fb.gpuOnly = true;
+      return false;
+    }
+    lastGpuPath = "gpu";
+    const cam = fb.recordCam;
+    const records = fb.record;
+    if (!records) {
+      fb.shadowActive = false;
+      return false;
+    }
+
+    if (fb.customBackdrop) {
+      // Pre-3D CPU backdrop (stars, mountain ridges, planets): blit first, then
+      // draw transparent WebGL 3D geometry on top.
+      this.drawRGBA(fb.w, fb.h, fb.rgba, dx, dy, dw, dh, alpha);
+    }
+
+    const glStart = performance.now();
+    ren.setTime?.(glStart * 0.001);
+    ren.clear(fb.customBackdrop ? 0 : 1);
+    ren.setGrade(fb.gradeLUT, fb.gradeSat);
+    if (cam) {
+      ren.setCam({
+        eye: [cam.ex, cam.ey, cam.ez],
+        right: [cam.rx, cam.ry, cam.rz],
+        up: [cam.ux, cam.uy, cam.uz],
+        fwd: [cam.fx, cam.fy, cam.fz],
+        focal: cam.focal * resK, hw: cam.hw * resK, hh: cam.hh * resK, near: cam.near, far: cam.far,
+      });
+      ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
+      ren.setMist?.(
+        fb.mist
+          ? {
+              amount: fb.mist.amount,
+              top: fb.mist.top,
+              depth: fb.mist.depth,
+              col: [fb.mist.r, fb.mist.g, fb.mist.b],
+              clearings: fb.mist.clearings,
+            }
+          : null,
+      );
+      ren.setSpot?.(
+        fb.gpuSpot
+          ? {
+              pos: [fb.gpuSpot.x, fb.gpuSpot.y, fb.gpuSpot.z],
+              dir: [fb.gpuSpot.dx, fb.gpuSpot.dy, fb.gpuSpot.dz],
+              cosHalf: fb.gpuSpot.cosHalf,
+              range: fb.gpuSpot.range,
+              col: [fb.gpuSpot.r, fb.gpuSpot.g, fb.gpuSpot.b],
+            }
+          : null,
+      );
+    }
+    if (!fb.customBackdrop && fb.recordSky) {
+      const s = fb.recordSky;
+      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither });
+    }
+    const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
+    const st = fb.gpuStatic;
+    if (st && st.records.length > 0) {
+      if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
+        ren.resetStatic?.();
+        const stSoup = bakePortSoup(st.records, this.staticBakeScratch);
+        for (let i = 0; i < stSoup.groups.length; i++) {
+          const g = stSoup.groups[i];
+          ren.upload(`st${i}`, portRig(g.rig), g, false);
+        }
+        this.lastStaticKey = st.key;
+        this.lastStaticVersion = st.version;
+        this.lastStaticTris = stSoup.triCount;
+      } else if (fb.lights) {
+        // Keep static group lighting rig current even when VBO geometry stays resident.
+        const curRig = portRig(fb.lights);
+        ren.upload("st0", curRig, { triCount: this.lastStaticTris } as never, false);
+      }
+    } else if (this.lastStaticTris > 0) {
+      ren.resetStatic?.();
+      this.lastStaticKey = "";
+      this.lastStaticVersion = -1;
+      this.lastStaticTris = 0;
+    }
+    if (cam && (records.length > 0 || this.lastStaticTris > 0)) {
+      ren.resetStream();
+      let streamTris = 0;
+      if (records.length > 0) {
+        const soup = bakePortSoup(records, this.bakeScratch);
+        for (let i = 0; i < soup.groups.length; i++) {
+          const g = soup.groups[i];
+          ren.upload(`g${i}`, portRig(g.rig), g, true);
+        }
+        streamTris = soup.triCount;
+      }
+      ren.drawStream();
+      let grassTris = 0;
+      if (fb.gpuGrass && fb.gpuGrassCount > 0 && qualIdx >= 1) {
+        const gCount = qualIdx >= 2 ? fb.gpuGrassCount : (fb.gpuGrassCount >> 1);
+        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind);
+        grassTris = gCount * 4;
+      }
+      if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
+      this.lastTris = this.lastStaticTris + streamTris + grassTris;
+    } else {
+      this.lastTris = 0;
+    }
+    const post = fb.gpuPost;
+    const acoustics = fb.gpuAcoustics;
+    ren.present?.({
+      bloom: post?.bloom ?? 0,
+      vignette: !post || fb.customBackdrop ? 0 : post.vignette,
+      grain: !post || fb.customBackdrop ? 0 : post.grain,
+      seed: post?.seed ?? 0,
+      debug: debugIdx,
+      quality: qualIdx,
+    }, acoustics?.probe, acoustics ? (probe, samples) => {
+      const [x, y, z] = probe.source;
+      const direct = Math.hypot(x - probe.listener[0], y - probe.listener[1], z - probe.listener[2]) / probe.unitsPerMeter;
+      const result = strongestReflection(samples, direct);
+      acoustics.accept(probe, result);
+      if (debugAcoustics) this.acousticDebug = { probe, samples: samples.slice(), result };
+    } : undefined);
+
+    this.ctx.globalAlpha = alpha;
+    if (crispK) this.ctx.imageSmoothingEnabled = true;
+    this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
+    if (crispK) this.ctx.imageSmoothingEnabled = false;
+    this.ctx.globalAlpha = 1;
+    if (debugAcoustics && acoustics && cam) {
+      const project = ([x, y, z]: AcousticPoint): [number, number] | undefined => {
+        const vx = x - cam.ex, vy = y - cam.ey, vz = z - cam.ez;
+        const depth = vx * cam.fx + vy * cam.fy + vz * cam.fz;
+        if (depth <= cam.near) return;
+        return [
+          dx + (0.5 + (vx * cam.rx + vy * cam.ry + vz * cam.rz) * cam.focal / (2 * cam.hw * depth)) * dw,
+          dy + (0.5 - (vx * cam.ux + vy * cam.uy + vz * cam.uz) * cam.focal / (2 * cam.hh * depth)) * dh,
+        ];
+      };
+      const activeProbe = this.acousticDebug?.probe.space === acoustics.probe.space ? this.acousticDebug.probe : acoustics.probe;
+      const listener = project(activeProbe.listener);
+      if (listener) {
+        this.drawAcousticDebug(activeProbe, dx, dy, dw, dh, ...listener, activeProbe.impact ? project(activeProbe.source) : undefined);
+      }
+    } else {
+      this.acousticDebug = null;
+    }
+    const glElapsed = performance.now() - glStart;
+    this.lastCalls = ren.drawCalls();
+    lastGpuMs = ren.gpuMs();
+    lastGlMs = lastGlMs === null ? glElapsed : lastGlMs + (glElapsed - lastGlMs) * 0.15;
+
+    const sx = dw / Math.max(1, fb.w);
+    const sy = dh / Math.max(1, fb.h);
+
+    // 2D-in-fb overlays (ground fog wisps, rain/dust streaks, snow, ash, fireflies).
+    // Skip when isolating a GPU G-Buffer / render pass so the buffer reads cleanly.
+    if (debugIdx === 0 && fb.gpuOverlays.length > 0) {
+      for (let i = 0; i < fb.gpuOverlays.length; i++) {
+        const o = fb.gpuOverlays[i];
+        if (o.kind === "ellipse") {
+          const cx = dx + o.x * sx, cy = dy + o.y * sy;
+          const rx = o.rx * sx, ry = o.ry * sy;
+          const rad = Math.max(rx, ry);
+          if (rad <= 0.5) continue;
+          this.ctx.save();
+          this.ctx.translate(cx, cy);
+          this.ctx.scale(rx / rad, ry / rad);
+          const g = this.ctx.createRadialGradient(0, 0, 0, 0, 0, rad);
+          g.addColorStop(0, `rgba(${o.r},${o.g},${o.b},${o.a.toFixed(3)})`);
+          g.addColorStop(1, `rgba(${o.r},${o.g},${o.b},0)`);
+          this.ctx.fillStyle = g;
+          this.ctx.beginPath();
+          this.ctx.arc(0, 0, rad, 0, Math.PI * 2);
+          this.ctx.fill();
+          this.ctx.restore();
+        } else if (o.kind === "line") {
+          this.ctx.strokeStyle = `rgba(${o.r},${o.g},${o.b},${o.a.toFixed(3)})`;
+          this.ctx.lineWidth = Math.max(1, sx * 0.8);
+          this.ctx.beginPath();
+          this.ctx.moveTo(dx + o.x0 * sx, dy + o.y0 * sy);
+          this.ctx.lineTo(dx + o.x1 * sx, dy + o.y1 * sy);
+          this.ctx.stroke();
+        } else {
+          this.ctx.fillStyle = `rgba(${o.r},${o.g},${o.b},${o.a.toFixed(3)})`;
+          this.ctx.fillRect(Math.round(dx + o.x * sx), Math.round(dy + o.y * sy), Math.max(1, Math.round(o.w * sx)), Math.max(1, Math.round(sy)));
+        }
+      }
+    }
+
+    if (debugIdx === 0 && post) {
+      if (post.bloom > 0 && fb.gpuBlooms.length > 0) {
+        this.ctx.save();
+        this.ctx.globalCompositeOperation = "lighter";
+        const k = Math.min(1.2, post.bloom);
+        for (let i = 0; i < fb.gpuBlooms.length; i++) {
+          const b = fb.gpuBlooms[i];
+          const cx = dx + b.x * sx, cy = dy + b.y * sy;
+          const rad = b.rad * Math.max(sx, sy) * 1.45;
+          if (rad <= 0.5) continue;
+          const peak = Math.min(0.85, b.v * k * 0.72);
+          if (peak <= 0.01) continue;
+          const g = this.ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+          g.addColorStop(0, `rgba(${b.r | 0},${b.g | 0},${b.b | 0},${peak.toFixed(3)})`);
+          g.addColorStop(0.45, `rgba(${b.r | 0},${b.g | 0},${b.b | 0},${(peak * 0.35).toFixed(3)})`);
+          g.addColorStop(1, `rgba(${b.r | 0},${b.g | 0},${b.b | 0},0)`);
+          this.ctx.fillStyle = g;
+          this.ctx.beginPath();
+          this.ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          this.ctx.fill();
+        }
+        this.ctx.restore();
+      }
+      if (fb.customBackdrop && post.vignette > 0) {
+        const cx = dx + dw * 0.5, cy = dy + dh * 0.5;
+        const r0 = Math.min(dw, dh) * 0.34, r1 = Math.hypot(dw, dh) * 0.56;
+        const grad = this.ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+        grad.addColorStop(0, "rgba(0,0,0,0)");
+        grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.65, post.vignette * 0.38).toFixed(3)})`);
+        this.ctx.fillStyle = grad;
+        this.ctx.fillRect(dx, dy, dw, dh);
+      }
+    }
+    // Publish the render census for the host-drawn profiler overlay; the
+    // overlay itself lives in the host (above all game UI, at display
+    // resolution) — see run-game.ts / PixelScreen / gpu-arcade-standalone.
+    lastGpuCalls = this.lastCalls;
+    lastGpuTris = this.lastTris;
+    // Previous-frame shadow state for games deciding on fake blob shadows.
+    fb.shadowActive = ren.shadowsActive();
+    return true;
   }
 
   drawTintedImage(img: HTMLCanvasElement, x: number, y: number, color: string, alpha = 1): void {
@@ -260,9 +701,13 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 }
 
 /** Create a Canvas2D PixelBackend bound to an existing screen `<canvas>`. */
-export function createCanvasBackend(canvas: HTMLCanvasElement): PixelBackend<HTMLCanvasElement, void> {
+export function createCanvasBackend(
+  canvas: HTMLCanvasElement,
+  opts?: { gpu3D?: boolean },
+): PixelBackend<HTMLCanvasElement, void> {
+  const gpu3D = opts?.gpu3D ?? true;
   return {
-    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h),
+    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D),
     makeImage: rgbaToCanvas,
     makeAtlas: makeStackAtlas,
   };

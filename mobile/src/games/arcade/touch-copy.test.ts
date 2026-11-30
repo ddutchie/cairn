@@ -4,12 +4,16 @@ import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { PixelPainter, type PixelBackend, type PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { AnglerRenderer } from "@cairn/shared/arcade/angler/render";
 import { AnglerSim } from "@cairn/shared/arcade/angler/sim";
+import { AstroMinerRenderer } from "@cairn/shared/arcade/astro-miner/render";
+import { AstroMinerSim } from "@cairn/shared/arcade/astro-miner/sim";
 import { BasecampRenderer } from "@cairn/shared/arcade/basecamp/render";
 import { BasecampSim } from "@cairn/shared/arcade/basecamp/sim";
 import { BreakoutRenderer } from "@cairn/shared/arcade/breakout/render";
 import { BreakoutSim } from "@cairn/shared/arcade/breakout/sim";
 import { InboxZeroRenderer } from "@cairn/shared/arcade/inbox-zero/render";
 import { InboxZeroSim } from "@cairn/shared/arcade/inbox-zero/sim";
+import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
+import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { PowderRunRenderer } from "@cairn/shared/arcade/powder-run/render";
 import { PowderRunSim } from "@cairn/shared/arcade/powder-run/sim";
 import { StackerRenderer } from "@cairn/shared/arcade/stacker/render";
@@ -20,6 +24,8 @@ import { TideglassRenderer } from "@cairn/shared/arcade/tideglass/render";
 import { TideglassSim } from "@cairn/shared/arcade/tideglass/sim";
 import { WayfinderRenderer } from "@cairn/shared/arcade/wayfinder/render";
 import { WayfinderSim } from "@cairn/shared/arcade/wayfinder/sim";
+import { OfficeRenderer } from "@cairn/shared/arcade/workspace/render";
+import { OfficeSim } from "@cairn/shared/arcade/workspace/sim";
 
 // On a phone there is no keyboard or mouse: no screen may ask for Space, a click, Esc or the arrows.
 const KEYBOARD_COPY = /\b(SPACE|CLICK|PRESS|ESC|ENTER|WASD|ARROWS?)\b|\((E|L|M|ESC|ENTER)\)/;
@@ -41,14 +47,17 @@ type RenCtor = new (b: PixelBackend<unknown, number>, s: AnySim) => AnyRenderer;
 
 const GAMES: [string, unknown, unknown][] = [
   ["angler", AnglerSim, AnglerRenderer],
+  ["astro-miner", AstroMinerSim, AstroMinerRenderer],
   ["basecamp", BasecampSim, BasecampRenderer],
   ["breakout", BreakoutSim, BreakoutRenderer],
   ["inbox-zero", InboxZeroSim, InboxZeroRenderer],
+  ["little-fire", LittleFireSim, LittleFireRenderer],
   ["powder-run", PowderRunSim, PowderRunRenderer],
   ["stacker", StackerSim, StackerRenderer],
   ["task-force", TaskForceSim, TaskForceRenderer],
   ["tideglass", TideglassSim, TideglassRenderer],
   ["wayfinder", WayfinderSim, WayfinderRenderer],
+  ["workspace", OfficeSim, OfficeRenderer],
 ];
 
 const backend: PixelBackend<unknown, number> = {

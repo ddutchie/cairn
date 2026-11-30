@@ -3,27 +3,60 @@
  * archipelago mystery. Same `makeModel` language as Wayfinder/Basecamp.
  */
 
+import { LowPoly } from "../pixel/lowpoly";
 import { makeModel, type Model } from "../pixel/models";
+import type { Mesh3D } from "../pixel/raster3d";
+import { mulberry32 } from "../pixel/terrain";
 
 const INKY = "#0a0f1e";
 
-/** The Wick: oilskin tender with brass tideglass lens on the chest. */
-export const WICK_MODEL: Model = makeModel(9, 9, 13, (x, y, z) => {
-  const cx = 4, cy = 4;
-  const dx = Math.abs(x - cx), dy = Math.abs(y - cy);
-  if (z < 2) return dx <= 1 && dy <= 1 ? "#3a2416" : null;
-  if (z < 8) {
-    if (dx > 2 || dy > 2) return null;
-    if (z === 5 && dx <= 1 && y === cy) return "#fff2a0";
-    return dx === 2 ? "#14343a" : "#1f5a63";
-  }
-  if (z < 11) {
-    if (dx > 2 || dy > 2) return null;
-    if (y === cy - 2 && dx <= 1 && z === 9) return "#f0c8a0";
-    return z === 10 ? "#e8a33d" : "#245a63";
-  }
-  return z === 11 && dx <= 1 && dy <= 1 ? "#e8a33d" : null;
-});
+/**
+ * The Wick, facing -y: yellow oilskin with a flared hem and belt, swinging
+ * arms, dark boots, red scarf, wide sou'wester with a long back brim, and a
+ * pack with a rolled tarp on top, since the back is what the camera sees.
+ * `pose` 0 stands; 1 and 2 are the two halves of a stride.
+ */
+export function wickModel(pose: 0 | 1 | 2): Model {
+  const step = pose === 0 ? 0 : pose === 1 ? 2 : -2;
+  return makeModel(13, 13, 18, (x, y, z) => {
+    const side = x < 6 ? -1 : 1;
+    const dx = Math.abs(x - 6), dy = Math.abs(y - 6);
+    // Boots and legs: one forward, one back.
+    if (z < 5) {
+      if (dx < 1 || dx > 2) return null;
+      const at = 6 + (side < 0 ? -step : step) * (z < 3 ? 1 : 0.5);
+      if (z < 2) return y >= at - 2 && y <= at + 1 ? (z === 0 ? "#1d120c" : "#4a2e1c") : null;
+      return y >= at - 1 && y <= at ? "#2b3a48" : null;
+    }
+    // Pack and the rolled tarp, behind.
+    if (y >= 9 && y <= 10 && dx <= 2 && z >= 7 && z <= 10) return z === 8 ? "#5a3a22" : dx === 2 ? "#74492a" : "#8f5d36";
+    if (y >= 8 && y <= 10 && dx <= 3 && z === 11) return dx === 2 ? "#2b3a48" : "#4f7f78";
+    // Arms swing against the legs, hands below the sleeves.
+    if (dx === 4 && z >= 5 && z <= 10) {
+      const at = z <= 7 ? 6 + (side < 0 ? step : -step) * 0.5 : 6;
+      if (y < at - 1 || y > at) return null;
+      return z === 5 ? "#f0c8a0" : "#e8ac1e";
+    }
+    // Coat: flared hem, belt, a seam down the back.
+    if (z < 11) {
+      const half = z === 5 ? 4 : 3;
+      if (dx > half || dy > 2 || (dx === half && dy === 2)) return null;
+      if (z === 7) return "#6b3d12";
+      if (dx === 0 && y >= 6) return "#c98a12";
+      return z === 5 ? "#e0a21c" : "#ffcb2e";
+    }
+    if (z === 11) return dx <= 2 && dy <= 2 ? "#d8432f" : null;
+    if (z < 15) {
+      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
+      if (y === 4) return z === 13 && dx === 1 ? "#20140e" : "#f0c8a0";
+      return "#5a3a24";
+    }
+    // Sou'wester: wide brim, longer at the back, and a round crown.
+    if (z === 15) return dx <= 4 && y >= 3 && y <= 11 && !(dx === 4 && (y <= 3 || y >= 10)) ? "#ffd84a" : null;
+    if (z === 16) return dx <= 2 && dy <= 2 && !(dx === 2 && dy === 2) ? "#ffcb2e" : null;
+    return dx <= 1 && dy <= 1 ? "#e0a21c" : null;
+  });
+}
 
 /** Lighthouse: striped tower with lamp room (beam drawn live). */
 export const LIGHTHOUSE_MODEL: Model = makeModel(13, 13, 22, (x, y, z) => {
@@ -222,4 +255,86 @@ export function npcModel(accent: string): Model {
   });
   npcCache.set(accent, m);
   return m;
+}
+
+/** A storm-broken pine: where work is overdue. */
+export const SNAG_MODEL: Model = makeModel(7, 7, 12, (x, y, z) => {
+  if (x === 3 && y === 3) return z % 4 === 3 ? "#4a3426" : "#6b4a34";
+  if (y !== 3) return null;
+  // Two bare limbs and a splintered top.
+  if (z === 6 && x > 3 && x < 6) return "#5a3f2c";
+  if (z === 8 && x < 3 && x > 0) return "#5a3f2c";
+  return z === 11 && x === 4 ? "#8a6a4c" : null;
+});
+
+/** Fallen rock, rust-red so it reads as fresh trouble. */
+export const RUBBLE_MODEL: Model = makeModel(7, 7, 4, (x, y, z) => {
+  const d = Math.abs(x - 3) + Math.abs(y - 3) + z * 2;
+  if (d > 5 || (x * 5 + y * 3 + z) % 7 === 0) return null;
+  return (x + y + z) % 3 === 0 ? "#a85a40" : "#7c4636";
+});
+
+/** A flag on a pole in a project's colour, marking where its stretch begins. */
+export function flagModel(accent: string): Model {
+  return makeModel(7, 3, 16, (x, y, z) => {
+    if (y !== 1) return null;
+    if (x === 0) return z === 15 ? "#fff2a0" : "#5a3a24";
+    return z >= 10 && z <= 14 && x <= 6 - Math.abs(z - 12) ? accent : null;
+  });
+}
+
+// ── Faceted Low-Poly Scenery Meshes (`LowPoly`) ──────────────────────────
+
+let tgPineMesh: Mesh3D | null = null;
+let tgRockMesh: Mesh3D | null = null;
+let tgSnagMesh: Mesh3D | null = null;
+let tgRubbleMesh: Mesh3D | null = null;
+
+/** Faceted low-poly coastal pine tree: tapered trunk + 3 layered conical tiers. */
+export function buildTideglassPineMesh(): Mesh3D {
+  if (tgPineMesh) return tgPineMesh;
+  const lp = new LowPoly(mulberry32(3101));
+  lp.column(0, 0, 0, 2.3, 1.7, 9, 5, { c: "#52301a", vary: 0.04 });
+  const leaf = { c: "#1f5a3c", top: "#3b8c5c", topAt: 0.45, vary: 0.07 };
+  lp.column(0, 0, 7, 10.5, 0, 13, 6, leaf, { lean: [0.6, -0.4] });
+  lp.column(0.3, -0.2, 13, 8.2, 0, 11, 6, leaf, { lean: [-0.5, 0.3] });
+  lp.column(0, 0, 19, 5.8, 0, 9.5, 6, leaf);
+  tgPineMesh = lp.build();
+  return tgPineMesh;
+}
+
+/** Faceted low-poly coastal/alpine boulder. */
+export function buildTideglassRockMesh(): Mesh3D {
+  if (tgRockMesh) return tgRockMesh;
+  const lp = new LowPoly(mulberry32(3102));
+  lp.blob(0, 0, 5, 8.5, 7.2, 5.8, { c: "#5a6475", top: "#8d99ad", topAt: 0.58, vary: 0.09 }, 1, 0.25);
+  lp.blob(5, -2, 3, 4.5, 4.0, 3.4, { c: "#485061", top: "#798599", topAt: 0.6, vary: 0.09 }, 0, 0.22);
+  tgRockMesh = lp.build();
+  return tgRockMesh;
+}
+
+/** Storm-broken low-poly snag tree (overdue task marker). */
+export function buildTideglassSnagMesh(): Mesh3D {
+  if (tgSnagMesh) return tgSnagMesh;
+  const lp = new LowPoly(mulberry32(3103));
+  const bark = { c: "#5c402c", top: "#8a6a4c", topAt: 0.7, vary: 0.06 };
+  lp.column(0, 0, 0, 2.6, 1.8, 15, 5, bark, { lean: [1.5, -0.8] });
+  lp.column(1.0, -0.5, 14, 1.8, 0.4, 9, 4, bark, { lean: [-2.2, 1.2] });
+  // Splintered side limbs
+  lp.column(0.8, -0.3, 10, 1.1, 0.3, 7, 4, bark, { lean: [5.5, 2.0] });
+  lp.column(0.4, -0.4, 13, 1.0, 0.3, 6, 4, bark, { lean: [-5.0, -1.5] });
+  tgSnagMesh = lp.build();
+  return tgSnagMesh;
+}
+
+/** Faceted rust-red rockfall rubble (overdue task marker). */
+export function buildTideglassRubbleMesh(): Mesh3D {
+  if (tgRubbleMesh) return tgRubbleMesh;
+  const lp = new LowPoly(mulberry32(3104));
+  const rust = { c: "#7c4636", top: "#a85a40", topAt: 0.52, vary: 0.08 };
+  lp.blob(-2.5, 0, 3.2, 5.2, 4.5, 3.8, rust, 0, 0.28);
+  lp.blob(3.2, 1.5, 2.5, 4.2, 3.8, 3.0, rust, 0, 0.28);
+  lp.blob(0.5, -2.8, 2.0, 3.6, 3.2, 2.5, rust, 0, 0.25);
+  tgRubbleMesh = lp.build();
+  return tgRubbleMesh;
 }

@@ -1,22 +1,27 @@
 # Arcade play harness
 
-`scripts/arcade-play/` runs one shared arcade game (`shared/arcade/<game>/sim.ts` + `render.ts`) in a plain browser canvas, with no Electron app or Expo build around it. Use it to play-test, tune, screenshot and profile a game while you edit it.
+`scripts/arcade-play/` runs any shared arcade game (`shared/arcade/<game>/sim.ts` + `render.ts`) in a plain browser canvas, with no Electron app or Expo build around it. Use it to play-test, tune, screenshot and profile a game while you edit it.
 
 ```bash
 npm run arcade:play
 ```
 
-It serves `http://localhost:4179` (pass another port as `npm run arcade:play -- 4200` or `PORT=4200`). esbuild rebuilds `play.ts` and everything it imports on each page load, so **refresh the page after an edit**. In the Claude desktop app the `arcade-play` entry in `.claude/launch.json` starts the same server in the browser pane.
+It serves `http://localhost:4179` (pass another port as `npm run arcade:play -- 4200` or `PORT=4200`). esbuild rebuilds the page script and everything it imports on each page load, so **refresh the page after an edit**. In the Claude desktop app the `arcade-play` entry in `.claude/launch.json` starts the same server in the browser pane.
+
+The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` + `menu-render.ts`) on the canvas with pickers above it for size (`233×320` Duo folded, `320×320` Duo unfolded, `440×320` Desktop wide), zoom, touch input and the Duo cut-out. The same pickers sit above every game page too, so options can change without going back — size, zoom and the cut-out apply live without losing the run, while touch input reloads the page (it is a constructor arg). "← All games" on a game page returns to the menu with those same options intact.
 
 ## URL parameters
 
 | Param | Default | Meaning |
 |-------|---------|---------|
-| `g` | `tideglass` | Game: `wayfinder`, `tideglass`, `powder-run`, `basecamp` |
+| `g` | none (live `ArcadeMenu`) | Game: `menu`, `workspace` (or `office`), `task-force`, `wayfinder`, `inbox-zero`, `stacker`, `breakout`, `basecamp`, `tideglass`, `powder-run`, `angler`, `little-fire` — or `models` for the model viewer, or `caves` for the cave explorer (see below) |
 | `w`, `h` | `233`, `320` | Logical canvas size in game pixels (the Duo folded is about 233×320, unfolded about 320×320) |
 | `k` | `2` | Display zoom (CSS pixels per game pixel) |
 | `duo` | off | `duo=1` applies a rough iPhone Duo HUD cut-out, so HUD placement inside `hudFrame()` can be checked |
 | `touch` | off | `touch=1` starts the sim in `inputMode: "touch"` (on-screen buttons, swipe controls) instead of pointer + keyboard |
+| `debug3d` | `off` | Isolate a WebGL2 G-Buffer or render pass: `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow` |
+| `hud` | off | `hud=1` shows the chunky pixel GPU Profiler HUD (FPS, hardware `GPU:X.XMS` or `GL:X.XMS`, exact draw calls, verts, JS heap) |
+| `cpu` | off | `cpu=1` forces the software CPU rasterizer instead of WebGL2 |
 
 Examples:
 
@@ -24,7 +29,7 @@ Examples:
 - `http://localhost:4179/?g=powder-run&w=233&h=320&k=3&touch=1`
 - `http://localhost:4179/?g=basecamp&w=320&h=320&duo=1`
 
-Mouse and keyboard go to the sim exactly as on desktop (`down` / `move` / `up`, `setKey`). The line above the canvas shows the average draw time over the last 30 frames and the sim's `state`.
+Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`; Task Force, Stacker and Breakout use the same adapters as their app wrappers). The line above the canvas shows the average draw time over the last 30 frames and the sim's `state`.
 
 ## Console helpers
 
@@ -34,9 +39,51 @@ Mouse and keyboard go to the sim exactly as on desktop (`down` / `move` / `up`, 
 | `paused` | `paused = true` stops stepping the sim (drawing continues), so a scene holds still |
 | `measure(n = 60)` | Average `ren.draw()` time in ms over `n` frames, advancing only `sim.t` |
 | `calls()` | Surface calls one frame makes (`drawRect`, `drawStack`, `drawImageRect`…) |
+| `prof()` | Engine census + span sample for the last frames (`tri`, `lit`, per-section ms) — only while the Profiler toggle is on |
 | `landAt(i?)` | Wayfinder: park the boat beside island `i` (default: the first unexplored one) and land, to get straight to the 3D island stage |
 
 `measure()` is the CPU cost of drawing in Chrome. **`calls()` is the better predictor of mobile cost:** on the Skia backend every surface call crosses into native code, so a frame of a thousand `drawRect`s is slow on a phone even when Chrome draws it in 2 ms. The 3D games render into a `Framebuffer3D` and hand it over in one `drawImageRect`, which is why they make tens of calls per frame, not thousands. Confirm on a device before trusting either number, or start with the benchmark below.
+
+## Model viewer (`?g=models`)
+
+The viewer draws its game and model pickers in the canvas. Tap either picker, choose an entry and use the page buttons for longer lists. Drag to orbit, use the zoom buttons or wheel, and use Spin and Pause to control the preview. Left and Right switch models in the selected game. `window.models()` lists the catalogue. The harness is at `?g=models`; the reusable scene and input state are in `shared/arcade/model-viewer/`.
+
+Export a voxel `Model` from a registered game's `models.ts` and the viewer discovers it automatically, including models in records and arrays. Register a new game's model module once in `catalogue.ts`. Factories requiring arguments, procedural meshes and animated rigs need explicit preview entries. A Little Fire's existing variants and boss attack previews live in `little-fire-catalogue.ts`; those previews reuse the game's boss rig, attack planning and drawing code. Games with sprites or assets embedded in renderers need an adapter or extraction before those assets can appear.
+
+A headless contact sheet uses the same scene: `npm run arcade:sheet -- /tmp/models.png [GROUP]`. The optional group filter selects entries across games.
+
+## Cave explorer (`?g=caves`)
+
+A top-down map of any A Little Fire cavern, beside the game's own 3D view of the spot you click. Use it to check generation changes across seeds without playing down to them.
+
+- **Seed and style:** step with ◀ ▶ (or `[` and `]`), type a seed, or roll one. Style `auto` matches `buildCave(seed)`; the game itself picks the style from the entrance quadrant.
+- **Colour:** height (blue deep to amber high), level (each tile's `base`), relief (`z − base`: raised, level or sunk), route (chamber, main passage, side tunnel, grotto, overpass, other) or chamber.
+- **Layers:** rock walls, cliffs (red: a drop over `CAVE_STEP`) and treads; bridge decks (hatched white, over the passage they span); water; crypt (off by default: an outline on each built tile, a gold box round each side vault); solid tiles (`blocked`); props (pots, healing pots, decor, pillars, ruins, springs, falls, secrets, wards, the sluice, the chest); crystals (outlined when solid); lamps (amber, or violet in a side tunnel and blue on a high road, as in the game); routes (passage centrelines, tunnel and gallery ends, grottoes); encounter gates; chamber labels.
+- **Inspect:** hover a tile for its position, `z`, level, relief, chamber, route and nearby props. Click to put the hero there in the 3D view (a click in rock snaps to the nearest floor). The chamber list jumps to a chamber. Drag pans and the wheel zooms.
+- **Walk:** tick Walk to step the sim and drive the hero with the keys or the pointer. Foes stay off unless Foes is ticked, and the hero can't die.
+
+The URL keeps `seed`, `style`, `color` and `at=<x>,<y>`, so a link reopens the same spot. Console: `cave` (the `buildCave` result), `sim`, `ren`. The page is `scripts/arcade-play/cave-explorer.ts`; it puts its cave into a real `LittleFireSim` after the game's own `enterCave()`, so the 3D view is what the game draws.
+
+## A Little Fire difficulty sim
+
+```bash
+npm run arcade:sim -- 10 all
+npm run arcade:sim -- --run 10 all 7
+```
+
+The first command starts each class at dusk with a prepared loadout. The second runs all three classes from day 1 through night 10 across seven deterministic worlds. The bot gathers wood, feeds the fire, travels to Wanderers and rim events, and equips earned gear. At Wanderer camps it chooses between buying a tier and topping up an existing wood stack while keeping wood for the main fire. The report lists paid upgrades and top-ups separately from active tiers and rim boons. It also shows the lowest health and fuel fractions, supplies at nightfall and at the end of the night, and whether the Titan was slain, survived, or vanished at dawn. Continuous results reflect the bot's choices and route through the world.
+
+## Screen-space acoustics in A Little Fire
+
+For new games, see the [arcade audio integration guide](arcade-new-game.md#arcade-audio).
+
+In the game’s visual effects, turn on **Acoustic reflections** to add directional echoes to bows, blades, and selected impacts such as magic hits and Titan slams. Choose **Acoustics** under render passes to see sampled surfaces, the selected path and an impulse plot. The yellow marker is the hero, gray points are rejected candidates, and the green line identifies the strongest bounce. Fire a shot with the debug view active to log the path length, delay, gain, pan and confidence to the host console.
+
+```bash
+node scripts/arcade-play/check-acoustics.mjs /tmp/cairn-acoustics.png
+```
+
+The Chromium check prints JSON for the clearing, ruins and two positions inside the cave, and optionally saves a debug screenshot. Its timing is browser draw time on the test machine. Compare frame times with **Acoustic reflections** on and off on the phone to measure the device cost.
 
 ## Benchmark (`npm run arcade:bench`)
 
@@ -56,6 +103,20 @@ npm run arcade:bench -- wayfinder 233 339
 
 As a guide, a Release build on the iPhone Duo simulator draws in about half to two-thirds of the `--jitless` time (the Wayfinder island: 15.6 ms here, 8–9 ms there). To check an optimisation doesn't change the picture, render the same frames before and after and compare the `Framebuffer3D.buf32` arrays; a rasterizer change should leave them identical.
 
+## Stress (`npm run arcade:stress`) and the profiler (`&prof=1`)
+
+The bench times opening frames. When the heat is late-game (little-fire night 8 runs ~2× its day-1 cost), reach for the stress bench instead:
+
+```bash
+npm run arcade:stress -- little-fire 233 339
+```
+
+`scripts/arcade-play/stress.ts` plays each game into its registered worst-case scenario (`SCENARIOS` at the top of the file — little-fire's is night 8, mid-wave, fully upgraded, torches out, hero fighting) and prints draw avg/p95/max, sim time, the engine census (tris, mesh tris, `litAt` evals, shadow fans, bloom sources), the renderer span table (terrain, actors, props, post…), and painter calls by op. Same `--jitless` default as the bench. With no game it runs the default scenario (little-fire). Add a scenario by exporting `setup(sim)` + optional per-frame `drive(sim, i)`; keep the setup deterministic so before/after numbers compare.
+
+The numbers come from `shared/arcade/pixel/prof.ts`, the engine's central profiler. `Framebuffer3D` counts hot call sites (`tri`, `grid`, `mesh`, `box`, `lit`, `shadow`) into its `prof` field — null in production, so each hook is a single dead branch — and renderers bracket sections with `prof.begin/end`. `PostFx` counts `post`/`bloom` the same way. Any game whose renderer sets `fb.prof` gets the census free; spans appear as games add them (little-fire has terrain/camp/props/actors/fx/post/blit).
+
+In the browser, the toolbar's Profiler checkbox attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation — arming it on the menu carries it into the picked game): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes. `?fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz). The full ledger of what has been tried lives in `docs/arcade-performance.md`.
+
 ## Adding a game
 
-Import its sim and renderer in `scripts/arcade-play/play.ts` and `scripts/arcade-play/bench.ts`, and add it to `GAMES` in both. A game works in the harness if its sim takes the standard `{ width, height, hud, inputMode, projects }` spec and its renderer takes `(backend, sim)` — the same contract `PixelGameView` (mobile) and `ArcadeView` (desktop) rely on. The harness feeds it `DEMO_ARCADE_PROJECTS`.
+Add it to `GAMES` in `scripts/arcade-play/games.ts` (the play page, home page and benchmark all read that list) and to the default list in `bench.mjs`. A game needs no extra wiring if its sim takes the standard `{ width, height, hud, inputMode, projects }` spec and its renderer takes `(backend, sim)` — the same contract `PixelGameView` (mobile) and `ArcadeView` (desktop) rely on. The harness feeds it `DEMO_ARCADE_PROJECTS`; its title and blurb come from `CARTRIDGES`.

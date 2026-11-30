@@ -7,7 +7,7 @@ import { lerpHex } from "../pixel/kinds";
 import { makeModel, type Model } from "../pixel/models";
 import { hash2 } from "../pixel/terrain";
 import { LOOKS } from "./sprites";
-import { SPECIES, type FishSpec } from "./sim";
+import { SPECIES, type FishSpec } from "./fish-species";
 
 /** A fish from above: belly at the bottom layer, the patterned back on top, the tail fanned out behind. */
 export function fishModel(f: FishSpec): Model {

@@ -4,6 +4,7 @@
  */
 
 import { HEARTH_MODEL, WARDEN_LIT_MODEL } from "./basecamp/models";
+import { PLAYER_SHIP_MODEL } from "./astro-miner/models";
 import { BOARDER_MODEL } from "./powder-run/models";
 import { fishPixels } from "./angler/sprites";
 import type { FishSpec } from "./angler/sim";
@@ -11,6 +12,7 @@ import { LIGHTHOUSE_MODEL, SHARD_MODEL } from "./tideglass/models";
 import { BRICKS, PADDLE } from "./breakout/models";
 import { CARD_MODELS, TOWER_MODELS } from "./inbox-zero/models";
 import type { ArcadeMenu, Cartridge } from "./menu";
+import type { PixelHud } from "./pixel/hud";
 import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "./pixel/painter";
 import { BIOMES, CHUNK, Terrain } from "./pixel/terrain";
 import { SH, buildStonePixels } from "./stacker/sprites";
@@ -35,6 +37,7 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
   private readonly stone: Img;
   private readonly fish: [Img, Img];
   private readonly fishW: number;
+  private readonly minerShip: AtlasHandle<Img>;
   private readonly terrain: Terrain;
 
   constructor(backend: PixelBackend<Img, Frame>, menu: ArcadeMenu) {
@@ -59,11 +62,12 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const fr = fishPixels(koi), fl = fishPixels(koi, true);
     this.fish = [this.makeImage(fr.w, fr.h, fr.pixels), this.makeImage(fl.w, fl.h, fl.pixels)];
     this.fishW = fr.w;
+    this.minerShip = this.makeAtlas(PLAYER_SHIP_MODEL);
     this.terrain = new Terrain(menu.W, "tropic", 19);
   }
 
-  override resize(width: number, height: number): void {
-    this.menu.resize(width, height);
+  override resize(width: number, height: number, hud?: PixelHud): void {
+    this.menu.resize(width, height, hud);
     this.terrain.resize(width);
     super.resize(width, height);
   }
@@ -78,6 +82,22 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     this.rect(rx, ry, rw, rh, "#0c1428");
     this.clip(rx, ry, rw, rh, () => {
       switch (c.id) {
+        case "office": {
+          // A desk with its monitor on, a paper pile, and somebody's chair.
+          this.rect(rx, ry, rw, rh, "#80613f");
+          for (let y = ry + 6; y < ry + rh; y += 7) this.rect(rx, y, rw, 1, "#6c5034");
+          this.rect(rx, ry, rw, 9, "#3a4258");
+          this.rect(rx + 5, ry + 2, 9, 5, "#8fd0ff");
+          this.rect(cx - 15, cy, 30, 8, "#a87a4c");
+          this.rect(cx - 15, cy + 8, 30, 2, "#2ec4b6");
+          this.rect(cx - 12, cy - 4, 6, 8, "#f3eedf");
+          this.rect(cx - 5, cy - 8, 10, 8, "#252a38");
+          this.rect(cx - 4, cy - 7, 8, 6, (t >> 4) % 5 === 0 ? "#6cc8f0" : "#8fe0ff");
+          this.rect(cx - 4, cy + 7 + ((t >> 5) & 1), 8, 4, "#c45aa8");
+          this.rect(cx - 3, cy + 4 + ((t >> 5) & 1), 6, 4, "#f2d06b");
+          this.rect(cx - 5, cy + 11, 10, 5, "#3a3f55");
+          break;
+        }
         case "task-force": {
           this.rect(rx, ry, rw, rh, BIOMES.tropic.water[0]);
           const iy = ry + ((t * 0.4) % (rh + 12)) - 8;
@@ -156,6 +176,39 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
           this.circle(rx + rw - 8, ry + rh - 10 - ((t * 0.4) % (rh - 10)), 1, "#d8f4ff", 0.8, true);
           break;
         }
+        case "little-fire": {
+          // Dark forest night sky, pine silhouettes, tent, warm campfire & teal magic sparks.
+          this.rect(rx, ry, rw, rh, "#121b24");
+          this.rect(rx, cy + 4, rw, rh / 2, "#1c3322");
+          for (const px of [rx + 6, rx + 14, rx + rw - 10]) {
+            this.rect(px, cy - 8, 2, 12, "#284d2a");
+            this.rect(px - 2, cy - 5, 6, 4, "#284d2a");
+            this.rect(px - 3, cy - 1, 8, 5, "#1f3d21");
+          }
+          this.circle(cx + 3, cy + 5, 11, "#ffb347", 0.25 + 0.08 * Math.sin(t * 0.14));
+          this.rect(rx + 6, cy + 1, 9, 8, "#d49b4b");
+          this.rect(rx + 9, cy + 4, 3, 5, "#4a3018");
+          this.stack(this.hearth, cx + 3, cy + 7, 0, { k: 0.75 });
+          this.px(cx + 9 + Math.sin(t * 0.15) * 4, cy + 2, "#2ee6c8", 2, 0.9);
+          this.px(cx - 2, cy - 2 + Math.cos(t * 0.12) * 3, "#a8fff0", 2, 0.85);
+          break;
+        }
+        case "astro-miner": {
+          // Deep starry belt, distant ringed planet, crystal asteroid, and laser-mining skiff.
+          this.rect(rx, ry, rw, rh, "#090f22");
+          this.px(rx + 6, ry + 5, "#9ec4ff");
+          this.px(rx + 18, ry + 9, "#ffffff");
+          this.px(rx + 35, ry + 6, "#ffe08a");
+          this.circle(rx + rw - 10, ry + 8, 6, "#3a7bd5", 0.9);
+          this.line(rx + rw - 17, ry + 10, rx + rw - 3, ry + 6, "#9ed8ff", 0.85);
+          this.circle(rx + rw - 11, cy + 6, 5, "#596580", 0.95);
+          this.px(rx + rw - 12, cy + 2, "#c66bff", 3);
+          this.px(rx + rw - 8, cy + 4, "#42f0ff", 2);
+          const sy = cy + 2 + Math.sin(t * 0.08) * 2;
+          this.line(rx + 17, sy + 1, rx + rw - 12, cy + 4, "#42f0ff", 0.9);
+          this.stack(this.minerShip, rx + 13, sy, Math.PI / 2, { k: 0.72 });
+          break;
+        }
       }
     });
     this.strokeRect(rx, ry, rw, rh, "#2c3658");
@@ -168,7 +221,6 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
 
     this.clear(BIOMES.tropic.water[0]);
     const camR = t * 0.18;
-    m.terrainPump?.(camR);
     this.terrain.pump(Math.floor(camR) + m.H + CHUNK, 3);
     this.drawTerrain(this.terrain, 1, camR, 0, ((t >> 5) & 1) as 0 | 1);
     this.rect(0, 0, m.W, m.H, INK, 0.66);
@@ -180,15 +232,19 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     m.cards.forEach((c, i) => {
       const sel = i === m.selected || i === m.chosen;
       const blinkHide = i === m.chosen && (m.blink & 2) !== 0;
-      this.rect(c.x, c.y, c.w, c.h, sel ? c.accent : "#1d2642");
-      this.rect(c.x + 1, c.y + 1, c.w - 2, c.h - 2, blinkHide ? "#1d2848" : "#12182b");
+      this.bevelPanel(c, {
+        bg: blinkHide ? "#1d2848" : sel ? "#17223a" : "#12182b",
+        border: sel ? c.accent : "#273356",
+        accentBar: sel ? c.accent : undefined,
+        cut: 2,
+      });
       this.drawThumb(c, c.x + 5, c.y + 5);
 
       const tx = c.x + 52;
       const maxChars = Math.max(8, Math.floor((c.w - 56) / 4));
       this.text(PixelPainter.clip(c.title, maxChars), tx, c.y + 7, sel ? c.accent : "#ffffff");
       this.text(PixelPainter.clip(c.blurb, maxChars), tx, c.y + 17, "#99a6c4");
-      if (c.best > 0) {
+      if (c.best > 0 && c.h >= 34) {
         this.text(`BEST ${c.best}`, tx, c.y + Math.min(c.h - 10, 29), "#fff2a0", 1, null);
       }
     });
@@ -196,12 +252,8 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     if (m.pageCount > 1) {
       const pr = m.prevRect();
       const nr = m.nextRect();
-      this.rect(pr.x, pr.y, pr.w, pr.h, "#12182b", 0.9);
-      this.strokeRect(pr.x, pr.y, pr.w, pr.h, "#5b8dd6");
-      this.textC("<", pr.x + pr.w / 2, pr.y + 4, "#fff2a0");
-      this.rect(nr.x, nr.y, nr.w, nr.h, "#12182b", 0.9);
-      this.strokeRect(nr.x, nr.y, nr.w, nr.h, "#5b8dd6");
-      this.textC(">", nr.x + nr.w / 2, nr.y + 4, "#fff2a0");
+      this.bevelButton(pr, "<", { shape: "pill", bg: "#294778", accent: "#72aef8", fg: "#fff2a0", depth: 2 });
+      this.bevelButton(nr, ">", { shape: "pill", bg: "#294778", accent: "#72aef8", fg: "#fff2a0", depth: 2 });
       this.textC(`PAGE ${m.page + 1}/${m.pageCount}`, cx, m.pageY + 4, "#c7e4ff");
     }
 
@@ -209,12 +261,5 @@ export class ArcadeRenderer<Img = unknown, Frame = unknown> extends PixelPainter
     const hint = m.inputMode === "pointer" ? "ARROWS + ENTER   OR CLICK A GAME" : "TAP A CARTRIDGE TO PLAY";
     this.textC(hint, cx, footerY, "#8b98bc");
     return this.snapshot();
-  }
-}
-
-// Helper no-op typing guard if needed
-declare module "./menu" {
-  interface ArcadeMenu {
-    terrainPump?: (camR: number) => void;
   }
 }
