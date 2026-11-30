@@ -15,6 +15,8 @@ type FloorCell = { x: number; y: number; z: number; base: number };
 
 export interface CaveChunkInput {
   floor: ReadonlyMap<number, FloorCell>;
+  /** Bridge decks over the passage: baked into their own layer, which the renderer drops while the hero is under one. */
+  decks: ReadonlyMap<number, FloorCell>;
   /** World `halfLength`: the far wall of the last chamber is left open for the chest view. */
   halfLength: number;
   floorRgb: Rgb;
@@ -39,6 +41,8 @@ export interface CaveChunkLayer {
   emit: number;
   spec: number;
   shin: number;
+  /** A bridge deck: left out while the hero walks beneath it. */
+  deck?: boolean;
 }
 
 export interface CaveChunk {
@@ -63,7 +67,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   const [tr, tg, tb] = input.trimRgb;
   const tile = CAVE_TILE;
   const ox = (column + 0.5) * CAVE_CHUNK, oy = (row + 0.5) * CAVE_CHUNK;
-  const rock: Tri3D[] = [], glow: Tri3D[] = [], wet: Tri3D[] = [];
+  const rock: Tri3D[] = [], glow: Tri3D[] = [], wet: Tri3D[] = [], span: Tri3D[] = [];
   let tris = rock;
 
   /** One triangle wound so its normal faces (nx, ny, nz), as the packed-mesh backface cull expects. */
@@ -253,6 +257,51 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
     }
   }
 
+  // Bridge decks: a dressed stone span with a parapet along each open side.
+  tris = span;
+  for (let r = 0; r < CAVE_CHUNK_TILES; r++) {
+    for (let c = 0; c < CAVE_CHUNK_TILES; c++) {
+      const deck = input.decks.get(caveCellKey(baseColumn + c, baseRow + r));
+      if (deck) bakeDeck(deck);
+    }
+  }
+  tris = rock;
+
+  function bakeDeck(deck: FloorCell): void {
+    const { x, y, z } = deck;
+    const under = z - 5;
+    const shade = Math.round(hash2(x, y, seed ^ 0x62726467) * 10) - 5 + heightTone(z) + 10;
+    // Flagstones laid across the span, alternate courses a shade apart.
+    const course = (Math.floor(x / tile) & 1) ? 6 : 0;
+    quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z],
+      fr + shade + course, fg + shade + course, fb + shade + course, 0, 0, 1);
+    const levelWith = (dx: number, dy: number) => {
+      const key = caveTileKey(x + dx, y + dy);
+      const other = input.decks.get(key) ?? floor.get(key);
+      return !!other && Math.abs(other.z - z) <= CAVE_STEP;
+    };
+    const sides: [number, number, number[], number[], number, number][] = [
+      [0, -tile, [x, y], [x + tile, y], 0, -1],
+      [0, tile, [x + tile, y + tile], [x, y + tile], 0, 1],
+      [-tile, 0, [x, y + tile], [x, y], -1, 0],
+      [tile, 0, [x + tile, y], [x + tile, y + tile], 1, 0],
+    ];
+    for (const [dx, dy, a, b, nx, ny] of sides) {
+      if (levelWith(dx, dy)) continue;
+      // The span's face: dressed stone with a dark course along the soffit.
+      const k = ny ? 0.84 : 0.72;
+      quad([a[0], a[1], under + 2], [b[0], b[1], under + 2], [b[0], b[1], z], [a[0], a[1], z],
+        (wr + 14) * k, (wg + 14) * k, (wb + 14) * k, nx, ny, 0);
+      quad([a[0], a[1], under], [b[0], b[1], under], [b[0], b[1], under + 2], [a[0], a[1], under + 2],
+        wr * 0.55, wg * 0.55, wb * 0.55, nx, ny, 0);
+      // The parapet: a low wall set in from the edge, its cap lit like a tread nosing.
+      const ix = -nx * 2, iy = -ny * 2;
+      const x0 = Math.min(a[0], b[0], a[0] + ix), x1 = Math.max(a[0], b[0], a[0] + ix);
+      const y0 = Math.min(a[1], b[1], a[1] + iy), y1 = Math.max(a[1], b[1], a[1] + iy);
+      box(x0, y0, z, x1, y1, z + 3.5, tr * 0.25 + wr * 0.9, tg * 0.25 + wg * 0.9, tb * 0.25 + wb * 0.9);
+    }
+  }
+
   // Static dressing that used to be drawn item by item every frame.
   const inChunk = (x: number, y: number) => x >= ox - CAVE_CHUNK / 2 && x < ox + CAVE_CHUNK / 2
     && y >= oy - CAVE_CHUNK / 2 && y < oy + CAVE_CHUNK / 2;
@@ -287,6 +336,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   if (rock.length) layers.push({ mesh: packMesh(rock), emit: 0, spec: 0, shin: 0 });
   if (glow.length) layers.push({ mesh: packMesh(glow), emit: 0.45, spec: 0, shin: 0 });
   if (wet.length) layers.push({ mesh: packMesh(wet), emit: 0, spec: 1.15, shin: 14 });
+  if (span.length) layers.push({ mesh: packMesh(span), emit: 0, spec: 0, shin: 0, deck: true });
   return layers.length ? { x: ox, y: oy, layers } : null;
 }
 

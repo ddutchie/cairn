@@ -57,8 +57,8 @@ A headless contact sheet uses the same scene: `npm run arcade:sheet -- /tmp/mode
 A top-down map of any A Little Fire cavern, beside the game's own 3D view of the spot you click. Use it to check generation changes across seeds without playing down to them.
 
 - **Seed and style:** step with ◀ ▶ (or `[` and `]`), type a seed, or roll one. Style `auto` matches `buildCave(seed)`; the game itself picks the style from the entrance quadrant.
-- **Colour:** height (blue deep to amber high), level (each tile's `base`), relief (`z − base`: raised, level or sunk), route (chamber, main passage, side tunnel, grotto, other) or chamber.
-- **Layers:** rock walls, cliffs (red: a drop over `CAVE_STEP`) and treads; water; solid tiles (`blocked`); props (pots, healing pots, decor, pillars, ruins, springs, falls, secrets, wards, the sluice, the chest); crystals (outlined when solid); lamps; routes (passage centrelines, tunnel and gallery ends, grottoes); encounter gates; chamber labels.
+- **Colour:** height (blue deep to amber high), level (each tile's `base`), relief (`z − base`: raised, level or sunk), route (chamber, main passage, side tunnel, grotto, overpass, other) or chamber.
+- **Layers:** rock walls, cliffs (red: a drop over `CAVE_STEP`) and treads; bridge decks (hatched white, over the passage they span); water; solid tiles (`blocked`); props (pots, healing pots, decor, pillars, ruins, springs, falls, secrets, wards, the sluice, the chest); crystals (outlined when solid); lamps; routes (passage centrelines, tunnel and gallery ends, grottoes); encounter gates; chamber labels.
 - **Inspect:** hover a tile for its position, `z`, level, relief, chamber, route and nearby props. Click to put the hero there in the 3D view (a click in rock snaps to the nearest floor). The chamber list jumps to a chamber. Drag pans and the wheel zooms.
 - **Walk:** tick Walk to step the sim and drive the hero with the keys or the pointer. Foes stay off unless Foes is ticked, and the hero can't die.
 

@@ -105,6 +105,22 @@ layers.
 
 ### 3. Layers: upper galleries that cross over
 
+**Status: done, except the foe roles.** In most gaps between chambers (7–8
+of 11 on average) an overpass climbs from the corner of the chamber the main
+passage swings toward, rises `OVERPASS_RISE` (18), crosses the passage on a
+two-tile bridge, and steps down into the opposite corner of the next chamber.
+It is carved as a dry run and kept only if it reaches the far end, touches no
+tunnel or gallery, and meets the main passage only by bridge or across a
+cliff. Bridge tiles are `decks`: a second walkable level over the passage
+floor. `caveSurfaceAt(floor, decks, key, z)` picks the level from the
+walker's height, so collision, cliff lips (the deck's open sides act as
+rails), `surfaceZ`, `caveBaseAt` and `CaveFlow` routing (deck tiles are their
+own nodes, joined at tread height only) all work on both levels. Decks bake
+into their own chunk layer, which the renderer drops near the hero while
+the hero is beneath one. Overpasses end at chamber floor level rather than on
+a balcony. Spitters holding galleries and crawlers changing levels are left
+for later: climbers never step up onto a deck.
+
 - Ledge walkways at +18 to +24 run along a chamber's flank. They leave over
   a **rock bridge** that spans the passage below and join the next chamber's
   balcony level. The terraces and balconies from the relief pass become the

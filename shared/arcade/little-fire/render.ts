@@ -7,6 +7,7 @@ import type { CaveBossAttack } from "./cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
 import { CAVE_TILE, caveTileKey } from "./cave";
+import { CAVE_STEP } from "./cave-relief";
 import { CAVE_CHUNK, CaveChunkCache } from "./cave-chunks";
 /**
  * A Little Fire — 3D renderer.
@@ -2430,7 +2431,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const blend = (from: number, to: number) => from + (to - from) * zoom;
     // The camera rides the floor level down the cavern, eased so a stair or a
     // ledge glides rather than jolts.
-    const floorLevel = s.caveBaseAt(hero.x, hero.y);
+    const floorLevel = s.caveBaseAt(hero.x, hero.y, hero.z);
     if (this.caveCamRoom !== room || s.calm) this.caveCamLevel = floorLevel;
     else this.caveCamLevel += (floorLevel - this.caveCamLevel) * 0.08;
     this.caveCamRoom = room;
@@ -2511,7 +2512,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // what reshapes it — sealed walls and the sluice — invalidates the cache.
     const stamp = `${sealed.length}|${sluice.drained}`;
     const chunkInput = () => ({
-      floor: room.floor, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
+      floor: room.floor, decks: room.decks, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
       trimRgb: style.trim, prop: style.prop, seed: s.seed, hidden, drained,
       surfaceZ: (x: number, y: number) => s.surfaceZ(x, y),
       water: scenery.water, plants: scenery.plants, growth: scenery.growth,
@@ -2520,11 +2521,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const right = Math.floor((hero.x + 170) / CAVE_CHUNK);
     const near = Math.floor((hero.y - 200) / CAVE_CHUNK);
     const far = Math.floor((hero.y + 200) / CAVE_CHUNK);
+    // Under a bridge (or just past one, where the steep camera still looks
+    // through it), the nearby decks are left out so the hero stays in view.
+    let underDeck = false;
+    for (let dy = -2; dy <= 0 && !underDeck; dy++) {
+      for (let dx = -1; dx <= 1 && !underDeck; dx++) {
+        const deck = room.decks.get(caveTileKey(hero.x + dx * tile, hero.y + dy * tile));
+        underDeck = !!deck && deck.z > hero.z + CAVE_STEP;
+      }
+    }
     for (let row = near; row <= far; row++) {
       for (let column = left; column <= right; column++) {
         const chunk = this.caveChunks.get(room, stamp, chunkInput, column, row);
         if (!chunk) continue;
-        for (const { mesh, emit, spec, shin } of chunk.layers) {
+        const cutaway = underDeck && Math.abs(chunk.x - hero.x) < 72 && chunk.y - hero.y > -96 && chunk.y - hero.y < 48;
+        for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
+          if (deck && cutaway) continue;
           fb.drawMesh(cam, mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
         }
       }
@@ -2687,8 +2699,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const unlocked = index < cave.index || (index === cave.index && open);
       const gap = final ? 12 : 24;
       const link = cave.galleryLinks[index];
-      const tunnel = cave.tunnels[index];
-      for (const x of [region.x, ...(link ? [link.x] : []), ...(tunnel ? [tunnel.x] : [])]) {
+      const tunnel = cave.tunnels[index], overpass = cave.overpasses[index];
+      for (const x of [region.x, ...[link, tunnel, overpass].flatMap(route => route ? [route.x] : [])]) {
         if (Math.abs(x - hero.x) > 180) continue;
         const g = s.surfaceZ(x, y - 3);
         fb.drawBox(cam, x - 26, y, g - 3, x - gap, y + 6, g + 28, wr, wg, wb);

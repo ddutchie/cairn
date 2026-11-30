@@ -29,7 +29,7 @@ import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
 import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, caveTileKey } from "./cave";
-import { CaveFlow, onCliffLip } from "./cave-nav";
+import { CaveFlow, caveSurfaceAt, onCliffLip } from "./cave-nav";
 import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
@@ -931,14 +931,20 @@ export class LittleFireSim {
     return h;
   }
 
-  /** The base level of the cavern floor under (x, y): its chamber's, or the stair tread's. */
-  caveBaseAt(x: number, y: number): number {
-    return this.caveRoom?.floor.get(caveTileKey(x, y))?.base ?? 0;
+  /**
+   * The base level of the cavern floor under (x, y): its chamber's, or the
+   * stair tread's. `z` is the walker's height, which picks a bridge deck over
+   * the passage beneath it.
+   */
+  caveBaseAt(x: number, y: number, z?: number): number {
+    const room = this.caveRoom;
+    return room ? caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), z)?.base ?? 0 : 0;
   }
 
-  /** Walkable surface Z (bridge deck or ground). */
-  surfaceZ(x: number, y: number): number {
-    if (this.caveRoom) return this.caveRoom.floor.get(caveTileKey(x, y))?.z ?? 0;
+  /** Walkable surface Z (bridge deck or ground). In the cavern, `z` picks the deck or the floor under it. */
+  surfaceZ(x: number, y: number, z?: number): number {
+    const room = this.caveRoom;
+    if (room) return caveSurfaceAt(room.floor, room.decks, caveTileKey(x, y), z)?.z ?? 0;
     const br = this.bridgeDeckAt(x, y);
     if (br.onBridge) return Math.max(this.groundHeight(x, y), br.z);
     return this.groundHeight(x, y);
@@ -2737,12 +2743,12 @@ export class LittleFireSim {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
       const nx = this.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
       const ny = this.cave ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
-      if (e.flying || (!this.isEnemyBlocked(nx, ny) && !this.crossesBridgeRail(e.x, e.y, nx, ny))) {
+      if (e.flying || (!this.isEnemyBlocked(nx, ny, false, e.z) && !this.crossesBridgeRail(e.x, e.y, nx, ny))) {
         e.x = nx;
         e.y = ny;
-      } else if (!this.isEnemyBlocked(nx, e.y) && !this.crossesBridgeRail(e.x, e.y, nx, e.y)) {
+      } else if (!this.isEnemyBlocked(nx, e.y, false, e.z) && !this.crossesBridgeRail(e.x, e.y, nx, e.y)) {
         e.x = nx;
-      } else if (!this.isEnemyBlocked(e.x, ny) && !this.crossesBridgeRail(e.x, e.y, e.x, ny)) {
+      } else if (!this.isEnemyBlocked(e.x, ny, false, e.z) && !this.crossesBridgeRail(e.x, e.y, e.x, ny)) {
         e.y = ny;
       }
     }
@@ -3903,17 +3909,17 @@ export class LittleFireSim {
       h.knockdownTimer--;
       const nx = this.cave ? h.x + h.knockVx : clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
       const ny = this.cave ? h.y + h.knockVy : clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
-      if (this.canWalkTo(nx, ny) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
+      if (this.canWalkTo(nx, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
         h.x = nx;
         h.y = ny;
-      } else if (this.canWalkTo(nx, h.y) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
+      } else if (this.canWalkTo(nx, h.y, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
         h.x = nx;
-      } else if (this.canWalkTo(h.x, ny) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
+      } else if (this.canWalkTo(h.x, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
         h.y = ny;
       }
       h.knockVx *= 0.84;
       h.knockVy *= 0.84;
-      h.z = this.surfaceZ(h.x, h.y);
+      h.z = this.surfaceZ(h.x, h.y, h.z);
       return;
     }
 
@@ -3960,7 +3966,7 @@ export class LittleFireSim {
       const nx = this.cave ? h.x + mx * spd : clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
       const ny = this.cave ? h.y + my * spd : clamp(h.y + my * spd, -WORLD_R, WORLD_R);
 
-      if (this.canWalkTo(nx, ny) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
+      if (this.canWalkTo(nx, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
         h.x = nx;
         h.y = ny;
       } else {
@@ -3968,9 +3974,9 @@ export class LittleFireSim {
         if (aroundMouth) {
           h.x = aroundMouth.x;
           h.y = aroundMouth.y;
-        } else if (this.canWalkTo(nx, h.y) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
+        } else if (this.canWalkTo(nx, h.y, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
           h.x = nx;
-        } else if (this.canWalkTo(h.x, ny) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
+        } else if (this.canWalkTo(h.x, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
           h.y = ny;
         } else {
           this.moveTarget = null;
@@ -3981,7 +3987,7 @@ export class LittleFireSim {
       h.walkPhase += 0.28;
     }
 
-    h.z = this.surfaceZ(h.x, h.y);
+    h.z = this.surfaceZ(h.x, h.y, h.z);
     const distFromFire = Math.hypot(h.x, h.y);
     if (distFromFire > this.furthestDist) this.furthestDist = distFromFire;
 
@@ -4473,10 +4479,14 @@ export class LittleFireSim {
    * climber goes over them); `bodies` adds the small furniture a walker bumps
    * into but a shot flies past: braziers, pots, ward stones, crystals, arch legs.
    */
-  private caveSolidAt(x: number, y: number, closedGateY: number, walking = true, bodies = true): boolean {
+  private caveSolidAt(x: number, y: number, closedGateY: number, walking = true, bodies = true, z?: number): boolean {
     const { world, scenery } = this.cave!;
-    if (y >= closedGateY || !world.floor.has(caveTileKey(x, y))) return true;
-    if (walking && onCliffLip(world.floor, x, y)) return true;
+    const key = caveTileKey(x, y);
+    if (y >= closedGateY || !world.floor.has(key)) return true;
+    if (walking && onCliffLip(world.floor, x, y, world.decks, z)) return true;
+    // Up on a bridge deck, the props on the passage floor below are out of the way.
+    const deck = world.decks.get(key);
+    if (deck && z !== undefined && z >= deck.z - CAVE_STEP) return false;
     for (const wall of nearbyCaveScenery(scenery.secrets, y, 12)) {
       if (wall.hits > 0 && Math.abs(x - wall.x) < 5 && Math.abs(y - wall.y) <= 12) return true;
     }
@@ -4506,9 +4516,13 @@ export class LittleFireSim {
     return this.cavePathOpen || y < cave.regions[cave.index].gateY - CAVE_TILE;
   }
 
-  private caveRouteStamp(goalX: number, goalY: number): string {
+  /** `goalZ` picks the level at a goal under a bridge: the deck or the passage. */
+  private caveRouteStamp(goalX: number, goalY: number, goalZ: number): string {
     const cave = this.cave!;
-    return `${caveTileKey(goalX, goalY)}|${cave.index}|${this.cavePathOpen}|${cave.sluice.drained}`;
+    const key = caveTileKey(goalX, goalY);
+    const deck = cave.world.decks.get(key);
+    const up = !!deck && goalZ >= deck.z - CAVE_STEP;
+    return `${key}|${up}|${cave.index}|${this.cavePathOpen}|${cave.sluice.drained}`;
   }
 
   /**
@@ -4518,44 +4532,48 @@ export class LittleFireSim {
    */
   private caveHeroWaypoint(tx: number, ty: number): { x: number; y: number } {
     const cave = this.cave!;
-    const stamp = this.caveRouteStamp(tx, ty);
+    const { floor, decks } = cave.world;
+    const hero = this.hero;
+    // A tap on a bridge means the level the hero is on: the deck from up there, the passage from below.
+    const stamp = this.caveRouteStamp(tx, ty, hero.z);
     if (stamp !== this.heroFlowStamp) {
       this.heroFlowStamp = stamp;
-      this.heroFlow.build(cave.world.floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r));
+      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r), decks, hero.z);
     }
-    return this.heroFlow.next(cave.world.floor, this.hero.x, this.hero.y) ?? { x: tx, y: ty };
+    return this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z) ?? { x: tx, y: ty };
   }
 
   /** Foes route toward the hero over treads; rebuilt as the hero changes tile. */
-  private caveFoeWaypoint(x: number, y: number, climber = false): { x: number; y: number } | null {
-    const cave = this.cave!;
+  private caveFoeWaypoint(x: number, y: number, climber = false, z?: number): { x: number; y: number } | null {
+    const { floor, decks } = this.cave!.world;
+    const hero = this.hero;
+    const stamp = this.caveRouteStamp(hero.x, hero.y, hero.z);
     if (climber) {
-      const stamp = this.caveRouteStamp(this.hero.x, this.hero.y);
       if (stamp !== this.climbFlowStamp && (this.t - this.climbFlowTick >= 10 || !this.climbFlow.dist.size)) {
         this.climbFlowStamp = stamp;
         this.climbFlowTick = this.t;
-        this.climbFlow.build(cave.world.floor, this.hero.x, this.hero.y, 64, (c, r) => this.caveTileOpen(c, r));
+        this.climbFlow.build(floor, hero.x, hero.y, 64, (c, r) => this.caveTileOpen(c, r), decks, hero.z);
       }
-      return this.climbFlow.next(cave.world.floor, x, y);
+      return this.climbFlow.next(floor, x, y, 2, decks, z);
     }
-    const stamp = this.caveRouteStamp(this.hero.x, this.hero.y);
     // Long enough to walk a balcony's length to its stair and back; rebuilt at
     // most every 10 ticks while the hero moves.
     if (stamp !== this.foeFlowStamp && (this.t - this.foeFlowTick >= 10 || !this.foeFlow.dist.size)) {
       this.foeFlowStamp = stamp;
       this.foeFlowTick = this.t;
-      this.foeFlow.build(cave.world.floor, this.hero.x, this.hero.y, 64, (c, r) => this.caveTileOpen(c, r));
+      this.foeFlow.build(floor, hero.x, hero.y, 64, (c, r) => this.caveTileOpen(c, r), decks, hero.z);
     }
-    return this.foeFlow.next(cave.world.floor, x, y);
+    return this.foeFlow.next(floor, x, y, 2, decks, z);
   }
 
-  canWalkTo(x: number, y: number, climber = false): boolean {
+  /** `z` is the walker's height in the cavern: it decides whether a bridge deck or the passage under it is underfoot. */
+  canWalkTo(x: number, y: number, climber = false, z?: number): boolean {
     const cave = this.cave;
     if (cave) {
       const { sluice } = cave;
       if (!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) return false;
       const closedGateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
-      return !this.caveSolidAt(x, y, closedGateY, !climber);
+      return !this.caveSolidAt(x, y, closedGateY, !climber, true, z);
     }
     if (this.isWater(x, y)) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
@@ -4702,8 +4720,8 @@ export class LittleFireSim {
     }
   }
 
-  private isEnemyBlocked(x: number, y: number, climber = false): boolean {
-    if (this.cave) return !this.canWalkTo(x, y, climber);
+  private isEnemyBlocked(x: number, y: number, climber = false, z?: number): boolean {
+    if (this.cave) return !this.canWalkTo(x, y, climber, z);
     if (this.isWater(x, y)) return true;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 19) return true;
     for (const r of this.rocks) {
@@ -4766,7 +4784,7 @@ export class LittleFireSim {
           e.y = y;
         }
       }
-      const hit = caveAttackHits(attack, this.hero.x, this.hero.y, this.surfaceZ(this.hero.x, this.hero.y));
+      const hit = caveAttackHits(attack, this.hero.x, this.hero.y, this.hero.z);
       if (hit) {
         const damage = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1);
         this.hero.hp = Math.max(0, this.hero.hp - damage);
@@ -4813,7 +4831,7 @@ export class LittleFireSim {
     const count = e.caveMoveCount ?? 0;
     const attack = planCaveBossAttack(boss, count, e.x, e.y, this.hero.x, this.hero.y);
     // A ground blow can't reach a hero on another level: walk up to them instead.
-    const heroLevel = this.surfaceZ(this.hero.x, this.hero.y), ownLevel = this.surfaceZ(e.x, e.y);
+    const heroLevel = this.hero.z, ownLevel = e.z;
     if (caveGroundBlow(attack.shape) && Math.abs(heroLevel - ownLevel) > CAVE_STEP) return false;
     e.caveMoveCount = count + 1;
     this.beginCaveAttack(e, attack);
@@ -5171,14 +5189,14 @@ export class LittleFireSim {
           } else if (e.kind === "shaman" && e.attackCd === 0) {
             this.castWard(e);
           }
-          e.z = this.surfaceZ(e.x, e.y);
+          e.z = this.surfaceZ(e.x, e.y, e.z);
           continue;
         }
       }
       const climber = e.kind === "crawler" && !!this.cave;
 
       const waypoint = backOff ? null : this.cave
-        ? (e.flying ? null : this.caveFoeWaypoint(e.x, e.y, climber))
+        ? (e.flying ? null : this.caveFoeWaypoint(e.x, e.y, climber, e.z))
         : this.bridgeWaypoint(e.x, e.y, tx, ty, true);
       if (waypoint) {
         tx = waypoint.x;
@@ -5197,7 +5215,7 @@ export class LittleFireSim {
         if ((e.chargeTimer ?? 0) > 0) moveSpeed *= 1.7;
       }
 
-      const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber);
+      const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z);
       // Bridge mouths are transit points, so keep moving past melee range.
       if (dist > (waypoint ? 1 : 18)) {
         if (waypoint) moveSpeed = Math.min(moveSpeed, dist);
@@ -5278,11 +5296,11 @@ export class LittleFireSim {
       }
       if (climber) {
         // A crawler scales a wall rather than stepping it: ease up or down the face.
-        const ground = this.surfaceZ(e.x, e.y);
+        const ground = this.surfaceZ(e.x, e.y, e.z);
         e.climb = ground - e.z;
         e.z += Math.abs(e.climb) < 0.4 ? e.climb : e.climb * 0.22;
       } else {
-        e.z = this.surfaceZ(e.x, e.y);
+        e.z = this.surfaceZ(e.x, e.y, e.z);
       }
 
       if (dFire <= 22 && e.attackCd === 0 && this.fire.hurtTimer === 0) {

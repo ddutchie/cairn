@@ -1,7 +1,25 @@
 import { CAVE_TILE, caveCellKey } from "./cave";
 import { CAVE_STEP } from "./cave-relief";
 
-type Floor = ReadonlyMap<number, { x: number; y: number; z: number }>;
+type Cell = { x: number; y: number; z: number };
+type Floor = ReadonlyMap<number, Cell>;
+/** Bridge decks spanning floor tiles, keyed like the floor: two walkable levels on one tile. */
+export type Decks = ReadonlyMap<number, Cell>;
+
+const NO_DECKS: Decks = new Map();
+/** Route-field key offset for a deck node, clear of every floor key. */
+export const DECK_NODE = 2 ** 31;
+
+/**
+ * The surface a walker at height `z` stands on at a tile: a deck when the
+ * walker is up at deck height, otherwise the floor beneath it. Without a
+ * height it is the floor.
+ */
+export function caveSurfaceAt<T extends Cell>(floor: ReadonlyMap<number, T>, decks: ReadonlyMap<number, T>, key: number,
+  z?: number): T | undefined {
+  const deck = decks.get(key);
+  return deck && z !== undefined && z >= deck.z - CAVE_STEP ? deck : floor.get(key);
+}
 
 /** Half-width of the solid lip on each side of a cliff edge. Wider than any single move step. */
 const RIM = 3;
@@ -10,15 +28,17 @@ const RIM = 3;
  * True when (x, y) sits on the lip of a cliff: within `RIM` of a tile edge
  * whose two sides differ by more than a tread. Both sides of the edge are
  * solid, so walkers neither climb a ledge nor step off one; ramps are the way
- * between levels. Sight lines ignore this (shots carry over a ledge).
+ * between levels. Sight lines ignore this (shots carry over a ledge). On a
+ * bridge deck (`z` at deck height) the open sides are lips too, so the deck
+ * has rails; under it, the deck is not there at all.
  */
-export function onCliffLip(floor: Floor, x: number, y: number): boolean {
+export function onCliffLip(floor: Floor, x: number, y: number, decks: Decks = NO_DECKS, z?: number): boolean {
   const column = Math.floor(x / CAVE_TILE), row = Math.floor(y / CAVE_TILE);
-  const cell = floor.get(caveCellKey(column, row));
+  const cell = caveSurfaceAt(floor, decks, caveCellKey(column, row), z);
   if (!cell) return false;
   const lx = x - column * CAVE_TILE, ly = y - row * CAVE_TILE;
   const drop = (dc: number, dr: number) => {
-    const other = floor.get(caveCellKey(column + dc, row + dr));
+    const other = caveSurfaceAt(floor, decks, caveCellKey(column + dc, row + dr), cell.z);
     return !!other && Math.abs(other.z - cell.z) > CAVE_STEP;
   };
   return (lx < RIM && drop(-1, 0)) || (lx > CAVE_TILE - RIM && drop(1, 0))
@@ -26,21 +46,21 @@ export function onCliffLip(floor: Floor, x: number, y: number): boolean {
 }
 
 /** Whether a walker can cross directly between two neighbouring tiles. */
-export function caveStepOk(floor: Floor, a: { z: number }, column: number, row: number, maxStep = CAVE_STEP): boolean {
-  const b = floor.get(caveCellKey(column, row));
+export function caveStepOk(floor: Floor, a: { z: number }, column: number, row: number, maxStep = CAVE_STEP,
+  decks: Decks = NO_DECKS): boolean {
+  const b = caveSurfaceAt(floor, decks, caveCellKey(column, row), a.z);
   return !!b && Math.abs(b.z - a.z) <= maxStep;
 }
 
 /**
- * Whether a diagonal step from (column, row) by (dc, dr) is legal: both tiles
- * it squeezes between must be one tread from the start and from the end, or
- * the corner holds a cliff lip.
+ * Whether a diagonal step from (column, row) by (dc, dr) onto `to` is legal:
+ * both tiles it squeezes between must be one tread from the start and from
+ * the end, or the corner holds a cliff lip.
  */
-function diagonalOk(floor: Floor, here: { z: number }, column: number, row: number, dc: number, dr: number, maxStep: number): boolean {
-  const to = floor.get(caveCellKey(column + dc, row + dr));
-  if (!to) return false;
-  return caveStepOk(floor, here, column + dc, row, maxStep) && caveStepOk(floor, here, column, row + dr, maxStep)
-    && caveStepOk(floor, to, column + dc, row, maxStep) && caveStepOk(floor, to, column, row + dr, maxStep);
+function diagonalOk(floor: Floor, decks: Decks, here: Cell, to: Cell, column: number, row: number, dc: number, dr: number,
+  maxStep: number): boolean {
+  return caveStepOk(floor, here, column + dc, row, maxStep, decks) && caveStepOk(floor, here, column, row + dr, maxStep, decks)
+    && caveStepOk(floor, to, column + dc, row, maxStep, decks) && caveStepOk(floor, to, column, row + dr, maxStep, decks);
 }
 
 const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
@@ -49,7 +69,8 @@ const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], 
  * Breadth-first step distances (in tiles) from a goal over the tread graph,
  * out to `radius` tiles. `open(column, row)` vetoes tiles a walker can't use
  * (closed gates, the flooded crossing). Diagonals need both orthogonal tiles
- * open so paths never cut a cliff corner.
+ * open so paths never cut a cliff corner. A tile under a bridge is two nodes:
+ * the floor, and the deck, which joins the graph only at its own height.
  */
 export class CaveFlow {
   readonly dist = new Map<number, number>();
@@ -58,40 +79,59 @@ export class CaveFlow {
   /** Tallest step a walker of this field takes; `Infinity` for a climber that scales cliffs. */
   constructor(readonly maxStep = CAVE_STEP) {}
 
-  build(floor: Floor, goalX: number, goalY: number, radius: number, open: (column: number, row: number) => boolean): void {
-    const step = this.maxStep;
+  /** The floor or deck nodes at a tile a walker standing on `from` can step onto. */
+  private *stepsTo(floor: Floor, decks: Decks, from: Cell, column: number, row: number): IterableIterator<[number, Cell]> {
+    const key = caveCellKey(column, row);
+    const ground = floor.get(key);
+    if (ground && Math.abs(ground.z - from.z) <= this.maxStep) yield [key, ground];
+    // Decks are reached at tread height only, even by a climber: nothing scales up onto a bridge.
+    const deck = decks.get(key);
+    if (deck && Math.abs(deck.z - from.z) <= Math.min(this.maxStep, CAVE_STEP)) yield [key + DECK_NODE, deck];
+  }
+
+  build(floor: Floor, goalX: number, goalY: number, radius: number, open: (column: number, row: number) => boolean,
+    decks: Decks = NO_DECKS, goalZ?: number): void {
     const dist = this.dist;
     dist.clear();
     const gc = Math.floor(goalX / CAVE_TILE), gr = Math.floor(goalY / CAVE_TILE);
-    this.goalKey = caveCellKey(gc, gr);
-    if (!floor.has(this.goalKey)) return;
-    const queueC = [gc], queueR = [gr];
+    const tileKey = caveCellKey(gc, gr);
+    const goal = caveSurfaceAt(floor, decks, tileKey, goalZ);
+    this.goalKey = goal && goal === decks.get(tileKey) ? tileKey + DECK_NODE : tileKey;
+    if (!goal) return;
+    const queueC = [gc], queueR = [gr], queueCell = [goal], queueKey = [this.goalKey];
     dist.set(this.goalKey, 0);
     for (let i = 0; i < queueC.length; i++) {
-      const c = queueC[i], r = queueR[i];
-      const cell = floor.get(caveCellKey(c, r))!;
-      const d = dist.get(caveCellKey(c, r))!;
+      const c = queueC[i], r = queueR[i], cell = queueCell[i];
+      const d = dist.get(queueKey[i])!;
       if (d >= radius) continue;
       for (const [dc, dr] of NEIGHBOURS) {
         const nc = c + dc, nr = r + dr;
-        const key = caveCellKey(nc, nr);
-        if (dist.has(key) || !open(nc, nr) || !caveStepOk(floor, cell, nc, nr, step)) continue;
-        if (dc && dr && (!diagonalOk(floor, cell, c, r, dc, dr, step) || !open(nc, r) || !open(c, nr))) continue;
-        dist.set(key, d + 1);
-        queueC.push(nc);
-        queueR.push(nr);
+        if (!open(nc, nr)) continue;
+        for (const [key, next] of this.stepsTo(floor, decks, cell, nc, nr)) {
+          if (dist.has(key)) continue;
+          if (dc && dr && (!diagonalOk(floor, decks, cell, next, c, r, dc, dr, this.maxStep) || !open(nc, r) || !open(c, nr))) continue;
+          dist.set(key, d + 1);
+          queueC.push(nc);
+          queueR.push(nr);
+          queueCell.push(next);
+          queueKey.push(key);
+        }
       }
     }
   }
 
   /**
-   * The next point to head for from (x, y): the centre of the tile `lead`
-   * steps further downhill, or null when (x, y) is off the field or already
-   * beside the goal.
+   * The next point to head for from (x, y) for a walker at height `z`: the
+   * centre of the tile `lead` steps further downhill, or null when (x, y) is
+   * off the field or already beside the goal.
    */
-  next(floor: Floor, x: number, y: number, lead = 2): { x: number; y: number } | null {
+  next(floor: Floor, x: number, y: number, lead = 2, decks: Decks = NO_DECKS, z?: number): { x: number; y: number } | null {
     let c = Math.floor(x / CAVE_TILE), r = Math.floor(y / CAVE_TILE);
-    let d = this.dist.get(caveCellKey(c, r));
+    const startKey = caveCellKey(c, r);
+    const start = caveSurfaceAt(floor, decks, startKey, z);
+    if (!start) return null;
+    let here: Cell = start;
+    let d = this.dist.get(start === decks.get(startKey) ? startKey + DECK_NODE : startKey);
     if (d === undefined || d <= 1) return null;
     // Look ahead only while the path keeps its heading: past a turn, the straight
     // line to a further tile cuts the corner, and beside a cliff that corner is a lip.
@@ -99,18 +139,18 @@ export class CaveFlow {
     let firstC = c, firstR = r;
     let heading = -1;
     for (let step = 0; step < lead && d > 0; step++) {
-      let best = -1, bc = c, br = r, bestDir = -1;
-      const here = floor.get(caveCellKey(c, r));
-      if (!here) break;
+      let best = -1, bc = c, br = r, bestDir = -1, bestCell = here;
       for (let n = 0; n < NEIGHBOURS.length; n++) {
         const [dc, dr] = NEIGHBOURS[n];
-        const nd = this.dist.get(caveCellKey(c + dc, r + dr));
         // Only a legal tread: a lower-distance tile across a cliff is another level's route.
-        if (nd === undefined || nd >= d || !caveStepOk(floor, here, c + dc, r + dr, this.maxStep)) continue;
-        if (dc && dr && !diagonalOk(floor, here, c, r, dc, dr, this.maxStep)) continue;
-        // Ties keep the current heading, so straight runs lead further.
-        if (best < 0 || nd < best || (nd === best && n === heading)) {
-          best = nd; bc = c + dc; br = r + dr; bestDir = n;
+        for (const [key, next] of this.stepsTo(floor, decks, here, c + dc, r + dr)) {
+          const nd = this.dist.get(key);
+          if (nd === undefined || nd >= d) continue;
+          if (dc && dr && !diagonalOk(floor, decks, here, next, c, r, dc, dr, this.maxStep)) continue;
+          // Ties keep the current heading, so straight runs lead further.
+          if (best < 0 || nd < best || (nd === best && n === heading)) {
+            best = nd; bc = c + dc; br = r + dr; bestDir = n; bestCell = next;
+          }
         }
       }
       if (best < 0 || (heading >= 0 && bestDir !== heading)) break;
@@ -118,7 +158,7 @@ export class CaveFlow {
         firstC = bc; firstR = br;
       }
       heading = bestDir;
-      c = bc; r = br; d = best;
+      c = bc; r = br; d = best; here = bestCell;
     }
     // A walker off its tile's centre can still graze a lip on the way: fall back
     // to the next tile's centre, then to its own tile's centre, which always
@@ -128,7 +168,7 @@ export class CaveFlow {
     if (this.maxStep === Infinity) return centre(c, r);
     for (const [column, row] of [[c, r], [firstC, firstR]]) {
       const point = centre(column, row);
-      if (lineClear(floor, x, y, point.x, point.y)) return point;
+      if (lineClear(floor, decks, x, y, point.x, point.y, z)) return point;
     }
     // Already on that centre: take the next step anyway and let the walker's slide handle it.
     const home = centre(sc, sr);
@@ -136,12 +176,12 @@ export class CaveFlow {
   }
 }
 
-/** Whether a straight walk from (x0, y0) to (x1, y1) stays off every cliff lip. */
-function lineClear(floor: Floor, x0: number, y0: number, x1: number, y1: number): boolean {
+/** Whether a straight walk from (x0, y0) to (x1, y1) at height `z` stays off every cliff lip. */
+function lineClear(floor: Floor, decks: Decks, x0: number, y0: number, x1: number, y1: number, z?: number): boolean {
   const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2);
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    if (onCliffLip(floor, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) return false;
+    if (onCliffLip(floor, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, decks, z)) return false;
   }
   return true;
 }

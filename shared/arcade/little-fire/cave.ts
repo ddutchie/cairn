@@ -1,7 +1,7 @@
 import type { CaveGrowth } from "./cave-habitats";
 import { bucketCaveScenery, nearbyCaveScenery } from "./cave-scenery";
 import { collapseRuin } from "./cave-ruins";
-import { CHAMBER_NAMES, COMBAT_CHAMBERS, chamberRelief, type ChamberKind } from "./cave-relief";
+import { CAVE_STEP, CHAMBER_NAMES, COMBAT_CHAMBERS, chamberRelief, type ChamberKind } from "./cave-relief";
 import { hash2, mulberry32 } from "../pixel/terrain";
 
 export const CAVE_TILE = 12;
@@ -11,6 +11,8 @@ const NECK_LENGTH = 5 * CAVE_TILE;
 export const CAVE_DESCENT = 12;
 /** A chamber's base floor level. */
 export const caveLevel = (index: number) => -CAVE_DESCENT * index;
+/** How far an overpass ledge rises above the chamber it climbs out of. */
+export const OVERPASS_RISE = 18;
 
 /** Chambers that hold a ruined courtyard. */
 const RUIN_ROOMS = [7, 9, 10, 11];
@@ -400,6 +402,124 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     lamps.push({ x: wingX - 34, y: wingY + 6, z: wingZ + 15 }, { x: wingX + 34, y: wingY + 6, z: wingZ + 15 });
     return { x: startX, index, start: { x: startX, y: startY }, end: { x: endX, y: endY } };
   });
+  // High overpasses: a stair climbs out of a chamber's corner to a ledge
+  // OVERPASS_RISE above the floor, crosses the main passage on a rock bridge
+  // and steps down into the next chamber's far corner. Under the bridge the
+  // passage keeps its floor: those tiles get a deck as well, a second level.
+  const decks = new Map<number, { x: number; y: number; z: number; base: number }>();
+  const overpassTiles = new Set<number>();
+  const overpasses = regions.map((region, index) => {
+    const next = regions[index + 1];
+    if (!next || index === lakeIndex) return null;
+    const room = rooms[index], nextRoom = rooms[index + 1];
+    const swing = Math.sign(next.x - region.x) || 1;
+    // Starts on the side the main passage swings toward, ends on the side it swings
+    // away from, so the passage has to pass between the two legs: under the bridge.
+    const startX = region.x + swing * (room.chamberWidth - 48);
+    const startY = region.origin + room.chamberDepth - 18;
+    const endY = next.origin - nextRoom.chamberDepth + 18;
+    const gapStart = region.gateY + CAVE_TILE, gapEnd = 2 * next.origin - next.gateY;
+    const top = region.level + OVERPASS_RISE;
+    const rows = Math.round((endY - gapStart) / CAVE_TILE);
+    const rowY = (row: number) => gapStart + row * CAVE_TILE;
+    const inGap = (y: number) => y >= gapStart && y < gapEnd;
+    for (const inset of [48, 96, 72]) {
+      const endX = next.x - swing * (nextRoom.chamberWidth - inset);
+      if (swing * (startX - endX) < 48) continue;
+      for (let bridgeRow = 6; bridgeRow + 13 <= rows; bridgeRow++) {
+        const plan = planOverpass(startX, endX, bridgeRow);
+        if (!plan) continue;
+        for (const [key, cell] of plan.carved) {
+          floor.set(key, cell);
+          overpassTiles.add(key);
+        }
+        for (const [key, deck] of plan.decks) decks.set(key, deck);
+        // Lanterns at both bridge heads and at the top of the climb.
+        const bridgeY = rowY(bridgeRow);
+        const deckXs = [...plan.decks.values()].map(deck => deck.x);
+        const west = Math.min(...deckXs) - CAVE_TILE / 2, east = Math.max(...deckXs) + CAVE_TILE * 1.5;
+        lamps.push({ x: west, y: bridgeY + 2, z: top + 15 }, { x: east, y: bridgeY + 2, z: top + 15 },
+          { x: startX - swing * 10, y: rowY(5) + 6, z: top + 15 });
+        return { x: startX, index, start: { x: startX, y: startY }, end: { x: endX, y: endY }, bridgeY, top };
+      }
+    }
+    return null;
+
+    /** A dry run of one layout: the new tiles and decks, or null if it touches another route or doesn't connect. */
+    function planOverpass(startX: number, endX: number, bridgeRow: number) {
+      const carved = new Map<number, { x: number; y: number; z: number; base: number }>();
+      const planned = new Map<number, { x: number; y: number; z: number; base: number }>();
+      const add = (x: number, y: number, z: number, bridge = false) => {
+        const key = caveTileKey(x, y);
+        if (carved.has(key) || planned.has(key)) return true;
+        const existing = floor.get(key);
+        if (!existing) {
+          carved.set(key, { x, y, z, base: z });
+          return true;
+        }
+        // Inside a chamber the legs walk its own floor; in the gap only the bridge may pass over the passage.
+        if (!inGap(y)) return true;
+        if (bridge && mainPassage.has(key) && z - existing.z >= OVERPASS_RISE) {
+          planned.set(key, { x, y, z, base: z });
+          return true;
+        }
+        return false;
+      };
+      const strip = (from: number, to: number, y: number, z: number, bridge = false) => {
+        for (let x = Math.min(from, to) - 12; x < Math.max(from, to) + 12; x += CAVE_TILE) {
+          if (!add(x, y, z, bridge)) return false;
+        }
+        return true;
+      };
+      for (let y = startY; y < gapStart; y += CAVE_TILE) if (!strip(startX, startX, y, region.level)) return null;
+      for (let row = 0; row < bridgeRow; row++) {
+        if (!strip(startX, startX, rowY(row), Math.min(top, region.level + 3 * (row + 1)))) return null;
+      }
+      for (let row = bridgeRow; row < bridgeRow + 2; row++) if (!strip(startX, endX, rowY(row), top, true)) return null;
+      for (let row = bridgeRow + 2; row < rows; row++) {
+        if (!strip(endX, endX, rowY(row), Math.max(next.level, top - 3 * (row - bridgeRow - 1)))) return null;
+      }
+      for (let y = rowY(rows); y <= endY; y += CAVE_TILE) if (!strip(endX, endX, y, next.level)) return null;
+      if (!planned.size) return null;
+      // Kept apart from every other route: rock between it and a tunnel or gallery,
+      // and nowhere it meets the main passage at a walkable step.
+      for (const cell of carved.values()) {
+        for (let dy = -CAVE_TILE; dy <= CAVE_TILE; dy += CAVE_TILE) {
+          for (let dx = -CAVE_TILE; dx <= CAVE_TILE; dx += CAVE_TILE) {
+            const key = caveTileKey(cell.x + dx, cell.y + dy);
+            const other = floor.get(key);
+            if (!other || carved.has(key) || !inGap(other.y)) continue;
+            if (!mainPassage.has(key)) return null;
+            if ((dx === 0 || dy === 0) && Math.abs(other.z - cell.z) <= CAVE_STEP) return null;
+          }
+        }
+      }
+      // Walk it: start corner to end corner over the new tiles, the decks and the two chambers' floors.
+      const surfaces = (key: number): { node: number; cell: { z: number; x: number; y: number } }[] => {
+        const out: { node: number; cell: { z: number; x: number; y: number } }[] = [];
+        const ground = carved.get(key) ?? floor.get(key);
+        if (ground && (carved.has(key) || !inGap(ground.y))) out.push({ node: key, cell: ground });
+        const deck = planned.get(key);
+        if (deck) out.push({ node: -key - 1, cell: deck });
+        return out;
+      };
+      const startKey = caveTileKey(startX, startY), goal = caveTileKey(endX, endY);
+      const queue = surfaces(startKey);
+      const seen = new Set(queue.map(item => item.node));
+      for (let i = 0; i < queue.length; i++) {
+        const { node, cell } = queue[i];
+        if (node === goal) return { carved, decks: planned };
+        for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+          for (const item of surfaces(caveTileKey(cell.x + dx, cell.y + dy))) {
+            if (seen.has(item.node) || Math.abs(item.cell.z - cell.z) > CAVE_STEP) continue;
+            seen.add(item.node);
+            queue.push(item);
+          }
+        }
+      }
+      return null;
+    }
+  });
   // Ruined courtyards: each one is set down whole on level, dry ground, or
   // not at all, so a plaza never breaks up over a ledge or into the water.
   const ruinRoll = mulberry32(seed ^ 0x7275696e);
@@ -465,6 +585,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     items.map(item => ({ ...item, x: item.x + regions[index].x, y: item.y + regions[index].origin }));
   const world = {
     floor,
+    decks,
     secrets: rooms.flatMap((room, index) => place(room.secrets, index)),
     pillars: rooms.flatMap((room, index) => place(room.pillars, index)),
     pots: [
@@ -557,6 +678,9 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const perch = cell.z - cell.base >= 12 || cell.z - cell.base <= -12;
     if (!(perch ? roll < 0.07 : roll < 0.004) || wetTiles.has(caveTileKey(cell.x, cell.y)) ||
       plazaTiles.has(caveTileKey(cell.x, cell.y)) || !level(cell)) return [];
+    // Routes stay clear: nothing grows across a tunnel or overpass, or up through a bridge.
+    const key = caveTileKey(cell.x, cell.y);
+    if (tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key)) return [];
     return [{ x: cell.x + 6, y: cell.y + 6, z: cell.z, scale: 0.5 + roll * 6, yaw: roll * 90 }];
   });
   // Each grotto glows: crystal clusters in its back corners light the way through.
@@ -613,7 +737,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const vitality = roll() < 0.5;
   return {
     style: CAVE_STYLES[styleIndex] ?? CAVE_STYLES[0],
-    rooms, regions, galleryLinks, tunnels, wings, mainPassage, tunnelTiles, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery,
+    rooms, regions, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery,
     rewards: [
       { name: heavy ? "Heavy edge" : "Long reach", effect: heavy ? "+20% power · shorter reach" : "+18% reach · less power",
         power: heavy ? 1.2 : 0.94, reach: heavy ? 0.88 : 1.18, guard: 1, speed: 1, health: 0, heal: 0 },

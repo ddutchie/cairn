@@ -70,7 +70,7 @@ colorSelect.value = state.color;
 const button = (label: string, onclick: () => void) => el("button", { onclick }, label);
 
 const LAYERS = {
-  edges: ["Ledges", true], water: ["Water", true], blocked: ["Solid", false], props: ["Props", true], crystals: ["Crystals", true],
+  edges: ["Ledges", true], bridges: ["Bridges", true], water: ["Water", true], blocked: ["Solid", false], props: ["Props", true], crystals: ["Crystals", true],
   lamps: ["Lamps", false], routes: ["Routes", true], gates: ["Gates", true], labels: ["Labels", true],
 } as const satisfies Record<string, readonly [string, boolean]>;
 type Layer = keyof typeof LAYERS;
@@ -139,10 +139,12 @@ function build(): void {
   }
   const all = <T>(buckets: ReadonlyMap<number, T[]>) => [...buckets.values()].flat();
   const tunnels = cave.tunnels.filter(Boolean).length, links = cave.galleryLinks.filter(Boolean).length;
+  const overpasses = cave.overpasses.filter(Boolean).length;
   stats.textContent = [
     `${cave.style.name} · seed ${state.seed}`,
     `${cave.world.floor.size} tiles · z ${zMax} to ${zMin}`,
-    `${cave.regions.length} chambers · ${tunnels + links} loops (${tunnels} tunnels, ${links} galleries)`,
+    `${cave.regions.length} chambers · ${tunnels + links + overpasses} loops (${tunnels} tunnels, ${links} galleries, ${overpasses} overpasses)`,
+    `${cave.world.decks.size} bridge deck tiles`,
     `${cave.wings.length} grottoes · ${cave.world.pots.length} pots · ${all(cave.scenery.crystals).length} crystals`,
     `${cave.ruins.length / 20} courtyards · ${cave.wards.filter(Boolean).length} wards · ${all(cave.scenery.lamps).length} lamps`,
     `reward: ${cave.rewards.map(r => r.name).join(" / ")}`,
@@ -150,7 +152,8 @@ function build(): void {
   regionList.replaceChildren(...cave.regions.map((region, i) => {
     const tags = [
       region.kind ?? (region.sanctuary ? "sanctuary" : ""),
-      cave.tunnels[i] ? "tunnel" : "", cave.galleryLinks[i] ? "gallery" : "", cave.wards[i] ? "ward" : "",
+      cave.tunnels[i] ? "tunnel" : "", cave.galleryLinks[i] ? "gallery" : "", cave.overpasses[i] ? "overpass" : "",
+      cave.wards[i] ? "ward" : "",
       cave.sluice.index === i ? "sluice" : "",
     ].filter(Boolean).join(" · ");
     return button(`${i} ${region.name}  ${region.level}\n   ${tags}`, () => {
@@ -222,13 +225,16 @@ const toWorld = (sx: number, sy: number) => ({
 });
 
 const hsl = (h: number, s: number, l: number, a = 1) => `hsla(${h},${s}%,${l}%,${a})`;
-const ROUTE_COLORS = { chamber: "#5b6276", passage: "#c9a45c", tunnel: "#c46bd6", grotto: "#e07fb8", other: "#4f8f88" } as const;
+const ROUTE_COLORS = {
+  chamber: "#5b6276", passage: "#c9a45c", tunnel: "#c46bd6", grotto: "#e07fb8", overpass: "#6fb7ff", other: "#4f8f88",
+} as const;
 
 function routeOf(key: number, tile: Tile): keyof typeof ROUTE_COLORS {
   if (cave.wings.some(w => Math.abs(tile.x + 6 - w.x) < 36 && Math.abs(tile.y + 6 - w.y) <= 42)) {
     if (cave.tunnelTiles.has(key)) return "grotto";
   }
   if (cave.tunnelTiles.has(key)) return "tunnel";
+  if (cave.overpassTiles.has(key)) return "overpass";
   if (cave.mainPassage.has(key)) return "passage";
   const region = cave.regions[tileRegion.get(key) ?? 0];
   if (Math.abs(tile.x + 6 - region.x) < region.width && Math.abs(tile.y + 6 - region.origin) < region.depth) return "chamber";
@@ -293,6 +299,21 @@ function drawMap(): void {
       if (!visible(cell.x, cell.y)) continue;
       const p = toScreen(cell.x, cell.y + CAVE_TILE);
       ctx.fillRect(p.x, p.y, size, size);
+    }
+  }
+  // Bridge decks over the passage: pale stone with the passage showing through the gaps in the hatching.
+  if (layers.bridges) {
+    for (const deck of cave.world.decks.values()) {
+      if (!visible(deck.x, deck.y)) continue;
+      const p = toScreen(deck.x, deck.y + CAVE_TILE);
+      ctx.fillStyle = "rgba(220,232,255,0.55)";
+      ctx.fillRect(p.x, p.y, size, size);
+      ctx.strokeStyle = "rgba(40,60,100,0.8)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y + size);
+      ctx.lineTo(p.x + size, p.y);
+      ctx.stroke();
     }
   }
   if (layers.blocked) {
@@ -416,6 +437,7 @@ function drawMap(): void {
       dot(b.x, b.y, 3, color);
     };
     for (const tunnel of cave.tunnels) if (tunnel) link(tunnel.start, tunnel.end, "#e07fdb");
+    for (const overpass of cave.overpasses) if (overpass) link(overpass.start, overpass.end, "#6fb7ff");
     for (const gallery of cave.galleryLinks) if (gallery) link(gallery.start, gallery.end, "#5fd3c6");
     for (const wing of cave.wings) dot(wing.x, wing.y, 3, "#e07fb8", "#fff");
   }
@@ -485,6 +507,7 @@ function describe(x: number, y: number): string {
     `tile ${tile.x}, ${tile.y} (col ${tile.x / CAVE_TILE}, row ${tile.y / CAVE_TILE})`,
     `z ${tile.z} · level ${tile.base} · relief ${tile.z - tile.base >= 0 ? "+" : ""}${tile.z - tile.base}`,
     `${cave.regions.indexOf(region)} ${region.name} (${region.level})`,
+    cave.world.decks.has(key) ? `bridge deck above at z ${cave.world.decks.get(key)!.z}` : "",
     flags.join(" · "),
     props.length ? `near: ${props.join(", ")}` : "",
   ].filter(Boolean).join("\n");

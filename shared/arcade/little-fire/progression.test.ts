@@ -302,20 +302,29 @@ describe("Cavern expedition", () => {
       // The sluice lowers the flooded steps before anyone crosses.
       for (const step of cave.sluice.stairs) floor.get(caveTileKey(step.x, step.y))!.z = step.z;
       for (const region of cave.regions) if (region.kind) kinds.add(region.kind);
+      const { decks } = cave.world;
       const start = floor.get(caveTileKey(0, -cave.rooms[0].halfLength + CAVE_TILE))!;
+      // Floor tiles and bridge decks are separate stops: a deck is walked onto at its own height only.
       const visited = new Set([caveTileKey(start.x, start.y)]);
+      const reachedDecks = new Set<number>();
       const queue = [start];
       for (let i = 0; i < queue.length; i++) {
         const cell = queue[i];
         for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
           const key = caveTileKey(cell.x + dx, cell.y + dy);
-          const next = floor.get(key);
-          if (!next || visited.has(key) || Math.abs(next.z - cell.z) > CAVE_STEP) continue;
-          visited.add(key);
-          queue.push(next);
+          const next = floor.get(key), deck = decks.get(key);
+          if (next && !visited.has(key) && Math.abs(next.z - cell.z) <= CAVE_STEP) {
+            visited.add(key);
+            queue.push(next);
+          }
+          if (deck && !reachedDecks.has(key) && Math.abs(deck.z - cell.z) <= CAVE_STEP) {
+            reachedDecks.add(key);
+            queue.push(deck);
+          }
         }
       }
       expect(visited.size, `seed ${seed}`).toBe(floor.size);
+      expect(reachedDecks.size, `seed ${seed}: every bridge deck`).toBe(decks.size);
       const relief = [...floor.values()].filter(cell => cell.z >= 12 || cell.z <= -12);
       expect(relief.length, `seed ${seed} has real height`).toBeGreaterThan(40);
       // Pillars never stand on a ledge lip, where they could plug a ramp or bridge.
