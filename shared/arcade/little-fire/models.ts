@@ -280,7 +280,7 @@ type Voxel = (x: number, y: number, z: number) => string | null;
  * green-throated spitters, mint crawlers, violet shamans. Colour → emissive.
  */
 const FOE_GLOW: Record<FoeKind, Record<string, number>> = {
-  imp: { "#ffd36b": 1, "#ff8a3d": 0.55, "#ffb347": 0.8 },
+  imp: { "#ffd36b": 1, "#ff8a3d": 0.55, "#ffb347": 0.8, "#ff5a2a": 0.65 },
   stalker: { "#7cf5e6": 1, "#3fd1c4": 0.4 },
   brute: { "#ff7242": 0.55, "#ffb347": 1 },
   titan: { "#fff2a0": 1, "#ffb347": 0.75, "#ff7242": 0.5, "#ff5a2a": 0.45 },
@@ -320,21 +320,42 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     }
     return null;
   },
-  // Shadow imp: a hovering ember-bellied wisp with a flame crest and hot eyes.
+  // Shadow imp: a hovering horned ember-wisp with clawed arms, glowing belly and flame crest.
   imp: (x, y, z) => {
     const dx = Math.abs(x - 4), dy = Math.abs(y - 4);
-    if (z < 2) return dx === 1 && dy <= 1 ? "#1a1228" : null;
+    // Trailing wisp tail wisps (z < 2)
+    if (z < 2) {
+      if (dx === 1 && dy <= 1 && (z === 1 || y >= 4)) return "#191126";
+      if (dx === 0 && y === 5 && z === 1) return "#241838";
+      return null;
+    }
+    // Clawed hovering arms (dx === 3, z = 3..6)
+    if (dx === 3 && z >= 3 && z <= 6) {
+      if (z >= 5 && dy <= 1) return "#2d1f44";
+      if (z === 4 && y >= 2 && y <= 4) return "#241838";
+      if (z === 3 && y === 2) return "#ff8a3d"; // glowing claw tips
+      return null;
+    }
+    // Tapered body with glowing ember belly
     if (z < 7) {
-      if (dx + dy > 3) return null;
-      if (y <= 2 && dx <= 1 && z >= 3 && z <= 5) return "#ff8a3d";
-      return z % 2 ? "#2d1f44" : "#3f2b5e";
+      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
+      if (z === 2 && (dx === 2 || dy === 2)) return null;
+      if (y <= 2 && dx <= 1 && z >= 3 && z <= 5) {
+        return dx === 0 && z === 4 ? "#ffb347" : "#ff8a3d";
+      }
+      return (x + y + z) % 2 ? "#2d1f44" : "#3f2b5e";
     }
+    // Head with brow, swept pointed ears & glowing eyes
     if (z < 10) {
-      if (dx > 2 || dy > 2) return null;
-      if ((z === 8 || z === 9) && y === 2 && dx === 1) return "#ffd36b";
-      return "#241838";
+      if (dx === 3 && y === 4 && z === 9) return "#3f2b5e"; // pointed ears
+      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
+      if (z === 8 && y === 2 && dx === 1) return "#ffd36b";
+      if (z === 9 && y === 2 && dx === 1) return "#ff8a3d";
+      return z === 9 ? "#2d1f44" : "#221634";
     }
-    if (z === 10 && dx === 2 && dy === 0) return "#ff5a2a";
+    // Curved flame-tipped devil horns & central fire crest
+    if (z === 10 && dx === 2 && dy <= 1) return "#ff5a2a";
+    if (z === 11 && dx === 2 && y === 3) return "#ffb347";
     if (dx === 0 && dy <= 1 && z <= 11) return z === 11 ? "#ffb347" : "#ff8a3d";
     return null;
   },
@@ -396,66 +417,135 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     }
     return z === 15 && dx === 2 && dy <= 1 ? "#ff7242" : null;
   },
-  // Ember spitter: a squat olive toad with a glowing throat sac and eye stalks.
+  // Ember spitter: a crouched magma-toad with wide splayed haunches, glowing
+  // throat sac, dorsal ember vents and brow-mounted chartreuse eyes.
   spitter: (x, y, z) => {
-    const dx = Math.abs(x - 5), dy = Math.abs(y - 5);
-    if (z < 2) return (x === 3 || x === 7) && dy <= 1 ? "#1f1a14" : null;
+    const dx = Math.abs(x - 5), dy = y - 5;
+    // Planted toad feet (z < 2)
+    if (z < 2) {
+      if ((dx === 3 || dx === 4) && dy >= 1 && dy <= 3 && !(dx === 4 && dy === 3)) return "#1c1a13";
+      if ((dx === 2 || dx === 3) && dy >= -3 && dy <= -1 && z === 0) return "#1c1a13";
+      return null;
+    }
+    // Hunched toad torso, haunches & swollen glowing gullet (z = 2..7)
     if (z < 8) {
-      if (dx * dx + dy * dy > 16 || (z === 7 && dx * dx + dy * dy > 9)) return null;
-      if (y <= 2 && dx <= 2 && z >= 3 && z <= 6) return dx <= 1 && z >= 4 && z <= 5 ? "#ffd36b" : "#ff9a3d";
-      if (z === 7 && (x + y) % 3 === 0) return "#4d4a2a";
-      return (x + y + z) % 2 ? "#3b3a22" : "#2c2b18";
+      // Wide hind haunches at back (+Y)
+      if (z <= 5 && dx === 4 && dy >= 0 && dy <= 3 && !(z === 5 && dy === 3)) {
+        return z === 5 ? "#434627" : "#2b2c1a";
+      }
+      // Rounded glowing throat sac jutting forward (-Y)
+      if (dy <= -2 && dy >= -4 && dx <= 2 && z >= 2 && z <= 6) {
+        if (dy === -4 && (dx === 2 || z === 2 || z === 6)) return null;
+        if (dx === 2 && (z === 2 || z === 6)) return null;
+        return dx <= 1 && z >= 3 && z <= 5 ? "#ffd36b" : "#ff9a3d";
+      }
+      // Sloped olive-basalt back with glowing magma pustules
+      const r2 = dx * dx + (dy - 0.6) * (dy - 0.6);
+      const limit = z >= 6 ? 10 : z === 5 ? 14 : 16;
+      if (r2 > limit) return null;
+      if (z === 7 && dx === 1 && (dy === 1 || dy === 3)) return "#ff9a3d"; // dorsal ember vents
+      if (z === 6 && dx === 2 && dy === 2) return "#ff9a3d";
+      if (z >= 6) return (x + y) % 2 ? "#4a4d2c" : "#3a3d23";
+      return (x + y + z) % 2 ? "#353720" : "#262817";
     }
-    if (z < 10) {
-      if (dx > 3 || dy > 2) return null;
-      if (z === 8 && y === 3 && dx <= 1) return "#ff9a3d";
-      return "#3b3a22";
+    // Wide crouched toad head, snout & brow-ridge eyes (z = 8..10)
+    if (z < 11) {
+      if (dy < -3 || dy > 2 || dx > 3) return null;
+      if (z === 10) {
+        // Twin brow ridges holding glowing chartreuse eyes (no antenna stalks)
+        if (dx >= 1 && dx <= 2 && dy >= -2 && dy <= 0) {
+          return dx === 2 && dy === -2 ? "#d6ff6b" : "#4a4d2c";
+        }
+        return null;
+      }
+      if (z === 9 && dy === -3 && dx === 2) return "#d6ff6b"; // front-facing eyes
+      if (dx === 3 && (dy === -3 || dy === 2)) return null;
+      if (z === 8 && dy === -3 && dx <= 1) return "#ff9a3d"; // fiery maw slit
+      return z === 9 ? "#46492a" : "#33351f";
     }
-    if (dx === 2 && y === 4) return z === 11 ? "#d6ff6b" : z === 10 ? "#4d4a2a" : null;
     return null;
   },
-  // Cave crawler: a low pale-chitin crawler on splayed legs, mint eyes and
-  // glowing spots along its back; it climbs walls the others can't.
+  // Cave crawler: a low dark-chitin subterranean arachnid on splayed jointed
+  // legs, with pincer mandibles, mint compound eyes, glowing dorsal seams and a barbed tail.
   crawler: (x, y, z) => {
     const dx = Math.abs(x - 6);
     const legRow = y === 3 || y === 4 || y === 7 || y === 10 || y === 11;
-    if (z < 3 && legRow && dx >= 4) return z === 6 - dx || (dx === 6 && z === 0) ? "#2a2f2a" : null;
-    if (z >= 2 && z <= 5 && y >= 3 && y <= 11 && dx <= 3) {
-      if (z === 5 && dx >= 3) return null;
-      if (z === 5 && dx === 0 && y % 2 === 1 && y >= 5 && y <= 9) return "#4fd88a";
-      return z === 5 ? (y % 2 ? "#e0dccb" : "#cfc9b4") : (x + y + z) % 2 ? "#a9a38f" : "#958f7b";
-    }
-    if (y <= 2 && z >= 2 && z <= 4 && dx <= 2) {
-      if (z === 4 && y === 0 && dx >= 1) return "#7dffb0";
-      if (z === 2 && y === 0 && dx === 2) return "#e0dccb";
-      return "#8f8a78";
-    }
-    if (y >= 12 && y <= 13 && dx <= 1 && z >= 3 && z <= 4) return "#a9a38f";
-    if (y === 13 && dx === 0 && z === 5) return "#7dffb0";
-    return null;
-  },
-  // Hollow shaman: a hooded robe with a violet rune and a lantern staff.
-  shaman: (x, y, z) => {
-    const dx = Math.abs(x - 4), dy = Math.abs(y - 4);
-    if (x === 8 && y === 3) {
-      if (z >= 2 && z <= 13) return "#5a4632";
-      if (z === 14 || z === 15) return "#ffcf6b";
+    // Jointed splayed legs (dx = 4..6, z = 0..2)
+    if (z < 3 && legRow && dx >= 4) {
+      if (dx === 4 && z === 2) return "#3d4a58";
+      if (dx === 5 && (z === 1 || z === 2)) return z === 2 ? "#4f6072" : "#222a34";
+      if (dx === 6 && z <= 1) return z === 0 ? "#181e26" : "#2a3440";
       return null;
     }
-    if (dx === 3 && dy <= 1 && z >= 5 && z <= 8) return "#2a2036";
+    // Segmented dark-slate carapace with glowing bioluminescent dorsal ribs
+    if (z >= 2 && z <= 5 && y >= 3 && y <= 11 && dx <= 3) {
+      if (z === 5 && (dx >= 3 || y === 3 || y === 11)) return null;
+      if (z === 2 && dx === 3 && (y === 3 || y === 11)) return null;
+      if (z === 5 && dx === 0 && (y === 5 || y === 7 || y === 9)) return "#7dffb0";
+      if (z === 5 && dx === 1 && (y === 5 || y === 7 || y === 9)) return "#4fd88a";
+      if (z === 4 && dx === 3 && (y === 5 || y === 8)) return "#4fd88a"; // flank glow vents
+      if (z === 5) return y % 2 ? "#3d4a58" : "#2e3946";
+      return (x + y + z) % 2 ? "#252e39" : "#1c232d";
+    }
+    // Head carapace, glowing eyes & forward pincer mandibles (y = 0..2)
+    if (y <= 2 && z >= 2 && z <= 4 && dx <= 2) {
+      if (y === 0) {
+        if (dx === 2 && z === 2) return "#7dffb0"; // curved glowing pincer tips
+        if (dx === 1 && z === 4) return "#7dffb0"; // bright compound eyes
+        return null;
+      }
+      if (y === 1 && dx === 2 && z === 2) return "#4f6072"; // pincer base
+      if (y === 1 && z === 4 && dx >= 1) return "#7dffb0";
+      return z === 4 ? "#3a4756" : "#222a34";
+    }
+    // Curved segmented stinger tail (y = 12..13)
+    if (y >= 12 && y <= 13 && dx <= 1 && z >= 3 && z <= 5) {
+      if (y === 12 && z <= 4) return z === 4 ? "#3a4756" : "#222a34";
+      if (y === 13 && dx === 0 && z >= 4) return z === 5 ? "#7dffb0" : "#4fd88a";
+    }
+    return null;
+  },
+  // Hollow shaman: a hunched hooded cultist with a pointed cowl, glowing rune stole
+  // and a crooked lantern staff.
+  shaman: (x, y, z) => {
+    const dx = Math.abs(x - 4), dy = y - 4;
+    const ady = Math.abs(dy);
+    // Crooked lantern staff on right side (x = 7..8, part 5)
+    if (x === 8 && y === 3) {
+      if (z >= 1 && z <= 14) return z === 14 ? "#735a40" : "#4f3d2b";
+      return null;
+    }
+    if (x === 7 && y === 2 && z >= 12 && z <= 15) {
+      if (z === 15) return "#735a40"; // hook arm
+      if (z === 13 || z === 14) return "#ffcf6b"; // hanging lantern glow
+      if (z === 12) return "#3d3026"; // lantern base
+    }
+    // Draped sleeves (dx === 3, z = 5..9)
+    if (dx === 3 && z >= 5 && z <= 9 && dy >= -2 && dy <= 1) {
+      if (z === 5 && dy === -2) return "#8e6bd1"; // glowing cuff rune
+      return z >= 8 ? "#3a2c4c" : "#281e36";
+    }
+    // Layered robe & rune stole (z = 0..9)
     if (z < 10) {
-      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
-      if (z < 3) return "#2a2036";
-      if (z === 3) return "#8e6bd1";
-      if (y === 2 && dx === 0 && z >= 5 && z <= 7) return "#c9a6ff";
-      return (x + z) % 2 ? "#3a2c4c" : "#33264a";
+      if (dx > 2 || ady > 2 || (dx === 2 && ady === 2)) return null;
+      if (z < 2) return "#1e162a";
+      if (z === 2) return "#8e6bd1"; // glowing hem band
+      if (y === 2 && dx === 0 && z >= 4 && z <= 8) return z === 6 || z === 7 ? "#c9a6ff" : "#8e6bd1";
+      if (z === 9 && (dy >= 1 || dx === 2)) return "#4a3961"; // mantle shoulder trim
+      return (x + y + z) % 2 ? "#362848" : "#2a1f3b";
     }
-    if (z < 14) {
-      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
-      if (y === 2 && dx <= 1 && z >= 11 && z <= 12) return z === 12 && dx === 1 ? "#c9a6ff" : "#120c1a";
-      return "#3a2c4c";
+    // Overhanging pointed hood & shadow face with glowing violet eyes (z = 10..15)
+    if (z < 15) {
+      if (z === 13 && y === 1 && dx <= 1) return "#4a3961"; // overhanging hood brow
+      if (z === 14 && dx <= 1 && dy >= 0 && dy <= 2) return "#3a2c4c"; // sweeping hood crown
+      if (z <= 13 && dx <= 2 && ady <= 2 && !(dx === 2 && ady === 2)) {
+        if (y === 2 && dx <= 1 && z >= 11 && z <= 12) return z === 12 && dx === 1 ? "#c9a6ff" : "#110b19";
+        return z === 13 ? "#4a3961" : "#362848";
+      }
+      return null;
     }
-    return z === 14 && dx === 0 && dy <= 1 ? "#3a2c4c" : null;
+    // Trailing pointed hood tip at back (+Y)
+    return z === 15 && dx === 0 && dy >= 1 && dy <= 2 ? "#4a3961" : null;
   },
 };
 
@@ -470,16 +560,19 @@ export function foeGlow(kind: FoeKind, cave = false): Record<string, number> {
 }
 
 /**
- * The cavern breed: hide bleached toward pale stone and every glow turned to
- * crystal cyan, so a foe met underground reads as something that grew there.
+ * The cavern breed: hides shift toward cool deep slate while keeping dark-to-light
+ * contrast intact, and every glow turns to crystal cyan.
  */
 function caveTint(hex: string, glowing: boolean): string {
+  const n = parseInt(hex.slice(1), 16);
+  const r = n >> 16, g = (n >> 8) & 255, b = n & 255;
   if (glowing) {
-    const n = parseInt(hex.slice(1), 16);
-    const bright = Math.max(n >> 16, (n >> 8) & 255, n & 255) / 255;
+    const bright = Math.max(r, g, b) / 255;
     return lerpHex("#2b86b0", "#7fe9ff", bright * bright);
   }
-  return lerpHex(hex, "#9aa3b0", 0.42);
+  const lum = (r * 0.3 + g * 0.59 + b * 0.11) / 255;
+  const target = lerpHex("#1e2736", "#8ea1b8", Math.min(1, lum * 1.45));
+  return lerpHex(hex, target, 0.58);
 }
 
 const foeCache = new Map<string, Model>();
@@ -980,52 +1073,47 @@ export interface ForestMeshes {
   runestone: Mesh3D;
 }
 
-/** Carved Nordic granite runestone monolith with iron-oxide knotwork, rune ticks, and base anchor rocks. */
+/** Carved faceted low-poly Nordic granite runestone monolith with crimson-ochre runes and mossy base boulders. */
 export function buildRunestoneMesh(): Mesh3D {
-  const m = makeModel(13, 7, 22, (x, y, z) => {
-    // Low mossy anchor boulders flanking the foot of the slab
-    if (y <= 2 && z <= 3) {
-      if ((x <= 2 && x + y + z <= 4) || (x >= 10 && 12 - x + y + z <= 3)) {
-        return z >= 2 && (x === 1 || x === 11) ? "#566b4c" : "#676f6c";
-      }
-    }
+  const rand = mulberry32(4811);
+  const lp = new LowPoly(rand, true);
+  const granite: FaceStyle = { c: "#88908c", top: "#5c7450", topAt: 0.72, vary: 0.08 };
+  const darkGranite: FaceStyle = { c: "#69716d", top: "#4f6845", topAt: 0.65, vary: 0.08 };
+  const runeRed: FaceStyle = { c: "#8f3927", vary: 0.06 };
+  const runeBright: FaceStyle = { c: "#a84932", vary: 0.05 };
 
-    const dx = x - 6;
-    const adx = Math.abs(dx);
-    // Asymmetric rounded monolith taper toward a slightly lopsided granite crown
-    const tilt = z > 15 ? (dx < 0 ? 0.45 : -0.15) : 0;
-    const t = z / 21;
-    const halfW = 5.3 - t * t * 3.1 - (z > 17 ? (z - 17) * 0.55 : 0) + tilt;
-    if (adx > halfW) return null;
+  // Main faceted monolith slab: flattened 6-sided tapered column leaning slightly
+  const slabDeform = (v: [number, number, number]): void => {
+    v[1] *= 0.44;
+    if (v[2] < 1) v[2] = -0.8;
+  };
+  lp.column(0, 0, 0, 7.2, 5.2, 18.5, 6, granite, { lean: [-0.8, 0.2], jitter: 0.09, deform: slabDeform });
+  // Tapered asymmetric granite crown
+  lp.column(-0.8, 0.08, 18.2, 5.1, 1.4, 7.5, 6, granite, { lean: [0.5, 0], jitter: 0.11, deform: slabDeform });
 
-    // Flat broad front face at y = 1 facing −Y; slightly rounded back/crown
-    const minY = z >= 19 ? 2 : 1;
-    const maxY = z >= 18 ? 4 : adx >= halfW - 0.8 ? 4 : 5;
-    if (y < minY || y > maxY) return null;
+  // Mossy anchor boulders gripping the foot of the runestone
+  lp.blob(-6.2, -1.2, 1.8, 3.8, 3.0, 2.8, darkGranite, 0, 0.2);
+  lp.blob(5.8, -0.8, 1.5, 3.2, 2.6, 2.4, darkGranite, 0, 0.2);
+  lp.blob(1.4, 2.8, 1.4, 3.6, 2.4, 2.1, darkGranite, 0, 0.2);
 
-    // Carved crimson-ochre Nordic knotwork & runes on the front face (y = 1) and subtle rear echo (y = 5)
-    const carvedFace = y === 1 || (y === 5 && z >= 6 && z <= 14);
-    if (carvedFace) {
-      const borderBand = z >= 2 && z <= 17 && (Math.abs(adx - (halfW - 1.1)) < 0.7 || z === 3 || (z >= 15 && z <= 16 && adx <= 2));
-      // Interlaced serpent / figure-8 rings down the heart of the stone
-      const r1 = Math.hypot(dx, (z - 12.2) * 0.95);
-      const r2 = Math.hypot(dx, (z - 7.4) * 0.95);
-      const serpentLoop = (r1 >= 1.9 && r1 <= 3.1) || (r2 >= 1.9 && r2 <= 3.1);
-      const runeTicks = adx <= 1 && ((z >= 5 && z <= 14 && (z + adx) % 2 === 0) || (z === 4 && adx === 1));
-      if (y === 1 && (borderBand || serpentLoop || runeTicks)) {
-        return z >= 8 && z <= 13 && (serpentLoop || runeTicks) ? "#994330" : (x + z) % 3 === 0 ? "#522119" : "#7a3122";
-      }
-      if (y === 5 && serpentLoop && adx <= 2) return "#6b3126";
-    }
+  // Carved iron-oxide Nordic knotwork border & central rune spine flush with the tapered front face (-Y)
+  // Slab front face slopes from y ≈ -2.9 at z = 3 to y ≈ -2.1 at z = 16.
+  const frontAt = (z: number) => -2.95 + ((z - 3) / 13) * 0.78;
+  lp.seg([-3.3, frontAt(3.2), 3.2], [-2.5, frontAt(16.2), 16.2], 0.48, 0.44, 4, runeRed);
+  lp.seg([3.1, frontAt(3.2), 3.2], [2.1, frontAt(16.2), 16.2], 0.48, 0.44, 4, runeRed);
+  lp.seg([-3.3, frontAt(3.2), 3.2], [3.1, frontAt(3.2), 3.2], 0.48, 0.48, 4, runeRed);
+  lp.seg([-2.5, frontAt(16.2), 16.2], [2.1, frontAt(16.2), 16.2], 0.45, 0.45, 4, runeRed);
+  // Central vertical stave + diamond knotwork & diagonal rune branches
+  lp.seg([-0.15, frontAt(5.0) - 0.08, 5.0], [-0.35, frontAt(14.8) - 0.08, 14.8], 0.42, 0.4, 4, runeBright);
+  lp.seg([-1.7, frontAt(10.6) - 0.08, 10.6], [1.2, frontAt(13.2) - 0.08, 13.2], 0.36, 0.36, 4, runeBright);
+  lp.seg([1.2, frontAt(10.6) - 0.08, 10.6], [-1.7, frontAt(13.2) - 0.08, 13.2], 0.36, 0.36, 4, runeBright);
+  lp.seg([-1.6, frontAt(6.6) - 0.08, 6.6], [1.3, frontAt(9.2) - 0.08, 9.2], 0.36, 0.36, 4, runeBright);
+  lp.seg([1.3, frontAt(6.6) - 0.08, 6.6], [-1.6, frontAt(9.2) - 0.08, 9.2], 0.36, 0.36, 4, runeBright);
+  // Subtle rear rune glyph echo (+Y)
+  lp.seg([-0.2, 2.55, 6.2], [-0.35, 2.25, 13.8], 0.36, 0.34, 4, runeRed);
+  lp.seg([-1.4, 2.4, 9.4], [1.1, 2.35, 11.4], 0.34, 0.34, 4, runeRed);
 
-    // Weathered Nordic granite + subtle damp foot & moss flecks
-    if (z <= 2) return (x + y) % 2 === 0 ? "#5d6460" : "#566b4c";
-    if (z >= 19) return "#aeb5b0";
-    if ((z >= 15 || z <= 4) && ((x * 7 + y * 13 + z * 5) % 11 === 0)) return "#566b4c";
-    return (x + y * 2 + z * 3) % 5 === 0 ? "#7c8480" : (x + z) % 2 === 0 ? "#9aa19d" : "#8c9390";
-  });
-
-  const mesh = meshFromModel(m, 1.25, 1.25, true);
+  const mesh = lp.build();
   mesh.lod = undefined;
   return mesh;
 }
@@ -1125,14 +1213,38 @@ export function getForestMeshes(): ForestMeshes {
     return mesh;
   });
 
-  // Gloomstone Cavern Arch: dark slate rock mouth with overhanging lintel & side stalagmites
+  // Gloomstone Cavern Arch: buttressed slate portal frame with stepped keystone brow,
+  // flanking rock shoulders, recessed dark cavern throat and threshold stones.
   const cavLp = new LowPoly(rand, true);
-  const slate = { c: "#3a4252", top: "#58657a", topAt: 0.6, vary: 0.1 };
-  cavLp.column(-18, 0, 0, 11, 8, 28, 6, slate, { lean: [5, 0], jitter: 0.22 });
-  cavLp.column(18, 0, 0, 11, 8, 28, 6, slate, { lean: [-5, 0], jitter: 0.22 });
-  cavLp.blob(0, 2, 27, 22, 12, 8, { c: "#2f3644", top: "#5d6b80", topAt: 0.55, vary: 0.1 }, 1, 0.22);
-  // Dark cave hollow backdrop
-  cavLp.column(0, 6, 0, 14, 12, 22, 5, { c: "#121622", vary: 0.02 });
+  const slate = { c: "#394252", top: "#5c6a7d", topAt: 0.56, vary: 0.09 };
+  const slateDark = { c: "#2b3240", top: "#4a576a", topAt: 0.58, vary: 0.08 };
+  const slateMoss = { c: "#3b4452", top: "#546b53", topAt: 0.68, vary: 0.09 };
+  const pinGround = (v: [number, number, number]): void => {
+    if (v[2] < 1) v[2] = -1.2;
+  };
+  // Inner rock jambs framing the portal mouth (clear opening x = -9..+9, y = -6..+4)
+  cavLp.column(-17, 0, 0, 9.5, 7.2, 26, 6, slate, { lean: [5, 1], jitter: 0.18, deform: pinGround });
+  cavLp.column(17, 0, 0, 9.5, 7.2, 26, 6, slate, { lean: [-5, 1], jitter: 0.18, deform: pinGround });
+  // Outer buttress crags merging the portal into the hillside
+  cavLp.column(-23, 3, 0, 9.5, 5.2, 18, 6, slateMoss, { lean: [3, 0], jitter: 0.2, deform: pinGround });
+  cavLp.column(23, 3, 0, 9.5, 5.2, 18, 6, slateMoss, { lean: [-3, 0], jitter: 0.2, deform: pinGround });
+  // Stepped rock lintel & proud keystone brow over the mouth
+  cavLp.blob(-8, 1.5, 25.5, 12, 9.5, 6.2, slateDark, 1, 0.18);
+  cavLp.blob(8, 1.5, 25.5, 12, 9.5, 6.2, slateDark, 1, 0.18);
+  cavLp.blob(0, 0.5, 28, 13.5, 10, 6.5, slateMoss, 1, 0.16);
+  // Enclosed rear rock hood so side/back views read as solid mountainside
+  cavLp.column(0, 10.5, 0, 19.5, 14.5, 27, 7, slateDark, {
+    jitter: 0.16,
+    deform: (v) => {
+      v[1] = 10.5 + (v[1] - 10.5) * 0.55;
+      if (v[2] < 1) v[2] = -1.2;
+    },
+  });
+  // Recessed pitch-dark cave throat tucked cleanly behind the jambs
+  cavLp.box(0, 5.2, -0.5, 18.5, 5.5, 22.5, { c: "#0f131d", vary: 0.02 });
+  // Low flanking threshold cairn stones outside the portal beacon spots
+  cavLp.blob(-13.5, -6.5, 1.4, 3.6, 2.8, 2.4, slateDark, 0, 0.2);
+  cavLp.blob(13.5, -6.5, 1.4, 3.6, 2.8, 2.4, slateDark, 0, 0.2);
   const cavernArch = cavLp.build();
 
   // Glowing cavern crystal spires

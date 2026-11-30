@@ -1,6 +1,7 @@
 import { caveBossFor, planCaveBossAttack } from "../little-fire/cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "../little-fire/cave-boss-visual";
 import { buildCaveBossRig } from "../little-fire/cave-boss-models";
+import { ruinMeshes } from "../little-fire/cave-ruin-models";
 import { FOE_RIG_SCALE } from "../little-fire/character-rigs";
 import { getFlora } from "../pixel/flora";
 import { meshFromModel } from "../pixel/raster3d";
@@ -85,6 +86,10 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   out.push({ game: "little-fire", id: "", group: "ROCK", name: "AMBER CRAG", mesh: forest.amberCrag });
   out.push({ game: "little-fire", id: "", group: "ROCK", name: "RUIN PILLAR", mesh: forest.ruinPillar });
   out.push({ game: "little-fire", id: "", group: "ROCK", name: "RUNESTONE", mesh: forest.runestone });
+  out.push({ game: "little-fire", id: "", group: "ROCK", name: "RUIN FOUNTAIN", mesh: ruinMeshes.fountain });
+  out.push({ game: "little-fire", id: "", group: "ROCK", name: "RUIN COLUMN", mesh: ruinMeshes.column });
+  out.push({ game: "little-fire", id: "", group: "ROCK", name: "RUIN ARCH", mesh: ruinMeshes.arch });
+  out.push({ game: "little-fire", id: "", group: "ROCK", name: "RUIN RUBBLE", mesh: ruinMeshes.rubble });
   forest.rocks.forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "ROCK", name: `BOULDER ${i}`, mesh }));
   forest.flowers.forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "FLORA", name: `FLOWERS ${i}`, mesh }));
   getMountainRanges().forEach((mesh, i) => out.push({ game: "little-fire", id: "", group: "RANGE", name: `ALPINE RANGE ${i}`, mesh }));

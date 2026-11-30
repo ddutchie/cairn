@@ -91,9 +91,9 @@ export class CharacterRigs {
       } else {
         // Per kind: centre column, leg height, head height, arm column (|dx|), voxel models in models.ts.
         const [c, legZ, headZ, armDx] = kind === "titan" ? [7, 4, 14, 4] : kind === "brute" ? [6, 3, 11, 4]
-          : kind === "spitter" ? [5, 2, 8, 0] : kind === "shaman" ? [4, 3, 10, 3] : [4, 2, 7, 0];
+          : kind === "spitter" ? [5, 2, 8, 0] : kind === "shaman" ? [4, 3, 10, 3] : [4, 2, 7, 3];
         const kit = buildRig(model, HERO_PARTS, (x, _y, z) => {
-          if (armDx && Math.abs(x - c) >= armDx) return x < c ? 4 : 5;
+          if (armDx && Math.abs(x - c) >= armDx && (kind !== "imp" || (z >= 3 && z <= 6))) return x < c ? 4 : 5;
           if (z < legZ) return x < c ? 1 : 2;
           if (z >= headZ) return 3;
           return 0;
