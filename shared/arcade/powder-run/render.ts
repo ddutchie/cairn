@@ -21,7 +21,7 @@ import { WeatherFx, type WeatherLight } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32, rgb } from "../pixel/terrain";
 import { BOARDER_MODEL, NOTE_MODEL, buildPowderBoulderMesh, buildPowderPineMesh, buildPowderRampMesh, taskGemModel } from "./models";
-import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, PIPE_HALF_W, RUN_LEN, TASK_LIFT, TRICK_DEFS, type PowderRunSim, type RunSky } from "./sim";
+import { CRUISE, GAP_HALF_W, GAP_LEN, MAX_CHAIN, RAIL_LEN, RAIL_LIFT, MAX_HEARTS, MAX_SPEED, NOTE_LIFT, RUN_LEN, TASK_LIFT, TRICK_DEFS, type PowderRunSim, type RunSky } from "./sim";
 
 const X_FRACS = [-1, -72 / 86, -54 / 86, -36 / 86, -20 / 86, -7 / 86, 7 / 86, 20 / 86, 36 / 86, 54 / 86, 72 / 86, 1];
 const Y_STEP = 16;

@@ -80,10 +80,13 @@ const bestKeyFor = (id: PlayableGameId): string => CARTRIDGES.find((c) => c.id =
 
 function standardEntry<
   S extends RegistrySim,
+  // Each game types its own frame and backend; the registry erases them.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see above
   R extends RegistryRenderer<any>,
 >(
   id: PlayableGameId,
   SimCtor: new (spec: { width: number; height: number; hud: PixelHud; inputMode: InputMode; best: number; projects: ArcadeData["projects"] }) => S,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see above
   RenCtor: new (backend: PixelBackend<any, any>, sim: S) => R,
 ): GameEntry {
   return {

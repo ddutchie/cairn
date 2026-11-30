@@ -324,14 +324,14 @@ export function makePortRenderer(
   let aoGiBlurFbo: GLFramebuffer | null = null;
   let aoGiBlurTex: GLTexture | null = null;
   // Double-buffered temporal history FBOs for GTAO/SSGI and 3D Volumetric Fog.
-  let aoGiHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
-  let aoGiHistTex: [GLTexture | null, GLTexture | null] = [null, null];
+  const aoGiHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
+  const aoGiHistTex: [GLTexture | null, GLTexture | null] = [null, null];
   let volFbo: GLFramebuffer | null = null;
   let volTex: GLTexture | null = null;
   let volBlurFbo: GLFramebuffer | null = null;
   let volBlurTex: GLTexture | null = null;
-  let volHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
-  let volHistTex: [GLTexture | null, GLTexture | null] = [null, null];
+  const volHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
+  const volHistTex: [GLTexture | null, GLTexture | null] = [null, null];
 
   // Real draw-call counter and async hardware GPU timer (EXT_disjoint_timer_query_webgl2).
   let frameDrawCalls = 0;

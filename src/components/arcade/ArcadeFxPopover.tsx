@@ -8,7 +8,7 @@
 
 import { useState } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, parseArcadeFx, setArcadeFx, DEBUG3D_VIEWS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, parseArcadeFx, setArcadeFx, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";

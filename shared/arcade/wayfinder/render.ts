@@ -11,7 +11,7 @@ import { textWidth } from "../pixel/font";
 import { hudFrame, type PixelHud } from "../pixel/hud";
 import { clamp, lerpHex } from "../pixel/kinds";
 import { INK, PixelPainter, type AtlasHandle, type PixelBackend } from "../pixel/painter";
-import { BAYER, BIOMES, fbm, hash2, mulberry32, rgb, type BiomeName } from "../pixel/terrain";
+import { BAYER, BIOMES, fbm, mulberry32, rgb, type BiomeName } from "../pixel/terrain";
 import { bakeVignette } from "./stage-bake";
 import { IslandStage3D, STAGE_SKY } from "./island3d";
 import { CONTROLS_AT, RELIC_INFO, WALK_FRAMES, exploreLayout, isFight, isFightOpening, kindAt, landRect, stepCard, type Expedition, type ExploreLayout, type Rect } from "./expedition";

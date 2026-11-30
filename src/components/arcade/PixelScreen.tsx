@@ -55,7 +55,7 @@ export function PixelScreen({
   const fpsRef = useRef<HTMLButtonElement>(null);
   const hudRef = useRef<HTMLCanvasElement>(null);
   const hudFrame = useRef<ProfilerHud | null>(null);
-  if (!hudFrame.current) hudFrame.current = new ProfilerHud();
+  if (hudFrame.current == null) hudFrame.current = new ProfilerHud();
   // Draggable profiler overlay: imperative left/top (no re-renders while
   // dragging); null position = default top-left corner. Double-click resets.
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -333,7 +333,7 @@ export function PixelScreen({
           el.style.left = `${Math.max(0, d.lx + e.clientX - d.px)}px`;
           el.style.top = `${Math.max(0, d.ty + e.clientY - d.py)}px`;
         }}
-        onPointerUp={(e) => {
+        onPointerUp={() => {
           dragRef.current = null;
         }}
         onDoubleClick={() => {
