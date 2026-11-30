@@ -1,22 +1,32 @@
 /**
  * Ambient sound beds (realism slice 26), after cinderwatch's layered
- * ambience (`80-audio.js`): a few looping layers whose volumes follow target
- * levels the game sets every tick, damped so they swell and fade rather than
- * jump. Layers are rendered once into seamless loops (pure PCM), so the
- * desktop host can play them as looping buffers and mobile as looping files.
+ * ambience (`80-audio.js`): looping layers whose volumes follow target levels
+ * the game sets every tick, damped so they swell and fade rather than jump.
+ * Layers are rendered once into seamless loops (pure PCM), so the desktop host
+ * can play them as looping buffers and mobile as looping files.
+ *
+ * Each layer has its own loop length (6–12 s) so the seams of layers playing
+ * together drift apart and the bed doesn't audibly repeat.
  *
  * Pure TypeScript, no DOM.
  */
 import type { AcousticSpace } from "./acoustics";
 import { RATE } from "./sound";
+import { Biquad, lcg } from "./synth";
 
-export type AmbienceLayer = "fire" | "wind" | "tension" | "surf" | "cave";
-export const AMBIENCE_LAYERS: AmbienceLayer[] = ["fire", "wind", "tension", "surf", "cave"];
+export type AmbienceLayer =
+  | "fire" | "wind" | "tension" | "dread" | "surf" | "river" | "rain" | "night" | "cave" | "crypt" | "boss";
+export const AMBIENCE_LAYERS: AmbienceLayer[] = ["fire", "wind", "tension", "dread", "surf", "river", "rain", "night", "cave", "crypt", "boss"];
+
+/** Layers that come from somewhere in the world, and so carry a pan. */
+export const PANNED_LAYERS = ["fire", "surf", "river"] as const;
+export type PannedLayer = (typeof PANNED_LAYERS)[number];
 
 /** Target level per layer, 0..1. Absent layers are silent. */
 export type AmbienceLevels = Partial<Record<AmbienceLayer, number>> & {
   firePan?: number;
   surfPan?: number;
+  riverPan?: number;
   /** The listener's space: sets the reverb on effects. Open air when absent. */
   space?: AcousticSpace;
 };
@@ -24,51 +34,88 @@ export type AmbienceLevels = Partial<Record<AmbienceLayer, number>> & {
 export function ambiencePan(levels: AmbienceLevels | undefined, layer: AmbienceLayer): number | undefined {
   if (layer === "fire") return levels?.firePan;
   if (layer === "surf") return levels?.surfPan;
+  if (layer === "river") return levels?.riverPan;
   return undefined;
 }
 
 /** Peak volume per layer at level 1 (beds sit well under the effects). */
-const LAYER_GAIN: Record<AmbienceLayer, number> = { fire: 0.32, wind: 0.26, tension: 0.2, surf: 0.28, cave: 0.20 };
+const LAYER_GAIN: Record<AmbienceLayer, number> = {
+  fire: 0.32, wind: 0.26, tension: 0.2, dread: 0.15, surf: 0.28, river: 0.24, rain: 0.3, night: 0.14, cave: 0.2, crypt: 0.22, boss: 0.24,
+};
 
-/** Loop length in seconds: long enough that the gusts and pops don't audibly repeat. */
-export const LOOP_SECONDS = 6;
+/** Loop length per layer, in seconds. Tonal layers use frequencies that complete whole cycles in it. */
+export const LOOP_SECONDS: Record<AmbienceLayer, number> = {
+  fire: 9, wind: 12, tension: 6, dread: 6, surf: 6, river: 10, rain: 8, night: 8, cave: 12, crypt: 11, boss: 8,
+};
 
-function lcg(seed: number): () => number {
-  let s = seed;
-  return () => {
-    s = (s * 16807) % 2147483647;
-    return (s / 2147483647) * 2 - 1;
-  };
+const TAU = Math.PI * 2;
+
+/** A periodic layer (no noise): `sample(i, n)` must line up at i = n. */
+function periodic(n: number, sample: (i: number) => number): Float32Array {
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = sample(i);
+  return out;
 }
 
 /**
  * One layer as a seamless loop of `seconds` at `RATE`, peak about ±1.
- * fire: warm low rumble plus random crackle pops; wind: brown noise with slow
- * gust swells and a moving whistle band; tension: two detuned low tones and a
- * fifth, slowly beating; surf: lowpassed noise breathing in long swells.
- * Every periodic part completes whole cycles in the loop, and the noise is
- * crossfaded over the seam, so the loop point is silent.
+ * fire: warm rumble, crackle pops and the odd sap hiss; wind: brown noise with
+ * slow gusts and a moving whistle; tension: two detuned low tones a fifth
+ * apart, slowly beating; dread: a higher, dissonant cluster with a tremolo,
+ * for danger on top of tension; surf: noise breathing in long swells; river:
+ * a band of babbling noise with bubbles; rain: bright hiss, a soft body and
+ * droplet ticks; night: crickets chirping in their own rhythms over still air;
+ * cave: deep air; crypt: still stone air with a hollow, whistling draught;
+ * boss: a very low drone that throbs like a heartbeat.
+ * Periodic parts complete whole cycles in the loop, and noise is crossfaded
+ * over the seam, so the loop point is silent.
  */
-export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS): Float32Array {
+export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS[layer]): Float32Array {
   const n = Math.round(seconds * RATE);
-  const out = new Float32Array(n);
   const rnd = lcg(AMBIENCE_LAYERS.indexOf(layer) * 7919 + 17);
-  const TAU = Math.PI * 2;
   // Whole cycles per loop, so slow LFOs line up at the seam.
   const lfo = (cycles: number, i: number) => Math.sin((TAU * cycles * i) / n);
   if (layer === "tension") {
-    for (let i = 0; i < n; i++) {
+    // 55 Hz and 55.5 Hz beat once every two seconds; 82.5 Hz a fifth above. Whole cycles in any even-second loop.
+    return periodic(n, (i) => {
       const t = i / RATE;
-      // 55 Hz and 55.5 Hz beat once every two seconds; 82.5 Hz a fifth above. All whole cycles in 6 s.
       const s = Math.sin(TAU * 55 * t) + Math.sin(TAU * 55.5 * t) * 0.9 + Math.sin(TAU * 82.5 * t) * 0.35;
-      out[i] = (s / 2.25) * (0.75 + 0.25 * lfo(1, i));
-    }
-    return out;
+      return (s / 2.25) * (0.75 + 0.25 * lfo(1, i));
+    });
+  }
+  if (layer === "dread") {
+    // A minor second and a tritone over 110 Hz, with a 3 Hz tremolo that swells and ebbs.
+    return periodic(n, (i) => {
+      const t = i / RATE;
+      const s = Math.sin(TAU * 110 * t) + Math.sin(TAU * 116.5 * t) * 0.8 + Math.sin(TAU * 155.5 * t) * 0.6 + Math.sin(TAU * 233 * t) * 0.2;
+      const trem = 0.7 + 0.3 * Math.sin(TAU * 3 * t) * (0.5 + 0.5 * lfo(1, i));
+      return (s / 2.6) * trem;
+    });
+  }
+  if (layer === "boss") {
+    // 41 Hz under 41.5 Hz and 61.5 Hz, throbbing twice per second-and-a-third: lub-dub.
+    const beats = Math.round(seconds * 0.75);
+    return periodic(n, (i) => {
+      const t = i / RATE;
+      const s = Math.sin(TAU * 41 * t) + Math.sin(TAU * 41.5 * t) * 0.8 + Math.sin(TAU * 61.5 * t) * 0.4;
+      const phase = ((i * beats) / n) % 1;
+      const lub = Math.exp(-phase * 18), dub = phase > 0.18 ? Math.exp(-(phase - 0.18) * 22) * 0.7 : 0;
+      return (s / 2.2) * (0.35 + 0.65 * Math.min(1, lub + dub));
+    });
   }
   // Noise layers: render with a tail, then crossfade the tail into the head.
   const fade = Math.round(0.5 * RATE);
   const buf = new Float32Array(n + fade);
-  let brown = 0, lp = 0, lp2 = 0, pop = 0, popF = 0;
+  let brown = 0, lp = 0, lp2 = 0, pop = 0, popF = 0, hiss = 0, bubble = 0, bubbleF = 0, bubbleP = 0, tick = 0;
+  const band = new Biquad("band", 700, 1.2, RATE);
+  const high = new Biquad("high", 1800, 0.71, RATE);
+  const hollow = new Biquad("band", 180, 7, RATE);
+  // Crickets: each chirps a whole number of times per loop, three pulses a chirp.
+  const crickets = [
+    { f: 4400, per: Math.round(seconds * 1.6), offset: 0.1, v: 1 },
+    { f: 4750, per: Math.round(seconds * 1.25), offset: 0.43, v: 0.6 },
+    { f: 4100, per: Math.round(seconds * 0.9), offset: 0.71, v: 0.45 },
+  ];
   for (let i = 0; i < buf.length; i++) {
     const w = rnd();
     brown = Math.max(-1, Math.min(1, brown * 0.995 + w * 0.06));
@@ -81,17 +128,53 @@ export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS)
         pop = 0.6 + 0.4 * Math.abs(rnd());
         popF = 0.3 + 0.5 * Math.abs(rnd());
       }
+      // Now and then, sap hisses out of a log.
+      if (hiss <= 0.01 && rnd() > 0.99997) hiss = 0.5;
       lp2 += (w - lp2) * popF;
-      s = brown * 1.6 + lp * 0.9 + lp2 * pop * 1.4;
+      s = brown * 1.6 + lp * 0.9 + lp2 * pop * 1.4 + high.run(w) * hiss * 0.6;
       pop *= 0.992;
+      hiss *= 0.99985;
     } else if (layer === "wind") {
       const gust = 0.55 + 0.3 * lfo(1, j) + 0.15 * lfo(3, j);
-      const band = 0.04 + 0.03 * (0.5 + 0.5 * lfo(2, j));
-      lp += (w - lp) * band;
+      const whistle = 0.04 + 0.03 * (0.5 + 0.5 * lfo(2, j));
+      lp += (w - lp) * whistle;
       s = (brown * 1.4 + lp * 2.2) * gust;
     } else if (layer === "cave") {
       lp += (w - lp) * 0.012;
       s = (brown * 0.7 + lp * 2.5) * (0.65 + 0.2 * lfo(1, j) + 0.15 * lfo(3, j));
+    } else if (layer === "crypt") {
+      lp += (w - lp) * 0.006;
+      // A draught through a gap: a narrow band that breathes over the loop.
+      if (i % 32 === 0) hollow.set(170 + 30 * lfo(2, j));
+      const draught = hollow.run(w) * (0.4 + 0.6 * Math.max(0, lfo(1, j)) ** 2);
+      s = brown * 0.5 + lp * 3 + draught * 3.2;
+    } else if (layer === "river") {
+      // Babble: a band of noise wandering between 450 and 1100 Hz, plus bubbles.
+      if (i % 32 === 0) band.set(700 + 250 * lfo(3, j) + 150 * lfo(7, j));
+      if (bubble <= 0.01 && rnd() > 0.9985) {
+        bubble = 0.5 + 0.5 * Math.abs(rnd());
+        bubbleF = 260 + 500 * Math.abs(rnd());
+      }
+      bubbleP += (bubbleF * (1 + (1 - bubble) * 1.5)) / RATE;
+      s = band.run(w) * 3 + brown * 0.5 + Math.sin(TAU * bubbleP) * bubble * 0.35;
+      bubble *= 0.9965;
+    } else if (layer === "rain") {
+      lp += (w - lp) * 0.05;
+      if (tick <= 0.01 && rnd() > 0.996) tick = 0.4 + 0.6 * Math.abs(rnd());
+      s = (high.run(w) * 1.6 + lp * 1.2) * (0.8 + 0.2 * lfo(1, j)) + w * tick * 0.8;
+      tick *= 0.85;
+    } else if (layer === "night") {
+      lp += (w - lp) * 0.01;
+      let chirp = 0;
+      for (const c of crickets) {
+        const phase = ((j / n) * c.per + c.offset) % 1;
+        // Three 18 ms pulses spaced 45 ms apart at the start of each chirp period.
+        const at = phase * (seconds / c.per);
+        const k = Math.floor(at / 0.045);
+        const within = at - k * 0.045;
+        if (k < 3 && within < 0.018) chirp += Math.sin((Math.PI * within) / 0.018) ** 2 * Math.sin((TAU * c.f * j) / RATE) * c.v;
+      }
+      s = lp * 1.5 + brown * 0.3 + chirp * 0.9;
     } else {
       // surf: two swells per loop, brighter at their crest.
       const swell = 0.5 + 0.5 * lfo(2, j);
@@ -100,6 +183,7 @@ export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS)
     }
     buf[i] = s;
   }
+  const out = new Float32Array(n);
   for (let i = 0; i < n; i++) out[i] = buf[i];
   for (let i = 0; i < fade; i++) {
     const u = i / fade;
@@ -117,7 +201,7 @@ export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS)
  * on the way down so a closed menu goes quiet promptly. `muted` targets 0.
  */
 export class AmbienceMix {
-  readonly cur: Record<AmbienceLayer, number> = { fire: 0, wind: 0, tension: 0, surf: 0, cave: 0 };
+  readonly cur = Object.fromEntries(AMBIENCE_LAYERS.map((l) => [l, 0])) as Record<AmbienceLayer, number>;
 
   step(target: AmbienceLevels | undefined, muted: boolean, dt = 1 / 60, rate = 1.6): Record<AmbienceLayer, number> {
     for (const l of AMBIENCE_LAYERS) {

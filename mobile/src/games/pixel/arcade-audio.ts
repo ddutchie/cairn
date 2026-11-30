@@ -122,7 +122,7 @@ function mixBed(lib: Audio, layer: AmbienceLayer, side: "left" | "right" | "mono
   let bed = beds.get(key);
   if (!bed) {
     if (volume <= 0) return;
-    const file = new File(Paths.cache, `arcade-bed-${key}.wav`);
+    const file = new File(Paths.cache, `arcade-bed-v2-${key}.wav`);
     if (!file.exists || !file.size) {
       const pcm = renderAmbienceLoop(layer);
       const silent = side === "mono" ? undefined : new Float32Array(pcm.length);

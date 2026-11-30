@@ -117,6 +117,47 @@ describe("LittleFireSim", () => {
     expect(sim.ambience.firePan).toBeGreaterThan(0.5);
   });
 
+  it("layers night insects, rain and rising dread into the ambience", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.enemies = [];
+    sim.weather = "clear";
+    sim.setPhase("night");
+    const calm = sim.ambience;
+    expect(calm.night).toBeGreaterThan(0.5);
+    expect(calm.rain).toBe(0);
+    expect(calm.dread).toBe(0);
+    sim.weather = "squall";
+    expect(sim.ambience.rain).toBeGreaterThan(0.5);
+    expect(sim.ambience.night!).toBeLessThan(calm.night!);
+    sim.weather = "snow";
+    expect(sim.ambience.night).toBe(0);
+    for (let i = 0; i < 3; i++) {
+      const boss = sim.spawnBoss();
+      Object.assign(boss, { x: sim.hero.x + 30 + i, y: sim.hero.y });
+    }
+    expect(sim.ambience.tension!).toBeGreaterThan(calm.tension!);
+    expect(sim.ambience.dread!).toBeGreaterThan(0.5);
+    sim.setPhase("day");
+    sim.enemies = [];
+    expect(sim.ambience.night).toBe(0);
+  });
+
+  it("schedules distant calls around the hero", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.weather = "clear";
+    sim.enemies = [];
+    const calls: string[] = [];
+    for (let i = 0; i < 900; i++) {
+      sim.step();
+      calls.push(...sim.soundCues.map(cue => cue.event).filter(e => e.startsWith("amb-")));
+      sim.soundCues.length = 0;
+      sim.enemies = [];
+    }
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
   it("sounds a missed Titan slam without a hero damage cue", () => {
     const sim = new LittleFireSim({ width: 233, height: 320 });
     sim.startGame("range");
@@ -153,6 +194,8 @@ describe("LittleFireSim", () => {
     expect(sim.ambience.wind).toBeUndefined();
     // Underground the weapon is the same sound, heard through the cave's reverb.
     expect(sim.ambience.space).toBe("cave");
+    expect(sim.ambience.crypt).toBe(0);
+    expect(sim.ambience.river).toBeUndefined();
     sim.events.length = 0;
     sim.hero.attackCd = 0;
     expect(sim.performAction(sim.hero.x, sim.hero.y + 20)).toBe(true);

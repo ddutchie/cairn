@@ -75,6 +75,9 @@ export function soundTakes(event: string): Tone[][] {
 }
 
 const tone = (wave: Tone["wave"], f: number, d: number, v: number, at = 0, to?: number): Tone => ({ wave, f, d, v, at, ...(to ? { to } : {}) });
+/** A tone with the synth's richer controls (attack, hold, filter, detune, vibrato). */
+const shape = (wave: Tone["wave"], f: number, d: number, v: number, at: number, to: number | undefined, more: Partial<Tone>): Tone =>
+  ({ ...tone(wave, f, d, v, at, to), ...more });
 const run = (freqs: number[], step: number, v: number, wave: Tone["wave"] = "square"): Tone[] =>
   freqs.map((f, i) => tone(wave, f, i === freqs.length - 1 ? step * 2 : step, v, i * step));
 
@@ -136,6 +139,40 @@ const LITTLE_FIRE_CUES = {
   "foe-titan-slam": [tone("triangle", 124, 0.32, 0.5, 0, 45), tone("noise", 1600, 0.38, 0.5, 0, 180)],
   "foe-melee-tell": [tone("noise", 310, 0.15, 0.24, 0, 700)],
   "foe-melee-strike": [tone("noise", 1000, 0.12, 0.26, 0, 180)],
+  // Distant one-offs (little-fire/soundscape.ts): quiet, and placed in the world.
+  "amb-bird-chirp": [shape("sine", 3200, 0.06, 0.12, 0, 4300, { a: 0.008 }), shape("sine", 3450, 0.05, 0.1, 0.09, 4600, { a: 0.006 })],
+  "amb-bird-trill": [shape("sine", 2850, 0.34, 0.1, 0, 2950, { a: 0.02, hold: 0.2, vib: 0.07, vibHz: 27 }), shape("sine", 3650, 0.12, 0.09, 0.38, 3200, { a: 0.01 })],
+  "amb-woodpecker": [0, 0.055, 0.105, 0.15, 0.19, 0.23].map((at, i) => shape("noise", 1900, 0.028, 0.22 - i * 0.02, at, undefined, { filter: "band", q: 4, a: 0.001 })),
+  "amb-evening-song": [
+    shape("sine", 1800, 0.18, 0.1, 0, 2400, { a: 0.03 }),
+    shape("sine", 2400, 0.24, 0.09, 0.22, 1700, { a: 0.02 }),
+    shape("sine", 2050, 0.32, 0.08, 0.5, undefined, { a: 0.03, hold: 0.12, vib: 0.03, vibHz: 9 }),
+  ],
+  "amb-owl": [
+    shape("sine", 420, 0.3, 0.15, 0, 390, { a: 0.05, hold: 0.1 }),
+    shape("sine", 440, 0.45, 0.17, 0.42, 370, { a: 0.06, hold: 0.16, vib: 0.01, vibHz: 5 }),
+  ],
+  "amb-howl": [shape("sine", 330, 0.95, 0.13, 0, 560, { a: 0.25, hold: 0.35, detune: 12, vib: 0.018, vibHz: 5 })],
+  "amb-branch-creak": [shape("sawtooth", 140, 0.42, 0.12, 0, 118, { a: 0.06, filter: "band", cut: 900, q: 6, vib: 0.04, vibHz: 11 })],
+  "amb-wind-gust": [
+    shape("noise", 600, 0.95, 0.24, 0, 1400, { filter: "band", q: 1.2, a: 0.35, hold: 0.15 }),
+    shape("noise", 280, 0.9, 0.18, 0.05, undefined, { a: 0.3 }),
+  ],
+  "amb-thunder": [
+    shape("noise", 900, 0.28, 0.3, 0, 200, { a: 0.01 }),
+    shape("noise", 240, 0.95, 0.5, 0.02, 80, { a: 0.04, hold: 0.15 }),
+    shape("triangle", 48, 0.9, 0.36, 0.03, 34, { a: 0.06 }),
+  ],
+  "amb-cave-pebbles": [0, 0.07, 0.16, 0.21, 0.33].map((at, i) => shape("noise", 3000 - i * 220, 0.03, 0.2 - i * 0.025, at, undefined, { filter: "band", q: 3, a: 0.001 })),
+  "amb-cave-groan": [
+    shape("sawtooth", 55, 0.95, 0.3, 0, 47, { a: 0.2, filter: "low", cut: 320, q: 2, detune: 18 }),
+    shape("noise", 140, 0.8, 0.2, 0.08, undefined, { a: 0.12 }),
+  ],
+  "amb-cave-moan": [shape("noise", 260, 0.95, 0.45, 0, 340, { filter: "band", q: 8, a: 0.3, hold: 0.2 })],
+  "amb-crypt-settle": [
+    shape("noise", 700, 0.5, 0.25, 0, 480, { filter: "band", q: 2, a: 0.05 }),
+    shape("triangle", 70, 0.4, 0.2, 0.02, 58, { a: 0.03 }),
+  ],
 };
 
 export interface LittleFireCue {
@@ -151,7 +188,7 @@ export interface LittleFireCue {
 export function cuePriority(event: string): number {
   if (event === "hurt") return 3;
   if (event.startsWith("foe-") && event.endsWith("-tell")) return 2;
-  if (event.startsWith("step-") || event.startsWith("foe-ambient-") || event.startsWith("water-drop-")) return 0;
+  if (event.startsWith("step-") || event.startsWith("foe-ambient-") || event.startsWith("water-drop-") || event.startsWith("amb-")) return 0;
   return 1;
 }
 

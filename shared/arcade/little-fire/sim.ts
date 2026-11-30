@@ -24,6 +24,7 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
+import { nextAmbientCall } from "./soundscape";
 import { inRect, tickerDuration } from "../pixel/ui";
 import type { LittleFireCue } from "../pixel/sound";
 import { isReflectiveImpact, type AcousticEcho, type AcousticProbe, type AcousticReflection, type AcousticSpace } from "../pixel/acoustics";
@@ -1834,6 +1835,9 @@ export class LittleFireSim {
   }
 
   readonly soundCues: LittleFireCue[] = [];
+  /** Sound's own randomness, so the soundscape never shifts the seeded gameplay. */
+  private soundRand = mulberry32(0x50da);
+  private nextAmbientCallAt = 240;
   private nextEnemyCall = 0;
   private lastGateSound = -1;
   private chestSoundPlayed = false;
@@ -1919,12 +1923,34 @@ export class LittleFireSim {
     return { ...this.ambienceBeds, space: this.acousticSpace };
   }
 
+  /**
+   * How much danger is close: foes within reach weighted by how hard they hit,
+   * more for a boss, and more when the hero is badly hurt. Drives the tension
+   * drone and, past a point, the dread layer over it.
+   */
+  private get danger(): number {
+    let d = 0;
+    for (const e of this.enemies) {
+      if (e.hp <= 0 || e.dormant || Math.hypot(e.x - this.hero.x, e.y - this.hero.y) >= 170) continue;
+      d += e.isBoss ? 3 : e.kind === "titan" ? 3 : e.kind === "brute" ? 1.5 : 1;
+    }
+    if (d > 0 && this.hero.hp < this.hero.maxHp * 0.3) d += 1.5;
+    return d;
+  }
+
+  /** Night insects, quiet in rain and gone in snow. */
+  private get nightInsects(): number {
+    const level = this.phase === "night" ? 0.8 : this.phase === "dusk" ? 0.35 : 0;
+    return level * (this.weather === "squall" ? 0.25 : this.weather === "snow" ? 0 : 1);
+  }
+
   private get ambienceBeds(): AmbienceLevels {
     if (this.state !== "play") return { wind: 0.25 };
-    if (!this.cave && this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, surf: 0.22 };
+    if (!this.cave && this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, river: 0.22, night: this.nightInsects * 0.7 };
     if (!this.cave && this.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
     const fire = { level: 0, pan: 0, weight: 0 };
     const surf = { level: 0, pan: 0, weight: 0 };
+    const river = { level: 0, pan: 0, weight: 0 };
     const mix = (bed: typeof fire, x: number, y: number, reach: number, gain: number) => {
       const proximity = clamp(1 - Math.hypot(x - this.hero.x, y - this.hero.y) / reach, 0, 1);
       if (proximity <= 0) return;
@@ -1934,6 +1960,8 @@ export class LittleFireSim {
       bed.weight += level;
     };
     const pan = (bed: typeof fire) => bed.weight ? bed.pan / bed.weight : 0;
+    const danger = this.danger;
+    const dread = clamp((danger - 2) * 0.18, 0, 0.85);
     const cave = this.cave;
     if (cave) {
       if (cave.style.prop === "brazier") {
@@ -1941,7 +1969,16 @@ export class LittleFireSim {
       }
       for (const spring of cave.springs) mix(surf, spring.x, spring.y, 95, 0.25);
       for (const fall of cave.falls) mix(surf, fall.x, fall.y, 150, 0.8);
-      return { cave: 0.72, fire: fire.level, firePan: pan(fire), surf: surf.level, surfPan: pan(surf) };
+      const space = this.acousticSpace;
+      const boss = space === "chamber" && this.enemies.some(e => e.isBoss && e.hp > 0);
+      return {
+        cave: space === "cave" ? 0.72 : 0.3,
+        crypt: space === "cave" ? 0 : 0.75,
+        boss: boss ? 0.85 : 0,
+        tension: clamp(danger * 0.14, 0, 0.7),
+        dread: boss ? Math.max(dread, 0.45) : dread,
+        fire: fire.level, firePan: pan(fire), surf: surf.level, surfPan: pan(surf),
+      };
     }
     if (this.fire.lit) mix(fire, this.fire.x, this.fire.y, 170, 0.35 + 0.65 * clamp(this.fire.fuel / this.fire.maxFuel, 0, 1));
     for (const npc of this.npcs) {
@@ -1950,11 +1987,16 @@ export class LittleFireSim {
     }
     if (this.rimNomad) mix(fire, this.rimNomad.fireX, this.rimNomad.fireY, 115, 0.6);
     for (const torch of this.torches) mix(fire, torch.x, torch.y, 85, 0.42);
-    for (const x of [this.hero.x - 36, this.hero.x, this.hero.x + 36]) mix(surf, x, this.riverCenterY(x), 90, 0.6);
+    for (const x of [this.hero.x - 36, this.hero.x, this.hero.x + 36]) mix(river, x, this.riverCenterY(x), 95, 0.65);
     const wind = this.weather === "squall" ? 0.9 : this.weather === "breeze" ? 0.55 : this.weather === "snow" ? 0.45 : 0.25;
-    const foes = this.enemies.reduce((n, e) => n + (e.hp > 0 && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) < 160 ? 1 : 0), 0);
-    const tension = this.phase === "night" ? clamp(0.35 + foes * 0.15, 0, 1) : this.phase === "dusk" ? 0.15 : 0;
-    return { fire: fire.level, firePan: pan(fire), wind, tension, surf: surf.level, surfPan: pan(surf) };
+    // At night the drone sits low on its own and climbs with each foe near; it falls back once they're gone.
+    const tension = this.phase === "night" ? clamp(0.22 + danger * 0.14, 0, 1) : this.phase === "dusk" ? 0.12 : clamp(danger * 0.1, 0, 0.5);
+    return {
+      fire: fire.level, firePan: pan(fire), wind, tension, dread,
+      river: river.level, riverPan: pan(river),
+      rain: this.weather === "squall" ? 0.85 : 0,
+      night: this.nightInsects,
+    };
   }
 
   /** Radius around the main campfire where hearth heat melts snow (scales with fuel). */
@@ -3662,6 +3704,7 @@ export class LittleFireSim {
       if (!this.cave || this.state !== "play") return;
       this.stepCaveDrips();
       this.stepEnemyCall();
+      this.stepSoundscape();
       this.stepParticles();
       if (this.enemies.length === 0) this.cave.cleared = true;
       if (this.caveChestOpen) this.soundCaveChest();
@@ -3686,6 +3729,7 @@ export class LittleFireSim {
     this.stepProjectiles();
     this.stepEnemies();
     this.stepEnemyCall();
+    this.stepSoundscape();
     this.stepParticles();
   }
 
@@ -4975,6 +5019,24 @@ export class LittleFireSim {
     this.nextEnemyCall = this.animT + 105 + (this.animT + nearest.id * 17) % 83;
     this.soundAt(nearest.flying ? "foe-ambient-bat" : nearest.kind === "titan" || nearest.kind === "brute"
       ? "foe-ambient-heavy" : "foe-ambient-growl", nearest);
+  }
+
+  /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
+  private stepSoundscape(): void {
+    if (this.state !== "play" || this.animT < this.nextAmbientCallAt) return;
+    const zone = this.cave ? this.currentZone : this.zoneAt(this.hero.x, this.hero.y);
+    const pick = nextAmbientCall({
+      space: this.acousticSpace,
+      phase: this.phase,
+      weather: this.weather,
+      wooded: zone === "woods" || zone === "hollow",
+    }, this.soundRand);
+    this.nextAmbientCallAt = this.animT + pick.wait;
+    if (!pick.call) return;
+    this.soundAt(pick.call, {
+      x: this.hero.x + Math.cos(pick.angle) * pick.distance,
+      y: this.hero.y + Math.sin(pick.angle) * pick.distance,
+    });
   }
 
   private stepSound(): void {
