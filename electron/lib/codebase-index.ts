@@ -167,7 +167,8 @@ export function declarationHead(signature: string, kind: ExtractedSymbol["kind"]
   for (let i = 0; i < sig.length; i++) {
     const c = sig[i];
     if (c === "=" && sig[i + 1] === ">") {
-      if (depth === 0) { arrow = i; break; }
+      // Only an assigned arrow function ends here; in `function f(): () => string` the arrow is part of the type.
+      if (depth === 0 && assign !== -1) { arrow = i; break; }
       i++;
       continue;
     }
@@ -181,6 +182,7 @@ export function declarationHead(signature: string, kind: ExtractedSymbol["kind"]
     depth = 0;
     for (let i = 0; i < head.length; i++) {
       const c = head[i];
+      if (c === "=" && head[i + 1] === ">") { i++; continue; }
       if (c === "{" && depth === 0) {
         const before = head.slice(0, i).trimEnd().slice(-1);
         if (!":|&,<=(".includes(before) || before === "") { head = head.slice(0, i); break; }
@@ -192,6 +194,32 @@ export function declarationHead(signature: string, kind: ExtractedSymbol["kind"]
   return canonical(head);
 }
 
+/**
+ * A line without its comments, leaving string literals alone (`"https://a"` keeps
+ * its `//`). `inComment` carries an open block comment to the next line.
+ */
+function stripLineComments(line: string, inComment: boolean): { text: string; inComment: boolean } {
+  let out = "";
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (inComment) {
+      if (c === "*" && line[i + 1] === "/") { inComment = false; i++; }
+      continue;
+    }
+    if (quote) {
+      out += c;
+      if (c === "\\") { out += line[i + 1] ?? ""; i++; } else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") { quote = c; out += c; continue; }
+    if (c === "/" && line[i + 1] === "*") { inComment = true; i++; continue; }
+    if ((c === "/" && line[i + 1] === "/") || c === "#") break;
+    out += c;
+  }
+  return { text: out, inComment };
+}
+
 /** The member lines of a braced declaration starting at `line` (1-based), comments dropped. */
 function declarationMembers(lines: string[], line: number): string {
   const out: string[] = [];
@@ -199,17 +227,9 @@ function declarationMembers(lines: string[], line: number): string {
   let opened = false;
   let inComment = false;
   for (let i = line - 1; i < lines.length && i < line - 1 + MAX_MEMBER_LINES; i++) {
-    let t = lines[i];
-    if (inComment) {
-      const end = t.indexOf("*/");
-      if (end === -1) continue;
-      t = t.slice(end + 2);
-      inComment = false;
-    }
-    t = t.replace(/\/\*.*?\*\//g, "");
-    const open = t.indexOf("/*");
-    if (open !== -1) { t = t.slice(0, open); inComment = true; }
-    t = t.replace(/\/\/.*$/, "").replace(/#.*$/, "").trim();
+    const stripped = stripLineComments(lines[i], inComment);
+    inComment = stripped.inComment;
+    let t = stripped.text.trim();
     if (!opened) {
       // The body opens on the declaration line or the next one (not `struct Unit;`).
       const brace = t.indexOf("{");
