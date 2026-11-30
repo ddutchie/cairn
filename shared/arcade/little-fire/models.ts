@@ -908,11 +908,12 @@ export function buildFirePitMesh(lit: boolean): Mesh3D {
   }
   // Ash bed
   lp.column(0, 0, 0, 9.5, 8.5, 1.5, 7, { c: lit ? "#4a2a1c" : "#2c2e33" });
-  // Crossed logs in the pit
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI + 0.3;
-    const dx = Math.cos(a) * 6, dy = Math.sin(a) * 6;
-    lp.column(-dx, -dy, 1.2, 1.8, 1.5, 4.8, 5, { c: lit ? "#8a4b26" : "#5c4028" }, { lean: [dx * 1.6, dy * 1.6] });
+  // A teepee of logs: each rests on the ash bed inside the stones and leans in,
+  // so the tips meet under the flame core instead of poking out the far side.
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + 0.3;
+    const c = Math.cos(a), s = Math.sin(a);
+    lp.seg([c * 6.8, s * 6.8, 1.3], [c * 1, s * 1, 6.2], 1.5, 1.1, 5, { c: lit ? (i % 2 ? "#7a4022" : "#8a4b26") : "#5c4028" });
   }
   const mesh = lp.build();
   mesh.lod = undefined;
