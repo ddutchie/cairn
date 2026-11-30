@@ -26,7 +26,7 @@ import { inRect, tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
-import { buildCave, caveTileKey } from "./cave";
+import { buildCave, caveHeight, caveTileKey } from "./cave";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
@@ -859,7 +859,7 @@ export class LittleFireSim {
 
   /** Walkable surface Z (bridge deck or ground). */
   surfaceZ(x: number, y: number): number {
-    if (this.cave) return 0;
+    if (this.caveRoom) return caveHeight(this.caveRoom, x);
     const br = this.bridgeDeckAt(x, y);
     if (br.onBridge) return Math.max(this.groundHeight(x, y), br.z);
     return this.groundHeight(x, y);

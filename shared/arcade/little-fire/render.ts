@@ -2,7 +2,7 @@ import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
 import { drawCaveBoss, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
-import { CAVE_TILE, caveTileKey } from "./cave";
+import { CAVE_TILE, caveHeight, caveTileKey } from "./cave";
 /**
  * A Little Fire — 3D renderer.
  *
@@ -2308,7 +2308,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const [tr, tg, tb] = style.trim;
     fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
     fb.fogStart = 235; fb.fogEnd = 440;
-    fb.setLights(null);
+    const points = [
+      { x: hero.x, y: hero.y, z: 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 },
+      ...room.decor.map(({ x, y }) => ({
+        x, y, z: 22, r: tr / 255, g: tg / 255, b: tb / 255,
+        intensity: 1.25, range: 105,
+      })),
+    ];
+    fb.setLights({
+      ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
+      groundR: 0.13, groundG: 0.15, groundB: 0.18,
+      sunDirX: 0.3, sunDirY: 0.3, sunDirZ: 0.9,
+      sunR: 0.09, sunG: 0.10, sunB: 0.14,
+      points,
+    });
     this.configurePost(fb.fogR, fb.fogG, fb.fogB);
     fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
 
@@ -2317,8 +2330,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const { x, y } of room.floor.values()) {
       if (Math.abs(x - hero.x) > 170 || Math.abs(y - hero.y) > 200) continue;
       const shade = Math.round(hash2(x, y, s.seed) * 14) - 7;
-      fb.drawTri(cam, x, y, 0, x + tile, y, 0, x + tile, y + tile, 0, fr + shade, fg + shade, fbBlue + shade, false, null);
-      fb.drawTri(cam, x, y, 0, x + tile, y + tile, 0, x, y + tile, 0, fr + shade, fg + shade, fbBlue + shade, false, null);
+      const z = caveHeight(room, x + tile / 2);
+      fb.drawBox(cam, x, y, -3, x + tile, y + tile, z, fr + shade, fg + shade, fbBlue + shade);
+      fb.drawTri(cam, x, y, z, x + tile, y, z, x + tile, y + tile, z, fr + shade, fg + shade, fbBlue + shade, false, null);
+      fb.drawTri(cam, x, y, z, x + tile, y + tile, z, x, y + tile, z, fr + shade, fg + shade, fbBlue + shade, false, null);
       const height = 15 + hash2(y, x, s.seed) * 14;
       if (!room.floor.has(caveTileKey(x - tile, y))) {
         fb.drawBox(cam, x - 6, y, -3, x, y + tile, height, wr, wg, wb);
@@ -2331,18 +2346,45 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
       if (!room.floor.has(caveTileKey(x, y + tile)) && y + tile !== l) {
         fb.drawBox(cam, x, y + tile, -3, x + tile, y + tile + 6, height, wr + 6, wg + 6, wb + 6);
+        // Broken rock teeth and hanging growth give the far wall depth.
+        const crag = hash2(x, y, s.seed ^ 71);
+        if (crag > 0.55) {
+          const ridge = 8 + Math.floor(crag * 15);
+          fb.drawBox(cam, x + 2, y + tile - 2, height - 3, x + 9, y + tile + 4, height + ridge, wr + 3, wg + 3, wb + 3);
+          if (style.prop === "roots" || style.prop === "ice") {
+            fb.drawBox(cam, x + 5, y + tile - 3, height - 8, x + 6, y + tile - 2, height + ridge - 2, 55, 105, 70);
+          }
+        }
         if (hash2(y, x, s.seed ^ 43) > 0.91) {
           fb.drawBox(cam, x + 4, y + tile - 1, height - 9, x + 7, y + tile + 2, height - 4, tr, tg, tb);
         }
       }
     }
+    for (const { x, y } of room.water) {
+      fb.drawTri(cam, x, y, 0.2, x + tile, y, 0.2, x + tile, y + tile, 0.2, 38, 91, 102, false, null, 0, 1.15, 14);
+      fb.drawTri(cam, x, y, 0.2, x + tile, y + tile, 0.2, x, y + tile, 0.2, 32, 76, 91, false, null, 0, 1.15, 14);
+      if (hash2(x, y, s.seed) > 0.68) {
+        fb.drawBox(cam, x + 2, y + 5, 0.4, x + 8, y + 6, 0.7, 104, 164, 164);
+      }
+    }
+    for (const { x, y } of room.plants) {
+      fb.drawBox(cam, x + 4, y + 5, 0, x + 5, y + 6, 7, 74, 116, 71);
+      fb.drawBox(cam, x + 3, y + 4, 5, x + 7, y + 7, 7, 104, 150, 88);
+      if (style.prop === "roots" || style.prop === "ice") {
+        fb.glowPaint = 110;
+        fb.drawBox(cam, x + 2, y + 3, 7, x + 8, y + 8, 9, 82, 171, 143, false, 0.5);
+        fb.glowPaint = 0;
+      }
+      fb.drawBox(cam, x + 8, y + 7, 0, x + 9, y + 8, 5, 91, 133, 77);
+    }
     for (const { x, y } of room.decor) {
+      const baseZ = caveHeight(room, x);
       const box = (dx: number, dy: number, z: number, width: number, depth: number, height: number,
         r: number, g: number, b: number) => {
-        fb.drawBox(cam, x + dx, y + dy, z, x + dx + width, y + dy + depth, z + height, r, g, b);
+        fb.drawBox(cam, x + dx, y + dy, baseZ + z, x + dx + width, y + dy + depth, baseZ + z + height, r, g, b);
       };
       if (style.prop === "ice") {
-        fb.drawMesh(cam, getForestMeshes().crystalCluster, x, y, 0, 0.4, 0.82, 1.3);
+        fb.drawMesh(cam, getForestMeshes().crystalCluster, x, y, baseZ, 0.4, 0.82, 1.3);
         box(-8, -6, 0, 16, 13, 1, 80, 139, 173);
       } else if (style.prop === "brazier") {
         box(-4, -4, 0, 8, 8, 10, wr, wg, wb);
@@ -2375,14 +2417,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     for (const pot of room.pots) {
       const { x, y } = pot;
+      const potZ = caveHeight(room, x);
       if (pot.broken) {
-        fb.drawBox(cam, x - 5, y - 2, 0, x - 1, y + 1, 1, 130, 82, 66);
-        fb.drawBox(cam, x + 2, y + 1, 0, x + 6, y + 4, 2, 155, 98, 73);
+        fb.drawBox(cam, x - 5, y - 2, potZ, x - 1, y + 1, potZ + 1, 130, 82, 66);
+        fb.drawBox(cam, x + 2, y + 1, potZ, x + 6, y + 4, potZ + 2, 155, 98, 73);
         continue;
       }
-      fb.drawBox(cam, x - 4, y - 4, 0, x + 4, y + 4, 3, 127, 78, 57);
-      fb.drawBox(cam, x - 6, y - 5, 3, x + 6, y + 5, 10, 164, 105, 76);
-      fb.drawBox(cam, x - 3, y - 3, 10, x + 3, y + 3, 13, 187, 124, 83);
+      fb.drawBox(cam, x - 4, y - 4, potZ, x + 4, y + 4, potZ + 3, 127, 78, 57);
+      fb.drawBox(cam, x - 6, y - 5, potZ + 3, x + 6, y + 5, potZ + 10, 164, 105, 76);
+      fb.drawBox(cam, x - 3, y - 3, potZ + 10, x + 3, y + 3, potZ + 13, 187, 124, 83);
     }
     const open = cave.cleared;
     // The end wall seals the width of the exit corridor. Only its doorway opens.
@@ -2474,7 +2517,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     } else {
       this.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
       this.drawActionButton();
-      if (s.caveDoorReady) this.bevelButton(s.feedButtonRect(), "NEXT ROOM", { shape: "chamfer", bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: s.inputMode === "pointer" ? "E" : null, depth: 3 });
+
       if (open && !s.caveDoorReady) {
         this.bannerBar(top + 29, cave.index === 2 ? "CHEST AHEAD" : "DOOR AHEAD", "#ffd58c", 0.6, 38, hud.content.cx, {
           calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,

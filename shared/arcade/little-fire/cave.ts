@@ -6,6 +6,11 @@ export function caveTileKey(x: number, y: number): string {
   return `${Math.floor(x / CAVE_TILE)},${Math.floor(y / CAVE_TILE)}`;
 }
 
+export function caveHeight(room: { stairStart: number; stairSide: number }, x: number): number {
+  const steps = Math.floor((x * room.stairSide - room.stairStart) / CAVE_TILE);
+  return Math.max(0, Math.min(4, steps)) * 3;
+}
+
 export const CAVE_STYLES = [
   { name: "Frost Grotto", floor: [42, 60, 78], wall: [68, 91, 111], trim: [131, 192, 211], prop: "ice" },
   { name: "Ember Vault", floor: [62, 40, 38], wall: [87, 54, 51], trim: [231, 139, 70], prop: "brazier" },
@@ -22,7 +27,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     const halfLength = chamberDepth + 60;
     const side = index === 1 ? -mirrored : mirrored;
     const spurLength = 48 + Math.floor(roll() * 3) * CAVE_TILE;
-    const halfWidth = chamberWidth + spurLength + 36;
+    const halfWidth = chamberWidth + Math.max(spurLength + 36, 120);
     const spurY = index === 0 ? 0 : index === 1 ? -36 : 24;
     const pocketX = chamberWidth + spurLength;
     const pocketY = spurY + (index === 1 ? -48 : 48);
@@ -36,14 +41,23 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       if (side > 0) carve(left, bottom, right, top);
       else carve(-right, bottom, -left, top);
     };
-    carve(-chamberWidth, -chamberDepth, chamberWidth, chamberDepth);
+    // Stagger the chamber edge in tile-sized shelves, preserving the open
+    // centre for combat and the entrances at either end.
+    for (let y = -chamberDepth; y < chamberDepth; y += CAVE_TILE) {
+      const edge = Math.abs(y + CAVE_TILE / 2) / chamberDepth;
+      const inset = edge > 0.8 ? 2 * CAVE_TILE : edge > 0.6 ? CAVE_TILE : 0;
+      carve(-chamberWidth + inset, y, chamberWidth - inset, y + CAVE_TILE);
+    }
     carve(-24, -halfLength, 24, -chamberDepth);
     carve(-24, chamberDepth, 24, halfLength);
     // A narrow spur turns into a pocket with a single way back out.
     carveSide(chamberWidth, spurY - 12, pocketX + 12, spurY + 12);
     carveSide(pocketX - 12, Math.min(spurY, pocketY) - 12, pocketX + 12, Math.max(spurY, pocketY) + 12);
     carveSide(pocketX - 24, pocketY - 24, pocketX + 36, pocketY + 24);
-    if (index === 1) carveSide(-chamberWidth - 48, 24, -chamberWidth, 60);
+    // A second winding side passage makes the chamber part of a wider cave.
+    carveSide(-chamberWidth - 72, -48, -chamberWidth, -12);
+    carveSide(-chamberWidth - 96, -84, -chamberWidth - 48, -24);
+    carveSide(-chamberWidth - 120, -108, -chamberWidth - 48, -60);
 
     const pillar = (x: number, y: number, radius: number) => ({ x: x * mirrored, y, radius });
     const pillars = index === 0 ? [pillar(-38, 2, 10)] : index === 1
@@ -63,8 +77,16 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       { x: chamberWidth - 12, y: 10 },
       { x: (pocketX + 16) * side, y: pocketY + 13 },
     ].filter(({ x, y }) => [-9, 9].every(dx => [-9, 9].every(dy => floor.has(caveTileKey(x + dx, y + dy)))));
+    // Shallow wet ground is cosmetic and never removes a walkable tile.
+    const water = [...floor.values()].filter(({ x, y }) => {
+      const sideDistance = Math.abs(x) - (chamberWidth - 42);
+      return sideDistance > 0 && Math.abs(y) < chamberDepth - 24
+        && Math.sin(x * 0.045 + seed) + Math.cos(y * 0.035 - seed) > 0.35
+        && Math.hypot(x, y) > 65;
+    });
+    const plants = water.filter(({ x, y }) => roll() < 0.34 && floor.has(caveTileKey(x + CAVE_TILE, y + CAVE_TILE)));
     return {
-      decor, halfWidth, halfLength, floor, pillars, pots,
+      stairStart: chamberWidth + 12, stairSide: side, water, plants, decor, halfWidth, halfLength, floor, pillars, pots,
       pocket: { x: pocketX * side, y: pocketY },
     };
   });
