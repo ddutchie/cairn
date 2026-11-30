@@ -218,7 +218,13 @@ export function PartsMap({ cwd, refreshKey, onReindex, reindexing }: Props) {
   /** Resolves true once saved, so an editor stays open with its text when saving fails. */
   const saveAnnotation = useCallback(async (item: { part?: string; path?: string; name?: string | null; summary: string }): Promise<boolean> => {
     try {
-      await agentClient.codebaseAnnotate(cwd, [item]);
+      const result = await agentClient.codebaseAnnotate(cwd, [item]);
+      if (result.saved === 0) {
+        // Skipped (say the part or file left the map): keep the draft and say why.
+        setError(result.skipped[0] ? `Not saved: ${result.skipped[0].reason}.` : "Not saved.");
+        return false;
+      }
+      setError(null);
       await load();
       return true;
     } catch (e) {
@@ -536,7 +542,7 @@ function AnnotationEditor({ initialName, initialSummary, withName, onSave, onCan
       className="space-y-2"
       onSubmit={(e) => { e.preventDefault(); void save(name, summary); }}
     >
-      {withName && <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. Agent engine" maxLength={80} />}
+      {withName && <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. Agent engine" maxLength={80} disabled={saving} />}
       <textarea
         value={summary}
         onChange={(e) => setSummary(e.target.value)}
@@ -544,6 +550,7 @@ function AnnotationEditor({ initialName, initialSummary, withName, onSave, onCan
         maxLength={400}
         rows={3}
         autoFocus
+        readOnly={saving}
         className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] resize-y"
       />
       <div className="flex gap-2">

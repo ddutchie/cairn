@@ -118,7 +118,7 @@ describe("shape hash", () => {
   const hash = (src: string) => fileMapData(src, ".ts", parseFileContent(src, ".ts")).shapeHash;
 
   it("ignores bodies, values and whitespace", () => {
-    expect(declarationHead("export function run(a: number): string { return \"1\"; }", "function")).toBe("export function run(a: number): string");
+    expect(declarationHead("export function run(a: number): string { return \"1\"; }", "function")).toBe("export function run(a:number):string");
     expect(declarationHead("export const limit = 5;", "variable")).toBe("export const limit");
     expect(hash("export function run() { return 1; }")).toBe(hash("export function run() { return 2; }"));
     expect(hash("export function run(a: number) {}")).not.toBe(hash("export function run(a: string) {}"));
@@ -127,6 +127,19 @@ describe("shape hash", () => {
 
   it("changes when an interface member changes", () => {
     expect(hash("export interface Options {\n  value: string;\n}")).not.toBe(hash("export interface Options {\n  value: number;\n}"));
+    // Brace on the next line.
+    expect(hash("export interface Options\n{\n  value: string;\n}")).not.toBe(hash("export interface Options\n{\n  value: number;\n}"));
+    // Spacing next to punctuation doesn't count.
+    expect(hash("export interface Options {\n  value: string;\n}")).toBe(hash("export interface Options {\n  value:string;\n}"));
+  });
+
+  it("ignores arrow bodies and keeps object return types", () => {
+    expect(declarationHead("export const f = (a: number): number => a + 1;", "function")).toBe("export const f=(a:number):number");
+    expect(hash("export const f = () => 1;")).toBe(hash("export const f = () => 2;"));
+    expect(hash("export const f = (a: number) => a;")).not.toBe(hash("export const f = (a: string) => a;"));
+    expect(declarationHead("export function read(): { value: string } {", "function")).toBe("export function read():{value:string}");
+    expect(hash("export function read(): { value: string } { return x; }")).not.toBe(hash("export function read(): { value: number } { return x; }"));
+    expect(declarationHead("export function run(cb: () => void) { cb(); }", "function")).toBe("export function run(cb:()=>void)");
   });
 });
 

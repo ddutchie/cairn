@@ -16,7 +16,7 @@ import { extractImports } from "./codebase-map/imports";
  *   v2: capture exported const/let/var (variable), type-alias, enum.
  *   v3: store import specifiers, line count and shape hash (codebase map).
  */
-const PARSER_VERSION = 3;
+const PARSER_VERSION = 4;
 
 // Supported file extensions for codebase indexing
 const SUPPORTED_EXTENSIONS = new Set([
@@ -146,33 +146,50 @@ const MEMBER_KINDS = new Set<ExtractedSymbol["kind"]>(["interface", "enum", "str
 /** Never read further than this past a declaration looking for its closing brace. */
 const MAX_MEMBER_LINES = 400;
 
+/** Whitespace that can't change meaning: runs collapse, and none sits next to punctuation. */
+function canonical(text: string): string {
+  return text.replace(/\s+/g, " ").replace(/ ?([^\w\s$]) ?/g, "$1").trim();
+}
+
 /**
  * A declaration line without its body or value: `function run(a: number): string`
  * from `function run(a: number): string { return ""; }`, `const limit` from
- * `const limit = 5`, and the parameters and return type of an arrow function.
+ * `const limit = 5`, and the parameters and return type of an arrow function
+ * (`const f = (a: number): number` from `const f = (a: number): number => a + 1`).
+ * A brace that follows `:`, `|`, `&` or `,` starts an object type, not the body.
  */
 export function declarationHead(signature: string, kind: ExtractedSymbol["kind"]): string {
-  let sig = signature;
-  if (kind === "variable") {
-    const arrow = sig.indexOf("=>");
-    if (arrow !== -1) {
-      sig = sig.slice(0, arrow);
-    } else {
-      const eq = sig.search(/[^=!<>]=(?![=>])/);
-      if (eq !== -1) sig = sig.slice(0, eq + 1);
+  const sig = signature;
+  // An arrow outside any brackets ends the head, whatever the kind.
+  let depth = 0;
+  let arrow = -1;
+  let assign = -1;
+  for (let i = 0; i < sig.length; i++) {
+    const c = sig[i];
+    if (c === "=" && sig[i + 1] === ">") {
+      if (depth === 0) { arrow = i; break; }
+      i++;
+      continue;
     }
+    if ("([{<".includes(c)) depth++;
+    else if (")]}>".includes(c)) depth = Math.max(0, depth - 1);
+    else if (c === "=" && depth === 0 && assign === -1 && !"=!<>".includes(sig[i - 1] ?? "") && sig[i + 1] !== "=") assign = i;
   }
+  let head = arrow !== -1 ? sig.slice(0, arrow) : kind === "variable" && assign !== -1 ? sig.slice(0, assign) : sig;
   if (kind !== "type") {
-    // The body starts at the first brace outside the parameter list.
-    let depth = 0;
-    for (let i = 0; i < sig.length; i++) {
-      const c = sig[i];
-      if (c === "(") depth++;
-      else if (c === ")") depth = Math.max(0, depth - 1);
-      else if (c === "{" && depth === 0) { sig = sig.slice(0, i); break; }
+    // The body starts at the first brace outside brackets that isn't an object type.
+    depth = 0;
+    for (let i = 0; i < head.length; i++) {
+      const c = head[i];
+      if (c === "{" && depth === 0) {
+        const before = head.slice(0, i).trimEnd().slice(-1);
+        if (!":|&,<=(".includes(before) || before === "") { head = head.slice(0, i); break; }
+        depth++;
+      } else if ("([{<".includes(c)) depth++;
+      else if (")]}>".includes(c)) depth = Math.max(0, depth - 1);
     }
   }
-  return sig.replace(/\s+/g, " ").trim();
+  return canonical(head);
 }
 
 /** The member lines of a braced declaration starting at `line` (1-based), comments dropped. */
@@ -193,10 +210,14 @@ function declarationMembers(lines: string[], line: number): string {
     const open = t.indexOf("/*");
     if (open !== -1) { t = t.slice(0, open); inComment = true; }
     t = t.replace(/\/\/.*$/, "").replace(/#.*$/, "").trim();
-    if (i === line - 1) {
-      // Members only for a body that opens on the declaration line (not `struct Unit;`).
+    if (!opened) {
+      // The body opens on the declaration line or the next one (not `struct Unit;`).
       const brace = t.indexOf("{");
-      if (brace === -1) return "";
+      if (brace === -1) {
+        if (i === line - 1) continue;
+        if (t) return "";
+        continue;
+      }
       t = t.slice(brace);
     }
     for (const c of t) {
@@ -204,8 +225,9 @@ function declarationMembers(lines: string[], line: number): string {
     }
     if (t) out.push(t);
     if (opened && depth <= 0) break;
+    if (!opened && i > line) return "";
   }
-  return out.join(" ").replace(/\s+/g, " ").trim();
+  return canonical(out.join(" "));
 }
 
 /**

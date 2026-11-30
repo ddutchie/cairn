@@ -128,6 +128,11 @@ describe("PartsMap", () => {
     fireEvent.click(screen.getByText("Save"));
     expect(await screen.findByText("disk full")).toBeTruthy();
     expect((screen.getByPlaceholderText("One sentence: what it does and why it exists") as HTMLTextAreaElement).value).toBe("Draft.");
+    // So does a save the main process skipped.
+    codebaseAnnotate.mockResolvedValueOnce({ saved: 0, skipped: [{ target: "server", reason: "no part with that id" }] } as never);
+    fireEvent.click(screen.getByText("Save"));
+    expect(await screen.findByText("Not saved: no part with that id.")).toBeTruthy();
+    expect((screen.getByPlaceholderText("One sentence: what it does and why it exists") as HTMLTextAreaElement).value).toBe("Draft.");
     fireEvent.click(screen.getByText("Cancel"));
 
     fireEvent.click(screen.getAllByRole("button", { name: "Edit description" })[0]);
