@@ -21,6 +21,9 @@ export const CHAMBER_NAMES: Record<ChamberKind, readonly string[]> = {
   craters: ["CRYSTAL FIELDS", "PITTED FLOOR", "BROKEN GROUND"],
 };
 
+/** Every relief shape: the combat rooms plus the boss's sanctum, which keeps its own name. */
+export type ReliefKind = ChamberKind | "sanctum";
+
 /** Combat-room kinds the shuffle draws from (the entry, sanctuaries and sanctum stay flat). */
 export const COMBAT_CHAMBERS: readonly ChamberKind[] = ["terraces", "sunken", "chasm", "balconies", "craters", "hall"];
 
@@ -36,6 +39,8 @@ interface Feature {
   ramps: { x: number; y: number }[];
   /** A north-south lane at this x that keeps the rim height (a land bridge). */
   bridgeX?: number;
+  /** Natural ground (crater dips and mounds) stays round; everything else is cut as a chamfered block. */
+  round?: boolean;
 }
 
 /** Lane half-width: two tiles wide. */
@@ -48,7 +53,7 @@ const RAMP_SPAN = 0.62;
  * tile key. `interior(x, y)` says whether a tile may be reshaped.
  */
 export function chamberRelief(
-  kind: ChamberKind, width: number, depth: number, roll: () => number,
+  kind: ReliefKind, width: number, depth: number, roll: () => number,
   tiles: Iterable<{ x: number; y: number }>, interior: (x: number, y: number) => boolean,
 ): Map<string, number> {
   const features = chamberFeatures(kind, width, depth, roll);
@@ -121,7 +126,10 @@ function settleStranded(heights: Map<string, number>, tiles: Iterable<{ x: numbe
 
 function featureHeight(f: Feature, px: number, py: number, base: number): number | null {
   const dx = px - f.cx, dy = py - f.cy;
-  const rho = Math.hypot(dx / f.rx, dy / f.ry);
+  // Built ledges read as cut stone: straight edges with chamfered corners, so
+  // a terrace's rim runs along the tile grid instead of stepping round an ellipse.
+  const ax = Math.abs(dx) / f.rx, ay = Math.abs(dy) / f.ry;
+  const rho = f.round ? Math.hypot(ax, ay) : Math.max(ax, ay, (ax + ay) * 0.74);
   if (rho >= 1) return null;
   if (base !== f.from) return null;
   if (f.bridgeX !== undefined && Math.abs(px - f.bridgeX) < LANE) return f.from;
@@ -140,7 +148,7 @@ function snap3(v: number): number {
   return Math.round(v / 3) * 3;
 }
 
-function chamberFeatures(kind: ChamberKind, width: number, depth: number, roll: () => number): Feature[] {
+function chamberFeatures(kind: ReliefKind, width: number, depth: number, roll: () => number): Feature[] {
   // Usable interior half-extents (the wall ring and neck mouths are excluded by the caller).
   const w = width - 30, d = depth - 36;
   const jitter = (span: number) => (roll() - 0.5) * span;
@@ -196,8 +204,17 @@ function chamberFeatures(kind: ChamberKind, width: number, depth: number, roll: 
         const r = 20 + roll() * 22;
         return {
           cx: jitter(w * 1.6), cy: jitter(d * 1.6), rx: r * (0.8 + roll() * 0.4), ry: r,
-          from: 0, to: roll() < 0.55 ? -6 : 6, ramps: [],
+          from: 0, to: roll() < 0.55 ? -6 : 6, ramps: [], round: true,
         };
+      });
+    }
+    case "sanctum": {
+      // The boss's arena: an open lane down the middle where it fights, and a
+      // raised dais on each flank, two treads high, so a slam, ring or charge
+      // can't follow the hero up. Each dais is climbed from the centre.
+      return [-1, 1].map(side => {
+        const f = { cx: side * w * 0.64, cy: jitter(d * 0.3), rx: w * 0.34, ry: d * (0.3 + roll() * 0.08) };
+        return { ...f, from: 0, to: 12, ramps: [toward(f.cx, f.cy, 0, f.cy)] };
       });
     }
     case "hall": {

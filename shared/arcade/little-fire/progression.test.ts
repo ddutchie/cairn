@@ -479,7 +479,9 @@ describe("Cavern expedition", () => {
     expect(sim.performAction()).toBe(true);
     expect(sim.canWalkTo(wall.x, wall.y)).toBe(true);
     const cache = sim.caveRoom!.pots.find(pot => pot.healing === 32 && pot.y === wall.y)!;
-    expect(sim.canWalkTo(cache.x, cache.y)).toBe(true);
+    // The cache pot itself is solid until broken; the alcove round it is open.
+    expect(sim.canWalkTo(cache.x, cache.y)).toBe(false);
+    expect(sim.canWalkTo(cache.x - wall.direction * 9, cache.y)).toBe(true);
     expect(cache.broken).toBe(false);
   });
 
@@ -625,6 +627,9 @@ describe("Cavern expedition", () => {
     const world = sim.caveRoom!;
     const pot = world.pots[0];
     pot.broken = true;
+    // This scripted walker never dodges a telegraph, so it needs the health to
+    // trade blows through the guardian's longer fight.
+    sim.hero.maxHp = sim.hero.hp = 400;
     expect(sim.canWalkTo(0, sim.cave!.regions[0].gateY)).toBe(false);
     expect(sim.chooseCaveReward(0)).toBe(false);
     for (let index = 0; index < sim.cave!.regions.length; index++) {

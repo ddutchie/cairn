@@ -109,7 +109,10 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
 
   const cellAt = (x: number, y: number) => floor.get(caveTileKey(x, y));
   const open = (cell: FloorCell | undefined): cell is FloorCell => !!cell && !hidden(cell.x + 6, cell.y + 6);
-  const wallHeight = (x: number, y: number) => 15 + hash2(y, x, seed) * 14;
+  // Walls rise in runs three tiles long with a little per-tile grain, so the
+  // rock reads as solid masses rather than a row of random teeth.
+  const wallHeight = (x: number, y: number) =>
+    17 + Math.floor(hash2(Math.floor(y / 36), Math.floor(x / 36), seed ^ 0x77616c6c) * 4) * 3 + hash2(y, x, seed) * 2;
   /**
    * Side faces of neighbouring wall slabs are buried in each other up to the
    * shorter slab's height; only the part that sticks out is emitted.

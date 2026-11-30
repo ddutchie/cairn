@@ -1,5 +1,6 @@
 import { nearbyCaveScenery } from "./cave-scenery";
-import { caveAttackHits, caveBossFor, planCaveBossAttack, type CaveBossAttack } from "./cave-boss";
+import { CAVE_STEP } from "./cave-relief";
+import { caveAttackHits, caveBossFollowUp, caveBossFor, caveGroundBlow, planCaveBossAttack, type CaveBossAttack } from "./cave-boss";
 /**
  * A Little Fire — simulation.
  *
@@ -27,7 +28,7 @@ import { inRect, tickerDuration } from "../pixel/ui";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
-import { buildCave, CAVE_TILE, caveCellKey, caveTileKey } from "./cave";
+import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, caveTileKey } from "./cave";
 import { CaveFlow, onCliffLip } from "./cave-nav";
 import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
@@ -237,6 +238,10 @@ export interface Enemy {
   caveBoss?: ReturnType<typeof caveBossFor>;
   caveAttack?: CaveBossAttack;
   caveMoveCount?: number;
+  /** Follow-ups thrown in the current phase-two chain. */
+  caveCombo?: number;
+  /** Ticks left reeling after a charge into rock; takes extra damage meanwhile. */
+  caveDazed?: number;
   slamEcho?: "queued" | "released";
   slamCd?: number;
   slamWindup?: number;
@@ -300,6 +305,10 @@ const STRIKE_WINDUP: Record<FoeKind, number> = {
   imp: 12, stalker: 14, brute: 24, bat: 0, titan: 0, spitter: 12, crawler: 14, shaman: 12,
 };
 /** How far a wound-up strike still reaches when it lands: step out of the ring to dodge. */
+/** A cavern boss's health: enough that its phase-two combos and the dais play come into the fight. */
+export const CAVE_BOSS_HP = 290;
+/** Ticks a cavern boss reels after charging into rock. */
+export const CAVE_BOSS_DAZE = 75;
 export const STRIKE_REACH: Record<FoeKind, number> = {
   imp: 22, stalker: 24, brute: 27, bat: 22, titan: 30, spitter: 22, crawler: 24, shaman: 22,
 };
@@ -2699,6 +2708,7 @@ export class LittleFireSim {
     if (e.isBoss && fromTurret) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
     // Cinder Titan gains super-armor during Ground Slam windup so it completes its telegraph
     if (e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || e.caveAttack)) finalDmg = Math.max(1, Math.round(finalDmg * 0.55));
+    if (e.caveDazed && e.caveDazed > 0) finalDmg = Math.round(finalDmg * 1.5);
     // A shaman's ward halves every blow until it fades.
     if (e.warded && e.warded > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
 
@@ -2740,7 +2750,7 @@ export class LittleFireSim {
       e.enraged = true;
       e.slamCd = Math.min(e.slamCd ?? 0, 40);
       this.spawnBurst(e.x, e.y, e.z + 14, "#ff5a2a", 16);
-      this.pops.push({ text: "TITAN ENRAGED!", color: "#ff5a2a", x: e.x, y: e.y, z: e.z + 44, life: 60 });
+      this.pops.push({ text: e.caveBoss ? "ENRAGED!" : "TITAN ENRAGED!", color: e.caveBoss?.color ?? "#ff5a2a", x: e.x, y: e.y, z: e.z + 44, life: 60 });
       if (!this.calm) this.shake = Math.max(this.shake, 3.0);
     }
 
@@ -3608,7 +3618,7 @@ export class LittleFireSim {
       const boss = this.spawnBoss();
       const caveBoss = caveBossFor(this.caveSeed);
       Object.assign(boss, {
-        x: region.x, y: origin + 37, z: 0, hp: 195, maxHp: 195, damage: 15, chargeCd: 99999,
+        x: region.x, y: origin + 37, z: 0, hp: CAVE_BOSS_HP, maxHp: CAVE_BOSS_HP, damage: 15, chargeCd: 99999,
         caveBoss, speed: caveBoss.speed, accent: caveBoss.color,
       });
       this.banner(caveBoss.name.toUpperCase(), caveBoss.color);
@@ -4448,12 +4458,17 @@ export class LittleFireSim {
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 2));
     const closedGateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
     for (let i = 1; i <= steps; i++) {
-      if (this.caveSolidAt(fromX + dx * i / steps, fromY + dy * i / steps, closedGateY, false)) return false;
+      if (this.caveSolidAt(fromX + dx * i / steps, fromY + dy * i / steps, closedGateY, false, false)) return false;
     }
     return true;
   }
 
-  private caveSolidAt(x: number, y: number, closedGateY: number, walking = true): boolean {
+  /**
+   * Whether (x, y) is rock or a solid prop. `walking` adds cliff lips (a
+   * climber goes over them); `bodies` adds the small furniture a walker bumps
+   * into but a shot flies past: braziers, pots, ward stones, crystals, arch legs.
+   */
+  private caveSolidAt(x: number, y: number, closedGateY: number, walking = true, bodies = true): boolean {
     const { world, scenery } = this.cave!;
     if (y >= closedGateY || !world.floor.has(caveTileKey(x, y))) return true;
     if (walking && onCliffLip(world.floor, x, y)) return true;
@@ -4469,14 +4484,17 @@ export class LittleFireSim {
     for (const ruin of nearbyCaveScenery(scenery.ruins, y, 9)) {
       const radius = ruin.kind === "column" ? 4 : ruin.kind === "fountain" ? 9 : 0;
       if (Math.abs(x - ruin.x) < radius && Math.abs(y - ruin.y) < radius) return true;
+      // The arch's two legs; the way through stays open.
+      if (bodies && ruin.kind === "arch" && Math.abs(Math.abs(x - ruin.x) - 8) < 3 && Math.abs(y - ruin.y) < 3.5) return true;
     }
-    return false;
+    return bodies && caveBodyAt(this.cave!, x, y);
   }
 
   /** Cheap per-tile veto for cave routing: closed encounter gates and the flooded crossing. */
   private caveTileOpen(column: number, row: number): boolean {
     const cave = this.cave!;
-    if (cave.blocked.has(caveCellKey(column, row))) return false;
+    const key = caveCellKey(column, row);
+    if (cave.blocked.has(key) || cave.potTiles.get(key)?.broken === false) return false;
     const y = row * CAVE_TILE + CAVE_TILE / 2;
     const { sluice } = cave;
     if (!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) return false;
@@ -4718,12 +4736,11 @@ export class LittleFireSim {
 
   private stepCaveBoss(e: Enemy, distance: number): boolean {
     const boss = e.caveBoss!;
+    if (e.caveDazed && e.caveDazed > 0) e.caveDazed--;
     if (e.caveAttack) {
       const attack = e.caveAttack;
       if (--attack.remaining > 0) return true;
       e.caveAttack = undefined;
-      e.slamRecover = boss.recovery;
-      e.slamCd = e.enraged ? 90 : 125;
       this.spawnBurst(attack.x, attack.y, 5, boss.color, 14);
       // A ring of force spreads from where the blow lands; a charge or a cross
       // only kicks one up where it starts, and the wave the renderer runs along
@@ -4731,23 +4748,55 @@ export class LittleFireSim {
       const spread = attack.shape === "line" || attack.shape === "cross" ? 26 : attack.reach;
       this.shockwaves.push({ x: attack.x, y: attack.y, z: this.surfaceZ(attack.x, attack.y), r: 4, maxR: spread, life: 20, maxLife: 20, color: boss.color });
       if (!this.calm) this.shake = Math.max(this.shake, attack.shape === "mark" ? 2.5 : 4);
+      let stoppedByHero = false;
       if (attack.shape === "line") {
         for (let step = 6; step <= attack.reach; step += 6) {
           const x = attack.x + attack.dx * step, y = attack.y + attack.dy * step;
-          if (Math.hypot(x - this.hero.x, y - this.hero.y) < 18 || !this.canWalkTo(x, y)) break;
+          if (Math.hypot(x - this.hero.x, y - this.hero.y) < 18) {
+            stoppedByHero = true;
+            break;
+          }
+          if (!this.canWalkTo(x, y)) break;
           e.x = x;
           e.y = y;
         }
       }
-      if (caveAttackHits(attack, this.hero.x, this.hero.y)) {
+      const hit = caveAttackHits(attack, this.hero.x, this.hero.y, this.surfaceZ(this.hero.x, this.hero.y));
+      if (hit) {
         const damage = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1);
         this.hero.hp = Math.max(0, this.hero.hp - damage);
         this.hero.hurtTimer = 18;
         this.events.push("hurt");
         this.pops.push({ text: `-${damage} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: 20, life: 45 });
-        if (this.hero.hp <= 0) this.endRun("FALLEN IN THE CAVERN", "hero");
-        else this.knockHeroDown(attack.x, attack.y);
+        if (this.hero.hp <= 0) {
+          this.endRun("FALLEN IN THE CAVERN", "hero");
+          return true;
+        }
+        this.knockHeroDown(attack.x, attack.y);
       }
+      // A charge that ran into rock leaves the boss reeling and open.
+      if (attack.blocked && !stoppedByHero) {
+        e.caveDazed = CAVE_BOSS_DAZE;
+        e.caveCombo = 0;
+        e.slamRecover = boss.recovery + CAVE_BOSS_DAZE;
+        e.slamCd = e.enraged ? 55 : 125;
+        this.spawnBurst(e.x + attack.dx * 8, e.y + attack.dy * 8, e.z + 14, "#8a7a6a", 12);
+        this.pops.push({ text: "STAGGERED!", color: "#ffd36b", x: e.x, y: e.y, z: e.z + 46, life: 50 });
+        if (!this.calm) this.shake = Math.max(this.shake, 5);
+        return true;
+      }
+      // Phase two: a missed blow chains straight into one shaped to catch the dodge.
+      const next = e.enraged && !hit
+        ? caveBossFollowUp(boss, attack, e.caveCombo ?? 0, e.x, e.y, this.hero.x, this.hero.y)
+        : null;
+      if (next) {
+        e.caveCombo = (e.caveCombo ?? 0) + 1;
+        this.beginCaveAttack(e, next);
+        return true;
+      }
+      e.caveCombo = 0;
+      e.slamRecover = boss.recovery;
+      e.slamCd = e.enraged ? 55 : 125;
       return true;
     }
     if ((e.slamRecover ?? 0) > 0) {
@@ -4758,18 +4807,28 @@ export class LittleFireSim {
     if (e.slamCd > 0 || distance > boss.reach + 15) return false;
     const count = e.caveMoveCount ?? 0;
     const attack = planCaveBossAttack(boss, count, e.x, e.y, this.hero.x, this.hero.y);
+    // A ground blow can't reach a hero on another level: walk up to them instead.
+    const heroLevel = this.surfaceZ(this.hero.x, this.hero.y), ownLevel = this.surfaceZ(e.x, e.y);
+    if (caveGroundBlow(attack.shape) && Math.abs(heroLevel - ownLevel) > CAVE_STEP) return false;
+    e.caveMoveCount = count + 1;
+    this.beginCaveAttack(e, attack);
+    return true;
+  }
+
+  /** Face a blow, stamp the floor level it travels on, and cut a charge short at the first rock. */
+  private beginCaveAttack(e: Enemy, attack: CaveBossAttack): void {
     e.yaw = Math.atan2(attack.dx, attack.dy);
+    attack.z = this.surfaceZ(e.x, e.y);
     if (attack.shape === "line") {
       for (let step = 6; step <= attack.reach; step += 6) {
         if (!this.canWalkTo(e.x + attack.dx * step, e.y + attack.dy * step)) {
           attack.reach = step - 6;
+          attack.blocked = true;
           break;
         }
       }
     }
     e.caveAttack = attack;
-    e.caveMoveCount = count + 1;
-    return true;
   }
 
   private stepEnemies(): void {

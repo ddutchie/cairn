@@ -15,6 +15,8 @@ export interface CaveBossFx {
   enraged?: boolean;
   /** Reduce Motion: no motes, no flicker. */
   calm?: boolean;
+  /** Reeling after a charge into rock: slumped, with sparks circling its head. */
+  dazed?: boolean;
 }
 
 export function drawCaveBoss(
@@ -42,6 +44,9 @@ export function drawCaveBoss(
     pose.parts[0].pitch = (attack.shape === "line" ? 0.52 : -0.2) * progress;
     // Casters rise as they gather the blow.
     if (magic) pose.lift += 3 * progress;
+  } else if (fx.dazed) {
+    pose.parts[0].pitch = 0.55;
+    pose.parts[0].roll = fx.calm ? 0 : Math.sin((fx.time ?? 0) * 0.15) * 0.2;
   } else if (recovery > 0) {
     pose.parts[0].pitch = Math.min(0.8, recovery * 0.025);
   }
@@ -50,6 +55,18 @@ export function drawCaveBoss(
   const tint = hitFlash ? 2 : 1.25 + 0.45 * progress + flicker + (fx.enraged ? 0.15 : 0);
   drawRig(fb, cam, rig, pose, x, y, z, yaw, tint);
   drawBossAura(fb, cam, boss, x, y, z, progress, fx);
+  if (fx.dazed) drawDazed(fb, cam, x, y, z + 42, fx.calm ? 0 : fx.time ?? 0);
+}
+
+/** Sparks circling a staggered boss's head. */
+function drawDazed(fb: Framebuffer3D, cam: Cam3D, x: number, y: number, z: number, time: number): void {
+  fb.glowPaint = 200;
+  for (let i = 0; i < 4; i++) {
+    const a = time * 0.14 + (i * Math.PI) / 2;
+    const sx = x + Math.cos(a) * 9, sy = y + Math.sin(a) * 9, sz = z + Math.sin(a * 2) * 1.5;
+    fb.drawBox(cam, sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1, 255, 222, 110, false, 1);
+  }
+  fb.glowPaint = 0;
 }
 
 /** A pulsing ring of the boss's colour at its feet, and motes rising off it. */
@@ -122,9 +139,10 @@ function sweepAt(attack: CaveBossAttack, x: number, y: number): number {
 const CELL = 6;
 
 /** The struck area's cells on the floor: whether each is on the shape's rim, and when it fills. */
-function attackCells(attack: CaveBossAttack, onFloor: (x: number, y: number) => boolean): { x: number; y: number; rim: boolean; sweep: number }[] {
+function attackCells(attack: CaveBossAttack, onFloor: (x: number, y: number) => boolean, ground: Ground): { x: number; y: number; rim: boolean; sweep: number }[] {
   const out: { x: number; y: number; rim: boolean; sweep: number }[] = [];
-  const hits = (x: number, y: number) => caveAttackHits(attack, x, y);
+  // A raised ledge sheltered from a ground blow drops out of the tell, so the safe high ground shows.
+  const hits = (x: number, y: number) => caveAttackHits(attack, x, y, ground(x, y));
   const x0 = Math.floor((attack.x - attack.reach) / CELL) * CELL, y0 = Math.floor((attack.y - attack.reach) / CELL) * CELL;
   for (let y = y0; y < attack.y + attack.reach; y += CELL) {
     for (let x = x0; x < attack.x + attack.reach; x += CELL) {
@@ -158,7 +176,7 @@ export function drawCaveTelegraph(
   const hot = Math.max(0, (progress - 0.75) / 0.25);
   const lights = fb.lights;
   fb.setLights(null);
-  const cells = attackCells(attack, onFloor);
+  const cells = attackCells(attack, onFloor, ground);
   // The filled sweep: stippled, so the floor and the hero still read through it.
   fb.stipple = true;
   fb.glowPaint = Math.round(70 + 120 * progress);
@@ -189,7 +207,7 @@ export function drawCaveImpact(
   fb.stipple = true;
   fb.glowPaint = Math.round(230 * fade);
   const wr = r + (255 - r) * 0.55, wg = g + (255 - g) * 0.55, wb = b + (255 - b) * 0.55;
-  for (const cell of attackCells(attack, onFloor)) {
+  for (const cell of attackCells(attack, onFloor, ground)) {
     if (cell.sweep > front || cell.sweep < front - 0.22) continue;
     cellQuad(fb, cam, ground, cell.x, cell.y, 0.4, wr, wg, wb);
     // Grit kicked up where the wave passes.

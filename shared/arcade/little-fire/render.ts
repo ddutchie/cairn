@@ -2694,7 +2694,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           this.caveBossRigs.set(e.accent, rig);
         }
         drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, e.slamRecover ?? 0, e.hitFlash,
-          { ground, time: s.animT, enraged: e.enraged, calm: s.calm });
+          { ground, time: s.animT, enraged: e.enraged, calm: s.calm, dazed: (e.caveDazed ?? 0) > 0 });
         continue;
       }
       if (e.nest) {

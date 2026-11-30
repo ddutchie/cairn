@@ -40,10 +40,10 @@ export function drawCaveRuin(fb: Framebuffer3D, cam: Cam3D, tile: RuinTile, z: n
     const shade = (Math.abs(x + 7 * y) % 17) - 8;
     const inset = tile.edge && kind === "rubble" ? 2 : 0;
     fb.drawBox(cam, x - 12 + inset, y - 12 + inset, z - 0.2,
-      x + 12 - inset, y + 12 - inset, z + 0.2, 69 + shade, 74 + shade, 71 + shade);
+      x + 12 - inset, y + 12 - inset, z + 0.45, 69 + shade, 74 + shade, 71 + shade);
   }
   if (kind === "flagstone") return;
-  fb.drawMesh(cam, ruinMeshes[kind], x, y, z + (paved ? 0.2 : 0));
+  fb.drawMesh(cam, ruinMeshes[kind], x, y, z + (paved ? 0.45 : 0));
   if (kind !== "fountain") return;
   const surface = z + 1.1;
   fb.drawTri(cam, x - 7, y - 7, surface, x + 7, y - 7, surface, x + 7, y + 7, surface, 44, 124, 137, false, null, 0, 1.15, 14);
