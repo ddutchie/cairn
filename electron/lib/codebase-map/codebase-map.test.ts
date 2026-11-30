@@ -197,6 +197,19 @@ describe("syntax trees", () => {
       .toEqual(["./types", "./lazy-type"]);
     expect(extractImports('const cmd = `require("fs")`;\nconst s = "import x from \'./nope\'";', ".ts")).toEqual([]);
     expect(extractImports("fn main() { use std::io::Read; }", ".rs")).toEqual(["std::io::Read"]);
+    // A `from` in a comment before a bare string isn't an import.
+    expect(extractImports('// from\n"./a";\nconst from = 1;\nfrom\n"./b";', ".ts")).toEqual([]);
+  });
+
+  it("covers Go package values, extern C functions and many commented members", () => {
+    expect(shapeOf("package m\nvar Limit int = 1", ".go")).not.toBe(shapeOf("package m\nvar Limit string = \"1\"", ".go"));
+    expect(shapeOf("package m\nconst (\n  A = 1\n  B int = 2\n)", ".go")).toBe(shapeOf("package m\nconst (\n  A = 3\n  B int = 4\n)", ".go"));
+    expect(shapeOf("package m\nconst (\n  A = 1\n)", ".go")).not.toBe(shapeOf("package m\nconst (\n  A = 1\n  C = 2\n)", ".go"));
+    expect(symbols('extern "C" int ping() { return 0; }', ".c")).toEqual([["function", "ping", 1]]);
+    const fields = (t: string) => `export interface Big {\n${Array.from({ length: 3000 }, (_, i) => `  f${i}: ${t}; // field ${i}`).join("\n")}\n}`;
+    const started = performance.now();
+    expect(shapeOf(fields("string"), ".ts")).not.toBe(shapeOf(fields("number"), ".ts"));
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it("falls back to the line scanner where there's no grammar", () => {
@@ -401,6 +414,28 @@ describe("buildCodebaseMap + tools", () => {
 
     expect(() => buildCodebaseFocus(built, "nope")).toThrow(UnknownFocusError);
     expect(() => buildCodebaseFocus(built, "web", "web/missing")).toThrow(UnknownFocusError);
+  });
+
+  it("carries descriptions to the new shape hash when only the parser changed", async () => {
+    await indexCodebase(db, tmp);
+    await annotateCodebase(db, tmp, [
+      { path: "server/log.ts", summary: "Current." },
+      { path: "server/api.ts", summary: "Written against an older shape." },
+    ], "user");
+    // Pretend the index came from an older parser whose hash for log.ts was "old-log",
+    // and api.ts's description predates a shape change ("older" ≠ the file's "old-api").
+    const rows = db.prepare("SELECT id, file_path, hash FROM codebase_files").all() as Array<{ id: string; file_path: string; hash: string }>;
+    for (const r of rows) {
+      const stale = r.file_path.endsWith("log.ts") ? "old-log" : r.file_path.endsWith("api.ts") ? "old-api" : null;
+      if (!stale) continue;
+      db.prepare("UPDATE codebase_files SET hash = ?, shape_hash = ? WHERE id = ?").run(r.hash.replace(/-p\d+$/, "-p1"), stale, r.id);
+    }
+    db.prepare("UPDATE codebase_annotations SET shape_hash = 'old-log' WHERE target = 'server/log.ts'").run();
+    db.prepare("UPDATE codebase_annotations SET shape_hash = 'older' WHERE target = 'server/api.ts'").run();
+    await indexCodebase(db, tmp);
+    const { map } = await buildCodebaseMap(db, tmp);
+    expect(map.files.find((f) => f.path === "server/log.ts")?.annotation).toMatchObject({ summary: "Current.", stale: false });
+    expect(map.files.find((f) => f.path === "server/api.ts")?.annotation).toMatchObject({ stale: true });
   });
 
   it("keeps a person's description from the agent until the file changes shape", async () => {

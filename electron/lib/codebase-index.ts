@@ -7,6 +7,7 @@ import { resolveWithinRoot } from "../ipc/path-safety";
 import { createHash } from "crypto";
 import { extractImports } from "./codebase-map/imports";
 import { analyzeSource } from "./codebase-map/syntax";
+import { toRel } from "./codebase-map/build";
 
 /**
  * Bump when the symbol/relation EXTRACTION logic changes (new kinds, regex
@@ -658,6 +659,20 @@ export function scanSymbols(content: string, ext: string): ExtractedSymbol[] {
   return symbols;
 }
 
+/**
+ * The shape hash a file's descriptions should move to: set when the file's
+ * content is unchanged (same size and mtime) and only the parser version moved,
+ * so a parser upgrade doesn't mark every description out of date.
+ */
+function parserOnlyChange(previous: { hash: string; shape_hash?: string | null } | undefined, stat: fs.Stats): string | null {
+  if (!previous?.shape_hash) return null;
+  return previous.hash.startsWith(`${stat.size}-${stat.mtimeMs}-p`) ? previous.shape_hash : null;
+}
+
+function carryAnnotations(db: Database.Database, root: string, filePath: string, fromHash: string | null, toHash: string): void {
+  if (fromHash && fromHash !== toHash) q.carryCodebaseAnnotationShape(db, root, toRel(root, filePath), fromHash, toHash);
+}
+
 export async function indexCodebase(db: Database.Database, rootPath: string, opts: { force?: boolean } = {}): Promise<void> {
   const absoluteRoot = path.resolve(rootPath);
   
@@ -667,6 +682,8 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
   
   // 2. Fetch existing files in DB
   let dbFiles = q.getCodebaseFilesByRoot(db, absoluteRoot);
+  // What each file looked like before this run, kept through `force` for carrying descriptions over.
+  const previous = new Map(dbFiles.map((f) => [f.file_path, f]));
 
   // force: drop all cached rows for this root so every file is re-parsed
   // (escape hatch when the on-disk content is unchanged but the index is
@@ -693,7 +710,7 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
   const parsedFileIds: string[] = [];
   const filesToScan: string[] = [];
   
-  const saveFileSymbolsTx = db.transaction((fileId: string, filePath: string, hash: string, symbols: ExtractedSymbol[], mapData: ReturnType<typeof fileMapData>) => {
+  const saveFileSymbolsTx = db.transaction((fileId: string, filePath: string, hash: string, symbols: ExtractedSymbol[], mapData: ReturnType<typeof fileMapData>, carryFrom: string | null) => {
     q.upsertCodebaseFile(db, { id: fileId, rootPath: absoluteRoot, filePath, hash });
     q.clearCodebaseFileData(db, fileId);
     for (const sym of symbols) {
@@ -708,6 +725,7 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
       });
     }
     q.setCodebaseFileMapData(db, fileId, mapData);
+    carryAnnotations(db, absoluteRoot, filePath, carryFrom, mapData.shapeHash);
   });
   
   // 3. Process each file on disk
@@ -736,7 +754,7 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
         const content = await fs.promises.readFile(filePath, "utf-8");
         const ext = path.extname(filePath).toLowerCase();
         const symbols = parseFileContent(content, ext);
-        saveFileSymbolsTx(fileId, filePath, hash, symbols, fileMapData(content, ext, symbols));
+        saveFileSymbolsTx(fileId, filePath, hash, symbols, fileMapData(content, ext, symbols), parserOnlyChange(previous.get(filePath), stat));
       } catch (err) {
         console.error(`[codebase-indexer] Failed to parse file ${filePath}:`, err);
       }
@@ -905,6 +923,8 @@ export async function reindexFile(
   const existing = q.getCodebaseFileByPath(db, absFile);
   const fileId = existing?.id ?? newId();
   const hash = `${stat.size}-${stat.mtimeMs}-p${PARSER_VERSION}`;
+  const mapData = fileMapData(content, ext, symbols);
+  const carryFrom = existing?.root_path === absoluteRoot ? parserOnlyChange(existing, stat) : null;
 
   db.transaction(() => {
     q.upsertCodebaseFile(db, { id: fileId, rootPath: absoluteRoot, filePath: absFile, hash });
@@ -915,7 +935,8 @@ export async function reindexFile(
         line: sym.line, signature: sym.signature, docstring: sym.docstring,
       });
     }
-    q.setCodebaseFileMapData(db, fileId, fileMapData(content, ext, symbols));
+    q.setCodebaseFileMapData(db, fileId, mapData);
+    carryAnnotations(db, absoluteRoot, absFile, carryFrom, mapData.shapeHash);
   })();
 
   // Recompute this file's outgoing relations against all known symbol names in

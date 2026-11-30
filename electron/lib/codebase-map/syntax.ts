@@ -38,8 +38,15 @@ export interface SourceAnalysis {
 
 /** Bigger files go to the line scanners: a parse this size would stall the indexer. */
 const MAX_PARSE_BYTES = 1_500_000;
-/** More error nodes than this and the tree is a guess; use the scanners instead. */
+/**
+ * A tree with more error nodes than this, and more than one per ERROR_LINES
+ * lines, is a guess (the wrong dialect, a language extension the grammar lacks);
+ * use the scanners instead. Requiring both keeps an ordinary file with a few
+ * unparsed constructs on the tree, so small edits don't flip its shape between
+ * the two readers.
+ */
 const MAX_ERROR_NODES = 25;
+const ERROR_LINES = 10;
 const MAX_SPECIFIERS = 500;
 
 const parsers = new Map<string, LRParser>();
@@ -160,15 +167,18 @@ class Walker {
   /** Rust `mod x;` specifiers; listed before `use` paths. */
   private readonly rustMods: string[] = [];
   private readonly lineStarts: number[] = [0];
-  private errors = 0;
 
   constructor(private readonly src: string, private readonly lang: Lang, private readonly tree: Tree) {
     for (let i = 0; i < src.length; i++) if (src.charCodeAt(i) === 10) this.lineStarts.push(i + 1);
   }
 
   run(): SourceAnalysis | null {
+    // Count over the whole tree: the walk skips the insides of statements it reads whole.
+    let errors = 0;
+    const cursor = this.tree.cursor();
+    do if (cursor.type.isError) errors++; while (cursor.next());
+    if (errors > MAX_ERROR_NODES && errors * ERROR_LINES > this.lineStarts.length) return null;
     this.visitChildren(this.tree.topNode, TOP);
-    if (this.errors > MAX_ERROR_NODES) return null;
     const imports = this.lang === "rs" ? [...this.rustMods.map((m) => `mod:${m}`), ...this.imports] : [...this.imports];
     return { symbols: this.symbols, shape: this.shape, imports: [...new Set(imports)].slice(0, MAX_SPECIFIERS) };
   }
@@ -206,10 +216,12 @@ class Walker {
    * squashed and string literals kept exactly.
    */
   private head(from: number, to: number, cut: Array<SyntaxNode | null | undefined> = [], deepCut?: ReadonlySet<string>): string {
-    const ex: Array<[number, number]> = [];
-    for (const c of cut) if (c && c.to > from && c.from < to) ex.push([c.from, c.to]);
+    const cuts: Array<[number, number]> = [];
+    for (const c of cut) if (c && c.to > from && c.from < to) cuts.push([c.from, c.to]);
+    // Comments and deep cuts found on the way; returning false already skips what's inside them.
+    const ex: Array<[number, number]> = [...cuts];
     const lits: Array<[number, number]> = [];
-    const inside = (a: number, b: number) => ex.some(([x, y]) => a >= x && b <= y);
+    const inside = (a: number, b: number) => cuts.some(([x, y]) => a >= x && b <= y);
     this.tree.iterate({
       from,
       to,
@@ -283,7 +295,6 @@ class Walker {
   }
 
   private visit(node: SyntaxNode, scope: Scope): void {
-    if (node.type.isError) this.errors++;
     let handled = false;
     switch (this.lang) {
       case "js": handled = this.js(node, scope); break;
@@ -372,9 +383,7 @@ class Walker {
         return false;
       }
       case "String":
-        // Error recovery can split a statement the grammar doesn't know (`export { type A, type B } from "x"`,
-        // which @lezer/javascript 1.5 can't parse) and leave its specifier as a bare string after `from`.
-        if (/\bfrom\s*$/.test(this.src.slice(Math.max(0, node.from - 24), node.from))) this.addImport(this.unquote(node) ?? "");
+        if (this.recoveredSpecifier(node)) this.addImport(this.unquote(node) ?? "");
         return true;
       case "FunctionDeclaration":
         this.declWithBody(node, scope, "function", child(node, "VariableDefinition"), child(node, "Block"), BODY);
@@ -428,6 +437,29 @@ class Walker {
       default:
         return false;
     }
+  }
+
+  /**
+   * Error recovery can split an import or re-export the grammar doesn't know
+   * (`export { type A, type B } from "x"`, which @lezer/javascript 1.5 can't
+   * parse) and leave its specifier as a bare string statement. Read it as an
+   * import only when the token before it is a `from` that follows a `}` or `*`
+   * token (not text in a comment or string).
+   */
+  private recoveredSpecifier(str: SyntaxNode): boolean {
+    const from = this.tokenBefore(str.from);
+    if (!from || this.text(from).trim() !== "from") return false;
+    const before = this.tokenBefore(from.from);
+    return before != null && (before.name === "}" || before.name === "*" || before.name === "Star");
+  }
+
+  /** The innermost node holding the last non-space character before `pos`. */
+  private tokenBefore(pos: number): SyntaxNode | null {
+    let p = pos - 1;
+    while (p >= 0 && /\s/.test(this.src[p])) p--;
+    if (p < 0) return null;
+    const n = this.tree.resolveInner(p + 1, -1);
+    return isComment(n.name) || LITERALS.has(n.name) ? null : n;
   }
 
   /** Where a function expression's head ends: before the arrow of an arrow function, or before its block. */
@@ -572,6 +604,23 @@ class Walker {
       case "MethodDecl":
         this.declWithBody(node, scope, "method", child(node, "FieldName"), child(node, "Block"), BODY);
         return true;
+      case "VarDecl":
+      case "ConstDecl": {
+        // Package-level names and types are shape; initialisers aren't.
+        if (!scope.shape) return false;
+        const list = child(node, "SpecList");
+        const keyword = this.text(node.firstChild);
+        for (const spec of (list ? children(list) : children(node)).filter((k) => k.name === "VarSpec" || k.name === "ConstSpec")) {
+          const eq = child(spec, "=");
+          const names = children(spec).filter((k) => k.name === "DefName");
+          const to = eq ? eq.from : spec.to;
+          this.emit({
+            kind: "variable", name: names.map((n) => this.text(n)).join(","), nameNode: names[0] ?? null, outer: list ? spec : node,
+            from: spec.from, to, symbol: false, scope, head: `${keyword} ${this.head(spec.from, to)}`,
+          });
+        }
+        return true;
+      }
       case "TypeDecl": {
         const list = child(node, "SpecList");
         const specs = (list ? children(list) : children(node)).filter((k) => k.name === "TypeSpec");
@@ -709,8 +758,11 @@ class Walker {
         this.visitChildren(node, scope);
         return true;
       case "LinkageSpecification": {
-        const body = child(node, "CompoundStatement", "DeclarationList");
-        if (body) this.visitChildren(body, scope);
+        // `extern "C" { … }` or a single `extern "C" int f() { … }`.
+        for (let c = node.firstChild; c; c = c.nextSibling) {
+          if (c.name === "CompoundStatement" || c.name === "DeclarationList") this.visitChildren(c, scope);
+          else if (c.firstChild) this.visit(c, scope);
+        }
         return true;
       }
       case "FunctionDefinition": {
