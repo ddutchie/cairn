@@ -142,6 +142,17 @@ export function upsertCodebaseAnnotation(db: Database.Database, row: Omit<Codeba
   `).run(row.root_path, row.target_kind, row.target, row.name, row.summary, row.shape_hash, row.source, ts());
 }
 
+/**
+ * Move a file's descriptions to its new shape hash when only the parser changed
+ * (same content, new PARSER_VERSION). Descriptions written against an older
+ * shape keep their hash, so they still show as out of date.
+ */
+export function carryCodebaseAnnotationShape(db: Database.Database, rootPath: string, target: string, fromHash: string, toHash: string) {
+  const r = db.prepare("UPDATE codebase_annotations SET shape_hash = ? WHERE root_path = ? AND target_kind = 'file' AND target = ? AND shape_hash = ?")
+    .run(toHash, rootPath, target, fromHash);
+  if (r.changes > 0) mapGeneration += 1;
+}
+
 export function deleteCodebaseAnnotation(db: Database.Database, rootPath: string, targetKind: "part" | "file", target: string) {
   mapGeneration += 1;
   db.prepare("DELETE FROM codebase_annotations WHERE root_path = ? AND target_kind = ? AND target = ?").run(rootPath, targetKind, target);
@@ -336,6 +347,7 @@ export function getCodebaseFilesByRoot(db: Database.Database, rootPath: string) 
     file_path: string;
     hash: string;
     indexed_at: string;
+    shape_hash?: string | null;
   }>;
 }
 

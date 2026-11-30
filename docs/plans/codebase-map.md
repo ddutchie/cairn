@@ -26,6 +26,17 @@ The existing index (`electron/lib/codebase-index.ts`) extracts symbols with regu
   - **C/C++:** `#include "x.h"`. **Ruby:** `require_relative`. **Java:** `import a.b.C` by path suffix.
 - `PARSER_VERSION` goes to 3 so existing indexes reparse once.
 
+#### Syntax trees (PARSER_VERSION 5)
+
+The first version read symbols, imports and the shape hash by scanning lines with regular expressions. Review kept finding edge cases: string literals, arrow bodies, object and function return types, braces on the next line. So symbols, imports and the shape now come from real syntax trees (`electron/lib/codebase-map/syntax.ts`) for every language a Lezer grammar covers: TS/JS (`ts`, `ts jsx` and `jsx` dialects), Python, Go, Rust, Java and C/C++.
+
+- **Why Lezer.** The grammars were already installed for the notes editor's highlighting. They are pure JS and error-tolerant, so they run in the Electron main process and inside the standalone `cairn-mcp` binary with nothing native or WASM to ship (see "Native modules" in `AGENTS.md`). Tree-sitter covers more languages but needs WASM grammars loaded in both runtimes. The TypeScript compiler API is exact but covers TS/JS only and is much larger.
+- **The shape** is one entry per declaration a reader of the file sees: top-level declarations, `export … from` lists, and the members of classes, traits and impls (methods without bodies, fields without values). Interfaces, enums, structs and type aliases keep their members. Each entry is rebuilt from the tree, so comments drop out, whitespace collapses and string literals stay exactly as written. Local functions inside bodies no longer count.
+- **Fallback.** Ruby, C#, shell, files over 1.5 MB and parses with more than 25 error nodes *and* more than one per 10 lines use the line scanners (`scanSymbols`, `scanImports`, unchanged). Requiring both keeps an ordinary file with a few unparsed constructs on the tree, so small edits don't flip it between the two readers.
+- **Parser upgrades keep descriptions.** When a file's content is unchanged (same size and mtime) and only `PARSER_VERSION` moved, descriptions saved against its old shape hash move to the new one. Descriptions that were already out of date keep their old hash and stay marked.
+- **Known gaps in the grammar.** `@lezer/javascript` 1.5 doesn't parse JSX comments (`{/* … */}`), inline `type` specifiers in import and export groups, or arrow-function type predicates (`(x): x is T =>`). Recovery keeps the rest of the file: a string whose previous token is a `from` after `}` or `*` is still read as an import, and a type predicate's head stops before `is`.
+- **Cost.** One parse per file (the symbols, map data and imports share it). A full index of this repo (2,135 files) went from about 6.6 s to about 10 s; the parser runs at about 3.7 MB/s with no slow outliers. Saves reparse one file, a few milliseconds. The main bundle grows by about 0.57 MB and the MCP bundle by about 0.55 MB.
+
 ### 2. Parts (deterministic)
 
 Adaptive folder split: start from the top-level folders and keep splitting the biggest part that has subfolders until there are about 24 parts or none is over 40 files. Loose files in a split folder become their own part (`electron (other)`). Part ids are stable folder paths, so descriptions survive reindexing.
@@ -79,7 +90,7 @@ A new default **Parts** tab in Architecture:
 |---|---|
 | Schema | `electron/db/schema.ts` (v70: `codebase_imports`, `codebase_annotations`, `codebase_files.line_count` and `shape_hash`) |
 | Indexer | `electron/lib/codebase-index.ts` |
-| Map engine | `electron/lib/codebase-map/` (`imports.ts`, `analyze.ts`, `build.ts`) |
+| Map engine | `electron/lib/codebase-map/` (`syntax.ts`, `imports.ts`, `analyze.ts`, `build.ts`) |
 | Queries | `electron/db/codebase-queries.ts` |
 | Tools | `electron/lib/tool-schemas.ts`, `electron/mcp/tools/codebase.ts`, `electron/mcp/tools/index.ts`, `electron/agent/tools/cairn-executor.ts`, `shared/agent/tool-risk.ts`, `shared/agent/tool-names.ts` |
 | Prompt | `electron/lib/coding-session-prompt.ts` |

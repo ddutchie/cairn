@@ -154,6 +154,70 @@ describe("shape hash", () => {
   });
 });
 
+describe("syntax trees", () => {
+  const shapeOf = (src: string, ext: string) => fileMapData(src, ext, parseFileContent(src, ext)).shapeHash;
+  const symbols = (src: string, ext: string) => parseFileContent(src, ext).map((s) => [s.kind, s.name, s.line]);
+
+  it("reads symbols and docstrings across languages", () => {
+    expect(symbols("# Runs it.\n@cached\ndef run(a: int) -> str:\n    return 1\nclass C(B):\n    def m(self): pass", ".py"))
+      .toEqual([["function", "run", 3], ["class", "C", 5], ["method", "m", 6]]);
+    expect(parseFileContent("# Runs it.\ndef run(): pass\ndef doc():\n    \"\"\"From the body.\"\"\"", ".py").map((s) => s.docstring)).toEqual(["Runs it.", "From the body."]);
+    expect(symbols("package m\nfunc (s *S) M() error { return nil }\nfunc F() {}\ntype S struct { A int }\ntype I interface { M() }", ".go"))
+      .toEqual([["method", "M", 2], ["function", "F", 3], ["struct", "S", 4], ["interface", "I", 5]]);
+    expect(symbols("/// A point.\n#[derive(Debug)]\npub struct P { x: i32 }\nenum E { A }\ntrait T { fn m(&self); }\nimpl P { pub fn make() -> Self { P { x: 1 } } }", ".rs"))
+      .toEqual([["struct", "P", 3], ["enum", "E", 4], ["interface", "T", 5], ["method", "m", 5], ["method", "make", 6]]);
+    expect(parseFileContent("/// A point.\n#[derive(Debug)]\npub struct P { x: i32 }", ".rs")[0]?.docstring).toBe("A point.");
+    expect(symbols("public class C {\n  public C() {}\n  @Override\n  public String m(int a) { return \"\"; }\n}\ninterface I { void m(); }", ".java"))
+      .toEqual([["class", "C", 1], ["method", "C", 2], ["method", "m", 4], ["interface", "I", 6], ["method", "m", 6]]);
+    expect(symbols("int run(int a) { return a; }\nvoid S::m() const {}\nstruct P { int a; };\nnamespace ns { int g() { return 0; } }", ".cpp"))
+      .toEqual([["function", "run", 1], ["method", "S::m", 2], ["struct", "P", 3], ["module", "ns", 4], ["function", "g", 4]]);
+    expect(symbols("export const App = ({ a }: { a: string }) => <div>{a}</div>;\nexport class K { run(): void {} }", ".tsx"))
+      .toEqual([["function", "App", 1], ["class", "K", 2], ["method", "run", 2]]);
+  });
+
+  it("keeps bodies out of the shape and members in it", () => {
+    expect(shapeOf("def run(a: int):\n    return 1", ".py")).toBe(shapeOf("def run(a: int):\n    # changed\n    return 2", ".py"));
+    expect(shapeOf("def run(a: int):\n    return 1", ".py")).not.toBe(shapeOf("def run(a: str):\n    return 1", ".py"));
+    expect(shapeOf("class C:\n    name: str = ''", ".py")).not.toBe(shapeOf("class C:\n    name: int = 0", ".py"));
+    expect(shapeOf("package m\ntype S struct {\n  A int\n}", ".go")).not.toBe(shapeOf("package m\ntype S struct {\n  A string\n}", ".go"));
+    expect(shapeOf("package m\nfunc F() int { return 1 }", ".go")).toBe(shapeOf("package m\nfunc F() int {\n  return 2\n}", ".go"));
+    expect(shapeOf("pub struct P { x: i32 }", ".rs")).not.toBe(shapeOf("pub struct P { x: i64 }", ".rs"));
+    expect(shapeOf("impl P { pub fn x(&self) -> i32 { 1 } }", ".rs")).toBe(shapeOf("impl P { pub fn x(&self) -> i32 { 2 } }", ".rs"));
+    expect(shapeOf("class C { int f() { return 1; } }", ".java")).toBe(shapeOf("class C { int f() { return 2; } }", ".java"));
+    expect(shapeOf("class C { private int x = 1; }", ".java")).toBe(shapeOf("class C { private int x = 2; }", ".java"));
+    expect(shapeOf("struct P { int a; };", ".h")).not.toBe(shapeOf("struct P { long a; };", ".h"));
+    expect(shapeOf("int proto(int a);", ".h")).not.toBe(shapeOf("int proto(long a);", ".h"));
+    // Re-exports are part of what a module offers; class field values aren't.
+    expect(shapeOf('export { a } from "./a";', ".ts")).not.toBe(shapeOf('export { a, b } from "./a";', ".ts"));
+    expect(shapeOf("export class K { n = 1; }", ".ts")).toBe(shapeOf("export class K { n = 2; }", ".ts"));
+  });
+
+  it("reads imports the grammar only half parses, and skips strings that aren't imports", () => {
+    expect(extractImports('export {\n  a,\n  type R,\n  type S,\n} from "./types";\nlet t: import("./lazy-type").T;', ".ts"))
+      .toEqual(["./types", "./lazy-type"]);
+    expect(extractImports('const cmd = `require("fs")`;\nconst s = "import x from \'./nope\'";', ".ts")).toEqual([]);
+    expect(extractImports("fn main() { use std::io::Read; }", ".rs")).toEqual(["std::io::Read"]);
+    // A `from` in a comment before a bare string isn't an import.
+    expect(extractImports('// from\n"./a";\nconst from = 1;\nfrom\n"./b";', ".ts")).toEqual([]);
+  });
+
+  it("covers Go package values, extern C functions and many commented members", () => {
+    expect(shapeOf("package m\nvar Limit int = 1", ".go")).not.toBe(shapeOf("package m\nvar Limit string = \"1\"", ".go"));
+    expect(shapeOf("package m\nconst (\n  A = 1\n  B int = 2\n)", ".go")).toBe(shapeOf("package m\nconst (\n  A = 3\n  B int = 4\n)", ".go"));
+    expect(shapeOf("package m\nconst (\n  A = 1\n)", ".go")).not.toBe(shapeOf("package m\nconst (\n  A = 1\n  C = 2\n)", ".go"));
+    expect(symbols('extern "C" int ping() { return 0; }', ".c")).toEqual([["function", "ping", 1]]);
+    const fields = (t: string) => `export interface Big {\n${Array.from({ length: 3000 }, (_, i) => `  f${i}: ${t}; // field ${i}`).join("\n")}\n}`;
+    const started = performance.now();
+    expect(shapeOf(fields("string"), ".ts")).not.toBe(shapeOf(fields("number"), ".ts"));
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it("falls back to the line scanner where there's no grammar", () => {
+    expect(symbols("class Thing\n  def run\n  end\nend", ".rb")).toEqual([["class", "Thing", 1], ["method", "run", 2]]);
+    expect(symbols("deploy() {\n  echo hi\n}", ".sh")).toEqual([["function", "deploy", 1]]);
+  });
+});
+
 describe("git paths", () => {
   it("unquotes C-quoted names", () => {
     expect(unquoteGitPath("src/plain name.ts")).toBe("src/plain name.ts");
@@ -350,6 +414,28 @@ describe("buildCodebaseMap + tools", () => {
 
     expect(() => buildCodebaseFocus(built, "nope")).toThrow(UnknownFocusError);
     expect(() => buildCodebaseFocus(built, "web", "web/missing")).toThrow(UnknownFocusError);
+  });
+
+  it("carries descriptions to the new shape hash when only the parser changed", async () => {
+    await indexCodebase(db, tmp);
+    await annotateCodebase(db, tmp, [
+      { path: "server/log.ts", summary: "Current." },
+      { path: "server/api.ts", summary: "Written against an older shape." },
+    ], "user");
+    // Pretend the index came from an older parser whose hash for log.ts was "old-log",
+    // and api.ts's description predates a shape change ("older" ≠ the file's "old-api").
+    const rows = db.prepare("SELECT id, file_path, hash FROM codebase_files").all() as Array<{ id: string; file_path: string; hash: string }>;
+    for (const r of rows) {
+      const stale = r.file_path.endsWith("log.ts") ? "old-log" : r.file_path.endsWith("api.ts") ? "old-api" : null;
+      if (!stale) continue;
+      db.prepare("UPDATE codebase_files SET hash = ?, shape_hash = ? WHERE id = ?").run(r.hash.replace(/-p\d+$/, "-p1"), stale, r.id);
+    }
+    db.prepare("UPDATE codebase_annotations SET shape_hash = 'old-log' WHERE target = 'server/log.ts'").run();
+    db.prepare("UPDATE codebase_annotations SET shape_hash = 'older' WHERE target = 'server/api.ts'").run();
+    await indexCodebase(db, tmp);
+    const { map } = await buildCodebaseMap(db, tmp);
+    expect(map.files.find((f) => f.path === "server/log.ts")?.annotation).toMatchObject({ summary: "Current.", stale: false });
+    expect(map.files.find((f) => f.path === "server/api.ts")?.annotation).toMatchObject({ stale: true });
   });
 
   it("keeps a person's description from the agent until the file changes shape", async () => {

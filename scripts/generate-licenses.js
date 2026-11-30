@@ -74,6 +74,7 @@ const ROLE_MAP = {
   "@xterm/addon-unicode11":        ["xterm addon-unicode11","Unicode 11 / emoji support",  "Agent"],
   "parse-diff":                    ["parse-diff",           "Git diff parser",             "Agent"],
   "@codemirror/language-data":     ["CM language-data",     "Language auto-detection",     "Agent"],
+  "@lezer/lr":                     ["Lezer parser",         "Code index syntax trees",     "Agent"],
 
   // ── Editor ──────────────────────────────────────────────────────────────────
   "@codemirror/view":              ["CodeMirror 6",        "Note editor",                 "Editor"],
