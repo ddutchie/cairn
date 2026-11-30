@@ -10,10 +10,10 @@ for (const x of [-7, 7]) {
 lid.box(0, -12.5, -1, 4, 1, 4, { c: "#ffd57e" });
 const lidMesh = lid.build();
 
-export function drawCaveChest(fb: Framebuffer3D, cam: Cam3D, centerX: number, y: number, opening: number): void {
+export function drawCaveChest(fb: Framebuffer3D, cam: Cam3D, centerX: number, y: number, opening: number, base = 0): void {
   const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
     r: number, g: number, b: number, flat = false, emit = 0) =>
-    fb.drawBox(cam, x0 + centerX, y0, z0, x1 + centerX, y1, z1, r, g, b, flat, emit);
+    fb.drawBox(cam, x0 + centerX, y0, z0 + base, x1 + centerX, y1, z1 + base, r, g, b, flat, emit);
   box(-9, y - 6, 0, 9, y + 6, 3, 113, 65, 34);
   box(-9, y - 6, 3, 9, y - 4, 9, 173, 108, 55);
   box(-9, y + 4, 3, 9, y + 6, 9, 139, 80, 43);
@@ -26,5 +26,5 @@ export function drawCaveChest(fb: Framebuffer3D, cam: Cam3D, centerX: number, y:
       box(x - 1, y - 2, 4, x + 1, y + 2, 4 + 3 * opening, 255, 206, 92, true, opening);
     }
   }
-  fb.drawMeshPose(cam, lidMesh, centerX, y + 6, 9, 0, -opening * 1.95, 0);
+  fb.drawMeshPose(cam, lidMesh, centerX, y + 6, base + 9, 0, -opening * 1.95, 0);
 }

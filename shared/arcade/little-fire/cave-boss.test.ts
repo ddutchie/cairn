@@ -67,7 +67,7 @@ describe("cavern bosses", () => {
       const last = cave.regions[cave.regions.length - 1];
       let raised = 0;
       for (const cell of cave.world.floor.values()) {
-        if (cell.z >= 12 && Math.abs(cell.y + CAVE_TILE / 2 - last.origin) < last.depth) raised++;
+        if (cell.z - cell.base >= 12 && Math.abs(cell.y + CAVE_TILE / 2 - last.origin) < last.depth) raised++;
       }
       expect(raised, `seed ${seed}`).toBeGreaterThan(20);
       expect(last.name).toBe("GUARDIAN'S SANCTUM");
@@ -85,7 +85,7 @@ describe("cavern bosses", () => {
     const again = sanctum(0);
     again.boss.enraged = true;
     Object.assign(again.sim.hero, { x: again.boss.x, y: again.boss.y - 20 });
-    again.boss.caveAttack = { ...base, shape: "slam", x: again.boss.x, y: again.boss.y, reach: 53, remaining: 1, z: 0 };
+    again.boss.caveAttack = { ...base, shape: "slam", x: again.boss.x, y: again.boss.y, reach: 53, remaining: 1, z: again.sim.surfaceZ(again.boss.x, again.boss.y) };
     again.sim.step();
     expect(again.boss.caveAttack).toBeUndefined();
     expect(again.sim.hero.knockdownTimer).toBeGreaterThan(0);

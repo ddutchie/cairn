@@ -10,7 +10,8 @@ export const CAVE_CHUNK_TILES = 4;
 export const CAVE_CHUNK = CAVE_CHUNK_TILES * CAVE_TILE;
 
 type Rgb = readonly [number, number, number];
-type FloorCell = { x: number; y: number; z: number };
+/** `base` is the level of the chamber or stair tread the cell belongs to. */
+type FloorCell = { x: number; y: number; z: number; base: number };
 
 export interface CaveChunkInput {
   floor: ReadonlyMap<number, FloorCell>;
@@ -111,7 +112,8 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   const open = (cell: FloorCell | undefined): cell is FloorCell => !!cell && !hidden(cell.x + 6, cell.y + 6);
   // Walls rise in runs three tiles long with a little per-tile grain, so the
   // rock reads as solid masses rather than a row of random teeth.
-  const wallHeight = (x: number, y: number) =>
+  // Deeper halls are taller: the walls gain height as the cavern descends.
+  const wallHeight = (x: number, y: number, base: number) => base + Math.min(14, -base / 8) +
     17 + Math.floor(hash2(Math.floor(y / 36), Math.floor(x / 36), seed ^ 0x77616c6c) * 4) * 3 + hash2(y, x, seed) * 2;
   /**
    * Side faces of neighbouring wall slabs are buried in each other up to the
@@ -175,7 +177,9 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   }
 
   function bakeEdges(cell: FloorCell, withFloor: boolean): void {
-    const { x, y, z } = cell;
+    const { x, y, z, base } = cell;
+    /** The footing under the walls: a little below this cell's chamber floor. */
+    const footing = Math.min(z, base) - 3;
     const south = cellAt(x, y - tile);
     const west = cellAt(x - tile, y);
     const east = cellAt(x + tile, y);
@@ -188,6 +192,10 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
         const k = 0.72;
         quad([ax, ay, neighborZ], [bx, by, neighborZ], [bx, by, z], [ax, ay, z],
           (fr + heightTone(z)) * k, (fg + heightTone(z)) * k, (fb + heightTone(z)) * k, nx, ny, 0);
+        // A pale nosing along the edge, so a flight of steps reads from above.
+        const inX = -nx * 1.5, inY = -ny * 1.5;
+        quad([ax, ay, z + 0.05], [bx, by, z + 0.05], [bx + inX, by + inY, z + 0.05], [ax + inX, ay + inY, z + 0.05],
+          tr * 0.3 + fr * 0.85, tg * 0.3 + fg * 0.85, tb * 0.3 + fb * 0.85, 0, 0, 1);
         return;
       }
       // A cliff face: banded strata, so a tall drop reads as rock, not a seam.
@@ -203,33 +211,36 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
       quad([ax, ay, z + 0.05], [bx, by, z + 0.05], [bx + inX, by + inY, z + 0.05], [ax + inX, ay + inY, z + 0.05],
         tr * 0.55 + fr * 0.45, tg * 0.55 + fg * 0.45, tb * 0.55 + fb * 0.45, 0, 0, 1);
     };
-    riser(south?.z ?? -3, x, y, x + tile, y, 0, -1);
-    riser(west?.z ?? -3, x, y + tile, x, y, -1, 0);
-    riser(east?.z ?? -3, x + tile, y, x + tile, y + tile, 1, 0);
-    riser(north?.z ?? -3, x + tile, y + tile, x, y + tile, 0, 1);
+    riser(south?.z ?? footing, x, y, x + tile, y, 0, -1);
+    riser(west?.z ?? footing, x, y + tile, x, y, -1, 0);
+    riser(east?.z ?? footing, x + tile, y, x + tile, y + tile, 1, 0);
+    riser(north?.z ?? footing, x + tile, y + tile, x, y + tile, 0, 1);
     if (withFloor && dry(cell)) {
       // Floor at the foot of a cliff sits in its shadow.
       const shade = Math.round(hash2(x, y, seed) * 14) - 7 + heightTone(z) - (cliffAbove(cell) ? 16 : 0);
       quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z], fr + shade, fg + shade, fb + shade, 0, 0, 1);
     }
-    const height = wallHeight(x, y);
+    const height = wallHeight(x, y, base);
     // A neighbouring slab on the same wall run hides this slab's end up to its own height.
     const sideRun = (dy: number, side: number) => {
       const ny = y + dy;
-      return cellAt(x, ny) && !cellAt(x + side, ny) ? wallHeight(x, ny) : -Infinity;
+      const next = cellAt(x, ny);
+      return next && !cellAt(x + side, ny) ? wallHeight(x, ny, next.base) : -Infinity;
     };
     if (!west) {
-      slab(x - 6, y, x, y + tile, Math.min(z, -3), height, wr, wg, wb, "x1", sideRun(-tile, -tile), sideRun(tile, -tile));
+      slab(x - 6, y, x, y + tile, footing, height, wr, wg, wb, "x1", sideRun(-tile, -tile), sideRun(tile, -tile));
     }
     if (!east) {
-      slab(x + tile, y, x + tile + 6, y + tile, Math.min(z, -3), height, wr, wg, wb, "x0",
+      slab(x + tile, y, x + tile + 6, y + tile, footing, height, wr, wg, wb, "x0",
         sideRun(-tile, tile), sideRun(tile, tile));
     }
-    if (!south) box(x, y - 6, -3, x + tile, y, 7, wr - 9, wg - 9, wb - 9);
+    if (!south) box(x, y - 6, footing, x + tile, y, base + 7, wr - 9, wg - 9, wb - 9);
     if (!north && y + tile !== halfLength) {
-      const farRun = (dx: number) => cellAt(x + dx, y) && !cellAt(x + dx, y + tile) && y + tile !== halfLength
-        ? wallHeight(x + dx, y) : -Infinity;
-      slab(x, y + tile, x + tile, y + tile + 6, -3, height, wr + 6, wg + 6, wb + 6, "y0", farRun(-tile), farRun(tile));
+      const farRun = (dx: number) => {
+        const side = cellAt(x + dx, y);
+        return side && !cellAt(x + dx, y + tile) && y + tile !== halfLength ? wallHeight(x + dx, y, side.base) : -Infinity;
+      };
+      slab(x, y + tile, x + tile, y + tile + 6, footing, height, wr + 6, wg + 6, wb + 6, "y0", farRun(-tile), farRun(tile));
       // Broken rock teeth and hanging growth give the far wall depth.
       const crag = hash2(x, y, seed ^ 71);
       if (crag > 0.55) {
@@ -251,7 +262,8 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   for (const { x, y } of nearby(input.water)) {
     if (!inChunk(x, y) || input.drained(x, y)) continue;
     const surface = input.surfaceZ(x + 6, y + 6);
-    const level = surface < -3 ? -4 : surface + 0.2;
+    const base = cellAt(x, y)?.base ?? 0;
+    const level = surface < base - 3 ? base - 4 : surface + 0.2;
     tri(x, y, level, x + tile, y, level, x + tile, y + tile, level, 38, 91, 102, 0, 0, 1);
     tri(x, y, level, x + tile, y + tile, level, x, y + tile, level, 32, 76, 91, 0, 0, 1);
     if (hash2(x, y, seed) > 0.68) box(x + 2, y + 5, level + 0.2, x + 8, y + 6, level + 0.5, 104, 164, 164);
@@ -263,7 +275,8 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
     const px = x + 4 + 4 * detail, py = y + 6;
     const kind = detail > 0.55 && input.prop !== "brazier" ? "fungi" : "reeds";
     const z = input.surfaceZ(px, py);
-    growth(kind, px, py, z, Math.min(2, Math.floor(detail * 3)), (z < -3 ? 1.2 : 0.7) + detail * 0.35, detail * Math.PI * 2, true);
+    const deep = z < (cellAt(px, py)?.base ?? 0) - 3;
+    growth(kind, px, py, z, Math.min(2, Math.floor(detail * 3)), (deep ? 1.2 : 0.7) + detail * 0.35, detail * Math.PI * 2, true);
   }
   for (const item of nearby(input.growth)) {
     if (!inChunk(item.x, item.y) || hidden(item.x, item.y)) continue;

@@ -931,6 +931,11 @@ export class LittleFireSim {
     return h;
   }
 
+  /** The base level of the cavern floor under (x, y): its chamber's, or the stair tread's. */
+  caveBaseAt(x: number, y: number): number {
+    return this.caveRoom?.floor.get(caveTileKey(x, y))?.base ?? 0;
+  }
+
   /** Walkable surface Z (bridge deck or ground). */
   surfaceZ(x: number, y: number): number {
     if (this.caveRoom) return this.caveRoom.floor.get(caveTileKey(x, y))?.z ?? 0;
@@ -3618,7 +3623,7 @@ export class LittleFireSim {
       const boss = this.spawnBoss();
       const caveBoss = caveBossFor(this.caveSeed);
       Object.assign(boss, {
-        x: region.x, y: origin + 37, z: 0, hp: CAVE_BOSS_HP, maxHp: CAVE_BOSS_HP, damage: 15, chargeCd: 99999,
+        x: region.x, y: origin + 37, z: region.level, hp: CAVE_BOSS_HP, maxHp: CAVE_BOSS_HP, damage: 15, chargeCd: 99999,
         caveBoss, speed: caveBoss.speed, accent: caveBoss.color,
       });
       this.banner(caveBoss.name.toUpperCase(), caveBoss.color);
@@ -3636,7 +3641,7 @@ export class LittleFireSim {
       cell.y + 6 > origin - region.depth + 54 && !cave.blocked.has(caveTileKey(cell.x, cell.y)) &&
       this.canWalkTo(cell.x + 6, cell.y + 6));
     const take = (low: number, high: number, northOnly = false) => {
-      const pool = candidates.filter(cell => cell.z >= low && cell.z <= high && (!northOnly || cell.y > origin));
+      const pool = candidates.filter(cell => cell.z - cell.base >= low && cell.z - cell.base <= high && (!northOnly || cell.y > origin));
       if (!pool.length) return null;
       const cell = pool[Math.floor(this.rand() * pool.length)];
       // Spread the pack: nothing else lands within two tiles.
@@ -3648,7 +3653,7 @@ export class LittleFireSim {
     for (const [index, foe] of plan.foes.entries()) {
       const [low, high] = PERCH_BANDS[foe.perch];
       const spot = take(low, high) ?? take(...PERCH_BANDS.floor)
-        ?? { x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: 0 };
+        ?? { x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: region.level };
       const enemy = this.spawnWaveEnemy(foe.kind);
       const altitude = enemy.flying ? (foe.dormant ? 30 : 18) : 0;
       // Sleepers stir on their own after a while, so a hidden one never stalls the room.

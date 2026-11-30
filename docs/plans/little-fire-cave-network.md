@@ -1,0 +1,163 @@
+# A Little Fire — cavern network
+
+Goal: the caverns should read as one connected cave and dungeon system, not
+a chain of rooms. The target is the "90%" bar set on 2026-11-30, after the
+tidy-up in 791eb7f7.
+
+## Where it stands
+
+`buildCave` (`shared/arcade/little-fire/cave.ts`) lays out 12 chambers in a
+single north-running chain. Each chamber is joined to the next by one
+winding passage. Each chamber also has a side spur with a spring pocket and a
+short dead-end gallery. Every third chamber has a gallery link that loops out
+and back into the next one. All chambers sit at floor level 0. Relief
+(terraces, pits, a chasm, balconies) varies the inside of a room, but the
+system as a whole is flat.
+
+What makes it feel like a chain:
+
+- One route. Apart from the occasional gallery link there is no choice of
+  way, and nothing ever loops back to somewhere you have been.
+- No depth. You never go *down*. Every room starts at the same level, so
+  ledges are features rather than layers of the cave.
+- One building material. Ruined courtyards are props set on cave floor. There
+  are no built corridors, doorways, stairs or rooms, so "dungeon" never comes
+  through.
+- Same-shaped passages: 4–5 tiles wide, the same meander, the same length.
+- Nowhere to orient. The player can't see how the parts relate, so even the
+  loops that exist go unnoticed.
+
+## What the code requires (keep these, or change them on purpose)
+
+- **Northward progression.** `cave.index` advances when the hero crosses
+  `next.origin - 72`. Encounter gates are horizontal lines: `caveSolidAt`
+  blocks everything at `y >= closedGateY`. The camera looks north. Scenery is
+  bucketed and culled by `y`. → Keep a north-running spine and add width and
+  depth around it. A fully 2D graph would mean rewriting the gate, camera and
+  culling models.
+- **Autopilot.** `caveTravelTarget` follows each region's `passage`
+  polyline. → Route it by `CaveFlow` to the next gate (or the chest) instead,
+  so it copes with forks.
+- **Camera height.** The camera is fixed at z 155 over level 0. → It must
+  follow the hero's floor level before chambers can sit lower.
+- **Chunk baker.** Wall rules (a low south lip, a tall north slab, side slabs
+  in runs) are written for rock. → Built walls need their own material
+  path.
+- **Tests.** The connectivity test, the full-cavern walkthrough and the
+  `arcade:sim` cavern clears must stay green after every phase.
+
+## Phases
+
+Each phase ships on its own, keeps every test green, and gets a changelog
+line.
+
+### 1. Descend: every chamber sits deeper than the last
+
+**Status: done.** Chambers step down `CAVE_DESCENT` (12) at a time, to −132
+at the sanctum. Every floor cell carries a `base` level, and ledges, water,
+wall tops, perch bands and crystal perches are measured from it. Passages
+are stairs of 3-unit treads with pale nosings and a wall lantern at each
+tread. The camera eases to the hero's floor level.
+
+- Give each chamber a base level that steps down through the run: 0, −6,
+  −12, … to about −60 at the sanctum. Passages between chambers become
+  stairways: 3-unit treads cut into the passage, with a landing halfway.
+- The camera and its focus follow the hero's floor level, smoothed. The mist
+  layer, the lake and the water levels (−4, −8, −14) become relative to the
+  room's base level.
+- Wall height grows with depth, so the lower halls feel vast.
+- Done when: the hero visibly walks down into the earth, and every existing
+  test passes with the levels offset.
+
+### 2. Braid the spine: forks, loops and side wings
+
+**Status: done, except shortcuts back.** Each stretch outside the first, the
+last, the gallery-link bands and the sluice band can get a side tunnel: a
+2-tile stair from the far corner of a chamber to the next chamber's mouth,
+running through a lamplit grotto with two pots and two crystals. A tunnel is
+carved as a dry run and dropped if it would come within a tile of the main
+passage, so the two routes never merge. Every cave has 4–5 tunnels plus its
+4 gallery links (8–9 loops). The connectivity test walks each tunnel without
+setting foot on the main passage. The main passage varies between 1, 2 and 3
+tiles of half-width, staying wide at the mouths and on landings. The
+encounter gate is also drawn across each tunnel. Autopilot still follows
+the main passage, which is always there. Shortcuts back move to phase 3:
+walking south is never gated, so they only matter with one-way drops between
+layers.
+
+- Between consecutive chambers, generate one to three routes instead of one.
+  The **main passage** is as now. There is often a **side tunnel** (narrower,
+  2 tiles, darker, with a pot cache or a spring). Sometimes there is an
+  **upper gallery** (see phase 3). All of them meet at the next chamber's
+  mouth, so the encounter gate still works.
+- Some depth bands get a **wing chamber** beside the main one (east or
+  west). It's a smaller room with its own small encounter and loot, joined to
+  the main chamber and to the next passage. That makes a loop.
+- **Shortcuts back.** Once a chamber is cleared, a sealed door or a rubble
+  slope opens toward an earlier chamber, so a cleared stretch can be crossed
+  quickly. (This builds on the secret-wall code: `hits`, `hidden`.)
+- Passage widths vary from 2 to 5 tiles, with chokepoints and wider
+  "landings" where fights can happen.
+- Autopilot switches to flow routing.
+- Done when: every cave has at least 3 loops (a cycle check in the
+  connectivity test), every band has two or more routes, and the sim still
+  clears every cavern.
+
+### 3. Layers: upper galleries that cross over
+
+- Ledge walkways at +18 to +24 run along a chamber's flank. They leave over
+  a **rock bridge** that spans the passage below and join the next chamber's
+  balcony level. The terraces and balconies from the relief pass become the
+  ends of these routes rather than isolated shelves.
+- Under a bridge, the passage below stays walkable. A floor cell carries a
+  `bridge` level as well as its ground level, as overworld bridges already
+  do (`bridgeDeckAt`).
+- Spitters and crawlers use the layers. Spitters hold the galleries;
+  crawlers climb between levels.
+- Done when: you can see a route above or below the one you're on in most
+  bands, and you can take it.
+
+### 4. Build the dungeon: crypt stretches between the natural caves
+
+- Alternate materials along the run: natural cavern, then a built crypt
+  stretch (chambers 7–11, where the ruins already are), then the sanctum.
+- Built stretches get:
+  - dressed stone walls in straight runs with pilasters;
+  - flagstone floors;
+  - doorways with lintels at every gate;
+  - proper stairs with stone treads;
+  - side cells and niches;
+  - collapsed sections where the natural cave breaks through.
+- The chunk baker gets a `built` material per tile (a set of tile keys),
+  with its own wall, floor and riser rules.
+- The ruined courtyards become rooms of the crypt rather than props.
+- Done when: a crypt stretch reads as built at a glance, even in a still
+  screenshot.
+
+### 5. Orientation: a cave map that shows the system
+
+- A fog-of-war map overlay (on the HUD sheet button) draws the chambers,
+  passages, loops and levels the player has seen. It marks springs, wards,
+  the sluice and the sanctum.
+- Each route through the cave gets a recurring landmark, so one route can be
+  told from another: a waterfall line, a crystal vein, a collapsed bridge.
+- Done when: a new player can say where the loops are without being told.
+
+## Risks
+
+- **Performance.** More floor and layered geometry means more chunk triangles.
+  `arcade:stress little-fire:cave` is at about 8 ms per frame now, and the
+  budget is 12 ms. Bake bridges into the chunks; never draw them per frame.
+- **Readability at depth.** Lower rooms need more light, not less. Raise the
+  ambient light per band so the camera never looks into a black pit.
+- **Seed stability.** Saves don't hold caves (they're rebuilt from the seed),
+  so changing generation is safe. But the tests pin some layout facts (the
+  gallery link index, the sluice room). Update those tests deliberately, never
+  loosen them.
+
+## Order and size
+
+Phase 1 is the foundation: depth changes the camera and the levels everything
+else is built on. Phase 2 does the most for "interconnected". Phases 3 and 4
+are the biggest jobs and can swap order. Phase 5 is small and could land
+early if loops feel invisible.

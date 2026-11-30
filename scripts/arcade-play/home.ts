@@ -102,6 +102,17 @@ export function showHome(): void {
   };
   optsEl.append(modelsLink);
 
+  // Way into the cave explorer (?g=caves): A Little Fire cavern maps by seed.
+  const cavesLink = document.createElement("a");
+  cavesLink.href = "#";
+  cavesLink.textContent = "Caves";
+  cavesLink.title = "Map A Little Fire caverns by seed (?g=caves)";
+  cavesLink.onclick = (e) => {
+    e.preventDefault();
+    location.search = `?g=caves&${params()}`;
+  };
+  optsEl.append(cavesLink);
+
   attachWindowTools(() => menu, () => ren);
   bindCanvasInput(canvas, {
     getSize: () => ({ W, H }),

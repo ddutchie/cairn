@@ -581,7 +581,7 @@ describe("Cavern expedition", () => {
       lowest = Math.min(lowest, sim.hero.z);
     }
     sim.setKey("ArrowUp", false);
-    expect(lowest).toBe(-12);
+    expect(lowest).toBe(gate.level - 12);
     expect(sim.hero.y).toBeGreaterThanOrEqual(gate.gateY);
     const spring = cave.springs[sluice.index];
     const near = [...nearbyCaveScenery(cave.scenery.springs, spring.y, 30)];
@@ -594,13 +594,14 @@ describe("Cavern expedition", () => {
   it("steps down to the lake bed and heals at the water", () => {
     const sim = openCave();
     const lake = sim.cave!.springs.find(spring => spring.kind === "lake")!;
-    const height = (dx: number) => sim.surfaceZ(lake.x + dx, lake.y);
+    const level = sim.caveBaseAt(lake.x, lake.y);
+    const height = (dx: number) => sim.surfaceZ(lake.x + dx, lake.y) - level;
     expect(height(0)).toBeLessThan(0);
     expect(height(90)).toBe(0);
-    expect([...sim.caveRoom!.floor.values()].some(cell => cell.z === -3)).toBe(true);
+    expect([...sim.caveRoom!.floor.values()].some(cell => cell.z - cell.base === -3)).toBe(true);
     Object.assign(sim.hero, { x: lake.x, y: lake.y, hp: 45 });
     sim.step();
-    expect(sim.hero.z).toBe(height(0));
+    expect(sim.hero.z).toBe(height(0) + level);
     expect(sim.hero.hp).toBe(69);
   });
 

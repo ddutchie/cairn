@@ -14,7 +14,7 @@ The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` +
 
 | Param | Default | Meaning |
 |-------|---------|---------|
-| `g` | none (live `ArcadeMenu`) | Game: `menu`, `workspace` (or `office`), `task-force`, `wayfinder`, `inbox-zero`, `stacker`, `breakout`, `basecamp`, `tideglass`, `powder-run`, `angler`, `little-fire` — or `models` for the model viewer (no sim, see below) |
+| `g` | none (live `ArcadeMenu`) | Game: `menu`, `workspace` (or `office`), `task-force`, `wayfinder`, `inbox-zero`, `stacker`, `breakout`, `basecamp`, `tideglass`, `powder-run`, `angler`, `little-fire` — or `models` for the model viewer, or `caves` for the cave explorer (see below) |
 | `w`, `h` | `233`, `320` | Logical canvas size in game pixels (the Duo folded is about 233×320, unfolded about 320×320) |
 | `k` | `2` | Display zoom (CSS pixels per game pixel) |
 | `duo` | off | `duo=1` applies a rough iPhone Duo HUD cut-out, so HUD placement inside `hudFrame()` can be checked |
@@ -51,6 +51,18 @@ The viewer draws its game and model pickers in the canvas. Tap either picker, ch
 Export a voxel `Model` from a registered game's `models.ts` and the viewer discovers it automatically, including models in records and arrays. Register a new game's model module once in `catalogue.ts`. Factories requiring arguments, procedural meshes and animated rigs need explicit preview entries. A Little Fire's existing variants and boss attack previews live in `little-fire-catalogue.ts`; those previews reuse the game's boss rig, attack planning and drawing code. Games with sprites or assets embedded in renderers need an adapter or extraction before those assets can appear.
 
 A headless contact sheet uses the same scene: `npm run arcade:sheet -- /tmp/models.png [GROUP]`. The optional group filter selects entries across games.
+
+## Cave explorer (`?g=caves`)
+
+A top-down map of any A Little Fire cavern, beside the game's own 3D view of the spot you click. Use it to check generation changes across seeds without playing down to them.
+
+- **Seed and style:** step with ◀ ▶ (or `[` and `]`), type a seed, or roll one. Style `auto` matches `buildCave(seed)`; the game itself picks the style from the entrance quadrant.
+- **Colour:** height (blue deep to amber high), level (each tile's `base`), relief (`z − base`: raised, level or sunk), route (chamber, main passage, side tunnel, grotto, other) or chamber.
+- **Layers:** rock walls, cliffs (red: a drop over `CAVE_STEP`) and treads; water; solid tiles (`blocked`); props (pots, healing pots, decor, pillars, ruins, springs, falls, secrets, wards, the sluice, the chest); crystals (outlined when solid); lamps; routes (passage centrelines, tunnel and gallery ends, grottoes); encounter gates; chamber labels.
+- **Inspect:** hover a tile for its position, `z`, level, relief, chamber, route and nearby props. Click to put the hero there in the 3D view (a click in rock snaps to the nearest floor). The chamber list jumps to a chamber. Drag pans and the wheel zooms.
+- **Walk:** tick Walk to step the sim and drive the hero with the keys or the pointer. Foes stay off unless Foes is ticked, and the hero can't die.
+
+The URL keeps `seed`, `style`, `color` and `at=<x>,<y>`, so a link reopens the same spot. Console: `cave` (the `buildCave` result), `sim`, `ren`. The page is `scripts/arcade-play/cave-explorer.ts`; it puts its cave into a real `LittleFireSim` after the game's own `enterCave()`, so the 3D view is what the game draws.
 
 ## A Little Fire difficulty sim
 

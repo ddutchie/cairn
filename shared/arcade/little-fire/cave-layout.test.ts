@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCave, caveBodyAt, CAVE_TILE, caveTileKey } from "./cave";
+import { buildCave, caveBodyAt, CAVE_DESCENT, CAVE_TILE, caveTileKey } from "./cave";
 
 const SEEDS = Array.from({ length: 16 }, (_, i) => i * 7919 + 3);
 
@@ -14,7 +14,7 @@ describe("cavern layout", () => {
         const key = caveTileKey(cell.x, cell.y);
         if (lake.has(key)) continue;
         const z = floor.get(key)!.z;
-        expect(z, `seed ${seed} ${cell.x},${cell.y}`).toBeLessThanOrEqual(0);
+        expect(z, `seed ${seed} ${cell.x},${cell.y}`).toBeLessThanOrEqual(floor.get(key)!.base);
         for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
           const n = floor.get(caveTileKey(cell.x + dx, cell.y + dy));
           if (n) expect(n.z, `seed ${seed}: water spills off ${cell.x},${cell.y}`).toBeGreaterThanOrEqual(z);
@@ -41,6 +41,64 @@ describe("cavern layout", () => {
         }
       }
     }
+  });
+
+  it("descends a chamber at a time down stairs of single treads", () => {
+    for (const seed of SEEDS) {
+      const cave = buildCave(seed);
+      const { floor } = cave.world;
+      for (const [index, region] of cave.regions.entries()) {
+        expect(region.level).toBe(-CAVE_DESCENT * index);
+        expect(floor.get(caveTileKey(region.x, region.origin))?.base).toBe(region.level);
+        const next = cave.regions[index + 1];
+        if (!next) continue;
+        // Down the passage centreline the floor only ever steps down, one tread at a time.
+        let previous = region.level;
+        const nextStart = 2 * next.origin - next.gateY;
+        for (const point of region.passage) {
+          if (point.y < region.gateY || point.y >= nextStart) continue;
+          const cell = floor.get(caveTileKey(point.x, point.y));
+          if (!cell) continue;
+          expect(previous - cell.z, `seed ${seed} passage ${index}`).toBeGreaterThanOrEqual(0);
+          expect(previous - cell.z, `seed ${seed} passage ${index}`).toBeLessThanOrEqual(3);
+          previous = cell.z;
+        }
+        expect(previous, `seed ${seed} passage ${index} reaches the next level`).toBe(next.level);
+      }
+    }
+  });
+
+  it("braids the spine: side tunnels reach the next chamber without the main passage", () => {
+    let loops = 0;
+    for (const seed of SEEDS) {
+      const cave = buildCave(seed);
+      const { floor } = cave.world;
+      for (const tunnel of cave.tunnels) {
+        if (!tunnel) continue;
+        const next = cave.regions[tunnel.index + 1];
+        const goal = caveTileKey(tunnel.end.x, tunnel.end.y);
+        const start = caveTileKey(tunnel.start.x, tunnel.start.y);
+        // Walk treads only, never setting foot on the main passage.
+        const seen = new Set([start]);
+        const queue = [floor.get(start)!];
+        for (let i = 0; i < queue.length && !seen.has(goal); i++) {
+          const cell = queue[i];
+          for (const [dx, dy] of [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]) {
+            const key = caveTileKey(cell.x + dx, cell.y + dy);
+            const n = floor.get(key);
+            if (!n || seen.has(key) || cave.mainPassage.has(key) || Math.abs(n.z - cell.z) > 6) continue;
+            seen.add(key);
+            queue.push(n);
+          }
+        }
+        expect(seen.has(goal), `seed ${seed}: tunnel ${tunnel.index} to ${next.name}`).toBe(true);
+        loops++;
+      }
+      // Tunnels plus gallery links: at least eight loops in every cave.
+      expect(cave.tunnels.filter(Boolean).length, `seed ${seed}`).toBeGreaterThanOrEqual(4);
+      expect(cave.tunnels.filter(Boolean).length + cave.galleryLinks.filter(Boolean).length, `seed ${seed}`).toBeGreaterThanOrEqual(8);
+    }
+    expect(loops).toBeGreaterThanOrEqual(SEEDS.length * 4);
   });
 
   it("makes braziers, ward stones, pots and the sluice lever solid", () => {
