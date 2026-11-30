@@ -6,6 +6,8 @@
  * score persistence and live resize handling.
  */
 
+import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
+import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { arcadeFx, setArcadeFx, DEBUG3D_VIEWS } from "@cairn/shared/arcade/pixel/fx-settings";
@@ -145,7 +147,13 @@ export function PixelScreen({
       if (pausedRef.current) acc = 0;
       while (acc >= STEP) {
         game.update();
-        playEvents(game.sim.events);
+        const fx = arcadeFx();
+        const sim = game.sim;
+        const reflection = sim instanceof LittleFireSim ? sim.weaponReflection : undefined;
+        if (fx.debug3d === "acoustics" && sim instanceof LittleFireSim && sim.events.some(reflectedWeapon)) {
+          console.debug("Arcade acoustics", { space: sim.cave ? "cave" : "overworld", tick: sim.t, reflection: reflection ?? null });
+        }
+        playEvents(sim.events, fx.acoustics ? reflection : undefined);
         acc -= STEP;
       }
       const over = isRunOver(game.sim);

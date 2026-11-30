@@ -15,6 +15,7 @@ import { AstroMinerRenderer } from "@cairn/shared/arcade/astro-miner/render";
 import { AstroMinerSim } from "@cairn/shared/arcade/astro-miner/sim";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
+import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
@@ -42,6 +43,7 @@ export interface ArcadeBootPayload {
   hud: PixelHud;
   best: number;
   calm: boolean;
+  paused?: boolean;
   fx: ArcadeFx;
   data: ArcadeData;
 }
@@ -49,6 +51,7 @@ export interface ArcadeBootPayload {
 export type NativeToWebMsg =
   | { type: "resize"; width: number; height: number; viewW: number; viewH: number; k: number; hud: PixelHud }
   | { type: "pause"; paused: boolean }
+  | { type: "wake"; probe: number }
   | { type: "calm"; calm: boolean }
   | { type: "fx"; fx: Partial<ArcadeFx> };
 
@@ -181,8 +184,8 @@ function start(boot: ArcadeBootPayload): void {
   let left = (boot.viewW - gw * k) / 2;
 
   const layoutCanvas = () => {
-    canvas.width = gw;
-    canvas.height = gh;
+    if (canvas.width !== gw) canvas.width = gw;
+    if (canvas.height !== gh) canvas.height = gh;
     canvas.style.left = `${left}px`;
     canvas.style.width = `${gw * k}px`;
     canvas.style.height = `${gh * k}px`;
@@ -203,7 +206,16 @@ function start(boot: ArcadeBootPayload): void {
   const { sim, renderer } = createGame(boot.id, canvas, boot);
   sim.calm = boot.calm;
 
-  let paused = false;
+  let paused = boot.paused ?? false;
+  let probe: number | undefined;
+  let contextLost = false;
+  canvas.addEventListener("contextlost", () => { contextLost = true; });
+  canvas.addEventListener("contextrestored", () => {
+    contextLost = false;
+    const ctx = canvas.getContext("2d");
+    if (ctx) ctx.imageSmoothingEnabled = false;
+    dirtyResize = true;
+  });
   let dirtyResize = true;
   let savedBest = boot.best;
   let ended = false;
@@ -227,6 +239,13 @@ function start(boot: ArcadeBootPayload): void {
     dragId = null;
     sim.cancel();
   };
+
+  document.addEventListener("visibilitychange", () => {
+    acc = 0;
+    last = performance.now();
+    if (document.hidden) cancelInput();
+    else dirtyResize = true;
+  });
 
   if (pressButton && releaseHop) {
     window.addEventListener(
@@ -337,11 +356,20 @@ function start(boot: ArcadeBootPayload): void {
       dirtyResize = true;
     } else if (msg.type === "pause") {
       paused = msg.paused;
-      if (paused) cancelInput();
+      acc = 0;
+      last = performance.now();
+      if (paused) {
+        cancelInput();
+        lastAmb = undefined;
+      }
+    } else if (msg.type === "wake") {
+      probe = msg.probe;
+      dirtyResize = true;
     } else if (msg.type === "calm") {
       sim.calm = msg.calm;
     } else if (msg.type === "fx") {
       setArcadeFx(msg.fx);
+      dirtyResize = true;
     }
   };
 
@@ -352,9 +380,9 @@ function start(boot: ArcadeBootPayload): void {
   let drawMsSum = 0;
 
   const tick = (now: number) => {
-    acc += Math.min(100, now - last);
+    acc += Math.max(0, Math.min(100, now - last));
     last = now;
-    if (paused) acc = 0;
+    if (paused || contextLost || document.hidden) acc = 0;
 
     let steps = 0;
     while (acc >= STEP_MS && steps < 3) {
@@ -365,7 +393,12 @@ function start(boot: ArcadeBootPayload): void {
     if (steps === 3) acc = 0;
 
     if (sim.events.length) {
-      post({ type: "events", list: sim.events.slice() });
+      const isShot = sim instanceof LittleFireSim && sim.events.some(reflectedWeapon);
+      const reflection = isShot ? sim.weaponReflection : undefined;
+      if (isShot && arcadeFx().debug3d === "acoustics") {
+        post({ type: "acoustics", space: sim.cave ? "cave" : "overworld", tick: sim.t, reflection: reflection ?? null });
+      }
+      post({ type: "events", list: sim.events.slice(), reflection: arcadeFx().acoustics ? reflection : undefined });
       sim.events.length = 0;
     }
 
@@ -380,13 +413,17 @@ function start(boot: ArcadeBootPayload): void {
       post({ type: "best", best: savedBest });
     }
 
-    if (!paused || dirtyResize) {
+    if (!contextLost && !document.hidden && (!paused || dirtyResize)) {
       const t0 = performance.now();
       renderer.draw(paused ? 0 : acc / STEP_MS);
       const dt = performance.now() - t0;
       drawMsSum += dt;
       fpsFrames++;
       dirtyResize = false;
+      if (probe !== undefined) {
+        post({ type: "frame", probe });
+        probe = undefined;
+      }
       const wantOverlay = arcadeFx().profHud || arcadeFx().showFps;
       overlay.style.display = wantOverlay ? "flex" : "none";
       if (arcadeFx().profHud) {
@@ -422,16 +459,19 @@ function start(boot: ArcadeBootPayload): void {
       }
     }
 
-    const nextAmb = paused || ended ? undefined : sim.ambience;
-    if (now - lastAmbAt > 180 && ambienceChanged(nextAmb, lastAmb)) {
-      lastAmb = nextAmb ? { ...nextAmb } : undefined;
+    if (now - lastAmbAt > 180) {
       lastAmbAt = now;
-      post({ type: "ambience", ambience: lastAmb });
+      const nextAmb = paused || ended || document.hidden || contextLost ? undefined : sim.ambience;
+      if (ambienceChanged(nextAmb, lastAmb)) {
+        lastAmb = nextAmb ? { ...nextAmb } : undefined;
+        post({ type: "ambience", ambience: lastAmb });
+      }
     }
 
     requestAnimationFrame(tick);
   };
 
+  post({ type: "ready" });
   requestAnimationFrame(tick);
 }
 

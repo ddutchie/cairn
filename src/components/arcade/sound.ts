@@ -1,5 +1,6 @@
 /** Plays the arcade's synthesised effects with Web Audio, and remembers the mute switch. */
 
+import { reflectedWeapon, type AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import { pitchJitterFor, SOUNDS, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { storage } from "@/lib/storage";
 
@@ -54,6 +55,7 @@ export interface PlaySoundOpts {
   pan?: number;
   gain?: number;
   pitch?: number;
+  reflection?: AcousticReflection;
 }
 
 function playTone(ac: AudioContext, t: Tone, pitch: number, gainScale: number, pan: number | undefined, wetRoom: boolean): void {
@@ -106,11 +108,18 @@ export function playSound(event: string, opts?: PlaySoundOpts): void {
   const gainScale = opts?.gain ?? 1;
   const wetRoom = jitter !== 1;
   for (const t of tones) playTone(ac, t, pitch, gainScale, opts?.pan, wetRoom);
+  const echo = opts?.reflection;
+  const dry = echo && reflectedWeapon(event);
+  if (dry) {
+    for (const t of SOUNDS[dry]) {
+      playTone(ac, { ...t, at: t.at + echo.delayMs / 1000 }, pitch, gainScale * echo.gain, echo.pan, false);
+    }
+  }
 }
 
 /** Play and clear what a sim reported. Sims whose events aren't names (the office) are left alone. */
-export function playEvents(events: unknown[] | undefined): void {
+export function playEvents(events: unknown[] | undefined, reflection?: AcousticReflection): void {
   if (!events?.length || typeof events[0] !== "string") return;
-  for (const e of events as string[]) playSound(e);
+  for (const e of events as string[]) playSound(e, { reflection });
   events.length = 0;
 }

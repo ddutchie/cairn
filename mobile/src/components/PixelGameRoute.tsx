@@ -13,6 +13,7 @@ const GBUFFER_PASSES: [Debug3dView, string][] = [
   ["scene", "Scene (lit)"],
   ["depth", "Depth"],
   ["normal", "Normals"],
+  ["acoustics", "Acoustics"],
 ];
 const LIGHTING_PASSES: [Debug3dView, string][] = [
   ["ao", "GTAO"],
@@ -87,6 +88,9 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.weather} onPress={() => updateFx({ weather: !fx.weather })}>
                 Weather
+              </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction isOn={fx.acoustics} onPress={() => updateFx({ acoustics: !fx.acoustics })}>
+                Acoustic reflections
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.showFps} onPress={() => updateFx({ showFps: !fx.showFps })}>
                 FPS overlay

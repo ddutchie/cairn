@@ -1,3 +1,5 @@
+import type { AcousticReflection } from "./acoustics";
+
 /**
  * The arcade's sound effects as data: a few synthesised notes per game event.
  * No audio files, and no player here — each host turns the notes into sound.
@@ -46,6 +48,23 @@ const BUZZ = [tone("sawtooth", 110, 0.12, 0.2)];
 const WHOOSH = [tone("noise", 500, 0.18, 0.2, 0, 2400)];
 const BELL = [tone("triangle", 880, 0.5, 0.3), tone("triangle", 1320, 0.4, 0.15)];
 
+const LITTLE_FIRE_WEAPONS = {
+  "fire-bow": [tone("noise", 2300, 0.075, 0.27, 0, 470), tone("triangle", 310, 0.09, 0.22, 0.008, 150)],
+  "fire-blade": [tone("noise", 620, 0.16, 0.31, 0, 3100), tone("triangle", 460, 0.09, 0.1, 0.035, 240)],
+  "fire-forge": [tone("noise", 470, 0.21, 0.32, 0, 1700), tone("triangle", 181, 0.16, 0.24, 0.03, 85)],
+  "fire-magic": [tone("triangle", 285, 0.24, 0.25, 0, 1200), tone("triangle", 650, 0.19, 0.14, 0.03, 340), tone("noise", 1500, 0.12, 0.12, 0.055, 440)],
+};
+
+function caveEcho(tones: Tone[]): Tone[] {
+  return [
+    ...tones,
+    ...tones.map((t) => ({ ...t, at: t.at + 0.075, f: t.f * 0.76, to: t.to === undefined ? undefined : t.to * 0.76, v: t.v * 0.26 })),
+    ...tones.map((t) => ({ ...t, at: t.at + 0.16, f: t.f * 0.56, to: t.to === undefined ? undefined : t.to * 0.56, v: t.v * 0.12 })),
+  ];
+}
+
+const FIRE_IMPACT = [tone("noise", 1300, 0.12, 0.28, 0, 220), tone("triangle", 155, 0.12, 0.29, 0, 70)];
+
 /** Event name (as a sim reports it) to effect. Anything not listed is silent. */
 export const SOUNDS: Record<string, Tone[]> = {
   // Menu and common
@@ -89,6 +108,13 @@ export const SOUNDS: Record<string, Tone[]> = {
   land: THUD,
   bail: [...BOOM, ...HURT],
   // Basecamp & A Little Fire
+  ...LITTLE_FIRE_WEAPONS,
+  "fire-bow-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-bow"]),
+  "fire-blade-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-blade"]),
+  "fire-forge-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-forge"]),
+  "fire-magic-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-magic"]),
+  "fire-impact": FIRE_IMPACT,
+  "fire-impact-cave": caveEcho(FIRE_IMPACT),
   chop: THUD,
   fell: [...THUD, ...POP],
   spark: COIN,
@@ -203,6 +229,16 @@ export const HAPTICS: Record<string, HapticKind> = {
   land: "impactMedium",
   bail: "impactHeavy",
   // Basecamp & A Little Fire
+  "fire-bow": "impact",
+  "fire-bow-cave": "impact",
+  "fire-blade": "impact",
+  "fire-blade-cave": "impact",
+  "fire-forge": "impact",
+  "fire-forge-cave": "impact",
+  "fire-magic": "impact",
+  "fire-magic-cave": "impact",
+  "fire-impact": "warning",
+  "fire-impact-cave": "warning",
   chop: "impact",
   fell: "impactMedium",
   spark: "impact",
@@ -271,6 +307,10 @@ export const RATE = 22050;
 
 /** An effect as a 16-bit mono WAV file, for hosts that play files rather than synthesise live. */
 export function renderWav(tones: Tone[], gain = 0.8): Uint8Array {
+  return pcmWav(renderPcm(tones, gain));
+}
+
+function renderPcm(tones: Tone[], gain: number): Float32Array {
   const length = Math.max(1, Math.ceil(Math.max(...tones.map((t) => t.at + t.d)) * RATE));
   const mix = new Float32Array(length);
   // A fixed noise sequence, so an effect is the same file every time.
@@ -298,29 +338,53 @@ export function renderWav(tones: Tone[], gain = 0.8): Uint8Array {
       mix[from + i] += s * vol * gain;
     }
   }
-  return pcmWav(mix);
+  return mix;
 }
 
-/** 16-bit mono PCM WAV at the arcade's sample rate from samples in −1..1. */
-export function pcmWav(mix: Float32Array): Uint8Array {
+/** Keep the existing sound centered and add a softer, directional copy. */
+export function renderReflectedWav(tones: Tone[], reflected: Tone[], echo: Pick<AcousticReflection, "delayMs" | "gain" | "pan">): Uint8Array {
+  const direct = renderPcm(tones, 0.8);
+  const bounce = renderPcm(reflected, 0.8);
+  const offset = Math.round(echo.delayMs * RATE / 1000);
+  const length = Math.max(direct.length, offset + bounce.length);
+  const left = new Float32Array(length);
+  const right = new Float32Array(length);
+  left.set(direct);
+  right.set(direct);
+  for (let i = 0; i < bounce.length; i++) {
+    const sample = bounce[i] * echo.gain;
+    left[offset + i] += sample * Math.min(1, 1 - echo.pan);
+    right[offset + i] += sample * Math.min(1, 1 + echo.pan);
+  }
+  return pcmWav(left, right);
+}
+
+/** 16-bit PCM WAV at the arcade's sample rate from samples in −1..1. */
+export function pcmWav(mix: Float32Array, right?: Float32Array): Uint8Array {
   const length = mix.length;
-  const out = new Uint8Array(44 + length * 2);
+  const channels = right ? 2 : 1;
+  const stride = channels * 2;
+  const out = new Uint8Array(44 + length * stride);
   const view = new DataView(out.buffer);
   const text = (at: number, s: string) => {
     for (let i = 0; i < s.length; i++) out[at + i] = s.charCodeAt(i);
   };
   text(0, "RIFF");
-  view.setUint32(4, 36 + length * 2, true);
+  view.setUint32(4, 36 + length * stride, true);
   text(8, "WAVEfmt ");
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // mono
+  view.setUint16(22, channels, true);
   view.setUint32(24, RATE, true);
-  view.setUint32(28, RATE * 2, true);
-  view.setUint16(32, 2, true);
+  view.setUint32(28, RATE * stride, true);
+  view.setUint16(32, stride, true);
   view.setUint16(34, 16, true);
   text(36, "data");
-  view.setUint32(40, length * 2, true);
-  for (let i = 0; i < length; i++) view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, mix[i])) * 32767), true);
+  view.setUint32(40, length * stride, true);
+  const toSample = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 32767);
+  for (let i = 0; i < length; i++) {
+    view.setInt16(44 + i * stride, toSample(mix[i]), true);
+    if (right) view.setInt16(46 + i * stride, toSample(right[i]), true);
+  }
   return out;
 }

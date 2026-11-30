@@ -4,6 +4,7 @@
  * offscreen or live 2D canvas with nearest-neighbour rendering.
  */
 
+import { ACOUSTIC_GRID, MAX_ECHO_MS, strongestReflection, type AcousticProbe } from "@cairn/shared/arcade/pixel/acoustics";
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
 import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
@@ -86,7 +87,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private readonly gpu3DEnabled: boolean;
   private glCanvas: HTMLCanvasElement | null = null;
   private glRen: PortRenderer | null = null;
+  private gl: WebGL2RenderingContext | null = null;
   private glFailed = false;
+  private acousticDebug: { space: object; samples: Uint8Array; result: ReturnType<typeof strongestReflection> } | null = null;
   private readonly bakeScratch = createPortSoupScratch();
   private readonly staticBakeScratch = createPortSoupScratch();
   private lastStaticKey = "";
@@ -232,29 +235,101 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
           return null;
         }
         this.glCanvas = c;
-        try {
-          this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true });
-        } catch (e) {
-          this.glFailed = true;
-          noteCpu(`renderer init failed: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
-          return null;
-        }
-        this.glRen.setSize(w, h);
+        this.gl = gl;
+        c.addEventListener("webglcontextlost", (event) => {
+          event.preventDefault();
+          this.glRen = null;
+          this.acousticDebug = null;
+        });
+        c.addEventListener("webglcontextrestored", () => {
+          this.glRen = null;
+          this.glFailed = false;
+        });
       } catch (e) {
         this.glFailed = true;
         noteCpu(`context setup threw: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
         return null;
       }
-    } else if (this.glCanvas.width !== w || this.glCanvas.height !== h) {
-      this.glCanvas.width = w;
-      this.glCanvas.height = h;
-      this.glRen!.setSize(w, h);
+    }
+    const gl = this.gl!;
+    if (gl.isContextLost()) {
+      this.glRen = null;
+      return null;
+    }
+    const canvas = this.glCanvas!;
+    const resized = canvas.width !== w || canvas.height !== h;
+    if (resized) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    try {
+      if (!this.glRen) {
+        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true });
+        this.lastStaticKey = "";
+        this.lastStaticVersion = -1;
+        this.lastStaticTris = 0;
+        this.glRen.setSize(w, h);
+      } else if (resized) {
+        this.glRen.setSize(w, h);
+      }
+    } catch (e) {
+      this.glRen = null;
+      this.glFailed = !gl.isContextLost();
+      noteCpu(`renderer setup failed: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
     }
     return this.glRen;
   }
 
+  private drawAcousticDebug(probe: AcousticProbe, x: number, y: number, w: number, h: number, px: number, py: number): void {
+    const ctx = this.ctx;
+    const debug = this.acousticDebug?.space === probe.space ? this.acousticDebug : null;
+    const result = debug?.result;
+    ctx.save();
+    ctx.fillStyle = "#ffcf67";
+    ctx.fillRect(px - 2, py - 2, 5, 5);
+    if (debug) {
+      for (let i = 0; i < debug.samples.length / 4; i++) {
+        const confidence = debug.samples[i * 4 + 3];
+        if (!confidence) continue;
+        const gx = x + ((i % ACOUSTIC_GRID) + 0.5) * w / ACOUSTIC_GRID;
+        const gy = y + (1 - (Math.floor(i / ACOUSTIC_GRID) + 0.5) / ACOUSTIC_GRID) * h;
+        ctx.fillStyle = confidence > 1 ? "#65deb0" : "#b0b5bf";
+        ctx.fillRect(gx - 1, gy - 1, 2, 2);
+        if (i === result?.index) {
+          ctx.strokeStyle = "#65deb0";
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(gx, gy);
+          ctx.stroke();
+          ctx.fillRect(gx - 2, gy - 2, 5, 5);
+        }
+      }
+    }
+    const left = x + 8;
+    const top = y + h * 0.2;
+    const width = Math.min(w - 16, 170);
+    ctx.fillStyle = "#121826";
+    ctx.fillRect(left, top, width, 41);
+    ctx.font = "8px monospace";
+    ctx.fillStyle = "#eef3fc";
+    ctx.fillText(result ? `Echo ${result.delayMs.toFixed(0)} ms · ${result.pathMeters.toFixed(1)} m` : "No stable reflection", left + 4, top + 10);
+    if (result) ctx.fillText(`Gain ${result.gain.toFixed(2)} · Pan ${result.pan.toFixed(2)} · Conf. ${result.confidence.toFixed(2)}`, left + 4, top + 20, width - 8);
+    const baseline = top + 36;
+    ctx.fillStyle = "#b0b5bf";
+    ctx.fillRect(left + 5, baseline, width - 10, 1);
+    ctx.fillStyle = "#ffcf67";
+    ctx.fillRect(left + 5, baseline - 12, 1, 12);
+    if (result) {
+      ctx.fillStyle = "#65deb0";
+      const echoHeight = Math.max(2, Math.round(result.gain * 16));
+      ctx.fillRect(left + 5 + result.delayMs / MAX_ECHO_MS * (width - 12), baseline - echoHeight, 2, echoHeight);
+    }
+    ctx.restore();
+  }
+
   drawFB(fb: Framebuffer3D, dx: number, dy: number, dw: number, dh: number, alpha = 1): boolean {
     if (!this.gpu3DEnabled || this.glFailed) {
+      fb.gpuOnly = false;
       if (!this.gpu3DEnabled) noteCpu("gpu3D disabled (?cpu=1)");
       else lastGpuPath = "cpu";
       lastGpuCalls = 0;
@@ -269,12 +344,14 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const glH = fb.h * resK;
     const ren = this.ensureGpu(glW, glH);
     if (!ren) {
+      fb.gpuOnly = false;
       lastGpuPath = "cpu";
       return false;
     }
     // Isolated pass for the tri programs (shadow-on-world reads it here;
     // the composite pass reads the same index in present()).
-    const debugIdx = Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
+    const debugAcoustics = arcadeFx().debug3d === "acoustics";
+    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
     ren.setDebugView(debugIdx);
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
@@ -384,6 +461,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       this.lastTris = 0;
     }
     const post = fb.gpuPost;
+    const acoustics = fb.gpuAcoustics;
     ren.present?.({
       bloom: post?.bloom ?? 0,
       vignette: !post || fb.customBackdrop ? 0 : post.vignette,
@@ -391,13 +469,31 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       seed: post?.seed ?? 0,
       debug: debugIdx,
       quality: qualIdx,
-    });
+    }, acoustics?.probe, acoustics ? (probe, samples) => {
+      const [x, y, z] = probe.source;
+      const direct = Math.hypot(x - probe.listener[0], y - probe.listener[1], z - probe.listener[2]) / probe.unitsPerMeter;
+      const result = strongestReflection(samples, direct);
+      acoustics.accept(probe, result);
+      if (debugAcoustics) this.acousticDebug = { space: probe.space, samples: samples.slice(), result };
+    } : undefined);
 
     this.ctx.globalAlpha = alpha;
     if (crispK) this.ctx.imageSmoothingEnabled = true;
     this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
     if (crispK) this.ctx.imageSmoothingEnabled = false;
     this.ctx.globalAlpha = 1;
+    if (debugAcoustics && acoustics && cam) {
+      const [x, y, z] = acoustics.probe.listener;
+      const vx = x - cam.ex, vy = y - cam.ey, vz = z - cam.ez;
+      const depth = vx * cam.fx + vy * cam.fy + vz * cam.fz;
+      if (depth > cam.near) {
+        const px = dx + (0.5 + (vx * cam.rx + vy * cam.ry + vz * cam.rz) * cam.focal / (2 * cam.hw * depth)) * dw;
+        const py = dy + (0.5 - (vx * cam.ux + vy * cam.uy + vz * cam.uz) * cam.focal / (2 * cam.hh * depth)) * dh;
+        this.drawAcousticDebug(acoustics.probe, dx, dy, dw, dh, px, py);
+      }
+    } else {
+      this.acousticDebug = null;
+    }
     const glElapsed = performance.now() - glStart;
     this.lastCalls = ren.drawCalls();
     lastGpuMs = ren.gpuMs();

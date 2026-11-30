@@ -25,6 +25,7 @@ import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
+import type { AcousticProbe, AcousticReflection } from "../pixel/acoustics";
 import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
@@ -119,8 +120,7 @@ export type LittleFireEvent =
   | "pickup"
   | "feed"
   | "upgrade"
-  | "attack"
-  | "hit"
+  | `fire-${"blade" | "bow" | "forge" | "magic" | "impact"}${"" | "-cave"}`
   | "kill"
   | "hurt"
   | "wave"
@@ -568,8 +568,12 @@ export class LittleFireSim {
   weapon: WeaponId = "standard";
   armor: ArmorId = "clothes";
   hasForgedWeapon = false;
-  /** Debug collision overlay (Backquote): bridge deck + rail rects, river band, blocker radii. */
-  showColliders = false;
+  private keyboardColliders = false;
+
+  /** Collision inspection follows the day-label freeze on touch. */
+  get showColliders(): boolean {
+    return this.keyboardColliders || (this.inputMode === "touch" && this.frozen);
+  }
   /** Ambient fireside break: zoomed in on hero + penguin + campfire while gameplay pauses safely. */
   cozyMode = false;
   cozyPenguinId: number | null = null;
@@ -1813,16 +1817,68 @@ export class LittleFireSim {
     return this.state === "play" && this.hero.wood > 0 && this.heroFireDist <= FIRE_FEED_RANGE;
   }
 
+  acousticSample?: { probe: AcousticProbe; reflection: AcousticReflection; at: number };
+
+  get weaponReflection(): AcousticReflection | undefined {
+    const sample = this.acousticSample;
+    if (this.state !== "play" || !sample || sample.probe.space !== (this.cave ?? this.hero) || Date.now() - sample.at > 350) return undefined;
+    const [x, y, z] = sample.probe.listener;
+    if (Math.hypot(x - this.hero.x, y - this.hero.y, z - this.hero.z - 11) > 18) return undefined;
+    return sample.reflection;
+  }
+
   /**
-   * Ambient bed levels (slice 26), read by the host each frame: the fire
-   * crackles up close and with fuel, wind follows the day's weather, tension
-   * rises at night and with foes about, and the river murmurs nearby.
+   * Ambient beds follow nearby fires and water, weather and enemy pressure.
+   * Underground, the cave floor and encounter gates soften blocked sources.
    */
   get ambience(): AmbienceLevels {
     if (this.state !== "play") return { wind: 0.25 };
-    if (this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, surf: 0.22 };
-    if (this.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
-    const fire = this.fire.lit ? clamp(1 - this.heroFireDist / 170, 0, 1) * (0.35 + 0.65 * clamp(this.fire.fuel / FIRE_MAX, 0, 1)) : 0;
+    if (!this.cave && this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, surf: 0.22 };
+    if (!this.cave && this.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
+    const proximity = (x: number, y: number, reach: number) =>
+      clamp(1 - Math.hypot(x - this.hero.x, y - this.hero.y) / reach, 0, 1);
+    if (this.cave) {
+      const cave = this.cave;
+      const gateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
+      const audible = (x: number, y: number, range: number) => {
+        const level = proximity(x, y, range);
+        if (level <= 0) return 0;
+        const { x: fromX, y: fromY } = this.hero;
+        const steps = Math.ceil(Math.hypot(x - fromX, y - fromY) / (CAVE_TILE / 3));
+        // Scenery emitters may sit against a wall. Test the space in between.
+        for (let i = 1; i < steps; i++) {
+          const sx = fromX + (x - fromX) * i / steps;
+          const sy = fromY + (y - fromY) * i / steps;
+          if (sy >= gateY || !cave.world.floor.has(caveTileKey(sx, sy))) return level * 0.22;
+        }
+        return level;
+      };
+      let fire = 0;
+      if (cave.style.prop === "brazier") {
+        for (const brazier of nearbyCaveScenery(cave.scenery.decor, this.hero.y, 85)) {
+          fire = Math.max(fire, audible(brazier.x, brazier.y, 85) * 0.5);
+        }
+      }
+      let drips = 0.16;
+      for (const drip of nearbyCaveScenery(cave.scenery.drips, this.hero.y, 95)) {
+        drips = Math.max(drips, audible(drip.x, drip.y, 95) * 0.75);
+      }
+      for (const spring of cave.springs) {
+        drips = Math.max(drips, audible(spring.x, spring.y, 125));
+      }
+      let surf = 0;
+      for (const fall of this.cave.falls) {
+        surf = Math.max(surf, audible(fall.x, fall.y, 150) * 0.8);
+      }
+      return { cave: 0.72, drips, fire, surf };
+    }
+    let fire = this.fire.lit ? proximity(this.fire.x, this.fire.y, 170) * (0.35 + 0.65 * clamp(this.fire.fuel / this.fire.maxFuel, 0, 1)) : 0;
+    for (const npc of this.npcs) {
+      const warmth = npc.level > 0 ? 0.45 + 0.35 * clamp(npc.stackFuel / npc.stackMax, 0, 1) : 0.45;
+      fire = Math.max(fire, proximity(npc.fireX, npc.fireY, 125) * warmth);
+    }
+    if (this.rimNomad) fire = Math.max(fire, proximity(this.rimNomad.fireX, this.rimNomad.fireY, 115) * 0.6);
+    for (const torch of this.torches) fire = Math.max(fire, proximity(torch.x, torch.y, 85) * 0.42);
     const wind = this.weather === "squall" ? 0.9 : this.weather === "breeze" ? 0.55 : this.weather === "snow" ? 0.45 : 0.25;
     const foes = this.enemies.reduce((n, e) => n + (e.hp > 0 && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) < 160 ? 1 : 0), 0);
     const tension = this.phase === "night" ? clamp(0.35 + foes * 0.15, 0, 1) : this.phase === "dusk" ? 0.15 : 0;
@@ -2583,7 +2639,7 @@ export class LittleFireSim {
 
     if (wallAim) {
       wall.hits--;
-      this.events.push("hit");
+      this.events.push(this.cave ? "fire-impact-cave" : "fire-impact");
       this.spawnBurst(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 10, "#c0aa8b", wall.hits ? 6 : 15);
       if (!wall.hits) this.banner("HIDDEN ALCOVE", "#ffd58c");
       return true;
@@ -2604,9 +2660,11 @@ export class LittleFireSim {
     }
 
     const forged = this.weapon === "forge";
+    const sound = this.heroClass === "melee" ? (forged ? "fire-forge" : "fire-blade")
+      : this.heroClass === "magic" ? "fire-magic" : "fire-bow";
+    this.events.push(this.cave ? `${sound}-cave` : sound);
     this.hero.forgedSwing = forged;
     if (this.heroClass === "melee") {
-      this.events.push("attack");
       this.hero.attackCd += weapon.cooldown;
       const cleaveR = range + 4;
       let hitAny = false;
@@ -2641,7 +2699,6 @@ export class LittleFireSim {
       return true;
     }
 
-    this.events.push("attack");
     this.hero.attackCd += weapon.cooldown;
     // Mystic bolts are quickened to land reliably on swooping bats and lunging stalkers.
     const speed = this.heroClass === "range" ? 6.2 : this.heroClass === "magic" ? 5.4 : 4.8;
@@ -2676,7 +2733,7 @@ export class LittleFireSim {
 
   private breakCavePot(pot: { x: number; y: number; healing: number; broken: boolean }): void {
     pot.broken = true;
-    this.events.push("hit");
+    this.events.push(this.cave ? "fire-impact-cave" : "fire-impact");
     this.spawnBurst(pot.x, pot.y, 5, "#c98d64", 11);
     if (pot.healing > 0 && this.hero.hp < this.hero.maxHp) {
       const healed = Math.min(pot.healing, this.hero.maxHp - this.hero.hp);
@@ -2765,7 +2822,7 @@ export class LittleFireSim {
       }
     }
 
-    this.events.push("hit");
+    this.events.push(this.cave ? "fire-impact-cave" : "fire-impact");
     this.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
     // Phase 2 Enrage at <=50% HP
@@ -3288,7 +3345,7 @@ export class LittleFireSim {
   setKey(code: string, isDown: boolean): boolean {
     // Collision overlay toggle works in every state (D strafes, so this lives on Backquote).
     if (isDown && code === "Backquote") {
-      this.showColliders = !this.showColliders;
+      this.keyboardColliders = !this.keyboardColliders;
       this.events.push("log");
       return true;
     }

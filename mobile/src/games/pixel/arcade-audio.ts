@@ -6,8 +6,9 @@
 
 import { requireOptionalNativeModule } from "expo";
 import { File, Paths } from "expo-file-system";
+import { reflectedWeapon, type AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import { AMBIENCE_LAYERS, AmbienceMix, renderAmbienceLoop, type AmbienceLayer, type AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
-import { pcmWav, pitchJitterFor, renderWav, SOUNDS } from "@cairn/shared/arcade/pixel/sound";
+import { pcmWav, pitchJitterFor, renderReflectedWav, renderWav, SOUNDS, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { getMeta, setMeta } from "@/db";
 
 const MUTE_KEY = "arcade_muted";
@@ -19,6 +20,8 @@ type Player = ReturnType<Audio["createAudioPlayer"]>;
 let audio: Audio | null | undefined;
 const players = new Map<string, Player>();
 const lastAt = new Map<string, number>();
+const reflectionPlayers = new Map<string, Player>();
+const MAX_REFLECTION_PLAYERS = 8;
 
 export const isArcadeMuted = (): boolean => getMeta(MUTE_KEY) === "1";
 export const setArcadeMuted = (muted: boolean): void => setMeta(MUTE_KEY, muted ? "1" : "0");
@@ -33,7 +36,45 @@ function load(): Audio | null {
   return audio;
 }
 
-export function playArcadeSound(event: string): void {
+function reflectedPlayer(lib: Audio, event: string, tones: Tone[], reflection: AcousticReflection): Player | undefined {
+  const dry = reflectedWeapon(event);
+  if (!dry) return;
+  // Quantize the clip so small camera changes reuse the same cached WAV.
+  const delayMs = Math.max(16, Math.round(reflection.delayMs / 16) * 16);
+  const gainStep = Math.round(reflection.gain * 40);
+  const pan = Math.round(reflection.pan * 2) / 2;
+  if (gainStep === 0) return;
+
+  const key = `${event}-${delayMs}-${gainStep}-${pan}`;
+  try {
+    let player = reflectionPlayers.get(key);
+    if (player) {
+      player.seekTo(0).catch(() => {});
+      reflectionPlayers.delete(key);
+    } else {
+      const file = new File(Paths.cache, `arcade-reflection-${key}.wav`);
+      if (!file.exists) {
+        file.create({ overwrite: true });
+        file.writeSync(renderReflectedWav(tones, SOUNDS[dry], { delayMs, gain: gainStep / 40, pan }));
+      }
+      player = lib.createAudioPlayer(file.uri);
+    }
+    reflectionPlayers.set(key, player);
+    if (reflectionPlayers.size > MAX_REFLECTION_PLAYERS) {
+      const oldest = reflectionPlayers.keys().next().value;
+      if (oldest !== undefined) {
+        reflectionPlayers.get(oldest)?.remove();
+        reflectionPlayers.delete(oldest);
+      }
+    }
+    return player;
+  } catch {
+    // If a reflected clip can't be loaded, use the existing dry/cave cue.
+    return undefined;
+  }
+}
+
+export function playArcadeSound(event: string, reflection?: AcousticReflection): void {
   const tones = SOUNDS[event];
   if (!tones || isArcadeMuted()) return;
   const now = Date.now();
@@ -42,6 +83,11 @@ export function playArcadeSound(event: string): void {
   const lib = load();
   if (!lib) return;
   try {
+    const echo = reflection && reflectedPlayer(lib, event, tones, reflection);
+    if (echo) {
+      echo.play();
+      return;
+    }
     let player = players.get(event);
     if (!player) {
       const file = new File(Paths.cache, `arcade-${event}.wav`);
@@ -112,6 +158,8 @@ export function updateArcadeAmbience(levels: AmbienceLevels | undefined): void {
 export function releaseArcadeSounds(): void {
   for (const player of players.values()) player.remove();
   players.clear();
+  for (const player of reflectionPlayers.values()) player.remove();
+  reflectionPlayers.clear();
   for (const player of beds.values()) player.remove();
   beds.clear();
   bedVol = {};

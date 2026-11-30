@@ -36,6 +36,8 @@ import type {
   PortSpotUniforms,
   RigUniforms,
 } from "./types";
+import { ACOUSTIC_GRID, type AcousticProbe } from "../../pixel/acoustics";
+import { ACOUSTICS_FS } from "./acoustics";
 import { FULLSCREEN_VS } from "./fullscreen";
 import { ENH_PORT_FS, ENH_PORT_VS } from "./enh-port";
 import { PORT_FS, PORT_VS } from "./parity";
@@ -55,6 +57,22 @@ export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
   const out = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) out.set(raw.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
   return out;
+}
+
+/** Capability used only by browser WebGL2. The native parity harness can omit it. */
+interface AcousticReadbackGL {
+  readonly PIXEL_PACK_BUFFER: GLenum;
+  readonly STREAM_READ: GLenum;
+  readonly SYNC_GPU_COMMANDS_COMPLETE: GLenum;
+  readonly TIMEOUT_EXPIRED: GLenum;
+  readonly WAIT_FAILED: GLenum;
+  bufferData(target: GLenum, bytes: number, usage: GLenum): void;
+  readPixels(x: number, y: number, w: number, h: number, format: GLenum, type: GLenum, offset: number): void;
+  getBufferSubData(target: GLenum, offset: number, output: Uint8Array): void;
+  fenceSync(condition: GLenum, flags: number): object | null;
+  clientWaitSync(sync: object, flags: number, timeout: number): GLenum;
+  deleteSync(sync: object): void;
+  flush(): void;
 }
 
 const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit"] as const;
@@ -406,6 +424,90 @@ export function makePortRenderer(
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     return t;
+  };
+
+  const readback = gl as unknown as AcousticReadbackGL;
+  const acousticBytes = new Uint8Array(ACOUSTIC_GRID * ACOUSTIC_GRID * 4);
+  let acousticGpu: { program: GLProgram; framebuffer: GLFramebuffer; buffer: GLBuffer } | null = null;
+  let acousticPending: { sync: object; probe: AcousticProbe; at: number } | null = null;
+  let acousticUnavailable = typeof readback.fenceSync !== "function" || typeof readback.getBufferSubData !== "function";
+  let acousticNextAt = 0;
+
+  const sampleAcoustics = (probe?: AcousticProbe, accept?: (request: AcousticProbe, samples: Uint8Array) => void) => {
+    if (acousticUnavailable || (!probe && !acousticPending) || !gNormalTex || !sceneDepthTex) return;
+    const now = performance.now();
+    const target = readback.PIXEL_PACK_BUFFER;
+    if (acousticPending && acousticGpu) {
+      const { sync, probe: request, at } = acousticPending;
+      const status = readback.clientWaitSync(sync, 0, 0);
+      if (status === readback.TIMEOUT_EXPIRED) return;
+      acousticPending = null;
+      readback.deleteSync(sync);
+      if (status === readback.WAIT_FAILED) {
+        acousticUnavailable = true;
+        return;
+      }
+      gl.bindBuffer(target, acousticGpu.buffer);
+      readback.getBufferSubData(target, 0, acousticBytes);
+      gl.bindBuffer(target, null);
+      if (probe?.space === request.space && now - at <= 350 && accept) {
+        accept(request, acousticBytes);
+      }
+    }
+    if (!probe || now < acousticNextAt) return;
+    acousticNextAt = now + 120;
+    if (!acousticGpu) {
+      try {
+        const program = gl.createProgram()!;
+        compileInto(program, gl.VERTEX_SHADER, FULLSCREEN_VS, "acoustics vs");
+        compileInto(program, gl.FRAGMENT_SHADER, ACOUSTICS_FS, "acoustics fs");
+        link(program, "acoustics");
+        gl.activeTexture(gl.TEXTURE0);
+        const color = mkTex(ACOUSTIC_GRID, ACOUSTIC_GRID, gl.NEAREST);
+        const framebuffer = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0);
+        const buffer = gl.createBuffer()!;
+        if (!buffer || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("Acoustics framebuffer unavailable");
+        gl.bindBuffer(target, buffer);
+        readback.bufferData(target, acousticBytes.length, readback.STREAM_READ);
+        gl.bindBuffer(target, null);
+        acousticGpu = { program, framebuffer, buffer };
+      } catch {
+        acousticUnavailable = true;
+        return;
+      }
+    }
+    const { program, framebuffer, buffer } = acousticGpu;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, ACOUSTIC_GRID, ACOUSTIC_GRID);
+    gl.useProgram(program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, gNormalTex);
+    gl.uniform1i(u(program, "uNormals"), 0);
+    gl.activeTexture(gl.TEXTURE0 + 1);
+    gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+    gl.uniform1i(u(program, "uDepth"), 1);
+    gl.uniform3f(u(program, "uEye"), ...camU.eye);
+    gl.uniform3f(u(program, "uRight"), ...camU.right);
+    gl.uniform3f(u(program, "uUp"), ...camU.up);
+    gl.uniform3f(u(program, "uForward"), ...camU.fwd);
+    gl.uniform2f(u(program, "uProjection"), camU.hw / camU.focal, camU.hh / camU.focal);
+    gl.uniform2f(u(program, "uClip"), camU.near, camU.far);
+    gl.uniform3f(u(program, "uSource"), ...probe.source);
+    gl.uniform3f(u(program, "uListener"), ...probe.listener);
+    gl.uniform1f(u(program, "uUnitsPerMeter"), probe.unitsPerMeter);
+    drawTriArrays(0, 3);
+    gl.bindBuffer(target, buffer);
+    readback.readPixels(0, 0, ACOUSTIC_GRID, ACOUSTIC_GRID, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(target, null);
+    const sync = readback.fenceSync(readback.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (sync) {
+      acousticPending = { sync, probe, at: now };
+      readback.flush();
+    } else {
+      acousticUnavailable = true;
+    }
   };
 
   const ensureTargets = (w: number, h: number) => {
@@ -1154,7 +1256,7 @@ export function makePortRenderer(
       gl.depthMask(true);
       gl.drawBuffers(SCENE_BUFS);
     },
-    present(post: PortPostUniforms | null): void {
+    present(post: PortPostUniforms | null, acoustics?: AcousticProbe, onAcoustics?: (probe: AcousticProbe, samples: Uint8Array) => void): void {
       if (!enhancedActive || !blurProg || !aoGiProg || !aoGiBlurProg || !volProg || !volBlurProg || !compProg || !sceneTex || !glowTex || !gNormalTex || !blurAFbo || !blurATex || !blurBFbo || !blurBTex || !aoGiFbo || !aoGiTex || !aoGiBlurFbo || !aoGiBlurTex || !volFbo || !volTex || !volBlurFbo || !volBlurTex || !aoGiHistFbo[0] || !aoGiHistFbo[1] || !aoGiHistTex[0] || !aoGiHistTex[1] || !volHistFbo[0] || !volHistFbo[1] || !volHistTex[0] || !volHistTex[1]) {
         endGpuTimer();
         return;
@@ -1170,13 +1272,15 @@ export function makePortRenderer(
       const jitter = (frameIdx * 0.7548776662) % 1;
       frameIdx++;
 
+      sampleAcoustics(acoustics, onAcoustics);
+
       // Unbind sceneFbo before generating sceneTex mipmaps (only needed when SSGI or glossy SSR runs).
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      if (quality >= 1 || debugView === 5 || debugView === 6) {
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-        gl.generateMipmap(gl.TEXTURE_2D);
-      }
+      const useSceneMips = quality >= 1 || debugView === 5 || debugView === 6;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, useSceneMips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+      if (useSceneMips) gl.generateMipmap(gl.TEXTURE_2D);
 
       // Run bloom blur whenever blooming, or for bloom/rays/gi/ssr debug views.
       if (bloomAmt > 0.005 || debugView === 5 || debugView === 6 || debugView === 7 || debugView === 8) {

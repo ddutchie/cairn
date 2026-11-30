@@ -3,6 +3,8 @@
  * attributes, and the PortRenderer surface (implemented in renderer.ts).
  */
 
+import type { AcousticProbe } from "../../pixel/acoustics";
+
 export interface CamUniforms {
   eye: [number, number, number];
   right: [number, number, number];
@@ -98,7 +100,7 @@ export interface PortRenderer {
   /** Draw Z-buffered 3D camera-facing billboards (fireflies, ground fog wisps) into the scene FBO. */
   drawBillboards?(items: readonly PortBillboard[]): void;
   /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */
-  present?(post: PortPostUniforms | null): void;
+  present?(post: PortPostUniforms | null, acoustics?: AcousticProbe, onAcoustics?: (probe: AcousticProbe, samples: Uint8Array) => void): void;
   /** Isolated pipeline pass for the tri programs (shadow-on-world reads it). */
   setDebugView(v: number): void;
   /** Whether the last static/stream draws ran real shadow maps. */

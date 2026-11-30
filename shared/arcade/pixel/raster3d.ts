@@ -6,6 +6,7 @@
  * identically on Desktop Canvas2D and Mobile Skia via `PixelBackend.makeImage`.
  */
 
+import type { AcousticProbe, AcousticReflection } from "./acoustics";
 import type { Model } from "./models";
 import type { Profiler } from "./prof";
 
@@ -641,6 +642,7 @@ export class Framebuffer3D {
    */
   customBackdrop = false;
   /** Captured post-processing settings when `PostFx.apply` skips CPU pixels in `gpuOnly` mode. */
+  gpuAcoustics: { probe: AcousticProbe; accept: (probe: AcousticProbe, reflection: AcousticReflection | undefined) => void } | null = null;
   gpuPost: { bloom: number; vignette: number; grain: number; seed: number } | null = null;
   /** Bloom halo sources captured during a `gpuOnly` frame. */
   gpuBlooms: GpuBloom[] = [];
@@ -820,6 +822,7 @@ export class Framebuffer3D {
       this.recordSky = { topR, topG, topB, horR, horG, horB, horFrac, dither: this.dither };
       this.recordCam = null;
       this.gpuPost = null;
+      this.gpuAcoustics = null;
       this.gpuBlooms.length = 0;
       this.gpuOverlays.length = 0;
       this.gpuBillboards.length = 0;

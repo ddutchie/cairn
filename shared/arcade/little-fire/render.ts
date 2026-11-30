@@ -1,3 +1,4 @@
+import type { AcousticProbe, AcousticReflection } from "../pixel/acoustics";
 import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "./cave-habitats";
 import { nearbyCaveScenery } from "./cave-scenery";
 import { drawCaveRuin, ruinMeshes } from "./cave-ruin-models";
@@ -2245,6 +2246,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.weather.draw(fb, 0.28 + 0.72 * s.daylight, wxLights);
     this.fireflies.draw(fb, cam, this.heightFn, zHero === "hollow" ? 96 : 190, 255, zHero === "hollow" ? 215 : 115);
     prof?.end("fx");
+    this.probeWeaponAcoustics();
     // Blit 3D framebuffer to full canvas (GPU post replaces applyPost on capable backends)
     prof?.begin("post");
     if (this.tryGpuPost()) {
@@ -2834,6 +2836,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     this.drawSlamRings(cam);
     prof?.end("actors");
+    this.probeWeaponAcoustics();
     prof?.begin("post");
     if (this.tryGpuPost()) {
       prof?.end("post");
@@ -3037,6 +3040,29 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * back to the CPU path, which re-blits over the raw frame. The outcome is
    * latched per toggle so a broken backend costs one frame, not every frame.
    */
+  private readonly acceptAcoustics = (probe: AcousticProbe, reflection: AcousticReflection | undefined) => {
+    const previous = this.sim.weaponReflection;
+    const at = Date.now();
+    if (reflection) {
+      const gain = previous ? previous.gain * 0.25 + reflection.gain * 0.75 : reflection.gain;
+      this.sim.acousticSample = { probe, reflection: { ...reflection, gain }, at };
+    } else if (previous && previous.gain > 0.028) {
+      this.sim.acousticSample = { probe, reflection: { ...previous, gain: previous.gain * 0.45 }, at };
+    } else {
+      this.sim.acousticSample = undefined;
+    }
+  };
+
+  private probeWeaponAcoustics(): void {
+    const s = this.sim, fx = arcadeFx();
+    if (s.state !== "play" || (!fx.acoustics && fx.debug3d !== "acoustics")) return;
+    const { x, y, z } = s.hero;
+    this.fb.gpuAcoustics = {
+      probe: { source: [x, y, z + 11], listener: [x, y, z + 11], unitsPerMeter: 10, space: s.cave ?? s.hero },
+      accept: this.acceptAcoustics,
+    };
+  }
+
   private gpuPostFailed = false;
   private tryGpuPost(): boolean {
     if (!this.backend.postProcess || this.gpuPostFailed) return false;

@@ -73,6 +73,16 @@ npm run arcade:sim -- --run 10 all 7
 
 The first command starts each class at dusk with a prepared loadout. The second runs all three classes from day 1 through night 10 across seven deterministic worlds. The bot gathers wood, feeds the fire, travels to Wanderers and rim events, and equips earned gear. At Wanderer camps it chooses between buying a tier and topping up an existing wood stack while keeping wood for the main fire. The report lists paid upgrades and top-ups separately from active tiers and rim boons. It also shows the lowest health and fuel fractions, supplies at nightfall and at the end of the night, and whether the Titan was slain, survived, or vanished at dawn. Continuous results reflect the bot's choices and route through the world.
 
+## Screen-space acoustics in A Little Fire
+
+In the game’s visual effects, turn on **Acoustic reflections** to add a directional echo to bow and blade cues. Choose **Acoustics** under render passes to see sampled surfaces, the selected path and an impulse plot. The yellow marker is the hero, gray points are rejected candidates, and the green line identifies the strongest bounce. Fire a shot with the debug view active to log the path length, delay, gain, pan and confidence to the host console.
+
+```bash
+node scripts/arcade-play/check-acoustics.mjs /tmp/cairn-acoustics.png
+```
+
+The Chromium check prints JSON for the clearing, ruins and two positions inside the cave, and optionally saves a debug screenshot. Its timing is browser draw time on the test machine. Compare frame times with **Acoustic reflections** on and off on the phone to measure the device cost.
+
 ## Benchmark (`npm run arcade:bench`)
 
 ```bash

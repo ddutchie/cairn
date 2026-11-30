@@ -51,6 +51,7 @@ const DEBUG3D: { value: Debug3dView; label: string }[] = [
   { value: "bloom", label: "Bloom" },
   { value: "rays", label: "Rays" },
   { value: "shadow", label: "Shadow" },
+  { value: "acoustics", label: "Acoustics" },
 ];
 
 export function ArcadeFxPopover() {
@@ -60,7 +61,7 @@ export function ArcadeFxPopover() {
     storage.set(FX_KEY, next);
     setFx({ ...next });
   };
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "showFps" | "profHud", hint: string) => (
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "showFps" | "profHud" | "acoustics", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -89,6 +90,7 @@ export function ArcadeFxPopover() {
           </div>
           {row("Bloom", "bloom", "Glow around fires, lamps and crystals")}
           {row("Film grain", "grain", "Faint moving speckle")}
+          {row("Acoustic reflections", "acoustics", "Experimental: echoes from visible surfaces in A Little Fire")}
           {row("Weather", "weather", "Rain, snow and drifting ash")}
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">Crisp 3D</span>

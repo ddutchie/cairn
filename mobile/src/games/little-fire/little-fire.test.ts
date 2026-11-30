@@ -40,6 +40,24 @@ function makeNoopBackend() {
 }
 
 describe("LittleFireSim", () => {
+  it("changes the weapon cue and ambience when entering a cave", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+    sim.startGame("range");
+    sim.trees = [];
+    expect(sim.ambience.fire).toBeGreaterThan(0);
+    expect(sim.performAction(sim.hero.x, sim.hero.y + 20)).toBe(true);
+    expect(sim.events).toContain("fire-bow");
+
+    sim.caveEntrance = { x: sim.hero.x, y: sim.hero.y, z: 0 };
+    expect(sim.enterCave()).toBe(true);
+    expect(sim.ambience.cave).toBeGreaterThan(0);
+    expect(sim.ambience.drips).toBeGreaterThan(0);
+    expect(sim.ambience.wind).toBeUndefined();
+    sim.hero.attackCd = 0;
+    expect(sim.performAction(sim.hero.x, sim.hero.y + 20)).toBe(true);
+    expect(sim.events).toContain("fire-bow-cave");
+  });
+
   it("requires explicit title selection/start, starts with a lit fire, and feeds wood", () => {
     const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
     expect(sim.state).toBe("title");
@@ -476,17 +494,26 @@ describe("LittleFireSim", () => {
     expect(sim.cycleTick).toBeGreaterThan(tick);
   });
 
-  it("taps the phase label to freeze and the cycle bar to jump phase", () => {
-    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
+  it.each(["touch", "pointer"] as const)("freezes and inspects the phase with %s input", (inputMode) => {
+    const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode, projects: DEMO_ARCADE_PROJECTS });
     sim.startGame("magic");
+    expect(sim.showColliders).toBe(false);
     const pr = sim.phaseRect();
     sim.down(pr.x + 2, pr.y + 2);
     expect(sim.frozen).toBe(true);
+    expect(sim.showColliders).toBe(inputMode === "touch");
     const cb = sim.cycleBarRect();
     sim.down(cb.x + 4, cb.y + 2);
     expect(sim.phase).toBe("dusk");
     sim.down(pr.x + 2, pr.y + 2);
     expect(sim.frozen).toBe(false);
+    expect(sim.showColliders).toBe(false);
+    if (inputMode === "pointer") {
+      sim.setKey("Backquote", true);
+      expect(sim.showColliders).toBe(true);
+      sim.setKey("Backquote", true);
+      expect(sim.showColliders).toBe(false);
+    }
   });
 
   it("sends the sun across the sky: high white noon, low amber dusk, dim blue night", () => {
@@ -1098,18 +1125,30 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.startGame("range");
     sim.day = 3;
 
-    // Stalker actively hunts hero from 80 units away and lunges
+    // From 80 units away, the stalker crouches to telegraph its lunge.
     sim.hero.x = 120;
     sim.hero.y = 0;
+    // Keep the hero's automatic shots from knocking the stalker back mid-crouch.
+    sim.hero.attackCd = 60;
     const stalker = sim.spawnWaveEnemy("stalker");
     stalker.x = 40;
     stalker.y = 0;
     stalker.lungeCd = 0;
     sim.step();
+    expect(stalker.lungeTell).toBe(16);
+    expect(stalker.lungeTimer ?? 0).toBe(0);
+    for (let i = 0; i < 15; i++) sim.step();
+    expect(stalker.lungeTell).toBe(1);
+    expect(stalker.lungeTimer ?? 0).toBe(0);
+    expect(stalker.x).toBe(40);
+    expect(stalker.y).toBe(0);
+    sim.step();
+    expect(stalker.lungeTell).toBe(0);
     expect(stalker.lungeTimer).toBeGreaterThan(0);
     expect(stalker.x).toBeGreaterThan(40); // moved east toward hero, not west toward fire
 
     // Brute ignores hero 65 units away and marches straight toward campfire
+    sim.hero.attackCd = 0;
     sim.enemies = [];
     const brute = sim.spawnWaveEnemy("brute");
     brute.x = 60;

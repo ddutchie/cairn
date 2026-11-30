@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useRouter } from "expo-router";
@@ -12,6 +12,7 @@ import { useModalOpenHaptic } from "@/haptics";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
 import { GPU_ARCADE_HTML } from "@/webview-assets/gpu-arcade-assets";
+import type { AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
@@ -64,7 +65,10 @@ export function WebViewArcadeView({
 }
 
 type WebToNativeMsg =
-  | { type: "events"; list: string[] }
+  | { type: "ready" }
+  | { type: "frame"; probe: number }
+  | { type: "events"; list: string[]; reflection?: AcousticReflection }
+  | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
   | { type: "best"; best: number }
   | { type: "over"; over: boolean; cleared?: string[] }
   | { type: "ambience"; ambience?: AmbienceLevels };
@@ -91,15 +95,31 @@ function WebHost({
   const [background, setBackground] = useState(AppState.currentState !== "active");
   const [results, setResults] = useState<ClearedTask[] | null>(null);
   const webRef = useRef<WebView>(null);
+  const [webKey, setWebKey] = useState(0);
+  const terminated = useRef(false);
+  const probe = useRef(0);
+  const wakeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ambience = useRef<AmbienceLevels | undefined>(undefined);
+  const clearWakeTimer = useCallback(() => {
+    clearTimeout(wakeTimer.current);
+    wakeTimer.current = undefined;
+  }, []);
+  const remount = useCallback(() => {
+    clearWakeTimer();
+    ambience.current = undefined;
+    releaseArcadeSounds();
+    setResults(null);
+    setWebKey((key) => key + 1);
+  }, [clearWakeTimer]);
 
   const k = Math.max(1, Math.min(Math.round(height / TARGET_GAME_H), Math.floor(width / MIN_GAME_W)));
   const gw = Math.ceil(width / k);
   const gh = Math.ceil(height / k);
   const hud = useMemo(() => hudFromInsets(safe, k), [safe, k]);
 
-  // Build the initial boot payload once on mount; subsequent size/pause/calm/fx
-  // updates flow through `window.__arcadeCmd(...)` so fold/unfold never resets a run.
-  const [bootScript] = useState(() => {
+  const effectivePaused = paused || background;
+  // Snapshot the latest layout and settings whenever a fresh document boots.
+  const bootScript = useMemo(() => {
     const payload = {
       id,
       width: gw,
@@ -110,15 +130,16 @@ function WebHost({
       hud,
       best: loadBest(bestKey),
       calm: motion.reduced,
+      paused: effectivePaused,
       fx: arcadeFx(),
       data,
     };
     return `window.__arcadeBoot=${JSON.stringify(payload)};true;`;
-  });
+  }, [id, gw, gh, width, height, k, hud, bestKey, motion.reduced, effectivePaused, data]);
 
-  const sendCmd = (cmd: Record<string, unknown>) => {
+  const sendCmd = useCallback((cmd: Record<string, unknown>) => {
     webRef.current?.injectJavaScript(`window.__arcadeCmd&&window.__arcadeCmd(${JSON.stringify(cmd)});true;`);
-  };
+  }, []);
 
   // In-place resize on fold/unfold or inset change.
   const prevSizeKey = useRef(`${gw}x${gh}x${width}x${height}x${Object.values(hud).join(",")}`);
@@ -127,19 +148,24 @@ function WebHost({
     if (key === prevSizeKey.current) return;
     prevSizeKey.current = key;
     sendCmd({ type: "resize", width: gw, height: gh, viewW: width, viewH: height, k, hud });
-  }, [gw, gh, width, height, k, hud]);
+  }, [gw, gh, width, height, k, hud, sendCmd]);
 
   // Pause when the route pause overlay is up OR app is backgrounded.
-  const effectivePaused = paused || background;
   useEffect(() => {
     sendCmd({ type: "pause", paused: effectivePaused });
-    if (effectivePaused) updateArcadeAmbience(undefined);
-  }, [effectivePaused]);
+    if (effectivePaused) {
+      ambience.current = undefined;
+      releaseArcadeSounds();
+      return;
+    }
+    const timer = setInterval(() => updateArcadeAmbience(ambience.current), 60);
+    return () => clearInterval(timer);
+  }, [effectivePaused, sendCmd]);
 
   // Reduced motion sync.
   useEffect(() => {
     sendCmd({ type: "calm", calm: motion.reduced });
-  }, [motion.reduced]);
+  }, [motion.reduced, sendCmd]);
 
   // Live toolbar FX sync (vignette, bloom, grain, weather, showFps).
   useEffect(() => {
@@ -153,19 +179,39 @@ function WebHost({
       }
     }, 350);
     return () => clearInterval(timer);
-  }, []);
+  }, [sendCmd]);
 
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (s) => setBackground(s !== "active"));
-    return () => sub.remove();
-  }, []);
-
-  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      const active = state === "active";
+      setBackground(!active);
+      clearWakeTimer();
+      if (!active) {
+        sendCmd({ type: "pause", paused: true });
+        return;
+      }
+      if (terminated.current) {
+        terminated.current = false;
+        remount();
+        return;
+      }
+      const request = ++probe.current;
+      sendCmd({ type: "wake", probe: request });
+      wakeTimer.current = setTimeout(remount, 4000);
+    });
     return () => {
-      updateArcadeAmbience(undefined);
-      releaseArcadeSounds();
+      sub.remove();
+      clearWakeTimer();
     };
-  }, []);
+  }, [clearWakeTimer, remount, sendCmd]);
+
+  const handleTerminate = () => {
+    clearWakeTimer();
+    if (AppState.currentState === "active") remount();
+    else terminated.current = true;
+  };
+
+  useEffect(() => () => releaseArcadeSounds(), []);
 
   const emitRef = useRef(onEvent);
   useEffect(() => {
@@ -179,10 +225,20 @@ function WebHost({
     } catch {
       return;
     }
-    if (msg.type === "events") {
+    if (msg.type === "ready") {
+      sendCmd({ type: "resize", width: gw, height: gh, viewW: width, viewH: height, k, hud });
+      sendCmd({ type: "pause", paused: effectivePaused });
+      sendCmd({ type: "calm", calm: motion.reduced });
+      sendCmd({ type: "fx", fx: arcadeFx() });
+      if (wakeTimer.current !== undefined) sendCmd({ type: "wake", probe: probe.current });
+    } else if (msg.type === "frame") {
+      if (msg.probe === probe.current) clearWakeTimer();
+    } else if (msg.type === "acoustics") {
+      console.debug("Arcade acoustics", msg);
+    } else if (msg.type === "events") {
       for (const e of msg.list) {
         emitRef.current(e);
-        playArcadeSound(e);
+        if (!effectivePaused) playArcadeSound(e, msg.reflection);
       }
     } else if (msg.type === "best") {
       if (Number.isFinite(msg.best) && msg.best > loadBest(bestKey)) {
@@ -197,18 +253,21 @@ function WebHost({
       }
       setResults(found.length ? found : null);
     } else if (msg.type === "ambience") {
-      updateArcadeAmbience(effectivePaused ? undefined : msg.ambience);
+      ambience.current = effectivePaused ? undefined : msg.ambience;
     }
   };
 
   return (
     <View style={StyleSheet.absoluteFill}>
       <WebView
+        key={webKey}
         ref={webRef}
         originWhitelist={["*"]}
         source={{ html: GPU_ARCADE_HTML }}
         injectedJavaScriptBeforeContentLoaded={bootScript}
         onMessage={handleMessage}
+        onContentProcessDidTerminate={handleTerminate}
+        onRenderProcessGone={handleTerminate}
         style={styles.webview}
         scrollEnabled={false}
         bounces={false}

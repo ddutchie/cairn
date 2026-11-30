@@ -26,14 +26,16 @@ export interface ArcadeFx {
   profHud: boolean;
   /** Isolated GPU pipeline pass shown instead of the final composite (debug). */
   debug3d: Debug3dView;
+  /** Experimental early reflections from the G-buffer. */
+  acoustics: boolean;
 }
 
 /** GPU composite debug views: final image plus G-buffer and screen-space passes. */
-export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow"] as const;
+export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics"] as const;
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", showFps: false, debug3d: "off", profHud: false };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", showFps: false, debug3d: "off", profHud: false, acoustics: false };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -66,6 +68,7 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
     crisp: o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : DEFAULT_ARCADE_FX.crisp,
     quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : DEFAULT_ARCADE_FX.quality,
     showFps: typeof o.showFps === "boolean" ? o.showFps : DEFAULT_ARCADE_FX.showFps,
+    acoustics: o.acoustics === true,
     profHud: typeof o.profHud === "boolean" ? o.profHud : DEFAULT_ARCADE_FX.profHud,
     debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : DEFAULT_ARCADE_FX.debug3d,
   };
