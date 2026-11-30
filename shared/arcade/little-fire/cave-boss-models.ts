@@ -148,7 +148,7 @@ const BLUEPRINTS: Record<Profile["move"], BossBlueprint> = {
     shoulder: { x: 5.5, z: 12 },
     sample(x, y, z, variant) {
       const dx = x - 9, dy = y - 7;
-      const adx = Math.abs(dx), ady = Math.abs(dy);
+      const adx = Math.abs(dx);
 
       // Braced charger legs (parts 1, 2)
       if (z < 5) {
