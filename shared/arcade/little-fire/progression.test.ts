@@ -391,8 +391,9 @@ describe("Cavern expedition", () => {
     sim.hero.hp = 1;
     sim.hero.wood = 8;
     sim.hero.attackCd = 100;
-    Object.assign(sim.enemies[0], { x: sim.hero.x + 4, y: sim.hero.y });
-    sim.step();
+    Object.assign(sim.enemies[0], { x: sim.hero.x + 4, y: sim.hero.y, dormant: 0 });
+    // Blows wind up before they land.
+    for (let tick = 0; tick < 40 && sim.cave; tick++) sim.step();
     expect(sim.state).toBe("play");
     expect(sim.cave).toBeNull();
     expect(sim.hero.x).toBe(mouth.x);

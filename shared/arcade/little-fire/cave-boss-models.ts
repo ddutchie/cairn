@@ -4,7 +4,7 @@ import { buildRig, HUMANOID_PARTS, QUAD_PARTS } from "../pixel/rig";
 import type { caveBossFor } from "./cave-boss";
 
 type Profile = ReturnType<typeof caveBossFor>;
-type Material = "body" | "trim" | "core" | "shadow";
+type Material = "body" | "trim" | "core" | "shadow" | "vein";
 type Volume = {
   part: number;
   material: Material;
@@ -85,46 +85,77 @@ const silhouettes: Record<Profile["move"], Volume[]> = {
   ],
 };
 
+/** Push a colour away from grey, so a boss's accents burn as hot as the overworld foes' magma. */
+function saturate(hex: string, amount: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const c = [n >> 16, (n >> 8) & 255, n & 255];
+  const grey = (c[0] + c[1] + c[2]) / 3;
+  return "#" + c.map(v => Math.round(Math.min(255, Math.max(0, grey + (v - grey) * amount))).toString(16).padStart(2, "0")).join("");
+}
+
+/** Silhouettes are authored on a fine 31×25×29 grid and sampled onto a coarser one at this ratio. */
+const SAMPLE = 0.74;
+/** The cinder titan's voxel size, so a boss is built from the same blocks as the foes above ground. */
+const VOXEL_SCALE = 1.85;
+
 export function buildCaveBossRig(boss: Profile) {
   const volumes = silhouettes[boss.move];
-  const w = 31, d = 25, h = 29;
+  const w = Math.round(31 * SAMPLE), d = Math.round(25 * SAMPLE), h = Math.round(29 * SAMPLE);
+  // The overworld foes' grammar: dithered near-black hide, plates a step
+  // lighter, and the boss's colour reserved for what glows: a hot band
+  // across the chest and a white-hot core.
+  const hot = saturate(boss.color, 1.9);
+  const hide = [lerpHex("#2d1924", hot, 0.12), lerpHex("#1f1119", hot, 0.08)];
   const material: Record<Material, string> = {
-    body: lerpHex("#1c1723", boss.color, 0.13),
-    trim: lerpHex("#35232d", boss.color, 0.38),
-    core: lerpHex(boss.color, "#ffffff", 0.66),
-    shadow: lerpHex("#100f19", boss.color, 0.08),
+    body: hide[0],
+    trim: lerpHex("#3a222e", hot, 0.3),
+    core: lerpHex(hot, "#fff2d0", 0.6),
+    shadow: lerpHex("#1c121a", hot, 0.05),
+    vein: hot,
   };
   const voxels: (Volume | undefined)[] = Array(w * d * h);
   const index = (x: number, y: number, z: number) => (z * d + y) * w + x;
+  // Half a coarse voxel in fine units, so one-voxel details (eyes, cores) are never skipped.
+  const pad = 0.5 / SAMPLE - 0.05;
   for (let z = 0; z < h; z++) {
     for (let y = 0; y < d; y++) {
       for (let x = 0; x < w; x++) {
-        const dx = x - 15, dy = y - 12;
+        const dx = (x + 0.5) / SAMPLE - 0.5 - 15, dy = (y + 0.5) / SAMPLE - 0.5 - 12, fz = (z + 0.5) / SAMPLE - 0.5;
         for (const v of volumes) {
           const [cx, cy, cz] = v.center, [rx, ry, rz] = v.radius;
-          const ax = Math.abs(dx - cx), ay = Math.abs(dy - cy), az = Math.abs(z - cz);
-          if (ax > rx || ay > ry || az > rz) continue;
-          // Clip the outer corners in stepped planes, matching the blocky
-          // silhouettes of the hero and ordinary enemies.
-          if (v.rounded && (ax / rx + ay / ry + az / rz > 2.35)) continue;
+          const ax = Math.abs(dx - cx), ay = Math.abs(dy - cy), az = Math.abs(fz - cz);
+          if (ax > rx + pad || ay > ry + pad || az > rz + pad) continue;
+          // Clip the outer corners in stepped planes, like the titan's chamfers.
+          if (v.rounded && (ax / (rx + pad) + ay / (ry + pad) + az / (rz + pad) > 2.35)) continue;
           voxels[index(x, y, z)] = v;
         }
       }
     }
   }
+  const open = (x: number, y: number, z: number) =>
+    x < 0 || y < 0 || z < 0 || x >= w || y >= d || z >= h || !voxels[index(x, y, z)];
+  const band = Math.floor(9.5 * SAMPLE);
   const model = makeModel(w, d, h, (x, y, z) => {
     const voxel = voxels[index(x, y, z)];
-    return voxel ? material[voxel.material] : null;
-  });
-  const scale = boss.move === "ring" ? 1.65 : 1.38;
+    if (!voxel) return null;
+    if (voxel.material === "body") {
+      // A magma band across the chest where the hide shows, as on the titan and the brute.
+      const side = open(x - 1, y, z) || open(x + 1, y, z) || open(x, y - 1, z) || open(x, y + 1, z);
+      if (z === band && side) return material.vein;
+      return hide[(x + y + z) % 2];
+    }
+    return material[voxel.material];
+  }, { emissive: new Set([material.core, material.vein]) });
+  const scale = VOXEL_SCALE * (boss.move === "ring" ? 1.2 : 1);
+  const fine = scale * SAMPLE;
   // Attach arms at the torso seam, independent of fist, armor or staff bounds.
   const shoulder = boss.move === "mark" ? { x: 5, z: 17 } :
     boss.move === "cross" ? { x: 10, z: 16 } : { x: 7.5, z: 15.5 };
   const parts = boss.move === "ring" ? QUAD_PARTS : HUMANOID_PARTS.map((part, i) =>
     i === 4 || i === 5
-      ? { ...part, pivot: [(i === 4 ? -1 : 1) * shoulder.x * scale, 0, shoulder.z * scale] as [number, number, number] }
+      ? { ...part, pivot: [(i === 4 ? -1 : 1) * shoulder.x * fine, 0, shoulder.z * fine] as [number, number, number] }
       : part);
 
   return buildRig(model, parts, (x, y, z) => x < 0 || x >= w || y < 0 || y >= d ? -1 :
-    voxels[index(x, y, z)]?.part ?? -1, scale, true, true);
+    voxels[index(x, y, z)]?.part ?? -1, scale, true, true, { [material.core]: 1, [material.vein]: 0.6 });
 }

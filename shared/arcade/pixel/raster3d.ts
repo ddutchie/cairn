@@ -20,6 +20,8 @@ export interface Tri3D {
   bx: number; by: number; bz: number;
   cx: number; cy: number; cz: number;
   r: number; g: number; b: number;
+  /** Emissive strength (0..1) for glowing voxels such as eyes and cores; rigs only. */
+  emit?: number;
 }
 
 export interface RigPointLight {

@@ -264,124 +264,240 @@ export function npcModel(role: NpcRole, accent: string): Model {
   return m;
 }
 
-/** Enemy kinds: shadow imp (fast), stalker (hunter wolf), dusk bat (flying swooper), task brute (siege tank), cinder titan (boss). */
-export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat";
+/**
+ * Enemy kinds: shadow imp (fast flanker), stalker (hunter wolf), dusk bat
+ * (flying swooper), task brute (siege tank), cinder titan (boss), ember
+ * spitter (lobs fire from range), cave crawler (climbs cliffs; caverns only)
+ * and hollow shaman (wards the foes around it).
+ */
+export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat" | "spitter" | "crawler" | "shaman";
 
-const foeCache = new Map<FoeKind, Model>();
+type Voxel = (x: number, y: number, z: number) => string | null;
 
-export function foeModel(kind: FoeKind): Model {
-  const hit = foeCache.get(kind);
+/**
+ * Each foe owns one glow colour family so a kind reads at night by its light
+ * alone: ember imps, cyan stalkers, magma brutes, pale-edged violet bats,
+ * green-throated spitters, mint crawlers, violet shamans. Colour → emissive.
+ */
+const FOE_GLOW: Record<FoeKind, Record<string, number>> = {
+  imp: { "#ffd36b": 1, "#ff8a3d": 0.55, "#ffb347": 0.8 },
+  stalker: { "#7cf5e6": 1, "#3fd1c4": 0.4 },
+  brute: { "#ff7242": 0.55, "#ffb347": 1 },
+  titan: { "#fff2a0": 1, "#ffb347": 0.75, "#ff7242": 0.5, "#ff5a2a": 0.45 },
+  bat: { "#ff4d9e": 1, "#b49ad8": 0.3 },
+  spitter: { "#d6ff6b": 1, "#ffd36b": 1, "#ff9a3d": 0.7 },
+  crawler: { "#7dffb0": 1, "#4fd88a": 0.5 },
+  shaman: { "#c9a6ff": 1, "#ffcf6b": 1, "#8e6bd1": 0.45 },
+};
+
+const FOE_SIZE: Record<FoeKind, [number, number, number]> = {
+  imp: [9, 9, 12], stalker: [9, 16, 11], brute: [13, 13, 16], titan: [15, 15, 20], bat: [13, 9, 9],
+  spitter: [11, 11, 12], crawler: [13, 14, 7], shaman: [9, 9, 16],
+};
+
+const FOE_VOXELS: Record<FoeKind, Voxel> = {
+  // Dusk bat, facing −Y: compact violet body, wide scalloped wings with a pale
+  // leading edge so the wingspan reads against dark ground, magenta eyes.
+  bat: (x, y, z) => {
+    const dx = Math.abs(x - 6);
+    if (dx <= 1) {
+      if (z >= 2 && z <= 6 && y >= 2 && y <= 6) {
+        if (y === 2 && z === 5 && dx === 1) return "#ff4d9e";
+        if (y === 2 && z === 4 && dx === 0) return "#1c1328";
+        return (x + y + z) % 2 ? "#2c1e3e" : "#1e142c";
+      }
+      if (z === 7 && y === 3 && dx === 1) return "#4a2c63";
+      return null;
+    }
+    if (dx >= 2 && dx <= 6 && y >= 3 && y <= 6) {
+      const topZ = dx <= 4 ? 6 : 5;
+      const botZ = dx === 2 ? 3 : dx === 3 ? 2 : dx === 4 ? 3 : dx === 5 ? 2 : 3;
+      if (z >= botZ && z <= topZ) {
+        if (y === 3 && z === topZ) return "#b49ad8";
+        if (y === 6 && z === botZ) return null;
+        return (x + z) % 2 ? "#28193b" : "#3a2352";
+      }
+    }
+    return null;
+  },
+  // Shadow imp: a hovering ember-bellied wisp with a flame crest and hot eyes.
+  imp: (x, y, z) => {
+    const dx = Math.abs(x - 4), dy = Math.abs(y - 4);
+    if (z < 2) return dx === 1 && dy <= 1 ? "#1a1228" : null;
+    if (z < 7) {
+      if (dx + dy > 3) return null;
+      if (y <= 2 && dx <= 1 && z >= 3 && z <= 5) return "#ff8a3d";
+      return z % 2 ? "#2d1f44" : "#3f2b5e";
+    }
+    if (z < 10) {
+      if (dx > 2 || dy > 2) return null;
+      if ((z === 8 || z === 9) && y === 2 && dx === 1) return "#ffd36b";
+      return "#241838";
+    }
+    if (z === 10 && dx === 2 && dy === 0) return "#ff5a2a";
+    if (dx === 0 && dy <= 1 && z <= 11) return z === 11 ? "#ffb347" : "#ff8a3d";
+    return null;
+  },
+  // Forest stalker: a lean shadow wolf with cyan eyes and a glowing spine.
+  stalker: (x, y, z) => {
+    const dx = Math.abs(x - 4);
+    if (z < 4) return (x === 2 || x === 6) && (y === 4 || y === 11) ? "#16202a" : null;
+    if (z < 8 && y >= 3 && y <= 12) {
+      if (dx > 2 || (z === 7 && dx > 1)) return null;
+      if (z === 7 && dx === 0 && y >= 4 && y <= 11 && y % 2 === 0) return "#3fd1c4";
+      return z === 7 ? "#2f4659" : (x + y + z) % 2 ? "#263849" : "#1b2836";
+    }
+    if (y <= 3 && z >= 5 && z <= 8) {
+      if (dx > 1 || (y === 0 && z > 6)) return null;
+      if (z === 7 && y === 1 && dx === 1) return "#7cf5e6";
+      return "#2f4659";
+    }
+    if ((z === 9 || z === 10) && y === 2 && dx === 1) return z === 10 ? "#6a93ad" : "#527994";
+    if (x >= 3 && x <= 5 && y >= 13 && y <= 15 && z === 6 + (y - 13) && (x === 4 || y === 14)) return "#263849";
+    return null;
+  },
+  // Cinder titan boss: obsidian armour over a magma core, club fists.
+  titan: (x, y, z) => {
+    const dx = Math.abs(x - 7), dy = Math.abs(y - 7);
+    if (z < 4) return dx >= 1 && dx <= 3 && dy <= 2 ? (z < 2 ? "#1c121a" : "#2c1a26") : null;
+    if (z < 14) {
+      if (dx >= 5 && dx <= 6 && dy <= 2 && z >= 5 && z <= 13) return z >= 12 || z <= 7 ? "#ff7242" : "#3a222e";
+      if (dx <= 4 && dy <= 3 && !(dx === 4 && dy === 3)) {
+        if (y <= 4 && dx <= 1 && z >= 6 && z <= 11) {
+          return z >= 8 && z <= 9 && dx === 0 ? "#fff2a0" : z >= 7 && z <= 10 ? "#ffb347" : "#ff5a2a";
+        }
+        if (z === 12 && dx >= 3) return "#ff7242";
+        return (x + y + z) % 2 ? "#2d1924" : "#1f1119";
+      }
+      return null;
+    }
+    if (z < 18) {
+      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
+      if (z === 15 && y === 5 && dx === 1) return "#fff2a0";
+      return z === 17 ? "#3a1d2b" : "#24131c";
+    }
+    return z <= 19 && dx === 3 && dy <= 1 ? (z === 19 ? "#ffb347" : "#ff5a2a") : null;
+  },
+  // Task brute: a broad siege tank with a magma band, raised shoulder plates
+  // that square off its silhouette, and horns.
+  brute: (x, y, z) => {
+    const dx = Math.abs(x - 6), dy = Math.abs(y - 6);
+    if (z < 3) return dx >= 1 && dx <= 3 && dy <= 2 ? "#22161c" : null;
+    if (z < 11) {
+      if (z >= 9 && dx >= 4 && dx <= 5 && dy <= 2) return z === 10 ? "#7a4450" : "#5e333e";
+      if (dx > 4 || dy > 3 || (dx === 4 && dy === 3)) return null;
+      if (z === 7 || z === 8) return dx === 4 || (y === 3 && dx <= 1) ? "#ff7242" : "#592832";
+      return (x + y + z) % 2 ? "#3d1e28" : "#2b141d";
+    }
+    if (z < 15) {
+      if (dx > 2 || dy > 2) return null;
+      if (z === 12 && y === 4 && dx === 1) return "#ffb347";
+      return "#4f2532";
+    }
+    return z === 15 && dx === 2 && dy <= 1 ? "#ff7242" : null;
+  },
+  // Ember spitter: a squat olive toad with a glowing throat sac and eye stalks.
+  spitter: (x, y, z) => {
+    const dx = Math.abs(x - 5), dy = Math.abs(y - 5);
+    if (z < 2) return (x === 3 || x === 7) && dy <= 1 ? "#1f1a14" : null;
+    if (z < 8) {
+      if (dx * dx + dy * dy > 16 || (z === 7 && dx * dx + dy * dy > 9)) return null;
+      if (y <= 2 && dx <= 2 && z >= 3 && z <= 6) return dx <= 1 && z >= 4 && z <= 5 ? "#ffd36b" : "#ff9a3d";
+      if (z === 7 && (x + y) % 3 === 0) return "#4d4a2a";
+      return (x + y + z) % 2 ? "#3b3a22" : "#2c2b18";
+    }
+    if (z < 10) {
+      if (dx > 3 || dy > 2) return null;
+      if (z === 8 && y === 3 && dx <= 1) return "#ff9a3d";
+      return "#3b3a22";
+    }
+    if (dx === 2 && y === 4) return z === 11 ? "#d6ff6b" : z === 10 ? "#4d4a2a" : null;
+    return null;
+  },
+  // Cave crawler: a low pale-chitin crawler on splayed legs, mint eyes and
+  // glowing spots along its back; it climbs walls the others can't.
+  crawler: (x, y, z) => {
+    const dx = Math.abs(x - 6);
+    const legRow = y === 3 || y === 4 || y === 7 || y === 10 || y === 11;
+    if (z < 3 && legRow && dx >= 4) return z === 6 - dx || (dx === 6 && z === 0) ? "#2a2f2a" : null;
+    if (z >= 2 && z <= 5 && y >= 3 && y <= 11 && dx <= 3) {
+      if (z === 5 && dx >= 3) return null;
+      if (z === 5 && dx === 0 && y % 2 === 1 && y >= 5 && y <= 9) return "#4fd88a";
+      return z === 5 ? (y % 2 ? "#e0dccb" : "#cfc9b4") : (x + y + z) % 2 ? "#a9a38f" : "#958f7b";
+    }
+    if (y <= 2 && z >= 2 && z <= 4 && dx <= 2) {
+      if (z === 4 && y === 0 && dx >= 1) return "#7dffb0";
+      if (z === 2 && y === 0 && dx === 2) return "#e0dccb";
+      return "#8f8a78";
+    }
+    if (y >= 12 && y <= 13 && dx <= 1 && z >= 3 && z <= 4) return "#a9a38f";
+    if (y === 13 && dx === 0 && z === 5) return "#7dffb0";
+    return null;
+  },
+  // Hollow shaman: a hooded robe with a violet rune and a lantern staff.
+  shaman: (x, y, z) => {
+    const dx = Math.abs(x - 4), dy = Math.abs(y - 4);
+    if (x === 8 && y === 3) {
+      if (z >= 2 && z <= 13) return "#5a4632";
+      if (z === 14 || z === 15) return "#ffcf6b";
+      return null;
+    }
+    if (dx === 3 && dy <= 1 && z >= 5 && z <= 8) return "#2a2036";
+    if (z < 10) {
+      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
+      if (z < 3) return "#2a2036";
+      if (z === 3) return "#8e6bd1";
+      if (y === 2 && dx === 0 && z >= 5 && z <= 7) return "#c9a6ff";
+      return (x + z) % 2 ? "#3a2c4c" : "#33264a";
+    }
+    if (z < 14) {
+      if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
+      if (y === 2 && dx <= 1 && z >= 11 && z <= 12) return z === 12 && dx === 1 ? "#c9a6ff" : "#120c1a";
+      return "#3a2c4c";
+    }
+    return z === 14 && dx === 0 && dy <= 1 ? "#3a2c4c" : null;
+  },
+};
+
+/** Glowing colours (with emissive strength) for a foe's rig; the cave variant's crystal tints included. */
+export function foeGlow(kind: FoeKind, cave = false): Record<string, number> {
+  const glow = FOE_GLOW[kind];
+  if (!cave) return glow;
+  const out: Record<string, number> = {};
+  // Softer than the surface glow: the cave is dark enough that full strength blooms to white.
+  for (const [hex, emit] of Object.entries(glow)) out[caveTint(hex, true)] = emit * 0.7;
+  return out;
+}
+
+/**
+ * The cavern breed: hide bleached toward pale stone and every glow turned to
+ * crystal cyan, so a foe met underground reads as something that grew there.
+ */
+function caveTint(hex: string, glowing: boolean): string {
+  if (glowing) {
+    const n = parseInt(hex.slice(1), 16);
+    const bright = Math.max(n >> 16, (n >> 8) & 255, n & 255) / 255;
+    return lerpHex("#2b86b0", "#7fe9ff", bright * bright);
+  }
+  return lerpHex(hex, "#9aa3b0", 0.42);
+}
+
+const foeCache = new Map<string, Model>();
+
+export function foeModel(kind: FoeKind, cave = false): Model {
+  const key = cave ? `${kind}:cave` : kind;
+  const hit = foeCache.get(key);
   if (hit) return hit;
-
-  const m =
-    kind === "bat"
-      ? // Dusk bat (13x9x9), facing -Y: compact violet-charcoal body with wide scalloped wings & magenta eyes
-        makeModel(13, 9, 9, (x, y, z) => {
-          const dx = Math.abs(x - 6);
-          // Central body + pointed ears (x 5..7)
-          if (dx <= 1) {
-            if (z >= 2 && z <= 6 && y >= 2 && y <= 6) {
-              if (y === 2 && z === 5 && dx === 1) return "#ff4d9e"; // glowing eyes
-              if (y === 2 && z === 4 && dx === 0) return "#1c1328"; // snout
-              return (x + y + z) % 2 ? "#2c1e3e" : "#1e142c";
-            }
-            if (z === 7 && y === 3 && dx === 1) return "#4a2c63"; // pointed ears
-            return null;
-          }
-          // Wide bat wings (x 0..4 and x 8..12)
-          if (dx >= 2 && dx <= 6 && y >= 3 && y <= 6) {
-            const topZ = dx <= 4 ? 6 : 5;
-            const botZ = dx === 2 ? 3 : dx === 3 ? 2 : dx === 4 ? 3 : dx === 5 ? 2 : 3;
-            if (z >= botZ && z <= topZ) {
-              // Leading bone edge along y=3, z=topZ
-              if (y === 3 && z === topZ) return "#4a3066";
-              if (y === 6 && z === botZ) return null; // scalloped trailing edge
-              return (x + z) % 2 ? "#28193b" : "#3a2352";
-            }
-          }
-          return null;
-        })
-      : kind === "imp"
-      ? makeModel(9, 9, 11, (x, y, z) => {
-          const dx = Math.abs(x - 4), dy = Math.abs(y - 4);
-          if (z < 2) return dx === 1 && dy <= 1 ? "#1a1228" : null;
-          if (z < 7) return dx + dy <= 3 ? (z % 2 ? "#2d1f44" : "#3f2b5e") : null;
-          if (z < 10) {
-            if (dx > 2 || dy > 2) return null;
-            // Big hot-pink gaze: two voxels tall so it reads at night distance.
-            if ((z === 8 || z === 9) && y === 2 && dx === 1) return "#ff6b8a";
-            return "#241838";
-          }
-          // Horns
-          return z === 10 && dx === 2 && dy === 0 ? "#ff4d6d" : null;
-        })
-      : kind === "stalker"
-        ? // Forest stalker: a lean four-legged shadow wolf (slice 25), facing −Y.
-          makeModel(9, 16, 11, (x, y, z) => {
-            const dx = Math.abs(x - 4);
-            // Legs: front pair at y 4, back pair at y 11, x 2 and 6.
-            if (z < 4) return (x === 2 || x === 6) && (y === 4 || y === 11) ? "#16202a" : null;
-            // Body: z 4..7 from the shoulders (y 3) to the haunch (y 12), a raised ridge.
-            if (z < 8 && y >= 3 && y <= 12) {
-              if (dx > 2 || (z === 7 && dx > 1)) return null;
-              return z === 7 ? "#2f4659" : (x + y + z) % 2 ? "#263849" : "#1b2836";
-            }
-            // Head: muzzle forward (y 0..3), eyes in the brow.
-            if (y <= 3 && z >= 5 && z <= 8) {
-              if (dx > 1 || (y === 0 && z > 6)) return null;
-              if (z === 7 && y === 1 && dx === 1) return "#7cf5e6";
-              return "#2f4659";
-            }
-            if (z === 9 && y === 2 && dx === 1) return "#527994"; // ears
-            // Tail: up and back from the haunch.
-            if (x === 4 && y >= 13 && y <= 15 && z === 6 + (y - 13)) return "#263849";
-            return null;
-          })
-        : kind === "titan"
-          ? // Cinder Titan boss (15x15x20), facing −Y with glowing magma chest & heavy slam fists
-            makeModel(15, 15, 20, (x, y, z) => {
-              const dx = Math.abs(x - 7), dy = Math.abs(y - 7);
-              // Broad basalt legs
-              if (z < 4) return dx >= 1 && dx <= 3 && dy <= 2 ? (z < 2 ? "#1c121a" : "#2c1a26") : null;
-              // Armored obsidian torso + magma core fissure + heavy club-fists on sides
-              if (z < 14) {
-                if (dx >= 5 && dx <= 6 && dy <= 2 && z >= 5 && z <= 13) {
-                  return z >= 12 || z <= 7 ? "#ff7242" : "#3a222e";
-                }
-                if (dx <= 4 && dy <= 3 && !(dx === 4 && dy === 3)) {
-                  if (y <= 4 && dx <= 1 && z >= 6 && z <= 11) {
-                    return z >= 8 && z <= 9 && dx === 0 ? "#fff2a0" : z >= 7 && z <= 10 ? "#ffb347" : "#ff5a2a";
-                  }
-                  if (z === 12 && dx >= 3) return "#ff7242";
-                  return (x + y + z) % 2 ? "#2d1924" : "#1f1119";
-                }
-                return null;
-              }
-              // Horned obsidian helm + blazing amber eyes
-              if (z < 18) {
-                if (dx > 2 || dy > 2 || (dx === 2 && dy === 2)) return null;
-                if (z === 15 && y === 5 && dx === 1) return "#fff2a0";
-                return z === 17 ? "#3a1d2b" : "#24131c";
-              }
-              return z <= 19 && dx === 3 && dy <= 1 ? (z === 19 ? "#ffb347" : "#ff5a2a") : null;
-            })
-          : makeModel(13, 13, 16, (x, y, z) => {
-            const dx = Math.abs(x - 6), dy = Math.abs(y - 6);
-            if (z < 3) return dx >= 1 && dx <= 3 && dy <= 2 ? "#22161c" : null;
-            if (z < 11) {
-              if (dx > 4 || dy > 3 || (dx === 4 && dy === 3)) return null;
-              if (z === 7 || z === 8) return dx === 4 ? "#ff7242" : "#592832";
-              return (x + y + z) % 2 ? "#3d1e28" : "#2b141d";
-            }
-            if (z < 15) {
-              if (dx > 2 || dy > 2) return null;
-              if (z === 12 && y === 4 && dx === 1) return "#ffb347";
-              return "#4f2532";
-            }
-            return z === 15 && dx === 2 && dy <= 1 ? "#ff7242" : null;
-          });
-
-  foeCache.set(kind, m);
+  const [w, d, h] = FOE_SIZE[kind];
+  const voxel = FOE_VOXELS[kind];
+  const glow = FOE_GLOW[kind];
+  const m = makeModel(w, d, h, cave
+    ? (x, y, z) => {
+      const c = voxel(x, y, z);
+      return c && caveTint(c, c in glow);
+    }
+    : voxel, { emissive: new Set(Object.keys(foeGlow(kind, cave))) });
+  foeCache.set(key, m);
   return m;
 }
 

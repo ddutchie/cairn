@@ -3,7 +3,8 @@ import { nearbyCaveScenery } from "./cave-scenery";
 import { drawCaveRuin, ruinMeshes } from "./cave-ruin-models";
 import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
-import { drawCaveBoss, drawCaveTelegraph } from "./cave-boss-visual";
+import type { CaveBossAttack } from "./cave-boss";
+import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
 import { CAVE_TILE, caveTileKey } from "./cave";
 import { CAVE_CHUNK, CaveChunkCache } from "./cave-chunks";
@@ -48,7 +49,6 @@ import {
   buildBridgeMesh,
   buildFirePitMesh,
   buildTentMesh,
-  foeModel,
   getForestMeshes,
   getMountainRanges,
   HERO_SPECS,
@@ -57,7 +57,7 @@ import {
   type FoeKind,
   type HeroClass,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, STRIKE_REACH, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WARD_EVERY, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -78,6 +78,17 @@ const DEATH_STYLE: Record<FoeKind, ShatterStyle> = {
   stalker: { spread: 1.2, up: 1.3, life: 0.9 },
   bat: { spread: 1.5, up: 1.4, life: 0.7 },
   imp: { spread: 1.7, up: 1.1, life: 0.55 },
+  spitter: { spread: 1.4, up: 1.5, life: 0.75 },
+  crawler: { spread: 1.0, up: 0.7, life: 1.0 },
+  shaman: { spread: 0.8, up: 1.7, life: 1.1 },
+};
+
+/** Where each foe was last drawn, so a kill can shatter the posed rig. */
+interface LiveFoe { kind: FoeKind; cave: boolean; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }
+
+/** How far a foe flattens when struck (lighter kinds give more). */
+const HIT_SQUASH: Record<FoeKind, number> = {
+  imp: 0.28, bat: 0.2, stalker: 0.22, spitter: 0.3, crawler: 0.18, shaman: 0.2, brute: 0.12, titan: 0.06,
 };
 
 /** Loot pop: height above the rest bob `age` ticks after a drop appears (three shrinking hops, then 0). */
@@ -114,6 +125,9 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
   if (weather === "clear" && daylight < 0.55 && (zone === "hollow" || zone === "woods")) return { type: "firefly", intensity: 0.45 };
   return { type: "none", intensity: 0 };
 }
+
+/** How long a cave boss's landed blow keeps rippling across the floor, animT ticks. */
+const CAVE_IMPACT_TICKS = 24;
 
 export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPainter<Img, Frame> {
   private readonly sim: LittleFireSim;
@@ -162,19 +176,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
   private readonly characterRigs = new CharacterRigs();
   private readonly caveBossRigs = new Map<string, RigKit>();
+  /** Each cave boss's blow in flight last frame, to catch the moment it lands. */
+  private caveBlows = new Map<number, CaveBossAttack>();
+  /** Blows that just landed: the wave across the struck area, by animT. */
+  private caveImpacts: { attack: CaveBossAttack; color: string; start: number }[] = [];
   private readonly caveChunks = new CaveChunkCache();
   private readonly debris = new Debris(48, mulberry32(21));
   private heroMove = 0;
   private lastWalk = 0;
   /** Foes drawn last frame (id → where and how), to shatter the ones that vanish at night. */
-  private liveFoes = new Map<number, { kind: FoeKind; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }>();
+  private liveFoes = new Map<number, LiveFoe>();
   /** Tree id → its species mesh (slice 19), picked once from zone + river distance. */
   private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
   private wet = 0;
   private lastCam: Cam3D | null = null;
   private readonly heroMeshes = new Map<string, Mesh3D>();
-  private readonly foeMeshes = new Map<FoeKind, Mesh3D>();
   private readonly logMesh: Mesh3D;
   private readonly pitUnlit: Mesh3D;
   private readonly pitLit: Mesh3D;
@@ -305,16 +322,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       m = meshFromModel(heroModel(cls, pose), 1.35, 1.35, true);
       m.lod = undefined;
       this.heroMeshes.set(key, m);
-    }
-    return m;
-  }
-
-  private getFoeMesh(kind: FoeKind): Mesh3D {
-    let m = this.foeMeshes.get(kind);
-    if (!m) {
-      const sc = kind === "titan" ? 1.85 : kind === "brute" ? 1.55 : kind === "stalker" ? 1.35 : kind === "bat" ? 1.3 : 1.25;
-      m = meshFromModel(foeModel(kind), sc, sc, true);
-      this.foeMeshes.set(kind, m);
     }
     return m;
   }
@@ -1913,7 +1920,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // 6. Night Enemies (foeModel faces -Y in mesh space, so rotate by -e.yaw + Math.PI)
     prof?.end("props");
     prof?.begin("actors");
-    const seen = new Map<number, { kind: FoeKind; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }>();
+    const seen = new Map<number, LiveFoe>();
     if (!s.cozyMode) for (const e of s.enemies) {
       if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
       const bob = 0;
@@ -1950,23 +1957,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
       }
       const fyaw = -e.yaw + Math.PI;
-      const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0);
-      seen.set(e.id, { kind: e.kind, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
+      const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, this.foeSquash(e));
+      seen.set(e.id, { kind: e.kind, cave: false, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
     }
     // Foes killed this tick break into their parts, each kind in its own way.
     for (const d of s.deaths) {
       const f = this.liveFoes.get(d.id) ?? seen.get(d.id);
       if (!f?.xf) continue;
       const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-      this.debris.shatter(this.characterRigs.foeRig(f.kind).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
+      this.debris.shatter(this.characterRigs.foeRig(f.kind, f.cave).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
       if (!s.calm) {
         if (d.kind === "titan") this.flashes.add(f.x, f.y, f.z + 12, 1, 0.45, 0.18, 1.8, 34, 175);
         else if (d.kind === "imp") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.55, 0.18, 1.35, 22, 115);
         else if (d.kind === "bat") this.flashes.add(f.x, f.y, f.z + 10, 0.85, 0.35, 1, 1.35, 22, 120);
         else if (d.kind === "brute") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.72, 0.35, 1.45, 26, 130);
+        else if (d.kind === "spitter") this.flashes.add(f.x, f.y, f.z + 8, 1, 0.6, 0.2, 1.5, 24, 125);
+        else if (d.kind === "shaman") this.flashes.add(f.x, f.y, f.z + 14, 0.78, 0.6, 1, 1.4, 26, 125);
         else this.flashes.add(f.x, f.y, f.z + 10, 0.55, 0.8, 1.0, 1.1, 20, 105);
       }
-      if (d.kind === "stalker" || d.kind === "brute" || d.kind === "titan") {
+      if (d.kind === "stalker" || d.kind === "brute" || d.kind === "titan" || d.kind === "crawler") {
         this.decals.add(
           f.x,
           f.y,
@@ -2346,7 +2355,45 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     } else {
       pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
     }
+    if (s.calm) return { pose, pitch: worldPitch };
+    // Tells: every strike rears back before it lands, so it can be read and dodged.
+    const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
+    const body = pose.parts[0];
+    if (windup > 0) {
+      if (fr.quad) {
+        body.pitch -= 0.32 * windup;
+        pose.lift += 1.4 * windup;
+      } else if (e.kind === "imp" || e.kind === "spitter") {
+        body.pitch -= 0.5 * windup;
+        pose.lift += (e.kind === "imp" ? 2.4 : 1.2) * windup;
+      } else {
+        body.pitch -= 0.3 * windup;
+        if (pose.parts[4]) pose.parts[4].pitch = -2.3 * windup;
+        if (pose.parts[5]) pose.parts[5].pitch = -2.3 * windup;
+      }
+    }
+    if (e.lungeTell) {
+      // The stalker drops low, head down, before it springs.
+      const crouch = 1 - e.lungeTell / 16;
+      body.pitch += 0.22 * crouch;
+      pose.lift -= 1.9 * crouch;
+    }
+    if (e.kind === "shaman" && e.attackCd > WARD_EVERY - 26) {
+      const cast = Math.sin(((WARD_EVERY - e.attackCd) / 26) * Math.PI);
+      if (pose.parts[5]) pose.parts[5].pitch = -2.6 * cast;
+      if (pose.parts[4]) pose.parts[4].pitch = -1.4 * cast;
+      pose.lift += 1.5 * cast;
+    }
+    if (e.kind === "crawler" && e.climb) worldPitch = clamp(-e.climb * 0.14, -1.2, 1.2);
     return { pose, pitch: worldPitch };
+  }
+
+  /** Hit squash (lighter kinds give more); a spitter swells as it winds up its glob. */
+  private foeSquash(e: Enemy): number {
+    if (this.sim.calm) return 1;
+    let squash = 1 - HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
+    if (e.kind === "spitter" && e.windup && e.aim && e.windupMax) squash -= 0.16 * (1 - e.windup / e.windupMax);
+    return squash;
   }
 
   private chestRevealRoom: LittleFireSim["caveRoom"];
@@ -2383,6 +2430,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fb.w, fb.h, 50, 8, 440,
     );
     this.lastCam = cam;
+    this.stepFlashes();
+    this.stepCaveBlows();
     fb.gpuGrassCount = 0;
     const { style } = cave;
     const [fr, fg, fbBlue] = style.floor;
@@ -2413,6 +2462,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       { x: hero.x, y: hero.y, z: 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 },
       ...glows.sort((a, b) => heroD2(a) - heroD2(b)).slice(0, 4),
     ];
+    // A boss always lights its chamber, swelling as a blow gathers.
+    for (const e of s.enemies) {
+      if (!e.caveBoss || e.hp <= 0 || Math.abs(e.y - hero.y) > 260) continue;
+      const [br, bg, bb] = rgb(e.caveBoss.color);
+      const gather = e.caveAttack ? 1 - e.caveAttack.remaining / e.caveAttack.duration : 0;
+      const pulse = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.12;
+      points.push({ x: e.x, y: e.y, z: e.z + 30, r: br / 255, g: bg / 255, b: bb / 255, intensity: 1.1 + pulse + gather * 1.1, range: 150 + gather * 40 });
+    }
+    this.flashes.appendTo(points, 8);
     fb.setLights({
       ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
       groundR: 0.13, groundG: 0.15, groundB: 0.18,
@@ -2615,11 +2673,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (!s.calm) this.drawCaveAmbience(cam, cave, drained);
     prof?.end("props");
     prof?.begin("actors");
+    const onFloor = (x: number, y: number) => room.floor.has(caveTileKey(x, y));
+    const ground = (x: number, y: number) => s.surfaceZ(x, y);
     for (const e of s.enemies) {
       if (e.caveAttack && e.hp > 0) {
-        drawCaveTelegraph(fb, cam, e.caveAttack, e.accent, (x, y) => room.floor.has(caveTileKey(x, y)));
+        drawCaveTelegraph(fb, cam, e.caveAttack, e.accent, onFloor, ground);
       }
     }
+    for (const impact of this.caveImpacts) {
+      drawCaveImpact(fb, cam, impact.attack, impact.color, (s.animT - impact.start) / CAVE_IMPACT_TICKS, onFloor, ground);
+    }
+    const caveSeen = new Map<number, LiveFoe>();
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
       const phase = s.animT * 0.2 + e.id;
@@ -2629,7 +2693,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           rig = buildCaveBossRig(e.caveBoss);
           this.caveBossRigs.set(e.accent, rig);
         }
-        drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, e.slamRecover ?? 0, e.hitFlash);
+        drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, e.slamRecover ?? 0, e.hitFlash,
+          { ground, time: s.animT, enraged: e.enraged, calm: s.calm });
         continue;
       }
       if (e.nest) {
@@ -2637,11 +2702,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         drawCaveBurrow(fb, cam, e.x, e.y, e.z, pulse, e.hitFlash);
         continue;
       }
-      const rig = this.characterRigs.foeRig(e.kind);
+      const rig = this.characterRigs.foeRig(e.kind, !!e.cave);
       // Sleepers hold still and sit darker until they stir.
       const asleep = (e.dormant ?? 0) > 0;
       const { pose, pitch } = this.foePose(e, rig, asleep || s.calm ? e.id : phase, asleep ? 0 : 1, e.hitFlash / 8);
-      drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, -e.yaw + Math.PI, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch);
+      const yaw = -e.yaw + Math.PI;
+      const xf = drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch, 0, this.foeSquash(e));
+      caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: e.z, yaw, xf });
+    }
+    // Cavern kills shatter too, in the crystal breed's colours.
+    for (const d of s.deaths) {
+      const f = this.liveFoes.get(d.id) ?? caveSeen.get(d.id);
+      if (!f?.xf) continue;
+      const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
+      this.debris.shatter(this.characterRigs.foeRig(f.kind, f.cave).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
+    }
+    s.deaths.length = 0;
+    this.liveFoes = caveSeen;
+    {
+      const { steps } = this.debrisTick.tick(s.animT, s.worldVersion);
+      for (let i = 0; i < steps; i++) this.debris.step((x, y) => s.surfaceZ(x, y));
+      this.debris.draw(fb, cam);
     }
     if (zoom < 0.65) {
       const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
@@ -2951,6 +3032,24 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (this.fb.mist) this.fb.mist.clearings = this.clearings;
   }
 
+  /** Catch each cave boss blow as it lands: a flash of its colour and a wave across the struck area. */
+  private stepCaveBlows(): void {
+    const s = this.sim;
+    const live = new Map<number, CaveBossAttack>();
+    for (const e of s.enemies) {
+      if (!e.caveBoss) continue;
+      const before = this.caveBlows.get(e.id);
+      if (e.caveAttack) live.set(e.id, e.caveAttack);
+      else if (before && e.hp > 0 && s.state === "play") {
+        const [r, g, b] = rgb(e.caveBoss.color);
+        this.flashes.add(before.x, before.y, s.surfaceZ(before.x, before.y) + 14, r / 255, g / 255, b / 255, 2.2, 26, 170);
+        if (!s.calm) this.caveImpacts.push({ attack: before, color: e.caveBoss.color, start: s.animT });
+      }
+    }
+    this.caveBlows = live;
+    this.caveImpacts = this.caveImpacts.filter(i => s.animT - i.start >= 0 && s.animT - i.start < CAVE_IMPACT_TICKS);
+  }
+
   /** Advance transient flashes and pop bursts for magic impacts or stoked campfires. */
   private stepFlashes(): void {
     const s = this.sim;
@@ -3082,15 +3181,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     if (s.cozyMode) return;
     const fb = this.fb;
-    const hasWindup = s.enemies.some((e) => e.hp > 0 && (e.slamWindup ?? 0) > 0);
-    if (!hasWindup && s.shockwaves.length === 0) return;
+    const hasWindup = s.enemies.some((e) => e.hp > 0 && ((e.slamWindup ?? 0) > 0 || !!e.windup || !!e.lungeTell ||
+      !!e.warded || !!e.flying));
+    if (!hasWindup && s.shockwaves.length === 0 && s.foeShots.length === 0) return;
 
     const rig = fb.lights;
     fb.setLights(null);
     fb.glowPaint = 185;
     fb.stipple = true;
 
-    const ringHeight = s.cave ? () => 0 : this.heightFn;
+    const ringHeight = s.cave ? (x: number, y: number) => s.surfaceZ(x, y) : this.heightFn;
     const drawGroundRing = (wx: number, wy: number, rIn: number, rOut: number, rCol: number, gCol: number, bCol: number, segs = 18) => {
       if (rOut <= rIn) return;
       for (let i = 0; i < segs; i++) {
@@ -3121,6 +3221,60 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     for (const sw of s.shockwaves) {
       const k = clamp(sw.life / Math.max(1, sw.maxLife), 0, 1);
       drawGroundRing(sw.x, sw.y, Math.max(2, sw.r - 7), sw.r, Math.round(255 * k), Math.round(150 * k), Math.round(58 * k));
+    }
+
+    // Foe tells: each kind marks where its blow will land before it lands.
+    for (const e of s.enemies) {
+      if (e.hp <= 0) continue;
+      if (e.windup && e.windupMax) {
+        const u = clamp(1 - e.windup / e.windupMax, 0, 1);
+        if (e.aim) {
+          // A spitter's glob: the splash it will leave, filling as it swells.
+          drawGroundRing(e.aim.x, e.aim.y, SPIT_SPLASH - 2.5, SPIT_SPLASH, 255, 120, 48, 14);
+          drawGroundRing(e.aim.x, e.aim.y, Math.max(0.5, SPIT_SPLASH * u - 3), SPIT_SPLASH * u, 255, 196, 90, 14);
+        } else {
+          const reach = STRIKE_REACH[e.kind];
+          drawGroundRing(e.x, e.y, reach - 2, reach, 255, 72, 68, 16);
+          drawGroundRing(e.x, e.y, Math.max(0.5, reach * u - 3), reach * u, 255, 170, 56, 16);
+        }
+      }
+      if (e.lungeTell) {
+        // The pounce lane, from the crouching stalker toward the hero.
+        const dx = s.hero.x - e.x, dy = s.hero.y - e.y, d = Math.hypot(dx, dy) || 1;
+        const ux = dx / d, uy = dy / d, len = Math.min(d + 10, 96) * (1 - e.lungeTell / 16 * 0.6);
+        const half = 5, px = -uy * half, py = ux * half;
+        const ax = e.x + ux * 8, ay = e.y + uy * 8, bx = e.x + ux * len, by = e.y + uy * len;
+        const [cr, cg, cb] = e.cave ? [150, 240, 255] : [124, 245, 230];
+        fb.drawTri(cam, ax + px, ay + py, ringHeight(ax, ay) + 0.9, bx + px, by + py, ringHeight(bx, by) + 0.9, bx - px, by - py, ringHeight(bx, by) + 0.9, cr, cg, cb, false, null);
+        fb.drawTri(cam, ax + px, ay + py, ringHeight(ax, ay) + 0.9, bx - px, by - py, ringHeight(bx, by) + 0.9, ax - px, ay - py, ringHeight(ax, ay) + 0.9, cr, cg, cb, false, null);
+      }
+      if (e.flying && e.swoopPhase === "dive" && e.aim) {
+        const r = 8 + 8 * clamp((e.swoopTimer ?? 0) / 48, 0, 1);
+        drawGroundRing(e.aim.x, e.aim.y, r - 2.5, r, 255, 77, 158, 14);
+      }
+      if (e.warded) {
+        const pulse = 10 + Math.sin(s.animT * 0.2 + e.id) * 1.2;
+        drawGroundRing(e.x, e.y, pulse - 1.6, pulse, 201, 166, 255, 14);
+      }
+    }
+    for (const shot of s.foeShots) {
+      const u = clamp(shot.age / shot.life, 0, 1);
+      drawGroundRing(shot.tx, shot.ty, SPIT_SPLASH - 2.5, SPIT_SPLASH, 255, 120, 48, 14);
+      drawGroundRing(shot.tx, shot.ty, Math.max(0.5, SPIT_SPLASH * u - 3), SPIT_SPLASH * u, 255, 210, 110, 14);
+    }
+
+    // The glob itself, and a dark spot under each flier so its height reads.
+    fb.stipple = false;
+    for (const shot of s.foeShots) {
+      const [r, g, b] = shot.cave ? [159, 241, 255] : [255, 170, 70];
+      fb.drawBox(cam, shot.x - 2.2, shot.y - 2.2, shot.z - 2.2, shot.x + 2.2, shot.y + 2.2, shot.z + 2.2, r, g, b, false, 1);
+    }
+    fb.glowPaint = 0;
+    fb.stipple = true;
+    for (const e of s.enemies) {
+      if (e.hp <= 0 || !e.flying) continue;
+      const r = 4 + 3 * clamp(1 - (e.altitude ?? 18) / 30, 0, 1);
+      drawGroundRing(e.x, e.y, 0.4, r, 14, 10, 20, 10);
     }
 
     fb.stipple = false;

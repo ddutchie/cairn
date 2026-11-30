@@ -292,6 +292,19 @@ const FEATURES = [
       "A dungeon defeat sends you back to the entrance without your wood.",
     ],
   },
+  {
+    id: "v3.3.0-little-fire-foes",
+    version: "v3.3.0",
+    title: "Foes you can read in A Little Fire",
+    category: "Arcade",
+    description: "Every foe shows where its blow will land, glows in its own colour at night, and three new kinds join the fight.",
+    highlights: [
+      "Tells: red rings, pounce lanes and dive marks show each attack before it lands.",
+      "Ember spitters: lob globs at a marked spot from range, at you or the fire.",
+      "Hollow shamans: ward nearby foes so they take half damage.",
+      "Cave crawlers: climb the cliffs underground, alongside a pale cavern breed of every foe.",
+    ],
+  },
 ];
 
 module.exports = { FEATURES };

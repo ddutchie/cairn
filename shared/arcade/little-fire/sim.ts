@@ -268,7 +268,49 @@ export interface Enemy {
   nest?: { timer: number };
   /** The burrow that sent this imp. */
   parentId?: number;
+  /** Strike tell: ticks left before the blow (or the spitter's glob) lands, from `windupMax`. */
+  windup?: number;
+  windupMax?: number;
+  /** Stalker crouch before it lunges. */
+  lungeTell?: number;
+  /** Where a spitter's glob or a bat's dive is aimed (and whether at the fire). */
+  aim?: { x: number; y: number; atFire: boolean };
+  /** Hollow shaman's ward: ticks left of halved damage taken. */
+  warded?: number;
+  /** Cavern breed: pale and crystal-lit. */
+  cave?: boolean;
+  /** Crawler: height still to climb this tick (pitches it up or down a wall). */
+  climb?: number;
 }
+
+/** A spitter's lobbed glob: flies from (x0, y0, z0) to its mark over `life` ticks. */
+export interface FoeShot {
+  x0: number; y0: number; z0: number;
+  tx: number; ty: number; tz: number;
+  x: number; y: number; z: number;
+  age: number;
+  life: number;
+  damage: number;
+  atFire: boolean;
+  cave: boolean;
+}
+
+/** Ticks of the visible wind-up before each kind's melee strike (0 = strikes at once). */
+const STRIKE_WINDUP: Record<FoeKind, number> = {
+  imp: 12, stalker: 14, brute: 24, bat: 0, titan: 0, spitter: 12, crawler: 14, shaman: 12,
+};
+/** How far a wound-up strike still reaches when it lands: step out of the ring to dodge. */
+export const STRIKE_REACH: Record<FoeKind, number> = {
+  imp: 22, stalker: 24, brute: 27, bat: 22, titan: 30, spitter: 22, crawler: 24, shaman: 22,
+};
+/** Spitter glob: wind-up, splash radius, and the band it holds its target in. */
+export const SPIT_WINDUP = 32;
+export const SPIT_SPLASH = 15;
+const SPIT_NEAR = 48, SPIT_FAR = 108;
+/** Shaman: how far its ward reaches, how long it holds, how often it is cast. */
+export const WARD_RANGE = 80;
+const WARD_TICKS = 210;
+export const WARD_EVERY = 250;
 
 export type PenguinState = "approach" | "cozy" | "leave";
 
@@ -311,7 +353,9 @@ export interface FoeDeath {
 }
 
 /** Heavier foes are pushed less (knockback ∝ 1/√mass, after cinderwatch's `hitMonster`). */
-export const FOE_MASS: Record<FoeKind, number> = { titan: 25, brute: 6.0, stalker: 1, imp: 0.55, bat: 0.45 };
+export const FOE_MASS: Record<FoeKind, number> = {
+  titan: 25, brute: 6.0, stalker: 1, imp: 0.55, bat: 0.45, spitter: 0.8, crawler: 0.9, shaman: 0.7,
+};
 
 export interface Projectile {
   id: number;
@@ -547,6 +591,8 @@ export class LittleFireSim {
   decorBlockers: DecorProp[] = [];
   /** Kills since the renderer last drained them (capped). */
   deaths: FoeDeath[] = [];
+  /** Spitter globs in flight. */
+  foeShots: FoeShot[] = [];
   /** Hitstop: gameplay holds for this many ticks after a kill (0 under Calm). */
   hitstop = 0;
   /** Slow motion after the last foe of a night falls: every other tick runs. */
@@ -606,9 +652,13 @@ export class LittleFireSim {
   /** Tread routes in the cavern: toward the tapped point, and from every tile toward the hero. */
   private readonly heroFlow = new CaveFlow();
   private readonly foeFlow = new CaveFlow();
+  /** Crawlers scale cliffs, so they route over every height. */
+  private readonly climbFlow = new CaveFlow(Infinity);
   private heroFlowStamp = "";
   private foeFlowStamp = "";
   private foeFlowTick = -Infinity;
+  private climbFlowStamp = "";
+  private climbFlowTick = -Infinity;
   raycast: ((sx: number, sy: number) => { x: number; y: number } | null) | null = null;
 
   constructor(spec: LittleFireSpec) {
@@ -2649,6 +2699,8 @@ export class LittleFireSim {
     if (e.isBoss && fromTurret) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
     // Cinder Titan gains super-armor during Ground Slam windup so it completes its telegraph
     if (e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || e.caveAttack)) finalDmg = Math.max(1, Math.round(finalDmg * 0.55));
+    // A shaman's ward halves every blow until it fades.
+    if (e.warded && e.warded > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
 
     e.hp -= finalDmg;
     e.hitFlash = 8;
@@ -2713,12 +2765,20 @@ export class LittleFireSim {
       } else if (e.kind === "brute") this.spawnBurst(e.x, e.y, e.z + 4, "#8a8178", 10);
       else if (e.kind === "bat") this.spawnBurst(e.x, e.y, e.z + 8, "#c86dff", 10);
       else if (e.kind === "imp") this.spawnBurst(e.x, e.y, e.z + 8, "#ff8a3d", 10);
-      else this.addScorch(e.x, e.y, 14, 900);
+      else if (e.kind === "spitter") {
+        this.spawnBurst(e.x, e.y, e.z + 6, "#ff9a3d", 12);
+        this.addScorch(e.x, e.y, 16, 900);
+      } else if (e.kind === "crawler") this.spawnBurst(e.x, e.y, e.z + 4, "#cfc9b4", 12);
+      else if (e.kind === "shaman") {
+        this.spawnBurst(e.x, e.y, e.z + 14, "#c9a6ff", 14);
+        for (const o of this.enemies) if (o.warded) o.warded = Math.min(o.warded, 20);
+      } else this.addScorch(e.x, e.y, 14, 900);
       if (this.heroClass === "magic") this.addScorch(e.x, e.y, 24);
       if (this.heroClass === "melee" && this.hero.hp < this.hero.maxHp) {
         this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 4);
       }
-      const pts = e.kind === "titan" ? 350 : e.kind === "brute" ? 120 : e.kind === "stalker" ? 70 : e.kind === "bat" ? 55 : 40;
+      const pts = e.kind === "titan" ? 350 : e.kind === "brute" ? 120 : e.kind === "shaman" ? 90
+        : e.kind === "stalker" || e.kind === "spitter" ? 70 : e.kind === "crawler" ? 65 : e.kind === "bat" ? 55 : 40;
       this.addScore(pts);
       this.events.push("kill");
       if (e.kind === "titan" && !this.cave) {
@@ -2800,14 +2860,31 @@ export class LittleFireSim {
     }
   }
 
+  /**
+   * The night's mix: imps from the first night, then brutes (more each night),
+   * bats and stalkers from night 2, spitters from 3, shamans from 4. Crawlers
+   * live only in the caverns.
+   */
+  private rollWaveKind(): FoeKind {
+    const day = this.day;
+    if (day < 2) return "imp";
+    const weights: [FoeKind, number][] = [
+      ["brute", Math.min(0.29, 0.12 + day * 0.015)],
+      ["bat", 0.2],
+      ["spitter", day >= 3 ? 0.12 : 0],
+      ["shaman", day >= 4 ? 0.06 : 0],
+    ];
+    let roll = this.rand();
+    for (const [kind, weight] of weights) {
+      if (roll < weight) return kind;
+      roll -= weight;
+    }
+    // What's left splits between stalkers and imps, imps keeping 28%.
+    return roll < 0.72 - weights.reduce((sum, [, w]) => sum + w, 0) ? "stalker" : "imp";
+  }
+
   spawnWaveEnemy(forcedKind?: FoeKind, angleHint?: number): Enemy {
-    const roll = this.rand();
-    const siegeChance = Math.min(0.29, 0.12 + this.day * 0.015);
-    const kind: FoeKind = forcedKind ?? (
-      this.day >= 2 && roll < siegeChance ? "brute" :
-      this.day >= 2 && roll < siegeChance + 0.2 ? "bat" :
-      this.day >= 2 && roll < 0.72 ? "stalker" : "imp"
-    );
+    const kind: FoeKind = forcedKind ?? this.rollWaveKind();
     const flying = kind === "bat";
 
     let x = 0, y = 240;
@@ -2824,11 +2901,14 @@ export class LittleFireSim {
     }
 
     const threat = Math.min(this.day, CINDER_TRIAL_NIGHT + 5);
-    const maxHp = kind === "brute" ? 70 + threat * 9 : kind === "stalker" ? 36 + threat * 5 : 22 + threat * 3;
+    const maxHp = kind === "brute" ? 70 + threat * 9 : kind === "stalker" ? 36 + threat * 5
+      : kind === "crawler" ? 34 + threat * 4 : kind === "shaman" ? 30 + threat * 4 : kind === "spitter" ? 26 + threat * 3 : 22 + threat * 3;
     const lateSpd = Math.max(0, threat - 4) * 0.014;
-    const speed = (kind === "bat" ? 1.48 : kind === "imp" ? 1.42 : kind === "stalker" ? 1.1 : 0.8) + lateSpd;
+    const speed = (kind === "bat" ? 1.48 : kind === "imp" ? 1.42 : kind === "crawler" ? 1.2 : kind === "stalker" ? 1.1
+      : kind === "spitter" ? 0.95 : 0.8) + lateSpd;
     const dayDmgMult = 1 + (threat - 1) * 0.05;
-    const baseDamage = kind === "brute" ? 14 : kind === "stalker" ? 10 : kind === "bat" ? 8 : 6;
+    const baseDamage = kind === "brute" ? 14 : kind === "stalker" ? 10 : kind === "spitter" || kind === "crawler" ? 9
+      : kind === "bat" ? 8 : kind === "shaman" ? 5 : 6;
     const damage = Math.round(baseDamage * dayDmgMult);
 
     const task = !this.cave && this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
@@ -2848,8 +2928,7 @@ export class LittleFireSim {
       speed,
       damage,
       hitFlash: 0,
-      attackCd: 0,
-      taskTitle: kind === "brute" || kind === "stalker" || kind === "bat" ? task?.title : undefined,
+      taskTitle: kind !== "imp" && kind !== "crawler" ? task?.title : undefined,
       accent: kind === "bat" ? "#c86dff" : (task?.accent ?? "#ff4d6d"),
       flankSign: (id & 1) === 0 ? 1 : -1,
       flying,
@@ -2857,6 +2936,9 @@ export class LittleFireSim {
       swoopPhase: flying ? "cruise" : undefined,
       swoopTimer: 0,
       lungeCd: kind === "stalker" ? 45 : 0,
+      // Spitters and shamans hold their first act a moment after they arrive.
+      attackCd: kind === "spitter" || kind === "shaman" ? 60 : 0,
+      cave: this.cave ? true : undefined,
     };
     this.enemies.push(foe);
     return foe;
@@ -4422,8 +4504,17 @@ export class LittleFireSim {
   }
 
   /** Foes route toward the hero over treads; rebuilt as the hero changes tile. */
-  private caveFoeWaypoint(x: number, y: number): { x: number; y: number } | null {
+  private caveFoeWaypoint(x: number, y: number, climber = false): { x: number; y: number } | null {
     const cave = this.cave!;
+    if (climber) {
+      const stamp = this.caveRouteStamp(this.hero.x, this.hero.y);
+      if (stamp !== this.climbFlowStamp && (this.t - this.climbFlowTick >= 10 || !this.climbFlow.dist.size)) {
+        this.climbFlowStamp = stamp;
+        this.climbFlowTick = this.t;
+        this.climbFlow.build(cave.world.floor, this.hero.x, this.hero.y, 64, (c, r) => this.caveTileOpen(c, r));
+      }
+      return this.climbFlow.next(cave.world.floor, x, y);
+    }
     const stamp = this.caveRouteStamp(this.hero.x, this.hero.y);
     // Long enough to walk a balcony's length to its stair and back; rebuilt at
     // most every 10 ticks while the hero moves.
@@ -4435,13 +4526,13 @@ export class LittleFireSim {
     return this.foeFlow.next(cave.world.floor, x, y);
   }
 
-  canWalkTo(x: number, y: number): boolean {
+  canWalkTo(x: number, y: number, climber = false): boolean {
     const cave = this.cave;
     if (cave) {
       const { sluice } = cave;
       if (!sluice.drained && y >= sluice.crossingY && y < cave.regions[sluice.index].gateY) return false;
       const closedGateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
-      return !this.caveSolidAt(x, y, closedGateY);
+      return !this.caveSolidAt(x, y, closedGateY, !climber);
     }
     if (this.isWater(x, y)) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
@@ -4588,8 +4679,8 @@ export class LittleFireSim {
     }
   }
 
-  private isEnemyBlocked(x: number, y: number): boolean {
-    if (this.cave) return !this.canWalkTo(x, y);
+  private isEnemyBlocked(x: number, y: number, climber = false): boolean {
+    if (this.cave) return !this.canWalkTo(x, y, climber);
     if (this.isWater(x, y)) return true;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 19) return true;
     for (const r of this.rocks) {
@@ -4634,6 +4725,12 @@ export class LittleFireSim {
       e.slamRecover = boss.recovery;
       e.slamCd = e.enraged ? 90 : 125;
       this.spawnBurst(attack.x, attack.y, 5, boss.color, 14);
+      // A ring of force spreads from where the blow lands; a charge or a cross
+      // only kicks one up where it starts, and the wave the renderer runs along
+      // the struck area carries the rest.
+      const spread = attack.shape === "line" || attack.shape === "cross" ? 26 : attack.reach;
+      this.shockwaves.push({ x: attack.x, y: attack.y, z: this.surfaceZ(attack.x, attack.y), r: 4, maxR: spread, life: 20, maxLife: 20, color: boss.color });
+      if (!this.calm) this.shake = Math.max(this.shake, attack.shape === "mark" ? 2.5 : 4);
       if (attack.shape === "line") {
         for (let step = 6; step <= attack.reach; step += 6) {
           const x = attack.x + attack.dx * step, y = attack.y + attack.dy * step;
@@ -4676,6 +4773,8 @@ export class LittleFireSim {
   }
 
   private stepEnemies(): void {
+    this.stepFoeShots();
+    if (this.state !== "play") return;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.hp <= 0) {
@@ -4686,6 +4785,7 @@ export class LittleFireSim {
       if (e.attackCd > 0) e.attackCd--;
       if (e.aggroTimer && e.aggroTimer > 0) e.aggroTimer--;
       if (e.lungeTimer && e.lungeTimer > 0) e.lungeTimer--;
+      if (e.warded && e.warded > 0) e.warded--;
       if (e.lungeCd && e.lungeCd > 0) e.lungeCd--;
       if (e.chargeTimer && e.chargeTimer > 0) e.chargeTimer--;
       if (e.chargeCd && e.chargeCd > 0) e.chargeCd--;
@@ -4717,6 +4817,30 @@ export class LittleFireSim {
         this.pops.push({ text: "!", color: "#ffd58c", x: e.x, y: e.y, z: e.z + 18, life: 30 });
       }
 
+      // A wound-up strike plants the foe until it lands.
+      if (e.windup) {
+        e.yaw = Math.atan2((e.aim?.x ?? this.hero.x) - e.x, (e.aim?.y ?? this.hero.y) - e.y);
+        if (--e.windup > 0) continue;
+        e.windup = 0;
+        if (e.aim) {
+          this.launchFoeShot(e, e.aim);
+          e.aim = undefined;
+          e.attackCd = 120;
+        } else {
+          e.attackCd = 45;
+          if (dHero <= STRIKE_REACH[e.kind] && this.hero.hurtTimer <= 0 && this.strikeHero(e.damage)) return;
+        }
+        continue;
+      }
+      // The stalker crouches, then springs.
+      if (e.lungeTell) {
+        e.yaw = Math.atan2(this.hero.x - e.x, this.hero.y - e.y);
+        if (--e.lungeTell > 0) continue;
+        e.lungeTell = 0;
+        e.lungeTimer = 18;
+        this.spawnBurst(e.x, e.y, e.z + 6, e.cave ? "#9ff1ff" : "#7cf5e6", 5);
+      }
+
       // ── Flying Enemy (Dusk Bat): ignores river/rocks, cruises high & swoops down to strike ──
       if (e.flying) {
         const targetHero = dHero < 140 || (e.aggroTimer ?? 0) > 0;
@@ -4735,6 +4859,8 @@ export class LittleFireSim {
           if (dist <= 64 && e.attackCd <= 10) {
             e.swoopPhase = "dive";
             e.swoopTimer = 48;
+            // Marked on the ground for the length of the dive.
+            e.aim = { x: tx, y: ty, atFire: !targetHero };
           }
         } else if (phase === "dive") {
           alt += (4 - alt) * 0.18;
@@ -4742,6 +4868,7 @@ export class LittleFireSim {
           if (e.swoopTimer !== undefined && --e.swoopTimer <= 0) {
             e.swoopPhase = "climb";
             e.swoopTimer = 36;
+            e.aim = undefined;
           }
         } else {
           // Climb & wheel tangentially out before setting up the next swoop
@@ -4942,12 +5069,18 @@ export class LittleFireSim {
         // Hunter wolf: actively stalks the hero from far range & lunges to close the gap
         targetHero = dHero < 135 || (e.aggroTimer ?? 0) > 0;
         if (targetHero && dHero >= 42 && dHero <= 95 && (e.lungeCd ?? 0) <= 0 && (e.lungeTimer ?? 0) <= 0) {
-          e.lungeTimer = 18;
+          // A visible crouch first, so the pounce can be read and sidestepped.
+          e.lungeTell = 16;
           e.lungeCd = 110;
-          this.spawnBurst(e.x, e.y, e.z + 6, "#7cf5e6", 5);
+          continue;
         }
       } else if (e.kind === "titan") {
         targetHero = (e.chargeTimer ?? 0) > 0 || (dFire > 55 && (dHero < 125 || (e.aggroTimer ?? 0) > 0));
+      } else if (e.kind === "spitter" || e.kind === "shaman") {
+        // Ranged and support foes pick the hero once it is within their reach, else the fire.
+        targetHero = dHero < 130 || (e.aggroTimer ?? 0) > 0;
+      } else if (e.kind === "crawler") {
+        targetHero = dHero < 150 || (e.aggroTimer ?? 0) > 0;
       } else {
         // Imp: skirmisher that retaliates when hit or close
         targetHero = (dHero < 72 && dHero < dFire + 15) || ((e.aggroTimer ?? 0) > 0 && dHero < 120);
@@ -4957,8 +5090,31 @@ export class LittleFireSim {
       let tx = targetHero ? this.hero.x : this.fire.x;
       let ty = targetHero ? this.hero.y : this.fire.y;
 
-      const waypoint = this.cave
-        ? (e.flying ? null : this.caveFoeWaypoint(e.x, e.y))
+      // Spitters and shamans hold a band of range: close in, back off, or plant and act.
+      let backOff = false;
+      if (e.kind === "spitter" || e.kind === "shaman") {
+        const d = Math.hypot(tx - e.x, ty - e.y);
+        const sighted = !this.cave || this.caveLineIsClear(e.x, e.y, tx, ty);
+        if (d < SPIT_NEAR - 6 && !(e.kind === "spitter" && d < 20)) {
+          backOff = true;
+          tx = e.x - (tx - e.x) / (d || 1) * 30;
+          ty = e.y - (ty - e.y) / (d || 1) * 30;
+        } else if (d <= SPIT_FAR && sighted) {
+          e.yaw = Math.atan2(tx - e.x, ty - e.y);
+          if (e.kind === "spitter" && e.attackCd === 0) {
+            e.aim = { x: tx, y: ty, atFire: !targetHero };
+            e.windup = e.windupMax = SPIT_WINDUP;
+          } else if (e.kind === "shaman" && e.attackCd === 0) {
+            this.castWard(e);
+          }
+          e.z = this.surfaceZ(e.x, e.y);
+          continue;
+        }
+      }
+      const climber = e.kind === "crawler" && !!this.cave;
+
+      const waypoint = backOff ? null : this.cave
+        ? (e.flying ? null : this.caveFoeWaypoint(e.x, e.y, climber))
         : this.bridgeWaypoint(e.x, e.y, tx, ty, true);
       if (waypoint) {
         tx = waypoint.x;
@@ -4977,6 +5133,7 @@ export class LittleFireSim {
         if ((e.chargeTimer ?? 0) > 0) moveSpeed *= 1.7;
       }
 
+      const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber);
       // Bridge mouths are transit points, so keep moving past melee range.
       if (dist > (waypoint ? 1 : 18)) {
         if (waypoint) moveSpeed = Math.min(moveSpeed, dist);
@@ -4991,12 +5148,12 @@ export class LittleFireSim {
         const ny = e.y + uy * moveSpeed;
         const lookDist = Math.min(dist - (waypoint ? 1 : 12), Math.max(moveSpeed * 2, 10));
         const directBlocked =
-          this.isEnemyBlocked(nx, ny) ||
-          (lookDist > moveSpeed && this.isEnemyBlocked(e.x + ux * lookDist, e.y + uy * lookDist));
+          blocked(nx, ny) ||
+          (lookDist > moveSpeed && blocked(e.x + ux * lookDist, e.y + uy * lookDist));
 
         if (e.steerTimer && e.steerTimer > 0) {
           e.steerTimer--;
-          if (!directBlocked && (waypoint || !this.isEnemyBlocked(e.x + ux * 16, e.y + uy * 16))) {
+          if (!directBlocked && (waypoint || !blocked(e.x + ux * 16, e.y + uy * 16))) {
             e.steerTimer = 0;
           }
         }
@@ -5008,8 +5165,8 @@ export class LittleFireSim {
           // Pick a consistent skirt direction around rocks/tent so enemies never oscillate in pockets
           if (!e.steerDir || !(e.steerTimer && e.steerTimer > 0)) {
             const probe = 16;
-            const leftOpen = !this.isEnemyBlocked(e.x + Math.cos(baseAng + 0.85) * probe, e.y + Math.sin(baseAng + 0.85) * probe);
-            const rightOpen = !this.isEnemyBlocked(e.x + Math.cos(baseAng - 0.85) * probe, e.y + Math.sin(baseAng - 0.85) * probe);
+            const leftOpen = !blocked(e.x + Math.cos(baseAng + 0.85) * probe, e.y + Math.sin(baseAng + 0.85) * probe);
+            const rightOpen = !blocked(e.x + Math.cos(baseAng - 0.85) * probe, e.y + Math.sin(baseAng - 0.85) * probe);
             if (leftOpen !== rightOpen) e.steerDir = leftOpen ? 1 : -1;
             else e.steerDir = (e.id & 1) === 0 ? 1 : -1;
             e.steerTimer = 26;
@@ -5020,7 +5177,7 @@ export class LittleFireSim {
           for (const off of angles) {
             const sx = e.x + Math.cos(baseAng + off) * moveSpeed;
             const sy = e.y + Math.sin(baseAng + off) * moveSpeed;
-            if (!this.isEnemyBlocked(sx, sy) && !this.crossesBridgeRail(e.x, e.y, sx, sy)) {
+            if (!blocked(sx, sy) && !this.crossesBridgeRail(e.x, e.y, sx, sy)) {
               e.x = sx;
               e.y = sy;
               e.yaw = Math.atan2(sx - prevX, sy - prevY);
@@ -5029,15 +5186,15 @@ export class LittleFireSim {
             }
           }
           if (!stepped) {
-            if (!this.isEnemyBlocked(nx, e.y) && !this.crossesBridgeRail(e.x, e.y, nx, e.y)) e.x = nx;
-            else if (!this.isEnemyBlocked(e.x, ny) && !this.crossesBridgeRail(e.x, e.y, e.x, ny)) e.y = ny;
-            else if (this.isEnemyBlocked(e.x, e.y)) {
+            if (!blocked(nx, e.y) && !this.crossesBridgeRail(e.x, e.y, nx, e.y)) e.x = nx;
+            else if (!blocked(e.x, ny) && !this.crossesBridgeRail(e.x, e.y, e.x, ny)) e.y = ny;
+            else if (blocked(e.x, e.y)) {
               // If knocked into a stone/tent radius, gently nudge back out toward open ground
               for (let k = 0; k < 8; k++) {
                 const a = (k / 8) * Math.PI * 2;
                 const ex = e.x + Math.cos(a) * Math.max(2.5, moveSpeed * 2);
                 const ey = e.y + Math.sin(a) * Math.max(2.5, moveSpeed * 2);
-                if (!this.isEnemyBlocked(ex, ey) && !this.crossesBridgeRail(e.x, e.y, ex, ey)) { e.x = ex; e.y = ey; break; }
+                if (!blocked(ex, ey) && !this.crossesBridgeRail(e.x, e.y, ex, ey)) { e.x = ex; e.y = ey; break; }
               }
             }
           }
@@ -5055,7 +5212,14 @@ export class LittleFireSim {
           e.stuckTicks = 0;
         }
       }
-      e.z = this.surfaceZ(e.x, e.y);
+      if (climber) {
+        // A crawler scales a wall rather than stepping it: ease up or down the face.
+        const ground = this.surfaceZ(e.x, e.y);
+        e.climb = ground - e.z;
+        e.z += Math.abs(e.climb) < 0.4 ? e.climb : e.climb * 0.22;
+      } else {
+        e.z = this.surfaceZ(e.x, e.y);
+      }
 
       if (dFire <= 22 && e.attackCd === 0 && this.fire.hurtTimer === 0) {
         e.attackCd = 54;
@@ -5079,23 +5243,12 @@ export class LittleFireSim {
       }
 
       if (dHero <= 20 && e.attackCd === 0 && this.hero.hurtTimer <= 0) {
-        e.attackCd = 45;
-        const taken = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.75 : 1);
-        this.hero.hp = Math.max(0, this.hero.hp - taken);
-        this.hero.hurtTimer = 14;
-        this.events.push("hurt");
-        if (!this.calm) this.shake = Math.max(this.shake, 2.5);
-        this.pops.push({
-          text: `-${taken} HP`,
-          color: "#ff4d6d",
-          x: this.hero.x,
-          y: this.hero.y,
-          z: this.hero.z + 22,
-          life: 40,
-        });
-        if (this.hero.hp <= 0) {
-          this.endRun("FALLEN IN THE DARK WOODS", "hero");
-          return;
+        // Every melee foe winds up first (the renderer draws its reach on the ground).
+        e.aim = undefined;
+        e.windup = e.windupMax = STRIKE_WINDUP[e.kind];
+        if (!e.windup) {
+          e.attackCd = 45;
+          if (this.strikeHero(e.damage)) return;
         }
       }
     }
@@ -5123,6 +5276,75 @@ export class LittleFireSim {
         if (!b.isBoss && !b.nest && !this.isEnemyBlocked(bx, by) && !this.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
       }
     }
+  }
+
+  /** A foe's blow lands on the hero. True when it ends the run. */
+  private strikeHero(damage: number): boolean {
+    const taken = this.damageToHero(damage, this.heroClass === "melee" ? 0.75 : 1);
+    this.hero.hp = Math.max(0, this.hero.hp - taken);
+    this.hero.hurtTimer = 14;
+    this.events.push("hurt");
+    if (!this.calm) this.shake = Math.max(this.shake, 2.5);
+    this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: this.hero.z + 22, life: 40 });
+    if (this.hero.hp > 0) return false;
+    this.endRun("FALLEN IN THE DARK WOODS", "hero");
+    return true;
+  }
+
+  /** A spitter looses its glob at the spot it marked when it began to wind up. */
+  private launchFoeShot(e: Enemy, aim: { x: number; y: number; atFire: boolean }): void {
+    const d = Math.hypot(aim.x - e.x, aim.y - e.y);
+    this.foeShots.push({
+      x0: e.x, y0: e.y, z0: e.z + 9, tx: aim.x, ty: aim.y, tz: this.surfaceZ(aim.x, aim.y),
+      x: e.x, y: e.y, z: e.z + 9, age: 0, life: Math.round(clamp(d / 2.4, 24, 46)),
+      damage: aim.atFire ? Math.max(1, Math.round(e.damage * 0.6)) : e.damage, atFire: aim.atFire, cave: !!e.cave,
+    });
+    this.spawnBurst(e.x, e.y, e.z + 9, e.cave ? "#9ff1ff" : "#ffb347", 4);
+  }
+
+  /** Globs arc to their mark and splash; step out of the marked ring to dodge. */
+  private stepFoeShots(): void {
+    for (let i = this.foeShots.length - 1; i >= 0; i--) {
+      const shot = this.foeShots[i];
+      const u = ++shot.age / shot.life;
+      shot.x = shot.x0 + (shot.tx - shot.x0) * u;
+      shot.y = shot.y0 + (shot.ty - shot.y0) * u;
+      shot.z = shot.z0 + (shot.tz - shot.z0) * u + Math.sin(Math.PI * u) * 34;
+      if (u < 1) continue;
+      this.foeShots.splice(i, 1);
+      this.spawnBurst(shot.tx, shot.ty, shot.tz + 3, shot.cave ? "#9ff1ff" : "#ff9a3d", 9);
+      if (shot.atFire && !this.cave) {
+        if (Math.hypot(shot.tx - this.fire.x, shot.ty - this.fire.y) <= 24 && this.fire.hurtTimer === 0) {
+          this.fire.hurtTimer = 18;
+          const fireDamage = this.damageToFire(shot.damage);
+          this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
+          this.events.push("hurt");
+          this.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
+          if (this.fire.fuel <= 0) {
+            this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
+            return;
+          }
+        }
+      } else if (Math.hypot(shot.tx - this.hero.x, shot.ty - this.hero.y) <= SPIT_SPLASH && this.hero.hurtTimer <= 0) {
+        if (this.strikeHero(shot.damage)) return;
+      }
+    }
+  }
+
+  /** A shaman wards up to three nearby allies: they take half damage for a while. */
+  private castWard(shaman: Enemy): void {
+    const allies = this.enemies
+      .filter(o => o !== shaman && o.hp > 0 && !o.nest && !o.isBoss && !(o.warded && o.warded > 30) && Math.hypot(o.x - shaman.x, o.y - shaman.y) <= WARD_RANGE)
+      .sort((a, b) => Math.hypot(a.x - shaman.x, a.y - shaman.y) - Math.hypot(b.x - shaman.x, b.y - shaman.y))
+      .slice(0, 3);
+    shaman.attackCd = allies.length ? WARD_EVERY : 40;
+    if (!allies.length) return;
+    for (const ally of allies) {
+      ally.warded = WARD_TICKS;
+      this.spawnBurst(ally.x, ally.y, ally.z + 10, "#c9a6ff", 5);
+    }
+    this.spawnBurst(shaman.x, shaman.y, shaman.z + 20, "#ffcf6b", 6);
+    this.pops.push({ text: "WARDED", color: "#c9a6ff", x: shaman.x, y: shaman.y, z: shaman.z + 26, life: 34 });
   }
 
   private stepParticles(): void {

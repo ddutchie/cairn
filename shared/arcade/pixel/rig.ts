@@ -62,7 +62,13 @@ export interface PartSpec {
  * Parts that come out empty get an empty mesh. `flat` defaults to true
  * (dynamic forward lighting); pass `false` for baked N·L shading.
  */
-export function buildRig(m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number, flat = true, closeBottom = false): RigKit {
+export function buildRig(
+  m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number, flat = true, closeBottom = false,
+  /** Voxel colours (`#rrggbb`) that glow, with their emissive strength 0..1. Needs `flat` (unshaded tri colours). */
+  glow?: Readonly<Record<string, number>>,
+): RigKit {
+  const glowByRgb = new Map<number, number>();
+  for (const [hex, emit] of Object.entries(glow ?? {})) glowByRgb.set(parseInt(hex.slice(1), 16), emit);
   const PW = m.w, PD = m.d;
   const parts: RigPart[] = [];
   const whole = meshFromModel(m, scale, scale, flat);
@@ -80,6 +86,12 @@ export function buildRig(m: Model, specs: PartSpec[], classify: (x: number, y: n
     });
     const mesh = meshFromModel({ ...m, layers }, scale, scale, flat, closeBottom);
     mesh.lod = undefined;
+    if (glowByRgb.size) {
+      for (const t of mesh.tris) {
+        const emit = glowByRgb.get((t.r << 16) | (t.g << 8) | t.b);
+        if (emit) t.emit = emit;
+      }
+    }
     // Pivot from the part's bounds (mesh space).
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (const t of mesh.tris) {
@@ -152,15 +164,18 @@ const ZERO: PartPose = { pitch: 0, roll: 0, yaw: 0 };
 /**
  * Draw a posed rig at world (x, y, z) turned by `yaw` (and optional world
  * `pitch`, `roll` around `kit.cz`, matching `drawMeshPose`). Same lighting
- * inputs as `drawMesh` (tint, sunMul). Returns the transforms (for shatter).
+ * inputs as `drawMesh` (tint, sunMul). `squash` < 1 flattens the rig onto its
+ * feet and widens it to keep the volume (a hit reaction); > 1 stretches it.
+ * Returns the transforms (for shatter).
  */
-export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPose, x: number, y: number, z: number, yaw: number, tint = 1, sunMul = 1, pitch = 0, roll = 0): Xf[] | null {
+export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPose, x: number, y: number, z: number, yaw: number, tint = 1, sunMul = 1, pitch = 0, roll = 0, squash = 1): Xf[] | null {
   if (fb.sphereHidden(cam, x, y, z + kit.cz, kit.rad)) return null;
   const xf = partTransforms(kit, pose);
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const tilted = pitch !== 0 || roll !== 0;
   let m00 = c, m01 = -s, m02 = 0, m10 = s, m11 = c, m12 = 0, m20 = 0, m21 = 0, m22 = 1;
   const pz = kit.cz;
+  const wide = squash === 1 ? 1 : 1 / Math.sqrt(squash);
   if (tilted) {
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const cr = Math.cos(roll), sr = Math.sin(roll);
@@ -173,9 +188,9 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
     const tris = kit.parts[i].mesh.tris;
     // Per-part (not per-tri): one closure per limb instead of one per facet.
     const w = (vx: number, vy: number, vz: number, o: number[], j: number) => {
-      const mx = r[0] * vx + r[1] * vy + r[2] * vz + t[0];
-      const my = r[3] * vx + r[4] * vy + r[5] * vz + t[1];
-      const mz = r[6] * vx + r[7] * vy + r[8] * vz + t[2];
+      const mx = (r[0] * vx + r[1] * vy + r[2] * vz + t[0]) * wide;
+      const my = (r[3] * vx + r[4] * vy + r[5] * vz + t[1]) * wide;
+      const mz = (r[6] * vx + r[7] * vy + r[8] * vz + t[2]) * squash;
       if (tilted) {
         const az = mz - pz;
         o[j] = m00 * mx + m01 * my + m02 * az + x;
@@ -192,10 +207,12 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
       w(tr.ax, tr.ay, tr.az, V, 0);
       w(tr.bx, tr.by, tr.bz, V, 3);
       w(tr.cx, tr.cy, tr.cz, V, 6);
+      // Glowing voxels (eyes, cores) keep their light when the night tint darkens the body.
+      const lit = tr.emit ? Math.max(tint, 1.15) : tint;
       fb.drawTri(
         cam, V[0], V[1], V[2], V[3], V[4], V[5], V[6], V[7], V[8],
-        Math.min(255, Math.round(tr.r * tint)), Math.min(255, Math.round(tr.g * tint)), Math.min(255, Math.round(tr.b * tint)),
-        false, null, 0, 0, 0, sunMul,
+        Math.min(255, Math.round(tr.r * lit)), Math.min(255, Math.round(tr.g * lit)), Math.min(255, Math.round(tr.b * lit)),
+        false, null, tr.emit ?? 0, 0, 0, sunMul,
       );
     }
   }

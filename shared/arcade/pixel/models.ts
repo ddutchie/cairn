@@ -156,7 +156,9 @@ export function makeModel(w: number, d: number, h: number, fn: VoxelFn, style?: 
         }
       } else {
         let f = 1;
-        if (at(x, y, z + 1)) f = 0.7;
+        // Emissive voxels keep their exact colour (rigs find them by it).
+        if (emissive?.has(v)) f = 1;
+        else if (at(x, y, z + 1)) f = 0.7;
         else if (!at(x, y - 1, z)) f = 1.14;
         else if (!at(x, y + 1, z)) f = 0.86;
         rr = r * f;

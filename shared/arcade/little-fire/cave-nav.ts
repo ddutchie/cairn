@@ -26,9 +26,9 @@ export function onCliffLip(floor: Floor, x: number, y: number): boolean {
 }
 
 /** Whether a walker can cross directly between two neighbouring tiles. */
-export function caveStepOk(floor: Floor, a: { z: number }, column: number, row: number): boolean {
+export function caveStepOk(floor: Floor, a: { z: number }, column: number, row: number, maxStep = CAVE_STEP): boolean {
   const b = floor.get(caveCellKey(column, row));
-  return !!b && Math.abs(b.z - a.z) <= CAVE_STEP;
+  return !!b && Math.abs(b.z - a.z) <= maxStep;
 }
 
 /**
@@ -36,11 +36,11 @@ export function caveStepOk(floor: Floor, a: { z: number }, column: number, row: 
  * it squeezes between must be one tread from the start and from the end, or
  * the corner holds a cliff lip.
  */
-function diagonalOk(floor: Floor, here: { z: number }, column: number, row: number, dc: number, dr: number): boolean {
+function diagonalOk(floor: Floor, here: { z: number }, column: number, row: number, dc: number, dr: number, maxStep: number): boolean {
   const to = floor.get(caveCellKey(column + dc, row + dr));
   if (!to) return false;
-  return caveStepOk(floor, here, column + dc, row) && caveStepOk(floor, here, column, row + dr)
-    && caveStepOk(floor, to, column + dc, row) && caveStepOk(floor, to, column, row + dr);
+  return caveStepOk(floor, here, column + dc, row, maxStep) && caveStepOk(floor, here, column, row + dr, maxStep)
+    && caveStepOk(floor, to, column + dc, row, maxStep) && caveStepOk(floor, to, column, row + dr, maxStep);
 }
 
 const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
@@ -55,7 +55,11 @@ export class CaveFlow {
   readonly dist = new Map<number, number>();
   goalKey = -1;
 
+  /** Tallest step a walker of this field takes; `Infinity` for a climber that scales cliffs. */
+  constructor(readonly maxStep = CAVE_STEP) {}
+
   build(floor: Floor, goalX: number, goalY: number, radius: number, open: (column: number, row: number) => boolean): void {
+    const step = this.maxStep;
     const dist = this.dist;
     dist.clear();
     const gc = Math.floor(goalX / CAVE_TILE), gr = Math.floor(goalY / CAVE_TILE);
@@ -71,8 +75,8 @@ export class CaveFlow {
       for (const [dc, dr] of NEIGHBOURS) {
         const nc = c + dc, nr = r + dr;
         const key = caveCellKey(nc, nr);
-        if (dist.has(key) || !open(nc, nr) || !caveStepOk(floor, cell, nc, nr)) continue;
-        if (dc && dr && (!diagonalOk(floor, cell, c, r, dc, dr) || !open(nc, r) || !open(c, nr))) continue;
+        if (dist.has(key) || !open(nc, nr) || !caveStepOk(floor, cell, nc, nr, step)) continue;
+        if (dc && dr && (!diagonalOk(floor, cell, c, r, dc, dr, step) || !open(nc, r) || !open(c, nr))) continue;
         dist.set(key, d + 1);
         queueC.push(nc);
         queueR.push(nr);
@@ -102,8 +106,8 @@ export class CaveFlow {
         const [dc, dr] = NEIGHBOURS[n];
         const nd = this.dist.get(caveCellKey(c + dc, r + dr));
         // Only a legal tread: a lower-distance tile across a cliff is another level's route.
-        if (nd === undefined || nd >= d || !caveStepOk(floor, here, c + dc, r + dr)) continue;
-        if (dc && dr && !diagonalOk(floor, here, c, r, dc, dr)) continue;
+        if (nd === undefined || nd >= d || !caveStepOk(floor, here, c + dc, r + dr, this.maxStep)) continue;
+        if (dc && dr && !diagonalOk(floor, here, c, r, dc, dr, this.maxStep)) continue;
         // Ties keep the current heading, so straight runs lead further.
         if (best < 0 || nd < best || (nd === best && n === heading)) {
           best = nd; bc = c + dc; br = r + dr; bestDir = n;
@@ -120,6 +124,8 @@ export class CaveFlow {
     // to the next tile's centre, then to its own tile's centre, which always
     // leads away from the edges.
     const centre = (column: number, row: number) => ({ x: (column + 0.5) * CAVE_TILE, y: (row + 0.5) * CAVE_TILE });
+    // A climber has no lips to graze.
+    if (this.maxStep === Infinity) return centre(c, r);
     for (const [column, row] of [[c, r], [firstC, firstR]]) {
       const point = centre(column, row);
       if (lineClear(floor, x, y, point.x, point.y)) return point;
