@@ -73,6 +73,8 @@ const LITTLE_FIRE_CUES = {
   "trap-darts": [tone("noise", 5200, 0.06, 0.3, 0, 2400), tone("noise", 4800, 0.06, 0.26, 0.05, 2200), tone("noise", 5400, 0.06, 0.24, 0.1, 2500)],
   "trap-spikes": [tone("noise", 3400, 0.08, 0.32, 0, 1200), tone("triangle", 880, 0.06, 0.16, 0, 520)],
   "trap-rumble": [tone("triangle", 62, 0.9, 0.45, 0, 48), tone("noise", 180, 0.9, 0.36, 0.05, 90)],
+  "trap-blade": [tone("noise", 1800, 0.22, 0.2, 0, 700), tone("triangle", 330, 0.12, 0.08, 0.05, 280)],
+  "trap-crumble": [tone("noise", 900, 0.3, 0.3, 0, 300), tone("noise", 2200, 0.12, 0.2, 0.12, 700), tone("noise", 1500, 0.12, 0.2, 0.22, 500)],
   "trap-crash": [tone("noise", 420, 0.45, 0.5, 0, 120), tone("triangle", 70, 0.35, 0.42, 0, 40)],
   "world-chest": [tone("noise", 650, 0.19, 0.27, 0, 1200), ...run([392, 523, 659, 784], 0.105, 0.24, "triangle").map(t => ({ ...t, at: t.at + 0.17 }))],
   "step-dirt": [tone("noise", 520, 0.10, 0.15, 0, 220)],

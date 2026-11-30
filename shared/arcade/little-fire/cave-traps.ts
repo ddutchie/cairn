@@ -2,39 +2,53 @@ import { hash2, mulberry32 } from "../pixel/terrain";
 
 /**
  * Crypt traps (phase 6 of the cave network plan). They live on the built
- * stretch only: the stairs between crypt halls and the side vaults off them.
+ * stretch only: the stairs between crypt halls, the side vaults off them, and
+ * the halls themselves.
  *
- * - Dart walls: a pressure plate on a stair, wired to slots in the wall two
- *   rows further down. Step on the plate and the lane glows for a beat before
- *   darts sweep across it.
+ * - Dart walls: a row of pressure plates across a stair, all but one plain
+ *   flag at the edge, wired to slots in the wall two rows further down. Tread
+ *   any plate and the lane glows for a beat before darts sweep across it.
  * - Spikes: in each vault doorway, on a fixed rhythm. The tips show before
  *   they shoot up.
  * - The boulder: one per crypt run, on the longest stair. A plate near the top
  *   lets it go behind you, and it rolls the stair to the bottom. The way out is
  *   forward, or into a side vault.
+ * - Swinging blades: a pendulum from a beam across a stair, on a fixed swing.
+ *   Cross while it is over the far wall.
+ * - Collapsing floor: a patch of cracked flags in each crypt hall. A beat after
+ *   it is trodden on it drops into a pit two treads deep, with a rubble ramp at
+ *   one end to climb back out by.
  *
- * Every plate sits off the line a walker takes down the stair, so a route
- * round it always exists; foes blunder onto them, and the traps hurt foes too.
+ * The boulder's plate sits off the line a walker takes down the stair, and a
+ * dart row always leaves its one safe flag, so a route round exists; foes
+ * blunder onto them, and the traps hurt foes too.
  */
 
 const TILE = 12;
 
-export type CaveTrapKind = "darts" | "spikes" | "boulder";
+export type CaveTrapKind = "darts" | "spikes" | "boulder" | "blade" | "collapse";
 export type CaveTrapCell = { x: number; y: number; z: number };
 
 export interface CaveTrap {
   kind: CaveTrapKind;
   /** The chamber whose stair (or vault) the trap is on. */
   index: number;
-  /** The tile that sets it off (darts, boulder); null for spikes, which run on their own. */
+  /** Where it is set off (darts, boulder): the map marks it here. Null for traps that run on their own. */
   plate: CaveTrapCell | null;
-  /** Tiles it strikes: the dart lane's row, the spiked doorway, or a spike strip across a stair. */
+  /** Every tile that sets it off: the boulder's one plate, or a dart row's plates. */
+  plates: CaveTrapCell[];
+  /**
+   * Tiles it strikes: the dart lane's row, the spiked doorway, a spike strip
+   * across a stair, the row a blade swings across, or the flags that give way.
+   */
   lane: CaveTrapCell[];
+  /** Collapse: how far each `lane` tile drops (the pit, or half that for the ramp). */
+  drops: number[];
   /** Darts: the wall they fly from (-1 west, 1 east). Spikes: the vault's side. */
   side: -1 | 1;
   /** Boulder: the line it rolls down, start to end. */
   path: CaveTrapCell[];
-  /** Spikes: offset into the rhythm, so doorways don't all fire together. */
+  /** Spikes and blades: offset into the rhythm, so they don't all go together. */
   phase: number;
   state: "armed" | "fuse" | "firing" | "rearm" | "spent";
   timer: number;
@@ -58,10 +72,20 @@ export const BOULDER_FUSE = 24;
 export const BOULDER_RADIUS = 7;
 const BOULDER_TOP_SPEED = 1.75;
 
+export const BLADE_PERIOD = 120;
+/** Pivot height above the stair, and the arm's length: the blade passes at waist height. */
+export const BLADE_PIVOT = 38;
+export const BLADE_ARM = 31;
+export const COLLAPSE_FUSE = 20;
+/** A collapse drops two treads: too deep to step out of but by the ramp. */
+export const COLLAPSE_DEPTH = 12;
+
 export const TRAP_DAMAGE = {
   darts: { hero: 9, foe: 16 },
   spikes: { hero: 8, foe: 14 },
   boulder: { hero: 24, foe: 80 },
+  blade: { hero: 11, foe: 20 },
+  collapse: { hero: 7, foe: 12 },
 } as const;
 
 /** Rows of a stair before and after which no trap goes: the mouths stay clear for the gates. */
@@ -82,13 +106,15 @@ export interface TrapPlacement {
   /** Tiles a prop stands on, or a pot. */
   occupied: (key: number) => boolean;
   doors: readonly { door: { x: number; y: number }; x: number; z: number; index: number }[];
+  /** Crypt halls, for the collapsing floors: centre, and half width and depth. */
+  halls: readonly { index: number; x: number; y: number; width: number; depth: number }[];
 }
 
 type Row = { y: number; z: number; xs: number[]; walk: number };
 
 function trap(kind: CaveTrapKind, index: number, rest: Partial<CaveTrap>): CaveTrap {
   return {
-    kind, index, plate: null, lane: [], side: 1, path: [], phase: 0,
+    kind, index, plate: null, plates: [], lane: [], drops: [], side: 1, path: [], phase: 0,
     state: "armed", timer: 0, roll: null, hits: new Set(), cycle: -1, sprung: false, ...rest,
   };
 }
@@ -146,7 +172,7 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
       const plate = plateIn(rows, k);
       if (!plate) continue;
       const path = rows.slice(2, rows.length - 2).map(row => ({ x: row.walk, y: row.y + 6, z: row.z }));
-      traps.push(trap("boulder", index, { plate, path }));
+      traps.push(trap("boulder", index, { plate, plates: [plate], path }));
       boulderStair = index;
       break;
     }
@@ -159,15 +185,22 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
     for (let k = MOUTH_ROWS + 1; k + 2 < rows.length - MOUTH_ROWS; k++) {
       if (dressed(rows[k]) && dressed(rows[k + 2]) && dressed(rows[k + 1])) candidates.push(k);
     }
-    // Try them in a seeded order until one has room for a plate off the line.
+    // Try them in a seeded order until one has a safe flag that joins the rows either side.
     for (let tries = candidates.length; tries > 0; tries--) {
       const pick = candidates.splice(Math.floor(roll() * candidates.length), 1)[0];
-      const plate = plateIn(rows, pick);
-      if (!plate) continue;
+      const plateRow = rows[pick];
+      if (plateRow.xs.length < 3) continue;
+      // The safe flag: the end of the row farther from the walk line, so it takes a step aside.
+      const [west, east] = [plateRow.xs[0], plateRow.xs[plateRow.xs.length - 1]];
+      const safe = Math.abs(west + TILE / 2 - plateRow.walk) >= Math.abs(east + TILE / 2 - plateRow.walk) ? west : east;
+      if (input.occupied(tileKey(safe, plateRow.y))) continue;
+      // Straight on from it, both ways: plates either side rule out the diagonals.
+      if (![rows[pick - 1], rows[pick + 1]].every(row => row.xs.includes(safe) && !input.occupied(tileKey(safe, row.y)))) continue;
+      const plates = plateRow.xs.filter(x => x !== safe).map(x => ({ x, y: plateRow.y, z: plateRow.z }));
       const row = rows[pick + 2];
       // From the wall the stair hugs least, so the darts cross its whole width.
       const side: -1 | 1 = row.walk - row.xs[0] > row.xs[row.xs.length - 1] + TILE - row.walk ? -1 : 1;
-      traps.push(trap("darts", index, { plate, lane: lane(row), side }));
+      traps.push(trap("darts", index, { plate: plates[0], plates, lane: lane(row), side }));
       break;
     }
   }
@@ -181,7 +214,7 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
   }
   // A crypt without vaults gets a spike strip across a stair instead, between the other traps.
   if (!input.doors.length) {
-    const taken = new Set(traps.flatMap(trap => [trap.plate?.y, ...trap.lane.map(cell => cell.y)]));
+    const taken = new Set(traps.flatMap(trap => [...trap.plates.map(cell => cell.y), ...trap.lane.map(cell => cell.y)]));
     for (const [index, rows] of stairs) {
       if (index === boulderStair) continue;
       const k = rows.findIndex((row, k) => k > MOUTH_ROWS && k < rows.length - MOUTH_ROWS && dressed(row)
@@ -193,7 +226,68 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
       break;
     }
   }
+  placeBladesAndCollapses(input, stairs, boulderStair, traps, dressed);
   return traps;
+}
+
+/**
+ * Blades on the crypt stairs and a collapsing floor in each crypt hall. On
+ * their own random stream, so the older traps keep their places.
+ */
+function placeBladesAndCollapses(input: TrapPlacement, stairs: ReadonlyMap<number, Row[]>, boulderStair: number,
+  traps: CaveTrap[], dressed: (row: Row) => boolean): void {
+  const { floor, decks, built, key: tileKey, seed } = input;
+  const roll = mulberry32(seed ^ 0x626c6164);
+  // A blade on each stair but the boulder's, on a row at least three tiles
+  // wide, two rows clear of anything already there.
+  for (const [index, rows] of stairs) {
+    if (index === boulderStair) continue;
+    const taken = traps.filter(trap => trap.index === index)
+      .flatMap(trap => [...trap.plates.map(cell => cell.y), ...trap.lane.map(cell => cell.y)]);
+    const free = rows.filter((row, k) => k > MOUTH_ROWS && k < rows.length - MOUTH_ROWS && dressed(row) && row.xs.length >= 3
+      && taken.every(y => Math.abs(y - row.y) > 2 * TILE));
+    if (!free.length) continue;
+    const row = free[Math.floor(roll() * free.length)];
+    traps.push(trap("blade", index, {
+      lane: row.xs.map(x => ({ x, y: row.y, z: row.z })),
+      phase: Math.floor(hash2(index, row.y, seed ^ 0x6277696e) * BLADE_PERIOD),
+    }));
+  }
+  // A collapse in each crypt hall: a patch three tiles across and two deep, on
+  // dressed, level, clear stone with a ring of the same floor round it, so
+  // there is always a way past. Two tiles drop into the pit; the end column
+  // drops half as far, for the ramp out.
+  const clear = (x: number, y: number, z: number) => {
+    const key = tileKey(x, y), cell = floor.get(key);
+    return !!cell && cell.z === z && built.has(key) && !decks.has(key) && !input.occupied(key);
+  };
+  for (const hall of input.halls) {
+    const spots: { x: number; y: number; z: number }[] = [];
+    const reach = hall.depth - 5 * TILE;
+    for (let y = Math.ceil((hall.y - reach) / TILE) * TILE; y + 2 * TILE <= hall.y + reach; y += TILE) {
+      for (let x = Math.ceil((hall.x - hall.width + 2 * TILE) / TILE) * TILE; x + 3 * TILE <= hall.x + hall.width - 2 * TILE; x += TILE) {
+        // Off the hall's middle, where the way from door to door runs.
+        if (x < hall.x + 2 * TILE && x + 3 * TILE > hall.x - 2 * TILE) continue;
+        const z = floor.get(tileKey(x, y))?.z;
+        if (z === undefined) continue;
+        let ok = true;
+        for (let dy = -1; dy <= 2 && ok; dy++) for (let dx = -1; dx <= 3 && ok; dx++) ok = clear(x + dx * TILE, y + dy * TILE, z);
+        if (ok) spots.push({ x, y, z });
+      }
+    }
+    if (!spots.length) continue;
+    const spot = spots[Math.floor(roll() * spots.length)];
+    // The ramp at the end nearer the hall's middle, so the climb out faces the way on.
+    const rampColumn = spot.x + TILE * 1.5 < hall.x ? 2 : 0;
+    const lane: CaveTrapCell[] = [], drops: number[] = [];
+    for (let dy = 0; dy < 2; dy++) {
+      for (let dx = 0; dx < 3; dx++) {
+        lane.push({ x: spot.x + dx * TILE, y: spot.y + dy * TILE, z: spot.z });
+        drops.push(dx === rampColumn ? COLLAPSE_DEPTH / 2 : COLLAPSE_DEPTH);
+      }
+    }
+    traps.push(trap("collapse", hall.index, { lane, drops }));
+  }
 }
 
 /** Where spikes are in their rhythm: 0 down, rising through the warning, 1 up. */
@@ -204,6 +298,23 @@ export function spikeRise(trap: CaveTrap, t: number): number {
   const warnAt = upAt - SPIKE_WARN;
   // The tips creep out to a third, then wait: the shot up is sudden.
   return c >= warnAt ? Math.min(1, (c - warnAt) / 8) * 0.3 : 0;
+}
+
+/** A blade's swing at `t`: where the blade is across its row, its height, and the arm's angle. */
+export function bladeSwing(trap: CaveTrap, t: number): { x: number; y: number; z: number; angle: number; pivotX: number } {
+  const first = trap.lane[0], last = trap.lane[trap.lane.length - 1];
+  const pivotX = (first.x + last.x + TILE) / 2;
+  const reach = Math.min(0.95, ((last.x + TILE - first.x) / 2 - 3) / BLADE_ARM);
+  const angle = Math.asin(reach) * Math.sin(((t + trap.phase) / BLADE_PERIOD) * Math.PI * 2);
+  return {
+    x: pivotX + Math.sin(angle) * BLADE_ARM, y: first.y + TILE / 2,
+    z: first.z + BLADE_PIVOT - Math.cos(angle) * BLADE_ARM, angle, pivotX,
+  };
+}
+
+/** Whether a blade at `t` is close enough to `x` on its row to cut. */
+function bladeAt(trap: CaveTrap, t: number, x: number, reach: number): boolean {
+  return Math.abs(bladeSwing(trap, t).x - x) < reach;
 }
 
 /** True when the tiles under `trap.lane` hurt right now. */
@@ -224,7 +335,10 @@ export interface TrapHooks {
   foes: readonly TrapWalker[];
   /** A trap strikes a walker (the hero has id -1); `kx`, `ky` push it away. */
   strike(walker: TrapWalker, trap: CaveTrap, kx: number, ky: number): void;
-  cue(event: "trap-click" | "trap-darts" | "trap-spikes" | "trap-rumble" | "trap-crash", at: { x: number; y: number; z: number }): void;
+  cue(event: "trap-click" | "trap-darts" | "trap-spikes" | "trap-rumble" | "trap-crash" | "trap-blade" | "trap-crumble",
+    at: { x: number; y: number; z: number }): void;
+  /** A collapse gives way: lower each of `trap.lane` by its `trap.drops`. */
+  collapse(trap: CaveTrap): void;
 }
 
 /** One tick of every trap. Spikes run on `t`; plate traps on their own state. */
@@ -252,9 +366,46 @@ export function stepCaveTraps(traps: readonly CaveTrap[], t: number, hooks: Trap
       }
       continue;
     }
+    if (trap.kind === "blade") {
+      const row = trap.lane[0];
+      // A fresh set of hits each way it swings.
+      const cycle = Math.floor(((t + trap.phase) * 2) / BLADE_PERIOD + 0.5);
+      if (cycle !== trap.cycle) { trap.cycle = cycle; trap.hits.clear(); }
+      const swing = bladeSwing(trap, t);
+      if (Math.abs(swing.angle) < 0.08 && Math.abs(hooks.hero.y - row.y) < 160) hooks.cue("trap-blade", swing);
+      const ahead = bladeSwing(trap, t + 1).x - swing.x;
+      for (const walker of walkers) {
+        if (Math.abs(walker.y - swing.y) > 5 || Math.abs(walker.z - row.z) > 7 || !bladeAt(trap, t, walker.x, 4)) continue;
+        trap.sprung = true;
+        strikeOnce(trap, walker, Math.sign(ahead) || 1, 0);
+      }
+      continue;
+    }
+    if (trap.kind === "collapse") {
+      if (trap.state === "spent") continue;
+      if (trap.state === "armed") {
+        if (!walkers.some(walker => trap.lane.some(cell => onTrapTile(cell, walker.x, walker.y, walker.z)))) continue;
+        trap.state = "fuse";
+        trap.timer = COLLAPSE_FUSE;
+        trap.sprung = true;
+        hooks.cue("trap-crumble", { ...trap.lane[0], x: trap.lane[0].x + 18, y: trap.lane[0].y + 12 });
+        continue;
+      }
+      if (--trap.timer > 0) continue;
+      trap.state = "spent";
+      // Whoever is on the pit tiles falls with it; the ramp end only stumbles.
+      for (const walker of walkers) {
+        if (trap.lane.some((cell, i) => trap.drops[i] === COLLAPSE_DEPTH && onTrapTile(cell, walker.x, walker.y, walker.z))) {
+          strikeOnce(trap, walker, 0, 0);
+        }
+      }
+      hooks.collapse(trap);
+      hooks.cue("trap-crash", { ...trap.lane[0], x: trap.lane[0].x + 18, y: trap.lane[0].y + 12 });
+      continue;
+    }
     const plate = trap.plate!;
     if (trap.state === "armed") {
-      if (!walkers.some(walker => onTrapTile(plate, walker.x, walker.y, walker.z))) continue;
+      if (!walkers.some(walker => trap.plates.some(cell => onTrapTile(cell, walker.x, walker.y, walker.z)))) continue;
       trap.state = "fuse";
       trap.timer = trap.kind === "darts" ? DART_FUSE : BOULDER_FUSE;
       trap.sprung = true;
@@ -331,6 +482,7 @@ export function pointAlong(path: readonly CaveTrapCell[], along: number): CaveTr
 /** Whether a lane is live now or will be within `margin` ticks. */
 function threatens(trap: CaveTrap, t: number, margin: number): boolean {
   if (trap.kind === "darts") return trap.state === "fuse" || trap.state === "firing";
+  if (trap.kind === "blade" || trap.kind === "collapse") return true;
   if (trap.kind !== "spikes") return false;
   return (t + trap.phase) % SPIKE_PERIOD >= SPIKE_PERIOD - SPIKE_UP - SPIKE_WARN - margin;
 }
@@ -351,7 +503,18 @@ export function trapHoldsWay(traps: readonly CaveTrap[], t: number, x: number, y
     if (trap.lane.some(cell => inside(cell, x, y))) continue;
     for (let i = 1; i <= samples; i++) {
       const px = x + (tx - x) * i / samples, py = y + (ty - y) * i / samples;
-      if (trap.lane.some(cell => inside(cell, px, py))) return true;
+      if (!trap.lane.some(cell => inside(cell, px, py))) continue;
+      // Cracked flags: never walk onto them. A blade: wait while it will be
+      // near where the line crosses, over the next few steps.
+      if (trap.kind === "collapse" && trap.state === "armed") return true;
+      if (trap.kind === "blade") {
+        let near = false;
+        for (let dt = 0; dt <= 22 && !near; dt += 2) near = bladeAt(trap, t + dt, px, 10);
+        if (near) return true;
+        break;
+      }
+      if (trap.kind !== "collapse") return true;
+      break;
     }
   }
   return false;

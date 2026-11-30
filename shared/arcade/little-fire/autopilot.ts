@@ -540,7 +540,9 @@ export function caveTravelTarget(sim: LittleFireSim): { x: number; y: number } {
     return { x: side, y: x < region.x + 11 ? y : region.origin + 35 };
   }
   if (y < region.gateY - 30 && Math.abs(x - region.x) > 14) return { x: region.x, y };
-  const next = region.passage.find(point => point.y > y + 8) ?? cave.chest;
+  // Passage points on a plate or cracked flags are skipped: the route to the
+  // next one steps round them, and aiming at one would flip-flop with it.
+  const next = region.passage.find(point => point.y > y + 8 && !cave.trapAvoid.has(caveTileKey(point.x, point.y))) ?? cave.chest;
   // Wait out a dart lane or spikes ahead rather than walk into them.
   return trapHoldsWay(cave.traps, sim.animT, x, y, next.x, next.y) ? { x, y } : next;
 }

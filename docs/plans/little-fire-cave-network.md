@@ -227,12 +227,15 @@ phase 4. Columns now block within 7.
 
 ### 6. Traps: the crypt fights back
 
-**Status: done, three kinds (2026-11-30).** `cave-traps.ts` places and runs
-them; `buildCave` returns `traps` and `trapPlates`.
+**Status: done, five kinds (2026-11-30).** `cave-traps.ts` places and runs
+them; `buildCave` returns `traps`, `trapAvoid` (plates and cracked flags) and
+`collapses` (a count, part of the chunk and route stamps).
 
-- Dart walls: one on each crypt stair but the boulder's. A raised, cracked
-  plate off the walk line (at least 18 from it, on its row and the rows either
-  side) is wired to the row two further down. Treading it clicks; the lane
+- Dart walls: one on each crypt stair but the boulder's. A whole row of
+  raised, cracked plates (`plates`) spans the stair but for one plain flag at
+  the edge furthest from the walk line, with plain flags above and below it
+  so there is a way through. A row needs at least three tiles. The plates are
+  wired to the row two further down. Treading it clicks; the lane
   glows red for `DART_FUSE` (30) ticks, then three darts cross it from slots
   in the wall for `DART_FLIGHT` (16). It rearms after 150 ticks.
 - Spikes: in every vault doorway, on a 150-tick rhythm. The tips creep out 28
@@ -246,15 +249,34 @@ them; `buildCave` returns `traps` and `trapPlates`.
   excepted). Hero damage goes through `damageToHero`, so armour and the
   lining reward count; the boulder also knocks the hero down. A walker on a
   bridge deck above a trap is untouched.
-- A tapped route steps round plates (`heroFlow` vetoes `trapPlates`); steering
-  onto one is the player's doing. Foe routes don't avoid them. The autopilot
-  holds before a live or soon-live lane (`trapHoldsWay`), so `arcade:sim`
-  keeps clearing.
+- Swinging blades: one on each crypt stair but the boulder's, on a dressed
+  row of three or more tiles at least two rows from the other traps. A
+  pendulum from a beam (`BLADE_PIVOT` 38 up, `BLADE_ARM` 31) sweeps the row
+  wall to wall every `BLADE_PERIOD` (120) ticks, so only timing gets you past.
+  It hits once per pass (11 to the hero, 20 to foes).
+- Collapsing floor: one per crypt hall, a 3×2 patch of cracked flags off the
+  hall's middle with a ring of sound floor round it. A walker on it starts a
+  `COLLAPSE_FUSE` (20) crumble; then the floor itself drops (`world.floor`
+  cell z), 12 for most tiles and 6 for the column nearer the hall centre,
+  which is the rubble ramp back up. Anyone on the deep tiles takes fall damage
+  (7 to the hero). The pit stays; chunks and routes rebake from the
+  `collapses` count.
+- A tapped route steps round plates and cracked flags (`heroFlow` vetoes
+  `trapAvoid`); steering, or tapping, onto one is the player's doing. Foe
+  routes don't avoid them. The autopilot skips passage points on those tiles
+  and holds before a live or soon-live lane, armed cracked flags, or a blade
+  about to cross (`trapHoldsWay`), so `arcade:sim` keeps clearing.
 - The cave map marks a plate once it has gone off, spikes once seen, and the
   boulder's rubble.
-- Not done: collapsing floor (needs a level below to drop to) and swinging
-  blades. Doorway spikes sit behind the wall from the default camera until
-  the hero is level with them; only the tips show from further back.
+- Doorway spikes sit behind the wall from the default camera until the hero
+  is level with them; only the tips show from further back.
+- Fixed alongside (pre-dated the traps): solid crystal clusters favour
+  raised floor, so they grew in spring pockets and their two-tile lanes and,
+  with the pocket's pots and prop, could seal the ward stone away (about one
+  cave in three had a sealed ward; `arcade:sim` world 7 timed out on one).
+  No crystal now grows within 42 of a spring or ward, and a solid one needs
+  floor all round its tile. `cave-layout.test.ts` checks every ward is in
+  reach.
 
 Added 2026-11-30: the crypt now reads as built, so it should
 behave like a tomb that was made to keep people out. Traps belong to the
@@ -296,8 +318,6 @@ before it fires and avoidable by a player who is watching, and the sim still
 clears every cavern.
 
 ## Still open from earlier phases
-
-- Collapsing floor and swinging blades (phase 6).
 
 - Shortcuts back (phase 2): a sealed door or rubble slope that opens toward
   an earlier chamber once a chamber is cleared. They pair well with the map,

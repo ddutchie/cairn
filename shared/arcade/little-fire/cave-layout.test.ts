@@ -310,6 +310,32 @@ describe("cavern layout", () => {
     }
   });
 
+  // A ward stone gates its chamber, so the hero must be able to walk up to it
+  // without breaking a pot. One once sat in a spring pocket plugged by crystals.
+  it("leaves every ward stone in reach from the main passage", () => {
+    // 32 caves here; a 1,600-cave sweep found none sealed once the fix went in.
+    for (let seed = 1; seed <= 32; seed++) {
+      const cave = buildCave(seed * 7919, seed % 4);
+      const open = (c: number, r: number) => {
+        const key = caveTileKey(c * CAVE_TILE, r * CAVE_TILE);
+        return !cave.blocked.has(key) && !cave.potTiles.has(key);
+      };
+      cave.regions.forEach((region, index) => {
+        const ward = cave.wards[index];
+        if (!ward) return;
+        const flow = new CaveFlow();
+        const gate = region.passage[region.passage.length - 1];
+        flow.build(cave.world.floor, gate.x, gate.y, 10_000, open, cave.world.decks);
+        // The hero isn't held to tile centres: from a tile beside the stone's footprint it steps within lighting range.
+        const near = [...flow.dist.keys()].some(key => {
+          const cell = cave.world.floor.get(key);
+          return !!cell && Math.hypot(cell.x + 6 - ward.x, cell.y + 6 - ward.y) < 20;
+        });
+        expect(near, `seed ${seed * 7919} chamber ${index} ward ${ward.x},${ward.y}`).toBe(true);
+      });
+    }
+  });
+
   it("makes braziers, ward stones, pots and the sluice lever solid", () => {
     const cave = buildCave(11);
     const pot = cave.world.pots[0];

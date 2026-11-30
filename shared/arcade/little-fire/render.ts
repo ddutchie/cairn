@@ -40,7 +40,7 @@ import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
 import { ARMOR, WEAPONS } from "./equipment";
 import { decorRadius } from "./decor";
-import { BOULDER_FUSE, BOULDER_RADIUS, DART_FLIGHT, pointAlong, spikeRise, type CaveTrap } from "./cave-traps";
+import { BLADE_PIVOT, bladeSwing, BOULDER_FUSE, BOULDER_RADIUS, DART_FLIGHT, pointAlong, spikeRise, type CaveTrap } from "./cave-traps";
 import { Debris, drawRig, hoverPose, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
@@ -2607,8 +2607,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     prof?.begin("terrain");
     const tile = CAVE_TILE;
     // Static terrain is baked per 4×4-tile chunk (see cave-chunks.ts); only
-    // what reshapes it — sealed walls and the sluice — invalidates the cache.
-    const stamp = `${sealed.length}|${sluice.drained}`;
+    // what reshapes it — sealed walls, the sluice and collapsed floors — invalidates the cache.
+    const stamp = `${sealed.length}|${sluice.drained}|${cave.collapses}`;
     const chunkInput = () => ({
       floor: room.floor, decks: room.decks, built: cave.built, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
       trimRgb: style.trim, prop: style.prop, seed: s.seed, hidden, drained,
@@ -3996,9 +3996,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const t = s.animT;
     const near = (x: number, y: number) => Math.abs(x - hero.x) < 190 && Math.abs(y - hero.y) < 220;
     for (const trap of cave.traps) {
-      const plate = trap.plate;
-      if (plate && near(plate.x, plate.y)) {
-        const { x, y, z } = plate;
+      for (const { x, y, z } of trap.plates) {
+        if (!near(x, y)) continue;
         const down = trap.state !== "armed";
         const lift = down ? 0.12 : 0.7;
         const shade = down ? -16 : 10;
@@ -4058,6 +4057,64 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         continue;
       }
       if (trap.kind === "boulder") this.drawTrapBoulder(cam, trap);
+      else if (trap.kind === "blade" && near(trap.lane[0].x + 12, trap.lane[0].y)) this.drawTrapBlade(cam, trap, t);
+      else if (trap.kind === "collapse" && near(trap.lane[0].x + 18, trap.lane[0].y)) this.drawTrapCollapse(cam, trap, [fr, fg, fbl]);
+    }
+  }
+
+  /** A beam across the stair, an iron arm, and a crescent blade at the end of it. */
+  private drawTrapBlade(cam: Cam3D, trap: CaveTrap, t: number): void {
+    const fb = this.fb;
+    const first = trap.lane[0], last = trap.lane[trap.lane.length - 1];
+    const swing = bladeSwing(trap, t);
+    const top = first.z + BLADE_PIVOT;
+    fb.drawBox(cam, first.x - 2, swing.y - 1.6, top, last.x + CAVE_TILE + 2, swing.y + 1.6, top + 3, 74, 56, 42);
+    fb.drawRibbon(cam, swing.pivotX, swing.y, top, swing.x, swing.y, swing.z, 1.2, 70, 68, 72, 255);
+    // Along the arm (d, away from the pivot) and across it (p), in the x–z plane.
+    const dx = Math.sin(swing.angle), dz = -Math.cos(swing.angle);
+    const px = Math.cos(swing.angle), pz = Math.sin(swing.angle);
+    const at = (along: number, across: number): [number, number, number] =>
+      [swing.x + dx * along + px * across, swing.y, swing.z + dz * along + pz * across];
+    const tipA = at(-1.5, 6), tipB = at(-1.5, -6), belly = at(3.5, 0), inner = at(0.6, 0);
+    fb.drawTri(cam, ...tipA, ...belly, ...inner, 196, 200, 210, true, null, 0, 0.8, 24);
+    fb.drawTri(cam, ...inner, ...belly, ...tipB, 196, 200, 210, true, null, 0, 0.8, 24);
+    // The edge catches the light.
+    fb.drawRibbon(cam, ...tipA, ...belly, 0.5, 236, 240, 248, 255);
+    fb.drawRibbon(cam, ...belly, ...tipB, 0.5, 236, 240, 248, 255);
+  }
+
+  /**
+   * Cracked flags: a jagged break across the patch while it holds; the flags
+   * shaking loose once trodden on; rubble in the pit after.
+   */
+  private drawTrapCollapse(cam: Cam3D, trap: CaveTrap, [fr, fg, fbl]: readonly number[]): void {
+    const fb = this.fb, s = this.sim;
+    const { x, y, z } = trap.lane[0];
+    if (trap.state === "spent") {
+      for (const [i, cell] of trap.lane.entries()) {
+        const bottom = cell.z - trap.drops[i];
+        const h = hash2(cell.x, cell.y, 0x72756262);
+        fb.drawBox(cam, cell.x + 2 + h * 3, cell.y + 2, bottom, cell.x + 7 + h * 3, cell.y + 6, bottom + 2.2, fr - 8, fg - 8, fbl - 8);
+        fb.drawBox(cam, cell.x + 6, cell.y + 6 + h * 2, bottom, cell.x + 10, cell.y + 10, bottom + 1.6, fr - 22, fg - 22, fbl - 22);
+      }
+      return;
+    }
+    const lift = 0.06;
+    const dark: [number, number, number] = [Math.max(0, fr - 45), Math.max(0, fg - 45), Math.max(0, fbl - 45)];
+    // One crack wandering the length of the patch, and a few branches off it.
+    const crack = [[1, 9], [7, 12], [13, 10], [19, 13], [25, 11], [31, 14], [35, 12]] as const;
+    for (let i = 0; i + 1 < crack.length; i++) {
+      const [ax, ay] = crack[i], [bx, by] = crack[i + 1];
+      fb.drawRibbon(cam, x + ax, y + ay, z + lift, x + bx, y + by, z + lift, 0.7, ...dark, 255);
+    }
+    for (const [ax, ay, bx, by] of [[7, 12, 5, 19], [19, 13, 22, 4], [25, 11, 29, 20], [13, 10, 11, 3]] as const) {
+      fb.drawRibbon(cam, x + ax, y + ay, z + lift, x + bx, y + by, z + lift, 0.5, ...dark, 255);
+    }
+    if (trap.state !== "fuse") return;
+    // Trodden on: the flags rattle loose before they go.
+    const shake = s.calm ? 0 : (((s.animT >> 1) & 1) ? 0.4 : -0.4);
+    for (const cell of trap.lane) {
+      fb.drawBox(cam, cell.x + 0.6 + shake, cell.y + 0.6, cell.z, cell.x + 11.4 + shake, cell.y + 11.4, cell.z + 0.5, fr + 6, fg + 6, fbl + 6);
     }
   }
 

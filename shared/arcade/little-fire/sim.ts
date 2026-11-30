@@ -4747,7 +4747,7 @@ export class LittleFireSim {
     const key = caveTileKey(goalX, goalY);
     const deck = cave.world.decks.get(key);
     const up = !!deck && goalZ >= deck.z - CAVE_STEP;
-    return `${key}|${up}|${cave.index}|${this.cavePathOpen}|${cave.sluice.drained}`;
+    return `${key}|${up}|${cave.index}|${this.cavePathOpen}|${cave.sluice.drained}|${cave.collapses}`;
   }
 
   /**
@@ -4763,9 +4763,9 @@ export class LittleFireSim {
     const stamp = this.caveRouteStamp(tx, ty, hero.z);
     if (stamp !== this.heroFlowStamp) {
       this.heroFlowStamp = stamp;
-      // A tapped route steps round pressure plates; walking onto one is the player's own doing.
-      const plates = cave.trapPlates;
-      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !plates.has(caveCellKey(c, r)), decks, hero.z);
+      // A tapped route steps round pressure plates and cracked flags; walking onto one is the player's own doing.
+      const avoid = cave.trapAvoid;
+      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z);
     }
     return this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z) ?? { x: tx, y: ty };
   }
@@ -4890,6 +4890,18 @@ export class LittleFireSim {
       hero: { id: -1, x: hero.x, y: hero.y, z: hero.z },
       foes,
       strike: (walker, trap, kx, ky) => this.trapStrike(walker as TrapWalker & { foe?: Enemy }, trap, kx, ky),
+      collapse: trap => {
+        // The flags drop: the floor itself lowers, so walking, routing and the baked chunks all follow.
+        trap.lane.forEach((cell, i) => {
+          const key = caveTileKey(cell.x, cell.y);
+          const ground = cave.world.floor.get(key);
+          if (ground) ground.z = cell.z - trap.drops[i];
+          cave.trapAvoid.delete(key);
+          this.spawnBurst(cell.x + 6, cell.y + 6, cell.z, "#8a7a6a", 5);
+        });
+        cave.collapses++;
+        if (!this.calm) this.shake = Math.max(this.shake, 3.5);
+      },
       cue: (event, at) => {
         this.soundAt(event, at);
         if (event === "trap-crash") {
@@ -4919,6 +4931,7 @@ export class LittleFireSim {
       return;
     }
     if (trap.kind === "boulder") this.knockHeroDown(hero.x - kx, hero.y - ky);
+    else if (trap.kind === "collapse") this.pops.push({ text: "THE FLOOR GAVE WAY!", color: "#ffd36b", x: hero.x, y: hero.y, z: hero.z + 34, life: 55 });
   }
 
   private stepCaveDrips(): void {

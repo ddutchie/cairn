@@ -835,7 +835,16 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     // Routes stay clear: nothing grows across a tunnel or overpass, or up through a bridge.
     const key = caveTileKey(cell.x, cell.y);
     if (tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key)) return [];
-    return [{ x: cell.x + 6, y: cell.y + 6, z: cell.z, scale: 0.5 + roll * 6, yaw: roll * 90 }];
+    // A solid cluster fills its tile. Spring pockets are raised, so clusters
+    // favour them, but a pocket is already crowded with its pots, prop and ward
+    // stone, and its way in is a lane two tiles wide: a cluster in either can
+    // seal the ward away. So none grow near a spring or ward, and elsewhere a
+    // solid one needs floor all round it.
+    const scale = 0.5 + roll * 6;
+    if ([...springs, ...wards].some(point => point && Math.hypot(cell.x + 6 - point.x, cell.y + 6 - point.y) < 42)) return [];
+    if (scale >= CRYSTAL_SOLID && ![-1, 0, 1].every(dy => [-1, 0, 1].every(dx =>
+      floor.has(caveTileKey(cell.x + dx * CAVE_TILE, cell.y + dy * CAVE_TILE))))) return [];
+    return [{ x: cell.x + 6, y: cell.y + 6, z: cell.z, scale, yaw: roll * 90 }];
   });
   // Each grotto glows: crystal clusters in its back corners light the way through.
   for (const [i, wing] of wings.entries()) {
@@ -870,11 +879,13 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   for (const pot of world.pots) {
     for (const [dx, dy] of [[-5, -5], [5, -5], [-5, 5], [5, 5]]) potTiles.set(caveTileKey(pot.x + dx, pot.y + dy), pot);
   }
-  // Traps on the crypt stairs and in the vault doorways, clear of props and pots.
+  // Traps on the crypt stairs, in the vault doorways and in the halls, clear of props, pots, pools and courtyards.
   const traps = placeCaveTraps({
     seed, from: CRYPT_FROM, key: caveTileKey, regions, floor, decks, mainPassage, built,
-    occupied: key => blocked.has(key) || potTiles.has(key),
+    occupied: key => blocked.has(key) || potTiles.has(key) || wetTiles.has(key) || plazaTiles.has(key),
     doors: cryptCells,
+    halls: regions.flatMap((region, index) => index >= CRYPT_FROM && index < regions.length - 1
+      ? [{ index, x: region.x, y: region.origin, width: rooms[index].chamberWidth, depth: rooms[index].chamberDepth }] : []),
   });
   const scenery = {
     growth: bucketCaveScenery(growth),
@@ -900,7 +911,11 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   return {
     style: CAVE_STYLES[styleIndex] ?? CAVE_STYLES[0],
     rooms, regions, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, built, cryptCells, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery, traps,
-    trapPlates: new Set(traps.flatMap(trap => trap.plate ? [caveTileKey(trap.plate.x, trap.plate.y)] : [])),
+    /** Tiles a tapped route steps round: pressure plates, and cracked flags until they give way. */
+    trapAvoid: new Set(traps.flatMap(trap => [...trap.plates, ...(trap.kind === "collapse" ? trap.lane : [])]
+      .map(cell => caveTileKey(cell.x, cell.y)))),
+    /** Floors given way so far: part of the route and chunk stamps. */
+    collapses: 0,
     rewards: [
       { name: heavy ? "Heavy edge" : "Long reach", effect: heavy ? "+20% power · shorter reach" : "+18% reach · less power",
         power: heavy ? 1.2 : 0.94, reach: heavy ? 0.88 : 1.18, guard: 1, speed: 1, health: 0, heal: 0 },
