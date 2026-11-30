@@ -46,7 +46,23 @@ const fixture = await build({
         const y = sim.hero.y + 30;
         const cave = await measure("cave", 0, y);
         const caveSide = await measure("cave-side", -24, y);
-        return [clearing, ruinWall, cave, caveSide];
+        let impact = null;
+        for (let attempt = 0; attempt < 3 && !impact; attempt++) {
+          const { x, y, z } = sim.hero;
+          sim.impactProbe = {
+            source: [x + 4, y + 4, z + 9],
+            listener: [x, y, z + 11],
+            unitsPerMeter: 10,
+            space: sim.cave,
+            impact: { event: "impact-magic", gain: 1, at: Date.now() },
+          };
+          for (let frame = 0; frame < 6 && !impact; frame++) {
+            renderer.draw();
+            impact = sim.impactEcho ?? null;
+            await new Promise(resolve => setTimeout(resolve, 12));
+          }
+        }
+        return { scenes: [clearing, ruinWall, cave, caveSide], impact };
       };
     `,
   },
@@ -66,11 +82,12 @@ try {
   const results = await page.evaluate(() => window.measureAcoustics());
   console.log(JSON.stringify(results, null, 2));
   assert.deepEqual(pageErrors, []);
-  const [clearing, ruins, cave, side] = results.map((scene) => scene.reflection);
+  const [clearing, ruins, cave, side] = results.scenes.map((scene) => scene.reflection);
   assert.equal(clearing, null, "The open clearing should have no qualifying bounce");
   assert.ok(ruins?.delayMs > 10, "The ruins should produce an early reflection");
   assert.ok(cave?.gain > ruins.gain, "The enclosed cave should produce a stronger reflection");
   assert.ok(side && Math.abs(side.pan - cave.pan) > 0.03, "Moving in the cave should change the arrival direction");
+  assert.equal(results.impact?.event, "impact-magic", "The probe should return an echo for a positioned impact");
   if (process.argv[2]) await page.screenshot({ path: process.argv[2] });
 } finally {
   await browser.close();

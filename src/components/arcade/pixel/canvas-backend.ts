@@ -4,7 +4,7 @@
  * offscreen or live 2D canvas with nearest-neighbour rendering.
  */
 
-import { ACOUSTIC_GRID, MAX_ECHO_MS, strongestReflection, type AcousticProbe } from "@cairn/shared/arcade/pixel/acoustics";
+import { ACOUSTIC_GRID, MAX_ECHO_MS, strongestReflection, type AcousticPoint, type AcousticProbe } from "@cairn/shared/arcade/pixel/acoustics";
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
 import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
@@ -89,7 +89,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private glRen: PortRenderer | null = null;
   private gl: WebGL2RenderingContext | null = null;
   private glFailed = false;
-  private acousticDebug: { space: object; samples: Uint8Array; result: ReturnType<typeof strongestReflection> } | null = null;
+  private acousticDebug: { probe: AcousticProbe; samples: Uint8Array; result: ReturnType<typeof strongestReflection> } | null = null;
   private readonly bakeScratch = createPortSoupScratch();
   private readonly staticBakeScratch = createPortSoupScratch();
   private lastStaticKey = "";
@@ -280,13 +280,17 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     return this.glRen;
   }
 
-  private drawAcousticDebug(probe: AcousticProbe, x: number, y: number, w: number, h: number, px: number, py: number): void {
+  private drawAcousticDebug(probe: AcousticProbe, x: number, y: number, w: number, h: number, px: number, py: number, source?: [number, number]): void {
     const ctx = this.ctx;
-    const debug = this.acousticDebug?.space === probe.space ? this.acousticDebug : null;
+    const debug = this.acousticDebug?.probe.space === probe.space ? this.acousticDebug : null;
     const result = debug?.result;
     ctx.save();
     ctx.fillStyle = "#ffcf67";
     ctx.fillRect(px - 2, py - 2, 5, 5);
+    if (source) {
+      ctx.fillStyle = "#e890ff";
+      ctx.fillRect(source[0] - 2, source[1] - 2, 5, 5);
+    }
     if (debug) {
       for (let i = 0; i < debug.samples.length / 4; i++) {
         const confidence = debug.samples[i * 4 + 3];
@@ -300,6 +304,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
           ctx.beginPath();
           ctx.moveTo(px, py);
           ctx.lineTo(gx, gy);
+          if (source) ctx.lineTo(source[0], source[1]);
           ctx.stroke();
           ctx.fillRect(gx - 2, gy - 2, 5, 5);
         }
@@ -474,7 +479,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       const direct = Math.hypot(x - probe.listener[0], y - probe.listener[1], z - probe.listener[2]) / probe.unitsPerMeter;
       const result = strongestReflection(samples, direct);
       acoustics.accept(probe, result);
-      if (debugAcoustics) this.acousticDebug = { space: probe.space, samples: samples.slice(), result };
+      if (debugAcoustics) this.acousticDebug = { probe, samples: samples.slice(), result };
     } : undefined);
 
     this.ctx.globalAlpha = alpha;
@@ -483,13 +488,19 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     if (crispK) this.ctx.imageSmoothingEnabled = false;
     this.ctx.globalAlpha = 1;
     if (debugAcoustics && acoustics && cam) {
-      const [x, y, z] = acoustics.probe.listener;
-      const vx = x - cam.ex, vy = y - cam.ey, vz = z - cam.ez;
-      const depth = vx * cam.fx + vy * cam.fy + vz * cam.fz;
-      if (depth > cam.near) {
-        const px = dx + (0.5 + (vx * cam.rx + vy * cam.ry + vz * cam.rz) * cam.focal / (2 * cam.hw * depth)) * dw;
-        const py = dy + (0.5 - (vx * cam.ux + vy * cam.uy + vz * cam.uz) * cam.focal / (2 * cam.hh * depth)) * dh;
-        this.drawAcousticDebug(acoustics.probe, dx, dy, dw, dh, px, py);
+      const project = ([x, y, z]: AcousticPoint): [number, number] | undefined => {
+        const vx = x - cam.ex, vy = y - cam.ey, vz = z - cam.ez;
+        const depth = vx * cam.fx + vy * cam.fy + vz * cam.fz;
+        if (depth <= cam.near) return;
+        return [
+          dx + (0.5 + (vx * cam.rx + vy * cam.ry + vz * cam.rz) * cam.focal / (2 * cam.hw * depth)) * dw,
+          dy + (0.5 - (vx * cam.ux + vy * cam.uy + vz * cam.uz) * cam.focal / (2 * cam.hh * depth)) * dh,
+        ];
+      };
+      const activeProbe = this.acousticDebug?.probe.space === acoustics.probe.space ? this.acousticDebug.probe : acoustics.probe;
+      const listener = project(activeProbe.listener);
+      if (listener) {
+        this.drawAcousticDebug(activeProbe, dx, dy, dw, dh, ...listener, activeProbe.impact ? project(activeProbe.source) : undefined);
       }
     } else {
       this.acousticDebug = null;

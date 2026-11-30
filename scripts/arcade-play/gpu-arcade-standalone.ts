@@ -402,6 +402,11 @@ function start(boot: ArcadeBootPayload): void {
       sim.events.length = 0;
     }
 
+    if (sim instanceof LittleFireSim && sim.soundCues.length) {
+      if (!paused && !document.hidden) post({ type: "soundCues", list: sim.soundCues });
+      sim.soundCues.length = 0;
+    }
+
     const over = isRunOver(sim);
     if (over !== ended) {
       ended = over;
@@ -416,6 +421,12 @@ function start(boot: ArcadeBootPayload): void {
     if (!contextLost && !document.hidden && (!paused || dirtyResize)) {
       const t0 = performance.now();
       renderer.draw(paused ? 0 : acc / STEP_MS);
+      if (sim instanceof LittleFireSim && sim.impactEcho) {
+        const echo = sim.impactEcho;
+        sim.impactEcho = undefined;
+        const fx = arcadeFx();
+        if (!paused) post({ type: "impactEcho", echo, audible: fx.acoustics, debug: fx.debug3d === "acoustics" });
+      }
       const dt = performance.now() - t0;
       drawMsSum += dt;
       fpsFrames++;

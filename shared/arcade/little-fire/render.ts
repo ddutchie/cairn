@@ -1,6 +1,6 @@
-import type { AcousticProbe, AcousticReflection } from "../pixel/acoustics";
+import { MAX_ECHO_MS, remainingEchoDelay, type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "./cave-habitats";
-import { nearbyCaveScenery } from "./cave-scenery";
+import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "./cave-scenery";
 import { drawCaveRuin, ruinMeshes } from "./cave-ruin-models";
 import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
@@ -2317,15 +2317,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (Math.abs(x - hero.x) > 160 || drained(x, y)) continue;
       const base = s.caveBaseAt(x, y);
       const level = s.surfaceZ(x, y) < base - 3 ? base - 4 : s.surfaceZ(x, y) + 0.2;
-      const cycle = (t + phase) % 240;
-      if (cycle < 30) {
-        const k = cycle / 30;
+      const cycle = caveDripCycle(t, phase);
+      if (cycle < CAVE_DRIP_LAND_TICK) {
+        const k = cycle / CAVE_DRIP_LAND_TICK;
         const z = level + 70 * (1 - k * k);
         fb.glowPaint = 170;
         fb.drawBox(cam, x - 0.5, y - 0.5, z, x + 0.5, y + 0.5, z + 1.6, 170, 228, 226);
         fb.glowPaint = 0;
       } else if (cycle < 70) {
-        const k = (cycle - 30) / 40, r = 1.5 + k * 8, w = 0.6;
+        const k = (cycle - CAVE_DRIP_LAND_TICK) / 40, r = 1.5 + k * 8, w = 0.6;
         const mix = (a: number, b: number) => Math.round(a + (b - a) * k);
         const cr = mix(150, 40), cg = mix(214, 96), cb = mix(208, 108), z = level + 0.3;
         fb.drawBox(cam, x - r, y - r, z, x + r, y - r + w, z + 0.1, cr, cg, cb, true);
@@ -3041,6 +3041,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * latched per toggle so a broken backend costs one frame, not every frame.
    */
   private readonly acceptAcoustics = (probe: AcousticProbe, reflection: AcousticReflection | undefined) => {
+    if (probe.impact) {
+      if (this.sim.impactProbe === probe) this.sim.impactProbe = undefined;
+      if (reflection) {
+        const echo = { ...probe.impact, reflection };
+        if (remainingEchoDelay(echo) !== undefined) this.sim.impactEcho = echo;
+      }
+      return;
+    }
     const previous = this.sim.weaponReflection;
     const at = Date.now();
     if (reflection) {
@@ -3057,8 +3065,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim, fx = arcadeFx();
     if (s.state !== "play" || (!fx.acoustics && fx.debug3d !== "acoustics")) return;
     const { x, y, z } = s.hero;
+    const impact = s.impactProbe;
+    if (impact?.impact && (impact.space !== (s.cave ?? s.hero) || Date.now() - impact.impact.at > MAX_ECHO_MS)) {
+      s.impactProbe = undefined;
+    }
     this.fb.gpuAcoustics = {
-      probe: { source: [x, y, z + 11], listener: [x, y, z + 11], unitsPerMeter: 10, space: s.cave ?? s.hero },
+      probe: s.impactProbe ?? { source: [x, y, z + 11], listener: [x, y, z + 11], unitsPerMeter: 10, space: s.cave ?? s.hero },
       accept: this.acceptAcoustics,
     };
   }

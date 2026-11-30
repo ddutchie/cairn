@@ -6,6 +6,7 @@ export interface AcousticProbe {
   unitsPerMeter: number;
   /** Changes when the listener moves between worlds or starts another run. */
   space: object;
+  impact?: { event: string; gain: number; at: number };
 }
 
 export interface AcousticReflection {
@@ -14,6 +15,23 @@ export interface AcousticReflection {
   pan: number;
   confidence: number;
   pathMeters: number;
+}
+
+export interface AcousticEcho {
+  event: string;
+  at: number;
+  gain: number;
+  reflection: AcousticReflection;
+}
+
+export function isReflectiveImpact(event: string): boolean {
+  return event === "impact-magic" || event === "foe-titan-slam" || event === "foe-spit-splash";
+}
+
+/** Late GPU results are discarded so an echo doesn't sound like a second hit. */
+export function remainingEchoDelay(echo: AcousticEcho, now = Date.now()): number | undefined {
+  const remaining = echo.at + echo.reflection.delayMs - now;
+  return remaining < -18 ? undefined : Math.max(0, remaining);
 }
 
 export const ACOUSTIC_GRID = 16;

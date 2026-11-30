@@ -22,3 +22,10 @@ export function* nearbyCaveScenery<T extends Point>(buckets: ReadonlyMap<number,
     if (bucket) yield* bucket;
   }
 }
+
+export const CAVE_DRIP_LAND_TICK = 30;
+
+/** Each visible drip has its own repeat interval and offset. */
+export function caveDripCycle(tick: number, phase: number): number {
+  return (tick + phase) % (190 + (phase * 17) % 157);
+}

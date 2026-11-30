@@ -17,7 +17,7 @@ import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { storage } from "@/lib/storage";
 import { AmbiencePlayer } from "./ambience";
-import { playEvents } from "./sound";
+import { playEvents, playImpactEcho, playSound } from "./sound";
 import { clearedTasks, type ClearedTask } from "./results";
 import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
@@ -154,6 +154,10 @@ export function PixelScreen({
           console.debug("Arcade acoustics", { space: sim.cave ? "cave" : "overworld", tick: sim.t, reflection: reflection ?? null });
         }
         playEvents(sim.events, fx.acoustics ? reflection : undefined);
+        if (sim instanceof LittleFireSim) {
+          for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan });
+          sim.soundCues.length = 0;
+        }
         acc -= STEP;
       }
       const over = isRunOver(game.sim);
@@ -164,6 +168,13 @@ export function PixelScreen({
       }
       const t0 = performance.now();
       game.render(pausedRef.current ? 0 : acc / STEP);
+      if (game.sim instanceof LittleFireSim && game.sim.impactEcho) {
+        const echo = game.sim.impactEcho;
+        game.sim.impactEcho = undefined;
+        const fx = arcadeFx();
+        if (!pausedRef.current && fx.acoustics) playImpactEcho(echo);
+        if (fx.debug3d === "acoustics") console.debug("Arcade impact acoustics", echo);
+      }
       const dt = performance.now() - t0;
       drawMsSum += dt;
       fpsFrames++;

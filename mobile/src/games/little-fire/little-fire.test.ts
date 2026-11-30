@@ -1,3 +1,5 @@
+import { caveTileKey } from "@cairn/shared/arcade/little-fire/cave";
+import { bucketCaveScenery, CAVE_DRIP_LAND_TICK } from "@cairn/shared/arcade/little-fire/cave-scenery";
 import { describe, expect, it } from "vitest";
 import { DEMO_ARCADE_PROJECTS, type ArcadeProject } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
@@ -40,6 +42,76 @@ function makeNoopBackend() {
 }
 
 describe("LittleFireSim", () => {
+  it("plays a cave drop when it lands and no longer plays it on the drained lake", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.caveEntrance = { x: sim.hero.x, y: sim.hero.y, z: 0 };
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    const { x, y } = sim.hero;
+    cave.scenery.drips = bucketCaveScenery([{ x, y, phase: 0 }]);
+    sim.animT = CAVE_DRIP_LAND_TICK - 2;
+    sim.step();
+    expect(sim.soundCues.some(cue => cue.event.startsWith("water-drop-"))).toBe(false);
+    sim.step();
+    expect(sim.soundCues.some(cue => cue.event.startsWith("water-drop-"))).toBe(true);
+
+    cave.sluice.drained = true;
+    cave.sluice.lakeCells.add(caveTileKey(x, y));
+    sim.soundCues.length = 0;
+    sim.animT = CAVE_DRIP_LAND_TICK - 1;
+    sim.step();
+    expect(sim.soundCues.some(cue => cue.event.startsWith("water-drop-"))).toBe(false);
+  });
+
+  it("triggers footsteps at the walking animation's contact phase", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.hero.x = 40;
+    sim.hero.y = 0;
+    sim.hero.walkPhase = Math.PI - 0.1;
+    sim.step();
+    expect(sim.soundCues.some(cue => cue.event.startsWith("step-"))).toBe(false);
+    sim.setKey("KeyD", true);
+    sim.step();
+    expect(sim.hero.walkPhase).toBeGreaterThan(Math.PI);
+    expect(sim.soundCues.some(cue => cue.event.startsWith("step-"))).toBe(true);
+  });
+
+  it("pans the campfire to the listener's left or right", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.npcs = [];
+    sim.rimNomad = null;
+    sim.rocks = [];
+    sim.hero.y = 0;
+    sim.hero.x = 45;
+    expect(sim.ambience.firePan).toBeLessThan(-0.5);
+    sim.hero.x = -45;
+    expect(sim.ambience.firePan).toBeGreaterThan(0.5);
+  });
+
+  it("sounds a missed Titan slam without a hero damage cue", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    sim.hero.x = 100;
+    sim.hero.y = 0;
+    sim.hero.attackCd = 30;
+    const boss = sim.spawnBoss();
+    Object.assign(boss, { x: 0, y: 0, slamWindup: 1, slamRadius: 76 });
+    sim.step();
+    expect(sim.soundCues.map(cue => cue.event)).toContain("foe-titan-slam");
+    expect(sim.events).not.toContain("hurt");
+  });
+
+  it("emits a distinct ignition cue when an unlit fire is fed", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("magic");
+    sim.fire.lit = false;
+    expect(sim.feedFire()).toBe(true);
+    expect(sim.soundCues.map(cue => cue.event)).toContain("world-fire-light");
+  });
+
   it("changes the weapon cue and ambience when entering a cave", () => {
     const sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "pointer", projects: DEMO_ARCADE_PROJECTS });
     sim.startGame("range");
@@ -51,7 +123,6 @@ describe("LittleFireSim", () => {
     sim.caveEntrance = { x: sim.hero.x, y: sim.hero.y, z: 0 };
     expect(sim.enterCave()).toBe(true);
     expect(sim.ambience.cave).toBeGreaterThan(0);
-    expect(sim.ambience.drips).toBeGreaterThan(0);
     expect(sim.ambience.wind).toBeUndefined();
     sim.hero.attackCd = 0;
     expect(sim.performAction(sim.hero.x, sim.hero.y + 20)).toBe(true);
@@ -1136,6 +1207,7 @@ describe("little-fire weather pick (slice 15)", () => {
     stalker.lungeCd = 0;
     sim.step();
     expect(stalker.lungeTell).toBe(16);
+    expect(sim.soundCues.map(cue => cue.event)).toContain("foe-stalker-tell");
     expect(stalker.lungeTimer ?? 0).toBe(0);
     for (let i = 0; i < 15; i++) sim.step();
     expect(stalker.lungeTell).toBe(1);
@@ -1144,6 +1216,7 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(stalker.y).toBe(0);
     sim.step();
     expect(stalker.lungeTell).toBe(0);
+    expect(sim.soundCues.map(cue => cue.event)).toContain("foe-stalker-pounce");
     expect(stalker.lungeTimer).toBeGreaterThan(0);
     expect(stalker.x).toBeGreaterThan(40); // moved east toward hero, not west toward fire
 

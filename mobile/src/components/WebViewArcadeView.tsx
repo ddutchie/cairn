@@ -6,13 +6,14 @@ import { GamePauseContext } from "@/components/game-pause";
 import { RunResultsCard } from "@/components/RunResultsCard";
 import { getMeta, setMeta } from "@/db";
 import { listClearedTasks } from "@/db/arcade-results";
-import { playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
+import { playArcadeImpactEcho, playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
 import { hudFromInsets } from "@/games/pixel/hud";
 import { useModalOpenHaptic } from "@/haptics";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
 import { GPU_ARCADE_HTML } from "@/webview-assets/gpu-arcade-assets";
-import type { AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
+import type { LittleFireCue } from "@cairn/shared/arcade/pixel/sound";
+import type { AcousticEcho, AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
@@ -67,6 +68,8 @@ export function WebViewArcadeView({
 type WebToNativeMsg =
   | { type: "ready" }
   | { type: "frame"; probe: number }
+  | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }
+  | { type: "soundCues"; list: LittleFireCue[] }
   | { type: "events"; list: string[]; reflection?: AcousticReflection }
   | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
   | { type: "best"; best: number }
@@ -235,6 +238,11 @@ function WebHost({
       if (msg.probe === probe.current) clearWakeTimer();
     } else if (msg.type === "acoustics") {
       console.debug("Arcade acoustics", msg);
+    } else if (msg.type === "impactEcho") {
+      if (!effectivePaused && msg.audible) playArcadeImpactEcho(msg.echo);
+      if (msg.debug) console.debug("Arcade impact acoustics", msg.echo);
+    } else if (msg.type === "soundCues") {
+      if (!effectivePaused) for (const cue of msg.list) playArcadeSound(cue.event, undefined, cue.gain, cue.pan);
     } else if (msg.type === "events") {
       for (const e of msg.list) {
         emitRef.current(e);

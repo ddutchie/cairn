@@ -437,11 +437,13 @@ export function makePortRenderer(
     if (acousticUnavailable || (!probe && !acousticPending) || !gNormalTex || !sceneDepthTex) return;
     const now = performance.now();
     const target = readback.PIXEL_PACK_BUFFER;
+    let completedImpact: AcousticProbe | undefined;
     if (acousticPending && acousticGpu) {
       const { sync, probe: request, at } = acousticPending;
       const status = readback.clientWaitSync(sync, 0, 0);
       if (status === readback.TIMEOUT_EXPIRED) return;
       acousticPending = null;
+      if (request.impact) completedImpact = request;
       readback.deleteSync(sync);
       if (status === readback.WAIT_FAILED) {
         acousticUnavailable = true;
@@ -454,7 +456,7 @@ export function makePortRenderer(
         accept(request, acousticBytes);
       }
     }
-    if (!probe || now < acousticNextAt) return;
+    if (!probe || (probe.impact ? probe === completedImpact : now < acousticNextAt)) return;
     acousticNextAt = now + 120;
     if (!acousticGpu) {
       try {

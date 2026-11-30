@@ -1,6 +1,6 @@
 /** Plays the arcade's synthesised effects with Web Audio, and remembers the mute switch. */
 
-import { reflectedWeapon, type AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
+import { reflectedWeapon, remainingEchoDelay, type AcousticEcho, type AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import { pitchJitterFor, SOUNDS, type Tone } from "@cairn/shared/arcade/pixel/sound";
 import { storage } from "@/lib/storage";
 
@@ -114,6 +114,17 @@ export function playSound(event: string, opts?: PlaySoundOpts): void {
     for (const t of SOUNDS[dry]) {
       playTone(ac, { ...t, at: t.at + echo.delayMs / 1000 }, pitch, gainScale * echo.gain, echo.pan, false);
     }
+  }
+}
+
+export function playImpactEcho(echo: AcousticEcho): void {
+  const delay = remainingEchoDelay(echo);
+  const tones = SOUNDS[echo.event];
+  if (delay === undefined || !tones || isMuted()) return;
+  const ac = context();
+  if (!ac || ac.state !== "running") return;
+  for (const t of tones) {
+    playTone(ac, { ...t, at: t.at + delay / 1000 }, 1, echo.gain * echo.reflection.gain, echo.reflection.pan, false);
   }
 }
 

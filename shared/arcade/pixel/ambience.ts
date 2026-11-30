@@ -9,14 +9,23 @@
  */
 import { RATE } from "./sound";
 
-export type AmbienceLayer = "fire" | "wind" | "tension" | "surf" | "cave" | "drips";
-export const AMBIENCE_LAYERS: AmbienceLayer[] = ["fire", "wind", "tension", "surf", "cave", "drips"];
+export type AmbienceLayer = "fire" | "wind" | "tension" | "surf" | "cave";
+export const AMBIENCE_LAYERS: AmbienceLayer[] = ["fire", "wind", "tension", "surf", "cave"];
 
 /** Target level per layer, 0..1. Absent layers are silent. */
-export type AmbienceLevels = Partial<Record<AmbienceLayer, number>>;
+export type AmbienceLevels = Partial<Record<AmbienceLayer, number>> & {
+  firePan?: number;
+  surfPan?: number;
+};
+
+export function ambiencePan(levels: AmbienceLevels | undefined, layer: AmbienceLayer): number | undefined {
+  if (layer === "fire") return levels?.firePan;
+  if (layer === "surf") return levels?.surfPan;
+  return undefined;
+}
 
 /** Peak volume per layer at level 1 (beds sit well under the effects). */
-const LAYER_GAIN: Record<AmbienceLayer, number> = { fire: 0.32, wind: 0.26, tension: 0.2, surf: 0.28, cave: 0.20, drips: 0.24 };
+const LAYER_GAIN: Record<AmbienceLayer, number> = { fire: 0.32, wind: 0.26, tension: 0.2, surf: 0.28, cave: 0.20 };
 
 /** Loop length in seconds: long enough that the gusts and pops don't audibly repeat. */
 export const LOOP_SECONDS = 6;
@@ -57,8 +66,6 @@ export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS)
   const fade = Math.round(0.5 * RATE);
   const buf = new Float32Array(n + fade);
   let brown = 0, lp = 0, lp2 = 0, pop = 0, popF = 0;
-  let dripPhase = 0;
-  const echo = layer === "drips" ? new Float32Array(Math.round(0.115 * RATE)) : null;
   for (let i = 0; i < buf.length; i++) {
     const w = rnd();
     brown = Math.max(-1, Math.min(1, brown * 0.995 + w * 0.06));
@@ -82,20 +89,6 @@ export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS)
     } else if (layer === "cave") {
       lp += (w - lp) * 0.012;
       s = (brown * 0.7 + lp * 2.5) * (0.65 + 0.2 * lfo(1, j) + 0.15 * lfo(3, j));
-    } else if (echo) {
-      lp += (w - lp) * 0.12;
-      if (pop < 0.005 && rnd() > 0.99983) {
-        pop = 0.5 + Math.abs(rnd()) * 0.5;
-        popF = 900 + Math.abs(rnd()) * 650;
-        dripPhase = 0;
-      }
-      dripPhase += (TAU * popF) / RATE;
-      popF *= 0.9996;
-      const tap = Math.sin(dripPhase) * pop;
-      pop *= 0.993;
-      const slot = i % echo.length;
-      s = tap + echo[slot] + lp * 0.28;
-      echo[slot] = tap * 0.32 + echo[slot] * 0.27;
     } else {
       // surf: two swells per loop, brighter at their crest.
       const swell = 0.5 + 0.5 * lfo(2, j);
@@ -121,7 +114,7 @@ export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS)
  * on the way down so a closed menu goes quiet promptly. `muted` targets 0.
  */
 export class AmbienceMix {
-  readonly cur: Record<AmbienceLayer, number> = { fire: 0, wind: 0, tension: 0, surf: 0, cave: 0, drips: 0 };
+  readonly cur: Record<AmbienceLayer, number> = { fire: 0, wind: 0, tension: 0, surf: 0, cave: 0 };
 
   step(target: AmbienceLevels | undefined, muted: boolean, dt = 1 / 60, rate = 1.6): Record<AmbienceLayer, number> {
     for (const l of AMBIENCE_LAYERS) {

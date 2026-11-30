@@ -63,6 +63,53 @@ function caveEcho(tones: Tone[]): Tone[] {
   ];
 }
 
+const LITTLE_FIRE_CUES = {
+  "world-fire-light": [tone("noise", 480, 0.34, 0.37, 0, 2100), tone("noise", 4300, 0.045, 0.25, 0.16, 850)],
+  "world-pot-break": [tone("noise", 4500, 0.12, 0.37, 0, 970), tone("triangle", 740, 0.12, 0.18, 0, 290), tone("noise", 2600, 0.07, 0.2, 0.09, 820)],
+  "world-wardstone": [tone("triangle", 392, 0.44, 0.29, 0, 480), tone("triangle", 659, 0.40, 0.2, 0.09, 820)],
+  "world-sluice": [tone("noise", 320, 0.31, 0.4, 0, 130), tone("noise", 2400, 0.77, 0.36, 0.13, 500)],
+  "world-gate": [tone("noise", 330, 0.5, 0.44, 0, 870), tone("triangle", 94, 0.23, 0.35, 0.4, 42)],
+  "world-chest": [tone("noise", 650, 0.19, 0.27, 0, 1200), ...run([392, 523, 659, 784], 0.105, 0.24, "triangle").map(t => ({ ...t, at: t.at + 0.17 }))],
+  "step-dirt": [tone("noise", 520, 0.10, 0.15, 0, 220)],
+  "step-stone": [tone("noise", 2200, 0.055, 0.13, 0, 490), tone("triangle", 290, 0.065, 0.09, 0, 130)],
+  "step-wood": [tone("triangle", 148, 0.085, 0.17, 0, 91), tone("noise", 1900, 0.04, 0.08)],
+  "step-water": [tone("noise", 3200, 0.14, 0.18, 0, 530)],
+  "impact-stone": [tone("noise", 3400, 0.14, 0.38, 0, 440), tone("triangle", 260, 0.10, 0.18, 0, 100)],
+  "impact-magic": [tone("noise", 3400, 0.25, 0.33, 0, 340), tone("triangle", 590, 0.24, 0.24, 0, 160)],
+  "foe-ambient-growl": [tone("noise", 370, 0.27, 0.24, 0, 190), tone("triangle", 120, 0.22, 0.14, 0.04, 83)],
+  "foe-ambient-bat": [tone("triangle", 1250, 0.075, 0.14, 0, 1950), tone("noise", 950, 0.13, 0.14, 0.04, 360)],
+  "foe-ambient-heavy": [tone("triangle", 104, 0.22, 0.24, 0, 63), tone("noise", 265, 0.26, 0.24, 0.015, 105)],
+  "water-drop-light": [tone("triangle", 1420, 0.085, 0.22, 0, 610), tone("noise", 2100, 0.06, 0.14, 0.002, 650)],
+  "water-drop-deep": [tone("triangle", 780, 0.13, 0.24, 0, 315), tone("triangle", 1120, 0.10, 0.09, 0.047, 400)],
+  "foe-stalker-tell": [tone("noise", 680, 0.25, 0.44, 0, 240), tone("triangle", 130, 0.2, 0.22, 0, 76)],
+  "foe-stalker-pounce": [tone("noise", 360, 0.16, 0.43, 0, 2800), tone("triangle", 116, 0.1, 0.27, 0.04, 63)],
+  "foe-bat-tell": [tone("triangle", 2350, 0.095, 0.23, 0, 970), tone("triangle", 1820, 0.1, 0.28, 0.08, 680)],
+  "foe-bat-strike": [tone("noise", 2250, 0.13, 0.34, 0, 420)],
+  "foe-spit-tell": [tone("sawtooth", 85, 0.26, 0.17, 0, 235), tone("noise", 480, 0.19, 0.27, 0.05, 880)],
+  "foe-spit-release": [tone("noise", 540, 0.14, 0.32, 0, 1700)],
+  "foe-spit-splash": [tone("noise", 2400, 0.23, 0.41, 0, 330), tone("triangle", 175, 0.13, 0.2, 0, 57)],
+  "foe-ward": [tone("triangle", 365, 0.34, 0.25, 0, 605), tone("triangle", 543, 0.3, 0.16, 0.075, 444)],
+  "foe-titan-tell": [tone("triangle", 87, 0.48, 0.4, 0, 54), tone("noise", 310, 0.33, 0.34, 0.08, 135)],
+  "foe-titan-slam": [tone("triangle", 124, 0.32, 0.52, 0, 45), tone("noise", 1600, 0.38, 0.5, 0, 180)],
+  "foe-melee-tell": [tone("noise", 310, 0.15, 0.24, 0, 700)],
+  "foe-melee-strike": [tone("noise", 1000, 0.12, 0.26, 0, 180)],
+};
+
+export interface LittleFireCue {
+  event: keyof typeof LITTLE_FIRE_CUES;
+  x: number;
+  y: number;
+  gain: number;
+  pan: number;
+}
+
+export function cuePriority(event: string): number {
+  if (event === "hurt") return 3;
+  if (event.startsWith("foe-") && event.endsWith("-tell")) return 2;
+  if (event.startsWith("step-") || event.startsWith("foe-ambient-") || event.startsWith("water-drop-")) return 0;
+  return 1;
+}
+
 const FIRE_IMPACT = [tone("noise", 1300, 0.12, 0.28, 0, 220), tone("triangle", 155, 0.12, 0.29, 0, 70)];
 
 /** Event name (as a sim reports it) to effect. Anything not listed is silent. */
@@ -109,13 +156,14 @@ export const SOUNDS: Record<string, Tone[]> = {
   bail: [...BOOM, ...HURT],
   // Basecamp & A Little Fire
   ...LITTLE_FIRE_WEAPONS,
+  ...LITTLE_FIRE_CUES,
   "fire-bow-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-bow"]),
   "fire-blade-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-blade"]),
   "fire-forge-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-forge"]),
   "fire-magic-cave": caveEcho(LITTLE_FIRE_WEAPONS["fire-magic"]),
   "fire-impact": FIRE_IMPACT,
   "fire-impact-cave": caveEcho(FIRE_IMPACT),
-  chop: THUD,
+  chop: [...THUD, tone("noise", 2500, 0.11, 0.31, 0, 390)],
   fell: [...THUD, ...POP],
   spark: COIN,
   ember: BLIP,
@@ -123,7 +171,7 @@ export const SOUNDS: Record<string, Tone[]> = {
   sluice: WHOOSH,
   build: GOOD,
   secret: FANFARE,
-  feed: BLIP,
+  feed: [tone("triangle", 112, 0.105, 0.33, 0, 58), tone("noise", 2000, 0.16, 0.32, 0.02, 480)],
   dispel: WHOOSH,
   dim: BUZZ,
   endure: GOOD,
@@ -339,6 +387,13 @@ function renderPcm(tones: Tone[], gain: number): Float32Array {
     }
   }
   return mix;
+}
+
+/** Stereo WAV for hosts that don't provide a pan control on the native player. */
+export function renderPannedWav(tones: Tone[], pan: number, delayMs = 0): Uint8Array {
+  const pcm = renderPcm(delayMs ? tones.map(tone => ({ ...tone, at: tone.at + delayMs / 1000 })) : tones, 0.8);
+  const left = Math.min(1, 1 - pan), right = Math.min(1, 1 + pan);
+  return pcmWav(pcm.map(sample => sample * left), pcm.map(sample => sample * right));
 }
 
 /** Keep the existing sound centered and add a softer, directional copy. */
