@@ -3,6 +3,7 @@ import { bucketCaveScenery, nearbyCaveScenery } from "./cave-scenery";
 import { collapseRuin } from "./cave-ruins";
 import { CAVE_STEP, CHAMBER_NAMES, COMBAT_CHAMBERS, chamberRelief, type ChamberKind } from "./cave-relief";
 import { hash2, mulberry32 } from "../pixel/terrain";
+import { placeCaveTraps } from "./cave-traps";
 
 export const CAVE_TILE = 12;
 const NECK_HALF_WIDTH = 2 * CAVE_TILE;
@@ -869,6 +870,12 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   for (const pot of world.pots) {
     for (const [dx, dy] of [[-5, -5], [5, -5], [-5, 5], [5, 5]]) potTiles.set(caveTileKey(pot.x + dx, pot.y + dy), pot);
   }
+  // Traps on the crypt stairs and in the vault doorways, clear of props and pots.
+  const traps = placeCaveTraps({
+    seed, from: CRYPT_FROM, key: caveTileKey, regions, floor, decks, mainPassage, built,
+    occupied: key => blocked.has(key) || potTiles.has(key),
+    doors: cryptCells,
+  });
   const scenery = {
     growth: bucketCaveScenery(growth),
     water: bucketCaveScenery(world.water),
@@ -892,7 +899,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const vitality = roll() < 0.5;
   return {
     style: CAVE_STYLES[styleIndex] ?? CAVE_STYLES[0],
-    rooms, regions, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, built, cryptCells, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery,
+    rooms, regions, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, built, cryptCells, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery, traps,
+    trapPlates: new Set(traps.flatMap(trap => trap.plate ? [caveTileKey(trap.plate.x, trap.plate.y)] : [])),
     rewards: [
       { name: heavy ? "Heavy edge" : "Long reach", effect: heavy ? "+20% power · shorter reach" : "+18% reach · less power",
         power: heavy ? 1.2 : 0.94, reach: heavy ? 0.88 : 1.18, guard: 1, speed: 1, health: 0, heal: 0 },

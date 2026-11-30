@@ -40,6 +40,7 @@ import { bannerMesh, LowPoly } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
 import { ARMOR, WEAPONS } from "./equipment";
 import { decorRadius } from "./decor";
+import { BOULDER_FUSE, BOULDER_RADIUS, DART_FLIGHT, pointAlong, spikeRise, type CaveTrap } from "./cave-traps";
 import { Debris, drawRig, hoverPose, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
@@ -130,6 +131,14 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
 
 /** How long a cave boss's landed blow keeps rippling across the floor, animT ticks. */
 const CAVE_IMPACT_TICKS = 24;
+/**
+ * The chest reveal's staging, relative to the chest: where the hero stands
+ * (`heroBack` south of it), the camera eye and its target, the rig yaw that
+ * faces the camera, and the held cube's height and colour.
+ */
+const CHEST_STAGE = {
+  heroBack: 20, eyeBack: 150, eyeUp: 74, lookBack: 26, lookUp: 6, faceCamera: 0, cubeUp: 27, cube: [83, 216, 248], cubeTop: [205, 252, 255],
+} as const;
 /** Each cave route's light, shared by its wall lights and the cave map (see `CaveLamp`). */
 const LAMP_FLAME = { amber: [255, 190, 96], violet: [214, 128, 255], blue: [168, 214, 255] } as const;
 /** Cave map colours: each route matches its wall lights. */
@@ -2435,6 +2444,52 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return squash;
   }
 
+  /**
+   * The hero at the opened chest: standing in front of it, facing the camera,
+   * both arms raised to hold a glowing cube overhead. `lift` (0..1) raises the
+   * arms and the cube as the lid opens.
+   */
+  private drawChestPresent(cam: Cam3D, x: number, y: number, z: number, lift: number): void {
+    const s = this.sim, fb = this.fb;
+    const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
+    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, 0, 0, -1, 0);
+    const raise = -2.9 * lift;
+    for (const [slot, roll] of [["armL", 0.32], ["armR", -0.32]] as const) {
+      const part = pose.parts[HUMANOID_SLOTS[slot]];
+      if (part) Object.assign(part, { pitch: raise, roll: roll * lift });
+    }
+    const head = pose.parts[HUMANOID_SLOTS.head];
+    if (head) head.pitch = -0.25 * lift;
+    drawRig(fb, cam, kit, pose, x, y, z, CHEST_STAGE.faceCamera, 1.3, 1);
+    if (lift <= 0.05) return;
+    // The cube: turning slowly, bobbing a little, and glowing.
+    const spin = s.calm ? 0.6 : s.animT * 0.05;
+    const bob = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.6;
+    const cz = z + CHEST_STAGE.cubeUp * lift + bob, half = 3.2 * Math.min(1, lift * 1.4);
+    const corners = [0, 1, 2, 3].map(i => {
+      const a = spin + i * Math.PI / 2;
+      return [x + Math.cos(a) * half * Math.SQRT2, y + Math.sin(a) * half * Math.SQRT2] as const;
+    });
+    // Unlit, like the portal stones: the cave's warm torchlight would turn it gold.
+    const lights = fb.lights;
+    fb.setLights(null);
+    fb.glowPaint = 230;
+    const [r, g, b] = CHEST_STAGE.cube;
+    for (let i = 0; i < 4; i++) {
+      const [ax, ay] = corners[i], [bx, by] = corners[(i + 1) % 4];
+      const shade = i % 2 ? 0.82 : 1;
+      const [sr, sg, sb] = [r * shade, g * shade, b * shade];
+      fb.drawTri(cam, ax, ay, cz - half, bx, by, cz - half, bx, by, cz + half, sr, sg, sb, true);
+      fb.drawTri(cam, ax, ay, cz - half, bx, by, cz + half, ax, ay, cz + half, sr, sg, sb, true);
+    }
+    const [[ax, ay], [bx, by], [qx, qy], [dx, dy]] = corners;
+    const [tr, tg, tb] = CHEST_STAGE.cubeTop;
+    fb.drawTri(cam, ax, ay, cz + half, bx, by, cz + half, qx, qy, cz + half, tr, tg, tb, true);
+    fb.drawTri(cam, ax, ay, cz + half, qx, qy, cz + half, dx, dy, cz + half, tr, tg, tb, true);
+    fb.glowPaint = 0;
+    fb.setLights(lights);
+  }
+
   private chestRevealRoom: LittleFireSim["caveRoom"];
   private chestRevealStart = 0;
 
@@ -2471,9 +2526,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.caveCamRoom = room;
     const level = this.caveCamLevel;
     const chestLevel = s.surfaceZ(chestX, chestY);
+    // The reveal looks straight up the chest's alcove from the hall, over the
+    // hero's shoulder height: off that axis, the alcove's side walls stand
+    // between the camera and the chest.
     const cam = makeCam3D(
-      { x: blend(hero.x, chestX + 29), y: blend(hero.y - 105, chestY - 48), z: blend(level + 155, chestLevel + 37) },
-      { x: blend(hero.x, chestX), y: blend(hero.y + 22, chestY), z: blend(level, chestLevel + 1) },
+      { x: blend(hero.x, chestX), y: blend(hero.y - 105, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155, chestLevel + CHEST_STAGE.eyeUp) },
+      { x: blend(hero.x, chestX), y: blend(hero.y + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },
       fb.w, fb.h, 50, 8, 440,
     );
     this.lastCam = cam;
@@ -2512,6 +2570,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       { x: hero.x, y: hero.y, z: hero.z + 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 },
       ...glows.sort((a, b) => heroD2(a) - heroD2(b)).slice(0, 4),
     ];
+    // The cube the hero holds up at the chest lights the alcove.
+    if (revealing && opening > 0.05) {
+      const [cr, cg, cb] = CHEST_STAGE.cube;
+      points.push({ x: chestX, y: chestY - CHEST_STAGE.heroBack, z: chestLevel + CHEST_STAGE.cubeUp, r: cr / 255, g: cg / 255, b: cb / 255,
+        intensity: 1.6 * opening, range: 90 });
+    }
     // A boss always lights its chamber, swelling as a blow gathers.
     for (const e of s.enemies) {
       if (!e.caveBoss || e.hp <= 0 || Math.abs(e.y - hero.y) > 260) continue;
@@ -2735,6 +2799,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
       }
     }
+    this.drawCaveTraps(cam, cave);
     const open = s.cavePathOpen;
     for (const [index, region] of cave.regions.entries()) {
       const final = index === cave.regions.length - 1;
@@ -2818,7 +2883,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       for (let i = 0; i < steps; i++) this.debris.step((x, y) => s.surfaceZ(x, y));
       this.debris.draw(fb, cam);
     }
-    if (zoom < 0.65) {
+    if (revealing) {
+      this.drawChestPresent(cam, chestX, chestY - CHEST_STAGE.heroBack, chestLevel, opening);
+    } else {
       const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
       const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
       const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
@@ -3917,6 +3984,132 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * hero has glimpsed are drawn faintly the rest of their way. North is up;
    * dragging or W/S scrolls it.
    */
+  /**
+   * The crypt's traps and their tells: a raised, cracked flag for a plate;
+   * dart slots in the wall, a lane that glows red between the click and the
+   * darts; a grate whose spike tips show before they shoot up; and the boulder.
+   */
+  private drawCaveTraps(cam: Cam3D, cave: NonNullable<LittleFireSim["cave"]>): void {
+    const s = this.sim, fb = this.fb, hero = s.hero;
+    const [fr, fg, fbl] = cave.style.floor;
+    // Traps keep their rhythm in calm mode too: it is how they are read.
+    const t = s.animT;
+    const near = (x: number, y: number) => Math.abs(x - hero.x) < 190 && Math.abs(y - hero.y) < 220;
+    for (const trap of cave.traps) {
+      const plate = trap.plate;
+      if (plate && near(plate.x, plate.y)) {
+        const { x, y, z } = plate;
+        const down = trap.state !== "armed";
+        const lift = down ? 0.12 : 0.7;
+        const shade = down ? -16 : 10;
+        fb.drawBox(cam, x + 1.5, y + 1.5, z, x + 10.5, y + 10.5, z + lift, fr + shade, fg + shade, fbl + shade);
+        // The cracks that give it away.
+        fb.drawBox(cam, x + 3, y + 5.6, z + lift, x + 8.5, y + 6.4, z + lift + 0.05, fr - 30, fg - 30, fbl - 30);
+        fb.drawBox(cam, x + 6.6, y + 3, z + lift, x + 7.4, y + 6, z + lift + 0.05, fr - 30, fg - 30, fbl - 30);
+      }
+      if (trap.kind === "darts" && trap.lane.length) {
+        const first = trap.lane[0], last = trap.lane[trap.lane.length - 1];
+        if (!near((first.x + last.x) / 2, first.y)) continue;
+        const z = first.z;
+        const wallX = trap.side > 0 ? last.x + CAVE_TILE : first.x;
+        const farX = trap.side > 0 ? first.x : last.x + CAVE_TILE;
+        // Three dark slots in the wall at waist height.
+        for (const dy of [3, 6, 9]) {
+          fb.drawBox(cam, wallX - 0.4, first.y + dy - 0.8, z + 6, wallX + 0.4, first.y + dy + 0.8, z + 7.6, 24, 20, 20);
+        }
+        if (trap.state === "fuse") {
+          const pulse = s.calm ? 1 : 0.6 + 0.4 * Math.sin(t * 0.5);
+          fb.glowPaint = Math.round(170 * pulse);
+          fb.drawBox(cam, Math.min(wallX, farX), first.y + 4.5, z + 0.05, Math.max(wallX, farX), first.y + 7.5, z + 0.2,
+            255, 90, 70, false, 0.5 * pulse);
+          fb.glowPaint = 0;
+        } else if (trap.state === "firing") {
+          const u = 1 - trap.timer / DART_FLIGHT;
+          const span = Math.abs(farX - wallX), dir = trap.side > 0 ? -1 : 1;
+          const lo = Math.min(wallX, farX), hi = Math.max(wallX, farX);
+          fb.drawBox(cam, lo, first.y + 4.5, z + 0.05, hi, first.y + 7.5, z + 0.2, 200, 70, 55);
+          for (const [i, dy] of [2.5, 6, 9.5].entries()) {
+            const along = Math.min(span, (u * 1.5 - i * 0.15) * span);
+            if (along <= 0) continue;
+            const tip = wallX + dir * along, tail = tip - dir * Math.min(along, 12);
+            // A pale streak behind, the shaft, and a bright head.
+            fb.glowPaint = 120;
+            fb.drawBox(cam, Math.min(tail, tip), first.y + dy - 0.3, z + 6.7, Math.max(tail, tip), first.y + dy + 0.3, z + 7.3, 255, 236, 200, false, 0.4);
+            fb.glowPaint = 0;
+            fb.drawBox(cam, Math.min(tip, tip - dir * 6), first.y + dy - 0.7, z + 6.3, Math.max(tip, tip - dir * 6), first.y + dy + 0.7, z + 7.7, 92, 70, 52);
+            fb.drawBox(cam, Math.min(tip, tip - dir * 2), first.y + dy - 0.9, z + 6.1, Math.max(tip, tip - dir * 2), first.y + dy + 0.9, z + 7.9, 225, 225, 235);
+          }
+        }
+        continue;
+      }
+      if (trap.kind === "spikes") {
+        const rise = spikeRise(trap, t);
+        for (const { x, y, z } of trap.lane) {
+          if (!near(x, y)) continue;
+          fb.drawBox(cam, x + 1, y + 1, z, x + 11, y + 11, z + 0.25, 46, 42, 44);
+          if (rise <= 0) continue;
+          const h = rise * 12;
+          for (let i = 0; i < 9; i++) {
+            const px = x + 2.5 + (i % 3) * 3.5, py = y + 2.5 + Math.floor(i / 3) * 3.5;
+            fb.drawBox(cam, px - 0.6, py - 0.6, z, px + 0.6, py + 0.6, z + h, 150, 150, 160);
+            fb.drawBox(cam, px - 0.3, py - 0.3, z + h, px + 0.3, py + 0.3, z + h + 1.2, 205, 205, 215);
+          }
+        }
+        continue;
+      }
+      if (trap.kind === "boulder") this.drawTrapBoulder(cam, trap);
+    }
+  }
+
+  /** The boulder: dropping from the roof in the fuse, rolling down the stair, rubble where it broke. */
+  private drawTrapBoulder(cam: Cam3D, trap: CaveTrap): void {
+    const hero = this.sim.hero, fb = this.fb;
+    if (trap.state === "fuse") {
+      const start = trap.path[0];
+      if (Math.abs(start.y - hero.y) > 260) return;
+      const fall = trap.timer / BOULDER_FUSE;
+      this.drawBoulderBall(cam, start.x, start.y, start.z + BOULDER_RADIUS + fall * fall * 46, 0, 0.4);
+      return;
+    }
+    const ball = trap.roll;
+    if (!ball || Math.abs(ball.y - hero.y) > 260) return;
+    if (trap.state === "spent") {
+      for (const [dx, dy, size] of [[-5, -2, 3], [4, 1, 4], [0, 5, 2.5], [-2, -6, 2], [6, -4, 2.5]] as const) {
+        fb.drawBox(cam, ball.x + dx - size, ball.y + dy - size, ball.z, ball.x + dx + size, ball.y + dy + size, ball.z + size * 1.2, 118, 108, 98);
+      }
+      return;
+    }
+    const ahead = pointAlong(trap.path, ball.along + 4);
+    this.drawBoulderBall(cam, ball.x, ball.y, ball.z + BOULDER_RADIUS, Math.atan2(ahead.x - ball.x, ahead.y - ball.y), ball.spin);
+  }
+
+  /**
+   * A faceted stone ball of `BOULDER_RADIUS` centred at (x, y, z), heading
+   * `heading` (0 = +Y) and turned `spin` radians about its axle. Alternate
+   * bands are darker, so the roll shows.
+   */
+  private drawBoulderBall(cam: Cam3D, x: number, y: number, z: number, heading: number, spin: number): void {
+    const fb = this.fb, r = BOULDER_RADIUS;
+    const rings = 5, segments = 8;
+    const ch = Math.cos(heading), sh = Math.sin(heading), cs = Math.cos(spin), ss = Math.sin(spin);
+    // Unit sphere point (ring, segment) about a local axle along x, rolled, then turned to the heading.
+    const at = (ring: number, segment: number): [number, number, number] => {
+      const a = (ring / rings) * Math.PI, b = (segment / segments) * Math.PI * 2;
+      const lx = Math.cos(a), ly = Math.sin(a) * Math.cos(b), lz = Math.sin(a) * Math.sin(b);
+      const ry = ly * cs - lz * ss, rz = ly * ss + lz * cs;
+      return [x + (lx * ch + ry * sh) * r, y + (-lx * sh + ry * ch) * r, z + rz * r];
+    };
+    for (let ring = 0; ring < rings; ring++) {
+      for (let segment = 0; segment < segments; segment++) {
+        const shade = (segment + ring) % 2 ? 0 : -18;
+        const [cr, cg, cb] = [124 + shade, 114 + shade, 104 + shade];
+        const a = at(ring, segment), b = at(ring + 1, segment), c = at(ring + 1, segment + 1), d = at(ring, segment + 1);
+        fb.drawTri(cam, ...a, ...b, ...c, cr, cg, cb, true);
+        fb.drawTri(cam, ...a, ...c, ...d, cr, cg, cb, true);
+      }
+    }
+  }
+
   private drawCaveMap(cave: NonNullable<LittleFireSim["cave"]>): void {
     const s = this.sim;
     const f = hudFrame(s.hud, this.W, this.H);
@@ -4011,6 +4204,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         this.strokeRect(sx(cave.sluice.x) - 2, sy(cave.sluice.y) - 2, 5, 5, cave.sluice.drained ? "#5f6b78" : "#3fa9ff");
       }
       if (seenAt(cave.chest.x, cave.chest.y)) this.rect(sx(cave.chest.x) - 2, sy(cave.chest.y) - 2, 5, 4, "#ffcf5a");
+      // Traps: a plate once it has gone off, spikes once seen, and where the boulder came to rest.
+      for (const trap of cave.traps) {
+        const at = trap.kind === "boulder" && trap.state === "spent" ? trap.roll! : (trap.plate ?? trap.lane[0]);
+        if (!(trap.sprung || trap.kind === "spikes") || !seenAt(at.x, at.y)) continue;
+        const tx = sx(at.x + (trap.kind === "boulder" ? 0 : 6)), ty = sy(at.y + (trap.kind === "boulder" ? 0 : 6));
+        for (const d of [-1, 0, 1]) {
+          this.px(tx + d, ty + d, "#ff7a5a");
+          this.px(tx + d, ty - d, "#ff7a5a");
+        }
+      }
       // Chamber names, once the hero has reached them: beside the west wall, clear of the stairs.
       for (let i = 0; i <= cave.index; i++) {
         const r = regions[i], label = `${i + 1} ${r.name.toUpperCase()}`;

@@ -33,6 +33,7 @@ import { decorRadius, placeDecor, type DecorProp } from "./decor";
 import { BAKE_R, WORLD_SCALE as WS } from "./ground";
 import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, caveTileKey } from "./cave";
 import { CaveFlow, caveSurfaceAt, onCliffLip } from "./cave-nav";
+import { stepCaveTraps, TRAP_DAMAGE, type CaveTrap, type TrapWalker } from "./cave-traps";
 import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
@@ -3644,6 +3645,8 @@ export class LittleFireSim {
       this.stepProjectiles();
       this.stepEnemies();
       if (!this.cave || this.state !== "play") return;
+      this.stepCaveTraps();
+      if (!this.cave || this.state !== "play") return;
       this.stepCaveDrips();
       this.stepEnemyCall();
       this.stepParticles();
@@ -4760,7 +4763,9 @@ export class LittleFireSim {
     const stamp = this.caveRouteStamp(tx, ty, hero.z);
     if (stamp !== this.heroFlowStamp) {
       this.heroFlowStamp = stamp;
-      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r), decks, hero.z);
+      // A tapped route steps round pressure plates; walking onto one is the player's own doing.
+      const plates = cave.trapPlates;
+      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !plates.has(caveCellKey(c, r)), decks, hero.z);
     }
     return this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z) ?? { x: tx, y: ty };
   }
@@ -4871,6 +4876,49 @@ export class LittleFireSim {
         }
       }
     }
+  }
+
+  /** Plates, dart walls, doorway spikes and the boulder: the hero and foes both set them off, and both get hurt. */
+  private stepCaveTraps(): void {
+    const cave = this.cave!;
+    const hero = this.hero;
+    const foes: (TrapWalker & { foe: Enemy })[] = [];
+    for (const e of this.enemies) {
+      if (e.hp > 0 && !e.flying && !e.nest && !e.isBoss) foes.push({ id: e.id, x: e.x, y: e.y, z: e.z, foe: e });
+    }
+    stepCaveTraps(cave.traps, this.animT, {
+      hero: { id: -1, x: hero.x, y: hero.y, z: hero.z },
+      foes,
+      strike: (walker, trap, kx, ky) => this.trapStrike(walker as TrapWalker & { foe?: Enemy }, trap, kx, ky),
+      cue: (event, at) => {
+        this.soundAt(event, at);
+        if (event === "trap-crash") {
+          this.spawnBurst(at.x, at.y, at.z + 6, "#8a7a6a", 16);
+          if (!this.calm) this.shake = Math.max(this.shake, 4);
+        } else if (event === "trap-rumble" && !this.calm) this.shake = Math.max(this.shake, 2);
+      },
+    });
+  }
+
+  private trapStrike(walker: TrapWalker & { foe?: Enemy }, trap: CaveTrap, kx: number, ky: number): void {
+    const damage = TRAP_DAMAGE[trap.kind];
+    if (walker.foe) {
+      this.damageEnemy(walker.foe, damage.foe, kx, ky, false);
+      return;
+    }
+    const hero = this.hero;
+    if (this.state !== "play" || hero.hurtTimer > 0) return;
+    const taken = this.damageToHero(damage.hero, 1);
+    hero.hp = Math.max(0, hero.hp - taken);
+    hero.hurtTimer = 18;
+    this.events.push("hurt");
+    if (!this.calm) this.shake = Math.max(this.shake, trap.kind === "boulder" ? 5 : 2.5);
+    this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: hero.x, y: hero.y, z: hero.z + 22, life: 45 });
+    if (hero.hp <= 0) {
+      this.endRun("FALLEN IN THE CAVERN", "hero");
+      return;
+    }
+    if (trap.kind === "boulder") this.knockHeroDown(hero.x - kx, hero.y - ky);
   }
 
   private stepCaveDrips(): void {

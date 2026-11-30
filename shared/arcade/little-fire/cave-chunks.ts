@@ -62,6 +62,12 @@ export interface CaveChunk {
  * calls and a closure per visible tile per frame. Mirrors the old per-tile
  * output: same colours, same hash rolls, same face shading as `drawBox`.
  */
+/**
+ * Heights of the flat overlays above a floor: each its own, so where two meet
+ * (a nosing and a cliff lip at a corner) neither shares the other's plane.
+ */
+const JOINT = 0.03, NOSING = 0.05, LIP = 0.07, COPING = 0.09;
+
 export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number): CaveChunk | null {
   const { floor, halfLength, seed, hidden } = input;
   const [fr, fg, fb] = input.floorRgb;
@@ -116,6 +122,13 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
 
   const cellAt = (x: number, y: number) => floor.get(caveTileKey(x, y));
   const open = (cell: FloorCell | undefined): cell is FloorCell => !!cell && !hidden(cell.x + 6, cell.y + 6);
+  /** Whether the tile at (x, y) is baked with a far (north) wall along its north edge. */
+  const farWallAt = (x: number, y: number) => {
+    const cell = cellAt(x, y);
+    return open(cell) && !cellAt(x, y + tile) && y + tile !== halfLength;
+  };
+  /** Whether the tile at (x, y) is baked with a side wall toward `side` (−1 west, 1 east). */
+  const sideWallAt = (x: number, y: number, side: number) => open(cellAt(x, y)) && !cellAt(x + side * tile, y);
   // Walls rise in runs three tiles long with a little per-tile grain, so the
   // rock reads as solid masses rather than a row of random teeth.
   // Deeper halls are taller: the walls gain height as the cavern descends.
@@ -198,8 +211,8 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
   /** The mortar joint along a flagstone's south and west edges. */
   function flagJoints(x: number, y: number, z: number, size: number): void {
     const j = 0.8, k = 0.62;
-    quad([x, y, z + 0.04], [x + size, y, z + 0.04], [x + size, y + j, z + 0.04], [x, y + j, z + 0.04], pr * k, pg * k, pb * k, 0, 0, 1);
-    quad([x, y, z + 0.04], [x + j, y, z + 0.04], [x + j, y + size, z + 0.04], [x, y + size, z + 0.04], pr * k, pg * k, pb * k, 0, 0, 1);
+    quad([x, y, z + JOINT], [x + size, y, z + JOINT], [x + size, y + j, z + JOINT], [x, y + j, z + JOINT], pr * k, pg * k, pb * k, 0, 0, 1);
+    quad([x, y + j, z + JOINT], [x + j, y + j, z + JOINT], [x + j, y + size, z + JOINT], [x, y + size, z + JOINT], pr * k, pg * k, pb * k, 0, 0, 1);
   }
 
   /**
@@ -214,7 +227,9 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
     const out = (d: number) => [nx * d, ny * d];
     const [ox1, oy1] = out(0.3), [ox2, oy2] = out(1.2);
     // Plinth: a darker course along the foot of the wall.
-    box(lo(ax, bx + ox1), lo(ay, by + oy1), base - 3, hi(ax, bx + ox1), hi(ay, by + oy1), base + 3, sr * 0.7, sg * 0.7, sb * 0.7);
+    // From the floor up, not below it (at a step down, an end face below the floor
+    // would share the riser's plane), and just under a tread's height (3) on top.
+    box(lo(ax, bx + ox1), lo(ay, by + oy1), base, hi(ax, bx + ox1), hi(ay, by + oy1), base + 2.8, sr * 0.7, sg * 0.7, sb * 0.7);
     // Cornice: a lit moulding standing out under the wall top.
     box(lo(ax, bx + ox2), lo(ay, by + oy2), height - 3, hi(ax, bx + ox2), hi(ay, by + oy2), height - 1.5,
       tr * 0.35 + sr * 0.7, tg * 0.35 + sg * 0.7, tb * 0.35 + sb * 0.7);
@@ -225,7 +240,8 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
       const [px, py] = out(2.2);
       const x0 = lo(mx - tx * 2, mx - tx * 2 + px), x1 = hi(mx + tx * 2, mx + tx * 2 + px);
       const y0 = lo(my - ty * 2, my - ty * 2 + py), y1 = hi(my + ty * 2, my + ty * 2 + py);
-      box(lo(x0, x1), lo(y0, y1), base - 3, hi(x0, x1), hi(y0, y1), height - 3, sr + 8, sg + 8, sb + 8);
+      // Up to the capital's underside: a top at the capital's height would share its plane.
+      box(lo(x0, x1), lo(y0, y1), base, hi(x0, x1), hi(y0, y1), height - 5, sr + 8, sg + 8, sb + 8);
       const [cx, cy] = out(3);
       box(lo(mx - tx * 2.6, mx + tx * 2.6 + cx), lo(my - ty * 2.6, my + ty * 2.6 + cy), height - 5,
         hi(mx - tx * 2.6, mx + tx * 2.6 + cx), hi(my - ty * 2.6, my + ty * 2.6 + cy), height - 3, sr + 14, sg + 14, sb + 14);
@@ -263,7 +279,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
           quad([ax, ay, course], [bx, by, course], [bx, by, top], [ax, ay, top], sr * k, sg * k, sb * k, nx, ny, 0);
         }
         const inX = -nx * 2, inY = -ny * 2;
-        quad([ax, ay, z + 0.06], [bx, by, z + 0.06], [bx + inX, by + inY, z + 0.06], [ax + inX, ay + inY, z + 0.06],
+        quad([ax, ay, z + COPING], [bx, by, z + COPING], [bx + inX, by + inY, z + COPING], [ax + inX, ay + inY, z + COPING],
           tr * 0.45 + sr * 0.6, tg * 0.45 + sg * 0.6, tb * 0.45 + sb * 0.6, 0, 0, 1);
         return;
       }
@@ -274,7 +290,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
           (fr + heightTone(z)) * k, (fg + heightTone(z)) * k, (fb + heightTone(z)) * k, nx, ny, 0);
         // A pale nosing along the edge, so a flight of steps reads from above.
         const inX = -nx * 1.5, inY = -ny * 1.5;
-        quad([ax, ay, z + 0.05], [bx, by, z + 0.05], [bx + inX, by + inY, z + 0.05], [ax + inX, ay + inY, z + 0.05],
+        quad([ax, ay, z + NOSING], [bx, by, z + NOSING], [bx + inX, by + inY, z + NOSING], [ax + inX, ay + inY, z + NOSING],
           tr * 0.3 + fr * 0.85, tg * 0.3 + fg * 0.85, tb * 0.3 + fb * 0.85, 0, 0, 1);
         return;
       }
@@ -288,7 +304,7 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
       }
       // The lit lip along the top edge of the drop.
       const inX = -nx * 2, inY = -ny * 2;
-      quad([ax, ay, z + 0.05], [bx, by, z + 0.05], [bx + inX, by + inY, z + 0.05], [ax + inX, ay + inY, z + 0.05],
+      quad([ax, ay, z + LIP], [bx, by, z + LIP], [bx + inX, by + inY, z + LIP], [ax + inX, ay + inY, z + LIP],
         tr * 0.55 + fr * 0.45, tg * 0.55 + fg * 0.45, tb * 0.55 + fb * 0.45, 0, 0, 1);
     };
     riser(south?.z ?? footing, x, y, x + tile, y, 0, -1);
@@ -303,8 +319,9 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
         const shade = Math.round(hash2(sx, sy, seed) * 14) - 7 + heightTone(z) - (cliffAbove(cell) ? 16 : 0);
         quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z], pr + shade, pg + shade, pb + shade, 0, 0, 1);
         const j = 0.8, k = 0.62;
-        if (y === sy) quad([x, y, z + 0.04], [x + tile, y, z + 0.04], [x + tile, y + j, z + 0.04], [x, y + j, z + 0.04], pr * k, pg * k, pb * k, 0, 0, 1);
-        if (x === sx) quad([x, y, z + 0.04], [x + j, y, z + 0.04], [x + j, y + tile, z + 0.04], [x, y + tile, z + 0.04], pr * k, pg * k, pb * k, 0, 0, 1);
+        if (y === sy) quad([x, y, z + JOINT], [x + tile, y, z + JOINT], [x + tile, y + j, z + JOINT], [x, y + j, z + JOINT], pr * k, pg * k, pb * k, 0, 0, 1);
+        const jy = y === sy ? y + j : y;
+        if (x === sx) quad([x, jy, z + JOINT], [x + j, jy, z + JOINT], [x + j, y + tile, z + JOINT], [x, y + tile, z + JOINT], pr * k, pg * k, pb * k, 0, 0, 1);
       } else {
         const shade = Math.round(hash2(x, y, seed) * 14) - 7 + heightTone(z) - (cliffAbove(cell) ? 16 : 0);
         quad([x, y, z], [x + tile, y, z], [x + tile, y + tile, z], [x, y + tile, z], fr + shade, fg + shade, fb + shade, 0, 0, 1);
@@ -317,18 +334,28 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
       const next = cellAt(x, ny);
       return next && !cellAt(x + side, ny) ? wallHeight(x, ny, next.base) : -Infinity;
     };
+    // Where two walls meet at an inner corner the far wall already fills the
+    // corner, so a side wall starts past it and a south lip stops short of a
+    // side wall: no two faces share a plane (which flickers, most of all in the
+    // crypt, where every wall top is the same height).
+    const westFrom = farWallAt(x - tile, y - tile) ? y + 6 : y;
+    const eastFrom = farWallAt(x + tile, y - tile) ? y + 6 : y;
+    const lipFrom = sideWallAt(x - tile, y - tile, 1) ? x + 6 : x;
+    const lipTo = sideWallAt(x + tile, y - tile, -1) ? x + tile - 6 : x + tile;
     if (dressed) {
       if (!west) {
-        slab(x - 6, y, x, y + tile, footing, height, sr, sg, sb, "x1", sideRun(-tile, -tile), sideRun(tile, -tile));
+        slab(x - 6, westFrom, x, y + tile, footing, height, sr, sg, sb, "x1",
+          westFrom > y ? Infinity : sideRun(-tile, -tile), sideRun(tile, -tile));
         dress(x, y, x, y + tile, 1, 0, height, Math.floor(y / tile), z);
       }
       if (!east) {
-        slab(x + tile, y, x + tile + 6, y + tile, footing, height, sr, sg, sb, "x0", sideRun(-tile, tile), sideRun(tile, tile));
+        slab(x + tile, eastFrom, x + tile + 6, y + tile, footing, height, sr, sg, sb, "x0",
+          eastFrom > y ? Infinity : sideRun(-tile, tile), sideRun(tile, tile));
         dress(x + tile, y + tile, x + tile, y, -1, 0, height, Math.floor(y / tile), z);
       }
       if (!south) {
-        box(x, y - 6, footing, x + tile, y, base + 7, sr - 14, sg - 14, sb - 14);
-        box(x, y - 1.5, base + 7, x + tile, y + 0.5, base + 8, tr * 0.4 + sr * 0.6, tg * 0.4 + sg * 0.6, tb * 0.4 + sb * 0.6);
+        box(lipFrom, y - 6, footing, lipTo, y, base + 7, sr - 14, sg - 14, sb - 14);
+        box(lipFrom, y - 1.5, base + 7, lipTo, y + 0.5, base + 8, tr * 0.4 + sr * 0.6, tg * 0.4 + sg * 0.6, tb * 0.4 + sb * 0.6);
       }
       if (!north && y + tile !== halfLength) {
         const farRun = (dx: number) => {
@@ -341,13 +368,14 @@ export function bakeCaveChunk(input: CaveChunkInput, column: number, row: number
       return;
     }
     if (!west) {
-      slab(x - 6, y, x, y + tile, footing, height, wr, wg, wb, "x1", sideRun(-tile, -tile), sideRun(tile, -tile));
+      slab(x - 6, westFrom, x, y + tile, footing, height, wr, wg, wb, "x1",
+        westFrom > y ? Infinity : sideRun(-tile, -tile), sideRun(tile, -tile));
     }
     if (!east) {
-      slab(x + tile, y, x + tile + 6, y + tile, footing, height, wr, wg, wb, "x0",
-        sideRun(-tile, tile), sideRun(tile, tile));
+      slab(x + tile, eastFrom, x + tile + 6, y + tile, footing, height, wr, wg, wb, "x0",
+        eastFrom > y ? Infinity : sideRun(-tile, tile), sideRun(tile, tile));
     }
-    if (!south) box(x, y - 6, footing, x + tile, y, base + 7, wr - 9, wg - 9, wb - 9);
+    if (!south) box(lipFrom, y - 6, footing, lipTo, y, base + 7, wr - 9, wg - 9, wb - 9);
     if (!north && y + tile !== halfLength) {
       const farRun = (dx: number) => {
         const side = cellAt(x + dx, y);

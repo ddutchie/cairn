@@ -227,7 +227,36 @@ phase 4. Columns now block within 7.
 
 ### 6. Traps: the crypt fights back
 
-Not started. Added 2026-11-30: the crypt now reads as built, so it should
+**Status: done, three kinds (2026-11-30).** `cave-traps.ts` places and runs
+them; `buildCave` returns `traps` and `trapPlates`.
+
+- Dart walls: one on each crypt stair but the boulder's. A raised, cracked
+  plate off the walk line (at least 18 from it, on its row and the rows either
+  side) is wired to the row two further down. Treading it clicks; the lane
+  glows red for `DART_FUSE` (30) ticks, then three darts cross it from slots
+  in the wall for `DART_FLIGHT` (16). It rearms after 150 ticks.
+- Spikes: in every vault doorway, on a 150-tick rhythm. The tips creep out 28
+  ticks before they shoot up for 40. A crypt with no vaults gets a spike
+  strip across a stair instead, so every crypt has all three kinds.
+- The boulder: one per run, on the longest crypt stair with room for a plate
+  in its top third. Its plate drops it from the roof behind you
+  (`BOULDER_FUSE`, 24 ticks) and it rolls the stair to the bottom mouth at up
+  to 1.75 a tick (the hero walks about 2), then breaks into rubble.
+- Hero and foes both set traps off and both get hurt (bosses and flyers
+  excepted). Hero damage goes through `damageToHero`, so armour and the
+  lining reward count; the boulder also knocks the hero down. A walker on a
+  bridge deck above a trap is untouched.
+- A tapped route steps round plates (`heroFlow` vetoes `trapPlates`); steering
+  onto one is the player's doing. Foe routes don't avoid them. The autopilot
+  holds before a live or soon-live lane (`trapHoldsWay`), so `arcade:sim`
+  keeps clearing.
+- The cave map marks a plate once it has gone off, spikes once seen, and the
+  boulder's rubble.
+- Not done: collapsing floor (needs a level below to drop to) and swinging
+  blades. Doorway spikes sit behind the wall from the default camera until
+  the hero is level with them; only the tips show from further back.
+
+Added 2026-11-30: the crypt now reads as built, so it should
 behave like a tomb that was made to keep people out. Traps belong to the
 built stretch (chambers 7 onward) and the side vaults, not the natural cave.
 Each trap gets a tell the player can read before it fires, and the hero gets
@@ -267,6 +296,8 @@ before it fires and avoidable by a player who is watching, and the sim still
 clears every cavern.
 
 ## Still open from earlier phases
+
+- Collapsing floor and swinging blades (phase 6).
 
 - Shortcuts back (phase 2): a sealed door or rubble slope that opens toward
   an earlier chamber once a chamber is cleared. They pair well with the map,
