@@ -1882,6 +1882,36 @@ const MIGRATIONS: Migration[] = [
     `);
     adoptPeopleStructure(db);
   },
+
+  // v70: codebase map (docs/plans/codebase-map.md). Each indexed file's raw
+  // import specifiers (resolved to files when the map is built), its line count
+  // and a shape hash (its symbols' kinds, names and signatures), plus the
+  // descriptions agents and people write for parts and files. Local only: none
+  // of these tables sync.
+  (db) => {
+    const fileCols = db.prepare("PRAGMA table_info(codebase_files)").all() as { name: string }[];
+    if (!fileCols.some((c) => c.name === "line_count")) db.exec("ALTER TABLE codebase_files ADD COLUMN line_count INTEGER NOT NULL DEFAULT 0");
+    if (!fileCols.some((c) => c.name === "shape_hash")) db.exec("ALTER TABLE codebase_files ADD COLUMN shape_hash TEXT");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS codebase_imports (
+        file_id    TEXT NOT NULL REFERENCES codebase_files(id) ON DELETE CASCADE,
+        specifier  TEXT NOT NULL,
+        PRIMARY KEY (file_id, specifier)
+      );
+
+      CREATE TABLE IF NOT EXISTS codebase_annotations (
+        root_path   TEXT NOT NULL,
+        target_kind TEXT NOT NULL CHECK (target_kind IN ('part', 'file')),
+        target      TEXT NOT NULL,
+        name        TEXT,
+        summary     TEXT NOT NULL,
+        shape_hash  TEXT,
+        source      TEXT NOT NULL DEFAULT 'agent' CHECK (source IN ('agent', 'user')),
+        updated_at  TEXT NOT NULL,
+        PRIMARY KEY (root_path, target_kind, target)
+      );
+    `);
+  },
 ];
 
 export function applySchema(db: Database.Database): void {

@@ -221,6 +221,7 @@ describe("private persona notes", () => {
     get_user_writing_style: [{}],
     get_today: [{}],
     codebase_query: [{ action: "search", query: "x" }],
+    codebase_map: [{ action: "overview", folder: "/not-indexed" }, { action: "findings", folder: "/not-indexed" }],
     people: [
       { action: "query" }, { action: "get", name: "Ana Ruiz" }, { action: "timeline", name: "Ana Ruiz" }, { action: "relationships" },
     ],

@@ -168,6 +168,8 @@ export async function executeTool(
     case "codebase_get_symbol_definition":
     case "codebase_get_references":
     case "codebase_get_file_symbols":
+    case "codebase_map":
+    case "codebase_annotate":
     case "people":
     case "set_note_attendees":
     case "set_card_owner": {

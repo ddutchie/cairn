@@ -4,6 +4,10 @@ import type Database from "better-sqlite3";
 import * as q from "../db/queries";
 import { newId } from "../db/utils";
 import { resolveWithinRoot } from "../ipc/path-safety";
+import { createHash } from "crypto";
+import { extractImports } from "./codebase-map/imports";
+import { analyzeSource } from "./codebase-map/syntax";
+import { toRel } from "./codebase-map/build";
 
 /**
  * Bump when the symbol/relation EXTRACTION logic changes (new kinds, regex
@@ -12,14 +16,17 @@ import { resolveWithinRoot } from "../ipc/path-safety";
  * files whose content (size+mtime) hasn't changed keep symbols parsed by the
  * OLD binary and `codebase_reindex` silently no-ops them.
  *   v2: capture exported const/let/var (variable), type-alias, enum.
+ *   v3: store import specifiers, line count and shape hash (codebase map).
+ *   v4: shape hash edge cases (literals, arrow bodies, object return types).
+ *   v5: symbols, shape and imports from Lezer syntax trees where a grammar exists.
  */
-const PARSER_VERSION = 2;
+const PARSER_VERSION = 5;
 
 // Supported file extensions for codebase indexing
 const SUPPORTED_EXTENSIONS = new Set([
-  ".ts", ".tsx", ".js", ".jsx",
+  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
   ".py", ".rs", ".go", ".rb",
-  ".java", ".cpp", ".hpp", ".h",
+  ".java", ".c", ".cc", ".cpp", ".hpp", ".h",
   ".cs", ".sh", ".md"
 ]);
 
@@ -44,6 +51,8 @@ const IGNORED_DIRS = new Set([
   "viz",
   // Cairn chat-artifact dir (.chat/viz/…) + app dir inside a workspace (skills).
   ".chat", ".cairn",
+  // Agent tool folders: .claude/worktrees holds whole extra checkouts of the repo.
+  ".claude", ".worktrees",
 ]);
 
 // Ignored directory PREFIXES. Packaged/build output in this repo (and many
@@ -136,6 +145,164 @@ export interface ExtractedSymbol {
   docstring: string | null;
 }
 
+/** Kinds whose members are part of their shape (an interface's fields, an enum's values). */
+const MEMBER_KINDS = new Set<ExtractedSymbol["kind"]>(["interface", "enum", "struct"]);
+/** Never read further than this past a declaration looking for its closing brace. */
+const MAX_MEMBER_LINES = 400;
+
+/** Whitespace that can't change meaning: runs collapse, and none sits next to punctuation. */
+/** String literals on one line: "…", '…' and `…`, with escapes. */
+const LITERAL_RE = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
+
+/** Whitespace that can't change meaning: runs collapse and none sits next to punctuation. String literals stay as written. */
+function canonical(text: string): string {
+  const squash = (t: string) => t.replace(/\s+/g, " ").replace(/ ?([^\w\s$]) ?/g, "$1").trim();
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(LITERAL_RE)) {
+    out += squash(text.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + squash(text.slice(last));
+}
+
+/** The text with each string literal's contents blanked, same length, so braces inside strings don't count. */
+function maskLiterals(text: string): string {
+  return text.replace(LITERAL_RE, (m) => m[0] + "_".repeat(m.length - 2) + m[m.length - 1]);
+}
+
+/**
+ * A declaration line without its body or value: `function run(a: number): string`
+ * from `function run(a: number): string { return ""; }`, `const limit` from
+ * `const limit = 5`, and the parameters and return type of an arrow function
+ * (`const f = (a: number): number` from `const f = (a: number): number => a + 1`).
+ * A brace that follows `:`, `|`, `&` or `,` starts an object type, not the body.
+ */
+export function declarationHead(signature: string, kind: ExtractedSymbol["kind"]): string {
+  const sig = signature;
+  // An arrow outside any brackets ends the head, whatever the kind.
+  let depth = 0;
+  let arrow = -1;
+  let assign = -1;
+  for (let i = 0; i < sig.length; i++) {
+    const c = sig[i];
+    if (c === "=" && sig[i + 1] === ">") {
+      // Only an assigned arrow function ends here; in `function f(): () => string` the arrow is part of the type.
+      if (depth === 0 && assign !== -1) { arrow = i; break; }
+      i++;
+      continue;
+    }
+    if ("([{<".includes(c)) depth++;
+    else if (")]}>".includes(c)) depth = Math.max(0, depth - 1);
+    else if (c === "=" && depth === 0 && assign === -1 && !"=!<>".includes(sig[i - 1] ?? "") && sig[i + 1] !== "=") assign = i;
+  }
+  let head = arrow !== -1 ? sig.slice(0, arrow) : kind === "variable" && assign !== -1 ? sig.slice(0, assign) : sig;
+  if (kind !== "type") {
+    // The body starts at the first brace outside brackets that isn't an object type.
+    depth = 0;
+    for (let i = 0; i < head.length; i++) {
+      const c = head[i];
+      if (c === "=" && head[i + 1] === ">") { i++; continue; }
+      if (c === "{" && depth === 0) {
+        const prefix = head.slice(0, i).trimEnd();
+        const before = prefix.slice(-1);
+        // After `:`, `|`, `=>` and the like a brace opens an object type, as in `(): () => { value: string }`.
+        const typeStart = prefix.endsWith("=>") || (before !== "" && ":|&,<=(".includes(before));
+        if (!typeStart) { head = head.slice(0, i); break; }
+        depth++;
+      } else if ("([{<".includes(c)) depth++;
+      else if (")]}>".includes(c)) depth = Math.max(0, depth - 1);
+    }
+  }
+  return canonical(head);
+}
+
+/**
+ * A line without its comments, leaving string literals alone (`"https://a"` keeps
+ * its `//`). `inComment` carries an open block comment to the next line.
+ */
+function stripLineComments(line: string, inComment: boolean): { text: string; inComment: boolean } {
+  let out = "";
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (inComment) {
+      if (c === "*" && line[i + 1] === "/") { inComment = false; i++; }
+      continue;
+    }
+    if (quote) {
+      out += c;
+      if (c === "\\") { out += line[i + 1] ?? ""; i++; } else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") { quote = c; out += c; continue; }
+    if (c === "/" && line[i + 1] === "*") { inComment = true; i++; continue; }
+    if ((c === "/" && line[i + 1] === "/") || c === "#") break;
+    out += c;
+  }
+  return { text: out, inComment };
+}
+
+/** The member lines of a braced declaration starting at `line` (1-based), comments dropped. */
+function declarationMembers(lines: string[], line: number): string {
+  const out: string[] = [];
+  let depth = 0;
+  let opened = false;
+  let inComment = false;
+  for (let i = line - 1; i < lines.length && i < line - 1 + MAX_MEMBER_LINES; i++) {
+    const stripped = stripLineComments(lines[i], inComment);
+    inComment = stripped.inComment;
+    let t = stripped.text.trim();
+    if (!opened) {
+      // The body opens on the declaration line or the next one (not `struct Unit;`).
+      const brace = maskLiterals(t).indexOf("{");
+      if (brace === -1) {
+        if (i === line - 1) continue;
+        if (t) return "";
+        continue;
+      }
+      t = t.slice(brace);
+    }
+    for (const c of maskLiterals(t)) {
+      if (c === "{") { depth++; opened = true; } else if (c === "}") depth--;
+    }
+    if (t) out.push(t);
+    if (opened && depth <= 0) break;
+    if (!opened && i > line) return "";
+  }
+  return canonical(out.join(" "));
+}
+
+/**
+ * What the codebase map stores per file. The shape hash covers each symbol's
+ * kind, name and declaration (without bodies or values), plus the members of
+ * interfaces, enums and structs. Line numbers and whitespace don't count, so a
+ * description goes stale when the file's public shape changes, not on every edit.
+ */
+export function fileMapData(content: string, ext: string, symbols: ExtractedSymbol[]): { lineCount: number; shapeHash: string; imports: string[] } {
+  const lines = content.split(/\r?\n/);
+  // From the syntax tree when a grammar covers the file, else from the scanned symbols.
+  const tree = analyzeSource(content, ext);
+  const shape = tree ? [...tree.shape].sort().join("\n") : scannedShape(lines, symbols);
+  return {
+    lineCount: content.length === 0 ? 0 : lines.length,
+    shapeHash: createHash("sha1").update(shape).digest("hex").slice(0, 16),
+    imports: extractImports(content, ext),
+  };
+}
+
+/** The shape from the line scanner's symbols: each declaration head, plus members of braced types. */
+function scannedShape(lines: string[], symbols: ExtractedSymbol[]): string {
+  return symbols
+    .map((s) => {
+      const head = `${s.kind}:${s.name}:${declarationHead(s.signature, s.kind)}`;
+      const members = MEMBER_KINDS.has(s.kind) || s.kind === "type" ? declarationMembers(lines, s.line) : "";
+      return members ? `${head} ${members}` : head;
+    })
+    .sort()
+    .join("\n");
+}
+
 export async function walkDir(dir: string, fileList: string[] = []): Promise<string[]> {
   let files: string[];
   try {
@@ -170,7 +337,17 @@ export function parseFile(filePath: string): ExtractedSymbol[] {
   return parseFileContent(content, path.extname(filePath).toLowerCase());
 }
 
+const JS_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+const C_EXTS = new Set([".c", ".cc", ".cpp", ".hpp", ".h"]);
+
 export function parseFileContent(content: string, ext: string): ExtractedSymbol[] {
+  const tree = analyzeSource(content, ext);
+  if (tree) return tree.symbols.filter((s) => !REJECTED_RELATION_TARGETS.has(s.name));
+  return scanSymbols(content, ext);
+}
+
+/** The line-scanner fallback for languages without a grammar (Ruby, C#, shell) and unusable parses. */
+export function scanSymbols(content: string, ext: string): ExtractedSymbol[] {
   const lines = content.split(/\r?\n/);
   
   const symbols: ExtractedSymbol[] = [];
@@ -191,12 +368,12 @@ export function parseFileContent(content: string, ext: string): ExtractedSymbol[
         commentBuffer.push(trimmed.slice(1).trim());
         continue;
       }
-    } else if (ext === ".go" || ext === ".rs" || ext === ".cpp" || ext === ".hpp" || ext === ".h" || ext === ".cs" || ext === ".java" || ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx") {
+    } else if (ext === ".go" || ext === ".rs" || C_EXTS.has(ext) || ext === ".cs" || ext === ".java" || JS_EXTS.has(ext)) {
       if (trimmed.startsWith("//")) {
         commentBuffer.push(trimmed.slice(2).trim());
         continue;
       }
-      if (ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx" || ext === ".java" || ext === ".cs") {
+      if (JS_EXTS.has(ext) || ext === ".java" || ext === ".cs") {
         if (trimmed.startsWith("/**") || trimmed.startsWith("/*")) {
           inBlockComment = true;
           const c = trimmed.replace(/^\/\*\*?/, "").replace(/\*\/$/, "").trim();
@@ -228,7 +405,7 @@ export function parseFileContent(content: string, ext: string): ExtractedSymbol[
     const signature = trimmed;
     
     // TS/JS Parsing
-    if (ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".jsx") {
+    if (JS_EXTS.has(ext)) {
       const classMatch = trimmed.match(/(?:export\s+)?(?:default\s+)?class\s+([a-zA-Z0-9_$]+)/);
       if (classMatch) {
         name = classMatch[1];
@@ -376,7 +553,7 @@ export function parseFileContent(content: string, ext: string): ExtractedSymbol[
     }
     
     // C++ Parsing
-    if (ext === ".cpp" || ext === ".hpp" || ext === ".h") {
+    if (C_EXTS.has(ext)) {
       const classMatch = trimmed.match(/^(?:class|struct)\s+([a-zA-Z0-9_]+)/);
       if (classMatch) {
         name = classMatch[1];
@@ -482,6 +659,20 @@ export function parseFileContent(content: string, ext: string): ExtractedSymbol[
   return symbols;
 }
 
+/**
+ * The shape hash a file's descriptions should move to: set when the file's
+ * content is unchanged (same size and mtime) and only the parser version moved,
+ * so a parser upgrade doesn't mark every description out of date.
+ */
+function parserOnlyChange(previous: { hash: string; shape_hash?: string | null } | undefined, stat: fs.Stats): string | null {
+  if (!previous?.shape_hash) return null;
+  return previous.hash.startsWith(`${stat.size}-${stat.mtimeMs}-p`) ? previous.shape_hash : null;
+}
+
+function carryAnnotations(db: Database.Database, root: string, filePath: string, fromHash: string | null, toHash: string): void {
+  if (fromHash && fromHash !== toHash) q.carryCodebaseAnnotationShape(db, root, toRel(root, filePath), fromHash, toHash);
+}
+
 export async function indexCodebase(db: Database.Database, rootPath: string, opts: { force?: boolean } = {}): Promise<void> {
   const absoluteRoot = path.resolve(rootPath);
   
@@ -491,6 +682,8 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
   
   // 2. Fetch existing files in DB
   let dbFiles = q.getCodebaseFilesByRoot(db, absoluteRoot);
+  // What each file looked like before this run, kept through `force` for carrying descriptions over.
+  const previous = new Map(dbFiles.map((f) => [f.file_path, f]));
 
   // force: drop all cached rows for this root so every file is re-parsed
   // (escape hatch when the on-disk content is unchanged but the index is
@@ -517,7 +710,7 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
   const parsedFileIds: string[] = [];
   const filesToScan: string[] = [];
   
-  const saveFileSymbolsTx = db.transaction((fileId: string, filePath: string, hash: string, symbols: ExtractedSymbol[]) => {
+  const saveFileSymbolsTx = db.transaction((fileId: string, filePath: string, hash: string, symbols: ExtractedSymbol[], mapData: ReturnType<typeof fileMapData>, carryFrom: string | null) => {
     q.upsertCodebaseFile(db, { id: fileId, rootPath: absoluteRoot, filePath, hash });
     q.clearCodebaseFileData(db, fileId);
     for (const sym of symbols) {
@@ -531,6 +724,8 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
         docstring: sym.docstring
       });
     }
+    q.setCodebaseFileMapData(db, fileId, mapData);
+    carryAnnotations(db, absoluteRoot, filePath, carryFrom, mapData.shapeHash);
   });
   
   // 3. Process each file on disk
@@ -557,8 +752,9 @@ export async function indexCodebase(db: Database.Database, rootPath: string, opt
       
       try {
         const content = await fs.promises.readFile(filePath, "utf-8");
-        const symbols = parseFileContent(content, path.extname(filePath).toLowerCase());
-        saveFileSymbolsTx(fileId, filePath, hash, symbols);
+        const ext = path.extname(filePath).toLowerCase();
+        const symbols = parseFileContent(content, ext);
+        saveFileSymbolsTx(fileId, filePath, hash, symbols, fileMapData(content, ext, symbols), parserOnlyChange(previous.get(filePath), stat));
       } catch (err) {
         console.error(`[codebase-indexer] Failed to parse file ${filePath}:`, err);
       }
@@ -727,6 +923,8 @@ export async function reindexFile(
   const existing = q.getCodebaseFileByPath(db, absFile);
   const fileId = existing?.id ?? newId();
   const hash = `${stat.size}-${stat.mtimeMs}-p${PARSER_VERSION}`;
+  const mapData = fileMapData(content, ext, symbols);
+  const carryFrom = existing?.root_path === absoluteRoot ? parserOnlyChange(existing, stat) : null;
 
   db.transaction(() => {
     q.upsertCodebaseFile(db, { id: fileId, rootPath: absoluteRoot, filePath: absFile, hash });
@@ -737,6 +935,8 @@ export async function reindexFile(
         line: sym.line, signature: sym.signature, docstring: sym.docstring,
       });
     }
+    q.setCodebaseFileMapData(db, fileId, mapData);
+    carryAnnotations(db, absoluteRoot, absFile, carryFrom, mapData.shapeHash);
   })();
 
   // Recompute this file's outgoing relations against all known symbol names in

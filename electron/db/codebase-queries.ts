@@ -27,6 +27,8 @@ export function getCodebaseFileByPath(db: Database.Database, filePath: string) {
     file_path: string;
     hash: string;
     indexed_at: string;
+    line_count?: number;
+    shape_hash?: string | null;
   } | undefined;
 }
 
@@ -48,8 +50,112 @@ export function upsertCodebaseFile(db: Database.Database, file: { id: string; ro
   };
 }
 
+/**
+ * Bumped by every write the codebase map depends on, so a map built in this
+ * process is never reused after a change made within the same millisecond.
+ * Writes from another process (the MCP server) still show in the DB stamp.
+ */
+let mapGeneration = 0;
+
 export function clearCodebaseFileData(db: Database.Database, fileId: string) {
+  mapGeneration += 1;
   db.prepare("DELETE FROM codebase_symbols WHERE file_id = ?").run(fileId);
+  db.prepare("DELETE FROM codebase_imports WHERE file_id = ?").run(fileId);
+}
+
+/** Store what the codebase map needs about a file: its size, its shape and its raw import specifiers. */
+export function setCodebaseFileMapData(
+  db: Database.Database,
+  fileId: string,
+  data: { lineCount: number; shapeHash: string; imports: string[] },
+) {
+  db.prepare("UPDATE codebase_files SET line_count = ?, shape_hash = ? WHERE id = ?").run(data.lineCount, data.shapeHash, fileId);
+  const ins = db.prepare("INSERT OR IGNORE INTO codebase_imports (file_id, specifier) VALUES (?, ?)");
+  for (const spec of data.imports) ins.run(fileId, spec);
+}
+
+/** Every file under a root with what the codebase map needs, one query per table. */
+export function getCodebaseMapRows(db: Database.Database, rootPath: string) {
+  const files = db.prepare(`
+    SELECT f.id, f.file_path, f.line_count, f.shape_hash, f.indexed_at,
+      (SELECT COUNT(*) FROM codebase_symbols s WHERE s.file_id = f.id) AS symbol_count
+    FROM codebase_files f WHERE f.root_path = ?
+  `).all(rootPath) as Array<{ id: string; file_path: string; line_count: number; shape_hash: string | null; indexed_at: string; symbol_count: number }>;
+  const imports = db.prepare(`
+    SELECT i.file_id, i.specifier FROM codebase_imports i
+    JOIN codebase_files f ON f.id = i.file_id WHERE f.root_path = ?
+  `).all(rootPath) as Array<{ file_id: string; specifier: string }>;
+  return { files, imports };
+}
+
+/** A cheap fingerprint of a root's index, so a built map can be reused until something changes. */
+export function getCodebaseMapStamp(db: Database.Database, rootPath: string): string {
+  const f = db.prepare("SELECT COUNT(*) AS n, MAX(indexed_at) AS t FROM codebase_files WHERE root_path = ?").get(rootPath) as { n: number; t: string | null };
+  const a = db.prepare("SELECT COUNT(*) AS n, MAX(updated_at) AS t FROM codebase_annotations WHERE root_path = ?").get(rootPath) as { n: number; t: string | null };
+  return `${mapGeneration}:${f.n}:${f.t ?? ""}:${a.n}:${a.t ?? ""}`;
+}
+
+/** The indexed root that holds a folder or file: the folder itself, else the root of a file under it. */
+export function findCodebaseRoot(db: Database.Database, folderOrFile: string): string | null {
+  const normalized = path.resolve(folderOrFile);
+  const exact = db.prepare("SELECT root_path FROM codebase_files WHERE root_path = ? LIMIT 1").get(normalized) as { root_path: string } | undefined;
+  if (exact) return exact.root_path;
+  const file = db.prepare("SELECT root_path FROM codebase_files WHERE file_path = ?").get(normalized) as { root_path: string } | undefined;
+  if (file) return file.root_path;
+  // A root that contains the folder (the longest one, for nested indexes).
+  const roots = db.prepare("SELECT DISTINCT root_path FROM codebase_files").all() as Array<{ root_path: string }>;
+  const containing = roots
+    .map((r) => r.root_path)
+    .filter((r) => normalized === r || normalized.startsWith(r.endsWith(path.sep) ? r : r + path.sep))
+    .sort((a, b) => b.length - a.length);
+  return containing[0] ?? null;
+}
+
+export interface CodebaseAnnotationRow {
+  root_path: string;
+  target_kind: "part" | "file";
+  target: string;
+  name: string | null;
+  summary: string;
+  shape_hash: string | null;
+  source: "agent" | "user";
+  updated_at: string;
+}
+
+export function getCodebaseAnnotations(db: Database.Database, rootPath: string): CodebaseAnnotationRow[] {
+  return db.prepare("SELECT * FROM codebase_annotations WHERE root_path = ?").all(rootPath) as CodebaseAnnotationRow[];
+}
+
+export function getCodebaseAnnotation(db: Database.Database, rootPath: string, targetKind: "part" | "file", target: string) {
+  return db.prepare("SELECT * FROM codebase_annotations WHERE root_path = ? AND target_kind = ? AND target = ?")
+    .get(rootPath, targetKind, target) as CodebaseAnnotationRow | undefined;
+}
+
+export function upsertCodebaseAnnotation(db: Database.Database, row: Omit<CodebaseAnnotationRow, "updated_at">) {
+  mapGeneration += 1;
+  db.prepare(`
+    INSERT INTO codebase_annotations (root_path, target_kind, target, name, summary, shape_hash, source, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(root_path, target_kind, target) DO UPDATE SET
+      name = excluded.name, summary = excluded.summary, shape_hash = excluded.shape_hash,
+      source = excluded.source, updated_at = excluded.updated_at
+  `).run(row.root_path, row.target_kind, row.target, row.name, row.summary, row.shape_hash, row.source, ts());
+}
+
+/**
+ * Move a file's descriptions to its new shape hash when only the parser changed
+ * (same content, new PARSER_VERSION). Descriptions written against an older
+ * shape keep their hash, so they still show as out of date.
+ */
+export function carryCodebaseAnnotationShape(db: Database.Database, rootPath: string, target: string, fromHash: string, toHash: string) {
+  const r = db.prepare("UPDATE codebase_annotations SET shape_hash = ? WHERE root_path = ? AND target_kind = 'file' AND target = ? AND shape_hash = ?")
+    .run(toHash, rootPath, target, fromHash);
+  if (r.changes > 0) mapGeneration += 1;
+}
+
+export function deleteCodebaseAnnotation(db: Database.Database, rootPath: string, targetKind: "part" | "file", target: string) {
+  mapGeneration += 1;
+  db.prepare("DELETE FROM codebase_annotations WHERE root_path = ? AND target_kind = ? AND target = ?").run(rootPath, targetKind, target);
 }
 
 export function insertCodebaseSymbol(db: Database.Database, symbol: {
@@ -241,10 +347,12 @@ export function getCodebaseFilesByRoot(db: Database.Database, rootPath: string) 
     file_path: string;
     hash: string;
     indexed_at: string;
+    shape_hash?: string | null;
   }>;
 }
 
 export function deleteCodebaseFile(db: Database.Database, fileId: string) {
+  mapGeneration += 1;
   db.prepare("DELETE FROM codebase_files WHERE id = ?").run(fileId);
 }
 
