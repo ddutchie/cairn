@@ -139,6 +139,11 @@ export function ArchitectureGraphCanvas({ nodes, edges, root, selectedId, onSele
     else sel.call(zoom.transform, tr);
   }, []);
 
+  const layoutSignature = useMemo(() => JSON.stringify([
+    nodes.map((node) => [node.id, node.file_path, node.symbol_count]),
+    edges.map((edge) => JSON.stringify([edge.source, edge.target, edge.weight])).sort(),
+  ]), [nodes, edges]);
+
   // ── build simulation ──
   useEffect(() => {
     const degree = new Map<string, number>();
@@ -181,7 +186,9 @@ export function ArchitectureGraphCanvas({ nodes, edges, root, selectedId, onSele
       scheduleDraw(); // redraw at rest resolution
     });
     return () => { sim.stop(); };
-  }, [nodes, edges, zoomFit, scheduleDraw]);
+    // The signature captures simulation inputs and ignores reordered edges.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutSignature, zoomFit, scheduleDraw]);
 
   // ── draw ──
   const draw = useCallback(() => {

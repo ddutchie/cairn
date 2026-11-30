@@ -14,7 +14,7 @@ import type Database from "better-sqlite3";
 import * as q from "../../db/queries";
 import { gitSafe } from "../git-exec";
 import type { CodebaseAnnotateResult, CodebaseAnnotationInput, CodebaseAnnotationSource, CodebaseMap } from "../../../shared/types/codebase";
-import { buildCppIndex, CPP_EXTS, isGeneratedCppHeader } from "./cpp";
+import { buildCppIndex, CPP_ANGLED, CPP_EXTS, isGeneratedCppHeader } from "./cpp";
 import { analyzeCodebase, type AnalyzeFileInput } from "./analyze";
 import {
   buildJavaIndex, buildSwiftIndex, parseJsonc, resolveImport, tsAliasesFrom, type ResolveContext, type TsAliases,
@@ -256,7 +256,7 @@ export async function buildCodebaseMap(db: Database.Database, folder: string, op
       if (isCpp && !isGeneratedCppHeader(spec)) {
         if (r.files.length) {
           cppIncludes.resolved++;
-        } else {
+        } else if (!spec.startsWith(CPP_ANGLED)) {
           cppIncludes.unresolved++;
           if (cppIncludes.examples.length < 20) cppIncludes.examples.push({ from: rel, include: spec });
         }

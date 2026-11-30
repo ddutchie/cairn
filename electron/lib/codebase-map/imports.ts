@@ -15,8 +15,9 @@ import * as path from "path";
 import { builtinModules } from "module";
 import { addPythonFrom, analyzeSource, expandRustUse, PY_CANDIDATE } from "./syntax";
 
-import { buildCppIndex, CPP_EXTS, isGeneratedCppHeader, UNREAL_DEPENDENCY, unrealModuleName } from "./cpp";
+import { buildCppIndex, CPP_ANGLED, CPP_EXTS, isGeneratedCppHeader, UNREAL_DEPENDENCY, unrealModuleName } from "./cpp";
 
+import { withoutLuaComments, withoutSwiftComments } from "./script-comments";
 import { workspaceTargets, type WorkspacePackage } from "./workspace-packages";
 
 export { expandRustUse };
@@ -175,19 +176,22 @@ export function scanImports(content: string, lang: NonNullable<ReturnType<typeof
     case "c":
       const text = stripCComments(content);
       pushAll(out, /^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"/gm, text);
-      pushAll(out, /^[ \t]*#[ \t]*include[ \t]*<([^>\n]+)>/gm, text);
+      for (const include of text.matchAll(/^[ \t]*#[ \t]*include[ \t]*<([^>\n]+)>/gm)) {
+        if (out.size >= MAX_SPECIFIERS) break;
+        out.add(CPP_ANGLED + include[1].trim());
+      }
       break;
     case "rb":
       pushAll(out, /^\s*require_relative\s*\(?\s*["']([^"'\n]+)["']/gm, content);
       break;
     case "swift":
-      pushAll(out, /^\s*(?:@[\w]+\s+)*(?:(?:public|internal|package|private|fileprivate)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?([A-Za-z_]\w*)/gm, stripCComments(content));
+      pushAll(out, /^\s*(?:@[\w]+\s+)*(?:(?:public|internal|package|private|fileprivate)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?([A-Za-z_]\w*)/gm, withoutSwiftComments(content));
       break;
     case "lua": {
-      // Tokenize comments and strings alongside literal requires so source text inside them is skipped.
-      const tokens = /--\[(=*)\[[\s\S]*?\]\1\]|--[^\r\n]*|\[(=*)\[[\s\S]*?\]\2\]|\brequire\s*(?:\(\s*)?(?:"([\w./-]+)"|'([\w./-]+)')|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g;
-      for (const token of content.matchAll(tokens)) {
-        const specifier = token[3] ?? token[4];
+      // Skip string tokens so text containing a require is not a dependency.
+      const tokens = /\[(=*)\[[\s\S]*?\]\1\]|(?<![.\w:])require\s*(?:\(\s*)?(?:"([\w./-]+)"|'([\w./-]+)')|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g;
+      for (const token of withoutLuaComments(content).matchAll(tokens)) {
+        const specifier = token[2] ?? token[3];
         if (specifier) out.add(specifier);
         if (out.size >= MAX_SPECIFIERS) break;
       }
@@ -276,9 +280,11 @@ function tryJsFile(candidate: string | null, files: ReadonlySet<string>): string
   if (candidate == null) return null;
   if (files.has(candidate)) return candidate;
   // ESM TypeScript imports name the emitted `.js`.
-  const swapped = candidate.match(/^(.*)\.(m?js|jsx)$/);
+  const swapped = candidate.match(/^(.*)\.(mjs|cjs|js|jsx)$/);
   if (swapped) {
-    for (const e of [".ts", ".tsx", ".mts"]) if (files.has(swapped[1] + e)) return swapped[1] + e;
+    const ext = swapped[2];
+    const alternatives = ext === "mjs" ? [".mts"] : ext === "cjs" ? [".cts"] : [".ts", ".tsx", ".mts"];
+    for (const replacement of alternatives) if (files.has(swapped[1] + replacement)) return swapped[1] + replacement;
   }
   for (const e of TS_TRY_EXTS) if (files.has(candidate + e)) return candidate + e;
   for (const e of TS_TRY_EXTS) if (files.has(`${candidate}/index${e}`)) return `${candidate}/index${e}`;
@@ -421,11 +427,12 @@ function resolveRust(fromRel: string, spec: string, ctx: ResolveContext): Resolv
 }
 
 function resolveC(fromRel: string, spec: string, ctx: ResolveContext): Resolved {
-  const include = spec.replace(/\\/g, "/");
+  const angled = spec.startsWith(CPP_ANGLED);
+  const include = (angled ? spec.slice(CPP_ANGLED.length) : spec).replace(/\\/g, "/");
   if (path.posix.isAbsolute(include) || /^[A-Za-z]:/.test(include) || isGeneratedCppHeader(include)) return NONE;
   const fromDir = path.posix.dirname(fromRel);
   const moduleDir = ctx.cpp?.moduleFor(fromRel);
-  const local = [fromDir, ...(moduleDir ? [`${moduleDir}/Private`, `${moduleDir}/Public`, `${moduleDir}/Classes`, moduleDir] : [])];
+  const local = [...(angled ? [] : [fromDir]), ...(moduleDir ? [`${moduleDir}/Private`, `${moduleDir}/Public`, `${moduleDir}/Classes`, moduleDir] : [])];
   for (const base of [...local, "", "include", "src"]) {
     const file = join(base, include);
     if (file && ctx.files.has(file)) return { files: [file] };

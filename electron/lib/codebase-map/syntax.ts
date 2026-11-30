@@ -23,7 +23,7 @@ import { parser as goParser } from "@lezer/go";
 import { parser as rustParser } from "@lezer/rust";
 import { parser as javaParser } from "@lezer/java";
 import { parser as cppParser } from "@lezer/cpp";
-import { CPP_EXTS } from "./cpp";
+import { CPP_ANGLED, CPP_EXTS } from "./cpp";
 import type { ExtractedSymbol } from "../codebase-index";
 
 type Kind = ExtractedSymbol["kind"];
@@ -751,7 +751,7 @@ class Walker {
         if (child(node, "#include")) {
           const quoted = this.unquote(child(node, "String"));
           const angled = child(node, "SystemLibString");
-          const spec = quoted ?? (angled ? this.text(angled).slice(1, -1) : null);
+          const spec = quoted ?? (angled ? CPP_ANGLED + this.text(angled).slice(1, -1).trim() : null);
           if (spec) this.addImport(spec);
         }
         return true;

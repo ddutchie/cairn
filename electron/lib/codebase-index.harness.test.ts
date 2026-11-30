@@ -49,15 +49,17 @@ it.skipIf(process.env.CAIRN_INDEX_HARNESS !== "1")("indexes local checkouts and 
       // Seed the same single-file rows a nested project can leave before indexing the repository.
       if (nested) await indexCodebase(db, nested);
       await indexCodebase(db, root);
-      const { map, imports } = await buildCodebaseMap(db, root);
-      const initialCount = getCodebaseOverview(db, root).fileCount;
+      const initialPaths = new Set(getCodebaseOverview(db, root).files.map((file) => file.file_path));
       const warmStarted = performance.now();
       await indexCodebase(db, root);
       const warmSeconds = ((performance.now() - warmStarted) / 1000).toFixed(2);
       const overview = getCodebaseOverview(db, root);
+      const { map, imports } = await buildCodebaseMap(db, root);
       const htmlFiles = map.files.filter((file) => /\.html?$/i.test(file.path));
       const foreignKeys = db.pragma("foreign_key_check") as unknown[];
-      if (overview.fileCount !== initialCount) logged.push("The file count changed during warm reindex.");
+      if (overview.fileCount !== initialPaths.size || overview.files.some((file) => !initialPaths.has(file.file_path))) {
+        logged.push("The indexed file inventory changed during warm reindex.");
+      }
       if (foreignKeys.length) logged.push(`${foreignKeys.length} foreign-key violations.`);
       if (nested && !map.files.some((file) => file.path === "mobile/src/components/chat/MessageBubble.tsx")) {
         logged.push("The parent index is missing mobile/src/components/chat/MessageBubble.tsx.");

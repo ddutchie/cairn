@@ -208,6 +208,7 @@ export function registerAgentHandlers(ctx: DbContext): void {
   registerContractHandle("agent:codebaseGraph", (_e, { folder }) =>
     handle(async () => {
       const realPath = await assertWithinCodeDirectory(ctx.db, folder);
+      await indexedRoot(realPath);
       return buildArchitectureGraph(ctx.db, realPath);
     })
   );
@@ -235,9 +236,13 @@ export function registerAgentHandlers(ctx: DbContext): void {
       };
       const realPath = await assertWithinCodeDirectory(ctx.db, folder);
       await indexCodebase(ctx.db, realPath, { onProgress: report });
-      report({ phase: "mapping" });
-      await buildCodebaseMap(ctx.db, realPath);
-      return q.getCodebaseOverview(ctx.db, realPath);
+      const overview = q.getCodebaseOverview(ctx.db, realPath);
+      if (overview.fileCount > 0) {
+        await indexedRoot(realPath);
+        report({ phase: "mapping" });
+        await buildCodebaseMap(ctx.db, realPath);
+      }
+      return overview;
     })
   );
 
@@ -245,6 +250,8 @@ export function registerAgentHandlers(ctx: DbContext): void {
     handle(async () => {
       const realFolder = await assertWithinCodeDirectory(ctx.db, folder);
       const realFile = await assertWithinCodeDirectory(ctx.db, filePath);
+      const owner = q.getCodebaseFileByPath(ctx.db, realFile)?.root_path;
+      if (owner) await assertWithinCodeDirectory(ctx.db, owner);
       return reindexFile(ctx.db, realFolder, realFile);
     })
   );

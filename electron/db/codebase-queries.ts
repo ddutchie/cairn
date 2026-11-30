@@ -77,21 +77,23 @@ export function setCodebaseFileMapData(
 
 /** Every file under a root with what the codebase map needs, one query per table. */
 export function getCodebaseMapRows(db: Database.Database, rootPath: string) {
+  const { sql: scope, params } = codebaseScope(rootPath);
   const files = db.prepare(`
     SELECT f.id, f.file_path, f.line_count, f.shape_hash, f.indexed_at,
       (SELECT COUNT(*) FROM codebase_symbols s WHERE s.file_id = f.id) AS symbol_count
-    FROM codebase_files f WHERE f.root_path = ?
-  `).all(rootPath) as Array<{ id: string; file_path: string; line_count: number; shape_hash: string | null; indexed_at: string; symbol_count: number }>;
+    FROM codebase_files f WHERE ${scope}
+  `).all(...params) as Array<{ id: string; file_path: string; line_count: number; shape_hash: string | null; indexed_at: string; symbol_count: number }>;
   const imports = db.prepare(`
     SELECT i.file_id, i.specifier FROM codebase_imports i
-    JOIN codebase_files f ON f.id = i.file_id WHERE f.root_path = ?
-  `).all(rootPath) as Array<{ file_id: string; specifier: string }>;
+    JOIN codebase_files f ON f.id = i.file_id WHERE ${scope}
+  `).all(...params) as Array<{ file_id: string; specifier: string }>;
   return { files, imports };
 }
 
 /** A cheap fingerprint of a root's index, so a built map can be reused until something changes. */
 export function getCodebaseMapStamp(db: Database.Database, rootPath: string): string {
-  const f = db.prepare("SELECT COUNT(*) AS n, MAX(indexed_at) AS t FROM codebase_files WHERE root_path = ?").get(rootPath) as { n: number; t: string | null };
+  const { sql: scope, params } = codebaseScope(rootPath);
+  const f = db.prepare(`SELECT COUNT(*) AS n, MAX(indexed_at) AS t FROM codebase_files f WHERE ${scope}`).get(...params) as { n: number; t: string | null };
   const a = db.prepare("SELECT COUNT(*) AS n, MAX(updated_at) AS t FROM codebase_annotations WHERE root_path = ?").get(rootPath) as { n: number; t: string | null };
   return `${mapGeneration}:${f.n}:${f.t ?? ""}:${a.n}:${a.t ?? ""}`;
 }
@@ -109,7 +111,9 @@ export function findCodebaseRoot(db: Database.Database, folderOrFile: string): s
     .map((r) => r.root_path)
     .filter((r) => normalized === r || normalized.startsWith(r.endsWith(path.sep) ? r : r + path.sep))
     .sort((a, b) => b.length - a.length);
-  return containing[0] ?? null;
+  if (containing.length) return containing[0];
+  const { sql: scope, params } = codebaseScope(normalized);
+  return db.prepare(`SELECT 1 FROM codebase_files f WHERE ${scope} LIMIT 1`).get(...params) ? normalized : null;
 }
 
 export interface CodebaseAnnotationRow {
@@ -204,6 +208,14 @@ function codebaseScope(folder: string): { sql: string; params: string[] } {
     sql: `(f.root_path = ? OR f.file_path = ? OR f.file_path LIKE ? ESCAPE '\\')`,
     params: [normalized, normalized, `${escaped}%`],
   };
+}
+
+export function getCodebaseSymbolNames(db: Database.Database, folder: string): string[] {
+  const { sql, params } = codebaseScope(folder);
+  return (db.prepare(`
+    SELECT DISTINCT s.name FROM codebase_symbols s
+    JOIN codebase_files f ON f.id = s.file_id WHERE ${sql}
+  `).all(...params) as Array<{ name: string }>).map(({ name }) => name);
 }
 
 /** Escape SQL LIKE metacharacters so a user query matches them literally. */
@@ -341,8 +353,11 @@ export function deleteCodebaseRoot(db: Database.Database, rootPath: string) {
   db.prepare("DELETE FROM codebase_files WHERE root_path = ?").run(rootPath);
 }
 
-export function getCodebaseFilesByRoot(db: Database.Database, rootPath: string) {
-  return db.prepare("SELECT * FROM codebase_files WHERE root_path = ?").all(rootPath) as Array<{
+export function getCodebaseFilesByRoot(db: Database.Database, rootPath: string, includeDescendants = false) {
+  const { sql, params } = includeDescendants
+    ? codebaseScope(rootPath)
+    : { sql: "f.root_path = ?", params: [rootPath] };
+  return db.prepare(`SELECT f.* FROM codebase_files f WHERE ${sql}`).all(...params) as Array<{
     id: string;
     root_path: string;
     file_path: string;

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 export interface WorkspacePackage {
@@ -13,8 +13,13 @@ export function readWorkspacePackages(root: string, dirs: Iterable<string>): Map
   for (const start of dirs) {
     for (let dir = start; !visited.has(dir); dir = path.posix.dirname(dir) === "." ? "" : path.posix.dirname(dir)) {
       visited.add(dir);
+      const file = path.join(root, dir, "package.json");
       try {
-        const manifest = JSON.parse(readFileSync(path.join(root, dir, "package.json"), "utf8")) as Record<string, unknown>;
+        if (!existsSync(file)) {
+          if (!dir) break;
+          continue;
+        }
+        const manifest = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
         if (typeof manifest?.name === "string") {
           const entry = [manifest.source, manifest.module, manifest.main, manifest.types]
             .filter((value): value is string => typeof value === "string");

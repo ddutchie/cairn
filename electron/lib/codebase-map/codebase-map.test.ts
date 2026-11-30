@@ -58,7 +58,7 @@ describe("extractImports", () => {
       .toEqual(["mod:parser", "mod:lexer", "crate::ast::Node", "serde::Serialize"]);
     expect(extractImports("use crate::{ast::Node, lexer::{self, Token as T}};\nuse std::io::*;", ".rs"))
       .toEqual(["crate::ast::Node", "crate::lexer", "crate::lexer::Token", "std::io"]);
-    expect(extractImports('#include "util.h"\n#include <stdio.h>', ".cpp")).toEqual(["util.h", "stdio.h"]);
+    expect(extractImports('#include "util.h"\n#include <stdio.h>', ".cpp")).toEqual(["util.h", "cpp-angle:stdio.h"]);
     expect(extractImports("require_relative 'lib/thing'", ".rb")).toEqual(["lib/thing"]);
     expect(extractImports("import com.acme.Foo;\nimport static com.acme.Bar.baz;", ".java")).toEqual(["java:com.acme.Foo", "java:com.acme.Bar.baz"]);
   });
@@ -66,11 +66,14 @@ describe("extractImports", () => {
 
 describe("resolveImport", () => {
   it("resolves relative paths, index files, ESM .js specifiers and tsconfig aliases", () => {
-    const files = ["src/a.ts", "src/lib/index.ts", "src/lib/util.ts", "src/types.ts", "src/comp.tsx"];
+    const files = ["src/a.ts", "src/lib/index.ts", "src/lib/util.ts", "src/types.ts", "src/comp.tsx", "src/common.cts", "src/module.mts"];
     const aliases = tsAliasesFrom(parseJsonc('{ "compilerOptions": { "paths": { "@/*": ["./src/*"] }, }, // comment\n }'), "", null);
     const ctx = ctxFor(files, aliases);
     expect(resolveImport("src/a.ts", "./lib", ctx)).toEqual({ files: ["src/lib/index.ts"] });
     expect(resolveImport("src/a.ts", "./lib/util.js", ctx)).toEqual({ files: ["src/lib/util.ts"] });
+    expect(resolveImport("src/a.ts", "./common.cjs", ctx)).toEqual({ files: ["src/common.cts"] });
+    expect(resolveImport("src/a.ts", "./module.mjs", ctx)).toEqual({ files: ["src/module.mts"] });
+    expect(resolveImport("src/a.ts", "./lib/util.mjs", ctx)).toEqual({ files: [] });
     expect(resolveImport("src/lib/util.ts", "../comp", ctx)).toEqual({ files: ["src/comp.tsx"] });
     expect(resolveImport("src/a.ts", "@/types", ctx)).toEqual({ files: ["src/types.ts"] });
     expect(resolveImport("src/a.ts", "@/missing", ctx)).toEqual({ files: [] });
@@ -400,6 +403,7 @@ describe("buildCodebaseMap + tools", () => {
         #include "Ambiguous.h"
         #include "Player.generated.h"
         #include "Engine/World.h"
+        #include <vector>
       `,
       "Source/Game/Public/Player.h": "#pragma once",
       "Source/Game/Public/Player.generated.h": "#pragma once",

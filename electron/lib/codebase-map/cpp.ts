@@ -1,6 +1,7 @@
 import { posix as path } from "node:path";
 
 export const CPP_EXTENSIONS = [".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".cppm"];
+export const CPP_ANGLED = "cpp-angle:";
 export const CPP_EXTS = new Set(CPP_EXTENSIONS);
 export const UNREAL_DEPENDENCY = "unreal-module:";
 

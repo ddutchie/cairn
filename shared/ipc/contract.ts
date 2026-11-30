@@ -865,8 +865,9 @@ export interface IpcEvents {
   /** Output from a PTY this renderer spawned (agent run or shell). */
   "agent:data": PtyDataEvent;
   "agent:exit": PtyExitEvent;
-  /** Agent-owned terminals, broadcast to every window (observe only). */
+  /** Progress sent to the invoking renderer for a request with a nonempty requestId. */
   "agent:codebase-index-progress": { requestId: string; progress: CodebaseIndexProgress };
+  /** Agent-owned terminals, broadcast to every window (observe only). */
   "agent:model-terminal": ModelPtyEvent;
   "chat:poppedIn": { sessionId: string };
   "chat:poppedOutClosed": undefined;
