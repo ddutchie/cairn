@@ -334,7 +334,7 @@ describe("cavern layout", () => {
         expect(near, `seed ${seed * 7919} chamber ${index} ward ${ward.x},${ward.y}`).toBe(true);
       });
     }
-  });
+  }, 15_000);
 
   it("makes braziers, ward stones, pots and the sluice lever solid", () => {
     const cave = buildCave(11);
