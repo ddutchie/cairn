@@ -45,4 +45,8 @@ export interface SimCtx {
   readonly heroClass: LittleFireSim["heroClass"];
   readonly scorches: LittleFireSim["scorches"];
   readonly shockwaves: LittleFireSim["shockwaves"];
+  readonly drops: LittleFireSim["drops"];
+  readonly heroChopDamage: LittleFireSim["heroChopDamage"];
+  treesChopped: LittleFireSim["treesChopped"];
+  readonly trees: LittleFireSim["trees"];
 }

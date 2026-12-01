@@ -50,6 +50,9 @@ import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision
 import { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, raidersForNight, hasTitan } from "./night-waves";
 import { ParticleSystem } from "./systems/particles";
 import { PARTICLE_CAP } from "./tuning";
+import { WoodlandSystem } from "./systems/woodland";
+import { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS } from "./tuning";
+export { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS };
 export { PARTICLE_CAP };
 
 export { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, TITAN_SLAM_WINDUP, TITAN_SLAM_RECOVER } from "./night-waves";
@@ -57,13 +60,8 @@ export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
 
 /** World radius; the layout is spread by `WORLD_SCALE` (see ground.ts). */
 export const WORLD_R = BAKE_R;
-/** One full day-night cycle: 90 seconds at 60 Hz (58s day/dusk, 32s night). */
-export const CYCLE_FRAMES = 5400;
 export const DUSK_FRAC = 0.56;
 export const NIGHT_FRAC = 0.66;
-/** How many full cycles a chopped tree takes to regrow. */
-export const TREE_RESPAWN_DAYS = 3;
-export const TREE_RESPAWN_FRAMES = CYCLE_FRAMES * TREE_RESPAWN_DAYS;
 
 export const FIRE_MAX = 100;
 export const FIRE_START = 65;
@@ -73,9 +71,6 @@ export const BURN_DAY = 0.0085;
 export const BURN_NIGHT = 0.022;
 /** Default wood carry capacity before Trail Pack upgrades. */
 export const BASE_MAX_WOOD = 8;
-/** Wood drop cap and ground lifetime so late-night clearings never stay cluttered. */
-export const MAX_WOOD_DROPS = 28;
-export const WOOD_DROP_TTL = Math.round(CYCLE_FRAMES * 1.5);
 /** Topping up an NPC's craft fire costs 1 wood and restores 45% of its stack. */
 export const NPC_TOPUP_COST = 1;
 export const NPC_TOPUP_GAIN = 45;
@@ -1691,11 +1686,6 @@ export class LittleFireSim {
     return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.armor].guard) * (this.caveReward?.guard ?? 1)));
   }
 
-  private pushDrop(d: WoodDrop): void {
-    if (this.drops.length >= MAX_WOOD_DROPS) this.drops.shift();
-    this.drops.push(d);
-  }
-
   /** Start a new run with the chosen hero class. */
   startGame(cls: HeroClass = this.heroClass): void {
     this.restoreSurface?.();
@@ -1816,6 +1806,11 @@ export class LittleFireSim {
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    get drops() { return sim.drops; },
+    get heroChopDamage() { return sim.heroChopDamage; },
+    get treesChopped() { return sim.treesChopped; },
+    set treesChopped(v) { sim.treesChopped = v; },
+    get trees() { return sim.trees; },
     get heroClass() { return sim.heroClass; },
     get scorches() { return sim.scorches; },
     get shockwaves() { return sim.shockwaves; },
@@ -1846,6 +1841,7 @@ export class LittleFireSim {
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly woodlandSystem = new WoodlandSystem(this.ctx);
   private readonly particleSystem = new ParticleSystem(this.ctx);
 
   /** Campfire penguins (owned by `systems/penguins.ts`). */
@@ -1856,6 +1852,9 @@ export class LittleFireSim {
   set penguins(list: Penguin[]) {
     this.penguinSystem.penguins = list;
   }
+
+  // ── System delegates ──
+  private pushDrop(d: WoodDrop): void { return this.woodlandSystem.pushDrop(d); }
 
   /** What foe behaviours (`foes/`) may touch. */
   private readonly foeCtx: FoeCtx = ((sim: LittleFireSim): FoeCtx => ({
@@ -2863,7 +2862,7 @@ export class LittleFireSim {
       .sort((a, b) => a.d - b.d)[0];
 
     if (nearTree && nearTree.d <= 46 && (!nearEnemy || nearEnemy.d > range)) {
-      this.chopTree(nearTree.tr);
+      this.woodlandSystem.chopTree(nearTree.tr);
       return true;
     }
 
@@ -2901,7 +2900,7 @@ export class LittleFireSim {
       }
       if (!hitAny && nearTree && nearTree.d <= cleaveR + 8) {
         this.hero.forgedSwing = false;
-        this.chopTree(nearTree.tr);
+        this.woodlandSystem.chopTree(nearTree.tr);
       }
       this.particleSystem.spawnBurst(this.hero.x + ux * 20, this.hero.y + uy * 20, this.hero.z + 10, "#ff9e44", 7);
       return true;
@@ -2947,46 +2946,6 @@ export class LittleFireSim {
       const healed = Math.min(pot.healing, this.hero.maxHp - this.hero.hp);
       this.hero.hp += healed;
       this.pops.push({ text: `+${healed} HP`, color: "#a8edb3", x: pot.x, y: pot.y, z: 16, life: 45 });
-    }
-  }
-
-  private chopTree(tr: TreeNode): void {
-    const dmg = this.heroChopDamage;
-    tr.hp -= dmg;
-    tr.shake = 10;
-    this.hero.yaw = Math.atan2(tr.x - this.hero.x, tr.y - this.hero.y);
-    this.events.push("chop");
-
-    const chipCol = this.heroClass === "magic" ? "#2ee6c8" : "#d9b078";
-    this.particleSystem.spawnBurst(tr.x, tr.y, tr.z + 10, chipCol, 7);
-
-    if (tr.hp <= 0) {
-      tr.hp = 0;
-      tr.respawnTimer = TREE_RESPAWN_FRAMES;
-      this.treesChopped++;
-      this.addScore(25 + tr.ring * 15);
-      this.events.push("fell");
-      this.pops.push({
-        text: `+${tr.wood} WOOD`,
-        color: "#d9b078",
-        x: tr.x,
-        y: tr.y,
-        z: tr.z + 22,
-        life: 55,
-      });
-      for (let i = 0; i < tr.wood; i++) {
-        const a = (i / tr.wood) * Math.PI * 2 + this.rand() * 0.8;
-        this.pushDrop({
-          id: this.nextId++,
-          x: tr.x + Math.cos(a) * 6,
-          y: tr.y + Math.sin(a) * 6,
-          z: tr.z + 4,
-          vx: Math.cos(a) * (1.1 + this.rand() * 0.8),
-          vy: Math.sin(a) * (1.1 + this.rand() * 0.8),
-          bob: this.rand() * Math.PI * 2,
-          ttl: WOOD_DROP_TTL,
-        });
-      }
     }
   }
 
@@ -3748,7 +3707,7 @@ export class LittleFireSim {
     this.stepHero();
     this.stepNpcsAndWisps();
     this.penguinSystem.step();
-    this.stepTreesAndDrops();
+    this.woodlandSystem.stepTreesAndDrops();
     this.stepProjectiles();
     this.stepEnemies();
     this.stepEnemyCall();
@@ -4757,47 +4716,6 @@ export class LittleFireSim {
       if (dy > 2.5 && dy < 22 && dx < 24) return true;
     }
     return false;
-  }
-
-  private stepTreesAndDrops(): void {
-    for (const tr of this.trees) {
-      if (tr.shake > 0) tr.shake--;
-      if (tr.respawnTimer > 0) {
-        tr.respawnTimer--;
-        if (tr.respawnTimer === 0) {
-          tr.hp = tr.maxHp;
-          this.particleSystem.spawnBurst(tr.x, tr.y, tr.z + 12, "#7cc46a", 6);
-        }
-      }
-    }
-
-    for (let i = this.drops.length - 1; i >= 0; i--) {
-      const d = this.drops[i];
-      if (d.ttl !== undefined && --d.ttl <= 0) {
-        this.drops.splice(i, 1);
-        continue;
-      }
-      d.x += d.vx;
-      d.y += d.vy;
-      d.vx *= 0.84;
-      d.vy *= 0.84;
-      d.z = this.surfaceZ(d.x, d.y);
-      d.bob += 0.1;
-
-      const dist = Math.hypot(this.hero.x - d.x, this.hero.y - d.y);
-      if (this.hero.wood < this.hero.maxWood) {
-        if (dist < 36) {
-          d.x += ((this.hero.x - d.x) / (dist || 1)) * 2.6;
-          d.y += ((this.hero.y - d.y) / (dist || 1)) * 2.6;
-        }
-        if (dist < 15) {
-          this.hero.wood++;
-          this.addScore(10);
-          this.events.push("wood-pickup");
-          this.drops.splice(i, 1);
-        }
-      }
-    }
   }
 
   /** Plates, dart walls, doorway spikes and the boulder: the hero and foes both set them off, and both get hurt. */
