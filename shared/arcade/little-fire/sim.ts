@@ -2982,49 +2982,7 @@ export class LittleFireSim {
     this.animT++;
 
     if (this.cave) {
-      if (this.caveChestOpen) {
-        this.soundCaveChest();
-        return;
-      }
-      this.stepHero();
-      this.revealCave();
-      const ward = this.cave.wards[this.cave.index];
-      if (ward && !ward.lit && Math.hypot(this.hero.x - ward.x, this.hero.y - ward.y) < 14) {
-        ward.lit = true;
-        this.soundSystem.soundAt("world-wardstone", ward);
-        this.events.push("select");
-        this.banner("WARDSTONE LIT", "#8fffe0");
-      }
-      for (const spring of nearbyCaveScenery(this.cave.scenery.springs, this.hero.y, 30)) {
-        if (spring.used || this.hero.hp >= this.hero.maxHp || Math.hypot(this.hero.x - spring.x, this.hero.y - spring.y) > (spring.kind === "lake" ? 30 : 18)) continue;
-        spring.used = true;
-        this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 24);
-        this.events.push("select");
-        this.banner("RESTORED AT THE SPRING", "#8fffe0");
-      }
-      this.projectileSystem.stepProjectiles();
-      this.stepEnemies();
-      if (!this.cave || this.state !== "play") return;
-      this.stepCaveTraps();
-      if (!this.cave || this.state !== "play") return;
-      this.stepCaveDrips();
-      this.soundSystem.stepEnemyCall();
-      this.soundSystem.stepSoundscape();
-      this.soundSystem.stepWarnings();
-      this.particleSystem.stepParticles();
-      if (this.enemies.length === 0) this.cave.cleared = true;
-      if (this.caveChestOpen) this.soundCaveChest();
-      if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
-        const region = this.cave.regions[this.cave.index];
-        this.lastGateSound = this.cave.index;
-        this.soundSystem.soundAt("world-gate", { x: region.x, y: region.gateY });
-      }
-      const next = this.cave.regions[this.cave.index + 1];
-      if (this.cavePathOpen && next && this.hero.y >= next.origin - 72 &&
-        Math.abs(this.hero.x - next.x) < next.width) {
-        this.cave.index++;
-        this.startCaveEncounter();
-      }
+      this.stepCave();
       return;
     }
     this.clockSystem.stepClock();
@@ -3038,6 +2996,54 @@ export class LittleFireSim {
     this.soundSystem.stepSoundscape();
     this.soundSystem.stepWarnings();
     this.particleSystem.stepParticles();
+  }
+
+  /** One tick underground, in place of the surface's. */
+  private stepCave(): void {
+    if (!this.cave) return;
+    if (this.caveChestOpen) {
+      this.soundCaveChest();
+      return;
+    }
+    this.stepHero();
+    this.revealCave();
+    const ward = this.cave.wards[this.cave.index];
+    if (ward && !ward.lit && Math.hypot(this.hero.x - ward.x, this.hero.y - ward.y) < 14) {
+      ward.lit = true;
+      this.soundSystem.soundAt("world-wardstone", ward);
+      this.events.push("select");
+      this.banner("WARDSTONE LIT", "#8fffe0");
+    }
+    for (const spring of nearbyCaveScenery(this.cave.scenery.springs, this.hero.y, 30)) {
+      if (spring.used || this.hero.hp >= this.hero.maxHp || Math.hypot(this.hero.x - spring.x, this.hero.y - spring.y) > (spring.kind === "lake" ? 30 : 18)) continue;
+      spring.used = true;
+      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 24);
+      this.events.push("select");
+      this.banner("RESTORED AT THE SPRING", "#8fffe0");
+    }
+    this.projectileSystem.stepProjectiles();
+    this.stepEnemies();
+    if (!this.cave || this.state !== "play") return;
+    this.stepCaveTraps();
+    if (!this.cave || this.state !== "play") return;
+    this.stepCaveDrips();
+    this.soundSystem.stepEnemyCall();
+    this.soundSystem.stepSoundscape();
+    this.soundSystem.stepWarnings();
+    this.particleSystem.stepParticles();
+    if (this.enemies.length === 0) this.cave.cleared = true;
+    if (this.caveChestOpen) this.soundCaveChest();
+    if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
+      const region = this.cave.regions[this.cave.index];
+      this.lastGateSound = this.cave.index;
+      this.soundSystem.soundAt("world-gate", { x: region.x, y: region.gateY });
+    }
+    const next = this.cave.regions[this.cave.index + 1];
+    if (this.cavePathOpen && next && this.hero.y >= next.origin - 72 &&
+      Math.abs(this.hero.x - next.x) < next.width) {
+      this.cave.index++;
+      this.startCaveEncounter();
+    }
   }
 
   private placeCaveEntrances(): void {
@@ -3080,20 +3086,29 @@ export class LittleFireSim {
       Math.hypot(this.hero.x - entrance.x, this.hero.y - entrance.y) <= 42;
   }
 
-  enterCave(): boolean {
-    if (!this.canEnterCave) return false;
+  /**
+   * Set the surface world aside for a cave expedition: the clock, the lists and
+   * the RNG are blanked, and the returned function puts them all back.
+   */
+  private suspendSurface(seed: number): () => void {
     const surfaceHero = { ...this.hero };
     const { enemies, projectiles, particles, pops, shockwaves, scorches, drops, deaths, trees, rand } = this;
     const { t, animT, nextId, hitstop, slowmo, shake, flash, furthestDist } = this;
-    this.restoreSurface = () => {
+    const restore = () => {
       Object.assign(this, { t, animT, nextId, hitstop, slowmo, shake, flash, furthestDist });
       Object.assign(this, { enemies, projectiles, particles, pops, shockwaves, scorches, drops, deaths, trees, rand });
       const hp = this.hero.hp, maxHp = this.hero.maxHp;
       Object.assign(this.hero, surfaceHero, { hp, maxHp });
     };
     Object.assign(this, { enemies: [], projectiles: [], particles: [], pops: [], shockwaves: [],
-      scorches: [], drops: [], deaths: [], trees: [], rand: mulberry32(this.caveSeed ^ 0xcafe) });
+      scorches: [], drops: [], deaths: [], trees: [], rand: mulberry32(seed) });
     this.hitstop = this.slowmo = this.shake = this.flash = 0;
+    return restore;
+  }
+
+  enterCave(): boolean {
+    if (!this.canEnterCave) return false;
+    this.restoreSurface = this.suspendSurface(this.caveSeed ^ 0xcafe);
     this.caveAttempted = true;
     const quadrant = (this.caveEntrance!.x > 0 ? 2 : 0) + (this.caveEntrance!.y > 0 ? 1 : 0);
     this.lastGateSound = -1;
