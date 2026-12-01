@@ -22,7 +22,7 @@ import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
-import { fbm, mulberry32 } from "../pixel/terrain";
+import { mulberry32 } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import type { LittleFireCue } from "../pixel/sound";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
@@ -38,7 +38,7 @@ import type { SimCtx } from "./systems/ctx";
 import { PenguinSystem, type Penguin } from "./systems/penguins";
 
 export { MAX_PENGUINS, type Penguin, type PenguinState } from "./systems/penguins";
-import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
+import { bridgeBounds, bridgeRailHit } from "./bridge-collision";
 import { CINDER_TRIAL_NIGHT } from "./night-waves";
 import { ParticleSystem } from "./systems/particles";
 import { WoodlandSystem } from "./systems/woodland";
@@ -49,6 +49,7 @@ import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { SoundSystem } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
+import { Terrain } from "./world/terrain";
 import { CaveMode } from "./systems/cave";
 import {
   BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX,
@@ -532,9 +533,7 @@ export class LittleFireSim implements RendererPort {
   trees: TreeNode[] = [];
   rocks: RockProp[] = [];
   npcs: WandererCamp[] = [];
-  bridges: BridgeSpec[] = [];
   torches: TorchWard[] = [];
-  roads: [number, number, number, number][] = [];
   fences: FencePost[] = [];
   drops: WoodDrop[] = [];
   enemies: Enemy[] = [];
@@ -563,30 +562,14 @@ export class LittleFireSim implements RendererPort {
   /** The night's last raider has fallen: the "cleared" sting has played. */
   private waveClearedTonight = false;
 
-  private terrainSalt = 3;
-  private terrainOffX = 900;
-  private terrainOffY = 900;
-  private terrainRelief = 38;
-  private campHills: { x: number; y: number; radius: number; height: number }[] = [];
-  riverSide: 1 | -1 = 1;
-  private riverBaseY = 165;
-  private riverSlope = 0;
-  private riverPhase1 = 0;
-  private riverPhase2 = 0;
-  private riverAmp1 = 46;
-  private riverAmp2 = 20;
-  biomeQuadrants: Record<"cavern" | "crags" | "ruins" | "hollow", "NW" | "NE" | "SW" | "SE"> = {
-    cavern: "NW",
-    crags: "NE",
-    ruins: "SW",
-    hollow: "SE",
-  };
-  private zoneCenters: Record<"cavern" | "crags" | "ruins" | "hollow", { x: number; y: number }> = {
-    cavern: { x: -210, y: 310 },
-    crags: { x: 225, y: 315 },
-    ruins: { x: -215, y: -195 },
-    hollow: { x: 210, y: -185 },
-  };
+  /** The surface's seeded shape, replaced by every `buildWorld`. */
+  private terrain = new Terrain(0);
+
+  get riverSide() { return this.terrain.riverSide; }
+  get bridges() { return this.terrain.bridges; }
+  get roads() { return this.terrain.roads; }
+  get biomeQuadrants() { return this.terrain.biomeQuadrants; }
+  private get zoneCenters() { return this.terrain.zoneCenters; }
 
   private nextId = 1;
   private taskPool: { title: string; overdue: boolean; priority: string; accent: string }[] = [];
@@ -639,66 +622,6 @@ export class LittleFireSim implements RendererPort {
       }
     }
     this.taskPool.sort((a, b) => Number(b.overdue) - Number(a.overdue));
-  }
-
-  /** Seeded river centerline Y as a function of X. */
-  riverCenterY(x: number): number {
-    return (
-      this.riverBaseY +
-      x * this.riverSlope +
-      Math.sin((x * 0.0085) / WS + this.riverPhase1) * this.riverAmp1 +
-      Math.cos((x * 0.004) / WS + this.riverPhase2) * this.riverAmp2
-    );
-  }
-
-  /** Half-width of the river channel. */
-  riverHalfWidth(x: number): number {
-    return 26 + Math.sin(x * 0.015 + 1.2 + this.riverPhase2) * 4;
-  }
-
-  /**
-   * Distinct terrain zones around the forest:
-   * `clearing` at center, plus the 4 seeded Wanderer biome quadrants (`cavern`, `crags`, `ruins`, `hollow`).
-   */
-  zoneAt(x: number, y: number): TerrainZone {
-    if (Math.hypot(x, y) < 62) return "clearing";
-    const z = this.zoneCenters;
-    if (Math.hypot(x - z.cavern.x, y - z.cavern.y) < 125 * WS) return "cavern";
-    if (Math.hypot(x - z.crags.x, y - z.crags.y) < 125 * WS) return "crags";
-    if (Math.hypot(x - z.ruins.x, y - z.ruins.y) < 115 * WS) return "ruins";
-    if (Math.hypot(x - z.hollow.x, y - z.hollow.y) < 115 * WS) return "hollow";
-    return "woods";
-  }
-
-  /** Point on any arched wooden bridge, returning deck height above ground if on a bridge. */
-  bridgeDeckAt(x: number, y: number): { onBridge: boolean; z: number; bridge?: BridgeSpec } {
-    for (const b of this.bridges) {
-      const dx = x - b.x, dy = y - b.y;
-      const c = Math.cos(-b.yaw), s = Math.sin(-b.yaw);
-      const lx = dx * c - dy * s;
-      const ly = dx * s + dy * c;
-      const { halfW, halfLen } = bridgeBounds(b);
-      if (Math.abs(lx) <= halfW && Math.abs(ly) <= halfLen) {
-        const u = clamp(ly / b.halfLen, -1, 1);
-        const arch = Math.max(0, 1 - u * u) * b.archH;
-        return { onBridge: true, z: 2.5 + arch, bridge: b };
-      }
-    }
-    return { onBridge: false, z: 0 };
-  }
-
-  /** True if (x, y) is in the water channel and NOT on a bridge. */
-  isWater(x: number, y: number): boolean {
-    if (this.cave) return false;
-    const ry = this.riverCenterY(x);
-    const hw = this.riverHalfWidth(x);
-    if (Math.abs(y - ry) > hw) return false;
-    return !this.bridgeDeckAt(x, y).onBridge;
-  }
-
-  /** A swept step hits either rail even when both endpoints sit outside the deck. */
-  crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean {
-    return !this.cave && this.bridges.some(b => bridgeRailHit(b, px, py, nx, ny));
   }
 
   /** A held drag into a bank-side rail can slide around the open end. */
@@ -796,84 +719,6 @@ export class LittleFireSim implements RendererPort {
     return this.bridgeWaypoint(px, py, tx, ty, false) ?? { x: tx, y: ty };
   }
 
-  /** True if (x, y) is along one of the dirt paths connecting the camp, bridges, and NPC fires. */
-  isDirtPath(x: number, y: number): boolean {
-    const r = Math.hypot(x, y);
-    if (r < 52) return true;
-    for (const [ax, ay, bx, by] of this.roads) {
-      const sx = bx - ax, sy = by - ay;
-      const l2 = sx * sx + sy * sy || 1;
-      const u = clamp(((x - ax) * sx + (y - ay) * sy) / l2, 0, 1);
-      const px = ax + sx * u;
-      const py = ay + sy * u;
-      if (Math.hypot(x - px, y - py) < 20) return true;
-    }
-    return false;
-  }
-
-  /** Terrain elevation in world units (+Z up), shaped by zone (sunken cavern/hollow, raised crag plateau). */
-  groundHeight(x: number, y: number): number {
-    const ry = this.riverCenterY(x);
-    const rd = Math.abs(y - ry);
-    const hw = this.riverHalfWidth(x);
-    if (rd < hw) {
-      const t = rd / hw;
-      return -7 + t * t * 5;
-    }
-    const r = Math.hypot(x, y);
-    const clearingFlat = clamp((r - 55) / 65, 0, 1);
-    const n = fbm((x + this.terrainOffX) * 0.0045, (y + this.terrainOffY) * 0.0045, this.terrainSalt);
-    let h = (2.5 + Math.max(0, n - 0.42) * this.terrainRelief) * clearingFlat;
-
-    if (r < 410) {
-      const bankBlend = clamp((rd - hw - 12) / 50, 0, 1);
-      for (const hill of this.campHills) {
-        const dx = x - hill.x, dy = y - hill.y;
-        const slope = Math.max(0, 1 - (dx * dx + dy * dy) / (hill.radius * hill.radius));
-        h += hill.height * slope * slope * bankBlend * clearingFlat;
-      }
-    }
-
-    const zc = this.zoneCenters;
-    const dCav = Math.hypot(x - zc.cavern.x, y - zc.cavern.y);
-    if (dCav < 130 * WS) {
-      if (dCav < 70 * WS) h = 1.5;
-      else if (dCav < 105 * WS && (y - zc.cavern.y) * Math.sign(zc.cavern.y || 1) > 0) {
-        h += 16 * (1 - Math.abs(dCav - 88 * WS) / (20 * WS));
-      }
-    }
-
-    const dCrag = Math.hypot(x - zc.crags.x, y - zc.crags.y);
-    if (dCrag < 120 * WS) {
-      const k = clamp(1 - dCrag / (120 * WS), 0, 1);
-      h += Math.round(k * 3) * 4.5;
-    }
-
-    const dHol = Math.hypot(x - zc.hollow.x, y - zc.hollow.y);
-    if (dHol < 105 * WS) {
-      const k = clamp(1 - dHol / (105 * WS), 0, 1);
-      h = Math.max(0.5, h - k * 7);
-    }
-
-    // Organic perimeter mountain ridge framing the valley edges without choking the river gorge
-    const edgeWave =
-      (Math.sin((x + y) * 0.0085 + this.terrainSalt) + Math.cos((x - y) * 0.0115 + this.terrainSalt * 0.7)) * 28;
-    const edge = Math.max(Math.abs(x), Math.abs(y)) + edgeWave;
-    if (edge > 820) {
-      const u = clamp((edge - 820) / 180, 0, 1);
-      const riverAtten = clamp((rd - hw) / 48, 0, 1);
-      h += u * u * (3 - 2 * u) * 18 * riverAtten;
-      // Beyond the playable rim, keep climbing into alpine peaks that frame the horizon seamlessly
-      if (edge > 980) {
-        const outU = clamp((edge - 980) / 280, 0, 1);
-        const peak = 0.55 + 0.45 * Math.sin(x * 0.013 + y * 0.011 + this.terrainSalt);
-        h += outU * outU * (3 - 2 * outU) * (34 + peak * 28) * riverAtten;
-      }
-    }
-
-    return h;
-  }
-
   /**
    * The base level of the cavern floor under (x, y): its chamber's, or the
    * stair tread's. `z` is the walker's height, which picks a bridge deck over
@@ -893,15 +738,30 @@ export class LittleFireSim implements RendererPort {
     return this.groundHeight(x, y);
   }
 
+  riverCenterY(x: number): number { return this.terrain.riverCenterY(x); }
+  riverHalfWidth(x: number): number { return this.terrain.riverHalfWidth(x); }
+  zoneAt(x: number, y: number): TerrainZone { return this.terrain.zoneAt(x, y); }
+  bridgeDeckAt(x: number, y: number) { return this.terrain.bridgeDeckAt(x, y); }
+  isDirtPath(x: number, y: number): boolean { return this.terrain.isDirtPath(x, y); }
+  groundHeight(x: number, y: number): number { return this.terrain.groundHeight(x, y); }
+
+  /** True if (x, y) is in the water channel and NOT on a bridge. Never underground. */
+  isWater(x: number, y: number): boolean {
+    return !this.cave && this.terrain.waterAt(x, y);
+  }
+
+  /** A swept step hits either rail even when both endpoints sit outside the deck. */
+  crossesBridgeRail(px: number, py: number, nx: number, ny: number): boolean {
+    return !this.cave && this.terrain.crossesBridgeRail(px, py, nx, ny);
+  }
+
   private buildWorld(): void {
     this.worldVersion++;
     this.rand = mulberry32(this.seed);
     this.trees = [];
     this.rocks = [];
     this.npcs = [];
-    this.bridges = [];
     this.torches = [];
-    this.roads = [];
     this.fences = [];
     this.drops = [];
     this.enemies = [];
@@ -921,28 +781,16 @@ export class LittleFireSim implements RendererPort {
     this.rimNomad = null;
     this.bossSpawnedTonight = false;
 
-    // Seeded terrain parameters (deterministic without perturbing tree/camp rand stream)
-    this.terrainSalt = (((this.seed ^ 0x5bd1e995) >>> 0) % 4096) + 3;
-    this.terrainOffX = 900 + ((this.seed >>> 4) % 900);
-    this.terrainOffY = 900 + ((this.seed >>> 13) % 900);
-    this.terrainRelief = 32 + ((this.seed >>> 20) % 15);
-    const hillAngle = this.terrainSalt * 2.39996;
-    this.campHills = [
-      { angle: hillAngle, reach: 153, radius: 100, height: 20 },
-      { angle: hillAngle + 2.35, reach: 226, radius: 152, height: 32 },
-      { angle: hillAngle + 4.4, reach: 171, radius: 112, height: 23 },
-    ].map(({ angle, reach, radius, height }) => ({
-      x: Math.cos(angle) * reach, y: Math.sin(angle) * reach, radius, height,
-    }));
+    this.terrain = new Terrain(this.seed);
 
     // Seeded river geometry per workspace (north or south of camp, gently slanted + winding)
-    this.riverSide = this.rand() < 0.5 ? 1 : -1;
-    this.riverBaseY = this.riverSide * Math.round((162 + this.rand() * 26) * WS);
-    this.riverSlope = (this.rand() - 0.5) * 0.14;
-    this.riverPhase1 = (this.rand() - 0.5) * 2.2;
-    this.riverPhase2 = (this.rand() - 0.5) * 2.2;
-    this.riverAmp1 = (30 + this.rand() * 18) * WS;
-    this.riverAmp2 = (12 + this.rand() * 10) * WS;
+    this.terrain.riverSide = this.rand() < 0.5 ? 1 : -1;
+    this.terrain.riverBaseY = this.terrain.riverSide * Math.round((162 + this.rand() * 26) * WS);
+    this.terrain.riverSlope = (this.rand() - 0.5) * 0.14;
+    this.terrain.riverPhase1 = (this.rand() - 0.5) * 2.2;
+    this.terrain.riverPhase2 = (this.rand() - 0.5) * 2.2;
+    this.terrain.riverAmp1 = (30 + this.rand() * 18) * WS;
+    this.terrain.riverAmp2 = (12 + this.rand() * 10) * WS;
 
     // 1. Arched wooden bridges driven by active projects (2..4 crossings)
     const bridgeCount = clamp(this.projects.length, 2, 4);
@@ -951,7 +799,7 @@ export class LittleFireSim implements RendererPort {
       const bx = Math.round(baseX + (this.rand() - 0.5) * 30);
       const by = this.riverCenterY(bx);
       const proj = this.projects[i % this.projects.length];
-      this.bridges.push({
+      this.terrain.bridges.push({
         id: `bridge-${i}`,
         x: bx,
         y: by,
@@ -971,14 +819,14 @@ export class LittleFireSim implements RendererPort {
     const farSideY = (cx: number, baseMag: number) => {
       const rcy = this.riverCenterY(cx);
       const hw = this.riverHalfWidth(cx);
-      return this.riverSide > 0
+      return this.terrain.riverSide > 0
         ? Math.max(Math.round((baseMag + j(18)) * WS), Math.round(rcy + hw + 92 * WS))
         : Math.min(Math.round((-baseMag + j(18)) * WS), Math.round(rcy - hw - 92 * WS));
     };
     const nearSideY = (cx: number, baseMag: number) => {
       const rcy = this.riverCenterY(cx);
       const hw = this.riverHalfWidth(cx);
-      return this.riverSide > 0
+      return this.terrain.riverSide > 0
         ? Math.min(Math.round((-baseMag + j(20)) * WS), Math.round(rcy - hw - 96 * WS))
         : Math.max(Math.round((baseMag + j(20)) * WS), Math.round(rcy + hw + 96 * WS));
     };
@@ -987,10 +835,10 @@ export class LittleFireSim implements RendererPort {
     const nearWX = Math.round((-215 + j(24)) * WS);
     const nearEX = Math.round((210 + j(24)) * WS);
     const quadSlots: QuadSlot[] = [
-      { x: farWX, y: farSideY(farWX, 300), quad: this.riverSide > 0 ? "NW" : "SW", side: "farW" },
-      { x: farEX, y: farSideY(farEX, 305), quad: this.riverSide > 0 ? "NE" : "SE", side: "farE" },
-      { x: nearWX, y: nearSideY(nearWX, 185), quad: this.riverSide > 0 ? "SW" : "NW", side: "nearW" },
-      { x: nearEX, y: nearSideY(nearEX, 180), quad: this.riverSide > 0 ? "SE" : "NE", side: "nearE" },
+      { x: farWX, y: farSideY(farWX, 300), quad: this.terrain.riverSide > 0 ? "NW" : "SW", side: "farW" },
+      { x: farEX, y: farSideY(farEX, 305), quad: this.terrain.riverSide > 0 ? "NE" : "SE", side: "farE" },
+      { x: nearWX, y: nearSideY(nearWX, 185), quad: this.terrain.riverSide > 0 ? "SW" : "NW", side: "nearW" },
+      { x: nearEX, y: nearSideY(nearEX, 180), quad: this.terrain.riverSide > 0 ? "SE" : "NE", side: "nearE" },
     ];
     const biomeOrder: BiomeKey[] = ["cavern", "crags", "ruins", "hollow"];
     for (let i = biomeOrder.length - 1; i > 0; i--) {
@@ -1003,8 +851,8 @@ export class LittleFireSim implements RendererPort {
     biomeOrder.forEach((b, i) => {
       const sl = quadSlots[i];
       slotByBiome[b] = sl;
-      this.zoneCenters[b] = { x: sl.x, y: sl.y + (b === "cavern" || b === "crags" ? Math.sign(sl.y || 1) * 12 : 0) };
-      this.biomeQuadrants[b] = sl.quad;
+      this.terrain.zoneCenters[b] = { x: sl.x, y: sl.y + (b === "cavern" || b === "crags" ? Math.sign(sl.y || 1) * 12 : 0) };
+      this.terrain.biomeQuadrants[b] = sl.quad;
     });
 
     const allNotes = this.projects.flatMap((p) => p.notes.map((n) => ({ title: n.title, accent: p.accent, projectId: p.id })));
@@ -1126,27 +974,27 @@ export class LittleFireSim implements RendererPort {
     });
 
     // Dynamic dirt roads linking clearing -> bridges -> far-bank camps, and clearing -> near-bank camps
-    const westBridge = this.bridges[0];
-    const eastBridge = this.bridges[this.bridges.length - 1];
+    const westBridge = this.terrain.bridges[0];
+    const eastBridge = this.terrain.bridges[this.terrain.bridges.length - 1];
     const farWSlot = quadSlots[0];
     const farESlot = quadSlots[1];
     const nearWSlot = quadSlots[2];
     const nearESlot = quadSlots[3];
-    for (const br of this.bridges) {
-      const nearY = br.y - this.riverSide * 62;
-      const farY = br.y + this.riverSide * 62;
-      this.roads.push([0, 0, br.x, nearY], [br.x, nearY, br.x, farY]);
+    for (const br of this.terrain.bridges) {
+      const nearY = br.y - this.terrain.riverSide * 62;
+      const farY = br.y + this.terrain.riverSide * 62;
+      this.terrain.roads.push([0, 0, br.x, nearY], [br.x, nearY, br.x, farY]);
     }
-    this.roads.push(
-      [westBridge.x, westBridge.y + this.riverSide * 62, farWSlot.x, farWSlot.y],
-      [eastBridge.x, eastBridge.y + this.riverSide * 62, farESlot.x, farESlot.y],
+    this.terrain.roads.push(
+      [westBridge.x, westBridge.y + this.terrain.riverSide * 62, farWSlot.x, farWSlot.y],
+      [eastBridge.x, eastBridge.y + this.terrain.riverSide * 62, farESlot.x, farESlot.y],
       [0, 0, nearWSlot.x, nearWSlot.y],
       [0, 0, nearESlot.x, nearESlot.y],
     );
 
     // Split-rail fences lining the camp-to-bridge roads cleanly (outside clearing & river)
     for (const [bx, by] of [[westBridge.x, westBridge.y], [eastBridge.x, eastBridge.y]] as const) {
-      const approachY = by - this.riverSide * 55;
+      const approachY = by - this.terrain.riverSide * 55;
       const len = Math.hypot(bx, approachY) || 1;
       const ux = bx / len, uy = approachY / len;
       const px = -uy * 24, py = ux * 24;
@@ -1165,7 +1013,7 @@ export class LittleFireSim implements RendererPort {
       [82, 62, 0.9, 1.1],
       [74, -56, 0.8, 2.4],
     ] as const) {
-      const cy = baseY * this.riverSide;
+      const cy = baseY * this.terrain.riverSide;
       if (!this.isWater(cx, cy) && !this.isDirtPath(cx, cy)) {
         this.rocks.push({
           x: cx,
@@ -1178,7 +1026,7 @@ export class LittleFireSim implements RendererPort {
         });
       }
     }
-    const wayY = 76 * this.riverSide;
+    const wayY = 76 * this.terrain.riverSide;
     if (!this.isWater(4, wayY)) {
       this.rocks.push({
         x: 4,
@@ -1192,7 +1040,7 @@ export class LittleFireSim implements RendererPort {
     }
 
     // Gloomstone Cavern arch & crystals
-    const zc = this.zoneCenters;
+    const zc = this.terrain.zoneCenters;
     const archDy = Math.sign(zc.cavern.y || 1) * 32 * WS;
     const archY = this.isWater(zc.cavern.x, zc.cavern.y + archDy) ? zc.cavern.y - archDy : zc.cavern.y + archDy;
     this.rocks.push({
@@ -1284,7 +1132,7 @@ export class LittleFireSim implements RendererPort {
       const rd = Math.abs(y - ry);
       const hw = this.riverHalfWidth(x);
       if (rd < hw + 10) return false;
-      if (this.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 52)) return false;
+      if (this.terrain.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 52)) return false;
       if (this.npcs.some((n) => Math.hypot(x - n.fireX, y - n.fireY) < 52)) return false;
       if (this.rocks.some((rk) => Math.hypot(x - rk.x, y - rk.y) < 26)) return false;
       if (this.trees.some((t) => Math.hypot(x - t.x, y - t.y) < minDist)) return false;
@@ -1348,7 +1196,7 @@ export class LittleFireSim implements RendererPort {
       if (Math.hypot(x, y) < 46) continue;
       const ry = this.riverCenterY(x);
       if (Math.abs(y - ry) < this.riverHalfWidth(x) + 4) continue;
-      if (this.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 42)) continue;
+      if (this.terrain.bridges.some((b) => Math.hypot(x - b.x, y - b.y) < 42)) continue;
       if (this.npcs.some((n) => Math.hypot(x - n.fireX, y - n.fireY) < 40)) continue;
       if (this.isDirtPath(x, y)) continue;
       const flowers = this.rand() < 0.48;
