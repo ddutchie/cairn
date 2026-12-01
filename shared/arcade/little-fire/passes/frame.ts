@@ -94,4 +94,11 @@ export interface FrameCtx {
   horizonMeshes: Renderer["horizonMeshes"];
   horizonWorld: Renderer["horizonWorld"];
   horizonPeaks: Renderer["horizonPeaks"];
+  readonly textC: Painter["textC"];
+  readonly bevelPanel: Painter["bevelPanel"];
+  readonly text: Painter["text"];
+  readonly bevelButton: Painter["bevelButton"];
+  readonly pill: Painter["pill"];
+  readonly W: Painter["W"];
+  readonly speechBubble: Painter["speechBubble"];
 }
