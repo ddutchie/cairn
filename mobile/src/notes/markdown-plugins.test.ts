@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { calloutPlugin, detailsPlugin, emojiPlugin, mathPlugin } from "./markdown-plugins";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const MarkdownIt = require("markdown-it");
-import { calloutPlugin, detailsPlugin, emojiPlugin, mathPlugin } from "./markdown-plugins";
 
 const md = new MarkdownIt({ breaks: true }).use(calloutPlugin).use(mathPlugin).use(detailsPlugin).use(emojiPlugin);
 const tokens = (src: string): any[] => md.parse(src, {});

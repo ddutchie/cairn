@@ -6,7 +6,7 @@
 
 import { replaceEmojiCodes } from "@cairn/shared/notes/emoji";
 
-/* eslint-disable @typescript-eslint/no-explicit-any -- markdown-it's runtime shapes (no @types/markdown-it) */
+// markdown-it's runtime shapes are `any`: there is no @types/markdown-it here.
 
 /** `:smile:` → emoji in prose. Code tokens are not text tokens, so they keep their colons. */
 export function emojiPlugin(md: any) {

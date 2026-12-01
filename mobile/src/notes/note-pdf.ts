@@ -21,10 +21,9 @@
  * -> wrap in buildPdfHtml.
  */
 import { buildPdfHtml, type PdfTheme, pdfSafeFilename } from "@cairn/shared/notes/pdf-template";
-import { flattenDetails } from "@cairn/shared/notes/markdown";
+import { CELL_CHECKBOX_RE, flattenDetails } from "@cairn/shared/notes/markdown";
 import { stripComments } from "@cairn/shared/notes/comments";
 import { calloutsToHtml, wikilinksToChips, transformOutsideCode } from "@cairn/shared/notes/note-html";
-import { CELL_CHECKBOX_RE } from "@cairn/shared/notes/markdown";
 import { emojiPlugin } from "./markdown-plugins";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
