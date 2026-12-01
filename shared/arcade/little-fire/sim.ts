@@ -51,6 +51,7 @@ import { SoundSystem } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
 import { placeBridges, placeRiver } from "./world/river";
 import { type BiomeKey, placeCamps } from "./world/camps";
+import { placeFences, placeRoads } from "./world/roads";
 import { Terrain } from "./world/terrain";
 import { CaveMode } from "./systems/cave";
 import {
@@ -791,39 +792,8 @@ export class LittleFireSim implements RendererPort {
 
     const { quadSlots, biomeOrder } = placeCamps(this.terrain, this, this.projects, this.rand);
 
-    // Dynamic dirt roads linking clearing -> bridges -> far-bank camps, and clearing -> near-bank camps
-    const westBridge = this.terrain.bridges[0];
-    const eastBridge = this.terrain.bridges[this.terrain.bridges.length - 1];
-    const farWSlot = quadSlots[0];
-    const farESlot = quadSlots[1];
-    const nearWSlot = quadSlots[2];
-    const nearESlot = quadSlots[3];
-    for (const br of this.terrain.bridges) {
-      const nearY = br.y - this.terrain.riverSide * 62;
-      const farY = br.y + this.terrain.riverSide * 62;
-      this.terrain.roads.push([0, 0, br.x, nearY], [br.x, nearY, br.x, farY]);
-    }
-    this.terrain.roads.push(
-      [westBridge.x, westBridge.y + this.terrain.riverSide * 62, farWSlot.x, farWSlot.y],
-      [eastBridge.x, eastBridge.y + this.terrain.riverSide * 62, farESlot.x, farESlot.y],
-      [0, 0, nearWSlot.x, nearWSlot.y],
-      [0, 0, nearESlot.x, nearESlot.y],
-    );
-
-    // Split-rail fences lining the camp-to-bridge roads cleanly (outside clearing & river)
-    for (const [bx, by] of [[westBridge.x, westBridge.y], [eastBridge.x, eastBridge.y]] as const) {
-      const approachY = by - this.terrain.riverSide * 55;
-      const len = Math.hypot(bx, approachY) || 1;
-      const ux = bx / len, uy = approachY / len;
-      const px = -uy * 24, py = ux * 24;
-      for (const u of [0.42, 0.68]) {
-        const ax = Math.round(bx * u + px), ay = Math.round(approachY * u + py);
-        const fx = Math.round(ax + ux * 22), fy = Math.round(ay + uy * 22);
-        if (!this.isWater(ax, ay) && !this.isWater(fx, fy)) {
-          this.fences.push({ ax, ay, bx: fx, by: fy });
-        }
-      }
-    }
+    placeRoads(this.terrain, quadSlots);
+    placeFences(this.terrain, this);
 
     // 3. Landmark formations framing the central clearing flanks (clear of road approaches so enemies never jam)
     for (const [cx, baseY, sc, yaw] of [
