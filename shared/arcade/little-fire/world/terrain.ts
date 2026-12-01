@@ -10,11 +10,13 @@ import { WORLD_SCALE as WS } from "../ground";
 import type { TerrainZone } from "../sim";
 
 export class Terrain {
-  terrainSalt = 3;
-  terrainOffX = 900;
-  terrainOffY = 900;
-  terrainRelief = 38;
-  campHills: { x: number; y: number; radius: number; height: number }[] = [];
+  // From seed bits, set in the constructor.
+  readonly terrainSalt: number;
+  readonly terrainOffX: number;
+  readonly terrainOffY: number;
+  readonly terrainRelief: number;
+  readonly campHills: { x: number; y: number; radius: number; height: number }[];
+  // Filled by the generation steps.
   bridges: BridgeSpec[] = [];
   roads: [number, number, number, number][] = [];
   riverSide: 1 | -1 = 1;

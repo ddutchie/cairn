@@ -765,7 +765,14 @@ export class LittleFireSim implements RendererPort {
     this.resetRunState();
     this.terrain = new Terrain(this.seed);
     const camp = { seed: this.seed, fire: this.fire, tent: this.tent };
-    Object.assign(this, generateWorld(this.terrain, this.projects, this.rand, camp));
+    const world = generateWorld(this.terrain, this.projects, this.rand, camp);
+    this.trees = world.trees;
+    this.rocks = world.rocks;
+    this.npcs = world.npcs;
+    this.fences = world.fences;
+    this.torches = world.torches;
+    this.decor = world.decor;
+    this.decorBlockers = world.decorBlockers;
     this.caveEntrances = [];
     this.caveMode.placeCaveEntrances();
     // Place the nomadic zero-upkeep rim peddler in a deep outer quadrant.
