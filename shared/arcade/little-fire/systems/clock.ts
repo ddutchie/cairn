@@ -3,10 +3,11 @@
  * come with them, and each night's waves and boss. The clock's state stays on
  * the sim, which the renderer, saves and a cave expedition all read.
  */
-import { CINDER_TRIAL_NIGHT, hasTitan, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
+import { CINDER_TRIAL_NIGHT, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
 import type { DayPhase } from "../sim";
 import { isRainy, weatherBurn, weatherForDay } from "../weather";
-import { nightBanner } from "../acts";
+import { GUARDIAN_NIGHT, hasBossTonight, nightBanner } from "../acts";
+import { caveBossFor } from "../cave-boss";
 import { BURN_DAY, BURN_NIGHT, CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
 import type { SimCtx } from "./ctx";
 
@@ -16,7 +17,7 @@ export type ClockCtx = Pick<SimCtx,
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
-  | "waveClearedTonight" | "weather" | "windbreak">;
+  | "waveClearedTonight" | "weather" | "windbreak" | "guardian">;
 
 export class ClockSystem {
   constructor(private readonly ctx: ClockCtx) {}
@@ -31,6 +32,16 @@ export class ClockSystem {
   /** Cycle day -> dusk -> night for inspection. */
   cyclePhase(): void {
     this.setPhase(this.ctx.phase === "day" ? "dusk" : this.ctx.phase === "dusk" ? "night" : "day");
+  }
+
+  /** Night 9 with the guardian alive: it is coming up out of the cavern. */
+  private get guardianRising(): boolean {
+    return this.ctx.day === GUARDIAN_NIGHT && !this.ctx.guardian?.defeated;
+  }
+
+  private get guardianName(): string {
+    const g = this.ctx.guardian;
+    return g ? caveBossFor(g.seed).name.toUpperCase() : "CAVERN GUARDIAN";
   }
 
   stepClock(): void {
@@ -50,7 +61,8 @@ export class ClockSystem {
       this.ctx.phase = nextPhase;
       this.ctx.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
       if (nextPhase === "dusk") {
-        if (this.ctx.weather === "storm") this.ctx.banner("DUSK · A STORM IS COMING · BUILD A WINDBREAK", "#8fb8ff");
+        if (this.guardianRising) this.ctx.banner(`DUSK · THE ${this.guardianName} IS CLIMBING OUT`, "#ff6b4a");
+        else if (this.ctx.weather === "storm") this.ctx.banner("DUSK · A STORM IS COMING · BUILD A WINDBREAK", "#8fb8ff");
         else this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
         this.ctx.edgeEvent = null;
@@ -62,7 +74,7 @@ export class ClockSystem {
         this.ctx.waveBudget = raidersForNight(this.ctx.day);
         this.ctx.spawnTimer = 25;
         this.ctx.waveClearedTonight = false;
-        this.ctx.banner(nightBanner(this.ctx.day), "#ff4d6d");
+        this.ctx.banner(this.guardianRising ? `NIGHT ${this.ctx.day} · THE ${this.guardianName} COMES FOR THE FIRE` : nightBanner(this.ctx.day, !!this.ctx.guardian?.defeated), "#ff4d6d");
       }
     }
 
@@ -140,7 +152,7 @@ export class ClockSystem {
           for (let k = 0; k < pack; k++) this.ctx.spawnWaveEnemy(undefined, bearing);
           this.ctx.waveBudget -= pack;
           this.ctx.spawnTimer = Math.max(111, 168 - this.ctx.day * 5);
-          if (!this.ctx.bossSpawnedTonight && hasTitan(this.ctx.day) && this.ctx.waveBudget <= Math.floor(raidersForNight(this.ctx.day) * 0.79)) {
+          if (!this.ctx.bossSpawnedTonight && hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(raidersForNight(this.ctx.day) * 0.79)) {
             this.ctx.bossSpawnedTonight = true;
             const boss = this.ctx.spawnBoss();
             this.ctx.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);

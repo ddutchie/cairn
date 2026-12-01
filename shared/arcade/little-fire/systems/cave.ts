@@ -18,15 +18,33 @@ import { type BatBrain, FOES, type TitanBrain } from "../foes";
 import type { Enemy } from "../sim";
 import {
   CAVE_BOSS_DAMAGE, CAVE_BOSS_DAMAGE_PER_DAY, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_BOSS_HP_PER_DAY, CAVE_DEPTH_GROWTH,
-  CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, WORLD_R,
+  CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, GUARDIAN_DAMAGE, GUARDIAN_HP, GUARDIAN_SCORE, GUARDIAN_VISIT_SHARE, WORLD_R,
 } from "../tuning";
+import { actForDay, GUARDIAN_NIGHT } from "../acts";
 import type { SimCtx } from "./ctx";
+
+/** Act III's cavern guardian: which one it is, and the wounds it carries between visits. */
+export interface GuardianState {
+  /** Picks its look and name (`caveBossFor`), fixed for the run. */
+  seed: number;
+  hp: number;
+  maxHp: number;
+  defeated: boolean;
+}
+
+/** The guardian's escape: its roar (and the blast on this tick), its run, and its burrow into the rock. */
+const GUARDIAN_ROAR_TICKS = 42;
+const GUARDIAN_ROAR_BLAST = 16;
+const GUARDIAN_RUN_TICKS = 32;
+const GUARDIAN_RUN_SPEED = 1.9;
+const GUARDIAN_BURROW_TICKS = 45;
+const GUARDIAN_BURROW_DEPTH = 34;
 
 /** How far the hero sees underground, in tiles: the reach of the torch, and what the cave map reveals. */
 const CAVE_SIGHT_TILES = 8;
 
 export type CaveCtx = Pick<SimCtx,
-  | "H" | "W" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "caveEntrance" | "caveEntrances"
+  | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "caveEntrance" | "caveEntrances"
   | "damageEnemy" | "damageToHero" | "day" | "endRun" | "enemies" | "events" | "groundHeight" | "hero"
   | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
@@ -61,6 +79,12 @@ export class CaveMode {
   caveMapDrag: { y: number; pan: number; moved: boolean } | null = null;
 
   caveRun = -1;
+
+  /** Act III's guardian, once it has woken; null before Act III. */
+  guardian: GuardianState | null = null;
+  /** The guardian in this visit's last chamber, and the health at which it flees deeper. */
+  private guardianFoe: Enemy | null = null;
+  private guardianFloor = 0;
 
   private get caveSeed(): number {
     return this.ctx.seed ^ Math.imul(this.caveRun, 0x9e3779b9) ^ Math.imul(this.ctx.day, 0x85ebca6b);
@@ -148,6 +172,7 @@ export class CaveMode {
     }
     this.ctx.stepProjectiles();
     this.ctx.stepEnemies();
+    this.stepGuardian();
     if (!this.cave || this.ctx.state !== "play") return;
     this.stepCaveTraps();
     if (!this.cave || this.ctx.state !== "play") return;
@@ -191,6 +216,127 @@ export class CaveMode {
       const approachY = clamp(tree.y, entrance.y - 28, entrance.y + 8);
       return Math.hypot(tree.x - entrance.x, tree.y - approachY) < 24 + 24 * tree.scale;
     }));
+  }
+
+  resetGuardian(): void {
+    this.guardian = null;
+    this.guardianFoe = null;
+  }
+
+  /** The guardian, woken if it has not been yet. */
+  private wakeGuardian(): GuardianState {
+    this.guardian ??= {
+      seed: (this.ctx.seed ^ Math.imul(this.caveRun + 1, 0x9e3779b9) ^ 0x47554152) >>> 0,
+      hp: GUARDIAN_HP, maxHp: GUARDIAN_HP, defeated: false,
+    };
+    return this.guardian;
+  }
+
+  /** The guardian's name, waking it (the Act III card names it). */
+  guardianName(): string {
+    return caveBossFor(this.wakeGuardian().seed).name.toUpperCase();
+  }
+
+  /** In Act III, with the guardian still alive, the cavern's last chamber holds it. */
+  private get guardianAwaits(): boolean {
+    return actForDay(this.ctx.day)?.number === 3 && !this.guardian?.defeated;
+  }
+
+  /** On night 9 a living guardian climbs out: its state, or null when it lies dead. */
+  climbingGuardian(): GuardianState | null {
+    if (this.ctx.day !== GUARDIAN_NIGHT || this.cave || this.guardian?.defeated) return null;
+    return this.wakeGuardian();
+  }
+
+  /** The guardian has fallen, underground or on the surface: Act III is won. */
+  slayGuardian(): void {
+    const g = this.guardian;
+    if (!g || g.defeated) return;
+    g.defeated = true;
+    g.hp = 0;
+    this.guardianFoe = null;
+    this.ctx.addScore(GUARDIAN_SCORE);
+    this.ctx.events.push("win");
+    this.ctx.banner(`THE GUARDIAN IS SLAIN · ACT III WON (+${GUARDIAN_SCORE})`, "#ffd58c");
+  }
+
+  /**
+   * Keeps the guardian's wounds in step with the fight. Once this visit has
+   * hurt it enough it escapes, as a short scripted scene: it roars and its
+   * shockwave knocks the hero flat, it charges off away from the hero, and it
+   * burrows down into the rock. It takes no damage and makes no attacks
+   * meanwhile, and the chamber clears once it is gone.
+   */
+  private stepGuardian(): void {
+    const foe = this.guardianFoe, g = this.guardian;
+    if (!foe || !g || g.defeated) return;
+    if (foe.fleeing) {
+      this.stepGuardianEscape(foe, g);
+      return;
+    }
+    if (foe.hp <= 0) return;
+    if (foe.hp > this.guardianFloor) {
+      g.hp = foe.hp;
+      return;
+    }
+    g.hp = foe.hp = Math.max(1, this.guardianFloor);
+    const hero = this.ctx.hero;
+    const d = Math.hypot(foe.x - hero.x, foe.y - hero.y) || 1;
+    foe.fleeing = { phase: "roar", t: 0, dx: (foe.x - hero.x) / d, dy: (foe.y - hero.y) / d };
+    foe.caveAttack = undefined;
+    foe.yaw = Math.atan2(hero.x - foe.x, hero.y - foe.y);
+    this.ctx.events.push("sting-boss");
+    this.ctx.banner(`THE ${foe.caveBoss?.name.toUpperCase() ?? "GUARDIAN"} ROARS`, foe.accent);
+  }
+
+  private stepGuardianEscape(foe: Enemy, g: GuardianState): void {
+    const flee = foe.fleeing!;
+    flee.t++;
+    if (flee.phase === "roar") {
+      if (flee.t === GUARDIAN_ROAR_BLAST) {
+        const hero = this.ctx.hero;
+        this.ctx.shockwaves.push({ x: foe.x, y: foe.y, z: foe.z, r: 4, maxR: 96, life: 24, maxLife: 24, color: foe.accent });
+        this.ctx.soundAt("trap-crash", foe);
+        if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 5);
+        if (Math.hypot(hero.x - foe.x, hero.y - foe.y) < 110) {
+          hero.knockGrace = 0;
+          this.ctx.knockHeroDown(foe.x, foe.y);
+        }
+      }
+      if (flee.t >= GUARDIAN_ROAR_TICKS) {
+        Object.assign(flee, { phase: "run", t: 0 });
+        foe.yaw = Math.atan2(flee.dx, flee.dy);
+      }
+      return;
+    }
+    if (flee.phase === "run") {
+      const step = GUARDIAN_RUN_SPEED;
+      const tryMove = (x: number, y: number) => !this.caveSolidAt(x, y, Infinity, true, false, foe.z);
+      const nx = foe.x + flee.dx * step, ny = foe.y + flee.dy * step;
+      let moved = true;
+      if (tryMove(nx, ny)) Object.assign(foe, { x: nx, y: ny });
+      else if (tryMove(nx, foe.y)) foe.x = nx;
+      else if (tryMove(foe.x, ny)) foe.y = ny;
+      else moved = false;
+      foe.z = this.ctx.surfaceZ(foe.x, foe.y, foe.z);
+      if (flee.t % 6 === 0) this.ctx.burst(foe.x, foe.y, foe.z + 2, "#8a8178", 4);
+      if (!moved || flee.t >= GUARDIAN_RUN_TICKS) {
+        Object.assign(flee, { phase: "burrow", t: 0 });
+        this.ctx.soundAt("trap-rumble", foe);
+      }
+      return;
+    }
+    // Burrowing: it sinks into the rock in a spray of stone.
+    foe.z -= GUARDIAN_BURROW_DEPTH / GUARDIAN_BURROW_TICKS;
+    if (flee.t % 5 === 0) this.ctx.burst(foe.x, foe.y, foe.z + GUARDIAN_BURROW_DEPTH * 0.5, "#8a8178", 10);
+    if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 2);
+    if (flee.t < GUARDIAN_BURROW_TICKS) return;
+    const i = this.ctx.enemies.indexOf(foe);
+    if (i >= 0) this.ctx.enemies.splice(i, 1);
+    this.guardianFoe = null;
+    this.ctx.burst(foe.x, foe.y, foe.z + GUARDIAN_BURROW_DEPTH, foe.accent, 24);
+    this.ctx.events.push("sting-cleared");
+    this.ctx.banner(`IT FLEES DEEPER · ${Math.ceil((g.hp / g.maxHp) * 100)}% LEFT`, foe.accent);
   }
 
   discoverCave(announce = true): void {
@@ -281,6 +427,21 @@ export class CaveMode {
     cave.cleared = false;
     // The cavern hardens with the days, so a late cave is as hard as the nights around it.
     const days = Math.max(0, this.ctx.day - 1);
+    if (cave.index === cave.regions.length - 1 && this.guardianAwaits) {
+      const g = this.wakeGuardian();
+      const boss = this.ctx.spawnBoss();
+      const caveBoss = caveBossFor(g.seed);
+      Object.assign(boss, {
+        x: region.x, y: origin + 37, z: region.level, hp: g.hp, maxHp: g.maxHp, damage: GUARDIAN_DAMAGE,
+        caveBoss, speed: caveBoss.speed, accent: caveBoss.color, guardian: true,
+      });
+      (boss.brain as TitanBrain).chargeCd = 99999;
+      this.guardianFoe = boss;
+      // A visit can take at most this much before it flees; below that share, it fights to the death.
+      this.guardianFloor = Math.max(0, g.hp - Math.ceil(GUARDIAN_VISIT_SHARE * g.maxHp));
+      this.ctx.banner(`${caveBoss.name.toUpperCase()} · THE GUARDIAN`, caveBoss.color);
+      return;
+    }
     if (cave.index === cave.regions.length - 1) {
       const boss = this.ctx.spawnBoss();
       const caveBoss = caveBossFor(this.caveSeed);
@@ -385,6 +546,7 @@ export class CaveMode {
     if (!this.cave) return;
     this.restoreSurface?.();
     this.restoreSurface = null;
+    this.guardianFoe = null;
     this.cave = null;
     this.ctx.showMap = false;
     this.caveMapDrag = null;

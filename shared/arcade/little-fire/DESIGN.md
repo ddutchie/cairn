@@ -32,7 +32,7 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
 
 ## Planned: Acts (from the original VR game)
 
-Status: in progress. Built: storm nights, and the act frame (see "Build order"). Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
+Status: in progress. Built: storm nights, the act frame and Act III's guardian (see "Build order"). Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
 
 Today a run is one loop repeated. The Titan nights (3, 5, 8, 10) and the Cinder Trial are its only landmarks, and after night 10 it turns endless. The original VR game told the same survival story in four acts of three chapters, each ending in a boss, with Valhalla after the last. This plan brings that shape across **without leaving the valley**: each act changes the seeded world you already know instead of swapping maps. The river, the project bridges and the camps are what make the world yours, and a map swap would throw them away.
 
@@ -63,6 +63,13 @@ Builds on the 3.3.3 cavern work: day-scaled foes, the fall and exit screens.
 - The cavern opens each day as now. Falling or leaving costs that day's attempt, not the run.
 - Beating the guardian ends the act early, and the remaining Act III nights are ordinary.
 - If the guardian is still alive at dusk on day 9, it climbs out and comes for the fire on the storm night, with the health it had left.
+
+**Built (3.3.3).** Each day's cavern still has its own layout, but in Act III one guardian waits at the end of every one: its look and name come from a seed fixed for the run (`GuardianState` in `systems/cave.ts`), and it keeps its wounds between visits. It is a true boss: 1,200 health (`GUARDIAN_HP`), about twice a day's cavern boss, and heavier blows. Once a visit has taken 40% of its health (`GUARDIAN_VISIT_SHARE`), it escapes in a short scripted scene (`stepGuardianEscape`): it roars and its shockwave knocks the hero flat, charges off away from the hero, and burrows down into the rock. It takes no damage and makes no attacks meanwhile. Then the chamber counts as cleared and the chest opens, so every visit pays, but no single visit can kill it from full. Killing it in time takes a strong visit on each of days 7, 8 and 9; below 40% it fights to the death.
+
+- The Act III card names the guardian; the cavern's button shows its health left ("ENTER CAVERN · GUARDIAN 60%").
+- Slaying it, underground or on the surface, wins Act III (+1,500) and night 9 has no boss.
+- Alive at dusk on day 9: the dusk and night banners warn, and it climbs out as the night's boss with the health it has left and ×1.35 a Titan's damage, named on the boss bar. On the surface it moves and fights as a Titan.
+- Saves keep the guardian (an optional field).
 
 ### Storm nights (Acts II–III)
 
@@ -120,8 +127,8 @@ After Act IV, the run continues as Valhalla, in place of today's endless mode. T
 ### Build order
 
 1. ~~**Storm nights and the windbreak.**~~ Built: see "Storm nights" above.
-2. ~~**Act frame.**~~ Built: `acts.ts` holds the act table (names, first days, each day's weather, accents), boss nights (`isBossNight`: 3, 6, 9, 12, then every third night), the giant Titan on night 6, boss names, the night banners and the act cards. `night-waves.ts` now reads its milestones from it (Hearth Ward after night 6, mastery and the Cinder Trial on night 12). The act's numeral leads the HUD's day label. Acts II–IV open with a card at dawn on their first day, the same story card as the cavern screens (renamed from `caveOutcome` to `storyCard`); Act I has none, since the title screen opens the run. Act II's card names the first project. Until mist and blizzard exist, Act I's and Act III's mist days are breezes and Act IV's blizzard is snow; until step 3, a Titan comes on night 9. The act follows from the day, so saves need nothing new, and a resumed run shows no card.
-3. **Act III, the cavern as the goal,** including the guardian climbing out on night 9.
+2. ~~**Act frame.**~~ Built: `acts.ts` holds the act table (names, first days, each day's weather, accents), boss nights (`isBossNight`: 3, 6, 9, 12, then every third night), the giant Titan on night 6, boss names, the night banners and the act cards. `night-waves.ts` now reads its milestones from it (Hearth Ward after night 6, mastery and the Cinder Trial on night 12). The act's numeral leads the HUD's day label. Acts II–IV open with a card at dawn on their first day, the same story card as the cavern screens (renamed from `caveOutcome` to `storyCard`); Act I has none, since the title screen opens the run. Act II's card names the first project. Until mist and blizzard exist, Act I's and Act III's mist days are breezes and Act IV's blizzard is snow; night 9's boss is the guardian (step 3). The act follows from the day, so saves need nothing new, and a resumed run shows no card.
+3. ~~**Act III, the cavern as the goal.**~~ Built: see "Act III" above.
 4. **Act II, the burned village:** ruins, salvage and ember hazards in `world/`.
 5. **Class skills,** one class at a time.
 6. **Act IV and Valhalla.**

@@ -123,7 +123,9 @@ export function drawHud(f: HudFrame): void {
   const npc = s.nearbyNpc;
   const kbE = s.inputMode === "pointer" ? "E" : null;
   if (s.canEnterCave) {
-    f.bevelButton(s.feedButtonRect(), "ENTER CAVERN", {
+    const g = s.guardian;
+    const hunting = g && !g.defeated && actForDay(s.day)?.number === 3;
+    f.bevelButton(s.feedButtonRect(), hunting ? `ENTER CAVERN · GUARDIAN ${Math.ceil((g.hp / g.maxHp) * 100)}%` : "ENTER CAVERN", {
       bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: kbE, depth: 3,
     });
   } else if (ev) {
@@ -219,7 +221,7 @@ export function drawBossBar(f: HudFrame, hud: ReturnType<typeof hudFrame>, y: nu
   const windup = state.slamWindup > 0;
   const charging = state.chargeTimer > 0;
   const hpColor = boss.caveBoss?.color ?? (windup && ((s.t >> 2) & 1) ? "#ffb347" : state.enraged ? "#ff3b2f" : "#ff5a2a");
-  const label = boss.caveBoss?.name.toUpperCase() ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : state.enraged ? " · ENRAGED" : ""));
+  const label = boss.caveBoss?.name.toUpperCase() ?? boss.title ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : state.enraged ? " · ENRAGED" : ""));
   const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
   f.text(label, x, y, windup ? "#ffb347" : state.enraged ? "#ff6b4a" : "#ff8d5c");
   f.text(hp, x + width - textWidth(hp), y, "#fff2a0");

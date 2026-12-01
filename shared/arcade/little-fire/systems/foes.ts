@@ -13,6 +13,8 @@ import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foe
 import type { FoeKind } from "../models";
 import { CINDER_TRIAL_NIGHT } from "../night-waves";
 import { GIANT_DAMAGE_MULT, GIANT_HP_MULT, GIANT_NIGHT } from "../acts";
+import { caveBossFor } from "../cave-boss";
+import { GUARDIAN_SURFACE_DAMAGE_MULT } from "../tuning";
 import type { Enemy } from "../sim";
 import { WOOD_DROP_TTL, WORLD_R } from "../tuning";
 import type { SimCtx } from "./ctx";
@@ -23,7 +25,7 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hero" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
-  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "strikeFire" | "surfaceZ"
+  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget">;
 
 /** Each kind of foe falls with its own sound. */
@@ -81,6 +83,7 @@ export class FoeSystem {
   }
 
   damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, fromHero = true, fromTurret = false): void {
+    if (e.fleeing) return;
     let finalDmg = dmg;
     // Bosses resist passive camp turrets (wisps/torches) so the hero must fight them directly
     if (e.isBoss && fromTurret) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
@@ -121,6 +124,7 @@ export class FoeSystem {
 
     if (e.hp <= 0) {
       this.ctx.foesSlain++;
+      if (e.guardian) this.ctx.slayGuardian();
       const kl = Math.hypot(kx, ky) || 1;
       if (e.nest) this.ctx.burst(e.x, e.y, e.z + 4, "#8a6a52", 18);
       else this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
@@ -300,10 +304,20 @@ export class FoeSystem {
       isBoss: true,
       brain: FOES.titan.brain!(id),
     };
+    // Night 9: the cavern guardian climbs out with the wounds it carries, and hits harder than a Titan.
+    const climbing = this.ctx.climbingGuardian();
+    if (climbing) {
+      const look = caveBossFor(climbing.seed);
+      Object.assign(boss, {
+        hp: climbing.hp, maxHp: climbing.maxHp, guardian: true, title: look.name.toUpperCase(), accent: look.color,
+        damage: Math.round(damage * GUARDIAN_SURFACE_DAMAGE_MULT), taskTitle: undefined,
+      });
+    }
     this.ctx.enemies.push(boss);
     this.ctx.events.push("sting-boss");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
-    this.ctx.banner(
+    if (climbing) this.ctx.banner(`THE ${boss.title} CLIMBS OUT!`, boss.accent);
+    else this.ctx.banner(
       task?.title ? `BOSS: CINDER TITAN · ${task.title.slice(0, 18).toUpperCase()}` : "BOSS: CINDER TITAN APPROACHES!",
       "#ff5a2a",
     );
@@ -362,6 +376,8 @@ export class FoeSystem {
         continue;
       }
       if (e.hitFlash > 0) e.hitFlash--;
+      // The guardian's escape is scripted by the cavern (`CaveMode.stepGuardian`).
+      if (e.fleeing) continue;
       if (e.attackCd > 0) e.attackCd--;
       if (e.aggroTimer && e.aggroTimer > 0) e.aggroTimer--;
       if (e.warded && e.warded > 0) e.warded--;

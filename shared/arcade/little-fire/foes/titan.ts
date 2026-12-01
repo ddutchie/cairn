@@ -100,7 +100,7 @@ export const titan = defineFoe<TitanBrain>({
           ctx.emit("hero-hurt");
           ctx.pop({ text: `-${slamDmg} HP`, color: "#ff4d6d", x: hero.x, y: hero.y, z: hero.z + 20, life: 45 });
           if (hero.hp <= 0) {
-            ctx.endRun("CRUSHED BY THE CINDER TITAN", "hero");
+            ctx.endRun(`CRUSHED BY THE ${e.title ?? "CINDER TITAN"}`, "hero");
             return "end";
           }
           ctx.knockHeroDown(e.x, e.y);
@@ -180,7 +180,7 @@ export const titan = defineFoe<TitanBrain>({
     b.enraged = true;
     b.slamCd = Math.min(b.slamCd, 40);
     ctx.burst(e.x, e.y, e.z + 14, "#ff5a2a", 16);
-    ctx.pop({ text: e.caveBoss ? "ENRAGED!" : "TITAN ENRAGED!", color: e.caveBoss?.color ?? "#ff5a2a", x: e.x, y: e.y, z: e.z + 44, life: 60 });
+    ctx.pop({ text: e.caveBoss || e.title ? "ENRAGED!" : "TITAN ENRAGED!", color: e.caveBoss?.color ?? "#ff5a2a", x: e.x, y: e.y, z: e.z + 44, life: 60 });
     ctx.shake(3.0);
   },
   onDeath: (e, ctx) => {
@@ -191,6 +191,8 @@ export const titan = defineFoe<TitanBrain>({
   slain: (e, ctx) => {
     // A cavern boss is announced like any other foe; its chest is the reward.
     if (ctx.inCave) return false;
+    // A guardian that climbed out is announced as Act III won (`slayGuardian`).
+    if (e.guardian) return true;
     const forged = ctx.unlockForgedWeapon();
     ctx.banner(forged ? "TITAN SLAIN · WEAPON UNLOCKED IN HERO" : "CINDER TITAN SLAIN! (+350)", "#ffb347");
     ctx.pop({ text: "TITAN SLAIN +350!", color: "#fff2a0", x: e.x, y: e.y, z: e.z + 28, life: 75 });

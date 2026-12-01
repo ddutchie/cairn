@@ -97,3 +97,16 @@ export const GUST_FUEL_SPREAD = 3;
 /** A windbreak at the fire: what it costs, and the brute blows it takes before it falls. */
 export const WINDBREAK_COST = 3;
 export const WINDBREAK_HP = 60;
+
+/**
+ * Act III's cavern guardian: one foe for the whole act, waiting at the end of
+ * each day's cavern and keeping its wounds between visits. It flees deeper once
+ * a visit has taken this share of its health, so killing it takes a strong
+ * visit on each of the act's three days.
+ */
+export const GUARDIAN_HP = 1200;
+export const GUARDIAN_VISIT_SHARE = 0.4;
+export const GUARDIAN_DAMAGE = 26;
+/** Its blows when it climbs out on night 9, over that night's Titan. */
+export const GUARDIAN_SURFACE_DAMAGE_MULT = 1.35;
+export const GUARDIAN_SCORE = 1500;

@@ -5,8 +5,7 @@
  *
  * Not built yet (see DESIGN.md "Planned: Acts"): mist and blizzard (Act I's and
  * Act III's mist days are breezes for now, Act IV's blizzard is snow), the
- * burned village, the cavern guardian climbing out on night 9 (a Titan comes
- * instead), class skills and Valhalla (after night 12 the run goes on as
+ * burned village, class skills and Valhalla (after night 12 the run goes on as
  * before, a Titan every third night).
  */
 import type { ArcadeProject } from "../pixel/arcade-data";
@@ -55,6 +54,9 @@ export function isBossNight(night: number): boolean {
   return night >= ACT_DAYS && night % ACT_DAYS === 0;
 }
 
+/** The night Act III's cavern guardian climbs out, if it still lives. */
+export const GUARDIAN_NIGHT = 9;
+
 /** The giant Titan closes Act II. */
 export const GIANT_NIGHT = 6;
 /** The giant's health and damage over an ordinary Titan's on the same night. */
@@ -69,6 +71,11 @@ export function bossTitle(night: number): string {
   return "CINDER TITAN";
 }
 
+/** The night's boss, if any: a slain guardian leaves night 9 to the raiders. */
+export function hasBossTonight(night: number, guardianSlain: boolean): boolean {
+  return isBossNight(night) && !(night === GUARDIAN_NIGHT && guardianSlain);
+}
+
 /** The boss bar's shorter name, which leaves room for SLAM and ENRAGED. */
 export function bossBarName(night: number): string {
   if (night === ACT_DAYS) return "CONTENDER";
@@ -78,8 +85,8 @@ export function bossBarName(night: number): string {
 }
 
 /** The banner as night falls. */
-export function nightBanner(night: number): string {
-  if (isBossNight(night) && night <= FINAL_NIGHT) return `NIGHT ${night} · ${bossTitle(night)}`;
+export function nightBanner(night: number, guardianSlain = false): string {
+  if (hasBossTonight(night, guardianSlain) && night <= FINAL_NIGHT) return `NIGHT ${night} · ${bossTitle(night)}`;
   return `NIGHT ${night} · PROTECT THE LITTLE FIRE`;
 }
 
@@ -96,7 +103,7 @@ export interface ActCard {
  * The card shown at dawn on an act's first day. Act I has none: the title
  * screen opens the run. A project's name sets the scene where it fits.
  */
-export function actCard(act: Act, projects: readonly ArcadeProject[]): ActCard | null {
+export function actCard(act: Act, projects: readonly ArcadeProject[], guardian?: string): ActCard | null {
   const place = projects[0]?.name.toUpperCase();
   const title = `ACT ${act.numeral} · ${act.name}`;
   switch (act.number) {
@@ -109,8 +116,12 @@ export function actCard(act: Act, projects: readonly ArcadeProject[]): ActCard |
     case 3:
       return {
         kind: "act", title, accent: act.accent,
-        lines: ["THE GROUND SHAKES. SOMETHING STIRS IN THE CAVERN BELOW."],
-        costs: ["STORMS ON NIGHTS 8 AND 9", "A TITAN COMES ON NIGHT 9"],
+        lines: [`THE GROUND SHAKES. ${guardian ? `THE ${guardian}` : "THE CAVERN GUARDIAN"} HAS WOKEN BELOW.`],
+        costs: [
+          "WOUND IT IN THE CAVERN EACH DAY",
+          "ALIVE AT DUSK ON DAY 9, IT CLIMBS OUT",
+          "STORMS ON NIGHTS 8 AND 9",
+        ],
       };
     case 4:
       return {

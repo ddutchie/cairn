@@ -125,6 +125,9 @@ export interface SimCtx {
   readonly foeShots: LittleFireSim["foeShots"];
   readonly strikeFire: LittleFireSim["fireSystem"]["strikeFire"];
   readonly shieldFire: LittleFireSim["stormSystem"]["shieldFire"];
+  readonly climbingGuardian: LittleFireSim["caveMode"]["climbingGuardian"];
+  readonly slayGuardian: LittleFireSim["caveMode"]["slayGuardian"];
+  readonly guardian: LittleFireSim["caveMode"]["guardian"];
   readonly windbreak: LittleFireSim["windbreak"];
   readonly strikeHero: LittleFireSim["strikeHero"];
   readonly seed: LittleFireSim["seed"];

@@ -15,6 +15,7 @@ import type { HeroClass } from "./models";
 import type { EdgeEventKind, LittleFireSim, RimNomad, TorchWard, WoodDrop, EdgeEvent, WeatherKind } from "./sim";
 import type { Penguin } from "./systems/penguins";
 import type { Windbreak } from "./systems/storm";
+import type { GuardianState } from "./systems/cave";
 
 /**
  * Bump whenever the shape or meaning of a save changes: an older save is then cleared, not migrated.
@@ -90,6 +91,8 @@ export interface LittleFireSave {
    */
   windbreak?: Windbreak | null;
   gustCd?: number;
+  /** Act III's cavern guardian, once it has woken (optional for the same reason). */
+  guardian?: GuardianState | null;
 }
 
 /** What a host's stored value turned out to be. */

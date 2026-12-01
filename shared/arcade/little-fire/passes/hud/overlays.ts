@@ -30,7 +30,7 @@ export function drawEnemyHealthBars(f: OverlaysFrame, cam: Cam3D): void {
     f.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
     f.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
     if (e.isBoss) {
-      f.textC(e.caveBoss?.name.toUpperCase() ?? "CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
+      f.textC(e.caveBoss?.name.toUpperCase() ?? e.title ?? "CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
     } else if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
       f.textC(PixelPainter.clip(e.taskTitle, 14), sp.x, sp.y - 8, e.accent);
     }

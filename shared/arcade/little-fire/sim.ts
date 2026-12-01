@@ -267,6 +267,12 @@ export interface Enemy {
   accent: string;
   isBoss?: boolean;
   caveBoss?: ReturnType<typeof caveBossFor>;
+  /** Act III's cavern guardian, underground or climbed out (see `GuardianState`). */
+  guardian?: boolean;
+  /** The guardian's scripted escape from a visit (roar, run, burrow); no AI or damage meanwhile. */
+  fleeing?: { phase: "roar" | "run" | "burrow"; t: number; dx: number; dy: number };
+  /** The boss bar's name for a boss that is not a Titan. */
+  title?: string;
   caveAttack?: CaveBossAttack;
   caveMoveCount?: number;
   /** Follow-ups thrown in the current phase-two chain. */
@@ -1092,6 +1098,7 @@ export class LittleFireSim implements RendererPort {
     this.caveReward = null;
     this.caveMode.caveAttempted = false;
     this.caveMode.caveRun++;
+    this.caveMode.resetGuardian();
     this.heroClass = cls;
     this.state = "play";
     this.score = 0;
@@ -1197,6 +1204,9 @@ export class LittleFireSim implements RendererPort {
     get foeShots() { return sim.foeShots; },
     strikeFire: (...args) => sim.fireSystem.strikeFire(...args),
     shieldFire: (damage) => sim.stormSystem.shieldFire(damage),
+    climbingGuardian: () => sim.caveMode.climbingGuardian(),
+    slayGuardian: () => sim.caveMode.slayGuardian(),
+    get guardian() { return sim.caveMode.guardian; },
     get windbreak() { return sim.stormSystem.windbreak; },
     strikeHero: (...args) => sim.strikeHero(...args),
     get cave() { return sim.cave; },
@@ -1399,6 +1409,8 @@ export class LittleFireSim implements RendererPort {
   discoverCave(...args: Parameters<CaveMode["discoverCave"]>) { return this.caveMode.discoverCave(...args); }
   get hasAttemptedCave() { return this.caveMode.hasAttemptedCave; }
   get canEnterCave() { return this.caveMode.canEnterCave; }
+  /** Act III's cavern guardian, once woken (owned by `systems/cave.ts`). */
+  get guardian() { return this.caveMode.guardian; }
   enterCave(...args: Parameters<CaveMode["enterCave"]>) { return this.caveMode.enterCave(...args); }
   get caveRoom() { return this.caveMode.caveRoom; }
   private startCaveEncounter(...args: Parameters<CaveMode["startCaveEncounter"]>) { return this.caveMode.startCaveEncounter(...args); }
@@ -2248,7 +2260,7 @@ export class LittleFireSim implements RendererPort {
   private openActCard(): void {
     const act = actForDay(this.day);
     if (!act || act.firstDay !== this.day) return;
-    const card = actCard(act, this.projects);
+    const card = actCard(act, this.projects, act.number === 3 ? this.caveMode.guardianName() : undefined);
     if (!card) return;
     this.bannerTimer = 0;
     this.openStoryCard(card);
@@ -2374,6 +2386,7 @@ export class LittleFireSim implements RendererPort {
       rimNomad: this.rimNomad,
       windbreak: this.stormSystem.windbreak,
       gustCd: this.stormSystem.gustCd,
+      guardian: this.caveMode.guardian,
     });
   }
 
@@ -2395,6 +2408,7 @@ export class LittleFireSim implements RendererPort {
     this.rand.state = save.rand;
     this.caveMode.caveRun = save.caveRun;
     this.caveMode.caveAttempted = save.caveAttempted;
+    this.caveMode.guardian = save.guardian ?? null;
     this.foeSystem.taskCursor = save.taskCursor;
     this.wandererSystem.wispCd = save.wispCd;
     this.rimSystem.lastEdgeKind = save.lastEdgeKind;
