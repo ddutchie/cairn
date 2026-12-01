@@ -43,3 +43,8 @@ export const MAX_TORCHES = 4;
 export const TORCH_COST = 2;
 
 export const FIRE_FEED_RANGE = 56;
+
+export const NPC_TOPUP_GAIN = 45;
+
+/** Topping up an NPC's craft fire costs 1 wood and restores 45% of its stack. */
+export const NPC_TOPUP_COST = 1;

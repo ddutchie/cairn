@@ -80,4 +80,22 @@ export interface SimCtx {
   readonly nearbyEdgeEvent: LittleFireSim["nearbyEdgeEvent"];
   readonly canWalkTo: LittleFireSim["canWalkTo"];
   shake: LittleFireSim["shake"];
+  readonly hud: LittleFireSim["hud"];
+  readonly W: LittleFireSim["W"];
+  readonly H: LittleFireSim["H"];
+  npcTrade: LittleFireSim["npcTrade"];
+  readonly keys: LittleFireSim["keys"];
+  moveTarget: LittleFireSim["moveTarget"];
+  readonly cancel: LittleFireSim["cancel"];
+  npcUnlock: LittleFireSim["npcUnlock"];
+  readonly cozyMode: LittleFireSim["cozyMode"];
+  campTopUps: LittleFireSim["campTopUps"];
+  tradesMade: LittleFireSim["tradesMade"];
+  readonly unlockForgedWeapon: LittleFireSim["unlockForgedWeapon"];
+  readonly heroAttackDamage: LittleFireSim["heroAttackDamage"];
+  readonly boons: LittleFireSim["boons"];
+  readonly setRimNomadSay: LittleFireSim["setRimNomadSay"];
+  readonly projectiles: LittleFireSim["projectiles"];
+  readonly currentZone: LittleFireSim["currentZone"];
+  readonly groundHeight: LittleFireSim["groundHeight"];
 }

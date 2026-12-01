@@ -56,6 +56,9 @@ import { ClockSystem } from "./systems/clock";
 import { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC } from "./tuning";
 import { FireSystem } from "./systems/fire";
 import { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE } from "./tuning";
+import { WandererSystem } from "./systems/wanderers";
+import { NPC_TOPUP_GAIN, NPC_TOPUP_COST } from "./tuning";
+export { NPC_TOPUP_GAIN, NPC_TOPUP_COST };
 export { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE };
 export { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC };
 export { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS };
@@ -67,9 +70,6 @@ export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
 
 /** Default wood carry capacity before Trail Pack upgrades. */
 export const BASE_MAX_WOOD = 8;
-/** Topping up an NPC's craft fire costs 1 wood and restores 45% of its stack. */
-export const NPC_TOPUP_COST = 1;
-export const NPC_TOPUP_GAIN = 45;
 
 export type LittleFireState = "title" | "play" | "over";
 export type DayPhase = "day" | "dusk" | "night";
@@ -467,8 +467,6 @@ export class LittleFireSim {
     heartwood: 0, // +15 max fire fuel, -12% NPC wood-stack decay per stack
     lantern: 0, // +15% torch/wisp damage & faster wisp cadence
   };
-  private wispCd = 0;
-
   /** Campfire in the central clearing at (0, 0). */
   fire = {
     x: 0,
@@ -943,7 +941,7 @@ export class LittleFireSim {
     this.cozyPenguinId = null;
     this.npcUnlock = null;
     this.npcTrade = null;
-    this.babbles = [];
+    this.wandererSystem.babbles = [];
     this.cozySavedHero = null;
     this.shockwaves = [];
     this.projectiles = [];
@@ -1692,14 +1690,14 @@ export class LittleFireSim {
     this.cozyPenguinId = null;
     this.npcUnlock = null;
     this.npcTrade = null;
-    this.babbles = [];
+    this.wandererSystem.babbles = [];
     this.cozySavedHero = null;
     this.taskCursor = 0;
     this.spawnTimer = 0;
     this.waveBudget = 0;
     this.upgrades = { power: 0, boots: 0, hearth: 0, wisp: 0 };
     this.boons = { meteor: 0, waystone: 0, heartwood: 0, lantern: 0 };
-    this.wispCd = 0;
+    this.wandererSystem.wispCd = 0;
     this.edgeEvent = null;
     this.edgeEventsClaimed = 0;
     this.lastEdgeKind = null;
@@ -1757,14 +1755,35 @@ export class LittleFireSim {
   /** Sound's own randomness, so the soundscape never shifts the seeded gameplay. */
   private soundRand = mulberry32(0x50da);
   private nextAmbientCallAt = 240;
-  /** Who is babbling right now (one line per speaker), and what is left to say. */
-  private babbles: { who: object; voice: VoiceName; at: { x: number; y: number }; plan: BabbleStep[]; next: number }[] = [];
   private nextEnemyCall = 0;
   private lastGateSound = -1;
   private chestSoundPlayed = false;
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    get hud() { return sim.hud; },
+    get W() { return sim.W; },
+    get H() { return sim.H; },
+    get npcTrade() { return sim.npcTrade; },
+    set npcTrade(v) { sim.npcTrade = v; },
+    get keys() { return sim.keys; },
+    get moveTarget() { return sim.moveTarget; },
+    set moveTarget(v) { sim.moveTarget = v; },
+    cancel: (...args) => sim.cancel(...args),
+    get npcUnlock() { return sim.npcUnlock; },
+    set npcUnlock(v) { sim.npcUnlock = v; },
+    get cozyMode() { return sim.cozyMode; },
+    get campTopUps() { return sim.campTopUps; },
+    set campTopUps(v) { sim.campTopUps = v; },
+    get tradesMade() { return sim.tradesMade; },
+    set tradesMade(v) { sim.tradesMade = v; },
+    unlockForgedWeapon: (...args) => sim.unlockForgedWeapon(...args),
+    get heroAttackDamage() { return sim.heroAttackDamage; },
+    get boons() { return sim.boons; },
+    setRimNomadSay: (...args) => sim.setRimNomadSay(...args),
+    get projectiles() { return sim.projectiles; },
+    get currentZone() { return sim.currentZone; },
+    groundHeight: (...args) => sim.groundHeight(...args),
     get armor() { return sim.armor; },
     get state() { return sim.state; },
     get nearbyNpc() { return sim.nearbyNpc; },
@@ -1848,6 +1867,7 @@ export class LittleFireSim {
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly wandererSystem = new WandererSystem(this.ctx);
   private readonly fireSystem = new FireSystem(this.ctx);
   private readonly clockSystem = new ClockSystem(this.ctx);
   private readonly woodlandSystem = new WoodlandSystem(this.ctx);
@@ -1863,6 +1883,13 @@ export class LittleFireSim {
   }
 
   // ── System delegates ──
+  get nearbyNpc() { return this.wandererSystem.nearbyNpc; }
+  npcUpgradeCost(...args: Parameters<WandererSystem["npcUpgradeCost"]>) { return this.wandererSystem.npcUpgradeCost(...args); }
+  npcTradeOptions(...args: Parameters<WandererSystem["npcTradeOptions"]>) { return this.wandererSystem.npcTradeOptions(...args); }
+  npcTradeLayout(...args: Parameters<WandererSystem["npcTradeLayout"]>) { return this.wandererSystem.npcTradeLayout(...args); }
+  private openNpcTrade(...args: Parameters<WandererSystem["openNpcTrade"]>) { return this.wandererSystem.openNpcTrade(...args); }
+  private setNpcSay(...args: Parameters<WandererSystem["setNpcSay"]>) { return this.wandererSystem.setNpcSay(...args); }
+  tradeWithNpc(...args: Parameters<WandererSystem["tradeWithNpc"]>) { return this.wandererSystem.tradeWithNpc(...args); }
   get hearthWard() { return this.fireSystem.hearthWard; }
   get heroFireDist() { return this.fireSystem.heroFireDist; }
   get canFeedFire() { return this.fireSystem.canFeedFire; }
@@ -2394,38 +2421,7 @@ export class LittleFireSim {
     nomad.say = text;
     nomad.sayDuration = tickerDuration(text, 120, minFrames);
     nomad.sayTimer = nomad.sayDuration;
-    this.babble(nomad, "nomad", { x: nomad.x, y: nomad.y }, text);
-  }
-
-  /** A speaker voices a short utterance (a hum or a grunt) where they stand. */
-  private voice(voice: VoiceName, at: { x: number; y: number }, u: Utterance): void {
-    this.soundAt(`voice-${voice}-${u}`, at);
-  }
-
-  /** Start a speaker babbling `text` (replacing what they were saying); only within earshot. */
-  private babble(who: object, voice: VoiceName, at: { x: number; y: number }, text: string, delay = 0): void {
-    this.babbles = this.babbles.filter(b => b.who !== who);
-    if (Math.hypot(at.x - this.hero.x, at.y - this.hero.y) > 150) return;
-    this.babbles.push({ who, voice, at, plan: babblePlan(text), next: this.t + delay });
-  }
-
-  /** One syllable every 5–7 ticks, a longer gap between words. */
-  private stepBabble(): void {
-    for (let i = this.babbles.length - 1; i >= 0; i--) {
-      const b = this.babbles[i];
-      if (this.t < b.next) continue;
-      const step = b.plan.shift();
-      if (!step) {
-        this.babbles.splice(i, 1);
-        continue;
-      }
-      if (step === "pause") {
-        b.next = this.t + 4;
-        continue;
-      }
-      this.voice(b.voice, b.at, step);
-      b.next = this.t + 5 + Math.floor(this.soundRand() * 3);
-    }
+    this.wandererSystem.babble(nomad, "nomad", { x: nomad.x, y: nomad.y }, text);
   }
 
   /** Complete Bram's daily zero-upkeep outer-rim trade. */
@@ -2484,148 +2480,6 @@ export class LittleFireSim {
     this.pops.push({ text: `${nomad.offerLabel}!`, color: nomad.accent, x: nomad.x, y: nomad.y, z: nomad.z + 24, life: 65 });
     this.banner(`BRAM · ${nomad.offerLabel} COMPLETE`, nomad.accent);
     this.particleSystem.spawnBurst(nomad.fireX, nomad.fireY, nomad.fireZ + 10, nomad.accent, 16);
-    return true;
-  }
-
-  /** Nearest Wanderer NPC camp within interaction range (54 units of the NPC or their fire). */
-  get nearbyNpc(): WandererCamp | null {
-    if (this.state !== "play") return null;
-    let best: WandererCamp | null = null;
-    let bestD = 54;
-    for (const n of this.npcs) {
-      const d = Math.min(
-        Math.hypot(this.hero.x - n.x, this.hero.y - n.y),
-        Math.hypot(this.hero.x - n.fireX, this.hero.y - n.fireY),
-      );
-      if (d <= bestD) {
-        bestD = d;
-        best = n;
-      }
-    }
-    return best;
-  }
-
-  /** Wood cost for the next upgrade level at an NPC camp. */
-  npcUpgradeCost(npc: WandererCamp): number {
-    return npc.baseCost + npc.level * 2;
-  }
-
-  npcTradeOptions(npc: WandererCamp) {
-    const cost = this.npcUpgradeCost(npc);
-    const canUpgrade = npc.level < npc.maxLevel;
-    const canTopUp = npc.level > 0 && npc.stackFuel < npc.stackMax * 0.95;
-    return {
-      upgrade: { cost, available: canUpgrade, enabled: canUpgrade && this.hero.wood >= cost },
-      topup: {
-        cost: NPC_TOPUP_COST,
-        gain: Math.min(NPC_TOPUP_GAIN, npc.stackMax - npc.stackFuel),
-        available: canTopUp,
-        enabled: canTopUp && this.hero.wood >= NPC_TOPUP_COST,
-      },
-    };
-  }
-
-  npcTradeLayout() {
-    const { bottom } = hudFrame(this.hud, this.W, this.H);
-    const w = Math.min(220, bottom.rx - bottom.lx);
-    const h = 99;
-    const x = Math.round(bottom.cx - w / 2), y = bottom.y - h - 3;
-    const buttonW = Math.floor((w - 24) / 2);
-    return {
-      panel: { x, y, w, h },
-      upgrade: { x: x + 9, y: y + 50, w: buttonW, h: 23 },
-      topup: { x: x + w - 9 - buttonW, y: y + 50, w: buttonW, h: 23 },
-      close: { x: x + 9, y: y + 79, w: w - 18, h: 14 },
-    };
-  }
-
-  private openNpcTrade(npc: WandererCamp): void {
-    this.npcTrade = npc;
-    this.voice(npc.id, npc, "hum");
-    this.keys.clear();
-    this.moveTarget = null;
-    this.cancel();
-    this.events.push("panel");
-  }
-
-  private setNpcSay(npc: WandererCamp, text: string, minFrames = 180, delay = 0): void {
-    npc.say = text;
-    npc.sayDuration = tickerDuration(text, 120, minFrames);
-    npc.sayTimer = npc.sayDuration;
-    this.babble(npc, npc.id, { x: npc.x, y: npc.y }, text, delay);
-  }
-
-  /** Spend wood on the specified camp action. */
-  tradeWithNpc(action: NpcTradeAction, npc: WandererCamp | null = this.nearbyNpc, { showUnlock = true } = {}): boolean {
-    if (this.state !== "play" || !npc || this.npcUnlock || this.cozyMode) return false;
-    const options = this.npcTradeOptions(npc);
-    const offer = options[action];
-    if (!offer.enabled) return false;
-    npc.discovered = true;
-    this.npcTrade = null;
-    this.hero.wood -= offer.cost;
-
-    if (action === "topup") {
-      const { gain } = options.topup;
-      npc.stackFuel += gain;
-      this.campTopUps++;
-      this.addScore(35);
-      this.events.push("feed");
-      this.voice(npc.id, npc, "huh");
-      this.setNpcSay(npc, `GOOD TIMBER! THAT KEEPS LV${npc.level} BURNING BRIGHT.`, 180, 12);
-      this.pops.push({
-        text: `TOP UP +${Math.round(gain / npc.stackMax * 100)}%`,
-        color: npc.accent,
-        x: npc.x,
-        y: npc.y,
-        z: npc.z + 24,
-        life: 55,
-      });
-      this.particleSystem.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 10);
-      return true;
-    }
-
-    npc.level++;
-    npc.stackFuel = npc.stackMax;
-    this.tradesMade++;
-    this.addScore(80 * npc.level);
-    this.events.push("trade");
-    this.syncUpgradeStats();
-
-    let reward: string;
-    if (npc.id === "smith") {
-      const forged = this.unlockForgedWeapon();
-      this.setNpcSay(npc, forged ? "I FORGED YOU A NEW WEAPON. TRY IT FROM YOUR HERO SHEET." : `TIER ${npc.level} EDGE FORGED! KEEP MY HEARTH FED.`, 180);
-      reward = forged ? `${WEAPONS[this.heroClass].forge.name.toUpperCase()} UNLOCKED` : `${this.heroAttackDamage} ATK · ${this.heroChopDamage} CHOP`;
-    } else if (npc.id === "wayfarer") {
-      this.hero.hp = this.hero.maxHp;
-      this.setNpcSay(npc, "THESE BOOTS WILL CARRY YOU FARTHER. KEEP MY STACK FED!", 180);
-      reward = `${this.hero.maxWood} WOOD CAPACITY · ${this.hero.maxHp} MAX HP`;
-    } else if (npc.id === "keeper") {
-      this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 30);
-      this.setNpcSay(npc, "THIS RESIN WILL KEEP YOUR HEARTH BURNING LONGER.", 180);
-      reward = `${this.fire.maxFuel} MAX FIRE FUEL`;
-    } else {
-      this.setNpcSay(npc, "ANOTHER SPARK TO WATCH OVER YOUR HEARTH.", 180);
-      reward = `${this.upgrades.wisp} CAMPFIRE ${this.upgrades.wisp === 1 ? "WISP" : "WISPS"}`;
-    }
-
-    this.pops.push({
-      text: `${npc.upgradeLabel.split(" (")[0]} LV${npc.level}!`,
-      color: npc.accent,
-      x: npc.x,
-      y: npc.y,
-      z: npc.z + 24,
-      life: 65,
-    });
-    this.particleSystem.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
-    if (showUnlock) {
-      this.voice(npc.id, npc, "huh");
-      this.npcUnlock = { npc, reward };
-      this.keys.clear();
-      this.moveTarget = null;
-      this.cancel();
-    }
     return true;
   }
 
@@ -3562,7 +3416,7 @@ export class LittleFireSim {
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
     // Speakers keep talking through the trade and upgrade close-ups, which hold the world still.
-    if (this.state === "play") this.stepBabble();
+    if (this.state === "play") this.wandererSystem.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade) return;
     if (this.npcUnlock) {
@@ -3631,7 +3485,7 @@ export class LittleFireSim {
     }
     this.clockSystem.stepClock();
     this.stepHero();
-    this.stepNpcsAndWisps();
+    this.wandererSystem.stepNpcsAndWisps();
     this.penguinSystem.step();
     this.woodlandSystem.stepTreesAndDrops();
     this.stepProjectiles();
@@ -4039,246 +3893,6 @@ export class LittleFireSim {
         const nearTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - h.x, tr.y - h.y) <= 34);
         if (nearTree) {
           this.performAction(nearTree.x, nearTree.y);
-        }
-      }
-    }
-  }
-
-  private stepNpcsAndWisps(): void {
-    const fadeMult = Math.max(0.55, 1 - this.boons.heartwood * 0.12);
-    const lanternDmgMult = 1 + this.boons.lantern * 0.15;
-    for (const n of this.npcs) {
-      if (n.sayTimer > 0) n.sayTimer--;
-      const d = Math.hypot(this.hero.x - n.fireX, this.hero.y - n.fireY);
-      if (n.level > 0) {
-        const drain = (100 / (CYCLE_FRAMES * 2.8)) * (1 + (n.level - 1) * 0.28) * fadeMult;
-        n.stackFuel = Math.max(0, n.stackFuel - drain);
-        if (n.stackFuel <= 0) {
-          n.level = Math.max(0, n.level - 1);
-          n.stackFuel = n.level > 0 ? 65 : 0;
-          this.syncUpgradeStats();
-          this.setNpcSay(
-            n,
-            n.level > 0 ? `WOOD STACK SPENT! CRAFT DROPPED TO LV${n.level}.` : "MY WOOD STACK RAN DRY! BRING WOOD TO REFORGE.",
-            200,
-          );
-          this.banner(`${n.name}'S CRAFT FADED${n.level > 0 ? ` TO LV${n.level}` : "!"}`, "#ff9e44");
-          this.pops.push({ text: n.level > 0 ? `FADED LV${n.level}` : "CRAFT FADED", color: "#ff9e44", x: n.x, y: n.y, z: n.z + 24, life: 60 });
-        } else if (n.stackFuel < 32 && (this.t & 15) === 0 && d < 280) {
-          this.particles.push({
-            x: n.fireX + (this.rand() - 0.5) * 4,
-            y: n.fireY + (this.rand() - 0.5) * 4,
-            z: n.fireZ + 8,
-            vx: (this.rand() - 0.5) * 0.15,
-            vy: (this.rand() - 0.5) * 0.15,
-            vz: 0.55 + this.rand() * 0.25,
-            size: 2,
-            color: "#8b98bc",
-            life: 32,
-            maxLife: 32,
-            kind: "smoke",
-          });
-        }
-      }
-      if (d < 85 && !n.discovered) {
-        n.discovered = true;
-        const cost = this.npcUpgradeCost(n);
-        if (n.noteTitle && n.noteTitle !== n.zoneLabel) {
-          this.setNpcSay(n, `${n.noteTitle}: BRING ${cost} WOOD!`, 220);
-        } else {
-          this.setNpcSay(n, n.say, 220);
-        }
-        this.addScore(50);
-      }
-      if (d < 64) {
-        // NPC turns to face the hero when you visit their camp
-        n.yaw = Math.atan2(this.hero.x - n.x, this.hero.y - n.y);
-        // Warm rest by a wanderer's fire slowly mends HP
-        if ((this.t & 15) === 0 && this.hero.hp < this.hero.maxHp) {
-          this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 1);
-        }
-      }
-      // Ambient flame sparks from the NPC's little fire
-      if ((this.t & 7) === 0 && d < 280) {
-        this.particles.push({
-          x: n.fireX + (this.rand() - 0.5) * 5,
-          y: n.fireY + (this.rand() - 0.5) * 5,
-          z: n.fireZ + 3,
-          vx: (this.rand() - 0.5) * 0.2,
-          vy: (this.rand() - 0.5) * 0.2,
-          vz: 0.55 + this.rand() * 0.45,
-          size: 2,
-          color: this.rand() < 0.5 ? n.accent : "#ffb347",
-          life: 20,
-          maxLife: 20,
-          kind: "ember",
-        });
-      }
-    }
-
-    if (this.rimNomad) {
-      const nm = this.rimNomad;
-      if (nm.sayTimer > 0) nm.sayTimer--;
-      const nd = Math.hypot(this.hero.x - nm.fireX, this.hero.y - nm.fireY);
-      if (nd < 95 && !nm.discovered) {
-        nm.discovered = true;
-        this.setRimNomadSay(nm, nm.say, 220);
-        this.addScore(60);
-      }
-      if (nd < 64) {
-        nm.yaw = Math.atan2(this.hero.x - nm.x, this.hero.y - nm.y);
-        if ((this.t & 15) === 0 && this.hero.hp < this.hero.maxHp) {
-          this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 1);
-        }
-      }
-      if ((this.t & 7) === 0 && nd < 280) {
-        this.particles.push({
-          x: nm.fireX + (this.rand() - 0.5) * 5,
-          y: nm.fireY + (this.rand() - 0.5) * 5,
-          z: nm.fireZ + 3,
-          vx: (this.rand() - 0.5) * 0.2,
-          vy: (this.rand() - 0.5) * 0.2,
-          vz: 0.55 + this.rand() * 0.45,
-          size: 2,
-          color: this.rand() < 0.5 ? nm.accent : "#ffe066",
-          life: 20,
-          maxLife: 20,
-          kind: "ember",
-        });
-      }
-    }
-
-    if (this.edgeEvent && !this.edgeEvent.claimed && !this.calm && (this.t & 7) === 0 && Math.hypot(this.hero.x - this.edgeEvent.x, this.hero.y - this.edgeEvent.y) < 300) {
-      const ev = this.edgeEvent;
-      this.particles.push({
-        x: ev.x + (this.rand() - 0.5) * 8,
-        y: ev.y + (this.rand() - 0.5) * 8,
-        z: ev.z + 10,
-        vx: (this.rand() - 0.5) * 0.25,
-        vy: (this.rand() - 0.5) * 0.25,
-        vz: 0.7 + this.rand() * 0.4,
-        size: 2,
-        color: ev.accent,
-        life: 22,
-        maxLife: 22,
-        kind: "spark",
-      });
-    }
-
-    // Portable Camp Torches burn brightly and zap approaching enemies within 85 units
-    for (const tc of this.torches) {
-      if (tc.cd > 0) tc.cd--;
-      if ((this.t & 5) === 0 && Math.hypot(this.hero.x - tc.x, this.hero.y - tc.y) < 260) {
-        this.particles.push({
-          x: tc.x + (this.rand() - 0.5) * 4,
-          y: tc.y + (this.rand() - 0.5) * 4,
-          z: tc.z + 9,
-          vx: (this.rand() - 0.5) * 0.25,
-          vy: (this.rand() - 0.5) * 0.25,
-          vz: 0.65 + this.rand() * 0.45,
-          size: 2,
-          color: "#ffb347",
-          life: 18,
-          maxLife: 18,
-          kind: "ember",
-        });
-      }
-      if (tc.cd === 0) {
-        const foe = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - tc.x, e.y - tc.y) <= 85);
-        if (foe) {
-          tc.cd = 54;
-          const dx = foe.x - tc.x, dy = foe.y - tc.y;
-          const dist = Math.hypot(dx, dy) || 1;
-          const startZ = tc.z + 11;
-          const targetZ = foe.z + (FOES[foe.kind].flies ? 5 : 8);
-          const vz = clamp((targetZ - startZ) / Math.max(4, dist / 5.0), -2.2, 2.2);
-          this.projectiles.push({
-            id: this.nextId++,
-            cls: "magic",
-            x: tc.x,
-            y: tc.y,
-            z: startZ,
-            vx: (dx / dist) * 5.0,
-            vy: (dy / dist) * 5.0,
-            vz,
-            damage: Math.round(11 * lanternDmgMult),
-            splash: 0,
-            life: 24,
-            color: "#ffb347",
-            fromWisp: true,
-          });
-        }
-      }
-    }
-
-    // Ambient forest fireflies (at dusk/night) & drifting autumn leaves (in breeze/squall)
-    if (!this.calm && (this.t & 7) === 0) {
-      if (this.phase !== "day" || this.currentZone === "hollow") {
-        const a = this.rand() * Math.PI * 2;
-        const r = 20 + this.rand() * 110;
-        const fx = this.hero.x + Math.cos(a) * r;
-        const fy = this.hero.y + Math.sin(a) * r;
-        this.particles.push({
-          x: fx,
-          y: fy,
-          z: this.groundHeight(fx, fy) + 6 + this.rand() * 12,
-          vx: (this.rand() - 0.5) * 0.35,
-          vy: (this.rand() - 0.5) * 0.35,
-          vz: (this.rand() - 0.5) * 0.2,
-          size: 2,
-          color: this.currentZone === "hollow" ? "#2ee6c8" : "#c8ff7a",
-          life: 36,
-          maxLife: 36,
-          kind: "firefly",
-        });
-      } else if (this.weather !== "clear") {
-        const lx = this.hero.x + (this.rand() - 0.5) * 160;
-        const ly = this.hero.y + (this.rand() - 0.5) * 160;
-        this.particles.push({
-          x: lx,
-          y: ly,
-          z: this.groundHeight(lx, ly) + 28,
-          vx: -0.6 - this.rand() * 0.5,
-          vy: -0.3,
-          vz: -0.55,
-          size: 2,
-          color: this.rand() < 0.5 ? "#d9823b" : "#c4512d",
-          life: 38,
-          maxLife: 38,
-          kind: "leaf",
-        });
-      }
-    }
-
-    // Orbiting Ember Wisps around the main campfire (traded from Vela the Hollow Mystic)
-    if (this.upgrades.wisp > 0 && this.fire.lit) {
-      if (this.wispCd > 0) this.wispCd--;
-      if (this.wispCd === 0) {
-        const target = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - this.fire.x, e.y - this.fire.y) <= 145);
-        if (target) {
-          this.wispCd = Math.max(22, 48 - this.upgrades.wisp * 6 - this.boons.lantern * 3);
-          const a = this.t * 0.06;
-          const wx = this.fire.x + Math.cos(a) * 28;
-          const wy = this.fire.y + Math.sin(a) * 28;
-          const dx = target.x - wx, dy = target.y - wy;
-          const dist = Math.hypot(dx, dy) || 1;
-          const targetZ = target.z + (FOES[target.kind].flies ? 5 : 8);
-          const vz = clamp((targetZ - 14) / Math.max(4, dist / 5.2), -2.2, 2.2);
-          this.projectiles.push({
-            id: this.nextId++,
-            cls: "magic",
-            x: wx,
-            y: wy,
-            z: 14,
-            vx: (dx / dist) * 5.2,
-            vy: (dy / dist) * 5.2,
-            vz,
-            damage: Math.round((10 + this.upgrades.wisp * 3) * lanternDmgMult),
-            splash: 20,
-            life: 36,
-            color: "#2ee6c8",
-            fromWisp: true,
-          });
         }
       }
     }
