@@ -48,9 +48,9 @@ export interface SimCtx {
   readonly drops: LittleFireSim["drops"];
   readonly heroChopDamage: LittleFireSim["heroChopDamage"];
   treesChopped: LittleFireSim["treesChopped"];
-  readonly trees: LittleFireSim["trees"];
+  trees: LittleFireSim["trees"];
   cycleTick: LittleFireSim["cycleTick"];
-  caveAttempted: LittleFireSim["caveAttempted"];
+  caveAttempted: LittleFireSim["caveMode"]["caveAttempted"];
   readonly discoverCave: LittleFireSim["discoverCave"];
   day: LittleFireSim["day"];
   edgeEvent: LittleFireSim["edgeEvent"];
@@ -118,11 +118,23 @@ export interface SimCtx {
   readonly animT: LittleFireSim["animT"];
   readonly bridgeDeckAt: LittleFireSim["bridgeDeckAt"];
   readonly snowDepthAt: LittleFireSim["snowDepthAt"];
-  readonly caveLineIsClear: LittleFireSim["caveLineIsClear"];
+  readonly caveLineIsClear: LittleFireSim["caveMode"]["caveLineIsClear"];
   readonly caveRoom: LittleFireSim["caveRoom"];
-  readonly breakCavePot: LittleFireSim["breakCavePot"];
+  readonly breakCavePot: LittleFireSim["caveMode"]["breakCavePot"];
   readonly damageEnemy: LittleFireSim["damageEnemy"];
   readonly foeShots: LittleFireSim["foeShots"];
   readonly strikeFire: LittleFireSim["fireSystem"]["strikeFire"];
   readonly strikeHero: LittleFireSim["strikeHero"];
+  readonly seed: LittleFireSim["seed"];
+  readonly stepHero: LittleFireSim["stepHero"];
+  readonly stepProjectiles: LittleFireSim["projectileSystem"]["stepProjectiles"];
+  readonly stepEnemies: LittleFireSim["stepEnemies"];
+  readonly stepEnemyCall: LittleFireSim["soundSystem"]["stepEnemyCall"];
+  readonly stepSoundscape: LittleFireSim["soundSystem"]["stepSoundscape"];
+  readonly stepWarnings: LittleFireSim["soundSystem"]["stepWarnings"];
+  readonly stepParticles: LittleFireSim["particleSystem"]["stepParticles"];
+  readonly caveEntrances: LittleFireSim["caveEntrances"];
+  readonly suspendSurface: LittleFireSim["suspendSurface"];
+  readonly damageToHero: LittleFireSim["fireSystem"]["damageToHero"];
+  readonly knockHeroDown: LittleFireSim["knockHeroDown"];
 }

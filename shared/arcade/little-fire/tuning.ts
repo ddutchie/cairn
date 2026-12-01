@@ -48,3 +48,10 @@ export const NPC_TOPUP_GAIN = 45;
 
 /** Topping up an NPC's craft fire costs 1 wood and restores 45% of its stack. */
 export const NPC_TOPUP_COST = 1;
+
+/** Ticks a cavern boss reels after charging into rock. */
+export const CAVE_BOSS_DAZE = 75;
+
+/** How far a wound-up strike still reaches when it lands: step out of the ring to dodge. */
+/** A cavern boss's health: enough that its phase-two combos and the dais play come into the fight. */
+export const CAVE_BOSS_HP = 290;
