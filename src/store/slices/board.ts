@@ -183,17 +183,20 @@ export const createBoardSlice: StateCreator<CairnStore, [], [], BoardSlice> = (
     if (!isElectron() || !hasElectron("card")) return;
     try {
       const rows = new Map((await cardsClient.list()).map((c) => [c.id, c]));
+      let changed = false;
       set((s) => ({
         cards: s.cards.map((c) => {
           const row = rows.get(c.id);
           if (!row) return c;
           const assignee = row.assignee ?? undefined;
           const ownerPersonId = row.ownerPersonId ?? undefined;
-          return c.assignee === assignee && c.ownerPersonId === ownerPersonId
-            ? c
-            : { ...c, assignee, ownerPersonId, version: row.version };
+          if (c.assignee === assignee && c.ownerPersonId === ownerPersonId) return c;
+          changed = true;
+          return { ...c, assignee, ownerPersonId, version: row.version };
         }),
       }));
+      // History holds the old names; replaying them would bring them back.
+      if (changed) historyManager.clear();
       get().persist();
     } catch (err) {
       console.warn("[board] card owner refresh failed", err);

@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type Database from "better-sqlite3";
 import { makeDb, seedProject, seedWorkspace } from "../test-support/db";
 import { createCard, createColumn, updateCard } from "./board-queries";
+import { dropOwnerOnReassign } from "../../shared/people/queries";
 import { createPerson, deletePerson, mergePeople, setCardOwner, updatePerson } from "./people-queries";
 
 let db: Database.Database;
@@ -75,5 +76,29 @@ describe("assignee text follows the owner", () => {
     card({ assignee: "Ana R", ownerPersonId: drop.id });
     mergePeople(db, keep.id, drop.id);
     expect(read()).toEqual({ assignee: "Ana Ruiz", owner: keep.id });
+  });
+});
+
+describe("reassigning by text alone", () => {
+  it("drops the owner only when the new text is someone else", () => {
+    const ana = person("Ana");
+    card({ assignee: "Claude Code", ownerPersonId: ana.id });
+    dropOwnerOnReassign(db, "c1", "Claude Code");
+    dropOwnerOnReassign(db, "c1", "Ana");
+    expect(read().owner).toBe(ana.id);
+    dropOwnerOnReassign(db, "c1", "Bo");
+    expect(read().owner).toBeNull();
+
+    card({ id: "c2", assignee: "Ana", ownerPersonId: ana.id });
+    dropOwnerOnReassign(db, "c2", null);
+    expect(read("c2").owner).toBeNull();
+  });
+
+  it("leaves updated_at alone on a rename", () => {
+    const ana = person("Ana");
+    card({ assignee: "Ana", ownerPersonId: ana.id });
+    db.prepare("UPDATE task_cards SET updated_at = '2020-01-01' WHERE id = 'c1'").run();
+    updatePerson(db, ana.id, { name: "Ana Ruiz" });
+    expect(db.prepare("SELECT updated_at AS u, assignee AS a FROM task_cards WHERE id = 'c1'").get()).toEqual({ u: "2020-01-01", a: "Ana Ruiz" });
   });
 });

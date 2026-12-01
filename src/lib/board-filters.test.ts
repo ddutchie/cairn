@@ -78,12 +78,19 @@ describe("assignees and People", () => {
 
   it("matches a person by owner link or typed name", () => {
     expect([linked, typed, claimed].map((c) => matchWith(c, ana))).toEqual([true, true, true]);
-    expect(matchWith(card({ assignee: "Ana", ownerPersonId: "p2" }), ana)).toBe(false);
+    expect(matchWith(card({ assignee: "Ana", ownerPersonId: "p2" }), ana)).toBe(true);
     expect(matchWith(card({ assignee: "Bo" }), ana)).toBe(false);
   });
 
   it("keeps matching linked cards after a rename", () => {
     expect(matchWith(card({ assignee: "Ana Ruiz", ownerPersonId: "p1" }), ana, new Map([["p1", "Ana Ruiz"]]))).toBe(true);
+  });
+
+  it("lists a name once when a card linked to someone else shows it", () => {
+    const both = new Map([["p1", "Ana"], ["p2", "Bo"]]);
+    const cards = [card({ assignee: "Bo" }), card({ assignee: "Bo", ownerPersonId: "p1" })];
+    expect(assigneeOptions(cards, both)).toEqual([{ value: personFilterValue("p2"), label: "Bo" }]);
+    expect(cards.map((c) => matchWith(c, f({ assignee: personFilterValue("p2") }), both))).toEqual([true, true]);
   });
 
   it("leaves a name two people share as typed text", () => {

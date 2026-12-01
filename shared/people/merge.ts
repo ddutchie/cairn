@@ -103,8 +103,8 @@ export function mergePeople(db: Db, keepId: string, dropId: string): MergeResult
     }
 
     // Cards, teams led, team memberships.
-    db.prepare("UPDATE task_cards SET owner_person_id = ?, assignee = CASE WHEN assignee = ? THEN ? ELSE assignee END, updated_at = ?, version = version + 1 WHERE owner_person_id = ? AND deleted_at IS NULL")
-      .run(keepId, drop.name, keep.name, now, dropId);
+    db.prepare("UPDATE task_cards SET owner_person_id = ?, assignee = CASE WHEN assignee = ? THEN ? ELSE assignee END, version = version + 1 WHERE owner_person_id = ? AND deleted_at IS NULL")
+      .run(keepId, drop.name, keep.name, dropId);
     db.prepare("UPDATE teams SET lead_person_id = ?, updated_at = ? WHERE lead_person_id = ? AND deleted_at IS NULL").run(keepId, now, dropId);
     moveMemberships(db, dropId, keepId);
 

@@ -76,7 +76,8 @@ export function BoardFilterMenu({
         {assignees.map((a) => (
           <DropdownMenuCheckboxItem
             key={a.value}
-            checked={filter.assignee === a.value}
+            // Views saved before People hold the plain name.
+            checked={filter.assignee === a.value || filter.assignee === a.label}
             onSelect={keepOpen}
             onCheckedChange={(on) => set({ assignee: on ? a.value : null })}
           >

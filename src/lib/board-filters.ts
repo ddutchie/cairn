@@ -77,9 +77,9 @@ export function cardMatchesFilter(
     if (f.assignee === UNASSIGNED) {
       if (a !== null) return false;
     } else if (f.assignee.startsWith(PERSON)) {
-      // Cards they own, plus unlinked cards that just have their name typed in.
+      // Cards they own, plus any card showing their name.
       const id = f.assignee.slice(PERSON.length);
-      if (card.ownerPersonId !== id && !(!card.ownerPersonId && a !== null && a === people.get(id))) return false;
+      if (card.ownerPersonId !== id && (a === null || a !== people.get(id))) return false;
     } else if (a !== f.assignee) {
       return false;
     }
@@ -112,23 +112,25 @@ export interface AssigneeOption {
 }
 
 /**
- * The Assignee choices for `cards`, sorted by label. A card showing its
- * owner's name, or an unlinked one whose text names exactly one person, is
- * listed under that person; any other text is listed as typed.
+ * The Assignee choices for `cards`, one per label, sorted. A card showing its
+ * owner's name, or text naming exactly one person, is listed under that
+ * person; any other text is listed as typed. A label two people share is
+ * listed once, as text.
  */
 export function assigneeOptions(cards: readonly TaskCard[], people: PersonNames = new Map()): AssigneeOption[] {
   const byName = new Map<string, string | null>();
   for (const [id, name] of people) byName.set(name, byName.has(name) ? null : id);
-  const out = new Map<string, string>();
+  const out = new Map<string, string>(); // label → value
+  const add = (label: string, value: string) => out.set(label, (out.get(label) ?? value) === value ? value : label);
   for (const c of cards) {
     const text = c.assignee?.trim() || null;
     const owner = c.ownerPersonId ? people.get(c.ownerPersonId) : undefined;
     if (c.ownerPersonId && owner !== undefined && (text === null || text === owner)) {
-      out.set(personFilterValue(c.ownerPersonId), owner);
+      add(owner, personFilterValue(c.ownerPersonId));
     } else if (text !== null) {
-      const id = c.ownerPersonId ? null : byName.get(text);
-      out.set(id ? personFilterValue(id) : text, text);
+      const id = byName.get(text);
+      add(text, id ? personFilterValue(id) : text);
     }
   }
-  return [...out].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  return [...out].map(([label, value]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
 }

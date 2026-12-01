@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Database from "better-sqlite3";
 import * as q from "../../db/queries";
-import { getPerson } from "../../../shared/people/queries";
+import { dropOwnerOnReassign, getPerson } from "../../../shared/people/queries";
 import { newId } from "../../db/utils";
 import { searchTasksSql, listOverdueTasksSql, listTasksDueSql } from "./sql-reads";
 import {
@@ -317,6 +317,7 @@ export function update_task(db: Database.Database, snap: Snapshot, args: Record<
   if (dueDate === null) {
     db.transaction(() => {
       q.clearCardDueDate(db, cardId as string);
+      if (assignee !== undefined) dropOwnerOnReassign(db, cardId as string, assignee as string | null);
       q.updateCard(db, cardId as string, {
         ...(title !== undefined ? { title } : {}),
         ...(description !== undefined ? { description } : {}),
@@ -356,6 +357,7 @@ export function update_task(db: Database.Database, snap: Snapshot, args: Record<
   if (assignee !== undefined) patch.assignee = (assignee as string) || null;
 
   const updated = db.transaction(() => {
+    if (assignee !== undefined) dropOwnerOnReassign(db, cardId as string, patch.assignee);
     const card = q.updateCard(db, cardId as string, patch);
     insertNotification(db, "update_task", "Task updated", `"${title ?? card.title}" was updated`, { type: "task", id: card.id });
     return card;
@@ -446,7 +448,9 @@ function addTaskProgressTx(db: Database.Database, snap: Snapshot, args: Record<s
   const { cardId, moveTo } = args;
   const card = q.getCardById(db, cardId as string);
   if (!card || card.archivedAt) return { error: "Task not found (or archived)" };
-  const who = String(args.agent ?? card.assignee ?? "agent");
+  // The owner's name isn't who wrote the line.
+  const ownerName = card.ownerPersonId ? getPerson(db, card.ownerPersonId)?.name : undefined;
+  const who = String(args.agent ?? (card.assignee === ownerName ? undefined : card.assignee) ?? "agent");
   const patch: Parameters<typeof q.updateCard>[2] = { description: appendProgressEntry(card.description, who, message) };
   let target: (typeof snap.columns)[number] | undefined;
   if (moveTo !== undefined) {

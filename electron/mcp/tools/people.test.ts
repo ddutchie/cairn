@@ -198,6 +198,18 @@ describe("People arguments on note and task tools", () => {
     expect((await run("update_tasks", { cardIds: ["k1"], owner: "Nobody Known" })).error).toMatch(/owner: No person named/);
   });
 
+  it("reassigning drops the old owner, and logs aren't signed with the owner's name", async () => {
+    const ana = person("Ana Ruiz");
+    const row = () => db.prepare("SELECT assignee, owner_person_id AS owner, description FROM task_cards WHERE id = 'k1'").get() as { assignee: string; owner: string | null; description: string };
+    await run("update_tasks", { cardIds: ["k1"], owner: ana.id });
+    await run("task_progress", { cardId: "k1", action: "log", message: "fixed it" });
+    expect(row().description).toContain("· agent: fixed it");
+    await run("update_tasks", { cardIds: ["k1"], assignee: "Ana Ruiz" });
+    expect(row().owner).toBe(ana.id);
+    await run("update_tasks", { cardIds: ["k1"], assignee: "Bo" });
+    expect(row()).toMatchObject({ assignee: "Bo", owner: null });
+  });
+
   it("the owner shows as the assignee, and claiming over it keeps the link", async () => {
     const ana = person("Ana Ruiz");
     const row = (id: string) => db.prepare("SELECT assignee, owner_person_id AS owner FROM task_cards WHERE id = ?").get(id);

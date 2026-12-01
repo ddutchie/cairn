@@ -21,7 +21,8 @@ import {
 } from "@/components/ui/dialog";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { KanbanCard } from "./card";
-import { AssigneeInput } from "./assignee-input";
+import { AssigneeInput, personNamed } from "./assignee-input";
+import { useCairnStore } from "@/store";
 import type { BoardColumn, TaskCard } from "@/types";
 import { COLUMN_COLORS } from "@/lib/constants";
 import { parseWipLimit, isAtWipLimit } from "./column-utils";
@@ -111,11 +112,13 @@ function KanbanColumnImpl({
 
   function handleAddCard() {
     if (newCardTitle.trim()) {
+      const typed = newCardAssignee.trim();
+      const person = personNamed(useCairnStore.getState().people, column.workspaceId, typed, newCardOwnerId);
       onAddCard({
         title: newCardTitle.trim(),
         dueDate: newCardDueDate || undefined,
-        assignee: newCardAssignee.trim() || undefined,
-        ownerPersonId: newCardOwnerId,
+        assignee: person?.name ?? (typed || undefined),
+        ownerPersonId: newCardOwnerId ?? person?.id,
       });
       resetNewCard();
     }

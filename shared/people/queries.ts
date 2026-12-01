@@ -343,8 +343,9 @@ export function updatePerson(db: Db, id: string, patch: PersonPatch): Person {
     // Owned cards show the name as their assignee text; other text (an agent's claim) stays.
     const renamed = patch.name?.trim();
     if (renamed && renamed !== current.name) {
-      db.prepare("UPDATE task_cards SET assignee = ?, updated_at = ?, version = version + 1 WHERE owner_person_id = ? AND assignee = ? AND deleted_at IS NULL")
-        .run(renamed, now, id, current.name);
+      // updated_at stays: it dates the card on the person's timeline, and a rename isn't work on it.
+      db.prepare("UPDATE task_cards SET assignee = ?, version = version + 1 WHERE owner_person_id = ? AND assignee = ? AND deleted_at IS NULL")
+        .run(renamed, id, current.name);
     }
     if (patch.isMe) clearOtherMe(db, current.workspaceId, id, now);
     if (patch.team !== undefined) setHomeTeam(db, id, patch.team);
@@ -872,6 +873,19 @@ export function setCardOwner(db: Db, cardId: string, personId: string | null, op
   }
   db.prepare("UPDATE task_cards SET owner_person_id = ?, assignee = ?, updated_at = ?, version = version + 1 WHERE id = ?")
     .run(personId, assignee, ts(), cardId);
+}
+
+/**
+ * Drop a card's owner when its assignee is about to become different text that
+ * isn't the owner's name. For writers that only set `assignee` (agents, mobile);
+ * call it before the text is written. An agent's claim doesn't: it keeps the owner.
+ */
+export function dropOwnerOnReassign(db: Db, cardId: string, assignee: string | null | undefined): void {
+  const next = assignee?.trim() ?? "";
+  db.prepare(`UPDATE task_cards SET owner_person_id = NULL
+    WHERE id = ? AND owner_person_id IS NOT NULL AND TRIM(COALESCE(assignee, '')) <> ?
+      AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = task_cards.owner_person_id AND p.name = ?)`)
+    .run(cardId, next, next);
 }
 
 /** Live card ids owned by a person. */

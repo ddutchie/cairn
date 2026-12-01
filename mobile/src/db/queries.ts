@@ -16,6 +16,8 @@ import type { CardSnapshot } from "@cairn/shared/conversation/tool-view";
 import { buildNoteMarkdown } from "@cairn/shared/notes/export";
 import { appendToStyleGuide } from "@cairn/shared/user-style";
 import { notifyLocalWrite } from "@/sync/write-signal";
+import { createExpoSyncDb } from "./expo-sync-db";
+import { dropOwnerOnReassign } from "@cairn/shared/people/queries";
 import type {
   NoteRow,
   ProjectRow,
@@ -1131,6 +1133,7 @@ export function updateTask(
   sets.push("updated_at = ?"); vals.push(new Date().toISOString());
   sets.push("version = version + 1");
   vals.push(cardId);
+  if ("assignee" in patch) dropOwnerOnReassign(createExpoSyncDb(getDb()), cardId, patch.assignee);
   getDb().runSync(`UPDATE task_cards SET ${sets.join(", ")} WHERE id = ?`, ...(vals as never[]));
   notifyLocalWrite();
 }

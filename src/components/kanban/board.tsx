@@ -247,9 +247,9 @@ export function KanbanBoard() {
     [allCards, activeProjectId],
   );
   const people = useCairnStore((s) => s.people);
-  const peopleLoaded = useCairnStore((s) => s.peopleLoaded);
   const loadPeople = useCairnStore((s) => s.loadPeople);
-  useEffect(() => { if (!peopleLoaded) void loadPeople(); }, [peopleLoaded, loadPeople]);
+  // Reloaded on every visit: a People-only change from outside sends no card update.
+  useEffect(() => { void loadPeople(); }, [activeProjectId, loadPeople]);
   const personNames = useMemo(() => new Map(people.map((p) => [p.id, p.name])), [people]);
   const assignees = useMemo(() => assigneeOptions(projectCards, personNames), [projectCards, personNames]);
   const projectWorkspaceId = projectCards[0]?.workspaceId ?? columns[0]?.workspaceId;

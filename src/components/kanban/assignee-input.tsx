@@ -9,6 +9,8 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
+import { IconButton } from "@/components/ui/icon-button";
+import { X } from "lucide-react";
 import { PersonAvatar } from "@/components/people/PersonAvatar";
 import { useCairnStore } from "@/store";
 import { cn } from "@/lib/utils";
@@ -16,6 +18,16 @@ import type { TaskCard } from "@/types";
 import type { PersonSummary } from "../../../shared/types/people-view";
 
 const MAX_SUGGESTIONS = 8;
+
+/**
+ * The person `text` names in full (any case), so typing a whole name links it
+ * like picking does. `preferId` wins; otherwise a shared name links nobody.
+ */
+export function personNamed(people: readonly PersonSummary[], workspaceId: string, text: string, preferId?: string): PersonSummary | undefined {
+  const q = text.trim().toLowerCase();
+  const matches = people.filter((p) => p.workspaceId === workspaceId && p.name.toLowerCase() === q);
+  return matches.find((p) => p.id === preferId) ?? (matches.length === 1 ? matches[0] : undefined);
+}
 
 /** People whose name or alias contains `query`, "me" first, then by name. */
 export function suggestPeople(people: readonly PersonSummary[], query: string): PersonSummary[] {
@@ -39,9 +51,7 @@ export function AssigneeInput({ id, value, workspaceId, placeholder, onType, onP
   onEnter?: () => void;
 }) {
   const people = useCairnStore((s) => s.people);
-  const peopleLoaded = useCairnStore((s) => s.peopleLoaded);
   const loadPeople = useCairnStore((s) => s.loadPeople);
-  useEffect(() => { if (!peopleLoaded) void loadPeople(); }, [peopleLoaded, loadPeople]);
 
   const [open, setOpen] = useState(false);
   // Opening the field lists everyone; only what is typed after that narrows it.
@@ -59,6 +69,12 @@ export function AssigneeInput({ id, value, workspaceId, placeholder, onType, onP
   const exact = typed ? suggestions.findIndex((p) => p.name.toLowerCase() === value.trim().toLowerCase()) : -1;
   const active = !shown ? -1 : arrowed >= 0 ? Math.min(arrowed, suggestions.length - 1) : exact;
   const optionId = (i: number) => `${listId}-${i}`;
+  const activeId = active >= 0 ? `${listId}-${active}` : undefined;
+  // Reloaded each time the list opens, so it can't offer a name changed elsewhere.
+  useEffect(() => { if (open) void loadPeople(); }, [open, loadPeople]);
+  useEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeId]);
 
   const close = () => { setOpen(false); setTyped(false); setArrowed(-1); };
   const pick = (p: PersonSummary) => { onPick(p); close(); };
@@ -74,7 +90,7 @@ export function AssigneeInput({ id, value, workspaceId, placeholder, onType, onP
           aria-expanded={shown}
           aria-controls={shown ? listId : undefined}
           aria-autocomplete="list"
-          aria-activedescendant={active >= 0 ? optionId(active) : undefined}
+          aria-activedescendant={activeId}
           autoComplete="off"
           placeholder={placeholder}
           className="px-2 text-xs"
@@ -144,11 +160,15 @@ export function CardAssigneeField({ card, onUpdateCard }: {
   }
   // The owner, when the text shows someone (or something) else.
   const ownerName = useCairnStore((s) => (card.ownerPersonId ? s.people.find((p) => p.id === card.ownerPersonId)?.name : undefined));
+  const people = useCairnStore((s) => s.people);
 
   const commit = () => {
     const text = draft.trim();
     if (text === saved.trim()) return;
-    onUpdateCard(card.id, { assignee: text || undefined, ownerPersonId: undefined });
+    const person = personNamed(people, card.workspaceId, text, card.ownerPersonId);
+    const next = person?.name ?? text;
+    setDraft(next);
+    onUpdateCard(card.id, { assignee: next || undefined, ownerPersonId: person?.id });
   };
 
   return (
@@ -168,7 +188,16 @@ export function CardAssigneeField({ card, onUpdateCard }: {
         onEnter={commit}
       />
       {ownerName && ownerName !== saved && (
-        <p className="mt-1 truncate text-xs text-[var(--text-tertiary)]" title={ownerName}>Owner: {ownerName}</p>
+        <div className="mt-1 flex items-center gap-1 text-xs text-[var(--text-tertiary)]">
+          <p className="min-w-0 flex-1 truncate" title={ownerName}>Owner: {ownerName}</p>
+          <IconButton
+            label="Remove owner"
+            onClick={() => onUpdateCard(card.id, { ownerPersonId: undefined })}
+            className="size-auto text-[var(--text-tertiary)] hover:text-[var(--danger)]"
+          >
+            <X size={9} />
+          </IconButton>
+        </div>
       )}
     </>
   );
