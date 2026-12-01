@@ -161,7 +161,11 @@ export function drawCave(f: CaveFrame): void {
   if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7, amount: 0.38, near: 120, clearings: undefined });
   fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
 
-  const sealed = [...nearby(scenery.secrets)].filter(wall => wall.hits && Math.abs(wall.y - hero.y) < 240);
+  // Every unbroken secret wall, not just the ones near the hero: this set is
+  // part of the chunk cache's stamp, so it must change only when a wall breaks.
+  // Filtering by distance made it flip as the hero ran past a wall, and each
+  // flip re-baked every visible chunk in one frame.
+  const sealed = [...scenery.secrets.values()].flat().filter(wall => wall.hits);
   const hidden = (x: number, y: number) => sealed.some(wall => {
     const depth = (x - wall.x) * wall.direction;
     return depth > 4 && depth < 90 && Math.abs(y - wall.y) < 36;
