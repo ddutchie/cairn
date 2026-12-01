@@ -77,6 +77,7 @@ import { drawVoxelFlames, forFires, drawBlobShadows, drawSlamRings, drawAtmosphe
 import { PROP_RADIUS } from "./passes/shared";
 import { drawTerrainAndRiver, drawBridge, drawFences, drawHorizonMountains } from "./passes/terrain";
 import { drawEnemyHealthBars, drawNpcUnlock, drawNpcTrade, drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
+import { drawHud, drawHudHealth, drawBossBar, drawActionButton } from "./passes/hud/hud";
 export { dropHop } from "./passes/shared";
 export { treeWind } from "./passes/shared";
 
@@ -665,6 +666,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const r = this;
     return {
+      get H() { return r.H; },
+      band: (...a) => r.band(...a),
+      bannerBar: (...a) => r.bannerBar(...a),
+      drawCompass: (...a) => r.drawCompass(...a),
       textC: (...a) => r.textC(...a),
       bevelPanel: (...a) => r.bevelPanel(...a),
       text: (...a) => r.text(...a),
@@ -928,11 +933,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.state === "title") {
       this.drawTitle();
     } else if (s.state === "play") {
-      this.drawHud(cam);
+      drawHud(this.passFrame);
       if (s.showMap) this.drawMap();
       if (s.showSheet) this.drawCharacterSheet();
     } else if (s.state === "over") {
-      this.drawHud(cam);
+      drawHud(this.passFrame);
       this.drawGameOver();
     }
     prof?.end("blit");
@@ -1507,7 +1512,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.band(0, top + 24, 0.65);
     this.circle(lx + 3, top + 3, 3, accent);
     this.text(`${style.name.toUpperCase()} · ${cave.index + 1}/${cave.rooms.length}`, lx + 9, top + 1, accent);
-    this.drawHudHealth(rx, top + 10);
+    drawHudHealth(this.passFrame, rx, top + 10);
     const ward = cave.wards[cave.index];
     const objective = cave.cleared && cave.index === sluice.index
       ? (open ? "CROSS THE STEPS" : "DRAIN THE FLOODED PASSAGE")
@@ -1522,12 +1527,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const color = i < cave.index || (i === cave.index && open) ? "#8dff9a" : i === cave.index ? accent : "#151c2e";
       this.rect(x, top + 18, right - x - 2, 2, color);
     }
-    this.drawBossBar(hud, top + 29, "CAVERN BOSS");
+    drawBossBar(this.passFrame, hud, top + 29, "CAVERN BOSS");
     if (s.state === "over") {
       this.drawGameOver();
     } else {
       this.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
-      this.drawActionButton();
+      drawActionButton(this.passFrame);
       this.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
       if (s.showMap) {
         this.drawCaveMap(cave);
@@ -1792,264 +1797,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     this.prevLit = s.fire.lit;
     this.prevFuel = s.fire.fuel;
-  }
-
-  private drawHud(cam: Cam3D): void {
-    const s = this.sim;
-    const frameRect = hudFrame(s.hud, this.W, this.H);
-    if (s.npcUnlock) {
-      drawNpcUnlock(this.passFrame, s.npcUnlock, frameRect.bottom);
-      return;
-    }
-
-    if (s.npcTrade) {
-      drawNpcTrade(this.passFrame, s.npcTrade);
-      return;
-    }
-
-    // Ambient Cozy Mode: hide all combat HUD clutter and leave only a subtle return caption
-    if (s.cozyMode) {
-      const hint = s.inputMode === "pointer" ? "COZY BY THE FIRE · CLICK OR ESC TO RETURN" : "COZY BY THE FIRE · TAP TO RETURN";
-      const tw = textWidth(hint);
-      const pw = Math.min(frameRect.content.rx - frameRect.content.lx, tw + 14);
-      const px = Math.round(frameRect.content.cx - pw / 2);
-      const py = frameRect.bottom.y - 16;
-      this.rect(px, py, pw, 12, INK, 0.55);
-      this.textC(hint, frameRect.content.cx, py + 3, "#ffe8b0");
-      return;
-    }
-
-    const lx = frameRect.top.lx, rx = frameRect.top.rx, ty = frameRect.top.y;
-
-    this.band(0, ty + 24, 0.65);
-
-    const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
-    const weatherTag = s.weather === "snow" ? " · SNOW" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
-    const phaseLabel = `DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
-    this.circle(lx + 3, ty + 3, 3, phaseCol);
-    this.text(phaseLabel, lx + 9, ty + 1, phaseCol);
-    if (s.frozen) {
-      const hint = s.inputMode === "pointer" ? "FROZEN \u00b7 N = PHASE" : "FROZEN \u00b7 TAP BAR = PHASE";
-      this.text(hint, lx + 9 + textWidth(phaseLabel) + 5, ty + 1, "#ff4d6d");
-    }
-
-    const sc = String(s.score).padStart(5, "0");
-    this.text(sc, rx - textWidth(sc), ty + 1, "#fff2a0");
-
-    // Second row: Fire Fuel Bar, Wood Count, Hero HP
-    const fireBarW = 48;
-    const fireCol = !s.fire.lit ? "#8b98bc" : s.fire.fuel < 25 ? "#ff4d6d" : "#ff9e44";
-    this.text("FIRE", lx, ty + 10, fireCol);
-    this.rect(lx + 19, ty + 11, fireBarW, 4, "#151c2e");
-    const fuelW = s.fire.lit ? Math.round((fireBarW * clamp(s.fire.fuel, 0, s.fire.maxFuel)) / s.fire.maxFuel) : 0;
-    this.rect(lx + 19, ty + 11, fuelW, 4, fireCol);
-
-    const woodFull = s.hero.wood >= s.hero.maxWood;
-    const woodStr = `WOOD ${s.hero.wood}/${s.hero.maxWood}`;
-    this.text(woodStr, lx + 72, ty + 10, woodFull ? "#ffb347" : "#d9b078");
-
-    this.drawHudHealth(rx, ty + 10);
-
-    // Day-to-night cycle progress bar
-    const frac = clamp(s.cycleTick / CYCLE_FRAMES, 0, 1);
-    const barW = rx - lx;
-    this.rect(lx, ty + 18, barW, 2, "#151c2e");
-    this.rect(lx, ty + 18, Math.round(barW * frac), 2, phaseCol);
-    this.rect(lx + Math.round(barW * DUSK_FRAC), ty + 17, 1, 4, "#ff9e44");
-    this.rect(lx + Math.round(barW * NIGHT_FRAC), ty + 17, 1, 4, "#ff4d6d");
-
-    // Compass Strip + HERO character sheet button + MAP button (hidden on the
-    // death panel so the retry dock owns the bottom and taps can't mis-hit).
-    if (s.state !== "over") {
-      const sb2 = s.sheetButtonRect();
-      const mb = s.mapButtonRect();
-      this.drawCompassStrip(cam, lx, rx, ty + 23);
-      this.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-      this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
-    }
-
-    const boss = this.drawBossBar(frameRect, ty + 39, "CINDER TITAN");
-
-    if (s.bannerTimer > 0) {
-      this.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
-        elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
-        calm: s.calm,
-        lx: frameRect.content.lx,
-        rx: frameRect.content.rx,
-      });
-    }
-
-    // Death panel owns the bottom of the screen: no feed/prompt buttons or
-    // action dome under the retry dock.
-    if (s.state === "over") return;
-
-    // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
-    const ev = s.nearbyEdgeEvent;
-    const nomad = s.nearbyRimNomad;
-    const npc = s.nearbyNpc;
-    const kbE = s.inputMode === "pointer" ? "E" : null;
-    if (s.canEnterCave) {
-      this.bevelButton(s.feedButtonRect(), "ENTER CAVERN", {
-        bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: kbE, depth: 3,
-      });
-    } else if (ev) {
-      const fb = s.feedButtonRect();
-      this.bevelButton(fb, `CLAIM ${ev.rewardLabel}`, {
-        shape: "chamfer",
-        bg: "#265a7a",
-        accent: ev.accent,
-        fg: "#fff2a0",
-        keyBadge: kbE,
-        pulse: ((s.t >> 4) & 1) === 1,
-        depth: 3,
-      });
-    } else if (nomad) {
-      const fb = s.feedButtonRect();
-      const canBuy = !nomad.tradedToday && s.hero.wood >= nomad.offerCost;
-      const label = nomad.tradedToday ? "BRAM: TRADED TODAY" : `${nomad.offerLabel} (${nomad.offerCost}W)`;
-      this.bevelButton(fb, label, {
-        shape: "chamfer",
-        bg: canBuy ? "#3e2758" : "#222a3d",
-        accent: canBuy ? nomad.accent : "#5b6b82",
-        fg: canBuy ? "#fff2a0" : "#8b98bc",
-        keyBadge: canBuy ? kbE : null,
-        disabled: !nomad.tradedToday && !canBuy,
-        depth: 3,
-      });
-    } else if (npc) {
-      const fb = s.feedButtonRect();
-      this.bevelButton(fb, `TRADE WITH ${npc.name}`, {
-        shape: "chamfer", bg: "#255372", accent: npc.accent, fg: "#fff2a0", keyBadge: kbE, depth: 3,
-      });
-    } else if (s.canFeedFire) {
-      const fb = s.feedButtonRect();
-      const label = !s.fire.lit
-        ? s.inputMode === "pointer" ? "LIGHT FIRE" : "TAP: LIGHT FIRE"
-        : s.inputMode === "pointer" ? "FEED FIRE +1W" : "TAP: FEED FIRE";
-      this.bevelButton(fb, label, { shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
-    } else if (s.canPlaceTorch) {
-      const fb = s.feedButtonRect();
-      this.bevelButton(fb, "PLACE TORCH (2W)", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
-    } else if (s.nearbyCozyPenguin) {
-      const fb = s.feedButtonRect();
-      this.bevelButton(fb, "SIT WITH PENGUIN", { shape: "chamfer", bg: "#24465e", accent: "#c7e4ff", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
-    }
-
-    this.drawActionButton();
-  }
-
-  private drawHudHealth(rx: number, y: number): void {
-    const hp = this.sim.hero.hp;
-    const label = `HP ${Math.ceil(hp)}`;
-    this.text(label, rx - textWidth(label), y, hp < 35 ? "#ff4d6d" : "#8dff9a");
-  }
-
-  private drawBossBar(hud: ReturnType<typeof hudFrame>, y: number, name: string): boolean {
-    const s = this.sim;
-    const boss = s.enemies.find(e => e.isBoss && e.hp > 0);
-    if (!boss) return false;
-    const state = titanBrain(boss)!;
-    const width = Math.min(168, hud.content.rx - hud.content.lx - 8);
-    const x = Math.round(hud.content.cx - width / 2);
-    const windup = state.slamWindup > 0;
-    const charging = state.chargeTimer > 0;
-    const hpColor = boss.caveBoss?.color ?? (windup && ((s.t >> 2) & 1) ? "#ffb347" : state.enraged ? "#ff3b2f" : "#ff5a2a");
-    const label = boss.caveBoss?.name.toUpperCase() ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : state.enraged ? " · ENRAGED" : ""));
-    const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
-    this.text(label, x, y, windup ? "#ffb347" : state.enraged ? "#ff6b4a" : "#ff8d5c");
-    this.text(hp, x + width - textWidth(hp), y, "#fff2a0");
-    this.rect(x - 1, y + 7, width + 2, 5, INK, 0.9);
-    this.rect(x, y + 8, Math.max(2, Math.round(width * clamp(boss.hp / boss.maxHp, 0, 1))), 3, hpColor);
-    if (boss.caveAttack) this.textC(boss.caveAttack.shape.toUpperCase(), hud.content.cx, y + 15, hpColor);
-    return true;
-  }
-
-  private drawActionButton(): void {
-    const s = this.sim;
-    const ab = s.actionButtonRect();
-    const spec = HERO_SPECS[s.heroClass];
-    const target = s.findActionTarget();
-    const down = s.hero.knockdownTimer > 0;
-    const actLabel = down ? "DOWN" : s.canDrainCaveLake ? "DRAIN" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.nearbyCrackedWall ? "BREAK" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
-    this.bevelButton(ab, actLabel, {
-      shape: "dome",
-      bg: down ? "#38202a" : target?.kind === "enemy" ? "#8c2c3c" : "#245874",
-      accent: down ? "#ff7242" : target?.kind === "enemy" ? "#ff7a8a" : spec.accent,
-      fg: down ? "#ffb347" : "#ffffff",
-      subLabel: down ? "---" : s.inputMode === "pointer" ? "SPC" : "TAP",
-      subFg: down ? "#ff8d5c" : "#d8f2ff",
-      disabled: down,
-      active: !down && s.hero.swingTimer > 0,
-      depth: 3,
-    });
-  }
-
-  /**
-   * Compass strip below the HUD: pins Home Camp, the 4 Wanderer NPC fires, and any active Edge Event
-   * along the camera's ground-plane bearing.
-   */
-  private drawCompassStrip(cam: Cam3D, lx: number, rx: number, y: number): void {
-    const s = this.sim;
-    const markers = [
-      {
-        x: s.fire.x,
-        y: s.fire.y,
-        label: `CAMP ${Math.round(s.heroFireDist / 10)}M`,
-        col: s.fire.fuel < 35 ? "#ff4d6d" : "#ffb347",
-        hot: s.heroFireDist > 90 || s.phase !== "day" || s.fire.fuel < 40,
-        showLabel: s.heroFireDist > 85,
-      },
-      ...s.npcs.map((n) => {
-        const d = Math.hypot(n.fireX - s.hero.x, n.fireY - s.hero.y);
-        const low = n.level > 0 && n.stackFuel < 32;
-        return {
-          x: n.fireX,
-          y: n.fireY,
-          label: `${n.name} ${Math.round(d / 10)}M`,
-          col: low ? "#ff9e44" : n.accent,
-          hot: low || (s.phase === "day" && s.hero.wood >= s.npcUpgradeCost(n) && n.level < n.maxLevel),
-        };
-      }),
-    ];
-    if (s.caveEntrance && !s.hasAttemptedCave && s.phase === "day") {
-      markers.push({ ...s.caveEntrance, label: "OPEN CAVE", col: "#a8eaff", hot: true, showLabel: true });
-    }
-    if (s.edgeEvent && !s.edgeEvent.claimed) {
-      const d = Math.hypot(s.edgeEvent.x - s.hero.x, s.edgeEvent.y - s.hero.y);
-      markers.push({
-        x: s.edgeEvent.x,
-        y: s.edgeEvent.y,
-        label: `${s.edgeEvent.dirLabel} ${Math.round(d / 10)}M`,
-        col: s.edgeEvent.accent,
-        hot: true,
-        showLabel: true,
-      });
-    }
-    if (s.rimNomad) {
-      const nm = s.rimNomad;
-      const d = Math.hypot(nm.fireX - s.hero.x, nm.fireY - s.hero.y);
-      markers.push({
-        x: nm.fireX,
-        y: nm.fireY,
-        label: `BRAM ${Math.round(d / 10)}M`,
-        col: nm.accent,
-        hot: !nm.tradedToday && s.hero.wood >= nm.offerCost,
-        showLabel: !nm.tradedToday && d < 520,
-      });
-    }
-    for (const e of s.enemies) {
-      if (!e.isBoss || e.hp <= 0) continue;
-      const d = Math.hypot(e.x - s.hero.x, e.y - s.hero.y);
-      markers.push({
-        x: e.x,
-        y: e.y,
-        label: `BOSS ${Math.round(d / 10)}M`,
-        col: "#ff5a2a",
-        hot: true,
-        showLabel: true,
-      });
-    }
-    this.drawCompass(y, lx, rx, cam, markers, s.hero.x, s.hero.y, s.calm, s.t, 22, 0.22);
   }
 
   /**

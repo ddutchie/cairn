@@ -101,4 +101,8 @@ export interface FrameCtx {
   readonly pill: Painter["pill"];
   readonly W: Painter["W"];
   readonly speechBubble: Painter["speechBubble"];
+  readonly H: Painter["H"];
+  readonly band: Painter["band"];
+  readonly bannerBar: Painter["bannerBar"];
+  readonly drawCompass: Painter["drawCompass"];
 }
