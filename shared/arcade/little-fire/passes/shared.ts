@@ -25,3 +25,5 @@ export function dropHop(age: number): number {
   const hop = Math.floor(age / 14), u = (age % 14) / 14;
   return 14 * Math.pow(0.4, hop) * 4 * u * (1 - u);
 }
+
+export const PROP_RADIUS = 325;

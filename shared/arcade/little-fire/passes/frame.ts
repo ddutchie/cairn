@@ -70,4 +70,15 @@ export interface FrameCtx {
   readonly liveDrop: Renderer["liveDrop"];
   readonly dropBorn: Renderer["dropBorn"];
   readonly treeMesh: Renderer["treeMesh"];
+  readonly detailFocus: Renderer["detailFocus"];
+  readonly splatTick: Renderer["splatTick"];
+  readonly lastWakeSteps: Renderer["lastWakeSteps"];
+  readonly fog: Renderer["fog"];
+  readonly clearings: Renderer["clearings"];
+  readonly wxLights: Renderer["wxLights"];
+  readonly weather: Renderer["weather"];
+  readonly fireflies: Renderer["fireflies"];
+  readonly line: Painter["line"];
+  readonly circle: Painter["circle"];
+  readonly rect: Painter["rect"];
 }
