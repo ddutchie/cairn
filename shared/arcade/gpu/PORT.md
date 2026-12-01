@@ -129,7 +129,7 @@ node scripts/arcade-play/shot.mjs 'http://localhost:4191/?g=gpu-port' /tmp/port.
   out a panel. `src/components/arcade/perf-overlay.ts` is the one DOM
   implementation (`PixelScreen`, `run-game.ts`, `gpu-arcade-standalone`);
   `shared/arcade/pixel/profiler-hud.ts` measures and draws. FPS and the strip
-  are the time between presented frames, `DRAW` is CPU render time. 3D frames
+  are the time between presented frames, `DRAW` is CPU render time. GPU-rendered 3D frames
   add GL draw calls (`PortRenderer.drawCalls()`), verts, hardware GPU time
   (`EXT_disjoint_timer_query_webgl2`, or `GL:X.XMS` submit+blit where timer
   queries are absent) and the render-pass row; census via `gpuRenderStats()`.

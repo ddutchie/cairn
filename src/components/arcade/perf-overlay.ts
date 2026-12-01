@@ -14,6 +14,8 @@ const SLIDE = "180ms ease";
 export interface PerfOverlay {
   /** Call once per presented frame. `width` is the space the game has, in CSS px. */
   frame(now: number, drawMs: number, stats: ProfilerHudStats, width: number): void;
+  /** Bring the overlay up to date without counting a frame (paused redraws). */
+  redraw(stats: ProfilerHudStats, width: number): void;
   /** Call while no frames are being presented (hidden, paused). */
   idle(): void;
   destroy(): void;
@@ -111,32 +113,47 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
     onPatch({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
   });
 
+  // No frames arrive while hidden, so the time away is not one slow frame.
+  const onVisibility = () => meter.reset();
+  document.addEventListener("visibilitychange", onVisibility);
+
+  const present = (stats: ProfilerHudStats, width: number) => {
+    const fx = arcadeFx();
+    if (!fx.perfOverlay) {
+      root.style.display = "none";
+      meter.reset();
+      return;
+    }
+    root.style.display = "flex";
+    scale = Math.min(RES, Math.max(1, (width - TAB_W * RES) / HUD_W));
+    size(tabCanvas);
+    layout();
+    if (!fx.perfOpen) return;
+    const is3d = stats.calls > 0;
+    const h = hudContentH("memory" in performance, is3d) * RES;
+    if (panel.height !== h) panel.height = h;
+    size(panel);
+    paint(panel, (ctx) => meter.draw(ctx, 0, 0, 1, stats));
+    passButton.style.display = is3d ? "flex" : "none";
+    if (is3d) {
+      size(passCanvas);
+      paint(passCanvas, (ctx) => drawPassRow(ctx, fx.debug3d));
+    }
+  };
+
   return {
     frame(now, drawMs, stats, width) {
-      const fx = arcadeFx();
-      if (!fx.perfOverlay) {
-        root.style.display = "none";
-        meter.reset();
-        return;
-      }
-      root.style.display = "flex";
-      meter.frame(now, drawMs);
-      scale = Math.min(RES, Math.max(1, (width - TAB_W * RES) / HUD_W));
-      size(tabCanvas);
-      layout();
-      if (!fx.perfOpen) return;
-      const is3d = stats.calls > 0;
-      const h = hudContentH("memory" in performance, is3d) * RES;
-      if (panel.height !== h) panel.height = h;
-      size(panel);
-      paint(panel, (ctx) => meter.draw(ctx, 0, 0, 1, stats));
-      passButton.style.display = is3d ? "flex" : "none";
-      if (is3d) {
-        size(passCanvas);
-        paint(passCanvas, (ctx) => drawPassRow(ctx, fx.debug3d));
-      }
+      if (arcadeFx().perfOverlay) meter.frame(now, drawMs);
+      present(stats, width);
+    },
+    redraw(stats, width) {
+      meter.reset();
+      present(stats, width);
     },
     idle: () => meter.reset(),
-    destroy: () => root.remove(),
+    destroy: () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      root.remove();
+    },
   };
 }

@@ -52,8 +52,6 @@ const HISTORY = 32;
 const BUDGET_MS = 1000 / 60;
 /** How often the headline numbers refresh. */
 const WINDOW_MS = 500;
-/** Longer gaps are stalls of the host (debugger, sleep), not frames. */
-const MAX_GAP_MS = 1000;
 
 const BG = "rgba(8,10,16,0.88)";
 const EDGE = "#2a3348";
@@ -123,7 +121,7 @@ export class ProfilerHud {
     this.last = now;
     if (last == null) return;
     const interval = now - last;
-    if (interval <= 0 || interval > MAX_GAP_MS) return;
+    if (interval <= 0) return;
     this.hist[this.head] = interval;
     this.head = (this.head + 1) % HISTORY;
     if (this.filled < HISTORY) this.filled++;
@@ -169,7 +167,8 @@ export class ProfilerHud {
     cy += 8;
     // Frame-history strip: 4×6 cells, red X when a frame busts the budget.
     for (let i = 0; i < HISTORY; i++) {
-      const v = this.hist[(this.head + i) % HISTORY];
+      // Oldest first: the ring only starts at `head` once it has wrapped.
+      const v = this.hist[this.filled < HISTORY ? i : (this.head + i) % HISTORY];
       const cx = x + 3 + i * 5;
       if (i >= this.filled || v <= 0) {
         ctx.fillStyle = TRACK;

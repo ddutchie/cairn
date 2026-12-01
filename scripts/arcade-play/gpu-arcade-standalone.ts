@@ -383,7 +383,7 @@ function start(boot: ArcadeBootPayload): void {
         probe = undefined;
       }
       // A paused game redraws only on demand, which is not a frame rate.
-      if (paused) perf.idle();
+      if (paused) perf.redraw(gpuRenderStats(), viewW);
       else perf.frame(now, dt, gpuRenderStats(), viewW);
     } else {
       perf.idle();
