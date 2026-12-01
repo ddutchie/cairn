@@ -71,7 +71,7 @@ export const stalker = defineFoe<StalkerBrain>({
     }
     return hunting;
   },
-  speedMult: (_e, b) => (b.pounce > 0 ? POUNCE_SPEED : 1),
+  speed: (_e, b, speed) => (b.pounce > 0 ? speed * POUNCE_SPEED : speed),
   telling: (b) => b.crouch > 0,
 
   strideRate: (b) => (b.pounce > 0 ? 0.36 : undefined),

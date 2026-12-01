@@ -39,7 +39,7 @@ import { stepCaveTraps, TRAP_DAMAGE, type CaveTrap, type TrapWalker } from "./ca
 import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
-import { FOES, foeTable, outOfBladeReach, type BatBrain, type FoeCtx } from "./foes";
+import { FOES, foeTable, outOfBladeReach, type BatBrain, type FoeCtx, type TitanBrain } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
 import type { SimCtx } from "./systems/ctx";
@@ -47,7 +47,7 @@ import { PenguinSystem, type Penguin } from "./systems/penguins";
 
 export { MAX_PENGUINS, type Penguin, type PenguinState } from "./systems/penguins";
 import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
-import { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, raidersForNight, hasTitan, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP } from "./night-waves";
+import { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, raidersForNight, hasTitan } from "./night-waves";
 
 export { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, TITAN_SLAM_WINDUP, TITAN_SLAM_RECOVER } from "./night-waves";
 export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
@@ -267,16 +267,6 @@ export interface Enemy {
   caveCombo?: number;
   /** Ticks left reeling after a charge into rock; takes extra damage meanwhile. */
   caveDazed?: number;
-  slamEcho?: "queued" | "released";
-  slamCd?: number;
-  slamWindup?: number;
-  slamRecover?: number;
-  slamRadius?: number;
-  /** Boss Cinder Charge gap-closer when kited from afar + Phase 2 enrage (<50% HP). */
-  chargeTimer?: number;
-  chargeCd?: number;
-  kitedTicks?: number;
-  enraged?: boolean;
   /** Ticks remaining to prioritize the hero after taking direct hero damage. */
   aggroTimer?: number;
   /** Per-kind state, made by the kind's `brain()` at spawn (see `foes/`). */
@@ -1869,6 +1859,21 @@ export class LittleFireSim {
     get calm() { return sim.calm; },
     get animT() { return sim.animT; },
     get inCave() { return !!sim.cave; },
+    get t() { return sim.t; },
+    get day() { return sim.day; },
+    get heroClass() { return sim.heroClass; },
+    rand: () => sim.rand(),
+    particle: (p) => { sim.particles.push(p); },
+    shockwave: (w) => { sim.shockwaves.push(w); },
+    shake: (amount) => { if (!sim.calm) sim.shake = Math.max(sim.shake, amount); },
+    damageToHero: (damage, classMultiplier) => sim.damageToHero(damage, classMultiplier),
+    damageToFire: (damage) => sim.damageToFire(damage),
+    knockHeroDown: (x, y) => sim.knockHeroDown(x, y),
+    emit: (event) => { sim.events.push(event); },
+    endRun: (reason, focus) => sim.endRun(reason, focus),
+    banner: (text, color) => sim.banner(text, color),
+    unlockForgedWeapon: () => sim.unlockForgedWeapon(),
+    dropWood: (drop) => sim.pushDrop({ id: sim.nextId++, ...drop, ttl: WOOD_DROP_TTL }),
     bound: (v) => (sim.cave ? v : clamp(v, -WORLD_R, WORLD_R)),
     open: (x, y) => !sim.cave || sim.cave.world.floor.has(caveTileKey(x, y)),
     surfaceZ: (x, y, z) => sim.surfaceZ(x, y, z),
@@ -2984,8 +2989,8 @@ export class LittleFireSim {
     let finalDmg = dmg;
     // Bosses resist passive camp turrets (wisps/torches) so the hero must fight them directly
     if (e.isBoss && fromTurret) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
-    // Cinder Titan gains super-armor during Ground Slam windup so it completes its telegraph
-    if (e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || e.caveAttack)) finalDmg = Math.max(1, Math.round(finalDmg * 0.55));
+    const def = FOES[e.kind], brain = e.brain as never;
+    if (def.armor) finalDmg = def.armor(e, brain, finalDmg);
     if (e.caveDazed && e.caveDazed > 0) finalDmg = Math.round(finalDmg * 1.5);
     // A shaman's ward halves every blow until it fades.
     if (e.warded && e.warded > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
@@ -2995,17 +3000,11 @@ export class LittleFireSim {
 
     if (fromHero) {
       e.aggroTimer = 150;
-      if (e.kind === "titan" && (e.slamWindup ?? 0) <= 0) {
-        const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
-        if (dHero > (e.slamRadius ?? 76)) {
-          e.kitedTicks = (e.kitedTicks ?? 0) + 18;
-        }
-      }
+      def.struck?.(e, brain, this.foeCtx);
     }
 
     // Unstoppable boss states ignore knockback; regular ground knockback respects solid blockers
-    const unstoppable = !!e.nest ||
-      (e.kind === "titan" && ((e.slamWindup ?? 0) > 0 || (e.chargeTimer ?? 0) > 0 || !!e.caveAttack));
+    const unstoppable = !!e.nest || !!def.unstoppable?.(e, brain);
     if (!unstoppable) {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
       const nx = this.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
@@ -3023,18 +3022,10 @@ export class LittleFireSim {
     this.events.push(!fromHero ? "fire-impact" : this.heroClass === "magic" ? "hit-magic" : this.heroClass === "melee" ? "hit-blade" : "hit-bow");
     this.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
-    // Phase 2 Enrage at <=50% HP
-    if (e.kind === "titan" && !e.enraged && e.hp > 0 && e.hp <= e.maxHp * 0.5) {
-      e.enraged = true;
-      e.slamCd = Math.min(e.slamCd ?? 0, 40);
-      this.spawnBurst(e.x, e.y, e.z + 14, "#ff5a2a", 16);
-      this.pops.push({ text: e.caveBoss ? "ENRAGED!" : "TITAN ENRAGED!", color: e.caveBoss?.color ?? "#ff5a2a", x: e.x, y: e.y, z: e.z + 44, life: 60 });
-      if (!this.calm) this.shake = Math.max(this.shake, 3.0);
-    }
+    def.wounded?.(e, brain, this.foeCtx);
 
     if (e.hp <= 0) {
       this.foesSlain++;
-      const def = FOES[e.kind];
       const kl = Math.hypot(kx, ky) || 1;
       if (e.nest) this.spawnBurst(e.x, e.y, e.z + 4, "#8a6a52", 18);
       else this.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
@@ -3057,10 +3048,8 @@ export class LittleFireSim {
       this.addScore(pts);
       this.events.push("foe-fell");
       this.soundAt(foeDeathCue(e), e);
-      if (e.kind === "titan" && !this.cave) {
-        const forged = this.unlockForgedWeapon();
-        this.banner(forged ? "TITAN SLAIN · WEAPON UNLOCKED IN HERO" : "CINDER TITAN SLAIN! (+350)", "#ffb347");
-        this.pops.push({ text: "TITAN SLAIN +350!", color: "#fff2a0", x: e.x, y: e.y, z: e.z + 28, life: 75 });
+      if (def.slain?.(e, this.foeCtx)) {
+        // Announced its own way.
       } else if (e.taskTitle) {
         this.cleared.push(e.taskTitle);
         this.pops.push({
@@ -3081,20 +3070,8 @@ export class LittleFireSim {
           life: 45,
         });
       }
-      if (e.kind === "titan") {
-        for (let k = 0; k < 3; k++) {
-          const da = (k / 3) * Math.PI * 2 + this.rand() * 0.6;
-          this.pushDrop({
-            id: this.nextId++,
-            x: e.x + Math.cos(da) * 8,
-            y: e.y + Math.sin(da) * 8,
-            z: this.surfaceZ(e.x + Math.cos(da) * 8, e.y + Math.sin(da) * 8) + 4,
-            vx: Math.cos(da) * 1.4,
-            vy: Math.sin(da) * 1.4,
-            bob: k,
-            ttl: WOOD_DROP_TTL,
-          });
-        }
+      if (def.loot) {
+        def.loot(e, this.foeCtx);
       } else if (def.woodChance === "always" || this.rand() < (def.woodChance ?? 0.28)) {
         this.pushDrop({
           id: this.nextId++,
@@ -3230,8 +3207,9 @@ export class LittleFireSim {
     const speed = 0.82 + Math.max(0, threat - 4) * 0.018;
     const damage = Math.round(18 * (1 + (threat - 1) * 0.05));
     const task = !this.cave && this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
+    const id = this.nextId++;
     const boss: Enemy = {
-      id: this.nextId++,
+      id,
       kind: "titan",
       x,
       y,
@@ -3248,14 +3226,7 @@ export class LittleFireSim {
       taskTitle: task?.title,
       accent: "#ff5a2a",
       isBoss: true,
-      slamCd: 35,
-      slamWindup: 0,
-      slamRecover: 0,
-      slamRadius: 76,
-      chargeTimer: 0,
-      chargeCd: 80,
-      kitedTicks: 0,
-      enraged: false,
+      brain: FOES.titan.brain!(id),
     };
     this.enemies.push(boss);
     this.events.push("sting-boss");
@@ -3971,9 +3942,10 @@ export class LittleFireSim {
       const boss = this.spawnBoss();
       const caveBoss = caveBossFor(this.caveSeed);
       Object.assign(boss, {
-        x: region.x, y: origin + 37, z: region.level, hp: CAVE_BOSS_HP, maxHp: CAVE_BOSS_HP, damage: 15, chargeCd: 99999,
+        x: region.x, y: origin + 37, z: region.level, hp: CAVE_BOSS_HP, maxHp: CAVE_BOSS_HP, damage: 15,
         caveBoss, speed: caveBoss.speed, accent: caveBoss.color,
       });
+      (boss.brain as TitanBrain).chargeCd = 99999;
       this.banner(caveBoss.name.toUpperCase(), caveBoss.color);
       return;
     }
@@ -4917,7 +4889,7 @@ export class LittleFireSim {
     let nearest: Enemy | undefined;
     let range = 175;
     for (const foe of this.enemies) {
-      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.slamWindup || foe.caveAttack || FOES[foe.kind].busy?.(foe.brain as never)) continue;
+      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.caveAttack || FOES[foe.kind].busy?.(foe.brain as never)) continue;
       const distance = Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y);
       if (distance >= range) continue;
       nearest = foe;
@@ -5098,7 +5070,7 @@ export class LittleFireSim {
   }
 
   private stepCaveBoss(e: Enemy, distance: number): boolean {
-    const boss = e.caveBoss!;
+    const boss = e.caveBoss!, brain = e.brain as TitanBrain;
     if (e.caveDazed && e.caveDazed > 0) e.caveDazed--;
     if (e.caveAttack) {
       const attack = e.caveAttack;
@@ -5142,15 +5114,15 @@ export class LittleFireSim {
       if (attack.blocked && !stoppedByHero) {
         e.caveDazed = CAVE_BOSS_DAZE;
         e.caveCombo = 0;
-        e.slamRecover = boss.recovery + CAVE_BOSS_DAZE;
-        e.slamCd = e.enraged ? 55 : 125;
+        brain.slamRecover = boss.recovery + CAVE_BOSS_DAZE;
+        brain.slamCd = brain.enraged ? 55 : 125;
         this.spawnBurst(e.x + attack.dx * 8, e.y + attack.dy * 8, e.z + 14, "#8a7a6a", 12);
         this.pops.push({ text: "STAGGERED!", color: "#ffd36b", x: e.x, y: e.y, z: e.z + 46, life: 50 });
         if (!this.calm) this.shake = Math.max(this.shake, 5);
         return true;
       }
       // Phase two: a missed blow chains straight into one shaped to catch the dodge.
-      const next = e.enraged && !hit
+      const next = brain.enraged && !hit
         ? caveBossFollowUp(boss, attack, e.caveCombo ?? 0, e.x, e.y, this.hero.x, this.hero.y)
         : null;
       if (next) {
@@ -5159,16 +5131,16 @@ export class LittleFireSim {
         return true;
       }
       e.caveCombo = 0;
-      e.slamRecover = boss.recovery;
-      e.slamCd = e.enraged ? 55 : 125;
+      brain.slamRecover = boss.recovery;
+      brain.slamCd = brain.enraged ? 55 : 125;
       return true;
     }
-    if ((e.slamRecover ?? 0) > 0) {
-      e.slamRecover!--;
+    if (brain.slamRecover > 0) {
+      brain.slamRecover--;
       return true;
     }
-    e.slamCd = Math.max(0, (e.slamCd ?? 0) - 1);
-    if (e.slamCd > 0 || distance > boss.reach + 15) return false;
+    brain.slamCd = Math.max(0, brain.slamCd - 1);
+    if (brain.slamCd > 0 || distance > boss.reach + 15) return false;
     const count = e.caveMoveCount ?? 0;
     const attack = planCaveBossAttack(boss, count, e.x, e.y, this.hero.x, this.hero.y);
     // A ground blow can't reach a hero on another level: walk up to them instead.
@@ -5209,11 +5181,8 @@ export class LittleFireSim {
       if (e.attackCd > 0) e.attackCd--;
       if (e.aggroTimer && e.aggroTimer > 0) e.aggroTimer--;
       if (e.warded && e.warded > 0) e.warded--;
-      if (e.chargeTimer && e.chargeTimer > 0) e.chargeTimer--;
-      if (e.chargeCd && e.chargeCd > 0) e.chargeCd--;
-      if (e.kitedTicks && e.kitedTicks > 0 && (this.t & 3) === 0) e.kitedTicks--;
       const def = FOES[e.kind], brain = e.brain as never;
-      def.tick?.(brain);
+      def.tick?.(brain, this.t);
 
       const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
       const dFire = this.cave ? Infinity : Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
@@ -5272,140 +5241,10 @@ export class LittleFireSim {
         continue;
       }
 
-      // ── Boss Ground Slam & Cinder Charge (Cinder Titan) ──
-      if (e.kind === "titan" && !e.caveBoss) {
-        const slamRadius = e.slamRadius ?? 76;
-        if (e.slamCd && e.slamCd > 0) e.slamCd--;
-        if (e.slamWindup && e.slamWindup > 0) {
-          const sx = dHero <= slamRadius + 30 ? this.hero.x : this.fire.x;
-          const sy = dHero <= slamRadius + 30 ? this.hero.y : this.fire.y;
-          e.yaw = Math.atan2(sx - e.x, sy - e.y);
-          e.slamWindup--;
-          if (!this.calm && (e.slamWindup & 3) === 0) {
-            this.particles.push({
-              x: e.x + (this.rand() - 0.5) * 14,
-              y: e.y + (this.rand() - 0.5) * 14,
-              z: e.z + 12,
-              vx: (this.rand() - 0.5) * 0.4,
-              vy: (this.rand() - 0.5) * 0.4,
-              vz: 0.9 + this.rand() * 0.5,
-              size: 2,
-              color: "#ffb347",
-              life: 16,
-              maxLife: 16,
-              kind: "ember",
-            });
-          }
-          if (e.slamWindup === 0) {
-            e.slamRecover = TITAN_SLAM_RECOVER;
-            e.slamCd = e.enraged ? 130 : 185;
-            if (this.day >= CINDER_TRIAL_NIGHT && e.enraged && !e.slamEcho) {
-              e.slamEcho = "queued";
-              e.slamCd = 42;
-            }
-            this.shockwaves.push({
-              x: e.x,
-              y: e.y,
-              z: e.z,
-              r: 10,
-              maxR: slamRadius,
-              life: 20,
-              maxLife: 20,
-              color: "#ff7242",
-            });
-            this.addScorch(e.x, e.y, 34, 1200);
-            this.spawnBurst(e.x, e.y, e.z + 6, "#ff7242", 18);
-            this.soundAt("foe-titan-slam", e);
-            if (!this.calm) this.shake = Math.max(this.shake, 5.5);
-
-            if (dHero <= slamRadius) {
-              const slamDmg = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1.1);
-              this.hero.hp = Math.max(0, this.hero.hp - slamDmg);
-              this.hero.hurtTimer = 18;
-              this.events.push("hero-hurt");
-              this.pops.push({
-                text: `-${slamDmg} HP`,
-                color: "#ff4d6d",
-                x: this.hero.x,
-                y: this.hero.y,
-                z: this.hero.z + 20,
-                life: 45,
-              });
-              if (this.hero.hp <= 0) {
-                this.endRun("CRUSHED BY THE CINDER TITAN", "hero");
-                return;
-              }
-              this.knockHeroDown(e.x, e.y);
-            }
-
-            if (dFire <= 58) {
-              const fireDamage = this.damageToFire(e.damage * (1 - dFire / 75) * 0.7);
-              this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
-              this.pops.push({
-                text: `-${fireDamage} FIRE`,
-                color: "#ff4d6d",
-                x: this.fire.x,
-                y: this.fire.y,
-                z: 20,
-                life: 45,
-              });
-              if (this.fire.fuel <= 0) {
-                this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
-                return;
-              }
-            }
-          }
-          continue;
-        }
-        if (e.slamRecover && e.slamRecover > 0) {
-          e.slamRecover--;
-          continue;
-        }
-        const echo = e.slamEcho === "queued";
-        if ((e.slamCd ?? 0) <= 0 && (echo || dHero <= 76 * 0.95 || dFire <= 76 * 0.82)) {
-          e.slamRadius = echo ? 98 : 76;
-          if (echo) e.slamEcho = "released";
-          e.slamWindup = TITAN_SLAM_WINDUP;
-          this.soundAt("foe-titan-tell", e);
-          e.chargeTimer = 0;
-          e.kitedTicks = 0;
-          this.pops.push({ text: echo ? "CINDER ECHO!" : "GROUND SLAM!", color: "#ffb347", x: e.x, y: e.y, z: e.z + 46, life: 42 });
-          continue;
-        }
-        // Cinder Charge gap-closer when poked from range outside slam radius
-        if ((e.chargeCd ?? 0) <= 0 && (e.chargeTimer ?? 0) <= 0 && (e.kitedTicks ?? 0) >= 45 && dHero > slamRadius * 0.9) {
-          e.chargeTimer = 40;
-          e.chargeCd = 190;
-          e.kitedTicks = 0;
-          this.pops.push({ text: "CINDER CHARGE!", color: "#ff7242", x: e.x, y: e.y, z: e.z + 44, life: 42 });
-          this.spawnBurst(e.x, e.y, e.z + 10, "#ff7242", 10);
-        }
-        if ((e.chargeTimer ?? 0) > 0 && !this.calm && (this.t & 3) === 0) {
-          this.particles.push({
-            x: e.x + (this.rand() - 0.5) * 10,
-            y: e.y + (this.rand() - 0.5) * 10,
-            z: e.z + 8,
-            vx: (this.rand() - 0.5) * 0.4,
-            vy: (this.rand() - 0.5) * 0.4,
-            vz: 0.7 + this.rand() * 0.4,
-            size: 2,
-            color: "#ff7242",
-            life: 16,
-            maxLife: 16,
-            kind: "ember",
-          });
-        }
-      }
-
       // ── Archetype Target Selection ──
-      let targetHero = false;
       const chosen = def.target?.(e, brain, this.foeCtx, dHero, dFire);
       if (chosen === "hold") continue;
-      if (chosen !== undefined) {
-        targetHero = chosen;
-      } else if (e.kind === "titan") {
-        targetHero = (e.chargeTimer ?? 0) > 0 || (dFire > 55 && (dHero < 125 || (e.aggroTimer ?? 0) > 0));
-      }
+      let targetHero = chosen ?? false;
 
       targetHero ||= !!this.cave;
       let tx = targetHero ? this.hero.x : this.fire.x;
@@ -5436,13 +5275,8 @@ export class LittleFireSim {
       const dist = Math.hypot(dx, dy) || 1;
       e.yaw = Math.atan2(dx, dy);
 
-      // Compute effective move speed for lunge / charge / enrage
-      let moveSpeed = e.speed;
-      if (def.speedMult) moveSpeed *= def.speedMult(e, brain);
-      if (e.kind === "titan") {
-        if (e.enraged) moveSpeed *= 1.2;
-        if ((e.chargeTimer ?? 0) > 0) moveSpeed *= 1.7;
-      }
+      // The kind's lunge, charge or rage.
+      let moveSpeed = def.speed ? def.speed(e, brain, e.speed) : e.speed;
 
       const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z);
       // Bridge mouths are transit points, so keep moving past melee range.
@@ -5549,10 +5383,10 @@ export class LittleFireSim {
     const len = this.enemies.length;
     for (let i = 0; i < len; i++) {
       const a = this.enemies[i];
-      if (a.hp <= 0 || FOES[a.kind].flies || (a.slamWindup ?? 0) > 0) continue;
+      if (a.hp <= 0 || FOES[a.kind].flies || FOES[a.kind].braced?.(a.brain as never)) continue;
       for (let j = i + 1; j < len; j++) {
         const b = this.enemies[j];
-        if (b.hp <= 0 || FOES[b.kind].flies || (b.slamWindup ?? 0) > 0) continue;
+        if (b.hp <= 0 || FOES[b.kind].flies || FOES[b.kind].braced?.(b.brain as never)) continue;
         const dx = b.x - a.x, dy = b.y - a.y;
         const minSep = a.isBoss || b.isBoss ? 22 : 15;
         const d2 = dx * dx + dy * dy;

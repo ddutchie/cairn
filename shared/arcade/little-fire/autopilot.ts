@@ -1,4 +1,4 @@
-import { outOfBladeReach } from "./foes";
+import { outOfBladeReach, titanBrain } from "./foes";
 import { CAVE_TILE, caveTileKey } from "./cave";
 import { trapHoldsWay } from "./cave-traps";
 /**
@@ -109,8 +109,9 @@ export class Autopilot {
   private dodgeSlam(sim: LittleFireSim): boolean {
     const h = sim.hero;
     for (const e of sim.enemies) {
-      if (e.kind !== "titan" || e.hp <= 0 || !e.slamWindup || e.slamWindup <= 0) continue;
-      const slamR = e.slamRadius ?? 76;
+      const boss = titanBrain(e);
+      if (!boss || e.hp <= 0 || boss.slamWindup <= 0) continue;
+      const slamR = boss.slamRadius;
       const d = Math.hypot(h.x - e.x, h.y - e.y);
       if (d > slamR + 12) continue;
       const dx = h.x - e.x, dy = h.y - e.y;
@@ -454,7 +455,7 @@ export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result:
       const dx = foe.x - sim.hero.x;
       const dy = foe.y - sim.hero.y;
       const dist = Math.hypot(dx, dy) || 1;
-      const minimum = foe.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
+      const minimum = titanBrain(foe)?.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
       // Keep closing while rock blocks the shot, as a player would step round it.
       const sighted = (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(foe.x, foe.y);
       const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 || !sighted ? 1 : 0;

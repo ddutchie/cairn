@@ -53,20 +53,8 @@ export class CharacterRigs {
       const sc = FOE_RIG_SCALE[kind];
       const model = foeModel(kind, cave), glow = foeGlow(kind, cave);
       const spec = FOES[kind].rig;
-      if (spec) {
-        const kit = buildRig(model, spec.parts, spec.classify, sc, true, false, glow);
-        r = { kit, slots: HERO_SLOTS, quad: spec.gait === "quad", winged: spec.gait === "winged" };
-      } else {
-        // The titan: centre column, leg height, head height, arm column (|dx|).
-        const [c, legZ, headZ, armDx] = [7, 4, 14, 4];
-        const kit = buildRig(model, HERO_PARTS, (x, _y, z) => {
-          if (armDx && Math.abs(x - c) >= armDx) return x < c ? 4 : 5;
-          if (z < legZ) return x < c ? 1 : 2;
-          if (z >= headZ) return 3;
-          return 0;
-        }, sc, true, false, glow);
-        r = { kit, slots: HERO_SLOTS, quad: false, winged: false };
-      }
+      const kit = buildRig(model, spec.parts, spec.classify, sc, true, false, glow);
+      r = { kit, slots: HERO_SLOTS, quad: spec.gait === "quad", winged: spec.gait === "winged" };
       this.foeRigs.set(key, r);
     }
     return r;

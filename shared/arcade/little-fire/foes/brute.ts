@@ -23,5 +23,6 @@ export const brute = defineFoe({
   ambientCall: "foe-ambient-heavy",
   woodChance: "always",
   killImpact: { hitstop: 4, shake: 2.5 },
+  shadowRadius: () => 8,
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 4, "#8a8178", 10),
 });

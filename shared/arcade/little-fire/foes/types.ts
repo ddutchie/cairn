@@ -14,8 +14,8 @@
  */
 import type { HumanoidSlots, PartSpec, RigKit, RigPose, ShatterStyle } from "../../pixel/rig";
 import type { LittleFireCue } from "../../pixel/sound";
-import type { FoeKind } from "../models";
-import type { Enemy, PopText } from "../sim";
+import type { FoeKind, HeroClass } from "../models";
+import type { Enemy, LittleFireEvent, Particle3D, PopText, Shockwave } from "../sim";
 
 export type FoeCue = LittleFireCue["event"];
 
@@ -71,6 +71,25 @@ export interface FoeCtx {
   /** Animation clock. */
   readonly animT: number;
   readonly inCave: boolean;
+  /** Fixed-step tick counter, and the day number. */
+  readonly t: number;
+  readonly day: number;
+  readonly heroClass: HeroClass;
+  /** Gameplay RNG (seeded): draw only where the inline code did. */
+  rand(): number;
+  particle(p: Particle3D): void;
+  shockwave(w: Shockwave): void;
+  /** Screen shake of at least this much (none in calm mode). */
+  shake(amount: number): void;
+  damageToHero(damage: number, classMultiplier: number): number;
+  damageToFire(damage: number): number;
+  knockHeroDown(fromX: number, fromY: number): void;
+  emit(event: LittleFireEvent): void;
+  endRun(reason: string, focus: "hero" | "fire"): void;
+  banner(text: string, color: string): void;
+  unlockForgedWeapon(): boolean;
+  /** Scatter a log that later rots away. */
+  dropWood(drop: { x: number; y: number; z: number; vx: number; vy: number; bob: number }): void;
   /** Keep an overworld coordinate inside the world (unchanged underground). */
   bound(v: number): number;
   /** Whether a flyer may be over this spot (rock stops it underground). */
@@ -113,8 +132,8 @@ export interface FoeArchetype<B = undefined> {
   kind: FoeKind;
   tuning: FoeTuning;
   look: FoeLook;
-  /** Rig split; kinds without one still use the branches in `character-rigs.ts`. */
-  rig?: FoeRigSpec;
+  /** How its voxel model splits into rig parts. */
+  rig: FoeRigSpec;
 
   // ── Traits (the default applies where one is left out) ──
   /** A flyer: crosses water and rock, and cruises at this height. */
@@ -140,7 +159,7 @@ export interface FoeArchetype<B = undefined> {
   /** New per-foe state, made at spawn. */
   brain?: (id: number) => B;
   /** Count the brain's timers down. Runs first every tick. */
-  tick?: (b: B) => void;
+  tick?: (b: B, t: number) => void;
   /** After a pending wound-up strike, before flying/boss logic: true holds the foe still this tick. */
   react?: (e: Enemy, b: B, ctx: FoeCtx) => boolean;
   /**
@@ -156,8 +175,8 @@ export interface FoeArchetype<B = undefined> {
    * undefined closes in as usual.
    */
   holdRange?: (e: Enemy, b: B, ctx: FoeCtx, tx: number, ty: number, targetHero: boolean) => "plant" | { x: number; y: number } | undefined;
-  /** Multiplier on move speed this tick. */
-  speedMult?: (e: Enemy, b: B) => number;
+  /** Move speed this tick, from `speed` (apply factors one at a time: order matters to the bit). */
+  speed?: (e: Enemy, b: B, speed: number) => number;
   /** Mid-tell: ambient calls skip it and the renderer marks it. */
   telling?: (b: B) => boolean;
 
@@ -168,6 +187,21 @@ export interface FoeArchetype<B = undefined> {
    * toward the ground under it instead of snapping there.
    */
   climb?: (e: Enemy, b: B, ground: number) => void;
+  // ── Taking blows ──
+  /** Reduce (or not) a blow before it lands. */
+  armor?: (e: Enemy, b: B, damage: number) => number;
+  /** The hero's own blow landed. */
+  struck?: (e: Enemy, b: B, ctx: FoeCtx) => void;
+  /** It won't be knocked back right now. */
+  unstoppable?: (e: Enemy, b: B) => boolean;
+  /** After a blow's damage and sparks, dead or not. */
+  wounded?: (e: Enemy, b: B, ctx: FoeCtx) => void;
+  /** Its own kill announcement; true replaces the usual task or score pop. */
+  slain?: (e: Enemy, ctx: FoeCtx) => boolean;
+  /** Its own wood scatter, in place of the usual chance of one log. */
+  loot?: (e: Enemy, ctx: FoeCtx) => void;
+  /** Foes don't jostle it right now. */
+  braced?: (b: B) => boolean;
   /** What its death throws off. Without this it scorches the ground. */
   onDeath?: (e: Enemy, ctx: FoeCtx) => void;
 
@@ -176,6 +210,14 @@ export interface FoeArchetype<B = undefined> {
   basePose?: (e: Enemy, b: B, rig: FoeRigShape, motion: FoeMotion) => { pose: RigPose; pitch: number };
   /** For a kind that rears its whole body back before a blow (no arms to raise): how far it lifts. */
   rearUp?: number;
+  /** Legs still: no walk cycle this frame. */
+  planted?: (b: B) => boolean;
+  /** Brighten its tint. */
+  glow?: (e: Enemy, b: B) => number;
+  /** The last word on its pose, over the gait and wind-up (calm mode too). */
+  lastPose?: (e: Enemy, b: B, pose: RigPose, kit: RigKit) => void;
+  /** Ground warnings drawn before the shockwaves and strike rings. */
+  drawWarning?: (e: Enemy, b: B, paint: FoeTellPaint) => void;
   /** Radius of its soft ground shadow (default 6). */
   shadowRadius?: (e: Enemy, b: B) => number;
   /** Mid-act in a way that silences its ambient call (beyond `telling`). */

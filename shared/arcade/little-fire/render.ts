@@ -6,7 +6,7 @@ import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
 import type { FrameCtx } from "./passes/frame";
 import { drawPenguins } from "./passes/penguins";
-import { altitudeOf, FOES, foeTable, type FoeLook, type FoeTellPaint } from "./foes";
+import { altitudeOf, FOES, foeTable, titanBrain, type FoeLook, type FoeTellPaint } from "./foes";
 import type { CaveBossAttack } from "./cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
@@ -63,7 +63,7 @@ import {
   type FoeKind,
   type HeroClass,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, STRIKE_REACH, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, STRIKE_REACH, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -1976,36 +1976,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // Readability floor scales with the foe's biome darkness; terrain
       // shadow and baked AO apply on top so foes sit in the world light.
       const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;
-      const chargeBoost = e.kind === "titan" && ((e.chargeTimer ?? 0) > 0 || e.enraged) ? 1.2 : 1;
-      const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * chargeBoost * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
+      const def = FOES[e.kind], brain = e.brain as never;
+      const boost = def.glow?.(e, brain) ?? 1;
+      const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
       // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
       const fr = this.characterRigs.foeRig(e.kind);
-      const strideRate = FOES[e.kind].strideRate?.(e.brain as never) ?? (e.kind === "titan" && (e.chargeTimer ?? 0) > 0 ? 0.3 : 0.2);
+      const strideRate = def.strideRate?.(brain) ?? 0.2;
       const ph = s.calm ? 0 : s.animT * strideRate + e.id;
-      const mv = s.calm || (e.slamWindup ?? 0) > 0 || (e.slamRecover ?? 0) > 0 ? 0 : 1;
+      const mv = s.calm || def.planted?.(brain) ? 0 : 1;
       const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
       // Slice 25: the stalker trots on four legs, the imp hovers, the dusk bat flaps wings; brute and cinder titan walk.
       const { pose, pitch: worldPitch } = this.foePose(e, fr, ph, mv, flinch);
-      if (e.kind === "titan") {
-        const torso = posePart(fr.kit, pose, "torso")!, armL = posePart(fr.kit, pose, "armL")!, armR = posePart(fr.kit, pose, "armR")!;
-        if (e.slamWindup && e.slamWindup > 0) {
-          const u = clamp(1 - e.slamWindup / TITAN_SLAM_WINDUP, 0, 1);
-          armL.pitch = -2.35 * u;
-          armR.pitch = -2.35 * u;
-          torso.pitch = -0.3 * u;
-          pose.lift = 2.5 * u;
-        } else if (e.slamRecover && e.slamRecover > 0) {
-          const u = clamp(e.slamRecover / TITAN_SLAM_RECOVER, 0, 1);
-          armL.pitch = 1.25 * u;
-          armR.pitch = 1.25 * u;
-          torso.pitch = 0.32 * u;
-          pose.lift = -1.5 * u;
-        } else if ((e.chargeTimer ?? 0) > 0) {
-          torso.pitch = 0.26;
-          armL.pitch = -0.7;
-          armR.pitch = -0.7;
-        }
-      }
+      def.lastPose?.(e, brain, pose, fr.kit);
       const fyaw = -e.yaw + Math.PI;
       const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, this.foeSquash(e));
       seen.set(e.id, { kind: e.kind, cave: false, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
@@ -2803,8 +2785,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           rig = buildCaveBossRig(e.caveBoss);
           this.caveBossRigs.set(e.accent, rig);
         }
-        drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, e.slamRecover ?? 0, e.hitFlash,
-          { ground, time: s.animT, enraged: e.enraged, calm: s.calm, dazed: (e.caveDazed ?? 0) > 0 });
+        drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, titanBrain(e)!.slamRecover, e.hitFlash,
+          { ground, time: s.animT, enraged: titanBrain(e)!.enraged, calm: s.calm, dazed: (e.caveDazed ?? 0) > 0 });
         continue;
       }
       if (e.nest) {
@@ -3307,7 +3289,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     if (!s.cozyMode) for (const e of s.enemies) {
       if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
-      const rad = e.kind === "titan" ? 12 : e.kind === "brute" ? 8 : FOES[e.kind].shadowRadius?.(e, e.brain as never) ?? 6;
+      const rad = FOES[e.kind].shadowRadius?.(e, e.brain as never) ?? 6;
       cast(e.x, e.y, rad);
     }
     for (const p of s.penguins) {
@@ -3335,7 +3317,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     if (s.cozyMode) return;
     const fb = this.fb;
-    const hasWindup = s.enemies.some((e) => e.hp > 0 && ((e.slamWindup ?? 0) > 0 || !!e.windup || !!FOES[e.kind].telling?.(e.brain as never) ||
+    const hasWindup = s.enemies.some((e) => e.hp > 0 && (!!FOES[e.kind].braced?.(e.brain as never) || !!e.windup || !!FOES[e.kind].telling?.(e.brain as never) ||
       !!e.warded || !!FOES[e.kind].flies));
     if (!hasWindup && s.shockwaves.length === 0 && s.foeShots.length === 0) return;
 
@@ -3363,20 +3345,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     };
 
-    for (const e of s.enemies) {
-      if (e.hp <= 0 || !e.slamWindup || e.slamWindup <= 0) continue;
-      const slamR = e.slamRadius ?? 76;
-      const u = clamp(1 - e.slamWindup / TITAN_SLAM_WINDUP, 0, 1);
-      drawGroundRing(e.x, e.y, slamR - 3.5, slamR, 255, 72, 68);
-      const fillR = slamR * u;
-      drawGroundRing(e.x, e.y, Math.max(2, fillR - 4.5), fillR, 255, 170, 56);
-    }
-
-    for (const sw of s.shockwaves) {
-      const k = clamp(sw.life / Math.max(1, sw.maxLife), 0, 1);
-      drawGroundRing(sw.x, sw.y, Math.max(2, sw.r - 7), sw.r, Math.round(255 * k), Math.round(150 * k), Math.round(58 * k));
-    }
-
     const tellPaint: FoeTellPaint = {
       lane: (ax, ay, bx, by, px, py, cr, cg, cb) => {
         fb.drawTri(cam, ax + px, ay + py, ringHeight(ax, ay) + 0.9, bx + px, by + py, ringHeight(bx, by) + 0.9, bx - px, by - py, ringHeight(bx, by) + 0.9, cr, cg, cb, false, null);
@@ -3384,6 +3352,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       },
       ring: drawGroundRing,
     };
+    for (const e of s.enemies) {
+      if (e.hp > 0) FOES[e.kind].drawWarning?.(e, e.brain as never, tellPaint);
+    }
+
+    for (const sw of s.shockwaves) {
+      const k = clamp(sw.life / Math.max(1, sw.maxLife), 0, 1);
+      drawGroundRing(sw.x, sw.y, Math.max(2, sw.r - 7), sw.r, Math.round(255 * k), Math.round(150 * k), Math.round(58 * k));
+    }
+
     // Foe tells: each kind marks where its blow will land before it lands.
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
@@ -3811,14 +3788,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     const boss = s.enemies.find(e => e.isBoss && e.hp > 0);
     if (!boss) return false;
+    const state = titanBrain(boss)!;
     const width = Math.min(168, hud.content.rx - hud.content.lx - 8);
     const x = Math.round(hud.content.cx - width / 2);
-    const windup = (boss.slamWindup ?? 0) > 0;
-    const charging = (boss.chargeTimer ?? 0) > 0;
-    const hpColor = boss.caveBoss?.color ?? (windup && ((s.t >> 2) & 1) ? "#ffb347" : boss.enraged ? "#ff3b2f" : "#ff5a2a");
-    const label = boss.caveBoss?.name.toUpperCase() ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : boss.enraged ? " · ENRAGED" : ""));
+    const windup = state.slamWindup > 0;
+    const charging = state.chargeTimer > 0;
+    const hpColor = boss.caveBoss?.color ?? (windup && ((s.t >> 2) & 1) ? "#ffb347" : state.enraged ? "#ff3b2f" : "#ff5a2a");
+    const label = boss.caveBoss?.name.toUpperCase() ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : state.enraged ? " · ENRAGED" : ""));
     const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
-    this.text(label, x, y, windup ? "#ffb347" : boss.enraged ? "#ff6b4a" : "#ff8d5c");
+    this.text(label, x, y, windup ? "#ffb347" : state.enraged ? "#ff6b4a" : "#ff8d5c");
     this.text(hp, x + width - textWidth(hp), y, "#fff2a0");
     this.rect(x - 1, y + 7, width + 2, 5, INK, 0.9);
     this.rect(x, y + 8, Math.max(2, Math.round(width * clamp(boss.hp / boss.maxHp, 0, 1))), 3, hpColor);
