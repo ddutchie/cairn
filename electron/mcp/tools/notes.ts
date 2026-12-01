@@ -291,15 +291,9 @@ export function ensure_note(db: Database.Database, snap: Snapshot, workspacePath
 }
 
 export function append_to_note(db: Database.Database, snap: Snapshot, workspacePath: string, args: Record<string, any>) {
-  const { noteId, content: appendContent, separator = "\n\n", expectedVersion: appendExpectedVersion } = args;
+  const { noteId, content: appendContent, separator = "\n\n" } = args;
   const note = snap.notes.find((n) => n.id === noteId);
   if (!note) return { error: "Note not found" };
-  if (appendExpectedVersion !== undefined) {
-    const currentVersion = getNoteVersion(db, noteId as string);
-    if (currentVersion !== null && currentVersion !== (appendExpectedVersion as number)) {
-      return { error: `Version conflict: note has been modified (expected v${appendExpectedVersion as number}, got v${currentVersion}). Fetch the latest content before retrying.` };
-    }
-  }
   const existingContent = (note.content as string) ?? "";
   const newContent = existingContent
     ? existingContent + (separator as string) + (appendContent as string)
@@ -331,17 +325,11 @@ export function append_to_note(db: Database.Database, snap: Snapshot, workspaceP
 }
 
 export function patch_note(db: Database.Database, snap: Snapshot, workspacePath: string, args: Record<string, any>) {
-  const { noteId, oldString, newString: replacement, replaceAll: all = false, expectedVersion: patchExpectedVersion } = args as {
-    noteId: string; oldString: string; newString: string; replaceAll?: boolean; expectedVersion?: number;
+  const { noteId, oldString, newString: replacement, replaceAll: all = false } = args as {
+    noteId: string; oldString: string; newString: string; replaceAll?: boolean;
   };
   const note = snap.notes.find((n) => n.id === noteId);
   if (!note) return { error: `Note not found: no note has id '${noteId}'. The id may be wrong or stale — call search_notes to find the correct note id, then retry. Do not retry with the same id.` };
-  if (patchExpectedVersion !== undefined) {
-    const currentVersion = getNoteVersion(db, noteId);
-    if (currentVersion !== null && currentVersion !== patchExpectedVersion) {
-      return { error: `Version conflict: note has been modified (expected v${patchExpectedVersion}, got v${currentVersion}). Call get_note to fetch the latest content, then retry with oldString copied from that fresh content.` };
-    }
-  }
   const existing = (note.content as string) ?? "";
   const count = existing.split(oldString).length - 1;
   if (count === 0) return { error: `oldString not found in note content — the exact text you provided does not appear in the note, so nothing was changed. Do NOT retry with the same oldString; it will fail again. Call get_note to read the current content, copy the exact text (including whitespace/markdown) you want to replace, then retry. To add new content instead, use append_to_note.` };

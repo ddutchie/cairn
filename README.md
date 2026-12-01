@@ -12,7 +12,6 @@
   <a href="https://github.com/ddutchie/cairn/releases"><img src="https://img.shields.io/github/v/release/ddutchie/cairn?label=Releases" alt="Releases"></a>
   <a href="https://github.com/ddutchie/cairn/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://github.com/ddutchie/cairn/issues"><img src="https://img.shields.io/github/issues/ddutchie/cairn" alt="Open Issues"></a>
-  <a href="https://github.com/ddutchie/cairn/discussions"><img src="https://img.shields.io/badge/Discussions-Ask%20or%20share-blueviolet" alt="GitHub Discussions"></a>
   <a href="https://deepwiki.com/ddutchie/cairn/"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
 </p>
 
@@ -39,8 +38,8 @@ Cairn is a desktop app (Electron + Next.js) that combines markdown notes with a 
 - **MCP server** — Exposes your workspace to external AI agents (OpenCode, Claude Desktop, etc.) via the Model Context Protocol
 - **Cairn Agent** — Native coding agent (Agent view) with board and notes integration: moves tasks, writes session notes, captures discovered work; delegates to subagents for deep sub-tasks; Plan / Execute mode toggle; interactive tool confirmations with mobile-desktop sync; automatic retry on transient API errors; automatic context compaction for long sessions (`/compact` on demand); context usage ring; works with any OpenAI-compatible endpoint. Runs on Cairn's own agent engine — see [Architecture](#architecture).
 - **Agent workspace** — Three-pane view for running external AI coding agents (Claude Code, OpenCode, Aider, or any CLI) connected to project tasks; file tree, multi-file CodeMirror 6 editor, xterm.js terminal, and git diff viewer
-- **Knowledge Graph** — Workspace-wide graph of every note, card, project, and tag; Force-directed and Radial tree layouts; auto-discovered relationships
-- **Insights** — Analytics view: Ridgeline joy plot, Beeswarm, Bullet health bars, Sankey pipeline flow, Timeline, Matrix heatmap, Table, Semantic map (notes plotted by similarity)
+- **Knowledge Graph** — Workspace-wide graph of every note, card, project, and tag; Force-directed, 3D and Radial tree layouts; auto-discovered relationships
+- **Insights** — Analytics view: Ridgeline joy plot, Beeswarm, Bullet health bars, Sankey pipeline flow, Timeline, Matrix heatmap, Table, Semantic map (notes plotted by similarity), plus Relationships and Org chart for people
 - **Font scaling** — Five-step UI font size preference (XS–XL, default M) in Settings → General
 - **Obsidian Vault Compatibility** — Works side-by-side with Obsidian vaults; renders standard double-bracket embeds (`![[image.png]]`), uploads files to custom attachment folders, resolves local media via sequential-fallback protocol, and merges YAML frontmatter non-destructively
 - **Local-first** — Notes as `.md` files, project data in SQLite; no network required
@@ -71,8 +70,8 @@ Cairn is a desktop app (Electron + Next.js) that combines markdown notes with a 
 
 ### Prerequisites
 
-- Node.js 20+
-- macOS (arm64 build provided; Windows/Linux untested)
+- Node.js 24 (what CI uses; at least 22.22.2 on the 22 line or 24.15 on the 24 line)
+- macOS for day-to-day development. Builds are also released for Windows and Linux
 
 ### Install and run in development
 
@@ -80,7 +79,7 @@ Cairn is a desktop app (Electron + Next.js) that combines markdown notes with a 
 git clone https://github.com/ddutchie/cairn
 cd cairn
 npm install
-npm run rebuild   # build better-sqlite3 native binaries for Electron + system Node
+npm run rebuild   # put the native SQLite binaries where Electron, the MCP binary and vitest load them
 npm run compile   # compile Electron main process + bundle MCP server
 npm run dev       # start Cairn (Next.js + Electron)
 ```
@@ -96,26 +95,26 @@ npm run build:all      # All three platforms
 
 Output goes to `dist-app/`.
 
-> **Note:** Re-run `npm run rebuild` after any Electron version bump. It builds native binaries for three ABIs (Electron, Node 22/MCP, system Node/vitest) and bundles the MCP server into a self-contained binary via `scripts/build-mcp-binary.js`.
+> **Note:** Re-run `npm run rebuild` after updating `better-sqlite3` or Electron. It copies the prebuilt SQLite binary for each runtime (Electron, the Node 24 MCP binary, vitest). The packaged build turns the MCP server into a self-contained binary with `scripts/build-mcp-binary.js`.
 
 ## AI chat setup
 
-Configure the AI endpoint in **Settings → AI** (tabs: Chat, Coding Agents, MCP; no restart needed):
+Add a provider in **Settings → Models**, then pick it for chat and the coding agent (no restart needed):
 
 | Setting | Default | Notes |
 |---------|---------|-------|
 | Base URL | `https://api.openai.com` | Any OpenAI-compatible endpoint |
-| Model | `gpt-4o-mini` | Any model name the endpoint accepts |
+| Model | `gpt-5.6-luna` | Any model name the endpoint accepts |
 | API Key | _(blank)_ | Not required for local endpoints |
 
-**Quick presets** — one click to switch between OpenAI, Ollama (`localhost:11434`), and LM Studio (`localhost:1234`). Local servers don't need an API key.
+**Local servers** — Cairn can detect a running Ollama (`127.0.0.1:11434`) or LM Studio (`127.0.0.1:1234`) and add it as a provider. No API key needed.
 
 > [!NOTE]
 > **Proxy & Gateway Timeouts (504)**: If pointing to an API gateway proxy or reverse proxy (e.g., nginx), long synchronous non-stream requests can trigger connection timeouts (returning a `504 Gateway Time-out`). All completion requests in Cairn (including chat tool loop and context compaction) stream internally to keep the connection active.
 
 ## Cairn Agent
 
-Cairn includes a native coding agent that runs directly inside the app — no external CLI binary required. It is accessible from the Agent view (`⌘5`) by choosing **Cairn Agent** in the spawn modal.
+Cairn includes a native coding agent that runs directly inside the app — no external CLI binary required. It is accessible from the Agent view (`⌘6` by default) by choosing **Cairn Agent** in the spawn modal.
 
 The agent runs on Cairn's own engine (pi-ai model streaming): a shared engine drives the model↔tool loop, session persistence, approvals, subagents, background jobs, and context compaction — Cairn contributes its workspace tools, board-aware system prompt, and renderer bridges. See [Architecture](#architecture).
 
@@ -138,7 +137,7 @@ The agent can delegate contained sub-tasks to a fresh subagent via the `subagent
 
 ### Context usage ring
 
-A small ring in the agent pane header shows how full the model's context window is after each step. Configure the limit for your model in **Settings → AI → Coding Agents → Context window** (presets: 8k / 32k / 128k / 200k).
+A small ring in the agent pane header shows how full the model's context window is after each step. Cairn detects the limit for known models; override it in **Settings → Coding agent → Context window** (presets: 8k / 32k / 128k / 200k).
 
 When usage reaches 80% the agent automatically compacts older context — the status bar shows `"Compacting context…"` while this is in flight. Type `/compact` in the chat input to trigger compaction on demand at any time. If a transient API error occurs, the status bar shows a countdown (`"Transient error — retrying (1/3) in 8s…"`) and the agent retries automatically.
 
@@ -176,11 +175,11 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 }
 ```
 
-> The exact paths above are generated automatically in **Settings → AI → MCP** — copy them from there.
+> The exact paths above are generated automatically in **Settings → Connect other agents** — copy them from there.
 
 ### Available MCP tools
 
-The MCP surface is derived from the same schemas the in-app agents use (`electron/lib/tool-schemas.ts` — everything except chat-only tools such as `ask_questions` and `suggest_connections`), across notes, tasks, projects, Idea Flow, the knowledge graph, and codebase search — one tool per intent (about 20 in all). The authoritative live list is always in the app under **Settings → AI → MCP**, which shows every tool with its read/write/delete category — this file does not duplicate that list so it can't rot.
+The MCP surface is derived from the same schemas the in-app agents use (`electron/lib/tool-schemas.ts` — everything except chat-only tools such as `ask_questions` and `suggest_connections`), across notes, tasks, projects, Idea Flow, the knowledge graph, and codebase search — one tool per intent (about 20 in all). The authoritative live list is always in the app under **Settings → Connect other agents**, which shows every tool with its read/write/delete category — this file does not duplicate that list so it can't rot.
 
 > **Agent tip:** call `get_context` at the start of a session for all workspace/project/column IDs. Use `search_tasks` with `filter: "ready"` when you want to know what work can actually start — it skips anything blocked by an unresolved dependency. Use `update_tasks` with `blockedBy`/`unblockFrom` to manage task dependencies.
 
@@ -198,7 +197,7 @@ The MCP surface is derived from the same schemas the in-app agents use (`electro
 | `⌘/` | Toggle AI chat |
 | `⌘\` | Toggle sidebar |
 | `⌘1` / `⌘2` | Overview / Notes (always) |
-| `⌘3`–`⌘9` | Walk the visible views in sidebar order (default: Board, Calendar, Flow, Agent, Graph, Insights, Automations) — hide views in Settings → Sidebar & views to compress the range |
+| `⌘3`–`⌘9` | Walk the visible views in sidebar order (default: Board, Calendar, Flow, Agent, People, Graph, Insights) — hide views in Settings → Sidebar & views to compress the range |
 | `⌘S` | Save file (Agent editor) |
 | `⌘Z` | Undo |
 | `⌘⇧Z` / `⌘Y` | Redo |
@@ -210,12 +209,12 @@ The MCP surface is derived from the same schemas the in-app agents use (`electro
 
 Two processes share a single SQLite database (WAL mode):
 
-- **Renderer** (`src/`) — React/Next.js. All data flows through IPC via `window.electron.*`; never touches the DB or filesystem directly.
-- **Main process** (`electron/`) — Node.js. Owns SQLite, file I/O, the agent engine, and PTY sessions for coding agents. IPC handlers are split into per-domain registrars (`db-handlers.ts`, `flow-handlers.ts`, `chat.ts`, `session-runtime-handlers.ts`, `runtime-handlers.ts`, etc.) orchestrated by `handlers.ts`.
+- **Renderer** (`src/`) — React/Next.js. All data flows through typed IPC clients (`src/lib/ipc/`); never touches the DB or filesystem directly.
+- **Main process** (`electron/`) — Node.js. Owns SQLite, file I/O, the agent engine, and PTY sessions for coding agents. IPC handlers are split into per-domain registrars (`db-handlers.ts`, `flow-handlers.ts`, `chat-handlers.ts`, `session-runtime-handlers.ts`, `runtime-handlers.ts`, etc.), most of them called from `handlers.ts`.
 - **Agent engine** (`electron/agent/`) — one engine drives chat, coding and automation turns: model↔tool loop (pi-ai), JSONL sessions, approvals (`decide()` policy), subagents, background jobs, terminals, skills, auto-compaction, and an OS sandbox for shell commands. Cairn contributes its workspace tools, the board-aware coding prompt (`lib/coding-session-prompt.ts`) and renderer bridges (`ipc/engine-bridge.ts`). App I/O crosses into the engine only through the HostStore seam (`host-store.ts`). See `docs/plans/agent-engine-design.md`.
 - **MCP server** (`electron/mcp-server.ts`) — self-contained binary; connects external agents to the same DB via WAL polling. SQL query helpers are shared with the Electron main process via `electron/db/queries.ts` (single source of truth).
 
-Notes are plain `.md` files (YAML frontmatter); SQLite is the read/search cache. Writes are atomic (`.tmp` rename). A chokidar watcher syncs external edits at runtime. `notes` and `task_cards` carry a `version` integer; MCP write tools accept `expectedVersion` for conflict detection.
+Notes are plain `.md` files (YAML frontmatter); SQLite is the read/search cache. A chokidar watcher syncs external edits at runtime. `notes` and `task_cards` carry a `version` integer that increments on every write.
 
 For the full architecture reference see [CONTRIBUTING.md](CONTRIBUTING.md#architecture). AI coding agents should read [AGENTS.md](AGENTS.md) for conventions tuned to LLM context windows.
 
@@ -230,7 +229,7 @@ npm run test:e2e:ui      # Playwright UI mode
 npm run test:e2e:headed  # headed for local debugging
 ```
 
-Unit/integration tests (`electron/**/*.test.ts`) cover SQLite queries, file I/O, MCP tools end-to-end, chat executor tool cases, IPC handlers, and MCP↔chat tool parity. The E2E suite runs against the Next.js dev server with a full IPC mock — covers boot, all 8 views, and sidebar content in ~10s.
+Unit/integration tests (`electron/**/*.test.ts`) cover SQLite queries, file I/O, MCP tools end-to-end, chat executor tool cases, IPC handlers, and MCP↔chat tool parity. The E2E suite runs against the Next.js dev server with a full IPC mock — covers boot, the main views, the sidebar, onboarding and the What's New modal.
 
 **Run `npm run test:e2e` before cutting a release** to catch renderer crashes unit tests can't reach.
 

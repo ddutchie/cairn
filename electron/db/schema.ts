@@ -460,9 +460,7 @@ const MIGRATIONS: Migration[] = [
     `);
   },
 
-  // v12: Optimistic concurrency — version counter on notes.
-  // Incremented on every write so MCP tools can detect mid-air collisions via
-  // an optional expectedVersion argument.
+  // v12: Version counter on notes, incremented on every write.
   (db) => {
     const cols = db.prepare("PRAGMA table_info(notes)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "version")) {
@@ -470,8 +468,7 @@ const MIGRATIONS: Migration[] = [
     }
   },
 
-  // v13: Optimistic concurrency — version counter on task_cards.
-  // Same pattern as v12 notes — lets MCP detect stale update attempts.
+  // v13: Version counter on task_cards (same pattern as v12 notes).
   (db) => {
     const cols = db.prepare("PRAGMA table_info(task_cards)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "version")) {
