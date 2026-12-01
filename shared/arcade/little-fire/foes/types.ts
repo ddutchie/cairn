@@ -12,7 +12,7 @@
  * must not draw from the sim's RNG unless the code it replaces did, at the same
  * point, or every seeded world changes.
  */
-import type { PartSpec, RigPose, ShatterStyle } from "../../pixel/rig";
+import type { HumanoidSlots, PartSpec, RigPose, ShatterStyle } from "../../pixel/rig";
 import type { LittleFireCue } from "../../pixel/sound";
 import type { FoeKind } from "../models";
 import type { Enemy } from "../sim";
@@ -78,6 +78,20 @@ export interface FoeTellPaint {
   ring(x: number, y: number, rIn: number, rOut: number, r: number, g: number, b: number, segs?: number): void;
 }
 
+export interface FoeRigShape {
+  parts: number;
+  slots: Partial<HumanoidSlots>;
+}
+
+/** This frame's gait inputs. */
+export interface FoeMotion {
+  ph: number;
+  mv: number;
+  flinch: number;
+  calm: boolean;
+  animT: number;
+}
+
 export interface FoeArchetype<B = undefined> {
   kind: FoeKind;
   tuning: FoeTuning;
@@ -105,7 +119,7 @@ export interface FoeArchetype<B = undefined> {
 
   // ── Sim hooks, in tick order ──
   /** New per-foe state, made at spawn. */
-  brain?: () => B;
+  brain?: (id: number) => B;
   /** Count the brain's timers down. Runs first every tick. */
   tick?: (b: B) => void;
   /** After a pending wound-up strike, before flying/boss logic: true holds the foe still this tick. */
@@ -117,10 +131,16 @@ export interface FoeArchetype<B = undefined> {
   /** Mid-tell: ambient calls skip it and the renderer marks it. */
   telling?: (b: B) => boolean;
 
+  /** Bend the chase heading (radians). `waypoint` is set while crossing a bridge or rounding rock. */
+  heading?: (e: Enemy, b: B, angle: number, waypoint: boolean, dist: number) => number;
   /** What its death throws off. Without this it scorches the ground. */
   onDeath?: (e: Enemy, ctx: FoeCtx) => void;
 
   // ── Render hooks ──
+  /** Replace the default walk (or four-legged trot) pose, and pitch the whole body. */
+  basePose?: (e: Enemy, b: B, rig: FoeRigShape, motion: FoeMotion) => { pose: RigPose; pitch: number };
+  /** For a kind that rears its whole body back before a blow (no arms to raise): how far it lifts. */
+  rearUp?: number;
   /** Stride animation rate, when it differs from the default. */
   strideRate?: (b: B) => number | undefined;
   /** Adjust the base gait pose. Runs before the shared strike wind-up is layered on. */
@@ -133,7 +153,7 @@ export interface FoeArchetype<B = undefined> {
  * A registry entry with its brain type erased. Hooks take `never`, so callers
  * pass `e.brain as never`; each kind's own file stays fully typed.
  */
-export type AnyFoeArchetype = Omit<FoeArchetype<never>, "brain"> & { brain?: () => unknown };
+export type AnyFoeArchetype = Omit<FoeArchetype<never>, "brain"> & { brain?: (id: number) => unknown };
 
 /** Type a kind's definition, keeping its brain type for its own hooks. */
 export function defineFoe<B = undefined>(def: FoeArchetype<B>): FoeArchetype<B> {

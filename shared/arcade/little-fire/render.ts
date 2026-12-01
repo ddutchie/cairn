@@ -44,7 +44,7 @@ import { propMesh } from "../pixel/props";
 import { ARMOR, WEAPONS } from "./equipment";
 import { decorRadius } from "./decor";
 import { BLADE_PIVOT, bladeSwing, BOULDER_FUSE, BOULDER_RADIUS, DART_FLIGHT, pointAlong, spikeRise, type CaveTrap } from "./cave-traps";
-import { Debris, drawRig, posePart, hoverPose, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
+import { Debris, drawRig, posePart, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -2353,6 +2353,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Slice 25 foe poses: the stalker trots on four legs, the imp hovers, the bat flaps; others walk. */
   private foePose(e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
     const s = this.sim;
+    const def = FOES[e.kind], brain = e.brain as never;
     let pose: RigPose;
     let worldPitch = 0;
     if (fr.winged) {
@@ -2369,12 +2370,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       worldPitch = divePitch;
     } else if (fr.quad) {
       pose = quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch);
-    } else if (e.kind === "imp") {
-      pose = hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.animT * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3);
+    } else if (def.basePose) {
+      ({ pose, pitch: worldPitch } = def.basePose(e, brain, { parts: fr.kit.parts.length, slots: fr.slots }, { ph, mv, flinch, calm: s.calm, animT: s.animT }));
     } else {
       pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
     }
-    FOES[e.kind].pose?.(e, e.brain as never, pose, s.calm);
+    def.pose?.(e, brain, pose, s.calm);
     if (s.calm) return { pose, pitch: worldPitch };
     // Tells: every strike rears back before it lands, so it can be read and dodged.
     const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
@@ -2383,9 +2384,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (fr.quad) {
         body.pitch -= 0.32 * windup;
         pose.lift += 1.4 * windup;
-      } else if (e.kind === "imp" || e.kind === "spitter") {
+      } else if (def.rearUp !== undefined || e.kind === "spitter") {
         body.pitch -= 0.5 * windup;
-        pose.lift += (e.kind === "imp" ? 2.4 : 1.2) * windup;
+        pose.lift += (def.rearUp ?? 1.2) * windup;
       } else {
         body.pitch -= 0.3 * windup;
         const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");

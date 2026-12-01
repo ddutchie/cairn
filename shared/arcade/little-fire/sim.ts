@@ -279,7 +279,7 @@ export interface Enemy {
   aggroTimer?: number;
   /** Per-kind state, made by the kind's `brain()` at spawn (see `foes/`). */
   brain?: unknown;
-  /** Imp flank offset sign so packs wrap around instead of single-file stacking. */
+  /** Which way a bat wheels out after a dive. */
   flankSign?: 1 | -1;
   /** Flying enemy state (Dusk Bat): ignores river/rocks and swoops down to strike. */
   flying?: boolean;
@@ -3210,7 +3210,7 @@ export class LittleFireSim {
       altitude,
       swoopPhase: flying ? "cruise" : undefined,
       swoopTimer: 0,
-      brain: def.brain?.(),
+      brain: def.brain?.(id),
       // Spitters and shamans hold their first act a moment after they arrive.
       attackCd: def.firstAttackDelay ?? 0,
       cave: this.cave ? true : undefined,
@@ -5506,9 +5506,6 @@ export class LittleFireSim {
         targetHero = dHero < 130 || (e.aggroTimer ?? 0) > 0;
       } else if (e.kind === "crawler") {
         targetHero = dHero < 150 || (e.aggroTimer ?? 0) > 0;
-      } else {
-        // Imp: skirmisher that retaliates when hit or close
-        targetHero = (dHero < 72 && dHero < dFire + 15) || ((e.aggroTimer ?? 0) > 0 && dHero < 120);
       }
 
       targetHero ||= !!this.cave;
@@ -5565,10 +5562,7 @@ export class LittleFireSim {
         if (waypoint) moveSpeed = Math.min(moveSpeed, dist);
         const prevX = e.x, prevY = e.y;
         let baseAng = Math.atan2(dy, dx);
-        // Imp flanking weave so packs wrap around the camp instead of lining up single-file
-        if (e.kind === "imp" && !waypoint && dist > 52) {
-          baseAng += (e.flankSign ?? 1) * 0.42;
-        }
+        if (def.heading) baseAng = def.heading(e, brain, baseAng, !!waypoint, dist);
         const ux = Math.cos(baseAng), uy = Math.sin(baseAng);
         const nx = e.x + ux * moveSpeed;
         const ny = e.y + uy * moveSpeed;
