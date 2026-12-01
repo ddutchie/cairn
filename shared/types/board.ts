@@ -39,6 +39,8 @@ export interface TaskCard {
   blockedByIds: ID[];
   order: number;
   assignee?: string;
+  /** The person who owns the card (People layer). `assignee` stays the text shown. */
+  ownerPersonId?: ID;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string;
@@ -72,9 +74,11 @@ export interface CardCreateInput {
   order?: number;
   tagIds?: ID[];
   assignee?: string;
+  /** Dropped when no such person is in the card's workspace. */
+  ownerPersonId?: ID;
 }
 
-/** `archivedAt: null` restores an archived card; `assignee: null` clears it. */
+/** `archivedAt: null` restores an archived card; `assignee` and `ownerPersonId` clear when null. */
 export type CardPatch = Partial<{
   columnId: ID;
   title: string;
@@ -86,5 +90,6 @@ export type CardPatch = Partial<{
   blockedByIds: ID[];
   order: number;
   assignee: string | null;
+  ownerPersonId: ID | null;
   archivedAt: string | null;
 }>;

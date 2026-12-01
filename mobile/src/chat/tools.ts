@@ -136,7 +136,7 @@ function applyCardOwner(cardIds: string[], a: Record<string, unknown>, errors: s
   let last: unknown;
   for (const cardId of cardIds) {
     try {
-      last = setCardOwnerArg(peopleDb(), peopleContext(), { cardId, owner: a.owner });
+      last = setCardOwnerArg(peopleDb(), peopleContext(), { cardId, owner: a.owner, keepAssignee: a.assignee !== undefined });
     } catch (e) {
       last = { error: e instanceof Error ? e.message : String(e) };
     }

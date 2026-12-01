@@ -340,6 +340,13 @@ export function updatePerson(db: Db, id: string, patch: PersonPatch): Person {
   set("updated_at", now);
   db.transaction(() => {
     if (sets.length > 1) db.prepare(`UPDATE people SET ${sets.join(", ")} WHERE id = ?`).run(...params, id);
+    // Owned cards show the name as their assignee text; other text (an agent's claim) stays.
+    const renamed = patch.name?.trim();
+    if (renamed && renamed !== current.name) {
+      // updated_at stays: it dates the card on the person's timeline, and a rename isn't work on it.
+      db.prepare("UPDATE task_cards SET assignee = ?, version = version + 1 WHERE owner_person_id = ? AND assignee = ? AND deleted_at IS NULL")
+        .run(renamed, id, current.name);
+    }
     if (patch.isMe) clearOtherMe(db, current.workspaceId, id, now);
     if (patch.team !== undefined) setHomeTeam(db, id, patch.team);
     if (patch.isMe) adoptChipEdges(db, current.workspaceId);
@@ -848,12 +855,40 @@ export function listPersonMentionNoteIds(db: Db, personId: string): string[] {
 
 // ── Card owners ───────────────────────────────
 
-/** Set (or clear) who owns a card. */
-export function setCardOwner(db: Db, cardId: string, personId: string | null): void {
-  if (personId && !getPerson(db, personId)) throw new Error(`Person not found: ${personId}`);
-  const res = db.prepare("UPDATE task_cards SET owner_person_id = ?, updated_at = ?, version = version + 1 WHERE id = ? AND deleted_at IS NULL")
-    .run(personId, ts(), cardId) as { changes: number };
-  if (res.changes === 0) throw new Error(`Card not found: ${cardId}`);
+/**
+ * Set (or clear) who owns a card. The card shows `assignee`, so that follows:
+ * a new owner's name goes in, and clearing removes the old owner's name but
+ * leaves any other text (an agent's claim). `keepAssignee` leaves it alone.
+ */
+export function setCardOwner(db: Db, cardId: string, personId: string | null, opts: { keepAssignee?: boolean } = {}): void {
+  const person = personId ? getPerson(db, personId) : null;
+  if (personId && !person) throw new Error(`Person not found: ${personId}`);
+  const card = db.prepare("SELECT owner_person_id AS ownerId FROM task_cards WHERE id = ? AND deleted_at IS NULL")
+    .get(cardId) as { ownerId: string | null } | undefined;
+  if (!card) throw new Error(`Card not found: ${cardId}`);
+  // The assignee is only changed inside the UPDATE: writing back text read earlier could undo another process's edit.
+  let assignee = "";
+  const params: string[] = [];
+  if (!opts.keepAssignee) {
+    const previous = !person && card.ownerId ? getPerson(db, card.ownerId)?.name : undefined;
+    if (person) { assignee = ", assignee = ?"; params.push(person.name); }
+    else if (previous) { assignee = ", assignee = CASE WHEN assignee = ? THEN NULL ELSE assignee END"; params.push(previous); }
+  }
+  db.prepare(`UPDATE task_cards SET owner_person_id = ?${assignee}, updated_at = ?, version = version + 1 WHERE id = ?`)
+    .run(personId, ...params, ts(), cardId);
+}
+
+/**
+ * Drop a card's owner when its assignee is about to become different text that
+ * isn't the owner's name. For writers that only set `assignee` (agents, mobile);
+ * call it before the text is written. An agent's claim doesn't: it keeps the owner.
+ */
+export function dropOwnerOnReassign(db: Db, cardId: string, assignee: string | null | undefined): void {
+  const next = assignee?.trim() ?? "";
+  db.prepare(`UPDATE task_cards SET owner_person_id = NULL
+    WHERE id = ? AND owner_person_id IS NOT NULL AND TRIM(COALESCE(assignee, '')) <> ?
+      AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = task_cards.owner_person_id AND p.name = ?)`)
+    .run(cardId, next, next);
 }
 
 /** Live card ids owned by a person. */

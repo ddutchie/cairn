@@ -231,6 +231,7 @@ async function runChangeFeedRefresh(
   const { feedId, seq } = getChangeFeedCursor();
   const fullRefresh = async () => {
     await get().hydrateFromElectron(true);
+    if (get().peopleLoaded) void get().loadPeople();
     void get().refreshGraphIfLoaded();
     emitChangeFeed({ reset: true, touched: [], externalTouched: [] });
   };
@@ -244,6 +245,8 @@ async function runChangeFeedRefresh(
   }
   if (!cs || cs.reset) return fullRefresh();
   setChangeFeedCursor(cs.feedId, cs.head);
+  // People tables aren't in the change feed, so this can't wait for a touched table.
+  if (get().peopleLoaded) void get().loadPeople();
   if (cs.touched.length === 0) return;
   // Persona notes are hidden from Notes by id; keep the set current whichever view is open.
   void get().loadPersonaNoteIds();

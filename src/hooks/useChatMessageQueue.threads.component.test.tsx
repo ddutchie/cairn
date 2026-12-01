@@ -79,14 +79,14 @@ describe("waitForSessionIdle", () => {
   it("waits until the main process reports the session idle", async () => {
     const answers = [true, true, false];
     const isRunning = vi.fn(async () => ({ running: answers.shift() ?? false }));
-    vi.stubGlobal("window", Object.assign(window, { electron: { session: { isRunning } } }));
+    Object.assign(window, { electron: { session: { isRunning } } });
     expect(await waitForSessionIdle("s", 5_000)).toBe(true);
     expect(isRunning).toHaveBeenCalledTimes(3);
     delete (window as unknown as { electron?: unknown }).electron;
   });
 
   it("gives up when the session is still running at the deadline", async () => {
-    vi.stubGlobal("window", Object.assign(window, { electron: { session: { isRunning: async () => ({ running: true }) } } }));
+    Object.assign(window, { electron: { session: { isRunning: async () => ({ running: true }) } } });
     expect(await waitForSessionIdle("s", 200)).toBe(false);
     delete (window as unknown as { electron?: unknown }).electron;
   });

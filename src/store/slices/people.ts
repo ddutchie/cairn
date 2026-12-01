@@ -77,6 +77,9 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
   const linkQueues = new Map<ID, Promise<unknown>>();
   const savedLinks = new Map<ID, TeamLink[]>();
 
+  // Reloads overlap (change feed, picker, board): only the latest one lands.
+  let loadSeq = 0;
+
   /** Run a write, then refetch the list and the open page. */
   async function write<T>(fn: () => Promise<T>, context: string, afterWrite?: (out: T) => void): Promise<T | null> {
     if (!hasElectron("people")) return null;
@@ -106,6 +109,7 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
     async loadPeople() {
       const workspaceId = get().activeWorkspaceId;
       if (!workspaceId || !hasElectron("people")) return;
+      const seq = ++loadSeq;
       try {
         const [people, peopleSuggestions, teams, teamMemberships] = await Promise.all([
           peopleClient.summaries({ workspaceId }),
@@ -113,7 +117,7 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
           peopleClient.teams(workspaceId),
           peopleClient.memberships(workspaceId),
         ]);
-        if (get().activeWorkspaceId !== workspaceId) return;
+        if (seq !== loadSeq || get().activeWorkspaceId !== workspaceId) return;
         set({ people, peopleSuggestions, teams, teamMemberships, peopleLoaded: true });
       } catch (err) {
         reportIpcError(err, "Couldn't load people");
@@ -184,12 +188,15 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
     },
 
     async updatePerson(id, patch) {
-      await write(() => peopleClient.update(id, patch), "Couldn't save the person");
+      const out = await write(() => peopleClient.update(id, patch), "Couldn't save the person");
+      // A rename rewrites the assignee on their cards; our own writes aren't fed back to us.
+      if (out && patch.name !== undefined) await get().refreshCardOwners();
     },
 
     async deletePerson(id) {
       if (get().selectedPersonId === id) set({ selectedPersonId: null, personPage: null });
       await write(() => peopleClient.delete(id), "Couldn't delete the person");
+      await get().refreshCardOwners();
     },
 
     async confirmPersonSuggestion(id) {
@@ -260,9 +267,11 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
     async mergePeople(keepId, dropId) {
       // Move to the kept person once the merge has gone through, before the refetch (which would find the
       // dropped person gone and close the page). A failed merge leaves the page as it was.
-      return write(() => peopleClient.merge(keepId, dropId), "Couldn't merge them", () => {
+      const kept = await write(() => peopleClient.merge(keepId, dropId), "Couldn't merge them", () => {
         if (get().selectedPersonId === dropId) set({ selectedPersonId: keepId, personPage: null });
       });
+      if (kept) await get().refreshCardOwners();
+      return kept;
     },
   };
 };

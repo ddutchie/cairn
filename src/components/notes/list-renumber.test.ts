@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deleteMarkupBackward, markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type Transaction } from "@codemirror/state";
 import { renumberOnListDelete } from "./list-renumber";
 
@@ -66,7 +67,11 @@ describe("renumbering edge cases", () => {
 
   it("renumbers to the end of a long list", () => {
     const doc = Array.from({ length: 2000 }, (_, i) => `${i + 1}. item`).join("\n");
-    const out = removeRange(doc, doc.indexOf("2. item"), doc.indexOf("3. item"));
+    // Parse it first with a generous limit: the code under test gives up after 50 ms,
+    // which a slow machine can exceed on 2000 lines, and this test is about renumbering, not speed.
+    const state = create(doc);
+    expect(ensureSyntaxTree(state, doc.length, 10_000)).not.toBeNull();
+    const out = state.update({ changes: { from: doc.indexOf("2. item"), to: doc.indexOf("3. item") }, userEvent: "delete" }).state.doc.toString();
     expect(out.endsWith("1999. item")).toBe(true);
   });
 });

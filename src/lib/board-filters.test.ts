@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cardMatchesFilter, EMPTY_BOARD_FILTER, UNASSIGNED, isFilterActive, activeCriteriaCount, assigneesOf, type BoardFilter } from "./board-filters";
+import { cardMatchesFilter, EMPTY_BOARD_FILTER, UNASSIGNED, isFilterActive, activeCriteriaCount, assigneeOptions, personFilterValue, type BoardFilter } from "./board-filters";
 import type { TaskCard } from "@/types";
 
 const NOW = new Date(2026, 9, 4, 12).getTime();
@@ -57,6 +57,62 @@ describe("helpers", () => {
     expect(activeCriteriaCount(f({ text: "x", assignee: "a", blockedOnly: true }))).toBe(2);
   });
   it("lists distinct sorted assignees", () => {
-    expect(assigneesOf([card({ assignee: "Bo" }), card({ assignee: "Ana" }), card({ assignee: "Bo " }), card({})])).toEqual(["Ana", "Bo"]);
+    expect(assigneeOptions([card({ assignee: "Bo" }), card({ assignee: "Ana" }), card({ assignee: "Bo " }), card({})]).map((o) => o.value)).toEqual(["Ana", "Bo"]);
+  });
+});
+
+describe("assignees and People", () => {
+  const people = new Map([["p1", "Ana"]]);
+  const linked = card({ assignee: "Ana", ownerPersonId: "p1" });
+  const typed = card({ assignee: "Ana" });
+  const claimed = card({ assignee: "Claude Code", ownerPersonId: "p1" });
+  const ana = f({ assignee: personFilterValue("p1") });
+  const matchWith = (c: TaskCard, flt: BoardFilter, names = people) => cardMatchesFilter(c, flt, new Set(), NOW, names);
+
+  it("lists a person once, covering linked and typed cards", () => {
+    expect(assigneeOptions([linked, typed, claimed], people)).toEqual([
+      { value: personFilterValue("p1"), label: "Ana" },
+      { value: "Claude Code", label: "Claude Code" },
+    ]);
+  });
+
+  it("matches a person by owner link or typed name", () => {
+    expect([linked, typed, claimed].map((c) => matchWith(c, ana))).toEqual([true, true, true]);
+    expect(matchWith(card({ assignee: "Ana", ownerPersonId: "p2" }), ana)).toBe(true);
+    expect(matchWith(card({ assignee: "Bo" }), ana)).toBe(false);
+  });
+
+  it("keeps matching linked cards after a rename", () => {
+    expect(matchWith(card({ assignee: "Ana Ruiz", ownerPersonId: "p1" }), ana, new Map([["p1", "Ana Ruiz"]]))).toBe(true);
+  });
+
+  it("lists a name once when a card linked to someone else shows it", () => {
+    const both = new Map([["p1", "Ana"], ["p2", "Bo"]]);
+    const cards = [card({ assignee: "Bo" }), card({ assignee: "Bo", ownerPersonId: "p1" })];
+    expect(assigneeOptions(cards, both)).toEqual([{ value: personFilterValue("p2"), label: "Bo" }]);
+    expect(cards.map((c) => matchWith(c, f({ assignee: personFilterValue("p2") }), both))).toEqual([true, true]);
+  });
+
+  it("treats a saved plain name like picking that person", () => {
+    expect([linked, typed, claimed].map((c) => matchWith(c, f({ assignee: "Ana" })))).toEqual([true, true, true]);
+  });
+
+  it("covers both owners of a shared name", () => {
+    const both = new Map([["p1", "Ana"], ["p2", "Ana"]]);
+    const cards = [card({ ownerPersonId: "p1" }), card({ ownerPersonId: "p2" })];
+    expect(assigneeOptions(cards, both)).toEqual([{ value: "Ana", label: "Ana" }]);
+    expect(cards.map((c) => matchWith(c, f({ assignee: "Ana" }), both))).toEqual([true, true]);
+  });
+
+  it("lists a shared name as text even when only one of them has a card", () => {
+    const both = new Map([["p1", "Ana"], ["p2", "Ana"]]);
+    const owned = card({ ownerPersonId: "p1" });
+    const other = card({ assignee: "Claude Code", ownerPersonId: "p2" });
+    expect(assigneeOptions([owned], both)).toEqual([{ value: "Ana", label: "Ana" }]);
+    expect([owned, other].map((c) => matchWith(c, f({ assignee: "Ana" }), both))).toEqual([true, true]);
+  });
+
+  it("leaves a name two people share as typed text", () => {
+    expect(assigneeOptions([typed], new Map([["p1", "Ana"], ["p2", "Ana"]]))).toEqual([{ value: "Ana", label: "Ana" }]);
   });
 });
