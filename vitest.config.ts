@@ -82,6 +82,9 @@ export default defineConfig({
         test: {
           name: "component",
           environment: "jsdom",
+          // One jsdom per worker instead of one per file (about 3x faster); files stay isolated.
+          // Tests that replace `window` itself can't run here: assign to it instead of vi.stubGlobal("window", ...).
+          pool: "vmThreads",
           globals: true,
           include: ["src/**/*.component.test.tsx"],
           setupFiles: ["./vitest.setup.components.ts"],
