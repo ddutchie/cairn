@@ -68,7 +68,10 @@ export function drawFoes(f: FoesFrame): void {
 }
 
 /** Foe poses: a kind's own gait (hover, flapping wings), a four-legged trot, or a walk. */
-export function foePose(f: FoesFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
+/** What posing a foe reads, so the model viewer can pose one without a run. */
+export interface PoseFrame { readonly sim: { readonly calm: boolean; readonly animT: number } }
+
+export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
   const s = f.sim;
   const def = FOES[e.kind], brain = e.brain as never;
   let pose: RigPose;
@@ -105,7 +108,7 @@ export function foePose(f: FoesFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
 }
 
 /** Hit squash (lighter kinds give more), and any change of shape the kind makes. */
-export function foeSquash(f: FoesFrame, e: Enemy): number {
+export function foeSquash(f: PoseFrame, e: Enemy): number {
   if (f.sim.calm) return 1;
   let squash = 1 - HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
   squash = FOES[e.kind].squash?.(e, e.brain as never, squash) ?? squash;
