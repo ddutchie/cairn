@@ -1,6 +1,4 @@
-import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "./cave-scenery";
-import { CAVE_STEP } from "./cave-relief";
-import { caveAttackHits, caveBossFollowUp, caveBossFor, caveGroundBlow, planCaveBossAttack, type CaveBossAttack } from "./cave-boss";
+import { caveBossFor, type CaveBossAttack } from "./cave-boss";
 /**
  * A Little Fire — simulation.
  *
@@ -24,22 +22,15 @@ import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
 import { fbm, mulberry32 } from "../pixel/terrain";
-import { nextAmbientCall } from "./soundscape";
-import { babblePlan, type BabbleStep, type Utterance, type VoiceName } from "../pixel/voices";
 import { inRect, tickerDuration } from "../pixel/ui";
 import type { LittleFireCue } from "../pixel/sound";
-import { isReflectiveImpact, type AcousticEcho, type AcousticProbe, type AcousticReflection, type AcousticSpace } from "../pixel/acoustics";
-import { arcadeFx } from "../pixel/fx-settings";
-import type { AmbienceLevels } from "../pixel/ambience";
 import { decorRadius, placeDecor, type DecorProp } from "./decor";
-import { BAKE_R, WORLD_SCALE as WS } from "./ground";
-import { buildCave, CAVE_TILE, caveBodyAt, caveCellKey, caveTileKey, CRYPT_FROM } from "./cave";
-import { CaveFlow, caveSurfaceAt, onCliffLip } from "./cave-nav";
-import { stepCaveTraps, TRAP_DAMAGE, type CaveTrap, type TrapWalker } from "./cave-traps";
-import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
+import { WORLD_SCALE as WS } from "./ground";
+import { CAVE_TILE, caveTileKey } from "./cave";
+import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
-import { FOES, foeTable, outOfBladeReach, type BatBrain, type FoeCtx, type TitanBrain } from "./foes";
+import { FOES, foeTable, outOfBladeReach, type FoeCtx } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
 import type { SimCtx } from "./systems/ctx";
@@ -47,29 +38,28 @@ import { PenguinSystem, type Penguin } from "./systems/penguins";
 
 export { MAX_PENGUINS, type Penguin, type PenguinState } from "./systems/penguins";
 import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
-import { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, raidersForNight, hasTitan } from "./night-waves";
+import { CINDER_TRIAL_NIGHT } from "./night-waves";
 import { ParticleSystem } from "./systems/particles";
-import { PARTICLE_CAP } from "./tuning";
 import { WoodlandSystem } from "./systems/woodland";
-import { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS } from "./tuning";
 import { ClockSystem } from "./systems/clock";
-import { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC } from "./tuning";
 import { FireSystem } from "./systems/fire";
-import { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE } from "./tuning";
 import { WandererSystem } from "./systems/wanderers";
-import { NPC_TOPUP_GAIN, NPC_TOPUP_COST } from "./tuning";
 import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { SoundSystem } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
 import { CaveMode } from "./systems/cave";
-import { CAVE_BOSS_DAZE, CAVE_BOSS_HP } from "./tuning";
-export { CAVE_BOSS_DAZE, CAVE_BOSS_HP };
-export { NPC_TOPUP_GAIN, NPC_TOPUP_COST };
-export { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE };
-export { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC };
-export { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS };
-export { PARTICLE_CAP };
+import {
+  BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX,
+  FIRE_START, MAX_TORCHES, MAX_WOOD_DROPS, NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST,
+  TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
+} from "./tuning";
+
+export {
+  BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX,
+  FIRE_START, MAX_TORCHES, MAX_WOOD_DROPS, NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST,
+  TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
+};
 
 export { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, TITAN_SLAM_WINDUP, TITAN_SLAM_RECOVER } from "./night-waves";
 export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
