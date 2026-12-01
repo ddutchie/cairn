@@ -6,10 +6,9 @@ import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { dropHop, fireLightAtten, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { Autopilot, playNight } from "@cairn/shared/arcade/little-fire/autopilot";
-import type { StalkerBrain } from "@cairn/shared/arcade/little-fire/foes/index";
 import { buildFirePitMesh, type HeroClass } from "@cairn/shared/arcade/little-fire/models";
 import { bridgeBounds, CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES, type BridgeSpec } from "@cairn/shared/arcade/little-fire/sim";
-import { titanBrain, type BatBrain } from "@cairn/shared/arcade/little-fire/foes/index";
+import { titanBrain, type BatBrain, type StalkerBrain } from "@cairn/shared/arcade/little-fire/foes/index";
 
 function makeNoopBackend() {
   let snapshots = 0;
