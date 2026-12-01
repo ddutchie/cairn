@@ -506,6 +506,8 @@ export class CaveChunkCache {
   private chunks = new Map<number, CaveChunk | null>();
   private stamp = "";
   private world: object | null = null;
+  /** Chunks baked so far, read by the performance overlay's hitch recorder. */
+  bakes = 0;
 
   get(world: object, stamp: string, input: () => CaveChunkInput, column: number, row: number): CaveChunk | null {
     if (world !== this.world || stamp !== this.stamp) {
@@ -517,6 +519,7 @@ export class CaveChunkCache {
     let chunk = this.chunks.get(key);
     if (chunk === undefined) {
       chunk = bakeCaveChunk(input(), column, row);
+      this.bakes++;
       this.chunks.set(key, chunk);
     }
     return chunk;

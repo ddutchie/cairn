@@ -11,6 +11,8 @@ import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { arcadeFx, setArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { mountPerfOverlay } from "./perf-overlay";
+import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
+import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
@@ -25,7 +27,6 @@ import type { GameFactory, PixelGame } from "./game";
 export const H = 320;
 export const MIN_W = 180;
 export const MAX_W = 960;
-const STEP = 1000 / 60;
 
 export const bestKey = (id: string) => `arcadeBest:${id}`;
 
@@ -90,7 +91,7 @@ export function PixelScreen({
 
     let raf = 0;
     let last = performance.now();
-    let acc = 0;
+    const clock = new StepClock();
     let wasHidden = document.hidden;
 
     // Keys the game is holding, let go when it pauses so nothing stays stuck down.
@@ -114,18 +115,21 @@ export function PixelScreen({
 
     const onVisibility = () => {
       wasHidden = true;
-      acc = 0;
+      clock.reset();
       if (document.hidden && canPause(game.sim.state)) setPause(true);
     };
     document.addEventListener("visibilitychange", onVisibility);
 
     let ended = false;
-    const perf = mountPerfOverlay(box, (patch) => storage.set("arcadeFx", setArcadeFx(patch)));
+    const perf = mountPerfOverlay(box, (patch) => storage.set("arcadeFx", setArcadeFx(patch)), {
+      title: () => `${id} ${canvas.width}x${canvas.height} (desktop)`,
+    });
+    const probe = createFrameProbe(game.sim, game.renderer ?? {});
     const ambience = new AmbiencePlayer();
     const frame = (now: number) => {
       if (document.hidden) {
         wasHidden = true;
-        acc = 0;
+        clock.reset();
         ambience.stop();
         perf.idle();
         raf = requestAnimationFrame(frame);
@@ -134,13 +138,17 @@ export function PixelScreen({
       if (wasHidden) {
         wasHidden = false;
         last = now;
-        acc = 0;
+        clock.reset();
       }
-      acc += Math.min(100, now - last);
+      const gap = Math.min(100, now - last);
       last = now;
-      if (pausedRef.current) acc = 0;
-      while (acc >= STEP) {
+      let steps = 0;
+      if (pausedRef.current) clock.reset();
+      else steps = clock.advance(gap, Infinity);
+      const stepStart = performance.now();
+      for (let i = 0; i < steps; i++) {
         game.update();
+        probe.stepped();
         const fx = arcadeFx();
         const sim = game.sim;
         const reflection = sim.weaponReflection;
@@ -152,8 +160,8 @@ export function PixelScreen({
           for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle });
           sim.soundCues.length = 0;
         }
-        acc -= STEP;
       }
+      const stepMs = performance.now() - stepStart;
       const over = isRunOver(game.sim);
       if (over !== ended) {
         ended = over;
@@ -161,7 +169,7 @@ export function PixelScreen({
         setResults(titles.length ? titles : null);
       }
       const t0 = performance.now();
-      game.render(pausedRef.current ? 0 : acc / STEP);
+      game.render(pausedRef.current ? 0 : clock.alpha);
       if (game.sim.impactEcho) {
         const echo = game.sim.impactEcho;
         game.sim.impactEcho = undefined;
@@ -169,7 +177,9 @@ export function PixelScreen({
         if (!pausedRef.current && fx.acoustics) playImpactEcho(echo);
         if (fx.debug3d === "acoustics") console.debug("Arcade impact acoustics", echo);
       }
-      perf.frame(now, performance.now() - t0, gpuRenderStats(), box.clientWidth);
+      const drawMs = performance.now() - t0;
+      const stats = gpuRenderStats();
+      perf.frame(now, drawMs, stats, box.clientWidth, { step: stepMs, steps, draw: drawMs, tick: performance.now() - stepStart, late: Math.max(0, stepStart - now), kb: stats.uploadKb, ...probe.read(stats.tris) });
       ambience.update(game.sim.ambience, pausedRef.current || ended);
       if (game.best > best) {
         best = game.best;

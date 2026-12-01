@@ -222,6 +222,25 @@ export const TAB_H = 13;
 /** Native height of the render-pass row under the panel (3D only). */
 export const PASS_H = 11;
 
+/** Native size of the hitch row under the pass row: a count and three buttons. */
+export const HITCH_H = 11;
+export const HITCH_BTN_W = 38;
+export const HITCH_LABEL_W = HUD_W - HITCH_BTN_W * 3;
+
+export function drawHitchLabel(ctx: HudCtx, count: number): void {
+  box(ctx, HITCH_LABEL_W, HITCH_H);
+  ctx.fillStyle = EDGE;
+  ctx.fillRect(0, 0, 1, HITCH_H);
+  text(ctx, `HITCHES: ${count}`, 3, 3, count ? AMBER : INK);
+}
+
+export function drawHitchButton(ctx: HudCtx, label: string): void {
+  box(ctx, HITCH_BTN_W, HITCH_H);
+  ctx.fillStyle = EDGE;
+  ctx.fillRect(0, 0, 1, HITCH_H);
+  text(ctx, label, Math.round((HITCH_BTN_W - (label.length * ADVANCE - 1)) / 2), 3, BLUE);
+}
+
 function box(ctx: HudCtx, w: number, h: number): void {
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, w, h);

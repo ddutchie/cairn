@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import * as Clipboard from "expo-clipboard";
 import { useIsFocused, useRouter } from "expo-router";
 import { GamePauseContext } from "@/components/game-pause";
 import { RunResultsCard } from "@/components/RunResultsCard";
@@ -75,7 +76,8 @@ type WebToNativeMsg =
   | { type: "best"; best: number }
   | { type: "over"; over: boolean; cleared?: string[] }
   | { type: "ambience"; ambience?: AmbienceLevels }
-  | { type: "fxPatch"; patch: Partial<ArcadeFx> };
+  | { type: "fxPatch"; patch: Partial<ArcadeFx> }
+  | { type: "copy"; id: number; text: string };
 
 function WebHost({
   id,
@@ -259,6 +261,12 @@ function WebHost({
       setResults(found.length ? found : null);
     } else if (msg.type === "fxPatch") {
       saveArcadeFx(msg.patch);
+    } else if (msg.type === "copy") {
+      const { id } = msg;
+      Clipboard.setStringAsync(msg.text).then(
+        () => sendCmd({ type: "copyResult", id, ok: true }),
+        () => sendCmd({ type: "copyResult", id, ok: false }),
+      );
     } else if (msg.type === "ambience") {
       ambience.current = effectivePaused ? undefined : msg.ambience;
     }

@@ -7,6 +7,8 @@
  */
 import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
+import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
+import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 import { playEvents } from "@app/components/arcade/sound";
 import { DEBUG3D_VIEWS, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
@@ -125,29 +127,36 @@ bindCanvasInput(canvas, {
   setKey: (code, down) => Boolean(sim.setKey?.(code, down)),
 });
 
-let last = performance.now(), acc = 0, drawT = 0, drawn = 0, frames = 0;
+const clock = new StepClock();
+let last = performance.now(), drawT = 0, drawn = 0, frames = 0;
 // Anchor for the performance overlay, so the canvas is never touched by its layout.
 const gameView = document.createElement("div");
 gameView.style.cssText = "position:relative;display:inline-block;vertical-align:top;";
 canvas.before(gameView);
 gameView.appendChild(canvas);
-const perf = mountPerfOverlay(gameView, (patch) => setArcadeFx(patch));
+const perf = mountPerfOverlay(gameView, (patch) => setArcadeFx(patch), { title: () => `${name} ${W}x${H} (harness)` });
+const probe = createFrameProbe(sim, ren);
 const tick = (now: number) => {
-  acc += Math.min(100, now - last);
+  const tickStart = performance.now();
+  const gap = Math.min(100, now - last);
   last = now;
-  if (win.paused) acc = 0;
-  while (acc >= 1000 / 60) {
+  let steps = 0;
+  if (win.paused) clock.reset();
+  else steps = clock.advance(gap, Infinity);
+  for (let i = 0; i < steps; i++) {
     sim.step();
+    probe.stepped();
     playEvents(sim.events);
-    acc -= 1000 / 60;
   }
   const t = performance.now();
-  ren.draw(win.paused ? 0 : acc / (1000 / 60));
+  const stepMs = t - tickStart;
+  ren.draw(win.paused ? 0 : clock.alpha);
   const dt = performance.now() - t;
   drawn++;
   drawT += dt;
   if (opts.prof) prof.frame();
-  perf.frame(now, dt, gpuRenderStats(), canvas.getBoundingClientRect().width);
+  const stats = gpuRenderStats();
+  perf.frame(now, dt, stats, canvas.getBoundingClientRect().width, { step: stepMs, steps, draw: dt, tick: performance.now() - tickStart, late: Math.max(0, tickStart - now), kb: stats.uploadKb, ...probe.read(stats.tris) });
   if (++frames % 30 === 0) {
     let extra = "";
     if (opts.prof) {

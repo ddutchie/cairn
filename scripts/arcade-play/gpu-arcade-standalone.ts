@@ -20,6 +20,8 @@ import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
+import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
+import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 import type { PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
@@ -53,17 +55,17 @@ export type NativeToWebMsg =
   | { type: "pause"; paused: boolean }
   | { type: "wake"; probe: number }
   | { type: "calm"; calm: boolean }
-  | { type: "fx"; fx: Partial<ArcadeFx> };
+  | { type: "fx"; fx: Partial<ArcadeFx> }
+  | { type: "copyResult"; id: number; ok: boolean };
 
 declare global {
   interface Window {
     __arcadeBoot?: ArcadeBootPayload;
+    __arcadeBuild?: string;
     __arcadeCmd?: (msg: NativeToWebMsg) => void;
     ReactNativeWebView?: { postMessage(data: string): void };
   }
 }
-
-const STEP_MS = 1000 / 60;
 
 function post(msg: unknown): void {
   window.ReactNativeWebView?.postMessage(JSON.stringify(msg));
@@ -128,10 +130,30 @@ function start(boot: ArcadeBootPayload): void {
   canvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;touch-action:none;";
   document.body.appendChild(canvas);
 
+  let copyId = 0;
+  const copies = new Map<number, (ok: boolean) => void>();
   const perf = mountPerfOverlay(document.body, (patch) => {
     setArcadeFx(patch);
     // The app owns the saved settings; it persists this and echoes it back.
     post({ type: "fxPatch", patch });
+  }, {
+    title: () => `${boot.id} ${gw}x${gh} (phone)`,
+    build: window.__arcadeBuild,
+    // The document has no clipboard of its own; the app copies for it.
+    copy: (text) =>
+      new Promise<void>((resolve, reject) => {
+        const id = ++copyId;
+        const timeout = setTimeout(() => {
+          copies.delete(id);
+          reject(new Error("copy timed out"));
+        }, 3000);
+        copies.set(id, (ok) => {
+          clearTimeout(timeout);
+          if (ok) resolve();
+          else reject(new Error("copy failed"));
+        });
+        post({ type: "copy", id, text });
+      }),
   });
 
   let gw = boot.width;
@@ -152,6 +174,7 @@ function start(boot: ArcadeBootPayload): void {
   setArcadeFx(boot.fx);
   const { sim, renderer } = createGame(boot.id, canvas, boot);
   sim.calm = boot.calm;
+  const probeFrame = createFrameProbe(sim, renderer);
 
   let paused = boot.paused ?? false;
   let probe: number | undefined;
@@ -178,6 +201,11 @@ function start(boot: ArcadeBootPayload): void {
   let lastX = 0;
   let lastY = 0;
 
+  const kinds = { touchstart: "down", touchmove: "move", touchend: "up", touchcancel: "up" } as const;
+  const onTouch = (type: keyof typeof kinds, handle: (e: TouchEvent) => void, passive: boolean) => {
+    window.addEventListener(type, (e) => probeFrame.input(kinds[type], e.touches.length > 0, () => handle(e)), { passive });
+  };
+
   const toGame = (t: Touch): [number, number] => [(t.clientX - left) / k, t.clientY / k];
 
   const cancelInput = () => {
@@ -188,14 +216,14 @@ function start(boot: ArcadeBootPayload): void {
   };
 
   document.addEventListener("visibilitychange", () => {
-    acc = 0;
+    clock.reset();
     last = performance.now();
     if (document.hidden) cancelInput();
     else dirtyResize = true;
   });
 
   if (pressButton && releaseHop) {
-    window.addEventListener(
+    onTouch(
       "touchstart",
       (e) => {
         if (paused) return;
@@ -210,9 +238,9 @@ function start(boot: ArcadeBootPayload): void {
           }
         }
       },
-      { passive: false },
+      false,
     );
-    window.addEventListener(
+    onTouch(
       "touchmove",
       (e) => {
         if (paused) return;
@@ -225,7 +253,7 @@ function start(boot: ArcadeBootPayload): void {
           }
         }
       },
-      { passive: false },
+      false,
     );
     const endMulti = (e: TouchEvent) => {
       for (let i = 0; i < e.changedTouches.length; i++) {
@@ -239,10 +267,10 @@ function start(boot: ArcadeBootPayload): void {
         }
       }
     };
-    window.addEventListener("touchend", endMulti, { passive: true });
-    window.addEventListener("touchcancel", cancelInput, { passive: true });
+    onTouch("touchend", endMulti, true);
+    onTouch("touchcancel", cancelInput, true);
   } else {
-    window.addEventListener(
+    onTouch(
       "touchstart",
       (e) => {
         if (paused) return;
@@ -258,9 +286,9 @@ function start(boot: ArcadeBootPayload): void {
           if (!sim.multiTouch) break;
         }
       },
-      { passive: false },
+      false,
     );
-    window.addEventListener(
+    onTouch(
       "touchmove",
       (e) => {
         if (paused || dragId === null) return;
@@ -276,9 +304,9 @@ function start(boot: ArcadeBootPayload): void {
           }
         }
       },
-      { passive: false },
+      false,
     );
-    window.addEventListener(
+    onTouch(
       "touchend",
       (e) => {
         for (let i = 0; i < e.changedTouches.length; i++) {
@@ -289,11 +317,11 @@ function start(boot: ArcadeBootPayload): void {
           }
         }
       },
-      { passive: true },
+      true,
     );
-    window.addEventListener("touchcancel", (e) => {
+    onTouch("touchcancel", (e) => {
       if (Array.from(e.changedTouches).some(t => t.identifier === dragId)) cancelInput();
-    }, { passive: true });
+    }, true);
   }
 
   window.__arcadeCmd = (msg: NativeToWebMsg) => {
@@ -308,7 +336,7 @@ function start(boot: ArcadeBootPayload): void {
       dirtyResize = true;
     } else if (msg.type === "pause") {
       paused = msg.paused;
-      acc = 0;
+      clock.reset();
       last = performance.now();
       if (paused) {
         cancelInput();
@@ -322,24 +350,28 @@ function start(boot: ArcadeBootPayload): void {
     } else if (msg.type === "fx") {
       setArcadeFx(msg.fx);
       dirtyResize = true;
+    } else if (msg.type === "copyResult") {
+      const done = copies.get(msg.id);
+      copies.delete(msg.id);
+      done?.(msg.ok);
     }
   };
 
   let last = performance.now();
-  let acc = 0;
+  const clock = new StepClock();
 
   const tick = (now: number) => {
-    acc += Math.max(0, Math.min(100, now - last));
+    const tickStart = performance.now();
+    const gap = Math.max(0, Math.min(100, now - last));
     last = now;
-    if (paused || contextLost || document.hidden) acc = 0;
-
     let steps = 0;
-    while (acc >= STEP_MS && steps < 3) {
+    if (paused || contextLost || document.hidden) clock.reset();
+    else steps = clock.advance(gap, 3);
+    for (let i = 0; i < steps; i++) {
       sim.step();
-      acc -= STEP_MS;
-      steps++;
+      probeFrame.stepped();
     }
-    if (steps === 3) acc = 0;
+    const stepMs = performance.now() - tickStart;
 
     if (sim.events.length) {
       const isShot = sim.events.some(reflectedWeapon);
@@ -369,7 +401,7 @@ function start(boot: ArcadeBootPayload): void {
 
     if (!contextLost && !document.hidden && (!paused || dirtyResize)) {
       const t0 = performance.now();
-      renderer.draw(paused ? 0 : acc / STEP_MS);
+      renderer.draw(paused ? 0 : clock.alpha);
       if (sim.impactEcho) {
         const echo = sim.impactEcho;
         sim.impactEcho = undefined;
@@ -384,7 +416,10 @@ function start(boot: ArcadeBootPayload): void {
       }
       // A paused game redraws only on demand, which is not a frame rate.
       if (paused) perf.redraw(gpuRenderStats(), viewW);
-      else perf.frame(now, dt, gpuRenderStats(), viewW);
+      else {
+        const stats = gpuRenderStats();
+        perf.frame(now, dt, stats, viewW, { step: stepMs, steps, draw: dt, tick: performance.now() - tickStart, late: Math.max(0, tickStart - now), kb: stats.uploadKb, ...probeFrame.read(stats.tris) });
+      }
     } else {
       perf.idle();
     }
