@@ -81,4 +81,17 @@ export interface FrameCtx {
   readonly line: Painter["line"];
   readonly circle: Painter["circle"];
   readonly rect: Painter["rect"];
+  readonly cellLit: Renderer["cellLit"];
+  readonly sharedCellLit: Renderer["sharedCellLit"];
+  readonly wet: Renderer["wet"];
+  readonly sky: Renderer["sky"];
+  staticLandKey: Renderer["staticLandKey"];
+  staticLandVer: Renderer["staticLandVer"];
+  readonly staticLandRecs: Renderer["staticLandRecs"];
+  readonly staticLandPool: Renderer["staticLandPool"];
+  readonly staticWaterCells: Renderer["staticWaterCells"];
+  readonly bridgeMesh: Renderer["bridgeMesh"];
+  horizonMeshes: Renderer["horizonMeshes"];
+  horizonWorld: Renderer["horizonWorld"];
+  horizonPeaks: Renderer["horizonPeaks"];
 }
