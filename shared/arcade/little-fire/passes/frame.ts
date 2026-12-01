@@ -18,6 +18,8 @@ export interface FrameCtx {
   /** Centre of detail (the hero, or the cozy-mode focus) and the squared radius props and actors draw within. */
   cx: number;
   cy: number;
+  /** Height of the detail centre. */
+  cz: number;
   propR2: number;
   readonly rigs: CharacterRigs;
   /** Sun reaching a point (0 in terrain shadow … 1 in full sun), for rig shading. */
