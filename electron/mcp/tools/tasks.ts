@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Database from "better-sqlite3";
 import * as q from "../../db/queries";
+import { getPerson } from "../../../shared/people/queries";
 import { newId } from "../../db/utils";
 import { searchTasksSql, listOverdueTasksSql, listTasksDueSql } from "./sql-reads";
 import {
@@ -412,7 +413,11 @@ function claimTaskTx(db: Database.Database, snap: Snapshot, args: Record<string,
   const { cardId, force = false, moveToInProgress = true } = args;
   const card = q.getCardById(db, cardId as string);
   if (!card || card.archivedAt) return { error: "Task not found (or archived)" };
-  const current = (card.assignee as string | undefined)?.trim();
+  // A linked owner's name says who the task is for, not that someone is working on it:
+  // claiming over it is allowed, and the owner link stays.
+  const assigned = (card.assignee as string | undefined)?.trim();
+  const ownerName = card.ownerPersonId ? getPerson(db, card.ownerPersonId)?.name : undefined;
+  const current = assigned === ownerName ? undefined : assigned;
   if (current && current !== agent && !force) {
     return { error: `Task is already claimed by "${current}". Pass force=true to take it over.` };
   }

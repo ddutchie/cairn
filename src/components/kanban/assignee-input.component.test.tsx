@@ -1,0 +1,66 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { useCairnStore } from "@/store";
+import type { TaskCard } from "@/types";
+import type { PersonSummary } from "../../../shared/types/people-view";
+import { CardAssigneeField } from "./assignee-input";
+
+const person = (id: string, name: string, workspaceId = "ws") =>
+  ({ id, name, workspaceId, aliases: [], isMe: false }) as unknown as PersonSummary;
+
+const card = (patch: Partial<TaskCard> = {}): TaskCard => ({
+  id: "c1", columnId: "col", projectId: "p", workspaceId: "ws", title: "Card",
+  tagIds: [], priority: "medium", linkedNoteIds: [], blockedByIds: [], order: 0,
+  createdAt: "x", updatedAt: "x", version: 0, ...patch,
+});
+
+const field = () => screen.getByRole("combobox", { name: "Assignee" });
+const type = (value: string) => fireEvent.change(field(), { target: { value } });
+
+describe("CardAssigneeField", () => {
+  beforeEach(() => {
+    useCairnStore.setState({ people: [person("p1", "Ana Ruiz"), person("p2", "Claude Dupont"), person("p3", "Elsewhere", "other")], peopleLoaded: true });
+  });
+
+  it("suggests the workspace's people, and picking one sets both fields", () => {
+    const onUpdate = vi.fn();
+    render(<CardAssigneeField card={card()} onUpdateCard={onUpdate} />);
+    fireEvent.focus(field());
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    type("ana");
+    fireEvent.mouseDown(screen.getByRole("option", { name: /Ana Ruiz/ }));
+    expect(onUpdate).toHaveBeenCalledWith("c1", { assignee: "Ana Ruiz", ownerPersonId: "p1" });
+    fireEvent.blur(field());
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps free text on Enter even when it partly matches a person", () => {
+    const onUpdate = vi.fn();
+    render(<CardAssigneeField card={card({ assignee: "Ana Ruiz", ownerPersonId: "p1" })} onUpdateCard={onUpdate} />);
+    fireEvent.focus(field());
+    type("Claude");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(onUpdate).toHaveBeenCalledWith("c1", { assignee: "Claude", ownerPersonId: undefined });
+  });
+
+  it("picks with the keyboard", () => {
+    const onUpdate = vi.fn();
+    render(<CardAssigneeField card={card()} onUpdateCard={onUpdate} />);
+    fireEvent.focus(field());
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(onUpdate).toHaveBeenCalledWith("c1", { assignee: "Ana Ruiz", ownerPersonId: "p1" });
+  });
+
+  it("clearing removes the link; leaving it untouched does not", () => {
+    const onUpdate = vi.fn();
+    render(<CardAssigneeField card={card({ assignee: "Claude Code", ownerPersonId: "p1" })} onUpdateCard={onUpdate} />);
+    expect(screen.getByText("Owner: Ana Ruiz")).toBeTruthy();
+    fireEvent.focus(field());
+    fireEvent.blur(field());
+    expect(onUpdate).not.toHaveBeenCalled();
+    type("");
+    fireEvent.blur(field());
+    expect(onUpdate).toHaveBeenCalledWith("c1", { assignee: undefined, ownerPersonId: undefined });
+  });
+});

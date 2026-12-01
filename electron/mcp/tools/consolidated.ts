@@ -176,7 +176,7 @@ async function applyCardOwner(db: Database.Database, call: HandlerCall, cardIds:
   if (args.owner === undefined) return undefined;
   let last: unknown;
   for (const cardId of cardIds) {
-    last = await call("set_card_owner", { cardId, owner: args.owner });
+    last = await call("set_card_owner", { cardId, owner: args.owner, keepAssignee: args.assignee !== undefined });
     if (isErr(last)) errors.push(`owner ${cardId}: ${last.error}`);
   }
   return isErr(last) ? undefined : (last as Args | undefined)?.owner;

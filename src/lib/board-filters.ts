@@ -7,12 +7,15 @@
 import { getDueDateStatus, parseIsoLocal } from "@/lib/utils";
 import type { Priority, TaskCard } from "@/types";
 
+/** Person id → name, for the people in the board's workspace. */
+export type PersonNames = ReadonlyMap<string, string>;
+
 export type DueFilter = "any" | "overdue" | "week" | "none";
 
 export interface BoardFilter {
   priorities: Priority[];
   text: string;
-  /** Exact assignee name; `UNASSIGNED` matches cards with no assignee. null = any. */
+  /** Exact assignee name, or `personFilterValue(id)`; `UNASSIGNED` matches cards with no assignee. null = any. */
   assignee: string | null;
   /** Card must carry at least one of these tags. Empty = any. */
   tagIds: string[];
@@ -22,6 +25,11 @@ export interface BoardFilter {
 }
 
 export const UNASSIGNED = "\u0000unassigned";
+
+const PERSON = "\u0000person:";
+
+/** A person is filtered by id, so a rename keeps the filter (and saved views) working. */
+export const personFilterValue = (personId: string): string => PERSON + personId;
 
 export const EMPTY_BOARD_FILTER: BoardFilter = {
   priorities: [],
@@ -61,11 +69,20 @@ export function cardMatchesFilter(
   f: BoardFilter,
   openCardIds: ReadonlySet<string>,
   now: number = Date.now(),
+  people: PersonNames = new Map(),
 ): boolean {
   if (f.priorities.length > 0 && !f.priorities.includes(card.priority)) return false;
   if (f.assignee !== null) {
     const a = card.assignee?.trim() || null;
-    if (f.assignee === UNASSIGNED ? a !== null : a !== f.assignee) return false;
+    if (f.assignee === UNASSIGNED) {
+      if (a !== null) return false;
+    } else if (f.assignee.startsWith(PERSON)) {
+      // Cards they own, plus unlinked cards that just have their name typed in.
+      const id = f.assignee.slice(PERSON.length);
+      if (card.ownerPersonId !== id && !(!card.ownerPersonId && a !== null && a === people.get(id))) return false;
+    } else if (a !== f.assignee) {
+      return false;
+    }
   }
   if (f.tagIds.length > 0 && !card.tagIds.some((t) => f.tagIds.includes(t))) return false;
   if (f.due !== "any") {
@@ -89,9 +106,29 @@ export function cardMatchesFilter(
   return true;
 }
 
-/** Distinct, sorted assignee names across `cards` (blank names ignored). */
-export function assigneesOf(cards: readonly TaskCard[]): string[] {
-  return [...new Set(cards.map((c) => c.assignee?.trim()).filter((a): a is string => !!a))].sort((a, b) =>
-    a.localeCompare(b),
-  );
+export interface AssigneeOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * The Assignee choices for `cards`, sorted by label. A card showing its
+ * owner's name, or an unlinked one whose text names exactly one person, is
+ * listed under that person; any other text is listed as typed.
+ */
+export function assigneeOptions(cards: readonly TaskCard[], people: PersonNames = new Map()): AssigneeOption[] {
+  const byName = new Map<string, string | null>();
+  for (const [id, name] of people) byName.set(name, byName.has(name) ? null : id);
+  const out = new Map<string, string>();
+  for (const c of cards) {
+    const text = c.assignee?.trim() || null;
+    const owner = c.ownerPersonId ? people.get(c.ownerPersonId) : undefined;
+    if (c.ownerPersonId && owner !== undefined && (text === null || text === owner)) {
+      out.set(personFilterValue(c.ownerPersonId), owner);
+    } else if (text !== null) {
+      const id = c.ownerPersonId ? null : byName.get(text);
+      out.set(id ? personFilterValue(id) : text, text);
+    }
+  }
+  return [...out].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
 }

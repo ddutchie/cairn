@@ -662,19 +662,23 @@ export function setNoteAttendees(db: Db, ctx: PeopleToolContext, args: Args): un
   }
 }
 
-/** `owner` on `create_task` / `update_tasks`: a person id, email or exact name; empty clears. */
+/**
+ * `owner` on `create_task` / `update_tasks`: a person id, email or exact name; empty clears.
+ * `keepAssignee` is set when the same call passed its own `assignee`.
+ */
 export function setCardOwnerArg(db: Db, ctx: PeopleToolContext, args: Args): unknown {
   const cardId = String(args.cardId ?? "");
   const card = db.prepare("SELECT workspace_id AS ws FROM task_cards WHERE id = ? AND deleted_at IS NULL").get(cardId) as { ws: string } | undefined;
   if (!card) return { error: `No task with id "${cardId}"` };
   if (args.owner !== undefined && args.owner !== null && typeof args.owner !== "string") return { error: "owner must be a name, email or person id, or an empty string to clear" };
   const owner = typeof args.owner === "string" ? args.owner.trim() : "";
+  const opts = { keepAssignee: args.keepAssignee === true };
   if (!owner) {
-    setCardOwner(db, cardId, null);
+    setCardOwner(db, cardId, null, opts);
     return { owner: null };
   }
   const p = findPerson(db, card.ws, getPerson(db, owner) ? { personId: owner } : { name: owner });
   if (isErr(p)) return { error: `owner: ${p.error}` };
-  setCardOwner(db, cardId, p.id);
+  setCardOwner(db, cardId, p.id, opts);
   return { owner: { id: p.id, name: p.name } };
 }

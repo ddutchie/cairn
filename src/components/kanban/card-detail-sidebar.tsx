@@ -1,7 +1,7 @@
 "use client";
 
 // Card detail metadata sidebar — extracted from card-detail.tsx (P5-3).
-// Contains: priority buttons, column select, assignee input, blockers list,
+// Contains: priority buttons, column select, assignee picker, blockers list,
 // due date picker, created/updated meta, and action buttons (spawn agent,
 // duplicate, archive, move to project, delete).
 
@@ -16,6 +16,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Select } from "@/components/ui/select";
 import { cn, formatRelative, PRIORITY_COLORS } from "@/lib/utils";
 import type { TaskCard, BoardColumn, Project, Priority } from "@/types";
+import { CardAssigneeField } from "./assignee-input";
 import { IconButton } from "@/components/ui/icon-button";
 
 const PRIORITY_OPTIONS: Priority[] = ["low", "medium", "high", "urgent"];
@@ -99,16 +100,10 @@ export function CardDetailSidebar({
 
       {/* Assignee */}
       <div>
-        <label className="block text-xs font-medium text-[var(--text-tertiary)] mb-2">
+        <label htmlFor="card-detail-assignee" className="block text-xs font-medium text-[var(--text-tertiary)] mb-2">
           <User size={10} className="inline mr-0.5" aria-hidden="true" />Assignee
         </label>
-        <input
-          type="text"
-          defaultValue={card.assignee ?? ""}
-          onBlur={(e) => onUpdateCard(card.id, { assignee: e.target.value || undefined })}
-          placeholder="Unassigned"
-          className="w-full px-2 py-1.5 rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-xs text-[var(--text-secondary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)]"
-        />
+        <CardAssigneeField key={card.id} card={card} onUpdateCard={onUpdateCard} />
       </div>
 
       {/* Blocked by */}

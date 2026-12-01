@@ -20,6 +20,7 @@ import {
   isFilterActive,
   type BoardFilter,
   type DueFilter,
+  type AssigneeOption,
 } from "@/lib/board-filters";
 import type { Tag } from "@/types";
 import { IconButton } from "@/components/ui/icon-button";
@@ -47,7 +48,7 @@ export function BoardFilterMenu({
 }: {
   filter: BoardFilter;
   onChange: (next: BoardFilter) => void;
-  assignees: string[];
+  assignees: AssigneeOption[];
   tags: Tag[];
 }) {
   const count = activeCriteriaCount(filter);
@@ -74,12 +75,12 @@ export function BoardFilterMenu({
         </DropdownMenuCheckboxItem>
         {assignees.map((a) => (
           <DropdownMenuCheckboxItem
-            key={a}
-            checked={filter.assignee === a}
+            key={a.value}
+            checked={filter.assignee === a.value}
             onSelect={keepOpen}
-            onCheckedChange={(on) => set({ assignee: on ? a : null })}
+            onCheckedChange={(on) => set({ assignee: on ? a.value : null })}
           >
-            {a}
+            {a.label}
           </DropdownMenuCheckboxItem>
         ))}
 

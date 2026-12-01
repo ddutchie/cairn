@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { ModalShell } from "@/components/ui/modal-shell";
 import { KanbanCard } from "./card";
+import { AssigneeInput } from "./assignee-input";
 import type { BoardColumn, TaskCard } from "@/types";
 import { COLUMN_COLORS } from "@/lib/constants";
 import { parseWipLimit, isAtWipLimit } from "./column-utils";
@@ -30,6 +31,7 @@ interface NewCardData {
   title: string;
   dueDate?: string;
   assignee?: string;
+  ownerPersonId?: string;
 }
 
 interface KanbanColumnProps {
@@ -55,6 +57,7 @@ function KanbanColumnImpl({
   const [newCardTitle, setNewCardTitle] = useState("");
   const [newCardDueDate, setNewCardDueDate] = useState("");
   const [newCardAssignee, setNewCardAssignee] = useState("");
+  const [newCardOwnerId, setNewCardOwnerId] = useState<string | undefined>(undefined);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(column.name);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -112,17 +115,23 @@ function KanbanColumnImpl({
         title: newCardTitle.trim(),
         dueDate: newCardDueDate || undefined,
         assignee: newCardAssignee.trim() || undefined,
+        ownerPersonId: newCardOwnerId,
       });
-      setNewCardTitle("");
-      setNewCardDueDate("");
-      setNewCardAssignee("");
-      setIsAddingCard(false);
+      resetNewCard();
     }
+  }
+
+  function resetNewCard() {
+    setIsAddingCard(false);
+    setNewCardTitle("");
+    setNewCardDueDate("");
+    setNewCardAssignee("");
+    setNewCardOwnerId(undefined);
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Enter") handleAddCard();
-    if (e.key === "Escape") { setIsAddingCard(false); setNewCardTitle(""); setNewCardDueDate(""); setNewCardAssignee(""); }
+    if (e.key === "Escape") resetNewCard();
   }
 
   return (
@@ -413,12 +422,13 @@ function KanbanColumnImpl({
               rows={2}
               className="w-full px-2.5 py-2 text-xs rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)] resize-none"
             />
-            <input
-              type="text"
+            <AssigneeInput
               value={newCardAssignee}
-              onChange={(e) => setNewCardAssignee(e.target.value)}
+              workspaceId={column.workspaceId}
               placeholder="Assignee"
-              className="w-full px-2 py-1.5 text-xs rounded-md bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:border-[var(--accent)]"
+              onType={(text) => { setNewCardAssignee(text); setNewCardOwnerId(undefined); }}
+              onPick={(person) => { setNewCardAssignee(person.name); setNewCardOwnerId(person.id); }}
+              onEnter={handleAddCard}
             />
             <DatePicker
               value={newCardDueDate || undefined}
@@ -427,7 +437,7 @@ function KanbanColumnImpl({
             />
             <div className="flex gap-1.5">
               <Button variant="accent" size="xs" onClick={handleAddCard}>Add</Button>
-              <Button variant="ghost" size="xs" onClick={() => { setIsAddingCard(false); setNewCardTitle(""); setNewCardDueDate(""); setNewCardAssignee(""); }}>Cancel</Button>
+              <Button variant="ghost" size="xs" onClick={resetNewCard}>Cancel</Button>
             </div>
           </div>
         ) : (

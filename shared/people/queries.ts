@@ -340,6 +340,12 @@ export function updatePerson(db: Db, id: string, patch: PersonPatch): Person {
   set("updated_at", now);
   db.transaction(() => {
     if (sets.length > 1) db.prepare(`UPDATE people SET ${sets.join(", ")} WHERE id = ?`).run(...params, id);
+    // Owned cards show the name as their assignee text; other text (an agent's claim) stays.
+    const renamed = patch.name?.trim();
+    if (renamed && renamed !== current.name) {
+      db.prepare("UPDATE task_cards SET assignee = ?, updated_at = ?, version = version + 1 WHERE owner_person_id = ? AND assignee = ? AND deleted_at IS NULL")
+        .run(renamed, now, id, current.name);
+    }
     if (patch.isMe) clearOtherMe(db, current.workspaceId, id, now);
     if (patch.team !== undefined) setHomeTeam(db, id, patch.team);
     if (patch.isMe) adoptChipEdges(db, current.workspaceId);
@@ -848,12 +854,24 @@ export function listPersonMentionNoteIds(db: Db, personId: string): string[] {
 
 // ── Card owners ───────────────────────────────
 
-/** Set (or clear) who owns a card. */
-export function setCardOwner(db: Db, cardId: string, personId: string | null): void {
-  if (personId && !getPerson(db, personId)) throw new Error(`Person not found: ${personId}`);
-  const res = db.prepare("UPDATE task_cards SET owner_person_id = ?, updated_at = ?, version = version + 1 WHERE id = ? AND deleted_at IS NULL")
-    .run(personId, ts(), cardId) as { changes: number };
-  if (res.changes === 0) throw new Error(`Card not found: ${cardId}`);
+/**
+ * Set (or clear) who owns a card. The card shows `assignee`, so that follows:
+ * a new owner's name goes in, and clearing removes the old owner's name but
+ * leaves any other text (an agent's claim). `keepAssignee` leaves it alone.
+ */
+export function setCardOwner(db: Db, cardId: string, personId: string | null, opts: { keepAssignee?: boolean } = {}): void {
+  const person = personId ? getPerson(db, personId) : null;
+  if (personId && !person) throw new Error(`Person not found: ${personId}`);
+  const card = db.prepare("SELECT assignee, owner_person_id AS ownerId FROM task_cards WHERE id = ? AND deleted_at IS NULL")
+    .get(cardId) as { assignee: string | null; ownerId: string | null } | undefined;
+  if (!card) throw new Error(`Card not found: ${cardId}`);
+  let assignee = card.assignee;
+  if (!opts.keepAssignee) {
+    if (person) assignee = person.name;
+    else if (card.ownerId && assignee === getPerson(db, card.ownerId)?.name) assignee = null;
+  }
+  db.prepare("UPDATE task_cards SET owner_person_id = ?, assignee = ?, updated_at = ?, version = version + 1 WHERE id = ?")
+    .run(personId, assignee, ts(), cardId);
 }
 
 /** Live card ids owned by a person. */

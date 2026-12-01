@@ -46,8 +46,10 @@ export interface BoardSlice {
     columnId: ID,
     projectId: ID,
     title: string,
-    extras?: { dueDate?: string; assignee?: string }
+    extras?: { dueDate?: string; assignee?: string; ownerPersonId?: ID }
   ) => TaskCard;
+  /** Re-read assignee and owner after a People write that changed cards in the database. */
+  refreshCardOwners: () => Promise<void>;
   updateCard: (id: ID, patch: Partial<TaskCard>) => void;
   moveCard: (cardId: ID, targetColumnId: ID, targetIndex: number) => void;
   deleteCard: (id: ID) => void;
@@ -167,6 +169,7 @@ export const createBoardSlice: StateCreator<CairnStore, [], [], BoardSlice> = (
       version: 0,
       ...(extras?.dueDate ? { dueDate: extras.dueDate } : {}),
       ...(extras?.assignee ? { assignee: extras.assignee } : {}),
+      ...(extras?.ownerPersonId ? { ownerPersonId: extras.ownerPersonId } : {}),
       ...(col?.type === "done" ? { completedAt: now() } : {}),
     };
     set((s) => ({ cards: [...s.cards, card] }));
@@ -174,6 +177,27 @@ export const createBoardSlice: StateCreator<CairnStore, [], [], BoardSlice> = (
     ipc((e) => e.card.create(card));
     historyManager.push(makeCreateCardCmd(card, set));
     return card;
+  },
+
+  async refreshCardOwners() {
+    if (!isElectron() || !hasElectron("card")) return;
+    try {
+      const rows = new Map((await cardsClient.list()).map((c) => [c.id, c]));
+      set((s) => ({
+        cards: s.cards.map((c) => {
+          const row = rows.get(c.id);
+          if (!row) return c;
+          const assignee = row.assignee ?? undefined;
+          const ownerPersonId = row.ownerPersonId ?? undefined;
+          return c.assignee === assignee && c.ownerPersonId === ownerPersonId
+            ? c
+            : { ...c, assignee, ownerPersonId, version: row.version };
+        }),
+      }));
+      get().persist();
+    } catch (err) {
+      console.warn("[board] card owner refresh failed", err);
+    }
   },
 
   updateCard(cardId, patch) {

@@ -197,6 +197,21 @@ describe("People arguments on note and task tools", () => {
     expect(owner("k1")).toBeNull();
     expect((await run("update_tasks", { cardIds: ["k1"], owner: "Nobody Known" })).error).toMatch(/owner: No person named/);
   });
+
+  it("the owner shows as the assignee, and claiming over it keeps the link", async () => {
+    const ana = person("Ana Ruiz");
+    const row = (id: string) => db.prepare("SELECT assignee, owner_person_id AS owner FROM task_cards WHERE id = ?").get(id);
+    const c = await run("create_task", { projectId: "p", title: "Prep review", owner: ana.id });
+    expect(row(c.id)).toEqual({ assignee: "Ana Ruiz", owner: ana.id });
+
+    const claim = await run("task_progress", { cardId: c.id, action: "claim", agent: "Claude Code" });
+    expect(claim.error).toBeUndefined();
+    expect(row(c.id)).toEqual({ assignee: "Claude Code", owner: ana.id });
+
+    await run("update_tasks", { cardIds: ["k1"], assignee: "Release bot", owner: ana.id });
+    expect(row("k1")).toEqual({ assignee: "Release bot", owner: ana.id });
+    expect((await run("task_progress", { cardId: "k1", action: "claim", agent: "Claude Code" })).error).toMatch(/already claimed/);
+  });
 });
 
 describe("private persona notes", () => {

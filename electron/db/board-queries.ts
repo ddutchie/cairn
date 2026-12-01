@@ -85,10 +85,23 @@ function assertColumnInProject(db: Database.Database, columnId: string, projectI
   }
 }
 
+/**
+ * Write a card's owner. A person who isn't live in the card's workspace is
+ * stored as no owner: an undo can replay one who has since been deleted.
+ * A separate statement, so card writes without an owner run on old schemas too.
+ */
+function setOwnerColumn(db: Database.Database, cardId: string, personId: string | null) {
+  db.prepare(`
+    UPDATE task_cards SET owner_person_id =
+      (SELECT id FROM people WHERE id = ? AND deleted_at IS NULL AND workspace_id = task_cards.workspace_id)
+    WHERE id = ?
+  `).run(personId, cardId);
+}
+
 export function createCard(db: Database.Database, c: {
   id: string; columnId: string; projectId: string; workspaceId: string;
   title: string; description?: string; priority?: string; dueDate?: string;
-  order?: number; tagIds?: string[]; assignee?: string;
+  order?: number; tagIds?: string[]; assignee?: string; ownerPersonId?: string;
 }) {
   assertColumnInProject(db, c.columnId, c.projectId);
   const now = ts();
@@ -101,13 +114,14 @@ export function createCard(db: Database.Database, c: {
   `).run(c.id, c.columnId, c.projectId, c.workspaceId, c.title,
          c.description ?? null, tagIds, c.priority ?? "medium", c.dueDate ?? null,
          c.order ?? 0, c.assignee ?? null, now, now);
+  if (c.ownerPersonId) setOwnerColumn(db, c.id, c.ownerPersonId);
   return toCard(db.prepare("SELECT * FROM task_cards WHERE id = ?").get(c.id) as DbRow);
 }
 
 export function updateCard(db: Database.Database, id: string, patch: Partial<{
   columnId: string; title: string; description: string; priority: string;
   dueDate: string; tagIds: string[]; linkedNoteIds: string[]; blockedByIds: string[];
-  order: number; assignee: string | null; archivedAt: string;
+  order: number; assignee: string | null; ownerPersonId: string | null; archivedAt: string;
 }>) {
   if (patch.columnId) {
     const card = db.prepare("SELECT project_id FROM task_cards WHERE id = ?").get(id) as { project_id: string } | undefined;
@@ -145,6 +159,7 @@ export function updateCard(db: Database.Database, id: string, patch: Partial<{
     patch.archivedAt ?? null,
     now, id,
   );
+  if ("ownerPersonId" in patch) setOwnerColumn(db, id, patch.ownerPersonId ?? null);
   return toCard(db.prepare("SELECT * FROM task_cards WHERE id = ?").get(id) as DbRow);
 }
 

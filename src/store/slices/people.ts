@@ -184,12 +184,15 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
     },
 
     async updatePerson(id, patch) {
-      await write(() => peopleClient.update(id, patch), "Couldn't save the person");
+      const out = await write(() => peopleClient.update(id, patch), "Couldn't save the person");
+      // A rename rewrites the assignee on their cards; our own writes aren't fed back to us.
+      if (out && patch.name !== undefined) await get().refreshCardOwners();
     },
 
     async deletePerson(id) {
       if (get().selectedPersonId === id) set({ selectedPersonId: null, personPage: null });
       await write(() => peopleClient.delete(id), "Couldn't delete the person");
+      await get().refreshCardOwners();
     },
 
     async confirmPersonSuggestion(id) {
@@ -260,9 +263,11 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
     async mergePeople(keepId, dropId) {
       // Move to the kept person once the merge has gone through, before the refetch (which would find the
       // dropped person gone and close the page). A failed merge leaves the page as it was.
-      return write(() => peopleClient.merge(keepId, dropId), "Couldn't merge them", () => {
+      const kept = await write(() => peopleClient.merge(keepId, dropId), "Couldn't merge them", () => {
         if (get().selectedPersonId === dropId) set({ selectedPersonId: keepId, personPage: null });
       });
+      if (kept) await get().refreshCardOwners();
+      return kept;
     },
   };
 };
