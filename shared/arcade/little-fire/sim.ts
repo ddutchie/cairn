@@ -54,6 +54,9 @@ import { WoodlandSystem } from "./systems/woodland";
 import { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS } from "./tuning";
 import { ClockSystem } from "./systems/clock";
 import { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC } from "./tuning";
+import { FireSystem } from "./systems/fire";
+import { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE } from "./tuning";
+export { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE };
 export { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC };
 export { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS };
 export { PARTICLE_CAP };
@@ -61,21 +64,12 @@ export { PARTICLE_CAP };
 export { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, TITAN_SLAM_WINDUP, TITAN_SLAM_RECOVER } from "./night-waves";
 export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
 
-/** World radius; the layout is spread by `WORLD_SCALE` (see ground.ts). */
-export const WORLD_R = BAKE_R;
 
-export const FIRE_MAX = 100;
-export const FIRE_START = 65;
-export const WOOD_FUEL = 18;
-export const FIRE_FEED_RANGE = 56;
 /** Default wood carry capacity before Trail Pack upgrades. */
 export const BASE_MAX_WOOD = 8;
 /** Topping up an NPC's craft fire costs 1 wood and restores 45% of its stack. */
 export const NPC_TOPUP_COST = 1;
 export const NPC_TOPUP_GAIN = 45;
-/** Portable camp torches: cost in wood and max active wards. */
-export const TORCH_COST = 2;
-export const MAX_TORCHES = 4;
 
 export type LittleFireState = "title" | "play" | "over";
 export type DayPhase = "day" | "dusk" | "night";
@@ -1661,18 +1655,6 @@ export class LittleFireSim {
     return (1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1) * ARMOR[armor].speed * (this.caveReward?.speed ?? 1);
   }
 
-  get hearthWard(): number {
-    return this.nightsSurvived >= SURVIVE_NIGHTS ? 0.20 : 0;
-  }
-
-  private damageToFire(damage: number): number {
-    return Math.max(1, Math.round(damage * (1 - this.hearthWard)));
-  }
-
-  private damageToHero(damage: number, classMultiplier: number): number {
-    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.armor].guard) * (this.caveReward?.guard ?? 1)));
-  }
-
   /** Start a new run with the chosen hero class. */
   startGame(cls: HeroClass = this.heroClass): void {
     this.restoreSurface?.();
@@ -1771,16 +1753,6 @@ export class LittleFireSim {
     this.banner("KEEP THE LITTLE FIRE ALIVE · CHOP WOOD & SEEK CAMPS", "#ffb347");
   }
 
-  /** Distance from hero to the main campfire. */
-  get heroFireDist(): number {
-    return Math.hypot(this.hero.x - this.fire.x, this.hero.y - this.fire.y);
-  }
-
-  /** Can the player stoke / light the main fire right now? */
-  get canFeedFire(): boolean {
-    return this.state === "play" && this.hero.wood > 0 && this.heroFireDist <= FIRE_FEED_RANGE;
-  }
-
   readonly soundCues: LittleFireCue[] = [];
   /** Sound's own randomness, so the soundscape never shifts the seeded gameplay. */
   private soundRand = mulberry32(0x50da);
@@ -1793,6 +1765,14 @@ export class LittleFireSim {
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    get armor() { return sim.armor; },
+    get state() { return sim.state; },
+    get nearbyNpc() { return sim.nearbyNpc; },
+    get nearbyRimNomad() { return sim.nearbyRimNomad; },
+    get nearbyEdgeEvent() { return sim.nearbyEdgeEvent; },
+    canWalkTo: (...args) => sim.canWalkTo(...args),
+    get shake() { return sim.shake; },
+    set shake(v) { sim.shake = v; },
     get cycleTick() { return sim.cycleTick; },
     set cycleTick(v) { sim.cycleTick = v; },
     get caveAttempted() { return sim.caveAttempted; },
@@ -1868,6 +1848,7 @@ export class LittleFireSim {
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly fireSystem = new FireSystem(this.ctx);
   private readonly clockSystem = new ClockSystem(this.ctx);
   private readonly woodlandSystem = new WoodlandSystem(this.ctx);
   private readonly particleSystem = new ParticleSystem(this.ctx);
@@ -1882,6 +1863,13 @@ export class LittleFireSim {
   }
 
   // ── System delegates ──
+  get hearthWard() { return this.fireSystem.hearthWard; }
+  get heroFireDist() { return this.fireSystem.heroFireDist; }
+  get canFeedFire() { return this.fireSystem.canFeedFire; }
+  get canPlaceTorch() { return this.fireSystem.canPlaceTorch; }
+  placeTorch(): boolean { return this.fireSystem.placeTorch(); }
+  feedFire(): boolean { return this.fireSystem.feedFire(); }
+  get fireLightRadius() { return this.fireSystem.fireLightRadius; }
   setPhase(p: DayPhase): void { return this.clockSystem.setPhase(p); }
   cyclePhase(): void { return this.clockSystem.cyclePhase(); }
   private pushDrop(d: WoodDrop): void { return this.woodlandSystem.pushDrop(d); }
@@ -1900,8 +1888,8 @@ export class LittleFireSim {
     particle: (p) => { sim.particles.push(p); },
     shockwave: (w) => { sim.shockwaves.push(w); },
     shake: (amount) => { if (!sim.calm) sim.shake = Math.max(sim.shake, amount); },
-    damageToHero: (damage, classMultiplier) => sim.damageToHero(damage, classMultiplier),
-    damageToFire: (damage) => sim.damageToFire(damage),
+    damageToHero: (damage, classMultiplier) => sim.fireSystem.damageToHero(damage, classMultiplier),
+    damageToFire: (damage) => sim.fireSystem.damageToFire(damage),
     knockHeroDown: (x, y) => sim.knockHeroDown(x, y),
     emit: (event) => { sim.events.push(event); },
     endRun: (reason, focus) => sim.endRun(reason, focus),
@@ -1912,7 +1900,7 @@ export class LittleFireSim {
     open: (x, y) => !sim.cave || sim.cave.world.floor.has(caveTileKey(x, y)),
     surfaceZ: (x, y, z) => sim.surfaceZ(x, y, z),
     strikeHero: (damage, shake) => sim.strikeHero(damage, shake),
-    strikeFire: (damage, shake) => sim.strikeFire(damage, shake),
+    strikeFire: (damage, shake) => sim.fireSystem.strikeFire(damage, shake),
     get enemies() { return sim.enemies; },
     sighted: (x0, y0, x1, y1) => !sim.cave || sim.caveLineIsClear(x0, y0, x1, y1),
     soundAt: (event, at) => sim.soundAt(event, at),
@@ -2201,51 +2189,6 @@ export class LittleFireSim {
     if (p) p.hopTimer = 14;
     this.cozyPenguinId = null;
     this.events.push("panel");
-    return true;
-  }
-
-  get canPlaceTorch(): boolean {
-    return (
-      this.state === "play" &&
-      this.hero.wood >= TORCH_COST &&
-      this.torches.length < MAX_TORCHES &&
-      !this.nearbyNpc &&
-      !this.nearbyRimNomad &&
-      !this.nearbyEdgeEvent &&
-      !this.canFeedFire &&
-      this.heroFireDist > 92 &&
-      this.canWalkTo(this.hero.x, this.hero.y)
-    );
-  }
-
-  /** Plant a portable Camp Torch for 2 wood (illuminates dark woods & zaps nearby night foes for 2 nights). */
-  placeTorch(): boolean {
-    if (!this.canPlaceTorch) return false;
-    const fx = clamp(this.hero.x + Math.sin(this.hero.yaw) * 10, -WORLD_R, WORLD_R);
-    const fy = clamp(this.hero.y + Math.cos(this.hero.yaw) * 10, -WORLD_R, WORLD_R);
-    const tx = this.canWalkTo(fx, fy) ? fx : this.hero.x;
-    const ty = this.canWalkTo(fx, fy) ? fy : this.hero.y;
-    const tz = this.surfaceZ(tx, ty);
-    this.hero.wood -= TORCH_COST;
-    this.torches.push({
-      id: this.nextId++,
-      x: tx,
-      y: ty,
-      z: tz,
-      nightsLeft: 2,
-      cd: 0,
-    });
-    this.addScore(45);
-    this.events.push("feed");
-    this.pops.push({
-      text: "TORCH PLACED!",
-      color: "#ffb347",
-      x: tx,
-      y: ty,
-      z: tz + 20,
-      life: 55,
-    });
-    this.particleSystem.spawnBurst(tx, ty, tz + 10, "#ffb347", 10);
     return true;
   }
 
@@ -2684,53 +2627,6 @@ export class LittleFireSim {
       this.cancel();
     }
     return true;
-  }
-
-  /** Light or feed the main fire with 1 wood. */
-  feedFire(): boolean {
-    if (this.state !== "play" || this.hero.wood <= 0 || this.heroFireDist > 64) return false;
-    this.hero.wood--;
-    const wasLit = this.fire.lit;
-    this.fire.lit = true;
-    this.fire.fuel = clamp((wasLit ? this.fire.fuel : FIRE_START - WOOD_FUEL) + WOOD_FUEL, 0, this.fire.maxFuel);
-    this.fire.level = this.fire.fuel >= 85 ? 3 : this.fire.fuel >= 45 ? 2 : 1;
-    this.fire.stoked = 25;
-    this.addScore(wasLit ? 15 : 40);
-    if (!wasLit) this.soundAt("world-fire-light", this.fire);
-    this.events.push("feed");
-    this.pops.push({
-      text: wasLit ? `+${WOOD_FUEL} FIRE` : "FIRE LIT!",
-      color: "#ffb347",
-      x: this.fire.x,
-      y: this.fire.y,
-      z: 18,
-      life: 55,
-    });
-    for (let i = 0; i < 12; i++) {
-      const a = this.rand() * Math.PI * 2;
-      const sp = 0.4 + this.rand() * 1.2;
-      this.particles.push({
-        x: this.fire.x + (this.rand() - 0.5) * 8,
-        y: this.fire.y + (this.rand() - 0.5) * 8,
-        z: 6 + this.rand() * 6,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp,
-        vz: 1.0 + this.rand() * 1.4,
-        size: 2,
-        color: i % 2 ? "#ffb347" : "#fff2a0",
-        life: 32,
-        maxLife: 32,
-        kind: "ember",
-      });
-    }
-    return true;
-  }
-
-  /** Current light radius of the main campfire (scales with fuel and hearth upgrades). */
-  get fireLightRadius(): number {
-    if (!this.fire.lit || this.fire.fuel <= 0) return 48;
-    const k = clamp(this.fire.fuel / FIRE_MAX, 0.15, 1.4);
-    return 115 + k * 185;
   }
 
   /** Ambient daylight factor: 1 at noon, 0.55 at dusk, 0.14 at deep night. */
@@ -4608,7 +4504,7 @@ export class LittleFireSim {
     }
     const hero = this.hero;
     if (this.state !== "play" || hero.hurtTimer > 0) return;
-    const taken = this.damageToHero(damage.hero, 1);
+    const taken = this.fireSystem.damageToHero(damage.hero, 1);
     hero.hp = Math.max(0, hero.hp - taken);
     hero.hurtTimer = 18;
     this.events.push("hero-hurt");
@@ -4850,7 +4746,7 @@ export class LittleFireSim {
       }
       const hit = caveAttackHits(attack, this.hero.x, this.hero.y, this.hero.z);
       if (hit) {
-        const damage = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1);
+        const damage = this.fireSystem.damageToHero(e.damage, this.heroClass === "melee" ? 0.85 : 1);
         this.hero.hp = Math.max(0, this.hero.hp - damage);
         this.hero.hurtTimer = 18;
         this.events.push("hero-hurt");
@@ -5115,7 +5011,7 @@ export class LittleFireSim {
       if (dFire <= 22 && e.attackCd === 0 && this.fire.hurtTimer === 0) {
         e.attackCd = 54;
         this.fire.hurtTimer = 18;
-        if (this.strikeFire(e.damage * (def.fireBite ?? 0.78), 3)) return;
+        if (this.fireSystem.strikeFire(e.damage * (def.fireBite ?? 0.78), 3)) return;
       }
 
       if (dHero <= 20 && e.attackCd === 0 && this.hero.hurtTimer <= 0) {
@@ -5157,7 +5053,7 @@ export class LittleFireSim {
 
   /** A foe's blow lands on the hero. True when it ends the run. */
   private strikeHero(damage: number, shake = 2.5): boolean {
-    const taken = this.damageToHero(damage, this.heroClass === "melee" ? 0.75 : 1);
+    const taken = this.fireSystem.damageToHero(damage, this.heroClass === "melee" ? 0.75 : 1);
     this.hero.hp = Math.max(0, this.hero.hp - taken);
     this.hero.hurtTimer = 14;
     this.events.push("hero-hurt");
@@ -5165,18 +5061,6 @@ export class LittleFireSim {
     this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: this.hero.z + 22, life: 40 });
     if (this.hero.hp > 0) return false;
     this.endRun("FALLEN IN THE DARK WOODS", "hero");
-    return true;
-  }
-
-  /** A blow on the fire eats its fuel. True when it puts the fire out. */
-  private strikeFire(damage: number, shake = 0): boolean {
-    const fireDamage = this.damageToFire(damage);
-    this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
-    this.events.push("hero-hurt");
-    if (!this.calm) this.shake = Math.max(this.shake, shake);
-    this.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
-    if (this.fire.fuel > 0) return false;
-    this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
     return true;
   }
 
@@ -5207,7 +5091,7 @@ export class LittleFireSim {
       if (shot.atFire && !this.cave) {
         if (Math.hypot(shot.tx - this.fire.x, shot.ty - this.fire.y) <= 24 && this.fire.hurtTimer === 0) {
           this.fire.hurtTimer = 18;
-          if (this.strikeFire(shot.damage)) return;
+          if (this.fireSystem.strikeFire(shot.damage)) return;
         }
       } else if (Math.hypot(shot.tx - this.hero.x, shot.ty - this.hero.y) <= SPIT_SPLASH && this.hero.hurtTimer <= 0) {
         if (this.strikeHero(shot.damage)) return;

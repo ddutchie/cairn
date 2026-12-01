@@ -73,4 +73,11 @@ export interface SimCtx {
   readonly torches: LittleFireSim["torches"];
   readonly relocateRimNomad: LittleFireSim["relocateRimNomad"];
   readonly masteredClasses: LittleFireSim["masteredClasses"];
+  readonly armor: LittleFireSim["armor"];
+  readonly state: LittleFireSim["state"];
+  readonly nearbyNpc: LittleFireSim["nearbyNpc"];
+  readonly nearbyRimNomad: LittleFireSim["nearbyRimNomad"];
+  readonly nearbyEdgeEvent: LittleFireSim["nearbyEdgeEvent"];
+  readonly canWalkTo: LittleFireSim["canWalkTo"];
+  shake: LittleFireSim["shake"];
 }
