@@ -1337,27 +1337,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const propR = cozy ? (fb.gpuOnly ? 820 : 540) : (fb.gpuOnly ? 500 : PROP_RADIUS);
     const propR2 = propR * propR;
 
-    for (const f of s.fences) {
-      const fdx = f.ax - cx, fdy = f.ay - cy;
+    for (const fence of s.fences) {
+      const fdx = fence.ax - cx, fdy = fence.ay - cy;
       if (fdx * fdx + fdy * fdy > propR2) continue;
-      const za = this.heightAt(f.ax, f.ay);
-      const zb = this.heightAt(f.bx, f.by);
-      const mx = (f.ax + f.bx) * 0.5, my = (f.ay + f.by) * 0.5, mz = (za + zb) * 0.5;
-      const rad = Math.hypot(f.bx - f.ax, f.by - f.ay, zb - za) * 0.5 + 10;
+      const za = this.heightAt(fence.ax, fence.ay);
+      const zb = this.heightAt(fence.bx, fence.by);
+      const mx = (fence.ax + fence.bx) * 0.5, my = (fence.ay + fence.by) * 0.5, mz = (za + zb) * 0.5;
+      const rad = Math.hypot(fence.bx - fence.ax, fence.by - fence.ay, zb - za) * 0.5 + 10;
       if (fb.sphereHidden(cam, mx, my, mz + 5, rad)) continue;
       const fade = this.foregroundFade(cam, fx, fy, fz, mx, my, mz + 9, rad * 0.7);
       if (fade === "hide") continue;
       fb.stipple = fade === "stipple";
       const r = 132, g = 92, b = 52;
       // Posts
-      fb.drawBox(cam, f.ax - 1.3, f.ay - 1.3, za, f.ax + 1.3, f.ay + 1.3, za + 8.5, r, g, b, true);
-      fb.drawBox(cam, f.bx - 1.3, f.by - 1.3, zb, f.bx + 1.3, f.by + 1.3, zb + 8.5, r, g, b, true);
+      fb.drawBox(cam, fence.ax - 1.3, fence.ay - 1.3, za, fence.ax + 1.3, fence.ay + 1.3, za + 8.5, r, g, b, true);
+      fb.drawBox(cam, fence.bx - 1.3, fence.by - 1.3, zb, fence.bx + 1.3, fence.by + 1.3, zb + 8.5, r, g, b, true);
       // Two solid horizontal rail beams (drawn as series of thick boxes so they never break into dotted lines)
       for (const h of [3.4, 6.6]) {
         for (let k = 0; k < 4; k++) {
           const u = (k + 0.5) / 4;
-          const rx = f.ax + (f.bx - f.ax) * u;
-          const ry = f.ay + (f.by - f.ay) * u;
+          const rx = fence.ax + (fence.bx - fence.ax) * u;
+          const ry = fence.ay + (fence.by - fence.ay) * u;
           const rz = za + (zb - za) * u + h;
           fb.drawBox(cam, rx - 1.6, ry - 2.6, rz - 0.8, rx + 1.6, ry + 2.6, rz + 0.8, r, g, b, true);
         }
@@ -2713,9 +2713,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   private drawHud(cam: Cam3D): void {
     const s = this.sim;
-    const f = hudFrame(s.hud, this.W, this.H);
+    const frameRect = hudFrame(s.hud, this.W, this.H);
     if (s.npcUnlock) {
-      this.drawNpcUnlock(s.npcUnlock, f.bottom);
+      this.drawNpcUnlock(s.npcUnlock, frameRect.bottom);
       return;
     }
 
@@ -2728,15 +2728,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.cozyMode) {
       const hint = s.inputMode === "pointer" ? "COZY BY THE FIRE · CLICK OR ESC TO RETURN" : "COZY BY THE FIRE · TAP TO RETURN";
       const tw = textWidth(hint);
-      const pw = Math.min(f.content.rx - f.content.lx, tw + 14);
-      const px = Math.round(f.content.cx - pw / 2);
-      const py = f.bottom.y - 16;
+      const pw = Math.min(frameRect.content.rx - frameRect.content.lx, tw + 14);
+      const px = Math.round(frameRect.content.cx - pw / 2);
+      const py = frameRect.bottom.y - 16;
       this.rect(px, py, pw, 12, INK, 0.55);
-      this.textC(hint, f.content.cx, py + 3, "#ffe8b0");
+      this.textC(hint, frameRect.content.cx, py + 3, "#ffe8b0");
       return;
     }
 
-    const lx = f.top.lx, rx = f.top.rx, ty = f.top.y;
+    const lx = frameRect.top.lx, rx = frameRect.top.rx, ty = frameRect.top.y;
 
     this.band(0, ty + 24, 0.65);
 
@@ -2785,14 +2785,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
     }
 
-    const boss = this.drawBossBar(f, ty + 39, "CINDER TITAN");
+    const boss = this.drawBossBar(frameRect, ty + 39, "CINDER TITAN");
 
     if (s.bannerTimer > 0) {
-      this.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, f.content.cx, {
+      this.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
         elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
         calm: s.calm,
-        lx: f.content.lx,
-        rx: f.content.rx,
+        lx: frameRect.content.lx,
+        rx: frameRect.content.rx,
       });
     }
 
@@ -3170,10 +3170,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   private drawCaveMap(cave: NonNullable<LittleFireSim["cave"]>): void {
     const s = this.sim;
-    const f = hudFrame(s.hud, this.W, this.H);
+    const frameRect = hudFrame(s.hud, this.W, this.H);
     this.rect(0, 0, this.W, this.H, INK, 0.92);
-    const top = f.top.y + 30, bottom = f.bottom.y - 44;
-    const left = f.content.lx + 2, right = f.content.rx - 16;
+    const top = frameRect.top.y + 30, bottom = frameRect.bottom.y - 44;
+    const left = frameRect.content.lx + 2, right = frameRect.content.rx - 16;
     const cell = 3, scale = cell / CAVE_TILE;
     const regions = cave.regions, last = regions[regions.length - 1];
     // Centre on the hero, scrolled by the drag, kept within the cave.
@@ -3189,7 +3189,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const sy = (wy: number) => Math.round(cy - (wy - centreY) * scale);
     const seenAt = (x: number, y: number) => s.caveSeen.has(caveTileKey(x, y));
 
-    this.textC(`${cave.style.name.toUpperCase()} · MAP`, (left + right) / 2, f.top.y + 14, "#c7e4ff");
+    this.textC(`${cave.style.name.toUpperCase()} · MAP`, (left + right) / 2, frameRect.top.y + 14, "#c7e4ff");
     const { floor, decks } = cave.world;
     const wet = this.caveMapWater(cave);
     this.clip(left, top, right - left, bottom - top, () => {
@@ -3343,12 +3343,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   private drawMap(): void {
     const s = this.sim;
-    const f = hudFrame(s.hud, this.W, this.H);
-    const cx = f.content.cx;
+    const frameRect = hudFrame(s.hud, this.W, this.H);
+    const cx = frameRect.content.cx;
     this.rect(0, 0, this.W, this.H, INK, 0.9);
 
-    const top = f.top.y + 28;
-    const R = Math.floor(Math.max(48, Math.min((f.content.rx - f.content.lx) / 2 - 10, (f.bottom.y - top - 44) / 2)));
+    const top = frameRect.top.y + 28;
+    const R = Math.floor(Math.max(48, Math.min((frameRect.content.rx - frameRect.content.lx) / 2 - 10, (frameRect.bottom.y - top - 44) / 2)));
     const cy = top + 12 + R;
     const scale = R / WORLD_R;
     const at = (wx: number, wy: number): [number, number] => [
@@ -3483,7 +3483,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Character sheet modal (`C` or `HERO` button): live hero stats, NPC craft stack bars, and rim boons. */
   private drawCharacterSheet(): void {
     const s = this.sim;
-    const f = hudFrame(s.hud, this.W, this.H);
+    const frameRect = hudFrame(s.hud, this.W, this.H);
     const spec = HERO_SPECS[s.heroClass];
     const layout = s.sheetLayout();
     const { x: mx, y: my, w: mw, h: mh } = layout.panel;
@@ -3498,13 +3498,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       return;
     }
 
-    this.textC(`${spec.name} · LEVEL ${s.heroLevel}`, f.content.cx, my + 33, spec.accent);
-    this.textC(`DAY ${s.day} · HP ${Math.ceil(s.hero.hp)}/${s.hero.maxHp} · PACK ${s.hero.wood}/${s.hero.maxWood}`, f.content.cx, my + 43, "#c7e4ff");
+    this.textC(`${spec.name} · LEVEL ${s.heroLevel}`, frameRect.content.cx, my + 33, spec.accent);
+    this.textC(`DAY ${s.day} · HP ${Math.ceil(s.hero.hp)}/${s.hero.maxHp} · PACK ${s.hero.wood}/${s.hero.maxWood}`, frameRect.content.cx, my + 43, "#c7e4ff");
 
     const atkDmg = s.heroAttackDamage;
     const chopDmg = s.heroChopDamage;
     const spdPct = Math.round(s.heroSpeedMult * 100);
-    this.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, f.content.cx, my + 53, "#fff2a0");
+    this.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, frameRect.content.cx, my + 53, "#fff2a0");
     this.line(mx + 6, my + 62, mx + mw - 6, my + 62, "#273356");
 
     this.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 67, "#8b98bc");
@@ -3528,17 +3528,17 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     this.line(mx + 6, y + 2, mx + mw - 6, y + 2, "#273356");
     this.text("RIM BOONS", mx + 8, y + 7, "#8b98bc");
-    this.textC(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`, f.content.cx, y + 17, "#a8f4e8");
+    this.textC(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`, frameRect.content.cx, y + 17, "#a8f4e8");
     const evLine = s.edgeEvent
       ? `ACTIVE EVENT: ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`
       : `DAYTIME RIM EVENTS CLAIMED: ${s.edgeEventsClaimed}`;
-    this.textC(PixelPainter.clip(evLine, Math.floor((mw - 12) / 4)), f.content.cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
+    this.textC(PixelPainter.clip(evLine, Math.floor((mw - 12) / 4)), frameRect.content.cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
     if (s.hearthWard > 0) {
-      this.textC(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DAMAGE`, f.content.cx, my + mh - 15, "#ffd58c");
+      this.textC(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DAMAGE`, frameRect.content.cx, my + mh - 15, "#ffd58c");
     }
     if (s.rimNomad && my + mh - (y + 39) >= 16) {
       const pedLine = `PEDDLER (${s.rimNomad.dirLabel}): ${s.rimNomad.tradedToday ? "TRADED TODAY" : `${s.rimNomad.offerLabel} ${s.rimNomad.offerCost}W`}`;
-      this.textC(PixelPainter.clip(pedLine, Math.floor((mw - 12) / 4)), f.content.cx, y + 37, s.rimNomad.accent);
+      this.textC(PixelPainter.clip(pedLine, Math.floor((mw - 12) / 4)), frameRect.content.cx, y + 37, s.rimNomad.accent);
     }
   }
 
@@ -3583,9 +3583,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   private drawTitle(): void {
     const s = this.sim;
-    const f = hudFrame(s.hud, this.W, this.H);
-    const cx = f.content.cx;
-    const top = Math.max(f.top.y + 10, 14);
+    const frameRect = hudFrame(s.hud, this.W, this.H);
+    const cx = frameRect.content.cx;
+    const top = Math.max(frameRect.top.y + 10, 14);
 
     this.band(top - 4, 42, 0.68);
     this.textC("A LITTLE FIRE", cx, top + 2, "#ffb347", 2);
@@ -3647,20 +3647,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   private drawGameOver(): void {
     const s = this.sim;
-    const f = hudFrame(s.hud, this.W, this.H);
-    const w = Math.min(168, f.content.rx - f.content.lx - 12);
+    const frameRect = hudFrame(s.hud, this.W, this.H);
+    const w = Math.min(168, frameRect.content.rx - frameRect.content.lx - 12);
     const h = 80;
-    const x = Math.round(f.content.cx - w / 2);
+    const x = Math.round(frameRect.content.cx - w / 2);
     // Bottom-docked so the death spot stays visible: panel hugs the bottom HUD.
-    const y = Math.round(f.bottom.y - h - 14);
+    const y = Math.round(frameRect.bottom.y - h - 14);
 
     this.bevelPanel({ x, y, w, h }, { bg: "#121829", border: "#ff4d6d", accentBar: "#ff4d6d", cut: 2 });
 
-    this.textC("THE FIRE FADED", f.content.cx, y + 6, "#ff4d6d");
+    this.textC("THE FIRE FADED", frameRect.content.cx, y + 6, "#ff4d6d");
     this.tickerText(x + 8, y + 15, w - 16, s.bannerText, "#ffb347", s.t, { center: true, calm: s.calm, loop: true });
-    this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, f.content.cx, y + 24, "#c7e4ff");
-    this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, f.content.cx, y + 33, "#8dff9a");
-    this.textC(`SCORE ${s.score} · BEST ${s.best}`, f.content.cx, y + 42, "#fff2a0");
+    this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, frameRect.content.cx, y + 24, "#c7e4ff");
+    this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, frameRect.content.cx, y + 33, "#8dff9a");
+    this.textC(`SCORE ${s.score} · BEST ${s.best}`, frameRect.content.cx, y + 42, "#fff2a0");
 
     this.bevelButton(
       s.retryButtonRect(),
