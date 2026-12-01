@@ -270,10 +270,11 @@ const makeLf = () => {
       let chest = false;
       cave.sim.step = () => {
         step();
-        // The fixture picks a reward on the next tick, so draw the open chest now.
+        // The fixture picks a reward on the next tick, so play the chest opening
+        // now (it eases in over 28 ticks), drawing every third tick.
         if (cave.sim.caveChestOpen && !chest) {
           chest = true;
-          for (let i = 0; i < 10; i++) drawScreen("chest", cave.ren);
+          for (let i = 0; i < 30; i++) { step(); if (i % 3 === 0) drawScreen("chest", cave.ren); }
         }
         if (n <= 900) cave.sim.hero.hp = cave.sim.hero.maxHp;
         // HP stays pinned for the first 900 steps, so the cavern is seen; then the fixture plays out undrawn.
