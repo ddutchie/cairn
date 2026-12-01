@@ -12,6 +12,7 @@ import React, { useMemo, useState, useEffect } from "react";
 import ReactMarkdown, { type ExtraProps } from "react-markdown";
 import { urlTransform } from "@/lib/utils";
 import "katex/dist/katex.min.css";
+import { resolveWikilinkRef } from "@/lib/wikilink-parser";
 import { renderCodeFence } from "./markdown-code-fence";
 import { agentClient } from "../../lib/ipc/agent";
 import { hasElectron } from "../../lib/ipc/client";
@@ -51,12 +52,13 @@ function PreviewWikilink({ title }: { title: string }) {
   const { notes, activeProjectId, activeWorkspaceId, setActiveProject, setView } = useCairnStore(useShallow((s) => ({
     notes: s.notes, activeProjectId: s.activeProjectId, activeWorkspaceId: s.activeWorkspaceId, setActiveProject: s.setActiveProject, setView: s.setView,
   })));
-  const wanted = title.toLowerCase();
   // Prefer a note in this workspace; a link to a note elsewhere still resolves.
-  const matches = notes.filter((n) => n.title.toLowerCase() === wanted);
-  const target = matches.find((n) => n.workspaceId === activeWorkspaceId) ?? matches[0];
+  const { hit: target, target: linked, label } = resolveWikilinkRef(title, (name) => {
+    const matches = notes.filter((n) => n.title.toLowerCase() === name.toLowerCase());
+    return matches.find((n) => n.workspaceId === activeWorkspaceId) ?? matches[0];
+  });
   return (
-    <Tooltip content={target ? `Open: ${title}` : `Note not found: ${title}`}>
+    <Tooltip content={target ? `Open: ${linked}` : `Note not found: ${linked}`}>
       <button
         type="button"
         onClick={() => {
@@ -71,7 +73,7 @@ function PreviewWikilink({ title }: { title: string }) {
             : "text-[var(--text-tertiary)] bg-[var(--surface-2)] cursor-default opacity-60",
         )}
       >
-        {target ? title : `${title} ↗`}
+        {target ? label : `${label} ↗`}
       </button>
     </Tooltip>
   );

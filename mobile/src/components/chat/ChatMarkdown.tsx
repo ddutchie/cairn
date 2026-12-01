@@ -7,7 +7,7 @@ import { findNoteIdByTitle, findCardIdByTitle, liveNoteTitleById, liveCardTitleB
 import { preprocessCairnMarkdown, noteTitleFromUrl, cardIdFromUrl, type WikilinkResolver } from "@cairn/shared/notes/markdown";
 import { SyncedImage } from "@/components/SyncedImage";
 import {
-  calloutsToAlerts, colorLiteralsToLinks, escapeRegExp, escapeSpoilers, findColorLiterals,
+  calloutsToAlerts, adaptMathAndDetails, colorLiteralsToLinks, escapeRegExp, escapeSpoilers, findColorLiterals,
   inlineEmbedsToText, markDeadWikilinks, splitSegments, COLOR_SCHEME,
 } from "@/chat/native-markdown";
 
@@ -96,7 +96,7 @@ export function ChatMarkdown({ content, fontFamily, fontWeight, lineHeight }: { 
       if (!hit) dead.add(ref);
       return hit;
     };
-    let src = preprocessCairnMarkdown(calloutsToAlerts(content), resolve, { imageEmbeds: true });
+    let src = preprocessCairnMarkdown(adaptMathAndDetails(calloutsToAlerts(content)), resolve, { imageEmbeds: true });
     src = markDeadWikilinks(colorLiteralsToLinks(escapeSpoilers(src)), dead);
     return { segments: splitSegments(src), colors: findColorLiterals(content) };
   }, [content]);

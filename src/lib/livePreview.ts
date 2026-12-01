@@ -467,10 +467,14 @@ function scanInlinePatterns(
     const start = from + m.index;
     const end = start + m[0].length;
     if (blockWidgetLines.has(doc.lineAt(start).number)) continue;
-    const innerFrom = start + 2;
+    const isActive = active.has(doc.lineAt(start).number);
+    // `[[Title|shown]]` shows only the alias until the line is being edited.
+    const pipe = m[1].indexOf("|");
+    const aliased = !isActive && pipe > 0 && m[1].slice(pipe + 1).trim().length > 0;
+    const innerFrom = start + 2 + (aliased ? pipe + 1 : 0);
     const innerTo = end - 2;
     otherDecos.push(wikilinkMark.range(innerFrom, innerTo));
-    if (!active.has(doc.lineAt(start).number)) {
+    if (!isActive) {
       replaceDecos.push(hideMark.range(start, innerFrom)); // leading "[["
       replaceDecos.push(hideMark.range(innerTo, end)); // trailing "]]"
     }

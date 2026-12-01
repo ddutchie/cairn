@@ -31,7 +31,7 @@
 import type Database from "better-sqlite3";
 import { stripMarkdown } from "../host-shared/text-utils";
 import { changeFeedHead } from "./change-feed-queries";
-import { parseWikilinks } from "../../shared/notes/wikilinks";
+import { parseWikilinks, splitWikilink } from "../../shared/notes/wikilinks";
 import { indexNotePeople } from "./people-indexing";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -51,7 +51,11 @@ const STOP = new Set([
 
 /** Extract [[Title]] wikilink targets from markdown content (lowercased). */
 function extractWikilinkTitles(content: string): string[] {
-  return parseWikilinks(content).map((l) => l.title.toLowerCase());
+  return parseWikilinks(content).flatMap((l) => {
+    const full = l.title.toLowerCase();
+    const target = splitWikilink(full).target;
+    return target === full ? [full] : [full, target];
+  });
 }
 
 /** Tokenise text into lowercase words, filter stop-words, min length 5. */

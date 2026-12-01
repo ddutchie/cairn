@@ -127,7 +127,7 @@ export function rewriteInboundWikilinks(
   // followed by ]], |, or # so we never rewrite a title that is a PREFIX of
   // another note's title. Metacharacters in each target are escaped.
   const escaped = targets.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const re = new RegExp(`\\[\\[(?:${escaped.join("|")})(?=[\\]|#])`, "g");
+  const re = new RegExp(`\\[\\[(?:${escaped.join("|")})(?=[\\]|#]|\\\\\\|)`, "g");
 
   const updated: ReturnType<typeof toNote>[] = [];
   for (const row of candidates) {

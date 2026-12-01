@@ -5,6 +5,7 @@ import type { Plugin as RemarkPlugin } from "unified";
 import type { Root as MdastRoot, Blockquote, Paragraph, Text as MdastText } from "mdast";
 import type { InlineMath } from "mdast-util-math";
 import { visit as mdastVisit } from "unist-util-visit";
+import { toString as mdastToString } from "mdast-util-to-string";
 import type { Plugin, PluggableList } from "unified";
 import type { Root, Element, Text, ElementContent, Parent } from "hast";
 import { visit, SKIP } from "unist-util-visit";
@@ -30,23 +31,35 @@ export const remarkCallout: RemarkPlugin<[], MdastRoot> = () => (tree) => {
     const match = firstValue.match(CALLOUT_RE);
     if (!match) return;
 
-    const [, rawType, modifier, restOfFirstLine] = match;
+    const [, rawType, modifier] = match;
     const calloutType = rawType.trim().toLowerCase();
     const collapsible = modifier === "+" || modifier === "-";
     const defaultOpen = modifier !== "-";
 
-    // `restOfFirstLine` is `[\s\S]*` — i.e. everything after `[!type]modifier`,
-    // which may span multiple lines (e.g. `[!note]\nbody`). The title is only
-    // the first line after the directive; anything after the first `\n` is body
-    // content. When there's no `\n` (e.g. `> [!important]` alone, or
-    // `> [!important] Title` with body on subsequent blockquote lines), the
-    // entire `restOfFirstLine` is the title and there is no inline body — so
-    // the first text node must be emptied to prevent the directive `[!type]`
-    // from leaking into the rendered body.
-    const newlineIdx = restOfFirstLine.indexOf("\n");
-    const title = (newlineIdx === -1 ? restOfFirstLine : restOfFirstLine.slice(0, newlineIdx)).trim();
-    const afterDirective = newlineIdx === -1 ? "" : restOfFirstLine.slice(newlineIdx + 1);
-    (firstChild as MdastText).value = afterDirective;
+    // The title is everything on the directive's line, which can span several
+    // inline nodes (`**bold**`, `code`, links). The body starts at the first
+    // line break: a `break` node (remark-breaks) or a newline inside a text node.
+    (firstChild as MdastText).value = match[3];
+    const inline = (firstPara as Paragraph).children;
+    const titleNodes: Paragraph["children"] = [];
+    let body: Paragraph["children"] = [];
+    for (let i = 0; i < inline.length; i++) {
+      const child = inline[i];
+      if (child.type === "break") {
+        body = inline.slice(i + 1);
+        break;
+      }
+      const newline = child.type === "text" ? child.value.indexOf("\n") : -1;
+      if (child.type === "text" && newline !== -1) {
+        titleNodes.push({ type: "text", value: child.value.slice(0, newline) });
+        body = [{ type: "text", value: child.value.slice(newline + 1) }, ...inline.slice(i + 1)];
+        break;
+      }
+      titleNodes.push(child);
+    }
+    const title = mdastToString(titleNodes).trim();
+    if (body.length) (firstPara as Paragraph).children = body;
+    else node.children.shift();
 
     // Tag the blockquote node with hast properties so remark-rehype renders it
     // as <callout data-type="note" data-title="..." ...> which ReactMarkdown
@@ -128,7 +141,9 @@ export const remarkWikilinks: RemarkPlugin<[], MdastRoot> = () => (tree) => {
     while ((m = re.exec(text)) !== null) {
       const title = m[1].trim();
       if (lastIndex < m.index) {
-        newNodes.push({ type: "text", value: text.slice(lastIndex, m.index) });
+        // `![[Note]]` (not an image) links to the note: drop the "!".
+        const bang = text[m.index - 1] === "!" ? 1 : 0;
+        newNodes.push({ type: "text", value: text.slice(lastIndex, m.index - bang) });
       }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       newNodes.push({ type: "text", value: "", data: { hName: "wikilink", hProperties: { "data-title": title } } } as any);
@@ -310,6 +325,10 @@ function hastPropName(k: string): string {
 
 // ── Rehype plugins: math tagging + ==highlight== marks ───────────────────────
 
+/** `==text==`, with no space just inside the markers (`a == b` is not one). */
+const HIGHLIGHT_SPLIT_RE = /(==(?!\s)(?:.*?[^\s=])==)/g;
+const HIGHLIGHT_PART_RE = /^==(?!\s)(?:.*[^\s=])==$/;
+
 /**
  * Cheap source-level probes so the LaTeX/highlight passes can skip their
  * full-tree traversals when the document can't possibly contain the relevant
@@ -356,6 +375,12 @@ export function makeLatexPlugins(content?: string) {
     if (!mayHaveMath && !mayHaveHighlight) return;
     let i = 0;
     visit(tree, (node, index, parent) => {
+      // `==` is an operator in code, not a highlight.
+      if (node.type === "element" && ((node as Element).tagName === "code" || (node as Element).tagName === "pre")) {
+        const cls = ((node as Element).properties?.className as string[] | undefined) ?? [];
+        if (!cls.includes("katex-display")) return SKIP;
+      }
+
       // ── Job 1: rename katex-display spans to <mathblock> ──────────────────
       if (mayHaveMath && node.type === "element") {
         const cls = ((node as Element).properties?.className as string[] | undefined) ?? [];
@@ -379,11 +404,11 @@ export function makeLatexPlugins(content?: string) {
         index !== undefined
       ) {
         const text = (node as Text).value;
-        const parts = text.split(/(==.+?==)/g);
+        const parts = text.split(HIGHLIGHT_SPLIT_RE);
         if (parts.length > 1) {
           const nodes: ElementContent[] = parts
             .map((part): ElementContent | null => {
-              if (part.startsWith("==") && part.endsWith("==") && part.length > 4) {
+              if (HIGHLIGHT_PART_RE.test(part)) {
                 const mark: Element = {
                   type: "element",
                   tagName: "mark",
@@ -428,7 +453,8 @@ interface RemarkBuildOpts {
 /** Assemble the remark plugin list for a note renderer, omitting remark-math
  *  when the source has no `$`. */
 export function buildNoteRemarkPlugins(content: string, opts: RemarkBuildOpts = {}): PluggableList {
-  const plugins: PluggableList = [remarkGfm, remarkBreaks];
+  // singleTilde:false — only `~~text~~` strikes through, so "H~2~O" stays put.
+  const plugins: PluggableList = [[remarkGfm, { singleTilde: false }], remarkBreaks];
   if (contentHasMath(content)) {
     // remarkMath must precede remarkPromoteDisplayMath (which reshapes math nodes).
     // singleDollarTextMath:false — require $$…$$ for math so ordinary currency

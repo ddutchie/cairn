@@ -7,7 +7,7 @@ import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "@/lib/utils";
 import { sortTagsByUsage } from "@/lib/tag-utils";
-import { parseWikilinks } from "@/lib/wikilink-parser";
+import { parseWikilinks, resolveWikilinkRef } from "@/lib/wikilink-parser";
 import { revealNote } from "@/lib/events";
 import { SpawnAgentModal } from "@/components/agent/SpawnAgentModal";
 import { NoteMarkdownPreview } from "@/components/notes/NoteMarkdownPreview";
@@ -85,12 +85,15 @@ export function CardDetailBody({
     const seen = new Set<string>();
     const out: typeof notes = [];
     for (const wl of parseWikilinks(card.description)) {
-      const lower = wl.title.toLowerCase();
-      const target =
-        projectNotes.find((n) => !n.archivedAt && n.title.toLowerCase() === lower) ??
-        // Same workspace only — linkNoteToCard doesn't validate workspace IDs,
-        // so a same-title note from another workspace must never surface here.
-        notes.find((n) => n.workspaceId === card.workspaceId && !n.archivedAt && n.title.toLowerCase() === lower);
+      const { hit: target } = resolveWikilinkRef(wl.title, (title) => {
+        const lower = title.toLowerCase();
+        return (
+          projectNotes.find((n) => !n.archivedAt && n.title.toLowerCase() === lower) ??
+          // Same workspace only — linkNoteToCard doesn't validate workspace IDs,
+          // so a same-title note from another workspace must never surface here.
+          notes.find((n) => n.workspaceId === card.workspaceId && !n.archivedAt && n.title.toLowerCase() === lower)
+        );
+      });
       if (!target || seen.has(target.id)) continue;
       if (card.linkedNoteIds.includes(target.id)) continue;
       seen.add(target.id);

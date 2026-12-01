@@ -17,6 +17,7 @@
  */
 
 import { WIKILINK_RE, parseCalloutHeader } from "./markdown";
+import { splitWikilink } from "./wikilinks";
 
 /**
  * Run a transform over the NON-CODE regions of markdown only, leaving fenced
@@ -69,7 +70,7 @@ export function escapeHtml(s: string): string {
  */
 export function wikilinksToChips(text: string): string {
   return text.replace(WIKILINK_RE, (_all, title: string) =>
-    `<span class="wikilink-chip">${escapeHtml(title.trim())}</span>`);
+    `<span class="wikilink-chip">${escapeHtml(splitWikilink(title).label)}</span>`);
 }
 
 /**
@@ -88,7 +89,7 @@ export function escapeAndChipWikilinks(text: string): string {
   WIKILINK_RE.lastIndex = 0;
   for (let m = WIKILINK_RE.exec(text); m; m = WIKILINK_RE.exec(text)) {
     out += escapeHtml(text.slice(last, m.index)); // ordinary text: escaped once
-    out += `<span class="wikilink-chip">${escapeHtml(m[1].trim())}</span>`; // title: escaped once
+    out += `<span class="wikilink-chip">${escapeHtml(splitWikilink(m[1]).label)}</span>`; // title: escaped once
     last = m.index + m[0].length;
   }
   out += escapeHtml(text.slice(last));

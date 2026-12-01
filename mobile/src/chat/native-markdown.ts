@@ -4,6 +4,8 @@
  * markdown-it pipeline. All of them leave fenced code and inline code untouched.
  */
 
+import { flattenDetails } from "@cairn/shared/notes/markdown";
+
 export type GithubAlert = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION";
 
 /** Obsidian callout type → the closest GitHub alert, which the native renderer draws. */
@@ -69,6 +71,19 @@ export function calloutsToAlerts(src: string): string {
     const quote = prefix.trimEnd() === ">" ? prefix : `${prefix.trimEnd()} `;
     return title ? `${quote}[!${alert}]\n${quote.trimEnd()} **${title}**\n${quote.trimEnd()}` : `${quote}[!${alert}]`;
   });
+}
+
+/**
+ * The native renderer reads `$x$` as math; notes and desktop chat only use `$$`.
+ * Escape lone dollars outside code, and flatten `<details>`, which it can't draw.
+ */
+export function adaptMathAndDetails(src: string): string {
+  return mapOutsideFences(src, (line) =>
+    line
+      .split(/(`+[^`]*`+)/)
+      .map((part, i) => (i % 2 ? part : flattenDetails(part).replace(/(?<![$\\])\$(?!\$)/g, "\\$")))
+      .join(""),
+  );
 }
 
 /**

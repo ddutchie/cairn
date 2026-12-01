@@ -43,8 +43,37 @@ export function parseWikilinks(content: string): WikilinkMatch[] {
   return results;
 }
 
+/**
+ * Split the inside of `[[Title|shown text]]` into the title it links to and the
+ * text to show. `\|` is accepted too, for links written inside tables.
+ */
+export function splitWikilink(inner: string): { target: string; label: string } {
+  const full = inner.trim();
+  const m = /^(.+?)\\?\|(.*)$/.exec(full);
+  const target = m?.[1].trim();
+  if (!m || !target) return { target: full, label: full };
+  return { target, label: m[2].trim() || target };
+}
+
+/**
+ * Resolve a wikilink with the caller's title lookup. The whole text is tried
+ * first, so a title that itself contains "|" keeps working.
+ */
+export function resolveWikilinkRef<T>(
+  inner: string,
+  find: (title: string) => T | null | undefined,
+): { hit: T | undefined; target: string; label: string } {
+  const full = inner.trim();
+  const whole = find(full);
+  if (whole != null) return { hit: whole, target: full, label: full };
+  const { target, label } = splitWikilink(full);
+  return { hit: (target === full ? undefined : find(target)) ?? undefined, target, label };
+}
+
 /** True when `content` contains a wikilink to `title` (case-insensitive). */
 export function linksToTitle(content: string, title: string): boolean {
-  const target = title.toLowerCase();
-  return parseWikilinks(content).some((l) => l.title.toLowerCase() === target);
+  const wanted = title.toLowerCase();
+  return parseWikilinks(content).some(
+    (l) => l.title.toLowerCase() === wanted || splitWikilink(l.title).target.toLowerCase() === wanted,
+  );
 }

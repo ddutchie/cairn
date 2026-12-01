@@ -3,7 +3,7 @@
 import React, { useMemo } from "react";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
-import { parseWikilinks } from "@/lib/wikilink-parser";
+import { parseWikilinks, resolveWikilinkRef } from "@/lib/wikilink-parser";
 import { revealNote, revealCard } from "@/lib/events";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -61,11 +61,17 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
       if (m.index > cursor) {
         out.push({ kind: "text", text: content.slice(cursor, m.index), key: `t${i}` });
       }
-      const note = findNote(m.title);
-      const card = note ? undefined : findCard(m.title);
+      const { hit, label } = resolveWikilinkRef(m.title, (t) => {
+        const note = findNote(t);
+        if (note) return { note, card: undefined };
+        const card = findCard(t);
+        return card ? { note: undefined, card } : undefined;
+      });
+      const note = hit?.note;
+      const card = hit?.card;
       out.push({
         kind: "link",
-        title: m.title,
+        title: label,
         noteId: note?.id ?? null,
         cardId: card?.id ?? null,
         key: `l${i}`,

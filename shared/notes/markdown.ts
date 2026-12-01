@@ -19,7 +19,7 @@
  * back to encoding the title into a `cairn://note/` URL, resolved on tap.
  */
 
-import { WIKILINK_RE } from "./wikilinks";
+import { WIKILINK_RE, resolveWikilinkRef, splitWikilink } from "./wikilinks";
 export { WIKILINK_RE };
 
 /** Matches an Obsidian embed `![[target]]` — group 1 is the target. Same
@@ -72,6 +72,11 @@ export function parseCalloutHeader(firstLine: string): CalloutMeta | null {
   return { type: m[1].trim().toLowerCase(), title: m[2]?.trim() || undefined };
 }
 
+/** For renderers without `<details>`: the summary becomes a bold line, the body stays. */
+export function flattenDetails(text: string): string {
+  return text.replace(/<\/?details[^>]*>/gi, "").replace(/<\/?summary>/gi, "**");
+}
+
 /**
  * Rewrite Cairn syntax to standard markdown for the mobile renderer.
  * Embeds are handled BEFORE wikilinks (the `!` prefix must win).
@@ -107,14 +112,15 @@ export function preprocessCairnMarkdown(
 
   // [[Title]] -> [label](cairn://note|task/<id or encoded title>)
   out = out.replace(WIKILINK_RE, (_all, title: string) => {
-    const t = title.trim();
-    const target = resolve?.(t) ?? null;
-    if (target) {
-      const scheme = target.kind === "card" ? CAIRN_CARD_SCHEME : CAIRN_NOTE_SCHEME;
-      const label = target.title ?? t;
-      return `[${label}](${scheme}${encodeURIComponent(target.id)})`;
+    const ref = resolve ? resolveWikilinkRef(title, resolve) : { hit: undefined, ...splitWikilink(title) };
+    const { hit } = ref;
+    if (hit) {
+      const scheme = hit.kind === "card" ? CAIRN_CARD_SCHEME : CAIRN_NOTE_SCHEME;
+      // An alias wins over the canonical title.
+      const label = ref.label !== ref.target ? ref.label : hit.title ?? ref.label;
+      return `[${label}](${scheme}${encodeURIComponent(hit.id)})`;
     }
-    return `[${t}](${CAIRN_NOTE_SCHEME}${encodeURIComponent(t)})`;
+    return `[${ref.label}](${CAIRN_NOTE_SCHEME}${encodeURIComponent(ref.target)})`;
   });
 
   return out;

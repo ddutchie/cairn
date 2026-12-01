@@ -4,7 +4,7 @@
  * CSS-in-JS imports.
  */
 
-import { parseWikilinks } from "../../lib/wikilink-parser";
+import { parseWikilinks, resolveWikilinkRef } from "../../lib/wikilink-parser";
 
 // ── Slug + heading extraction (shared with mobile) ────────────────────────────
 
@@ -92,11 +92,12 @@ export function extractWikiLinks(
   const titleIndex = new Map(notes.map((n) => [n.title.toLowerCase().trim(), n.id]));
   const seen = new Set<string>();
   const links: WikiLink[] = [];
-  for (const { title } of parseWikilinks(markdown)) {
-    const key = title.toLowerCase();
+  for (const link of parseWikilinks(markdown)) {
+    const { hit, target } = resolveWikilinkRef(link.title, (t) => titleIndex.get(t.toLowerCase()));
+    const key = target.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    links.push({ title, noteId: titleIndex.get(key) ?? null });
+    links.push({ title: target, noteId: hit ?? null });
   }
   return links;
 }

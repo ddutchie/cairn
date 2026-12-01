@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useMemo } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkBreaks from "remark-breaks";
-import rehypeRaw from "rehype-raw";
-import { rehypeEscapeUnknownTags } from "@/lib/markdown/pipeline";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import "katex/dist/katex.min.css";
+import { buildNoteRehypePlugins, buildNoteRemarkPlugins, makeLatexPlugins } from "@/lib/markdown/pipeline";
+import { Callout } from "@/components/notes/Callout";
+import { MathBlock } from "@/components/notes/MathBlock";
 import { renderCodeFence } from "@/components/notes/markdown-code-fence";
 import { renderCellWithCheckboxes } from "@/components/notes/note-markdown-components";
 import { useCairnStore } from "@/store";
@@ -13,7 +13,7 @@ import { useShallow } from "zustand/react/shallow";
 import { revealNote, revealCard } from "@/lib/events";
 import { isView } from "@/lib/views";
 import { splitMarkdownBlocks } from "@/lib/markdown/split-blocks";
-import { parseWikilinks } from "@/lib/wikilink-parser";
+import { parseWikilinks, resolveWikilinkRef } from "@/lib/wikilink-parser";
 import type { Note, TaskCard } from "@/types";
 
 /**
@@ -40,18 +40,19 @@ function preprocessMarkdown(
   const sortedWikilinks = [...wikilinks].sort((a, b) => b.index - a.index);
 
   for (const wl of sortedWikilinks) {
-    const title = wl.title;
-    const note = notes.find((n) => n.title.toLowerCase() === title.toLowerCase() && !n.archivedAt);
-    if (note) {
-      const link = `[${note.title}](cairn://note/${note.id})`;
-      processed = processed.slice(0, wl.index) + link + processed.slice(wl.end);
-      continue;
-    }
-    const card = cards.find((c) => c.title.toLowerCase() === title.toLowerCase() && !c.archivedAt);
-    if (card) {
-      const link = `[${card.title}](cairn://task/${card.id})`;
-      processed = processed.slice(0, wl.index) + link + processed.slice(wl.end);
-    }
+    const { hit, label } = resolveWikilinkRef(wl.title, (title) => {
+      const wanted = title.toLowerCase();
+      const note = notes.find((n) => n.title.toLowerCase() === wanted && !n.archivedAt);
+      if (note) return { href: `cairn://note/${note.id}`, title: note.title };
+      const card = cards.find((c) => c.title.toLowerCase() === wanted && !c.archivedAt);
+      return card ? { href: `cairn://task/${card.id}`, title: card.title } : undefined;
+    });
+    if (!hit) continue;
+    // An alias wins over the linked item's own title.
+    const text = label !== wl.title ? label : hit.title;
+    // `![[Note]]` would otherwise turn into an image of the link.
+    const from = processed[wl.index - 1] === "!" ? wl.index - 1 : wl.index;
+    processed = processed.slice(0, from) + `[${text}](${hit.href})` + processed.slice(wl.end);
   }
 
   // 2. Replace backticked file paths
@@ -154,12 +155,34 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
     ? `text-[${bubbleFg}] border-[color-mix(in_srgb,var(--chat-user-fg,var(--accent-fg))_40%,transparent)]`
     : "text-[var(--text-secondary)] border-[var(--border)]";
 
+  // The same syntax as notes: callouts, $$ math, ==highlight==, image embeds.
+  const latex = makeLatexPlugins(preprocessed);
+
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm, remarkBreaks]}
-      rehypePlugins={[rehypeRaw, rehypeEscapeUnknownTags]}
-      urlTransform={(url) => url.startsWith("cairn://") ? url : defaultUrlTransform(url)}
-      components={{
+      remarkPlugins={buildNoteRemarkPlugins(preprocessed)}
+      rehypePlugins={buildNoteRehypePlugins(preprocessed, { latex })}
+      urlTransform={(url) => url.startsWith("cairn://") || url.startsWith("asset://") ? url : defaultUrlTransform(url)}
+      components={({
+        callout: (props: Record<string, unknown> & { children?: React.ReactNode }) => (
+          <Callout
+            type={String(props["data-callout-type"] ?? "note")}
+            title={String(props["data-title"] ?? "") || undefined}
+            collapsible={props["data-collapsible"] === "true"}
+            defaultOpen={props["data-default-open"] !== "false"}
+          >
+            {props.children}
+          </Callout>
+        ),
+        mathblock: (props: Record<string, unknown> & { children?: React.ReactNode }) => (
+          <MathBlock renderedChildren={props.children} latex={String(props["data-latex"] ?? "")} />
+        ),
+        mark: ({ children }: { children?: React.ReactNode }) => (
+          <mark className="rounded px-0.5 bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-[var(--text-primary)]">{children}</mark>
+        ),
+        details: ({ children, open }: React.DetailsHTMLAttributes<HTMLElement>) => (
+          <details open={open} className="md-details">{children}</details>
+        ),
         p: ({ children }) => <p className="mb-1.5 last:mb-0 leading-relaxed break-words">{children}</p>,
         strong: ({ children }) => <strong className={`font-semibold ${strongColor}`}>{children}</strong>,
         em: ({ children }) => <em className="italic opacity-80">{children}</em>,
@@ -280,7 +303,7 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
             {renderCellWithCheckboxes(children)}
           </td>
         ),
-      }}
+      } as Components)}
     >
       {preprocessed}
     </ReactMarkdown>

@@ -1,4 +1,4 @@
-import { parseWikilinks } from "./wikilink-parser";
+import { parseWikilinks, resolveWikilinkRef } from "./wikilink-parser";
 import type { Note, TaskCard, BoardColumn } from "@/types";
 import { agentClient } from "./ipc/agent";
 import { hasElectron } from "./ipc/client";
@@ -31,7 +31,10 @@ export async function resolvePromptContext(
     if (term) backtickMatches.push(term);
   }
 
-  const uniqueWikilinks = Array.from(new Set(wikilinks.map((wl) => wl.title)));
+  const known = new Set([...notes, ...cards].map((item) => item.title.toLowerCase()));
+  const uniqueWikilinks = Array.from(new Set(wikilinks.map(
+    (wl) => resolveWikilinkRef(wl.title, (t) => (known.has(t.toLowerCase()) ? t : undefined)).target,
+  )));
   const uniqueBackticks = Array.from(new Set(backtickMatches));
 
   const attachedContext: string[] = [];

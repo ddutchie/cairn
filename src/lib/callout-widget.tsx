@@ -37,7 +37,9 @@ export function parseCalloutSource(raw: string): CalloutData | null {
   const directive = parseCalloutDirective(stripped[0] ?? "");
   if (!directive) return null;
   const body = stripped.slice(1).join("\n").trim();
-  return { ...directive, body };
+  // The header shows plain text, as in Read mode.
+  const title = directive.title.replace(/(\*\*|==|~~|\*|`)(.+?)\1/g, "$2");
+  return { ...directive, title, body };
 }
 
 export class CalloutWidget extends BlockPreviewWidget {

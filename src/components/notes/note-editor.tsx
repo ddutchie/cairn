@@ -13,6 +13,7 @@ import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn, formatRelative, plural, urlTransform } from "@/lib/utils";
 import { NoteExportMenu } from "./note-export-menu";
+import { NoteInsertMenu } from "./note-insert-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import type { Note } from "@/types";
@@ -706,6 +707,7 @@ function NoteEditorLoaded({ note, onBack }: NoteEditorProps) {
                 Read
               </button>
             </div>
+            {mode === "edit" && <NoteInsertMenu getView={() => editorRef.current?.getView() ?? null} />}
             {/* Live Preview toggle — only meaningful while editing. On = inline
                 widgets + marker hiding; off = raw Markdown. */}
             {mode === "edit" && (

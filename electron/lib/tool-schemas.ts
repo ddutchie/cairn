@@ -12,6 +12,7 @@
  */
 
 import * as z from "zod";
+import { NOTE_FORMATTING_GUIDE } from "../../shared/notes/formatting-guide";
 import { PROJECT_LINK_KINDS } from "../../shared/projects/links";
 
 import { isCairnReadTool } from "../../shared/agent/tool-names";
@@ -97,7 +98,7 @@ export const TOOL_SCHEMAS = {
     schema: z.object({
       projectId:  sId,
       title:      sStr,
-      content:    sStrOpt.describe("Markdown"),
+      content:    sStrOpt.describe(NOTE_FORMATTING_GUIDE),
       templateId: sIdOpt,
       folder:     sStrOpt.describe("Subfolder path; empty = project root"),
       tagNames:   sTagNames,
