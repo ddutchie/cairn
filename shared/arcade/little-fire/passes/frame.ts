@@ -45,4 +45,16 @@ export interface FrameCtx {
   readonly pitLit: Renderer["pitLit"];
   readonly logMesh: Renderer["logMesh"];
   readonly heightAt: Renderer["heightAt"];
+  readonly propRadius: Renderer["propRadius"];
+  readonly foregroundFade: Renderer["foregroundFade"];
+  readonly tentMesh: Renderer["tentMesh"];
+  readonly pitUnlit: Renderer["pitUnlit"];
+  readonly runStartT: Renderer["runStartT"];
+  pitPieces: Renderer["pitPieces"];
+  torchPieces: Renderer["torchPieces"];
+  readonly torchMesh: Renderer["torchMesh"];
+  readonly liveTorch: Renderer["liveTorch"];
+  readonly torchBorn: Renderer["torchBorn"];
+  readonly torchAt: Renderer["torchAt"];
+  crumbles: Renderer["crumbles"];
 }
