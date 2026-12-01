@@ -347,6 +347,8 @@ export interface AgentSessionMessage {
     label: string;
     args?: string;
     output?: string;
+    /** A failed call's result text; `output` is unset then. */
+    error?: string;
     ok: boolean;
     running: false;
   }> | null;

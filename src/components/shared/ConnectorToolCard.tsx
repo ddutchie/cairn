@@ -25,6 +25,8 @@ export interface ConnectorToolCall {
   tool: string;
   args?: Record<string, unknown>;
   output?: string;
+  /** A failed call's result text, shown when there is no output. */
+  error?: string;
   /** false renders the failed state; undefined/true renders success. */
   ok?: boolean;
   externalRef?: { url: string; title?: string; snippet?: string };
@@ -39,6 +41,7 @@ export function ConnectorToolCard({ toolCall, connector, testId = "connector-mes
   const output = prettyToolOutput(redactToolOutput(toolCall.output));
   const args = toolCall.args ? JSON.stringify(redactTranscriptValue(toolCall.args), null, 2).slice(0, MAX_DETAIL_LENGTH) : undefined;
   const toolLabel = prettifyToolLabel(toolCall.tool, { prettifyBare: true });
+  const error = !output && toolCall.ok === false ? prettyToolOutput(redactToolOutput(toolCall.error)) : undefined;
   const refs = collectExternalRefs(toolCall.externalRef, extractExternalRefs(output, 20));
   const transport = connector.kind === "mcp" ? "MCP" : "HTTP service";
   const ok = toolCall.ok !== false;
@@ -56,6 +59,7 @@ export function ConnectorToolCard({ toolCall, connector, testId = "connector-mes
     >
       {args && <ToolPayload label="Arguments" value={args} />}
       {output && <ToolPayload label="Result" value={output} />}
+      {error && <ToolPayload label="Error" value={error} />}
       {refs.length > 0 && <ExternalRefs toolName={toolCall.tool} refs={refs} />}
     </ToolCard>
   );

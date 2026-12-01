@@ -20,7 +20,7 @@ import { runtimeClient } from "@/lib/ipc/runtime";
 import { sessionClient } from "@/lib/ipc/session";
 import { hasElectron } from "@/lib/ipc/client";
 import type { PendingQuestion } from "@/lib/conversation/message";
-import { unwrapSessionPayload } from "@/lib/conversation/session";
+import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn, id } from "@/lib/utils";
@@ -223,7 +223,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
       onToolCall: (call) => addAgentToolCall(session.sessionId, { callId: call.callId ?? `${call.name}:${Date.now()}`, name: call.name, label: call.name, ...(typeof call.view?.title === "string" && call.view.title ? { viewTitle: call.view.title } : {}), args: call.args, running: true, ok: true }),
       onToolResult: (result) => {
         if (!result.callId) return;
-        updateAgentToolCall(session.sessionId, result.callId, { label: result.name, ...(result.resultView ? { resultView: result.resultView } : {}), args: result.args, running: false, ok: result.ok, output: READ_ONLY_TOOLS.has(result.name) ? undefined : redactAgentToolCall({ output: result.output }).output, cairnRef: extractCairnRef(result.name, result.output) });
+        updateAgentToolCall(session.sessionId, result.callId, { label: result.name, ...(result.resultView ? { resultView: result.resultView } : {}), args: result.args, running: false, ok: result.ok, output: READ_ONLY_TOOLS.has(result.name) ? undefined : redactAgentToolCall({ output: result.output }).output, error: redactAgentToolCall({ error: result.error }).error, cairnRef: extractCairnRef(result.name, result.output) });
       },
       onTurnEnd: (reason, _snapshot, detail) => {
         finaliseAgentMessage(session.sessionId); setIsLoading(false); setRetryInfo(null); setIsCompacting(false); sessionConversation.setQuestions(null);
@@ -407,7 +407,7 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         if (e.trace === "token") appendAgentSubagentToken(sessionId, e.childId, e.delta);
         else if (e.trace === "thought") appendAgentSubagentThought(sessionId, e.childId, e.delta);
         else if (e.trace === "tool-call") addAgentSubagentToolCall(sessionId, e.childId, { callId: e.callId ?? `${e.tool}:${Date.now()}`, name: e.tool, label: e.label, args: e.args, running: true, ok: true });
-        else if (e.trace === "tool-done") updateAgentSubagentToolCall(sessionId, e.childId, e.callId ?? `${e.tool}:unknown`, { label: e.tool, running: false, ok: e.ok ?? true, output: READ_ONLY_TOOLS.has(e.tool) ? undefined : redactAgentToolCall({ output: e.output }).output, cairnRef: e.cairnRef ?? extractCairnRef(e.tool, e.output) });
+        else if (e.trace === "tool-done") updateAgentSubagentToolCall(sessionId, e.childId, e.callId ?? `${e.tool}:unknown`, { label: e.tool, running: false, ok: e.ok ?? true, output: READ_ONLY_TOOLS.has(e.tool) ? undefined : redactAgentToolCall({ output: e.output }).output, error: redactAgentToolCall({ error: e.error }).error, cairnRef: e.cairnRef ?? extractCairnRef(e.tool, e.output) });
         else if (e.trace === "usage") updateAgentSubagentUsage(sessionId, e.childId, e.promptTokens, e.completionTokens, e.reasoningTokens ?? 0, e.breakdown as TokenBreakdown | undefined, e.cacheReadTokens, e.cacheCreationTokens);
         else if (e.trace === "status" && e.status === "done") { attachedSubagents.delete(e.childId); endAgentSubagent(sessionId, e.childId, e.error ? `Subagent ended: ${e.error}` : undefined); }
         else if (e.trace === "status" && e.status === "start") addAgentSubagentToolCall(sessionId, e.childId, { callId: `${e.childId}:start`, name: "subagent", label: e.role ?? "subagent", running: false, ok: true });
@@ -433,8 +433,8 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         void (async () => {
           try {
             const result = await sessionClient.getSessionMessages(sessionId);
-            const rows = unwrapSessionPayload(result).messages;
-            if (rows.length) useCairnStore.setState((s) => ({ terminalSessions: s.terminalSessions.map((t) => t.sessionId === sessionId ? { ...t, messages: rows as never } : t) }));
+            const messages = normalizeAgentSessionPayload(result).messages;
+            if (messages.length) useCairnStore.setState((s) => ({ terminalSessions: s.terminalSessions.map((t) => t.sessionId === sessionId ? { ...t, messages } : t) }));
           } catch (err) { console.warn("[AgentChatPane] compact reload failed", err); }
           addAgentMessage(sessionId, { id: id(), role: "system" as const, content: e.messageCount > 0 ? `Context compacted — session history summarised into ${e.messageCount} messages.` : "Nothing to compact — session history is too short.", timestamp: new Date().toISOString() });
         })();

@@ -10,6 +10,9 @@ import type { TokenBreakdown, MessageStats } from "./chat";
 export interface AgentSubagentMessage {
   /** Unique child session ID */
   childSessionId: string;
+  /** Display label and original instruction retained when replaying a child. */
+  label?: string;
+  instruction?: string;
   /** Messages streamed by the subagent */
   messages: AgentMessage[];
   /** Whether the subagent is still running */
@@ -44,6 +47,8 @@ export interface AgentMessage {
     running: boolean;
     ok: boolean;
     output?: string;
+    error?: string;
+    meta?: Record<string, unknown>;
     cairnRef?: { type: "note" | "task"; id: string; title: string };
     confirmRequired?: boolean;
     /**

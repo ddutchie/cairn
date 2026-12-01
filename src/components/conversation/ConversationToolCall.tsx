@@ -8,7 +8,7 @@ import { cn, prettifyToolLabel } from "@/lib/utils";
 import { CairnRefChip, ExternalRefChip, extractCairnRef } from "@/components/shared/cairn-ref-chip";
 import { ConnectorToolCard, ToolPayload, type ConnectorMeta } from "@/components/shared/ConnectorToolCard";
 import { ConnectorLogo } from "@/components/settings/tools/ConnectorLogo";
-import { redactTranscriptValue } from "@/lib/redact-agent-transcript";
+import { redactTranscriptValue, redactSensitiveText } from "@/lib/redact-agent-transcript";
 import { sessionClient } from "@/lib/ipc/session";
 import { WritingStylePromptChip, writingStyleNeedsSetup } from "@/components/shared/WritingStylePromptChip";
 import { humanizeConnectorTool, humanizeTool } from "@/lib/humanize-tool";
@@ -189,7 +189,9 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
   const exitPill = rv?.card === "terminal"
     ? (typeof rv.exitCode === "number" ? `exit ${rv.exitCode}` : typeof rv.signal === "string" ? rv.signal : undefined)
     : undefined;
-  const hasOutput = Boolean(resultBody);
+  // A failed call has no output: its result text arrives in `error`.
+  const body = resultBody || (!toolCall.ok && toolCall.error ? redactSensitiveText(toolCall.error) : undefined);
+  const hasOutput = Boolean(body);
   const path = referencedPath(toolCall);
   const contextType = FILE_CONTEXT_TOOLS.has(toolCall.name) ? "file" : DIFF_CONTEXT_TOOLS.has(toolCall.name) ? "diff" : undefined;
   return (
@@ -200,7 +202,7 @@ function ToolCallBody({ toolCall }: { toolCall: ConversationToolCall }) {
         {exitPill && <span className="text-2xs font-mono text-[var(--text-tertiary)] border border-[var(--border)] rounded px-1">{exitPill}</span>}
         {hasOutput && (expanded ? <ChevronDown size={9} className="text-[var(--text-tertiary)]" /> : <ChevronRight size={9} className="text-[var(--text-tertiary)]" />)}
       </button>
-      {expanded && <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-2xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap break-all">{resultBody}</pre>}
+      {expanded && <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-2xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap break-all">{body}</pre>}
       {path && contextType && (
         <button
           type="button"
@@ -229,7 +231,7 @@ export function ConversationToolCall({ toolCall, sessionId, connectors, subagent
   if (isCairnTool(toolCall.name)) return <CairnToolCard toolCall={toolCall} cairnRef={ref} />;
   if (ref) return <CairnRefChip toolName={toolCall.name} cairnRef={ref} ok={toolCall.ok} />;
   const connector = connectorForTool(toolCall.name, connectors);
-  if (connector) return <ConnectorToolCard toolCall={{ callId: toolCall.callId, tool: toolCall.name, args: toolCall.args, output: toolCall.output, ok: toolCall.ok, externalRef: toolCall.externalRef }} connector={connector} />;
+  if (connector) return <ConnectorToolCard toolCall={{ callId: toolCall.callId, tool: toolCall.name, args: toolCall.args, output: toolCall.output, error: toolCall.error, ok: toolCall.ok, externalRef: toolCall.externalRef }} connector={connector} />;
   if (toolCall.externalRef) return <ExternalRefChip toolName={toolCall.name} externalRef={toolCall.externalRef} />;
   return <ToolCallBody toolCall={toolCall} />;
 }
