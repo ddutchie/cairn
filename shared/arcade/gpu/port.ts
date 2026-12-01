@@ -26,6 +26,7 @@ export function portRig(rig: LightRig | null): RigUniforms | null {
       pos: [p.x, p.y, p.z] as [number, number, number],
       col: [p.r, p.g, p.b] as [number, number, number],
       prm: [p.intensity, 1 / p.range, p.range * p.range] as [number, number, number],
+      shadow: p.shadow, hole: p.shadowHole, shaft: p.shaft,
     })),
   };
 }

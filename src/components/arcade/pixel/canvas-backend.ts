@@ -444,6 +444,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     if (cam && (records.length > 0 || this.lastStaticTris > 0)) {
       ren.resetStream();
+      ren.setShadowLights?.(qualIdx + 1);
+      ren.uploadCasters?.(fb.casterPos, fb.casterCount);
       let streamTris = 0;
       if (records.length > 0) {
         const soup = bakePortSoup(records, this.bakeScratch);
@@ -588,6 +590,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     lastGpuTris = this.lastTris;
     // Previous-frame shadow state for games deciding on fake blob shadows.
     fb.shadowActive = ren.shadowsActive();
+    // How many point shadows the next frame can use (low quality 1, high 3).
+    fb.shadowSlots = qualIdx + 1;
     return true;
   }
 

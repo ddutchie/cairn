@@ -4,7 +4,8 @@
  */
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
-import { type Cam3D, makeCam3D } from "../../../pixel/raster3d";
+import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budget";
+import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
 import { drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
 import { hash2, rgb } from "../../../pixel/terrain";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
@@ -38,6 +39,12 @@ import { drawCaveMap, drawCaveTraps } from "./traps-map";
 const CHEST_STAGE = {
   heroBack: 20, eyeBack: 150, eyeUp: 74, lookBack: 26, lookUp: 6, faceCamera: 0, cubeUp: 27, cube: [83, 216, 248], cubeTop: [205, 252, 255],
 } as const;
+/**
+ * Cave light selection, in world units: the view centre sits `ahead` of the
+ * hero; scenery lights are read within `scan` rows and kept while their pool
+ * comes within `view` of that centre; every cut-off fades over `fade`.
+ */
+const CAVE_LIGHT = { ahead: 25, scan: 300, view: 150, fade: 40, gpuGlows: 11, cpuGlows: 4 } as const;
 /** Each cave route's light, shared by its wall lights and the cave map (see `CaveLamp`). */
 const LAMP_FLAME = { amber: [255, 190, 96], violet: [214, 128, 255], blue: [168, 214, 255] } as const;
 const LAMP_LIGHT = {
@@ -107,47 +114,60 @@ export function drawCave(f: CaveFrame): void {
   const [tr, tg, tb] = style.trim;
   fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
   fb.fogStart = 235; fb.fogEnd = 440;
-  const glows = [
-    ...[...nearby(scenery.springs)].filter(spring => spring.kind !== "seep" && Math.hypot(spring.x - hero.x, spring.y - hero.y) < 145)
+  // Lights are chosen by how close their pool comes to the middle of the view,
+  // a little ahead of the hero, and fade out before they lose a slot.
+  const focusY = hero.y + CAVE_LIGHT.ahead;
+  const reach = (p: RigPointLight) => Math.hypot(p.x - hero.x, p.y - focusY) - p.range;
+  const lightItems = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
+    [...nearbyCaveScenery(buckets, hero.y, CAVE_LIGHT.scan)];
+  const glows: RigPointLight[] = [
+    ...lightItems(scenery.springs).filter(spring => spring.kind !== "seep")
       .map(({ x, y, used }) => ({ x, y, z: s.surfaceZ(x, y) + 24, r: 0.35, g: 0.85, b: 0.75, intensity: used ? 0.75 : 1.55, range: 115 })),
-    ...[...nearby(scenery.growth)].filter(item => item.kind === "fungi" &&
-      item.variant === 2 && Math.hypot(item.x - hero.x, item.y - hero.y) < 85)
-      .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
-      .slice(0, 2).map(({ x, y, z }) => ({ x, y, z: z + 9, r: 0.28, g: 0.82, b: 0.72, intensity: 0.7, range: 54 })),
-    // The nearest crystal clusters light their ledge or pit.
-    ...[...nearby(scenery.crystals)].filter(c => Math.hypot(c.x - hero.x, c.y - hero.y) < 150)
-      .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
-      .slice(0, 2).map(({ x, y, z }) => ({ x, y, z: z + 10, r: 0.42, g: 0.8, b: 1, intensity: 1.05, range: 78 })),
-    ...[...nearby(scenery.lamps)].filter(({ x, y }) => Math.hypot(x - hero.x, y - hero.y) < 150).map(({ x, y, z, tint }) => ({
-      x, y, z, ...LAMP_LIGHT[tint ?? "amber"], range: 70,
-    })),
-    ...[...nearby(scenery.decor)].filter(({ x, y }) => Math.hypot(x - hero.x, y - hero.y) < 170).map(({ x, y }) => ({
+    ...lightItems(scenery.growth).filter(item => item.kind === "fungi" && item.variant === 2)
+      .map(({ x, y, z }) => ({ x, y, z: z + 9, r: 0.28, g: 0.82, b: 0.72, intensity: 0.7, range: 54 })),
+    // Crystal clusters light their ledge or pit.
+    ...lightItems(scenery.crystals).map(({ x, y, z }) => ({ x, y, z: z + 10, r: 0.42, g: 0.8, b: 1, intensity: 1.05, range: 78 })),
+    ...lightItems(scenery.lamps).map(({ x, y, z, tint }) => ({ x, y, z, ...LAMP_LIGHT[tint ?? "amber"], range: 70 })),
+    ...lightItems(scenery.decor).map(({ x, y }) => ({
       x, y, z: s.surfaceZ(x, y) + 22, r: tr / 255, g: tg / 255, b: tb / 255,
       intensity: 1.25, range: 105,
     })),
   ];
-  // Every point light costs each lit triangle, so the cave keeps the hero's
-  // torch plus the four nearest glows.
-  const heroD2 = (p: { x: number; y: number }) => (p.x - hero.x) ** 2 + (p.y - hero.y) ** 2;
-  const points = [
-    { x: hero.x, y: hero.y, z: hero.z + 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 },
-    ...glows.sort((a, b) => heroD2(a) - heroD2(b)).slice(0, 4),
-  ];
+  // A boss always lights its chamber, swelling as a blow gathers.
+  const bosses: RigPointLight[] = [];
+  for (const e of s.enemies) {
+    if (!e.caveBoss || e.hp <= 0) continue;
+    const near = edgeFade(Math.abs(e.y - hero.y), 260, CAVE_LIGHT.fade);
+    if (near <= 0) continue;
+    const [br, bg, bb] = rgb(e.caveBoss.color);
+    const gather = e.caveAttack ? 1 - e.caveAttack.remaining / e.caveAttack.duration : 0;
+    const pulse = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.12;
+    bosses.push({ x: e.x, y: e.y, z: e.z + 30, r: br / 255, g: bg / 255, b: bb / 255, intensity: (1.1 + pulse + gather * 1.1) * near, range: 150 + gather * 40 });
+  }
+  // Besides the torch, shadow slots go to the nearest pools wide enough to throw
+  // a readable shadow. Chosen from every candidate, before the light budget, so
+  // that a light entering the budget can't take a shadow away at full strength.
+  const fromHero = (p: RigPointLight) => Math.hypot(p.x - hero.x, p.y - hero.y) - p.range * 0.5;
+  assignShadows([...glows, ...bosses], [...bosses, ...glows.filter(p => p.range >= 70)], fb.shadowSlots - 1, fromHero, CAVE_LIGHT.fade);
+  // The software renderer pays for every light on every lit triangle, so it
+  // keeps fewer than the GPU's sixteen slots (which also hold the torch, a boss,
+  // the chest cube and two flashes).
+  const slots = fb.gpuOnly ? CAVE_LIGHT.gpuGlows : CAVE_LIGHT.cpuGlows;
+  const chosen = budgetLights(glows, slots, reach, CAVE_LIGHT.fade, CAVE_LIGHT.view);
+  // The light shafts only follow the first four lights: the torch and three glows.
+  const ranked = chosen.map(reach).sort((a, b) => a - b);
+  for (const p of chosen) p.shaft = edgeFade(reach(p), ranked[3] ?? CAVE_LIGHT.view, CAVE_LIGHT.fade);
+  chosen.sort((a, b) => reach(a) - reach(b));
+  const torch: RigPointLight = { x: hero.x, y: hero.y, z: hero.z + 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 10 };
+  const points = [torch, ...chosen];
   // The cube the hero holds up at the chest lights the alcove.
   if (revealing && opening > 0.05) {
     const [cr, cg, cb] = CHEST_STAGE.cube;
     points.push({ x: chestX, y: chestY - CHEST_STAGE.heroBack, z: chestLevel + CHEST_STAGE.cubeUp, r: cr / 255, g: cg / 255, b: cb / 255,
       intensity: 1.6 * opening, range: 90 });
   }
-  // A boss always lights its chamber, swelling as a blow gathers.
-  for (const e of s.enemies) {
-    if (!e.caveBoss || e.hp <= 0 || Math.abs(e.y - hero.y) > 260) continue;
-    const [br, bg, bb] = rgb(e.caveBoss.color);
-    const gather = e.caveAttack ? 1 - e.caveAttack.remaining / e.caveAttack.duration : 0;
-    const pulse = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.12;
-    points.push({ x: e.x, y: e.y, z: e.z + 30, r: br / 255, g: bg / 255, b: bb / 255, intensity: 1.1 + pulse + gather * 1.1, range: 150 + gather * 40 });
-  }
-  f.flashes.appendTo(points, 8);
+  points.push(...bosses);
+  f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
   fb.setLights({
     ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
     groundR: 0.13, groundG: 0.15, groundB: 0.18,

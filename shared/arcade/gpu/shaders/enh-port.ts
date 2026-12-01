@@ -4,6 +4,8 @@
  * + G-Buffer normal/material (oNorm).
  */
 
+import { PT_SHADOW_GLSL } from "./pt-shadow";
+
 export const ENH_PORT_VS = `#version 300 es
 in vec3 aPos;
 in vec3 aCtr;
@@ -85,10 +87,7 @@ uniform float uDebugView;
 uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
-uniform float uHasPtShadow;
-uniform float uPtShadowRange;
-uniform sampler2D uPtShadowMap;
-layout(location = 0) out vec4 oCol;
+${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
 
@@ -112,45 +111,20 @@ mat2 pcfRotation(float radius) {
   return mat2(c, s, -s, c);
 }
 
-float samplePtShadow(vec3 wp, vec3 n) {
-  if (uHasPtShadow < 0.5) return 1.0;
-  vec3 v = (wp + n * 1.1) - uPtPos[0];
+float samplePtShadow(int slot, vec3 wp, vec3 n) {
+  vec3 v = (wp + n * 1.1) - uPtShadowPos[slot];
   float dist = length(v);
-  if (dist < 14.5 || dist >= uPtShadowRange) return 1.0;
-  float ax = abs(v.x), ay = abs(v.y);
-  vec2 tile;
-  float uCoord, vCoord;
-  if (ax >= ay) {
-    if (v.x >= 0.0) {
-      tile = vec2(0.0, 0.0);
-      uCoord = v.y / ax;
-      vCoord = v.z / ax;
-    } else {
-      tile = vec2(0.5, 0.0);
-      uCoord = -v.y / ax;
-      vCoord = v.z / ax;
-    }
-  } else {
-    if (v.y >= 0.0) {
-      tile = vec2(0.0, 0.5);
-      uCoord = -v.x / ay;
-      vCoord = v.z / ay;
-    } else {
-      tile = vec2(0.5, 0.5);
-      uCoord = v.x / ay;
-      vCoord = v.z / ay;
-    }
-  }
-  if (abs(vCoord) >= 0.98) return 1.0;
-  vec2 localUv = clamp(vec2(uCoord, vCoord) * 0.5 + 0.5, 0.015, 0.985);
-  vec2 baseUv = tile + localUv * 0.5;
-  float cur = dist / uPtShadowRange;
+  float range = uPtShadowPrm[slot].x;
+  if (dist < 14.5 || dist >= range) return 1.0;
+  vec2 baseUv;
+  if (!ptShadowUv(slot, v, baseUv)) return 1.0;
+  float cur = dist / range;
   float bias = 0.014;
-  // 2 texels of the 512 atlas; localUv's clamp keeps every tap inside its face.
-  mat2 rot = pcfRotation(2.0 / 512.0);
+  // 2 texels of penumbra.
+  mat2 rot = pcfRotation(1.0);
   float vis = 0.0;
   for (int i = 0; i < 8; i++) {
-    vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + rot * PCF_DISK[i]).rg)) ? 1.0 : 0.0;
+    vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + (rot * PCF_DISK[i]) * (2.0 * PT_SHADOW_TEXEL)).rg)) ? 1.0 : 0.0;
   }
   float rangeFade = 1.0 - smoothstep(0.84, 1.0, cur);
   return mix(1.0, vis * 0.125, rangeFade);
@@ -210,9 +184,14 @@ void main() {
       float atten = uPtPrm[i].x * u * sqrt(u);
       if (atten <= 0.001) continue;
       float pd = d > 0.000001 ? max(dot(l, n) / d, 0.0) : 1.0;
-      float ptRaw = i == 0 ? samplePtShadow(vWorldPos, n) : 1.0;
-      float ptVis = i == 0 ? mix(0.22, 1.0, ptRaw) : 1.0;
-      if (i == 0) dbgPtRaw = ptRaw;
+      float ptVis = 1.0;
+      for (int s = 0; s < 3; s++) {
+        if (s >= uPtShadowCount) break;
+        if (uPtShadowIdx[s] != i) continue;
+        float ptRaw = samplePtShadow(s, vWorldPos, n);
+        ptVis = mix(1.0, mix(0.22, 1.0, ptRaw), uPtShadowPrm[s].y);
+        dbgPtRaw = min(dbgPtRaw, ptRaw);
+      }
       acc += uPtCol[i] * (atten * (0.45 + 0.55 * pd) * ptVis);
     }
     float h = n.z * 0.5 + 0.5;

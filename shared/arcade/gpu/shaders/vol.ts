@@ -10,11 +10,12 @@
 // - Interactive wake parting & tangential vortex swirl around player/fire/spell wakes
 // - Real 3D sun/moon god-rays sampled from the directional shadow map
 // - Volumetric campfire & torch light cones sampled from the point-light shadow atlas
+import { PT_SHADOW_GLSL } from "./pt-shadow";
+
 export const VOL_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uDepthMap;
 uniform sampler2D uShadowMap;
-uniform sampler2D uPtShadowMap;
 uniform vec2 uDstSize;
 uniform vec3 uEye;
 uniform vec3 uRight;
@@ -33,9 +34,7 @@ uniform vec3 uAmbient;
 uniform vec3 uFogCol;
 uniform float uHasShadow;
 uniform mat4 uLightVP;
-uniform float uHasPtShadow;
-uniform float uPtShadowRange;
-uniform vec3 uPtPos[4];
+${PT_SHADOW_GLSL}uniform vec3 uPtPos[4];
 uniform vec3 uPtCol[4];
 uniform vec3 uPtPrm[4];
 uniform int uPtCount;
@@ -92,26 +91,15 @@ float sampleSunShadowVol(vec3 wp) {
   return (p.z - 0.004 <= d) ? 1.0 : 0.0;
 }
 
-float samplePtShadowVol(vec3 wp) {
-  if (uHasPtShadow < 0.5) return 1.0;
-  vec3 v = wp - uPtPos[0];
+float samplePtShadowVol(int slot, vec3 wp) {
+  vec3 v = wp - uPtShadowPos[slot];
   float dist = length(v);
-  if (dist < 14.5 || dist >= uPtShadowRange) return 1.0;
-  float ax = abs(v.x), ay = abs(v.y);
-  vec2 tile;
-  float uCoord, vCoord;
-  if (ax >= ay) {
-    if (v.x >= 0.0) { tile = vec2(0.0, 0.0); uCoord = v.y / ax; vCoord = v.z / ax; }
-    else            { tile = vec2(0.5, 0.0); uCoord = -v.y / ax; vCoord = v.z / ax; }
-  } else {
-    if (v.y >= 0.0) { tile = vec2(0.0, 0.5); uCoord = -v.x / ay; vCoord = v.z / ay; }
-    else            { tile = vec2(0.5, 0.5); uCoord = v.x / ay; vCoord = v.z / ay; }
-  }
-  if (abs(vCoord) >= 0.98) return 1.0;
-  vec2 localUv = clamp(vec2(uCoord, vCoord) * 0.5 + 0.5, 0.015, 0.985);
-  float cur = dist / uPtShadowRange;
-  float d = unpackDepth(texture(uPtShadowMap, tile + localUv * 0.5).rg);
-  return (cur - 0.016 <= d) ? 1.0 : 0.0;
+  float range = uPtShadowPrm[slot].x;
+  if (dist < 14.5 || dist >= range) return 1.0;
+  vec2 uv;
+  if (!ptShadowUv(slot, v, uv)) return 1.0;
+  float d = unpackDepth(texture(uPtShadowMap, uv).rg);
+  return (dist / range - 0.016 <= d) ? 1.0 : 0.0;
 }
 
 void main() {
@@ -252,7 +240,11 @@ void main() {
       float lu = 1.0 - ld * uPtPrm[p].y;
       float atten = uPtPrm[p].x * lu * lu;
       if (atten <= 0.005) continue;
-      float pVis = (p == 0) ? samplePtShadowVol(Q) : 1.0;
+      float pVis = 1.0;
+      for (int s = 0; s < 3; s++) {
+        if (s >= uPtShadowCount) break;
+        if (uPtShadowIdx[s] == p) pVis = mix(1.0, samplePtShadowVol(s, Q), uPtShadowPrm[s].y);
+      }
       float pPhase = 0.45 + 0.55 * clamp(hgPhase(dot(rayDir, lv / max(ld, 0.1)), 0.35) * 2.0, 0.0, 1.5);
       stepLight += uPtCol[p] * (atten * pVis * pPhase * (0.78 + 0.85 * volK));
     }

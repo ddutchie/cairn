@@ -42,6 +42,7 @@ import { FULLSCREEN_VS } from "./fullscreen";
 import { ENH_PORT_FS, ENH_PORT_VS } from "./enh-port";
 import { PORT_FS, PORT_VS } from "./parity";
 import { ENH_SKY_FS, SKY_FS } from "./sky";
+import { MAX_PT_SHADOWS, PT_SHADOW_FACES, PT_SHADOW_HEIGHT, PT_SHADOW_TILE, PT_SHADOW_WIDTH, ptShadowCasters } from "./pt-shadow";
 import { PT_SHADOW_FS, PT_SHADOW_VS, SHADOW_FS, SHADOW_VS } from "./shadow";
 import { BLUR_FS } from "./blur";
 import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
@@ -77,7 +78,9 @@ interface AcousticReadbackGL {
 
 const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit"] as const;
 const SUN_SHADOW_SIZE = 1024;
-const PT_SHADOW_SIZE = 512;
+const U_PT_SHADOW_IDX = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowIdx[${i}]`);
+const U_PT_SHADOW_POS = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowPos[${i}]`);
+const U_PT_SHADOW_PRM = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowPrm[${i}]`);
 // Precomputed indexed uniform names (zero per-frame template string allocations).
 const U_PT_POS = Array.from({ length: 16 }, (_, i) => `uPtPos[${i}]`);
 const U_PT_COL = Array.from({ length: 16 }, (_, i) => `uPtCol[${i}]`);
@@ -316,10 +319,14 @@ export function makePortRenderer(
   let lastSunDir: [number, number, number] = [0, 0, 1];
   let lastSunCol: [number, number, number] = [0, 0, 0];
   let lastAmbient: [number, number, number] = [0.25, 0.28, 0.35];
-  let lastVolPts: Array<{ pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number] }> = [];
+  let lastVolPts: RigUniforms["pts"] = [];
   let hasShadow = false;
   let hasPtShadow = false;
-  let ptShadowRange = 180;
+  /** Point lights shadowed this frame, in atlas row order. */
+  const ptSlots: Array<{ light: number; pos: [number, number, number]; range: number; strength: number }> = [];
+  let maxPtShadows = MAX_PT_SHADOWS;
+  let casterBuf: GLBuffer | null = null;
+  let casterTris = 0;
   const lightVP = new Float32Array(16);
 
   // Enhanced FBO targets (allocated lazily on setSize).
@@ -625,12 +632,12 @@ export function makePortRenderer(
 
     if (!ptShadowFbo) {
       ptShadowFbo = gl.createFramebuffer();
-      ptShadowTex = mkTex(PT_SHADOW_SIZE, PT_SHADOW_SIZE, gl.NEAREST);
+      ptShadowTex = mkTex(PT_SHADOW_WIDTH, PT_SHADOW_HEIGHT, gl.NEAREST);
       ptShadowDepth = gl.createRenderbuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ptShadowTex, 0);
       gl.bindRenderbuffer(gl.RENDERBUFFER, ptShadowDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, PT_SHADOW_SIZE, PT_SHADOW_SIZE);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, PT_SHADOW_WIDTH, PT_SHADOW_HEIGHT);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, ptShadowDepth);
     }
 
@@ -778,16 +785,6 @@ export function makePortRenderer(
     drawTriArrays(0, s.count * 3);
   };
 
-  const PT_FACES: ReadonlyArray<{
-    qx: number; qy: number;
-    r: [number, number, number]; u: [number, number, number]; f: [number, number, number];
-  }> = [
-    { qx: 0, qy: 0, r: [0, 1, 0], u: [0, 0, 1], f: [1, 0, 0] },
-    { qx: 256, qy: 0, r: [0, -1, 0], u: [0, 0, 1], f: [-1, 0, 0] },
-    { qx: 0, qy: 256, r: [-1, 0, 0], u: [0, 0, 1], f: [0, 1, 0] },
-    { qx: 256, qy: 256, r: [1, 0, 0], u: [0, 0, 1], f: [0, -1, 0] },
-  ];
-
   const renderShadowPass = (streamOnly: boolean) => {
     hasShadow = false;
     hasPtShadow = false;
@@ -804,7 +801,7 @@ export function makePortRenderer(
         // map all night instead of flickering at the day cutoff.
         if (lum > 0.045 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
       }
-      if (!ptRig && s.rig.pts.length > 0 && s.rig.pts[0].prm[0] > 0.25) {
+      if (!ptRig && ptShadowCasters(s.rig.pts).length > 0) {
         ptRig = s.rig;
       }
     }
@@ -828,39 +825,58 @@ export function makePortRenderer(
         gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
         drawTriArrays(0, s.count * 3);
       }
+      if (casterTris > 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, casterBuf);
+        gl.vertexAttribPointer(shadowPosLoc, 3, gl.FLOAT, false, 0, 0);
+        drawTriArrays(0, casterTris * 3);
+      }
       if (shadowPosLoc >= 0) gl.disableVertexAttribArray(shadowPosLoc);
       hasShadow = true;
     }
 
-    // 2. Primary point-light 4-face radial shadow atlas (campfire / track lamp)
+    // 2. Point-light shadow atlas: one row of radial faces per casting light.
+    ptSlots.length = 0;
     if (ptRig && ptShadowProg && ptShadowFbo) {
-      const p0 = ptRig.pts[0];
-      const range = p0.prm[1] > 0 ? 1 / p0.prm[1] : 180;
-      ptShadowRange = Math.max(24, range);
+      const pts = ptRig.pts;
+      for (const { light, strength } of ptShadowCasters(pts).slice(0, maxPtShadows)) {
+        const p = pts[light];
+        ptSlots.push({ light, pos: p.pos, range: Math.max(24, p.prm[1] > 0 ? 1 / p.prm[1] : 180), strength: Math.min(1, strength) });
+      }
+    }
+    if (ptSlots.length > 0 && ptRig && ptShadowProg && ptShadowFbo) {
       disableAttribs();
       gl.bindFramebuffer(gl.FRAMEBUFFER, ptShadowFbo);
-      gl.viewport(0, 0, PT_SHADOW_SIZE, PT_SHADOW_SIZE);
+      gl.viewport(0, 0, PT_SHADOW_WIDTH, PT_SHADOW_HEIGHT);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       gl.clearColor(1, 1, 1, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(ptShadowProg);
-      gl.uniform3f(u(ptShadowProg, "uPtOrigin"), ...p0.pos);
       gl.uniform1f(u(ptShadowProg, "uPtNear"), 4.0);
-      gl.uniform1f(u(ptShadowProg, "uPtFar"), ptShadowRange);
       if (ptShadowPosLoc >= 0) gl.enableVertexAttribArray(ptShadowPosLoc);
-      for (const face of PT_FACES) {
-        gl.viewport(face.qx, face.qy, 256, 256);
-        gl.uniform3f(u(ptShadowProg, "uFaceRight"), ...face.r);
-        gl.uniform3f(u(ptShadowProg, "uFaceUp"), ...face.u);
-        gl.uniform3f(u(ptShadowProg, "uFaceFwd"), ...face.f);
-        for (const [, s] of sets) {
-          if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
-          gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
-          gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
-          drawTriArrays(0, s.count * 3);
-        }
+      for (let row = 0; row < ptSlots.length; row++) {
+        const slot = ptSlots[row];
+        gl.uniform3f(u(ptShadowProg, "uPtOrigin"), ...slot.pos);
+        gl.uniform1f(u(ptShadowProg, "uPtFar"), slot.range);
+        gl.uniform1f(u(ptShadowProg, "uPtHole"), ptRig.pts[slot.light].hole ?? 0);
+        PT_SHADOW_FACES.forEach((face, column) => {
+          gl.viewport(column * PT_SHADOW_TILE, row * PT_SHADOW_TILE, PT_SHADOW_TILE, PT_SHADOW_TILE);
+          gl.uniform3f(u(ptShadowProg!, "uFaceRight"), ...face.r);
+          gl.uniform3f(u(ptShadowProg!, "uFaceUp"), ...face.u);
+          gl.uniform3f(u(ptShadowProg!, "uFaceFwd"), ...face.f);
+          for (const [, s] of sets) {
+            if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
+            gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
+            gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
+            drawTriArrays(0, s.count * 3);
+          }
+          if (casterTris > 0) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, casterBuf);
+            gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
+            drawTriArrays(0, casterTris * 3);
+          }
+        });
       }
       if (ptShadowPosLoc >= 0) gl.disableVertexAttribArray(ptShadowPosLoc);
       hasPtShadow = true;
@@ -871,6 +887,17 @@ export function makePortRenderer(
       gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
       gl.drawBuffers(SCENE_BUFS);
       gl.viewport(0, 0, size.w, size.h);
+    }
+  };
+
+  const applyPtShadows = (prog: GLProgram) => {
+    const count = hasPtShadow ? ptSlots.length : 0;
+    gl.uniform1i(u(prog, "uPtShadowCount"), count);
+    for (let i = 0; i < count; i++) {
+      const slot = ptSlots[i];
+      gl.uniform1i(u(prog, U_PT_SHADOW_IDX[i]), slot.light);
+      gl.uniform3f(u(prog, U_PT_SHADOW_POS[i]), ...slot.pos);
+      gl.uniform2f(u(prog, U_PT_SHADOW_PRM[i]), slot.range, slot.strength);
     }
   };
 
@@ -888,8 +915,7 @@ export function makePortRenderer(
       gl.activeTexture(gl.TEXTURE0 + 1);
       gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
       gl.uniform1i(u(portProg, "uPtShadowMap"), 1);
-      gl.uniform1f(u(portProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
-      gl.uniform1f(u(portProg, "uPtShadowRange"), ptShadowRange);
+      applyPtShadows(portProg);
     }
     gl.activeTexture(gl.TEXTURE0);
   };
@@ -1003,7 +1029,18 @@ export function makePortRenderer(
       s.count = group.triCount;
       s.filled = true;
     },
+    uploadCasters(pos: Float32Array, tris: number): void {
+      casterTris = tris;
+      if (tris === 0) return;
+      casterBuf ??= gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, casterBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, pos.subarray(0, tris * 9), gl.STREAM_DRAW);
+    },
+    setShadowLights(count: number): void {
+      maxPtShadows = Math.max(1, Math.min(MAX_PT_SHADOWS, count | 0));
+    },
     resetStream(): void {
+      casterTris = 0;
       for (const [, s] of sets) {
         if (s.stream) s.count = 0;
       }
@@ -1141,8 +1178,7 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 1);
         gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
         gl.uniform1i(u(grassProg, "uPtShadowMap"), 1);
-        gl.uniform1f(u(grassProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
-        gl.uniform1f(u(grassProg, "uPtShadowRange"), ptShadowRange);
+        applyPtShadows(grassProg);
       }
       gl.activeTexture(gl.TEXTURE0);
       applyGrade(grassProg);
@@ -1431,13 +1467,13 @@ export function makePortRenderer(
         gl.uniform3f(u(volProg, "uFogCol"), ...fog.col);
         gl.uniform1f(u(volProg, "uHasShadow"), hasShadow ? 1 : 0);
         gl.uniformMatrix4fv(u(volProg, "uLightVP"), false, lightVP);
-        gl.uniform1f(u(volProg, "uHasPtShadow"), hasPtShadow ? 1 : 0);
-        gl.uniform1f(u(volProg, "uPtShadowRange"), ptShadowRange);
+        applyPtShadows(volProg);
         const vn = Math.min(4, lastVolPts.length);
         gl.uniform1i(u(volProg, "uPtCount"), vn);
         for (let i = 0; i < vn; i++) {
           gl.uniform3f(u(volProg, U_PT_POS[i]), ...lastVolPts[i].pos);
-          gl.uniform3f(u(volProg, U_PT_COL[i]), ...lastVolPts[i].col);
+          const [cr, cg, cb] = lastVolPts[i].col, shaft = lastVolPts[i].shaft ?? 1;
+          gl.uniform3f(u(volProg, U_PT_COL[i]), cr * shaft, cg * shaft, cb * shaft);
           gl.uniform3f(u(volProg, U_PT_PRM[i]), ...lastVolPts[i].prm);
         }
         gl.uniform1f(u(volProg, "uMistAmt"), mistU ? mistU.amount : 0);

@@ -23,7 +23,11 @@ export interface RigUniforms {
   fillDir: [number, number, number];
   fillCol: [number, number, number];
   /** Up to 16: pos, colour, (intensity, 1/range, range²). */
-  pts: Array<{ pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number] }>;
+  pts: Array<{
+    pos: [number, number, number]; col: [number, number, number]; prm: [number, number, number];
+    /** See `RigPointLight.shadow`, `shadowHole` and `shaft`. */
+    shadow?: number; hole?: number; shaft?: number;
+  }>;
 }
 
 /** Post-processing uniforms for the unified WebGL2 composite pass. */
@@ -90,6 +94,10 @@ export interface PortRenderer {
   upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
   /** Reset streaming group counts at frame start without releasing buffers. */
   resetStream(): void;
+  /** Triangles drawn into the shadow maps only (`tris` × 9 position floats); cleared by `resetStream`. */
+  uploadCasters?(pos: Float32Array, tris: number): void;
+  /** How many point lights may cast shadows (quality tier), up to `MAX_PT_SHADOWS`. */
+  setShadowLights?(count: number): void;
   /** Reset resident static VBO groups when a new terrain chunk version is uploaded. */
   resetStatic?(): void;
   drawStatic(): void;
