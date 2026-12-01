@@ -9,6 +9,7 @@ import { Callout } from "./Callout";
 import { MathBlock } from "./MathBlock";
 import { InlineCode } from "@/lib/markdown/pipeline";
 import { resolveWikilinkRef } from "@/lib/wikilink-parser";
+import { requestNoteHeading } from "@/lib/note-heading";
 import { CELL_CHECKBOX_RE } from "../../../shared/notes/markdown";
 import type { Note } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -312,15 +313,17 @@ export function useNoteMarkdownComponents({
     },
     wikilink({ ...props }: React.HTMLAttributes<HTMLElement> & ExtraProps) {
       const title = (props as Record<string, string>)["data-title"] ?? "";
-      const { hit: target, target: linked, label } = resolveWikilinkRef(title, (name) =>
+      const { hit: target, target: linked, label, heading } = resolveWikilinkRef(title, (name) =>
         notesRef.current.find((n) => n.title.toLowerCase() === name.toLowerCase()),
       );
-      const resolved = target != null;
+      // `[[#Heading]]` points inside this note.
+      const resolved = target != null || (!linked && heading != null);
       return (
-        <Tooltip content={resolved ? `Open: ${linked}` : `Note not found: ${linked}`}>
+        <Tooltip content={resolved ? `Open: ${linked || heading}` : `Note not found: ${linked}`}>
           <button
             type="button"
             onClick={() => {
+              if (heading && resolved) requestNoteHeading(target?.id ?? null, heading);
               if (target) {
                 window.dispatchEvent(new CustomEvent("cairn:select-note", { detail: { noteId: target.id } }));
               }

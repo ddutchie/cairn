@@ -31,6 +31,7 @@ import {
   CELL_CHECKBOX_RE,
   type WikilinkResolver,
 } from "@cairn/shared/notes/markdown";
+import { resolveWikilinkRef } from "@cairn/shared/notes/wikilinks";
 import { headingSlug } from "@cairn/shared/notes/toc";
 import { calloutPlugin, detailsPlugin, mathPlugin } from "@/notes/markdown-plugins";
 
@@ -157,7 +158,7 @@ export function MarkdownView({
       // wikilink must NOT navigate (desktop parity — it's a dead link that just
       // renders dimmed), so we swallow the tap instead of pushing to an empty
       // /note/<garbage> screen.
-      const id = findNoteIdByTitle(noteRef) ?? (liveNoteTitleById(noteRef) ? noteRef : null);
+      const id = resolveWikilinkRef(noteRef, findNoteIdByTitle).hit ?? (liveNoteTitleById(noteRef) ? noteRef : null);
       if (id) router.push(`/note/${id}`);
       return false; // handled (resolved or not) — don't open externally
     }
@@ -683,7 +684,7 @@ function isCairnLinkResolved(href: string): boolean {
   }
   const noteRef = noteTitleFromUrl(href);
   if (noteRef != null) {
-    return findNoteIdByTitle(noteRef) != null || liveNoteTitleById(noteRef) != null;
+    return resolveWikilinkRef(noteRef, findNoteIdByTitle).hit != null || liveNoteTitleById(noteRef) != null;
   }
   return false;
 }

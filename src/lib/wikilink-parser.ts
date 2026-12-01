@@ -10,7 +10,7 @@
 
 import { parseWikilinks, type WikilinkMatch } from "../../shared/notes/wikilinks";
 
-export { WIKILINK_RE, parseWikilinks, linksToTitle, splitWikilink, resolveWikilinkRef, type WikilinkMatch } from "../../shared/notes/wikilinks";
+export { WIKILINK_RE, parseWikilinks, linksToTitle, splitWikilink, splitHeading, resolveWikilinkRef, type WikilinkMatch } from "../../shared/notes/wikilinks";
 
 export interface ResolvedWikilink extends WikilinkMatch {
   /** Resolved note ID, or null if no note with this title exists */

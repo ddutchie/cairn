@@ -42,6 +42,14 @@ describe.each(Object.entries(surfaces))("%s markdown", (_name, element) => {
     expect(html("~~gone~~").querySelector("del")).not.toBeNull();
   });
 
+  it("shows emoji codes as emoji, outside code", () => {
+    expect(html(":rocket: `:rocket:` :nope:").textContent).toContain("🚀 :rocket: :nope:");
+  });
+
+  it("hides %% comments", () => {
+    expect(html("seen %%unseen%%").textContent).not.toContain("unseen");
+  });
+
   it("renders a collapsible section with markdown inside", () => {
     const el = html("<details>\n<summary>More</summary>\n\n**inside**\n\n</details>");
     expect(el.querySelector("details summary")?.textContent).toBe("More");

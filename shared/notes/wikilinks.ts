@@ -55,25 +55,45 @@ export function splitWikilink(inner: string): { target: string; label: string } 
   return { target, label: m[2].trim() || target };
 }
 
+/** Split `Title#Heading` (or `#Heading`, a heading in the same note). */
+export function splitHeading(target: string): { title: string; heading?: string } {
+  const at = target.indexOf("#");
+  const heading = at === -1 ? "" : target.slice(at + 1).trim();
+  return heading ? { title: target.slice(0, at).trim(), heading } : { title: target };
+}
+
 /**
- * Resolve a wikilink with the caller's title lookup. The whole text is tried
- * first, so a title that itself contains "|" keeps working.
+ * Resolve a wikilink with the caller's title lookup. The most literal reading
+ * wins, so titles that themselves contain "|" or "#" keep working: the whole
+ * text, then without the alias, then without the `#Heading`. A same-note link
+ * (`[[#Heading]]`) has an empty `target` and no `hit`.
  */
 export function resolveWikilinkRef<T>(
   inner: string,
   find: (title: string) => T | null | undefined,
-): { hit: T | undefined; target: string; label: string } {
+): { hit: T | undefined; target: string; label: string; heading?: string } {
   const full = inner.trim();
   const whole = find(full);
   if (whole != null) return { hit: whole, target: full, label: full };
+
   const { target, label } = splitWikilink(full);
-  return { hit: (target === full ? undefined : find(target)) ?? undefined, target, label };
+  const aliased = target !== full;
+  const direct = aliased ? find(target) : undefined;
+  if (direct != null) return { hit: direct, target, label };
+
+  const { title, heading } = splitHeading(target);
+  if (!heading) return { hit: undefined, target, label };
+  const shown = aliased ? label : title ? `${title} › ${heading}` : heading;
+  const hit = title ? find(title) ?? undefined : undefined;
+  return { hit, target: title, label: shown, heading };
 }
 
 /** True when `content` contains a wikilink to `title` (case-insensitive). */
 export function linksToTitle(content: string, title: string): boolean {
   const wanted = title.toLowerCase();
-  return parseWikilinks(content).some(
-    (l) => l.title.toLowerCase() === wanted || splitWikilink(l.title).target.toLowerCase() === wanted,
-  );
+  return parseWikilinks(content).some((l) => {
+    const full = l.title.toLowerCase();
+    const { target } = splitWikilink(full);
+    return full === wanted || target === wanted || splitHeading(target).title === wanted;
+  });
 }

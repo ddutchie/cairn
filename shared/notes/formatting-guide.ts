@@ -9,6 +9,7 @@ export const NOTE_FORMATTING_GUIDE = [
   "callouts `> [!note|tip|warning|danger|success|question|quote] Title` (add - after ] to fold);",
   "collapsible <details><summary>Title</summary>, blank line, content, blank line, </details>;",
   "==highlight==;",
-  "[[Note title]] or [[Note title|shown text]];",
+  "[[Note title]], [[Note title#Heading]] or [[Note title|shown text]];",
+  "%%hidden comments%%;",
   "![[image.png]].",
 ].join(" ");

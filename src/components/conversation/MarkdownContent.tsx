@@ -13,6 +13,7 @@ import { useShallow } from "zustand/react/shallow";
 import { revealNote, revealCard } from "@/lib/events";
 import { isView } from "@/lib/views";
 import { splitMarkdownBlocks } from "@/lib/markdown/split-blocks";
+import { stripComments } from "../../../shared/notes/comments";
 import { parseWikilinks, resolveWikilinkRef } from "@/lib/wikilink-parser";
 import type { Note, TaskCard } from "@/types";
 
@@ -40,7 +41,7 @@ function preprocessMarkdown(
   const sortedWikilinks = [...wikilinks].sort((a, b) => b.index - a.index);
 
   for (const wl of sortedWikilinks) {
-    const { hit, label } = resolveWikilinkRef(wl.title, (title) => {
+    const { hit, label, heading } = resolveWikilinkRef(wl.title, (title) => {
       const wanted = title.toLowerCase();
       const note = notes.find((n) => n.title.toLowerCase() === wanted && !n.archivedAt);
       if (note) return { href: `cairn://note/${note.id}`, title: note.title };
@@ -52,7 +53,8 @@ function preprocessMarkdown(
     const text = label !== wl.title ? label : hit.title;
     // `![[Note]]` would otherwise turn into an image of the link.
     const from = processed[wl.index - 1] === "!" ? wl.index - 1 : wl.index;
-    processed = processed.slice(0, from) + `[${text}](${hit.href})` + processed.slice(wl.end);
+    const href = heading && hit.href.startsWith("cairn://note/") ? `${hit.href}#${encodeURIComponent(heading)}` : hit.href;
+    processed = processed.slice(0, from) + `[${text}](${href})` + processed.slice(wl.end);
   }
 
   // 2. Replace backticked file paths
@@ -120,7 +122,7 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
     // with no trailing **) still renders as markdown instead of literal **. The last
     // session's final paragraph started with ** and had an odd count (1), so the
     // whole paragraph showed raw asterisks and no bold/italic.
-    let balanced = content;
+    let balanced = stripComments(content);
     const strongMarkers = (balanced.match(/\*\*/g) || []).length;
     if (strongMarkers % 2 === 1) {
       // Avoid appending inside a fenced code block — close after it.
@@ -219,7 +221,8 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
             : "text-[var(--accent)] hover:underline";
 
           if (href?.startsWith("cairn://note/")) {
-            const noteId = href.replace("cairn://note/", "");
+            const [noteId, fragment] = href.replace("cairn://note/", "").split("#");
+            const heading = fragment ? decodeURIComponent(fragment) : undefined;
             return (
               <button
                 type="button"
@@ -227,7 +230,7 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
                   if (isView(activeView, "chat")) {
                     setActivePreviewItem({ type: "note", id: noteId });
                   } else {
-                    revealNote(setView, noteId);
+                    revealNote(setView, noteId, heading);
                   }
                 }}
                 className={linkClass}

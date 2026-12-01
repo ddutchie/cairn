@@ -6,6 +6,7 @@ import type { Root as MdastRoot, Blockquote, Paragraph, Text as MdastText } from
 import type { InlineMath } from "mdast-util-math";
 import { visit as mdastVisit } from "unist-util-visit";
 import { toString as mdastToString } from "mdast-util-to-string";
+import { replaceEmojiCodes } from "@/lib/markdown/emoji";
 import type { Plugin, PluggableList } from "unified";
 import type { Root, Element, Text, ElementContent, Parent } from "hast";
 import { visit, SKIP } from "unist-util-visit";
@@ -15,6 +16,14 @@ import remarkBreaks from "remark-breaks";
 import remarkMath from "remark-math";
 import rehypeRaw from "rehype-raw";
 import rehypeKatex from "rehype-katex";
+
+// ── Remark plugin: emoji codes (`:smile:`), as on GitHub ──────────────────────
+/** Text nodes only, so code keeps its colons. */
+export const remarkEmoji: RemarkPlugin<[], MdastRoot> = () => (tree) => {
+  mdastVisit(tree, "text", (node: MdastText) => {
+    node.value = replaceEmojiCodes(node.value);
+  });
+};
 
 // ── Remark plugin: callout blockquotes ────────────────────────────────────────
 const CALLOUT_RE = /^\[!([^\]]+)\]([\+\-]?)([\s\S]*)/;
@@ -57,7 +66,7 @@ export const remarkCallout: RemarkPlugin<[], MdastRoot> = () => (tree) => {
       }
       titleNodes.push(child);
     }
-    const title = mdastToString(titleNodes).trim();
+    const title = replaceEmojiCodes(mdastToString(titleNodes)).trim();
     if (body.length) (firstPara as Paragraph).children = body;
     else node.children.shift();
 
@@ -465,6 +474,8 @@ export function buildNoteRemarkPlugins(content: string, opts: RemarkBuildOpts = 
   }
   plugins.push(remarkCallout, remarkObsidianEmbeds);
   if (opts.wikilinks) plugins.push(remarkWikilinks);
+  // Last, so link titles are matched as typed.
+  plugins.push(remarkEmoji);
   return plugins;
 }
 

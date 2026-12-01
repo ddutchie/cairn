@@ -31,7 +31,7 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
 
     type Seg =
       | { kind: "text"; text: string; key: string }
-      | { kind: "link"; title: string; noteId: string | null; cardId: string | null; key: string };
+      | { kind: "link"; heading?: string; title: string; noteId: string | null; cardId: string | null; key: string };
 
     const findNote = (title: string) => {
       const lower = title.toLowerCase();
@@ -61,7 +61,7 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
       if (m.index > cursor) {
         out.push({ kind: "text", text: content.slice(cursor, m.index), key: `t${i}` });
       }
-      const { hit, label } = resolveWikilinkRef(m.title, (t) => {
+      const { hit, label, heading } = resolveWikilinkRef(m.title, (t) => {
         const note = findNote(t);
         if (note) return { note, card: undefined };
         const card = findCard(t);
@@ -72,6 +72,7 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
       out.push({
         kind: "link",
         title: label,
+        heading,
         noteId: note?.id ?? null,
         cardId: card?.id ?? null,
         key: `l${i}`,
@@ -114,7 +115,7 @@ function CardDescriptionPreviewImpl({ content, projectId, workspaceId }: { conte
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                if (seg.noteId) revealNote(setView, seg.noteId);
+                if (seg.noteId) revealNote(setView, seg.noteId, seg.heading);
                 else if (seg.cardId) revealCard(setView, seg.cardId);
               }}
               className="inline-flex items-center px-1 rounded font-medium text-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] transition-colors"

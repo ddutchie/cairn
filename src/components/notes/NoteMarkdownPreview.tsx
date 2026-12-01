@@ -12,7 +12,9 @@ import React, { useMemo, useState, useEffect } from "react";
 import ReactMarkdown, { type ExtraProps } from "react-markdown";
 import { urlTransform } from "@/lib/utils";
 import "katex/dist/katex.min.css";
+import { stripComments } from "../../../shared/notes/comments";
 import { resolveWikilinkRef } from "@/lib/wikilink-parser";
+import { requestNoteHeading } from "@/lib/note-heading";
 import { renderCodeFence } from "./markdown-code-fence";
 import { agentClient } from "../../lib/ipc/agent";
 import { hasElectron } from "../../lib/ipc/client";
@@ -53,27 +55,30 @@ function PreviewWikilink({ title }: { title: string }) {
     notes: s.notes, activeProjectId: s.activeProjectId, activeWorkspaceId: s.activeWorkspaceId, setActiveProject: s.setActiveProject, setView: s.setView,
   })));
   // Prefer a note in this workspace; a link to a note elsewhere still resolves.
-  const { hit: target, target: linked, label } = resolveWikilinkRef(title, (name) => {
+  const { hit: target, target: linked, label, heading } = resolveWikilinkRef(title, (name) => {
     const matches = notes.filter((n) => n.title.toLowerCase() === name.toLowerCase());
     return matches.find((n) => n.workspaceId === activeWorkspaceId) ?? matches[0];
   });
   return (
-    <Tooltip content={target ? `Open: ${linked}` : `Note not found: ${linked}`}>
+    <Tooltip content={target ? `Open: ${linked}` : linked ? `Note not found: ${linked}` : `Go to: ${heading}`}>
       <button
         type="button"
         onClick={() => {
-          if (!target) return;
+          if (!target) {
+            if (heading && !linked) requestNoteHeading(null, heading); // same note
+            return;
+          }
           if (target.projectId !== activeProjectId) setActiveProject(target.projectId);
-          revealNote(setView, target.id);
+          revealNote(setView, target.id, heading);
         }}
         className={cn(
           "inline-flex items-center px-1.5 py-0.5 rounded-md text-[0.82em] font-medium transition-colors align-baseline",
-          target
+          target || !linked
             ? "text-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] cursor-pointer"
             : "text-[var(--text-tertiary)] bg-[var(--surface-2)] cursor-default opacity-60",
         )}
       >
-        {target ? label : `${label} ↗`}
+        {target || !linked ? label : `${label} ↗`}
       </button>
     </Tooltip>
   );
@@ -342,7 +347,7 @@ function NoteMarkdownPreviewImpl({ content, className, filePath, projectRoot, in
           },
         } as import("react-markdown").Components)}
       >
-        {content}
+        {stripComments(content)}
       </ReactMarkdown>
     </div>
   );

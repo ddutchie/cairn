@@ -95,7 +95,8 @@ export function extractWikiLinks(
   for (const link of parseWikilinks(markdown)) {
     const { hit, target } = resolveWikilinkRef(link.title, (t) => titleIndex.get(t.toLowerCase()));
     const key = target.toLowerCase();
-    if (seen.has(key)) continue;
+    // `[[#Heading]]` points inside this note: not an outgoing link.
+    if (!key || seen.has(key)) continue;
     seen.add(key);
     links.push({ title: target, noteId: hit ?? null });
   }

@@ -1,3 +1,4 @@
+import { requestNoteHeading } from "@/lib/note-heading";
 /**
  * Typed helpers for Cairn's internal CustomEvent bus.
  * Use these instead of raw dispatchEvent(new CustomEvent(...)) calls.
@@ -71,7 +72,8 @@ export function navigateAndReveal(setView: SetView, view: ActiveView, event: Eve
 }
 
 /** Navigate to the Notes view and select the given note. */
-export function revealNote(setView: SetView, noteId: string) {
+export function revealNote(setView: SetView, noteId: string, heading?: string) {
+  if (heading) requestNoteHeading(noteId, heading);
   navigateAndReveal(setView, "notes", CairnEvents.selectNote(noteId));
 }
 

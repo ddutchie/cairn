@@ -31,7 +31,7 @@
 import type Database from "better-sqlite3";
 import { stripMarkdown } from "../host-shared/text-utils";
 import { changeFeedHead } from "./change-feed-queries";
-import { parseWikilinks, splitWikilink } from "../../shared/notes/wikilinks";
+import { parseWikilinks, splitHeading, splitWikilink } from "../../shared/notes/wikilinks";
 import { indexNotePeople } from "./people-indexing";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -54,7 +54,7 @@ function extractWikilinkTitles(content: string): string[] {
   return parseWikilinks(content).flatMap((l) => {
     const full = l.title.toLowerCase();
     const target = splitWikilink(full).target;
-    return target === full ? [full] : [full, target];
+    return [...new Set([full, target, splitHeading(target).title])].filter(Boolean);
   });
 }
 

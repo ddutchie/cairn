@@ -22,6 +22,7 @@
  */
 import { buildPdfHtml, type PdfTheme, pdfSafeFilename } from "@cairn/shared/notes/pdf-template";
 import { flattenDetails } from "@cairn/shared/notes/markdown";
+import { stripComments } from "@cairn/shared/notes/comments";
 import { calloutsToHtml, wikilinksToChips, transformOutsideCode } from "@cairn/shared/notes/note-html";
 import { CELL_CHECKBOX_RE } from "@cairn/shared/notes/markdown";
 import * as Print from "expo-print";
@@ -149,7 +150,7 @@ export function noteMarkdownToPdfHtml(
 
   // 1. Callout blocks -> trusted [data-callout] HTML (code-aware; also chips
   //    wikilinks inside their bodies). Stash each block behind a sentinel.
-  const withCallouts = calloutsToHtml(transformOutsideCode(markdown ?? "", flattenDetails)).replace(
+  const withCallouts = calloutsToHtml(transformOutsideCode(stripComments(markdown ?? ""), flattenDetails)).replace(
     /<div data-callout[\s\S]*?<\/div><\/div>/g,
     (block) => stash(block),
   );
