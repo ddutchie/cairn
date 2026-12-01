@@ -31,6 +31,14 @@ describe("step clock", () => {
     }
   });
 
+  it("keeps 60 steps a second at 144 Hz", () => {
+    for (const offset of [0, 1.7, 3.3, 5.1, 6.9]) {
+      const steps = run(144, offset, 7200).reduce((a, b) => a + b, 0);
+      // 7200 frames at 144 Hz is 50 s: 3000 steps.
+      expect(Math.abs(steps / 3000 - 1), `offset ${offset}`).toBeLessThan(0.01);
+    }
+  });
+
   it("keeps game time with real time across uneven gaps", () => {
     const clock = new StepClock();
     let steps = 0, played = 0;

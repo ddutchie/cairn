@@ -55,7 +55,8 @@ export type NativeToWebMsg =
   | { type: "pause"; paused: boolean }
   | { type: "wake"; probe: number }
   | { type: "calm"; calm: boolean }
-  | { type: "fx"; fx: Partial<ArcadeFx> };
+  | { type: "fx"; fx: Partial<ArcadeFx> }
+  | { type: "copyResult"; id: number; ok: boolean };
 
 declare global {
   interface Window {
@@ -129,6 +130,8 @@ function start(boot: ArcadeBootPayload): void {
   canvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;touch-action:none;";
   document.body.appendChild(canvas);
 
+  let copyId = 0;
+  const copies = new Map<number, (ok: boolean) => void>();
   const perf = mountPerfOverlay(document.body, (patch) => {
     setArcadeFx(patch);
     // The app owns the saved settings; it persists this and echoes it back.
@@ -137,7 +140,20 @@ function start(boot: ArcadeBootPayload): void {
     title: () => `${boot.id} ${gw}x${gh} (phone)`,
     build: window.__arcadeBuild,
     // The document has no clipboard of its own; the app copies for it.
-    copy: (text) => post({ type: "copy", text }),
+    copy: (text) =>
+      new Promise<void>((resolve, reject) => {
+        const id = ++copyId;
+        const timeout = setTimeout(() => {
+          copies.delete(id);
+          reject(new Error("copy timed out"));
+        }, 3000);
+        copies.set(id, (ok) => {
+          clearTimeout(timeout);
+          if (ok) resolve();
+          else reject(new Error("copy failed"));
+        });
+        post({ type: "copy", id, text });
+      }),
   });
 
   let gw = boot.width;
@@ -334,6 +350,10 @@ function start(boot: ArcadeBootPayload): void {
     } else if (msg.type === "fx") {
       setArcadeFx(msg.fx);
       dirtyResize = true;
+    } else if (msg.type === "copyResult") {
+      const done = copies.get(msg.id);
+      copies.delete(msg.id);
+      done?.(msg.ok);
     }
   };
 

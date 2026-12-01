@@ -5,12 +5,14 @@
  * timestamp rounded to 1 ms (iOS) and the remainder sitting near a step
  * boundary, frames alternate between no step and two, although every frame is
  * on time. So times within a little of a half step (one 120 Hz frame) are
- * taken to be exactly that.
+ * taken to be exactly that. The window is tighter than the gap between a
+ * 144 Hz frame (6.94 ms) and a half step (8.33 ms), so that display is not
+ * slowed to 72 steps a second.
  */
 
 export const STEP_MS = 1000 / 60;
 const HALF = STEP_MS / 2;
-const TOLERANCE_MS = 1.5;
+const TOLERANCE_MS = 1;
 
 function snap(ms: number): number {
   const near = Math.round(ms / HALF) * HALF;

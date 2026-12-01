@@ -160,7 +160,7 @@ export class HitchRecorder {
       `finger down on ${percent(this.heldFrames)} of frames and ${this.heldHitches} of ${this.count} hitches; ${this.touches} touches began, ${this.touchesHit} followed by a hitch within ${TOUCH_WINDOW_MS / 1000}s`,
       `panel open on ${percent(this.panelFrames)} of frames`,
       `sim steps on on-time frames: ${spread(this.stepped)} (plain accumulator: ${spread(this.plain)})`,
-      "ms; step/draw/rest/tags are the frame before the gap, late/touch/next the frame that arrived late; outside = gap not spent in frame code; timer = longest wait for a 4ms timer (near the gap: page busy; small: page idle)",
+      "ms; step/draw/rest/tags are the frame before the gap, late/touch/next the frame that arrived late; outside = gap minus the measured step+draw+rest, so it includes the wait for the callback; timer = longest wait for a 4ms timer (near the gap: page busy; small: page idle)",
       ...lines,
     ].join("\n");
   }

@@ -77,7 +77,7 @@ type WebToNativeMsg =
   | { type: "over"; over: boolean; cleared?: string[] }
   | { type: "ambience"; ambience?: AmbienceLevels }
   | { type: "fxPatch"; patch: Partial<ArcadeFx> }
-  | { type: "copy"; text: string };
+  | { type: "copy"; id: number; text: string };
 
 function WebHost({
   id,
@@ -262,7 +262,11 @@ function WebHost({
     } else if (msg.type === "fxPatch") {
       saveArcadeFx(msg.patch);
     } else if (msg.type === "copy") {
-      void Clipboard.setStringAsync(msg.text);
+      const { id } = msg;
+      Clipboard.setStringAsync(msg.text).then(
+        () => sendCmd({ type: "copyResult", id, ok: true }),
+        () => sendCmd({ type: "copyResult", id, ok: false }),
+      );
     } else if (msg.type === "ambience") {
       ambience.current = effectivePaused ? undefined : msg.ambience;
     }

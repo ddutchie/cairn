@@ -37,7 +37,7 @@ While the performance overlay is on (panel open or shut), it records every gap b
 
 The copied text starts with the screen, settings and build, then totals: how many hitches had a finger down, how many touches were followed by one, how often the panel was open, and how many sim steps on-time frames ran beside what a plain accumulator would have run (the loops step through `shared/arcade/pixel/step-clock.ts`, which keeps a 60 Hz display at one step a frame). Then the last 50 hitches:
 
-- From the frame before the gap: `step`, `draw`, `rest`, `outside` (the part of the gap not spent in frame code), the triangle data sent to the GPU, and tags such as `terrain-rebuild`, `cave-enter`, `cave-chunks` and the sim's events and sound cues.
+- From the frame before the gap: `step`, `draw`, `rest`, `outside` (the part of the gap outside the measured step, draw and rest, which starts when the frame's own work does; it includes the wait for the callback and any work before it), the triangle data sent to the GPU, and tags such as `terrain-rebuild`, `cave-enter`, `cave-chunks` and the sim's events and sound cues.
 - From the frame that arrived late: `late` (delay between its timestamp and its callback), the touches handled during the gap and the time they took (phone only), and the `next:` tags.
 - `timer`, only with **TMR** on: the longest wait for a 4 ms timer. Near the length of the gap, the page was busy; small, it was idle and the delay came from the GPU, display or system. The timer costs some wake-ups, and switching it clears the record.
 

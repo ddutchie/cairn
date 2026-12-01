@@ -425,6 +425,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
     let uploadedTris = 0;
+    // A frame that returns early below uploaded nothing.
+    lastUploadKb = 0;
     if (st && st.records.length > 0) {
       if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
         ren.resetStatic?.();
@@ -721,6 +723,7 @@ export function createCanvasBackend(
   // A new game starts with an empty census, so a 2D one never shows the last 3D game's.
   lastGpuCalls = lastGpuTris = 0;
   lastGpuMs = lastGlMs = null;
+  lastUploadKb = 0;
   return {
     createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D),
     makeImage: rgbaToCanvas,
