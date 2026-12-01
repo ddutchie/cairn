@@ -230,8 +230,7 @@ export function list_ready_tasks(db: Database.Database, _snap: Snapshot, args: R
 
 export function update_task(db: Database.Database, snap: Snapshot, args: Record<string, any>) {
   const { cardId, title, description, priority, dueDate, columnId, tagIds, tagNames, assignee,
-          archived, blockedBy, unblockFrom,
-          expectedVersion: taskExpectedVersion } = args;
+          archived, blockedBy, unblockFrom } = args;
 
   // Must query DB directly for archived cards not in snap
   const _rawCard = snap.cards.find((c) => c.id === cardId)
@@ -243,13 +242,6 @@ export function update_task(db: Database.Database, snap: Snapshot, args: Record<
     if (!col) return { error: "Column not found" };
     if (col.projectId !== card.projectId) {
       return { error: "That column belongs to a different project than the task. Pass a column from the task's own project; moving a task between projects isn't supported here." };
-    }
-  }
-
-  if (taskExpectedVersion !== undefined) {
-    const currentVersion = getCardVersion(db, cardId as string);
-    if (currentVersion !== null && currentVersion !== (taskExpectedVersion as number)) {
-      return { error: `Version conflict: task has been modified (expected v${taskExpectedVersion as number}, got v${currentVersion}). Fetch the latest state before retrying.` };
     }
   }
 

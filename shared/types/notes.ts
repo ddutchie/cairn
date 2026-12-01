@@ -38,8 +38,7 @@ export type Note = {
   archivedAt?: string;
   /** Set on a tombstoned (soft-deleted) row; live queries never return these. */
   deletedAt?: string;
-  /** Monotonically incrementing write counter. Used for optimistic-concurrency
-   * checks by MCP tools that accept an optional expectedVersion argument. */
+  /** Monotonically incrementing write counter. */
   version: number;
 };
 

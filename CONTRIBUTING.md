@@ -25,9 +25,11 @@ This guide covers everything you need to go from zero to a working dev environme
 - [Working on specific areas](#working-on-specific-areas)
   - [Working on the Agent workspace](#working-on-the-agent-workspace)
   - [Working on the Cairn Agent](#working-on-the-cairn-agent)
+  - [Adding a new MCP / AI chat tool](#adding-a-new-mcp--ai-chat-tool)
 - [Tests](#tests)
 - [Submitting a pull request](#submitting-a-pull-request)
 - [Good first issues](#good-first-issues)
+- [Questions](#questions)
 
 ---
 
@@ -35,10 +37,9 @@ This guide covers everything you need to go from zero to a working dev environme
 
 ### Prerequisites
 
-- **Node.js 22+** — check with `node --version` (esbuild targets Node 24; `@types/node` is v22)
-- **macOS** — the dev workflow is macOS-first. Windows and Linux are untested but may work.
-- **Python 3** — required by some native build tooling (usually pre-installed on macOS)
-- **Xcode Command Line Tools** — `xcode-select --install` if you haven't already
+- **Node.js 24** — what CI and releases use. The dependencies need at least 22.22.2 on the 22 line, or 24.15 on the 24 line. Check with `node --version`
+- **macOS** — day-to-day development happens on macOS. Releases are also built for Windows and Linux, and CI runs on Linux
+- **Python 3** and **Xcode Command Line Tools** (`xcode-select --install`) — for native build tooling
 
 ### First-time setup
 
@@ -46,14 +47,14 @@ This guide covers everything you need to go from zero to a working dev environme
 git clone https://github.com/ddutchie/cairn
 cd cairn
 npm install
-npm run rebuild   # compiles better-sqlite3 native binaries for all three ABI targets
-npm run compile   # bundles the Electron main process + MCP server
+npm run rebuild   # puts the native SQLite binaries where Electron, the MCP binary and vitest look for them
+npm run compile   # bundles the Electron main process, MCP server and sidecar servers
 npm run dev       # starts Next.js + Electron together
 ```
 
-> **Why `npm run rebuild`?** Cairn uses `better-sqlite3`, a native Node addon. It needs to be fanned out for three runtime contexts: the Electron ABI, the Node ABI used by the self-contained MCP binary, and the system Node ABI used by vitest (arch-separated arm64 + x64, re-signed on macOS — see AGENTS.md). `npm run rebuild` handles all three in the correct order. You need to re-run it if you update the Electron version.
+> **Why `npm run rebuild`?** Cairn uses `better-sqlite3`, a native Node addon. Its prebuilt N-API binary works in all three runtimes (Electron, the self-contained MCP binary and the system Node used by vitest), but each one loads it from its own folder, arch-separated and re-signed on macOS (see [AGENTS.md](AGENTS.md#native-modules)). Run it again after updating `better-sqlite3` or Electron. On Linux it also compiles `node-pty`.
 
-The app opens automatically once Next.js is ready (usually ~10s on first run).
+The app opens automatically once Next.js is ready.
 
 ### Subsequent dev sessions
 
@@ -61,12 +62,12 @@ The app opens automatically once Next.js is ready (usually ~10s on first run).
 npm run dev
 ```
 
-That's it — `compile:watch` runs in parallel and rebuilds the Electron main process on every `.ts` change. The renderer (Next.js) hot-reloads automatically.
+That's it — `compile:watch` runs in parallel and rebuilds the Electron bundles when `.ts` files change, and Electron restarts when the main or preload bundle does. The renderer (Next.js) hot-reloads.
 
 ### Useful commands
 
 ```bash
-npm run type-check:all    # tsc --noEmit for renderer + electron — run this before every commit
+npm run type-check:all    # renderer + electron + shared — run this before every commit
 npm test                  # full gate (licenses + features + compile + vitest) — run this before every commit
 npm run test:watch        # watch mode
 npm run test:e2e          # E2E smoke tests (headless Chromium) — run before any UI PR
@@ -74,109 +75,63 @@ npm run compile           # one-shot rebuild of dist-electron/ + dist-mcp/
 npm run lint              # eslint (CI uses --max-warnings 0 — keep it clean)
 ```
 
+The first `test:e2e` run needs a browser: `npx playwright install chromium`.
+
+The mobile companion app in `mobile/` has its own dependencies and checks — see [mobile/README.md](mobile/README.md).
+
 ### Getting help
 
-Not sure where to start? Open a [GitHub Discussion](https://github.com/ddutchie/cairn/discussions) — ask questions, share ideas, or introduce yourself. For bugs use [GitHub Issues](https://github.com/ddutchie/cairn/issues).
+Not sure where to start? [Ask a question](https://github.com/ddutchie/cairn/issues/new?template=question.md) on the issue tracker. [Bugs](https://github.com/ddutchie/cairn/issues/new/choose) go there too.
 
-> **Working with an AI coding agent?** Read [AGENTS.md](AGENTS.md) — it has architecture conventions and build commands tuned for LLM context windows (and is what powers the built-in Cairn agent).
+> **Working with an AI coding agent?** Read [AGENTS.md](AGENTS.md) — the architecture guide written for coding agents (and read by the built-in Cairn agent). It also has the "Where things live" table: check it before writing a new helper.
 
 ---
 
 ## Project structure
 
-<details>
-<summary>View directory tree</summary>
-
 ```
 cairn/
-├── electron/               # Electron main process (Node.js, runs in Electron)
+├── electron/               # Electron main process
 │   ├── main.ts             # Startup: BrowserWindow, IPC registration, file watcher
 │   ├── preload.ts          # contextBridge: composes window.electron from preload/<domain>.ts
 │   ├── preload/            # One slice of window.electron per domain; ipc.ts holds the typed helpers
-│   ├── mcp-server.ts       # Standalone MCP binary entry point (imports queries.ts helpers)
-│   ├── notes-files.ts      # Note file I/O: read/write/parse .md files
+│   ├── mcp-server.ts       # Standalone MCP server entry point
+│   ├── notes-files.ts      # Note sync between .md files and SQLite
 │   ├── file-watcher.ts     # chokidar watcher → SQLite sync on external .md edits
 │   ├── workspace-config.ts # Read/write workspace-config.json
-│   ├── db/
-│   │   ├── client.ts       # ABI-isolated better-sqlite3 bootstrap
-│   │   ├── schema.ts       # SQLite DDL + versioned migration runner
-│   │   ├── queries.ts      # All typed SQLite query helpers
-│   │   ├── graph-queries.ts# Knowledge Graph relationship queries
-│   │   ├── defaults.ts     # DEFAULT_COLUMNS
-│   │   └── utils.ts        # newId(), ts()
-│   ├── ipc/
-│   │   ├── handlers.ts     # Orchestrator — delegates to per-domain registrars below
-│   │   ├── result-helpers.ts # handle(), ok(), err(), DbContext
-│   │   ├── db-handlers.ts  # db:* CRUD channels (workspaces, projects, notes, cards, tags)
-│   │   ├── flow-handlers.ts# db:flow:* channels (incl. AI summarizer BFS)
-│   │   ├── ai-handlers.ts  # ai:* channels (generatePrd, localLLMStatus)
-│   │   ├── llama-handlers.ts# llama:* channels (on-device LLM server)
-│   │   ├── graph-handlers.ts# db:graph:* channels
-│   │   ├── chat-db-handlers.ts# db:chat:* CRUD channels
-│   │   ├── session-handlers.ts   # db:session:* channels
-│   │   ├── pdf-export.ts   # app:exportNotePdf (uses lib/pdf-template.ts)
-│   │   ├── url-metadata.ts # db:flow:url:fetch (uses lib/url-metadata.ts)
-│   │   ├── migration-handlers.ts # app:*igration* channels
-│   │   ├── settings-handlers.ts # app:{get,save}* settings channels
-│   │   ├── agent.ts        # agent:* IPC channels — PTY spawn, file I/O, git diff
-│   │   ├── chat.ts         # AI config resolution + compact-thread / transcript-summary IPC
-│   │   ├── chat-session.ts # db:chat:sessionMessages replay reads (session-as-truth)
-│   │   └── registry.ts     # registerContractHandle/registerIpcOn; db:changed after `writes: true` channels
-│   ├── lib/
-│   │   ├── llm.ts          # callLLM, streamCompletion
-│   │   ├── tools.ts        # TOOLS definitions, buildSystemPrompt
-│   │   ├── context.ts      # buildContextResponse (get_context)
-│   │   ├── read-tools.ts   # executeReadTool — shared read dispatch for chat
-│   │   └── ...
-│   └── shared/
-│       ├── db-mappers.ts   # Row→domain object mappers (toWorkspace, toProject, toNote, etc.)
-│       ├── notes-io.ts     # Note file I/O helpers (shared across Electron + MCP)
-│       ├── read-tools-pure.ts # executeSearchNotes, executeSearchTasks, executeGetProjectContextPack
-│       └── text-utils.ts   # toSlug, stripMarkdown (no native deps — shared safely)
+│   ├── agent/              # The Cairn agent engine: loop, tools, policy, sandbox, session logs
+│   ├── db/                 # client.ts, schema.ts, queries.ts (barrel) + per-domain *-queries.ts
+│   ├── ipc/                # Per-domain IPC registrars; handlers.ts, registry.ts, engine-bridge.ts
+│   ├── mcp/                # MCP server instructions and tool handlers (mcp/tools/)
+│   ├── lib/                # Main-process helpers: tool schemas, prompts, LLM, pollers, tray…
+│   ├── host-shared/        # Used by both the app and the MCP server: note file I/O, mappers, text utils
+│   ├── embeddings/         # Local embeddings server
+│   ├── runtime/            # Local model runtime server
+│   ├── sync/               # Desktop side of device sync
+│   └── test-support/       # Shared test fixtures (makeDb etc.)
 │
-├── src/                    # Next.js renderer (React, runs in BrowserWindow)
-│   ├── app/
-│   │   ├── page.tsx        # Root shell: hydration, keyboard shortcuts, view switcher
-│   │   └── globals.css     # Design tokens, base styles, font scaling
-│   ├── store/
-│   │   ├── index.ts        # Zustand store composition + hydration
-│   │   └── slices/         # ui, workspace, board, notes, tags, chat, graph, selectors
-│   ├── components/
-│   │   ├── layout/         # Sidebar, topbar, project overview, app-chrome (UpdateBanner, ErrorToasts)
-│   │   ├── kanban/         # Board, columns, cards, card detail
-│   │   ├── notes/          # Note editor, markdown components
-│   │   ├── flow/           # Idea Flow canvas + node components
-│   │   ├── graph/          # Knowledge Graph + all analytics canvases + shared analytics modules
-│   │   ├── insights/       # InsightsView (analytics hub)
-│   │   ├── agent/          # Agent workspace (PTY + Cairn native agent): AgentChatPane, SessionBrowser, ContextRing, SpawnAgentModal, file tree, CM6 editor, xterm terminal, diff viewer
-│   │   ├── chat/           # AI chat panel (chat-panel/index.tsx + sub-folder)
-│   │   ├── search/         # Global search panel
-│   │   ├── settings/       # Settings sections
-│   │   ├── shared/         # Cross-feature shared components (e.g. CairnRefChip)
-│   │   └── ui/             # Shared primitives: Button, Input, Dialog, Badge, ModalShell, etc.
-│   ├── hooks/              # useChatStream, useLoadGraph, useIpcErrorToasts
-│   ├── lib/                # constants, events, utils, storage, editor-theme (shared CM6 theme)
-│   └── types/              # All shared TypeScript types (incl. PiAgentMessage, TerminalSession)
+├── shared/                 # Pure code used by main, renderer and mobile: types/, ipc/contract.ts, formatters…
 │
-├── scripts/                # Build utilities (not bundled)
-│   ├── rebuild-native.js   # Rebuilds better-sqlite3 for all three ABIs
-│   ├── build.js            # electron-builder orchestration
-│   ├── generate-licenses.js# Generates src/generated/licenses.json
-│   └── ...
+├── src/                    # Next.js renderer
+│   ├── app/                # page.tsx (root shell, view switcher, shortcuts), globals.css (design tokens)
+│   ├── store/              # Zustand store: index.ts + slices/
+│   ├── components/         # One folder per feature; ui/ holds the shared primitives
+│   ├── hooks/              # Shared React hooks
+│   ├── lib/                # Renderer helpers; lib/ipc/ typed IPC clients, lib/viz/ chart hooks and colours
+│   └── types/              # Renderer types (re-exports leaf types from shared/)
 │
+├── mobile/                 # Expo companion app (separate package)
+├── tests/                  # Playwright E2E, perf tests and IPC mocks
+├── scripts/                # Build, release and generator scripts
+├── docs/                   # Design language, plans and guides
 ├── changelogs/             # One .md file per release
 ├── AGENTS.md               # Architecture guide for AI coding agents
 └── README.md
 ```
 
-</details>
-
 ---
 
 ## Architecture
-
-<details>
-<summary>Process model, storage, data model, write paths, key files</summary>
 
 ### Views
 
@@ -184,48 +139,56 @@ cairn/
 |------|-----|-------|-------------|
 | Overview | `⌘1` | Project | Project summary — metrics, pinned notes, recent activity |
 | Notes | `⌘2` | Project | Split-pane markdown editor |
-| Extra views | `⌘3`–`⌘9` | Mixed | Walk the visible views in sidebar order (default: Board, Calendar, Idea Flow, Agent, Knowledge Graph, Insights, Automations, Usage; the all-projects calendar shares the Calendar entry; Usage only gets a number when an earlier view is hidden). Hide views in Settings → Sidebar & views to compress the range |
-| Board | _(dynamic)_ | Project | Kanban with drag-and-drop |
-| Idea Flow | _(dynamic)_ | Project | Freeform node canvas |
-| Agent | _(dynamic)_ | Project | Coding agent workspace — Cairn native agent (chat UI) or external PTY agent (Claude Code, OpenCode, Aider); file tree, CM6 editor, xterm.js terminal, git diff viewer |
-| Knowledge Graph | _(dynamic)_ | Workspace | Force-directed and Radial tree of notes/cards/tags (`GraphLayoutMode = "force" \| "radial"`) |
-| Insights | _(dynamic)_ | Workspace | Analytics canvases: Ridgeline, Beeswarm, Bullet, Sankey, Timeline, Matrix, Table |
-| Settings | — | App | General, AI (Chat / Coding Agents / MCP tabs), Extensions, Embeddings, Writing Style, Device Sync, System |
+| Board | by position | Project | Kanban with drag-and-drop |
+| Calendar | by position | Project or workspace | Tasks by due date |
+| Idea Flow | by position | Project | Freeform node canvas |
+| Agent | by position | Project | Coding agent workspace — Cairn's own agent or an external PTY agent (Claude Code, OpenCode, Aider); file tree, editor, terminal, git view |
+| People | by position | Workspace | People you work with, their meetings and notes |
+| Knowledge Graph | by position | Workspace | Force-directed, 3D and Radial views of the workspace graph |
+| Insights | by position | Workspace | Analytics canvases (Ridgeline, Beeswarm, Bullet, Sankey, Timeline, Matrix, Table, Semantic) plus the People canvases (Relationships, Org chart) |
+| Automations, Usage | by position | Workspace | Scheduled agent runs; model usage and cost |
+| Today | — (sidebar) | Workspace | Daily brief |
+| Settings | — | App | One grouped rail: App, AI, Extensions and Data pages |
+
+**Shortcuts by position:** `⌘3`–`⌘9` go to the visible views in `NUMBERED_VIEWS` order (`src/components/layout/sidebar-utils.ts`). Hiding a view in Settings → Sidebar & views moves the later ones up. The all-projects calendar only takes a number when the project calendar is hidden.
 
 ### Process model
 
-Cairn has two processes that share the same `cairn.db` (SQLite WAL mode):
+The Electron app and the standalone MCP server share the same `cairn.db` (SQLite, WAL mode). The app also runs local sidecar servers for embeddings and models.
 
-**Renderer** (Next.js + React) — everything in `src/`. Never touches the filesystem or database directly. All data operations go through `window.electron.*` calls, defined in `electron/preload/<domain>.ts` (composed by `electron/preload.ts`), typed by `shared/ipc/contract.ts`, and handled in `electron/ipc/handlers.ts`.
+**Renderer** (Next.js + React) — everything in `src/`. Never touches the filesystem or database directly. Calls go through the typed clients in `src/lib/ipc/` to `window.electron`, which is defined in `electron/preload/<domain>.ts` (composed by `electron/preload.ts`). Channels and payloads are typed in `shared/ipc/contract.ts` and registered in `electron/ipc/` with `registerContractHandle`.
 
-**Main process** (Node.js) — everything in `electron/`. Owns the SQLite database, the filesystem, and the AI chat loop. Returns `{ data: T } | { error: string }` from every IPC handler.
+**Main process** (Node.js) — everything in `electron/`. Owns the database, the filesystem and the agent engine. Handlers return `{ data: T } | { error: string }` via `handle()`.
 
-**External agent workspace** (`electron/ipc/agent.ts`) — PTY sessions spawned via `node-pty` in the main process. File I/O is validated against registered `code_directory` paths before any read/write. Sessions are keyed by `sessionId`; PTY output is streamed to the renderer via `agent:data` IPC events. The renderer-side `TerminalManager` singleton holds `xterm.js` instances so they survive view navigation.
+**External agent workspace** (`electron/ipc/agent-handlers.ts`) — PTY sessions spawned via `node-pty`. File access is validated against registered `code_directory` paths. PTY output is streamed to the renderer as `agent:data` events, and the renderer-side `TerminalManager` holds the `xterm.js` instances so they survive view navigation.
 
-**Cairn coding agent** — a stateful multi-turn agent (Cairn's own engine in `electron/agent/`) running entirely in the main process. No external binary required. Session type `"coding"` in the terminal sessions store; rendered by `AgentChatPane` instead of xterm. Key files:
+**Cairn agent engine** (`electron/agent/`) — one engine runs chat, coding and automation turns in the main process. No external binary required. Key files:
 
-- `electron/ipc/session-runtime-handlers.ts` — IPC handler; abort/persona lifecycle and `session:*` channels
-- `electron/ipc/engine-bridge.ts` — the seam between IPC handlers and the engine: builds each turn's toolset, profile and hooks, runs chat, coding and automation turns
-- `electron/agent/host.ts` — `AgentHost`: sessions, turns, approvals (`gate.ts` + pure `policy.ts`), subagents, goals; JSONL logs in `agent/session/`
-- `electron/agent/tools/` — the tools (fs, bash, jobs, terminals, LSP, subagents, Cairn data tools, MCP); `agent/sandbox.ts` confines shell commands
-- `electron/agent/host-store.ts` — the single adapter between the engine and app I/O (DB, config, usage)
-- `electron/lib/coding-session-prompt.ts` — stable Cairn coding-session context
+- `electron/ipc/session-runtime-handlers.ts` — `session:*` channels, abort and persona lifecycle
+- `electron/ipc/engine-bridge.ts` — the seam between IPC handlers and the engine (implementation in `electron/ipc/engine/`)
+- `electron/agent/host.ts` — `AgentHost`: sessions, turns, approvals (`gate.ts` + pure `policy.ts`), subagents, goals
+- `electron/agent/session/` — JSONL session logs, replay and legacy-log import
+- `electron/agent/tools/` — the tools; `buildToolset` in `tools/index.ts` decides which surface gets which
+- `electron/agent/host-store.ts` — the adapter between the engine and app I/O (DB, config, usage)
+- `electron/agent/provider.ts` (streaming) and `one-shot.ts` (single reply) — the only model transport
+- `electron/lib/coding-session-prompt.ts` — Cairn coding-session context
 
-The agent has access to a curated subset of Cairn's data tools (notes CRUD, task management, idea flow) through the engine's toolset. `ensure_note` is the preferred write tool — idempotent by title, no duplicates. `AgentView` is always mounted (CSS-hidden when inactive) so agent refs and IPC subscriptions survive view switches.
+Chat gets Cairn's data tools and no filesystem or shell tools; coding sessions add the filesystem and exec stack. `AgentView` is always mounted (CSS-hidden when inactive) so agent refs and IPC subscriptions survive view switches.
 
-**MCP server** (`electron/mcp-server.ts`) — a separate compiled binary that external AI agents connect to. Shares the same SQLite database and writes `.md` files directly; the Electron UI refreshes automatically via WAL mtime polling. The MCP tool files in `electron/mcp/tools/*` import query helpers from `electron/db/queries.ts` and `electron/db/graph-queries.ts` — these are the same helpers used by the Electron main process. The only ABI-sensitive operation is constructing the `Database` instance (once, in `mcp-server.ts` via `new Database(dbPath, { nativeBinding })`); after that, all `db.prepare(...).run(...)` calls work on that handle regardless of which TS file defines them.
+**MCP server** (`electron/mcp-server.ts`) — a separate compiled binary that external AI agents connect to. It works while the app is closed, shares the database and writes `.md` files directly; a running app notices by polling the database's WAL file. Its tool handlers in `electron/mcp/tools/*` use the same query helpers as the app. Only constructing the `Database` is ABI-sensitive (see [IPC boundary](#ipc-boundary)).
 
-External `.md` edits (e.g. the user editing a note in another editor) are picked up by a **chokidar file watcher** in the main process, which parses the frontmatter and upserts the SQLite row, then fires `db:changed` to the renderer.
+External `.md` edits (e.g. a note edited in another editor) are picked up by a **chokidar file watcher** in the main process, which upserts the SQLite row and fires `db:changed` to the renderer.
 
 ### Workspace folder
 
-On first launch Cairn asks the user to choose a **workspace folder** — any directory they control (Documents, iCloud Drive, a git repo, etc.). Everything Cairn owns lives inside it:
+On first launch Cairn asks for a **workspace folder** — any directory you control (Documents, iCloud Drive, a git repo, an Obsidian vault). Notes and the database live inside it:
 
 ```
 <workspace>/
-  cairn.db          ← SQLite: projects, tasks, columns, chat (WAL mode)
+  cairn.db              ← SQLite database
   <Project Name>/
-    <Note Title>.md   ← one file per note, YAML frontmatter + markdown body
+    <Note Title>.md     ← one file per note, YAML frontmatter + markdown body
+    <Folder>/<Note>.md  ← note folders are real subfolders
 ```
 
 The workspace path is stored in `<userData>/workspace-config.json` so it survives app updates.
@@ -236,10 +199,10 @@ The workspace path is stored in `<userData>/workspace-config.json` so it survive
 |------|-------|-----|
 | Notes content | `.md` files | Human-readable, portable, editable in any editor |
 | Note metadata | YAML frontmatter in the same `.md` file | Keeps content and metadata together |
-| Projects, tasks, columns, chat | `cairn.db` (SQLite) | Relational structure, fast queries, drag-and-drop ordering |
-| SQLite search index for notes | `content_text` column in `notes` table | Keeps full-text search fast without parsing files |
+| Everything else (projects, tasks, columns, chat, ideas, people…) | `cairn.db` (SQLite) | Relational structure, fast queries, drag-and-drop ordering |
+| Note search text | `content_text` column in the `notes` table | Full-text search without parsing files |
 
-Every note write (from the UI, AI chat, or MCP server) writes to **both** the `.md` file and SQLite simultaneously. The SQLite `notes` table is the read cache; the `.md` file is the source of truth for content.
+Every note write (UI, AI chat or MCP) updates **both** the `.md` file and SQLite.
 
 ### Note file format
 
@@ -249,6 +212,7 @@ id: abc123def456
 projectId: xyz789
 workspaceId: ws001
 title: My Note
+folder: ""
 tagIds: []
 linkedNoteIds: []
 linkedCardIds: []
@@ -260,167 +224,104 @@ updatedAt: 2025-01-01T00:00:00.000Z
 Note body in plain markdown.
 ```
 
-The `id` in the frontmatter is the stable identifier — **filenames are derived from the title** and can change when a note is renamed. The file watcher uses frontmatter `id` to match files to SQLite rows.
+The `id` in the frontmatter is the stable identifier, and the file watcher uses it to match files to rows. A new file is named after the title, but **later saves keep the filename** — only an explicit rename changes it, because Obsidian resolves `[[wikilinks]]` by filename. Frontmatter keys Cairn doesn't own are preserved.
 
 ### Data model
 
 ```
 Workspace
   └── Project
-        ├── Note[]           (.md file + SQLite row, type = "note")
+        ├── Note[]           (.md file + SQLite row, type = "note" or "template")
         ├── BoardColumn[]    (SQLite only)
         │     └── TaskCard[] (SQLite only)
-        ├── IdeaFlow         (SQLite only — one per project, auto-created)
+        ├── IdeaFlow         (SQLite only — one per project)
         │     ├── IdeaFlowNode[]  (type: idea | note_ref | task_ref | group | url | ai_summary)
         │     └── IdeaFlowEdge[]
         └── ChatThread       (SQLite only)
               └── ChatMessage[]
 ```
 
-Notes and task cards link bidirectionally via `linkedNoteIds` / `linkedCardIds`.
+This is abbreviated: people, meetings, tags and automations are in `shared/types/` and `electron/db/schema.ts`.
 
-Notes can also have `type = 'template'` (reusable note templates). Dashboards (`type = 'dashboard'`, HTML content) were removed in 3.1.3; `electron/db/legacy-dashboards.ts` converts any remaining live row into a markdown note at boot, keeping its HTML in a fenced code block.
+Notes and task cards link bidirectionally via `linkedNoteIds` / `linkedCardIds`. Dashboards (`type = 'dashboard'`) were removed in 3.1.3; `electron/db/legacy-dashboards.ts` converts any remaining one into a markdown note at boot.
 
 ### Write paths
 
 ```
 Note write (UI / chat / MCP)
   │
-  ├── writeNoteFile()  → <workspace>/<Project>/<Title>.tmp → rename → .md  (atomic)
-  └── SQLite upsert   → notes table (type='note', content_text re-derived from markdown,
-                         version = version + 1)
+  ├── writeNoteFile()  → same location: rewrite in place (with a .bak while writing)
+  │                      moved or renamed: write .md.tmp → rename → remove the old file
+  └── SQLite upsert    → notes table (content_text re-derived from markdown, version + 1)
 
-External .md edit (live)
+External .md edit (app running)
   │
-  └── chokidar watcher → parseNoteFile() → upsertNoteFromFile() → SQLite
-                                                                 → db:changed → renderer refresh
+  └── chokidar watcher → SQLite → db:changed → renderer refresh
 
-External .md edit (startup — Cairn was closed)
+External .md edit (Cairn was closed)
   │
-  └── syncNotesFromDisk() → compare frontmatter updatedAt / file mtime vs DB updated_at
-                           → if file is newer: upsertNoteFromFile() → SQLite
+  └── syncNotesFromDisk() at startup → compare frontmatter updatedAt / file mtime with the DB
+                                     → newer files are upserted
 ```
 
-**AI edit lock.** While the AI writes to a note the editor enters read-only mode:
+`writeNoteFile()` lives in `electron/host-shared/notes-io.ts`; `syncNotesFromDisk()` in `electron/notes-files.ts`. Read the comments in `writeNoteFile()` before changing how files are written: the in-place rewrite stops the file watcher from mistaking a save for a delete.
 
-- **In-process (chat executor)** — `electron/lib/ai-write-lock.ts` holds a module-level `Set<string>`. The 5 note-writing cases in `chat-executor.ts` call `lockNote` / `unlockNote` in a try/finally. The lock fires `note:aiWriteStarted` / `note:aiWriteEnded` directly to the renderer via `webContents.send`.
-- **Cross-process (MCP server)** — `mcp_active_writes` SQLite table (migration v11). MCP tools INSERT on start, DELETE on finish. The WAL poller diffs the table each tick and fires the same IPC events.
+**AI edit lock.** While the AI writes to a note the editor is read-only:
 
-The renderer's `note-editor.tsx` subscribes to both events and flips the CM6 editor into `readOnly` mode via a `Compartment` — no editor recreation, undo history preserved.
+- **In-process (agent engine)** — `electron/lib/ai-write-lock.ts` holds a `Set` of note ids. The note-writing cases in `electron/agent/tools/cairn-executor.ts` lock and unlock in a `try/finally`, which sends `note:aiWriteStarted` / `note:aiWriteEnded` to the renderer.
+- **Cross-process (MCP server)** — the `mcp_active_writes` SQLite table. MCP tools insert a row on start and delete it when done; the poller (`electron/lib/mcp-poller.ts`) fires the same events.
 
-**Optimistic concurrency.** Both `notes` and `task_cards` carry a `version INTEGER` (migrations v12/v13) that increments on every write. MCP tools that mutate notes or tasks accept an optional `expectedVersion` argument and return a conflict error if the row version has advanced since the caller last read it. `get_item` returns the current `version` for both.
+`note-editor.tsx` listens for both and flips the CodeMirror editor to read-only through a `Compartment`, so undo history is preserved.
+
+**Row versions.** `notes` and `task_cards` carry a `version` integer that increments on every write, and `get_item` returns it.
 
 ### Font scaling
 
-`--font-scale` is a CSS custom property set inline on `<html>` by `applyFontScale()`. Root `font-size: calc(14px * var(--font-scale))` drives all `rem`-based Tailwind classes proportionally. The preference is persisted to `localStorage` under the key `fontScale`. SVG canvas `fontSize` attributes must be multiplied by `useFontScale()` from `src/components/graph/analyticsHooks.ts`.
-
-**Rule:** never use `text-[Npx]` Tailwind classes — use `rem` equivalents (`text-[0.714rem]`, `text-[0.786rem]`, etc.) so text scales with the font size setting.
+`--font-scale` is a CSS custom property set inline on `<html>` by `applyFontScale()`. The root `font-size: calc(14px * var(--font-scale))` scales every `rem`-based Tailwind class. The preference is stored in `localStorage` under `fontScale`. SVG `fontSize` attributes must be multiplied by `useFontScale()` from `src/lib/viz/hooks.ts`. The type scale is under [Styling](#styling).
 
 ### Analytics canvas pattern
 
-All analytics canvases share a common pattern:
+All analytics canvases share a pattern:
 
 ```
 InsightsView
   └── <XxxCanvas nodes={allNodes} />
         ├── useContainerDims(ref)   — ResizeObserver → { width, height }
-        ├── useScopedData(nodes)    — derives activeProjects, scopedCards from store
-        ├── useFontScale()          — returns fontScale multiplier for SVG fontSize
+        ├── useScopedData(nodes)    — derives activeProjects, scopedCards from the store
+        ├── useFontScale()          — font scale multiplier for SVG fontSize
         └── D3 / SVG rendering
 ```
 
-Shared modules live in `src/components/graph/`: `analyticsUtils.ts` (constants, `PRIORITY_COLOR`, `resolveCssVar`, `truncateName`, `CANVAS_PAD`), `analyticsHooks.ts` (`useContainerDims`, `useScopeSets`, `useScopedData`, `useFontScale`, `useRelativePointer`, `useNow`), `AnalyticsShared.tsx` (`<CanvasEmptyState>`, `<CanvasCallout>`, `<SvgTimeAxis>`).
+| Module | Provides |
+|--------|----------|
+| `src/lib/viz/hooks.ts` | `useContainerDims`, `useFontScale`, `useResizeObserver`, `useRelativePointer`, `useNow`, `useThemeRepaint` |
+| `src/lib/viz/color.ts` | `resolveCssVar`, `createCssVarReader`, `withAlpha`, `tokenToCssVar` |
+| `src/components/graph/analyticsHooks.ts` | `useScopeSets`, `useScopedData` |
+| `src/components/graph/analyticsUtils.ts` | `PRIORITY_COLOR`, `PRIORITY_WEIGHT`, `CANVAS_PAD`, `truncateName`, `HOUR_MS`, `DAY_MS` |
+| `src/components/graph/AnalyticsShared.tsx` | `<CanvasEmptyState>`, `<CanvasCallout>`, `<SvgTimeAxis>` |
 
 ### Key files
 
-**Electron main process**
+The process model above lists the engine files. Beyond those:
 
 | File | Purpose |
 |------|---------|
-| `electron/main.ts` | Startup orchestrator — BrowserWindow, IPC registration, file watcher |
-| `electron/migrations.ts` | Workspace migration registry, runner, and layout upgrade schemas |
+| `electron/main.ts` | Startup — window, IPC registration, file watcher |
+| `electron/migrations.ts` | Workspace migrations (folder layout, imports) |
+| `electron/db/schema.ts` | SQLite DDL + versioned migrations (`PRAGMA user_version`) |
+| `electron/db/queries.ts` | Barrel over the per-domain `*-queries.ts` modules |
+| `electron/db/graph-queries.ts` | Knowledge Graph queries |
+| `electron/ipc/handlers.ts` | Calls most per-domain registrars; the rest are registered in `main.ts` |
+| `electron/lib/tool-schemas.ts` | `TOOL_SCHEMAS` — the model-facing Cairn tools |
+| `electron/lib/chat-prompt.ts` | `TOOLS`, `TOOL_LABELS`, `buildSystemPrompt` |
+| `electron/lib/llm.ts` | LLM base URL handling and config types |
 | `electron/lib/protocol.ts` | `app://` scheme registration + CSP headers |
-| `electron/lib/tray.ts` | System tray icon, menu, and badge update logic |
-| `electron/lib/ai-write-lock.ts` | Module-level `Set<string>` tracking active in-process AI note writes; fires `note:aiWriteStarted/Ended` IPC |
-| `electron/lib/mcp-poller.ts` | WAL mtime polling → `db:changed` IPC + MCP notification dispatch + `mcp_active_writes` diff for cross-process AI lock events |
-| `electron/lib/read-tools.ts` | `executeReadTool(db, snap, tool, args)` — shared read dispatch used by chat |
-| `electron/workspace-config.ts` | Read/write `workspace-config.json`; resolve `cairn.db` path |
-| `electron/notes-files.ts` | Note file I/O: `writeNoteFile` (atomic `.tmp` → rename), `deleteNoteFile`, `parseNoteFile`, `upsertNoteFromFile`, `syncNotesFromDisk` (startup timestamp compare), `cleanStaleTmpFiles` |
-| `electron/file-watcher.ts` | chokidar watcher on workspace root; syncs external `.md` edits to SQLite |
-| `electron/ipc/handlers.ts` | Orchestrator — calls per-domain registrars (`db-handlers`, `flow-handlers`, `ai-handlers`, `llama-handlers`, `graph-handlers`, `chat-db-handlers`, `session-handlers`, `pdf-export`, `url-metadata`, `mobile-handlers`, `migration-handlers`, `settings-handlers`); all wrapped in `handle()` returning `IpcResult<T>` |
-| `electron/ipc/agent.ts` | All `agent:*` IPC channels — PTY spawn/kill, file I/O, git diff, `assertWithinCodeDirectory` |
-| `electron/ipc/chat.ts` | AI config resolution, compact-thread and transcript-summary IPC |
-| `electron/agent/tools/cairn-executor.ts` | Executes the Cairn data tools for the engine |
-| `electron/ipc/session-runtime-handlers.ts` | Coding-session IPC adapter — abort/persona lifecycle and `session:*` channels |
-| `electron/ipc/engine-bridge.ts` | Engine seam: toolset/profile assembly and chat, coding and automation turns |
-| `electron/agent/host.ts` | `AgentHost`: sessions, turns, approvals, subagents, goals |
-| `electron/agent/host-store.ts` | Adapter between the engine and app I/O (DB, config, usage) |
-| `electron/agent/tools/` + `electron/agent/sandbox.ts` | Filesystem, search, shell (sandboxed), jobs, terminals, LSP and subagent tools |
-| `electron/lib/coding-session-prompt.ts` | Stable Cairn coding-session context; plan guidance lives in the engine's plan-mode prompt |
-| `electron/lib/truncation.ts` | `truncateOutput(text, opts)` — unified byte+line cap for all coding tool outputs; exports `DEFAULT_MAX_BYTES`, `DEFAULT_MAX_LINES`, `TruncationResult` |
-| `electron/agent/session/` | JSONL session log, history folding, projection adapter and legacy-log import |
-| `electron/lib/llm.ts` | `LLMConfig`, `callLLM`, `streamCompletion`, `isLocalEndpoint`, `normaliseBaseUrl` |
-| `electron/lib/chat-prompt.ts` | `TOOLS` (OpenAI function definitions), `TOOL_LABELS`, `buildSystemPrompt` |
-| `electron/agent/tools/cairn-executor.ts` | Cairn data-tool execution (consolidated tools via `mcp/tools/consolidated.ts`, plus chat-only tools) |
-| `electron/lib/prd.ts` | `generatePrd` — shared PRD generation logic |
-| `electron/db/queries.ts` | Single source of truth for all SQL query helpers (CRUD, search, snapshot, `getProjectById`, `getNoteById`, `getCardById`). Imported by both the Electron main process and the MCP server (`electron/mcp/tools/*`) — the only ABI-sensitive operation is `new Database(...)` which happens once in `mcp-server.ts` |
-| `electron/host-shared/text-utils.ts` | Pure text helpers shared across the process boundary: `toSlug`, `stripMarkdown` |
-| `electron/db/schema.ts` | SQLite DDL + versioned migration runner (`PRAGMA user_version`) |
-| `electron/db/utils.ts` | `newId()` (nanoid), `ts()` — shared ID and timestamp helpers |
-| `electron/db/defaults.ts` | `DEFAULT_COLUMNS` — canonical 5-column board layout |
-| `electron/mcp-server.ts` | Standalone MCP binary entry point; imports query helpers from `db/queries.ts` (same code as the Electron main process) |
-
-**Renderer**
-
-| File | Purpose |
-|------|---------|
-| `src/store/index.ts` | Zustand store composition + hydration; delegates to domain slices |
-| `src/store/slices/` | Domain slices: `ui` (theme, fontScale, activeView), `workspace`, `board`, `notes`, `tags`, `chat`, `graph`, `selectors`, `coding-agents`, `terminal-sessions` |
-| `src/store/ipc.ts` | Shared `isElectron`, `ipc`, `ipcAwait` helpers; `markOwnNoteWrite` / `isOwnNoteWrite` per-note write map (1.5 s window) used to gate WAL-poller re-hydration |
-| `src/hooks/useChatStream.ts` | AI stream lifecycle hook — subscriptions, loading state, `sendStream` |
-| `src/lib/constants.ts` | Shared constants: `COLUMN_COLORS`, `PRIORITY_OPTIONS`, `DEFAULT_AI_CONFIG`, etc. |
-| `src/lib/events.ts` | Typed `CairnEvents` helpers for internal custom event dispatch |
-| `src/types/index.ts` | All shared types: `IpcResult<T>`, etc. |
-| `src/components/onboarding/create-workspace.tsx` | First-launch folder picker + workspace creation |
-| `src/components/notes/note-editor.tsx` | Split-pane markdown editor + AI text toolbar |
-| `src/components/layout/project-overview/useProjectMetrics.ts` | Derived metrics hook (due dates, priority counts, activity grouping) |
-| `src/components/settings/settings-view.tsx` | Settings shell; section components in `settings/` directory |
-| `src/components/flow/flow-view.tsx` | Idea Flow canvas — `@xyflow/react` v12, DB sync, suppress-reload mechanism |
-| `src/components/flow/NodeEditModal.tsx` | Type-aware node edit form with live note/task search pickers |
-| `src/components/flow/nodes/` | Six custom node components (IdeaNode, NoteRefNode, TaskRefNode, GroupNode, UrlNode, AiSummaryNode) |
-| `src/components/flow/edges/FlowEdge.tsx` | Custom bezier edge with hover-delete button via EdgeLabelRenderer |
-| `src/components/graph/KnowledgeGraphView.tsx` | Graph view — Force-directed and Radial layouts only |
-| `src/components/graph/ForceGraphCanvas.tsx` | Force-directed canvas via raw D3 (`d3-force` + canvas 2D); project-cluster convex hulls |
-| `src/components/graph/RadialTreeCanvas.tsx` | Radial hierarchy tree via D3 |
-| `src/components/graph/analyticsUtils.ts` | Shared constants + pure helpers: `PRIORITY_COLOR`, `PRIORITY_WEIGHT`, `PRIORITY_SORT_ORDER`, `resolveCssVar()`, `truncateName()`, `CANVAS_PAD` |
-| `src/components/agent/AgentView.tsx` | Three-pane layout — drag-resize dividers, Editor/Diff tab bar; always mounted (CSS-hidden when inactive) |
-| `src/components/agent/SessionPane.tsx` | Session content shell — selected Chat/Coding/PTY view, session creation, and panel actions |
-| `src/components/agent/SessionBrowser.tsx` | Project-scoped Conversations browser — Chat/Coding/PTY session selection and search |
-| `src/components/agent/AgentChatPane.tsx` | Cairn native coding-agent UI — session IPC subscriptions, prompt lifecycle, context ring |
-| `src/components/agent/AgentMessageBubble.tsx` | Coding-agent message renderer — user/assistant/error bubbles, tool calls, Cairn references, and subagent blocks |
-| `src/components/agent/ContextRing.tsx` | Reusable SVG context usage ring; `size` and `stroke` props; colour shifts at 65 % and 85 % |
-| `src/components/agent/AgentEditor.tsx` | Multi-file tabbed editor — tab management, preview toggle, save |
-| `src/components/agent/FileEditorInner.tsx` | Single CM6 editor instance per file — CSS-hidden when inactive |
-| `src/components/agent/DiffViewer.tsx` | Git diff polling, toolbar, collapsible files, view mode toggle |
-| `src/components/agent/DiffFile.tsx` | Diff sub-components — palette, syntax HL, UnifiedFile, SplitFile, FileDiff |
-| `src/components/agent/FileTree.tsx` | Lazy-expanding directory tree; direct `pickDirectory` → `updateProject` |
-| `src/components/agent/TerminalManager.ts` | Module-scope singleton — holds xterm Terminal + FitAddon per session |
-| `src/components/agent/SpawnAgentModal.tsx` | Spawn dialog — optional card, ad-hoc sessions, prompt editor |
-| `src/lib/editor-theme.ts` | Shared CM6 `buildTheme(fontScale)` + `buildHighlightStyle(isDark)` + `buildSearchTheme()` — search panel CSS overrides used by both the note editor and agent file editor |
-| `src/components/agent/ImageViewer.tsx` | Image renderer via base64 IPC (avoids `file://` CSP restriction) |
-| `src/components/graph/InsightsView.tsx` | Insights view — hosts all analytics canvases with shared toolbar |
-| `src/components/graph/analyticsUtils.ts` | Shared constants + pure helpers for analytics canvases |
-| `src/components/graph/analyticsHooks.ts` | `useContainerDims`, `useScopeSets`, `useScopedData`, `useFontScale`, `useRelativePointer`, `useNow` |
-| `src/components/graph/AnalyticsShared.tsx` | `<CanvasEmptyState>`, `<CanvasCallout>`, `<SvgTimeAxis>` |
-| `src/components/graph/RidgelineCanvas.tsx` | Ridgeline (joy plot) activity canvas |
-| `src/components/graph/BeeswarmCanvas.tsx` | Beeswarm time-axis canvas |
-| `src/components/graph/BulletCanvas.tsx` | Bullet chart project health canvas |
-| `src/components/graph/SankeyCanvas.tsx` | Sankey pipeline flow canvas |
-| `src/components/graph/TimelineCanvas.tsx` | Timeline (cards by due date) canvas |
-| `src/components/graph/MatrixCanvas.tsx` | Tag co-occurrence matrix canvas |
-| `src/components/graph/TableCanvas.tsx` | Flat sortable table canvas |
-
-</details>
+| `src/app/page.tsx` | Root shell: hydration, shortcuts, view switcher |
+| `src/store/index.ts` | Zustand store composition + hydration |
+| `src/store/ipc.ts` | `ipc`, `ipcAwait`, `markOwnNoteWrite` |
+| `src/components/layout/shells/DockSidebar.tsx` | Sidebar |
+| `src/components/settings/settings-index.ts` | Settings pages and settings search |
+| `src/lib/editor-theme.ts` | Shared CodeMirror theme |
 
 ---
 
@@ -428,17 +329,23 @@ Shared modules live in `src/components/graph/`: `analyticsUtils.ts` (constants, 
 
 ### TypeScript
 
-- Run `npm run type-check:all` before every commit. This checks both the renderer (`tsc --noEmit`) and the Electron main process (`tsc --noEmit -p tsconfig.electron.json`). PRs with type errors will not be merged.
+- Run `npm run type-check:all` before every commit. It checks the renderer, the Electron main process (`tsconfig.electron.json`) and `shared/`. PRs with type errors will not be merged.
 - Avoid `any` — use specific types or `unknown` with a type guard.
-- All IPC handlers return `IpcResult<T>` (`{ data: T } | { error: string }`). Check `isIpcError()` on the receiving end.
+- All IPC handlers return `IpcResult<T>` (`{ data: T } | { error: string }`); the preload bridge unwraps it and rejects on `error`.
+- Domain and wire types live in `shared/types/`. Pure logic used by both processes goes in `shared/`.
 
 ### Styling
 
-- **All colours must use CSS variables** — `var(--background)`, `var(--accent)`, `var(--text-primary)`, etc. Never use raw Tailwind colour names (`text-gray-500`, `bg-blue-600`).
-- **Alpha variants** — use `color-mix(in srgb, var(--token) X%, transparent)`. Never hardcode `rgba()`.
-- **Font sizes** — use `rem`-based Tailwind classes (`text-xs`, `text-sm`, `text-[0.714rem]`). **Never use `text-[Npx]`** — pixel classes don't scale with the user's font size preference.
-- **SVG font sizes** — multiply by `useFontScale()` from `analyticsHooks.ts`. Never hardcode a number directly as a `fontSize` SVG attribute.
-- When in doubt, check `src/app/globals.css` for the full token list.
+Read [docs/design-language.md](docs/design-language.md) for how views are composed. The mechanical rules:
+
+- **All colours use CSS variables** — `var(--background)`, `var(--accent)`, `var(--text-primary)`, etc. Never raw Tailwind colour names (`text-gray-500`, `bg-blue-600`).
+- **Alpha variants** — `color-mix(in srgb, var(--token) X%, transparent)`. Never hardcode `rgba()`.
+- **Font sizes** — the type scale only: `text-2xs`, `text-xs`, `text-sm`, `text-base`, then `text-lg` and up for headings. No `text-[Npx]` or arbitrary `text-[Nrem]`, except for data-density cases and display numerals.
+- **Elevation** — `shadow-elev-1`, `-2` or `-3`, not Tailwind's `shadow-sm…2xl`.
+- **Labels** — sentence case, using `SectionLabel` / `MicroLabel` from `src/components/ui/labels.tsx`.
+- **Primitives** — use `src/components/ui/` (`IconButton`, `Tooltip`, `DropdownMenu`, `Popover`, `Select`, `Combobox`) rather than hand-rolling. Icon-only buttons must be `IconButton`; lint enforces it.
+- **SVG font sizes** — multiply by `useFontScale()` from `src/lib/viz/hooks.ts`.
+- The full token list is in `src/app/globals.css`.
 
 ### State management
 
@@ -468,17 +375,20 @@ Use `React.memo` on list-item components (`KanbanCard`, `NoteListItem`, `Project
 
 ### IPC boundary
 
-- Renderer → main: use `ipc()` (fire-and-forget) or `ipcAwait()` (returns `IpcResult<T>`) from `src/store/ipc.ts`.
-- New IPC channels go in the appropriate per-domain registrar in `electron/ipc/` (e.g. `db-handlers.ts` for `db:*`, `flow-handlers.ts` for `db:flow:*`, etc.), wrapped in the `handle()` helper from `result-helpers.ts`. `handlers.ts` is the orchestrator — add a `registerXxxHandlers(ctx)` call there if creating a new registrar.
-- `electron/db/queries.ts` is the **single source of truth for all SQL**. Both the Electron main process and the MCP server (`electron/mcp/tools/*`) import from it. The only ABI-sensitive operation is constructing the `Database` instance — that happens once in `electron/mcp-server.ts` (`new Database(dbPath, { nativeBinding: MCP_NATIVE_BINDING })`). Never construct a `Database` instance outside `electron/db/client.ts` (Electron) and `mcp-server.ts` (MCP runtime).
-- Use `import * as z from "zod"` (not `import { z }`) in all Electron/MCP files — esbuild quirk.
-- When calling `ipc()` or `ipcAwait()` for a note mutation, also call `markOwnNoteWrite(noteId)` from `src/store/ipc.ts` immediately before — this tells the WAL poller re-hydration path to preserve the in-memory optimistic state for that note rather than overwriting it from the DB snapshot.
+- Add the channel to `IpcContract` in `shared/ipc/contract.ts` (set `writes: true` if it changes data), register it with `registerContractHandle` in the matching `electron/ipc/` registrar, wrap the body in `handle()`, and expose it in `electron/preload/<domain>.ts`.
+- A new registrar is called from `electron/ipc/handlers.ts` or `electron/main.ts`.
+- The renderer calls it through `src/lib/ipc/<namespace>.ts`, or `ipc()` / `ipcAwait()` in `src/store/ipc.ts`. Don't touch `window.electron` anywhere else.
+- Add the new bridge path to both mocks (`tests/fixtures/ipc-mock.ts` and `tests/fixtures/screenshot-fixture.ts`); `src/test-utils/ipc-mock-parity.test.ts` checks them.
+- **SQL lives in `electron/db/`**, in the per-domain `*-queries.ts` module (`queries.ts` re-exports them). The app and the MCP server share them.
+- **Never construct a `Database`** outside `electron/db/client.ts` (Electron), `electron/mcp-server.ts` (MCP runtime) and the read-only workspace probe in `electron/mcp/db.ts`. Tests are exempt.
+- Use `import * as z from "zod"` (not `import { z }`) in all Electron/MCP files.
+- When calling `ipc()` or `ipcAwait()` for a note mutation, call `markOwnNoteWrite(noteId)` from `src/store/ipc.ts` immediately before, so re-hydration keeps the optimistic state for that note.
 
 ### Database migrations
 
 - Schema changes go in `electron/db/schema.ts` as a new numbered entry in the `MIGRATIONS` array.
 - **Never edit existing migrations** — they've already run on users' databases. Only append.
-- Track the version with `PRAGMA user_version`.
+- The version is tracked with `PRAGMA user_version`, set by the runner from the array position.
 
 ### Analytics canvases
 
@@ -487,7 +397,7 @@ All canvases in `src/components/graph/` follow a shared pattern:
 ```
 export function XxxCanvas({ nodes, onNodeClick }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const fs           = useFontScale();           // for SVG fontSize
+  const fontScale    = useFontScale();           // for SVG fontSize
   const dims         = useContainerDims(containerRef);
   const { activeProjects, scopedCards, ... } = useScopedData(nodes);
   // D3 / SVG rendering ...
@@ -496,40 +406,45 @@ export function XxxCanvas({ nodes, onNodeClick }: Props) {
 
 Use `CanvasEmptyState`, `CanvasCallout`, and `SvgTimeAxis` from `AnalyticsShared.tsx` rather than reinventing them.
 
+### Changelogs and versions
+
+- Record every user-facing change in `changelogs/` (`mobile/changelogs/` for mobile), in the file for the next release above the current version. Create it if there isn't one.
+- A major user-facing feature also gets an entry in `scripts/features.config.js` (the "What's New" modal); run `node scripts/generate-features.js` to validate it.
+- Don't bump the version. The release scripts do that.
+- A new dependency needs a role in `ROLE_MAP` in `scripts/generate-licenses.js`.
+
 ---
 
 ## Working on specific areas
 
-<details>
-<summary>Adding views, Agent workspace internals, analytics canvases, MCP tools, DB tables</summary>
-
 ### Adding a new view
 
-1. Add the view key to the `activeView` union in `src/types/index.ts`
-2. Add a keyboard shortcut in `src/app/page.tsx`
-3. Add a sidebar button in `src/components/layout/sidebar.tsx` (both collapsed and expanded variants)
-4. Wire the component render in `src/app/page.tsx`
+1. Add the key to `activeView` and `lastContentView` in `src/types/app.ts`
+2. Render the component in `src/app/page.tsx`
+3. Add the sidebar button in `src/components/layout/shells/DockSidebar.tsx` (collapsed and expanded variants)
+4. For a numbered shortcut, add it to `NUMBERED_VIEWS` in `src/components/layout/sidebar-utils.ts`
+5. If it can be hidden, add it to `ToggleableView` (`src/store/slices/ui-layout.ts`) and to `ViewVisibilitySettings.tsx`
 
 ### Working on the Agent workspace
 
 The Agent workspace has its own IPC namespace (`agent:*`) entirely separate from the main `db:*` handlers:
 
-- **PTY sessions** — spawned in `electron/ipc/agent.ts` via `node-pty`. `node-pty` must be `--external` in esbuild and rebuilt for the Electron ABI via `npm run rebuild`. PTY output streams to the renderer via `ipcMain.emit('agent:data', ...)`.
-- **File I/O security** — every `readFile`, `readDir`, `writeFile`, and `readFileBase64` call goes through `assertWithinCodeDirectory(db, path)` before touching the filesystem. This validates the path against all registered `code_directory` values in the `projects` table. Never skip this check when adding new file IPC handlers.
-- **Renderer terminal** — `TerminalManager` (module-scope singleton) holds `xterm.js` Terminal + FitAddon instances. Sessions survive view navigation because the singleton is never garbage-collected. Font size updates must set `terminal.options.fontSize` and call `fitAddon.fit()` via `requestAnimationFrame` (one frame needed for cell remeasure).
-- **CM6 editor** — one `EditorView` instance per open file, CSS-hidden when inactive. `buildTheme(fontScale)` in `lib/editor-theme.ts` accepts `fontScale` so the editor respects the user's font size setting. CM6 `HighlightStyle.define` requires static colour strings — CSS variables cannot be used there (documented in `editor-theme.ts`). The editor includes a find/replace panel via `@codemirror/search` (`⌘F`); `buildSearchTheme()` must be appended **after** `buildTheme()` in the extensions array to override CM6's default `.cm-button`/`.cm-textfield` gradient styles with Cairn CSS variables.
-- **File search** — `agent:searchFiles` IPC (registered in `electron/ipc/agent.ts`) recursively walks the `code_directory` for filename matches, triggered by `⌘⇧F` in `FileTree.tsx` via a capture-phase listener that fires before the global `page.tsx` handler. Subject to the same `assertWithinCodeDirectory` security check as all file operations. Returns up to 50 results; skips `node_modules`, `.git`, `.next`, `dist*`, and similar build directories.
-- **`code_directory`** — stored on the `projects` table (migration v10). Set from the Project Overview inline row, not from AgentSettings. Written via the generic `db:project:update` IPC channel.
+- **PTY sessions** — spawned in `electron/ipc/agent-handlers.ts` via `node-pty`, which is `external` in `scripts/compile-electron.js` and ships N-API prebuilds (compiled by `npm run rebuild` on Linux only). Output goes to the renderer as `agent:data` events.
+- **File I/O security** — every handler that takes a path calls `assertWithinCodeDirectory(db, path)` first, which checks it against the registered `code_directory` values in the `projects` table. Never skip this when adding a file IPC handler.
+- **Renderer terminal** — `TerminalManager` (module-scope singleton) holds the `xterm.js` Terminal + FitAddon instances, so sessions survive view navigation. After a font size change, set `terminal.options.fontSize` and call `fitAddon.fit()` in a `requestAnimationFrame`.
+- **CodeMirror editor** — one `EditorView` per open file, CSS-hidden when inactive. `buildTheme(fontScale)` in `src/lib/editor-theme.ts` follows the font size setting. `HighlightStyle.define` needs static colour strings, so CSS variables can't be used there. `buildSearchTheme()` must come **after** `buildTheme()` in the extensions array.
+- **File search** — `agent:searchFiles` walks the `code_directory` for filename matches (up to 50, skipping `node_modules`, `.git` and build folders). `⌘⇧F` in `FileTree.tsx` uses a capture-phase listener so it runs before the global handler in `page.tsx`.
+- **`code_directory`** — a column on the `projects` table, written through `db:project:update`.
 
 ### Working on the Cairn Agent
 
-The Cairn coding agent (`sessionType: "coding"`) runs in the Electron main process. Its IPC namespace is `session:*`, entirely separate from `agent:*` (PTY) and `db:*` (data).
+The Cairn coding agent (`sessionType: "coding"`) runs in the Electron main process. Its IPC namespace is `session:*`, separate from `agent:*` (PTY and code files) and `db:*` (data). Design notes: [docs/plans/agent-engine-design.md](docs/plans/agent-engine-design.md).
 
 **Adding a new coding tool**
 
 1. Define it with `defineTool` in `electron/agent/tools/` (give it a `risk()` that classifies the call: READ, WRITE_CAIRN, WRITE_LOCAL, EXEC or EXTERNAL) and add it to `buildToolset` in `electron/agent/tools/index.ts` for the surfaces that should have it.
 2. Add presentation metadata or a renderer tool view only when the result needs a specialized display.
-3. Add the tool to the shared risk classification if its approval behavior differs from the default.
+3. Add it to the shared risk classification (`shared/agent/tool-risk.ts`) if its approval behavior differs from the default (unknown tools always ask).
 
 **Adding a new Cairn data tool to the agent**
 
@@ -572,83 +487,79 @@ Live token/thought deltas stream via `session:event`; chips, todos, usage, and s
 
 **Plan Mode**
 
-Launch with `mode: "plan"` for a planning session. Plan mode is read-only by policy and the model hands over its plan with `exit_plan_mode`; the renderer shows the plan-review card and approving it starts execute mode with the plan as context.
+Start a session with `mode: "plan"`, or switch to it, for planning. Plan mode is read-only by policy and the model hands over its plan with `exit_plan_mode`; the renderer shows the plan-review card and approving it starts execute mode with the plan as context.
 
 **System prompt**
 
-`buildExecuteModePrompt()` in `coding-session-prompt.ts` provides the stable Cairn coding-session context, including the project name, `cwd`, active task title, date, and (when available) the approved plan for execution. Plan-mode behavior belongs to the engine's plan-mode prompt, not to a second Cairn system-prompt variant.
+`buildAgentSystemPrompt()` in `electron/lib/coding-session-prompt.ts` provides the stable Cairn coding-session context, including the project name, `cwd`, active task and date. The system prompt stays the same for the whole session so provider prompt caching works: the approved plan and mode switches are sent as context on a prompt instead (see "Prompt-cache rules" in [AGENTS.md](AGENTS.md#agent-tools--surfaces)). Plan-mode behavior belongs to the engine's plan-mode prompt.
 
 ### Adding a new analytics canvas
 
 1. Create `src/components/graph/XxxCanvas.tsx` following the pattern above
-2. Add it to `InsightsView.tsx` — toolbar entry in `LAYOUTS` and a canvas render block
-3. If it has unique toolbar controls (zoom, mode toggle etc.), lift that state into `InsightsView`
+2. Add it to `InsightsView.tsx` — the `InsightsLayout` type, an entry in `LAYOUTS` and a render block
+3. If it has its own toolbar controls (zoom, mode toggle etc.), lift that state into `InsightsView`
 
 ### Adding a new MCP / AI chat tool
 
 > **First, prefer extending an existing tool.** The model-facing set is consolidated — one tool per intent, with `mode` / `filter` / `action` / `type` enums (`search_tasks filter:"overdue"`, `task_progress action:"claim"`, `delete type:"note"`). Every tool's schema is sent on every request, so a new parameter on an existing tool is far cheaper than a new tool. Run the live A/B test (`electron/lib/tool-schema-optimization.test.ts`, `CAIRN_LIVE_TESTS=1`) to catch tool-selection regressions.
 
-1. Add or extend the Zod schema in `electron/lib/tool-schemas.ts` — `TOOL_SCHEMAS`, and `CHAT_ONLY_TOOLS` / `CHAT_EXCLUDED_TOOLS` if it is surface-specific
-2. Add a `TOOL_LABELS` entry in `electron/lib/chat-prompt.ts` (the `TOOLS` array is auto-derived), a `humanizeTool` case in `src/lib/humanize-tool.ts`, and classify it in `shared/agent/tool-risk.ts`
-3. Implement it: a per-operation handler in `electron/mcp/tools/` (`notes.ts`, `tasks.ts`, `flow.ts`, … — delegate to `q.*` helpers from `db/queries.ts`), routed from `electron/mcp/tools/consolidated.ts` when the tool is a consolidated one
-4. If chat needs extra behaviour (AI write locks, active context), add it in `electron/agent/tools/cairn-executor.ts`
-5. Add a corresponding query helper to `electron/db/queries.ts` if needed
+1. Add or extend the Zod schema in `TOOL_SCHEMAS` (`electron/lib/tool-schemas.ts`). Use `CHAT_ONLY_TOOLS` / `CHAT_EXCLUDED_TOOLS` if it is surface-specific. The MCP server and the engine register from this map
+2. Describe it: a `TOOL_LABELS` entry in `electron/lib/chat-prompt.ts` (the `TOOLS` array is derived automatically), a `humanizeTool` case in `src/lib/humanize-tool.ts`, and a bucket in `shared/agent/tool-risk.ts` — `APPROVAL_SAFE_TOOLS` for reads, `CAIRN_WRITE_TOOLS` for writes (`tool-risk.test.ts` fails if it is in neither). Name read tools `get_*`, `list_*` or `search_*` so they are listed as reads (`shared/agent/tool-names.ts`)
+3. Implement it in `electron/mcp/tools/`. A new mode on a consolidated tool is routed in `consolidated.ts`; a new standalone tool needs a case in `dispatchTool` in `index.ts`
+4. Wire up the in-app side in `electron/agent/tools/cairn-executor.ts`: a new standalone tool needs a case there (or in `executeReadTool`, `electron/lib/read-tools.ts`), and note writes need the AI write lock
+5. Put any new SQL in the matching `electron/db/*-queries.ts` module
+6. Add tests, and a changelog entry
 
 ### Adding a new database table
 
-1. Add a migration to `electron/db/schema.ts` (new entry in `MIGRATIONS`, increment `SCHEMA_VERSION`)
-2. Add typed query helpers to `electron/db/queries.ts`
-3. Add IPC handlers to the appropriate per-domain registrar in `electron/ipc/` (e.g. `db-handlers.ts` for `db:*`)
-4. Add the channel to `IpcContract` in `shared/ipc/contract.ts` (set `writes: true` if it changes data), then expose it via `window.electron.*` in the matching `electron/preload/<domain>.ts`
-5. Add corresponding store slice actions in `src/store/slices/`
-
-</details>
+1. Append a migration to the `MIGRATIONS` array in `electron/db/schema.ts`
+2. Add typed query helpers in a `electron/db/*-queries.ts` module
+3. Add IPC channels as described under [IPC boundary](#ipc-boundary)
+4. Add the store slice actions in `src/store/slices/`
+5. If the data should sync between devices, look at `shared/sync/schema.ts`
 
 ---
 
 ## Tests
 
-Tests live next to the code they cover, under both `electron/` (store/lib/MCP logic) and `src/` (store slices, pure libs, and React components):
+Unit and component tests live next to the code they cover, under `electron/`, `shared/`, `src/` and `mobile/`. Playwright tests are in `tests/`.
 
 ```bash
-npm test                  # full gate: licenses + features + compile + all unit tests
+npm test                  # full gate: licenses + features + compile + all vitest projects
+npm run test:fast         # vitest only
 npm run test:watch        # watch mode — great for TDD
-npm run test:coverage    # coverage report
-npm run test:unit        # node project only (store/lib/electron logic)
-npm run test:component   # component project only (React + jsdom)
+npm run test:coverage     # coverage report
+npm run test:unit         # node project only
+npm run test:component    # component project only (React + jsdom)
+npm run test:bundle       # shipped-bundle and native-dependency guards
+npm run test:e2e          # Playwright smoke tests against the Next.js dev server, IPC mocked
 ```
 
 vitest runs **three projects** (see `vitest.config.ts`):
 
-- **`node`** — the default fast suite for store slices, pure libs, and the
-  electron/MCP layer. Runs in the `node` environment with the native SQLite
-  shim. Matches `electron/**/*.test.ts`, `src/**/*.test.ts`, and
-  `src/**/*.test.tsx`, excluding component tests (`src/**/*.component.test.tsx`).
-- **`component`** — React component tests rendered in **jsdom** via
-  `@testing-library/react`. Matches `src/**/*.component.test.tsx` and loads
-  `vitest.setup.components.ts` (jest-dom matchers + auto-cleanup). Use these for
-  presentational behavior (disabled states, ARIA attributes, click handlers).
-  Store-connected components can mock `@/store` with `vi.mock`.
-- **`mobile`** — the mobile app's standalone suite (`mobile/**/*.test.ts`,
-  separate tsconfig).
+- **`node`** — store slices, pure libs, `shared/` and the electron/MCP layer, with the native SQLite shim. Matches `electron/**/*.test.ts`, `shared/**/*.test.ts`, `src/**/*.test.ts` and `src/**/*.test.tsx`, excluding component tests.
+- **`component`** — React component tests in **jsdom** via `@testing-library/react`. Matches `src/**/*.component.test.tsx` and loads `vitest.setup.components.ts`. Store-connected components can mock `@/store` with `vi.mock`.
+- **`mobile`** — the mobile app's pure-logic tests (`mobile/**/*.test.ts`).
 
 | Test file | What it covers |
 |-----------|---------------|
 | `electron/db/queries.test.ts` | SQLite query helpers — CRUD, search, soft-delete |
-| `electron/notes-files.test.ts` | File I/O, slug generation, frontmatter round-trip, atomic writes, startup sync |
-| `electron/mcp-server.test.ts` | All MCP tools end-to-end via in-memory SQLite — happy path, edge cases, conflict detection |
-| `electron/ipc/chat-executor.test.ts` | Every Cairn data-tool case |
-| `electron/ipc/handlers.test.ts` | IPC data layer, `executeReadTool`, `buildContextResponse` |
-| `electron/agent/**/*.test.ts` | Engine loop, policy, gate, sandbox, session log, tools and host tests |
+| `electron/notes-files.test.ts` | File I/O, slugs, frontmatter round-trip, writes, startup sync |
+| `electron/mcp-server.test.ts` | MCP tools end-to-end on in-memory SQLite |
+| `electron/ipc/chat-executor.test.ts` | The in-app Cairn tool executor |
+| `electron/ipc/handlers.test.ts` | IPC data layer and `executeReadTool` |
+| `electron/agent/**/*.test.ts` | Engine loop, policy, gate, sandbox, session log, tools and host |
 
-**Live integration tests** — Engine live tests (`*.live.test.ts`, `npm run test:live`) are gated by their documented environment variables and are automatically skipped when the required endpoint or key is absent.
+Database tests take their fixtures from `electron/test-support/` — don't declare your own `makeDb`.
+
+**Live tests** (mostly `*.live.test.ts`) call a real model or local embeddings. They are skipped unless enabled; `npm run test:live` turns them on, and each file documents the endpoint variables it reads.
 
 **Please add or update tests when:**
-- Adding a new query helper to `queries.ts`
-- Adding a new tool under `electron/agent/tools/`
+- Adding a query helper
+- Adding a tool under `electron/agent/tools/`
 - Fixing a bug — a test that would have caught it prevents regression
 
-vitest uses a SQLite shim (`vitest-sqlite-shim.cjs`) to ensure the system Node ABI binary is used instead of the Electron-compiled one. This is handled automatically — you don't need to think about it.
+vitest uses a SQLite shim (`vitest-sqlite-shim.cjs`) to load the binary in `vitest-native/`. This is handled automatically.
 
 ---
 
@@ -659,7 +570,7 @@ vitest uses a SQLite shim (`vitest-sqlite-shim.cjs`) to ensure the system Node A
 3. **Type-check**: `npm run type-check:all` — must pass with zero errors
 4. **Tests**: `npm test` — must pass
 5. **Commit** with a clear message describing *what* and *why*
-6. **Open a PR** against `main` with:
+6. **Open a PR** against `main`, filling in the template (changes under `mobile/` use `.github/PULL_REQUEST_TEMPLATE/mobile.md`), with:
    - A short description of what changed and why
    - Screenshots or a short screen recording for any UI changes
    - A note on anything you're unsure about or would like feedback on
@@ -667,13 +578,15 @@ vitest uses a SQLite shim (`vitest-sqlite-shim.cjs`) to ensure the system Node A
 ### PR checklist
 
 - [ ] `npm run type-check:all` passes with zero errors
+- [ ] `npm run lint` passes with zero warnings
 - [ ] `npm test` passes
 - [ ] `npm run test:e2e` passes (required for UI changes or release PRs)
 - [ ] No raw colour values — CSS variables only (`var(--accent)`, `var(--text-primary)`, etc.)
-- [ ] No `text-[Npx]` pixel font classes — rem equivalents only (`text-[0.714rem]`, `text-xs`, etc.)
+- [ ] Type scale and elevation tokens only — no `text-[Npx]` or arbitrary `text-[Nrem]`
 - [ ] New IPC handlers wrapped in `handle()` and return `IpcResult<T>`
 - [ ] New DB migrations appended (not edited) in `schema.ts`
-- [ ] New SQL goes in `electron/db/queries.ts` — the single source of truth (imported by both Electron main process and MCP server)
+- [ ] New SQL goes in the `electron/db/*-queries.ts` modules
+- [ ] User-facing change recorded in `changelogs/`; version not bumped
 - [ ] Screenshots or recording included for any UI changes
 - [ ] `useCairnStore()` calls use narrow selectors (not full-store subscriptions)
 - [ ] If subscribing to store functions (e.g. `getColumnCards`) ensure raw data (e.g. `cards`) is also in the selector so mutations trigger re-renders
@@ -690,32 +603,24 @@ If you're new to the codebase, these are good places to start. Each one is self-
 ### 🟢 No TypeScript required
 
 - **Accessibility audit** — check components for missing ARIA labels (`aria-label`, `role`), keyboard navigation gaps, or colour contrast issues. Focus on the Kanban board and the Settings panel first.
-- **Docs improvements** — the [cairn-site](https://github.com/ddutchie/cairn-site) docs always lag behind new features. Pure HTML/CSS — no build step.
+- **Docs improvements** — the [cairn-site](https://github.com/ddutchie/cairn-site) docs always lag behind new features. A static HTML/CSS site; some regions are generated, so don't hand-edit anything between its generator markers.
 - **Improve the `Good first issues` list** — if you find something genuinely approachable that isn't listed here, add it and open a PR.
 
 ### 🟡 TypeScript / React
 
-- **Zustand selector narrowing** — replace bare `useCairnStore()` calls (which subscribe to the *entire* store) with narrow `useShallow` selectors. Good candidates with real impact: `MCPSettings`, `GeneralSettings`, `InsightsView`. Each component is a single self-contained file.
-  ```ts
-  // Before — re-renders on every store write
-  const { cards, columns } = useCairnStore();
-  // After — only re-renders when these two fields change
-  const { cards, columns } = useCairnStore(useShallow((s) => ({ cards: s.cards, columns: s.columns })));
-  ```
-- **`React.memo` on `ProjectItem`** — `KanbanCard` and `NoteListItem` are already wrapped; `ProjectItem` (`src/components/layout/sidebar.tsx`) is the remaining high-value candidate. Wrap it after narrowing its store subscriptions.
-- **Test coverage for a utility function** — `electron/host-shared/text-utils.ts` (`toSlug`, `stripMarkdown`) and `electron/db/utils.ts` (`newId`, `ts`) have no dedicated tests. Add them to the nearest test file.
+- **Test coverage for small utilities** — `sanitizeFilename` (`electron/host-shared/text-utils.ts`) and `newId` / `ts` (`electron/db/utils.ts`) have no direct tests. Add a test file next to each.
 
 ### 🔴 Electron / SQLite
 
-- **New MCP tool** — pick a missing read-only query (e.g. `list_tags`) and add it end-to-end following the 6-step checklist in [Adding a new MCP / AI chat tool](#adding-a-new-mcp--ai-chat-tool).
-- **Bug fixes** — check the [open issues](https://github.com/ddutchie/cairn/issues) labelled `good first issue` for the current list.
+- **Open issues** — check the [issue tracker](https://github.com/ddutchie/cairn/issues), including anything labelled [`good first issue`](https://github.com/ddutchie/cairn/labels/good%20first%20issue).
+- **Teach an existing tool something new** — if there's a question an AI agent can't answer about a workspace, add a `mode` or `filter` to the closest tool, following [Adding a new MCP / AI chat tool](#adding-a-new-mcp--ai-chat-tool). Open an issue first to agree on the shape.
 
-> **Tip:** if you're unsure which file to touch, drop a question in [Discussions](https://github.com/ddutchie/cairn/discussions) or leave a comment on the issue before writing code.
+> **Tip:** if you're unsure which file to touch, [ask a question](https://github.com/ddutchie/cairn/issues/new?template=question.md) or leave a comment on the existing issue before writing code.
 
 ---
 
 ## Questions
 
-Open a [GitHub Discussion](https://github.com/ddutchie/cairn/discussions) or file an issue with the `question` label. We read every one and are happy to help orient you.
+[Ask a question](https://github.com/ddutchie/cairn/issues/new?template=question.md) on the issue tracker. We read every one and are happy to help orient you.
 
 For security vulnerabilities, please see [SECURITY.md](SECURITY.md) rather than opening a public issue.

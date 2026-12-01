@@ -25,10 +25,10 @@
 - [ ] Type scale and elevation tokens only: `text-2xs`/`xs`/`sm`/`base`, `shadow-elev-1/2/3`; no `text-[Npx]` or arbitrary `text-[Nrem]`
 - [ ] New IPC handlers wrapped in `handle()` and return `IpcResult<T>`
 - [ ] New DB migrations appended (not edited) in `schema.ts`
-- [ ] New SQL goes in `electron/db/queries.ts` — single source of truth (imported by both Electron main process and MCP server); never construct a `Database` instance outside `db/client.ts` (Electron) or `mcp-server.ts` (MCP runtime)
+- [ ] New SQL goes in the `electron/db/*-queries.ts` modules (shared by the app and the MCP server); never construct a `Database` instance outside `db/client.ts` (Electron), `mcp-server.ts` (MCP runtime) or the read-only probe in `mcp/db.ts`
 - [ ] New `dependencies` or `devDependencies` added to `ROLE_MAP` in `scripts/generate-licenses.js` and `licenses.json` regenerated
-- [ ] New MCP tools registered in `electron/mcp/tools/index.ts` dispatch + `electron/lib/tool-schemas.ts` Zod schema
-- [ ] If you added/removed a `--external:<pkg>` flag in the `compile` script: updated the appropriate allowlist group (`RUNTIME_PROVIDED` / `OPTIONAL_TRANSITIVE` / `SUBPROCESS_ONLY` / `SHIPPED_NATIVE`) in `electron/bundle-guard.test.ts` and (if `SHIPPED_NATIVE`) shipped the package via `electron-builder.yml`
+- [ ] New Cairn tools follow the checklist in [CONTRIBUTING.md](https://github.com/ddutchie/cairn/blob/main/CONTRIBUTING.md#adding-a-new-mcp--ai-chat-tool)
+- [ ] If you added/removed an `external` package in `scripts/compile-electron.js`: updated the appropriate allowlist group (`RUNTIME_PROVIDED` / `OPTIONAL_TRANSITIVE` / `SUBPROCESS_ONLY` / `SHIPPED_NATIVE`) in `electron/bundle-guard.test.ts` and (if `SHIPPED_NATIVE`) shipped the package via `electron-builder.yml`
 
 ## Notes for reviewer
 

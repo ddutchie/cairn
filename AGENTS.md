@@ -103,16 +103,16 @@ Test-side rule: every bridge path the typed clients (`src/lib/ipc/*`) address mu
 | Overview | `⌘1` | `ProjectOverview` |
 | Notes | `⌘2` | `NotesView` |
 | Today | Sidebar (above Automations) | `TodayView` (own entry `docs/today.html` on the site) |
-| Extra views | `⌘3`–`⌘9` | Sidebar order over visible views (`NUMBERED_VIEWS` in `layout/sidebar-utils.ts`; default: Board `KanbanBoard`, Calendar, Idea Flow `IdeaFlowView`, Agent, Knowledge Graph `KnowledgeGraphView` — Force + Radial only, Insights `InsightsView` — all analytics canvases, Automations, Usage). The sidebar's single Calendar entry reopens this-project or all-projects, whichever was used last; when the project calendar is hidden, the sidebar shows an all-projects Calendar button instead (it always opens `calendar-all`, whatever scope was last used) and `calendar-all` takes the number; and Usage (eighth by default) only reaches ⌘9 when an earlier view is hidden. The site's shortcuts table (`docs/_views.json`, generated from this order — see "Marketing site sync") must match. Hide views in Settings → Sidebar & views to compress |
+| Extra views | `⌘3`–`⌘9` | Sidebar order over visible views (`NUMBERED_VIEWS` in `layout/sidebar-utils.ts`; default: Board `KanbanBoard`, Calendar, Idea Flow `IdeaFlowView`, Agent, People `PeopleView`, Knowledge Graph `KnowledgeGraphView` — Force, 3D and Radial, Insights `InsightsView` — all analytics canvases, Automations, Usage). The sidebar's single Calendar entry reopens this-project or all-projects, whichever was used last; when the project calendar is hidden, the sidebar shows an all-projects Calendar button instead (it always opens `calendar-all`, whatever scope was last used) and `calendar-all` takes the number; and Insights takes ⌘9 by default, so Automations and Usage only get a number when earlier views are hidden. The site's shortcuts table (`docs/_views.json`, generated from this order — see "Marketing site sync") must match. Hide views in Settings → Sidebar & views to compress |
 | Settings | — | `SettingsView` |
 
-`activeView` union: `"overview" | "notes" | "board" | "flow" | "graph" | "insights" | "chat" | "search" | "settings"` (plus `"calendar"`, `"calendar-all"`, `"automations"`, `"usage"` — see `ToggleableView`)
+`activeView` union (`src/types/app.ts`): `"overview" | "notes" | "board" | "flow" | "calendar" | "calendar-all" | "agent" | "people" | "graph" | "insights" | "automations" | "today" | "usage" | "chat" | "search" | "settings" | "arcade"`. The views a user can hide are `ToggleableView` (`slices/ui-layout.ts`)
 
 ## Knowledge Graph vs Insights split
 
-**KnowledgeGraphView** (`src/components/graph/KnowledgeGraphView.tsx`) — Force-directed and Radial tree layouts only. Reads from `graphData` store slice (populated by `loadGraph()`). `GraphLayoutMode = "force" | "radial"`.
+**KnowledgeGraphView** (`src/components/graph/KnowledgeGraphView.tsx`) — Force-directed, 3D and Radial tree layouts. Reads from `graphData` store slice (populated by `loadGraph()`). `GraphLayoutMode = "force" | "radial" | "3d"`.
 
-**InsightsView** (`src/components/graph/InsightsView.tsx`) — hosts all eight analytics canvases (which live alongside it in `src/components/graph/`, next to the KnowledgeGraph canvases and the shared scaffold). Also calls `loadGraph()` on mount (same as KGV) because canvases scope data via `useScopeSets`/`useScopedData(nodes)` which needs `graphData.nodes` populated. Local `InsightsLayout` type — not stored in the global store.
+**InsightsView** (`src/components/graph/InsightsView.tsx`) — hosts the analytics canvases: eight over notes and tasks, plus Relationships and Org chart for people (which live alongside it in `src/components/graph/`, next to the KnowledgeGraph canvases and the shared scaffold). Also calls `loadGraph()` on mount (same as KGV) because canvases scope data via `useScopeSets`/`useScopedData(nodes)` which needs `graphData.nodes` populated. Local `InsightsLayout` type — not stored in the global store.
 
 ## Analytics canvas architecture
 
