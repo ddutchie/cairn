@@ -1,0 +1,643 @@
+/**
+ * The cavern's whole frame, mirroring the cave mode of the sim: camera, floor
+ * and walls, scenery, foes and boss, hero, effects, then its HUD.
+ */
+import { hudFrame } from "../../../pixel/hud";
+import { clamp } from "../../../pixel/kinds";
+import { type Cam3D, makeCam3D } from "../../../pixel/raster3d";
+import { drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
+import { hash2, rgb } from "../../../pixel/terrain";
+import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
+import { buildCaveBossRig } from "../../cave-boss-models";
+import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "../../cave-boss-visual";
+import { drawCaveChest } from "../../cave-chest-visual";
+import { CAVE_CHUNK } from "../../cave-chunks";
+import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "../../cave-habitats";
+import { CAVE_STEP } from "../../cave-relief";
+import { drawCaveRuin } from "../../cave-ruin-models";
+import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../../cave-scenery";
+import { titanBrain } from "../../foes";
+import { getForestMeshes } from "../../models";
+import { FOE_MASS, type LittleFireSim } from "../../sim";
+import { foePose, foeSquash } from "../foes";
+import type { FrameCtx } from "../frame";
+import { drawSlamRings } from "../fx";
+import { drawKnockdownStars, knockdownPose } from "../hero";
+import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
+import { drawEnemyHealthBars } from "../hud/overlays";
+import { drawGameOver } from "../hud/panels";
+import { CAVE_IMPACT_TICKS, DEATH_STYLE, LiveFoe } from "../shared";
+import { drawCaveMap, drawCaveTraps } from "./traps-map";
+
+/**
+ * The chest reveal's staging, relative to the chest: where the hero stands
+ * (`heroBack` south of it), the camera eye and its target, the rig yaw that
+ * faces the camera, and the held cube's height and colour.
+ */
+const CHEST_STAGE = {
+  heroBack: 20, eyeBack: 150, eyeUp: 74, lookBack: 26, lookUp: 6, faceCamera: 0, cubeUp: 27, cube: [83, 216, 248], cubeTop: [205, 252, 255],
+} as const;
+/** Each cave route's light, shared by its wall lights and the cave map (see `CaveLamp`). */
+const LAMP_FLAME = { amber: [255, 190, 96], violet: [214, 128, 255], blue: [168, 214, 255] } as const;
+const LAMP_LIGHT = {
+  amber: { r: 1, g: 0.62, b: 0.3, intensity: 0.95 },
+  violet: { r: 0.72, g: 0.36, b: 1, intensity: 0.9 },
+  blue: { r: 0.5, g: 0.78, b: 1, intensity: 0.95 },
+} as const;
+
+export type CaveFrame = Pick<FrameCtx,
+  | "H" | "W" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
+  | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveChunks" | "caveImpacts" | "caveMapCache"
+  | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
+  | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "drawCryptDoorway" | "fb"
+  | "fireflies" | "flashes" | "fog" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
+  | "lastWalk" | "line" | "liveFoes" | "pill" | "pitBaseZ" | "probeWeaponAcoustics" | "propR2" | "px" | "rect"
+  | "rigs" | "sim" | "speechBubble" | "splatTick" | "stepCaveBlows" | "stepFlashes" | "strokeRect" | "sunExposure"
+  | "text" | "textC" | "tickerText" | "toScreen2D" | "tryGpuPost" | "weather" | "wxLights">;
+
+export function drawCave(f: CaveFrame): void {
+  const s = f.sim, fb = f.fb, hero = s.hero;
+  const room = s.caveRoom!;
+  const cave = s.cave!;
+  const { scenery, sluice } = cave;
+  const prof = fb.prof;
+  prof?.begin("setup");
+  const nearby = <T extends { x: number; y: number }>(buckets: ReadonlyMap<number, T[]>) =>
+    nearbyCaveScenery(buckets, hero.y);
+  const drained = (x: number, y: number) => sluice.drained && sluice.lakeCells.has(caveTileKey(x, y));
+
+  const revealing = s.caveChestOpen && s.state === "play";
+  if (revealing && f.chestRevealRoom !== room) {
+    f.chestRevealRoom = room;
+    f.chestRevealStart = s.animT;
+  }
+  const { x: chestX, y: chestY } = cave.chest;
+  const elapsed = s.animT - f.chestRevealStart;
+  const ease = (t: number) => {
+    const progress = clamp(t, 0, 1);
+    return progress * progress * (3 - 2 * progress);
+  };
+  const zoom = revealing ? (s.calm ? 1 : ease(elapsed / 26)) : 0;
+  const opening = revealing ? (s.calm ? 1 : ease((elapsed - 6) / 22)) : 0;
+  const blend = (from: number, to: number) => from + (to - from) * zoom;
+  // The camera rides the floor level down the cavern, eased so a stair or a
+  // ledge glides rather than jolts.
+  const floorLevel = s.caveBaseAt(hero.x, hero.y, hero.z);
+  if (f.caveCamRoom !== room || s.calm) f.caveCamLevel = floorLevel;
+  else f.caveCamLevel += (floorLevel - f.caveCamLevel) * 0.08;
+  f.caveCamRoom = room;
+  const level = f.caveCamLevel;
+  const chestLevel = s.surfaceZ(chestX, chestY);
+  // The reveal looks straight up the chest's alcove from the hall, over the
+  // hero's shoulder height: off that axis, the alcove's side walls stand
+  // between the camera and the chest.
+  const cam = makeCam3D(
+    { x: blend(hero.x, chestX), y: blend(hero.y - 105, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155, chestLevel + CHEST_STAGE.eyeUp) },
+    { x: blend(hero.x, chestX), y: blend(hero.y + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },
+    fb.w, fb.h, 50, 8, 440,
+  );
+  f.lastCam = cam;
+  f.stepFlashes();
+  f.stepCaveBlows();
+  fb.gpuGrassCount = 0;
+  const { style } = cave;
+  const [fr, fg, fbBlue] = style.floor;
+  const [wr, wg, wb] = style.wall;
+  const [tr, tg, tb] = style.trim;
+  fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
+  fb.fogStart = 235; fb.fogEnd = 440;
+  const glows = [
+    ...[...nearby(scenery.springs)].filter(spring => spring.kind !== "seep" && Math.hypot(spring.x - hero.x, spring.y - hero.y) < 145)
+      .map(({ x, y, used }) => ({ x, y, z: s.surfaceZ(x, y) + 24, r: 0.35, g: 0.85, b: 0.75, intensity: used ? 0.75 : 1.55, range: 115 })),
+    ...[...nearby(scenery.growth)].filter(item => item.kind === "fungi" &&
+      item.variant === 2 && Math.hypot(item.x - hero.x, item.y - hero.y) < 85)
+      .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
+      .slice(0, 2).map(({ x, y, z }) => ({ x, y, z: z + 9, r: 0.28, g: 0.82, b: 0.72, intensity: 0.7, range: 54 })),
+    // The nearest crystal clusters light their ledge or pit.
+    ...[...nearby(scenery.crystals)].filter(c => Math.hypot(c.x - hero.x, c.y - hero.y) < 150)
+      .sort((a, b) => Math.hypot(a.x - hero.x, a.y - hero.y) - Math.hypot(b.x - hero.x, b.y - hero.y))
+      .slice(0, 2).map(({ x, y, z }) => ({ x, y, z: z + 10, r: 0.42, g: 0.8, b: 1, intensity: 1.05, range: 78 })),
+    ...[...nearby(scenery.lamps)].filter(({ x, y }) => Math.hypot(x - hero.x, y - hero.y) < 150).map(({ x, y, z, tint }) => ({
+      x, y, z, ...LAMP_LIGHT[tint ?? "amber"], range: 70,
+    })),
+    ...[...nearby(scenery.decor)].filter(({ x, y }) => Math.hypot(x - hero.x, y - hero.y) < 170).map(({ x, y }) => ({
+      x, y, z: s.surfaceZ(x, y) + 22, r: tr / 255, g: tg / 255, b: tb / 255,
+      intensity: 1.25, range: 105,
+    })),
+  ];
+  // Every point light costs each lit triangle, so the cave keeps the hero's
+  // torch plus the four nearest glows.
+  const heroD2 = (p: { x: number; y: number }) => (p.x - hero.x) ** 2 + (p.y - hero.y) ** 2;
+  const points = [
+    { x: hero.x, y: hero.y, z: hero.z + 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118 },
+    ...glows.sort((a, b) => heroD2(a) - heroD2(b)).slice(0, 4),
+  ];
+  // The cube the hero holds up at the chest lights the alcove.
+  if (revealing && opening > 0.05) {
+    const [cr, cg, cb] = CHEST_STAGE.cube;
+    points.push({ x: chestX, y: chestY - CHEST_STAGE.heroBack, z: chestLevel + CHEST_STAGE.cubeUp, r: cr / 255, g: cg / 255, b: cb / 255,
+      intensity: 1.6 * opening, range: 90 });
+  }
+  // A boss always lights its chamber, swelling as a blow gathers.
+  for (const e of s.enemies) {
+    if (!e.caveBoss || e.hp <= 0 || Math.abs(e.y - hero.y) > 260) continue;
+    const [br, bg, bb] = rgb(e.caveBoss.color);
+    const gather = e.caveAttack ? 1 - e.caveAttack.remaining / e.caveAttack.duration : 0;
+    const pulse = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.12;
+    points.push({ x: e.x, y: e.y, z: e.z + 30, r: br / 255, g: bg / 255, b: bb / 255, intensity: 1.1 + pulse + gather * 1.1, range: 150 + gather * 40 });
+  }
+  f.flashes.appendTo(points, 8);
+  fb.setLights({
+    ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
+    groundR: 0.13, groundG: 0.15, groundB: 0.18,
+    sunDirX: 0.3, sunDirY: 0.3, sunDirZ: 0.9,
+    sunR: 0.09, sunG: 0.10, sunB: 0.14,
+    points,
+  });
+  f.configurePost(fb.fogR, fb.fogG, fb.fogB);
+  // configurePost sizes the valley mist from overworld terrain; underground it
+  // pools as a low haze over the water and sunken floors instead.
+  if (fb.mist) Object.assign(fb.mist, { top: level - 1, depth: 7, amount: 0.38, near: 120, clearings: undefined });
+  fb.clearSky(fr >> 3, fg >> 3, fbBlue >> 3, fr >> 2, fg >> 2, fbBlue >> 2, 0.35);
+
+  const sealed = [...nearby(scenery.secrets)].filter(wall => wall.hits && Math.abs(wall.y - hero.y) < 240);
+  const hidden = (x: number, y: number) => sealed.some(wall => {
+    const depth = (x - wall.x) * wall.direction;
+    return depth > 4 && depth < 90 && Math.abs(y - wall.y) < 36;
+  });
+  prof?.end("setup");
+  prof?.begin("terrain");
+  const tile = CAVE_TILE;
+  // Static terrain is baked per 4×4-tile chunk (see cave-chunks.ts); only
+  // what reshapes it — sealed walls, the sluice and collapsed floors — invalidates the cache.
+  const stamp = `${sealed.length}|${sluice.drained}|${cave.collapses}`;
+  const chunkInput = () => ({
+    floor: room.floor, decks: room.decks, built: cave.built, halfLength: room.halfLength, floorRgb: style.floor, wallRgb: style.wall,
+    trimRgb: style.trim, prop: style.prop, seed: s.seed, hidden, drained,
+    surfaceZ: (x: number, y: number) => s.surfaceZ(x, y),
+    water: scenery.water, plants: scenery.plants, growth: scenery.growth,
+  });
+  const left = Math.floor((hero.x - 170) / CAVE_CHUNK);
+  const right = Math.floor((hero.x + 170) / CAVE_CHUNK);
+  const near = Math.floor((hero.y - 200) / CAVE_CHUNK);
+  const far = Math.floor((hero.y + 200) / CAVE_CHUNK);
+  // Under a bridge (or just past one, where the steep camera still looks
+  // through it), the nearby decks are left out so the hero stays in view.
+  let underDeck = false;
+  for (let dy = -2; dy <= 0 && !underDeck; dy++) {
+    for (let dx = -1; dx <= 1 && !underDeck; dx++) {
+      const deck = room.decks.get(caveTileKey(hero.x + dx * tile, hero.y + dy * tile));
+      underDeck = !!deck && deck.z > hero.z + CAVE_STEP;
+    }
+  }
+  for (let row = near; row <= far; row++) {
+    for (let column = left; column <= right; column++) {
+      const chunk = f.caveChunks.get(room, stamp, chunkInput, column, row);
+      if (!chunk) continue;
+      const cutaway = underDeck && Math.abs(chunk.x - hero.x) < 72 && chunk.y - hero.y > -96 && chunk.y - hero.y < 48;
+      for (const { mesh, emit, spec, shin, deck } of chunk.layers) {
+        if (deck && cutaway) continue;
+        fb.drawMesh(cam, mesh, chunk.x, chunk.y, 0, 0, 1, 1, emit, spec, shin);
+      }
+    }
+  }
+  prof?.end("terrain");
+  prof?.begin("props");
+  for (const { x, y, phase } of nearby(scenery.minnows)) {
+    if (drained(x, y)) continue;
+    if (Math.hypot(x - hero.x, y - hero.y) > 160) continue;
+    const time = phase + (s.calm ? 0 : s.animT * 0.028);
+    const px = x + 3 * Math.cos(time), py = y + 3 * Math.sin(time);
+    const base = s.caveBaseAt(x, y);
+    const level = s.surfaceZ(x, y) < base - 3 ? base - 4 : s.surfaceZ(x, y) + 0.2;
+    fb.drawBox(cam, px - 1.5, py - 0.7, level + 0.1, px + 1.5, py + 0.7, level + 0.8, 93, 164, 141, false, 0.25);
+  }
+  for (const { x, y, width } of nearby(scenery.falls)) {
+    if (Math.hypot(x - hero.x, y - hero.y) > 185) continue;
+    drawCaveCascade(fb, cam, x, y, s.surfaceZ(x, y), width, s.calm ? 0 : s.animT);
+  }
+  for (const { x, y, used, kind } of nearby(scenery.springs)) {
+    if (Math.hypot(x - hero.x, y - hero.y) > 185) continue;
+    const z = s.surfaceZ(x, y);
+    if (kind === "fountain") {
+      drawCaveRuin(fb, cam, { x, y, kind }, z, s.calm ? 0 : s.animT, false);
+    } else if (kind === "seep") {
+      fb.drawBox(cam, x - 9, y - 8, z, x + 9, y + 8, z + 2, wr, wg, wb);
+      fb.drawBox(cam, x - 6, y - 5, z + 2, x + 6, y + 5, z + 3, 53, 126, 116, false, used ? 0 : 0.65);
+    }
+    if (!used) {
+      const sway = s.calm ? 0 : Math.sin(s.animT * 0.06) * 3;
+      for (const side of [-1, 1]) {
+        fb.drawBox(cam, x + side * 9 + sway, y - 2, z + 9, x + side * 9 + sway + 1.5, y, z + 11, 132, 235, 163, false, 1);
+      }
+    }
+  }
+  for (const { x, y } of nearby(scenery.decor)) {
+    if (Math.hypot(x - hero.x, y - hero.y) > 220) continue;
+    const baseZ = s.surfaceZ(x, y);
+    const box = (dx: number, dy: number, z: number, width: number, depth: number, height: number,
+      r: number, g: number, b: number) => {
+      fb.drawBox(cam, x + dx, y + dy, baseZ + z, x + dx + width, y + dy + depth, baseZ + z + height, r, g, b);
+    };
+    if (style.prop === "ice") {
+      fb.drawMesh(cam, getForestMeshes().crystalCluster, x, y, baseZ, 0.4, 0.82, 1.3);
+      box(-8, -6, 0, 16, 13, 1, 80, 139, 173);
+    } else if (style.prop === "brazier") {
+      box(-4, -4, 0, 8, 8, 10, wr, wg, wb);
+      box(-6, -6, 10, 12, 12, 4, 116, 76, 53);
+      const flicker = s.calm ? 0 : ((s.t + Math.round(x)) >> 3) & 1;
+      fb.glowPaint = 235;
+      box(-3, -3, 14, 6, 6, 5 + flicker * 3, tr, tg, tb);
+      box(-1, -2, 16, 3, 3, 5, 255, 217, 127);
+      fb.glowPaint = 0;
+    } else if (style.prop === "roots") {
+      box(-7, -6, 0, 14, 12, 2, 69, 105, 57);
+      box(-4, -3, 2, 8, 5, 9, 91, 70, 50);
+      box(-6, -4, 10, 12, 7, 4, tr, tg, tb);
+      box(4, 3, 1, 5, 5, 5, 122, 159, 82);
+    } else {
+      box(-8, -6, 0, 16, 12, 3, wr, wg, wb);
+      box(-5, -4, 3, 10, 8, 13, wr + 24, wg + 24, wb + 24);
+      box(-2, -5, 8, 4, 1, 5, tr, tg, tb);
+      box(-7, -5, 16, 14, 10, 3, wr, wg, wb);
+    }
+  }
+  // Stair lanterns: an iron bracket on the wall and a flame.
+  // Wall lights: a lantern on an iron bracket, or in the side tunnels a
+  // glow-cap (a pale stalk and a domed violet cap).
+  for (const { x, y, z, tint } of nearby(scenery.lamps)) {
+    if (Math.abs(x - hero.x) > 180 || Math.abs(y - hero.y) > 210) continue;
+    const [fr, fg, fbl] = LAMP_FLAME[tint ?? "amber"];
+    const flicker = s.calm ? 0 : ((s.t + Math.round(y)) >> 3) & 1;
+    if (tint === "violet") {
+      fb.drawBox(cam, x - 0.6, y - 0.6, z - 5, x + 0.6, y + 0.6, z - 1, 170, 150, 190);
+      fb.glowPaint = 200;
+      fb.drawBox(cam, x - 1.8, y - 1.8, z - 1, x + 1.8, y + 1.8, z + 0.5 + flicker * 0.5, fr, fg, fbl, false, 1);
+      fb.glowPaint = 0;
+      continue;
+    }
+    fb.drawBox(cam, x - 1.5, y - 1.5, z - 4, x + 1.5, y + 1.5, z - 1, 58, 48, 44);
+    fb.glowPaint = 230;
+    fb.drawBox(cam, x - 1, y - 1, z - 1, x + 1, y + 1, z + 1.5 + flicker, fr, fg, fbl, false, 1);
+    fb.glowPaint = 0;
+  }
+  for (const { x, y, z, scale, yaw } of nearby(scenery.crystals)) {
+    if (Math.abs(x - hero.x) > 180 || Math.abs(y - hero.y) > 210) continue;
+    fb.drawMesh(cam, getForestMeshes().crystalCluster, x, y, z, yaw, scale, 1.3, 0.55);
+  }
+  // Cracked stone supports break up the sight lines across each chamber.
+  for (const pillar of nearby(scenery.pillars)) {
+    const { x, y, radius } = pillar;
+    if (Math.hypot(x - hero.x, y - hero.y) > 220) continue;
+    const base = s.surfaceZ(x, y);
+    fb.drawBox(cam, x - radius, y - radius, base, x + radius, y + radius, base + 4, wr + 7, wg + 7, wb + 7);
+    for (let z = 4; z < 28; z += 8) {
+      const r = radius - 2 - Math.floor(z / 9);
+      fb.drawBox(cam, x - r, y - r, base + z, x + r, y + r, base + z + 8, wr + z, wg + z, wb + z);
+    }
+  }
+  for (const pot of nearby(scenery.pots)) {
+    const { x, y } = pot;
+    if (hidden(x, y)) continue;
+    if (Math.hypot(x - hero.x, y - hero.y) > 220) continue;
+    const potZ = s.surfaceZ(x, y);
+    if (pot.broken) {
+      fb.drawBox(cam, x - 5, y - 2, potZ, x - 1, y + 1, potZ + 1, 130, 82, 66);
+      fb.drawBox(cam, x + 2, y + 1, potZ, x + 6, y + 4, potZ + 2, 155, 98, 73);
+      continue;
+    }
+    fb.drawBox(cam, x - 4, y - 4, potZ, x + 4, y + 4, potZ + 3, 127, 78, 57);
+    fb.drawBox(cam, x - 6, y - 5, potZ + 3, x + 6, y + 5, potZ + 10, 164, 105, 76);
+    fb.drawBox(cam, x - 3, y - 3, potZ + 10, x + 3, y + 3, potZ + 13, 187, 124, 83);
+  }
+  for (const ruin of nearby(scenery.ruins)) {
+    if (Math.hypot(ruin.x - hero.x, ruin.y - hero.y) > 185) continue;
+    drawCaveRuin(fb, cam, ruin, s.surfaceZ(ruin.x, ruin.y), s.calm ? 0 : s.animT);
+    if (ruin.edge && ruin.kind !== "arch" && hash2(ruin.x, ruin.y, s.seed) > 0.49) {
+      const x = ruin.x - 8, y = ruin.y + 8;
+      drawCaveGrowth(fb, cam, "reeds", x, y, s.surfaceZ(x, y) + 0.2, 1, 0.8);
+    }
+  }
+  for (const wall of nearby(scenery.secrets)) {
+    const { x, y, hits } = wall;
+    if (Math.hypot(x - hero.x, y - hero.y) > 180) continue;
+    const z = s.surfaceZ(x, y);
+    if (hits) {
+      fb.drawBox(cam, x - 4, y - 12, z, x + 4, y + 12, z + 25, wr + 9, wg + 8, wb + 7);
+      const approachX = x - wall.direction * 7;
+      fb.drawBox(cam, approachX - 2, y - 8, z, approachX + 2, y - 4, z + 4, wr + 12, wg + 9, wb + 7);
+      fb.drawBox(cam, approachX - 4, y + 4, z, approachX, y + 8, z + 3, wr + 16, wg + 12, wb + 9);
+      for (const face of [-1, 1]) {
+        const edgeX = x + face * 4.1;
+        fb.drawRibbon(cam, edgeX, y - 4, z + 22, edgeX, y + 3, z + 16, 2.4, 18, 15, 16, 255);
+        fb.drawRibbon(cam, edgeX, y + 3, z + 16, edgeX, y - 2, z + 9, 2.4, 18, 15, 16, 255);
+        fb.drawRibbon(cam, edgeX, y - 2, z + 9, edgeX, y + 4, z + 3, 2, 18, 15, 16, 255);
+        fb.drawRibbon(cam, edgeX, y + 3, z + 16, edgeX, y + 9, z + 12, 1.5, 18, 15, 16, 255);
+      }
+    } else {
+      fb.drawBox(cam, x - 5, y - 10, z, x + 2, y - 4, z + 3, wr, wg, wb);
+      fb.drawBox(cam, x - 3, y + 4, z, x + 4, y + 9, z + 2, wr, wg, wb);
+    }
+  }
+  for (const ward of nearby(scenery.wards)) {
+    if (!ward || Math.hypot(ward.x - hero.x, ward.y - hero.y) > 180) continue;
+    const { x, y } = ward;
+    const z = s.surfaceZ(x, y);
+    fb.drawBox(cam, x - 9, y - 7, z, x + 9, y + 7, z + 3, wr, wg, wb);
+    fb.drawBox(cam, x - 4, y - 3, z + 3, x + 4, y + 3, z + 22, 98, 143, 132);
+    fb.drawBox(cam, x - 2, y - 3.5, z + 11, x + 2, y - 3, z + 19,
+      151, 237, 204, false, ward.lit ? 0.9 : 0.35);
+  }
+  if (Math.hypot(sluice.x - hero.x, sluice.y - hero.y) < 180) {
+    const { x, y } = sluice;
+    const z = s.surfaceZ(x, y);
+    const handleY = y + (sluice.drained ? 6 : -6);
+    fb.drawBox(cam, x - 8, y - 6, z, x + 8, y + 6, z + 4, wr, wg, wb);
+    fb.drawRibbon(cam, x, y, z + 3, x, handleY, z + 14, 2, 148, 107, 62, 255);
+    fb.drawBox(cam, x - 4, handleY - 1.5, z + 13, x + 4, handleY + 1.5, z + 16, 223, 177, 97);
+    if (sluice.drained) {
+      for (const step of sluice.stairs) {
+        fb.drawBox(cam, step.x, step.y, step.z - 0.25, step.x + tile, step.y + tile, step.z + 0.15, 92, 103, 100);
+      }
+    }
+  }
+  drawCaveTraps(f, cam, cave);
+  const open = s.cavePathOpen;
+  for (const [index, region] of cave.regions.entries()) {
+    const final = index === cave.regions.length - 1;
+    const y = region.gateY - (final ? 0 : tile);
+    if (Math.abs(y - hero.y) > 200) continue;
+    const unlocked = index < cave.index || (index === cave.index && open);
+    const gap = final ? 12 : 24;
+    const link = cave.galleryLinks[index];
+    const tunnel = cave.tunnels[index], overpass = cave.overpasses[index];
+    const crypt = index >= CRYPT_FROM;
+    for (const x of [region.x, ...[link, tunnel, overpass].flatMap(route => route ? [route.x] : [])]) {
+      if (Math.abs(x - hero.x) > 180) continue;
+      const g = s.surfaceZ(x, y - 3);
+      // Side ways out of a crypt hall are still cut through raw rock.
+      if (crypt && cave.built.has(caveTileKey(x, y - 3))) f.drawCryptDoorway(cam, x, y, g, gap, style);
+      else {
+        fb.drawBox(cam, x - 26, y, g - 3, x - gap, y + 6, g + 28, wr, wg, wb);
+        fb.drawBox(cam, x + gap, y, g - 3, x + 26, y + 6, g + 28, wr, wg, wb);
+        fb.drawBox(cam, x - gap, y, g + 24, x + gap, y + 6, g + 30, wr, wg, wb);
+      }
+      if (!unlocked) fb.drawBox(cam, x - gap, y, g, x + gap, y + 4, g + 24, wr - 15, wg - 15, wb - 15);
+    }
+    // Every crypt hall is entered through a doorway at its south mouth.
+    const mouthY = region.origin - cave.rooms[index].chamberDepth - 6;
+    if (crypt && Math.abs(mouthY - hero.y) < 200 && Math.abs(region.x - hero.x) < 180) {
+      f.drawCryptDoorway(cam, region.x, mouthY, s.surfaceZ(region.x, mouthY + 9), 24, style);
+    }
+    if (unlocked && final) drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
+  }
+  if (!s.calm) drawCaveAmbience(f, cam, cave, drained);
+  prof?.end("props");
+  prof?.begin("actors");
+  const onFloor = (x: number, y: number) => room.floor.has(caveTileKey(x, y));
+  const ground = (x: number, y: number) => s.surfaceZ(x, y);
+  for (const e of s.enemies) {
+    if (e.caveAttack && e.hp > 0) {
+      drawCaveTelegraph(fb, cam, e.caveAttack, e.accent, onFloor, ground);
+    }
+  }
+  for (const impact of f.caveImpacts) {
+    drawCaveImpact(fb, cam, impact.attack, impact.color, (s.animT - impact.start) / CAVE_IMPACT_TICKS, onFloor, ground);
+  }
+  const caveSeen = new Map<number, LiveFoe>();
+  for (const e of s.enemies) {
+    if (e.hp <= 0) continue;
+    const phase = s.animT * 0.2 + e.id;
+    if (e.caveBoss) {
+      let rig = f.caveBossRigs.get(e.accent);
+      if (!rig) {
+        rig = buildCaveBossRig(e.caveBoss);
+        f.caveBossRigs.set(e.accent, rig);
+      }
+      drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, titanBrain(e)!.slamRecover, e.hitFlash,
+        { ground, time: s.animT, enraged: titanBrain(e)!.enraged, calm: s.calm, dazed: (e.caveDazed ?? 0) > 0 });
+      continue;
+    }
+    if (e.nest) {
+      const pulse = s.calm ? 0.5 : clamp(1 - e.nest.timer / 60, 0, 1);
+      drawCaveBurrow(fb, cam, e.x, e.y, e.z, pulse, e.hitFlash);
+      continue;
+    }
+    const rig = f.rigs.foeRig(e.kind, !!e.cave);
+    // Sleepers hold still and sit darker until they stir.
+    const asleep = (e.dormant ?? 0) > 0;
+    const { pose, pitch } = foePose(f, e, rig, asleep || s.calm ? e.id : phase, asleep ? 0 : 1, e.hitFlash / 8);
+    const yaw = -e.yaw + Math.PI;
+    const xf = drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch, 0, foeSquash(f, e));
+    caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: e.z, yaw, xf });
+  }
+  // Cavern kills shatter too, in the crystal breed's colours.
+  for (const d of s.deaths) {
+    const was = f.liveFoes.get(d.id) ?? caveSeen.get(d.id);
+    if (!was?.xf) continue;
+    const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
+    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
+  }
+  s.deaths.length = 0;
+  f.liveFoes = caveSeen;
+  {
+    const { steps } = f.debrisTick.tick(s.animT, s.worldVersion);
+    for (let i = 0; i < steps; i++) f.debris.step((x, y) => s.surfaceZ(x, y));
+    f.debris.draw(fb, cam);
+  }
+  if (revealing) {
+    drawChestPresent(f, cam, chestX, chestY - CHEST_STAGE.heroBack, chestLevel, opening);
+  } else {
+    const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
+    const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
+    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
+    const downK = knockdownPose(f, pose);
+    drawRig(fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+  }
+  for (const p of s.projectiles) {
+    fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,
+      p.x, p.y, p.z, 2, 130, 239, 223, 235);
+  }
+  for (const p of s.particles) {
+    const [r, g, b] = rgb(p.color);
+    const size = Math.max(0.6, p.size * 0.45);
+    fb.drawBox(cam, p.x - size, p.y - size, p.z - size, p.x + size, p.y + size, p.z + size, r, g, b);
+  }
+  drawSlamRings(f, cam);
+  prof?.end("actors");
+  f.probeWeaponAcoustics();
+  prof?.begin("post");
+  if (f.tryGpuPost()) {
+    prof?.end("post");
+  } else {
+    f.applyPost();
+    prof?.end("post");
+    prof?.begin("blit");
+    f.blitFB(fb);
+    prof?.end("blit");
+  }
+  for (const p of s.pops) {
+    const point = f.toScreen2D(cam, p.x, p.y, p.z);
+    if (point) f.textC(p.text, point.x, point.y, p.color);
+  }
+  drawEnemyHealthBars(f, cam);
+  drawKnockdownStars(f, cam);
+  const hud = hudFrame(s.hud, f.W, f.H);
+  if (revealing) {
+    drawCaveRewards(f, cave);
+    return;
+  }
+  const { lx, rx, y: top } = hud.top;
+  const accent = "#a8eaff";
+  f.band(0, top + 24, 0.65);
+  f.circle(lx + 3, top + 3, 3, accent);
+  f.text(`${style.name.toUpperCase()} · ${cave.index + 1}/${cave.rooms.length}`, lx + 9, top + 1, accent);
+  drawHudHealth(f, rx, top + 10);
+  const ward = cave.wards[cave.index];
+  const objective = cave.cleared && cave.index === sluice.index
+    ? (open ? "CROSS THE STEPS" : "DRAIN THE FLOODED PASSAGE")
+    : open ? "PATH OPEN" : cave.cleared && ward
+    ? `FIND WARDSTONE ${ward.x < cave.regions[cave.index].x ? "<" : ">"}`
+    : "CLEAR THE ENCOUNTER";
+  f.text(objective, lx, top + 10, open ? "#8dff9a" : "#fff2a0");
+
+  for (let i = 0; i < cave.rooms.length; i++) {
+    const x = lx + Math.round(i * (rx - lx) / cave.rooms.length);
+    const right = lx + Math.round((i + 1) * (rx - lx) / cave.rooms.length);
+    const color = i < cave.index || (i === cave.index && open) ? "#8dff9a" : i === cave.index ? accent : "#151c2e";
+    f.rect(x, top + 18, right - x - 2, 2, color);
+  }
+  drawBossBar(f, hud, top + 29, "CAVERN BOSS");
+  if (s.state === "over") {
+    drawGameOver(f);
+  } else {
+    f.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
+    drawActionButton(f);
+    f.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+    if (s.showMap) {
+      drawCaveMap(f, cave);
+      f.pill(s.mapButtonRect(), "MAP", { active: true, fg: "#c7e4ff", border: "#c7e4ff" });
+      return;
+    }
+
+    if (open) {
+      f.bannerBar(top + 29, cave.index === cave.regions.length - 1 ? "CHEST AHEAD" : "PATH AHEAD", "#ffd58c", 0.6, 38, hud.content.cx, {
+        calm: s.calm, lx: hud.content.lx, rx: hud.content.rx,
+      });
+    }
+  }
+}
+
+export function drawCaveAmbience(f: CaveFrame, cam: Cam3D, cave: NonNullable<LittleFireSim["cave"]>, drained: (x: number, y: number) => boolean): void {
+  const s = f.sim, fb = f.fb, hero = s.hero, t = s.animT;
+  for (const { x, y, phase } of nearbyCaveScenery(cave.scenery.drips, hero.y, 170)) {
+    if (Math.abs(x - hero.x) > 160 || drained(x, y)) continue;
+    const base = s.caveBaseAt(x, y);
+    const level = s.surfaceZ(x, y) < base - 3 ? base - 4 : s.surfaceZ(x, y) + 0.2;
+    const cycle = caveDripCycle(t, phase);
+    if (cycle < CAVE_DRIP_LAND_TICK) {
+      const k = cycle / CAVE_DRIP_LAND_TICK;
+      const z = level + 70 * (1 - k * k);
+      fb.glowPaint = 170;
+      fb.drawBox(cam, x - 0.5, y - 0.5, z, x + 0.5, y + 0.5, z + 1.6, 170, 228, 226);
+      fb.glowPaint = 0;
+    } else if (cycle < 70) {
+      const k = (cycle - CAVE_DRIP_LAND_TICK) / 40, r = 1.5 + k * 8, w = 0.6;
+      const mix = (a: number, b: number) => Math.round(a + (b - a) * k);
+      const cr = mix(150, 40), cg = mix(214, 96), cb = mix(208, 108), z = level + 0.3;
+      fb.drawBox(cam, x - r, y - r, z, x + r, y - r + w, z + 0.1, cr, cg, cb, true);
+      fb.drawBox(cam, x - r, y + r - w, z, x + r, y + r, z + 0.1, cr, cg, cb, true);
+      fb.drawBox(cam, x - r, y - r, z, x - r + w, y + r, z + 0.1, cr, cg, cb, true);
+      fb.drawBox(cam, x + r - w, y - r, z, x + r, y + r, z + 0.1, cr, cg, cb, true);
+    }
+  }
+  let spores = 0;
+  fb.glowPaint = 210;
+  for (const item of nearbyCaveScenery(cave.scenery.growth, hero.y, 130)) {
+    if (item.kind !== "fungi" || spores >= 10 || Math.hypot(item.x - hero.x, item.y - hero.y) > 130) continue;
+    spores++;
+    const seed = (item.x * 7 + item.y * 13) & 255;
+    const life = (t * 0.6 + seed) % 160;
+    const px = item.x + Math.sin(life * 0.06 + seed) * 3, py = item.y + Math.cos(life * 0.05 + seed) * 2;
+    const pz = item.z + 5 + life * 0.22;
+    const fade = 1 - life / 160;
+    fb.drawBox(cam, px - 0.4, py - 0.4, pz, px + 0.4, py + 0.4, pz + 0.8,
+      Math.round(80 + 90 * fade), Math.round(150 + 90 * fade), Math.round(140 + 80 * fade));
+  }
+  fb.glowPaint = 0;
+  // The colony circles the chamber the hero is in, high above the fight.
+  const region = cave.regions[cave.index];
+  if (Math.abs(region.origin - hero.y) < 260) {
+    for (let i = 0; i < 5; i++) {
+      const a = t * (0.012 + i * 0.002) + i * 1.3;
+      const r = 40 + ((i * 23) % 45);
+      const bx = region.x + Math.cos(a) * r, by = region.origin + Math.sin(a) * r * 0.7, bz = 50 + (i % 3) * 6;
+      const flap = Math.sin(t * 0.5 + i * 2) * 2.2;
+      const hx = -Math.sin(a) * 2, hy = Math.cos(a) * 2;
+      fb.drawBox(cam, bx - 0.8, by - 0.8, bz - 0.6, bx + 0.8, by + 0.8, bz + 0.6, 26, 21, 30);
+      for (const side of [-1, 1]) {
+        const wx = bx + hy * side * 2.6, wy = by - hx * side * 2.6;
+        fb.drawTri(cam, bx + hx, by + hy, bz, bx - hx, by - hy, bz, wx, wy, bz + flap, 34, 27, 38, true);
+      }
+    }
+  }
+}
+
+/**
+ * The hero at the opened chest: standing in front of it, facing the camera,
+ * both arms raised to hold a glowing cube overhead. `lift` (0..1) raises the
+ * arms and the cube as the lid opens.
+ */
+export function drawChestPresent(f: CaveFrame, cam: Cam3D, x: number, y: number, z: number, lift: number): void {
+  const s = f.sim, fb = f.fb;
+  const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
+  const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, 0, 0, -1, 0);
+  const raise = -2.9 * lift;
+  for (const [slot, roll] of [["armL", 0.32], ["armR", -0.32]] as const) {
+    const part = pose.parts[HUMANOID_SLOTS[slot]];
+    if (part) Object.assign(part, { pitch: raise, roll: roll * lift });
+  }
+  const head = pose.parts[HUMANOID_SLOTS.head];
+  if (head) head.pitch = -0.25 * lift;
+  drawRig(fb, cam, kit, pose, x, y, z, CHEST_STAGE.faceCamera, 1.3, 1);
+  if (lift <= 0.05) return;
+  // The cube: turning slowly, bobbing a little, and glowing.
+  const spin = s.calm ? 0.6 : s.animT * 0.05;
+  const bob = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.6;
+  const cz = z + CHEST_STAGE.cubeUp * lift + bob, half = 3.2 * Math.min(1, lift * 1.4);
+  const corners = [0, 1, 2, 3].map(i => {
+    const a = spin + i * Math.PI / 2;
+    return [x + Math.cos(a) * half * Math.SQRT2, y + Math.sin(a) * half * Math.SQRT2] as const;
+  });
+  // Unlit, like the portal stones: the cave's warm torchlight would turn it gold.
+  const lights = fb.lights;
+  fb.setLights(null);
+  fb.glowPaint = 230;
+  const [r, g, b] = CHEST_STAGE.cube;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = corners[i], [bx, by] = corners[(i + 1) % 4];
+    const shade = i % 2 ? 0.82 : 1;
+    const [sr, sg, sb] = [r * shade, g * shade, b * shade];
+    fb.drawTri(cam, ax, ay, cz - half, bx, by, cz - half, bx, by, cz + half, sr, sg, sb, true);
+    fb.drawTri(cam, ax, ay, cz - half, bx, by, cz + half, ax, ay, cz + half, sr, sg, sb, true);
+  }
+  const [[ax, ay], [bx, by], [qx, qy], [dx, dy]] = corners;
+  const [tr, tg, tb] = CHEST_STAGE.cubeTop;
+  fb.drawTri(cam, ax, ay, cz + half, bx, by, cz + half, qx, qy, cz + half, tr, tg, tb, true);
+  fb.drawTri(cam, ax, ay, cz + half, qx, qy, cz + half, dx, dy, cz + half, tr, tg, tb, true);
+  fb.glowPaint = 0;
+  fb.setLights(lights);
+}
+
+export function drawCaveRewards(f: CaveFrame, cave: NonNullable<LittleFireSim["cave"]>): void {
+  const cards = f.sim.caveRewardRects();
+  const { x, y, w } = cards[0];
+  f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: 107 }, { bg: "#182136", border: "#d9b078" });
+  f.textC("CHOOSE ONE REWARD", x + w / 2, y - 15, "#ffd58c");
+  cards.forEach((rect, i) => {
+    const reward = cave.rewards[i];
+    f.bevelPanel(rect, { bg: "#2b354c", border: "#657495" });
+    f.text(`${i + 1}  ${reward.name.toUpperCase()}`, rect.x + 5, rect.y + 4, "#ffeac3");
+    f.text(reward.effect.toUpperCase(), rect.x + 5, rect.y + 13, "#c7d4e6");
+  });
+}

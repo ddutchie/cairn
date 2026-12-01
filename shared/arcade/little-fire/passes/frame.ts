@@ -109,4 +109,20 @@ export interface FrameCtx {
   readonly tickerText: Painter["tickerText"];
   readonly clip: Painter["clip"];
   caveMapCache: Renderer["caveMapCache"];
+  chestRevealRoom: Renderer["chestRevealRoom"];
+  chestRevealStart: Renderer["chestRevealStart"];
+  caveCamRoom: Renderer["caveCamRoom"];
+  caveCamLevel: Renderer["caveCamLevel"];
+  lastCam: Renderer["lastCam"];
+  readonly stepFlashes: Renderer["stepFlashes"];
+  readonly stepCaveBlows: Renderer["stepCaveBlows"];
+  readonly configurePost: Renderer["configurePost"];
+  readonly caveChunks: Renderer["caveChunks"];
+  readonly drawCryptDoorway: Renderer["drawCryptDoorway"];
+  readonly caveImpacts: Renderer["caveImpacts"];
+  readonly caveBossRigs: Renderer["caveBossRigs"];
+  readonly probeWeaponAcoustics: Renderer["probeWeaponAcoustics"];
+  readonly tryGpuPost: Renderer["tryGpuPost"];
+  readonly applyPost: Renderer["applyPost"];
+  readonly blitFB: Painter["blitFB"];
 }

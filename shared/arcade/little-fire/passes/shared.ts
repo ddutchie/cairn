@@ -27,3 +27,6 @@ export function dropHop(age: number): number {
 }
 
 export const PROP_RADIUS = 325;
+
+/** How long a cave boss's landed blow keeps rippling across the floor, animT ticks. */
+export const CAVE_IMPACT_TICKS = 24;
