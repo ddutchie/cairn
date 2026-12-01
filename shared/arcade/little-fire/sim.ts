@@ -49,6 +49,7 @@ import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { SoundSystem } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
+import { placeBridges, placeRiver } from "./world/river";
 import { Terrain } from "./world/terrain";
 import { CaveMode } from "./systems/cave";
 import {
@@ -758,6 +759,7 @@ export class LittleFireSim implements RendererPort {
   private buildWorld(): void {
     this.worldVersion++;
     this.rand = mulberry32(this.seed);
+    if (this.cave) throw new Error("buildWorld expects the surface"); // while porting phase 6
     this.trees = [];
     this.rocks = [];
     this.npcs = [];
@@ -783,34 +785,8 @@ export class LittleFireSim implements RendererPort {
 
     this.terrain = new Terrain(this.seed);
 
-    // Seeded river geometry per workspace (north or south of camp, gently slanted + winding)
-    this.terrain.riverSide = this.rand() < 0.5 ? 1 : -1;
-    this.terrain.riverBaseY = this.terrain.riverSide * Math.round((162 + this.rand() * 26) * WS);
-    this.terrain.riverSlope = (this.rand() - 0.5) * 0.14;
-    this.terrain.riverPhase1 = (this.rand() - 0.5) * 2.2;
-    this.terrain.riverPhase2 = (this.rand() - 0.5) * 2.2;
-    this.terrain.riverAmp1 = (30 + this.rand() * 18) * WS;
-    this.terrain.riverAmp2 = (12 + this.rand() * 10) * WS;
-
-    // 1. Arched wooden bridges driven by active projects (2..4 crossings)
-    const bridgeCount = clamp(this.projects.length, 2, 4);
-    const bridgeAnchors = (bridgeCount === 2 ? [-120, 120] : bridgeCount === 3 ? [-170, 0, 170] : [-210, -70, 70, 210]).map((v) => v * WS);
-    bridgeAnchors.forEach((baseX, i) => {
-      const bx = Math.round(baseX + (this.rand() - 0.5) * 30);
-      const by = this.riverCenterY(bx);
-      const proj = this.projects[i % this.projects.length];
-      this.terrain.bridges.push({
-        id: `bridge-${i}`,
-        x: bx,
-        y: by,
-        yaw: 0,
-        halfLen: 40,
-        halfW: 16,
-        archH: 10,
-        projectName: proj?.name ?? `CROSSING ${i + 1}`,
-        accent: proj?.accent ?? "#d49b4b",
-      });
-    });
+    placeRiver(this.terrain, this.rand);
+    placeBridges(this.terrain, this.projects, this.rand);
 
     // 2. Permuted Biome Quadrant Camps + Wanderer NPCs carrying workspace note lore
     const j = (mag: number) => Math.round((this.rand() * 2 - 1) * mag);
