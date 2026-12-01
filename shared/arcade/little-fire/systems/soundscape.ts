@@ -16,6 +16,9 @@ import type { Enemy } from "../sim";
 import { nextAmbientCall } from "../soundscape";
 import type { SimCtx } from "./ctx";
 
+/** A weapon reflection goes stale after this many sim ticks without a new measurement (about 350 ms). */
+const REFLECTION_TICKS = 21;
+
 export type SoundCtx = Pick<SimCtx,
   | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "enemies" | "events"
   | "fire" | "hero" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
@@ -91,7 +94,8 @@ export class SoundSystem {
     return { space: this.ctx.cave ? "cave" : "overworld", tick: this.ctx.t };
   }
 
-  private acousticSample?: { probe: AcousticProbe; reflection: AcousticReflection; at: number };
+  /** The last weapon reflection the renderer measured, stamped with the sim tick it was heard on. */
+  private acousticSample?: { probe: AcousticProbe; reflection: AcousticReflection; tick: number };
 
   /** The impact still waiting to be measured, dropped once stale or from another space. */
   pendingImpactProbe(): AcousticProbe | undefined {
@@ -113,12 +117,12 @@ export class SoundSystem {
       return;
     }
     const previous = this.weaponReflection;
-    const at = Date.now();
+    const tick = this.ctx.t;
     if (reflection) {
       const gain = previous ? previous.gain * 0.25 + reflection.gain * 0.75 : reflection.gain;
-      this.acousticSample = { probe, reflection: { ...reflection, gain }, at };
+      this.acousticSample = { probe, reflection: { ...reflection, gain }, tick };
     } else if (previous && previous.gain > 0.028) {
-      this.acousticSample = { probe, reflection: { ...previous, gain: previous.gain * 0.45 }, at };
+      this.acousticSample = { probe, reflection: { ...previous, gain: previous.gain * 0.45 }, tick };
     } else {
       this.acousticSample = undefined;
     }
@@ -126,7 +130,7 @@ export class SoundSystem {
 
   get weaponReflection(): AcousticReflection | undefined {
     const sample = this.acousticSample;
-    if (this.ctx.state !== "play" || !sample || sample.probe.space !== (this.ctx.cave ?? this.ctx.hero) || Date.now() - sample.at > 350) return undefined;
+    if (this.ctx.state !== "play" || !sample || sample.probe.space !== (this.ctx.cave ?? this.ctx.hero) || this.ctx.t - sample.tick > REFLECTION_TICKS) return undefined;
     const [x, y, z] = sample.probe.listener;
     if (Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y, z - this.ctx.hero.z - 11) > 18) return undefined;
     return sample.reflection;
