@@ -104,6 +104,14 @@ describe("assignees and People", () => {
     expect(cards.map((c) => matchWith(c, f({ assignee: "Ana" }), both))).toEqual([true, true]);
   });
 
+  it("lists a shared name as text even when only one of them has a card", () => {
+    const both = new Map([["p1", "Ana"], ["p2", "Ana"]]);
+    const owned = card({ ownerPersonId: "p1" });
+    const other = card({ assignee: "Claude Code", ownerPersonId: "p2" });
+    expect(assigneeOptions([owned], both)).toEqual([{ value: "Ana", label: "Ana" }]);
+    expect([owned, other].map((c) => matchWith(c, f({ assignee: "Ana" }), both))).toEqual([true, true]);
+  });
+
   it("leaves a name two people share as typed text", () => {
     expect(assigneeOptions([typed], new Map([["p1", "Ana"], ["p2", "Ana"]]))).toEqual([{ value: "Ana", label: "Ana" }]);
   });

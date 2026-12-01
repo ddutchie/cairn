@@ -128,7 +128,8 @@ export function assigneeOptions(cards: readonly TaskCard[], people: PersonNames 
     const text = c.assignee?.trim() || null;
     const owner = c.ownerPersonId ? people.get(c.ownerPersonId) : undefined;
     if (c.ownerPersonId && owner !== undefined && (text === null || text === owner)) {
-      add(owner, personFilterValue(c.ownerPersonId));
+      // A name two people share can't be told apart by id, so it is a text option.
+      add(owner, byName.get(owner) === null ? owner : personFilterValue(c.ownerPersonId));
     } else if (text !== null) {
       const id = byName.get(text);
       add(text, id ? personFilterValue(id) : text);

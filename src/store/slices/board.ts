@@ -189,8 +189,8 @@ export const createBoardSlice: StateCreator<CairnStore, [], [], BoardSlice> = (
         cards: s.cards.map((c) => {
           const row = rows.get(c.id);
           const was = before.get(c.id);
-          // Edited while the list was loading: the row is older than what's here.
-          if (!row || was?.assignee !== c.assignee || was?.ownerPersonId !== c.ownerPersonId) return c;
+          // Edited while the list was loading (even back to the same values): the row is older than what's here.
+          if (!row || was !== c) return c;
           const assignee = row.assignee ?? undefined;
           const ownerPersonId = row.ownerPersonId ?? undefined;
           if (c.assignee === assignee && c.ownerPersonId === ownerPersonId) return c;
