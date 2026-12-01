@@ -11,6 +11,13 @@ describe("arcade visual effect settings", () => {
     expect(parseArcadeFx({ vignette: "huge", grain: "yes", weather: false })).toEqual({ ...DEFAULT_ARCADE_FX, weather: false });
   });
 
+  it("carries the old FPS and Profiler HUD switches into the performance overlay", () => {
+    expect(parseArcadeFx({ showFps: true })).toMatchObject({ perfOverlay: true, perfOpen: false });
+    expect(parseArcadeFx({ profHud: true })).toMatchObject({ perfOverlay: true, perfOpen: true });
+    expect(parseArcadeFx({ showFps: false, profHud: false })).toMatchObject({ perfOverlay: false, perfOpen: false });
+    expect(parseArcadeFx({ perfOverlay: false, showFps: true }).perfOverlay).toBe(false);
+  });
+
   it("defaults to a soft vignette and scales the game's strength by level", () => {
     expect(arcadeFx().vignette).toBe("soft");
     expect(vignetteFor(1)).toBeCloseTo(0.45);

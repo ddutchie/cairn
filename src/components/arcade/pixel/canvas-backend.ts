@@ -706,6 +706,9 @@ export function createCanvasBackend(
   opts?: { gpu3D?: boolean },
 ): PixelBackend<HTMLCanvasElement, void> {
   const gpu3D = opts?.gpu3D ?? true;
+  // A new game starts with an empty census, so a 2D one never shows the last 3D game's.
+  lastGpuCalls = lastGpuTris = 0;
+  lastGpuMs = lastGlMs = null;
   return {
     createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D),
     makeImage: rgbaToCanvas,

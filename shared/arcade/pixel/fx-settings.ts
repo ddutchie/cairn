@@ -20,10 +20,10 @@ export interface ArcadeFx {
   crisp: CrispLevel;
   /** GPU post-processing quality preset (low = direct+shadows+bloom, balanced = +GTAO+SSR, high = +SSGI+volumetric+dense grass). */
   quality: QualityTier;
-  /** Show live FPS and frame-time overlay pill. */
-  showFps: boolean;
-  /** Pixel-style GPU profiler HUD (frame graph, calls, verts, memory). */
-  profHud: boolean;
+  /** Performance overlay: an FPS tab on the left edge that opens a panel. */
+  perfOverlay: boolean;
+  /** Whether the overlay's panel was left open. */
+  perfOpen: boolean;
   /** Isolated GPU pipeline pass shown instead of the final composite (debug). */
   debug3d: Debug3dView;
   /** Experimental early reflections from the G-buffer. */
@@ -44,7 +44,7 @@ export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ss
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", showFps: false, debug3d: "off", profHud: false, acoustics: false, sfxVolume: 1, ambienceVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, sfxVolume: 1, ambienceVolume: 1 };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -52,8 +52,17 @@ export function arcadeFx(): ArcadeFx {
   return current;
 }
 
+const listeners = new Set<() => void>();
+
+/** Hear about changes, for settings UI that can be changed from inside a game. */
+export function subscribeArcadeFx(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
 export function setArcadeFx(fx: Partial<ArcadeFx>): ArcadeFx {
   current = { ...current, ...fx };
+  for (const listener of listeners) listener();
   return current;
 }
 
@@ -76,9 +85,10 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
     weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
     crisp: o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : DEFAULT_ARCADE_FX.crisp,
     quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : DEFAULT_ARCADE_FX.quality,
-    showFps: typeof o.showFps === "boolean" ? o.showFps : DEFAULT_ARCADE_FX.showFps,
+    // `showFps` and `profHud` were the two switches this replaced.
+    perfOverlay: typeof o.perfOverlay === "boolean" ? o.perfOverlay : o.showFps === true || o.profHud === true,
+    perfOpen: typeof o.perfOpen === "boolean" ? o.perfOpen : o.profHud === true,
     acoustics: o.acoustics === true,
-    profHud: typeof o.profHud === "boolean" ? o.profHud : DEFAULT_ARCADE_FX.profHud,
     sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : DEFAULT_ARCADE_FX.sfxVolume,
     ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : DEFAULT_ARCADE_FX.ambienceVolume,
     debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : DEFAULT_ARCADE_FX.debug3d,

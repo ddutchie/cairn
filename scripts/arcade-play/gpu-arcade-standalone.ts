@@ -19,7 +19,7 @@ import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
-import { ProfilerHud, HUD_W, hudContentH, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
+import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import type { PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { isRunOver } from "@cairn/shared/arcade/pixel/results";
@@ -128,58 +128,11 @@ function start(boot: ArcadeBootPayload): void {
   canvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;touch-action:none;";
   document.body.appendChild(canvas);
 
-  // Floating profiler overlay: FPS badge + panel in one touch-draggable
-  // strip (drag anywhere to move it; resize snaps it back to top-left).
-  const overlay = document.createElement("div");
-  overlay.style.cssText =
-    "position:absolute;display:none;flex-direction:column;align-items:flex-start;gap:6px;touch-action:none;";
-  overlay.title = "Drag to move";
-  document.body.appendChild(overlay);
-
-  const fpsBadge = document.createElement("div");
-  fpsBadge.style.cssText =
-    "display:none;pointer-events:none;flex:none;padding:3px 7px;border-radius:6px;background:rgba(10,15,30,0.72);color:#eef3fc;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;";
-  overlay.appendChild(fpsBadge);
-
-  // Profiler panel canvas: sized to content, painted per frame while profHud is on.
-  const hudCanvas = document.createElement("canvas");
-  hudCanvas.style.cssText = "display:block;image-rendering:pixelated;pointer-events:none;";
-  overlay.appendChild(hudCanvas);
-  const hudFrame = new ProfilerHud();
-  {
-    // Touch-drag the overlay; the badge is pointer-transparent so every
-    // touch on the strip starts a drag (nothing inside is tappable).
-    let drag: { id: number; px: number; py: number; lx: number; ty: number } | null = null;
-    overlay.addEventListener("touchstart", (e) => {
-      if (drag || e.changedTouches.length === 0) return;
-      const t = e.changedTouches[0];
-      const r = overlay.getBoundingClientRect();
-      drag = { id: t.identifier, px: t.clientX, py: t.clientY, lx: r.left, ty: r.top };
-      e.preventDefault();
-    }, { passive: false });
-    overlay.addEventListener("touchmove", (e) => {
-      if (!drag) return;
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        const t = e.changedTouches[i];
-        if (t.identifier !== drag.id) continue;
-        overlay.style.left = `${Math.max(0, drag.lx + t.clientX - drag.px)}px`;
-        overlay.style.top = `${Math.max(0, drag.ty + t.clientY - drag.py)}px`;
-        e.preventDefault();
-        break;
-      }
-    }, { passive: false });
-    const endTouch = (e: TouchEvent) => {
-      if (!drag) return;
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === drag.id) {
-          drag = null;
-          break;
-        }
-      }
-    };
-    overlay.addEventListener("touchend", endTouch, { passive: true });
-    overlay.addEventListener("touchcancel", endTouch, { passive: true });
-  }
+  const perf = mountPerfOverlay(document.body, (patch) => {
+    setArcadeFx(patch);
+    // The app owns the saved settings; it persists this and echoes it back.
+    post({ type: "fxPatch", patch });
+  });
 
   let gw = boot.width;
   let gh = boot.height;
@@ -193,16 +146,6 @@ function start(boot: ArcadeBootPayload): void {
     canvas.style.left = `${left}px`;
     canvas.style.width = `${gw * k}px`;
     canvas.style.height = `${gh * k}px`;
-    // Dock the overlay top-left of the game; reset any drag offset on layout.
-    overlay.style.left = `${left}px`;
-    overlay.style.top = "8px";
-    const hasMem = typeof (performance as unknown as { memory?: unknown }).memory !== "undefined";
-    const s = hudScaleFor(viewW);
-    const w = HUD_W * s, h = hudContentH(hasMem) * s;
-    if (hudCanvas.width !== w || hudCanvas.height !== h) {
-      hudCanvas.width = w;
-      hudCanvas.height = h;
-    }
   };
   layoutCanvas();
 
@@ -384,9 +327,6 @@ function start(boot: ArcadeBootPayload): void {
 
   let last = performance.now();
   let acc = 0;
-  let fpsFrames = 0;
-  let fpsSince = last;
-  let drawMsSum = 0;
 
   const tick = (now: number) => {
     acc += Math.max(0, Math.min(100, now - last));
@@ -437,46 +377,16 @@ function start(boot: ArcadeBootPayload): void {
         if (!paused) post({ type: "impactEcho", echo, audible: fx.acoustics, debug: fx.debug3d === "acoustics" });
       }
       const dt = performance.now() - t0;
-      drawMsSum += dt;
-      fpsFrames++;
       dirtyResize = false;
       if (probe !== undefined) {
         post({ type: "frame", probe });
         probe = undefined;
       }
-      const wantOverlay = arcadeFx().profHud || arcadeFx().showFps;
-      overlay.style.display = wantOverlay ? "flex" : "none";
-      if (arcadeFx().profHud) {
-        hudCanvas.style.display = "block";
-        hudFrame.frame(dt);
-        const octx = hudCanvas.getContext("2d");
-        if (octx) {
-          octx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
-          hudFrame.draw(octx, 0, 0, hudScaleFor(viewW), gpuRenderStats());
-        }
-      } else {
-        hudCanvas.style.display = "none";
-      }
-    }
-
-    const showFps = arcadeFx().showFps;
-    if (!showFps) {
-      if (fpsBadge.style.display !== "none") fpsBadge.style.display = "none";
+      // A paused game redraws only on demand, which is not a frame rate.
+      if (paused) perf.redraw(gpuRenderStats(), viewW);
+      else perf.frame(now, dt, gpuRenderStats(), viewW);
     } else {
-      if (fpsBadge.style.display === "none") fpsBadge.style.display = "block";
-      const elapsed = now - fpsSince;
-      if (elapsed >= 500) {
-        const fps = Math.round((fpsFrames * 1000) / elapsed);
-        const avgMs = drawMsSum / Math.max(1, fpsFrames);
-        const fb = (renderer as { fb?: { record?: unknown[] }; island3D?: { fb?: { record?: unknown[] } } }).fb
-          ?? (renderer as { island3D?: { fb?: { record?: unknown[] } } }).island3D?.fb;
-        const tris = fb?.record?.length;
-        const triStr = typeof tris === "number" ? ` · ${tris} tris` : "";
-        fpsBadge.textContent = `${fps} fps · ${avgMs.toFixed(1)} ms${triStr}`;
-        fpsFrames = 0;
-        drawMsSum = 0;
-        fpsSince = now;
-      }
+      perf.idle();
     }
 
     if (now - lastAmbAt > 180) {

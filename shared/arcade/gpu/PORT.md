@@ -122,17 +122,16 @@ node scripts/arcade-play/shot.mjs 'http://localhost:4191/?g=gpu-port' /tmp/port.
 - **G-Buffer & pass isolation (`uDebugView`)**: `0` final · `1` lit scene · `2` linear depth · `3` world normals · `4` GTAO · `5` SSGI · `6` SSR · `7` blurred bloom · `8` god-rays · `9` shadow visibility.
 - Driven by `PortPostUniforms.debug` ← `arcadeFx().debug3d`
   (`shared/arcade/pixel/fx-settings.ts`, `DEBUG3D_VIEWS`).
-- Surfaces: desktop Visual effects popover + tap-the-FPS-pill to cycle,
+- Surfaces: desktop Visual effects popover + the performance panel's pass row,
   phone dedicated **G-Buffer & render passes** toolbar menu (`ICON_LAYERS`, separate from Visual effects),
   harness `?debug3d=<view>` URL param + Pass dropdown in the toolbar FX row.
-- `ProfilerHud` (`shared/arcade/pixel/profiler-hud.ts`): chunky overlay on
-  its own top canvas (above all game UI, at display resolution with
-  integer-scaled glyphs — 2× once the game is ≥360px wide): frame-history
-  strip with red X on over-budget frames, exact GL draw calls (`PortRenderer.drawCalls()`),
-  verts, JS heap vs limit, and real hardware GPU frame time (`GPU:X.XMS` via
-  async `EXT_disjoint_timer_query_webgl2` ring buffer; honest `GL:X.XMS`
-  submit+blit fallback on WKWebView/Safari where timer queries are absent).
-  Sampled + painted every frame by the host (`run-game.ts`, `PixelScreen`,
-  `gpu-arcade-standalone`); render census via `gpuRenderStats()` from
-  `canvas-backend`. Enabled by `arcadeFx().profHud`. Harness: `?hud=1` +
-  HUD checkbox.
+- Performance overlay: a tab on the left edge shows the frame rate and slides
+  out a panel. `src/components/arcade/perf-overlay.ts` is the one DOM
+  implementation (`PixelScreen`, `run-game.ts`, `gpu-arcade-standalone`);
+  `shared/arcade/pixel/profiler-hud.ts` measures and draws. FPS and the strip
+  are the time between presented frames, `DRAW` is CPU render time. GPU-rendered 3D frames
+  add GL draw calls (`PortRenderer.drawCalls()`), verts, hardware GPU time
+  (`EXT_disjoint_timer_query_webgl2`, or `GL:X.XMS` submit+blit where timer
+  queries are absent) and the render-pass row; census via `gpuRenderStats()`.
+  Enabled by `arcadeFx().perfOverlay`; `perfOpen` remembers the panel. Harness:
+  `?hud=1` + Perf checkbox.
