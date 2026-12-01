@@ -64,6 +64,8 @@ import {
   type HeroClass,
 } from "./models";
 import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, STRIKE_REACH, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind, type TerrainZone } from "./sim";
+import { drawFoes, foePose, foeSquash } from "./passes/foes";
+import { LiveFoe, DEATH_STYLE } from "./passes/shared";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -75,17 +77,6 @@ const PROP_RADIUS = 325;
 const DECOR_RADIUS = 225;
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
-
-/** Rig parts for heroes and foes (slice 21): torso is the root; legs hang from the hips. */
-/** Shatter character per foe kind: rock slumps heavy and low, flesh tosses high, ember pieces scatter and burn out fast. */
-const DEATH_STYLE: Record<FoeKind, ShatterStyle> = foeTable((_t, look) => look.deathStyle);
-
-/** Where each foe was last drawn, so a kill can shatter the posed rig. */
-interface LiveFoe { kind: FoeKind; cave: boolean; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }
-
-/** How far a foe flattens when struck (lighter kinds give more). */
-const DEFAULT_DEATH_FLASH: NonNullable<FoeLook["deathFlash"]> = { dz: 10, rgb: [0.55, 0.8, 1.0], power: 1.1, size: 20, radius: 105 };
-const HIT_SQUASH: Record<FoeKind, number> = foeTable((_t, look) => look.hitSquash);
 
 /** Loot pop: height above the rest bob `age` ticks after a drop appears (three shrinking hops, then 0). */
 export function dropHop(age: number): number {
@@ -191,7 +182,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private prevMagic = new Map<number, { x: number; y: number; z: number }>();
   /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
   private readonly characterRigs = new CharacterRigs();
-  /** Per-frame state for the passes in `passes/`, filled in `draw()` after setup. */
+  /** Backing store of `passFrame`. */
   private frame: FrameCtx | null = null;
   private readonly caveBossRigs = new Map<string, RigKit>();
   /** The cavern camera's eased floor level, and the cave it was last set in. */
@@ -1432,6 +1423,33 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogEnd = prevFogEnd;
   }
 
+  /** What the passes in `passes/` may touch; `draw()` sets the camera and detail centre each frame. */
+  private get passFrame(): FrameCtx {
+    return (this.frame ??= this.buildFrame());
+  }
+
+  private buildFrame(): FrameCtx {
+    // The getters below must read the renderer, not the object they are on.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const r = this;
+    return {
+      aoAt: (...a) => r.aoAt(...a),
+      get liveFoes() { return r.liveFoes; },
+      set liveFoes(v) { r.liveFoes = v; },
+      get debris() { return r.debris; },
+      get flashes() { return r.flashes; },
+      get decals() { return r.decals; },
+      get debrisTick() { return r.debrisTick; },
+      heightFn: (...a) => r.heightFn(...a),
+      get sim() { return r.sim; },
+      get fb() { return r.fb; },
+      get rigs() { return r.characterRigs; },
+      sunExposure: (x, y, z) => r.sunExposure(x, y, z),
+      // Set by draw() before any pass reads them.
+      cam: undefined as unknown as Cam3D, cx: 0, cy: 0, cz: 0, propR2: 0,
+    };
+  }
+
   /** How far props and actors are drawn from the detail centre. */
   private propRadius(): number {
     return this.cozyBlend > 0.05 ? (this.fb.gpuOnly ? 820 : 540) : (this.fb.gpuOnly ? 500 : PROP_RADIUS);
@@ -1533,12 +1551,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const propR = this.propRadius();
     const propR2 = propR * propR;
-    const frame = (this.frame ??= {
-      sim: s, fb, cam, cx, cy, cz: focusZ, propR2,
-      rigs: this.characterRigs,
-      sunExposure: (x, y, z) => this.sunExposure(x, y, z),
-    });
-    frame.fb = fb;
+    const frame = this.passFrame;
     frame.cam = cam;
     frame.cx = cx;
     frame.cy = cy;
@@ -1564,7 +1577,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // 6. Night Enemies (foeModel faces -Y in mesh space, so rotate by -e.yaw + Math.PI)
     prof?.end("props");
     prof?.begin("actors");
-    this.drawFoes(cam);
+    drawFoes(this.passFrame);
     // 6b. Friendly campfire penguins.
     drawPenguins(frame);
 
@@ -1623,7 +1636,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawTent(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = this.frame!;
+    const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = this.passFrame;
     const tentR2 = (this.propRadius() + 30) ** 2;
     if ((s.tent.x - cx) ** 2 + (s.tent.y - cy) ** 2 <= tentR2) {
       const tentZ = this.heightAt(s.tent.x, s.tent.y);
@@ -1652,7 +1665,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawFirePit(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2 } = this.frame!;
+    const { cx, cy, propR2 } = this.passFrame;
     if ((s.fire.x - cx) ** 2 + (s.fire.y - cy) ** 2 <= propR2) {
       const pit = s.fire.lit ? this.pitLit : this.pitUnlit;
       const pitZ = this.pitBaseZ(s.fire.x, s.fire.y);
@@ -1692,7 +1705,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawNpcs(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2 } = this.frame!;
+    const { cx, cy, propR2 } = this.passFrame;
     const wind = s.calm ? 0 : treeWind(s.weather);
     for (const n of s.npcs) {
       if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;
@@ -1742,7 +1755,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawRimNomad(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2 } = this.frame!;
+    const { cx, cy, propR2 } = this.passFrame;
     if (s.rimNomad && (s.rimNomad.fireX - cx) ** 2 + (s.rimNomad.fireY - cy) ** 2 <= propR2) {
       const nm = s.rimNomad;
       const npz = Math.max(nm.fireZ, this.pitBaseZ(nm.fireX, nm.fireY));
@@ -1774,7 +1787,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawEdgeEvent(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2 } = this.frame!;
+    const { cx, cy, propR2 } = this.passFrame;
     if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 <= propR2) {
       const ev = s.edgeEvent;
       const [er, eg, eb] = rgb(ev.accent);
@@ -1795,7 +1808,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawTorches(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2 } = this.frame!;
+    const { cx, cy, propR2 } = this.passFrame;
     const forest = getForestMeshes();
     this.torchPieces ??= splitMesh(this.torchMesh, 2, 3);
     const rise = assemblyTicks(this.torchPieces), fall = assemblyTicks(this.torchPieces, true);
@@ -1824,7 +1837,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawRocks(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = this.frame!;
+    const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = this.passFrame;
     const forest = getForestMeshes();
     for (const r of s.rocks) {
       if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
@@ -1879,7 +1892,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawScatter(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2 } = this.frame!;
+    const { cx, cy, propR2 } = this.passFrame;
     if (this.scatterWorld !== s.worldVersion) {
       this.scatterWorld = s.worldVersion;
       this.scatterCache = [];
@@ -1933,7 +1946,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawGrass(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy } = this.frame!;
+    const { cx, cy } = this.passFrame;
     const wind = s.calm ? 0 : treeWind(s.weather);
     const bakedGrass = this.ground().grass;
     if (fb.gpuOnly) {
@@ -1999,7 +2012,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawDecor(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = this.frame!;
+    const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = this.passFrame;
     const wind = s.calm ? 0 : treeWind(s.weather);
     const decorR = this.cozyBlend > 0.05 ? (fb.gpuOnly ? 500 : 320) : (fb.gpuOnly ? 360 : DECOR_RADIUS);
     for (const d of s.decor) {
@@ -2031,7 +2044,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawTrees(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = this.frame!;
+    const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = this.passFrame;
     const forest = getForestMeshes();
     const wind = s.calm ? 0 : treeWind(s.weather);
     for (const tr of s.trees) {
@@ -2088,7 +2101,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawDrops(cam: Cam3D): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy, propR2 } = this.frame!;
+    const { cx, cy, propR2 } = this.passFrame;
     const liveDrop = this.liveDrop;
     liveDrop.clear();
     for (const d of s.drops) {
@@ -2101,52 +2114,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fb.drawMeshPose(cam, this.logMesh, d.x, d.y, d.z + bob + hop, d.bob * 0.4, hop * 0.08, 0, 1);
     }
     for (const id of this.dropBorn.keys()) if (!liveDrop.has(id)) this.dropBorn.delete(id);
-  }
-
-  private drawFoes(cam: Cam3D): void {
-    const s = this.sim;
-    const fb = this.fb;
-    const { cx, cy, propR2 } = this.frame!;
-    const seen = new Map<number, LiveFoe>();
-    if (!s.cozyMode) for (const e of s.enemies) {
-      if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
-      const bob = 0;
-      // Readability floor scales with the foe's biome darkness; terrain
-      // shadow and baked AO apply on top so foes sit in the world light.
-      const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;
-      const def = FOES[e.kind], brain = e.brain as never;
-      const boost = def.glow?.(e, brain) ?? 1;
-      const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
-      // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
-      const fr = this.characterRigs.foeRig(e.kind);
-      const strideRate = def.strideRate?.(brain) ?? 0.2;
-      const ph = s.calm ? 0 : s.animT * strideRate + e.id;
-      const mv = s.calm || def.planted?.(brain) ? 0 : 1;
-      const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
-      // Slice 25: the stalker trots on four legs, the imp hovers, the dusk bat flaps wings; brute and cinder titan walk.
-      const { pose, pitch: worldPitch } = this.foePose(e, fr, ph, mv, flinch);
-      def.lastPose?.(e, brain, pose, fr.kit);
-      const fyaw = -e.yaw + Math.PI;
-      const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, this.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, this.foeSquash(e));
-      seen.set(e.id, { kind: e.kind, cave: false, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
-    }
-    // Foes killed this tick break into their parts, each kind in its own way.
-    for (const d of s.deaths) {
-      const f = this.liveFoes.get(d.id) ?? seen.get(d.id);
-      if (!f?.xf) continue;
-      const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-      this.debris.shatter(this.characterRigs.foeRig(f.kind, f.cave).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
-      const { deathFlash: flash = DEFAULT_DEATH_FLASH, decal } = FOES[d.kind].look;
-      if (!s.calm) this.flashes.add(f.x, f.y, f.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
-      if (decal) this.decals.add(f.x, f.y, decal.r, 420, decal.color);
-    }
-    s.deaths.length = 0;
-    this.liveFoes = seen;
-    {
-      const { steps } = this.debrisTick.tick(s.animT, s.worldVersion);
-      for (let i = 0; i < steps; i++) this.debris.step(this.heightFn);
-      this.debris.draw(fb, cam);
-    }
   }
 
   /** Projectiles (Arrows & Teal Magic Bolts + jagged arc trails) — emissive, bypass the rig */
@@ -2325,7 +2292,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private drawAtmosphere(cam: Cam3D, zHero: TerrainZone, hr: number, hg: number, hb: number): void {
     const s = this.sim;
     const fb = this.fb;
-    const { cx, cy } = this.frame!;
+    const { cx, cy } = this.passFrame;
     const fogDark = 1 - s.daylight;
     const fogZoneK = zHero === "hollow" ? 0.32 : zHero === "woods" ? 0.22 * (0.35 + 0.65 * fogDark) : 0;
     const fogDensity = Math.min(0.62, fogDark * 0.35 + fogZoneK);
@@ -2436,51 +2403,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
       }
     }
-  }
-
-  /** Foe poses: a kind's own gait (hover, flapping wings), a four-legged trot, or a walk. */
-  private foePose(e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
-    const s = this.sim;
-    const def = FOES[e.kind], brain = e.brain as never;
-    let pose: RigPose;
-    let worldPitch = 0;
-    if (def.basePose) {
-      ({ pose, pitch: worldPitch } = def.basePose(e, brain, { parts: fr.kit.parts.length, slots: fr.slots }, { ph, mv, flinch, calm: s.calm, animT: s.animT }));
-    } else if (fr.quad) {
-      pose = quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch);
-    } else {
-      pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
-    }
-    def.pose?.(e, brain, pose, s.calm);
-    if (s.calm) return { pose, pitch: worldPitch };
-    // Tells: every strike rears back before it lands, so it can be read and dodged.
-    const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
-    const body = pose.parts[0];
-    if (windup > 0) {
-      if (fr.quad) {
-        body.pitch -= 0.32 * windup;
-        pose.lift += 1.4 * windup;
-      } else if (def.rearUp !== undefined) {
-        body.pitch -= 0.5 * windup;
-        pose.lift += def.rearUp * windup;
-      } else {
-        body.pitch -= 0.3 * windup;
-        const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");
-        if (armL) armL.pitch = -2.3 * windup;
-        if (armR) armR.pitch = -2.3 * windup;
-      }
-    }
-    def.posePost?.(e, brain, pose, fr.kit);
-    worldPitch = def.worldPitch?.(e, brain, worldPitch) ?? worldPitch;
-    return { pose, pitch: worldPitch };
-  }
-
-  /** Hit squash (lighter kinds give more), and any change of shape the kind makes. */
-  private foeSquash(e: Enemy): number {
-    if (this.sim.calm) return 1;
-    let squash = 1 - HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
-    squash = FOES[e.kind].squash?.(e, e.brain as never, squash) ?? squash;
-    return squash;
   }
 
   /**
@@ -2903,9 +2825,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const rig = this.characterRigs.foeRig(e.kind, !!e.cave);
       // Sleepers hold still and sit darker until they stir.
       const asleep = (e.dormant ?? 0) > 0;
-      const { pose, pitch } = this.foePose(e, rig, asleep || s.calm ? e.id : phase, asleep ? 0 : 1, e.hitFlash / 8);
+      const { pose, pitch } = foePose(this.passFrame, e, rig, asleep || s.calm ? e.id : phase, asleep ? 0 : 1, e.hitFlash / 8);
       const yaw = -e.yaw + Math.PI;
-      const xf = drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch, 0, this.foeSquash(e));
+      const xf = drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch, 0, foeSquash(this.passFrame, e));
       caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: e.z, yaw, xf });
     }
     // Cavern kills shatter too, in the crystal breed's colours.

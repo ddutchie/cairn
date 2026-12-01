@@ -10,10 +10,16 @@
 import type { Cam3D, Framebuffer3D } from "../../pixel/raster3d";
 import type { CharacterRigs } from "../character-rigs";
 import type { LittleFireSim } from "../sim";
+import type { LittleFireRenderer } from "../render";
+import type { PixelPainter } from "../../pixel/painter";
+
+/** Private members are named by indexed access, so the types follow the renderer. */
+type Renderer = LittleFireRenderer<unknown, unknown>;
+type Painter = PixelPainter<unknown, unknown>;
 
 export interface FrameCtx {
   readonly sim: LittleFireSim;
-  fb: Framebuffer3D;
+  readonly fb: Framebuffer3D;
   cam: Cam3D;
   /** Centre of detail (the hero, or the cozy-mode focus) and the squared radius props and actors draw within. */
   cx: number;
@@ -24,4 +30,11 @@ export interface FrameCtx {
   readonly rigs: CharacterRigs;
   /** Sun reaching a point (0 in terrain shadow … 1 in full sun), for rig shading. */
   readonly sunExposure: (x: number, y: number, z: number) => number;
+  readonly aoAt: Renderer["aoAt"];
+  liveFoes: Renderer["liveFoes"];
+  readonly debris: Renderer["debris"];
+  readonly flashes: Renderer["flashes"];
+  readonly decals: Renderer["decals"];
+  readonly debrisTick: Renderer["debrisTick"];
+  readonly heightFn: Renderer["heightFn"];
 }
