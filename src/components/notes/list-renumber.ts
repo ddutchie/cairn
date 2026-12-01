@@ -7,10 +7,22 @@
  */
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { EditorState, type ChangeSpec } from "@codemirror/state";
+import { EditorState, type ChangeSpec, type Transaction } from "@codemirror/state";
+
+/**
+ * Key commands report "delete". Deletions the browser makes itself (our
+ * right-click Cut, the Edit menu) reach CodeMirror as typing that inserts nothing.
+ */
+function isDeletion(tr: Transaction): boolean {
+  if (tr.isUserEvent("delete")) return true;
+  if (!tr.isUserEvent("input.type")) return false;
+  let inserted = 0;
+  tr.changes.iterChanges((_a, _b, _c, _d, text) => { inserted += text.length; });
+  return inserted === 0;
+}
 
 export const renumberOnListDelete = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || !tr.isUserEvent("delete")) return tr;
+  if (!tr.docChanged || !isDeletion(tr)) return tr;
   const { doc } = tr.startState;
 
   let end = 0;

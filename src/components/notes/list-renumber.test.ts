@@ -40,6 +40,10 @@ describe("renumberOnListDelete", () => {
     expect(remove("1. a\n2. b\n3. c", "2")).toBe("1. a\n. b\n3. c");
   });
 
+  it("renumbers after a deletion made by the browser, such as right-click Cut", () => {
+    expect(remove("1. a\n2. b\n3. c", "2. b\n", "input.type")).toBe("1. a\n2. c");
+  });
+
   it("ignores edits that are not deletions", () => {
     expect(remove("1. a\n2. b\n3. c", "2. b\n", "input")).toBe("1. a\n3. c");
   });
