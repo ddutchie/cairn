@@ -48,6 +48,9 @@ import { PenguinSystem, type Penguin } from "./systems/penguins";
 export { MAX_PENGUINS, type Penguin, type PenguinState } from "./systems/penguins";
 import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
 import { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, raidersForNight, hasTitan } from "./night-waves";
+import { ParticleSystem } from "./systems/particles";
+import { PARTICLE_CAP } from "./tuning";
+export { PARTICLE_CAP };
 
 export { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, TITAN_SLAM_WINDUP, TITAN_SLAM_RECOVER } from "./night-waves";
 export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
@@ -376,8 +379,6 @@ export interface Particle3D {
   kind?: ParticleKind;
 }
 
-/** Hard cap on live 3D particles; oldest die first. */
-export const PARTICLE_CAP = 160;
 
 export interface PopText {
   text: string;
@@ -1815,6 +1816,9 @@ export class LittleFireSim {
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    get heroClass() { return sim.heroClass; },
+    get scorches() { return sim.scorches; },
+    get shockwaves() { return sim.shockwaves; },
     get hero() { return sim.hero; },
     get fire() { return sim.fire; },
     get tent() { return sim.tent; },
@@ -1833,15 +1837,16 @@ export class LittleFireSim {
     soundRand: () => sim.soundRand(),
     nextId: () => sim.nextId++,
     soundAt: (event, at) => sim.soundAt(event, at),
-    burst: (x, y, z, color, count) => sim.spawnBurst(x, y, z, color, count),
+    burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
     addScore: (points) => sim.addScore(points),
     isWater: (x, y) => sim.isWater(x, y),
-    isEnemyBlocked: (x, y) => sim.isEnemyBlocked(x, y),
-    surfaceZ: (x, y) => sim.surfaceZ(x, y),
+    isEnemyBlocked: (...args) => sim.isEnemyBlocked(...args),
+    surfaceZ: (...args) => sim.surfaceZ(...args),
     riverCenterY: (x) => sim.riverCenterY(x),
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly particleSystem = new ParticleSystem(this.ctx);
 
   /** Campfire penguins (owned by `systems/penguins.ts`). */
   get penguins(): Penguin[] {
@@ -1882,7 +1887,7 @@ export class LittleFireSim {
     get enemies() { return sim.enemies; },
     sighted: (x0, y0, x1, y1) => !sim.cave || sim.caveLineIsClear(x0, y0, x1, y1),
     soundAt: (event, at) => sim.soundAt(event, at),
-    burst: (x, y, z, color, count) => sim.spawnBurst(x, y, z, color, count),
+    burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
     addScorch: (x, y, r, ttl) => sim.addScorch(x, y, r, ttl),
     pop: (pop) => { sim.pops.push(pop); },
   }))(this);
@@ -2211,7 +2216,7 @@ export class LittleFireSim {
       z: tz + 20,
       life: 55,
     });
-    this.spawnBurst(tx, ty, tz + 10, "#ffb347", 10);
+    this.particleSystem.spawnBurst(tx, ty, tz + 10, "#ffb347", 10);
     return true;
   }
 
@@ -2309,7 +2314,7 @@ export class LittleFireSim {
 
     this.pops.push({ text: `${ev.rewardLabel}!`, color: ev.accent, x: ev.x, y: ev.y, z: ev.z + 24, life: 70 });
     this.banner(`${ev.title} CLAIMED · ${ev.rewardLabel} + ${npc?.name ?? "CAMP"} LV${npc?.level ?? 1}`, ev.accent);
-    this.spawnBurst(ev.x, ev.y, ev.z + 10, ev.accent, 18);
+    this.particleSystem.spawnBurst(ev.x, ev.y, ev.z + 10, ev.accent, 18);
     return true;
   }
 
@@ -2506,7 +2511,7 @@ export class LittleFireSim {
 
     this.pops.push({ text: `${nomad.offerLabel}!`, color: nomad.accent, x: nomad.x, y: nomad.y, z: nomad.z + 24, life: 65 });
     this.banner(`BRAM · ${nomad.offerLabel} COMPLETE`, nomad.accent);
-    this.spawnBurst(nomad.fireX, nomad.fireY, nomad.fireZ + 10, nomad.accent, 16);
+    this.particleSystem.spawnBurst(nomad.fireX, nomad.fireY, nomad.fireZ + 10, nomad.accent, 16);
     return true;
   }
 
@@ -2604,7 +2609,7 @@ export class LittleFireSim {
         z: npc.z + 24,
         life: 55,
       });
-      this.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 10);
+      this.particleSystem.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 10);
       return true;
     }
 
@@ -2641,7 +2646,7 @@ export class LittleFireSim {
       z: npc.z + 24,
       life: 65,
     });
-    this.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
+    this.particleSystem.spawnBurst(npc.fireX, npc.fireY, npc.fireZ + 8, npc.accent, 14);
     if (showUnlock) {
       this.voice(npc.id, npc, "huh");
       this.npcUnlock = { npc, reward };
@@ -2843,7 +2848,7 @@ export class LittleFireSim {
     if (wallAim) {
       wall.hits--;
       this.soundAt("impact-stone", wall);
-      this.spawnBurst(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 10, "#c0aa8b", wall.hits ? 6 : 15);
+      this.particleSystem.spawnBurst(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 10, "#c0aa8b", wall.hits ? 6 : 15);
       if (!wall.hits) this.banner("HIDDEN ALCOVE", "#ffd58c");
       return true;
     }
@@ -2898,7 +2903,7 @@ export class LittleFireSim {
         this.hero.forgedSwing = false;
         this.chopTree(nearTree.tr);
       }
-      this.spawnBurst(this.hero.x + ux * 20, this.hero.y + uy * 20, this.hero.z + 10, "#ff9e44", 7);
+      this.particleSystem.spawnBurst(this.hero.x + ux * 20, this.hero.y + uy * 20, this.hero.z + 10, "#ff9e44", 7);
       return true;
     }
 
@@ -2929,7 +2934,7 @@ export class LittleFireSim {
     });
 
     if (this.heroClass === "magic") {
-      this.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, forged ? "#ffad58" : "#2ee6c8", 12);
+      this.particleSystem.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, forged ? "#ffad58" : "#2ee6c8", 12);
     }
     return true;
   }
@@ -2937,7 +2942,7 @@ export class LittleFireSim {
   private breakCavePot(pot: { x: number; y: number; healing: number; broken: boolean }): void {
     pot.broken = true;
     this.soundAt("world-pot-break", pot);
-    this.spawnBurst(pot.x, pot.y, 5, "#c98d64", 11);
+    this.particleSystem.spawnBurst(pot.x, pot.y, 5, "#c98d64", 11);
     if (pot.healing > 0 && this.hero.hp < this.hero.maxHp) {
       const healed = Math.min(pot.healing, this.hero.maxHp - this.hero.hp);
       this.hero.hp += healed;
@@ -2953,7 +2958,7 @@ export class LittleFireSim {
     this.events.push("chop");
 
     const chipCol = this.heroClass === "magic" ? "#2ee6c8" : "#d9b078";
-    this.spawnBurst(tr.x, tr.y, tr.z + 10, chipCol, 7);
+    this.particleSystem.spawnBurst(tr.x, tr.y, tr.z + 10, chipCol, 7);
 
     if (tr.hp <= 0) {
       tr.hp = 0;
@@ -3020,14 +3025,14 @@ export class LittleFireSim {
     }
 
     this.events.push(!fromHero ? "fire-impact" : this.heroClass === "magic" ? "hit-magic" : this.heroClass === "melee" ? "hit-blade" : "hit-bow");
-    this.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
+    this.particleSystem.spawnBurst(e.x, e.y, e.z + 10, this.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
 
     def.wounded?.(e, brain, this.foeCtx);
 
     if (e.hp <= 0) {
       this.foesSlain++;
       const kl = Math.hypot(kx, ky) || 1;
-      if (e.nest) this.spawnBurst(e.x, e.y, e.z + 4, "#8a6a52", 18);
+      if (e.nest) this.particleSystem.spawnBurst(e.x, e.y, e.z + 4, "#8a6a52", 18);
       else this.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
       if (this.deaths.length > 16) this.deaths.shift();
       if (!this.calm) {
@@ -3091,26 +3096,6 @@ export class LittleFireSim {
   addScorch(x: number, y: number, r = 26, ttl = 1800): void {
     if (this.scorches.length >= 12) this.scorches.shift();
     this.scorches.push({ x, y, r, ttl });
-  }
-
-  private spawnBurst(x: number, y: number, z: number, color: string, count: number): void {
-    for (let i = 0; i < count; i++) {
-      const a = this.rand() * Math.PI * 2;
-      const sp = 0.6 + this.rand() * 1.8;
-      this.particles.push({
-        x: x + (this.rand() - 0.5) * 6,
-        y: y + (this.rand() - 0.5) * 6,
-        z: z + (this.rand() - 0.5) * 4,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp,
-        vz: 0.5 + this.rand() * 1.4,
-        size: this.heroClass === "magic" && color === "#2ee6c8" ? 3 : 2,
-        color,
-        life: 24 + Math.floor(this.rand() * 14),
-        maxLife: 38,
-        kind: "spark",
-      });
-    }
   }
 
   /**
@@ -3697,13 +3682,13 @@ export class LittleFireSim {
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade) return;
     if (this.npcUnlock) {
       this.animT++;
-      this.stepParticles();
+      this.particleSystem.stepParticles();
       return;
     }
     if (this.cozyMode) {
       this.animT++;
       this.stepCozyAmbient();
-      this.stepParticles();
+      this.particleSystem.stepParticles();
       return;
     }
     if (this.hitstop > 0) {
@@ -3743,7 +3728,7 @@ export class LittleFireSim {
       this.stepEnemyCall();
       this.stepSoundscape();
       this.stepWarnings();
-      this.stepParticles();
+      this.particleSystem.stepParticles();
       if (this.enemies.length === 0) this.cave.cleared = true;
       if (this.caveChestOpen) this.soundCaveChest();
       if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
@@ -3769,7 +3754,7 @@ export class LittleFireSim {
     this.stepEnemyCall();
     this.stepSoundscape();
     this.stepWarnings();
-    this.stepParticles();
+    this.particleSystem.stepParticles();
   }
 
   /** Ambient campfire embers, fireflies, and cozy penguin hops during Cozy Mode (clock & combat paused). */
@@ -4180,7 +4165,7 @@ export class LittleFireSim {
       this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 35 + (this.caveReward?.heal ?? 0));
 
       for (const e of this.enemies) {
-        this.spawnBurst(e.x, e.y, e.z + 8, "#fff2a0", 6);
+        this.particleSystem.spawnBurst(e.x, e.y, e.z + 8, "#fff2a0", 6);
       }
       this.enemies = [];
       this.shockwaves = [];
@@ -4781,7 +4766,7 @@ export class LittleFireSim {
         tr.respawnTimer--;
         if (tr.respawnTimer === 0) {
           tr.hp = tr.maxHp;
-          this.spawnBurst(tr.x, tr.y, tr.z + 12, "#7cc46a", 6);
+          this.particleSystem.spawnBurst(tr.x, tr.y, tr.z + 12, "#7cc46a", 6);
         }
       }
     }
@@ -4834,7 +4819,7 @@ export class LittleFireSim {
           const ground = cave.world.floor.get(key);
           if (ground) ground.z = cell.z - trap.drops[i];
           cave.trapAvoid.delete(key);
-          this.spawnBurst(cell.x + 6, cell.y + 6, cell.z, "#8a7a6a", 5);
+          this.particleSystem.spawnBurst(cell.x + 6, cell.y + 6, cell.z, "#8a7a6a", 5);
         });
         cave.collapses++;
         if (!this.calm) this.shake = Math.max(this.shake, 3.5);
@@ -4842,7 +4827,7 @@ export class LittleFireSim {
       cue: (event, at) => {
         this.soundAt(event, at);
         if (event === "trap-crash") {
-          this.spawnBurst(at.x, at.y, at.z + 6, "#8a7a6a", 16);
+          this.particleSystem.spawnBurst(at.x, at.y, at.z + 6, "#8a7a6a", 16);
           if (!this.calm) this.shake = Math.max(this.shake, 4);
         } else if (event === "trap-rumble" && !this.calm) this.shake = Math.max(this.shake, 2);
       },
@@ -5077,7 +5062,7 @@ export class LittleFireSim {
       if (--attack.remaining > 0) return true;
       e.caveAttack = undefined;
       this.soundAt("foe-titan-slam", attack);
-      this.spawnBurst(attack.x, attack.y, 5, boss.color, 14);
+      this.particleSystem.spawnBurst(attack.x, attack.y, 5, boss.color, 14);
       // A ring of force spreads from where the blow lands; a charge or a cross
       // only kicks one up where it starts, and the wave the renderer runs along
       // the struck area carries the rest.
@@ -5116,7 +5101,7 @@ export class LittleFireSim {
         e.caveCombo = 0;
         brain.slamRecover = boss.recovery + CAVE_BOSS_DAZE;
         brain.slamCd = brain.enraged ? 55 : 125;
-        this.spawnBurst(e.x + attack.dx * 8, e.y + attack.dy * 8, e.z + 14, "#8a7a6a", 12);
+        this.particleSystem.spawnBurst(e.x + attack.dx * 8, e.y + attack.dy * 8, e.z + 14, "#8a7a6a", 12);
         this.pops.push({ text: "STAGGERED!", color: "#ffd36b", x: e.x, y: e.y, z: e.z + 46, life: 50 });
         if (!this.calm) this.shake = Math.max(this.shake, 5);
         return true;
@@ -5198,7 +5183,7 @@ export class LittleFireSim {
             const x = e.x + Math.cos(a) * 10, y = e.y + Math.sin(a) * 10;
             Object.assign(imp, this.canWalkTo(x, y) ? { x, y } : { x: e.x, y: e.y }, { parentId: e.id, aggroTimer: 120 });
             imp.z = this.surfaceZ(imp.x, imp.y);
-            this.spawnBurst(e.x, e.y, e.z + 6, "#c98a5a", 7);
+            this.particleSystem.spawnBurst(e.x, e.y, e.z + 6, "#c98a5a", 7);
           }
         }
         continue;
@@ -5438,7 +5423,7 @@ export class LittleFireSim {
       x: e.x, y: e.y, z: e.z + 9, age: 0, life: Math.round(clamp(d / 2.4, 24, 46)),
       damage: aim.atFire ? Math.max(1, Math.round(e.damage * 0.6)) : e.damage, atFire: aim.atFire, cave: !!e.cave,
     });
-    this.spawnBurst(e.x, e.y, e.z + 9, e.cave ? "#9ff1ff" : "#ffb347", 4);
+    this.particleSystem.spawnBurst(e.x, e.y, e.z + 9, e.cave ? "#9ff1ff" : "#ffb347", 4);
   }
 
   /** Globs arc to their mark and splash; step out of the marked ring to dodge. */
@@ -5452,7 +5437,7 @@ export class LittleFireSim {
       if (u < 1) continue;
       this.foeShots.splice(i, 1);
       this.soundAt("foe-spit-splash", { x: shot.tx, y: shot.ty });
-      this.spawnBurst(shot.tx, shot.ty, shot.tz + 3, shot.cave ? "#9ff1ff" : "#ff9a3d", 9);
+      this.particleSystem.spawnBurst(shot.tx, shot.ty, shot.tz + 3, shot.cave ? "#9ff1ff" : "#ff9a3d", 9);
       if (shot.atFire && !this.cave) {
         if (Math.hypot(shot.tx - this.fire.x, shot.ty - this.fire.y) <= 24 && this.fire.hurtTimer === 0) {
           this.fire.hurtTimer = 18;
@@ -5461,35 +5446,6 @@ export class LittleFireSim {
       } else if (Math.hypot(shot.tx - this.hero.x, shot.ty - this.hero.y) <= SPIT_SPLASH && this.hero.hurtTimer <= 0) {
         if (this.strikeHero(shot.damage)) return;
       }
-    }
-  }
-
-  private stepParticles(): void {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.x += p.vx;
-      p.y += p.vy;
-      p.z += p.vz;
-      p.vx *= 0.94;
-      p.vy *= 0.94;
-      if (--p.life <= 0) this.particles.splice(i, 1);
-    }
-    if (this.particles.length > PARTICLE_CAP) this.particles.splice(0, this.particles.length - PARTICLE_CAP);
-    for (let i = this.pops.length - 1; i >= 0; i--) {
-      const p = this.pops[i];
-      p.z += 0.35;
-      if (--p.life <= 0) this.pops.splice(i, 1);
-    }
-    for (let i = this.scorches.length - 1; i >= 0; i--) {
-      if (--this.scorches[i].ttl <= 0) this.scorches.splice(i, 1);
-    }
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const sw = this.shockwaves[i];
-      if (--sw.life <= 0) {
-        this.shockwaves.splice(i, 1);
-        continue;
-      }
-      sw.r = sw.maxR * (1 - sw.life / sw.maxLife);
     }
   }
 

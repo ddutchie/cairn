@@ -11,45 +11,38 @@
  * new run), and services are bound to the sim. Call `rand()` exactly where
  * the inline code did, or every seeded world changes.
  */
-import type { LittleFireCue } from "../../pixel/sound";
-import type {
-  DayPhase, Enemy, LittleFireEvent, Particle3D, PopText, RimNomad, WandererCamp, WeatherKind,
-} from "../sim";
+import type { LittleFireSim } from "../sim";
 
 export interface SimCtx {
-  // ── Live state ──
-  readonly hero: { x: number; y: number; z: number };
-  readonly fire: { x: number; y: number; lit: boolean; fuel: number; maxFuel: number };
-  readonly tent: { x: number; y: number };
-  readonly enemies: readonly Enemy[];
-  readonly npcs: readonly WandererCamp[];
-  readonly rimNomad: RimNomad | null;
-  readonly phase: DayPhase;
-  readonly weather: WeatherKind;
-  readonly snowCover: number;
-  /** Reduce Motion: skip decorative particles and shake. */
-  readonly calm: boolean;
-  /** Fixed-step tick counter. */
-  readonly t: number;
+  // Members take their types from the sim, so a signature can't drift.
+  readonly hero: LittleFireSim["hero"];
+  readonly fire: LittleFireSim["fire"];
+  readonly tent: LittleFireSim["tent"];
+  readonly enemies: LittleFireSim["enemies"];
+  readonly npcs: LittleFireSim["npcs"];
+  readonly rimNomad: LittleFireSim["rimNomad"];
+  readonly phase: LittleFireSim["phase"];
+  readonly weather: LittleFireSim["weather"];
+  readonly snowCover: LittleFireSim["snowCover"];
+  readonly calm: LittleFireSim["calm"];
+  readonly t: LittleFireSim["t"];
+  readonly events: LittleFireSim["events"];
+  readonly pops: LittleFireSim["pops"];
+  readonly particles: LittleFireSim["particles"];
 
-  // ── Outputs ──
-  readonly events: LittleFireEvent[];
-  readonly pops: PopText[];
-  readonly particles: Particle3D[];
-
-  // ── Services ──
   /** Gameplay RNG (seeded). */
-  rand(): number;
+  readonly rand: () => number;
   /** Sound-only RNG: never affects play, so it can be drawn freely. */
-  soundRand(): number;
-  nextId(): number;
-  soundAt(event: LittleFireCue["event"], at: { x: number; y: number; z?: number }): void;
-  burst(x: number, y: number, z: number, color: string, count: number): void;
-  addScore(points: number): void;
-
-  // ── World queries ──
-  isWater(x: number, y: number): boolean;
-  isEnemyBlocked(x: number, y: number): boolean;
-  surfaceZ(x: number, y: number): number;
-  riverCenterY(x: number): number;
+  readonly soundRand: () => number;
+  readonly nextId: () => number;
+  readonly soundAt: LittleFireSim["soundAt"];
+  readonly burst: LittleFireSim["particleSystem"]["spawnBurst"];
+  readonly addScore: LittleFireSim["addScore"];
+  readonly isWater: LittleFireSim["isWater"];
+  readonly isEnemyBlocked: LittleFireSim["isEnemyBlocked"];
+  readonly surfaceZ: LittleFireSim["surfaceZ"];
+  readonly riverCenterY: LittleFireSim["riverCenterY"];
+  readonly heroClass: LittleFireSim["heroClass"];
+  readonly scorches: LittleFireSim["scorches"];
+  readonly shockwaves: LittleFireSim["shockwaves"];
 }
