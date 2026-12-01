@@ -4,7 +4,7 @@
  */
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
-import { drawRig, HUMANOID_SLOTS, humanoidPose, type RigPose } from "../../pixel/rig";
+import { drawRig, HUMANOID_SLOTS, humanoidPose, type RigPose, type RigKit, posePart } from "../../pixel/rig";
 import type { FrameCtx } from "./frame";
 
 export type HeroFrame = Pick<FrameCtx,
@@ -54,21 +54,21 @@ export function drawHero(f: HeroFrame): void {
         torso.yaw += (1.35 - 2.3 * release) * release;
       }
     }
-    const downK = knockdownPose(f, pose);
+    const downK = knockdownPose(f, kit, pose);
     const heroPitch = -Math.PI * 0.48 * downK;
     const heroZOff = -6.5 * downK;
     drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, f.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
   }
 }
 
-export function knockdownPose(f: HeroFrame, pose: RigPose): number {
+export function knockdownPose(f: HeroFrame, kit: RigKit, pose: RigPose): number {
   const remaining = f.sim.hero.knockdownTimer;
   if (remaining <= 0) return 0;
   const down = Math.min(clamp((45 - remaining) / 8, 0, 1), clamp(remaining / 18, 0, 1));
-  pose.parts[1].pitch = -0.35 * down;
-  pose.parts[2].pitch = -0.2 * down;
-  pose.parts[4].pitch = -0.6 * down;
-  pose.parts[5].pitch = -0.5 * down;
+  posePart(kit, pose, "legL")!.pitch = -0.35 * down;
+  posePart(kit, pose, "legR")!.pitch = -0.2 * down;
+  posePart(kit, pose, "armL")!.pitch = -0.6 * down;
+  posePart(kit, pose, "armR")!.pitch = -0.5 * down;
   pose.lift = 0;
   return down;
 }

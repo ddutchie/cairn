@@ -22,7 +22,7 @@ import { bannerMesh } from "../pixel/lowpoly";
 import { propMesh } from "../pixel/props";
 import { getFlora } from "../pixel/flora";
 import { projectToScreen, sightlineOccluded } from "../pixel/camera3d";
-import { buildRig, drawRig, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, type RigKit } from "../pixel/rig";
+import { buildRig, drawRig, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, type RigKit, posePart } from "../pixel/rig";
 import { FxTicker } from "../pixel/scene3d";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, worldToScreen, type Cam3D, type Mesh3D } from "../pixel/raster3d";
 import { makeModel } from "../pixel/models";
@@ -796,9 +796,9 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       const nPose = humanoidPose(nKit.parts.length, HUMANOID_SLOTS, s.t * 0.08 + n.x, 0, -1, 0);
       if (!s.calm) {
         if (n.sayTimer > 0) {
-          nPose.parts[5].pitch = -1.25 + Math.sin(s.t * 0.2) * 0.35;
-          nPose.parts[5].roll = 0.35;
-          nPose.parts[3].yaw = Math.sin(s.t * 0.1) * 0.2;
+          posePart(nKit, nPose, "armR")!.pitch = -1.25 + Math.sin(s.t * 0.2) * 0.35;
+          posePart(nKit, nPose, "armR")!.roll = 0.35;
+          posePart(nKit, nPose, "head")!.yaw = Math.sin(s.t * 0.1) * 0.2;
         } else {
           nPose.parts[0].pitch = Math.sin(s.t * 0.05 + n.x) * 0.04;
         }
@@ -818,14 +818,14 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
       this.lastStride = s.wick.walkPhase;
       const wPose = humanoidPose(this.wickRig.parts.length, HUMANOID_SLOTS, s.wick.walkPhase, s.calm || s.wick.air > 0 || !walking ? 0 : 1, -1, 0);
       if (s.wick.gliding) {
-        wPose.parts[4].roll = -1.25; wPose.parts[4].pitch = -0.25;
-        wPose.parts[5].roll = 1.25; wPose.parts[5].pitch = -0.25;
-        wPose.parts[1].pitch = 0.45; wPose.parts[2].pitch = 0.35;
+        posePart(this.wickRig, wPose, "armL")!.roll = -1.25; posePart(this.wickRig, wPose, "armL")!.pitch = -0.25;
+        posePart(this.wickRig, wPose, "armR")!.roll = 1.25; posePart(this.wickRig, wPose, "armR")!.pitch = -0.25;
+        posePart(this.wickRig, wPose, "legL")!.pitch = 0.45; posePart(this.wickRig, wPose, "legR")!.pitch = 0.35;
         wPose.parts[0].pitch = 0.25;
         wPose.lift = 0;
       } else if (s.wick.air > 0) {
-        wPose.parts[1].pitch = 0.55; wPose.parts[2].pitch = -0.45;
-        wPose.parts[4].roll = -0.5; wPose.parts[5].roll = 0.5;
+        posePart(this.wickRig, wPose, "legL")!.pitch = 0.55; posePart(this.wickRig, wPose, "legR")!.pitch = -0.45;
+        posePart(this.wickRig, wPose, "armL")!.roll = -0.5; posePart(this.wickRig, wPose, "armR")!.roll = 0.5;
         wPose.lift = 0;
       }
       drawRig(fb, cam, this.wickRig, wPose, s.wick.x, s.wick.y, wz, s.wick.a);
