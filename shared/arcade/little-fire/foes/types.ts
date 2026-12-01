@@ -12,10 +12,10 @@
  * must not draw from the sim's RNG unless the code it replaces did, at the same
  * point, or every seeded world changes.
  */
-import type { HumanoidSlots, PartSpec, RigPose, ShatterStyle } from "../../pixel/rig";
+import type { HumanoidSlots, PartSpec, RigKit, RigPose, ShatterStyle } from "../../pixel/rig";
 import type { LittleFireCue } from "../../pixel/sound";
 import type { FoeKind } from "../models";
-import type { Enemy } from "../sim";
+import type { Enemy, PopText } from "../sim";
 
 export type FoeCue = LittleFireCue["event"];
 
@@ -69,6 +69,9 @@ export interface FoeCtx {
   burst(x: number, y: number, z: number, color: string, count: number): void;
   addScorch(x: number, y: number, r?: number, ttl?: number): void;
   readonly enemies: readonly Enemy[];
+  pop(pop: PopText): void;
+  /** Nothing solid between two points (always true above ground). */
+  sighted(x0: number, y0: number, x1: number, y1: number): boolean;
 }
 
 /** Ground marks the renderer offers a tell. */
@@ -126,6 +129,12 @@ export interface FoeArchetype<B = undefined> {
   react?: (e: Enemy, b: B, ctx: FoeCtx) => boolean;
   /** Chase the hero (true) or the fire (false). "hold" ends the tick (a tell just began). */
   target?: (e: Enemy, b: B, ctx: FoeCtx, dHero: number, dFire: number) => boolean | "hold";
+  /**
+   * After choosing a target, for kinds that fight from a distance: "plant" holds
+   * still (having acted if it was ready), a point backs off toward it, and
+   * undefined closes in as usual.
+   */
+  holdRange?: (e: Enemy, b: B, ctx: FoeCtx, tx: number, ty: number, targetHero: boolean) => "plant" | { x: number; y: number } | undefined;
   /** Multiplier on move speed this tick. */
   speedMult?: (e: Enemy, b: B) => number;
   /** Mid-tell: ambient calls skip it and the renderer marks it. */
@@ -145,6 +154,10 @@ export interface FoeArchetype<B = undefined> {
   strideRate?: (b: B) => number | undefined;
   /** Adjust the base gait pose. Runs before the shared strike wind-up is layered on. */
   pose?: (e: Enemy, b: B, pose: RigPose, calm: boolean) => void;
+  /** Layer a pose of its own over the strike wind-up (skipped in calm mode). */
+  posePost?: (e: Enemy, b: B, pose: RigPose, kit: RigKit) => void;
+  /** Change the hit squash (1 is none). */
+  squash?: (e: Enemy, b: B, squash: number) => number;
   /** Mark the ground for a tell (drawn with the other strike rings). */
   drawTell?: (e: Enemy, b: B, hero: { x: number; y: number }, paint: FoeTellPaint) => void;
 }

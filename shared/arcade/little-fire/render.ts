@@ -63,7 +63,7 @@ import {
   type FoeKind,
   type HeroClass,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, STRIKE_REACH, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WARD_EVERY, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
+import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, STRIKE_REACH, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind } from "./sim";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -2384,9 +2384,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (fr.quad) {
         body.pitch -= 0.32 * windup;
         pose.lift += 1.4 * windup;
-      } else if (def.rearUp !== undefined || e.kind === "spitter") {
+      } else if (def.rearUp !== undefined) {
         body.pitch -= 0.5 * windup;
-        pose.lift += (def.rearUp ?? 1.2) * windup;
+        pose.lift += def.rearUp * windup;
       } else {
         body.pitch -= 0.3 * windup;
         const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");
@@ -2394,22 +2394,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         if (armR) armR.pitch = -2.3 * windup;
       }
     }
-    if (e.kind === "shaman" && e.attackCd > WARD_EVERY - 26) {
-      const cast = Math.sin(((WARD_EVERY - e.attackCd) / 26) * Math.PI);
-      const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");
-      if (armR) armR.pitch = -2.6 * cast;
-      if (armL) armL.pitch = -1.4 * cast;
-      pose.lift += 1.5 * cast;
-    }
+    def.posePost?.(e, brain, pose, fr.kit);
     if (e.kind === "crawler" && e.climb) worldPitch = clamp(-e.climb * 0.14, -1.2, 1.2);
     return { pose, pitch: worldPitch };
   }
 
-  /** Hit squash (lighter kinds give more); a spitter swells as it winds up its glob. */
+  /** Hit squash (lighter kinds give more), and any change of shape the kind makes. */
   private foeSquash(e: Enemy): number {
     if (this.sim.calm) return 1;
     let squash = 1 - HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
-    if (e.kind === "spitter" && e.windup && e.aim && e.windupMax) squash -= 0.16 * (1 - e.windup / e.windupMax);
+    squash = FOES[e.kind].squash?.(e, e.brain as never, squash) ?? squash;
     return squash;
   }
 

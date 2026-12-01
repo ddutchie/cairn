@@ -40,6 +40,8 @@ import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { FOES, foeTable, type FoeCtx } from "./foes";
+import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
+import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
 import type { SimCtx } from "./systems/ctx";
 import { PenguinSystem, type Penguin } from "./systems/penguins";
 
@@ -328,16 +330,10 @@ export const CAVE_BOSS_HP = 290;
 /** Ticks a cavern boss reels after charging into rock. */
 export const CAVE_BOSS_DAZE = 75;
 export const STRIKE_REACH = foeTable(t => t.reach);
-/** Spitter glob: wind-up, splash radius, and the band it holds its target in. */
-export const SPIT_WINDUP = 32;
-export const SPIT_SPLASH = 15;
-const SPIT_NEAR = 48, SPIT_FAR = 108;
-/** Shaman: how far its ward reaches, how long it holds, how often it is cast. */
-export const WARD_RANGE = 80;
-const WARD_TICKS = 210;
+export { SPIT_SPLASH, SPIT_WINDUP };
+export { WARD_EVERY, WARD_RANGE };
 /** How far the hero sees underground, in tiles: the reach of the torch, and what the cave map reveals. */
 const CAVE_SIGHT_TILES = 8;
-export const WARD_EVERY = 250;
 
 export interface Shockwave {
   x: number;
@@ -1879,9 +1875,11 @@ export class LittleFireSim {
   private readonly foeCtx: FoeCtx = ((sim: LittleFireSim): FoeCtx => ({
     hero: { get x() { return sim.hero.x; }, get y() { return sim.hero.y; } },
     get enemies() { return sim.enemies; },
+    sighted: (x0, y0, x1, y1) => !sim.cave || sim.caveLineIsClear(x0, y0, x1, y1),
     soundAt: (event, at) => sim.soundAt(event, at),
     burst: (x, y, z, color, count) => sim.spawnBurst(x, y, z, color, count),
     addScorch: (x, y, r, ttl) => sim.addScorch(x, y, r, ttl),
+    pop: (pop) => { sim.pops.push(pop); },
   }))(this);
 
   private soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
@@ -5501,9 +5499,6 @@ export class LittleFireSim {
         targetHero = dHero < 42;
       } else if (e.kind === "titan") {
         targetHero = (e.chargeTimer ?? 0) > 0 || (dFire > 55 && (dHero < 125 || (e.aggroTimer ?? 0) > 0));
-      } else if (e.kind === "spitter" || e.kind === "shaman") {
-        // Ranged and support foes pick the hero once it is within their reach, else the fire.
-        targetHero = dHero < 130 || (e.aggroTimer ?? 0) > 0;
       } else if (e.kind === "crawler") {
         targetHero = dHero < 150 || (e.aggroTimer ?? 0) > 0;
       }
@@ -5512,27 +5507,16 @@ export class LittleFireSim {
       let tx = targetHero ? this.hero.x : this.fire.x;
       let ty = targetHero ? this.hero.y : this.fire.y;
 
-      // Spitters and shamans hold a band of range: close in, back off, or plant and act.
-      let backOff = false;
-      if (e.kind === "spitter" || e.kind === "shaman") {
-        const d = Math.hypot(tx - e.x, ty - e.y);
-        const sighted = !this.cave || this.caveLineIsClear(e.x, e.y, tx, ty);
-        if (d < SPIT_NEAR - 6 && !(e.kind === "spitter" && d < 20)) {
-          backOff = true;
-          tx = e.x - (tx - e.x) / (d || 1) * 30;
-          ty = e.y - (ty - e.y) / (d || 1) * 30;
-        } else if (d <= SPIT_FAR && sighted) {
-          e.yaw = Math.atan2(tx - e.x, ty - e.y);
-          if (e.kind === "spitter" && e.attackCd === 0) {
-            e.aim = { x: tx, y: ty, atFire: !targetHero };
-            e.windup = e.windupMax = SPIT_WINDUP;
-            this.soundAt("foe-spit-tell", e);
-          } else if (e.kind === "shaman" && e.attackCd === 0) {
-            this.castWard(e);
-          }
-          e.z = this.surfaceZ(e.x, e.y, e.z);
-          continue;
-        }
+      // Kinds that fight from a distance hold a band of range: close in, back off, or plant and act.
+      const held = def.holdRange?.(e, brain, this.foeCtx, tx, ty, targetHero);
+      if (held === "plant") {
+        e.z = this.surfaceZ(e.x, e.y, e.z);
+        continue;
+      }
+      const backOff = !!held;
+      if (held) {
+        tx = held.x;
+        ty = held.y;
       }
       const climber = e.kind === "crawler" && !!this.cave;
 
@@ -5752,23 +5736,6 @@ export class LittleFireSim {
         if (this.strikeHero(shot.damage)) return;
       }
     }
-  }
-
-  /** A shaman wards up to three nearby allies: they take half damage for a while. */
-  private castWard(shaman: Enemy): void {
-    const allies = this.enemies
-      .filter(o => o !== shaman && o.hp > 0 && !o.nest && !o.isBoss && !(o.warded && o.warded > 30) && Math.hypot(o.x - shaman.x, o.y - shaman.y) <= WARD_RANGE)
-      .sort((a, b) => Math.hypot(a.x - shaman.x, a.y - shaman.y) - Math.hypot(b.x - shaman.x, b.y - shaman.y))
-      .slice(0, 3);
-    shaman.attackCd = allies.length ? WARD_EVERY : 40;
-    if (!allies.length) return;
-    this.soundAt("foe-ward", shaman);
-    for (const ally of allies) {
-      ally.warded = WARD_TICKS;
-      this.spawnBurst(ally.x, ally.y, ally.z + 10, "#c9a6ff", 5);
-    }
-    this.spawnBurst(shaman.x, shaman.y, shaman.z + 20, "#ffcf6b", 6);
-    this.pops.push({ text: "WARDED", color: "#c9a6ff", x: shaman.x, y: shaman.y, z: shaman.z + 26, life: 34 });
   }
 
   private stepParticles(): void {
