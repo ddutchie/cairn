@@ -1,11 +1,11 @@
 /**
  * Task Brute: a slow, heavy siege tank that goes for the fire unless the hero blocks it.
- *
- * Only tuning and look live here so far. Its behaviour, pose and death effects
- * are still inline in sim.ts / render.ts / character-rigs.ts (search for
- * `kind === "brute"`) and move here as the kind is ported (see stalker.ts).
  */
+import { bipedRig } from "./biped";
 import { defineFoe } from "./types";
+
+/** How close the hero must stand in its way to draw it off the fire. */
+const BLOCKING = 42;
 
 export const brute = defineFoe({
   kind: "brute",
@@ -16,6 +16,8 @@ export const brute = defineFoe({
     decal: { r: 11, color: [46, 38, 30] },
     bar: { w: 24 },
   },
+  rig: bipedRig(6, 3, 11, 4),
+  target: (_e, _b, _ctx, dHero) => dHero < BLOCKING,
   fireBite: 0.88,
   menace: 1.5,
   ambientCall: "foe-ambient-heavy",

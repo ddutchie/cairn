@@ -2395,7 +2395,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
     def.posePost?.(e, brain, pose, fr.kit);
-    if (e.kind === "crawler" && e.climb) worldPitch = clamp(-e.climb * 0.14, -1.2, 1.2);
+    worldPitch = def.worldPitch?.(e, brain, worldPitch) ?? worldPitch;
     return { pose, pitch: worldPitch };
   }
 

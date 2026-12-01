@@ -306,8 +306,6 @@ export interface Enemy {
   warded?: number;
   /** Cavern breed: pale and crystal-lit. */
   cave?: boolean;
-  /** Crawler: height still to climb this tick (pitches it up or down a wall). */
-  climb?: number;
 }
 
 /** A spitter's lobbed glob: flies from (x0, y0, z0) to its mark over `life` ticks. */
@@ -5494,13 +5492,8 @@ export class LittleFireSim {
       if (chosen === "hold") continue;
       if (chosen !== undefined) {
         targetHero = chosen;
-      } else if (e.kind === "brute") {
-        // Siege tank: focuses the campfire unless the hero blocks right in front of it
-        targetHero = dHero < 42;
       } else if (e.kind === "titan") {
         targetHero = (e.chargeTimer ?? 0) > 0 || (dFire > 55 && (dHero < 125 || (e.aggroTimer ?? 0) > 0));
-      } else if (e.kind === "crawler") {
-        targetHero = dHero < 150 || (e.aggroTimer ?? 0) > 0;
       }
 
       targetHero ||= !!this.cave;
@@ -5518,7 +5511,7 @@ export class LittleFireSim {
         tx = held.x;
         ty = held.y;
       }
-      const climber = e.kind === "crawler" && !!this.cave;
+      const climber = !!def.climb && !!this.cave;
 
       const waypoint = backOff ? null : this.cave
         ? (e.flying ? null : this.caveFoeWaypoint(e.x, e.y, climber, e.z))
@@ -5617,10 +5610,8 @@ export class LittleFireSim {
         }
       }
       if (climber) {
-        // A crawler scales a wall rather than stepping it: ease up or down the face.
-        const ground = this.surfaceZ(e.x, e.y, e.z);
-        e.climb = ground - e.z;
-        e.z += Math.abs(e.climb) < 0.4 ? e.climb : e.climb * 0.22;
+        // A climber scales a wall rather than stepping it: ease up or down the face.
+        def.climb!(e, brain, this.surfaceZ(e.x, e.y, e.z));
       } else {
         e.z = this.surfaceZ(e.x, e.y, e.z);
       }

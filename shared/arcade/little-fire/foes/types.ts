@@ -142,6 +142,11 @@ export interface FoeArchetype<B = undefined> {
 
   /** Bend the chase heading (radians). `waypoint` is set while crossing a bridge or rounding rock. */
   heading?: (e: Enemy, b: B, angle: number, waypoint: boolean, dist: number) => number;
+  /**
+   * Scales walls: underground it may path over cliffs, and this eases its height
+   * toward the ground under it instead of snapping there.
+   */
+  climb?: (e: Enemy, b: B, ground: number) => void;
   /** What its death throws off. Without this it scorches the ground. */
   onDeath?: (e: Enemy, ctx: FoeCtx) => void;
 
@@ -156,6 +161,8 @@ export interface FoeArchetype<B = undefined> {
   pose?: (e: Enemy, b: B, pose: RigPose, calm: boolean) => void;
   /** Layer a pose of its own over the strike wind-up (skipped in calm mode). */
   posePost?: (e: Enemy, b: B, pose: RigPose, kit: RigKit) => void;
+  /** Pitch the whole body (skipped in calm mode). */
+  worldPitch?: (e: Enemy, b: B, pitch: number) => number;
   /** Change the hit squash (1 is none). */
   squash?: (e: Enemy, b: B, squash: number) => number;
   /** Mark the ground for a tell (drawn with the other strike rings). */

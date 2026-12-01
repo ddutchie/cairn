@@ -1,4 +1,4 @@
-import { buildRig, HUMANOID_PARTS, HUMANOID_SLOTS, QUAD_PARTS, type HumanoidSlots, type PartSpec, type RigKit } from "../pixel/rig";
+import { buildRig, HUMANOID_PARTS, HUMANOID_SLOTS, type HumanoidSlots, type PartSpec, type RigKit } from "../pixel/rig";
 import type { ArmorId, WeaponId } from "./equipment";
 import { FOES, foeTable } from "./foes";
 import { BIPED_PARTS as HERO_PARTS } from "./foes/biped";
@@ -70,18 +70,9 @@ export class CharacterRigs {
           return 0;
         }, sc, true, false, glow);
         r = { kit, slots: HERO_SLOTS, quad: false, winged: true };
-      } else if (kind === "crawler") {
-        // Splayed legs by quarter, the head forward, the stinger tail behind.
-        const kit = buildRig(model, QUAD_PARTS, (x, y, z) => {
-          if (z < 3 && Math.abs(x - 6) >= 4) return y < 7 ? (x < 6 ? 1 : 2) : x < 6 ? 3 : 4;
-          if (y <= 2) return 5;
-          if (y >= 12) return 6;
-          return 0;
-        }, sc, true, false, glow);
-        r = { kit, slots: HERO_SLOTS, quad: true, winged: false };
       } else {
-        // Per kind: centre column, leg height, head height, arm column (|dx|), voxel models in models.ts.
-        const [c, legZ, headZ, armDx] = kind === "titan" ? [7, 4, 14, 4] : [6, 3, 11, 4];
+        // The titan: centre column, leg height, head height, arm column (|dx|).
+        const [c, legZ, headZ, armDx] = [7, 4, 14, 4];
         const kit = buildRig(model, HERO_PARTS, (x, _y, z) => {
           if (armDx && Math.abs(x - c) >= armDx) return x < c ? 4 : 5;
           if (z < legZ) return x < c ? 1 : 2;
