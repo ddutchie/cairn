@@ -29,6 +29,8 @@ export interface RigPart {
 
 export interface RigKit {
   parts: RigPart[];
+  /** Part index by name (from the `PartSpec` names), so poses can address parts without knowing the order. */
+  slot: Readonly<Record<string, number>>;
   /** Bounding sphere for whole-rig culling (mesh space). */
   cz: number;
   rad: number;
@@ -115,7 +117,19 @@ export function buildRig(
     }
     parts.push({ name: spec.name, mesh, pivot, parent: spec.parent });
   }
-  return { parts, cz: whole.cz, rad: whole.rad * 1.2 };
+  const slot: Record<string, number> = {};
+  specs.forEach((spec, i) => { slot[spec.name] = i; });
+  return { parts, slot, cz: whole.cz, rad: whole.rad * 1.2 };
+}
+
+/**
+ * The pose entry for a named part, or undefined when this rig has no part by
+ * that name (a bat has no arms). Prefer this to `pose.parts[i]`: indices
+ * differ between rigs, names don't.
+ */
+export function posePart(kit: RigKit, pose: RigPose, name: string): PartPose | undefined {
+  const i = kit.slot[name];
+  return i === undefined ? undefined : pose.parts[i];
 }
 
 /** 3×3 rotation (row-major) for yaw·pitch·roll as used by poses. */

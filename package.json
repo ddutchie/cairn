@@ -46,6 +46,7 @@
     "arcade:sheet": "esbuild scripts/arcade-play/sheet.ts --bundle --platform=node --format=esm --outfile=/tmp/sheet.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/sheet.mjs",
     "arcade:sim": "esbuild scripts/arcade-play/simulate.ts --bundle --platform=node --format=esm --outfile=/tmp/sim.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/sim.mjs",
     "arcade:bench": "node scripts/arcade-play/bench.mjs",
+    "arcade:fingerprint": "esbuild scripts/arcade-play/fingerprint.ts --bundle --platform=node --format=esm --outfile=/tmp/fingerprint.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/fingerprint.mjs",
     "arcade:stress": "node scripts/arcade-play/stress.mjs",
     "screenshots": "playwright test -c playwright.screenshots.config.ts",
     "screenshots:update": "playwright test -c playwright.screenshots.config.ts",

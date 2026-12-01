@@ -7,7 +7,6 @@
  */
 
 import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
-import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
 import { arcadeFx, setArcadeFx, DEBUG3D_VIEWS } from "@cairn/shared/arcade/pixel/fx-settings";
@@ -153,12 +152,12 @@ export function PixelScreen({
         game.update();
         const fx = arcadeFx();
         const sim = game.sim;
-        const reflection = sim instanceof LittleFireSim ? sim.weaponReflection : undefined;
-        if (fx.debug3d === "acoustics" && sim instanceof LittleFireSim && sim.events.some(reflectedWeapon)) {
-          console.debug("Arcade acoustics", { space: sim.cave ? "cave" : "overworld", tick: sim.t, reflection: reflection ?? null });
+        const reflection = sim.weaponReflection;
+        if (fx.debug3d === "acoustics" && sim.acousticDebug && sim.events?.some((e) => typeof e === "string" && !!reflectedWeapon(e))) {
+          console.debug("Arcade acoustics", { ...sim.acousticDebug, reflection: reflection ?? null });
         }
         playEvents(sim.events, fx.acoustics ? reflection : undefined);
-        if (sim instanceof LittleFireSim) {
+        if (sim.soundCues) {
           for (const cue of sim.soundCues) playSound(cue.event, { gain: cue.gain, pan: cue.pan, muffle: cue.muffle });
           sim.soundCues.length = 0;
         }
@@ -172,7 +171,7 @@ export function PixelScreen({
       }
       const t0 = performance.now();
       game.render(pausedRef.current ? 0 : acc / STEP);
-      if (game.sim instanceof LittleFireSim && game.sim.impactEcho) {
+      if (game.sim.impactEcho) {
         const echo = game.sim.impactEcho;
         game.sim.impactEcho = undefined;
         const fx = arcadeFx();

@@ -4,6 +4,9 @@ import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "./cave-sc
 import { drawCaveRuin, ruinMeshes } from "./cave-ruin-models";
 import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
+import type { FrameCtx } from "./passes/frame";
+import { drawPenguins } from "./passes/penguins";
+import { FOES, foeTable, type FoeTellPaint } from "./foes";
 import type { CaveBossAttack } from "./cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
@@ -41,7 +44,7 @@ import { propMesh } from "../pixel/props";
 import { ARMOR, WEAPONS } from "./equipment";
 import { decorRadius } from "./decor";
 import { BLADE_PIVOT, bladeSwing, BOULDER_FUSE, BOULDER_RADIUS, DART_FLIGHT, pointAlong, spikeRise, type CaveTrap } from "./cave-traps";
-import { Debris, drawRig, hoverPose, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
+import { Debris, drawRig, posePart, hoverPose, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D } from "../pixel/raster3d";
@@ -75,24 +78,13 @@ export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "
 
 /** Rig parts for heroes and foes (slice 21): torso is the root; legs hang from the hips. */
 /** Shatter character per foe kind: rock slumps heavy and low, flesh tosses high, ember pieces scatter and burn out fast. */
-const DEATH_STYLE: Record<FoeKind, ShatterStyle> = {
-  titan: { spread: 0.75, up: 0.7, life: 1.4 },
-  brute: { spread: 0.6, up: 0.55, life: 1.2 },
-  stalker: { spread: 1.2, up: 1.3, life: 0.9 },
-  bat: { spread: 1.5, up: 1.4, life: 0.7 },
-  imp: { spread: 1.7, up: 1.1, life: 0.55 },
-  spitter: { spread: 1.4, up: 1.5, life: 0.75 },
-  crawler: { spread: 1.0, up: 0.7, life: 1.0 },
-  shaman: { spread: 0.8, up: 1.7, life: 1.1 },
-};
+const DEATH_STYLE: Record<FoeKind, ShatterStyle> = foeTable((_t, look) => look.deathStyle);
 
 /** Where each foe was last drawn, so a kill can shatter the posed rig. */
 interface LiveFoe { kind: FoeKind; cave: boolean; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }
 
 /** How far a foe flattens when struck (lighter kinds give more). */
-const HIT_SQUASH: Record<FoeKind, number> = {
-  imp: 0.28, bat: 0.2, stalker: 0.22, spitter: 0.3, crawler: 0.18, shaman: 0.2, brute: 0.12, titan: 0.06,
-};
+const HIT_SQUASH: Record<FoeKind, number> = foeTable((_t, look) => look.hitSquash);
 
 /** Loot pop: height above the rest bob `age` ticks after a drop appears (three shrinking hops, then 0). */
 export function dropHop(age: number): number {
@@ -198,6 +190,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private prevMagic = new Map<number, { x: number; y: number; z: number }>();
   /** Part rigs (slice 21): hero per class, foes per kind, plus kill debris. */
   private readonly characterRigs = new CharacterRigs();
+  /** Per-frame state for the passes in `passes/`, filled in `draw()` after setup. */
+  private frame: FrameCtx | null = null;
   private readonly caveBossRigs = new Map<string, RigKit>();
   /** The cavern camera's eased floor level, and the cave it was last set in. */
   private caveCamLevel = 0;
@@ -1535,6 +1529,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const propR = this.cozyBlend > 0.05 ? (fb.gpuOnly ? 820 : 540) : (fb.gpuOnly ? 500 : PROP_RADIUS);
     const propR2 = propR * propR;
     const tentR2 = (propR + 30) * (propR + 30);
+    const frame = (this.frame ??= {
+      sim: s, fb, cam, cx, cy, propR2,
+      rigs: this.characterRigs,
+      sunExposure: (x, y, z) => this.sunExposure(x, y, z),
+    });
+    frame.fb = fb;
+    frame.cam = cam;
+    frame.cx = cx;
+    frame.cy = cy;
+    frame.propR2 = propR2;
     prof?.begin("camp");
     // 2. Main Camp Tent & Mastery Banners (gated on tent pos) + Campfire Pit (+ Orbiting Ember Wisps if unlocked)
     if ((s.tent.x - cx) ** 2 + (s.tent.y - cy) ** 2 <= tentR2) {
@@ -1975,29 +1979,30 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * chargeBoost * this.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
       // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
       const fr = this.characterRigs.foeRig(e.kind);
-      const strideRate = e.kind === "stalker" && (e.lungeTimer ?? 0) > 0 ? 0.36 : e.kind === "titan" && (e.chargeTimer ?? 0) > 0 ? 0.3 : 0.2;
+      const strideRate = FOES[e.kind].strideRate?.(e.brain as never) ?? (e.kind === "titan" && (e.chargeTimer ?? 0) > 0 ? 0.3 : 0.2);
       const ph = s.calm ? 0 : s.animT * strideRate + e.id;
       const mv = s.calm || (e.slamWindup ?? 0) > 0 || (e.slamRecover ?? 0) > 0 ? 0 : 1;
       const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
       // Slice 25: the stalker trots on four legs, the imp hovers, the dusk bat flaps wings; brute and cinder titan walk.
       const { pose, pitch: worldPitch } = this.foePose(e, fr, ph, mv, flinch);
       if (e.kind === "titan") {
+        const torso = posePart(fr.kit, pose, "torso")!, armL = posePart(fr.kit, pose, "armL")!, armR = posePart(fr.kit, pose, "armR")!;
         if (e.slamWindup && e.slamWindup > 0) {
           const u = clamp(1 - e.slamWindup / TITAN_SLAM_WINDUP, 0, 1);
-          pose.parts[4].pitch = -2.35 * u;
-          pose.parts[5].pitch = -2.35 * u;
-          pose.parts[0].pitch = -0.3 * u;
+          armL.pitch = -2.35 * u;
+          armR.pitch = -2.35 * u;
+          torso.pitch = -0.3 * u;
           pose.lift = 2.5 * u;
         } else if (e.slamRecover && e.slamRecover > 0) {
           const u = clamp(e.slamRecover / TITAN_SLAM_RECOVER, 0, 1);
-          pose.parts[4].pitch = 1.25 * u;
-          pose.parts[5].pitch = 1.25 * u;
-          pose.parts[0].pitch = 0.32 * u;
+          armL.pitch = 1.25 * u;
+          armR.pitch = 1.25 * u;
+          torso.pitch = 0.32 * u;
           pose.lift = -1.5 * u;
         } else if ((e.chargeTimer ?? 0) > 0) {
-          pose.parts[0].pitch = 0.26;
-          pose.parts[4].pitch = -0.7;
-          pose.parts[5].pitch = -0.7;
+          torso.pitch = 0.26;
+          armL.pitch = -0.7;
+          armR.pitch = -0.7;
         }
       }
       const fyaw = -e.yaw + Math.PI;
@@ -2037,42 +2042,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.debris.draw(fb, cam);
     }
 
-    // 6b. Friendly Campfire Penguins (cozy up to the hearth, sometimes waddle off carrying a glowing ember)
-    if (s.penguins.length > 0) {
-      const pKit = this.characterRigs.getPenguinRig();
-      for (const p of s.penguins) {
-        if ((p.x - cx) ** 2 + (p.y - cy) ** 2 > propR2) continue;
-        const moving = p.state !== "cozy";
-        const inWater = s.isWater(p.x, p.y);
-        const waddle = s.calm ? 0 : moving ? Math.sin(p.waddlePhase) : Math.sin(s.t * 0.08 + p.id) * 0.3;
-        const hopLift = p.hopTimer > 0 && !s.calm ? Math.sin((p.hopTimer / 20) * Math.PI) * 4.5 : 0;
-        const flap = p.hopTimer > 0 && !s.calm ? 0.55 + Math.abs(Math.sin(p.hopTimer * 0.7)) * 0.5 : moving ? 0.2 + Math.abs(waddle) * 0.25 : 0.08;
-        const pPose: RigPose = {
-          parts: [
-            { pitch: 0, roll: moving && !inWater ? waddle * 0.16 : waddle * 0.06, yaw: 0 },
-            { pitch: moving ? waddle * 0.45 : 0, roll: 0, yaw: 0 },
-            { pitch: moving ? -waddle * 0.45 : 0, roll: 0, yaw: 0 },
-            { pitch: 0, roll: -flap, yaw: 0 },
-            { pitch: 0, roll: flap, yaw: 0 },
-          ],
-          lift: hopLift,
-        };
-        const pyaw = -p.yaw + Math.PI;
-        const swimPitch = inWater ? 0.85 : 0;
-        drawRig(fb, cam, pKit, pPose, p.x, p.y, p.z, pyaw, 1.15, this.sunExposure(p.x, p.y, p.z + 8), swimPitch, 0);
-        if (p.carryingEmber) {
-          const ex = p.x + Math.sin(p.yaw) * 6.2;
-          const ey = p.y + Math.cos(p.yaw) * 6.2;
-          const ez = p.z + (inWater ? 5.5 : 10.5) + hopLift;
-          const rig = fb.lights;
-          fb.setLights(null);
-          fb.glowPaint = 230;
-          fb.drawBox(cam, ex - 1.5, ey - 1.5, ez - 1.5, ex + 1.5, ey + 1.5, ez + 1.5, 255, 185, 72);
-          fb.glowPaint = 0;
-          fb.setLights(rig);
-        }
-      }
-    }
+    // 6b. Friendly campfire penguins.
+    drawPenguins(frame);
 
     // 7. Projectiles (Arrows & Teal Magic Bolts + jagged arc trails) — emissive, bypass the rig
     if (!s.cozyMode) {
@@ -2412,15 +2383,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       worldPitch = divePitch;
     } else if (fr.quad) {
       pose = quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch);
-      if ((e.lungeTimer ?? 0) > 0) {
-        pose.parts[0].pitch = 0.28;
-        pose.lift += 1.6;
-      }
     } else if (e.kind === "imp") {
       pose = hoverPose(fr.kit.parts.length, fr.slots, s.calm ? 0 : s.animT * 0.05 + e.id, mv, flinch, s.calm ? 2 : 3);
     } else {
       pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
     }
+    FOES[e.kind].pose?.(e, e.brain as never, pose, s.calm);
     if (s.calm) return { pose, pitch: worldPitch };
     // Tells: every strike rears back before it lands, so it can be read and dodged.
     const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
@@ -2434,20 +2402,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         pose.lift += (e.kind === "imp" ? 2.4 : 1.2) * windup;
       } else {
         body.pitch -= 0.3 * windup;
-        if (pose.parts[4]) pose.parts[4].pitch = -2.3 * windup;
-        if (pose.parts[5]) pose.parts[5].pitch = -2.3 * windup;
+        const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");
+        if (armL) armL.pitch = -2.3 * windup;
+        if (armR) armR.pitch = -2.3 * windup;
       }
-    }
-    if (e.lungeTell) {
-      // The stalker drops low, head down, before it springs.
-      const crouch = 1 - e.lungeTell / 16;
-      body.pitch += 0.22 * crouch;
-      pose.lift -= 1.9 * crouch;
     }
     if (e.kind === "shaman" && e.attackCd > WARD_EVERY - 26) {
       const cast = Math.sin(((WARD_EVERY - e.attackCd) / 26) * Math.PI);
-      if (pose.parts[5]) pose.parts[5].pitch = -2.6 * cast;
-      if (pose.parts[4]) pose.parts[4].pitch = -1.4 * cast;
+      const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");
+      if (armR) armR.pitch = -2.6 * cast;
+      if (armL) armL.pitch = -1.4 * cast;
       pose.lift += 1.5 * cast;
     }
     if (e.kind === "crawler" && e.climb) worldPitch = clamp(-e.climb * 0.14, -1.2, 1.2);
@@ -3402,7 +3366,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     if (s.cozyMode) return;
     const fb = this.fb;
-    const hasWindup = s.enemies.some((e) => e.hp > 0 && ((e.slamWindup ?? 0) > 0 || !!e.windup || !!e.lungeTell ||
+    const hasWindup = s.enemies.some((e) => e.hp > 0 && ((e.slamWindup ?? 0) > 0 || !!e.windup || !!FOES[e.kind].telling?.(e.brain as never) ||
       !!e.warded || !!e.flying));
     if (!hasWindup && s.shockwaves.length === 0 && s.foeShots.length === 0) return;
 
@@ -3444,6 +3408,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawGroundRing(sw.x, sw.y, Math.max(2, sw.r - 7), sw.r, Math.round(255 * k), Math.round(150 * k), Math.round(58 * k));
     }
 
+    const tellPaint: FoeTellPaint = {
+      lane: (ax, ay, bx, by, px, py, cr, cg, cb) => {
+        fb.drawTri(cam, ax + px, ay + py, ringHeight(ax, ay) + 0.9, bx + px, by + py, ringHeight(bx, by) + 0.9, bx - px, by - py, ringHeight(bx, by) + 0.9, cr, cg, cb, false, null);
+        fb.drawTri(cam, ax + px, ay + py, ringHeight(ax, ay) + 0.9, bx - px, by - py, ringHeight(bx, by) + 0.9, ax - px, ay - py, ringHeight(ax, ay) + 0.9, cr, cg, cb, false, null);
+      },
+      ring: drawGroundRing,
+    };
     // Foe tells: each kind marks where its blow will land before it lands.
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
@@ -3459,16 +3430,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           drawGroundRing(e.x, e.y, Math.max(0.5, reach * u - 3), reach * u, 255, 170, 56, 16);
         }
       }
-      if (e.lungeTell) {
-        // The pounce lane, from the crouching stalker toward the hero.
-        const dx = s.hero.x - e.x, dy = s.hero.y - e.y, d = Math.hypot(dx, dy) || 1;
-        const ux = dx / d, uy = dy / d, len = Math.min(d + 10, 96) * (1 - e.lungeTell / 16 * 0.6);
-        const half = 5, px = -uy * half, py = ux * half;
-        const ax = e.x + ux * 8, ay = e.y + uy * 8, bx = e.x + ux * len, by = e.y + uy * len;
-        const [cr, cg, cb] = e.cave ? [150, 240, 255] : [124, 245, 230];
-        fb.drawTri(cam, ax + px, ay + py, ringHeight(ax, ay) + 0.9, bx + px, by + py, ringHeight(bx, by) + 0.9, bx - px, by - py, ringHeight(bx, by) + 0.9, cr, cg, cb, false, null);
-        fb.drawTri(cam, ax + px, ay + py, ringHeight(ax, ay) + 0.9, bx - px, by - py, ringHeight(bx, by) + 0.9, ax - px, ay - py, ringHeight(ax, ay) + 0.9, cr, cg, cb, false, null);
-      }
+      FOES[e.kind].drawTell?.(e, e.brain as never, s.hero, tellPaint);
       if (e.flying && e.swoopPhase === "dive" && e.aim) {
         const r = 8 + 8 * clamp((e.swoopTimer ?? 0) / 48, 0, 1);
         drawGroundRing(e.aim.x, e.aim.y, r - 2.5, r, 255, 77, 158, 14);

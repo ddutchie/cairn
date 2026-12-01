@@ -39,6 +39,11 @@ import { stepCaveTraps, TRAP_DAMAGE, type CaveTrap, type TrapWalker } from "./ca
 import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { FOES, foeTable, type FoeCtx } from "./foes";
+import type { SimCtx } from "./systems/ctx";
+import { PenguinSystem, type Penguin } from "./systems/penguins";
+
+export { MAX_PENGUINS, type Penguin, type PenguinState } from "./systems/penguins";
 import { type BridgeSpec, bridgeBounds, bridgeRailHit } from "./bridge-collision";
 import { SURVIVE_NIGHTS, CINDER_TRIAL_NIGHT, raidersForNight, hasTitan, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP } from "./night-waves";
 
@@ -72,8 +77,6 @@ export const NPC_TOPUP_GAIN = 45;
 /** Portable camp torches: cost in wood and max active wards. */
 export const TORCH_COST = 2;
 export const MAX_TORCHES = 4;
-/** Max friendly penguins visiting the campfire at once. */
-export const MAX_PENGUINS = 3;
 
 export type LittleFireState = "title" | "play" | "over";
 export type DayPhase = "day" | "dusk" | "night";
@@ -119,15 +122,7 @@ export interface RimNomad {
 }
 /** Each kind of foe falls with its own sound. */
 function foeDeathCue(e: { kind: FoeKind; isBoss?: boolean }): LittleFireCue["event"] {
-  if (e.isBoss || e.kind === "titan") return "foe-death-titan";
-  switch (e.kind) {
-    case "bat": return "foe-death-bat";
-    case "stalker": return "foe-death-stalker";
-    case "spitter": return "foe-death-spitter";
-    case "shaman": return "foe-death-shaman";
-    case "brute": return "foe-death-brute";
-    default: return "foe-death-small";
-  }
+  return e.isBoss ? "foe-death-titan" : FOES[e.kind].tuning.deathCue;
 }
 
 export type LittleFireEvent =
@@ -282,9 +277,8 @@ export interface Enemy {
   enraged?: boolean;
   /** Ticks remaining to prioritize the hero after taking direct hero damage. */
   aggroTimer?: number;
-  /** Stalker hunter-lunge state. */
-  lungeTimer?: number;
-  lungeCd?: number;
+  /** Per-kind state, made by the kind's `brain()` at spawn (see `foes/`). */
+  brain?: unknown;
   /** Imp flank offset sign so packs wrap around instead of single-file stacking. */
   flankSign?: 1 | -1;
   /** Flying enemy state (Dusk Bat): ignores river/rocks and swoops down to strike. */
@@ -304,8 +298,6 @@ export interface Enemy {
   /** Strike tell: ticks left before the blow (or the spitter's glob) lands, from `windupMax`. */
   windup?: number;
   windupMax?: number;
-  /** Stalker crouch before it lunges. */
-  lungeTell?: number;
   /** Where a spitter's glob or a bat's dive is aimed (and whether at the fire). */
   aim?: { x: number; y: number; atFire: boolean };
   /** Hollow shaman's ward: ticks left of halved damage taken. */
@@ -329,17 +321,13 @@ export interface FoeShot {
 }
 
 /** Ticks of the visible wind-up before each kind's melee strike (0 = strikes at once). */
-const STRIKE_WINDUP: Record<FoeKind, number> = {
-  imp: 12, stalker: 14, brute: 24, bat: 0, titan: 0, spitter: 12, crawler: 14, shaman: 12,
-};
+const STRIKE_WINDUP = foeTable(t => t.windup);
 /** How far a wound-up strike still reaches when it lands: step out of the ring to dodge. */
 /** A cavern boss's health: enough that its phase-two combos and the dais play come into the fight. */
 export const CAVE_BOSS_HP = 290;
 /** Ticks a cavern boss reels after charging into rock. */
 export const CAVE_BOSS_DAZE = 75;
-export const STRIKE_REACH: Record<FoeKind, number> = {
-  imp: 22, stalker: 24, brute: 27, bat: 22, titan: 30, spitter: 22, crawler: 24, shaman: 22,
-};
+export const STRIKE_REACH = foeTable(t => t.reach);
 /** Spitter glob: wind-up, splash radius, and the band it holds its target in. */
 export const SPIT_WINDUP = 32;
 export const SPIT_SPLASH = 15;
@@ -350,28 +338,6 @@ const WARD_TICKS = 210;
 /** How far the hero sees underground, in tiles: the reach of the torch, and what the cave map reveals. */
 const CAVE_SIGHT_TILES = 8;
 export const WARD_EVERY = 250;
-
-export type PenguinState = "approach" | "cozy" | "leave";
-
-/** Friendly campfire visitor that waddles in to warm up and sometimes leaves with a glowing ember. */
-export interface Penguin {
-  id: number;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  state: PenguinState;
-  spotAngle: number;
-  spotDist: number;
-  cozyTimer: number;
-  carryingEmber: boolean;
-  /** In the water last tick (for the splash as it slips in); unset until first stepped. */
-  wet?: boolean;
-  waddlePhase: number;
-  hopTimer: number;
-  homeX: number;
-  homeY: number;
-}
 
 export interface Shockwave {
   x: number;
@@ -394,9 +360,7 @@ export interface FoeDeath {
 }
 
 /** Heavier foes are pushed less (knockback ∝ 1/√mass, after cinderwatch's `hitMonster`). */
-export const FOE_MASS: Record<FoeKind, number> = {
-  titan: 25, brute: 6.0, stalker: 1, imp: 0.55, bat: 0.45, spitter: 0.8, crawler: 0.9, shaman: 0.7,
-};
+export const FOE_MASS = foeTable(t => t.mass);
 
 export interface Projectile {
   id: number;
@@ -631,12 +595,10 @@ export class LittleFireSim {
   fences: FencePost[] = [];
   drops: WoodDrop[] = [];
   enemies: Enemy[] = [];
-  penguins: Penguin[] = [];
   shockwaves: Shockwave[] = [];
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
-  private penguinSpawnCd = 180;
   /** Gameplay clock: stops during hitstop and on skipped slow-motion ticks, so rig poses and debris freeze with the action. */
   animT = 0;
   /** Bumped each time the world is (re)built: the title world and each run's world differ, so render caches key on it. */
@@ -1010,8 +972,7 @@ export class LittleFireSim {
     this.fences = [];
     this.drops = [];
     this.enemies = [];
-    this.penguins = [];
-    this.penguinSpawnCd = 180;
+    this.penguinSystem.reset();
     this.cozyMode = false;
     this.cozyPenguinId = null;
     this.npcUnlock = null;
@@ -1875,6 +1836,52 @@ export class LittleFireSim {
   private lastGateSound = -1;
   private chestSoundPlayed = false;
 
+  /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
+  private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    get hero() { return sim.hero; },
+    get fire() { return sim.fire; },
+    get tent() { return sim.tent; },
+    get enemies() { return sim.enemies; },
+    get npcs() { return sim.npcs; },
+    get rimNomad() { return sim.rimNomad; },
+    get phase() { return sim.phase; },
+    get weather() { return sim.weather; },
+    get snowCover() { return sim.snowCover; },
+    get calm() { return sim.calm; },
+    get t() { return sim.t; },
+    get events() { return sim.events; },
+    get pops() { return sim.pops; },
+    get particles() { return sim.particles; },
+    rand: () => sim.rand(),
+    soundRand: () => sim.soundRand(),
+    nextId: () => sim.nextId++,
+    soundAt: (event, at) => sim.soundAt(event, at),
+    burst: (x, y, z, color, count) => sim.spawnBurst(x, y, z, color, count),
+    addScore: (points) => sim.addScore(points),
+    isWater: (x, y) => sim.isWater(x, y),
+    isEnemyBlocked: (x, y) => sim.isEnemyBlocked(x, y),
+    surfaceZ: (x, y) => sim.surfaceZ(x, y),
+    riverCenterY: (x) => sim.riverCenterY(x),
+  }))(this);
+
+  private readonly penguinSystem = new PenguinSystem(this.ctx);
+
+  /** Campfire penguins (owned by `systems/penguins.ts`). */
+  get penguins(): Penguin[] {
+    return this.penguinSystem.penguins;
+  }
+
+  set penguins(list: Penguin[]) {
+    this.penguinSystem.penguins = list;
+  }
+
+  /** What foe behaviours (`foes/`) may touch. */
+  private readonly foeCtx: FoeCtx = {
+    hero: ((sim: LittleFireSim) => ({ get x() { return sim.hero.x; }, get y() { return sim.hero.y; } }))(this),
+    soundAt: (event, at) => this.soundAt(event, at),
+    burst: (x, y, z, color, count) => this.spawnBurst(x, y, z, color, count),
+  };
+
   private soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
     const { x, y } = source;
     const distance = Math.hypot(x - this.hero.x, y - this.hero.y);
@@ -1930,6 +1937,12 @@ export class LittleFireSim {
 
   impactProbe?: AcousticProbe;
   impactEcho?: AcousticEcho;
+  /** Touch hosts send every new touch to `down()` (move with one finger, act with another). */
+  readonly multiTouch = true;
+
+  get acousticDebug(): { space: string; tick: number } {
+    return { space: this.cave ? "cave" : "overworld", tick: this.t };
+  }
 
   acousticSample?: { probe: AcousticProbe; reflection: AcousticReflection; at: number };
 
@@ -3052,8 +3065,7 @@ export class LittleFireSim {
       if (this.heroClass === "melee" && this.hero.hp < this.hero.maxHp) {
         this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 4);
       }
-      const pts = e.kind === "titan" ? 350 : e.kind === "brute" ? 120 : e.kind === "shaman" ? 90
-        : e.kind === "stalker" || e.kind === "spitter" ? 70 : e.kind === "crawler" ? 65 : e.kind === "bat" ? 55 : 40;
+      const pts = FOES[e.kind].tuning.score;
       this.addScore(pts);
       this.events.push("foe-fell");
       this.soundAt(foeDeathCue(e), e);
@@ -3177,15 +3189,12 @@ export class LittleFireSim {
     }
 
     const threat = Math.min(this.day, CINDER_TRIAL_NIGHT + 5);
-    const maxHp = kind === "brute" ? 70 + threat * 9 : kind === "stalker" ? 36 + threat * 5
-      : kind === "crawler" ? 34 + threat * 4 : kind === "shaman" ? 30 + threat * 4 : kind === "spitter" ? 26 + threat * 3 : 22 + threat * 3;
+    const def = FOES[kind], tune = def.tuning;
+    const maxHp = tune.hp[0] + threat * tune.hp[1];
     const lateSpd = Math.max(0, threat - 4) * 0.014;
-    const speed = (kind === "bat" ? 1.48 : kind === "imp" ? 1.42 : kind === "crawler" ? 1.2 : kind === "stalker" ? 1.1
-      : kind === "spitter" ? 0.95 : 0.8) + lateSpd;
+    const speed = tune.speed + lateSpd;
     const dayDmgMult = 1 + (threat - 1) * 0.05;
-    const baseDamage = kind === "brute" ? 14 : kind === "stalker" ? 10 : kind === "spitter" || kind === "crawler" ? 9
-      : kind === "bat" ? 8 : kind === "shaman" ? 5 : 6;
-    const damage = Math.round(baseDamage * dayDmgMult);
+    const damage = Math.round(tune.damage * dayDmgMult);
 
     const task = !this.cave && this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
     const id = this.nextId++;
@@ -3211,7 +3220,7 @@ export class LittleFireSim {
       altitude,
       swoopPhase: flying ? "cruise" : undefined,
       swoopTimer: 0,
-      lungeCd: kind === "stalker" ? 45 : 0,
+      brain: def.brain?.(),
       // Spitters and shamans hold their first act a moment after they arrive.
       attackCd: kind === "spitter" || kind === "shaman" ? 60 : 0,
       cave: this.cave ? true : undefined,
@@ -3799,7 +3808,7 @@ export class LittleFireSim {
     this.stepClock();
     this.stepHero();
     this.stepNpcsAndWisps();
-    this.stepPenguins();
+    this.penguinSystem.step();
     this.stepTreesAndDrops();
     this.stepProjectiles();
     this.stepEnemies();
@@ -4632,212 +4641,7 @@ export class LittleFireSim {
 
   /** Spawn a friendly penguin from the river/woods to come cozy up by the campfire. */
   spawnPenguin(): Penguin {
-    // Prefer arriving from the riverbank side so they waddle/swim up to camp
-    const useRiver = this.rand() < 0.7;
-    let x: number, y: number;
-    if (useRiver) {
-      x = (this.rand() - 0.5) * 220;
-      y = this.riverCenterY(x);
-    } else {
-      const a = this.rand() * Math.PI * 2;
-      const r = 155 + this.rand() * 45;
-      x = Math.cos(a) * r;
-      y = Math.sin(a) * r;
-    }
-    // Pick a cozy spot angle biased toward the penguin's arrival side and away from the tent & peers
-    const arrivalAng = Math.atan2(y - this.fire.y, x - this.fire.x);
-    let spotAngle = arrivalAng;
-    for (let tries = 0; tries < 12; tries++) {
-      const spread = tries < 6 ? 1.15 : Math.PI;
-      const cand = arrivalAng + (this.rand() * 2 - 1) * spread;
-      const sx = Math.cos(cand) * 28;
-      const sy = Math.sin(cand) * 28;
-      const nearTent = Math.hypot(sx - this.tent.x, sy - this.tent.y) < 26;
-      const nearPeer = this.penguins.some((p) => Math.hypot(Math.cos(p.spotAngle) * p.spotDist - sx, Math.sin(p.spotAngle) * p.spotDist - sy) < 16);
-      if (!nearTent && !nearPeer) { spotAngle = cand; break; }
-    }
-    const p: Penguin = {
-      id: this.nextId++,
-      x,
-      y,
-      z: this.surfaceZ(x, y),
-      yaw: Math.atan2(-x, -y),
-      state: "approach",
-      spotAngle,
-      spotDist: 24 + this.rand() * 9,
-      cozyTimer: 480 + Math.floor(this.rand() * 360),
-      carryingEmber: false,
-      waddlePhase: this.rand() * Math.PI * 2,
-      hopTimer: 0,
-      homeX: x,
-      homeY: y,
-    };
-    this.penguins.push(p);
-    return p;
-  }
-
-  /** Penguins swim freely through water, but stay outside fire pits, tent, and solid rocks. */
-  private isPenguinBlocked(x: number, y: number): boolean {
-    if (Math.hypot(x - this.fire.x, y - this.fire.y) < 18) return true;
-    for (const n of this.npcs) {
-      if (Math.hypot(x - n.fireX, y - n.fireY) < 14) return true;
-    }
-    if (this.rimNomad && Math.hypot(x - this.rimNomad.fireX, y - this.rimNomad.fireY) < 14) return true;
-    if (this.isWater(x, y)) return false;
-    return this.isEnemyBlocked(x, y);
-  }
-
-  /** Advance a penguin toward (tx, ty), skirting cleanly around fire pits, rocks, and tent. */
-  private movePenguinToward(p: Penguin, tx: number, ty: number, spd: number): void {
-    const dx = tx - p.x, dy = ty - p.y;
-    const dist = Math.hypot(dx, dy) || 1;
-    const baseAng = Math.atan2(dy, dx);
-    const nx = clamp(p.x + (dx / dist) * spd, -WORLD_R, WORLD_R);
-    const ny = clamp(p.y + (dy / dist) * spd, -WORLD_R, WORLD_R);
-    const look = Math.min(dist, Math.max(spd * 4, 8));
-    const aheadX = clamp(p.x + Math.cos(baseAng) * look, -WORLD_R, WORLD_R);
-    const aheadY = clamp(p.y + Math.sin(baseAng) * look, -WORLD_R, WORLD_R);
-    if (!this.isPenguinBlocked(nx, ny) && !this.isPenguinBlocked(aheadX, aheadY)) {
-      p.x = nx;
-      p.y = ny;
-      p.yaw = Math.atan2(dx, dy);
-      return;
-    }
-    // Choose a consistent tangent side curving away from the fire pit / obstacle
-    const cross = (this.fire.x - p.x) * dy - (this.fire.y - p.y) * dx;
-    const pref: 1 | -1 = Math.abs(cross) > 1 ? (cross > 0 ? 1 : -1) : ((p.id & 1) === 0 ? 1 : -1);
-    const offsets = [0.65 * pref, 1.05 * pref, 1.45 * pref, 1.85 * pref, -0.85 * pref, -1.45 * pref, 2.25 * pref, -2.25 * pref];
-    for (const off of offsets) {
-      const sx = clamp(p.x + Math.cos(baseAng + off) * spd, -WORLD_R, WORLD_R);
-      const sy = clamp(p.y + Math.sin(baseAng + off) * spd, -WORLD_R, WORLD_R);
-      if (!this.isPenguinBlocked(sx, sy)) {
-        p.yaw = Math.atan2(sx - p.x, sy - p.y);
-        p.x = sx;
-        p.y = sy;
-        return;
-      }
-    }
-  }
-
-  private stepPenguins(): void {
-    // Periodically invite cozy campfire penguins when the fire is warm (snow draws them in faster!)
-    if (this.fire.lit && this.fire.fuel >= 20 && this.penguins.length < MAX_PENGUINS) {
-      if (--this.penguinSpawnCd <= 0) {
-        const nightSlow = this.phase === "night" ? 1.8 : 1;
-        const snowBoost = this.weather === "snow" || this.snowCover > 0.25 ? 0.65 : 1;
-        this.spawnPenguin();
-        this.penguinSpawnCd = Math.round((420 + this.rand() * 360) * nightSlow * snowBoost);
-      }
-    }
-
-    for (let i = this.penguins.length - 1; i >= 0; i--) {
-      const p = this.penguins[i];
-      const waddleBefore = p.waddlePhase;
-      if (p.hopTimer > 0) p.hopTimer--;
-
-      const dHero = Math.hypot(this.hero.x - p.x, this.hero.y - p.y);
-      const nearDanger = this.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) < 44);
-
-      if (p.state === "approach") {
-        if (!this.fire.lit || this.fire.fuel < 14 || nearDanger) {
-          p.state = "leave";
-          continue;
-        }
-        const tx = this.fire.x + Math.cos(p.spotAngle) * p.spotDist;
-        const ty = this.fire.y + Math.sin(p.spotAngle) * p.spotDist;
-        const dx = tx - p.x, dy = ty - p.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist <= 5) {
-          p.state = "cozy";
-          p.hopTimer = 18;
-          this.soundAt("penguin-chirp", p);
-          p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
-        } else {
-          const inWater = this.isWater(p.x, p.y);
-          const spd = inWater ? 1.05 : 0.78;
-          this.movePenguinToward(p, tx, ty, spd);
-          p.waddlePhase += inWater ? 0.16 : 0.24;
-        }
-      } else if (p.state === "cozy") {
-        // Face the hearth and warm flippers
-        p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
-        p.cozyTimer--;
-        if (dHero < 22 && p.hopTimer === 0 && (this.t & 31) === 0) {
-          p.hopTimer = 18;
-          this.soundAt(this.soundRand() < 0.5 ? "penguin-chirp" : "penguin-flap", p);
-        } else if (p.hopTimer === 0 && this.rand() < 0.004) {
-          p.hopTimer = 16;
-          this.soundAt("penguin-chirp", p);
-        }
-        if (nearDanger || !this.fire.lit || this.fire.fuel < 15) {
-          p.state = "leave";
-          p.hopTimer = 16;
-          this.soundAt("penguin-noot", p);
-          this.pops.push({ text: "NOOT!", color: "#c7e4ff", x: p.x, y: p.y, z: p.z + 18, life: 36 });
-        } else if (p.cozyTimer <= 0) {
-          p.state = "leave";
-          // Sometimes snatch a tiny glowing ember on the way out (never extinguishes a low fire)
-          if (this.fire.fuel >= 28 && this.rand() < 0.45) {
-            p.carryingEmber = true;
-            p.hopTimer = 20;
-            this.fire.fuel = Math.max(20, this.fire.fuel - 3);
-            this.soundAt("penguin-snicker", p);
-            this.pops.push({ text: "EMBER THIEF!", color: "#ffb347", x: p.x, y: p.y, z: p.z + 20, life: 52 });
-            this.spawnBurst(p.x, p.y, p.z + 10, "#ffb347", 6);
-          }
-        }
-      } else {
-        // Leaving camp back toward the river/woods
-        if (p.carryingEmber) {
-          // Hero can playfully shoo/intercept an ember-carrying penguin to reclaim the ember
-          if (dHero < 20) {
-            p.carryingEmber = false;
-            p.hopTimer = 22;
-            this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 3);
-            this.addScore(25);
-            this.events.push("ember-reclaim");
-            this.soundAt("penguin-noot", p);
-            this.pops.push({ text: "NOOT! +3 FIRE", color: "#fff2a0", x: p.x, y: p.y, z: p.z + 20, life: 50 });
-            this.spawnBurst(p.x, p.y, p.z + 10, "#fff2a0", 8);
-          } else if (!this.calm && (this.t & 7) === 0) {
-            // Trailing sparks from the ember in its beak
-            this.particles.push({
-              x: p.x + Math.sin(p.yaw) * 6,
-              y: p.y + Math.cos(p.yaw) * 6,
-              z: p.z + 10,
-              vx: (this.rand() - 0.5) * 0.25,
-              vy: (this.rand() - 0.5) * 0.25,
-              vz: 0.45 + this.rand() * 0.3,
-              size: 2,
-              color: this.rand() < 0.5 ? "#ffb347" : "#fff2a0",
-              life: 20,
-              maxLife: 20,
-              kind: "ember",
-            });
-          }
-        }
-
-        const dx = p.homeX - p.x, dy = p.homeY - p.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist <= 12 || Math.hypot(p.x, p.y) > 280) {
-          this.penguins.splice(i, 1);
-          continue;
-        }
-        const inWater = this.isWater(p.x, p.y);
-        const spd = (p.carryingEmber ? 0.92 : 0.84) * (inWater ? 1.25 : 1);
-        this.movePenguinToward(p, p.homeX, p.homeY, spd);
-        p.waddlePhase += inWater ? 0.18 : 0.28;
-      }
-
-      const wet = this.isWater(p.x, p.y);
-      p.z = wet ? -2.2 : this.surfaceZ(p.x, p.y);
-      if (wet && p.wet === false) this.soundAt("penguin-splash", p);
-      p.wet = wet;
-      // Little flipper-feet pats for penguins waddling close by.
-      if (!wet && p.state !== "cozy" && dHero < 70 && Math.floor(p.waddlePhase / Math.PI) !== Math.floor(waddleBefore / Math.PI)) {
-        this.soundAt("penguin-pat", p);
-      }
-    }
+    return this.penguinSystem.spawn();
   }
 
   private hasClearAttackLine(x: number, y: number): boolean {
@@ -5128,7 +4932,7 @@ export class LittleFireSim {
     let nearest: Enemy | undefined;
     let range = 175;
     for (const foe of this.enemies) {
-      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || foe.lungeTell || foe.slamWindup || foe.caveAttack || foe.swoopPhase === "dive") continue;
+      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.slamWindup || foe.caveAttack || foe.swoopPhase === "dive") continue;
       const distance = Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y);
       if (distance >= range) continue;
       nearest = foe;
@@ -5420,12 +5224,12 @@ export class LittleFireSim {
       if (e.hitFlash > 0) e.hitFlash--;
       if (e.attackCd > 0) e.attackCd--;
       if (e.aggroTimer && e.aggroTimer > 0) e.aggroTimer--;
-      if (e.lungeTimer && e.lungeTimer > 0) e.lungeTimer--;
       if (e.warded && e.warded > 0) e.warded--;
-      if (e.lungeCd && e.lungeCd > 0) e.lungeCd--;
       if (e.chargeTimer && e.chargeTimer > 0) e.chargeTimer--;
       if (e.chargeCd && e.chargeCd > 0) e.chargeCd--;
       if (e.kitedTicks && e.kitedTicks > 0 && (this.t & 3) === 0) e.kitedTicks--;
+      const def = FOES[e.kind], brain = e.brain as never;
+      def.tick?.(brain);
 
       const dHero = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
       const dFire = this.cave ? Infinity : Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
@@ -5469,15 +5273,8 @@ export class LittleFireSim {
         }
         continue;
       }
-      // The stalker crouches, then springs.
-      if (e.lungeTell) {
-        e.yaw = Math.atan2(this.hero.x - e.x, this.hero.y - e.y);
-        if (--e.lungeTell > 0) continue;
-        e.lungeTell = 0;
-        e.lungeTimer = 18;
-        this.soundAt("foe-stalker-pounce", e);
-        this.spawnBurst(e.x, e.y, e.z + 6, e.cave ? "#9ff1ff" : "#7cf5e6", 5);
-      }
+      // A kind's own reaction (the stalker's crouch, then spring).
+      if (def.react?.(e, brain, this.foeCtx)) continue;
 
       // ── Flying Enemy (Dusk Bat): ignores river/rocks, cruises high & swoops down to strike ──
       if (e.flying) {
@@ -5706,19 +5503,13 @@ export class LittleFireSim {
 
       // ── Archetype Target Selection ──
       let targetHero = false;
-      if (e.kind === "brute") {
+      const chosen = def.target?.(e, brain, this.foeCtx, dHero, dFire);
+      if (chosen === "hold") continue;
+      if (chosen !== undefined) {
+        targetHero = chosen;
+      } else if (e.kind === "brute") {
         // Siege tank: focuses the campfire unless the hero blocks right in front of it
         targetHero = dHero < 42;
-      } else if (e.kind === "stalker") {
-        // Hunter wolf: actively stalks the hero from far range & lunges to close the gap
-        targetHero = dHero < 135 || (e.aggroTimer ?? 0) > 0;
-        if (targetHero && dHero >= 42 && dHero <= 95 && (e.lungeCd ?? 0) <= 0 && (e.lungeTimer ?? 0) <= 0) {
-          // A visible crouch first, so the pounce can be read and sidestepped.
-          e.lungeTell = 16;
-          this.soundAt("foe-stalker-tell", e);
-          e.lungeCd = 110;
-          continue;
-        }
       } else if (e.kind === "titan") {
         targetHero = (e.chargeTimer ?? 0) > 0 || (dFire > 55 && (dHero < 125 || (e.aggroTimer ?? 0) > 0));
       } else if (e.kind === "spitter" || e.kind === "shaman") {
@@ -5773,7 +5564,7 @@ export class LittleFireSim {
 
       // Compute effective move speed for lunge / charge / enrage
       let moveSpeed = e.speed;
-      if (e.kind === "stalker" && (e.lungeTimer ?? 0) > 0) moveSpeed *= 1.85;
+      if (def.speedMult) moveSpeed *= def.speedMult(e, brain);
       if (e.kind === "titan") {
         if (e.enraged) moveSpeed *= 1.2;
         if ((e.chargeTimer ?? 0) > 0) moveSpeed *= 1.7;

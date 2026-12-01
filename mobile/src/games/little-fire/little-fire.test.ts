@@ -6,6 +6,7 @@ import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend, PixelSurface } from "@cairn/shared/arcade/pixel/painter";
 import { dropHop, fireLightAtten, LittleFireRenderer, pickWeather, rigSun, sunVisibility } from "@cairn/shared/arcade/little-fire/render";
 import { Autopilot, playNight } from "@cairn/shared/arcade/little-fire/autopilot";
+import type { StalkerBrain } from "@cairn/shared/arcade/little-fire/foes";
 import { buildFirePitMesh, type HeroClass } from "@cairn/shared/arcade/little-fire/models";
 import { bridgeBounds, CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES, type BridgeSpec } from "@cairn/shared/arcade/little-fire/sim";
 
@@ -1346,20 +1347,21 @@ describe("little-fire weather pick (slice 15)", () => {
     const stalker = sim.spawnWaveEnemy("stalker");
     stalker.x = 40;
     stalker.y = 0;
-    stalker.lungeCd = 0;
+    const brain = stalker.brain as StalkerBrain;
+    brain.cooldown = 0;
     sim.step();
-    expect(stalker.lungeTell).toBe(16);
+    expect(brain.crouch).toBe(16);
     expect(sim.soundCues.map(cue => cue.event)).toContain("foe-stalker-tell");
-    expect(stalker.lungeTimer ?? 0).toBe(0);
+    expect(brain.pounce).toBe(0);
     for (let i = 0; i < 15; i++) sim.step();
-    expect(stalker.lungeTell).toBe(1);
-    expect(stalker.lungeTimer ?? 0).toBe(0);
+    expect(brain.crouch).toBe(1);
+    expect(brain.pounce).toBe(0);
     expect(stalker.x).toBe(40);
     expect(stalker.y).toBe(0);
     sim.step();
-    expect(stalker.lungeTell).toBe(0);
+    expect(brain.crouch).toBe(0);
     expect(sim.soundCues.map(cue => cue.event)).toContain("foe-stalker-pounce");
-    expect(stalker.lungeTimer).toBeGreaterThan(0);
+    expect(brain.pounce).toBeGreaterThan(0);
     expect(stalker.x).toBeGreaterThan(40); // moved east toward hero, not west toward fire
 
     // Brute ignores hero 65 units away and marches straight toward campfire

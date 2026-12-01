@@ -1,5 +1,6 @@
 import { buildRig, HUMANOID_PARTS, HUMANOID_SLOTS, QUAD_PARTS, type HumanoidSlots, type PartSpec, type RigKit } from "../pixel/rig";
 import type { ArmorId, WeaponId } from "./equipment";
+import { FOES, foeTable } from "./foes";
 import { foeGlow, foeModel, heroModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
 const BAT_PARTS: PartSpec[] = [
@@ -25,9 +26,7 @@ const HERO_SLOTS: Partial<HumanoidSlots> = HUMANOID_SLOTS;
 export interface FoeRig { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean }
 
 /** Rig scale per kind: the small foes sit a little larger than their voxel size so they read at night. */
-export const FOE_RIG_SCALE: Record<FoeKind, number> = {
-  titan: 1.85, brute: 1.6, stalker: 1.45, bat: 1.5, imp: 1.4, spitter: 1.4, crawler: 1.4, shaman: 1.4,
-};
+export const FOE_RIG_SCALE: Record<FoeKind, number> = foeTable((_t, look) => look.rigScale);
 
 /** Rig geometry and caches shared by the game renderer and previews. */
 export class CharacterRigs {
@@ -62,7 +61,11 @@ export class CharacterRigs {
     if (!r) {
       const sc = FOE_RIG_SCALE[kind];
       const model = foeModel(kind, cave), glow = foeGlow(kind, cave);
-      if (kind === "bat") {
+      const spec = FOES[kind].rig;
+      if (spec) {
+        const kit = buildRig(model, spec.parts, spec.classify, sc, true, false, glow);
+        r = { kit, slots: HERO_SLOTS, quad: spec.gait === "quad", winged: spec.gait === "winged" };
+      } else if (kind === "bat") {
         // Winged flying Dusk Bat: body + left/right flapping wings hinged at shoulders.
         const kit = buildRig(model, BAT_PARTS, (x) => {
           if (x <= 4) return 1;
@@ -70,15 +73,6 @@ export class CharacterRigs {
           return 0;
         }, sc, true, false, glow);
         r = { kit, slots: HERO_SLOTS, quad: false, winged: true };
-      } else if (kind === "stalker") {
-        // Four-legged wolf (slice 25): legs by quarter, muzzle and ears the head, the tail behind.
-        const kit = buildRig(model, QUAD_PARTS, (x, y, z) => {
-          if (z < 4) return y < 8 ? (x < 4 ? 1 : 2) : x < 4 ? 3 : 4;
-          if ((y <= 3 && z >= 5) || z >= 9) return 5;
-          if (y >= 13) return 6;
-          return 0;
-        }, sc, true, false, glow);
-        r = { kit, slots: HERO_SLOTS, quad: true, winged: false };
       } else if (kind === "crawler") {
         // Splayed legs by quarter, the head forward, the stinger tail behind.
         const kit = buildRig(model, QUAD_PARTS, (x, y, z) => {

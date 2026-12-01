@@ -306,13 +306,13 @@ function start(boot: ArcadeBootPayload): void {
         e.preventDefault();
         for (const t of Array.from(e.changedTouches)) {
           const [x, y] = toGame(t);
-          if (sim instanceof LittleFireSim && sim.pressActionButton(x, y)) continue;
+          if (sim.pressActionButton?.(x, y)) continue;
           if (dragId !== null) continue;
           dragId = t.identifier;
           lastX = x;
           lastY = y;
           sim.down(x, y);
-          if (!(sim instanceof LittleFireSim)) break;
+          if (!sim.multiTouch) break;
         }
       },
       { passive: false },
@@ -402,16 +402,16 @@ function start(boot: ArcadeBootPayload): void {
     if (steps === 3) acc = 0;
 
     if (sim.events.length) {
-      const isShot = sim instanceof LittleFireSim && sim.events.some(reflectedWeapon);
+      const isShot = !!sim.acousticDebug && sim.events.some(reflectedWeapon);
       const reflection = isShot ? sim.weaponReflection : undefined;
       if (isShot && arcadeFx().debug3d === "acoustics") {
-        post({ type: "acoustics", space: sim.cave ? "cave" : "overworld", tick: sim.t, reflection: reflection ?? null });
+        post({ type: "acoustics", ...sim.acousticDebug, reflection: reflection ?? null });
       }
       post({ type: "events", list: sim.events.slice(), reflection: arcadeFx().acoustics ? reflection : undefined });
       sim.events.length = 0;
     }
 
-    if (sim instanceof LittleFireSim && sim.soundCues.length) {
+    if (sim.soundCues?.length) {
       if (!paused && !document.hidden) post({ type: "soundCues", list: sim.soundCues });
       sim.soundCues.length = 0;
     }
@@ -430,7 +430,7 @@ function start(boot: ArcadeBootPayload): void {
     if (!contextLost && !document.hidden && (!paused || dirtyResize)) {
       const t0 = performance.now();
       renderer.draw(paused ? 0 : acc / STEP_MS);
-      if (sim instanceof LittleFireSim && sim.impactEcho) {
+      if (sim.impactEcho) {
         const echo = sim.impactEcho;
         sim.impactEcho = undefined;
         const fx = arcadeFx();

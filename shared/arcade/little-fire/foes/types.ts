@@ -1,0 +1,112 @@
+/**
+ * One definition per foe kind: its tuning, its rig and look, and the hooks
+ * that give it behaviour. The shared foe loop in `sim.ts` (steering, separation,
+ * wound-up strikes, fire attacks) calls the hooks at fixed points each tick, and
+ * the renderer calls the visual hooks. A kind with no hook for a point gets the
+ * shared behaviour there.
+ *
+ * Per-kind state lives in the foe's `brain`, created by `brain()` at spawn and
+ * passed back to every hook, so `Enemy` doesn't collect every kind's fields.
+ *
+ * Determinism: hooks run in the same tick order the inline code did. A hook
+ * must not draw from the sim's RNG unless the code it replaces did, at the same
+ * point, or every seeded world changes.
+ */
+import type { PartSpec, RigPose, ShatterStyle } from "../../pixel/rig";
+import type { LittleFireCue } from "../../pixel/sound";
+import type { FoeKind } from "../models";
+import type { Enemy } from "../sim";
+
+export type FoeCue = LittleFireCue["event"];
+
+/** The numbers a kind is balanced by. */
+export interface FoeTuning {
+  /** Max HP at a night's threat level: `hp[0] + threat × hp[1]`. */
+  hp: readonly [base: number, perThreat: number];
+  /** Base move speed (late nights add a little on top). */
+  speed: number;
+  /** Base damage per blow (scaled by night). */
+  damage: number;
+  /** Ticks of visible wind-up before a melee strike (0 strikes at once). */
+  windup: number;
+  /** How far a wound-up strike still reaches when it lands. */
+  reach: number;
+  /** Knockback ∝ 1/√mass. */
+  mass: number;
+  /** Score for a kill. */
+  score: number;
+  deathCue: FoeCue;
+}
+
+/** How the kind reads on screen. */
+export interface FoeLook {
+  /** Rig scale: small foes sit a little larger than their voxel size so they read at night. */
+  rigScale: number;
+  /** How far it flattens when struck (lighter kinds give more). */
+  hitSquash: number;
+  /** How its rig breaks apart on death. */
+  deathStyle: ShatterStyle;
+}
+
+/** How a kind's voxel model splits into rig parts. */
+export interface FoeRigSpec {
+  parts: PartSpec[];
+  /** Unpadded voxel coordinates → part index, or −1 to drop the voxel. */
+  classify(x: number, y: number, z: number): number;
+  gait: "humanoid" | "quad" | "hover" | "winged";
+}
+
+/** The slice of the sim a behaviour may use. Kept narrow on purpose. */
+export interface FoeCtx {
+  readonly hero: { readonly x: number; readonly y: number };
+  soundAt(event: FoeCue, at: { x: number; y: number; z?: number }): void;
+  burst(x: number, y: number, z: number, color: string, count: number): void;
+}
+
+/** Ground marks the renderer offers a tell. */
+export interface FoeTellPaint {
+  /** A flat quad from a to b, `p` the half-width offset (perpendicular). */
+  lane(ax: number, ay: number, bx: number, by: number, px: number, py: number, r: number, g: number, b: number): void;
+  ring(x: number, y: number, rIn: number, rOut: number, r: number, g: number, b: number, segs?: number): void;
+}
+
+export interface FoeArchetype<B = undefined> {
+  kind: FoeKind;
+  tuning: FoeTuning;
+  look: FoeLook;
+  /** Rig split; kinds without one still use the branches in `character-rigs.ts`. */
+  rig?: FoeRigSpec;
+
+  // ── Sim hooks, in tick order ──
+  /** New per-foe state, made at spawn. */
+  brain?: () => B;
+  /** Count the brain's timers down. Runs first every tick. */
+  tick?: (b: B) => void;
+  /** After a pending wound-up strike, before flying/boss logic: true holds the foe still this tick. */
+  react?: (e: Enemy, b: B, ctx: FoeCtx) => boolean;
+  /** Chase the hero (true) or the fire (false). "hold" ends the tick (a tell just began). */
+  target?: (e: Enemy, b: B, ctx: FoeCtx, dHero: number, dFire: number) => boolean | "hold";
+  /** Multiplier on move speed this tick. */
+  speedMult?: (e: Enemy, b: B) => number;
+  /** Mid-tell: ambient calls skip it and the renderer marks it. */
+  telling?: (b: B) => boolean;
+
+  // ── Render hooks ──
+  /** Stride animation rate, when it differs from the default. */
+  strideRate?: (b: B) => number | undefined;
+  /** Adjust the base gait pose. Runs before the shared strike wind-up is layered on. */
+  pose?: (e: Enemy, b: B, pose: RigPose, calm: boolean) => void;
+  /** Mark the ground for a tell (drawn with the other strike rings). */
+  drawTell?: (e: Enemy, b: B, hero: { x: number; y: number }, paint: FoeTellPaint) => void;
+}
+
+/**
+ * A registry entry with its brain type erased. Hooks take `never`, so callers
+ * pass `e.brain as never`; each kind's own file stays fully typed.
+ */
+export type AnyFoeArchetype = Omit<FoeArchetype<never>, "brain"> & { brain?: () => unknown };
+
+/** Type a kind's definition, keeping its brain type for its own hooks. */
+export function defineFoe<B = undefined>(def: FoeArchetype<B>): FoeArchetype<B> {
+  return def;
+}
