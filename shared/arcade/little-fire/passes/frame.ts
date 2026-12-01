@@ -57,4 +57,17 @@ export interface FrameCtx {
   readonly torchBorn: Renderer["torchBorn"];
   readonly torchAt: Renderer["torchAt"];
   crumbles: Renderer["crumbles"];
+  readonly wake: Renderer["wake"];
+  readonly bendOut: Renderer["bendOut"];
+  scatterWorld: Renderer["scatterWorld"];
+  scatterCache: Renderer["scatterCache"];
+  readonly ground: Renderer["ground"];
+  readonly cozyBlend: Renderer["cozyBlend"];
+  gpuGrassKey: Renderer["gpuGrassKey"];
+  readonly gpuGrassBuf: Renderer["gpuGrassBuf"];
+  gpuGrassCount: Renderer["gpuGrassCount"];
+  gpuGrassVer: Renderer["gpuGrassVer"];
+  readonly liveDrop: Renderer["liveDrop"];
+  readonly dropBorn: Renderer["dropBorn"];
+  readonly treeMesh: Renderer["treeMesh"];
 }

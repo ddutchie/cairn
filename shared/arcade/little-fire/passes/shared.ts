@@ -15,3 +15,13 @@ export interface LiveFoe { kind: FoeKind; cave: boolean; x: number; y: number; z
 export function treeWind(weather: WeatherKind): number {
   return weather === "squall" ? -3.2 : weather === "breeze" ? -2 : weather === "snow" ? -1.4 : -0.7;
 }
+
+/** Set dressing is small: drawn only nearer than the trees (square test). */
+export const DECOR_RADIUS = 225;
+
+/** Loot pop: height above the rest bob `age` ticks after a drop appears (three shrinking hops, then 0). */
+export function dropHop(age: number): number {
+  if (age < 0 || age >= 42) return 0;
+  const hop = Math.floor(age / 14), u = (age % 14) / 14;
+  return 14 * Math.pow(0.4, hop) * 4 * u * (1 - u);
+}
