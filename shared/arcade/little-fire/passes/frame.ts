@@ -41,4 +41,8 @@ export interface FrameCtx {
   heroMove: Renderer["heroMove"];
   readonly toScreen2D: Renderer["toScreen2D"];
   readonly px: Painter["px"];
+  readonly pitBaseZ: Renderer["pitBaseZ"];
+  readonly pitLit: Renderer["pitLit"];
+  readonly logMesh: Renderer["logMesh"];
+  readonly heightAt: Renderer["heightAt"];
 }

@@ -67,6 +67,9 @@ import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, S
 import { drawFoes, foePose, foeSquash } from "./passes/foes";
 import { LiveFoe, DEATH_STYLE } from "./passes/shared";
 import { drawHero, knockdownPose, drawKnockdownStars } from "./passes/hero";
+import { drawNpcs, drawRimNomad, drawEdgeEvent } from "./passes/npcs";
+import { treeWind } from "./passes/shared";
+export { treeWind } from "./passes/shared";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -95,11 +98,6 @@ function buildTorchMesh(): Mesh3D {
   const mesh = lp.build();
   mesh.lod = undefined;
   return mesh;
-}
-
-/** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
-export function treeWind(weather: WeatherKind): number {
-  return weather === "squall" ? -3.2 : weather === "breeze" ? -2 : weather === "snow" ? -1.4 : -0.7;
 }
 
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
@@ -1434,6 +1432,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const r = this;
     return {
+      pitBaseZ: (...a) => r.pitBaseZ(...a),
+      get pitLit() { return r.pitLit; },
+      get logMesh() { return r.logMesh; },
+      heightAt: (...a) => r.heightAt(...a),
       get lastWalk() { return r.lastWalk; },
       set lastWalk(v) { r.lastWalk = v; },
       get heroMove() { return r.heroMove; },
@@ -1568,9 +1570,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // 2. Main Camp Tent & Mastery Banners (gated on tent pos) + Campfire Pit (+ Orbiting Ember Wisps if unlocked)
     this.drawTent(cam);
     this.drawFirePit(cam);
-    this.drawNpcs(cam);
-    this.drawRimNomad(cam);
-    this.drawEdgeEvent(cam);
+    drawNpcs(this.passFrame);
+    drawRimNomad(this.passFrame);
+    drawEdgeEvent(this.passFrame);
     this.drawTorches(cam);
     // 3. Low-Poly Landmarks, Cavern Arches, Crystals, Amber Crags, Ruin Pillars, Boulders & Flowers
     prof?.end("camp");
@@ -1705,109 +1707,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           fb.setLights(rig);
         }
       }
-    }
-  }
-
-  /** Scattered Wanderer NPCs & Their Own Little Fires */
-  private drawNpcs(cam: Cam3D): void {
-    const s = this.sim;
-    const fb = this.fb;
-    const { cx, cy, propR2 } = this.passFrame;
-    const wind = s.calm ? 0 : treeWind(s.weather);
-    for (const n of s.npcs) {
-      if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;
-      // NPC's little fire pit (scaled down 0.78× so it reads as a cozy traveler's fire)
-      const npz = Math.max(n.fireZ, this.pitBaseZ(n.fireX, n.fireY));
-      fb.drawMesh(cam, this.pitLit, n.fireX, n.fireY, npz, 0.5, 0.78, 1);
-      // Its flame is a screen-space billboard (drawn after the blit).
-
-      // Log seat + stack of firewood beside the NPC's fire scaled by remaining stackFuel
-      fb.drawMesh(cam, this.logMesh, n.fireX - (n.x - n.fireX) * 0.6, n.fireY + 12, n.fireZ + 1, 0.8, 1.35, 1);
-      if (n.level > 0) {
-        const logs = Math.max(1, Math.ceil((n.stackFuel / Math.max(1, n.stackMax)) * 4));
-        const sx = n.fireX + (n.fireX - n.x) * 0.55, sy = n.fireY - 8, sz = this.heightAt(sx, sy);
-        for (let k = 0; k < logs; k++) {
-          const row = k >> 1, col = k & 1;
-          const ox = sx + (col - 0.5) * 3.4, oy = sy + row * 0.4, oz = sz + row * 2.2;
-          fb.drawBox(cam, ox - 2.4, oy - 1.3, oz, ox + 2.4, oy + 1.3, oz + 2.0, n.stackFuel < 32 ? 124 : 158, 96, 62, true);
-        }
-      }
-
-      // The Wanderer NPC (facing their fire or the hero), jointed with greeting wave nearby.
-      const npcKit = this.characterRigs.getNpcRig(n.id, n.accent);
-      const nearHero = (n.x - s.hero.x) ** 2 + (n.y - s.hero.y) ** 2 < 95 * 95;
-      const npcPose = humanoidPose(npcKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + n.x, 0, -1, 0);
-      if (nearHero && !s.calm) {
-        npcPose.parts[4].pitch = -1.15 + Math.sin(s.t * 0.16 + n.x) * 0.35;
-        npcPose.parts[4].roll = -0.35;
-        npcPose.parts[3].yaw = Math.sin(s.t * 0.09 + n.x) * 0.22;
-      } else {
-        npcPose.parts[0].pitch = Math.sin(s.t * 0.05 + n.x) * 0.04;
-      }
-      drawRig(fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
-
-      // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
-      const bx = n.fireX - 20, by = n.fireY + 10; // back-left of the fire, clear of the name label
-      if (!s.calm) {
-        const sw = treeWind(s.weather) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + n.fireX * 0.07));
-        fb.swayX = sw;
-        fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + n.fireY * 0.05);
-      }
-      fb.drawMesh(cam, bannerMesh(n.accent), bx, by, this.heightAt(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.15, 1);
-      fb.swayX = fb.swayY = 0;
-    }
-  }
-
-  /** Bram the Rim Peddler (outer woods, zero firewood-stack upkeep) */
-  private drawRimNomad(cam: Cam3D): void {
-    const s = this.sim;
-    const fb = this.fb;
-    const { cx, cy, propR2 } = this.passFrame;
-    if (s.rimNomad && (s.rimNomad.fireX - cx) ** 2 + (s.rimNomad.fireY - cy) ** 2 <= propR2) {
-      const nm = s.rimNomad;
-      const npz = Math.max(nm.fireZ, this.pitBaseZ(nm.fireX, nm.fireY));
-      fb.drawMesh(cam, this.pitLit, nm.fireX, nm.fireY, npz, 0.3, 0.72, 1);
-      fb.drawMesh(cam, this.logMesh, nm.fireX - (nm.x - nm.fireX) * 0.6, nm.fireY + 12, nm.fireZ + 1, 0.8, 1.3, 1);
-      const rigKit = this.characterRigs.getNpcRig("peddler", nm.accent);
-      const nearHero = (nm.x - s.hero.x) ** 2 + (nm.y - s.hero.y) ** 2 < 95 * 95;
-      const pose = humanoidPose(rigKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + nm.x, 0, -1, 0);
-      if (nearHero && !s.calm) {
-        pose.parts[4].pitch = -1.15 + Math.sin(s.t * 0.16 + nm.x) * 0.35;
-        pose.parts[4].roll = -0.35;
-        pose.parts[3].yaw = Math.sin(s.t * 0.09 + nm.x) * 0.22;
-      } else {
-        pose.parts[0].pitch = Math.sin(s.t * 0.05 + nm.x) * 0.04;
-      }
-      drawRig(fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
-      const bx = nm.fireX - 20, by = nm.fireY + 10;
-      if (!s.calm) {
-        const sw = treeWind(s.weather) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));
-        fb.swayX = sw;
-        fb.swayY = sw * 0.5 * Math.sin(s.t * 0.19 + nm.fireY * 0.05);
-      }
-      fb.drawMesh(cam, bannerMesh(nm.accent), bx, by, this.heightAt(bx, by), Math.atan2(-(cam.ex - bx), cam.ey - by) + 0.45, 1.18, 1);
-      fb.swayX = fb.swayY = 0;
-    }
-  }
-
-  /** Daytime map-edge anomaly (Meteor / Waystone / Heartwood / Lantern) */
-  private drawEdgeEvent(cam: Cam3D): void {
-    const s = this.sim;
-    const fb = this.fb;
-    const { cx, cy, propR2 } = this.passFrame;
-    if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 <= propR2) {
-      const ev = s.edgeEvent;
-      const [er, eg, eb] = rgb(ev.accent);
-      const bob = s.calm ? 0 : Math.sin(s.t * 0.08) * 1.8;
-      fb.drawBox(cam, ev.x - 8, ev.y - 8, ev.z, ev.x + 8, ev.y + 8, ev.z + 3, 74, 78, 92, true);
-      fb.drawBox(cam, ev.x - 5, ev.y - 5, ev.z + 3, ev.x + 5, ev.y + 5, ev.z + 6, 94, 98, 114, true);
-      const rig = fb.lights;
-      fb.setLights(null);
-      fb.glowPaint = 210;
-      fb.drawBox(cam, ev.x - 3.6, ev.y - 3.6, ev.z + 9 + bob, ev.x + 3.6, ev.y + 3.6, ev.z + 18 + bob, er, eg, eb, true);
-      fb.drawBox(cam, ev.x - 1.8, ev.y - 1.8, ev.z + 11 + bob, ev.x + 1.8, ev.y + 1.8, ev.z + 16 + bob, 255, 248, 220, true);
-      fb.glowPaint = 0;
-      fb.setLights(rig);
     }
   }
 
