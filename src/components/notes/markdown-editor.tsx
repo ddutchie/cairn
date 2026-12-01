@@ -22,6 +22,7 @@ import { tags as t } from "@lezer/highlight";
 import { defaultKeymap, indentWithTab, history, historyKeymap } from "@codemirror/commands";
 import { selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
 import { noteFindExtension } from "./note-find-extension";
+import { renumberOnListDelete } from "./list-renumber";
 import { livePreview } from "@/lib/livePreview";
 import { noteFilesClient } from "@/lib/ipc/notes";
 import { hasElectron } from "@/lib/ipc/client";
@@ -363,6 +364,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
             codeLanguages: languages,
           }),
           syntaxHighlighting(markdownHighlightStyle),
+          renumberOnListDelete,
           noteFindExtension,
           buildTheme(),
           cmPlaceholder(placeholder),

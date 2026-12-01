@@ -420,7 +420,6 @@ export function buildIpcMock(opts?: { needsWorkspaceSetup?: boolean }): string {
     onMigrationProgress:   makeListener("app.migrationProgress"),
     onQuickCapture:        makeListener("app.quickCapture"),
     onSpellcheckContext:   makeListener("spellcheck.context"),
-    spellcheckReplace:     noop,
     spellcheckAddWord:     noop,
     platform:              "darwin",
 

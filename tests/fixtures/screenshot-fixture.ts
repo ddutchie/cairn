@@ -1238,7 +1238,7 @@ export function buildScreenshotMock(opts?: {
     onMigrationProgress: makeListener("app.migrationProgress"),
     onQuickCapture: makeListener("app.quickCapture"),
     onSpellcheckContext: makeListener("spellcheck.context"),
-    spellcheckReplace: noop, spellcheckAddWord: noop,
+    spellcheckAddWord: noop,
     platform: "darwin",
     updater: { onUpdateAvailable: makeListener("updater.onUpdateAvailable"), onUpdateDownloaded: makeListener("updater.onUpdateDownloaded"), install: noop },
     onDbChanged: makeListener("onDbChanged"), onMcpUnreadCount: makeListener("onMcpUnreadCount"), markMcpNotificationsRead: noop,

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dropdown";
 import { findTerminalFor } from "@/lib/terminal-registry";
 import { appClient } from "@/lib/ipc/app";
+import { replaceMisspelledWord } from "@/lib/spelling";
 
 interface SpellInfo {
   word: string;
@@ -185,9 +186,13 @@ export function AppContextMenu() {
     }
   }, []);
 
-  const replaceWord = useCallback((m: MenuState, word: string) => {
-    m.host?.focus({ preventScroll: true });
-    void appClient.spellcheckReplace(word).catch(() => {});
+  // Runs once the menu has closed: while open, its focus trap pulls focus back
+  // out of the field.
+  const afterClose = useRef<(() => void) | null>(null);
+
+  const replaceWord = useCallback((m: MenuState, word: string, suggestion: string) => {
+    const { host, x, y } = m;
+    if (host) afterClose.current = () => replaceMisspelledWord({ host, x, y }, word, suggestion);
   }, []);
 
   const pasteTerminal = useCallback(async (term: Terminal) => {
@@ -229,13 +234,17 @@ export function AppContextMenu() {
         sideOffset={0}
         className="min-w-[170px]"
         // Keep focus in the field we're about to edit instead of returning it to the anchor.
-        onCloseAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          afterClose.current?.();
+          afterClose.current = null;
+        }}
       >
         {editable && spell && (
           <>
             {spell.suggestions.length > 0 ? (
               spell.suggestions.map((word) => (
-                <DropdownMenuItem key={word} onSelect={() => replaceWord(menu, word)} className="font-medium text-[var(--text-primary)]">
+                <DropdownMenuItem key={word} onSelect={() => replaceWord(menu, spell.word, word)} className="font-medium text-[var(--text-primary)]">
                   {word}
                 </DropdownMenuItem>
               ))

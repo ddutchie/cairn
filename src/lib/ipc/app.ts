@@ -56,7 +56,6 @@ export const appClient = {
   /** Right-click suggestions. */
   onSpellcheckContext: (cb: (e: SpellcheckContext) => void): (() => void) =>
     window.electron?.onSpellcheckContext?.(cb) ?? (() => {}),
-  spellcheckReplace: (word: string) => app((e) => e.spellcheckReplace(word)),
   spellcheckAddWord: (word: string) => app((e) => e.spellcheckAddWord(word)),
 
   checkMigrations: () => app((e) => e.checkMigrations()),
