@@ -1,0 +1,102 @@
+/**
+ * Trees and the wood they give: chopping and felling, logs scattering, being
+ * picked up or rotting away, and trees growing back. The trees and drops stay
+ * on the sim (the renderer draws them and a cave expedition swaps them out).
+ */
+import type { TreeNode, WoodDrop } from "../sim";
+import { MAX_WOOD_DROPS, TREE_RESPAWN_FRAMES, WOOD_DROP_TTL } from "../tuning";
+import type { SimCtx } from "./ctx";
+
+export type WoodlandCtx = Pick<SimCtx,
+  | "addScore" | "drops" | "events" | "hero" | "heroChopDamage" | "heroClass" | "nextId" | "burst"
+  | "pops" | "rand" | "surfaceZ" | "trees" | "treesChopped">;
+
+export class WoodlandSystem {
+  constructor(private readonly ctx: WoodlandCtx) {}
+
+  pushDrop(d: WoodDrop): void {
+    if (this.ctx.drops.length >= MAX_WOOD_DROPS) this.ctx.drops.shift();
+    this.ctx.drops.push(d);
+  }
+
+  chopTree(tr: TreeNode): void {
+    const dmg = this.ctx.heroChopDamage;
+    tr.hp -= dmg;
+    tr.shake = 10;
+    this.ctx.hero.yaw = Math.atan2(tr.x - this.ctx.hero.x, tr.y - this.ctx.hero.y);
+    this.ctx.events.push("chop");
+
+    const chipCol = this.ctx.heroClass === "magic" ? "#2ee6c8" : "#d9b078";
+    this.ctx.burst(tr.x, tr.y, tr.z + 10, chipCol, 7);
+
+    if (tr.hp <= 0) {
+      tr.hp = 0;
+      tr.respawnTimer = TREE_RESPAWN_FRAMES;
+      this.ctx.treesChopped++;
+      this.ctx.addScore(25 + tr.ring * 15);
+      this.ctx.events.push("fell");
+      this.ctx.pops.push({
+        text: `+${tr.wood} WOOD`,
+        color: "#d9b078",
+        x: tr.x,
+        y: tr.y,
+        z: tr.z + 22,
+        life: 55,
+      });
+      for (let i = 0; i < tr.wood; i++) {
+        const a = (i / tr.wood) * Math.PI * 2 + this.ctx.rand() * 0.8;
+        this.pushDrop({
+          id: this.ctx.nextId(),
+          x: tr.x + Math.cos(a) * 6,
+          y: tr.y + Math.sin(a) * 6,
+          z: tr.z + 4,
+          vx: Math.cos(a) * (1.1 + this.ctx.rand() * 0.8),
+          vy: Math.sin(a) * (1.1 + this.ctx.rand() * 0.8),
+          bob: this.ctx.rand() * Math.PI * 2,
+          ttl: WOOD_DROP_TTL,
+        });
+      }
+    }
+  }
+
+  stepTreesAndDrops(): void {
+    for (const tr of this.ctx.trees) {
+      if (tr.shake > 0) tr.shake--;
+      if (tr.respawnTimer > 0) {
+        tr.respawnTimer--;
+        if (tr.respawnTimer === 0) {
+          tr.hp = tr.maxHp;
+          this.ctx.burst(tr.x, tr.y, tr.z + 12, "#7cc46a", 6);
+        }
+      }
+    }
+
+    for (let i = this.ctx.drops.length - 1; i >= 0; i--) {
+      const d = this.ctx.drops[i];
+      if (d.ttl !== undefined && --d.ttl <= 0) {
+        this.ctx.drops.splice(i, 1);
+        continue;
+      }
+      d.x += d.vx;
+      d.y += d.vy;
+      d.vx *= 0.84;
+      d.vy *= 0.84;
+      d.z = this.ctx.surfaceZ(d.x, d.y);
+      d.bob += 0.1;
+
+      const dist = Math.hypot(this.ctx.hero.x - d.x, this.ctx.hero.y - d.y);
+      if (this.ctx.hero.wood < this.ctx.hero.maxWood) {
+        if (dist < 36) {
+          d.x += ((this.ctx.hero.x - d.x) / (dist || 1)) * 2.6;
+          d.y += ((this.ctx.hero.y - d.y) / (dist || 1)) * 2.6;
+        }
+        if (dist < 15) {
+          this.ctx.hero.wood++;
+          this.ctx.addScore(10);
+          this.ctx.events.push("wood-pickup");
+          this.ctx.drops.splice(i, 1);
+        }
+      }
+    }
+  }
+}

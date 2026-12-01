@@ -1,0 +1,89 @@
+/**
+ * The hero: walk and swing poses, the forged weapon's swing, and the knockdown
+ * pose and its stars (the cave and overlay passes share those).
+ */
+import { clamp } from "../../pixel/kinds";
+import type { Cam3D } from "../../pixel/raster3d";
+import { drawRig, HUMANOID_SLOTS, humanoidPose, type RigPose, type RigKit, posePart } from "../../pixel/rig";
+import type { FrameCtx } from "./frame";
+
+export type HeroFrame = Pick<FrameCtx,
+  | "aoAt" | "cam" | "fb" | "heroMove" | "lastWalk" | "px" | "rigs" | "sim" | "sunExposure" | "toScreen2D">;
+
+/** Hero Character (including flat-on-back knockdown pose from Titan ground slam) */
+export function drawHero(f: HeroFrame): void {
+  const { cam } = f;
+  const s = f.sim;
+  const fb = f.fb;
+  {
+    const h = s.hero;
+    // Moving while the walk phase advances; eased so stops settle.
+    // Hold the stride through hitstop rather than easing to a stand.
+    if (s.hitstop <= 0) {
+      const moving = Math.abs(h.walkPhase - f.lastWalk) > 1e-4 ? 1 : 0;
+      f.lastWalk = h.walkPhase;
+      f.heroMove += (moving - f.heroMove) * 0.25;
+    }
+    const bob = 0;
+    const tint = h.hurtTimer > 0 && (s.t & 2) ? 2.2 : 1.1 * f.aoAt(h.x, h.y);
+    const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
+    const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
+    const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
+    const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
+    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, h.walkPhase, s.calm ? 0 : f.heroMove,
+      h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
+    if (forgedSwing) {
+      const release = h.swingTimer / 12;
+      const armR = pose.parts[HUMANOID_SLOTS.armR];
+      const armL = pose.parts[HUMANOID_SLOTS.armL];
+      const torso = pose.parts[HUMANOID_SLOTS.torso];
+      if (s.heroClass === "range") {
+        armR.pitch -= 0.55 * release;
+        armR.yaw -= 0.62 * release;
+        armL.pitch -= 1.1 * release;
+        torso.yaw -= 0.36 * release;
+      } else if (s.heroClass === "magic") {
+        armR.pitch -= 1.3 * release;
+        armR.roll += 0.22 * release;
+        armL.pitch -= 0.6 * release;
+        torso.pitch += 0.22 * release;
+      } else {
+        armR.pitch -= 0.72 * release;
+        armR.yaw += (1.5 - 2.65 * release) * release;
+        armR.roll += 0.8 * release;
+        torso.yaw += (1.35 - 2.3 * release) * release;
+      }
+    }
+    const downK = knockdownPose(f, kit, pose);
+    const heroPitch = -Math.PI * 0.48 * downK;
+    const heroZOff = -6.5 * downK;
+    drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, f.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
+  }
+}
+
+export function knockdownPose(f: HeroFrame, kit: RigKit, pose: RigPose): number {
+  const remaining = f.sim.hero.knockdownTimer;
+  if (remaining <= 0) return 0;
+  const down = Math.min(clamp((45 - remaining) / 8, 0, 1), clamp(remaining / 18, 0, 1));
+  posePart(kit, pose, "legL")!.pitch = -0.35 * down;
+  posePart(kit, pose, "legR")!.pitch = -0.2 * down;
+  posePart(kit, pose, "armL")!.pitch = -0.6 * down;
+  posePart(kit, pose, "armR")!.pitch = -0.5 * down;
+  pose.lift = 0;
+  return down;
+}
+
+export function drawKnockdownStars(f: HeroFrame, cam: Cam3D): void {
+  const s = f.sim;
+  if (s.hero.knockdownTimer > 0) {
+    const sp = f.toScreen2D(cam, s.hero.x, s.hero.y, s.hero.z + 12);
+    if (sp) {
+      for (let i = 0; i < 3; i++) {
+        const a = s.t * 0.24 + (i * Math.PI * 2) / 3;
+        const sx = sp.x + Math.cos(a) * 7;
+        const sy = sp.y + Math.sin(a) * 3 - 4;
+        f.px(sx, sy, i % 2 ? "#fff2a0" : "#ffb347", 2);
+      }
+    }
+  }
+}

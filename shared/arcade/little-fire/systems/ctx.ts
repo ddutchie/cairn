@@ -1,0 +1,156 @@
+/**
+ * What a Little Fire system may read and do on the sim. `LittleFireSim` builds
+ * one `SimCtx` and hands it to every system it owns (see `penguins.ts`).
+ *
+ * Each system names the slice it uses with `Pick<SimCtx, ...>`, so its
+ * dependencies are listed in one place and a test can pass a small fake.
+ * Grow this interface when a system needs something new; don't hand a system
+ * the whole sim.
+ *
+ * State members are live getters (the sim replaces arrays and objects on a
+ * new run), and services are bound to the sim. Call `rand()` exactly where
+ * the inline code did, or every seeded world changes.
+ */
+import type { LittleFireSim } from "../sim";
+
+export interface SimCtx {
+  // Members take their types from the sim, so a signature can't drift.
+  readonly hero: LittleFireSim["hero"];
+  readonly fire: LittleFireSim["fire"];
+  readonly tent: LittleFireSim["tent"];
+  enemies: LittleFireSim["enemies"];
+  readonly npcs: LittleFireSim["npcs"];
+  rimNomad: LittleFireSim["rimNomad"];
+  phase: LittleFireSim["phase"];
+  weather: LittleFireSim["weather"];
+  snowCover: LittleFireSim["snowCover"];
+  readonly calm: LittleFireSim["calm"];
+  readonly t: LittleFireSim["t"];
+  readonly events: LittleFireSim["events"];
+  readonly pops: LittleFireSim["pops"];
+  readonly particles: LittleFireSim["particles"];
+
+  /** Gameplay RNG (seeded). */
+  readonly rand: () => number;
+  /** Sound-only RNG: never affects play, so it can be drawn freely. */
+  readonly soundRand: () => number;
+  readonly nextId: () => number;
+  readonly soundAt: LittleFireSim["soundSystem"]["soundAt"];
+  readonly burst: LittleFireSim["particleSystem"]["spawnBurst"];
+  readonly addScore: LittleFireSim["addScore"];
+  readonly isWater: LittleFireSim["isWater"];
+  readonly isEnemyBlocked: LittleFireSim["isEnemyBlocked"];
+  readonly surfaceZ: LittleFireSim["surfaceZ"];
+  readonly riverCenterY: LittleFireSim["riverCenterY"];
+  readonly heroClass: LittleFireSim["heroClass"];
+  readonly scorches: LittleFireSim["scorches"];
+  shockwaves: LittleFireSim["shockwaves"];
+  readonly drops: LittleFireSim["drops"];
+  readonly heroChopDamage: LittleFireSim["heroChopDamage"];
+  treesChopped: LittleFireSim["treesChopped"];
+  trees: LittleFireSim["trees"];
+  cycleTick: LittleFireSim["cycleTick"];
+  caveAttempted: LittleFireSim["caveMode"]["caveAttempted"];
+  readonly discoverCave: LittleFireSim["discoverCave"];
+  day: LittleFireSim["day"];
+  edgeEvent: LittleFireSim["edgeEvent"];
+  readonly spawnEdgeEvent: LittleFireSim["spawnEdgeEvent"];
+  readonly banner: LittleFireSim["banner"];
+  bossSpawnedTonight: LittleFireSim["bossSpawnedTonight"];
+  waveBudget: LittleFireSim["waveBudget"];
+  spawnTimer: LittleFireSim["spawnTimer"];
+  waveClearedTonight: LittleFireSim["waveClearedTonight"];
+  readonly upgrades: LittleFireSim["upgrades"];
+  readonly endRun: LittleFireSim["endRun"];
+  readonly spawnWaveEnemy: LittleFireSim["spawnWaveEnemy"];
+  readonly spawnBoss: LittleFireSim["spawnBoss"];
+  readonly heroLevel: LittleFireSim["heroLevel"];
+  nightsSurvived: LittleFireSim["nightsSurvived"];
+  caveEntrance: LittleFireSim["caveEntrance"];
+  readonly syncUpgradeStats: LittleFireSim["syncUpgradeStats"];
+  selectedItem: LittleFireSim["selectedItem"];
+  readonly caveReward: LittleFireSim["caveReward"];
+  readonly torches: LittleFireSim["torches"];
+  readonly relocateRimNomad: LittleFireSim["relocateRimNomad"];
+  readonly masteredClasses: LittleFireSim["masteredClasses"];
+  readonly armor: LittleFireSim["armor"];
+  readonly state: LittleFireSim["state"];
+  readonly nearbyNpc: LittleFireSim["nearbyNpc"];
+  readonly nearbyRimNomad: LittleFireSim["nearbyRimNomad"];
+  readonly nearbyEdgeEvent: LittleFireSim["nearbyEdgeEvent"];
+  readonly canWalkTo: LittleFireSim["canWalkTo"];
+  shake: LittleFireSim["shake"];
+  readonly hud: LittleFireSim["hud"];
+  readonly W: LittleFireSim["W"];
+  readonly H: LittleFireSim["H"];
+  npcTrade: LittleFireSim["npcTrade"];
+  readonly keys: LittleFireSim["keys"];
+  moveTarget: LittleFireSim["moveTarget"];
+  readonly cancel: LittleFireSim["cancel"];
+  npcUnlock: LittleFireSim["npcUnlock"];
+  cozyMode: LittleFireSim["cozyMode"];
+  campTopUps: LittleFireSim["campTopUps"];
+  tradesMade: LittleFireSim["tradesMade"];
+  readonly unlockForgedWeapon: LittleFireSim["unlockForgedWeapon"];
+  readonly heroAttackDamage: LittleFireSim["heroAttackDamage"];
+  readonly boons: LittleFireSim["boons"];
+  readonly setRimNomadSay: LittleFireSim["rimSystem"]["setRimNomadSay"];
+  readonly projectiles: LittleFireSim["projectiles"];
+  readonly currentZone: LittleFireSim["currentZone"];
+  readonly groundHeight: LittleFireSim["groundHeight"];
+  readonly riverHalfWidth: LittleFireSim["riverHalfWidth"];
+  readonly bridges: LittleFireSim["bridges"];
+  readonly riverSide: LittleFireSim["riverSide"];
+  edgeEventsClaimed: LittleFireSim["edgeEventsClaimed"];
+  readonly rocks: LittleFireSim["rocks"];
+  readonly decorBlockers: LittleFireSim["decorBlockers"];
+  readonly babble: LittleFireSim["wandererSystem"]["babble"];
+  readonly penguins: LittleFireSim["penguins"];
+  cozyPenguinId: LittleFireSim["cozyPenguinId"];
+  showMap: LittleFireSim["showMap"];
+  showSheet: LittleFireSim["showSheet"];
+  dragOrigin: LittleFireSim["dragOrigin"];
+  dragCurrent: LittleFireSim["dragCurrent"];
+  dragMoved: LittleFireSim["dragMoved"];
+  readonly cave: LittleFireSim["cave"];
+  readonly cavePathOpen: LittleFireSim["cavePathOpen"];
+  readonly zoneAt: LittleFireSim["zoneAt"];
+  readonly animT: LittleFireSim["animT"];
+  readonly bridgeDeckAt: LittleFireSim["bridgeDeckAt"];
+  readonly snowDepthAt: LittleFireSim["snowDepthAt"];
+  readonly caveLineIsClear: LittleFireSim["caveMode"]["caveLineIsClear"];
+  readonly caveRoom: LittleFireSim["caveRoom"];
+  readonly breakCavePot: LittleFireSim["caveMode"]["breakCavePot"];
+  readonly damageEnemy: LittleFireSim["damageEnemy"];
+  readonly foeShots: LittleFireSim["foeShots"];
+  readonly strikeFire: LittleFireSim["fireSystem"]["strikeFire"];
+  readonly strikeHero: LittleFireSim["strikeHero"];
+  readonly seed: LittleFireSim["seed"];
+  readonly stepHero: LittleFireSim["stepHero"];
+  readonly stepProjectiles: LittleFireSim["projectileSystem"]["stepProjectiles"];
+  readonly stepEnemies: LittleFireSim["stepEnemies"];
+  readonly stepEnemyCall: LittleFireSim["soundSystem"]["stepEnemyCall"];
+  readonly stepSoundscape: LittleFireSim["soundSystem"]["stepSoundscape"];
+  readonly stepWarnings: LittleFireSim["soundSystem"]["stepWarnings"];
+  readonly stepParticles: LittleFireSim["particleSystem"]["stepParticles"];
+  readonly caveEntrances: LittleFireSim["caveEntrances"];
+  readonly suspendSurface: LittleFireSim["suspendSurface"];
+  readonly damageToHero: LittleFireSim["fireSystem"]["damageToHero"];
+  readonly knockHeroDown: LittleFireSim["knockHeroDown"];
+  readonly addScorch: LittleFireSim["addScorch"];
+  readonly bridgeWaypoint: LittleFireSim["bridgeWaypoint"];
+  readonly caveFoeWaypoint: LittleFireSim["caveMode"]["caveFoeWaypoint"];
+  readonly cleared: LittleFireSim["cleared"];
+  readonly crossesBridgeRail: LittleFireSim["crossesBridgeRail"];
+  readonly damageToFire: LittleFireSim["fireSystem"]["damageToFire"];
+  readonly deaths: LittleFireSim["deaths"];
+  foesSlain: LittleFireSim["foesSlain"];
+  hitstop: LittleFireSim["hitstop"];
+  readonly isCaveEntranceBlocked: LittleFireSim["isCaveEntranceBlocked"];
+  readonly launchFoeShot: LittleFireSim["projectileSystem"]["launchFoeShot"];
+  readonly pushDrop: LittleFireSim["pushDrop"];
+  slowmo: LittleFireSim["slowmo"];
+  readonly stepCaveBoss: LittleFireSim["caveMode"]["stepCaveBoss"];
+  readonly stepFoeShots: LittleFireSim["projectileSystem"]["stepFoeShots"];
+  readonly taskPool: LittleFireSim["taskPool"];
+}

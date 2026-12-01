@@ -29,3 +29,12 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
    - Surviving until dawn banishes remaining foes, restores `+35 HP`, ticks down portable torch lifetimes, and awards `150 × nightsSurvived + fire.fuel` points.
    - **Hero levels and equipment.** Dawn after nights 1, 3, 5, 7 and 9 grants a hero level with extra max HP and attack damage. The first dawn unlocks the Trailcoat and Hearthplate. Torin's first upgrade or a Titan kill unlocks a class weapon with its own attack pattern. Equip items from the Hero sheet. Equipment lasts for the run, including when a Wanderer's temporary craft bonus expires.
    - **Milestones.** Night 5 awards a Hearth Ward that reduces damage from enemies to the fire. Night 10 is the Cinder Trial. Surviving it awards bonus score and opens continued endless play.
+
+## Code layout
+
+- **`sim.ts`** runs the tick (`step`), starts runs, builds the world and handles the hero and input. Everything else is a system in `systems/`, each taking only the slice of `SimCtx` it names (`systems/ctx.ts`). The foe loop is `systems/foes.ts`.
+- **`foes/`** has one file per foe kind; `FoeArchetype` in `foes/types.ts` documents every hook. A new kind is a new file plus an entry in `FOES`.
+- **`world/`** generates the surface from a seed and the projects; `world/terrain.ts` answers height, zone, river and bridge questions.
+- **`render.ts`** sets up the camera, light and frame context; the drawing is in `passes/`, listed in draw order in `passes/index.ts`, with the HUD in `passes/hud/` and the cavern in `passes/cave/`.
+
+Before and after any refactor, run `npm run arcade:fingerprint` (about 15 seconds). It prints four hashes (`hash` for gameplay, `world` for generation, `pixels` and `screens` for drawing); a behaviour-preserving change must leave all four the same. The full history of the split is in `docs/archive/little-fire-extraction.md`.

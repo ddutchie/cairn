@@ -1,3 +1,4 @@
+import { titanBrain } from "./foes";
 import { nearbyCaveScenery } from "./cave-scenery";
 import { describe, expect, it } from "vitest";
 import { caveAttackHits, caveBossFor } from "./cave-boss";
@@ -201,14 +202,14 @@ describe("A Little Fire progression", () => {
     const titan = sim.spawnBoss();
     titan.x = 0;
     titan.y = 110;
-    titan.enraged = true;
-    titan.slamWindup = 1;
+    titanBrain(titan)!.enraged = true;
+    titanBrain(titan)!.slamWindup = 1;
     sim.step();
-    expect(titan.slamEcho).toBe("queued");
+    expect(titanBrain(titan)!.slamEcho).toBe("queued");
     for (let i = 0; i < 48; i++) sim.step();
-    expect(titan.slamEcho).toBe("released");
-    expect(titan.slamRadius).toBeGreaterThan(76);
-    expect(titan.slamWindup).toBeGreaterThan(0);
+    expect(titanBrain(titan)!.slamEcho).toBe("released");
+    expect(titanBrain(titan)!.slamRadius).toBeGreaterThan(76);
+    expect(titanBrain(titan)!.slamWindup).toBeGreaterThan(0);
   });
 });
 
@@ -277,7 +278,7 @@ describe("Cavern expedition", () => {
     }
     const boss = sim.enemies[0];
     boss.caveBoss = caveBossFor(index);
-    boss.slamCd = 0;
+    titanBrain(boss)!.slamCd = 0;
     sim.hero.x = boss.x;
     sim.hero.y = boss.y - 45;
     sim.hero.attackCd = 200;

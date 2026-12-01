@@ -48,7 +48,7 @@ Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`
 
 The viewer draws its game and model pickers in the canvas. Tap either picker, choose an entry and use the page buttons for longer lists. Drag to orbit, use the zoom buttons or wheel, and use Spin and Pause to control the preview. Left and Right switch models in the selected game. `window.models()` lists the catalogue. The harness is at `?g=models`; the reusable scene and input state are in `shared/arcade/model-viewer/`.
 
-Export a voxel `Model` from a registered game's `models.ts` and the viewer discovers it automatically, including models in records and arrays. Register a new game's model module once in `catalogue.ts`. Factories requiring arguments, procedural meshes and animated rigs need explicit preview entries. A Little Fire's existing variants and boss attack previews live in `little-fire-catalogue.ts`; those previews reuse the game's boss rig, attack planning and drawing code. Games with sprites or assets embedded in renderers need an adapter or extraction before those assets can appear.
+Export a voxel `Model` from a registered game's `models.ts` and the viewer discovers it automatically, including models in records and arrays. Register a new game's model module once in `catalogue.ts`. Factories requiring arguments, procedural meshes and animated rigs need explicit preview entries. A Little Fire's existing variants and boss attack previews live in `little-fire-catalogue.ts`; every foe kind in `FOES` plays idle, walk, wind-up and death there (`little-fire-foes.ts`, posed by the game's own foe pass); those previews reuse the game's boss rig, attack planning and drawing code. Games with sprites or assets embedded in renderers need an adapter or extraction before those assets can appear.
 
 A headless contact sheet uses the same scene: `npm run arcade:sheet -- /tmp/models.png [GROUP]`. The optional group filter selects entries across games.
 
@@ -114,6 +114,16 @@ npm run arcade:stress -- little-fire 233 339
 `scripts/arcade-play/stress.ts` plays each game into its registered worst-case scenario (`SCENARIOS` at the top of the file — little-fire's is night 8, mid-wave, fully upgraded, torches out, hero fighting) and prints draw avg/p95/max, sim time, the engine census (tris, mesh tris, `litAt` evals, shadow fans, bloom sources), the renderer span table (terrain, actors, props, post…), and painter calls by op. Same `--jitless` default as the bench. With no game it runs the default scenario (little-fire). Add a scenario by exporting `setup(sim)` + optional per-frame `drive(sim, i)`; keep the setup deterministic so before/after numbers compare.
 
 The numbers come from `shared/arcade/pixel/prof.ts`, the engine's central profiler. `Framebuffer3D` counts hot call sites (`tri`, `grid`, `mesh`, `box`, `lit`, `shadow`) into its `prof` field — null in production, so each hook is a single dead branch — and renderers bracket sections with `prof.begin/end`. `PostFx` counts `post`/`bloom` the same way. Any game whose renderer sets `fb.prof` gets the census free; spans appear as games add them (little-fire has terrain/camp/props/actors/fx/post/blit).
+
+### Frame-time trace (`npm run arcade:transition`)
+
+The bench and stress runs report averages; occasional dropped frames need every frame. `scripts/arcade-play/transition.ts` plays A Little Fire from the surface into a cavern, fights through it with the autopilot, runs the hero across the whole cave at running speed, and comes back out. It times each frame's sim step, draw (GPU record mode, as the app runs) and the backend's JS bake before WebGL (`bakePortSoup`), then prints p50/p99/max per phase and the slowest frames, each tagged with what happened on it: entering or leaving the cave, the cave chunk cache cleared, chunks baked, static terrain re-uploaded, and overlapping garbage collections.
+
+```bash
+npm run arcade:transition
+```
+
+It runs with the JIT by default; `npm run arcade:transition:jitless` gives phone-like proportions. Each run bundles into its own temp directory (`scripts/arcade-play/run-ts.mjs`), so parallel runs don't clash. `SLOW_PHASE="cave run"` lists every over-budget frame of one phase. It can't see GPU-side stalls (shader compiles, driver uploads); use the in-browser profiler for those.
 
 In the browser, the toolbar's Profiler checkbox attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation — arming it on the menu carries it into the picked game): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes. `?fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz). The full ledger of what has been tried lives in `docs/arcade-performance.md`.
 

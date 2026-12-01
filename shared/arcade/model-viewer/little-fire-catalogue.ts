@@ -2,7 +2,9 @@ import { caveBossFor, planCaveBossAttack } from "../little-fire/cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "../little-fire/cave-boss-visual";
 import { buildCaveBossRig } from "../little-fire/cave-boss-models";
 import { ruinMeshes } from "../little-fire/cave-ruin-models";
-import { FOE_RIG_SCALE } from "../little-fire/character-rigs";
+import { CharacterRigs, FOE_RIG_SCALE } from "../little-fire/character-rigs";
+import { foePreview } from "./little-fire-foes";
+import { FOES } from "../little-fire/foes";
 import { getFlora } from "../pixel/flora";
 import { meshFromModel } from "../pixel/raster3d";
 import type { Model } from "../pixel/models";
@@ -41,9 +43,14 @@ export function littleFireCatalogue(): CatalogueEntry[] {
     peddler: "#c98bff",
   };
   (Object.keys(npcAccents) as NpcRole[]).forEach((role) => vox("NPC", role.toUpperCase(), npcModel(role, npcAccents[role]), 1.35));
-  (Object.keys(FOE_RIG_SCALE) as FoeKind[]).forEach((kind) => {
-    vox("FOE", kind.toUpperCase(), foeModel(kind), FOE_RIG_SCALE[kind]);
-    if (kind !== "titan") vox("CAVE FOE", kind.toUpperCase(), foeModel(kind, true), FOE_RIG_SCALE[kind]);
+  const rigs = new CharacterRigs();
+  const foe = (group: string, kind: FoeKind, cave: boolean): void => {
+    vox(group, kind.toUpperCase(), foeModel(kind, cave), FOE_RIG_SCALE[kind]);
+    out[out.length - 1].preview = foePreview(rigs, kind, cave);
+  };
+  (Object.keys(FOES) as FoeKind[]).forEach((kind) => {
+    foe("FOE", kind, false);
+    if (kind !== "titan") foe("CAVE FOE", kind, true);
   });
   for (let index = 0; index < 15; index++) {
     const profile = caveBossFor(index);

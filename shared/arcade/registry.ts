@@ -20,6 +20,7 @@ import { CARTRIDGES, type ArcadeGameId } from "./menu";
 import type { AmbienceLevels } from "./pixel/ambience";
 import type { ArcadeData } from "./pixel/arcade-data";
 import type { InputMode, PixelHud } from "./pixel/hud";
+import type { SpatialAudioSim, TouchSim } from "./pixel/host-contract";
 import type { PixelBackend } from "./pixel/painter";
 import { PowderRunRenderer } from "./powder-run/render";
 import { PowderRunSim } from "./powder-run/sim";
@@ -35,7 +36,7 @@ import { WayfinderSim } from "./wayfinder/sim";
 
 export type PlayableGameId = Exclude<ArcadeGameId, "office">;
 
-export interface RegistrySim {
+export interface RegistrySim extends SpatialAudioSim, TouchSim {
   readonly events: string[];
   readonly best: number;
   readonly state?: string;

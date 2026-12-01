@@ -1,5 +1,5 @@
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
-import { drawRig, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit } from "../pixel/rig";
+import { drawRig, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, posePart } from "../pixel/rig";
 import { rgb } from "../pixel/terrain";
 import { caveAttackHits, type caveBossFor, type CaveBossAttack } from "./cave-boss";
 
@@ -33,14 +33,14 @@ export function drawCaveBoss(
   if (floating) pose.lift += 2 + Math.sin(phase * 0.48) * 1.8;
   if (attack && quadruped) {
     pose.parts[0].pitch = -0.32 * progress;
-    pose.parts[5].pitch = -0.75 * progress;
+    posePart(rig, pose, "head")!.pitch = -0.75 * progress;
     pose.lift += Math.sin(progress * Math.PI) * 2;
   } else if (attack) {
     const magic = attack.shape === "mark" || attack.shape === "cross";
-    pose.parts[4].pitch = -1.9 * progress;
-    pose.parts[5].pitch = (magic ? -1.3 : -2.25) * progress;
-    pose.parts[4].roll = magic ? -0.75 * progress : 0;
-    pose.parts[5].roll = magic ? 0.75 * progress : 0;
+    posePart(rig, pose, "armL")!.pitch = -1.9 * progress;
+    posePart(rig, pose, "armR")!.pitch = (magic ? -1.3 : -2.25) * progress;
+    posePart(rig, pose, "armL")!.roll = magic ? -0.75 * progress : 0;
+    posePart(rig, pose, "armR")!.roll = magic ? 0.75 * progress : 0;
     pose.parts[0].pitch = (attack.shape === "line" ? 0.52 : -0.2) * progress;
     // Casters rise as they gather the blow.
     if (magic) pose.lift += 3 * progress;

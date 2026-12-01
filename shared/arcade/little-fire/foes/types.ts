@@ -1,0 +1,248 @@
+/**
+ * One definition per foe kind: its tuning, its rig and look, and the hooks
+ * that give it behaviour. The shared foe loop in `systems/foes.ts` (steering, separation,
+ * wound-up strikes, fire attacks) calls the hooks at fixed points each tick, and
+ * the renderer calls the visual hooks. A kind with no hook for a point gets the
+ * shared behaviour there.
+ *
+ * Per-kind state lives in the foe's `brain`, created by `brain()` at spawn and
+ * passed back to every hook, so `Enemy` doesn't collect every kind's fields.
+ *
+ * Determinism: hooks run in the same tick order the inline code did. A hook
+ * must not draw from the sim's RNG unless the code it replaces did, at the same
+ * point, or every seeded world changes.
+ */
+import type { HumanoidSlots, PartSpec, RigKit, RigPose, ShatterStyle } from "../../pixel/rig";
+import type { LittleFireCue } from "../../pixel/sound";
+import type { FoeKind, HeroClass } from "../models";
+import type { Enemy, LittleFireEvent, Particle3D, PopText, Shockwave } from "../sim";
+
+export type FoeCue = LittleFireCue["event"];
+
+/** The numbers a kind is balanced by. */
+export interface FoeTuning {
+  /** Max HP at a night's threat level: `hp[0] + threat × hp[1]`. */
+  hp: readonly [base: number, perThreat: number];
+  /** Base move speed (late nights add a little on top). */
+  speed: number;
+  /** Base damage per blow (scaled by night). */
+  damage: number;
+  /** Ticks of visible wind-up before a melee strike (0 strikes at once). */
+  windup: number;
+  /** How far a wound-up strike still reaches when it lands. */
+  reach: number;
+  /** Knockback ∝ 1/√mass. */
+  mass: number;
+  /** Score for a kill. */
+  score: number;
+  deathCue: FoeCue;
+}
+
+/** How the kind reads on screen. */
+export interface FoeLook {
+  /** Rig scale: small foes sit a little larger than their voxel size so they read at night. */
+  rigScale: number;
+  /** How far it flattens when struck (lighter kinds give more). */
+  hitSquash: number;
+  /** How its rig breaks apart on death. */
+  deathStyle: ShatterStyle;
+  /** The light its death throws: height above it, colour, strength, size and reach. */
+  deathFlash?: { dz: number; rgb: readonly [number, number, number]; power: number; size: number; radius: number };
+  /** The dark mark it leaves on the ground, if any. */
+  decal?: { r: number; color: [number, number, number] };
+  /** Health bar height above the foe and width (defaults 24 and 16). */
+  bar?: { z?: number; w?: number };
+}
+
+/** How a kind's voxel model splits into rig parts. */
+export interface FoeRigSpec {
+  parts: PartSpec[];
+  /** Unpadded voxel coordinates → part index, or −1 to drop the voxel. */
+  classify(x: number, y: number, z: number): number;
+  gait: "humanoid" | "quad" | "hover" | "winged";
+}
+
+/** The slice of the sim a behaviour may use. Kept narrow on purpose. */
+export interface FoeCtx {
+  readonly hero: { x: number; y: number; z: number; hp: number; hurtTimer: number };
+  readonly fire: { x: number; y: number; fuel: number; hurtTimer: number };
+  /** Reduce Motion: skip decorative particles and shake. */
+  readonly calm: boolean;
+  /** Animation clock. */
+  readonly animT: number;
+  readonly inCave: boolean;
+  /** Fixed-step tick counter, and the day number. */
+  readonly t: number;
+  readonly day: number;
+  readonly heroClass: HeroClass;
+  /** Gameplay RNG (seeded): draw only where the inline code did. */
+  rand(): number;
+  particle(p: Particle3D): void;
+  shockwave(w: Shockwave): void;
+  /** Screen shake of at least this much (none in calm mode). */
+  shake(amount: number): void;
+  damageToHero(damage: number, classMultiplier: number): number;
+  damageToFire(damage: number): number;
+  knockHeroDown(fromX: number, fromY: number): void;
+  emit(event: LittleFireEvent): void;
+  endRun(reason: string, focus: "hero" | "fire"): void;
+  banner(text: string, color: string): void;
+  unlockForgedWeapon(): boolean;
+  /** Scatter a log that later rots away. */
+  dropWood(drop: { x: number; y: number; z: number; vx: number; vy: number; bob: number }): void;
+  /** Keep an overworld coordinate inside the world (unchanged underground). */
+  bound(v: number): number;
+  /** Whether a flyer may be over this spot (rock stops it underground). */
+  open(x: number, y: number): boolean;
+  surfaceZ(x: number, y: number, z?: number): number;
+  /** A blow on the hero or the fire, with its screen shake. True when it ends the run. */
+  strikeHero(damage: number, shake?: number): boolean;
+  strikeFire(damage: number, shake?: number): boolean;
+  soundAt(event: FoeCue, at: { x: number; y: number; z?: number }): void;
+  burst(x: number, y: number, z: number, color: string, count: number): void;
+  addScorch(x: number, y: number, r?: number, ttl?: number): void;
+  readonly enemies: readonly Enemy[];
+  pop(pop: PopText): void;
+  /** Nothing solid between two points (always true above ground). */
+  sighted(x0: number, y0: number, x1: number, y1: number): boolean;
+}
+
+/** Ground marks the renderer offers a tell. */
+export interface FoeTellPaint {
+  /** A flat quad from a to b, `p` the half-width offset (perpendicular). */
+  lane(ax: number, ay: number, bx: number, by: number, px: number, py: number, r: number, g: number, b: number): void;
+  ring(x: number, y: number, rIn: number, rOut: number, r: number, g: number, b: number, segs?: number): void;
+}
+
+export interface FoeRigShape {
+  parts: number;
+  slots: Partial<HumanoidSlots>;
+}
+
+/** This frame's gait inputs. */
+export interface FoeMotion {
+  ph: number;
+  mv: number;
+  flinch: number;
+  calm: boolean;
+  animT: number;
+}
+
+export interface FoeArchetype<B = undefined> {
+  kind: FoeKind;
+  tuning: FoeTuning;
+  look: FoeLook;
+  /** How its voxel model splits into rig parts. */
+  rig: FoeRigSpec;
+
+  // ── Traits (the default applies where one is left out) ──
+  /** A flyer: crosses water and rock, and cruises at this height. */
+  flies?: number;
+  /** Whether a task's title can ride on it (default true). */
+  carriesTask?: boolean;
+  /** Its label colour, over the task's. */
+  accent?: string;
+  /** Ticks after arriving before its first act. */
+  firstAttackDelay?: number;
+  /** Share of its damage a melee blow on the fire deals (default 0.78). */
+  fireBite?: number;
+  /** Weight in the sim's sense of nearby danger (default 1). */
+  menace?: number;
+  /** Its ambient voice (default a growl). */
+  ambientCall?: FoeCue;
+  /** Chance it drops wood; "always" draws nothing from the RNG (default 0.28). */
+  woodChance?: number | "always";
+  /** Frames of hit-stop and the screen shake its death causes (default 2 and none). */
+  killImpact?: { hitstop: number; shake?: number };
+
+  // ── Sim hooks, in tick order ──
+  /** New per-foe state, made at spawn. */
+  brain?: (id: number) => B;
+  /** Count the brain's timers down. Runs first every tick. */
+  tick?: (b: B, t: number) => void;
+  /** After a pending wound-up strike, before flying/boss logic: true holds the foe still this tick. */
+  react?: (e: Enemy, b: B, ctx: FoeCtx) => boolean;
+  /**
+   * A kind that moves and fights its own way, in place of the shared walk below:
+   * "done" ends its tick and "end" means the run is over. Cavern bosses skip it.
+   */
+  act?: (e: Enemy, b: B, ctx: FoeCtx, dHero: number, dFire: number) => "done" | "end" | undefined;
+  /** Chase the hero (true) or the fire (false). "hold" ends the tick (a tell just began). */
+  target?: (e: Enemy, b: B, ctx: FoeCtx, dHero: number, dFire: number) => boolean | "hold";
+  /**
+   * After choosing a target, for kinds that fight from a distance: "plant" holds
+   * still (having acted if it was ready), a point backs off toward it, and
+   * undefined closes in as usual.
+   */
+  holdRange?: (e: Enemy, b: B, ctx: FoeCtx, tx: number, ty: number, targetHero: boolean) => "plant" | { x: number; y: number } | undefined;
+  /** Move speed this tick, from `speed` (apply factors one at a time: order matters to the bit). */
+  speed?: (e: Enemy, b: B, speed: number) => number;
+  /** Mid-tell: ambient calls skip it and the renderer marks it. */
+  telling?: (b: B) => boolean;
+
+  /** Bend the chase heading (radians). `waypoint` is set while crossing a bridge or rounding rock. */
+  heading?: (e: Enemy, b: B, angle: number, waypoint: boolean, dist: number) => number;
+  /**
+   * Scales walls: underground it may path over cliffs, and this eases its height
+   * toward the ground under it instead of snapping there.
+   */
+  climb?: (e: Enemy, b: B, ground: number) => void;
+  // ── Taking blows ──
+  /** Reduce (or not) a blow before it lands. */
+  armor?: (e: Enemy, b: B, damage: number) => number;
+  /** The hero's own blow landed. */
+  struck?: (e: Enemy, b: B, ctx: FoeCtx) => void;
+  /** It won't be knocked back right now. */
+  unstoppable?: (e: Enemy, b: B) => boolean;
+  /** After a blow's damage and sparks, dead or not. */
+  wounded?: (e: Enemy, b: B, ctx: FoeCtx) => void;
+  /** Its own kill announcement; true replaces the usual task or score pop. */
+  slain?: (e: Enemy, ctx: FoeCtx) => boolean;
+  /** Its own wood scatter, in place of the usual chance of one log. */
+  loot?: (e: Enemy, ctx: FoeCtx) => void;
+  /** Foes don't jostle it right now. */
+  braced?: (b: B) => boolean;
+  /** What its death throws off. Without this it scorches the ground. */
+  onDeath?: (e: Enemy, ctx: FoeCtx) => void;
+
+  // ── Render hooks ──
+  /** Replace the default walk (or four-legged trot) pose, and pitch the whole body. */
+  basePose?: (e: Enemy, b: B, rig: FoeRigShape, motion: FoeMotion) => { pose: RigPose; pitch: number };
+  /** For a kind that rears its whole body back before a blow (no arms to raise): how far it lifts. */
+  rearUp?: number;
+  /** Legs still: no walk cycle this frame. */
+  planted?: (b: B) => boolean;
+  /** Brighten its tint. */
+  glow?: (e: Enemy, b: B) => number;
+  /** The last word on its pose, over the gait and wind-up (calm mode too). */
+  lastPose?: (e: Enemy, b: B, pose: RigPose, kit: RigKit) => void;
+  /** Ground warnings drawn before the shockwaves and strike rings. */
+  drawWarning?: (e: Enemy, b: B, paint: FoeTellPaint) => void;
+  /** Radius of its soft ground shadow (default 6). */
+  shadowRadius?: (e: Enemy, b: B) => number;
+  /** Mid-act in a way that silences its ambient call (beyond `telling`). */
+  busy?: (b: B) => boolean;
+  /** Stride animation rate, when it differs from the default. */
+  strideRate?: (b: B) => number | undefined;
+  /** Adjust the base gait pose. Runs before the shared strike wind-up is layered on. */
+  pose?: (e: Enemy, b: B, pose: RigPose, calm: boolean) => void;
+  /** Layer a pose of its own over the strike wind-up (skipped in calm mode). */
+  posePost?: (e: Enemy, b: B, pose: RigPose, kit: RigKit) => void;
+  /** Pitch the whole body (skipped in calm mode). */
+  worldPitch?: (e: Enemy, b: B, pitch: number) => number;
+  /** Change the hit squash (1 is none). */
+  squash?: (e: Enemy, b: B, squash: number) => number;
+  /** Mark the ground for a tell (drawn with the other strike rings). */
+  drawTell?: (e: Enemy, b: B, hero: { x: number; y: number }, paint: FoeTellPaint) => void;
+}
+
+/**
+ * A registry entry with its brain type erased. Hooks take `never`, so callers
+ * pass `e.brain as never`; each kind's own file stays fully typed.
+ */
+export type AnyFoeArchetype = Omit<FoeArchetype<never>, "brain"> & { brain?: (id: number) => unknown };
+
+/** Type a kind's definition, keeping its brain type for its own hooks. */
+export function defineFoe<B = undefined>(def: FoeArchetype<B>): FoeArchetype<B> {
+  return def;
+}
