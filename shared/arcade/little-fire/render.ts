@@ -1,4 +1,4 @@
-import { MAX_ECHO_MS, remainingEchoDelay, type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
+import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "./cave-habitats";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "./cave-scenery";
 import { drawCaveRuin, ruinMeshes } from "./cave-ruin-models";
@@ -1041,37 +1041,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * back to the CPU path, which re-blits over the raw frame. The outcome is
    * latched per toggle so a broken backend costs one frame, not every frame.
    */
-  private readonly acceptAcoustics = (probe: AcousticProbe, reflection: AcousticReflection | undefined) => {
-    if (probe.impact) {
-      if (this.sim.impactProbe === probe) this.sim.impactProbe = undefined;
-      if (reflection) {
-        const echo = { ...probe.impact, reflection };
-        if (remainingEchoDelay(echo) !== undefined) this.sim.impactEcho = echo;
-      }
-      return;
-    }
-    const previous = this.sim.weaponReflection;
-    const at = Date.now();
-    if (reflection) {
-      const gain = previous ? previous.gain * 0.25 + reflection.gain * 0.75 : reflection.gain;
-      this.sim.acousticSample = { probe, reflection: { ...reflection, gain }, at };
-    } else if (previous && previous.gain > 0.028) {
-      this.sim.acousticSample = { probe, reflection: { ...previous, gain: previous.gain * 0.45 }, at };
-    } else {
-      this.sim.acousticSample = undefined;
-    }
-  };
+  private readonly acceptAcoustics = (probe: AcousticProbe, reflection: AcousticReflection | undefined) =>
+    this.sim.hearReflection(probe, reflection);
 
   private probeWeaponAcoustics(): void {
     const s = this.sim, fx = arcadeFx();
     if (s.state !== "play" || (!fx.acoustics && fx.debug3d !== "acoustics")) return;
     const { x, y, z } = s.hero;
-    const impact = s.impactProbe;
-    if (impact?.impact && (impact.space !== (s.cave ?? s.hero) || Date.now() - impact.impact.at > MAX_ECHO_MS)) {
-      s.impactProbe = undefined;
-    }
+    const impact = s.pendingImpactProbe();
     this.fb.gpuAcoustics = {
-      probe: s.impactProbe ?? { source: [x, y, z + 11], listener: [x, y, z + 11], unitsPerMeter: 10, space: s.cave ?? s.hero },
+      probe: impact ?? { source: [x, y, z + 11], listener: [x, y, z + 11], unitsPerMeter: 10, space: s.cave ?? s.hero },
       accept: this.acceptAcoustics,
     };
   }

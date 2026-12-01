@@ -17,6 +17,7 @@ import { caveBossFor, type CaveBossAttack } from "./cave-boss";
  *   forest creatures (Imps, Stalkers, and Overdue Task Brutes).
  */
 
+import type { AcousticProbe, AcousticReflection } from "../pixel/acoustics";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
@@ -402,7 +403,18 @@ export function seedFromProjects(projects: ArcadeProject[]): number {
   return (h >>> 0) || 1;
 }
 
-export class LittleFireSim {
+/**
+ * What the renderer plugs into the sim, because only it has the geometry:
+ * screen picking for tap-to-walk, and weapon reflections.
+ */
+export interface RendererPort {
+  /** Screen point → ground point; set by the renderer. */
+  raycast: ((sx: number, sy: number) => { x: number; y: number } | null) | null;
+  pendingImpactProbe(): AcousticProbe | undefined;
+  hearReflection(probe: AcousticProbe, reflection: AcousticReflection | undefined): void;
+}
+
+export class LittleFireSim implements RendererPort {
   W: number;
   H: number;
   hud: PixelHud;
@@ -1918,8 +1930,8 @@ export class LittleFireSim {
   get impactEcho() { return this.soundSystem.impactEcho; }
   set impactEcho(v) { this.soundSystem.impactEcho = v; }
   get acousticDebug() { return this.soundSystem.acousticDebug; }
-  get acousticSample() { return this.soundSystem.acousticSample; }
-  set acousticSample(v) { this.soundSystem.acousticSample = v; }
+  pendingImpactProbe() { return this.soundSystem.pendingImpactProbe(); }
+  hearReflection(...args: Parameters<SoundSystem["hearReflection"]>) { return this.soundSystem.hearReflection(...args); }
   get weaponReflection() { return this.soundSystem.weaponReflection; }
   get acousticSpace() { return this.soundSystem.acousticSpace; }
   get ambience() { return this.soundSystem.ambience; }

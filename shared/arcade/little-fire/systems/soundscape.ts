@@ -4,7 +4,7 @@
  * room acoustics the hosts and renderer ask for. Sound draws from its own RNG,
  * so nothing here moves the seeded gameplay.
  */
-import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type AcousticSpace, isReflectiveImpact } from "../../pixel/acoustics";
+import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type AcousticSpace, isReflectiveImpact, MAX_ECHO_MS, remainingEchoDelay } from "../../pixel/acoustics";
 import type { AmbienceLevels } from "../../pixel/ambience";
 import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
@@ -91,7 +91,38 @@ export class SoundSystem {
     return { space: this.ctx.cave ? "cave" : "overworld", tick: this.ctx.t };
   }
 
-  acousticSample?: { probe: AcousticProbe; reflection: AcousticReflection; at: number };
+  private acousticSample?: { probe: AcousticProbe; reflection: AcousticReflection; at: number };
+
+  /** The impact still waiting to be measured, dropped once stale or from another space. */
+  pendingImpactProbe(): AcousticProbe | undefined {
+    const impact = this.impactProbe;
+    if (impact?.impact && (impact.space !== (this.ctx.cave ?? this.ctx.hero) || Date.now() - impact.impact.at > MAX_ECHO_MS)) {
+      this.impactProbe = undefined;
+    }
+    return this.impactProbe;
+  }
+
+  /** A reflection the renderer measured for `probe` against its geometry. */
+  hearReflection(probe: AcousticProbe, reflection: AcousticReflection | undefined): void {
+    if (probe.impact) {
+      if (this.impactProbe === probe) this.impactProbe = undefined;
+      if (reflection) {
+        const echo = { ...probe.impact, reflection };
+        if (remainingEchoDelay(echo) !== undefined) this.impactEcho = echo;
+      }
+      return;
+    }
+    const previous = this.weaponReflection;
+    const at = Date.now();
+    if (reflection) {
+      const gain = previous ? previous.gain * 0.25 + reflection.gain * 0.75 : reflection.gain;
+      this.acousticSample = { probe, reflection: { ...reflection, gain }, at };
+    } else if (previous && previous.gain > 0.028) {
+      this.acousticSample = { probe, reflection: { ...previous, gain: previous.gain * 0.45 }, at };
+    } else {
+      this.acousticSample = undefined;
+    }
+  }
 
   get weaponReflection(): AcousticReflection | undefined {
     const sample = this.acousticSample;
