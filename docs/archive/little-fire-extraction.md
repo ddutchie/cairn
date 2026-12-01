@@ -1,6 +1,6 @@
 # A Little Fire: breaking up the monoliths
 
-Status: phases 1–6 are done. The foe loop is the one large piece still on the sim (see "What's left"), so this file stays in `docs/plans/`.
+Status: done (all seven phases). Archived; the code layout and the fingerprint check are summarised in `shared/arcade/little-fire/DESIGN.md`.
 
 `sim.ts` was 6,051 lines in one class and `render.ts` 4,688, with each foe kind spread over about eight places. This plan split them along lines that already existed in the code, one behaviour-preserving step at a time. All paths below are under `shared/arcade/little-fire/`.
 
@@ -12,6 +12,7 @@ Status: phases 1–6 are done. The foe loop is the one large piece still on the 
 | 4 | Host contract (`pixel/host-contract.ts`) | Done |
 | 5 | Named rig parts (`posePart`), every foe in the model viewer | Done |
 | 6 | World generation and terrain queries (`world/`) | Done |
+| 7 | The foe loop (`systems/foes.ts`) | Done |
 
 ## The check that matters
 
@@ -58,7 +59,7 @@ One commit per ported unit (one foe kind, one system, one pass), so a bad step i
 
 **Foes.** One file per kind in `foes/`, registered in `foes/index.ts` (`FOES`). `FoeArchetype<B>` in `foes/types.ts` documents every hook; read its header first. Per-kind state is in the foe's `brain`. A new kind is a new file plus an entry in `FOES`; the model viewer picks it up.
 
-**Sim.** `systems/ctx.ts` defines `SimCtx`; each system takes `Pick<SimCtx, ...>` so its dependencies are listed in one place. Systems: particles, woodland, clock, fire, wanderers, rim, cozy, soundscape, projectiles, penguins, and `systems/cave.ts` (`CaveMode`). `tuning.ts` holds constants shared with the sim. The sim keeps thin delegates for its public surface. `RendererPort` in `sim.ts` is everything the renderer plugs into the sim.
+**Sim.** `systems/ctx.ts` defines `SimCtx`; each system takes `Pick<SimCtx, ...>` so its dependencies are listed in one place. Systems: particles, woodland, clock, fire, wanderers, rim, cozy, soundscape, projectiles, penguins, foes, and `systems/cave.ts` (`CaveMode`). `systems/foes.ts` (`FoeSystem`) is the shared foe loop (spawning, the walk, wound-up strikes, taking blows) and builds the `FoeCtx` that foe hooks get. `tuning.ts` holds constants shared with the sim. The sim keeps thin delegates for its public surface. `RendererPort` in `sim.ts` is everything the renderer plugs into the sim.
 
 **World.** `world/terrain.ts` (`Terrain`) is the surface's seeded shape and its queries. `world/generate.ts` (`generateWorld`) lays a world out from a seed and the projects, through one file per step: river, camps, roads, landmarks, scatter. The steps draw from `rand` in a fixed order and each reads only what earlier steps filled in, so don't reorder them. The sim keeps delegates, the cavern-aware `isWater`/`surfaceZ`, `resetRunState`, and what draws after the layout (cave mouths, rim nomad).
 
@@ -70,7 +71,6 @@ Passes were moved verbatim, so some are long (`passes/terrain.ts`, `passes/cave/
 
 ## What's left
 
-None of this blocks the split; take each as its own change.
+Nothing from the plan. `sim.ts` (2,365 lines, from 6,051) holds orchestration (`step`, `startGame`, `buildWorld`), hero/input (`setKey`, `down`, `up`, `performAction`, `stepHero`) and thin delegates; `render.ts` (1,087, from 4,688) holds camera, frame context and the draw loop.
 
-- **The foe loop** (`stepEnemies`, `damageEnemy`, spawning, `strikeHero`/`strikeFire`) is still on `LittleFireSim`. After phase 6 it is the largest piece left that isn't orchestration or hero/input.
-- `FoeCtx` could become a `Pick<SimCtx, ...>`.
+`FoeCtx` stays its own interface rather than a `Pick<SimCtx, ...>`: it speaks the foe author's vocabulary (`particle`, `shake(amount)`, `dropWood`, `sighted`), and `FoeSystem` builds it from `SimCtx` in one place.
