@@ -15,7 +15,8 @@ import type { LittleFireCue } from "@cairn/shared/arcade/pixel/sound";
 import type { AcousticEcho, AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
-import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { saveArcadeFx } from "@/games/pixel/arcade-fx";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { clearedTasks, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
 
@@ -73,7 +74,8 @@ type WebToNativeMsg =
   | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
   | { type: "best"; best: number }
   | { type: "over"; over: boolean; cleared?: string[] }
-  | { type: "ambience"; ambience?: AmbienceLevels };
+  | { type: "ambience"; ambience?: AmbienceLevels }
+  | { type: "fxPatch"; patch: Partial<ArcadeFx> };
 
 function WebHost({
   id,
@@ -170,7 +172,7 @@ function WebHost({
     sendCmd({ type: "calm", calm: motion.reduced });
   }, [motion.reduced, sendCmd]);
 
-  // Live toolbar FX sync (vignette, bloom, grain, weather, showFps).
+  // Live toolbar FX sync (vignette, bloom, grain, weather, performance overlay).
   useEffect(() => {
     let last = JSON.stringify(arcadeFx());
     const timer = setInterval(() => {
@@ -255,6 +257,8 @@ function WebHost({
     } else if (msg.type === "over") {
       const found = msg.over ? clearedTasks(msg.cleared ?? [], data) : [];
       setResults(found.length ? found : null);
+    } else if (msg.type === "fxPatch") {
+      saveArcadeFx(msg.patch);
     } else if (msg.type === "ambience") {
       ambience.current = effectivePaused ? undefined : msg.ambience;
     }

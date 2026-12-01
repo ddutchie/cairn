@@ -163,8 +163,7 @@ function buildFxControls(el: ElFn): (Node | string)[] {
     box("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),
     box("Weather", fx.weather, () => setArcadeFx({ weather: !arcadeFx().weather })),
     el("label", {}, "Crisp:", sel<string>(String(fx.crisp), ["0", "2", "4"], (v) => (v === "0" ? "Off" : `${v}×`), (v) => setArcadeFx({ crisp: Number(v) as 0 | 2 | 4 }))),
-    box("FPS", fx.showFps, () => setArcadeFx({ showFps: !arcadeFx().showFps })),
-    box("HUD", fx.profHud, () => setArcadeFx({ profHud: !arcadeFx().profHud })),
+    box("Perf", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
     el("label", {}, "Pass", sel<Debug3dView>(fx.debug3d, DEBUG3D_VIEWS, pretty, (v) => setArcadeFx({ debug3d: v }))),
   ];
 }

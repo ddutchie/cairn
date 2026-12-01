@@ -6,9 +6,9 @@
  * applied to the running game at once (renderers read `arcadeFx()` each frame).
  */
 
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, parseArcadeFx, setArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -57,13 +57,10 @@ const DEBUG3D: { value: Debug3dView; label: string }[] = [
 ];
 
 export function ArcadeFxPopover() {
-  const [fx, setFx] = useState<ArcadeFx>(arcadeFx);
-  const update = (patch: Partial<ArcadeFx>) => {
-    const next = setArcadeFx(patch);
-    storage.set(FX_KEY, next);
-    setFx({ ...next });
-  };
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "showFps" | "profHud" | "acoustics", hint: string) => (
+  // Subscribed: the in-game performance overlay can change the debug pass.
+  const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
+  const update = (patch: Partial<ArcadeFx>) => storage.set(FX_KEY, setArcadeFx(patch));
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -108,8 +105,7 @@ export function ArcadeFxPopover() {
             <SegmentedControl ariaLabel="Crisp 3D" size="sm" options={CRISP} value={fx.crisp} onChange={(v) => update({ crisp: v })} />
             <span className="text-2xs text-[var(--text-tertiary)]">Supersampled low-poly edges (4× is slower)</span>
           </div>
-          {row("FPS overlay", "showFps", "Live frame rate and draw time")}
-          {row("Profiler HUD", "profHud", "Pixel frame graph, calls, verts, memory")}
+          {row("Performance overlay", "perfOverlay", "FPS tab on the left edge; click it for the full panel")}
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">G-Buffer & passes</span>
             <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-label="G-Buffer & passes">
@@ -133,7 +129,7 @@ export function ArcadeFxPopover() {
                 );
               })}
             </div>
-            <span className="text-2xs text-[var(--text-tertiary)]">Isolate one GPU stage, or tap the FPS pill to cycle</span>
+            <span className="text-2xs text-[var(--text-tertiary)]">Isolate one GPU stage, or cycle it from the performance panel</span>
           </div>
           <p className="text-2xs text-[var(--text-tertiary)]">For the 3D games: A Little Fire, Powder Run and Tideglass.</p>
         </div>

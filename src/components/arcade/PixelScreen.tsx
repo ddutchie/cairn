@@ -9,8 +9,8 @@
 import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
 import { useEffect, useRef, useState } from "react";
 import { clamp } from "@cairn/shared/arcade/pixel/kinds";
-import { arcadeFx, setArcadeFx, DEBUG3D_VIEWS } from "@cairn/shared/arcade/pixel/fx-settings";
-import { ProfilerHud, HUD_W, hudContentH, hudScaleFor } from "@cairn/shared/arcade/pixel/profiler-hud";
+import { arcadeFx, setArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { mountPerfOverlay } from "./perf-overlay";
 import { gpuRenderStats } from "./pixel/canvas-backend";
 import { canPause } from "@cairn/shared/arcade/pixel/pause";
 import { storage } from "@/lib/storage";
@@ -52,14 +52,6 @@ export function PixelScreen({
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const fpsRef = useRef<HTMLButtonElement>(null);
-  const hudRef = useRef<HTMLCanvasElement>(null);
-  const hudFrame = useRef<ProfilerHud | null>(null);
-  if (hudFrame.current == null) hudFrame.current = new ProfilerHud();
-  // Draggable profiler overlay: imperative left/top (no re-renders while
-  // dragging); null position = default top-left corner. Double-click resets.
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ px: number; py: number; lx: number; ty: number } | null>(null);
   const gameRef = useRef<PixelGame | null>(null);
   const resumeRef = useRef<(() => void) | null>(null);
   const exitRef = useRef(onExit);
@@ -128,15 +120,14 @@ export function PixelScreen({
     document.addEventListener("visibilitychange", onVisibility);
 
     let ended = false;
-    let fpsFrames = 0;
-    let fpsSince = performance.now();
-    let drawMsSum = 0;
+    const perf = mountPerfOverlay(box, (patch) => storage.set("arcadeFx", setArcadeFx(patch)));
     const ambience = new AmbiencePlayer();
     const frame = (now: number) => {
       if (document.hidden) {
         wasHidden = true;
         acc = 0;
         ambience.stop();
+        perf.idle();
         raf = requestAnimationFrame(frame);
         return;
       }
@@ -178,51 +169,7 @@ export function PixelScreen({
         if (!pausedRef.current && fx.acoustics) playImpactEcho(echo);
         if (fx.debug3d === "acoustics") console.debug("Arcade impact acoustics", echo);
       }
-      const dt = performance.now() - t0;
-      drawMsSum += dt;
-      fpsFrames++;
-      // Floating profiler overlay: own canvas + FPS pill in one draggable
-      // strip (grab anywhere but the pill; double-click resets position).
-      const overlay = overlayRef.current;
-      const wantOverlay = arcadeFx().profHud || arcadeFx().showFps;
-      if (overlay) overlay.style.display = wantOverlay ? "flex" : "none";
-      const hud = hudRef.current;
-      const prof = hudFrame.current;
-      if (hud) hud.style.display = arcadeFx().profHud ? "block" : "none";
-      if (hud && prof && arcadeFx().profHud) {
-        prof.frame(dt);
-        const hasMem = typeof (performance as unknown as { memory?: unknown }).memory !== "undefined";
-        const s = hudScaleFor(boxRef.current?.clientWidth ?? 0);
-        const w = HUD_W * s, h = hudContentH(hasMem) * s;
-        if (hud.width !== w || hud.height !== h) {
-          hud.width = w;
-          hud.height = h;
-        }
-        const octx = hud.getContext("2d");
-        if (octx) {
-          octx.clearRect(0, 0, hud.width, hud.height);
-          prof.draw(octx, 0, 0, s, gpuRenderStats());
-        }
-      }
-      const el = fpsRef.current;
-      if (el) {
-        const show = arcadeFx().showFps;
-        if (!show) {
-          if (!el.hidden) el.hidden = true;
-        } else {
-          if (el.hidden) el.hidden = false;
-          const elapsed = now - fpsSince;
-          if (elapsed >= 500) {
-            const fps = Math.round((fpsFrames * 1000) / elapsed);
-            const avgMs = drawMsSum / Math.max(1, fpsFrames);
-            const dbg = arcadeFx().debug3d;
-            el.textContent = dbg === "off" ? `${fps} fps · ${avgMs.toFixed(1)} ms` : `${fps} fps · ${avgMs.toFixed(1)} ms · ${dbg}`;
-            fpsFrames = 0;
-            drawMsSum = 0;
-            fpsSince = now;
-          }
-        }
-      }
+      perf.frame(now, performance.now() - t0, gpuRenderStats(), box.clientWidth);
       ambience.update(game.sim.ambience, pausedRef.current || ended);
       if (game.best > best) {
         best = game.best;
@@ -286,6 +233,7 @@ export function PixelScreen({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", cancelPointer);
       game.dispose?.();
+      perf.destroy();
       ambience.stop();
       setSoundPaused(false);
       gameRef.current = null;
@@ -332,59 +280,6 @@ export function PixelScreen({
           className="block touch-none"
           style={{ width: "100%", height: "100%", imageRendering: "pixelated" }}
           aria-label="Arcade game"
-        />
-      </div>
-      <div
-        ref={overlayRef}
-        className="absolute left-2 top-2 flex items-start gap-2"
-        style={{ display: "none", touchAction: "none", cursor: "grab" }}
-        title="Drag to move · double-click to reset"
-        onPointerDown={(e) => {
-          if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
-          const el = overlayRef.current;
-          if (!el) return;
-          el.setPointerCapture(e.pointerId);
-          const r = el.getBoundingClientRect();
-          const parent = el.parentElement!.getBoundingClientRect();
-          dragRef.current = { px: e.clientX, py: e.clientY, lx: r.left - parent.left, ty: r.top - parent.top };
-          e.preventDefault();
-        }}
-        onPointerMove={(e) => {
-          const d = dragRef.current;
-          const el = overlayRef.current;
-          if (!d || !el || !el.hasPointerCapture(e.pointerId)) return;
-          el.style.left = `${Math.max(0, d.lx + e.clientX - d.px)}px`;
-          el.style.top = `${Math.max(0, d.ty + e.clientY - d.py)}px`;
-        }}
-        onPointerUp={() => {
-          dragRef.current = null;
-        }}
-        onDoubleClick={() => {
-          const el = overlayRef.current;
-          if (el) {
-            el.style.left = "";
-            el.style.top = "";
-          }
-        }}
-      >
-        <button
-          ref={fpsRef}
-          hidden
-          type="button"
-          title="Cycle 3D debug pass"
-          aria-label="Cycle 3D debug pass"
-          onClick={() => {
-            const i = DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d);
-            const next = setArcadeFx({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
-            storage.set("arcadeFx", next);
-          }}
-          className="rounded bg-[color-mix(in_srgb,var(--background)_75%,transparent)] px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)] cursor-pointer"
-        />
-        <canvas
-          ref={hudRef}
-          className="block touch-none"
-          style={{ imageRendering: "pixelated" }}
-          aria-hidden
         />
       </div>
       {results && onOpenTask && <RunResults tasks={results} onOpen={onOpenTask} />}

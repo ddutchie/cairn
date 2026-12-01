@@ -1,10 +1,10 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GamePauseContext } from "@/components/game-pause";
 import { Stack, useRouter } from "expo-router";
 import { ICON_APPEARANCE, ICON_CLOSE, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { loadArcadeFx, saveArcadeFx } from "@/games/pixel/arcade-fx";
-import { VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
@@ -40,8 +40,10 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
     setMuted(!muted);
   };
   // Visual effects for the 3D games; the renderers read the shared setting each frame.
-  const [fx, setFx] = useState<ArcadeFx>(loadArcadeFx);
-  const updateFx = (patch: Partial<ArcadeFx>) => setFx({ ...saveArcadeFx(patch) });
+  // Subscribed: the in-game performance overlay can change these too.
+  useState(loadArcadeFx);
+  const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
+  const updateFx = (patch: Partial<ArcadeFx>) => void saveArcadeFx(patch);
   const pause = useMemo(() => ({ paused, setPaused }), [paused]);
   return (
     <>
@@ -106,11 +108,8 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               <Stack.Toolbar.MenuAction isOn={fx.acoustics} onPress={() => updateFx({ acoustics: !fx.acoustics })}>
                 Acoustic reflections
               </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction isOn={fx.showFps} onPress={() => updateFx({ showFps: !fx.showFps })}>
-                FPS overlay
-              </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction isOn={fx.profHud} onPress={() => updateFx({ profHud: !fx.profHud })}>
-                Profiler HUD
+              <Stack.Toolbar.MenuAction isOn={fx.perfOverlay} onPress={() => updateFx({ perfOverlay: !fx.perfOverlay })}>
+                Performance overlay
               </Stack.Toolbar.MenuAction>
             </Stack.Toolbar.Menu>
           </Stack.Toolbar.Menu>
