@@ -27,11 +27,15 @@ let lastGpuCalls = 0;
 let lastGpuTris = 0;
 let lastGpuMs: number | null = null;
 let lastGlMs: number | null = null;
-export const gpuRenderStats = (): { calls: number; tris: number; gpuMs: number | null; glMs: number | null } => ({
+/** Triangle data sent to the GPU by the last frame: 90 floats a triangle. */
+let lastUploadKb = 0;
+const TRI_KB = (90 * 4) / 1024;
+export const gpuRenderStats = (): { calls: number; tris: number; gpuMs: number | null; glMs: number | null; uploadKb: number } => ({
   calls: lastGpuCalls,
   tris: lastGpuTris,
   gpuMs: lastGpuMs,
   glMs: lastGlMs,
+  uploadKb: lastUploadKb,
 });
 /** Why the CPU path is active (null-context, init exception, …). */
 let lastGpuNote = "startup";
@@ -420,6 +424,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
+    let uploadedTris = 0;
     if (st && st.records.length > 0) {
       if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
         ren.resetStatic?.();
@@ -431,6 +436,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         this.lastStaticKey = st.key;
         this.lastStaticVersion = st.version;
         this.lastStaticTris = stSoup.triCount;
+        uploadedTris += stSoup.triCount;
       } else if (fb.lights) {
         // Keep static group lighting rig current even when VBO geometry stays resident.
         const curRig = portRig(fb.lights);
@@ -454,6 +460,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
           ren.upload(`g${i}`, portRig(g.rig), g, true);
         }
         streamTris = soup.triCount;
+        uploadedTris += soup.triCount;
       }
       ren.drawStream();
       let grassTris = 0;
@@ -467,6 +474,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     } else {
       this.lastTris = 0;
     }
+    lastUploadKb = uploadedTris * TRI_KB;
     const post = fb.gpuPost;
     const acoustics = fb.gpuAcoustics;
     ren.present?.({

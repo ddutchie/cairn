@@ -28,6 +28,8 @@ export interface PixelGame {
    * and what it `cleared` fills the results card when a run ends. Its `ambience`, when present, sets the looping sound beds; its
    * optional spatial-audio members (`SpatialAudioSim`) add positional cues and reflections. */
   readonly sim: { calm: boolean; state?: string; events?: unknown[]; cleared?: readonly string[]; ambience?: AmbienceLevels } & SpatialAudioSim;
+  /** The game's renderer, watched by the performance overlay's hitch recorder. */
+  readonly renderer?: object;
   /** Best score so far (the host persists it when it rises). */
   readonly best: number;
 }

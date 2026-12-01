@@ -1,19 +1,24 @@
 /**
  * The arcade performance overlay: a tab on the left edge, halfway down, showing
- * the frame rate. Clicking it slides out the panel. One DOM implementation for
- * the desktop screen, the phone WebView and the `arcade:play` harness.
+ * the frame rate. Clicking it slides out the panel, which also counts hitches
+ * and copies them as text. One DOM implementation for the desktop screen, the
+ * phone WebView and the `arcade:play` harness.
  */
 
 import { arcadeFx, DEBUG3D_VIEWS, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
-import { drawPassRow, drawPerfTab, hudContentH, HUD_W, PASS_H, ProfilerHud, TAB_H, TAB_W, type ProfilerHudStats } from "@cairn/shared/arcade/pixel/profiler-hud";
+import { HitchRecorder, type FrameWork } from "@cairn/shared/arcade/pixel/hitch";
+import { drawHitchButton, drawHitchLabel, drawPassRow, drawPerfTab, HITCH_BTN_W, HITCH_H, HITCH_LABEL_W, hudContentH, HUD_W, PASS_H, ProfilerHud, TAB_H, TAB_W, type ProfilerHudStats } from "@cairn/shared/arcade/pixel/profiler-hud";
 
 /** Backing pixels per game pixel; the CSS size shrinks on narrow screens. */
 const RES = 2;
 const SLIDE = "180ms ease";
 
 export interface PerfOverlay {
-  /** Call once per presented frame. `width` is the space the game has, in CSS px. */
-  frame(now: number, drawMs: number, stats: ProfilerHudStats, width: number): void;
+  /**
+   * Call once per presented frame. `width` is the space the game has, in CSS px;
+   * `work` is what the host did this frame, for the hitch recorder.
+   */
+  frame(now: number, drawMs: number, stats: ProfilerHudStats, width: number, work: FrameWork): void;
   /** Bring the overlay up to date without counting a frame (paused redraws). */
   redraw(stats: ProfilerHudStats, width: number): void;
   /** Call while no frames are being presented (hidden, paused). */
@@ -46,8 +51,19 @@ function plainButton(label: string): HTMLButtonElement {
   return button;
 }
 
-export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<ArcadeFx>) => void): PerfOverlay {
+export interface PerfOverlayOptions {
+  /** Which game is running, for the first line of a copied hitch report. */
+  title: () => string;
+  /** Identifies the running code in a copied report. */
+  build?: string;
+  /** Put text on the clipboard; hosts without `navigator.clipboard` pass their own. */
+  copy?: (text: string) => void | Promise<void>;
+}
+
+export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<ArcadeFx>) => void, options: PerfOverlayOptions): PerfOverlay {
   const meter = new ProfilerHud();
+  const hitches = new HitchRecorder();
+  const copyText = options.copy ?? ((text: string) => navigator.clipboard.writeText(text));
   const root = document.createElement("div");
   root.style.cssText = "position:absolute;left:0;top:50%;transform:translateY(-50%);display:none;align-items:center;z-index:1;touch-action:none;";
 
@@ -62,7 +78,22 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
   const passButton = plainButton("Cycle 3D debug pass");
   const passCanvas = pixelCanvas(HUD_W, PASS_H);
   passButton.appendChild(passCanvas);
-  column.append(panel, passButton);
+  const hitchRow = document.createElement("div");
+  hitchRow.style.cssText = "display:flex;align-items:center;";
+  const hitchLabel = pixelCanvas(HITCH_LABEL_W, HITCH_H);
+  const hitchButton = (name: string) => {
+    const button = plainButton(name);
+    // A finger needs more than the drawn row to hit.
+    button.style.minHeight = "44px";
+    const canvas = pixelCanvas(HITCH_BTN_W, HITCH_H);
+    button.appendChild(canvas);
+    return { button, canvas };
+  };
+  const timer = hitchButton("Time waits between frames");
+  const copy = hitchButton("Copy hitch report");
+  const clear = hitchButton("Clear hitches");
+  hitchRow.append(hitchLabel, timer.button, copy.button, clear.button);
+  column.append(panel, passButton, hitchRow);
 
   const tab = plainButton("Show performance panel");
   // A finger needs more than the drawn tab to hit.
@@ -113,15 +144,93 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
     onPatch({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
   });
 
+  // A 4 ms timer, off unless asked for: how long it waits during a gap tells a
+  // busy page from an idle one. It costs some wake-ups, so it is a switch.
+  let ticking: ReturnType<typeof setTimeout> | undefined;
+  let tickedAt = 0;
+  let longest = 0;
+  const beat = () => {
+    const now = performance.now();
+    longest = Math.max(longest, now - tickedAt);
+    tickedAt = now;
+    ticking = setTimeout(beat, 4);
+  };
+  const stopTimer = () => {
+    clearTimeout(ticking);
+    ticking = undefined;
+  };
+  /** The longest wait since the last call, not counting this frame's own work. */
+  const timerWait = (tick: number): number | null => {
+    if (ticking === undefined) return null;
+    const wait = Math.max(longest, performance.now() - tickedAt - tick);
+    longest = 0;
+    return wait;
+  };
+  let copyLabel = "COPY";
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  const paintHitches = () => {
+    for (const canvas of [hitchLabel, timer.canvas, copy.canvas, clear.canvas]) size(canvas);
+    timer.button.setAttribute("aria-pressed", String(ticking !== undefined));
+    paint(timer.canvas, (ctx) => drawHitchButton(ctx, ticking === undefined ? "TMR OFF" : "TMR ON"));
+    paint(hitchLabel, (ctx) => drawHitchLabel(ctx, hitches.count));
+    paint(copy.canvas, (ctx) => drawHitchButton(ctx, copyLabel));
+    paint(clear.canvas, (ctx) => drawHitchButton(ctx, "CLEAR"));
+  };
+  const showCopy = (label: string) => {
+    copyLabel = label;
+    paintHitches();
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copyLabel = "COPY";
+      paintHitches();
+    }, 1500);
+  };
+  const report = () => {
+    const fx = arcadeFx();
+    const r = meter.readout;
+    return hitches.report([
+      `Arcade hitches: ${options.title()}`,
+      `screen ${window.innerWidth}x${window.innerHeight} @${window.devicePixelRatio}x, ${r ? `${r.fps}fps now` : "fps unknown"}`,
+      `quality ${fx.quality}, crisp ${fx.crisp}, bloom ${fx.bloom}, weather ${fx.weather}`,
+      `build ${options.build ?? "unknown"}, timer ${ticking === undefined ? "off" : "on"}`,
+      navigator.userAgent,
+    ]);
+  };
+  copy.button.addEventListener("click", () => {
+    // `then` so a missing clipboard (which throws) shows as a failure too.
+    Promise.resolve()
+      .then(() => copyText(report()))
+      .then(() => showCopy("COPIED"), () => showCopy("FAILED"));
+  });
+  timer.button.addEventListener("click", () => {
+    if (ticking === undefined) {
+      tickedAt = performance.now();
+      longest = 0;
+      beat();
+    } else stopTimer();
+    // Reports compare like with like.
+    hitches.clear();
+    paintHitches();
+  });
+  clear.button.addEventListener("click", () => {
+    hitches.clear();
+    paintHitches();
+  });
+
   // No frames arrive while hidden, so the time away is not one slow frame.
-  const onVisibility = () => meter.reset();
+  const restart = () => {
+    meter.reset();
+    hitches.reset();
+  };
+  const onVisibility = restart;
   document.addEventListener("visibilitychange", onVisibility);
 
   const present = (stats: ProfilerHudStats, width: number) => {
     const fx = arcadeFx();
     if (!fx.perfOverlay) {
       root.style.display = "none";
-      meter.reset();
+      stopTimer();
+      restart();
       return;
     }
     root.style.display = "flex";
@@ -139,20 +248,26 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
       size(passCanvas);
       paint(passCanvas, (ctx) => drawPassRow(ctx, fx.debug3d));
     }
+    paintHitches();
   };
 
   return {
-    frame(now, drawMs, stats, width) {
-      if (arcadeFx().perfOverlay) meter.frame(now, drawMs);
+    frame(now, drawMs, stats, width, work) {
+      if (arcadeFx().perfOverlay) {
+        meter.frame(now, drawMs);
+        hitches.frame(now, work, { panelOpen: arcadeFx().perfOpen, timerMs: timerWait(work.tick) });
+      }
       present(stats, width);
     },
     redraw(stats, width) {
-      meter.reset();
+      restart();
       present(stats, width);
     },
-    idle: () => meter.reset(),
+    idle: restart,
     destroy: () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      clearTimeout(copyTimer);
+      stopTimer();
       root.remove();
     },
   };

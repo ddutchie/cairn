@@ -31,6 +31,22 @@ Examples:
 
 Mouse and keyboard go to the sim as on desktop (`down` / `move` / `up`, `setKey`; Task Force, Stacker and Breakout use the same adapters as their app wrappers). The line above the canvas shows the average draw time over the last 30 frames and the sim's `state`.
 
+## Hitch recorder
+
+While the performance overlay is on (panel open or shut), it records every gap between frames over 20 ms. The panel's last row shows the count, with **TMR**, **Copy** and **Clear**. The code is `shared/arcade/pixel/hitch.ts`; it covers the games on `PixelScreen`, the phone's 3D WebView and this harness.
+
+The copied text starts with the screen, settings and build, then totals: how many hitches had a finger down, how many touches were followed by one, how often the panel was open, and how many sim steps on-time frames ran beside what a plain accumulator would have run (the loops step through `shared/arcade/pixel/step-clock.ts`, which keeps a 60 Hz display at one step a frame). Then the last 50 hitches:
+
+- From the frame before the gap: `step`, `draw`, `rest`, `outside` (the part of the gap not spent in frame code), the triangle data sent to the GPU, and tags such as `terrain-rebuild`, `cave-enter`, `cave-chunks` and the sim's events and sound cues.
+- From the frame that arrived late: `late` (delay between its timestamp and its callback), the touches handled during the gap and the time they took (phone only), and the `next:` tags.
+- `timer`, only with **TMR** on: the longest wait for a 4 ms timer. Near the length of the gap, the page was busy; small, it was idle and the delay came from the GPU, display or system. The timer costs some wake-ups, and switching it clears the record.
+
+A phone's WebView clock may only be accurate to 1 ms.
+
+### Known: one late frame when a finger lands (iPhone)
+
+On an iPhone, the frame after each finger-down arrives 28–33 ms after the last (one dropped 60 Hz frame). It is not the game: with the game stopped (no stepping, no drawing, a plain moving square) 20 of 20 touches still did it, the frames before the gap held no frame code, and the touch handler took 0–1 ms. Switching 120 Hz off and making the touch listeners passive changed nothing, and desktop Chromium never does it. It matches the long-standing WebKit report that a touch delays the next `requestAnimationFrame` ([bug 149578](https://bugs.webkit.org/show_bug.cgi?id=149578), [bug 273336](https://lists.webkit.org/pipermail/webkit-unassigned/2024-July/1173295.html)). The native side (the screen's swipe-back gesture and the WebView's own recognizers) was not tested.
+
 ## Console helpers
 
 | Global | What it does |

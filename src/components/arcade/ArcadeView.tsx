@@ -44,6 +44,7 @@ function makeGameFactory(id: PlayableGameId): GameFactory {
     });
     return {
       sim,
+      renderer,
       update: () => {
         sim.step();
         if (sim.persist) sim.persist((save) => storage.set(ANGLER_TANK_KEY, save));
