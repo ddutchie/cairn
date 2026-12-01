@@ -88,7 +88,7 @@ export interface SimCtx {
   moveTarget: LittleFireSim["moveTarget"];
   readonly cancel: LittleFireSim["cancel"];
   npcUnlock: LittleFireSim["npcUnlock"];
-  readonly cozyMode: LittleFireSim["cozyMode"];
+  cozyMode: LittleFireSim["cozyMode"];
   campTopUps: LittleFireSim["campTopUps"];
   tradesMade: LittleFireSim["tradesMade"];
   readonly unlockForgedWeapon: LittleFireSim["unlockForgedWeapon"];
@@ -105,4 +105,11 @@ export interface SimCtx {
   readonly rocks: LittleFireSim["rocks"];
   readonly decorBlockers: LittleFireSim["decorBlockers"];
   readonly babble: LittleFireSim["wandererSystem"]["babble"];
+  readonly penguins: LittleFireSim["penguins"];
+  cozyPenguinId: LittleFireSim["cozyPenguinId"];
+  showMap: LittleFireSim["showMap"];
+  showSheet: LittleFireSim["showSheet"];
+  dragOrigin: LittleFireSim["dragOrigin"];
+  dragCurrent: LittleFireSim["dragCurrent"];
+  dragMoved: LittleFireSim["dragMoved"];
 }

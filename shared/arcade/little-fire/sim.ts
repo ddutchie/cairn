@@ -59,6 +59,7 @@ import { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE
 import { WandererSystem } from "./systems/wanderers";
 import { NPC_TOPUP_GAIN, NPC_TOPUP_COST } from "./tuning";
 import { RimSystem } from "./systems/rim";
+import { CozySystem } from "./systems/cozy";
 export { NPC_TOPUP_GAIN, NPC_TOPUP_COST };
 export { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE };
 export { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC };
@@ -538,7 +539,6 @@ export class LittleFireSim {
   cozyPenguinId: number | null = null;
   npcUnlock: NpcUnlock | null = null;
   npcTrade: WandererCamp | null = null;
-  private cozySavedHero: { x: number; y: number; z: number; yaw: number } | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
@@ -940,7 +940,7 @@ export class LittleFireSim {
     this.npcUnlock = null;
     this.npcTrade = null;
     this.wandererSystem.babbles = [];
-    this.cozySavedHero = null;
+    this.cozySystem.cozySavedHero = null;
     this.shockwaves = [];
     this.projectiles = [];
     this.particles = [];
@@ -1689,7 +1689,7 @@ export class LittleFireSim {
     this.npcUnlock = null;
     this.npcTrade = null;
     this.wandererSystem.babbles = [];
-    this.cozySavedHero = null;
+    this.cozySystem.cozySavedHero = null;
     this.taskCursor = 0;
     this.spawnTimer = 0;
     this.waveBudget = 0;
@@ -1759,6 +1759,19 @@ export class LittleFireSim {
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    get penguins() { return sim.penguins; },
+    get cozyPenguinId() { return sim.cozyPenguinId; },
+    set cozyPenguinId(v) { sim.cozyPenguinId = v; },
+    get showMap() { return sim.showMap; },
+    set showMap(v) { sim.showMap = v; },
+    get showSheet() { return sim.showSheet; },
+    set showSheet(v) { sim.showSheet = v; },
+    get dragOrigin() { return sim.dragOrigin; },
+    set dragOrigin(v) { sim.dragOrigin = v; },
+    get dragCurrent() { return sim.dragCurrent; },
+    set dragCurrent(v) { sim.dragCurrent = v; },
+    get dragMoved() { return sim.dragMoved; },
+    set dragMoved(v) { sim.dragMoved = v; },
     riverHalfWidth: (...args) => sim.riverHalfWidth(...args),
     get bridges() { return sim.bridges; },
     get riverSide() { return sim.riverSide; },
@@ -1779,6 +1792,7 @@ export class LittleFireSim {
     get npcUnlock() { return sim.npcUnlock; },
     set npcUnlock(v) { sim.npcUnlock = v; },
     get cozyMode() { return sim.cozyMode; },
+    set cozyMode(v) { sim.cozyMode = v; },
     get campTopUps() { return sim.campTopUps; },
     set campTopUps(v) { sim.campTopUps = v; },
     get tradesMade() { return sim.tradesMade; },
@@ -1874,6 +1888,7 @@ export class LittleFireSim {
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly cozySystem = new CozySystem(this.ctx);
   private readonly rimSystem = new RimSystem(this.ctx);
   private readonly wandererSystem = new WandererSystem(this.ctx);
   private readonly fireSystem = new FireSystem(this.ctx);
@@ -1891,6 +1906,9 @@ export class LittleFireSim {
   }
 
   // ── System delegates ──
+  get nearbyCozyPenguin() { return this.cozySystem.nearbyCozyPenguin; }
+  enterCozyMode(...args: Parameters<CozySystem["enterCozyMode"]>) { return this.cozySystem.enterCozyMode(...args); }
+  exitCozyMode(...args: Parameters<CozySystem["exitCozyMode"]>) { return this.cozySystem.exitCozyMode(...args); }
   spawnEdgeEvent(...args: Parameters<RimSystem["spawnEdgeEvent"]>) { return this.rimSystem.spawnEdgeEvent(...args); }
   get nearbyEdgeEvent() { return this.rimSystem.nearbyEdgeEvent; }
   claimEdgeEvent(...args: Parameters<RimSystem["claimEdgeEvent"]>) { return this.rimSystem.claimEdgeEvent(...args); }
@@ -2142,95 +2160,6 @@ export class LittleFireSim {
       if (d < 28) melt = Math.max(melt, clamp((28 - d) / 13, 0, 1));
     }
     return clamp(this.snowCover * (1 - melt), 0, 1);
-  }
-
-  /** Friendly penguin warming up near the campfire within reach of the hero. */
-  get nearbyCozyPenguin(): Penguin | null {
-    if (this.state !== "play" || !this.fire.lit || this.cozyMode) return null;
-    let best: Penguin | null = null;
-    let bestD = 44;
-    for (const p of this.penguins) {
-      if (Math.hypot(p.x - this.fire.x, p.y - this.fire.y) > 64) continue;
-      const d = Math.hypot(p.x - this.hero.x, p.y - this.hero.y);
-      if (d <= bestD) {
-        bestD = d;
-        best = p;
-      }
-    }
-    return best;
-  }
-
-  /** Zoom into a calm, ambient fireside break beside the campfire and a penguin (pauses combat & clock). */
-  enterCozyMode(p: Penguin): boolean {
-    if (this.state !== "play" || !this.fire.lit || this.npcUnlock || this.npcTrade) return false;
-    if (Math.hypot(p.x - this.fire.x, p.y - this.fire.y) > 68) return false;
-    this.cozyMode = true;
-    this.cozyPenguinId = p.id;
-    this.soundAt("penguin-noot", p);
-    this.showMap = false;
-    this.showSheet = false;
-    this.keys.clear();
-    this.moveTarget = null;
-    this.dragOrigin = null;
-    this.dragCurrent = null;
-    this.dragMoved = false;
-
-    this.cozySavedHero = { x: this.hero.x, y: this.hero.y, z: this.hero.z, yaw: this.hero.yaw };
-
-    // Settle the penguin right at the hearth facing the flames
-    const pDist = Math.hypot(p.x - this.fire.x, p.y - this.fire.y);
-    if (pDist > 34 || pDist < 20) {
-      const pa = Math.atan2(p.y - this.fire.y, p.x - this.fire.x);
-      p.x = this.fire.x + Math.cos(pa) * 26;
-      p.y = this.fire.y + Math.sin(pa) * 26;
-      p.z = this.surfaceZ(p.x, p.y);
-    }
-    p.state = "cozy";
-    p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
-    p.hopTimer = 22;
-
-    // Place hero beside the penguin around the fire pit, facing the flames
-    const pAng = Math.atan2(p.y - this.fire.y, p.x - this.fire.x);
-    let hx = this.fire.x + Math.cos(pAng + 0.92) * 28;
-    let hy = this.fire.y + Math.sin(pAng + 0.92) * 28;
-    for (const off of [0.92, -0.92, 1.25, -1.25, 0.68, -0.68]) {
-      const cx = this.fire.x + Math.cos(pAng + off) * 28;
-      const cy = this.fire.y + Math.sin(pAng + off) * 28;
-      if (this.canWalkTo(cx, cy)) {
-        hx = cx;
-        hy = cy;
-        break;
-      }
-    }
-    this.hero.x = hx;
-    this.hero.y = hy;
-    this.hero.z = this.surfaceZ(hx, hy);
-    this.hero.vx = 0;
-    this.hero.vy = 0;
-    this.hero.swingTimer = 0;
-    this.hero.yaw = Math.atan2(this.fire.x - hx, this.fire.y - hy);
-
-    this.events.push("select");
-    this.pops.push({ text: "COZY BY THE FIRE", color: "#fff2a0", x: p.x, y: p.y, z: p.z + 20, life: 70 });
-    return true;
-  }
-
-  /** Leave Cozy Mode and return seamlessly to the active run. */
-  exitCozyMode(): boolean {
-    if (!this.cozyMode) return false;
-    this.cozyMode = false;
-    if (this.cozySavedHero) {
-      this.hero.x = this.cozySavedHero.x;
-      this.hero.y = this.cozySavedHero.y;
-      this.hero.z = this.cozySavedHero.z;
-      this.hero.yaw = this.cozySavedHero.yaw;
-      this.cozySavedHero = null;
-    }
-    const p = this.penguins.find((q) => q.id === this.cozyPenguinId);
-    if (p) p.hopTimer = 14;
-    this.cozyPenguinId = null;
-    this.events.push("panel");
-    return true;
   }
 
   /** Ambient daylight factor: 1 at noon, 0.55 at dusk, 0.14 at deep night. */
@@ -3176,7 +3105,7 @@ export class LittleFireSim {
     }
     if (this.cozyMode) {
       this.animT++;
-      this.stepCozyAmbient();
+      this.cozySystem.stepCozyAmbient();
       this.particleSystem.stepParticles();
       return;
     }
@@ -3244,54 +3173,6 @@ export class LittleFireSim {
     this.stepSoundscape();
     this.stepWarnings();
     this.particleSystem.stepParticles();
-  }
-
-  /** Ambient campfire embers, fireflies, and cozy penguin hops during Cozy Mode (clock & combat paused). */
-  private stepCozyAmbient(): void {
-    // The penguin beside you chirps and flaps now and then.
-    const buddy = this.penguins.find(q => q.id === this.cozyPenguinId);
-    if (buddy && this.soundRand() < 0.006) this.soundAt(this.soundRand() < 0.65 ? "penguin-chirp" : "penguin-flap", buddy);
-    if (this.fire.lit && (this.t & 1) === 0) {
-      this.particles.push({
-        x: this.fire.x + (this.rand() - 0.5) * 7,
-        y: this.fire.y + (this.rand() - 0.5) * 7,
-        z: 4,
-        vx: (this.rand() - 0.5) * 0.22,
-        vy: (this.rand() - 0.5) * 0.22,
-        vz: 0.6 + this.rand() * 0.5,
-        size: this.fire.level >= 2 ? 3 : 2,
-        color: this.rand() < 0.45 ? "#fff2a0" : this.rand() < 0.8 ? "#ff9e44" : "#ff5232",
-        life: 26,
-        maxLife: 26,
-        kind: "ember",
-      });
-    }
-    if (!this.calm && (this.t & 9) === 0) {
-      const a = this.rand() * Math.PI * 2;
-      const r = 22 + this.rand() * 88;
-      const fx = this.fire.x + Math.cos(a) * r;
-      const fy = this.fire.y + Math.sin(a) * r;
-      this.particles.push({
-        x: fx,
-        y: fy,
-        z: this.groundHeight(fx, fy) + 6 + this.rand() * 14,
-        vx: (this.rand() - 0.5) * 0.25,
-        vy: (this.rand() - 0.5) * 0.25,
-        vz: (this.rand() - 0.5) * 0.16,
-        size: 2,
-        color: this.rand() < 0.5 ? "#ffe58a" : "#c8ff7a",
-        life: 48,
-        maxLife: 48,
-        kind: "firefly",
-      });
-    }
-    for (const p of this.penguins) {
-      if (p.hopTimer > 0) p.hopTimer--;
-      if (p.state === "cozy") {
-        p.yaw = Math.atan2(this.fire.x - p.x, this.fire.y - p.y);
-        if (p.hopTimer === 0 && this.rand() < 0.008) p.hopTimer = 18;
-      }
-    }
   }
 
   private placeCaveEntrances(): void {
