@@ -20,7 +20,7 @@ import { runtimeClient } from "@/lib/ipc/runtime";
 import { sessionClient } from "@/lib/ipc/session";
 import { hasElectron } from "@/lib/ipc/client";
 import type { PendingQuestion } from "@/lib/conversation/message";
-import { unwrapSessionPayload } from "@/lib/conversation/session";
+import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
 import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn, id } from "@/lib/utils";
@@ -433,8 +433,8 @@ export function AgentChatPane({ session, isActive }: AgentChatPaneProps) {
         void (async () => {
           try {
             const result = await sessionClient.getSessionMessages(sessionId);
-            const rows = unwrapSessionPayload(result).messages;
-            if (rows.length) useCairnStore.setState((s) => ({ terminalSessions: s.terminalSessions.map((t) => t.sessionId === sessionId ? { ...t, messages: rows as never } : t) }));
+            const messages = normalizeAgentSessionPayload(result).messages;
+            if (messages.length) useCairnStore.setState((s) => ({ terminalSessions: s.terminalSessions.map((t) => t.sessionId === sessionId ? { ...t, messages } : t) }));
           } catch (err) { console.warn("[AgentChatPane] compact reload failed", err); }
           addAgentMessage(sessionId, { id: id(), role: "system" as const, content: e.messageCount > 0 ? `Context compacted — session history summarised into ${e.messageCount} messages.` : "Nothing to compact — session history is too short.", timestamp: new Date().toISOString() });
         })();

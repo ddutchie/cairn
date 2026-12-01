@@ -103,6 +103,7 @@ function chatToolCall(tool: ChatToolCallRecord): ConversationToolCall {
     args: parseArgs(tool.args),
     ok: tool.ok !== false,
     output: tool.output,
+    error: tool.error,
     cairnRef: tool.cairnRef,
     externalRef: tool.externalRef,
     meta: tool.meta,
@@ -162,7 +163,8 @@ export function toConversationSubagent(
   }
   return {
     id: subagent.childSessionId,
-    label: "Sub-agent",
+    label: subagent.label || "Sub-agent",
+    instruction: subagent.instruction,
     result: subagent.result,
     running: subagent.running,
     messages: subagent.messages.map((message) => toConversationMessage(message)),

@@ -3,7 +3,7 @@
 import { MIN_CHAT_PANEL_WIDTH, MIN_MAIN_CONTENT_WIDTH } from "@/store/slices/ui-layout";
 import React, { useEffect, useState, useRef } from "react";
 import { useCairnStore } from "@/store";
-import { unwrapSessionPayload } from "@/lib/conversation/session";
+import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
 import { sessionClient } from "@/lib/ipc/session";
 import { noteFilesClient } from "@/lib/ipc/notes";
 import { changesClient } from "@/lib/ipc/workspace";
@@ -237,31 +237,13 @@ export default function Home() {
             const history = useCairnStore.getState().codingSessionHistory;
             if (history.length > 0) {
               const latest = history[0];
-              // Load messages for the latest session — session-as-truth (engine JSONL),
-              // SQLite fallback for pre-engine sessions. Mirrors the chat load path.
-              // db:session:messages returns { messages, usage?, contextRing?, todos? }.
-              type SessionRow = {
-                id: string; role: "user" | "assistant" | "error"; content: string;
-                reasoning: string | null;
-                toolCalls: unknown[] | null; subagents: unknown[] | null; timestamp: string;
-              };
+              // Normalize engine replay into the coding store's live transcript shape.
               const sessRes = await sessionClient.getSessionMessages(latest.id);
-              const payload = unwrapSessionPayload(sessRes);
-              const rows: SessionRow[] | undefined = payload.messages.length > 0 ? payload.messages as unknown as SessionRow[] : undefined;
+              const payload = normalizeAgentSessionPayload(sessRes);
               const lastUsage = payload.usage as import("@/store/slices/terminal-sessions").TerminalSession["lastUsage"];
               if (payload.todos && payload.todos.length > 0) {
                 state.setSessionTodos(latest.id, payload.todos.map((t) => ({ content: t.title, status: t.status, priority: "medium" as const })));
               }
-              const messages = (rows ?? []).map((r) => ({
-                id: r.id,
-                role: r.role,
-                content: r.content,
-                reasoning: r.reasoning ?? undefined,
-                toolCalls: r.toolCalls ?? undefined,
-                subagents: r.subagents ?? undefined,
-                timestamp: r.timestamp,
-              })) as import("@/store/slices/terminal-sessions").AgentMessage[];
-
               state.addTerminalSession({
                 sessionId:   latest.id,
                 taskId:      latest.taskId ?? latest.id,
@@ -274,7 +256,7 @@ export default function Home() {
                 exitCode:    null,
                 spawnedAt:   latest.spawnedAt,
                  sessionType: "coding",
-                 messages,
+                 messages: payload.messages,
                 mode:        latest.mode,
                 planNoteId:  latest.planNoteId ?? undefined,
                 planContent: latest.planContent ?? undefined,

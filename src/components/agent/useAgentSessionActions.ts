@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useCairnStore } from "@/store";
 import { id } from "@/lib/utils";
 import type { AgentMessage, CodingSessionSummary, SessionPresentation, TerminalSession } from "@/types";
-import { unwrapSessionPayload } from "@/lib/conversation/session";
+import { normalizeAgentSessionPayload } from "@/lib/conversation/session";
 import { sessionClient } from "@/lib/ipc/session";
 
 /**
@@ -78,27 +78,12 @@ export function useAgentSessionActions() {
       let messages: AgentMessage[] = [];
       let lastUsage: TerminalSession["lastUsage"] = undefined;
       try {
-        type RowType = {
-          id: string; role: "user" | "assistant" | "error"; content: string;
-          reasoning?: string | null;
-          toolCalls: unknown[] | null; subagents: unknown[] | null; timestamp: string;
-        };
         const sessRes = await sessionClient.getSessionMessages(summary.id);
-        const payload = unwrapSessionPayload(sessRes);
-        const rows: RowType[] | undefined = payload.messages.length > 0 ? payload.messages as unknown as RowType[] : undefined;
+        const payload = normalizeAgentSessionPayload(sessRes);
+        messages = payload.messages;
         lastUsage = payload.usage as TerminalSession["lastUsage"];
         if (payload.todos && payload.todos.length > 0) {
           useCairnStore.getState().setSessionTodos(summary.id, payload.todos.map((t) => ({ content: t.title, status: t.status, priority: "medium" as const })));
-        }
-
-        if (rows) {
-          messages = rows.map((r) => ({
-            id: r.id, role: r.role, content: r.content,
-            reasoning: (r.reasoning ?? undefined) as AgentMessage["reasoning"],
-            toolCalls: (r.toolCalls ?? undefined) as AgentMessage["toolCalls"],
-            subagents: (r.subagents ?? undefined) as AgentMessage["subagents"],
-            timestamp: r.timestamp,
-          }));
         }
       } catch { /* ok */ }
 
