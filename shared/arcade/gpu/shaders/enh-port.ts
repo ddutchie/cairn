@@ -96,6 +96,22 @@ float unpackDepth(vec2 rg) {
   return rg.r + rg.g * (1.0 / 255.0);
 }
 
+// Soft shadow edges: 8 taps on a Vogel (golden-angle spiral) disk of radius
+// 1, scaled to the penumbra width in texels. Interleaved gradient noise turns
+// the disk per pixel, so the edge reads as an even gradient instead of the
+// stair-steps a fixed grid leaves on diagonal edges.
+const vec2 PCF_DISK[8] = vec2[8](
+  vec2(0.2500, 0.0000), vec2(-0.3193, 0.2925), vec2(0.0489, -0.5569), vec2(0.4024, 0.5249),
+  vec2(-0.7385, -0.1306), vec2(0.6996, -0.4450), vec2(-0.2340, 0.8705), vec2(-0.4463, -0.8593)
+);
+
+// The disk's per-pixel rotation, pre-scaled by the radius in uv units.
+mat2 pcfRotation(float radius) {
+  float a = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+  float c = cos(a) * radius, s = sin(a) * radius;
+  return mat2(c, s, -s, c);
+}
+
 float samplePtShadow(vec3 wp, vec3 n) {
   if (uHasPtShadow < 0.5) return 1.0;
   vec3 v = (wp + n * 1.1) - uPtPos[0];
@@ -130,14 +146,14 @@ float samplePtShadow(vec3 wp, vec3 n) {
   vec2 baseUv = tile + localUv * 0.5;
   float cur = dist / uPtShadowRange;
   float bias = 0.014;
-  float t = 1.0 / 512.0;
+  // 2 texels of the 512 atlas; localUv's clamp keeps every tap inside its face.
+  mat2 rot = pcfRotation(2.0 / 512.0);
   float vis = 0.0;
-  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2(-t, -t)).rg)) ? 1.0 : 0.0;
-  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2( t, -t)).rg)) ? 1.0 : 0.0;
-  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2(-t,  t)).rg)) ? 1.0 : 0.0;
-  vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + vec2( t,  t)).rg)) ? 1.0 : 0.0;
+  for (int i = 0; i < 8; i++) {
+    vis += (cur - bias <= unpackDepth(texture(uPtShadowMap, baseUv + rot * PCF_DISK[i]).rg)) ? 1.0 : 0.0;
+  }
   float rangeFade = 1.0 - smoothstep(0.84, 1.0, cur);
-  return mix(1.0, vis * 0.25, rangeFade);
+  return mix(1.0, vis * 0.125, rangeFade);
 }
 
 float sampleShadow(vec3 wp, vec3 n) {
@@ -146,13 +162,13 @@ float sampleShadow(vec3 wp, vec3 n) {
   vec3 p = lp.xyz * 0.5 + 0.5;
   if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
   float bias = 0.0038;
-  float texel = 1.0 / 1024.0;
+  // A 2.5-texel penumbra on the 1024 sun map.
+  mat2 rot = pcfRotation(2.5 / 1024.0);
   float vis = 0.0;
-  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2(-texel, -texel)).rg)) ? 1.0 : 0.0;
-  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2( texel, -texel)).rg)) ? 1.0 : 0.0;
-  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2(-texel,  texel)).rg)) ? 1.0 : 0.0;
-  vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + vec2( texel,  texel)).rg)) ? 1.0 : 0.0;
-  vis *= 0.25;
+  for (int i = 0; i < 8; i++) {
+    vis += (p.z - bias <= unpackDepth(texture(uShadowMap, p.xy + rot * PCF_DISK[i]).rg)) ? 1.0 : 0.0;
+  }
+  vis *= 0.125;
   float edge = smoothstep(0.01, 0.10, min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y)));
   return mix(1.0, vis, edge);
 }

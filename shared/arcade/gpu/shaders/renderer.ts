@@ -9,7 +9,7 @@
  *   matching the CPU software rasterizer at ~0.11 luma.
  * - enhanced (used by live desktop + mobile games): per-pixel 16-point-light
  *   shading & smooth fog, Fresnel rim light, animated per-pixel water ripples,
- *   atmospheric sky (stars + sun halo), 512×512 2×2 PCF sun shadow map, and
+ *   atmospheric sky (stars + sun halo), 1024×1024 sun shadow map (rotated 8-tap PCF), and
  *   WebGL2 MRT HDR bloom + separable Gaussian blur + unified vignette/grain.
  */
 
