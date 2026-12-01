@@ -58,6 +58,10 @@ export class Autopilot {
   }
 
   tick(sim: LittleFireSim): void {
+    if (sim.caveOutcome) {
+      sim.dismissCaveOutcome();
+      return;
+    }
     if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.showMap || sim.showSheet) return;
     if (sim.hasForgedWeapon && sim.weapon !== "forge") sim.equipItem("forge");
     if (sim.nightsSurvived > 0 && sim.armor === "clothes") {
@@ -472,6 +476,7 @@ export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result:
   }
   if (sim.state === "play") {
     sim.leaveCave();
+    sim.caveOutcome = null;
     Object.assign(sim.hero, previous);
   }
   return { result, frames: frame };

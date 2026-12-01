@@ -57,6 +57,15 @@ export class PenguinSystem {
     this.spawnCd = FIRST_SPAWN;
   }
 
+  /** Ticks until the next visitor may arrive, for a saved run. */
+  get spawnCountdown(): number { return this.spawnCd; }
+
+  /** Puts back a saved run's visitors and spawn timer. */
+  load(penguins: Penguin[], spawnCd: number): void {
+    this.penguins = penguins;
+    this.spawnCd = spawnCd;
+  }
+
   /** Spawn a friendly penguin from the river/woods to come cozy up by the campfire. */
   spawn(): Penguin {
     const ctx = this.ctx;

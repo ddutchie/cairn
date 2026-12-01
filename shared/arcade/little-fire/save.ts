@@ -1,0 +1,109 @@
+/**
+ * A saved run of A Little Fire, and the checks a host's stored copy must pass
+ * before it is offered on the title screen.
+ *
+ * A save holds only what the world cannot rebuild. The world itself is
+ * regenerated from the projects the run started with (kept in the save, since
+ * the workspace may have changed since), and the save then puts back what the
+ * run changed: the hero, the fire, chopped trees, camp levels, torches and so on.
+ * The sim makes and applies saves (`snapshotRun` / `restoreRun` on the sim);
+ * this file owns their shape.
+ */
+import type { ArcadeProject } from "../pixel/arcade-data";
+import type { EquipmentId, ArmorId, WeaponId } from "./equipment";
+import type { HeroClass } from "./models";
+import type { EdgeEventKind, LittleFireSim, RimNomad, TorchWard, WoodDrop, EdgeEvent, WeatherKind } from "./sim";
+import type { Penguin } from "./systems/penguins";
+
+/** Bump whenever the shape or meaning of a save changes: an older save is then cleared, not migrated. */
+export const SAVE_VERSION = 1;
+
+/** Taken at dawn (the checkpoint) or during the day (when the player leaves, and every so often). */
+export type SaveKind = "dawn" | "day";
+
+/** A chopped or damaged tree: `[id, hp, respawnTimer]`. Untouched trees come back from the seed. */
+export type TreeChange = [id: number, hp: number, respawnTimer: number];
+
+/** What a wanderer camp gains during a run. Where it stands comes from the seed. */
+export interface SavedCamp {
+  id: string;
+  level: number;
+  maxLevel: number;
+  stackFuel: number;
+  discovered: boolean;
+}
+
+export interface LittleFireSave {
+  v: typeof SAVE_VERSION;
+  kind: SaveKind;
+  /** The projects the run's world was built from, which may no longer match the workspace. */
+  projects: ArcadeProject[];
+  heroClass: HeroClass;
+  day: number;
+  phase: "day" | "dusk";
+  cycleTick: number;
+  nightsSurvived: number;
+  weather: WeatherKind;
+  snowCover: number;
+  score: number;
+  treesChopped: number;
+  foesSlain: number;
+  tradesMade: number;
+  campTopUps: number;
+  furthestDist: number;
+  edgeEventsClaimed: number;
+  t: number;
+  nextId: number;
+  /** The gameplay random generator's state, so a loaded save rolls the same way every time. */
+  rand: number;
+  caveRun: number;
+  caveAttempted: boolean;
+  caveEntrance: { x: number; y: number; z: number } | null;
+  caveReward: LittleFireSim["caveReward"];
+  weapon: WeaponId;
+  armor: ArmorId;
+  selectedItem: EquipmentId;
+  hasForgedWeapon: boolean;
+  taskCursor: number;
+  wispCd: number;
+  lastEdgeKind: EdgeEventKind | null;
+  prevNomadQuad: number;
+  hero: LittleFireSim["hero"];
+  fire: LittleFireSim["fire"];
+  upgrades: LittleFireSim["upgrades"];
+  boons: LittleFireSim["boons"];
+  trees: TreeChange[];
+  camps: SavedCamp[];
+  torches: TorchWard[];
+  drops: WoodDrop[];
+  penguins: Penguin[];
+  penguinSpawnCd: number;
+  edgeEvent: EdgeEvent | null;
+  rimNomad: RimNomad | null;
+}
+
+/** What a host's stored value turned out to be. */
+export type SaveCheck =
+  | { status: "ok"; save: LittleFireSave }
+  /** A save from an earlier version of the game: tell the player once, then clear it. */
+  | { status: "stale" }
+  | { status: "none" };
+
+const CLASSES: readonly HeroClass[] = ["range", "magic", "melee"];
+
+/** Checks a stored value before it is trusted. Anything not shaped like a save counts as no save. */
+export function checkSave(raw: unknown): SaveCheck {
+  if (!raw || typeof raw !== "object") return { status: "none" };
+  const save = raw as Partial<LittleFireSave>;
+  if (typeof save.v !== "number") return { status: "none" };
+  if (save.v !== SAVE_VERSION) return { status: "stale" };
+  const shaped = (save.kind === "dawn" || save.kind === "day") && Array.isArray(save.projects) && save.projects.length > 0 &&
+    CLASSES.includes(save.heroClass as HeroClass) && Number.isFinite(save.day) && (save.day ?? 0) >= 1 &&
+    !!save.hero && !!save.fire && Array.isArray(save.trees) && Array.isArray(save.camps);
+  return shaped ? { status: "ok", save: save as LittleFireSave } : { status: "stale" };
+}
+
+/** A plain copy, so a save never shares objects with the running sim. */
+export function cloneSave<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}

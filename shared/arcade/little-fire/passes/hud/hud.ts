@@ -10,7 +10,7 @@ import { titanBrain } from "../../foes";
 import { HERO_SPECS } from "../../models";
 import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../../sim";
 import type { FrameCtx } from "../frame";
-import { drawNpcTrade, drawNpcUnlock } from "./overlays";
+import { drawCaveOutcome, drawNpcTrade, drawNpcUnlock } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "drawCompass"
@@ -28,6 +28,11 @@ export function drawHud(f: HudFrame): void {
 
   if (s.npcTrade) {
     drawNpcTrade(f, s.npcTrade);
+    return;
+  }
+
+  if (s.caveOutcome) {
+    drawCaveOutcome(f, s.caveOutcome, frameRect.bottom, s.caveOutcomeReady);
     return;
   }
 

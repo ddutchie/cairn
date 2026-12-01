@@ -57,6 +57,7 @@ On an iPhone, the frame after each finger-down arrives 28–33 ms after the last
 | `calls()` | Surface calls one frame makes (`drawRect`, `drawStack`, `drawImageRect`…) |
 | `prof()` | Engine census + span sample for the last frames (`tri`, `lit`, per-section ms) — only while the Profiler toggle is on |
 | `landAt(i?)` | Wayfinder: park the boat beside island `i` (default: the first unexplored one) and land, to get straight to the 3D island stage |
+| `clearSave()` | Forget the game's saved run (A Little Fire keeps one in this browser's `localStorage`, under `arcadePlay:save:<game>`); reload to see the title without CONTINUE |
 
 `measure()` is the CPU cost of drawing in Chrome. **`calls()` is the better predictor of mobile cost:** on the Skia backend every surface call crosses into native code, so a frame of a thousand `drawRect`s is slow on a phone even when Chrome draws it in 2 ms. The 3D games render into a `Framebuffer3D` and hand it over in one `drawImageRect`, which is why they make tens of calls per frame, not thousands. Confirm on a device before trusting either number, or start with the benchmark below.
 

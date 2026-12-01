@@ -3,9 +3,11 @@ import { nearbyCaveScenery } from "./cave-scenery";
 import { describe, expect, it } from "vitest";
 import { caveAttackHits, caveBossFor } from "./cave-boss";
 import { buildCave, CAVE_TILE, caveTileKey } from "./cave";
+import { planCaveEncounter } from "./cave-encounters";
 import { CAVE_STEP } from "./cave-relief";
 import { Autopilot, caveTravelTarget } from "./autopilot";
 import { CINDER_TRIAL_NIGHT, CYCLE_FRAMES, FIRE_FEED_RANGE, LittleFireSim, SURVIVE_NIGHTS } from "./sim";
+import { CAVE_SPEED_CAP, HERO_SPEED_CAP } from "./tuning";
 
 function dawn(sim: LittleFireSim): void {
   sim.phase = "night";
@@ -420,25 +422,34 @@ describe("Cavern expedition", () => {
     expect(opened.size).toBeGreaterThan(1);
   });
 
-  it("returns a defeated hero to the open entrance, losing wood but keeping the run", () => {
+  it("wakes a defeated hero by the fire, losing wood and some fuel but keeping the run", () => {
     const sim = openCave();
-    const mouth = sim.caveEntrance!;
     const clock = sim.cycleTick;
     const fuel = sim.fire.fuel;
     sim.hero.hp = 1;
-    sim.hero.wood = 8;
     sim.hero.attackCd = 100;
     Object.assign(sim.enemies[0], { x: sim.hero.x + 4, y: sim.hero.y, dormant: 0 });
     // Blows wind up before they land.
     for (let tick = 0; tick < 40 && sim.cave; tick++) sim.step();
     expect(sim.state).toBe("play");
     expect(sim.cave).toBeNull();
-    expect(sim.hero.x).toBe(mouth.x);
-    expect(sim.hero.y).toBe(mouth.y - 24);
+    expect(sim.caveOutcome?.kind).toBe("fell");
+    expect(sim.caveOutcome?.title).toBe("YOU AWAKE BY YOUR FIRE");
+    expect(Math.hypot(sim.hero.x - sim.fire.x, sim.hero.y - sim.fire.y)).toBeLessThanOrEqual(30);
     expect(sim.hero.wood).toBe(0);
     expect(sim.hero.hp).toBe(Math.ceil(sim.hero.maxHp * 0.35));
+    expect(sim.fire.fuel).toBeLessThan(fuel);
+    expect(sim.fire.fuel).toBeGreaterThan(0);
+    const burned = sim.fire.fuel;
+
+    // The screen holds the world still and cannot be skipped at once.
+    sim.step();
+    expect(sim.dismissCaveOutcome()).toBe(false);
+    for (let tick = 0; tick < 40; tick++) sim.step();
     expect(sim.cycleTick).toBe(clock);
-    expect(sim.fire.fuel).toBe(fuel);
+    expect(sim.fire.fuel).toBe(burned);
+    sim.setKey("Enter", true);
+    expect(sim.caveOutcome).toBeNull();
     expect(sim.enterCave()).toBe(false);
     dawn(sim);
     expect(sim.hasAttemptedCave).toBe(false);
@@ -650,11 +661,16 @@ describe("Cavern expedition", () => {
     const hp = sim.hero.hp;
     tap(sim, sim.sheetButtonRect());
     expect(sim.cave).toBeNull();
+    expect(sim.caveOutcome?.kind).toBe("left");
     expect(sim.caveReward).toBeNull();
     expect(sim.cycleTick).toBe(clock);
     expect(sim.fire.fuel).toBe(fuel);
     expect(sim.hero.hp).toBe(hp);
     expect(sim.enterCave()).toBe(false);
+    for (let tick = 0; tick < 40; tick++) sim.step();
+    expect(sim.cycleTick).toBe(clock);
+    tap(sim, { x: 10, y: 10, w: 1, h: 1 });
+    expect(sim.caveOutcome).toBeNull();
     sim.step();
     expect(sim.cycleTick).toBe(clock + 1);
   });
@@ -666,8 +682,8 @@ describe("Cavern expedition", () => {
     const pot = world.pots[0];
     pot.broken = true;
     // This scripted walker never dodges a telegraph, so it needs the health to
-    // trade blows through the guardian's longer fight.
-    sim.hero.maxHp = sim.hero.hp = 400;
+    // trade blows through tougher cavern foes and the guardian's longer fight.
+    sim.hero.maxHp = sim.hero.hp = 700;
     expect(sim.canWalkTo(0, sim.cave!.regions[0].gateY)).toBe(false);
     expect(sim.chooseCaveReward(0)).toBe(false);
     for (let index = 0; index < sim.cave!.regions.length; index++) {
@@ -681,7 +697,8 @@ describe("Cavern expedition", () => {
           const dx = foe.x - sim.hero.x, dy = foe.y - sim.hero.y;
           const distance = Math.hypot(dx, dy) || 1;
           const direction = distance > sim.heroAttackRange * 0.88 ? 1 : distance < 55 ? -1 : 0;
-          sim.moveTarget = {
+          // Closing in, the tap-to-move route finds the stair down into a basin.
+          sim.moveTarget = direction > 0 ? { x: foe.x, y: foe.y } : {
             x: Math.max(-room.halfWidth, Math.min(room.halfWidth, sim.hero.x + 22 * direction * dx / distance)),
             y: Math.max(-room.halfLength, Math.min(room.halfLength, sim.hero.y + 22 * direction * dy / distance)),
           };
@@ -715,4 +732,33 @@ describe("Cavern expedition", () => {
     expect(sim.cave).toBeNull();
     expect(sim.cycleTick).toBe(clock);
   }, 30_000);
+});
+
+describe("Stride and cavern balance", () => {
+  it("gives each boot tier less stride than the last and caps the total, lower underground", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("range");
+    const stride = (tiers: number) => {
+      sim.upgrades.boots = tiers;
+      return sim.heroSpeedMult;
+    };
+    const steps = [1, 2, 3, 4, 5].map(tier => stride(tier) - stride(tier - 1));
+    for (let i = 1; i < steps.length; i++) expect(steps[i]).toBeLessThan(steps[i - 1]);
+    expect(stride(3)).toBeCloseTo(1.24);
+
+    sim.upgrades.boots = 5;
+    sim.boons.waystone = 3;
+    expect(sim.heroSpeedMult).toBeCloseTo(1.43);
+    sim.armor = "trailcoat";
+    expect(sim.heroSpeedMult).toBe(HERO_SPEED_CAP);
+    sim.cave = {} as NonNullable<typeof sim.cave>;
+    expect(sim.heroSpeedMult).toBe(CAVE_SPEED_CAP);
+    sim.cave = null;
+  });
+
+  it("fills cavern chambers with more foes on later days", () => {
+    const foes = (day: number) => planCaveEncounter(null, 0, () => 0.99, day).foes.length;
+    expect(foes(2)).toBe(foes(1));
+    expect(foes(5)).toBe(foes(1) + 2);
+  });
 });

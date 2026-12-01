@@ -52,7 +52,14 @@ export interface RegistrySim extends SpatialAudioSim, TouchSim {
   cancel(): void;
   setKey(code: string, down: boolean): boolean;
   resize(width: number, height: number, hud?: PixelHud): void;
-  persist?(write: (save: AnglerSave) => boolean): void;
+  /**
+   * Games that keep something between visits (Angler's tank, a Little Fire run): call every
+   * frame with the host's writer. Each game checks the shape of what it gets back in `env.save`.
+   * A null save clears the stored one.
+   */
+  persist?(write: (save: unknown) => boolean): void;
+  /** The host is closing or going to the background: save now if the game can. */
+  suspend?(): void;
   pressButton?(x: number, y: number): boolean;
   releaseHop?(): void;
 }
@@ -69,12 +76,17 @@ export interface GameCreateEnv {
   inputMode: InputMode;
   best: number;
   data: ArcadeData;
-  anglerSave?: AnglerSave | null;
+  /** What the game last persisted (unchecked), for games with a `saveKey`. */
+  save?: unknown;
 }
 
 export interface GameEntry {
   id: PlayableGameId;
   bestKey: string;
+  /** Where a host stores what the game persists; absent for games that keep nothing. */
+  saveKey?: string;
+  /** "workspace": hosts keep one save per workspace (suffix the key with its id). Default: one per device. */
+  saveScope?: "device" | "workspace";
   create<Img, Frame>(backend: PixelBackend<Img, Frame>, env: GameCreateEnv): { sim: RegistrySim; renderer: RegistryRenderer<Frame> };
 }
 
@@ -165,6 +177,7 @@ export const GAME_REGISTRY: Record<PlayableGameId, GameEntry> = {
   angler: {
     id: "angler",
     bestKey: bestKeyFor("angler"),
+    saveKey: "arcadeAngler:tank",
     create(backend, env) {
       const sim = new AnglerSim({
         width: env.width,
@@ -175,12 +188,29 @@ export const GAME_REGISTRY: Record<PlayableGameId, GameEntry> = {
         projects: env.data.projects,
         demo: env.data.demo,
         liveIds: env.data.liveIds,
-        save: env.anglerSave,
+        save: env.save as AnglerSave | null | undefined,
       });
       return { sim, renderer: new AnglerRenderer(backend, sim) };
     },
   },
-  "little-fire": standardEntry("little-fire", LittleFireSim, LittleFireRenderer),
+  "little-fire": {
+    id: "little-fire",
+    bestKey: bestKeyFor("little-fire"),
+    saveKey: "arcadeLittleFire:run",
+    saveScope: "workspace",
+    create(backend, env) {
+      const sim = new LittleFireSim({
+        width: env.width,
+        height: env.height,
+        hud: env.hud,
+        inputMode: env.inputMode,
+        best: env.best,
+        projects: env.data.projects,
+        save: env.save,
+      });
+      return { sim, renderer: new LittleFireRenderer(backend, sim) };
+    },
+  },
   "astro-miner": standardEntry("astro-miner", AstroMinerSim, AstroMinerRenderer),
 };
 

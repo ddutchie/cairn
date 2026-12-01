@@ -30,6 +30,160 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
    - **Hero levels and equipment.** Dawn after nights 1, 3, 5, 7 and 9 grants a hero level with extra max HP and attack damage. The first dawn unlocks the Trailcoat and Hearthplate. Torin's first upgrade or a Titan kill unlocks a class weapon with its own attack pattern. Equip items from the Hero sheet. Equipment lasts for the run, including when a Wanderer's temporary craft bonus expires.
    - **Milestones.** Night 5 awards a Hearth Ward that reduces damage from enemies to the fire. Night 10 is the Cinder Trial. Surviving it awards bonus score and opens continued endless play.
 
+## Planned: Acts (from the original VR game)
+
+Status: proposal, not built. Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
+
+Today a run is one loop repeated. The Titan nights (3, 5, 8, 10) and the Cinder Trial are its only landmarks, and after night 10 it turns endless. The original VR game told the same survival story in four acts of three chapters, each ending in a boss, with Valhalla after the last. This plan brings that shape across **without leaving the valley**: each act changes the seeded world you already know instead of swapping maps. The river, the project bridges and the camps are what make the world yours, and a map swap would throw them away.
+
+### Shape of a run
+
+Four acts of three days. The third night of each act is its boss night. A full run ends at dawn after night 12, close to where the Cinder Trial sits now.
+
+| Act | Days | The valley changes | Goal and boss | Reward at dawn |
+|-----|------|--------------------|---------------|----------------|
+| I · The Clearing | 1–3 | As now | Night 3: the Cinder Titan, *A Contender* | Armor (as now, after night 1) and the act's class skill |
+| II · The Burned Village | 4–6 | Smouldering ruins, named after workspace notes, appear in one seeded quadrant | Night 6: *An Even Larger Contender*, a giant Titan | Hearth Ward (moved from night 5) and the act's class skill |
+| III · The Cavern | 7–9 | Storms; the cavern is the act's goal | Beat the cavern guardian by night 9, or it climbs out on the storm night | The guardian's chest, and the act's class skill |
+| IV · The Long Winter | 10–12 | Snow stays; blizzard nights | Night 12: the Cinder Trial, moved here as the finale | Valhalla opens |
+
+A banner and a short card (the same card as the cave screens) open each act: its fixed name, one line of story, and what changed. Where it fits, the story line names a project or note, for example the project whose bridge leads to the ruins.
+
+### Act II: the burned village
+
+- One quadrant, chosen from the seed, gets 3–5 ruined cottages with smouldering beams.
+- Beams are **salvage**: a big wood source (3–4 wood each, no regrowth) that pulls you away from the fire in daylight.
+- Embers in the ruins hurt the hero who stands in them (the original's `fireDamage` hazard), so salvage takes care.
+- Night foes favour the ruined quadrant's approach, so the act also teaches you to defend one side.
+
+### Act III: the cavern as the goal
+
+Builds on the 3.3.3 cavern work: day-scaled foes, the fall and exit screens.
+
+- The cavern opens each day as now. Falling or leaving costs that day's attempt, not the run.
+- Beating the guardian ends the act early, and the remaining Act III nights are ordinary.
+- If the guardian is still alive at dusk on day 9, it climbs out and comes for the fire on the storm night, with the health it had left.
+
+### Storm nights (Acts II–III)
+
+A storm is a new weather kind beyond `squall`: rain and **gusts** that strike the fire.
+
+- A gust is telegraphed (wind lines and a sound cue across the valley 2 s ahead) and takes 4–6 fuel.
+- **Windbreak:** build one at the fire for 3 wood. It lasts the night, blocks gusts and cuts storm burn back to squall level. Brutes target it first, so it is also a decoy.
+- Storm burn without a windbreak is ×1.45 (squall is ×1.32).
+
+### Mist (Acts I and III)
+
+- Sight falls to the fire's light, torches, wisps and the hero's own small light radius. Foes outside it draw only as eyes.
+- Torches and wisps become worth more, and the light work in 3.3.3 carries the look.
+
+### Weather by act
+
+The fixed four-day cycle (`clear → breeze → snow → squall` in `systems/clock.ts`) becomes a table per act:
+
+- **I:** clear, breeze, mist.
+- **II:** clear, squall, storm.
+- **III:** mist, storm, storm.
+- **IV:** snow, snow, blizzard (snow with gusts). This is the first snow of the run.
+
+### Class skills (one per act, Acts I–III)
+
+From the original's special arrows, throwing axe and shields. Each act's dawn offers the next skill for the hero's class:
+
+- **Ranger:** fire arrows (burn over time), then explosive tips (splash), then rope arrows (pin a foe in place).
+- **Warden:** throwing axe (returns to the hand), then shield bash (breaks the Titan's slam wind-up), then a hearth shield (blocks for the fire).
+- **Mystic:** chained bursts, then a frost ward (slows foes in a ring), then an ember blink (a short teleport).
+
+### Valhalla
+
+After Act IV, the run continues as Valhalla, in place of today's endless mode. The Titan keeps its every-third-night schedule. Each dawn offers one of three **oaths**, modifiers that raise the score multiplier: for example, no torches; foes +20% speed; the fire burns 25% faster; one hit point for the hero but double damage. Mastery (`masteredClasses`) moves from night 5 to completing Act IV.
+
+### What we are not porting
+
+- **Map swaps** between acts (dissolve, new prop pool, moving lake). The valley changes in place instead.
+- **The full eight-weather list.** Storm, mist and blizzard on top of today's four cover it; tall grass stays scenery.
+
+### Decisions (2026-12-01)
+
+- **Run length:** 12 nights, four acts of three days (about 18 minutes).
+- **Hearth Ward:** unlocks at dawn after night 6, the end of Act II, as the reward for beating the giant Titan. It no longer unlocks after night 5.
+- **Snow:** saved for Act IV. No snow falls before day 10, so the Long Winter is the first snow of the run. Penguins, which snow draws in faster, arrive in numbers with it.
+- **Workspace data:** a light touch. Act names and story lines are fixed. The village ruins and the act cards mention project or note names where they fit, as bridges and camps already do.
+
+### Build order
+
+1. **Storm nights and the windbreak.** Smallest change; tests the "protect the fire" idea using the existing weather.
+2. **Act frame:** act state, the per-act weather table, act cards, the moved milestones and boss nights. Tests: act transitions at dawn, milestone nights, the weather table, the card blocking input until dismissed.
+3. **Act III, the cavern as the goal,** including the guardian climbing out on night 9.
+4. **Act II, the burned village:** ruins, salvage and ember hazards in `world/`.
+5. **Class skills,** one class at a time.
+6. **Act IV and Valhalla.**
+
+Each step runs `npm run arcade:fingerprint` before and after. Steps that change gameplay are expected to move `hash`, and the change must be explained in the PR.
+
+## Save and resume
+
+Status: built (`save.ts`, the sim's "Saved runs" section, the registry's `persist` / `suspend`). A 12-night run is about 18 minutes, longer than many phone sessions, so a run has to survive closing the arcade, switching apps and restarting the app.
+
+### When the game saves
+
+1. **Dawn checkpoint (always).** Each dawn already banishes every foe, clears projectiles and ends any cave trip, so the world is at its simplest. The run is saved right after the dawn bookkeeping: level-ups, score, weather, act changes.
+2. **Daytime save (on leaving, and every 30 s).** When the arcade closes or the app goes to the background during the day or dusk, outside a cavern and with no card open, the run is saved where it stands (`suspend()`). The same save is also taken quietly every 30 seconds of daytime, because a phone can kill the game without warning. Day has no foes, so this costs little more than a dawn save.
+3. **Night and cavern: no save.** Leaving during the night or underground keeps the last save: the latest daytime one, or that morning's dawn checkpoint. The night or the cave attempt is played again from before it.
+
+**Losing ends the save.** Game over deletes the saved run before the death screen shows. Falling in the cavern is not game over (you wake by the fire), so it keeps the save.
+
+**Known give:** closing the app at night to replay it from dawn is possible. That fits a cozy game and is not worth fighting. If it becomes a problem, add a "night begun" flag that counts a skipped night as a fire-damage penalty on resume.
+
+### What a save holds
+
+A versioned JSON object, `LittleFireSave` in a new `save.ts`, with `v` and the game's build. It holds only what cannot be rebuilt:
+
+- **World inputs:** the project list the world was built from (ids, names, biome data) and the seed. The world is generated from the projects (`seedFromProjects`). A workspace edit between sessions must not move the river or rename a bridge mid-run. A new run uses the live projects again.
+- **Run:** hero class, day, phase, `cycleTick`, `nightsSurvived`, weather, `snowCover`, score and its counters (`treesChopped`, `foesSlain`, `tradesMade`, …), act state once acts exist.
+- **Hero:** position, hp, wood, level, equipment owned and worn, `hasForgedWeapon`, `caveReward`.
+- **Camp and fire:** fuel, level, the upgrades, the boons and the Hearth Ward.
+- **World changes:** each chopped tree's id and regrowth timer (trees are regenerated from the seed, so only the changes are stored), torches and their nights left, wood drops, and each wanderer camp's level, max level and stack fuel. Also the rim event, Bram's quadrant, and the cavern's entrance and `caveAttempted`.
+- **Random state:** see below.
+
+It does not hold foes, projectiles, particles, pops, penguins, the camera or any open card. They are empty at a checkpoint or rebuild themselves. Penguins come back from the river.
+
+### Random numbers
+
+`sim.rand` is `seededRandom` (`pixel/terrain.ts`): the same sequence as `mulberry32`, with its one-number state readable and settable. The save stores that number, so loading the same save twice plays the same way every time (tested).
+
+A resumed run is not guaranteed to roll exactly like the unbroken run would have. Particles and ember effects draw from the same generator, and particles are not saved, so later rolls can shift. The player cannot tell, and saving particles is not worth it. Moving effects to their own generator would fix it, at the cost of a `hash` fingerprint change.
+
+### Where it is stored
+
+Reuse Angler's path rather than add a second one. Angler saves its tank through `persist()` on the registry sim and `anglerSave` in `GameCreateEnv` (`shared/arcade/registry.ts`). Make that generic: `GameCreateEnv.save?: unknown`, `persist?(write: (save: unknown) => boolean)`, and a `saveKey` on each `GameEntry`. Each game then checks its own save's shape and `v`, so Angler moves across unchanged.
+
+- **Desktop:** `ArcadeView` stores it with the renderer's `storage`, keyed by game and workspace (`saveScope: "workspace"` on the registry entry; Angler's tank stays one per device under its old key). Leaving the game (`dispose`) saves where the run stands.
+- **Phone:** the game runs in a WebView (`scripts/arcade-play/gpu-arcade-standalone.ts`). The boot payload carries the save in. The page posts `{ type: "save", save }` out (a null save clears it), and `WebViewArcadeView` stores it with `setMeta`, keyed by the active workspace (`getActiveSource()`). On `pause`, which the app sends when it goes to the background or the screen loses focus, the page saves the run where it stands and posts it at once. The boot payload re-reads the save on every reload, so a WebView the system killed in the background resumes the latest save.
+- **Harness:** `npm run arcade:play` keeps the save in `localStorage`; `clearSave()` in the console forgets it.
+
+One saved run per workspace. Saves are not synced between devices.
+
+### Title screen
+
+When a save exists, the title shows **CONTINUE · DAY 7 · RANGER** (with the act name once acts exist) above class selection; Enter continues on a keyboard. The start button becomes **NEW RUN**. Starting over takes two asks: the first turns the button into "TAP AGAIN TO START OVER" with "YOUR DAY 7 RUN WILL BE LOST" above, so a stray tap cannot lose a run.
+
+### Old saves
+
+Tuning changes often. A save with a different `v` is not migrated: the title shows "YOUR SAVED RUN IS FROM AN OLDER VERSION" once, then clears it. Bump `v` whenever the saved shape or its meaning changes. Migration can be added later if runs get long enough to be worth keeping across updates.
+
+### Tests
+
+- A daytime save puts the run back exactly, and saving the resumed run gives back the same save.
+- Two loads of one save play a full day and night identically.
+- Leaving at night or in a cavern writes nothing new; the quiet 30-second save happens by day.
+- Game over clears the save. A cavern fall keeps it.
+- Changing the workspace projects between save and load keeps the saved world (the same bridge names and river).
+- A save with an unknown `v` is refused and cleared.
+- Asking for a new run with a save waiting needs a second ask; Enter continues.
+
+These are in `save.test.ts`. When acts land, their state (act, oaths) goes into the save, with a `SAVE_VERSION` bump.
+
 ## Code layout
 
 - **`sim.ts`** runs the tick (`step`), starts runs, builds the world and handles the hero and input. Everything else is a system in `systems/`, each taking only the slice of `SimCtx` it names (`systems/ctx.ts`). The foe loop is `systems/foes.ts`.

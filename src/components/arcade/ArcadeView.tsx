@@ -10,7 +10,6 @@ import { ArrowLeft, EyeOff, Volume2, VolumeX } from "lucide-react";
 import { ArcadeMenu, CARTRIDGES } from "@cairn/shared/arcade/menu";
 import { ArcadeRenderer } from "@cairn/shared/arcade/menu-render";
 import { GAME_REGISTRY, type PlayableGameId } from "@cairn/shared/arcade/registry";
-import type { AnglerSave } from "@cairn/shared/arcade/angler/sim";
 import { storage } from "@/lib/storage";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { warmWayfinderSea } from "@cairn/shared/arcade/wayfinder/sim";
@@ -27,12 +26,28 @@ import { loadBest, PixelScreen } from "./PixelScreen";
 import { isMuted, setMuted } from "./sound";
 import { ArcadeFxPopover, loadArcadeFx } from "./ArcadeFxPopover";
 
-/** The aquarium is kept on this device between visits (the fish, not where they swim). */
-const ANGLER_TANK_KEY = "arcadeAngler:tank";
+/**
+ * Where this device keeps what a game saves between visits (Angler's tank, a
+ * Little Fire run), or null for games that keep nothing.
+ */
+function saveKeyFor(id: PlayableGameId): string | null {
+  const entry = GAME_REGISTRY[id];
+  if (!entry.saveKey) return null;
+  return entry.saveScope === "workspace" ? `${entry.saveKey}:${useCairnStore.getState().activeWorkspaceId ?? "none"}` : entry.saveKey;
+}
 
 function makeGameFactory(id: PlayableGameId): GameFactory {
   return ({ canvas, width, height, data, best }) => {
     const entry = GAME_REGISTRY[id];
+    const saveKey = saveKeyFor(id);
+    const write = (save: unknown): boolean => {
+      if (!saveKey) return true;
+      if (save === null) {
+        storage.delete(saveKey);
+        return true;
+      }
+      return storage.set(saveKey, save);
+    };
     const { sim, renderer } = entry.create(createCanvasBackend(canvas), {
       width,
       height,
@@ -40,14 +55,19 @@ function makeGameFactory(id: PlayableGameId): GameFactory {
       inputMode: "pointer",
       best,
       data,
-      anglerSave: id === "angler" ? storage.get<AnglerSave>(ANGLER_TANK_KEY) : undefined,
+      save: saveKey ? storage.get<unknown>(saveKey) : undefined,
     });
     return {
       sim,
       renderer,
       update: () => {
         sim.step();
-        if (sim.persist) sim.persist((save) => storage.set(ANGLER_TANK_KEY, save));
+        sim.persist?.(write);
+      },
+      // Leaving the game: let it save where it stands, then write that now.
+      dispose: () => {
+        sim.suspend?.();
+        sim.persist?.(write);
       },
       render: (alpha) => renderer.draw(alpha),
       down: (x, y) => sim.down(x, y),

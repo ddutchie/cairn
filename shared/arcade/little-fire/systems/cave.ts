@@ -16,7 +16,10 @@ import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../cave-s
 import { type CaveTrap, stepCaveTraps, TRAP_DAMAGE, type TrapWalker } from "../cave-traps";
 import { type BatBrain, FOES, type TitanBrain } from "../foes";
 import type { Enemy } from "../sim";
-import { CAVE_BOSS_DAZE, CAVE_BOSS_HP, WORLD_R } from "../tuning";
+import {
+  CAVE_BOSS_DAMAGE, CAVE_BOSS_DAMAGE_PER_DAY, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_BOSS_HP_PER_DAY, CAVE_DEPTH_GROWTH,
+  CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, WORLD_R,
+} from "../tuning";
 import type { SimCtx } from "./ctx";
 
 /** How far the hero sees underground, in tiles: the reach of the torch, and what the cave map reveals. */
@@ -276,11 +279,15 @@ export class CaveMode {
     const region = cave.regions[cave.index];
     const { origin } = region;
     cave.cleared = false;
+    // The cavern hardens with the days, so a late cave is as hard as the nights around it.
+    const days = Math.max(0, this.ctx.day - 1);
     if (cave.index === cave.regions.length - 1) {
       const boss = this.ctx.spawnBoss();
       const caveBoss = caveBossFor(this.caveSeed);
+      const hp = CAVE_BOSS_HP + days * CAVE_BOSS_HP_PER_DAY;
+      const damage = Math.round(CAVE_BOSS_DAMAGE * (1 + days * CAVE_BOSS_DAMAGE_PER_DAY));
       Object.assign(boss, {
-        x: region.x, y: origin + 37, z: region.level, hp: CAVE_BOSS_HP, maxHp: CAVE_BOSS_HP, damage: 15,
+        x: region.x, y: origin + 37, z: region.level, hp, maxHp: hp, damage,
         caveBoss, speed: caveBoss.speed, accent: caveBoss.color,
       });
       (boss.brain as TitanBrain).chargeCd = 99999;
@@ -292,7 +299,8 @@ export class CaveMode {
       cave.cleared = true;
       return;
     }
-    const plan = planCaveEncounter(region.kind, cave.index, this.ctx.rand);
+    const plan = planCaveEncounter(region.kind, cave.index, this.ctx.rand, this.ctx.day);
+    const depth = 1 + cave.index * CAVE_DEPTH_GROWTH;
     // Candidate tiles inside the chamber, clear of the south entrance and props.
     const candidates: { x: number; y: number; z: number; base: number }[] = [];
     for (const cell of cave.world.floor.values()) {
@@ -315,6 +323,8 @@ export class CaveMode {
       const spot = take(low, high) ?? take(...PERCH_BANDS.floor)
         ?? { x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: region.level };
       const enemy = this.ctx.spawnWaveEnemy(foe.kind);
+      enemy.maxHp = enemy.hp = Math.round(enemy.maxHp * CAVE_FOE_HP_MULT * depth);
+      enemy.damage = Math.round(enemy.damage * CAVE_FOE_DAMAGE_MULT * depth);
       const cruise = FOES[enemy.kind].flies;
       const altitude = cruise ? (foe.dormant ? 30 : cruise) : 0;
       // Sleepers stir on their own after a while, so a hidden one never stalls the room.
@@ -325,7 +335,7 @@ export class CaveMode {
     if (plan.nest) {
       const spot = take(...PERCH_BANDS.floor, true);
       if (spot) {
-        const hp = 50 + cave.index * 6;
+        const hp = 50 + cave.index * 6 + days * 8;
         Object.assign(this.ctx.spawnWaveEnemy("brute"), {
           ...spot, hp, maxHp: hp, speed: 0, damage: 0, nest: { timer: 90 },
         });

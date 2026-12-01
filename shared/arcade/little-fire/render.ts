@@ -300,6 +300,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const isTitle = s.state === "title";
     const isOver = s.state === "over";
     const overFire = isOver && s.overFocus === "fire";
+    // The card after a cavern holds the world still: push in on the hero, as the death cam does.
+    const outcome = !isOver && !!s.caveOutcome;
     const subDt = !isTitle && !s.calm ? alpha : 0;
     // Death cam tracks whatever ended the run: the fallen hero or the dead fire.
     const fx = overFire ? s.fire.x : s.hero.x;
@@ -313,6 +315,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (isOver) {
       // Death cam: push in for a true action shot of where the hero fell.
       zt = 1.3;
+    } else if (outcome) {
+      zt = 1.45;
     } else if (!isTitle && !s.calm) {
       if (Math.abs(s.hero.vx) + Math.abs(s.hero.vy) > 0.15) {
         rx += Math.sin(s.hero.yaw) * 8;
@@ -369,7 +373,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     const tx = this.camSX, ty = this.camSY, tz = this.camSZ;
-    const shake = s.calm || s.cozyMode || focusNpc ? 0 : s.shake;
+    const shake = s.calm || s.cozyMode || focusNpc || outcome ? 0 : s.shake;
     const jx = Math.sin(s.t * 1.9) * shake * 1.5;
     const jz = Math.cos(s.t * 2.3) * shake * 1.1;
 
@@ -442,15 +446,22 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
 
     const farPlane = this.cozyBlend > 0.05 ? 2200 : this.fb.gpuOnly ? 2000 : 2000;
-    if (isOver) {
-      // Slow cinematic orbit around whatever ended the run. Phase starts at
-      // death (overAt) so the camera glides in without snapping: one full
-      // turn every 12 seconds (60 ticks/sec).
-      const orbit = ((s.t - s.overAt) * Math.PI * 2) / 720;
+    // Climbing out holds the usual angle: an orbit would swing behind the cavern's arch.
+    if (isOver || s.caveOutcome?.kind === "fell") {
+      // Slow cinematic orbit around whatever ended the run, or the hero back
+      // from the cavern. Phase starts when the shot opens so the camera glides
+      // in without snapping: one full turn every 12 seconds (60 ticks/sec).
+      const orbit = ((s.t - (isOver ? s.overAt : s.caveOutcomeAt)) * Math.PI * 2) / 720;
       const c = Math.cos(orbit), n = Math.sin(orbit);
       const ox = eye.x - target.x, oy = eye.y - target.y;
       eye.x = target.x + ox * c - oy * n;
       eye.y = target.y + ox * n + oy * c;
+    }
+    if (outcome) {
+      // Aim short of the hero, toward the eye, so they stand clear of the card along the bottom.
+      const dx = eye.x - target.x, dy = eye.y - target.y, d = Math.hypot(dx, dy) || 1;
+      target.x += (dx / d) * 24;
+      target.y += (dy / d) * 24;
     }
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
   }

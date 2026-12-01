@@ -48,6 +48,8 @@ export interface ArcadeBootPayload {
   paused?: boolean;
   fx: ArcadeFx;
   data: ArcadeData;
+  /** What the game last persisted (a Little Fire run), unchecked; the game decides whether to trust it. */
+  save?: unknown;
 }
 
 export type NativeToWebMsg =
@@ -87,7 +89,7 @@ function createGame(
   };
   switch (id) {
     case "little-fire": {
-      const sim = new LittleFireSim(spec);
+      const sim = new LittleFireSim({ ...spec, save: boot.save });
       return { sim, renderer: new LittleFireRenderer(backend, sim) };
     }
     case "powder-run": {
@@ -173,6 +175,11 @@ function start(boot: ArcadeBootPayload): void {
 
   setArcadeFx(boot.fx);
   const { sim, renderer } = createGame(boot.id, canvas, boot);
+  /** Hands anything the game wants kept to the app, which stores it (null clears it). */
+  const persist = () => sim.persist?.((save) => {
+    post({ type: "save", save });
+    return true;
+  });
   sim.calm = boot.calm;
   const probeFrame = createFrameProbe(sim, renderer);
 
@@ -341,6 +348,9 @@ function start(boot: ArcadeBootPayload): void {
       if (paused) {
         cancelInput();
         lastAmb = undefined;
+        // The app may be about to go away: save the run where it stands and send it now.
+        sim.suspend?.();
+        persist();
       }
     } else if (msg.type === "wake") {
       probe = msg.probe;
@@ -398,6 +408,7 @@ function start(boot: ArcadeBootPayload): void {
       savedBest = sim.best;
       post({ type: "best", best: savedBest });
     }
+    persist();
 
     if (!contextLost && !document.hidden && (!paused || dirtyResize)) {
       const t0 = performance.now();

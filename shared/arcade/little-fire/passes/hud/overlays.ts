@@ -1,6 +1,7 @@
 /**
  * 2D marks pinned to the world: health bars, names and dialogue, bridge labels,
- * the NPC trade and unlock cards, and the debug collision overlay.
+ * the NPC trade and unlock cards, the screen after a cavern, and the debug
+ * collision overlay.
  */
 import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
 import type { HudRow } from "../../../pixel/hud";
@@ -9,12 +10,12 @@ import { INK, PixelPainter } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { decorRadius } from "../../decor";
 import { FOES } from "../../foes";
-import { bridgeBounds, type NpcUnlock, type WandererCamp } from "../../sim";
+import { bridgeBounds, type CaveOutcome, type NpcUnlock, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawKnockdownStars } from "../hero";
 
 export type OverlaysFrame = Pick<FrameCtx,
-  | "W" | "aoAt" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "fb" | "heightAt" | "heroMove" | "lastWalk"
+  | "H" | "W" | "aoAt" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "fb" | "heightAt" | "heroMove" | "lastWalk"
   | "line" | "pill" | "px" | "rect" | "rigs" | "sim" | "speechBubble" | "sunExposure" | "text" | "textC"
   | "toScreen2D">;
 
@@ -61,6 +62,32 @@ export function drawNpcUnlock(f: OverlaysFrame, { npc, reward }: NpcUnlock, bott
   for (const line of hint) { f.textC(line, bottom.cx, ty, "#d5c1a4"); ty += lineH; }
 }
 
+/** The card after a cavern: waking by the fire after a fall, or climbing out by choice, and what it cost. */
+export function drawCaveOutcome(f: OverlaysFrame, outcome: CaveOutcome, bottom: HudRow, ready: boolean): void {
+  const w = Math.min(236, bottom.rx - bottom.lx);
+  const x = Math.round(bottom.cx - w / 2);
+  const chars = Math.max(1, Math.floor((w - 20) / ADVANCE));
+  const title = wrap(outcome.title, chars);
+  const lines = outcome.lines.flatMap(line => wrap(line, chars));
+  const costs = outcome.costs.flatMap(line => wrap(line, chars));
+  const hint = wrap(f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
+  const lineH = 9;
+  const h = 28 + (title.length + lines.length + costs.length + hint.length) * lineH;
+  const y = bottom.y - h - 3;
+  // The world dims behind a fall; climbing out by choice keeps it bright.
+  if (outcome.kind === "fell") f.rect(0, 0, f.W, f.H, INK, 0.45);
+  f.bevelPanel({ x, y, w, h }, { bg: "#171614", border: "#9c7954", accentBar: outcome.accent, cut: 3 });
+  let ty = y + 9;
+  for (const line of title) { f.text(line, x + 10, ty, outcome.accent); ty += lineH; }
+  ty += 3;
+  for (const line of lines) { f.text(line, x + 10, ty, "#fff0d3"); ty += lineH; }
+  f.rect(x + 10, ty + 1, w - 20, 1, "#9c7954", 0.55);
+  ty += 6;
+  for (const line of costs) { f.text(line, x + 10, ty, "#ffd58c"); ty += lineH; }
+  ty += 4;
+  if (ready) for (const line of hint) { f.textC(line, bottom.cx, ty, "#d5c1a4"); ty += lineH; }
+}
+
 export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
   const s = f.sim;
   const layout = s.npcTradeLayout();
@@ -93,7 +120,7 @@ export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
 export function drawWorldOverlays(f: OverlaysFrame): void {
   const { cam } = f;
   const s = f.sim;
-  if (s.npcUnlock || s.npcTrade) return;
+  if (s.npcUnlock || s.npcTrade || s.caveOutcome) return;
   if (s.cozyMode) {
     for (const p of s.pops) {
       const sp = f.toScreen2D(cam, p.x, p.y, p.z);

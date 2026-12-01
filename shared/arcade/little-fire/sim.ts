@@ -22,10 +22,11 @@ import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
-import { mulberry32 } from "../pixel/terrain";
+import { mulberry32, seededRandom, type SeededRandom } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
 import { CAVE_TILE, caveTileKey } from "./cave";
+import { checkSave, cloneSave, SAVE_VERSION, type LittleFireSave, type SaveKind } from "./save";
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
@@ -51,9 +52,10 @@ import { Terrain } from "./world/terrain";
 import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import {
-  BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX,
-  FIRE_START, MAX_TORCHES, MAX_WOOD_DROPS, NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST,
-  TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
+  BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_SPEED_CAP,
+  CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
+  NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST, TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES,
+  WAYSTONE_STRIDE, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
 } from "./tuning";
 
 export {
@@ -70,6 +72,18 @@ export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
 export const BASE_MAX_WOOD = 8;
 
 export type LittleFireState = "title" | "play" | "over";
+
+/** What the screen after a cavern says: why the hero is back on the surface, and what it cost. */
+export interface CaveOutcome {
+  kind: "fell" | "left";
+  title: string;
+  accent: string;
+  lines: string[];
+  costs: string[];
+}
+
+/** Ticks the cave outcome screen stays up before a tap or key can close it. */
+const CAVE_OUTCOME_HOLD = 30;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "squall" | "snow";
@@ -382,7 +396,12 @@ export interface LittleFireSpec {
   inputMode?: InputMode;
   best?: number;
   projects?: ArcadeProject[];
+  /** The host's stored run, unchecked: offered as CONTINUE on the title screen when it is a current save. */
+  save?: unknown;
 }
+
+/** Ticks between the quiet daytime saves (30 s), so a run killed without warning loses little. */
+const DAY_AUTOSAVE_TICKS = 1800;
 
 export function seedFromProjects(projects: ArcadeProject[]): number {
   let h = 0x811c9dc5;
@@ -410,9 +429,24 @@ export class LittleFireSim implements RendererPort {
   H: number;
   hud: PixelHud;
   readonly inputMode: InputMode;
-  readonly projects: ArcadeProject[];
-  readonly seed: number;
-  rand: () => number;
+  /** The projects the current world is built from: the live workspace, or a resumed run's own. */
+  projects: ArcadeProject[];
+  seed: number;
+  rand: SeededRandom;
+  /** The workspace as the host passed it in: new runs are built from it, and foes carry its tasks. */
+  private readonly liveProjects: ArcadeProject[];
+
+  /** The run the title screen offers to continue. */
+  savedRun: LittleFireSave | null = null;
+  /** A one-off title note, such as a saved run that was too old to load. */
+  saveNotice: string | null = null;
+  /** A new run was asked for while a saved run exists: the next ask starts it. */
+  confirmNewRun = false;
+  /** The latest dawn checkpoint, kept to fall back on at night and underground. */
+  private dawnSave: LittleFireSave | null = null;
+  /** A save the host has not written yet: a save, null to clear the stored one, undefined for nothing. */
+  private pendingSave: LittleFireSave | null | undefined = undefined;
+  private saveRetry = 0;
 
   state: LittleFireState = "title";
   calm = false;
@@ -449,14 +483,14 @@ export class LittleFireSim implements RendererPort {
   /** Upgrades traded for wood at scattered NPC camps. */
   upgrades = {
     power: 0, // +22% attack & +28% chop damage per tier (Smith in Gloomstone Cavern)
-    boots: 0, // +18% move speed & +25 max HP per tier (Wayfarer in Amber Crags)
+    boots: 0, // move speed (BOOTS_STRIDE, diminishing) & +25 max HP per tier (Wayfarer in Amber Crags)
     hearth: 0, // +25 max fire fuel & -16% burn rate per tier (Hearthkeeper in Stone Ruins)
     wisp: 0, // Orbiting ember wisps around the campfire that zap foes (Mystic in Peat Hollow)
   };
   /** Daytime map-edge relic boons that permanently reinforce the hero & camp. */
   boons = {
     meteor: 0, // +12% attack & chop damage per stack
-    waystone: 0, // +10% move speed, +2 carry capacity, +10 max HP per stack
+    waystone: 0, // +4% move speed, +2 carry capacity, +10 max HP per stack
     heartwood: 0, // +15 max fire fuel, -12% NPC wood-stack decay per stack
     lantern: 0, // +15% torch/wisp damage & faster wisp cadence
   };
@@ -510,6 +544,10 @@ export class LittleFireSim implements RendererPort {
   cozyMode = false;
   cozyPenguinId: number | null = null;
   npcUnlock: NpcUnlock | null = null;
+  /** The screen after leaving a cavern, by choice or by falling: holds the world still until dismissed. */
+  caveOutcome: CaveOutcome | null = null;
+  /** Sim tick the cave outcome screen opened, so a held key or stray tap does not skip it at once. */
+  caveOutcomeAt = 0;
   npcTrade: WandererCamp | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   frozen = false;
@@ -591,16 +629,25 @@ export class LittleFireSim implements RendererPort {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.best = spec.best ?? 0;
-    this.projects = spec.projects?.length ? spec.projects : DEMO_DATA.projects;
+    this.liveProjects = spec.projects?.length ? spec.projects : DEMO_DATA.projects;
+    this.projects = this.liveProjects;
     this.seed = seedFromProjects(this.projects);
-    this.rand = mulberry32(this.seed);
+    this.rand = seededRandom(this.seed);
     this.buildTaskPool();
+    const check = checkSave(spec.save);
+    if (check.status === "ok") {
+      this.savedRun = check.save;
+      this.heroClass = check.save.heroClass;
+    } else if (check.status === "stale") {
+      this.saveNotice = "YOUR SAVED RUN IS FROM AN OLDER VERSION";
+      this.pendingSave = null;
+    }
     this.buildWorld();
   }
 
   private buildTaskPool(): void {
     this.taskPool = [];
-    for (const p of this.projects) {
+    for (const p of this.liveProjects) {
       for (const t of p.tasks) {
         this.taskPool.push({
           title: t.title,
@@ -750,7 +797,7 @@ export class LittleFireSim implements RendererPort {
    */
   private buildWorld(): void {
     this.worldVersion++;
-    this.rand = mulberry32(this.seed);
+    this.rand = seededRandom(this.seed);
     this.resetRunState();
     this.terrain = new Terrain(this.seed);
     const camp = { seed: this.seed, fire: this.fire, tent: this.tent };
@@ -777,6 +824,7 @@ export class LittleFireSim implements RendererPort {
     this.cozyPenguinId = null;
     this.npcUnlock = null;
     this.npcTrade = null;
+    this.caveOutcome = null;
     this.wandererSystem.babbles = [];
     this.cozySystem.cozySavedHero = null;
     this.shockwaves = [];
@@ -817,6 +865,15 @@ export class LittleFireSim implements RendererPort {
     return { x: Math.round(f.content.cx - w / 2), y, w, h: 20 };
   }
 
+  /** CONTINUE on the title screen, above the class cards, when a saved run is waiting. */
+  continueButtonRect(): { x: number; y: number; w: number; h: number } | null {
+    if (!this.savedRun) return null;
+    const f = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(168, f.content.rx - f.content.lx - 24);
+    const y = this.classCardRects()[0].y - 8 - 22;
+    return { x: Math.round(f.content.cx - w / 2), y, w, h: 20 };
+  }
+
   /** Retry button on the game-over panel (bottom-docked with the panel). */
   retryButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
@@ -848,7 +905,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Claim an action touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
-    if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock ||
+    if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock || this.caveOutcome ||
       this.npcTrade || this.cozyMode || this.caveChestOpen || !this.isActionButtonHit(x, y)) return false;
     this.performAction();
     // The button owns this touch even if the attack is still on cooldown.
@@ -1001,11 +1058,25 @@ export class LittleFireSim implements RendererPort {
   }
 
   speedFor(armor: ArmorId): number {
-    return (1 + this.upgrades.boots * 0.18 + this.boons.waystone * 0.1) * ARMOR[armor].speed * (this.caveReward?.speed ?? 1);
+    let boots = 0;
+    for (let tier = 0; tier < this.upgrades.boots; tier++) boots += BOOTS_STRIDE[Math.min(tier, BOOTS_STRIDE.length - 1)];
+    const raw = (1 + boots + this.boons.waystone * WAYSTONE_STRIDE) * ARMOR[armor].speed * (this.caveReward?.speed ?? 1);
+    return Math.min(raw, this.cave ? CAVE_SPEED_CAP : HERO_SPEED_CAP);
   }
 
-  /** Start a new run with the chosen hero class. */
+  /** Start a new run with the chosen hero class, in a world built from the workspace as it is now. */
   startGame(cls: HeroClass = this.heroClass): void {
+    this.beginRun(cls, this.liveProjects);
+    this.checkpointRun();
+  }
+
+  /** A fresh run of `cls` in the world `projects` build. */
+  private beginRun(cls: HeroClass, projects: ArcadeProject[]): void {
+    this.projects = projects;
+    this.seed = seedFromProjects(projects);
+    this.savedRun = null;
+    this.saveNotice = null;
+    this.confirmNewRun = false;
     this.caveMode.restoreSurface?.();
     this.caveMode.restoreSurface = null;
     this.cave = null;
@@ -1639,15 +1710,17 @@ export class LittleFireSim implements RendererPort {
             this.events.push("select");
             return;
           }
-          this.startGame(c.id);
+          this.requestNewRun(c.id);
           return;
         }
       }
       const sb = this.startButtonRect();
       if (x >= sb.x - 8 && x <= sb.x + sb.w + 8 && y >= sb.y - 8 && y <= sb.y + sb.h + 8) {
-        this.startGame(this.heroClass);
+        this.requestNewRun();
         return;
       }
+      const cb = this.continueButtonRect();
+      if (cb && inRect(cb, x, y)) this.continueRun();
       return;
     }
 
@@ -1663,6 +1736,11 @@ export class LittleFireSim implements RendererPort {
       return;
     }
 
+    if (this.caveOutcome) {
+      this.dismissCaveOutcome();
+      return;
+    }
+
     if (this.cave) {
       if (this.caveChestOpen) {
         const index = this.caveRewardRects().findIndex(rect => inRect(rect, x, y));
@@ -1672,7 +1750,7 @@ export class LittleFireSim implements RendererPort {
       } else if (this.showMap) {
         this.caveMode.caveMapDrag = { y, pan: this.caveMapPan, moved: false };
       } else if (inRect(this.sheetButtonRect(), x, y)) {
-        this.leaveCave();
+        this.retreatFromCave();
       } else if (this.isActionButtonHit(x, y)) {
         this.performAction();
       } else {
@@ -1899,8 +1977,13 @@ export class LittleFireSim implements RendererPort {
       if (code === "Digit1") { this.heroClass = "range"; this.events.push("select"); return true; }
       if (code === "Digit2") { this.heroClass = "magic"; this.events.push("select"); return true; }
       if (code === "Digit3") { this.heroClass = "melee"; this.events.push("select"); return true; }
+      // With a saved run, Enter continues it and Space asks for a new one.
+      if (code === "Enter" && this.savedRun) {
+        this.continueRun();
+        return true;
+      }
       if (code === "Space" || code === "Enter") {
-        this.startGame(this.heroClass);
+        this.requestNewRun();
         return true;
       }
       return false;
@@ -1914,6 +1997,11 @@ export class LittleFireSim implements RendererPort {
         return true;
       }
       return false;
+    }
+
+    if (this.caveOutcome) {
+      if (isDown && (code === "Space" || code === "Enter" || code === "Escape")) this.dismissCaveOutcome();
+      return true;
     }
 
     if (this.cave) {
@@ -1931,7 +2019,7 @@ export class LittleFireSim implements RendererPort {
         else if (isDown && (code === "ArrowDown" || code === "KeyS")) this.caveMapPan -= 24;
         return true;
       }
-      if (isDown && code === "Escape") { this.leaveCave(); return true; }
+      if (isDown && code === "Escape") { this.retreatFromCave(); return true; }
       if (code === "Space") {
         if (isDown) this.performAction();
         return true;
@@ -2065,6 +2153,233 @@ export class LittleFireSim implements RendererPort {
     return false;
   }
 
+  /**
+   * The hero falls underground. The run goes on: they wake by the little fire,
+   * without the wood they carried, hurt, and the fire has burned low while they lay.
+   */
+  private fallInCave(): void {
+    const chamber = this.cave ? this.cave.regions[this.cave.index]?.name : undefined;
+    this.leaveCave();
+    const spot = [[0, 30], [0, -30], [30, 0], [-30, 0]].find(([dx, dy]) => this.canWalkTo(this.fire.x + dx, this.fire.y + dy));
+    const [dx, dy] = spot ?? [0, 30];
+    Object.assign(this.hero, {
+      x: this.fire.x + dx, y: this.fire.y + dy, yaw: Math.atan2(-dx, -dy),
+      vx: 0, vy: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, hurtTimer: 0,
+    });
+    this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
+    const lostWood = this.hero.wood;
+    this.hero.wood = 0;
+    this.hero.hp = Math.ceil(this.hero.maxHp * CAVE_FALL_HP);
+    // Never let the fall itself put the fire out: it keeps at least a sliver.
+    const before = this.fire.fuel;
+    this.fire.fuel = Math.max(Math.min(before, this.fire.maxFuel * 0.15), before - CAVE_FALL_FUEL);
+    const burned = Math.round(before - this.fire.fuel);
+    this.bannerTimer = 0;
+    this.openCaveOutcome({
+      kind: "fell",
+      title: "YOU AWAKE BY YOUR FIRE",
+      accent: "#ffab82",
+      lines: [
+        chamber ? `THE DARK TOOK YOU IN ${chamber}.` : "THE DARK TOOK YOU.",
+        "SOMEHOW YOU CRAWLED BACK TO THE WARMTH.",
+      ],
+      costs: [
+        lostWood > 0 ? `${lostWood} WOOD LOST` : "NOTHING IN YOUR PACK TO LOSE",
+        `${this.hero.hp} / ${this.hero.maxHp} HP`,
+        ...(burned > 0 ? [`THE FIRE BURNED ${burned} LOWER`] : []),
+        "THE CAVERN SEALS UNTIL DAWN",
+      ],
+    });
+    this.events.push("hero-hurt");
+  }
+
+  /** The hero turns back from the cavern and climbs out at its mouth. */
+  retreatFromCave(): void {
+    if (!this.cave) return;
+    const cave = this.cave;
+    const reached = cave.index + 1;
+    this.leaveCave();
+    // Step out from under the arch, so the hero is in plain view.
+    const mouth = this.caveEntrance;
+    if (mouth && this.canWalkTo(mouth.x, mouth.y - 24)) {
+      Object.assign(this.hero, { x: mouth.x, y: mouth.y - 24, yaw: Math.PI });
+      this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
+    }
+    this.bannerTimer = 0;
+    this.openCaveOutcome({
+      kind: "left",
+      title: "BACK INTO THE DAYLIGHT",
+      accent: "#a8d7ff",
+      lines: [`YOU TURNED BACK AFTER ${reached} OF ${cave.regions.length} CHAMBERS.`],
+      costs: [`${this.hero.hp} / ${this.hero.maxHp} HP`, "THE CAVERN SEALS UNTIL DAWN"],
+    });
+  }
+
+  private openCaveOutcome(outcome: CaveOutcome): void {
+    this.caveOutcome = outcome;
+    this.caveOutcomeAt = this.t;
+    this.keys.clear();
+    this.moveTarget = null;
+    this.cancel();
+  }
+
+  /** Whether the cave outcome screen has been up long enough to close. */
+  get caveOutcomeReady(): boolean {
+    return !!this.caveOutcome && this.t - this.caveOutcomeAt >= CAVE_OUTCOME_HOLD;
+  }
+
+  /** Closes the cave outcome screen, once it has been up long enough to read. */
+  dismissCaveOutcome(): boolean {
+    if (!this.caveOutcomeReady) return false;
+    this.caveOutcome = null;
+    this.events.push("select");
+    return true;
+  }
+
+  // ── Saved runs ─────────────────────────────────────────────────────────────
+
+  /** Whether the run is somewhere a daytime save can be taken: on the surface, by day, with no card open. */
+  private get canSaveNow(): boolean {
+    return this.state === "play" && !this.cave && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
+      !this.npcTrade && !this.caveOutcome && !this.showSheet && !this.showMap && !this.frozen;
+  }
+
+  /** The dawn checkpoint: taken as each day begins, when every foe is gone. */
+  private checkpointRun(): void {
+    this.dawnSave = this.snapshotRun("dawn");
+    this.pendingSave = this.dawnSave;
+  }
+
+  /**
+   * The host is leaving (or the quiet autosave is due): save the run where it
+   * stands if it is day on the surface. At night or underground the last save
+   * stands, so the night or the cave trip is played again from before it.
+   */
+  suspend(): void {
+    if (this.canSaveNow) this.pendingSave = this.snapshotRun("day");
+  }
+
+  /**
+   * Call every frame with the host's writer (null clears the stored run).
+   * A failed write keeps the save pending and tries again about every two seconds.
+   */
+  persist(write: (save: LittleFireSave | null) => boolean): void {
+    if (this.pendingSave === undefined) return;
+    if (this.saveRetry > 0) {
+      this.saveRetry--;
+      return;
+    }
+    if (write(this.pendingSave)) this.pendingSave = undefined;
+    else this.saveRetry = 120;
+  }
+
+  /** Picks up the saved run offered on the title screen. */
+  continueRun(): boolean {
+    if (this.state !== "title" || !this.savedRun) return false;
+    this.restoreRun(this.savedRun);
+    return true;
+  }
+
+  /** A new run from the title. With a saved run waiting, the first ask only asks to confirm. */
+  requestNewRun(cls: HeroClass = this.heroClass): void {
+    this.heroClass = cls;
+    if (this.savedRun && !this.confirmNewRun) {
+      this.confirmNewRun = true;
+      this.events.push("select");
+      return;
+    }
+    this.startGame(cls);
+  }
+
+  private snapshotRun(kind: SaveKind): LittleFireSave {
+    return cloneSave<LittleFireSave>({
+      v: SAVE_VERSION,
+      kind,
+      projects: this.projects,
+      heroClass: this.heroClass,
+      day: this.day,
+      phase: this.phase === "dusk" ? "dusk" : "day",
+      cycleTick: this.cycleTick,
+      nightsSurvived: this.nightsSurvived,
+      weather: this.weather,
+      snowCover: this.snowCover,
+      score: this.score,
+      treesChopped: this.treesChopped,
+      foesSlain: this.foesSlain,
+      tradesMade: this.tradesMade,
+      campTopUps: this.campTopUps,
+      furthestDist: this.furthestDist,
+      edgeEventsClaimed: this.edgeEventsClaimed,
+      t: this.t,
+      nextId: this.nextId,
+      rand: this.rand.state,
+      caveRun: this.caveMode.caveRun,
+      caveAttempted: this.caveMode.caveAttempted,
+      caveEntrance: this.caveEntrance,
+      caveReward: this.caveReward,
+      weapon: this.weapon,
+      armor: this.armor,
+      selectedItem: this.selectedItem,
+      hasForgedWeapon: this.hasForgedWeapon,
+      taskCursor: this.foeSystem.taskCursor,
+      wispCd: this.wandererSystem.wispCd,
+      lastEdgeKind: this.rimSystem.lastEdgeKind,
+      prevNomadQuad: this.rimSystem.prevNomadQuad,
+      hero: this.hero,
+      fire: this.fire,
+      upgrades: this.upgrades,
+      boons: this.boons,
+      trees: this.trees.filter(tree => tree.hp !== tree.maxHp || tree.respawnTimer !== 0)
+        .map(tree => [tree.id, tree.hp, tree.respawnTimer]),
+      camps: this.npcs.map(npc => ({
+        id: npc.id, level: npc.level, maxLevel: npc.maxLevel, stackFuel: npc.stackFuel, discovered: npc.discovered,
+      })),
+      torches: this.torches,
+      drops: this.drops,
+      penguins: this.penguins,
+      penguinSpawnCd: this.penguinSystem.spawnCountdown,
+      edgeEvent: this.edgeEvent,
+      rimNomad: this.rimNomad,
+    });
+  }
+
+  /** Rebuilds the saved run's world from its own projects, then puts back what the run changed. */
+  private restoreRun(stored: LittleFireSave): void {
+    const save = cloneSave(stored);
+    this.beginRun(save.heroClass, save.projects);
+    Object.assign(this, {
+      day: save.day, phase: save.phase, cycleTick: save.cycleTick, nightsSurvived: save.nightsSurvived,
+      weather: save.weather, snowCover: save.snowCover, score: save.score, treesChopped: save.treesChopped,
+      foesSlain: save.foesSlain, tradesMade: save.tradesMade, campTopUps: save.campTopUps,
+      furthestDist: save.furthestDist, edgeEventsClaimed: save.edgeEventsClaimed, t: save.t, nextId: save.nextId,
+      caveEntrance: save.caveEntrance, caveReward: save.caveReward, weapon: save.weapon, armor: save.armor,
+      selectedItem: save.selectedItem, hasForgedWeapon: save.hasForgedWeapon, fire: save.fire,
+      upgrades: save.upgrades, boons: save.boons, torches: save.torches, drops: save.drops,
+      edgeEvent: save.edgeEvent, rimNomad: save.rimNomad,
+    });
+    Object.assign(this.hero, save.hero);
+    this.rand.state = save.rand;
+    this.caveMode.caveRun = save.caveRun;
+    this.caveMode.caveAttempted = save.caveAttempted;
+    this.foeSystem.taskCursor = save.taskCursor;
+    this.wandererSystem.wispCd = save.wispCd;
+    this.rimSystem.lastEdgeKind = save.lastEdgeKind;
+    this.rimSystem.prevNomadQuad = save.prevNomadQuad;
+    this.penguinSystem.load(save.penguins, save.penguinSpawnCd);
+    const trees = new Map(this.trees.map(tree => [tree.id, tree]));
+    for (const [id, hp, respawnTimer] of save.trees) {
+      const tree = trees.get(id);
+      if (tree) Object.assign(tree, { hp, respawnTimer });
+    }
+    for (const camp of save.camps) {
+      const npc = this.npcs.find(n => n.id === camp.id);
+      if (npc) Object.assign(npc, camp, { id: npc.id });
+    }
+    this.dawnSave = stored;
+    this.events.push("start");
+    this.banner(`WELCOME BACK · DAY ${save.day}`, "#ffb347");
+  }
+
   // ── Simulation Step ────────────────────────────────────────────────────────
 
   step(): void {
@@ -2077,7 +2392,7 @@ export class LittleFireSim implements RendererPort {
     if (this.state === "play") this.wandererSystem.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade) return;
-    if (this.npcUnlock) {
+    if (this.npcUnlock || this.caveOutcome) {
       this.animT++;
       this.particleSystem.stepParticles();
       return;
@@ -2099,7 +2414,9 @@ export class LittleFireSim implements RendererPort {
       this.caveMode.stepCave();
       return;
     }
+    const dayBefore = this.day;
     this.clockSystem.stepClock();
+    if (this.day !== dayBefore && this.state === "play") this.checkpointRun();
     this.stepHero();
     this.wandererSystem.stepNpcsAndWisps();
     this.penguinSystem.step();
@@ -2110,6 +2427,7 @@ export class LittleFireSim implements RendererPort {
     this.soundSystem.stepSoundscape();
     this.soundSystem.stepWarnings();
     this.particleSystem.stepParticles();
+    if (this.t % DAY_AUTOSAVE_TICKS === 0) this.suspend();
   }
 
   /**
@@ -2127,7 +2445,7 @@ export class LittleFireSim implements RendererPort {
       Object.assign(this.hero, surfaceHero, { hp, maxHp });
     };
     Object.assign(this, { enemies: [], projectiles: [], foeShots: [], particles: [], pops: [], shockwaves: [],
-      scorches: [], drops: [], deaths: [], trees: [], rand: mulberry32(seed) });
+      scorches: [], drops: [], deaths: [], trees: [], rand: seededRandom(seed) });
     this.hitstop = this.slowmo = this.shake = this.flash = 0;
     return restore;
   }
@@ -2344,20 +2662,13 @@ export class LittleFireSim implements RendererPort {
 
   private endRun(reason: string, focus: "hero" | "fire"): void {
     if (this.cave) {
-      const mouth = this.caveEntrance;
-      this.leaveCave();
-      if (mouth) {
-        this.hero.x = mouth.x;
-        this.hero.y = mouth.y - 24;
-        this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
-      }
-      this.hero.wood = 0;
-      this.hero.hp = Math.ceil(this.hero.maxHp * 0.35);
-      this.banner("ESCAPED THE CAVERN · ALL WOOD LOST", "#ffab82");
-      this.events.push("hero-hurt");
+      this.fallInCave();
       return;
     }
     this.state = "over";
+    // Losing ends the saved run too, before the death screen shows.
+    this.dawnSave = null;
+    this.pendingSave = null;
     this.bannerText = reason;
     this.bannerColor = "#ff4d6d";
     this.overFocus = focus;

@@ -3,7 +3,8 @@
  * browser canvas, with no Electron or Expo around it. See docs/arcade-play.md.
  *
  * URL: ?g=<game>&w=<width>&h=<height>&k=<zoom>[&duo=1][&touch=1][&prof=1] (no `g`: the live ArcadeMenu)
- * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder)
+ * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder),
+ * window.clearSave() (forget a saved Little Fire run)
  */
 import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
@@ -46,7 +47,25 @@ const dbg = q.get("debug3d");
 if (dbg && (DEBUG3D_VIEWS as readonly string[]).includes(dbg)) setArcadeFx({ debug3d: dbg as Debug3dView });
 if (q.get("hud") === "1") setArcadeFx({ perfOverlay: true, perfOpen: true });
 const touch = opts.touch;
-const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data() });
+// Games that keep something between visits (a Little Fire run) keep it in this browser.
+const saveKey = `arcadePlay:save:${game.id}`;
+const readSave = (): unknown => {
+  try {
+    return JSON.parse(localStorage.getItem(saveKey) ?? "null");
+  } catch {
+    return null;
+  }
+};
+const writeSave = (save: unknown): boolean => {
+  try {
+    if (save === null) localStorage.removeItem(saveKey);
+    else localStorage.setItem(saveKey, JSON.stringify(save));
+    return true;
+  } catch {
+    return false;
+  }
+};
+const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data(), save: readSave() });
 const ren = new game.Ren(createCanvasBackend(canvas, { gpu3D: q.get("cpu") !== "1" }), sim);
 // Engine profiler (toolbar toggle, persists `prof=1` in the URL): per-frame
 // tri/light census + span table in the status line. Renderers read `fb.prof`,
@@ -101,6 +120,12 @@ setProf(opts.prof);
 
 attachWindowTools(() => sim, () => ren);
 const win = window as any;
+/** Forget this game's saved run (reload to see the title without CONTINUE). */
+win.clearSave = (): void => localStorage.removeItem(saveKey);
+addEventListener("pagehide", () => {
+  sim.suspend?.();
+  sim.persist?.(writeSave);
+});
 win.fx = () => ({ ...arcadeFx() });
 win.prof = () => prof.sample();
 
@@ -148,6 +173,7 @@ const tick = (now: number) => {
     probe.stepped();
     playEvents(sim.events);
   }
+  sim.persist?.(writeSave);
   const t = performance.now();
   const stepMs = t - tickStart;
   ren.draw(win.paused ? 0 : clock.alpha);

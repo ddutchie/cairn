@@ -31,10 +31,11 @@ const COST: Partial<Record<FoeKind, number>> = { imp: 1, bat: 1, stalker: 2, spi
  * The fight a chamber holds. Each room shape hides its foes where that shape
  * makes them interesting: a pack asleep in a basin with crawlers that climb
  * out of it, bats over a rift, spitters on balconies and high terraces where
- * the hero must find the stair to reach them. The budget grows with depth.
+ * the hero must find the stair to reach them. The budget grows with depth and with the day.
  */
-export function planCaveEncounter(kind: ChamberKind | null | undefined, index: number, roll: () => number): CaveEncounterPlan {
-  const budget = 2 + Math.floor(index / 3) + (index >= 9 ? 1 : 0);
+export function planCaveEncounter(kind: ChamberKind | null | undefined, index: number, roll: () => number, day = 1): CaveEncounterPlan {
+  // Every second day past the first adds a skirmisher's worth to each chamber.
+  const budget = 3 + Math.floor(index / 3) + (index >= 9 ? 1 : 0) + Math.floor(Math.max(0, day - 1) / 2);
   const foes: CaveFoePlan[] = [];
   const add = (foe: FoeKind, perch: FoePerch, dormant = false) => foes.push({ kind: foe, perch, dormant });
   switch (kind) {

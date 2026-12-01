@@ -55,3 +55,32 @@ export const CAVE_BOSS_DAZE = 75;
 /** How far a wound-up strike still reaches when it lands: step out of the ring to dodge. */
 /** A cavern boss's health: enough that its phase-two combos and the dais play come into the fight. */
 export const CAVE_BOSS_HP = 290;
+
+/**
+ * Stride from Trail Boots, per tier. Each tier adds less than the last, so the
+ * Wayfarer's later tiers (waystones push it to 5) lean on HP and carry instead.
+ */
+export const BOOTS_STRIDE = [0.1, 0.08, 0.06, 0.04, 0.03];
+
+/** Stride from each Moss Waystone stack. */
+export const WAYSTONE_STRIDE = 0.04;
+
+/** Ceiling on the hero's speed multiplier from all gear on the surface (the dirt-path bonus rides on top). */
+export const HERO_SPEED_CAP = 1.45;
+
+/** Underground the halls are tight and the foes close: the stride ceiling is lower. */
+export const CAVE_SPEED_CAP = 1.22;
+
+/** Cavern foes are tougher than the same kind on the surface, and harden with every chamber deeper. */
+export const CAVE_FOE_HP_MULT = 1.45;
+export const CAVE_FOE_DAMAGE_MULT = 1.3;
+export const CAVE_DEPTH_GROWTH = 0.05;
+
+/** Extra cavern-boss health and damage for each day past the first. */
+export const CAVE_BOSS_HP_PER_DAY = 45;
+export const CAVE_BOSS_DAMAGE = 16;
+export const CAVE_BOSS_DAMAGE_PER_DAY = 0.08;
+
+/** Falling in the cavern: the hero wakes by the fire with this share of health, and the fire burns this much lower. */
+export const CAVE_FALL_HP = 0.35;
+export const CAVE_FALL_FUEL = 20;
