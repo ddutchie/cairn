@@ -72,7 +72,7 @@ describe("A Little Fire foes", () => {
       return before - e.hp;
     };
     expect(hit(brute)).toBe(20);
-    castWard(shaman, (sim as unknown as { foeCtx: FoeCtx }).foeCtx);
+    castWard(shaman, (sim as unknown as { foeSystem: { foeCtx: FoeCtx } }).foeSystem.foeCtx);
     expect(brute.warded).toBeGreaterThan(0);
     expect(hit(brute)).toBe(10);
   });

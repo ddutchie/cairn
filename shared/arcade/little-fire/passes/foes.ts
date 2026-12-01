@@ -8,7 +8,8 @@ import { lookOf } from "../biomes";
 import { CharacterRigs } from "../character-rigs";
 import { type FoeLook, FOES, foeTable } from "../foes";
 import type { FoeKind } from "../models";
-import { type Enemy, FOE_MASS } from "../sim";
+import { FOE_MASS } from "../foes";
+import type { Enemy } from "../sim";
 import type { FrameCtx } from "./frame";
 import { DEATH_STYLE, LiveFoe } from "./shared";
 

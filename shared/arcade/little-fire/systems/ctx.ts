@@ -137,4 +137,20 @@ export interface SimCtx {
   readonly suspendSurface: LittleFireSim["suspendSurface"];
   readonly damageToHero: LittleFireSim["fireSystem"]["damageToHero"];
   readonly knockHeroDown: LittleFireSim["knockHeroDown"];
+  readonly addScorch: LittleFireSim["addScorch"];
+  readonly bridgeWaypoint: LittleFireSim["bridgeWaypoint"];
+  readonly caveFoeWaypoint: LittleFireSim["caveMode"]["caveFoeWaypoint"];
+  readonly cleared: LittleFireSim["cleared"];
+  readonly crossesBridgeRail: LittleFireSim["crossesBridgeRail"];
+  readonly damageToFire: LittleFireSim["fireSystem"]["damageToFire"];
+  readonly deaths: LittleFireSim["deaths"];
+  foesSlain: LittleFireSim["foesSlain"];
+  hitstop: LittleFireSim["hitstop"];
+  readonly isCaveEntranceBlocked: LittleFireSim["isCaveEntranceBlocked"];
+  readonly launchFoeShot: LittleFireSim["projectileSystem"]["launchFoeShot"];
+  readonly pushDrop: LittleFireSim["pushDrop"];
+  slowmo: LittleFireSim["slowmo"];
+  readonly stepCaveBoss: LittleFireSim["caveMode"]["stepCaveBoss"];
+  readonly stepFoeShots: LittleFireSim["projectileSystem"]["stepFoeShots"];
+  readonly taskPool: LittleFireSim["taskPool"];
 }

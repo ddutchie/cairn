@@ -1,6 +1,6 @@
 /**
  * One definition per foe kind: its tuning, its rig and look, and the hooks
- * that give it behaviour. The shared foe loop in `sim.ts` (steering, separation,
+ * that give it behaviour. The shared foe loop in `systems/foes.ts` (steering, separation,
  * wound-up strikes, fire attacks) calls the hooks at fixed points each tick, and
  * the renderer calls the visual hooks. A kind with no hook for a point gets the
  * shared behaviour there.

@@ -24,6 +24,13 @@ export function foeTable<T>(pick: (tuning: FoeTuning, look: FoeLook) => T): Reco
   return out;
 }
 
+/** Ticks of the visible wind-up before each kind's melee strike (0 = strikes at once). */
+export const STRIKE_WINDUP = foeTable(t => t.windup);
+/** How far each kind's wound-up strike still reaches when it lands. */
+export const STRIKE_REACH = foeTable(t => t.reach);
+/** Heavier foes are pushed less (knockback ∝ 1/√mass, after cinderwatch's `hitMonster`). */
+export const FOE_MASS = foeTable(t => t.mass);
+
 export type { AnyFoeArchetype, FoeArchetype, FoeCtx, FoeLook, FoeRigSpec, FoeTellPaint, FoeTuning } from "./types";
 export { altitudeOf, outOfBladeReach, type BatBrain } from "./bat";
 export { imp, type ImpBrain } from "./imp";

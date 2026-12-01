@@ -8,7 +8,8 @@ import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { drawVoxelFlame } from "../../pixel/voxels";
 import { altitudeOf, FOES, type FoeTellPaint } from "../foes";
-import { CYCLE_FRAMES, FIRE_MAX, SPIT_SPLASH, STRIKE_REACH, type TerrainZone } from "../sim";
+import { STRIKE_REACH } from "../foes";
+import { CYCLE_FRAMES, FIRE_MAX, SPIT_SPLASH, type TerrainZone } from "../sim";
 import type { FrameCtx } from "./frame";
 import { PROP_RADIUS } from "./shared";
 
