@@ -34,7 +34,8 @@ import { decorRadius } from "./decor";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
-import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D, type RigPointLight } from "../pixel/raster3d";
+import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
 import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, type BakedGround } from "./ground";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
@@ -511,9 +512,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   /**
    * Build the forward light rig for this frame (slice 5): dim blue-ish
-   * ambient + warm sun by day, moonlight by night, plus up to 8 point
-   * lights — the main campfire, nearby NPC fires, nearby torches and the
-   * hero's readability aura. Falloff matches the old `lightAt` curve so
+   * ambient + warm sun by day, moonlight by night, plus point lights (up to
+   * 16 on the GPU, 8 in software): the main campfire, nearby NPC fires,
+   * torches, crystals and the hero's readability aura. Falloff matches the old `lightAt` curve so
    * the night pools keep their hot cores.
    */
   private updateRig(): void {
@@ -524,42 +525,49 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const df = this.detailFocus();
     const cx = df.x;
     const cy = df.y;
-    const pts: { x: number; y: number; z: number; r: number; g: number; b: number; intensity: number; range: number }[] = [];
+    const pts: RigPointLight[] = [];
     const fa = fireLightAtten(day);
+    const gpu = this.fb.gpuOnly;
+    const fromFocus = (p: { x: number; y: number }) => Math.hypot(p.x - cx, p.y - cy);
+    // Fires that can throw shadows: the camp's, the camps along the road, torches.
+    const fires: RigPointLight[] = [];
     if (s.fire.lit && s.fire.fuel > 0) {
-      pts.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker * fa.fire, range: s.fireLightRadius * fa.range });
+      fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker * fa.fire, range: s.fireLightRadius * fa.range });
+      pts.push(fires[0]);
     }
     if (fa.aura > 0.01) {
       pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 12, r: 0.55, g: 0.75, b: 0.85, intensity: 0.5 * fa.aura, range: 75 });
     }
-    if (s.rimNomad && (s.rimNomad.fireX - cx) ** 2 + (s.rimNomad.fireY - cy) ** 2 < 260 * 260) {
+    if (s.rimNomad) {
       const nm = s.rimNomad;
-      pts.push({ x: nm.fireX, y: nm.fireY, z: nm.fireZ + 10, r: 0.92, g: 0.66, b: 1, intensity: 0.95 * flicker * fa.fire, range: nm.fireRadius * fa.range });
+      const near = edgeFade(Math.hypot(nm.fireX - cx, nm.fireY - cy), 260, 60);
+      if (near > 0) pts.push({ x: nm.fireX, y: nm.fireY, z: nm.fireZ + 10, r: 0.92, g: 0.66, b: 1, intensity: 0.95 * flicker * fa.fire * near, range: nm.fireRadius * fa.range });
     }
-    const nearNpcs = [...s.npcs].sort((a, b) => ((a.fireX - cx) ** 2 + (a.fireY - cy) ** 2 - ((b.fireX - cx) ** 2 + (b.fireY - cy) ** 2))).slice(0, 3);
-    for (const n of nearNpcs) {
+    // Camp and torch lights share their slots by distance, fading as they swap.
+    const camps = budgetLights(s.npcs.map((n) => {
       const dim = n.level > 0 && n.stackFuel < 32 ? 0.68 : 1;
-      pts.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.0 * dim * flicker * fa.fire, range: n.fireRadius * fa.range });
+      return { x: n.fireX, y: n.fireY, z: n.fireZ + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.0 * dim * flicker * fa.fire, range: n.fireRadius * fa.range };
+    }), gpu ? 5 : 3, fromFocus, 60);
+    const torches = budgetLights(s.torches.map((tc) => (
+      { x: tc.x, y: tc.y, z: tc.z + 10, r: 1, g: 0.64, b: 0.27, intensity: 0.85 * flicker * fa.fire, range: 90 * fa.range }
+    )), gpu ? 5 : 2, fromFocus, 60);
+    pts.push(...camps, ...torches);
+    fires.push(...camps, ...torches);
+    if (s.edgeEvent && !s.edgeEvent.claimed) {
+      const near = edgeFade(Math.hypot(s.edgeEvent.x - cx, s.edgeEvent.y - cy), 240, 60);
+      if (near > 0) {
+        const [er, eg, eb] = rgb(s.edgeEvent.accent);
+        pts.push({ x: s.edgeEvent.x, y: s.edgeEvent.y, z: s.edgeEvent.z + 14, r: er / 255, g: eg / 255, b: eb / 255, intensity: 0.95 * flicker * near, range: 135 });
+      }
     }
-    const nearTorches = [...s.torches].sort((a, b) => ((a.x - cx) ** 2 + (a.y - cy) ** 2 - ((b.x - cx) ** 2 + (b.y - cy) ** 2))).slice(0, 2);
-    for (const tc of nearTorches) {
-      pts.push({ x: tc.x, y: tc.y, z: tc.z + 10, r: 1, g: 0.64, b: 0.27, intensity: 0.85 * flicker * fa.fire, range: 90 * fa.range });
-    }
-    if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 < 240 * 240) {
-      const [er, eg, eb] = rgb(s.edgeEvent.accent);
-      pts.push({ x: s.edgeEvent.x, y: s.edgeEvent.y, z: s.edgeEvent.z + 14, r: er / 255, g: eg / 255, b: eb / 255, intensity: 0.95 * flicker, range: 135 });
-    }
-    // Nearest crystal cluster throws a dim teal pool, so the glow reads as emitted light.
-    const propR2 = PROP_RADIUS * PROP_RADIUS;
-    let bestC: { x: number; y: number; z: number; d2: number } | null = null;
+    // Nearby crystal clusters throw a dim teal pool, so the glow reads as emitted light.
+    const crystals: RigPointLight[] = [];
     for (const r of s.rocks) {
       if (r.kind !== "crystal") continue;
-      const dx = r.x - cx, dy = r.y - cy, d2 = dx * dx + dy * dy;
-      if (d2 > propR2) continue;
-      if (!bestC || d2 < bestC.d2) bestC = { x: r.x, y: r.y, z: r.z + 12, d2 };
+      crystals.push({ x: r.x, y: r.y, z: r.z + 12, r: 0.35, g: 0.9, b: 0.8, intensity: 0.55 * fa.crystal, range: 130 });
     }
-    if (bestC) pts.push({ x: bestC.x, y: bestC.y, z: bestC.z, r: 0.35, g: 0.9, b: 0.8, intensity: 0.55 * fa.crystal, range: 130 });
-    this.flashes.appendTo(pts, 8);
+    pts.push(...budgetLights(crystals, gpu ? 2 : 1, fromFocus, 60, PROP_RADIUS));
+    this.flashes.appendTo(pts, gpu ? 16 : 8);
     // Stark range: full ambient by day, crushed floor at night so the dark
     // between fires goes near-black while cores stay hot. The hero's biome
     // tints the light (cool cavern, warm crags).
@@ -593,8 +601,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fillR: fillK * 0.72 * lt.ambTint[0],
       fillG: fillK * 0.84 * lt.ambTint[1],
       fillB: fillK * 1.05 * lt.ambTint[2],
-      points: pts.slice(0, this.fb.gpuOnly ? 16 : 8),
+      points: pts.slice(0, gpu ? 16 : 8),
     });
+    // Shadows go to the nearest fires, fading in as each grows bright enough to cast one.
+    assignShadows(pts, fires, this.fb.shadowSlots, fromFocus, 60);
+    for (const p of fires) if (p.shadow) p.shadow *= clamp((p.intensity - 0.2) / 0.2, 0, 1);
   }
 
   /** Draw 3D split-rail wooden fences along the dirt road (screenshot 2). */

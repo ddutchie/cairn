@@ -33,6 +33,15 @@ export interface RigPointLight {
   intensity: number;
   /** Falloff range in world units (matches the old `lightAt` radii). */
   range: number;
+  /**
+   * GPU only: shadow strength, 0..1. When no light in a rig sets it, the first
+   * light casts at full strength; otherwise only lights above 0 cast.
+   */
+  shadow?: number;
+  /** GPU only: nothing within this horizontal distance under the light casts (a held torch's own bearer). */
+  shadowHole?: number;
+  /** GPU only: strength of this light's volumetric shaft, 0..1 (default 1). */
+  shaft?: number;
 }
 
 export interface LightRig {
@@ -665,6 +674,15 @@ export class Framebuffer3D {
    * value to skip their fake blob shadows when real ones are on.
    */
   shadowActive = false;
+  /** Point lights the GPU backend can shadow this frame; games budget `RigPointLight.shadow` to it. */
+  shadowSlots = 1;
+  /**
+   * `gpuOnly`: world positions (9 floats each) of lit triangles the camera
+   * doesn't draw (facing away or off screen). The GPU draws them into the
+   * shadow maps only, so shadows come from whole objects.
+   */
+  casterPos = new Float32Array(9 * 1024);
+  casterCount = 0;
 
   /** Pack an RGB colour, through the grade when one is set. */
   private grade(r: number, g: number, b: number): number {
@@ -753,6 +771,30 @@ export class Framebuffer3D {
     });
   }
 
+  /** Whether triangles culled from this frame's view should still cast shadows. */
+  private get casting(): boolean {
+    return this.gpuOnly && this.lights !== null && this.record === this.gpuRecordArr;
+  }
+
+  /** Record a shadow-only triangle (see `casterPos`). Check `casting` first. */
+  private cast(
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+  ): void {
+    const o = this.casterCount * 9;
+    if (o === this.casterPos.length) {
+      const grown = new Float32Array(o * 2);
+      grown.set(this.casterPos);
+      this.casterPos = grown;
+    }
+    const p = this.casterPos;
+    p[o] = ax; p[o + 1] = ay; p[o + 2] = az;
+    p[o + 3] = bx; p[o + 4] = by; p[o + 5] = bz;
+    p[o + 6] = cx; p[o + 7] = cy; p[o + 8] = cz;
+    this.casterCount++;
+  }
+
   enableGlow(on: boolean): void {
     if (!on) this.glow = null;
     else if (!this.glow) this.glow = new Uint8Array(this.w * this.h);
@@ -818,6 +860,7 @@ export class Framebuffer3D {
   clearSky(topR: number, topG: number, topB: number, horR: number, horG: number, horB: number, horFrac = 0.45): void {
     if (this.gpuOnly) {
       this.gpuRecordArr.length = 0;
+      this.casterCount = 0;
       this.record = this.gpuRecordArr;
       this.recordSky = { topR, topG, topB, horR, horG, horB, horFrac, dither: this.dither };
       this.recordCam = null;
@@ -1032,6 +1075,15 @@ export class Framebuffer3D {
    * lighting); null evaluates per-tri. `emit` adds unlit base-colour glow
    * (crystals); `spec`/`shin` add a Blinn-Phong sun glint (water, crystal).
    */
+  /** A triangle the view drops: it still casts a shadow. */
+  private cullTri(
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+  ): void {
+    if (this.casting) this.cast(ax, ay, az, bx, by, bz, cx, cy, cz);
+  }
+
   drawTri(
     cam: Cam3D,
     ax: number, ay: number, az: number,
@@ -1060,17 +1112,19 @@ export class Framebuffer3D {
 
     const near = cam.near;
     const far = cam.far;
-    if (z0 < near && z1 < near && z2 < near) return;
-    if (z0 > far && z1 > far && z2 > far) return;
+    if ((z0 < near && z1 < near && z2 < near) || (z0 > far && z1 > far && z2 > far)) {
+      if (this.casting) this.cast(ax, ay, az, bx, by, bz, cx, cy, cz);
+      return;
+    }
 
     // Fast path: all 3 vertices in front of near plane.
     if (z0 >= near && z1 >= near && z2 >= near) {
       // Frustum trivial reject before projection/lighting.
       const camAx = cam.ax, camAy = cam.ay;
-      if (x0 < -z0 * camAx && x1 < -z1 * camAx && x2 < -z2 * camAx) return;
-      if (x0 > z0 * camAx && x1 > z1 * camAx && x2 > z2 * camAx) return;
-      if (y0 < -z0 * camAy && y1 < -z1 * camAy && y2 < -z2 * camAy) return;
-      if (y0 > z0 * camAy && y1 > z1 * camAy && y2 > z2 * camAy) return;
+      if (x0 < -z0 * camAx && x1 < -z1 * camAx && x2 < -z2 * camAx) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
+      if (x0 > z0 * camAx && x1 > z1 * camAx && x2 > z2 * camAx) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
+      if (y0 < -z0 * camAy && y1 < -z1 * camAy && y2 < -z2 * camAy) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
+      if (y0 > z0 * camAy && y1 > z1 * camAy && y2 > z2 * camAy) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
 
       const inv0 = cam.focal / z0, inv1 = cam.focal / z1, inv2 = cam.focal / z2;
       const sx0 = cam.hw + x0 * inv0, sy0 = cam.hh - y0 * inv0;
@@ -1078,20 +1132,20 @@ export class Framebuffer3D {
       const sx2 = cam.hw + x2 * inv2, sy2 = cam.hh - y2 * inv2;
 
       const area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-      if (!doubleSided && area >= 0) return;
-      if (area > -0.25 && area < 0.25) return;
+      if (!doubleSided && area >= 0) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
+      if (area > -0.25 && area < 0.25) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
 
       let minX = sx0 < sx1 ? (sx0 < sx2 ? sx0 : sx2) : (sx1 < sx2 ? sx1 : sx2);
       let maxX = sx0 > sx1 ? (sx0 > sx2 ? sx0 : sx2) : (sx1 > sx2 ? sx1 : sx2);
       minX = minX <= 0 ? 0 : Math.floor(minX);
       maxX = maxX >= this.w - 1 ? this.w - 1 : Math.ceil(maxX);
-      if (minX > maxX) return;
+      if (minX > maxX) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
 
       let minY = sy0 < sy1 ? (sy0 < sy2 ? sy0 : sy2) : (sy1 < sy2 ? sy1 : sy2);
       let maxY = sy0 > sy1 ? (sy0 > sy2 ? sy0 : sy2) : (sy1 > sy2 ? sy1 : sy2);
       minY = minY <= 0 ? 0 : Math.floor(minY);
       maxY = maxY >= this.h - 1 ? this.h - 1 : Math.ceil(maxY);
-      if (minY > maxY) return;
+      if (minY > maxY) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
 
       if (this.gpuOnly) {
         const mist = this.mist;
@@ -1462,7 +1516,8 @@ export class Framebuffer3D {
       const wts = mesh.sway;
       for (let i = 0; i < tris.length; i++) {
         const no = i * 4;
-        if (pn[no] * exL + pn[no + 1] * eyL + pn[no + 2] * ezL <= pn[no + 3] - 0.2) continue;
+        const away = pn[no] * exL + pn[no + 1] * eyL + pn[no + 2] * ezL <= pn[no + 3] - 0.2;
+        if (away && !this.casting) continue;
         const t = tris[i];
         let ax = (t.ax * c - t.ay * s) * scale + tx;
         let ay = (t.ax * s + t.ay * c) * scale + ty;
@@ -1488,6 +1543,10 @@ export class Framebuffer3D {
           if (wa > 0) az = Math.max(minZ, az + swZ * wa);
           if (wb > 0) bz = Math.max(minZ, bz + swZ * wb);
           if (wc > 0) cz = Math.max(minZ, cz + swZ * wc);
+        }
+        if (away) {
+          this.cast(ax, ay, az, bx, by, bz, cx, cy, cz);
+          continue;
         }
         const rr = tint === 1 ? t.r : Math.min(255, Math.round(t.r * tint));
         const gg = tint === 1 ? t.g : Math.min(255, Math.round(t.g * tint));
@@ -1529,12 +1588,24 @@ export class Framebuffer3D {
     const mist = this.mist;
     const noTint = tint === 1;
     const pmCent = pm.m;
+    const casting = this.casting;
+    const castAt = (i: number): void => {
+      const o = i * 9;
+      this.cast(
+        (pv[o] * c - pv[o + 1] * s) * scale + tx, (pv[o] * s + pv[o + 1] * c) * scale + ty, pv[o + 2] * scale + tz,
+        (pv[o + 3] * c - pv[o + 4] * s) * scale + tx, (pv[o + 3] * s + pv[o + 4] * c) * scale + ty, pv[o + 5] * scale + tz,
+        (pv[o + 6] * c - pv[o + 7] * s) * scale + tx, (pv[o + 6] * s + pv[o + 7] * c) * scale + ty, pv[o + 8] * scale + tz,
+      );
+    };
 
     for (let i = 0; i < len; i++) {
       const no = i * 4;
       const nxL = pn[no], nyL = pn[no + 1], nzL = pn[no + 2];
       // Early backface cull in mesh-local space (~50% of tris).
-      if (nxL * exL + nyL * eyL + nzL * ezL <= pn[no + 3] - 1e-6) continue;
+      if (nxL * exL + nyL * eyL + nzL * ezL <= pn[no + 3] - 1e-6) {
+        if (casting) castAt(i);
+        continue;
+      }
 
       const vo = i * 9;
       const lax = pv[vo], lay = pv[vo + 1], laz = pv[vo + 2];
@@ -1544,8 +1615,10 @@ export class Framebuffer3D {
       const z0 = m20 * lax + m21 * lay + m22 * laz + oz;
       const z1 = m20 * lbx + m21 * lby + m22 * lbz + oz;
       const z2 = m20 * lcx + m21 * lcy + m22 * lcz + oz;
-      if (z0 < near && z1 < near && z2 < near) continue;
-      if (z0 > far && z1 > far && z2 > far) continue;
+      if ((z0 < near && z1 < near && z2 < near) || (z0 > far && z1 > far && z2 > far)) {
+        if (casting) castAt(i);
+        continue;
+      }
 
       const x0 = m00 * lax + m01 * lay + m02 * laz + ox;
       const x1 = m00 * lbx + m01 * lby + m02 * lbz + ox;
@@ -1570,7 +1643,10 @@ export class Framebuffer3D {
         const sx1 = hw + x1 * inv1, sy1 = hh - y1 * inv1;
         const sx2 = hw + x2 * inv2, sy2 = hh - y2 * inv2;
         const area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-        if (area >= 0 || area > -0.25) continue;
+        if (area >= 0 || area > -0.25) {
+          if (casting) castAt(i);
+          continue;
+        }
 
         let minX = sx0 < sx1 ? (sx0 < sx2 ? sx0 : sx2) : (sx1 < sx2 ? sx1 : sx2);
         let maxX = sx0 > sx1 ? (sx0 > sx2 ? sx0 : sx2) : (sx1 > sx2 ? sx1 : sx2);

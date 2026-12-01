@@ -53,12 +53,15 @@ export const PT_SHADOW_FS = `#version 300 es
 precision highp float;
 in vec3 vRel;
 uniform float uPtFar;
+uniform float uPtHole;
 out vec4 oCol;
 void main() {
   float r = length(vRel);
   // Spherical inner exclusion around the light origin so campfire logs/ring
   // stones don't cast 4-axis near-plane star shadows.
   if (r < 14.0) discard;
+  // A held light also skips the column beneath it, where its bearer stands.
+  if (vRel.z < 0.0 && length(vRel.xy) < uPtHole) discard;
   float d = clamp(r / uPtFar, 0.0, 1.0);
   float hi = floor(d * 255.0) * (1.0 / 255.0);
   float lo = fract(d * 255.0);
