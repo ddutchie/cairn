@@ -107,4 +107,6 @@ export interface FrameCtx {
   readonly drawCompass: Painter["drawCompass"];
   readonly strokeRect: Painter["strokeRect"];
   readonly tickerText: Painter["tickerText"];
+  readonly clip: Painter["clip"];
+  caveMapCache: Renderer["caveMapCache"];
 }
