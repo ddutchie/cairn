@@ -51,6 +51,8 @@ import { generateWorld } from "./world/generate";
 import { Terrain } from "./world/terrain";
 import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
+import { StormSystem, type Windbreak } from "./systems/storm";
+import { actCard, actForDay } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_SPEED_CAP,
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
@@ -73,20 +75,23 @@ export const BASE_MAX_WOOD = 8;
 
 export type LittleFireState = "title" | "play" | "over";
 
-/** What the screen after a cavern says: why the hero is back on the surface, and what it cost. */
-export interface CaveOutcome {
-  kind: "fell" | "left";
+/**
+ * A card that holds the world still until dismissed: after a cavern (why the
+ * hero is back on the surface, and what it cost), or opening an act.
+ */
+export interface StoryCard {
+  kind: "fell" | "left" | "act";
   title: string;
   accent: string;
   lines: string[];
   costs: string[];
 }
 
-/** Ticks the cave outcome screen stays up before a tap or key can close it. */
-const CAVE_OUTCOME_HOLD = 30;
+/** Ticks a story card stays up before a tap or key can close it. */
+const STORY_CARD_HOLD = 30;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
-export type WeatherKind = "clear" | "breeze" | "squall" | "snow";
+export type WeatherKind = "clear" | "breeze" | "squall" | "storm" | "snow";
 export type EdgeEventKind = "meteor" | "waystone" | "heartwood" | "lantern";
 export type RimOfferKind = "stoke-all" | "torches" | "relic" | "hearth-surge";
 
@@ -146,6 +151,8 @@ export type LittleFireEvent =
   | `sting-${"dawn" | "dusk" | "night" | "wave" | "cleared" | "boss" | "cave"}`
   | "wood-pickup"
   | "ember-reclaim"
+  | "build"
+  | `storm-${"gust" | "gust-warn"}`
   | "trade"
   | "boon"
   | "panel"
@@ -544,10 +551,10 @@ export class LittleFireSim implements RendererPort {
   cozyMode = false;
   cozyPenguinId: number | null = null;
   npcUnlock: NpcUnlock | null = null;
-  /** The screen after leaving a cavern, by choice or by falling: holds the world still until dismissed. */
-  caveOutcome: CaveOutcome | null = null;
-  /** Sim tick the cave outcome screen opened, so a held key or stray tap does not skip it at once. */
-  caveOutcomeAt = 0;
+  /** The card after a cavern or opening an act: holds the world still until dismissed. */
+  storyCard: StoryCard | null = null;
+  /** Sim tick the story card opened, so a held key or stray tap does not skip it at once. */
+  storyCardAt = 0;
   npcTrade: WandererCamp | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   frozen = false;
@@ -824,7 +831,7 @@ export class LittleFireSim implements RendererPort {
     this.cozyPenguinId = null;
     this.npcUnlock = null;
     this.npcTrade = null;
-    this.caveOutcome = null;
+    this.storyCard = null;
     this.wandererSystem.babbles = [];
     this.cozySystem.cozySavedHero = null;
     this.shockwaves = [];
@@ -905,7 +912,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Claim an action touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
-    if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock || this.caveOutcome ||
+    if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock || this.storyCard ||
       this.npcTrade || this.cozyMode || this.caveChestOpen || !this.isActionButtonHit(x, y)) return false;
     this.performAction();
     // The button owns this touch even if the attack is still on cooldown.
@@ -1100,6 +1107,7 @@ export class LittleFireSim implements RendererPort {
     this.furthestDist = 0;
     this.currentZone = "clearing";
     this.weather = "clear";
+    this.stormSystem.reset();
     this.snowCover = 0;
     this.showMap = false;
     this.showSheet = false;
@@ -1188,6 +1196,8 @@ export class LittleFireSim implements RendererPort {
     damageEnemy: (...args) => sim.damageEnemy(...args),
     get foeShots() { return sim.foeShots; },
     strikeFire: (...args) => sim.fireSystem.strikeFire(...args),
+    shieldFire: (damage) => sim.stormSystem.shieldFire(damage),
+    get windbreak() { return sim.stormSystem.windbreak; },
     strikeHero: (...args) => sim.strikeHero(...args),
     get cave() { return sim.cave; },
     get cavePathOpen() { return sim.cavePathOpen; },
@@ -1355,6 +1365,14 @@ export class LittleFireSim implements RendererPort {
   private readonly woodlandSystem = new WoodlandSystem(this.ctx);
   private readonly particleSystem = new ParticleSystem(this.ctx);
   private readonly foeSystem = new FoeSystem(this.ctx);
+  private readonly stormSystem = new StormSystem(this.ctx);
+
+  /** The windbreak at the fire on a storm night (owned by `systems/storm.ts`). */
+  get windbreak(): Windbreak | null { return this.stormSystem.windbreak; }
+  /** Ticks until an announced storm gust lands at the fire; 0 when none is coming. */
+  get gustWarn(): number { return this.stormSystem.gustWarn; }
+  get canBuildWindbreak(): boolean { return this.stormSystem.canBuildWindbreak; }
+  buildWindbreak(): boolean { return this.stormSystem.buildWindbreak(); }
 
   /** Campfire penguins (owned by `systems/penguins.ts`). */
   get penguins(): Penguin[] {
@@ -1736,8 +1754,8 @@ export class LittleFireSim implements RendererPort {
       return;
     }
 
-    if (this.caveOutcome) {
-      this.dismissCaveOutcome();
+    if (this.storyCard) {
+      this.dismissStoryCard();
       return;
     }
 
@@ -1832,12 +1850,14 @@ export class LittleFireSim implements RendererPort {
     const npc = this.nearbyNpc;
     const torchOk = this.canPlaceTorch;
     const cozyPeng = this.nearbyCozyPenguin;
-    if (this.canFeedFire || ev || nomad || npc || torchOk || cozyPeng) {
+    const windbreakOk = this.canBuildWindbreak;
+    if (this.canFeedFire || ev || nomad || npc || torchOk || cozyPeng || windbreakOk) {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
         if (ev) this.claimEdgeEvent(ev);
         else if (nomad) this.tradeWithRimNomad(nomad);
         else if (npc) this.openNpcTrade(npc);
+        else if (windbreakOk) this.buildWindbreak();
         else if (this.canFeedFire) this.feedFire();
         else if (torchOk) this.placeTorch();
         else if (cozyPeng) this.enterCozyMode(cozyPeng);
@@ -1999,8 +2019,8 @@ export class LittleFireSim implements RendererPort {
       return false;
     }
 
-    if (this.caveOutcome) {
-      if (isDown && (code === "Space" || code === "Enter" || code === "Escape")) this.dismissCaveOutcome();
+    if (this.storyCard) {
+      if (isDown && (code === "Space" || code === "Enter" || code === "Escape")) this.dismissStoryCard();
       return true;
     }
 
@@ -2123,6 +2143,7 @@ export class LittleFireSim implements RendererPort {
         this.openNpcTrade(this.nearbyNpc);
         return true;
       }
+      if (this.buildWindbreak()) return true;
       if (this.canFeedFire) {
         this.feedFire();
         return true;
@@ -2175,7 +2196,7 @@ export class LittleFireSim implements RendererPort {
     this.fire.fuel = Math.max(Math.min(before, this.fire.maxFuel * 0.15), before - CAVE_FALL_FUEL);
     const burned = Math.round(before - this.fire.fuel);
     this.bannerTimer = 0;
-    this.openCaveOutcome({
+    this.openStoryCard({
       kind: "fell",
       title: "YOU AWAKE BY YOUR FIRE",
       accent: "#ffab82",
@@ -2206,7 +2227,7 @@ export class LittleFireSim implements RendererPort {
       this.hero.z = this.surfaceZ(this.hero.x, this.hero.y);
     }
     this.bannerTimer = 0;
-    this.openCaveOutcome({
+    this.openStoryCard({
       kind: "left",
       title: "BACK INTO THE DAYLIGHT",
       accent: "#a8d7ff",
@@ -2215,23 +2236,34 @@ export class LittleFireSim implements RendererPort {
     });
   }
 
-  private openCaveOutcome(outcome: CaveOutcome): void {
-    this.caveOutcome = outcome;
-    this.caveOutcomeAt = this.t;
+  private openStoryCard(outcome: StoryCard): void {
+    this.storyCard = outcome;
+    this.storyCardAt = this.t;
     this.keys.clear();
     this.moveTarget = null;
     this.cancel();
   }
 
-  /** Whether the cave outcome screen has been up long enough to close. */
-  get caveOutcomeReady(): boolean {
-    return !!this.caveOutcome && this.t - this.caveOutcomeAt >= CAVE_OUTCOME_HOLD;
+  /** At dawn on an act's first day, its card opens the act (Act I has none). */
+  private openActCard(): void {
+    const act = actForDay(this.day);
+    if (!act || act.firstDay !== this.day) return;
+    const card = actCard(act, this.projects);
+    if (!card) return;
+    this.bannerTimer = 0;
+    this.openStoryCard(card);
+    this.events.push("sting-cave");
   }
 
-  /** Closes the cave outcome screen, once it has been up long enough to read. */
-  dismissCaveOutcome(): boolean {
-    if (!this.caveOutcomeReady) return false;
-    this.caveOutcome = null;
+  /** Whether the story card has been up long enough to close. */
+  get storyCardReady(): boolean {
+    return !!this.storyCard && this.t - this.storyCardAt >= STORY_CARD_HOLD;
+  }
+
+  /** Closes the story card, once it has been up long enough to read. */
+  dismissStoryCard(): boolean {
+    if (!this.storyCardReady) return false;
+    this.storyCard = null;
     this.events.push("select");
     return true;
   }
@@ -2241,7 +2273,7 @@ export class LittleFireSim implements RendererPort {
   /** Whether the run is somewhere a daytime save can be taken: on the surface, by day, with no card open. */
   private get canSaveNow(): boolean {
     return this.state === "play" && !this.cave && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
-      !this.npcTrade && !this.caveOutcome && !this.showSheet && !this.showMap && !this.frozen;
+      !this.npcTrade && !this.storyCard && !this.showSheet && !this.showMap && !this.frozen;
   }
 
   /** The dawn checkpoint: taken as each day begins, when every foe is gone. */
@@ -2340,6 +2372,8 @@ export class LittleFireSim implements RendererPort {
       penguinSpawnCd: this.penguinSystem.spawnCountdown,
       edgeEvent: this.edgeEvent,
       rimNomad: this.rimNomad,
+      windbreak: this.stormSystem.windbreak,
+      gustCd: this.stormSystem.gustCd,
     });
   }
 
@@ -2366,6 +2400,7 @@ export class LittleFireSim implements RendererPort {
     this.rimSystem.lastEdgeKind = save.lastEdgeKind;
     this.rimSystem.prevNomadQuad = save.prevNomadQuad;
     this.penguinSystem.load(save.penguins, save.penguinSpawnCd);
+    if (save.gustCd !== undefined) this.stormSystem.load(save.windbreak ?? null, save.gustCd, 0);
     const trees = new Map(this.trees.map(tree => [tree.id, tree]));
     for (const [id, hp, respawnTimer] of save.trees) {
       const tree = trees.get(id);
@@ -2392,7 +2427,7 @@ export class LittleFireSim implements RendererPort {
     if (this.state === "play") this.wandererSystem.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade) return;
-    if (this.npcUnlock || this.caveOutcome) {
+    if (this.npcUnlock || this.storyCard) {
       this.animT++;
       this.particleSystem.stepParticles();
       return;
@@ -2416,7 +2451,11 @@ export class LittleFireSim implements RendererPort {
     }
     const dayBefore = this.day;
     this.clockSystem.stepClock();
-    if (this.day !== dayBefore && this.state === "play") this.checkpointRun();
+    this.stormSystem.step();
+    if (this.day !== dayBefore && this.state === "play") {
+      this.checkpointRun();
+      this.openActCard();
+    }
     this.stepHero();
     this.wandererSystem.stepNpcsAndWisps();
     this.penguinSystem.step();

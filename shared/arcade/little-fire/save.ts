@@ -14,8 +14,12 @@ import type { EquipmentId, ArmorId, WeaponId } from "./equipment";
 import type { HeroClass } from "./models";
 import type { EdgeEventKind, LittleFireSim, RimNomad, TorchWard, WoodDrop, EdgeEvent, WeatherKind } from "./sim";
 import type { Penguin } from "./systems/penguins";
+import type { Windbreak } from "./systems/storm";
 
-/** Bump whenever the shape or meaning of a save changes: an older save is then cleared, not migrated. */
+/**
+ * Bump whenever the shape or meaning of a save changes: an older save is then cleared, not migrated.
+ * A new field that an older save can do without is optional instead, and needs no bump.
+ */
 export const SAVE_VERSION = 1;
 
 /** Taken at dawn (the checkpoint) or during the day (when the player leaves, and every so often). */
@@ -80,6 +84,12 @@ export interface LittleFireSave {
   penguinSpawnCd: number;
   edgeEvent: EdgeEvent | null;
   rimNomad: RimNomad | null;
+  /**
+   * Storm state (added after v1 shipped, so a v1 save from before storms has
+   * neither and loads with no windbreak and the first gust's default wait).
+   */
+  windbreak?: Windbreak | null;
+  gustCd?: number;
 }
 
 /** What a host's stored value turned out to be. */

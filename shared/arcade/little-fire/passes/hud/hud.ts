@@ -9,8 +9,10 @@ import type { Cam3D } from "../../../pixel/raster3d";
 import { titanBrain } from "../../foes";
 import { HERO_SPECS } from "../../models";
 import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../../sim";
+import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
+import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
-import { drawCaveOutcome, drawNpcTrade, drawNpcUnlock } from "./overlays";
+import { drawStoryCard, drawNpcTrade, drawNpcUnlock } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "drawCompass"
@@ -31,8 +33,8 @@ export function drawHud(f: HudFrame): void {
     return;
   }
 
-  if (s.caveOutcome) {
-    drawCaveOutcome(f, s.caveOutcome, frameRect.bottom, s.caveOutcomeReady);
+  if (s.storyCard) {
+    drawStoryCard(f, s.storyCard, frameRect.bottom, s.storyCardReady);
     return;
   }
 
@@ -53,8 +55,9 @@ export function drawHud(f: HudFrame): void {
   f.band(0, ty + 24, 0.65);
 
   const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
-  const weatherTag = s.weather === "snow" ? " · SNOW" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
-  const phaseLabel = `DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
+  const weatherTag = s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
+  const act = actForDay(s.day);
+  const phaseLabel = `${act ? `${act.numeral} · ` : ""}DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
   f.circle(lx + 3, ty + 3, 3, phaseCol);
   f.text(phaseLabel, lx + 9, ty + 1, phaseCol);
   if (s.frozen) {
@@ -97,7 +100,7 @@ export function drawHud(f: HudFrame): void {
     f.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
   }
 
-  const boss = drawBossBar(f, frameRect, ty + 39, "CINDER TITAN");
+  const boss = drawBossBar(f, frameRect, ty + 39, bossBarName(s.day));
 
   if (s.bannerTimer > 0) {
     f.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
@@ -111,6 +114,8 @@ export function drawHud(f: HudFrame): void {
   // Death panel owns the bottom of the screen: no feed/prompt buttons or
   // action dome under the retry dock.
   if (s.state === "over") return;
+
+  if (s.gustWarn > 0) drawGustWarning(f, frameRect, boss ? ty + 72 : ty + 55);
 
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;
@@ -150,6 +155,10 @@ export function drawHud(f: HudFrame): void {
     f.bevelButton(fb, `TRADE WITH ${npc.name}`, {
       shape: "chamfer", bg: "#255372", accent: npc.accent, fg: "#fff2a0", keyBadge: kbE, depth: 3,
     });
+  } else if (s.canBuildWindbreak) {
+    f.bevelButton(s.feedButtonRect(), `BUILD WINDBREAK (${WINDBREAK_COST}W)`, {
+      shape: "chamfer", bg: "#2b4560", accent: "#c9e6ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+    });
   } else if (s.canFeedFire) {
     const fb = s.feedButtonRect();
     const label = !s.fire.lit
@@ -165,6 +174,33 @@ export function drawHud(f: HudFrame): void {
   }
 
   drawActionButton(f);
+}
+
+/**
+ * A storm gust on its way: wind lines sweep across the screen, thickening as it
+ * nears, under a flashing call to get back to the fire.
+ */
+function drawGustWarning(f: HudFrame, frameRect: ReturnType<typeof hudFrame>, y: number): void {
+  const s = f.sim;
+  const k = 1 - s.gustWarn / GUST_WARN;
+  if (!s.calm) {
+    const lines = 6 + Math.round(k * 10);
+    for (let i = 0; i < lines; i++) {
+      const ly = Math.round(y + 14 + ((i * 53) % Math.max(1, f.H - y - 60)));
+      const len = 14 + ((i * 29) % 22) + Math.round(k * 18);
+      const speed = 5 + (i % 3) * 2;
+      const lx = f.W - ((s.t * speed + i * 71) % (f.W + len));
+      f.rect(Math.round(lx), ly, len, 1, "#c9e6ff", 0.25 + 0.35 * k);
+    }
+  }
+  const sheltered = !!s.windbreak;
+  const text = sheltered ? "GUST COMING · THE WINDBREAK WILL HOLD" : "GUST COMING · STOKE THE FIRE";
+  if (sheltered || ((s.t >> 3) & 1) === 0 || s.calm) {
+    const w = textWidth(text) + 10;
+    const x = Math.round(frameRect.content.cx - w / 2);
+    f.rect(x, y, w, 11, INK, 0.55);
+    f.textC(text, frameRect.content.cx, y + 2, sheltered ? "#c9e6ff" : "#8fb8ff");
+  }
 }
 
 export function drawHudHealth(f: HudFrame, rx: number, y: number): void {

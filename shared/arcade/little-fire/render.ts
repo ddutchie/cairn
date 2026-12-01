@@ -31,6 +31,8 @@ import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
+import { isRainy } from "./weather";
+import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
@@ -73,7 +75,10 @@ const SNOW_LINE = 19;
 /** Weather type + intensity for the day's weather at the hero's zone and height. Pure. */
 export function pickWeather(weather: WeatherKind, zone: string, height: number, daylight = 1): { type: WeatherType; intensity: number } {
   if (weather === "snow") return { type: "snow", intensity: 0.88 };
-  if (weather === "squall") return height > SNOW_LINE ? { type: "snow", intensity: 0.8 } : { type: "rain", intensity: 0.9 };
+  if (weather === "squall" || weather === "storm") {
+    const heavy = weather === "storm" ? 1 : 0.9;
+    return height > SNOW_LINE ? { type: "snow", intensity: heavy - 0.1 } : { type: "rain", intensity: heavy };
+  }
   if (zone === "crags") return { type: "ash", intensity: weather === "breeze" ? 0.4 : 0.22 };
   if (weather === "clear" && daylight < 0.55 && (zone === "hollow" || zone === "woods")) return { type: "firefly", intensity: 0.45 };
   return { type: "none", intensity: 0 };
@@ -301,7 +306,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const isOver = s.state === "over";
     const overFire = isOver && s.overFocus === "fire";
     // The card after a cavern holds the world still: push in on the hero, as the death cam does.
-    const outcome = !isOver && !!s.caveOutcome;
+    const outcome = !isOver && !!s.storyCard;
     const subDt = !isTitle && !s.calm ? alpha : 0;
     // Death cam tracks whatever ended the run: the fallen hero or the dead fire.
     const fx = overFire ? s.fire.x : s.hero.x;
@@ -447,11 +452,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const farPlane = this.cozyBlend > 0.05 ? 2200 : this.fb.gpuOnly ? 2000 : 2000;
     // Climbing out holds the usual angle: an orbit would swing behind the cavern's arch.
-    if (isOver || s.caveOutcome?.kind === "fell") {
+    if (isOver || s.storyCard?.kind === "fell") {
       // Slow cinematic orbit around whatever ended the run, or the hero back
       // from the cavern. Phase starts when the shot opens so the camera glides
       // in without snapping: one full turn every 12 seconds (60 ticks/sec).
-      const orbit = ((s.t - (isOver ? s.overAt : s.caveOutcomeAt)) * Math.PI * 2) / 720;
+      const orbit = ((s.t - (isOver ? s.overAt : s.storyCardAt)) * Math.PI * 2) / 720;
       const c = Math.cos(orbit), n = Math.sin(orbit);
       const ox = eye.x - target.x, oy = eye.y - target.y;
       eye.x = target.x + ox * c - oy * n;
@@ -918,11 +923,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fxOn = !s.calm && playing && arcadeFx().weather;
     const type: WeatherType = !fxOn ? "none" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
-    const wind = s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
+    const wind = s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
       this.weather.step(screenType, screenType === "none" ? 0 : pick.intensity, wind, this.fb.w, this.fb.h);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
-      this.wet = s.weather === "squall" ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
+      this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
     }
   }
 

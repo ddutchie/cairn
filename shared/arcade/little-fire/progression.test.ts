@@ -433,8 +433,8 @@ describe("Cavern expedition", () => {
     for (let tick = 0; tick < 40 && sim.cave; tick++) sim.step();
     expect(sim.state).toBe("play");
     expect(sim.cave).toBeNull();
-    expect(sim.caveOutcome?.kind).toBe("fell");
-    expect(sim.caveOutcome?.title).toBe("YOU AWAKE BY YOUR FIRE");
+    expect(sim.storyCard?.kind).toBe("fell");
+    expect(sim.storyCard?.title).toBe("YOU AWAKE BY YOUR FIRE");
     expect(Math.hypot(sim.hero.x - sim.fire.x, sim.hero.y - sim.fire.y)).toBeLessThanOrEqual(30);
     expect(sim.hero.wood).toBe(0);
     expect(sim.hero.hp).toBe(Math.ceil(sim.hero.maxHp * 0.35));
@@ -444,12 +444,12 @@ describe("Cavern expedition", () => {
 
     // The screen holds the world still and cannot be skipped at once.
     sim.step();
-    expect(sim.dismissCaveOutcome()).toBe(false);
+    expect(sim.dismissStoryCard()).toBe(false);
     for (let tick = 0; tick < 40; tick++) sim.step();
     expect(sim.cycleTick).toBe(clock);
     expect(sim.fire.fuel).toBe(burned);
     sim.setKey("Enter", true);
-    expect(sim.caveOutcome).toBeNull();
+    expect(sim.storyCard).toBeNull();
     expect(sim.enterCave()).toBe(false);
     dawn(sim);
     expect(sim.hasAttemptedCave).toBe(false);
@@ -661,7 +661,7 @@ describe("Cavern expedition", () => {
     const hp = sim.hero.hp;
     tap(sim, sim.sheetButtonRect());
     expect(sim.cave).toBeNull();
-    expect(sim.caveOutcome?.kind).toBe("left");
+    expect(sim.storyCard?.kind).toBe("left");
     expect(sim.caveReward).toBeNull();
     expect(sim.cycleTick).toBe(clock);
     expect(sim.fire.fuel).toBe(fuel);
@@ -670,7 +670,7 @@ describe("Cavern expedition", () => {
     for (let tick = 0; tick < 40; tick++) sim.step();
     expect(sim.cycleTick).toBe(clock);
     tap(sim, { x: 10, y: 10, w: 1, h: 1 });
-    expect(sim.caveOutcome).toBeNull();
+    expect(sim.storyCard).toBeNull();
     sim.step();
     expect(sim.cycleTick).toBe(clock + 1);
   });

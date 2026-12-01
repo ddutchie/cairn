@@ -4,7 +4,9 @@
  * the sim, which the renderer, saves and a cave expedition all read.
  */
 import { CINDER_TRIAL_NIGHT, hasTitan, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
-import type { DayPhase, WeatherKind } from "../sim";
+import type { DayPhase } from "../sim";
+import { isRainy, weatherBurn, weatherForDay } from "../weather";
+import { nightBanner } from "../acts";
 import { BURN_DAY, BURN_NIGHT, CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
 import type { SimCtx } from "./ctx";
 
@@ -14,7 +16,7 @@ export type ClockCtx = Pick<SimCtx,
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
-  | "waveClearedTonight" | "weather">;
+  | "waveClearedTonight" | "weather" | "windbreak">;
 
 export class ClockSystem {
   constructor(private readonly ctx: ClockCtx) {}
@@ -48,7 +50,8 @@ export class ClockSystem {
       this.ctx.phase = nextPhase;
       this.ctx.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
       if (nextPhase === "dusk") {
-        this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
+        if (this.ctx.weather === "storm") this.ctx.banner("DUSK · A STORM IS COMING · BUILD A WINDBREAK", "#8fb8ff");
+        else this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
         this.ctx.edgeEvent = null;
         this.ctx.bossSpawnedTonight = false;
@@ -59,14 +62,14 @@ export class ClockSystem {
         this.ctx.waveBudget = raidersForNight(this.ctx.day);
         this.ctx.spawnTimer = 25;
         this.ctx.waveClearedTonight = false;
-        this.ctx.banner(this.ctx.day === CINDER_TRIAL_NIGHT ? "NIGHT 10 · THE CINDER TRIAL" : `NIGHT ${this.ctx.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
+        this.ctx.banner(nightBanner(this.ctx.day), "#ff4d6d");
       }
     }
 
     // Accumulate snow during snowfall; rain washes it away quickly, sun melts it slowly
     if (this.ctx.weather === "snow") {
       this.ctx.snowCover = Math.min(1, this.ctx.snowCover + 1 / 900);
-    } else if (this.ctx.weather === "squall") {
+    } else if (isRainy(this.ctx.weather)) {
       this.ctx.snowCover = Math.max(0, this.ctx.snowCover - 1 / 420);
     } else if (this.ctx.snowCover > 0) {
       this.ctx.snowCover = Math.max(0, this.ctx.snowCover - (this.ctx.phase === "day" ? 1 / 1800 : 1 / 3600));
@@ -76,7 +79,7 @@ export class ClockSystem {
     if (this.ctx.fire.lit) {
       const burnMult = Math.max(0.45, 1 - this.ctx.upgrades.hearth * 0.16);
       const dayChill = Math.min(2.15, 1 + (this.ctx.day - 1) * 0.10);
-      const weatherMult = this.ctx.weather === "squall" ? 1.32 : this.ctx.weather === "snow" ? 1.22 : this.ctx.weather === "breeze" ? 1.12 : 1;
+      const weatherMult = weatherBurn(this.ctx.weather, !!this.ctx.windbreak);
       const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult;
       this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - rate);
       this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
@@ -100,7 +103,7 @@ export class ClockSystem {
       }
 
       // Steam when rain or snow hits the fire, smoke when it burns low
-      const steamy = this.ctx.weather === "squall" || (this.ctx.weather === "snow" && (this.ctx.t & 15) === 0);
+      const steamy = isRainy(this.ctx.weather) || (this.ctx.weather === "snow" && (this.ctx.t & 15) === 0);
       if ((steamy || this.ctx.fire.fuel < 20) && (this.ctx.t & 7) === 0) {
         this.ctx.particles.push({
           x: this.ctx.fire.x + (this.ctx.rand() - 0.5) * 10,
@@ -177,19 +180,18 @@ export class ClockSystem {
         if (--this.ctx.torches[i].nightsLeft <= 0) this.ctx.torches.splice(i, 1);
       }
 
-      // Roll daily weather (4-day cycle: clear -> breeze -> snow -> squall) & move Bram to a fresh outer quadrant
-      const cycle: readonly WeatherKind[] = ["clear", "breeze", "snow", "squall"];
-      this.ctx.weather = cycle[(this.ctx.day - 1) % cycle.length];
+      // Roll daily weather (4-day cycle: clear -> breeze -> snow -> squall, storms later) & move Bram to a fresh outer quadrant
+      this.ctx.weather = weatherForDay(this.ctx.day);
       this.ctx.relocateRimNomad();
 
       if (this.ctx.nightsSurvived === SURVIVE_NIGHTS) {
-        this.ctx.masteredClasses.add(this.ctx.heroClass);
         this.ctx.events.push("win");
-        this.ctx.banner("FIVE NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
+        this.ctx.banner("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
         this.ctx.addScore(500);
       } else if (this.ctx.nightsSurvived === CINDER_TRIAL_NIGHT) {
+        this.ctx.masteredClasses.add(this.ctx.heroClass);
         this.ctx.events.push("win");
-        this.ctx.banner("TEN NIGHTS · THE CINDER TRIAL IS OVER! (+1000)", "#ffe49e");
+        this.ctx.banner("TWELVE NIGHTS · THE CINDER TRIAL IS OVER! (+1000)", "#ffe49e");
         this.ctx.addScore(1000);
       } else if (this.ctx.nightsSurvived === 1) {
         this.ctx.events.push("sting-dawn");
@@ -200,14 +202,16 @@ export class ClockSystem {
       } else {
         this.ctx.events.push("sting-dawn");
         const wNote =
-          this.ctx.weather === "squall"
+          this.ctx.weather === "storm"
+            ? " · STORM (BUILD A WINDBREAK)"
+            : this.ctx.weather === "squall"
             ? " · RAIN SQUALL (+BURN)"
             : this.ctx.weather === "snow"
               ? " · SNOWFALL (+CHILL)"
               : this.ctx.weather === "breeze"
                 ? " · AUTUMN WIND"
                 : "";
-        const wCol = this.ctx.weather === "snow" ? "#d6ecff" : this.ctx.weather === "squall" ? "#8fb8ff" : "#a8f4e8";
+        const wCol = this.ctx.weather === "snow" ? "#d6ecff" : isRainy(this.ctx.weather) ? "#8fb8ff" : "#a8f4e8";
         this.ctx.banner(`DAWN · DAY ${this.ctx.day}${wNote}`, wCol);
       }
     }

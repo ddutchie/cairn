@@ -12,6 +12,7 @@ import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
 import { CINDER_TRIAL_NIGHT } from "../night-waves";
+import { GIANT_DAMAGE_MULT, GIANT_HP_MULT, GIANT_NIGHT } from "../acts";
 import type { Enemy } from "../sim";
 import { WOOD_DROP_TTL, WORLD_R } from "../tuning";
 import type { SimCtx } from "./ctx";
@@ -22,7 +23,7 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hero" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
-  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "strikeFire" | "surfaceZ"
+  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "strikeFire" | "surfaceZ"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget">;
 
 /** Each kind of foe falls with its own sound. */
@@ -272,9 +273,11 @@ export class FoeSystem {
       if (!this.isEnemyBlocked(x, y)) break;
     }
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
-    const maxHp = 230 + threat * 39;
+    // The giant Titan that closes Act II is a size up on the night's ordinary one.
+    const giant = !this.ctx.cave && this.ctx.day === GIANT_NIGHT;
+    const maxHp = Math.round((230 + threat * 39) * (giant ? GIANT_HP_MULT : 1));
     const speed = 0.82 + Math.max(0, threat - 4) * 0.018;
-    const damage = Math.round(18 * (1 + (threat - 1) * 0.05));
+    const damage = Math.round(18 * (1 + (threat - 1) * 0.05) * (giant ? GIANT_DAMAGE_MULT : 1));
     const task = !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
     const id = this.ctx.nextId();
     const boss: Enemy = {
@@ -545,7 +548,10 @@ export class FoeSystem {
       if (dFire <= 22 && e.attackCd === 0 && this.ctx.fire.hurtTimer === 0) {
         e.attackCd = 54;
         this.ctx.fire.hurtTimer = 18;
-        if (this.ctx.strikeFire(e.damage * (def.fireBite ?? 0.78), 3)) return;
+        const bite = e.damage * (def.fireBite ?? 0.78);
+        // A brute tears at a storm windbreak before it can reach the fire.
+        const shielded = e.kind === "brute" && this.ctx.shieldFire(bite);
+        if (!shielded && this.ctx.strikeFire(bite, 3)) return;
       }
 
       if (dHero <= 20 && e.attackCd === 0 && this.ctx.hero.hurtTimer <= 0) {

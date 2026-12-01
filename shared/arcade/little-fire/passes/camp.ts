@@ -1,10 +1,12 @@
 /**
  * The camp: tent and mastery banners, the fire pit (assembling at run start,
- * with its orbiting ember wisps) and portable torches with their crumble.
+ * with its orbiting ember wisps), the storm windbreak, and portable torches
+ * with their crumble.
  */
 import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { rgb } from "../../pixel/terrain";
 import { HERO_SPECS } from "../models";
+import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
@@ -78,6 +80,50 @@ export function drawFirePit(f: CampFrame): void {
         fb.glowPaint = 0;
         fb.setLights(rig);
       }
+    }
+  }
+}
+
+/**
+ * The storm windbreak: a curved fence of stakes with branches woven between
+ * them, wrapped round the windward side of the fire. It shudders when a gust
+ * or a brute hits it, and loses stakes from its ends as it takes damage.
+ */
+export function drawWindbreak(f: CampFrame): void {
+  const wb = f.sim.windbreak;
+  if (!wb || (wb.x - f.cx) ** 2 + (wb.y - f.cy) ** 2 > f.propR2) return;
+  const { cam, fb } = f;
+  const sway = wb.hurt > 0 && !f.sim.calm ? Math.sin(f.sim.t * 1.7) * wb.hurt * 0.08 : 0;
+  // The arc's centre is the fire; it spans 150° facing the wind.
+  const ox = wb.x - WINDWARD_X * WINDBREAK_OFFSET, oy = wb.y;
+  const r = WINDBREAK_OFFSET, arc = (150 * Math.PI) / 180;
+  const stakes = 9;
+  const standing = Math.max(3, Math.ceil(stakes * wb.hp / wb.maxHp));
+  const lost = Math.floor((stakes - standing) / 2);
+  const at = (u: number) => {
+    const a = (u - 0.5) * arc;
+    return { x: ox + WINDWARD_X * Math.cos(a) * r, y: oy + Math.sin(a) * r, lx: -WINDWARD_X * Math.cos(a), ly: -Math.sin(a) };
+  };
+  for (let i = lost; i < stakes - lost; i++) {
+    const p = at(i / (stakes - 1));
+    const z = f.heightAt(p.x, p.y);
+    const h = 20 + ((i * 5) % 5);
+    // Each stake leans in over the fire, more while it shudders.
+    const lean = 3 + sway;
+    fb.drawBox(cam, p.x - 1.5, p.y - 1.5, z, p.x + 1.5, p.y + 1.5, z + h * 0.55, 150, 104, 60);
+    const tx = p.x + p.lx * lean, ty = p.y + p.ly * lean;
+    fb.drawBox(cam, tx - 1.3, ty - 1.3, z + h * 0.55, tx + 1.3, ty + 1.3, z + h, 170, 120, 70);
+  }
+  // Branches woven between the stakes that stand, laid in short pieces along the arc.
+  const u0 = lost / (stakes - 1), u1 = 1 - u0;
+  const pieces = Math.ceil((u1 - u0) * 22);
+  for (let k = 0; k <= pieces; k++) {
+    const p = at(u0 + ((u1 - u0) * k) / pieces);
+    const z = f.heightAt(p.x, p.y);
+    for (const [dz, cr, cg, cb] of [[2, 112, 132, 64], [7, 96, 120, 56], [12, 124, 142, 70]] as const) {
+      const lean = (dz / 22) * (3 + sway);
+      const x = p.x + p.lx * lean, y = p.y + p.ly * lean;
+      fb.drawBox(cam, x - 1.4, y - 1.4, z + dz, x + 1.4, y + 1.4, z + dz + 3.4, cr, cg, cb);
     }
   }
 }

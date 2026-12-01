@@ -24,15 +24,15 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
      - **Peat Hollow (`VELA · HOLLOW MYSTIC`):** Orbiting Ember Wisp guardians.
 3. **Night (34% of the cycle):**
    - Raiding packs of **Shadow Imps** (pack flankers), **Forest Stalkers** (hero-hunting wolves with a lunging pounce), **Dusk Bats** (flying enemies from Night 2+ that cross the river unimpeded and swoop low to strike), and **Task Brutes** (high-poise fire siege tanks) spread around terrain obstacles and route cleanly across bridges to extinguish the campfire or strike the hero.
-   - **Cinder Titan Boss (Nights 3, 5, 8 and 10, then every third night):** Arrives with an imp escort, resists passive camp turrets (`50%`) and knockback, surges forward with **Cinder Charge** if kited from range, gains super-armor during its telegraphed **Ground Slam** (knocking the hero flat for 1s if not dodged), and enrages below 50% HP. From night 10, an enraged Titan follows its first slam with a wider, separately telegraphed Cinder Echo.
+   - **Cinder Titan Boss (Nights 3, 6, 9 and 12, then every third night):** Arrives with an imp escort, resists passive camp turrets (`50%`) and knockback, surges forward with **Cinder Charge** if kited from range, gains super-armor during its telegraphed **Ground Slam** (knocking the hero flat for 1s if not dodged), and enrages below 50% HP. From night 12, an enraged Titan follows its first slam with a wider, separately telegraphed Cinder Echo.
 4. **Dawn & Progression:**
    - Surviving until dawn banishes remaining foes, restores `+35 HP`, ticks down portable torch lifetimes, and awards `150 × nightsSurvived + fire.fuel` points.
    - **Hero levels and equipment.** Dawn after nights 1, 3, 5, 7 and 9 grants a hero level with extra max HP and attack damage. The first dawn unlocks the Trailcoat and Hearthplate. Torin's first upgrade or a Titan kill unlocks a class weapon with its own attack pattern. Equip items from the Hero sheet. Equipment lasts for the run, including when a Wanderer's temporary craft bonus expires.
-   - **Milestones.** Night 5 awards a Hearth Ward that reduces damage from enemies to the fire. Night 10 is the Cinder Trial. Surviving it awards bonus score and opens continued endless play.
+   - **Milestones.** Surviving night 6 (the end of Act II) awards a Hearth Ward that reduces damage from enemies to the fire. Night 12 is the Cinder Trial. Surviving it masters the class, awards bonus score and opens continued endless play. Night 6 brings a giant Titan (×1.5 health, ×1.2 damage).
 
 ## Planned: Acts (from the original VR game)
 
-Status: proposal, not built. Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
+Status: in progress. Built: storm nights, and the act frame (see "Build order"). Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
 
 Today a run is one loop repeated. The Titan nights (3, 5, 8, 10) and the Cinder Trial are its only landmarks, and after night 10 it turns endless. The original VR game told the same survival story in four acts of three chapters, each ending in a boss, with Valhalla after the last. This plan brings that shape across **without leaving the valley**: each act changes the seeded world you already know instead of swapping maps. The river, the project bridges and the camps are what make the world yours, and a map swap would throw them away.
 
@@ -71,6 +71,13 @@ A storm is a new weather kind beyond `squall`: rain and **gusts** that strike th
 - A gust is telegraphed (wind lines and a sound cue across the valley 2 s ahead) and takes 4–6 fuel.
 - **Windbreak:** build one at the fire for 3 wood. It lasts the night, blocks gusts and cuts storm burn back to squall level. Brutes target it first, so it is also a decoy.
 - Storm burn without a windbreak is ×1.45 (squall is ×1.32).
+
+**Built (3.3.3).** `systems/storm.ts` owns the gusts and the windbreak; `weather.ts` gives each day's burn, and the act table sets which days storm: night 6, and nights 8 and 9.
+
+- Gusts come only at night, every 8–14 s (`GUST_GAP_*`), each announced 2 s ahead (`GUST_WARN`): wind lines across the screen, a "GUST COMING" line and a rising howl. A gust alone never puts the fire out (it leaves at least 1 fuel).
+- The windbreak is a fence of stakes on the windward side of the fire. It can go up any time on a storm day, from the fire's action button (it comes before Feed Fire), and comes down at dawn. It has 60 health: brute bites on the fire land on it instead, it loses stakes as it is hit, and it falls when emptied. Other foes still bite the fire.
+- Dusk on a storm day warns "A STORM IS COMING · BUILD A WINDBREAK"; the HUD tag reads STORM.
+- A save keeps the windbreak and the time to the next gust (optional fields, so saves from before storms still load).
 
 ### Mist (Acts I and III)
 
@@ -112,8 +119,8 @@ After Act IV, the run continues as Valhalla, in place of today's endless mode. T
 
 ### Build order
 
-1. **Storm nights and the windbreak.** Smallest change; tests the "protect the fire" idea using the existing weather.
-2. **Act frame:** act state, the per-act weather table, act cards, the moved milestones and boss nights. Tests: act transitions at dawn, milestone nights, the weather table, the card blocking input until dismissed.
+1. ~~**Storm nights and the windbreak.**~~ Built: see "Storm nights" above.
+2. ~~**Act frame.**~~ Built: `acts.ts` holds the act table (names, first days, each day's weather, accents), boss nights (`isBossNight`: 3, 6, 9, 12, then every third night), the giant Titan on night 6, boss names, the night banners and the act cards. `night-waves.ts` now reads its milestones from it (Hearth Ward after night 6, mastery and the Cinder Trial on night 12). The act's numeral leads the HUD's day label. Acts II–IV open with a card at dawn on their first day, the same story card as the cavern screens (renamed from `caveOutcome` to `storyCard`); Act I has none, since the title screen opens the run. Act II's card names the first project. Until mist and blizzard exist, Act I's and Act III's mist days are breezes and Act IV's blizzard is snow; until step 3, a Titan comes on night 9. The act follows from the day, so saves need nothing new, and a resumed run shows no card.
 3. **Act III, the cavern as the goal,** including the guardian climbing out on night 9.
 4. **Act II, the burned village:** ruins, salvage and ember hazards in `world/`.
 5. **Class skills,** one class at a time.

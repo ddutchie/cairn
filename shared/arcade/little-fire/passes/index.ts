@@ -4,7 +4,7 @@
  * and between them is part of the picture.
  */
 import { drawEdgeEvent, drawNpcs, drawRimNomad } from "./npcs";
-import { drawFirePit, drawTent, drawTorches } from "./camp";
+import { drawFirePit, drawTent, drawTorches, drawWindbreak } from "./camp";
 import { drawFoes } from "./foes";
 import type { FrameCtx } from "./frame";
 import { drawAtmosphere, drawBlobShadows, drawSlamRings, drawVoxelFlames } from "./fx";
@@ -33,6 +33,7 @@ function drawTerrain(f: FrameCtx): void {
 function drawCamp(f: FrameCtx): void {
   drawTent(f);
   drawFirePit(f);
+  drawWindbreak(f);
   drawNpcs(f);
   drawRimNomad(f);
   drawEdgeEvent(f);

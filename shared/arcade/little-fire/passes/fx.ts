@@ -26,7 +26,7 @@ export function drawVoxelFlames(f: FxFrame): void {
   const { cam } = f;
   const s = f.sim, fb = f.fb;
   const nightK = clamp(fireLightAtten(s.daylight).bloom / 0.58, 0, 1);
-  const windX = s.weather === "squall" ? -2.8 : s.weather === "breeze" ? -1.5 : s.weather === "snow" ? -1.2 : -0.45;
+  const windX = s.weather === "storm" ? (s.windbreak ? -2.2 : -3.6) : s.weather === "squall" ? -2.8 : s.weather === "breeze" ? -1.5 : s.weather === "snow" ? -1.2 : -0.45;
   forFires(f, (wx, wy, _wz, size, heat, baseZ) => {
     drawVoxelFlame(fb, cam, {
       x: wx,
@@ -251,7 +251,7 @@ export function drawAtmosphere(f: FxFrame, cam: Cam3D, zHero: TerrainZone, hr: n
   const fogZoneK = zHero === "hollow" ? 0.32 : zHero === "woods" ? 0.22 * (0.35 + 0.65 * fogDark) : 0;
   const fogDensity = Math.min(0.62, fogDark * 0.35 + fogZoneK);
   if (fogDensity > 0.02) {
-    const wMul = s.weather === "squall" ? 0.85 : s.weather === "breeze" ? 0.42 : 0.16;
+    const wMul = s.weather === "storm" ? 1.1 : s.weather === "squall" ? 0.85 : s.weather === "breeze" ? 0.42 : 0.16;
     for (let i = 0; i < f.lastWakeSteps; i++) {
       f.fog.step(cx, cy, 240, -wMul, wMul * 0.25, f.clearings, s.calm, 1);
     }

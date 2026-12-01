@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import { DEMO_DATA } from "../pixel/arcade-data";
+import { actCard, actForDay, ACTS, bossTitle, FINAL_NIGHT, GIANT_HP_MULT, isBossNight } from "./acts";
+import { Autopilot } from "./autopilot";
+import { CINDER_TRIAL_NIGHT, hasTitan, SURVIVE_NIGHTS } from "./night-waves";
+import { CYCLE_FRAMES, LittleFireSim } from "./sim";
+import { weatherForDay } from "./weather";
+
+const SIZE = { width: 233, height: 320 };
+
+/** A run stood at dusk of `day`, ready to step into the night and on to the next dawn. */
+function runAt(day: number, nightsSurvived = day - 1) {
+  const sim = new LittleFireSim(SIZE);
+  sim.startGame("melee");
+  Object.assign(sim, { day, nightsSurvived });
+  sim.hero.hp = sim.hero.maxHp = 5000;
+  return sim;
+}
+
+/** Steps through the rest of the day until dawn of the next one. */
+function toNextDawn(sim: LittleFireSim) {
+  const start = sim.day;
+  for (let i = 0; i < CYCLE_FRAMES * 2 && sim.day === start; i++) {
+    sim.fire.fuel = sim.fire.maxFuel;
+    sim.step();
+  }
+  expect(sim.day).toBe(start + 1);
+}
+
+describe("Acts", () => {
+  it("splits twelve nights into four acts of three days", () => {
+    expect(FINAL_NIGHT).toBe(12);
+    expect([1, 3, 4, 6, 7, 9, 10, 12].map(d => actForDay(d)?.number)).toEqual([1, 1, 2, 2, 3, 3, 4, 4]);
+    expect(actForDay(13)).toBeNull();
+    expect(ACTS.map(a => a.firstDay)).toEqual([1, 4, 7, 10]);
+  });
+
+  it("sets each day's weather from its act, and keeps snow for the Long Winter", () => {
+    const days = Array.from({ length: 12 }, (_, i) => weatherForDay(i + 1));
+    expect(days).toEqual([
+      "clear", "breeze", "breeze",
+      "clear", "squall", "storm",
+      "breeze", "storm", "storm",
+      "snow", "snow", "snow",
+    ]);
+    expect(days.slice(0, 9)).not.toContain("snow");
+    // After the acts the old cycle carries on.
+    expect([13, 14, 15, 16].map(weatherForDay)).toEqual(["clear", "breeze", "snow", "storm"]);
+  });
+
+  it("puts a boss on the third night of each act, then every third night", () => {
+    const nights = Array.from({ length: 18 }, (_, i) => i + 1).filter(hasTitan);
+    expect(nights).toEqual([3, 6, 9, 12, 15, 18]);
+    expect(isBossNight(5)).toBe(false);
+    expect(bossTitle(6)).toBe("AN EVEN LARGER CONTENDER");
+    expect(bossTitle(12)).toBe("THE CINDER TRIAL");
+  });
+
+  it("moves the Hearth Ward to the end of Act II and mastery to the end of Act IV", () => {
+    expect(SURVIVE_NIGHTS).toBe(6);
+    expect(CINDER_TRIAL_NIGHT).toBe(12);
+    const sim = runAt(6, 5);
+    expect(sim.hearthWard).toBe(0);
+    toNextDawn(sim);
+    expect(sim.hearthWard).toBe(0.2);
+    expect(sim.masteredClasses.has("melee")).toBe(false);
+
+    const last = runAt(12, 11);
+    toNextDawn(last);
+    expect(last.masteredClasses.has("melee")).toBe(true);
+  });
+
+  it("sends the giant Titan on night 6", () => {
+    const ordinary = runAt(5).spawnBoss();
+    const giant = runAt(6).spawnBoss();
+    const nextAct = runAt(7).spawnBoss();
+    expect(giant.maxHp).toBeGreaterThanOrEqual(Math.round(ordinary.maxHp * GIANT_HP_MULT));
+    expect(nextAct.maxHp).toBeLessThan(giant.maxHp);
+  });
+
+  it("opens Acts II to IV with a card that holds the world until it is dismissed", () => {
+    expect(actCard(ACTS[0], DEMO_DATA.projects)).toBeNull();
+    expect(actCard(ACTS[1], DEMO_DATA.projects)?.lines[0]).toContain(DEMO_DATA.projects[0].name.toUpperCase());
+
+    const sim = runAt(3);
+    toNextDawn(sim);
+    expect(sim.storyCard).toMatchObject({ kind: "act", title: "ACT II · THE BURNED VILLAGE" });
+    const tick = sim.cycleTick;
+    for (let i = 0; i < 10; i++) sim.step();
+    expect(sim.cycleTick).toBe(tick);
+    // A stray key straight away does not skip it.
+    sim.setKey("Enter", true);
+    expect(sim.storyCard).toBeTruthy();
+    for (let i = 0; i < 30; i++) sim.step();
+    sim.setKey("Enter", false);
+    sim.setKey("Enter", true);
+    expect(sim.storyCard).toBeNull();
+    sim.step();
+    expect(sim.cycleTick).toBe(tick + 1);
+
+    // No card between acts.
+    toNextDawn(sim);
+    expect(sim.storyCard).toBeNull();
+  });
+
+  it("lets the autopilot play from Act I into Act II", () => {
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("range");
+    sim.hero.hp = sim.hero.maxHp = 5000;
+    const bot = new Autopilot();
+    for (let i = 0; i < CYCLE_FRAMES * 3 + 400 && sim.day < 4; i++) {
+      sim.fire.fuel = Math.max(sim.fire.fuel, 30);
+      bot.tick(sim);
+      sim.step();
+    }
+    expect(sim.day).toBe(4);
+    for (let i = 0; i < 60; i++) { bot.tick(sim); sim.step(); }
+    expect(sim.storyCard).toBeNull();
+  });
+});

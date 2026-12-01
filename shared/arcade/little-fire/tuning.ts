@@ -84,3 +84,16 @@ export const CAVE_BOSS_DAMAGE_PER_DAY = 0.08;
 /** Falling in the cavern: the hero wakes by the fire with this share of health, and the fire burns this much lower. */
 export const CAVE_FALL_HP = 0.35;
 export const CAVE_FALL_FUEL = 20;
+
+/** Burn multiplier by weather. A storm with a windbreak up burns like a squall. */
+export const SQUALL_BURN = 1.32;
+export const STORM_BURN = 1.45;
+/** Storm gusts at night: ticks between gusts, the warning before one lands, and the fuel it tears off. */
+export const GUST_GAP_MIN = 480;
+export const GUST_GAP_SPREAD = 360;
+export const GUST_WARN = 120;
+export const GUST_FUEL_MIN = 4;
+export const GUST_FUEL_SPREAD = 3;
+/** A windbreak at the fire: what it costs, and the brute blows it takes before it falls. */
+export const WINDBREAK_COST = 3;
+export const WINDBREAK_HP = 60;

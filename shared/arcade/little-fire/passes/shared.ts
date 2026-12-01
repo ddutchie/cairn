@@ -13,7 +13,7 @@ export interface LiveFoe { kind: FoeKind; cave: boolean; x: number; y: number; z
 
 /** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
 export function treeWind(weather: WeatherKind): number {
-  return weather === "squall" ? -3.2 : weather === "breeze" ? -2 : weather === "snow" ? -1.4 : -0.7;
+  return weather === "storm" ? -4.2 : weather === "squall" ? -3.2 : weather === "breeze" ? -2 : weather === "snow" ? -1.4 : -0.7;
 }
 
 /** Set dressing is small: drawn only nearer than the trees (square test). */

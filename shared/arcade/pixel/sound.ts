@@ -126,6 +126,7 @@ const LITTLE_FIRE_CUES = {
   "step-water": [tone("noise", 3200, 0.14, 0.18, 0, 530)],
   "impact-stone": [tone("noise", 3400, 0.14, 0.38, 0, 440), tone("triangle", 260, 0.10, 0.18, 0, 100)],
   "impact-magic": [tone("noise", 3400, 0.25, 0.33, 0, 340), tone("triangle", 590, 0.24, 0.24, 0, 160)],
+  "impact-wood": [tone("noise", 1100, 0.12, 0.34, 0, 380), tone("triangle", 150, 0.14, 0.26, 0, 82)],
   "foe-ambient-growl": [tone("noise", 370, 0.27, 0.24, 0, 190), tone("triangle", 120, 0.22, 0.14, 0.04, 83)],
   "foe-ambient-bat": [tone("triangle", 1250, 0.075, 0.14, 0, 1950), tone("noise", 950, 0.13, 0.14, 0.04, 360)],
   "foe-ambient-heavy": [tone("triangle", 104, 0.22, 0.24, 0, 63), tone("noise", 265, 0.26, 0.24, 0.015, 105)],
@@ -189,6 +190,15 @@ const LITTLE_FIRE_CUES = {
   "amb-wind-gust": [
     shape("noise", 600, 0.95, 0.24, 0, 1400, { filter: "band", q: 1.2, a: 0.35, hold: 0.15 }),
     shape("noise", 280, 0.9, 0.18, 0.05, undefined, { a: 0.3 }),
+  ],
+  // A storm gust: the howl building down the valley, then the blast at the fire.
+  "storm-gust-warn": [
+    shape("noise", 320, 0.88, 0.2, 0, 1700, { filter: "band", q: 1.4, a: 0.6, hold: 0.12 }),
+    shape("noise", 180, 0.8, 0.14, 0.05, 420, { a: 0.55 }),
+  ],
+  "storm-gust": [
+    shape("noise", 1500, 0.75, 0.36, 0, 220, { filter: "band", q: 0.9, a: 0.02, hold: 0.1 }),
+    shape("noise", 160, 0.85, 0.3, 0.02, 70, { a: 0.05 }),
   ],
   "amb-thunder": [
     shape("noise", 900, 0.28, 0.3, 0, 200, { a: 0.01 }),
@@ -448,6 +458,7 @@ export const HAPTICS: Record<string, HapticKind> = {
   "sting-cleared": "success",
   "sting-boss": "impactHeavy",
   "sting-cave": "impactMedium",
+  "storm-gust": "impactHeavy",
   chop: "impact",
   fell: "impactMedium",
   spark: "impact",

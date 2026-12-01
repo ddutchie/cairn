@@ -10,7 +10,7 @@ import { INK, PixelPainter } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { decorRadius } from "../../decor";
 import { FOES } from "../../foes";
-import { bridgeBounds, type CaveOutcome, type NpcUnlock, type WandererCamp } from "../../sim";
+import { bridgeBounds, type StoryCard, type NpcUnlock, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawKnockdownStars } from "../hero";
 
@@ -63,7 +63,7 @@ export function drawNpcUnlock(f: OverlaysFrame, { npc, reward }: NpcUnlock, bott
 }
 
 /** The card after a cavern: waking by the fire after a fall, or climbing out by choice, and what it cost. */
-export function drawCaveOutcome(f: OverlaysFrame, outcome: CaveOutcome, bottom: HudRow, ready: boolean): void {
+export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudRow, ready: boolean): void {
   const w = Math.min(236, bottom.rx - bottom.lx);
   const x = Math.round(bottom.cx - w / 2);
   const chars = Math.max(1, Math.floor((w - 20) / ADVANCE));
@@ -120,7 +120,7 @@ export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
 export function drawWorldOverlays(f: OverlaysFrame): void {
   const { cam } = f;
   const s = f.sim;
-  if (s.npcUnlock || s.npcTrade || s.caveOutcome) return;
+  if (s.npcUnlock || s.npcTrade || s.storyCard) return;
   if (s.cozyMode) {
     for (const p of s.pops) {
       const sp = f.toScreen2D(cam, p.x, p.y, p.z);

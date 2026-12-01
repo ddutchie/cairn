@@ -166,7 +166,7 @@ describe("Saved runs", () => {
     sim.enterCave();
     sim.hero.hp = 0;
     (sim as unknown as { endRun(reason: string, focus: "hero"): void }).endRun("FALLEN", "hero");
-    expect(sim.caveOutcome?.kind).toBe("fell");
+    expect(sim.storyCard?.kind).toBe("fell");
     sim.persist(write);
     expect(store.save).toBeTruthy();
 

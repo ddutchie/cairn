@@ -58,8 +58,8 @@ export class Autopilot {
   }
 
   tick(sim: LittleFireSim): void {
-    if (sim.caveOutcome) {
-      sim.dismissCaveOutcome();
+    if (sim.storyCard) {
+      sim.dismissStoryCard();
       return;
     }
     if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.showMap || sim.showSheet) return;
@@ -75,6 +75,8 @@ export class Autopilot {
       this.treeId = null;
     }
     const fuelTarget = sim.phase === "night" ? sim.fire.maxFuel * this.feedThreshold : sim.fire.maxFuel - WOOD_FUEL / 2;
+    // A storm is coming: put the windbreak up before stoking.
+    if (sim.phase !== "day" && sim.canBuildWindbreak) sim.buildWindbreak();
     if (sim.canFeedFire && sim.fire.fuel < fuelTarget) sim.feedFire();
 
     if (sim.phase === "night") {
@@ -476,7 +478,7 @@ export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result:
   }
   if (sim.state === "play") {
     sim.leaveCave();
-    sim.caveOutcome = null;
+    sim.storyCard = null;
     Object.assign(sim.hero, previous);
   }
   return { result, frames: frame };
