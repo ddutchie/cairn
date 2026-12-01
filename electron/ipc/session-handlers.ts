@@ -28,7 +28,7 @@ function toAgentMessages(messages: ReplayMessage[]): AgentSessionMessage[] {
     content: m.content,
     reasoning: m.reasoning ?? null,
     toolCalls: (m.toolCalls && m.toolCalls.length
-      ? m.toolCalls.map((tc) => ({ callId: tc.callId, name: tc.tool, label: tc.label, args: tc.args, output: tc.output, ok: tc.ok !== false, running: false }))
+      ? m.toolCalls.map((tc) => ({ callId: tc.callId, name: tc.tool, label: tc.label, args: tc.args, output: tc.output, error: tc.error, ok: tc.ok !== false, running: false }))
       : null),
     subagents: ((m as ReplayMessage & { subagents?: ReplaySubagent[] }).subagents ?? null),
     stats: m.stats ?? null,

@@ -114,3 +114,18 @@ describe("opened tool cards survive a remount", () => {
     expect(screen.queryByText("b.txt")).toBeNull();
   });
 });
+
+describe("failed call", () => {
+  it("opens to show the error when there is no output", () => {
+    render(<ConversationToolCall sessionId="s1" toolCall={call({ name: "bash", ok: false, error: "Permission denied" })} />);
+    expect(screen.queryByText("Permission denied")).toBeNull();
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByText("Permission denied")).toBeTruthy();
+  });
+
+  it("shows a connector call's error in its card", () => {
+    render(<TooltipProvider><ConversationToolCall sessionId="s1" connectors={connectors} toolCall={call({ callId: "failed-connector", name: "mcp__atl1__createConfluencePage", ok: false, error: "Space not found" })} /></TooltipProvider>);
+    fireEvent.click(screen.getByTestId("connector-tool-summary"));
+    expect(screen.getByText("Space not found")).toBeTruthy();
+  });
+});
