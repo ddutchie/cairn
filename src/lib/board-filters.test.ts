@@ -93,6 +93,17 @@ describe("assignees and People", () => {
     expect(cards.map((c) => matchWith(c, f({ assignee: personFilterValue("p2") }), both))).toEqual([true, true]);
   });
 
+  it("treats a saved plain name like picking that person", () => {
+    expect([linked, typed, claimed].map((c) => matchWith(c, f({ assignee: "Ana" })))).toEqual([true, true, true]);
+  });
+
+  it("covers both owners of a shared name", () => {
+    const both = new Map([["p1", "Ana"], ["p2", "Ana"]]);
+    const cards = [card({ ownerPersonId: "p1" }), card({ ownerPersonId: "p2" })];
+    expect(assigneeOptions(cards, both)).toEqual([{ value: "Ana", label: "Ana" }]);
+    expect(cards.map((c) => matchWith(c, f({ assignee: "Ana" }), both))).toEqual([true, true]);
+  });
+
   it("leaves a name two people share as typed text", () => {
     expect(assigneeOptions([typed], new Map([["p1", "Ana"], ["p2", "Ana"]]))).toEqual([{ value: "Ana", label: "Ana" }]);
   });

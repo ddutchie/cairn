@@ -863,16 +863,19 @@ export function listPersonMentionNoteIds(db: Db, personId: string): string[] {
 export function setCardOwner(db: Db, cardId: string, personId: string | null, opts: { keepAssignee?: boolean } = {}): void {
   const person = personId ? getPerson(db, personId) : null;
   if (personId && !person) throw new Error(`Person not found: ${personId}`);
-  const card = db.prepare("SELECT assignee, owner_person_id AS ownerId FROM task_cards WHERE id = ? AND deleted_at IS NULL")
-    .get(cardId) as { assignee: string | null; ownerId: string | null } | undefined;
+  const card = db.prepare("SELECT owner_person_id AS ownerId FROM task_cards WHERE id = ? AND deleted_at IS NULL")
+    .get(cardId) as { ownerId: string | null } | undefined;
   if (!card) throw new Error(`Card not found: ${cardId}`);
-  let assignee = card.assignee;
+  // The assignee is only changed inside the UPDATE: writing back text read earlier could undo another process's edit.
+  let assignee = "";
+  const params: string[] = [];
   if (!opts.keepAssignee) {
-    if (person) assignee = person.name;
-    else if (card.ownerId && assignee === getPerson(db, card.ownerId)?.name) assignee = null;
+    const previous = !person && card.ownerId ? getPerson(db, card.ownerId)?.name : undefined;
+    if (person) { assignee = ", assignee = ?"; params.push(person.name); }
+    else if (previous) { assignee = ", assignee = CASE WHEN assignee = ? THEN NULL ELSE assignee END"; params.push(previous); }
   }
-  db.prepare("UPDATE task_cards SET owner_person_id = ?, assignee = ?, updated_at = ?, version = version + 1 WHERE id = ?")
-    .run(personId, assignee, ts(), cardId);
+  db.prepare(`UPDATE task_cards SET owner_person_id = ?${assignee}, updated_at = ?, version = version + 1 WHERE id = ?`)
+    .run(personId, ...params, ts(), cardId);
 }
 
 /**

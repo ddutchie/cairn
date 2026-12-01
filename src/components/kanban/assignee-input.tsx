@@ -65,8 +65,9 @@ export function AssigneeInput({ id, value, workspaceId, placeholder, onType, onP
     [people, workspaceId, typed, value],
   );
   const shown = open && suggestions.length > 0;
-  // A name typed in full is highlighted, so Enter links that person.
-  const exact = typed ? suggestions.findIndex((p) => p.name.toLowerCase() === value.trim().toLowerCase()) : -1;
+  // A name typed in full is highlighted, so Enter links that person; not one two people share.
+  const named = typed ? personNamed(people, workspaceId, value) : undefined;
+  const exact = named ? suggestions.findIndex((p) => p.id === named.id) : -1;
   const active = !shown ? -1 : arrowed >= 0 ? Math.min(arrowed, suggestions.length - 1) : exact;
   const optionId = (i: number) => `${listId}-${i}`;
   const activeId = active >= 0 ? `${listId}-${active}` : undefined;

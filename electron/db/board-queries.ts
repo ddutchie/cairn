@@ -113,7 +113,7 @@ export function createCard(db: Database.Database, c: {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?)
   `).run(c.id, c.columnId, c.projectId, c.workspaceId, c.title,
          c.description ?? null, tagIds, c.priority ?? "medium", c.dueDate ?? null,
-         c.order ?? 0, c.assignee ?? null, now, now);
+         c.order ?? 0, c.assignee?.trim() || null, now, now);
   if (c.ownerPersonId) setOwnerColumn(db, c.id, c.ownerPersonId);
   return toCard(db.prepare("SELECT * FROM task_cards WHERE id = ?").get(c.id) as DbRow);
 }
@@ -131,7 +131,7 @@ export function updateCard(db: Database.Database, id: string, patch: Partial<{
   // assignee uses CASE WHEN instead of COALESCE so it can be explicitly cleared to NULL.
   // Pass (1, null) when explicitly setting assignee; pass (0, null) when not touching it.
   const assigneeSentinel = "assignee" in patch ? 1 : 0;
-  const assigneeValue    = "assignee" in patch ? (patch.assignee || null) : null;
+  const assigneeValue    = "assignee" in patch ? (patch.assignee?.trim() || null) : null;
   db.prepare(`
     UPDATE task_cards SET
       column_id       = COALESCE(?, column_id),

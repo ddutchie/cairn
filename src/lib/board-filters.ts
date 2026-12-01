@@ -76,12 +76,14 @@ export function cardMatchesFilter(
     const a = card.assignee?.trim() || null;
     if (f.assignee === UNASSIGNED) {
       if (a !== null) return false;
-    } else if (f.assignee.startsWith(PERSON)) {
-      // Cards they own, plus any card showing their name.
-      const id = f.assignee.slice(PERSON.length);
-      if (card.ownerPersonId !== id && (a === null || a !== people.get(id))) return false;
-    } else if (a !== f.assignee) {
-      return false;
+    } else {
+      // A person, or a name (older saved views, or one two people share): cards
+      // those people own, plus any card showing the name.
+      const id = f.assignee.startsWith(PERSON) ? f.assignee.slice(PERSON.length) : null;
+      const name = id === null ? f.assignee : people.get(id);
+      const owner = card.ownerPersonId;
+      const owned = !!owner && (id === null ? people.get(owner) === name : owner === id);
+      if (!owned && (a === null || a !== name)) return false;
     }
   }
   if (f.tagIds.length > 0 && !card.tagIds.some((t) => f.tagIds.includes(t))) return false;

@@ -77,6 +77,9 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
   const linkQueues = new Map<ID, Promise<unknown>>();
   const savedLinks = new Map<ID, TeamLink[]>();
 
+  // Reloads overlap (change feed, picker, board): only the latest one lands.
+  let loadSeq = 0;
+
   /** Run a write, then refetch the list and the open page. */
   async function write<T>(fn: () => Promise<T>, context: string, afterWrite?: (out: T) => void): Promise<T | null> {
     if (!hasElectron("people")) return null;
@@ -106,6 +109,7 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
     async loadPeople() {
       const workspaceId = get().activeWorkspaceId;
       if (!workspaceId || !hasElectron("people")) return;
+      const seq = ++loadSeq;
       try {
         const [people, peopleSuggestions, teams, teamMemberships] = await Promise.all([
           peopleClient.summaries({ workspaceId }),
@@ -113,7 +117,7 @@ export const createPeopleSlice: StateCreator<CairnStore, [], [], PeopleSlice> = 
           peopleClient.teams(workspaceId),
           peopleClient.memberships(workspaceId),
         ]);
-        if (get().activeWorkspaceId !== workspaceId) return;
+        if (seq !== loadSeq || get().activeWorkspaceId !== workspaceId) return;
         set({ people, peopleSuggestions, teams, teamMemberships, peopleLoaded: true });
       } catch (err) {
         reportIpcError(err, "Couldn't load people");

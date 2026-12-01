@@ -80,4 +80,13 @@ describe("CardAssigneeField", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove owner" }));
     expect(onUpdate).toHaveBeenCalledWith("c1", { ownerPersonId: undefined });
   });
+
+  it("does not guess between two people with the typed name", () => {
+    useCairnStore.setState({ people: [person("p1", "Ana"), person("p2", "Ana")] });
+    const onUpdate = vi.fn();
+    render(<CardAssigneeField card={card()} onUpdateCard={onUpdate} />, { wrapper: TooltipProvider });
+    type("Ana");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(onUpdate).toHaveBeenCalledWith("c1", { assignee: "Ana", ownerPersonId: undefined });
+  });
 });

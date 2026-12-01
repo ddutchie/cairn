@@ -36,6 +36,14 @@ describe("card create and update", () => {
     expect(updateCard(db, "c1", { assignee: "Bo", ownerPersonId: null }).ownerPersonId).toBeUndefined();
   });
 
+  it("trims the assignee, so a rename still finds it", () => {
+    const ana = person("Ana");
+    card({ assignee: " Ana ", ownerPersonId: ana.id });
+    updateCard(db, "c1", { assignee: " Ana " });
+    updatePerson(db, ana.id, { name: "Ana Ruiz" });
+    expect(read().assignee).toBe("Ana Ruiz");
+  });
+
   it("drops an owner who is gone, as an undo can replay", () => {
     const ana = person("Ana");
     deletePerson(db, ana.id);

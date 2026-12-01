@@ -1128,7 +1128,7 @@ export function updateTask(
   if (patch.priority !== undefined) { sets.push("priority = ?"); vals.push(patch.priority); }
   // dueDate/assignee use explicit-key detection so they can be cleared to NULL.
   if ("dueDate" in patch) { sets.push("due_date = ?"); vals.push(patch.dueDate || null); }
-  if ("assignee" in patch) { sets.push("assignee = ?"); vals.push(patch.assignee || null); }
+  if ("assignee" in patch) { sets.push("assignee = ?"); vals.push(patch.assignee?.trim() || null); }
   if (sets.length === 0) return;
   sets.push("updated_at = ?"); vals.push(new Date().toISOString());
   sets.push("version = version + 1");
