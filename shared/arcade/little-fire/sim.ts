@@ -52,6 +52,7 @@ import { ProjectileSystem } from "./systems/projectiles";
 import { placeBridges, placeRiver } from "./world/river";
 import { type BiomeKey, placeCamps } from "./world/camps";
 import { placeFences, placeRoads } from "./world/roads";
+import { placeLandmarks } from "./world/landmarks";
 import { Terrain } from "./world/terrain";
 import { CaveMode } from "./systems/cave";
 import {
@@ -795,116 +796,7 @@ export class LittleFireSim implements RendererPort {
     placeRoads(this.terrain, quadSlots);
     placeFences(this.terrain, this);
 
-    // 3. Landmark formations framing the central clearing flanks (clear of road approaches so enemies never jam)
-    for (const [cx, baseY, sc, yaw] of [
-      [-78, 66, 0.85, 0.2],
-      [82, 62, 0.9, 1.1],
-      [74, -56, 0.8, 2.4],
-    ] as const) {
-      const cy = baseY * this.terrain.riverSide;
-      if (!this.isWater(cx, cy) && !this.isDirtPath(cx, cy)) {
-        this.rocks.push({
-          x: cx,
-          y: cy,
-          z: this.groundHeight(cx, cy),
-          kind: "crag",
-          variant: 0,
-          scale: sc,
-          yaw,
-        });
-      }
-    }
-    const wayY = 76 * this.terrain.riverSide;
-    if (!this.isWater(4, wayY)) {
-      this.rocks.push({
-        x: 4,
-        y: wayY,
-        z: this.groundHeight(4, wayY),
-        kind: "runestone",
-        variant: 0,
-        scale: 1.0,
-        yaw: 0.12,
-      });
-    }
-
-    // Gloomstone Cavern arch & crystals
-    const zc = this.terrain.zoneCenters;
-    const archDy = Math.sign(zc.cavern.y || 1) * 32 * WS;
-    const archY = this.isWater(zc.cavern.x, zc.cavern.y + archDy) ? zc.cavern.y - archDy : zc.cavern.y + archDy;
-    this.rocks.push({
-      x: zc.cavern.x,
-      y: archY,
-      z: this.groundHeight(zc.cavern.x, archY),
-      kind: "cavern-arch",
-      variant: 0,
-      scale: 1.35,
-      yaw: 0,
-    });
-    for (const [ox, oy, sc] of [
-      [-34, 18, 1.0],
-      [32, 22, 1.1],
-      [-42, -16, 0.85],
-      [38, -12, 0.9],
-    ] as const) {
-      const rx = zc.cavern.x + ox * WS, ry = zc.cavern.y + oy * WS;
-      this.rocks.push({
-        x: rx,
-        y: ry,
-        z: this.groundHeight(rx, ry),
-        kind: "crystal",
-        variant: 0,
-        scale: sc,
-        yaw: this.rand() * 6.28,
-      });
-    }
-
-    // Amber Crags cliff ring
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 1.35 - 0.3;
-      const rx = Math.round(zc.crags.x + Math.cos(a) * 58 * WS);
-      const ry = Math.round(zc.crags.y + Math.sin(a) * 52 * WS);
-      this.rocks.push({
-        x: rx,
-        y: ry,
-        z: this.groundHeight(rx, ry),
-        kind: "crag",
-        variant: i,
-        scale: 0.95 + (i % 3) * 0.25,
-        yaw: a,
-      });
-    }
-
-    // Ancient Stone Ruins courtyard remnants
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.4;
-      const rx = Math.round(zc.ruins.x + Math.cos(a) * 44 * WS);
-      const ry = Math.round(zc.ruins.y + Math.sin(a) * 44 * WS);
-      this.rocks.push({
-        x: rx,
-        y: ry,
-        z: this.groundHeight(rx, ry),
-        kind: "ruin",
-        variant: i,
-        scale: 0.9 + (i % 2) * 0.25,
-        yaw: a,
-      });
-    }
-
-    // Peat Hollow crystal & mushroom ring
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const rx = Math.round(zc.hollow.x + Math.cos(a) * 42 * WS);
-      const ry = Math.round(zc.hollow.y + Math.sin(a) * 42 * WS);
-      this.rocks.push({
-        x: rx,
-        y: ry,
-        z: this.groundHeight(rx, ry),
-        kind: i % 2 === 0 ? "crystal" : "flower",
-        variant: i,
-        scale: 1.1,
-        yaw: a,
-      });
-    }
+    placeLandmarks(this.terrain, this, this.rand);
 
     // 4. Scatter trees in three area-uniform rings, plus ancient perimeter/corner woods
     const specs: { count: number; rMin: number; rMax: number; ring: 0 | 1 | 2; minDist: number }[] = [
@@ -977,6 +869,7 @@ export class LittleFireSim implements RendererPort {
     }
 
     // 5. General square-uniform boulders, flower clumps & perimeter outcrops
+    const zc = this.terrain.zoneCenters;
     for (let i = 0; i < Math.round(135 * WS * WS); i++) {
       const span = WORLD_R - 28;
       const x = Math.round((this.rand() * 2 - 1) * span);
