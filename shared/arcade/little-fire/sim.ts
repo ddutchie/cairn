@@ -39,7 +39,7 @@ import { stepCaveTraps, TRAP_DAMAGE, type CaveTrap, type TrapWalker } from "./ca
 import { PERCH_BANDS, planCaveEncounter } from "./cave-encounters";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
-import { FOES, foeTable, type FoeCtx } from "./foes";
+import { FOES, foeTable, outOfBladeReach, type BatBrain, type FoeCtx } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
 import type { SimCtx } from "./systems/ctx";
@@ -281,13 +281,6 @@ export interface Enemy {
   aggroTimer?: number;
   /** Per-kind state, made by the kind's `brain()` at spawn (see `foes/`). */
   brain?: unknown;
-  /** Which way a bat wheels out after a dive. */
-  flankSign?: 1 | -1;
-  /** Flying enemy state (Dusk Bat): ignores river/rocks and swoops down to strike. */
-  flying?: boolean;
-  altitude?: number;
-  swoopPhase?: "cruise" | "dive" | "climb";
-  swoopTimer?: number;
   steerDir?: 1 | -1;
   steerTimer?: number;
   stuckTicks?: number;
@@ -1871,7 +1864,16 @@ export class LittleFireSim {
 
   /** What foe behaviours (`foes/`) may touch. */
   private readonly foeCtx: FoeCtx = ((sim: LittleFireSim): FoeCtx => ({
-    hero: { get x() { return sim.hero.x; }, get y() { return sim.hero.y; } },
+    get hero() { return sim.hero; },
+    get fire() { return sim.fire; },
+    get calm() { return sim.calm; },
+    get animT() { return sim.animT; },
+    get inCave() { return !!sim.cave; },
+    bound: (v) => (sim.cave ? v : clamp(v, -WORLD_R, WORLD_R)),
+    open: (x, y) => !sim.cave || sim.cave.world.floor.has(caveTileKey(x, y)),
+    surfaceZ: (x, y, z) => sim.surfaceZ(x, y, z),
+    strikeHero: (damage, shake) => sim.strikeHero(damage, shake),
+    strikeFire: (damage, shake) => sim.strikeFire(damage, shake),
     get enemies() { return sim.enemies; },
     sighted: (x0, y0, x1, y1) => !sim.cave || sim.caveLineIsClear(x0, y0, x1, y1),
     soundAt: (event, at) => sim.soundAt(event, at),
@@ -2866,7 +2868,7 @@ export class LittleFireSim {
       let hitAny = false;
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
-        if (e.flying && (e.altitude ?? 0) > 14) continue;
+        if (outOfBladeReach(e)) continue;
         const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
         const ed = Math.hypot(ex, ey);
         if (ed <= cleaveR) {
@@ -2899,7 +2901,7 @@ export class LittleFireSim {
     // Mystic bolts are quickened to land reliably on swooping bats and lunging stalkers.
     const speed = this.heroClass === "range" ? 6.2 : this.heroClass === "magic" ? 5.4 : 4.8;
     const startZ = this.hero.z + 11;
-    const targetZ = aimEnemy ? aimEnemy.z + (aimEnemy.flying ? 5 : 8) : startZ;
+    const targetZ = aimEnemy ? aimEnemy.z + (FOES[aimEnemy.kind].flies ? 5 : 8) : startZ;
     const travelTicks = Math.max(4, dist / speed);
     const vz = aimEnemy ? clamp((targetZ - startZ) / travelTicks, -2.2, 2.2) : 0;
     const startX = this.hero.x + ux * 10, startY = this.hero.y + uy * 10;
@@ -3008,7 +3010,7 @@ export class LittleFireSim {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
       const nx = this.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
       const ny = this.cave ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
-      if (e.flying || (!this.isEnemyBlocked(nx, ny, false, e.z) && !this.crossesBridgeRail(e.x, e.y, nx, ny))) {
+      if (FOES[e.kind].flies || (!this.isEnemyBlocked(nx, ny, false, e.z) && !this.crossesBridgeRail(e.x, e.y, nx, ny))) {
         e.x = nx;
         e.y = ny;
       } else if (!this.isEnemyBlocked(nx, e.y, false, e.z) && !this.crossesBridgeRail(e.x, e.y, nx, e.y)) {
@@ -3159,7 +3161,8 @@ export class LittleFireSim {
 
   spawnWaveEnemy(forcedKind?: FoeKind, angleHint?: number): Enemy {
     const kind: FoeKind = forcedKind ?? this.rollWaveKind();
-    const flying = kind === "bat";
+    const def = FOES[kind], tune = def.tuning;
+    const flying = !!def.flies;
 
     let x = 0, y = 240;
     for (let tries = 0; tries < 12; tries++) {
@@ -3175,7 +3178,6 @@ export class LittleFireSim {
     }
 
     const threat = Math.min(this.day, CINDER_TRIAL_NIGHT + 5);
-    const def = FOES[kind], tune = def.tuning;
     const maxHp = tune.hp[0] + threat * tune.hp[1];
     const lateSpd = Math.max(0, threat - 4) * 0.014;
     const speed = tune.speed + lateSpd;
@@ -3184,7 +3186,7 @@ export class LittleFireSim {
 
     const task = !this.cave && this.taskPool.length > 0 ? this.taskPool[this.taskCursor++ % this.taskPool.length] : undefined;
     const id = this.nextId++;
-    const altitude = flying ? 18 : 0;
+    const altitude = def.flies ?? 0;
     const foe: Enemy = {
       id,
       kind,
@@ -3201,11 +3203,6 @@ export class LittleFireSim {
       hitFlash: 0,
       taskTitle: def.carriesTask === false ? undefined : task?.title,
       accent: def.accent ?? task?.accent ?? "#ff4d6d",
-      flankSign: (id & 1) === 0 ? 1 : -1,
-      flying,
-      altitude,
-      swoopPhase: flying ? "cruise" : undefined,
-      swoopTimer: 0,
       brain: def.brain?.(id),
       // Spitters and shamans hold their first act a moment after they arrive.
       attackCd: def.firstAttackDelay ?? 0,
@@ -4006,10 +4003,12 @@ export class LittleFireSim {
       const spot = take(low, high) ?? take(...PERCH_BANDS.floor)
         ?? { x: region.x + (index % 2 ? 22 : -22), y: origin + 30 + index * 18, z: region.level };
       const enemy = this.spawnWaveEnemy(foe.kind);
-      const altitude = enemy.flying ? (foe.dormant ? 30 : 18) : 0;
+      const cruise = FOES[enemy.kind].flies;
+      const altitude = cruise ? (foe.dormant ? 30 : cruise) : 0;
       // Sleepers stir on their own after a while, so a hidden one never stalls the room.
       const dormant = foe.dormant ? 480 + Math.floor(this.rand() * 240) : undefined;
-      Object.assign(enemy, { ...spot, z: spot.z + altitude, altitude: enemy.flying ? altitude : undefined, dormant });
+      Object.assign(enemy, { ...spot, z: spot.z + altitude, dormant });
+      if (cruise) (enemy.brain as BatBrain).altitude = altitude;
     }
     if (plan.nest) {
       const spot = take(...PERCH_BANDS.floor, true);
@@ -4370,7 +4369,7 @@ export class LittleFireSim {
       const nearEnemy = this.enemies.find(
         (e) =>
           e.hp > 0 &&
-          !(this.heroClass === "melee" && e.flying && (e.altitude ?? 0) > 14) &&
+          !(this.heroClass === "melee" && outOfBladeReach(e)) &&
           Math.hypot(e.x - h.x, e.y - h.y) <= this.heroAttackRange * 0.92 &&
           this.hasClearAttackLine(e.x, e.y),
       );
@@ -4531,7 +4530,7 @@ export class LittleFireSim {
           const dx = foe.x - tc.x, dy = foe.y - tc.y;
           const dist = Math.hypot(dx, dy) || 1;
           const startZ = tc.z + 11;
-          const targetZ = foe.z + (foe.flying ? 5 : 8);
+          const targetZ = foe.z + (FOES[foe.kind].flies ? 5 : 8);
           const vz = clamp((targetZ - startZ) / Math.max(4, dist / 5.0), -2.2, 2.2);
           this.projectiles.push({
             id: this.nextId++,
@@ -4603,7 +4602,7 @@ export class LittleFireSim {
           const wy = this.fire.y + Math.sin(a) * 28;
           const dx = target.x - wx, dy = target.y - wy;
           const dist = Math.hypot(dx, dy) || 1;
-          const targetZ = target.z + (target.flying ? 5 : 8);
+          const targetZ = target.z + (FOES[target.kind].flies ? 5 : 8);
           const vz = clamp((targetZ - 14) / Math.max(4, dist / 5.2), -2.2, 2.2);
           this.projectiles.push({
             id: this.nextId++,
@@ -4850,7 +4849,7 @@ export class LittleFireSim {
     const hero = this.hero;
     const foes: (TrapWalker & { foe: Enemy })[] = [];
     for (const e of this.enemies) {
-      if (e.hp > 0 && !e.flying && !e.nest && !e.isBoss) foes.push({ id: e.id, x: e.x, y: e.y, z: e.z, foe: e });
+      if (e.hp > 0 && !FOES[e.kind].flies && !e.nest && !e.isBoss) foes.push({ id: e.id, x: e.x, y: e.y, z: e.z, foe: e });
     }
     stepCaveTraps(cave.traps, this.animT, {
       hero: { id: -1, x: hero.x, y: hero.y, z: hero.z },
@@ -4918,7 +4917,7 @@ export class LittleFireSim {
     let nearest: Enemy | undefined;
     let range = 175;
     for (const foe of this.enemies) {
-      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.slamWindup || foe.caveAttack || foe.swoopPhase === "dive") continue;
+      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.slamWindup || foe.caveAttack || FOES[foe.kind].busy?.(foe.brain as never)) continue;
       const distance = Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y);
       if (distance >= range) continue;
       nearest = foe;
@@ -5261,99 +5260,11 @@ export class LittleFireSim {
       // A kind's own reaction (the stalker's crouch, then spring).
       if (def.react?.(e, brain, this.foeCtx)) continue;
 
-      // ── Flying Enemy (Dusk Bat): ignores river/rocks, cruises high & swoops down to strike ──
-      if (e.flying) {
-        const targetHero = dHero < 140 || (e.aggroTimer ?? 0) > 0;
-        const tx = targetHero ? this.hero.x : this.fire.x;
-        const ty = targetHero ? this.hero.y : this.fire.y;
-        const dx = tx - e.x, dy = ty - e.y;
-        const dist = Math.hypot(dx, dy) || 1;
-        const phase = e.swoopPhase ?? "cruise";
-        let alt = e.altitude ?? 18;
-        let moveSpd = e.speed;
-        let moveAng = Math.atan2(dy, dx);
-
-        if (phase === "cruise") {
-          alt += (18 - alt) * 0.12;
-          moveAng += Math.sin(this.animT * 0.1 + e.id * 1.7) * 0.32;
-          if (dist <= 64 && e.attackCd <= 10) {
-            e.swoopPhase = "dive";
-            this.soundAt("foe-bat-tell", e);
-            e.swoopTimer = 48;
-            // Marked on the ground for the length of the dive.
-            e.aim = { x: tx, y: ty, atFire: !targetHero };
-          }
-        } else if (phase === "dive") {
-          alt += (4 - alt) * 0.18;
-          moveSpd *= 1.35;
-          if (e.swoopTimer !== undefined && --e.swoopTimer <= 0) {
-            e.swoopPhase = "climb";
-            this.soundAt("foe-bat-strike", e);
-            e.swoopTimer = 36;
-            e.aim = undefined;
-          }
-        } else {
-          // Climb & wheel tangentially out before setting up the next swoop
-          alt += (18 - alt) * 0.14;
-          moveSpd *= 1.15;
-          moveAng += Math.PI * 0.65 * (e.flankSign ?? 1);
-          if (e.swoopTimer !== undefined && --e.swoopTimer <= 0) {
-            e.swoopPhase = "cruise";
-          }
-        }
-
-        let nx = this.cave ? e.x + Math.cos(moveAng) * moveSpd : clamp(e.x + Math.cos(moveAng) * moveSpd, -WORLD_R, WORLD_R);
-        let ny = this.cave ? e.y + Math.sin(moveAng) * moveSpd : clamp(e.y + Math.sin(moveAng) * moveSpd, -WORLD_R, WORLD_R);
-        // Underground, bats wheel back at the rock instead of flying through it.
-        if (this.cave && !this.cave.world.floor.has(caveTileKey(nx, ny))) {
-          e.flankSign = e.flankSign === 1 ? -1 : 1;
-          nx = e.x;
-          ny = e.y;
-        }
-        e.vx = nx - e.x;
-        e.vy = ny - e.y;
-        e.x = nx;
-        e.y = ny;
-        e.yaw = Math.atan2(e.vx, e.vy);
-        e.altitude = alt;
-        e.z = this.surfaceZ(e.x, e.y) + alt;
-
-        const dHeroNow = Math.hypot(this.hero.x - e.x, this.hero.y - e.y);
-        const dFireNow = Math.hypot(this.fire.x - e.x, this.fire.y - e.y);
-        if (alt <= 10 && e.attackCd === 0) {
-          if (dHeroNow <= 22 && this.hero.hurtTimer <= 0) {
-            e.attackCd = 48;
-            e.swoopPhase = "climb";
-            this.soundAt("foe-bat-strike", e);
-            e.swoopTimer = 36;
-            const taken = this.damageToHero(e.damage, this.heroClass === "melee" ? 0.75 : 1);
-            this.hero.hp = Math.max(0, this.hero.hp - taken);
-            this.hero.hurtTimer = 14;
-            this.events.push("hero-hurt");
-            if (!this.calm) this.shake = Math.max(this.shake, 2.0);
-            this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: this.hero.z + 22, life: 40 });
-            if (this.hero.hp <= 0) {
-              this.endRun("FALLEN IN THE DARK WOODS", "hero");
-              return;
-            }
-          } else if (dHeroNow > 22 && dFireNow <= 24 && this.fire.hurtTimer === 0) {
-            this.fire.hurtTimer = 18;
-            e.attackCd = 52;
-            e.swoopPhase = "climb";
-            this.soundAt("foe-bat-strike", e);
-            e.swoopTimer = 36;
-            const fireDamage = this.damageToFire(e.damage * 0.8);
-            this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
-            this.events.push("hero-hurt");
-            if (!this.calm) this.shake = Math.max(this.shake, 2.2);
-            this.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
-            if (this.fire.fuel <= 0) {
-              this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
-              return;
-            }
-          }
-        }
-        continue;
+      // A kind that moves its own way (the bat's swoops) does so here.
+      if (!e.caveBoss) {
+        const acted = def.act?.(e, brain, this.foeCtx, dHero, dFire);
+        if (acted === "end") return;
+        if (acted === "done") continue;
       }
 
       if (e.caveBoss && this.stepCaveBoss(e, dHero)) {
@@ -5514,7 +5425,7 @@ export class LittleFireSim {
       const climber = !!def.climb && !!this.cave;
 
       const waypoint = backOff ? null : this.cave
-        ? (e.flying ? null : this.caveFoeWaypoint(e.x, e.y, climber, e.z))
+        ? (def.flies ? null : this.caveFoeWaypoint(e.x, e.y, climber, e.z))
         : this.bridgeWaypoint(e.x, e.y, tx, ty, true);
       if (waypoint) {
         tx = waypoint.x;
@@ -5619,22 +5530,7 @@ export class LittleFireSim {
       if (dFire <= 22 && e.attackCd === 0 && this.fire.hurtTimer === 0) {
         e.attackCd = 54;
         this.fire.hurtTimer = 18;
-        const fireDamage = this.damageToFire(e.damage * (def.fireBite ?? 0.78));
-        this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
-        this.events.push("hero-hurt");
-        if (!this.calm) this.shake = Math.max(this.shake, 3);
-        this.pops.push({
-          text: `-${fireDamage} FIRE`,
-          color: "#ff4d6d",
-          x: this.fire.x,
-          y: this.fire.y,
-          z: 20,
-          life: 45,
-        });
-        if (this.fire.fuel <= 0) {
-          this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
-          return;
-        }
+        if (this.strikeFire(e.damage * (def.fireBite ?? 0.78), 3)) return;
       }
 
       if (dHero <= 20 && e.attackCd === 0 && this.hero.hurtTimer <= 0) {
@@ -5653,10 +5549,10 @@ export class LittleFireSim {
     const len = this.enemies.length;
     for (let i = 0; i < len; i++) {
       const a = this.enemies[i];
-      if (a.hp <= 0 || a.flying || (a.slamWindup ?? 0) > 0) continue;
+      if (a.hp <= 0 || FOES[a.kind].flies || (a.slamWindup ?? 0) > 0) continue;
       for (let j = i + 1; j < len; j++) {
         const b = this.enemies[j];
-        if (b.hp <= 0 || b.flying || (b.slamWindup ?? 0) > 0) continue;
+        if (b.hp <= 0 || FOES[b.kind].flies || (b.slamWindup ?? 0) > 0) continue;
         const dx = b.x - a.x, dy = b.y - a.y;
         const minSep = a.isBoss || b.isBoss ? 22 : 15;
         const d2 = dx * dx + dy * dy;
@@ -5675,15 +5571,27 @@ export class LittleFireSim {
   }
 
   /** A foe's blow lands on the hero. True when it ends the run. */
-  private strikeHero(damage: number): boolean {
+  private strikeHero(damage: number, shake = 2.5): boolean {
     const taken = this.damageToHero(damage, this.heroClass === "melee" ? 0.75 : 1);
     this.hero.hp = Math.max(0, this.hero.hp - taken);
     this.hero.hurtTimer = 14;
     this.events.push("hero-hurt");
-    if (!this.calm) this.shake = Math.max(this.shake, 2.5);
+    if (!this.calm) this.shake = Math.max(this.shake, shake);
     this.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.hero.x, y: this.hero.y, z: this.hero.z + 22, life: 40 });
     if (this.hero.hp > 0) return false;
     this.endRun("FALLEN IN THE DARK WOODS", "hero");
+    return true;
+  }
+
+  /** A blow on the fire eats its fuel. True when it puts the fire out. */
+  private strikeFire(damage: number, shake = 0): boolean {
+    const fireDamage = this.damageToFire(damage);
+    this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
+    this.events.push("hero-hurt");
+    if (!this.calm) this.shake = Math.max(this.shake, shake);
+    this.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
+    if (this.fire.fuel > 0) return false;
+    this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
     return true;
   }
 
@@ -5714,14 +5622,7 @@ export class LittleFireSim {
       if (shot.atFire && !this.cave) {
         if (Math.hypot(shot.tx - this.fire.x, shot.ty - this.fire.y) <= 24 && this.fire.hurtTimer === 0) {
           this.fire.hurtTimer = 18;
-          const fireDamage = this.damageToFire(shot.damage);
-          this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
-          this.events.push("hero-hurt");
-          this.pops.push({ text: `-${fireDamage} FIRE`, color: "#ff4d6d", x: this.fire.x, y: this.fire.y, z: 20, life: 45 });
-          if (this.fire.fuel <= 0) {
-            this.endRun("THE LITTLE FIRE WAS EXTINGUISHED", "fire");
-            return;
-          }
+          if (this.strikeFire(shot.damage)) return;
         }
       } else if (Math.hypot(shot.tx - this.hero.x, shot.ty - this.hero.y) <= SPIT_SPLASH && this.hero.hurtTimer <= 0) {
         if (this.strikeHero(shot.damage)) return;

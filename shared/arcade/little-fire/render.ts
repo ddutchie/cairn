@@ -6,7 +6,7 @@ import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
 import type { FrameCtx } from "./passes/frame";
 import { drawPenguins } from "./passes/penguins";
-import { FOES, foeTable, type FoeLook, type FoeTellPaint } from "./foes";
+import { altitudeOf, FOES, foeTable, type FoeLook, type FoeTellPaint } from "./foes";
 import type { CaveBossAttack } from "./cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
@@ -2350,28 +2350,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  /** Slice 25 foe poses: the stalker trots on four legs, the imp hovers, the bat flaps; others walk. */
+  /** Foe poses: a kind's own gait (hover, flapping wings), a four-legged trot, or a walk. */
   private foePose(e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
     const s = this.sim;
     const def = FOES[e.kind], brain = e.brain as never;
     let pose: RigPose;
     let worldPitch = 0;
-    if (fr.winged) {
-      const flap = s.calm ? 0.2 : Math.sin(s.animT * 0.48 + e.id * 1.9) * 0.78;
-      const divePitch = e.swoopPhase === "dive" ? 0.45 : e.swoopPhase === "climb" ? -0.25 : 0.1;
-      pose = {
-        parts: [
-          { pitch: flinch * -0.35, roll: 0, yaw: 0 },
-          { pitch: 0, roll: flap, yaw: 0 },
-          { pitch: 0, roll: -flap, yaw: 0 },
-        ],
-        lift: s.calm ? 0 : Math.sin(s.animT * 0.24 + e.id) * 1.4,
-      };
-      worldPitch = divePitch;
+    if (def.basePose) {
+      ({ pose, pitch: worldPitch } = def.basePose(e, brain, { parts: fr.kit.parts.length, slots: fr.slots }, { ph, mv, flinch, calm: s.calm, animT: s.animT }));
     } else if (fr.quad) {
       pose = quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch);
-    } else if (def.basePose) {
-      ({ pose, pitch: worldPitch } = def.basePose(e, brain, { parts: fr.kit.parts.length, slots: fr.slots }, { ph, mv, flinch, calm: s.calm, animT: s.animT }));
     } else {
       pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
     }
@@ -3319,7 +3307,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     if (!s.cozyMode) for (const e of s.enemies) {
       if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
-      const rad = e.kind === "titan" ? 12 : e.kind === "brute" ? 8 : e.kind === "bat" ? Math.max(3.5, 6.5 - (e.altitude ?? 18) * 0.14) : 6;
+      const rad = e.kind === "titan" ? 12 : e.kind === "brute" ? 8 : FOES[e.kind].shadowRadius?.(e, e.brain as never) ?? 6;
       cast(e.x, e.y, rad);
     }
     for (const p of s.penguins) {
@@ -3348,7 +3336,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.cozyMode) return;
     const fb = this.fb;
     const hasWindup = s.enemies.some((e) => e.hp > 0 && ((e.slamWindup ?? 0) > 0 || !!e.windup || !!FOES[e.kind].telling?.(e.brain as never) ||
-      !!e.warded || !!e.flying));
+      !!e.warded || !!FOES[e.kind].flies));
     if (!hasWindup && s.shockwaves.length === 0 && s.foeShots.length === 0) return;
 
     const rig = fb.lights;
@@ -3412,10 +3400,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
       }
       FOES[e.kind].drawTell?.(e, e.brain as never, s.hero, tellPaint);
-      if (e.flying && e.swoopPhase === "dive" && e.aim) {
-        const r = 8 + 8 * clamp((e.swoopTimer ?? 0) / 48, 0, 1);
-        drawGroundRing(e.aim.x, e.aim.y, r - 2.5, r, 255, 77, 158, 14);
-      }
       if (e.warded) {
         const pulse = 10 + Math.sin(s.animT * 0.2 + e.id) * 1.2;
         drawGroundRing(e.x, e.y, pulse - 1.6, pulse, 201, 166, 255, 14);
@@ -3436,8 +3420,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.glowPaint = 0;
     fb.stipple = true;
     for (const e of s.enemies) {
-      if (e.hp <= 0 || !e.flying) continue;
-      const r = 4 + 3 * clamp(1 - (e.altitude ?? 18) / 30, 0, 1);
+      if (e.hp <= 0 || !FOES[e.kind].flies) continue;
+      const r = 4 + 3 * clamp(1 - altitudeOf(e)! / 30, 0, 1);
       drawGroundRing(e.x, e.y, 0.4, r, 14, 10, 20, 10);
     }
 

@@ -1,3 +1,4 @@
+import { outOfBladeReach } from "./foes";
 import { CAVE_TILE, caveTileKey } from "./cave";
 import { trapHoldsWay } from "./cave-traps";
 /**
@@ -91,7 +92,7 @@ export class Autopilot {
       if (e.hp <= 0) continue;
       const d = Math.hypot(e.x - h.x, e.y - h.y);
       if (d > sim.heroAttackRange + 4) continue;
-      if (sim.heroClass === "melee" && e.flying && (e.altitude ?? 0) > 14) continue;
+      if (sim.heroClass === "melee" && outOfBladeReach(e)) continue;
       const dFire = Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y);
       const score = d - (dFire < 68 ? 43 : 0) - (e.isBoss ? 21 : 0) - (e.hp <= sim.heroAttackDamage ? 23 : 0);
       if (score < best) {

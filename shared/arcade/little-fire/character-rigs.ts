@@ -4,12 +4,6 @@ import { FOES, foeTable } from "./foes";
 import { BIPED_PARTS as HERO_PARTS } from "./foes/biped";
 import { foeGlow, foeModel, heroModel, npcModel, penguinModel, type FoeKind, type HeroClass, type NpcRole } from "./models";
 
-const BAT_PARTS: PartSpec[] = [
-  { name: "body", parent: -1, pivot: "bottom" },
-  { name: "wingL", parent: 0, pivot: [-2.0, 0, 5.8] },
-  { name: "wingR", parent: 0, pivot: [2.0, 0, 5.8] },
-];
-
 const PENGUIN_PARTS: PartSpec[] = [
   { name: "body", parent: -1, pivot: "bottom" },
   { name: "footL", parent: 0, pivot: "top" },
@@ -62,14 +56,6 @@ export class CharacterRigs {
       if (spec) {
         const kit = buildRig(model, spec.parts, spec.classify, sc, true, false, glow);
         r = { kit, slots: HERO_SLOTS, quad: spec.gait === "quad", winged: spec.gait === "winged" };
-      } else if (kind === "bat") {
-        // Winged flying Dusk Bat: body + left/right flapping wings hinged at shoulders.
-        const kit = buildRig(model, BAT_PARTS, (x) => {
-          if (x <= 4) return 1;
-          if (x >= 8) return 2;
-          return 0;
-        }, sc, true, false, glow);
-        r = { kit, slots: HERO_SLOTS, quad: false, winged: true };
       } else {
         // The titan: centre column, leg height, head height, arm column (|dx|).
         const [c, legZ, headZ, armDx] = [7, 4, 14, 4];

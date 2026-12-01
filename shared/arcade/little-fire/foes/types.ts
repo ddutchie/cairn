@@ -64,7 +64,21 @@ export interface FoeRigSpec {
 
 /** The slice of the sim a behaviour may use. Kept narrow on purpose. */
 export interface FoeCtx {
-  readonly hero: { readonly x: number; readonly y: number };
+  readonly hero: { x: number; y: number; z: number; hp: number; hurtTimer: number };
+  readonly fire: { x: number; y: number; fuel: number; hurtTimer: number };
+  /** Reduce Motion: skip decorative particles and shake. */
+  readonly calm: boolean;
+  /** Animation clock. */
+  readonly animT: number;
+  readonly inCave: boolean;
+  /** Keep an overworld coordinate inside the world (unchanged underground). */
+  bound(v: number): number;
+  /** Whether a flyer may be over this spot (rock stops it underground). */
+  open(x: number, y: number): boolean;
+  surfaceZ(x: number, y: number, z?: number): number;
+  /** A blow on the hero or the fire, with its screen shake. True when it ends the run. */
+  strikeHero(damage: number, shake?: number): boolean;
+  strikeFire(damage: number, shake?: number): boolean;
   soundAt(event: FoeCue, at: { x: number; y: number; z?: number }): void;
   burst(x: number, y: number, z: number, color: string, count: number): void;
   addScorch(x: number, y: number, r?: number, ttl?: number): void;
@@ -103,6 +117,8 @@ export interface FoeArchetype<B = undefined> {
   rig?: FoeRigSpec;
 
   // ── Traits (the default applies where one is left out) ──
+  /** A flyer: crosses water and rock, and cruises at this height. */
+  flies?: number;
   /** Whether a task's title can ride on it (default true). */
   carriesTask?: boolean;
   /** Its label colour, over the task's. */
@@ -127,6 +143,11 @@ export interface FoeArchetype<B = undefined> {
   tick?: (b: B) => void;
   /** After a pending wound-up strike, before flying/boss logic: true holds the foe still this tick. */
   react?: (e: Enemy, b: B, ctx: FoeCtx) => boolean;
+  /**
+   * A kind that moves and fights its own way, in place of the shared walk below:
+   * "done" ends its tick and "end" means the run is over. Cavern bosses skip it.
+   */
+  act?: (e: Enemy, b: B, ctx: FoeCtx, dHero: number, dFire: number) => "done" | "end" | undefined;
   /** Chase the hero (true) or the fire (false). "hold" ends the tick (a tell just began). */
   target?: (e: Enemy, b: B, ctx: FoeCtx, dHero: number, dFire: number) => boolean | "hold";
   /**
@@ -155,6 +176,10 @@ export interface FoeArchetype<B = undefined> {
   basePose?: (e: Enemy, b: B, rig: FoeRigShape, motion: FoeMotion) => { pose: RigPose; pitch: number };
   /** For a kind that rears its whole body back before a blow (no arms to raise): how far it lifts. */
   rearUp?: number;
+  /** Radius of its soft ground shadow (default 6). */
+  shadowRadius?: (e: Enemy, b: B) => number;
+  /** Mid-act in a way that silences its ambient call (beyond `telling`). */
+  busy?: (b: B) => boolean;
   /** Stride animation rate, when it differs from the default. */
   strideRate?: (b: B) => number | undefined;
   /** Adjust the base gait pose. Runs before the shared strike wind-up is layered on. */

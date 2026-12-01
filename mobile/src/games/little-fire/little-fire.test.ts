@@ -9,6 +9,7 @@ import { Autopilot, playNight } from "@cairn/shared/arcade/little-fire/autopilot
 import type { StalkerBrain } from "@cairn/shared/arcade/little-fire/foes";
 import { buildFirePitMesh, type HeroClass } from "@cairn/shared/arcade/little-fire/models";
 import { bridgeBounds, CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES, type BridgeSpec } from "@cairn/shared/arcade/little-fire/sim";
+import type { BatBrain } from "@cairn/shared/arcade/little-fire/foes";
 
 function makeNoopBackend() {
   let snapshots = 0;
@@ -1408,8 +1409,8 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.day = 2;
 
     const bat = sim.spawnWaveEnemy("bat");
-    expect(bat.flying).toBe(true);
-    expect(bat.altitude).toBeGreaterThanOrEqual(15);
+    const brain = bat.brain as BatBrain;
+    expect(brain.altitude).toBeGreaterThanOrEqual(15);
 
     // Place bat right over the river channel: flying enemies cross water freely
     const riverX = 0;
@@ -1424,14 +1425,14 @@ describe("little-fire weather pick (slice 15)", () => {
     // When close to hero, bat dives low and Melee Warden can cleave it during its swoop
     bat.x = sim.hero.x;
     bat.y = sim.hero.y + 46;
-    bat.altitude = 18;
+    brain.altitude = 18;
     bat.attackCd = 0;
-    bat.swoopPhase = "cruise";
+    brain.swoopPhase = "cruise";
     const hpBefore = bat.hp;
-    let minAlt = bat.altitude;
+    let minAlt = brain.altitude;
     for (let i = 0; i < 20 && bat.hp > 0; i++) {
       sim.step();
-      minAlt = Math.min(minAlt, bat.altitude ?? 18);
+      minAlt = Math.min(minAlt, brain.altitude);
     }
     expect(minAlt).toBeLessThanOrEqual(10);
     expect(bat.hp).toBeLessThan(hpBefore);

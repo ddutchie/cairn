@@ -25,5 +25,6 @@ export function foeTable<T>(pick: (tuning: FoeTuning, look: FoeLook) => T): Reco
 }
 
 export type { AnyFoeArchetype, FoeArchetype, FoeCtx, FoeLook, FoeRigSpec, FoeTellPaint, FoeTuning } from "./types";
+export { altitudeOf, outOfBladeReach, type BatBrain } from "./bat";
 export { imp, type ImpBrain } from "./imp";
 export { stalker, STALKER_CROUCH, type StalkerBrain } from "./stalker";
