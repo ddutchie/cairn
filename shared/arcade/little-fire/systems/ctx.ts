@@ -20,7 +20,7 @@ export interface SimCtx {
   readonly tent: LittleFireSim["tent"];
   enemies: LittleFireSim["enemies"];
   readonly npcs: LittleFireSim["npcs"];
-  readonly rimNomad: LittleFireSim["rimNomad"];
+  rimNomad: LittleFireSim["rimNomad"];
   phase: LittleFireSim["phase"];
   weather: LittleFireSim["weather"];
   snowCover: LittleFireSim["snowCover"];
@@ -94,8 +94,15 @@ export interface SimCtx {
   readonly unlockForgedWeapon: LittleFireSim["unlockForgedWeapon"];
   readonly heroAttackDamage: LittleFireSim["heroAttackDamage"];
   readonly boons: LittleFireSim["boons"];
-  readonly setRimNomadSay: LittleFireSim["setRimNomadSay"];
+  readonly setRimNomadSay: LittleFireSim["rimSystem"]["setRimNomadSay"];
   readonly projectiles: LittleFireSim["projectiles"];
   readonly currentZone: LittleFireSim["currentZone"];
   readonly groundHeight: LittleFireSim["groundHeight"];
+  readonly riverHalfWidth: LittleFireSim["riverHalfWidth"];
+  readonly bridges: LittleFireSim["bridges"];
+  readonly riverSide: LittleFireSim["riverSide"];
+  edgeEventsClaimed: LittleFireSim["edgeEventsClaimed"];
+  readonly rocks: LittleFireSim["rocks"];
+  readonly decorBlockers: LittleFireSim["decorBlockers"];
+  readonly babble: LittleFireSim["wandererSystem"]["babble"];
 }

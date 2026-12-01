@@ -58,6 +58,7 @@ import { FireSystem } from "./systems/fire";
 import { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE } from "./tuning";
 import { WandererSystem } from "./systems/wanderers";
 import { NPC_TOPUP_GAIN, NPC_TOPUP_COST } from "./tuning";
+import { RimSystem } from "./systems/rim";
 export { NPC_TOPUP_GAIN, NPC_TOPUP_COST };
 export { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE };
 export { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC };
@@ -545,11 +546,8 @@ export class LittleFireSim {
   /** Random daytime map-edge event granting upgrades/boons on the outer rim. */
   edgeEvent: EdgeEvent | null = null;
   edgeEventsClaimed = 0;
-  private lastEdgeKind: EdgeEventKind | null = null;
   /** Nomadic zero-upkeep outer-rim peddler who relocates quadrants each dawn. */
   rimNomad: RimNomad | null = null;
-  private prevNomadQuad = -1;
-
   trees: TreeNode[] = [];
   rocks: RockProp[] = [];
   npcs: WandererCamp[] = [];
@@ -1700,8 +1698,8 @@ export class LittleFireSim {
     this.wandererSystem.wispCd = 0;
     this.edgeEvent = null;
     this.edgeEventsClaimed = 0;
-    this.lastEdgeKind = null;
-    this.prevNomadQuad = -1;
+    this.rimSystem.lastEdgeKind = null;
+    this.rimSystem.prevNomadQuad = -1;
 
     this.buildWorld();
     this.discoverCave(false);
@@ -1761,6 +1759,14 @@ export class LittleFireSim {
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    riverHalfWidth: (...args) => sim.riverHalfWidth(...args),
+    get bridges() { return sim.bridges; },
+    get riverSide() { return sim.riverSide; },
+    get edgeEventsClaimed() { return sim.edgeEventsClaimed; },
+    set edgeEventsClaimed(v) { sim.edgeEventsClaimed = v; },
+    get rocks() { return sim.rocks; },
+    get decorBlockers() { return sim.decorBlockers; },
+    babble: (...args) => sim.wandererSystem.babble(...args),
     get hud() { return sim.hud; },
     get W() { return sim.W; },
     get H() { return sim.H; },
@@ -1780,7 +1786,7 @@ export class LittleFireSim {
     unlockForgedWeapon: (...args) => sim.unlockForgedWeapon(...args),
     get heroAttackDamage() { return sim.heroAttackDamage; },
     get boons() { return sim.boons; },
-    setRimNomadSay: (...args) => sim.setRimNomadSay(...args),
+    setRimNomadSay: (...args) => sim.rimSystem.setRimNomadSay(...args),
     get projectiles() { return sim.projectiles; },
     get currentZone() { return sim.currentZone; },
     groundHeight: (...args) => sim.groundHeight(...args),
@@ -1843,6 +1849,7 @@ export class LittleFireSim {
     set enemies(v) { sim.enemies = v; },
     get npcs() { return sim.npcs; },
     get rimNomad() { return sim.rimNomad; },
+    set rimNomad(v) { sim.rimNomad = v; },
     get phase() { return sim.phase; },
     set phase(v) { sim.phase = v; },
     get weather() { return sim.weather; },
@@ -1867,6 +1874,7 @@ export class LittleFireSim {
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly rimSystem = new RimSystem(this.ctx);
   private readonly wandererSystem = new WandererSystem(this.ctx);
   private readonly fireSystem = new FireSystem(this.ctx);
   private readonly clockSystem = new ClockSystem(this.ctx);
@@ -1883,6 +1891,12 @@ export class LittleFireSim {
   }
 
   // ── System delegates ──
+  spawnEdgeEvent(...args: Parameters<RimSystem["spawnEdgeEvent"]>) { return this.rimSystem.spawnEdgeEvent(...args); }
+  get nearbyEdgeEvent() { return this.rimSystem.nearbyEdgeEvent; }
+  claimEdgeEvent(...args: Parameters<RimSystem["claimEdgeEvent"]>) { return this.rimSystem.claimEdgeEvent(...args); }
+  get nearbyRimNomad() { return this.rimSystem.nearbyRimNomad; }
+  relocateRimNomad(...args: Parameters<RimSystem["relocateRimNomad"]>) { return this.rimSystem.relocateRimNomad(...args); }
+  tradeWithRimNomad(...args: Parameters<RimSystem["tradeWithRimNomad"]>) { return this.rimSystem.tradeWithRimNomad(...args); }
   get nearbyNpc() { return this.wandererSystem.nearbyNpc; }
   npcUpgradeCost(...args: Parameters<WandererSystem["npcUpgradeCost"]>) { return this.wandererSystem.npcUpgradeCost(...args); }
   npcTradeOptions(...args: Parameters<WandererSystem["npcTradeOptions"]>) { return this.wandererSystem.npcTradeOptions(...args); }
@@ -2216,270 +2230,6 @@ export class LittleFireSim {
     if (p) p.hopTimer = 14;
     this.cozyPenguinId = null;
     this.events.push("panel");
-    return true;
-  }
-
-  private static readonly EDGE_DEFS: Record<EdgeEventKind, { title: string; rewardLabel: string; accent: string }> = {
-    meteor: { title: "FALLEN METEOR", rewardLabel: "FORGE BOON", accent: "#ff9e44" },
-    waystone: { title: "MOSS WAYSTONE", rewardLabel: "STRIDE BOON", accent: "#a8e05f" },
-    heartwood: { title: "HEARTWOOD SHRINE", rewardLabel: "HEARTH BOON", accent: "#ffb347" },
-    lantern: { title: "GLOW LANTERN", rewardLabel: "WISP BOON", accent: "#2ee6c8" },
-  };
-
-  /** Spawn a random daytime event on the outer rim of the forest. */
-  spawnEdgeEvent(kind?: EdgeEventKind): EdgeEvent | null {
-    const kinds: EdgeEventKind[] = ["meteor", "waystone", "heartwood", "lantern"];
-    let chosen = kind;
-    if (!chosen) {
-      const pool = this.lastEdgeKind ? kinds.filter((k) => k !== this.lastEdgeKind) : kinds;
-      chosen = pool[Math.floor(this.rand() * pool.length) % pool.length];
-    }
-    this.lastEdgeKind = chosen;
-    let ex = 0, ey = 460 * WS, found = false;
-    for (let tries = 0; tries < 28; tries++) {
-      const a = this.rand() * Math.PI * 2;
-      const r = (410 + this.rand() * 105) * WS;
-      const cx = clamp(Math.round(Math.cos(a) * r), -WORLD_R + 36, WORLD_R - 36);
-      const cy = clamp(Math.round(Math.sin(a) * r), -WORLD_R + 36, WORLD_R - 36);
-      if (Math.hypot(cx, cy) < 350 * WS) continue;
-      if (this.isWater(cx, cy)) continue;
-      if (Math.abs(cy - this.riverCenterY(cx)) < this.riverHalfWidth(cx) + 22) continue;
-      if (this.bridges.some((b) => Math.hypot(cx - b.x, cy - b.y) < 42)) continue;
-      if (this.npcs.some((n) => Math.hypot(cx - n.fireX, cy - n.fireY) < 48)) continue;
-      if (!this.canWalkTo(cx, cy)) continue;
-      ex = cx; ey = cy; found = true;
-      break;
-    }
-    if (!found && !this.canWalkTo(ex, ey)) {
-      ex = 0; ey = -this.riverSide * 440 * WS;
-    }
-    const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-    const ang = (Math.atan2(ex, ey) + Math.PI * 2) % (Math.PI * 2);
-    const dirLabel = dirs[Math.round(ang / (Math.PI / 4)) % 8];
-    const def = LittleFireSim.EDGE_DEFS[chosen];
-    const ev: EdgeEvent = {
-      id: this.nextId++,
-      kind: chosen,
-      title: def.title,
-      rewardLabel: def.rewardLabel,
-      dirLabel,
-      x: ex,
-      y: ey,
-      z: this.groundHeight(ex, ey),
-      accent: def.accent,
-      claimed: false,
-    };
-    this.edgeEvent = ev;
-    this.banner(`${def.title} SPOTTED TO THE ${dirLabel}!`, def.accent);
-    return ev;
-  }
-
-  /** Daytime map-edge event within interaction range. */
-  get nearbyEdgeEvent(): EdgeEvent | null {
-    const ev = this.edgeEvent;
-    if (this.state !== "play" || !ev || ev.claimed) return null;
-    return Math.hypot(this.hero.x - ev.x, this.hero.y - ev.y) <= 54 ? ev : null;
-  }
-
-  /** Claim a daytime edge event, unlocking a boon and advancing/overforging its paired craft. */
-  claimEdgeEvent(ev: EdgeEvent | null = this.nearbyEdgeEvent): boolean {
-    if (this.state !== "play" || !ev || ev.claimed) return false;
-    ev.claimed = true;
-    this.edgeEvent = null;
-    this.edgeEventsClaimed++;
-    this.addScore(180);
-    this.events.push("boon");
-
-    const roleMap: Record<EdgeEventKind, NpcRole> = {
-      meteor: "smith",
-      waystone: "wayfarer",
-      heartwood: "keeper",
-      lantern: "mystic",
-    };
-    if (ev.kind === "meteor") this.boons.meteor = Math.min(3, this.boons.meteor + 1);
-    else if (ev.kind === "waystone") this.boons.waystone = Math.min(3, this.boons.waystone + 1);
-    else if (ev.kind === "heartwood") this.boons.heartwood = Math.min(3, this.boons.heartwood + 1);
-    else this.boons.lantern = Math.min(3, this.boons.lantern + 1);
-
-    const npc = this.npcs.find((n) => n.id === roleMap[ev.kind]);
-    if (npc) {
-      if (npc.level >= npc.maxLevel && npc.maxLevel < 5) npc.maxLevel++;
-      if (npc.level < npc.maxLevel) npc.level++;
-      npc.stackFuel = npc.stackMax;
-    }
-    this.syncUpgradeStats();
-    if (ev.kind === "waystone") this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 20);
-    if (ev.kind === "heartwood") this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 25);
-
-    this.pops.push({ text: `${ev.rewardLabel}!`, color: ev.accent, x: ev.x, y: ev.y, z: ev.z + 24, life: 70 });
-    this.banner(`${ev.title} CLAIMED · ${ev.rewardLabel} + ${npc?.name ?? "CAMP"} LV${npc?.level ?? 1}`, ev.accent);
-    this.particleSystem.spawnBurst(ev.x, ev.y, ev.z + 10, ev.accent, 18);
-    return true;
-  }
-
-  /** Nomadic outer-rim Peddler within interaction range (54 units of Bram or their lantern fire). */
-  get nearbyRimNomad(): RimNomad | null {
-    const nm = this.rimNomad;
-    if (this.state !== "play" || !nm) return null;
-    const d = Math.min(Math.hypot(this.hero.x - nm.x, this.hero.y - nm.y), Math.hypot(this.hero.x - nm.fireX, this.hero.y - nm.fireY));
-    return d <= 54 ? nm : null;
-  }
-
-  private static readonly RIM_OFFERS: Record<RimOfferKind, { label: string; cost: number; pitch: string }> = {
-    "stoke-all": { label: "STOKE ALL CAMPS", cost: 5, pitch: "SPARE A BUNDLE? I'LL BANK EVERY CAMP'S FIRE AT ONCE!" },
-    relic: { label: "RARE RIM BOON", cost: 6, pitch: "DEEP-WOOD RELIC FOR 6 WOOD — NO UPKEEP NEEDED." },
-    torches: { label: "RIM WARD + HEAL", cost: 4, pitch: "WARD YOUR TORCHES & MEND YOUR WOUNDS IN ONE BARGAIN." },
-    "hearth-surge": { label: "HEARTH SURGE", cost: 4, pitch: "PRIME HEARTWOOD TO TOP YOUR MAIN FIRE & MEND YOU WHOLE." },
-  };
-
-  /** Relocate Bram the Rim Peddler to a walkable outer-rim camp (zero upkeep, one daily trade). */
-  relocateRimNomad(forceOffer?: RimOfferKind): RimNomad {
-    const quads: readonly [number, number][] = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
-    const quadPool = [0, 1, 2, 3].filter((i) => i !== this.prevNomadQuad);
-    const qIdx = quadPool[Math.floor(this.rand() * quadPool.length) % quadPool.length];
-    this.prevNomadQuad = qIdx;
-
-    // Clear previous nomad before probing walkability so yesterday's spot doesn't self-block.
-    this.rimNomad = null;
-    const validSpot = (fx: number, fy: number): { fx: number; fy: number; nx: number; ny: number } | null => {
-      if (Math.abs(fx) > WORLD_R - 64 || Math.abs(fy) > WORLD_R - 64) return null;
-      if (this.isWater(fx, fy)) return null;
-      if (Math.abs(fy - this.riverCenterY(fx)) < this.riverHalfWidth(fx) + 34) return null;
-      if (this.bridges.some((b) => Math.hypot(fx - b.x, fy - b.y) < 56)) return null;
-      if (this.npcs.some((n) => Math.hypot(fx - n.fireX, fy - n.fireY) < 100)) return null;
-      if (this.trees.some((t) => Math.hypot(fx - t.x, fy - t.y) < 24)) return null;
-      if (this.rocks.some((rk) => rk.kind !== "flower" && Math.hypot(fx - rk.x, fy - rk.y) < 26)) return null;
-      if (this.decorBlockers.some((d) => Math.hypot(fx - d.x, fy - d.y) < 20)) return null;
-      const nx = fx + (fx < 0 ? 16 : -16);
-      const ny = fy + 14;
-      if (Math.abs(ny - this.riverCenterY(nx)) < this.riverHalfWidth(nx) + 22) return null;
-      if (!this.canWalkTo(fx, fy) || !this.canWalkTo(nx, ny)) return null;
-      return { fx, fy, nx, ny };
-    };
-
-    let spot: { fx: number; fy: number; nx: number; ny: number } | null = null;
-    const [sx, sy] = quads[qIdx];
-    for (let tries = 0; tries < 40; tries++) {
-      const a = Math.atan2(sy * (0.28 + this.rand() * 0.65), sx * (0.28 + this.rand() * 0.65));
-      const r = 720 + this.rand() * 140;
-      const candidate = validSpot(clamp(Math.round(Math.cos(a) * r), -WORLD_R + 68, WORLD_R - 68), clamp(Math.round(Math.sin(a) * r), -WORLD_R + 68, WORLD_R - 68));
-      if (candidate) { spot = candidate; break; }
-    }
-    if (!spot) {
-      outer: for (let qi = 0; qi < quads.length; qi++) {
-        const [qx, qy] = quads[(qIdx + qi) % quads.length];
-        for (let tries = 0; tries < 36; tries++) {
-          const r = 680 + this.rand() * 180;
-          const a = Math.atan2(qy * (0.25 + this.rand() * 0.7), qx * (0.25 + this.rand() * 0.7));
-          const candidate = validSpot(clamp(Math.round(Math.cos(a) * r), -WORLD_R + 68, WORLD_R - 68), clamp(Math.round(Math.sin(a) * r), -WORLD_R + 68, WORLD_R - 68));
-          if (candidate) { spot = candidate; this.prevNomadQuad = (qIdx + qi) % quads.length; break outer; }
-        }
-      }
-    }
-    const fx = spot ? spot.fx : sx * 760;
-    const fy = spot ? spot.fy : sy * 760;
-    const nx = spot ? spot.nx : fx + (fx < 0 ? 16 : -16);
-    const ny = spot ? spot.ny : fy + 14;
-
-    const eligible: RimOfferKind[] = ["torches", "hearth-surge"];
-    if (this.npcs.some((n) => n.level > 0)) eligible.push("stoke-all");
-    if ((Object.values(this.boons) as number[]).some((v) => v < 3)) eligible.push("relic");
-    const offerKind = forceOffer ?? eligible[Math.floor(this.rand() * eligible.length) % eligible.length];
-    const offerDef = LittleFireSim.RIM_OFFERS[offerKind];
-
-    const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-    const ang = (Math.atan2(fx, fy) + Math.PI * 2) % (Math.PI * 2);
-    const dirLabel = dirs[Math.round(ang / (Math.PI / 4)) % 8];
-    const say = `BRAM HERE! ${offerDef.pitch}`;
-    const nomad: RimNomad = {
-      name: "BRAM",
-      title: "RIM PEDDLER",
-      x: nx,
-      y: ny,
-      z: this.groundHeight(nx, ny),
-      yaw: Math.atan2(fx - nx, fy - ny),
-      fireX: fx,
-      fireY: fy,
-      fireZ: this.groundHeight(fx, fy),
-      fireRadius: 105,
-      accent: "#c98bff",
-      dirLabel,
-      offerKind,
-      offerLabel: offerDef.label,
-      offerCost: offerDef.cost,
-      tradedToday: false,
-      discovered: false,
-      say,
-      sayTimer: 0,
-      sayDuration: tickerDuration(say, 120, 200),
-    };
-    this.rimNomad = nomad;
-    return nomad;
-  }
-
-  private setRimNomadSay(nomad: RimNomad, text: string, minFrames = 190): void {
-    nomad.say = text;
-    nomad.sayDuration = tickerDuration(text, 120, minFrames);
-    nomad.sayTimer = nomad.sayDuration;
-    this.wandererSystem.babble(nomad, "nomad", { x: nomad.x, y: nomad.y }, text);
-  }
-
-  /** Complete Bram's daily zero-upkeep outer-rim trade. */
-  tradeWithRimNomad(nomad: RimNomad | null = this.nearbyRimNomad): boolean {
-    if (this.state !== "play" || !nomad) return false;
-    nomad.discovered = true;
-    if (nomad.tradedToday) {
-      this.setRimNomadSay(nomad, "ONE BARGAIN PER DAY — SEEK MY LANTERN AGAIN AT DAWN!", 180);
-      this.pops.push({ text: "TRADED TODAY", color: "#c98bff", x: nomad.x, y: nomad.y, z: nomad.z + 22, life: 45 });
-      return false;
-    }
-    if (this.hero.wood < nomad.offerCost) {
-      this.setRimNomadSay(nomad, `BRING ${nomad.offerCost} WOOD FOR ${nomad.offerLabel} — NO UPKEEP, ONE CLEAN TRADE.`, 190);
-      this.pops.push({ text: `NEED ${nomad.offerCost} WOOD`, color: "#ffb347", x: nomad.x, y: nomad.y, z: nomad.z + 22, life: 45 });
-      return false;
-    }
-
-    this.hero.wood -= nomad.offerCost;
-    nomad.tradedToday = true;
-    this.tradesMade++;
-    this.events.push("trade");
-
-    if (nomad.offerKind === "stoke-all") {
-      for (const n of this.npcs) {
-        if (n.level > 0) n.stackFuel = n.stackMax;
-      }
-      this.fire.fuel = Math.min(this.fire.maxFuel, this.fire.fuel + 12);
-      this.addScore(140);
-      this.setRimNomadSay(nomad, "ALL CAMP STACKS BRIMMING & FRESH EMBERS SENT HOME!", 190);
-    } else if (nomad.offerKind === "torches") {
-      for (const tc of this.torches) tc.nightsLeft = Math.max(tc.nightsLeft, 3);
-      if (this.torches.length < MAX_TORCHES + 1) {
-        this.torches.push({ id: this.nextId++, x: nomad.fireX, y: nomad.fireY - 22, z: this.groundHeight(nomad.fireX, nomad.fireY - 22), nightsLeft: 3, cd: 0 });
-      }
-      this.hero.hp = this.hero.maxHp;
-      this.addScore(130);
-      this.setRimNomadSay(nomad, "RIM WARD LIT & TRAVEL PACK MENDED — SAFE TRAILS BACK!", 190);
-    } else if (nomad.offerKind === "relic") {
-      const keys = ["meteor", "waystone", "heartwood", "lantern"] as const;
-      let pick: (typeof keys)[number] = keys[0];
-      for (const k of keys) if (this.boons[k] < this.boons[pick]) pick = k;
-      this.boons[pick] = Math.min(3, this.boons[pick] + 1);
-      this.syncUpgradeStats();
-      this.addScore(180);
-      this.setRimNomadSay(nomad, `THIS ${pick.toUpperCase()} RELIC WILL OUTLAST ANY WINTER GALE.`, 190);
-    } else {
-      this.fire.fuel = this.fire.maxFuel;
-      this.hero.hp = this.hero.maxHp;
-      for (const n of this.npcs) {
-        if (n.level > 0) n.stackFuel = Math.min(n.stackMax, n.stackFuel + 35);
-      }
-      this.addScore(130);
-      this.setRimNomadSay(nomad, "YOUR MAIN HEARTH BLAZES AT PEAK HEAT — PACKS WARMED TOO!", 190);
-    }
-
-    this.pops.push({ text: `${nomad.offerLabel}!`, color: nomad.accent, x: nomad.x, y: nomad.y, z: nomad.z + 24, life: 65 });
-    this.banner(`BRAM · ${nomad.offerLabel} COMPLETE`, nomad.accent);
-    this.particleSystem.spawnBurst(nomad.fireX, nomad.fireY, nomad.fireZ + 10, nomad.accent, 16);
     return true;
   }
 
