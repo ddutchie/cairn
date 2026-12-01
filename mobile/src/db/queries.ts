@@ -16,6 +16,8 @@ import type { CardSnapshot } from "@cairn/shared/conversation/tool-view";
 import { buildNoteMarkdown } from "@cairn/shared/notes/export";
 import { appendToStyleGuide } from "@cairn/shared/user-style";
 import { notifyLocalWrite } from "@/sync/write-signal";
+import { createExpoSyncDb } from "./expo-sync-db";
+import { dropOwnerOnReassign } from "@cairn/shared/people/queries";
 import type {
   NoteRow,
   ProjectRow,
@@ -1126,11 +1128,12 @@ export function updateTask(
   if (patch.priority !== undefined) { sets.push("priority = ?"); vals.push(patch.priority); }
   // dueDate/assignee use explicit-key detection so they can be cleared to NULL.
   if ("dueDate" in patch) { sets.push("due_date = ?"); vals.push(patch.dueDate || null); }
-  if ("assignee" in patch) { sets.push("assignee = ?"); vals.push(patch.assignee || null); }
+  if ("assignee" in patch) { sets.push("assignee = ?"); vals.push(patch.assignee?.trim() || null); }
   if (sets.length === 0) return;
   sets.push("updated_at = ?"); vals.push(new Date().toISOString());
   sets.push("version = version + 1");
   vals.push(cardId);
+  if ("assignee" in patch) dropOwnerOnReassign(createExpoSyncDb(getDb()), cardId, patch.assignee);
   getDb().runSync(`UPDATE task_cards SET ${sets.join(", ")} WHERE id = ?`, ...(vals as never[]));
   notifyLocalWrite();
 }

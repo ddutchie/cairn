@@ -10,8 +10,11 @@
 
 import React, { useMemo, useState, useEffect } from "react";
 import ReactMarkdown, { type ExtraProps } from "react-markdown";
-import { urlTransform } from "@/lib/utils";
+import { urlTransform, safeDecodeURIComponent } from "@/lib/utils";
 import "katex/dist/katex.min.css";
+import { stripComments } from "../../../shared/notes/comments";
+import { resolveWikilinkRef } from "@/lib/wikilink-parser";
+import { headingKey } from "@/lib/note-heading";
 import { renderCodeFence } from "./markdown-code-fence";
 import { agentClient } from "../../lib/ipc/agent";
 import { hasElectron } from "../../lib/ipc/client";
@@ -51,27 +54,36 @@ function PreviewWikilink({ title }: { title: string }) {
   const { notes, activeProjectId, activeWorkspaceId, setActiveProject, setView } = useCairnStore(useShallow((s) => ({
     notes: s.notes, activeProjectId: s.activeProjectId, activeWorkspaceId: s.activeWorkspaceId, setActiveProject: s.setActiveProject, setView: s.setView,
   })));
-  const wanted = title.toLowerCase();
   // Prefer a note in this workspace; a link to a note elsewhere still resolves.
-  const matches = notes.filter((n) => n.title.toLowerCase() === wanted);
-  const target = matches.find((n) => n.workspaceId === activeWorkspaceId) ?? matches[0];
+  const { hit: target, target: linked, label, heading } = resolveWikilinkRef(title, (name) => {
+    const matches = notes.filter((n) => n.title.toLowerCase() === name.toLowerCase());
+    return matches.find((n) => n.workspaceId === activeWorkspaceId) ?? matches[0];
+  });
   return (
-    <Tooltip content={target ? `Open: ${title}` : `Note not found: ${title}`}>
+    <Tooltip content={target ? `Open: ${linked}` : linked ? `Note not found: ${linked}` : `Go to: ${heading}`}>
       <button
         type="button"
-        onClick={() => {
-          if (!target) return;
+        onClick={(e) => {
+          if (!target) {
+            // `[[#Heading]]`: scroll within this preview (no note editor owns it).
+            if (heading && !linked) {
+              [...(e.currentTarget.closest("[data-note-preview]")?.querySelectorAll("h1, h2, h3, h4, h5, h6") ?? [])]
+                .find((el) => headingKey(el.textContent ?? "") === headingKey(heading))
+                ?.scrollIntoView({ block: "nearest" });
+            }
+            return;
+          }
           if (target.projectId !== activeProjectId) setActiveProject(target.projectId);
-          revealNote(setView, target.id);
+          revealNote(setView, target.id, heading);
         }}
         className={cn(
           "inline-flex items-center px-1.5 py-0.5 rounded-md text-[0.82em] font-medium transition-colors align-baseline",
-          target
+          target || !linked
             ? "text-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] cursor-pointer"
             : "text-[var(--text-tertiary)] bg-[var(--surface-2)] cursor-default opacity-60",
         )}
       >
-        {target ? title : `${title} ↗`}
+        {target || !linked ? label : `${label} ↗`}
       </button>
     </Tooltip>
   );
@@ -81,14 +93,6 @@ interface MarkdownImageProps extends Omit<React.ImgHTMLAttributes<HTMLImageEleme
   src?: string;
   filePath?: string;
   projectRoot?: string;
-}
-
-function safeDecodeURIComponent(str: string): string {
-  try {
-    return decodeURIComponent(str);
-  } catch {
-    return str;
-  }
 }
 
 function MarkdownImage({ src, alt, title, filePath, projectRoot, ...props }: MarkdownImageProps) {
@@ -242,6 +246,7 @@ function NoteMarkdownPreviewImpl({ content, className, filePath, projectRoot, in
 
   return (
     <div
+      data-note-preview
       className={`prose-cairn ${
         inline
           ? "[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
@@ -340,7 +345,7 @@ function NoteMarkdownPreviewImpl({ content, className, filePath, projectRoot, in
           },
         } as import("react-markdown").Components)}
       >
-        {content}
+        {stripComments(content)}
       </ReactMarkdown>
     </div>
   );

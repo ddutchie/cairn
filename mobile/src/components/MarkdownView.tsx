@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
 import { Linking, Text, View, Pressable, type StyleProp, type TextStyle } from "react-native";
 import Markdown, { MarkdownIt, renderRules, type RenderRules, type ASTNode } from "react-native-markdown-display";
 import markdownItMark from "markdown-it-mark";
@@ -13,6 +13,8 @@ import {
   CheckCircle2,
   HelpCircle,
   Quote,
+  ChevronDown,
+  ChevronRight,
   type LucideIcon,
 } from "lucide-react-native";
 import { useTheme, useFont, resolveRNFontFamily, withAlpha, surfaceTint, type Theme } from "@/theme";
@@ -29,7 +31,9 @@ import {
   CELL_CHECKBOX_RE,
   type WikilinkResolver,
 } from "@cairn/shared/notes/markdown";
+import { resolveWikilinkRef } from "@cairn/shared/notes/wikilinks";
 import { headingSlug } from "@cairn/shared/notes/toc";
+import { calloutPlugin, detailsPlugin, emojiPlugin, mathPlugin } from "@/notes/markdown-plugins";
 
 // Mermaid + KaTeX bundle their renderer sources as ~1 MB inline strings
 // (mermaid-assets.ts alone is 3.5k lines). A static import would evaluate those
@@ -52,6 +56,7 @@ const MathView = lazy(() =>
  *   - [[Wikilinks]] → tappable, navigate to the linked note.
  *   - ![[image.png]] → synced attachment (SyncedImage); other embeds → italic placeholder.
  *   - > [!type] callouts → coloured callout blocks.
+ *   - <details><summary> → collapsible section.
  *   - ==highlight== → <mark> (via markdown-it-mark).
  *   - Interactive task-list checkboxes — tapping toggles the source and calls
  *     onChangeContent (when provided).
@@ -153,7 +158,7 @@ export function MarkdownView({
       // wikilink must NOT navigate (desktop parity — it's a dead link that just
       // renders dimmed), so we swallow the tap instead of pushing to an empty
       // /note/<garbage> screen.
-      const id = findNoteIdByTitle(noteRef) ?? (liveNoteTitleById(noteRef) ? noteRef : null);
+      const id = resolveWikilinkRef(noteRef, findNoteIdByTitle).hit ?? (liveNoteTitleById(noteRef) ? noteRef : null);
       if (id) router.push(`/note/${id}`);
       return false; // handled (resolved or not) — don't open externally
     }
@@ -184,7 +189,9 @@ const markdownItInstance = MarkdownIt({ breaks: true, linkify: true, typographer
   .use(markdownItMark)
   .use(taskListPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0])
   .use(calloutPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0])
-  .use(mathPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0]);
+  .use(mathPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0])
+  .use(detailsPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0])
+  .use(emojiPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0]);
 
 /**
  * markdown-it plugin: detect GFM task-list items. For each list item whose first
@@ -279,40 +286,6 @@ function buildCellSegments(raw: string, next: () => number): CellSegment[] {
   return segments;
 }
 
-/**
- * markdown-it plugin: strip the `[!type] Title` header line from callout
- * blockquotes so it isn't rendered twice (the render rule draws its own title).
- * The header lives as the first text child of the blockquote's inline token,
- * followed by a softbreak — we clear both and stash the parsed meta on the
- * blockquote_open token.
- */
-function calloutPlugin(md: MdItLike) {
-  md.core.ruler.after("inline", "cairn_callouts", (state) => {
-    const tokens = state.tokens as MdToken[];
-    for (let i = 0; i < tokens.length; i++) {
-      if (tokens[i].type !== "blockquote_open") continue;
-      // blockquote_open → paragraph_open → inline
-      const inline = tokens[i + 2];
-      if (!inline || inline.type !== "inline" || !inline.children?.length) continue;
-      const kids = inline.children;
-      const first = kids[0];
-      if (!first || first.type !== "text") continue;
-      const m = /^\[!([^\]]+)\]\s*(.*)$/.exec(first.content);
-      if (!m) continue;
-      // Drop the header text token; also drop a leading softbreak so the body
-      // starts on the next line without a blank first row.
-      kids.shift();
-      if (kids[0] && kids[0].type === "softbreak") kids.shift();
-      inline.content = kids.map((k) => k.content).join("");
-      tokens[i].meta = {
-        ...(tokens[i].meta as object),
-        callout: { type: m[1].trim().toLowerCase(), title: m[2].trim() || undefined },
-      };
-    }
-    return true;
-  });
-}
-
 // Minimal structural types for the markdown-it plugin (no @types/markdown-it).
 interface MdToken {
   type: string;
@@ -328,84 +301,25 @@ interface MdItLike {
   };
 }
 
-/**
- * markdown-it plugin: KaTeX-style math. Adds a block rule for `$$…$$` (emits a
- * `math_block` token) and an inline rule for `$…$` (emits `math_inline`). The
- * LaTeX source lands in token.content; render rules hand it to MathView.
- *
- * Typed loosely against markdown-it's runtime shapes (no @types/markdown-it);
- * the logic mirrors the common markdown-it-texmath dollar rules.
- */
- 
-function mathPlugin(md: any) {
-  // Inline: $...$  (no space right after the opening $, not a lone $)
-  md.inline.ruler.after("escape", "math_inline", (state: any, silent: boolean) => {
-    const start = state.pos;
-    if (state.src[start] !== "$") return false;
-    // Escaped \$ handled by the escape rule already.
-    const next = state.src[start + 1];
-    if (next === undefined || next === " " || next === "$") return false;
-    let end = start + 1;
-    while (end < state.posMax) {
-      if (state.src[end] === "$" && state.src[end - 1] !== "\\" && state.src[end - 1] !== " ") break;
-      end += 1;
-    }
-    if (end >= state.posMax || state.src[end] !== "$") return false;
-    const content = state.src.slice(start + 1, end);
-    if (!content.trim()) return false;
-    if (!silent) {
-      const token = state.push("math_inline", "math", 0);
-      token.content = content;
-      token.markup = "$";
-    }
-    state.pos = end + 1;
-    return true;
-  });
-
-  // Block: a line that is exactly $$ ... $$ (single or multi-line).
-  md.block.ruler.before(
-    "fence",
-    "math_block",
-    (state: any, startLine: number, endLine: number, silent: boolean) => {
-      const startPos = state.bMarks[startLine] + state.tShift[startLine];
-      const max = state.eMarks[startLine];
-      if (startPos + 2 > max) return false;
-      if (state.src.slice(startPos, startPos + 2) !== "$$") return false;
-      // Find the closing $$.
-      let nextLine = startLine;
-      let haveEnd = false;
-      let firstLine = state.src.slice(startPos + 2, max);
-      if (firstLine.trim().endsWith("$$")) {
-        firstLine = firstLine.trim().replace(/\$\$$/, "");
-        haveEnd = true;
-      }
-      const buf: string[] = firstLine ? [firstLine] : [];
-      while (!haveEnd) {
-        nextLine += 1;
-        if (nextLine >= endLine) break;
-        const from = state.bMarks[nextLine] + state.tShift[nextLine];
-        const to = state.eMarks[nextLine];
-        const line = state.src.slice(from, to);
-        if (line.trim().endsWith("$$")) {
-          buf.push(line.trim().replace(/\$\$$/, ""));
-          haveEnd = true;
-        } else {
-          buf.push(line);
-        }
-      }
-      if (!haveEnd) return false;
-      if (silent) return true;
-      state.line = nextLine + 1;
-      const token = state.push("math_block", "math", 0);
-      token.block = true;
-      token.content = buf.join("\n").trim();
-      token.markup = "$$";
-      return true;
-    },
+/** A collapsible `<details>` section. */
+function DetailsBlock({ t, title, defaultOpen, children }: { t: Theme; title: string; defaultOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <View style={{ borderWidth: 1, borderColor: t.border, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6, marginBottom: 12 }}>
+      <Pressable
+        onPress={() => setOpen((o) => !o)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4 }}
+      >
+        <Chevron size={14} color={t.textSecondary} />
+        <Text style={{ color: t.textPrimary, fontWeight: "600", flex: 1 }}>{title}</Text>
+      </Pressable>
+      {open ? children : null}
+    </View>
   );
 }
- 
-
 
 /** Custom render rules — code fences, callouts, highlight, checkboxes, swatches. */
 function makeRules(
@@ -546,6 +460,16 @@ function makeRules(
         {children}
       </Text>
     ),
+
+    // <details> from detailsPlugin.
+    details: (node, children) => {
+      const meta = (node as { sourceMeta?: { details?: { title: string; open: boolean } } }).sourceMeta?.details;
+      return (
+        <DetailsBlock key={node.key} t={t} title={meta?.title ?? "Details"} defaultOpen={meta?.open ?? false}>
+          {children}
+        </DetailsBlock>
+      );
+    },
 
     // A blockquote tagged by calloutPlugin renders as a coloured callout; the
     // `[!type] Title` header line has already been stripped from the children.
@@ -761,7 +685,7 @@ function isCairnLinkResolved(href: string): boolean {
   }
   const noteRef = noteTitleFromUrl(href);
   if (noteRef != null) {
-    return findNoteIdByTitle(noteRef) != null || liveNoteTitleById(noteRef) != null;
+    return resolveWikilinkRef(noteRef, findNoteIdByTitle).hit != null || liveNoteTitleById(noteRef) != null;
   }
   return false;
 }

@@ -37,7 +37,7 @@ import { KanbanCard } from "./card";
 import { CardDetailModal } from "./card-detail";
 import type { TaskCard, BoardColumn, Priority } from "@/types";
 import { getZoneHit, resolveCardDrop } from "./board-dnd";
-import { EMPTY_BOARD_FILTER, cardMatchesFilter, assigneesOf, isFilterActive, type BoardFilter } from "@/lib/board-filters";
+import { EMPTY_BOARD_FILTER, cardMatchesFilter, assigneeOptions, isFilterActive, type BoardFilter } from "@/lib/board-filters";
 import { BoardFilterMenu, BoardViewsMenu } from "./board-filter-menus";
 import { RunningSessionsContext } from "./card-agent-badge";
 import { useSessionRunningIds } from "@/hooks/useSessionRunningIds";
@@ -73,7 +73,7 @@ interface BoardColumnItemProps {
   isColumnDragging: boolean;
   isHighlighted: boolean;
   onOpenCard: (cardId: string) => void;
-  createCard: (columnId: string, projectId: string, title: string, extras?: { dueDate?: string; assignee?: string }) => void;
+  createCard: (columnId: string, projectId: string, title: string, extras?: { dueDate?: string; assignee?: string; ownerPersonId?: string }) => void;
   updateColumn: (columnId: string, patch: { name?: string; cardLimit?: number }) => void;
   deleteColumn: (columnId: string) => void;
   restoreCard: (cardId: string) => void;
@@ -95,8 +95,8 @@ const BoardColumnItem = React.memo(function BoardColumnItem({
 }: BoardColumnItemProps) {
   const columnId = column.id;
   const handleAddCard = useCallback(
-    (data: { title: string; dueDate?: string; assignee?: string }) =>
-      createCard(columnId, activeProjectId, data.title, { dueDate: data.dueDate, assignee: data.assignee }),
+    (data: { title: string; dueDate?: string; assignee?: string; ownerPersonId?: string }) =>
+      createCard(columnId, activeProjectId, data.title, { dueDate: data.dueDate, assignee: data.assignee, ownerPersonId: data.ownerPersonId }),
     [createCard, columnId, activeProjectId]
   );
   const handleRename   = useCallback((name: string) => updateColumn(columnId, { name }), [updateColumn, columnId]);
@@ -246,7 +246,12 @@ export function KanbanBoard() {
     () => allCards.filter((c) => c.projectId === activeProjectId && !c.archivedAt),
     [allCards, activeProjectId],
   );
-  const assignees = useMemo(() => assigneesOf(projectCards), [projectCards]);
+  const people = useCairnStore((s) => s.people);
+  const loadPeople = useCairnStore((s) => s.loadPeople);
+  // Reloaded on every visit: a People-only change from outside sends no card update.
+  useEffect(() => { void loadPeople(); }, [activeProjectId, loadPeople]);
+  const personNames = useMemo(() => new Map(people.map((p) => [p.id, p.name])), [people]);
+  const assignees = useMemo(() => assigneeOptions(projectCards, personNames), [projectCards, personNames]);
   const projectWorkspaceId = projectCards[0]?.workspaceId ?? columns[0]?.workspaceId;
   const workspaceTags = useMemo(() => tags.filter((t) => t.workspaceId === projectWorkspaceId), [tags, projectWorkspaceId]);
   const openCardIds = useMemo(() => {
@@ -256,8 +261,8 @@ export function KanbanBoard() {
 
   /** True when a card passes every active board filter. */
   const matchesFilters = useCallback(
-    (c: TaskCard) => cardMatchesFilter(c, filter, openCardIds),
-    [filter, openCardIds],
+    (c: TaskCard) => cardMatchesFilter(c, filter, openCardIds, Date.now(), personNames),
+    [filter, openCardIds, personNames],
   );
 
   const sensors = useSensors(

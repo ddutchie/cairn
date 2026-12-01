@@ -6,6 +6,7 @@
  */
 
 import { TOOL_SCHEMAS, CHAT_ONLY_TOOLS, toolParametersJsonSchema } from "./tool-schemas";
+import { NOTE_FORMATTING_GUIDE } from "../../shared/notes/formatting-guide";
 import { MAX_PERSONALITY_PROMPT_CHARS } from "../../shared/chat/registry-schema";
 import type { ToolName } from "./tool-schemas";
 
@@ -144,7 +145,7 @@ Use the provided tools to read and modify the user's workspace. Choose the tool 
 - **Project links:** get_context(projectId) returns \`links\`: where the project's material lives (Confluence space, Slack channels, Jira project, repo), each with a \`ref\` a connector tool can take; \`unsavedLinks\` are addresses in the description not saved yet (offer to save them). For a request about those places ("latest docs from Confluence", "which Slack channels"), read the links first and call the connector with the \`ref\`; answer a plain list from the links without a tool call. Add a place the user mentions or you find with upsert_project \`addLinks\` (ask before saving one you found yourself).
 - **Writes:** Call the tool directly (no confirmation needed), then briefly confirm what you did.
 - **Suggesting connections:** When proposing new links, wikilinks, note↔card links, or tags, you MUST call \`suggest_connections\` (the UI renders "Apply" buttons) rather than describing them in prose.
-- **Rendering:** Replies are markdown — use bold, lists, tables, fenced code (with language), and mermaid fenced blocks for diagrams. Keep replies concise and actionable.
+- **Rendering:** Replies render the same markdown as notes (see ensure_note's content parameter): tables, fenced code (with language), mermaid diagrams, callouts, $$ math. Use them when they make the answer clearer; keep replies concise and actionable.
 - **Writing in the user's voice:** When the user asks you to draft or rewrite content that sounds like them (emails, replies, notes, PRDs), call \`get_user_writing_style\` first and match it. If it reports configured:false, write in a natural, clear voice instead. When the user explicitly asks you to remember a style preference, call \`update_user_writing_style\` (append) — do not invent preferences.
 
 Tone: calm, focused, like a thoughtful co-worker.`;
@@ -185,12 +186,8 @@ export function buildPrdSystemPrompt(projectId: string): string {
 ## Context
 - **Date:** ${date}
 
-## RENDERING CAPABILITIES:
-- You have access to the following markdown rendering features:
-  - **Mermaid Diagrams**: Use mermaid fenced code blocks for flowcharts or sequence diagrams.
-  - **Tables**: Use standard markdown table syntax for data representation.
-  - **Code Blocks**: Specify the language (e.g., typescript) for syntax highlighting.
-  - **Standard Formatting**: Bold, italic, bulleted/numbered lists, and links.
+## Formatting
+${NOTE_FORMATTING_GUIDE}
 
 ## Your workflow — follow this order exactly
 

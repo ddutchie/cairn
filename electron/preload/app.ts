@@ -46,7 +46,6 @@ export const appApi = {
 
   // ── Spellcheck (right-click suggestions) ──────
   onSpellcheckContext: (cb: (e: SpellcheckContext) => void) => onIpcEvent("spellcheck:context", cb),
-  spellcheckReplace: (word: string) => invokeContract("spellcheck:replace", { word }),
   spellcheckAddWord: (word: string) => invokeContract("spellcheck:addWord", { word }),
 
   // ── Migrations ────────────────────────────────

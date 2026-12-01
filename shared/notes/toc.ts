@@ -4,6 +4,8 @@
  * safe to import anywhere (renderer, Electron, Expo, tests).
  */
 
+import { stripComments } from "./comments";
+
 /**
  * GitHub-style heading slug: lowercase, spaces → hyphens, strip everything
  * except alphanumerics and hyphens.
@@ -33,7 +35,8 @@ function scanHeadings(
   markdown: string,
   onHeading: (level: 1 | 2 | 3, text: string, lineIndex: number) => void,
 ): number {
-  const lines = markdown.split("\n");
+  // Headings inside %% comments are not shown, so they are not listed.
+  const lines = stripComments(markdown).split("\n");
   let inFence = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];

@@ -19,7 +19,8 @@
  * back to encoding the title into a `cairn://note/` URL, resolved on tap.
  */
 
-import { WIKILINK_RE } from "./wikilinks";
+import { WIKILINK_RE, resolveWikilinkRef, splitWikilink } from "./wikilinks";
+import { stripComments, visibleLines } from "./comments";
 export { WIKILINK_RE };
 
 /** Matches an Obsidian embed `![[target]]` — group 1 is the target. Same
@@ -72,6 +73,11 @@ export function parseCalloutHeader(firstLine: string): CalloutMeta | null {
   return { type: m[1].trim().toLowerCase(), title: m[2]?.trim() || undefined };
 }
 
+/** For renderers without `<details>`: the summary becomes a bold line, the body stays. */
+export function flattenDetails(text: string): string {
+  return text.replace(/<\/?details[^>]*>/gi, "").replace(/<\/?summary>/gi, "**");
+}
+
 /**
  * Rewrite Cairn syntax to standard markdown for the mobile renderer.
  * Embeds are handled BEFORE wikilinks (the `!` prefix must win).
@@ -88,7 +94,7 @@ export function preprocessCairnMarkdown(
   opts?: { imageEmbeds?: boolean },
 ): string {
   if (!src) return "";
-  let out = src;
+  let out = stripComments(src);
 
   // ![[embed]] -> italic placeholder, except (with `imageEmbeds`) image embeds,
   // which become a standard image whose URL the renderer resolves against the
@@ -107,14 +113,19 @@ export function preprocessCairnMarkdown(
 
   // [[Title]] -> [label](cairn://note|task/<id or encoded title>)
   out = out.replace(WIKILINK_RE, (_all, title: string) => {
-    const t = title.trim();
-    const target = resolve?.(t) ?? null;
-    if (target) {
-      const scheme = target.kind === "card" ? CAIRN_CARD_SCHEME : CAIRN_NOTE_SCHEME;
-      const label = target.title ?? t;
-      return `[${label}](${scheme}${encodeURIComponent(target.id)})`;
+    // Without a resolver, show the link as if unresolved; the whole target
+    // stays in the URL so the tap can still find a title containing "#".
+    const ref = resolve
+      ? resolveWikilinkRef(title, resolve)
+      : { ...resolveWikilinkRef(title, () => undefined), target: splitWikilink(title).target };
+    const { hit } = ref;
+    if (hit) {
+      const scheme = hit.kind === "card" ? CAIRN_CARD_SCHEME : CAIRN_NOTE_SCHEME;
+      // An alias wins over the canonical title.
+      const label = ref.label !== ref.target ? ref.label : hit.title ?? ref.label;
+      return `[${label}](${scheme}${encodeURIComponent(hit.id)})`;
     }
-    return `[${t}](${CAIRN_NOTE_SCHEME}${encodeURIComponent(t)})`;
+    return `[${ref.label}](${CAIRN_NOTE_SCHEME}${encodeURIComponent(ref.target)})`;
   });
 
   return out;
@@ -185,42 +196,34 @@ export function toggleCheckboxInSource(source: string, index: number): string {
   const listLineRe = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]/;
   const tableRowRe = /^\s*\|.*\|/;
 
+  // Count on the text that is rendered (comments removed); edit the original at
+  // the matching offset.
+  const lines = source.split("\n");
+  const visible = visibleLines(source);
   let seen = 0;
-  let changed = false;
 
-  const lines = source.split("\n").map((line) => {
-    if (changed) return line;
-
-    if (listLineRe.test(line)) {
-      if (seen === index) {
-        changed = true;
-        return line.replace(listLineRe, (full) =>
-          full.replace(/\[([ xX])\]/, (_m, state: string) => (state === " " ? "[x]" : "[ ]")),
-        );
+  for (let i = 0; i < lines.length; i++) {
+    const { text: line, offsets } = visible[i];
+    // Offsets of the state character of each checkbox on this line.
+    const states: number[] = [];
+    const list = listLineRe.exec(line);
+    if (list) {
+      states.push(list[0].length - 2);
+    } else if (tableRowRe.test(line)) {
+      for (const m of line.matchAll(new RegExp(CELL_CHECKBOX_RE.source, CELL_CHECKBOX_RE.flags))) {
+        states.push(m.index + m[0].length - 2);
       }
-      seen += 1;
-      return line;
     }
-
-    if (tableRowRe.test(line)) {
-      const re = new RegExp(CELL_CHECKBOX_RE.source, CELL_CHECKBOX_RE.flags);
-      const next = line.replace(re, (full, lead: string, marker: string, state: string) => {
-        if (changed) return full;
-        if (seen === index) {
-          changed = true;
-          const flipped = state === " " ? "x" : " ";
-          return `${lead}${marker}[${flipped}]`;
-        }
-        seen += 1;
-        return full;
-      });
-      return changed ? next : line;
+    if (index < seen + states.length) {
+      const at = offsets[states[index - seen]];
+      const flipped = lines[i][at] === " " ? "x" : " ";
+      lines[i] = lines[i].slice(0, at) + flipped + lines[i].slice(at + 1);
+      return lines.join("\n");
     }
+    seen += states.length;
+  }
 
-    return line;
-  });
-
-  return changed ? lines.join("\n") : source;
+  return source;
 }
 
 /**

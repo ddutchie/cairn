@@ -147,7 +147,8 @@ export function BacklinksPanel({
       const ids = new Set(remoteBacklinkIds);
       return notes.filter((n) => ids.has(n.id) && n.id !== note.id && !linked.has(n.id));
     }
-    return notes.filter((n) => n.id !== note.id && !linked.has(n.id) && linksToTitle(n.content ?? "", note.title));
+    const titles = new Set(notes.map((n) => n.title.toLowerCase()));
+    return notes.filter((n) => n.id !== note.id && !linked.has(n.id) && linksToTitle(n.content ?? "", note.title, (t) => titles.has(t)));
   }, [note.id, note.title, note.linkedNoteIds, notes, remoteBacklinkIds]);
 
   const semanticCount = semanticEnabled ? semanticHits.length + sectionHits.length : 0;

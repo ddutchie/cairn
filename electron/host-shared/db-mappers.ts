@@ -261,6 +261,7 @@ export function toCard(row: DbRow): TaskCard {
     blockedByIds: p(row.blocked_by_ids) as string[],
     order: row.order as number,
     assignee: row.assignee as string | undefined,
+    ownerPersonId: (row.owner_person_id ?? undefined) as string | undefined,
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
     archivedAt: row.archived_at as string | undefined,

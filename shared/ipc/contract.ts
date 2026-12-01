@@ -654,8 +654,6 @@ export interface IpcContract {
   // ── Agent file browser (paths must sit inside a project's code directory) ─
   "agent:readDir": { args: [req: { dirPath: string }]; result: DirEntry[] };
   /** Reveal a path (inside the project code directory) in Finder / Explorer. */
-  /** Replace the misspelled word under the last right-click in the sender window. */
-  "spellcheck:replace": { args: [req: { word: string }]; result: void };
   /** Add a word to the user's spellcheck dictionary. */
   "spellcheck:addWord": { args: [req: { word: string }]; result: void };
   "agent:revealPath": { args: [req: { targetPath: string }]; result: void };
@@ -1221,7 +1219,6 @@ const CHANNELS: ChannelRecord = {
   "agent:setDefaultAgent": "read",
   "agent:readDir": "read",
   "agent:revealPath": "read",
-  "spellcheck:replace": "read",
   "spellcheck:addWord": "read",
   "agent:searchFiles": "read",
   "agent:readFile": "read",

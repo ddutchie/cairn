@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calloutsToAlerts, colorLiteralsToLinks, findColorLiterals, escapeSpoilers, inlineEmbedsToText, markDeadWikilinks, splitSegments } from "./native-markdown";
+import { calloutsToAlerts, adaptMathAndDetails, colorLiteralsToLinks, findColorLiterals, escapeSpoilers, inlineEmbedsToText, markDeadWikilinks, splitSegments } from "./native-markdown";
 
 describe("calloutsToAlerts", () => {
   it("maps Obsidian types to GitHub alerts and keeps the title", () => {
@@ -101,3 +101,17 @@ describe("colour literals that are not colours", () => {
   });
 });
 
+
+describe("adaptMathAndDetails", () => {
+  it("escapes lone dollars but not $$ math or code", () => {
+    expect(adaptMathAndDetails("$5 and $$x$$ and `$HOME`")).toBe("\\$5 and $$x$$ and `$HOME`");
+  });
+
+  it("shows emoji codes outside code", () => {
+    expect(adaptMathAndDetails(":rocket: `:rocket:`")).toBe("🚀 `:rocket:`");
+  });
+
+  it("flattens a collapsible section", () => {
+    expect(adaptMathAndDetails("<details>\n<summary>More</summary>\nbody\n</details>")).toBe("\n**More**\nbody\n");
+  });
+});

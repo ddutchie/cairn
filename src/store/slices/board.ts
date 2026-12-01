@@ -46,8 +46,10 @@ export interface BoardSlice {
     columnId: ID,
     projectId: ID,
     title: string,
-    extras?: { dueDate?: string; assignee?: string }
+    extras?: { dueDate?: string; assignee?: string; ownerPersonId?: ID }
   ) => TaskCard;
+  /** Re-read assignee and owner after a People write that changed cards in the database. */
+  refreshCardOwners: () => Promise<void>;
   updateCard: (id: ID, patch: Partial<TaskCard>) => void;
   moveCard: (cardId: ID, targetColumnId: ID, targetIndex: number) => void;
   deleteCard: (id: ID) => void;
@@ -167,6 +169,7 @@ export const createBoardSlice: StateCreator<CairnStore, [], [], BoardSlice> = (
       version: 0,
       ...(extras?.dueDate ? { dueDate: extras.dueDate } : {}),
       ...(extras?.assignee ? { assignee: extras.assignee } : {}),
+      ...(extras?.ownerPersonId ? { ownerPersonId: extras.ownerPersonId } : {}),
       ...(col?.type === "done" ? { completedAt: now() } : {}),
     };
     set((s) => ({ cards: [...s.cards, card] }));
@@ -174,6 +177,33 @@ export const createBoardSlice: StateCreator<CairnStore, [], [], BoardSlice> = (
     ipc((e) => e.card.create(card));
     historyManager.push(makeCreateCardCmd(card, set));
     return card;
+  },
+
+  async refreshCardOwners() {
+    if (!isElectron() || !hasElectron("card")) return;
+    try {
+      const before = new Map(get().cards.map((c) => [c.id, c]));
+      const rows = new Map((await cardsClient.list()).map((c) => [c.id, c]));
+      let changed = false;
+      set((s) => ({
+        cards: s.cards.map((c) => {
+          const row = rows.get(c.id);
+          const was = before.get(c.id);
+          // Edited while the list was loading (even back to the same values): the row is older than what's here.
+          if (!row || was !== c) return c;
+          const assignee = row.assignee ?? undefined;
+          const ownerPersonId = row.ownerPersonId ?? undefined;
+          if (c.assignee === assignee && c.ownerPersonId === ownerPersonId) return c;
+          changed = true;
+          return { ...c, assignee, ownerPersonId, version: Math.max(c.version, row.version) };
+        }),
+      }));
+      // History holds the old names; replaying them would bring them back.
+      if (changed) historyManager.clear();
+      get().persist();
+    } catch (err) {
+      console.warn("[board] card owner refresh failed", err);
+    }
   },
 
   updateCard(cardId, patch) {

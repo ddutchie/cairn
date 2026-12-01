@@ -43,6 +43,15 @@ export function getIsDark(): boolean {
   return document.documentElement.getAttribute("data-theme") !== "light";
 }
 
+/** `decodeURIComponent` that leaves a malformed escape as typed instead of throwing. */
+export function safeDecodeURIComponent(str: string): string {
+  try {
+    return decodeURIComponent(str);
+  } catch {
+    return str;
+  }
+}
+
 export function urlTransform(url: string): string {
   return url.startsWith("asset://")
     ? (typeof window !== "undefined" && !hasElectron() ? `/api/assets/${url.slice(8)}` : url)

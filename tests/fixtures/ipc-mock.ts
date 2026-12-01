@@ -94,6 +94,7 @@ export const FIXTURE_SNAPSHOT = {
       blockedByIds: [],
       order: 0,
       assignee: "Alice",
+      ownerPersonId: null,
       createdAt: NOW,
       updatedAt: NOW,
     },
@@ -420,7 +421,6 @@ export function buildIpcMock(opts?: { needsWorkspaceSetup?: boolean }): string {
     onMigrationProgress:   makeListener("app.migrationProgress"),
     onQuickCapture:        makeListener("app.quickCapture"),
     onSpellcheckContext:   makeListener("spellcheck.context"),
-    spellcheckReplace:     noop,
     spellcheckAddWord:     noop,
     platform:              "darwin",
 

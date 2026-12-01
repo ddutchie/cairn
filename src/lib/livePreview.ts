@@ -14,7 +14,7 @@
  * mutated — only the *rendering* is decorated. Raw markdown stays on disk.
  */
 
-import { EditorState, EditorSelection, Prec, Range, StateField } from "@codemirror/state";
+import { EditorState, EditorSelection, Facet, Prec, Range, StateField } from "@codemirror/state";
 import {
   Decoration,
   DecorationSet,
@@ -467,15 +467,25 @@ function scanInlinePatterns(
     const start = from + m.index;
     const end = start + m[0].length;
     if (blockWidgetLines.has(doc.lineAt(start).number)) continue;
-    const innerFrom = start + 2;
+    const isActive = active.has(doc.lineAt(start).number);
+    // `[[Title|shown]]` shows only the alias until the line is being edited.
+    const pipe = m[1].indexOf("|");
+    const aliased = !isActive && pipe > 0 && m[1].slice(pipe + 1).trim().length > 0
+      && !view.state.facet(noteTitleExists)(m[1].trim()); // a title may contain "|"
+    const innerFrom = start + 2 + (aliased ? pipe + 1 : 0);
     const innerTo = end - 2;
     otherDecos.push(wikilinkMark.range(innerFrom, innerTo));
-    if (!active.has(doc.lineAt(start).number)) {
+    if (!isActive) {
       replaceDecos.push(hideMark.range(start, innerFrom)); // leading "[["
       replaceDecos.push(hideMark.range(innerTo, end)); // trailing "]]"
     }
   }
 }
+
+/** Whether a note has exactly this title; the editor provides it. */
+export const noteTitleExists = Facet.define<(title: string) => boolean, (title: string) => boolean>({
+  combine: (values) => values[0] ?? (() => false),
+});
 
 // ── Plugin ───────────────────────────────────────────────────────────────────
 
