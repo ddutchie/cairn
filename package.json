@@ -46,7 +46,7 @@
     "arcade:sheet": "esbuild scripts/arcade-play/sheet.ts --bundle --platform=node --format=esm --outfile=/tmp/sheet.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/sheet.mjs",
     "arcade:sim": "esbuild scripts/arcade-play/simulate.ts --bundle --platform=node --format=esm --outfile=/tmp/sim.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/sim.mjs",
     "arcade:bench": "node scripts/arcade-play/bench.mjs",
-    "arcade:fingerprint": "esbuild scripts/arcade-play/fingerprint.ts --bundle --platform=node --format=esm --outfile=/tmp/fingerprint.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/fingerprint.mjs",
+    "arcade:fingerprint": "node scripts/arcade-play/run-ts.mjs scripts/arcade-play/fingerprint.ts",
     "arcade:stress": "node scripts/arcade-play/stress.mjs",
     "screenshots": "playwright test -c playwright.screenshots.config.ts",
     "screenshots:update": "playwright test -c playwright.screenshots.config.ts",
@@ -54,7 +54,8 @@
     "screenshots:all": "npm run screenshots && npm run screenshots:electron",
     "screenshots:audit": "playwright test -c playwright.audit.config.ts",
     "screenshots:compare": "node scripts/design-audit-compare.js",
-    "arcade:transition": "esbuild scripts/arcade-play/transition.ts --bundle --platform=node --format=esm --outfile=/tmp/arcade-transition.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/arcade-transition.mjs"
+    "arcade:transition": "node scripts/arcade-play/run-ts.mjs scripts/arcade-play/transition.ts",
+    "arcade:transition:jitless": "node scripts/arcade-play/run-ts.mjs --jitless scripts/arcade-play/transition.ts"
   },
   "main": "dist-electron/main.js",
   "overrides": {

@@ -23,6 +23,15 @@ describe("arcade model viewer", () => {
       for (let tick = 0; tick < FOE_PREVIEW_TICKS; tick += 5) states.add(entry.preview!.draw(fb, cam, tick));
       expect([...states]).toEqual(["IDLE", "WALK", "WIND-UP", "DEATH"]);
     }
+    // The label comes from the timeline; check the rig actually moves into the stalker's crouch.
+    const stalker = foes.find((entry) => entry.group === "FOE" && entry.name === "STALKER")!;
+    const frameAt = (tick: number) => {
+      const out = ensureFB(null, 120, 120, 14_400);
+      stalker.preview!.draw(out, cam, tick);
+      return Array.from(out.buf32);
+    };
+    const windupEnd = FOE_PREVIEW_TICKS - 71;
+    expect(frameAt(windupEnd)).not.toEqual(frameAt(0));
   });
 
   it("selects games and models using canvas coordinates", () => {

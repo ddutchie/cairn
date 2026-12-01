@@ -348,8 +348,10 @@ export class FoeSystem {
   }
 
   stepEnemies(): void {
+    const inCave = !!this.ctx.cave;
     this.ctx.stepFoeShots();
-    if (this.ctx.state !== "play") return;
+    // A glob that ends the run, or the cavern expedition, leaves a different wave in `enemies`.
+    if (this.ctx.state !== "play" || inCave !== !!this.ctx.cave) return;
     for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
       const e = this.ctx.enemies[i];
       if (e.hp <= 0) {

@@ -291,8 +291,12 @@ export class SoundSystem {
     if (cave) {
       const key = caveTileKey(h.x, h.y);
       const deck = cave.world.decks.get(key);
-      const wet = (!deck || h.z < deck.z - 2) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key)) &&
-        Array.from(nearbyCaveScenery(cave.scenery.water, h.y, CAVE_TILE)).some(cell => caveTileKey(cell.x, cell.y) === key);
+      let wet = false;
+      if ((!deck || h.z < deck.z - 2) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key))) {
+        for (const cell of nearbyCaveScenery(cave.scenery.water, h.y, CAVE_TILE)) {
+          if (caveTileKey(cell.x, cell.y) === key) { wet = true; break; }
+        }
+      }
       this.soundAt(wet ? "step-water" : "step-stone", h);
     } else if (this.ctx.bridgeDeckAt(h.x, h.y).onBridge) {
       this.soundAt("step-wood", h);

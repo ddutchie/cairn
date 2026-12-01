@@ -24,6 +24,11 @@ export interface SpatialAudioSim {
 export interface TouchSim {
   /** A touch on an on-screen action button. True when it was used, so it doesn't also start a drag. */
   pressActionButton?(x: number, y: number): boolean;
-  /** Every new touch goes to `down()`, not only the first one of a gesture. */
+  /**
+   * Every touch that lands together is offered to `pressActionButton()`, not
+   * only the first. Only one touch drags at a time: `down()` runs just for the
+   * touch that starts the drag, and other touches that miss a button are
+   * ignored until it ends.
+   */
   readonly multiTouch?: boolean;
 }

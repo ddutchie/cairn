@@ -1,6 +1,7 @@
 /**
  * Frame-time trace from the surface into a cavern, round its rooms and back
- * out (`npm run arcade:transition -- [frames-in-cave] [--jitless]`).
+ * out (`npm run arcade:transition -- [frames-in-cave]`; `npm run
+ * arcade:transition:jitless` for phone-like proportions).
  *
  * Every frame is stepped and drawn the way the app's GPU path does it (the
  * framebuffer records instead of rasterizing), and the sim step and the draw
@@ -27,15 +28,13 @@ const BUDGET = 1000 / 60;
 let bakes = 0, restamp = "";
 const chunkGet = CaveChunkCache.prototype.get;
 CaveChunkCache.prototype.get = function (this: CaveChunkCache, ...args: Parameters<CaveChunkCache["get"]>) {
-  const cache = this as unknown as { chunks: Map<number, unknown>; stamp: string };
+  const cache = this as unknown as { chunks: Map<number, unknown>; stamp: string; world: object | null };
   const chunks = cache.chunks;
   if (cache.stamp && args[1] !== cache.stamp) restamp = `cache cleared (stamp ${cache.stamp} → ${args[1]})`;
-  const before = chunks.size;
+  // A stamp change empties the map before baking, so every entry after the call is new.
+  const before = args[0] !== cache.world || args[1] !== cache.stamp ? 0 : chunks.size;
   const out = chunkGet.apply(this, args);
-  // A stamp change clears the map first, so count from what's in it now.
-  const after = chunks.size;
-  if (after > before) bakes += after - before;
-  else if (after < before) bakes += after;
+  bakes += chunks.size - before;
   return out;
 };
 const gcs: { start: number; ms: number; kind: number }[] = [];

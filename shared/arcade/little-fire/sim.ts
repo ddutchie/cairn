@@ -1429,9 +1429,11 @@ export class LittleFireSim implements RendererPort {
     const spec = HERO_SPECS[this.heroClass];
     const reach = maxRange ?? this.heroAttackRange;
     let bestEnemy: Enemy | null = null;
-    let bestED = reach + 1;
+    let bestED = reach;
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
+      // A bat flying over the blade can't be cut, so a swing shouldn't turn to face it.
+      if (this.heroClass === "melee" && outOfBladeReach(e)) continue;
       const d = Math.hypot(e.x - this.hero.x, e.y - this.hero.y);
       if (d <= bestED && this.hasClearAttackLine(e.x, e.y)) {
         bestED = d;
@@ -1442,7 +1444,7 @@ export class LittleFireSim implements RendererPort {
 
     const chopReach = Math.max(48, spec.range * 0.55);
     let bestTree: TreeNode | null = null;
-    let bestTD = chopReach + 1;
+    let bestTD = chopReach;
     for (const tr of this.trees) {
       if (tr.respawnTimer > 0) continue;
       const d = Math.hypot(tr.x - this.hero.x, tr.y - this.hero.y);
@@ -2116,15 +2118,15 @@ export class LittleFireSim implements RendererPort {
    */
   private suspendSurface(seed: number): () => void {
     const surfaceHero = { ...this.hero };
-    const { enemies, projectiles, particles, pops, shockwaves, scorches, drops, deaths, trees, rand } = this;
+    const { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, drops, deaths, trees, rand } = this;
     const { t, animT, nextId, hitstop, slowmo, shake, flash, furthestDist } = this;
     const restore = () => {
       Object.assign(this, { t, animT, nextId, hitstop, slowmo, shake, flash, furthestDist });
-      Object.assign(this, { enemies, projectiles, particles, pops, shockwaves, scorches, drops, deaths, trees, rand });
+      Object.assign(this, { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, drops, deaths, trees, rand });
       const hp = this.hero.hp, maxHp = this.hero.maxHp;
       Object.assign(this.hero, surfaceHero, { hp, maxHp });
     };
-    Object.assign(this, { enemies: [], projectiles: [], particles: [], pops: [], shockwaves: [],
+    Object.assign(this, { enemies: [], projectiles: [], foeShots: [], particles: [], pops: [], shockwaves: [],
       scorches: [], drops: [], deaths: [], trees: [], rand: mulberry32(seed) });
     this.hitstop = this.slowmo = this.shake = this.flash = 0;
     return restore;

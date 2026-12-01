@@ -270,7 +270,7 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
             color = decks.has(key) ? CAVE_MAP_COLORS.deck
               : cave.tunnelTiles.has(key) ? CAVE_MAP_COLORS.tunnel
               : cave.overpassTiles.has(key) ? CAVE_MAP_COLORS.overpass
-              : wet.has(key) ? CAVE_MAP_COLORS.water
+              : wet.has(key) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key)) ? CAVE_MAP_COLORS.water
               : cave.mainPassage.has(key) ? CAVE_MAP_COLORS.stair
               : cave.built.has(key) ? CAVE_MAP_COLORS.crypt
               : tile.z - tile.base >= CAVE_STEP ? CAVE_MAP_COLORS.ledge

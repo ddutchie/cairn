@@ -89,6 +89,7 @@ export class FireSystem {
     if (this.ctx.state !== "play" || this.ctx.hero.wood <= 0 || this.heroFireDist > 64) return false;
     this.ctx.hero.wood--;
     const wasLit = this.ctx.fire.lit;
+    const before = this.ctx.fire.fuel;
     this.ctx.fire.lit = true;
     this.ctx.fire.fuel = clamp((wasLit ? this.ctx.fire.fuel : FIRE_START - WOOD_FUEL) + WOOD_FUEL, 0, this.ctx.fire.maxFuel);
     this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
@@ -97,7 +98,7 @@ export class FireSystem {
     if (!wasLit) this.ctx.soundAt("world-fire-light", this.ctx.fire);
     this.ctx.events.push("feed");
     this.ctx.pops.push({
-      text: wasLit ? `+${WOOD_FUEL} FIRE` : "FIRE LIT!",
+      text: wasLit ? `+${Math.round(this.ctx.fire.fuel - before)} FIRE` : "FIRE LIT!",
       color: "#ffb347",
       x: this.ctx.fire.x,
       y: this.ctx.fire.y,

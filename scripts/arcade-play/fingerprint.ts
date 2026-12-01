@@ -180,6 +180,7 @@ interface GpuFb {
   gpuStatic?: { version: number; records: unknown[] };
 }
 const draws: Record<string, number> = {};
+const staticHashed = new WeakMap<object, number>();
 let gpuFrames = 0;
 /** Draw one frame in GPU-record mode and hash the framebuffer, every 4th frame's GPU records too. */
 const drawScreen = (name: string, ren: { draw(alpha?: number): unknown }) => {
@@ -195,8 +196,17 @@ const drawScreen = (name: string, ren: { draw(alpha?: number): unknown }) => {
     for (let k = 0; k < fb.buf32.length; k += 5) sh = Math.imul(sh ^ fb.buf32[k], 0x01000193) >>> 0;
     if (gpuFrames++ % 4 === 0) {
       mixVal(fb.record); mixVal(fb.gpuBlooms); mixVal(fb.gpuOverlays); mixVal(fb.gpuBillboards);
-      mixVal(fb.gpuGrass?.subarray(0, fb.gpuGrassCount * 6)); mixVal(fb.gpuGrassCount); mixVal(fb.gpuGrassWind);
+      // Every third blade, all six of its fields (x, y, z, scale, yaw, isReed).
+      const grass = fb.gpuGrass;
+      if (grass) for (let b = 0; b < fb.gpuGrassCount; b += 3) for (let k = b * 6; k < b * 6 + 6; k++) mixVal(grass[k]);
+      mixVal(fb.gpuGrassCount); mixVal(fb.gpuGrassWind);
       mixVal(fb.gpuStatic?.version); mixVal(fb.gpuStatic?.records.length); mixVal(fb.gpuSpot);
+      // Static terrain is uploaded once per version, so its records are hashed once per version too.
+      const stat = fb.gpuStatic;
+      if (stat && staticHashed.get(fb) !== stat.version) {
+        staticHashed.set(fb, stat.version);
+        for (const rec of stat.records) mixVal(rec);
+      }
     }
   }
   draws[name] = (draws[name] ?? 0) + 1;
@@ -257,8 +267,14 @@ const makeLf = () => {
     if (cave.sim.state === "play") {
       const step = cave.sim.step.bind(cave.sim);
       let n = 0;
+      let chest = false;
       cave.sim.step = () => {
         step();
+        // The fixture picks a reward on the next tick, so draw the open chest now.
+        if (cave.sim.caveChestOpen && !chest) {
+          chest = true;
+          for (let i = 0; i < 10; i++) drawScreen("chest", cave.ren);
+        }
         if (n <= 900) cave.sim.hero.hp = cave.sim.hero.maxHp;
         // HP stays pinned for the first 900 steps, so the cavern is seen; then the fixture plays out undrawn.
         if (n > 900) return;
@@ -269,7 +285,7 @@ const makeLf = () => {
         cave.sim.hero.knockdownTimer = 30; drawScreen("cave knockdown", cave.ren); cave.sim.hero.knockdownTimer = 0;
       };
       playCaveFixture(cave.sim, false);
-      for (let i = 0; i < 40; i++) { step(); if (i % 4 === 0) drawScreen("chest", cave.ren); }
+      for (let i = 0; i < 40; i++) { step(); if (i % 4 === 0) drawScreen("after cave", cave.ren); }
     }
   }
 

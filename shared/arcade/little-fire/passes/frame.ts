@@ -1,7 +1,9 @@
 /**
  * What a Little Fire render pass gets each frame. The renderer fills one
  * `FrameCtx` after its setup phase (camera, sky, fog) and hands it to each
- * pass in turn; a pass draws into `fb` and never changes sim state.
+ * pass in turn; a pass draws into `fb` and never changes sim state. The one
+ * exception is `sim.deaths`: the render side owns that queue, so `drawFoes`
+ * and `drawCave` shatter each foe that died and then empty it.
  *
  * Passes live in `passes/`, one file per thing drawn (see `penguins.ts`).
  * When a pass needs renderer state that isn't here (a mesh cache, a pool),

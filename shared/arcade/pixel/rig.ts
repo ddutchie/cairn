@@ -117,7 +117,8 @@ export function buildRig(
     }
     parts.push({ name: spec.name, mesh, pivot, parent: spec.parent });
   }
-  const slot: Record<string, number> = {};
+  // No prototype, so a part named like an Object.prototype key still gets its own slot.
+  const slot: Record<string, number> = Object.create(null);
   specs.forEach((spec, i) => { slot[spec.name] = i; });
   return { parts, slot, cz: whole.cz, rad: whole.rad * 1.2 };
 }

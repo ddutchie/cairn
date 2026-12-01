@@ -109,6 +109,8 @@ export class CaveMode {
 
   breakCavePot(pot: { x: number; y: number; healing: number; broken: boolean }): void {
     pot.broken = true;
+    // The pot no longer blocks its tile, so every route is rebuilt round the opening.
+    this.resetRoutes();
     this.ctx.soundAt("world-pot-break", pot);
     this.ctx.burst(pot.x, pot.y, 5, "#c98d64", 11);
     if (pot.healing > 0 && this.ctx.hero.hp < this.ctx.hero.maxHp) {
@@ -210,6 +212,7 @@ export class CaveMode {
     if (!this.canEnterCave) return false;
     this.restoreSurface = this.ctx.suspendSurface(this.caveSeed ^ 0xcafe);
     this.caveAttempted = true;
+    this.resetRoutes();
     const quadrant = (this.ctx.caveEntrance!.x > 0 ? 2 : 0) + (this.ctx.caveEntrance!.y > 0 ? 1 : 0);
     this.lastGateSound = -1;
     this.chestSoundPlayed = false;
@@ -291,10 +294,12 @@ export class CaveMode {
     }
     const plan = planCaveEncounter(region.kind, cave.index, this.ctx.rand);
     // Candidate tiles inside the chamber, clear of the south entrance and props.
-    const candidates = [...cave.world.floor.values()].filter(cell =>
-      Math.abs(cell.x + 6 - region.x) < region.width - 18 && Math.abs(cell.y + 6 - origin) < region.depth - 18 &&
-      cell.y + 6 > origin - region.depth + 54 && !cave.blocked.has(caveTileKey(cell.x, cell.y)) &&
-      this.ctx.canWalkTo(cell.x + 6, cell.y + 6));
+    const candidates: { x: number; y: number; z: number; base: number }[] = [];
+    for (const cell of cave.world.floor.values()) {
+      if (Math.abs(cell.x + 6 - region.x) < region.width - 18 && Math.abs(cell.y + 6 - origin) < region.depth - 18 &&
+        cell.y + 6 > origin - region.depth + 54 && !cave.blocked.has(caveTileKey(cell.x, cell.y)) &&
+        this.ctx.canWalkTo(cell.x + 6, cell.y + 6)) candidates.push(cell);
+    }
     const take = (low: number, high: number, northOnly = false) => {
       const pool = candidates.filter(cell => cell.z - cell.base >= low && cell.z - cell.base <= high && (!northOnly || cell.y > origin));
       if (!pool.length) return null;
@@ -462,6 +467,12 @@ export class CaveMode {
     return this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z) ?? { x: tx, y: ty };
   }
 
+  /** Forget every route field, so the next request builds a fresh one (a new cavern, an opened tile). */
+  private resetRoutes(): void {
+    this.heroFlowStamp = this.foeFlowStamp = this.climbFlowStamp = "";
+    this.foeFlowTick = this.climbFlowTick = -Infinity;
+  }
+
   /** Foes route toward the hero over treads; rebuilt as the hero changes tile. */
   caveFoeWaypoint(x: number, y: number, climber = false, z?: number): { x: number; y: number } | null {
     const { floor, decks } = this.cave!.world;
@@ -496,8 +507,12 @@ export class CaveMode {
     stepCaveTraps(cave.traps, this.ctx.animT, {
       hero: { id: -1, x: hero.x, y: hero.y, z: hero.z },
       foes,
-      strike: (walker, trap, kx, ky) => this.trapStrike(walker as TrapWalker & { foe?: Enemy }, trap, kx, ky),
+      // A fatal strike ends the expedition mid-dispatch; nothing after it may touch the restored surface.
+      strike: (walker, trap, kx, ky) => {
+        if (this.cave) this.trapStrike(walker as TrapWalker & { foe?: Enemy }, trap, kx, ky);
+      },
       collapse: trap => {
+        if (!this.cave) return;
         // The flags drop: the floor itself lowers, so walking, routing and the baked chunks all follow.
         trap.lane.forEach((cell, i) => {
           const key = caveTileKey(cell.x, cell.y);
@@ -510,6 +525,7 @@ export class CaveMode {
         if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
       },
       cue: (event, at) => {
+        if (!this.cave) return;
         this.ctx.soundAt(event, at);
         if (event === "trap-crash") {
           this.ctx.burst(at.x, at.y, at.z + 6, "#8a7a6a", 16);
@@ -638,7 +654,7 @@ export class CaveMode {
   /** Face a blow, stamp the floor level it travels on, and cut a charge short at the first rock. */
   beginCaveAttack(e: Enemy, attack: CaveBossAttack): void {
     e.yaw = Math.atan2(attack.dx, attack.dy);
-    attack.z = this.ctx.surfaceZ(e.x, e.y);
+    attack.z = this.ctx.surfaceZ(e.x, e.y, e.z);
     if (attack.shape === "line") {
       for (let step = 6; step <= attack.reach; step += 6) {
         if (!this.ctx.canWalkTo(e.x + attack.dx * step, e.y + attack.dy * step)) {

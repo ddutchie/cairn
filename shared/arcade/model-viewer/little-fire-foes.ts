@@ -2,11 +2,12 @@
  * Animated previews of every foe kind, built from its definition in `FOES` and
  * posed by the game's own foe pass: idle, walk, wind-up, then death.
  */
-import { FOES } from "../little-fire/foes";
+import { FOES, STALKER_CROUCH, type StalkerBrain, type TitanBrain } from "../little-fire/foes";
 import { CharacterRigs, type FoeRig } from "../little-fire/character-rigs";
 import type { FoeKind } from "../little-fire/models";
 import { foePose, foeSquash } from "../little-fire/passes/foes";
 import { DEATH_STYLE } from "../little-fire/passes/shared";
+import { TITAN_SLAM_WINDUP } from "../little-fire/night-waves";
 import type { Enemy } from "../little-fire/sim";
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
 import { Debris, drawRig } from "../pixel/rig";
@@ -33,6 +34,10 @@ export function foePreview(rigs: CharacterRigs, kind: FoeKind, cave: boolean): N
       windupMax: winding ? windupMax : 0,
       aim: winding ? { x: 0, y: 60 } : undefined,
     } as unknown as Enemy;
+    // Foes with their own tell read it from the brain: the stalker's crouch, the titan's slam.
+    const left = winding ? (IDLE + WALK + WINDUP - tick) / WINDUP : 0;
+    if (kind === "stalker") (foe.brain as StalkerBrain).crouch = winding ? Math.max(1, Math.round(STALKER_CROUCH * left)) : 0;
+    if (kind === "titan") (foe.brain as TitanBrain).slamWindup = winding ? Math.max(1, Math.round(TITAN_SLAM_WINDUP * left)) : 0;
     const frame = { sim: { calm: false, animT: elapsed } };
     const stride = def.strideRate?.(foe.brain as never) ?? 0.2;
     const { pose, pitch } = foePose(frame, foe, rig, elapsed * stride, walking ? 1 : 0, 0);

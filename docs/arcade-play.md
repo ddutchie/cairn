@@ -123,7 +123,7 @@ The bench and stress runs report averages; occasional dropped frames need every 
 npm run arcade:transition
 ```
 
-It runs with the JIT by default; `node --jitless /tmp/arcade-transition.mjs` afterwards gives phone-like proportions. `SLOW_PHASE="cave run"` lists every over-budget frame of one phase. It can't see GPU-side stalls (shader compiles, driver uploads); use the in-browser profiler for those.
+It runs with the JIT by default; `npm run arcade:transition:jitless` gives phone-like proportions. Each run bundles into its own temp directory (`scripts/arcade-play/run-ts.mjs`), so parallel runs don't clash. `SLOW_PHASE="cave run"` lists every over-budget frame of one phase. It can't see GPU-side stalls (shader compiles, driver uploads); use the in-browser profiler for those.
 
 In the browser, the toolbar's Profiler checkbox attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation — arming it on the menu carries it into the picked game): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes. `?fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz). The full ledger of what has been tried lives in `docs/arcade-performance.md`.
 

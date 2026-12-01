@@ -402,9 +402,9 @@ function start(boot: ArcadeBootPayload): void {
     if (steps === 3) acc = 0;
 
     if (sim.events.length) {
-      const isShot = !!sim.acousticDebug && sim.events.some(reflectedWeapon);
+      const isShot = sim.events.some(reflectedWeapon);
       const reflection = isShot ? sim.weaponReflection : undefined;
-      if (isShot && arcadeFx().debug3d === "acoustics") {
+      if (isShot && sim.acousticDebug && arcadeFx().debug3d === "acoustics") {
         post({ type: "acoustics", ...sim.acousticDebug, reflection: reflection ?? null });
       }
       post({ type: "events", list: sim.events.slice(), reflection: arcadeFx().acoustics ? reflection : undefined });
