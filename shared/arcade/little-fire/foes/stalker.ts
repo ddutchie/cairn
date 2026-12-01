@@ -30,7 +30,10 @@ const POUNCE_NEAR = 42, POUNCE_FAR = 95;
 export const stalker = defineFoe<StalkerBrain>({
   kind: "stalker",
   tuning: { hp: [36, 5], speed: 1.1, damage: 10, windup: 14, reach: 24, mass: 1, score: 70, deathCue: "foe-death-stalker" },
-  look: { rigScale: 1.45, hitSquash: 0.22, deathStyle: { spread: 1.2, up: 1.3, life: 0.9 } },
+  look: {
+    rigScale: 1.45, hitSquash: 0.22, deathStyle: { spread: 1.2, up: 1.3, life: 0.9 },
+    decal: { r: 9, color: [26, 16, 32] },
+  },
   // Four-legged wolf: legs by quarter, muzzle and ears the head, the tail behind.
   rig: {
     parts: QUAD_PARTS,

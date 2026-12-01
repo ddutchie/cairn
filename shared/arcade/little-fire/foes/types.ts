@@ -46,6 +46,12 @@ export interface FoeLook {
   hitSquash: number;
   /** How its rig breaks apart on death. */
   deathStyle: ShatterStyle;
+  /** The light its death throws: height above it, colour, strength, size and reach. */
+  deathFlash?: { dz: number; rgb: readonly [number, number, number]; power: number; size: number; radius: number };
+  /** The dark mark it leaves on the ground, if any. */
+  decal?: { r: number; color: [number, number, number] };
+  /** Health bar height above the foe and width (defaults 24 and 16). */
+  bar?: { z?: number; w?: number };
 }
 
 /** How a kind's voxel model splits into rig parts. */
@@ -61,6 +67,8 @@ export interface FoeCtx {
   readonly hero: { readonly x: number; readonly y: number };
   soundAt(event: FoeCue, at: { x: number; y: number; z?: number }): void;
   burst(x: number, y: number, z: number, color: string, count: number): void;
+  addScorch(x: number, y: number, r?: number, ttl?: number): void;
+  readonly enemies: readonly Enemy[];
 }
 
 /** Ground marks the renderer offers a tell. */
@@ -77,6 +85,24 @@ export interface FoeArchetype<B = undefined> {
   /** Rig split; kinds without one still use the branches in `character-rigs.ts`. */
   rig?: FoeRigSpec;
 
+  // ── Traits (the default applies where one is left out) ──
+  /** Whether a task's title can ride on it (default true). */
+  carriesTask?: boolean;
+  /** Its label colour, over the task's. */
+  accent?: string;
+  /** Ticks after arriving before its first act. */
+  firstAttackDelay?: number;
+  /** Share of its damage a melee blow on the fire deals (default 0.78). */
+  fireBite?: number;
+  /** Weight in the sim's sense of nearby danger (default 1). */
+  menace?: number;
+  /** Its ambient voice (default a growl). */
+  ambientCall?: FoeCue;
+  /** Chance it drops wood; "always" draws nothing from the RNG (default 0.28). */
+  woodChance?: number | "always";
+  /** Frames of hit-stop and the screen shake its death causes (default 2 and none). */
+  killImpact?: { hitstop: number; shake?: number };
+
   // ── Sim hooks, in tick order ──
   /** New per-foe state, made at spawn. */
   brain?: () => B;
@@ -90,6 +116,9 @@ export interface FoeArchetype<B = undefined> {
   speedMult?: (e: Enemy, b: B) => number;
   /** Mid-tell: ambient calls skip it and the renderer marks it. */
   telling?: (b: B) => boolean;
+
+  /** What its death throws off. Without this it scorches the ground. */
+  onDeath?: (e: Enemy, ctx: FoeCtx) => void;
 
   // ── Render hooks ──
   /** Stride animation rate, when it differs from the default. */

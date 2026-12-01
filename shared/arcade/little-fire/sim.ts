@@ -1876,11 +1876,13 @@ export class LittleFireSim {
   }
 
   /** What foe behaviours (`foes/`) may touch. */
-  private readonly foeCtx: FoeCtx = {
-    hero: ((sim: LittleFireSim) => ({ get x() { return sim.hero.x; }, get y() { return sim.hero.y; } }))(this),
-    soundAt: (event, at) => this.soundAt(event, at),
-    burst: (x, y, z, color, count) => this.spawnBurst(x, y, z, color, count),
-  };
+  private readonly foeCtx: FoeCtx = ((sim: LittleFireSim): FoeCtx => ({
+    hero: { get x() { return sim.hero.x; }, get y() { return sim.hero.y; } },
+    get enemies() { return sim.enemies; },
+    soundAt: (event, at) => sim.soundAt(event, at),
+    burst: (x, y, z, color, count) => sim.spawnBurst(x, y, z, color, count),
+    addScorch: (x, y, r, ttl) => sim.addScorch(x, y, r, ttl),
+  }))(this);
 
   private soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
     const { x, y } = source;
@@ -1978,7 +1980,7 @@ export class LittleFireSim {
     let d = 0;
     for (const e of this.enemies) {
       if (e.hp <= 0 || e.dormant || Math.hypot(e.x - this.hero.x, e.y - this.hero.y) >= 170) continue;
-      d += e.isBoss ? 3 : e.kind === "titan" ? 3 : e.kind === "brute" ? 1.5 : 1;
+      d += e.isBoss ? 3 : FOES[e.kind].menace ?? 1;
     }
     if (d > 0 && this.hero.hp < this.hero.maxHp * 0.3) d += 1.5;
     return d;
@@ -3034,38 +3036,26 @@ export class LittleFireSim {
 
     if (e.hp <= 0) {
       this.foesSlain++;
+      const def = FOES[e.kind];
       const kl = Math.hypot(kx, ky) || 1;
       if (e.nest) this.spawnBurst(e.x, e.y, e.z + 4, "#8a6a52", 18);
       else this.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
       if (this.deaths.length > 16) this.deaths.shift();
       if (!this.calm) {
-        this.hitstop = Math.max(this.hitstop, e.kind === "titan" ? 6 : e.kind === "brute" ? 4 : 2);
-        if (e.kind === "titan") this.shake = Math.max(this.shake, 4.0);
-        else if (e.kind === "brute") this.shake = Math.max(this.shake, 2.5);
+        const impact = def.killImpact;
+        this.hitstop = Math.max(this.hitstop, impact?.hitstop ?? 2);
+        if (impact?.shake) this.shake = Math.max(this.shake, impact.shake);
         const others = this.enemies.some((o) => o !== e && o.hp > 0);
         if (this.phase === "night" && this.waveBudget <= 0 && !others) this.slowmo = 40;
       }
-      // Death style per kind: molten basalt explosion, stone dust, violet burst, dark splat, or embers.
-      if (e.kind === "titan") {
-        this.spawnBurst(e.x, e.y, e.z + 10, "#ff7242", 22);
-        this.spawnBurst(e.x, e.y, e.z + 6, "#8a8178", 12);
-        this.addScorch(e.x, e.y, 30, 1400);
-      } else if (e.kind === "brute") this.spawnBurst(e.x, e.y, e.z + 4, "#8a8178", 10);
-      else if (e.kind === "bat") this.spawnBurst(e.x, e.y, e.z + 8, "#c86dff", 10);
-      else if (e.kind === "imp") this.spawnBurst(e.x, e.y, e.z + 8, "#ff8a3d", 10);
-      else if (e.kind === "spitter") {
-        this.spawnBurst(e.x, e.y, e.z + 6, "#ff9a3d", 12);
-        this.addScorch(e.x, e.y, 16, 900);
-      } else if (e.kind === "crawler") this.spawnBurst(e.x, e.y, e.z + 4, "#cfc9b4", 12);
-      else if (e.kind === "shaman") {
-        this.spawnBurst(e.x, e.y, e.z + 14, "#c9a6ff", 14);
-        for (const o of this.enemies) if (o.warded) o.warded = Math.min(o.warded, 20);
-      } else this.addScorch(e.x, e.y, 14, 900);
+      // Each kind falls its own way (embers, stone dust, a violet burst); the default is a scorch.
+      if (def.onDeath) def.onDeath(e, this.foeCtx);
+      else this.addScorch(e.x, e.y, 14, 900);
       if (this.heroClass === "magic") this.addScorch(e.x, e.y, 24);
       if (this.heroClass === "melee" && this.hero.hp < this.hero.maxHp) {
         this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 4);
       }
-      const pts = FOES[e.kind].tuning.score;
+      const pts = def.tuning.score;
       this.addScore(pts);
       this.events.push("foe-fell");
       this.soundAt(foeDeathCue(e), e);
@@ -3107,7 +3097,7 @@ export class LittleFireSim {
             ttl: WOOD_DROP_TTL,
           });
         }
-      } else if (e.kind === "brute" || this.rand() < (e.kind === "bat" ? 0.22 : 0.28)) {
+      } else if (def.woodChance === "always" || this.rand() < (def.woodChance ?? 0.28)) {
         this.pushDrop({
           id: this.nextId++,
           x: e.x,
@@ -3213,8 +3203,8 @@ export class LittleFireSim {
       speed,
       damage,
       hitFlash: 0,
-      taskTitle: kind !== "imp" && kind !== "crawler" ? task?.title : undefined,
-      accent: kind === "bat" ? "#c86dff" : (task?.accent ?? "#ff4d6d"),
+      taskTitle: def.carriesTask === false ? undefined : task?.title,
+      accent: def.accent ?? task?.accent ?? "#ff4d6d",
       flankSign: (id & 1) === 0 ? 1 : -1,
       flying,
       altitude,
@@ -3222,7 +3212,7 @@ export class LittleFireSim {
       swoopTimer: 0,
       brain: def.brain?.(),
       // Spitters and shamans hold their first act a moment after they arrive.
-      attackCd: kind === "spitter" || kind === "shaman" ? 60 : 0,
+      attackCd: def.firstAttackDelay ?? 0,
       cave: this.cave ? true : undefined,
     };
     this.enemies.push(foe);
@@ -4940,8 +4930,7 @@ export class LittleFireSim {
     }
     if (!nearest) return;
     this.nextEnemyCall = this.animT + 105 + (this.animT + nearest.id * 17) % 83;
-    this.soundAt(nearest.flying ? "foe-ambient-bat" : nearest.kind === "titan" || nearest.kind === "brute"
-      ? "foe-ambient-heavy" : "foe-ambient-growl", nearest);
+    this.soundAt(FOES[nearest.kind].ambientCall ?? "foe-ambient-growl", nearest);
   }
 
   /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
@@ -5661,7 +5650,7 @@ export class LittleFireSim {
       if (dFire <= 22 && e.attackCd === 0 && this.fire.hurtTimer === 0) {
         e.attackCd = 54;
         this.fire.hurtTimer = 18;
-        const fireDamage = this.damageToFire(e.damage * (e.kind === "brute" ? 0.88 : 0.78));
+        const fireDamage = this.damageToFire(e.damage * (def.fireBite ?? 0.78));
         this.fire.fuel = Math.max(0, this.fire.fuel - fireDamage);
         this.events.push("hero-hurt");
         if (!this.calm) this.shake = Math.max(this.shake, 3);

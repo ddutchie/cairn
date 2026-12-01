@@ -6,7 +6,7 @@ import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
 import type { FrameCtx } from "./passes/frame";
 import { drawPenguins } from "./passes/penguins";
-import { FOES, foeTable, type FoeTellPaint } from "./foes";
+import { FOES, foeTable, type FoeLook, type FoeTellPaint } from "./foes";
 import type { CaveBossAttack } from "./cave-boss";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
 import { buildCaveBossRig } from "./cave-boss-models";
@@ -84,6 +84,7 @@ const DEATH_STYLE: Record<FoeKind, ShatterStyle> = foeTable((_t, look) => look.d
 interface LiveFoe { kind: FoeKind; cave: boolean; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }
 
 /** How far a foe flattens when struck (lighter kinds give more). */
+const DEFAULT_DEATH_FLASH: NonNullable<FoeLook["deathFlash"]> = { dz: 10, rgb: [0.55, 0.8, 1.0], power: 1.1, size: 20, radius: 105 };
 const HIT_SQUASH: Record<FoeKind, number> = foeTable((_t, look) => look.hitSquash);
 
 /** Loot pop: height above the rest bob `age` ticks after a drop appears (three shrinking hops, then 0). */
@@ -2015,24 +2016,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (!f?.xf) continue;
       const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
       this.debris.shatter(this.characterRigs.foeRig(f.kind, f.cave).kit, f.xf, f.x, f.y, f.z, f.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
-      if (!s.calm) {
-        if (d.kind === "titan") this.flashes.add(f.x, f.y, f.z + 12, 1, 0.45, 0.18, 1.8, 34, 175);
-        else if (d.kind === "imp") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.55, 0.18, 1.35, 22, 115);
-        else if (d.kind === "bat") this.flashes.add(f.x, f.y, f.z + 10, 0.85, 0.35, 1, 1.35, 22, 120);
-        else if (d.kind === "brute") this.flashes.add(f.x, f.y, f.z + 10, 1, 0.72, 0.35, 1.45, 26, 130);
-        else if (d.kind === "spitter") this.flashes.add(f.x, f.y, f.z + 8, 1, 0.6, 0.2, 1.5, 24, 125);
-        else if (d.kind === "shaman") this.flashes.add(f.x, f.y, f.z + 14, 0.78, 0.6, 1, 1.4, 26, 125);
-        else this.flashes.add(f.x, f.y, f.z + 10, 0.55, 0.8, 1.0, 1.1, 20, 105);
-      }
-      if (d.kind === "stalker" || d.kind === "brute" || d.kind === "titan" || d.kind === "crawler") {
-        this.decals.add(
-          f.x,
-          f.y,
-          d.kind === "titan" ? 16 : d.kind === "brute" ? 11 : 9,
-          420,
-          d.kind === "brute" || d.kind === "titan" ? [46, 38, 30] : [26, 16, 32],
-        );
-      }
+      const { deathFlash: flash = DEFAULT_DEATH_FLASH, decal } = FOES[d.kind].look;
+      if (!s.calm) this.flashes.add(f.x, f.y, f.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
+      if (decal) this.decals.add(f.x, f.y, decal.r, 420, decal.color);
     }
     s.deaths.length = 0;
     this.liveFoes = seen;
@@ -3521,9 +3507,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const s = this.sim;
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
-      const sp = this.toScreen2D(cam, e.x, e.y, e.z + (e.kind === "titan" ? 34 : 24));
+      const bar = FOES[e.kind].look.bar;
+      const sp = this.toScreen2D(cam, e.x, e.y, e.z + (bar?.z ?? 24));
       if (!sp) continue;
-      const w = e.kind === "titan" ? 32 : e.kind === "brute" ? 24 : 16;
+      const w = bar?.w ?? 16;
       this.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
       this.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
       if (e.isBoss) {
