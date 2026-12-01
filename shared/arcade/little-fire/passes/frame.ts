@@ -105,4 +105,6 @@ export interface FrameCtx {
   readonly band: Painter["band"];
   readonly bannerBar: Painter["bannerBar"];
   readonly drawCompass: Painter["drawCompass"];
+  readonly strokeRect: Painter["strokeRect"];
+  readonly tickerText: Painter["tickerText"];
 }

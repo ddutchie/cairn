@@ -78,6 +78,7 @@ import { PROP_RADIUS } from "./passes/shared";
 import { drawTerrainAndRiver, drawBridge, drawFences, drawHorizonMountains } from "./passes/terrain";
 import { drawEnemyHealthBars, drawNpcUnlock, drawNpcTrade, drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
 import { drawHud, drawHudHealth, drawBossBar, drawActionButton } from "./passes/hud/hud";
+import { drawMap, drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 export { dropHop } from "./passes/shared";
 export { treeWind } from "./passes/shared";
 
@@ -666,6 +667,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const r = this;
     return {
+      strokeRect: (...a) => r.strokeRect(...a),
+      tickerText: (...a) => r.tickerText(...a),
       get H() { return r.H; },
       band: (...a) => r.band(...a),
       bannerBar: (...a) => r.bannerBar(...a),
@@ -931,14 +934,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     drawColliders(this.passFrame);
 
     if (s.state === "title") {
-      this.drawTitle();
+      drawTitle(this.passFrame);
     } else if (s.state === "play") {
       drawHud(this.passFrame);
-      if (s.showMap) this.drawMap();
-      if (s.showSheet) this.drawCharacterSheet();
+      if (s.showMap) drawMap(this.passFrame);
+      if (s.showSheet) drawCharacterSheet(this.passFrame);
     } else if (s.state === "over") {
       drawHud(this.passFrame);
-      this.drawGameOver();
+      drawGameOver(this.passFrame);
     }
     prof?.end("blit");
 
@@ -1529,7 +1532,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     drawBossBar(this.passFrame, hud, top + 29, "CAVERN BOSS");
     if (s.state === "over") {
-      this.drawGameOver();
+      drawGameOver(this.passFrame);
     } else {
       this.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
       drawActionButton(this.passFrame);
@@ -2171,331 +2174,4 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return cache.glimpsed;
   }
 
-  private drawMap(): void {
-    const s = this.sim;
-    const frameRect = hudFrame(s.hud, this.W, this.H);
-    const cx = frameRect.content.cx;
-    this.rect(0, 0, this.W, this.H, INK, 0.9);
-
-    const top = frameRect.top.y + 28;
-    const R = Math.floor(Math.max(48, Math.min((frameRect.content.rx - frameRect.content.lx) / 2 - 10, (frameRect.bottom.y - top - 44) / 2)));
-    const cy = top + 12 + R;
-    const scale = R / WORLD_R;
-    const at = (wx: number, wy: number): [number, number] => [
-      Math.round(cx + wx * scale),
-      Math.round(cy - wy * scale),
-    ];
-
-    this.textC("THE FOREST MAP", cx, top, "#fff2a0");
-    this.rect(cx - R - 2, cy - R - 2, R * 2 + 4, R * 2 + 4, "#111b14");
-    this.strokeRect(cx - R - 2, cy - R - 2, R * 2 + 4, R * 2 + 4, "#3a4e3d");
-
-    // 0. Translucent biome discs showing permuted quadrant layout per workspace
-    const zoneTint: Record<string, string> = {
-      cavern: "#4d7098",
-      crags: "#a87644",
-      ruins: "#6d8a55",
-      hollow: "#2b786a",
-    };
-    for (const n of s.npcs) {
-      const [zx, zy] = at(n.fireX, n.fireY);
-      const zr = clamp(Math.round(135 * scale), 6, R - 4);
-      this.circle(zx, zy, zr, zoneTint[n.zone] ?? n.accent, 0.14);
-    }
-
-    // 1. Dirt roads connecting camp, bridges and wanderer fires
-    for (const [ax, ay, bx, by] of s.roads) {
-      const [x0, y0] = at(ax, ay), [x1, y1] = at(bx, by);
-      this.line(x0, y0, x1, y1, "#593e28");
-    }
-
-    // 2. Winding river across the map
-    for (let wx = -WORLD_R; wx < WORLD_R; wx += 25) {
-      const nextX = Math.min(WORLD_R, wx + 25);
-      const [x0, y0] = at(wx, s.riverCenterY(wx));
-      const [x1, y1] = at(nextX, s.riverCenterY(nextX));
-      this.line(x0, y0, x1, y1, "#4a8a9e");
-      this.line(x0, y0 + 1, x1, y1 + 1, "#4a8a9e");
-    }
-
-    // 3. Arched bridges & portable camp torches
-    for (const b of s.bridges) {
-      const [bx, by] = at(b.x, b.y);
-      this.rect(bx - 3, by - 4, 6, 8, "#a67140");
-    }
-    for (const tc of s.torches) {
-      const [tx, ty] = at(tc.x, tc.y);
-      this.circle(tx, ty, 2, "#ffb347");
-    }
-
-    // 4. Trees: green for standing, brown for chopped stumps regrowing
-    let standing = 0, regrowing = 0;
-    for (const tr of s.trees) {
-      if (Math.abs(tr.x) > WORLD_R || Math.abs(tr.y) > WORLD_R) continue;
-      const [tx, ty] = at(tr.x, tr.y);
-      if (tr.respawnTimer > 0) {
-        regrowing++;
-        this.px(tx, ty, "#7a5230", 1);
-      } else {
-        standing++;
-        this.px(tx, ty, tr.kind === "birch" ? "#7cc46a" : "#3d6e3a", 2);
-      }
-    }
-
-    // 5. Campfire & light radius ring
-    const [fx, fy] = at(s.fire.x, s.fire.y);
-    if (s.fire.lit) {
-      this.circle(fx, fy, Math.max(4, Math.round(s.fireLightRadius * scale)), "#ffb347", 0.5, true);
-    }
-    this.circle(fx, fy, 3, s.fire.lit ? "#ffb347" : "#8b98bc");
-
-    // 6. Four Wanderer NPC Fires, their upgrade levels & wood stack status
-    for (const n of s.npcs) {
-      const [nx, ny] = at(n.fireX, n.fireY);
-      this.circle(nx, ny, 2.5, n.accent);
-      const tag = n.level > 0 ? `${n.name} L${n.level}` : n.name;
-      this.textC(tag, clamp(nx, cx - R + 16, cx + R - 16), ny - 8, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
-    }
-
-    // 6b. Daytime edge event beacon & Bram the Rim Peddler
-    for (const entrance of s.caveEntrances) {
-      const [x, y] = at(entrance.x, entrance.y);
-      const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
-      this.rect(x - 2, y - 2, 5, 5, open ? "#a8d7ff" : "#666981");
-      if (open) {
-        this.strokeRect(x - 4, y - 4, 9, 9, "#a8eaff");
-        this.textC("OPEN CAVE", clamp(x, cx - R + 20, cx + R - 20), y - 12, "#a8eaff");
-      }
-    }
-    if (s.edgeEvent && !s.edgeEvent.claimed) {
-      const [ex, ey] = at(s.edgeEvent.x, s.edgeEvent.y);
-      const pulse = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
-      this.rect(ex - 2 - pulse, ey - 2 - pulse, 5 + pulse * 2, 5 + pulse * 2, s.edgeEvent.accent);
-      this.textC(s.edgeEvent.dirLabel, clamp(ex, cx - R + 10, cx + R - 10), ey - 9, s.edgeEvent.accent);
-    }
-    if (s.rimNomad) {
-      const nm = s.rimNomad;
-      const [nx, ny] = at(nm.fireX, nm.fireY);
-      this.circle(nx, ny, 3, nm.accent);
-      this.px(nx, ny, "#ffe066", 2);
-      this.textC("BRAM", clamp(nx, cx - R + 14, cx + R - 14), ny - 9, nm.accent);
-    }
-
-    // 7. Night enemies (red dots; pulsing crimson/gold square for bosses)
-    for (const e of s.enemies) {
-      if (e.hp <= 0) continue;
-      const [ex, ey] = at(e.x, e.y);
-      if (e.isBoss) {
-        const bp = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
-        this.rect(ex - 2 - bp, ey - 2 - bp, 4 + bp * 2, 4 + bp * 2, "#ff5a2a");
-        this.px(ex, ey, "#fff2a0", 2);
-      } else {
-        this.px(ex, ey, "#ff4d6d", 2);
-      }
-    }
-
-    // 8. Hero marker
-    const [hx, hy] = at(s.hero.x, s.hero.y);
-    const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
-    this.circle(hx, hy, 3 + pulse, "#ffffff");
-    this.circle(hx, hy, 1.8, HERO_SPECS[s.heroClass].accent);
-
-    this.textC(`TREES: ${standing} STANDING · ${regrowing} REGROWING (3D)`, cx, cy + R + 8, "#a8e05f");
-    const statusLine = s.edgeEvent
-      ? `RIM EVENT (${s.edgeEvent.dirLabel}): ${s.edgeEvent.title}`
-      : `UPGRADES: ATK L${s.upgrades.power} · BOOTS L${s.upgrades.boots} · RESIN L${s.upgrades.hearth} · WISP L${s.upgrades.wisp}`;
-    this.textC(PixelPainter.clip(statusLine, 54), cx, cy + R + 18, s.edgeEvent ? s.edgeEvent.accent : "#c7e4ff");
-    if ((s.t >> 5) & 1) {
-      this.textC(s.inputMode === "pointer" ? "PRESS M OR CLICK TO CLOSE" : "TAP TO CLOSE MAP", cx, cy + R + 30, "#ffffff");
-    }
-  }
-
-  /** Character sheet modal (`C` or `HERO` button): live hero stats, NPC craft stack bars, and rim boons. */
-  private drawCharacterSheet(): void {
-    const s = this.sim;
-    const frameRect = hudFrame(s.hud, this.W, this.H);
-    const spec = HERO_SPECS[s.heroClass];
-    const layout = s.sheetLayout();
-    const { x: mx, y: my, w: mw, h: mh } = layout.panel;
-
-    this.rect(0, 0, this.W, this.H, INK, 0.72);
-    this.bevelPanel(layout.panel, { bg: "#11192c", border: spec.accent, accentBar: spec.accent });
-    this.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: spec.accent });
-    this.pill(layout.equipment, "EQUIPMENT", { active: s.sheetTab === "equipment", border: spec.accent });
-    this.pill(layout.close, "CLOSE", { border: "#657495" });
-    if (s.sheetTab === "equipment") {
-      this.drawEquipment(layout);
-      return;
-    }
-
-    this.textC(`${spec.name} · LEVEL ${s.heroLevel}`, frameRect.content.cx, my + 33, spec.accent);
-    this.textC(`DAY ${s.day} · HP ${Math.ceil(s.hero.hp)}/${s.hero.maxHp} · PACK ${s.hero.wood}/${s.hero.maxWood}`, frameRect.content.cx, my + 43, "#c7e4ff");
-
-    const atkDmg = s.heroAttackDamage;
-    const chopDmg = s.heroChopDamage;
-    const spdPct = Math.round(s.heroSpeedMult * 100);
-    this.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, frameRect.content.cx, my + 53, "#fff2a0");
-    this.line(mx + 6, my + 62, mx + mw - 6, my + 62, "#273356");
-
-    this.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 67, "#8b98bc");
-    let y = my + 78;
-    const barW = Math.min(62, Math.max(34, mw - 126));
-    const barX = mx + mw - barW - 32;
-    for (const n of s.npcs) {
-      const pct = n.level > 0 ? Math.round((n.stackFuel / Math.max(1, n.stackMax)) * 100) : 0;
-      const barCol = pct > 50 ? "#8dff9a" : pct > 25 ? "#ffb347" : "#ff4d6d";
-      this.text(`${n.name} L${n.level}/${n.maxLevel}`, mx + 8, y, n.accent);
-      this.rect(barX - 1, y, barW + 2, 5, INK);
-      if (n.level > 0) {
-        this.rect(barX, y + 1, Math.round((barW * clamp(n.stackFuel, 0, n.stackMax)) / Math.max(1, n.stackMax)), 3, barCol);
-        this.text(`${pct}%`, barX + barW + 5, y, barCol);
-      } else {
-        this.text("IDLE", barX + barW + 5, y, "#646e84");
-      }
-      this.text(n.upgradeLabel.split(" (")[0], mx + 8, y + 8, "#8b98bc", 1, null);
-      y += 17;
-    }
-
-    this.line(mx + 6, y + 2, mx + mw - 6, y + 2, "#273356");
-    this.text("RIM BOONS", mx + 8, y + 7, "#8b98bc");
-    this.textC(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`, frameRect.content.cx, y + 17, "#a8f4e8");
-    const evLine = s.edgeEvent
-      ? `ACTIVE EVENT: ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`
-      : `DAYTIME RIM EVENTS CLAIMED: ${s.edgeEventsClaimed}`;
-    this.textC(PixelPainter.clip(evLine, Math.floor((mw - 12) / 4)), frameRect.content.cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
-    if (s.hearthWard > 0) {
-      this.textC(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DAMAGE`, frameRect.content.cx, my + mh - 15, "#ffd58c");
-    }
-    if (s.rimNomad && my + mh - (y + 39) >= 16) {
-      const pedLine = `PEDDLER (${s.rimNomad.dirLabel}): ${s.rimNomad.tradedToday ? "TRADED TODAY" : `${s.rimNomad.offerLabel} ${s.rimNomad.offerCost}W`}`;
-      this.textC(PixelPainter.clip(pedLine, Math.floor((mw - 12) / 4)), frameRect.content.cx, y + 37, s.rimNomad.accent);
-    }
-  }
-
-  private drawEquipment(layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
-    const s = this.sim;
-    const spec = HERO_SPECS[s.heroClass];
-    const { x, y, w, h } = layout.panel;
-    for (const entry of layout.items) {
-      const id = entry.id;
-      const weapon = id === "standard" || id === "forge";
-      const item = weapon ? WEAPONS[s.heroClass][id] : ARMOR[id];
-      const equipped = id === s.weapon || id === s.armor;
-      const selected = id === s.selectedItem;
-      this.bevelPanel(entry, { bg: selected ? "#2b354c" : "#182136", border: selected ? spec.accent : "#36445e", shadow: false });
-      this.text(item.name.toUpperCase(), x + 14, entry.y + 4, equipped ? "#fff2a0" : "#ecf2ff");
-      const tag = equipped ? "EQUIPPED" : weapon ? "WEAPON" : "ARMOR";
-      this.text(tag, x + w - 14 - textWidth(tag), entry.y + 4, equipped ? "#fff2a0" : "#a7b6d8");
-      this.text(PixelPainter.clip(item.effect.toUpperCase(), Math.max(1, Math.floor((w - 28) / ADVANCE))), x + 14, entry.y + 12, "#c7d4e6");
-    }
-
-    const id = s.selectedItem;
-    const isCurrent = id === s.weapon || id === s.armor;
-    const comparison = id === "standard" || id === "forge"
-      ? `ATK ${s.heroAttackDamage} > ${s.attackDamageFor(id)}`
-      : `SPD ${Math.round(s.heroSpeedMult * 100)}% > ${Math.round(s.speedFor(id) * 100)}% · GUARD ${Math.round(ARMOR[s.armor].guard * 100)}% > ${Math.round(ARMOR[id].guard * 100)}%`;
-    this.textC(comparison, x + w / 2, y + h - 44, "#fff0d3");
-    if (isCurrent) this.pill(layout.equip, "EQUIPPED", { border: "#657495" });
-    else this.bevelButton(layout.equip, "EQUIP", { bg: "#384660", accent: spec.accent, fg: "#fff2a0", depth: 2 });
-
-    if (s.inputMode === "pointer") {
-      this.textC("TAB TO SWITCH · ARROWS TO SELECT", x + w / 2, y + h - 8, "#a7b6d8");
-    }
-    if (s.caveReward) {
-      this.textC(s.caveReward.name.toUpperCase(), x + w / 2, y + 153, "#ffd58c");
-      this.textC(s.caveReward.effect.toUpperCase(), x + w / 2, y + 162, "#c7d4e6");
-    } else if (s.nightsSurvived === 0) {
-      this.textC("ARMOR UNLOCKS AFTER NIGHT 1", x + w / 2, y + 158, "#a7b6d8");
-    } else if (!s.hasForgedWeapon) {
-      this.textC("FORGE AT TORIN OR FELL A TITAN", x + w / 2, y + 158, "#a7b6d8");
-    }
-  }
-
-  private drawTitle(): void {
-    const s = this.sim;
-    const frameRect = hudFrame(s.hud, this.W, this.H);
-    const cx = frameRect.content.cx;
-    const top = Math.max(frameRect.top.y + 10, 14);
-
-    this.band(top - 4, 42, 0.68);
-    this.textC("A LITTLE FIRE", cx, top + 2, "#ffb347", 2);
-    this.textC("CHOP BY DAY · DEFEND THE FLAME BY NIGHT", cx, top + 20, "#fff2a0");
-    this.textC("KEEP CAMP STACKS LIT · SEEK RIM EVENTS BY DAY", cx, top + 29, "#a8e05f");
-
-    const cards = s.classCardRects();
-    // Dim only the bottom dock so the world action above stays visible.
-    this.rect(0, cards[0].y - 8, this.W, this.H - (cards[0].y - 8), INK, 0.55);
-    for (const c of cards) {
-      const spec = HERO_SPECS[c.id];
-      const sel = s.heroClass === c.id;
-      this.bevelPanel(c, {
-        bg: sel ? "#1b2838" : "#111829",
-        border: sel ? spec.accent : "#3a465e",
-        accentBar: sel ? spec.accent : undefined,
-      });
-
-      this.textC(spec.id.toUpperCase(), c.x + c.w / 2, c.y + 6, sel ? spec.accent : "#c7d4e6");
-      this.textC(spec.name, c.x + c.w / 2, c.y + 16, "#ffffff");
-
-      const ix = c.x + c.w / 2, iy = c.y + 36;
-      this.circle(ix, iy, 10, spec.cloak, 0.7);
-      if (c.id === "range") {
-        this.line(ix - 3, iy - 6, ix + 3, iy, spec.accent);
-        this.line(ix + 3, iy, ix - 3, iy + 6, spec.accent);
-        this.line(ix - 5, iy, ix + 5, iy, "#fff2a0");
-      } else if (c.id === "magic") {
-        this.line(ix - 4, iy + 5, ix + 3, iy - 4, "#d9b078");
-        this.rect(ix + 1, iy - 6, 4, 4, "#2ee6c8");
-        this.px(ix - 4, iy - 3, "#2ee6c8", 2);
-        this.px(ix + 5, iy + 2, "#a8fff0", 2);
-      } else {
-        this.line(ix - 4, iy + 5, ix + 3, iy - 5, "#d9b078");
-        this.rect(ix, iy - 5, 5, 4, spec.accent);
-      }
-
-      const stat = c.id === "range" ? "LONG RANGE" : c.id === "magic" ? "AOE MAGIC" : "FAST CHOP";
-      this.textC(stat, c.x + c.w / 2, c.y + 52, spec.accent);
-      this.textC(spec.weapon, c.x + c.w / 2, c.y + 62, "#8b98bc");
-    }
-
-    const sb = s.startButtonRect();
-    const pointer = s.inputMode === "pointer";
-    this.bevelButton(sb, pointer ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE", {
-      shape: "chamfer",
-      bg: "#8c4418",
-      accent: "#ffb347",
-      fg: "#fff2a0",
-      keyBadge: pointer ? "SPC" : null,
-      pulse: ((s.t >> 4) & 1) === 1,
-      depth: 3,
-    });
-
-    if (s.best > 0) {
-      this.textC(`BEST ${s.best}`, cx, cards[0].y - 16, "#c7d4e6");
-    }
-  }
-
-  private drawGameOver(): void {
-    const s = this.sim;
-    const frameRect = hudFrame(s.hud, this.W, this.H);
-    const w = Math.min(168, frameRect.content.rx - frameRect.content.lx - 12);
-    const h = 80;
-    const x = Math.round(frameRect.content.cx - w / 2);
-    // Bottom-docked so the death spot stays visible: panel hugs the bottom HUD.
-    const y = Math.round(frameRect.bottom.y - h - 14);
-
-    this.bevelPanel({ x, y, w, h }, { bg: "#121829", border: "#ff4d6d", accentBar: "#ff4d6d", cut: 2 });
-
-    this.textC("THE FIRE FADED", frameRect.content.cx, y + 6, "#ff4d6d");
-    this.tickerText(x + 8, y + 15, w - 16, s.bannerText, "#ffb347", s.t, { center: true, calm: s.calm, loop: true });
-    this.textC(`NIGHTS: ${s.nightsSurvived} · TREES: ${s.treesChopped} · TRADES: ${s.tradesMade}`, frameRect.content.cx, y + 24, "#c7e4ff");
-    this.textC(`FOES: ${s.foesSlain} · TASKS: ${s.cleared.length} · RIM: ${s.edgeEventsClaimed}`, frameRect.content.cx, y + 33, "#8dff9a");
-    this.textC(`SCORE ${s.score} · BEST ${s.best}`, frameRect.content.cx, y + 42, "#fff2a0");
-
-    this.bevelButton(
-      s.retryButtonRect(),
-      s.inputMode === "pointer" ? "RETRY" : "TAP TO RETRY",
-      { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
-    );
-  }
 }
