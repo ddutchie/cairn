@@ -19,7 +19,7 @@ import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { LightFlashPool } from "../pixel/flashes";
 import { lerpHex } from "../pixel/kinds";
 import { PostFx, type PostGrade } from "../pixel/post";
-import { buildRig, creaturePose, Debris, drawRig, hoverPose, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, type CreatureSlots, type PartSpec, type RigKit } from "../pixel/rig";
+import { buildRig, creaturePose, Debris, drawRig, hoverPose, HUMANOID_PARTS, HUMANOID_SLOTS, humanoidPose, type CreatureSlots, type PartSpec, type RigKit, posePart } from "../pixel/rig";
 import { FxTicker } from "../pixel/scene3d";
 import { VoxelParticles, drawVoxelFlame, drawVoxelPlume } from "../pixel/voxels";
 import { GroundFog } from "../pixel/wake";
@@ -1477,8 +1477,8 @@ export class IslandStage3D {
           ? creaturePose(rig.kit.parts.length, WF_CREATURE_SLOTS, this.sim.calm ? 0 : t * 0.16, fight ? 0.8 : 0.2, attack, flinch)
           : humanoidPose(rig.kit.parts.length, HUMANOID_SLOTS, this.sim.calm ? 0 : t * 0.12, fight ? 0.5 : 0, attack, flinch);
       if (kind === "hermit" && !this.sim.calm) {
-        pose.parts[5].pitch = -0.18 + Math.sin(t * 0.06) * 0.12;
-        pose.parts[3].yaw = Math.sin(t * 0.04) * 0.18;
+        posePart(rig.kit, pose, "armR")!.pitch = -0.18 + Math.sin(t * 0.06) * 0.12;
+        posePart(rig.kit, pose, "head")!.yaw = Math.sin(t * 0.04) * 0.18;
       }
       const xf = drawRig(fb, cam, rig.kit, pose, ax, ay, gz - 0.5, kind === "wreck" ? yaw + 0.6 : yaw, flash ? 2.2 : 1);
       topZ = rig.kit.cz * 2 + pose.lift;
@@ -1546,8 +1546,8 @@ export class IslandStage3D {
     const atk = e.swing > 0 ? Math.min(1, Math.max(0, 1 - e.swing / 14)) : -1;
     const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, this.sim.calm ? 0 : t * 0.45, !this.sim.calm && walking ? 1 : 0, atk, e.hurt > 0 ? Math.min(1, e.hurt / 14) : 0);
     if (glass) {
-      pose.parts[5].pitch = 0;
-      pose.parts[3].yaw = Math.sin(t * 0.03) * 0.14;
+      posePart(kit, pose, "armR")!.pitch = 0;
+      posePart(kit, pose, "head")!.yaw = Math.sin(t * 0.03) * 0.14;
     }
     drawRig(fb, cam, kit, pose, x, y, gz - 0.5, yaw, flash ? 2.2 : 1);
   }

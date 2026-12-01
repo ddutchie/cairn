@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { CAVE_TILE, caveCellKey } from "./cave";
 import { CaveFlow } from "./cave-nav";
 import { CharacterRigs, FOE_RIG_SCALE } from "./character-rigs";
+import type { FoeCtx } from "./foes";
+import { castWard } from "./foes/shaman";
 import type { FoeKind } from "./models";
 import { LittleFireSim, SPIT_WINDUP, type Enemy } from "./sim";
 
@@ -70,7 +72,7 @@ describe("A Little Fire foes", () => {
       return before - e.hp;
     };
     expect(hit(brute)).toBe(20);
-    (sim as unknown as { castWard(e: Enemy): void }).castWard(shaman);
+    castWard(shaman, (sim as unknown as { foeSystem: { foeCtx: FoeCtx } }).foeSystem.foeCtx);
     expect(brute.warded).toBeGreaterThan(0);
     expect(hit(brute)).toBe(10);
   });

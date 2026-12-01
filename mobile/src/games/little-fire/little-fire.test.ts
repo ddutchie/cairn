@@ -8,6 +8,7 @@ import { dropHop, fireLightAtten, LittleFireRenderer, pickWeather, rigSun, sunVi
 import { Autopilot, playNight } from "@cairn/shared/arcade/little-fire/autopilot";
 import { buildFirePitMesh, type HeroClass } from "@cairn/shared/arcade/little-fire/models";
 import { bridgeBounds, CYCLE_FRAMES, FIRE_START, LittleFireSim, TORCH_COST, TREE_RESPAWN_FRAMES, type BridgeSpec } from "@cairn/shared/arcade/little-fire/sim";
+import { titanBrain, type BatBrain, type StalkerBrain } from "@cairn/shared/arcade/little-fire/foes/index";
 
 function makeNoopBackend() {
   let snapshots = 0;
@@ -234,7 +235,8 @@ describe("LittleFireSim", () => {
     sim.hero.y = 0;
     sim.hero.attackCd = 30;
     const boss = sim.spawnBoss();
-    Object.assign(boss, { x: 0, y: 0, slamWindup: 1, slamRadius: 76 });
+    Object.assign(boss, { x: 0, y: 0 });
+    Object.assign(titanBrain(boss)!, { slamWindup: 1, slamRadius: 76 });
     sim.step();
     expect(sim.soundCues.map(cue => cue.event)).toContain("foe-titan-slam");
     expect(sim.events).not.toContain("hurt");
@@ -1163,19 +1165,19 @@ describe("little-fire weather pick (slice 15)", () => {
     const boss = sim.spawnBoss();
     boss.x = sim.hero.x;
     boss.y = sim.hero.y + 32;
-    boss.slamCd = 0;
+    titanBrain(boss)!.slamCd = 0;
 
     // Next step starts the 44-tick windup telegraph without dealing damage yet
     sim.step();
-    expect(boss.slamWindup).toBe(44);
+    expect(titanBrain(boss)!.slamWindup).toBe(44);
     expect(sim.hero.knockdownTimer).toBe(0);
     const hpBeforeSlam = sim.hero.hp;
     expect(ren.draw()).toBe(1);
 
     // Finish windup -> Ground Slam fires shockwave, hurts hero, and puts them on their back for 45 ticks
     for (let i = 0; i < 44; i++) sim.step();
-    expect(boss.slamWindup).toBe(0);
-    expect(boss.slamRecover).toBe(28);
+    expect(titanBrain(boss)!.slamWindup).toBe(0);
+    expect(titanBrain(boss)!.slamRecover).toBe(28);
     expect(sim.shockwaves).toHaveLength(1);
     expect(sim.hero.hp).toBeLessThan(hpBeforeSlam);
     expect(sim.hero.knockdownTimer).toBe(45);
@@ -1192,9 +1194,9 @@ describe("little-fire weather pick (slice 15)", () => {
     const boss2 = sim.spawnBoss();
     boss2.x = sim.hero.x;
     boss2.y = sim.hero.y + 35;
-    boss2.slamCd = 0;
+    titanBrain(boss2)!.slamCd = 0;
     sim.step();
-    expect(boss2.slamWindup).toBe(44);
+    expect(titanBrain(boss2)!.slamWindup).toBe(44);
     sim.hero.y -= 90;
     const hpDodged = sim.hero.hp;
     for (let i = 0; i < 44; i++) sim.step();
@@ -1287,7 +1289,7 @@ describe("little-fire weather pick (slice 15)", () => {
         sim.fire.fuel = sim.fire.maxFuel;
         sim.hero.hp = sim.hero.maxHp;
         sim.step();
-        if ((boss.slamWindup ?? 0) > 0) slamStarted = true;
+        if (titanBrain(boss)!.slamWindup > 0) slamStarted = true;
         if (sim.shockwaves.length > 0) slamFired = true;
       }
 
@@ -1311,7 +1313,7 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(hp0 - boss.hp).toBe(10);
 
     // During slam windup: super-armor reduces damage to 55% and knockback is ignored
-    boss.slamWindup = 44;
+    titanBrain(boss)!.slamWindup = 44;
     const bx = boss.x, by = boss.y, hpBeforeWindup = boss.hp;
     internal.damageEnemy(boss, 20, 1, 0, true, false);
     expect(hpBeforeWindup - boss.hp).toBe(11);
@@ -1319,18 +1321,18 @@ describe("little-fire weather pick (slice 15)", () => {
     expect(boss.y).toBe(by);
 
     // Poking from afar triggers Cinder Charge gap-closer
-    boss.slamWindup = 0;
-    boss.chargeCd = 0;
+    titanBrain(boss)!.slamWindup = 0;
+    titanBrain(boss)!.chargeCd = 0;
     boss.x = sim.hero.x;
     boss.y = sim.hero.y + 110;
     for (let k = 0; k < 3; k++) internal.damageEnemy(boss, 10, 0, 1, true, false);
     sim.step();
-    expect(boss.chargeTimer).toBeGreaterThan(0);
+    expect(titanBrain(boss)!.chargeTimer).toBeGreaterThan(0);
 
     // Dropping below 50% HP triggers Phase 2 Enrage
-    expect(boss.enraged).toBe(false);
+    expect(titanBrain(boss)!.enraged).toBe(false);
     internal.damageEnemy(boss, Math.ceil(boss.maxHp * 0.55), 0, 1, true, false);
-    expect(boss.enraged).toBe(true);
+    expect(titanBrain(boss)!.enraged).toBe(true);
   });
 
   it("differentiates enemy AI archetypes (Stalker hunt/lunge, Brute fire-focus, separation, and bridge crossing)", () => {
@@ -1346,20 +1348,21 @@ describe("little-fire weather pick (slice 15)", () => {
     const stalker = sim.spawnWaveEnemy("stalker");
     stalker.x = 40;
     stalker.y = 0;
-    stalker.lungeCd = 0;
+    const brain = stalker.brain as StalkerBrain;
+    brain.cooldown = 0;
     sim.step();
-    expect(stalker.lungeTell).toBe(16);
+    expect(brain.crouch).toBe(16);
     expect(sim.soundCues.map(cue => cue.event)).toContain("foe-stalker-tell");
-    expect(stalker.lungeTimer ?? 0).toBe(0);
+    expect(brain.pounce).toBe(0);
     for (let i = 0; i < 15; i++) sim.step();
-    expect(stalker.lungeTell).toBe(1);
-    expect(stalker.lungeTimer ?? 0).toBe(0);
+    expect(brain.crouch).toBe(1);
+    expect(brain.pounce).toBe(0);
     expect(stalker.x).toBe(40);
     expect(stalker.y).toBe(0);
     sim.step();
-    expect(stalker.lungeTell).toBe(0);
+    expect(brain.crouch).toBe(0);
     expect(sim.soundCues.map(cue => cue.event)).toContain("foe-stalker-pounce");
-    expect(stalker.lungeTimer).toBeGreaterThan(0);
+    expect(brain.pounce).toBeGreaterThan(0);
     expect(stalker.x).toBeGreaterThan(40); // moved east toward hero, not west toward fire
 
     // Brute ignores hero 65 units away and marches straight toward campfire
@@ -1406,8 +1409,8 @@ describe("little-fire weather pick (slice 15)", () => {
     sim.day = 2;
 
     const bat = sim.spawnWaveEnemy("bat");
-    expect(bat.flying).toBe(true);
-    expect(bat.altitude).toBeGreaterThanOrEqual(15);
+    const brain = bat.brain as BatBrain;
+    expect(brain.altitude).toBeGreaterThanOrEqual(15);
 
     // Place bat right over the river channel: flying enemies cross water freely
     const riverX = 0;
@@ -1422,14 +1425,14 @@ describe("little-fire weather pick (slice 15)", () => {
     // When close to hero, bat dives low and Melee Warden can cleave it during its swoop
     bat.x = sim.hero.x;
     bat.y = sim.hero.y + 46;
-    bat.altitude = 18;
+    brain.altitude = 18;
     bat.attackCd = 0;
-    bat.swoopPhase = "cruise";
+    brain.swoopPhase = "cruise";
     const hpBefore = bat.hp;
-    let minAlt = bat.altitude;
+    let minAlt = brain.altitude;
     for (let i = 0; i < 20 && bat.hp > 0; i++) {
       sim.step();
-      minAlt = Math.min(minAlt, bat.altitude ?? 18);
+      minAlt = Math.min(minAlt, brain.altitude);
     }
     expect(minAlt).toBeLessThanOrEqual(10);
     expect(bat.hp).toBeLessThan(hpBefore);

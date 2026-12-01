@@ -1,0 +1,133 @@
+/**
+ * What a Little Fire render pass gets each frame. The renderer fills one
+ * `FrameCtx` after its setup phase (camera, sky, fog) and hands it to each
+ * pass in turn; a pass draws into `fb` and never changes sim state. The one
+ * exception is `sim.deaths`: the render side owns that queue, so `drawFoes`
+ * and `drawCave` shatter each foe that died and then empty it.
+ *
+ * Passes live in `passes/`, one file per thing drawn (see `penguins.ts`).
+ * When a pass needs renderer state that isn't here (a mesh cache, a pool),
+ * add it to `FrameCtx` rather than passing the renderer itself.
+ */
+import type { Cam3D, Framebuffer3D } from "../../pixel/raster3d";
+import type { CharacterRigs } from "../character-rigs";
+import type { LittleFireSim, TerrainZone } from "../sim";
+import type { LittleFireRenderer } from "../render";
+import type { PixelPainter } from "../../pixel/painter";
+
+/** Private members are named by indexed access, so the types follow the renderer. */
+type Renderer = LittleFireRenderer<unknown, unknown>;
+type Painter = PixelPainter<unknown, unknown>;
+
+export interface FrameCtx {
+  readonly sim: LittleFireSim;
+  readonly fb: Framebuffer3D;
+  cam: Cam3D;
+  /** Centre of detail (the hero, or the cozy-mode focus) and the squared radius props and actors draw within. */
+  cx: number;
+  cy: number;
+  /** Height of the detail centre. */
+  cz: number;
+  propR2: number;
+  /** The hero's biome and the eased horizon colour, for fog and weather. */
+  zone: TerrainZone;
+  horizon: [number, number, number];
+  readonly rigs: CharacterRigs;
+  /** Sun reaching a point (0 in terrain shadow … 1 in full sun), for rig shading. */
+  readonly sunExposure: (x: number, y: number, z: number) => number;
+  readonly aoAt: Renderer["aoAt"];
+  liveFoes: Renderer["liveFoes"];
+  readonly debris: Renderer["debris"];
+  readonly flashes: Renderer["flashes"];
+  readonly decals: Renderer["decals"];
+  readonly debrisTick: Renderer["debrisTick"];
+  readonly heightFn: Renderer["heightFn"];
+  lastWalk: Renderer["lastWalk"];
+  heroMove: Renderer["heroMove"];
+  readonly toScreen2D: Renderer["toScreen2D"];
+  readonly px: Painter["px"];
+  readonly pitBaseZ: Renderer["pitBaseZ"];
+  readonly pitLit: Renderer["pitLit"];
+  readonly logMesh: Renderer["logMesh"];
+  readonly heightAt: Renderer["heightAt"];
+  readonly propRadius: Renderer["propRadius"];
+  readonly foregroundFade: Renderer["foregroundFade"];
+  readonly tentMesh: Renderer["tentMesh"];
+  readonly pitUnlit: Renderer["pitUnlit"];
+  readonly runStartT: Renderer["runStartT"];
+  pitPieces: Renderer["pitPieces"];
+  torchPieces: Renderer["torchPieces"];
+  readonly torchMesh: Renderer["torchMesh"];
+  readonly liveTorch: Renderer["liveTorch"];
+  readonly torchBorn: Renderer["torchBorn"];
+  readonly torchAt: Renderer["torchAt"];
+  crumbles: Renderer["crumbles"];
+  readonly wake: Renderer["wake"];
+  readonly bendOut: Renderer["bendOut"];
+  scatterWorld: Renderer["scatterWorld"];
+  scatterCache: Renderer["scatterCache"];
+  readonly ground: Renderer["ground"];
+  readonly cozyBlend: Renderer["cozyBlend"];
+  gpuGrassKey: Renderer["gpuGrassKey"];
+  readonly gpuGrassBuf: Renderer["gpuGrassBuf"];
+  gpuGrassCount: Renderer["gpuGrassCount"];
+  gpuGrassVer: Renderer["gpuGrassVer"];
+  readonly liveDrop: Renderer["liveDrop"];
+  readonly dropBorn: Renderer["dropBorn"];
+  readonly treeMesh: Renderer["treeMesh"];
+  readonly detailFocus: Renderer["detailFocus"];
+  readonly splatTick: Renderer["splatTick"];
+  readonly lastWakeSteps: Renderer["lastWakeSteps"];
+  readonly fog: Renderer["fog"];
+  readonly clearings: Renderer["clearings"];
+  readonly wxLights: Renderer["wxLights"];
+  readonly weather: Renderer["weather"];
+  readonly fireflies: Renderer["fireflies"];
+  readonly line: Painter["line"];
+  readonly circle: Painter["circle"];
+  readonly rect: Painter["rect"];
+  readonly cellLit: Renderer["cellLit"];
+  readonly sharedCellLit: Renderer["sharedCellLit"];
+  readonly wet: Renderer["wet"];
+  readonly sky: Renderer["sky"];
+  staticLandKey: Renderer["staticLandKey"];
+  staticLandVer: Renderer["staticLandVer"];
+  readonly staticLandRecs: Renderer["staticLandRecs"];
+  readonly staticLandPool: Renderer["staticLandPool"];
+  readonly staticWaterCells: Renderer["staticWaterCells"];
+  readonly bridgeMesh: Renderer["bridgeMesh"];
+  horizonMeshes: Renderer["horizonMeshes"];
+  horizonWorld: Renderer["horizonWorld"];
+  horizonPeaks: Renderer["horizonPeaks"];
+  readonly textC: Painter["textC"];
+  readonly bevelPanel: Painter["bevelPanel"];
+  readonly text: Painter["text"];
+  readonly bevelButton: Painter["bevelButton"];
+  readonly pill: Painter["pill"];
+  readonly W: Painter["W"];
+  readonly speechBubble: Painter["speechBubble"];
+  readonly H: Painter["H"];
+  readonly band: Painter["band"];
+  readonly bannerBar: Painter["bannerBar"];
+  readonly drawCompass: Painter["drawCompass"];
+  readonly strokeRect: Painter["strokeRect"];
+  readonly tickerText: Painter["tickerText"];
+  readonly clip: Painter["clip"];
+  caveMapCache: Renderer["caveMapCache"];
+  chestRevealRoom: Renderer["chestRevealRoom"];
+  chestRevealStart: Renderer["chestRevealStart"];
+  caveCamRoom: Renderer["caveCamRoom"];
+  caveCamLevel: Renderer["caveCamLevel"];
+  lastCam: Renderer["lastCam"];
+  readonly stepFlashes: Renderer["stepFlashes"];
+  readonly stepCaveBlows: Renderer["stepCaveBlows"];
+  readonly configurePost: Renderer["configurePost"];
+  readonly caveChunks: Renderer["caveChunks"];
+  readonly caveImpacts: Renderer["caveImpacts"];
+  readonly caveBossRigs: Renderer["caveBossRigs"];
+  readonly probeWeaponAcoustics: Renderer["probeWeaponAcoustics"];
+  readonly tryGpuPost: Renderer["tryGpuPost"];
+  readonly applyPost: Renderer["applyPost"];
+  readonly blitFB: Painter["blitFB"];
+  readonly prints: Renderer["prints"];
+}

@@ -1,0 +1,600 @@
+/**
+ * The shared foe loop: spawning, the per-tick walk (steering, separation,
+ * wound-up strikes, fire attacks) and taking blows. Each kind's own behaviour
+ * comes from its definition in `foes/`; this calls the hooks at fixed points.
+ *
+ * Determinism: this is the code that orders every foe hook and `rand()` draw,
+ * so it was moved verbatim. Keep each draw where it is.
+ */
+import { clamp } from "../../pixel/kinds";
+import type { LittleFireCue } from "../../pixel/sound";
+import { caveTileKey } from "../cave";
+import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
+import type { FoeKind } from "../models";
+import { CINDER_TRIAL_NIGHT } from "../night-waves";
+import type { Enemy } from "../sim";
+import { WOOD_DROP_TTL, WORLD_R } from "../tuning";
+import type { SimCtx } from "./ctx";
+
+export type FoeSystemCtx = Pick<SimCtx,
+  | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
+  | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hero" | "heroClass" | "hitstop"
+  | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
+  | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
+  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "strikeFire" | "surfaceZ"
+  | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget">;
+
+/** Each kind of foe falls with its own sound. */
+function foeDeathCue(e: { kind: FoeKind; isBoss?: boolean }): LittleFireCue["event"] {
+  return e.isBoss ? "foe-death-titan" : FOES[e.kind].tuning.deathCue;
+}
+
+/** The narrow view of the sim each foe kind's hooks get. */
+function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
+  return {
+    get hero() { return ctx.hero; },
+    get fire() { return ctx.fire; },
+    get calm() { return ctx.calm; },
+    get animT() { return ctx.animT; },
+    get inCave() { return !!ctx.cave; },
+    get t() { return ctx.t; },
+    get day() { return ctx.day; },
+    get heroClass() { return ctx.heroClass; },
+    rand: () => ctx.rand(),
+    particle: (p) => { ctx.particles.push(p); },
+    shockwave: (w) => { ctx.shockwaves.push(w); },
+    shake: (amount) => { if (!ctx.calm) ctx.shake = Math.max(ctx.shake, amount); },
+    damageToHero: (damage, classMultiplier) => ctx.damageToHero(damage, classMultiplier),
+    damageToFire: (damage) => ctx.damageToFire(damage),
+    knockHeroDown: (x, y) => sys.knockHeroDown(x, y),
+    emit: (event) => { ctx.events.push(event); },
+    endRun: (reason, focus) => ctx.endRun(reason, focus),
+    banner: (text, color) => ctx.banner(text, color),
+    unlockForgedWeapon: () => ctx.unlockForgedWeapon(),
+    dropWood: (drop) => ctx.pushDrop({ id: ctx.nextId(), ...drop, ttl: WOOD_DROP_TTL }),
+    bound: (v) => (ctx.cave ? v : clamp(v, -WORLD_R, WORLD_R)),
+    open: (x, y) => !ctx.cave || ctx.cave.world.floor.has(caveTileKey(x, y)),
+    surfaceZ: (x, y, z) => ctx.surfaceZ(x, y, z),
+    strikeHero: (damage, shake) => sys.strikeHero(damage, shake),
+    strikeFire: (damage, shake) => ctx.strikeFire(damage, shake),
+    get enemies() { return ctx.enemies; },
+    sighted: (x0, y0, x1, y1) => !ctx.cave || ctx.caveLineIsClear(x0, y0, x1, y1),
+    soundAt: (event, at) => ctx.soundAt(event, at),
+    burst: (x, y, z, color, count) => ctx.burst(x, y, z, color, count),
+    addScorch: (x, y, r, ttl) => ctx.addScorch(x, y, r, ttl),
+    pop: (pop) => { ctx.pops.push(pop); },
+  };
+}
+
+export class FoeSystem {
+  /** Next task title a spawned foe carries (cycles through the task pool). */
+  taskCursor = 0;
+
+  /** What foe behaviours (`foes/`) may touch. */
+  private readonly foeCtx: FoeCtx;
+
+  constructor(private readonly ctx: FoeSystemCtx) {
+    // Built here, not as a field initialiser: those run before `ctx` is assigned.
+    this.foeCtx = foeContext(this, ctx);
+  }
+
+  damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, fromHero = true, fromTurret = false): void {
+    let finalDmg = dmg;
+    // Bosses resist passive camp turrets (wisps/torches) so the hero must fight them directly
+    if (e.isBoss && fromTurret) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
+    const def = FOES[e.kind], brain = e.brain as never;
+    if (def.armor) finalDmg = def.armor(e, brain, finalDmg);
+    if (e.caveDazed && e.caveDazed > 0) finalDmg = Math.round(finalDmg * 1.5);
+    // A shaman's ward halves every blow until it fades.
+    if (e.warded && e.warded > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
+
+    e.hp -= finalDmg;
+    e.hitFlash = 8;
+
+    if (fromHero) {
+      e.aggroTimer = 150;
+      def.struck?.(e, brain, this.foeCtx);
+    }
+
+    // Unstoppable boss states ignore knockback; regular ground knockback respects solid blockers
+    const unstoppable = !!e.nest || !!def.unstoppable?.(e, brain);
+    if (!unstoppable) {
+      const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
+      const nx = this.ctx.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
+      const ny = this.ctx.cave ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
+      if (FOES[e.kind].flies || (!this.isEnemyBlocked(nx, ny, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, nx, ny))) {
+        e.x = nx;
+        e.y = ny;
+      } else if (!this.isEnemyBlocked(nx, e.y, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, nx, e.y)) {
+        e.x = nx;
+      } else if (!this.isEnemyBlocked(e.x, ny, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, e.x, ny)) {
+        e.y = ny;
+      }
+    }
+
+    this.ctx.events.push(!fromHero ? "fire-impact" : this.ctx.heroClass === "magic" ? "hit-magic" : this.ctx.heroClass === "melee" ? "hit-blade" : "hit-bow");
+    this.ctx.burst(e.x, e.y, e.z + 10, this.ctx.heroClass === "magic" ? "#2ee6c8" : "#ffb347", 8);
+
+    def.wounded?.(e, brain, this.foeCtx);
+
+    if (e.hp <= 0) {
+      this.ctx.foesSlain++;
+      const kl = Math.hypot(kx, ky) || 1;
+      if (e.nest) this.ctx.burst(e.x, e.y, e.z + 4, "#8a6a52", 18);
+      else this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
+      if (this.ctx.deaths.length > 16) this.ctx.deaths.shift();
+      if (!this.ctx.calm) {
+        const impact = def.killImpact;
+        this.ctx.hitstop = Math.max(this.ctx.hitstop, impact?.hitstop ?? 2);
+        if (impact?.shake) this.ctx.shake = Math.max(this.ctx.shake, impact.shake);
+        const others = this.ctx.enemies.some((o) => o !== e && o.hp > 0);
+        if (this.ctx.phase === "night" && this.ctx.waveBudget <= 0 && !others) this.ctx.slowmo = 40;
+      }
+      // Each kind falls its own way (embers, stone dust, a violet burst); the default is a scorch.
+      if (def.onDeath) def.onDeath(e, this.foeCtx);
+      else this.ctx.addScorch(e.x, e.y, 14, 900);
+      if (this.ctx.heroClass === "magic") this.ctx.addScorch(e.x, e.y, 24);
+      if (this.ctx.heroClass === "melee" && this.ctx.hero.hp < this.ctx.hero.maxHp) {
+        this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 4);
+      }
+      const pts = def.tuning.score;
+      this.ctx.addScore(pts);
+      this.ctx.events.push("foe-fell");
+      this.ctx.soundAt(foeDeathCue(e), e);
+      if (def.slain?.(e, this.foeCtx)) {
+        // Announced its own way.
+      } else if (e.taskTitle) {
+        this.ctx.cleared.push(e.taskTitle);
+        this.ctx.pops.push({
+          text: `CLEARED: ${e.taskTitle.slice(0, 14)}`,
+          color: "#8dff9a",
+          x: e.x,
+          y: e.y,
+          z: e.z + 24,
+          life: 65,
+        });
+      } else {
+        this.ctx.pops.push({
+          text: `+${pts}`,
+          color: "#fff2a0",
+          x: e.x,
+          y: e.y,
+          z: e.z + 20,
+          life: 45,
+        });
+      }
+      if (def.loot) {
+        def.loot(e, this.foeCtx);
+      } else if (def.woodChance === "always" || this.ctx.rand() < (def.woodChance ?? 0.28)) {
+        this.ctx.pushDrop({
+          id: this.ctx.nextId(),
+          x: e.x,
+          y: e.y,
+          z: this.ctx.surfaceZ(e.x, e.y) + 3,
+          vx: (this.ctx.rand() - 0.5) * 1.2,
+          vy: (this.ctx.rand() - 0.5) * 1.2,
+          bob: 0,
+          ttl: WOOD_DROP_TTL,
+        });
+      }
+    }
+  }
+
+
+  /**
+   * The night's mix: imps from the first night, then brutes (more each night),
+   * bats and stalkers from night 2, spitters from 3, shamans from 4. Crawlers
+   * live only in the caverns.
+   */
+  private rollWaveKind(): FoeKind {
+    const day = this.ctx.day;
+    if (day < 2) return "imp";
+    const weights: [FoeKind, number][] = [
+      ["brute", Math.min(0.29, 0.12 + day * 0.015)],
+      ["bat", 0.2],
+      ["spitter", day >= 3 ? 0.12 : 0],
+      ["shaman", day >= 4 ? 0.06 : 0],
+    ];
+    let roll = this.ctx.rand();
+    for (const [kind, weight] of weights) {
+      if (roll < weight) return kind;
+      roll -= weight;
+    }
+    // What's left splits between stalkers and imps, imps keeping 28%.
+    return roll < 0.72 - weights.reduce((sum, [, w]) => sum + w, 0) ? "stalker" : "imp";
+  }
+
+  spawnWaveEnemy(forcedKind?: FoeKind, angleHint?: number): Enemy {
+    const kind: FoeKind = forcedKind ?? this.rollWaveKind();
+    const def = FOES[kind], tune = def.tuning;
+    const flying = !!def.flies;
+
+    let x = 0, y = 240;
+    for (let tries = 0; tries < 12; tries++) {
+      const a = angleHint !== undefined ? angleHint + (this.ctx.rand() - 0.5) * 0.65 : this.ctx.rand() * Math.PI * 2;
+      const r = flying ? 225 + this.ctx.rand() * 65 : 210 + this.ctx.rand() * 80;
+      x = Math.cos(a) * r;
+      y = Math.sin(a) * r;
+      if (flying) break;
+      if (this.ctx.isWater(x, y)) {
+        y = this.ctx.riverCenterY(x) - this.ctx.riverSide * (this.ctx.riverHalfWidth(x) + 18);
+      }
+      if (!this.isEnemyBlocked(x, y)) break;
+    }
+
+    const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
+    const maxHp = tune.hp[0] + threat * tune.hp[1];
+    const lateSpd = Math.max(0, threat - 4) * 0.014;
+    const speed = tune.speed + lateSpd;
+    const dayDmgMult = 1 + (threat - 1) * 0.05;
+    const damage = Math.round(tune.damage * dayDmgMult);
+
+    const task = !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
+    const id = this.ctx.nextId();
+    const altitude = def.flies ?? 0;
+    const foe: Enemy = {
+      id,
+      kind,
+      x,
+      y,
+      z: this.ctx.surfaceZ(x, y) + altitude,
+      vx: 0,
+      vy: 0,
+      yaw: Math.atan2(-x, -y),
+      hp: maxHp,
+      maxHp,
+      speed,
+      damage,
+      hitFlash: 0,
+      taskTitle: def.carriesTask === false ? undefined : task?.title,
+      accent: def.accent ?? task?.accent ?? "#ff4d6d",
+      brain: def.brain?.(id),
+      // Spitters and shamans hold their first act a moment after they arrive.
+      attackCd: def.firstAttackDelay ?? 0,
+      cave: this.ctx.cave ? true : undefined,
+    };
+    this.ctx.enemies.push(foe);
+    return foe;
+  }
+
+  /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam, Cinder Charge & knockdown. */
+  spawnBoss(): Enemy {
+    let x = 0, y = 250;
+    for (let tries = 0; tries < 12; tries++) {
+      const a = this.ctx.rand() * Math.PI * 2;
+      const r = 235 + this.ctx.rand() * 45;
+      x = Math.cos(a) * r;
+      y = Math.sin(a) * r;
+      if (this.ctx.isWater(x, y)) {
+        y = this.ctx.riverCenterY(x) - this.ctx.riverSide * (this.ctx.riverHalfWidth(x) + 22);
+      }
+      if (!this.isEnemyBlocked(x, y)) break;
+    }
+    const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
+    const maxHp = 230 + threat * 39;
+    const speed = 0.82 + Math.max(0, threat - 4) * 0.018;
+    const damage = Math.round(18 * (1 + (threat - 1) * 0.05));
+    const task = !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
+    const id = this.ctx.nextId();
+    const boss: Enemy = {
+      id,
+      kind: "titan",
+      x,
+      y,
+      z: this.ctx.surfaceZ(x, y),
+      vx: 0,
+      vy: 0,
+      yaw: Math.atan2(-x, -y),
+      hp: maxHp,
+      maxHp,
+      speed,
+      damage,
+      hitFlash: 0,
+      attackCd: 0,
+      taskTitle: task?.title,
+      accent: "#ff5a2a",
+      isBoss: true,
+      brain: FOES.titan.brain!(id),
+    };
+    this.ctx.enemies.push(boss);
+    this.ctx.events.push("sting-boss");
+    if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
+    this.ctx.banner(
+      task?.title ? `BOSS: CINDER TITAN · ${task.title.slice(0, 18).toUpperCase()}` : "BOSS: CINDER TITAN APPROACHES!",
+      "#ff5a2a",
+    );
+    return boss;
+  }
+
+
+  isEnemyBlocked(x: number, y: number, climber = false, z?: number): boolean {
+    if (this.ctx.cave) return !this.ctx.canWalkTo(x, y, climber, z);
+    if (this.ctx.isWater(x, y)) return true;
+    if (Math.hypot(x - this.ctx.tent.x, y - this.ctx.tent.y) < 19) return true;
+    for (const r of this.ctx.rocks) {
+      if (r.kind === "flower") continue;
+      if (Math.abs(r.x - x) > 32 || Math.abs(r.y - y) > 32) continue;
+      const rad =
+        r.kind === "cavern-arch"
+          ? 24 * r.scale
+          : r.kind === "crag"
+            ? 14 * r.scale
+            : r.kind === "ruin"
+              ? (r.variant === 1 ? 13 : (r.variant === 4 ? 12 : 8.5) * r.scale)
+              : r.kind === "crystal"
+                ? 7.5 * r.scale
+                : 9.5 * r.scale;
+      if (Math.hypot(x - r.x, y - r.y) < rad) return true;
+    }
+    if (this.ctx.isCaveEntranceBlocked(x, y)) return true;
+    return false;
+  }
+
+  knockHeroDown(x: number, y: number): void {
+    const hero = this.ctx.hero;
+    if (hero.knockGrace > 0) return;
+    this.ctx.soundAt("body-fall", hero);
+    const distance = Math.hypot(hero.x - x, hero.y - y);
+    const dx = distance > 0.1 ? (hero.x - x) / distance : 0;
+    const dy = distance > 0.1 ? (hero.y - y) / distance : -1;
+    hero.knockdownTimer = 45;
+    hero.knockGrace = 150;
+    hero.knockVx = dx * 3.4;
+    hero.knockVy = dy * 3.4;
+    hero.yaw = Math.atan2(-dx, -dy);
+    this.ctx.moveTarget = null;
+    this.ctx.pops.push({ text: "KNOCKED DOWN!", color: "#ff7242", x: hero.x, y: hero.y, z: hero.z + 28, life: 55 });
+  }
+
+  stepEnemies(): void {
+    const inCave = !!this.ctx.cave;
+    this.ctx.stepFoeShots();
+    // A glob that ends the run, or the cavern expedition, leaves a different wave in `enemies`.
+    if (this.ctx.state !== "play" || inCave !== !!this.ctx.cave) return;
+    for (let i = this.ctx.enemies.length - 1; i >= 0; i--) {
+      const e = this.ctx.enemies[i];
+      if (e.hp <= 0) {
+        this.ctx.enemies.splice(i, 1);
+        continue;
+      }
+      if (e.hitFlash > 0) e.hitFlash--;
+      if (e.attackCd > 0) e.attackCd--;
+      if (e.aggroTimer && e.aggroTimer > 0) e.aggroTimer--;
+      if (e.warded && e.warded > 0) e.warded--;
+      const def = FOES[e.kind], brain = e.brain as never;
+      def.tick?.(brain, this.ctx.t);
+
+      const dHero = Math.hypot(this.ctx.hero.x - e.x, this.ctx.hero.y - e.y);
+      const dFire = this.ctx.cave ? Infinity : Math.hypot(this.ctx.fire.x - e.x, this.ctx.fire.y - e.y);
+
+      if (e.nest) {
+        // A burrow wakes when the hero comes into the room and keeps two imps out at most.
+        if (dHero < 200 && --e.nest.timer <= 0) {
+          e.nest.timer = 260;
+          const brood = this.ctx.enemies.filter(o => o.parentId === e.id && o.hp > 0).length;
+          if (brood < 2) {
+            const imp = this.spawnWaveEnemy("imp");
+            const a = this.ctx.rand() * Math.PI * 2;
+            const x = e.x + Math.cos(a) * 10, y = e.y + Math.sin(a) * 10;
+            Object.assign(imp, this.ctx.canWalkTo(x, y) ? { x, y } : { x: e.x, y: e.y }, { parentId: e.id, aggroTimer: 120 });
+            imp.z = this.ctx.surfaceZ(imp.x, imp.y);
+            this.ctx.burst(e.x, e.y, e.z + 6, "#c98a5a", 7);
+          }
+        }
+        continue;
+      }
+      if (e.dormant) {
+        if (--e.dormant > 0 && dHero > 84 && (e.aggroTimer ?? 0) <= 0) continue;
+        e.dormant = 0;
+        e.aggroTimer = 90;
+        this.ctx.pops.push({ text: "!", color: "#ffd58c", x: e.x, y: e.y, z: e.z + 18, life: 30 });
+      }
+
+      // A wound-up strike plants the foe until it lands.
+      if (e.windup) {
+        e.yaw = Math.atan2((e.aim?.x ?? this.ctx.hero.x) - e.x, (e.aim?.y ?? this.ctx.hero.y) - e.y);
+        if (--e.windup > 0) continue;
+        e.windup = 0;
+        if (e.aim) {
+          this.ctx.launchFoeShot(e, e.aim);
+          e.aim = undefined;
+          e.attackCd = 120;
+        } else {
+          e.attackCd = 45;
+          this.ctx.soundAt("foe-melee-strike", e);
+          if (dHero <= STRIKE_REACH[e.kind] && this.ctx.hero.hurtTimer <= 0 && this.strikeHero(e.damage)) return;
+        }
+        continue;
+      }
+      // A kind's own reaction (the stalker's crouch, then spring).
+      if (def.react?.(e, brain, this.foeCtx)) continue;
+
+      // A kind that moves its own way (the bat's swoops) does so here.
+      if (!e.caveBoss) {
+        const acted = def.act?.(e, brain, this.foeCtx, dHero, dFire);
+        if (acted === "end") return;
+        if (acted === "done") continue;
+      }
+
+      if (e.caveBoss && this.ctx.stepCaveBoss(e, dHero)) {
+        if (!this.ctx.cave) return;
+        continue;
+      }
+
+      // ── Archetype Target Selection ──
+      const chosen = def.target?.(e, brain, this.foeCtx, dHero, dFire);
+      if (chosen === "hold") continue;
+      let targetHero = chosen ?? false;
+
+      targetHero ||= !!this.ctx.cave;
+      let tx = targetHero ? this.ctx.hero.x : this.ctx.fire.x;
+      let ty = targetHero ? this.ctx.hero.y : this.ctx.fire.y;
+
+      // Kinds that fight from a distance hold a band of range: close in, back off, or plant and act.
+      const held = def.holdRange?.(e, brain, this.foeCtx, tx, ty, targetHero);
+      if (held === "plant") {
+        e.z = this.ctx.surfaceZ(e.x, e.y, e.z);
+        continue;
+      }
+      const backOff = !!held;
+      if (held) {
+        tx = held.x;
+        ty = held.y;
+      }
+      const climber = !!def.climb && !!this.ctx.cave;
+
+      const waypoint = backOff ? null : this.ctx.cave
+        ? (def.flies ? null : this.ctx.caveFoeWaypoint(e.x, e.y, climber, e.z))
+        : this.ctx.bridgeWaypoint(e.x, e.y, tx, ty, true);
+      if (waypoint) {
+        tx = waypoint.x;
+        ty = waypoint.y;
+      }
+
+      const dx = tx - e.x, dy = ty - e.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      e.yaw = Math.atan2(dx, dy);
+
+      // The kind's lunge, charge or rage.
+      let moveSpeed = def.speed ? def.speed(e, brain, e.speed) : e.speed;
+
+      const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z);
+      // Bridge mouths are transit points, so keep moving past melee range.
+      if (dist > (waypoint ? 1 : 18)) {
+        if (waypoint) moveSpeed = Math.min(moveSpeed, dist);
+        const prevX = e.x, prevY = e.y;
+        let baseAng = Math.atan2(dy, dx);
+        if (def.heading) baseAng = def.heading(e, brain, baseAng, !!waypoint, dist);
+        const ux = Math.cos(baseAng), uy = Math.sin(baseAng);
+        const nx = e.x + ux * moveSpeed;
+        const ny = e.y + uy * moveSpeed;
+        const lookDist = Math.min(dist - (waypoint ? 1 : 12), Math.max(moveSpeed * 2, 10));
+        const directBlocked =
+          blocked(nx, ny) ||
+          (lookDist > moveSpeed && blocked(e.x + ux * lookDist, e.y + uy * lookDist));
+
+        if (e.steerTimer && e.steerTimer > 0) {
+          e.steerTimer--;
+          if (!directBlocked && (waypoint || !blocked(e.x + ux * 16, e.y + uy * 16))) {
+            e.steerTimer = 0;
+          }
+        }
+
+        if (!directBlocked && !(e.steerTimer && e.steerTimer > 0) && !this.ctx.crossesBridgeRail(prevX, prevY, nx, ny)) {
+          e.x = nx;
+          e.y = ny;
+        } else {
+          // Pick a consistent skirt direction around rocks/tent so enemies never oscillate in pockets
+          if (!e.steerDir || !(e.steerTimer && e.steerTimer > 0)) {
+            const probe = 16;
+            const leftOpen = !blocked(e.x + Math.cos(baseAng + 0.85) * probe, e.y + Math.sin(baseAng + 0.85) * probe);
+            const rightOpen = !blocked(e.x + Math.cos(baseAng - 0.85) * probe, e.y + Math.sin(baseAng - 0.85) * probe);
+            if (leftOpen !== rightOpen) e.steerDir = leftOpen ? 1 : -1;
+            else e.steerDir = (e.id & 1) === 0 ? 1 : -1;
+            e.steerTimer = 26;
+          }
+          const dir = e.steerDir;
+          const angles = [0.55 * dir, 0.95 * dir, 1.35 * dir, 1.75 * dir, 2.15 * dir, -0.85 * dir, -1.55 * dir, -2.15 * dir];
+          let stepped = false;
+          for (const off of angles) {
+            const sx = e.x + Math.cos(baseAng + off) * moveSpeed;
+            const sy = e.y + Math.sin(baseAng + off) * moveSpeed;
+            if (!blocked(sx, sy) && !this.ctx.crossesBridgeRail(e.x, e.y, sx, sy)) {
+              e.x = sx;
+              e.y = sy;
+              e.yaw = Math.atan2(sx - prevX, sy - prevY);
+              stepped = true;
+              break;
+            }
+          }
+          if (!stepped) {
+            if (!blocked(nx, e.y) && !this.ctx.crossesBridgeRail(e.x, e.y, nx, e.y)) e.x = nx;
+            else if (!blocked(e.x, ny) && !this.ctx.crossesBridgeRail(e.x, e.y, e.x, ny)) e.y = ny;
+            else if (blocked(e.x, e.y)) {
+              // If knocked into a stone/tent radius, gently nudge back out toward open ground
+              for (let k = 0; k < 8; k++) {
+                const a = (k / 8) * Math.PI * 2;
+                const ex = e.x + Math.cos(a) * Math.max(2.5, moveSpeed * 2);
+                const ey = e.y + Math.sin(a) * Math.max(2.5, moveSpeed * 2);
+                if (!blocked(ex, ey) && !this.ctx.crossesBridgeRail(e.x, e.y, ex, ey)) { e.x = ex; e.y = ey; break; }
+              }
+            }
+          }
+        }
+
+        const moved = Math.hypot(e.x - prevX, e.y - prevY);
+        if (moved < moveSpeed * 0.25) {
+          e.stuckTicks = (e.stuckTicks ?? 0) + 1;
+          if (e.stuckTicks >= 16) {
+            e.steerDir = e.steerDir === 1 ? -1 : 1;
+            e.steerTimer = 34;
+            e.stuckTicks = 0;
+          }
+        } else {
+          e.stuckTicks = 0;
+        }
+      }
+      if (climber) {
+        // A climber scales a wall rather than stepping it: ease up or down the face.
+        def.climb!(e, brain, this.ctx.surfaceZ(e.x, e.y, e.z));
+      } else {
+        e.z = this.ctx.surfaceZ(e.x, e.y, e.z);
+      }
+
+      if (dFire <= 22 && e.attackCd === 0 && this.ctx.fire.hurtTimer === 0) {
+        e.attackCd = 54;
+        this.ctx.fire.hurtTimer = 18;
+        if (this.ctx.strikeFire(e.damage * (def.fireBite ?? 0.78), 3)) return;
+      }
+
+      if (dHero <= 20 && e.attackCd === 0 && this.ctx.hero.hurtTimer <= 0) {
+        // Every melee foe winds up first (the renderer draws its reach on the ground).
+        e.aim = undefined;
+        e.windup = e.windupMax = STRIKE_WINDUP[e.kind];
+        this.ctx.soundAt("foe-melee-tell", e);
+        if (!e.windup) {
+          e.attackCd = 45;
+          if (this.strikeHero(e.damage)) return;
+        }
+      }
+    }
+
+    // Soft pairwise separation so ground foes spread into arcs instead of stacking on one pixel
+    const len = this.ctx.enemies.length;
+    for (let i = 0; i < len; i++) {
+      const a = this.ctx.enemies[i];
+      if (a.hp <= 0 || FOES[a.kind].flies || FOES[a.kind].braced?.(a.brain as never)) continue;
+      for (let j = i + 1; j < len; j++) {
+        const b = this.ctx.enemies[j];
+        if (b.hp <= 0 || FOES[b.kind].flies || FOES[b.kind].braced?.(b.brain as never)) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const minSep = a.isBoss || b.isBoss ? 22 : 15;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= minSep * minSep) continue;
+        const d = Math.sqrt(d2) || 0.01;
+        const push = Math.min(1.1, (minSep - d) * 0.14);
+        const ux = d > 0.05 ? dx / d : Math.cos(a.id + b.id);
+        const uy = d > 0.05 ? dy / d : Math.sin(a.id + b.id);
+        const ax = a.x - ux * push, ay = a.y - uy * push;
+        const bx = b.x + ux * push, by = b.y + uy * push;
+        // Burrows are rooted in the rock.
+        if (!a.isBoss && !a.nest && !this.isEnemyBlocked(ax, ay) && !this.ctx.crossesBridgeRail(a.x, a.y, ax, ay)) { a.x = ax; a.y = ay; }
+        if (!b.isBoss && !b.nest && !this.isEnemyBlocked(bx, by) && !this.ctx.crossesBridgeRail(b.x, b.y, bx, by)) { b.x = bx; b.y = by; }
+      }
+    }
+  }
+
+  /** A foe's blow lands on the hero. True when it ends the run. */
+  strikeHero(damage: number, shake = 2.5): boolean {
+    const taken = this.ctx.damageToHero(damage, this.ctx.heroClass === "melee" ? 0.75 : 1);
+    this.ctx.hero.hp = Math.max(0, this.ctx.hero.hp - taken);
+    this.ctx.hero.hurtTimer = 14;
+    this.ctx.events.push("hero-hurt");
+    if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, shake);
+    this.ctx.pops.push({ text: `-${taken} HP`, color: "#ff4d6d", x: this.ctx.hero.x, y: this.ctx.hero.y, z: this.ctx.hero.z + 22, life: 40 });
+    if (this.ctx.hero.hp > 0) return false;
+    this.ctx.endRun("FALLEN IN THE DARK WOODS", "hero");
+    return true;
+  }
+}

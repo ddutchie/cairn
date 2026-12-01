@@ -7,6 +7,7 @@ type Floor = ReadonlyMap<number, Cell>;
 export type Decks = ReadonlyMap<number, Cell>;
 
 const NO_DECKS: Decks = new Map();
+const ORIGIN: Cell = { x: 0, y: 0, z: 0 };
 /** Route-field key offset for a deck node, clear of every floor key. */
 export const DECK_NODE = 2 ** 31;
 
@@ -79,14 +80,31 @@ export class CaveFlow {
   /** Tallest step a walker of this field takes; `Infinity` for a climber that scales cliffs. */
   constructor(readonly maxStep = CAVE_STEP) {}
 
-  /** The floor or deck nodes at a tile a walker standing on `from` can step onto. */
-  private *stepsTo(floor: Floor, decks: Decks, from: Cell, column: number, row: number): IterableIterator<[number, Cell]> {
+  // What `stepsTo` found: up to two nodes, the floor first, then the deck.
+  private readonly stepKeys = [0, 0];
+  private readonly stepCells: Cell[] = [ORIGIN, ORIGIN];
+
+  /**
+   * The floor or deck nodes at a tile a walker standing on `from` can step
+   * onto, written to `stepKeys`/`stepCells`; returns how many. Filled in place
+   * rather than yielded: `build` runs this for every neighbour of thousands of
+   * tiles, and a generator allocated on each call.
+   */
+  private stepsTo(floor: Floor, decks: Decks, from: Cell, column: number, row: number): number {
+    let n = 0;
     const key = caveCellKey(column, row);
     const ground = floor.get(key);
-    if (ground && Math.abs(ground.z - from.z) <= this.maxStep) yield [key, ground];
+    if (ground && Math.abs(ground.z - from.z) <= this.maxStep) {
+      this.stepKeys[n] = key;
+      this.stepCells[n++] = ground;
+    }
     // Decks are reached at tread height only, even by a climber: nothing scales up onto a bridge.
     const deck = decks.get(key);
-    if (deck && Math.abs(deck.z - from.z) <= Math.min(this.maxStep, CAVE_STEP)) yield [key + DECK_NODE, deck];
+    if (deck && Math.abs(deck.z - from.z) <= Math.min(this.maxStep, CAVE_STEP)) {
+      this.stepKeys[n] = key + DECK_NODE;
+      this.stepCells[n++] = deck;
+    }
+    return n;
   }
 
   build(floor: Floor, goalX: number, goalY: number, radius: number, open: (column: number, row: number) => boolean,
@@ -104,10 +122,13 @@ export class CaveFlow {
       const c = queueC[i], r = queueR[i], cell = queueCell[i];
       const d = dist.get(queueKey[i])!;
       if (d >= radius) continue;
-      for (const [dc, dr] of NEIGHBOURS) {
+      for (let n = 0; n < NEIGHBOURS.length; n++) {
+        const dc = NEIGHBOURS[n][0], dr = NEIGHBOURS[n][1];
         const nc = c + dc, nr = r + dr;
         if (!open(nc, nr)) continue;
-        for (const [key, next] of this.stepsTo(floor, decks, cell, nc, nr)) {
+        const found = this.stepsTo(floor, decks, cell, nc, nr);
+        for (let k = 0; k < found; k++) {
+          const key = this.stepKeys[k], next = this.stepCells[k];
           if (dist.has(key)) continue;
           if (dc && dr && (!diagonalOk(floor, decks, cell, next, c, r, dc, dr, this.maxStep) || !open(nc, r) || !open(c, nr))) continue;
           dist.set(key, d + 1);
@@ -143,7 +164,9 @@ export class CaveFlow {
       for (let n = 0; n < NEIGHBOURS.length; n++) {
         const [dc, dr] = NEIGHBOURS[n];
         // Only a legal tread: a lower-distance tile across a cliff is another level's route.
-        for (const [key, next] of this.stepsTo(floor, decks, here, c + dc, r + dr)) {
+        const found = this.stepsTo(floor, decks, here, c + dc, r + dr);
+        for (let k = 0; k < found; k++) {
+          const key = this.stepKeys[k], next = this.stepCells[k];
           const nd = this.dist.get(key);
           if (nd === undefined || nd >= d) continue;
           if (dc && dr && !diagonalOk(floor, decks, here, next, c, r, dc, dr, this.maxStep)) continue;

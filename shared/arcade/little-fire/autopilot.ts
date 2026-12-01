@@ -1,3 +1,4 @@
+import { outOfBladeReach, titanBrain } from "./foes";
 import { CAVE_TILE, caveTileKey } from "./cave";
 import { trapHoldsWay } from "./cave-traps";
 /**
@@ -91,7 +92,7 @@ export class Autopilot {
       if (e.hp <= 0) continue;
       const d = Math.hypot(e.x - h.x, e.y - h.y);
       if (d > sim.heroAttackRange + 4) continue;
-      if (sim.heroClass === "melee" && e.flying && (e.altitude ?? 0) > 14) continue;
+      if (sim.heroClass === "melee" && outOfBladeReach(e)) continue;
       const dFire = Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y);
       const score = d - (dFire < 68 ? 43 : 0) - (e.isBoss ? 21 : 0) - (e.hp <= sim.heroAttackDamage ? 23 : 0);
       if (score < best) {
@@ -108,8 +109,9 @@ export class Autopilot {
   private dodgeSlam(sim: LittleFireSim): boolean {
     const h = sim.hero;
     for (const e of sim.enemies) {
-      if (e.kind !== "titan" || e.hp <= 0 || !e.slamWindup || e.slamWindup <= 0) continue;
-      const slamR = e.slamRadius ?? 76;
+      const boss = titanBrain(e);
+      if (!boss || e.hp <= 0 || boss.slamWindup <= 0) continue;
+      const slamR = boss.slamRadius;
       const d = Math.hypot(h.x - e.x, h.y - e.y);
       if (d > slamR + 12) continue;
       const dx = h.x - e.x, dy = h.y - e.y;
@@ -415,6 +417,64 @@ export function setupNight(sim: LittleFireSim, cls: HeroClass, day: number, upgr
 export function playNight(sim: LittleFireSim, cls: HeroClass, day: number, upgraded: boolean, bot: Autopilot = new Autopilot()): NightReport {
   setupNight(sim, cls, day, upgraded);
   return playDay(sim, bot);
+}
+
+/**
+ * Fight through the world's cavern from its mouth, then come back out. Travel
+ * to the mouth is skipped so runs compare combat and loot alone. With
+ * `retreat`, leaves as soon as the first room is cleared.
+ */
+export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result: string; frames: number } {
+  sim.discoverCave();
+  const mouth = sim.caveEntrance;
+  if (!mouth) throw new Error("No walkable cavern entrance");
+  const previous = { x: sim.hero.x, y: sim.hero.y, z: sim.hero.z };
+  Object.assign(sim.hero, mouth);
+  if (!sim.enterCave()) throw new Error("Could not enter the cavern");
+  let frame = 0;
+  let result = "timed out";
+  for (; frame < 36000 && sim.cave && sim.state === "play"; frame++) {
+    if (sim.caveChestOpen) {
+      if (sim.chooseCaveReward(0)) result = sim.caveReward!.name;
+      break;
+    }
+    if (retreat && sim.cave.cleared) {
+      sim.leaveCave();
+      result = "retreated";
+      break;
+    }
+    if (sim.canDrainCaveLake) sim.performAction();
+    // The nearest foe; the hero's tap-to-move route finds the way round cliffs.
+    let foe: (typeof sim.enemies)[number] | undefined;
+    for (const e of sim.enemies) {
+      if (e.hp > 0 && (!foe || Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < Math.hypot(foe.x - sim.hero.x, foe.y - sim.hero.y))) foe = e;
+    }
+    if (!foe) {
+      sim.moveTarget = caveTravelTarget(sim);
+    } else {
+      const dx = foe.x - sim.hero.x;
+      const dy = foe.y - sim.hero.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const minimum = titanBrain(foe)?.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
+      // Keep closing while rock blocks the shot, as a player would step round it.
+      const sighted = (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(foe.x, foe.y);
+      const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 || !sighted ? 1 : 0;
+      sim.moveTarget = direction > 0 ? { x: foe.x, y: foe.y }
+        : direction < 0 ? { x: sim.hero.x - 24 * dx / dist, y: sim.hero.y - 24 * dy / dist }
+        : null;
+    }
+    sim.step();
+    if (!sim.cave) result = "defeated";
+  }
+  if (sim.cave && result === "timed out") {
+    const region = sim.cave.regions[sim.cave.index];
+    result += ` in ${region.name}`;
+  }
+  if (sim.state === "play") {
+    sim.leaveCave();
+    Object.assign(sim.hero, previous);
+  }
+  return { result, frames: frame };
 }
 
 /** Run the rest of the current day against the real simulation. */

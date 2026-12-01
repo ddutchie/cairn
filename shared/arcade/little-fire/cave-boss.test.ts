@@ -1,3 +1,4 @@
+import { titanBrain } from "./foes";
 import { describe, expect, it } from "vitest";
 import { buildCave, CAVE_TILE, caveCellKey } from "./cave";
 import { caveAttackHits, caveBossFollowUp, caveBossFor, type CaveBossAttack } from "./cave-boss";
@@ -19,7 +20,8 @@ function sanctum(archetype: number): { sim: LittleFireSim; boss: Enemy } {
   (sim as unknown as { startCaveEncounter(): void }).startCaveEncounter();
   const boss = sim.enemies.find(e => e.caveBoss)!;
   boss.caveBoss = caveBossFor(archetype);
-  Object.assign(boss, { speed: 0, slamCd: 0 });
+  boss.speed = 0;
+  titanBrain(boss)!.slamCd = 0;
   Object.assign(sim.hero, { hp: 999, maxHp: 999, attackCd: 1e6 });
   return { sim, boss };
 }
@@ -76,14 +78,14 @@ describe("cavern bosses", () => {
 
   it("follows a missed blow with another once enraged, but not after a hit", () => {
     const { sim, boss } = sanctum(0);
-    boss.enraged = true;
+    titanBrain(boss)!.enraged = true;
     Object.assign(sim.hero, { x: boss.x, y: boss.y - 100 });
     boss.caveAttack = { ...base, shape: "slam", x: boss.x, y: boss.y, reach: 53, remaining: 1, z: sim.surfaceZ(boss.x, boss.y) };
     sim.step();
     expect(boss.caveAttack?.shape).toBe("ring");
     // Standing in the slam this time: knocked down, and the boss recovers instead.
     const again = sanctum(0);
-    again.boss.enraged = true;
+    titanBrain(again.boss)!.enraged = true;
     Object.assign(again.sim.hero, { x: again.boss.x, y: again.boss.y - 20 });
     again.boss.caveAttack = { ...base, shape: "slam", x: again.boss.x, y: again.boss.y, reach: 53, remaining: 1, z: again.sim.surfaceZ(again.boss.x, again.boss.y) };
     again.sim.step();
