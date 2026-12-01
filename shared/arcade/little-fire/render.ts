@@ -69,6 +69,7 @@ import { LiveFoe, DEATH_STYLE } from "./passes/shared";
 import { drawHero, knockdownPose, drawKnockdownStars } from "./passes/hero";
 import { drawNpcs, drawRimNomad, drawEdgeEvent } from "./passes/npcs";
 import { treeWind } from "./passes/shared";
+import { drawProjectiles, drawParticles } from "./passes/projectiles";
 export { treeWind } from "./passes/shared";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
@@ -1590,8 +1591,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // 6b. Friendly campfire penguins.
     drawPenguins(frame);
 
-    this.drawProjectiles(cam);
-    this.drawParticles(cam);
+    drawProjectiles(this.passFrame);
+    drawParticles(this.passFrame);
     drawHero(this.passFrame);
     // 3D voxel flames depth-tested inside fb so they glow cleanly without 2D halo rings.
     prof?.end("actors");
@@ -2020,129 +2021,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fb.drawMeshPose(cam, this.logMesh, d.x, d.y, d.z + bob + hop, d.bob * 0.4, hop * 0.08, 0, 1);
     }
     for (const id of this.dropBorn.keys()) if (!liveDrop.has(id)) this.dropBorn.delete(id);
-  }
-
-  /** Projectiles (Arrows & Teal Magic Bolts + jagged arc trails) — emissive, bypass the rig */
-  private drawProjectiles(cam: Cam3D): void {
-    const s = this.sim;
-    const fb = this.fb;
-    if (!s.cozyMode) {
-      const rig = fb.lights;
-      fb.setLights(null);
-      for (const p of s.projectiles) {
-        const cinderBolt = p.forged && p.cls === "magic";
-        const [pr, pg, pb] = rgb(cinderBolt ? "#ffad58" : p.color);
-        const sz = p.cls === "magic" ? 2.4 : 1.5;
-        fb.glowPaint = p.cls === "magic" ? 220 : 0;
-        fb.drawBox(cam, p.x - sz, p.y - sz, p.z - sz, p.x + sz, p.y + sz, p.z + sz, pr, pg, pb);
-        if (p.cls === "range" && p.forged && !s.calm) {
-          fb.drawRibbon(cam, p.x - p.vx * 2.5, p.y - p.vy * 2.5, p.z - p.vz * 2.5,
-            p.x, p.y, p.z, 1.0, 206, 242, 131, 190);
-        } else if (p.cls === "magic" && !s.calm) {
-          const sp = Math.hypot(p.vx, p.vy, p.vz) || 1;
-          const bx = -p.vx / sp, by = -p.vy / sp, bz = -p.vz / sp;
-          let px = p.x, py = p.y, pz = p.z;
-          for (let k = 1; k <= 3; k++) {
-            const jx = Math.sin(s.t * 0.9 + k * 2.1 + p.id) * 2.4;
-            const jy = Math.cos(s.t * 1.1 + k * 1.7 + p.id) * 2.4;
-            const nx = p.x + bx * k * 5.5 + jx, ny = p.y + by * k * 5.5 + jy, nz = p.z + bz * k * 5.5;
-            fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 1.5 * (1 - k * 0.2),
-              cinderBolt ? pr : 46, cinderBolt ? pg : 230, cinderBolt ? pb : 200, 160);
-            fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 0.7 * (1 - k * 0.2),
-              cinderBolt ? 255 : 170, cinderBolt ? 234 : 255, cinderBolt ? 155 : 248, 230);
-            px = nx; py = ny; pz = nz;
-          }
-        }
-      }
-      if (s.heroClass === "melee" && s.hero.swingTimer > 0 && !s.calm) {
-        const k = s.hero.swingTimer / 12;
-        const forged = s.hero.forgedSwing;
-        const rad = forged ? 26 : 15;
-        const segments = forged ? 7 : 4;
-        const baseA = forged ? s.hero.yaw - 1.95 + (1 - k) * 0.8 : s.hero.yaw - 1;
-        for (let i = 0; i < segments; i++) {
-          const a0 = baseA + i * 0.5, a1 = a0 + 0.5;
-          fb.drawRibbon(
-            cam,
-            s.hero.x + Math.sin(a0) * rad, s.hero.y + Math.cos(a0) * rad, s.hero.z + 10,
-            s.hero.x + Math.sin(a1) * rad, s.hero.y + Math.cos(a1) * rad, s.hero.z + 10,
-            (forged ? 2.4 : 1.4) * k, 255, forged ? 177 : 224, forged ? 83 : 155, Math.round(150 * k),
-          );
-        }
-      }
-      fb.glowPaint = 0;
-      fb.setLights(rig);
-    }
-  }
-
-  /** 3D Particles (cubes, embers, and smoke draw in 3D inside fb; sparks/fireflies/leaves draw after blit) */
-  private drawParticles(cam: Cam3D): void {
-    const s = this.sim;
-    const fb = this.fb;
-    {
-      const nightK = clamp(fireLightAtten(s.daylight).bloom / 0.58, 0, 1);
-      let prevLights = fb.lights;
-      let lightsOff = false;
-      for (const p of s.particles) {
-        const kind = p.kind ?? "box";
-        if (kind === "box") {
-          if (lightsOff) { fb.glowPaint = 0; fb.setLights(prevLights); lightsOff = false; }
-          const [pr, pg, pb] = rgb(p.color);
-          const hs = p.size * 0.75;
-          fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs, p.x + hs, p.y + hs, p.z + hs, pr, pg, pb, true);
-        } else if (kind === "ember") {
-          if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
-          const age = 1 - p.life / Math.max(1, p.maxLife);
-          const [pr, pg, pb] = rgb(p.color);
-          const hs = Math.max(0.5, p.size * 0.42 * (1 - age * 0.45));
-          fb.glowPaint = Math.round((24 + 160 * nightK) * (1 - age * 0.5));
-          fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs, p.x + hs, p.y + hs, p.z + hs, pr, pg, pb);
-        } else if (kind === "smoke") {
-          if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
-          const age = 1 - p.life / Math.max(1, p.maxLife);
-          let sr = 138, sg = 143, sb = 160;
-          if (p.z < 50) {
-            const d2Main = s.fire.lit && s.fire.fuel > 0 ? (p.x - s.fire.x) ** 2 + (p.y - s.fire.y) ** 2 : 1e9;
-            let nearFire = d2Main < 130 * 130;
-            if (!nearFire) {
-              for (const n of s.npcs) {
-                if ((p.x - n.fireX) ** 2 + (p.y - n.fireY) ** 2 < 110 * 110) { nearFire = true; break; }
-              }
-            }
-            if (nearFire) { sr = 198; sg = 136; sb = 92; }
-          }
-          const hs = 0.9 + age * 1.15;
-          fb.glowPaint = 0;
-          fb.stipple = true;
-          fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs, p.x + hs, p.y + hs, p.z + hs, sr, sg, sb);
-          fb.stipple = false;
-        } else if (fb.gpuOnly && kind === "spark") {
-          if (!lightsOff) { prevLights = fb.lights; fb.setLights(null); lightsOff = true; }
-          const [pr, pg, pb] = rgb(p.color);
-          const tx = p.x - p.vx * 3, ty = p.y - p.vy * 3, tz = p.z - p.vz * 3;
-          if (Math.hypot(p.vx, p.vy, p.vz) > 0.15) {
-            fb.drawRibbon(cam, tx, ty, tz, p.x, p.y, p.z, 0.75, pr, pg, pb, 220);
-          } else {
-            fb.glowPaint = 220;
-            fb.drawBox(cam, p.x - 0.8, p.y - 0.8, p.z - 0.8, p.x + 0.8, p.y + 0.8, p.z + 0.8, pr, pg, pb);
-          }
-        } else if (fb.gpuOnly && kind === "firefly") {
-          const [pr, pg, pb] = rgb(p.color);
-          const tw = 0.35 + 0.65 * Math.abs(Math.sin(s.t * 0.25 + p.x * 0.11 + p.y * 0.07));
-          const rad = Math.max(1.3, p.size * 0.95 * tw);
-          fb.gpuBillboards.push({ x: p.x, y: p.y, z: p.z, rx: rad, ry: rad, r: pr, g: pg, b: pb, a: 0.4 + 0.6 * tw, glow: 1.0 * tw });
-        } else if (fb.gpuOnly && kind === "leaf") {
-          if (lightsOff) { fb.glowPaint = 0; fb.setLights(prevLights); lightsOff = false; }
-          const [pr, pg, pb] = rgb(p.color);
-          const sway = s.calm ? 0 : Math.sin(s.t * 0.3 + p.x * 0.1 + p.y * 0.13) * 1.5;
-          fb.drawBox(cam, p.x + sway - 0.85, p.y - 0.85, p.z - 0.3, p.x + sway + 0.85, p.y + 0.85, p.z + 0.3, pr, pg, pb, true);
-        }
-      }
-      if (lightsOff) {
-        fb.glowPaint = 0;
-        fb.setLights(prevLights);
-      }
-    }
   }
 
   private drawAtmosphere(cam: Cam3D, zHero: TerrainZone, hr: number, hg: number, hb: number): void {
