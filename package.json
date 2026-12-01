@@ -53,7 +53,8 @@
     "screenshots:electron": "npm run compile && node --experimental-strip-types scripts/capture-screenshots.ts",
     "screenshots:all": "npm run screenshots && npm run screenshots:electron",
     "screenshots:audit": "playwright test -c playwright.audit.config.ts",
-    "screenshots:compare": "node scripts/design-audit-compare.js"
+    "screenshots:compare": "node scripts/design-audit-compare.js",
+    "arcade:transition": "esbuild scripts/arcade-play/transition.ts --bundle --platform=node --format=esm --outfile=/tmp/arcade-transition.mjs --alias:@cairn/shared=./shared --log-level=error && node /tmp/arcade-transition.mjs"
   },
   "main": "dist-electron/main.js",
   "overrides": {

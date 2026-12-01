@@ -115,6 +115,16 @@ npm run arcade:stress -- little-fire 233 339
 
 The numbers come from `shared/arcade/pixel/prof.ts`, the engine's central profiler. `Framebuffer3D` counts hot call sites (`tri`, `grid`, `mesh`, `box`, `lit`, `shadow`) into its `prof` field — null in production, so each hook is a single dead branch — and renderers bracket sections with `prof.begin/end`. `PostFx` counts `post`/`bloom` the same way. Any game whose renderer sets `fb.prof` gets the census free; spans appear as games add them (little-fire has terrain/camp/props/actors/fx/post/blit).
 
+### Frame-time trace (`npm run arcade:transition`)
+
+The bench and stress runs report averages; occasional dropped frames need every frame. `scripts/arcade-play/transition.ts` plays A Little Fire from the surface into a cavern, fights through it with the autopilot, runs the hero across the whole cave at running speed, and comes back out. It times each frame's sim step, draw (GPU record mode, as the app runs) and the backend's JS bake before WebGL (`bakePortSoup`), then prints p50/p99/max per phase and the slowest frames, each tagged with what happened on it: entering or leaving the cave, the cave chunk cache cleared, chunks baked, static terrain re-uploaded, and overlapping garbage collections.
+
+```bash
+npm run arcade:transition
+```
+
+It runs with the JIT by default; `node --jitless /tmp/arcade-transition.mjs` afterwards gives phone-like proportions. `SLOW_PHASE="cave run"` lists every over-budget frame of one phase. It can't see GPU-side stalls (shader compiles, driver uploads); use the in-browser profiler for those.
+
 In the browser, the toolbar's Profiler checkbox attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation — arming it on the menu carries it into the picked game): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes. `?fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz). The full ledger of what has been tried lives in `docs/arcade-performance.md`.
 
 ## Adding a game
