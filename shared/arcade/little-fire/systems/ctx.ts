@@ -118,4 +118,11 @@ export interface SimCtx {
   readonly animT: LittleFireSim["animT"];
   readonly bridgeDeckAt: LittleFireSim["bridgeDeckAt"];
   readonly snowDepthAt: LittleFireSim["snowDepthAt"];
+  readonly caveLineIsClear: LittleFireSim["caveLineIsClear"];
+  readonly caveRoom: LittleFireSim["caveRoom"];
+  readonly breakCavePot: LittleFireSim["breakCavePot"];
+  readonly damageEnemy: LittleFireSim["damageEnemy"];
+  readonly foeShots: LittleFireSim["foeShots"];
+  readonly strikeFire: LittleFireSim["fireSystem"]["strikeFire"];
+  readonly strikeHero: LittleFireSim["strikeHero"];
 }

@@ -61,6 +61,7 @@ import { NPC_TOPUP_GAIN, NPC_TOPUP_COST } from "./tuning";
 import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { SoundSystem } from "./systems/soundscape";
+import { ProjectileSystem } from "./systems/projectiles";
 export { NPC_TOPUP_GAIN, NPC_TOPUP_COST };
 export { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE };
 export { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC };
@@ -1757,6 +1758,13 @@ export class LittleFireSim {
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    caveLineIsClear: (...args) => sim.caveLineIsClear(...args),
+    get caveRoom() { return sim.caveRoom; },
+    breakCavePot: (...args) => sim.breakCavePot(...args),
+    damageEnemy: (...args) => sim.damageEnemy(...args),
+    get foeShots() { return sim.foeShots; },
+    strikeFire: (...args) => sim.fireSystem.strikeFire(...args),
+    strikeHero: (...args) => sim.strikeHero(...args),
     get cave() { return sim.cave; },
     get cavePathOpen() { return sim.cavePathOpen; },
     zoneAt: (...args) => sim.zoneAt(...args),
@@ -1892,6 +1900,7 @@ export class LittleFireSim {
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly projectileSystem = new ProjectileSystem(this.ctx);
   private readonly soundSystem = new SoundSystem(this.ctx);
   private readonly cozySystem = new CozySystem(this.ctx);
   private readonly rimSystem = new RimSystem(this.ctx);
@@ -2993,7 +3002,7 @@ export class LittleFireSim {
         this.events.push("select");
         this.banner("RESTORED AT THE SPRING", "#8fffe0");
       }
-      this.stepProjectiles();
+      this.projectileSystem.stepProjectiles();
       this.stepEnemies();
       if (!this.cave || this.state !== "play") return;
       this.stepCaveTraps();
@@ -3023,7 +3032,7 @@ export class LittleFireSim {
     this.wandererSystem.stepNpcsAndWisps();
     this.penguinSystem.step();
     this.woodlandSystem.stepTreesAndDrops();
-    this.stepProjectiles();
+    this.projectileSystem.stepProjectiles();
     this.stepEnemies();
     this.soundSystem.stepEnemyCall();
     this.soundSystem.stepSoundscape();
@@ -3631,77 +3640,6 @@ export class LittleFireSim {
     }
   }
 
-  private stepProjectiles(): void {
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const p = this.projectiles[i];
-      if (!this.caveLineIsClear(p.x, p.y, p.x + p.vx, p.y + p.vy)) {
-        this.soundSystem.soundAt(p.cls === "magic" ? "impact-magic" : "impact-stone", p);
-        this.projectiles.splice(i, 1);
-        continue;
-      }
-      p.x += p.vx;
-      p.y += p.vy;
-      p.z += p.vz;
-      p.life--;
-
-      if (p.cls === "magic" && (this.t & 1) === 0) {
-        this.particles.push({
-          x: p.x + (this.rand() - 0.5) * 4,
-          y: p.y + (this.rand() - 0.5) * 4,
-          z: p.z,
-          vx: (this.rand() - 0.5) * 0.4,
-          vy: (this.rand() - 0.5) * 0.4,
-          vz: 0.3,
-          size: 2,
-          color: p.forged ? "#ffad58" : "#2ee6c8",
-          life: 14,
-          maxLife: 14,
-          kind: "spark",
-        });
-      }
-
-      const room = this.caveRoom;
-      const pot = room?.pots.find(pot => !pot.broken && Math.hypot(p.x - pot.x, p.y - pot.y) < 7 &&
-        this.caveLineIsClear(p.x, p.y, pot.x, pot.y));
-      if (pot) {
-        this.breakCavePot(pot);
-        this.projectiles.splice(i, 1);
-        continue;
-      }
-      let hit = false;
-      const fromHero = !p.fromWisp;
-      const fromTurret = Boolean(p.fromWisp);
-      for (const e of this.enemies) {
-        if (e.hp <= 0 || p.piercedFoe === e.id) continue;
-        if (Math.hypot(e.x - p.x, e.y - p.y) <= 16 && this.caveLineIsClear(p.x, p.y, e.x, e.y)) {
-          hit = true;
-          if (p.splash > 0 && !p.fromWisp) this.soundSystem.soundAt("impact-magic", p);
-          const l = Math.hypot(p.vx, p.vy) || 1;
-          this.damageEnemy(e, p.damage, p.vx / l, p.vy / l, fromHero, fromTurret);
-          if (p.splash > 0) {
-            for (const other of this.enemies) {
-              if (other === e || other.hp <= 0) continue;
-              if (Math.hypot(other.x - p.x, other.y - p.y) <= p.splash &&
-                this.caveLineIsClear(p.x, p.y, other.x, other.y)) {
-                this.damageEnemy(other, Math.round(p.damage * 0.65), p.vx / l, p.vy / l, fromHero, fromTurret);
-              }
-            }
-          }
-          if (p.pierce && p.piercedFoe === undefined) {
-            p.piercedFoe = e.id;
-            p.damage = Math.round(p.damage * 0.75);
-            hit = false;
-          }
-          break;
-        }
-      }
-
-      if (hit || p.life <= 0) {
-        this.projectiles.splice(i, 1);
-      }
-    }
-  }
-
   private isEnemyBlocked(x: number, y: number, climber = false, z?: number): boolean {
     if (this.cave) return !this.canWalkTo(x, y, climber, z);
     if (this.isWater(x, y)) return true;
@@ -3841,7 +3779,7 @@ export class LittleFireSim {
   }
 
   private stepEnemies(): void {
-    this.stepFoeShots();
+    this.projectileSystem.stepFoeShots();
     if (this.state !== "play") return;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -3888,7 +3826,7 @@ export class LittleFireSim {
         if (--e.windup > 0) continue;
         e.windup = 0;
         if (e.aim) {
-          this.launchFoeShot(e, e.aim);
+          this.projectileSystem.launchFoeShot(e, e.aim);
           e.aim = undefined;
           e.attackCd = 120;
         } else {
@@ -4087,41 +4025,6 @@ export class LittleFireSim {
     if (this.hero.hp > 0) return false;
     this.endRun("FALLEN IN THE DARK WOODS", "hero");
     return true;
-  }
-
-  /** A spitter looses its glob at the spot it marked when it began to wind up. */
-  private launchFoeShot(e: Enemy, aim: { x: number; y: number; atFire: boolean }): void {
-    this.soundSystem.soundAt("foe-spit-release", e);
-    const d = Math.hypot(aim.x - e.x, aim.y - e.y);
-    this.foeShots.push({
-      x0: e.x, y0: e.y, z0: e.z + 9, tx: aim.x, ty: aim.y, tz: this.surfaceZ(aim.x, aim.y),
-      x: e.x, y: e.y, z: e.z + 9, age: 0, life: Math.round(clamp(d / 2.4, 24, 46)),
-      damage: aim.atFire ? Math.max(1, Math.round(e.damage * 0.6)) : e.damage, atFire: aim.atFire, cave: !!e.cave,
-    });
-    this.particleSystem.spawnBurst(e.x, e.y, e.z + 9, e.cave ? "#9ff1ff" : "#ffb347", 4);
-  }
-
-  /** Globs arc to their mark and splash; step out of the marked ring to dodge. */
-  private stepFoeShots(): void {
-    for (let i = this.foeShots.length - 1; i >= 0; i--) {
-      const shot = this.foeShots[i];
-      const u = ++shot.age / shot.life;
-      shot.x = shot.x0 + (shot.tx - shot.x0) * u;
-      shot.y = shot.y0 + (shot.ty - shot.y0) * u;
-      shot.z = shot.z0 + (shot.tz - shot.z0) * u + Math.sin(Math.PI * u) * 34;
-      if (u < 1) continue;
-      this.foeShots.splice(i, 1);
-      this.soundSystem.soundAt("foe-spit-splash", { x: shot.tx, y: shot.ty });
-      this.particleSystem.spawnBurst(shot.tx, shot.ty, shot.tz + 3, shot.cave ? "#9ff1ff" : "#ff9a3d", 9);
-      if (shot.atFire && !this.cave) {
-        if (Math.hypot(shot.tx - this.fire.x, shot.ty - this.fire.y) <= 24 && this.fire.hurtTimer === 0) {
-          this.fire.hurtTimer = 18;
-          if (this.fireSystem.strikeFire(shot.damage)) return;
-        }
-      } else if (Math.hypot(shot.tx - this.hero.x, shot.ty - this.hero.y) <= SPIT_SPLASH && this.hero.hurtTimer <= 0) {
-        if (this.strikeHero(shot.damage)) return;
-      }
-    }
   }
 
   private endRun(reason: string, focus: "hero" | "fire"): void {
