@@ -65,6 +65,7 @@ const ROLE_MAP = {
   "@radix-ui/react-select":        ["Radix Select",        "Select menus",                "UI"],
   "@radix-ui/react-context-menu":  ["Radix Context Menu",  "Context menus",               "UI"],
   "gemoji":                        ["gemoji",              "Emoji shortcode names",       "UI"],
+  "mdast-util-to-string":        ["mdast-util-to-string", "Markdown node plain text", "UI"],
   "city-timezones":                ["city-timezones",      "City to time zone lookup",    "UI"],
 
   // ── Agent ───────────────────────────────────────────────────────────────────
@@ -128,6 +129,7 @@ const DEV_ONLY = new Set([
   "esbuild",
   "eslint",
   "eslint-config-next",
+  "markdown-it",
   "patch-package",
   "vitest",
   "wait-on",

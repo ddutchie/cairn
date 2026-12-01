@@ -1,10 +1,9 @@
 /**
  * Spellcheck actions invoked from the renderer's context menu.
  *
- * The renderer is untrusted: both handlers only act on the misspelling that
- * `attachSpellcheck` last forwarded to that window (and, for replace, on one of
- * its suggestions), so a compromised renderer can't rewrite the user's
- * persistent dictionary or inject arbitrary text.
+ * The renderer is untrusted: the handler only acts on the misspelling that
+ * `attachSpellcheck` last forwarded to that window, so a compromised renderer
+ * can't rewrite the user's persistent dictionary.
  */
 
 import { registerContractHandle } from "./registry";
@@ -20,15 +19,6 @@ function assertWord(word: unknown): asserts word is string {
 }
 
 export function registerSpellcheckHandlers(): void {
-  registerContractHandle("spellcheck:replace", (e, { word }) =>
-    handle(async () => {
-      assertWord(word);
-      const last = lastForwardedMisspelling(e.sender);
-      if (!last?.suggestions.includes(word)) throw new Error("Not a suggestion for the current misspelling");
-      e.sender.replaceMisspelling(word);
-    }),
-  );
-
   registerContractHandle("spellcheck:addWord", (e, { word }) =>
     handle(async () => {
       assertWord(word);

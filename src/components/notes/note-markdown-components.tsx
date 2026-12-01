@@ -8,6 +8,8 @@ import { headingSlug } from "./TableOfContents";
 import { Callout } from "./Callout";
 import { MathBlock } from "./MathBlock";
 import { InlineCode } from "@/lib/markdown/pipeline";
+import { resolveWikilinkRef } from "@/lib/wikilink-parser";
+import { requestNoteHeading } from "@/lib/note-heading";
 import { CELL_CHECKBOX_RE } from "../../../shared/notes/markdown";
 import type { Note } from "@/types";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -311,13 +313,17 @@ export function useNoteMarkdownComponents({
     },
     wikilink({ ...props }: React.HTMLAttributes<HTMLElement> & ExtraProps) {
       const title = (props as Record<string, string>)["data-title"] ?? "";
-      const target = notesRef.current.find((n) => n.title.toLowerCase() === title.toLowerCase());
-      const resolved = target != null;
+      const { hit: target, target: linked, label, heading } = resolveWikilinkRef(title, (name) =>
+        notesRef.current.find((n) => n.title.toLowerCase() === name.toLowerCase()),
+      );
+      // `[[#Heading]]` points inside this note.
+      const resolved = target != null || (!linked && heading != null);
       return (
-        <Tooltip content={resolved ? `Open: ${title}` : `Note not found: ${title}`}>
+        <Tooltip content={resolved ? `Open: ${linked || heading}` : `Note not found: ${linked}`}>
           <button
             type="button"
             onClick={() => {
+              if (heading && resolved) requestNoteHeading(target?.id ?? null, heading);
               if (target) {
                 window.dispatchEvent(new CustomEvent("cairn:select-note", { detail: { noteId: target.id } }));
               }
@@ -333,7 +339,7 @@ export function useNoteMarkdownComponents({
               <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
               <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
             </svg>
-            {resolved ? title : `${title} ↗`}
+            {resolved ? label : `${label} ↗`}
           </button>
         </Tooltip>
       );

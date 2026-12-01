@@ -16,7 +16,9 @@
  * self-contained and avoid markdown-it re-escaping the wrapper div.
  */
 
+import { mapOutsideInlineCode } from "./code";
 import { WIKILINK_RE, parseCalloutHeader } from "./markdown";
+import { splitWikilink } from "./wikilinks";
 
 /**
  * Run a transform over the NON-CODE regions of markdown only, leaving fenced
@@ -43,19 +45,10 @@ export function transformOutsideCode(src: string, fn: (text: string) => string):
       continue;
     }
     // Ordinary line: transform, but skip inline-code spans (`…`).
-    out.push(transformOutsideInlineCode(line, fn));
+    out.push(mapOutsideInlineCode(line, fn));
   }
   return out.join("\n");
 }
-
-/** Apply `fn` to a line's text but not to its inline-code spans (`…`). */
-function transformOutsideInlineCode(line: string, fn: (text: string) => string): string {
-  // Split on backtick-delimited spans, keeping the delimiters. Odd indices are
-  // code spans (untouched); even indices are ordinary text (transformed).
-  const parts = line.split(/(`+[^`]*`+)/);
-  return parts.map((p, i) => (i % 2 === 1 ? p : fn(p))).join("");
-}
-
 
 /** Escape a string for safe inclusion in HTML text/attribute context. */
 export function escapeHtml(s: string): string {
@@ -69,7 +62,7 @@ export function escapeHtml(s: string): string {
  */
 export function wikilinksToChips(text: string): string {
   return text.replace(WIKILINK_RE, (_all, title: string) =>
-    `<span class="wikilink-chip">${escapeHtml(title.trim())}</span>`);
+    `<span class="wikilink-chip">${escapeHtml(splitWikilink(title).label)}</span>`);
 }
 
 /**
@@ -88,7 +81,7 @@ export function escapeAndChipWikilinks(text: string): string {
   WIKILINK_RE.lastIndex = 0;
   for (let m = WIKILINK_RE.exec(text); m; m = WIKILINK_RE.exec(text)) {
     out += escapeHtml(text.slice(last, m.index)); // ordinary text: escaped once
-    out += `<span class="wikilink-chip">${escapeHtml(m[1].trim())}</span>`; // title: escaped once
+    out += `<span class="wikilink-chip">${escapeHtml(splitWikilink(m[1]).label)}</span>`; // title: escaped once
     last = m.index + m[0].length;
   }
   out += escapeHtml(text.slice(last));
