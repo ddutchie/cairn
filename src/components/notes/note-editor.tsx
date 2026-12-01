@@ -13,6 +13,7 @@ import { useCairnStore } from "@/store";
 import { useShallow } from "zustand/react/shallow";
 import { cn, formatRelative, plural, urlTransform } from "@/lib/utils";
 import { NoteExportMenu } from "./note-export-menu";
+import { NoteInsertMenu } from "./note-insert-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import type { Note } from "@/types";
@@ -28,6 +29,8 @@ import { BacklinksPanel, NoteTagBar } from "./BacklinksPanel";
 import { MDPreviewPanel } from "./MDPreviewPanel";
 import { NoteFindBar } from "./NoteFindBar";
 import { NOTE_FIND_EVENT, consumeNoteFind } from "@/lib/note-find";
+import { stripComments } from "../../../shared/notes/comments";
+import { useScrollToHeading } from "./use-scroll-to-heading";
 import { countWords, toggleCheckboxInSource, diffChangedLines, extractStructuredBlockAtOffset, migrateEditorMode, initialLivePreviewOn } from "./note-editor-utils";
 import { useNoteMarkdownComponents } from "./note-markdown-components";
 import { storage } from "@/lib/storage";
@@ -244,6 +247,7 @@ function NoteEditorLoaded({ note, onBack }: NoteEditorProps) {
 
   // Scroll container ref — used by TableOfContents to scroll to headings
   const previewScrollRef = useRef<HTMLDivElement>(null);
+  useScrollToHeading(note.id, mode, previewScrollRef, editorRef);
   // Ref to the prose-cairn div — used by PDF export to capture rendered HTML
   const proseRef = useRef<HTMLDivElement>(null);
 
@@ -706,6 +710,7 @@ function NoteEditorLoaded({ note, onBack }: NoteEditorProps) {
                 Read
               </button>
             </div>
+            {mode === "edit" && !isAiWriting && <NoteInsertMenu getView={() => editorRef.current?.getView() ?? null} />}
             {/* Live Preview toggle — only meaningful while editing. On = inline
                 widgets + marker hiding; off = raw Markdown. */}
             {mode === "edit" && (
@@ -935,7 +940,7 @@ function NoteEditorLoaded({ note, onBack }: NoteEditorProps) {
                      urlTransform={urlTransform}
                      components={mdComponents}
                    >
-                    {note.content}
+                    {stripComments(note.content)}
                   </ReactMarkdown>
                 </div>
               ) : (

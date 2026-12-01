@@ -22,7 +22,9 @@ import { tags as t } from "@lezer/highlight";
 import { defaultKeymap, indentWithTab, history, historyKeymap } from "@codemirror/commands";
 import { selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
 import { noteFindExtension } from "./note-find-extension";
-import { livePreview } from "@/lib/livePreview";
+import { renumberOnListDelete } from "./list-renumber";
+import { livePreview, noteTitleExists } from "@/lib/livePreview";
+import { useCairnStore } from "@/store";
 import { noteFilesClient } from "@/lib/ipc/notes";
 import { hasElectron } from "@/lib/ipc/client";
 
@@ -363,6 +365,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
             codeLanguages: languages,
           }),
           syntaxHighlighting(markdownHighlightStyle),
+          renumberOnListDelete,
           noteFindExtension,
           buildTheme(),
           cmPlaceholder(placeholder),
@@ -375,6 +378,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
           // Live Preview marker-hiding — compartment-controlled so it can be
           // toggled without recreating editor state.
           livePreviewCompartment.current.of(livePreviewEnabled ? livePreview() : []),
+          noteTitleExists.of((title) => useCairnStore.getState().notes.some((n) => n.title.toLowerCase() === title.toLowerCase())),
           // Compartment-controlled editability — reconfigured via readOnly prop
           editableCompartment.current.of(EditorView.editable.of(true)),
         ],

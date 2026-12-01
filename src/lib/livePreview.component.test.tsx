@@ -261,6 +261,10 @@ describe("livePreview decorations", () => {
 });
 
 describe("parseCalloutSource", () => {
+  it("shows a formatted title as plain text", () => {
+    expect(parseCalloutSource("> [!tip] A **bold** `code` title")?.title).toBe("A bold code title");
+  });
+
   it("parses type, title and body from a callout block", () => {
     const raw = "> [!warning] Be careful\n> line one\n> line two";
     const data = parseCalloutSource(raw);

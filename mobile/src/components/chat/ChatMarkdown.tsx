@@ -5,9 +5,10 @@ import { StreamdownText } from "react-native-streamdown";
 import { useTheme, withAlpha, type Theme } from "@/theme";
 import { findNoteIdByTitle, findCardIdByTitle, liveNoteTitleById, liveCardTitleById } from "@/db/queries";
 import { preprocessCairnMarkdown, noteTitleFromUrl, cardIdFromUrl, type WikilinkResolver } from "@cairn/shared/notes/markdown";
+import { resolveWikilinkRef } from "@cairn/shared/notes/wikilinks";
 import { SyncedImage } from "@/components/SyncedImage";
 import {
-  calloutsToAlerts, colorLiteralsToLinks, escapeRegExp, escapeSpoilers, findColorLiterals,
+  calloutsToAlerts, adaptMathAndDetails, colorLiteralsToLinks, escapeRegExp, escapeSpoilers, findColorLiterals,
   inlineEmbedsToText, markDeadWikilinks, splitSegments, COLOR_SCHEME,
 } from "@/chat/native-markdown";
 
@@ -96,7 +97,7 @@ export function ChatMarkdown({ content, fontFamily, fontWeight, lineHeight }: { 
       if (!hit) dead.add(ref);
       return hit;
     };
-    let src = preprocessCairnMarkdown(calloutsToAlerts(content), resolve, { imageEmbeds: true });
+    let src = preprocessCairnMarkdown(adaptMathAndDetails(calloutsToAlerts(content)), resolve, { imageEmbeds: true });
     src = markDeadWikilinks(colorLiteralsToLinks(escapeSpoilers(src)), dead);
     return { segments: splitSegments(src), colors: findColorLiterals(content) };
   }, [content]);
@@ -115,7 +116,7 @@ export function ChatMarkdown({ content, fontFamily, fontWeight, lineHeight }: { 
     const noteRef = noteTitleFromUrl(url);
     if (noteRef != null) {
       // A dead wikilink must not navigate.
-      const id = findNoteIdByTitle(noteRef) ?? (liveNoteTitleById(noteRef) ? noteRef : null);
+      const id = resolveWikilinkRef(noteRef, findNoteIdByTitle).hit ?? (liveNoteTitleById(noteRef) ? noteRef : null);
       if (id) router.push(`/note/${id}`);
       return;
     }
