@@ -10,7 +10,7 @@ import { DEATH_STYLE } from "../little-fire/passes/shared";
 import { TITAN_SLAM_WINDUP } from "../little-fire/night-waves";
 import type { Enemy } from "../little-fire/sim";
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
-import { Debris, drawRig } from "../pixel/rig";
+import { Debris, drawRig, partTransforms } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import type { CatalogueEntry } from "./catalogue";
 
@@ -48,14 +48,13 @@ export function foePreview(rigs: CharacterRigs, kind: FoeKind, cave: boolean): N
       drawRig(fb, cam, rig.kit, pose, 0, 0, 0, 0, 1.25, 1, pitch, 0, foeSquash(frame, foe));
     } else {
       if (!debris || elapsed < last) {
-        // The rig breaks from where it stood; a zero-tint draw only to get its part transforms.
-        const xf = drawRig(fb, cam, rig.kit, pose, 0, 0, 0, 0, 1.25, 1, pitch);
+        // The rig breaks from where it stood, so the first death frame already shows the pieces.
         debris = new Debris(48, mulberry32(21));
-        if (xf) debris.shatter(rig.kit, xf, 0, 0, 0, 0, 0, -1.4 / Math.sqrt(def.tuning.mass), 1, DEATH_STYLE[kind]);
+        debris.shatter(rig.kit, partTransforms(rig.kit, pose), 0, 0, 0, 0, 0, -1.4 / Math.sqrt(def.tuning.mass), 1, DEATH_STYLE[kind]);
       } else {
         for (let i = last; i < elapsed; i++) debris.step(() => 0);
-        debris.draw(fb, cam);
       }
+      debris.draw(fb, cam);
     }
     last = elapsed;
     return dying ? "DEATH" : winding ? "WIND-UP" : walking ? "WALK" : "IDLE";
