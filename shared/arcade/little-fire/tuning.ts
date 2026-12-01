@@ -18,3 +18,11 @@ export const TREE_RESPAWN_FRAMES = CYCLE_FRAMES * TREE_RESPAWN_DAYS;
 
 /** Wood drop cap and ground lifetime so late-night clearings never stay cluttered. */
 export const MAX_WOOD_DROPS = 28;
+
+export const BURN_DAY = 0.0085;
+
+export const BURN_NIGHT = 0.022;
+
+export const NIGHT_FRAC = 0.66;
+
+export const DUSK_FRAC = 0.56;

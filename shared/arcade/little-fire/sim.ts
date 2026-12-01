@@ -52,6 +52,9 @@ import { ParticleSystem } from "./systems/particles";
 import { PARTICLE_CAP } from "./tuning";
 import { WoodlandSystem } from "./systems/woodland";
 import { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS } from "./tuning";
+import { ClockSystem } from "./systems/clock";
+import { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC } from "./tuning";
+export { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC };
 export { TREE_RESPAWN_DAYS, CYCLE_FRAMES, WOOD_DROP_TTL, TREE_RESPAWN_FRAMES, MAX_WOOD_DROPS };
 export { PARTICLE_CAP };
 
@@ -60,15 +63,11 @@ export { type BridgeSpec, bridgeBounds } from "./bridge-collision";
 
 /** World radius; the layout is spread by `WORLD_SCALE` (see ground.ts). */
 export const WORLD_R = BAKE_R;
-export const DUSK_FRAC = 0.56;
-export const NIGHT_FRAC = 0.66;
 
 export const FIRE_MAX = 100;
 export const FIRE_START = 65;
 export const WOOD_FUEL = 18;
 export const FIRE_FEED_RANGE = 56;
-export const BURN_DAY = 0.0085;
-export const BURN_NIGHT = 0.022;
 /** Default wood carry capacity before Trail Pack upgrades. */
 export const BASE_MAX_WOOD = 8;
 /** Topping up an NPC's craft fire costs 1 wood and restores 45% of its stack. */
@@ -1541,18 +1540,6 @@ export class LittleFireSim {
     return { x: f.top.lx, y: f.top.y + 17, w: f.top.rx - f.top.lx, h: 5 };
   }
 
-  /** Jump the clock to a phase (debug inspection). */
-  setPhase(p: DayPhase): void {
-    this.phase = p;
-    this.cycleTick = p === "day" ? 0 : p === "dusk" ? Math.floor(CYCLE_FRAMES * (DUSK_FRAC + NIGHT_FRAC) / 2) : Math.floor(CYCLE_FRAMES * (NIGHT_FRAC + 0.94) / 2);
-    this.events.push(p === "night" ? "sting-night" : p === "dusk" ? "sting-dusk" : "sting-dawn");
-  }
-
-  /** Cycle day -> dusk -> night for inspection. */
-  cyclePhase(): void {
-    this.setPhase(this.phase === "day" ? "dusk" : this.phase === "dusk" ? "night" : "day");
-  }
-
   get heroLevel(): number {
     return Math.min(6, 1 + Math.floor((this.nightsSurvived + 1) / 2));
   }
@@ -1806,6 +1793,41 @@ export class LittleFireSim {
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    get cycleTick() { return sim.cycleTick; },
+    set cycleTick(v) { sim.cycleTick = v; },
+    get caveAttempted() { return sim.caveAttempted; },
+    set caveAttempted(v) { sim.caveAttempted = v; },
+    discoverCave: (...args) => sim.discoverCave(...args),
+    get day() { return sim.day; },
+    set day(v) { sim.day = v; },
+    get edgeEvent() { return sim.edgeEvent; },
+    set edgeEvent(v) { sim.edgeEvent = v; },
+    spawnEdgeEvent: (...args) => sim.spawnEdgeEvent(...args),
+    banner: (...args) => sim.banner(...args),
+    get bossSpawnedTonight() { return sim.bossSpawnedTonight; },
+    set bossSpawnedTonight(v) { sim.bossSpawnedTonight = v; },
+    get waveBudget() { return sim.waveBudget; },
+    set waveBudget(v) { sim.waveBudget = v; },
+    get spawnTimer() { return sim.spawnTimer; },
+    set spawnTimer(v) { sim.spawnTimer = v; },
+    get waveClearedTonight() { return sim.waveClearedTonight; },
+    set waveClearedTonight(v) { sim.waveClearedTonight = v; },
+    get upgrades() { return sim.upgrades; },
+    endRun: (...args) => sim.endRun(...args),
+    spawnWaveEnemy: (...args) => sim.spawnWaveEnemy(...args),
+    spawnBoss: (...args) => sim.spawnBoss(...args),
+    get heroLevel() { return sim.heroLevel; },
+    get nightsSurvived() { return sim.nightsSurvived; },
+    set nightsSurvived(v) { sim.nightsSurvived = v; },
+    get caveEntrance() { return sim.caveEntrance; },
+    set caveEntrance(v) { sim.caveEntrance = v; },
+    syncUpgradeStats: (...args) => sim.syncUpgradeStats(...args),
+    get selectedItem() { return sim.selectedItem; },
+    set selectedItem(v) { sim.selectedItem = v; },
+    get caveReward() { return sim.caveReward; },
+    get torches() { return sim.torches; },
+    relocateRimNomad: (...args) => sim.relocateRimNomad(...args),
+    get masteredClasses() { return sim.masteredClasses; },
     get drops() { return sim.drops; },
     get heroChopDamage() { return sim.heroChopDamage; },
     get treesChopped() { return sim.treesChopped; },
@@ -1814,15 +1836,20 @@ export class LittleFireSim {
     get heroClass() { return sim.heroClass; },
     get scorches() { return sim.scorches; },
     get shockwaves() { return sim.shockwaves; },
+    set shockwaves(v) { sim.shockwaves = v; },
     get hero() { return sim.hero; },
     get fire() { return sim.fire; },
     get tent() { return sim.tent; },
     get enemies() { return sim.enemies; },
+    set enemies(v) { sim.enemies = v; },
     get npcs() { return sim.npcs; },
     get rimNomad() { return sim.rimNomad; },
     get phase() { return sim.phase; },
+    set phase(v) { sim.phase = v; },
     get weather() { return sim.weather; },
+    set weather(v) { sim.weather = v; },
     get snowCover() { return sim.snowCover; },
+    set snowCover(v) { sim.snowCover = v; },
     get calm() { return sim.calm; },
     get t() { return sim.t; },
     get events() { return sim.events; },
@@ -1841,6 +1868,7 @@ export class LittleFireSim {
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly clockSystem = new ClockSystem(this.ctx);
   private readonly woodlandSystem = new WoodlandSystem(this.ctx);
   private readonly particleSystem = new ParticleSystem(this.ctx);
 
@@ -1854,6 +1882,8 @@ export class LittleFireSim {
   }
 
   // ── System delegates ──
+  setPhase(p: DayPhase): void { return this.clockSystem.setPhase(p); }
+  cyclePhase(): void { return this.clockSystem.cyclePhase(); }
   private pushDrop(d: WoodDrop): void { return this.woodlandSystem.pushDrop(d); }
 
   /** What foe behaviours (`foes/`) may touch. */
@@ -3703,7 +3733,7 @@ export class LittleFireSim {
       }
       return;
     }
-    this.stepClock();
+    this.clockSystem.stepClock();
     this.stepHero();
     this.stepNpcsAndWisps();
     this.penguinSystem.step();
@@ -3986,188 +4016,6 @@ export class LittleFireSim {
     this.moveTarget = null;
     this.keys.clear();
     this.banner("BACK ON THE SURFACE", "#a8d7ff");
-  }
-
-  private stepClock(): void {
-    this.cycleTick++;
-    const f = this.cycleTick / CYCLE_FRAMES;
-    const nextPhase: DayPhase = f < DUSK_FRAC ? "day" : f < NIGHT_FRAC ? "dusk" : "night";
-
-    if (this.cycleTick === 300 && !this.caveAttempted) {
-      this.discoverCave();
-    }
-
-    if (this.day >= 2 && this.cycleTick === 650 && !this.edgeEvent) {
-      this.spawnEdgeEvent();
-    }
-
-    if (nextPhase !== this.phase) {
-      this.phase = nextPhase;
-      this.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
-      if (nextPhase === "dusk") {
-        this.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
-      } else if (nextPhase === "night") {
-        this.edgeEvent = null;
-        this.bossSpawnedTonight = false;
-        if (!this.fire.lit) {
-          this.fire.lit = true;
-          this.fire.fuel = 28;
-        }
-        this.waveBudget = raidersForNight(this.day);
-        this.spawnTimer = 25;
-        this.waveClearedTonight = false;
-        this.banner(this.day === CINDER_TRIAL_NIGHT ? "NIGHT 10 · THE CINDER TRIAL" : `NIGHT ${this.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
-      }
-    }
-
-    // Accumulate snow during snowfall; rain washes it away quickly, sun melts it slowly
-    if (this.weather === "snow") {
-      this.snowCover = Math.min(1, this.snowCover + 1 / 900);
-    } else if (this.weather === "squall") {
-      this.snowCover = Math.max(0, this.snowCover - 1 / 420);
-    } else if (this.snowCover > 0) {
-      this.snowCover = Math.max(0, this.snowCover - (this.phase === "day" ? 1 / 1800 : 1 / 3600));
-    }
-
-    // Fire fuel burn (scales up each day as nights grow colder + weather squalls/snow; reduced by Hearthkeeper pitch resin)
-    if (this.fire.lit) {
-      const burnMult = Math.max(0.45, 1 - this.upgrades.hearth * 0.16);
-      const dayChill = Math.min(2.15, 1 + (this.day - 1) * 0.10);
-      const weatherMult = this.weather === "squall" ? 1.32 : this.weather === "snow" ? 1.22 : this.weather === "breeze" ? 1.12 : 1;
-      const rate = (this.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult;
-      this.fire.fuel = Math.max(0, this.fire.fuel - rate);
-      this.fire.level = this.fire.fuel >= 85 ? 3 : this.fire.fuel >= 45 ? 2 : 1;
-      if (this.fire.stoked > 0) this.fire.stoked--;
-      if (this.fire.hurtTimer > 0) this.fire.hurtTimer--;
-
-      if ((this.t & 1) === 0) {
-        this.particles.push({
-          x: this.fire.x + (this.rand() - 0.5) * 7,
-          y: this.fire.y + (this.rand() - 0.5) * 7,
-          z: 4,
-          vx: (this.rand() - 0.5) * 0.25,
-          vy: (this.rand() - 0.5) * 0.25,
-          vz: 0.65 + this.rand() * 0.55,
-          size: this.fire.level >= 2 ? 3 : 2,
-          color: this.rand() < 0.45 ? "#fff2a0" : this.rand() < 0.8 ? "#ff9e44" : "#ff5232",
-          life: 22,
-          maxLife: 22,
-          kind: "ember",
-        });
-      }
-
-      // Steam when rain or snow hits the fire, smoke when it burns low
-      const steamy = this.weather === "squall" || (this.weather === "snow" && (this.t & 15) === 0);
-      if ((steamy || this.fire.fuel < 20) && (this.t & 7) === 0) {
-        this.particles.push({
-          x: this.fire.x + (this.rand() - 0.5) * 10,
-          y: this.fire.y + (this.rand() - 0.5) * 10,
-          z: 10,
-          vx: (this.rand() - 0.5) * 0.2,
-          vy: (this.rand() - 0.5) * 0.2,
-          vz: 0.7 + this.rand() * 0.4,
-          size: 3,
-          color: steamy ? "#c8d8ea" : "#5a5a62",
-          life: 60,
-          maxLife: 60,
-          kind: "smoke",
-        });
-      }
-
-      if (this.fire.fuel <= 0) {
-        this.endRun("THE LITTLE FIRE WENT OUT", "fire");
-        return;
-      }
-    }
-
-    if (this.phase === "night" && this.waveBudget > 0) {
-      if (--this.spawnTimer <= 0) {
-        const active = this.enemies.reduce((count, e) => count + Number(e.hp > 0 && !e.isBoss), 0);
-        const capacity = 5 + Math.min(3, Math.floor(this.day / 3)) - active;
-        if (capacity <= 0) {
-          this.spawnTimer = 24;
-        } else {
-          const rolled = this.day <= 2 ? 1 + Number(this.rand() < 0.45) : 2 + Number(this.day >= 6 && this.rand() < 0.42);
-          const pack = Math.min(this.waveBudget, rolled, capacity);
-          const bearing = this.rand() * Math.PI * 2;
-          if (this.waveBudget === raidersForNight(this.day)) this.events.push("sting-wave");
-          for (let k = 0; k < pack; k++) this.spawnWaveEnemy(undefined, bearing);
-          this.waveBudget -= pack;
-          this.spawnTimer = Math.max(111, 168 - this.day * 5);
-          if (!this.bossSpawnedTonight && hasTitan(this.day) && this.waveBudget <= Math.floor(raidersForNight(this.day) * 0.79)) {
-            this.bossSpawnedTonight = true;
-            const boss = this.spawnBoss();
-            this.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);
-            this.spawnTimer += 145;
-          }
-        }
-      }
-    }
-
-    if (this.phase === "night" && this.waveBudget <= 0 && !this.waveClearedTonight && !this.enemies.some(e => e.hp > 0)) {
-      this.waveClearedTonight = true;
-      this.events.push("sting-cleared");
-    }
-
-    if (this.cycleTick >= CYCLE_FRAMES) {
-      this.cycleTick = 0;
-      this.phase = "day";
-      const oldLevel = this.heroLevel;
-      this.nightsSurvived++;
-      this.day++;
-      this.caveEntrance = null;
-      this.caveAttempted = false;
-      this.discoverCave(false);
-      if (this.heroLevel !== oldLevel) this.syncUpgradeStats();
-      if (this.nightsSurvived === 1 && this.selectedItem === "standard") this.selectedItem = "trailcoat";
-      this.addScore(150 * this.nightsSurvived + Math.round(this.fire.fuel));
-      this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + 35 + (this.caveReward?.heal ?? 0));
-
-      for (const e of this.enemies) {
-        this.particleSystem.spawnBurst(e.x, e.y, e.z + 8, "#fff2a0", 6);
-      }
-      this.enemies = [];
-      this.shockwaves = [];
-      this.bossSpawnedTonight = false;
-      // Age portable Camp Torches at dawn (each burns for 2 nights)
-      for (let i = this.torches.length - 1; i >= 0; i--) {
-        if (--this.torches[i].nightsLeft <= 0) this.torches.splice(i, 1);
-      }
-
-      // Roll daily weather (4-day cycle: clear -> breeze -> snow -> squall) & move Bram to a fresh outer quadrant
-      const cycle: readonly WeatherKind[] = ["clear", "breeze", "snow", "squall"];
-      this.weather = cycle[(this.day - 1) % cycle.length];
-      this.relocateRimNomad();
-
-      if (this.nightsSurvived === SURVIVE_NIGHTS) {
-        this.masteredClasses.add(this.heroClass);
-        this.events.push("win");
-        this.banner("FIVE NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
-        this.addScore(500);
-      } else if (this.nightsSurvived === CINDER_TRIAL_NIGHT) {
-        this.events.push("win");
-        this.banner("TEN NIGHTS · THE CINDER TRIAL IS OVER! (+1000)", "#ffe49e");
-        this.addScore(1000);
-      } else if (this.nightsSurvived === 1) {
-        this.events.push("sting-dawn");
-        this.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
-      } else if (this.heroLevel !== oldLevel) {
-        this.events.push("sting-dawn");
-        this.banner(`DAWN · HERO LEVEL ${this.heroLevel}`, "#ffe49e");
-      } else {
-        this.events.push("sting-dawn");
-        const wNote =
-          this.weather === "squall"
-            ? " · RAIN SQUALL (+BURN)"
-            : this.weather === "snow"
-              ? " · SNOWFALL (+CHILL)"
-              : this.weather === "breeze"
-                ? " · AUTUMN WIND"
-                : "";
-        const wCol = this.weather === "snow" ? "#d6ecff" : this.weather === "squall" ? "#8fb8ff" : "#a8f4e8";
-        this.banner(`DAWN · DAY ${this.day}${wNote}`, wCol);
-      }
-    }
   }
 
   private stepHero(): void {
