@@ -49,7 +49,7 @@ export type CaveFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
   | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveChunks" | "caveImpacts" | "caveMapCache"
   | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
-  | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "drawCryptDoorway" | "fb"
+  | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb"
   | "fireflies" | "flashes" | "fog" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
   | "lastWalk" | "line" | "liveFoes" | "pill" | "pitBaseZ" | "probeWeaponAcoustics" | "propR2" | "px" | "rect"
   | "rigs" | "sim" | "speechBubble" | "splatTick" | "stepCaveBlows" | "stepFlashes" | "strokeRect" | "sunExposure"
@@ -376,7 +376,7 @@ export function drawCave(f: CaveFrame): void {
       if (Math.abs(x - hero.x) > 180) continue;
       const g = s.surfaceZ(x, y - 3);
       // Side ways out of a crypt hall are still cut through raw rock.
-      if (crypt && cave.built.has(caveTileKey(x, y - 3))) f.drawCryptDoorway(cam, x, y, g, gap, style);
+      if (crypt && cave.built.has(caveTileKey(x, y - 3))) drawCryptDoorway(f, cam, x, y, g, gap, style);
       else {
         fb.drawBox(cam, x - 26, y, g - 3, x - gap, y + 6, g + 28, wr, wg, wb);
         fb.drawBox(cam, x + gap, y, g - 3, x + 26, y + 6, g + 28, wr, wg, wb);
@@ -387,7 +387,7 @@ export function drawCave(f: CaveFrame): void {
     // Every crypt hall is entered through a doorway at its south mouth.
     const mouthY = region.origin - cave.rooms[index].chamberDepth - 6;
     if (crypt && Math.abs(mouthY - hero.y) < 200 && Math.abs(region.x - hero.x) < 180) {
-      f.drawCryptDoorway(cam, region.x, mouthY, s.surfaceZ(region.x, mouthY + 9), 24, style);
+      drawCryptDoorway(f, cam, region.x, mouthY, s.surfaceZ(region.x, mouthY + 9), 24, style);
     }
     if (unlocked && final) drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
   }
@@ -528,6 +528,12 @@ export function drawCave(f: CaveFrame): void {
   }
 }
 
+/**
+ * Small motion that makes a cavern feel lived in: drops falling into still
+ * water with a ripple, spores drifting up from glowing fungi, and a bat
+ * colony wheeling under the roof of the current chamber. All derived from
+ * `animT`, so it costs no sim state.
+ */
 export function drawCaveAmbience(f: CaveFrame, cam: Cam3D, cave: NonNullable<LittleFireSim["cave"]>, drained: (x: number, y: number) => boolean): void {
   const s = f.sim, fb = f.fb, hero = s.hero, t = s.animT;
   for (const { x, y, phase } of nearbyCaveScenery(cave.scenery.drips, hero.y, 170)) {
@@ -640,4 +646,24 @@ export function drawCaveRewards(f: CaveFrame, cave: NonNullable<LittleFireSim["c
     f.text(`${i + 1}  ${reward.name.toUpperCase()}`, rect.x + 5, rect.y + 4, "#ffeac3");
     f.text(reward.effect.toUpperCase(), rect.x + 5, rect.y + 13, "#c7d4e6");
   });
+}
+
+/**
+ * A crypt doorway across a gate line at (x, y): dressed jambs on plinths
+ * with capitals, and a lintel with a keystone in the cave's trim colour.
+ */
+function drawCryptDoorway(f: CaveFrame, cam: Cam3D, x: number, y: number, g: number, gap: number,
+  style: { wall: readonly number[]; trim: readonly number[] }): void {
+  const fb = f.fb;
+  const [wr, wg, wb] = style.wall, [tr, tg, tb] = style.trim;
+  const sr = wr * 0.8 + tr * 0.2 + 18, sg = wg * 0.8 + tg * 0.2 + 18, sb = wb * 0.8 + tb * 0.2 + 18;
+  for (const side of [-1, 1]) {
+    const inner = x + side * gap, outer = x + side * 30;
+    const x0 = Math.min(inner, outer), x1 = Math.max(inner, outer);
+    fb.drawBox(cam, x0 - 1, y - 1, g - 3, x1 + 1, y + 7, g + 3, sr * 0.7, sg * 0.7, sb * 0.7);
+    fb.drawBox(cam, x0, y, g + 3, x1, y + 6, g + 26, sr, sg, sb);
+    fb.drawBox(cam, x0 - 1, y - 1, g + 24, x1 + 1, y + 7, g + 27, sr + 14, sg + 14, sb + 14);
+  }
+  fb.drawBox(cam, x - gap - 6, y - 1, g + 27, x + gap + 6, y + 7, g + 33, sr + 6, sg + 6, sb + 6);
+  fb.drawBox(cam, x - 3, y - 1.5, g + 26, x + 3, y + 7.5, g + 34, tr * 0.6 + sr * 0.5, tg * 0.6 + sg * 0.5, tb * 0.6 + sb * 0.5);
 }

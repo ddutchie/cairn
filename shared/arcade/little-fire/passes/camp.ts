@@ -4,7 +4,7 @@
  */
 import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { rgb } from "../../pixel/terrain";
-import { getForestMeshes, HERO_SPECS } from "../models";
+import { HERO_SPECS } from "../models";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
@@ -88,7 +88,6 @@ export function drawTorches(f: CampFrame): void {
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2 } = f;
-  const forest = getForestMeshes();
   f.torchPieces ??= splitMesh(f.torchMesh, 2, 3);
   const rise = assemblyTicks(f.torchPieces), fall = assemblyTicks(f.torchPieces, true);
   const liveTorch = f.liveTorch;

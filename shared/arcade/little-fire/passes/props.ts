@@ -130,7 +130,6 @@ export function drawScatter(f: PropsFrame): void {
 
 /** GPU-instanced interactive grass: dense taller blades strictly contained to baked grass & riverbank reed surfaces (never on dirt paths, camp dirt, ruins, or snow). Rebuilt only when hero crosses a cell boundary; wind sway + WakeField movement-map bending run 100% in GRASS_VS in 1 single draw call. */
 export function drawGrass(f: PropsFrame): void {
-  const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy } = f;

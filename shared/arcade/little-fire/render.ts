@@ -1,18 +1,11 @@
 import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
-import { drawCaveBurrow, drawCaveCascade, drawCaveGrowth } from "./cave-habitats";
-import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "./cave-scenery";
-import { drawCaveRuin, ruinMeshes } from "./cave-ruin-models";
-import { drawCaveChest } from "./cave-chest-visual";
 import { CharacterRigs } from "./character-rigs";
+import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS } from "./passes/shared";
+export { dropHop, treeWind } from "./passes/shared";
 import type { FrameCtx } from "./passes/frame";
-import { drawPenguins } from "./passes/penguins";
-import { altitudeOf, FOES, foeTable, titanBrain, type FoeLook, type FoeTellPaint } from "./foes";
+import { PASSES } from "./passes/index";
 import type { CaveBossAttack } from "./cave-boss";
-import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "./cave-boss-visual";
-import { buildCaveBossRig } from "./cave-boss-models";
-import { CAVE_TILE, caveCellKey, caveTileKey, CRYPT_FROM } from "./cave";
-import { CAVE_STEP } from "./cave-relief";
-import { CAVE_CHUNK, CaveChunkCache } from "./cave-chunks";
+import { CaveChunkCache } from "./cave-chunks";
 /**
  * A Little Fire — 3D renderer.
  *
@@ -23,67 +16,42 @@ import { CAVE_CHUNK, CaveChunkCache } from "./cave-chunks";
  * Peat Hollow), day-to-night lighting with warm multi-fire falloff, and particles.
  */
 
-import { ADVANCE, textWidth, wrap } from "../pixel/font";
-import { hudFrame, type HudRow, type PixelHud } from "../pixel/hud";
+import { type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
-import { INK, PixelPainter, type PixelBackend } from "../pixel/painter";
+import { PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx } from "../pixel/post";
 import { projectToScreen } from "../pixel/camera3d";
 import { fireLightAtten, phaseGrade, rigSun, sunVisibility } from "../pixel/daycycle";
-import { GroundDecals, castGroundShadow } from "../pixel/decals";
-import { getFlora, speciesFor } from "../pixel/flora";
+import { GroundDecals } from "../pixel/decals";
 import { FxTicker } from "../pixel/scene3d";
 import { LightFlashPool } from "../pixel/flashes";
 import { FootprintTrail, type FootprintKind } from "../pixel/trails";
 import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
-import { drawVoxelFlame } from "../pixel/voxels";
-import { assemblyTicks, drawAssembly, splitMesh, type AsmPiece } from "../pixel/assemble";
-import { bannerMesh, LowPoly } from "../pixel/lowpoly";
-import { propMesh } from "../pixel/props";
-import { ARMOR, WEAPONS } from "./equipment";
+import { type AsmPiece } from "../pixel/assemble";
+import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
-import { BLADE_PIVOT, bladeSwing, BOULDER_FUSE, BOULDER_RADIUS, DART_FLIGHT, pointAlong, spikeRise, type CaveTrap } from "./cave-traps";
-import { Debris, drawRig, posePart, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, type RigPose, type ShatterStyle } from "../pixel/rig";
+import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D } from "../pixel/raster3d";
-import { hash2, rgb } from "../pixel/terrain";
-import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
+import { rgb } from "../pixel/terrain";
+import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, type BakedGround } from "./ground";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
   buildFirePitMesh,
   buildTentMesh,
-  getForestMeshes,
-  getMountainRanges,
-  HERO_SPECS,
   heroModel,
   LOG_MODEL,
-  type FoeKind,
   type HeroClass,
 } from "./models";
-import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, STRIKE_REACH, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind, type TerrainZone } from "./sim";
-import { drawFoes, foePose, foeSquash } from "./passes/foes";
-import { LiveFoe, DEATH_STYLE } from "./passes/shared";
-import { drawHero, knockdownPose, drawKnockdownStars } from "./passes/hero";
-import { drawNpcs, drawRimNomad, drawEdgeEvent } from "./passes/npcs";
-import { treeWind } from "./passes/shared";
-import { drawProjectiles, drawParticles } from "./passes/projectiles";
-import { drawTent, drawFirePit, drawTorches } from "./passes/camp";
-import { drawRocks, drawScatter, drawGrass, drawDecor, drawTrees, drawDrops } from "./passes/props";
-import { DECOR_RADIUS } from "./passes/shared";
-import { drawVoxelFlames, forFires, drawBlobShadows, drawSlamRings, drawAtmosphere, drawParticleFx, drawWaterGlints } from "./passes/fx";
-import { PROP_RADIUS } from "./passes/shared";
-import { drawTerrainAndRiver, drawBridge, drawFences, drawHorizonMountains } from "./passes/terrain";
-import { drawEnemyHealthBars, drawNpcUnlock, drawNpcTrade, drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
-import { drawHud, drawHudHealth, drawBossBar, drawActionButton } from "./passes/hud/hud";
+import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type WeatherKind } from "./sim";
+import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
+import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
+import { drawHud } from "./passes/hud/hud";
 import { drawMap, drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
-import { drawCaveTraps, drawCaveMap } from "./passes/cave/traps-map";
 import { drawCave } from "./passes/cave/cave";
-import { CAVE_IMPACT_TICKS } from "./passes/shared";
-export { dropHop } from "./passes/shared";
-export { treeWind } from "./passes/shared";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
 
@@ -647,6 +615,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const r = this;
     return {
+      get prints() { return r.prints; },
       get chestRevealRoom() { return r.chestRevealRoom; },
       set chestRevealRoom(v) { r.chestRevealRoom = v; },
       get chestRevealStart() { return r.chestRevealStart; },
@@ -661,7 +630,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       stepCaveBlows: (...a) => r.stepCaveBlows(...a),
       configurePost: (...a) => r.configurePost(...a),
       get caveChunks() { return r.caveChunks; },
-      drawCryptDoorway: (...a) => r.drawCryptDoorway(...a),
       get caveImpacts() { return r.caveImpacts; },
       get caveBossRigs() { return r.caveBossRigs; },
       probeWeaponAcoustics: (...a) => r.probeWeaponAcoustics(...a),
@@ -769,7 +737,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get rigs() { return r.characterRigs; },
       sunExposure: (x, y, z) => r.sunExposure(x, y, z),
       // Set by draw() before any pass reads them.
-      cam: undefined as unknown as Cam3D, cx: 0, cy: 0, cz: 0, propR2: 0,
+      cam: undefined as unknown as Cam3D, cx: 0, cy: 0, cz: 0, propR2: 0, zone: "clearing", horizon: [0, 0, 0],
     };
   }
 
@@ -828,6 +796,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     frame.cy = focusY;
     frame.cz = focusZ;
     frame.propR2 = propR * propR;
+    frame.zone = zHero;
+    frame.horizon = [hr, hg, hb];
     // Sun by day, moon by night (+ stars): painted into the cleared sky on
     // the CPU path; the GPU sky shader computes the same bodies itself.
     const bodySun = rigSun(day, s.cycleTick / CYCLE_FRAMES);
@@ -849,73 +819,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.updateRig();
     prof?.end("setup");
 
-    // 1. 3D Terrain, Distant Alpine Horizon Peaks, Sunken River, Arched Bridges & Split-Rail Fences
-    prof?.begin("terrain");
-    drawTerrainAndRiver(this.passFrame);
-    const arch = getForestMeshes().cavernArch;
-    for (const entrance of s.caveEntrances) {
-      if (Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) >= 280) continue;
-      const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
-      const { x, y, z } = entrance;
-      fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);
-      if (!open) fb.drawBox(cam, x - 9, y + 2, z, x + 9, y + 10, z + 20, 66, 63, 68);
-      else {
-        const lights = fb.lights;
-        const glow = fb.glowPaint;
-        fb.setLights(null);
-        fb.glowPaint = 230;
-        for (const side of [-1, 1]) {
-          const bx = x + side * 12;
-          fb.drawBox(cam, bx - 2, y - 9, z + 7, bx + 2, y - 5, z + 19, 83, 216, 248);
-          fb.drawBox(cam, bx - 1, y - 10, z + 12, bx + 1, y - 9, z + 17, 205, 252, 255);
-        }
-        fb.glowPaint = glow;
-        fb.setLights(lights);
-      }
+    for (const pass of PASSES) {
+      prof?.begin(pass.name);
+      pass.draw(frame);
+      prof?.end(pass.name);
     }
-    drawHorizonMountains(this.passFrame);
-    this.prints.draw(fb, cam, this.heightFn, focusX, focusY, DECOR_RADIUS);
-    for (const b of s.bridges) drawBridge(this.passFrame, cam, b);
-    drawFences(this.passFrame, cam, focusX, focusY, focusZ);
-    prof?.end("terrain");
-
-    prof?.begin("camp");
-    // 2. Main Camp Tent & Mastery Banners (gated on tent pos) + Campfire Pit (+ Orbiting Ember Wisps if unlocked)
-    drawTent(this.passFrame);
-    drawFirePit(this.passFrame);
-    drawNpcs(this.passFrame);
-    drawRimNomad(this.passFrame);
-    drawEdgeEvent(this.passFrame);
-    drawTorches(this.passFrame);
-    // 3. Low-Poly Landmarks, Cavern Arches, Crystals, Amber Crags, Ruin Pillars, Boulders & Flowers
-    prof?.end("camp");
-    prof?.begin("props");
-    drawRocks(this.passFrame);
-    drawScatter(this.passFrame);
-    drawGrass(this.passFrame);
-    drawDecor(this.passFrame);
-    drawTrees(this.passFrame);
-    drawDrops(this.passFrame);
-    // 6. Night Enemies (foeModel faces -Y in mesh space, so rotate by -e.yaw + Math.PI)
-    prof?.end("props");
-    prof?.begin("actors");
-    drawFoes(this.passFrame);
-    // 6b. Friendly campfire penguins.
-    drawPenguins(frame);
-
-    drawProjectiles(this.passFrame);
-    drawParticles(this.passFrame);
-    drawHero(this.passFrame);
-    // 3D voxel flames depth-tested inside fb so they glow cleanly without 2D halo rings.
-    prof?.end("actors");
-    prof?.begin("fx");
-    drawVoxelFlames(this.passFrame);
-
-    // Grounding shadows (3D fans in the framebuffer), boss slam rings, interactive ground fog, then weather & post before blit.
-    drawBlobShadows(this.passFrame);
-    drawSlamRings(this.passFrame, cam);
-    drawAtmosphere(this.passFrame, cam, zHero, hr, hg, hb);
-    prof?.end("fx");
     this.probeWeaponAcoustics();
     // Blit 3D framebuffer to full canvas (GPU post replaces applyPost on capable backends)
     prof?.begin("post");
@@ -953,32 +861,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     prof?.end("blit");
 
     return this.snapshot();
-  }
-
-  /**
-   * Small motion that makes a cavern feel lived in: drops falling into still
-   * water with a ripple, spores drifting up from glowing fungi, and a bat
-   * colony wheeling under the roof of the current chamber. All derived from
-   * `animT`, so it costs no sim state.
-   */
-  /**
-   * A crypt doorway across a gate line at (x, y): dressed jambs on plinths
-   * with capitals, and a lintel with a keystone in the cave's trim colour.
-   */
-  private drawCryptDoorway(cam: Cam3D, x: number, y: number, g: number, gap: number,
-    style: { wall: readonly number[]; trim: readonly number[] }): void {
-    const fb = this.fb;
-    const [wr, wg, wb] = style.wall, [tr, tg, tb] = style.trim;
-    const sr = wr * 0.8 + tr * 0.2 + 18, sg = wg * 0.8 + tg * 0.2 + 18, sb = wb * 0.8 + tb * 0.2 + 18;
-    for (const side of [-1, 1]) {
-      const inner = x + side * gap, outer = x + side * 30;
-      const x0 = Math.min(inner, outer), x1 = Math.max(inner, outer);
-      fb.drawBox(cam, x0 - 1, y - 1, g - 3, x1 + 1, y + 7, g + 3, sr * 0.7, sg * 0.7, sb * 0.7);
-      fb.drawBox(cam, x0, y, g + 3, x1, y + 6, g + 26, sr, sg, sb);
-      fb.drawBox(cam, x0 - 1, y - 1, g + 24, x1 + 1, y + 7, g + 27, sr + 14, sg + 14, sb + 14);
-    }
-    fb.drawBox(cam, x - gap - 6, y - 1, g + 27, x + gap + 6, y + 7, g + 33, sr + 6, sg + 6, sb + 6);
-    fb.drawBox(cam, x - 3, y - 1.5, g + 26, x + 3, y + 7.5, g + 34, tr * 0.6 + sr * 0.5, tg * 0.6 + sg * 0.5, tb * 0.6 + sb * 0.5);
   }
 
   private chestRevealRoom: LittleFireSim["caveRoom"];

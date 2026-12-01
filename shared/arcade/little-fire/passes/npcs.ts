@@ -17,7 +17,6 @@ export function drawNpcs(f: NpcsFrame): void {
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2 } = f;
-  const wind = s.calm ? 0 : treeWind(s.weather);
   for (const n of s.npcs) {
     if ((n.fireX - cx) ** 2 + (n.fireY - cy) ** 2 > propR2) continue;
     // NPC's little fire pit (scaled down 0.78× so it reads as a cozy traveler's fire)

@@ -6,7 +6,7 @@ import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { hash2, mulberry32 } from "../../pixel/terrain";
 import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex } from "../ground";
-import { getMountainRanges } from "../models";
+import { getForestMeshes, getMountainRanges } from "../models";
 import type { BridgeSpec } from "../sim";
 import type { FrameCtx } from "./frame";
 import { PROP_RADIUS } from "./shared";
@@ -671,4 +671,30 @@ export function drawHorizonMountains(f: TerrainFrame): void {
   }
   fb.fogStart = prevFogStart;
   fb.fogEnd = prevFogEnd;
+}
+
+/** The cave arches on the surface, lit while this day's expedition is open. */
+export function drawCaveEntrances(f: TerrainFrame): void {
+  const { sim: s, fb, cam } = f;
+  const arch = getForestMeshes().cavernArch;
+  for (const entrance of s.caveEntrances) {
+    if (Math.hypot(entrance.x - s.hero.x, entrance.y - s.hero.y) >= 280) continue;
+    const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
+    const { x, y, z } = entrance;
+    fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);
+    if (!open) fb.drawBox(cam, x - 9, y + 2, z, x + 9, y + 10, z + 20, 66, 63, 68);
+    else {
+      const lights = fb.lights;
+      const glow = fb.glowPaint;
+      fb.setLights(null);
+      fb.glowPaint = 230;
+      for (const side of [-1, 1]) {
+        const bx = x + side * 12;
+        fb.drawBox(cam, bx - 2, y - 9, z + 7, bx + 2, y - 5, z + 19, 83, 216, 248);
+        fb.drawBox(cam, bx - 1, y - 10, z + 12, bx + 1, y - 9, z + 17, 205, 252, 255);
+      }
+      fb.glowPaint = glow;
+      fb.setLights(lights);
+    }
+  }
 }

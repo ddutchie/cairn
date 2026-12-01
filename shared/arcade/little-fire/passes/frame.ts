@@ -9,7 +9,7 @@
  */
 import type { Cam3D, Framebuffer3D } from "../../pixel/raster3d";
 import type { CharacterRigs } from "../character-rigs";
-import type { LittleFireSim } from "../sim";
+import type { LittleFireSim, TerrainZone } from "../sim";
 import type { LittleFireRenderer } from "../render";
 import type { PixelPainter } from "../../pixel/painter";
 
@@ -27,6 +27,9 @@ export interface FrameCtx {
   /** Height of the detail centre. */
   cz: number;
   propR2: number;
+  /** The hero's biome and the eased horizon colour, for fog and weather. */
+  zone: TerrainZone;
+  horizon: [number, number, number];
   readonly rigs: CharacterRigs;
   /** Sun reaching a point (0 in terrain shadow … 1 in full sun), for rig shading. */
   readonly sunExposure: (x: number, y: number, z: number) => number;
@@ -118,11 +121,11 @@ export interface FrameCtx {
   readonly stepCaveBlows: Renderer["stepCaveBlows"];
   readonly configurePost: Renderer["configurePost"];
   readonly caveChunks: Renderer["caveChunks"];
-  readonly drawCryptDoorway: Renderer["drawCryptDoorway"];
   readonly caveImpacts: Renderer["caveImpacts"];
   readonly caveBossRigs: Renderer["caveBossRigs"];
   readonly probeWeaponAcoustics: Renderer["probeWeaponAcoustics"];
   readonly tryGpuPost: Renderer["tryGpuPost"];
   readonly applyPost: Renderer["applyPost"];
   readonly blitFB: Painter["blitFB"];
+  readonly prints: Renderer["prints"];
 }
