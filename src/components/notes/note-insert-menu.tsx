@@ -30,7 +30,7 @@ export function NoteInsertMenu({ getView }: { getView: () => EditorView | null }
     const { from, to } = view.state.selection.main;
     const edit = buildInsert(view.state.doc.toString(), from, to, kind);
     view.dispatch({
-      changes: { from, to, insert: edit.insert },
+      changes: { from: edit.from, to: edit.to, insert: edit.insert },
       selection: { anchor: edit.selectFrom, head: edit.selectTo },
       scrollIntoView: true,
       userEvent: "input",

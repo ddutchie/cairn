@@ -31,7 +31,7 @@ export async function resolvePromptContext(
     if (term) backtickMatches.push(term);
   }
 
-  const known = new Set([...notes, ...cards].map((item) => item.title.toLowerCase()));
+  const known = new Set([...notes, ...cards].filter((item) => !item.archivedAt).map((item) => item.title.toLowerCase()));
   const uniqueWikilinks = Array.from(new Set(wikilinks.map(
     (wl) => resolveWikilinkRef(wl.title, (t) => (known.has(t.toLowerCase()) ? t : undefined)).target,
   )));

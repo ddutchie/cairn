@@ -31,7 +31,7 @@
 import type Database from "better-sqlite3";
 import { stripMarkdown } from "../host-shared/text-utils";
 import { changeFeedHead } from "./change-feed-queries";
-import { parseWikilinks, splitHeading, splitWikilink } from "../../shared/notes/wikilinks";
+import { parseWikilinks, resolveWikilinkRef } from "../../shared/notes/wikilinks";
 import { indexNotePeople } from "./people-indexing";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -49,13 +49,10 @@ const STOP = new Set([
   "than","about","would","there","their","these","those",
 ]);
 
-/** Extract [[Title]] wikilink targets from markdown content (lowercased). */
-function extractWikilinkTitles(content: string): string[] {
-  return parseWikilinks(content).flatMap((l) => {
-    const full = l.title.toLowerCase();
-    const target = splitWikilink(full).target;
-    return [...new Set([full, target, splitHeading(target).title])].filter(Boolean);
-  });
+/** The titles (lowercased) that the [[wikilinks]] in a body resolve to. */
+function extractWikilinkTitles(content: string, noteTitleToId: Map<string, string>): string[] {
+  const find = (title: string) => (noteTitleToId.has(title) ? title : undefined);
+  return parseWikilinks(content).flatMap((l) => resolveWikilinkRef(l.title.toLowerCase(), find).hit ?? []);
 }
 
 /** Tokenise text into lowercase words, filter stop-words, min length 5. */
@@ -249,7 +246,7 @@ function emitOutgoingLinks(
   noteTitleToId: Map<string, string>,
   titleMap: Map<string, string>,
 ): void {
-  for (const titleLower of extractWikilinkTitles(content)) {
+  for (const titleLower of extractWikilinkTitles(content, noteTitleToId)) {
     const targetId = noteTitleToId.get(titleLower);
     if (!targetId || targetId === noteId) continue;
     const [src, tgt] = canonical(noteId, targetId);
@@ -451,7 +448,7 @@ function computeIncremental(db: Database.Database, workspaceId: string, entityId
         if (yId === t.id) continue;
         const content = (y.content as string) || "";
         const [src, tgt] = canonical(yId, t.id);
-        if (t.wikilink && extractWikilinkTitles(content).includes(t.title)) {
+        if (t.wikilink && extractWikilinkTitles(content, noteTitleToId).includes(t.title)) {
           upsert(src, tgt, "wikilink", 1.0);
         }
         if (t.coMention) {

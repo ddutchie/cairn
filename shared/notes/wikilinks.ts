@@ -88,12 +88,15 @@ export function resolveWikilinkRef<T>(
   return { hit, target: title, label: shown, heading };
 }
 
-/** True when `content` contains a wikilink to `title` (case-insensitive). */
-export function linksToTitle(content: string, title: string): boolean {
+/**
+ * True when `content` contains a wikilink that resolves to `title`
+ * (case-insensitive). `isTitle` says which other (lower-cased) titles exist, so
+ * `[[Home | Docs]]` is not also a link to `Home` when a note has the whole name.
+ */
+export function linksToTitle(content: string, title: string, isTitle: (lower: string) => boolean = () => false): boolean {
   const wanted = title.toLowerCase();
   return parseWikilinks(content).some((l) => {
-    const full = l.title.toLowerCase();
-    const { target } = splitWikilink(full);
-    return full === wanted || target === wanted || splitHeading(target).title === wanted;
+    const find = (t: string) => (t === wanted || isTitle(t) ? t : undefined);
+    return resolveWikilinkRef(l.title.toLowerCase(), find).hit === wanted;
   });
 }

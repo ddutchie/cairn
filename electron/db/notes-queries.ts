@@ -494,12 +494,15 @@ export function wikilinkBacklinkIds(db: Database.Database, noteId: string): stri
   const rows = db
     .prepare(`SELECT id, content FROM notes WHERE deleted_at IS NULL AND id != ? AND instr(content, '[[') > 0`)
     .all(noteId) as Array<{ id: string; content: string | null }>;
+  const titles = new Set(
+    (db.prepare("SELECT title FROM notes WHERE deleted_at IS NULL").all() as Array<{ title: string }>).map((n) => n.title.toLowerCase()),
+  );
   const out: string[] = [];
   for (const r of rows) {
     const content = r.content ?? "";
     // Cheap reject: a match needs the title's text somewhere in the body.
     if (!content.toLowerCase().includes(titleLower.trim())) continue;
-    if (linksToTitle(content, target.title)) out.push(r.id);
+    if (linksToTitle(content, target.title, (t) => titles.has(t))) out.push(r.id);
   }
   return out;
 }

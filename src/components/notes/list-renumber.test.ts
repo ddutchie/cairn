@@ -48,3 +48,25 @@ describe("renumberOnListDelete", () => {
     expect(remove("1. a\n2. b\n3. c", "2. b\n", "input")).toBe("1. a\n3. c");
   });
 });
+
+const removeRange = (doc: string, from: number, to: number) =>
+  EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), renumberOnListDelete] })
+    .update({ changes: { from, to }, userEvent: "delete" }).state.doc.toString();
+
+describe("renumbering edge cases", () => {
+  it("leaves a half-deleted marker alone", () => {
+    const doc = "8. a\n9. b\n10. c";
+    expect(removeRange(doc, 5, 12)).toBe("8. a\n. c");
+  });
+
+  it("replaces a zero-padded number whole", () => {
+    const doc = "01. a\n02. b\n03. c";
+    expect(removeRange(doc, 6, 12)).toBe("01. a\n2. c");
+  });
+
+  it("renumbers to the end of a long list", () => {
+    const doc = Array.from({ length: 2000 }, (_, i) => `${i + 1}. item`).join("\n");
+    const out = removeRange(doc, doc.indexOf("2. item"), doc.indexOf("3. item"));
+    expect(out.endsWith("1999. item")).toBe(true);
+  });
+});

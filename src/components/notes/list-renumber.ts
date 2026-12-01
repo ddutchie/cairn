@@ -6,7 +6,7 @@
  * delete line), which would leave "1, 3".
  */
 
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type ChangeSpec, type Transaction } from "@codemirror/state";
 
 /**
@@ -25,9 +25,17 @@ export const renumberOnListDelete = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !isDeletion(tr)) return tr;
   const { doc } = tr.startState;
 
-  let end = 0;
-  tr.changes.iterChangedRanges((_from, to) => { end = Math.max(end, to); });
-  const tree = ensureSyntaxTree(tr.startState, end, 50) ?? syntaxTree(tr.startState);
+  // The whole document must be parsed, or the end of a long list would be missed
+  // and only part of it renumbered.
+  const tree = ensureSyntaxTree(tr.startState, doc.length, 50);
+  if (!tree) return tr;
+
+  /** True when any of the marker was deleted. */
+  const isTouched = (from: number, to: number) => {
+    let touched = false;
+    tr.changes.iterChangedRanges((a, b) => { if (a < to && b > from) touched = true; });
+    return touched;
+  };
 
   /** True when the whole "12." was deleted, not just edited. */
   const isRemoved = (from: number, to: number) => {
@@ -67,9 +75,10 @@ export const renumberOnListDelete = EditorState.transactionFilter.of((tr) => {
       previous = mark.number;
       if (removed) {
         gap++;
-      } else if (gap > 0) {
+      } else if (gap > 0 && !isTouched(mark.from, mark.to)) {
         const from = tr.changes.mapPos(mark.from, 1);
-        const digits = String(mark.number).length;
+        // The width as written ("03."), without the delimiter.
+        const digits = mark.to - mark.from - 1;
         changes.push({ from, to: from + digits, insert: String(mark.number - gap) });
       }
     }

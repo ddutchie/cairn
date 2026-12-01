@@ -33,7 +33,8 @@ export function findWordNear(text: string, word: string, pos: number): { from: n
 export function replaceMisspelledWord({ host, x, y }: SpellTarget, word: string, replacement: string): void {
   const view = EditorView.findFromDOM(host);
   if (view) {
-    if (view.state.readOnly) return;
+    // The note editor locks itself (during AI writes) with `editable`.
+    if (view.state.readOnly || !view.state.facet(EditorView.editable)) return;
     const pos = view.posAtCoords({ x, y }) ?? view.state.selection.main.from;
     const line = view.state.doc.lineAt(pos);
     const range = findWordNear(line.text, word, pos - line.from);

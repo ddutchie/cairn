@@ -4,6 +4,7 @@
  * testable on their own.
  */
 
+import { stepFence, type Fence } from "@cairn/shared/notes/code";
 import { replaceEmojiCodes } from "@cairn/shared/notes/emoji";
 
 // markdown-it's runtime shapes are `any`: there is no @types/markdown-it here.
@@ -91,11 +92,12 @@ export function mathPlugin(md: any) {
       let nextLine = startLine;
       let haveEnd = false;
       let firstLine = state.src.slice(startPos + 2, max);
-      if (firstLine.trim().endsWith("$$")) {
-        firstLine = firstLine.trim().replace(/\$\$$/, "");
+      const closing = firstLine.indexOf("$$");
+      if (closing !== -1) {
+        // `$$a$$ and more text` is inline math in a paragraph.
+        if (firstLine.slice(closing + 2).trim()) return false;
+        firstLine = firstLine.slice(0, closing);
         haveEnd = true;
-      } else if (firstLine.includes("$$")) {
-        return false; // `$$a$$ and more text` is inline math in a paragraph
       }
       const buf: string[] = firstLine ? [firstLine] : [];
       while (!haveEnd) {
@@ -138,7 +140,12 @@ export function detailsPlugin(md: any) {
       if (!open) return false;
 
       let close = -1;
+      let fence: Fence = null;
       for (let n = startLine + 1, depth = 1; n < endLine; n++) {
+        // Tags written inside a code block are text.
+        const step = stepFence(line(n), fence);
+        fence = step.fence;
+        if (step.isFence || fence) continue;
         if (/^<details[\s>]/i.test(line(n))) depth++;
         else if (/^<\/details>$/i.test(line(n)) && --depth === 0) {
           close = n;

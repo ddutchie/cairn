@@ -20,7 +20,7 @@
  */
 
 import { WIKILINK_RE, resolveWikilinkRef, splitWikilink } from "./wikilinks";
-import { maskComments, stripComments } from "./comments";
+import { stripComments, visibleLines } from "./comments";
 export { WIKILINK_RE };
 
 /** Matches an Obsidian embed `![[target]]` — group 1 is the target. Same
@@ -196,14 +196,14 @@ export function toggleCheckboxInSource(source: string, index: number): string {
   const listLineRe = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]/;
   const tableRowRe = /^\s*\|.*\|/;
 
-  // Count on the comment-masked text (what is rendered); edit the original at
-  // the same offset.
+  // Count on the text that is rendered (comments removed); edit the original at
+  // the matching offset.
   const lines = source.split("\n");
-  const visible = maskComments(source).split("\n");
+  const visible = visibleLines(source);
   let seen = 0;
 
   for (let i = 0; i < lines.length; i++) {
-    const line = visible[i];
+    const { text: line, offsets } = visible[i];
     // Offsets of the state character of each checkbox on this line.
     const states: number[] = [];
     const list = listLineRe.exec(line);
@@ -215,7 +215,7 @@ export function toggleCheckboxInSource(source: string, index: number): string {
       }
     }
     if (index < seen + states.length) {
-      const at = states[index - seen];
+      const at = offsets[states[index - seen]];
       const flipped = lines[i][at] === " " ? "x" : " ";
       lines[i] = lines[i].slice(0, at) + flipped + lines[i].slice(at + 1);
       return lines.join("\n");

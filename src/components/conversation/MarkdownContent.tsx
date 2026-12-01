@@ -13,6 +13,7 @@ import { useShallow } from "zustand/react/shallow";
 import { revealNote, revealCard } from "@/lib/events";
 import { isView } from "@/lib/views";
 import { splitMarkdownBlocks } from "@/lib/markdown/split-blocks";
+import { safeDecodeURIComponent } from "@/lib/utils";
 import { stripComments } from "../../../shared/notes/comments";
 import { parseWikilinks, resolveWikilinkRef } from "@/lib/wikilink-parser";
 import type { Note, TaskCard } from "@/types";
@@ -222,7 +223,7 @@ const MarkdownChunk = React.memo(function MarkdownChunk({ content, isUser }: { c
 
           if (href?.startsWith("cairn://note/")) {
             const [noteId, fragment] = href.replace("cairn://note/", "").split("#");
-            const heading = fragment ? decodeURIComponent(fragment) : undefined;
+            const heading = fragment ? safeDecodeURIComponent(fragment) : undefined;
             return (
               <button
                 type="button"

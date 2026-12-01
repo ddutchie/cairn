@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { consumeNoteHeading, findHeadingLine, requestNoteHeading } from "./note-heading";
+import { clearNoteHeading, findHeadingLine, peekNoteHeading, requestNoteHeading } from "./note-heading";
 import { resolveWikilinkRef } from "./wikilink-parser";
 
 const find = (t: string) => (["Plan", "C# tips"].includes(t) ? t : undefined);
@@ -20,10 +20,18 @@ describe("heading links", () => {
     expect(findHeadingLine("```\n# Next\n```", "Next")).toBeNull();
   });
 
-  it("parks a request for its note only", () => {
+  it("ignores link targets, comments and shorter fences", () => {
+    expect(findHeadingLine("## [Next](https://x.test/y) steps", "Next steps")).toBe(1);
+    expect(findHeadingLine("%%\n# Next\n%%\n# Next", "Next")).toBe(4);
+    expect(findHeadingLine("````\n```\n# Next\n````\n# Next", "Next")).toBe(5);
+  });
+
+  it("parks a request for its note until it is cleared", () => {
     requestNoteHeading("a", "H");
-    expect(consumeNoteHeading("b")).toBeNull();
-    expect(consumeNoteHeading("a")).toBe("H");
-    expect(consumeNoteHeading("a")).toBeNull();
+    expect(peekNoteHeading("b")).toBeNull();
+    expect(peekNoteHeading("a")).toBe("H");
+    expect(peekNoteHeading("a")).toBe("H");
+    clearNoteHeading("a");
+    expect(peekNoteHeading("a")).toBeNull();
   });
 });

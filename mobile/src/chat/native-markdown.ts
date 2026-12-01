@@ -4,8 +4,10 @@
  * markdown-it pipeline. All of them leave fenced code and inline code untouched.
  */
 
+import { mapOutsideInlineCode, stepFence, type Fence } from "@cairn/shared/notes/code";
 import { replaceEmojiCodes } from "@cairn/shared/notes/emoji";
 import { flattenDetails } from "@cairn/shared/notes/markdown";
+import { WIKILINK_RE } from "@cairn/shared/notes/wikilinks";
 
 export type GithubAlert = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION";
 
@@ -20,28 +22,7 @@ const ALERT_FOR: Record<string, GithubAlert> = {
 };
 
 const GITHUB_NAMES = new Set(["note", "tip", "important", "warning", "caution"]);
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const CALLOUT_RE = /^(\s{0,3}>\s?)\[!([A-Za-z]+)\][+-]?[ \t]*(.*)$/;
-
-/** An open fenced block: the marker character and the length of the opening run. */
-type Fence = { char: string; len: number } | null;
-
-/**
- * Advance CommonMark fence state by one line. A closing fence uses the same character, is at least as
- * long as the opener and carries nothing but whitespace; a backtick opener can't have a backtick in
- * its info string (that's inline code). `isFence` is true for the opening and closing lines themselves.
- */
-function stepFence(line: string, fence: Fence): { fence: Fence; isFence: boolean } {
-  const m = FENCE_RE.exec(line);
-  if (!m) return { fence, isFence: false };
-  const run = m[1];
-  if (fence === null) {
-    if (run[0] === "`" && m[2].includes("`")) return { fence, isFence: false };
-    return { fence: { char: run[0], len: run.length }, isFence: true };
-  }
-  if (run[0] === fence.char && run.length >= fence.len && m[2].trim() === "") return { fence: null, isFence: true };
-  return { fence, isFence: false };
-}
 
 /** Apply `fn` to every line outside a fenced code block. */
 function mapOutsideFences(src: string, fn: (line: string) => string): string {
@@ -79,12 +60,19 @@ export function calloutsToAlerts(src: string): string {
  * Escape lone dollars outside code, and flatten `<details>`, which it can't draw.
  */
 export function adaptMathAndDetails(src: string): string {
-  return mapOutsideFences(src, (line) =>
-    line
-      .split(/(`+[^`]*`+)/)
-      .map((part, i) => (i % 2 ? part : replaceEmojiCodes(flattenDetails(part)).replace(/(?<![$\\])\$(?!\$)/g, "\\$")))
-      .join(""),
-  );
+  const adapt = (text: string) => replaceEmojiCodes(flattenDetails(text)).replace(/(?<![$\\])\$(?!\$)/g, "\\$");
+  return mapOutsideFences(src, (line) => mapOutsideInlineCode(line, (text) => mapOutsideWikilinks(text, adapt)));
+}
+
+/** A wikilink is looked up by its title, so it must reach the resolver as typed. */
+function mapOutsideWikilinks(text: string, fn: (text: string) => string): string {
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(new RegExp(WIKILINK_RE.source, "g"))) {
+    out += fn(text.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + fn(text.slice(last));
 }
 
 /**

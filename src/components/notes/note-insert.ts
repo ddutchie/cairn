@@ -14,7 +14,9 @@ const SNIPPETS: Record<InsertKind, [string, string, string]> = {
 };
 
 export interface InsertEdit {
-  /** Replaces `from`–`to`. */
+  /** Replaces `from`–`to`, which can be narrower than the selection. */
+  from: number;
+  to: number;
   insert: string;
   selectFrom: number;
   selectTo: number;
@@ -22,6 +24,16 @@ export interface InsertEdit {
 
 export function buildInsert(doc: string, from: number, to: number, kind: InsertKind): InsertEdit {
   const [head, placeholder, tail] = SNIPPETS[kind];
+  // "== word ==" is not a highlight: keep surrounding spaces outside the markers.
+  if (kind === "highlight") {
+    const selected = doc.slice(from, to);
+    if (selected.trim()) {
+      from += selected.length - selected.trimStart().length;
+      to -= selected.length - selected.trimEnd().length;
+    } else {
+      from = to;
+    }
+  }
   let body = doc.slice(from, to) || placeholder;
   // Every line of a callout needs its ">".
   if (kind === "callout") body = body.replace(/\n/g, "\n> ");
@@ -37,5 +49,5 @@ export function buildInsert(doc: string, from: number, to: number, kind: InsertK
   }
 
   const selectFrom = from + lead.length + head.length;
-  return { insert: lead + head + body + tail + trail, selectFrom, selectTo: selectFrom + body.length };
+  return { from, to, insert: lead + head + body + tail + trail, selectFrom, selectTo: selectFrom + body.length };
 }

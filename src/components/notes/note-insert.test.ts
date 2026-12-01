@@ -3,7 +3,7 @@ import { buildInsert } from "./note-insert";
 
 const apply = (doc: string, from: number, to: number, kind: Parameters<typeof buildInsert>[3]) => {
   const edit = buildInsert(doc, from, to, kind);
-  const out = doc.slice(0, from) + edit.insert + doc.slice(to);
+  const out = doc.slice(0, edit.from) + edit.insert + doc.slice(edit.to);
   return { out, selected: out.slice(edit.selectFrom, edit.selectTo) };
 };
 
@@ -22,5 +22,6 @@ describe("buildInsert", () => {
 
   it("wraps a selection in a highlight, inline", () => {
     expect(apply("a word here", 2, 6, "highlight").out).toBe("a ==word== here");
+    expect(apply("a word here", 1, 7, "highlight").out).toBe("a ==word== here");
   });
 });

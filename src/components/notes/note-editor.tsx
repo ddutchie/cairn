@@ -710,7 +710,7 @@ function NoteEditorLoaded({ note, onBack }: NoteEditorProps) {
                 Read
               </button>
             </div>
-            {mode === "edit" && <NoteInsertMenu getView={() => editorRef.current?.getView() ?? null} />}
+            {mode === "edit" && !isAiWriting && <NoteInsertMenu getView={() => editorRef.current?.getView() ?? null} />}
             {/* Live Preview toggle — only meaningful while editing. On = inline
                 widgets + marker hiding; off = raw Markdown. */}
             {mode === "edit" && (

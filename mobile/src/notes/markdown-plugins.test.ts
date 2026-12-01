@@ -38,3 +38,15 @@ describe("mobile markdown plugins", () => {
     expect(types("<details>\ntext")).not.toContain("details_open");
   });
 });
+
+describe("mobile markdown plugins and code", () => {
+  it("ignores details tags inside a code block", () => {
+    const out = types("<details>\n<summary>A</summary>\n\n```html\n<details>\n```\n\n</details>\n\nafter");
+    expect(out.filter((t) => t === "details_close")).toHaveLength(1);
+  });
+
+  it("keeps $$a$$ followed by text inline", () => {
+    expect(types("$$a$$ and $$b$$")).not.toContain("math_block");
+    expect(types("$$a$$")).toContain("math_block");
+  });
+});

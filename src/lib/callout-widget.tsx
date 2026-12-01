@@ -38,7 +38,11 @@ export function parseCalloutSource(raw: string): CalloutData | null {
   if (!directive) return null;
   const body = stripped.slice(1).join("\n").trim();
   // The header shows plain text, as in Read mode.
-  const title = directive.title.replace(/(\*\*|==|~~|\*|`)(.+?)\1/g, "$2");
+  // Markers only count when they hug their text ("2 * 3 * 4" is not emphasis),
+  // and an escaped one is literal.
+  const title = directive.title
+    .replace(/(?<!\\)(\*\*|==|~~|\*|`)(?=\S)(.+?)(?<=[^\s\\])\1/g, "$2")
+    .replace(/\\([*`=~\\])/g, "$1");
   return { ...directive, title, body };
 }
 

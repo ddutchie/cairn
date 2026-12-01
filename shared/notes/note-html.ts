@@ -16,6 +16,7 @@
  * self-contained and avoid markdown-it re-escaping the wrapper div.
  */
 
+import { mapOutsideInlineCode } from "./code";
 import { WIKILINK_RE, parseCalloutHeader } from "./markdown";
 import { splitWikilink } from "./wikilinks";
 
@@ -44,19 +45,10 @@ export function transformOutsideCode(src: string, fn: (text: string) => string):
       continue;
     }
     // Ordinary line: transform, but skip inline-code spans (`…`).
-    out.push(transformOutsideInlineCode(line, fn));
+    out.push(mapOutsideInlineCode(line, fn));
   }
   return out.join("\n");
 }
-
-/** Apply `fn` to a line's text but not to its inline-code spans (`…`). */
-function transformOutsideInlineCode(line: string, fn: (text: string) => string): string {
-  // Split on backtick-delimited spans, keeping the delimiters. Odd indices are
-  // code spans (untouched); even indices are ordinary text (transformed).
-  const parts = line.split(/(`+[^`]*`+)/);
-  return parts.map((p, i) => (i % 2 === 1 ? p : fn(p))).join("");
-}
-
 
 /** Escape a string for safe inclusion in HTML text/attribute context. */
 export function escapeHtml(s: string): string {

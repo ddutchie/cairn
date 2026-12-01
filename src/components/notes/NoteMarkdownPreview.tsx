@@ -10,11 +10,11 @@
 
 import React, { useMemo, useState, useEffect } from "react";
 import ReactMarkdown, { type ExtraProps } from "react-markdown";
-import { urlTransform } from "@/lib/utils";
+import { urlTransform, safeDecodeURIComponent } from "@/lib/utils";
 import "katex/dist/katex.min.css";
 import { stripComments } from "../../../shared/notes/comments";
 import { resolveWikilinkRef } from "@/lib/wikilink-parser";
-import { requestNoteHeading } from "@/lib/note-heading";
+import { headingKey } from "@/lib/note-heading";
 import { renderCodeFence } from "./markdown-code-fence";
 import { agentClient } from "../../lib/ipc/agent";
 import { hasElectron } from "../../lib/ipc/client";
@@ -63,9 +63,14 @@ function PreviewWikilink({ title }: { title: string }) {
     <Tooltip content={target ? `Open: ${linked}` : linked ? `Note not found: ${linked}` : `Go to: ${heading}`}>
       <button
         type="button"
-        onClick={() => {
+        onClick={(e) => {
           if (!target) {
-            if (heading && !linked) requestNoteHeading(null, heading); // same note
+            // `[[#Heading]]`: scroll within this preview (no note editor owns it).
+            if (heading && !linked) {
+              [...(e.currentTarget.closest("[data-note-preview]")?.querySelectorAll("h1, h2, h3, h4, h5, h6") ?? [])]
+                .find((el) => headingKey(el.textContent ?? "") === headingKey(heading))
+                ?.scrollIntoView({ block: "nearest" });
+            }
             return;
           }
           if (target.projectId !== activeProjectId) setActiveProject(target.projectId);
@@ -88,14 +93,6 @@ interface MarkdownImageProps extends Omit<React.ImgHTMLAttributes<HTMLImageEleme
   src?: string;
   filePath?: string;
   projectRoot?: string;
-}
-
-function safeDecodeURIComponent(str: string): string {
-  try {
-    return decodeURIComponent(str);
-  } catch {
-    return str;
-  }
 }
 
 function MarkdownImage({ src, alt, title, filePath, projectRoot, ...props }: MarkdownImageProps) {
@@ -249,6 +246,7 @@ function NoteMarkdownPreviewImpl({ content, className, filePath, projectRoot, in
 
   return (
     <div
+      data-note-preview
       className={`prose-cairn ${
         inline
           ? "[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
