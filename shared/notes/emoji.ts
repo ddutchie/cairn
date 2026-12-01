@@ -4,6 +4,6 @@ import { nameToEmoji } from "gemoji";
 export function replaceEmojiCodes(text: string): string {
   if (!text.includes(":")) return text;
   return text.replace(/:([a-z0-9_+-]+):/g, (code, name: string) =>
-    Object.hasOwn(nameToEmoji, name) ? nameToEmoji[name] : code,
+    Object.prototype.hasOwnProperty.call(nameToEmoji, name) ? nameToEmoji[name] : code,
   );
 }

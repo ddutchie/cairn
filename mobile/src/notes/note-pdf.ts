@@ -25,6 +25,7 @@ import { flattenDetails } from "@cairn/shared/notes/markdown";
 import { stripComments } from "@cairn/shared/notes/comments";
 import { calloutsToHtml, wikilinksToChips, transformOutsideCode } from "@cairn/shared/notes/note-html";
 import { CELL_CHECKBOX_RE } from "@cairn/shared/notes/markdown";
+import { emojiPlugin } from "./markdown-plugins";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { File, Paths } from "expo-file-system";
@@ -58,6 +59,7 @@ const markdownItMark = require("markdown-it-mark");
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
 md.use(markdownItMark);
 md.use(tableCheckboxPlugin);
+md.use(emojiPlugin);
 
 /**
  * markdown-it plugin: recover GFM task-list checkboxes crammed into table cells.

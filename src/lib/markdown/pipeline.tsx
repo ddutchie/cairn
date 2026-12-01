@@ -6,7 +6,7 @@ import type { Root as MdastRoot, Blockquote, Paragraph, Text as MdastText } from
 import type { InlineMath } from "mdast-util-math";
 import { visit as mdastVisit } from "unist-util-visit";
 import { toString as mdastToString } from "mdast-util-to-string";
-import { replaceEmojiCodes } from "@/lib/markdown/emoji";
+import { replaceEmojiCodes } from "../../../shared/notes/emoji";
 import type { Plugin, PluggableList } from "unified";
 import type { Root, Element, Text, ElementContent, Parent } from "hast";
 import { visit, SKIP } from "unist-util-visit";

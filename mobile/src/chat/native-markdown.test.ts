@@ -107,6 +107,10 @@ describe("adaptMathAndDetails", () => {
     expect(adaptMathAndDetails("$5 and $$x$$ and `$HOME`")).toBe("\\$5 and $$x$$ and `$HOME`");
   });
 
+  it("shows emoji codes outside code", () => {
+    expect(adaptMathAndDetails(":rocket: `:rocket:`")).toBe("🚀 `:rocket:`");
+  });
+
   it("flattens a collapsible section", () => {
     expect(adaptMathAndDetails("<details>\n<summary>More</summary>\nbody\n</details>")).toBe("\n**More**\nbody\n");
   });

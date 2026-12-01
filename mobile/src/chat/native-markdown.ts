@@ -4,6 +4,7 @@
  * markdown-it pipeline. All of them leave fenced code and inline code untouched.
  */
 
+import { replaceEmojiCodes } from "@cairn/shared/notes/emoji";
 import { flattenDetails } from "@cairn/shared/notes/markdown";
 
 export type GithubAlert = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION";
@@ -81,7 +82,7 @@ export function adaptMathAndDetails(src: string): string {
   return mapOutsideFences(src, (line) =>
     line
       .split(/(`+[^`]*`+)/)
-      .map((part, i) => (i % 2 ? part : flattenDetails(part).replace(/(?<![$\\])\$(?!\$)/g, "\\$")))
+      .map((part, i) => (i % 2 ? part : replaceEmojiCodes(flattenDetails(part)).replace(/(?<![$\\])\$(?!\$)/g, "\\$")))
       .join(""),
   );
 }

@@ -33,7 +33,7 @@ import {
 } from "@cairn/shared/notes/markdown";
 import { resolveWikilinkRef } from "@cairn/shared/notes/wikilinks";
 import { headingSlug } from "@cairn/shared/notes/toc";
-import { calloutPlugin, detailsPlugin, mathPlugin } from "@/notes/markdown-plugins";
+import { calloutPlugin, detailsPlugin, emojiPlugin, mathPlugin } from "@/notes/markdown-plugins";
 
 // Mermaid + KaTeX bundle their renderer sources as ~1 MB inline strings
 // (mermaid-assets.ts alone is 3.5k lines). A static import would evaluate those
@@ -190,7 +190,8 @@ const markdownItInstance = MarkdownIt({ breaks: true, linkify: true, typographer
   .use(taskListPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0])
   .use(calloutPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0])
   .use(mathPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0])
-  .use(detailsPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0]);
+  .use(detailsPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0])
+  .use(emojiPlugin as unknown as Parameters<ReturnType<typeof MarkdownIt>["use"]>[0]);
 
 /**
  * markdown-it plugin: detect GFM task-list items. For each list item whose first

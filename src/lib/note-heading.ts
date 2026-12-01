@@ -3,7 +3,7 @@
  * note-find: the editor may not be mounted yet, so the request is parked here
  * and consumed by the editor for that note.
  */
-import { replaceEmojiCodes } from "@/lib/markdown/emoji";
+import { replaceEmojiCodes } from "../../shared/notes/emoji";
 
 export const NOTE_HEADING_EVENT = "cairn:note-heading";
 

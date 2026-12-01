@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const MarkdownIt = require("markdown-it");
-import { calloutPlugin, detailsPlugin, mathPlugin } from "./markdown-plugins";
+import { calloutPlugin, detailsPlugin, emojiPlugin, mathPlugin } from "./markdown-plugins";
 
-const md = new MarkdownIt({ breaks: true }).use(calloutPlugin).use(mathPlugin).use(detailsPlugin);
+const md = new MarkdownIt({ breaks: true }).use(calloutPlugin).use(mathPlugin).use(detailsPlugin).use(emojiPlugin);
 const tokens = (src: string): any[] => md.parse(src, {});
 const types = (src: string) => tokens(src).flatMap((t) => [t.type, ...(t.children ?? []).map((c: any) => c.type)]);
 
@@ -27,6 +27,11 @@ describe("mobile markdown plugins", () => {
     expect(out[0].meta.details).toEqual({ title: "More", open: false });
     expect(out.map((t) => t.type)).toEqual(expect.arrayContaining(["bullet_list_open", "details_close"]));
     expect(out.at(-2).content).toBe("after");
+  });
+
+  it("shows emoji codes in prose only", () => {
+    const [, inline] = tokens(":rocket: `:rocket:`");
+    expect(inline.children.map((c: any) => c.content).join("")).toBe("🚀 :rocket:");
   });
 
   it("leaves an unclosed <details> as text", () => {

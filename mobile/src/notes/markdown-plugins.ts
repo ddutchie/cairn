@@ -4,7 +4,21 @@
  * testable on their own.
  */
 
+import { replaceEmojiCodes } from "@cairn/shared/notes/emoji";
+
 /* eslint-disable @typescript-eslint/no-explicit-any -- markdown-it's runtime shapes (no @types/markdown-it) */
+
+/** `:smile:` → emoji in prose. Code tokens are not text tokens, so they keep their colons. */
+export function emojiPlugin(md: any) {
+  md.core.ruler.push("cairn_emoji", (state: any) => {
+    for (const token of state.tokens) {
+      for (const child of token.children ?? []) {
+        if (child.type === "text") child.content = replaceEmojiCodes(child.content);
+      }
+    }
+    return true;
+  });
+}
 
 /**
  * Strip the `[!type] Title` header line from callout blockquotes so it isn't
@@ -34,7 +48,7 @@ export function calloutPlugin(md: any) {
       inline.content = body.map((k: any) => k.content).join("");
       tokens[i].meta = {
         ...tokens[i].meta,
-        callout: { type: m[1].trim().toLowerCase(), title: title || undefined },
+        callout: { type: m[1].trim().toLowerCase(), title: replaceEmojiCodes(title) || undefined },
       };
     }
     return true;
