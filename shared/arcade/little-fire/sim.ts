@@ -60,6 +60,7 @@ import { WandererSystem } from "./systems/wanderers";
 import { NPC_TOPUP_GAIN, NPC_TOPUP_COST } from "./tuning";
 import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
+import { SoundSystem } from "./systems/soundscape";
 export { NPC_TOPUP_GAIN, NPC_TOPUP_COST };
 export { FIRE_MAX, WOOD_FUEL, FIRE_START, WORLD_R, MAX_TORCHES, TORCH_COST, FIRE_FEED_RANGE };
 export { BURN_DAY, BURN_NIGHT, NIGHT_FRAC, DUSK_FRAC };
@@ -1706,7 +1707,7 @@ export class LittleFireSim {
 
     const maxHp = cls === "melee" ? 120 : 100;
     this.soundCues.length = 0;
-    this.nextEnemyCall = 0;
+    this.soundSystem.nextEnemyCall = 0;
     this.impactProbe = undefined;
     this.impactEcho = undefined;
     this.hero = {
@@ -1749,16 +1750,19 @@ export class LittleFireSim {
     this.banner("KEEP THE LITTLE FIRE ALIVE · CHOP WOOD & SEEK CAMPS", "#ffb347");
   }
 
-  readonly soundCues: LittleFireCue[] = [];
   /** Sound's own randomness, so the soundscape never shifts the seeded gameplay. */
   private soundRand = mulberry32(0x50da);
-  private nextAmbientCallAt = 240;
-  private nextEnemyCall = 0;
   private lastGateSound = -1;
   private chestSoundPlayed = false;
 
   /** What the extracted systems (`systems/`) may touch. Getters, so they follow the sim replacing arrays on a new run. */
   private readonly ctx: SimCtx = ((sim: LittleFireSim): SimCtx => ({
+    get cave() { return sim.cave; },
+    get cavePathOpen() { return sim.cavePathOpen; },
+    zoneAt: (...args) => sim.zoneAt(...args),
+    get animT() { return sim.animT; },
+    bridgeDeckAt: (...args) => sim.bridgeDeckAt(...args),
+    snowDepthAt: (...args) => sim.snowDepthAt(...args),
     get penguins() { return sim.penguins; },
     get cozyPenguinId() { return sim.cozyPenguinId; },
     set cozyPenguinId(v) { sim.cozyPenguinId = v; },
@@ -1878,7 +1882,7 @@ export class LittleFireSim {
     rand: () => sim.rand(),
     soundRand: () => sim.soundRand(),
     nextId: () => sim.nextId++,
-    soundAt: (event, at) => sim.soundAt(event, at),
+    soundAt: (event, at) => sim.soundSystem.soundAt(event, at),
     burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
     addScore: (points) => sim.addScore(points),
     isWater: (x, y) => sim.isWater(x, y),
@@ -1888,6 +1892,7 @@ export class LittleFireSim {
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
+  private readonly soundSystem = new SoundSystem(this.ctx);
   private readonly cozySystem = new CozySystem(this.ctx);
   private readonly rimSystem = new RimSystem(this.ctx);
   private readonly wandererSystem = new WandererSystem(this.ctx);
@@ -1906,6 +1911,17 @@ export class LittleFireSim {
   }
 
   // ── System delegates ──
+  get soundCues() { return this.soundSystem.soundCues; }
+  get impactProbe() { return this.soundSystem.impactProbe; }
+  set impactProbe(v) { this.soundSystem.impactProbe = v; }
+  get impactEcho() { return this.soundSystem.impactEcho; }
+  set impactEcho(v) { this.soundSystem.impactEcho = v; }
+  get acousticDebug() { return this.soundSystem.acousticDebug; }
+  get acousticSample() { return this.soundSystem.acousticSample; }
+  set acousticSample(v) { this.soundSystem.acousticSample = v; }
+  get weaponReflection() { return this.soundSystem.weaponReflection; }
+  get acousticSpace() { return this.soundSystem.acousticSpace; }
+  get ambience() { return this.soundSystem.ambience; }
   get nearbyCozyPenguin() { return this.cozySystem.nearbyCozyPenguin; }
   enterCozyMode(...args: Parameters<CozySystem["enterCozyMode"]>) { return this.cozySystem.enterCozyMode(...args); }
   exitCozyMode(...args: Parameters<CozySystem["exitCozyMode"]>) { return this.cozySystem.exitCozyMode(...args); }
@@ -1962,174 +1978,14 @@ export class LittleFireSim {
     strikeFire: (damage, shake) => sim.fireSystem.strikeFire(damage, shake),
     get enemies() { return sim.enemies; },
     sighted: (x0, y0, x1, y1) => !sim.cave || sim.caveLineIsClear(x0, y0, x1, y1),
-    soundAt: (event, at) => sim.soundAt(event, at),
+    soundAt: (event, at) => sim.soundSystem.soundAt(event, at),
     burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
     addScorch: (x, y, r, ttl) => sim.addScorch(x, y, r, ttl),
     pop: (pop) => { sim.pops.push(pop); },
   }))(this);
 
-  private soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
-    const { x, y } = source;
-    const distance = Math.hypot(x - this.hero.x, y - this.hero.y);
-    if (distance >= 240 || this.soundCues.length >= 48) return;
-    const blocked = this.soundObstructed(x, y);
-    const warning = event.startsWith("foe-") && event.endsWith("-tell");
-    const foe = event.startsWith("foe-");
-    const falloff = 1 - distance / (foe ? 340 : 280);
-    const gain = warning ? Math.max(0.44, falloff * (blocked ? 0.64 : 1))
-      : falloff * (blocked ? 0.45 : 1);
-    // Air takes the top end off far sounds; rock in the way takes more.
-    const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
-    this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle });
-    if (isReflectiveImpact(event) && (arcadeFx().acoustics || arcadeFx().debug3d === "acoustics")) {
-      this.impactProbe = {
-        source: [x, y, (source.z ?? this.surfaceZ(x, y)) + 3],
-        listener: [this.hero.x, this.hero.y, this.hero.z + 11],
-        unitsPerMeter: 10,
-        space: this.cave ?? this.hero,
-        impact: { event, gain, at: Date.now() },
-      };
-    }
-  }
-
-  private soundPan(x: number, y: number): number {
-    const dx = x - this.hero.x, dy = y - this.hero.y;
-    return clamp(dx / Math.max(22, Math.hypot(dx, dy)), -0.85, 0.85);
-  }
-
-  private soundObstructed(x: number, y: number): boolean {
-    const { x: fromX, y: fromY } = this.hero;
-    const dx = x - fromX, dy = y - fromY;
-    const cave = this.cave;
-    if (cave) {
-      const gateY = this.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
-      const steps = Math.ceil(Math.hypot(dx, dy) / (CAVE_TILE / 3));
-      for (let i = 1; i < steps; i++) {
-        const sy = fromY + dy * i / steps;
-        if (sy >= gateY || !cave.world.floor.has(caveTileKey(fromX + dx * i / steps, sy))) return true;
-      }
-      return false;
-    }
-    const distance2 = dx * dx + dy * dy;
-    if (distance2 < 256) return false;
-    return this.rocks.some(rock => {
-      if (rock.kind !== "crag" && rock.kind !== "ruin" && rock.kind !== "rock") return false;
-      const t = ((rock.x - fromX) * dx + (rock.y - fromY) * dy) / distance2;
-      if (t <= 0.1 || t >= 0.9) return false;
-      const radius = (rock.kind === "crag" ? 14 : 9) * rock.scale;
-      return Math.hypot(rock.x - fromX - dx * t, rock.y - fromY - dy * t) < radius;
-    });
-  }
-
-  impactProbe?: AcousticProbe;
-  impactEcho?: AcousticEcho;
   /** Touch hosts send every new touch to `down()` (move with one finger, act with another). */
   readonly multiTouch = true;
-
-  get acousticDebug(): { space: string; tick: number } {
-    return { space: this.cave ? "cave" : "overworld", tick: this.t };
-  }
-
-  acousticSample?: { probe: AcousticProbe; reflection: AcousticReflection; at: number };
-
-  get weaponReflection(): AcousticReflection | undefined {
-    const sample = this.acousticSample;
-    if (this.state !== "play" || !sample || sample.probe.space !== (this.cave ?? this.hero) || Date.now() - sample.at > 350) return undefined;
-    const [x, y, z] = sample.probe.listener;
-    if (Math.hypot(x - this.hero.x, y - this.hero.y, z - this.hero.z - 11) > 18) return undefined;
-    return sample.reflection;
-  }
-
-  /**
-   * Ambient beds follow nearby fires and water, weather and enemy pressure.
-   * Underground, the cave floor and encounter gates soften blocked sources.
-   */
-  /** The space the hero hears through: reverb on every world effect. */
-  get acousticSpace(): AcousticSpace {
-    const cave = this.cave;
-    if (cave) return cave.index === cave.regions.length - 1 ? "chamber" : cave.index >= CRYPT_FROM ? "crypt" : "cave";
-    return this.zoneAt(this.hero.x, this.hero.y) === "ruins" ? "ruins" : "open";
-  }
-
-  get ambience(): AmbienceLevels {
-    return { ...this.ambienceBeds, space: this.acousticSpace };
-  }
-
-  /**
-   * How much danger is close: foes within reach weighted by how hard they hit,
-   * more for a boss, and more when the hero is badly hurt. Drives the tension
-   * drone and, past a point, the dread layer over it.
-   */
-  private get danger(): number {
-    let d = 0;
-    for (const e of this.enemies) {
-      if (e.hp <= 0 || e.dormant || Math.hypot(e.x - this.hero.x, e.y - this.hero.y) >= 170) continue;
-      d += e.isBoss ? 3 : FOES[e.kind].menace ?? 1;
-    }
-    if (d > 0 && this.hero.hp < this.hero.maxHp * 0.3) d += 1.5;
-    return d;
-  }
-
-  /** Night insects, quiet in rain and gone in snow. */
-  private get nightInsects(): number {
-    const level = this.phase === "night" ? 0.8 : this.phase === "dusk" ? 0.35 : 0;
-    return level * (this.weather === "squall" ? 0.25 : this.weather === "snow" ? 0 : 1);
-  }
-
-  private get ambienceBeds(): AmbienceLevels {
-    if (this.state !== "play") return { wind: 0.25 };
-    if (!this.cave && this.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, river: 0.22, night: this.nightInsects * 0.7 };
-    if (!this.cave && this.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
-    const fire = { level: 0, pan: 0, weight: 0 };
-    const surf = { level: 0, pan: 0, weight: 0 };
-    const river = { level: 0, pan: 0, weight: 0 };
-    const mix = (bed: typeof fire, x: number, y: number, reach: number, gain: number) => {
-      const proximity = clamp(1 - Math.hypot(x - this.hero.x, y - this.hero.y) / reach, 0, 1);
-      if (proximity <= 0) return;
-      const level = proximity * gain * (this.soundObstructed(x, y) ? 0.22 : 1);
-      bed.level = Math.max(bed.level, level);
-      bed.pan += this.soundPan(x, y) * level;
-      bed.weight += level;
-    };
-    const pan = (bed: typeof fire) => bed.weight ? bed.pan / bed.weight : 0;
-    const danger = this.danger;
-    const dread = clamp((danger - 2) * 0.18, 0, 0.85);
-    const cave = this.cave;
-    if (cave) {
-      if (cave.style.prop === "brazier") {
-        for (const brazier of nearbyCaveScenery(cave.scenery.decor, this.hero.y, 85)) mix(fire, brazier.x, brazier.y, 85, 0.5);
-      }
-      for (const spring of cave.springs) mix(surf, spring.x, spring.y, 95, 0.25);
-      for (const fall of cave.falls) mix(surf, fall.x, fall.y, 150, 0.8);
-      const space = this.acousticSpace;
-      const boss = space === "chamber" && this.enemies.some(e => e.isBoss && e.hp > 0);
-      return {
-        cave: space === "cave" ? 0.72 : 0.3,
-        crypt: space === "cave" ? 0 : 0.75,
-        boss: boss ? 0.85 : 0,
-        tension: clamp(danger * 0.14, 0, 0.7),
-        dread: boss ? Math.max(dread, 0.45) : dread,
-        fire: fire.level, firePan: pan(fire), surf: surf.level, surfPan: pan(surf),
-      };
-    }
-    if (this.fire.lit) mix(fire, this.fire.x, this.fire.y, 170, 0.35 + 0.65 * clamp(this.fire.fuel / this.fire.maxFuel, 0, 1));
-    for (const npc of this.npcs) {
-      const warmth = npc.level > 0 ? 0.45 + 0.35 * clamp(npc.stackFuel / npc.stackMax, 0, 1) : 0.45;
-      mix(fire, npc.fireX, npc.fireY, 125, warmth);
-    }
-    if (this.rimNomad) mix(fire, this.rimNomad.fireX, this.rimNomad.fireY, 115, 0.6);
-    for (const torch of this.torches) mix(fire, torch.x, torch.y, 85, 0.42);
-    for (const x of [this.hero.x - 36, this.hero.x, this.hero.x + 36]) mix(river, x, this.riverCenterY(x), 95, 0.65);
-    const wind = this.weather === "squall" ? 0.9 : this.weather === "breeze" ? 0.55 : this.weather === "snow" ? 0.45 : 0.25;
-    // At night the drone sits low on its own and climbs with each foe near; it falls back once they're gone.
-    const tension = this.phase === "night" ? clamp(0.22 + danger * 0.14, 0, 1) : this.phase === "dusk" ? 0.12 : clamp(danger * 0.1, 0, 0.5);
-    return {
-      fire: fire.level, firePan: pan(fire), wind, tension, dread,
-      river: river.level, riverPan: pan(river),
-      rain: this.weather === "squall" ? 0.85 : 0,
-      night: this.nightInsects,
-    };
-  }
 
   /** Radius around the main campfire where hearth heat melts snow (scales with fuel). */
   get fireMeltRadius(): number {
@@ -2234,7 +2090,7 @@ export class LittleFireSim {
   private drainCaveLake(): void {
     const cave = this.cave!;
     cave.sluice.drained = true;
-    this.soundAt("world-sluice", cave.sluice);
+    this.soundSystem.soundAt("world-sluice", cave.sluice);
     for (const step of cave.sluice.stairs) {
       const cell = cave.world.floor.get(caveTileKey(step.x, step.y));
       if (cell) cell.z = step.z;
@@ -2305,7 +2161,7 @@ export class LittleFireSim {
 
     if (wallAim) {
       wall.hits--;
-      this.soundAt("impact-stone", wall);
+      this.soundSystem.soundAt("impact-stone", wall);
       this.particleSystem.spawnBurst(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 10, "#c0aa8b", wall.hits ? 6 : 15);
       if (!wall.hits) this.banner("HIDDEN ALCOVE", "#ffd58c");
       return true;
@@ -2399,7 +2255,7 @@ export class LittleFireSim {
 
   private breakCavePot(pot: { x: number; y: number; healing: number; broken: boolean }): void {
     pot.broken = true;
-    this.soundAt("world-pot-break", pot);
+    this.soundSystem.soundAt("world-pot-break", pot);
     this.particleSystem.spawnBurst(pot.x, pot.y, 5, "#c98d64", 11);
     if (pot.healing > 0 && this.hero.hp < this.hero.maxHp) {
       const healed = Math.min(pot.healing, this.hero.maxHp - this.hero.hp);
@@ -2470,7 +2326,7 @@ export class LittleFireSim {
       const pts = def.tuning.score;
       this.addScore(pts);
       this.events.push("foe-fell");
-      this.soundAt(foeDeathCue(e), e);
+      this.soundSystem.soundAt(foeDeathCue(e), e);
       if (def.slain?.(e, this.foeCtx)) {
         // Announced its own way.
       } else if (e.taskTitle) {
@@ -3126,7 +2982,7 @@ export class LittleFireSim {
       const ward = this.cave.wards[this.cave.index];
       if (ward && !ward.lit && Math.hypot(this.hero.x - ward.x, this.hero.y - ward.y) < 14) {
         ward.lit = true;
-        this.soundAt("world-wardstone", ward);
+        this.soundSystem.soundAt("world-wardstone", ward);
         this.events.push("select");
         this.banner("WARDSTONE LIT", "#8fffe0");
       }
@@ -3143,16 +2999,16 @@ export class LittleFireSim {
       this.stepCaveTraps();
       if (!this.cave || this.state !== "play") return;
       this.stepCaveDrips();
-      this.stepEnemyCall();
-      this.stepSoundscape();
-      this.stepWarnings();
+      this.soundSystem.stepEnemyCall();
+      this.soundSystem.stepSoundscape();
+      this.soundSystem.stepWarnings();
       this.particleSystem.stepParticles();
       if (this.enemies.length === 0) this.cave.cleared = true;
       if (this.caveChestOpen) this.soundCaveChest();
       if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {
         const region = this.cave.regions[this.cave.index];
         this.lastGateSound = this.cave.index;
-        this.soundAt("world-gate", { x: region.x, y: region.gateY });
+        this.soundSystem.soundAt("world-gate", { x: region.x, y: region.gateY });
       }
       const next = this.cave.regions[this.cave.index + 1];
       if (this.cavePathOpen && next && this.hero.y >= next.origin - 72 &&
@@ -3169,9 +3025,9 @@ export class LittleFireSim {
     this.woodlandSystem.stepTreesAndDrops();
     this.stepProjectiles();
     this.stepEnemies();
-    this.stepEnemyCall();
-    this.stepSoundscape();
-    this.stepWarnings();
+    this.soundSystem.stepEnemyCall();
+    this.soundSystem.stepSoundscape();
+    this.soundSystem.stepWarnings();
     this.particleSystem.stepParticles();
   }
 
@@ -3372,7 +3228,7 @@ export class LittleFireSim {
   private soundCaveChest(): void {
     if (!this.cave || this.chestSoundPlayed) return;
     this.chestSoundPlayed = true;
-    this.soundAt("world-chest", this.cave.chest);
+    this.soundSystem.soundAt("world-chest", this.cave.chest);
   }
 
   chooseCaveReward(index: number): boolean {
@@ -3494,7 +3350,7 @@ export class LittleFireSim {
 
     h.z = this.surfaceZ(h.x, h.y, h.z);
     // The rig's feet reach their lowest pose at each sine zero crossing.
-    if (Math.floor(previousWalkPhase / Math.PI) < Math.floor(h.walkPhase / Math.PI)) this.stepSound();
+    if (Math.floor(previousWalkPhase / Math.PI) < Math.floor(h.walkPhase / Math.PI)) this.soundSystem.stepSound();
     const distFromFire = Math.hypot(h.x, h.y);
     if (distFromFire > this.furthestDist) this.furthestDist = distFromFire;
 
@@ -3732,7 +3588,7 @@ export class LittleFireSim {
         if (!this.calm) this.shake = Math.max(this.shake, 3.5);
       },
       cue: (event, at) => {
-        this.soundAt(event, at);
+        this.soundSystem.soundAt(event, at);
         if (event === "trap-crash") {
           this.particleSystem.spawnBurst(at.x, at.y, at.z + 6, "#8a7a6a", 16);
           if (!this.calm) this.shake = Math.max(this.shake, 4);
@@ -3771,83 +3627,7 @@ export class LittleFireSim {
       if (Math.hypot(drip.x - this.hero.x, drip.y - this.hero.y) > 110) continue;
       if (cave.sluice.drained && cave.sluice.lakeCells.has(caveTileKey(drip.x, drip.y))) continue;
       const variant = (this.animT + drip.phase) % 3;
-      this.soundAt(variant === 0 ? "water-drop-deep" : "water-drop-light", drip);
-    }
-  }
-
-  private stepEnemyCall(): void {
-    if (this.state !== "play" || this.animT < this.nextEnemyCall) return;
-    this.nextEnemyCall = this.animT + 24;
-    let nearest: Enemy | undefined;
-    let range = 175;
-    for (const foe of this.enemies) {
-      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.caveAttack || FOES[foe.kind].busy?.(foe.brain as never)) continue;
-      const distance = Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y);
-      if (distance >= range) continue;
-      nearest = foe;
-      range = distance;
-    }
-    if (!nearest) return;
-    this.nextEnemyCall = this.animT + 105 + (this.animT + nearest.id * 17) % 83;
-    this.soundAt(FOES[nearest.kind].ambientCall ?? "foe-ambient-growl", nearest);
-  }
-
-  /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
-  private stepSoundscape(): void {
-    if (this.state !== "play" || this.animT < this.nextAmbientCallAt) return;
-    const zone = this.cave ? this.currentZone : this.zoneAt(this.hero.x, this.hero.y);
-    const pick = nextAmbientCall({
-      space: this.acousticSpace,
-      phase: this.phase,
-      weather: this.weather,
-      wooded: zone === "woods" || zone === "hollow",
-    }, this.soundRand);
-    this.nextAmbientCallAt = this.animT + pick.wait;
-    if (!pick.call) return;
-    this.soundAt(pick.call, {
-      x: this.hero.x + Math.cos(pick.angle) * pick.distance,
-      y: this.hero.y + Math.sin(pick.angle) * pick.distance,
-    });
-  }
-
-  private nextHeartbeatAt = 0;
-  private nextSputterAt = 0;
-
-  /**
-   * Warnings you hear before you see: a heartbeat under 30% health that
-   * quickens as it falls, and the campfire sputtering when it runs low.
-   */
-  private stepWarnings(): void {
-    if (this.state !== "play" || this.cozyMode) return;
-    const hero = this.hero;
-    const health = hero.hp / hero.maxHp;
-    if (hero.hp > 0 && health < 0.3 && this.animT >= this.nextHeartbeatAt) {
-      this.events.push("heartbeat");
-      this.nextHeartbeatAt = this.animT + Math.round(40 + 100 * health);
-    }
-    const fire = this.fire;
-    if (!this.cave && fire.lit && fire.fuel > 0 && fire.fuel < fire.maxFuel * 0.2 && this.animT >= this.nextSputterAt) {
-      this.soundAt("fire-sputter", fire);
-      this.nextSputterAt = this.animT + 150 + Math.round(this.soundRand() * 110);
-    }
-  }
-
-  private stepSound(): void {
-    const h = this.hero;
-    const cave = this.cave;
-    if (cave) {
-      const key = caveTileKey(h.x, h.y);
-      const deck = cave.world.decks.get(key);
-      const wet = (!deck || h.z < deck.z - 2) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key)) &&
-        Array.from(nearbyCaveScenery(cave.scenery.water, h.y, CAVE_TILE)).some(cell => caveTileKey(cell.x, cell.y) === key);
-      this.soundAt(wet ? "step-water" : "step-stone", h);
-    } else if (this.bridgeDeckAt(h.x, h.y).onBridge) {
-      this.soundAt("step-wood", h);
-    } else {
-      const zone = this.zoneAt(h.x, h.y);
-      this.soundAt(this.isWater(h.x, h.y) ? "step-water" : this.snowDepthAt(h.x, h.y) > 0.35 ? "step-snow"
-        : zone === "ruins" ? "step-stone" : zone === "crags" ? "step-gravel"
-        : zone === "woods" || zone === "hollow" ? "step-grass" : "step-dirt", h);
+      this.soundSystem.soundAt(variant === 0 ? "water-drop-deep" : "water-drop-light", drip);
     }
   }
 
@@ -3855,7 +3635,7 @@ export class LittleFireSim {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       if (!this.caveLineIsClear(p.x, p.y, p.x + p.vx, p.y + p.vy)) {
-        this.soundAt(p.cls === "magic" ? "impact-magic" : "impact-stone", p);
+        this.soundSystem.soundAt(p.cls === "magic" ? "impact-magic" : "impact-stone", p);
         this.projectiles.splice(i, 1);
         continue;
       }
@@ -3895,7 +3675,7 @@ export class LittleFireSim {
         if (e.hp <= 0 || p.piercedFoe === e.id) continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= 16 && this.caveLineIsClear(p.x, p.y, e.x, e.y)) {
           hit = true;
-          if (p.splash > 0 && !p.fromWisp) this.soundAt("impact-magic", p);
+          if (p.splash > 0 && !p.fromWisp) this.soundSystem.soundAt("impact-magic", p);
           const l = Math.hypot(p.vx, p.vy) || 1;
           this.damageEnemy(e, p.damage, p.vx / l, p.vy / l, fromHero, fromTurret);
           if (p.splash > 0) {
@@ -3948,7 +3728,7 @@ export class LittleFireSim {
   private knockHeroDown(x: number, y: number): void {
     const hero = this.hero;
     if (hero.knockGrace > 0) return;
-    this.soundAt("body-fall", hero);
+    this.soundSystem.soundAt("body-fall", hero);
     const distance = Math.hypot(hero.x - x, hero.y - y);
     const dx = distance > 0.1 ? (hero.x - x) / distance : 0;
     const dy = distance > 0.1 ? (hero.y - y) / distance : -1;
@@ -3968,7 +3748,7 @@ export class LittleFireSim {
       const attack = e.caveAttack;
       if (--attack.remaining > 0) return true;
       e.caveAttack = undefined;
-      this.soundAt("foe-titan-slam", attack);
+      this.soundSystem.soundAt("foe-titan-slam", attack);
       this.particleSystem.spawnBurst(attack.x, attack.y, 5, boss.color, 14);
       // A ring of force spreads from where the blow lands; a charge or a cross
       // only kicks one up where it starts, and the wave the renderer runs along
@@ -4057,7 +3837,7 @@ export class LittleFireSim {
       }
     }
     e.caveAttack = attack;
-    this.soundAt("foe-titan-tell", e);
+    this.soundSystem.soundAt("foe-titan-tell", e);
   }
 
   private stepEnemies(): void {
@@ -4113,7 +3893,7 @@ export class LittleFireSim {
           e.attackCd = 120;
         } else {
           e.attackCd = 45;
-          this.soundAt("foe-melee-strike", e);
+          this.soundSystem.soundAt("foe-melee-strike", e);
           if (dHero <= STRIKE_REACH[e.kind] && this.hero.hurtTimer <= 0 && this.strikeHero(e.damage)) return;
         }
         continue;
@@ -4263,7 +4043,7 @@ export class LittleFireSim {
         // Every melee foe winds up first (the renderer draws its reach on the ground).
         e.aim = undefined;
         e.windup = e.windupMax = STRIKE_WINDUP[e.kind];
-        this.soundAt("foe-melee-tell", e);
+        this.soundSystem.soundAt("foe-melee-tell", e);
         if (!e.windup) {
           e.attackCd = 45;
           if (this.strikeHero(e.damage)) return;
@@ -4311,7 +4091,7 @@ export class LittleFireSim {
 
   /** A spitter looses its glob at the spot it marked when it began to wind up. */
   private launchFoeShot(e: Enemy, aim: { x: number; y: number; atFire: boolean }): void {
-    this.soundAt("foe-spit-release", e);
+    this.soundSystem.soundAt("foe-spit-release", e);
     const d = Math.hypot(aim.x - e.x, aim.y - e.y);
     this.foeShots.push({
       x0: e.x, y0: e.y, z0: e.z + 9, tx: aim.x, ty: aim.y, tz: this.surfaceZ(aim.x, aim.y),
@@ -4331,7 +4111,7 @@ export class LittleFireSim {
       shot.z = shot.z0 + (shot.tz - shot.z0) * u + Math.sin(Math.PI * u) * 34;
       if (u < 1) continue;
       this.foeShots.splice(i, 1);
-      this.soundAt("foe-spit-splash", { x: shot.tx, y: shot.ty });
+      this.soundSystem.soundAt("foe-spit-splash", { x: shot.tx, y: shot.ty });
       this.particleSystem.spawnBurst(shot.tx, shot.ty, shot.tz + 3, shot.cave ? "#9ff1ff" : "#ff9a3d", 9);
       if (shot.atFire && !this.cave) {
         if (Math.hypot(shot.tx - this.fire.x, shot.ty - this.fire.y) <= 24 && this.fire.hurtTimer === 0) {

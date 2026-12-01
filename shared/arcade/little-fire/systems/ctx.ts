@@ -35,7 +35,7 @@ export interface SimCtx {
   /** Sound-only RNG: never affects play, so it can be drawn freely. */
   readonly soundRand: () => number;
   readonly nextId: () => number;
-  readonly soundAt: LittleFireSim["soundAt"];
+  readonly soundAt: LittleFireSim["soundSystem"]["soundAt"];
   readonly burst: LittleFireSim["particleSystem"]["spawnBurst"];
   readonly addScore: LittleFireSim["addScore"];
   readonly isWater: LittleFireSim["isWater"];
@@ -112,4 +112,10 @@ export interface SimCtx {
   dragOrigin: LittleFireSim["dragOrigin"];
   dragCurrent: LittleFireSim["dragCurrent"];
   dragMoved: LittleFireSim["dragMoved"];
+  readonly cave: LittleFireSim["cave"];
+  readonly cavePathOpen: LittleFireSim["cavePathOpen"];
+  readonly zoneAt: LittleFireSim["zoneAt"];
+  readonly animT: LittleFireSim["animT"];
+  readonly bridgeDeckAt: LittleFireSim["bridgeDeckAt"];
+  readonly snowDepthAt: LittleFireSim["snowDepthAt"];
 }

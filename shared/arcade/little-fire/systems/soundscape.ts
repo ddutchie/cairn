@@ -1,0 +1,271 @@
+/**
+ * What the game sounds like from where the hero stands: placed cues with their
+ * gain, pan and muffling, the ambience beds, distant calls and warnings, and the
+ * room acoustics the hosts and renderer ask for. Sound draws from its own RNG,
+ * so nothing here moves the seeded gameplay.
+ */
+import { type AcousticEcho, type AcousticProbe, type AcousticReflection, type AcousticSpace, isReflectiveImpact } from "../../pixel/acoustics";
+import type { AmbienceLevels } from "../../pixel/ambience";
+import { arcadeFx } from "../../pixel/fx-settings";
+import { clamp } from "../../pixel/kinds";
+import type { LittleFireCue } from "../../pixel/sound";
+import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../cave";
+import { nearbyCaveScenery } from "../cave-scenery";
+import { FOES } from "../foes";
+import type { Enemy } from "../sim";
+import { nextAmbientCall } from "../soundscape";
+import type { SimCtx } from "./ctx";
+
+export type SoundCtx = Pick<SimCtx,
+  | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "enemies" | "events"
+  | "fire" | "hero" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
+  | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "weather" | "zoneAt">;
+
+export class SoundSystem {
+  constructor(private readonly ctx: SoundCtx) {}
+
+  readonly soundCues: LittleFireCue[] = [];
+
+  private nextAmbientCallAt = 240;
+
+  nextEnemyCall = 0;
+
+  soundAt(event: LittleFireCue["event"], source: { x: number; y: number; z?: number }): void {
+    const { x, y } = source;
+    const distance = Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y);
+    if (distance >= 240 || this.soundCues.length >= 48) return;
+    const blocked = this.soundObstructed(x, y);
+    const warning = event.startsWith("foe-") && event.endsWith("-tell");
+    const foe = event.startsWith("foe-");
+    const falloff = 1 - distance / (foe ? 340 : 280);
+    const gain = warning ? Math.max(0.44, falloff * (blocked ? 0.64 : 1))
+      : falloff * (blocked ? 0.45 : 1);
+    // Air takes the top end off far sounds; rock in the way takes more.
+    const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
+    this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle });
+    if (isReflectiveImpact(event) && (arcadeFx().acoustics || arcadeFx().debug3d === "acoustics")) {
+      this.impactProbe = {
+        source: [x, y, (source.z ?? this.ctx.surfaceZ(x, y)) + 3],
+        listener: [this.ctx.hero.x, this.ctx.hero.y, this.ctx.hero.z + 11],
+        unitsPerMeter: 10,
+        space: this.ctx.cave ?? this.ctx.hero,
+        impact: { event, gain, at: Date.now() },
+      };
+    }
+  }
+
+  private soundPan(x: number, y: number): number {
+    const dx = x - this.ctx.hero.x, dy = y - this.ctx.hero.y;
+    return clamp(dx / Math.max(22, Math.hypot(dx, dy)), -0.85, 0.85);
+  }
+
+  private soundObstructed(x: number, y: number): boolean {
+    const { x: fromX, y: fromY } = this.ctx.hero;
+    const dx = x - fromX, dy = y - fromY;
+    const cave = this.ctx.cave;
+    if (cave) {
+      const gateY = this.ctx.cavePathOpen ? Infinity : cave.regions[cave.index].gateY - CAVE_TILE;
+      const steps = Math.ceil(Math.hypot(dx, dy) / (CAVE_TILE / 3));
+      for (let i = 1; i < steps; i++) {
+        const sy = fromY + dy * i / steps;
+        if (sy >= gateY || !cave.world.floor.has(caveTileKey(fromX + dx * i / steps, sy))) return true;
+      }
+      return false;
+    }
+    const distance2 = dx * dx + dy * dy;
+    if (distance2 < 256) return false;
+    return this.ctx.rocks.some(rock => {
+      if (rock.kind !== "crag" && rock.kind !== "ruin" && rock.kind !== "rock") return false;
+      const t = ((rock.x - fromX) * dx + (rock.y - fromY) * dy) / distance2;
+      if (t <= 0.1 || t >= 0.9) return false;
+      const radius = (rock.kind === "crag" ? 14 : 9) * rock.scale;
+      return Math.hypot(rock.x - fromX - dx * t, rock.y - fromY - dy * t) < radius;
+    });
+  }
+
+  impactProbe?: AcousticProbe;
+
+  impactEcho?: AcousticEcho;
+
+  get acousticDebug(): { space: string; tick: number } {
+    return { space: this.ctx.cave ? "cave" : "overworld", tick: this.ctx.t };
+  }
+
+  acousticSample?: { probe: AcousticProbe; reflection: AcousticReflection; at: number };
+
+  get weaponReflection(): AcousticReflection | undefined {
+    const sample = this.acousticSample;
+    if (this.ctx.state !== "play" || !sample || sample.probe.space !== (this.ctx.cave ?? this.ctx.hero) || Date.now() - sample.at > 350) return undefined;
+    const [x, y, z] = sample.probe.listener;
+    if (Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y, z - this.ctx.hero.z - 11) > 18) return undefined;
+    return sample.reflection;
+  }
+
+  /**
+   * Ambient beds follow nearby fires and water, weather and enemy pressure.
+   * Underground, the cave floor and encounter gates soften blocked sources.
+   */
+  /** The space the hero hears through: reverb on every world effect. */
+  get acousticSpace(): AcousticSpace {
+    const cave = this.ctx.cave;
+    if (cave) return cave.index === cave.regions.length - 1 ? "chamber" : cave.index >= CRYPT_FROM ? "crypt" : "cave";
+    return this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y) === "ruins" ? "ruins" : "open";
+  }
+
+  get ambience(): AmbienceLevels {
+    return { ...this.ambienceBeds, space: this.acousticSpace };
+  }
+
+  /**
+   * How much danger is close: foes within reach weighted by how hard they hit,
+   * more for a boss, and more when the hero is badly hurt. Drives the tension
+   * drone and, past a point, the dread layer over it.
+   */
+  private get danger(): number {
+    let d = 0;
+    for (const e of this.ctx.enemies) {
+      if (e.hp <= 0 || e.dormant || Math.hypot(e.x - this.ctx.hero.x, e.y - this.ctx.hero.y) >= 170) continue;
+      d += e.isBoss ? 3 : FOES[e.kind].menace ?? 1;
+    }
+    if (d > 0 && this.ctx.hero.hp < this.ctx.hero.maxHp * 0.3) d += 1.5;
+    return d;
+  }
+
+  /** Night insects, quiet in rain and gone in snow. */
+  private get nightInsects(): number {
+    const level = this.ctx.phase === "night" ? 0.8 : this.ctx.phase === "dusk" ? 0.35 : 0;
+    return level * (this.ctx.weather === "squall" ? 0.25 : this.ctx.weather === "snow" ? 0 : 1);
+  }
+
+  private get ambienceBeds(): AmbienceLevels {
+    if (this.ctx.state !== "play") return { wind: 0.25 };
+    if (!this.ctx.cave && this.ctx.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, river: 0.22, night: this.nightInsects * 0.7 };
+    if (!this.ctx.cave && this.ctx.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
+    const fire = { level: 0, pan: 0, weight: 0 };
+    const surf = { level: 0, pan: 0, weight: 0 };
+    const river = { level: 0, pan: 0, weight: 0 };
+    const mix = (bed: typeof fire, x: number, y: number, reach: number, gain: number) => {
+      const proximity = clamp(1 - Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y) / reach, 0, 1);
+      if (proximity <= 0) return;
+      const level = proximity * gain * (this.soundObstructed(x, y) ? 0.22 : 1);
+      bed.level = Math.max(bed.level, level);
+      bed.pan += this.soundPan(x, y) * level;
+      bed.weight += level;
+    };
+    const pan = (bed: typeof fire) => bed.weight ? bed.pan / bed.weight : 0;
+    const danger = this.danger;
+    const dread = clamp((danger - 2) * 0.18, 0, 0.85);
+    const cave = this.ctx.cave;
+    if (cave) {
+      if (cave.style.prop === "brazier") {
+        for (const brazier of nearbyCaveScenery(cave.scenery.decor, this.ctx.hero.y, 85)) mix(fire, brazier.x, brazier.y, 85, 0.5);
+      }
+      for (const spring of cave.springs) mix(surf, spring.x, spring.y, 95, 0.25);
+      for (const fall of cave.falls) mix(surf, fall.x, fall.y, 150, 0.8);
+      const space = this.acousticSpace;
+      const boss = space === "chamber" && this.ctx.enemies.some(e => e.isBoss && e.hp > 0);
+      return {
+        cave: space === "cave" ? 0.72 : 0.3,
+        crypt: space === "cave" ? 0 : 0.75,
+        boss: boss ? 0.85 : 0,
+        tension: clamp(danger * 0.14, 0, 0.7),
+        dread: boss ? Math.max(dread, 0.45) : dread,
+        fire: fire.level, firePan: pan(fire), surf: surf.level, surfPan: pan(surf),
+      };
+    }
+    if (this.ctx.fire.lit) mix(fire, this.ctx.fire.x, this.ctx.fire.y, 170, 0.35 + 0.65 * clamp(this.ctx.fire.fuel / this.ctx.fire.maxFuel, 0, 1));
+    for (const npc of this.ctx.npcs) {
+      const warmth = npc.level > 0 ? 0.45 + 0.35 * clamp(npc.stackFuel / npc.stackMax, 0, 1) : 0.45;
+      mix(fire, npc.fireX, npc.fireY, 125, warmth);
+    }
+    if (this.ctx.rimNomad) mix(fire, this.ctx.rimNomad.fireX, this.ctx.rimNomad.fireY, 115, 0.6);
+    for (const torch of this.ctx.torches) mix(fire, torch.x, torch.y, 85, 0.42);
+    for (const x of [this.ctx.hero.x - 36, this.ctx.hero.x, this.ctx.hero.x + 36]) mix(river, x, this.ctx.riverCenterY(x), 95, 0.65);
+    const wind = this.ctx.weather === "squall" ? 0.9 : this.ctx.weather === "breeze" ? 0.55 : this.ctx.weather === "snow" ? 0.45 : 0.25;
+    // At night the drone sits low on its own and climbs with each foe near; it falls back once they're gone.
+    const tension = this.ctx.phase === "night" ? clamp(0.22 + danger * 0.14, 0, 1) : this.ctx.phase === "dusk" ? 0.12 : clamp(danger * 0.1, 0, 0.5);
+    return {
+      fire: fire.level, firePan: pan(fire), wind, tension, dread,
+      river: river.level, riverPan: pan(river),
+      rain: this.ctx.weather === "squall" ? 0.85 : 0,
+      night: this.nightInsects,
+    };
+  }
+
+  stepEnemyCall(): void {
+    if (this.ctx.state !== "play" || this.ctx.animT < this.nextEnemyCall) return;
+    this.nextEnemyCall = this.ctx.animT + 24;
+    let nearest: Enemy | undefined;
+    let range = 175;
+    for (const foe of this.ctx.enemies) {
+      if (foe.hp <= 0 || foe.dormant || foe.nest || foe.windup || FOES[foe.kind].telling?.(foe.brain as never) || foe.caveAttack || FOES[foe.kind].busy?.(foe.brain as never)) continue;
+      const distance = Math.hypot(foe.x - this.ctx.hero.x, foe.y - this.ctx.hero.y);
+      if (distance >= range) continue;
+      nearest = foe;
+      range = distance;
+    }
+    if (!nearest) return;
+    this.nextEnemyCall = this.ctx.animT + 105 + (this.ctx.animT + nearest.id * 17) % 83;
+    this.soundAt(FOES[nearest.kind].ambientCall ?? "foe-ambient-growl", nearest);
+  }
+
+  /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
+  stepSoundscape(): void {
+    if (this.ctx.state !== "play" || this.ctx.animT < this.nextAmbientCallAt) return;
+    const zone = this.ctx.cave ? this.ctx.currentZone : this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
+    const pick = nextAmbientCall({
+      space: this.acousticSpace,
+      phase: this.ctx.phase,
+      weather: this.ctx.weather,
+      wooded: zone === "woods" || zone === "hollow",
+    }, this.ctx.soundRand);
+    this.nextAmbientCallAt = this.ctx.animT + pick.wait;
+    if (!pick.call) return;
+    this.soundAt(pick.call, {
+      x: this.ctx.hero.x + Math.cos(pick.angle) * pick.distance,
+      y: this.ctx.hero.y + Math.sin(pick.angle) * pick.distance,
+    });
+  }
+
+  private nextHeartbeatAt = 0;
+
+  private nextSputterAt = 0;
+
+  /**
+   * Warnings you hear before you see: a heartbeat under 30% health that
+   * quickens as it falls, and the campfire sputtering when it runs low.
+   */
+  stepWarnings(): void {
+    if (this.ctx.state !== "play" || this.ctx.cozyMode) return;
+    const hero = this.ctx.hero;
+    const health = hero.hp / hero.maxHp;
+    if (hero.hp > 0 && health < 0.3 && this.ctx.animT >= this.nextHeartbeatAt) {
+      this.ctx.events.push("heartbeat");
+      this.nextHeartbeatAt = this.ctx.animT + Math.round(40 + 100 * health);
+    }
+    const fire = this.ctx.fire;
+    if (!this.ctx.cave && fire.lit && fire.fuel > 0 && fire.fuel < fire.maxFuel * 0.2 && this.ctx.animT >= this.nextSputterAt) {
+      this.soundAt("fire-sputter", fire);
+      this.nextSputterAt = this.ctx.animT + 150 + Math.round(this.ctx.soundRand() * 110);
+    }
+  }
+
+  stepSound(): void {
+    const h = this.ctx.hero;
+    const cave = this.ctx.cave;
+    if (cave) {
+      const key = caveTileKey(h.x, h.y);
+      const deck = cave.world.decks.get(key);
+      const wet = (!deck || h.z < deck.z - 2) && !(cave.sluice.drained && cave.sluice.lakeCells.has(key)) &&
+        Array.from(nearbyCaveScenery(cave.scenery.water, h.y, CAVE_TILE)).some(cell => caveTileKey(cell.x, cell.y) === key);
+      this.soundAt(wet ? "step-water" : "step-stone", h);
+    } else if (this.ctx.bridgeDeckAt(h.x, h.y).onBridge) {
+      this.soundAt("step-wood", h);
+    } else {
+      const zone = this.ctx.zoneAt(h.x, h.y);
+      this.soundAt(this.ctx.isWater(h.x, h.y) ? "step-water" : this.ctx.snowDepthAt(h.x, h.y) > 0.35 ? "step-snow"
+        : zone === "ruins" ? "step-stone" : zone === "crags" ? "step-gravel"
+        : zone === "woods" || zone === "hollow" ? "step-grass" : "step-dirt", h);
+    }
+  }
+}
