@@ -547,10 +547,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const camps = budgetLights(s.npcs.map((n) => {
       const dim = n.level > 0 && n.stackFuel < 32 ? 0.68 : 1;
       return { x: n.fireX, y: n.fireY, z: n.fireZ + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.0 * dim * flicker * fa.fire, range: n.fireRadius * fa.range };
-    }), gpu ? 5 : 3, fromFocus, 60);
+    }), gpu ? 5 : 2, fromFocus, 60);
     const torches = budgetLights(s.torches.map((tc) => (
       { x: tc.x, y: tc.y, z: tc.z + 10, r: 1, g: 0.64, b: 0.27, intensity: 0.85 * flicker * fa.fire, range: 90 * fa.range }
-    )), gpu ? 5 : 2, fromFocus, 60);
+    )), gpu ? 5 : 1, fromFocus, 60);
     pts.push(...camps, ...torches);
     fires.push(...camps, ...torches);
     if (s.edgeEvent && !s.edgeEvent.claimed) {

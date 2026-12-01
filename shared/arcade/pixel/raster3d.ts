@@ -1459,10 +1459,13 @@ export class Framebuffer3D {
     const dx = wx - fx, dy = wy - fy, dz = wz - fz;
     if (dx * dx + dy * dy + dz * dz <= lim * lim) return true;
     const pts = this.lights?.points;
-    if (pts && pts.length > 0 && pts[0].intensity > 0.25) {
-      const p0 = pts[0];
-      const plim = p0.range + rad;
-      const px = wx - p0.x, py = wy - p0.y, pz = wz - p0.z;
+    if (!pts) return false;
+    // Any light that may cast a shadow: one the game chose, or else the first.
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (!((p.shadow ?? 0) > 0.001 || (i === 0 && p.intensity > 0.25))) continue;
+      const plim = p.range + rad;
+      const px = wx - p.x, py = wy - p.y, pz = wz - p.z;
       if (px * px + py * py + pz * pz <= plim * plim) return true;
     }
     return false;

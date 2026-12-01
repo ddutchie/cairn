@@ -9,6 +9,18 @@ export const PT_SHADOW_TILE = 256;
 
 type Axis = [number, number, number];
 
+/**
+ * Which of a rig's lights cast shadows, strongest first. A game that sets
+ * `shadow` on any light chooses them; otherwise the first light casts.
+ */
+export function ptShadowCasters(pts: ReadonlyArray<{ prm: ArrayLike<number>; shadow?: number }>): { light: number; strength: number }[] {
+  if (pts.some((p) => p.shadow !== undefined)) {
+    return pts.map((p, light) => ({ light, strength: p.shadow ?? 0 })).filter((c) => c.light < 16 && c.strength > 0.001)
+      .sort((a, b) => b.strength - a.strength);
+  }
+  return pts.length > 0 && pts[0].prm[0] > 0.25 ? [{ light: 0, strength: 1 }] : [];
+}
+
 /** Right, up and forward of each face, in atlas column order. */
 export const PT_SHADOW_FACES: ReadonlyArray<{ r: Axis; u: Axis; f: Axis }> = [
   { r: [0, 1, 0], u: [0, 0, 1], f: [1, 0, 0] },

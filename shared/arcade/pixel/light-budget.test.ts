@@ -1,5 +1,6 @@
 /** Light slots fade as they change hands, and culled triangles still cast shadows. */
 import { describe, expect, it } from "vitest";
+import { ptShadowCasters } from "../gpu/shaders/pt-shadow";
 import { assignShadows, budgetByScore, edgeFade } from "./light-budget";
 import { Framebuffer3D, makeCam3D, type LightRig, type RigPointLight } from "./raster3d";
 
@@ -63,5 +64,27 @@ describe("shadow casters", () => {
     const fb = drawBox(true, rig);
     fb.clearSky(0, 0, 0, 0, 0, 0);
     expect(fb.casterCount).toBe(0);
+  });
+});
+
+describe("shadow casting lights", () => {
+  it("takes the lights a game chose, else the first if it is bright enough", () => {
+    const pt = (intensity: number, shadow?: number) => ({ prm: [intensity, 0.01], shadow });
+    expect(ptShadowCasters([pt(0.1), pt(1)])).toEqual([]);
+    expect(ptShadowCasters([pt(1), pt(1)])).toEqual([{ light: 0, strength: 1 }]);
+    expect(ptShadowCasters([pt(1, 0), pt(1, 0.5), pt(1, 1)])).toEqual([{ light: 2, strength: 1 }, { light: 1, strength: 0.5 }]);
+  });
+});
+
+describe("off-screen caster zone", () => {
+  it("reaches around any shadow casting light, not only the first", () => {
+    const fb = new Framebuffer3D(64, 64);
+    const cam = makeCam3D({ x: 0, y: -80, z: 60 }, { x: 0, y: 0, z: 0 }, 64, 64, 50, 1, 500);
+    const zone = fb as unknown as { inShadowZone(c: typeof cam, x: number, y: number, z: number, rad: number): boolean };
+    const near = (shadow: number) => {
+      fb.setLights({ ambientR: 1, ambientG: 1, ambientB: 1, sunDirX: 0, sunDirY: 0, sunDirZ: 1, sunR: 0, sunG: 0, sunB: 0, points: [light(0), { ...light(2000), shadow }] });
+      return zone.inShadowZone(cam, 2010, 0, 0, 5);
+    };
+    expect([near(1), near(0)]).toEqual([true, false]);
   });
 });

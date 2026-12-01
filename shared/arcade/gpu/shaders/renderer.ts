@@ -42,7 +42,7 @@ import { FULLSCREEN_VS } from "./fullscreen";
 import { ENH_PORT_FS, ENH_PORT_VS } from "./enh-port";
 import { PORT_FS, PORT_VS } from "./parity";
 import { ENH_SKY_FS, SKY_FS } from "./sky";
-import { MAX_PT_SHADOWS, PT_SHADOW_FACES, PT_SHADOW_HEIGHT, PT_SHADOW_TILE, PT_SHADOW_WIDTH } from "./pt-shadow";
+import { MAX_PT_SHADOWS, PT_SHADOW_FACES, PT_SHADOW_HEIGHT, PT_SHADOW_TILE, PT_SHADOW_WIDTH, ptShadowCasters } from "./pt-shadow";
 import { PT_SHADOW_FS, PT_SHADOW_VS, SHADOW_FS, SHADOW_VS } from "./shadow";
 import { BLUR_FS } from "./blur";
 import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
@@ -801,7 +801,7 @@ export function makePortRenderer(
         // map all night instead of flickering at the day cutoff.
         if (lum > 0.045 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
       }
-      if (!ptRig && s.rig.pts.length > 0) {
+      if (!ptRig && ptShadowCasters(s.rig.pts).length > 0) {
         ptRig = s.rig;
       }
     }
@@ -838,12 +838,7 @@ export function makePortRenderer(
     ptSlots.length = 0;
     if (ptRig && ptShadowProg && ptShadowFbo) {
       const pts = ptRig.pts;
-      // A game that sets `shadow` on any light chooses the casters; otherwise the first light casts.
-      const chosen = pts.some((p) => p.shadow !== undefined)
-        ? pts.map((p, light) => ({ light, strength: p.shadow ?? 0 })).filter((c) => c.light < 16 && c.strength > 0.001)
-          .sort((a, b) => b.strength - a.strength)
-        : pts[0].prm[0] > 0.25 ? [{ light: 0, strength: 1 }] : [];
-      for (const { light, strength } of chosen.slice(0, maxPtShadows)) {
+      for (const { light, strength } of ptShadowCasters(pts).slice(0, maxPtShadows)) {
         const p = pts[light];
         ptSlots.push({ light, pos: p.pos, range: Math.max(24, p.prm[1] > 0 ? 1 / p.prm[1] : 180), strength: Math.min(1, strength) });
       }
