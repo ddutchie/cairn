@@ -182,8 +182,8 @@ interface GpuFb {
 const draws: Record<string, number> = {};
 const staticHashed = new WeakMap<object, number>();
 let gpuFrames = 0;
-/** Draw one frame in GPU-record mode and hash the framebuffer, every 4th frame's GPU records too. */
-const drawScreen = (name: string, ren: { draw(alpha?: number): unknown }) => {
+/** Draw one frame in GPU-record mode and hash the framebuffer, every 4th frame's GPU records too (or this one's, with `allRecords`). */
+const drawScreen = (name: string, ren: { draw(alpha?: number): unknown }, allRecords = false) => {
   clock += 16;
   const fb = (ren as unknown as { fb?: GpuFb }).fb;
   if (fb) {
@@ -194,7 +194,7 @@ const drawScreen = (name: string, ren: { draw(alpha?: number): unknown }) => {
   ren.draw(0);
   if (fb) {
     for (let k = 0; k < fb.buf32.length; k += 5) sh = Math.imul(sh ^ fb.buf32[k], 0x01000193) >>> 0;
-    if (gpuFrames++ % 4 === 0) {
+    if (gpuFrames++ % 4 === 0 || allRecords) {
       mixVal(fb.record); mixVal(fb.gpuBlooms); mixVal(fb.gpuOverlays); mixVal(fb.gpuBillboards);
       // Every third blade, all six of its fields (x, y, z, scale, yaw, isReed).
       const grass = fb.gpuGrass;
@@ -274,8 +274,17 @@ const makeLf = () => {
         // now (it eases in over 28 ticks), drawing every third tick and once fully open.
         if (cave.sim.caveChestOpen && !chest) {
           chest = true;
-          for (let i = 0; i < 30; i++) { step(); if (i % 3 === 0) drawScreen("chest", cave.ren); }
-          drawScreen("chest", cave.ren); // 30 ticks after the first draw: fully open.
+          let opened = 0;
+          for (let i = 0; i < 30; i++) {
+            step();
+            if (i === 0) opened = cave.sim.animT;
+            if (i % 3 === 0) drawScreen("chest", cave.ren);
+          }
+          // Hitstop or slow motion can hold the animation clock, so step on until it has
+          // run 28+ ticks past the first draw, then hash that frame's records in full.
+          for (let i = 0; i < 240 && cave.sim.animT - opened < 30; i++) step();
+          if (cave.sim.animT - opened < 30) throw new Error("chest never finished opening");
+          drawScreen("chest", cave.ren, true);
         }
         if (n <= 900) cave.sim.hero.hp = cave.sim.hero.maxHp;
         // HP stays pinned for the first 900 steps, so the cavern is seen; then the fixture plays out undrawn.
