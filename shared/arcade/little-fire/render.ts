@@ -66,6 +66,7 @@ import {
 import { CYCLE_FRAMES, DUSK_FRAC, FOE_MASS, FIRE_MAX, NIGHT_FRAC, SPIT_SPLASH, STRIKE_REACH, WORLD_R, bridgeBounds, type BridgeSpec, type Enemy, type LittleFireSim, type NpcUnlock, type WandererCamp, type WeatherKind, type TerrainZone } from "./sim";
 import { drawFoes, foePose, foeSquash } from "./passes/foes";
 import { LiveFoe, DEATH_STYLE } from "./passes/shared";
+import { drawHero, knockdownPose, drawKnockdownStars } from "./passes/hero";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
 const CELL = 20;
@@ -1433,6 +1434,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const r = this;
     return {
+      get lastWalk() { return r.lastWalk; },
+      set lastWalk(v) { r.lastWalk = v; },
+      get heroMove() { return r.heroMove; },
+      set heroMove(v) { r.heroMove = v; },
+      toScreen2D: (...a) => r.toScreen2D(...a),
+      px: (...a) => r.px(...a),
       aoAt: (...a) => r.aoAt(...a),
       get liveFoes() { return r.liveFoes; },
       set liveFoes(v) { r.liveFoes = v; },
@@ -1583,7 +1590,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     this.drawProjectiles(cam);
     this.drawParticles(cam);
-    this.drawHero(cam);
+    drawHero(this.passFrame);
     // 3D voxel flames depth-tested inside fb so they glow cleanly without 2D halo rings.
     prof?.end("actors");
     prof?.begin("fx");
@@ -2239,56 +2246,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  /** Hero Character (including flat-on-back knockdown pose from Titan ground slam) */
-  private drawHero(cam: Cam3D): void {
-    const s = this.sim;
-    const fb = this.fb;
-    {
-      const h = s.hero;
-      // Moving while the walk phase advances; eased so stops settle.
-      // Hold the stride through hitstop rather than easing to a stand.
-      if (s.hitstop <= 0) {
-        const moving = Math.abs(h.walkPhase - this.lastWalk) > 1e-4 ? 1 : 0;
-        this.lastWalk = h.walkPhase;
-        this.heroMove += (moving - this.heroMove) * 0.25;
-      }
-      const bob = 0;
-      const tint = h.hurtTimer > 0 && (s.t & 2) ? 2.2 : 1.1 * this.aoAt(h.x, h.y);
-      const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
-      const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
-      const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
-      const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
-      const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, h.walkPhase, s.calm ? 0 : this.heroMove,
-        h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
-      if (forgedSwing) {
-        const release = h.swingTimer / 12;
-        const armR = pose.parts[HUMANOID_SLOTS.armR];
-        const armL = pose.parts[HUMANOID_SLOTS.armL];
-        const torso = pose.parts[HUMANOID_SLOTS.torso];
-        if (s.heroClass === "range") {
-          armR.pitch -= 0.55 * release;
-          armR.yaw -= 0.62 * release;
-          armL.pitch -= 1.1 * release;
-          torso.yaw -= 0.36 * release;
-        } else if (s.heroClass === "magic") {
-          armR.pitch -= 1.3 * release;
-          armR.roll += 0.22 * release;
-          armL.pitch -= 0.6 * release;
-          torso.pitch += 0.22 * release;
-        } else {
-          armR.pitch -= 0.72 * release;
-          armR.yaw += (1.5 - 2.65 * release) * release;
-          armR.roll += 0.8 * release;
-          torso.yaw += (1.35 - 2.3 * release) * release;
-        }
-      }
-      const downK = this.knockdownPose(pose);
-      const heroPitch = -Math.PI * 0.48 * downK;
-      const heroZOff = -6.5 * downK;
-      drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, this.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
-    }
-  }
-
   private drawAtmosphere(cam: Cam3D, zHero: TerrainZone, hr: number, hg: number, hb: number): void {
     const s = this.sim;
     const fb = this.fb;
@@ -2850,7 +2807,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const kit = this.characterRigs.heroRig(s.heroClass, s.armor, s.weapon);
       const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
       const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
-      const downK = this.knockdownPose(pose);
+      const downK = knockdownPose(this.passFrame, pose);
       drawRig(fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
     }
     for (const p of s.projectiles) {
@@ -2880,7 +2837,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (point) this.textC(p.text, point.x, point.y, p.color);
     }
     this.drawEnemyHealthBars(cam);
-    this.drawKnockdownStars(cam);
+    drawKnockdownStars(this.passFrame, cam);
     const hud = hudFrame(s.hud, this.W, this.H);
     if (revealing) {
       this.drawCaveRewards(cave);
@@ -3460,33 +3417,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
-  private knockdownPose(pose: RigPose): number {
-    const remaining = this.sim.hero.knockdownTimer;
-    if (remaining <= 0) return 0;
-    const down = Math.min(clamp((45 - remaining) / 8, 0, 1), clamp(remaining / 18, 0, 1));
-    pose.parts[1].pitch = -0.35 * down;
-    pose.parts[2].pitch = -0.2 * down;
-    pose.parts[4].pitch = -0.6 * down;
-    pose.parts[5].pitch = -0.5 * down;
-    pose.lift = 0;
-    return down;
-  }
-
-  private drawKnockdownStars(cam: Cam3D): void {
-    const s = this.sim;
-    if (s.hero.knockdownTimer > 0) {
-      const sp = this.toScreen2D(cam, s.hero.x, s.hero.y, s.hero.z + 12);
-      if (sp) {
-        for (let i = 0; i < 3; i++) {
-          const a = s.t * 0.24 + (i * Math.PI * 2) / 3;
-          const sx = sp.x + Math.cos(a) * 7;
-          const sy = sp.y + Math.sin(a) * 3 - 4;
-          this.px(sx, sy, i % 2 ? "#fff2a0" : "#ffb347", 2);
-        }
-      }
-    }
-  }
-
   private drawEnemyHealthBars(cam: Cam3D): void {
     const s = this.sim;
     for (const e of s.enemies) {
@@ -3589,7 +3519,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     this.drawEnemyHealthBars(cam);
 
-    this.drawKnockdownStars(cam);
+    drawKnockdownStars(this.passFrame, cam);
 
     // Bridge project sign labels when near a crossing
     for (const b of s.bridges) {

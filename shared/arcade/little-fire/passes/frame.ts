@@ -37,4 +37,8 @@ export interface FrameCtx {
   readonly decals: Renderer["decals"];
   readonly debrisTick: Renderer["debrisTick"];
   readonly heightFn: Renderer["heightFn"];
+  lastWalk: Renderer["lastWalk"];
+  heroMove: Renderer["heroMove"];
+  readonly toScreen2D: Renderer["toScreen2D"];
+  readonly px: Painter["px"];
 }
