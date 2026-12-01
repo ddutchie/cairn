@@ -25,7 +25,7 @@ import { fnv1a } from "../pixel/sim-kit";
 import { mulberry32 } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import type { LittleFireCue } from "../pixel/sound";
-import { decorRadius, placeDecor, type DecorProp } from "./decor";
+import { decorRadius, type DecorProp } from "./decor";
 import { CAVE_TILE, caveTileKey } from "./cave";
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
@@ -48,11 +48,7 @@ import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { SoundSystem } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
-import { placeBridges, placeRiver } from "./world/river";
-import { placeCamps } from "./world/camps";
-import { placeFences, placeRoads } from "./world/roads";
-import { placeLandmarks } from "./world/landmarks";
-import { scatterRocks, scatterTrees } from "./world/scatter";
+import { generateWorld } from "./world/generate";
 import { Terrain } from "./world/terrain";
 import { CaveMode } from "./systems/cave";
 import {
@@ -759,15 +755,25 @@ export class LittleFireSim implements RendererPort {
     return !this.cave && this.terrain.crossesBridgeRail(px, py, nx, ny);
   }
 
+  /**
+   * Reseed, clear the run's moving parts, lay the world out again, then place
+   * what draws from `rand` after the layout: cave mouths and the rim nomad.
+   */
   private buildWorld(): void {
     this.worldVersion++;
     this.rand = mulberry32(this.seed);
-    if (this.cave) throw new Error("buildWorld expects the surface"); // while porting phase 6
-    this.trees = [];
-    this.rocks = [];
-    this.npcs = [];
-    this.torches = [];
-    this.fences = [];
+    this.resetRunState();
+    this.terrain = new Terrain(this.seed);
+    const camp = { seed: this.seed, fire: this.fire, tent: this.tent };
+    Object.assign(this, generateWorld(this.terrain, this.projects, this.rand, camp));
+    this.caveEntrances = [];
+    this.caveMode.placeCaveEntrances();
+    // Place the nomadic zero-upkeep rim peddler in a deep outer quadrant.
+    this.relocateRimNomad();
+  }
+
+  /** What a new world never carries over. Draws nothing from `rand` and reads nothing. */
+  private resetRunState(): void {
     this.drops = [];
     this.enemies = [];
     this.penguinSystem.reset();
@@ -785,30 +791,6 @@ export class LittleFireSim implements RendererPort {
     this.edgeEvent = null;
     this.rimNomad = null;
     this.bossSpawnedTonight = false;
-
-    this.terrain = new Terrain(this.seed);
-
-    placeRiver(this.terrain, this.rand);
-    placeBridges(this.terrain, this.projects, this.rand);
-
-    const { quadSlots, biomeOrder } = placeCamps(this.terrain, this, this.projects, this.rand);
-
-    placeRoads(this.terrain, quadSlots);
-    placeFences(this.terrain, this);
-
-    placeLandmarks(this.terrain, this, this.rand);
-
-    scatterTrees(this.terrain, this, this.rand);
-    scatterRocks(this.terrain, this, biomeOrder, this.rand);
-
-    // Set dressing last: it keeps clear of everything above and uses position
-    // hashes seeded by this workspace's `seed`, not the world RNG.
-    this.decor = placeDecor(this, WORLD_R);
-    this.decorBlockers = this.decor.filter((d) => decorRadius(d) > 0);
-    this.caveEntrances = [];
-    this.caveMode.placeCaveEntrances();
-    // Place the nomadic zero-upkeep rim peddler in a deep outer quadrant.
-    this.relocateRimNomad();
   }
 
   /** Class card rectangles on the title screen (bottom-docked so the death/action stays visible mid-screen). */
@@ -1059,19 +1041,12 @@ export class LittleFireSim implements RendererPort {
     this.weapon = "standard";
     this.armor = "clothes";
     this.hasForgedWeapon = false;
-    this.cozyMode = false;
-    this.cozyPenguinId = null;
-    this.npcUnlock = null;
-    this.npcTrade = null;
-    this.wandererSystem.babbles = [];
-    this.cozySystem.cozySavedHero = null;
     this.taskCursor = 0;
     this.spawnTimer = 0;
     this.waveBudget = 0;
     this.upgrades = { power: 0, boots: 0, hearth: 0, wisp: 0 };
     this.boons = { meteor: 0, waystone: 0, heartwood: 0, lantern: 0 };
     this.wandererSystem.wispCd = 0;
-    this.edgeEvent = null;
     this.edgeEventsClaimed = 0;
     this.rimSystem.lastEdgeKind = null;
     this.rimSystem.prevNomadQuad = -1;

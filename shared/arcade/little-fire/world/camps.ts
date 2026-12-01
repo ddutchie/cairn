@@ -81,85 +81,85 @@ const CAMPS: {
 
 /** Returns the camp slots (roads run to them) and the biome order (outcrops follow it). */
 export function placeCamps(terrain: Terrain, draft: WorldDraft, projects: ArcadeProject[], rand: () => number) {
-    const j = (mag: number) => Math.round((rand() * 2 - 1) * mag);
-    const farSideY = (cx: number, baseMag: number) => {
-      const rcy = terrain.riverCenterY(cx);
-      const hw = terrain.riverHalfWidth(cx);
-      return terrain.riverSide > 0
-        ? Math.max(Math.round((baseMag + j(18)) * WS), Math.round(rcy + hw + 92 * WS))
-        : Math.min(Math.round((-baseMag + j(18)) * WS), Math.round(rcy - hw - 92 * WS));
-    };
-    const nearSideY = (cx: number, baseMag: number) => {
-      const rcy = terrain.riverCenterY(cx);
-      const hw = terrain.riverHalfWidth(cx);
-      return terrain.riverSide > 0
-        ? Math.min(Math.round((-baseMag + j(20)) * WS), Math.round(rcy - hw - 96 * WS))
-        : Math.max(Math.round((baseMag + j(20)) * WS), Math.round(rcy + hw + 96 * WS));
-    };
-    const farWX = Math.round((-210 + j(24)) * WS);
-    const farEX = Math.round((220 + j(24)) * WS);
-    const nearWX = Math.round((-215 + j(24)) * WS);
-    const nearEX = Math.round((210 + j(24)) * WS);
-    const quadSlots: QuadSlot[] = [
-      { x: farWX, y: farSideY(farWX, 300), quad: terrain.riverSide > 0 ? "NW" : "SW", side: "farW" },
-      { x: farEX, y: farSideY(farEX, 305), quad: terrain.riverSide > 0 ? "NE" : "SE", side: "farE" },
-      { x: nearWX, y: nearSideY(nearWX, 185), quad: terrain.riverSide > 0 ? "SW" : "NW", side: "nearW" },
-      { x: nearEX, y: nearSideY(nearEX, 180), quad: terrain.riverSide > 0 ? "SE" : "NE", side: "nearE" },
-    ];
-    const biomeOrder: BiomeKey[] = ["cavern", "crags", "ruins", "hollow"];
-    for (let i = biomeOrder.length - 1; i > 0; i--) {
-      const k = Math.floor(rand() * (i + 1));
-      const tmp = biomeOrder[i];
-      biomeOrder[i] = biomeOrder[k];
-      biomeOrder[k] = tmp;
-    }
-    const slotByBiome = {} as Record<BiomeKey, QuadSlot>;
-    biomeOrder.forEach((b, i) => {
-      const sl = quadSlots[i];
-      slotByBiome[b] = sl;
-      terrain.zoneCenters[b] = { x: sl.x, y: sl.y + (b === "cavern" || b === "crags" ? Math.sign(sl.y || 1) * 12 : 0) };
-      terrain.biomeQuadrants[b] = sl.quad;
-    });
+  const j = (mag: number) => Math.round((rand() * 2 - 1) * mag);
+  const farSideY = (cx: number, baseMag: number) => {
+    const rcy = terrain.riverCenterY(cx);
+    const hw = terrain.riverHalfWidth(cx);
+    return terrain.riverSide > 0
+      ? Math.max(Math.round((baseMag + j(18)) * WS), Math.round(rcy + hw + 92 * WS))
+      : Math.min(Math.round((-baseMag + j(18)) * WS), Math.round(rcy - hw - 92 * WS));
+  };
+  const nearSideY = (cx: number, baseMag: number) => {
+    const rcy = terrain.riverCenterY(cx);
+    const hw = terrain.riverHalfWidth(cx);
+    return terrain.riverSide > 0
+      ? Math.min(Math.round((-baseMag + j(20)) * WS), Math.round(rcy - hw - 96 * WS))
+      : Math.max(Math.round((baseMag + j(20)) * WS), Math.round(rcy + hw + 96 * WS));
+  };
+  const farWX = Math.round((-210 + j(24)) * WS);
+  const farEX = Math.round((220 + j(24)) * WS);
+  const nearWX = Math.round((-215 + j(24)) * WS);
+  const nearEX = Math.round((210 + j(24)) * WS);
+  const quadSlots: QuadSlot[] = [
+    { x: farWX, y: farSideY(farWX, 300), quad: terrain.riverSide > 0 ? "NW" : "SW", side: "farW" },
+    { x: farEX, y: farSideY(farEX, 305), quad: terrain.riverSide > 0 ? "NE" : "SE", side: "farE" },
+    { x: nearWX, y: nearSideY(nearWX, 185), quad: terrain.riverSide > 0 ? "SW" : "NW", side: "nearW" },
+    { x: nearEX, y: nearSideY(nearEX, 180), quad: terrain.riverSide > 0 ? "SE" : "NE", side: "nearE" },
+  ];
+  const biomeOrder: BiomeKey[] = ["cavern", "crags", "ruins", "hollow"];
+  for (let i = biomeOrder.length - 1; i > 0; i--) {
+    const k = Math.floor(rand() * (i + 1));
+    const tmp = biomeOrder[i];
+    biomeOrder[i] = biomeOrder[k];
+    biomeOrder[k] = tmp;
+  }
+  const slotByBiome = {} as Record<BiomeKey, QuadSlot>;
+  biomeOrder.forEach((b, i) => {
+    const sl = quadSlots[i];
+    slotByBiome[b] = sl;
+    terrain.zoneCenters[b] = { x: sl.x, y: sl.y + (b === "cavern" || b === "crags" ? Math.sign(sl.y || 1) * 12 : 0) };
+    terrain.biomeQuadrants[b] = sl.quad;
+  });
 
-    const allNotes = projects.flatMap((p) => p.notes.map((n) => ({ title: n.title, accent: p.accent, projectId: p.id })));
-    CAMPS.forEach((c, idx) => {
-      const fire = slotByBiome[c.zone];
-      const fireX = fire.x, fireY = fire.y;
-      const dx = fire.x < 0 ? -16 : 16;
-      const proj = projects[idx % projects.length];
-      const projNote = proj?.notes[0];
-      const note = projNote ? { title: projNote.title, accent: proj.accent } : allNotes[idx % Math.max(1, allNotes.length)];
-      const x = fireX + dx;
-      const y = fireY + c.dy;
-      draft.npcs.push({
-        id: c.id,
-        name: c.name,
-        title: c.title,
-        zone: c.zone,
-        zoneLabel: c.zoneLabel,
-        x,
-        y,
-        z: terrain.groundHeight(x, y),
-        yaw: Math.atan2(fireX - x, fireY - y),
-        fireX,
-        fireY,
-        fireZ: terrain.groundHeight(fireX, fireY),
-        fireRadius: 115,
-        accent: proj?.accent ?? note?.accent ?? c.fallbackAccent,
-        noteTitle: note?.title ?? c.zoneLabel,
-        upgradeLabel: c.upgradeLabel,
-        level: 0,
-        maxLevel: c.maxLevel,
-        stackFuel: 0,
-        stackMax: 100,
-        baseCost: c.baseCost,
-        discovered: false,
-        say: note?.title ? `${note.title}: ${c.defaultSay}` : c.defaultSay,
-        sayTimer: 0,
-        sayDuration: 180,
-      });
+  const allNotes = projects.flatMap((p) => p.notes.map((n) => ({ title: n.title, accent: p.accent, projectId: p.id })));
+  CAMPS.forEach((c, idx) => {
+    const fire = slotByBiome[c.zone];
+    const fireX = fire.x, fireY = fire.y;
+    const dx = fire.x < 0 ? -16 : 16;
+    const proj = projects[idx % projects.length];
+    const projNote = proj?.notes[0];
+    const note = projNote ? { title: projNote.title, accent: proj.accent } : allNotes[idx % Math.max(1, allNotes.length)];
+    const x = fireX + dx;
+    const y = fireY + c.dy;
+    draft.npcs.push({
+      id: c.id,
+      name: c.name,
+      title: c.title,
+      zone: c.zone,
+      zoneLabel: c.zoneLabel,
+      x,
+      y,
+      z: terrain.groundHeight(x, y),
+      yaw: Math.atan2(fireX - x, fireY - y),
+      fireX,
+      fireY,
+      fireZ: terrain.groundHeight(fireX, fireY),
+      fireRadius: 115,
+      accent: proj?.accent ?? note?.accent ?? c.fallbackAccent,
+      noteTitle: note?.title ?? c.zoneLabel,
+      upgradeLabel: c.upgradeLabel,
+      level: 0,
+      maxLevel: c.maxLevel,
+      stackFuel: 0,
+      stackMax: 100,
+      baseCost: c.baseCost,
+      discovered: false,
+      say: note?.title ? `${note.title}: ${c.defaultSay}` : c.defaultSay,
+      sayTimer: 0,
+      sayDuration: 180,
     });
-    return { quadSlots, biomeOrder };
+  });
+  return { quadSlots, biomeOrder };
 }
 
 export type { BiomeKey, QuadSlot };
