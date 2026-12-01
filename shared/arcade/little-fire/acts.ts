@@ -4,11 +4,10 @@
  * dawn. Pure, so the clock, the HUD and the tests agree.
  *
  * Not built yet (see DESIGN.md "Planned: Acts"): mist and blizzard (Act I's and
- * Act III's mist days are breezes for now, Act IV's blizzard is snow), the
- * burned village, class skills and Valhalla (after night 12 the run goes on as
+ * Act III's mist days are breezes for now, Act IV's blizzard is snow), class
+ * skills and Valhalla (after night 12 the run goes on as
  * before, a Titan every third night).
  */
-import type { ArcadeProject } from "../pixel/arcade-data";
 import type { WeatherKind } from "./sim";
 
 export interface Act {
@@ -101,17 +100,20 @@ export interface ActCard {
 
 /**
  * The card shown at dawn on an act's first day. Act I has none: the title
- * screen opens the run. A project's name sets the scene where it fits.
+ * screen opens the run. The cottages carry the workspace's note titles.
  */
-export function actCard(act: Act, projects: readonly ArcadeProject[], guardian?: string): ActCard | null {
-  const place = projects[0]?.name.toUpperCase();
+export function actCard(act: Act, guardian?: string): ActCard | null {
   const title = `ACT ${act.numeral} · ${act.name}`;
   switch (act.number) {
     case 2:
       return {
         kind: "act", title, accent: act.accent,
-        lines: [place ? `SMOKE RISES BEYOND THE ${place} BRIDGE. THE VILLAGE HAS BURNED.` : "SMOKE RISES DOWN THE VALLEY. THE VILLAGE HAS BURNED."],
-        costs: ["RAIN, THEN A STORM ON NIGHT 6", "AN EVEN LARGER CONTENDER COMES FOR THE FIRE"],
+        lines: ["THE VILLAGE BURNED IN THE NIGHT. BRAM GOT OUT, AND WANDERS THE RIM NOW."],
+        costs: [
+          "SALVAGE BEAMS FROM THE RUINS · MIND THE EMBERS",
+          "RAIDERS COME FROM THE RUINS",
+          "A STORM, AND A GIANT TITAN, ON NIGHT 6",
+        ],
       };
     case 3:
       return {

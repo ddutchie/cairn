@@ -52,6 +52,7 @@ import { Terrain } from "./world/terrain";
 import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
+import { VillageSystem, type Beam } from "./systems/village";
 import { actCard, actForDay } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_SPEED_CAP,
@@ -791,7 +792,7 @@ export class LittleFireSim implements RendererPort {
   riverHalfWidth(x: number): number { return this.terrain.riverHalfWidth(x); }
   zoneAt(x: number, y: number): TerrainZone { return this.terrain.zoneAt(x, y); }
   bridgeDeckAt(x: number, y: number) { return this.terrain.bridgeDeckAt(x, y); }
-  isDirtPath(x: number, y: number): boolean { return this.terrain.isDirtPath(x, y); }
+  isDirtPath(x: number, y: number): boolean { return this.terrain.isDirtPath(x, y) || this.villageSystem.isGround(x, y); }
   groundHeight(x: number, y: number): number { return this.terrain.groundHeight(x, y); }
 
   /** True if (x, y) is in the water channel and NOT on a bridge. Never underground. */
@@ -824,7 +825,8 @@ export class LittleFireSim implements RendererPort {
     this.decorBlockers = world.decorBlockers;
     this.caveEntrances = [];
     this.caveMode.placeCaveEntrances();
-    // Place the nomadic zero-upkeep rim peddler in a deep outer quadrant.
+    this.villageSystem.build();
+    // Place the nomadic zero-upkeep rim peddler: in the village through Act I, then out on the rim.
     this.relocateRimNomad();
   }
 
@@ -1356,6 +1358,10 @@ export class LittleFireSim implements RendererPort {
     isCaveEntranceBlocked: (...args) => sim.isCaveEntranceBlocked(...args),
     launchFoeShot: (...args) => sim.projectileSystem.launchFoeShot(...args),
     pushDrop: (...args) => sim.pushDrop(...args),
+    get projects() { return sim.projects; },
+    get zoneCenters() { return sim.zoneCenters; },
+    get villageHome() { return sim.villageSystem.home; },
+    villageRaidBearing: () => sim.villageSystem.raidBearing(),
     get slowmo() { return sim.slowmo; },
     set slowmo(v) { sim.slowmo = v; },
     stepCaveBoss: (...args) => sim.caveMode.stepCaveBoss(...args),
@@ -1376,6 +1382,13 @@ export class LittleFireSim implements RendererPort {
   private readonly particleSystem = new ParticleSystem(this.ctx);
   private readonly foeSystem = new FoeSystem(this.ctx);
   private readonly stormSystem = new StormSystem(this.ctx);
+  private readonly villageSystem = new VillageSystem(this.ctx);
+
+  /** The village (owned by `systems/village.ts`): standing in Act I, ruins in Act II, remnants after. */
+  get village() { return this.villageSystem.village; }
+  get villageStage() { return this.villageSystem.stage; }
+  /** A burned village's beam within salvage reach. */
+  get nearbyBeam(): Beam | null { return this.villageSystem.nearbyBeam; }
 
   /** The windbreak at the fire on a storm night (owned by `systems/storm.ts`). */
   get windbreak(): Windbreak | null { return this.stormSystem.windbreak; }
@@ -1630,6 +1643,11 @@ export class LittleFireSim implements RendererPort {
       .map((e) => ({ e, d: Math.hypot(e.x - this.hero.x, e.y - this.hero.y) }))
       .sort((a, b) => a.d - b.d)[0];
 
+    const beam = this.villageSystem.nearbyBeam;
+    if (beam && (!nearEnemy || nearEnemy.d > range) && (!nearTree || nearTree.d > Math.hypot(beam.x - this.hero.x, beam.y - this.hero.y))) {
+      this.villageSystem.salvage(beam);
+      return true;
+    }
     if (nearTree && nearTree.d <= 46 && (!nearEnemy || nearEnemy.d > range)) {
       this.woodlandSystem.chopTree(nearTree.tr);
       return true;
@@ -2260,7 +2278,7 @@ export class LittleFireSim implements RendererPort {
   private openActCard(): void {
     const act = actForDay(this.day);
     if (!act || act.firstDay !== this.day) return;
-    const card = actCard(act, this.projects, act.number === 3 ? this.caveMode.guardianName() : undefined);
+    const card = actCard(act, act.number === 3 ? this.caveMode.guardianName() : undefined);
     if (!card) return;
     this.bannerTimer = 0;
     this.openStoryCard(card);
@@ -2387,6 +2405,7 @@ export class LittleFireSim implements RendererPort {
       windbreak: this.stormSystem.windbreak,
       gustCd: this.stormSystem.gustCd,
       guardian: this.caveMode.guardian,
+      village: this.villageSystem.village,
     });
   }
 
@@ -2409,6 +2428,8 @@ export class LittleFireSim implements RendererPort {
     this.caveMode.caveRun = save.caveRun;
     this.caveMode.caveAttempted = save.caveAttempted;
     this.caveMode.guardian = save.guardian ?? null;
+    if (save.village) this.villageSystem.load(save.village);
+    this.villageSystem.burnIfDue();
     this.foeSystem.taskCursor = save.taskCursor;
     this.wandererSystem.wispCd = save.wispCd;
     this.rimSystem.lastEdgeKind = save.lastEdgeKind;
@@ -2466,7 +2487,9 @@ export class LittleFireSim implements RendererPort {
     const dayBefore = this.day;
     this.clockSystem.stepClock();
     this.stormSystem.step();
+    this.villageSystem.step();
     if (this.day !== dayBefore && this.state === "play") {
+      this.villageSystem.burnIfDue();
       this.checkpointRun();
       this.openActCard();
     }
@@ -2653,6 +2676,7 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.isWater(x, y)) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
+    if (this.villageSystem.blocks(x, y)) return false;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 20) return false;
     for (const n of this.npcs) {
       if (Math.hypot(x - n.fireX, y - n.fireY) < 11) return false;

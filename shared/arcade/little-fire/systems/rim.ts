@@ -14,7 +14,7 @@ export type RimCtx = Pick<SimCtx,
   | "addScore" | "babble" | "banner" | "boons" | "bridges" | "burst" | "canWalkTo" | "decorBlockers" | "edgeEvent"
   | "edgeEventsClaimed" | "events" | "fire" | "groundHeight" | "hero" | "isWater" | "nextId" | "npcs" | "pops"
   | "rand" | "rimNomad" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "state" | "syncUpgradeStats"
-  | "torches" | "tradesMade" | "trees">;
+  | "torches" | "tradesMade" | "trees" | "villageHome">;
 
 export class RimSystem {
   constructor(private readonly ctx: RimCtx) {}
@@ -163,7 +163,17 @@ export class RimSystem {
 
     let spot: { fx: number; fy: number; nx: number; ny: number } | null = null;
     const [sx, sy] = quads[qIdx];
-    for (let tries = 0; tries < 40; tries++) {
+    // Through Act I, Bram keeps his fire in the middle of the village.
+    const home = this.ctx.villageHome;
+    if (home) {
+      for (const [ox, oy] of [[16, 14], [-16, 14], [16, -14], [-16, -14]]) {
+        if (this.ctx.canWalkTo(home.x, home.y) && this.ctx.canWalkTo(home.x + ox, home.y + oy)) {
+          spot = { fx: home.x, fy: home.y, nx: home.x + ox, ny: home.y + oy };
+          break;
+        }
+      }
+    }
+    for (let tries = 0; tries < 40 && !spot; tries++) {
       const a = Math.atan2(sy * (0.28 + this.ctx.rand() * 0.65), sx * (0.28 + this.ctx.rand() * 0.65));
       const r = 720 + this.ctx.rand() * 140;
       const candidate = validSpot(clamp(Math.round(Math.cos(a) * r), -WORLD_R + 68, WORLD_R - 68), clamp(Math.round(Math.sin(a) * r), -WORLD_R + 68, WORLD_R - 68));

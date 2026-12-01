@@ -3,7 +3,6 @@ import { actCard, ACTS, nightBanner } from "./acts";
 import { LittleFireSim, type Enemy } from "./sim";
 import type { LittleFireSave } from "./save";
 import { GUARDIAN_HP, GUARDIAN_SCORE, GUARDIAN_VISIT_SHARE } from "./tuning";
-import { DEMO_DATA } from "../pixel/arcade-data";
 
 const SIZE = { width: 233, height: 320 };
 type Internals = { damageEnemy(e: Enemy, dmg: number, kx: number, ky: number): void; startCaveEncounter(): void };
@@ -127,7 +126,7 @@ describe("Act III's cavern guardian", () => {
   });
 
   it("names the guardian on the Act III card", () => {
-    const card = actCard(ACTS[2], DEMO_DATA.projects, "GLOOM WARDEN");
+    const card = actCard(ACTS[2], "GLOOM WARDEN");
     expect(card?.lines[0]).toContain("THE GLOOM WARDEN HAS WOKEN");
     expect(card?.costs.join(" ")).toContain("DAY 9");
   });

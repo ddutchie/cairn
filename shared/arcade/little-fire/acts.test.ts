@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { DEMO_DATA } from "../pixel/arcade-data";
 import { actCard, actForDay, ACTS, bossTitle, FINAL_NIGHT, GIANT_HP_MULT, isBossNight } from "./acts";
 import { Autopilot } from "./autopilot";
 import { CINDER_TRIAL_NIGHT, hasTitan, SURVIVE_NIGHTS } from "./night-waves";
@@ -79,8 +78,8 @@ describe("Acts", () => {
   });
 
   it("opens Acts II to IV with a card that holds the world until it is dismissed", () => {
-    expect(actCard(ACTS[0], DEMO_DATA.projects)).toBeNull();
-    expect(actCard(ACTS[1], DEMO_DATA.projects)?.lines[0]).toContain(DEMO_DATA.projects[0].name.toUpperCase());
+    expect(actCard(ACTS[0])).toBeNull();
+    expect(actCard(ACTS[1])?.lines[0]).toContain("VILLAGE BURNED");
 
     const sim = runAt(3);
     toNextDawn(sim);

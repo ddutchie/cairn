@@ -32,7 +32,7 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
 
 ## Planned: Acts (from the original VR game)
 
-Status: in progress. Built: storm nights, the act frame and Act III's guardian (see "Build order"). Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
+Status: in progress. Built: storm nights, the act frame, Act II's village and Act III's guardian (see "Build order"). Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
 
 Today a run is one loop repeated. The Titan nights (3, 5, 8, 10) and the Cinder Trial are its only landmarks, and after night 10 it turns endless. The original VR game told the same survival story in four acts of three chapters, each ending in a boss, with Valhalla after the last. This plan brings that shape across **without leaving the valley**: each act changes the seeded world you already know instead of swapping maps. The river, the project bridges and the camps are what make the world yours, and a map swap would throw them away.
 
@@ -43,7 +43,7 @@ Four acts of three days. The third night of each act is its boss night. A full r
 | Act | Days | The valley changes | Goal and boss | Reward at dawn |
 |-----|------|--------------------|---------------|----------------|
 | I · The Clearing | 1–3 | As now | Night 3: the Cinder Titan, *A Contender* | Armor (as now, after night 1) and the act's class skill |
-| II · The Burned Village | 4–6 | Smouldering ruins, named after workspace notes, appear in one seeded quadrant | Night 6: *An Even Larger Contender*, a giant Titan | Hearth Ward (moved from night 5) and the act's class skill |
+| II · The Burned Village | 4–6 | The village from Act I burns: smouldering ruins, named after workspace notes | Night 6: *An Even Larger Contender*, a giant Titan | Hearth Ward (moved from night 5) and the act's class skill |
 | III · The Cavern | 7–9 | Storms; the cavern is the act's goal | Beat the cavern guardian by night 9, or it climbs out on the storm night | The guardian's chest, and the act's class skill |
 | IV · The Long Winter | 10–12 | Snow stays; blizzard nights | Night 12: the Cinder Trial, moved here as the finale | Valhalla opens |
 
@@ -51,10 +51,13 @@ A banner and a short card (the same card as the cave screens) open each act: its
 
 ### Act II: the burned village
 
-- One quadrant, chosen from the seed, gets 3–5 ruined cottages with smouldering beams.
-- Beams are **salvage**: a big wood source (3–4 wood each, no regrowth) that pulls you away from the fire in daylight.
-- Embers in the ruins hurt the hero who stands in them (the original's `fireDamage` hazard), so salvage takes care.
-- Night foes favour the ruined quadrant's approach, so the act also teaches you to defend one side.
+**Built (3.3.3), as a village that changes with the run** (`systems/village.ts`, drawn by `drawVillage` in `passes/camp.ts`). It is laid out from the seed, well out from the fire (640 or more) in one quadrant, in a clearing of its own: the spot with the most open, dry ground, at least 170 from any wanderer's camp and clear of the river. Its trees and loose stones are cleared from the world for good. Four half-timbered cottages on stone footings carry workspace note titles, each with its door facing a trodden square round Bram's fire; dirt lanes run to the doors and a road leaves toward the camp (`isGround`, drawn as dirt path by the ground bake, so it also speeds the hero).
+
+- **Standing (Act I).** Cottages with a pitched roof, a chimney with a thread of smoke, and lit windows, solid to walk into. Bram keeps his fire in the middle and trades from there.
+- **Burning (Act II).** At dawn on day 4 the village has burned (the act card says so). Bram got out and wanders the rim from then on, as before. Each ruin has charred wall stubs, two smouldering beams and a patch of embers. Beams are **salvage**: hit like a tree (the action button reads PRY), each gives 3–4 wood and +40 score and never grows back. Embers burn a hero standing in them (4 health every 24 ticks), so salvage takes care. Half of Act II's raider packs come from the village's side of the valley. The compass shows the ruins by day while beams are left.
+- **Remnants (Act III on).** The ruins go cold: lower stubs, grass between them, no embers. Beams nobody took are still there to salvage, safely.
+
+A save keeps the village whole, burned state and salvaged beams included (`village` in the save; optional, so older saves load and build it from the seed).
 
 ### Act III: the cavern as the goal
 
@@ -129,7 +132,7 @@ After Act IV, the run continues as Valhalla, in place of today's endless mode. T
 1. ~~**Storm nights and the windbreak.**~~ Built: see "Storm nights" above.
 2. ~~**Act frame.**~~ Built: `acts.ts` holds the act table (names, first days, each day's weather, accents), boss nights (`isBossNight`: 3, 6, 9, 12, then every third night), the giant Titan on night 6, boss names, the night banners and the act cards. `night-waves.ts` now reads its milestones from it (Hearth Ward after night 6, mastery and the Cinder Trial on night 12). The act's numeral leads the HUD's day label. Acts II–IV open with a card at dawn on their first day, the same story card as the cavern screens (renamed from `caveOutcome` to `storyCard`); Act I has none, since the title screen opens the run. Act II's card names the first project. Until mist and blizzard exist, Act I's and Act III's mist days are breezes and Act IV's blizzard is snow; night 9's boss is the guardian (step 3). The act follows from the day, so saves need nothing new, and a resumed run shows no card.
 3. ~~**Act III, the cavern as the goal.**~~ Built: see "Act III" above.
-4. **Act II, the burned village:** ruins, salvage and ember hazards in `world/`.
+4. ~~**Act II, the burned village.**~~ Built: see "Act II" above. It grew into a village that stands in Act I, burns for Act II and lies in cold remnants after.
 5. **Class skills,** one class at a time.
 6. **Act IV and Valhalla.**
 

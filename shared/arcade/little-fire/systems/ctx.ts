@@ -125,6 +125,10 @@ export interface SimCtx {
   readonly foeShots: LittleFireSim["foeShots"];
   readonly strikeFire: LittleFireSim["fireSystem"]["strikeFire"];
   readonly shieldFire: LittleFireSim["stormSystem"]["shieldFire"];
+  readonly projects: LittleFireSim["projects"];
+  readonly zoneCenters: LittleFireSim["zoneCenters"];
+  readonly villageHome: LittleFireSim["villageSystem"]["home"];
+  readonly villageRaidBearing: LittleFireSim["villageSystem"]["raidBearing"];
   readonly climbingGuardian: LittleFireSim["caveMode"]["climbingGuardian"];
   readonly slayGuardian: LittleFireSim["caveMode"]["slayGuardian"];
   readonly guardian: LittleFireSim["caveMode"]["guardian"];

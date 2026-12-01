@@ -16,6 +16,7 @@ import type { EdgeEventKind, LittleFireSim, RimNomad, TorchWard, WoodDrop, EdgeE
 import type { Penguin } from "./systems/penguins";
 import type { Windbreak } from "./systems/storm";
 import type { GuardianState } from "./systems/cave";
+import type { Village } from "./systems/village";
 
 /**
  * Bump whenever the shape or meaning of a save changes: an older save is then cleared, not migrated.
@@ -93,6 +94,8 @@ export interface LittleFireSave {
   gustCd?: number;
   /** Act III's cavern guardian, once it has woken (optional for the same reason). */
   guardian?: GuardianState | null;
+  /** The village as the run left it (optional for the same reason; a save without it rebuilds it from the seed). */
+  village?: Village | null;
 }
 
 /** What a host's stored value turned out to be. */

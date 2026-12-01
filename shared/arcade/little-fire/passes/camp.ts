@@ -1,12 +1,13 @@
 /**
  * The camp: tent and mastery banners, the fire pit (assembling at run start,
  * with its orbiting ember wisps), the storm windbreak, and portable torches
- * with their crumble.
+ * with their crumble, and the village through its three stages.
  */
 import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { rgb } from "../../pixel/terrain";
 import { HERO_SPECS } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
+import { chimneyOf, cottageSize, doorOf } from "../systems/village";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
@@ -156,4 +157,122 @@ export function drawTorches(f: CampFrame): void {
   for (const tc of s.torches) f.torchAt.set(tc.id, { x: tc.x, y: tc.y, z: tc.z });
   f.crumbles = f.crumbles.filter((c) => s.t - c.t0 < fall);
   for (const c of f.crumbles) drawAssembly(fb, cam, f.torchPieces, s.t - c.t0, c.x, c.y, c.z, 0, 1, true);
+}
+
+/** Cottage colours by variant: plaster, timber, roof. Sizes live with the village (`COTTAGE_SIZES`). */
+const COTTAGE_PAINT = [
+  { wall: [214, 196, 158], timber: [96, 66, 42], roof: [150, 74, 52] },
+  { wall: [196, 184, 164], timber: [84, 62, 46], roof: [104, 88, 76] },
+  { wall: [222, 204, 170], timber: [110, 76, 46], roof: [132, 96, 58] },
+] as const;
+
+/**
+ * The village through the run: half-timbered cottages on stone footings with
+ * lit windows (Act I), charred walls, glowing beams and ember patches (Act II),
+ * then low cold remnants with grass back between them (Act III on). The
+ * square, lanes and road are dirt path in the ground bake. Cottages are drawn
+ * square to the world; only the fallen beams turn with their yaw.
+ */
+export function drawVillage(f: CampFrame): void {
+  const s = f.sim, v = s.village;
+  if (!v) return;
+  if ((v.x - f.cx) ** 2 + (v.y - f.cy) ** 2 > (Math.sqrt(f.propR2) + 80) ** 2) return;
+  const { cam, fb } = f;
+  const stage = s.villageStage;
+  const t = s.t;
+  for (const c of v.cottages) {
+    if ((c.x - f.cx) ** 2 + (c.y - f.cy) ** 2 > f.propR2 + 900) continue;
+    const sz = cottageSize(c), paint = COTTAGE_PAINT[c.variant % COTTAGE_PAINT.length];
+    const door = doorOf(c, v);
+    const z = c.z;
+    const x0 = c.x - sz.hx, x1 = c.x + sz.hx, y0 = c.y - sz.hy, y1 = c.y + sz.hy;
+    /** A box set into the wall with outward normal (nx, ny), `along` from its middle. */
+    const onWall = (nx: number, ny: number, along: number, w: number, za: number, zb: number, rgb: readonly number[], emit = 0) => {
+      const wx = nx ? c.x + nx * sz.hx : c.x + along, wy = ny ? c.y + ny * sz.hy : c.y + along;
+      const hx = nx ? 0.7 : w / 2, hy = ny ? 0.7 : w / 2;
+      fb.drawBox(cam, wx - hx, wy - hy, za, wx + hx, wy + hy, zb, rgb[0], rgb[1], rgb[2], false, emit);
+    };
+    // The stone footing outlasts everything.
+    const stoneShade = stage === "standing" ? 128 : stage === "burning" ? 70 : 112;
+    fb.drawBox(cam, x0 - 1, y0 - 1, z - 1, x1 + 1, y1 + 1, z + 2, stoneShade, stoneShade - 6, stoneShade - 14);
+    if (stage === "standing") {
+      const [wr, wg, wb] = paint.wall, [rr, rg, rb] = paint.roof, [tr, tg, tb] = paint.timber;
+      fb.drawBox(cam, x0, y0, z + 2, x1, y1, z + sz.h, wr, wg, wb);
+      // Timber frame: corner posts and a beam under the eaves.
+      for (const [px, py] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]] as const) {
+        fb.drawBox(cam, px - 1, py - 1, z + 2, px + 1, py + 1, z + sz.h, tr, tg, tb);
+      }
+      fb.drawBox(cam, x0 - 0.4, y0 - 0.4, z + sz.h - 1.6, x1 + 0.4, y1 + 0.4, z + sz.h, tr, tg, tb);
+      // A pitched roof along the long side, overhanging the walls.
+      const alongX = sz.hx >= sz.hy;
+      const steps = 6, half = (alongX ? sz.hy : sz.hx) + 2;
+      for (let k = 0; k < steps; k++) {
+        const inset = (k / steps) * half;
+        const kz = z + sz.h + k * 2.2;
+        const shade = k * 5;
+        if (alongX) fb.drawBox(cam, x0 - 2, c.y - half + inset, kz, x1 + 2, c.y + half - inset, kz + 2.2, rr - shade, rg - shade, rb - shade);
+        else fb.drawBox(cam, c.x - half + inset, y0 - 2, kz, c.x + half - inset, y1 + 2, kz + 2.2, rr - shade, rg - shade, rb - shade);
+      }
+      // The door faces the square, with a warm window either side; more windows round the sides.
+      onWall(door.nx, door.ny, 0, 4, z + 2, z + 11, [84, 56, 36]);
+      const glow = 0.75 + 0.1 * Math.sin(t * 0.05 + c.id);
+      const doorSpan = door.nx ? sz.hy : sz.hx;
+      for (const side of [-1, 1]) onWall(door.nx, door.ny, side * doorSpan * 0.55, 3.5, z + 6, z + 10, [255, 206, 120], glow);
+      onWall(-door.nx, -door.ny, 0, 3.5, z + 6, z + 10, [255, 206, 120], glow);
+      onWall(door.ny, door.nx, 0, 3.5, z + 6, z + 10, [255, 196, 110], glow);
+      // A chimney through the roof at one end (its smoke is the sim's).
+      const ch = chimneyOf(c);
+      fb.drawBox(cam, ch.x - 1.8, ch.y - 1.8, z + sz.h, ch.x + 1.8, ch.y + 1.8, ch.z, 132, 116, 104);
+      continue;
+    }
+    const burning = stage === "burning";
+    // The walls that are left: posts at the corners and broken runs of wall between, lower once cold.
+    const stub = burning ? 1 : 0.5;
+    const [wr, wg, wb] = burning ? [58, 46, 40] : [104, 98, 90];
+    [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(([px, py], i) => {
+      const h = (7 + ((i * 7 + c.variant * 3) % 7)) * stub;
+      fb.drawBox(cam, px - 1.3, py - 1.3, z + 2, px + 1.3, py + 1.3, z + 2 + h, wr, wg, wb);
+    });
+    for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const span = nx ? sz.hy : sz.hx;
+      for (let k = -2; k <= 2; k++) {
+        // A gap where the door was, and here and there where the wall fell.
+        if ((nx === door.nx && ny === door.ny && k === 0) || (k * 3 + c.id + nx * 5 + ny * 7) % 4 === 0) continue;
+        const h = (2 + ((k + 7 + c.variant) * 5 % 5)) * stub;
+        onWall(nx, ny, (k / 2.5) * span, (span / 2.5) * 0.9, z + 2, z + 2 + h, [wr + 8, wg + 6, wb + 4]);
+      }
+    }
+    // Ember patches: flat, flickering glow on the ground beside the beams.
+    if (burning) {
+      const e = c.embers;
+      for (let k = 0; k < 9; k++) {
+        const a = k * 2.399 + c.id, r = e.r * (0.25 + ((k * 37) % 10) / 14);
+        const ex = e.x + Math.cos(a) * r, ey = e.y + Math.sin(a) * r;
+        const glow = 0.45 + 0.35 * Math.sin(t * 0.13 + k * 1.7);
+        fb.drawBox(cam, ex - 1.4, ey - 1.4, f.heightAt(ex, ey), ex + 1.4, ey + 1.4, f.heightAt(ex, ey) + 0.7, 255, 120 + k * 6, 40, false, glow);
+      }
+    } else {
+      // Grass back between the stones.
+      for (let k = 0; k < 6; k++) {
+        const a = k * 2.399 + c.id, r = 5 + ((k * 29) % 11);
+        const gx = c.x + Math.cos(a) * r, gy = c.y + Math.sin(a) * r;
+        const gz = f.heightAt(gx, gy);
+        fb.drawBox(cam, gx - 0.8, gy - 0.8, gz, gx + 0.8, gy + 0.8, gz + 2.5 + (k % 3), 96, 150, 70);
+      }
+    }
+    for (const b of c.beams) {
+      if (b.hp <= 0) continue;
+      const jig = b.shake > 0 ? Math.sin(b.shake * 2.4) * 0.6 : 0;
+      const dx = Math.cos(b.yaw), dy = Math.sin(b.yaw);
+      const glow = burning ? 0.35 + 0.25 * Math.sin(t * 0.09 + b.id) : 0;
+      const [br, bg, bb] = burning ? [44, 32, 26] : [92, 74, 58];
+      for (let k = -4; k <= 4; k++) {
+        const px = b.x + dx * k * 2.4 + jig, py = b.y + dy * k * 2.4;
+        const pz = b.z + 2 + (k + 4) * 0.35;
+        fb.drawBox(cam, px - 1.6, py - 1.6, pz, px + 1.6, py + 1.6, pz + 2.8, br, bg, bb);
+        // A glowing seam along the top while it smoulders.
+        if (burning && (k + b.id) % 2 === 0) fb.drawBox(cam, px - 0.7, py - 0.7, pz + 2.8, px + 0.7, py + 0.7, pz + 3.3, 255, 130, 50, false, glow);
+      }
+    }
+  }
 }

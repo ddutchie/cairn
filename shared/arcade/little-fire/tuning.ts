@@ -110,3 +110,16 @@ export const GUARDIAN_DAMAGE = 26;
 /** Its blows when it climbs out on night 9, over that night's Titan. */
 export const GUARDIAN_SURFACE_DAMAGE_MULT = 1.35;
 export const GUARDIAN_SCORE = 1500;
+
+/** Act II's burned village (`systems/village.ts`). */
+export const VILLAGE_ACT = 2;
+export const VILLAGE_COTTAGES = 4;
+/** A smouldering beam: heavier to break than a tree, and 3–4 wood when it goes. Two per cottage, no regrowth. */
+export const BEAM_HP = 70;
+export const BEAM_WOOD_MIN = 3;
+export const BEAM_WOOD_SPREAD = 2;
+/** Embers in the ruins: the burn, and the ticks between burns while the hero stands in them. */
+export const EMBER_DAMAGE = 4;
+export const EMBER_TICK = 24;
+/** On Act II's nights, the share of raider packs that come from the village's side. */
+export const VILLAGE_RAID_SHARE = 0.5;

@@ -17,7 +17,7 @@ export type ClockCtx = Pick<SimCtx,
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
-  | "waveClearedTonight" | "weather" | "windbreak" | "guardian">;
+  | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing">;
 
 export class ClockSystem {
   constructor(private readonly ctx: ClockCtx) {}
@@ -147,7 +147,7 @@ export class ClockSystem {
         } else {
           const rolled = this.ctx.day <= 2 ? 1 + Number(this.ctx.rand() < 0.45) : 2 + Number(this.ctx.day >= 6 && this.ctx.rand() < 0.42);
           const pack = Math.min(this.ctx.waveBudget, rolled, capacity);
-          const bearing = this.ctx.rand() * Math.PI * 2;
+          const bearing = this.ctx.villageRaidBearing() ?? this.ctx.rand() * Math.PI * 2;
           if (this.ctx.waveBudget === raidersForNight(this.ctx.day)) this.ctx.events.push("sting-wave");
           for (let k = 0; k < pack; k++) this.ctx.spawnWaveEnemy(undefined, bearing);
           this.ctx.waveBudget -= pack;

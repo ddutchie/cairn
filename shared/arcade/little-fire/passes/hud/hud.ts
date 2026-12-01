@@ -237,7 +237,7 @@ export function drawActionButton(f: HudFrame): void {
   const spec = HERO_SPECS[s.heroClass];
   const target = s.findActionTarget();
   const down = s.hero.knockdownTimer > 0;
-  const actLabel = down ? "DOWN" : s.canDrainCaveLake ? "DRAIN" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.nearbyCrackedWall ? "BREAK" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
+  const actLabel = down ? "DOWN" : s.canDrainCaveLake ? "DRAIN" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.nearbyBeam ? "PRY" : s.nearbyCrackedWall ? "BREAK" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
   f.bevelButton(ab, actLabel, {
     shape: "dome",
     bg: down ? "#38202a" : target?.kind === "enemy" ? "#8c2c3c" : "#245874",
@@ -303,6 +303,12 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
       hot: !nm.tradedToday && s.hero.wood >= nm.offerCost,
       showLabel: !nm.tradedToday && d < 520,
     });
+  }
+  // The burning ruins, while beams are left to salvage.
+  const v = s.village;
+  if (v && s.villageStage === "burning" && s.phase === "day" && v.cottages.some(c => c.beams.some(b => b.hp > 0))) {
+    const d = Math.hypot(v.x - s.hero.x, v.y - s.hero.y);
+    markers.push({ x: v.x, y: v.y, label: `RUINS ${Math.round(d / 10)}M`, col: "#ff9e44", hot: false, showLabel: d > 120 });
   }
   for (const e of s.enemies) {
     if (!e.isBoss || e.hp <= 0) continue;

@@ -152,6 +152,14 @@ export function drawWorldOverlays(f: OverlaysFrame): void {
     f.rect(sp.x - w / 2, sp.y, Math.round((w * tr.hp) / tr.maxHp), 2, "#a8e05f");
   }
 
+  // Cottage names (workspace note titles) over the village, standing or in ruins
+  for (const c of s.village?.cottages ?? []) {
+    const d = Math.hypot(c.x - s.hero.x, c.y - s.hero.y);
+    if (d > 90) continue;
+    const sp = f.toScreen2D(cam, c.x, c.y, c.z + (s.villageStage === "standing" ? 30 : 16));
+    if (sp) f.textC(c.name, sp.x, sp.y - 4, s.villageStage === "burning" ? "#ff9e44" : s.villageStage === "standing" ? "#ffe8b0" : "#9c8f80");
+  }
+
   // Wanderer NPC name tags, upgrade tier/stack badges & dialogue speech bubbles
   for (const n of s.npcs) {
     if (Math.hypot(n.x - s.hero.x, n.y - s.hero.y) > 210) continue;

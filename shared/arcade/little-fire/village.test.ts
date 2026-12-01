@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import { DEMO_DATA } from "../pixel/arcade-data";
+import { LittleFireSim } from "./sim";
+import type { LittleFireSave } from "./save";
+import { VILLAGE_COTTAGES } from "./tuning";
+import type { VillageSystem } from "./systems/village";
+
+const SIZE = { width: 233, height: 320 };
+type Internals = { villageSystem: VillageSystem; canWalkTo(x: number, y: number): boolean };
+const inner = (sim: LittleFireSim) => sim as unknown as Internals;
+
+/** A run on `day`, by day, with a sturdy hero. */
+function runOn(day: number, world = "") {
+  const projects = DEMO_DATA.projects.map(p => ({ ...p, id: p.id + world }));
+  const sim = new LittleFireSim({ ...SIZE, projects });
+  sim.startGame("melee");
+  Object.assign(sim, { day, nightsSurvived: day - 1 });
+  Object.assign(sim.hero, { hp: 5000, maxHp: 5000 });
+  inner(sim).villageSystem.burnIfDue();
+  return sim;
+}
+
+/** Puts the hero beside a cottage's first beam. */
+function besideBeam(sim: LittleFireSim) {
+  const c = sim.village!.cottages[0];
+  const b = c.beams[0];
+  Object.assign(sim.hero, { x: b.x + 4, y: b.y });
+  return { c, b };
+}
+
+describe("the village", () => {
+  it("stands in Act I with Bram trading from its centre", () => {
+    const sim = runOn(1);
+    const v = sim.village!;
+    expect(v.burned).toBe(false);
+    expect(sim.villageStage).toBe("standing");
+    expect(v.cottages).toHaveLength(VILLAGE_COTTAGES);
+    expect(new Set(v.cottages.map(c => c.name)).size).toBe(VILLAGE_COTTAGES);
+    const bram = sim.rimNomad!;
+    expect(Math.hypot(bram.x - v.x, bram.y - v.y)).toBeLessThan(30);
+    // Standing cottages are solid; nothing to salvage yet.
+    const c = v.cottages[0];
+    expect(inner(sim).canWalkTo(c.x, c.y)).toBe(false);
+    Object.assign(sim.hero, { x: c.beams[0].x, y: c.beams[0].y });
+    expect(sim.nearbyBeam).toBeNull();
+  });
+
+  it("is laid out from the world's seed, well out in a clearing of its own", () => {
+    const a = runOn(1, "x").village!, b = runOn(1, "x").village!;
+    expect(a.cottages.map(c => [c.x, c.y])).toEqual(b.cottages.map(c => [c.x, c.y]));
+    for (const world of ["", "a", "b", "c", "d"]) {
+      const sim = runOn(1, world);
+      const v = sim.village!;
+      expect(Math.hypot(v.x, v.y)).toBeGreaterThanOrEqual(600);
+      expect(v.cottages).toHaveLength(VILLAGE_COTTAGES);
+      expect(sim.npcs.every(n => Math.hypot(v.x - n.fireX, v.y - n.fireY) > 160)).toBe(true);
+      expect(sim.trees.filter(t => t.hp > 0 && Math.hypot(t.x - v.x, t.y - v.y) < 60)).toHaveLength(0);
+    }
+  });
+
+  it("has burned by Act II's dawn, and Bram has left for the rim", () => {
+    const sim = runOn(3);
+    Object.assign(sim, { day: 4 });
+    inner(sim).villageSystem.burnIfDue();
+    sim.relocateRimNomad();
+    const v = sim.village!;
+    expect(v.burned).toBe(true);
+    expect(sim.villageStage).toBe("burning");
+    expect(inner(sim).canWalkTo(v.cottages[0].x, v.cottages[0].y)).toBe(true);
+    const bram = sim.rimNomad!;
+    expect(Math.hypot(bram.x - v.x, bram.y - v.y)).toBeGreaterThan(30);
+  });
+
+  it("gives a load of wood for a salvaged beam, which never grows back", () => {
+    const sim = runOn(4);
+    const { c, b } = besideBeam(sim);
+    expect(sim.nearbyBeam).toBe(b);
+    const drops = sim.drops.length;
+    for (let i = 0; i < 40 && b.hp > 0; i++) inner(sim).villageSystem.salvage(b);
+    expect(b.hp).toBe(0);
+    expect(sim.drops.length - drops).toBe(b.wood);
+    expect(sim.nearbyBeam).not.toBe(b);
+    for (let i = 0; i < 600; i++) sim.step();
+    expect(c.beams[0].hp).toBe(0);
+  });
+
+  it("burns a hero standing in the embers in Act II, but not once they have gone cold", () => {
+    const burning = runOn(4);
+    const e = burning.village!.cottages[0].embers;
+    Object.assign(burning.hero, { x: e.x, y: e.y });
+    const hp = burning.hero.hp;
+    for (let i = 0; i < 60; i++) { Object.assign(burning.hero, { x: e.x, y: e.y }); burning.step(); }
+    expect(burning.hero.hp).toBeLessThan(hp);
+
+    const cold = runOn(7);
+    expect(cold.villageStage).toBe("remnants");
+    const ce = cold.village!.cottages[0].embers;
+    for (let i = 0; i < 60; i++) { Object.assign(cold.hero, { x: ce.x, y: ce.y }); cold.step(); }
+    expect(cold.hero.hp).toBe(5000);
+    // The beams nobody took are still there to take.
+    besideBeam(cold);
+    expect(cold.nearbyBeam).not.toBeNull();
+  });
+
+  it("sends raiders from the ruins' side on Act II's nights only", () => {
+    const sim = runOn(5);
+    const v = sim.village!;
+    const sys = inner(sim).villageSystem;
+    const bearings = Array.from({ length: 200 }, () => sys.raidBearing()).filter((b): b is number => b !== null);
+    expect(bearings.length).toBeGreaterThan(50);
+    expect(bearings.length).toBeLessThan(150);
+    for (const b of bearings) {
+      const d = Math.atan2(Math.sin(b - v.bearing), Math.cos(b - v.bearing));
+      expect(Math.abs(d)).toBeLessThanOrEqual(0.36);
+    }
+    expect(inner(runOn(2)).villageSystem.raidBearing()).toBeNull();
+    expect(inner(runOn(8)).villageSystem.raidBearing()).toBeNull();
+  });
+
+  it("keeps its ruins and its salvaged beams through a save", () => {
+    const sim = runOn(4);
+    const { b } = besideBeam(sim);
+    for (let i = 0; i < 40 && b.hp > 0; i++) inner(sim).villageSystem.salvage(b);
+    for (let i = 0; i < 20; i++) sim.step();
+    sim.dismissStoryCard();
+    sim.suspend();
+    let save: LittleFireSave | null = null;
+    sim.persist(s => { save = JSON.parse(JSON.stringify(s)); return true; });
+    expect(save!.village?.burned).toBe(true);
+    const resumed = new LittleFireSim({ ...SIZE, save: save! });
+    resumed.continueRun();
+    const v = resumed.village!;
+    expect(v.cottages.map(c => c.name)).toEqual(sim.village!.cottages.map(c => c.name));
+    expect(v.cottages[0].beams[0].hp).toBe(0);
+    expect(resumed.villageStage).toBe("burning");
+  });
+});
