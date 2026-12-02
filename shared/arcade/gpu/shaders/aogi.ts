@@ -311,11 +311,14 @@ void main() {
 `;
 
 // Separable 5-tap joint bilateral blur + optional temporal reprojection resolve (on V pass)
-// for half-res GTAO + SSGI. Neighborhood min/max clamping prevents ghosting on movers.
+// for half-res GTAO + SSGI. Last frame's depth rejects history where the reprojected
+// point was hidden (disocclusion), and variance clipping catches the rest.
 export const AOGI_BLUR_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uAoGi;
 uniform sampler2D uPrevAoGi;
+uniform sampler2D uPrevDepth;
+uniform float uHasPrevDepth;
 uniform sampler2D uNormalMap;
 uniform sampler2D uDepthMap;
 uniform vec2 uDstSize;
@@ -411,7 +414,18 @@ void main() {
         // Accumulate longer where the surface barely moved on screen (about 16
         // frames when still, 4 when moving), so the jittered taps average out.
         float motionPx = length((pUv - uv) * uDstSize);
-        cur = mix(cur, hist, mix(0.94, 0.76, clamp(motionPx * 0.5, 0.0, 1.0)));
+        float histW = mix(0.94, 0.76, clamp(motionPx * 0.5, 0.0, 1.0));
+        // Disocclusion: last frame's depth at the reprojected spot should be
+        // this point's depth as last frame's camera saw it. Something nearer
+        // there (a hero or foe that has since moved off it) means the history
+        // belongs to that mover, not this surface, so drop it.
+        if (uHasPrevDepth > 0.5) {
+          float pt = 1.0 - texture(uPrevDepth, pUv).r;
+          float prevZ = 1.0 / (pt * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
+          float gap = abs(prevZ - pz) / max(pz * 0.03 + 1.0, 1e-3);
+          histW *= 1.0 - smoothstep(1.0, 2.0, gap);
+        }
+        cur = mix(cur, hist, histW);
       }
     }
   }

@@ -412,6 +412,14 @@ export function makePortRenderer(
   // Scene depth as a sampleable texture (DEPTH_COMPONENT24) instead of a
   // renderbuffer: GTAO, SSGI and SSR need full-precision depth.
   let sceneDepthTex: GLTexture | null = null;
+  // Two depth textures, swapped each frame, so the GI resolve can read last
+  // frame's depth for disocclusion without a copy.
+  const sceneDepthTexs: [GLTexture | null, GLTexture | null] = [null, null];
+  let prevSceneDepthTex: GLTexture | null = null;
+  let depthIdx = 0;
+  /** Whether prevSceneDepthTex holds a frame the full GPU path finished. */
+  let hasPrevDepth = false;
+  let depthFrameDone = false;
   let blurAFbo: GLFramebuffer | null = null;
   let blurATex: GLTexture | null = null;
   let blurBFbo: GLFramebuffer | null = null;
@@ -688,7 +696,12 @@ export function makePortRenderer(
     if (sceneTex) gl.deleteTexture(sceneTex);
     if (glowTex) gl.deleteTexture(glowTex);
     if (gNormalTex) gl.deleteTexture(gNormalTex);
-    if (sceneDepthTex) gl.deleteTexture(sceneDepthTex);
+    for (let i = 0; i < 2; i++) {
+      if (sceneDepthTexs[i]) gl.deleteTexture(sceneDepthTexs[i]);
+      sceneDepthTexs[i] = null;
+    }
+    sceneDepthTex = prevSceneDepthTex = null;
+    hasPrevDepth = depthFrameDone = false;
     if (blurAFbo) gl.deleteFramebuffer(blurAFbo);
     if (blurATex) gl.deleteTexture(blurATex);
     if (blurBFbo) gl.deleteFramebuffer(blurBFbo);
@@ -730,13 +743,19 @@ export function makePortRenderer(
     sceneTex = mkTex(w, h, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
     glowTex = mkTex(w, h, gl.LINEAR);
     gNormalTex = mkTex(w, h, gl.NEAREST);
-    sceneDepthTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    for (let i = 0; i < 2; i++) {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      sceneDepthTexs[i] = t;
+    }
+    depthIdx = 0;
+    sceneDepthTex = sceneDepthTexs[0];
+    prevSceneDepthTex = sceneDepthTexs[1];
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, glowTex, 0);
@@ -1127,6 +1146,15 @@ export function makePortRenderer(
       beginGpuTimer();
       if (enhancedActive && sceneFbo) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+        // Swap depth targets: last frame's stays readable as prevSceneDepthTex.
+        if (sceneDepthTexs[0] && sceneDepthTexs[1]) {
+          depthIdx ^= 1;
+          prevSceneDepthTex = sceneDepthTex;
+          sceneDepthTex = sceneDepthTexs[depthIdx];
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, sceneDepthTex, 0);
+          hasPrevDepth = depthFrameDone;
+          depthFrameDone = false;
+        }
         gl.drawBuffers(SCENE_BUFS);
         gl.viewport(0, 0, size.w, size.h);
         // Clear each MRT attachment independently so clearCol never leaks into glow or normals.
@@ -1691,6 +1719,10 @@ export function makePortRenderer(
         gl.uniform1f(u(aoGiBlurProg, "uPrevFocal"), prevCamU.focal);
         gl.uniform1f(u(aoGiBlurProg, "uPrevHw"), prevCamU.hw);
         gl.uniform1f(u(aoGiBlurProg, "uPrevHh"), prevCamU.hh);
+        gl.activeTexture(gl.TEXTURE0 + 4);
+        gl.bindTexture(gl.TEXTURE_2D, prevSceneDepthTex);
+        gl.uniform1i(u(aoGiBlurProg, "uPrevDepth"), 4);
+        gl.uniform1f(u(aoGiBlurProg, "uHasPrevDepth"), hasPrevDepth ? 1 : 0);
         drawTriArrays(0, 3);
         aoHistIdx = writeIdx;
         hasAoHist = true;
@@ -1977,6 +2009,8 @@ export function makePortRenderer(
       // Next frame's scene reads this frame's GI only if the pass wrote it
       // (Balanced and High; Low and the views that skip it keep the flat rig).
       giLitReady = aoGiRuns && debugView !== 13;
+      // This frame's depth matches prevCamU from here on: next frame may use it.
+      depthFrameDone = true;
       for (let unit = 0; unit <= GI_LIGHT_UNIT; unit++) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, null);
