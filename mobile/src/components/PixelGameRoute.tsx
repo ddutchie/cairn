@@ -8,7 +8,8 @@ import { arcadeFx, DEBUG3D_GROUPS, subscribeArcadeFx, VOLUME_LEVELS, type Arcade
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
-const CRISP: [CrispLevel, string][] = [[0, "Off"], [2, "2×"], [4, "4×"]];
+// No 4× on a phone: it costs a quarter of the frame rate (see PHONE_MAX_CRISP).
+const CRISP: [CrispLevel, string][] = [[0, "Off"], [2, "2×"]];
 
 /**
  * Chrome for a hidden pixel game's full-screen route: Close is a real toolbar

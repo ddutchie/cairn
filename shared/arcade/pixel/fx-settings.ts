@@ -83,6 +83,17 @@ export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grai
  */
 export const DESKTOP_ARCADE_FX: ArcadeFx = { ...DEFAULT_ARCADE_FX, crisp: 4, taa: false };
 
+/**
+ * The sharpest Crisp a phone gets. 4× shades sixteen times the pixels in every
+ * full-screen pass; on an iPhone (2026-12) it held about 48 fps where Off held 60.
+ */
+export const PHONE_MAX_CRISP: CrispLevel = 2;
+
+/** `fx` with Crisp lowered to `max` if it asks for more (a saved 4× on a phone plays at 2×). */
+export function capCrisp<T extends Partial<ArcadeFx>>(fx: T, max: CrispLevel): T {
+  return fx.crisp !== undefined && fx.crisp > max ? { ...fx, crisp: max } : fx;
+}
+
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
 export function arcadeFx(): ArcadeFx {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DEBUG3D_GROUPS, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, arcadeFx, parseArcadeFx, setArcadeFx, vignetteFor } from "./fx-settings";
+import { arcadeFx, capCrisp, DEBUG3D_GROUPS, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
@@ -40,5 +40,14 @@ describe("arcade visual effect settings", () => {
     expect(vignetteFor(1.1)).toBeCloseTo(1.1);
     setArcadeFx({ vignette: "off" });
     expect(vignetteFor(1.1)).toBe(0);
+  });
+});
+
+describe("capCrisp", () => {
+  it("plays a saved 4x at the phone's 2x and leaves lower settings alone", () => {
+    expect(capCrisp({ crisp: 4 }, PHONE_MAX_CRISP).crisp).toBe(2);
+    expect(capCrisp({ crisp: 2 }, PHONE_MAX_CRISP).crisp).toBe(2);
+    expect(capCrisp({ crisp: 0 }, PHONE_MAX_CRISP).crisp).toBe(0);
+    expect(capCrisp({ bloom: false }, PHONE_MAX_CRISP)).toEqual({ bloom: false });
   });
 });

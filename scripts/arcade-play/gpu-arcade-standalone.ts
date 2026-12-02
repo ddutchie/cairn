@@ -18,7 +18,7 @@ import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
-import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
@@ -135,6 +135,7 @@ function start(boot: ArcadeBootPayload): void {
   let copyId = 0;
   const copies = new Map<number, (ok: boolean) => void>();
   const perf = mountPerfOverlay(document.body, (patch) => {
+    patch = capCrisp(patch, PHONE_MAX_CRISP);
     setArcadeFx(patch);
     // The app owns the saved settings; it persists this and echoes it back.
     post({ type: "fxPatch", patch });
@@ -173,7 +174,7 @@ function start(boot: ArcadeBootPayload): void {
   };
   layoutCanvas();
 
-  setArcadeFx(boot.fx);
+  setArcadeFx(capCrisp(boot.fx, PHONE_MAX_CRISP));
   const { sim, renderer } = createGame(boot.id, canvas, boot);
   /** Hands anything the game wants kept to the app, which stores it (null clears it). */
   const persist = () => sim.persist?.((save) => {
@@ -358,7 +359,7 @@ function start(boot: ArcadeBootPayload): void {
     } else if (msg.type === "calm") {
       sim.calm = msg.calm;
     } else if (msg.type === "fx") {
-      setArcadeFx(msg.fx);
+      setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP));
       dirtyResize = true;
     } else if (msg.type === "copyResult") {
       const done = copies.get(msg.id);
