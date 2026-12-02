@@ -7,6 +7,7 @@
 // Per-vertex local blade (aLocal.xyz, aTip), per-instance world tuft (aInstPos.xyz, aInstPrm = scale, yaw, kind).
 // Animated directly in VS by traveling wind waves + live WakeField movement map (uWakePos/uWakeVel).
 import { GI_SCENE_GLSL } from "./aogi";
+import { MOTION_FS_GLSL, MOTION_VS_GLSL } from "./motion";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
 export const GRASS_VS = `#version 300 es
@@ -31,6 +32,7 @@ uniform int uWakeCount;
 out vec3 vWorldPos;
 out vec3 vNrm;
 out vec3 vBase;
+${MOTION_VS_GLSL}
 void main() {
   float sc = aInstPrm.x;
   float yaw = aInstPrm.y;
@@ -85,6 +87,8 @@ void main() {
   float cy = dot(d, uUp) * uFocal / uHh;
   float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
   gl_Position = vec4(cx, cy, cz, z);
+  // Blades move with the camera; their sway between frames is left out.
+  writeMotion(wp, vec3(0.0), uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
 }
 `;
 
@@ -121,6 +125,7 @@ uniform sampler2D uShadowMap;
 ${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
+${MOTION_FS_GLSL}
 
 float unpackDepth(vec2 rg) {
   return rg.r + rg.g * (1.0 / 255.0);
@@ -151,6 +156,7 @@ float samplePtShadow(int slot, vec3 wp, vec3 n) {
 }
 
 void main() {
+  oMotion = motionValue();
   vec3 n = normalize(vNrm);
   float sd = dot(n, uSunDir);
   float shadowVis = sd > 0.0 ? sampleShadow(vWorldPos, n) : 1.0;

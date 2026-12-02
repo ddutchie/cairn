@@ -3,7 +3,7 @@
  * draw, and the shatter for those that vanished since the last frame. The cave
  * pass shares `foePose` and `foeSquash`.
  */
-import { drawRig, humanoidPose, posePart, QUAD_SLOTS, quadrupedPose, type RigPose } from "../../pixel/rig";
+import { drawMovingRig, humanoidPose, posePart, QUAD_SLOTS, quadrupedPose, type RigPose } from "../../pixel/rig";
 import { lookOf } from "../biomes";
 import { CharacterRigs } from "../character-rigs";
 import { type FoeLook, FOES, foeTable } from "../foes";
@@ -46,7 +46,7 @@ export function drawFoes(f: FoesFrame): void {
     const { pose, pitch: worldPitch } = foePose(f, e, fr, ph, mv, flinch);
     def.lastPose?.(e, brain, pose, fr.kit);
     const fyaw = -e.yaw + Math.PI;
-    const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, foeSquash(f, e));
+    const xf = drawMovingRig(e, fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, foeSquash(f, e));
     seen.set(e.id, { kind: e.kind, cave: false, giant: e.giant, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
   }
   // Foes killed this tick break into their parts, each kind in its own way.

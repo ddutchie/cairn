@@ -5,6 +5,7 @@
  */
 
 import { GI_SCENE_GLSL } from "./aogi";
+import { MOTION_FS_GLSL, MOTION_VS_GLSL } from "./motion";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
 export const ENH_PORT_VS = `#version 300 es
@@ -17,6 +18,7 @@ in vec3 aPreB;
 in vec4 aMist;
 in vec4 aFlags;
 in vec4 aEmit;
+in vec3 aVel;
 uniform vec3 uEye;
 uniform vec3 uRight;
 uniform vec3 uUp;
@@ -32,6 +34,7 @@ flat out vec3 vBase;
 flat out vec4 vMist;
 flat out vec4 vFlags;
 flat out vec4 vEmit;
+${MOTION_VS_GLSL}
 void main() {
   vec3 n = aNrm;
   if (dot(n, uEye - aCtr) < 0.0) n = -n;
@@ -49,6 +52,7 @@ void main() {
   // shadow-caster triangles crossing z <= 0 behind the camera clip cleanly (no NaN).
   float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
   gl_Position = vec4(cx, cy, cz, z);
+  writeMotion(aPos, aVel, uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
 }
 `;
 
@@ -91,6 +95,7 @@ uniform sampler2D uShadowMap;
 ${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
+${MOTION_FS_GLSL}
 
 float unpackDepth(vec2 rg) {
   return rg.r + rg.g * (1.0 / 255.0);
@@ -149,6 +154,7 @@ float sampleShadow(vec3 wp, vec3 n) {
 }
 
 void main() {
+  oMotion = motionValue();
   if (vFlags.w > 0.5) {
     ivec2 px = ivec2(gl_FragCoord.xy);
     if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;

@@ -52,6 +52,8 @@ export interface PortGroup {
   flags: Float32Array;
   /** Per-tri emission: emit, sunMul, spec, shin. */
   emit: Float32Array;
+  /** Per-tri world motion since last frame (the mover's; 0 for the static world). */
+  vel: Float32Array;
   triCount: number;
 }
 
@@ -66,7 +68,7 @@ export interface PortGroupSlot {
   cap: number;
   pos: Float32Array; ctr: Float32Array; nrm: Float32Array;
   base: Float32Array; preA: Float32Array; preB: Float32Array;
-  mist: Float32Array; flags: Float32Array; emit: Float32Array;
+  mist: Float32Array; flags: Float32Array; emit: Float32Array; vel: Float32Array;
 }
 
 export interface PortSoupScratch {
@@ -85,6 +87,7 @@ function allocSlot(cap: number): PortGroupSlot {
     pos: new Float32Array(cap * 9), ctr: new Float32Array(cap * 9), nrm: new Float32Array(cap * 9),
     base: new Float32Array(cap * 9), preA: new Float32Array(cap * 9), preB: new Float32Array(cap * 9),
     mist: new Float32Array(cap * 12), flags: new Float32Array(cap * 12), emit: new Float32Array(cap * 12),
+    vel: new Float32Array(cap * 9),
   };
 }
 
@@ -133,7 +136,8 @@ export function bakePortSoup(records: PortTri[], scratch?: PortSoupScratch): Por
     const mist = slot.cap === n ? slot.mist : slot.mist.subarray(0, n * 12);
     const flags = slot.cap === n ? slot.flags : slot.flags.subarray(0, n * 12);
     const emit = slot.cap === n ? slot.emit : slot.emit.subarray(0, n * 12);
-    const g: PortGroup = { rig, pos, ctr, nrm, base, preA, preB, mist, flags, emit, triCount: n };
+    const vel = slot.cap === n ? slot.vel : slot.vel.subarray(0, n * 9);
+    const g: PortGroup = { rig, pos, ctr, nrm, base, preA, preB, mist, flags, emit, vel, triCount: n };
     for (let i = 0; i < n; i++) {
       const t = tris[i];
       const vo = i * 9, fo = i * 12;
@@ -163,6 +167,7 @@ export function bakePortSoup(records: PortTri[], scratch?: PortSoupScratch): Por
         g.flags[fo + k * 4 + 2] = t.maxPoints; g.flags[fo + k * 4 + 3] = t.stipple ? 1 : 0;
         g.emit[fo + k * 4] = t.emit; g.emit[fo + k * 4 + 1] = t.sunMul;
         g.emit[fo + k * 4 + 2] = t.spec; g.emit[fo + k * 4 + 3] = t.shin;
+        g.vel[vo + k * 3] = t.mvx; g.vel[vo + k * 3 + 1] = t.mvy; g.vel[vo + k * 3 + 2] = t.mvz;
       }
     }
     groups.push(g);

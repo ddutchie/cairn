@@ -8,6 +8,7 @@
 // a second bounce fed back from last frame's resolved GI,
 // temporally accumulated via world-space camera reprojection + neighborhood clamping,
 // then joint-bilateral upsampled in COMP_FS using full-res depth + G-Buffer normals.
+import { MOTION_DECODE_GLSL } from "./motion";
 import { BLUE_NOISE_GLSL } from "./noise";
 import { SKY_DOME_GLSL } from "./sky";
 
@@ -319,6 +320,8 @@ uniform sampler2D uAoGi;
 uniform sampler2D uPrevAoGi;
 uniform sampler2D uPrevDepth;
 uniform float uHasPrevDepth;
+uniform sampler2D uMotion;
+uniform float uHasMotion;
 uniform sampler2D uNormalMap;
 uniform sampler2D uDepthMap;
 uniform vec2 uDstSize;
@@ -342,6 +345,7 @@ uniform float uPrevHw;
 uniform float uPrevHh;
 out vec4 oAoGi;
 
+${MOTION_DECODE_GLSL}
 float viewZ(vec2 uuv) {
   float t = 1.0 - texture(uDepthMap, uuv).r;
   return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
@@ -392,15 +396,21 @@ void main() {
   }
   vec4 cur = acc / wTot;
 
-  // Temporal reprojection on the V pass: reproject P into previous camera UV
-  // and soft-clamp history to the current local neighborhood (zero ghosting).
+  // Temporal reprojection on the V pass: find where this point was last frame
+  // and soft-clamp history to the current local neighborhood. The motion
+  // target carries movers' own motion; without it, the camera's alone.
   if (uTemporal > 0.5 && z0 < uFar * 0.96) {
     vec2 ndc = cRef * 2.0 - 1.0;
     vec3 P = uEye + (uRight * (ndc.x * uHw / uFocal) + uUp * (ndc.y * uHh / uFocal) + uFwd) * z0;
     vec3 pd = P - uPrevEye;
     float pz = dot(pd, uPrevFwd);
+    vec2 pUv = vec2(dot(pd, uPrevRight) * uPrevFocal / uPrevHw, dot(pd, uPrevUp) * uPrevFocal / uPrevHh) / max(pz, 1e-3) * 0.5 + 0.5;
+    vec4 mv = uHasMotion > 0.5 ? texture(uMotion, cRef) : vec4(0.0);
+    if (mv.a > 0.5) {
+      pUv = cRef + motionUv(mv);
+      pz -= motionFwd(mv);
+    }
     if (pz > uNear) {
-      vec2 pUv = vec2(dot(pd, uPrevRight) * uPrevFocal / uPrevHw, dot(pd, uPrevUp) * uPrevFocal / uPrevHh) / pz * 0.5 + 0.5;
       if (pUv.x > 0.005 && pUv.x < 0.995 && pUv.y > 0.005 && pUv.y < 0.995) {
         vec4 hist = texture(uPrevAoGi, pUv);
         // Variance clipping: history may sit within 1.5 sigma of the local

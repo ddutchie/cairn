@@ -60,6 +60,7 @@ export interface SpikeGL {
   readonly COLOR_ATTACHMENT0: GLenum;
   readonly COLOR_ATTACHMENT1: GLenum;
   readonly COLOR_ATTACHMENT2: GLenum;
+  readonly COLOR_ATTACHMENT3: GLenum;
   readonly DEPTH_ATTACHMENT: GLenum;
   readonly DEPTH_COMPONENT16: GLenum;
   readonly DEPTH_COMPONENT24: GLenum;

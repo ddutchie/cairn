@@ -52,6 +52,7 @@ import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "./blue-noise";
 import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
 import { GRASS_FS, GRASS_VS } from "./grass";
+import { MOTION_CLEAR } from "./motion";
 
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
 export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
@@ -78,7 +79,7 @@ interface AcousticReadbackGL {
   flush(): void;
 }
 
-const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit"] as const;
+const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit", "aVel"] as const;
 const SUN_SHADOW_SIZE = 1024;
 const U_PT_SHADOW_IDX = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowIdx[${i}]`);
 const U_PT_SHADOW_POS = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowPos[${i}]`);
@@ -92,6 +93,7 @@ const MAX_WAKES = 16;
 const U_WAKE_POS = Array.from({ length: MAX_WAKES }, (_, i) => `uWakePos[${i}]`);
 const U_WAKE_VEL = Array.from({ length: MAX_WAKES }, (_, i) => `uWakeVel[${i}]`);
 const CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
+const CLEAR_MOTION = new Float32Array(MOTION_CLEAR);
 
 /** Build column-major orthographic light VP matrix centered on the camera's visible ground focus. */
 function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: Float32Array): void {
@@ -357,6 +359,8 @@ export function makePortRenderer(
   const BLUE_NOISE_UNIT = 7;
   /** Last frame's GI buffer for the scene programs' GI-lit ambient. */
   const GI_LIGHT_UNIT = 9;
+  /** The motion target, for the composite's Motion view. */
+  const MOTION_UNIT = 10;
   /**
    * GI-lit mode (High): the scene programs take matte surfaces' ambient from
    * last frame's GI buffer instead of the flat ground-to-sky hemisphere.
@@ -409,6 +413,8 @@ export function makePortRenderer(
   let glowTex: GLTexture | null = null;
   // G-Buffer world normal (RGB = N*0.5+0.5) + material reflectivity tag (A).
   let gNormalTex: GLTexture | null = null;
+  // Per-pixel motion to last frame (shaders/motion.ts): camera plus each mover's own.
+  let motionTex: GLTexture | null = null;
   // Scene depth as a sampleable texture (DEPTH_COMPONENT24) instead of a
   // renderbuffer: GTAO, SSGI and SSR need full-precision depth.
   let sceneDepthTex: GLTexture | null = null;
@@ -556,7 +562,7 @@ export function makePortRenderer(
   let ptShadowFbo: GLFramebuffer | null = null;
   let ptShadowTex: GLTexture | null = null;
   let ptShadowDepth: GLRenderbuffer | null = null;
-  const SCENE_BUFS = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2];
+  const SCENE_BUFS = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3];
 
   const mkTex = (w: number, h: number, minFilter: GLenum, magFilter: GLenum = minFilter): GLTexture => {
     const t = gl.createTexture()!;
@@ -696,6 +702,7 @@ export function makePortRenderer(
     if (sceneTex) gl.deleteTexture(sceneTex);
     if (glowTex) gl.deleteTexture(glowTex);
     if (gNormalTex) gl.deleteTexture(gNormalTex);
+    if (motionTex) gl.deleteTexture(motionTex);
     for (let i = 0; i < 2; i++) {
       if (sceneDepthTexs[i]) gl.deleteTexture(sceneDepthTexs[i]);
       sceneDepthTexs[i] = null;
@@ -743,6 +750,7 @@ export function makePortRenderer(
     sceneTex = mkTex(w, h, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
     glowTex = mkTex(w, h, gl.LINEAR);
     gNormalTex = mkTex(w, h, gl.NEAREST);
+    motionTex = mkHdrTex(w, h, gl.NEAREST);
     for (let i = 0; i < 2; i++) {
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -760,6 +768,7 @@ export function makePortRenderer(
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, glowTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, gNormalTex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT3, gl.TEXTURE_2D, motionTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, sceneDepthTex, 0);
     gl.drawBuffers(SCENE_BUFS);
     const okScene = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
@@ -861,8 +870,20 @@ export function makePortRenderer(
     enhancedActive = okScene;
   };
 
+  /** Last frame's camera, for the motion vectors (shaders/motion.ts). */
+  const applyPrevCam = (prog: GLProgram) => {
+    gl.uniform3f(u(prog, "uPrevEye"), ...prevCamU.eye);
+    gl.uniform3f(u(prog, "uPrevRight"), ...prevCamU.right);
+    gl.uniform3f(u(prog, "uPrevUp"), ...prevCamU.up);
+    gl.uniform3f(u(prog, "uPrevFwd"), ...prevCamU.fwd);
+    gl.uniform1f(u(prog, "uPrevFocal"), prevCamU.focal);
+    gl.uniform1f(u(prog, "uPrevHw"), prevCamU.hw);
+    gl.uniform1f(u(prog, "uPrevHh"), prevCamU.hh);
+  };
+
   const applyCam = () => {
     gl.useProgram(portProg);
+    applyPrevCam(portProg);
     gl.uniform3f(u(portProg, "uEye"), ...camU.eye);
     gl.uniform3f(u(portProg, "uRight"), ...camU.right);
     gl.uniform3f(u(portProg, "uUp"), ...camU.up);
@@ -968,6 +989,7 @@ export function makePortRenderer(
       case "aPreB": return group.preB;
       case "aMist": return group.mist;
       case "aFlags": return group.flags;
+      case "aVel": return group.vel;
       default: return group.emit;
     }
   };
@@ -1165,6 +1187,7 @@ export function makePortRenderer(
         }
         gl.clearBufferfv(gl.COLOR, 1, CLEAR_ZERO);
         gl.clearBufferfv(gl.COLOR, 2, CLEAR_ZERO);
+        gl.clearBufferfv(gl.COLOR, 3, CLEAR_MOTION);
         gl.clear(gl.DEPTH_BUFFER_BIT);
       } else {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -1366,6 +1389,7 @@ export function makePortRenderer(
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       gl.uniform3f(u(grassProg, "uEye"), ...camU.eye);
+      applyPrevCam(grassProg);
       gl.uniform3f(u(grassProg, "uRight"), ...camU.right);
       gl.uniform3f(u(grassProg, "uUp"), ...camU.up);
       gl.uniform3f(u(grassProg, "uFwd"), ...camU.fwd);
@@ -1723,6 +1747,11 @@ export function makePortRenderer(
         gl.bindTexture(gl.TEXTURE_2D, prevSceneDepthTex);
         gl.uniform1i(u(aoGiBlurProg, "uPrevDepth"), 4);
         gl.uniform1f(u(aoGiBlurProg, "uHasPrevDepth"), hasPrevDepth ? 1 : 0);
+        gl.activeTexture(gl.TEXTURE0 + 5);
+        gl.bindTexture(gl.TEXTURE_2D, motionTex);
+        gl.uniform1i(u(aoGiBlurProg, "uMotion"), 5);
+        // The motion target is only trustworthy once last frame's camera is known.
+        gl.uniform1f(u(aoGiBlurProg, "uHasMotion"), hasPrevDepth ? 1 : 0);
         drawTriArrays(0, 3);
         aoHistIdx = writeIdx;
         hasAoHist = true;
@@ -1907,6 +1936,9 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uHasGodRays"), hasRays);
       gl.uniform2f(u(compProg, "uSunUv"), sunU, sunV);
       gl.uniform1f(u(compProg, "uDebugView"), debugView);
+      gl.activeTexture(gl.TEXTURE0 + MOTION_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, motionTex);
+      gl.uniform1i(u(compProg, "uMotion"), MOTION_UNIT);
       if (debugView === 11) {
         const wakes = mistU?.clearings ?? [];
         const wn = Math.min(MAX_WAKES, wakes.length);
@@ -2011,7 +2043,7 @@ export function makePortRenderer(
       giLitReady = aoGiRuns && debugView !== 13;
       // This frame's depth matches prevCamU from here on: next frame may use it.
       depthFrameDone = true;
-      for (let unit = 0; unit <= GI_LIGHT_UNIT; unit++) {
+      for (let unit = 0; unit <= MOTION_UNIT; unit++) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }

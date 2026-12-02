@@ -8,7 +8,7 @@ import { PixelPainter } from "../../../pixel/painter";
 import { clamp } from "../../../pixel/kinds";
 import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budget";
 import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
-import { drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
+import { drawMovingRig, drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
 import { hash2, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
@@ -462,7 +462,7 @@ export function drawCave(f: CaveFrame): void {
     const asleep = (e.dormant ?? 0) > 0;
     const { pose, pitch } = foePose(f, e, rig, asleep || s.calm ? e.id : phase, asleep ? 0 : 1, e.hitFlash / 8);
     const yaw = -e.yaw + Math.PI;
-    const xf = drawRig(fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch, 0, foeSquash(f, e));
+    const xf = drawMovingRig(e, fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch, 0, foeSquash(f, e));
     caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: e.z, yaw, xf });
   }
   // Cavern kills shatter too, in the crystal breed's colours.
@@ -486,7 +486,7 @@ export function drawCave(f: CaveFrame): void {
     const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
     const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
     const downK = knockdownPose(f, kit, pose);
-    drawRig(fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+    drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
   }
   for (const p of s.projectiles) {
     fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,

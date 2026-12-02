@@ -64,6 +64,8 @@ export interface PortAttribs {
   pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array;
   preA: Float32Array; preB: Float32Array;
   mist: Float32Array; flags: Float32Array; emit: Float32Array;
+  /** World motion per vertex since last frame (per-object motion vectors). */
+  vel: Float32Array;
 }
 
 /** Sky pass inputs (from the recorded clearSky call + grade state). */

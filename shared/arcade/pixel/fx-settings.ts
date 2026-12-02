@@ -44,7 +44,7 @@ const isVolume = (v: unknown): v is VolumeLevel => VOLUME_LEVELS.some(([level]) 
  * The order is the shader's view index (`uDebugView`), so append only; menus
  * show them through `DEBUG3D_GROUPS` instead.
  */
-export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics", "wakes", "albedo", "bent"] as const;
+export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics", "wakes", "albedo", "bent", "motion"] as const;
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
 
 /** One pass in the debug-view menus. */
@@ -60,7 +60,7 @@ export interface Debug3dGroup {
  */
 export const DEBUG3D_GROUPS: readonly Debug3dGroup[] = [
   { title: "Output", views: [["off", "Final"]] },
-  { title: "Surfaces", views: [["albedo", "Albedo"], ["normal", "Normals"], ["bent", "Bent normals"], ["depth", "Depth"], ["scene", "Lit scene"]] },
+  { title: "Surfaces", views: [["albedo", "Albedo"], ["normal", "Normals"], ["bent", "Bent normals"], ["depth", "Depth"], ["motion", "Motion"], ["scene", "Lit scene"]] },
   { title: "Lighting", views: [["shadow", "Shadows"], ["ao", "GTAO"], ["gi", "SSGI"], ["ssr", "SSR"]] },
   { title: "Effects", views: [["bloom", "Bloom"], ["rays", "God rays"]] },
   { title: "Overlays", views: [["wakes", "Wakes"], ["acoustics", "Acoustics"]] },

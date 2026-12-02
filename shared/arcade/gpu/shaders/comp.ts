@@ -4,6 +4,7 @@
  * G-Buffer debug-view isolation ladder (1 scene - 9 shadow).
  */
 import { GI_CODEC_GLSL } from "./aogi";
+import { MOTION_DECODE_GLSL } from "./motion";
 import { BLUE_NOISE_GLSL } from "./noise";
 import { SKY_DOME_GLSL } from "./sky";
 
@@ -45,6 +46,8 @@ uniform float uGiGain;
 uniform sampler2D uNormalMap;
 uniform sampler2D uDepthMap;
 uniform sampler2D uAoGi;
+uniform sampler2D uMotion;
+${MOTION_DECODE_GLSL}
 uniform sampler2D uVol;
 uniform float uPostBloom;
 uniform float uPostVig;
@@ -273,8 +276,18 @@ void main() {
   if ((uMute & 8) != 0) bl = vec3(0.0);
 
   // Debug / G-Buffer pass isolation:
-  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow · 11 wakes · 12 albedo · 13 bent normals
+  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow · 11 wakes · 12 albedo · 13 bent normals · 14 motion
   if (uDebugView > 0.5) {
+    if (uDebugView > 13.5) {
+      // Motion: grey where still, tinted by where the pixel came from
+      // (red/green = screen x/y, about 6 px to full), blue where a mover's own
+      // motion along the view adds to it; black where nothing was written.
+      vec4 m = texture(uMotion, uv);
+      vec2 px = motionUv(m) * vec2(textureSize(uMotion, 0));
+      vec3 col = m.a > 0.5 ? clamp(vec3(0.5 + px * 0.08, 0.5 + abs(motionFwd(m)) * 0.25), 0.0, 1.0) : vec3(0.0);
+      oCol = vec4(col, 1.0);
+      return;
+    }
     if (uDebugView > 12.5) { oCol = vec4(hasGeom ? texture(uAoGi, uv).rgb : vec3(0.0), 1.0); return; }
     if (uDebugView > 11.5) { oCol = vec4(sc.rgb, 1.0); return; }
     if (uDebugView > 10.5) {

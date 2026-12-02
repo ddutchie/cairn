@@ -418,7 +418,7 @@ export class TideglassRenderer<Img = unknown, Frame = unknown> extends PixelPain
                 cx: v[o + 6], cy: v[o + 7], cz,
                 r, g, b, lights: null, pre: null,
                 emit: 0, spec: 0, shin: 0, sunMul: 1, maxPoints: 0,
-                mist: tm, mistR: mR, mistG: mG, mistB: mB, stipple: false,
+                mist: tm, mistR: mR, mistG: mG, mistB: mB, stipple: false, mvx: 0, mvy: 0, mvz: 0,
               };
               pool[idx] = t;
             } else {

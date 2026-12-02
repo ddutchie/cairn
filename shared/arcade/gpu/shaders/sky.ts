@@ -176,6 +176,7 @@ uniform float uClouds;
 layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
+layout(location = 3) out vec4 oMotion;
 
 float hash21(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -184,6 +185,8 @@ ${SKY_DOME_GLSL}
 
 void main() {
   oNorm = vec4(0.0);
+  // The sky has no motion target: the passes that read it skip sky pixels.
+  oMotion = vec4(0.5, 0.5, 0.5, 0.0);
   // Shadow debug view: white sky to match the black-shadows-on-white world.
   if (uDebugView > 8.5 && uDebugView < 9.5) {
     oCol = vec4(1.0);

@@ -229,7 +229,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
             ax, ay, az, bx, by, bz, cx: tx, cy: ty, cz: tz,
             r, g, b, lights: fb.lights, pre: null,
             emit: 0, spec, shin, sunMul: 1, maxPoints: 16,
-            mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false,
+            mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false, mvx: 0, mvy: 0, mvz: 0,
           };
           pool[idx] = t;
         } else {
