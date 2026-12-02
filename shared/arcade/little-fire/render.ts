@@ -53,6 +53,7 @@ import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type Weat
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
 import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
 import { drawHud } from "./passes/hud/hud";
+import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawMap, drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawCave } from "./passes/cave/cave";
 
@@ -890,6 +891,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.state === "title") {
       drawTitle(this.passFrame);
     } else if (s.state === "play") {
+      if (s.mapOverlay && !s.showMap && !s.cave) drawMapOverlay(this.passFrame);
       drawHud(this.passFrame);
       if (s.showMap) drawMap(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);

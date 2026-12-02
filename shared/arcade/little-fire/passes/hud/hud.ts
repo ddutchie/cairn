@@ -111,7 +111,7 @@ export function drawHud(f: HudFrame): void {
     const mb = s.mapButtonRect();
     drawCompassStrip(f, cam, lx, rx, ty + 23);
     f.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-    f.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+    f.pill(mb, "MAP", { active: s.showMap || s.mapOverlay, fg: "#c7e4ff", border: "#c7e4ff" });
   }
 
   const boss = drawBossBar(f, frameRect, ty + 39, bossBarName(s.day));

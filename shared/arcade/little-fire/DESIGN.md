@@ -232,6 +232,14 @@ Tuning changes often. A save with a different `v` is not migrated: the title sho
 
 These are in `save.test.ts`. When acts land, their state (act, oaths) goes into the save, with a `SAVE_VERSION` bump.
 
+## In development: the overlay map
+
+Status: in development, hidden behind `MAP_OVERLAY_ENABLED` (sim.ts, false). A see-through line map drawn over the world while play goes on, like Diablo's automap, instead of the full MAP panel that covers the screen. Drawn by `passes/hud/map-overlay.ts`.
+
+- **Built.** Centred on the hero at `OVERLAY_SCALE` (0.22) of the 3D view, out to 620 world units, and turned and tilted like the camera: the camera's ground axes at the hero are measured each frame with `toScreen2D`, so a road that leads up the map leads up the screen. It shows the world's edge, roads, the river, bridges, the village (dark once burned), camps, cave mouths (bright when open), torches, the fire and its light ring, foes (bosses larger) and the hero. Play, input and saves carry on under it; it costs about nothing to draw. Not shown in the cavern, which keeps its own map.
+- **Controls when enabled.** Tab toggles it; M opens the full map. On touch the MAP button goes off → overlay → full map → off (`cycleMap`).
+- **Still to do.** Tune the scale and reach on the Duo; the tree stipple is too faint to read, and the lines need a darker veil or outline over bright snow. Then decide on fog of war: reveal ground as the hero walks and keep it in the save (a `SAVE_VERSION` bump), which would make the map a reason to explore. Add a test for the button order and a changelog line when it ships.
+
 ## Code layout
 
 - **`sim.ts`** runs the tick (`step`), starts runs, builds the world and handles the hero and input. Everything else is a system in `systems/`, each taking only the slice of `SimCtx` it names (`systems/ctx.ts`). The foe loop is `systems/foes.ts`.

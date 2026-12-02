@@ -459,6 +459,9 @@ export interface RendererPort {
   hearReflection(probe: AcousticProbe, reflection: AcousticReflection | undefined): void;
 }
 
+/** The overlay map (`passes/hud/map-overlay.ts`) is in development and hidden: while false, Tab and the MAP button open the full map as before. */
+export const MAP_OVERLAY_ENABLED = false;
+
 export class LittleFireSim implements RendererPort {
   W: number;
   H: number;
@@ -565,6 +568,8 @@ export class LittleFireSim implements RendererPort {
   /** Dynamic snow blanket depth across the valley (`0..1`), built up during snowfalls and melted by sun, rain, and fires. */
   snowCover = 0;
   showMap = false;
+  /** The see-through map over the world while play goes on (Tab, or the MAP button's first press). */
+  mapOverlay = false;
   showSheet = false;
   sheetTab: "hero" | "equipment" = "hero";
   selectedItem: EquipmentId = "standard";
@@ -1059,6 +1064,20 @@ export class LittleFireSim implements RendererPort {
       close: { x: x + w - 43, y: y + 8, w: 35, h: 17 },
       equip: { x: x + 8, y: y + h - 31, w: w - 16, h: 20 },
     };
+  }
+
+  /** The MAP button: off, then the overlay (once enabled) over play, then the full map, then off. */
+  private cycleMap(): void {
+    if (!MAP_OVERLAY_ENABLED) {
+      this.showMap = !this.showMap;
+      if (this.showMap) this.showSheet = false;
+      this.events.push("panel");
+      return;
+    }
+    if (this.showMap) this.showMap = false;
+    else if (this.mapOverlay) { this.mapOverlay = false; this.showMap = true; this.showSheet = false; }
+    else this.mapOverlay = true;
+    this.events.push("panel");
   }
 
   private toggleSheet(): void {
@@ -2049,9 +2068,7 @@ export class LittleFireSim implements RendererPort {
     }
     const mb = this.mapButtonRect();
     if (inRect(mb, x, y)) {
-      this.showMap = !this.showMap;
-      if (this.showMap) this.showSheet = false;
-      this.events.push("panel");
+      this.cycleMap();
       return;
     }
     if (this.showMap || this.showSheet) {
@@ -2332,6 +2349,12 @@ export class LittleFireSim implements RendererPort {
 
     if (isDown && this.showSheet && code === "Tab") {
       this.sheetTab = this.sheetTab === "hero" ? "equipment" : "hero";
+      return true;
+    }
+    if (isDown && code === "Tab" && MAP_OVERLAY_ENABLED) {
+      this.showMap = false;
+      this.mapOverlay = !this.mapOverlay;
+      this.events.push("panel");
       return true;
     }
     if (isDown && (code === "KeyM" || code === "Tab")) {
