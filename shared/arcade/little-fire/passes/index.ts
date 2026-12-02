@@ -12,7 +12,7 @@ import { drawHero } from "./hero";
 import { drawPenguins } from "./penguins";
 import { drawWildlife } from "./wildlife";
 import { drawParticles, drawProjectiles } from "./projectiles";
-import { drawDecor, drawDrops, drawGrass, drawRocks, drawScatter, drawTrees } from "./props";
+import { drawDecor, drawDrops, drawGrass, drawRocks, drawScatter, drawTrees, drawUndergrowth } from "./props";
 import { DECOR_RADIUS } from "./shared";
 import { drawBridge, drawCaveEntrances, drawFences, drawHorizonMountains, drawTerrainAndRiver } from "./terrain";
 
@@ -47,6 +47,7 @@ function drawProps(f: FrameCtx): void {
   drawScatter(f);
   drawGrass(f);
   drawDecor(f);
+  drawUndergrowth(f);
   drawTrees(f);
   drawDrops(f);
 }

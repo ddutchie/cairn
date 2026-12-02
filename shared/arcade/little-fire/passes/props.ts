@@ -9,7 +9,9 @@ import { hash2, vnoise } from "../../pixel/terrain";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
 import { bakeIndex } from "../ground";
 import { getForestMeshes } from "../models";
-import { CYCLE_FRAMES } from "../sim";
+import type { DecorProp } from "../decor";
+import { CYCLE_FRAMES, WORLD_R, type LittleFireSim } from "../sim";
+import { placeUndergrowth } from "../undergrowth";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
 import { DECOR_RADIUS, dropHop, treeWind } from "./shared";
@@ -234,13 +236,46 @@ export function drawGrass(f: PropsFrame): void {
 
 /** Set dressing (slice 24): graves, bones, webs, fences, carts, wells, signposts, cairns, statues and grass, by zone. Grass and webs sway. */
 export function drawDecor(f: PropsFrame): void {
+  const fb = f.fb;
+  const decorR = f.cozyBlend > 0.05 ? (fb.gpuOnly ? 500 : 320) : (fb.gpuOnly ? 360 : DECOR_RADIUS);
+  drawDecorList(f, f.sim.decor, decorR);
+}
+
+/** Undergrowth per world, built when it first draws (see `undergrowth.ts`). */
+const undergrowthCache = new WeakMap<LittleFireSim, { ver: number; list: DecorProp[] }>();
+
+function undergrowthOf(s: LittleFireSim): DecorProp[] {
+  const hit = undergrowthCache.get(s);
+  if (hit && hit.ver === s.worldVersion) return hit.list;
+  const v = s.village;
+  const list = placeUndergrowth({
+    seed: s.seed, fire: s.fire, tent: s.tent,
+    trees: s.trees, rocks: s.rocks, npcs: s.npcs, decor: s.decor, fences: s.fences, roads: s.roads,
+    keepOut: v ? [{ x: v.x, y: v.y, r: 120 }] : [],
+    zoneAt: (x, y) => s.zoneAt(x, y),
+    isWater: (x, y) => s.isWater(x, y),
+    isDirtPath: (x, y) => s.isDirtPath(x, y),
+    groundHeight: (x, y) => s.groundHeight(x, y),
+  }, WORLD_R);
+  undergrowthCache.set(s, { ver: s.worldVersion, list });
+  return list;
+}
+
+/** Bushes, ferns, berry bushes, mossy rocks and the fences along the paths: a shorter reach than the decor, as they are small. */
+export function drawUndergrowth(f: PropsFrame): void {
+  const s = f.sim, fb = f.fb;
+  if (s.cave || s.state === "title") return;
+  const r = f.cozyBlend > 0.05 ? (fb.gpuOnly ? 400 : 260) : (fb.gpuOnly ? 280 : DECOR_RADIUS * 0.8);
+  drawDecorList(f, undergrowthOf(s), r);
+}
+
+function drawDecorList(f: PropsFrame, list: readonly DecorProp[], decorR: number): void {
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = f;
   const wind = s.calm ? 0 : treeWind(s.weather);
-  const decorR = f.cozyBlend > 0.05 ? (fb.gpuOnly ? 500 : 320) : (fb.gpuOnly ? 360 : DECOR_RADIUS);
-  for (const d of s.decor) {
+  for (const d of list) {
     if (Math.abs(d.x - cx) > decorR || Math.abs(d.y - cy) > decorR) continue;
     const mesh = propMesh(d.kind, d.v);
     if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s + (mesh.sway ? 6 : 0))) continue;
