@@ -132,6 +132,7 @@ addEventListener("pagehide", () => {
 });
 win.fx = () => ({ ...arcadeFx() });
 win.prof = () => prof.sample();
+win.gpuStats = gpuRenderStats;
 
 /** Wayfinder: sail alongside island `i` (default: the first unexplored), settle the camera, and land. */
 win.landAt = (i?: number): void => {
