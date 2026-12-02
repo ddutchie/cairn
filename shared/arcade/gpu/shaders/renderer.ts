@@ -47,7 +47,7 @@ import { PT_SHADOW_FS, PT_SHADOW_VS, SHADOW_FS, SHADOW_VS } from "./shadow";
 import { BLUR_FS } from "./blur";
 import { DOF_FINAL_FS, DOF_FS } from "./dof";
 import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
-import { VOL_BLUR_FS, VOL_FS } from "./vol";
+import { VOL_BLUR_FS, VOL_FS, volSteps } from "./vol";
 import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "./blue-noise";
 import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
@@ -1849,6 +1849,7 @@ export function makePortRenderer(
           gl.uniform3f(u(volProg, U_PT_PRM[i]), ...lastVolPts[i].prm);
         }
         gl.uniform1f(u(volProg, "uMistAmt"), mistU ? mistU.amount : 0);
+        gl.uniform1i(u(volProg, "uSteps"), volSteps(mistU ? mistU.amount : 0));
         gl.uniform1f(u(volProg, "uMistTop"), mistU ? mistU.top : 0);
         gl.uniform1f(u(volProg, "uMistDepth"), mistU ? mistU.depth : 14);
         gl.uniform3f(u(volProg, "uMistCol"), ...(mistU ? mistU.col : fog.col));

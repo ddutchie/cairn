@@ -1,8 +1,20 @@
 /**
  * Half-res 3D world-space volumetric fog & light-scattering pass
  * (in-scatter RGB + transmittance) plus its depth-aware blur + temporal
- * resolve (8-step march smoothed toward ~48-step cinematic mist).
+ * resolve (a 6- to 12-step march smoothed toward ~48-step cinematic mist).
  */
+
+/**
+ * March steps for this frame's mist: 12 where it is thick (night, misty days),
+ * down to 6 in thin daytime air, where the fog adds little to the frame and the
+ * jitter plus the temporal resolve hide the coarser march. `amount` is the
+ * mist's `PortMistUniforms.amount`; the shader's `volK` uses the same ramp.
+ */
+export function volSteps(amount: number): number {
+  const x = Math.min(1, Math.max(0, (amount - 0.2) / 0.32));
+  const volK = x * x * (3 - 2 * x);
+  return Math.round(6 + 6 * volK);
+}
 
 // Half-res 3D world-space volumetric fog & shadow-map light-scattering pass.
 // Outputs vec4(inScatterRGB, transmittance) at blurW x blurH:
@@ -51,6 +63,8 @@ uniform float uVolEnc;
 uniform vec4 uWakePos[16];
 uniform vec2 uWakeVel[16];
 uniform int uWakeCount;
+// March steps, 6 to 12: fewer when the air is thin (volSteps).
+uniform int uSteps;
 uniform float uHasSpot;
 uniform vec3 uSpotPos;
 uniform vec3 uSpotDir;
@@ -123,7 +137,7 @@ void main() {
   float surfDist = (z0 >= uFar * 0.96) ? 420.0 : min(z0 * rayScale, 460.0);
 
   // Intersect the camera ray with the atmospheric fog slab (Q.z <= fogCeil)
-  // so all 12 steps concentrate inside the fog, tree-canopy shafts, and
+  // so every step concentrates inside the fog, tree-canopy shafts, and
   // interactive wake layer instead of wasting steps in empty high air!
   float fogCeil = max(uMistTop + 46.0, uHasSpot > 0.5 ? uSpotPos.z + 24.0 : -1e9);
   float tBegin = max(uNear * rayScale, 14.0);
@@ -154,13 +168,30 @@ void main() {
   float sunLum = dot(uSunCol, vec3(0.299, 0.587, 0.114));
   vec3 ambFog = mix(uMistCol * (1.0 / 255.0), uAmbient * 0.55 + uFogCol * (0.45 / 255.0), 0.38);
 
-  const int STEPS = 12;
-  float dt = span / float(STEPS);
+  // Only the wakes this ray passes near (its ground track within a wake's reach),
+  // so the 16-wake loop runs once per pixel instead of once per step.
+  vec2 trackA = (uEye + rayDir * tBegin).xy;
+  vec2 trackB = (uEye + rayDir * tEnd).xy;
+  vec2 trackD = trackB - trackA;
+  float trackL2 = max(dot(trackD, trackD), 1e-4);
+  int nearWake[16];
+  int nearCount = 0;
+  for (int w = 0; w < 16; w++) {
+    if (w >= uWakeCount) break;
+    vec4 wp = uWakePos[w];
+    vec2 c = trackA + trackD * clamp(dot(wp.xy - trackA, trackD) / trackL2, 0.0, 1.0);
+    vec2 off = wp.xy - c;
+    float rr = wp.z * 1.5;
+    if (dot(off, off) < rr * rr) nearWake[nearCount++] = w;
+  }
+
+  float dt = span / float(uSteps);
   float jitter = fract(blueNoise(gl_FragCoord.xy).r + uJitter);
   float T = 1.0;
   vec3 scatter = vec3(0.0);
 
-  for (int i = 0; i < STEPS; i++) {
+  for (int i = 0; i < 12; i++) {
+    if (i >= uSteps) break;
     float t = tBegin + (float(i) + jitter) * dt;
     vec3 Q = uEye + rayDir * t;
 
@@ -194,8 +225,9 @@ void main() {
     float wakePart = 1.0;
     float rimPile = 0.0;
     vec2 swirlOff = vec2(0.0);
-    for (int w = 0; w < 16; w++) {
-      if (w >= uWakeCount) break;
+    for (int k = 0; k < 16; k++) {
+      if (k >= nearCount) break;
+      int w = nearWake[k];
       vec4 wp = uWakePos[w];
       vec2 d = Q.xy - wp.xy;
       float rr = wp.z * 1.5;
@@ -265,7 +297,7 @@ void main() {
 
 
 // Separable 9-tap depth-aware Gaussian blur + optional temporal reprojection resolve (on V pass)
-// for the half-res volumetric fog buffer (smooths 8-step jitter into ~48-step cinematic mist).
+// for the half-res volumetric fog buffer (smooths the jittered 6- to 12-step march into ~48-step cinematic mist).
 export const VOL_BLUR_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uVol;
