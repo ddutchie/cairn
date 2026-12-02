@@ -37,14 +37,14 @@ describe("Acts", () => {
   it("sets each day's weather from its act, and keeps snow for the Long Winter", () => {
     const days = Array.from({ length: 12 }, (_, i) => weatherForDay(i + 1));
     expect(days).toEqual([
-      "clear", "breeze", "breeze",
+      "clear", "breeze", "mist",
       "clear", "squall", "storm",
-      "breeze", "storm", "storm",
-      "snow", "snow", "snow",
+      "mist", "storm", "storm",
+      "snow", "snow", "blizzard",
     ]);
     expect(days.slice(0, 9)).not.toContain("snow");
-    // After the acts the old cycle carries on.
-    expect([13, 14, 15, 16].map(weatherForDay)).toEqual(["clear", "breeze", "snow", "storm"]);
+    // After the acts, Valhalla's weather cycles.
+    expect([13, 14, 15, 16, 17, 18].map(weatherForDay)).toEqual(["clear", "mist", "snow", "storm", "blizzard", "clear"]);
   });
 
   it("puts a boss on the third night of each act, then every third night", () => {

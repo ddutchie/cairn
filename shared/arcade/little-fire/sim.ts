@@ -96,7 +96,7 @@ export interface StoryCard {
 const STORY_CARD_HOLD = 30;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
-export type WeatherKind = "clear" | "breeze" | "squall" | "storm" | "snow";
+export type WeatherKind = "clear" | "breeze" | "mist" | "squall" | "storm" | "snow" | "blizzard";
 export type EdgeEventKind = "meteor" | "waystone" | "heartwood" | "lantern";
 export type RimOfferKind = "stoke-all" | "torches" | "relic" | "hearth-surge";
 

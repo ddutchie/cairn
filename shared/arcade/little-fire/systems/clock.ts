@@ -5,7 +5,7 @@
  */
 import { CINDER_TRIAL_NIGHT, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
 import type { DayPhase } from "../sim";
-import { isRainy, weatherBurn, weatherForDay } from "../weather";
+import { isGusty, isRainy, isSnowy, weatherBurn, weatherForDay } from "../weather";
 import { GUARDIAN_NIGHT, hasBossTonight, nightBanner } from "../acts";
 import { caveBossFor } from "../cave-boss";
 import { BURN_DAY, BURN_NIGHT, CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
@@ -69,7 +69,7 @@ export class ClockSystem {
       this.ctx.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
       if (nextPhase === "dusk") {
         if (this.guardianRising) this.ctx.banner(`DUSK · THE ${this.guardianName} IS CLIMBING OUT`, "#ff6b4a");
-        else if (this.ctx.weather === "storm") this.ctx.banner("DUSK · A STORM IS COMING · BUILD A WINDBREAK", "#8fb8ff");
+        else if (isGusty(this.ctx.weather)) this.ctx.banner(`DUSK · A ${this.ctx.weather === "blizzard" ? "BLIZZARD" : "STORM"} IS COMING · BUILD A WINDBREAK`, "#8fb8ff");
         else this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
         this.ctx.edgeEvent = null;
@@ -86,7 +86,7 @@ export class ClockSystem {
     }
 
     // Accumulate snow during snowfall; rain washes it away quickly, sun melts it slowly
-    if (this.ctx.weather === "snow") {
+    if (isSnowy(this.ctx.weather)) {
       this.ctx.snowCover = Math.min(1, this.ctx.snowCover + 1 / 900);
     } else if (isRainy(this.ctx.weather)) {
       this.ctx.snowCover = Math.max(0, this.ctx.snowCover - 1 / 420);
@@ -123,7 +123,7 @@ export class ClockSystem {
       }
 
       // Steam when rain or snow hits the fire, smoke when it burns low
-      const steamy = isRainy(this.ctx.weather) || (this.ctx.weather === "snow" && (this.ctx.t & 15) === 0);
+      const steamy = isRainy(this.ctx.weather) || (isSnowy(this.ctx.weather) && (this.ctx.t & 15) === 0);
       if ((steamy || this.ctx.fire.fuel < 20) && (this.ctx.t & 7) === 0) {
         this.ctx.particles.push({
           x: this.ctx.fire.x + (this.ctx.rand() - 0.5) * 10,
@@ -222,7 +222,11 @@ export class ClockSystem {
       } else {
         this.ctx.events.push("sting-dawn");
         const wNote =
-          this.ctx.weather === "storm"
+          this.ctx.weather === "blizzard"
+            ? " · BLIZZARD (BUILD A WINDBREAK)"
+            : this.ctx.weather === "mist"
+            ? " · MIST (FOES COME CLOSE)"
+            : this.ctx.weather === "storm"
             ? " · STORM (BUILD A WINDBREAK)"
             : this.ctx.weather === "squall"
             ? " · RAIN SQUALL (+BURN)"
@@ -231,7 +235,7 @@ export class ClockSystem {
               : this.ctx.weather === "breeze"
                 ? " · AUTUMN WIND"
                 : "";
-        const wCol = this.ctx.weather === "snow" ? "#d6ecff" : isRainy(this.ctx.weather) ? "#8fb8ff" : "#a8f4e8";
+        const wCol = isSnowy(this.ctx.weather) ? "#d6ecff" : isRainy(this.ctx.weather) ? "#8fb8ff" : "#a8f4e8";
         this.ctx.banner(`DAWN · DAY ${this.ctx.day}${wNote}`, wCol);
       }
     }

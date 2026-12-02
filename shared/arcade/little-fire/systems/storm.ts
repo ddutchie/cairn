@@ -9,6 +9,7 @@
  * storm's burn down to a squall's, and brutes go for it before the fire.
  */
 import { FIRE_FEED_RANGE, GUST_FUEL_MIN, GUST_FUEL_SPREAD, GUST_GAP_MIN, GUST_GAP_SPREAD, GUST_WARN, WINDBREAK_COST, WINDBREAK_HP } from "../tuning";
+import { isGusty } from "../weather";
 import type { SimCtx } from "./ctx";
 
 /** A screen of stakes and branches on the windward side of the fire. Gone at dawn. */
@@ -59,7 +60,7 @@ export class StormSystem {
   /** Can the hero build a windbreak here and now? */
   get canBuildWindbreak(): boolean {
     const { hero, fire } = this.ctx;
-    return this.ctx.state === "play" && this.ctx.weather === "storm" && !this.windbreak &&
+    return this.ctx.state === "play" && isGusty(this.ctx.weather) && !this.windbreak &&
       hero.wood >= WINDBREAK_COST && Math.hypot(hero.x - fire.x, hero.y - fire.y) <= FIRE_FEED_RANGE;
   }
 
@@ -103,7 +104,7 @@ export class StormSystem {
       // Dawn has come since it went up.
       if (wb.day !== this.ctx.day) this.windbreak = null;
     }
-    if (this.ctx.weather !== "storm" || this.ctx.phase !== "night" || this.ctx.state !== "play") {
+    if (!isGusty(this.ctx.weather) || this.ctx.phase !== "night" || this.ctx.state !== "play") {
       this.gustWarn = 0;
       return;
     }

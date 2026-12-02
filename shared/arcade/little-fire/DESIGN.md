@@ -100,12 +100,17 @@ A storm is a new weather kind beyond `squall`: rain and **gusts** that strike th
 
 ### Weather by act
 
-The fixed four-day cycle (`clear → breeze → snow → squall` in `systems/clock.ts`) becomes a table per act:
+**Built.** Each act sets its days' weather (`ACTS` in `acts.ts`, read by `weatherForDay`):
 
 - **I:** clear, breeze, mist.
 - **II:** clear, squall, storm.
 - **III:** mist, storm, storm.
-- **IV:** snow, snow, blizzard (snow with gusts). This is the first snow of the run.
+- **IV:** snow, snow, blizzard. This is the first snow of the run.
+- **Valhalla:** clear, mist, snow, storm, blizzard, round again.
+
+**Mist** thickens the valley's height mist and lifts it over the hero's head (eased in by the renderer, `fogK`), greyed toward daylight, with the fire's clearing kept open. Raiders come out of it closer: night spawns sit at 72% of the usual distance (`MIST_SPAWN`). The damp air slows the fire's burn a little (×0.95), and the birds go quiet.
+
+**Blizzard** is snow with a storm's wind (`isSnowy` and `isGusty` in `weather.ts`): snow piles up, gusts strike at night with the storm's warning, the fire burns at the storm rate, and a windbreak can go up and brings the burn down to snow's.
 
 ### Class skills (one per act, Acts I–III)
 
@@ -154,7 +159,7 @@ From the original's special arrows, throwing axe and shields, made passive: no n
 ### Build order
 
 1. ~~**Storm nights and the windbreak.**~~ Built: see "Storm nights" above.
-2. ~~**Act frame.**~~ Built: `acts.ts` holds the act table (names, first days, each day's weather, accents), boss nights (`isBossNight`: 3, 6, 9, 12, then every third night), the giant Titan on night 6, boss names, the night banners and the act cards. `night-waves.ts` now reads its milestones from it (Hearth Ward after night 6, mastery and the Cinder Trial on night 12). The act's numeral leads the HUD's day label. Acts II–IV open with a card at dawn on their first day, the same story card as the cavern screens (renamed from `caveOutcome` to `storyCard`). Act I's opens a new run started from the title screen (`requestNewRun`), naming the road to the village; a resumed run shows none. Act II's card names the first project. Until mist and blizzard exist, Act I's and Act III's mist days are breezes and Act IV's blizzard is snow; night 9's boss is the guardian (step 3). The act follows from the day, so saves need nothing new, and a resumed run shows no card.
+2. ~~**Act frame.**~~ Built: `acts.ts` holds the act table (names, first days, each day's weather, accents), boss nights (`isBossNight`: 3, 6, 9, 12, then every third night), the giant Titan on night 6, boss names, the night banners and the act cards. `night-waves.ts` now reads its milestones from it (Hearth Ward after night 6, mastery and the Cinder Trial on night 12). The act's numeral leads the HUD's day label. Acts II–IV open with a card at dawn on their first day, the same story card as the cavern screens (renamed from `caveOutcome` to `storyCard`). Act I's opens a new run started from the title screen (`requestNewRun`), naming the road to the village; a resumed run shows none. Act II's card names the first project. Night 9's boss is the guardian (step 3). The act follows from the day, so saves need nothing new, and a resumed run shows no card.
 3. ~~**Act III, the cavern as the goal.**~~ Built: see "Act III" above.
 4. ~~**Act II, the burned village.**~~ Built: see "Act II" above. It grew into a village that stands in Act I, burns for Act II and lies in cold remnants after.
 5. ~~**Class skills.**~~ Built for all three classes at once: see "Class skills" above.

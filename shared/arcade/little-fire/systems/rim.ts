@@ -283,7 +283,9 @@ export class RimSystem {
     lines.push(boss === day ? "A TITAN COMES TONIGHT. STACK YOUR WOOD." : `A TITAN COMES ON NIGHT ${boss}.`);
     const tomorrow = actWeather(day + 1);
     if (tomorrow === "storm") lines.push("A STORM TOMORROW. A WINDBREAK SAVES FUEL.");
+    else if (tomorrow === "blizzard") lines.push("A BLIZZARD TOMORROW. BUILD A WINDBREAK.");
     else if (tomorrow === "snow") lines.push("SNOW TOMORROW. THE FIRE WILL BURN HUNGRY.");
+    else if (tomorrow === "mist") lines.push("MIST TOMORROW. FOES COME OUT OF IT CLOSE.");
     const low = this.ctx.npcs.find(n => n.level > 0 && n.stackFuel < n.stackMax * 0.35);
     if (low) lines.push(`${low.name}'S STACK BURNS LOW, ${dir(low.fireX, low.fireY)}.`);
     const idle = this.ctx.npcs.find(n => n.level === 0);

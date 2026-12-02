@@ -12,6 +12,7 @@ import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
 import { SWIFT_FOES_SPEED } from "../oaths";
+import { MIST_SPAWN } from "../weather";
 import { BLINK_COOLDOWN, BLINK_DIST, BURN_EVERY, FROST_R, FROST_SLOW } from "../skills";
 import { CINDER_TRIAL_NIGHT } from "../night-waves";
 import { GIANT_DAMAGE_MULT, GIANT_HP_MULT, GIANT_NIGHT } from "../acts";
@@ -28,7 +29,7 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
-  | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget">;
+  | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
 
 /** Each kind of foe falls with its own sound. */
 function foeDeathCue(e: { kind: FoeKind; isBoss?: boolean }): LittleFireCue["event"] {
@@ -220,7 +221,8 @@ export class FoeSystem {
     let x = 0, y = 240;
     for (let tries = 0; tries < 12; tries++) {
       const a = angleHint !== undefined ? angleHint + (this.ctx.rand() - 0.5) * 0.65 : this.ctx.rand() * Math.PI * 2;
-      const r = flying ? 225 + this.ctx.rand() * 65 : 210 + this.ctx.rand() * 80;
+      // Mist hides the dark: raiders come out of it closer to the fire.
+      const r = (flying ? 225 + this.ctx.rand() * 65 : 210 + this.ctx.rand() * 80) * (this.ctx.weather === "mist" ? MIST_SPAWN : 1);
       x = Math.cos(a) * r;
       y = Math.sin(a) * r;
       if (flying) break;

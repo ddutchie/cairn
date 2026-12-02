@@ -25,10 +25,10 @@ export interface Act {
 export const ACT_DAYS = 3;
 
 export const ACTS: readonly Act[] = [
-  { number: 1, numeral: "I", name: "THE CLEARING", firstDay: 1, weather: ["clear", "breeze", "breeze"], accent: "#ffb347" },
+  { number: 1, numeral: "I", name: "THE CLEARING", firstDay: 1, weather: ["clear", "breeze", "mist"], accent: "#ffb347" },
   { number: 2, numeral: "II", name: "THE BURNED VILLAGE", firstDay: 4, weather: ["clear", "squall", "storm"], accent: "#ff7a4a" },
-  { number: 3, numeral: "III", name: "THE CAVERN", firstDay: 7, weather: ["breeze", "storm", "storm"], accent: "#a8d7ff" },
-  { number: 4, numeral: "IV", name: "THE LONG WINTER", firstDay: 10, weather: ["snow", "snow", "snow"], accent: "#d6ecff" },
+  { number: 3, numeral: "III", name: "THE CAVERN", firstDay: 7, weather: ["mist", "storm", "storm"], accent: "#a8d7ff" },
+  { number: 4, numeral: "IV", name: "THE LONG WINTER", firstDay: 10, weather: ["snow", "snow", "blizzard"], accent: "#d6ecff" },
 ];
 
 /** The last night of the last act: the Cinder Trial. */
@@ -41,7 +41,7 @@ export function actForDay(day: number): Act | null {
 }
 
 /** After the acts, the old four-day cycle carries on, with storms for squalls. */
-const AFTER: readonly WeatherKind[] = ["clear", "breeze", "snow", "storm"];
+const AFTER: readonly WeatherKind[] = ["clear", "mist", "snow", "storm", "blizzard"];
 
 export function actWeather(day: number): WeatherKind {
   const act = actForDay(day);

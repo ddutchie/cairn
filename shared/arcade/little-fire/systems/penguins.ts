@@ -10,6 +10,7 @@
  */
 import { clamp } from "../../pixel/kinds";
 import { BAKE_R as WORLD_R } from "../ground";
+import { isSnowy } from "../weather";
 import type { SimCtx } from "./ctx";
 
 /** Max friendly penguins visiting the campfire at once. */
@@ -164,7 +165,7 @@ export class PenguinSystem {
     if (ctx.fire.lit && ctx.fire.fuel >= 20 && this.penguins.length < MAX_PENGUINS) {
       if (--this.spawnCd <= 0) {
         const nightSlow = ctx.phase === "night" ? 1.8 : 1;
-        const snowBoost = ctx.weather === "snow" || ctx.snowCover > 0.25 ? 0.65 : 1;
+        const snowBoost = isSnowy(ctx.weather) || ctx.snowCover > 0.25 ? 0.65 : 1;
         this.spawn();
         this.spawnCd = Math.round((420 + ctx.rand() * 360) * nightSlow * snowBoost);
       }

@@ -75,6 +75,7 @@ const SNOW_LINE = 19;
 /** Weather type + intensity for the day's weather at the hero's zone and height. Pure. */
 export function pickWeather(weather: WeatherKind, zone: string, height: number, daylight = 1): { type: WeatherType; intensity: number } {
   if (weather === "snow") return { type: "snow", intensity: 0.88 };
+  if (weather === "blizzard") return { type: "snow", intensity: 1 };
   if (weather === "squall" || weather === "storm") {
     const heavy = weather === "storm" ? 1 : 0.9;
     return height > SNOW_LINE ? { type: "snow", intensity: heavy - 0.1 } : { type: "rain", intensity: heavy };
@@ -927,7 +928,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fxOn = !s.calm && playing && arcadeFx().weather;
     const type: WeatherType = !fxOn ? "none" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
-    const wind = s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
+    const wind = s.weather === "blizzard" ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
       this.weather.step(screenType, screenType === "none" ? 0 : pick.intensity, wind, this.fb.w, this.fb.h);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
@@ -983,6 +984,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
+  /** How far a misty day's fog has rolled in (0 to 1). */
+  private fogK = 0;
+
   /** Per-tri grade + valley mist for this frame (before clearSky, which grades the sky too). */
   private configurePost(hr: number, hg: number, hb: number): void {
     const s = this.sim, fb = this.fb;
@@ -993,9 +997,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const ground = s.state === "title" ? 0 : this.heightAt(dfp.x, dfp.y);
     fb.glowFloor = 275 + Math.round(s.daylight * 155);
     this.post.setGrade(fb, phaseGrade(s.daylight, warm));
+    // A misty day thickens the valley mist and lifts it over the hero's head, eased in and out.
+    const fogTarget = s.weather === "mist" && !s.cave && s.state !== "title" ? 1 : 0;
+    this.fogK += (fogTarget - this.fogK) * 0.02;
+    const k = this.fogK, grey = 150 + 60 * s.daylight;
     fb.mist = {
-      r: hr, g: hg, b: hb,
-      amount: 0.18 + 0.32 * dark + 0.2 * warm, top: ground + 1, depth: 14, near: 195,
+      r: hr + (grey - hr) * k * 0.6, g: hg + (grey + 4 - hg) * k * 0.6, b: hb + (grey + 10 - hb) * k * 0.6,
+      amount: Math.min(0.95, 0.18 + 0.32 * dark + 0.2 * warm + 0.45 * k), top: ground + 1 + 22 * k, depth: 14 + 16 * k, near: 195 - 95 * k,
       windX: s.calm ? 0 : s.t * 0.008, windY: s.calm ? 0 : s.t * 0.0035, patch: 0.45, lightGain: 0.85,
       clearings: this.clearings,
     };
