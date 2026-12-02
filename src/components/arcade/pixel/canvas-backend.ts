@@ -402,6 +402,10 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
               top: fb.mist.top,
               depth: fb.mist.depth,
               col: [fb.mist.r, fb.mist.g, fb.mist.b],
+              haze: fb.mist.haze,
+              density: fb.mist.density,
+              shafts: fb.mist.shafts,
+              glow: fb.mist.glow,
               clearings: fb.mist.clearings,
             }
           : null,
@@ -486,6 +490,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       seed: post?.seed ?? 0,
       debug: debugIdx,
       quality: qualIdx,
+      gi: fb.giGain,
+      bloomWide: fb.bloomWide,
       dofDist: fb.focus?.dist ?? 0,
       dofAmt: fb.customBackdrop ? 0 : fb.focus?.amount ?? 0,
     }, acoustics?.probe, acoustics ? (probe, samples) => {

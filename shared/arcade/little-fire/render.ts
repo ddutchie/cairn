@@ -1098,6 +1098,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const dfp = this.detailFocus();
     const ground = s.state === "title" ? 0 : this.heightAt(dfp.x, dfp.y);
     fb.glowFloor = 275 + Math.round(s.daylight * 155);
+    // GPU passes: the fire's warm bounce on the ground and props, more of it as night falls,
+    // and a soft halo round the fire and torches on top of the tight bloom.
+    fb.giGain = 2.2 + 1.3 * dark;
+    fb.bloomWide = 0.35 + 0.45 * dark;
     const grade = phaseGrade(s.daylight, warm);
     const hk = this.hellK;
     if (hk > 0) {
@@ -1115,6 +1119,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       r: hr + (grey - hr) * k * 0.6, g: hg + (grey + 4 - hg) * k * 0.6, b: hb + (grey + 10 - hb) * k * 0.6,
       amount: Math.min(0.95, 0.18 + 0.32 * dark + 0.2 * warm + 0.45 * k), top: ground + 1 + 22 * k, depth: 14 + 16 * k, near: 195 - 95 * k,
       windX: s.calm ? 0 : s.t * 0.008, windY: s.calm ? 0 : s.t * 0.0035, patch: 0.45, lightGain: 0.85,
+      // GPU volumetrics: a light haze by day so the sun shafts show under the trees,
+      // thicker valley mist toward night, and a real glow round the fire and torches.
+      haze: 0.3 + 1.2 * s.daylight,
+      density: 1.35 + 0.35 * k,
+      shafts: 1.5,
+      glow: 2.2,
       clearings: this.clearings,
     };
   }

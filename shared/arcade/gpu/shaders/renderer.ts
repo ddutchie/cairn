@@ -357,6 +357,12 @@ export function makePortRenderer(
   let blurATex: GLTexture | null = null;
   let blurBFbo: GLFramebuffer | null = null;
   let blurBTex: GLTexture | null = null;
+  // Wide bloom: the bloom blurred again at quarter resolution, for a soft halo round bright lights.
+  let wideW = 0, wideH = 0;
+  let wideAFbo: GLFramebuffer | null = null;
+  let wideATex: GLTexture | null = null;
+  let wideBFbo: GLFramebuffer | null = null;
+  let wideBTex: GLTexture | null = null;
   // Depth of field: the lit frame (full res), then the H and V blur (half res).
   let litFbo: GLFramebuffer | null = null;
   let litTex: GLTexture | null = null;
@@ -452,6 +458,38 @@ export function makePortRenderer(
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     return t;
   };
+
+  /**
+   * Half-float colour targets, where the device can render to them: the fog
+   * buffers hold faint light (a few percent), which 8 bits band and the
+   * temporal blend rounds away. Probed once with a 4×4 target.
+   */
+  let halfFloatOk: boolean | null = null;
+  const canHalfFloat = (): boolean => {
+    if (halfFloatOk !== null) return halfFloatOk;
+    halfFloatOk = false;
+    if (gl.RGBA16F === undefined || gl.HALF_FLOAT === undefined || !gl.getExtension) return false;
+    if (!gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float")) return false;
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    halfFloatOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(f);
+    gl.deleteTexture(t);
+    return halfFloatOk;
+  };
+  /** A buffer for faint light (fog, GI): half-float where it renders, else 8-bit. */
+  const mkHdrTex = (w: number, h: number, filter: GLenum = gl.LINEAR): GLTexture => {
+    const t = mkTex(w, h, filter);
+    if (canHalfFloat()) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F!, w, h, 0, gl.RGBA, gl.HALF_FLOAT!, null);
+    return t;
+  };
+  /** How much the fog pass lifts its scatter before storing it: 1 in half-float, 4 in 8-bit. */
+  const volEnc = (): number => (canHalfFloat() ? 1 : 4);
 
   const readback = gl as unknown as AcousticReadbackGL;
   const acousticBytes = new Uint8Array(ACOUSTIC_GRID * ACOUSTIC_GRID * 4);
@@ -553,6 +591,10 @@ export function makePortRenderer(
     if (blurATex) gl.deleteTexture(blurATex);
     if (blurBFbo) gl.deleteFramebuffer(blurBFbo);
     if (blurBTex) gl.deleteTexture(blurBTex);
+    if (wideAFbo) gl.deleteFramebuffer(wideAFbo);
+    if (wideATex) gl.deleteTexture(wideATex);
+    if (wideBFbo) gl.deleteFramebuffer(wideBFbo);
+    if (wideBTex) gl.deleteTexture(wideBTex);
     if (litFbo) gl.deleteFramebuffer(litFbo);
     if (litTex) gl.deleteTexture(litTex);
     if (dofAFbo) gl.deleteFramebuffer(dofAFbo);
@@ -611,6 +653,17 @@ export function makePortRenderer(
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
 
+    wideW = Math.max(1, w >> 2);
+    wideH = Math.max(1, h >> 2);
+    wideAFbo = gl.createFramebuffer();
+    wideATex = mkTex(wideW, wideH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, wideAFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, wideATex, 0);
+    wideBFbo = gl.createFramebuffer();
+    wideBTex = mkTex(wideW, wideH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, wideBFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, wideBTex, 0);
+
     litFbo = gl.createFramebuffer();
     litTex = mkTex(w, h, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, litFbo);
@@ -627,35 +680,35 @@ export function makePortRenderer(
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofBTex, 0);
 
     aoGiFbo = gl.createFramebuffer();
-    aoGiTex = mkTex(w, h, gl.NEAREST);
+    aoGiTex = mkHdrTex(w, h, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiTex, 0);
 
     aoGiBlurFbo = gl.createFramebuffer();
-    aoGiBlurTex = mkTex(w, h, gl.NEAREST);
+    aoGiBlurTex = mkHdrTex(w, h, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiBlurTex, 0);
 
     for (let i = 0; i < 2; i++) {
       aoGiHistFbo[i] = gl.createFramebuffer();
-      aoGiHistTex[i] = mkTex(w, h, gl.LINEAR);
+      aoGiHistTex[i] = mkHdrTex(w, h, gl.LINEAR);
       gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[i]);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiHistTex[i], 0);
     }
 
     volFbo = gl.createFramebuffer();
-    volTex = mkTex(blurW, blurH, gl.LINEAR);
+    volTex = mkHdrTex(blurW, blurH);
     gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volTex, 0);
 
     volBlurFbo = gl.createFramebuffer();
-    volBlurTex = mkTex(blurW, blurH, gl.LINEAR);
+    volBlurTex = mkHdrTex(blurW, blurH);
     gl.bindFramebuffer(gl.FRAMEBUFFER, volBlurFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volBlurTex, 0);
 
     for (let i = 0; i < 2; i++) {
       volHistFbo[i] = gl.createFramebuffer();
-      volHistTex[i] = mkTex(blurW, blurH, gl.LINEAR);
+      volHistTex[i] = mkHdrTex(blurW, blurH);
       gl.bindFramebuffer(gl.FRAMEBUFFER, volHistFbo[i]);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volHistTex[i], 0);
     }
@@ -1345,6 +1398,7 @@ export function makePortRenderer(
       gl.depthMask(false);
 
       const bloomAmt = post?.bloom ?? 0;
+      const bloomWide = bloomAmt > 0.005 ? Math.max(0, post?.bloomWide ?? 0) : 0;
       const debugView = post?.debug ?? 0;
       const quality = post?.quality ?? 2;
       // Golden-ratio R1 temporal jitter sequence for ~6x effective sample accumulation.
@@ -1383,6 +1437,20 @@ export function makePortRenderer(
         gl.bindTexture(gl.TEXTURE_2D, blurATex);
         gl.uniform2f(u(blurProg, "uStep"), 0.0, 1.6);
         drawTriArrays(0, 3);
+
+        // Wide bloom: the half-res bloom blurred again at quarter res.
+        if (bloomWide > 0.005 && wideAFbo && wideBFbo && wideATex) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, wideAFbo);
+          gl.viewport(0, 0, wideW, wideH);
+          gl.bindTexture(gl.TEXTURE_2D, blurBTex);
+          gl.uniform2f(u(blurProg, "uDstSize"), wideW, wideH);
+          gl.uniform2f(u(blurProg, "uStep"), 2.2, 0.0);
+          drawTriArrays(0, 3);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, wideBFbo);
+          gl.bindTexture(gl.TEXTURE_2D, wideATex);
+          gl.uniform2f(u(blurProg, "uStep"), 0.0, 2.2);
+          drawTriArrays(0, 3);
+        }
       }
 
       // Full-res GTAO + SSGI -> aoGiFbo, H bilateral -> aoGiBlurFbo,
@@ -1524,6 +1592,11 @@ export function makePortRenderer(
         gl.uniform1f(u(volProg, "uMistTop"), mistU ? mistU.top : 0);
         gl.uniform1f(u(volProg, "uMistDepth"), mistU ? mistU.depth : 14);
         gl.uniform3f(u(volProg, "uMistCol"), ...(mistU ? mistU.col : fog.col));
+        gl.uniform1f(u(volProg, "uHaze"), mistU?.haze ?? 0.2);
+        gl.uniform1f(u(volProg, "uFogDensity"), mistU?.density ?? 1);
+        gl.uniform1f(u(volProg, "uShaftK"), mistU?.shafts ?? 1);
+        gl.uniform1f(u(volProg, "uGlowK"), mistU?.glow ?? 1);
+        gl.uniform1f(u(volProg, "uVolEnc"), volEnc());
         const wakes = mistU?.clearings ?? [];
         const wn = Math.min(12, wakes.length);
         gl.uniform1i(u(volProg, "uWakeCount"), wn);
@@ -1649,6 +1722,12 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uFar"), camU.far);
       gl.uniform1f(u(compProg, "uNear"), camU.near);
       gl.uniform1f(u(compProg, "uSkipFinish"), dofOn ? 1 : 0);
+      gl.uniform1f(u(compProg, "uVolEnc"), volEnc());
+      gl.uniform1f(u(compProg, "uGiGain"), post?.gi ?? 1);
+      gl.activeTexture(gl.TEXTURE0 + 6);
+      gl.bindTexture(gl.TEXTURE_2D, bloomWide > 0.005 && wideBTex ? wideBTex : blurBTex);
+      gl.uniform1i(u(compProg, "uBloomWide"), 6);
+      gl.uniform1f(u(compProg, "uBloomWideK"), bloomWide);
       drawTriArrays(0, 3);
 
       if (dofOn && dofProg && dofFinalProg && litTex && dofATex && dofBTex) {
@@ -1708,7 +1787,7 @@ export function makePortRenderer(
       prevCamU.near = camU.near; prevCamU.far = camU.far;
 
       // Unbind FBO attachments from texture units so next frame has zero FBO feedback loops.
-      for (let unit = 0; unit < 6; unit++) {
+      for (let unit = 0; unit < 7; unit++) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }

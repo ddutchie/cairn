@@ -606,6 +606,8 @@ export class Framebuffer3D {
     r: number; g: number; b: number;
     amount: number; top: number; depth: number; near: number;
     windX?: number; windY?: number; patch?: number; lightGain?: number;
+    /** GPU volumetrics: daytime haze, fog thickness, sun shafts and the glow round lights (see `PortMistUniforms`). */
+    haze?: number; density?: number; shafts?: number; glow?: number;
     clearings?: readonly { x: number; y: number; r: number; strength: number }[];
   } | null = null;
   private triMist = 0;
@@ -673,6 +675,10 @@ export class Framebuffer3D {
    * beyond `dist` (view distance, world units) softens, `amount` 0 to 1. GPU only.
    */
   focus: { dist: number; amount: number } | null = null;
+  /** GPU only, set by the game: multiplies the GI bounce light (1 = the engine's default). */
+  giGain = 1;
+  /** GPU only, set by the game: a wide, soft bloom halo on top of the tight one (0 = off). */
+  bloomWide = 0;
   /**
    * Set by the GPU backend after a frame that ran real shadow maps
    * (sun/moon and/or point-light atlas). Games read the *previous* frame's

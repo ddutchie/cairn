@@ -36,6 +36,9 @@ export const COMP_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
+uniform sampler2D uBloomWide;
+uniform float uBloomWideK;
+uniform float uGiGain;
 uniform sampler2D uNormalMap;
 uniform sampler2D uDepthMap;
 uniform sampler2D uAoGi;
@@ -58,6 +61,7 @@ uniform float uHh;
 uniform float uFar;
 uniform float uNear;
 uniform float uSkipFinish;
+uniform float uVolEnc;
 out vec4 oCol;
 
 ${POST_FINISH_GLSL}
@@ -169,7 +173,7 @@ void main() {
       }
     }
 
-    rgb = rgb * aoF + giCol * (0.14 + 0.86 * sc.rgb) * 0.34;
+    rgb = rgb * aoF + giCol * (0.14 + 0.86 * sc.rgb) * 0.34 * uGiGain;
     rgb = mix(rgb, ssrCol, ssrWeight * 0.78);
   }
 
@@ -196,10 +200,11 @@ void main() {
     }
     if (vW > 1e-4) volSample = vAcc / vW;
   }
-  vec3 volScatter = volSample.rgb;
+  vec3 volScatter = volSample.rgb / uVolEnc;
   float volT = volSample.a;
 
-  vec3 bl = texture(uBloom, uv).rgb * uPostBloom * 1.15;
+  // Bloom fades into the fog like the lights it comes from.
+  vec3 bl = (texture(uBloom, uv).rgb * 1.15 + texture(uBloomWide, uv).rgb * uBloomWideK) * uPostBloom * mix(1.0, volT, 0.75);
 
   // A3: subtle 6-tap screen-space volumetric god-rays toward projected sun UV (when sun in view)
   vec3 rays = vec3(0.0);

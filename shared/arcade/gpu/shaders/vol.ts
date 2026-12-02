@@ -42,6 +42,11 @@ uniform float uMistAmt;
 uniform float uMistTop;
 uniform float uMistDepth;
 uniform vec3 uMistCol;
+uniform float uHaze;
+uniform float uFogDensity;
+uniform float uShaftK;
+uniform float uGlowK;
+uniform float uVolEnc;
 uniform vec4 uWakePos[12];
 uniform vec2 uWakeVel[12];
 uniform int uWakeCount;
@@ -145,13 +150,13 @@ void main() {
   // rises smoothly to atmospheric valley mist from dusk through night to dawn
   // without washing out deep night contrast.
   float volK = smoothstep(0.20, 0.52, uMistAmt);
-  float baseSigma = (0.00025 + 0.0092 * volK);
+  float baseSigma = (0.00125 * uHaze + 0.0092 * volK) * uFogDensity;
   float cosSun = dot(rayDir, uSunDir);
   float sunPhase = mix(0.34, 1.0, clamp(hgPhase(cosSun, 0.56) * 1.55, 0.0, 1.75));
   float sunLum = dot(uSunCol, vec3(0.299, 0.587, 0.114));
   vec3 ambFog = mix(uMistCol * (1.0 / 255.0), uAmbient * 0.55 + uFogCol * (0.45 / 255.0), 0.38);
 
-  const int STEPS = 8;
+  const int STEPS = 12;
   float dt = span / float(STEPS);
   float jitter = fract(ign(gl_FragCoord.xy) + uJitter);
   float T = 1.0;
@@ -227,7 +232,7 @@ void main() {
     // 2. Real 3D shadow-map volumetric sun/moon shafts
     if (sunLum > 0.03) {
       float sVis = sampleSunShadowVol(Q);
-      stepLight += uSunCol * (sVis * sunPhase * (0.75 + 1.35 * volK));
+      stepLight += uSunCol * (sVis * sunPhase * (0.75 + 1.35 * volK) * uShaftK);
     }
 
     // 3. Real 3D volumetric campfire & torch light cones
@@ -246,7 +251,7 @@ void main() {
         if (uPtShadowIdx[s] == p) pVis = mix(1.0, samplePtShadowVol(s, Q), uPtShadowPrm[s].y);
       }
       float pPhase = 0.45 + 0.55 * clamp(hgPhase(dot(rayDir, lv / max(ld, 0.1)), 0.35) * 2.0, 0.0, 1.5);
-      stepLight += uPtCol[p] * (atten * pVis * pPhase * (0.78 + 0.85 * volK));
+      stepLight += uPtCol[p] * (atten * pVis * pPhase * (0.78 + 0.85 * volK) * uGlowK);
     }
 
     float stepT = exp(-sigma * dt);
@@ -255,7 +260,8 @@ void main() {
     if (T < 0.25) break;
   }
 
-  oVol = vec4(clamp(scatter, 0.0, 1.0), clamp(T, 0.38, 1.0));
+  // uVolEnc lifts faint scatter into range when the buffers are 8-bit; the composite divides it back out.
+  oVol = vec4(clamp(scatter * uVolEnc, 0.0, 1.0), clamp(T, 0.38, 1.0));
 }
 `;
 

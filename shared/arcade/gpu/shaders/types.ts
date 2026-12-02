@@ -40,6 +40,10 @@ export interface PortPostUniforms {
   debug?: number;
   /** Quality tier: 0 = low (direct+shadows+bloom), 1 = balanced (+GTAO+SSR), 2 = high (+SSGI+volumetric+dense grass). */
   quality?: number;
+  /** Multiplies the GI bounce light (default 1). */
+  gi?: number;
+  /** A wide, soft bloom halo on top of the tight one, 0 (off, the default) to about 1. */
+  bloomWide?: number;
   /** Depth of field: the view distance kept sharp (world units). */
   dofDist?: number;
   /** Depth of field: how far in it is, 0 (off) to 1; only what lies beyond `dofDist` softens. */
@@ -82,6 +86,14 @@ export interface PortMistUniforms {
   top: number;
   depth: number;
   col: [number, number, number];
+  /** Daytime haze floor under the mist (default 0.2: barely there). */
+  haze?: number;
+  /** Multiplies the fog's thickness (default 1). */
+  density?: number;
+  /** Multiplies the sun and moon shafts' light (default 1). */
+  shafts?: number;
+  /** Multiplies the glow round point lights: fires, torches (default 1). */
+  glow?: number;
   clearings?: ReadonlyArray<{ x: number; y: number; r: number; strength: number; vx?: number; vy?: number }>;
 }
 

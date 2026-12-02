@@ -42,6 +42,9 @@ export interface SpikeGL {
   readonly TRIANGLES: GLenum;
   readonly RGBA: GLenum;
   readonly UNSIGNED_BYTE: GLenum;
+  /** WebGL2 half-float colour targets (render to them needs EXT_color_buffer_float or _half_float). */
+  readonly RGBA16F?: GLenum;
+  readonly HALF_FLOAT?: GLenum;
   readonly TEXTURE_2D: GLenum;
   readonly TEXTURE0: GLenum;
   readonly TEXTURE_MIN_FILTER: GLenum;
