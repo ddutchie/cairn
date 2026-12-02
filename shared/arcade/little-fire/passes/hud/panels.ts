@@ -303,14 +303,14 @@ export function drawTitle(f: PanelsFrame): void {
   const sb = s.startButtonRect();
   const pointer = s.inputMode === "pointer";
   const saved = s.savedRun;
-  const startLabel = s.confirmNewRun ? (pointer ? "CLICK AGAIN TO START OVER" : "TAP AGAIN TO START OVER")
+  const startLabel = s.confirmNewRun ? "SURE?"
     : saved ? "NEW RUN" : pointer ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
   f.bevelButton(sb, startLabel, {
     shape: "chamfer",
     bg: s.confirmNewRun ? "#84263e" : saved ? "#3a2a22" : "#8c4418",
     accent: s.confirmNewRun ? "#ff5e8a" : "#ffb347",
     fg: "#fff2a0",
-    keyBadge: pointer ? "SPC" : null,
+    keyBadge: pointer && !saved ? "SPC" : null,
     // With a saved run waiting, CONTINUE is the button that pulses.
     pulse: !saved && ((s.t >> 4) & 1) === 1,
     depth: 3,
@@ -318,8 +318,9 @@ export function drawTitle(f: PanelsFrame): void {
 
   const cb = s.continueButtonRect();
   if (saved && cb) {
-    const label = `CONTINUE · DAY ${saved.day} · ${HERO_SPECS[saved.heroClass].name}`;
-    f.rect(0, cb.y - 14, f.W, cards[0].y - 8 - (cb.y - 14), INK, 0.55);
+    // The class too, when it fits beside the key badge.
+    const full = `CONTINUE · DAY ${saved.day} · ${HERO_SPECS[saved.heroClass].name}`;
+    const label = textWidth(full) + (pointer ? 22 : 0) <= cb.w - 10 ? full : `CONTINUE · DAY ${saved.day}`;
     f.bevelButton(cb, label, {
       shape: "chamfer",
       bg: "#8c4418",
@@ -332,7 +333,7 @@ export function drawTitle(f: PanelsFrame): void {
   }
 
   // One line above the dock: the start-over warning, an old save's notice, or the best score.
-  const noteY = (cb ? cb.y - 12 : cards[0].y - 16);
+  const noteY = cards[0].y - 16;
   if (saved && s.confirmNewRun) {
     f.textC(`YOUR DAY ${saved.day} RUN WILL BE LOST`, cx, noteY, "#ff5e8a");
   } else if (s.saveNotice) {

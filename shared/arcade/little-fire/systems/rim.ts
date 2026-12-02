@@ -12,6 +12,12 @@ import type { EdgeEvent, EdgeEventKind, RimNomad, RimOfferKind } from "../sim";
 import { MAX_TORCHES, WORLD_R } from "../tuning";
 import type { SimCtx } from "./ctx";
 
+/** An eight-point compass label for an offset (N is +y, as the rim's banners have it). */
+export function compassDir(dx: number, dy: number): string {
+  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  return dirs[Math.round(((Math.atan2(dx, dy) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8];
+}
+
 export type RimCtx = Pick<SimCtx,
   | "addScore" | "babble" | "banner" | "boons" | "bridges" | "burst" | "canWalkTo" | "decorBlockers" | "edgeEvent"
   | "edgeEventsClaimed" | "events" | "fire" | "groundHeight" | "hero" | "isWater" | "nextId" | "npcs" | "pops"
@@ -269,10 +275,7 @@ export class RimSystem {
   nomadNewsLines(): string[] {
     const lines: string[] = [];
     const { day, fire } = this.ctx;
-    const dir = (x: number, y: number) => {
-      const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-      return dirs[Math.round(((Math.atan2(x - fire.x, y - fire.y) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8];
-    };
+    const dir = (x: number, y: number) => compassDir(x - fire.x, y - fire.y);
     const cave = this.ctx.caveEntrance;
     if (cave) lines.push(`THE CAVERN MOUTH LIES ${dir(cave.x, cave.y)} OF YOUR FIRE.`);
     let boss = day;

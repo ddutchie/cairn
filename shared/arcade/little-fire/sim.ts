@@ -43,7 +43,7 @@ import { WoodlandSystem } from "./systems/woodland";
 import { ClockSystem } from "./systems/clock";
 import { FireSystem } from "./systems/fire";
 import { WandererSystem } from "./systems/wanderers";
-import { RimSystem } from "./systems/rim";
+import { compassDir, RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { SoundSystem } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
@@ -419,6 +419,8 @@ const DAY_AUTOSAVE_TICKS = 1800;
 
 /** A title-screen class card's height. */
 const CLASS_CARD_H = 46;
+/** NEW RUN's width when it shares the row with CONTINUE. */
+const TITLE_NEW_RUN_W = 62;
 
 export function seedFromProjects(projects: ArcadeProject[]): number {
   let h = 0x811c9dc5;
@@ -879,20 +881,32 @@ export class LittleFireSim implements RendererPort {
     }));
   }
 
+  /** The start button; with a saved run waiting it shrinks to NEW RUN, left of CONTINUE on the same row. */
   startButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = Math.min(148, f.content.rx - f.content.lx - 24);
     const y = f.bottom.y - 28;
+    if (this.savedRun) {
+      const row = this.titleRow();
+      return { x: row.x, y, w: TITLE_NEW_RUN_W, h: 20 };
+    }
+    const w = Math.min(148, f.content.rx - f.content.lx - 24);
     return { x: Math.round(f.content.cx - w / 2), y, w, h: 20 };
   }
 
-  /** CONTINUE on the title screen, above the class cards, when a saved run is waiting. */
+  /** CONTINUE on the title screen, beside NEW RUN under the class cards, when a saved run is waiting. */
   continueButtonRect(): { x: number; y: number; w: number; h: number } | null {
     if (!this.savedRun) return null;
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = Math.min(168, f.content.rx - f.content.lx - 24);
-    const y = this.classCardRects()[0].y - 8 - 22;
-    return { x: Math.round(f.content.cx - w / 2), y, w, h: 20 };
+    const row = this.titleRow();
+    const x = row.x + TITLE_NEW_RUN_W + 6;
+    return { x, y: f.bottom.y - 28, w: row.x + row.w - x, h: 20 };
+  }
+
+  /** The bottom row of the title screen, as wide as the class cards. */
+  private titleRow(): { x: number; w: number } {
+    const cards = this.classCardRects();
+    const last = cards[cards.length - 1];
+    return { x: cards[0].x, w: last.x + last.w - cards[0].x };
   }
 
   /** Retry button on the game-over panel (bottom-docked with the panel). */
@@ -2309,11 +2323,15 @@ export class LittleFireSim implements RendererPort {
     this.cancel();
   }
 
-  /** At dawn on an act's first day, its card opens the act (Act I has none). */
+  /** At dawn on an act's first day, its card opens the act; Act I's opens a new run from the title screen. */
   private openActCard(): void {
     const act = actForDay(this.day);
     if (!act || act.firstDay !== this.day) return;
-    const card = actCard(act, act.number === 3 ? this.caveMode.guardianName() : undefined);
+    const v = this.village;
+    const card = actCard(act, {
+      guardian: act.number === 3 ? this.caveMode.guardianName() : undefined,
+      villageDir: v ? compassDir(v.x - this.fire.x, v.y - this.fire.y) : undefined,
+    });
     if (!card) return;
     this.bannerTimer = 0;
     this.openStoryCard(card);
@@ -2386,6 +2404,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     this.startGame(cls);
+    this.openActCard();
   }
 
   private snapshotRun(kind: SaveKind): LittleFireSave {

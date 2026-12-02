@@ -98,13 +98,30 @@ export interface ActCard {
   costs: string[];
 }
 
+/** What an act's card can name: the village's direction (Act I), the guardian (Act III). */
+export interface ActCardDetail {
+  villageDir?: string;
+  guardian?: string;
+}
+
 /**
- * The card shown at dawn on an act's first day. Act I has none: the title
- * screen opens the run. The cottages carry the workspace's note titles.
+ * The card shown at dawn on an act's first day. Act I's opens a new run,
+ * after the title screen (a resumed run shows none).
  */
-export function actCard(act: Act, guardian?: string): ActCard | null {
+export function actCard(act: Act, detail: ActCardDetail = {}): ActCard | null {
   const title = `ACT ${act.numeral} · ${act.name}`;
+  const { guardian, villageDir } = detail;
   switch (act.number) {
+    case 1:
+      return {
+        kind: "act", title, accent: act.accent,
+        lines: ["A LITTLE FIRE IN A CLEARING. KEEP IT ALIVE."],
+        costs: [
+          "CHOP BY DAY · FEED THE FIRE BEFORE DUSK",
+          villageDir ? `BRAM TRADES IN THE VILLAGE, UP THE ROAD ${villageDir}` : "BRAM TRADES IN THE VILLAGE",
+          "A TITAN COMES ON NIGHT 3",
+        ],
+      };
     case 2:
       return {
         kind: "act", title, accent: act.accent,

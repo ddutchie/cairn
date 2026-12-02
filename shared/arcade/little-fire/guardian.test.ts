@@ -126,7 +126,7 @@ describe("Act III's cavern guardian", () => {
   });
 
   it("names the guardian on the Act III card", () => {
-    const card = actCard(ACTS[2], "GLOOM WARDEN");
+    const card = actCard(ACTS[2], { guardian: "GLOOM WARDEN" });
     expect(card?.lines[0]).toContain("THE GLOOM WARDEN HAS WOKEN");
     expect(card?.costs.join(" ")).toContain("DAY 9");
   });
