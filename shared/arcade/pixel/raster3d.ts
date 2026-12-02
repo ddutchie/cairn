@@ -683,6 +683,13 @@ export class Framebuffer3D {
   gpuGrassCount = 0;
   gpuGrassVersion = 0;
   gpuGrassWind = 0;
+  /** Where tall grass is trampled down so the hero stays in view: world x, y and radius (null = nowhere). */
+  gpuGrassFocus: [number, number, number] | null = null;
+  /**
+   * GPU composite foam on water where it meets banks and objects (0 = off). A
+   * game that sets it should leave its own per-tri foam out on the GPU path.
+   */
+  waterFoam = 0;
   /** Optional static GPU VBO chunk (re-baked/uploaded only when `version` changes, drawn before dynamic stream). */
   gpuStatic: { key: string; version: number; records: PortTri[] } | null = null;
   /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */

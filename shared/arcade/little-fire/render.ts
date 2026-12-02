@@ -230,7 +230,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Baked static ground (base colours, AO, water mask, grass mask), rebuilt when the seed changes. */
   private baked: BakedGround | null = null;
   /** Cached GPU-instanced meadow grass (rebuilt only when hero crosses a cell boundary or world changes). */
-  private gpuGrassBuf = new Float32Array(2048 * 6);
+  private gpuGrassBuf = new Float32Array(4096 * 6);
   private gpuGrassCount = 0;
   private gpuGrassKey = "";
   private gpuGrassVer = 0;

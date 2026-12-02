@@ -5,7 +5,7 @@
 import { getFlora, speciesFor } from "../../pixel/flora";
 import { propMesh } from "../../pixel/props";
 import type { Mesh3D } from "../../pixel/raster3d";
-import { hash2 } from "../../pixel/terrain";
+import { hash2, vnoise } from "../../pixel/terrain";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
 import { bakeIndex } from "../ground";
 import { getForestMeshes } from "../models";
@@ -135,6 +135,19 @@ export function drawScatter(f: PropsFrame): void {
   }
 }
 
+/** World units between grass tufts on the GPU (one tuft per cell, `TALL_PER_CELL` in tall patches). */
+const GRASS_CELL = 10;
+const TALL_PER_CELL = 4;
+/** Tall-grass patches: meadow where this noise (features ~55 units across) passes the threshold. */
+const TALL_SCALE = 0.018;
+const TALL_AT = 0.64;
+/** Tall grass stays this far from the camp fire (squared), so the camp stays readable. */
+const TALL_CAMP_R2 = 70 * 70;
+/** Radius round the hero where tall grass is trampled to ordinary height. */
+const TALL_TRAMPLE_R = 20;
+/** Scratch for the second half of the tuft list (see `drawGrass`). */
+let grassRest = new Float32Array(0);
+
 /** GPU-instanced interactive grass: dense taller blades strictly contained to baked grass & riverbank reed surfaces (never on dirt paths, camp dirt, ruins, or snow). Rebuilt only when hero crosses a cell boundary; wind sway + WakeField movement-map bending run 100% in GRASS_VS in 1 single draw call. */
 export function drawGrass(f: PropsFrame): void {
   const s = f.sim;
@@ -143,7 +156,7 @@ export function drawGrass(f: PropsFrame): void {
   const wind = s.calm ? 0 : treeWind(s.weather);
   const bakedGrass = f.ground().grass;
   if (fb.gpuOnly) {
-    const grassCell = 14;
+    const grassCell = GRASS_CELL;
     const grassR = f.cozyBlend > 0.05 ? 360 : 250;
     const cellX = Math.floor(cx / grassCell);
     const cellY = Math.floor(cy / grassCell);
@@ -158,11 +171,20 @@ export function drawGrass(f: PropsFrame): void {
       const gy1 = Math.ceil((cy + grassR) / grassCell) * grassCell;
       const ss = (s.seed >>> 0) % 7919;
       const r2Max = grassR * grassR;
+      // Balanced quality draws the first half of the list, so tall grass and every
+      // other tuft go first, and the rest after (copied in from `grassRest`).
       const out = f.gpuGrassBuf;
       const maxCap = (out.length / 6) | 0;
-      let count = 0;
-      for (let gx = gx0; gx <= gx1 && count < maxCap; gx += grassCell) {
-        for (let gy = gy0; gy <= gy1 && count < maxCap; gy += grassCell) {
+      if (grassRest.length < out.length) grassRest = new Float32Array(out.length);
+      let count = 0, rest = 0;
+      const put = (first: boolean, x: number, y: number, z: number, sc: number, yaw: number, kind: number): void => {
+        if (count + rest >= maxCap) return;
+        const buf = first ? out : grassRest;
+        const o = (first ? count++ : rest++) * 6;
+        buf[o] = x; buf[o + 1] = y; buf[o + 2] = z; buf[o + 3] = sc; buf[o + 4] = yaw; buf[o + 5] = kind;
+      };
+      for (let gx = gx0; gx <= gx1 && count + rest < maxCap; gx += grassCell) {
+        for (let gy = gy0; gy <= gy1 && count + rest < maxCap; gy += grassCell) {
           const ci = gx / grassCell, cj = gy / grassCell;
           const h0 = hash2(ci, cj, 31 + ss);
           if (h0 < 0.24) continue;
@@ -177,18 +199,25 @@ export function drawGrass(f: PropsFrame): void {
           const pz = f.heightAt(px, py);
           const isReed = gKind === 2 && h0 > 0.56 ? 1 : 0;
           const localSnow = s.snowCover > 0.05 ? s.snowDepthAt(px, py) : 0;
-          const sc = (isReed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85) * (1 - localSnow * 0.55);
           const yaw = hash2(ci, cj, 73 + ss) * 6.283;
-          const o = count * 6;
-          out[o] = px;
-          out[o + 1] = py;
-          out[o + 2] = pz;
-          out[o + 3] = sc;
-          out[o + 4] = yaw;
-          out[o + 5] = isReed;
-          count++;
+          // Tall meadow grass in patches, about chest to head height on the hero, and twice as thick.
+          const tall = gKind === 1 && localSnow < 0.05 && vnoise(px * TALL_SCALE, py * TALL_SCALE, 211 + ss) > TALL_AT
+            && (px - s.fire.x) ** 2 + (py - s.fire.y) ** 2 > TALL_CAMP_R2;
+          if (tall) {
+            put(true, px, py, pz, 0.95 + hash2(ci, cj, 97 + ss) * 0.35, yaw, 2);
+            for (let t = 1; t < TALL_PER_CELL; t++) {
+              const qx = px + (hash2(ci, cj, 101 + ss + t * 13) - 0.5) * grassCell;
+              const qy = py + (hash2(ci, cj, 103 + ss + t * 13) - 0.5) * grassCell;
+              put(true, qx, qy, f.heightAt(qx, qy), 0.85 + hash2(ci, cj, 107 + ss + t * 13) * 0.4, yaw + t * 2.1, 2);
+            }
+            continue;
+          }
+          const sc = (isReed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85) * (1 - localSnow * 0.55);
+          put(hash2(ci, cj, 89 + ss) < 0.5, px, py, pz, sc, yaw, isReed);
         }
       }
+      out.set(grassRest.subarray(0, rest * 6), count * 6);
+      count += rest;
       f.gpuGrassCount = count;
       f.gpuGrassVer++;
     }
@@ -196,8 +225,10 @@ export function drawGrass(f: PropsFrame): void {
     fb.gpuGrassCount = f.gpuGrassCount;
     fb.gpuGrassVersion = f.gpuGrassVer;
     fb.gpuGrassWind = wind * 2.4;
+    fb.gpuGrassFocus = s.state === "play" ? [s.hero.x, s.hero.y, TALL_TRAMPLE_R] : null;
   } else {
     fb.gpuGrassCount = 0;
+    fb.gpuGrassFocus = null;
   }
 }
 

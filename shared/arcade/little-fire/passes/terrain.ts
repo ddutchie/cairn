@@ -28,6 +28,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
+  fb.waterFoam = 1;
   const cozy = f.cozyBlend > 0.05;
   const df = f.detailFocus();
   const cx = df.x;
@@ -166,9 +167,11 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     const watG = Math.round(bg + (hSkyG - bg) * fkBase);
     const watB = Math.round(bb + (hSkyB - bb) * fkBase);
     const fineWater = step === FINE && (cmx - cx) ** 2 + (cmy - cy) ** 2 < fineWaterR2;
+    // On the GPU the composite draws the foam (fb.waterFoam), aware of what meets the water.
+    const tileFoam = !fb.gpuOnly;
     if (!fineWater) {
       const wave = Math.sin(s.t * 0.08 + cmx * 0.05 + cmy * 0.08);
-      const foam = Math.abs(Math.abs(cmy - ry) - hw * 0.45) < 4.5 || wave > 0.72;
+      const foam = tileFoam && (Math.abs(Math.abs(cmy - ry) - hw * 0.45) < 4.5 || wave > 0.72);
       const r = foam ? foamR : watR, g = foam ? foamG : watG, b = foam ? foamB : watB;
       fb.drawTri(cam, qx, qy, wz, qx + step, qy, wz, qx + step, qy + step, wz, r, g, b, false, L, 0, 1.15, 14);
       fb.drawTri(cam, qx, qy, wz, qx + step, qy + step, wz, qx, qy + step, wz, (r * 0.94) | 0, (g * 0.96) | 0, b, false, L, 0, 1.15, 14);
@@ -177,12 +180,12 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     const sub = step * 0.5;
     for (let sy = 0; sy < 2; sy++) {
       const y = qy + sy * sub, smy = y + sub * 0.5;
-      const edgeFoam = Math.abs(Math.abs(smy - ry) - hw * 0.8) < 2.6;
+      const edgeFoam = tileFoam && Math.abs(Math.abs(smy - ry) - hw * 0.8) < 2.6;
       for (let sx = 0; sx < 2; sx++) {
         const x = qx + sx * sub, smx = x + sub * 0.5;
         const wave = Math.sin(wt * 1.15 + smx * 0.11 + smy * 0.14);
         let r: number, g: number, b: number;
-        if (edgeFoam || wave > 0.72) {
+        if (edgeFoam || (tileFoam && wave > 0.72)) {
           r = foamR; g = foamG; b = foamB;
         } else {
           const sh = (wave * 7) | 0;
@@ -250,38 +253,29 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       ): void => {
         const mx = qx + step * 0.5, my = qy + step * 0.5;
         const rd = Math.abs(my - ry);
+        // The land is one continuous surface, riverbed included (it dips well under
+        // the water), and the water is a flat plane reaching a cell under each bank:
+        // the depth test cuts the shoreline where the ground crosses water level, a
+        // smooth line through the triangles instead of whole cells in steps.
+        if (rd < hw + step) {
+          // Water colour from the river side of the cell, so a bank cell's plane matches its neighbours.
+          const wy = rd < hw ? my : ry + Math.sign(my - ry) * Math.max(0, hw - step * 0.5);
+          const wi = bakeIndex(mx, wy);
+          sampleCell(mx, wy, wi, z00, z10, z01, z11, step);
+          waterCells.push({
+            qx, qy, step, ry, hw,
+            br: wi < 0 ? 74 : cellCol.r, bg: wi < 0 ? 138 : cellCol.g, bb: wi < 0 ? 158 : cellCol.b,
+          });
+        }
+        if (rd < hw) {
+          // Riverbed: wet earth, seen only where it rises out of the water at the edges.
+          pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, 70, 66, 52, 0.3, 12);
+          pushLandTri(qx, qy, z00, qx + step, qy + step, z11, qx, qy + step, z01, 66, 62, 48, 0.3, 12);
+          return;
+        }
         const bi = bakeIndex(mx, my);
         sampleCell(mx, my, bi, z00, z10, z01, z11, step);
         const br = cellCol.r, bg = cellCol.g, bb = cellCol.b, ao = cellCol.ao;
-        if (rd < hw) {
-          waterCells.push({
-            qx, qy, step, ry, hw,
-            br: bi < 0 ? 74 : br, bg: bi < 0 ? 138 : bg, bb: bi < 0 ? 158 : bb,
-          });
-          const wz = -1.5;
-          const x2 = qx + step, y2 = qy + step;
-          if (z01 > wz + 0.25 || z11 > wz + 0.25) {
-            const za = Math.max(wz, z01), zb = Math.max(wz, z11);
-            pushLandTri(qx, y2, wz, x2, y2, wz, x2, y2, zb, 70, 66, 52, 0.2, 10);
-            pushLandTri(qx, y2, wz, x2, y2, zb, qx, y2, za, 70, 66, 52, 0.2, 10);
-          }
-          if (z10 > wz + 0.25 || z11 > wz + 0.25) {
-            const za = Math.max(wz, z10), zb = Math.max(wz, z11);
-            pushLandTri(x2, qy, wz, x2, y2, wz, x2, y2, zb, 66, 62, 48, 0.2, 10);
-            pushLandTri(x2, qy, wz, x2, y2, zb, x2, qy, za, 66, 62, 48, 0.2, 10);
-          }
-          if (z00 > wz + 0.25 || z01 > wz + 0.25) {
-            const za = Math.max(wz, z00), zb = Math.max(wz, z01);
-            pushLandTri(qx, qy, wz, qx, y2, wz, qx, y2, zb, 66, 62, 48, 0.2, 10);
-            pushLandTri(qx, qy, wz, qx, y2, zb, qx, qy, za, 66, 62, 48, 0.2, 10);
-          }
-          if (z00 > wz + 0.25 || z10 > wz + 0.25) {
-            const za = Math.max(wz, z00), zb = Math.max(wz, z10);
-            pushLandTri(qx, qy, wz, x2, qy, wz, x2, qy, zb, 64, 60, 46, 0.2, 10);
-            pushLandTri(qx, qy, wz, x2, qy, zb, qx, qy, za, 64, 60, 46, 0.2, 10);
-          }
-          return;
-        }
         let sc = 1;
         for (let i = 0; i < scorches.length; i++) {
           const dz = scorches[i];

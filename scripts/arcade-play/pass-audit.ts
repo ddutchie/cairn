@@ -23,6 +23,7 @@ const PASSES: { label: string; bit: number }[] = [
   { label: "Bloom", bit: 8 },
   { label: "Fog", bit: 16 },
   { label: "DOF", bit: 32 },
+  { label: "Foam", bit: 64 },
 ];
 const TIME_ORDER = ["scene", "bloom", "ao-gi", "fog", "composite", "taa", "dof"];
 const SETTLE_FRAMES = 24;

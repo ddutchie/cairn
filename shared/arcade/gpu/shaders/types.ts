@@ -48,6 +48,8 @@ export interface PortPostUniforms {
   dofDist?: number;
   /** Depth of field: how far in it is, 0 (off) to 1; only what lies beyond `dofDist` softens. */
   dofAmt?: number;
+  /** Shore and contact foam on water (0 = off, the default; 1 = full). */
+  foam?: number;
   /** Temporal anti-aliasing (shaders/taa.ts): jittered frames blended over time. */
   taa?: boolean;
 }
@@ -126,7 +128,7 @@ export interface PortRenderer {
   drawStream(): void;
   drawSky(sky: PortSkyUniforms): void;
   /** Draw GPU-instanced interactive grass tufts in 1 draw call (uploaded only when `version` changes). */
-  drawGrass?(data: Float32Array, count: number, version: number, wind: number): void;
+  drawGrass?(data: Float32Array, count: number, version: number, wind: number, focus?: readonly [number, number, number] | null): void;
   /** Draw Z-buffered 3D camera-facing billboards (fireflies, ground fog wisps) into the scene FBO. */
   drawBillboards?(items: readonly PortBillboard[]): void;
   /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */

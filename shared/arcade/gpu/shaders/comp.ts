@@ -57,6 +57,9 @@ uniform float uHasGodRays;
 uniform vec2 uSunUv;
 uniform float uDebugView;
 uniform float uQuality;
+// Shore and contact foam on water (0 = off; games opt in), and its clock in seconds.
+uniform float uFoam;
+uniform float uFoamTime;
 uniform vec3 uEye;
 uniform vec3 uRight;
 uniform vec3 uUp;
@@ -227,6 +230,44 @@ void main() {
       rgb = rgb * aoF + giCol * (0.14 + 0.86 * sc.rgb) * 0.34 * uGiGain;
     }
     rgb = mix(rgb, ssrCol, ssrWeight * 0.78);
+
+    // Foam where water meets anything at its level: the banks, rocks, posts, legs.
+    // A golden-angle disc of 16 taps reaching about 12 world units finds the nearest
+    // non-water surface that sits near the water's height (a rock's top or a
+    // tree seen behind the water doesn't count), and the foam fades with
+    // distance from it, laps in bands and breaks up with drifting noise.
+    if (uFoam > 0.0 && mat > 0.97 && (uMute & 64) == 0) {
+      const float REACH = 12.0;
+      float upp = z0 * 2.0 * uHw / (uFocal * sz.x);
+      float rPx = clamp(REACH / max(upp, 0.05), 1.5, 28.0);
+      float contact = 0.0;
+      for (int k = 0; k < 16; k++) {
+        float a = float(k) * 2.3999632;
+        vec2 o = vec2(cos(a), sin(a)) * (rPx * sqrt((float(k) + 0.5) / 16.0));
+        ivec2 q = clamp(px + ivec2(round(o)), ivec2(0), ivec2(sz) - 1);
+        float mq = texelFetch(uNormalMap, q, 0).a;
+        if (mq > 0.97 || mq < 0.01) continue;
+        vec2 qUv = (vec2(q) + 0.5) / sz;
+        vec3 Q = worldPosAt(qUv, viewZ(qUv));
+        float above = Q.z - P.z;
+        if (above > 12.0 || above < -6.0) continue;
+        // A bank lip above the water hides the real waterline behind it from the
+        // high camera, so a higher lip counts from further out.
+        float reachK = 1.0 - smoothstep(0.0, REACH, max(0.0, length(Q.xy - P.xy) - max(above, 0.0)));
+        contact = max(contact, reachK * (1.0 - smoothstep(9.0, 12.0, above)));
+      }
+      float t = uFoamTime;
+      vec2 fp = P.xy * 0.16;
+      float n = 0.5 + 0.25 * sin(fp.x * 1.7 + t * 1.3 + sin(fp.y * 1.3 - t * 0.7) * 2.0)
+                    + 0.25 * sin(fp.y * 2.3 - t * 1.1 + sin(fp.x * 1.9 + t) * 1.5);
+      float lap = 0.5 + 0.5 * sin(contact * 9.0 - t * 2.2);
+      float foamK = smoothstep(0.45, 0.85, contact * (0.75 + 0.35 * lap) + (n - 0.5) * 0.55);
+      // Sparse drifting streaks out on open water.
+      foamK = max(foamK, smoothstep(0.86, 0.97, n) * 0.35) * uFoam;
+      float lumW = dot(sc.rgb, vec3(0.299, 0.587, 0.114));
+      vec3 foamCol = min(mix(sc.rgb, vec3(lumW * 1.6 + 0.16), 0.85), vec3(1.0));
+      rgb = mix(rgb, foamCol, foamK);
+    }
   }
 
   // Depth-aware bilateral upsample of half-res 3D volumetric fog & light shafts.

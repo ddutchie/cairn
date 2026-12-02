@@ -508,7 +508,7 @@ export function makePortRenderer(
   /** This frame's sky (colours 0..255, cloud cover), for reflections that leave the screen; null when no sky was drawn. */
   let frameSky: { top: [number, number, number]; hor: [number, number, number]; clouds: number } | null = null;
   let auditOn = false;
-  /** Pass audit mute bits: 1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog, 32 depth of field. */
+  /** Pass audit mute bits: 1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog, 32 depth of field, 64 water foam. */
   let auditMute = 0;
   let auditFrame = false;
   let gpuFrame = 0;
@@ -1407,7 +1407,7 @@ export function makePortRenderer(
       drawTriArrays(0, 3);
       gl.depthMask(true);
     },
-    drawGrass(data: Float32Array, count: number, version: number, wind: number): void {
+    drawGrass(data: Float32Array, count: number, version: number, wind: number, focus?: readonly [number, number, number] | null): void {
       if (!enhancedActive || !grassProg || !grassTemplateBuf || !grassTipBuf || !grassInstBuf || count <= 0 || !gl.drawArraysInstanced || !gl.vertexAttribDivisor) return;
       disableAttribs();
       if (version !== grassUploadedVersion) {
@@ -1432,6 +1432,7 @@ export function makePortRenderer(
       gl.uniform1f(u(grassProg, "uFar"), camU.far);
       gl.uniform1f(u(grassProg, "uTime"), timeSec);
       gl.uniform1f(u(grassProg, "uWind"), wind);
+      gl.uniform3f(u(grassProg, "uFocus"), focus?.[0] ?? 0, focus?.[1] ?? 0, focus?.[2] ?? 0);
       gl.uniform1f(u(grassProg, "uFogStart"), fog.start);
       gl.uniform1f(u(grassProg, "uFogEnd"), fog.end);
       gl.uniform3f(u(grassProg, "uFogCol"), ...fog.col);
@@ -1988,6 +1989,8 @@ export function makePortRenderer(
         }
       }
       gl.uniform1f(u(compProg, "uQuality"), quality);
+      gl.uniform1f(u(compProg, "uFoam"), post?.foam ?? 0);
+      gl.uniform1f(u(compProg, "uFoamTime"), timeSec);
       gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
       gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
       gl.uniform3f(u(compProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
@@ -2002,7 +2005,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uGiGain"), post?.gi ?? 1);
       gl.uniform1f(u(compProg, "uGiEnc"), faintEnc());
       gl.uniform1f(u(compProg, "uIndirect"), giLit() && !!lastRig ? 1 : 0);
-      gl.uniform1i(u(compProg, "uMute"), auditMute & 31);
+      gl.uniform1i(u(compProg, "uMute"), auditMute & 95);
       gl.uniform1f(u(compProg, "uSkyOn"), frameSky ? 1 : 0);
       if (frameSky) {
         gl.uniform3f(u(compProg, "uSkyTop"), ...frameSky.top);

@@ -481,7 +481,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       let grassTris = 0;
       if (fb.gpuGrass && fb.gpuGrassCount > 0 && qualIdx >= 1) {
         const gCount = qualIdx >= 2 ? fb.gpuGrassCount : (fb.gpuGrassCount >> 1);
-        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind);
+        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind, fb.gpuGrassFocus);
         grassTris = gCount * 4;
       }
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
@@ -504,6 +504,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       dofDist: fb.focus?.dist ?? 0,
       dofAmt: fb.customBackdrop ? 0 : fb.focus?.amount ?? 0,
       taa: arcadeFx().taa,
+      foam: fb.customBackdrop ? 0 : fb.waterFoam,
     }, acoustics?.probe, acoustics ? (probe, samples) => {
       const [x, y, z] = probe.source;
       const direct = Math.hypot(x - probe.listener[0], y - probe.listener[1], z - probe.listener[2]) / probe.unitsPerMeter;
