@@ -80,4 +80,35 @@ describe("WakeField & interactive ground fog (slice 36/37)", () => {
     for (let x = 26; x < 44; x++) rightMaxB = Math.max(rightMaxB, (fb.buf32[24 * 48 + x] >>> 16) & 255);
     expect(rightMaxB).toBeGreaterThan(20);
   });
+
+  it("leaves still trail marks that fade freshest-first and never bend props", () => {
+    const wake = new WakeField(20);
+    let x = 0, lastTrail = -1e9;
+    for (let f = 0; f < 300; f++) {
+      wake.step(1);
+      x += 1.2;
+      wake.stamp(x, 0, 1.2, 0, 28, 1.0, 110, true);
+      if (x - lastTrail > 18) {
+        wake.trail(x, 0, 22, 0.7, 170);
+        lastTrail = x;
+      }
+    }
+    const out: WakeClearing[] = [];
+    wake.toClearings(out);
+    // The live stamp survives a full buffer and comes first.
+    expect(out[0].x).toBeCloseTo(x);
+    expect(out[0].vx).toBeCloseTo(1.2);
+    // Trail marks stay where they were dropped, fading with distance behind.
+    const trail = out.filter((c) => c.vx === 0);
+    expect(trail.length).toBeGreaterThan(6);
+    for (let i = 1; i < trail.length; i++) {
+      expect(trail[i].x).toBeLessThan(trail[i - 1].x);
+      expect(trail[i].strength).toBeLessThanOrEqual(trail[i - 1].strength);
+    }
+    // Props far behind the hero, on the trail, stay upright.
+    const bend = { bx: 0, by: 0, bz: 0 };
+    wake.bendAt(trail[3].x, 0, true, bend);
+    expect(bend.bx).toBe(0);
+    expect(bend.bz).toBe(0);
+  });
 });

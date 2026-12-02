@@ -73,6 +73,9 @@ function buildTorchMesh(): Mesh3D {
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
 const SNOW_LINE = 19;
 
+/** World units between the still marks a walking hero leaves in the mist. */
+const TRAIL_GAP = 18;
+
 /** Cloud cover by the day's weather: a few fair-weather clouds when clear, overcast in storms. */
 const SKY_COVER: Record<WeatherKind, number> = {
   clear: 0.3,
@@ -109,6 +112,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private hasWxCam = false;
   private readonly flashes = new LightFlashPool(3);
   private readonly wake = new WakeField(20);
+  private trailX = -1e9;
+  private trailY = -1e9;
   private readonly fog = new GroundFog(28, 7);
   private readonly clearings: WakeClearing[] = [];
   private readonly staticClearings: WakeClearing[] = [];
@@ -1152,6 +1157,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const wakeRes = this.wakeTick.tick(s.t, s.worldVersion);
     if (wakeRes.reset) {
       this.wake.clear();
+      this.trailX = this.trailY = -1e9;
       this.fog.clear();
       this.prints.clear();
       this.lastWakeSteps = 1;
@@ -1167,6 +1173,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const h = s.hero;
       if (Math.abs(h.vx) + Math.abs(h.vy) > 0.15) {
         this.wake.stamp(h.x, h.y, h.vx, h.vy, 28, 1.0, 110, true);
+        // Every few steps leave a still mark, so the mist stays parted along
+        // the path and closes back in slowly behind the hero.
+        const tdx = h.x - this.trailX, tdy = h.y - this.trailY;
+        if (tdx * tdx + tdy * tdy > TRAIL_GAP * TRAIL_GAP) {
+          this.wake.trail(h.x, h.y, 22, 0.7, 170);
+          this.trailX = h.x;
+          this.trailY = h.y;
+        }
       } else {
         // Keep grass & fog gently parted right around the standing hero too.
         this.wake.stamp(h.x, h.y, 0, 0, 15, 0.75, 18, false);
