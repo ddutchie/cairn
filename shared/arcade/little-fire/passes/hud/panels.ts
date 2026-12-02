@@ -178,10 +178,13 @@ export function drawCharacterSheet(f: PanelsFrame): void {
   const chopDmg = s.heroChopDamage;
   const spdPct = Math.round(s.heroSpeedMult * 100);
   f.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, frameRect.content.cx, my + 53, "#fff2a0");
-  f.line(mx + 6, my + 62, mx + mw - 6, my + 62, "#273356");
+  // The class skills the acts have brought so far (`skills.ts`).
+  const skills = s.skills.map(k => k.name).join(" · ");
+  f.textC(PixelPainter.clip(skills, Math.floor((mw - 12) / ADVANCE)), frameRect.content.cx, my + 63, "#8ff0d8");
+  f.line(mx + 6, my + 72, mx + mw - 6, my + 72, "#273356");
 
-  f.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 67, "#8b98bc");
-  let y = my + 78;
+  f.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 77, "#8b98bc");
+  let y = my + 88;
   const barW = Math.min(62, Math.max(34, mw - 126));
   const barX = mx + mw - barW - 32;
   for (const n of s.npcs) {

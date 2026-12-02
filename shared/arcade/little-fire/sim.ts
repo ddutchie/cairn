@@ -30,6 +30,7 @@ import { checkSave, cloneSave, SAVE_VERSION, type LittleFireSave, type SaveKind 
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, type Skill, type SkillId } from "./skills";
 import { FOES, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
@@ -86,6 +87,8 @@ export interface StoryCard {
   accent: string;
   lines: string[];
   costs: string[];
+  /** An act card's new class skill. */
+  skill?: { name: string; line: string };
 }
 
 /** Ticks a story card stays up before a tap or key can close it. */
@@ -302,6 +305,10 @@ export interface Enemy {
   warded?: number;
   /** Cavern breed: pale and crystal-lit. */
   cave?: boolean;
+  /** Fire arrows: ticks left burning, and the damage of each burn. */
+  burn?: { t: number; dmg: number };
+  /** Rope arrows: ticks left pinned in place. */
+  pinned?: number;
 }
 
 /** A spitter's lobbed glob: flies from (x0, y0, z0) to its mark over `life` ticks. */
@@ -358,6 +365,12 @@ export interface Projectile {
   forged?: boolean;
   pierce?: boolean;
   piercedFoe?: number;
+  /** Class skills (`skills.ts`): a fire arrow, a rope arrow, the Warden's thrown axe. */
+  burn?: boolean;
+  rope?: boolean;
+  axe?: boolean;
+  /** The axe is on its way back to the hand. */
+  returning?: boolean;
 }
 
 export type ParticleKind = "box" | "ember" | "smoke" | "spark" | "firefly" | "leaf";
@@ -497,6 +510,8 @@ export class LittleFireSim implements RendererPort {
     knockVx: 0,
     knockVy: 0,
     knockGrace: 0,
+    /** Ember blink: ticks until the Mystic can blink again. */
+    blinkCd: 0,
   };
 
   /** Upgrades traded for wood at scattered NPC camps. */
@@ -551,6 +566,8 @@ export class LittleFireSim implements RendererPort {
   sheetTab: "hero" | "equipment" = "hero";
   selectedItem: EquipmentId = "standard";
   weapon: WeaponId = "standard";
+  /** Arrows loosed this run, for the rope arrow (every `ROPE_EVERY`th). */
+  private skillShots = 0;
   armor: ArmorId = "clothes";
   hasForgedWeapon = false;
   private keyboardColliders = false;
@@ -1038,6 +1055,14 @@ export class LittleFireSim implements RendererPort {
     }
   }
 
+  /** The hero's class skills today (`skills.ts`): one per act begun. */
+  get skills(): readonly Skill[] { return skillsFor(this.heroClass, this.day); }
+
+  hasSkill(id: SkillId): boolean { return this.skills.some(k => k.id === id); }
+
+  /** The Warden's hearth shield is up: they stand by the fire. */
+  get hearthShieldUp(): boolean { return this.fireSystem.hearthShieldUp; }
+
   get heroAttackRange(): number {
     return (HERO_SPECS[this.heroClass].range + WEAPONS[this.heroClass][this.weapon].cleave) * (this.caveReward?.reach ?? 1);
   }
@@ -1183,7 +1208,9 @@ export class LittleFireSim implements RendererPort {
       knockVx: 0,
       knockVy: 0,
       knockGrace: 0,
+      blinkCd: 0,
     };
+    this.skillShots = 0;
 
     this.fire = {
       x: 0,
@@ -1231,6 +1258,7 @@ export class LittleFireSim implements RendererPort {
     get guardian() { return sim.caveMode.guardian; },
     get windbreak() { return sim.stormSystem.windbreak; },
     strikeHero: (...args) => sim.strikeHero(...args),
+    hasSkill: (id) => sim.hasSkill(id),
     get cave() { return sim.cave; },
     get cavePathOpen() { return sim.cavePathOpen; },
     zoneAt: (...args) => sim.zoneAt(...args),
@@ -1670,6 +1698,15 @@ export class LittleFireSim implements RendererPort {
       .map((e) => ({ e, d: Math.hypot(e.x - this.hero.x, e.y - this.hero.y) }))
       .sort((a, b) => a.d - b.d)[0];
 
+    // The Warden's throwing axe: a foe out of the blade's reach, and the axe in hand.
+    if (this.heroClass === "melee" && this.hasSkill("throwing-axe") && !this.projectiles.some(p => p.axe)) {
+      const throwAt = this.axeTarget(aimEnemy, range + 4);
+      if (throwAt) {
+        this.throwAxe(throwAt);
+        return true;
+      }
+    }
+
     const beam = this.villageSystem.nearbyBeam;
     if (beam && (!nearEnemy || nearEnemy.d > range) && (!nearTree || nearTree.d > Math.hypot(beam.x - this.hero.x, beam.y - this.hero.y))) {
       this.villageSystem.salvage(beam);
@@ -1688,6 +1725,7 @@ export class LittleFireSim implements RendererPort {
     if (this.heroClass === "melee") {
       this.hero.attackCd += weapon.cooldown;
       const cleaveR = range + 4;
+      const bash = this.hasSkill("shield-bash");
       let hitAny = false;
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
@@ -1699,6 +1737,7 @@ export class LittleFireSim implements RendererPort {
           const dot = ed > 0.01 ? (ex * ux + ey * uy) / ed : 1;
           if ((ed <= 18 || dot >= (weapon.cleave ? -0.45 : -0.15)) && this.hasClearAttackLine(e.x, e.y)) {
             this.damageEnemy(e, scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
+            if (bash && e.hp > 0) this.shieldBash(e);
             hitAny = true;
           }
         }
@@ -1729,6 +1768,8 @@ export class LittleFireSim implements RendererPort {
     const vz = aimEnemy ? clamp((targetZ - startZ) / travelTicks, -2.2, 2.2) : 0;
     const startX = this.hero.x + ux * 10, startY = this.hero.y + uy * 10;
     if (!this.hasClearAttackLine(startX, startY)) return true;
+    const ranger = this.heroClass === "range";
+    const rope = ranger && this.hasSkill("rope-arrows") && ++this.skillShots % ROPE_EVERY === 0;
     this.projectiles.push({
       id: this.nextId++,
       cls: this.heroClass,
@@ -1739,9 +1780,12 @@ export class LittleFireSim implements RendererPort {
       vy: uy * speed,
       vz,
       damage: scaledDamage,
-      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + weapon.splash : 0,
+      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + weapon.splash
+        : ranger && this.hasSkill("explosive-tips") ? EXPLOSIVE_SPLASH : 0,
       forged,
       pierce: weapon.pierce,
+      burn: ranger && this.hasSkill("fire-arrows") ? true : undefined,
+      rope: rope || undefined,
       life: Math.ceil(range / speed) + 8,
       color: spec.accent,
     });
@@ -1750,6 +1794,50 @@ export class LittleFireSim implements RendererPort {
       this.particleSystem.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, forged ? "#ffad58" : "#2ee6c8", 12);
     }
     return true;
+  }
+
+  /** The foe a thrown axe would fly at: the one aimed at, else the nearest past the blade's reach. */
+  private axeTarget(aimed: Enemy | null, bladeReach: number): Enemy | null {
+    const h = this.hero;
+    let best: Enemy | null = null, bestD = AXE_RANGE;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const d = Math.hypot(e.x - h.x, e.y - h.y);
+      // A foe the blade can reach gets the blade.
+      if (d <= bladeReach && !outOfBladeReach(e)) return null;
+      if (d <= bestD && this.hasClearAttackLine(e.x, e.y) && (!aimed || e === aimed)) { best = e; bestD = d; }
+    }
+    return best;
+  }
+
+  /** Throws the Warden's axe at `e`; it comes back to the hand (`ProjectileSystem`). */
+  private throwAxe(e: Enemy): void {
+    const h = this.hero;
+    const dx = e.x - h.x, dy = e.y - h.y, dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist, uy = dy / dist;
+    h.yaw = Math.atan2(dx, dy);
+    h.attackCd += WEAPONS.melee[this.weapon].cooldown;
+    const startZ = h.z + 11;
+    const vz = clamp((e.z + (FOES[e.kind].flies ? 5 : 8) - startZ) / Math.max(4, dist / AXE_SPEED), -2.2, 2.2);
+    this.projectiles.push({
+      id: this.nextId++, cls: "melee",
+      x: h.x + ux * 8, y: h.y + uy * 8, z: startZ, vx: ux * AXE_SPEED, vy: uy * AXE_SPEED, vz,
+      damage: Math.round(this.heroAttackDamage * AXE_DAMAGE), splash: 0,
+      life: Math.ceil(AXE_RANGE / AXE_SPEED) + 6, color: "#d8dde6", axe: true,
+    });
+    this.events.push("fire-blade");
+  }
+
+  /** Shield bash: a Warden's blow breaks a foe's wind-up, and it reels. */
+  private shieldBash(e: Enemy): void {
+    const broke = e.windup ? true : !!FOES[e.kind].interrupt?.(e, e.brain as never);
+    if (!broke) return;
+    e.windup = 0;
+    e.aim = undefined;
+    e.attackCd = Math.max(e.attackCd, BASH_STAGGER);
+    this.soundSystem.soundAt("impact-stone", e);
+    this.pops.push({ text: "BASHED!", color: "#ffd58c", x: e.x, y: e.y, z: e.z + (e.isBoss ? 46 : 22), life: 40 });
+    if (!this.calm) this.shake = Math.max(this.shake, 2);
   }
 
   private damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, fromHero = true, fromTurret = false): void {
@@ -2331,6 +2419,7 @@ export class LittleFireSim implements RendererPort {
     const card = actCard(act, {
       guardian: act.number === 3 ? this.caveMode.guardianName() : undefined,
       villageDir: v ? compassDir(v.x - this.fire.x, v.y - this.fire.y) : undefined,
+      skill: actSkill(this.heroClass, act.number) ?? undefined,
     });
     if (!card) return;
     this.bannerTimer = 0;
@@ -2584,6 +2673,7 @@ export class LittleFireSim implements RendererPort {
     const h = this.hero;
     const spec = HERO_SPECS[this.heroClass];
     if (h.attackCd > 0) h.attackCd--;
+    if (h.blinkCd > 0) h.blinkCd--;
     if (h.swingTimer > 0) h.swingTimer--;
     if (h.hurtTimer > 0) h.hurtTimer--;
     if (h.knockGrace > 0) h.knockGrace--;

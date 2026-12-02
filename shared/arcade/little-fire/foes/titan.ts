@@ -166,6 +166,14 @@ export const titan = defineFoe<TitanBrain>({
     return s;
   },
   busy: (b) => b.slamWindup > 0,
+  interrupt: (_e, b) => {
+    if (b.slamWindup <= 0) return false;
+    b.slamWindup = 0;
+    b.slamRecover = TITAN_SLAM_RECOVER;
+    b.slamCd = b.enraged ? 130 : 185;
+    if (b.slamEcho === "queued") b.slamEcho = "released";
+    return true;
+  },
   braced: (b) => b.slamWindup > 0,
 
   // Super-armor during the slam wind-up, so the telegraph always completes.

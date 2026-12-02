@@ -109,11 +109,20 @@ The fixed four-day cycle (`clear → breeze → snow → squall` in `systems/clo
 
 ### Class skills (one per act, Acts I–III)
 
-From the original's special arrows, throwing axe and shields. Each act's dawn offers the next skill for the hero's class:
+From the original's special arrows, throwing axe and shields, made passive: no new buttons, each skill changes the attack the hero already has. Act I's comes with the run; each later act's arrives at its first dawn. The act card names it (`NEW SKILL · …`) and the hero sheet lists the skills so far. Built in `skills.ts` (the table and tuning); the skills follow from the day, like the act, so saves need nothing new.
 
-- **Ranger:** fire arrows (burn over time), then explosive tips (splash), then rope arrows (pin a foe in place).
-- **Warden:** throwing axe (returns to the hand), then shield bash (breaks the Titan's slam wind-up), then a hearth shield (blocks for the fire).
-- **Mystic:** chained bursts, then a frost ward (slows foes in a ring), then an ember blink (a short teleport).
+- **Ranger:**
+  - Fire arrows: a hit sets the foe burning, a bite of 14% of the arrow every 25 ticks for 150 ticks.
+  - Explosive tips: arrows burst on a hit (28 reach), like a smaller Mystic burst.
+  - Rope arrows: every fourth arrow pins a ground foe for 100 ticks (a boss for 30). Fliers can't be pinned.
+- **Warden:**
+  - Throwing axe: with no foe in the blade's reach, a swing throws the axe at one up to 130 out, for 80% of a swing. It bites, turns and flies back to the hand. There is one axe, so there is no second throw until it is back.
+  - Shield bash: a blow on a foe winding up breaks the wind-up, and the foe reels for 50 ticks. On the Titan it breaks the ground slam (`interrupt` on the foe kind).
+  - Hearth shield: standing within 52 of the fire, the Warden takes 60% off every blow on it, from bites, globs, bats and the Titan's slam. A gold ring at the fire shows it while foes are about.
+- **Mystic:**
+  - Chained bursts: a burst leaps on to the nearest foe past its splash, up to 80 away, for half its damage.
+  - Frost ward: foes on the ground within 46 move at 55% speed. An icy ring shows it when foes are near.
+  - Ember blink: a blow that would land instead blinks the Mystic 44 away from the nearest foe, then not again for 600 ticks (10 seconds).
 
 ### Valhalla
 
@@ -137,7 +146,7 @@ After Act IV, the run continues as Valhalla, in place of today's endless mode. T
 2. ~~**Act frame.**~~ Built: `acts.ts` holds the act table (names, first days, each day's weather, accents), boss nights (`isBossNight`: 3, 6, 9, 12, then every third night), the giant Titan on night 6, boss names, the night banners and the act cards. `night-waves.ts` now reads its milestones from it (Hearth Ward after night 6, mastery and the Cinder Trial on night 12). The act's numeral leads the HUD's day label. Acts II–IV open with a card at dawn on their first day, the same story card as the cavern screens (renamed from `caveOutcome` to `storyCard`). Act I's opens a new run started from the title screen (`requestNewRun`), naming the road to the village; a resumed run shows none. Act II's card names the first project. Until mist and blizzard exist, Act I's and Act III's mist days are breezes and Act IV's blizzard is snow; night 9's boss is the guardian (step 3). The act follows from the day, so saves need nothing new, and a resumed run shows no card.
 3. ~~**Act III, the cavern as the goal.**~~ Built: see "Act III" above.
 4. ~~**Act II, the burned village.**~~ Built: see "Act II" above. It grew into a village that stands in Act I, burns for Act II and lies in cold remnants after.
-5. **Class skills,** one class at a time.
+5. ~~**Class skills.**~~ Built for all three classes at once: see "Class skills" above.
 6. **Act IV and Valhalla.**
 
 Each step runs `npm run arcade:fingerprint` before and after. Steps that change gameplay are expected to move `hash`, and the change must be explained in the PR.

@@ -10,6 +10,7 @@ import { drawVoxelFlame } from "../../pixel/voxels";
 import { altitudeOf, FOES, type FoeTellPaint } from "../foes";
 import { STRIKE_REACH } from "../foes";
 import { CYCLE_FRAMES, FIRE_MAX, SPIT_SPLASH, type TerrainZone } from "../sim";
+import { FROST_R } from "../skills";
 import type { FrameCtx } from "./frame";
 import { PROP_RADIUS } from "./shared";
 
@@ -155,7 +156,12 @@ export function drawSlamRings(f: FxFrame, cam: Cam3D): void {
   const fb = f.fb;
   const hasWindup = s.enemies.some((e) => e.hp > 0 && (!!FOES[e.kind].braced?.(e.brain as never) || !!e.windup || !!FOES[e.kind].telling?.(e.brain as never) ||
     !!e.warded || !!FOES[e.kind].flies));
-  if (!hasWindup && s.shockwaves.length === 0 && s.foeShots.length === 0) return;
+  // Class skills that show on the ground: the frost ward, the hearth shield, rope pins.
+  const frostWard = s.heroClass === "magic" && s.state === "play" && s.hasSkill("frost-ward") &&
+    s.enemies.some(e => e.hp > 0 && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < FROST_R * 2);
+  const hearthShield = s.hearthShieldUp && s.enemies.some(e => e.hp > 0);
+  const pinned = s.enemies.some(e => e.hp > 0 && e.pinned);
+  if (!hasWindup && !frostWard && !hearthShield && !pinned && s.shockwaves.length === 0 && s.foeShots.length === 0) return;
 
   const rig = fb.lights;
   fb.setLights(null);
@@ -190,6 +196,22 @@ export function drawSlamRings(f: FxFrame, cam: Cam3D): void {
   };
   for (const e of s.enemies) {
     if (e.hp > 0) FOES[e.kind].drawWarning?.(e, e.brain as never, tellPaint);
+  }
+
+  if (frostWard) {
+    const pulse = FROST_R - 1.5 + Math.sin(s.animT * 0.08) * 1.5;
+    drawGroundRing(s.hero.x, s.hero.y, pulse - 2, pulse, 150, 226, 255, 24);
+  }
+  if (hearthShield) {
+    const r = 21 + Math.sin(s.animT * 0.12) * 0.8;
+    drawGroundRing(s.fire.x, s.fire.y, r - 2.2, r, 255, 213, 140, 20);
+  }
+  if (pinned) {
+    for (const e of s.enemies) {
+      if (e.hp <= 0 || !e.pinned) continue;
+      const r = e.isBoss ? 16 : 9;
+      drawGroundRing(e.x, e.y, r - 1.4, r, 232, 214, 168, 12);
+    }
   }
 
   for (const sw of s.shockwaves) {

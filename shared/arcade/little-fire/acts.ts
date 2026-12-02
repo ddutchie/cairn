@@ -96,12 +96,15 @@ export interface ActCard {
   accent: string;
   lines: string[];
   costs: string[];
+  /** The class skill the act brings (`skills.ts`). */
+  skill?: { name: string; line: string };
 }
 
-/** What an act's card can name: the village's direction (Act I), the guardian (Act III). */
+/** What an act's card can name: the village's direction (Act I), the guardian (Act III), the act's class skill. */
 export interface ActCardDetail {
   villageDir?: string;
   guardian?: string;
+  skill?: { name: string; line: string };
 }
 
 /**
@@ -109,6 +112,12 @@ export interface ActCardDetail {
  * after the title screen (a resumed run shows none).
  */
 export function actCard(act: Act, detail: ActCardDetail = {}): ActCard | null {
+  const card = actCardText(act, detail);
+  if (card && detail.skill) card.skill = { name: detail.skill.name, line: detail.skill.line };
+  return card;
+}
+
+function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
   const title = `ACT ${act.numeral} · ${act.name}`;
   const { guardian, villageDir } = detail;
   switch (act.number) {

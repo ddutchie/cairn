@@ -7,10 +7,12 @@ import { clamp } from "../../pixel/kinds";
 import { ARMOR } from "../equipment";
 import { SURVIVE_NIGHTS } from "../night-waves";
 import { FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, MAX_TORCHES, TORCH_COST, WOOD_FUEL, WORLD_R } from "../tuning";
+import { HEARTH_SHIELD_BLOCK, HEARTH_SHIELD_R } from "../skills";
 import type { SimCtx } from "./ctx";
 
 export type FireCtx = Pick<SimCtx,
-  | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "caveReward" | "endRun" | "events" | "fire" | "hero"
+  | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "cave" | "caveReward" | "endRun" | "events" | "fire"
+  | "hasSkill" | "hero" | "heroClass"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
 
@@ -21,8 +23,15 @@ export class FireSystem {
     return this.ctx.nightsSurvived >= SURVIVE_NIGHTS ? 0.20 : 0;
   }
 
+  /** The Warden's hearth shield: up while they stand by the fire. */
+  get hearthShieldUp(): boolean {
+    return this.ctx.heroClass === "melee" && !this.ctx.cave && this.heroFireDist <= HEARTH_SHIELD_R &&
+      this.ctx.hasSkill("hearth-shield");
+  }
+
   damageToFire(damage: number): number {
-    return Math.max(1, Math.round(damage * (1 - this.hearthWard)));
+    const shield = this.hearthShieldUp ? HEARTH_SHIELD_BLOCK : 0;
+    return Math.max(1, Math.round(damage * (1 - this.hearthWard) * (1 - shield)));
   }
 
   damageToHero(damage: number, classMultiplier: number): number {
@@ -135,6 +144,10 @@ export class FireSystem {
   /** A blow on the fire eats its fuel. True when it puts the fire out. */
   strikeFire(damage: number, shake = 0): boolean {
     const fireDamage = this.damageToFire(damage);
+    if (this.hearthShieldUp) {
+      const { hero } = this.ctx;
+      this.ctx.burst((hero.x + this.ctx.fire.x) / 2, (hero.y + this.ctx.fire.y) / 2, hero.z + 12, "#ffd58c", 8);
+    }
     this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - fireDamage);
     this.ctx.events.push("hero-hurt");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, shake);

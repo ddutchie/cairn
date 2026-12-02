@@ -70,9 +70,10 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
   const title = wrap(outcome.title, chars);
   const lines = outcome.lines.flatMap(line => wrap(line, chars));
   const costs = outcome.costs.flatMap(line => wrap(line, chars));
+  const skill = outcome.skill ? [...wrap(`NEW SKILL · ${outcome.skill.name}`, chars), ...wrap(outcome.skill.line, chars)] : [];
   const hint = wrap(f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
   const lineH = 9;
-  const h = 28 + (title.length + lines.length + costs.length + hint.length) * lineH;
+  const h = 28 + (title.length + lines.length + costs.length + skill.length + hint.length) * lineH + (skill.length ? 6 : 0);
   const y = bottom.y - h - 3;
   // The world dims behind a fall; climbing out by choice keeps it bright.
   if (outcome.kind === "fell") f.rect(0, 0, f.W, f.H, INK, 0.45);
@@ -84,6 +85,11 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
   f.rect(x + 10, ty + 1, w - 20, 1, "#9c7954", 0.55);
   ty += 6;
   for (const line of costs) { f.text(line, x + 10, ty, "#ffd58c"); ty += lineH; }
+  if (skill.length) {
+    f.rect(x + 10, ty + 1, w - 20, 1, "#9c7954", 0.55);
+    ty += 6;
+    skill.forEach((line, i) => { f.text(line, x + 10, ty, i === 0 ? "#8ff0d8" : "#fff0d3"); ty += lineH; });
+  }
   ty += 4;
   if (ready) for (const line of hint) { f.textC(line, bottom.cx, ty, "#d5c1a4"); ty += lineH; }
 }

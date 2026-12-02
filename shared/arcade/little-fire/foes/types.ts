@@ -188,6 +188,8 @@ export interface FoeArchetype<B = undefined> {
    */
   climb?: (e: Enemy, b: B, ground: number) => void;
   // ── Taking blows ──
+  /** The Warden's shield bash breaks its own wind-up (beyond the shared `windup`); true when it did. */
+  interrupt?: (e: Enemy, b: B) => boolean;
   /** Reduce (or not) a blow before it lands. */
   armor?: (e: Enemy, b: B, damage: number) => number;
   /** The hero's own blow landed. */
