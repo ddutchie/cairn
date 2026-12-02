@@ -1631,6 +1631,16 @@ export class LittleFireSim implements RendererPort {
     return 0.16;
   }
 
+  /**
+   * Valhalla's afterlife look (the sky burns red, flames lick the trees): a
+   * Valhalla run or a run past the Cinder Trial, and the title while the
+   * Valhalla toggle is on.
+   */
+  get afterlife(): boolean {
+    if (this.state === "title") return this.valhallaReached && this.valhallaMode;
+    return this.valhallaRun || inValhalla(this.day);
+  }
+
   /** The score multiplier from Valhalla's oaths. */
   get scoreMult(): number { return oathMultiplier(this.oaths); }
 

@@ -144,6 +144,8 @@ From the original's special arrows, throwing axe and shields, made passive: no n
 
 **Valhalla mode.** Once a player has reached Valhalla, the title screen shows a VALHALLA toggle (or `V`). A run started with it on is a Valhalla run (`valhallaRun`): the acts play as usual, but oaths are offered from the first morning (after the Act I card) and at every dawn. Reaching Valhalla is remembered with no new host storage: every save carries `valhalla: true`, and when a run ends the stored value becomes a small record (`{ v, kind: "record", valhalla: true }`, `ValhallaRecord`) in place of nothing; `checkSave` treats the record as no saved run. Sworn oaths and the Valhalla-run flag are saved (`oaths`, `valhallaRun`).
 
+**The afterlife look** (`sim.afterlife`): a Valhalla run, any run past the Cinder Trial, and the title screen while the toggle is on. The renderer eases it in (`hellK`): the sky burns ember red by day and blood dark by night, the grade pushes reds and pulls greens and blues down, embers and ash drift over the screen (unless it snows or rains), and the trees are charred dark with small flames licking their crowns. The flames sit on up to eight of each crown's upper vertices (the highest in each eighth of a turn, cached per mesh), sway with the tree and flicker, as the VR game's Valhalla set vegetation alight.
+
 ### What we are not porting
 
 - **Map swaps** between acts (dissolve, new prop pool, moving lake). The valley changes in place instead.

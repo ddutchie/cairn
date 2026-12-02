@@ -31,7 +31,7 @@ import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
-import { isRainy } from "./weather";
+import { isRainy, isSnowy } from "./weather";
 import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
@@ -661,6 +661,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       stepFlashes: (...a) => r.stepFlashes(...a),
       stepCaveBlows: (...a) => r.stepCaveBlows(...a),
       configurePost: (...a) => r.configurePost(...a),
+      get afterlife() { return r.hellK; },
       get caveChunks() { return r.caveChunks; },
       get caveImpacts() { return r.caveImpacts; },
       get caveBossRigs() { return r.caveBossRigs; },
@@ -798,8 +799,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     } else {
       easeSky(this.sky, skyT);
     }
-    const tr = Math.round(this.sky.top[0]), tg = Math.round(this.sky.top[1]), tb = Math.round(this.sky.top[2]);
-    const hr = Math.round(this.sky.hor[0]), hg = Math.round(this.sky.hor[1]), hb = Math.round(this.sky.hor[2]);
+    // Valhalla's afterlife: the sky burns, ember red by day and blood dark by night.
+    this.hellK += ((s.afterlife ? 1 : 0) - this.hellK) * 0.03;
+    if (this.hellK < 0.002) this.hellK = 0;
+    const k = this.hellK * 0.75;
+    const top = [40 + 50 * day, 6 + 14 * day, 10 + 12 * day], hor = [110 + 110 * day, 28 + 46 * day, 18 + 22 * day];
+    const mixC = (a: number, b: number) => Math.round(a + (b - a) * k);
+    const tr = mixC(this.sky.top[0], top[0]), tg = mixC(this.sky.top[1], top[1]), tb = mixC(this.sky.top[2], top[2]);
+    const hr = mixC(this.sky.hor[0], hor[0]), hg = mixC(this.sky.hor[1], hor[1]), hb = mixC(this.sky.hor[2], hor[2]);
 
     fb.fogR = hr;
     fb.fogG = hg;
@@ -925,12 +932,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const steps = wxRes.reset ? 1 : wxRes.steps;
     const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? this.heightAt(s.hero.x, s.hero.y) : 0, playing ? s.daylight : 1);
-    const fxOn = !s.calm && playing && arcadeFx().weather;
-    const type: WeatherType = !fxOn ? "none" : pick.type;
+    // In the afterlife, embers and ash drift over everything, the title screen too.
+    const hell = s.afterlife && !s.cave;
+    const fxOn = !s.calm && (playing || hell) && arcadeFx().weather;
+    const type: WeatherType = !fxOn ? "none" : hell && !isSnowy(s.weather) && !isRainy(s.weather) ? "ash" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
     const wind = s.weather === "blizzard" ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
-      this.weather.step(screenType, screenType === "none" ? 0 : pick.intensity, wind, this.fb.w, this.fb.h);
+      this.weather.step(screenType, screenType === "none" ? 0 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
       this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
     }
@@ -984,6 +993,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
+  /** How far Valhalla's afterlife look has come in (0 to 1). */
+  private hellK = 0;
+
   /** How far a misty day's fog has rolled in (0 to 1). */
   private fogK = 0;
 
@@ -996,7 +1008,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const dfp = this.detailFocus();
     const ground = s.state === "title" ? 0 : this.heightAt(dfp.x, dfp.y);
     fb.glowFloor = 275 + Math.round(s.daylight * 155);
-    this.post.setGrade(fb, phaseGrade(s.daylight, warm));
+    const grade = phaseGrade(s.daylight, warm);
+    const hk = this.hellK;
+    if (hk > 0) {
+      // The afterlife grade: reds pushed, greens and blues pulled down.
+      grade.gain = [grade.gain[0] * (1 + 0.22 * hk), grade.gain[1] * (1 - 0.3 * hk), grade.gain[2] * (1 - 0.4 * hk)];
+      grade.lift = [grade.lift[0] + 0.03 * hk, grade.lift[1], grade.lift[2]];
+      grade.sat *= 1 + 0.2 * hk;
+    }
+    this.post.setGrade(fb, grade);
     // A misty day thickens the valley mist and lifts it over the hero's head, eased in and out.
     const fogTarget = s.weather === "mist" && !s.cave && s.state !== "title" ? 1 : 0;
     this.fogK += (fogTarget - this.fogK) * 0.02;

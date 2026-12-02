@@ -16,7 +16,7 @@ import { DECOR_RADIUS, dropHop, treeWind } from "./shared";
 export type PropsFrame = Pick<FrameCtx,
   | "bendOut" | "cam" | "cozyBlend" | "cx" | "cy" | "cz" | "dropBorn" | "fb" | "foregroundFade" | "gpuGrassBuf"
   | "gpuGrassCount" | "gpuGrassKey" | "gpuGrassVer" | "ground" | "heightAt" | "liveDrop" | "logMesh" | "propR2"
-  | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "wake">;
+  | "afterlife" | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "wake">;
 
 export function drawRocks(f: PropsFrame): void {
   const { cam } = f;
@@ -279,10 +279,69 @@ export function drawTrees(f: PropsFrame): void {
       fb.swayY = sw * 0.35;
       fb.swayH = (mesh.cz + mesh.rad) * tr.scale;
     }
-    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, 1);
+    // In the afterlife the trees are charred dark under their flames.
+    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, 1 - 0.5 * f.afterlife);
+    if (f.afterlife > 0.05 && tFade === "none") drawTreeFlames(f, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, f.afterlife);
     fb.swayX = fb.swayY = 0;
     fb.stipple = false;
   }
+}
+
+/** Where flames sit on a tree in the afterlife: a handful of its crown's vertices, spread round the top. */
+const flamePointCache = new WeakMap<Mesh3D, readonly (readonly [number, number, number])[]>();
+function flamePoints(mesh: Mesh3D): readonly (readonly [number, number, number])[] {
+  let pts = flamePointCache.get(mesh);
+  if (!pts) {
+    const verts = new Map<string, [number, number, number]>();
+    for (const t of mesh.tris) {
+      for (const v of [[t.ax, t.ay, t.az], [t.bx, t.by, t.bz], [t.cx, t.cy, t.cz]] as [number, number, number][]) {
+        verts.set(v.map(n => Math.round(n * 2)).join(","), v);
+      }
+    }
+    const all = [...verts.values()];
+    const top = Math.max(...all.map(v => v[2]));
+    // The upper part of the crown, one vertex per eighth of a turn, the highest in each.
+    const best: ([number, number, number] | undefined)[] = [];
+    for (const v of all) {
+      if (v[2] < top * 0.4) continue;
+      const sector = Math.floor(((Math.atan2(v[1], v[0]) + Math.PI) / (Math.PI * 2)) * 8) % 8;
+      if (!best[sector] || v[2] > best[sector]![2]) best[sector] = v;
+    }
+    pts = best.filter((v): v is [number, number, number] => !!v);
+    flamePointCache.set(mesh, pts);
+  }
+  return pts;
+}
+
+/** Valhalla's afterlife: small flames lick the crown of each tree, flickering, swaying with it. */
+function drawTreeFlames(f: PropsFrame, mesh: Mesh3D, x: number, y: number, z: number, yaw: number, scale: number, k: number): void {
+  const { fb, cam } = f;
+  const s = f.sim;
+  const c = Math.cos(yaw), sn = Math.sin(yaw);
+  const swayH = fb.swayH || 1;
+  const rig = fb.lights, glow = fb.glowPaint;
+  fb.setLights(null);
+  const pts = flamePoints(mesh);
+  for (let i = 0; i < pts.length; i++) {
+    const [px, py, pz] = pts[i];
+    const h = (pz * scale) / swayH;
+    const wx = (px * c - py * sn) * scale + x + fb.swayX * h * h;
+    const wy = (px * sn + py * c) * scale + y + fb.swayY * h * h;
+    const wz = pz * scale + z;
+    const flick = s.calm ? 0.6 : 0.5 + 0.5 * Math.sin(s.animT * 0.42 + i * 2.3 + x * 0.11);
+    const tall = (3 + 4 * flick) * k;
+    // A tapering tongue: a red base, an orange body leaning with the wind, a yellow core.
+    const lean = fb.swayX * 0.4;
+    fb.glowPaint = Math.round(170 * k);
+    fb.drawBox(cam, wx - 1.5, wy - 1.5, wz - 0.5, wx + 1.5, wy + 1.5, wz + tall * 0.4, 220, 50, 24, false, 1);
+    fb.glowPaint = Math.round(210 * k);
+    fb.drawBox(cam, wx - 1 + lean, wy - 1, wz + tall * 0.3, wx + 1 + lean, wy + 1, wz + tall * 0.8, 255, 110 + 40 * flick, 36, false, 1);
+    fb.drawBox(cam, wx - 0.5 + lean * 1.6, wy - 0.5, wz + tall * 0.75, wx + 0.5 + lean * 1.6, wy + 0.5, wz + tall, 255, 170, 60, false, 1);
+    fb.glowPaint = Math.round(245 * k);
+    fb.drawBox(cam, wx - 0.6, wy - 0.6, wz, wx + 0.6, wy + 0.6, wz + tall * 0.45, 255, 228, 130, false, 1);
+  }
+  fb.glowPaint = glow;
+  fb.setLights(rig);
 }
 
 /** Dropped Firewood Logs Fresh drops pop out and bounce before they settle into the hover bob (slice 23). */

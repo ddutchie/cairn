@@ -120,4 +120,13 @@ describe("Valhalla", () => {
     sim.dismissStoryCard();
     expect(sim.oathChoices).toHaveLength(3);
   });
+
+  it("wears the afterlife look in Valhalla, and on the title while the toggle is on", () => {
+    const title = new LittleFireSim({ ...SIZE, projects: DEMO_DATA.projects, save: { v: 1, kind: "record", valhalla: true } });
+    expect(title.afterlife).toBe(false);
+    title.setKey("KeyV", true);
+    expect(title.afterlife).toBe(true);
+    expect(dawnOn(FINAL_NIGHT).afterlife).toBe(false);
+    expect(dawnOn(FINAL_NIGHT + 1).afterlife).toBe(true);
+  });
 });
