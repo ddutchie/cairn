@@ -410,6 +410,8 @@ export function makePortRenderer(
   const pendingQueries: TimedQuery[] = [];
   let activeQuery: TimedQuery | null = null;
   let lastGpuMs: number | null = null;
+  /** This frame's sky (colours 0..255, cloud cover), for reflections that leave the screen; null when no sky was drawn. */
+  let frameSky: { top: [number, number, number]; hor: [number, number, number]; clouds: number } | null = null;
   let auditOn = false;
   /** Pass audit mute bits: 1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog, 32 depth of field. */
   let auditMute = 0;
@@ -1058,6 +1060,7 @@ export function makePortRenderer(
   return {
     clear(alpha = 1): void {
       frameDrawCalls = 0;
+      frameSky = null;
       ensureTargets(size.w, size.h);
       beginGpuTimer();
       if (enhancedActive && sceneFbo) {
@@ -1250,6 +1253,8 @@ export function makePortRenderer(
         gl.uniform3f(u(skyProg, "uUp"), ...camU.up);
         gl.uniform3f(u(skyProg, "uFwd"), ...camU.fwd);
         gl.uniform1f(u(skyProg, "uFocal"), camU.focal);
+        gl.uniform1f(u(skyProg, "uClouds"), sky.clouds ?? 0);
+        frameSky = { top: sky.top, hor: sky.hor, clouds: sky.clouds ?? 0 };
       }
       applyGrade(skyProg);
       applyDebugView(skyProg);
@@ -1787,6 +1792,15 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uGiGain"), post?.gi ?? 1);
       gl.uniform1f(u(compProg, "uGiEnc"), faintEnc());
       gl.uniform1i(u(compProg, "uMute"), auditMute & 31);
+      gl.uniform1f(u(compProg, "uSkyOn"), frameSky ? 1 : 0);
+      if (frameSky) {
+        gl.uniform3f(u(compProg, "uSkyTop"), ...frameSky.top);
+        gl.uniform3f(u(compProg, "uSkyHor"), ...frameSky.hor);
+        gl.uniform3f(u(compProg, "uSkySunDir"), ...lastSunDir);
+        gl.uniform3f(u(compProg, "uSkySunCol"), ...lastSunCol);
+        gl.uniform1f(u(compProg, "uSkyTime"), timeSec);
+        gl.uniform1f(u(compProg, "uSkyClouds"), frameSky.clouds);
+      }
       gl.activeTexture(gl.TEXTURE0 + 6);
       gl.bindTexture(gl.TEXTURE_2D, bloomWide > 0.005 && wideBTex ? wideBTex : blurBTex);
       gl.uniform1i(u(compProg, "uBloomWide"), 6);

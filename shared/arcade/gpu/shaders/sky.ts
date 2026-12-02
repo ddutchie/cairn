@@ -44,6 +44,62 @@ void main() {
 }
 `;
 
+/**
+ * The sky as a function of direction (z up), shared by the sky pass and the
+ * composite's reflections, so water and wet ground reflect the same sky and
+ * clouds you see overhead. Colours are 0..255 like the sky uniforms.
+ *
+ * - skyGradient: top colour overhead fading to the horizon colour low down.
+ * - skyClouds: drifting fbm clouds on a plane above the world; `cover` 0 is
+ *   clear, 1 overcast. Returns colour (rgb) and coverage (a).
+ */
+export const SKY_DOME_GLSL = `
+float skyHash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float skyNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(skyHash(i), skyHash(i + vec2(1.0, 0.0)), u.x),
+             mix(skyHash(i + vec2(0.0, 1.0)), skyHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float skyFbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += skyNoise(p) * a;
+    p = p * 2.03 + vec2(17.1, 9.2);
+    a *= 0.5;
+  }
+  return v;
+}
+vec3 skyGradient(vec3 d, vec3 top, vec3 hor) {
+  return mix(hor, top, smoothstep(0.0, 0.6, d.z));
+}
+vec4 skyClouds(vec3 d, vec3 top, vec3 hor, vec3 sunDir, vec3 sunCol, float time, float cover) {
+  if (cover <= 0.001 || d.z <= 0.02) return vec4(0.0);
+  // Project onto a cloud deck; wind drifts it slowly.
+  vec2 p = d.xy / (d.z + 0.08) * 3.2 + vec2(time * 0.022, time * 0.009);
+  float n = skyFbm(p);
+  float edge = 1.0 - cover * 0.62;
+  float a = smoothstep(edge - 0.06, edge + 0.16, n);
+  // Thin out toward the horizon so the deck does not crowd it.
+  a *= smoothstep(0.02, 0.22, d.z);
+  if (a <= 0.001) return vec4(0.0);
+  // Lit from the sun side: a second sample nudged toward the sun reads thinner where light gets through.
+  float lit = clamp((n - skyFbm(p + sunDir.xy * 0.18)) * 4.0 + 0.5, 0.0, 1.0);
+  float day = clamp(dot(top, vec3(0.299, 0.587, 0.114)) / 140.0, 0.0, 1.0);
+  vec3 base = mix(hor, top, 0.25) * mix(0.62, 1.0, day) + vec3(70.0) * day;
+  vec3 sun = sunCol * 255.0 * (0.18 + 0.32 * lit) * mix(0.4, 1.0, day);
+  // Heavy cover greys and darkens the deck.
+  float storm = smoothstep(0.55, 1.0, cover);
+  vec3 col = (base + sun) * (1.0 - 0.38 * storm);
+  col = mix(col, vec3(dot(col, vec3(0.333))), 0.35 * storm);
+  return vec4(col, a * mix(0.85, 0.97, storm));
+}
+`;
+
 export const ENH_SKY_FS = `#version 300 es
 precision highp float;
 uniform vec3 uTop;
@@ -64,6 +120,7 @@ uniform float uHasGrade;
 uniform float uGradeMax;
 uniform float uGradeSat;
 uniform float uDebugView;
+uniform float uClouds;
 layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
@@ -71,6 +128,7 @@ layout(location = 2) out vec4 oNorm;
 float hash21(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
+${SKY_DOME_GLSL}
 
 void main() {
   oNorm = vec4(0.0);
@@ -130,6 +188,13 @@ void main() {
     float limb = limbU * limbU * (3.0 - 2.0 * limbU);
     col = mix(col, disc, limb);
     glow += disc * (limb * (0.9 - moonK * 0.45));
+  }
+
+  // Clouds drift over the stars and the sun or moon.
+  if (uFocal > 1.0) {
+    vec4 cl = skyClouds(ray0, uTop, uHor, uSunDir, uSunCol, uTime, uClouds);
+    col = mix(col, cl.rgb, cl.a);
+    glow *= 1.0 - cl.a;
   }
 
   vec3 c = clamp(floor(col + 0.5), 0.0, 255.0);

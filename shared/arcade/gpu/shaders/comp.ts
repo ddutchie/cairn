@@ -3,6 +3,7 @@
  * volumetric fog/rays + blurred HDR bloom + vignette/grain, plus the
  * G-Buffer debug-view isolation ladder (1 scene - 9 shadow).
  */
+import { SKY_DOME_GLSL } from "./sky";
 
 /**
  * The frame's last touches: vignette, then film grain. Shared by the composite
@@ -65,6 +66,14 @@ uniform float uVolEnc;
 uniform float uGiEnc;
 // Pass audit: bits switch a pass's contribution off (1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog) so the harness can measure what each adds.
 uniform int uMute;
+// Sky for reflections that leave the screen (see SKY_DOME_GLSL); uSkyOn 0 keeps the old fade to nothing.
+uniform float uSkyOn;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHor;
+uniform vec3 uSkySunDir;
+uniform vec3 uSkySunCol;
+uniform float uSkyTime;
+uniform float uSkyClouds;
 out vec4 oCol;
 
 ${POST_FINISH_GLSL}
@@ -92,6 +101,7 @@ vec3 projectWorld(vec3 wp) {
   return vec3((cx / z) * 0.5 + 0.5, (cy / z) * 0.5 + 0.5, z);
 }
 
+${SKY_DOME_GLSL}
 void main() {
   vec2 sz = vec2(textureSize(uScene, 0));
   ivec2 px = ivec2(gl_FragCoord.xy);
@@ -146,7 +156,11 @@ void main() {
           float sceneZ = viewZ(qPx / sz);
           float dt = tCur - tPrev;
           float dz = q.z - sceneZ;
-          if (dz > 0.0 && dz < max(4.5, dt * 2.4) && sceneZ < uFar * 0.95) {
+          // Behind the visible surface on screen is not enough: from a high camera a ray
+          // climbing over the far bank passes behind it without touching it. Count a hit
+          // only where the surface really is near the ray in the world.
+          bool near = length(worldPosAt(qPx / sz, sceneZ) - (P + R * tCur)) < 6.0 + tCur * 0.06;
+          if (dz > 0.0 && dz < max(4.5, dt * 2.4) && sceneZ < uFar * 0.95 && near) {
             float lo = tPrev, hi = tCur;
             for (int b = 0; b < 3; b++) {
               float mid = 0.5 * (lo + hi);
@@ -164,14 +178,29 @@ void main() {
           tCur += 2.2 + float(s) * 0.72;
           if (tCur > maxDist) break;
         }
+        // Open water mirrors more even seen from above, so it reads from the high game camera.
+        float fBase = mat > 0.97 ? 0.5 : 0.28;
+        float fresnel = fBase + (1.0 - fBase) * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+        float hitK = 0.0;
+        vec3 hitCol = vec3(0.0);
         if (hit && hitUv.x >= 0.0 && hitUv.x <= 1.0 && hitUv.y >= 0.0 && hitUv.y <= 1.0) {
           float edge = smoothstep(0.0, 0.08, min(min(hitUv.x, 1.0 - hitUv.x), min(hitUv.y, 1.0 - hitUv.y)));
           float distFade = 1.0 - smoothstep(0.65, 1.0, tCur / maxDist);
-          float fresnel = 0.28 + 0.72 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
           // Smooth water stays crisp (LOD 0); glossy/wet surfaces sample mip-softened reflections.
           float ssrLod = (1.0 - reflStrength) * 2.2;
-          ssrCol = textureLod(uScene, hitUv, ssrLod).rgb + texture(uBloom, hitUv).rgb * 0.65;
-          ssrWeight = edge * distFade * fresnel * reflStrength;
+          hitCol = textureLod(uScene, hitUv, ssrLod).rgb + texture(uBloom, hitUv).rgb * 0.65;
+          hitK = edge * distFade;
+        }
+        if (uSkyOn > 0.5) {
+          // A ray that leaves the screen (most of them, from a high camera) sees the sky:
+          // the same gradient and clouds as overhead, so water mirrors the weather.
+          vec4 cl = skyClouds(R, uSkyTop, uSkyHor, uSkySunDir, uSkySunCol, uSkyTime, uSkyClouds);
+          vec3 skyR = mix(skyGradient(R, uSkyTop, uSkyHor), cl.rgb, cl.a) * (1.0 / 255.0);
+          ssrCol = mix(skyR, hitCol, hitK);
+          ssrWeight = fresnel * reflStrength;
+        } else {
+          ssrCol = hitCol;
+          ssrWeight = hitK * fresnel * reflStrength;
         }
       }
     }

@@ -72,6 +72,8 @@ export interface PortSkyUniforms {
   hor: [number, number, number];
   horFrac: number;
   dither: number;
+  /** Cloud cover 0 (clear, default) to 1 (overcast); drawn by the enhanced sky and seen in reflections. */
+  clouds?: number;
 }
 
 export interface PortBillboard {

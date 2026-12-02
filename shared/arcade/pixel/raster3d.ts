@@ -675,6 +675,8 @@ export class Framebuffer3D {
    * beyond `dist` (view distance, world units) softens, `amount` 0 to 1. GPU only.
    */
   focus: { dist: number; amount: number } | null = null;
+  /** GPU only, set by the game: cloud cover in the enhanced sky and its reflections, 0 clear (default) to 1 overcast. */
+  skyClouds = 0;
   /** GPU only, set by the game: multiplies the GI bounce light (1 = the engine's default). */
   giGain = 1;
   /** GPU only, set by the game: a wide, soft bloom halo on top of the tight one (0 = off). */

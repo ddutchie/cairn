@@ -73,6 +73,17 @@ function buildTorchMesh(): Mesh3D {
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
 const SNOW_LINE = 19;
 
+/** Cloud cover by the day's weather: a few fair-weather clouds when clear, overcast in storms. */
+const SKY_COVER: Record<WeatherKind, number> = {
+  clear: 0.3,
+  breeze: 0.45,
+  mist: 0.62,
+  squall: 0.86,
+  storm: 1,
+  snow: 0.8,
+  blizzard: 0.95,
+};
+
 /** Weather type + intensity for the day's weather at the hero's zone and height. Pure. */
 export function pickWeather(weather: WeatherKind, zone: string, height: number, daylight = 1): { type: WeatherType; intensity: number } {
   if (weather === "snow") return { type: "snow", intensity: 0.88 };
@@ -155,6 +166,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
   private wet = 0;
+  /** Eased cloud cover for the GPU sky and reflections (see SKY_COVER). */
+  private skyCover = 0.3;
   private lastCam: Cam3D | null = null;
   private readonly heroMeshes = new Map<string, Mesh3D>();
   private readonly logMesh: Mesh3D;
@@ -900,6 +913,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogG = hg;
     fb.fogB = hb;
     this.configurePost(hr, hg, hb);
+    // Cloud cover follows the day's weather, eased so a squall rolls in.
+    const coverTarget = SKY_COVER[s.weather] ?? 0.3;
+    this.skyCover += (coverTarget - this.skyCover) * 0.01;
+    fb.skyClouds = this.skyCover;
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
     const prof = this.fb.prof;

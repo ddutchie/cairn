@@ -433,7 +433,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     if (!fb.customBackdrop && fb.recordSky) {
       const s = fb.recordSky;
-      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither });
+      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither, clouds: fb.skyClouds });
     }
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
