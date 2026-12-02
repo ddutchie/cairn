@@ -85,6 +85,7 @@ export interface FrameCtx {
   readonly wxLights: Renderer["wxLights"];
   readonly weather: Renderer["weather"];
   readonly fireflies: Renderer["fireflies"];
+  readonly wildlife: Renderer["wildlife"];
   readonly line: Painter["line"];
   readonly circle: Painter["circle"];
   readonly rect: Painter["rect"];

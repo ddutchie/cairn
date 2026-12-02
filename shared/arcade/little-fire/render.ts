@@ -32,6 +32,7 @@ import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
 import { isRainy, isSnowy } from "./weather";
+import { Wildlife, type WildlifeEnv } from "./wildlife";
 import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
@@ -39,7 +40,7 @@ import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
-import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, type BakedGround } from "./ground";
+import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
@@ -124,6 +125,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(140, 7);
   private readonly fireflies = new WorldFireflies(28, 19);
+  private readonly wildlife = new Wildlife(41);
   private prevWxCamX = 0;
   private prevWxCamY = 0;
   private prevWxCamZ = 0;
@@ -843,6 +845,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get wxLights() { return r.wxLights; },
       get weather() { return r.weather; },
       get fireflies() { return r.fireflies; },
+      get wildlife() { return r.wildlife; },
       line: (...a) => r.line(...a),
       circle: (...a) => r.circle(...a),
       rect: (...a) => r.rect(...a),
@@ -1055,6 +1058,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const wxRes = this.weatherTick.tick(s.t, s.worldVersion);
     if (wxRes.reset) {
       this.fireflies.clear();
+      this.wildlife.clear();
       this.hasWxCam = false;
     }
     const playing = s.state === "play";
@@ -1083,6 +1087,42 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
       this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
     }
+    this.stepWildlife(steps);
+  }
+
+  /** Birds, butterflies, moths, fish and frogs round the hero (look only; see `wildlife.ts`). */
+  private stepWildlife(steps: number): void {
+    const s = this.sim;
+    if (s.state !== "play" || s.cave || s.afterlife) {
+      this.wildlife.clear();
+      return;
+    }
+    if (s.calm || steps <= 0 || !arcadeFx().weather) return;
+    const hx = s.hero.x, hy = s.hero.y, R2 = 220 * 220;
+    const close = (x: number, y: number) => (x - hx) ** 2 + (y - hy) ** 2 < R2;
+    const fires: { x: number; y: number; z: number }[] = [];
+    if (s.fire.lit && s.fire.fuel > 0 && close(s.fire.x, s.fire.y)) fires.push({ x: s.fire.x, y: s.fire.y, z: this.pitBaseZ(s.fire.x, s.fire.y) + 8 });
+    for (const n of s.npcs) if (close(n.fireX, n.fireY)) fires.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 8 });
+    for (const tc of s.torches) if (close(tc.x, tc.y)) fires.push({ x: tc.x, y: tc.y, z: tc.z + 10 });
+    const w = s.weather;
+    const env: WildlifeEnv = {
+      x: hx, y: hy,
+      daylight: s.daylight,
+      fair: w === "clear" ? 1 : w === "breeze" ? 0.75 : w === "mist" ? 0.55 : 0,
+      isWater: (x, y) => s.isWater(x, y),
+      isBare: (x, y) => {
+        if (s.isDirtPath(x, y)) return true;
+        const bi = bakeIndex(x, y);
+        return !!this.baked && bi >= 0 && this.baked.grass[bi] === 0;
+      },
+      groundAt: (x, y) => this.heightAt(x, y),
+      riverCenterY: (x) => s.riverCenterY(x),
+      riverHalfWidth: (x) => s.riverHalfWidth(x),
+      flowers: s.rocks.filter((r) => r.kind === "flower" && close(r.x, r.y)),
+      fires,
+      threats: s.enemies.filter((e) => e.hp > 0 && close(e.x, e.y)),
+    };
+    for (let i = 0; i < Math.min(steps, 4); i++) this.wildlife.step(env);
   }
 
   private applyPost(): void {

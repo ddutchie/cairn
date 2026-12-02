@@ -10,6 +10,7 @@ import type { FrameCtx } from "./frame";
 import { drawAtmosphere, drawBlobShadows, drawSlamRings, drawVoxelFlames } from "./fx";
 import { drawHero } from "./hero";
 import { drawPenguins } from "./penguins";
+import { drawWildlife } from "./wildlife";
 import { drawParticles, drawProjectiles } from "./projectiles";
 import { drawDecor, drawDrops, drawGrass, drawRocks, drawScatter, drawTrees } from "./props";
 import { DECOR_RADIUS } from "./shared";
@@ -53,6 +54,7 @@ function drawProps(f: FrameCtx): void {
 function drawActors(f: FrameCtx): void {
   drawFoes(f);
   drawPenguins(f);
+  drawWildlife(f);
   drawProjectiles(f);
   drawParticles(f);
   drawHero(f);

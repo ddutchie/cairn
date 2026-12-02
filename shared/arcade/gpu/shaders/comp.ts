@@ -241,6 +241,7 @@ void main() {
       float upp = z0 * 2.0 * uHw / (uFocal * sz.x);
       float rPx = clamp(REACH / max(upp, 0.05), 1.5, 28.0);
       float contact = 0.0;
+      float hits = 0.0;
       for (int k = 0; k < 16; k++) {
         float a = float(k) * 2.3999632;
         vec2 o = vec2(cos(a), sin(a)) * (rPx * sqrt((float(k) + 0.5) / 16.0));
@@ -254,8 +255,13 @@ void main() {
         // A bank lip above the water hides the real waterline behind it from the
         // high camera, so a higher lip counts from further out.
         float reachK = 1.0 - smoothstep(0.0, REACH, max(0.0, length(Q.xy - P.xy) - max(above, 0.0)));
-        contact = max(contact, reachK * (1.0 - smoothstep(9.0, 12.0, above)));
+        float c = reachK * (1.0 - smoothstep(9.0, 12.0, above));
+        contact = max(contact, c);
+        hits += step(0.15, c);
       }
+      // A bank, post or wading hero fills several taps; a leaf or a bird over
+      // the water fills one or two, which would leave a scatter of specks.
+      contact *= smoothstep(1.5, 4.0, hits);
       float t = uFoamTime;
       vec2 fp = P.xy * 0.16;
       float n = 0.5 + 0.25 * sin(fp.x * 1.7 + t * 1.3 + sin(fp.y * 1.3 - t * 0.7) * 2.0)
