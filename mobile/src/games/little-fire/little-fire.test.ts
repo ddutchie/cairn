@@ -1096,6 +1096,14 @@ describe("little-fire weather pick (slice 15)", () => {
     const ren = new LittleFireRenderer(backend, sim);
     sim.startGame("magic");
 
+    // Through Act I Bram keeps the village; at Act II's dawn it has burned and he takes to the rim.
+    sim.day = 3;
+    sim.fire.fuel = 100;
+    sim.cycleTick = CYCLE_FRAMES - 1;
+    sim.step();
+    expect(sim.day).toBe(4);
+    sim.storyCard = null;
+
     const nm = sim.rimNomad!;
     expect(nm).not.toBeNull();
     expect(Math.hypot(nm.fireX, nm.fireY)).toBeGreaterThanOrEqual(660);
@@ -1619,13 +1627,14 @@ describe("little-fire weather pick (slice 15)", () => {
     const ren = new LittleFireRenderer(backend, sim);
     sim.startGame("magic");
 
-    // Day 3 rolls snow weather on dawn
-    sim.day = 2;
+    // Day 10, the Long Winter's first, rolls snow weather on dawn
+    sim.day = 9;
     sim.fire.fuel = 100;
     sim.cycleTick = CYCLE_FRAMES - 1;
     sim.step();
-    expect(sim.day).toBe(3);
+    expect(sim.day).toBe(10);
     expect(sim.weather).toBe("snow");
+    sim.storyCard = null;
 
     // Snow accumulates over time during snowfall
     expect(sim.snowCover).toBe(0);
