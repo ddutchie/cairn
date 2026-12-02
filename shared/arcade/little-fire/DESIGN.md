@@ -30,9 +30,9 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
    - **Hero levels and equipment.** Dawn after nights 1, 3, 5, 7 and 9 grants a hero level with extra max HP and attack damage. The first dawn unlocks the Trailcoat and Hearthplate. Torin's first upgrade or a Titan kill unlocks a class weapon with its own attack pattern. Equip items from the Hero sheet. Equipment lasts for the run, including when a Wanderer's temporary craft bonus expires.
    - **Milestones.** Surviving night 6 (the end of Act II) awards a Hearth Ward that reduces damage from enemies to the fire. Night 12 is the Cinder Trial. Surviving it masters the class, awards bonus score and opens Valhalla (see "Valhalla" below). Night 6 brings a giant Titan (×1.5 health, ×1.2 damage), drawn from its own rig at ×1.4 the size (`giant` on the foe, `GIANT_RIG_SCALE`).
 
-## Planned: Acts (from the original VR game)
+## Acts (from the original VR game)
 
-Status: in progress. Built: storm nights, the act frame, Act II's village and Act III's guardian (see "Build order"). Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
+Status: built (3.3.3): storm nights, the act frame, Act II's village, Act III's guardian, class skills, Act IV and Valhalla (see "Build order"). Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
 
 Today a run is one loop repeated. The Titan nights (3, 5, 8, 10) and the Cinder Trial are its only landmarks, and after night 10 it turns endless. The original VR game told the same survival story in four acts of three chapters, each ending in a boss, with Valhalla after the last. This plan brings that shape across **without leaving the valley**: each act changes the seeded world you already know instead of swapping maps. The river, the project bridges and the camps are what make the world yours, and a map swap would throw them away.
 
