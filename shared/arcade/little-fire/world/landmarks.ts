@@ -69,9 +69,9 @@ export function placeLandmarks(terrain: Terrain, draft: WorldDraft, rand: () => 
     });
   }
 
-  // Amber Crags cliff ring
+  // Amber Crags cliff ring (turned toward its road later, by `turnCragRing`)
   for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 1.35 - 0.3;
+    const a = cragAngle(i);
     const rx = Math.round(zc.crags.x + Math.cos(a) * 58 * WS);
     const ry = Math.round(zc.crags.y + Math.sin(a) * 52 * WS);
     draft.rocks.push({
@@ -117,3 +117,44 @@ export function placeLandmarks(terrain: Terrain, draft: WorldDraft, rand: () => 
     });
   }
 }
+
+/** The crag ring's seven cliffs sit on an arc that leaves a gap on one side. */
+const CRAG_ARC = Math.PI * 1.35;
+const cragAngle = (i: number, turn = 0) => (i / 7) * CRAG_ARC - 0.3 + turn;
+/** Where the ring's gap faces before it is turned: opposite the middle cliff. */
+const CRAG_GAP = cragAngle(3) + Math.PI;
+const CRAG_RING_R = 80;
+
+/**
+ * Turn the Amber Crags ring so its gap faces the road coming in, wherever its
+ * quadrant put it (it always opened toward -y, so the road could arrive
+ * through the cliffs). Runs after the trees and rocks are scattered, so the
+ * world's random numbers, and every tree a save refers to by id, stay as they
+ * were; the few trees and stones the moved cliffs land on are taken out.
+ */
+export function turnCragRing(terrain: Terrain, draft: WorldDraft): void {
+  const zc = terrain.zoneCenters.crags;
+  if (!zc) return;
+  let road: readonly number[] | null = null, best = 40 * 40;
+  for (const r of terrain.roads) {
+    for (const [ex, ey, ox, oy] of [[r[2], r[3], r[0], r[1]], [r[0], r[1], r[2], r[3]]]) {
+      const d = (ex - zc.x) ** 2 + (ey - zc.y) ** 2;
+      if (d < best) { best = d; road = [ox, oy]; }
+    }
+  }
+  if (!road) return;
+  const turn = Math.atan2(road[1] - zc.y, road[0] - zc.x) - CRAG_GAP;
+  const ring = draft.rocks.filter((r) => r.kind === "crag" && Math.hypot(r.x - zc.x, r.y - zc.y) < CRAG_RING_R * WS);
+  for (const rk of ring) {
+    const a = cragAngle(rk.variant, turn);
+    rk.x = Math.round(zc.x + Math.cos(a) * 58 * WS);
+    rk.y = Math.round(zc.y + Math.sin(a) * 52 * WS);
+    rk.z = terrain.groundHeight(rk.x, rk.y);
+    rk.yaw = a;
+  }
+  // The same clearance the scatter keeps from rocks.
+  const hit = (x: number, y: number, r: number) => ring.some((rk) => Math.hypot(x - rk.x, y - rk.y) < r);
+  draft.trees = draft.trees.filter((t) => !hit(t.x, t.y, 26));
+  draft.rocks = draft.rocks.filter((r) => ring.includes(r) || !(r.kind === "rock" || r.kind === "flower") || !hit(r.x, r.y, 20));
+}
+
