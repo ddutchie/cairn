@@ -6,6 +6,7 @@ import { getFlora, speciesFor } from "../../pixel/flora";
 import { propMesh } from "../../pixel/props";
 import type { Mesh3D } from "../../pixel/raster3d";
 import { hash2 } from "../../pixel/terrain";
+import { drawVoxelFlame } from "../../pixel/voxels";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
 import { bakeIndex } from "../ground";
 import { getForestMeshes } from "../models";
@@ -319,29 +320,30 @@ function drawTreeFlames(f: PropsFrame, mesh: Mesh3D, x: number, y: number, z: nu
   const s = f.sim;
   const c = Math.cos(yaw), sn = Math.sin(yaw);
   const swayH = fb.swayH || 1;
-  const rig = fb.lights, glow = fb.glowPaint;
-  fb.setLights(null);
   const pts = flamePoints(mesh);
+  // The same voxel fire as the campfire and torches, small, and burning by day too.
+  const size = 0.4 * k * Math.min(1.3, Math.max(0.8, scale));
   for (let i = 0; i < pts.length; i++) {
     const [px, py, pz] = pts[i];
     const h = (pz * scale) / swayH;
     const wx = (px * c - py * sn) * scale + x + fb.swayX * h * h;
     const wy = (px * sn + py * c) * scale + y + fb.swayY * h * h;
-    const wz = pz * scale + z;
-    const flick = s.calm ? 0.6 : 0.5 + 0.5 * Math.sin(s.animT * 0.42 + i * 2.3 + x * 0.11);
-    const tall = (3 + 4 * flick) * k;
-    // A tapering tongue: a red base, an orange body leaning with the wind, a yellow core.
-    const lean = fb.swayX * 0.4;
-    fb.glowPaint = Math.round(170 * k);
-    fb.drawBox(cam, wx - 1.5, wy - 1.5, wz - 0.5, wx + 1.5, wy + 1.5, wz + tall * 0.4, 220, 50, 24, false, 1);
-    fb.glowPaint = Math.round(210 * k);
-    fb.drawBox(cam, wx - 1 + lean, wy - 1, wz + tall * 0.3, wx + 1 + lean, wy + 1, wz + tall * 0.8, 255, 110 + 40 * flick, 36, false, 1);
-    fb.drawBox(cam, wx - 0.5 + lean * 1.6, wy - 0.5, wz + tall * 0.75, wx + 0.5 + lean * 1.6, wy + 0.5, wz + tall, 255, 170, 60, false, 1);
-    fb.glowPaint = Math.round(245 * k);
-    fb.drawBox(cam, wx - 0.6, wy - 0.6, wz, wx + 0.6, wy + 0.6, wz + tall * 0.45, 255, 228, 130, false, 1);
+    drawVoxelFlame(fb, cam, {
+      x: wx,
+      y: wy,
+      baseZ: pz * scale + z - 0.6,
+      size,
+      heat: 0.55 + 0.35 * hash2(i, Math.round(x), 7),
+      glowK: 0.75 * k,
+      daylight: s.daylight,
+      windX: fb.swayX * 2.5,
+      windY: fb.swayY * 2.5,
+      t: s.t,
+      calm: s.calm,
+      emberBed: false,
+      smoke: false,
+    });
   }
-  fb.glowPaint = glow;
-  fb.setLights(rig);
 }
 
 /** Dropped Firewood Logs Fresh drops pop out and bounce before they settle into the hover bob (slice 23). */

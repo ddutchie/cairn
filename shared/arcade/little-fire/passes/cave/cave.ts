@@ -8,6 +8,7 @@ import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budg
 import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
 import { drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
 import { hash2, rgb } from "../../../pixel/terrain";
+import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
 import { buildCaveBossRig } from "../../cave-boss-models";
 import { drawCaveBoss, drawCaveImpact, drawCaveTelegraph } from "../../cave-boss-visual";
@@ -302,9 +303,14 @@ export function drawCave(f: CaveFrame): void {
       continue;
     }
     fb.drawBox(cam, x - 1.5, y - 1.5, z - 4, x + 1.5, y + 1.5, z - 1, 58, 48, 44);
-    fb.glowPaint = 230;
-    fb.drawBox(cam, x - 1, y - 1, z - 1, x + 1, y + 1, z + 1.5 + flicker, fr, fg, fbl, false, 1);
-    fb.glowPaint = 0;
+    if (tint === "blue") {
+      fb.glowPaint = 230;
+      fb.drawBox(cam, x - 1, y - 1, z - 1, x + 1, y + 1, z + 1.5 + flicker, fr, fg, fbl, false, 1);
+      fb.glowPaint = 0;
+      continue;
+    }
+    // An amber lantern burns with the same voxel fire as the campfire, small.
+    drawVoxelFlame(fb, cam, { x, y, baseZ: z - 1.4, size: 0.26, heat: 0.7, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
   for (const { x, y, z, scale, yaw } of nearby(scenery.crystals)) {
     if (Math.abs(x - hero.x) > 180 || Math.abs(y - hero.y) > 210) continue;
