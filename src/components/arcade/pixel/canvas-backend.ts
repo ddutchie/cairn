@@ -370,6 +370,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const debugAcoustics = arcadeFx().debug3d === "acoustics";
     const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
     ren.setDebugView(debugIdx);
+    ren.setDetailScale?.(resK);
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
       // all subsequent frames and let blitFB present the CPU buffer once.

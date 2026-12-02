@@ -365,6 +365,13 @@ export function makePortRenderer(
   // Enhanced FBO targets (allocated lazily on setSize).
   let enhancedActive = false;
   let fboW = 0, fboH = 0, blurW = 0, blurH = 0;
+  /**
+   * The supersample factor the frame is drawn at (Crisp: 1, 2 or 4). AO, GI and
+   * the fog are soft light with no edges of their own, so they render at the
+   * base size (w / detailK; the fog at half that) and are upsampled against the
+   * full-size depth in the composite. Only the scene and composite pay for Crisp.
+   */
+  let detailK = 1, aoW = 0, aoH = 0, volW = 0, volH = 0;
   let sceneFbo: GLFramebuffer | null = null;
   let sceneTex: GLTexture | null = null;
   /** 64×64 blue noise (RG used) for the marches' per-pixel offsets; bound on unit 7 for the whole frame. */
@@ -717,7 +724,7 @@ export function makePortRenderer(
 
   const ensureTargets = (w: number, h: number) => {
     if (!wantEnhanced || w <= 0 || h <= 0) return;
-    if (sceneFbo && fboW === w && fboH === h) return;
+    if (sceneFbo && fboW === w && fboH === h && aoW === Math.max(1, Math.round(w / detailK))) return;
 
     // Clean up previous size-dependent targets.
     if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
@@ -768,6 +775,10 @@ export function makePortRenderer(
     fboW = w; fboH = h;
     blurW = Math.max(1, w >> 1);
     blurH = Math.max(1, h >> 1);
+    aoW = Math.max(1, Math.round(w / detailK));
+    aoH = Math.max(1, Math.round(h / detailK));
+    volW = Math.max(1, aoW >> 1);
+    volH = Math.max(1, aoH >> 1);
 
     sceneFbo = gl.createFramebuffer();
     // Mipmapped scene texture: base pixel uses texelFetch(LOD 0), SSR uses LOD 0,
@@ -835,18 +846,18 @@ export function makePortRenderer(
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofBTex, 0);
 
     aoGiFbo = gl.createFramebuffer();
-    aoGiTex = mkHdrTex(w, h, gl.NEAREST);
+    aoGiTex = mkHdrTex(aoW, aoH, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiTex, 0);
 
     aoGiBlurFbo = gl.createFramebuffer();
-    aoGiBlurTex = mkHdrTex(w, h, gl.NEAREST);
+    aoGiBlurTex = mkHdrTex(aoW, aoH, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiBlurTex, 0);
 
     for (let i = 0; i < 2; i++) {
       aoGiHistFbo[i] = gl.createFramebuffer();
-      aoGiHistTex[i] = mkHdrTex(w, h, gl.LINEAR);
+      aoGiHistTex[i] = mkHdrTex(aoW, aoH, gl.LINEAR);
       gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[i]);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiHistTex[i], 0);
       // Half-float where it renders, so 10% steps don't stall in 8-bit.
@@ -857,18 +868,18 @@ export function makePortRenderer(
     }
 
     volFbo = gl.createFramebuffer();
-    volTex = mkHdrTex(blurW, blurH);
+    volTex = mkHdrTex(volW, volH);
     gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volTex, 0);
 
     volBlurFbo = gl.createFramebuffer();
-    volBlurTex = mkHdrTex(blurW, blurH);
+    volBlurTex = mkHdrTex(volW, volH);
     gl.bindFramebuffer(gl.FRAMEBUFFER, volBlurFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volBlurTex, 0);
 
     for (let i = 0; i < 2; i++) {
       volHistFbo[i] = gl.createFramebuffer();
-      volHistTex[i] = mkHdrTex(blurW, blurH);
+      volHistTex[i] = mkHdrTex(volW, volH);
       gl.bindFramebuffer(gl.FRAMEBUFFER, volHistFbo[i]);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, volHistTex[i], 0);
     }
@@ -1286,6 +1297,9 @@ export function makePortRenderer(
       timeSec = sec;
     },
     /** Isolated pass for the tri programs (used before drawing each frame). */
+    setDetailScale(k: number): void {
+      detailK = Math.max(1, Math.round(k));
+    },
     setDebugView(v: number): void {
       // The tri shaders know 9 (shadow) and 12 (albedo); the rest are
       // composite-only, so the scene draws normally for them.
@@ -1686,7 +1700,7 @@ export function makePortRenderer(
         const readIdx = aoHistIdx;
         const writeIdx = 1 - aoHistIdx;
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
-        gl.viewport(0, 0, size.w, size.h);
+        gl.viewport(0, 0, aoW, aoH);
         gl.useProgram(aoGiProg);
         gl.uniform1i(u(aoGiProg, "uBlueNoise"), BLUE_NOISE_UNIT);
         gl.activeTexture(gl.TEXTURE0);
@@ -1709,7 +1723,7 @@ export function makePortRenderer(
         // so light bounces frame to frame and the explicit second bounce is off.
         const litByGi = giLit() && !!lastRig;
         gl.uniform1f(u(aoGiProg, "uBounce"), litByGi || !hasAoHist ? 0 : GI_BOUNCE);
-        gl.uniform2f(u(aoGiProg, "uDstSize"), size.w, size.h);
+        gl.uniform2f(u(aoGiProg, "uDstSize"), aoW, aoH);
         gl.uniform3f(u(aoGiProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
         gl.uniform3f(u(aoGiProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
         gl.uniform3f(u(aoGiProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
@@ -1739,7 +1753,7 @@ export function makePortRenderer(
 
         // Separable joint bilateral blur H: aoGiTex -> aoGiBlurFbo
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiBlurFbo);
-        gl.viewport(0, 0, size.w, size.h);
+        gl.viewport(0, 0, aoW, aoH);
         gl.useProgram(aoGiBlurProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, aoGiTex);
@@ -1753,7 +1767,7 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 3);
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
         gl.uniform1i(u(aoGiBlurProg, "uDepthMap"), 3);
-        gl.uniform2f(u(aoGiBlurProg, "uDstSize"), size.w, size.h);
+        gl.uniform2f(u(aoGiBlurProg, "uDstSize"), aoW, aoH);
         gl.uniform2f(u(aoGiBlurProg, "uStep"), 1.0, 0.0);
         gl.uniform1f(u(aoGiBlurProg, "uNear"), camU.near);
         gl.uniform1f(u(aoGiBlurProg, "uFar"), camU.far);
@@ -1762,7 +1776,7 @@ export function makePortRenderer(
 
         // Separable joint bilateral blur V + temporal reprojection resolve -> aoGiHistFbo[writeIdx]
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[writeIdx]);
-        gl.viewport(0, 0, size.w, size.h);
+        gl.viewport(0, 0, aoW, aoH);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, aoGiBlurTex);
         gl.uniform2f(u(aoGiBlurProg, "uStep"), 0.0, 1.0);
@@ -1806,7 +1820,7 @@ export function makePortRenderer(
         const readIdx = volHistIdx;
         const writeIdx = 1 - volHistIdx;
         gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
-        gl.viewport(0, 0, blurW, blurH);
+        gl.viewport(0, 0, volW, volH);
         gl.useProgram(volProg);
         gl.uniform1i(u(volProg, "uBlueNoise"), BLUE_NOISE_UNIT);
         gl.activeTexture(gl.TEXTURE0);
@@ -1822,7 +1836,7 @@ export function makePortRenderer(
           gl.bindTexture(gl.TEXTURE_2D, ptShadowTex);
           gl.uniform1i(u(volProg, "uPtShadowMap"), 2);
         }
-        gl.uniform2f(u(volProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(volProg, "uDstSize"), volW, volH);
         gl.uniform3f(u(volProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
         gl.uniform3f(u(volProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
         gl.uniform3f(u(volProg, "uUp"), camU.up[0], camU.up[1], camU.up[2]);
@@ -1881,7 +1895,7 @@ export function makePortRenderer(
 
         // Separable depth-aware blur H: volTex -> volBlurFbo
         gl.bindFramebuffer(gl.FRAMEBUFFER, volBlurFbo);
-        gl.viewport(0, 0, blurW, blurH);
+        gl.viewport(0, 0, volW, volH);
         gl.useProgram(volBlurProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, volTex);
@@ -1892,7 +1906,7 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 2);
         gl.bindTexture(gl.TEXTURE_2D, volHistTex[readIdx]);
         gl.uniform1i(u(volBlurProg, "uPrevVol"), 2);
-        gl.uniform2f(u(volBlurProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(volBlurProg, "uDstSize"), volW, volH);
         gl.uniform2f(u(volBlurProg, "uStep"), 1.0, 0.0);
         gl.uniform1f(u(volBlurProg, "uNear"), camU.near);
         gl.uniform1f(u(volBlurProg, "uFar"), camU.far);
@@ -1901,7 +1915,7 @@ export function makePortRenderer(
 
         // Separable depth-aware blur V + temporal reprojection resolve -> volHistFbo[writeIdx]
         gl.bindFramebuffer(gl.FRAMEBUFFER, volHistFbo[writeIdx]);
-        gl.viewport(0, 0, blurW, blurH);
+        gl.viewport(0, 0, volW, volH);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, volBlurTex);
         gl.uniform2f(u(volBlurProg, "uStep"), 0.0, 1.0);

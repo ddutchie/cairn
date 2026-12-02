@@ -114,6 +114,40 @@ vec3 projectWorld(vec3 wp) {
   return vec3((cx / z) * 0.5 + 0.5, (cy / z) * 0.5 + 0.5, z);
 }
 
+// AO and GI at the base size (Crisp renders them below the frame's size):
+// bilinear over the four nearest texels, each weighted by how well its depth
+// and normal match this pixel, so shade and bounce stop at object edges.
+vec4 aoGiAt(ivec2 px, vec2 uv, vec2 sz, float z0, vec3 N) {
+  vec2 aSz = vec2(textureSize(uAoGi, 0));
+  if (aSz.x >= sz.x - 0.5) return texelFetch(uAoGi, px, 0);
+  vec2 f = uv * aSz - 0.5;
+  vec2 b = floor(f);
+  vec2 t = f - b;
+  vec4 acc = vec4(0.0);
+  float wSum = 0.0;
+  vec4 nearest = vec4(0.0);
+  float best = -1.0;
+  for (int dy = 0; dy <= 1; dy++) {
+    for (int dx = 0; dx <= 1; dx++) {
+      vec2 aPx = clamp(b + vec2(float(dx), float(dy)), vec2(0.0), aSz - 1.0);
+      vec2 aUv = (aPx + 0.5) / aSz;
+      vec2 refUv = (floor(clamp(aUv * sz, vec2(0.0), sz - 1.0)) + 0.5) / sz;
+      float zN = viewZ(refUv);
+      vec3 nN = texture(uNormalMap, refUv).rgb * 2.0 - 1.0;
+      float bw = (dx == 0 ? 1.0 - t.x : t.x) * (dy == 0 ? 1.0 - t.y : t.y);
+      float dzW = exp(-abs(zN - z0) / max(1.8, z0 * 0.045));
+      float dnW = pow(max(dot(N, normalize(nN + 1e-5)), 0.0), 4.0);
+      float match = dzW * (0.05 + 0.95 * dnW);
+      vec4 v = texelFetch(uAoGi, ivec2(aPx), 0);
+      acc += v * bw * match;
+      wSum += bw * match;
+      if (match > best) { best = match; nearest = v; }
+    }
+  }
+  // No neighbour on this surface (a thin edge): take the closest match whole.
+  return wSum > 1e-3 ? acc / wSum : nearest;
+}
+
 ${SKY_DOME_GLSL}
 void main() {
   vec2 sz = vec2(textureSize(uScene, 0));
@@ -146,7 +180,7 @@ void main() {
     bool useAo = uQuality > 0.5 || (uDebugView > 3.5 && uDebugView < 5.5);
     bool useGi = uQuality > 1.5 || (uDebugView > 4.5 && uDebugView < 5.5);
     if (useAo) {
-      vec4 up = texelFetch(uAoGi, px, 0);
+      vec4 up = aoGiAt(px, uv, sz, z0, N);
       giCol = useGi ? giDecode(up.rgb) : vec3(0.0);
       aoF = mat > 0.08 ? up.a : 1.0;
     }
