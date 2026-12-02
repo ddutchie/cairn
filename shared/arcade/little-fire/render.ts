@@ -78,6 +78,9 @@ const TRAIL_GAP = 18;
 /** The same for foes, whose trails are lighter and shorter. */
 const FOE_TRAIL_GAP = 22;
 
+/** How much a misty day's volumetric fog thins at full daylight (0 = as thick as at night). */
+const MIST_DAY_THIN = 0.45;
+
 /** Cloud cover by the day's weather: a few fair-weather clouds when clear, overcast in storms. */
 const SKY_COVER: Record<WeatherKind, number> = {
   clear: 0.3,
@@ -1156,8 +1159,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // GPU volumetrics: a light haze by day so the sun shafts show under the trees,
       // thicker valley mist toward night, and a real glow round the fire and torches.
       haze: 0.3 + 1.2 * s.daylight,
-      density: 1.35 + 0.35 * k,
-      shafts: 1.5,
+      // A misty day thickens it, but less in full daylight: lit by the sun, the same
+      // mist reads far heavier than at night. Overcast light makes softer shafts.
+      density: (1.35 + 0.35 * k) * (1 - MIST_DAY_THIN * k * s.daylight),
+      shafts: 1.5 * (1 - 0.4 * k * s.daylight),
       glow: 2.2,
       clearings: this.clearings,
     };
