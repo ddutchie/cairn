@@ -22,6 +22,8 @@ uniform vec3 uFwd;
 uniform float uFocal;
 uniform float uHw;
 uniform float uHh;
+// Temporal AA sub-pixel offset in NDC (0 when off).
+uniform vec2 uTaaJitter;
 uniform float uNear;
 uniform float uFar;
 uniform float uTime;
@@ -87,6 +89,7 @@ void main() {
   float cy = dot(d, uUp) * uFocal / uHh;
   float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
   gl_Position = vec4(cx, cy, cz, z);
+  gl_Position.xy += uTaaJitter * z;
   // Blades move with the camera; their sway between frames is left out.
   writeMotion(wp, vec3(0.0), uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
 }

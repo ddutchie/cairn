@@ -53,6 +53,7 @@ import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
 import { GRASS_FS, GRASS_VS } from "./grass";
 import { MOTION_CLEAR } from "./motion";
+import { TAA_FINISH_FS, TAA_FS, taaJitter } from "./taa";
 
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
 export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
@@ -168,6 +169,8 @@ export function makePortRenderer(
   let blurProg: GLProgram | null = null;
   let dofProg: GLProgram | null = null;
   let dofFinalProg: GLProgram | null = null;
+  let taaProg: GLProgram | null = null;
+  let taaFinishProg: GLProgram | null = null;
   let aoGiProg: GLProgram | null = null;
   let aoGiBlurProg: GLProgram | null = null;
   let volProg: GLProgram | null = null;
@@ -219,6 +222,16 @@ export function makePortRenderer(
     compileInto(dofFinalProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "dof final vs");
     compileInto(dofFinalProg, gl.FRAGMENT_SHADER, DOF_FINAL_FS, "dof final fs");
     link(dofFinalProg, "dof final");
+
+    taaProg = gl.createProgram()!;
+    compileInto(taaProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "taa vs");
+    compileInto(taaProg, gl.FRAGMENT_SHADER, TAA_FS, "taa fs");
+    link(taaProg, "taa");
+
+    taaFinishProg = gl.createProgram()!;
+    compileInto(taaFinishProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "taa finish vs");
+    compileInto(taaFinishProg, gl.FRAGMENT_SHADER, TAA_FINISH_FS, "taa finish fs");
+    link(taaFinishProg, "taa finish");
 
     aoGiProg = gl.createProgram()!;
     compileInto(aoGiProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "aogi vs");
@@ -456,6 +469,15 @@ export function makePortRenderer(
   let volBlurTex: GLTexture | null = null;
   const volHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
   const volHistTex: [GLTexture | null, GLTexture | null] = [null, null];
+  // Temporal AA (shaders/taa.ts): the resolved frames, double-buffered.
+  const taaHistFbo: [GLFramebuffer | null, GLFramebuffer | null] = [null, null];
+  const taaHistTex: [GLTexture | null, GLTexture | null] = [null, null];
+  let taaHistIdx = 0;
+  let hasTaaHist = false;
+  /** Frames since TAA turned on: picks the jitter in the sequence. */
+  let taaPhase = 0;
+  /** This frame's scene offset, in NDC; set by the last present (0 when TAA is off). */
+  const taaJit: [number, number] = [0, 0];
 
   // Real draw-call counter and async hardware GPU timer (EXT_disjoint_timer_query_webgl2).
   let frameDrawCalls = 0;
@@ -732,6 +754,8 @@ export function makePortRenderer(
       if (aoGiHistTex[i]) gl.deleteTexture(aoGiHistTex[i]);
       if (volHistFbo[i]) gl.deleteFramebuffer(volHistFbo[i]);
       if (volHistTex[i]) gl.deleteTexture(volHistTex[i]);
+      if (taaHistFbo[i]) gl.deleteFramebuffer(taaHistFbo[i]);
+      if (taaHistTex[i]) gl.deleteTexture(taaHistTex[i]);
     }
     if (volFbo) gl.deleteFramebuffer(volFbo);
     if (volTex) gl.deleteTexture(volTex);
@@ -739,6 +763,7 @@ export function makePortRenderer(
     if (volBlurTex) gl.deleteTexture(volBlurTex);
     hasAoHist = false;
     hasVolHist = false;
+    hasTaaHist = false;
 
     fboW = w; fboH = h;
     blurW = Math.max(1, w >> 1);
@@ -824,6 +849,11 @@ export function makePortRenderer(
       aoGiHistTex[i] = mkHdrTex(w, h, gl.LINEAR);
       gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[i]);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiHistTex[i], 0);
+      // Half-float where it renders, so 10% steps don't stall in 8-bit.
+      taaHistFbo[i] = gl.createFramebuffer();
+      taaHistTex[i] = mkHdrTex(w, h, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, taaHistFbo[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, taaHistTex[i], 0);
     }
 
     volFbo = gl.createFramebuffer();
@@ -891,6 +921,7 @@ export function makePortRenderer(
     gl.uniform1f(u(portProg, "uFocal"), camU.focal);
     gl.uniform1f(u(portProg, "uHw"), camU.hw);
     gl.uniform1f(u(portProg, "uHh"), camU.hh);
+    gl.uniform2f(u(portProg, "uTaaJitter"), taaJit[0], taaJit[1]);
     gl.uniform1f(u(portProg, "uNear"), camU.near);
     gl.uniform1f(u(portProg, "uFar"), camU.far);
     gl.uniform1f(u(portProg, "uFogStart"), fog.start);
@@ -1396,6 +1427,7 @@ export function makePortRenderer(
       gl.uniform1f(u(grassProg, "uFocal"), camU.focal);
       gl.uniform1f(u(grassProg, "uHw"), camU.hw);
       gl.uniform1f(u(grassProg, "uHh"), camU.hh);
+      gl.uniform2f(u(grassProg, "uTaaJitter"), taaJit[0], taaJit[1]);
       gl.uniform1f(u(grassProg, "uNear"), camU.near);
       gl.uniform1f(u(grassProg, "uFar"), camU.far);
       gl.uniform1f(u(grassProg, "uTime"), timeSec);
@@ -1533,6 +1565,7 @@ export function makePortRenderer(
       gl.uniform1f(u(bbProg, "uFocal"), camU.focal);
       gl.uniform1f(u(bbProg, "uHw"), camU.hw);
       gl.uniform1f(u(bbProg, "uHh"), camU.hh);
+      gl.uniform2f(u(bbProg, "uTaaJitter"), taaJit[0], taaJit[1]);
       gl.uniform1f(u(bbProg, "uNear"), camU.near);
       gl.uniform1f(u(bbProg, "uFar"), camU.far);
 
@@ -1593,6 +1626,10 @@ export function makePortRenderer(
       const dofAmt = debugView === 0 && (auditMute & 32) === 0 && dofProg && dofFinalProg && litFbo && dofAFbo && dofBFbo
         ? Math.max(0, Math.min(1, post?.dofAmt ?? 0)) : 0;
       const dofOn = dofAmt > 0.01;
+      const taaOn = !!post?.taa && debugView === 0 && !!taaProg && !!taaFinishProg && !!litFbo
+        && !!taaHistFbo[0] && !!taaHistFbo[1];
+      // Both finish the frame after the composite, so it leaves vignette and grain to them.
+      const toLit = dofOn || taaOn;
       const useSceneMips = quality >= 1 || debugView === 5 || debugView === 6;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
@@ -1904,8 +1941,8 @@ export function makePortRenderer(
 
       markPass("composite");
       // Composite scene + temporal GTAO/SSGI + SSR + temporal volumetric fog + bloom + vignette + grain -> default framebuffer,
-      // or, with depth of field on, the lit frame without vignette and grain -> litFbo, for the dof passes to finish.
-      gl.bindFramebuffer(gl.FRAMEBUFFER, dofOn ? litFbo : null);
+      // or, with depth of field or TAA on, the lit frame without vignette and grain -> litFbo, for those passes to finish.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, toLit ? litFbo : null);
       gl.viewport(0, 0, size.w, size.h);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -1959,7 +1996,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uHh"), camU.hh);
       gl.uniform1f(u(compProg, "uFar"), camU.far);
       gl.uniform1f(u(compProg, "uNear"), camU.near);
-      gl.uniform1f(u(compProg, "uSkipFinish"), dofOn ? 1 : 0);
+      gl.uniform1f(u(compProg, "uSkipFinish"), toLit ? 1 : 0);
       gl.uniform1f(u(compProg, "uVolEnc"), faintEnc());
       gl.uniform1f(u(compProg, "uGiGain"), post?.gi ?? 1);
       gl.uniform1f(u(compProg, "uGiEnc"), faintEnc());
@@ -1980,7 +2017,57 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uBloomWideK"), bloomWide);
       drawTriArrays(0, 3);
 
-      if (dofOn && dofProg && dofFinalProg && litTex && dofATex && dofBTex) {
+      // The sharp frame the dof passes start from: the lit frame, or TAA's resolve of it.
+      let sharpTex = litTex;
+      if (taaOn && taaProg && litTex) {
+        markPass("taa");
+        const wr = taaHistIdx ^ 1;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, taaHistFbo[wr]);
+        gl.viewport(0, 0, size.w, size.h);
+        gl.useProgram(taaProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, litTex);
+        gl.uniform1i(u(taaProg, "uCur"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, taaHistTex[taaHistIdx]);
+        gl.uniform1i(u(taaProg, "uHist"), 1);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, motionTex);
+        gl.uniform1i(u(taaProg, "uMotion"), 2);
+        gl.activeTexture(gl.TEXTURE0 + 3);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(taaProg, "uDepthMap"), 3);
+        gl.uniform1f(u(taaProg, "uHasHist"), hasTaaHist ? 1 : 0);
+        drawTriArrays(0, 3);
+        taaHistIdx = wr;
+        hasTaaHist = true;
+        sharpTex = taaHistTex[wr];
+        if (!dofOn && taaFinishProg) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, size.w, size.h);
+          gl.useProgram(taaFinishProg);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, sharpTex);
+          gl.uniform1i(u(taaFinishProg, "uTex"), 0);
+          gl.uniform1f(u(taaFinishProg, "uPostVig"), post?.vignette ?? 0);
+          gl.uniform1f(u(taaFinishProg, "uPostGrain"), post?.grain ?? 0);
+          gl.uniform1f(u(taaFinishProg, "uPostSeed"), post?.seed ?? 0);
+          drawTriArrays(0, 3);
+        }
+      } else {
+        hasTaaHist = false;
+      }
+      // Next frame's scene offset (Halton 2,3 over 8 frames), or none.
+      if (taaOn) {
+        const [jx, jy] = taaJitter(taaPhase++);
+        taaJit[0] = (2 * jx) / Math.max(1, size.w);
+        taaJit[1] = (2 * jy) / Math.max(1, size.h);
+      } else {
+        taaPhase = 0;
+        taaJit[0] = taaJit[1] = 0;
+      }
+
+      if (dofOn && dofProg && dofFinalProg && sharpTex && dofATex && dofBTex) {
         markPass("dof");
         const dofDist = post?.dofDist ?? 0;
         // Blur reach, in half-res texels: about the same on screen at any resolution.
@@ -2004,7 +2091,7 @@ export function makePortRenderer(
         gl.uniform1f(u(dofProg, "uFar"), camU.far);
         gl.uniform1f(u(dofProg, "uDofDist"), dofDist);
         gl.uniform1f(u(dofProg, "uDofAmt"), dofAmt);
-        dofPass(dofAFbo, litTex, true, reach, 0);
+        dofPass(dofAFbo, sharpTex, true, reach, 0);
         dofPass(dofBFbo, dofATex, false, 0, reach);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -2013,7 +2100,7 @@ export function makePortRenderer(
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(dofFinalProg);
         gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, litTex);
+        gl.bindTexture(gl.TEXTURE_2D, sharpTex);
         gl.uniform1i(u(dofFinalProg, "uSharp"), 0);
         gl.activeTexture(gl.TEXTURE0 + 2);
         gl.bindTexture(gl.TEXTURE_2D, dofBTex);

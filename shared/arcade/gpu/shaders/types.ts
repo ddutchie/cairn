@@ -48,6 +48,8 @@ export interface PortPostUniforms {
   dofDist?: number;
   /** Depth of field: how far in it is, 0 (off) to 1; only what lies beyond `dofDist` softens. */
   dofAmt?: number;
+  /** Temporal anti-aliasing (shaders/taa.ts): jittered frames blended over time. */
+  taa?: boolean;
 }
 
 /** Optional 3D volumetric spotlight cone (e.g. Tideglass rotating lighthouse beam). */

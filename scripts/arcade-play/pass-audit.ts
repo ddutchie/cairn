@@ -2,7 +2,7 @@
  * Pass audit for the GPU post pipeline: what each pass costs and what it adds.
  *
  * Cost: with the audit on, the renderer times each pass with its own GPU timer
- * query (scene, bloom, ao-gi, fog, composite, dof) and the readout refreshes
+ * query (scene, bloom, ao-gi, fog, composite, taa, dof) and the readout refreshes
  * live. Contribution: "Measure" pauses the game, then for each pass switches
  * only that pass off (the composite's mute bits), lets the temporal buffers
  * settle and compares the frame against the full one. The figure is the mean
@@ -24,7 +24,7 @@ const PASSES: { label: string; bit: number }[] = [
   { label: "Fog", bit: 16 },
   { label: "DOF", bit: 32 },
 ];
-const TIME_ORDER = ["scene", "bloom", "ao-gi", "fog", "composite", "dof"];
+const TIME_ORDER = ["scene", "bloom", "ao-gi", "fog", "composite", "taa", "dof"];
 const SETTLE_FRAMES = 24;
 
 export interface ContributionRow {
@@ -64,6 +64,7 @@ const TIME_LABEL: Record<string, string> = {
   "ao-gi": "AO + GI",
   fog: "Fog",
   composite: "Composite",
+  taa: "TAA",
   dof: "DOF",
 };
 

@@ -28,6 +28,8 @@ uniform float uHw;
 uniform float uHh;
 uniform float uNear;
 uniform float uFar;
+// Temporal AA sub-pixel offset in NDC (0 when off).
+uniform vec2 uTaaJitter;
 out vec3 vWorldPos;
 flat out vec3 vNrm;
 flat out vec3 vBase;
@@ -52,6 +54,7 @@ void main() {
   // shadow-caster triangles crossing z <= 0 behind the camera clip cleanly (no NaN).
   float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
   gl_Position = vec4(cx, cy, cz, z);
+  gl_Position.xy += uTaaJitter * z;
   writeMotion(aPos, aVel, uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
 }
 `;

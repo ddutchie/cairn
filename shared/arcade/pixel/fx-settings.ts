@@ -28,6 +28,8 @@ export interface ArcadeFx {
   debug3d: Debug3dView;
   /** Experimental early reflections from the G-buffer. */
   acoustics: boolean;
+  /** Temporal anti-aliasing: smooth edges from jittered frames, at about one extra pass's cost. */
+  taa: boolean;
   /** Effects volume (hits, steps, cues). */
   sfxVolume: VolumeLevel;
   /** Background volume (fire, wind, water, night and cave beds). */
@@ -60,7 +62,7 @@ export interface Debug3dGroup {
  */
 export const DEBUG3D_GROUPS: readonly Debug3dGroup[] = [
   { title: "Output", views: [["off", "Final"]] },
-  { title: "Surfaces", views: [["albedo", "Albedo"], ["normal", "Normals"], ["bent", "Bent normals"], ["depth", "Depth"], ["motion", "Motion"], ["scene", "Lit scene"]] },
+  { title: "Surfaces", views: [["albedo", "Albedo"], ["normal", "Normals"], ["bent", "Bent normals"], ["depth", "Depth"], ["motion", "Motion vectors"], ["scene", "Lit scene"]] },
   { title: "Lighting", views: [["shadow", "Shadows"], ["ao", "GTAO"], ["gi", "SSGI"], ["ssr", "SSR"]] },
   { title: "Effects", views: [["bloom", "Bloom"], ["rays", "God rays"]] },
   { title: "Overlays", views: [["wakes", "Wakes"], ["acoustics", "Acoustics"]] },
@@ -74,7 +76,7 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, sfxVolume: 1, ambienceVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, taa: false, sfxVolume: 1, ambienceVolume: 1 };
 /** Desktop (app and harness): supersampled edges by default, so captures come out clean; phones keep them off for speed. */
 export const DESKTOP_ARCADE_FX: ArcadeFx = { ...DEFAULT_ARCADE_FX, crisp: 4 };
 
@@ -122,6 +124,7 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     perfOverlay: typeof o.perfOverlay === "boolean" ? o.perfOverlay : o.showFps === true || o.profHud === true,
     perfOpen: typeof o.perfOpen === "boolean" ? o.perfOpen : o.profHud === true,
     acoustics: o.acoustics === true,
+    taa: typeof o.taa === "boolean" ? o.taa : defaults.taa,
     sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : defaults.sfxVolume,
     ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : defaults.ambienceVolume,
     debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : defaults.debug3d,

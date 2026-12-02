@@ -18,6 +18,8 @@ uniform float uHw;
 uniform float uHh;
 uniform float uNear;
 uniform float uFar;
+// Temporal AA sub-pixel offset in NDC (0 when off).
+uniform vec2 uTaaJitter;
 out vec2 vUv;
 out vec4 vCol;
 out float vGlow;
@@ -31,6 +33,7 @@ void main() {
   float cy = dot(d, uUp) * uFocal / uHh;
   float t = (1.0 / z - 1.0 / uFar) / (1.0 / uNear - 1.0 / uFar);
   gl_Position = vec4(cx, cy, (1.0 - 2.0 * t) * z, z);
+  gl_Position.xy += uTaaJitter * z;
 }
 `;
 
