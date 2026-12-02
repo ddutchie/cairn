@@ -56,6 +56,48 @@ describe("class skills", () => {
     expect(sim.storyCard?.skill?.name).toBe("THROWING AXE");
   });
 
+  it("mark a skill new with a dot on HERO until the sheet shows it, tagged NEW", () => {
+    const sim = runOn("melee", 1);
+    expect(sim.newSkill).toBe(false);
+    Object.assign(sim, { day: 4 });
+    expect(sim.newSkill).toBe(true);
+    sim.sheetTab = "camp";
+    sim.setKey("KeyC", true);
+    expect(sim.showSheet).toBe(true);
+    // The sheet opens on the hero, the new skill (II) tagged.
+    expect(sim.sheetTab).toBe("hero");
+    expect(sim.sheetFresh).toBe(2);
+    expect(sim.newSkill).toBe(false);
+    sim.setKey("KeyC", false);
+    sim.setKey("KeyC", true);
+    sim.setKey("KeyC", false);
+    sim.setKey("KeyC", true);
+    expect(sim.sheetFresh).toBe(0);
+    // A resumed run has already seen its skills on the act card.
+    const resumed = runOn("range", 1);
+    Object.assign(resumed, { day: 7, nightsSurvived: 6 });
+    resumed.suspend();
+    let save: unknown;
+    resumed.persist(s => { save = JSON.parse(JSON.stringify(s)); return true; });
+    const next = new LittleFireSim({ ...SIZE, save });
+    next.continueRun();
+    expect(next.newSkill).toBe(false);
+  });
+
+  it("moves through the sheet's HERO, GEAR and CAMP tabs with Tab", () => {
+    const sim = runOn("magic", 1);
+    sim.setKey("KeyC", true);
+    sim.setKey("KeyC", false);
+    const seen: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      seen.push(sim.sheetTab);
+      sim.setKey("Tab", true);
+      sim.setKey("Tab", false);
+    }
+    expect(seen).toEqual(["hero", "equipment", "camp"]);
+    expect(sim.sheetTab).toBe("hero");
+  });
+
   describe("Ranger", () => {
     it("sets a foe burning with a fire arrow", () => {
       const sim = runOn("range", 1);

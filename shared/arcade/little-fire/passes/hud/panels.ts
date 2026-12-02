@@ -5,9 +5,12 @@ import { ADVANCE, textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
 import { INK, PixelPainter } from "../../../pixel/painter";
+import { actForDay, ACTS } from "../../acts";
 import { ARMOR, WEAPONS } from "../../equipment";
 import { HERO_SPECS } from "../../models";
+import { OATH_BY_ID } from "../../oaths";
 import { type LittleFireSim, WORLD_R } from "../../sim";
+import { CLASS_SKILLS, skillTier } from "../../skills";
 import type { FrameCtx } from "../frame";
 
 export type PanelsFrame = Pick<FrameCtx,
@@ -156,35 +159,104 @@ export function drawMap(f: PanelsFrame): void {
 /** Character sheet modal (`C` or `HERO` button): live hero stats, NPC craft stack bars, and rim boons. */
 export function drawCharacterSheet(f: PanelsFrame): void {
   const s = f.sim;
-  const frameRect = hudFrame(s.hud, f.W, f.H);
   const spec = HERO_SPECS[s.heroClass];
   const layout = s.sheetLayout();
-  const { x: mx, y: my, w: mw, h: mh } = layout.panel;
 
   f.rect(0, 0, f.W, f.H, INK, 0.72);
   f.bevelPanel(layout.panel, { bg: "#11192c", border: spec.accent, accentBar: spec.accent });
   f.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: spec.accent });
-  f.pill(layout.equipment, "EQUIPMENT", { active: s.sheetTab === "equipment", border: spec.accent });
+  f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: spec.accent });
+  f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: spec.accent });
   f.pill(layout.close, "CLOSE", { border: "#657495" });
-  if (s.sheetTab === "equipment") {
-    drawEquipment(f, layout);
-    return;
+  if (s.sheetTab === "equipment") drawEquipment(f, layout);
+  else if (s.sheetTab === "camp") drawCampSheet(f, layout);
+  else drawHeroSheet(f, layout);
+}
+
+/** The HERO tab: who the hero is, where the run stands, the class skills (and those to come), and Valhalla's oaths. */
+function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
+  const s = f.sim;
+  const spec = HERO_SPECS[s.heroClass];
+  const { x: mx, y: my, w: mw, h: mh } = layout.panel;
+  const cx = mx + mw / 2;
+  const fit = (text: string, pad = 12) => PixelPainter.clip(text, Math.floor((mw - pad) / ADVANCE));
+
+  const y0 = my + 30;
+  f.textC(`${spec.name} · LEVEL ${s.heroLevel}`, cx, y0, spec.accent);
+  const act = actForDay(s.day);
+  f.textC(fit(act ? `ACT ${act.numeral} · ${act.name} · DAY ${s.day}` : `VALHALLA · DAY ${s.day}`), cx, y0 + 9, act ? act.accent : "#ff7a95");
+
+  // Health as a bar, the pack and the hits beneath.
+  const hpY = y0 + 20;
+  const hpFrac = clamp(s.hero.hp / Math.max(1, s.hero.maxHp), 0, 1);
+  const hpText = `${Math.ceil(s.hero.hp)}/${s.hero.maxHp}`;
+  const barX = mx + 22, barW = mw - 30 - textWidth(hpText) - 6;
+  f.text("HP", mx + 8, hpY, "#c7e4ff");
+  f.rect(barX, hpY, barW, 6, INK);
+  f.rect(barX + 1, hpY + 1, Math.round((barW - 2) * hpFrac), 4, hpFrac > 0.5 ? "#8dff9a" : hpFrac > 0.25 ? "#ffb347" : "#ff4d6d");
+  f.text(hpText, mx + mw - 8 - textWidth(hpText), hpY, "#c7e4ff");
+  f.textC(fit(`ATK ${s.heroAttackDamage} · CHOP ${s.heroChopDamage} · SPD ${Math.round(s.heroSpeedMult * 100)}% · PACK ${s.hero.wood}/${s.hero.maxWood}`), cx, hpY + 10, "#fff2a0");
+  f.line(mx + 6, hpY + 20, mx + mw - 6, hpY + 20, "#273356");
+
+  // Class skills: one slot per act, I to III. Those still to come are dimmed, with the act that brings them.
+  f.text("CLASS SKILLS", mx + 8, hpY + 24, "#8b98bc");
+  const have = skillTier(s.day);
+  let y = hpY + 34;
+  CLASS_SKILLS[s.heroClass].forEach((skill, i) => {
+    const owned = i < have;
+    const fresh = s.sheetFresh === i + 1;
+    const slot = { x: mx + 8, y, w: mw - 16, h: 24 };
+    f.bevelPanel(slot, { bg: owned ? "#182136" : "#0f1524", border: fresh ? "#fff2a0" : owned ? spec.accent : "#2a3346", shadow: false });
+    f.rect(slot.x + 3, slot.y + 3, 13, 18, owned ? spec.accent : "#2a3346", owned ? 0.9 : 1);
+    f.textC(ACTS[i].numeral, slot.x + 9.5, slot.y + 9, owned ? INK : "#5d6886", 1, null);
+    f.text(skill.name, slot.x + 21, slot.y + 4, owned ? "#ecf2ff" : "#5d6886");
+    const line = owned ? skill.line : `COMES WITH ACT ${ACTS[i].numeral}`;
+    f.text(PixelPainter.clip(line, Math.floor((slot.w - 25) / ADVANCE)), slot.x + 21, slot.y + 13, owned ? "#c7d4e6" : "#4a5470", 1, null);
+    if (fresh && ((s.t >> 4) & 1) === 0) {
+      const tw = textWidth("NEW") + 6;
+      f.rect(slot.x + slot.w - tw - 3, slot.y + 3, tw, 9, "#fff2a0");
+      f.text("NEW", slot.x + slot.w - tw, slot.y + 5, INK, 1, null);
+    }
+    y += 27;
+  });
+
+  // Valhalla's sworn oaths, and what they add to the score.
+  if (s.oaths.length && y + 20 <= my + mh - 8) {
+    f.line(mx + 6, y + 1, mx + mw - 6, y + 1, "#4a2430");
+    f.text("OATHS SWORN", mx + 8, y + 5, "#ff7a95");
+    const mult = `SCORE X${s.scoreMult.toFixed(2)}`;
+    f.text(mult, mx + mw - 8 - textWidth(mult), y + 5, "#8dff9a");
+    // Whole oath names to a row, never one split across two.
+    const perLine = Math.floor((mw - 16) / ADVANCE);
+    const rows: string[] = [];
+    for (const name of s.oaths.map(id => OATH_BY_ID[id].name)) {
+      const last = rows.length ? rows[rows.length - 1] : "";
+      if (last && last.length + 3 + name.length <= perLine) rows[rows.length - 1] = `${last} · ${name}`;
+      else rows.push(name);
+    }
+    let ly = y + 15;
+    for (const row of rows) {
+      if (ly > my + mh - 10) break;
+      f.text(row, mx + 8, ly, "#ffb0c0");
+      ly += 9;
+    }
+    y = ly;
   }
+  if (s.hearthWard > 0 && y + 6 <= my + mh - 15) {
+    f.textC(fit(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DAMAGE`), cx, my + mh - 15, "#ffd58c");
+  }
+}
 
-  f.textC(`${spec.name} · LEVEL ${s.heroLevel}`, frameRect.content.cx, my + 33, spec.accent);
-  f.textC(`DAY ${s.day} · HP ${Math.ceil(s.hero.hp)}/${s.hero.maxHp} · PACK ${s.hero.wood}/${s.hero.maxWood}`, frameRect.content.cx, my + 43, "#c7e4ff");
+/** The CAMP tab: the fire, the camps' crafts and stacks, rim boons and the day's rim news. */
+function drawCampSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
+  const s = f.sim;
+  const { x: mx, y: my, w: mw, h: mh } = layout.panel;
+  const cx = mx + mw / 2;
+  const fit = (text: string) => PixelPainter.clip(text, Math.floor((mw - 12) / ADVANCE));
 
-  const atkDmg = s.heroAttackDamage;
-  const chopDmg = s.heroChopDamage;
-  const spdPct = Math.round(s.heroSpeedMult * 100);
-  f.textC(`ATK ${atkDmg} · CHOP ${chopDmg} · SPD ${spdPct}% · MAXFIRE ${s.fire.maxFuel}`, frameRect.content.cx, my + 53, "#fff2a0");
-  // The class skills the acts have brought so far (`skills.ts`).
-  const skills = s.skills.map(k => k.name).join(" · ");
-  f.textC(PixelPainter.clip(skills, Math.floor((mw - 12) / ADVANCE)), frameRect.content.cx, my + 63, "#8ff0d8");
-  f.line(mx + 6, my + 72, mx + mw - 6, my + 72, "#273356");
-
-  f.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 77, "#8b98bc");
-  let y = my + 88;
+  f.textC(`FIRE ${Math.ceil(s.fire.fuel)}/${s.fire.maxFuel} · TORCHES ${s.torches.length}`, cx, my + 30, "#ffb347");
+  f.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 41, "#8b98bc");
+  let y = my + 52;
   const barW = Math.min(62, Math.max(34, mw - 126));
   const barX = mx + mw - barW - 32;
   for (const n of s.npcs) {
@@ -204,17 +276,14 @@ export function drawCharacterSheet(f: PanelsFrame): void {
 
   f.line(mx + 6, y + 2, mx + mw - 6, y + 2, "#273356");
   f.text("RIM BOONS", mx + 8, y + 7, "#8b98bc");
-  f.textC(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`, frameRect.content.cx, y + 17, "#a8f4e8");
+  f.textC(fit(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`), cx, y + 17, "#a8f4e8");
   const evLine = s.edgeEvent
     ? `ACTIVE EVENT: ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`
     : `DAYTIME RIM EVENTS CLAIMED: ${s.edgeEventsClaimed}`;
-  f.textC(PixelPainter.clip(evLine, Math.floor((mw - 12) / 4)), frameRect.content.cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
-  if (s.hearthWard > 0) {
-    f.textC(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DAMAGE`, frameRect.content.cx, my + mh - 15, "#ffd58c");
-  }
+  f.textC(fit(evLine), cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
   if (s.rimNomad && my + mh - (y + 39) >= 16) {
     const pedLine = `PEDDLER (${s.rimNomad.dirLabel}): ${s.rimNomad.tradedToday ? "TRADED TODAY" : `${s.rimNomad.offerLabel} ${s.rimNomad.offerCost}W`}`;
-    f.textC(PixelPainter.clip(pedLine, Math.floor((mw - 12) / 4)), frameRect.content.cx, y + 37, s.rimNomad.accent);
+    f.textC(fit(pedLine), cx, y + 37, s.rimNomad.accent);
   }
 }
 

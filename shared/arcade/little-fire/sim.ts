@@ -31,7 +31,7 @@ import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { GLASS_HERO_DAMAGE, inValhalla, OATH_BY_ID, oathMultiplier, oathOffer, type OathId } from "./oaths";
-import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, type Skill, type SkillId } from "./skills";
+import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
 import { FOES, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
@@ -462,6 +462,10 @@ export interface RendererPort {
 /** The overlay map (`passes/hud/map-overlay.ts`) is in development and hidden: while false, Tab and the MAP button open the full map as before. */
 export const MAP_OVERLAY_ENABLED = false;
 
+/** The hero sheet's tabs, in the order Tab moves through them. */
+export const SHEET_TABS = ["hero", "equipment", "camp"] as const;
+export type SheetTab = (typeof SHEET_TABS)[number];
+
 export class LittleFireSim implements RendererPort {
   W: number;
   H: number;
@@ -573,7 +577,11 @@ export class LittleFireSim implements RendererPort {
   /** The see-through map over the world while play goes on (Tab, or the MAP button's first press). */
   mapOverlay = false;
   showSheet = false;
-  sheetTab: "hero" | "equipment" = "hero";
+  sheetTab: SheetTab = "hero";
+  /** How many class skills the hero sheet has shown since they came; fewer than the act's marks the newest NEW. */
+  skillsSeen = 1;
+  /** The skill slot (1–3) tagged NEW while the sheet is open, or 0. */
+  sheetFresh = 0;
   selectedItem: EquipmentId = "standard";
   weapon: WeaponId = "standard";
   /** Arrows loosed this run, for the rope arrow (every `ROPE_EVERY`th). */
@@ -1061,8 +1069,9 @@ export class LittleFireSim implements RendererPort {
     }));
     return {
       panel, items,
-      hero: { x: x + 8, y: y + 8, w: 48, h: 17 },
-      equipment: { x: x + 60, y: y + 8, w: 60, h: 17 },
+      hero: { x: x + 8, y: y + 8, w: 44, h: 17 },
+      equipment: { x: x + 55, y: y + 8, w: 40, h: 17 },
+      camp: { x: x + 98, y: y + 8, w: 40, h: 17 },
       close: { x: x + w - 43, y: y + 8, w: 35, h: 17 },
       equip: { x: x + 8, y: y + h - 31, w: w - 16, h: 20 },
     };
@@ -1085,6 +1094,12 @@ export class LittleFireSim implements RendererPort {
   private toggleSheet(): void {
     this.showSheet = !this.showSheet;
     if (this.showSheet) {
+      // A skill come with the act opens the sheet on it, tagged NEW for this look.
+      this.sheetFresh = this.newSkill ? skillTier(this.day) : 0;
+      if (this.sheetFresh) {
+        this.sheetTab = "hero";
+        this.skillsSeen = this.sheetFresh;
+      }
       this.showMap = false;
       this.keys.clear();
       this.moveTarget = null;
@@ -1101,11 +1116,18 @@ export class LittleFireSim implements RendererPort {
       this.sheetTab = "hero";
     } else if (inRect(layout.equipment, x, y)) {
       this.sheetTab = "equipment";
+    } else if (inRect(layout.camp, x, y)) {
+      this.sheetTab = "camp";
     } else if (this.sheetTab === "equipment") {
       const item = layout.items.find(rect => inRect(rect, x, y));
       if (item) this.selectedItem = item.id;
       else if (inRect(layout.equip, x, y)) this.equipItem(this.selectedItem);
     }
+  }
+
+  /** A class skill has come with the act that the hero sheet has not shown yet: HERO wears a dot, the skill a NEW tag. */
+  get newSkill(): boolean {
+    return this.state === "play" && skillTier(this.day) > this.skillsSeen;
   }
 
   /** The hero's class skills today (`skills.ts`): one per act begun. */
@@ -1223,6 +1245,7 @@ export class LittleFireSim implements RendererPort {
     this.showMap = false;
     this.showSheet = false;
     this.sheetTab = "hero";
+    this.skillsSeen = 1;
     this.selectedItem = "standard";
     this.weapon = "standard";
     this.armor = "clothes";
@@ -2351,7 +2374,7 @@ export class LittleFireSim implements RendererPort {
     }
 
     if (isDown && this.showSheet && code === "Tab") {
-      this.sheetTab = this.sheetTab === "hero" ? "equipment" : "hero";
+      this.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(this.sheetTab) + 1) % SHEET_TABS.length];
       return true;
     }
     if (isDown && code === "Tab" && MAP_OVERLAY_ENABLED) {
@@ -2766,6 +2789,8 @@ export class LittleFireSim implements RendererPort {
       edgeEvent: save.edgeEvent, rimNomad: save.rimNomad,
     });
     Object.assign(this.hero, save.hero);
+    // A resumed run has seen its skills: the act card brought them.
+    this.skillsSeen = skillTier(save.day);
     this.rand.state = save.rand;
     this.caveMode.caveRun = save.caveRun;
     this.caveMode.caveAttempted = save.caveAttempted;

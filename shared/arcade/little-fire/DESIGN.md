@@ -114,7 +114,7 @@ A storm is a new weather kind beyond `squall`: rain and **gusts** that strike th
 
 ### Class skills (one per act, Acts I–III)
 
-From the original's special arrows, throwing axe and shields, made passive: no new buttons, each skill changes the attack the hero already has. Act I's comes with the run; each later act's arrives at its first dawn. The act card names it (`NEW SKILL · …`) and the hero sheet lists the skills so far. Built in `skills.ts` (the table and tuning); the skills follow from the day, like the act, so saves need nothing new.
+From the original's special arrows, throwing axe and shields, made passive: no new buttons, each skill changes the attack the hero already has. Act I's comes with the run; each later act's arrives at its first dawn. The act card names it (`NEW SKILL · …`). The hero sheet's HERO tab has a slot per skill (I–III) with its line; those still to come are dimmed with the act that brings them. A skill the sheet has not shown yet puts a dot on the HERO button (`newSkill`, against `skillsSeen`); opening the sheet then goes to HERO with that slot tagged NEW (`sheetFresh`). A resumed run counts its skills as seen. The sheet's other tabs are GEAR (equipment) and CAMP (crafts, boons, rim news). Built in `skills.ts` (the table and tuning); the skills follow from the day, like the act, so saves need nothing new.
 
 - **Ranger:**
   - Fire arrows: a hit sets the foe burning, a bite of 14% of the arrow every 25 ticks for 150 ticks.
