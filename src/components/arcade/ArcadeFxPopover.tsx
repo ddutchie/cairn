@@ -8,7 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -19,7 +19,7 @@ const FX_KEY = "arcadeFx";
 
 /** Load the saved effects into the shared setting (call once before a game starts). */
 export function loadArcadeFx(): ArcadeFx {
-  return setArcadeFx(parseArcadeFx(storage.get<unknown>(FX_KEY)));
+  return setArcadeFx(parseArcadeFx(storage.get<unknown>(FX_KEY), DESKTOP_ARCADE_FX));
 }
 
 const VIGNETTE: { value: VignetteLevel; label: string }[] = [

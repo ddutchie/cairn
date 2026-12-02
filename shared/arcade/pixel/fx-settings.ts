@@ -45,6 +45,8 @@ export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
 export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, sfxVolume: 1, ambienceVolume: 1 };
+/** Desktop (app and harness): supersampled edges by default, so captures come out clean; phones keep them off for speed. */
+export const DESKTOP_ARCADE_FX: ArcadeFx = { ...DEFAULT_ARCADE_FX, crisp: 4 };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -66,8 +68,8 @@ export function setArcadeFx(fx: Partial<ArcadeFx>): ArcadeFx {
   return current;
 }
 
-/** Parse a saved value (JSON from either host), falling back field by field to the defaults. */
-export function parseArcadeFx(raw: unknown): ArcadeFx {
+/** Parse a saved value (JSON from either host), falling back field by field to the host's defaults. */
+export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_FX): ArcadeFx {
   let v: unknown = raw;
   if (typeof raw === "string") {
     try {
@@ -79,19 +81,20 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const vig = o.vignette;
   return {
-    vignette: vig === "off" || vig === "soft" || vig === "strong" ? vig : DEFAULT_ARCADE_FX.vignette,
-    bloom: typeof o.bloom === "boolean" ? o.bloom : DEFAULT_ARCADE_FX.bloom,
-    grain: typeof o.grain === "boolean" ? o.grain : DEFAULT_ARCADE_FX.grain,
-    weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
-    crisp: o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : DEFAULT_ARCADE_FX.crisp,
-    quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : DEFAULT_ARCADE_FX.quality,
+    vignette: vig === "off" || vig === "soft" || vig === "strong" ? vig : defaults.vignette,
+    bloom: typeof o.bloom === "boolean" ? o.bloom : defaults.bloom,
+    grain: typeof o.grain === "boolean" ? o.grain : defaults.grain,
+    weather: typeof o.weather === "boolean" ? o.weather : defaults.weather,
+    // A saved Off (0, or the old `false`) stays off even where the default is on.
+    crisp: o.crisp === 0 || o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : o.crisp === false ? 0 : defaults.crisp,
+    quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : defaults.quality,
     // `showFps` and `profHud` were the two switches this replaced.
     perfOverlay: typeof o.perfOverlay === "boolean" ? o.perfOverlay : o.showFps === true || o.profHud === true,
     perfOpen: typeof o.perfOpen === "boolean" ? o.perfOpen : o.profHud === true,
     acoustics: o.acoustics === true,
-    sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : DEFAULT_ARCADE_FX.sfxVolume,
-    ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : DEFAULT_ARCADE_FX.ambienceVolume,
-    debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : DEFAULT_ARCADE_FX.debug3d,
+    sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : defaults.sfxVolume,
+    ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : defaults.ambienceVolume,
+    debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : defaults.debug3d,
   };
 }
 

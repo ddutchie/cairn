@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_ARCADE_FX, arcadeFx, parseArcadeFx, setArcadeFx, vignetteFor } from "./fx-settings";
+import { DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, arcadeFx, parseArcadeFx, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
 describe("arcade visual effect settings", () => {
   it("parses saved JSON or objects, falling back per field", () => {
     expect(parseArcadeFx(null)).toEqual(DEFAULT_ARCADE_FX);
+    // Desktop defaults to crisp 4×, but a saved Off stays off on either host.
+    expect(parseArcadeFx(null, DESKTOP_ARCADE_FX).crisp).toBe(4);
+    expect(parseArcadeFx({ crisp: 0 }, DESKTOP_ARCADE_FX).crisp).toBe(0);
+    expect(parseArcadeFx({ crisp: false }, DESKTOP_ARCADE_FX).crisp).toBe(0);
+    expect(parseArcadeFx({ crisp: true }).crisp).toBe(2);
+    expect(parseArcadeFx({}).crisp).toBe(0);
     expect(parseArcadeFx("not json")).toEqual(DEFAULT_ARCADE_FX);
     expect(parseArcadeFx('{"vignette":"off","bloom":false}')).toEqual({ ...DEFAULT_ARCADE_FX, vignette: "off", bloom: false });
     expect(parseArcadeFx({ vignette: "huge", grain: "yes", weather: false })).toEqual({ ...DEFAULT_ARCADE_FX, weather: false });

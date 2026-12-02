@@ -11,7 +11,7 @@ import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 import { playEvents } from "@app/components/arcade/sound";
-import { DEBUG3D_VIEWS, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
+import { DEBUG3D_VIEWS, DESKTOP_ARCADE_FX, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
 import { findGame } from "./games";
 import { mountPassAudit } from "./pass-audit";
@@ -44,6 +44,9 @@ canvas.style.height = H * K + "px";
 const game = findGame(name);
 // Permanent URL hook for the GPU pass-isolation debug views (see
 // ArcadeFxPopover "3D debug pass"): ?g=little-fire&debug3d=depth
+// Desktop defaults (crisp 4×) for clean captures; ?crisp=0|2|4 overrides.
+const crispQ = q.has("crisp") ? Number(q.get("crisp")) : DESKTOP_ARCADE_FX.crisp;
+setArcadeFx({ crisp: crispQ === 0 || crispQ === 2 || crispQ === 4 ? crispQ : DESKTOP_ARCADE_FX.crisp });
 const dbg = q.get("debug3d");
 if (dbg && (DEBUG3D_VIEWS as readonly string[]).includes(dbg)) setArcadeFx({ debug3d: dbg as Debug3dView });
 if (q.get("hud") === "1") setArcadeFx({ perfOverlay: true, perfOpen: true });
