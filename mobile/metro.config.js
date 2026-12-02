@@ -21,6 +21,21 @@ const repoRoot = path.resolve(projectRoot, "..");
 // linking here guarantees it's present.
 require("./scripts/link-shared");
 
+// Rebuild the arcade WebView bundle (src/webview-assets/gpu-arcade-assets.ts)
+// from shared/arcade for the same reason: the `preios` / `prestart` npm hooks
+// only run for `npm run ios` / `npm start`, so `npx expo run:ios`, Xcode and EAS
+// builds shipped whatever copy was checked in, and the game on the phone went
+// stale. It runs in its own process so a failure warns instead of ending Metro,
+// and `--if-available` keeps the checked-in copy where esbuild isn't installed.
+// (Under `expo start`, edits to shared/arcade still need a Metro restart.)
+try {
+  require("child_process").execFileSync(process.execPath, [path.join(__dirname, "scripts", "gen-gpu-arcade.js"), "--if-available"], {
+    stdio: "inherit",
+  });
+} catch (e) {
+  console.warn(`[metro] gen-gpu-arcade failed, using the checked-in arcade bundle: ${e.message}`);
+}
+
 const config = getDefaultConfig(projectRoot);
 
 // Watch the repo root so edits to ../shared hot-reload the app.
