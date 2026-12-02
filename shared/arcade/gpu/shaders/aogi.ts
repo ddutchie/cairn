@@ -160,6 +160,7 @@ void main() {
   // own distance band (jittered within it), so near taps still feed the AO and
   // the far ones carry the fire's light across the clearing.
   float R_gi = 72.0;
+  float pxK = fullSz.x / max(2.0 * uHw, 1.0);
   float visSum = 0.0;
   float wSum = 0.0;
   vec3 giAcc = vec3(0.0);
@@ -195,7 +196,9 @@ void main() {
 
     for (int i = 0; i < 4; i++) {
       float ws = mix(GI_BANDS[i], GI_BANDS[i + 1], 0.15 + jr * 0.85);
-      float stepPx = clamp(ws * uFocal / max(z0, 1.0), float(i) + 1.0, 96.0);
+      // uFocal is in base pixels, the taps step in depth texels (Crisp makes
+      // those smaller): scale so a band reaches the same distance at any Crisp.
+      float stepPx = clamp(ws * uFocal / max(z0, 1.0), float(i) + 1.0, 96.0) * pxK;
       // Each tap stands for the stretch of its slice since the last one.
       float tapLod = clamp(log2(stepPx) - 1.0, 0.75, 5.0);
 

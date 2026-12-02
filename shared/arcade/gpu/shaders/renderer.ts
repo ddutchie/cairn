@@ -366,12 +366,15 @@ export function makePortRenderer(
   let enhancedActive = false;
   let fboW = 0, fboH = 0, blurW = 0, blurH = 0;
   /**
-   * The supersample factor the frame is drawn at (Crisp: 1, 2 or 4). AO, GI and
-   * the fog are soft light with no edges of their own, so they render at the
-   * base size (w / detailK; the fog at half that) and are upsampled against the
-   * full-size depth in the composite. Only the scene and composite pay for Crisp.
+   * The supersample factor the frame is drawn at (Crisp: 1, 2 or 4). The fog is
+   * soft light with no edges of its own, so it renders at half the base size
+   * whatever the Crisp. AO and GI render at half the Crisp size (the base size
+   * at 2x): below that the contact shading around grass and trunks blurs, but at
+   * half the final image matches full size for about a fifth less GPU time. The
+   * composite upsamples both against the full-size depth and normals.
    */
   let detailK = 1, aoW = 0, aoH = 0, volW = 0, volH = 0;
+  const aoScale = (): number => (detailK > 1 ? 2 : 1);
   let sceneFbo: GLFramebuffer | null = null;
   let sceneTex: GLTexture | null = null;
   /** 64×64 blue noise (RG used) for the marches' per-pixel offsets; bound on unit 7 for the whole frame. */
@@ -724,7 +727,7 @@ export function makePortRenderer(
 
   const ensureTargets = (w: number, h: number) => {
     if (!wantEnhanced || w <= 0 || h <= 0) return;
-    if (sceneFbo && fboW === w && fboH === h && aoW === Math.max(1, Math.round(w / detailK))) return;
+    if (sceneFbo && fboW === w && fboH === h && aoW === Math.max(1, Math.round(w / aoScale()))) return;
 
     // Clean up previous size-dependent targets.
     if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
@@ -775,10 +778,10 @@ export function makePortRenderer(
     fboW = w; fboH = h;
     blurW = Math.max(1, w >> 1);
     blurH = Math.max(1, h >> 1);
-    aoW = Math.max(1, Math.round(w / detailK));
-    aoH = Math.max(1, Math.round(h / detailK));
-    volW = Math.max(1, aoW >> 1);
-    volH = Math.max(1, aoH >> 1);
+    aoW = Math.max(1, Math.round(w / aoScale()));
+    aoH = Math.max(1, Math.round(h / aoScale()));
+    volW = Math.max(1, Math.round(w / detailK) >> 1);
+    volH = Math.max(1, Math.round(h / detailK) >> 1);
 
     sceneFbo = gl.createFramebuffer();
     // Mipmapped scene texture: base pixel uses texelFetch(LOD 0), SSR uses LOD 0,
