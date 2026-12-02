@@ -78,8 +78,21 @@ const TRAIL_GAP = 18;
 /** The same for foes, whose trails are lighter and shorter. */
 const FOE_TRAIL_GAP = 22;
 
-/** How much a misty day's volumetric fog thins at full daylight (0 = as thick as at night). */
+/**
+ * A misty day's look on the GPU's volumetric fog (High quality). The aim is a
+ * budget: the fog changes the frame about 3× as much as on a clear day, at any
+ * time of day, measured with the harness's pass audit.
+ */
+/** How much the fog thins at full daylight (0 = as thick as at night). */
 const MIST_DAY_THIN = 0.45;
+/** Extra fog density at full mist (on top of 1.35). */
+const MIST_DAY_DENSITY = 0.35;
+/** How far the fog's top lifts above the ground (world units; the per-surface mist lifts 22). */
+const MIST_DAY_LIFT = 10;
+/** The share of the misty-day boost the per-surface mist keeps where the volumetric fog runs. */
+const MIST_DAY_SURFACE = 0.25;
+/** How much the glow round the fire and torches dims at full mist. */
+const MIST_DAY_GLOW = 0.45;
 
 /** Cloud cover by the day's weather: a few fair-weather clouds when clear, overcast in storms. */
 const SKY_COVER: Record<WeatherKind, number> = {
@@ -1148,22 +1161,33 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       grade.sat *= 1 + 0.2 * hk;
     }
     this.post.setGrade(fb, grade);
-    // A misty day thickens the valley mist and lifts it over the hero's head, eased in and out.
+    // A misty day thickens the valley mist and lifts it, eased in and out.
     const fogTarget = s.weather === "mist" && !s.cave && s.state !== "title" ? 1 : 0;
     this.fogK += (fogTarget - this.fogK) * 0.02;
     const k = this.fogK, grey = 150 + 60 * s.daylight;
+    // Where the volumetric fog runs (GPU, High), it carries the misty day: the
+    // per-surface mist only takes a little of the boost, or the two stack.
+    const volFog = fb.gpuOnly && arcadeFx().quality === "high";
+    const ks = volFog ? MIST_DAY_SURFACE * k : k;
+    const mistBase = 0.18 + 0.32 * dark + 0.2 * warm;
+    // The fire and torches scatter less in thick mist, so they read as warm pools, not a white-out.
+    fb.bloomWide *= 1 - 0.3 * k;
     fb.mist = {
       r: hr + (grey - hr) * k * 0.6, g: hg + (grey + 4 - hg) * k * 0.6, b: hb + (grey + 10 - hb) * k * 0.6,
-      amount: Math.min(0.95, 0.18 + 0.32 * dark + 0.2 * warm + 0.45 * k), top: ground + 1 + 22 * k, depth: 14 + 16 * k, near: 195 - 95 * k,
+      amount: Math.min(0.95, mistBase + 0.45 * ks), top: ground + 1 + 22 * ks, depth: 14 + 16 * ks, near: 195 - 95 * ks,
       windX: s.calm ? 0 : s.t * 0.008, windY: s.calm ? 0 : s.t * 0.0035, patch: 0.45, lightGain: 0.85,
+      // The volumetric layer: the full misty-day amount, but its top lifts only to
+      // about knee height, so it lies in the valley rather than over everyone's head.
+      volAmount: Math.min(0.95, mistBase + 0.45 * k),
+      volTop: ground + 1 + MIST_DAY_LIFT * k,
       // GPU volumetrics: a light haze by day so the sun shafts show under the trees,
       // thicker valley mist toward night, and a real glow round the fire and torches.
       haze: 0.3 + 1.2 * s.daylight,
       // A misty day thickens it, but less in full daylight: lit by the sun, the same
       // mist reads far heavier than at night. Overcast light makes softer shafts.
-      density: (1.35 + 0.35 * k) * (1 - MIST_DAY_THIN * k * s.daylight),
+      density: (1.35 + MIST_DAY_DENSITY * k) * (1 - MIST_DAY_THIN * k * s.daylight),
       shafts: 1.5 * (1 - 0.4 * k * s.daylight),
-      glow: 2.2,
+      glow: 2.2 * (1 - MIST_DAY_GLOW * k),
       clearings: this.clearings,
     };
   }

@@ -620,6 +620,11 @@ export class Framebuffer3D {
     windX?: number; windY?: number; patch?: number; lightGain?: number;
     /** GPU volumetrics: daytime haze, fog thickness, sun shafts and the glow round lights (see `PortMistUniforms`). */
     haze?: number; density?: number; shafts?: number; glow?: number;
+    /**
+     * GPU volumetrics: the fog's own amount and top, where a game wants the
+     * volumetric layer to differ from the per-surface mist (default: the same).
+     */
+    volAmount?: number; volTop?: number;
     clearings?: readonly { x: number; y: number; r: number; strength: number }[];
   } | null = null;
   private triMist = 0;

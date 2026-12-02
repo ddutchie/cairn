@@ -407,8 +407,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       ren.setMist?.(
         fb.mist
           ? {
-              amount: fb.mist.amount,
-              top: fb.mist.top,
+              amount: fb.mist.volAmount ?? fb.mist.amount,
+              top: fb.mist.volTop ?? fb.mist.top,
               depth: fb.mist.depth,
               col: [fb.mist.r, fb.mist.g, fb.mist.b],
               haze: fb.mist.haze,
