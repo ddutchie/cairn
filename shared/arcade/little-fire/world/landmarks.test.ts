@@ -29,4 +29,23 @@ describe("the Amber Crags ring", () => {
     }
     expect(quads.size).toBeGreaterThan(2);
   });
+
+  it("keeps every camp's landmark stones off the road into it", () => {
+    for (let i = 0; i < 24; i++) {
+      const projects = DEMO_DATA.projects.map((p) => ({ ...p, id: `${p.id}-${i}` }));
+      const sim = new LittleFireSim({ width: 233, height: 320, projects });
+      for (const n of sim.npcs) {
+        const road = sim.roads.find((r) => Math.hypot(r[2] - n.fireX, r[3] - n.fireY) < 30)!;
+        expect(road).toBeDefined();
+        // The last stretch of road before the fire.
+        const len = Math.hypot(road[2] - road[0], road[3] - road[1]);
+        const u = Math.max(0, 1 - 140 / len);
+        const tail = [road[0] + (road[2] - road[0]) * u, road[1] + (road[3] - road[1]) * u, road[2], road[3]];
+        for (const rk of sim.rocks) {
+          if (rk.kind === "rock" || rk.kind === "flower") continue;
+          expect(segDist(rk.x, rk.y, tail), `${n.zone} ${rk.kind} in world ${i}`).toBeGreaterThan(24);
+        }
+      }
+    }
+  });
 });

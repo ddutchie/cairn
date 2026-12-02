@@ -8,7 +8,7 @@ import { decorRadius, placeDecor, type DecorProp, type DecorSource } from "../de
 import type { FencePost, RockProp, TorchWard, TreeNode, WandererCamp } from "../sim";
 import { WORLD_R } from "../tuning";
 import { placeCamps } from "./camps";
-import { placeLandmarks, turnCragRing } from "./landmarks";
+import { placeLandmarks, turnCampRings } from "./landmarks";
 import { placeBridges, placeRiver } from "./river";
 import { placeFences, placeRoads } from "./roads";
 import { scatterRocks, scatterTrees } from "./scatter";
@@ -45,7 +45,7 @@ export function generateWorld(
   placeLandmarks(terrain, draft, rand);
   scatterTrees(terrain, draft, rand);
   scatterRocks(terrain, draft, biomeOrder, rand);
-  turnCragRing(terrain, draft);
+  turnCampRings(terrain, draft);
   // Set dressing last: it keeps clear of everything above and uses position
   // hashes seeded by this workspace's `seed`, not the world RNG.
   const decor = placeDecor({
