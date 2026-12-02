@@ -21,6 +21,15 @@ export const BAKE_CELL = 10;
  */
 export const WORLD_SCALE = 1000 / 760;
 export const BAKE_R = 1000;
+
+/**
+ * Snow on a road: the clean snow colour churned with the road's dirt, in
+ * streaks (`streak`, 0..1) of darker slush where feet and carts have been.
+ */
+export function dirtySnow(snow: readonly number[], r: number, g: number, b: number, streak: number): [number, number, number] {
+  const k = 0.42 + 0.24 * streak;
+  return [snow[0] * (1 - k) + r * k, snow[1] * (1 - k) + g * k, snow[2] * (1 - k) + b * k];
+}
 export const BAKE_N = (BAKE_R * 2) / BAKE_CELL; // 100
 
 /** Static world view the bake needs. LittleFireSim satisfies this structurally. */
@@ -232,8 +241,14 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
       // Snow/dust cover on high cells, tinted per zone.
       const cover = smooth(15, 23, h + (hash2(mx * 0.5, my * 0.5, 9 + salt) - 0.5) * 7);
       if (grassKind > 0 && slope <= 0.38 && cover < 0.25) grass[i] = grassKind;
-      const pale = PALE[zone] ?? PALE.default;
-      const ck = cover * 0.85;
+      let pale = PALE[zone] ?? PALE.default;
+      let ck = cover * 0.85;
+      if (onRoad && rCamp >= 34) {
+        // Trodden, dirty snow on a road over high ground, so the way stays readable.
+        const [sr, sg, sb] = dirtySnow(pale, lr, lg, lb, hash2(mx * 0.31, my * 0.31, 41 + salt));
+        pale = [sr, sg, sb];
+        ck = cover * 0.8;
+      }
       data[o] = clamp(Math.round(lr * (1 - ck) + pale[0] * ck), 0, 255);
       data[o + 1] = clamp(Math.round(lg * (1 - ck) + pale[1] * ck), 0, 255);
       data[o + 2] = clamp(Math.round(lb * (1 - ck) + pale[2] * ck), 0, 255);

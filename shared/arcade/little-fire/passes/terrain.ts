@@ -6,7 +6,7 @@ import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { hash2, mulberry32 } from "../../pixel/terrain";
 import { drawVoxelFlame } from "../../pixel/voxels";
-import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex } from "../ground";
+import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex, dirtySnow } from "../ground";
 import { getForestMeshes, getMountainRanges } from "../models";
 import type { BridgeSpec } from "../sim";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
@@ -135,9 +135,12 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       }
       if (localSnow > 0.01) {
         const sg = 0.95 + hCell * 0.08;
-        cellCol.r += (220 * sg - cellCol.r) * localSnow;
-        cellCol.g += (229 * sg - cellCol.g) * localSnow;
-        cellCol.b += (238 * sg - cellCol.b) * localSnow;
+        let wr = 220 * sg, wg = 229 * sg, wb = 238 * sg;
+        // Roads stay trodden: dirty snow churned with the dirt under it.
+        if (Math.hypot(mx, my) >= 34 && s.isDirtPath(mx, my)) [wr, wg, wb] = dirtySnow([wr, wg, wb], cellCol.r, cellCol.g, cellCol.b, hCell);
+        cellCol.r += (wr - cellCol.r) * localSnow;
+        cellCol.g += (wg - cellCol.g) * localSnow;
+        cellCol.b += (wb - cellCol.b) * localSnow;
       }
     }
   };
