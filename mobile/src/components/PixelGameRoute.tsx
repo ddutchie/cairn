@@ -24,6 +24,7 @@ const POST_PASSES: [Debug3dView, string][] = [
   ["bloom", "Bloom"],
   ["rays", "God rays"],
   ["shadow", "Shadows"],
+  ["wakes", "Wakes"],
 ];
 
 /**

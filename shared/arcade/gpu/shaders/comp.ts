@@ -66,6 +66,10 @@ uniform float uVolEnc;
 uniform float uGiEnc;
 // Pass audit: bits switch a pass's contribution off (1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog) so the harness can measure what each adds.
 uniform int uMute;
+// Wake field (debug view 11): where movers, fires and trails part the mist.
+uniform vec4 uWakePos[16];
+uniform vec2 uWakeVel[16];
+uniform int uWakeCount;
 // Sky for reflections that leave the screen (see SKY_DOME_GLSL); uSkyOn 0 keeps the old fade to nothing.
 uniform float uSkyOn;
 uniform vec3 uSkyTop;
@@ -259,8 +263,30 @@ void main() {
   if ((uMute & 8) != 0) bl = vec3(0.0);
 
   // Debug / G-Buffer pass isolation:
-  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow
+  // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow · 11 wakes
   if (uDebugView > 0.5) {
+    if (uDebugView > 10.5) {
+      // Wakes: the same parting the volumetric fog applies, painted on the ground.
+      // Cyan = cleared by a still mark (fire, trail), amber = a moving wake, white = its swirl rim.
+      vec3 base = vec3(dot(sc.rgb, vec3(0.3, 0.59, 0.11)) * 0.45);
+      if (!hasGeom) { oCol = vec4(base, 1.0); return; }
+      vec3 Pw = worldPosAt(uv, z0);
+      vec3 still = vec3(0.0), moving = vec3(0.0);
+      float rim = 0.0;
+      for (int w = 0; w < 16; w++) {
+        if (w >= uWakeCount) break;
+        vec4 wp = uWakePos[w];
+        vec2 d = Pw.xy - wp.xy;
+        float u = clamp(length(d) / max(wp.z, 1.0), 0.0, 1.5);
+        float clearK = (1.0 - smoothstep(0.12, 1.02, u)) * wp.w * 0.88;
+        float ring = exp(-((u - 0.94) * (u - 0.94)) * 6.5) * wp.w;
+        if (length(uWakeVel[w]) > 0.05) { moving = max(moving, vec3(clearK)); rim = max(rim, ring); }
+        else still = max(still, vec3(clearK));
+      }
+      vec3 col = base + still * vec3(0.15, 0.75, 0.85) + moving * vec3(0.95, 0.6, 0.15) + rim * 0.35;
+      oCol = vec4(clamp(col, 0.0, 1.0), 1.0);
+      return;
+    }
     if (uDebugView < 1.5) { oCol = vec4(sc.rgb, 1.0); return; }
     float g = (sc.a > 0.5 && d0 < 0.995) ? clamp(1.0 - d0, 0.0, 1.0) : 0.0;
     if (uDebugView < 2.5) { oCol = vec4(vec3(g), 1.0); return; }

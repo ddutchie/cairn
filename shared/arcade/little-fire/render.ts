@@ -75,6 +75,8 @@ const SNOW_LINE = 19;
 
 /** World units between the still marks a walking hero leaves in the mist. */
 const TRAIL_GAP = 18;
+/** The same for foes, whose trails are lighter and shorter. */
+const FOE_TRAIL_GAP = 22;
 
 /** Cloud cover by the day's weather: a few fair-weather clouds when clear, overcast in storms. */
 const SKY_COVER: Record<WeatherKind, number> = {
@@ -111,8 +113,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private prevWxCamZ = 0;
   private hasWxCam = false;
   private readonly flashes = new LightFlashPool(3);
-  private readonly wake = new WakeField(20);
+  private readonly wake = new WakeField(32);
   private trailX = -1e9;
+  private heroPrevX = 0;
+  /** Last seen position, derived velocity and last trail mark per foe. */
+  private readonly foeTracks = new WeakMap<object, { x: number; y: number; vx: number; vy: number; tx: number; ty: number }>();
+  private heroPrevY = 0;
+  private heroVx = 0;
+  private heroVy = 0;
   private trailY = -1e9;
   private readonly fog = new GroundFog(28, 7);
   private readonly clearings: WakeClearing[] = [];
@@ -1171,8 +1179,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     if (s.state === "play") {
       const h = s.hero;
-      if (Math.abs(h.vx) + Math.abs(h.vy) > 0.15) {
-        this.wake.stamp(h.x, h.y, h.vx, h.vy, 28, 1.0, 110, true);
+      // The sim moves the hero by position and leaves hero.vx/vy at 0, so take
+      // the walking velocity from how far they went since the last wake step
+      // (a jump of more than a few strides is a teleport, not a walk).
+      if (steps > 0) {
+        const mx = h.x - this.heroPrevX, my = h.y - this.heroPrevY;
+        const per = Math.hypot(mx, my) / steps;
+        this.heroVx = per < 6 ? mx / steps : 0;
+        this.heroVy = per < 6 ? my / steps : 0;
+        this.heroPrevX = h.x;
+        this.heroPrevY = h.y;
+      }
+      const hvx = h.vx || this.heroVx, hvy = h.vy || this.heroVy;
+      if (Math.abs(hvx) + Math.abs(hvy) > 0.15) {
+        this.wake.stamp(h.x, h.y, hvx, hvy, 28, 1.0, 110, true);
         // Every few steps leave a still mark, so the mist stays parted along
         // the path and closes back in slowly behind the hero.
         const tdx = h.x - this.trailX, tdy = h.y - this.trailY;
@@ -1204,7 +1224,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         if (e.hp <= 0) continue;
         const dx = e.x - h.x, dy = e.y - h.y;
         if (dx * dx + dy * dy > r2) continue;
-        this.wake.stamp(e.x, e.y, 0, 0, 18, 0.65, 65, true);
+        // Foes move by position too: velocity from the last wake step, and a
+        // lighter, shorter trail than the hero's.
+        let tr = this.foeTracks.get(e);
+        if (!tr) {
+          tr = { x: e.x, y: e.y, vx: 0, vy: 0, tx: e.x, ty: e.y };
+          this.foeTracks.set(e, tr);
+        } else if (steps > 0) {
+          const mx = e.x - tr.x, my = e.y - tr.y;
+          const ok = Math.hypot(mx, my) / steps < 6;
+          tr.vx = ok ? mx / steps : 0;
+          tr.vy = ok ? my / steps : 0;
+          tr.x = e.x;
+          tr.y = e.y;
+        }
+        this.wake.stamp(e.x, e.y, tr.vx, tr.vy, 18, 0.65, 65, true);
+        const fdx = e.x - tr.tx, fdy = e.y - tr.ty;
+        if (Math.abs(tr.vx) + Math.abs(tr.vy) > 0.15 && fdx * fdx + fdy * fdy > FOE_TRAIL_GAP * FOE_TRAIL_GAP) {
+          this.wake.trail(e.x, e.y, 15, 0.5, 100);
+          tr.tx = e.x;
+          tr.ty = e.y;
+        }
         stamped++;
       }
       for (const p of s.projectiles) {

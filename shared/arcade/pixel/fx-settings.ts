@@ -40,7 +40,7 @@ export const VOLUME_LEVELS: readonly [VolumeLevel, string][] = [[0, "Off"], [0.3
 const isVolume = (v: unknown): v is VolumeLevel => VOLUME_LEVELS.some(([level]) => level === v);
 
 /** GPU composite debug views: final image plus G-buffer and screen-space passes. */
-export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics"] as const;
+export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics", "wakes"] as const;
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 

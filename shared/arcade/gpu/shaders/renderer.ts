@@ -86,8 +86,10 @@ const U_PT_SHADOW_PRM = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtSha
 const U_PT_POS = Array.from({ length: 16 }, (_, i) => `uPtPos[${i}]`);
 const U_PT_COL = Array.from({ length: 16 }, (_, i) => `uPtCol[${i}]`);
 const U_PT_PRM = Array.from({ length: 16 }, (_, i) => `uPtPrm[${i}]`);
-const U_WAKE_POS = Array.from({ length: 12 }, (_, i) => `uWakePos[${i}]`);
-const U_WAKE_VEL = Array.from({ length: 12 }, (_, i) => `uWakeVel[${i}]`);
+/** Wake slots the fog, grass and Wakes view read (`uWakePos[16]`); clearings past it are dropped. */
+const MAX_WAKES = 16;
+const U_WAKE_POS = Array.from({ length: MAX_WAKES }, (_, i) => `uWakePos[${i}]`);
+const U_WAKE_VEL = Array.from({ length: MAX_WAKES }, (_, i) => `uWakeVel[${i}]`);
 const CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
 
 /** Build column-major orthographic light VP matrix centered on the camera's visible ground focus. */
@@ -1143,7 +1145,9 @@ export function makePortRenderer(
     },
     /** Isolated pass for the tri programs (used before drawing each frame). */
     setDebugView(v: number): void {
-      triDebugView = v;
+      // The tri shaders read anything above 8.5 as the shadow view; views past
+      // it (11 wakes) are composite-only, so the scene draws normally.
+      triDebugView = v > 9.5 ? 0 : v;
     },
     /** Whether the last static/stream draws ran real shadow maps. */
     shadowsActive(): boolean {
@@ -1314,7 +1318,7 @@ export function makePortRenderer(
       }
 
       const wakes = mistU?.clearings ?? [];
-      const wn = Math.min(12, wakes.length);
+      const wn = Math.min(MAX_WAKES, wakes.length);
       gl.uniform1i(u(grassProg, "uWakeCount"), wn);
       for (let i = 0; i < wn; i++) {
         const wk = wakes[i];
@@ -1663,7 +1667,7 @@ export function makePortRenderer(
         gl.uniform1f(u(volProg, "uGlowK"), mistU?.glow ?? 1);
         gl.uniform1f(u(volProg, "uVolEnc"), faintEnc());
         const wakes = mistU?.clearings ?? [];
-        const wn = Math.min(12, wakes.length);
+        const wn = Math.min(MAX_WAKES, wakes.length);
         gl.uniform1i(u(volProg, "uWakeCount"), wn);
         for (let i = 0; i < wn; i++) {
           const wk = wakes[i];
@@ -1777,6 +1781,16 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uHasGodRays"), hasRays);
       gl.uniform2f(u(compProg, "uSunUv"), sunU, sunV);
       gl.uniform1f(u(compProg, "uDebugView"), debugView);
+      if (debugView === 11) {
+        const wakes = mistU?.clearings ?? [];
+        const wn = Math.min(MAX_WAKES, wakes.length);
+        gl.uniform1i(u(compProg, "uWakeCount"), wn);
+        for (let i = 0; i < wn; i++) {
+          const wk = wakes[i];
+          gl.uniform4f(u(compProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
+          gl.uniform2f(u(compProg, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
+        }
+      }
       gl.uniform1f(u(compProg, "uQuality"), quality);
       gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
       gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);

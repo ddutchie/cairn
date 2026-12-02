@@ -54,6 +54,7 @@ const DEBUG3D: { value: Debug3dView; label: string }[] = [
   { value: "rays", label: "Rays" },
   { value: "shadow", label: "Shadow" },
   { value: "acoustics", label: "Acoustics" },
+  { value: "wakes", label: "Wakes" },
 ];
 
 export function ArcadeFxPopover() {

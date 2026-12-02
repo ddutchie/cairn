@@ -19,7 +19,7 @@ The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` +
 | `k` | `2` | Display zoom (CSS pixels per game pixel) |
 | `duo` | off | `duo=1` applies a rough iPhone Duo HUD cut-out, so HUD placement inside `hudFrame()` can be checked |
 | `touch` | off | `touch=1` starts the sim in `inputMode: "touch"` (on-screen buttons, swipe controls) instead of pointer + keyboard |
-| `debug3d` | `off` | Isolate a WebGL2 G-Buffer or render pass: `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow` |
+| `debug3d` | `off` | Isolate a WebGL2 G-Buffer or render pass: `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow`, `wakes` (where movers, fires and the hero's trail part the mist) |
 | `hud` | off | `hud=1` shows the performance overlay with its panel open (FPS, draw time, JS heap; for GPU-rendered 3D frames also draw calls, verts, `GPU:X.XMS` or `GL:X.XMS`, and the render pass) |
 | `cpu` | off | `cpu=1` forces the software CPU rasterizer instead of WebGL2 |
 

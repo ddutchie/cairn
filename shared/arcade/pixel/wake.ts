@@ -115,7 +115,7 @@ export class WakeField {
 
   /**
    * Populate `out` with static clearings (fires/lamps) plus decaying active
-   * wakes, freshest first: the GPU fog and grass read only the first 12, so a
+   * wakes, freshest first: the GPU fog and grass read only the first 16, so a
    * long trail loses its oldest, faintest marks rather than the live ones.
    */
   toClearings(out: WakeClearing[], extra?: readonly WakeClearing[]): void {

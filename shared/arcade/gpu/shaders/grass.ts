@@ -24,8 +24,8 @@ uniform float uNear;
 uniform float uFar;
 uniform float uTime;
 uniform float uWind;
-uniform vec4 uWakePos[12];
-uniform vec2 uWakeVel[12];
+uniform vec4 uWakePos[16];
+uniform vec2 uWakeVel[16];
 uniform int uWakeCount;
 out vec3 vWorldPos;
 out vec3 vNrm;
@@ -47,7 +47,7 @@ void main() {
     vec2 sway = vec2(uWind * (gust + flt), uWind * 0.42 * (gust - flt * 0.5));
     float dz = 0.0;
     // Live movement-map interaction: radial parting + directional push + underfoot flatten.
-    for (int w = 0; w < 12; w++) {
+    for (int w = 0; w < 16; w++) {
       if (w >= uWakeCount) break;
       vec4 wk = uWakePos[w];
       vec2 d = aInstPos.xy - wk.xy;

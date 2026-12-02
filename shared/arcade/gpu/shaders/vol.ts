@@ -47,8 +47,8 @@ uniform float uFogDensity;
 uniform float uShaftK;
 uniform float uGlowK;
 uniform float uVolEnc;
-uniform vec4 uWakePos[12];
-uniform vec2 uWakeVel[12];
+uniform vec4 uWakePos[16];
+uniform vec2 uWakeVel[16];
 uniform int uWakeCount;
 uniform float uHasSpot;
 uniform vec3 uSpotPos;
@@ -196,7 +196,7 @@ void main() {
     float wakePart = 1.0;
     float rimPile = 0.0;
     vec2 swirlOff = vec2(0.0);
-    for (int w = 0; w < 12; w++) {
+    for (int w = 0; w < 16; w++) {
       if (w >= uWakeCount) break;
       vec4 wp = uWakePos[w];
       vec2 d = Q.xy - wp.xy;

@@ -177,6 +177,7 @@ function buildFxControls(): Node[] {
     rays: "Rays",
     shadow: "Shadow",
     acoustics: "Acoustics",
+    wakes: "Wakes",
   };
   const pretty = (v: Debug3dView) => PASS_LABEL[v] ?? v;
   const cap = (v: string) => v[0].toUpperCase() + v.slice(1);
