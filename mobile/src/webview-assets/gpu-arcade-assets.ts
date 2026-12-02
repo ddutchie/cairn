@@ -4,7 +4,7 @@
 // or shared/arcade/{gpu,pixel,little-fire,powder-run,tideglass,astro-miner,wayfinder}/*.
 /* eslint-disable */
 
-export const GPU_ARCADE_HTML = `<!doctype html><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" /><body><script>window.__arcadeBuild="e47283db";</script><script>"use strict";(()=>{var M2=new Set(["impact-magic","foe-titan-slam","foe-spit-splash","foe-death-brute","foe-death-titan","trap-crash","amb-thunder"]);function fd(s){return M2.has(s)}function dd(s,e=Date.now()){let t=s.at+s.reflection.delayMs-e;return t<-18?void 0:Math.max(0,t)}var vr=16,Fn=96;function md(s,e){let t=0,r=-1;for(let o=0;o<s.length;o+=4)s[o]>t&&(t=s[o],r=o/4);if(t<12)return;let n=r*4,i=s[n+1]/255*Fn;return{index:r,confidence:s[n+3]/255,gain:t/255*.38,delayMs:i,pan:s[n+2]/255*2-1,pathMeters:e+i*.343}}function pd(s){if(s==="fire-bow"||s==="fire-blade"||s==="fire-forge")return s}var Vo={A:"010101111101101",B:"110101110101110",C:"011100100100011",D:"110101101101110",E:"111100110100111",F:"111100110100100",G:"011100101101011",H:"101101111101101",I:"111010010010111",J:"001001001101010",K:"101101110101101",L:"100100100100111",M:"101111111101101",N:"110101101101101",O:"010101101101010",P:"110101110100100",Q:"010101101110011",R:"110101110101101",S:"011100010001110",T:"111010010010010",U:"101101101101111",V:"101101101101010",W:"101101111111101",X:"101101010101101",Y:"101101010010010",Z:"111001010100111",0:"111101101101111",1:"010110010010111",2:"110001010100111",3:"110001010001110",4:"101101111001001",5:"111100110001110",6:"011100111101111",7:"111001010010010",8:"111101111101111",9:"111101111001110",":":"000010000010000",".":"000000000000010","-":"000000111000000","!":"010010010000010","/":"001001010100100","'":"010010000000000","?":"110001010000010","+":"000010111010000"," ":"000000000000000",",":"000000000010100","&":"010101010101011","=":"000111000111000","#":"101111101111101","(":"010100100100010",")":"010001001001010","<":"001010100010001",">":"100010001010100",x:"000101010101000","\\xB7":"000000010000000","\\u2014":"000000111000000","\\u2013":"000000111000000","\\u2019":"010010000000000","%":"101001010100101"},jl=Object.keys(Vo),bd=new Map(jl.map((s,e)=>[s,e])),ic=new Map;function xd(s){let e=ic.get(s);if(e)return e;let t=bd.get("?")??0;return e=[...s==="x"||/^x\\d/.test(s)?s:s.toUpperCase()].map(n=>bd.get(n)??t),ic.size>=512&&ic.clear(),ic.set(s,e),e}var ee=(s,e=1)=>Math.max(0,(s.length*4-1)*e),ci=(s,e)=>s.length<=e?s:e<=0?"":e===1?".":s.slice(0,e-1)+".";function is(s){return s.toUpperCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").replace(/\\s+/g," ").replace(/[^A-Z0-9:.\\-!/'?+ ,&=#<>()]/g,"").replace(/\\s+/g," ").trim()}function yd(){let s=jl.length*4,e=5,t=new Uint8Array(s*e*4);return jl.forEach((r,n)=>{let i=Vo[r];for(let o=0;o<15;o++){if(i.charCodeAt(o)!==49)continue;let a=((o/3|0)*s+n*4+o%3)*4;t[a]=t[a+1]=t[a+2]=t[a+3]=255}}),{w:s,h:e,pixels:t}}function Mr(s,e){let t=[],r="";for(let n of s.split(/\\s+/)){if(!n)continue;let i=r?\`\${r} \${n}\`:n;if(i.length<=e)r=i;else{r&&t.push(r);let o=n;for(;o.length>e;)t.push(o.slice(0,e)),o=o.slice(e);r=o}}return r&&t.push(r),t}var qi=["off","scene","depth","normal","ao","gi","ssr","bloom","rays","shadow","acoustics"],gd=["low","balanced","high"],w2={vignette:"soft",bloom:!0,grain:!0,weather:!0,crisp:0,quality:"high",perfOverlay:!1,perfOpen:!1,debug3d:"off",acoustics:!1,sfxVolume:1,ambienceVolume:1},$o={...w2};function Ae(){return $o}var S2=new Set;function oc(s){$o={...$o,...s};for(let e of S2)e();return $o}function Bs(s){let e=$o.vignette;return e==="off"?0:e==="soft"?s*.45:s}function ac(s){return s?{ambient:[s.ambientR,s.ambientG,s.ambientB],ground:[s.groundR??s.ambientR,s.groundG??s.ambientG,s.groundB??s.ambientB],sunDir:[s.sunDirX,s.sunDirY,s.sunDirZ],sunCol:[s.sunR,s.sunG,s.sunB],hasFill:s.fillDirX!==void 0&&s.fillR!==void 0?1:0,fillDir:[s.fillDirX??0,s.fillDirY??0,s.fillDirZ??0],fillCol:[s.fillR??0,s.fillG??0,s.fillB??0],pts:s.points.slice(0,16).map(e=>({pos:[e.x,e.y,e.z],col:[e.r,e.g,e.b],prm:[e.intensity,1/e.range,e.range*e.range],shadow:e.shadow,hole:e.shadowHole,shaft:e.shaft}))}:null}function Zl(){return{slots:[],byRig:new Map,listPool:[]}}function vd(s){return{cap:s,pos:new Float32Array(s*9),ctr:new Float32Array(s*9),nrm:new Float32Array(s*9),base:new Float32Array(s*9),preA:new Float32Array(s*9),preB:new Float32Array(s*9),mist:new Float32Array(s*12),flags:new Float32Array(s*12),emit:new Float32Array(s*12)}}function ql(s,e){let t=e?e.byRig:new Map;t.clear();let r=0;for(let a of s){let c=t.get(a.lights);c||(e?(c=e.listPool[r],c?c.length=0:(c=[],e.listPool[r]=c),r++):c=[],t.set(a.lights,c)),c.push(a)}let n=[],i=0,o=0;for(let[a,c]of t){let h=c.length,l;if(e){let S=e.slots[o];(!S||S.cap<h)&&(S=vd(Math.max(h,S?S.cap*2:256)),e.slots[o]=S),o++,l=S}else l=vd(h);let f=l.cap===h?l.pos:l.pos.subarray(0,h*9),u=l.cap===h?l.ctr:l.ctr.subarray(0,h*9),d=l.cap===h?l.nrm:l.nrm.subarray(0,h*9),m=l.cap===h?l.base:l.base.subarray(0,h*9),p=l.cap===h?l.preA:l.preA.subarray(0,h*9),b=l.cap===h?l.preB:l.preB.subarray(0,h*9),x=l.cap===h?l.mist:l.mist.subarray(0,h*12),y=l.cap===h?l.flags:l.flags.subarray(0,h*12),g=l.cap===h?l.emit:l.emit.subarray(0,h*12),v={rig:a,pos:f,ctr:u,nrm:d,base:m,preA:p,preB:b,mist:x,flags:y,emit:g,triCount:h};for(let S=0;S<h;S++){let w=c[S],R=S*9,A=S*12;v.pos[R]=w.ax,v.pos[R+1]=w.ay,v.pos[R+2]=w.az,v.pos[R+3]=w.bx,v.pos[R+4]=w.by,v.pos[R+5]=w.bz,v.pos[R+6]=w.cx,v.pos[R+7]=w.cy,v.pos[R+8]=w.cz;let M=(w.ax+w.bx+w.cx)/3,E=(w.ay+w.by+w.cy)/3,T=(w.az+w.bz+w.cz)/3,P=w.bx-w.ax,C=w.by-w.ay,L=w.bz-w.az,N=w.cx-w.ax,I=w.cy-w.ay,_=w.cz-w.az,B=C*_-L*I,z=L*N-P*_,k=P*I-C*N,V=Math.sqrt(B*B+z*z+k*k);V>1e-9?(B/=V,z/=V,k/=V):(B=0,z=0,k=1);for(let D=0;D<3;D++)v.ctr[R+D*3]=M,v.ctr[R+D*3+1]=E,v.ctr[R+D*3+2]=T,v.nrm[R+D*3]=B,v.nrm[R+D*3+1]=z,v.nrm[R+D*3+2]=k,v.base[R+D*3]=w.r,v.base[R+D*3+1]=w.g,v.base[R+D*3+2]=w.b,w.pre?(v.preA[R+D*3]=w.pre.lr,v.preA[R+D*3+1]=w.pre.lg,v.preA[R+D*3+2]=w.pre.lb,v.preB[R+D*3]=w.pre.sr,v.preB[R+D*3+1]=w.pre.sg,v.preB[R+D*3+2]=w.pre.sb):(v.preA[R+D*3]=0,v.preA[R+D*3+1]=0,v.preA[R+D*3+2]=0,v.preB[R+D*3]=0,v.preB[R+D*3+1]=0,v.preB[R+D*3+2]=0),v.mist[A+D*4]=w.mist,v.mist[A+D*4+1]=w.mistR,v.mist[A+D*4+2]=w.mistG,v.mist[A+D*4+3]=w.mistB,v.flags[A+D*4]=w.lights?1:0,v.flags[A+D*4+1]=w.pre?1:0,v.flags[A+D*4+2]=w.maxPoints,v.flags[A+D*4+3]=w.stipple?1:0,v.emit[A+D*4]=w.emit,v.emit[A+D*4+1]=w.sunMul,v.emit[A+D*4+2]=w.spec,v.emit[A+D*4+3]=w.shin}n.push(v),i+=h}return{groups:n,triCount:i}}var Ql=\`#version 300 es
+export const GPU_ARCADE_HTML = `<!doctype html><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" /><body><script>window.__arcadeBuild="e22b69a7";</script><script>"use strict";(()=>{var M2=new Set(["impact-magic","foe-titan-slam","foe-spit-splash","foe-death-brute","foe-death-titan","trap-crash","amb-thunder"]);function fd(s){return M2.has(s)}function dd(s,e=Date.now()){let t=s.at+s.reflection.delayMs-e;return t<-18?void 0:Math.max(0,t)}var vr=16,Fn=96;function md(s,e){let t=0,r=-1;for(let o=0;o<s.length;o+=4)s[o]>t&&(t=s[o],r=o/4);if(t<12)return;let n=r*4,i=s[n+1]/255*Fn;return{index:r,confidence:s[n+3]/255,gain:t/255*.38,delayMs:i,pan:s[n+2]/255*2-1,pathMeters:e+i*.343}}function pd(s){if(s==="fire-bow"||s==="fire-blade"||s==="fire-forge")return s}var Vo={A:"010101111101101",B:"110101110101110",C:"011100100100011",D:"110101101101110",E:"111100110100111",F:"111100110100100",G:"011100101101011",H:"101101111101101",I:"111010010010111",J:"001001001101010",K:"101101110101101",L:"100100100100111",M:"101111111101101",N:"110101101101101",O:"010101101101010",P:"110101110100100",Q:"010101101110011",R:"110101110101101",S:"011100010001110",T:"111010010010010",U:"101101101101111",V:"101101101101010",W:"101101111111101",X:"101101010101101",Y:"101101010010010",Z:"111001010100111",0:"111101101101111",1:"010110010010111",2:"110001010100111",3:"110001010001110",4:"101101111001001",5:"111100110001110",6:"011100111101111",7:"111001010010010",8:"111101111101111",9:"111101111001110",":":"000010000010000",".":"000000000000010","-":"000000111000000","!":"010010010000010","/":"001001010100100","'":"010010000000000","?":"110001010000010","+":"000010111010000"," ":"000000000000000",",":"000000000010100","&":"010101010101011","=":"000111000111000","#":"101111101111101","(":"010100100100010",")":"010001001001010","<":"001010100010001",">":"100010001010100",x:"000101010101000","\\xB7":"000000010000000","\\u2014":"000000111000000","\\u2013":"000000111000000","\\u2019":"010010000000000","%":"101001010100101"},jl=Object.keys(Vo),bd=new Map(jl.map((s,e)=>[s,e])),ic=new Map;function xd(s){let e=ic.get(s);if(e)return e;let t=bd.get("?")??0;return e=[...s==="x"||/^x\\d/.test(s)?s:s.toUpperCase()].map(n=>bd.get(n)??t),ic.size>=512&&ic.clear(),ic.set(s,e),e}var ee=(s,e=1)=>Math.max(0,(s.length*4-1)*e),ci=(s,e)=>s.length<=e?s:e<=0?"":e===1?".":s.slice(0,e-1)+".";function is(s){return s.toUpperCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").replace(/\\s+/g," ").replace(/[^A-Z0-9:.\\-!/'?+ ,&=#<>()]/g,"").replace(/\\s+/g," ").trim()}function yd(){let s=jl.length*4,e=5,t=new Uint8Array(s*e*4);return jl.forEach((r,n)=>{let i=Vo[r];for(let o=0;o<15;o++){if(i.charCodeAt(o)!==49)continue;let a=((o/3|0)*s+n*4+o%3)*4;t[a]=t[a+1]=t[a+2]=t[a+3]=255}}),{w:s,h:e,pixels:t}}function Mr(s,e){let t=[],r="";for(let n of s.split(/\\s+/)){if(!n)continue;let i=r?\`\${r} \${n}\`:n;if(i.length<=e)r=i;else{r&&t.push(r);let o=n;for(;o.length>e;)t.push(o.slice(0,e)),o=o.slice(e);r=o}}return r&&t.push(r),t}var qi=["off","scene","depth","normal","ao","gi","ssr","bloom","rays","shadow","acoustics"],gd=["low","balanced","high"],w2={vignette:"soft",bloom:!0,grain:!0,weather:!0,crisp:0,quality:"high",perfOverlay:!1,perfOpen:!1,debug3d:"off",acoustics:!1,sfxVolume:1,ambienceVolume:1},$o={...w2};function Ae(){return $o}var S2=new Set;function oc(s){$o={...$o,...s};for(let e of S2)e();return $o}function Bs(s){let e=$o.vignette;return e==="off"?0:e==="soft"?s*.45:s}function ac(s){return s?{ambient:[s.ambientR,s.ambientG,s.ambientB],ground:[s.groundR??s.ambientR,s.groundG??s.ambientG,s.groundB??s.ambientB],sunDir:[s.sunDirX,s.sunDirY,s.sunDirZ],sunCol:[s.sunR,s.sunG,s.sunB],hasFill:s.fillDirX!==void 0&&s.fillR!==void 0?1:0,fillDir:[s.fillDirX??0,s.fillDirY??0,s.fillDirZ??0],fillCol:[s.fillR??0,s.fillG??0,s.fillB??0],pts:s.points.slice(0,16).map(e=>({pos:[e.x,e.y,e.z],col:[e.r,e.g,e.b],prm:[e.intensity,1/e.range,e.range*e.range],shadow:e.shadow,hole:e.shadowHole,shaft:e.shaft}))}:null}function Zl(){return{slots:[],byRig:new Map,listPool:[]}}function vd(s){return{cap:s,pos:new Float32Array(s*9),ctr:new Float32Array(s*9),nrm:new Float32Array(s*9),base:new Float32Array(s*9),preA:new Float32Array(s*9),preB:new Float32Array(s*9),mist:new Float32Array(s*12),flags:new Float32Array(s*12),emit:new Float32Array(s*12)}}function ql(s,e){let t=e?e.byRig:new Map;t.clear();let r=0;for(let a of s){let c=t.get(a.lights);c||(e?(c=e.listPool[r],c?c.length=0:(c=[],e.listPool[r]=c),r++):c=[],t.set(a.lights,c)),c.push(a)}let n=[],i=0,o=0;for(let[a,c]of t){let h=c.length,l;if(e){let S=e.slots[o];(!S||S.cap<h)&&(S=vd(Math.max(h,S?S.cap*2:256)),e.slots[o]=S),o++,l=S}else l=vd(h);let f=l.cap===h?l.pos:l.pos.subarray(0,h*9),u=l.cap===h?l.ctr:l.ctr.subarray(0,h*9),d=l.cap===h?l.nrm:l.nrm.subarray(0,h*9),m=l.cap===h?l.base:l.base.subarray(0,h*9),p=l.cap===h?l.preA:l.preA.subarray(0,h*9),b=l.cap===h?l.preB:l.preB.subarray(0,h*9),x=l.cap===h?l.mist:l.mist.subarray(0,h*12),y=l.cap===h?l.flags:l.flags.subarray(0,h*12),g=l.cap===h?l.emit:l.emit.subarray(0,h*12),v={rig:a,pos:f,ctr:u,nrm:d,base:m,preA:p,preB:b,mist:x,flags:y,emit:g,triCount:h};for(let S=0;S<h;S++){let w=c[S],R=S*9,A=S*12;v.pos[R]=w.ax,v.pos[R+1]=w.ay,v.pos[R+2]=w.az,v.pos[R+3]=w.bx,v.pos[R+4]=w.by,v.pos[R+5]=w.bz,v.pos[R+6]=w.cx,v.pos[R+7]=w.cy,v.pos[R+8]=w.cz;let M=(w.ax+w.bx+w.cx)/3,E=(w.ay+w.by+w.cy)/3,T=(w.az+w.bz+w.cz)/3,P=w.bx-w.ax,C=w.by-w.ay,L=w.bz-w.az,N=w.cx-w.ax,I=w.cy-w.ay,_=w.cz-w.az,B=C*_-L*I,z=L*N-P*_,k=P*I-C*N,V=Math.sqrt(B*B+z*z+k*k);V>1e-9?(B/=V,z/=V,k/=V):(B=0,z=0,k=1);for(let D=0;D<3;D++)v.ctr[R+D*3]=M,v.ctr[R+D*3+1]=E,v.ctr[R+D*3+2]=T,v.nrm[R+D*3]=B,v.nrm[R+D*3+1]=z,v.nrm[R+D*3+2]=k,v.base[R+D*3]=w.r,v.base[R+D*3+1]=w.g,v.base[R+D*3+2]=w.b,w.pre?(v.preA[R+D*3]=w.pre.lr,v.preA[R+D*3+1]=w.pre.lg,v.preA[R+D*3+2]=w.pre.lb,v.preB[R+D*3]=w.pre.sr,v.preB[R+D*3+1]=w.pre.sg,v.preB[R+D*3+2]=w.pre.sb):(v.preA[R+D*3]=0,v.preA[R+D*3+1]=0,v.preA[R+D*3+2]=0,v.preB[R+D*3]=0,v.preB[R+D*3+1]=0,v.preB[R+D*3+2]=0),v.mist[A+D*4]=w.mist,v.mist[A+D*4+1]=w.mistR,v.mist[A+D*4+2]=w.mistG,v.mist[A+D*4+3]=w.mistB,v.flags[A+D*4]=w.lights?1:0,v.flags[A+D*4+1]=w.pre?1:0,v.flags[A+D*4+2]=w.maxPoints,v.flags[A+D*4+3]=w.stipple?1:0,v.emit[A+D*4]=w.emit,v.emit[A+D*4+1]=w.sunMul,v.emit[A+D*4+2]=w.spec,v.emit[A+D*4+3]=w.shin}n.push(v),i+=h}return{groups:n,triCount:i}}var Ql=\`#version 300 es
 in vec3 aPos;
 in vec3 aCtr;
 in vec3 aNrm;
@@ -194,6 +194,47 @@ float skyFbm(vec2 p) {
 vec3 skyGradient(vec3 d, vec3 top, vec3 hor) {
   return mix(hor, top, smoothstep(0.0, 0.6, d.z));
 }
+// Night stars fixed to directions, so they stay put as the camera turns and show in
+// reflections. cell is the angular size of a star cell, about two screen pixels.
+vec3 skyStars(vec3 d, vec3 top, float time, float cell) {
+  float topLuma = dot(top, vec3(0.299, 0.587, 0.114));
+  if (topLuma >= 58.0 || d.z <= 0.04) return vec3(0.0);
+  vec3 c = floor(d / cell);
+  float r = fract(sin(dot(c, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+  if (r <= 0.9935) return vec3(0.0);
+  float tw = 0.55 + 0.45 * sin(time * 2.4 + r * 628.0);
+  float fade = smoothstep(0.04, 0.35, d.z) * clamp((58.0 - topLuma) / 38.0, 0.0, 1.0);
+  return vec3(195.0, 215.0, 255.0) * (tw * fade * 0.65);
+}
+// 1 while the sun (or moon) sits near the horizon, 0 once it is well up or well down.
+float skyLow(vec3 sunDir) {
+  return smoothstep(-0.22, 0.0, sunDir.z) * (1.0 - smoothstep(0.08, 0.5, sunDir.z));
+}
+// Moon share of the light (matches the disc's sun/moon handoff), and the scatter tint.
+float skyMoonK(vec3 sunCol) {
+  return clamp((0.3 - dot(sunCol, vec3(0.299, 0.587, 0.114))) / 0.2, 0.0, 1.0);
+}
+vec3 skyTint(float moonK) {
+  return mix(vec3(1.0, 0.42, 0.16), vec3(0.55, 0.66, 0.95), moonK);
+}
+vec3 skyScatter(vec3 d, vec3 sunDir, vec3 sunCol) {
+  float lum = dot(sunCol, vec3(0.299, 0.587, 0.114));
+  if (lum < 0.02) return vec3(0.0);
+  float moonK = skyMoonK(sunCol);
+  float low = skyLow(sunDir);
+  vec3 tint = skyTint(moonK);
+  float mu = max(dot(d, sunDir), 0.0);
+  // Forward glow: a tight core plus a wide halo that spreads as the light grazes more air.
+  float mie = pow(mu, mix(12.0, 4.5, low)) * (0.35 + 0.4 * low) + pow(mu, 96.0) * 0.85;
+  vec3 glowCol = mix(sunCol, tint * max(lum, 0.12) * 1.5, low * (1.0 - 0.5 * moonK));
+  vec3 col = glowCol * (mie * 90.0);
+  // Horizon band: the long path through air at a low sun, warmest toward it.
+  float band = pow(1.0 - clamp(d.z, 0.0, 1.0), 7.0);
+  float hl = length(d.xy), sl = length(sunDir.xy);
+  float az = hl > 1e-4 && sl > 1e-4 ? dot(d.xy / hl, sunDir.xy / sl) * 0.5 + 0.5 : 0.5;
+  col += tint * 255.0 * band * low * (0.12 + 0.55 * az * az) * mix(1.0, 0.3, moonK);
+  return col;
+}
 vec4 skyClouds(vec3 d, vec3 top, vec3 hor, vec3 sunDir, vec3 sunCol, float time, float cover) {
   if (cover <= 0.001 || d.z <= 0.02) return vec4(0.0);
   // Project onto a cloud deck; wind drifts it slowly.
@@ -209,9 +250,14 @@ vec4 skyClouds(vec3 d, vec3 top, vec3 hor, vec3 sunDir, vec3 sunCol, float time,
   float day = clamp(dot(top, vec3(0.299, 0.587, 0.114)) / 140.0, 0.0, 1.0);
   vec3 base = mix(hor, top, 0.25) * mix(0.62, 1.0, day) + vec3(70.0) * day;
   vec3 sun = sunCol * 255.0 * (0.18 + 0.32 * lit) * mix(0.4, 1.0, day);
-  // Heavy cover greys and darkens the deck.
+  // At dawn and dusk the deck is lit from below in warm light, brightest toward the sun.
+  float moonK = skyMoonK(sunCol);
+  float low = skyLow(sunDir);
+  float toward = max(dot(normalize(d), sunDir), 0.0);
+  vec3 under = skyTint(moonK) * 255.0 * low * (0.18 + 0.4 * lit) * (0.5 + 0.5 * toward) * mix(1.0, 0.25, moonK);
+  // Heavy cover greys and darkens the deck, and lets less sunset through.
   float storm = smoothstep(0.55, 1.0, cover);
-  vec3 col = (base + sun) * (1.0 - 0.38 * storm);
+  vec3 col = (base + sun + under * (1.0 - 0.6 * storm)) * (1.0 - 0.38 * storm);
   col = mix(col, vec3(dot(col, vec3(0.333))), 0.35 * storm);
   return vec4(col, a * mix(0.85, 0.97, storm));
 }
@@ -268,26 +314,17 @@ void main() {
   }
 
   // Phase 4: subtle night stars in upper dark sky + atmospheric sun halo.
-  float topLuma = dot(uTop, vec3(0.299, 0.587, 0.114));
   vec3 glow = vec3(0.0);
-  if (topLuma < 58.0 && yTop < uHorY * 0.85) {
-    vec2 cell = floor(gl_FragCoord.xy * 0.5);
-    float r = hash21(cell);
-    if (r > 0.9935) {
-      float tw = 0.55 + 0.45 * sin(uTime * 2.4 + r * 628.0);
-      float fade = (1.0 - yTop / (uHorY * 0.85)) * clamp((58.0 - topLuma) / 38.0, 0.0, 1.0);
-      col += vec3(195.0, 215.0, 255.0) * (tw * fade * 0.65);
-    }
-  }
   float sunLuma = dot(uSunCol, vec3(0.299, 0.587, 0.114));
   float nx0 = (gl_FragCoord.x - uW * 0.5) / uFocal;
   float ny0 = (gl_FragCoord.y - uH * 0.5) / uFocal;
   vec3 ray0 = normalize(uFwd + uRight * nx0 + uUp * ny0);
   float sd0 = max(dot(ray0, uSunDir), 0.0);
-  if (sunLuma > 0.08 && uFocal > 1.0) {
-    float halo = pow(sd0, 12.0) * 0.35 + pow(sd0, 96.0) * 0.85;
-    col += uSunCol * (halo * 90.0);
-    glow += uSunCol * (pow(sd0, 48.0) * 0.45);
+  if (uFocal > 1.0) {
+    col += skyStars(ray0, uTop, uTime, 2.0 / uFocal);
+    // Scattering: glow round the sun or moon and the warm horizon at dawn and dusk.
+    col += skyScatter(ray0, uSunDir, uSunCol);
+    if (sunLuma > 0.08) glow += uSunCol * (pow(sd0, 48.0) * 0.45);
   }
 
   // Bright-body disc: the sun by day, the moon by night (one handoff slot).
@@ -1468,7 +1505,7 @@ void main() {
           // A ray that leaves the screen (most of them, from a high camera) sees the sky:
           // the same gradient and clouds as overhead, so water mirrors the weather.
           vec4 cl = skyClouds(R, uSkyTop, uSkyHor, uSkySunDir, uSkySunCol, uSkyTime, uSkyClouds);
-          vec3 skyR = mix(skyGradient(R, uSkyTop, uSkyHor), cl.rgb, cl.a) * (1.0 / 255.0);
+          vec3 skyR = mix(skyGradient(R, uSkyTop, uSkyHor) + skyScatter(R, uSkySunDir, uSkySunCol) + skyStars(R, uSkyTop, uSkyTime, 2.0 / uFocal), cl.rgb, cl.a) * (1.0 / 255.0);
           ssrCol = mix(skyR, hitCol, hitK);
           ssrWeight = fresnel * reflStrength;
         } else {

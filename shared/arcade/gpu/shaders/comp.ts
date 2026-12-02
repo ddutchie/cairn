@@ -195,7 +195,7 @@ void main() {
           // A ray that leaves the screen (most of them, from a high camera) sees the sky:
           // the same gradient and clouds as overhead, so water mirrors the weather.
           vec4 cl = skyClouds(R, uSkyTop, uSkyHor, uSkySunDir, uSkySunCol, uSkyTime, uSkyClouds);
-          vec3 skyR = mix(skyGradient(R, uSkyTop, uSkyHor), cl.rgb, cl.a) * (1.0 / 255.0);
+          vec3 skyR = mix(skyGradient(R, uSkyTop, uSkyHor) + skyScatter(R, uSkySunDir, uSkySunCol) + skyStars(R, uSkyTop, uSkyTime, 2.0 / uFocal), cl.rgb, cl.a) * (1.0 / 255.0);
           ssrCol = mix(skyR, hitCol, hitK);
           ssrWeight = fresnel * reflStrength;
         } else {
