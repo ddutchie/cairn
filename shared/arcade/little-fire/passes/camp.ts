@@ -7,7 +7,7 @@ import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { rgb } from "../../pixel/terrain";
 import { HERO_SPECS } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
-import { chimneyOf, cottageSize, doorOf } from "../systems/village";
+import { chimneyOf, cottageSize, doorOf, type VillageStage } from "../systems/village";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
@@ -180,6 +180,7 @@ export function drawVillage(f: CampFrame): void {
   const { cam, fb } = f;
   const stage = s.villageStage;
   const t = s.t;
+  drawVillageDressing(f, stage);
   for (const c of v.cottages) {
     if ((c.x - f.cx) ** 2 + (c.y - f.cy) ** 2 > f.propR2 + 900) continue;
     const sz = cottageSize(c), paint = COTTAGE_PAINT[c.variant % COTTAGE_PAINT.length];
@@ -273,6 +274,116 @@ export function drawVillage(f: CampFrame): void {
         // A glowing seam along the top while it smoulders.
         if (burning && (k + b.id) % 2 === 0) fb.drawBox(cam, px - 0.7, py - 0.7, pz + 2.8, px + 0.7, py + 0.7, pz + 3.3, 255, 130, 50, false, glow);
       }
+    }
+  }
+}
+
+/**
+ * The village's fences, gardens, well, woodpiles, barrels and hay. Fire takes
+ * the gardens, the stacked wood and most of the fence in Act II; by Act III
+ * only posts, the well's stones and weeds are left.
+ */
+function drawVillageDressing(f: CampFrame, stage: VillageStage): void {
+  const s = f.sim, d = s.villageDressing, v = s.village;
+  if (!d || !v) return;
+  const { cam, fb } = f;
+  const near = (x: number, y: number) => (x - f.cx) ** 2 + (y - f.cy) ** 2 <= f.propR2;
+  const standing = stage === "standing", burning = stage === "burning";
+  // Fences: posts and two rails; charred and broken in the ruins, bare posts after.
+  const [fr, fg, fbl] = standing ? [140, 98, 56] : burning ? [56, 44, 36] : [104, 96, 84];
+  d.fences.forEach((fe, i) => {
+    if (!near(fe.ax, fe.ay)) return;
+    const byHouse = v.cottages.some(c => Math.hypot(fe.ax - c.x, fe.ay - c.y) < 34);
+    if (burning && (byHouse || i % 3 === 0)) return;
+    if (stage === "remnants" && (byHouse ? i % 2 === 0 : i % 4 === 0)) return;
+    const za = f.heightAt(fe.ax, fe.ay), zb = f.heightAt(fe.bx, fe.by);
+    const postH = standing ? 9 : burning ? 6 : 5;
+    fb.drawBox(cam, fe.ax - 1.2, fe.ay - 1.2, za, fe.ax + 1.2, fe.ay + 1.2, za + postH, fr, fg, fbl);
+    if (stage === "remnants") return;
+    for (const h of burning ? [3.2] : [3.4, 6.8]) {
+      for (let k = 0; k < 5; k++) {
+        const u = (k + 0.5) / 5;
+        const rx = fe.ax + (fe.bx - fe.ax) * u, ry = fe.ay + (fe.by - fe.ay) * u, rz = za + (zb - za) * u + h;
+        fb.drawBox(cam, rx - 1.2, ry - 1.2, rz - 0.7, rx + 1.2, ry + 1.2, rz + 0.7, fr + 12, fg + 8, fbl + 6);
+      }
+    }
+  });
+  // Gardens: tilled rows with crops, ash, then weeds.
+  for (const g of d.gardens) {
+    if (!near((g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2)) continue;
+    const rows = 4;
+    for (let r = 0; r < rows; r++) {
+      const u = (r + 0.5) / rows;
+      for (let k = 0; k < 6; k++) {
+        const w = (k + 0.5) / 6;
+        const x = g.alongX ? g.x0 + 2 + (g.x1 - g.x0 - 4) * w : g.x0 + 2 + (g.x1 - g.x0 - 4) * u;
+        const y = g.alongX ? g.y0 + 2 + (g.y1 - g.y0 - 4) * u : g.y0 + 2 + (g.y1 - g.y0 - 4) * w;
+        const z = f.heightAt(x, y);
+        if (standing) {
+          fb.drawBox(cam, x - 1.8, y - 1.8, z, x + 1.8, y + 1.8, z + 0.8, 112, 78, 50);
+          const tall = 2 + ((r * 3 + k) % 3);
+          fb.drawBox(cam, x - 1, y - 1, z + 0.8, x + 1, y + 1, z + 0.8 + tall, 86 + r * 10, 152, 64);
+        } else if (burning) {
+          fb.drawBox(cam, x - 1.8, y - 1.8, z, x + 1.8, y + 1.8, z + 0.6, 40, 34, 30);
+        } else if ((r + k) % 2 === 0) {
+          fb.drawBox(cam, x - 0.9, y - 0.9, z, x + 0.9, y + 0.9, z + 2.5 + (k % 3), 100, 148, 72);
+        }
+      }
+    }
+  }
+  for (const p of d.props) {
+    if (!near(p.x, p.y)) continue;
+    const z = f.heightAt(p.x, p.y);
+    if (p.kind === "well") {
+      // A ring of stones, posts and a little roof while the village stands.
+      const sh = burning ? 74 : 132;
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2;
+        const x = p.x + Math.cos(a) * 4.6, y = p.y + Math.sin(a) * 4.6;
+        fb.drawBox(cam, x - 1.6, y - 1.6, z, x + 1.6, y + 1.6, z + 4.5 - (k % 2) * 0.6, sh, sh - 4, sh - 10);
+      }
+      fb.drawBox(cam, p.x - 3.4, p.y - 3.4, z, p.x + 3.4, p.y + 3.4, z + 1, 30, 46, 64);
+      if (stage === "remnants") {
+        fb.drawBox(cam, p.x + 3.6, p.y - 1, z + 4, p.x + 5.4, p.y + 1, z + 4.8, 96, 140, 70);
+        continue;
+      }
+      const [pr, pg, pb] = standing ? [120, 84, 50] : [48, 38, 32];
+      fb.drawBox(cam, p.x - 5, p.y - 0.9, z, p.x - 3.4, p.y + 0.9, z + (standing ? 13 : 7), pr, pg, pb);
+      fb.drawBox(cam, p.x + 3.4, p.y - 0.9, z, p.x + 5, p.y + 0.9, z + (standing ? 13 : 5), pr, pg, pb);
+      if (standing) {
+        fb.drawBox(cam, p.x - 5, p.y - 0.6, z + 11, p.x + 5, p.y + 0.6, z + 12.2, pr, pg, pb);
+        fb.drawBox(cam, p.x - 6.5, p.y - 4, z + 13, p.x + 6.5, p.y + 4, z + 14.5, 150, 74, 52);
+        fb.drawBox(cam, p.x - 5, p.y - 2.5, z + 14.5, p.x + 5, p.y + 2.5, z + 16, 136, 66, 46);
+        fb.drawBox(cam, p.x - 1.1, p.y - 1.1, z + 7, p.x + 1.1, p.y + 1.1, z + 9.5, 104, 80, 56);
+      }
+      continue;
+    }
+    if (p.kind === "woodpile") {
+      if (!standing) continue;
+      const ax = Math.cos(p.yaw), ay = Math.sin(p.yaw);
+      for (let row = 0; row < 3; row++) {
+        for (let k = -2 + (row ? 0 : 0); k <= 2 - row; k++) {
+          const off = (k + row * 0.5) * 2.6;
+          const x = p.x + ax * off, y = p.y + ay * off;
+          fb.drawBox(cam, x - 1.2, y - 1.2, z + row * 2.2, x + 1.2, y + 1.2, z + row * 2.2 + 2.2, 150 - row * 8, 104 - row * 6, 60);
+        }
+      }
+      continue;
+    }
+    if (p.kind === "barrel") {
+      if (stage === "remnants") continue;
+      for (const [ox, oy] of [[0, 0], [3, 1.5]]) {
+        const x = p.x + ox, y = p.y + oy;
+        const h = burning ? 2.4 : 6;
+        const [br, bg, bb] = burning ? [44, 36, 30] : [128, 88, 52];
+        fb.drawBox(cam, x - 1.5, y - 1.5, z, x + 1.5, y + 1.5, z + h, br, bg, bb);
+        if (!burning) fb.drawBox(cam, x - 1.7, y - 1.7, z + h * 0.55, x + 1.7, y + 1.7, z + h * 0.55 + 0.8, 70, 64, 60);
+      }
+      continue;
+    }
+    if (p.kind === "hay" && standing) {
+      fb.drawBox(cam, p.x - 5, p.y - 4, z, p.x + 5, p.y + 4, z + 4, 214, 182, 92);
+      fb.drawBox(cam, p.x - 3.6, p.y - 2.8, z + 4, p.x + 3.6, p.y + 2.8, z + 6.5, 226, 196, 104);
     }
   }
 }

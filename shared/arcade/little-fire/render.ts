@@ -116,7 +116,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private cozyBlend = 0;
   private npcBlend = 0;
   private npcShot: {
-    npc: WandererCamp;
+    /** A camp NPC or Bram: anyone with a fire of their own. */
+    npc: Pick<WandererCamp, "x" | "y" | "z" | "fireX" | "fireY" | "fireZ">;
     eye: { x: number; y: number; z: number };
     target: { x: number; y: number; z: number };
   } | null = null;
@@ -346,7 +347,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const camRes = this.camTick.tick(s.t, s.worldVersion);
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
-    const focusNpc = s.npcUnlock?.npc ?? s.npcTrade;
+    const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
     if (camRes.reset || s.calm || isTitle) {
       this.camTick.reset(s.t, s.worldVersion);
@@ -428,12 +429,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const x = npc.x * 0.68 + npc.fireX * 0.22 + s.hero.x * 0.1;
       const y = npc.y * 0.68 + npc.fireY * 0.22 + s.hero.y * 0.1;
       const z = npc.z * 0.68 + npc.fireZ * 0.32;
-      const distance = 96 + Math.max(0, Math.hypot(hx, hy) - 36) * 0.6;
+      // Bram at home: pull back and up so the village stands round him.
+      const v = s.village;
+      const village = npc === s.nomadTrade && v && s.villageStage === "standing" && Math.hypot(npc.fireX - v.x, npc.fireY - v.y) < 40;
+      const distance = (village ? 150 : 96) + Math.max(0, Math.hypot(hx, hy) - 36) * 0.6;
       const ex = x + Math.cos(angle) * distance;
       const ey = y + Math.sin(angle) * distance;
       this.npcShot = {
         npc,
-        eye: { x: ex, y: ey, z: Math.max(z + 40, this.heightAt(ex, ey) + 24) },
+        eye: { x: ex, y: ey, z: Math.max(z + (village ? 85 : 40), this.heightAt(ex, ey) + 24) },
         target: { x, y, z: z + 9 },
       };
     }

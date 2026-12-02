@@ -10,7 +10,7 @@ import { INK, PixelPainter } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { decorRadius } from "../../decor";
 import { FOES } from "../../foes";
-import { bridgeBounds, type StoryCard, type NpcUnlock, type WandererCamp } from "../../sim";
+import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawKnockdownStars } from "../hero";
 
@@ -117,10 +117,34 @@ export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
   f.pill(layout.close, keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
 }
 
+/** Bram's panel: his one bargain of the day. */
+export function drawNomadTrade(f: OverlaysFrame, nomad: RimNomad): void {
+  const s = f.sim;
+  const layout = s.nomadTradeLayout();
+  const { x, y, w } = layout.panel;
+  const keyHints = s.inputMode === "pointer";
+  const ready = s.nomadTradeReady(nomad);
+  f.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: nomad.accent, cut: 3 });
+  f.text(nomad.name, x + 9, y + 9, nomad.accent);
+  const wood = `PACK ${s.hero.wood}W`;
+  f.text(wood, x + w - 9 - textWidth(wood), y + 9, "#fff0d3");
+  f.text(PixelPainter.clip(nomad.offerLabel, Math.floor((w - 18) / ADVANCE)), x + 9, y + 21, "#fff0d3");
+  const news = s.nomadNews;
+  const note = news ?? (nomad.tradedToday ? "ONE BARGAIN A DAY · BACK AT DAWN" : "ONE CLEAN TRADE · NO UPKEEP");
+  f.text(PixelPainter.clip(note, Math.floor((w - 18) / ADVANCE)), x + 9, y + 33, news ? "#ffe8b0" : "#d5c1a4");
+  const label = nomad.tradedToday ? "TRADED TODAY" : `TRADE ${nomad.offerCost}W`;
+  // The same buttons as the camps' panels.
+  f.bevelButton(layout.trade, label, {
+    bg: "#4d3828", accent: "#efbd78", disabled: !ready, keyBadge: keyHints && ready ? "1" : null,
+  });
+  f.bevelButton(layout.news, "NEWS", { bg: "#334a38", accent: "#9ecc8a", keyBadge: keyHints ? "2" : null });
+  f.pill(layout.close, keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
+}
+
 export function drawWorldOverlays(f: OverlaysFrame): void {
   const { cam } = f;
   const s = f.sim;
-  if (s.npcUnlock || s.npcTrade || s.storyCard) return;
+  if (s.npcUnlock || s.npcTrade || s.nomadTrade || s.storyCard) return;
   if (s.cozyMode) {
     for (const p of s.pops) {
       const sp = f.toScreen2D(cam, p.x, p.y, p.z);

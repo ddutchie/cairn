@@ -62,7 +62,7 @@ export class Autopilot {
       sim.dismissStoryCard();
       return;
     }
-    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.showMap || sim.showSheet) return;
+    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.nomadTrade || sim.showMap || sim.showSheet) return;
     if (sim.hasForgedWeapon && sim.weapon !== "forge") sim.equipItem("forge");
     if (sim.nightsSurvived > 0 && sim.armor === "clothes") {
       sim.equipItem(sim.heroClass === "melee" ? "hearthplate" : "trailcoat");

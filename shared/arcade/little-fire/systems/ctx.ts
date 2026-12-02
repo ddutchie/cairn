@@ -84,6 +84,7 @@ export interface SimCtx {
   readonly W: LittleFireSim["W"];
   readonly H: LittleFireSim["H"];
   npcTrade: LittleFireSim["npcTrade"];
+  nomadTrade: LittleFireSim["nomadTrade"];
   readonly keys: LittleFireSim["keys"];
   moveTarget: LittleFireSim["moveTarget"];
   readonly cancel: LittleFireSim["cancel"];

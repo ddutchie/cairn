@@ -12,7 +12,7 @@ import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../../sim";
 import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
 import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
-import { drawStoryCard, drawNpcTrade, drawNpcUnlock } from "./overlays";
+import { drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "drawCompass"
@@ -28,6 +28,10 @@ export function drawHud(f: HudFrame): void {
     return;
   }
 
+  if (s.nomadTrade) {
+    drawNomadTrade(f, s.nomadTrade);
+    return;
+  }
   if (s.npcTrade) {
     drawNpcTrade(f, s.npcTrade);
     return;

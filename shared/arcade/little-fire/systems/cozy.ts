@@ -7,7 +7,7 @@ import type { SimCtx } from "./ctx";
 
 export type CozyCtx = Pick<SimCtx,
   | "calm" | "canWalkTo" | "cozyMode" | "cozyPenguinId" | "dragCurrent" | "dragMoved" | "dragOrigin" | "events"
-  | "fire" | "groundHeight" | "hero" | "keys" | "moveTarget" | "npcTrade" | "npcUnlock" | "particles" | "penguins"
+  | "fire" | "groundHeight" | "hero" | "keys" | "moveTarget" | "npcTrade" | "nomadTrade" | "npcUnlock" | "particles" | "penguins"
   | "pops" | "rand" | "showMap" | "showSheet" | "soundAt" | "soundRand" | "state" | "surfaceZ" | "t">;
 
 export class CozySystem {
@@ -33,7 +33,7 @@ export class CozySystem {
 
   /** Zoom into a calm, ambient fireside break beside the campfire and a penguin (pauses combat & clock). */
   enterCozyMode(p: Penguin): boolean {
-    if (this.ctx.state !== "play" || !this.ctx.fire.lit || this.ctx.npcUnlock || this.ctx.npcTrade) return false;
+    if (this.ctx.state !== "play" || !this.ctx.fire.lit || this.ctx.npcUnlock || this.ctx.npcTrade || this.ctx.nomadTrade) return false;
     if (Math.hypot(p.x - this.ctx.fire.x, p.y - this.ctx.fire.y) > 68) return false;
     this.ctx.cozyMode = true;
     this.ctx.cozyPenguinId = p.id;

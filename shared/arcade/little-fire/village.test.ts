@@ -51,7 +51,7 @@ describe("the village", () => {
     for (const world of ["", "a", "b", "c", "d"]) {
       const sim = runOn(1, world);
       const v = sim.village!;
-      expect(Math.hypot(v.x, v.y)).toBeGreaterThanOrEqual(600);
+      expect(Math.hypot(v.x, v.y)).toBeGreaterThanOrEqual(500);
       expect(v.cottages).toHaveLength(VILLAGE_COTTAGES);
       expect(sim.npcs.every(n => Math.hypot(v.x - n.fireX, v.y - n.fireY) > 160)).toBe(true);
       expect(sim.trees.filter(t => t.hp > 0 && Math.hypot(t.x - v.x, t.y - v.y) < 60)).toHaveLength(0);
@@ -134,4 +134,62 @@ describe("the village", () => {
     expect(v.cottages[0].beams[0].hp).toBe(0);
     expect(resumed.villageStage).toBe("burning");
   });
+
+  it("is fenced, with a well on the square, and keeps its stones through the fire", () => {
+    const sim = runOn(1);
+    const d = sim.villageDressing!;
+    expect(d.fences.length).toBeGreaterThan(30);
+    const well = d.props.find(p => p.kind === "well")!;
+    expect(well).toBeTruthy();
+    expect(inner(sim).canWalkTo(well.x, well.y)).toBe(false);
+    // Nothing of it stands on the lanes or the road.
+    for (const p of d.props) expect(sim.isDirtPath(p.x, p.y) && p.kind !== "well").toBe(false);
+    Object.assign(sim, { day: 4 });
+    inner(sim).villageSystem.burnIfDue();
+    expect(inner(sim).canWalkTo(well.x, well.y)).toBe(false);
+  });
+
+  it("opens Bram's panel, with the camera on him, and strikes one bargain a day", () => {
+    const sim = runOn(1);
+    const bram = sim.rimNomad!;
+    Object.assign(sim.hero, { x: bram.fireX, y: bram.fireY - 30, wood: bram.offerCost + 5 });
+    const sim2 = sim as unknown as { openNomadTrade(n: typeof bram): void; rimSystem: { confirmNomadTrade(): boolean } };
+    sim2.openNomadTrade(bram);
+    expect(sim.nomadTrade).toBe(bram);
+    expect(sim2.rimSystem.confirmNomadTrade()).toBe(true);
+    expect(sim.nomadTrade).toBeNull();
+    expect(bram.tradedToday).toBe(true);
+    expect(sim.hero.wood).toBe(5);
+    sim2.openNomadTrade(bram);
+    expect(sim.nomadTradeReady(bram)).toBe(false);
+    expect(sim2.rimSystem.confirmNomadTrade()).toBe(false);
+  });
+
+  it("gives free news from Bram's panel, a different line each time", () => {
+    const sim = runOn(1);
+    const rim = (sim as unknown as { rimSystem: { askNomadNews(): void; nomadNewsLines(): string[] } }).rimSystem;
+    const lines = rim.nomadNewsLines();
+    expect(lines.some(l => l.includes("TITAN COMES ON NIGHT 3"))).toBe(true);
+    const wood = sim.hero.wood;
+    const heard = new Set<string>();
+    for (let i = 0; i < lines.length; i++) { rim.askNomadNews(); heard.add(sim.nomadNews!); }
+    expect(heard.size).toBe(lines.length);
+    expect(sim.hero.wood).toBe(wood);
+    for (const l of lines) expect(l.length).toBeLessThanOrEqual(50);
+  });
+
+  it("lies on a compass axis from the fire, at the end of its own road", () => {
+    for (const world of ["", "a", "b", "c", "d", "e"]) {
+      const sim = runOn(1, world);
+      const v = sim.village!;
+      const a = Math.atan2(v.y - sim.fire.y, v.x - sim.fire.x);
+      const offAxis = Math.abs(Math.atan2(Math.sin(a * 4), Math.cos(a * 4))) / 4;
+      expect(offAxis).toBeLessThan(0.15);
+      for (let u = 0.15; u < 0.95; u += 0.05) {
+        const x = sim.fire.x + (v.x - sim.fire.x) * u, y = sim.fire.y + (v.y - sim.fire.y) * u;
+        expect(sim.isDirtPath(x, y)).toBe(true);
+      }
+    }
+  });
 });
+

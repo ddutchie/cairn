@@ -417,6 +417,9 @@ export interface LittleFireSpec {
 /** Ticks between the quiet daytime saves (30 s), so a run killed without warning loses little. */
 const DAY_AUTOSAVE_TICKS = 1800;
 
+/** A title-screen class card's height. */
+const CLASS_CARD_H = 46;
+
 export function seedFromProjects(projects: ArcadeProject[]): number {
   let h = 0x811c9dc5;
   for (const p of projects) {
@@ -563,6 +566,8 @@ export class LittleFireSim implements RendererPort {
   /** Sim tick the story card opened, so a held key or stray tap does not skip it at once. */
   storyCardAt = 0;
   npcTrade: WandererCamp | null = null;
+  /** Bram's trade panel, open with the camera on him. */
+  nomadTrade: RimNomad | null = null;
   /** Debug freeze: pauses the clock, AI, fire and particles for inspection (KeyP or tap the phase label). */
   frozen = false;
   /** Classes that have survived 5 nights in this session, displayed as mastery banners by the tent. */
@@ -839,6 +844,7 @@ export class LittleFireSim implements RendererPort {
     this.cozyPenguinId = null;
     this.npcUnlock = null;
     this.npcTrade = null;
+    this.nomadTrade = null;
     this.storyCard = null;
     this.wandererSystem.babbles = [];
     this.cozySystem.cozySavedHero = null;
@@ -852,7 +858,7 @@ export class LittleFireSim implements RendererPort {
     this.bossSpawnedTonight = false;
   }
 
-  /** Class card rectangles on the title screen (bottom-docked so the death/action stays visible mid-screen). */
+  /** Class card rectangles on the title screen: name, emblem and strength, nothing twice (bottom-docked so the death/action stays visible mid-screen). */
   classCardRects(): { id: HeroClass; x: number; y: number; w: number; h: number }[] {
     const f = hudFrame(this.hud, this.W, this.H);
     const availW = f.content.rx - f.content.lx - 12;
@@ -862,14 +868,14 @@ export class LittleFireSim implements RendererPort {
     const x0 = Math.round(f.content.cx - totalW / 2);
     // Dock above the start button: button sits at bottom.y-28 (h 20),
     // cards sit 6px above it so the middle of the screen stays clear.
-    const y0 = Math.round(f.bottom.y - 28 - 6 - 74);
+    const y0 = Math.round(f.bottom.y - 28 - 6 - CLASS_CARD_H);
     const classes: HeroClass[] = ["range", "magic", "melee"];
     return classes.map((id, i) => ({
       id,
       x: x0 + i * (cardW + gap),
       y: y0,
       w: cardW,
-      h: 74,
+      h: CLASS_CARD_H,
     }));
   }
 
@@ -921,7 +927,7 @@ export class LittleFireSim implements RendererPort {
   /** Claim an action touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock || this.storyCard ||
-      this.npcTrade || this.cozyMode || this.caveChestOpen || !this.isActionButtonHit(x, y)) return false;
+      this.npcTrade || this.nomadTrade || this.cozyMode || this.caveChestOpen || !this.isActionButtonHit(x, y)) return false;
     this.performAction();
     // The button owns this touch even if the attack is still on cooldown.
     return true;
@@ -1243,6 +1249,8 @@ export class LittleFireSim implements RendererPort {
     get H() { return sim.H; },
     get npcTrade() { return sim.npcTrade; },
     set npcTrade(v) { sim.npcTrade = v; },
+    get nomadTrade() { return sim.nomadTrade; },
+    set nomadTrade(v) { sim.nomadTrade = v; },
     get keys() { return sim.keys; },
     get moveTarget() { return sim.moveTarget; },
     set moveTarget(v) { sim.moveTarget = v; },
@@ -1387,6 +1395,7 @@ export class LittleFireSim implements RendererPort {
   /** The village (owned by `systems/village.ts`): standing in Act I, ruins in Act II, remnants after. */
   get village() { return this.villageSystem.village; }
   get villageStage() { return this.villageSystem.stage; }
+  get villageDressing() { return this.villageSystem.dressing; }
   /** A burned village's beam within salvage reach. */
   get nearbyBeam(): Beam | null { return this.villageSystem.nearbyBeam; }
 
@@ -1453,6 +1462,10 @@ export class LittleFireSim implements RendererPort {
   get nearbyRimNomad() { return this.rimSystem.nearbyRimNomad; }
   relocateRimNomad(...args: Parameters<RimSystem["relocateRimNomad"]>) { return this.rimSystem.relocateRimNomad(...args); }
   tradeWithRimNomad(...args: Parameters<RimSystem["tradeWithRimNomad"]>) { return this.rimSystem.tradeWithRimNomad(...args); }
+  nomadTradeLayout() { return this.rimSystem.nomadTradeLayout(); }
+  nomadTradeReady(nomad: RimNomad) { return this.rimSystem.nomadTradeReady(nomad); }
+  get nomadNews() { return this.rimSystem.nomadNews; }
+  private openNomadTrade(nomad: RimNomad): void { this.rimSystem.openNomadTrade(nomad); }
   get nearbyNpc() { return this.wandererSystem.nearbyNpc; }
   npcUpgradeCost(...args: Parameters<WandererSystem["npcUpgradeCost"]>) { return this.wandererSystem.npcUpgradeCost(...args); }
   npcTradeOptions(...args: Parameters<WandererSystem["npcTradeOptions"]>) { return this.wandererSystem.npcTradeOptions(...args); }
@@ -1817,6 +1830,20 @@ export class LittleFireSim implements RendererPort {
       return;
     }
 
+    if (this.nomadTrade) {
+      const layout = this.nomadTradeLayout();
+      if (inRect(layout.close, x, y)) this.nomadTrade = null;
+      else if (inRect(layout.trade, x, y)) this.rimSystem.confirmNomadTrade();
+      else if (inRect(layout.news, x, y)) this.rimSystem.askNomadNews();
+      else if (!inRect(layout.panel, x, y)) {
+        this.nomadTrade = null;
+        this.dragOrigin = this.dragCurrent = { x, y };
+        this.dragMoved = false;
+        this.dismissingTrade = true;
+      }
+      return;
+    }
+
     if (this.npcTrade) {
       const layout = this.npcTradeLayout();
       if (inRect(layout.close, x, y)) this.npcTrade = null;
@@ -1824,6 +1851,7 @@ export class LittleFireSim implements RendererPort {
       else if (inRect(layout.topup, x, y)) this.tradeWithNpc("topup", this.npcTrade);
       else if (!inRect(layout.panel, x, y)) {
         this.npcTrade = null;
+    this.nomadTrade = null;
         this.dragOrigin = this.dragCurrent = { x, y };
         this.dragMoved = false;
         this.dismissingTrade = true;
@@ -1885,7 +1913,7 @@ export class LittleFireSim implements RendererPort {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
         if (ev) this.claimEdgeEvent(ev);
-        else if (nomad) this.tradeWithRimNomad(nomad);
+        else if (nomad) this.openNomadTrade(nomad);
         else if (npc) this.openNpcTrade(npc);
         else if (windbreakOk) this.buildWindbreak();
         else if (this.canFeedFire) this.feedFire();
@@ -1969,7 +1997,7 @@ export class LittleFireSim implements RendererPort {
         if (tappedEv && Math.hypot(this.hero.x - tappedEv.x, this.hero.y - tappedEv.y) <= 58) {
           this.claimEdgeEvent(tappedEv);
         } else if (tappedNomad && Math.hypot(this.hero.x - tappedNomad.fireX, this.hero.y - tappedNomad.fireY) <= 58) {
-          this.tradeWithRimNomad(tappedNomad);
+          this.openNomadTrade(tappedNomad);
         } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
           this.openNpcTrade(tappedNpc);
         } else if (tappedPenguin) {
@@ -2100,6 +2128,13 @@ export class LittleFireSim implements RendererPort {
     const moveKey =
       code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" ||
       code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD";
+    if (this.nomadTrade && isDown && moveKey) this.nomadTrade = null;
+    if (this.nomadTrade) {
+      if (isDown && code === "Escape") this.nomadTrade = null;
+      else if (isDown && (code === "Digit1" || code === "Enter")) this.rimSystem.confirmNomadTrade();
+      else if (isDown && code === "Digit2") this.rimSystem.askNomadNews();
+      return true;
+    }
     if (this.npcTrade && isDown && moveKey) this.npcTrade = null;
     if (this.npcTrade) {
       if (isDown && code === "Escape") this.npcTrade = null;
@@ -2166,7 +2201,7 @@ export class LittleFireSim implements RendererPort {
         return true;
       }
       if (this.nearbyRimNomad) {
-        this.tradeWithRimNomad(this.nearbyRimNomad);
+        this.openNomadTrade(this.nearbyRimNomad);
         return true;
       }
       if (this.nearbyNpc) {
@@ -2303,7 +2338,7 @@ export class LittleFireSim implements RendererPort {
   /** Whether the run is somewhere a daytime save can be taken: on the surface, by day, with no card open. */
   private get canSaveNow(): boolean {
     return this.state === "play" && !this.cave && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
-      !this.npcTrade && !this.storyCard && !this.showSheet && !this.showMap && !this.frozen;
+      !this.npcTrade && !this.nomadTrade && !this.storyCard && !this.showSheet && !this.showMap && !this.frozen;
   }
 
   /** The dawn checkpoint: taken as each day begins, when every foe is gone. */
@@ -2461,7 +2496,7 @@ export class LittleFireSim implements RendererPort {
     // Speakers keep talking through the trade and upgrade close-ups, which hold the world still.
     if (this.state === "play") this.wandererSystem.stepBabble();
 
-    if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade) return;
+    if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade || this.nomadTrade) return;
     if (this.npcUnlock || this.storyCard) {
       this.animT++;
       this.particleSystem.stepParticles();

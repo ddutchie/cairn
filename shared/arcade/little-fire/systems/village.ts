@@ -67,7 +67,7 @@ export interface Village {
 export type VillageCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "day" | "endRun" | "events" | "fire" | "hero" | "heroChopDamage"
   | "isWater" | "nextId" | "npcs" | "particles" | "phase" | "pops" | "projects" | "pushDrop" | "rand" | "rocks" | "seed" | "shake" | "state"
-  | "riverCenterY" | "riverHalfWidth" | "surfaceZ" | "t" | "trees" | "zoneCenters">;
+  | "riverCenterY" | "riverHalfWidth" | "riverSide" | "surfaceZ" | "t" | "trees" | "zoneAt">;
 
 export type VillageStage = "standing" | "burning" | "remnants";
 
@@ -82,6 +82,10 @@ export const COTTAGE_SIZES: readonly { hx: number; hy: number; h: number }[] = [
 /** The trodden square around Bram's fire, and the width of its lanes. */
 export const SQUARE_R = 26;
 const LANE_HALF = 3.5;
+/** Half the road's width from the camp (the valley's own roads are wider, 20). */
+const ROAD_HALF = 10;
+/** The woods round the camp keep their trees, road or not: they are the hero's first wood. */
+const CAMP_WOODS = 200;
 /** The village's distance from the fire: well out, past its quadrant's camp. */
 const VILLAGE_DIST = 640;
 /** The clearing felled around it, and the room it keeps from the wanderers' camps. */
@@ -98,11 +102,14 @@ export class VillageSystem {
 
   reset(): void {
     this.village = null;
+    this.dressing = null;
     this.emberCd = 0;
   }
 
   load(village: Village | null): void {
     this.village = village;
+    // Same layout as the seed's, so the same dressing (a load swaps in the saved copy).
+    if (village && this.dressing) dressings.set(village, this.dressing);
   }
 
   get stage(): VillageStage {
@@ -115,11 +122,19 @@ export class VillageSystem {
     return this.stage === "burning";
   }
 
+  /** The village's fences, gardens and props (derived from its layout; `null` until there is one). */
+  dressing: VillageDressing | null = null;
+
   /** Builds the village with the world (it is the seed's, like the camps). */
   build(): void {
     // The last world's cottages must not block this one's layout.
     this.village = null;
-    this.village = this.buildVillage();
+    this.dressing = null;
+    const v = this.buildVillage();
+    // Laid out as open ground: the gardens sit right against the walls.
+    this.village = null;
+    this.dressing = villageDressing(v, (x, y) => this.ctx.canWalkTo(x, y) && !this.ctx.isWater(x, y));
+    this.village = v;
     this.emberCd = 0;
   }
 
@@ -140,7 +155,11 @@ export class VillageSystem {
   /** Standing cottages are solid; ruins can be walked through. */
   blocks(x: number, y: number): boolean {
     const v = this.village;
-    if (!v || v.burned || Math.abs(x - v.x) > CLEARING_R || Math.abs(y - v.y) > CLEARING_R) return false;
+    if (!v || Math.abs(x - v.x) > CLEARING_R || Math.abs(y - v.y) > CLEARING_R) return false;
+    // The well's stones stand through everything.
+    const well = this.dressing?.props.find(p => p.kind === "well");
+    if (well && Math.hypot(x - well.x, y - well.y) < WELL_R + 1) return true;
+    if (v.burned) return false;
     return v.cottages.some(c => {
       const sz = cottageSize(c);
       return Math.abs(x - c.x) < sz.hx + 1.5 && Math.abs(y - c.y) < sz.hy + 1.5;
@@ -154,6 +173,10 @@ export class VillageSystem {
   isGround(x: number, y: number): boolean {
     const v = this.village;
     if (!v) return false;
+    // The road runs straight from the camp to the village square.
+    const fx = this.ctx.fire.x, fy = this.ctx.fire.y;
+    const along = Math.hypot(x - fx, y - fy);
+    if (onSegment(x, y, fx, fy, v.x, v.y, ROAD_HALF + Math.sin(along * 0.045) * 1.5)) return true;
     const dx = x - v.x, dy = y - v.y;
     if (Math.abs(dx) > CLEARING_R + 60 || Math.abs(dy) > CLEARING_R + 60) return false;
     // A ragged edge, so the square reads as worn ground rather than a disc.
@@ -163,36 +186,54 @@ export class VillageSystem {
       const d = doorOf(c, v);
       if (onSegment(x, y, v.x, v.y, d.x + d.nx * 3, d.y + d.ny * 3, LANE_HALF)) return true;
     }
-    // The road leaves toward the fire, narrowing and widening as it goes.
-    const ex = v.x - Math.cos(v.bearing) * (CLEARING_R + 50), ey = v.y - Math.sin(v.bearing) * (CLEARING_R + 50);
-    return onSegment(x, y, v.x, v.y, ex, ey, LANE_HALF + 1 + Math.sin(Math.hypot(dx, dy) * 0.06));
+    return false;
+  }
+
+  /** The road to a spot must keep to dry ground clear of crags and boulders. */
+  private roadClear(x: number, y: number): boolean {
+    const { fire } = this.ctx;
+    const len = Math.hypot(x - fire.x, y - fire.y);
+    for (let d = 60; d < len - SQUARE_R; d += 12) {
+      const u = d / len;
+      const px = fire.x + (x - fire.x) * u, py = fire.y + (y - fire.y) * u;
+      if (this.ctx.isWater(px, py) || !this.ctx.canWalkTo(px, py)) return false;
+    }
+    return true;
   }
 
   /**
-   * Lays the village out in a seeded quadrant, past that quadrant's camp: a
-   * trip from the fire, as Bram's rim camp is, in a clearing of its own.
+   * Lays the village out on a compass axis from the fire, a trip out as
+   * Bram's rim camp is, in a clearing of its own at the end of its own road.
    */
   private buildVillage(): Village {
     const roll = mulberry32((this.ctx.seed ^ 0x56494c4c) >>> 0);
-    const zones = Object.values(this.ctx.zoneCenters);
-    const zone = zones[Math.floor(roll() * zones.length)];
-    const zd = Math.hypot(zone.x, zone.y) || 1;
-    let cx = 0, cy = 0, best = -1;
-    // The open spot with the most dry ground around it, out past the camps.
-    for (const extra of [0, 60, -60, 120, 180]) {
-      for (const turn of [0, 0.2, -0.2, 0.4, -0.4, 0.6, -0.6]) {
-        const a = Math.atan2(zone.y, zone.x) + turn;
-        const d = Math.max(VILLAGE_DIST, zd + 200) + extra;
-        const x = Math.cos(a) * d, y = Math.sin(a) * d;
-        const open = this.openness(x, y);
-        if (open > best) { best = open; cx = x; cy = y; }
+    // Straight out from the fire on a compass axis, with a road to it. The axis
+    // away from the river comes first: the bridges and the near camps' roads
+    // take the others.
+    const away = Math.atan2(-this.ctx.riverSide, 0);
+    const axes = [away, away + Math.PI / 2, away - Math.PI / 2];
+    let cx = 0, cy = 0, best = -1, axis = away;
+    // Near the axis if the axis itself is blocked; any road at all as a last resort.
+    for (const needRoad of [true, false]) {
+      for (const [rank, a0] of axes.entries()) {
+        for (const turn of [0, 0.12, -0.12]) {
+          const a = a0 + turn;
+          for (const d of [VILLAGE_DIST, 700, 580, 760, 520]) {
+            const x = this.ctx.fire.x + Math.cos(a) * d, y = this.ctx.fire.y + Math.sin(a) * d;
+            if (needRoad && !this.roadClear(x, y)) continue;
+            const zone = this.ctx.zoneAt(x, y);
+            const open = this.openness(x, y) * (zone === "cavern" || zone === "crags" ? 0.6 : 1) * (rank ? 0.85 : 1) * (turn ? 0.9 : 1);
+            if (open > best) { best = open; cx = x; cy = y; axis = a; }
+          }
+        }
+        if (best >= 0.9) break;
       }
-      if (best >= 1) break;
+      if (best > 0) break;
     }
     // Names draw from their own stream, so the layout never depends on the notes.
     const names = this.noteNames(mulberry32((this.ctx.seed ^ 0x4e414d45) >>> 0));
     const cottages: Cottage[] = [];
-    const base = Math.atan2(zone.y, zone.x);
+    const base = axis;
     for (let i = 0; i < 24 && cottages.length < VILLAGE_COTTAGES; i++) {
       const a = base + (i * 2.399963) + roll() * 0.3;
       const r = 48 + (i % 4) * 9 + roll() * 10;
@@ -219,7 +260,10 @@ export class VillageSystem {
     const trees = this.ctx.trees;
     for (let i = trees.length - 1; i >= 0; i--) {
       const tree = trees[i];
-      if (Math.hypot(tree.x - cx, tree.y - cy) < CLEARING_R || cottages.some(c => Math.hypot(tree.x - c.x, tree.y - c.y) < 40)) trees.splice(i, 1);
+      if (Math.hypot(tree.x - cx, tree.y - cy) < CLEARING_R || cottages.some(c => Math.hypot(tree.x - c.x, tree.y - c.y) < 40) ||
+        // The road is cut through the woods, but the camp's own trees stay.
+        (Math.hypot(tree.x - this.ctx.fire.x, tree.y - this.ctx.fire.y) > CAMP_WOODS &&
+          onSegment(tree.x, tree.y, this.ctx.fire.x, this.ctx.fire.y, cx, cy, ROAD_HALF + 4))) trees.splice(i, 1);
     }
     this.village = village;
     const rocks = this.ctx.rocks;
@@ -251,6 +295,8 @@ export class VillageSystem {
     if (!this.ctx.canWalkTo(x, y)) return false;
     if (Math.hypot(x - this.ctx.fire.x, y - this.ctx.fire.y) < 90) return false;
     if (placed.some(c => Math.hypot(c.x - x, c.y - y) < 40)) return false;
+    // Off the road in from the camp.
+    if (onSegment(x, y, this.ctx.fire.x, this.ctx.fire.y, cx, cy, ROAD_HALF + 22)) return false;
     // Room in the middle for Bram's fire and the square.
     if (Math.hypot(x - cx, y - cy) < SQUARE_R + 16) return false;
     if (this.ctx.rocks.some(r => r.kind !== "flower" && r.kind !== "rock" && Math.hypot(r.x - x, r.y - y) < 24)) return false;
@@ -392,4 +438,121 @@ function onSegment(x: number, y: number, ax: number, ay: number, bx: number, by:
   const len2 = vx * vx + vy * vy || 1;
   const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / len2));
   return Math.hypot(x - ax - vx * t, y - ay - vy * t) < half;
+}
+
+/** A run of fence between two posts. */
+export interface VillageFence { ax: number; ay: number; bx: number; by: number }
+export interface VillageProp {
+  kind: "well" | "woodpile" | "barrel" | "hay";
+  x: number;
+  y: number;
+  /** Which way a woodpile or barrels run along a wall (radians). */
+  yaw: number;
+  /** The cottage a prop leans on, if any (it burns with it). */
+  cottage: number | null;
+}
+export interface Garden { cottage: number; x0: number; y0: number; x1: number; y1: number; alongX: boolean }
+export interface VillageDressing { fences: VillageFence[]; gardens: Garden[]; props: VillageProp[]; wellR: number }
+
+const dressings = new WeakMap<Village, VillageDressing>();
+/** Fence runs are at most this long between posts. */
+const FENCE_SPAN = 8;
+const WELL_R = 6;
+
+/**
+ * Fences, gardens and props, laid out from the village itself, so a save
+ * needs nothing more: a broken fence round the clearing with a gate where the
+ * road leaves, a fenced garden behind each cottage that has room, a well on
+ * the square, and woodpiles and barrels by the walls.
+ */
+export function villageDressing(v: Village, walkable: (x: number, y: number) => boolean): VillageDressing {
+  const cached = dressings.get(v);
+  if (cached) return cached;
+  const fences: VillageFence[] = [], gardens: Garden[] = [], props: VillageProp[] = [];
+  const run = (ax: number, ay: number, bx: number, by: number) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / FENCE_SPAN));
+    for (let k = 0; k < n; k++) {
+      const u0 = k / n, u1 = (k + 1) / n;
+      fences.push({ ax: ax + (bx - ax) * u0, ay: ay + (by - ay) * u0, bx: ax + (bx - ax) * u1, by: ay + (by - ay) * u1 });
+    }
+  };
+  const inHouse = (x: number, y: number, pad: number, skip = -1) => v.cottages.some((c, i) => {
+    if (i === skip) return false;
+    const sz = cottageSize(c);
+    return Math.abs(x - c.x) < sz.hx + pad && Math.abs(y - c.y) < sz.hy + pad;
+  });
+  const lanes = (x: number, y: number, half: number) => v.cottages.some(c => {
+    const d = doorOf(c, v);
+    return onSegment(x, y, v.x, v.y, d.x + d.nx * 3, d.y + d.ny * 3, half);
+  }) || onSegment(x, y, v.x, v.y, v.x - Math.cos(v.bearing) * (CLEARING_R + 50), v.y - Math.sin(v.bearing) * (CLEARING_R + 50), half + ROAD_HALF - LANE_HALF);
+
+  // Round the clearing: posts every few paces, a gap here and there where it fell, and a gate on the road.
+  const ring = CLEARING_R - 12;
+  const segs = Math.round((Math.PI * 2 * ring) / FENCE_SPAN);
+  for (let k = 0; k < segs; k++) {
+    const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
+    const ax = v.x + Math.cos(a0) * ring, ay = v.y + Math.sin(a0) * ring;
+    const bx = v.x + Math.cos(a1) * ring, by = v.y + Math.sin(a1) * ring;
+    const mx = (ax + bx) / 2, my = (ay + by) / 2;
+    if ((k * 7 + v.cottages.length) % 9 === 0) continue;
+    if (lanes(mx, my, 9) || inHouse(mx, my, 6) || !walkable(ax, ay) || !walkable(bx, by)) continue;
+    fences.push({ ax, ay, bx, by });
+  }
+
+  v.cottages.forEach((c, i) => {
+    const sz = cottageSize(c);
+    const door = doorOf(c, v);
+    // The garden runs off the back wall.
+    const depth = 16;
+    const bnx = -door.nx, bny = -door.ny;
+    const alongX = bny !== 0;
+    const half = alongX ? sz.hx : sz.hy;
+    const wall = alongX ? c.y + bny * sz.hy : c.x + bnx * sz.hx;
+    const far = wall + (alongX ? bny : bnx) * depth;
+    const g: Garden = alongX
+      ? { cottage: i, x0: c.x - half, x1: c.x + half, y0: Math.min(wall, far), y1: Math.max(wall, far), alongX }
+      : { cottage: i, y0: c.y - half, y1: c.y + half, x0: Math.min(wall, far), x1: Math.max(wall, far), alongX };
+    const corners = [[g.x0, g.y0], [g.x1, g.y0], [g.x0, g.y1], [g.x1, g.y1]];
+    const fits = corners.every(([x, y]) => walkable(x, y) && !inHouse(x, y, 4, i) && !lanes(x, y, 5)) &&
+      Math.hypot((g.x0 + g.x1) / 2 - v.x, (g.y0 + g.y1) / 2 - v.y) < CLEARING_R - 20;
+    if (fits) {
+      gardens.push(g);
+      // Three sides; the cottage's wall is the fourth.
+      if (alongX) {
+        run(g.x0, wall, g.x0, far);
+        run(g.x1, wall, g.x1, far);
+        run(g.x0, far, g.x1, far);
+      } else {
+        run(wall, g.y0, far, g.y0);
+        run(wall, g.y1, far, g.y1);
+        run(far, g.y0, far, g.y1);
+      }
+    }
+    // A woodpile along one side wall, barrels by the door.
+    const sx = door.ny, sy = door.nx;
+    const side = i % 2 ? 1 : -1;
+    const wx = c.x + sx * side * (sz.hx + 3), wy = c.y + sy * side * (sz.hy + 3);
+    if (walkable(wx, wy) && !lanes(wx, wy, 5)) props.push({ kind: "woodpile", x: wx, y: wy, yaw: sx ? Math.PI / 2 : 0, cottage: i });
+    const along = door.nx ? sz.hy : sz.hx;
+    const bx = door.x + door.nx * 4 + door.ny * along * 0.7 * -side, by = door.y + door.ny * 4 + door.nx * along * 0.7 * -side;
+    if (walkable(bx, by) && !lanes(bx, by, 3)) props.push({ kind: "barrel", x: bx, y: by, yaw: 0, cottage: i });
+  });
+
+  // The well, on the square's far side from the road, clear of the lanes.
+  for (let k = 0; k < 12; k++) {
+    const a = v.bearing + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.5;
+    const x = v.x + Math.cos(a) * (SQUARE_R - 6), y = v.y + Math.sin(a) * (SQUARE_R - 6);
+    if (!lanes(x, y, WELL_R + 2) && walkable(x, y)) {
+      props.push({ kind: "well", x, y, yaw: a, cottage: null });
+      break;
+    }
+  }
+  // A haystack by the gate.
+  const ga = v.bearing + Math.PI + 0.22;
+  const hx = v.x + Math.cos(ga) * (ring - 10), hy = v.y + Math.sin(ga) * (ring - 10);
+  if (walkable(hx, hy) && !lanes(hx, hy, 6)) props.push({ kind: "hay", x: hx, y: hy, yaw: ga, cottage: null });
+
+  const out = { fences, gardens, props, wellR: WELL_R };
+  dressings.set(v, out);
+  return out;
 }

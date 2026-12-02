@@ -2,6 +2,8 @@
  * The edge of the map: Bram, the nomad who moves camp round the rim, and the
  * once-in-a-while events worth the walk out there.
  */
+import { hudFrame } from "../../pixel/hud";
+import { actForDay, actWeather, isBossNight } from "../acts";
 import { clamp } from "../../pixel/kinds";
 import { tickerDuration } from "../../pixel/ui";
 import { WORLD_SCALE as WS } from "../ground";
@@ -14,7 +16,8 @@ export type RimCtx = Pick<SimCtx,
   | "addScore" | "babble" | "banner" | "boons" | "bridges" | "burst" | "canWalkTo" | "decorBlockers" | "edgeEvent"
   | "edgeEventsClaimed" | "events" | "fire" | "groundHeight" | "hero" | "isWater" | "nextId" | "npcs" | "pops"
   | "rand" | "rimNomad" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "state" | "syncUpgradeStats"
-  | "torches" | "tradesMade" | "trees" | "villageHome">;
+  | "torches" | "tradesMade" | "trees" | "villageHome" | "hud" | "W" | "H" | "keys" | "moveTarget" | "cancel"
+  | "nomadTrade" | "caveEntrance" | "day">;
 
 export class RimSystem {
   constructor(private readonly ctx: RimCtx) {}
@@ -239,6 +242,88 @@ export class RimSystem {
   }
 
   /** Complete Bram's daily zero-upkeep outer-rim trade. */
+  /** Bram's trade panel: one offer a day, framed by the same camera as the camps' panels. */
+  nomadTradeLayout() {
+    const { bottom } = hudFrame(this.ctx.hud, this.ctx.W, this.ctx.H);
+    const w = Math.min(220, bottom.rx - bottom.lx);
+    const h = 99;
+    const x = Math.round(bottom.cx - w / 2), y = bottom.y - h - 3;
+    const buttonW = Math.floor((w - 24) / 2);
+    return {
+      panel: { x, y, w, h },
+      trade: { x: x + 9, y: y + 50, w: buttonW, h: 23 },
+      news: { x: x + w - 9 - buttonW, y: y + 50, w: buttonW, h: 23 },
+      close: { x: x + 9, y: y + 79, w: w - 18, h: 14 },
+    };
+  }
+
+  /** What Bram last told the hero in the open panel; cleared when it closes. */
+  nomadNews: string | null = null;
+  private newsTurn = 0;
+
+  /**
+   * Free news from the road: one useful line per press, cycling through
+   * what is true right now (the cavern, the next Titan, tomorrow's storm, a
+   * camp running low, the village).
+   */
+  nomadNewsLines(): string[] {
+    const lines: string[] = [];
+    const { day, fire } = this.ctx;
+    const dir = (x: number, y: number) => {
+      const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+      return dirs[Math.round(((Math.atan2(x - fire.x, y - fire.y) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8];
+    };
+    const cave = this.ctx.caveEntrance;
+    if (cave) lines.push(`THE CAVERN MOUTH LIES ${dir(cave.x, cave.y)} OF YOUR FIRE.`);
+    let boss = day;
+    while (!isBossNight(boss)) boss++;
+    lines.push(boss === day ? "A TITAN COMES TONIGHT. STACK YOUR WOOD." : `A TITAN COMES ON NIGHT ${boss}.`);
+    const tomorrow = actWeather(day + 1);
+    if (tomorrow === "storm") lines.push("A STORM TOMORROW. A WINDBREAK SAVES FUEL.");
+    else if (tomorrow === "snow") lines.push("SNOW TOMORROW. THE FIRE WILL BURN HUNGRY.");
+    const low = this.ctx.npcs.find(n => n.level > 0 && n.stackFuel < n.stackMax * 0.35);
+    if (low) lines.push(`${low.name}'S STACK BURNS LOW, ${dir(low.fireX, low.fireY)}.`);
+    const idle = this.ctx.npcs.find(n => n.level === 0);
+    if (idle) lines.push(`${idle.name} WAITS ${dir(idle.fireX, idle.fireY)}. BRING WOOD.`);
+    const act = actForDay(day)?.number ?? 5;
+    if (act === 1) lines.push("THEY SAY THE VILLAGE IS SAFE. I WONDER.");
+    else if (act === 2) lines.push("RAIDERS COME FROM THE RUINS. MIND THAT SIDE.");
+    else if (act === 3) lines.push("SOMETHING OLD STIRS UNDER THE CAVERN.");
+    else lines.push("THE COLD KEEPS COMING. KEEP YOUR FIRE FED.");
+    return lines;
+  }
+
+  /** The panel's NEWS button: the next line, free. */
+  askNomadNews(): void {
+    const lines = this.nomadNewsLines();
+    this.nomadNews = lines[this.newsTurn++ % lines.length];
+    this.ctx.events.push("panel");
+  }
+
+  /** Whether the day's bargain can be struck now. */
+  nomadTradeReady(nomad: RimNomad): boolean {
+    return !nomad.tradedToday && this.ctx.hero.wood >= nomad.offerCost;
+  }
+
+  openNomadTrade(nomad: RimNomad): void {
+    nomad.discovered = true;
+    this.ctx.nomadTrade = nomad;
+    this.nomadNews = null;
+    this.ctx.keys.clear();
+    this.ctx.moveTarget = null;
+    this.ctx.cancel();
+    this.ctx.events.push("panel");
+    if (!nomad.tradedToday) this.setRimNomadSay(nomad, this.ctx.villageHome ? "WELCOME TO THE VILLAGE! SIT BY MY FIRE A WHILE." : "STILL BREATHING, FRIEND? SO AM I.", 150);
+  }
+
+  /** The panel's trade button: strikes the bargain and closes the panel. */
+  confirmNomadTrade(): boolean {
+    const nomad = this.ctx.nomadTrade;
+    if (!nomad || !this.nomadTradeReady(nomad)) return false;
+    this.ctx.nomadTrade = null;
+    return this.tradeWithRimNomad(nomad);
+  }
+
   tradeWithRimNomad(nomad: RimNomad | null = this.nearbyRimNomad): boolean {
     if (this.ctx.state !== "play" || !nomad) return false;
     nomad.discovered = true;

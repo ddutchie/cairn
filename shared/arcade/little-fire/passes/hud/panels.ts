@@ -277,11 +277,11 @@ export function drawTitle(f: PanelsFrame): void {
       accentBar: sel ? spec.accent : undefined,
     });
 
-    f.textC(spec.id.toUpperCase(), c.x + c.w / 2, c.y + 6, sel ? spec.accent : "#c7d4e6");
-    f.textC(spec.name, c.x + c.w / 2, c.y + 16, "#ffffff");
+    // The class's name, its emblem and what it is good at: the card says each once.
+    f.textC(spec.name, c.x + c.w / 2, c.y + 6, sel ? spec.accent : "#ffffff");
 
-    const ix = c.x + c.w / 2, iy = c.y + 36;
-    f.circle(ix, iy, 10, spec.cloak, 0.7);
+    const ix = c.x + c.w / 2, iy = c.y + 22;
+    f.circle(ix, iy, 9, spec.cloak, 0.7);
     if (c.id === "range") {
       f.line(ix - 3, iy - 6, ix + 3, iy, spec.accent);
       f.line(ix + 3, iy, ix - 3, iy + 6, spec.accent);
@@ -297,8 +297,7 @@ export function drawTitle(f: PanelsFrame): void {
     }
 
     const stat = c.id === "range" ? "LONG RANGE" : c.id === "magic" ? "AOE MAGIC" : "FAST CHOP";
-    f.textC(stat, c.x + c.w / 2, c.y + 52, spec.accent);
-    f.textC(spec.weapon, c.x + c.w / 2, c.y + 62, "#8b98bc");
+    f.textC(stat, c.x + c.w / 2, c.y + 35, sel ? spec.accent : "#8b98bc");
   }
 
   const sb = s.startButtonRect();
