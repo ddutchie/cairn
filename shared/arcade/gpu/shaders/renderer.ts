@@ -45,6 +45,7 @@ import { ENH_SKY_FS, SKY_FS } from "./sky";
 import { MAX_PT_SHADOWS, PT_SHADOW_FACES, PT_SHADOW_HEIGHT, PT_SHADOW_TILE, PT_SHADOW_WIDTH, ptShadowCasters } from "./pt-shadow";
 import { PT_SHADOW_FS, PT_SHADOW_VS, SHADOW_FS, SHADOW_VS } from "./shadow";
 import { BLUR_FS } from "./blur";
+import { DOF_FINAL_FS, DOF_FS } from "./dof";
 import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
 import { VOL_BLUR_FS, VOL_FS } from "./vol";
 import { COMP_FS } from "./comp";
@@ -160,6 +161,8 @@ export function makePortRenderer(
   let shadowProg: GLProgram | null = null;
   let ptShadowProg: GLProgram | null = null;
   let blurProg: GLProgram | null = null;
+  let dofProg: GLProgram | null = null;
+  let dofFinalProg: GLProgram | null = null;
   let aoGiProg: GLProgram | null = null;
   let aoGiBlurProg: GLProgram | null = null;
   let volProg: GLProgram | null = null;
@@ -201,6 +204,16 @@ export function makePortRenderer(
     compileInto(blurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "blur vs");
     compileInto(blurProg, gl.FRAGMENT_SHADER, BLUR_FS, "blur fs");
     link(blurProg, "blur");
+
+    dofProg = gl.createProgram()!;
+    compileInto(dofProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "dof vs");
+    compileInto(dofProg, gl.FRAGMENT_SHADER, DOF_FS, "dof fs");
+    link(dofProg, "dof");
+
+    dofFinalProg = gl.createProgram()!;
+    compileInto(dofFinalProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "dof final vs");
+    compileInto(dofFinalProg, gl.FRAGMENT_SHADER, DOF_FINAL_FS, "dof final fs");
+    link(dofFinalProg, "dof final");
 
     aoGiProg = gl.createProgram()!;
     compileInto(aoGiProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "aogi vs");
@@ -344,6 +357,13 @@ export function makePortRenderer(
   let blurATex: GLTexture | null = null;
   let blurBFbo: GLFramebuffer | null = null;
   let blurBTex: GLTexture | null = null;
+  // Depth of field: the lit frame (full res), then the H and V blur (half res).
+  let litFbo: GLFramebuffer | null = null;
+  let litTex: GLTexture | null = null;
+  let dofAFbo: GLFramebuffer | null = null;
+  let dofATex: GLTexture | null = null;
+  let dofBFbo: GLFramebuffer | null = null;
+  let dofBTex: GLTexture | null = null;
   let aoGiFbo: GLFramebuffer | null = null;
   let aoGiTex: GLTexture | null = null;
   let aoGiBlurFbo: GLFramebuffer | null = null;
@@ -533,6 +553,12 @@ export function makePortRenderer(
     if (blurATex) gl.deleteTexture(blurATex);
     if (blurBFbo) gl.deleteFramebuffer(blurBFbo);
     if (blurBTex) gl.deleteTexture(blurBTex);
+    if (litFbo) gl.deleteFramebuffer(litFbo);
+    if (litTex) gl.deleteTexture(litTex);
+    if (dofAFbo) gl.deleteFramebuffer(dofAFbo);
+    if (dofATex) gl.deleteTexture(dofATex);
+    if (dofBFbo) gl.deleteFramebuffer(dofBFbo);
+    if (dofBTex) gl.deleteTexture(dofBTex);
     if (aoGiFbo) gl.deleteFramebuffer(aoGiFbo);
     if (aoGiTex) gl.deleteTexture(aoGiTex);
     if (aoGiBlurFbo) gl.deleteFramebuffer(aoGiBlurFbo);
@@ -584,6 +610,21 @@ export function makePortRenderer(
     blurBTex = mkTex(blurW, blurH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
+
+    litFbo = gl.createFramebuffer();
+    litTex = mkTex(w, h, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, litFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, litTex, 0);
+
+    dofAFbo = gl.createFramebuffer();
+    dofATex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dofAFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofATex, 0);
+
+    dofBFbo = gl.createFramebuffer();
+    dofBTex = mkTex(blurW, blurH, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dofBFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofBTex, 0);
 
     aoGiFbo = gl.createFramebuffer();
     aoGiTex = mkTex(w, h, gl.NEAREST);
@@ -1314,6 +1355,9 @@ export function makePortRenderer(
 
       // Unbind sceneFbo before generating sceneTex mipmaps (only needed when SSGI or glossy SSR runs).
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const dofAmt = debugView === 0 && dofProg && dofFinalProg && litFbo && dofAFbo && dofBFbo
+        ? Math.max(0, Math.min(1, post?.dofAmt ?? 0)) : 0;
+      const dofOn = dofAmt > 0.01;
       const useSceneMips = quality >= 1 || debugView === 5 || debugView === 6;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
@@ -1562,8 +1606,9 @@ export function makePortRenderer(
         if (sunU > -0.4 && sunU < 1.4 && sunV > -0.4 && sunV < 1.4) hasRays = 1;
       }
 
-      // Composite scene + temporal GTAO/SSGI + SSR + temporal volumetric fog + bloom + vignette + grain -> default framebuffer.
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // Composite scene + temporal GTAO/SSGI + SSR + temporal volumetric fog + bloom + vignette + grain -> default framebuffer,
+      // or, with depth of field on, the lit frame without vignette and grain -> litFbo, for the dof passes to finish.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dofOn ? litFbo : null);
       gl.viewport(0, 0, size.w, size.h);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -1603,7 +1648,56 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uHh"), camU.hh);
       gl.uniform1f(u(compProg, "uFar"), camU.far);
       gl.uniform1f(u(compProg, "uNear"), camU.near);
+      gl.uniform1f(u(compProg, "uSkipFinish"), dofOn ? 1 : 0);
       drawTriArrays(0, 3);
+
+      if (dofOn && dofProg && dofFinalProg && litTex && dofATex && dofBTex) {
+        const dofDist = post?.dofDist ?? 0;
+        // Blur reach, in half-res texels: about the same on screen at any resolution.
+        const reach = 0.9 * Math.max(1, blurH / 160);
+        const dofPass = (fbo: GLFramebuffer | null, src: GLTexture, first: boolean, sx: number, sy: number) => {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+          gl.viewport(0, 0, blurW, blurH);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, src);
+          gl.uniform1i(u(dofProg!, "uTex"), 0);
+          gl.uniform2f(u(dofProg!, "uStep"), sx, sy);
+          gl.uniform1f(u(dofProg!, "uFirst"), first ? 1 : 0);
+          drawTriArrays(0, 3);
+        };
+        gl.useProgram(dofProg);
+        gl.activeTexture(gl.TEXTURE0 + 1);
+        gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
+        gl.uniform1i(u(dofProg, "uDepthMap"), 1);
+        gl.uniform2f(u(dofProg, "uDstSize"), blurW, blurH);
+        gl.uniform1f(u(dofProg, "uNear"), camU.near);
+        gl.uniform1f(u(dofProg, "uFar"), camU.far);
+        gl.uniform1f(u(dofProg, "uDofDist"), dofDist);
+        gl.uniform1f(u(dofProg, "uDofAmt"), dofAmt);
+        dofPass(dofAFbo, litTex, true, reach, 0);
+        dofPass(dofBFbo, dofATex, false, 0, reach);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, size.w, size.h);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.useProgram(dofFinalProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, litTex);
+        gl.uniform1i(u(dofFinalProg, "uSharp"), 0);
+        gl.activeTexture(gl.TEXTURE0 + 2);
+        gl.bindTexture(gl.TEXTURE_2D, dofBTex);
+        gl.uniform1i(u(dofFinalProg, "uSoft"), 2);
+        gl.uniform1i(u(dofFinalProg, "uDepthMap"), 1);
+        gl.uniform1f(u(dofFinalProg, "uNear"), camU.near);
+        gl.uniform1f(u(dofFinalProg, "uFar"), camU.far);
+        gl.uniform1f(u(dofFinalProg, "uDofDist"), dofDist);
+        gl.uniform1f(u(dofFinalProg, "uDofAmt"), dofAmt);
+        gl.uniform1f(u(dofFinalProg, "uPostVig"), post?.vignette ?? 0);
+        gl.uniform1f(u(dofFinalProg, "uPostGrain"), post?.grain ?? 0);
+        gl.uniform1f(u(dofFinalProg, "uPostSeed"), post?.seed ?? 0);
+        drawTriArrays(0, 3);
+      }
 
       // Snapshot current camera for next frame's temporal reprojection (no array allocations).
       prevCamU.eye[0] = camU.eye[0]; prevCamU.eye[1] = camU.eye[1]; prevCamU.eye[2] = camU.eye[2];

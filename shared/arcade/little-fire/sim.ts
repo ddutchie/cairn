@@ -616,6 +616,8 @@ export class LittleFireSim implements RendererPort {
   oathChoices: OathId[] | null = null;
   /** The Valhalla card is up; the oaths follow it. */
   private oathsAfterCard = false;
+  /** The last day whose dawn oath was sworn or refused. */
+  oathDay = 0;
   /** This player has reached Valhalla, in this run or an earlier one: the title offers Valhalla mode. */
   valhallaReached = false;
   /** The title's Valhalla toggle: the next new run offers oaths from its first dawn. */
@@ -909,6 +911,7 @@ export class LittleFireSim implements RendererPort {
     this.oaths = [];
     this.oathChoices = null;
     this.oathsAfterCard = false;
+    this.oathDay = 0;
     this.wandererSystem.babbles = [];
     this.cozySystem.cozySavedHero = null;
     this.shockwaves = [];
@@ -1093,12 +1096,16 @@ export class LittleFireSim implements RendererPort {
     const choices = this.gearChoices;
     const chipW = Math.floor((w - 16 - (choices.length - 1) * 4) / Math.max(1, choices.length));
     const items = choices.map((id, idx) => ({ id, x: x + 8 + idx * (chipW + 4), y: chipY, w: chipW, h: 18 }));
+    // The tabs and CLOSE share the top row evenly, however narrow the panel.
+    const tabGap = 3;
+    const tabW = Math.floor((w - 16 - tabGap * 3) / 4);
+    const tab = (i: number) => ({ x: x + 8 + i * (tabW + tabGap), y: y + 8, w: tabW, h: 17 });
     return {
       panel, items, slots, window, detailY,
-      hero: { x: x + 8, y: y + 8, w: 44, h: 17 },
-      equipment: { x: x + 55, y: y + 8, w: 40, h: 17 },
-      camp: { x: x + 98, y: y + 8, w: 40, h: 17 },
-      close: { x: x + w - 43, y: y + 8, w: 35, h: 17 },
+      hero: tab(0),
+      equipment: tab(1),
+      camp: tab(2),
+      close: { ...tab(3), x: x + w - 8 - tabW },
     };
   }
 
@@ -2674,6 +2681,7 @@ export class LittleFireSim implements RendererPort {
     const choices = this.oathChoices;
     if (!choices) return;
     this.oathChoices = null;
+    this.oathDay = this.day;
     this.events.push("select");
     const id = choices[index];
     if (!id) {
@@ -2764,6 +2772,8 @@ export class LittleFireSim implements RendererPort {
   continueRun(): boolean {
     if (this.state !== "title" || !this.savedRun) return false;
     this.restoreRun(this.savedRun);
+    // Left at a Valhalla dawn before swearing or refusing: the offer (or the VALHALLA card first) comes back.
+    if (this.oathDay < this.day) this.openValhallaDawn();
     return true;
   }
 
@@ -2836,6 +2846,7 @@ export class LittleFireSim implements RendererPort {
       village: this.villageSystem.village,
       oaths: this.oaths.length ? [...this.oaths] : undefined,
       valhallaRun: this.valhallaRun || undefined,
+      oathDay: this.oathDay,
       valhalla: this.valhallaReached || undefined,
     });
   }
@@ -2868,7 +2879,7 @@ export class LittleFireSim implements RendererPort {
     if (save.village) this.villageSystem.load(save.village);
     this.oaths = (save.oaths ?? []).filter(id => id in OATH_BY_ID);
     this.valhallaRun = !!save.valhallaRun;
-    if (this.oaths.includes("glass-hero")) this.syncUpgradeStats();
+    this.oathDay = save.oathDay ?? save.day;
     this.villageSystem.burnIfDue();
     this.foeSystem.taskCursor = save.taskCursor;
     this.wandererSystem.wispCd = save.wispCd;
@@ -2885,6 +2896,8 @@ export class LittleFireSim implements RendererPort {
       const npc = this.npcs.find(n => n.id === camp.id);
       if (npc) Object.assign(npc, camp, { id: npc.id });
     }
+    // After the camps: Glass Hero's numbers come from their levels, and must not clamp the saved fuel first.
+    if (this.oaths.includes("glass-hero")) this.syncUpgradeStats();
     this.dawnSave = stored;
     this.events.push("start");
     this.banner(`WELCOME BACK · DAY ${save.day}`, "#ffb347");

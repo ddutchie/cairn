@@ -105,6 +105,12 @@ export interface LittleFireSave {
   oaths?: OathId[];
   /** A run started from the title in Valhalla mode: oaths from the first dawn. */
   valhallaRun?: boolean;
+  /**
+   * The last day whose dawn oath was sworn or refused (optional; a save
+   * without it counts its day as answered). A dawn save made before the
+   * answer reopens the offer when the run is picked up again.
+   */
+  oathDay?: number;
   /** This player has reached Valhalla before (kept by every save, and by `ValhallaRecord` between runs). */
   valhalla?: true;
 }

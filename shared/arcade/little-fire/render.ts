@@ -543,6 +543,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     };
   }
 
+  /**
+   * Depth of field in the close-ups (GEAR, a trade, the cozy fire): the
+   * subject stays sharp and what lies behind softens, coming in with the shot.
+   */
+  private setFocus(cam: Cam3D): void {
+    const s = this.sim;
+    const shots: [number, { x: number; y: number; z: number } | null][] = [
+      [this.gearBlend, { x: s.hero.x, y: s.hero.y, z: s.hero.z + 12 }],
+      [this.npcBlend, this.npcShot?.target ?? null],
+      [this.cozyBlend, { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 }],
+    ];
+    let k = 0, at: { x: number; y: number; z: number } | null = null;
+    for (const [blend, p] of shots) if (p && blend > k) { k = blend; at = p; }
+    if (!at || k < 0.02 || s.state !== "play") {
+      this.fb.focus = null;
+      return;
+    }
+    const dist = (at.x - cam.ex) * cam.fx + (at.y - cam.ey) * cam.fy + (at.z - cam.ez) * cam.fz;
+    this.fb.focus = { dist: Math.max(10, dist), amount: k * k * (3 - 2 * k) };
+  }
+
   private foregroundFade(
     cam: Cam3D,
     fx: number,
@@ -884,6 +905,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const prof = this.fb.prof;
     prof?.begin("setup");
     const cam = this.buildCam(alpha);
+    this.setFocus(cam);
     const cozy = s.cozyMode || this.cozyBlend > 0.05;
     fb.fogStart = cozy
       ? (fb.gpuOnly ? 380 + day * 140 : 280 + day * 110)

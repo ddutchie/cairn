@@ -332,7 +332,9 @@ function drawGearFrame(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
   f.rect(0, win.y, win.x, win.h, INK, 0.72);
   f.rect(win.x + win.w, win.y, f.W - win.x - win.w, win.h, INK, 0.72);
   // The sheet, in four pieces round the window, and its border.
-  f.rect(x + 2, y + 3, w, h, INK, 0.45);
+  // The drop shadow, along the right and bottom only, so it never falls on the window.
+  f.rect(x + w, y + 3, 2, h, INK, 0.45);
+  f.rect(x + 2, y + h, w - 2, 3, INK, 0.45);
   f.rect(x, y, w, win.y - y, bg, 0.96);
   f.rect(x, win.y + win.h, w, y + h - win.y - win.h, bg, 0.96);
   f.rect(x, win.y, win.x - x, win.h, bg, 0.96);

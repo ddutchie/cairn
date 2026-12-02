@@ -669,6 +669,11 @@ export class Framebuffer3D {
   /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */
   gpuSpot: GpuSpotLight | null = null;
   /**
+   * Depth of field for close-up shots, set by the game each frame: what lies
+   * beyond `dist` (view distance, world units) softens, `amount` 0 to 1. GPU only.
+   */
+  focus: { dist: number; amount: number } | null = null;
+  /**
    * Set by the GPU backend after a frame that ran real shadow maps
    * (sun/moon and/or point-light atlas). Games read the *previous* frame's
    * value to skip their fake blob shadows when real ones are on.

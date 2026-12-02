@@ -486,6 +486,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       seed: post?.seed ?? 0,
       debug: debugIdx,
       quality: qualIdx,
+      dofDist: fb.focus?.dist ?? 0,
+      dofAmt: fb.customBackdrop ? 0 : fb.focus?.amount ?? 0,
     }, acoustics?.probe, acoustics ? (probe, samples) => {
       const [x, y, z] = probe.source;
       const direct = Math.hypot(x - probe.listener[0], y - probe.listener[1], z - probe.listener[2]) / probe.unitsPerMeter;

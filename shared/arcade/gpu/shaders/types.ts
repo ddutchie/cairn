@@ -40,6 +40,10 @@ export interface PortPostUniforms {
   debug?: number;
   /** Quality tier: 0 = low (direct+shadows+bloom), 1 = balanced (+GTAO+SSR), 2 = high (+SSGI+volumetric+dense grass). */
   quality?: number;
+  /** Depth of field: the view distance kept sharp (world units). */
+  dofDist?: number;
+  /** Depth of field: how far in it is, 0 (off) to 1; only what lies beyond `dofDist` softens. */
+  dofAmt?: number;
 }
 
 /** Optional 3D volumetric spotlight cone (e.g. Tideglass rotating lighthouse beam). */

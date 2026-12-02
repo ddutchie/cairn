@@ -4,6 +4,33 @@
  * G-Buffer debug-view isolation ladder (1 scene - 9 shadow).
  */
 
+/**
+ * The frame's last touches: vignette, then film grain. Shared by the composite
+ * and, with depth of field on, the dof pass that finishes the frame after the
+ * blur (so the grain stays crisp). Needs uPostVig, uPostGrain and uPostSeed.
+ */
+export const POST_FINISH_GLSL = `
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 postFinish(vec3 rgb, float alpha, vec2 uv) {
+  if (uPostVig > 0.0 && alpha > 0.01) {
+    vec2 q = uv * 2.0 - 1.0;
+    float r2 = dot(q, q);
+    float vig = clamp(1.0 - smoothstep(0.32, 1.65, r2) * min(0.65, uPostVig * 0.38), 0.25, 1.0);
+    rgb *= vig;
+  }
+  if (uPostGrain > 0.0 && alpha > 0.01) {
+    float n = hash12(gl_FragCoord.xy + vec2(uPostSeed * 17.3, uPostSeed * 31.7)) - 0.5;
+    rgb += vec3(n * 0.045 * clamp(uPostGrain / 180.0, 0.3, 1.0));
+  }
+  return rgb;
+}
+`;
+
 // Phase 2 + G-Buffer post: crisp scene + bilateral GTAO/SSGI upsample + SSR + 3D volumetric fog/rays + blurred HDR bloom + vignette + grain
 export const COMP_FS = `#version 300 es
 precision highp float;
@@ -30,13 +57,10 @@ uniform float uHw;
 uniform float uHh;
 uniform float uFar;
 uniform float uNear;
+uniform float uSkipFinish;
 out vec4 oCol;
 
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
+${POST_FINISH_GLSL}
 
 float ign(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -216,16 +240,8 @@ void main() {
   rgb += bl;
   float alpha = max(sc.a, clamp(dot(bl, vec3(0.3, 0.59, 0.11)) * 2.0, 0.0, 1.0));
 
-  if (uPostVig > 0.0 && alpha > 0.01) {
-    vec2 q = uv * 2.0 - 1.0;
-    float r2 = dot(q, q);
-    float vig = clamp(1.0 - smoothstep(0.32, 1.65, r2) * min(0.65, uPostVig * 0.38), 0.25, 1.0);
-    rgb *= vig;
-  }
-  if (uPostGrain > 0.0 && alpha > 0.01) {
-    float n = hash12(gl_FragCoord.xy + vec2(uPostSeed * 17.3, uPostSeed * 31.7)) - 0.5;
-    rgb += vec3(n * 0.045 * clamp(uPostGrain / 180.0, 0.3, 1.0));
-  }
+  // With depth of field on, the lit frame goes to a texture to be blurred, and the dof pass finishes it.
+  if (uSkipFinish < 0.5) rgb = postFinish(rgb, alpha, uv);
   oCol = vec4(clamp(rgb, 0.0, 1.0), alpha);
 }
 `;
