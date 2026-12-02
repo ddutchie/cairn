@@ -142,7 +142,14 @@ npm run arcade:transition
 
 It runs with the JIT by default; `npm run arcade:transition:jitless` gives phone-like proportions. Each run bundles into its own temp directory (`scripts/arcade-play/run-ts.mjs`), so parallel runs don't clash. `SLOW_PHASE="cave run"` lists every over-budget frame of one phase. It can't see GPU-side stalls (shader compiles, driver uploads); use the in-browser profiler for those.
 
-In the browser, the toolbar's Profiler checkbox attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation — arming it on the menu carries it into the picked game): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes. `?fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz). The full ledger of what has been tried lives in `docs/arcade-performance.md`.
+In the browser, the View card's Profiler chip attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation — arming it on the menu carries it into the picked game): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes. `?fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz). The full ledger of what has been tried lives in `docs/arcade-performance.md`.
+
+### Pass audit
+
+The harness controls sit in a side panel of cards (View, Visuals, Pass audit; Go to on the menu). Each dropdown has ‹ › arrows that step through its options without opening it.
+
+
+The side panel's **Pass audit** card measures the GPU post passes. Turn it **On** and it lists the GPU milliseconds for each pass (scene and shadows, bloom, AO + GI, fog, composite, depth of field), using one timer query per pass instead of the usual single frame query. **Measure** pauses the game and switches off AO, GI, SSR, bloom, fog and depth of field one at a time. It compares each frame against a fresh unmuted one and reports the mean change and the share of pixels that moved. The noise row shows what flames and fireflies change on their own, so a pass at that level adds nothing in this shot. `passAudit()` in the console runs the same measurement and returns the rows. The renderer side is `PortRenderer.setAudit` / `passMs`; the composite's `uMute` bits switch the passes off. The numbers come from the desktop GPU, so use them to compare passes, not to predict cost on the Duo.
 
 ## Adding a game
 

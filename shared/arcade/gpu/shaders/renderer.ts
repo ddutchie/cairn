@@ -403,15 +403,26 @@ export function makePortRenderer(
       ? (gl.getExtension("EXT_disjoint_timer_query_webgl2") as GLTimerQueryExt | null)
       : null
   );
-  const pendingQueries: GLQuery[] = [];
-  let activeQuery: GLQuery | null = null;
+  // Normally one query times the whole frame. With the pass audit on, the frame
+  // is cut into labelled segments instead (timer queries cannot nest), each
+  // averaged on its own, and the frame time is their sum.
+  type TimedQuery = { q: GLQuery; label: string };
+  const pendingQueries: TimedQuery[] = [];
+  let activeQuery: TimedQuery | null = null;
   let lastGpuMs: number | null = null;
+  let auditOn = false;
+  /** Pass audit mute bits: 1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog, 32 depth of field. */
+  let auditMute = 0;
+  let auditFrame = false;
+  let gpuFrame = 0;
+  const passMsAvg = new Map<string, number>();
+  const passSeen = new Map<string, number>();
 
   const pollGpuQueries = (): void => {
     if (!timerExt || !gl.getQueryParameter || !gl.getParameter || !gl.deleteQuery) return;
     const disjoint = Boolean(gl.getParameter(timerExt.GPU_DISJOINT_EXT));
     while (pendingQueries.length > 0) {
-      const q = pendingQueries[0];
+      const { q, label } = pendingQueries[0];
       const avail = Boolean(gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE!));
       if (!avail) break;
       pendingQueries.shift();
@@ -419,26 +430,56 @@ export function makePortRenderer(
         const ns = Number(gl.getQueryParameter(q, gl.QUERY_RESULT!));
         if (Number.isFinite(ns) && ns >= 0) {
           const ms = ns / 1e6;
-          lastGpuMs = lastGpuMs === null ? ms : lastGpuMs + (ms - lastGpuMs) * 0.15;
+          if (label === "frame") lastGpuMs = lastGpuMs === null ? ms : lastGpuMs + (ms - lastGpuMs) * 0.15;
+          else {
+            const prev = passMsAvg.get(label);
+            passMsAvg.set(label, prev === undefined ? ms : prev + (ms - prev) * 0.15);
+            passSeen.set(label, gpuFrame);
+          }
         }
       }
       gl.deleteQuery(q);
     }
   };
-  const beginGpuTimer = (): void => {
-    if (!timerExt || !gl.createQuery || !gl.beginQuery) return;
-    pollGpuQueries();
-    if (activeQuery || pendingQueries.length >= 4) return;
+  /** Close the running query and, when allowed, open the next one under `label`. */
+  const startSegment = (label: string): void => {
+    if (!timerExt || !gl.createQuery || !gl.beginQuery || !gl.endQuery) return;
+    if (activeQuery) {
+      gl.endQuery(timerExt.TIME_ELAPSED_EXT);
+      pendingQueries.push(activeQuery);
+      activeQuery = null;
+    }
     const q = gl.createQuery();
     if (!q) return;
     gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
-    activeQuery = q;
+    activeQuery = { q, label };
+  };
+  /** A pass boundary: starts a new timed segment while auditing, otherwise nothing. */
+  const markPass = (label: string): void => {
+    if (auditFrame) startSegment(label);
+  };
+  const beginGpuTimer = (): void => {
+    if (!timerExt || !gl.createQuery || !gl.beginQuery) return;
+    pollGpuQueries();
+    gpuFrame++;
+    if (activeQuery) return;
+    auditFrame = auditOn && pendingQueries.length < 48;
+    if (auditFrame) startSegment("scene");
+    else if (!auditOn && pendingQueries.length < 4) startSegment("frame");
   };
   const endGpuTimer = (): void => {
+    auditFrame = false;
     if (!timerExt || !gl.endQuery || !activeQuery) return;
     gl.endQuery(timerExt.TIME_ELAPSED_EXT);
     pendingQueries.push(activeQuery);
     activeQuery = null;
+  };
+  /** Averaged GPU ms per pass seen in the last few frames, while auditing. */
+  const auditTimes = (): Record<string, number> | null => {
+    if (!auditOn || !timerExt) return null;
+    const out: Record<string, number> = {};
+    for (const [label, ms] of passMsAvg) if ((passSeen.get(label) ?? -1e9) >= gpuFrame - 20) out[label] = ms;
+    return out;
   };
   let shadowFbo: GLFramebuffer | null = null;
   let shadowTex: GLTexture | null = null;
@@ -488,8 +529,8 @@ export function makePortRenderer(
     if (canHalfFloat()) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F!, w, h, 0, gl.RGBA, gl.HALF_FLOAT!, null);
     return t;
   };
-  /** How much the fog pass lifts its scatter before storing it: 1 in half-float, 4 in 8-bit. */
-  const volEnc = (): number => (canHalfFloat() ? 1 : 4);
+  /** How much the fog and GI passes lift faint light before storing it: 1 in half-float, 4 in 8-bit. */
+  const faintEnc = (): number => (canHalfFloat() ? 1 : 4);
 
   const readback = gl as unknown as AcousticReadbackGL;
   const acousticBytes = new Uint8Array(ACOUSTIC_GRID * ACOUSTIC_GRID * 4);
@@ -1109,7 +1150,22 @@ export function makePortRenderer(
       return frameDrawCalls;
     },
     gpuMs(): number | null {
+      if (auditOn) {
+        const t = auditTimes();
+        return t && Object.keys(t).length > 0 ? Object.values(t).reduce((a, b) => a + b, 0) : null;
+      }
       return lastGpuMs;
+    },
+    setAudit(on: boolean, mute = 0): void {
+      if (on !== auditOn) {
+        passMsAvg.clear();
+        passSeen.clear();
+      }
+      auditOn = on;
+      auditMute = on ? mute : 0;
+    },
+    passMs(): Record<string, number> | null {
+      return auditTimes();
     },
     upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void {
       let s = sets.get(key);
@@ -1409,7 +1465,7 @@ export function makePortRenderer(
 
       // Unbind sceneFbo before generating sceneTex mipmaps (only needed when SSGI or glossy SSR runs).
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      const dofAmt = debugView === 0 && dofProg && dofFinalProg && litFbo && dofAFbo && dofBFbo
+      const dofAmt = debugView === 0 && (auditMute & 32) === 0 && dofProg && dofFinalProg && litFbo && dofAFbo && dofBFbo
         ? Math.max(0, Math.min(1, post?.dofAmt ?? 0)) : 0;
       const dofOn = dofAmt > 0.01;
       const useSceneMips = quality >= 1 || debugView === 5 || debugView === 6;
@@ -1418,6 +1474,7 @@ export function makePortRenderer(
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, useSceneMips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       if (useSceneMips) gl.generateMipmap(gl.TEXTURE_2D);
 
+      markPass("bloom");
       // Run bloom blur whenever blooming, or for bloom/rays/gi/ssr debug views.
       if (bloomAmt > 0.005 || debugView === 5 || debugView === 6 || debugView === 7 || debugView === 8) {
         // Horizontal blur: glowTex -> blurAFbo
@@ -1453,6 +1510,7 @@ export function makePortRenderer(
         }
       }
 
+      markPass("ao-gi");
       // Full-res GTAO + SSGI -> aoGiFbo, H bilateral -> aoGiBlurFbo,
       // V bilateral + temporal reprojection resolve -> aoGiHistFbo[writeIdx].
       let activeAoTex: GLTexture = aoGiHistTex[aoHistIdx]!;
@@ -1485,6 +1543,7 @@ export function makePortRenderer(
         gl.uniform1f(u(aoGiProg, "uFar"), camU.far);
         gl.uniform1f(u(aoGiProg, "uNear"), camU.near);
         gl.uniform1f(u(aoGiProg, "uJitter"), jitter);
+        gl.uniform1f(u(aoGiProg, "uGiEnc"), faintEnc());
         drawTriArrays(0, 3);
 
         // Separable joint bilateral blur H: aoGiTex -> aoGiBlurFbo
@@ -1539,6 +1598,7 @@ export function makePortRenderer(
         hasAoHist = false;
       }
 
+      markPass("fog");
       // Half-res interactive 3D volumetric fog & light shafts -> volFbo,
       // H depth blur -> volBlurFbo, V depth blur + temporal reprojection -> volHistFbo[writeIdx].
       let activeVolTex: GLTexture = volHistTex[volHistIdx]!;
@@ -1596,7 +1656,7 @@ export function makePortRenderer(
         gl.uniform1f(u(volProg, "uFogDensity"), mistU?.density ?? 1);
         gl.uniform1f(u(volProg, "uShaftK"), mistU?.shafts ?? 1);
         gl.uniform1f(u(volProg, "uGlowK"), mistU?.glow ?? 1);
-        gl.uniform1f(u(volProg, "uVolEnc"), volEnc());
+        gl.uniform1f(u(volProg, "uVolEnc"), faintEnc());
         const wakes = mistU?.clearings ?? [];
         const wn = Math.min(12, wakes.length);
         gl.uniform1i(u(volProg, "uWakeCount"), wn);
@@ -1679,6 +1739,7 @@ export function makePortRenderer(
         if (sunU > -0.4 && sunU < 1.4 && sunV > -0.4 && sunV < 1.4) hasRays = 1;
       }
 
+      markPass("composite");
       // Composite scene + temporal GTAO/SSGI + SSR + temporal volumetric fog + bloom + vignette + grain -> default framebuffer,
       // or, with depth of field on, the lit frame without vignette and grain -> litFbo, for the dof passes to finish.
       gl.bindFramebuffer(gl.FRAMEBUFFER, dofOn ? litFbo : null);
@@ -1722,8 +1783,10 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uFar"), camU.far);
       gl.uniform1f(u(compProg, "uNear"), camU.near);
       gl.uniform1f(u(compProg, "uSkipFinish"), dofOn ? 1 : 0);
-      gl.uniform1f(u(compProg, "uVolEnc"), volEnc());
+      gl.uniform1f(u(compProg, "uVolEnc"), faintEnc());
       gl.uniform1f(u(compProg, "uGiGain"), post?.gi ?? 1);
+      gl.uniform1f(u(compProg, "uGiEnc"), faintEnc());
+      gl.uniform1i(u(compProg, "uMute"), auditMute & 31);
       gl.activeTexture(gl.TEXTURE0 + 6);
       gl.bindTexture(gl.TEXTURE_2D, bloomWide > 0.005 && wideBTex ? wideBTex : blurBTex);
       gl.uniform1i(u(compProg, "uBloomWide"), 6);
@@ -1731,6 +1794,7 @@ export function makePortRenderer(
       drawTriArrays(0, 3);
 
       if (dofOn && dofProg && dofFinalProg && litTex && dofATex && dofBTex) {
+        markPass("dof");
         const dofDist = post?.dofDist ?? 0;
         // Blur reach, in half-res texels: about the same on screen at any resolution.
         const reach = 0.9 * Math.max(1, blurH / 160);

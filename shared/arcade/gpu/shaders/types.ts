@@ -133,4 +133,8 @@ export interface PortRenderer {
   drawCalls(): number;
   /** Hardware GPU frame time in ms (via EXT_disjoint_timer_query_webgl2), or null if unsupported. */
   gpuMs(): number | null;
+  /** Pass audit (harness): time each pass on its own, and switch passes off by bit (1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog, 32 depth of field). */
+  setAudit?(on: boolean, mute?: number): void;
+  /** While auditing: averaged GPU ms per pass ("scene", "bloom", "ao-gi", "fog", "composite", "dof"). */
+  passMs?(): Record<string, number> | null;
 }

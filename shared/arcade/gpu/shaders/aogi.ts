@@ -24,6 +24,7 @@ uniform float uHh;
 uniform float uFar;
 uniform float uNear;
 uniform float uJitter;
+uniform float uGiEnc;
 out vec4 oAoGi;
 
 const float PI = 3.14159265;
@@ -185,7 +186,8 @@ void main() {
     float rawAo = clamp(visSum / max(wSum, 1e-4), 0.0, 1.0);
     aoF = mix(1.0, pow(rawAo, 1.35), 0.78);
   }
-  vec3 giCol = clamp(giAcc * (1.6 / max(wSum, 1e-4)), 0.0, 1.0);
+  // uGiEnc lifts faint bounce into range when the buffers are 8-bit; the composite divides it back out.
+  vec3 giCol = clamp(giAcc * (1.6 / max(wSum, 1e-4)) * uGiEnc, 0.0, 1.0);
   oAoGi = vec4(giCol, aoF);
 }
 `;

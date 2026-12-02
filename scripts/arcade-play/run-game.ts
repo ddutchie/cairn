@@ -4,7 +4,7 @@
  *
  * URL: ?g=<game>&w=<width>&h=<height>&k=<zoom>[&duo=1][&touch=1][&prof=1] (no `g`: the live ArcadeMenu)
  * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder),
- * window.clearSave() (forget a saved Little Fire run)
+ * window.clearSave() (forget a saved Little Fire run), window.passAudit() (GPU pass cost and contribution)
  */
 import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
@@ -14,6 +14,7 @@ import { playEvents } from "@app/components/arcade/sound";
 import { DEBUG3D_VIEWS, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
 import { findGame } from "./games";
+import { mountPassAudit } from "./pass-audit";
 import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
 
 const q = new URLSearchParams(location.search);
@@ -161,6 +162,7 @@ canvas.before(gameView);
 gameView.appendChild(canvas);
 const perf = mountPerfOverlay(gameView, (patch) => setArcadeFx(patch), { title: () => `${name} ${W}x${H} (harness)` });
 const probe = createFrameProbe(sim, ren);
+const audit = mountPassAudit(optsEl, canvas);
 const tick = (now: number) => {
   const tickStart = performance.now();
   const gap = Math.min(100, now - last);
@@ -181,6 +183,7 @@ const tick = (now: number) => {
   drawn++;
   drawT += dt;
   if (opts.prof) prof.frame();
+  audit.frame();
   const stats = gpuRenderStats();
   perf.frame(now, dt, stats, canvas.getBoundingClientRect().width, { step: stepMs, steps, draw: dt, tick: performance.now() - tickStart, late: Math.max(0, tickStart - now), kb: stats.uploadKb, ...probe.read(stats.tris) });
   if (++frames % 30 === 0) {

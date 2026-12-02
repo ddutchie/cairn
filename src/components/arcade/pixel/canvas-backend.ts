@@ -37,6 +37,14 @@ export const gpuRenderStats = (): { calls: number; tris: number; gpuMs: number |
   glMs: lastGlMs,
   uploadKb: lastUploadKb,
 });
+/** Pass audit (arcade-play harness): per-pass GPU timing plus mute bits, see `PortRenderer.setAudit`. */
+let gpuAudit: { on: boolean; mute: number } = { on: false, mute: 0 };
+let lastPassMs: Record<string, number> | null = null;
+export const setGpuAudit = (on: boolean, mute = 0): void => {
+  gpuAudit = { on, mute };
+};
+/** Averaged GPU ms per pass while the audit is on, else null. */
+export const gpuPassMs = (): Record<string, number> | null => lastPassMs;
 /** Why the CPU path is active (null-context, init exception, …). */
 let lastGpuNote = "startup";
 let gpuWarned = false;
@@ -384,6 +392,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 
     const glStart = performance.now();
     ren.setTime?.(glStart * 0.001);
+    ren.setAudit?.(gpuAudit.on, gpuAudit.mute);
     ren.clear(fb.customBackdrop ? 0 : 1);
     ren.setGrade(fb.gradeLUT, fb.gradeSat);
     if (cam) {
@@ -528,6 +537,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const glElapsed = performance.now() - glStart;
     this.lastCalls = ren.drawCalls();
     lastGpuMs = ren.gpuMs();
+    lastPassMs = ren.passMs?.() ?? null;
     lastGlMs = lastGlMs === null ? glElapsed : lastGlMs + (glElapsed - lastGlMs) * 0.15;
 
     const sx = dw / Math.max(1, fb.w);

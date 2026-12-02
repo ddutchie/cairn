@@ -62,6 +62,9 @@ uniform float uFar;
 uniform float uNear;
 uniform float uSkipFinish;
 uniform float uVolEnc;
+uniform float uGiEnc;
+// Pass audit: bits switch a pass's contribution off (1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog) so the harness can measure what each adds.
+uniform int uMute;
 out vec4 oCol;
 
 ${POST_FINISH_GLSL}
@@ -121,7 +124,7 @@ void main() {
     bool useGi = uQuality > 1.5 || (uDebugView > 4.5 && uDebugView < 5.5);
     if (useAo) {
       vec4 up = texelFetch(uAoGi, px, 0);
-      giCol = useGi ? up.rgb : vec3(0.0);
+      giCol = useGi ? up.rgb / uGiEnc : vec3(0.0);
       aoF = mat > 0.08 ? up.a : 1.0;
     }
 
@@ -173,6 +176,9 @@ void main() {
       }
     }
 
+    if ((uMute & 1) != 0) aoF = 1.0;
+    if ((uMute & 2) != 0) giCol = vec3(0.0);
+    if ((uMute & 4) != 0) ssrWeight = 0.0;
     rgb = rgb * aoF + giCol * (0.14 + 0.86 * sc.rgb) * 0.34 * uGiGain;
     rgb = mix(rgb, ssrCol, ssrWeight * 0.78);
   }
@@ -200,6 +206,7 @@ void main() {
     }
     if (vW > 1e-4) volSample = vAcc / vW;
   }
+  if ((uMute & 16) != 0) volSample = vec4(0.0, 0.0, 0.0, 1.0);
   vec3 volScatter = volSample.rgb / uVolEnc;
   float volT = volSample.a;
 
@@ -219,6 +226,8 @@ void main() {
     }
     bl += rays * (uPostBloom * 0.14);
   }
+
+  if ((uMute & 8) != 0) bl = vec3(0.0);
 
   // Debug / G-Buffer pass isolation:
   // 1 scene · 2 depth · 3 normal · 4 ao · 5 gi · 6 ssr · 7 bloom · 8 rays · 9 shadow

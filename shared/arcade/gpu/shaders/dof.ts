@@ -16,10 +16,10 @@ import { POST_FINISH_GLSL } from "./comp";
 
 /** Blur amount (0 sharp to 1 fully soft) at view depth `z`; needs `uDofDist` and `uDofAmt`. */
 export const DOF_COC_GLSL = `
+float dofNear(float z) { return (1.0 - smoothstep(uDofDist * 0.3, uDofDist * 0.72, z)) * 0.7 * uDofAmt; }
 float dofCoc(float z) {
   float far = smoothstep(uDofDist * 1.2, uDofDist * 2.8, z);
-  float near = 1.0 - smoothstep(uDofDist * 0.3, uDofDist * 0.72, z);
-  return max(far, near * 0.7) * uDofAmt;
+  return max(far * uDofAmt, dofNear(z));
 }
 `;
 
@@ -85,7 +85,23 @@ void main() {
   vec2 uv = gl_FragCoord.xy / sz;
   vec4 sharp = texelFetch(uSharp, ivec2(gl_FragCoord.xy), 0);
   vec4 soft = texture(uSoft, uv);
-  float c = dofCoc(viewZ(uv));
+  float z = viewZ(uv);
+  float c = dofCoc(z);
+  // A blurred object right in front of the camera spills over what is behind
+  // it, as a real lens does: take the strongest near blur among nearer
+  // neighbours on two rings, fading with distance, so its edge goes soft
+  // instead of being cut sharp against the subject.
+  float r = 5.0 * max(1.0, sz.y / 320.0);
+  float spill = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.785398 + 0.39;
+    vec2 o = vec2(cos(a), sin(a)) / sz;
+    float z1 = viewZ(uv + o * r);
+    float z2 = viewZ(uv + o * r * 2.0);
+    if (z1 < z) spill = max(spill, dofNear(z1));
+    if (z2 < z) spill = max(spill, dofNear(z2) * 0.5);
+  }
+  c = max(c, spill);
   // Where few soft texels were gathered (the subject's edge), stay sharp.
   // At most two thirds soft: the far world keeps a trace of its pixels.
   float k = clamp(c, 0.0, 1.0) * 0.68 * smoothstep(0.05, 0.35, soft.a);

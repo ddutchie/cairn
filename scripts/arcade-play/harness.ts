@@ -45,11 +45,64 @@ export interface HarnessOpts {
 }
 
 /**
- * Mount the Size/Zoom/Touch/Duo toolbar into `optsEl`, wiring changes to
- * `onLayout` (size, zoom or Duo cut-out: resize in place, keep state) and
- * `onInputMode` (touch toggles need a fresh sim, so callers rebuild/reload).
- * Pass `onProf` on game pages to add a live Profiler toggle (engine census +
- * span table in the status line); the menu page omits it.
+ * Building blocks for the side panel, so every page's controls look alike:
+ * a titled card, a labelled field, and on/off chips. Styles live in index.html.
+ */
+export const panel = {
+  /** A titled card; `extra` sits at the right of the title. */
+  group(title: string, kids: (Node | string)[], extra: (Node | string)[] = []): HTMLElement {
+    const el = makeEl();
+    return el("section", { className: "group" }, el("h2", {}, el("span", {}, title), ...extra), ...kids);
+  },
+  /** A label on the left, its control on the right. A dropdown gets ‹ › arrows that step through its options without opening it. */
+  field(label: string, control: Node): HTMLElement {
+    const el = makeEl();
+    if (!(control instanceof HTMLSelectElement)) return el("label", { className: "field" }, el("span", {}, label), control);
+    const step = (dir: number, name: string): HTMLButtonElement => {
+      const b = el("button", { type: "button", className: "step", textContent: dir < 0 ? "‹" : "›" });
+      b.setAttribute("aria-label", `${name} ${label.toLowerCase()}`);
+      b.onclick = () => {
+        const n = control.options.length;
+        if (n < 2) return;
+        control.selectedIndex = (control.selectedIndex + dir + n) % n;
+        control.dispatchEvent(new Event("change"));
+      };
+      return b;
+    };
+    return el("div", { className: "field" }, el("span", {}, label), el("div", { className: "stepper" }, step(-1, "Previous"), control, step(1, "Next")));
+  },
+  /** A row of chips. */
+  chips(...kids: Node[]): HTMLElement {
+    const el = makeEl();
+    return el("div", { className: "chips" }, ...kids);
+  },
+  /** An on/off toggle drawn as a chip. */
+  chip(label: string, on: boolean, onFlip: (on: boolean) => void): HTMLButtonElement {
+    const el = makeEl();
+    const b = el("button", { type: "button", className: "chip" }, label);
+    b.setAttribute("aria-pressed", String(on));
+    b.onclick = () => {
+      const next = b.getAttribute("aria-pressed") !== "true";
+      b.setAttribute("aria-pressed", String(next));
+      onFlip(next);
+    };
+    return b;
+  },
+  select<T extends string>(value: T, options: readonly T[], labels: (v: T) => string, onPick: (v: T) => void): HTMLSelectElement {
+    const el = makeEl();
+    const s = el("select", {}, ...options.map((v) => el("option", { value: v }, labels(v))));
+    s.value = value;
+    s.onchange = () => onPick(s.value as T);
+    return s;
+  },
+};
+
+/**
+ * Mount the View card (size, zoom, touch, Duo cut-out) into the side panel,
+ * wiring changes to `onLayout` (size, zoom or Duo cut-out: resize in place,
+ * keep state) and `onInputMode` (touch toggles need a fresh sim, so callers
+ * rebuild/reload). Pass `onProf` on game pages to add a live Profiler toggle
+ * (engine census + span table in the status line) and the Visuals card.
  */
 export function mountToolbar(
   optsEl: HTMLElement,
@@ -58,67 +111,48 @@ export function mountToolbar(
   onInputMode: () => void,
   onProf?: () => void,
 ): void {
-  const el: ElFn = makeEl();
-  const size = el("select", {}, ...HARNESS_SIZES.map(([value, label]) => el("option", { value }, label)));
+  const sizes = [...HARNESS_SIZES];
   const current = `${opts.w}x${opts.h}`;
-  if (!HARNESS_SIZES.some(([v]) => v === current)) size.append(el("option", { value: current }, current.replace("x", "×")));
-  size.value = current;
-  size.onchange = () => {
-    [opts.w, opts.h] = size.value.split("x");
+  if (!sizes.some(([v]) => v === current)) sizes.push([current, current.replace("x", "×")]);
+  const size = panel.select(current, sizes.map(([v]) => v), (v) => sizes.find(([k]) => k === v)![1], (v) => {
+    [opts.w, opts.h] = v.split("x");
     onLayout();
-  };
-
-  const zoom = el("select", {}, ...["1", "2", "3", "4"].map((value) => el("option", { value }, `${value}×`)));
-  zoom.value = opts.k;
-  zoom.onchange = () => {
-    opts.k = zoom.value;
+  });
+  const zoom = panel.select(opts.k, ["1", "2", "3", "4"], (v) => `${v}×`, (v) => {
+    opts.k = v;
     onLayout();
-  };
-
-  const check = (key: "touch" | "duo" | "prof", label: string, onChange: () => void) => {
-    const box = el("input", { type: "checkbox", checked: opts[key] });
-    box.onchange = () => {
-      opts[key] = box.checked;
+  });
+  const chip = (key: "touch" | "duo" | "prof", label: string, onChange: () => void) =>
+    panel.chip(label, opts[key], (on) => {
+      opts[key] = on;
       onChange();
-    };
-    return el("label", {}, box, label);
-  };
+    });
 
   optsEl.append(
-    el("label", {}, "Size", size),
-    el("label", {}, "Zoom", zoom),
-    check("touch", "Touch input", onInputMode),
-    check("duo", "Duo cut-out", onLayout),
-    ...(onProf ? [check("prof", "Profiler", onProf)] : []),
+    panel.group("View", [
+      panel.field("Size", size),
+      panel.field("Zoom", zoom),
+      panel.chips(chip("touch", "Touch input", onInputMode), chip("duo", "Duo cut-out", onLayout), ...(onProf ? [chip("prof", "Profiler", onProf)] : [])),
+    ]),
   );
   optsEl.hidden = false;
   if (onProf) mountFxToolbar(optsEl);
 }
 
 /**
- * Visual-settings row for game pages: every ArcadeFx switch plus the GPU
+ * Visuals card for game pages: every ArcadeFx switch plus the GPU
  * pass-isolation view and the pixel profiler HUD. Changes apply live (the
  * renderers read the shared setting each frame); no reload, no URL state.
  */
 function mountFxToolbar(optsEl: HTMLElement): void {
-  const el: ElFn = makeEl();
-  const fxRow = el("span", { id: "fxrow" });
-  // Own full-width wrapping row below the viewport controls, so the game
-  // canvas never shifts horizontally no matter how many toggles are added.
-  fxRow.style.display = "flex";
-  fxRow.style.flexWrap = "wrap";
-  fxRow.style.flexBasis = "100%";
-  fxRow.style.alignItems = "center";
-  fxRow.style.gap = "4px 12px";
-  fxRow.style.marginTop = "2px";
-  fxRow.style.paddingTop = "6px";
-  fxRow.style.borderTop = "1px solid #2a3348";
-  const sync = () => {
-    fxRow.replaceChildren(...buildFxControls(el));
-  };
+  const card = panel.group("Visuals", []);
+  const body = document.createElement("div");
+  body.className = "stack";
+  card.append(body);
+  const sync = () => body.replaceChildren(...buildFxControls());
   sync();
-  optsEl.append(fxRow);
-  // Poll cheaply: the row only rebuilds when the serialized setting changes.
+  optsEl.append(card);
+  // Poll cheaply: the card only rebuilds when the serialized setting changes.
   let last = JSON.stringify(arcadeFx());
   setInterval(() => {
     const next = JSON.stringify(arcadeFx());
@@ -129,19 +163,8 @@ function mountFxToolbar(optsEl: HTMLElement): void {
   }, 500);
 }
 
-function buildFxControls(el: ElFn): (Node | string)[] {
+function buildFxControls(): Node[] {
   const fx = arcadeFx();
-  const box = (label: string, on: boolean, onFlip: () => void) => {
-    const input = el("input", { type: "checkbox", checked: on });
-    input.onchange = () => onFlip();
-    return el("label", {}, input, label);
-  };
-  const sel = <T extends string>(value: T, options: readonly T[], labels: (v: T) => string, onPick: (v: T) => void) => {
-    const s = el("select", {}, ...options.map((v) => el("option", { value: v }, labels(v))));
-    s.value = value;
-    s.onchange = () => onPick(s.value as T);
-    return s;
-  };
   const PASS_LABEL: Record<Debug3dView, string> = {
     off: "Final",
     scene: "Scene",
@@ -153,18 +176,21 @@ function buildFxControls(el: ElFn): (Node | string)[] {
     bloom: "Bloom",
     rays: "Rays",
     shadow: "Shadow",
+    acoustics: "Acoustics",
   };
   const pretty = (v: Debug3dView) => PASS_LABEL[v] ?? v;
+  const cap = (v: string) => v[0].toUpperCase() + v.slice(1);
   return [
-    el("strong", {}, "Visuals"),
-    el("label", {}, "Quality:", sel<QualityTier>(fx.quality, QUALITY_TIERS, (v) => v[0].toUpperCase() + v.slice(1), (v) => setArcadeFx({ quality: v }))),
-    el("label", {}, "Vig:", sel<VignetteLevel>(fx.vignette, ["off", "soft", "strong"], (v) => v, (v) => setArcadeFx({ vignette: v }))),
-    box("Bloom", fx.bloom, () => setArcadeFx({ bloom: !arcadeFx().bloom })),
-    box("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),
-    box("Weather", fx.weather, () => setArcadeFx({ weather: !arcadeFx().weather })),
-    el("label", {}, "Crisp:", sel<string>(String(fx.crisp), ["0", "2", "4"], (v) => (v === "0" ? "Off" : `${v}×`), (v) => setArcadeFx({ crisp: Number(v) as 0 | 2 | 4 }))),
-    box("Perf", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
-    el("label", {}, "Pass", sel<Debug3dView>(fx.debug3d, DEBUG3D_VIEWS, pretty, (v) => setArcadeFx({ debug3d: v }))),
+    panel.field("Quality", panel.select<QualityTier>(fx.quality, QUALITY_TIERS, cap, (v) => setArcadeFx({ quality: v }))),
+    panel.field("Vignette", panel.select<VignetteLevel>(fx.vignette, ["off", "soft", "strong"], cap, (v) => setArcadeFx({ vignette: v }))),
+    panel.field("Crisp", panel.select<string>(String(fx.crisp), ["0", "2", "4"], (v) => (v === "0" ? "Off" : `${v}×`), (v) => setArcadeFx({ crisp: Number(v) as 0 | 2 | 4 }))),
+    panel.field("Pass", panel.select<Debug3dView>(fx.debug3d, DEBUG3D_VIEWS, pretty, (v) => setArcadeFx({ debug3d: v }))),
+    panel.chips(
+      panel.chip("Bloom", fx.bloom, () => setArcadeFx({ bloom: !arcadeFx().bloom })),
+      panel.chip("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),
+      panel.chip("Weather", fx.weather, () => setArcadeFx({ weather: !arcadeFx().weather })),
+      panel.chip("Perf overlay", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
+    ),
   ];
 }
 
