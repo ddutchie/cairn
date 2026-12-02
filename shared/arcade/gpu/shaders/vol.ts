@@ -10,6 +10,7 @@
 // - Interactive wake parting & tangential vortex swirl around player/fire/spell wakes
 // - Real 3D sun/moon god-rays sampled from the directional shadow map
 // - Volumetric campfire & torch light cones sampled from the point-light shadow atlas
+import { BLUE_NOISE_GLSL } from "./noise";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
 export const VOL_FS = `#version 300 es
@@ -58,10 +59,7 @@ uniform float uSpotRange;
 uniform vec3 uSpotCol;
 out vec4 oVol;
 
-float ign(vec2 p) {
-  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-
+${BLUE_NOISE_GLSL}
 float viewZ(vec2 uuv) {
   float t = 1.0 - texture(uDepthMap, uuv).r;
   return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
@@ -158,7 +156,7 @@ void main() {
 
   const int STEPS = 12;
   float dt = span / float(STEPS);
-  float jitter = fract(ign(gl_FragCoord.xy) + uJitter);
+  float jitter = fract(blueNoise(gl_FragCoord.xy).r + uJitter);
   float T = 1.0;
   vec3 scatter = vec3(0.0);
 

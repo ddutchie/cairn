@@ -48,6 +48,7 @@ import { BLUR_FS } from "./blur";
 import { DOF_FINAL_FS, DOF_FS } from "./dof";
 import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
 import { VOL_BLUR_FS, VOL_FS } from "./vol";
+import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "./blue-noise";
 import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
 import { GRASS_FS, GRASS_VS } from "./grass";
@@ -349,6 +350,32 @@ export function makePortRenderer(
   let fboW = 0, fboH = 0, blurW = 0, blurH = 0;
   let sceneFbo: GLFramebuffer | null = null;
   let sceneTex: GLTexture | null = null;
+  /** 64×64 blue noise (RG used) for the marches' per-pixel offsets; bound on unit 7 for the whole frame. */
+  let blueNoiseTex: GLTexture | null = null;
+  const BLUE_NOISE_UNIT = 7;
+  const bindBlueNoise = (): void => {
+    gl.activeTexture(gl.TEXTURE0 + BLUE_NOISE_UNIT);
+    if (blueNoiseTex) {
+      gl.bindTexture(gl.TEXTURE_2D, blueNoiseTex);
+    } else {
+      const n = BLUE_NOISE_SIZE;
+      const rg = Uint8Array.from(atob(BLUE_NOISE_RG_B64), (c) => c.charCodeAt(0));
+      const rgba = new Uint8Array(n * n * 4);
+      for (let i = 0; i < n * n; i++) {
+        rgba[i * 4] = rg[i * 2];
+        rgba[i * 4 + 1] = rg[i * 2 + 1];
+        rgba[i * 4 + 3] = 255;
+      }
+      blueNoiseTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, blueNoiseTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+  };
   let glowTex: GLTexture | null = null;
   // G-Buffer world normal (RGB = N*0.5+0.5) + material reflectivity tag (A).
   let gNormalTex: GLTexture | null = null;
@@ -1469,6 +1496,7 @@ export function makePortRenderer(
       // Golden-ratio R1 temporal jitter sequence for ~6x effective sample accumulation.
       const jitter = (frameIdx * 0.7548776662) % 1;
       frameIdx++;
+      bindBlueNoise();
 
       sampleAcoustics(acoustics, onAcoustics);
 
@@ -1529,6 +1557,7 @@ export function makePortRenderer(
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
         gl.viewport(0, 0, size.w, size.h);
         gl.useProgram(aoGiProg);
+        gl.uniform1i(u(aoGiProg, "uBlueNoise"), BLUE_NOISE_UNIT);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, sceneTex);
         gl.uniform1i(u(aoGiProg, "uScene"), 0);
@@ -1617,6 +1646,7 @@ export function makePortRenderer(
         gl.bindFramebuffer(gl.FRAMEBUFFER, volFbo);
         gl.viewport(0, 0, blurW, blurH);
         gl.useProgram(volProg);
+        gl.uniform1i(u(volProg, "uBlueNoise"), BLUE_NOISE_UNIT);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
         gl.uniform1i(u(volProg, "uDepthMap"), 0);
@@ -1756,6 +1786,7 @@ export function makePortRenderer(
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(compProg);
+      gl.uniform1i(u(compProg, "uBlueNoise"), BLUE_NOISE_UNIT);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
       gl.uniform1i(u(compProg, "uScene"), 0);

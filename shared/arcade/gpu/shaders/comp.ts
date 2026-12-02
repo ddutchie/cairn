@@ -3,6 +3,7 @@
  * volumetric fog/rays + blurred HDR bloom + vignette/grain, plus the
  * G-Buffer debug-view isolation ladder (1 scene - 9 shadow).
  */
+import { BLUE_NOISE_GLSL } from "./noise";
 import { SKY_DOME_GLSL } from "./sky";
 
 /**
@@ -82,10 +83,7 @@ out vec4 oCol;
 
 ${POST_FINISH_GLSL}
 
-float ign(vec2 p) {
-  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-
+${BLUE_NOISE_GLSL}
 // Window depth (custom projection) back to linear view Z (world units).
 float viewZ(vec2 uuv) {
   float t = 1.0 - texture(uDepthMap, uuv).r;
@@ -150,7 +148,7 @@ void main() {
       if (dot(R, N) > 0.0) {
         float maxDist = 180.0;
         float tPrev = 0.0;
-        float tCur = 1.5 + ign(gl_FragCoord.xy + vec2(11.3, 47.9)) * 2.5;
+        float tCur = 1.5 + blueNoise(gl_FragCoord.xy).g * 2.5;
         vec2 hitUv = vec2(0.0);
         bool hit = false;
         for (int s = 0; s < 20; s++) {

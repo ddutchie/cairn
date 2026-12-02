@@ -7,6 +7,8 @@
 // Runs at 1/4 pixel count with 3 golden-ratio temporally rotated slices × 3 taps per side,
 // temporally accumulated via world-space camera reprojection + neighborhood clamping,
 // then joint-bilateral upsampled in COMP_FS using full-res depth + G-Buffer normals.
+import { BLUE_NOISE_GLSL } from "./noise";
+
 export const AOGI_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
@@ -29,10 +31,7 @@ out vec4 oAoGi;
 
 const float PI = 3.14159265;
 
-float ign(vec2 p) {
-  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-
+${BLUE_NOISE_GLSL}
 float viewZ(vec2 uuv) {
   float t = 1.0 - texture(uDepthMap, uuv).r;
   return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
@@ -67,8 +66,9 @@ void main() {
   vec3 N = nl > 1e-4 ? nRaw / nl : V;
   if (dot(N, V) < 0.0) N = -N;
 
-  float ang0 = fract(ign(gl_FragCoord.xy) + uJitter) * PI;
-  float jr = fract(ign(gl_FragCoord.xy + vec2(31.7, 17.3)) + uJitter * 1.6180339);
+  vec2 bn = blueNoise(gl_FragCoord.xy);
+  float ang0 = fract(bn.r + uJitter) * PI;
+  float jr = fract(bn.g + uJitter * 1.6180339);
   float R_ao = 16.0;
   float R_gi = 32.0;
   float visSum = 0.0;
