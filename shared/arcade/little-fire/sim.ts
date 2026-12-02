@@ -480,6 +480,8 @@ export class LittleFireSim implements RendererPort {
   saveNotice: string | null = null;
   /** A new run was asked for while a saved run exists: the next ask starts it. */
   confirmNewRun = false;
+  /** CONTINUE was pressed once: the saved run stands behind the title, and a second press plays it. */
+  previewingSave = false;
   /** The latest dawn checkpoint, kept to fall back on at night and underground. */
   private dawnSave: LittleFireSave | null = null;
   /** A save the host has not written yet: a save, null to clear the stored one, undefined for nothing. */
@@ -1190,6 +1192,7 @@ export class LittleFireSim implements RendererPort {
     this.savedRun = null;
     this.saveNotice = null;
     this.confirmNewRun = false;
+    this.previewingSave = false;
     this.valhallaRun = this.valhallaReached && this.valhallaMode;
     this.caveMode.restoreSurface?.();
     this.caveMode.restoreSurface = null;
@@ -1656,7 +1659,7 @@ export class LittleFireSim implements RendererPort {
    * Valhalla toggle is on.
    */
   get afterlife(): boolean {
-    if (this.state === "title") return this.valhallaReached && this.valhallaMode;
+    if (this.state === "title" && !this.previewingSave) return this.valhallaReached && this.valhallaMode;
     return this.valhallaRun || inValhalla(this.day);
   }
 
@@ -1967,7 +1970,7 @@ export class LittleFireSim implements RendererPort {
         return;
       }
       const cb = this.continueButtonRect();
-      if (cb && inRect(cb, x, y)) this.continueRun();
+      if (cb && inRect(cb, x, y)) this.pressContinue();
       const vt = this.valhallaToggleRect();
       if (vt && inRect(vt, x, y)) this.toggleValhallaMode();
       return;
@@ -2252,7 +2255,7 @@ export class LittleFireSim implements RendererPort {
       if (code === "KeyV" && this.valhallaReached) { this.toggleValhallaMode(); return true; }
       // With a saved run, Enter continues it and Space asks for a new one.
       if (code === "Enter" && this.savedRun) {
-        this.continueRun();
+        this.pressContinue();
         return true;
       }
       if (code === "Space" || code === "Enter") {
@@ -2648,7 +2651,27 @@ export class LittleFireSim implements RendererPort {
     else this.saveRetry = 120;
   }
 
-  /** Picks up the saved run offered on the title screen. */
+  /**
+   * CONTINUE on the title screen. The first press loads the saved run behind
+   * the title, so its camp, weather and time of day show; the second plays it.
+   */
+  pressContinue(): boolean {
+    if (this.state !== "title" || !this.savedRun) return false;
+    if (this.previewingSave) return this.continueRun();
+    const saved = this.savedRun;
+    this.restoreRun(saved);
+    // Back to the title, the save still on offer.
+    this.state = "title";
+    this.savedRun = saved;
+    this.previewingSave = true;
+    this.bannerTimer = 0;
+    const start = this.events.lastIndexOf("start");
+    if (start >= 0) this.events.splice(start, 1);
+    this.events.push("select");
+    return true;
+  }
+
+  /** Picks up the saved run offered on the title screen, restored afresh so nothing the preview did carries in. */
   continueRun(): boolean {
     if (this.state !== "title" || !this.savedRun) return false;
     this.restoreRun(this.savedRun);

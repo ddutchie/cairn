@@ -216,6 +216,8 @@ One saved run per workspace. Saves are not synced between devices.
 
 When a save exists, the title shows **CONTINUE · DAY 7 · RANGER** (with the act name once acts exist) above class selection; Enter continues on a keyboard. The start button becomes **NEW RUN**. Starting over takes two asks: the first turns the button into "TAP AGAIN TO START OVER" with "YOUR DAY 7 RUN WILL BE LOST" above, so a stray tap cannot lose a run.
 
+CONTINUE takes two presses too, like the Valhalla toggle's preview. The first (`pressContinue`) loads the saved run behind the title: its camp, torches, weather, time of day and, past the Cinder Trial, Valhalla's look. The button becomes **PLAY · DAY 7 · RANGER**, and the second press plays it, restored afresh from the save so nothing the title did while it showed carries in. NEW RUN still works from the preview, with the same confirm.
+
 ### Old saves
 
 Tuning changes often. A save with a different `v` is not migrated: the title shows "YOUR SAVED RUN IS FROM AN OLDER VERSION" once, then clears it. Bump `v` whenever the saved shape or its meaning changes. Migration can be added later if runs get long enough to be worth keeping across updates.

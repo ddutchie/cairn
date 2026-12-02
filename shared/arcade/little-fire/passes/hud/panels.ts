@@ -322,8 +322,10 @@ export function drawTitle(f: PanelsFrame): void {
   const cb = s.continueButtonRect();
   if (saved && cb) {
     // The class too, when it fits beside the key badge.
-    const full = `CONTINUE · DAY ${saved.day} · ${HERO_SPECS[saved.heroClass].name}`;
-    const label = textWidth(full) + (pointer ? 22 : 0) <= cb.w - 10 ? full : `CONTINUE · DAY ${saved.day}`;
+    // Pressed once, the run stands behind the title: the button now plays it.
+    const verb = s.previewingSave ? "PLAY" : "CONTINUE";
+    const full = `${verb} · DAY ${saved.day} · ${HERO_SPECS[saved.heroClass].name}`;
+    const label = textWidth(full) + (pointer ? 22 : 0) <= cb.w - 10 ? full : `${verb} · DAY ${saved.day}`;
     f.bevelButton(cb, label, {
       shape: "chamfer",
       bg: "#8c4418",
