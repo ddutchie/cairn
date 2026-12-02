@@ -341,8 +341,17 @@ export function drawTitle(f: PanelsFrame): void {
     f.textC(`YOUR DAY ${saved.day} RUN WILL BE LOST`, cx, noteY, "#ff5e8a");
   } else if (s.saveNotice) {
     f.textC(s.saveNotice, cx, noteY, "#ffab82");
-  } else if (s.best > 0) {
-    f.textC(`BEST ${s.best}`, cx, noteY, "#c7d4e6");
+  } else {
+    const vt = s.valhallaToggleRect();
+    if (vt) {
+      // Valhalla reached once: the toggle sits right, the best score left.
+      if (s.best > 0) f.text(`BEST ${s.best}`, cards[0].x, noteY, "#c7d4e6");
+      f.pill(vt, s.valhallaMode ? "VALHALLA · ON" : "VALHALLA · OFF", {
+        active: s.valhallaMode, border: s.valhallaMode ? "#ffe49e" : "#657495",
+      });
+    } else if (s.best > 0) {
+      f.textC(`BEST ${s.best}`, cx, noteY, "#c7d4e6");
+    }
   }
 }
 

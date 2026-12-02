@@ -136,6 +136,7 @@ export interface SimCtx {
   readonly windbreak: LittleFireSim["windbreak"];
   readonly strikeHero: LittleFireSim["strikeHero"];
   readonly hasSkill: LittleFireSim["hasSkill"];
+  readonly hasOath: LittleFireSim["hasOath"];
   readonly seed: LittleFireSim["seed"];
   readonly stepHero: LittleFireSim["stepHero"];
   readonly stepProjectiles: LittleFireSim["projectileSystem"]["stepProjectiles"];

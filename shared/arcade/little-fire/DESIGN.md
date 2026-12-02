@@ -28,7 +28,7 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
 4. **Dawn & Progression:**
    - Surviving until dawn banishes remaining foes, restores `+35 HP`, ticks down portable torch lifetimes, and awards `150 × nightsSurvived + fire.fuel` points.
    - **Hero levels and equipment.** Dawn after nights 1, 3, 5, 7 and 9 grants a hero level with extra max HP and attack damage. The first dawn unlocks the Trailcoat and Hearthplate. Torin's first upgrade or a Titan kill unlocks a class weapon with its own attack pattern. Equip items from the Hero sheet. Equipment lasts for the run, including when a Wanderer's temporary craft bonus expires.
-   - **Milestones.** Surviving night 6 (the end of Act II) awards a Hearth Ward that reduces damage from enemies to the fire. Night 12 is the Cinder Trial. Surviving it masters the class, awards bonus score and opens continued endless play. Night 6 brings a giant Titan (×1.5 health, ×1.2 damage).
+   - **Milestones.** Surviving night 6 (the end of Act II) awards a Hearth Ward that reduces damage from enemies to the fire. Night 12 is the Cinder Trial. Surviving it masters the class, awards bonus score and opens Valhalla (see "Valhalla" below). Night 6 brings a giant Titan (×1.5 health, ×1.2 damage).
 
 ## Planned: Acts (from the original VR game)
 
@@ -126,7 +126,18 @@ From the original's special arrows, throwing axe and shields, made passive: no n
 
 ### Valhalla
 
-After Act IV, the run continues as Valhalla, in place of today's endless mode. The Titan keeps its every-third-night schedule. Each dawn offers one of three **oaths**, modifiers that raise the score multiplier: for example, no torches; foes +20% speed; the fire burns 25% faster; one hit point for the hero but double damage. Mastery (`masteredClasses`) moves from night 5 to completing Act IV.
+**Built** (`oaths.ts`). After Act IV the run continues as Valhalla, in place of the old endless mode. The Titan keeps its every-third-night schedule. Dawn on day 13 opens a VALHALLA card (the Cinder Trial won, the class mastered); from then on each dawn offers three **oaths**, drawn from the run's seed and the day (so a resumed run is offered the same), and the world holds still while the panel is up. An oath is sworn for the rest of the run and adds to the score multiplier (shown in green beside the score, and applied to every point scored); refusing all three is allowed.
+
+| Oath | Hardship | Multiplier |
+|---|---|---|
+| No Torches | Torches gutter out and can't be planted | +0.25 |
+| Swift Foes | Foes, the Titan too, move 20% faster | +0.30 |
+| Hungry Fire | The fire burns 25% faster | +0.30 |
+| Dark Nights | A third more raiders a night | +0.30 |
+| Lone Road | No camp, Bram included, will trade | +0.25 |
+| Glass Hero | One hit point, double damage | +1.00 |
+
+**Valhalla mode.** Once a player has reached Valhalla, the title screen shows a VALHALLA toggle (or `V`). A run started with it on is a Valhalla run (`valhallaRun`): the acts play as usual, but oaths are offered from the first morning (after the Act I card) and at every dawn. Reaching Valhalla is remembered with no new host storage: every save carries `valhalla: true`, and when a run ends the stored value becomes a small record (`{ v, kind: "record", valhalla: true }`, `ValhallaRecord`) in place of nothing; `checkSave` treats the record as no saved run. Sworn oaths and the Valhalla-run flag are saved (`oaths`, `valhallaRun`).
 
 ### What we are not porting
 
@@ -147,7 +158,7 @@ After Act IV, the run continues as Valhalla, in place of today's endless mode. T
 3. ~~**Act III, the cavern as the goal.**~~ Built: see "Act III" above.
 4. ~~**Act II, the burned village.**~~ Built: see "Act II" above. It grew into a village that stands in Act I, burns for Act II and lies in cold remnants after.
 5. ~~**Class skills.**~~ Built for all three classes at once: see "Class skills" above.
-6. **Act IV and Valhalla.**
+6. ~~**Act IV and Valhalla.**~~ Built: see "Valhalla" above. Act IV itself (its card, snow every day, the Cinder Trial on night 12 and mastery) came with the act frame.
 
 Each step runs `npm run arcade:fingerprint` before and after. Steps that change gameplay are expected to move `hash`, and the change must be explained in the PR.
 

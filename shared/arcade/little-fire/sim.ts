@@ -26,10 +26,11 @@ import { mulberry32, seededRandom, type SeededRandom } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
 import { CAVE_TILE, caveTileKey } from "./cave";
-import { checkSave, cloneSave, SAVE_VERSION, type LittleFireSave, type SaveKind } from "./save";
+import { checkSave, cloneSave, hasReachedValhalla, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
+import { GLASS_HERO_DAMAGE, inValhalla, OATH_BY_ID, oathMultiplier, oathOffer, type OathId } from "./oaths";
 import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, type Skill, type SkillId } from "./skills";
 import { FOES, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
@@ -54,7 +55,7 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { actCard, actForDay } from "./acts";
+import { actCard, actForDay, FINAL_NIGHT } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_SPEED_CAP,
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
@@ -477,7 +478,7 @@ export class LittleFireSim implements RendererPort {
   /** The latest dawn checkpoint, kept to fall back on at night and underground. */
   private dawnSave: LittleFireSave | null = null;
   /** A save the host has not written yet: a save, null to clear the stored one, undefined for nothing. */
-  private pendingSave: LittleFireSave | null | undefined = undefined;
+  private pendingSave: LittleFireSave | ValhallaRecord | null | undefined = undefined;
   private saveRetry = 0;
 
   state: LittleFireState = "title";
@@ -582,6 +583,18 @@ export class LittleFireSim implements RendererPort {
   npcUnlock: NpcUnlock | null = null;
   /** The card after a cavern or opening an act: holds the world still until dismissed. */
   storyCard: StoryCard | null = null;
+  /** Valhalla's oaths sworn this run (`oaths.ts`). */
+  oaths: OathId[] = [];
+  /** The oaths offered at this dawn, while the panel is open. */
+  oathChoices: OathId[] | null = null;
+  /** The Valhalla card is up; the oaths follow it. */
+  private oathsAfterCard = false;
+  /** This player has reached Valhalla, in this run or an earlier one: the title offers Valhalla mode. */
+  valhallaReached = false;
+  /** The title's Valhalla toggle: the next new run offers oaths from its first dawn. */
+  valhallaMode = false;
+  /** This run was started in Valhalla mode. */
+  valhallaRun = false;
   /** Sim tick the story card opened, so a held key or stray tap does not skip it at once. */
   storyCardAt = 0;
   npcTrade: WandererCamp | null = null;
@@ -672,6 +685,7 @@ export class LittleFireSim implements RendererPort {
     this.seed = seedFromProjects(this.projects);
     this.rand = seededRandom(this.seed);
     this.buildTaskPool();
+    this.valhallaReached = hasReachedValhalla(spec.save);
     const check = checkSave(spec.save);
     if (check.status === "ok") {
       this.savedRun = check.save;
@@ -865,6 +879,9 @@ export class LittleFireSim implements RendererPort {
     this.npcTrade = null;
     this.nomadTrade = null;
     this.storyCard = null;
+    this.oaths = [];
+    this.oathChoices = null;
+    this.oathsAfterCard = false;
     this.wandererSystem.babbles = [];
     this.cozySystem.cozySavedHero = null;
     this.shockwaves = [];
@@ -919,6 +936,19 @@ export class LittleFireSim implements RendererPort {
     return { x, y: f.bottom.y - 28, w: row.x + row.w - x, h: 20 };
   }
 
+  /** The title's Valhalla toggle, once Valhalla has been reached: right of the note line above the cards. */
+  valhallaToggleRect(): { x: number; y: number; w: number; h: number } | null {
+    if (!this.valhallaReached) return null;
+    const row = this.titleRow();
+    const w = 84;
+    return { x: row.x + row.w - w, y: this.classCardRects()[0].y - 19, w, h: 14 };
+  }
+
+  private toggleValhallaMode(): void {
+    this.valhallaMode = !this.valhallaMode;
+    this.events.push("select");
+  }
+
   /** The bottom row of the title screen, as wide as the class cards. */
   private titleRow(): { x: number; w: number } {
     const cards = this.classCardRects();
@@ -957,7 +987,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Claim an action touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
-    if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock || this.storyCard ||
+    if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock || this.storyCard || this.oathChoices ||
       this.npcTrade || this.nomadTrade || this.cozyMode || this.caveChestOpen || !this.isActionButtonHit(x, y)) return false;
     this.performAction();
     // The button owns this touch even if the attack is still on cooldown.
@@ -1084,7 +1114,8 @@ export class LittleFireSim implements RendererPort {
 
     const baseHp = this.heroClass === "melee" ? 120 : 100;
     const prevMaxHp = this.hero.maxHp;
-    this.hero.maxHp = baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10 + (this.caveReward?.health ?? 0);
+    this.hero.maxHp = this.hasOath("glass-hero") ? 1
+      : baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10 + (this.caveReward?.health ?? 0);
     if (this.hero.maxHp > prevMaxHp) {
       this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + (this.hero.maxHp - prevMaxHp));
     } else {
@@ -1103,7 +1134,8 @@ export class LittleFireSim implements RendererPort {
   attackDamageFor(weapon: WeaponId): number {
     const spec = HERO_SPECS[this.heroClass];
     const growth = 1 + (this.heroLevel - 1) * 0.06 + this.upgrades.power * 0.22 + this.boons.meteor * 0.12;
-    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage * (this.caveReward?.power ?? 1));
+    const glass = this.hasOath("glass-hero") ? GLASS_HERO_DAMAGE : 1;
+    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage * (this.caveReward?.power ?? 1) * glass);
   }
 
   /** Current scaled tree-chop damage (single source of truth for chopping and HUD/sheet). */
@@ -1137,6 +1169,7 @@ export class LittleFireSim implements RendererPort {
     this.savedRun = null;
     this.saveNotice = null;
     this.confirmNewRun = false;
+    this.valhallaRun = this.valhallaReached && this.valhallaMode;
     this.caveMode.restoreSurface?.();
     this.caveMode.restoreSurface = null;
     this.cave = null;
@@ -1258,6 +1291,7 @@ export class LittleFireSim implements RendererPort {
     get guardian() { return sim.caveMode.guardian; },
     get windbreak() { return sim.stormSystem.windbreak; },
     strikeHero: (...args) => sim.strikeHero(...args),
+    hasOath: (id) => sim.hasOath(id),
     hasSkill: (id) => sim.hasSkill(id),
     get cave() { return sim.cave; },
     get cavePathOpen() { return sim.cavePathOpen; },
@@ -1507,12 +1541,26 @@ export class LittleFireSim implements RendererPort {
   nomadTradeLayout() { return this.rimSystem.nomadTradeLayout(); }
   nomadTradeReady(nomad: RimNomad) { return this.rimSystem.nomadTradeReady(nomad); }
   get nomadNews() { return this.rimSystem.nomadNews; }
-  private openNomadTrade(nomad: RimNomad): void { this.rimSystem.openNomadTrade(nomad); }
+  private openNomadTrade(nomad: RimNomad): void {
+    if (this.refuseLoneRoad(nomad)) return;
+    this.rimSystem.openNomadTrade(nomad);
+  }
+
+  /** The Lone Road oath: no camp will trade. True when it turned the hero away. */
+  private refuseLoneRoad(at: { x: number; y: number; z: number }): boolean {
+    if (!this.hasOath("lone-road")) return false;
+    this.pops.push({ text: "YOU SWORE THE LONE ROAD", color: "#ffd58c", x: at.x, y: at.y, z: at.z + 30, life: 60 });
+    this.events.push("select");
+    return true;
+  }
   get nearbyNpc() { return this.wandererSystem.nearbyNpc; }
   npcUpgradeCost(...args: Parameters<WandererSystem["npcUpgradeCost"]>) { return this.wandererSystem.npcUpgradeCost(...args); }
   npcTradeOptions(...args: Parameters<WandererSystem["npcTradeOptions"]>) { return this.wandererSystem.npcTradeOptions(...args); }
   npcTradeLayout(...args: Parameters<WandererSystem["npcTradeLayout"]>) { return this.wandererSystem.npcTradeLayout(...args); }
-  private openNpcTrade(...args: Parameters<WandererSystem["openNpcTrade"]>) { return this.wandererSystem.openNpcTrade(...args); }
+  private openNpcTrade(npc: WandererCamp): void {
+    if (this.refuseLoneRoad(npc)) return;
+    this.wandererSystem.openNpcTrade(npc);
+  }
   private setNpcSay(...args: Parameters<WandererSystem["setNpcSay"]>) { return this.wandererSystem.setNpcSay(...args); }
   tradeWithNpc(...args: Parameters<WandererSystem["tradeWithNpc"]>) { return this.wandererSystem.tradeWithNpc(...args); }
   get hearthWard() { return this.fireSystem.hearthWard; }
@@ -1581,8 +1629,13 @@ export class LittleFireSim implements RendererPort {
     return 0.16;
   }
 
+  /** The score multiplier from Valhalla's oaths. */
+  get scoreMult(): number { return oathMultiplier(this.oaths); }
+
+  hasOath(id: OathId): boolean { return this.oaths.includes(id); }
+
   private addScore(pts: number): void {
-    this.score += pts;
+    this.score += Math.round(pts * this.scoreMult);
     if (this.score > this.best) this.best = this.score;
   }
 
@@ -1884,6 +1937,8 @@ export class LittleFireSim implements RendererPort {
       }
       const cb = this.continueButtonRect();
       if (cb && inRect(cb, x, y)) this.continueRun();
+      const vt = this.valhallaToggleRect();
+      if (vt && inRect(vt, x, y)) this.toggleValhallaMode();
       return;
     }
 
@@ -1901,6 +1956,14 @@ export class LittleFireSim implements RendererPort {
 
     if (this.storyCard) {
       this.dismissStoryCard();
+      return;
+    }
+
+    if (this.oathChoices) {
+      const layout = this.oathLayout();
+      const index = layout.cards.findIndex(rect => inRect(rect, x, y));
+      if (index >= 0) this.swearOath(index);
+      else if (inRect(layout.refuse, x, y)) this.swearOath(-1);
       return;
     }
 
@@ -2157,6 +2220,7 @@ export class LittleFireSim implements RendererPort {
       if (code === "Digit1") { this.heroClass = "range"; this.events.push("select"); return true; }
       if (code === "Digit2") { this.heroClass = "magic"; this.events.push("select"); return true; }
       if (code === "Digit3") { this.heroClass = "melee"; this.events.push("select"); return true; }
+      if (code === "KeyV" && this.valhallaReached) { this.toggleValhallaMode(); return true; }
       // With a saved run, Enter continues it and Space asks for a new one.
       if (code === "Enter" && this.savedRun) {
         this.continueRun();
@@ -2181,6 +2245,15 @@ export class LittleFireSim implements RendererPort {
 
     if (this.storyCard) {
       if (isDown && (code === "Space" || code === "Enter" || code === "Escape")) this.dismissStoryCard();
+      return true;
+    }
+
+    if (this.oathChoices) {
+      if (isDown) {
+        const index = ["Digit1", "Digit2", "Digit3"].indexOf(code);
+        if (index >= 0 && index < this.oathChoices.length) this.swearOath(index);
+        else if (code === "Escape" || code === "Digit0") this.swearOath(-1);
+      }
       return true;
     }
 
@@ -2427,6 +2500,65 @@ export class LittleFireSim implements RendererPort {
     this.events.push("sting-cave");
   }
 
+  /** Dawn in Valhalla: the card on the first morning, then three oaths each dawn. */
+  private openValhallaDawn(): void {
+    if (!inValhalla(this.day) && !this.valhallaRun) return;
+    if (inValhalla(this.day)) this.valhallaReached = true;
+    if (this.day === FINAL_NIGHT + 1) {
+      this.bannerTimer = 0;
+      this.openStoryCard({
+        kind: "act", title: "VALHALLA", accent: "#ffe49e",
+        lines: ["THE LONG WINTER BREAKS. THE CINDER TRIAL IS WON, AND THE CLASS MASTERED."],
+        costs: ["THE FIRE BURNS ON, AND THE DARK KEEPS COMING", "EACH DAWN, SWEAR AN OATH FOR MORE SCORE", "A TITAN EVERY THIRD NIGHT"],
+      });
+      this.events.push("sting-cave");
+      this.oathsAfterCard = true;
+      return;
+    }
+    this.offerOaths();
+  }
+
+  private offerOaths(): void {
+    const choices = oathOffer(this.seed, this.day, this.oaths);
+    if (!choices.length) return;
+    this.oathChoices = choices;
+    this.keys.clear();
+    this.moveTarget = null;
+    this.cancel();
+  }
+
+  /** The oath panel: three oath cards and a refuse button, above the bottom bar. */
+  oathLayout() {
+    const { bottom } = hudFrame(this.hud, this.W, this.H);
+    const w = Math.min(196, bottom.rx - bottom.lx - 8);
+    const x = Math.round(bottom.cx - w / 2);
+    const n = this.oathChoices?.length ?? 3;
+    const h = 44 + n * 27 + 18;
+    const y = bottom.y - h - 3;
+    return {
+      panel: { x, y, w, h },
+      cards: Array.from({ length: n }, (_, i) => ({ x: x + 8, y: y + 32 + i * 27, w: w - 16, h: 23 })),
+      refuse: { x: x + 8, y: y + h - 26, w: w - 16, h: 16 },
+    };
+  }
+
+  /** Swears the offered oath at `index`, or refuses them all (-1). */
+  swearOath(index: number): void {
+    const choices = this.oathChoices;
+    if (!choices) return;
+    this.oathChoices = null;
+    this.events.push("select");
+    const id = choices[index];
+    if (!id) {
+      this.banner(`OATHS REFUSED · SCORE X${this.scoreMult.toFixed(2)}`, "#c7d4e6");
+      return;
+    }
+    this.oaths.push(id);
+    if (id === "no-torches") this.torches.length = 0;
+    if (id === "glass-hero") this.syncUpgradeStats();
+    this.banner(`OATH SWORN · ${OATH_BY_ID[id].name} · SCORE X${this.scoreMult.toFixed(2)}`, "#ffe49e");
+  }
+
   /** Whether the story card has been up long enough to close. */
   get storyCardReady(): boolean {
     return !!this.storyCard && this.t - this.storyCardAt >= STORY_CARD_HOLD;
@@ -2437,6 +2569,10 @@ export class LittleFireSim implements RendererPort {
     if (!this.storyCardReady) return false;
     this.storyCard = null;
     this.events.push("select");
+    if (this.oathsAfterCard) {
+      this.oathsAfterCard = false;
+      this.offerOaths();
+    }
     return true;
   }
 
@@ -2445,7 +2581,7 @@ export class LittleFireSim implements RendererPort {
   /** Whether the run is somewhere a daytime save can be taken: on the surface, by day, with no card open. */
   private get canSaveNow(): boolean {
     return this.state === "play" && !this.cave && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
-      !this.npcTrade && !this.nomadTrade && !this.storyCard && !this.showSheet && !this.showMap && !this.frozen;
+      !this.npcTrade && !this.nomadTrade && !this.storyCard && !this.oathChoices && !this.showSheet && !this.showMap && !this.frozen;
   }
 
   /** The dawn checkpoint: taken as each day begins, when every foe is gone. */
@@ -2467,7 +2603,7 @@ export class LittleFireSim implements RendererPort {
    * Call every frame with the host's writer (null clears the stored run).
    * A failed write keeps the save pending and tries again about every two seconds.
    */
-  persist(write: (save: LittleFireSave | null) => boolean): void {
+  persist(write: (save: LittleFireSave | ValhallaRecord | null) => boolean): void {
     if (this.pendingSave === undefined) return;
     if (this.saveRetry > 0) {
       this.saveRetry--;
@@ -2494,6 +2630,8 @@ export class LittleFireSim implements RendererPort {
     }
     this.startGame(cls);
     this.openActCard();
+    // A Valhalla-mode run swears its first oath after the Act I card.
+    if (this.valhallaRun) this.oathsAfterCard = true;
   }
 
   private snapshotRun(kind: SaveKind): LittleFireSave {
@@ -2549,6 +2687,9 @@ export class LittleFireSim implements RendererPort {
       gustCd: this.stormSystem.gustCd,
       guardian: this.caveMode.guardian,
       village: this.villageSystem.village,
+      oaths: this.oaths.length ? [...this.oaths] : undefined,
+      valhallaRun: this.valhallaRun || undefined,
+      valhalla: this.valhallaReached || undefined,
     });
   }
 
@@ -2572,6 +2713,9 @@ export class LittleFireSim implements RendererPort {
     this.caveMode.caveAttempted = save.caveAttempted;
     this.caveMode.guardian = save.guardian ?? null;
     if (save.village) this.villageSystem.load(save.village);
+    this.oaths = (save.oaths ?? []).filter(id => id in OATH_BY_ID);
+    this.valhallaRun = !!save.valhallaRun;
+    if (this.oaths.includes("glass-hero")) this.syncUpgradeStats();
     this.villageSystem.burnIfDue();
     this.foeSystem.taskCursor = save.taskCursor;
     this.wandererSystem.wispCd = save.wispCd;
@@ -2605,7 +2749,7 @@ export class LittleFireSim implements RendererPort {
     if (this.state === "play") this.wandererSystem.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade || this.nomadTrade) return;
-    if (this.npcUnlock || this.storyCard) {
+    if (this.npcUnlock || this.storyCard || this.oathChoices) {
       this.animT++;
       this.particleSystem.stepParticles();
       return;
@@ -2635,6 +2779,7 @@ export class LittleFireSim implements RendererPort {
       this.villageSystem.burnIfDue();
       this.checkpointRun();
       this.openActCard();
+      this.openValhallaDawn();
     }
     this.stepHero();
     this.wandererSystem.stepNpcsAndWisps();
@@ -2889,7 +3034,7 @@ export class LittleFireSim implements RendererPort {
     this.state = "over";
     // Losing ends the saved run too, before the death screen shows.
     this.dawnSave = null;
-    this.pendingSave = null;
+    this.pendingSave = this.valhallaReached ? { v: SAVE_VERSION, kind: "record", valhalla: true } : null;
     this.bannerText = reason;
     this.bannerColor = "#ff4d6d";
     this.overFocus = focus;

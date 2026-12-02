@@ -12,7 +12,8 @@ import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../../sim";
 import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
 import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
-import { drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock } from "./overlays";
+import { inValhalla } from "../../oaths";
+import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "drawCompass"
@@ -42,6 +43,11 @@ export function drawHud(f: HudFrame): void {
     return;
   }
 
+  if (s.oathChoices) {
+    drawOathPanel(f, s.oathChoices);
+    return;
+  }
+
   // Ambient Cozy Mode: hide all combat HUD clutter and leave only a subtle return caption
   if (s.cozyMode) {
     const hint = s.inputMode === "pointer" ? "COZY BY THE FIRE · CLICK OR ESC TO RETURN" : "COZY BY THE FIRE · TAP TO RETURN";
@@ -61,7 +67,7 @@ export function drawHud(f: HudFrame): void {
   const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
   const weatherTag = s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
   const act = actForDay(s.day);
-  const phaseLabel = `${act ? `${act.numeral} · ` : ""}DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
+  const phaseLabel = `${act ? `${act.numeral} · ` : inValhalla(s.day) ? "VALHALLA · " : ""}DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
   f.circle(lx + 3, ty + 3, 3, phaseCol);
   f.text(phaseLabel, lx + 9, ty + 1, phaseCol);
   if (s.frozen) {
@@ -71,6 +77,10 @@ export function drawHud(f: HudFrame): void {
 
   const sc = String(s.score).padStart(5, "0");
   f.text(sc, rx - textWidth(sc), ty + 1, "#fff2a0");
+  if (s.scoreMult > 1) {
+    const mult = `X${s.scoreMult.toFixed(2)}`;
+    f.text(mult, rx - textWidth(sc) - 4 - textWidth(mult), ty + 1, "#8dff9a");
+  }
 
   // Second row: Fire Fuel Bar, Wood Count, Hero HP
   const fireBarW = 48;

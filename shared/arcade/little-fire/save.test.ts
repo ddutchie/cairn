@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { Autopilot, playDay } from "./autopilot";
-import { checkSave, SAVE_VERSION, type LittleFireSave } from "./save";
+import { checkSave, SAVE_VERSION, type LittleFireSave, type ValhallaRecord } from "./save";
 import { CYCLE_FRAMES, LittleFireSim } from "./sim";
 
 const SIZE = { width: 233, height: 320 };
@@ -9,7 +9,7 @@ const SIZE = { width: 233, height: 320 };
 /** A host's storage: what the sim last wrote (null when it cleared the run). */
 function storage() {
   const store = { save: undefined as LittleFireSave | null | undefined, writes: 0 };
-  const write = (save: LittleFireSave | null) => {
+  const write = (save: LittleFireSave | ValhallaRecord | null) => {
     store.save = save === null ? null : JSON.parse(JSON.stringify(save));
     store.writes++;
     return true;

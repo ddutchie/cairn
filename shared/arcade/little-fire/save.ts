@@ -9,6 +9,7 @@
  * The sim makes and applies saves (`snapshotRun` / `restoreRun` on the sim);
  * this file owns their shape.
  */
+import type { OathId } from "./oaths";
 import type { ArcadeProject } from "../pixel/arcade-data";
 import type { EquipmentId, ArmorId, WeaponId } from "./equipment";
 import type { HeroClass } from "./models";
@@ -96,6 +97,24 @@ export interface LittleFireSave {
   guardian?: GuardianState | null;
   /** The village as the run left it (optional for the same reason; a save without it rebuilds it from the seed). */
   village?: Village | null;
+  /** Valhalla's sworn oaths (optional; none before Valhalla). */
+  oaths?: OathId[];
+  /** A run started from the title in Valhalla mode: oaths from the first dawn. */
+  valhallaRun?: boolean;
+  /** This player has reached Valhalla before (kept by every save, and by `ValhallaRecord` between runs). */
+  valhalla?: true;
+}
+
+/** What is stored between runs once a player has reached Valhalla, in place of no save at all. */
+export interface ValhallaRecord {
+  v: typeof SAVE_VERSION;
+  kind: "record";
+  valhalla: true;
+}
+
+/** Whether a stored value (a run or a record) says Valhalla has been reached. */
+export function hasReachedValhalla(raw: unknown): boolean {
+  return !!raw && typeof raw === "object" && (raw as { valhalla?: unknown }).valhalla === true;
 }
 
 /** What a host's stored value turned out to be. */
@@ -113,6 +132,7 @@ export function checkSave(raw: unknown): SaveCheck {
   const save = raw as Partial<LittleFireSave>;
   if (typeof save.v !== "number") return { status: "none" };
   if (save.v !== SAVE_VERSION) return { status: "stale" };
+  if ((save as { kind?: unknown }).kind === "record") return { status: "none" };
   const shaped = (save.kind === "dawn" || save.kind === "day") && Array.isArray(save.projects) && save.projects.length > 0 &&
     CLASSES.includes(save.heroClass as HeroClass) && Number.isFinite(save.day) && (save.day ?? 0) >= 1 &&
     !!save.hero && !!save.fire && Array.isArray(save.trees) && Array.isArray(save.camps);

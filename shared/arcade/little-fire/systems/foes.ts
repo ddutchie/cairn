@@ -11,6 +11,7 @@ import type { LittleFireCue } from "../../pixel/sound";
 import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
+import { SWIFT_FOES_SPEED } from "../oaths";
 import { BLINK_COOLDOWN, BLINK_DIST, BURN_EVERY, FROST_R, FROST_SLOW } from "../skills";
 import { CINDER_TRIAL_NIGHT } from "../night-waves";
 import { GIANT_DAMAGE_MULT, GIANT_HP_MULT, GIANT_NIGHT } from "../acts";
@@ -23,7 +24,7 @@ import type { SimCtx } from "./ctx";
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
   | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
-  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasSkill" | "hero" | "heroClass" | "hitstop"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
@@ -232,7 +233,7 @@ export class FoeSystem {
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
     const maxHp = tune.hp[0] + threat * tune.hp[1];
     const lateSpd = Math.max(0, threat - 4) * 0.014;
-    const speed = tune.speed + lateSpd;
+    const speed = (tune.speed + lateSpd) * (this.ctx.hasOath("swift-foes") ? SWIFT_FOES_SPEED : 1);
     const dayDmgMult = 1 + (threat - 1) * 0.05;
     const damage = Math.round(tune.damage * dayDmgMult);
 
@@ -281,7 +282,7 @@ export class FoeSystem {
     // The giant Titan that closes Act II is a size up on the night's ordinary one.
     const giant = !this.ctx.cave && this.ctx.day === GIANT_NIGHT;
     const maxHp = Math.round((230 + threat * 39) * (giant ? GIANT_HP_MULT : 1));
-    const speed = 0.82 + Math.max(0, threat - 4) * 0.018;
+    const speed = (0.82 + Math.max(0, threat - 4) * 0.018) * (this.ctx.hasOath("swift-foes") ? SWIFT_FOES_SPEED : 1);
     const damage = Math.round(18 * (1 + (threat - 1) * 0.05) * (giant ? GIANT_DAMAGE_MULT : 1));
     const task = !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
     const id = this.ctx.nextId();

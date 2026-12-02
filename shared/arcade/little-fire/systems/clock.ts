@@ -9,11 +9,12 @@ import { isRainy, weatherBurn, weatherForDay } from "../weather";
 import { GUARDIAN_NIGHT, hasBossTonight, nightBanner } from "../acts";
 import { caveBossFor } from "../cave-boss";
 import { BURN_DAY, BURN_NIGHT, CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
+import { DARK_NIGHTS_RAIDERS, HUNGRY_FIRE_BURN } from "../oaths";
 import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
   | "addScore" | "banner" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "caveReward"
-  | "cycleTick" | "day" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
+  | "cycleTick" | "day" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
@@ -21,6 +22,12 @@ export type ClockCtx = Pick<SimCtx,
 
 export class ClockSystem {
   constructor(private readonly ctx: ClockCtx) {}
+
+  /** Tonight's raiders, a third more under the Dark Nights oath. */
+  private raiders(): number {
+    const n = raidersForNight(this.ctx.day);
+    return this.ctx.hasOath("dark-nights") ? Math.round(n * DARK_NIGHTS_RAIDERS) : n;
+  }
 
   /** Jump the clock to a phase (debug inspection). */
   setPhase(p: DayPhase): void {
@@ -71,7 +78,7 @@ export class ClockSystem {
           this.ctx.fire.lit = true;
           this.ctx.fire.fuel = 28;
         }
-        this.ctx.waveBudget = raidersForNight(this.ctx.day);
+        this.ctx.waveBudget = this.raiders();
         this.ctx.spawnTimer = 25;
         this.ctx.waveClearedTonight = false;
         this.ctx.banner(this.guardianRising ? `NIGHT ${this.ctx.day} · THE ${this.guardianName} COMES FOR THE FIRE` : nightBanner(this.ctx.day, !!this.ctx.guardian?.defeated), "#ff4d6d");
@@ -92,7 +99,8 @@ export class ClockSystem {
       const burnMult = Math.max(0.45, 1 - this.ctx.upgrades.hearth * 0.16);
       const dayChill = Math.min(2.15, 1 + (this.ctx.day - 1) * 0.10);
       const weatherMult = weatherBurn(this.ctx.weather, !!this.ctx.windbreak);
-      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult;
+      const oath = this.ctx.hasOath("hungry-fire") ? HUNGRY_FIRE_BURN : 1;
+      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult * oath;
       this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - rate);
       this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
       if (this.ctx.fire.stoked > 0) this.ctx.fire.stoked--;
@@ -148,11 +156,11 @@ export class ClockSystem {
           const rolled = this.ctx.day <= 2 ? 1 + Number(this.ctx.rand() < 0.45) : 2 + Number(this.ctx.day >= 6 && this.ctx.rand() < 0.42);
           const pack = Math.min(this.ctx.waveBudget, rolled, capacity);
           const bearing = this.ctx.villageRaidBearing() ?? this.ctx.rand() * Math.PI * 2;
-          if (this.ctx.waveBudget === raidersForNight(this.ctx.day)) this.ctx.events.push("sting-wave");
+          if (this.ctx.waveBudget === this.raiders()) this.ctx.events.push("sting-wave");
           for (let k = 0; k < pack; k++) this.ctx.spawnWaveEnemy(undefined, bearing);
           this.ctx.waveBudget -= pack;
           this.ctx.spawnTimer = Math.max(111, 168 - this.ctx.day * 5);
-          if (!this.ctx.bossSpawnedTonight && hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(raidersForNight(this.ctx.day) * 0.79)) {
+          if (!this.ctx.bossSpawnedTonight && hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(this.raiders() * 0.79)) {
             this.ctx.bossSpawnedTonight = true;
             const boss = this.ctx.spawnBoss();
             this.ctx.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);

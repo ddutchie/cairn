@@ -12,7 +12,7 @@ import type { SimCtx } from "./ctx";
 
 export type FireCtx = Pick<SimCtx,
   | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "cave" | "caveReward" | "endRun" | "events" | "fire"
-  | "hasSkill" | "hero" | "heroClass"
+  | "hasOath" | "hasSkill" | "hero" | "heroClass"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
 
@@ -51,6 +51,7 @@ export class FireSystem {
   get canPlaceTorch(): boolean {
     return (
       this.ctx.state === "play" &&
+      !this.ctx.hasOath("no-torches") &&
       this.ctx.hero.wood >= TORCH_COST &&
       this.ctx.torches.length < MAX_TORCHES &&
       !this.ctx.nearbyNpc &&

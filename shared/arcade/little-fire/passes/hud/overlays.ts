@@ -10,6 +10,7 @@ import { INK, PixelPainter } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { decorRadius } from "../../decor";
 import { FOES } from "../../foes";
+import { OATH_BY_ID, type OathId } from "../../oaths";
 import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawKnockdownStars } from "../hero";
@@ -369,4 +370,25 @@ export function drawColliders(f: OverlaysFrame): void {
   // Hero marker.
   const hp = pt(s.hero.x, s.hero.y, s.hero.z + 6);
   if (hp) f.circle(hp.x, hp.y, 3, "#ffffff");
+}
+
+/** Valhalla's dawn: three oaths to swear for the rest of the run, or refuse them all. */
+export function drawOathPanel(f: OverlaysFrame, choices: readonly OathId[]): void {
+  const s = f.sim;
+  const layout = s.oathLayout();
+  const { x, y } = layout.panel;
+  const keys = s.inputMode === "pointer";
+  f.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: "#ffe49e", cut: 3 });
+  f.text(`VALHALLA · DAWN ${s.day}`, x + 10, y + 9, "#ffe49e");
+  f.text(`SWEAR AN OATH · SCORE X${s.scoreMult.toFixed(2)} NOW`, x + 10, y + 19, "#d5c1a4");
+  layout.cards.forEach((rect, i) => {
+    const oath = OATH_BY_ID[choices[i]];
+    f.bevelPanel(rect, { bg: "#2a221b", border: "#7a5d3e", shadow: false });
+    const name = keys ? `${i + 1}  ${oath.name}` : oath.name;
+    f.text(name, rect.x + 5, rect.y + 4, "#ffeac3");
+    const bonus = `+${oath.bonus.toFixed(2)}X`;
+    f.text(bonus, rect.x + rect.w - 5 - textWidth(bonus), rect.y + 4, "#8dff9a");
+    f.text(oath.line, rect.x + 5, rect.y + 13, "#c7b49a");
+  });
+  f.pill(layout.refuse, keys ? "0  REFUSE THEM ALL" : "REFUSE THEM ALL", { border: "#657495" });
 }
