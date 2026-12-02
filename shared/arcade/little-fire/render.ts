@@ -117,6 +117,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camZoom = 1;
   private cozyBlend = 0;
   private npcBlend = 0;
+  /** The GEAR close-up: how far the camera has come in on the hero. */
+  private gearBlend = 0;
   private npcShot: {
     /** A camp NPC or Bram: anyone with a fire of their own. */
     npc: Pick<WandererCamp, "x" | "y" | "z" | "fireX" | "fireY" | "fireZ">;
@@ -351,6 +353,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
     const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
+    const gearOpen = s.showSheet && s.sheetTab === "equipment" && !s.cave && !isTitle;
+    const gearTargetBlend = gearOpen ? 1 : 0;
     if (camRes.reset || s.calm || isTitle) {
       this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
@@ -359,6 +363,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.camZoom = 1;
       this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
       this.npcBlend = isTitle ? 0 : npcTargetBlend;
+      this.gearBlend = gearTargetBlend;
     } else {
       const dt = camRes.steps > 0 ? camRes.steps : (subDt > 0 ? 0.5 : 0);
       if (dt > 0) {
@@ -377,11 +382,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         if (Math.abs(cozyTargetBlend - this.cozyBlend) < 0.002) this.cozyBlend = cozyTargetBlend;
         this.npcBlend += (npcTargetBlend - this.npcBlend) * kc;
         if (Math.abs(npcTargetBlend - this.npcBlend) < 0.002) this.npcBlend = npcTargetBlend;
+        // The GEAR close-up comes in quicker than a trade's: the sheet is open and waiting.
+        this.gearBlend += (gearTargetBlend - this.gearBlend) * (1 - Math.exp(-0.16 * dt));
+        if (Math.abs(gearTargetBlend - this.gearBlend) < 0.002) this.gearBlend = gearTargetBlend;
       }
     }
 
     const tx = this.camSX, ty = this.camSY, tz = this.camSZ;
-    const shake = s.calm || s.cozyMode || focusNpc || outcome ? 0 : s.shake;
+    const shake = s.calm || s.cozyMode || focusNpc || outcome || gearOpen ? 0 : s.shake;
     const jx = Math.sin(s.t * 1.9) * shake * 1.5;
     const jz = Math.cos(s.t * 2.3) * shake * 1.1;
 
@@ -456,6 +464,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.z += (shot.target.z - target.z) * u;
     }
 
+    if (this.gearBlend > 0) {
+      const shot = this.gearShot();
+      const b = this.gearBlend;
+      const u = b * b * (3 - 2 * b);
+      eye.x += (shot.eye.x - eye.x) * u;
+      eye.y += (shot.eye.y - eye.y) * u;
+      eye.z += (shot.eye.z - eye.z) * u;
+      target.x += (shot.target.x - target.x) * u;
+      target.y += (shot.target.y - target.y) * u;
+      target.z += (shot.target.z - target.z) * u;
+    }
+
     const farPlane = this.cozyBlend > 0.05 ? 2200 : this.fb.gpuOnly ? 2000 : 2000;
     // Climbing out holds the usual angle: an orbit would swing behind the cavern's arch.
     if (isOver || s.storyCard?.kind === "fell") {
@@ -477,6 +497,52 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
   }
 
+  /**
+   * The GEAR close-up: the camera in front of the hero and a little to one
+   * side, turning slowly about them, moved so the hero stands in the sheet's
+   * window rather than at the middle of the screen.
+   */
+  private gearShot(): { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } {
+    const s = this.sim;
+    const h = s.hero;
+    const distance = 98;
+    const swing = 0.35;
+    // In front of the hero and a little aside, on whichever side keeps the tent out of the way.
+    const clear = (a: number) => {
+      const t = s.tent;
+      if (!t) return true;
+      for (const k of [-swing, 0, swing]) {
+        const ex = h.x + Math.sin(a + k) * distance, ey = h.y + Math.cos(a + k) * distance;
+        const dx = ex - h.x, dy = ey - h.y, len2 = dx * dx + dy * dy;
+        const u = clamp(((t.x - h.x) * dx + (t.y - h.y) * dy) / len2, 0, 1);
+        if (Math.hypot(h.x + dx * u - t.x, h.y + dy * u - t.y) < 34) return false;
+      }
+      return true;
+    };
+    const side = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8].find(o => clear(h.yaw + o)) ?? 0.45;
+    const turn = s.calm ? 0 : Math.sin(s.t * 0.012) * swing;
+    const a = h.yaw + side + turn;
+    const target = { x: h.x, y: h.y, z: h.z + 12 };
+    const eye = {
+      x: h.x + Math.sin(a) * distance,
+      y: h.y + Math.cos(a) * distance,
+      z: Math.max(h.z + 26, this.heightAt(h.x + Math.sin(a) * distance, h.y + Math.cos(a) * distance) + 10),
+    };
+    // Slide the camera, both ends alike, so the hero lands in the window's middle.
+    const win = s.sheetLayout().window;
+    const kx = this.fb.w / Math.max(1, s.W), ky = this.fb.h / Math.max(1, s.H);
+    const ox = (win.x + win.w / 2) * kx - this.fb.w / 2;
+    const oy = (win.y + win.h / 2) * ky - this.fb.h / 2;
+    const cam = makeCam3D(eye, target, this.fb.w, this.fb.h, 50);
+    const d = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+    const right = -ox * d / cam.focal, up = oy * d / cam.focal;
+    const px = cam.rx * right + cam.ux * up, py = cam.ry * right + cam.uy * up, pz = cam.rz * right + cam.uz * up;
+    return {
+      eye: { x: eye.x + px, y: eye.y + py, z: eye.z + pz },
+      target: { x: target.x + px, y: target.y + py, z: target.z + pz },
+    };
+  }
+
   private foregroundFade(
     cam: Cam3D,
     fx: number,
@@ -488,7 +554,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     oRad: number,
   ): "none" | "stipple" | "hide" {
     if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
-    const close = this.cozyBlend > 0.05 || this.npcBlend > 0.05;
+    const close = this.cozyBlend > 0.05 || this.npcBlend > 0.05 || this.gearBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
     const eyeDist = Math.hypot(dx, dy);
     if (close && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";

@@ -144,7 +144,7 @@ The chest offers three, drawn from a seed for that visit (`relicOffer`), so a re
 | Camp | Slow coal (the fire burns slower), Tallow candles (torches last longer), Woodsman's charm (more logs per tree) |
 | Cursed | Ashen crown: +40% power for -40 max HP (II: +70% for -60); only in the guardian's chest |
 
-The hero sheet's GEAR tab is an inventory: the hero stands in the middle in the armor worn, holding the weapon, with the weapon slot on one side, the armor on the other and three relic slots beneath. Selecting a slot shows what it holds; a weapon or armor slot lists the owned choices along the foot, and tapping one wears it.
+The hero sheet's GEAR tab is an inventory round the real hero: the sheet has a window cut in it, and the camera comes in close on the hero in the world (`gearShot` in render.ts, eased like the trade close-up, turning slowly, on whichever side keeps the tent out of the way), so the 3D model shows the armor worn and the weapon held. The weapon slot sits on one side of the window, the armor on the other, and three relic slots beneath, each with a mark for its kind in its colour: an arrowhead, an axe or a glass shard for the classes, a coal for the camp, a crown for the curse, a gem for the rest. Selecting a slot shows what it holds; a weapon or armor slot lists the owned choices along the foot, and tapping one wears it.
 
 ### Valhalla
 

@@ -1074,19 +1074,27 @@ export class LittleFireSim implements RendererPort {
     const x = Math.round(f.content.cx - w / 2);
     const y = this.hud.top + Math.round((this.H - this.hud.top - this.hud.bottom - h) / 2);
     const panel = { x, y, w, h };
-    const cx = x + w / 2;
-    // GEAR: the hero in the middle, the weapon slot left of them and the armor right, the relics beneath.
+    // GEAR, from the foot up: the worn slot's choices, the selected slot in
+    // words, three relic slots, and over the rest a window onto the world,
+    // where the camera stands close on the hero, weapon slot left and armor right.
+    const chipY = y + h - 27;
+    const detailY = chipY - 32;
+    const relicH = 40;
+    const relicY = detailY - 6 - relicH;
+    const window = { x: x + 4, y: y + 29, w: w - 8, h: Math.max(40, relicY - 4 - (y + 29)) };
+    const side = 44;
+    const sideY = Math.round(window.y + (window.h - side) / 2);
+    const relicW = Math.floor((w - 16 - 2 * 6) / 3);
     const slots: { id: GearSlot; x: number; y: number; w: number; h: number }[] = [
-      { id: "weapon", x: x + 10, y: y + 44, w: 46, h: 40 },
-      { id: "armor", x: x + w - 56, y: y + 44, w: 46, h: 40 },
-      ...[0, 1, 2].map(i => ({ id: `relic${i}` as GearSlot, x: Math.round(cx - 73 + i * 50), y: y + 106, w: 46, h: 34 })),
+      { id: "weapon", x: window.x + 4, y: sideY, w: side, h: side },
+      { id: "armor", x: window.x + window.w - 4 - side, y: sideY, w: side, h: side },
+      ...[0, 1, 2].map(i => ({ id: `relic${i}` as GearSlot, x: x + 8 + i * (relicW + 6), y: relicY, w: relicW, h: relicH })),
     ];
-    // The worn slot's choices, a row of chips above the panel's foot.
     const choices = this.gearChoices;
     const chipW = Math.floor((w - 16 - (choices.length - 1) * 4) / Math.max(1, choices.length));
-    const items = choices.map((id, idx) => ({ id, x: x + 8 + idx * (chipW + 4), y: y + h - 27, w: chipW, h: 18 }));
+    const items = choices.map((id, idx) => ({ id, x: x + 8 + idx * (chipW + 4), y: chipY, w: chipW, h: 18 }));
     return {
-      panel, items, slots,
+      panel, items, slots, window, detailY,
       hero: { x: x + 8, y: y + 8, w: 44, h: 17 },
       equipment: { x: x + 55, y: y + 8, w: 40, h: 17 },
       camp: { x: x + 98, y: y + 8, w: 40, h: 17 },
