@@ -17,6 +17,9 @@ const HERO_SLOTS: Partial<HumanoidSlots> = HUMANOID_SLOTS;
 export interface FoeRig { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean }
 
 /** Rig scale per kind: the small foes sit a little larger than their voxel size so they read at night. */
+/** The giant Titan that closes Act II stands this much taller than an ordinary one. */
+export const GIANT_RIG_SCALE = 1.4;
+
 export const FOE_RIG_SCALE: Record<FoeKind, number> = foeTable((_t, look) => look.rigScale);
 
 /** Rig geometry and caches shared by the game renderer and previews. */
@@ -45,12 +48,12 @@ export class CharacterRigs {
     return k;
   }
 
-  /** A foe's part rig; `cave` gives the pale, crystal-lit cavern breed. */
-  foeRig(kind: FoeKind, cave = false): FoeRig {
-    const key = cave ? `${kind}:cave` : kind;
+  /** A foe's part rig; `cave` gives the pale, crystal-lit cavern breed, `giant` Act II's giant Titan. */
+  foeRig(kind: FoeKind, cave = false, giant = false): FoeRig {
+    const key = `${kind}${cave ? ":cave" : ""}${giant ? ":giant" : ""}`;
     let r = this.foeRigs.get(key);
     if (!r) {
-      const sc = FOE_RIG_SCALE[kind];
+      const sc = FOE_RIG_SCALE[kind] * (giant ? GIANT_RIG_SCALE : 1);
       const model = foeModel(kind, cave), glow = foeGlow(kind, cave);
       const spec = FOES[kind].rig;
       const kit = buildRig(model, spec.parts, spec.classify, sc, true, false, glow);

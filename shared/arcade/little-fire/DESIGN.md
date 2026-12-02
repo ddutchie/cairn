@@ -28,7 +28,7 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
 4. **Dawn & Progression:**
    - Surviving until dawn banishes remaining foes, restores `+35 HP`, ticks down portable torch lifetimes, and awards `150 × nightsSurvived + fire.fuel` points.
    - **Hero levels and equipment.** Dawn after nights 1, 3, 5, 7 and 9 grants a hero level with extra max HP and attack damage. The first dawn unlocks the Trailcoat and Hearthplate. Torin's first upgrade or a Titan kill unlocks a class weapon with its own attack pattern. Equip items from the Hero sheet. Equipment lasts for the run, including when a Wanderer's temporary craft bonus expires.
-   - **Milestones.** Surviving night 6 (the end of Act II) awards a Hearth Ward that reduces damage from enemies to the fire. Night 12 is the Cinder Trial. Surviving it masters the class, awards bonus score and opens Valhalla (see "Valhalla" below). Night 6 brings a giant Titan (×1.5 health, ×1.2 damage).
+   - **Milestones.** Surviving night 6 (the end of Act II) awards a Hearth Ward that reduces damage from enemies to the fire. Night 12 is the Cinder Trial. Surviving it masters the class, awards bonus score and opens Valhalla (see "Valhalla" below). Night 6 brings a giant Titan (×1.5 health, ×1.2 damage), drawn from its own rig at ×1.4 the size (`giant` on the foe, `GIANT_RIG_SCALE`).
 
 ## Planned: Acts (from the original VR game)
 

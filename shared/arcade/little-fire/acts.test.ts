@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { actCard, actForDay, ACTS, bossTitle, FINAL_NIGHT, GIANT_HP_MULT, isBossNight } from "./acts";
 import { Autopilot } from "./autopilot";
+import { CharacterRigs, GIANT_RIG_SCALE } from "./character-rigs";
 import { CINDER_TRIAL_NIGHT, hasTitan, SURVIVE_NIGHTS } from "./night-waves";
 import { CYCLE_FRAMES, LittleFireSim } from "./sim";
 import { weatherForDay } from "./weather";
@@ -75,6 +76,12 @@ describe("Acts", () => {
     const nextAct = runAt(7).spawnBoss();
     expect(giant.maxHp).toBeGreaterThanOrEqual(Math.round(ordinary.maxHp * GIANT_HP_MULT));
     expect(nextAct.maxHp).toBeLessThan(giant.maxHp);
+    // Drawn a size up, from its own rig.
+    expect(giant.giant).toBe(true);
+    expect(ordinary.giant).toBeUndefined();
+    const rigs = new CharacterRigs();
+    const size = (giant: boolean) => Math.max(...rigs.foeRig("titan", false, giant).kit.parts.map(p => p.mesh.rad));
+    expect(size(true) / size(false)).toBeCloseTo(GIANT_RIG_SCALE, 1);
   });
 
   it("opens Acts II to IV with a card that holds the world until it is dismissed", () => {

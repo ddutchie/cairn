@@ -307,6 +307,7 @@ export class FoeSystem {
       accent: "#ff5a2a",
       isBoss: true,
       brain: FOES.titan.brain!(id),
+      giant: giant || undefined,
     };
     // Night 9: the cavern guardian climbs out with the wounds it carries, and hits harder than a Titan.
     const climbing = this.ctx.climbingGuardian();

@@ -306,6 +306,8 @@ export interface Enemy {
   warded?: number;
   /** Cavern breed: pale and crystal-lit. */
   cave?: boolean;
+  /** Act II's giant Titan, drawn a size up. */
+  giant?: boolean;
   /** Fire arrows: ticks left burning, and the damage of each burn. */
   burn?: { t: number; dmg: number };
   /** Rope arrows: ticks left pinned in place. */
