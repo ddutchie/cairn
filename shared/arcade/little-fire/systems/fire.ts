@@ -7,11 +7,12 @@ import { clamp } from "../../pixel/kinds";
 import { ARMOR } from "../equipment";
 import { SURVIVE_NIGHTS } from "../night-waves";
 import { FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, MAX_TORCHES, TORCH_COST, WOOD_FUEL, WORLD_R } from "../tuning";
+import { HEARTH_IRON_BLOCK, HEARTH_IRON_REACH } from "../relics";
 import { HEARTH_SHIELD_BLOCK, HEARTH_SHIELD_R } from "../skills";
 import type { SimCtx } from "./ctx";
 
 export type FireCtx = Pick<SimCtx,
-  | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "cave" | "caveReward" | "endRun" | "events" | "fire"
+  | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "cave" | "relicLevel" | "relicStats" | "endRun" | "events" | "fire"
   | "hasOath" | "hasSkill" | "hero" | "heroClass"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
@@ -25,17 +26,17 @@ export class FireSystem {
 
   /** The Warden's hearth shield: up while they stand by the fire. */
   get hearthShieldUp(): boolean {
-    return this.ctx.heroClass === "melee" && !this.ctx.cave && this.heroFireDist <= HEARTH_SHIELD_R &&
+    return this.ctx.heroClass === "melee" && !this.ctx.cave && this.heroFireDist <= HEARTH_SHIELD_R * HEARTH_IRON_REACH[this.ctx.relicLevel("hearth-iron")] &&
       this.ctx.hasSkill("hearth-shield");
   }
 
   damageToFire(damage: number): number {
-    const shield = this.hearthShieldUp ? HEARTH_SHIELD_BLOCK : 0;
+    const shield = this.hearthShieldUp ? Math.max(HEARTH_SHIELD_BLOCK, HEARTH_IRON_BLOCK[this.ctx.relicLevel("hearth-iron")]) : 0;
     return Math.max(1, Math.round(damage * (1 - this.hearthWard) * (1 - shield)));
   }
 
   damageToHero(damage: number, classMultiplier: number): number {
-    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.ctx.armor].guard) * (this.ctx.caveReward?.guard ?? 1)));
+    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.ctx.armor].guard) * this.ctx.relicStats.guard));
   }
 
   /** Distance from hero to the main campfire. */
@@ -77,7 +78,7 @@ export class FireSystem {
       x: tx,
       y: ty,
       z: tz,
-      nightsLeft: 2,
+      nightsLeft: 2 + this.ctx.relicLevel("tallow"),
       cd: 0,
     });
     this.ctx.addScore(45);

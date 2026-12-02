@@ -10,6 +10,7 @@
  * this file owns their shape.
  */
 import type { OathId } from "./oaths";
+import type { OwnedRelic } from "./relics";
 import type { ArcadeProject } from "../pixel/arcade-data";
 import type { EquipmentId, ArmorId, WeaponId } from "./equipment";
 import type { HeroClass } from "./models";
@@ -66,7 +67,10 @@ export interface LittleFireSave {
   caveRun: number;
   caveAttempted: boolean;
   caveEntrance: { x: number; y: number; z: number } | null;
-  caveReward: LittleFireSim["caveReward"];
+  /** Before relics: the one chest reward carried, read by name into the first relic. */
+  caveReward?: { name?: string } | null;
+  /** The cave relics carried (optional; none until a chest). */
+  relics?: OwnedRelic[];
   weapon: WeaponId;
   armor: ArmorId;
   selectedItem: EquipmentId;

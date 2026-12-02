@@ -31,6 +31,10 @@ import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
 import { GLASS_HERO_DAMAGE, inValhalla, OATH_BY_ID, oathMultiplier, oathOffer, type OathId } from "./oaths";
+import {
+  BLAST_SPLASH, MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicFromLegacyReward, type RelicId, relicLevel, type RelicLevel,
+  relicStats, type RelicStats, RUNE_AXE,
+} from "./relics";
 import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
 import { FOES, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
@@ -466,6 +470,10 @@ export const MAP_OVERLAY_ENABLED = false;
 export const SHEET_TABS = ["hero", "equipment", "camp"] as const;
 export type SheetTab = (typeof SHEET_TABS)[number];
 
+/** The GEAR tab's slots: the weapon, the armor and the three relics, in the order the arrows move through them. */
+export const GEAR_SLOTS = ["weapon", "armor", "relic0", "relic1", "relic2"] as const;
+export type GearSlot = (typeof GEAR_SLOTS)[number];
+
 export class LittleFireSim implements RendererPort {
   W: number;
   H: number;
@@ -578,6 +586,8 @@ export class LittleFireSim implements RendererPort {
   mapOverlay = false;
   showSheet = false;
   sheetTab: SheetTab = "hero";
+  /** The GEAR tab's selected slot. */
+  gearSlot: GearSlot = "weapon";
   /** How many class skills the hero sheet has shown since they came; fewer than the act's marks the newest NEW. */
   skillsSeen = 1;
   /** The skill slot (1–3) tagged NEW while the sheet is open, or 0. */
@@ -1064,17 +1074,40 @@ export class LittleFireSim implements RendererPort {
     const x = Math.round(f.content.cx - w / 2);
     const y = this.hud.top + Math.round((this.H - this.hud.top - this.hud.bottom - h) / 2);
     const panel = { x, y, w, h };
-    const items = this.ownedEquipment.map((id, idx) => ({
-      id, x: x + 8, y: y + 33 + idx * 23, w: w - 16, h: 21,
-    }));
+    const cx = x + w / 2;
+    // GEAR: the hero in the middle, the weapon slot left of them and the armor right, the relics beneath.
+    const slots: { id: GearSlot; x: number; y: number; w: number; h: number }[] = [
+      { id: "weapon", x: x + 10, y: y + 44, w: 46, h: 40 },
+      { id: "armor", x: x + w - 56, y: y + 44, w: 46, h: 40 },
+      ...[0, 1, 2].map(i => ({ id: `relic${i}` as GearSlot, x: Math.round(cx - 73 + i * 50), y: y + 106, w: 46, h: 34 })),
+    ];
+    // The worn slot's choices, a row of chips above the panel's foot.
+    const choices = this.gearChoices;
+    const chipW = Math.floor((w - 16 - (choices.length - 1) * 4) / Math.max(1, choices.length));
+    const items = choices.map((id, idx) => ({ id, x: x + 8 + idx * (chipW + 4), y: y + h - 27, w: chipW, h: 18 }));
     return {
-      panel, items,
+      panel, items, slots,
       hero: { x: x + 8, y: y + 8, w: 44, h: 17 },
       equipment: { x: x + 55, y: y + 8, w: 40, h: 17 },
       camp: { x: x + 98, y: y + 8, w: 40, h: 17 },
       close: { x: x + w - 43, y: y + 8, w: 35, h: 17 },
-      equip: { x: x + 8, y: y + h - 31, w: w - 16, h: 20 },
     };
+  }
+
+  /** What the selected gear slot can wear: the owned weapons or armor; a relic slot has no choices. */
+  get gearChoices(): EquipmentId[] {
+    const owned = this.ownedEquipment;
+    if (this.gearSlot === "weapon") return owned.filter(id => id === "standard" || id === "forge");
+    if (this.gearSlot === "armor") return owned.filter(id => id !== "standard" && id !== "forge");
+    return [];
+  }
+
+  /** Selects a GEAR slot; a worn slot's choice starts at what is worn. */
+  selectGearSlot(slot: GearSlot): void {
+    this.gearSlot = slot;
+    if (slot === "weapon") this.selectedItem = this.weapon;
+    else if (slot === "armor") this.selectedItem = this.armor;
+    this.events.push("select");
   }
 
   /** The MAP button: off, then the overlay (once enabled) over play, then the full map, then off. */
@@ -1119,9 +1152,14 @@ export class LittleFireSim implements RendererPort {
     } else if (inRect(layout.camp, x, y)) {
       this.sheetTab = "camp";
     } else if (this.sheetTab === "equipment") {
+      // A slot selects it; a choice under it is worn at once.
+      const slot = layout.slots.find(rect => inRect(rect, x, y));
       const item = layout.items.find(rect => inRect(rect, x, y));
-      if (item) this.selectedItem = item.id;
-      else if (inRect(layout.equip, x, y)) this.equipItem(this.selectedItem);
+      if (slot) this.selectGearSlot(slot.id);
+      else if (item) {
+        this.selectedItem = item.id;
+        this.equipItem(item.id);
+      }
     }
   }
 
@@ -1139,7 +1177,7 @@ export class LittleFireSim implements RendererPort {
   get hearthShieldUp(): boolean { return this.fireSystem.hearthShieldUp; }
 
   get heroAttackRange(): number {
-    return (HERO_SPECS[this.heroClass].range + WEAPONS[this.heroClass][this.weapon].cleave) * (this.caveReward?.reach ?? 1);
+    return (HERO_SPECS[this.heroClass].range + WEAPONS[this.heroClass][this.weapon].cleave) * this.relicStats.reach;
   }
 
   private unlockForgedWeapon(): boolean {
@@ -1160,7 +1198,7 @@ export class LittleFireSim implements RendererPort {
     const baseHp = this.heroClass === "melee" ? 120 : 100;
     const prevMaxHp = this.hero.maxHp;
     this.hero.maxHp = this.hasOath("glass-hero") ? 1
-      : baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10 + (this.caveReward?.health ?? 0);
+      : baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10 + this.relicStats.health;
     if (this.hero.maxHp > prevMaxHp) {
       this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + (this.hero.maxHp - prevMaxHp));
     } else {
@@ -1180,7 +1218,7 @@ export class LittleFireSim implements RendererPort {
     const spec = HERO_SPECS[this.heroClass];
     const growth = 1 + (this.heroLevel - 1) * 0.06 + this.upgrades.power * 0.22 + this.boons.meteor * 0.12;
     const glass = this.hasOath("glass-hero") ? GLASS_HERO_DAMAGE : 1;
-    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage * (this.caveReward?.power ?? 1) * glass);
+    return Math.round(spec.damage * growth * WEAPONS[this.heroClass][weapon].damage * this.relicStats.power * glass);
   }
 
   /** Current scaled tree-chop damage (single source of truth for chopping and HUD/sheet). */
@@ -1197,7 +1235,7 @@ export class LittleFireSim implements RendererPort {
   speedFor(armor: ArmorId): number {
     let boots = 0;
     for (let tier = 0; tier < this.upgrades.boots; tier++) boots += BOOTS_STRIDE[Math.min(tier, BOOTS_STRIDE.length - 1)];
-    const raw = (1 + boots + this.boons.waystone * WAYSTONE_STRIDE) * ARMOR[armor].speed * (this.caveReward?.speed ?? 1);
+    const raw = (1 + boots + this.boons.waystone * WAYSTONE_STRIDE) * ARMOR[armor].speed * this.relicStats.speed;
     return Math.min(raw, this.cave ? CAVE_SPEED_CAP : HERO_SPEED_CAP);
   }
 
@@ -1221,7 +1259,7 @@ export class LittleFireSim implements RendererPort {
     this.cave = null;
     this.caveEntrance = null;
     this.caveEntrances = [];
-    this.caveReward = null;
+    this.relics = [];
     this.caveMode.caveAttempted = false;
     this.caveMode.caveRun++;
     this.caveMode.resetGuardian();
@@ -1432,7 +1470,10 @@ export class LittleFireSim implements RendererPort {
     syncUpgradeStats: (...args) => sim.syncUpgradeStats(...args),
     get selectedItem() { return sim.selectedItem; },
     set selectedItem(v) { sim.selectedItem = v; },
-    get caveReward() { return sim.caveReward; },
+    get relics() { return sim.relics; },
+    set relics(v) { sim.relics = v; },
+    get relicStats() { return sim.relicStats; },
+    relicLevel: (id) => sim.relicLevel(id),
     get torches() { return sim.torches; },
     relocateRimNomad: (...args) => sim.relocateRimNomad(...args),
     get masteredClasses() { return sim.masteredClasses; },
@@ -1541,8 +1582,9 @@ export class LittleFireSim implements RendererPort {
   // ── System delegates ──
   get cave() { return this.caveMode.cave; }
   set cave(v) { this.caveMode.cave = v; }
-  get caveReward() { return this.caveMode.caveReward; }
-  set caveReward(v) { this.caveMode.caveReward = v; }
+  /** The chest's relics this cavern visit, and the one waiting for a relic to give up. */
+  get chestOffer() { return this.caveMode.chestOffer; }
+  get pendingRelic() { return this.caveMode.pendingRelic; }
   get caveSeen() { return this.caveMode.caveSeen; }
   set caveSeen(v) { this.caveMode.caveSeen = v; }
   get caveGlimpsed() { return this.caveMode.caveGlimpsed; }
@@ -1690,6 +1732,15 @@ export class LittleFireSim implements RendererPort {
   get scoreMult(): number { return oathMultiplier(this.oaths); }
 
   hasOath(id: OathId): boolean { return this.oaths.includes(id); }
+
+  /** The cave relics carried (`relics.ts`), up to three. */
+  relics: OwnedRelic[] = [];
+
+  /** The carried relics' numbers, combined. */
+  get relicStats(): RelicStats { return relicStats(this.relics); }
+
+  /** The level a relic is carried at, or 0. */
+  relicLevel(id: RelicId): 0 | RelicLevel { return relicLevel(this.relics, id); }
 
   private addScore(pts: number): void {
     this.score += Math.round(pts * this.scoreMult);
@@ -1891,7 +1942,7 @@ export class LittleFireSim implements RendererPort {
       vz,
       damage: scaledDamage,
       splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + weapon.splash
-        : ranger && this.hasSkill("explosive-tips") ? EXPLOSIVE_SPLASH : 0,
+        : ranger && this.hasSkill("explosive-tips") ? EXPLOSIVE_SPLASH * BLAST_SPLASH[this.relicLevel("blast-powder")] : 0,
       forged,
       pierce: weapon.pierce,
       burn: ranger && this.hasSkill("fire-arrows") ? true : undefined,
@@ -1932,7 +1983,7 @@ export class LittleFireSim implements RendererPort {
     this.projectiles.push({
       id: this.nextId++, cls: "melee",
       x: h.x + ux * 8, y: h.y + uy * 8, z: startZ, vx: ux * AXE_SPEED, vy: uy * AXE_SPEED, vz,
-      damage: Math.round(this.heroAttackDamage * AXE_DAMAGE), splash: 0,
+      damage: Math.round(this.heroAttackDamage * AXE_DAMAGE * RUNE_AXE[this.relicLevel("rune-axe")]), splash: 0,
       life: Math.ceil(AXE_RANGE / AXE_SPEED) + 6, color: "#d8dde6", axe: true,
     });
     this.events.push("fire-blade");
@@ -2314,7 +2365,7 @@ export class LittleFireSim implements RendererPort {
 
     if (this.cave) {
       if (isDown && this.caveChestOpen) {
-        this.chooseCaveReward(["Digit1", "Digit2", "Digit3"].indexOf(code));
+        this.chooseCaveReward(code === "Escape" && this.pendingRelic ? MAX_RELICS : ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code));
         return true;
       }
       if (isDown && (code === "KeyM" || code === "Tab")) {
@@ -2409,8 +2460,15 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (this.showSheet && this.sheetTab === "equipment" && isDown) {
+      // Left and right move between the slots; up and down through a slot's choices.
+      if (code === "ArrowLeft" || code === "ArrowRight") {
+        const next = GEAR_SLOTS.indexOf(this.gearSlot) + (code === "ArrowLeft" ? -1 : 1);
+        this.selectGearSlot(GEAR_SLOTS[(next + GEAR_SLOTS.length) % GEAR_SLOTS.length]);
+        return true;
+      }
       if (code === "ArrowUp" || code === "ArrowDown") {
-        const items = this.ownedEquipment;
+        const items = this.gearChoices;
+        if (!items.length) return true;
         const next = items.indexOf(this.selectedItem) + (code === "ArrowUp" ? -1 : 1);
         this.selectedItem = items[(next + items.length) % items.length];
         return true;
@@ -2740,7 +2798,7 @@ export class LittleFireSim implements RendererPort {
       caveRun: this.caveMode.caveRun,
       caveAttempted: this.caveMode.caveAttempted,
       caveEntrance: this.caveEntrance,
-      caveReward: this.caveReward,
+      relics: this.relics.length ? this.relics.map(r => ({ ...r })) : undefined,
       weapon: this.weapon,
       armor: this.armor,
       selectedItem: this.selectedItem,
@@ -2783,11 +2841,15 @@ export class LittleFireSim implements RendererPort {
       weather: save.weather, snowCover: save.snowCover, score: save.score, treesChopped: save.treesChopped,
       foesSlain: save.foesSlain, tradesMade: save.tradesMade, campTopUps: save.campTopUps,
       furthestDist: save.furthestDist, edgeEventsClaimed: save.edgeEventsClaimed, t: save.t, nextId: save.nextId,
-      caveEntrance: save.caveEntrance, caveReward: save.caveReward, weapon: save.weapon, armor: save.armor,
+      caveEntrance: save.caveEntrance, weapon: save.weapon, armor: save.armor,
       selectedItem: save.selectedItem, hasForgedWeapon: save.hasForgedWeapon, fire: save.fire,
       upgrades: save.upgrades, boons: save.boons, torches: save.torches, drops: save.drops,
       edgeEvent: save.edgeEvent, rimNomad: save.rimNomad,
     });
+    // Older saves carried one chest reward: it comes back as the first relic.
+    this.relics = save.relics
+      ? save.relics.filter(r => r.id in RELIC_BY_ID).slice(0, MAX_RELICS)
+      : relicFromLegacyReward(save.caveReward);
     Object.assign(this.hero, save.hero);
     // A resumed run has seen its skills: the act card brought them.
     this.skillsSeen = skillTier(save.day);

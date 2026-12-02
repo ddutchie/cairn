@@ -907,9 +907,6 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     lamps: bucketCaveScenery(lamps),
   };
   const chest = { x: regions[regions.length - 1].x, y: world.halfLength - 18 };
-  const heavy = roll() < 0.5;
-  const plated = roll() < 0.5;
-  const vitality = roll() < 0.5;
   return {
     style: CAVE_STYLES[styleIndex] ?? CAVE_STYLES[0],
     rooms, regions, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, built, cryptCells, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery, traps,
@@ -918,14 +915,6 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       .map(cell => caveTileKey(cell.x, cell.y)))),
     /** Floors given way so far: part of the route and chunk stamps. */
     collapses: 0,
-    rewards: [
-      { name: heavy ? "Heavy edge" : "Long reach", effect: heavy ? "+20% power · shorter reach" : "+18% reach · less power",
-        power: heavy ? 1.2 : 0.94, reach: heavy ? 0.88 : 1.18, guard: 1, speed: 1, health: 0, heal: 0 },
-      { name: plated ? "Basalt lining" : "Silk lining", effect: plated ? "15% less damage · slower" : "+12% speed · less defense",
-        power: 1, reach: 1, guard: plated ? 0.85 : 1.08, speed: plated ? 0.93 : 1.12, health: 0, heal: 0 },
-      { name: vitality ? "Deepwell boon" : "Dawnlight boon", effect: vitality ? "+18 max HP" : "+18 extra HP at dawn",
-        power: 1, reach: 1, guard: 1, speed: 1, health: vitality ? 18 : 0, heal: vitality ? 0 : 18 },
-    ],
   };
 }
 

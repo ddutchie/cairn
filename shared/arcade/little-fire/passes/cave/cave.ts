@@ -2,7 +2,9 @@
  * The cavern's whole frame, mirroring the cave mode of the sim: camera, floor
  * and walls, scenery, foes and boss, hero, effects, then its HUD.
  */
+import { ADVANCE, textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
+import { PixelPainter } from "../../../pixel/painter";
 import { clamp } from "../../../pixel/kinds";
 import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budget";
 import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
@@ -20,6 +22,7 @@ import { drawCaveRuin } from "../../cave-ruin-models";
 import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../../cave-scenery";
 import { titanBrain } from "../../foes";
 import { getForestMeshes } from "../../models";
+import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
 import { FOE_MASS } from "../../foes";
 import type { LittleFireSim } from "../../sim";
 import { foePose, foeSquash } from "../foes";
@@ -515,7 +518,7 @@ export function drawCave(f: CaveFrame): void {
   drawKnockdownStars(f, cam);
   const hud = hudFrame(s.hud, f.W, f.H);
   if (revealing) {
-    drawCaveRewards(f, cave);
+    drawCaveRewards(f);
     return;
   }
   const { lx, rx, y: top } = hud.top;
@@ -666,16 +669,35 @@ export function drawChestPresent(f: CaveFrame, cam: Cam3D, x: number, y: number,
   fb.setLights(lights);
 }
 
-export function drawCaveRewards(f: CaveFrame, cave: NonNullable<LittleFireSim["cave"]>): void {
-  const cards = f.sim.caveRewardRects();
+/**
+ * The chest's cards: three relics to choose from (one taken again rises to
+ * level II), or, with three carried and a new one taken, the three to give
+ * up for it and a fourth to leave it in the chest.
+ */
+export function drawCaveRewards(f: CaveFrame): void {
+  const s = f.sim;
+  const cards = s.caveRewardRects();
   const { x, y, w } = cards[0];
-  f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: 107 }, { bg: "#182136", border: "#d9b078" });
-  f.textC("CHOOSE ONE REWARD", x + w / 2, y - 15, "#ffd58c");
+  const pending = s.pendingRelic;
+  const fit = (text: string) => PixelPainter.clip(text, Math.floor((w - 10) / ADVANCE));
+  f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: cards.length * 27 + 26 }, { bg: "#182136", border: pending ? "#ff5e8a" : "#d9b078" });
+  f.textC(fit(pending ? `GIVE ONE UP FOR ${RELIC_BY_ID[pending].name}` : `CHOOSE A RELIC · ${s.relics.length}/${MAX_RELICS} CARRIED`), x + w / 2, y - 15, pending ? "#ff9eb4" : "#ffd58c");
   cards.forEach((rect, i) => {
-    const reward = cave.rewards[i];
     f.bevelPanel(rect, { bg: "#2b354c", border: "#657495" });
-    f.text(`${i + 1}  ${reward.name.toUpperCase()}`, rect.x + 5, rect.y + 4, "#ffeac3");
-    f.text(reward.effect.toUpperCase(), rect.x + 5, rect.y + 13, "#c7d4e6");
+    if (pending && i === MAX_RELICS) {
+      f.text(`${i + 1}  LEAVE IT IN THE CHEST`, rect.x + 5, rect.y + 4, "#c7d4e6");
+      f.text("KEEP WHAT YOU CARRY", rect.x + 5, rect.y + 13, "#8b98bc");
+      return;
+    }
+    const id = pending ? s.relics[i].id : s.chestOffer[i];
+    const level = s.relicLevel(id);
+    const relic = RELIC_BY_ID[id];
+    // An offer already carried shows what level II brings; a carried one, what it does now.
+    const tag = pending ? (level === 2 ? "II" : "") : level ? "TO II" : relic.kind === "cursed" ? "CURSED" : "";
+    f.text(fit(`${i + 1}  ${relic.name}`), rect.x + 5, rect.y + 4, relicColor(id));
+    if (tag) f.text(tag, rect.x + rect.w - 5 - textWidth(tag), rect.y + 4, level ? "#fff2a0" : "#ff5e8a");
+    const line = pending ? relic.lines[level === 2 ? 1 : 0] : relicLine(id, s.relics);
+    f.text(fit(line), rect.x + 5, rect.y + 13, "#c7d4e6");
   });
 }
 

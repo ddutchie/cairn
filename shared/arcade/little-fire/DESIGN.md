@@ -129,6 +129,23 @@ From the original's special arrows, throwing axe and shields, made passive: no n
   - Frost ward: foes on the ground within 46 move at 55% speed. An icy ring shows it when foes are near.
   - Ember blink: a blow that would land instead blinks the Mystic 44 away from the nearest foe, then not again for 600 ticks (10 seconds).
 
+### Cave relics
+
+**Built (3.3.3)** in `relics.ts`. The cavern chest gives relics, and they stack: a hero carries up to three (`MAX_RELICS`). Taking one already carried raises it to level II, which is stronger; with three carried, taking a new one asks which to give up, or leaves the new one in the chest. Their numbers combine (`relicStats`: multipliers multiply, additions add).
+
+The chest offers three, drawn from a seed for that visit (`relicOffer`), so a resumed run sees the same offer: one for the hero's class, then two of the stat and camp relics. In Act III the chest is the guardian's, and the third is always the cursed crown. A relic carried at level II is never offered again.
+
+| Kind | Relics |
+|------|--------|
+| Stat | Heavy edge, Long reach, Basalt lining, Silk lining, Deepwell boon, Dawnlight boon (the old six rewards, now with a level II) |
+| Ranger | Pitch fletching (burns last longer), Blast powder (wider arrow bursts) |
+| Warden | Rune-bound axe (the thrown axe hits harder), Hearth iron (the hearth shield blocks more, from farther) |
+| Mystic | Ember heart (the blink comes back sooner), Storm glass (chained bursts leap farther and harder) |
+| Camp | Slow coal (the fire burns slower), Tallow candles (torches last longer), Woodsman's charm (more logs per tree) |
+| Cursed | Ashen crown: +40% power for -40 max HP (II: +70% for -60); only in the guardian's chest |
+
+The hero sheet's GEAR tab is an inventory: the hero stands in the middle in the armor worn, holding the weapon, with the weapon slot on one side, the armor on the other and three relic slots beneath. Selecting a slot shows what it holds; a weapon or armor slot lists the owned choices along the foot, and tapping one wears it.
+
 ### Valhalla
 
 **Built** (`oaths.ts`). After Act IV the run continues as Valhalla, in place of the old endless mode. The Titan keeps its every-third-night schedule. Dawn on day 13 opens a VALHALLA card (the Cinder Trial won, the class mastered); from then on each dawn offers three **oaths**, drawn from the run's seed and the day (so a resumed run is offered the same), and the world holds still while the panel is up. An oath is sworn for the rest of the run and adds to the score multiplier (shown in green beside the score, and applied to every point scored); refusing all three is allowed.
@@ -189,7 +206,7 @@ A versioned JSON object, `LittleFireSave` in a new `save.ts`, with `v` and the g
 
 - **World inputs:** the project list the world was built from (ids, names, biome data) and the seed. The world is generated from the projects (`seedFromProjects`). A workspace edit between sessions must not move the river or rename a bridge mid-run. A new run uses the live projects again.
 - **Run:** hero class, day, phase, `cycleTick`, `nightsSurvived`, weather, `snowCover`, score and its counters (`treesChopped`, `foesSlain`, `tradesMade`, …), act state once acts exist.
-- **Hero:** position, hp, wood, level, equipment owned and worn, `hasForgedWeapon`, `caveReward`.
+- **Hero:** position, hp, wood, level, equipment owned and worn, `hasForgedWeapon`, and the cave relics carried (`relics`; optional. A save from before relics carries one `caveReward`, read by name as the first relic).
 - **Camp and fire:** fuel, level, the upgrades, the boons and the Hearth Ward.
 - **World changes:** each chopped tree's id and regrowth timer (trees are regenerated from the seed, so only the changes are stored), torches and their nights left, wood drops, and each wanderer camp's level, max level and stack fuel. Also the rim event, Bram's quadrant, and the cavern's entrance and `caveAttempted`.
 - **Random state:** see below.

@@ -2,6 +2,7 @@
  * Things in flight: the hero's and the camp's shots, and the spitters' lobbed
  * globs. The lists stay on the sim.
  */
+import { PITCH_BURN, STORM_GLASS_REACH, STORM_GLASS_SHARE } from "../relics";
 import { clamp } from "../../pixel/kinds";
 import { SPIT_SPLASH } from "../foes/spitter";
 import { FOES } from "../foes";
@@ -13,7 +14,7 @@ import type { SimCtx } from "./ctx";
 
 export type ProjectileCtx = Pick<SimCtx,
   | "breakCavePot" | "burst" | "cave" | "caveLineIsClear" | "caveRoom" | "damageEnemy" | "enemies" | "fire"
-  | "foeShots" | "hasSkill" | "hero" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
+  | "foeShots" | "hasSkill" | "hero" | "relicLevel" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
   | "strikeHero" | "surfaceZ" | "t">;
 
 /** The axe heads back to the hand, with this long to get there. */
@@ -131,7 +132,7 @@ export class ProjectileSystem {
   /** Class skills that ride on a hero's shot (`skills.ts`). */
   private skillHit(p: Projectile, e: Enemy): void {
     if (p.burn && e.hp > 0) {
-      e.burn = { t: BURN_TICKS, dmg: Math.max(1, Math.round(p.damage * BURN_SHARE)) };
+      e.burn = { t: Math.round(BURN_TICKS * PITCH_BURN[this.ctx.relicLevel("pitch-fletching")]), dmg: Math.max(1, Math.round(p.damage * BURN_SHARE)) };
     }
     if (p.rope && e.hp > 0 && !FOES[e.kind].flies) {
       e.pinned = e.isBoss ? ROPE_BOSS_TICKS : ROPE_TICKS;
@@ -142,7 +143,8 @@ export class ProjectileSystem {
 
   /** Chained bursts: the Mystic's burst leaps on to the nearest foe beyond its splash. */
   private chainBurst(p: Projectile, from: Enemy): void {
-    let next: Enemy | null = null, bestD = CHAIN_RANGE;
+    const glass = this.ctx.relicLevel("storm-glass");
+    let next: Enemy | null = null, bestD = CHAIN_RANGE * STORM_GLASS_REACH[glass];
     for (const o of this.ctx.enemies) {
       if (o === from || o.hp <= 0) continue;
       const d = Math.hypot(o.x - from.x, o.y - from.y);
@@ -159,7 +161,7 @@ export class ProjectileSystem {
         vx: 0, vy: 0, vz: 0.2, size: 2, color: p.forged ? "#ffad58" : "#9ff7ea", life: 12, maxLife: 12, kind: "spark",
       });
     }
-    this.ctx.damageEnemy(next, Math.max(1, Math.round(p.damage * CHAIN_SHARE)), dx / l, dy / l, true, false);
+    this.ctx.damageEnemy(next, Math.max(1, Math.round(p.damage * Math.max(CHAIN_SHARE, STORM_GLASS_SHARE[glass]))), dx / l, dy / l, true, false);
   }
 
   /** A spitter looses its glob at the spot it marked when it began to wind up. */

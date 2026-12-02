@@ -45,9 +45,10 @@ describe("A Little Fire progression", () => {
 
     tap(sim, sim.sheetButtonRect());
     tap(sim, sim.sheetLayout().equipment);
+    // GEAR: the armor slot, then the trailcoat among its choices, worn at once.
+    tap(sim, sim.sheetLayout().slots.find(slot => slot.id === "armor")!);
     const row = sim.sheetLayout().items.find(rect => rect.id === "trailcoat")!;
     tap(sim, row);
-    tap(sim, sim.sheetLayout().equip);
     expect(sim.armor).toBe("trailcoat");
     expect(sim.heroSpeedMult).toBeCloseTo(1.12);
     tap(sim, sim.sheetLayout().close);
@@ -662,7 +663,7 @@ describe("Cavern expedition", () => {
     tap(sim, sim.sheetButtonRect());
     expect(sim.cave).toBeNull();
     expect(sim.storyCard?.kind).toBe("left");
-    expect(sim.caveReward).toBeNull();
+    expect(sim.relics).toEqual([]);
     expect(sim.cycleTick).toBe(clock);
     expect(sim.fire.fuel).toBe(fuel);
     expect(sim.hero.hp).toBe(hp);
@@ -724,10 +725,9 @@ describe("Cavern expedition", () => {
       if (!last) expect(sim.cave!.index).toBe(index + 1);
     }
     expect(sim.caveChestOpen).toBe(true);
-    const baseDamage = sim.heroAttackDamage;
+    const offered = sim.chestOffer[0];
     tap(sim, sim.caveRewardRects()[0]);
-    expect(sim.caveReward).toBeTruthy();
-    expect(sim.heroAttackDamage).not.toBe(baseDamage);
+    expect(sim.relics).toEqual([{ id: offered, level: 1 }]);
     expect(sim.chooseCaveReward(1)).toBe(false);
     expect(sim.cave).toBeNull();
     expect(sim.cycleTick).toBe(clock);

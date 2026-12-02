@@ -13,6 +13,7 @@ import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foe
 import type { FoeKind } from "../models";
 import { SWIFT_FOES_SPEED } from "../oaths";
 import { MIST_SPAWN } from "../weather";
+import { EMBER_HEART } from "../relics";
 import { BLINK_COOLDOWN, BLINK_DIST, BURN_EVERY, FROST_R, FROST_SLOW } from "../skills";
 import { CINDER_TRIAL_NIGHT } from "../night-waves";
 import { GIANT_DAMAGE_MULT, GIANT_HP_MULT, GIANT_NIGHT } from "../acts";
@@ -25,7 +26,7 @@ import type { SimCtx } from "./ctx";
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
   | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
-  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "heroClass" | "hitstop"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
   | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
@@ -650,7 +651,7 @@ export class FoeSystem {
         if (!this.ctx.cave && Math.hypot(x, y) > WORLD_R - 10) continue;
         if (!this.ctx.canWalkTo(x, y)) continue;
         this.ctx.burst(hero.x, hero.y, hero.z + 8, "#ffad58", 10);
-        Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y), blinkCd: BLINK_COOLDOWN, hurtTimer: 14 });
+        Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y), blinkCd: Math.round(BLINK_COOLDOWN * EMBER_HEART[this.ctx.relicLevel("ember-heart")]), hurtTimer: 14 });
         this.ctx.moveTarget = null;
         this.ctx.burst(x, y, hero.z + 8, "#ffad58", 10);
         this.ctx.events.push("fire-magic");

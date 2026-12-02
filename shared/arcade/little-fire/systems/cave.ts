@@ -21,6 +21,7 @@ import {
   CAVE_FOE_DAMAGE_MULT, CAVE_FOE_HP_MULT, GUARDIAN_DAMAGE, GUARDIAN_HP, GUARDIAN_SCORE, GUARDIAN_VISIT_SHARE, WORLD_R,
 } from "../tuning";
 import { actForDay, GUARDIAN_NIGHT } from "../acts";
+import { MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicLevel, type RelicId, relicOffer, takeRelic } from "../relics";
 import type { SimCtx } from "./ctx";
 
 /** Act III's cavern guardian: which one it is, and the wounds it carries between visits. */
@@ -49,14 +50,17 @@ export type CaveCtx = Pick<SimCtx,
   | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
   | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles"
-  | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees">;
+  | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics">;
 
 export class CaveMode {
   constructor(private readonly ctx: CaveCtx) {}
 
   cave: (ReturnType<typeof buildCave> & { index: number; cleared: boolean }) | null = null;
 
-  caveReward: ReturnType<typeof buildCave>["rewards"][number] | null = null;
+  /** The chest's relics this visit (`relics.ts`), drawn on entering. */
+  chestOffer: RelicId[] = [];
+  /** A relic taken with three carried: waiting for the one to give up. */
+  pendingRelic: RelicId | null = null;
 
   restoreSurface: (() => void) | null = null;
 
@@ -366,6 +370,9 @@ export class CaveMode {
     this.lastGateSound = -1;
     this.chestSoundPlayed = false;
     this.cave = { ...buildCave(this.caveSeed, quadrant), index: 0, cleared: false };
+    // Act III's chest is the guardian's, with the cursed crown in it.
+    this.chestOffer = relicOffer(this.caveSeed ^ 0x52454c43, this.ctx.heroClass, this.ctx.relics, actForDay(this.ctx.day)?.number === 3);
+    this.pendingRelic = null;
     Object.assign(this.ctx.hero, { x: 0, y: -this.cave.rooms[0].halfLength + 24, z: 0, yaw: 0 });
     this.caveSeen.clear();
     this.caveGlimpsed.clear();
@@ -505,10 +512,12 @@ export class CaveMode {
     }
   }
 
+  /** The chest's cards: its relics, or, while one waits, the relics carried and a fourth to leave it. */
   caveRewardRects() {
     const { bottom } = hudFrame(this.ctx.hud, this.ctx.W, this.ctx.H);
     const w = Math.min(164, bottom.rx - bottom.lx - 16);
-    return [0, 1, 2].map(i => ({ x: bottom.cx - w / 2, y: bottom.y - 83 + i * 27, w, h: 23 }));
+    const n = this.pendingRelic ? MAX_RELICS + 1 : this.chestOffer.length;
+    return Array.from({ length: n }, (_, i) => ({ x: bottom.cx - w / 2, y: bottom.y - 29 - (n - 1) * 27 + i * 27, w, h: 23 }));
   }
 
   get cavePathOpen(): boolean {
@@ -531,14 +540,41 @@ export class CaveMode {
     this.ctx.soundAt("world-chest", this.cave.chest);
   }
 
+  /**
+   * A card on the chest. Offered relics: take it, rising a carried one to
+   * level II. With three carried and a new one taken, the cards become the
+   * three to give up for it, and a fourth that leaves the new one in the chest.
+   */
   chooseCaveReward(index: number): boolean {
-    const reward = this.cave?.rewards[index];
-    if (this.ctx.state !== "play" || !this.caveChestOpen || !reward) return false;
-    this.caveReward = reward;
+    if (this.ctx.state !== "play" || !this.caveChestOpen) return false;
+    let id: RelicId, taken: OwnedRelic[] | null;
+    if (this.pendingRelic) {
+      if (index < 0 || index > MAX_RELICS) return false;
+      id = this.pendingRelic;
+      this.pendingRelic = null;
+      if (index === MAX_RELICS) {
+        this.leaveCave();
+        this.ctx.banner("YOU KEEP WHAT YOU CARRY", "#ffd58c");
+        return true;
+      }
+      taken = takeRelic(this.ctx.relics, id, index);
+    } else {
+      const offered = this.chestOffer[index];
+      if (!offered) return false;
+      id = offered;
+      taken = takeRelic(this.ctx.relics, id);
+      if (!taken) {
+        this.pendingRelic = id;
+        this.ctx.events.push("select");
+        return true;
+      }
+    }
+    const level = relicLevel(taken!, id);
+    this.ctx.relics = taken!;
     this.ctx.syncUpgradeStats();
     this.leaveCave();
     this.ctx.events.push("boon");
-    this.ctx.banner(`FOUND ${reward.name.toUpperCase()}`, "#ffd58c");
+    this.ctx.banner(`FOUND ${RELIC_BY_ID[id].name}${level === 2 ? " II" : ""}`, "#ffd58c");
     return true;
   }
 

@@ -10,10 +10,11 @@ import { GUARDIAN_NIGHT, hasBossTonight, nightBanner } from "../acts";
 import { caveBossFor } from "../cave-boss";
 import { BURN_DAY, BURN_NIGHT, CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
 import { DARK_NIGHTS_RAIDERS, HUNGRY_FIRE_BURN } from "../oaths";
+import { SLOW_COAL } from "../relics";
 import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "caveReward"
+  | "addScore" | "banner" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
   | "cycleTick" | "day" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
@@ -100,7 +101,8 @@ export class ClockSystem {
       const dayChill = Math.min(2.15, 1 + (this.ctx.day - 1) * 0.10);
       const weatherMult = weatherBurn(this.ctx.weather, !!this.ctx.windbreak);
       const oath = this.ctx.hasOath("hungry-fire") ? HUNGRY_FIRE_BURN : 1;
-      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult * oath;
+      const coal = SLOW_COAL[this.ctx.relicLevel("slow-coal")];
+      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult * oath * coal;
       this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - rate);
       this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
       if (this.ctx.fire.stoked > 0) this.ctx.fire.stoked--;
@@ -187,7 +189,7 @@ export class ClockSystem {
       if (this.ctx.heroLevel !== oldLevel) this.ctx.syncUpgradeStats();
       if (this.ctx.nightsSurvived === 1 && this.ctx.selectedItem === "standard") this.ctx.selectedItem = "trailcoat";
       this.ctx.addScore(150 * this.ctx.nightsSurvived + Math.round(this.ctx.fire.fuel));
-      this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 35 + (this.ctx.caveReward?.heal ?? 0));
+      this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 35 + this.ctx.relicStats.heal);
 
       for (const e of this.ctx.enemies) {
         this.ctx.burst(e.x, e.y, e.z + 8, "#fff2a0", 6);

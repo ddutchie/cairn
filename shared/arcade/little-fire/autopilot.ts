@@ -441,7 +441,7 @@ export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result:
   let result = "timed out";
   for (; frame < 36000 && sim.cave && sim.state === "play"; frame++) {
     if (sim.caveChestOpen) {
-      if (sim.chooseCaveReward(0)) result = sim.caveReward!.name;
+      if (sim.chooseCaveReward(0)) result = sim.relics.at(-1)?.id ?? "relic";
       break;
     }
     if (retreat && sim.cave.cleared) {

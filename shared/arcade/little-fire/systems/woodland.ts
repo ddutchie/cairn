@@ -9,7 +9,7 @@ import type { SimCtx } from "./ctx";
 
 export type WoodlandCtx = Pick<SimCtx,
   | "addScore" | "drops" | "events" | "hero" | "heroChopDamage" | "heroClass" | "nextId" | "burst"
-  | "pops" | "rand" | "surfaceZ" | "trees" | "treesChopped">;
+  | "pops" | "rand" | "relicLevel" | "surfaceZ" | "trees" | "treesChopped">;
 
 export class WoodlandSystem {
   constructor(private readonly ctx: WoodlandCtx) {}
@@ -43,8 +43,10 @@ export class WoodlandSystem {
         z: tr.z + 22,
         life: 55,
       });
-      for (let i = 0; i < tr.wood; i++) {
-        const a = (i / tr.wood) * Math.PI * 2 + this.ctx.rand() * 0.8;
+      // The woodsman's charm: a log or two more from each felled tree.
+      const logs = tr.wood + this.ctx.relicLevel("woodsman");
+      for (let i = 0; i < logs; i++) {
+        const a = (i / logs) * Math.PI * 2 + this.ctx.rand() * 0.8;
         this.pushDrop({
           id: this.ctx.nextId(),
           x: tr.x + Math.cos(a) * 6,

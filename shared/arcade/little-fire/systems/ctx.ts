@@ -69,7 +69,9 @@ export interface SimCtx {
   caveEntrance: LittleFireSim["caveEntrance"];
   readonly syncUpgradeStats: LittleFireSim["syncUpgradeStats"];
   selectedItem: LittleFireSim["selectedItem"];
-  readonly caveReward: LittleFireSim["caveReward"];
+  relics: LittleFireSim["relics"];
+  readonly relicStats: LittleFireSim["relicStats"];
+  readonly relicLevel: LittleFireSim["relicLevel"];
   readonly torches: LittleFireSim["torches"];
   readonly relocateRimNomad: LittleFireSim["relocateRimNomad"];
   readonly masteredClasses: LittleFireSim["masteredClasses"];
