@@ -13,6 +13,9 @@ function env(over: Partial<WildlifeEnv> = {}): WildlifeEnv {
     flowers: [{ x: 40, y: 0 }],
     fires: [],
     threats: [],
+    wind: -0.7,
+    trees: [],
+    ruins: [],
     ...over,
   };
 }
@@ -61,5 +64,35 @@ describe("Wildlife", () => {
     const w = new Wildlife(4);
     for (let i = 0; i < 60; i++) w.step(env({ daylight: 0.1, fires: [{ x: 10, y: 10, z: 8 }] }));
     expect(w.flutterers.filter((f) => f.moth).length).toBe(3);
+  });
+
+  it("brings crows down on the burned village's ruins", () => {
+    const w = new Wildlife(5);
+    for (let i = 0; i < 1500 && !w.flocks.some((f) => f.birds[0]?.crow); i++) w.step(env({ ruins: [{ x: 100, y: -60 }] }));
+    const crows = w.flocks.find((f) => f.birds[0]?.crow)!;
+    expect(crows).toBeDefined();
+    for (const b of crows.birds) expect(Math.hypot(b.x - 100, b.y + 60)).toBeLessThan(30);
+  });
+
+  it("drops leaves from the trees, more in a wind, to lie on the ground or float", () => {
+    const calm = new Wildlife(6), windy = new Wildlife(6);
+    const trees = [{ x: 0, y: 84, top: 30 }, { x: 30, y: -20, top: 30 }];
+    let calmN = 0, windyN = 0;
+    for (let i = 0; i < 600; i++) {
+      calm.step(env({ trees }));
+      windy.step(env({ trees, wind: -3 }));
+      calmN = Math.max(calmN, calm.leaves.length);
+      windyN = Math.max(windyN, windy.leaves.length);
+    }
+    expect(windyN).toBeGreaterThan(calmN);
+    expect(windy.leaves.some((l) => l.state === "ground")).toBe(true);
+    expect(windy.leaves.some((l) => l.state === "water")).toBe(true);
+  });
+
+  it("puts dragonflies over the water only at midday", () => {
+    const noon = new Wildlife(7), dusk = new Wildlife(7);
+    for (let i = 0; i < 800; i++) { noon.step(env({ y: 80 })); dusk.step(env({ y: 80, daylight: 0.4 })); }
+    expect(noon.dragonflies.length).toBeGreaterThan(0);
+    expect(dusk.dragonflies.length).toBe(0);
   });
 });

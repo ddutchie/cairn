@@ -2,7 +2,9 @@
  * Small wildlife around the hero, for the look of the valley only: birds that
  * sit in the grass and burst up when you come close, butterflies over the
  * flower clumps by day, moths round the fires at night, fish that jump in the
- * river and frogs that hop off the bank into it.
+ * river and frogs that hop off the bank into it; dragonflies over the water
+ * at midday, crows on the burned village, and leaves falling from the
+ * broadleaf trees to lie on the ground or float on the river.
  *
  * Render state, like the fireflies: it has its own random numbers and never
  * touches the sim, so it can't change a run or a save. Stepped once per sim
@@ -35,6 +37,12 @@ export interface WildlifeEnv {
   fires: readonly { x: number; y: number; z: number }[];
   /** Foes, which scare birds and frogs like the hero does. */
   threats: readonly { x: number; y: number }[];
+  /** The wind along x (`treeWind`: about -0.7 calm to -4 in a storm). */
+  wind: number;
+  /** Leafy trees near the hero: their trunk spot and the top of the canopy. */
+  trees: readonly { x: number; y: number; top: number }[];
+  /** Where the burned village's cottages stood, once only remnants are left (crows gather there). */
+  ruins: readonly { x: number; y: number }[];
 }
 
 export interface Bird {
@@ -47,6 +55,8 @@ export interface Bird {
   hop: number;
   phase: number;
   dark: boolean;
+  /** A crow: black and a little larger. */
+  crow?: boolean;
 }
 
 export interface Flock {
@@ -87,6 +97,26 @@ export interface Ripple {
   size: number;
 }
 
+export interface Leaf {
+  x: number; y: number; z: number;
+  vx: number; vy: number;
+  phase: number;
+  /** Falling, lying on the ground, or floating down the river. */
+  state: "fall" | "ground" | "water";
+  /** Frames left once it has landed. */
+  life: number;
+  color: [number, number, number];
+}
+
+export interface Dragonfly {
+  x: number; y: number; z: number;
+  tx: number; ty: number;
+  hover: number;
+  yaw: number;
+  phase: number;
+  color: [number, number, number];
+}
+
 export interface Frog {
   x: number; y: number; z: number;
   /** Frames into the current hop (0 when sitting). */
@@ -114,6 +144,8 @@ export class Wildlife {
   readonly jumps: Jump[] = [];
   readonly ripples: Ripple[] = [];
   readonly frogs: Frog[] = [];
+  readonly leaves: Leaf[] = [];
+  readonly dragonflies: Dragonfly[] = [];
   private readonly rnd: () => number;
   private flockCd = 0;
   private fishCd = 120;
@@ -129,6 +161,8 @@ export class Wildlife {
     this.jumps.length = 0;
     this.ripples.length = 0;
     this.frogs.length = 0;
+    this.leaves.length = 0;
+    this.dragonflies.length = 0;
     this.flockCd = 0;
     this.fishCd = 120;
     this.frogCd = 0;
@@ -140,6 +174,8 @@ export class Wildlife {
     this.stepFlutterers(e);
     this.stepFish(e);
     this.stepFrogs(e);
+    this.stepLeaves(e);
+    this.stepDragonflies(e);
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       if (++this.ripples[i].t >= this.ripples[i].life) this.ripples.splice(i, 1);
     }
@@ -167,7 +203,20 @@ export class Wildlife {
     const r = this.rnd;
     const out = e.daylight > 0.25 && e.fair > 0.3;
     if (this.flockCd > 0) this.flockCd--;
-    const perched = this.flocks.filter((f) => !f.flushed).length;
+    const perched = this.flocks.filter((f) => !f.flushed && !f.birds[0]?.crow).length;
+    // Crows come down among the burned cottages.
+    if (out && e.ruins.length && !this.flocks.some((f) => !f.flushed && f.birds[0]?.crow) && r() < 0.01) {
+      const ru = e.ruins[Math.floor(r() * e.ruins.length)];
+      if ((ru.x - e.x) ** 2 + (ru.y - e.y) ** 2 < RING_OUT ** 2 && !this.scared(e, ru.x, ru.y, FLUSH_R * 1.5)) {
+        const birds: Bird[] = [];
+        const n = 3 + Math.floor(r() * 3);
+        for (let i = 0; i < n; i++) {
+          const a = r() * Math.PI * 2, d = 8 + r() * 18, bx = ru.x + Math.cos(a) * d, by = ru.y + Math.sin(a) * d;
+          birds.push({ x: bx, y: by, z: e.groundAt(bx, by), vx: 0, vy: 0, vz: 0, yaw: r() * Math.PI * 2, flying: false, timer: Math.floor(r() * 90), hop: 0, phase: r() * 6.3, dark: true, crow: true });
+        }
+        this.flocks.push({ birds, x: ru.x, y: ru.y, flushed: false });
+      }
+    }
     if (out && perched < 2 && this.flockCd === 0) {
       this.flockCd = 200 + Math.floor(r() * 300);
       // Birds come down on paths and bare ground, where they peck and can be seen.
@@ -231,7 +280,7 @@ export class Wildlife {
             b.yaw += (r() - 0.5) * 2.4;
             const step = r() * 3;
             const nx = b.x + Math.cos(b.yaw) * step, ny = b.y + Math.sin(b.yaw) * step;
-            if (!e.isWater(nx, ny) && e.isBare(nx, ny)) { b.x = nx; b.y = ny; }
+            if (!e.isWater(nx, ny) && (b.crow || e.isBare(nx, ny))) { b.x = nx; b.y = ny; }
           }
           if (b.hop > 0) b.hop--;
           b.z = e.groundAt(b.x, b.y) + Math.sin((b.hop / 12) * Math.PI) * 1.6;
@@ -359,6 +408,94 @@ export class Wildlife {
         f.yaw = Math.atan2(dy, dx);
         f.hopT = 1;
       }
+    }
+  }
+
+  // Leaves come off the broadleaf trees, more in a wind, flutter down and
+  // drift with it, then lie on the ground or float off down the river.
+  private stepLeaves(e: WildlifeEnv): void {
+    const r = this.rnd;
+    const gust = Math.max(0, -e.wind);
+    const rate = e.trees.length ? 0.02 + 0.06 * gust : 0;
+    if (this.leaves.length < 70 && r() < rate) {
+      const tr = e.trees[Math.floor(r() * e.trees.length)];
+      const a = r() * Math.PI * 2, d = r() * 9;
+      const autumn = gust > 1.5 || r() < 0.3;
+      const palette: [number, number, number][] = autumn
+        ? [[217, 130, 59], [196, 81, 45], [222, 172, 72], [168, 104, 48]]
+        : [[132, 160, 72], [176, 178, 78], [110, 140, 60]];
+      this.leaves.push({
+        x: tr.x + Math.cos(a) * d, y: tr.y + Math.sin(a) * d, z: tr.top - 3 - r() * 8,
+        vx: 0, vy: 0, phase: r() * 6.3, state: "fall", life: 0,
+        color: palette[Math.floor(r() * palette.length)],
+      });
+    }
+    for (let i = this.leaves.length - 1; i >= 0; i--) {
+      const l = this.leaves[i];
+      if ((l.x - e.x) ** 2 + (l.y - e.y) ** 2 > (RING_OUT * 1.4) ** 2) { this.leaves.splice(i, 1); continue; }
+      if (l.state === "fall") {
+        l.phase += 0.09;
+        // Side to side as it falls: a leaf swings, it doesn't drop straight.
+        l.x += e.wind * 0.22 + Math.cos(l.phase) * 0.35;
+        l.y += Math.sin(l.phase * 0.7) * 0.2;
+        l.z += -0.2 - Math.abs(Math.sin(l.phase)) * 0.12;
+        if (e.isWater(l.x, l.y)) {
+          if (l.z <= WATER_Z) {
+            l.z = WATER_Z + 0.05; l.state = "water"; l.life = 420;
+            this.splash(l.x, l.y, 0.3);
+          }
+        } else {
+          const g = e.groundAt(l.x, l.y);
+          if (l.z <= g + 0.2) { l.z = g + 0.2; l.state = "ground"; l.life = 260; }
+        }
+      } else if (l.state === "water") {
+        // Carried down the river, turning slowly.
+        l.x += 0.12 + e.wind * 0.03;
+        l.y += Math.sin(l.phase += 0.02) * 0.04;
+        if (!e.isWater(l.x, l.y)) l.y += Math.sign(e.riverCenterY(l.x) - l.y) * 0.5;
+        if (--l.life <= 0) this.leaves.splice(i, 1);
+      } else if (--l.life <= 0) {
+        this.leaves.splice(i, 1);
+      }
+    }
+  }
+
+  // Dragonflies over the water at midday: dart, hover, dart again.
+  private stepDragonflies(e: WildlifeEnv): void {
+    const r = this.rnd;
+    const out = e.daylight > 0.6 && e.fair > 0.6;
+    const pick = (x: number): [number, number] | null => {
+      const ry = e.riverCenterY(x), hw = e.riverHalfWidth(x);
+      if (hw < 8) return null;
+      const y = ry + (r() < 0.5 ? -1 : 1) * (hw - 4 - r() * 10);
+      return e.isWater(x, y) ? [x, y] : null;
+    };
+    if (out && this.dragonflies.length < 3 && r() < 0.02) {
+      const x = e.x + (r() - 0.5) * 220, p = pick(x);
+      if (p && (p[0] - e.x) ** 2 + (p[1] - e.y) ** 2 < RING_OUT ** 2) {
+        const color: [number, number, number] = r() < 0.5 ? [214, 70, 40] : [40, 86, 224];
+        this.dragonflies.push({ x: p[0], y: p[1], z: WATER_Z + 8 + r() * 5, tx: p[0], ty: p[1], hover: 20, yaw: r() * 6.3, phase: r() * 6.3, color });
+      }
+    }
+    for (let i = this.dragonflies.length - 1; i >= 0; i--) {
+      const d = this.dragonflies[i];
+      const far = (d.x - e.x) ** 2 + (d.y - e.y) ** 2 > (RING_OUT * 1.4) ** 2;
+      if (far || (!out && r() < 0.01)) { this.dragonflies.splice(i, 1); continue; }
+      d.phase += 0.1;
+      if (d.hover > 0) {
+        d.hover--;
+        d.z += Math.sin(d.phase * 1.7) * 0.05;
+        if (d.hover === 0) {
+          const p = pick(d.x + (r() - 0.5) * 60);
+          if (p) { d.tx = p[0]; d.ty = p[1]; }
+        }
+        continue;
+      }
+      const dx = d.tx - d.x, dy = d.ty - d.y, dist = Math.hypot(dx, dy);
+      if (dist < 2) { d.hover = 20 + Math.floor(r() * 60); continue; }
+      const sp = Math.min(2.4, dist);
+      d.x += (dx / dist) * sp; d.y += (dy / dist) * sp;
+      d.yaw = Math.atan2(dy, dx);
     }
   }
 }

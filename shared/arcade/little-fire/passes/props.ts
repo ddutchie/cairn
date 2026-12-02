@@ -380,13 +380,16 @@ export function drawDrops(f: PropsFrame): void {
   for (const id of f.dropBorn.keys()) if (!liveDrop.has(id)) f.dropBorn.delete(id);
 }
 
+/** Which flora a tree is drawn as: some broadleaf spots get a conifer instead. */
+export function treeLook(s: LittleFireSim, tr: { id: number; x: number; y: number; kind: "oak" | "birch" }): ReturnType<typeof speciesFor> | "pine" {
+  const species = speciesFor(tr.kind, s.zoneAt(tr.x, tr.y), Math.abs(tr.y - s.riverCenterY(tr.x)));
+  return species === "broadleaf" && hash2(tr.id, 13, s.seed) < 0.36 ? "pine" : species;
+}
+
 export function treeMeshFor(f: PropsFrame, tr: { id: number; x: number; y: number; kind: "oak" | "birch"; variant: number }, birch: Mesh3D[]): Mesh3D {
   let m = f.treeMesh.get(tr.id);
   if (m) return m;
-  const s = f.sim;
-  const species = speciesFor(tr.kind, s.zoneAt(tr.x, tr.y), Math.abs(tr.y - s.riverCenterY(tr.x)));
-  const conifer = species === "broadleaf" && hash2(tr.id, 13, s.seed) < 0.36;
-  const sp = conifer ? "pine" : species;
+  const sp = treeLook(f.sim, tr);
   const list = sp === "birch" ? birch : getFlora()[sp];
   m = list[tr.variant % list.length];
   f.treeMesh.set(tr.id, m);

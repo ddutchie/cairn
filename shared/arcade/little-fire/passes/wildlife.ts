@@ -1,9 +1,10 @@
 /**
- * Birds, butterflies, moths, fish, frogs and the rings they leave on the
- * river: a handful of small triangles each. The visual half of `wildlife.ts`.
+ * Birds, butterflies, moths, fish, frogs, dragonflies, falling leaves and the
+ * rings they leave on the river: a handful of small triangles each. The
+ * visual half of `wildlife.ts`.
  */
 import type { Cam3D, Framebuffer3D } from "../../pixel/raster3d";
-import { WATER_Z, type Bird, type Flutterer, type Frog, type Jump, type Ripple } from "../wildlife";
+import { WATER_Z, type Bird, type Dragonfly, type Flutterer, type Frog, type Jump, type Leaf, type Ripple } from "../wildlife";
 import type { FrameCtx } from "./frame";
 
 export function drawWildlife(f: FrameCtx): void {
@@ -21,16 +22,51 @@ export function drawWildlife(f: FrameCtx): void {
   for (const j of w.jumps) if (near(j.x, j.y)) drawFish(fb, cam, j);
   for (const fr of w.frogs) if (near(fr.x, fr.y)) drawFrog(fb, cam, fr);
   for (const r of w.ripples) if (near(r.x, r.y)) drawRipple(fb, cam, r);
+  for (const d of w.dragonflies) if (near(d.x, d.y)) drawDragonfly(fb, cam, d, t);
+  for (const l of w.leaves) if (near(l.x, l.y)) drawLeaf(fb, cam, l);
+}
+
+function drawLeaf(fb: Framebuffer3D, cam: Cam3D, l: Leaf): void {
+  // Tumbling while it falls; flat once it lands, and shrinking away at the end.
+  const fade = l.state === "fall" ? 1 : Math.min(1, l.life / 60);
+  const size = 1.4 * fade;
+  if (size < 0.2) return;
+  const a = l.phase, c = Math.cos(a) * size, s = Math.sin(a) * size;
+  const tilt = l.state === "fall" ? Math.sin(l.phase * 1.3) * size * 0.8 : 0;
+  const [r, g, b] = l.color;
+  if (l.state === "fall") fb.beginMotion(l, l.x, l.y, l.z);
+  fb.drawTri(cam, l.x + c, l.y + s, l.z + tilt, l.x - s * 0.55, l.y + c * 0.55, l.z, l.x - c, l.y - s, l.z - tilt, r, g, b, true);
+  fb.drawTri(cam, l.x + c, l.y + s, l.z + tilt, l.x - c, l.y - s, l.z - tilt, l.x + s * 0.55, l.y - c * 0.55, l.z, (r * 0.85) | 0, (g * 0.85) | 0, (b * 0.85) | 0, true);
+  if (l.state === "fall") fb.endMotion();
+}
+
+function drawDragonfly(fb: Framebuffer3D, cam: Cam3D, d: Dragonfly, t: number): void {
+  const K = 1.5, fx = Math.cos(d.yaw) * K, fy = Math.sin(d.yaw) * K, sx = -fy, sy = fx;
+  const [r, g, b] = d.color;
+  fb.beginMotion(d, d.x, d.y, d.z);
+  // A long thin body and two pairs of glassy wings that blur as they beat.
+  const hx = d.x + fx * 2.6, hy = d.y + fy * 2.6, tx = d.x - fx * 3.4, ty = d.y - fy * 3.4;
+  fb.drawTri(cam, hx, hy, d.z + 0.2, d.x + sx * 0.5, d.y + sy * 0.5, d.z, tx, ty, d.z, r, g, b, true, null, 0.35, 0.6, 30);
+  fb.drawTri(cam, hx, hy, d.z + 0.2, tx, ty, d.z, d.x - sx * 0.5, d.y - sy * 0.5, d.z, r, g, b, true, null, 0.35, 0.6, 30);
+  const beat = Math.sin(t * 2.3 + d.phase * 9) * 0.9;
+  for (const side of [1, -1]) {
+    for (const along of [0.9, -0.3]) {
+      const bx = d.x + fx * along, by = d.y + fy * along;
+      const wx = bx + sx * side * 3.6, wy = by + sy * side * 3.6;
+      fb.drawTri(cam, bx + fx * 0.6, by + fy * 0.6, d.z + 0.3, bx - fx * 0.6, by - fy * 0.6, d.z + 0.3, wx, wy, d.z + 0.3 + beat, 168, 186, 196, true, null, 0, 0.8, 40);
+    }
+  }
+  fb.endMotion();
 }
 
 /** Birds are drawn a little larger than life so they read at the game's resolution. */
 const BIRD_SCALE = 2.6;
 
 function drawBird(fb: Framebuffer3D, cam: Cam3D, b: Bird, t: number, sun: number): void {
-  const S = BIRD_SCALE;
+  const S = BIRD_SCALE * (b.crow ? 1.3 : 1);
   const fx = Math.cos(b.yaw) * S, fy = Math.sin(b.yaw) * S, sx = -fy, sy = fx;
-  const [br, bg, bb] = b.dark ? [58, 56, 66] : [176, 132, 86];
-  const [wr, wg, wb] = b.dark ? [36, 34, 42] : [112, 82, 56];
+  const [br, bg, bb] = b.crow ? [34, 33, 40] : b.dark ? [58, 56, 66] : [176, 132, 86];
+  const [wr, wg, wb] = b.crow ? [24, 23, 30] : b.dark ? [36, 34, 42] : [112, 82, 56];
   fb.beginMotion(b, b.x, b.y, b.z);
   const z = b.z + (b.flying ? 0 : 0.6 * S);
   // Body: a flat diamond from beak to tail, a little raised in the middle.

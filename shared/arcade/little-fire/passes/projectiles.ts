@@ -133,10 +133,8 @@ export function drawParticles(f: ProjectilesFrame): void {
         const rad = Math.max(1.3, p.size * 0.95 * tw);
         fb.gpuBillboards.push({ x: p.x, y: p.y, z: p.z, rx: rad, ry: rad, r: pr, g: pg, b: pb, a: 0.4 + 0.6 * tw, glow: 1.0 * tw });
       } else if (fb.gpuOnly && kind === "leaf") {
-        if (lightsOff) { fb.glowPaint = 0; fb.setLights(prevLights); lightsOff = false; }
-        const [pr, pg, pb] = rgb(p.color);
-        const sway = s.calm ? 0 : Math.sin(s.t * 0.3 + p.x * 0.1 + p.y * 0.13) * 1.5;
-        fb.drawBox(cam, p.x + sway - 0.85, p.y - 0.85, p.z - 0.3, p.x + sway + 0.85, p.y + 0.85, p.z + 0.3, pr, pg, pb, true);
+        // The wildlife's leaves fall from the trees on the GPU path (see `wildlife.ts`).
+        continue;
       }
     }
     if (lightsOff) {

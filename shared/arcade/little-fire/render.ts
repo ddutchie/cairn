@@ -1,6 +1,7 @@
 import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { CharacterRigs } from "./character-rigs";
-import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS } from "./passes/shared";
+import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS, treeWind } from "./passes/shared";
+import { treeLook } from "./passes/props";
 export { dropHop, treeWind } from "./passes/shared";
 import type { FrameCtx } from "./passes/frame";
 import { PASSES } from "./passes/index";
@@ -1090,6 +1091,20 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.stepWildlife(steps);
   }
 
+  /** Standing broadleaf trees near (x, y) that have been drawn, with the top of the canopy (leaves fall from these). */
+  private leafyTrees(x: number, y: number): { x: number; y: number; top: number }[] {
+    const s = this.sim, out: { x: number; y: number; top: number }[] = [];
+    for (const tr of s.trees) {
+      if (tr.respawnTimer > 0 || (tr.x - x) ** 2 + (tr.y - y) ** 2 > 170 * 170) continue;
+      const m = this.treeMesh.get(tr.id);
+      if (!m) continue;
+      const look = treeLook(s, tr);
+      if (look === "pine" || look === "charred") continue;
+      out.push({ x: tr.x, y: tr.y, top: tr.z + (m.cz + m.rad) * tr.scale });
+    }
+    return out;
+  }
+
   /** Birds, butterflies, moths, fish and frogs round the hero (look only; see `wildlife.ts`). */
   private stepWildlife(steps: number): void {
     const s = this.sim;
@@ -1121,6 +1136,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       flowers: s.rocks.filter((r) => r.kind === "flower" && close(r.x, r.y)),
       fires,
       threats: s.enemies.filter((e) => e.hp > 0 && close(e.x, e.y)),
+      wind: treeWind(s.weather),
+      trees: this.leafyTrees(hx, hy),
+      ruins: s.villageStage === "remnants" && s.village ? s.village.cottages : [],
     };
     for (let i = 0; i < Math.min(steps, 4); i++) this.wildlife.step(env);
   }

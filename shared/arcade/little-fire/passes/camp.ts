@@ -9,6 +9,7 @@ import { HERO_SPECS } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
 import { chimneyOf, cottageSize, doorOf, type VillageStage } from "../systems/village";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
+import { clamp } from "../../pixel/kinds";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
@@ -226,6 +227,20 @@ export function drawVillage(f: CampFrame): void {
       for (const side of [-1, 1]) onWall(door.nx, door.ny, side * doorSpan * 0.55, 3.5, z + 6, z + 10, [255, 206, 120], glow);
       onWall(-door.nx, -door.ny, 0, 3.5, z + 6, z + 10, [255, 206, 120], glow);
       onWall(door.ny, door.nx, 0, 3.5, z + 6, z + 10, [255, 196, 110], glow);
+      // A lantern on a post beside the door, lit from dusk.
+      {
+        const nightK = clamp((0.6 - s.daylight) / 0.4, 0, 1);
+        const span = door.nx ? sz.hy : sz.hx, out = (door.nx ? sz.hx : sz.hy) + 4, side = (c.id & 1) ? 1 : -1;
+        const px = door.nx ? c.x + door.nx * out : c.x + side * span * 0.85;
+        const py = door.ny ? c.y + door.ny * out : c.y + side * span * 0.85;
+        const pz = f.heightAt(px, py);
+        fb.drawBox(cam, px - 0.7, py - 0.7, pz, px + 0.7, py + 0.7, pz + 13, 74, 52, 34);
+        const lx = px - door.nx * 2.2, ly = py - door.ny * 2.2;
+        fb.drawBox(cam, px - 0.4 - Math.abs(door.nx) * 1.8, py - 0.4 - Math.abs(door.ny) * 1.8, pz + 12.4, px + 0.4 + Math.abs(door.nx) * 0.2, py + 0.4 + Math.abs(door.ny) * 0.2, pz + 13.2, 74, 52, 34);
+        const flick = 0.85 + 0.15 * Math.sin(t * 0.21 + c.id * 3) * Math.sin(t * 0.07 + c.id);
+        fb.drawBox(cam, lx - 1.2, ly - 1.2, pz + 9, lx + 1.2, ly + 1.2, pz + 12, 255, 200, 112, false, (0.15 + 0.85 * nightK) * flick);
+        fb.drawBox(cam, lx - 1.5, ly - 1.5, pz + 12, lx + 1.5, ly + 1.5, pz + 12.6, 40, 36, 34);
+      }
       // A chimney through the roof at one end (its smoke is the sim's).
       const ch = chimneyOf(c);
       fb.drawBox(cam, ch.x - 1.8, ch.y - 1.8, z + sz.h, ch.x + 1.8, ch.y + 1.8, ch.z, 132, 116, 104);
