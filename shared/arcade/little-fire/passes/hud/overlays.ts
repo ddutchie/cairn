@@ -378,8 +378,8 @@ export function drawOathPanel(f: OverlaysFrame, choices: readonly OathId[]): voi
   const layout = s.oathLayout();
   const { x, y } = layout.panel;
   const keys = s.inputMode === "pointer";
-  f.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: "#ffe49e", cut: 3 });
-  f.text(`VALHALLA · DAWN ${s.day}`, x + 10, y + 9, "#ffe49e");
+  f.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: "#ff5e8a", cut: 3 });
+  f.text(`VALHALLA · DAWN ${s.day}`, x + 10, y + 9, "#ff7a95");
   f.text(`SWEAR AN OATH · SCORE X${s.scoreMult.toFixed(2)} NOW`, x + 10, y + 19, "#d5c1a4");
   layout.cards.forEach((rect, i) => {
     const oath = OATH_BY_ID[choices[i]];

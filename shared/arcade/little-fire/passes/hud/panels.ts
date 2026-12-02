@@ -346,8 +346,10 @@ export function drawTitle(f: PanelsFrame): void {
     if (vt) {
       // Valhalla reached once: the toggle sits right, the best score left.
       if (s.best > 0) f.text(`BEST ${s.best}`, cards[0].x, noteY, "#c7d4e6");
+      // Red: Valhalla is the harder game.
       f.pill(vt, s.valhallaMode ? "VALHALLA · ON" : "VALHALLA · OFF", {
-        active: s.valhallaMode, border: s.valhallaMode ? "#ffe49e" : "#657495",
+        active: s.valhallaMode, activeBg: "#a3243c", activeFg: "#ffe0e6", bg: "#3a1a22",
+        border: s.valhallaMode ? "#ff5e8a" : "#7a3a48",
       });
     } else if (s.best > 0) {
       f.textC(`BEST ${s.best}`, cx, noteY, "#c7d4e6");
