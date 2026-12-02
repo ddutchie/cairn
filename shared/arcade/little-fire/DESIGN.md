@@ -59,6 +59,10 @@ A banner and a short card (the same card as the cave screens) open each act: its
 
 A save keeps the village whole, burned state and salvaged beams included (`village` in the save; optional, so older saves load and build it from the seed).
 
+### The cavern's length
+
+**3.3.3:** a cavern is 8 chambers, down from 12 (`buildCave` in `cave.ts`): the descent, two fights, the Spring Basin, a fight, then the built crypt from the fifth chamber (`CRYPT_FROM = 4`) through the Quiet Grotto to the sanctum. The traps live on the crypt's stairs and halls, so they now start at chamber 5 instead of 8. The Spring Basin always holds the lake and its sluice, so the drain never cuts off a trapped stair; the Quiet Grotto has a fountain. Two secret walls a run. Foe budgets were tuned on 12 chambers, so `planCaveEncounter` reads a chamber as deep as its place in the descent: the last fight is as hard as before, and fights get harder faster. If no other crypt stair has room, the dart wall shares the boulder's stair below its plate.
+
 ### Act III: the cavern as the goal
 
 Builds on the 3.3.3 cavern work: day-scaled foes, the fall and exit screens.

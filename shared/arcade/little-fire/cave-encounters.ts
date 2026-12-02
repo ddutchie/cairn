@@ -33,7 +33,10 @@ const COST: Partial<Record<FoeKind, number>> = { imp: 1, bat: 1, stalker: 2, spi
  * out of it, bats over a rift, spitters on balconies and high terraces where
  * the hero must find the stair to reach them. The budget grows with depth and with the day.
  */
-export function planCaveEncounter(kind: ChamberKind | null | undefined, index: number, roll: () => number, day = 1): CaveEncounterPlan {
+export function planCaveEncounter(kind: ChamberKind | null | undefined, chamber: number, roll: () => number, day = 1): CaveEncounterPlan {
+  // Tuned on a 12-chamber cavern; the cavern is 8 now, so a chamber counts as
+  // deep as its place in the descent (the last fight meets the old last fight).
+  const index = Math.round((chamber * 10) / 6);
   // Every second day past the first adds a skirmisher's worth to each chamber.
   const budget = 3 + Math.floor(index / 3) + (index >= 9 ? 1 : 0) + Math.floor(Math.max(0, day - 1) / 2);
   const foes: CaveFoePlan[] = [];

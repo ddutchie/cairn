@@ -137,11 +137,18 @@ describe("crypt traps", () => {
   });
 
   it("hurts the hero in the cavern, through armour, and foes too", () => {
-    const sim = new LittleFireSim({ width: 233, height: 320 });
-    sim.startGame("melee");
-    sim.discoverCave();
-    Object.assign(sim.hero, sim.caveEntrance);
-    expect(sim.enterCave()).toBe(true);
+    // The first day whose cavern has a dart wall (a short crypt can go without).
+    const enter = (day: number) => {
+      const sim = new LittleFireSim({ width: 233, height: 320 });
+      sim.startGame("melee");
+      Object.assign(sim, { day });
+      sim.discoverCave();
+      Object.assign(sim.hero, sim.caveEntrance);
+      expect(sim.enterCave()).toBe(true);
+      return sim;
+    };
+    let sim = enter(1);
+    for (let day = 2; day <= 6 && !sim.cave!.traps.some(t => t.kind === "darts"); day++) sim = enter(day);
     const cave = sim.cave!;
     sim.enemies.length = 0;
     const darts = cave.traps.find(t => t.kind === "darts")!;
