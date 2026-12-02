@@ -17,6 +17,7 @@
  */
 
 import { ADVANCE, FONT, fontSafe, GLYPH_H, GLYPH_W } from "./font";
+import { debug3dLabel, type Debug3dView } from "./fx-settings";
 
 export interface ProfilerHudStats {
   /** Exact GL draw calls issued for the frame (shadows + sky + geometry + post). */
@@ -261,6 +262,6 @@ export function drawPassRow(ctx: HudCtx, pass: string): void {
   box(ctx, HUD_W, PASS_H);
   ctx.fillStyle = EDGE;
   ctx.fillRect(0, 0, 1, PASS_H);
-  text(ctx, `PASS: ${pass === "off" ? "FINAL" : pass}`, 3, 3, pass === "off" ? INK : AMBER);
+  text(ctx, `PASS: ${debug3dLabel(pass as Debug3dView).toUpperCase()}`, 3, 3, pass === "off" ? INK : AMBER);
   text(ctx, ">", HUD_W - 6, 3, INK);
 }

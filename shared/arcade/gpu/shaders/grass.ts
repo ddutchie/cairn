@@ -6,6 +6,7 @@
 // Single-draw-call GPU-instanced interactive meadow grass & riverbank reeds.
 // Per-vertex local blade (aLocal.xyz, aTip), per-instance world tuft (aInstPos.xyz, aInstPrm = scale, yaw, kind).
 // Animated directly in VS by traveling wind waves + live WakeField movement map (uWakePos/uWakeVel).
+import { GI_SCENE_GLSL } from "./aogi";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
 export const GRASS_VS = `#version 300 es
@@ -114,7 +115,7 @@ uniform float uHasGrade;
 uniform float uGradeMax;
 uniform float uGradeSat;
 uniform float uDebugView;
-uniform float uHasShadow;
+${GI_SCENE_GLSL}uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
 ${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
@@ -179,9 +180,20 @@ void main() {
   }
   float h = n.z * 0.5 + 0.5;
   vec3 amb = mix(uGround, uAmbient, h);
+  if (uIndirect > 0.5) {
+    vec4 g = giAmbient(vWorldPos);
+    if (g.a > 0.5) amb = g.rgb;
+  }
   vec3 fill = uHasFill > 0.5 ? uFillCol * max(dot(n, uFillDir), 0.0) : vec3(0.0);
   vec3 light = amb + uSunCol * sunF + fill + acc;
 
+  // Debug view 12 (albedo): the raw base colour, unlit and ungraded.
+  if (uDebugView > 11.5) {
+    oCol = vec4(clamp(vBase * (1.0 / 255.0), 0.0, 1.0), 1.0);
+    oGlow = vec4(0.0);
+    oNorm = vec4(n * 0.5 + 0.5, 0.12);
+    return;
+  }
   if (uDebugView > 8.5) {
     oCol = vec4(vec3(shadowVis * dbgPtRaw), 1.0);
     oGlow = vec4(0.0);

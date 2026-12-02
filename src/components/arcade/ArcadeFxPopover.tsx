@@ -8,9 +8,10 @@
 
 import { useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_GROUPS, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type QualityTier, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
+import { MicroLabel } from "@/components/ui/labels";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Toggle } from "@/components/ui/toggle";
@@ -41,21 +42,6 @@ const CRISP: { value: CrispLevel; label: string }[] = [
 ];
 
 const VOLUME: { value: VolumeLevel; label: string }[] = VOLUME_LEVELS.map(([value, label]) => ({ value, label }));
-
-const DEBUG3D: { value: Debug3dView; label: string }[] = [
-  { value: "off", label: "Final" },
-  { value: "scene", label: "Scene" },
-  { value: "depth", label: "Depth" },
-  { value: "normal", label: "Normal" },
-  { value: "ao", label: "GTAO" },
-  { value: "gi", label: "SSGI" },
-  { value: "ssr", label: "SSR" },
-  { value: "bloom", label: "Bloom" },
-  { value: "rays", label: "Rays" },
-  { value: "shadow", label: "Shadow" },
-  { value: "acoustics", label: "Acoustics" },
-  { value: "wakes", label: "Wakes" },
-];
 
 export function ArcadeFxPopover() {
   // Subscribed: the in-game performance overlay can change the debug pass.
@@ -109,26 +95,33 @@ export function ArcadeFxPopover() {
           {row("Performance overlay", "perfOverlay", "FPS tab on the left edge; click it for the full panel")}
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">G-Buffer & passes</span>
-            <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-label="G-Buffer & passes">
-              {DEBUG3D.map((opt) => {
-                const active = fx.debug3d === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => update({ debug3d: opt.value })}
-                    className={`rounded px-1.5 py-1 text-2xs transition-colors ${
-                      active
-                        ? "bg-[var(--accent)] text-[var(--accent-foreground)] font-medium"
-                        : "bg-[var(--surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+            <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="G-Buffer & passes">
+              {DEBUG3D_GROUPS.map((g) => (
+                <div key={g.title} className="flex flex-col gap-1">
+                  <MicroLabel>{g.title}</MicroLabel>
+                  <div className="grid grid-cols-4 gap-1">
+                    {g.views.map(([value, label]) => {
+                      const active = fx.debug3d === value;
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => update({ debug3d: value })}
+                          className={`rounded px-1.5 py-1 text-2xs transition-colors ${
+                            active
+                              ? "bg-[var(--accent)] text-[var(--accent-foreground)] font-medium"
+                              : "bg-[var(--surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
             <span className="text-2xs text-[var(--text-tertiary)]">Isolate one GPU stage, or cycle it from the performance panel</span>
           </div>

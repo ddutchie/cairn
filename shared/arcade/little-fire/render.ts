@@ -124,6 +124,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private trailY = -1e9;
   private readonly fog = new GroundFog(28, 7);
   private readonly clearings: WakeClearing[] = [];
+  /** Whether the wakes were last stepped in a cavern. */
+  private wakeUnderground = false;
   private readonly staticClearings: WakeClearing[] = [];
   private readonly bendOut = { bx: 0, by: 0, bz: 0 };
   private readonly wakeTick = new FxTicker();
@@ -899,6 +901,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
     this.prevState = s.state;
     if (s.cave) {
+      // The cavern's haze parts round the hero and foes as the valley mist does.
+      this.stepWakeAndPrints(true);
       drawCave(this.passFrame);
       return this.snapshot();
     }
@@ -1160,9 +1164,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   }
 
   /** Stamp mover/attack/magic wakes, static fire clearings, and ground footprints (slices 36/37/39). */
-  private stepWakeAndPrints(): void {
+  private stepWakeAndPrints(underground = false): void {
     const s = this.sim;
     const wakeRes = this.wakeTick.tick(s.t, s.worldVersion);
+    // Caverns and the valley use different coordinates: start the wakes over on the way in or out.
+    if (underground !== this.wakeUnderground) {
+      this.wakeUnderground = underground;
+      this.wake.clear();
+      this.clearings.length = 0;
+      this.trailX = this.trailY = -1e9;
+    }
     if (wakeRes.reset) {
       this.wake.clear();
       this.trailX = this.trailY = -1e9;
@@ -1205,7 +1216,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         // Keep grass & fog gently parted right around the standing hero too.
         this.wake.stamp(h.x, h.y, 0, 0, 15, 0.75, 18, false);
       }
-      if (!s.isWater(h.x, h.y)) {
+      if (!underground && !s.isWater(h.x, h.y)) {
         const hz = this.heightAt(h.x, h.y);
         const localSnow = s.snowDepthAt(h.x, h.y);
         const meltMud = s.snowCover > 0.25 && localSnow < 0.15;
@@ -1253,9 +1264,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     const stat = this.staticClearings;
     stat.length = 0;
-    forFires(this.passFrame, (fx, fy, _fz, size, heat) => {
-      stat.push({ x: fx, y: fy, r: (36 + heat * 24) * size, strength: Math.min(1, 0.88 * heat) });
-    });
+    if (!underground) {
+      forFires(this.passFrame, (fx, fy, _fz, size, heat) => {
+        stat.push({ x: fx, y: fy, r: (36 + heat * 24) * size, strength: Math.min(1, 0.88 * heat) });
+      });
+    }
     this.wake.toClearings(this.clearings, stat);
     if (this.fb.mist) this.fb.mist.clearings = this.clearings;
   }

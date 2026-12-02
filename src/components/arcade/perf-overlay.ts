@@ -5,7 +5,7 @@
  * phone WebView and the `arcade:play` harness.
  */
 
-import { arcadeFx, DEBUG3D_VIEWS, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_GROUPS, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { HitchRecorder, type FrameWork } from "@cairn/shared/arcade/pixel/hitch";
 import { drawHitchButton, drawHitchLabel, drawPassRow, drawPerfTab, HITCH_BTN_W, HITCH_H, HITCH_LABEL_W, hudContentH, HUD_W, PASS_H, ProfilerHud, TAB_H, TAB_W, type ProfilerHudStats } from "@cairn/shared/arcade/pixel/profiler-hud";
 
@@ -140,8 +140,9 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
     layout();
   });
   passButton.addEventListener("click", () => {
-    const i = DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d);
-    onPatch({ debug3d: DEBUG3D_VIEWS[(i + 1) % DEBUG3D_VIEWS.length] });
+    const order = DEBUG3D_GROUPS.flatMap((g) => g.views.map(([v]) => v));
+    const i = order.indexOf(arcadeFx().debug3d);
+    onPatch({ debug3d: order[(i + 1) % order.length] });
   });
 
   // A 4 ms timer, off unless asked for: how long it waits during a gap tells a

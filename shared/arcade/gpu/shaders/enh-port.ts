@@ -4,6 +4,7 @@
  * + G-Buffer normal/material (oNorm).
  */
 
+import { GI_SCENE_GLSL } from "./aogi";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
 export const ENH_PORT_VS = `#version 300 es
@@ -84,7 +85,7 @@ uniform float uGradeSat;
 uniform float uStippleFlip;
 uniform float uTime;
 uniform float uDebugView;
-uniform float uHasShadow;
+${GI_SCENE_GLSL}uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
 ${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
@@ -196,6 +197,12 @@ void main() {
     }
     float h = n.z * 0.5 + 0.5;
     vec3 amb = mix(uGround, uAmbient, h);
+    // GI-lit (High): opaque matte/glossy surfaces take their ambient from the
+    // GI buffer; water and emissive keep the hemisphere.
+    if (uIndirect > 0.5 && !isWater && vEmit.x <= 0.25) {
+      vec4 g = giAmbient(vWorldPos);
+      if (g.a > 0.5) amb = g.rgb;
+    }
     vec3 fill = vec3(0.0);
     if (uHasFill > 0.5) {
       float fd = dot(n, uFillDir);
@@ -216,6 +223,13 @@ void main() {
 
   // Debug view 9 (shadow): black shadows on white, straight from the raw
   // shadow terms (no 0.42/0.22 floor the composite applies).
+  // Debug view 12 (albedo): the raw base colour, unlit and ungraded.
+  if (uDebugView > 11.5) {
+    oCol = vec4(clamp(vBase * (1.0 / 255.0), 0.0, 1.0), 1.0);
+    oGlow = vec4(0.0);
+    oNorm = vec4(n * 0.5 + 0.5, 0.12);
+    return;
+  }
   if (uDebugView > 8.5) {
     float v = dbgSunRaw * dbgPtRaw;
     oCol = vec4(vec3(v), 1.0);

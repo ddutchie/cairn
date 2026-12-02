@@ -39,9 +39,39 @@ export type VolumeLevel = 0 | 0.35 | 0.7 | 1;
 export const VOLUME_LEVELS: readonly [VolumeLevel, string][] = [[0, "Off"], [0.35, "Low"], [0.7, "Medium"], [1, "Full"]];
 const isVolume = (v: unknown): v is VolumeLevel => VOLUME_LEVELS.some(([level]) => level === v);
 
-/** GPU composite debug views: final image plus G-buffer and screen-space passes. */
-export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics", "wakes"] as const;
+/**
+ * GPU composite debug views: final image plus G-buffer and screen-space passes.
+ * The order is the shader's view index (`uDebugView`), so append only; menus
+ * show them through `DEBUG3D_GROUPS` instead.
+ */
+export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics", "wakes", "albedo", "bent"] as const;
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
+
+/** One pass in the debug-view menus. */
+export interface Debug3dGroup {
+  title: string;
+  views: readonly (readonly [Debug3dView, string])[];
+}
+
+/**
+ * The debug views as every menu shows them, in pipeline order: the final image,
+ * then what the scene pass writes, the lighting built on it, the post effects,
+ * and the gameplay overlays. Covers every view in `DEBUG3D_VIEWS` exactly once.
+ */
+export const DEBUG3D_GROUPS: readonly Debug3dGroup[] = [
+  { title: "Output", views: [["off", "Final"]] },
+  { title: "Surfaces", views: [["albedo", "Albedo"], ["normal", "Normals"], ["bent", "Bent normals"], ["depth", "Depth"], ["scene", "Lit scene"]] },
+  { title: "Lighting", views: [["shadow", "Shadows"], ["ao", "GTAO"], ["gi", "SSGI"], ["ssr", "SSR"]] },
+  { title: "Effects", views: [["bloom", "Bloom"], ["rays", "God rays"]] },
+  { title: "Overlays", views: [["wakes", "Wakes"], ["acoustics", "Acoustics"]] },
+];
+
+/** Menu label for a debug view. */
+export function debug3dLabel(v: Debug3dView): string {
+  for (const g of DEBUG3D_GROUPS) for (const [view, label] of g.views) if (view === v) return label;
+  return v;
+}
+
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
 export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, sfxVolume: 1, ambienceVolume: 1 };

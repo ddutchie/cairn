@@ -323,6 +323,8 @@ export function makePortRenderer(
   let aoHistIdx = 0;
   let volHistIdx = 0;
   let hasAoHist = false;
+  /** Whether the AO/GI history holds bent normals (debug view 13), not light. */
+  let aoHistBent = false;
   let hasVolHist = false;
   let fog = { start: 0, end: 1, col: [0, 0, 0] as [number, number, number] };
   let mistU: PortMistUniforms | null = null;
@@ -353,6 +355,32 @@ export function makePortRenderer(
   /** 64×64 blue noise (RG used) for the marches' per-pixel offsets; bound on unit 7 for the whole frame. */
   let blueNoiseTex: GLTexture | null = null;
   const BLUE_NOISE_UNIT = 7;
+  /** Last frame's GI buffer for the scene programs' GI-lit ambient. */
+  const GI_LIGHT_UNIT = 9;
+  /**
+   * GI-lit mode (High): the scene programs take matte surfaces' ambient from
+   * last frame's GI buffer instead of the flat ground-to-sky hemisphere.
+   * Decided from the last present's tier so a frame's scene draws, GI pass and
+   * composite all agree. Muting GI in the pass audit falls back to the
+   * hemisphere, so the audit's GI row measures what GI lighting adds.
+   */
+  let giLitReady = false;
+  const giLit = (): boolean => giLitReady && (auditMute & 2) === 0;
+  /** Bind last frame's GI and the camera that rendered it (the scene shader reprojects into it). */
+  const applyGiLight = (prog: GLProgram): void => {
+    const tex = aoGiHistTex[aoHistIdx];
+    if (!tex) return;
+    gl.activeTexture(gl.TEXTURE0 + GI_LIGHT_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(u(prog, "uGiLight"), GI_LIGHT_UNIT);
+    gl.uniform1f(u(prog, "uGiEnc"), faintEnc());
+    gl.uniform3f(u(prog, "uGiEye"), prevCamU.eye[0], prevCamU.eye[1], prevCamU.eye[2]);
+    gl.uniform3f(u(prog, "uGiRight"), prevCamU.right[0], prevCamU.right[1], prevCamU.right[2]);
+    gl.uniform3f(u(prog, "uGiUp"), prevCamU.up[0], prevCamU.up[1], prevCamU.up[2]);
+    gl.uniform3f(u(prog, "uGiFwd"), prevCamU.fwd[0], prevCamU.fwd[1], prevCamU.fwd[2]);
+    gl.uniform3f(u(prog, "uGiLens"), prevCamU.focal, prevCamU.hw, prevCamU.hh);
+  };
   /** Share of last frame's GI that bounces again (0 = one bounce). Loop gain stays well under 1. */
   const GI_BOUNCE = 0.6;
   const bindBlueNoise = (): void => {
@@ -837,6 +865,7 @@ export function makePortRenderer(
     if (!rig) {
       gl.uniform3f(u(portProg, "uAmbient"), 1, 1, 1);
       gl.uniform3f(u(portProg, "uGround"), 0, 0, 0);
+      gl.uniform1f(u(portProg, "uIndirect"), 0);
       gl.uniform3f(u(portProg, "uSunDir"), 0, 0, 1);
       gl.uniform3f(u(portProg, "uSunCol"), 0, 0, 0);
       gl.uniform1f(u(portProg, "uHasFill"), 0);
@@ -849,6 +878,8 @@ export function makePortRenderer(
       lastVolPts = rig.pts.slice(0, 4);
       gl.uniform3f(u(portProg, "uAmbient"), ...rig.ambient);
       gl.uniform3f(u(portProg, "uGround"), ...rig.ground);
+      gl.uniform1f(u(portProg, "uIndirect"), giLit() ? 1 : 0);
+      if (giLit()) applyGiLight(portProg);
       gl.uniform3f(u(portProg, "uSunDir"), ...rig.sunDir);
       gl.uniform3f(u(portProg, "uSunCol"), ...rig.sunCol);
       gl.uniform1f(u(portProg, "uHasFill"), rig.hasFill);
@@ -1174,9 +1205,9 @@ export function makePortRenderer(
     },
     /** Isolated pass for the tri programs (used before drawing each frame). */
     setDebugView(v: number): void {
-      // The tri shaders read anything above 8.5 as the shadow view; views past
-      // it (11 wakes) are composite-only, so the scene draws normally.
-      triDebugView = v > 9.5 ? 0 : v;
+      // The tri shaders know 9 (shadow) and 12 (albedo); the rest are
+      // composite-only, so the scene draws normally for them.
+      triDebugView = v === 9 || v === 12 ? v : 0;
     },
     /** Whether the last static/stream draws ran real shadow maps. */
     shadowsActive(): boolean {
@@ -1325,6 +1356,8 @@ export function makePortRenderer(
       if (rig) {
         gl.uniform3f(u(grassProg, "uAmbient"), ...rig.ambient);
         gl.uniform3f(u(grassProg, "uGround"), ...rig.ground);
+        gl.uniform1f(u(grassProg, "uIndirect"), giLit() ? 1 : 0);
+        if (giLit()) applyGiLight(grassProg);
         gl.uniform3f(u(grassProg, "uSunDir"), ...rig.sunDir);
         gl.uniform3f(u(grassProg, "uSunCol"), ...rig.sunCol);
         gl.uniform1f(u(grassProg, "uHasFill"), rig.hasFill);
@@ -1340,6 +1373,7 @@ export function makePortRenderer(
       } else {
         gl.uniform3f(u(grassProg, "uAmbient"), 1, 1, 1);
         gl.uniform3f(u(grassProg, "uGround"), 0.5, 0.5, 0.5);
+        gl.uniform1f(u(grassProg, "uIndirect"), 0);
         gl.uniform3f(u(grassProg, "uSunDir"), 0, 0, 1);
         gl.uniform3f(u(grassProg, "uSunCol"), 0, 0, 0);
         gl.uniform1f(u(grassProg, "uHasFill"), 0);
@@ -1397,7 +1431,7 @@ export function makePortRenderer(
       gl.vertexAttribDivisor(grassLocs.aInstPrm, 0);
     },
     drawBillboards(items: readonly PortBillboard[]): void {
-      if (!enhancedActive || !bbProg || items.length === 0 || triDebugView > 8.5) return;
+      if (!enhancedActive || !bbProg || items.length === 0 || triDebugView === 9) return;
       const n = items.length;
       if (n > bbCap) {
         bbCap = Math.max(n, bbCap * 2, 64);
@@ -1553,7 +1587,12 @@ export function makePortRenderer(
       // Full-res GTAO + SSGI -> aoGiFbo, H bilateral -> aoGiBlurFbo,
       // V bilateral + temporal reprojection resolve -> aoGiHistFbo[writeIdx].
       let activeAoTex: GLTexture = aoGiHistTex[aoHistIdx]!;
-      if ((debugView === 0 && quality >= 1) || debugView === 4 || debugView === 5) {
+      const aoGiRuns = ((debugView === 0 || debugView === 1) && quality >= 1) || debugView === 4 || debugView === 5 || debugView === 13;
+      if (aoGiRuns) {
+        // Entering or leaving the bent-normal view swaps what the history
+        // holds, so neither side blends or bounces the other's data.
+        const bentView = debugView === 13;
+        if (bentView !== aoHistBent) { hasAoHist = false; aoHistBent = bentView; }
         const readIdx = aoHistIdx;
         const writeIdx = 1 - aoHistIdx;
         gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiFbo);
@@ -1576,7 +1615,10 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 4);
         gl.bindTexture(gl.TEXTURE_2D, aoGiHistTex[readIdx]);
         gl.uniform1i(u(aoGiProg, "uPrevGi"), 4);
-        gl.uniform1f(u(aoGiProg, "uBounce"), GI_BOUNCE);
+        // GI-lit: the scene GI gathers from is already lit by last frame's GI,
+        // so light bounces frame to frame and the explicit second bounce is off.
+        const litByGi = giLit() && !!lastRig;
+        gl.uniform1f(u(aoGiProg, "uBounce"), litByGi || !hasAoHist ? 0 : GI_BOUNCE);
         gl.uniform2f(u(aoGiProg, "uDstSize"), size.w, size.h);
         gl.uniform3f(u(aoGiProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
         gl.uniform3f(u(aoGiProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
@@ -1589,6 +1631,20 @@ export function makePortRenderer(
         gl.uniform1f(u(aoGiProg, "uNear"), camU.near);
         gl.uniform1f(u(aoGiProg, "uJitter"), jitter);
         gl.uniform1f(u(aoGiProg, "uGiEnc"), faintEnc());
+        gl.uniform1f(u(aoGiProg, "uIndirect"), litByGi ? 1 : 0);
+        gl.uniform1f(u(aoGiProg, "uBentView"), debugView === 13 ? 1 : 0);
+        gl.uniform1f(u(aoGiProg, "uGiGain"), post?.gi ?? 1);
+        if (lastRig) {
+          gl.uniform3f(u(aoGiProg, "uAmbient"), ...lastRig.ambient);
+          gl.uniform3f(u(aoGiProg, "uGround"), ...lastRig.ground);
+        }
+        gl.uniform1f(u(aoGiProg, "uSkyOn"), frameSky ? 1 : 0);
+        if (frameSky) {
+          gl.uniform3f(u(aoGiProg, "uSkyTop"), ...frameSky.top);
+          gl.uniform3f(u(aoGiProg, "uSkyHor"), ...frameSky.hor);
+          gl.uniform3f(u(aoGiProg, "uSkySunDir"), ...lastSunDir);
+          gl.uniform3f(u(aoGiProg, "uSkySunCol"), ...lastSunCol);
+        }
         drawTriArrays(0, 3);
 
         // Separable joint bilateral blur H: aoGiTex -> aoGiBlurFbo
@@ -1843,6 +1899,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uVolEnc"), faintEnc());
       gl.uniform1f(u(compProg, "uGiGain"), post?.gi ?? 1);
       gl.uniform1f(u(compProg, "uGiEnc"), faintEnc());
+      gl.uniform1f(u(compProg, "uIndirect"), giLit() && !!lastRig ? 1 : 0);
       gl.uniform1i(u(compProg, "uMute"), auditMute & 31);
       gl.uniform1f(u(compProg, "uSkyOn"), frameSky ? 1 : 0);
       if (frameSky) {
@@ -1917,7 +1974,10 @@ export function makePortRenderer(
       prevCamU.near = camU.near; prevCamU.far = camU.far;
 
       // Unbind FBO attachments from texture units so next frame has zero FBO feedback loops.
-      for (let unit = 0; unit < 7; unit++) {
+      // Next frame's scene reads this frame's GI only if the pass wrote it
+      // (Balanced and High; Low and the views that skip it keep the flat rig).
+      giLitReady = aoGiRuns && debugView !== 13;
+      for (let unit = 0; unit <= GI_LIGHT_UNIT; unit++) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }

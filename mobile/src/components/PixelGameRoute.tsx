@@ -4,28 +4,11 @@ import { Stack, useRouter } from "expo-router";
 import { ICON_APPEARANCE, ICON_CLOSE, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { loadArcadeFx, saveArcadeFx } from "@/games/pixel/arcade-fx";
-import { arcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dView, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_GROUPS, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
 const CRISP: [CrispLevel, string][] = [[0, "Off"], [2, "2×"], [4, "4×"]];
-const GBUFFER_PASSES: [Debug3dView, string][] = [
-  ["scene", "Scene (lit)"],
-  ["depth", "Depth"],
-  ["normal", "Normals"],
-  ["acoustics", "Acoustics"],
-];
-const LIGHTING_PASSES: [Debug3dView, string][] = [
-  ["ao", "GTAO"],
-  ["gi", "SSGI"],
-  ["ssr", "SSR"],
-];
-const POST_PASSES: [Debug3dView, string][] = [
-  ["bloom", "Bloom"],
-  ["rays", "God rays"],
-  ["shadow", "Shadows"],
-  ["wakes", "Wakes"],
-];
 
 /**
  * Chrome for a hidden pixel game's full-screen route: Close is a real toolbar
@@ -117,30 +100,15 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
         ) : null}
         {pausable ? (
           <Stack.Toolbar.Menu icon={ICON_LAYERS} accessibilityLabel="G-Buffer and render passes">
-            <Stack.Toolbar.MenuAction isOn={fx.debug3d === "off"} onPress={() => updateFx({ debug3d: "off" })}>
-              Final composite
-            </Stack.Toolbar.MenuAction>
-            <Stack.Toolbar.Menu inline title="G-Buffer">
-              {GBUFFER_PASSES.map(([v, label]) => (
-                <Stack.Toolbar.MenuAction key={v} isOn={fx.debug3d === v} onPress={() => updateFx({ debug3d: v })}>
-                  {label}
-                </Stack.Toolbar.MenuAction>
-              ))}
-            </Stack.Toolbar.Menu>
-            <Stack.Toolbar.Menu inline title="Screen-space lighting">
-              {LIGHTING_PASSES.map(([v, label]) => (
-                <Stack.Toolbar.MenuAction key={v} isOn={fx.debug3d === v} onPress={() => updateFx({ debug3d: v })}>
-                  {label}
-                </Stack.Toolbar.MenuAction>
-              ))}
-            </Stack.Toolbar.Menu>
-            <Stack.Toolbar.Menu inline title="Post & shadows">
-              {POST_PASSES.map(([v, label]) => (
-                <Stack.Toolbar.MenuAction key={v} isOn={fx.debug3d === v} onPress={() => updateFx({ debug3d: v })}>
-                  {label}
-                </Stack.Toolbar.MenuAction>
-              ))}
-            </Stack.Toolbar.Menu>
+            {DEBUG3D_GROUPS.map((g) => (
+              <Stack.Toolbar.Menu key={g.title} inline title={g.title}>
+                {g.views.map(([v, label]) => (
+                  <Stack.Toolbar.MenuAction key={v} isOn={fx.debug3d === v} onPress={() => updateFx({ debug3d: v })}>
+                    {label}
+                  </Stack.Toolbar.MenuAction>
+                ))}
+              </Stack.Toolbar.Menu>
+            ))}
           </Stack.Toolbar.Menu>
         ) : null}
         <Stack.Toolbar.Button icon={ICON_CLOSE} accessibilityLabel="Close game" onPress={() => router.back()}>

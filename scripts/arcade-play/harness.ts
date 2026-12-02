@@ -15,7 +15,7 @@ function makeEl(): ElFn {
 import { NO_HUD, type PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import {
   arcadeFx,
-  DEBUG3D_VIEWS,
+  DEBUG3D_GROUPS,
   QUALITY_TIERS,
   setArcadeFx,
   type Debug3dView,
@@ -95,6 +95,14 @@ export const panel = {
     s.onchange = () => onPick(s.value as T);
     return s;
   },
+  /** A select with its options in titled `<optgroup>`s. */
+  groupedSelect<T extends string>(value: T, groups: readonly { title: string; views: readonly (readonly [T, string])[] }[], onPick: (v: T) => void): HTMLSelectElement {
+    const el = makeEl();
+    const s = el("select", {}, ...groups.map((g) => el("optgroup", { label: g.title }, ...g.views.map(([v, label]) => el("option", { value: v }, label)))));
+    s.value = value;
+    s.onchange = () => onPick(s.value as T);
+    return s;
+  },
 };
 
 /**
@@ -165,27 +173,12 @@ function mountFxToolbar(optsEl: HTMLElement): void {
 
 function buildFxControls(): Node[] {
   const fx = arcadeFx();
-  const PASS_LABEL: Record<Debug3dView, string> = {
-    off: "Final",
-    scene: "Scene",
-    depth: "Depth",
-    normal: "Normal",
-    ao: "GTAO",
-    gi: "SSGI",
-    ssr: "SSR",
-    bloom: "Bloom",
-    rays: "Rays",
-    shadow: "Shadow",
-    acoustics: "Acoustics",
-    wakes: "Wakes",
-  };
-  const pretty = (v: Debug3dView) => PASS_LABEL[v] ?? v;
   const cap = (v: string) => v[0].toUpperCase() + v.slice(1);
   return [
     panel.field("Quality", panel.select<QualityTier>(fx.quality, QUALITY_TIERS, cap, (v) => setArcadeFx({ quality: v }))),
     panel.field("Vignette", panel.select<VignetteLevel>(fx.vignette, ["off", "soft", "strong"], cap, (v) => setArcadeFx({ vignette: v }))),
     panel.field("Crisp", panel.select<string>(String(fx.crisp), ["0", "2", "4"], (v) => (v === "0" ? "Off" : `${v}×`), (v) => setArcadeFx({ crisp: Number(v) as 0 | 2 | 4 }))),
-    panel.field("Pass", panel.select<Debug3dView>(fx.debug3d, DEBUG3D_VIEWS, pretty, (v) => setArcadeFx({ debug3d: v }))),
+    panel.field("Pass", panel.groupedSelect<Debug3dView>(fx.debug3d, DEBUG3D_GROUPS, (v) => setArcadeFx({ debug3d: v }))),
     panel.chips(
       panel.chip("Bloom", fx.bloom, () => setArcadeFx({ bloom: !arcadeFx().bloom })),
       panel.chip("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),
