@@ -46,7 +46,7 @@ const game = findGame(name);
 // ArcadeFxPopover "3D debug pass"): ?g=little-fire&debug3d=depth
 // Desktop defaults (crisp 4×) for clean captures; ?crisp=0|2|4 overrides.
 const crispQ = q.has("crisp") ? Number(q.get("crisp")) : DESKTOP_ARCADE_FX.crisp;
-setArcadeFx({ crisp: crispQ === 0 || crispQ === 2 || crispQ === 4 ? crispQ : DESKTOP_ARCADE_FX.crisp });
+setArcadeFx({ crisp: crispQ === 0 || crispQ === 2 || crispQ === 4 ? crispQ : DESKTOP_ARCADE_FX.crisp, taa: q.has("taa") ? q.get("taa") === "1" : DESKTOP_ARCADE_FX.taa });
 const dbg = q.get("debug3d");
 if (dbg && (DEBUG3D_VIEWS as readonly string[]).includes(dbg)) setArcadeFx({ debug3d: dbg as Debug3dView });
 if (q.get("hud") === "1") setArcadeFx({ perfOverlay: true, perfOpen: true });

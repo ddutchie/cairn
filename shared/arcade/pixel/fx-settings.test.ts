@@ -15,6 +15,10 @@ describe("arcade visual effect settings", () => {
     expect(parseArcadeFx(null, DESKTOP_ARCADE_FX).crisp).toBe(4);
     expect(parseArcadeFx({ crisp: 0 }, DESKTOP_ARCADE_FX).crisp).toBe(0);
     expect(parseArcadeFx({ crisp: false }, DESKTOP_ARCADE_FX).crisp).toBe(0);
+    // Phones smooth edges with Temporal AA; desktop uses Crisp 4× instead. A saved choice wins.
+    expect(parseArcadeFx(null).taa).toBe(true);
+    expect(parseArcadeFx(null, DESKTOP_ARCADE_FX).taa).toBe(false);
+    expect(parseArcadeFx({ taa: false }).taa).toBe(false);
     expect(parseArcadeFx({ crisp: true }).crisp).toBe(2);
     expect(parseArcadeFx({}).crisp).toBe(0);
     expect(parseArcadeFx("not json")).toEqual(DEFAULT_ARCADE_FX);

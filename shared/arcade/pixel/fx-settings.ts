@@ -76,9 +76,12 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, taa: false, sfxVolume: 1, ambienceVolume: 1 };
-/** Desktop (app and harness): supersampled edges by default, so captures come out clean; phones keep them off for speed. */
-export const DESKTOP_ARCADE_FX: ArcadeFx = { ...DEFAULT_ARCADE_FX, crisp: 4 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, taa: true, sfxVolume: 1, ambienceVolume: 1 };
+/**
+ * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
+ * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
+ */
+export const DESKTOP_ARCADE_FX: ArcadeFx = { ...DEFAULT_ARCADE_FX, crisp: 4, taa: false };
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
