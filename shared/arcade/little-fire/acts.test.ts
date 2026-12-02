@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actCard, actForDay, ACTS, bossTitle, FINAL_NIGHT, GIANT_HP_MULT, isBossNight } from "./acts";
+import { actCard, actForDay, ACTS, dawnLine, bossTitle, FINAL_NIGHT, GIANT_HP_MULT, isBossNight } from "./acts";
 import { Autopilot } from "./autopilot";
 import { CharacterRigs, GIANT_RIG_SCALE } from "./character-rigs";
 import { CINDER_TRIAL_NIGHT, hasTitan, SURVIVE_NIGHTS } from "./night-waves";
@@ -86,7 +86,7 @@ describe("Acts", () => {
 
   it("opens Acts II to IV with a card that holds the world until it is dismissed", () => {
     expect(actCard(ACTS[0], { villageDir: "NW" })?.costs).toContain("BRAM TRADES IN THE VILLAGE, UP THE ROAD NW");
-    expect(actCard(ACTS[1])?.lines[0]).toContain("VILLAGE BURNED");
+    expect(actCard(ACTS[1])?.lines[0]).toContain("BURNED THE VILLAGE");
 
     const sim = runAt(3);
     toNextDawn(sim);
@@ -135,5 +135,13 @@ describe("Act I's card", () => {
     bare.startGame("melee");
     expect(bare.storyCard).toBeNull();
   });
-});
 
+  it("tells the story a line at a time at dawn, changing once the guardian falls", () => {
+    expect(dawnLine(1)).toBeNull();
+    expect(dawnLine(3)).toContain("KEEPER");
+    expect(dawnLine(8)).not.toBe(dawnLine(8, true));
+    expect(dawnLine(9, true)).toContain("YOURS");
+    expect(actCard(ACTS[3], { guardianSlain: true })?.lines[0]).toContain("FIRST EMBER");
+    expect(actCard(ACTS[3])?.lines[0]).not.toContain("FIRST EMBER");
+  });
+});

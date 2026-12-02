@@ -104,6 +104,8 @@ export interface ActCard {
 export interface ActCardDetail {
   villageDir?: string;
   guardian?: string;
+  /** The cavern guardian is dead (Act IV's card tells of the ember it kept). */
+  guardianSlain?: boolean;
   skill?: { name: string; line: string };
 }
 
@@ -124,7 +126,7 @@ function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
     case 1:
       return {
         kind: "act", title, accent: act.accent,
-        lines: ["A LITTLE FIRE IN A CLEARING. KEEP IT ALIVE."],
+        lines: ["A LITTLE FIRE IN A CLEARING: THE LAST WARM HEARTH IN THE VALLEY. KEEP IT ALIVE."],
         costs: [
           "CHOP BY DAY · FEED THE FIRE BEFORE DUSK",
           villageDir ? `BRAM TRADES IN THE VILLAGE, UP THE ROAD ${villageDir}` : "BRAM TRADES IN THE VILLAGE",
@@ -134,7 +136,7 @@ function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
     case 2:
       return {
         kind: "act", title, accent: act.accent,
-        lines: ["THE VILLAGE BURNED IN THE NIGHT. BRAM GOT OUT, AND WANDERS THE RIM NOW."],
+        lines: ["RAIDERS BURNED THE VILLAGE IN THE NIGHT, HUNTING FOR WARMTH. BRAM GOT OUT, AND WANDERS THE RIM NOW."],
         costs: [
           "SALVAGE BEAMS FROM THE RUINS · MIND THE EMBERS",
           "RAIDERS COME FROM THE RUINS",
@@ -144,7 +146,7 @@ function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
     case 3:
       return {
         kind: "act", title, accent: act.accent,
-        lines: [`THE GROUND SHAKES. ${guardian ? `THE ${guardian}` : "THE CAVERN GUARDIAN"} HAS WOKEN BELOW.`],
+        lines: [`THE GROUND SHAKES. ${guardian ? `THE ${guardian}` : "THE CAVERN GUARDIAN"} HAS WOKEN BELOW, STILL GUARDING THE FIRST EMBER.`],
         costs: [
           "WOUND IT IN THE CAVERN EACH DAY",
           "ALIVE AT DUSK ON DAY 9, IT CLIMBS OUT",
@@ -154,10 +156,38 @@ function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
     case 4:
       return {
         kind: "act", title, accent: act.accent,
-        lines: ["THE FIRST SNOW FALLS, AND THIS TIME IT STAYS."],
+        lines: [detail.guardianSlain
+          ? "THE FIRST SNOW FALLS, AND THIS TIME IT STAYS. THE FIRST EMBER BURNS IN YOUR FIRE NOW: THE LAST WARMTH IN THE VALLEY."
+          : "THE FIRST SNOW FALLS, AND THIS TIME IT STAYS. YOUR FIRE IS THE LAST WARMTH IN THE VALLEY."],
         costs: ["SNOW EVERY DAY: THE FIRE BURNS FASTER", "THE CINDER TRIAL ON NIGHT 12"],
       };
     default:
       return null;
   }
 }
+
+/**
+ * The run's story, a line each dawn (days 2 to 12; the act cards carry days
+ * 1, 4, 7 and 10, and Valhalla's card day 13). Who keeps the valley's last
+ * fire, and why the dark hunts it: the raiders are fires fed until nothing
+ * was left, the first fire burns below in the cavern, and its old Keeper
+ * guards it still. The line rides on the dawn banner after the day's news.
+ */
+export function dawnLine(day: number, guardianSlain = false): string | null {
+  switch (day) {
+    case 2: return "BRAM SAYS A FIRE ONCE BURNED IN EVERY CAMP. NOW THERE IS YOURS";
+    case 3: return "THE WANDERERS TELL OF A KEEPER WHO TENDED THE FIRST FIRE, DEEP BELOW THE VALLEY";
+    case 5: return "WHAT HUNTS YOU WAS FIRE ONCE: EMBERS FED UNTIL NOTHING WAS LEFT";
+    case 6: return "LYRA SAYS THE TITANS ARE NOT SENT. THEY ARE DRAWN TO WARMTH, LIKE MOTHS";
+    case 8: return guardianSlain
+      ? "THE FIRST EMBER WARMS YOUR PACK. THE CAVERN IS QUIET"
+      : "ORIN READS THE OLD STONES: THE KEEPER WENT DOWN TO THE FIRST FIRE, AND NEVER CAME BACK UP";
+    case 9: return guardianSlain
+      ? "VELA KNOWS THE EMBER'S LIGHT. IT WAS THE KEEPER'S, AND NOW IT IS YOURS"
+      : "THE GUARDIAN DOES NOT DIE. IT REMEMBERS, AND IT IS TIRED";
+    case 11: return "THE PENGUINS COME IN FROM THE COLD. EVERYTHING COMES TO THE FIRE NOW";
+    case 12: return "BRAM WALKS THE RIM WITH HIS LANTERN. HE MEANS TO GO HOME IN THE SPRING";
+    default: return null;
+  }
+}
+

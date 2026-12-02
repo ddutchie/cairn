@@ -6,7 +6,7 @@
 import { CINDER_TRIAL_NIGHT, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
 import type { DayPhase } from "../sim";
 import { isGusty, isRainy, isSnowy, weatherBurn, weatherForDay } from "../weather";
-import { GUARDIAN_NIGHT, hasBossTonight, nightBanner } from "../acts";
+import { dawnLine, GUARDIAN_NIGHT, hasBossTonight, nightBanner } from "../acts";
 import { caveBossFor } from "../cave-boss";
 import { BURN_DAY, BURN_NIGHT, CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
 import { DARK_NIGHTS_RAIDERS, HUNGRY_FIRE_BURN } from "../oaths";
@@ -206,9 +206,12 @@ export class ClockSystem {
       this.ctx.weather = weatherForDay(this.ctx.day);
       this.ctx.relocateRimNomad();
 
+      // The day's line of the run's story follows the dawn news.
+      const story = dawnLine(this.ctx.day, !!this.ctx.guardian?.defeated);
+      const withStory = (text: string) => (story ? `${text} · ${story}` : text);
       if (this.ctx.nightsSurvived === SURVIVE_NIGHTS) {
         this.ctx.events.push("win");
-        this.ctx.banner("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
+        this.ctx.banner(withStory("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)"), "#8dff9a");
         this.ctx.addScore(500);
       } else if (this.ctx.nightsSurvived === CINDER_TRIAL_NIGHT) {
         this.ctx.masteredClasses.add(this.ctx.heroClass);
@@ -217,10 +220,10 @@ export class ClockSystem {
         this.ctx.addScore(1000);
       } else if (this.ctx.nightsSurvived === 1) {
         this.ctx.events.push("sting-dawn");
-        this.ctx.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
+        this.ctx.banner(withStory("LEVEL 2 · ARMOR UNLOCKED IN HERO"), "#ffe49e");
       } else if (this.ctx.heroLevel !== oldLevel) {
         this.ctx.events.push("sting-dawn");
-        this.ctx.banner(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`, "#ffe49e");
+        this.ctx.banner(withStory(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`), "#ffe49e");
       } else {
         this.ctx.events.push("sting-dawn");
         const wNote =
@@ -238,7 +241,7 @@ export class ClockSystem {
                 ? " · AUTUMN WIND"
                 : "";
         const wCol = isSnowy(this.ctx.weather) ? "#d6ecff" : isRainy(this.ctx.weather) ? "#8fb8ff" : "#a8f4e8";
-        this.ctx.banner(`DAWN · DAY ${this.ctx.day}${wNote}`, wCol);
+        this.ctx.banner(withStory(`DAWN · DAY ${this.ctx.day}${wNote}`), wCol);
       }
     }
   }

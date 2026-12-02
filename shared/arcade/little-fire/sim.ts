@@ -2627,6 +2627,7 @@ export class LittleFireSim implements RendererPort {
       guardian: act.number === 3 ? this.caveMode.guardianName() : undefined,
       villageDir: v ? compassDir(v.x - this.fire.x, v.y - this.fire.y) : undefined,
       skill: actSkill(this.heroClass, act.number) ?? undefined,
+      guardianSlain: !!this.caveMode.guardian?.defeated,
     });
     if (!card) return;
     this.bannerTimer = 0;
@@ -2642,7 +2643,7 @@ export class LittleFireSim implements RendererPort {
       this.bannerTimer = 0;
       this.openStoryCard({
         kind: "act", title: "VALHALLA", accent: "#ffe49e",
-        lines: ["THE LONG WINTER BREAKS. THE CINDER TRIAL IS WON, AND THE CLASS MASTERED."],
+        lines: ["THE LONG WINTER BREAKS. THE CINDER TRIAL IS WON, AND THE CLASS MASTERED. YOU ARE THE KEEPER NOW."],
         costs: ["THE FIRE BURNS ON, AND THE DARK KEEPS COMING", "EACH DAWN, SWEAR AN OATH FOR MORE SCORE", "A TITAN EVERY THIRD NIGHT"],
       });
       this.events.push("sting-cave");
