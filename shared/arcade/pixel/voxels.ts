@@ -31,6 +31,8 @@ export interface VoxelFlameOpts {
   calm?: boolean;
   emberBed?: boolean;
   smoke?: boolean;
+  /** A small decorative flame (one of many): a core, two body cubes and a spark. */
+  lite?: boolean;
 }
 
 export interface VoxelPlumeOpts {
@@ -158,7 +160,7 @@ export function drawVoxelFlame(fb: Framebuffer3D, cam: Cam3D, o: VoxelFlameOpts)
 
   // Layer A: Hot cream-yellow base core nestled in the logs + pulsing shoulders
   drawCube(fb, cam, o.x, o.y, o.baseZ + 2.1 * S, 2.35 * S, 2.3 * S, 255, 244, 175, coreGlow);
-  const shoulderN = size >= 0.6 ? 2 : 1;
+  const shoulderN = o.lite ? 0 : size >= 0.6 ? 2 : 1;
   for (let i = 0; i < shoulderN; i++) {
     const ang = i * 2.39996 + seed + Math.sin(t * 0.11 + i) * 0.25;
     const off = 1.85 * S;
@@ -176,7 +178,7 @@ export function drawVoxelFlame(fb: Framebuffer3D, cam: Cam3D, o: VoxelFlameOpts)
   }
 
   // Layer B: Rising staggered flame body cubes tapering upward
-  const bodyN = size >= 0.9 ? 8 : size >= 0.6 ? 6 : 3;
+  const bodyN = o.lite ? 2 : size >= 0.9 ? 8 : size >= 0.6 ? 6 : 3;
   for (let i = 0; i < bodyN; i++) {
     const u = (t * (0.028 + (i % 3) * 0.006) + i * 0.371 + Math.abs(seed)) % 1;
     const ang = i * 2.39996 + seed + u * 0.9;

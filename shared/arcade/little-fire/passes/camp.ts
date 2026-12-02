@@ -8,12 +8,16 @@ import { rgb } from "../../pixel/terrain";
 import { HERO_SPECS } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
 import { chimneyOf, cottageSize, doorOf, type VillageStage } from "../systems/village";
+import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
-  | "cam" | "crumbles" | "cx" | "cy" | "cz" | "fb" | "foregroundFade" | "heightAt" | "liveTorch" | "pitBaseZ"
+  | "afterlife" | "cam" | "crumbles" | "cx" | "cy" | "cz" | "fb" | "foregroundFade" | "heightAt" | "liveTorch" | "pitBaseZ"
   | "pitLit" | "pitPieces" | "pitUnlit" | "propR2" | "propRadius" | "runStartT" | "sim" | "tentMesh" | "torchAt"
   | "torchBorn" | "torchMesh" | "torchPieces">;
+
+/** In the afterlife the tent's ridge burns. */
+const TENT_FLAMES: MeshFlameOpts = { count: 4, size: 0.45, topFrac: 0.6 };
 
 export function drawTent(f: CampFrame): void {
   const { cam } = f;
@@ -26,7 +30,8 @@ export function drawTent(f: CampFrame): void {
     const tentFade = f.foregroundFade(cam, focusX, focusY, focusZ, s.tent.x, s.tent.y, tentZ + 22, 22);
     if (tentFade !== "hide") {
       fb.stipple = tentFade === "stipple";
-      fb.drawMesh(cam, f.tentMesh, s.tent.x, s.tent.y, tentZ, s.tent.yaw, 1, 1);
+      fb.drawMesh(cam, f.tentMesh, s.tent.x, s.tent.y, tentZ, s.tent.yaw, 1, charTint(f.afterlife));
+      if (!fb.stipple) drawMeshFlames(fb, cam, s, f.tentMesh, s.tent.x, s.tent.y, tentZ, s.tent.yaw, 1, f.afterlife, TENT_FLAMES);
 
       // Class Mastery Trophy Pennants beside the tent
       let flagIdx = 0;

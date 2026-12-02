@@ -6,11 +6,11 @@ import { getFlora, speciesFor } from "../../pixel/flora";
 import { propMesh } from "../../pixel/props";
 import type { Mesh3D } from "../../pixel/raster3d";
 import { hash2 } from "../../pixel/terrain";
-import { drawVoxelFlame } from "../../pixel/voxels";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
 import { bakeIndex } from "../ground";
 import { getForestMeshes } from "../models";
 import { CYCLE_FRAMES } from "../sim";
+import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
 import { DECOR_RADIUS, dropHop, treeWind } from "./shared";
 
@@ -18,6 +18,10 @@ export type PropsFrame = Pick<FrameCtx,
   | "bendOut" | "cam" | "cozyBlend" | "cx" | "cy" | "cz" | "dropBorn" | "fb" | "foregroundFade" | "gpuGrassBuf"
   | "gpuGrassCount" | "gpuGrassKey" | "gpuGrassVer" | "ground" | "heightAt" | "liveDrop" | "logMesh" | "propR2"
   | "afterlife" | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "wake">;
+
+/** Afterlife flames: a tree's crown burns; a landmark stone has a few flames on top. */
+const TREE_FLAMES: MeshFlameOpts = { count: 6, size: 0.42, sway: true };
+const STONE_FLAMES: MeshFlameOpts = { count: 3, size: 0.45, topFrac: 0.6 };
 
 export function drawRocks(f: PropsFrame): void {
   const { cam } = f;
@@ -69,6 +73,8 @@ export function drawRocks(f: PropsFrame): void {
     if (rockFade === "hide") { fb.swayX = fb.swayY = fb.swayZ = 0; continue; }
     fb.stipple = rockFade === "stipple";
     fb.drawMesh(cam, mesh, r.x, r.y, r.z, r.yaw, r.scale, tint, emit, spec, shin);
+    const burns = r.kind === "crag" || r.kind === "ruin" || r.kind === "runestone" || r.kind === "cavern-arch";
+    if (burns && rockFade === "none") drawMeshFlames(fb, cam, s, mesh, r.x, r.y, r.z, r.yaw, r.scale, f.afterlife, STONE_FLAMES);
     fb.stipple = false;
     fb.swayX = fb.swayY = fb.swayZ = 0;
   }
@@ -281,68 +287,10 @@ export function drawTrees(f: PropsFrame): void {
       fb.swayH = (mesh.cz + mesh.rad) * tr.scale;
     }
     // In the afterlife the trees are charred dark under their flames.
-    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, 1 - 0.5 * f.afterlife);
-    if (f.afterlife > 0.05 && tFade === "none") drawTreeFlames(f, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, f.afterlife);
+    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, charTint(f.afterlife));
+    if (tFade === "none") drawMeshFlames(fb, cam, s, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, f.afterlife, TREE_FLAMES);
     fb.swayX = fb.swayY = 0;
     fb.stipple = false;
-  }
-}
-
-/** Where flames sit on a tree in the afterlife: a handful of its crown's vertices, spread round the top. */
-const flamePointCache = new WeakMap<Mesh3D, readonly (readonly [number, number, number])[]>();
-function flamePoints(mesh: Mesh3D): readonly (readonly [number, number, number])[] {
-  let pts = flamePointCache.get(mesh);
-  if (!pts) {
-    const verts = new Map<string, [number, number, number]>();
-    for (const t of mesh.tris) {
-      for (const v of [[t.ax, t.ay, t.az], [t.bx, t.by, t.bz], [t.cx, t.cy, t.cz]] as [number, number, number][]) {
-        verts.set(v.map(n => Math.round(n * 2)).join(","), v);
-      }
-    }
-    const all = [...verts.values()];
-    const top = Math.max(...all.map(v => v[2]));
-    // The upper part of the crown, one vertex per eighth of a turn, the highest in each.
-    const best: ([number, number, number] | undefined)[] = [];
-    for (const v of all) {
-      if (v[2] < top * 0.4) continue;
-      const sector = Math.floor(((Math.atan2(v[1], v[0]) + Math.PI) / (Math.PI * 2)) * 8) % 8;
-      if (!best[sector] || v[2] > best[sector]![2]) best[sector] = v;
-    }
-    pts = best.filter((v): v is [number, number, number] => !!v);
-    flamePointCache.set(mesh, pts);
-  }
-  return pts;
-}
-
-/** Valhalla's afterlife: small flames lick the crown of each tree, flickering, swaying with it. */
-function drawTreeFlames(f: PropsFrame, mesh: Mesh3D, x: number, y: number, z: number, yaw: number, scale: number, k: number): void {
-  const { fb, cam } = f;
-  const s = f.sim;
-  const c = Math.cos(yaw), sn = Math.sin(yaw);
-  const swayH = fb.swayH || 1;
-  const pts = flamePoints(mesh);
-  // The same voxel fire as the campfire and torches, small, and burning by day too.
-  const size = 0.4 * k * Math.min(1.3, Math.max(0.8, scale));
-  for (let i = 0; i < pts.length; i++) {
-    const [px, py, pz] = pts[i];
-    const h = (pz * scale) / swayH;
-    const wx = (px * c - py * sn) * scale + x + fb.swayX * h * h;
-    const wy = (px * sn + py * c) * scale + y + fb.swayY * h * h;
-    drawVoxelFlame(fb, cam, {
-      x: wx,
-      y: wy,
-      baseZ: pz * scale + z - 0.6,
-      size,
-      heat: 0.55 + 0.35 * hash2(i, Math.round(x), 7),
-      glowK: 0.75 * k,
-      daylight: s.daylight,
-      windX: fb.swayX * 2.5,
-      windY: fb.swayY * 2.5,
-      t: s.t,
-      calm: s.calm,
-      emberBed: false,
-      smoke: false,
-    });
   }
 }
 

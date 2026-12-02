@@ -5,9 +5,11 @@
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { hash2, mulberry32 } from "../../pixel/terrain";
+import { drawVoxelFlame } from "../../pixel/voxels";
 import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex } from "../ground";
 import { getForestMeshes, getMountainRanges } from "../models";
 import type { BridgeSpec } from "../sim";
+import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
 import { PROP_RADIUS } from "./shared";
 
@@ -18,7 +20,7 @@ const FINE_RX = 120;
 const GROUND_RADIUS = 300;
 
 export type TerrainFrame = Pick<FrameCtx,
-  | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
+  | "afterlife" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
   | "heightAt" | "horizonMeshes" | "horizonPeaks" | "horizonWorld" | "sharedCellLit" | "sim" | "sky"
   | "staticLandKey" | "staticLandPool" | "staticLandRecs" | "staticLandVer" | "staticWaterCells" | "wet">;
 
@@ -578,8 +580,13 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
 /** Draw the arched wooden plank bridges. */
 export function drawBridge(f: TerrainFrame, cam: Cam3D, b: BridgeSpec): void {
   const fb = f.fb;
-  fb.drawMesh(cam, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, 1);
+  fb.drawMesh(cam, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, charTint(f.afterlife));
+  drawMeshFlames(fb, cam, f.sim, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, f.afterlife, BRIDGE_FLAMES);
 }
+
+/** In the afterlife the bridges' rails burn, and the fence posts and cave arches carry a flame. */
+const BRIDGE_FLAMES: MeshFlameOpts = { count: 6, size: 0.45, topFrac: 0.55 };
+const ARCH_FLAMES: MeshFlameOpts = { count: 3, size: 0.5, topFrac: 0.6 };
 
 export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, fz: number): void {
   const s = f.sim;
@@ -602,7 +609,8 @@ export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, 
     const fade = f.foregroundFade(cam, fx, fy, fz, mx, my, mz + 9, rad * 0.7);
     if (fade === "hide") continue;
     fb.stipple = fade === "stipple";
-    const r = 132, g = 92, b = 52;
+    const ch = charTint(f.afterlife);
+    const r = Math.round(132 * ch), g = Math.round(92 * ch), b = Math.round(52 * ch);
     // Posts
     fb.drawBox(cam, fence.ax - 1.3, fence.ay - 1.3, za, fence.ax + 1.3, fence.ay + 1.3, za + 8.5, r, g, b, true);
     fb.drawBox(cam, fence.bx - 1.3, fence.by - 1.3, zb, fence.bx + 1.3, fence.by + 1.3, zb + 8.5, r, g, b, true);
@@ -615,6 +623,10 @@ export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, 
         const rz = za + (zb - za) * u + h;
         fb.drawBox(cam, rx - 1.6, ry - 2.6, rz - 0.8, rx + 1.6, ry + 2.6, rz + 0.8, r, g, b, true);
       }
+    }
+    // A flame on every other post.
+    if (f.afterlife > 0.05 && fade === "none" && (Math.round(fence.ax * 7 + fence.ay * 3) & 1) === 0) {
+      drawVoxelFlame(fb, cam, { x: fence.ax, y: fence.ay, baseZ: za + 8, size: 0.36 * f.afterlife, heat: 0.7, glowK: 0.75 * f.afterlife, daylight: s.daylight, windX: -0.6, t: s.t, calm: s.calm, emberBed: false, smoke: false, lite: true });
     }
     fb.stipple = false;
   }
@@ -682,6 +694,7 @@ export function drawCaveEntrances(f: TerrainFrame): void {
     const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
     const { x, y, z } = entrance;
     fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);
+    drawMeshFlames(fb, cam, s, arch, x, y, z, 0, 1.4, f.afterlife, ARCH_FLAMES);
     if (!open) fb.drawBox(cam, x - 9, y + 2, z, x + 9, y + 10, z + 20, 66, 63, 68);
     else {
       const lights = fb.lights;
