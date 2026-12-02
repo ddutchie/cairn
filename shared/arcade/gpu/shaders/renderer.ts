@@ -353,6 +353,8 @@ export function makePortRenderer(
   /** 64×64 blue noise (RG used) for the marches' per-pixel offsets; bound on unit 7 for the whole frame. */
   let blueNoiseTex: GLTexture | null = null;
   const BLUE_NOISE_UNIT = 7;
+  /** Share of last frame's GI that bounces again (0 = one bounce). Loop gain stays well under 1. */
+  const GI_BOUNCE = 0.6;
   const bindBlueNoise = (): void => {
     gl.activeTexture(gl.TEXTURE0 + BLUE_NOISE_UNIT);
     if (blueNoiseTex) {
@@ -1570,6 +1572,11 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 3);
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
         gl.uniform1i(u(aoGiProg, "uDepthMap"), 3);
+        // Second bounce: last frame's resolved GI (unit 4; the pass writes aoGiFbo, not the history).
+        gl.activeTexture(gl.TEXTURE0 + 4);
+        gl.bindTexture(gl.TEXTURE_2D, aoGiHistTex[readIdx]);
+        gl.uniform1i(u(aoGiProg, "uPrevGi"), 4);
+        gl.uniform1f(u(aoGiProg, "uBounce"), GI_BOUNCE);
         gl.uniform2f(u(aoGiProg, "uDstSize"), size.w, size.h);
         gl.uniform3f(u(aoGiProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
         gl.uniform3f(u(aoGiProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);

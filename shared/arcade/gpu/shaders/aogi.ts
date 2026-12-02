@@ -4,7 +4,8 @@
  */
 
 // Half-res GTAO + Horizon-Visibility SSGI pass (RGB = indirect bounce, A = AO factor).
-// Runs at 1/4 pixel count with 3 golden-ratio temporally rotated slices × 3 taps per side,
+// Runs at 1/4 pixel count with 3 golden-ratio temporally rotated slices × 4 banded taps per side (to 72 units),
+// a second bounce fed back from last frame's resolved GI,
 // temporally accumulated via world-space camera reprojection + neighborhood clamping,
 // then joint-bilateral upsampled in COMP_FS using full-res depth + G-Buffer normals.
 import { BLUE_NOISE_GLSL } from "./noise";
@@ -27,9 +28,29 @@ uniform float uFar;
 uniform float uNear;
 uniform float uJitter;
 uniform float uGiEnc;
+// Last frame's resolved GI (encoded ×uGiEnc) and how much of it to bounce again.
+uniform sampler2D uPrevGi;
+uniform float uBounce;
 out vec4 oAoGi;
 
 const float PI = 3.14159265;
+// Tap distance bands (world units) for the GI/AO horizon march.
+const float GI_BANDS[5] = float[5](0.5, 4.0, 14.0, 34.0, 72.0);
+
+// Light leaving a tapped surface: its direct light (plus bloom for bright
+// emitters), and a share of the bounce light it received last frame, tinted by
+// its colour, so light keeps bouncing a little further each frame.
+vec3 bounceRadiance(vec2 suv) {
+  vec3 direct = textureLod(uScene, suv, 0.75).rgb;
+  vec3 rad = direct + texture(uBloom, suv).rgb * 1.4;
+  if (uBounce > 0.0) {
+    float m = max(direct.r, max(direct.g, direct.b));
+    // Surface colour from the lit scene's hue; unlit surfaces fall back to grey.
+    vec3 albedo = mix(vec3(0.5), direct / max(m, 1e-3) * 0.6, clamp(m * 8.0, 0.0, 1.0));
+    rad += texture(uPrevGi, suv).rgb * (uBounce / uGiEnc) * albedo;
+  }
+  return rad;
+}
 
 ${BLUE_NOISE_GLSL}
 float viewZ(vec2 uuv) {
@@ -70,7 +91,10 @@ void main() {
   float ang0 = fract(bn.r + uJitter) * PI;
   float jr = fract(bn.g + uJitter * 1.6180339);
   float R_ao = 16.0;
-  float R_gi = 32.0;
+  // Bounce gathers out to 72 units. Each of the four taps per side covers its
+  // own distance band (jittered within it), so near taps still feed the AO and
+  // the far ones carry the fire's light across the clearing.
+  float R_gi = 72.0;
   float visSum = 0.0;
   float wSum = 0.0;
   vec3 giAcc = vec3(0.0);
@@ -103,10 +127,9 @@ void main() {
     float cMaxGiB = cBaseB;
     vec3 giSlice = vec3(0.0);
 
-    for (int i = 0; i < 3; i++) {
-      float f = (float(i) + 0.15 + jr * 0.85) / 3.0;
-      float ws = R_gi * f * f;
-      float stepPx = clamp(ws * uFocal / max(z0, 1.0), float(i) + 1.0, 36.0);
+    for (int i = 0; i < 4; i++) {
+      float ws = mix(GI_BANDS[i], GI_BANDS[i + 1], 0.15 + jr * 0.85);
+      float stepPx = clamp(ws * uFocal / max(z0, 1.0), float(i) + 1.0, 96.0);
 
       // Forward (+d2) tap
       vec2 sPx = floor(clamp(cPx + d2 * stepPx, vec2(0.0), fullSz - 1.0)) + 0.5;
@@ -131,7 +154,7 @@ void main() {
               float uGi = dist / R_gi;
               float fallGi = (1.0 - uGi * uGi) * (1.0 - uGi * uGi);
               float dVis = clamp(rawCos - cMaxGiF, 0.0, 1.0);
-              vec3 rad = textureLod(uScene, suv, 0.75).rgb + texture(uBloom, suv).rgb * 1.4;
+              vec3 rad = bounceRadiance(suv);
               giSlice += rad * (nDotL * (0.20 + 0.80 * emitFace) * fallGi * dVis);
             }
             cMaxGiF = rawCos;
@@ -162,7 +185,7 @@ void main() {
               float uGi = dist / R_gi;
               float fallGi = (1.0 - uGi * uGi) * (1.0 - uGi * uGi);
               float dVis = clamp(rawCos - cMaxGiB, 0.0, 1.0);
-              vec3 rad = textureLod(uScene, suv, 0.75).rgb + texture(uBloom, suv).rgb * 1.4;
+              vec3 rad = bounceRadiance(suv);
               giSlice += rad * (nDotL * (0.20 + 0.80 * emitFace) * fallGi * dVis);
             }
             cMaxGiB = rawCos;
