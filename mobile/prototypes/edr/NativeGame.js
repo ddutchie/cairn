@@ -641,6 +641,7 @@ globalThis.nativeGame = {
       post: post ? [post.bloom, post.vignette, post.grain, post.seed] : null,
       grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat,
       sky: packSky(fb), fog: packFogExtra(fb),
+      bloomWide: fb.bloomWide ?? 0,
       focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1 };
   }
 };

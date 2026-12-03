@@ -121,6 +121,9 @@ final class NativeGameView: UIView {
     private let skipBlobShadows = !ProcessInfo.processInfo.arguments.contains("--blob-shadows")
     private var bloomA: MTLTexture?
     private var bloomB: MTLTexture?
+    /// Wide bloom (fb.bloomWide): the half-res bloom blurred again at quarter res, for a soft halo.
+    private var wideA: MTLTexture?
+    private var wideB: MTLTexture?
     private let depthState: MTLDepthStencilState
     private var depth: MTLTexture?
     private var color: MTLTexture?
@@ -489,6 +492,8 @@ final class NativeGameView: UIView {
             if bloomEnabled {
                 bloomA = target(.rgba16Float, targetUse, rw / 2, rh / 2)
                 bloomB = target(.rgba16Float, targetUse, rw / 2, rh / 2)
+                wideA = target(.rgba16Float, targetUse, max(rw / 4, 1), max(rh / 4, 1))
+                wideB = target(.rgba16Float, targetUse, max(rw / 4, 1), max(rh / 4, 1))
             }
         }
     }
@@ -576,6 +581,8 @@ final class NativeGameView: UIView {
         frameUniforms[293] = Float(frame.objectForKeyedSubscript("gradeSat")?.toDouble() ?? 1)
         frameUniforms[294] = gradeEntries
         let post = frame.objectForKeyedSubscript("post")?.toArray() as? [Double]
+        let bloomWide = ProcessInfo.processInfo.arguments.contains("--no-bloom-wide") ? 0
+            : Float(frame.objectForKeyedSubscript("bloomWide")?.toDouble() ?? 0)
         for i in 0..<4 { frameUniforms[296 + i] = Float(post?.count == 4 ? post![i] : 0) }
         // u[75...77] = sky: top (0..255) + horizon row, horizon + dither, clouds + on.
         let sky = frame.objectForKeyedSubscript("sky")?.toArray() as? [Double]
@@ -759,7 +766,7 @@ final class NativeGameView: UIView {
         if giOn { encodeGI(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
         if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
         if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer, temporal: fogTemporalOn) }
-        if !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color, strength: frameUniforms[296]) }
+        if !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color, strength: frameUniforms[296], wide: bloomWide) }
 
         func drawHUD(_ encoder: MTLRenderCommandEncoder) {
             guard let overlay, overlayCount > 0 else { return }
@@ -1074,10 +1081,12 @@ final class NativeGameView: UIView {
         puddleTexture = texture
     }
 
-    private func encodeBloom(_ command: MTLCommandBuffer, scene: MTLTexture, strength: Float) {
+    private func encodeBloom(_ command: MTLCommandBuffer, scene: MTLTexture, strength: Float, wide: Float) {
         guard let bloomA, let bloomB, strength > 0 else { return }
         // The game's bloom setting (Little Fire: 0.38 by day to 0.72 at night).
         var bloomGain = 0.45 * strength / 0.72
+        // x = main gain, y = wide gain (comp.ts: bloom × 1.15 + wide × fb.bloomWide).
+        var gains = SIMD2<Float>(bloomGain, 0)
         func pass(_ pipeline: MTLRenderPipelineState, source: MTLTexture, target: MTLTexture,
                   load: MTLLoadAction = .dontCare, step: SIMD2<Float> = .zero) {
             let descriptor = MTLRenderPassDescriptor()
@@ -1090,12 +1099,19 @@ final class NativeGameView: UIView {
             var direction = step
             encoder.setFragmentBytes(&direction, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
             encoder.setFragmentBytes(&bloomGain, length: MemoryLayout<Float>.size, index: 1)
+            encoder.setFragmentBytes(&gains, length: 8, index: 2)
+            encoder.setFragmentTexture(wideB ?? source, index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
         pass(bloomExtractPipeline, source: scene, target: bloomA)
         pass(bloomBlurPipeline, source: bloomA, target: bloomB, step: SIMD2<Float>(1 / Float(bloomA.width), 0))
         pass(bloomBlurPipeline, source: bloomB, target: bloomA, step: SIMD2<Float>(0, 1 / Float(bloomA.height)))
+        if wide > 0.005, let wideA, let wideB {
+            pass(bloomBlurPipeline, source: bloomA, target: wideA, step: SIMD2<Float>(1.375 / Float(wideA.width), 0))
+            pass(bloomBlurPipeline, source: wideA, target: wideB, step: SIMD2<Float>(0, 1.375 / Float(wideA.height)))
+            gains.y = bloomGain * wide / 1.15
+        }
         // Blend into the scene before drawing the HUD at SDR white.
         pass(bloomAddPipeline, source: bloomA, target: scene, load: .load)
     }
@@ -2288,9 +2304,11 @@ final class NativeGameView: UIView {
         return half4(c, 1);
     }
     fragment half4 nativeBloomAdd(PresentOut in [[stage_in]], texture2d<half> source [[texture(0)]],
-                                  constant float& gain [[buffer(1)]]) {
+                                  texture2d<half> wide [[texture(1)]], constant float2& gains [[buffer(2)]]) {
         constexpr sampler linearSample(filter::linear, address::clamp_to_edge);
-        return half4(source.sample(linearSample, in.uv).rgb * half(gain), 1);
+        half3 rgb = source.sample(linearSample, in.uv).rgb * half(gains.x);
+        if (gains.y > 0.0) rgb += wide.sample(linearSample, in.uv).rgb * half(gains.y);
+        return half4(rgb, 1);
     }
     fragment half4 nativePresentFragment(PresentOut in [[stage_in]], texture2d<half> scene [[texture(0)]],
                                           constant float& limit [[buffer(0)]]) {
