@@ -54,7 +54,10 @@ final class NativeRayScene {
     /// Frames since the last report that rebuilt the bent structure instead of refitting it.
     var bentRebuilds = 0
     /// `--no-rt-bend`: trace swaying instances unbent (kind 2), as before.
-    private let bendSwaying = !ProcessInfo.processInfo.arguments.contains("--no-rt-bend")
+    private let allowBend = !ProcessInfo.processInfo.arguments.contains("--no-rt-bend")
+    /// Set per frame by the quality tier.
+    var bendSwaying = true
+    private var bendOn: Bool { allowBend && bendSwaying }
 
     init(device: MTLDevice, library: MTLLibrary) throws {
         guard let function = library.makeFunction(name: "nativeExtractPositions"),
@@ -118,7 +121,7 @@ final class NativeRayScene {
 
         // Swaying instances: the raster bends them in its vertex shader, so trace them bent too.
         var bentJobs: [(source: Source, instance: Int)] = []
-        if bendSwaying, let instances, batches.count.isMultiple(of: 3) {
+        if bendOn, let instances, batches.count.isMultiple(of: 3) {
             let floats = instances.contents().assumingMemoryBound(to: Float.self)
             for i in stride(from: 0, to: batches.count, by: 3) {
                 let first = batches[i + 1], count = batches[i + 2]

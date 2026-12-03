@@ -73,11 +73,31 @@ final class NativeGameView: UIView {
     private var billboards: MTLBuffer?
     // Hardware ray tracing for reflections and foam; `--no-rt` is the control (sky-tinted fallback).
     private let rayScene: NativeRayScene?
-    private let rtGI = !ProcessInfo.processInfo.arguments.contains("--no-rt-gi")
+    /// `--quality low|balanced|high` (default high), the WebGL arcade's tier names. Low keeps the
+    /// raster passes (shadow maps, screen-space AO, fog); balanced adds ray-traced reflections,
+    /// foam and denoised GI, depth of field and wide bloom; high adds traced shadows with bent trees.
+    /// `--no-…` flags still turn single features off. `--adaptive-quality` steps down a tier while
+    /// the phone is at thermal state serious or worse, and back up after 20 s cooler.
+    enum Quality: Int, Comparable {
+        case low, balanced, high
+        static func < (a: Quality, b: Quality) -> Bool { a.rawValue < b.rawValue }
+        var name: String { ["low", "balanced", "high"][rawValue] }
+    }
+    private static let startQuality: Quality = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "--quality"), i + 1 < args.count else { return .high }
+        return ["low": .low, "balanced": .balanced][args[i + 1]] ?? .high
+    }()
+    private var quality = startQuality
+    private let adaptiveQuality = ProcessInfo.processInfo.arguments.contains("--adaptive-quality")
+    private var coolSince: CFTimeInterval = 0
+    private let allowRTGI = !ProcessInfo.processInfo.arguments.contains("--no-rt-gi")
+    private var rtGI: Bool { allowRTGI && quality >= .balanced }
     /// `--gpu-timers`: per-pass GPU time in each report.
     private var gpuTimers: NativeGPUTimers?
     /// Ray-traced surface shadows (sun and every point light); the maps stay for fog and the fallback.
-    private let rtShadows = !ProcessInfo.processInfo.arguments.contains("--no-rt-shadows")
+    private let allowRTShadows = !ProcessInfo.processInfo.arguments.contains("--no-rt-shadows")
+    private var rtShadows: Bool { allowRTShadows && quality >= .high }
     // Denoised GI: raw trace, accumulated history and frame count (ping-pong), blur scratch, result.
     private var giRaw: MTLTexture?
     private var giHistory: [MTLTexture] = []
@@ -201,7 +221,8 @@ final class NativeGameView: UIView {
     private var dofCoc: MTLTexture?
     private let dofPipeline: MTLRenderPipelineState
     private let dofCocPipeline: MTLRenderPipelineState
-    private let dofEnabled = !ProcessInfo.processInfo.arguments.contains("--no-dof")
+    private let allowDOF = !ProcessInfo.processInfo.arguments.contains("--no-dof")
+    private var dofEnabled: Bool { allowDOF && quality >= .balanced }
     /// `--focus DIST` forces a close-up focus at that view depth (to test DOF outside the shots).
     private static let forcedFocus = argInt("--focus")
     private var historyValid = false
@@ -279,7 +300,7 @@ final class NativeGameView: UIView {
         if ProcessInfo.processInfo.arguments.contains("--wet-ground") {
             game.invokeMethod("setWetGround", withArguments: [])
         }
-        let rt = !ProcessInfo.processInfo.arguments.contains("--no-rt") &&
+        let rt = !ProcessInfo.processInfo.arguments.contains("--no-rt") && Self.startQuality >= .balanced &&
             device.supportsRaytracing && device.supportsRaytracingFromRender
         let lib = try device.makeLibrary(source: (rt ? "#define NATIVE_RT 1\n" : "#define NATIVE_RT 0\n") + Self.shaders, options: nil)
         rayScene = rt ? try NativeRayScene(device: device, library: lib) : nil
@@ -587,7 +608,7 @@ final class NativeGameView: UIView {
         frameUniforms[293] = Float(frame.objectForKeyedSubscript("gradeSat")?.toDouble() ?? 1)
         frameUniforms[294] = gradeEntries
         let post = frame.objectForKeyedSubscript("post")?.toArray() as? [Double]
-        let bloomWide = ProcessInfo.processInfo.arguments.contains("--no-bloom-wide") ? 0
+        let bloomWide = ProcessInfo.processInfo.arguments.contains("--no-bloom-wide") || quality < .balanced ? 0
             : Float(frame.objectForKeyedSubscript("bloomWide")?.toDouble() ?? 0)
         for i in 0..<4 { frameUniforms[296 + i] = Float(post?.count == 4 ? post![i] : 0) }
         // u[75...77] = sky: top (0..255) + horizon row, horizon + dither, clouds + on.
@@ -670,14 +691,16 @@ final class NativeGameView: UIView {
             encodeShadowMap(command, point: true, uniforms: uniformBuffer, dynamicCount: dynamicCount,
                             casterCount: casterCount, batches: batches, instanceCount: instanceCount)
         }
-        if let rayScene {
+        stepQuality()
+        if let rayScene, quality >= .balanced {
+            rayScene.bendSwaying = quality >= .high
             rayScene.update(command, slot: frameSlot,
                             terrain: terrainChunks.values.map { .init(buffer: $0.buffer, triangles: $0.vertices / 3, stride: 16) },
                             meshes: meshes.mapValues { .init(buffer: $0.buffer, triangles: $0.vertices / 3, stride: 20) },
                             dynamic: world.map { .init(buffer: $0, triangles: dynamicCount / 3, stride: 16) },
                             instances: instances, batches: batches, instanceCount: instanceCount)
         }
-        let traced = rayScene?.top != nil
+        let traced = quality >= .balanced && rayScene?.top != nil
         frameUniforms[312] = traced ? 1 : 0
         frameUniforms[313] = waterFoam
         frameUniforms[314] = traced && rtGI ? Float(frame.objectForKeyedSubscript("gi")?.toDouble() ?? 1) : 0
@@ -1006,7 +1029,7 @@ final class NativeGameView: UIView {
         let hz = Int((1 / refresh).rounded())
         let info = ProcessInfo.processInfo
         let screenMax = window?.windowScene?.screen.maximumFramesPerSecond ?? 0
-        let limits = "screen max \(screenMax) · low power \(info.isLowPowerModeEnabled ? "on" : "off") · thermal \(info.thermalState.rawValue)"
+        let limits = "screen max \(screenMax) · low power \(info.isLowPowerModeEnabled ? "on" : "off") · thermal \(info.thermalState.rawValue) · quality \(quality.name)"
         let mode = (Self.objectMotion > 0 ? "" : "camera motion only · ") + (!Self.taaOn ? "TAA off" : Self.taau ? "TAAU \(Self.renderScale)× → \(Self.crisp)× · sharpen \(Self.sharpen)" : "TAA \(Self.crisp)×")
         return mode + " · " + String(format: "Pacing · %d Hz panel (cap %d) · %d presented · %d refreshes missed · ",
                       hz, Int(maxRate), p.presentGaps.count, p.missedPresents) + limits
@@ -1250,6 +1273,23 @@ final class NativeGameView: UIView {
         resolve.setFragmentBuffer(uniforms, offset: 0, index: 1)
         resolve.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         resolve.endEncoding()
+    }
+
+    /// `--adaptive-quality`: one tier down at thermal state serious or worse, back up after 20 s cooler.
+    private func stepQuality() {
+        guard adaptiveQuality else { return }
+        let now = CACurrentMediaTime()
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious, .critical:
+            coolSince = now
+            if quality > .low { quality = Quality(rawValue: quality.rawValue - 1)!; print("Quality: \(quality.name) (hot)") }
+        default:
+            if quality < Self.startQuality, now - coolSince > 20 {
+                quality = Quality(rawValue: quality.rawValue + 1)!
+                coolSince = now
+                print("Quality: \(quality.name) (cooler)")
+            }
+        }
     }
 
     private func countFrame(gpuMS: Double) {

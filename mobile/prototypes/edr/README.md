@@ -820,6 +820,23 @@ radially, lean along a mover's velocity and flatten underfoot (up to 5 units
 within 11 of the centre). The wakes are now sent whenever there are any,
 not only when the mist is thick enough to march.
 
+### Quality tiers
+
+`--quality low|balanced|high` (default high) uses the WebGL arcade's tier
+names. Each feature has a minimum tier, and the `--no-…` flags still switch
+single features off.
+
+| Tier | Adds | GPU p95, Night 8, TAA 1×, thermal 2 |
+|---|---|---|
+| low | raster passes: shadow maps, screen-space AO, fog, bloom | 3.28 ms |
+| balanced | ray-traced reflections, foam and denoised GI; depth of field; wide bloom | 5.55 ms |
+| high | traced shadows for every light, with bent trees | 6.47 ms |
+
+Resources are allocated for the starting tier. `--adaptive-quality` steps
+down one tier while the phone reports thermal state serious or worse, and
+back up after 20 s cooler, never above the starting tier. The report line
+shows the current tier.
+
 ### Per-pass GPU timers
 
 `--gpu-timers` adds a stage-boundary timestamp at the start and end of each
