@@ -7,7 +7,7 @@
 
 import { arcadeFx, DEBUG3D_GROUPS, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { HitchRecorder, type FrameWork } from "@cairn/shared/arcade/pixel/hitch";
-import type { BenchResult } from "./gpu-bench";
+import type { BenchRun } from "./gpu-bench";
 import { benchText } from "./gpu-bench";
 import { drawBenchRow, drawHitchButton, drawHitchLabel, drawPassRow, drawPerfTab, HITCH_BTN_W, HITCH_H, HITCH_LABEL_W, hudContentH, HUD_W, PASS_H, ProfilerHud, TAB_H, TAB_W, type ProfilerHudStats } from "@cairn/shared/arcade/pixel/profiler-hud";
 
@@ -64,7 +64,7 @@ export interface PerfOverlayOptions {
    * Run the GPU benchmark (`runGpuBench`) with the game held still. Hosts that
    * pass this get a Benchmark row; the results open in a sheet that copies.
    */
-  bench?: (progress: (done: number, total: number) => void) => Promise<BenchResult[]>;
+  bench?: (progress: (done: number, total: number) => void) => Promise<BenchRun>;
 }
 
 export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<ArcadeFx>) => void, options: PerfOverlayOptions): PerfOverlay {

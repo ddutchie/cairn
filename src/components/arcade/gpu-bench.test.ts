@@ -21,11 +21,12 @@ describe("benchText", () => {
       ms: 4 * (c.crisp / 2 + 1) - (c.label === "AO" ? 1 : 0) - (c.label === "scene only" ? 2 : 0),
       submitMs: 0.5,
     }));
-    const text = benchText(results, ["header"]);
+    const text = benchText({ rows: results, presented: [{ crisp: 4, fps: 59.6, slow: 2, frames: 90 }], timerStepMs: 1 }, ["header"]);
     expect(text.split("\n")[0]).toBe("header");
     expect(text).toMatch(/^2x\s+8\.00\s+125\s+0\.50\s+6\.00$/m);
     expect(text).toMatch(/^AO\s+1\.00\s+1\.00\s+1\.00$/m);
     expect(text).toMatch(/^post\s+2\.00\s+2\.00\s+2\.00$/m);
+    expect(text).toMatch(/^4x\s+59\.6 fps\s+2 slow of 90$/m);
     expect(text).toContain("Drift (first setting timed again at the end): 4.00 -> 4.00");
   });
 });

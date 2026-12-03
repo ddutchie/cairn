@@ -9,6 +9,10 @@
  * 60/120 Hz cap. "Submit" is the CPU time inside the draws. When it is close
  * to the frame time, the CPU is the limit, not the GPU.
  *
+ * Before timing it draws flat out for a moment, so the GPU leaves its idle
+ * clocks. Last, it draws one frame per display refresh at each Crisp level,
+ * the way the game runs, and counts the frames that missed a refresh.
+ *
  * A pass's cost is the full frame minus the frame with only that pass off
  * (the pass audit's mute bits). The run ends by timing the first setting again,
  * so heat throttling shows as drift between the two.
@@ -69,51 +73,119 @@ export function benchPlan(): BenchConfig[] {
   return plan;
 }
 
-const WARMUP = 6;
-const BATCHES = 3;
-const BATCH_FRAMES = 8;
+const WARMUP = 12;
+const BATCHES = 5;
+/** Long batches: WebKit rounds performance.now() to 1 ms, so 24 frames give about 0.04 ms steps. */
+const BATCH_FRAMES = 24;
+/** Drawing flat out before timing, so the GPU is at working clocks, not idle ones. */
+const RAMP_MS = 800;
+/** Frames timed one per display refresh, for the presented frame rate. */
+const PRESENT_FRAMES = 90;
 
-const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+export interface PresentedResult {
+  crisp: CrispLevel;
+  /** Frames per second over the run, one draw per display refresh. */
+  fps: number;
+  /** Frames that took more than 1.5 display refreshes. */
+  slow: number;
+  frames: number;
+}
 
-/** Time every setting in `benchPlan`. Puts the effects and the pass audit back afterwards. */
-export async function runGpuBench(host: BenchHost): Promise<BenchResult[]> {
+export interface BenchRun {
+  rows: BenchResult[];
+  presented: PresentedResult[];
+  /** The smallest step performance.now() takes here, ms. */
+  timerStepMs: number;
+}
+
+const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
+
+function timerStep(): number {
+  let step = Infinity;
+  let prev = performance.now();
+  for (let i = 0; i < 20000 && step > 0.001; i++) {
+    const t = performance.now();
+    if (t > prev) step = Math.min(step, t - prev);
+    prev = t;
+  }
+  return Number.isFinite(step) ? step : 0;
+}
+
+const median = (xs: number[]): number => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[s.length >> 1];
+};
+
+function apply(c: BenchConfig): void {
+  setArcadeFx({ crisp: c.crisp, taa: c.taa, quality: c.quality });
+  // Mute bits only apply with the audit on, so every setting runs with it on.
+  setGpuAudit(true, c.mute);
+}
+
+/**
+ * Time every setting in `benchPlan`, then the presented frame rate at each
+ * Crisp level. Puts the effects and the pass audit back afterwards.
+ */
+export async function runGpuBench(host: BenchHost): Promise<BenchRun> {
   const plan = benchPlan();
+  const steps = plan.length + BENCH_CRISP.length;
   const saved = arcadeFx();
   const audit = gpuAuditState();
-  const results: BenchResult[] = [];
+  const rows: BenchResult[] = [];
+  const presented: PresentedResult[] = [];
+  const timerStepMs = timerStep();
   try {
+    apply(plan[0]);
+    host.draw();
+    if (!gpuSync()) throw new Error("no 3D context: the benchmark needs the GPU renderer");
+    for (const until = performance.now() + RAMP_MS; performance.now() < until; await nextFrame()) {
+      for (let f = 0; f < 4; f++) host.draw();
+      gpuSync();
+    }
     for (let i = 0; i < plan.length; i++) {
       const c = plan[i];
-      host.progress?.(i, plan.length);
-      setArcadeFx({ crisp: c.crisp, taa: c.taa, quality: c.quality });
-      // Mute bits only apply with the audit on, so every setting runs with it on.
-      setGpuAudit(true, c.mute);
+      host.progress?.(i, steps);
+      apply(c);
       // Settle new target sizes and temporal history before timing.
       for (let f = 0; f < WARMUP; f++) host.draw();
-      if (!gpuSync()) throw new Error("no 3D context: the benchmark needs the GPU renderer");
+      gpuSync();
       await nextFrame();
-      let best = Infinity, bestSubmit = 0;
+      const frame: number[] = [], submit: number[] = [];
       for (let b = 0; b < BATCHES; b++) {
-        let submit = 0;
         const t0 = performance.now();
-        for (let f = 0; f < BATCH_FRAMES; f++) {
-          const s = performance.now();
-          host.draw();
-          submit += performance.now() - s;
-        }
+        for (let f = 0; f < BATCH_FRAMES; f++) host.draw();
+        const t1 = performance.now();
         gpuSync();
-        const ms = (performance.now() - t0) / BATCH_FRAMES;
-        if (ms < best) {
-          best = ms;
-          bestSubmit = submit / BATCH_FRAMES;
-        }
+        frame.push((performance.now() - t0) / BATCH_FRAMES);
+        submit.push((t1 - t0) / BATCH_FRAMES);
         // Let the page breathe between batches, so the system never sees a stuck page.
         await nextFrame();
       }
-      results.push({ ...c, ms: best, submitMs: bestSubmit });
+      rows.push({ ...c, ms: median(frame), submitMs: median(submit) });
     }
-    host.progress?.(plan.length, plan.length);
-    return results;
+    // Presented: one draw per refresh, the way the game runs, display and compositing included.
+    for (let i = 0; i < BENCH_CRISP.length; i++) {
+      const crisp = BENCH_CRISP[i];
+      host.progress?.(plan.length + i, steps);
+      apply({ crisp, taa: true, mute: 0, quality: "high", label: "full" });
+      for (let f = 0; f < 10; f++) {
+        await nextFrame();
+        host.draw();
+      }
+      const gaps: number[] = [];
+      let prev = await nextFrame();
+      for (let f = 0; f < PRESENT_FRAMES; f++) {
+        host.draw();
+        const now = await nextFrame();
+        gaps.push(now - prev);
+        prev = now;
+      }
+      const refresh = Math.min(...gaps.filter((g) => g > 2));
+      const total = gaps.reduce((a, b) => a + b, 0);
+      presented.push({ crisp, fps: (gaps.length * 1000) / total, slow: gaps.filter((g) => g > refresh * 1.5).length, frames: gaps.length });
+    }
+    host.progress?.(steps, steps);
+    return { rows, presented, timerStepMs };
   } finally {
     setArcadeFx({ crisp: saved.crisp, taa: saved.taa, quality: saved.quality });
     setGpuAudit(audit.on, audit.mute);
@@ -126,10 +198,11 @@ const pad = (s: string, n: number): string => s.padEnd(n);
 const padL = (s: string, n: number): string => s.padStart(n);
 
 /** The results as plain text: frame cost per Crisp level, then what each pass costs. */
-export function benchText(results: readonly BenchResult[], header: readonly string[]): string {
+export function benchText(run: BenchRun, header: readonly string[]): string {
+  const results = run.rows;
   const find = (crisp: CrispLevel, label: string) => results.find((r) => r.crisp === crisp && r.label === label);
   const lines = [...header, ""];
-  lines.push("Frame cost, ms (GPU finished; best of 3 batches of 8 frames)");
+  lines.push(`Frame cost, ms (GPU finished; median of ${BATCHES} batches of ${BATCH_FRAMES} frames; timer step ${run.timerStepMs.toFixed(3)} ms)`);
   lines.push(`${pad("crisp", 7)}${padL("full", 7)}${padL("fps", 6)}${padL("submit", 8)}${padL("scene", 7)}`);
   for (const k of BENCH_CRISP) {
     const full = find(k, "full");
@@ -152,5 +225,9 @@ export function benchText(results: readonly BenchResult[], header: readonly stri
   const again = results.find((r) => r.label === "full (again)");
   const first = results[0];
   if (again && first) lines.push(`Drift (first setting timed again at the end): ${f2(first.ms)} -> ${f2(again.ms)}`);
+  if (run.presented.length) {
+    lines.push("", "Presented (one draw per display refresh, full settings)");
+    for (const p of run.presented) lines.push(`${pad(crispName(p.crisp), 7)}${padL(p.fps.toFixed(1), 7)} fps${padL(String(p.slow), 5)} slow of ${p.frames}`);
+  }
   return lines.join("\n");
 }
