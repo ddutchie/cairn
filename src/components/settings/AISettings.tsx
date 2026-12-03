@@ -318,11 +318,11 @@ export function AISettings() {
               description={
                 aiConfig.temperature == null
                   ? temperatureCapability === false
-                    ? `Auto: no temperature is sent for "${model}" — models.dev reports it doesn't support temperature control, so the model manages sampling itself.`
-                    : `Auto: no temperature is sent, so "${model}" uses its own default (e.g. GLM defaults to 1.0). Set a value to override for models that support it.`
+                    ? `None: no temperature is sent for "${model}" — models.dev reports it doesn't support temperature control, so the model manages sampling itself.`
+                    : `None: no temperature is sent, so "${model}" uses its own default (e.g. GLM defaults to 1.0). Set a value to override for models that support it.`
                   : temperatureCapability === false
                     ? `"${model}" doesn't support temperature control (per models.dev) — this value is ignored and nothing is sent.`
-                    : `Sent to "${model}" when it supports temperature. Lower = more deterministic, higher = more creative. Tap Auto to let the model use its own default.`
+                    : `Sent to "${model}" when it supports temperature. Lower = more deterministic, higher = more creative. Tap None to omit the parameter and let the model use its own default.`
               }
               value={aiConfig.temperature ?? 0.3}
               onChange={(v) => updateAIConfig({ temperature: v })}
@@ -332,8 +332,9 @@ export function AISettings() {
               step={0.05}
               autoActive={aiConfig.temperature == null}
               onAuto={() => updateAIConfig({ temperature: undefined })}
+              autoLabel="None"
               autoSuppressesValue
-              suppressedPlaceholder="Auto"
+              suppressedPlaceholder="None"
             />
 
             {/* Context window — auto-detected from models.dev, with manual override */}

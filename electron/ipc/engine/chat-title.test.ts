@@ -21,6 +21,13 @@ describe("maybeTitleChat", () => {
     expect(host.autoTitle).toHaveBeenCalledWith("chat-1", "Garden bed plan", undefined);
   });
 
+  it.each([undefined, 0, 0.7])("uses the chat's temperature (%s), including None", async (temperature) => {
+    const host = fakeHost({ humanMessages: ["Help me plan the garden beds"], autoTitles: 0 });
+    const run = vi.fn(async () => "Garden bed plan");
+    await maybeTitleChat(host, "chat-temperature", { ...config, temperature }, {}, run);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ temperature }));
+  });
+
   it("does not call the model once the thread has been named", async () => {
     const host = fakeHost({ humanMessages: ["Help me plan the garden beds"], autoTitles: 0, userTitle: "Garden" });
     const run = vi.fn(async () => "x");

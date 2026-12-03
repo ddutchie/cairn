@@ -62,7 +62,7 @@ async function titleOnce(
     workspaceId: ids.workspaceId,
     projectId: ids.projectId,
     maxTokens: TITLE_MAX_TOKENS,
-    temperature: 0.2,
+    temperature: config.temperature,
     signal: AbortSignal.timeout(TITLE_TIMEOUT_MS),
   });
   const title = cleanTitle(raw);
