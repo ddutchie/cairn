@@ -1,6 +1,6 @@
 # Native Metal arcade renderer in Cairn mobile
 
-Status: planned (December 2026). Prototype: `mobile/prototypes/edr/` on `feat/native-metal`.
+Status: in progress (December 2026) on `feat/native-metal`. All 5 3D arcade games (Little Fire, Powder Run, Tideglass, Astro Miner, Wayfinder) run on Metal in Cairn mobile; per-game parity sheets and retiring WebView on iOS are next. Prototype: `mobile/prototypes/edr/`.
 
 ## Why
 
@@ -47,25 +47,25 @@ React Native screen (ArcadeGame / WorkspaceGame)
 
 ## Steps
 
-1. **Extract.** Move the renderer out of `prototypes/edr` into `mobile/modules/native-arcade`
+1. **Extract.** *(Done)* Move the renderer out of `prototypes/edr` into `mobile/modules/native-arcade`
    (Expo module, iOS only). Keep the prototype app building against the module for the
    flags and benchmarks.
-2. **Bundle.** Build the shared game bundle for JSC as part of the mobile build (the step
-   `make-project.rb` does now), with a hash check like `gpu-arcade-assets.ts`.
-3. **Bridge.** Define a typed event and command contract (start, pause, resume, setFx, load save
-   in; cue, echo, ambience, results, save out) in `shared/arcade/` so the WebView and native
-   paths share it.
-4. **Parity.** Repeat the side-by-side for each game, using the harness fixtures (`?fixture=night8&phase=day|night`)
+2. **Bundle.** *(Done)* Build the shared game bundle for JSC as part of the mobile build (`mobile/scripts/gen-native-arcade.js`),
+   with `--check` and `--if-available` like `gen-gpu-arcade.js`.
+3. **Bridge.** *(Done)* Define a typed event and command contract (`shared/arcade/bridge.ts` — `ArcadeBootPayload`,
+   `HostToGameMsg`, `GameToHostMsg`, `createGameOutbox`) shared by the WebView and native paths, wired through
+   `NativeArcadeModule.swift` and `WebViewArcadeView.tsx`.
+4. **Parity.** *(Little Fire done; 4 games left)* Repeat the side-by-side for each game, using the harness fixtures (`?fixture=night8&phase=day|night`)
    and the native `--capture` flags for side-by-side sheets per game.
-5. **Games.** Little Fire first, then the others. Each game needs its draw lists covered by the
-   native pipelines; powder-run and tideglass have water and spot paths the prototype only
-   partly exercises.
-6. **Switch.** Add a setting (Settings → Arcade → Renderer: Metal / WebGL), default Metal on
-   devices with Apple GPU family 9 or later (hardware RT). Others get Metal at the low tier;
-   WebGL stays as the fallback until Metal has shipped one release.
-7. **Quality.** Map the existing Quality setting to the native tiers, with adaptive thermal
-   stepping on by default.
-8. **Retire.** Once Metal is stable, drop the WebView path on iOS. Android keeps WebGL.
+5. **Games.** *(All 5 done)* Little Fire, Powder Run, Tideglass, Astro Miner and Wayfinder are all wired on Metal
+   (including custom 2D sky/space backdrops, static mountain caching, portrait blits, Wayfinder's 2D ocean surface +
+   3D island mode, live Crisp/TAA/Upscale, Metal perf overlay, and multi-mode touch input).
+6. **Switch.** *(Done)* Add a Renderer switch (Metal / WebGL) in the arcade toolbar menu (`arcade_renderer` in meta),
+   defaulting to Metal on Metal-capable iOS devices (hardware RT gets full tiers; non-RT runs at the low tier;
+   WebGL stays as fallback until Metal has shipped one release).
+7. **Quality.** *(Done)* Map the existing Quality setting (`fx.quality`) to the native tiers (`low` / `balanced` / `high`),
+   with adaptive thermal stepping on by default in the app.
+8. **Retire.** *(Pending)* Once Metal is stable across all five games for one release, drop the WebView path on iOS. Android keeps WebGL.
 
 ## Risks
 

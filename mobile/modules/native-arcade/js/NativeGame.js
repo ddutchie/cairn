@@ -1,14 +1,24 @@
-/* global nativeTerrainRequest -- set by NativeGameView on the JavaScriptCore context */
+/* global nativeTerrainRequest, nativeArcadePost -- set by NativeGameView on the JavaScriptCore context */
+import { AstroMinerRenderer } from "../../../../shared/arcade/astro-miner/render";
+import { AstroMinerSim } from "../../../../shared/arcade/astro-miner/sim";
 import { LittleFireSim, WORLD_R } from "../../../../shared/arcade/little-fire/sim";
 import { BAKE_R } from "../../../../shared/arcade/little-fire/ground";
 import { LittleFireRenderer } from "../../../../shared/arcade/little-fire/render";
+import { PowderRunRenderer } from "../../../../shared/arcade/powder-run/render";
+import { PowderRunSim } from "../../../../shared/arcade/powder-run/sim";
+import { TideglassRenderer } from "../../../../shared/arcade/tideglass/render";
+import { TideglassSim } from "../../../../shared/arcade/tideglass/sim";
+import { WayfinderRenderer } from "../../../../shared/arcade/wayfinder/render";
+import { WayfinderSim } from "../../../../shared/arcade/wayfinder/sim";
+import { Surface2D } from "./surface2d";
 import { ADVANCE, GLYPH_H, GLYPH_W } from "../../../../shared/arcade/pixel/font";
 import { buildLightVP } from "../../../../shared/arcade/gpu/shaders/sun-shadow";
 import { grassTemplate } from "../../../../shared/arcade/gpu/shaders/grass";
 import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
 import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "../../../../shared/arcade/gpu/shaders/blue-noise";
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
-import { setArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
+import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
+import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
 import { createTerrainBackground } from "../../../../shared/arcade/little-fire/passes/terrain-work";
@@ -53,18 +63,27 @@ function writeWorld(records, output, mesh, lit) {
 }
 
 const noop = () => {};
-const width = 233, height = 320;
-setArcadeFx({ acoustics: false });
-const sim = new LittleFireSim({ width, height, hud: NO_HUD, inputMode: "touch", best: 0, projects: [] });
-setupNight8(sim, width, height);
+// The game: booted by the app with an ArcadeBootPayload (shared/arcade/bridge.ts), or the
+// prototype's Night 8 fixture when nothing boots it.
+let sim, renderer, outbox;
+let paused = false;
+let probe;
+let hostHud = null;
+let lastW = 233, lastH = 320;
+/** Messages to the app (GameToHostMsg), when a host is listening. */
+const postHost = msg => { if (typeof nativeArcadePost === "function") nativeArcadePost(JSON.stringify(msg)); };
 const river = new Stream();
 const world = new Stream(), overlay = new Stream();
 // The shared framebuffer's per-object motion (fb.motionX/Y/Z, set by beginMotion
 // around a mover's draw: the same source WebGL's aVel uses), packed into one float
 // that is an exact integer: 1 + three 8-bit axes over ±8 world units, 0 = none.
 // At 120 Hz a mover covers far less than 8 units per frame; larger jumps get none.
+function activeFB() {
+  return renderer?.fb ?? renderer?.stage?.fb ?? null;
+}
 function motionCode() {
-  const fb = renderer.fb;
+  const fb = activeFB();
+  if (!fb) return 0;
   const x = fb.motionX, y = fb.motionY, z = fb.motionZ;
   if (x === 0 && y === 0 && z === 0) return 0;
   if (Math.abs(x) > 8 || Math.abs(y) > 8 || Math.abs(z) > 8) return 0;
@@ -106,6 +125,11 @@ let terrainWalk = null;
 let cozyExitFrames = 0;
 let cozyCycleFrame = -1;
 const uniforms = new Float32Array(268);
+const extraLights = new Float32Array(64);
+const surf2d = new Surface2D();
+let mode2d = false;
+let was2d = false;
+let wasCave = false;
 let cachedPuddles = null;
 let puddleMap = null;
 const lightVP = uniforms.subarray(112, 128);
@@ -347,7 +371,8 @@ function captureWorld(fb) {
   uniforms[132] = fb.gpuScorchCount;
   if (fb.gpuScorchCount) uniforms.set(fb.gpuScorches, 136);
   const mist = fb.mist;
-  const mistAmount = (sim.cave ? mist?.amount : mist?.volAmount ?? mist?.amount) ?? 0;
+  // Match WebGL's canvas-backend.ts (volAmount ?? amount, volTop ?? top) so cave haze stays light.
+  const mistAmount = (mist?.volAmount ?? mist?.amount) ?? 0;
   uniforms[187] = mistAmount;
   // Wakes reach the grass as well as the fog, so send them whenever there are any.
   const clearings = mist?.clearings ?? [];
@@ -364,7 +389,7 @@ function captureWorld(fb) {
   if (mist && mistAmount > 0) {
     uniforms.set([
       mist.r / 255, mist.g / 255, mist.b / 255, mistAmount,
-      sim.cave ? mist.top : mist.volTop ?? mist.top, mist.depth, mist.density ?? 1, mist.haze ?? 0.2,
+      mist.volTop ?? mist.top, mist.depth, mist.density ?? 1, mist.haze ?? 0.2,
       mist.shafts ?? 1, mist.glow ?? 1, volSteps(mistAmount), count,
     ], 184);
   }
@@ -388,7 +413,8 @@ function captureWorld(fb) {
   }
   const packStart = performance.now();
   const land = fb.gpuStatic;
-  if (land !== cachedLand) {
+  const sameFlat = land && cachedLand && !land.chunks && land.key === cachedLand.key && land.version === cachedLand.version;
+  if (land !== cachedLand && !sameFlat) {
     cachedLand = land;
     const next = new Map();
     const lit = !!fb.lights;
@@ -422,7 +448,7 @@ function captureWorld(fb) {
     rig?.sunDirX ?? 0, rig?.sunDirY ?? 0, rig?.sunDirZ ?? 1, 0,
     rig?.sunR ?? 0, rig?.sunG ?? 0, rig?.sunB ?? 0, 0,
     fb.fogStart, fb.fogEnd, renderer.W, renderer.H,
-    fb.fogR / 255, fb.fogG / 255, fb.fogB / 255, Math.min(rig?.points.length ?? 0, 8)
+    fb.fogR / 255, fb.fogG / 255, fb.fogB / 255, Math.min(rig?.points.length ?? 0, 16)
   ]);
   const hasSun = directionalShadows && rig && rig.sunDirZ > 0.08 &&
     rig.sunR * 0.299 + rig.sunG * 0.587 + rig.sunB * 0.114 > 0.045;
@@ -439,7 +465,7 @@ function captureWorld(fb) {
   if (pointShadows) {
     for (let i = 0; i < uniforms[43]; i++) {
       const p = rig.points[i];
-      const campfire = !sim.cave && sim.fire.lit && sim.fire.fuel > 0 &&
+      const campfire = !sim.cave && sim.fire?.lit && sim.fire.fuel > 0 &&
         p.x === sim.fire.x && p.y === sim.fire.y && i === 0;
       const priority = campfire ? 2 : p.shadow ?? 0;
       if (p.intensity > 0.04 && p.range > 16 && priority > bestPriority) {
@@ -452,24 +478,42 @@ function captureWorld(fb) {
   uniforms[110] = pointIndex + 1;
   uniforms[111] = pointDebug ? 1 : 0;
   if (hasSun || pointIndex >= 0) shadowCasters = fb.casterPos.subarray(0, fb.casterCount * 9);
+  extraLights.fill(0);
   for (let i = 0; i < uniforms[43]; i++) {
     const p = rig.points[i];
-    uniforms.set([p.x, p.y, p.z, p.range, p.r, p.g, p.b, p.intensity], 44 + i * 8);
+    const vals = [p.x, p.y, p.z, p.range, p.r, p.g, p.b, p.intensity];
+    if (i < 8) uniforms.set(vals, 44 + i * 8);
+    else extraLights.set(vals, (i - 8) * 8);
   }
   return true;
 }
 
+function rgba255(color) {
+  const c = rgba(color);
+  return [Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255)];
+}
 const surface = {
-  W: width, H: height,
+  W: 233, H: 320,
   resize(w, h) { this.W = w; this.H = h; },
-  drawFB: captureWorld,
-  clear: noop, snapshot: noop, toImage: noop,
-  drawRect: rect,
+  drawFB(fb) { mode2d = false; return captureWorld(fb); },
+  clear(c) {
+    mode2d = true;
+    surf2d.resize(this.W, this.H);
+    const [r, g, b] = rgba255(c);
+    surf2d.clear(r, g, b);
+  },
+  snapshot: noop, toImage: noop,
+  drawRect(x, y, w, h, c, a) {
+    if (mode2d) { const [r, g, b] = rgba255(c); surf2d.drawRect(x, y, w, h, r, g, b, a); return; }
+    rect(x, y, w, h, c, a);
+  },
   drawStrokeRect(x, y, w, h, c, a) {
+    if (mode2d) { const [r, g, b] = rgba255(c); surf2d.drawStrokeRect(x, y, w, h, r, g, b, a); return; }
     rect(x, y, w, 1, c, a); rect(x, y + h - 1, w, 1, c, a);
     rect(x, y, 1, h, c, a); rect(x + w - 1, y, 1, h, c, a);
   },
   drawLine(x1, y1, x2, y2, c, a) {
+    if (mode2d) { const [r, g, b] = rgba255(c); surf2d.drawLine(x1, y1, x2, y2, r, g, b, a); return; }
     const length = Math.ceil(Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
     for (let i = 0; i <= length; i++) {
       const t = i / Math.max(1, length);
@@ -477,16 +521,44 @@ const surface = {
     }
   },
   drawCircle(cx, cy, r, c, a, stroke) {
-    const radius = Math.ceil(r);
-    for (let y = -radius; y <= radius; y++) {
-      const half = Math.floor(Math.sqrt(Math.max(0, r * r - y * y)));
+    if (mode2d) { const [cr, cg, cb] = rgba255(c); surf2d.drawCircle(cx, cy, r, cr, cg, cb, a, stroke); return; }
+    if (!capturing || r <= 0 || a <= 0) return;
+    const step = 0.5;
+    const rows = Math.ceil(r / step);
+    const innerR = Math.max(0, r - 1);
+    const innerR2 = innerR * innerR;
+    for (let i = -rows; i <= rows; i++) {
+      const y = i * step;
+      const d2 = r * r - y * y;
+      if (d2 <= 0) continue;
+      const outer = Math.sqrt(d2);
       if (stroke) {
-        rect(cx - half, cy + y, 1, 1, c, a);
-        if (half > 0) rect(cx + half, cy + y, 1, 1, c, a);
-      } else rect(cx - half, cy + y, half * 2 + 1, 1, c, a);
+        const i2 = innerR2 - y * y;
+        if (i2 <= 0) {
+          rect(cx - outer, cy + y - step * 0.5, outer * 2, step, c, a);
+        } else {
+          const inner = Math.sqrt(i2);
+          const w = Math.max(0.75, outer - inner);
+          rect(cx - outer, cy + y - step * 0.5, w, step, c, a);
+          rect(cx + inner, cy + y - step * 0.5, w, step, c, a);
+        }
+      } else {
+        rect(cx - outer, cy + y - step * 0.5, outer * 2, step, c, a);
+      }
     }
   },
   drawGlyphs(font, indices, x, y, k, c, a) {
+    if (mode2d) {
+      const [cr, cg, cb] = rgba255(c);
+      for (const index of indices) {
+        const runs = getGlyphRuns(font, index);
+        for (let i = 0; i < runs.length; i += 3) {
+          surf2d.drawRect(x + runs[i] * k, y + runs[i + 1] * k, runs[i + 2] * k, k, cr, cg, cb, a);
+        }
+        x += ADVANCE * k;
+      }
+      return;
+    }
     if (!capturing) return;
     for (const index of indices) {
       const runs = getGlyphRuns(font, index);
@@ -496,16 +568,124 @@ const surface = {
       x += ADVANCE * k;
     }
   },
-  // The first native test only ports meshes and the primitive/text HUD.
-  drawImage: noop, drawImageRect: noop, drawTintedImage: noop,
-  drawSprite: noop, drawStack: noop, drawShadow: noop, drawRGBA: noop,
-  clipRect(_x, _y, _w, _h, run) { run(); }
+  drawImageRect(img, sx, sy, sw, sh, dx, dy, dw, dh, alpha = 1) {
+    if (mode2d) { surf2d.drawImageRect(img, sx, sy, sw, sh, dx, dy, dw, dh, alpha); return; }
+    if (!capturing || !img?.pixels || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || alpha <= 0) return;
+    const pixels = img.pixels, iw = img.w;
+    const scaleX = dw / sw, scaleY = dh / sh;
+    for (let row = 0; row < sh; row++) {
+      const py = sy + row;
+      if (py < 0 || py >= img.h) continue;
+      let col = 0;
+      while (col < sw) {
+        const px = sx + col;
+        if (px < 0 || px >= iw) { col++; continue; }
+        const off = (py * iw + px) * 4;
+        const pa = pixels[off + 3];
+        if (pa === 0) { col++; continue; }
+        const r = pixels[off], g = pixels[off + 1], b = pixels[off + 2];
+        let run = 1;
+        while (col + run < sw && px + run < iw) {
+          const n = (py * iw + px + run) * 4;
+          if (pixels[n] !== r || pixels[n + 1] !== g || pixels[n + 2] !== b || pixels[n + 3] !== pa) break;
+          run++;
+        }
+        const i = overlay.size;
+        overlay.reserve(i + 8);
+        const data = overlay.data;
+        data[i] = dx + col * scaleX;
+        data[i + 1] = dy + row * scaleY;
+        data[i + 2] = run * scaleX;
+        data[i + 3] = scaleY;
+        data[i + 4] = r / 255;
+        data[i + 5] = g / 255;
+        data[i + 6] = b / 255;
+        data[i + 7] = (pa / 255) * alpha;
+        overlay.size += 8;
+        col += run;
+      }
+    }
+  },
+  drawImage(img, x, y, alpha = 1) {
+    if (img) this.drawImageRect(img, 0, 0, img.w, img.h, x, y, img.w, img.h, alpha);
+  },
+  drawTintedImage(img, x, y, c, alpha = 1) {
+    if (mode2d) { const [r, g, b] = rgba255(c); surf2d.drawTintedImage(img, x, y, r, g, b, alpha); }
+  },
+  drawSprite(img, sx, sy, w, h, tx, ty, ang, alpha = 1) {
+    if (mode2d) surf2d.drawSprite(img, sx, sy, w, h, tx, ty, ang, alpha);
+  },
+  drawStack(atlas, tx, ty, ang, opts) {
+    if (mode2d) surf2d.drawStack(atlas, tx, ty, ang, opts);
+  },
+  drawShadow(atlas, tx, ty, ang, alpha, k) {
+    if (mode2d) surf2d.drawShadow(atlas, tx, ty, ang, alpha, k);
+  },
+  drawRGBA(w, h, pixels, dx, dy, dw, dh, alpha = 1) {
+    this.drawImageRect({ w, h, pixels }, 0, 0, w, h, dx, dy, dw, dh, alpha);
+  },
+  clipRect(x, y, w, h, run) {
+    if (mode2d) { surf2d.clipRect(x, y, w, h, run); return; }
+    run();
+  }
 };
-const renderer = new LittleFireRenderer({
+const backend = {
   createSurface: () => surface,
   makeImage: (w, h, pixels) => ({ w, h, pixels }),
   makeAtlas: model => ({ model, image: null, shadow: null })
-}, sim);
+};
+function bootGame(boot) {
+  if (boot) {
+    setArcadeFx(capCrisp(boot.fx, PHONE_MAX_CRISP));
+    lastW = boot.width;
+    lastH = boot.height;
+    hostHud = boot.hud;
+    surface.W = boot.width;
+    surface.H = boot.height;
+    const spec = { width: boot.width, height: boot.height, hud: boot.hud, inputMode: "touch",
+      best: boot.best, projects: boot.data.projects };
+    if (boot.id === "little-fire") {
+      sim = new LittleFireSim({ ...spec, save: boot.save });
+      renderer = new LittleFireRenderer(backend, sim);
+    } else if (boot.id === "powder-run") {
+      sim = new PowderRunSim(spec);
+      renderer = new PowderRunRenderer(backend, sim);
+    } else if (boot.id === "tideglass") {
+      sim = new TideglassSim(spec);
+      renderer = new TideglassRenderer(backend, sim);
+    } else if (boot.id === "astro-miner") {
+      sim = new AstroMinerSim(spec);
+      renderer = new AstroMinerRenderer(backend, sim);
+    } else if (boot.id === "wayfinder") {
+      sim = new WayfinderSim(spec);
+      renderer = new WayfinderRenderer(backend, sim);
+    } else {
+      throw new Error(`The native renderer does not run ${boot.id} yet`);
+    }
+    sim.calm = boot.calm;
+    paused = boot.paused ?? false;
+  } else {
+    setArcadeFx({ acoustics: false });
+    lastW = 233;
+    lastH = 320;
+    hostHud = null;
+    surface.W = 233;
+    surface.H = 320;
+    sim = new LittleFireSim({ width: 233, height: 320, hud: NO_HUD, inputMode: "touch", best: 0, projects: [] });
+    setupNight8(sim, 233, 320);
+    renderer = new LittleFireRenderer(backend, sim);
+  }
+  outbox = createGameOutbox(sim, boot?.best ?? 0, postHost);
+}
+
+// Touches by id, matching gpu-arcade-standalone.ts: either steer + hop button, or drag + action button.
+let steerId = null, buttonId = null, dragId = null, lastX = 0, lastY = 0;
+function cancelInput() {
+  steerId = null;
+  buttonId = null;
+  dragId = null;
+  sim.cancel();
+}
 
 function enterCozyNight(angle) {
   sim.setPhase("night");
@@ -517,6 +697,67 @@ function enterCozyNight(angle) {
 }
 
 globalThis.nativeGame = {
+  /** Before anything else: the app's boot payload as JSON, or null for the fixture. */
+  boot(json) {
+    bootGame(json ? JSON.parse(json) : null);
+    if (json) postHost({ type: "ready" });
+  },
+  /** A HostToGameMsg as JSON. Size comes from the view's own layout, while HUD insets come from the host. */
+  command(json) {
+    const msg = JSON.parse(json);
+    if (msg.type === "resize") {
+      hostHud = msg.hud;
+      renderer.resize(lastW, lastH, hostHud);
+    } else if (msg.type === "pause") {
+      paused = msg.paused;
+      if (paused) {
+        cancelInput();
+        outbox.paused();
+      }
+    } else if (msg.type === "wake") probe = msg.probe;
+    else if (msg.type === "calm") sim.calm = msg.calm;
+    else if (msg.type === "fx") setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP));
+  },
+  touch(kind, id, x, y) {
+    if (kind === "cancel") return cancelInput();
+    if (sim.pressButton && sim.releaseHop) {
+      if (kind === "down") {
+        if (paused) return;
+        if (buttonId === null && sim.pressButton(x, y)) buttonId = id;
+        else if (steerId === null) {
+          steerId = id;
+          sim.down(x, y, false);
+        }
+      } else if (kind === "move") {
+        if (!paused && id === steerId) sim.move(x, y);
+      } else if (id === buttonId) {
+        buttonId = null;
+        sim.releaseHop();
+      } else if (id === steerId) {
+        steerId = null;
+        sim.up(false);
+      }
+      return;
+    }
+    if (kind === "down") {
+      if (paused) return;
+      if (sim.pressActionButton?.(x, y)) return;
+      if (dragId !== null) return;
+      dragId = id;
+      lastX = x;
+      lastY = y;
+      sim.down(x, y);
+    } else if (kind === "move") {
+      if (!paused && id === dragId) {
+        sim.move(x, y, x - lastX, y - lastY);
+        lastX = x;
+        lastY = y;
+      }
+    } else if (id === dragId) {
+      dragId = null;
+      sim.up();
+    }
+  },
   terrainWorkerSource: TERRAIN_WORKER_SOURCE,
   enableBackgroundTerrain() {
     backgroundTerrain = createTerrainBackground(work => {
@@ -540,7 +781,9 @@ globalThis.nativeGame = {
   blueNoise: BLUE_NOISE_RG_B64,
   blueNoiseSize: BLUE_NOISE_SIZE,
   resize(w, h, top, bottom, left, right) {
-    renderer.resize(w, h, { top, bottom, left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right });
+    lastW = w;
+    lastH = h;
+    renderer.resize(w, h, hostHud ?? { top, bottom, left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right });
   },
   down(x, y) { sim.down(x, y); },
   move(x, y) { sim.move(x, y); },
@@ -602,13 +845,13 @@ globalThis.nativeGame = {
         sim.hero.y = terrainWalk.y + Math.max(0, Math.min(route - 120, 480 - route, 120)) * 1.5;
       }
       sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
-    } else {
+    } else if (!paused) {
       for (let i = 0; i < steps; i++) sim.step();
     }
     profile[0] = performance.now() - simStart;
-    sim.events.length = 0;
-    sim.soundCues.length = 0;
+    if (!paused) outbox.afterSteps(arcadeFx(), true);
     capturing = false;
+    mode2d = false;
     flatLand = flatTerrain;
     terrainUpdates.length = 0;
     terrainRemovals.length = 0;
@@ -617,33 +860,66 @@ globalThis.nativeGame = {
     overlay.size = 0;
     world.size = 0;
     newMeshes.length = 0;
-    // The test harness attaches a span-only recorder to the game's existing profiler hook.
-    renderer.fb.prof = profiler;
-    renderer.fb.gpuOnly = true;
-    renderer.fb.captureGpuTriangle = captureWorldTriangle;
-    renderer.fb.prepareTerrainBlock = packTerrainBlock;
-    renderer.fb.terrainBackground = backgroundTerrain;
-    renderer.fb.shadowSlots = point ? 1 : 0;
-    // The native shadows replace blobs. Decals still draw before the blob-shadow gate.
-    renderer.fb.shadowActive = skipBlobShadows;
-    renderer.fb.drawResidentRiver = residentRiver ? captureRiver : undefined;
-    renderer.fb.drawResidentMesh = residentMeshes ? (metalSway ? captureMesh : captureRigidMesh) : undefined;
+    const fb = activeFB();
+    if (fb) {
+      // The test harness attaches a span-only recorder to the game's existing profiler hook.
+      fb.prof = profiler;
+      fb.gpuOnly = true;
+      fb.captureGpuTriangle = captureWorldTriangle;
+      fb.prepareTerrainBlock = packTerrainBlock;
+      fb.terrainBackground = backgroundTerrain;
+      fb.shadowSlots = point ? 1 : 0;
+      // The native shadows replace blobs. Decals still draw before the blob-shadow gate.
+      fb.shadowActive = skipBlobShadows;
+      fb.drawResidentRiver = residentRiver ? captureRiver : undefined;
+      fb.drawResidentMesh = residentMeshes ? (metalSway ? captureMesh : captureRigidMesh) : undefined;
+    }
     renderer.draw(alpha);
+    outbox.afterDraw(arcadeFx(), paused);
+    outbox.ambience(performance.now(), paused);
+    if (probe !== undefined) {
+      postHost({ type: "frame", probe });
+      probe = undefined;
+    }
+    const isCave = !!sim.cave;
+    const cut = isCave !== wasCave || mode2d !== was2d;
+    wasCave = isCave;
+    was2d = mode2d;
+    if (mode2d) {
+      uniforms[43] = 0;
+      uniforms[108] = 0;
+      uniforms[110] = 0;
+      uniforms[187] = 0;
+      batches.length = 0;
+      packedInstances.size = 0;
+      billboards.size = 0;
+      return { profile: Array.from(profile), uniforms, extraLights: null, cut,
+        terrainUpdates, terrainRemovals,
+        river: null, world: world.view(), overlay: overlay.view(),
+        newMeshes, instances: packedInstances.view(), batches, shadowCasters: null, grass: null, grassCount: 0, puddleMap: null,
+        post: null, grade: null, hasGrade: false, gradeSat: 1,
+        sky: null, fog: null,
+        backdrop: surf2d.pixels, backdropW: surf2d.w, backdropH: surf2d.h,
+        bloomWide: 0, focus: null, billboards: billboards.view(), foam: 0, gi: 1 };
+    }
     packInstances();
-    packBillboards(renderer.fb.gpuBillboards);
+    packBillboards(fb.gpuBillboards);
     if (!riverSeen && riverVersion !== -1) {
       riverVersion = -1;
       river.size = 0;
       riverDirty = true;
     }
-    const fb = renderer.fb, post = fb.gpuPost;
-    return { profile: Array.from(profile), uniforms, terrainUpdates, terrainRemovals,
+    const post = fb.gpuPost;
+    const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
+    return { profile: Array.from(profile), uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
+      terrainUpdates, terrainRemovals,
       river: riverDirty ? river.view() : null, world: world.view(), overlay: overlay.view(),
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,
       // The same grade and post settings WebGL's composite and TAA finish read.
       post: post ? [post.bloom, post.vignette, post.grain, post.seed] : null,
       grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat,
       sky: packSky(fb), fog: packFogExtra(fb),
+      backdrop, backdropW: backdrop ? fb.w : 0, backdropH: backdrop ? fb.h : 0,
       bloomWide: fb.bloomWide ?? 0,
       focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1 };
   }

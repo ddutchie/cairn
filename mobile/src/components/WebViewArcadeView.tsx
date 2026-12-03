@@ -1,9 +1,10 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
-import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { WebView } from "react-native-webview";
 import * as Clipboard from "expo-clipboard";
 import { useIsFocused, useRouter } from "expo-router";
 import { GamePauseContext } from "@/components/game-pause";
+import { NativePerfOverlay } from "@/components/NativePerfOverlay";
 import { RunResultsCard } from "@/components/RunResultsCard";
 import { getMeta, setMeta } from "@/db";
 import { playArcadeImpactEcho, playArcadeSound, releaseArcadeSounds, updateArcadeAmbience } from "@/games/pixel/arcade-audio";
@@ -11,17 +12,17 @@ import { hudFromInsets } from "@/games/pixel/hud";
 import { useModalOpenHaptic } from "@/haptics";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
+import type { ArcadeBootPayload, GameToHostMsg, Gpu3DGameId, HostToGameMsg } from "@cairn/shared/arcade/bridge";
 import { GPU_ARCADE_HTML } from "@/webview-assets/gpu-arcade-assets";
-import type { LittleFireCue } from "@cairn/shared/arcade/pixel/sound";
-import type { AcousticEcho, AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
-import { arcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
-import { saveArcadeFx } from "@/games/pixel/arcade-fx";
+import { arcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeCap60, arcadeRenderer, saveArcadeFx, subscribeArcadeCap60, subscribeArcadeRenderer } from "@/games/pixel/arcade-fx";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
 import { clearedTasks, type ClearedTask } from "@cairn/shared/arcade/pixel/results";
+import { NATIVE_ARCADE_GAMES, NativeArcadeView, nativeArcadeCapabilities, type NativeArcadePerfStats, type NativeArcadeViewRef } from "@modules/native-arcade";
 
-export type Gpu3DGameId = "little-fire" | "powder-run" | "tideglass" | "astro-miner" | "wayfinder";
+export type { Gpu3DGameId };
 
 const MIN_GAME_W = 160;
 const TARGET_GAME_H = 320;
@@ -80,20 +81,6 @@ export function WebViewArcadeView({
   );
 }
 
-type WebToNativeMsg =
-  | { type: "ready" }
-  | { type: "frame"; probe: number }
-  | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }
-  | { type: "soundCues"; list: LittleFireCue[] }
-  | { type: "events"; list: string[]; reflection?: AcousticReflection }
-  | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
-  | { type: "best"; best: number }
-  | { type: "over"; over: boolean; cleared?: string[] }
-  | { type: "ambience"; ambience?: AmbienceLevels }
-  | { type: "fxPatch"; patch: Partial<ArcadeFx> }
-  | { type: "copy"; id: number; text: string }
-  | { type: "save"; save: unknown };
-
 function WebHost({
   id,
   bestKey,
@@ -118,6 +105,18 @@ function WebHost({
   const [background, setBackground] = useState(AppState.currentState !== "active");
   const [results, setResults] = useState<ClearedTask[] | null>(null);
   const webRef = useRef<WebView>(null);
+  const nativeRef = useRef<NativeArcadeViewRef>(null);
+  const renderer = useSyncExternalStore(subscribeArcadeRenderer, arcadeRenderer, arcadeRenderer);
+  const cap60 = useSyncExternalStore(subscribeArcadeCap60, arcadeCap60, arcadeCap60);
+  const [nativeFailed, setNativeFailed] = useState(false);
+  const [nativePerf, setNativePerf] = useState<NativeArcadePerfStats | null>(null);
+  const [gpuHistory, setGpuHistory] = useState<number[]>([]);
+  const useNative =
+    renderer === "metal" &&
+    !nativeFailed &&
+    NativeArcadeView !== null &&
+    NATIVE_ARCADE_GAMES.has(id) &&
+    nativeArcadeCapabilities().metal;
   const [webKey, setWebKey] = useState(0);
   const terminated = useRef(false);
   const probe = useRef(0);
@@ -142,9 +141,9 @@ function WebHost({
 
   const focused = useIsFocused();
   const effectivePaused = paused || background || !focused;
-  // Snapshot the latest layout and settings whenever a fresh document boots.
-  const bootScript = useMemo(() => {
-    const payload = {
+  // Snapshot the latest layout and settings whenever a fresh runtime boots (remount or renderer switch).
+  const bootJson = useMemo(() => {
+    const payload: ArcadeBootPayload = {
       id,
       width: gw,
       height: gh,
@@ -157,16 +156,22 @@ function WebHost({
       paused: effectivePaused,
       fx: arcadeFx(),
       data,
-      // Read afresh on every boot (webKey), so a document reloaded after the app was away resumes the latest save.
+      // Read afresh on every boot (webKey / useNative), so switching renderer or reloading resumes the latest save.
       save: loadSave(saveKey),
     };
-    return `window.__arcadeBoot ??= ${JSON.stringify(payload)};true;`;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- webKey only forces the re-read above
-  }, [id, gw, gh, width, height, k, hud, bestKey, saveKey, motion.reduced, effectivePaused, data, webKey]);
+    return JSON.stringify(payload);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- webKey and useNative force a fresh save/best read on boot
+  }, [id, gw, gh, width, height, k, hud, bestKey, saveKey, motion.reduced, effectivePaused, data, webKey, useNative]);
 
-  const sendCmd = useCallback((cmd: Record<string, unknown>) => {
+  const bootScript = useMemo(() => `window.__arcadeBoot ??= ${bootJson};true;`, [bootJson]);
+
+  const sendCmd = useCallback((cmd: HostToGameMsg) => {
+    if (useNative) {
+      void nativeRef.current?.command(JSON.stringify(cmd));
+      return;
+    }
     webRef.current?.injectJavaScript(`window.__arcadeCmd&&window.__arcadeCmd(${JSON.stringify(cmd)});true;`);
-  }, []);
+  }, [useNative]);
 
   // In-place resize on fold/unfold or inset change.
   const prevSizeKey = useRef(`${gw}x${gh}x${width}x${height}x${Object.values(hud).join(",")}`);
@@ -217,6 +222,7 @@ function WebHost({
         sendCmd({ type: "pause", paused: true });
         return;
       }
+      if (useNative) return;
       if (terminated.current) {
         terminated.current = false;
         remount();
@@ -230,7 +236,7 @@ function WebHost({
       sub.remove();
       clearWakeTimer();
     };
-  }, [clearWakeTimer, remount, sendCmd]);
+  }, [clearWakeTimer, remount, sendCmd, useNative]);
 
   const handleTerminate = () => {
     clearWakeTimer();
@@ -245,10 +251,10 @@ function WebHost({
     emitRef.current = onEvent;
   }, [onEvent]);
 
-  const handleMessage = (ev: WebViewMessageEvent) => {
-    let msg: WebToNativeMsg;
+  const handleRawMessage = (raw: string) => {
+    let msg: GameToHostMsg;
     try {
-      msg = JSON.parse(ev.nativeEvent.data) as WebToNativeMsg;
+      msg = JSON.parse(raw) as GameToHostMsg;
     } catch {
       return;
     }
@@ -296,24 +302,47 @@ function WebHost({
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      <WebView
-        key={webKey}
-        ref={webRef}
-        originWhitelist={["*"]}
-        source={{ html: GPU_ARCADE_HTML }}
-        injectedJavaScriptBeforeContentLoaded={bootScript}
-        onLoadEnd={() => webRef.current?.injectJavaScript(bootScript)}
-        onMessage={handleMessage}
-        onContentProcessDidTerminate={handleTerminate}
-        onRenderProcessGone={handleTerminate}
-        style={styles.webview}
-        scrollEnabled={false}
-        bounces={false}
-        overScrollMode="never"
-        showsHorizontalScrollIndicator={false}
-        showsVerticalScrollIndicator={false}
-        javaScriptEnabled
-      />
+      {useNative && NativeArcadeView ? (
+        <NativeArcadeView
+          key={`native-${webKey}`}
+          ref={nativeRef}
+          boot={bootJson}
+          running={!effectivePaused}
+          cap60={cap60}
+          onMessage={(ev) => handleRawMessage(ev.nativeEvent.data)}
+          onReport={(ev) => console.debug("NativeArcade", ev.nativeEvent.message)}
+          onPerf={(ev) => {
+            const stats = ev.nativeEvent;
+            setNativePerf(stats);
+            setGpuHistory((prev) => (prev.length >= 24 ? [...prev.slice(1), stats.gpuMs] : [...prev, stats.gpuMs]));
+          }}
+          onError={(ev) => {
+            console.warn("NativeArcade failed, falling back to WebGL:", ev.nativeEvent.message);
+            setNativeFailed(true);
+          }}
+          style={styles.webview}
+        />
+      ) : (
+        <WebView
+          key={`web-${webKey}`}
+          ref={webRef}
+          originWhitelist={["*"]}
+          source={{ html: GPU_ARCADE_HTML }}
+          injectedJavaScriptBeforeContentLoaded={bootScript}
+          onLoadEnd={() => webRef.current?.injectJavaScript(bootScript)}
+          onMessage={(ev) => handleRawMessage(ev.nativeEvent.data)}
+          onContentProcessDidTerminate={handleTerminate}
+          onRenderProcessGone={handleTerminate}
+          style={styles.webview}
+          scrollEnabled={false}
+          bounces={false}
+          overScrollMode="never"
+          showsHorizontalScrollIndicator={false}
+          showsVerticalScrollIndicator={false}
+          javaScriptEnabled
+        />
+      )}
+      {useNative ? <NativePerfOverlay gameId={id} stats={nativePerf} history={gpuHistory} /> : null}
       {results ? (
         <RunResultsCard
           tasks={results}
