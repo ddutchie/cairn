@@ -63,9 +63,17 @@ React Native screen (ArcadeGame / WorkspaceGame)
 6. **Switch.** *(Done)* Add a Renderer switch (Metal / WebGL) in the arcade toolbar menu (`arcade_renderer` in meta),
    defaulting to Metal on Metal-capable iOS devices (hardware RT gets full tiers; non-RT runs at the low tier;
    WebGL stays as fallback until Metal has shipped one release).
-7. **Quality.** *(Done)* Map the existing Quality setting (`fx.quality`) to the native tiers (`low` / `balanced` / `high`),
-   with adaptive thermal stepping on by default in the app.
-8. **Retire.** *(Pending)* Once Metal is stable across all five games for one release, drop the WebView path on iOS. Android keeps WebGL.
+7. **Quality & thermals.** *(Done)* Map `fx.quality` to the native tiers (`low` / `balanced` / `high`) plus live
+   Crisp (`1×` / `2×` / `4×`), TAA, Temporal upscale, 60 FPS cap, Metal pass switcher, and `NativePerfOverlay`.
+   Thermal adaptation steps 120 → 60 Hz first at `.fair` before lowering quality at `.serious`/`.critical`.
+   Post-process & GI buffers cap at 1× game resolution, GI trace+temporal and fog march+temporal are fused,
+   à-trous GI filtering uses 3×3 taps, High-tier RT shadows skip both shadow-map passes, and RT point shadows
+   cap at the top 4 lights.
+8. **Retire.** *(Pending — next release)* Once Metal is stable across all five games for one release, drop the WebView path on iOS. Android keeps WebGL.
+9. **2D games & Arcade Menu.** *(Optional follow-up)* `ArcadeMenu`, `task-force`, `inbox-zero` and `office`
+   already run natively on React Native Skia (`PixelGameView`). Because Wayfinder now ships `surface2d.js` +
+   the `is2DOnly` nearest-neighbor Metal fast path, migrating them onto `NativeArcade` is low-risk if we later
+   want off-RN-thread 2D rendering or to drop Skia from the arcade.
 
 ## Risks
 

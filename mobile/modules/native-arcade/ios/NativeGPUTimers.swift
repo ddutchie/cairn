@@ -1,5 +1,5 @@
 import Foundation
-import Metal
+@preconcurrency import Metal
 
 /// Per-pass GPU time (`--gpu-timers`): each pass's descriptor gets a timestamp at its start and its
 /// end (stage-boundary counters, the kind Apple GPUs sample). When a frame completes its samples are
