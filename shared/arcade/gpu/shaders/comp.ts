@@ -1,3 +1,4 @@
+import { DEPTH_BOUNDS_GLSL } from "./depth-pyramid";
 /**
  * Unified composite: crisp scene + bilateral GTAO/SSGI upsample + SSR +
  * volumetric fog/rays + blurred HDR bloom + vignette/grain, plus the
@@ -48,6 +49,7 @@ uniform float uBloomWideK;
 uniform float uGiGain;
 uniform sampler2D uNormalMap;
 uniform sampler2D uDepthMap;
+uniform sampler2D uDepthBounds[3];
 uniform sampler2D uAoGi;
 uniform sampler2D uMotion;
 ${MOTION_DECODE_GLSL}
@@ -117,6 +119,78 @@ vec3 projectWorld(vec3 wp) {
   float cx = dot(d, uRight) * uFocal / uHw;
   float cy = dot(d, uUp) * uFocal / uHh;
   return vec3((cx / z) * 0.5 + 0.5, (cy / z) * 0.5 + 0.5, z);
+}
+
+// Traverse the reflected segment in screen pixels. Reciprocal view depth
+// varies linearly along the projected segment, including across tile edges.
+${DEPTH_BOUNDS_GLSL}
+vec2 tileDepth(ivec2 tile, int level) {
+  if (level == 3) return unpackDepthBounds(texelFetch(uDepthBounds[2], tile, 0));
+  if (level == 2) return unpackDepthBounds(texelFetch(uDepthBounds[1], tile, 0));
+  return unpackDepthBounds(texelFetch(uDepthBounds[0], tile, 0));
+}
+
+float depthToZ(float d) {
+  return 1.0 / mix(1.0 / uNear, 1.0 / uFar, d);
+}
+
+bool traceReflection(vec3 p, vec3 ray, vec2 sz, float maxDist, out vec2 hitUv, out float hitDist) {
+  float start = 1.5 + blueNoise(gl_FragCoord.xy).g * 2.5;
+  float z = dot(p - uEye, uFwd);
+  float dz = dot(ray, uFwd);
+  float end = maxDist;
+  if (dz < -1e-5) end = min(end, (uNear + 0.01 - z) / dz);
+  if (dz > 1e-5) end = min(end, (uFar - 0.01 - z) / dz);
+  if (end <= start) return false;
+
+  vec3 a = projectWorld(p + ray * start);
+  vec3 b = projectWorld(p + ray * end);
+  vec2 origin = a.xy * sz;
+  vec2 delta = (b.xy - a.xy) * sz;
+  vec2 direction = sign(delta);
+  vec2 safeDelta = mix(delta, vec2(1.0), lessThan(abs(delta), vec2(1e-6)));
+  float epsilon = 0.001 / max(1.0, max(abs(delta.x), abs(delta.y)));
+  float s = 0.0;
+  int level = 3;
+  for (int i = 0; i < 96; i++) {
+    vec2 pixel = origin + delta * s;
+    if (s >= 1.0 || any(lessThan(pixel, vec2(0.0))) || any(greaterThanEqual(pixel, sz))) break;
+    float tileSize = float(1 << level);
+    ivec2 tile = ivec2(floor(pixel / tileSize));
+    vec2 edge = (vec2(tile) + max(direction, vec2(0.0))) * tileSize;
+    vec2 edgeS = mix((edge - origin) / safeDelta, vec2(2.0), lessThan(abs(delta), vec2(1e-6)));
+    float nextS = clamp(min(edgeS.x, edgeS.y), s, 1.0);
+    float za = 1.0 / mix(1.0 / a.z, 1.0 / b.z, s);
+    float zb = 1.0 / mix(1.0 / a.z, 1.0 / b.z, nextS);
+
+    if (level > 0) {
+      vec2 bounds = tileDepth(tile, level);
+      // Bounds also allow skipping tiles entirely in front of the ray.
+      if (max(za, zb) >= depthToZ(bounds.x) &&
+          min(za, zb) <= depthToZ(bounds.y) + 6.0 + maxDist * 0.06) {
+        level--;
+        continue;
+      }
+    } else {
+      vec2 sampleUv = (vec2(tile) + 0.5) / sz;
+      float sceneZ = viewZ(sampleUv);
+      float testZ = clamp(sceneZ, min(za, zb), max(za, zb));
+      float invA = 1.0 / a.z;
+      float invB = 1.0 / b.z;
+      float hitS = abs(invB - invA) > 1e-8 ? clamp((1.0 / testZ - invA) / (invB - invA), s, nextS) : s;
+      float t = mix(start * invA, end * invB, hitS) * testZ;
+      float thickness = 6.0 + t * 0.06;
+      if (max(za, zb) >= sceneZ && sceneZ < uFar * 0.95 &&
+          length(worldPosAt(sampleUv, sceneZ) - (p + ray * t)) < thickness) {
+        hitUv = sampleUv;
+        hitDist = t;
+        return true;
+      }
+    }
+    s = nextS + epsilon;
+    level = min(level + 1, 3);
+  }
+  return false;
 }
 
 // AO and GI at the base size (Crisp renders them below the frame's size):
@@ -197,39 +271,9 @@ void main() {
       vec3 R = reflect(-V, N);
       if (dot(R, N) > 0.0) {
         float maxDist = 180.0;
-        float tPrev = 0.0;
-        float tCur = 1.5 + blueNoise(gl_FragCoord.xy).g * 2.5;
+        float tCur = 0.0;
         vec2 hitUv = vec2(0.0);
-        bool hit = false;
-        for (int s = 0; s < 20; s++) {
-          vec3 q = projectWorld(P + R * tCur);
-          if (q.z <= uNear || q.z >= uFar || q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
-          vec2 qPx = floor(clamp(q.xy * sz, vec2(0.0), sz - 1.0)) + 0.5;
-          float sceneZ = viewZ(qPx / sz);
-          float dt = tCur - tPrev;
-          float dz = q.z - sceneZ;
-          // Behind the visible surface on screen is not enough: from a high camera a ray
-          // climbing over the far bank passes behind it without touching it. Count a hit
-          // only where the surface really is near the ray in the world.
-          bool near = length(worldPosAt(qPx / sz, sceneZ) - (P + R * tCur)) < 6.0 + tCur * 0.06;
-          if (dz > 0.0 && dz < max(4.5, dt * 2.4) && sceneZ < uFar * 0.95 && near) {
-            float lo = tPrev, hi = tCur;
-            for (int b = 0; b < 3; b++) {
-              float mid = 0.5 * (lo + hi);
-              vec3 qm = projectWorld(P + R * mid);
-              vec2 mPx = floor(clamp(qm.xy * sz, vec2(0.0), sz - 1.0)) + 0.5;
-              if (qm.z > viewZ(mPx / sz)) hi = mid;
-              else lo = mid;
-            }
-            hitUv = projectWorld(P + R * hi).xy;
-            tCur = hi;
-            hit = true;
-            break;
-          }
-          tPrev = tCur;
-          tCur += 2.2 + float(s) * 0.72;
-          if (tCur > maxDist) break;
-        }
+        bool hit = traceReflection(P, R, sz, maxDist, hitUv, tCur);
         // Open water mirrors more even seen from above, so it reads from the high game camera.
         float fBase = mat > 0.97 ? 0.5 : 0.28;
         float fresnel = fBase + (1.0 - fBase) * pow(1.0 - max(dot(N, V), 0.0), 4.0);

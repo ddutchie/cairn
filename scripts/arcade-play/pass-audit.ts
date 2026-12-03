@@ -25,7 +25,7 @@ const PASSES: { label: string; bit: number }[] = [
   { label: "DOF", bit: 32 },
   { label: "Foam", bit: 64 },
 ];
-const TIME_ORDER = ["scene", "bloom", "ao-gi", "fog", "composite", "taa", "dof"];
+const TIME_ORDER = ["scene", "depth-pyramid", "bloom", "ao-gi", "fog", "composite", "taa", "dof"];
 const SETTLE_FRAMES = 24;
 
 export interface ContributionRow {
@@ -61,6 +61,7 @@ function diff(a: Uint8ClampedArray, b: Uint8ClampedArray): { meanPct: number; ch
 
 const TIME_LABEL: Record<string, string> = {
   scene: "Scene",
+  "depth-pyramid": "Depth pyramid",
   bloom: "Bloom",
   "ao-gi": "AO + GI",
   fog: "Fog",

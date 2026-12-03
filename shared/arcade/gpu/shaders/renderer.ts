@@ -46,6 +46,7 @@ import { ENH_SKY_FS, SKY_FS } from "./sky";
 import { MAX_PT_SHADOWS, PT_SHADOW_FACES, PT_SHADOW_HEIGHT, PT_SHADOW_TILE, PT_SHADOW_WIDTH, ptShadowCasters } from "./pt-shadow";
 import { PT_SHADOW_FS, PT_SHADOW_VS, SHADOW_FS, SHADOW_VS } from "./shadow";
 import { BLUR_FS } from "./blur";
+import { DEPTH_REDUCE_FS } from "./depth-pyramid";
 import { DOF_FINAL_FS, DOF_FS } from "./dof";
 import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
 import { VOL_BLUR_FS, VOL_FS, volSteps } from "./vol";
@@ -168,6 +169,7 @@ export function makePortRenderer(
   let shadowProg: GLProgram | null = null;
   let ptShadowProg: GLProgram | null = null;
   let blurProg: GLProgram | null = null;
+  let depthReduceProg: GLProgram | null = null;
   let dofProg: GLProgram | null = null;
   let dofFinalProg: GLProgram | null = null;
   let taaProg: GLProgram | null = null;
@@ -218,6 +220,11 @@ export function makePortRenderer(
     compileInto(ptShadowProg, gl.FRAGMENT_SHADER, PT_SHADOW_FS, "pt shadow fs");
     link(ptShadowProg, "pt shadow");
     ptShadowPosLoc = gl.getAttribLocation(ptShadowProg, "aPos");
+
+    depthReduceProg = gl.createProgram()!;
+    compileInto(depthReduceProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "depth reduce vs");
+    compileInto(depthReduceProg, gl.FRAGMENT_SHADER, DEPTH_REDUCE_FS, "depth reduce fs");
+    link(depthReduceProg, "depth reduce");
 
     blurProg = gl.createProgram()!;
     compileInto(blurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "blur vs");
@@ -416,6 +423,9 @@ export function makePortRenderer(
   /** The motion target, for the composite's Motion view. */
   const MOTION_UNIT = 10;
   const PREV_DEPTH_UNIT = 11;
+  // Unit 8 is the first free slot during composite; 12 and 13 are also free.
+  const DEPTH_BOUNDS_UNITS = [8, 12, 13] as const;
+  const depthBounds: { fbo: GLFramebuffer | null; tex: GLTexture; w: number; h: number }[] = [];
   /**
    * GI-lit mode (High): the scene programs take matte surfaces' ambient from
    * last frame's GI buffer instead of the flat ground-to-sky hemisphere.
@@ -796,6 +806,11 @@ export function makePortRenderer(
     }
     sceneDepthTex = prevSceneDepthTex = null;
     hasPrevDepth = depthFrameDone = false;
+    for (const target of depthBounds) {
+      gl.deleteFramebuffer(target.fbo);
+      gl.deleteTexture(target.tex);
+    }
+    depthBounds.length = 0;
     if (blurAFbo) gl.deleteFramebuffer(blurAFbo);
     if (blurATex) gl.deleteTexture(blurATex);
     if (blurBFbo) gl.deleteFramebuffer(blurBFbo);
@@ -1756,6 +1771,31 @@ export function makePortRenderer(
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, useSceneMips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       if (useSceneMips) gl.generateMipmap(gl.TEXTURE_2D);
 
+      if (depthReduceProg && sceneDepthTex && (quality >= 1 || debugView === 6)) {
+        markPass("depth-pyramid");
+        gl.useProgram(depthReduceProg);
+        gl.uniform1i(u(depthReduceProg, "uSource"), 0);
+        let source = sceneDepthTex;
+        for (let i = 0; i < DEPTH_BOUNDS_UNITS.length; i++) {
+          const scale = 2 ** (i + 1);
+          const w = Math.ceil(size.w / scale), h = Math.ceil(size.h / scale);
+          if (!depthBounds[i]) {
+            const fbo = gl.createFramebuffer();
+            const tex = mkTex(w, h, gl.NEAREST);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+            depthBounds[i] = { fbo, tex, w, h };
+          }
+          const target = depthBounds[i];
+          gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+          gl.viewport(0, 0, target.w, target.h);
+          gl.bindTexture(gl.TEXTURE_2D, source);
+          gl.uniform1i(u(depthReduceProg, "uFromScene"), i === 0 ? 1 : 0);
+          drawTriArrays(0, 3);
+          source = target.tex;
+        }
+      }
+
       markPass("bloom");
       // GI and SSR still use current-frame emissive glow with visible bloom off.
       if (bloomAmt > 0.005 || useSceneMips || debugView === 4 || debugView === 7 || debugView === 8 || debugView === 13) {
@@ -2096,6 +2136,12 @@ export function makePortRenderer(
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(compProg);
       gl.uniform1i(u(compProg, "uBlueNoise"), BLUE_NOISE_UNIT);
+      for (let i = 0; i < DEPTH_BOUNDS_UNITS.length; i++) {
+        const unit = DEPTH_BOUNDS_UNITS[i];
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, depthBounds[i]?.tex ?? gNormalTex);
+        gl.uniform1i(u(compProg, `uDepthBounds[${i}]`), unit);
+      }
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
       gl.uniform1i(u(compProg, "uScene"), 0);
@@ -2307,7 +2353,7 @@ export function makePortRenderer(
       giLitReady = aoGiRuns && aoHistIndirect;
       // This frame's depth matches prevCamU from here on: next frame may use it.
       depthFrameDone = true;
-      for (let unit = 0; unit <= PREV_DEPTH_UNIT; unit++) {
+      for (let unit = 0; unit <= DEPTH_BOUNDS_UNITS[DEPTH_BOUNDS_UNITS.length - 1]; unit++) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }
