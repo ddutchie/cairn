@@ -181,6 +181,31 @@ function getGlyphRuns(font, index) {
 
 const meshes = new WeakMap();
 const packedInstances = new Stream();
+const billboards = new Stream(1024);
+const skyParams = new Float32Array(12);
+
+// Camera-facing glow sprites (fireflies, embers, wisps): three float4 each, expanded in Metal.
+function packBillboards(items) {
+  billboards.size = 0;
+  billboards.reserve(items.length * 12);
+  const d = billboards.data;
+  let i = 0;
+  for (const b of items) {
+    d[i] = b.x; d[i + 1] = b.y; d[i + 2] = b.z; d[i + 3] = b.rx;
+    d[i + 4] = b.ry; d[i + 5] = b.r; d[i + 6] = b.g; d[i + 7] = b.b;
+    d[i + 8] = b.a; d[i + 9] = b.glow; d[i + 10] = 0; d[i + 11] = 0;
+    i += 12;
+  }
+  billboards.size = i;
+}
+
+// The sky WebGL's ENH_SKY_FS draws: top and horizon (0..255), horizon row, dither, cloud cover.
+function packSky(fb) {
+  const s = fb.recordSky;
+  if (!s) return null;
+  skyParams.set([s.topR, s.topG, s.topB, s.horFrac, s.horR, s.horG, s.horB, s.dither, fb.skyClouds ?? 0, 0, 0, 0]);
+  return skyParams;
+}
 const newMeshes = [];
 const activeBatches = [];
 const batches = [];
@@ -585,6 +610,7 @@ globalThis.nativeGame = {
     renderer.fb.drawResidentMesh = residentMeshes ? (metalSway ? captureMesh : captureRigidMesh) : undefined;
     renderer.draw(alpha);
     packInstances();
+    packBillboards(renderer.fb.gpuBillboards);
     if (!riverSeen && riverVersion !== -1) {
       riverVersion = -1;
       river.size = 0;
@@ -596,6 +622,7 @@ globalThis.nativeGame = {
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,
       // The same grade and post settings WebGL's composite and TAA finish read.
       post: post ? [post.bloom, post.vignette, post.grain, post.seed] : null,
-      grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat };
+      grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat,
+      sky: packSky(fb), billboards: billboards.view() };
   }
 };

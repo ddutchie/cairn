@@ -65,6 +65,12 @@ final class NativeGameView: UIView {
     private let metalSway = !ProcessInfo.processInfo.arguments.contains("--cpu-sway")
     private let residentRiver = !ProcessInfo.processInfo.arguments.contains("--stream-river")
     private let overlayPipeline: MTLRenderPipelineState
+    private let skyPipeline: MTLRenderPipelineState
+    private let billboardPipeline: MTLRenderPipelineState
+    private let skyDepthState: MTLDepthStencilState
+    private let billboardDepthState: MTLDepthStencilState
+    private let skyEnabled = !ProcessInfo.processInfo.arguments.contains("--flat-sky")
+    private var billboards: MTLBuffer?
     private let presentPipeline: MTLRenderPipelineState
     private let bloomExtractPipeline: MTLRenderPipelineState
     private let bloomBlurPipeline: MTLRenderPipelineState
@@ -110,7 +116,7 @@ final class NativeGameView: UIView {
     private var drawLink: CADisplayLink?
     // Buffers JS rewrites every frame rotate through three slots, so the CPU can
     // build frame N+1 while the GPU still reads frame N. `--serial` is the control.
-    private struct FrameBuffers { var uniforms, world, overlay, instances, shadowCasters: MTLBuffer? }
+    private struct FrameBuffers { var uniforms, world, overlay, instances, shadowCasters, billboards: MTLBuffer? }
     private var frameBuffers = [FrameBuffers](repeating: FrameBuffers(), count: 3)
     private var frameSlot = 0
     private var inFlight = 0
@@ -134,7 +140,7 @@ final class NativeGameView: UIView {
     private static let taau = taaOn && crisp >= 2 && ProcessInfo.processInfo.arguments.contains("--taau")
     private static let renderScale = taau ? crisp / 2 : crisp
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
-    private static let uniformFloats = 300
+    private static let uniformFloats = 320
     // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
     private static let objectMotion: Float = ProcessInfo.processInfo.arguments.contains("--camera-motion") ? 0 : 1
     private var depthTargets: [MTLTexture] = []
@@ -270,6 +276,24 @@ final class NativeGameView: UIView {
         grassPipeline = try pipeline("nativeGrassVertex", "nativeWorldFragment", depth: true, motion: true)
         meshPipeline = try pipeline("nativeMeshVertex", "nativeWorldFragment", depth: true, motion: true)
         overlayPipeline = try pipeline("nativeHUDVertex", "nativeHUDFragment", blend: true)
+        skyPipeline = try pipeline("nativeFullscreenVertex", "nativeSky", depth: true, motion: true)
+        let sprites = MTLRenderPipelineDescriptor()
+        sprites.vertexFunction = lib.makeFunction(name: "nativeBillboardVertex")
+        sprites.fragmentFunction = lib.makeFunction(name: "nativeBillboardFragment")
+        sprites.depthAttachmentPixelFormat = .depth32Float
+        sprites.colorAttachments[0].pixelFormat = .rgba16Float
+        sprites.colorAttachments[0].isBlendingEnabled = true
+        sprites.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        sprites.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        sprites.colorAttachments[0].sourceAlphaBlendFactor = .one
+        sprites.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        // The motion target keeps the surface's motion and adds 2 to alpha: the reactive mark.
+        sprites.colorAttachments[1].pixelFormat = .rgba16Float
+        sprites.colorAttachments[1].writeMask = .alpha
+        sprites.colorAttachments[1].isBlendingEnabled = true
+        sprites.colorAttachments[1].sourceAlphaBlendFactor = .one
+        sprites.colorAttachments[1].destinationAlphaBlendFactor = .one
+        billboardPipeline = try device.makeRenderPipelineState(descriptor: sprites)
         presentPipeline = try pipeline("nativeFullscreenVertex", "nativePresentFragment")
         taaPipeline = try pipeline("nativeFullscreenVertex", "nativeTAA")
         finishPipeline = try pipeline("nativeFullscreenVertex", "nativeFinish")
@@ -287,6 +311,16 @@ final class NativeGameView: UIView {
             throw NativeGameError.unavailable
         }
         self.depthState = depthState
+        descriptor.isDepthWriteEnabled = false
+        guard let billboardDepthState = device.makeDepthStencilState(descriptor: descriptor) else {
+            throw NativeGameError.unavailable
+        }
+        self.billboardDepthState = billboardDepthState
+        descriptor.depthCompareFunction = .always
+        guard let skyDepthState = device.makeDepthStencilState(descriptor: descriptor) else {
+            throw NativeGameError.unavailable
+        }
+        self.skyDepthState = skyDepthState
         super.init(frame: .zero)
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
            let source = game.objectForKeyedSubscript("terrainWorkerSource")?.toString() {
@@ -408,10 +442,11 @@ final class NativeGameView: UIView {
         frameSlot = (frameSlot + 1) % frameBuffers.count
         let slot = frameBuffers[frameSlot]
         uniforms = slot.uniforms; world = slot.world; overlay = slot.overlay
-        instances = slot.instances; shadowCasters = slot.shadowCasters
+        instances = slot.instances; shadowCasters = slot.shadowCasters; billboards = slot.billboards
         defer {
             frameBuffers[frameSlot] = FrameBuffers(uniforms: uniforms, world: world, overlay: overlay,
-                                                   instances: instances, shadowCasters: shadowCasters)
+                                                   instances: instances, shadowCasters: shadowCasters,
+                                                   billboards: billboards)
         }
         let start = CACurrentMediaTime()
         bank += lastTime == 0 ? Self.step : min(4 * Self.step, link.timestamp - lastTime)
@@ -447,6 +482,12 @@ final class NativeGameView: UIView {
         frameUniforms[294] = gradeEntries
         let post = frame.objectForKeyedSubscript("post")?.toArray() as? [Double]
         for i in 0..<4 { frameUniforms[296 + i] = Float(post?.count == 4 ? post![i] : 0) }
+        // u[75...77] = sky: top (0..255) + horizon row, horizon + dither, clouds + on.
+        let sky = frame.objectForKeyedSubscript("sky")?.toArray() as? [Double]
+        let hasSky = skyEnabled && sky?.count == 12
+        for i in 0..<12 { frameUniforms[300 + i] = Float(hasSky ? sky![i] : 0) }
+        frameUniforms[310] = hasSky ? 1 : 0
+        let billboardCount = copy(frame.objectForKeyedSubscript("billboards"), into: &billboards) / 48
         if let map = frame.objectForKeyedSubscript("puddleMap"), !map.isNull {
             updatePuddles(map, side: Int(frameUniforms[265]))
         }
@@ -541,6 +582,13 @@ final class NativeGameView: UIView {
         sceneEncoder.setFragmentTexture(pointDepth, index: 4)
         sceneEncoder.setFragmentTexture(puddleTexture, index: 5)
         sceneEncoder.setFragmentTexture(gradeTexture ?? puddleTexture, index: 6)
+        if hasSky {
+            // The sky first, behind everything: no depth test or write, no motion (TAA reprojects it).
+            sceneEncoder.setDepthStencilState(skyDepthState)
+            sceneEncoder.setRenderPipelineState(skyPipeline)
+            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            sceneEncoder.setDepthStencilState(depthState)
+        }
         sceneEncoder.setRenderPipelineState(landPipeline)
         drawTerrain(sceneEncoder)
         if let world, dynamicCount > 0 {
@@ -559,6 +607,13 @@ final class NativeGameView: UIView {
             sceneEncoder.setVertexBuffer(grass, offset: 0, index: 0)
             sceneEncoder.setVertexBuffer(grassTemplate, offset: 0, index: 2)
             sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: grassTemplateCount, instanceCount: grassCount)
+        }
+        if let billboards, billboardCount > 0, !isolateShadow {
+            // Depth-tested, no depth write, alpha blended; they mark themselves reactive for TAA.
+            sceneEncoder.setDepthStencilState(billboardDepthState)
+            sceneEncoder.setRenderPipelineState(billboardPipeline)
+            sceneEncoder.setVertexBuffer(billboards, offset: 0, index: 0)
+            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: billboardCount)
         }
         sceneEncoder.endEncoding()
         if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
@@ -1365,6 +1420,163 @@ final class NativeGameView: UIView {
         float2 p = float2((id << 1) & 2, id & 2);
         return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), p};
     }
+    // The sky as SKY_DOME_GLSL and ENH_SKY_FS (sky.ts), colours 0..255 like the sky uniforms.
+    float skyHash(float2 p) {
+        p = fract(p * float2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+    }
+    float skyNoise(float2 p) {
+        float2 i = floor(p), f = fract(p);
+        float2 w = f * f * (3.0 - 2.0 * f);
+        return mix(mix(skyHash(i), skyHash(i + float2(1.0, 0.0)), w.x),
+                   mix(skyHash(i + float2(0.0, 1.0)), skyHash(i + float2(1.0, 1.0)), w.x), w.y);
+    }
+    float skyFbm(float2 p) {
+        float v = 0.0, a = 0.5;
+        for (int i = 0; i < 4; i++) {
+            v += skyNoise(p) * a;
+            p = p * 2.03 + float2(17.1, 9.2);
+            a *= 0.5;
+        }
+        return v;
+    }
+    float3 skyStars(float3 d, float3 top, float time, float cell) {
+        float topLuma = dot(top, float3(0.299, 0.587, 0.114));
+        if (topLuma >= 58.0 || d.z <= 0.04) return float3(0.0);
+        float3 c = floor(d / cell);
+        float r = fract(sin(dot(c, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+        if (r <= 0.9935) return float3(0.0);
+        float tw = 0.55 + 0.45 * sin(time * 2.4 + r * 628.0);
+        float fade = smoothstep(0.04, 0.35, d.z) * clamp((58.0 - topLuma) / 38.0, 0.0, 1.0);
+        return float3(195.0, 215.0, 255.0) * (tw * fade * 0.65);
+    }
+    float skyLow(float3 sunDir) {
+        return smoothstep(-0.22, 0.0, sunDir.z) * (1.0 - smoothstep(0.08, 0.5, sunDir.z));
+    }
+    float skyMoonK(float3 sunCol) {
+        return clamp((0.3 - dot(sunCol, float3(0.299, 0.587, 0.114))) / 0.2, 0.0, 1.0);
+    }
+    float3 skyTint(float moonK) { return mix(float3(1.0, 0.42, 0.16), float3(0.55, 0.66, 0.95), moonK); }
+    float3 skyScatter(float3 d, float3 sunDir, float3 sunCol) {
+        float lum = dot(sunCol, float3(0.299, 0.587, 0.114));
+        if (lum < 0.02) return float3(0.0);
+        float moonK = skyMoonK(sunCol);
+        float low = skyLow(sunDir);
+        float3 tint = skyTint(moonK);
+        float mu = max(dot(d, sunDir), 0.0);
+        float mie = pow(mu, mix(12.0, 4.5, low)) * (0.35 + 0.4 * low) + pow(mu, 96.0) * 0.85;
+        float3 glowCol = mix(sunCol, tint * max(lum, 0.12) * 1.5, low * (1.0 - 0.5 * moonK));
+        float3 col = glowCol * (mie * 90.0);
+        float band = pow(1.0 - clamp(d.z, 0.0, 1.0), 7.0);
+        float hl = length(d.xy), sl = length(sunDir.xy);
+        float az = hl > 1e-4 && sl > 1e-4 ? dot(d.xy / hl, sunDir.xy / sl) * 0.5 + 0.5 : 0.5;
+        col += tint * 255.0 * band * low * (0.12 + 0.55 * az * az) * mix(1.0, 0.3, moonK);
+        return col;
+    }
+    float4 skyClouds(float3 d, float3 top, float3 hor, float3 sunDir, float3 sunCol, float time, float cover) {
+        if (cover <= 0.001 || d.z <= 0.02) return float4(0.0);
+        float2 p = d.xy / (d.z + 0.08) * 3.2 + float2(time * 0.022, time * 0.009);
+        float n = skyFbm(p);
+        float edge = 1.0 - cover * 0.62;
+        float a = smoothstep(edge - 0.06, edge + 0.16, n) * smoothstep(0.02, 0.22, d.z);
+        if (a <= 0.001) return float4(0.0);
+        float lit = clamp((n - skyFbm(p + sunDir.xy * 0.18)) * 4.0 + 0.5, 0.0, 1.0);
+        float day = clamp(dot(top, float3(0.299, 0.587, 0.114)) / 140.0, 0.0, 1.0);
+        float3 base = mix(hor, top, 0.25) * mix(0.62, 1.0, day) + float3(70.0) * day;
+        float3 sun = sunCol * 255.0 * (0.18 + 0.32 * lit) * mix(0.4, 1.0, day);
+        float moonK = skyMoonK(sunCol);
+        float low = skyLow(sunDir);
+        float toward = max(dot(normalize(d), sunDir), 0.0);
+        float3 under = skyTint(moonK) * 255.0 * low * (0.18 + 0.4 * lit) * (0.5 + 0.5 * toward) * mix(1.0, 0.25, moonK);
+        float storm = smoothstep(0.55, 1.0, cover);
+        float3 col = (base + sun + under * (1.0 - 0.6 * storm)) * (1.0 - 0.38 * storm);
+        col = mix(col, float3(dot(col, float3(0.333))), 0.35 * storm);
+        return float4(col, a * mix(0.85, 0.97, storm));
+    }
+    constant float skyBayer[16] = {-8, 0, -6, 2, 4, -4, 6, -2, -5, 3, -7, 1, 7, -1, 5, -3};
+    struct SceneTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
+    // u[75] = top + horizon row fraction, u[76] = horizon + dither, u[77].x = cloud cover.
+    fragment SceneTargets nativeSky(PresentOut in [[stage_in]], constant float4* u [[buffer(1)]],
+                                    texture2d<float> grade [[texture(6)]]) {
+        float2 size = u[9].zw;
+        float2 px = in.uv * size;
+        float3 top = u[75].xyz, hor = u[76].xyz;
+        float horY = max(1.0, round(size.y * u[75].w));
+        float yTop = floor(px.y);
+        float3 col = mix(top, hor, clamp(yTop / horY, 0.0, 1.0));
+        if (u[76].w > 0.0 && yTop < horY) {
+            int2 g = int2(floor(px));
+            col += skyBayer[(g.y & 3) * 4 + (g.x & 3)] * u[76].w * 0.4;
+        }
+        float time = u[5].w;
+        float3 sunDir = u[7].xyz, sunCol = u[8].xyz;
+        float2 ndc = float2(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+        float3 ray = normalize(u[3].xyz + u[1].xyz * (ndc.x / u[0].w) + u[2].xyz * (ndc.y / u[1].w));
+        float focal = u[0].w * size.x * 0.5;
+        float sunLuma = dot(sunCol, float3(0.299, 0.587, 0.114));
+        float sd = max(dot(ray, sunDir), 0.0);
+        float3 glow = 0.0;
+        col += skyStars(ray, top, time, 2.0 / focal);
+        col += skyScatter(ray, sunDir, sunCol);
+        if (sunLuma > 0.08) glow += sunCol * (pow(sd, 48.0) * 0.45);
+        // The sun by day, the moon by night.
+        float moonK = clamp((0.3 - sunLuma) / 0.2, 0.0, 1.0);
+        float cosR = mix(0.99939, 0.99896, moonK);
+        if (sd > cosR) {
+            float3 disc = mix(float3(255.0, 252.0, 240.0), float3(232.0, 238.0, 248.0), moonK);
+            if (moonK > 0.01) {
+                float2 q = floor(float2(px.x, size.y - px.y) * 0.25) + 7.0;
+                if (fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) > 0.55) disc *= 0.86;
+            }
+            float limbU = clamp((sd - cosR) / max(1.0 - cosR, 0.0001), 0.0, 1.0);
+            float limb = limbU * limbU * (3.0 - 2.0 * limbU);
+            col = mix(col, disc, limb);
+            glow += disc / 255.0 * (limb * (0.9 - moonK * 0.45));
+        }
+        float4 cloud = skyClouds(ray, top, hor, sunDir, sunCol, time, u[77].x);
+        col = mix(col, cloud.rgb, cloud.a);
+        glow *= 1.0 - cloud.a;
+        float3 c = clamp(floor(col + 0.5), 0.0, 255.0) / 255.0;
+        // WebGL's glow target feeds its bloom; here it is headroom the native bloom picks up.
+        float3 linear = nativeLinear(nativeGrade(c, c, 0.0, u, grade)) + saturate(glow);
+        SceneTargets out;
+        out.color = half4(half3(linear), 1.0);
+        out.motion = half4(0.0);
+        return out;
+    }
+
+    // Camera-facing glow sprites as BILLBOARD_VS / BILLBOARD_FS (billboard.ts).
+    // Per sprite: (x, y, z, rx), (ry, r, g, b), (a, glow, 0, 0); colour 0..255.
+    struct BillboardOut { float4 position [[position]]; float2 uv; float4 color; float glow; };
+    vertex BillboardOut nativeBillboardVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                              const device float4* items [[buffer(0)]],
+                                              constant float4* u [[buffer(1)]]) {
+        constexpr float2 corners[6] = {float2(-1,-1), float2(1,-1), float2(1,1),
+                                        float2(-1,-1), float2(1,1), float2(-1,1)};
+        float4 a = items[instance * 3], b = items[instance * 3 + 1], c = items[instance * 3 + 2];
+        float2 k = corners[id];
+        float3 p = a.xyz + u[1].xyz * (a.w * k.x) + u[2].xyz * (b.x * k.y);
+        float3 d = p - u[0].xyz;
+        float z = dot(d, u[3].xyz);
+        float n = u[2].w, f = u[3].w;
+        return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
+                k, float4(nativeLinear(b.yzw / 255.0), c.x), c.y};
+    }
+    fragment SceneTargets nativeBillboardFragment(BillboardOut in [[stage_in]]) {
+        float d2 = dot(in.uv, in.uv);
+        if (d2 >= 1.0) discard_fragment();
+        float fall = 1.0 - d2;
+        float a = in.color.a * fall * fall;
+        if (a < 0.01) discard_fragment();
+        // WebGL writes rgb × min(glow × 1.5, 1.5) to its glow target; here it lifts the sprite above white.
+        float lift = min(in.glow * 1.5, 1.5) * saturate(in.color.a * fall) / max(a, 0.01);
+        SceneTargets out;
+        out.color = half4(half3(in.color.rgb * (1.0 + 0.6 * lift)), half(a));
+        // Only alpha is written (blend add): +2 marks the pixel reactive for TAA.
+        out.motion = half4(0.0, 0.0, 0.0, 2.0);
+        return out;
+    }
     float nativeViewDepth(float depth, constant float4* u) {
         float n = u[2].w, f = u[3].w;
         return n * f / (f - depth * (f - n));
@@ -1653,9 +1865,11 @@ final class NativeGameView: UIView {
 
         // The nearest surface's motion, so a moving edge carries its own history.
         // back: xy = uv offset to last frame, z = last frame's view depth.
+        // Alpha: 1 = surface motion, 0 = none (sky), plus 2 per glow sprite on top (reactive).
         float4 mv = motion.read(uint2(nearPx));
+        bool reactive = motion.read(uint2(clamp(c0, int2(0), rMax))).a > 1.5;
         float3 back;
-        if (mv.a > 0.5) {
+        if (fmod(mv.a, 2.0) > 0.5) {
             back = mv.xyz;
         } else {
             // Surfaces always write motion; none means it was behind last frame's camera.
@@ -1695,6 +1909,8 @@ final class NativeGameView: UIView {
         float speedPx = length((prevUv - uv) * rSz);
         float a = upscale ? max(mix(0.12, 0.4, saturate(speedPx / 8.0)), moved ? 0.3 : 0.0) * wMax
                           : max(mix(0.1, 0.35, saturate(speedPx / 8.0)), moved ? 0.3 : 0.0);
+        // Sprites carry no motion of their own: lean on this frame so they do not smear.
+        if (reactive) a = max(a, 0.55 * (upscale ? wMax : 1.0));
         float3 col = mix(taaRGB(h), now.rgb, a);
         return half4(half3(clamp(col, 0.0, p.z)), 1.0);
     }

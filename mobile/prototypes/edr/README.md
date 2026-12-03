@@ -625,3 +625,24 @@ Time every pass on the device.
   Crisp. The HUD draws after them. The native fixture no longer turns grain off,
   matching the phone default.
 - Bloom strength follows `fb.gpuPost.bloom` (0.45 at Little Fire's night value).
+
+### Sky and billboards
+
+- Sky: `fb.recordSky` (top, horizon, horizon row, dither) and `fb.skyClouds`, in
+  u[75…77]. A fullscreen pass at the start of the scene pass ports
+  `SKY_DOME_GLSL` and `ENH_SKY_FS`: the row gradient with the 4×4 dither, stars
+  fixed to directions, sun and moon scatter, the disc, and the cloud deck, then
+  the grade. It writes no depth or motion, so TAA reprojects it with the camera.
+  WebGL's glow target is added as headroom above white, which the native bloom
+  picks up. `--flat-sky` is the control (the old clear colour). The default
+  Little Fire camera shows only a strip of sky; `--cozy-night` shows the most.
+- Billboards: `fb.gpuBillboards` (fireflies, embers, wisps, projectile glows),
+  three float4 per sprite, expanded to camera-facing quads in the vertex shader
+  with the TAA jitter. They draw last in the scene pass with depth test, no
+  depth write and alpha blend, as `BILLBOARD_FS` does. Glow lifts the sprite
+  above white instead of writing a separate glow target.
+- Reactive mask: sprites have no motion of their own, so they add 2 to the
+  motion target's alpha (alpha-only write, additive blend), keeping the surface
+  motion underneath. The TAA resolve reads alpha mod 2 for "has motion" and
+  leans at least 55% on the current frame where the mark is set, so sprites
+  don't smear.
