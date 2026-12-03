@@ -14,7 +14,7 @@ import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 import { playEvents } from "@app/components/arcade/sound";
 import { DEBUG3D_VIEWS, DESKTOP_ARCADE_FX, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
-import { findGame } from "./games";
+import { findGame, setupNight8 } from "./games";
 import { mountPassAudit } from "./pass-audit";
 import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
 
@@ -73,6 +73,10 @@ const writeSave = (save: unknown): boolean => {
   }
 };
 const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data(), save: readSave() });
+// ?fixture=night8 (little-fire): the native Metal prototype's scene, to compare renderers.
+// ?phase=day|night sets the time of day after it.
+if (game.id === "little-fire" && q.get("fixture") === "night8") setupNight8(sim, W, H);
+if (game.id === "little-fire" && (q.get("phase") === "day" || q.get("phase") === "night")) (sim as any).setPhase(q.get("phase"));
 const ren = new game.Ren(createCanvasBackend(canvas, { gpu3D: q.get("cpu") !== "1", hdr: q.get("hdr") === "1" }), sim);
 // Engine profiler (toolbar toggle, persists `prof=1` in the URL): per-frame
 // tri/light census + span table in the status line. Renderers read `fb.prof`,
