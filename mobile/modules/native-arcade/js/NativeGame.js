@@ -1,3 +1,4 @@
+/* global nativeTerrainRequest -- set by NativeGameView on the JavaScriptCore context */
 import { LittleFireSim, WORLD_R } from "../../../../shared/arcade/little-fire/sim";
 import { BAKE_R } from "../../../../shared/arcade/little-fire/ground";
 import { LittleFireRenderer } from "../../../../shared/arcade/little-fire/render";
