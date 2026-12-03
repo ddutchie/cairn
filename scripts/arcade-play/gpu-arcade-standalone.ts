@@ -19,6 +19,7 @@ import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { runGpuBench } from "@app/components/arcade/gpu-bench";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
@@ -157,7 +158,20 @@ function start(boot: ArcadeBootPayload): void {
         });
         post({ type: "copy", id, text });
       }),
+    // Up to 4x Crisp here, past the phone cap: the point is to see what it costs.
+    bench: (progress) => {
+      benching = true;
+      cancelInput();
+      return runGpuBench({ draw: () => renderer.draw(0), progress }).finally(() => {
+        benching = false;
+        clock.reset();
+        last = performance.now();
+        dirtyResize = true;
+      });
+    },
   });
+  /** True while the benchmark draws: the game holds still and the loop draws nothing. */
+  let benching = false;
 
   let gw = boot.width;
   let gh = boot.height;
@@ -376,7 +390,7 @@ function start(boot: ArcadeBootPayload): void {
     const gap = Math.max(0, Math.min(100, now - last));
     last = now;
     let steps = 0;
-    if (paused || contextLost || document.hidden) clock.reset();
+    if (paused || benching || contextLost || document.hidden) clock.reset();
     else steps = clock.advance(gap, 3);
     for (let i = 0; i < steps; i++) {
       sim.step();
@@ -411,7 +425,7 @@ function start(boot: ArcadeBootPayload): void {
     }
     persist();
 
-    if (!contextLost && !document.hidden && (!paused || dirtyResize)) {
+    if (!benching && !contextLost && !document.hidden && (!paused || dirtyResize)) {
       const t0 = performance.now();
       renderer.draw(paused ? 0 : clock.alpha);
       if (sim.impactEcho) {

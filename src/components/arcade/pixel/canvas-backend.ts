@@ -45,6 +45,21 @@ export const setGpuAudit = (on: boolean, mute = 0): void => {
 };
 /** Averaged GPU ms per pass while the audit is on, else null. */
 export const gpuPassMs = (): Record<string, number> | null => lastPassMs;
+/** The audit as last set, so a caller that changes it can put it back. */
+export const gpuAuditState = (): { on: boolean; mute: number } => ({ ...gpuAudit });
+/** The 3D context of the last backend that drew, for `gpuSync`. */
+let lastGl: WebGL2RenderingContext | null = null;
+const syncPixel = new Uint8Array(4);
+/**
+ * Block until the GPU has finished everything sent so far: a one-pixel read
+ * has to wait for it. The benchmark times with this where there are no timer
+ * queries (Safari, so every phone). False when there is no 3D context.
+ */
+export const gpuSync = (): boolean => {
+  if (!lastGl || lastGl.isContextLost()) return false;
+  lastGl.readPixels(0, 0, 1, 1, lastGl.RGBA, lastGl.UNSIGNED_BYTE, syncPixel);
+  return true;
+};
 /** Why the CPU path is active (null-context, init exception, …). */
 let lastGpuNote = "startup";
 let gpuWarned = false;
@@ -264,6 +279,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       }
     }
     const gl = this.gl!;
+    lastGl = gl;
     if (gl.isContextLost()) {
       this.glRen = null;
       return null;

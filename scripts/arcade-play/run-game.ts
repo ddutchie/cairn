@@ -7,6 +7,7 @@
  * window.clearSave() (forget a saved Little Fire run), window.passAudit() (GPU pass cost and contribution)
  */
 import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { runGpuBench } from "@app/components/arcade/gpu-bench";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
@@ -172,13 +173,29 @@ const gameView = document.createElement("div");
 gameView.style.cssText = "position:relative;display:inline-block;vertical-align:top;";
 canvas.before(gameView);
 gameView.appendChild(canvas);
-const perf = mountPerfOverlay(gameView, (patch) => setArcadeFx(patch), { title: () => `${name} ${W}x${H} (harness)` });
+/** True while the benchmark draws: the loop neither steps nor draws. */
+let benching = false;
+const perf = mountPerfOverlay(gameView, (patch) => setArcadeFx(patch), {
+  title: () => `${name} ${W}x${H} (harness)`,
+  bench: (progress) => {
+    benching = true;
+    return runGpuBench({ draw: () => ren.draw(0), progress }).finally(() => {
+      benching = false;
+      clock.reset();
+    });
+  },
+});
 const probe = createFrameProbe(sim, ren);
 const audit = mountPassAudit(optsEl, canvas);
 const tick = (now: number) => {
   const tickStart = performance.now();
   const gap = Math.min(100, now - last);
   last = now;
+  if (benching) {
+    perf.idle();
+    requestAnimationFrame(tick);
+    return;
+  }
   let steps = 0;
   if (win.paused) clock.reset();
   else steps = clock.advance(gap, Infinity);

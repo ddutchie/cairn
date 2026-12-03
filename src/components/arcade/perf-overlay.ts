@@ -7,7 +7,9 @@
 
 import { arcadeFx, DEBUG3D_GROUPS, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { HitchRecorder, type FrameWork } from "@cairn/shared/arcade/pixel/hitch";
-import { drawHitchButton, drawHitchLabel, drawPassRow, drawPerfTab, HITCH_BTN_W, HITCH_H, HITCH_LABEL_W, hudContentH, HUD_W, PASS_H, ProfilerHud, TAB_H, TAB_W, type ProfilerHudStats } from "@cairn/shared/arcade/pixel/profiler-hud";
+import type { BenchResult } from "./gpu-bench";
+import { benchText } from "./gpu-bench";
+import { drawBenchRow, drawHitchButton, drawHitchLabel, drawPassRow, drawPerfTab, HITCH_BTN_W, HITCH_H, HITCH_LABEL_W, hudContentH, HUD_W, PASS_H, ProfilerHud, TAB_H, TAB_W, type ProfilerHudStats } from "@cairn/shared/arcade/pixel/profiler-hud";
 
 /** Backing pixels per game pixel; the CSS size shrinks on narrow screens. */
 const RES = 2;
@@ -58,6 +60,11 @@ export interface PerfOverlayOptions {
   build?: string;
   /** Put text on the clipboard; hosts without `navigator.clipboard` pass their own. */
   copy?: (text: string) => void | Promise<void>;
+  /**
+   * Run the GPU benchmark (`runGpuBench`) with the game held still. Hosts that
+   * pass this get a Benchmark row; the results open in a sheet that copies.
+   */
+  bench?: (progress: (done: number, total: number) => void) => Promise<BenchResult[]>;
 }
 
 export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<ArcadeFx>) => void, options: PerfOverlayOptions): PerfOverlay {
@@ -93,7 +100,11 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
   const copy = hitchButton("Copy hitch report");
   const clear = hitchButton("Clear hitches");
   hitchRow.append(hitchLabel, timer.button, copy.button, clear.button);
-  column.append(panel, passButton, hitchRow);
+  const benchButton = plainButton("Run GPU benchmark");
+  benchButton.style.minHeight = "44px";
+  const benchCanvas = pixelCanvas(HUD_W, PASS_H);
+  benchButton.appendChild(benchCanvas);
+  column.append(panel, passButton, hitchRow, benchButton);
 
   const tab = plainButton("Show performance panel");
   // A finger needs more than the drawn tab to hit.
@@ -197,6 +208,70 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
       navigator.userAgent,
     ]);
   };
+
+  // Benchmark: a row that runs it, then a sheet over the game with the results.
+  let benchLabel = "BENCHMARK >";
+  let benchRunning = false;
+  const paintBench = () => {
+    size(benchCanvas);
+    paint(benchCanvas, (ctx) => drawBenchRow(ctx, benchLabel, benchRunning));
+  };
+  const showSheet = (text: string) => {
+    const sheet = document.createElement("div");
+    sheet.style.cssText = "position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;gap:8px;padding:12px;padding-top:max(12px,env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom));background:rgba(8,10,16,0.94);color:#e6edf3;font:11px/1.35 ui-monospace,Menlo,monospace;touch-action:pan-y;";
+    const pre = document.createElement("pre");
+    pre.style.cssText = "flex:1;margin:0;overflow:auto;white-space:pre;-webkit-user-select:text;user-select:text;";
+    pre.textContent = text;
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:8px;";
+    const action = (label: string, onClick: (b: HTMLButtonElement) => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.style.cssText = "flex:1;min-height:44px;border:1px solid #2a3348;border-radius:6px;background:#121826;color:#4aa3ff;font:inherit;font-size:13px;";
+      b.addEventListener("click", () => onClick(b));
+      return b;
+    };
+    row.append(
+      action("Copy", (b) => {
+        Promise.resolve()
+          .then(() => copyText(text))
+          .then(() => (b.textContent = "Copied"), () => (b.textContent = "Copy failed"));
+      }),
+      action("Close", () => sheet.remove()),
+    );
+    sheet.append(pre, row);
+    // The sheet's touches are its own, not the game's.
+    for (const type of ["pointerdown", "touchstart", "touchmove"]) sheet.addEventListener(type, (e) => e.stopPropagation());
+    parent.appendChild(sheet);
+  };
+  benchButton.addEventListener("click", () => {
+    const run = options.bench;
+    if (!run || benchRunning) return;
+    benchRunning = true;
+    benchLabel = "BENCHMARK: STARTING";
+    paintBench();
+    const fx = arcadeFx();
+    run((done, total) => {
+      benchLabel = `BENCHMARK: ${done}/${total}`;
+      paintBench();
+    })
+      .then(
+        (results) => showSheet(benchText(results, [
+          `Arcade benchmark: ${options.title()}`,
+          `screen ${window.innerWidth}x${window.innerHeight} @${window.devicePixelRatio}x, settings: crisp ${fx.crisp}, taa ${fx.taa}, quality ${fx.quality}`,
+          `build ${options.build ?? "unknown"}`,
+          navigator.userAgent,
+        ])),
+        (e: unknown) => showSheet(`Benchmark failed: ${e instanceof Error ? e.message : String(e)}`),
+      )
+      .finally(() => {
+        benchRunning = false;
+        benchLabel = "BENCHMARK >";
+        paintBench();
+        restart();
+      });
+  });
   copy.button.addEventListener("click", () => {
     // `then` so a missing clipboard (which throws) shows as a failure too.
     Promise.resolve()
@@ -250,6 +325,8 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
       paint(passCanvas, (ctx) => drawPassRow(ctx, fx.debug3d));
     }
     paintHitches();
+    benchButton.style.display = is3d && options.bench ? "flex" : "none";
+    if (is3d && options.bench) paintBench();
   };
 
   return {

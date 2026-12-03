@@ -242,6 +242,14 @@ export function drawHitchButton(ctx: HudCtx, label: string): void {
   text(ctx, label, Math.round((HITCH_BTN_W - (label.length * ADVANCE - 1)) / 2), 3, BLUE);
 }
 
+/** The benchmark row under the hitch row: a label, amber while it runs. */
+export function drawBenchRow(ctx: HudCtx, label: string, running: boolean): void {
+  box(ctx, HUD_W, PASS_H);
+  ctx.fillStyle = EDGE;
+  ctx.fillRect(0, 0, 1, PASS_H);
+  text(ctx, label, 3, 3, running ? AMBER : BLUE);
+}
+
 function box(ctx: HudCtx, w: number, h: number): void {
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, w, h);
