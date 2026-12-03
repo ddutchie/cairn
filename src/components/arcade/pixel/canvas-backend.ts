@@ -550,6 +550,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       bloom: post?.bloom ?? 0,
       vignette: !post || fb.customBackdrop ? 0 : post.vignette,
       grain: !post || fb.customBackdrop ? 0 : post.grain,
+      grainCell: Math.max(1, Math.round(resK / this.outK)),
       seed: post?.seed ?? 0,
       debug: debugIdx,
       quality: qualIdx,

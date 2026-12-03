@@ -14,6 +14,9 @@ import { SKY_DOME_GLSL } from "./sky";
  * blur (so the grain stays crisp). Needs uPostVig, uPostGrain and uPostSeed.
  */
 export const POST_FINISH_GLSL = `
+// Render pixels per shown pixel: the grain holds one value per shown pixel,
+// so averaging the frame down (Crisp) does not wash it out.
+uniform float uPostGrainCell;
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -28,7 +31,7 @@ vec3 postFinish(vec3 rgb, float alpha, vec2 uv) {
     rgb *= vig;
   }
   if (uPostGrain > 0.0 && alpha > 0.01) {
-    float n = hash12(gl_FragCoord.xy + vec2(uPostSeed * 17.3, uPostSeed * 31.7)) - 0.5;
+    float n = hash12(floor(gl_FragCoord.xy / max(uPostGrainCell, 1.0)) + vec2(uPostSeed * 17.3, uPostSeed * 31.7)) - 0.5;
     rgb += vec3(n * 0.045 * clamp(uPostGrain / 180.0, 0.3, 1.0));
   }
   return rgb;

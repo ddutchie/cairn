@@ -35,6 +35,8 @@ export interface PortPostUniforms {
   bloom: number;
   vignette: number;
   grain: number;
+  /** Render pixels per shown pixel (Crisp over the 3D pixels scale): the grain's cell size. */
+  grainCell?: number;
   seed: number;
   /** Isolated pipeline pass to show instead of the final composite (0 = final). */
   debug?: number;

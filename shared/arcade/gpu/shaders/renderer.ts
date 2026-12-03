@@ -2076,6 +2076,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uPostBloom"), bloomAmt);
       gl.uniform1f(u(compProg, "uPostVig"), post?.vignette ?? 0);
       gl.uniform1f(u(compProg, "uPostGrain"), post?.grain ?? 0);
+      gl.uniform1f(u(compProg, "uPostGrainCell"), post?.grainCell ?? 1);
       gl.uniform1f(u(compProg, "uPostSeed"), post?.seed ?? 0);
       gl.uniform1f(u(compProg, "uHasGodRays"), hasRays);
       gl.uniform2f(u(compProg, "uSunUv"), sunU, sunV);
@@ -2168,6 +2169,7 @@ export function makePortRenderer(
           gl.uniform1i(u(taaFinishProg, "uTex"), 0);
           gl.uniform1f(u(taaFinishProg, "uPostVig"), post?.vignette ?? 0);
           gl.uniform1f(u(taaFinishProg, "uPostGrain"), post?.grain ?? 0);
+          gl.uniform1f(u(taaFinishProg, "uPostGrainCell"), post?.grainCell ?? 1);
           gl.uniform1f(u(taaFinishProg, "uPostSeed"), post?.seed ?? 0);
           drawTriArrays(0, 3);
         }
@@ -2232,6 +2234,7 @@ export function makePortRenderer(
         gl.uniform1f(u(dofFinalProg, "uDofAmt"), dofAmt);
         gl.uniform1f(u(dofFinalProg, "uPostVig"), post?.vignette ?? 0);
         gl.uniform1f(u(dofFinalProg, "uPostGrain"), post?.grain ?? 0);
+        gl.uniform1f(u(dofFinalProg, "uPostGrainCell"), post?.grainCell ?? 1);
         gl.uniform1f(u(dofFinalProg, "uPostSeed"), post?.seed ?? 0);
         drawTriArrays(0, 3);
       }
