@@ -12,7 +12,7 @@ import { useModalOpenHaptic } from "@/haptics";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
 import { GPU_ARCADE_HTML } from "@/webview-assets/gpu-arcade-assets";
-import { unlockWebViewFrameRate } from "@modules/webview-frame-rate";
+import { releaseWebViewFrameRate, unlockWebViewFrameRate } from "@modules/webview-frame-rate";
 import type { LittleFireCue } from "@cairn/shared/arcade/pixel/sound";
 import type { AcousticEcho, AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
@@ -119,6 +119,8 @@ function WebHost({
   const [background, setBackground] = useState(AppState.currentState !== "active");
   const [results, setResults] = useState<ClearedTask[] | null>(null);
   const webRef = useRef<WebView>(null);
+  // The game holds the panel at 120 Hz while open (see unlockWebViewFrameRate); let it go on close.
+  useEffect(() => releaseWebViewFrameRate, []);
   const [webKey, setWebKey] = useState(0);
   const terminated = useRef(false);
   const probe = useRef(0);
@@ -307,7 +309,7 @@ function WebHost({
           webRef.current?.injectJavaScript(bootScript);
           // Let the game draw at 120 Hz on ProMotion; WebKit holds pages near 60 fps by default.
           void unlockWebViewFrameRate().then((r) => {
-            const note = r.ok ? "frame rate: WebKit 60 fps cap lifted" : `frame rate: WebKit 60 fps cap kept (${r.reason ?? "unknown"})`;
+            const note = r.ok ? `frame rate: WebKit 60 fps cap lifted, panel held at ${r.panelHz ?? "?"} Hz` : `frame rate: WebKit 60 fps cap kept (${r.reason ?? "unknown"})`;
             webRef.current?.injectJavaScript(`window.cairnFrameRate=${JSON.stringify(note)};true;`);
           });
         }}

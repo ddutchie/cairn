@@ -21,8 +21,45 @@ public class WebViewFrameRateModule: Module {
     /// Turn the near-60 fps preference off for every web view on screen.
     /// Resolves `{ ok, webViews, reason? }`.
     AsyncFunction("unlock") { (promise: Promise) in
-      DispatchQueue.main.async { promise.resolve(Self.unlockAll()) }
+      DispatchQueue.main.async {
+        var result = Self.unlockAll()
+        if result["ok"] as? Bool == true { result["panelHz"] = Self.holdPanel() }
+        promise.resolve(result)
+      }
     }
+
+    /// Stop holding the panel at its top rate (the game closed).
+    AsyncFunction("release") { (promise: Promise) in
+      DispatchQueue.main.async {
+        Self.pin?.invalidate()
+        Self.pin = nil
+        promise.resolve(nil)
+      }
+    }
+  }
+
+  /// With the 60 fps preference off, WebKit draws a page once per refresh of the
+  /// screen's top rate (120 Hz). ProMotion drops the panel to 60 Hz when nothing
+  /// native asks for more, and WebKit then draws on every other refresh: 30 fps.
+  /// A display link asking for the top rate keeps the panel there while the game
+  /// is open.
+  private static var pin: CADisplayLink?
+  private static let ticker = Ticker()
+
+  private final class Ticker: NSObject {
+    @objc func tick(_ link: CADisplayLink) {}
+  }
+
+  private static func holdPanel() -> Int {
+    let top = UIScreen.main.maximumFramesPerSecond
+    if pin == nil {
+      let link = CADisplayLink(target: ticker, selector: #selector(Ticker.tick(_:)))
+      let fps = Float(top)
+      link.preferredFrameRateRange = CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
+      link.add(to: .main, forMode: .common)
+      pin = link
+    }
+    return top
   }
 
   private static func unlockAll() -> [String: Any] {
