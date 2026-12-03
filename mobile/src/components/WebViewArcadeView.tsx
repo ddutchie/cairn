@@ -12,6 +12,7 @@ import { useModalOpenHaptic } from "@/haptics";
 import { useCornerSafeInsets } from "@/lib/use-corner-safe-insets";
 import { useMotion } from "@/lib/use-motion";
 import { GPU_ARCADE_HTML } from "@/webview-assets/gpu-arcade-assets";
+import { unlockWebViewFrameRate } from "@modules/webview-frame-rate";
 import type { LittleFireCue } from "@cairn/shared/arcade/pixel/sound";
 import type { AcousticEcho, AcousticReflection } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
@@ -302,7 +303,14 @@ function WebHost({
         originWhitelist={["*"]}
         source={{ html: GPU_ARCADE_HTML }}
         injectedJavaScriptBeforeContentLoaded={bootScript}
-        onLoadEnd={() => webRef.current?.injectJavaScript(bootScript)}
+        onLoadEnd={() => {
+          webRef.current?.injectJavaScript(bootScript);
+          // Let the game draw at 120 Hz on ProMotion; WebKit holds pages near 60 fps by default.
+          void unlockWebViewFrameRate().then((r) => {
+            const note = r.ok ? "frame rate: WebKit 60 fps cap lifted" : `frame rate: WebKit 60 fps cap kept (${r.reason ?? "unknown"})`;
+            webRef.current?.injectJavaScript(`window.cairnFrameRate=${JSON.stringify(note)};true;`);
+          });
+        }}
         onMessage={handleMessage}
         onContentProcessDidTerminate={handleTerminate}
         onRenderProcessGone={handleTerminate}

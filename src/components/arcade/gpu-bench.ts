@@ -93,6 +93,8 @@ export interface PresentedResult {
   /** Frames that took more than 1.5 display refreshes. */
   slow: number;
   frames: number;
+  /** The shortest gap between frames, ms: one display refresh. */
+  refreshMs: number;
 }
 
 export interface BenchRun {
@@ -195,7 +197,7 @@ export async function runGpuBench(host: BenchHost): Promise<BenchRun> {
       }
       const refresh = Math.min(...gaps.filter((g) => g > 2));
       const total = gaps.reduce((a, b) => a + b, 0);
-      presented.push({ crisp, upscale, fps: (gaps.length * 1000) / total, slow: gaps.filter((g) => g > refresh * 1.5).length, frames: gaps.length });
+      presented.push({ crisp, upscale, fps: (gaps.length * 1000) / total, slow: gaps.filter((g) => g > refresh * 1.5).length, frames: gaps.length, refreshMs: refresh });
     }
     host.progress?.(steps, steps);
     return { rows, presented, timerStepMs, hdr: gpuHdrTargets() };
@@ -249,7 +251,8 @@ export function benchText(run: BenchRun, header: readonly string[]): string {
   const first = results[0];
   if (again && first) lines.push(`Drift (first setting timed again at the end): ${f2(first.ms)} -> ${f2(again.ms)}`);
   if (run.presented.length) {
-    lines.push("", "Presented (one draw per display refresh, full settings)");
+    const hz = Math.round(1000 / Math.min(...run.presented.map((p) => p.refreshMs)));
+    lines.push("", `Presented (one draw per display refresh, ${hz} Hz here, full settings)`);
     for (const p of run.presented) lines.push(`${pad(crispName(p.crisp) + (p.upscale ? " up" : ""), 7)}${padL(p.fps.toFixed(1), 7)} fps${padL(String(p.slow), 5)} slow of ${p.frames}`);
   }
   return lines.join("\n");
