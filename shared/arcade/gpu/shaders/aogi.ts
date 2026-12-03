@@ -107,6 +107,8 @@ uniform vec3 uSkyHor;
 uniform vec3 uSkySunDir;
 uniform vec3 uSkySunCol;
 uniform float uBentView;
+// Pass audit: 1 while AO is muted, so the GI-lit ambient carries no AO either.
+uniform float uNoAo;
 out vec4 oAoGi;
 ${GI_CODEC_GLSL}${SKY_DOME_GLSL}
 
@@ -327,7 +329,7 @@ void main() {
       vec3 avg = (uSkyTop + uSkyHor) * 0.5 + 1.0;
       sky *= clamp((dome + 1.0) / avg, vec3(0.6), vec3(1.8));
     }
-    float vis = mat > 0.08 ? aoF : 1.0;
+    float vis = mat > 0.08 && uNoAo < 0.5 ? aoF : 1.0;
     outLight = sky * vis + bounce * (0.34 * uGiGain);
   }
   oAoGi = vec4(giEncode(outLight), aoF);

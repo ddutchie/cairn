@@ -32,6 +32,8 @@ const params = (): URLSearchParams => {
   if (opts.touch) p.set("touch", "1");
   if (opts.duo) p.set("duo", "1");
   if (opts.prof) p.set("prof", "1");
+  // Keep a ?crisp= override across the reloads these URLs cause.
+  if (q.has("crisp")) p.set("crisp", String(arcadeFx().crisp));
   return p;
 };
 let W = +opts.w, H = +opts.h, K = +opts.k;
@@ -125,8 +127,14 @@ setProf(opts.prof);
 attachWindowTools(() => sim, () => ren);
 const win = window as any;
 /** Forget this game's saved run (reload to see the title without CONTINUE). */
-win.clearSave = (): void => localStorage.removeItem(saveKey);
+/** Set by clearSave(), so the reload that follows doesn't write the run back. */
+let saveCleared = false;
+win.clearSave = (): void => {
+  saveCleared = true;
+  localStorage.removeItem(saveKey);
+};
 addEventListener("pagehide", () => {
+  if (saveCleared) return;
   sim.suspend?.();
   sim.persist?.(writeSave);
 });

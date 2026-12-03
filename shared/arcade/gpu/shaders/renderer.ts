@@ -338,6 +338,13 @@ export function makePortRenderer(
   let aoHistIdx = 0;
   let volHistIdx = 0;
   let hasAoHist = false;
+  /**
+   * Whether the AO/GI history holds the full indirect light (sky light, AO and
+   * bounce) the GI-lit scene reads as its ambient, or bounce alone for the
+   * composite to add. The scene goes GI-lit only once it holds the former.
+   */
+  let aoHistIndirect = false;
+  let aoHistNoAo = false;
   /** Whether the AO/GI history holds bent normals (debug view 13), not light. */
   let aoHistBent = false;
   let hasVolHist = false;
@@ -519,7 +526,9 @@ export function makePortRenderer(
   // Normally one query times the whole frame. With the pass audit on, the frame
   // is cut into labelled segments instead (timer queries cannot nest), each
   // averaged on its own, and the frame time is their sum.
-  type TimedQuery = { q: GLQuery; label: string };
+  /** `gen` is the audit session a query belongs to: results from an earlier one are dropped. */
+  type TimedQuery = { q: GLQuery; label: string; gen: number };
+  let auditGen = 0;
   const pendingQueries: TimedQuery[] = [];
   let activeQuery: TimedQuery | null = null;
   let lastGpuMs: number | null = null;
@@ -537,11 +546,11 @@ export function makePortRenderer(
     if (!timerExt || !gl.getQueryParameter || !gl.getParameter || !gl.deleteQuery) return;
     const disjoint = Boolean(gl.getParameter(timerExt.GPU_DISJOINT_EXT));
     while (pendingQueries.length > 0) {
-      const { q, label } = pendingQueries[0];
+      const { q, label, gen } = pendingQueries[0];
       const avail = Boolean(gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE!));
       if (!avail) break;
       pendingQueries.shift();
-      if (!disjoint) {
+      if (!disjoint && (label === "frame" || gen === auditGen)) {
         const ns = Number(gl.getQueryParameter(q, gl.QUERY_RESULT!));
         if (Number.isFinite(ns) && ns >= 0) {
           const ms = ns / 1e6;
@@ -567,7 +576,7 @@ export function makePortRenderer(
     const q = gl.createQuery();
     if (!q) return;
     gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
-    activeQuery = { q, label };
+    activeQuery = { q, label, gen: auditGen };
   };
   /** A pass boundary: starts a new timed segment while auditing, otherwise nothing. */
   const markPass = (label: string): void => {
@@ -1339,6 +1348,7 @@ export function makePortRenderer(
     },
     setAudit(on: boolean, mute = 0): void {
       if (on !== auditOn) {
+        auditGen++;
         passMsAvg.clear();
         passSeen.clear();
       }
@@ -1658,7 +1668,8 @@ export function makePortRenderer(
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       const dofAmt = debugView === 0 && (auditMute & 32) === 0 && dofProg && dofFinalProg && litFbo && dofAFbo && dofBFbo
         ? Math.max(0, Math.min(1, post?.dofAmt ?? 0)) : 0;
-      const dofOn = dofAmt > 0.01;
+      // A zero distance would hand the shader equal smoothstep edges (undefined).
+      const dofOn = dofAmt > 0.01 && (post?.dofDist ?? 0) > 0;
       const taaOn = !!post?.taa && debugView === 0 && !!taaProg && !!taaFinishProg && !!litFbo
         && !!taaHistFbo[0] && !!taaHistFbo[1];
       // Both finish the frame after the composite, so it leaves vignette and grain to them.
@@ -1756,7 +1767,16 @@ export function makePortRenderer(
         gl.uniform1i(u(aoGiProg, "uPrevGi"), 4);
         // GI-lit: the scene GI gathers from is already lit by last frame's GI,
         // so light bounces frame to frame and the explicit second bounce is off.
-        const litByGi = giLit() && !!lastRig;
+        // Write full indirect light whenever the scene can be GI-lit, even on
+        // the frame before it is, so the first GI-lit frame doesn't read a
+        // bounce-only buffer as its whole ambient (a dark flash). History of
+        // the other kind is dropped rather than blended in.
+        const litByGi = !!lastRig && (auditMute & 2) === 0 && debugView !== 13;
+        if (litByGi !== aoHistIndirect) { hasAoHist = false; aoHistIndirect = litByGi; }
+        // Muting AO in the pass audit changes what the history holds too.
+        const noAo = (auditMute & 1) !== 0;
+        if (noAo !== aoHistNoAo) { hasAoHist = false; aoHistNoAo = noAo; }
+        gl.uniform1f(u(aoGiProg, "uNoAo"), noAo ? 1 : 0);
         gl.uniform1f(u(aoGiProg, "uBounce"), litByGi || !hasAoHist ? 0 : GI_BOUNCE);
         gl.uniform2f(u(aoGiProg, "uDstSize"), aoW, aoH);
         gl.uniform1f(u(aoGiProg, "uDetailScale"), detailK);
@@ -2055,7 +2075,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uVolEnc"), faintEnc());
       gl.uniform1f(u(compProg, "uGiGain"), post?.gi ?? 1);
       gl.uniform1f(u(compProg, "uGiEnc"), faintEnc());
-      gl.uniform1f(u(compProg, "uIndirect"), giLit() && !!lastRig ? 1 : 0);
+      gl.uniform1f(u(compProg, "uIndirect"), aoGiRuns && aoHistIndirect ? 1 : 0);
       gl.uniform1i(u(compProg, "uMute"), auditMute & 95);
       gl.uniform1f(u(compProg, "uSkyOn"), frameSky ? 1 : 0);
       if (frameSky) {
@@ -2192,7 +2212,7 @@ export function makePortRenderer(
       // Unbind FBO attachments from texture units so next frame has zero FBO feedback loops.
       // Next frame's scene reads this frame's GI only if the pass wrote it
       // (Balanced and High; Low and the views that skip it keep the flat rig).
-      giLitReady = aoGiRuns && debugView !== 13;
+      giLitReady = aoGiRuns && aoHistIndirect;
       // This frame's depth matches prevCamU from here on: next frame may use it.
       depthFrameDone = true;
       for (let unit = 0; unit <= PREV_DEPTH_UNIT; unit++) {

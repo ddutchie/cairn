@@ -58,6 +58,8 @@ export const panel = {
   field(label: string, control: Node): HTMLElement {
     const el = makeEl();
     if (!(control instanceof HTMLSelectElement)) return el("label", { className: "field" }, el("span", {}, label), control);
+    // The text sits beside the stepper, not in a <label>, so name the select directly.
+    if (!control.hasAttribute("aria-label")) control.setAttribute("aria-label", label);
     const step = (dir: number, name: string): HTMLButtonElement => {
       const b = el("button", { type: "button", className: "step", textContent: dir < 0 ? "‹" : "›" });
       b.setAttribute("aria-label", `${name} ${label.toLowerCase()}`);

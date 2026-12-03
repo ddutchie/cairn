@@ -63,7 +63,7 @@ export function ArcadeFxPopover() {
           <Sparkles size={13} />
         </IconButton>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-64 p-3">
+      <PopoverContent align="end" className="w-64 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-3">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">3D quality</span>

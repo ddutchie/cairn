@@ -161,6 +161,8 @@ export function mountPassAudit(parent: HTMLElement, canvas: HTMLCanvasElement): 
     if (busy) return contrib ?? [];
     busy = true;
     measure.disabled = true;
+    // The run sets the audit itself; flipping On mid-run would leave a mixed state.
+    toggle.disabled = true;
     render();
     const wasPaused = win.paused;
     const grain = arcadeFx().grain;
@@ -187,6 +189,7 @@ export function mountPassAudit(parent: HTMLElement, canvas: HTMLCanvasElement): 
       if (grain) setArcadeFx({ grain: true });
       win.paused = wasPaused;
       busy = false;
+      toggle.disabled = false;
       measure.disabled = !on;
       render();
     }
