@@ -636,14 +636,15 @@ export function makePortRenderer(
   let ptShadowDepth: GLRenderbuffer | null = null;
   const SCENE_BUFS = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3];
 
-  const mkTex = (w: number, h: number, minFilter: GLenum, magFilter: GLenum = minFilter): GLTexture => {
+  const mkTex = (w: number, h: number, minFilter: GLenum, magFilter: GLenum = minFilter, halfFloat = false): GLTexture => {
     const t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, halfFloat ? gl.RGBA16F! : gl.RGBA, w, h, 0, gl.RGBA,
+      halfFloat ? gl.HALF_FLOAT! : gl.UNSIGNED_BYTE, null);
     return t;
   };
 
@@ -671,12 +672,8 @@ export function makePortRenderer(
     return halfFloatOk;
   };
   /** A buffer for faint light (fog, GI): half-float where it renders, else 8-bit. */
-  const mkHdrTex = (w: number, h: number, filter: GLenum = gl.LINEAR): GLTexture => {
-    const halfFloat = canHalfFloat();
-    const t = mkTex(w, h, filter);
-    if (halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F!, w, h, 0, gl.RGBA, gl.HALF_FLOAT!, null);
-    return t;
-  };
+  const mkHdrTex = (w: number, h: number, filter: GLenum = gl.LINEAR, magFilter: GLenum = filter): GLTexture =>
+    mkTex(w, h, filter, magFilter, canHalfFloat());
   /** How much the fog and GI passes lift faint light before storing it: 1 in half-float, 4 in 8-bit. */
   const faintEnc = (): number => (canHalfFloat() ? 1 : 4);
 
@@ -848,8 +845,8 @@ export function makePortRenderer(
     sceneFbo = gl.createFramebuffer();
     // Mipmapped scene texture: base pixel uses texelFetch(LOD 0), SSR uses LOD 0,
     // and SSGI reads LOD 1.5 for smooth pre-filtered diffuse bounce.
-    sceneTex = mkTex(w, h, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
-    glowTex = mkTex(w, h, gl.LINEAR);
+    sceneTex = mkHdrTex(w, h, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
+    glowTex = mkHdrTex(w, h, gl.LINEAR);
     gNormalTex = mkTex(w, h, gl.NEAREST);
     motionTex = mkHdrTex(w, h, gl.NEAREST);
     for (let i = 0; i < 2; i++) {
@@ -875,23 +872,23 @@ export function makePortRenderer(
     const okScene = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
 
     blurAFbo = gl.createFramebuffer();
-    blurATex = mkTex(blurW, blurH, gl.LINEAR);
+    blurATex = mkHdrTex(blurW, blurH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurAFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurATex, 0);
 
     blurBFbo = gl.createFramebuffer();
-    blurBTex = mkTex(blurW, blurH, gl.LINEAR);
+    blurBTex = mkHdrTex(blurW, blurH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
 
     wideW = Math.max(1, blurW >> 1);
     wideH = Math.max(1, blurH >> 1);
     wideAFbo = gl.createFramebuffer();
-    wideATex = mkTex(wideW, wideH, gl.LINEAR);
+    wideATex = mkHdrTex(wideW, wideH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, wideAFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, wideATex, 0);
     wideBFbo = gl.createFramebuffer();
-    wideBTex = mkTex(wideW, wideH, gl.LINEAR);
+    wideBTex = mkHdrTex(wideW, wideH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, wideBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, wideBTex, 0);
 
@@ -999,6 +996,7 @@ export function makePortRenderer(
     gl.uniform1f(u(portProg, "uFogEnd"), fog.end);
     gl.uniform3f(u(portProg, "uFogCol"), ...fog.col);
     gl.uniform1f(u(portProg, "uStippleFlip"), (size.h - 1) & 1);
+    if (enhancedActive) gl.uniform1f(u(portProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
     if (wantEnhanced) gl.uniform1f(u(portProg, "uTime"), timeSec);
   };
 
@@ -2140,6 +2138,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uQuality"), quality);
       gl.uniform1f(u(compProg, "uFoam"), post?.foam ?? 0);
       gl.uniform1f(u(compProg, "uFoamTime"), timeSec);
+      gl.uniform1f(u(compProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
       gl.uniform1f(u(compProg, "uDetailScale"), detailK);
       gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
       gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);

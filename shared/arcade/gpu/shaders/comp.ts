@@ -63,6 +63,7 @@ uniform float uQuality;
 // Shore and contact foam on water (0 = off; games opt in), and its clock in seconds.
 uniform float uFoam;
 uniform float uFoamTime;
+uniform float uHdrHighlights;
 uniform float uDetailScale;
 uniform vec3 uEye;
 uniform vec3 uRight;
@@ -417,6 +418,15 @@ void main() {
   }
 
   rgb += bl;
+  if (uHdrHighlights > 0.5) {
+    // A hue-preserving shoulder leaves the authored midtones alone.
+    float peak = max(rgb.r, max(rgb.g, rgb.b));
+    const float knee = 0.9;
+    if (peak > knee) {
+      float excess = peak - knee;
+      rgb *= (knee + (1.0 - knee) * excess / (excess + 1.0 - knee)) / peak;
+    }
+  }
   float alpha = max(sc.a, clamp(dot(bl, vec3(0.3, 0.59, 0.11)) * 2.0, 0.0, 1.0));
 
   // With depth of field on, the lit frame goes to a texture to be blurred, and the dof pass finishes it.

@@ -88,6 +88,7 @@ uniform float uMaxCh;
 uniform sampler2D uGrade;
 uniform float uHasGrade;
 uniform float uGradeMax;
+uniform float uHdrHighlights;
 uniform float uGradeSat;
 uniform float uStippleFlip;
 uniform float uTime;
@@ -262,7 +263,8 @@ void main() {
   // Phase 2: HDR bright/emissive extract in oGlow + G-Buffer world normal & reflectivity in oNorm.
   vec3 over = max(rawLit - vec3(232.0), vec3(0.0)) * (1.0 / 255.0);
   vec3 emGlow = vBase * (vEmit.x * (1.0 / 255.0));
-  vec3 glowCol = clamp((over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog), 0.0, 1.0);
+  vec3 glowCol = (over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog);
+  if (uHdrHighlights < 0.5) glowCol = clamp(glowCol, 0.0, 1.0);
   oGlow = vec4(glowCol, 0.0);
   // Material tag: 0 = sky, 0.04 = self-emissive (flames/crystals, skip AO darkening),
   // 0.12 = matte surface (both lit & pre-shaded games like Tideglass),
@@ -272,6 +274,8 @@ void main() {
   oNorm = vec4(n * 0.5 + 0.5, mat);
 
   vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);
+  // Preserve energy above the display range alongside the authored grade.
+  vec3 headroom = max(rawLit - 255.0, 0.0) * (uHdrHighlights * (1.0 - fog) * (1.0 - vMist.x) / 255.0);
   if (uHasGrade > 0.5) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
@@ -279,9 +283,9 @@ void main() {
       texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
       texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
       texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
-    oCol = vec4(g, 1.0);
+    oCol = vec4(g + headroom, 1.0);
   } else {
-    oCol = vec4(c * (1.0 / 255.0), 1.0);
+    oCol = vec4(c * (1.0 / 255.0) + headroom, 1.0);
   }
 }
 `;
