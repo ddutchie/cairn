@@ -73,6 +73,21 @@ final class NativeGameView: UIView {
     private var billboards: MTLBuffer?
     // Hardware ray tracing for reflections and foam; `--no-rt` is the control (sky-tinted fallback).
     private let rayScene: NativeRayScene?
+    private let rtGI = !ProcessInfo.processInfo.arguments.contains("--no-rt-gi")
+    // Pass views: `--view NAME` shows one pass's output in place of the frame (post passes
+    // off, TAA still accumulating). `--view-cycle` steps through them every 3 s;
+    // `--capture-views` writes Documents/view-NAME.png for each, one second apart.
+    static let passViews = ["final", "ao", "gi", "sky", "reflect", "foam", "albedo", "normal", "light"]
+    private static let fixedView: Int = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "--view"), i + 1 < args.count else { return 0 }
+        return passViews.firstIndex(of: args[i + 1]) ?? 0
+    }()
+    private static let viewCycle = ProcessInfo.processInfo.arguments.contains("--view-cycle")
+    private static let captureViews = ProcessInfo.processInfo.arguments.contains("--capture-views")
+    private var passView = 0
+    private static let freezeFrame = captureViews ? viewWarmup : argInt("--freeze") ?? 0
+    private static let viewWarmup = 600
     private let presentPipeline: MTLRenderPipelineState
     private let bloomExtractPipeline: MTLRenderPipelineState
     private let bloomBlurPipeline: MTLRenderPipelineState
@@ -108,6 +123,7 @@ final class NativeGameView: UIView {
     private var grassBufferCount = 0
     private var grassCount = 0
     private var puddleTexture: MTLTexture?
+    private var blueNoise: MTLTexture?
     private var puddleBytes: MTLBuffer?
     private var shadowCasters: MTLBuffer?
     private var meshes: [Int: (buffer: MTLBuffer, vertices: Int)] = [:]
@@ -345,12 +361,23 @@ final class NativeGameView: UIView {
         blank.usage = .shaderRead
         puddleTexture = device.makeTexture(descriptor: blank)
         grassTemplateCount = copy(game.objectForKeyedSubscript("grassTemplate"), into: &grassTemplate) / 16
+        if let encoded = game.objectForKeyedSubscript("blueNoise")?.toString(),
+           let data = Data(base64Encoded: encoded) {
+            let side = Int(game.objectForKeyedSubscript("blueNoiseSize")?.toInt32() ?? 64)
+            let noise = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg8Unorm, width: side, height: side, mipmapped: false)
+            noise.usage = .shaderRead
+            if data.count == side * side * 2, let texture = device.makeTexture(descriptor: noise) {
+                data.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0,
+                                                       withBytes: $0.baseAddress!, bytesPerRow: side * 2) }
+                blueNoise = texture
+            }
+        }
         metalLayer.device = device
         metalLayer.isOpaque = true
         metalLayer.pixelFormat = .rgba16Float
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
         metalLayer.wantsExtendedDynamicRangeContent = hdr
-        metalLayer.framebufferOnly = Self.captureFrame == 0
+        metalLayer.framebufferOnly = Self.captureFrame == 0 && !Self.captureViews
         isMultipleTouchEnabled = true
     }
 
@@ -457,8 +484,12 @@ final class NativeGameView: UIView {
         let start = CACurrentMediaTime()
         bank += lastTime == 0 ? Self.step : min(4 * Self.step, link.timestamp - lastTime)
         lastTime = link.timestamp
-        let steps = Int(bank / Self.step)
+        // `--freeze N` (and `--capture-views`, from the end of warm-up) holds the simulation, so every
+        // pass view shows the same frame and TAA converges the traced noise.
+        let frozen = Self.freezeFrame > 0 && presentedCount >= Self.freezeFrame
+        let steps = frozen ? 0 : Int(bank / Self.step)
         bank -= Double(steps) * Self.step
+        if frozen { bank = 0 }
         guard let frame = game.invokeMethod("frame", withArguments: [steps, bank / Self.step, residentRiver, residentMeshes, skipBlobShadows, metalSway, directionalShadows, shadowDebug, pointShadows, pointDebug, flatTerrain]),
               !frame.isNull, !frame.isUndefined else { return }
         let recorded = CACurrentMediaTime()
@@ -574,6 +605,21 @@ final class NativeGameView: UIView {
         let traced = rayScene?.top != nil
         frameUniforms[312] = traced ? 1 : 0
         frameUniforms[313] = waterFoam
+        frameUniforms[314] = traced && rtGI ? Float(frame.objectForKeyedSubscript("gi")?.toDouble() ?? 1) : 0
+        frameUniforms[315] = Float(presentedCount % 64)
+        // Views change after a 5 s warm-up; each holds 3 s (cycle) or 1 s (captures).
+        let viewFrames = Self.captureViews ? 120 : 360
+        let viewStep = presentedCount >= Self.viewWarmup ? (presentedCount - Self.viewWarmup) / viewFrames : -1
+        let previousView = passView
+        if Self.viewCycle || Self.captureViews {
+            passView = viewStep < 0 ? 0 : viewStep % Self.passViews.count
+        } else {
+            passView = Self.fixedView
+        }
+        if passView != previousView { print("Pass view: \(Self.passViews[passView])") }
+        let captureView = Self.captureViews && viewStep >= 0 && viewStep < Self.passViews.count &&
+            (presentedCount - Self.viewWarmup) % viewFrames == viewFrames - 1
+        frameUniforms[316] = Float(passView)
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear
@@ -586,8 +632,9 @@ final class NativeGameView: UIView {
         scene.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
         scene.colorAttachments[1].storeAction = taa ? .store : .dontCare
         scene.depthAttachment.loadAction = .clear
-        let isolateShadow = shadowDebug || pointDebug
-        let drawAO = (aoEnabled || aoDebug) && !isolateShadow && !fogDebug
+        let isolateShadow = shadowDebug || pointDebug || passView != 0
+        // Traced AO replaces the screen-space pass (`--no-rt-gi` brings it back).
+        let drawAO = (aoEnabled || aoDebug) && !isolateShadow && !fogDebug && !(traced && rtGI && !aoDebug)
         let drawFog = (fogEnabled || fogDebug) && !isolateShadow && !aoDebug && frameUniforms[187] > 0
         scene.depthAttachment.storeAction = drawAO || drawFog || taa ? .store : .dontCare
         scene.depthAttachment.clearDepth = 1
@@ -599,12 +646,14 @@ final class NativeGameView: UIView {
         sceneEncoder.setFragmentTexture(pointDepth, index: 4)
         sceneEncoder.setFragmentTexture(puddleTexture, index: 5)
         sceneEncoder.setFragmentTexture(gradeTexture ?? puddleTexture, index: 6)
+        sceneEncoder.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
         if let rayScene, let top = rayScene.top, let materials = rayScene.materials {
             sceneEncoder.setFragmentAccelerationStructure(top, bufferIndex: 2)
             sceneEncoder.setFragmentBuffer(materials, offset: 0, index: 3)
             sceneEncoder.useResources(rayScene.resident, usage: .read, stages: .fragment)
         }
-        if hasSky {
+        if passView != 0 { scene.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1) }
+        if hasSky && passView == 0 {
             // The sky first, behind everything: no depth test or write, no motion (TAA reprojects it).
             sceneEncoder.setDepthStencilState(skyDepthState)
             sceneEncoder.setRenderPipelineState(skyPipeline)
@@ -695,7 +744,8 @@ final class NativeGameView: UIView {
         guard let encoder = command.makeRenderCommandEncoder(descriptor: present) else { return }
         if taa {
             encoder.setRenderPipelineState(finishPipeline)
-            var finish = SIMD4<Float>(limit, Self.taau ? Self.sharpen : 0, frameUniforms[297], frameUniforms[298])
+            let clean = passView != 0
+            var finish = SIMD4<Float>(limit, Self.taau ? Self.sharpen : 0, clean ? 0 : frameUniforms[297], clean ? 0 : frameUniforms[298])
             var finishSeed = SIMD4<Float>(frameUniforms[299], Float(Self.crisp), 0, 0)
             encoder.setFragmentBytes(&finish, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
             encoder.setFragmentBytes(&finishSeed, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
@@ -709,6 +759,7 @@ final class NativeGameView: UIView {
         encoder.endEncoding()
         presentedCount += 1
         if presentedCount == Self.captureFrame { encodeCapture(command, drawable.texture) }
+        if captureView { encodeCapture(command, drawable.texture, name: "view-" + Self.passViews[passView]) }
         command.present(drawable)
         #if !targetEnvironment(simulator)
         // The simulator has no presented-time callbacks; its pacing lines read zero.
@@ -740,7 +791,7 @@ final class NativeGameView: UIView {
         if cpuMS > refresh * 1000 { pace.overBudget += 1 }
     }
 
-    private func encodeCapture(_ command: MTLCommandBuffer, _ texture: MTLTexture) {
+    private func encodeCapture(_ command: MTLCommandBuffer, _ texture: MTLTexture, name: String = "capture") {
         let w = texture.width, h = texture.height, row = w * 8
         guard texture.pixelFormat == .rgba16Float,
               let buffer = device.makeBuffer(length: row * h, options: .storageModeShared),
@@ -752,7 +803,14 @@ final class NativeGameView: UIView {
         command.addCompletedHandler { _ in
             let half = buffer.contents().assumingMemoryBound(to: Float16.self)
             var bytes = [UInt8](repeating: 255, count: w * h * 4)
+            var bad = 0
             for i in 0..<(w * h) {
+                // NaN or infinite shows magenta, so a pass view points at where it starts.
+                if !(0..<3).allSatisfy({ Float(half[i * 4 + $0]).isFinite }) {
+                    bad += 1
+                    bytes[i * 4] = 255; bytes[i * 4 + 1] = 0; bytes[i * 4 + 2] = 255
+                    continue
+                }
                 for c in 0..<3 {
                     let x = min(max(Float(half[i * 4 + c]), 0), 1)
                     let srgb = x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055
@@ -766,8 +824,8 @@ final class NativeGameView: UIView {
                                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
                   let png = UIImage(cgImage: image).pngData(),
                   let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-            try? png.write(to: docs.appendingPathComponent("capture.png"))
-            NSLog("Captured frame %d (%d×%d)", Self.captureFrame, w, h)
+            try? png.write(to: docs.appendingPathComponent(name + ".png"))
+            print("Captured \(name) (\(w)×\(h)), \(bad) non-finite pixels")
         }
     }
 
@@ -1432,7 +1490,7 @@ final class NativeGameView: UIView {
     #if NATIVE_RT
     using namespace metal::raytracing;
     struct RTMaterial { float4 rows[3]; const device float* records; uint stride; uint kind; float4 style; };
-    struct RTHit { bool hit; float t; float3 p; float3 n; float3 color; float emission; float sunK; bool lit; };
+    struct RTHit { bool hit; float t; float3 p; float3 n; float3 color; float emission; float sunK; bool lit; bool sway; };
     RTHit rtCast(float3 o, float3 d, float tMax, instance_acceleration_structure scene,
                  const device RTMaterial* materials) {
         ray r(o, d, 0.02, tMax);
@@ -1453,7 +1511,8 @@ final class NativeGameView: UIView {
         out.n = dot(n, d) > 0.0 ? -n : n;
         out.t = h.distance;
         out.p = o + d * h.distance;
-        if (m.kind == 1) {
+        out.sway = m.kind == 2;
+        if (m.kind >= 1) {
             float emission = m.style.y < 0.0 ? v[12] : m.style.y;
             float tint = m.style.y < 0.0 && emission > 0.0 ? max(m.style.x, 1.15) : m.style.x;
             out.color = saturate(float3(v[9], v[10], v[11]) * (tint / 255.0));
@@ -1468,8 +1527,8 @@ final class NativeGameView: UIView {
         }
         return out;
     }
-    // The hit lit as the world shader lights it, without its shadows, then fogged by its view depth.
-    float3 rtShade(RTHit h, constant float4* u) {
+    // The hit lit as the world shader lights it, without its shadows (rtShade: then fogged by its view depth).
+    float3 rtLit(RTHit h, constant float4* u) {
         float3 light = float3(1.0);
         if (h.lit) {
             light = mix(u[6].xyz, u[5].xyz, h.n.z * 0.5 + 0.5);
@@ -1483,7 +1542,10 @@ final class NativeGameView: UIView {
                 light += c.xyz * (c.w * reach * reach * face);
             }
         }
-        float3 lit = h.color * (light + max(0.0, h.emission));
+        return h.color * (light + max(0.0, h.emission));
+    }
+    float3 rtShade(RTHit h, constant float4* u) {
+        float3 lit = rtLit(h, u);
         float z = dot(h.p - u[0].xyz, u[3].xyz);
         float fog = clamp((z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
         return mix(lit, u[10].xyz, fog);
@@ -1496,6 +1558,11 @@ final class NativeGameView: UIView {
     #define RT_ARGS
     #define RT_BIND
     #endif
+    float nativeHash12(float2 p) {
+        float3 p3 = fract(float3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+    }
     float3 nativeGrade(float3 srgb, float3 lit, float fog, constant float4* u, texture2d<float> grade) {
         float4 g = u[73];
         float3 c = clamp(floor(srgb * 255.0 + 0.5), 0.0, g.z);
@@ -1506,9 +1573,14 @@ final class NativeGameView: UIView {
         return float3(grade.read(uint2(c.r, 0)).r, grade.read(uint2(c.g, 0)).g, grade.read(uint2(c.b, 0)).b) + headroom;
     }
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
-                           depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade RT_PARAMS) {
+                           depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade,
+                           texture2d<float> blueNoise RT_PARAMS) {
         float3 n = in.normal;
         bool traced = NATIVE_RT && u[78].x > 0.5;
+        // Pass views (u[79].x): 1 AO, 2 GI bounce, 3 sky GI, 4 reflections, 5 foam, 6 albedo, 7 normal, 8 light.
+        int passView = int(u[79].x);
+        float viewAO = 1.0, viewFoam = 0.0, viewReflectK = 0.0;
+        float3 viewGI = 0.0, viewReflect = 0.0, viewSky = 0.0;
         float3 base = in.material.xyz;
         float puddle = 0.0;
         if (in.flags.z > 0.5) {
@@ -1542,6 +1614,43 @@ final class NativeGameView: UIView {
         float3 light = float3(1.0);
         if (in.flags.y > 0.5) {
             light = mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5);
+            #if NATIVE_RT
+            if (traced && u[78].z > 0.0 && !river) {
+                // Ray-traced AO and one bounce (u[78].z = GI gain, .w = frame). Two cosine rays a
+                // pixel a frame, rotated each frame, which TAA accumulates. A miss sees the sky the
+                // game's ambient already models; a nearby hit blocks it and returns its own light.
+                float3 t1 = normalize(cross(n, abs(n.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+                float3 t2 = cross(n, t1);
+                // WebGL's blue-noise tile (noise.ts), walked by the R2 sequence each frame: every frame's
+                // pattern stays blue while each pixel steps evenly through its samples.
+                float2 base2 = fract(blueNoise.read(uint2(in.position.xy) & 63u).rg + u[78].w * float2(0.7548777, 0.5698403));
+                float open = 0.0;
+                float3 bounce = 0.0, sky = 0.0;
+                for (int k = 0; k < 2; k++) {
+                    float2 xi = fract(base2 + float(k) * float2(0.5, 0.5));
+                    float r = sqrt(xi.x), phi = 6.2831853 * xi.y;
+                    float3 d = t1 * (r * cos(phi)) + t2 * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - xi.x));
+                    RTHit h = rtCast(in.world + n * 0.08, d, 24.0, rtScene, rtMaterials);
+                    // A swaying tree is traced unbent: ignore it close by, where that offset lives.
+                    if (!h.hit || (h.sway && h.t < 3.0)) { open += 1.0; sky += rtSky(d, u); continue; }
+                    float near = 1.0 - smoothstep(3.0, 14.0, h.t);
+                    open += 1.0 - near;
+                    bounce += rtLit(h, u) * near;
+                }
+                viewAO = mix(1.0, open * 0.5, 0.85);
+                viewGI = bounce * (0.5 * 0.34 * u[78].z);
+                float3 ambient = light * viewAO;
+                if (u[77].z > 0.5) {
+                    // Sky through the open rays: its colour and direction, at the game's ambient
+                    // level (scaled so the zenith matches the art-directed ambient), half the ambient.
+                    float3 lumW = float3(0.299, 0.587, 0.114);
+                    float scale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 0.02);
+                    viewSky = sky * 0.5 * scale;
+                    ambient = mix(ambient, viewSky, 0.5);
+                }
+                light = ambient + viewGI;
+            }
+            #endif
             float sunFacing = max(dot(n, u[7].xyz), 0.0);
             float visibility = sunFacing > 0.0 ? nativeSunVisibility(in.world, n, u, shadowMap) : 1.0;
             if (u[27].y > 0.5) return half4(half3(visibility), 1.0);
@@ -1577,6 +1686,8 @@ final class NativeGameView: UIView {
             float fBase = river ? 0.5 : 0.28;
             float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
             srgb = mix(mix(lit, u[10].xyz, fog), reflection, k);
+            viewReflect = reflection;
+            viewReflectK = k;
         } else
         #endif
         {
@@ -1589,7 +1700,7 @@ final class NativeGameView: UIView {
             // the surface find banks, rocks, posts and legs within 12 units. A bank or a wading
             // hero stops several; a leaf or a bird one at most.
             float contact = 0.0, hits = 0.0;
-            float spin = fract(sin(dot(floor(in.world.xy), float2(12.9898, 78.233))) * 43758.5453) * 0.785;
+            float spin = fract(blueNoise.read(uint2(in.position.xy) & 63u).r + u[78].w * 0.618034) * 0.785;
             for (int k = 0; k < 8; k++) {
                 float a = float(k) * 0.785398 + spin;
                 RTHit h = rtCast(in.world + float3(0.0, 0.0, 1.0), float3(cos(a), sin(a), 0.0), 12.0, rtScene, rtMaterials);
@@ -1608,8 +1719,20 @@ final class NativeGameView: UIView {
             foamK = max(foamK, smoothstep(0.86, 0.97, nz) * 0.35) * u[78].y;
             float lum = dot(srgb, float3(0.299, 0.587, 0.114));
             srgb = mix(srgb, min(mix(srgb, float3(lum * 1.6 + 0.16), 0.85), float3(1.0)), foamK);
+            viewFoam = foamK;
         }
         #endif
+        if (passView != 0) {
+            float3 v = passView == 1 ? float3(viewAO)
+                     : passView == 2 ? viewGI * 4.0
+                     : passView == 3 ? viewSky
+                     : passView == 4 ? viewReflect * viewReflectK
+                     : passView == 5 ? float3(viewFoam) + float3(0.0, 0.0, river ? 0.15 : 0.0)
+                     : passView == 6 ? base
+                     : passView == 7 ? n * 0.5 + 0.5
+                     : light * 0.5;
+            return half4(half3(nativeLinear(saturate(v))), 1.0);
+        }
         return half4(half3(nativeLinear(nativeGrade(srgb, lit, fog, u, grade))), 1.0);
     }
 
@@ -1618,9 +1741,10 @@ final class NativeGameView: UIView {
                                               depth2d<float> shadowMap [[texture(3)]],
                                               depth2d<float> pointMap [[texture(4)]],
                                               texture2d<float> puddleMap [[texture(5)]],
-                                              texture2d<float> grade [[texture(6)]] RT_BIND) {
+                                              texture2d<float> grade [[texture(6)]],
+                                              texture2d<float> blueNoise [[texture(7)]] RT_BIND) {
         WorldTargets out;
-        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade RT_ARGS);
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise RT_ARGS);
         // A point that was behind last frame's camera has no history.
         if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
         float2 offset = (in.prev.xy / in.prev.z - in.cur.xy / in.cur.z) * float2(0.5, -0.5);
@@ -2066,11 +2190,6 @@ final class NativeGameView: UIView {
         return half4(half3(clamp(col, 0.0, p.z)), 1.0);
     }
     // To the drawable. After temporal upscaling it sharpens (contrast-adaptive, as AMD's CAS).
-    float nativeHash12(float2 p) {
-        float3 p3 = fract(float3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-    }
     float3 nativeEncode(float3 x) {
         x = max(x, 0.0);
         return select(x * 12.92, 1.055 * pow(x, float3(1.0 / 2.4)) - 0.055, x > 0.0031308);

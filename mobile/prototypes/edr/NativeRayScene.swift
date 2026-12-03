@@ -144,7 +144,9 @@ final class NativeRayScene {
                 let structure = index(of: built)
                 for k in first..<(first + count) {
                     let t = floats + k * 24
-                    entries.append((structure, (0..<12).map { t[$0] }, built, 1, SIMD4(t[12], t[13], t[14], t[15])))
+                    // Kind 2: the raster bends this instance (sway), so its traced copy sits off the drawn surface.
+                    let sways = t[16] != 0 || t[17] != 0 || t[18] != 0
+                    entries.append((structure, (0..<12).map { t[$0] }, built, sways ? 2 : 1, SIMD4(t[12], t[13], t[14], t[15])))
                 }
             }
         }

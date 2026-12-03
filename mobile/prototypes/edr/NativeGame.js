@@ -5,6 +5,7 @@ import { ADVANCE, GLYPH_H, GLYPH_W } from "../../../shared/arcade/pixel/font";
 import { buildLightVP } from "../../../shared/arcade/gpu/shaders/sun-shadow";
 import { grassTemplate } from "../../../shared/arcade/gpu/shaders/grass";
 import { volSteps } from "../../../shared/arcade/gpu/shaders/vol";
+import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "../../../shared/arcade/gpu/shaders/blue-noise";
 import { NO_HUD } from "../../../shared/arcade/pixel/hud";
 import { setArcadeFx } from "../../../shared/arcade/pixel/fx-settings";
 import { setupNight8 } from "../../../scripts/arcade-play/games";
@@ -519,6 +520,9 @@ globalThis.nativeGame = {
     return backgroundTerrain && !backgroundTerrain.failed ? `background built ${workerCells} cells` : "synchronous";
   },
   grassTemplate: grassTemplate(),
+  // WebGL's blue-noise tile (RG8, row-major), so the traced passes use the same offsets.
+  blueNoise: BLUE_NOISE_RG_B64,
+  blueNoiseSize: BLUE_NOISE_SIZE,
   resize(w, h, top, bottom, left, right) {
     renderer.resize(w, h, { top, bottom, left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right });
   },
@@ -623,6 +627,6 @@ globalThis.nativeGame = {
       // The same grade and post settings WebGL's composite and TAA finish read.
       post: post ? [post.bloom, post.vignette, post.grain, post.seed] : null,
       grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat,
-      sky: packSky(fb), billboards: billboards.view(), foam: fb.waterFoam };
+      sky: packSky(fb), billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1 };
   }
 };

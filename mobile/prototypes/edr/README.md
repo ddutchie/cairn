@@ -682,3 +682,52 @@ and 5.3–5.5 ms with `--no-rt`, so the cost is within run-to-run noise. A storm
 with wet ground measured 5.1 ms. Each run had 175–194 instances and 0–2 missed
 refreshes. Before this, the river nearly vanished into the night ground. With
 ray tracing it mirrors the night sky, and foam traces both banks.
+
+### Ray-traced AO, GI and sky light
+
+WebGL lights its ambient with screen-space GTAO and SSGI. GTAO's bent normal
+looks up the sky; SSGI's bounce comes from what is on screen. Here every lit
+surface traces two cosine-weighted hemisphere rays a frame, up to 24 units,
+against the same scene as the reflections. TAA accumulates them.
+
+- Directions come from WebGL's 64×64 blue-noise tile (`blue-noise.ts`, sent
+  through the JS bundle into an RG8 texture), stepped each frame by the R2
+  sequence. The leftover grain is fine and even, which TAA removes, rather than
+  blotchy.
+- AO: a hit closer than 3–14 units blocks the game's hemisphere ambient, at 85%
+  strength. The screen-space AO pass is skipped while this runs.
+- GI: each blocking hit returns its own light (lit as the world shader lights
+  it, without shadows), scaled like `comp.ts` (× 0.34 × `fb.gpuPost.gi`).
+- Sky: open rays return the sky in their direction (gradient, scatter, clouds),
+  normalised so the zenith matches the game's ambient, and that makes up half
+  the ambient. Brightness stays art-directed; colour and direction come from
+  the sky. A traced miss is the sky in that direction, so the bent normal that
+  WebGL needs to approximate this has no job here.
+- Trees sway in the vertex shader but are traced unbent. Instances the raster
+  bends are tagged in the material table, and AO and GI rays ignore them within
+  3 units, so a canopy doesn't occlude itself.
+- `--no-rt-gi` is the control: hemisphere ambient plus the screen-space AO pass.
+  On the Duo at night, GPU p95 was 4.9–5.1 ms with GI and 4.8–5.0 ms without.
+
+### Pass views
+
+`--view NAME` replaces the frame with one pass. The post passes, sky and
+billboards are off in a view; TAA keeps accumulating. The views:
+
+| View | Shows |
+|---|---|
+| `final` | the normal frame |
+| `ao` | traced ambient visibility |
+| `gi` | the traced bounce (× 4) |
+| `sky` | the traced sky light |
+| `reflect` | reflection colour × its weight |
+| `foam` | the foam mask (water tinted blue) |
+| `albedo` | surface colour after marks and wetness |
+| `normal` | shading normal |
+| `light` | total light (× 0.5) |
+
+`--view-cycle` steps through them every 3 s. `--capture-views` freezes the
+simulation after a 5 s warm-up and writes `Documents/view-NAME.png` for each view,
+one second apart. That gives the same frame in every pass, with TAA converged,
+ready to compare or composite. `--freeze N` freezes the simulation at frame N on
+its own. Captures show non-finite pixels in magenta and log how many there are.
