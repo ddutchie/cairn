@@ -255,6 +255,6 @@ void main() {
   } else {
     oCol = vec4(c * (1.0 / 255.0), 1.0);
   }
-  oGlow = vec4(clamp(glow, 0.0, 1.0), 1.0);
+  oGlow = vec4(clamp(glow, 0.0, 1.0), 0.0);
 }
 `;

@@ -2195,6 +2195,9 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 4);
         gl.bindTexture(gl.TEXTURE_2D, prevSceneDepthTex);
         gl.uniform1i(u(tp, "uPrevDepth"), 4);
+        gl.activeTexture(gl.TEXTURE0 + 5);
+        gl.bindTexture(gl.TEXTURE_2D, glowTex);
+        gl.uniform1i(u(tp, "uGlow"), 5);
         gl.uniform2f(u(tp, "uClip"), camU.near, camU.far);
         gl.uniform2f(u(tp, "uPrevClip"), prevCamU.near, prevCamU.far);
         gl.uniform2f(u(tp, "uDepthJitterDelta"),

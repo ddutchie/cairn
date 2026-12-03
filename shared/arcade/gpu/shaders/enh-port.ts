@@ -263,7 +263,7 @@ void main() {
   vec3 over = max(rawLit - vec3(232.0), vec3(0.0)) * (1.0 / 255.0);
   vec3 emGlow = vBase * (vEmit.x * (1.0 / 255.0));
   vec3 glowCol = clamp((over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog), 0.0, 1.0);
-  oGlow = vec4(glowCol, 1.0);
+  oGlow = vec4(glowCol, 0.0);
   // Material tag: 0 = sky, 0.04 = self-emissive (flames/crystals, skip AO darkening),
   // 0.12 = matte surface (both lit & pre-shaded games like Tideglass),
   // 0.12..0.77 = glossy/wet specular (shin >= 11), 1.0 = water (full SSR).

@@ -83,6 +83,8 @@ uniform sampler2D uHist;
 uniform sampler2D uMotion;
 uniform sampler2D uDepthMap;
 uniform sampler2D uPrevDepth;
+// Glow alpha accumulates billboard coverage without touching scene depth.
+uniform sampler2D uGlow;
 uniform vec2 uClip;
 uniform vec2 uPrevClip;
 uniform vec2 uDepthJitterDelta;
@@ -100,11 +102,13 @@ void main() {
 
   // Neighbourhood colour moments, and the nearest surface for the motion.
   vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+  float reactive = 0.0;
   float nearD = 2.0;
   ivec2 nearPx = px;
   for (int y = -1; y <= 1; y++) {
     for (int x = -1; x <= 1; x++) {
       ivec2 q = clamp(px + ivec2(x, y), ivec2(0), maxPx);
+      reactive = max(reactive, texelFetch(uGlow, q, 0).a);
       vec3 c = toYCoCg(texelFetch(uCur, q, 0).rgb);
       m1 += c;
       m2 += c * c;
@@ -157,6 +161,7 @@ void main() {
   // Faster pixels lean on this frame (less smear, a little less smoothing).
   float speedPx = length(off * sz);
   float a = max(mix(0.1, 0.35, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0);
+  a = mix(a, 0.85, smoothstep(0.02, 0.45, reactive));
   vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
   oCol = vec4(clamp(col, 0.0, 1.0), cur.a);
 }
@@ -180,6 +185,8 @@ uniform sampler2D uHist;
 uniform sampler2D uMotion;
 uniform sampler2D uDepthMap;
 uniform sampler2D uPrevDepth;
+// Glow alpha accumulates billboard coverage without touching scene depth.
+uniform sampler2D uGlow;
 uniform vec2 uClip;
 uniform vec2 uPrevClip;
 uniform vec2 uDepthJitterDelta;
@@ -203,6 +210,7 @@ void main() {
   vec3 m1 = vec3(0.0), m2 = vec3(0.0);
   vec4 acc = vec4(0.0);
   float wSum = 0.0, wMax = 0.0;
+  float reactive = 0.0;
   float nearD = 2.0;
   ivec2 nearPx = clamp(c0, ivec2(0), rMax);
   for (int y = -1; y <= 1; y++) {
@@ -216,6 +224,7 @@ void main() {
       acc += c * w;
       wSum += w;
       wMax = max(wMax, w);
+      reactive = max(reactive, texelFetch(uGlow, q, 0).a * w);
       vec3 yc = toYCoCg(c.rgb);
       m1 += yc;
       m2 += yc * yc;
@@ -257,6 +266,7 @@ void main() {
   // As TAA_FS, scaled by how close this frame's nearest sample landed.
   float speedPx = length(off * rSz);
   float a = max(mix(0.12, 0.4, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0) * wMax;
+  a = mix(a, 0.85, smoothstep(0.02, 0.45, reactive));
   vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
   oCol = vec4(clamp(col, 0.0, 1.0), cur.a);
 }

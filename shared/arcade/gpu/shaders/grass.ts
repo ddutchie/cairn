@@ -226,7 +226,7 @@ void main() {
   float pixZ = dot(vWorldPos - uEye, uFwd);
   float fog = clamp((pixZ - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.85);
   vec3 fogged = lit + (uFogCol - lit) * fog;
-  oGlow = vec4(0.0, 0.0, 0.0, 1.0);
+  oGlow = vec4(0.0);
   oNorm = vec4(n * 0.5 + 0.5, 0.12);
 
   vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);
