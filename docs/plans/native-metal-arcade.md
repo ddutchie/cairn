@@ -15,19 +15,16 @@ GI, reflections and shadows, EDR output, and quality tiers, at 3.3 / 5.6 / 6.5 m
 Matches: layout, HUD, fog volume and clearings, flame burn, projectile corridors, wake marks,
 shadows (day and night), bloom, fire light falloff.
 
-Gaps to close before the swap:
+A first pass listed five gaps (resolution, grade, framing, text, sky tint). All five came from
+the harness running at 320×226 ×3 while the phone ran at 475×334 ×2. Native already sizes the game
+with the WebView's formula (`WebViewArcadeView.tsx`: k = min(round(h / 320), floor(w / 160))). At
+the same size (`?w=475&h=334&k=2&fixture=night8&phase=day`), framing and HUD text match exactly. Mean
+sRGB over four regions (whole frame, river, left grass, ground near the fire) is within 7/255 per
+channel. The one exception is the ground's blue channel (+13 on native), where native had spell
+particles in frame and WebGL didn't. No renderer change was needed.
 
-1. **Resolution and pixel look.** WebGL draws the 3D pass at game pixels (320×226 ×3) with the
-   chunky "3D pixels: game" upscale. Native renders at device resolution. Add a `pixelScale`
-   option (game / double / full) mapped to the same setting, default game.
-2. **Grade.** Native reads hazier and less saturated by day, with a blue-grey wash on the far
-   field. WebGL has stronger contrast and warmer greens. Match the tonemap curve and the
-   aerial-perspective strength against the WebGL `grade` pass.
-3. **Framing.** The capture aspect differs (device vs 320×226), so native shows more world. Drive
-   the projection from the same game viewport the WebGL path uses.
-4. **Text.** HUD text is crisp on native and pixelated on WebGL. This follows from item 1.
-5. **Sky light tint.** The greenish day sky light noted earlier. Check the ambient term in the
-   native lit pass against WebGL's hemisphere light.
+To compare in future, run the harness at the device's game size. Measure regions, don't judge by
+eye.
 
 ## Architecture
 
@@ -58,7 +55,7 @@ React Native screen (ArcadeGame / WorkspaceGame)
 3. **Bridge.** Define a typed event and command contract (start, pause, resume, setFx, load save
    in; cue, echo, ambience, results, save out) in `shared/arcade/` so the WebView and native
    paths share it.
-4. **Parity.** Close gaps 1–5 above. Use the harness fixtures (`?fixture=night8&phase=day|night`)
+4. **Parity.** Repeat the side-by-side for each game, using the harness fixtures (`?fixture=night8&phase=day|night`)
    and the native `--capture` flags for side-by-side sheets per game.
 5. **Games.** Little Fire first, then the others. Each game needs its draw lists covered by the
    native pipelines; powder-run and tideglass have water and spot paths the prototype only
