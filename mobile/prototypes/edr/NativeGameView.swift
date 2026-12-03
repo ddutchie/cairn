@@ -112,6 +112,12 @@ final class NativeGameView: UIView {
     private let fogEnabled = !ProcessInfo.processInfo.arguments.contains("--no-fog")
     private let fogDebug = ProcessInfo.processInfo.arguments.contains("--fog-debug")
     private var fogVolume: MTLTexture?
+    /// Fog history (half res, ping-pong) for the temporal resolve; needs TAA's previous camera.
+    private var fogHistory: [MTLTexture] = []
+    private var fogFrame = 0
+    private var fogValid = false
+    private let fogTemporal = !ProcessInfo.processInfo.arguments.contains("--no-fog-temporal")
+    private let fogTemporalPipeline: MTLRenderPipelineState
     private let skipBlobShadows = !ProcessInfo.processInfo.arguments.contains("--blob-shadows")
     private var bloomA: MTLTexture?
     private var bloomB: MTLTexture?
@@ -171,7 +177,7 @@ final class NativeGameView: UIView {
     private static let taau = taaOn && crisp >= 2 && ProcessInfo.processInfo.arguments.contains("--taau")
     private static let renderScale = taau ? crisp / 2 : crisp
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
-    private static let uniformFloats = 320
+    private static let uniformFloats = 368
     // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
     private static let objectMotion: Float = ProcessInfo.processInfo.arguments.contains("--camera-motion") ? 0 : 1
     private var depthTargets: [MTLTexture] = []
@@ -343,6 +349,7 @@ final class NativeGameView: UIView {
         bloomAddPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomAdd", additive: true)
         aoPipeline = try pipeline("nativeFullscreenVertex", "nativeAO", multiply: !aoDebug)
         fogPipeline = try pipeline("nativeFullscreenVertex", "nativeVolume")
+        fogTemporalPipeline = try pipeline("nativeFullscreenVertex", "nativeVolumeTemporal")
         fogResolvePipeline = try pipeline("nativeFullscreenVertex", fogDebug ? "nativeVolumeDebug" : "nativeVolumeResolve",
                                           premultiplied: !fogDebug)
         let descriptor = MTLDepthStencilDescriptor()
@@ -449,7 +456,12 @@ final class NativeGameView: UIView {
                 history = (0..<2).compactMap { _ in target(.rgba16Float, targetUse, w * Self.crisp, h * Self.crisp) }
                 historyValid = false
             }
-            if fogEnabled || fogDebug { fogVolume = target(.rgba16Float, targetUse, rw / 2, rh / 2) }
+            if fogEnabled || fogDebug {
+                fogVolume = target(.rgba16Float, targetUse, rw / 2, rh / 2)
+                fogHistory = Self.taaOn && fogTemporal
+                    ? (0..<2).compactMap { _ in target(.rgba16Float, targetUse, rw / 2, rh / 2) } : []
+                fogValid = false
+            }
             if Self.taaOn && rayScene != nil && rtGI {
                 let gw = Self.giFull ? rw : max(rw / 2, 1), gh = Self.giFull ? rh : max(rh / 2, 1)
                 giRaw = target(.rgba16Float, targetUse, gw, gh)
@@ -555,6 +567,9 @@ final class NativeGameView: UIView {
         let hasSky = skyEnabled && sky?.count == 12
         for i in 0..<12 { frameUniforms[300 + i] = Float(hasSky ? sky![i] : 0) }
         frameUniforms[310] = hasSky ? 1 : 0
+        // u[80...90] = fog extras: wake velocities and the spot cone.
+        let fogExtra = frame.objectForKeyedSubscript("fog")?.toArray() as? [Double]
+        for i in 0..<48 { frameUniforms[320 + i] = Float(fogExtra?.count == 48 ? fogExtra![i] : 0) }
         let billboardCount = copy(frame.objectForKeyedSubscript("billboards"), into: &billboards) / 48
         let waterFoam = Float(frame.objectForKeyedSubscript("foam")?.toDouble() ?? 0)
         if let map = frame.objectForKeyedSubscript("puddleMap"), !map.isNull {
@@ -669,6 +684,9 @@ final class NativeGameView: UIView {
         // Traced AO replaces the screen-space pass (`--no-rt-gi` brings it back).
         let drawAO = (aoEnabled || aoDebug) && !isolateShadow && !fogDebug && !(traced && rtGI && !aoDebug)
         let drawFog = (fogEnabled || fogDebug) && !isolateShadow && !aoDebug && frameUniforms[187] > 0
+        let fogTemporalOn = drawFog && taa && fogHistory.count == 2
+        frameUniforms[318] = fogTemporalOn ? 1 : 0
+        if !fogTemporalOn { fogValid = false }
         scene.depthAttachment.storeAction = drawAO || drawFog || taa ? .store : .dontCare
         scene.depthAttachment.clearDepth = 1
         guard let sceneEncoder = command.makeRenderCommandEncoder(descriptor: scene) else { return }
@@ -725,7 +743,7 @@ final class NativeGameView: UIView {
         sceneEncoder.endEncoding()
         if giOn { encodeGI(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
         if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
-        if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer) }
+        if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer, temporal: fogTemporalOn) }
         if !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color, strength: frameUniforms[296]) }
 
         func drawHUD(_ encoder: MTLRenderCommandEncoder) {
@@ -1091,7 +1109,8 @@ final class NativeGameView: UIView {
         encoder.endEncoding()
     }
 
-    private func encodeFog(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
+    private func encodeFog(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer,
+                           temporal: Bool) {
         guard let fogVolume else { return }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = fogVolume
@@ -1102,16 +1121,36 @@ final class NativeGameView: UIView {
         march.setFragmentTexture(depth, index: 0)
         march.setFragmentTexture(shadowDepth, index: 3)
         march.setFragmentTexture(pointDepth, index: 4)
+        march.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
         march.setFragmentBuffer(uniforms, offset: 0, index: 1)
         march.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         march.endEncoding()
+
+        var resolved = fogVolume
+        if temporal {
+            let cur = fogHistory[fogFrame & 1], prev = fogHistory[(fogFrame + 1) & 1]
+            pass.colorAttachments[0].texture = cur
+            guard let blend = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+            blend.setRenderPipelineState(fogTemporalPipeline)
+            blend.setFragmentTexture(fogVolume, index: 0)
+            blend.setFragmentTexture(depth, index: 1)
+            blend.setFragmentTexture(prev, index: 2)
+            blend.setFragmentBuffer(uniforms, offset: 0, index: 1)
+            var valid: Float = fogValid ? 1 : 0
+            blend.setFragmentBytes(&valid, length: 4, index: 0)
+            blend.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            blend.endEncoding()
+            resolved = cur
+            fogFrame += 1
+            fogValid = true
+        }
 
         pass.colorAttachments[0].texture = scene
         pass.colorAttachments[0].loadAction = fogDebug ? .dontCare : .load
         guard let resolve = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         resolve.setRenderPipelineState(fogResolvePipeline)
         resolve.setFragmentTexture(depth, index: 0)
-        resolve.setFragmentTexture(fogVolume, index: 1)
+        resolve.setFragmentTexture(resolved, index: 1)
         resolve.setFragmentTexture(shadowDepth, index: 3)
         resolve.setFragmentTexture(pointDepth, index: 4)
         resolve.setFragmentBuffer(uniforms, offset: 0, index: 1)
@@ -1961,7 +2000,13 @@ final class NativeGameView: UIView {
         float3 fine = p * float3(0.062, 0.058, 0.085) - time * float3(0.30, -0.18, 0.06);
         return clamp(0.72 + 0.54 * n + 0.34 * sin(fine.x + fine.y * 0.7) * cos(fine.y - fine.x * 0.6 + fine.z), 0.12, 1.65);
     }
-    float4 nativeMarchFog(float2 uv, float depthSample, depth2d<float> sun, depth2d<float> point, constant float4* u) {
+    // u[80...87] = wake velocities (two per float4), u[88...90] = spot (pos + on, dir + cos, colour + range).
+    float2 fogWakeVelocity(uint i, constant float4* u) {
+        float4 pair = u[80 + i / 2];
+        return (i & 1) ? pair.zw : pair.xy;
+    }
+    float4 nativeMarchFog(float2 uv, float depthSample, depth2d<float> sun, depth2d<float> point, constant float4* u,
+                          float stepJitter = 0.5) {
         float3 view = nativeViewRay(uv, u);
         float rayScale = length(view);
         float3 ray = (u[1].xyz * view.x + u[2].xyz * view.y + u[3].xyz) / rayScale;
@@ -1969,14 +2014,15 @@ final class NativeGameView: UIView {
         float start = max(14.0, u[2].w * rayScale);
         float end = depthSample >= 1.0 ? 420.0 : min(nativeViewDepth(depthSample, u) * rayScale, 460.0);
         float top = u[47].x;
-        float ceiling = top + 46.0;
+        bool spot = u[88].w > 0.5;
+        float ceiling = max(top + 46.0, spot ? u[88].z + 24.0 : -1e9);
         if (ray.z < -0.0001) start = max(start, (ceiling - eye.z) / ray.z);
         else if (ray.z > 0.0001) end = min(end, (ceiling - eye.z) / ray.z);
         else if (eye.z > ceiling) return float4(0.0);
         float span = end - start;
         if (span < 1.5) return float4(0.0);
 
-        // Reject clearings outside this ray before the march.
+        // Reject clearings outside this ray before the march (their swirl reaches 1.5 radii).
         float2 first = (eye + ray * start).xy;
         float2 along = ray.xy * span;
         float invLength = 1.0 / max(dot(along, along), 0.0001);
@@ -1985,7 +2031,7 @@ final class NativeGameView: UIView {
             float4 wk = u[49 + i];
             float2 d = wk.xy - first;
             float2 gap = d - along * saturate(dot(d, along) * invLength);
-            if (dot(gap, gap) < wk.z * wk.z) mask |= ushort(1 << i);
+            if (dot(gap, gap) < wk.z * wk.z * 2.25) mask |= ushort(1 << i);
         }
 
         float thick = smoothstep(0.20, 0.52, u[46].w);
@@ -1997,20 +2043,56 @@ final class NativeGameView: UIView {
         float3 scatter = float3(0);
         int steps = int(u[48].z);
         float dt = span / float(steps);
-        float stepJitter = 0.5;
         for (int i = 0; i < steps; i++) {
             float3 p = eye + ray * (start + (float(i) + stepJitter) * dt);
+            // A spot cone (Tideglass's lighthouse) lights the air above the mist layer too.
+            if (spot) {
+                float3 sv = p - u[88].xyz;
+                float sd = length(sv);
+                if (sd > 2.0 && sd < u[90].w) {
+                    float align = dot(sv / sd, u[89].xyz);
+                    if (align > u[89].w) {
+                        float fall = 1.0 - sd / u[90].w;
+                        float beam = smoothstep(u[89].w, min(0.999, u[89].w + 0.045), align) * fall * fall;
+                        scatter += nativeLinear(u[90].xyz) * (transmittance * beam * 0.0085 * dt);
+                    }
+                }
+            }
             float h = p.z - top;
             float height = exp(-max(0.0, h) / max(15.0, u[47].y * 1.75));
             height *= 0.42 + 1.05 * (1.0 - smoothstep(-3.0, 20.0, h));
-            float parting = 1.0;
+            if (height < 0.015) continue;
+            // Wakes hollow out the mist, pile it on their rim, and curl the noise around moving ones.
+            float parting = 1.0, rim = 0.0;
+            float2 swirl = 0.0;
             for (ushort remaining = mask; remaining != 0; remaining &= remaining - 1) {
                 uint index = ctz(uint(remaining));
                 float4 wk = u[49 + index];
-                float d = distance(p.xy, wk.xy) / max(wk.z, 1.0);
+                float2 off = p.xy - wk.xy;
+                float dist = length(off);
+                if (dist >= wk.z * 1.5) continue;
+                float d = min(dist / max(wk.z, 1.0), 1.5);
                 parting *= 1.0 - 0.88 * wk.w * (1.0 - smoothstep(0.12, 1.02, d));
+                float2 vel = fogWakeVelocity(index, u);
+                float speed = length(vel);
+                float ring = exp(-(d - 0.94) * (d - 0.94) * 6.5) * wk.w;
+                float2 perp = dist > 0.1 ? float2(-off.y, off.x) / dist : float2(0.0);
+                if (speed > 0.05) {
+                    swirl += (vel * 14.0 + perp * (speed * 12.0)) * ring;
+                    rim += ring * min(0.85, speed * 0.5);
+                } else {
+                    swirl += perp * (ring * 6.5);
+                }
             }
-            float extinction = sigma * height * nativeFogNoise(p, u[5].w) * parting;
+            // Flames burn the air around them clear: a sphere around each point light, a quarter of its
+            // reach (at most 50 units), so the flame reads crisply and its glow stays a halo further out.
+            float burn = 1.0;
+            for (int j = 0; j < min(4, int(u[10].w)); j++) {
+                float4 pos = u[11 + j * 2];
+                float clearR = min(pos.w * 0.25, 50.0);
+                burn *= smoothstep(0.35, 1.0, distance(p, pos.xyz) / max(clearR, 1.0));
+            }
+            float extinction = sigma * height * nativeFogNoise(p + float3(swirl, 0.0), u[5].w) * (parting + rim) * burn;
             float weight = min(transmittance - 0.38, transmittance * (1.0 - exp(-extinction * dt)));
             float3 light = ambient * (0.20 + 0.32 * thick);
             light += directional * fogSunVisibility(p, u, sun);
@@ -2035,9 +2117,41 @@ final class NativeGameView: UIView {
     }
     fragment half4 nativeVolume(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
                                 depth2d<float> sun [[texture(3)]], depth2d<float> point [[texture(4)]],
-                                constant float4* u [[buffer(1)]]) {
+                                texture2d<float> blueNoise [[texture(7)]], constant float4* u [[buffer(1)]]) {
         constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
-        return half4(nativeMarchFog(in.uv, depth.sample(nearest, in.uv), sun, point, u));
+        // With the temporal resolve, the step offset walks blue noise frame to frame; without it, mid-step.
+        float jitter = u[79].z > 0.5
+            ? fract(blueNoise.read(uint2(in.position.xy) & 63u).r + u[78].w * 0.6180340) : 0.5;
+        return half4(nativeMarchFog(in.uv, depth.sample(nearest, in.uv), sun, point, u, jitter));
+    }
+    // Fog history: reproject this half-res texel through the camera (fog follows the depth sample's
+    // motion, sky at 360 units), clamp the history to the new march's 3×3 range, keep 78% of it.
+    fragment half4 nativeVolumeTemporal(PresentOut in [[stage_in]], texture2d<float> now [[texture(0)]],
+                                        depth2d<float> depth [[texture(1)]], texture2d<float> hist [[texture(2)]],
+                                        constant float4* u [[buffer(1)]], constant float& valid [[buffer(0)]]) {
+        constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+        constexpr sampler linear(filter::linear, address::clamp_to_edge);
+        int2 px = int2(in.position.xy);
+        int2 hi = int2(now.get_width(), now.get_height()) - 1;
+        float4 cur = now.read(uint2(px));
+        if (valid < 0.5) return half4(cur);
+        float4 lo = cur, up = cur;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            float4 v = now.read(uint2(clamp(px + int2(x, y), int2(0), hi)));
+            lo = min(lo, v); up = max(up, v);
+        }
+        float raw = depth.sample(nearest, in.uv);
+        float z = raw >= 1.0 ? 360.0 : min(nativeViewDepth(raw, u), 360.0);
+        float3 v = nativeViewRay(in.uv, u) * z;
+        float3 d = u[0].xyz + u[1].xyz * v.x + u[2].xyz * v.y + u[3].xyz * v.z - u[68].xyz;
+        float pz = dot(d, u[71].xyz);
+        if (pz <= u[70].w) return half4(cur);
+        float2 ndc = float2(dot(d, u[69].xyz) * u[68].w, dot(d, u[70].xyz) * u[69].w) / pz;
+        float2 prev = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        if (any(prev < 0.005) || any(prev > 0.995)) return half4(cur);
+        float4 slack = float4(0.02, 0.02, 0.02, 0.06);
+        float4 old = clamp(hist.sample(linear, prev), lo - slack, up + slack);
+        return half4(mix(cur, old, 0.78));
     }
 
     half4 nativeFogSample(float2 uv, depth2d<float> depth, texture2d<half> volume,

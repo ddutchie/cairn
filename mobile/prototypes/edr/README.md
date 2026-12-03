@@ -338,7 +338,30 @@ fog on thin foreground grass. Use `--cozy-night` for the fireside
 fixture, `--cozy-exit` with the fixture to replay the return to combat,
 `--cozy-cycle` to profile entering and leaving at two camera angles,
 `--no-fog` for comparison, and `--fog-debug` to inspect the volume.
-The WebGL pass still has temporal accumulation and wake swirl.
+
+Parity with WebGL's `vol.ts`:
+
+- Each pixel offsets its march steps by WebGL's blue-noise tile, stepped by the
+  golden ratio every frame. A temporal pass then reprojects the half-res fog
+  through the camera (sky at 360 units), clamps the history to the new march's
+  3×3 range, and keeps 78% of it. That smooths 6–12 steps into a soft volume.
+  It needs TAA's previous camera; `--no-fog-temporal` turns it off.
+- Wakes swirl the mist as well as parting it. Moving wakes pile it up on their
+  rim and curl the noise along their velocity; still ones turn it gently. The
+  velocities and Tideglass's lighthouse spot cone come through `fog` in the
+  frame result, outside the 268-float uniform block.
+- Flames burn the air around them clear: a sphere around each point light,
+  a quarter of its reach and at most 50 units. The flame reads crisply and its
+  glow stays a halo further out. Without it, the campfire sat inside a bright
+  blob of its own in-scatter.
+- Every projectile stamps a wake and leaves still marks 20 units apart, so
+  shots cut corridors through the mist (shared `little-fire/render.ts`, so
+  WebGL has it too).
+- Bloom needs no transmittance dimming here: the fog resolves into the scene
+  before bloom reads it.
+
+At night, TAA 1×, GPU p95 was 4.95 ms without fog and 5.37 ms with it. The
+temporal pass costs about 0.05 ms.
 
 In the early Night 8 comparison on the unfolded Duo at 475×334, median
 GPU p95 rose from 2.36 to about 2.76 ms with fog. Scene cadence stayed

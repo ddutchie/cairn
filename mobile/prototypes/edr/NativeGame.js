@@ -184,6 +184,19 @@ const meshes = new WeakMap();
 const packedInstances = new Stream();
 const billboards = new Stream(1024);
 const skyParams = new Float32Array(12);
+// Fog extras the uniform block has no room for: 16 wake velocities, then the spot cone.
+const fogExtra = new Float32Array(48);
+function packFogExtra(fb) {
+  fogExtra.fill(0);
+  const clearings = fb.mist?.clearings ?? [];
+  for (let i = 0; i < Math.min(16, clearings.length); i++) {
+    fogExtra[i * 2] = clearings[i].vx ?? 0;
+    fogExtra[i * 2 + 1] = clearings[i].vy ?? 0;
+  }
+  const spot = fb.gpuSpot;
+  if (spot) fogExtra.set([spot.x, spot.y, spot.z, 1, spot.dx, spot.dy, spot.dz, spot.cosHalf, spot.r, spot.g, spot.b, spot.range], 32);
+  return fogExtra;
+}
 
 // Camera-facing glow sprites (fireflies, embers, wisps): three float4 each, expanded in Metal.
 function packBillboards(items) {
@@ -627,6 +640,6 @@ globalThis.nativeGame = {
       // The same grade and post settings WebGL's composite and TAA finish read.
       post: post ? [post.bloom, post.vignette, post.grain, post.seed] : null,
       grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat,
-      sky: packSky(fb), billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1 };
+      sky: packSky(fb), fog: packFogExtra(fb), billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1 };
   }
 };

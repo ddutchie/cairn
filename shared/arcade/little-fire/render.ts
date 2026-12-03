@@ -81,6 +81,8 @@ const SNOW_LINE = 19;
 const TRAIL_GAP = 18;
 /** The same for foes, whose trails are lighter and shorter. */
 const FOE_TRAIL_GAP = 22;
+/** Distance between the still marks a projectile leaves in the mist. */
+const SHOT_TRAIL_GAP = 20;
 
 /**
  * A misty day's look on the GPU's volumetric fog (High quality). The aim is a
@@ -139,6 +141,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private heroPrevX = 0;
   /** Last seen position, derived velocity and last trail mark per foe. */
   private readonly foeTracks = new WeakMap<object, { x: number; y: number; vx: number; vy: number; tx: number; ty: number }>();
+  /** Where each live projectile last left a still mark in the mist, by projectile id. */
+  private readonly shotTrails = new Map<number, { x: number; y: number }>();
   private heroPrevY = 0;
   private heroVx = 0;
   private heroVy = 0;
@@ -1336,9 +1340,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
         stamped++;
       }
+      // Every shot parts the mist as it flies (bolts widest, arrows narrowest) and leaves a
+      // corridor of still marks behind it that slowly fills back in.
+      const live = new Set<number>();
       for (const p of s.projectiles) {
-        if (p.cls === "magic") this.wake.stamp(p.x, p.y, p.vx * 0.4, p.vy * 0.4, 22, 0.85, 55, true);
+        const [r, strength] = p.cls === "magic" ? [22, 0.85] : p.cls === "melee" ? [17, 0.8] : [13, 0.75];
+        this.wake.stamp(p.x, p.y, p.vx * 0.4, p.vy * 0.4, r, strength, 55, true);
+        live.add(p.id);
+        const last = this.shotTrails.get(p.id);
+        if (!last) {
+          this.shotTrails.set(p.id, { x: p.x, y: p.y });
+        } else {
+          const dx = p.x - last.x, dy = p.y - last.y;
+          if (dx * dx + dy * dy > SHOT_TRAIL_GAP * SHOT_TRAIL_GAP) {
+            this.wake.trail(p.x, p.y, r * 0.75, strength * 0.7, 120);
+            last.x = p.x;
+            last.y = p.y;
+          }
+        }
       }
+      for (const id of this.shotTrails.keys()) if (!live.has(id)) this.shotTrails.delete(id);
     }
     const stat = this.staticClearings;
     stat.length = 0;
