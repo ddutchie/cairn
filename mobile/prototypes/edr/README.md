@@ -646,3 +646,39 @@ Time every pass on the device.
   motion underneath. The TAA resolve reads alpha mod 2 for "has motion" and
   leans at least 55% on the current frame where the mark is set, so sprites
   don't smear.
+
+### Ray-traced reflections and water foam
+
+WebGL does reflections (SSR) and foam in its composite pass, from a normal and
+material G-buffer. The native build has no G-buffer. It uses the GPU's ray
+tracing hardware instead, from inside the world shader, so neither effect is
+limited to what is on screen.
+
+- Scene (`NativeRayScene.swift`): one primitive acceleration structure per
+  terrain chunk and per resident mesh, built once when it arrives (a compute
+  pass pulls the positions out of the raster records). The dynamic triangles get
+  one rebuilt each frame. An instance structure over all of them is also rebuilt
+  each frame, with each mesh instance's transform. Grass, the river surface and
+  sway bending are left out. A material table, indexed by the hit's instance id,
+  holds each instance's Metal 3 GPU address of its own triangle records, so a
+  hit reads colour, emission and lighting flags from the buffers the raster
+  passes draw.
+- Reflections: on the river and on puddles, with `comp.ts`'s Fresnel (water
+  from 0.5, wet ground from 0.28) and 0.78 mix. A hit is lit as the world shader
+  lights it, minus shadows, and fogged by its view depth. A miss returns the sky
+  (gradient, scatter, clouds). WebGL falls back to the sky only where SSR leaves
+  the screen.
+- Foam (`fb.waterFoam`): eight level rays from one unit above the water find
+  banks, rocks, posts and legs within 12 units. Then come `comp.ts`'s lapping
+  bands, drifting noise and lit-water colour. Little Fire skips its per-tile
+  foam on the GPU path, so the native river had none before this.
+- `device.supportsRaytracing` and `supportsRaytracingFromRender` must both be
+  true. The shaders compile with `NATIVE_RT` 0 or 1. `--no-rt` is the control:
+  the old horizon-tinted river and puddles. The iPhone Duo simulator reports no
+  ray tracing, so test this on the device.
+
+On the Duo at 120 Hz (Night 8, TAA 1×), GPU p95 was 4.7–4.9 ms with ray tracing
+and 5.3–5.5 ms with `--no-rt`, so the cost is within run-to-run noise. A storm
+with wet ground measured 5.1 ms. Each run had 175–194 instances and 0–2 missed
+refreshes. Before this, the river nearly vanished into the night ground. With
+ray tracing it mirrors the night sky, and foam traces both banks.

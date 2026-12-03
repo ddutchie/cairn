@@ -623,6 +623,6 @@ globalThis.nativeGame = {
       // The same grade and post settings WebGL's composite and TAA finish read.
       post: post ? [post.bloom, post.vignette, post.grain, post.seed] : null,
       grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat,
-      sky: packSky(fb), billboards: billboards.view() };
+      sky: packSky(fb), billboards: billboards.view(), foam: fb.waterFoam };
   }
 };

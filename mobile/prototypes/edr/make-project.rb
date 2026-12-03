@@ -29,7 +29,7 @@ File.write(info_path, <<~PLIST)
 PLIST
 project = Xcodeproj::Project.new(project_path)
 target = project.new_target(:application, "CairnEDR", :ios, "17.0")
-target.add_file_references(%w[EDRPrototype.swift NativeSimulationProbe.swift NativeGameView.swift].map { |filename| project.main_group.new_file(File.join(__dir__, filename)) })
+target.add_file_references(%w[EDRPrototype.swift NativeSimulationProbe.swift NativeGameView.swift NativeRayScene.swift].map { |filename| project.main_group.new_file(File.join(__dir__, filename)) })
 target.resources_build_phase.add_file_reference(project.main_group.new_file(File.join(__dir__, "FrameSource.html")))
 target.resources_build_phase.add_file_reference(project.main_group.new_file(game_path))
 target.resources_build_phase.add_file_reference(project.main_group.new_file(simulation_path))

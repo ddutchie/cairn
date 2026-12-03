@@ -71,6 +71,8 @@ final class NativeGameView: UIView {
     private let billboardDepthState: MTLDepthStencilState
     private let skyEnabled = !ProcessInfo.processInfo.arguments.contains("--flat-sky")
     private var billboards: MTLBuffer?
+    // Hardware ray tracing for reflections and foam; `--no-rt` is the control (sky-tinted fallback).
+    private let rayScene: NativeRayScene?
     private let presentPipeline: MTLRenderPipelineState
     private let bloomExtractPipeline: MTLRenderPipelineState
     private let bloomBlurPipeline: MTLRenderPipelineState
@@ -225,7 +227,11 @@ final class NativeGameView: UIView {
         if ProcessInfo.processInfo.arguments.contains("--wet-ground") {
             game.invokeMethod("setWetGround", withArguments: [])
         }
-        let lib = try device.makeLibrary(source: Self.shaders, options: nil)
+        let rt = !ProcessInfo.processInfo.arguments.contains("--no-rt") &&
+            device.supportsRaytracing && device.supportsRaytracingFromRender
+        let lib = try device.makeLibrary(source: (rt ? "#define NATIVE_RT 1\n" : "#define NATIVE_RT 0\n") + Self.shaders, options: nil)
+        rayScene = rt ? try NativeRayScene(device: device, library: lib) : nil
+        print("Ray tracing: \(rt ? "on" : "off") (supported \(device.supportsRaytracing), from render \(device.supportsRaytracingFromRender))")
         func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false) throws -> MTLRenderPipelineState {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = lib.makeFunction(name: vertex)
@@ -488,6 +494,7 @@ final class NativeGameView: UIView {
         for i in 0..<12 { frameUniforms[300 + i] = Float(hasSky ? sky![i] : 0) }
         frameUniforms[310] = hasSky ? 1 : 0
         let billboardCount = copy(frame.objectForKeyedSubscript("billboards"), into: &billboards) / 48
+        let waterFoam = Float(frame.objectForKeyedSubscript("foam")?.toDouble() ?? 0)
         if let map = frame.objectForKeyedSubscript("puddleMap"), !map.isNull {
             updatePuddles(map, side: Int(frameUniforms[265]))
         }
@@ -557,6 +564,16 @@ final class NativeGameView: UIView {
             encodeShadowMap(command, point: true, uniforms: uniformBuffer, dynamicCount: dynamicCount,
                             casterCount: casterCount, batches: batches, instanceCount: instanceCount)
         }
+        if let rayScene {
+            rayScene.update(command, slot: frameSlot,
+                            terrain: terrainChunks.values.map { .init(buffer: $0.buffer, triangles: $0.vertices / 3, stride: 16) },
+                            meshes: meshes.mapValues { .init(buffer: $0.buffer, triangles: $0.vertices / 3, stride: 20) },
+                            dynamic: world.map { .init(buffer: $0, triangles: dynamicCount / 3, stride: 16) },
+                            instances: instances, batches: batches, instanceCount: instanceCount)
+        }
+        let traced = rayScene?.top != nil
+        frameUniforms[312] = traced ? 1 : 0
+        frameUniforms[313] = waterFoam
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear
@@ -582,6 +599,11 @@ final class NativeGameView: UIView {
         sceneEncoder.setFragmentTexture(pointDepth, index: 4)
         sceneEncoder.setFragmentTexture(puddleTexture, index: 5)
         sceneEncoder.setFragmentTexture(gradeTexture ?? puddleTexture, index: 6)
+        if let rayScene, let top = rayScene.top, let materials = rayScene.materials {
+            sceneEncoder.setFragmentAccelerationStructure(top, bufferIndex: 2)
+            sceneEncoder.setFragmentBuffer(materials, offset: 0, index: 3)
+            sceneEncoder.useResources(rayScene.resident, usage: .read, stages: .fragment)
+        }
         if hasSky {
             // The sky first, behind everything: no depth test or write, no motion (TAA reprojects it).
             sceneEncoder.setDepthStencilState(skyDepthState)
@@ -998,7 +1020,7 @@ final class NativeGameView: UIView {
                            a[5], a[23], a[24], a[25], a[26])
         }
         let terrainStatus = game.invokeMethod("terrainStatus", withArguments: [])?.toString() ?? "synchronous"
-        report?(message + "\n" + paceReport() + "\n" + props + peak + "\nTerrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)")
+        report?(message + "\n" + paceReport() + "\n" + props + peak + "\nRay tracing \(rayScene == nil ? "off" : "\(rayScene!.instanceCount) instances") · Terrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)")
         frames = 0
         reportStart = now
         buildTimes.removeAll(keepingCapacity: true)
@@ -1318,108 +1340,6 @@ final class NativeGameView: UIView {
     }
     // The game's colour grade, as enh-port.ts: per channel on 0-255 (or 0-511) steps,
     // saturation first, with lit energy above white kept as headroom.
-    float3 nativeGrade(float3 srgb, float3 lit, float fog, constant float4* u, texture2d<float> grade) {
-        float4 g = u[73];
-        float3 c = clamp(floor(srgb * 255.0 + 0.5), 0.0, g.z);
-        float3 headroom = max(lit - 1.0, 0.0) * (1.0 - fog);
-        if (g.x < 0.5) return c / 255.0 + headroom;
-        float l = dot(c, float3(0.299, 0.587, 0.114));
-        c = clamp(floor(l + (c - l) * g.y), 0.0, g.z);
-        return float3(grade.read(uint2(c.r, 0)).r, grade.read(uint2(c.g, 0)).g, grade.read(uint2(c.b, 0)).b) + headroom;
-    }
-    half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
-                           depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade) {
-        float3 n = in.normal;
-        float3 base = in.material.xyz;
-        float puddle = 0.0;
-        if (in.flags.z > 0.5) {
-            for (int i = 0; i < int(u[33].x); i++) {
-                float4 mark = u[34 + i];
-                float2 delta = in.world.xy - mark.xy;
-                float d2 = dot(delta, delta);
-                if (d2 < mark.z * mark.z) base *= 1.0 - mark.w * (1.0 - sqrt(d2) / mark.z);
-            }
-            float3 wet = u[66].xyz;
-            puddle = nativePuddleMask(in.world.xy, wet, puddleMap);
-            base *= (1.0 - 0.22 * wet.x) * (1.0 - 0.16 * puddle);
-        }
-        bool river = in.material.w < 0.0;
-        if (river) {
-            float2 p = in.world.xy;
-            float time = u[4].w;
-            float wave = sin(time * 1.15 + dot(p, float2(0.11, 0.14)));
-            n = normalize(float3(sin(time + dot(p, float2(0.055, 0.03))) * 0.13,
-                                 cos(time * 0.9 + dot(p, float2(-0.035, 0.06))) * 0.13, 1.0));
-            float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
-            base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
-            base += wave * (float3(3.0, 7.0, 7.0) / 255.0);
-        }
-        if (dot(n, u[0].xyz - in.world) < 0.0) n = -n;
-        if (u[27].w > 0.5) {
-            float visibility = u[27].z > 0.5 && in.flags.y > 0.5
-                ? nativePointVisibility(in.world, n, nativePointLight(u), pointMap) : 1.0;
-            return half4(half3(visibility), 1.0);
-        }
-        float3 light = float3(1.0);
-        if (in.flags.y > 0.5) {
-            light = mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5);
-            float sunFacing = max(dot(n, u[7].xyz), 0.0);
-            float visibility = sunFacing > 0.0 ? nativeSunVisibility(in.world, n, u, shadowMap) : 1.0;
-            if (u[27].y > 0.5) return half4(half3(visibility), 1.0);
-            light += u[8].xyz * sunFacing * in.flags.x * mix(0.42, 1.0, visibility);
-            for (int i = 0; i < int(u[10].w); i++) {
-                float4 p = u[11 + i * 2], c = u[12 + i * 2];
-                float3 delta = p.xyz - in.world;
-                float d = length(delta);
-                float reach = saturate(1.0 - d / max(p.w, 0.01));
-                float face = 0.45 + 0.55 * max(0.0, dot(delta / max(d, 0.01), n));
-                float pointVisibility = 1.0;
-                if (i + 1 == int(u[27].z) && reach > 0.0) {
-                    pointVisibility = mix(0.22, 1.0, nativePointVisibility(in.world, n, p, pointMap));
-                }
-                light += c.xyz * (c.w * reach * reach * face * pointVisibility);
-            }
-        }
-        float fog = clamp((in.z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
-        float3 lit = base * (light + max(0.0, in.material.w));
-        float fresnel = 1.0 - saturate(dot(n, normalize(u[0].xyz - in.world)));
-        lit = mix(lit, u[4].xyz, puddle * (0.18 + 0.38 * fresnel * fresnel * fresnel));
-        float3 srgb = mix(lit, u[10].xyz, fog);
-        return half4(half3(nativeLinear(nativeGrade(srgb, lit, fog, u, grade))), 1.0);
-    }
-
-    struct WorldTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
-    fragment WorldTargets nativeWorldFragment(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
-                                              depth2d<float> shadowMap [[texture(3)]],
-                                              depth2d<float> pointMap [[texture(4)]],
-                                              texture2d<float> puddleMap [[texture(5)]],
-                                              texture2d<float> grade [[texture(6)]]) {
-        WorldTargets out;
-        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade);
-        // A point that was behind last frame's camera has no history.
-        if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
-        float2 offset = (in.prev.xy / in.prev.z - in.cur.xy / in.cur.z) * float2(0.5, -0.5);
-        out.motion = half4(half2(offset), half(in.prev.z), 1.0);
-        return out;
-    }
-    struct HUDOut { float4 position [[position]]; float4 color; };
-    vertex HUDOut nativeHUDVertex(uint id [[vertex_id]], uint instance [[instance_id]],
-                                  const device float4* rectangles [[buffer(0)]],
-                                  constant float2& size [[buffer(1)]]) {
-        constexpr float2 corners[6] = {float2(0,0), float2(1,0), float2(0,1),
-                                        float2(1,0), float2(1,1), float2(0,1)};
-        float4 rect = rectangles[instance * 2];
-        float4 color = rectangles[instance * 2 + 1];
-        float2 p = (rect.xy + rect.zw * corners[id]) / size;
-        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), float4(nativeLinear(color.rgb), color.a)};
-    }
-    fragment half4 nativeHUDFragment(HUDOut in [[stage_in]]) { return half4(in.color); }
-
-    struct PresentOut { float4 position [[position]]; float2 uv; };
-    vertex PresentOut nativeFullscreenVertex(uint id [[vertex_id]]) {
-        float2 p = float2((id << 1) & 2, id & 2);
-        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), p};
-    }
     // The sky as SKY_DOME_GLSL and ENH_SKY_FS (sky.ts), colours 0..255 like the sky uniforms.
     float skyHash(float2 p) {
         p = fract(p * float2(123.34, 456.21));
@@ -1493,6 +1413,237 @@ final class NativeGameView: UIView {
         float3 col = (base + sun + under * (1.0 - 0.6 * storm)) * (1.0 - 0.38 * storm);
         col = mix(col, float3(dot(col, float3(0.333))), 0.35 * storm);
         return float4(col, a * mix(0.85, 0.97, storm));
+    }
+    // Hardware ray tracing (NativeRayScene.swift): reflections and foam on water and wet ground.
+    // u[78] = (on, water foam, 0, 0).
+    kernel void nativeExtractPositions(const device float* records [[buffer(0)]], device float* out [[buffer(1)]],
+                                       constant uint2& p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+        if (i >= p.y) return;
+        const device float* v = records + i * p.x;
+        for (uint k = 0; k < 9; k++) out[i * 9 + k] = v[k];
+    }
+    float3 rtSky(float3 d, constant float4* u) {
+        if (u[77].z < 0.5) return u[4].xyz;
+        float3 top = u[75].xyz, hor = u[76].xyz;
+        float3 col = mix(hor, top, smoothstep(0.0, 0.6, d.z)) + skyScatter(d, u[7].xyz, u[8].xyz);
+        float4 cloud = skyClouds(d, top, hor, u[7].xyz, u[8].xyz, u[5].w, u[77].x);
+        return saturate(mix(col, cloud.rgb, cloud.a) / 255.0);
+    }
+    #if NATIVE_RT
+    using namespace metal::raytracing;
+    struct RTMaterial { float4 rows[3]; const device float* records; uint stride; uint kind; float4 style; };
+    struct RTHit { bool hit; float t; float3 p; float3 n; float3 color; float emission; float sunK; bool lit; };
+    RTHit rtCast(float3 o, float3 d, float tMax, instance_acceleration_structure scene,
+                 const device RTMaterial* materials) {
+        ray r(o, d, 0.02, tMax);
+        intersector<triangle_data, instancing> isect;
+        isect.assume_geometry_type(geometry_type::triangle);
+        isect.force_opacity(forced_opacity::opaque);
+        auto h = isect.intersect(r, scene);
+        RTHit out;
+        out.hit = h.type == intersection_type::triangle;
+        if (!out.hit) return out;
+        const device RTMaterial& m = materials[h.instance_id];
+        const device float* v = m.records + h.primitive_id * m.stride;
+        float3 a = float3(dot(float4(v[0], v[1], v[2], 1.0), m.rows[0]), dot(float4(v[0], v[1], v[2], 1.0), m.rows[1]), dot(float4(v[0], v[1], v[2], 1.0), m.rows[2]));
+        float3 b = float3(dot(float4(v[3], v[4], v[5], 1.0), m.rows[0]), dot(float4(v[3], v[4], v[5], 1.0), m.rows[1]), dot(float4(v[3], v[4], v[5], 1.0), m.rows[2]));
+        float3 c = float3(dot(float4(v[6], v[7], v[8], 1.0), m.rows[0]), dot(float4(v[6], v[7], v[8], 1.0), m.rows[1]), dot(float4(v[6], v[7], v[8], 1.0), m.rows[2]));
+        float3 n = cross(b - a, c - a);
+        n *= rsqrt(max(dot(n, n), 1e-12));
+        out.n = dot(n, d) > 0.0 ? -n : n;
+        out.t = h.distance;
+        out.p = o + d * h.distance;
+        if (m.kind == 1) {
+            float emission = m.style.y < 0.0 ? v[12] : m.style.y;
+            float tint = m.style.y < 0.0 && emission > 0.0 ? max(m.style.x, 1.15) : m.style.x;
+            out.color = saturate(float3(v[9], v[10], v[11]) * (tint / 255.0));
+            out.emission = emission;
+            out.sunK = m.style.z;
+            out.lit = m.style.w > 0.5;
+        } else {
+            out.color = float3(v[9], v[10], v[11]) / 255.0;
+            out.emission = v[12];
+            out.sunK = v[13];
+            out.lit = v[14] > 0.5;
+        }
+        return out;
+    }
+    // The hit lit as the world shader lights it, without its shadows, then fogged by its view depth.
+    float3 rtShade(RTHit h, constant float4* u) {
+        float3 light = float3(1.0);
+        if (h.lit) {
+            light = mix(u[6].xyz, u[5].xyz, h.n.z * 0.5 + 0.5);
+            light += u[8].xyz * max(dot(h.n, u[7].xyz), 0.0) * h.sunK;
+            for (int i = 0; i < int(u[10].w); i++) {
+                float4 p = u[11 + i * 2], c = u[12 + i * 2];
+                float3 delta = p.xyz - h.p;
+                float d = length(delta);
+                float reach = saturate(1.0 - d / max(p.w, 0.01));
+                float face = 0.45 + 0.55 * max(0.0, dot(delta / max(d, 0.01), h.n));
+                light += c.xyz * (c.w * reach * reach * face);
+            }
+        }
+        float3 lit = h.color * (light + max(0.0, h.emission));
+        float z = dot(h.p - u[0].xyz, u[3].xyz);
+        float fog = clamp((z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
+        return mix(lit, u[10].xyz, fog);
+    }
+    #define RT_PARAMS , instance_acceleration_structure rtScene, const device RTMaterial* rtMaterials
+    #define RT_ARGS , rtScene, rtMaterials
+    #define RT_BIND , instance_acceleration_structure rtScene [[buffer(2)]], const device RTMaterial* rtMaterials [[buffer(3)]]
+    #else
+    #define RT_PARAMS
+    #define RT_ARGS
+    #define RT_BIND
+    #endif
+    float3 nativeGrade(float3 srgb, float3 lit, float fog, constant float4* u, texture2d<float> grade) {
+        float4 g = u[73];
+        float3 c = clamp(floor(srgb * 255.0 + 0.5), 0.0, g.z);
+        float3 headroom = max(lit - 1.0, 0.0) * (1.0 - fog);
+        if (g.x < 0.5) return c / 255.0 + headroom;
+        float l = dot(c, float3(0.299, 0.587, 0.114));
+        c = clamp(floor(l + (c - l) * g.y), 0.0, g.z);
+        return float3(grade.read(uint2(c.r, 0)).r, grade.read(uint2(c.g, 0)).g, grade.read(uint2(c.b, 0)).b) + headroom;
+    }
+    half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
+                           depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade RT_PARAMS) {
+        float3 n = in.normal;
+        bool traced = NATIVE_RT && u[78].x > 0.5;
+        float3 base = in.material.xyz;
+        float puddle = 0.0;
+        if (in.flags.z > 0.5) {
+            for (int i = 0; i < int(u[33].x); i++) {
+                float4 mark = u[34 + i];
+                float2 delta = in.world.xy - mark.xy;
+                float d2 = dot(delta, delta);
+                if (d2 < mark.z * mark.z) base *= 1.0 - mark.w * (1.0 - sqrt(d2) / mark.z);
+            }
+            float3 wet = u[66].xyz;
+            puddle = nativePuddleMask(in.world.xy, wet, puddleMap);
+            base *= (1.0 - 0.22 * wet.x) * (1.0 - 0.16 * puddle);
+        }
+        bool river = in.material.w < 0.0;
+        if (river) {
+            float2 p = in.world.xy;
+            float time = u[4].w;
+            float wave = sin(time * 1.15 + dot(p, float2(0.11, 0.14)));
+            n = normalize(float3(sin(time + dot(p, float2(0.055, 0.03))) * 0.13,
+                                 cos(time * 0.9 + dot(p, float2(-0.035, 0.06))) * 0.13, 1.0));
+            float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
+            if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
+            base += wave * (float3(3.0, 7.0, 7.0) / 255.0);
+        }
+        if (dot(n, u[0].xyz - in.world) < 0.0) n = -n;
+        if (u[27].w > 0.5) {
+            float visibility = u[27].z > 0.5 && in.flags.y > 0.5
+                ? nativePointVisibility(in.world, n, nativePointLight(u), pointMap) : 1.0;
+            return half4(half3(visibility), 1.0);
+        }
+        float3 light = float3(1.0);
+        if (in.flags.y > 0.5) {
+            light = mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5);
+            float sunFacing = max(dot(n, u[7].xyz), 0.0);
+            float visibility = sunFacing > 0.0 ? nativeSunVisibility(in.world, n, u, shadowMap) : 1.0;
+            if (u[27].y > 0.5) return half4(half3(visibility), 1.0);
+            light += u[8].xyz * sunFacing * in.flags.x * mix(0.42, 1.0, visibility);
+            for (int i = 0; i < int(u[10].w); i++) {
+                float4 p = u[11 + i * 2], c = u[12 + i * 2];
+                float3 delta = p.xyz - in.world;
+                float d = length(delta);
+                float reach = saturate(1.0 - d / max(p.w, 0.01));
+                float face = 0.45 + 0.55 * max(0.0, dot(delta / max(d, 0.01), n));
+                float pointVisibility = 1.0;
+                if (i + 1 == int(u[27].z) && reach > 0.0) {
+                    pointVisibility = mix(0.22, 1.0, nativePointVisibility(in.world, n, p, pointMap));
+                }
+                light += c.xyz * (c.w * reach * reach * face * pointVisibility);
+            }
+        }
+        float fog = clamp((in.z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
+        float3 lit = base * (light + max(0.0, in.material.w));
+        float3 view = normalize(u[0].xyz - in.world);
+        float fresnel = 1.0 - saturate(dot(n, view));
+        float3 srgb;
+        #if NATIVE_RT
+        if (traced && (river || puddle > 0.02)) {
+            // As comp.ts SSR: water mirrors from 0.5 even seen from above, wet ground from 0.28.
+            // A ray never leaves the screen here: what it misses is the sky.
+            float3 r = reflect(-view, n);
+            float3 reflection = rtSky(r, u);
+            if (r.z > -0.2) {
+                RTHit h = rtCast(in.world + n * 0.15, r, 420.0, rtScene, rtMaterials);
+                if (h.hit) reflection = rtShade(h, u);
+            }
+            float fBase = river ? 0.5 : 0.28;
+            float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
+            srgb = mix(mix(lit, u[10].xyz, fog), reflection, k);
+        } else
+        #endif
+        {
+            lit = mix(lit, u[4].xyz, puddle * (0.18 + 0.38 * fresnel * fresnel * fresnel));
+            srgb = mix(lit, u[10].xyz, fog);
+        }
+        #if NATIVE_RT
+        if (traced && river && u[78].y > 0.0) {
+            // Foam where water meets anything at its level (comp.ts): eight level rays a unit above
+            // the surface find banks, rocks, posts and legs within 12 units. A bank or a wading
+            // hero stops several; a leaf or a bird one at most.
+            float contact = 0.0, hits = 0.0;
+            float spin = fract(sin(dot(floor(in.world.xy), float2(12.9898, 78.233))) * 43758.5453) * 0.785;
+            for (int k = 0; k < 8; k++) {
+                float a = float(k) * 0.785398 + spin;
+                RTHit h = rtCast(in.world + float3(0.0, 0.0, 1.0), float3(cos(a), sin(a), 0.0), 12.0, rtScene, rtMaterials);
+                if (!h.hit) continue;
+                float c = 1.0 - smoothstep(0.0, 12.0, h.t);
+                contact = max(contact, c);
+                hits += step(0.15, c);
+            }
+            contact *= smoothstep(0.5, 2.0, hits);
+            float t = u[5].w;
+            float2 fp = in.world.xy * 0.16;
+            float nz = 0.5 + 0.25 * sin(fp.x * 1.7 + t * 1.3 + sin(fp.y * 1.3 - t * 0.7) * 2.0)
+                           + 0.25 * sin(fp.y * 2.3 - t * 1.1 + sin(fp.x * 1.9 + t) * 1.5);
+            float lap = 0.5 + 0.5 * sin(contact * 9.0 - t * 2.2);
+            float foamK = smoothstep(0.45, 0.85, contact * (0.75 + 0.35 * lap) + (nz - 0.5) * 0.55);
+            foamK = max(foamK, smoothstep(0.86, 0.97, nz) * 0.35) * u[78].y;
+            float lum = dot(srgb, float3(0.299, 0.587, 0.114));
+            srgb = mix(srgb, min(mix(srgb, float3(lum * 1.6 + 0.16), 0.85), float3(1.0)), foamK);
+        }
+        #endif
+        return half4(half3(nativeLinear(nativeGrade(srgb, lit, fog, u, grade))), 1.0);
+    }
+
+    struct WorldTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
+    fragment WorldTargets nativeWorldFragment(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
+                                              depth2d<float> shadowMap [[texture(3)]],
+                                              depth2d<float> pointMap [[texture(4)]],
+                                              texture2d<float> puddleMap [[texture(5)]],
+                                              texture2d<float> grade [[texture(6)]] RT_BIND) {
+        WorldTargets out;
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade RT_ARGS);
+        // A point that was behind last frame's camera has no history.
+        if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
+        float2 offset = (in.prev.xy / in.prev.z - in.cur.xy / in.cur.z) * float2(0.5, -0.5);
+        out.motion = half4(half2(offset), half(in.prev.z), 1.0);
+        return out;
+    }
+    struct HUDOut { float4 position [[position]]; float4 color; };
+    vertex HUDOut nativeHUDVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                  const device float4* rectangles [[buffer(0)]],
+                                  constant float2& size [[buffer(1)]]) {
+        constexpr float2 corners[6] = {float2(0,0), float2(1,0), float2(0,1),
+                                        float2(1,0), float2(1,1), float2(0,1)};
+        float4 rect = rectangles[instance * 2];
+        float4 color = rectangles[instance * 2 + 1];
+        float2 p = (rect.xy + rect.zw * corners[id]) / size;
+        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), float4(nativeLinear(color.rgb), color.a)};
+    }
+    fragment half4 nativeHUDFragment(HUDOut in [[stage_in]]) { return half4(in.color); }
+
+    struct PresentOut { float4 position [[position]]; float2 uv; };
+    vertex PresentOut nativeFullscreenVertex(uint id [[vertex_id]]) {
+        float2 p = float2((id << 1) & 2, id & 2);
+        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), p};
     }
     constant float skyBayer[16] = {-8, 0, -6, 2, 4, -4, 6, -2, -5, 3, -7, 1, 7, -1, 5, -3};
     struct SceneTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
