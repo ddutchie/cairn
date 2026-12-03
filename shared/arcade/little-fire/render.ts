@@ -251,12 +251,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private hgrid = new Float32Array((BAKE_N + 1) * (BAKE_N + 1)).fill(NaN);
   private hgridWorld = -1;
   private readonly ridgeHeights = new Map<number, number>();
+  private sampleGroundHeight: (x: number, y: number) => number;
 
   /** `groundHeight` at a grid vertex (i, j), cached: the noise is the terrain pass's main cost. */
   private hv(i: number, j: number): number {
     const k = j * (BAKE_N + 1) + i;
     let h = this.hgrid[k];
-    if (h !== h) h = this.hgrid[k] = this.sim.groundHeight(i * BAKE_CELL - BAKE_R, j * BAKE_CELL - BAKE_R);
+    if (h !== h) h = this.hgrid[k] = this.sampleGroundHeight(i * BAKE_CELL - BAKE_R, j * BAKE_CELL - BAKE_R);
     return h;
   }
 
@@ -269,6 +270,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (this.hgridWorld !== this.sim.worldVersion) {
       this.hgrid.fill(NaN);
       this.ridgeHeights.clear();
+      this.sampleGroundHeight = this.sim.createGroundSampler();
       this.hgridWorld = this.sim.worldVersion;
     }
     const gx = (x + BAKE_R) / BAKE_CELL, gy = (y + BAKE_R) / BAKE_CELL;
@@ -281,7 +283,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         const key = (gx + margin) * (BAKE_N + 2 * margin + 1) + gy + margin;
         const cached = this.ridgeHeights.get(key);
         if (cached !== undefined) return cached;
-        const height = this.sim.groundHeight(x, y);
+        const height = this.sampleGroundHeight(x, y);
         this.ridgeHeights.set(key, height);
         return height;
       }
@@ -325,6 +327,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   constructor(backend: PixelBackend<Img, Frame>, sim: LittleFireSim) {
     super(backend, sim.W, sim.H);
     this.sim = sim;
+    this.sampleGroundHeight = sim.createGroundSampler();
     this.fb = ensureFB(null, sim.W, sim.H, 48_000);
     this.fb.enableGlow(true);
     this.fb.dither = 1;

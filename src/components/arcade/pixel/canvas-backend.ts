@@ -524,7 +524,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
           const key = `terrain:${chunk.key}`;
           const previous = this.terrainChunks.get(key);
           next.set(key, chunk);
-          this.lastStaticTris += chunk.records.length;
+          this.lastStaticTris += chunk.triCount;
           if (previous === chunk) continue;
           const soup = bakePortSoup(chunk.records, this.staticBakeScratch);
           // All land triangles use one scene rig.

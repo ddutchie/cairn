@@ -442,21 +442,29 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       }
       const chunks: PortTerrainChunk[] = [];
       const next = new Map<string, { cells: CachedLandCell[]; geometry: PortTerrainChunk }>();
+      const lights = fb.lights;
       for (const { x, y, cells } of chunkCells) {
         const key = `${x}:${y}`;
         let chunk = cache.chunks.get(key);
         if (!chunk || chunk.cells.length !== cells.length || cells.some((c, i) => c !== chunk!.cells[i])) {
-          const records: PortTri[] = [];
-          for (const cell of cells) {
-            for (const tri of cell.records) {
-              tri.lights = fb.lights;
-              records.push(tri);
-            }
-          }
-          chunk = { cells, geometry: { key, bounds: [x, y, x + CHUNK_SIZE, y + CHUNK_SIZE], records } };
+          const blocks = cells.map(c => c.records);
+          const triCount = blocks.reduce((n, block) => n + block.length, 0);
+          let records: PortTri[] | undefined;
+          chunk = { cells, geometry: {
+            key, bounds: [x, y, x + CHUNK_SIZE, y + CHUNK_SIZE], blocks, triCount,
+            get records() {
+              if (records) return records;
+              records = [];
+              for (const block of blocks) for (const tri of block) {
+                tri.lights = lights;
+                records.push(tri);
+              }
+              return records;
+            },
+          } };
         }
         next.set(key, chunk);
-        if (chunk.geometry.records.length) chunks.push(chunk.geometry);
+        if (chunk.geometry.triCount) chunks.push(chunk.geometry);
       }
       cache.chunks = next;
       // Keep recently visited cells and both LODs for reversals and the moving
@@ -472,7 +480,10 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         get records() {
           if (combined) return combined;
           combined = [];
-          for (const cell of visible) for (const tri of cell.records) combined.push(tri);
+          for (const cell of visible) for (const tri of cell.records) {
+            tri.lights = lights;
+            combined.push(tri);
+          }
           return combined;
         },
       };

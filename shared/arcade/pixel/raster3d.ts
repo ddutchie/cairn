@@ -103,6 +103,9 @@ export type PortTerrainBounds = readonly [minX: number, minY: number, maxX: numb
 export interface PortTerrainChunk {
   key: string;
   bounds: PortTerrainBounds;
+  /** Stable triangle lists for individual cells, in draw order. */
+  blocks: readonly PortTri[][];
+  triCount: number;
   records: PortTri[];
 }
 
@@ -220,6 +223,10 @@ const G_CZ = new Float64Array(9);
 const G_Z = new Float64Array(9);
 const G_WX = new Float64Array(9);
 const G_WY = new Float64Array(9);
+
+// Box vertices use bit 0 for X, bit 1 for Y and bit 2 for Z.
+const BOX_TRIANGLES = [4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 3, 2, 6, 3, 6, 7,
+  2, 0, 4, 2, 4, 6, 1, 3, 7, 1, 7, 5];
 
 interface PackedMesh {
   len: number;
@@ -2016,6 +2023,33 @@ export class Framebuffer3D {
    */
   drawBox(cam: Cam3D, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number, flat = false, emit = 0): void {
     if (this.prof) this.prof.add("box");
+    if (this.gpuOnly) {
+      const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+      const radius = Math.sqrt(dx * dx + dy * dy + dz * dz) * 0.5;
+      if (this.sphereHidden(cam, x0 + dx * 0.5, y0 + dy * 0.5, z0 + dz * 0.5, radius)) {
+        this.recordCam = cam;
+        // Off-screen geometry still casts shadows. Write the same faces
+        // straight to the caster buffer without projecting each triangle.
+        if (this.casting) {
+          const base = this.casterCount * 9;
+          const end = base + BOX_TRIANGLES.length * 3;
+          if (end > this.casterPos.length) {
+            const grown = new Float32Array(Math.max(end, this.casterPos.length * 2));
+            grown.set(this.casterPos);
+            this.casterPos = grown;
+          }
+          const vertices = this.casterPos;
+          let i = base;
+          for (const corner of BOX_TRIANGLES) {
+            vertices[i++] = corner & 1 ? x1 : x0;
+            vertices[i++] = corner & 2 ? y1 : y0;
+            vertices[i++] = corner & 4 ? z1 : z0;
+          }
+          this.casterCount += BOX_TRIANGLES.length / 3;
+        }
+        return;
+      }
+    }
     const sh = (v: number, k: number) => Math.round(v * k);
     // top (+Z)
     this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, false, null, emit);
