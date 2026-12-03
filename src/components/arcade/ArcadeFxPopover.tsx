@@ -8,7 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, DEBUG3D_GROUPS, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type QualityTier, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_GROUPS, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type QualityTier, type Res3d, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { MicroLabel } from "@/components/ui/labels";
@@ -35,6 +35,11 @@ const QUALITY: { value: QualityTier; label: string }[] = [
   { value: "high", label: "High" },
 ];
 
+const RES3D: { value: Res3d; label: string }[] = [
+  { value: "game", label: "Game" },
+  { value: "double", label: "Double" },
+  { value: "full", label: "Full" },
+];
 const CRISP: { value: CrispLevel; label: string }[] = [
   { value: 0, label: "Off" },
   { value: 2, label: "2×" },
@@ -47,7 +52,7 @@ export function ArcadeFxPopover() {
   // Subscribed: the in-game performance overlay can change the debug pass.
   const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
   const update = (patch: Partial<ArcadeFx>) => storage.set(FX_KEY, setArcadeFx(patch));
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa" | "fullRes", hint: string) => (
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -92,7 +97,11 @@ export function ArcadeFxPopover() {
             <SegmentedControl ariaLabel="Crisp 3D" size="sm" options={CRISP} value={fx.crisp} onChange={(v) => update({ crisp: v })} />
             <span className="text-2xs text-[var(--text-tertiary)]">Supersampled low-poly edges (4× is slower)</span>
           </div>
-          {row("Full-res 3D", "fullRes", "With Crisp, shows the 3D at the Crisp resolution instead of game pixels")}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-[var(--text-primary)]">3D pixels</span>
+            <SegmentedControl ariaLabel="3D pixels" size="sm" options={RES3D} value={fx.res3d} onChange={(v) => update({ res3d: v })} />
+            <span className="text-2xs text-[var(--text-tertiary)]">With Crisp: game-sized pixels, twice as fine, or full Crisp detail</span>
+          </div>
           {row("Temporal AA", "taa", "Smooths edges over several frames, cheaper than Crisp")}
           {row("Performance overlay", "perfOverlay", "FPS tab on the left edge; click it for the full panel")}
           <div className="flex flex-col gap-1.5">

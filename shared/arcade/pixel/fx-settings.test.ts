@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { arcadeFx, capCrisp, DEBUG3D_GROUPS, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
+import { arcadeFx, capCrisp, res3dScale, DEBUG3D_GROUPS, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
@@ -53,5 +53,21 @@ describe("capCrisp", () => {
 
   it("lets a phone play 4x", () => {
     expect(capCrisp({ crisp: 4 }, PHONE_MAX_CRISP).crisp).toBe(4);
+  });
+});
+
+describe("res3d", () => {
+  it("reads the old Full-res switch as Full", () => {
+    expect(parseArcadeFx({ fullRes: true }).res3d).toBe("full");
+    expect(parseArcadeFx({ fullRes: false }).res3d).toBe("game");
+    expect(parseArcadeFx({ res3d: "double" }).res3d).toBe("double");
+  });
+
+  it("never asks for finer 3D pixels than Crisp renders", () => {
+    expect(res3dScale("double", 4)).toBe(2);
+    expect(res3dScale("double", 2)).toBe(2);
+    expect(res3dScale("full", 4)).toBe(4);
+    expect(res3dScale("full", 0)).toBe(1);
+    expect(res3dScale("game", 4)).toBe(1);
   });
 });

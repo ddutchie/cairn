@@ -4,11 +4,12 @@ import { Stack, useRouter } from "expo-router";
 import { ICON_APPEARANCE, ICON_CLOSE, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_SOUND_OFF, ICON_SOUND_ON } from "@/components/toolbar-icons";
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { loadArcadeFx, saveArcadeFx } from "@/games/pixel/arcade-fx";
-import { arcadeFx, DEBUG3D_GROUPS, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type QualityTier, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_GROUPS, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type QualityTier, type Res3d, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
 const CRISP: [CrispLevel, string][] = [[0, "Off"], [2, "2×"], [4, "4×"]];
+const RES3D: [Res3d, string][] = [["game", "Game"], ["double", "Double"], ["full", "Full"]];
 
 /**
  * Chrome for a hidden pixel game's full-screen route: Close is a real toolbar
@@ -65,6 +66,13 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
                 </Stack.Toolbar.MenuAction>
               ))}
             </Stack.Toolbar.Menu>
+            <Stack.Toolbar.Menu inline title="3D pixels">
+              {RES3D.map(([r, label]) => (
+                <Stack.Toolbar.MenuAction key={r} isOn={fx.res3d === r} onPress={() => updateFx({ res3d: r })}>
+                  {`3D pixels: ${label}`}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
             <Stack.Toolbar.Menu inline title="Effects volume">
               {VOLUME_LEVELS.map(([v, label]) => (
                 <Stack.Toolbar.MenuAction key={v} isOn={fx.sfxVolume === v} onPress={() => updateFx({ sfxVolume: v })}>
@@ -91,9 +99,6 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.acoustics} onPress={() => updateFx({ acoustics: !fx.acoustics })}>
                 Acoustic reflections
-              </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction isOn={fx.fullRes} onPress={() => updateFx({ fullRes: !fx.fullRes })}>
-                Full-res 3D
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.taa} onPress={() => updateFx({ taa: !fx.taa })}>
                 Temporal AA

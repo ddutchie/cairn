@@ -6,7 +6,7 @@
 
 import { ACOUSTIC_GRID, MAX_ECHO_MS, strongestReflection, type AcousticPoint, type AcousticProbe } from "@cairn/shared/arcade/pixel/acoustics";
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
-import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS, res3dScale } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
@@ -137,7 +137,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   }
 
   /**
-   * Canvas pixels per game pixel: 1, or the Crisp level with Full-res 3D on
+   * Canvas pixels per game pixel: 1, or what the 3D pixels setting asks for
    * in a 3D game. The 2D drawing is scaled up by the same factor, with no
    * smoothing, so it stays chunky; only the 3D gains the detail.
    */
@@ -145,7 +145,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 
   private wantOutK(): number {
     const fx = arcadeFx();
-    return fx.fullRes && fx.crisp && this.glCanvas ? fx.crisp : 1;
+    return this.glCanvas ? res3dScale(fx.res3d, fx.crisp) : 1;
   }
 
   /** Size the canvas for `k` and reset the drawing state a resize clears. */
@@ -155,11 +155,14 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.canvas.height = this.H * k;
     this.ctx.imageSmoothingEnabled = false;
     this.ctx.setTransform(k, 0, 0, k, 0, 0);
-    // A Full-res canvas has finer pixels than the screen's whole multiple of them: let the page smooth it.
-    this.canvas.style.imageRendering = k > 1 ? "auto" : "pixelated";
+    // Keep pixels square-edged when each covers a whole number of screen
+    // pixels (Double on the Duo's outer screen: 3); otherwise let the page smooth them.
+    const perPx = (this.canvas.clientWidth * (window.devicePixelRatio || 1)) / this.canvas.width;
+    const whole = k === 1 || !(perPx > 0) || Math.abs(perPx - Math.round(perPx)) < 0.02;
+    this.canvas.style.imageRendering = whole ? "pixelated" : "auto";
   }
 
-  /** Follow a Full-res or Crisp change. Resizing clears the canvas, so mid-frame it costs that one frame. */
+  /** Follow a 3D pixels or Crisp change. Resizing clears the canvas, so mid-frame it costs that one frame. */
   private syncOutK(): void {
     const k = this.wantOutK();
     if (k !== this.outK || this.canvas.width !== this.W * k || this.canvas.height !== this.H * k) this.applySize(k);

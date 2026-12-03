@@ -17,9 +17,11 @@ import {
   arcadeFx,
   DEBUG3D_GROUPS,
   QUALITY_TIERS,
+  RES3D_LEVELS,
   setArcadeFx,
   type Debug3dView,
   type QualityTier,
+  type Res3d,
   type VignetteLevel,
 } from "@cairn/shared/arcade/pixel/fx-settings";
 
@@ -180,12 +182,12 @@ function buildFxControls(): Node[] {
     panel.field("Quality", panel.select<QualityTier>(fx.quality, QUALITY_TIERS, cap, (v) => setArcadeFx({ quality: v }))),
     panel.field("Vignette", panel.select<VignetteLevel>(fx.vignette, ["off", "soft", "strong"], cap, (v) => setArcadeFx({ vignette: v }))),
     panel.field("Crisp", panel.select<string>(String(fx.crisp), ["0", "2", "4"], (v) => (v === "0" ? "Off" : `${v}×`), (v) => setArcadeFx({ crisp: Number(v) as 0 | 2 | 4 }))),
+    panel.field("3D pixels", panel.select<Res3d>(fx.res3d, RES3D_LEVELS, cap, (v) => setArcadeFx({ res3d: v }))),
     panel.field("Pass", panel.groupedSelect<Debug3dView>(fx.debug3d, DEBUG3D_GROUPS, (v) => setArcadeFx({ debug3d: v }))),
     panel.chips(
       panel.chip("Bloom", fx.bloom, () => setArcadeFx({ bloom: !arcadeFx().bloom })),
       panel.chip("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),
       panel.chip("Weather", fx.weather, () => setArcadeFx({ weather: !arcadeFx().weather })),
-      panel.chip("Full-res", fx.fullRes, () => setArcadeFx({ fullRes: !arcadeFx().fullRes })),
       panel.chip("TAA", fx.taa, () => setArcadeFx({ taa: !arcadeFx().taa })),
       panel.chip("Perf overlay", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
     ),
