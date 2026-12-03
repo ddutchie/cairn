@@ -781,14 +781,66 @@ With the spill at half res, the cozy close-up's GPU p95 went from 5.32 ms to
   0.8 at night), the half-res bloom is blurred again at quarter res and added
   at that weight, as in `comp.ts`, for a soft halo round fires and sparks.
   `--no-bloom-wide` turns it off. It cost nothing measurable.
-- Point shadows: the cube atlas shadows one light, the campfire by priority.
-  With ray tracing, each other point light traces one shadow ray wherever it
-  lights the pixel noticeably. The ray stops 8 units short of the light, so the
-  torch or lantern itself doesn't block it, and ignores nearby swaying trees
-  as GI does. `--no-rt-point-shadows` turns it off. It cost nothing measurable
-  at night (GPU p95 4.89 vs 4.86 ms).
 - Shadow maps themselves cost about 0.05 ms at night (4.87–4.93 ms vs
   4.81–4.86 ms with `--no-directional-shadows --no-point-shadows`).
+
+### Traced shadows and bent trees
+
+With ray tracing, lit surfaces trace their shadows instead of reading the
+maps. That covers the sun or moon and every point light, not just the
+campfire. Each light gets one any-hit ray per pixel (`rtOccluded`: the
+traversal stops at the first hit, and nothing is shaded):
+
+- The sun is a disc about 1.4° across. Each point light is a ball 1.5 units
+  across, and its ray stops 8 units short so its own torch doesn't block it.
+- Ray directions come from the blue-noise tile, stepped by R2 each frame,
+  so TAA averages them into soft penumbrae.
+- The maps stay for the fog march (6–12 lookups per pixel, where a lookup
+  is much cheaper than a ray) and for devices without ray tracing.
+  `--no-rt-shadows` goes back to the maps.
+
+Trees sway in their vertex shader, so a tree traced from its resting pose
+casts a still shadow under a moving canopy. Each frame,
+`nativeExtractBent` bends every swaying instance's triangles exactly as
+`nativeBentPlace` does, into one structure with a geometry per instance.
+The structure is refit while the set of instances keeps its shape, and
+rebuilt when it changes (about 1 frame in 5). The bent instances share one
+instance placed last in the table, so a hit finds its material at
+`instance_id + geometry_id`. GI, reflections and shadows all see the bent
+trees. `--no-rt-bend` traces them unbent, as kind 2.
+
+Per-pass timers (below) at night, thermal state 2, 80 bent trees: traced
+shadows add 0.47 ms to the scene pass (1.30 → 1.77 ms), and bending adds
+0.47 ms of build/refit.
+
+### Grass under wakes
+
+The grass vertex shader takes the wakes too, as `grass.ts` does: blades part
+radially, lean along a mover's velocity and flatten underfoot (up to 5 units
+within 11 of the centre). The wakes are now sent whenever there are any,
+not only when the mist is thick enough to march.
+
+### Per-pass GPU timers
+
+`--gpu-timers` adds a stage-boundary timestamp at the start and end of each
+pass (`NativeGPUTimers`) and reports the average ms per frame per pass. On a
+tile-based GPU the next pass's vertex work overlaps this one's fragments, so
+each pass is charged only the time it adds past the latest end so far. The
+charges then add up to the frame, which is calibrated against the command
+buffer's own GPU time. Night 8, TAA 1×, thermal 2:
+
+| Pass | ms/frame |
+|---|---|
+| scene | 1.77 (1.30 with shadow maps) |
+| finish (output size, HUD) | 0.85 |
+| gi | 0.53 |
+| rt build (bent trees) | 0.46 |
+| rt top | 0.39 |
+| point map | 0.35 |
+| fog | 0.34 |
+| sun map | 0.19 |
+| taa | 0.14 |
+| bloom | 0.07 |
 
 ### Pass views
 

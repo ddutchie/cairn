@@ -348,22 +348,24 @@ function captureWorld(fb) {
   const mist = fb.mist;
   const mistAmount = (sim.cave ? mist?.amount : mist?.volAmount ?? mist?.amount) ?? 0;
   uniforms[187] = mistAmount;
+  // Wakes reach the grass as well as the fog, so send them whenever there are any.
+  const clearings = mist?.clearings ?? [];
+  const count = Math.min(clearings.length, 16);
+  uniforms[195] = count;
+  for (let i = 0; i < count; i++) {
+    const clearing = clearings[i];
+    const offset = 196 + i * 4;
+    uniforms[offset] = clearing.x;
+    uniforms[offset + 1] = clearing.y;
+    uniforms[offset + 2] = clearing.r;
+    uniforms[offset + 3] = clearing.strength;
+  }
   if (mist && mistAmount > 0) {
-    const clearings = mist.clearings ?? [];
-    const count = Math.min(clearings.length, 16);
     uniforms.set([
       mist.r / 255, mist.g / 255, mist.b / 255, mistAmount,
       sim.cave ? mist.top : mist.volTop ?? mist.top, mist.depth, mist.density ?? 1, mist.haze ?? 0.2,
       mist.shafts ?? 1, mist.glow ?? 1, volSteps(mistAmount), count,
     ], 184);
-    for (let i = 0; i < count; i++) {
-      const clearing = clearings[i];
-      const offset = 196 + i * 4;
-      uniforms[offset] = clearing.x;
-      uniforms[offset + 1] = clearing.y;
-      uniforms[offset + 2] = clearing.r;
-      uniforms[offset + 3] = clearing.strength;
-    }
   }
   if (grassCount && fb.gpuGrassVersion !== grassVersion) {
     grassVersion = fb.gpuGrassVersion;
