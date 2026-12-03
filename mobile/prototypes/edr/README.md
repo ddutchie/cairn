@@ -603,3 +603,25 @@ foe smears into a streak and the fighter's limbs and sparks blur. With
 per-object motion, each centipede segment and the fighter's weapon stay
 crisp. Turning and limb swing still rely on history clipping, as in WebGL,
 because motion is translation only.
+
+## WebGL pass parity
+
+Each pass reads the same inputs as its WebGL counterpart, from the shared
+framebuffer. Only the shaders are native. Iterate on the iPhone Duo simulator:
+Metal runs there and `--capture N` writes to the app container. `addPresentedHandler`
+does not exist in the simulator SDK, so the pacing lines read zero there.
+Time every pass on the device.
+
+### Colour grade, vignette and grain
+
+- Grade: `fb.gradeLUT` (256 or 512 entries per channel) and `fb.gradeSat`, sent
+  only when the table changes (the signature from WebGL's `setGrade`). It is
+  applied per pixel at the end of the world shader as `enh-port.ts` does:
+  0–255 (or 0–511) steps, saturation, then the table, with lit energy above
+  white kept as headroom.
+- Vignette and grain: `fb.gpuPost` (Little Fire's `postSettings()`). They run in
+  the finish pass after TAA, in display-encoded values, with the
+  `POST_FINISH_GLSL` formulas. Grain holds one value per game pixel at any
+  Crisp. The HUD draws after them. The native fixture no longer turns grain off,
+  matching the phone default.
+- Bloom strength follows `fb.gpuPost.bloom` (0.45 at Little Fire's night value).

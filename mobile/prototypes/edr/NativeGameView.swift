@@ -134,12 +134,15 @@ final class NativeGameView: UIView {
     private static let taau = taaOn && crisp >= 2 && ProcessInfo.processInfo.arguments.contains("--taau")
     private static let renderScale = taau ? crisp / 2 : crisp
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
-    private static let uniformFloats = 292
+    private static let uniformFloats = 300
     // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
     private static let objectMotion: Float = ProcessInfo.processInfo.arguments.contains("--camera-motion") ? 0 : 1
     private var depthTargets: [MTLTexture] = []
     // Per pixel: rg = uv offset to last frame, b = last frame's view depth, a = 1 where written.
     private var motion: MTLTexture?
+    // The game's colour grade: R, G and B curves in one row (256 or 512 entries).
+    private var gradeTexture: MTLTexture?
+    private var gradeEntries: Float = 255
     private var history: [MTLTexture] = []
     private var historyValid = false
     private var taaFrame = 0
@@ -436,6 +439,14 @@ final class NativeGameView: UIView {
         frameUniforms[271] = prevJitter.y
         for i in 0..<16 { frameUniforms[272 + i] = historyValid ? prevCamera[i] : frameUniforms[i] }
         frameUniforms[288] = Self.objectMotion
+        // u[73] = grade (on, saturation, top entry); u[74] = post (bloom, vignette, grain, seed).
+        updateGrade(frame.objectForKeyedSubscript("grade"))
+        let hasGrade = frame.objectForKeyedSubscript("hasGrade")?.toBool() == true && gradeTexture != nil
+        frameUniforms[292] = hasGrade ? 1 : 0
+        frameUniforms[293] = Float(frame.objectForKeyedSubscript("gradeSat")?.toDouble() ?? 1)
+        frameUniforms[294] = gradeEntries
+        let post = frame.objectForKeyedSubscript("post")?.toArray() as? [Double]
+        for i in 0..<4 { frameUniforms[296 + i] = Float(post?.count == 4 ? post![i] : 0) }
         if let map = frame.objectForKeyedSubscript("puddleMap"), !map.isNull {
             updatePuddles(map, side: Int(frameUniforms[265]))
         }
@@ -529,6 +540,7 @@ final class NativeGameView: UIView {
         sceneEncoder.setFragmentTexture(shadowDepth, index: 3)
         sceneEncoder.setFragmentTexture(pointDepth, index: 4)
         sceneEncoder.setFragmentTexture(puddleTexture, index: 5)
+        sceneEncoder.setFragmentTexture(gradeTexture ?? puddleTexture, index: 6)
         sceneEncoder.setRenderPipelineState(landPipeline)
         drawTerrain(sceneEncoder)
         if let world, dynamicCount > 0 {
@@ -551,7 +563,7 @@ final class NativeGameView: UIView {
         sceneEncoder.endEncoding()
         if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
         if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer) }
-        if !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color) }
+        if !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color, strength: frameUniforms[296]) }
 
         func drawHUD(_ encoder: MTLRenderCommandEncoder) {
             guard let overlay, overlayCount > 0 else { return }
@@ -606,8 +618,10 @@ final class NativeGameView: UIView {
         guard let encoder = command.makeRenderCommandEncoder(descriptor: present) else { return }
         if taa {
             encoder.setRenderPipelineState(finishPipeline)
-            var finish = SIMD2<Float>(limit, Self.taau ? Self.sharpen : 0)
-            encoder.setFragmentBytes(&finish, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
+            var finish = SIMD4<Float>(limit, Self.taau ? Self.sharpen : 0, frameUniforms[297], frameUniforms[298])
+            var finishSeed = SIMD4<Float>(frameUniforms[299], Float(Self.crisp), 0, 0)
+            encoder.setFragmentBytes(&finish, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+            encoder.setFragmentBytes(&finishSeed, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
         } else {
             encoder.setRenderPipelineState(presentPipeline)
             encoder.setFragmentBytes(&limit, length: MemoryLayout<Float>.size, index: 0)
@@ -619,11 +633,14 @@ final class NativeGameView: UIView {
         presentedCount += 1
         if presentedCount == Self.captureFrame { encodeCapture(command, drawable.texture) }
         command.present(drawable)
+        #if !targetEnvironment(simulator)
+        // The simulator has no presented-time callbacks; its pacing lines read zero.
         drawable.addPresentedHandler { [weak self] shown in
             let time = shown.presentedTime
             guard time > 0 else { return }
             Task { @MainActor [weak self] in self?.notePresent(time) }
         }
+        #endif
         inFlight += 1
         command.addCompletedHandler { [weak self] buffer in
             let success = buffer.status == .completed
@@ -675,6 +692,21 @@ final class NativeGameView: UIView {
             try? png.write(to: docs.appendingPathComponent("capture.png"))
             NSLog("Captured frame %d (%d×%d)", Self.captureFrame, w, h)
         }
+    }
+
+    private func updateGrade(_ value: JSValue?) {
+        guard let value, !value.isNull, !value.isUndefined,
+              let bytes = value.toArray() as? [UInt8], bytes.count == 768 || bytes.count == 1536 else { return }
+        let n = bytes.count / 3
+        var rgba = [UInt8](repeating: 255, count: n * 4)
+        for i in 0..<n { rgba[i * 4] = bytes[i]; rgba[i * 4 + 1] = bytes[n + i]; rgba[i * 4 + 2] = bytes[2 * n + i] }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: n, height: 1, mipmapped: false)
+        descriptor.usage = .shaderRead
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return }
+        texture.replace(region: MTLRegionMake2D(0, 0, n, 1), mipmapLevel: 0, withBytes: rgba, bytesPerRow: n * 4)
+        // A new texture each time: an in-flight frame may still read the old one.
+        gradeTexture = texture
+        gradeEntries = Float(n - 1)
     }
 
     /// Halton (2, 3) over 8 frames, in pixels within ±0.5.
@@ -796,8 +828,10 @@ final class NativeGameView: UIView {
         puddleTexture = texture
     }
 
-    private func encodeBloom(_ command: MTLCommandBuffer, scene: MTLTexture) {
-        guard let bloomA, let bloomB else { return }
+    private func encodeBloom(_ command: MTLCommandBuffer, scene: MTLTexture, strength: Float) {
+        guard let bloomA, let bloomB, strength > 0 else { return }
+        // The game's bloom setting (Little Fire: 0.38 by day to 0.72 at night).
+        var bloomGain = 0.45 * strength / 0.72
         func pass(_ pipeline: MTLRenderPipelineState, source: MTLTexture, target: MTLTexture,
                   load: MTLLoadAction = .dontCare, step: SIMD2<Float> = .zero) {
             let descriptor = MTLRenderPassDescriptor()
@@ -809,6 +843,7 @@ final class NativeGameView: UIView {
             encoder.setFragmentTexture(source, index: 0)
             var direction = step
             encoder.setFragmentBytes(&direction, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
+            encoder.setFragmentBytes(&bloomGain, length: MemoryLayout<Float>.size, index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
@@ -1226,8 +1261,19 @@ final class NativeGameView: UIView {
         float joined = closest + overlap * overlap / max(4.0 * blend, 0.001);
         return strength * fill * smoothstep(-0.065, 0.0, joined);
     }
+    // The game's colour grade, as enh-port.ts: per channel on 0-255 (or 0-511) steps,
+    // saturation first, with lit energy above white kept as headroom.
+    float3 nativeGrade(float3 srgb, float3 lit, float fog, constant float4* u, texture2d<float> grade) {
+        float4 g = u[73];
+        float3 c = clamp(floor(srgb * 255.0 + 0.5), 0.0, g.z);
+        float3 headroom = max(lit - 1.0, 0.0) * (1.0 - fog);
+        if (g.x < 0.5) return c / 255.0 + headroom;
+        float l = dot(c, float3(0.299, 0.587, 0.114));
+        c = clamp(floor(l + (c - l) * g.y), 0.0, g.z);
+        return float3(grade.read(uint2(c.r, 0)).r, grade.read(uint2(c.g, 0)).g, grade.read(uint2(c.b, 0)).b) + headroom;
+    }
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
-                           depth2d<float> pointMap, texture2d<float> puddleMap) {
+                           depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade) {
         float3 n = in.normal;
         float3 base = in.material.xyz;
         float puddle = 0.0;
@@ -1284,16 +1330,17 @@ final class NativeGameView: UIView {
         float fresnel = 1.0 - saturate(dot(n, normalize(u[0].xyz - in.world)));
         lit = mix(lit, u[4].xyz, puddle * (0.18 + 0.38 * fresnel * fresnel * fresnel));
         float3 srgb = mix(lit, u[10].xyz, fog);
-        return half4(half3(nativeLinear(srgb)), 1.0);
+        return half4(half3(nativeLinear(nativeGrade(srgb, lit, fog, u, grade))), 1.0);
     }
 
     struct WorldTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
     fragment WorldTargets nativeWorldFragment(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
                                               depth2d<float> shadowMap [[texture(3)]],
                                               depth2d<float> pointMap [[texture(4)]],
-                                              texture2d<float> puddleMap [[texture(5)]]) {
+                                              texture2d<float> puddleMap [[texture(5)]],
+                                              texture2d<float> grade [[texture(6)]]) {
         WorldTargets out;
-        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap);
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade);
         // A point that was behind last frame's camera has no history.
         if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
         float2 offset = (in.prev.xy / in.prev.z - in.cur.xy / in.cur.z) * float2(0.5, -0.5);
@@ -1507,9 +1554,10 @@ final class NativeGameView: UIView {
             + source.sample(linearSample, in.uv - step * 3.230769).rgb) * half(0.070270);
         return half4(c, 1);
     }
-    fragment half4 nativeBloomAdd(PresentOut in [[stage_in]], texture2d<half> source [[texture(0)]]) {
+    fragment half4 nativeBloomAdd(PresentOut in [[stage_in]], texture2d<half> source [[texture(0)]],
+                                  constant float& gain [[buffer(1)]]) {
         constexpr sampler linearSample(filter::linear, address::clamp_to_edge);
-        return half4(source.sample(linearSample, in.uv).rgb * half(0.45), 1);
+        return half4(source.sample(linearSample, in.uv).rgb * half(gain), 1);
     }
     fragment half4 nativePresentFragment(PresentOut in [[stage_in]], texture2d<half> scene [[texture(0)]],
                                           constant float& limit [[buffer(0)]]) {
@@ -1651,8 +1699,19 @@ final class NativeGameView: UIView {
         return half4(half3(clamp(col, 0.0, p.z)), 1.0);
     }
     // To the drawable. After temporal upscaling it sharpens (contrast-adaptive, as AMD's CAS).
+    float nativeHash12(float2 p) {
+        float3 p3 = fract(float3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+    }
+    float3 nativeEncode(float3 x) {
+        x = max(x, 0.0);
+        return select(x * 12.92, 1.055 * pow(x, float3(1.0 / 2.4)) - 0.055, x > 0.0031308);
+    }
+    // p: x = output peak, y = sharpen (0 = off), z = vignette, w = grain.
+    // q: x = grain seed, y = history pixels per game pixel (the grain holds one value per game pixel).
     fragment half4 nativeFinish(PresentOut in [[stage_in]], texture2d<float> scene [[texture(0)]],
-                                constant float2& p [[buffer(0)]]) {
+                                constant float4& p [[buffer(0)]], constant float4& q [[buffer(1)]]) {
         int2 mx = int2(scene.get_width(), scene.get_height()) - 1;
         int2 px = clamp(int2(in.uv * float2(mx + 1)), int2(0), mx);
         float3 rgb = scene.read(uint2(px)).rgb;
@@ -1666,6 +1725,19 @@ final class NativeGameView: UIView {
             float3 amp = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, float3(1e-4))));
             float3 k = amp * (-1.0 / mix(8.0, 5.0, p.y));
             rgb = (rgb + (nn + ss + ee + ww) * k) / (1.0 + 4.0 * k);
+        }
+        // Vignette and grain as POST_FINISH_GLSL (comp.ts), in display-encoded values.
+        if (p.z > 0.0 || p.w > 0.0) {
+            float3 e = nativeEncode(rgb);
+            if (p.z > 0.0) {
+                float2 v = in.uv * 2.0 - 1.0;
+                e *= clamp(1.0 - smoothstep(0.32, 1.65, dot(v, v)) * min(0.65, p.z * 0.38), 0.25, 1.0);
+            }
+            if (p.w > 0.0) {
+                float n = nativeHash12(floor(float2(px) / max(q.y, 1.0)) + float2(q.x * 17.3, q.x * 31.7)) - 0.5;
+                e += n * 0.045 * clamp(p.w / 180.0, 0.3, 1.0);
+            }
+            rgb = nativeLinear(e);
         }
         return half4(half3(clamp(rgb, 0.0, p.x)), 1.0);
     }

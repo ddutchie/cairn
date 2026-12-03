@@ -52,7 +52,7 @@ function writeWorld(records, output, mesh, lit) {
 
 const noop = () => {};
 const width = 233, height = 320;
-setArcadeFx({ acoustics: false, grain: false });
+setArcadeFx({ acoustics: false });
 const sim = new LittleFireSim({ width, height, hud: NO_HUD, inputMode: "touch", best: 0, projects: [] });
 setupNight8(sim, width, height);
 const river = new Stream();
@@ -68,6 +68,17 @@ function motionCode() {
   if (Math.abs(x) > 8 || Math.abs(y) > 8 || Math.abs(z) > 8) return 0;
   const q = (v) => Math.round((v + 8) * 254 / 16);
   return 1 + q(x) + q(y) * 256 + q(z) * 65536;
+}
+// The grade table only when it changed (WebGL's setGrade uses the same signature).
+let lastGrade = null, lastGradeSig = -1;
+function changedGrade(lut) {
+  if (!lut) { lastGrade = null; return null; }
+  const stride = lut.length / 3, mid = stride >> 1;
+  const sig = lut.length ^ (lut[0] << 1) ^ (lut[mid] << 9) ^ (lut[stride - 1] << 17) ^ (lut[stride + mid] << 5) ^ (lut[stride * 2 + mid] << 13);
+  if (lut === lastGrade && sig === lastGradeSig) return null;
+  lastGrade = lut;
+  lastGradeSig = sig;
+  return lut;
 }
 function captureWorldTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, emit, sunMul, lit) {
   const i = world.size;
@@ -579,8 +590,12 @@ globalThis.nativeGame = {
       river.size = 0;
       riverDirty = true;
     }
+    const fb = renderer.fb, post = fb.gpuPost;
     return { profile: Array.from(profile), uniforms, terrainUpdates, terrainRemovals,
       river: riverDirty ? river.view() : null, world: world.view(), overlay: overlay.view(),
-      newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap };
+      newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,
+      // The same grade and post settings WebGL's composite and TAA finish read.
+      post: post ? [post.bloom, post.vignette, post.grain, post.seed] : null,
+      grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat };
   }
 };
