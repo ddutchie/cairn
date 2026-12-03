@@ -26,6 +26,8 @@ export interface BenchConfig {
   /** Pass audit mute bits: 1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog, 32 DOF, 64 foam. */
   mute: number;
   quality: QualityTier;
+  /** Temporal upscaling: the scene at half the Crisp size, rebuilt by TAA. */
+  upscale: boolean;
   /** What is switched off, or a name for the setting ("full", "scene only"). */
   label: string;
 }
@@ -63,12 +65,13 @@ const QUALITY_CRISP: CrispLevel = 2;
 export function benchPlan(): BenchConfig[] {
   const plan: BenchConfig[] = [];
   for (const crisp of BENCH_CRISP) {
-    const base = { crisp, taa: true, mute: 0, quality: "high" as QualityTier };
+    const base = { crisp, taa: true, mute: 0, quality: "high" as QualityTier, upscale: false };
     plan.push({ ...base, label: "full" });
     for (const p of BENCH_PASSES) plan.push({ ...base, taa: !p.taaOff, mute: p.mute, label: p.label });
     plan.push({ ...base, taa: false, mute: ALL_MUTED, label: "scene only" });
+    if (crisp >= 2) plan.push({ ...base, upscale: true, label: "upscaled" });
   }
-  for (const quality of ["balanced", "low"] as const) plan.push({ crisp: QUALITY_CRISP, taa: true, mute: 0, quality, label: `quality ${quality}` });
+  for (const quality of ["balanced", "low"] as const) plan.push({ crisp: QUALITY_CRISP, taa: true, mute: 0, quality, upscale: false, label: `quality ${quality}` });
   plan.push({ ...plan[0], label: "full (again)" });
   return plan;
 }
@@ -84,6 +87,7 @@ const PRESENT_FRAMES = 90;
 
 export interface PresentedResult {
   crisp: CrispLevel;
+  upscale: boolean;
   /** Frames per second over the run, one draw per display refresh. */
   fps: number;
   /** Frames that took more than 1.5 display refreshes. */
@@ -116,8 +120,15 @@ const median = (xs: number[]): number => {
   return s[s.length >> 1];
 };
 
+/** The settings the presented run times, one draw per display refresh. */
+const PRESENTED: readonly { crisp: CrispLevel; upscale: boolean }[] = [
+  ...BENCH_CRISP.map((crisp) => ({ crisp, upscale: false })),
+  { crisp: 2, upscale: true },
+  { crisp: 4, upscale: true },
+];
+
 function apply(c: BenchConfig): void {
-  setArcadeFx({ crisp: c.crisp, taa: c.taa, quality: c.quality });
+  setArcadeFx({ crisp: c.crisp, taa: c.taa, quality: c.quality, upscale: c.upscale });
   // Mute bits only apply with the audit on, so every setting runs with it on.
   setGpuAudit(true, c.mute);
 }
@@ -128,7 +139,7 @@ function apply(c: BenchConfig): void {
  */
 export async function runGpuBench(host: BenchHost): Promise<BenchRun> {
   const plan = benchPlan();
-  const steps = plan.length + BENCH_CRISP.length;
+  const steps = plan.length + PRESENTED.length;
   const saved = arcadeFx();
   const audit = gpuAuditState();
   const rows: BenchResult[] = [];
@@ -164,10 +175,10 @@ export async function runGpuBench(host: BenchHost): Promise<BenchRun> {
       rows.push({ ...c, ms: median(frame), submitMs: median(submit) });
     }
     // Presented: one draw per refresh, the way the game runs, display and compositing included.
-    for (let i = 0; i < BENCH_CRISP.length; i++) {
-      const crisp = BENCH_CRISP[i];
+    for (let i = 0; i < PRESENTED.length; i++) {
+      const { crisp, upscale } = PRESENTED[i];
       host.progress?.(plan.length + i, steps);
-      apply({ crisp, taa: true, mute: 0, quality: "high", label: "full" });
+      apply({ crisp, taa: true, mute: 0, quality: "high", upscale, label: "full" });
       for (let f = 0; f < 10; f++) {
         await nextFrame();
         host.draw();
@@ -182,12 +193,12 @@ export async function runGpuBench(host: BenchHost): Promise<BenchRun> {
       }
       const refresh = Math.min(...gaps.filter((g) => g > 2));
       const total = gaps.reduce((a, b) => a + b, 0);
-      presented.push({ crisp, fps: (gaps.length * 1000) / total, slow: gaps.filter((g) => g > refresh * 1.5).length, frames: gaps.length });
+      presented.push({ crisp, upscale, fps: (gaps.length * 1000) / total, slow: gaps.filter((g) => g > refresh * 1.5).length, frames: gaps.length });
     }
     host.progress?.(steps, steps);
     return { rows, presented, timerStepMs };
   } finally {
-    setArcadeFx({ crisp: saved.crisp, taa: saved.taa, quality: saved.quality });
+    setArcadeFx({ crisp: saved.crisp, taa: saved.taa, quality: saved.quality, upscale: saved.upscale });
     setGpuAudit(audit.on, audit.mute);
   }
 }
@@ -220,6 +231,15 @@ export function benchText(run: BenchRun, header: readonly string[]): string {
     lines.push(pad(name, 7) + cells.join(""));
   }
   lines.push("(post = all passes and TAA together)");
+  const ups = BENCH_CRISP.filter((k) => find(k, "upscaled"));
+  if (ups.length) {
+    lines.push("", "Temporal upscale (scene at half the Crisp size per side, TAA rebuilds it)");
+    lines.push(`${pad("crisp", 7)}${padL("full", 7)}${padL("upscaled", 10)}${padL("saved", 7)}`);
+    for (const k of ups) {
+      const full = find(k, "full")!, up = find(k, "upscaled")!;
+      lines.push(`${pad(crispName(k), 7)}${padL(f2(full.ms), 7)}${padL(f2(up.ms), 10)}${padL(f2(full.ms - up.ms), 7)}`);
+    }
+  }
   const q = [find(QUALITY_CRISP, "full"), find(QUALITY_CRISP, "quality balanced"), find(QUALITY_CRISP, "quality low")];
   if (q.every(Boolean)) lines.push("", `Quality at ${crispName(QUALITY_CRISP)}: high ${f2(q[0]!.ms)}, balanced ${f2(q[1]!.ms)}, low ${f2(q[2]!.ms)}`);
   const again = results.find((r) => r.label === "full (again)");
@@ -227,7 +247,7 @@ export function benchText(run: BenchRun, header: readonly string[]): string {
   if (again && first) lines.push(`Drift (first setting timed again at the end): ${f2(first.ms)} -> ${f2(again.ms)}`);
   if (run.presented.length) {
     lines.push("", "Presented (one draw per display refresh, full settings)");
-    for (const p of run.presented) lines.push(`${pad(crispName(p.crisp), 7)}${padL(p.fps.toFixed(1), 7)} fps${padL(String(p.slow), 5)} slow of ${p.frames}`);
+    for (const p of run.presented) lines.push(`${pad(crispName(p.crisp) + (p.upscale ? " up" : ""), 7)}${padL(p.fps.toFixed(1), 7)} fps${padL(String(p.slow), 5)} slow of ${p.frames}`);
   }
   return lines.join("\n");
 }

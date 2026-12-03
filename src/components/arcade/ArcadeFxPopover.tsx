@@ -52,7 +52,7 @@ export function ArcadeFxPopover() {
   // Subscribed: the in-game performance overlay can change the debug pass.
   const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
   const update = (patch: Partial<ArcadeFx>) => storage.set(FX_KEY, setArcadeFx(patch));
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa", hint: string) => (
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa" | "upscale", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -103,6 +103,7 @@ export function ArcadeFxPopover() {
             <span className="text-2xs text-[var(--text-tertiary)]">With Crisp: game-sized pixels, twice as fine, or full Crisp detail</span>
           </div>
           {row("Temporal AA", "taa", "Smooths edges over several frames, cheaper than Crisp")}
+          {row("Temporal upscale", "upscale", "With Crisp and TAA: renders at half the Crisp size and rebuilds the detail over frames")}
           {row("Performance overlay", "perfOverlay", "FPS tab on the left edge; click it for the full panel")}
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">G-Buffer & passes</span>

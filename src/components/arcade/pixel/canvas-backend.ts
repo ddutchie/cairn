@@ -6,7 +6,7 @@
 
 import { ACOUSTIC_GRID, MAX_ECHO_MS, strongestReflection, type AcousticPoint, type AcousticProbe } from "@cairn/shared/arcade/pixel/acoustics";
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
-import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS, res3dScale } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS, renderScale, res3dScale } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
@@ -421,8 +421,13 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // the composite pass reads the same index in present()).
     const debugAcoustics = arcadeFx().debug3d === "acoustics";
     const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
+    // Temporal upscaling draws the scene smaller and lets TAA rebuild the
+    // Crisp size; debug views show the raw passes, so they skip it.
+    const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
+    ren.setSize(fb.w * renK, fb.h * renK);
+    ren.setOutputSize?.(glW, glH);
     ren.setDebugView(debugIdx);
-    ren.setDetailScale?.(resK);
+    ren.setDetailScale?.(renK);
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
       // all subsequent frames and let blitFB present the CPU buffer once.
@@ -455,7 +460,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         right: [cam.rx, cam.ry, cam.rz],
         up: [cam.ux, cam.uy, cam.uz],
         fwd: [cam.fx, cam.fy, cam.fz],
-        focal: cam.focal * resK, hw: cam.hw * resK, hh: cam.hh * resK, near: cam.near, far: cam.far,
+        focal: cam.focal * renK, hw: cam.hw * renK, hh: cam.hh * renK, near: cam.near, far: cam.far,
       });
       ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
       ren.setMist?.(

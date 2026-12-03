@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { arcadeFx, capCrisp, res3dScale, DEBUG3D_GROUPS, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
+import { arcadeFx, capCrisp, renderScale, res3dScale, DEBUG3D_GROUPS, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
@@ -69,5 +69,15 @@ describe("res3d", () => {
     expect(res3dScale("full", 4)).toBe(4);
     expect(res3dScale("full", 0)).toBe(1);
     expect(res3dScale("game", 4)).toBe(1);
+  });
+});
+
+describe("renderScale", () => {
+  it("halves Crisp when upscaling with TAA, and only then", () => {
+    expect(renderScale({ crisp: 4, upscale: true, taa: true })).toBe(2);
+    expect(renderScale({ crisp: 2, upscale: true, taa: true })).toBe(1);
+    expect(renderScale({ crisp: 4, upscale: true, taa: false })).toBe(4);
+    expect(renderScale({ crisp: 0, upscale: true, taa: true })).toBe(1);
+    expect(renderScale({ crisp: 4, upscale: false, taa: true })).toBe(4);
   });
 });

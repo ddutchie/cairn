@@ -189,6 +189,7 @@ function buildFxControls(): Node[] {
       panel.chip("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),
       panel.chip("Weather", fx.weather, () => setArcadeFx({ weather: !arcadeFx().weather })),
       panel.chip("TAA", fx.taa, () => setArcadeFx({ taa: !arcadeFx().taa })),
+      panel.chip("Upscale", fx.upscale, () => setArcadeFx({ upscale: !arcadeFx().upscale })),
       panel.chip("Perf overlay", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
     ),
   ];

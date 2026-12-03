@@ -142,6 +142,14 @@ export interface PortRenderer {
    * scales the frame itself.
    */
   shrink?(k: number): boolean;
+  /**
+   * The drawing buffer's size when the scene (`setSize`) renders smaller:
+   * TAA then rebuilds this size over frames (temporal upscaling). TAA runs
+   * whenever the two differ.
+   */
+  setOutputSize?(w: number, h: number): void;
+  /** Tuning: how sharply temporal upscaling favours samples near each output pixel. */
+  setTaauSampleK?(k: number): void;
   /** The frame's supersample factor (Crisp); AO, GI and fog stay at the base size. */
   setDetailScale?(k: number): void;
   setDebugView(v: number): void;

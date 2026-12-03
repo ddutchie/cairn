@@ -103,6 +103,9 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               <Stack.Toolbar.MenuAction isOn={fx.taa} onPress={() => updateFx({ taa: !fx.taa })}>
                 Temporal AA
               </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction isOn={fx.upscale} onPress={() => updateFx({ upscale: !fx.upscale })}>
+                Temporal upscale
+              </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.perfOverlay} onPress={() => updateFx({ perfOverlay: !fx.perfOverlay })}>
                 Performance overlay
               </Stack.Toolbar.MenuAction>

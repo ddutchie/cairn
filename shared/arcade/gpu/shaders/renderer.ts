@@ -54,7 +54,7 @@ import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
 import { GRASS_FS, GRASS_VS } from "./grass";
 import { MOTION_CLEAR } from "./motion";
-import { TAA_FINISH_FS, TAA_FS, taaJitter } from "./taa";
+import { TAA_FINISH_FS, TAA_FS, TAAU_FS, taaJitter } from "./taa";
 
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
 export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
@@ -172,6 +172,10 @@ export function makePortRenderer(
   let dofFinalProg: GLProgram | null = null;
   let taaProg: GLProgram | null = null;
   let taaFinishProg: GLProgram | null = null;
+  /** TAA for a scene drawn smaller than the history (temporal upscaling). */
+  let taauProg: GLProgram | null = null;
+  /** TAAU sample falloff (tuning; `setTaauSampleK` in the harness). */
+  let taauSampleK = 2.0;
   /** `shrink`: built on first use, with the copy of the frame it reads. */
   let shrinkProg: GLProgram | null = null;
   let shrinkTex: GLTexture | null = null;
@@ -232,6 +236,11 @@ export function makePortRenderer(
     compileInto(taaProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "taa vs");
     compileInto(taaProg, gl.FRAGMENT_SHADER, TAA_FS, "taa fs");
     link(taaProg, "taa");
+
+    taauProg = gl.createProgram()!;
+    compileInto(taauProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "taau vs");
+    compileInto(taauProg, gl.FRAGMENT_SHADER, TAAU_FS, "taau fs");
+    link(taauProg, "taau");
 
     taaFinishProg = gl.createProgram()!;
     compileInto(taaFinishProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "taa finish vs");
@@ -330,6 +339,13 @@ export function makePortRenderer(
     return loc;
   };
   const size = { w: 0, h: 0 };
+  /**
+   * The drawing buffer's size, which TAA's history and the finish passes use.
+   * Larger than `size` when temporally upscaling; 0 means the same as `size`.
+   */
+  const outSize = { w: 0, h: 0 };
+  const outW = (): number => outSize.w || size.w;
+  const outH = (): number => outSize.h || size.h;
   const camU: CamUniforms = {
     eye: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, 1],
     focal: 1, hw: 1, hh: 1, near: 1, far: 2,
@@ -748,6 +764,23 @@ export function makePortRenderer(
     }
   };
 
+  let taaHistW = 0, taaHistH = 0;
+  /** TAA's history pair, at the output size (bigger than the scene when upscaling). */
+  const ensureTaaHist = (w: number, h: number): void => {
+    if (taaHistFbo[0] && taaHistW === w && taaHistH === h) return;
+    for (let i = 0; i < 2; i++) {
+      if (taaHistFbo[i]) gl.deleteFramebuffer(taaHistFbo[i]);
+      if (taaHistTex[i]) gl.deleteTexture(taaHistTex[i]);
+      // Half-float where it renders, so 10% steps don't stall in 8-bit.
+      taaHistFbo[i] = gl.createFramebuffer();
+      taaHistTex[i] = mkHdrTex(w, h, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, taaHistFbo[i]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, taaHistTex[i], 0);
+    }
+    taaHistW = w;
+    taaHistH = h;
+    hasTaaHist = false;
+  };
   const ensureTargets = (w: number, h: number) => {
     if (!wantEnhanced || w <= 0 || h <= 0) return;
     if (sceneFbo && fboW === w && fboH === h && targetsK === detailK) return;
@@ -787,8 +820,6 @@ export function makePortRenderer(
       if (aoGiHistTex[i]) gl.deleteTexture(aoGiHistTex[i]);
       if (volHistFbo[i]) gl.deleteFramebuffer(volHistFbo[i]);
       if (volHistTex[i]) gl.deleteTexture(volHistTex[i]);
-      if (taaHistFbo[i]) gl.deleteFramebuffer(taaHistFbo[i]);
-      if (taaHistTex[i]) gl.deleteTexture(taaHistTex[i]);
     }
     if (volFbo) gl.deleteFramebuffer(volFbo);
     if (volTex) gl.deleteTexture(volTex);
@@ -892,11 +923,6 @@ export function makePortRenderer(
       aoGiHistTex[i] = mkHdrTex(aoW, aoH, gl.LINEAR);
       gl.bindFramebuffer(gl.FRAMEBUFFER, aoGiHistFbo[i]);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, aoGiHistTex[i], 0);
-      // Half-float where it renders, so 10% steps don't stall in 8-bit.
-      taaHistFbo[i] = gl.createFramebuffer();
-      taaHistTex[i] = mkHdrTex(w, h, gl.LINEAR);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, taaHistFbo[i]);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, taaHistTex[i], 0);
     }
 
     volFbo = gl.createFramebuffer();
@@ -1281,7 +1307,7 @@ export function makePortRenderer(
         link(p, "shrink");
         shrinkProg = p;
       }
-      const w = size.w, h = size.h;
+      const w = outW(), h = outH();
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.activeTexture(gl.TEXTURE0);
       if (!shrinkTex || shrinkW !== w || shrinkH !== h) {
@@ -1300,6 +1326,13 @@ export function makePortRenderer(
       drawTriArrays(0, 3);
       gl.bindTexture(gl.TEXTURE_2D, null);
       return true;
+    },
+    setTaauSampleK(k: number): void {
+      taauSampleK = k;
+    },
+    setOutputSize(w: number, h: number): void {
+      outSize.w = w;
+      outSize.h = h;
     },
     setSize(w: number, h: number): void {
       size.w = w; size.h = h;
@@ -1705,8 +1738,10 @@ export function makePortRenderer(
         ? Math.max(0, Math.min(1, post?.dofAmt ?? 0)) : 0;
       // A zero distance would hand the shader equal smoothstep edges (undefined).
       const dofOn = dofAmt > 0.01 && (post?.dofDist ?? 0) > 0;
-      const taaOn = !!post?.taa && debugView === 0 && !!taaProg && !!taaFinishProg && !!litFbo
-        && !!taaHistFbo[0] && !!taaHistFbo[1];
+      const upscaling = outW() !== size.w || outH() !== size.h;
+      const taaWanted = (!!post?.taa || upscaling) && debugView === 0 && !!(upscaling ? taauProg : taaProg) && !!taaFinishProg && !!litFbo;
+      if (taaWanted) ensureTaaHist(outW(), outH());
+      const taaOn = taaWanted && !!taaHistFbo[0] && !!taaHistFbo[1];
       // Both finish the frame after the composite, so it leaves vignette and grain to them.
       const toLit = dofOn || taaOn;
       const useSceneMips = quality >= 1 || debugView === 5 || debugView === 6;
@@ -2130,39 +2165,45 @@ export function makePortRenderer(
 
       // The sharp frame the dof passes start from: the lit frame, or TAA's resolve of it.
       let sharpTex = litTex;
-      if (taaOn && taaProg && litTex) {
+      const tp = upscaling ? taauProg : taaProg;
+      if (taaOn && tp && litTex) {
         markPass("taa");
         const wr = taaHistIdx ^ 1;
         gl.bindFramebuffer(gl.FRAMEBUFFER, taaHistFbo[wr]);
-        gl.viewport(0, 0, size.w, size.h);
-        gl.useProgram(taaProg);
+        gl.viewport(0, 0, outW(), outH());
+        gl.useProgram(tp);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, litTex);
-        gl.uniform1i(u(taaProg, "uCur"), 0);
+        gl.uniform1i(u(tp, "uCur"), 0);
         gl.activeTexture(gl.TEXTURE0 + 1);
         gl.bindTexture(gl.TEXTURE_2D, taaHistTex[taaHistIdx]);
-        gl.uniform1i(u(taaProg, "uHist"), 1);
+        gl.uniform1i(u(tp, "uHist"), 1);
         gl.activeTexture(gl.TEXTURE0 + 2);
         gl.bindTexture(gl.TEXTURE_2D, motionTex);
-        gl.uniform1i(u(taaProg, "uMotion"), 2);
+        gl.uniform1i(u(tp, "uMotion"), 2);
         gl.activeTexture(gl.TEXTURE0 + 3);
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
-        gl.uniform1i(u(taaProg, "uDepthMap"), 3);
+        gl.uniform1i(u(tp, "uDepthMap"), 3);
         gl.activeTexture(gl.TEXTURE0 + 4);
         gl.bindTexture(gl.TEXTURE_2D, prevSceneDepthTex);
-        gl.uniform1i(u(taaProg, "uPrevDepth"), 4);
-        gl.uniform2f(u(taaProg, "uClip"), camU.near, camU.far);
-        gl.uniform2f(u(taaProg, "uPrevClip"), prevCamU.near, prevCamU.far);
-        gl.uniform2f(u(taaProg, "uDepthJitterDelta"),
+        gl.uniform1i(u(tp, "uPrevDepth"), 4);
+        gl.uniform2f(u(tp, "uClip"), camU.near, camU.far);
+        gl.uniform2f(u(tp, "uPrevClip"), prevCamU.near, prevCamU.far);
+        gl.uniform2f(u(tp, "uDepthJitterDelta"),
           (prevTaaJit[0] - taaJit[0]) * 0.5, (prevTaaJit[1] - taaJit[1]) * 0.5);
-        gl.uniform1f(u(taaProg, "uHasHist"), hasTaaHist && hasPrevDepth ? 1 : 0);
+        // This frame's scene offset in render pixels (taaJit is in clip units).
+        if (upscaling) {
+          gl.uniform2f(u(tp, "uJitter"), taaJit[0] * 0.5 * size.w, taaJit[1] * 0.5 * size.h);
+          gl.uniform1f(u(tp, "uSampleK"), taauSampleK);
+        }
+        gl.uniform1f(u(tp, "uHasHist"), hasTaaHist && hasPrevDepth ? 1 : 0);
         drawTriArrays(0, 3);
         taaHistIdx = wr;
         hasTaaHist = true;
         sharpTex = taaHistTex[wr];
         if (!dofOn && taaFinishProg) {
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          gl.viewport(0, 0, size.w, size.h);
+          gl.viewport(0, 0, outW(), outH());
           gl.useProgram(taaFinishProg);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, sharpTex);
@@ -2217,7 +2258,9 @@ export function makePortRenderer(
         dofPass(dofBFbo, dofATex, false, 0, reach);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, size.w, size.h);
+        // The sharp frame is TAA's history (output size) when TAA ran, else the scene.
+        if (taaOn) gl.viewport(0, 0, outW(), outH());
+        else gl.viewport(0, 0, size.w, size.h);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(dofFinalProg);

@@ -15,6 +15,9 @@
  * - This frame counts for 10% when still, more as the pixel moves faster, and
  *   fully where the history fell off screen.
  *
+ * With temporal upscaling the scene is smaller than the history; TAAU_FS
+ * resolves that case.
+ *
  * The composite leaves vignette and grain off when TAA runs (as for depth of
  * field), and `TAA_FINISH_FS` adds them after the resolve, so the grain stays
  * crisp instead of being averaged away.
@@ -36,20 +39,8 @@ export function taaJitter(i: number): [number, number] {
   return [halton(n, 2) - 0.5, halton(n, 3) - 0.5];
 }
 
-export const TAA_FS = `#version 300 es
-precision highp float;
-uniform sampler2D uCur;
-uniform sampler2D uHist;
-uniform sampler2D uMotion;
-uniform sampler2D uDepthMap;
-uniform sampler2D uPrevDepth;
-uniform vec2 uClip;
-uniform vec2 uPrevClip;
-uniform vec2 uDepthJitterDelta;
-uniform float uHasHist;
-out vec4 oCol;
-${MOTION_DECODE_GLSL}
-
+/** Depth, colour space and history read shared by TAA_FS and TAAU_FS (they declare uHist). */
+const TAA_COMMON_GLSL = `
 float viewDepth(float d, vec2 clip) {
   return 1.0 / mix(1.0 / clip.x, 1.0 / clip.y, d);
 }
@@ -83,6 +74,23 @@ vec3 historyAt(vec2 uv, vec2 sz) {
   return max(r / w, vec3(0.0));
 }
 
+`;
+
+export const TAA_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uCur;
+uniform sampler2D uHist;
+uniform sampler2D uMotion;
+uniform sampler2D uDepthMap;
+uniform sampler2D uPrevDepth;
+uniform vec2 uClip;
+uniform vec2 uPrevClip;
+uniform vec2 uDepthJitterDelta;
+uniform float uHasHist;
+out vec4 oCol;
+${MOTION_DECODE_GLSL}
+
+${TAA_COMMON_GLSL}
 void main() {
   vec2 sz = vec2(textureSize(uCur, 0));
   ivec2 px = ivec2(gl_FragCoord.xy);
@@ -149,6 +157,106 @@ void main() {
   // Faster pixels lean on this frame (less smear, a little less smoothing).
   float speedPx = length(off * sz);
   float a = max(mix(0.1, 0.35, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0);
+  vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
+  oCol = vec4(clamp(col, 0.0, 1.0), cur.a);
+}
+`;
+
+/**
+ * Temporal upscaling: the scene renders smaller than the history (half the
+ * Crisp size per side), and each history pixel is rebuilt from it over frames.
+ * The jitter moves the small frame's samples around inside each output pixel,
+ * so across the 8-frame sequence every output pixel gets samples near its own
+ * centre. Each frame, an output pixel gathers the 3×3 nearest samples weighted
+ * by distance, and blends them in by how close the nearest one landed: a
+ * sample right on the pixel counts fully, a distant one barely. History
+ * clipping, motion and the disocclusion test work as in TAA_FS, on the small
+ * frame's neighbourhood.
+ */
+export const TAAU_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uCur;
+uniform sampler2D uHist;
+uniform sampler2D uMotion;
+uniform sampler2D uDepthMap;
+uniform sampler2D uPrevDepth;
+uniform vec2 uClip;
+uniform vec2 uPrevClip;
+uniform vec2 uDepthJitterDelta;
+/** This frame's scene offset, in render pixels. */
+uniform vec2 uJitter;
+/** How fast a sample's weight falls with its distance, in output pixels. */
+uniform float uSampleK;
+uniform float uHasHist;
+out vec4 oCol;
+${MOTION_DECODE_GLSL}
+${TAA_COMMON_GLSL}
+void main() {
+  vec2 outSz = vec2(textureSize(uHist, 0));
+  vec2 rSz = vec2(textureSize(uCur, 0));
+  ivec2 rMax = ivec2(rSz) - 1;
+  vec2 uv = gl_FragCoord.xy / outSz;
+  // This output pixel's centre among this frame's (jittered) render texels.
+  vec2 pj = uv * rSz + uJitter;
+  ivec2 c0 = ivec2(floor(pj));
+
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+  vec4 acc = vec4(0.0);
+  float wSum = 0.0, wMax = 0.0;
+  float nearD = 2.0;
+  ivec2 nearPx = clamp(c0, ivec2(0), rMax);
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      ivec2 q = clamp(c0 + ivec2(x, y), ivec2(0), rMax);
+      vec4 c = texelFetch(uCur, q, 0);
+      // Distance in output pixels: only samples that land near this pixel's
+      // centre count much, so the rebuilt detail stays sharp.
+      vec2 d = (vec2(c0 + ivec2(x, y)) + 0.5 - pj) * (outSz / rSz);
+      float w = exp(-uSampleK * dot(d, d));
+      acc += c * w;
+      wSum += w;
+      wMax = max(wMax, w);
+      vec3 yc = toYCoCg(c.rgb);
+      m1 += yc;
+      m2 += yc * yc;
+      float dz = texelFetch(uDepthMap, q, 0).r;
+      if (dz < nearD) { nearD = dz; nearPx = q; }
+    }
+  }
+  vec4 cur = acc / max(wSum, 1e-4);
+  if (uHasHist < 0.5) { oCol = cur; return; }
+  vec3 mean = m1 / 9.0;
+  vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
+
+  vec4 mv = texelFetch(uMotion, nearPx, 0);
+  vec2 off = mv.a > 0.5 ? motionUv(mv) : vec2(0.0);
+  vec2 prevUv = uv + off;
+  if (prevUv.x < 0.0 || prevUv.y < 0.0 || prevUv.x > 1.0 || prevUv.y > 1.0) { oCol = cur; return; }
+  vec2 prevDepthUv = prevUv + uDepthJitterDelta;
+  if (any(lessThan(prevDepthUv, vec2(0.0))) || any(greaterThanEqual(prevDepthUv, vec2(1.0)))) { oCol = cur; return; }
+  ivec2 prevPx = ivec2(prevDepthUv * rSz);
+  float oldDepth = 2.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      oldDepth = min(oldDepth, texelFetch(uPrevDepth, clamp(prevPx + ivec2(x, y), ivec2(0), rMax), 0).r);
+    }
+  }
+  float expectedZ = viewDepth(nearD, uClip) + (mv.a > 0.5 ? motionFwd(mv) : 0.0);
+  float oldZ = viewDepth(oldDepth, uPrevClip);
+  bool moved = (nearD >= 1.0) != (oldDepth >= 1.0) ||
+    (nearD < 1.0 && abs(expectedZ - oldZ) > max(1.0, expectedZ * 0.03));
+
+  vec3 hist = toYCoCg(historyAt(prevUv, outSz));
+  float boxK = moved ? 0.6 : 1.25;
+  vec3 lo = mean - sigma * boxK, hi = mean + sigma * boxK;
+  vec3 ctr = 0.5 * (lo + hi), ext = max(0.5 * (hi - lo), vec3(1e-4));
+  vec3 rel = (hist - ctr) / ext;
+  float m = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
+  if (m > 1.0) hist = ctr + (hist - ctr) / m;
+
+  // As TAA_FS, scaled by how close this frame's nearest sample landed.
+  float speedPx = length(off * rSz);
+  float a = max(mix(0.12, 0.4, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0) * wMax;
   vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
   oCol = vec4(clamp(col, 0.0, 1.0), cur.a);
 }

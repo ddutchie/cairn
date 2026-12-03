@@ -13,6 +13,12 @@ export type CrispLevel = 0 | 2 | 4;
 export type Res3d = "game" | "double" | "full";
 export const RES3D_LEVELS: readonly Res3d[] = ["game", "double", "full"];
 
+/** Scene pixels per game pixel: half of Crisp when temporally upscaling (it needs TAA), else Crisp (Off is 1). */
+export function renderScale(fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">): number {
+  const k = fx.crisp || 1;
+  return fx.upscale && fx.taa && k >= 2 ? k / 2 : k;
+}
+
 /** Canvas pixels per game pixel for the 3D: never more than Crisp renders. */
 export function res3dScale(res: Res3d, crisp: CrispLevel): number {
   if (!crisp || res === "game") return 1;
@@ -32,6 +38,11 @@ export interface ArcadeFx {
    * The 2D art and HUD stay in game pixels on top.
    */
   res3d: Res3d;
+  /**
+   * Temporal upscaling: with Crisp and TAA on, the scene renders at half the
+   * Crisp size per side and TAA rebuilds the Crisp detail over frames.
+   */
+  upscale: boolean;
   /** GPU post-processing quality preset (low = direct+shadows+bloom, balanced = +GTAO+SSR, high = +SSGI+volumetric+dense grass). */
   quality: QualityTier;
   /** Performance overlay: an FPS tab on the left edge that opens a panel. */
@@ -90,7 +101,7 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, taa: true, sfxVolume: 1, ambienceVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, taa: true, sfxVolume: 1, ambienceVolume: 1 };
 /**
  * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
  * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
@@ -150,6 +161,7 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     crisp: o.crisp === 0 || o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : o.crisp === false ? 0 : defaults.crisp,
     // `fullRes` was the on/off switch this replaced.
     res3d: o.res3d === "game" || o.res3d === "double" || o.res3d === "full" ? o.res3d : o.fullRes === true ? "full" : defaults.res3d,
+    upscale: o.upscale === true,
     quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : defaults.quality,
     // `showFps` and `profHud` were the two switches this replaced.
     perfOverlay: typeof o.perfOverlay === "boolean" ? o.perfOverlay : o.showFps === true || o.profHud === true,
