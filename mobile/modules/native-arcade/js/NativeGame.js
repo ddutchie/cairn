@@ -250,7 +250,7 @@ const activeBatches = [];
 const batches = [];
 let meshCount = 0;
 let meshTriangles = 0;
-function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY = 0, swayZ = 0, swayWeightScale = 0) {
+function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY = 0, swayZ = 0, swayWeightScale = 0, spec = 0, shin = 0) {
   let batch = meshes.get(mesh);
   if (!batch) {
     // Leave transient meshes on the old path once the prototype cache is full.
@@ -276,13 +276,14 @@ function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY 
   dst.data[i + 18] = swayZ;
   dst.data[i + 19] = swayWeightScale;
   dst.data[i + 20] = motionCode();
-  dst.data[i + 21] = dst.data[i + 22] = dst.data[i + 23] = 0;
+  dst.data[i + 21] = (spec >= 0.3 && shin >= 12) ? 1 : 0;
+  dst.data[i + 22] = dst.data[i + 23] = 0;
   dst.size += 24;
   return true;
 }
 
-function captureRigidMesh(mesh, transform, tint, emit, sunMul, lit, swayX, swayY, swayZ) {
-  return !swayX && !swayY && !swayZ && captureMesh(mesh, transform, tint, emit, sunMul, lit);
+function captureRigidMesh(mesh, transform, tint, emit, sunMul, lit, swayX, swayY, swayZ, swayWeightScale, spec, shin) {
+  return !swayX && !swayY && !swayZ && captureMesh(mesh, transform, tint, emit, sunMul, lit, 0, 0, 0, 0, spec, shin);
 }
 
 function packInstances() {
@@ -642,7 +643,7 @@ function bootGame(boot) {
     hostHud = boot.hud;
     surface.W = boot.width;
     surface.H = boot.height;
-    const spec = { width: boot.width, height: boot.height, hud: boot.hud, inputMode: "touch",
+    const spec = { width: boot.width, height: boot.height, hud: boot.hud, inputMode: boot.inputMode ?? "touch",
       best: boot.best, projects: boot.data.projects };
     if (boot.id === "little-fire") {
       sim = new LittleFireSim({ ...spec, save: boot.save });
@@ -786,8 +787,9 @@ globalThis.nativeGame = {
     renderer.resize(w, h, hostHud ?? { top, bottom, left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right });
   },
   down(x, y) { sim.down(x, y); },
-  move(x, y) { sim.move(x, y); },
+  move(x, y, dx = 0, dy = 0) { sim.move(x, y, dx, dy); },
   up() { sim.up(); },
+  key(code, down) { if (!paused) sim.setKey?.(code, down); },
   setDaylight() { sim.setPhase("day"); },
   setCozyNight(exitAfterFrames) {
     sim.calm = true;

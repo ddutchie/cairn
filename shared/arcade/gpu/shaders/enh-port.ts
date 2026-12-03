@@ -97,6 +97,9 @@ uniform float uGradeSat;
 uniform float uStippleFlip;
 uniform float uTime;
 uniform float uDebugView;
+uniform int uWakeCount;
+uniform vec4 uWakePos[16];
+uniform vec2 uWakeVel[16];
 ${GI_SCENE_GLSL}uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
@@ -161,6 +164,39 @@ float sampleShadow(vec3 wp, vec3 n) {
   return mix(1.0, vis, edge);
 }
 
+vec2 waterWake(vec2 p, float time, out float wakeFoam) {
+  wakeFoam = 0.0;
+  if (uWakeCount <= 0) return vec2(0.0);
+  vec2 slope = vec2(0.0);
+  for (int i = 0; i < 16; i++) {
+    if (i >= uWakeCount) break;
+    vec4 wk = uWakePos[i];
+    vec2 d = p - wk.xy;
+    float r = max(wk.z, 1.0);
+    float d2 = dot(d, d);
+    if (d2 >= r * r) continue;
+    float dist = sqrt(d2);
+    float uDist = dist / r;
+    float env = (1.0 - uDist) * (1.0 - uDist) * wk.w;
+    vec2 dir = dist > 0.1 ? d / dist : vec2(1.0, 0.0);
+    vec2 vel = uWakeVel[i];
+    float speed = length(vel);
+    float phase = dist * 0.48 - time * 5.2;
+    float ring = cos(phase) * env * (0.22 + min(speed, 2.5) * 0.12);
+    slope += dir * ring;
+    if (speed > 0.15) {
+      vec2 vd = vel / speed;
+      float along = dot(dir, vd);
+      float perp = abs(dir.x * vd.y - dir.y * vd.x);
+      float vWave = sin((perp * 1.4 - along * 0.65) * dist * 0.42 - time * 6.0) * env * min(speed, 2.5) * 0.14;
+      slope += dir * vWave;
+    }
+    float crest = max(0.0, sin(phase) * 0.5 + 0.5) * smoothstep(0.06, 0.24, uDist);
+    wakeFoam += crest * env * (0.16 + min(speed, 2.5) * 0.28);
+  }
+  return clamp(slope, vec2(-0.45), vec2(0.45));
+}
+
 void main() {
   oMotion = motionValue();
   vec3 base = vBase * scorchTint(vWorldPos.xy);
@@ -174,11 +210,17 @@ void main() {
   vec3 n = vNrm;
   vec3 vDir = normalize(uEye - vWorldPos);
   bool isWater = vEmit.z >= 0.3 && vEmit.w >= 12.0 && abs(n.z) > 0.88;
+  float wakeFoam = 0.0;
   if (isWater) {
-    // Phase 4: animated per-pixel water ripple normal perturbation.
+    // Phase 4: animated per-pixel water ripple normal perturbation + wake ripples.
     float w1 = sin(vWorldPos.x * 0.28 + uTime * 2.1 + vWorldPos.y * 0.14);
     float w2 = cos(vWorldPos.y * 0.34 - uTime * 1.7 + vWorldPos.x * 0.11);
-    n = normalize(vec3(n.x + w1 * 0.09, n.y + w2 * 0.09, n.z));
+    vec2 ws = waterWake(vWorldPos.xy, uTime, wakeFoam);
+    n = normalize(vec3(n.x + w1 * 0.09 + ws.x, n.y + w2 * 0.09 + ws.y, n.z));
+  } else if (puddle > 0.02) {
+    float pf = 0.0;
+    vec2 ws = waterWake(vWorldPos.xy, uTime, pf);
+    n = normalize(vec3(n.x + ws.x * puddle * 0.7, n.y + ws.y * puddle * 0.7, n.z));
   }
 
   vec3 light;
@@ -263,6 +305,11 @@ void main() {
     float fres = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
     float shimmer = 0.5 + 0.5 * sin(vWorldPos.x * 0.42 + uTime * 2.8 - vWorldPos.y * 0.25);
     rawLit = mix(rawLit, uFogCol * (1.06 + shimmer * 0.08), fres * 0.34);
+    if (wakeFoam > 0.01) {
+      float foamK = clamp(wakeFoam * 0.65, 0.0, 0.75);
+      float lum = dot(rawLit, vec3(0.299, 0.587, 0.114));
+      rawLit = mix(rawLit, min(mix(rawLit, vec3(lum * 1.6 + 40.0), 0.85), vec3(255.0)), foamK);
+    }
   }
   vec3 lit = min(rawLit, vec3(uMaxCh));
   vec3 misted = lit + (vMist.yzw - lit) * vMist.x;

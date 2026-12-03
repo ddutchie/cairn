@@ -162,7 +162,17 @@ export function drawCave(f: CaveFrame): void {
   const ranked = chosen.map(reach).sort((a, b) => a - b);
   for (const p of chosen) p.shaft = edgeFade(reach(p), ranked[3] ?? CAVE_LIGHT.view, CAVE_LIGHT.fade);
   chosen.sort((a, b) => reach(a) - reach(b));
-  const torch: RigPointLight = { x: hero.x, y: hero.y, z: hero.z + 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 10 };
+  // Held cave lantern: carried out in front of the hero's off-hand so the light
+  // sits clear of the hero's body and casts a natural shadow instead of self-occluding.
+  const fwdX = Math.sin(hero.yaw), fwdY = Math.cos(hero.yaw);
+  const leftX = -Math.cos(hero.yaw), leftY = Math.sin(hero.yaw);
+  const lanternBob = s.calm ? 0 : Math.sin(hero.walkPhase * 2) * 0.7;
+  const lanternSway = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.6;
+  const heroDownK = hero.knockdownTimer > 0 ? Math.min(1, hero.knockdownTimer / 18) : 0;
+  const lanternX = hero.x + fwdX * 10 + leftX * (7.5 + lanternSway);
+  const lanternY = hero.y + fwdY * 10 + leftY * (7.5 + lanternSway);
+  const lanternZ = hero.z + 15.5 + lanternBob - 11.5 * heroDownK;
+  const torch: RigPointLight = { x: lanternX, y: lanternY, z: lanternZ + 1, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 5 };
   const points = [torch, ...chosen];
   // The cube the hero holds up at the chest lights the alcove.
   if (revealing && opening > 0.05) {
@@ -487,6 +497,14 @@ export function drawCave(f: CaveFrame): void {
     const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
     const downK = knockdownPose(f, kit, pose);
     drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+    // Physical lantern at the hero's light source: iron crook, base, cap, and voxel flame.
+    const handX = hero.x + fwdX * 4.5 + leftX * 5.2;
+    const handY = hero.y + fwdY * 4.5 + leftY * 5.2;
+    const handZ = hero.z + 12.5 - 8.5 * downK;
+    fb.drawRibbon(cam, handX, handY, handZ, lanternX, lanternY, lanternZ + 2.8, 0.7, 68, 56, 50, 255);
+    fb.drawBox(cam, lanternX - 1.4, lanternY - 1.4, lanternZ - 1.8, lanternX + 1.4, lanternY + 1.4, lanternZ - 0.9, 58, 48, 44);
+    fb.drawBox(cam, lanternX - 1.5, lanternY - 1.5, lanternZ + 2.2, lanternX + 1.5, lanternY + 1.5, lanternZ + 3.1, 58, 48, 44);
+    drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 1.0, size: 0.24, heat: 0.75, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
   for (const p of s.projectiles) {
     fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,

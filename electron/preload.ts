@@ -27,6 +27,7 @@ import { toolsApi } from "./preload/tools";
 import { gitApi } from "./preload/git";
 import { sessionApi } from "./preload/session";
 import { runtimeApi } from "./preload/runtime";
+import { arcadeApi } from "./preload/arcade";
 import { appApi } from "./preload/app";
 
 const api = {
@@ -47,6 +48,7 @@ const api = {
   ...gitApi,
   ...sessionApi,
   ...runtimeApi,
+  ...arcadeApi,
   ...appApi,
 } as const;
 

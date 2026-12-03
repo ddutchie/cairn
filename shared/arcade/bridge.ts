@@ -26,6 +26,8 @@ export interface ArcadeBootPayload {
   viewH: number;
   k: number;
   hud: PixelHud;
+  /** Input mode for the sim ("touch" on mobile, "pointer" on desktop). */
+  inputMode?: "touch" | "pointer";
   best: number;
   calm: boolean;
   paused?: boolean;

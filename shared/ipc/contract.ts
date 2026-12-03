@@ -102,6 +102,10 @@ import type {
   ToolBuilderDoneEvent, ToolBuilderProbeHostEvent, ToolBuilderPromptRequest, ToolBuilderProposalEvent,
   ToolBuilderStepEvent, ToolBuilderTokenEvent,
 } from "../types/tool-builder";
+import type {
+  NativeArcadeCapabilities, NativeArcadeCreateInput, NativeArcadeErrorEvent, NativeArcadeFrameInput,
+  NativeArcadeMessageEvent, NativeArcadePerfEvent,
+} from "../types/arcade";
 
 /** Why a pop-out handshake call was refused. */
 export type PopoutRefusal = "invalid-payload" | "profile-mismatch" | "not-main-window" | "not-popout";
@@ -827,6 +831,15 @@ export interface IpcContract {
     result: { text: string; error?: string };
   };
   "runtime:tools:inventory": { args: []; result: ToolInventory };
+  /** Native Metal arcade (macOS) view lifecycle & messaging. */
+  "arcade:capabilities": { args: []; result: NativeArcadeCapabilities };
+  "arcade:create": { args: [req: NativeArcadeCreateInput]; result: { handle: number } };
+  "arcade:setFrame": { args: [req: NativeArcadeFrameInput]; result: void };
+  "arcade:setRunning": { args: [req: { handle: number; running: boolean }]; result: void };
+  "arcade:setCap60": { args: [req: { handle: number; cap60: boolean }]; result: void };
+  "arcade:command": { args: [req: { handle: number; json: string }]; result: void };
+  "arcade:key": { args: [req: { handle: number; code: string; down: boolean }]; result: void };
+  "arcade:destroy": { args: [req: { handle: number }]; result: void };
 }
 
 /** Main → renderer push events (webContents.send / broadcast) and their payloads. */
@@ -897,6 +910,10 @@ export interface IpcEvents {
   "tool-builder:probe-host": ToolBuilderProbeHostEvent;
   "tool-builder:proposal": ToolBuilderProposalEvent;
   "tool-builder:done": ToolBuilderDoneEvent;
+  /** Native Metal arcade (macOS) host messages, perf telemetry, and errors. */
+  "arcade:message": NativeArcadeMessageEvent;
+  "arcade:perf": NativeArcadePerfEvent;
+  "arcade:error": NativeArcadeErrorEvent;
 }
 
 /**
@@ -1311,6 +1328,14 @@ const CHANNELS: ChannelRecord = {
   "runtime:systemPrompt:preview": "read",
   "runtime:codingPrompt:preview": "read",
   "runtime:tools:inventory": "read",
+  "arcade:capabilities": "read",
+  "arcade:create": "read",
+  "arcade:setFrame": "read",
+  "arcade:setRunning": "read",
+  "arcade:setCap60": "read",
+  "arcade:command": "read",
+  "arcade:key": "read",
+  "arcade:destroy": "read",
 };
 
 export const IPC_CONTRACT_CHANNELS = Object.keys(CHANNELS) as IpcChannel[];

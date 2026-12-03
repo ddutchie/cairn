@@ -5,11 +5,15 @@
  * sidebar unlock it; all game logic & pixel rendering live in @cairn/shared/arcade.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, EyeOff, Volume2, VolumeX } from "lucide-react";
+import type { Gpu3DGameId } from "@cairn/shared/arcade/bridge";
 import { ArcadeMenu, CARTRIDGES } from "@cairn/shared/arcade/menu";
 import { ArcadeRenderer } from "@cairn/shared/arcade/menu-render";
+import { arcadeFx, subscribeArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { GAME_REGISTRY, type PlayableGameId } from "@cairn/shared/arcade/registry";
+import type { NativeArcadeCapabilities, NativeArcadePerfPayload } from "../../../shared/types/arcade";
+import { arcadeClient } from "@/lib/ipc/arcade";
 import { storage } from "@/lib/storage";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import { warmWayfinderSea } from "@cairn/shared/arcade/wayfinder/sim";
@@ -22,9 +26,18 @@ import { buildArcadeData } from "./data";
 import { makeOfficeFactory } from "./office";
 import type { ArcadeGameId, GameFactory } from "./game";
 import { createCanvasBackend } from "./pixel/canvas-backend";
+import { NativeArcadeScreen } from "./NativeArcadeScreen";
 import { loadBest, PixelScreen } from "./PixelScreen";
 import { isMuted, setMuted } from "./sound";
 import { ArcadeFxPopover, loadArcadeFx } from "./ArcadeFxPopover";
+
+const NATIVE_METAL_GAMES = new Set<string>(["little-fire", "powder-run", "tideglass", "astro-miner", "wayfinder"]);
+const RENDERER_KEY = "arcadeRenderer";
+const CAP60_KEY = "arcadeCap60";
+
+function isNativeMetalGame(id: ArcadeGameId | null): id is Gpu3DGameId {
+  return id !== null && NATIVE_METAL_GAMES.has(id);
+}
 
 /**
  * Where this device keeps what a game saves between visits (Angler's tank, a
@@ -141,6 +154,47 @@ export function ArcadeView() {
   const [muted, setMutedState] = useState(isMuted);
   // Saved visual effects reach the shared setting before any game draws.
   useState(loadArcadeFx);
+  const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
+  const [metalCaps, setMetalCaps] = useState<NativeArcadeCapabilities>({ metal: false, rayTracing: false });
+  const [renderer, setRendererState] = useState<"metal" | "webgl">(() =>
+    storage.get<string>(RENDERER_KEY) === "webgl" ? "webgl" : "metal",
+  );
+  const [cap60, setCap60State] = useState<boolean>(() => storage.get<boolean>(CAP60_KEY) === true);
+  const [fxOpen, setFxOpen] = useState(false);
+  const [metalFallbackFor, setMetalFallbackFor] = useState<string | null>(null);
+  const [metalPerf, setMetalPerf] = useState<NativeArcadePerfPayload | null>(null);
+  const [copiedReport, setCopiedReport] = useState(false);
+
+  useEffect(() => {
+    if (!arcadeClient.isAvailable()) return;
+    let alive = true;
+    arcadeClient
+      .capabilities()
+      .then((caps) => {
+        if (alive) setMetalCaps(caps);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const setRenderer = (next: "metal" | "webgl") => {
+    storage.set(RENDERER_KEY, next);
+    setRendererState(next);
+    setMetalFallbackFor(null);
+    setMetalPerf(null);
+  };
+  const setCap60 = (next: boolean) => {
+    storage.set(CAP60_KEY, next);
+    setCap60State(next);
+  };
+  const metalKey = game ? `${renderer}:${game}` : null;
+  const useMetal =
+    metalCaps.metal &&
+    renderer === "metal" &&
+    metalFallbackFor !== metalKey &&
+    isNativeMetalGame(game);
   // A task opened from a run's results card sits beside the game, until you leave it.
   const [openedResult, setOpenedResult] = useState(false);
   const openTask = (id: string) => {
@@ -193,8 +247,31 @@ export function ArcadeView() {
         }
         actions={
           <>
+            {useMetal && fx.perfOverlay && metalPerf && (
+              <Tooltip content={copiedReport ? "Copied Metal perf report" : "Click to copy full Metal perf report"}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(metalPerf.report).then(() => {
+                      setCopiedReport(true);
+                      window.setTimeout(() => setCopiedReport(false), 1200);
+                    }).catch(() => {});
+                  }}
+                  className="rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-2xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  MTL {Math.round(metalPerf.fps)} · GPU {metalPerf.gpuMs.toFixed(1)}ms · JS {metalPerf.jsMs.toFixed(1)}ms
+                </button>
+              </Tooltip>
+            )}
             <span className="text-2xs text-[var(--text-tertiary)]">{game ? "Esc for the menu" : "Pick a game"}</span>
-            <ArcadeFxPopover />
+            <ArcadeFxPopover
+              metalAvailable={metalCaps.metal}
+              renderer={renderer}
+              onRendererChange={setRenderer}
+              cap60={cap60}
+              onCap60Change={setCap60}
+              onOpenChange={setFxOpen}
+            />
             <IconButton
               label={muted ? "Turn sound on" : "Mute sound"}
               pressed={muted}
@@ -228,7 +305,21 @@ export function ArcadeView() {
         </div>
       ) : game ? (
         <div className="flex flex-1 min-h-0 min-w-0">
-          <PixelScreen key={game} id={game} factory={GAMES[game]} data={data} onExit={leave} onOpenTask={openTask} />
+          {useMetal ? (
+            <NativeArcadeScreen
+              key={`metal:${game}`}
+              id={game}
+              data={data}
+              cap60={cap60}
+              occluded={fxOpen}
+              onExit={leave}
+              onOpenTask={openTask}
+              onPerf={setMetalPerf}
+              onFallback={() => setMetalFallbackFor(metalKey)}
+            />
+          ) : (
+            <PixelScreen key={game} id={game} factory={GAMES[game]} data={data} onExit={leave} onOpenTask={openTask} />
+          )}
           {openedResult && preview && !centred && <PreviewPane />}
         </div>
       ) : (

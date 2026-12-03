@@ -1,7 +1,15 @@
 import JavaScriptCore
-import Metal
+@preconcurrency import Metal
 import QuartzCore
+#if os(iOS)
 import UIKit
+typealias PlatformView = UIView
+typealias PlatformEdgeInsets = UIEdgeInsets
+#else
+import AppKit
+typealias PlatformView = NSView
+typealias PlatformEdgeInsets = NSEdgeInsets
+#endif
 
 /// The context belongs to this serial queue. Only immutable requests and replies cross to the view.
 private final class NativeTerrainWorker: @unchecked Sendable {
@@ -27,18 +35,30 @@ private final class NativeTerrainWorker: @unchecked Sendable {
 }
 
 @MainActor
-final class NativeGameView: UIView {
+final class NativeGameView: PlatformView {
+    #if os(iOS)
     override class var layerClass: AnyClass { CAMetalLayer.self }
     private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+    #else
+    private let metalLayer = CAMetalLayer()
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    #endif
 
     var report: ((String) -> Void)?
     var perf: (([String: Any]) -> Void)?
     var hdr = true {
         didSet { metalLayer.wantsExtendedDynamicRangeContent = hdr }
     }
-    var hudInsets: UIEdgeInsets = .zero {
+    #if os(iOS)
+    var hudInsets: PlatformEdgeInsets = .zero {
         didSet { if hudInsets != oldValue { setNeedsLayout() } }
     }
+    #else
+    var hudInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) {
+        didSet { needsLayout = true }
+    }
+    #endif
     private let context: JSContext
     private let game: JSValue
     private let device: MTLDevice
@@ -282,10 +302,10 @@ final class NativeGameView: UIView {
 
     /// `boot` is an ArcadeBootPayload as JSON (shared/arcade/bridge.ts); nil runs the Night 8
     /// fixture. `post` receives the game's GameToHostMsg JSON on the main thread.
-    init(resource: String, boot: String? = nil, post: ((String) -> Void)? = nil) throws {
+    init(resource: String, scriptURL explicitURL: URL? = nil, boot: String? = nil, post: ((String) -> Void)? = nil) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
               let context = JSContext(),
-              let url = Self.scriptURL(resource) else {
+              let url = explicitURL ?? Self.scriptURL(resource) else {
             throw NativeGameError.unavailable
         }
         self.context = context
@@ -488,7 +508,13 @@ final class NativeGameView: UIView {
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
         metalLayer.wantsExtendedDynamicRangeContent = hdr
         metalLayer.framebufferOnly = Self.captureFrame == 0 && !Self.captureViews
+        #if os(iOS)
         isMultipleTouchEnabled = true
+        #else
+        wantsLayer = true
+        layer = metalLayer
+        metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        #endif
     }
 
     required init?(coder: NSCoder) { nil }
@@ -513,7 +539,11 @@ final class NativeGameView: UIView {
             pace = Pace()
             bank = 0
             reportStart = 0
+            #if os(iOS)
             let link = CADisplayLink(target: self, selector: #selector(tick))
+            #else
+            let link = displayLink(target: self, selector: #selector(tick))
+            #endif
             link.preferredFrameRateRange = CAFrameRateRange(minimum: maxRate > 60 ? 80 : 30, maximum: maxRate, preferred: maxRate)
             link.add(to: .main, forMode: .common)
             drawLink = link
@@ -525,9 +555,25 @@ final class NativeGameView: UIView {
         }
     }
 
+    #if os(iOS)
     override func layoutSubviews() {
         super.layoutSubviews()
+        performLayout()
+    }
+    #else
+    override func layout() {
+        super.layout()
+        performLayout()
+    }
+    #endif
+
+    func performLayout() {
+        #if os(iOS)
         let screenScale = window?.windowScene?.screen.scale ?? traitCollection.displayScale
+        #else
+        let screenScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        metalLayer.contentsScale = screenScale
+        #endif
         metalLayer.drawableSize = CGSize(width: bounds.width * screenScale, height: bounds.height * screenScale)
         guard bounds.width > 0, bounds.height > 0 else { return }
         let scale = max(1, min((bounds.height / 320).rounded(), floor(bounds.width / 160)))
@@ -1046,18 +1092,31 @@ final class NativeGameView: UIView {
                   destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * h)
         blit.endEncoding()
         command.addCompletedHandler { _ in
-            let half = buffer.contents().assumingMemoryBound(to: Float16.self)
+            func halfToFloat(_ h: UInt16) -> Float {
+                let sign = UInt32(h & 0x8000) << 16
+                let exp = UInt32((h >> 10) & 0x1F)
+                let mant = UInt32(h & 0x03FF)
+                if exp == 0 {
+                    if mant == 0 { return Float(bitPattern: sign) }
+                    return Float(bitPattern: sign) + Float(mant) * 5.9604645e-8
+                }
+                if exp == 31 {
+                    return Float(bitPattern: sign | 0x7F80_0000 | (mant << 13))
+                }
+                return Float(bitPattern: sign | ((exp + 112) << 23) | (mant << 13))
+            }
+            let half = buffer.contents().assumingMemoryBound(to: UInt16.self)
             var bytes = [UInt8](repeating: 255, count: w * h * 4)
             var bad = 0
             for i in 0..<(w * h) {
                 // NaN or infinite shows magenta, so a pass view points at where it starts.
-                if !(0..<3).allSatisfy({ Float(half[i * 4 + $0]).isFinite }) {
+                if !(0..<3).allSatisfy({ halfToFloat(half[i * 4 + $0]).isFinite }) {
                     bad += 1
                     bytes[i * 4] = 255; bytes[i * 4 + 1] = 0; bytes[i * 4 + 2] = 255
                     continue
                 }
                 for c in 0..<3 {
-                    let x = min(max(Float(half[i * 4 + c]), 0), 1)
+                    let x = min(max(halfToFloat(half[i * 4 + c]), 0), 1)
                     let srgb = x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055
                     bytes[i * 4 + c] = UInt8(srgb * 255 + 0.5)
                 }
@@ -1067,7 +1126,14 @@ final class NativeGameView: UIView {
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
-                  let png = UIImage(cgImage: image).pngData(),
+                  let png: Data = {
+                      #if os(iOS)
+                      return UIImage(cgImage: image).pngData() ?? Data()
+                      #else
+                      return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) ?? Data()
+                      #endif
+                  }(),
+                  !png.isEmpty,
                   let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
             try? png.write(to: docs.appendingPathComponent(name + ".png"))
             print("Captured \(name) (\(w)×\(h)), \(bad) non-finite pixels")
@@ -1117,7 +1183,11 @@ final class NativeGameView: UIView {
         let p = pace
         let hz = Int((1 / refresh).rounded())
         let info = ProcessInfo.processInfo
+        #if os(iOS)
         let screenMax = window?.windowScene?.screen.maximumFramesPerSecond ?? 0
+        #else
+        let screenMax = window?.screen?.maximumFramesPerSecond ?? 60
+        #endif
         let limits = "screen max \(screenMax) · low power \(info.isLowPowerModeEnabled ? "on" : "off") · thermal \(info.thermalState.rawValue) · quality \(quality.name)"
         let mode = (Self.objectMotion > 0 ? "" : "camera motion only · ") + (!taaOn ? "TAA off" : taau ? "TAAU \(renderScale)× → \(crisp)× · sharpen \(Self.sharpen)" : "TAA \(crisp)×")
         return mode + " · " + String(format: "Pacing · %d Hz panel (cap %d) · %d presented · %d refreshes missed · ",
@@ -1560,6 +1630,7 @@ final class NativeGameView: UIView {
         game.invokeMethod("command", withArguments: [json])
     }
 
+    #if os(iOS)
     /// Keep ancestor gesture recognizers (React Native's touch handler, stack swipe-back) from
     /// cancelling multi-touch game input on this Metal view.
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1590,6 +1661,94 @@ final class NativeGameView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "move") }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "up") }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "up") }
+    #else
+    private var lastMouseGame = CGPoint.zero
+    private var trackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    private func gamePoint(for event: NSEvent) -> CGPoint {
+        guard bounds.width > 0, bounds.height > 0 else { return .zero }
+        let p = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: p.x * CGFloat(width) / bounds.width, y: p.y * CGFloat(height) / bounds.height)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let p = gamePoint(for: event)
+        lastMouseGame = p
+        game.invokeMethod("down", withArguments: [p.x, p.y])
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let p = gamePoint(for: event)
+        let dx = p.x - lastMouseGame.x, dy = p.y - lastMouseGame.y
+        lastMouseGame = p
+        game.invokeMethod("move", withArguments: [p.x, p.y, dx, dy])
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = gamePoint(for: event)
+        let dx = p.x - lastMouseGame.x, dy = p.y - lastMouseGame.y
+        lastMouseGame = p
+        game.invokeMethod("move", withArguments: [p.x, p.y, dx, dy])
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        game.invokeMethod("up", withArguments: [])
+    }
+
+    func sendKey(_ code: String, down: Bool) {
+        game.invokeMethod("key", withArguments: [code, down])
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) {
+            super.keyDown(with: event)
+            return
+        }
+        if let code = Self.domKeyCode(for: event) { sendKey(code, down: true) }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) {
+            super.keyUp(with: event)
+            return
+        }
+        if let code = Self.domKeyCode(for: event) { sendKey(code, down: false) }
+    }
+
+    private static func domKeyCode(for event: NSEvent) -> String? {
+        switch event.keyCode {
+        case 49: return "Space"
+        case 53: return "Escape"
+        case 36, 76: return "Enter"
+        case 48: return "Tab"
+        case 123: return "ArrowLeft"
+        case 124: return "ArrowRight"
+        case 125: return "ArrowDown"
+        case 126: return "ArrowUp"
+        case 56, 60: return "ShiftLeft"
+        case 50: return "Backquote"
+        default: break
+        }
+        guard let ch = event.charactersIgnoringModifiers?.uppercased().first else { return nil }
+        if ch >= "A" && ch <= "Z" { return "Key\(ch)" }
+        if ch >= "0" && ch <= "9" { return "Digit\(ch)" }
+        return nil
+    }
+    #endif
 
     private enum NativeGameError: Error { case unavailable, script(String) }
 
@@ -1761,7 +1920,8 @@ final class NativeGameView: UIView {
         float emission = style.y < 0.0 ? v[12] : style.y;
         float tint = style.y < 0.0 && emission > 0.0 ? max(style.x, 1.15) : style.x;
         float3 color = saturate(float3(v[9], v[10], v[11]) * (tint / 255.0));
-        return {clip, p, normal, float4(color, emission), float3(style.zw, 0.0), z,
+        bool waterMesh = transform[5].y > 0.5 && abs(normal.z) > 0.88;
+        return {clip, p, normal, float4(color, waterMesh ? -1.0 : emission), float3(style.zw, 0.0), z,
                 nativeNowClip(p, u), nativePrevClip(p - nativeMotion(transform[5].x, u), u)};
     }
     vertex WorldOut nativeRiverVertex(uint id [[vertex_id]], uint instance [[instance_id]],
@@ -2102,6 +2262,38 @@ final class NativeGameView: UIView {
         c = clamp(floor(l + (c - l) * g.y), 0.0, g.z);
         return float3(grade.read(uint2(c.r, 0)).r, grade.read(uint2(c.g, 0)).g, grade.read(uint2(c.b, 0)).b) + headroom;
     }
+    // Wake ripples on water and rain puddles from the shared wake field (u[49...64] + u[80...87]).
+    float2 nativeWaterWake(float2 p, float time, constant float4* u, thread float& wakeFoam) {
+        uint count = uint(u[48].w);
+        if (count == 0u) return float2(0.0);
+        float2 slope = float2(0.0);
+        for (uint w = 0; w < count; w++) {
+            float4 wk = u[49 + w];
+            float2 d = p - wk.xy;
+            float r = max(wk.z, 1.0);
+            float d2 = dot(d, d);
+            if (d2 >= r * r) continue;
+            float dist = sqrt(d2);
+            float uDist = dist / r;
+            float env = (1.0 - uDist) * (1.0 - uDist) * wk.w;
+            float2 dir = dist > 0.1 ? d / dist : float2(1.0, 0.0);
+            float2 vel = fogWakeVelocity(w, u);
+            float speed = length(vel);
+            float phase = dist * 0.48 - time * 5.2;
+            float ring = cos(phase) * env * (0.22 + min(speed, 2.5) * 0.12);
+            slope += dir * ring;
+            if (speed > 0.15) {
+                float2 vd = vel / speed;
+                float along = dot(dir, vd);
+                float perp = abs(dir.x * vd.y - dir.y * vd.x);
+                float vWave = sin((perp * 1.4 - along * 0.65) * dist * 0.42 - time * 6.0) * env * min(speed, 2.5) * 0.14;
+                slope += dir * vWave;
+            }
+            float crest = max(0.0, sin(phase) * 0.5 + 0.5) * smoothstep(0.06, 0.24, uDist);
+            wakeFoam += crest * env * (0.16 + min(speed, 2.5) * 0.28);
+        }
+        return clamp(slope, -0.45, 0.45);
+    }
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
                            depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
@@ -2114,6 +2306,7 @@ final class NativeGameView: UIView {
         float3 viewGI = 0.0, viewReflect = 0.0, viewSky = 0.0;
         float3 base = in.material.xyz;
         float puddle = 0.0;
+        float wakeFoam = 0.0;
         if (in.flags.z > 0.5) {
             for (int i = 0; i < int(u[33].x); i++) {
                 float4 mark = u[34 + i];
@@ -2124,14 +2317,20 @@ final class NativeGameView: UIView {
             float3 wet = u[66].xyz;
             puddle = nativePuddleMask(in.world.xy, wet, puddleMap);
             base *= (1.0 - 0.22 * wet.x) * (1.0 - 0.16 * puddle);
+            if (puddle > 0.02) {
+                float puddleFoam = 0.0;
+                float2 ws = nativeWaterWake(in.world.xy, u[4].w, u, puddleFoam);
+                n = normalize(n + float3(ws * (puddle * 0.7), 0.0));
+            }
         }
         bool river = in.material.w < 0.0;
         if (river) {
             float2 p = in.world.xy;
             float time = u[4].w;
             float wave = sin(time * 1.15 + dot(p, float2(0.11, 0.14)));
-            n = normalize(float3(sin(time + dot(p, float2(0.055, 0.03))) * 0.13,
-                                 cos(time * 0.9 + dot(p, float2(-0.035, 0.06))) * 0.13, 1.0));
+            float2 ws = nativeWaterWake(p, time, u, wakeFoam);
+            n = normalize(float3(sin(time + dot(p, float2(0.055, 0.03))) * 0.13 + ws.x,
+                                 cos(time * 0.9 + dot(p, float2(-0.035, 0.06))) * 0.13 + ws.y, 1.0));
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
             if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
             base += wave * (float3(3.0, 7.0, 7.0) / 255.0);
@@ -2262,6 +2461,12 @@ final class NativeGameView: UIView {
             float lap = 0.5 + 0.5 * sin(contact * 9.0 - t * 2.2);
             float foamK = smoothstep(0.45, 0.85, contact * (0.75 + 0.35 * lap) + (nz - 0.5) * 0.55);
             foamK = max(foamK, smoothstep(0.86, 0.97, nz) * 0.35) * u[78].y;
+            foamK = clamp(foamK + wakeFoam * 0.65, 0.0, 0.9);
+            float lum = dot(srgb, float3(0.299, 0.587, 0.114));
+            srgb = mix(srgb, min(mix(srgb, float3(lum * 1.6 + 0.16), 0.85), float3(1.0)), foamK);
+            viewFoam = foamK;
+        } else if (river && wakeFoam > 0.01) {
+            float foamK = clamp(wakeFoam * 0.65, 0.0, 0.75);
             float lum = dot(srgb, float3(0.299, 0.587, 0.114));
             srgb = mix(srgb, min(mix(srgb, float3(lum * 1.6 + 0.16), 0.85), float3(1.0)), foamK);
             viewFoam = foamK;

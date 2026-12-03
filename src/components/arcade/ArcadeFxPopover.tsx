@@ -48,10 +48,48 @@ const CRISP: { value: CrispLevel; label: string }[] = [
 
 const VOLUME: { value: VolumeLevel; label: string }[] = VOLUME_LEVELS.map(([value, label]) => ({ value, label }));
 
-export function ArcadeFxPopover() {
+const RENDERER_OPTIONS: { value: "metal" | "webgl"; label: string }[] = [
+  { value: "metal", label: "Metal" },
+  { value: "webgl", label: "WebGL" },
+];
+
+const METAL_PASS_VIEWS = new Set([
+  "off",
+  "albedo",
+  "normal",
+  "depth",
+  "ao",
+  "gi",
+  "fog",
+  "bloom",
+  "reflect",
+]);
+
+export function ArcadeFxPopover({
+  metalAvailable = false,
+  renderer = "webgl",
+  onRendererChange,
+  cap60 = false,
+  onCap60Change,
+  onOpenChange,
+}: {
+  metalAvailable?: boolean;
+  renderer?: "metal" | "webgl";
+  onRendererChange?: (r: "metal" | "webgl") => void;
+  cap60?: boolean;
+  onCap60Change?: (v: boolean) => void;
+  onOpenChange?: (open: boolean) => void;
+} = {}) {
   // Subscribed: the in-game performance overlay can change the debug pass.
   const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
   const update = (patch: Partial<ArcadeFx>) => storage.set(FX_KEY, setArcadeFx(patch));
+  const metalActive = metalAvailable && renderer === "metal";
+  const debugGroups = metalActive
+    ? DEBUG3D_GROUPS.map((g) => ({
+        title: g.title,
+        views: g.views.filter(([v]) => METAL_PASS_VIEWS.has(v)),
+      })).filter((g) => g.views.length > 0)
+    : DEBUG3D_GROUPS;
   const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa" | "upscale", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
@@ -62,7 +100,7 @@ export function ArcadeFxPopover() {
     </label>
   );
   return (
-    <Popover>
+    <Popover onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <IconButton label="Visual effects" className="size-auto p-1">
           <Sparkles size={13} />
@@ -70,10 +108,38 @@ export function ArcadeFxPopover() {
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-3">
         <div className="flex flex-col gap-3">
+          {metalAvailable && onRendererChange && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-sm text-[var(--text-primary)]">3D renderer</span>
+              <SegmentedControl
+                ariaLabel="3D renderer"
+                size="sm"
+                options={RENDERER_OPTIONS}
+                value={renderer}
+                onChange={onRendererChange}
+              />
+              <span className="text-2xs text-[var(--text-tertiary)]">
+                Metal uses native GPU ray tracing; WebGL runs in Chromium
+              </span>
+            </div>
+          )}
+          {metalActive && onCap60Change && (
+            <label className="flex items-center justify-between gap-3">
+              <span className="flex flex-col">
+                <span className="text-sm text-[var(--text-primary)]">Cap at 60 FPS</span>
+                <span className="text-2xs text-[var(--text-tertiary)]">Cooler and quieter on ProMotion displays</span>
+              </span>
+              <Toggle checked={cap60} onCheckedChange={onCap60Change} label="Cap at 60 FPS" />
+            </label>
+          )}
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">3D quality</span>
             <SegmentedControl ariaLabel="3D quality" size="sm" options={QUALITY} value={fx.quality} onChange={(v) => update({ quality: v })} />
-            <span className="text-2xs text-[var(--text-tertiary)]">Low skips AO/SSR; High adds SSGI, volumetric fog & dense grass</span>
+            <span className="text-2xs text-[var(--text-tertiary)]">
+              {metalActive
+                ? "Low skips RT; Balanced adds RT GI/reflections; High adds RT shadows"
+                : "Low skips AO/SSR; High adds SSGI, volumetric fog & dense grass"}
+            </span>
           </div>
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">Vignette</span>
@@ -108,7 +174,7 @@ export function ArcadeFxPopover() {
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">G-Buffer & passes</span>
             <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="G-Buffer & passes">
-              {DEBUG3D_GROUPS.map((g) => (
+              {debugGroups.map((g) => (
                 <div key={g.title} className="flex flex-col gap-1">
                   <MicroLabel>{g.title}</MicroLabel>
                   <div className="grid grid-cols-4 gap-1">

@@ -946,6 +946,19 @@ export function makePortRenderer(
     gl.uniform1f(u(prog, "uPrevHh"), prevCamU.hh);
   };
 
+  const applyPortWakes = () => {
+    if (!wantEnhanced) return;
+    gl.useProgram(portProg);
+    const wakes = mistU?.clearings ?? [];
+    const wn = Math.min(MAX_WAKES, wakes.length);
+    gl.uniform1i(u(portProg, "uWakeCount"), wn);
+    for (let i = 0; i < wn; i++) {
+      const wk = wakes[i];
+      gl.uniform4f(u(portProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
+      gl.uniform2f(u(portProg, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
+    }
+  };
+
   const applyCam = () => {
     gl.useProgram(portProg);
     applyPrevCam(portProg);
@@ -964,7 +977,10 @@ export function makePortRenderer(
     gl.uniform3f(u(portProg, "uFogCol"), ...fog.col);
     gl.uniform1f(u(portProg, "uStippleFlip"), (size.h - 1) & 1);
     if (enhancedActive) gl.uniform1f(u(portProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
-    if (wantEnhanced) gl.uniform1f(u(portProg, "uTime"), timeSec);
+    if (wantEnhanced) {
+      gl.uniform1f(u(portProg, "uTime"), timeSec);
+      applyPortWakes();
+    }
   };
 
   const applyRig = (rig: RigUniforms | null) => {
@@ -1369,6 +1385,7 @@ export function makePortRenderer(
     },
     setMist(mist: PortMistUniforms | null): void {
       mistU = mist;
+      applyPortWakes();
     },
     setSpot(spot: PortSpotUniforms | null): void {
       spotU = spot;

@@ -780,7 +780,8 @@ export class Framebuffer3D {
   /** Optional backend accepting a mesh-space to world-space affine matrix (three rows of four). */
   drawResidentMesh?: (mesh: Mesh3D, transform: readonly number[], tint: number,
                       emit: number | undefined, sunMul: number, lit: boolean,
-                      swayX?: number, swayY?: number, swayZ?: number, swayWeightScale?: number) => boolean;
+                      swayX?: number, swayY?: number, swayZ?: number, swayWeightScale?: number,
+                      spec?: number, shin?: number) => boolean;
   /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */
   gpuSpot: GpuSpotLight | null = null;
   /**
@@ -1679,7 +1680,7 @@ export class Framebuffer3D {
           s * scale, c * scale, 0, ty,
           0, 0, scale, tz,
         ], tint, emit, sunMul, this.lights !== null,
-        this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH))) return;
+        this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH), spec, shin)) return;
     const pm = getPackedMesh(mesh);
     const pn = pm.n;
     // Camera eye in mesh-local space for early backface culling.
