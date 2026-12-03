@@ -21,20 +21,26 @@ const GROUND_RADIUS = 300;
 const SCORCH_FADE_TICKS = 300;
 const FINE_CELL = 16; // Disjoint from the four stitch bits.
 const CHUNK_SIZE = CELL * 12;
+const LAND_ROW_STRIDE = 4096; // More cells than the map and its off-map scenery span on either axis.
+const LAND_CACHE_LIMIT = 12_288;
 
 interface CachedLandCell {
-  shape: number;
+  key: number;
   records: PortTri[];
   water: PortRiverCell[];
 }
 
+interface LandChunkCells {
+  x: number;
+  y: number;
+  cells: CachedLandCell[];
+}
+
 export interface LandCellCache {
   materialKey: string;
-  wet: number;
   snow: number;
-  horizon: readonly number[];
   heats: { x: number; y: number; r: number; r2: number }[];
-  cells: Map<string, CachedLandCell>;
+  cells: Map<number, CachedLandCell>;
   chunks: Map<string, { cells: CachedLandCell[]; geometry: PortTerrainChunk }>;
   land?: PortStaticGeometry;
 }
@@ -76,9 +82,9 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   const wt = s.calm ? 0 : s.t * 0.08;
   const bakeData = baked.data, bakeCorner = baked.corner, bakePuddles = baked.puddles;
   const salt = (s.seed >>> 0) % 9973;
-  let wet = f.wet;
+  const wet = f.wet;
   let snowCov = s.snowCover;
-  let horSky: readonly number[] = f.sky?.hor ?? [149, 171, 122];
+  const horSky = f.sky?.hor ?? [149, 171, 122];
   const heats: { x: number; y: number; r: number; r2: number }[] = [];
   if (snowCov > 0.01) {
     const mainR = s.fireMeltRadius;
@@ -94,21 +100,18 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   let landMaterialChanged = false;
   if (fb.gpuOnly) {
     const melt = heats.map(({ x, y, r }) => `${x},${y},${Math.round(r / 6)}`).join("/");
-    const key = `${s.worldVersion}:${Math.round(wet * 10)}:${Math.round(snowCov * 12)}:${melt}`;
+    const key = `${s.worldVersion}:${Math.round(snowCov * 12)}:${melt}`;
     landMaterialChanged = key !== cache.materialKey;
     if (landMaterialChanged) {
       cache.materialKey = key;
       cache.cells.clear();
-      cache.wet = wet;
       cache.snow = snowCov;
-      cache.horizon = [...horSky];
       cache.heats = heats;
     }
     // Newly exposed cells use the same inputs as retained cells until the
     // next material update, so moving the window cannot leave color seams.
-    wet = cache.wet;
     snowCov = cache.snow;
-    horSky = cache.horizon;
+    fb.gpuLandWetness = { amount: wet, puddles: bakePuddles, side: BAKE_N, extent: BAKE_R };
   }
   const wetK = 1 - 0.22 * wet;
   const heatSources = fb.gpuOnly ? cache.heats : heats;
@@ -274,9 +277,11 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       f.staticLandKey = lKey;
       f.staticLandVer++;
       const waterCells = f.staticWaterCells;
-      const previous = cache.cells;
-      const visible = new Map<string, CachedLandCell>();
-      const chunkCells = new Map<string, { x: number; y: number; cells: CachedLandCell[] }>();
+      const visible: CachedLandCell[] = [];
+      const chunkCells: LandChunkCells[] = [];
+      const firstChunkY = Math.floor(y0 / CHUNK_SIZE) * CHUNK_SIZE;
+      let chunkColumn: (LandChunkCells | undefined)[] = [];
+      let lastChunkX = -Infinity;
       let cell: CachedLandCell;
       waterCells.length = 0;
 
@@ -318,8 +323,8 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         }
         if (rd < hw) {
           // Riverbed: wet earth, seen only where it rises out of the water at the edges.
-          pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, 70, 66, 52, 0.3, 12);
-          pushLandTri(qx, qy, z00, qx + step, qy + step, z11, qx, qy + step, z01, 66, 62, 48, 0.3, 12);
+          pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, 70, 66, 52, 0.3, 10);
+          pushLandTri(qx, qy, z00, qx + step, qy + step, z11, qx, qy + step, z01, 66, 62, 48, 0.3, 10);
           return;
         }
         const bi = bakeIndex(mx, my);
@@ -337,18 +342,11 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
             aoB = (c00 + c11 + c01) / 3;
           }
         }
-        const puddle = bi >= 0 && wet > 0.12 ? (bakePuddles[bi] / 255) * wet : 0;
-        const wk = wetK * (1 - 0.16 * puddle);
-        const vA = aoA * wk, vB = aoB * wk * 0.95;
-        let rA = clamp(Math.round(br * vA), 0, 255), gA = clamp(Math.round(bg * vA), 0, 255), bA = clamp(Math.round(bb * vA), 0, 255);
-        let rB = clamp(Math.round(br * vB), 0, 255), gB = clamp(Math.round(bg * vB), 0, 255), bB = clamp(Math.round(bb * vB), 0, 255);
-        if (puddle > 0) {
-          const pk = 0.22 * puddle;
-          rA = Math.round(rA + (hSkyR - rA) * pk); gA = Math.round(gA + (hSkyG - gA) * pk); bA = Math.round(bA + (hSkyB - bA) * pk);
-          rB = Math.round(rB + (hSkyR - rB) * pk); gB = Math.round(gB + (hSkyG - gB) * pk); bB = Math.round(bB + (hSkyB - bB) * pk);
-        }
-        const landSpec = 0.35 * wet + 0.65 * puddle + 0.28 * cellCol.snow;
-        const landShin = puddle > 0 ? 14 : 10;
+        const vA = aoA, vB = aoB * 0.95;
+        const rA = clamp(Math.round(br * vA), 0, 255), gA = clamp(Math.round(bg * vA), 0, 255), bA = clamp(Math.round(bb * vA), 0, 255);
+        const rB = clamp(Math.round(br * vB), 0, 255), gB = clamp(Math.round(bg * vB), 0, 255), bB = clamp(Math.round(bb * vB), 0, 255);
+        const landSpec = 0.28 * cellCol.snow;
+        const landShin = 10;
         if (stitchMask === 0) {
           pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, rA, gA, bA, landSpec, landShin);
           pushLandTri(qx, qy, z00, qx + step, qy + step, z11, qx, qy + step, z01, rB, gB, bB, landSpec, landShin);
@@ -380,6 +378,11 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
 
       for (let x = x0; x < x1; x += CELL) {
         const chunkX = Math.floor(x / CHUNK_SIZE) * CHUNK_SIZE;
+        if (chunkX !== lastChunkX) {
+          chunkColumn = [];
+          lastChunkX = chunkX;
+        }
+        const cellColumn = x / CELL * LAND_ROW_STRIDE;
         const mx = x + CELL * 0.5;
         const dx = mx - cx, dx2 = dx * dx;
         const inFineX = x >= fx0 && x < fx1;
@@ -404,12 +407,12 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
               else if (x === fx1) shape |= 8;
             }
           }
-          const key = `${x}:${y}`;
-          const cached = previous.get(key);
-          if (cached?.shape === shape) {
+          const key = (cellColumn + y / CELL) * (FINE_CELL + 1) + shape;
+          const cached = cache.cells.get(key);
+          if (cached) {
             cell = cached;
           } else {
-            cell = { shape, records: [], water: [] };
+            cell = { key, records: [], water: [] };
             if (shape === FINE_CELL) {
               const z00 = f.heightAt(x, y), z10 = f.heightAt(x + FINE, y), z20 = f.heightAt(x + CELL, y);
               const z01 = f.heightAt(x, y + FINE), z11 = f.heightAt(mx, my), z21 = f.heightAt(x + CELL, y + FINE);
@@ -423,14 +426,15 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
               const z02 = f.heightAt(x, y + CELL), z22 = f.heightAt(x + CELL, y + CELL);
               buildStaticQuad(x, y, CELL, z00, z20, z02, z22, ryM, hwM, shape);
             }
+            cache.cells.set(key, cell);
           }
-          visible.set(key, cell);
-          const chunkY = Math.floor(y / CHUNK_SIZE) * CHUNK_SIZE;
-          const chunkKey = `${chunkX}:${chunkY}`;
-          let chunk = chunkCells.get(chunkKey);
+          visible.push(cell);
+          const row = Math.floor((y - firstChunkY) / CHUNK_SIZE);
+          let chunk = chunkColumn[row];
           if (!chunk) {
-            chunk = { x: chunkX, y: chunkY, cells: [] };
-            chunkCells.set(chunkKey, chunk);
+            chunk = { x: chunkX, y: firstChunkY + row * CHUNK_SIZE, cells: [] };
+            chunkColumn[row] = chunk;
+            chunkCells.push(chunk);
           }
           chunk.cells.push(cell);
           for (const water of cell.water) waterCells.push(water);
@@ -438,7 +442,8 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       }
       const chunks: PortTerrainChunk[] = [];
       const next = new Map<string, { cells: CachedLandCell[]; geometry: PortTerrainChunk }>();
-      for (const [key, { x, y, cells }] of chunkCells) {
+      for (const { x, y, cells } of chunkCells) {
+        const key = `${x}:${y}`;
         let chunk = cache.chunks.get(key);
         if (!chunk || chunk.cells.length !== cells.length || cells.some((c, i) => c !== chunk!.cells[i])) {
           const records: PortTri[] = [];
@@ -454,7 +459,12 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         if (chunk.geometry.records.length) chunks.push(chunk.geometry);
       }
       cache.chunks = next;
-      cache.cells = visible;
+      // Keep recently visited cells and both LODs for reversals and the moving
+      // fine-detail boundary. Drop off-screen variants if the cache fills.
+      if (cache.cells.size > LAND_CACHE_LIMIT) {
+        cache.cells.clear();
+        for (const cell of visible) cache.cells.set(cell.key, cell);
+      }
       let combined: PortTri[] | undefined;
       cache.land = {
         key: "lf-land", version: f.staticLandVer, chunks,
@@ -462,7 +472,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         get records() {
           if (combined) return combined;
           combined = [];
-          for (const cell of visible.values()) for (const tri of cell.records) combined.push(tri);
+          for (const cell of visible) for (const tri of cell.records) combined.push(tri);
           return combined;
         },
       };
@@ -472,9 +482,13 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     fb.gpuStatic = cache.land ?? null;
     const waterCells = f.staticWaterCells;
     fb.prof?.begin("river");
-    for (let i = 0; i < waterCells.length; i++) {
-      const w = waterCells[i];
-      drawWaterCell(w.qx, w.qy, w.step, w.ry, w.hw, w.br, w.bg, w.bb);
+    if (fb.drawResidentRiver) {
+      fb.drawResidentRiver(f.staticLandVer, waterCells);
+    } else {
+      for (let i = 0; i < waterCells.length; i++) {
+        const w = waterCells[i];
+        drawWaterCell(w.qx, w.qy, w.step, w.ry, w.hw, w.br, w.bg, w.bb);
+      }
     }
     fb.prof?.end("river");
     return;

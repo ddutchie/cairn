@@ -8,6 +8,7 @@ import { GI_SCENE_GLSL } from "./aogi";
 import { MOTION_FS_GLSL, MOTION_VS_GLSL } from "./motion";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 import { SCORCH_GLSL } from "./scorch";
+import { PUDDLE_GLSL } from "./puddle";
 
 export const ENH_PORT_VS = `#version 300 es
 in vec3 aPos;
@@ -69,6 +70,7 @@ flat in vec4 vMist;
 flat in vec4 vFlags;
 flat in vec4 vEmit;
 ${SCORCH_GLSL}
+${PUDDLE_GLSL}
 uniform vec3 uEye;
 uniform vec3 uFwd;
 uniform vec3 uAmbient;
@@ -162,6 +164,8 @@ float sampleShadow(vec3 wp, vec3 n) {
 void main() {
   oMotion = motionValue();
   vec3 base = vBase * scorchTint(vWorldPos.xy);
+  float puddle = puddleMask(vWorldPos.xy);
+  base *= (1.0 - 0.22 * uLandWet.x) * (1.0 - 0.16 * puddle);
   if (vFlags.w > 0.5) {
     ivec2 px = ivec2(gl_FragCoord.xy);
     if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;
@@ -225,10 +229,11 @@ void main() {
     float rimK = (1.0 - abs(n.z)) * pow(1.0 - max(dot(n, vDir), 0.0), 3.0) * 0.14;
     vec3 rim = (uAmbient + uSunCol * 0.45) * rimK;
     light = amb + uSunCol * sunF + fill + acc + rim;
-    if (vEmit.z > 0.0 && vEmit.w > 0.0 && sunF > 0.0) {
+    float gloss = vEmit.z + 0.14 * uLandWet.x + 0.65 * puddle;
+    if (gloss > 0.0 && vEmit.w > 0.0 && sunF > 0.0) {
       vec3 hv = normalize(uSunDir + vDir);
       float d = dot(n, hv);
-      if (d > 0.0) spec = uSunCol * (pow(d, vEmit.w) * vEmit.z * sunVis);
+      if (d > 0.0) spec = uSunCol * (pow(d, mix(vEmit.w, 24.0, puddle)) * gloss * sunVis);
     }
   } else {
     light = vec3(1.0);
@@ -238,7 +243,7 @@ void main() {
   // shadow terms (no 0.42/0.22 floor the composite applies).
   // Debug view 12 (albedo): the raw base colour, unlit and ungraded.
   if (uDebugView > 11.5) {
-    oCol = vec4(clamp(base * (1.0 / 255.0), 0.0, 1.0), 1.0);
+    oCol = vec4(clamp(mix(base, uFogCol, puddle * 0.28) * (1.0 / 255.0), 0.0, 1.0), 1.0);
     oGlow = vec4(0.0);
     oNorm = vec4(n * 0.5 + 0.5, 0.12);
     return;
@@ -252,6 +257,8 @@ void main() {
   }
 
   vec3 rawLit = base * light + base * vEmit.x + spec * 255.0;
+  float puddleFresnel = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
+  rawLit = mix(rawLit, uFogCol, puddle * (0.18 + 0.38 * puddleFresnel));
   if (isWater) {
     float fres = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
     float shimmer = 0.5 + 0.5 * sin(vWorldPos.x * 0.42 + uTime * 2.8 - vWorldPos.y * 0.25);
@@ -272,7 +279,7 @@ void main() {
   // Material tag: 0 = sky, 0.04 = self-emissive (flames/crystals, skip AO darkening),
   // 0.12 = matte surface (both lit & pre-shaded games like Tideglass),
   // 0.12..0.77 = glossy/wet specular (shin >= 11), 1.0 = water (full SSR).
-  float glossy = vEmit.w >= 11.0 ? clamp(vEmit.z * 0.65, 0.0, 0.65) : 0.0;
+  float glossy = clamp((vEmit.w >= 11.0 ? vEmit.z * 0.65 : 0.0) + puddle * 0.62, 0.0, 0.65);
   float mat = vEmit.x > 0.25 ? 0.04 : (isWater ? 1.0 : (0.12 + glossy));
   oNorm = vec4(n * 0.5 + 0.5, mat);
 

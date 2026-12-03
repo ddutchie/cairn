@@ -4,7 +4,7 @@
  */
 import { getFlora, speciesFor } from "../../pixel/flora";
 import { propMesh } from "../../pixel/props";
-import type { Mesh3D } from "../../pixel/raster3d";
+import type { Mesh3D, PortStaticGeometry } from "../../pixel/raster3d";
 import { hash2, vnoise } from "../../pixel/terrain";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
 import { BAKE_R, bakeIndex } from "../ground";
@@ -18,7 +18,7 @@ import { DECOR_RADIUS, dropHop, treeWind } from "./shared";
 
 export type PropsFrame = Pick<FrameCtx,
   | "bendOut" | "cam" | "cozyBlend" | "cx" | "cy" | "cz" | "dropBorn" | "fb" | "foregroundFade" | "gpuGrassBuf"
-  | "gpuGrassCount" | "gpuGrassKey" | "gpuGrassVer" | "ground" | "heightAt" | "liveDrop" | "logMesh" | "propR2"
+  | "gpuGrassCount" | "gpuGrassBalancedCount" | "gpuGrassKey" | "gpuGrassVer" | "ground" | "heightAt" | "liveDrop" | "logMesh" | "propR2"
   | "afterlife" | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "wake">;
 
 /** Afterlife flames: a tree's crown burns; a landmark stone has a few flames on top. */
@@ -171,6 +171,7 @@ export function drawScatter(f: PropsFrame): void {
 
 /** World units between grass tufts on the GPU (one tuft per cell, `TALL_PER_CELL` in tall patches). */
 const GRASS_CELL = 10;
+const GRASS_WINDOW_STEP = 40;
 const TALL_PER_CELL = 4;
 /** Tall-grass patches: meadow where this noise (features ~55 units across) passes the threshold. */
 const TALL_SCALE = 0.018;
@@ -193,7 +194,16 @@ interface GrassPlacement {
   first: boolean;
   tall: number[] | null;
 }
-const grassPlacements = new WeakMap<LittleFireSim, { world: number; grid: (GrassPlacement | null)[] }>();
+interface GrassWindow {
+  world: number;
+  grid: (GrassPlacement | null)[];
+  land: PortStaticGeometry | null;
+  anchorX: number;
+  anchorY: number;
+  settings: string;
+  deferred: boolean;
+}
+const grassPlacements = new WeakMap<LittleFireSim, GrassWindow>();
 
 function placeGrass(f: PropsFrame, baked: Uint8Array, gx: number, gy: number, seed: number): GrassPlacement | null {
   const ci = gx / GRASS_CELL, cj = gy / GRASS_CELL;
@@ -230,28 +240,47 @@ export function drawGrass(f: PropsFrame): void {
   const bakedGrass = f.ground().grass;
   if (fb.gpuOnly) {
     const grassCell = GRASS_CELL;
-    const grassR = f.cozyBlend > 0.05 ? 360 : 250;
-    const cellX = Math.floor(cx / grassCell);
-    const cellY = Math.floor(cy / grassCell);
+    const aspect = f.cam.hw / f.cam.hh;
+    const extra = Math.round(Math.min(100, Math.max(0, (aspect - 1) * 65)) / 10) * 10;
+    const fadeEnd = (f.cozyBlend > 0.05 ? 400 : 300) + extra;
+    const grassR = fadeEnd + GRASS_WINDOW_STEP;
+    const anchorX = Math.round(cx / GRASS_WINDOW_STEP) * GRASS_WINDOW_STEP;
+    const anchorY = Math.round(cy / GRASS_WINDOW_STEP) * GRASS_WINDOW_STEP;
+    const lod = fb.gpuGrassLod;
+    lod[0] = cx; lod[1] = cy; lod[2] = fadeEnd - 70; lod[3] = fadeEnd;
     const gSnowStep = Math.round(s.snowCover * 8);
     const gMeltStep = s.snowCover > 0.05 ? `${Math.round(s.fireMeltRadius / 10)}:${s.torches.length}` : "0";
-    const gKey = `${s.worldVersion}:${cellX}:${cellY}:${grassR}:${gSnowStep}:${gMeltStep}`;
-    if (gKey !== f.gpuGrassKey) {
+    const settings = `${grassR}:${gSnowStep}:${gMeltStep}`;
+    const gKey = `${s.worldVersion}:${anchorX}:${anchorY}:${settings}`;
+    let placements = grassPlacements.get(s);
+    if (placements?.world !== s.worldVersion) {
+      placements = {
+        world: s.worldVersion, grid: new Array(GRASS_GRID_WIDTH ** 2), land: null,
+        anchorX, anchorY, settings: "", deferred: false,
+      };
+      grassPlacements.set(s, placements);
+    }
+    const landChanged = placements.land !== fb.gpuStatic;
+    placements.land = fb.gpuStatic;
+    // A tuft can extend another 8 units from its seed. If the old window
+    // still covers the visible fade, let land and grass refresh on separate frames.
+    const mayDefer = landChanged && !placements.deferred && settings === placements.settings &&
+      Math.hypot(cx - placements.anchorX, cy - placements.anchorY) + fadeEnd + 8 < grassR;
+    if (gKey !== f.gpuGrassKey && mayDefer) placements.deferred = true;
+    else if (gKey !== f.gpuGrassKey) {
       f.gpuGrassKey = gKey;
-      const gx0 = Math.max(-BAKE_R, Math.floor((cx - grassR) / grassCell) * grassCell);
-      const gx1 = Math.min(BAKE_R, Math.ceil((cx + grassR) / grassCell) * grassCell);
-      const gy0 = Math.max(-BAKE_R, Math.floor((cy - grassR) / grassCell) * grassCell);
-      const gy1 = Math.min(BAKE_R, Math.ceil((cy + grassR) / grassCell) * grassCell);
+      placements.anchorX = anchorX;
+      placements.anchorY = anchorY;
+      placements.settings = settings;
+      placements.deferred = false;
+      const gx0 = Math.max(-BAKE_R, anchorX - grassR);
+      const gx1 = Math.min(BAKE_R, anchorX + grassR);
+      const gy0 = Math.max(-BAKE_R, anchorY - grassR);
+      const gy1 = Math.min(BAKE_R, anchorY + grassR);
       const ss = (s.seed >>> 0) % 7919;
       const r2Max = grassR * grassR;
-      let placements = grassPlacements.get(s);
-      if (placements?.world !== s.worldVersion) {
-        placements = { world: s.worldVersion, grid: new Array(GRASS_GRID_WIDTH ** 2) };
-        grassPlacements.set(s, placements);
-      }
       const { grid } = placements;
-      // Balanced quality draws the first half of the list, so tall grass and every
-      // other tuft go first, and the rest after (copied in from `grassRest`).
+      // Balanced uses the stable first group (tall grass and a seeded subset).
       const out = f.gpuGrassBuf;
       const maxCap = (out.length / 6) | 0;
       if (grassRest.length < out.length) grassRest = new Float32Array(out.length);
@@ -270,7 +299,7 @@ export function drawGrass(f: PropsFrame): void {
           if (placement === undefined) placement = grid[index] = placeGrass(f, bakedGrass, gx, gy, ss);
           if (!placement) continue;
           const { x, y, z, scale, yaw, reed, first, tall } = placement;
-          if ((x - cx) ** 2 + (y - cy) ** 2 > r2Max) continue;
+          if ((x - anchorX) ** 2 + (y - anchorY) ** 2 > r2Max) continue;
           const localSnow = s.snowCover > 0.05 ? s.snowDepthAt(x, y) : 0;
           if (tall && localSnow < 0.05) {
             for (let i = 0; i < tall.length; i += 5) {
@@ -282,12 +311,14 @@ export function drawGrass(f: PropsFrame): void {
         }
       }
       out.set(grassRest.subarray(0, rest * 6), count * 6);
+      f.gpuGrassBalancedCount = count;
       count += rest;
       f.gpuGrassCount = count;
       f.gpuGrassVer++;
     }
     fb.gpuGrass = f.gpuGrassBuf;
     fb.gpuGrassCount = f.gpuGrassCount;
+    fb.gpuGrassBalancedCount = f.gpuGrassBalancedCount;
     fb.gpuGrassVersion = f.gpuGrassVer;
     fb.gpuGrassWind = wind * 2.4;
     fb.gpuGrassFocus = s.state === "play" ? [s.hero.x, s.hero.y, TALL_TRAMPLE_R] : null;

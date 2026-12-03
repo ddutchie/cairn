@@ -73,6 +73,7 @@ export interface FrameCtx {
   gpuGrassKey: Renderer["gpuGrassKey"];
   readonly gpuGrassBuf: Renderer["gpuGrassBuf"];
   gpuGrassCount: Renderer["gpuGrassCount"];
+  gpuGrassBalancedCount: Renderer["gpuGrassBalancedCount"];
   gpuGrassVer: Renderer["gpuGrassVer"];
   readonly liveDrop: Renderer["liveDrop"];
   readonly dropBorn: Renderer["dropBorn"];

@@ -234,12 +234,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Baked static ground (base colours, AO, water mask, grass mask), rebuilt when the seed changes. */
   private baked: BakedGround | null = null;
   /** Cached GPU-instanced meadow grass (rebuilt only when hero crosses a cell boundary or world changes). */
-  private gpuGrassBuf = new Float32Array(4096 * 6);
+  private gpuGrassBuf = new Float32Array(12288 * 6);
   private gpuGrassCount = 0;
+  private gpuGrassBalancedCount = 0;
   private gpuGrassKey = "";
   private gpuGrassVer = 0;
   /** GPU terrain coverage reuses cells while their material and stitch shape match. */
-  private landCellCache: LandCellCache = { materialKey: "", wet: 0, snow: 0, horizon: [], heats: [], cells: new Map(), chunks: new Map() };
+  private landCellCache: LandCellCache = { materialKey: "", snow: 0, heats: [], cells: new Map(), chunks: new Map() };
   private staticWaterCells: PortRiverCell[] = [];
   private staticLandKey = "";
   private staticLandVer = 0;
@@ -249,6 +250,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Ground height at the bake grid's vertices, filled lazily per world (NaN = not yet sampled). */
   private hgrid = new Float32Array((BAKE_N + 1) * (BAKE_N + 1)).fill(NaN);
   private hgridWorld = -1;
+  private readonly ridgeHeights = new Map<number, number>();
 
   /** `groundHeight` at a grid vertex (i, j), cached: the noise is the terrain pass's main cost. */
   private hv(i: number, j: number): number {
@@ -266,10 +268,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private heightAt(x: number, y: number): number {
     if (this.hgridWorld !== this.sim.worldVersion) {
       this.hgrid.fill(NaN);
+      this.ridgeHeights.clear();
       this.hgridWorld = this.sim.worldVersion;
     }
     const gx = (x + BAKE_R) / BAKE_CELL, gy = (y + BAKE_R) / BAKE_CELL;
-    if (!(gx >= 0 && gy >= 0 && gx < BAKE_N && gy < BAKE_N)) return this.sim.groundHeight(x, y);
+    if (!(gx >= 0 && gy >= 0 && gx < BAKE_N && gy < BAKE_N)) {
+      // Terrain and its stitch edges sample a 10-unit lattice outside the
+      // bake too. Cache those exact heights across coverage updates.
+      const margin = 100; // Enough for the largest terrain window past the rim.
+      if (Number.isInteger(gx) && Number.isInteger(gy) && gx >= -margin && gy >= -margin &&
+          gx <= BAKE_N + margin && gy <= BAKE_N + margin) {
+        const key = (gx + margin) * (BAKE_N + 2 * margin + 1) + gy + margin;
+        const cached = this.ridgeHeights.get(key);
+        if (cached !== undefined) return cached;
+        const height = this.sim.groundHeight(x, y);
+        this.ridgeHeights.set(key, height);
+        return height;
+      }
+      return this.sim.groundHeight(x, y);
+    }
     const i = gx | 0, j = gy | 0, u = gx - i, v = gy - j;
     if (u === 0 && v === 0) return this.hv(i, j);
     const a = this.hv(i, j), b = this.hv(i + 1, j), c = this.hv(i, j + 1), d = this.hv(i + 1, j + 1);
@@ -862,6 +879,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get gpuGrassBuf() { return r.gpuGrassBuf; },
       get gpuGrassCount() { return r.gpuGrassCount; },
       set gpuGrassCount(v) { r.gpuGrassCount = v; },
+      get gpuGrassBalancedCount() { return r.gpuGrassBalancedCount; },
+      set gpuGrassBalancedCount(v) { r.gpuGrassBalancedCount = v; },
       get gpuGrassVer() { return r.gpuGrassVer; },
       set gpuGrassVer(v) { r.gpuGrassVer = v; },
       get liveDrop() { return r.liveDrop; },

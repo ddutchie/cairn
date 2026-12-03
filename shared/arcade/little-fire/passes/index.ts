@@ -66,12 +66,21 @@ function drawProps(f: FrameCtx): void {
 }
 
 function drawActors(f: FrameCtx): void {
+  const prof = f.fb.prof;
+  prof?.begin("actors-foes");
   drawFoes(f);
+  prof?.end("actors-foes");
+  prof?.begin("actors-wildlife");
   drawPenguins(f);
   drawWildlife(f);
+  prof?.end("actors-wildlife");
+  prof?.begin("actors-fx");
   drawProjectiles(f);
   drawParticles(f);
+  prof?.end("actors-fx");
+  prof?.begin("actors-hero");
   drawHero(f);
+  prof?.end("actors-hero");
 }
 
 /** Flames and grounding shadows in the framebuffer, slam rings, ground fog, then weather. */

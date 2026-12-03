@@ -4,7 +4,7 @@
  */
 
 import type { AcousticProbe } from "../../pixel/acoustics";
-import type { PortTerrainBounds } from "../../pixel/raster3d";
+import type { Framebuffer3D, PortTerrainBounds } from "../../pixel/raster3d";
 
 export interface CamUniforms {
   eye: [number, number, number];
@@ -117,6 +117,7 @@ export interface PortRenderer {
   setRig(rig: RigUniforms | null): void;
   setFog(start: number, end: number, col: [number, number, number]): void;
   setLandScorches?(data: Float32Array, count: number): void;
+  setLandWetness?(wetness: Framebuffer3D["gpuLandWetness"]): void;
   setMist?(mist: PortMistUniforms | null): void;
   setSpot?(spot: PortSpotUniforms | null): void;
   setGrade(lut: Uint8Array | null, sat: number): void;
@@ -136,7 +137,8 @@ export interface PortRenderer {
   drawStream(): void;
   drawSky(sky: PortSkyUniforms): void;
   /** Draw GPU-instanced interactive grass tufts in 1 draw call (uploaded only when `version` changes). */
-  drawGrass?(data: Float32Array, count: number, version: number, wind: number, focus?: readonly [number, number, number] | null): void;
+  drawGrass?(data: Float32Array, count: number, version: number, wind: number,
+    focus: readonly [number, number, number] | null, lod: readonly [number, number, number, number]): void;
   /** Draw Z-buffered 3D camera-facing billboards (fireflies, ground fog wisps) into the scene FBO. */
   drawBillboards?(items: readonly PortBillboard[]): void;
   /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */

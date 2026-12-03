@@ -510,6 +510,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
     ren.setLandScorches?.(fb.gpuScorches, st?.key === "lf-land" ? fb.gpuScorchCount : 0);
+    ren.setLandWetness?.(fb.gpuLandWetness);
     let uploadedTris = 0;
     // A frame that returns early below uploaded nothing.
     lastUploadKb = 0;
@@ -580,8 +581,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       ren.drawStream();
       let grassTris = 0;
       if (fb.gpuGrass && fb.gpuGrassCount > 0 && qualIdx >= 1) {
-        const gCount = qualIdx >= 2 ? fb.gpuGrassCount : (fb.gpuGrassCount >> 1);
-        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind, fb.gpuGrassFocus);
+        const gCount = qualIdx >= 2 ? fb.gpuGrassCount : fb.gpuGrassBalancedCount;
+        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind, fb.gpuGrassFocus, fb.gpuGrassLod);
         grassTris = gCount * 4;
       }
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);

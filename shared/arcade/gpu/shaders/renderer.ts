@@ -1,3 +1,4 @@
+import { buildLightVP, SUN_SHADOW_SIZE } from "./sun-shadow";
 /**
  * WebGL2 forward renderer for Cairn Arcade 3D games: raw WebGL2, no three.js.
  * Replicates the engine's pinhole projection (`sx = hw + x·focal/z`,
@@ -25,7 +26,6 @@ import type {
   GLUniformLocation,
   SpikeGL,
 } from "../gl-types";
-import type { PortTerrainBounds } from "../../pixel/raster3d";
 import type {
   CamUniforms,
   PortAttribs,
@@ -37,6 +37,7 @@ import type {
   PortSpotUniforms,
   RigUniforms,
 } from "./types";
+import type { PortTerrainBounds } from "../../pixel/raster3d";
 import { ACOUSTIC_GRID, type AcousticProbe } from "../../pixel/acoustics";
 import { ACOUSTICS_FS } from "./acoustics";
 import { FULLSCREEN_VS } from "./fullscreen";
@@ -54,7 +55,7 @@ import { VOL_BLUR_FS, VOL_FS, volSteps } from "./vol";
 import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "./blue-noise";
 import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
-import { GRASS_FS, GRASS_VS } from "./grass";
+import { grassTemplate, GRASS_FS, GRASS_VS } from "./grass";
 import { MOTION_CLEAR } from "./motion";
 import { TAA_FINISH_FS, TAA_FS, TAAU_FS, taaJitter } from "./taa";
 
@@ -86,7 +87,6 @@ interface AcousticReadbackGL {
 }
 
 const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit", "aVel"] as const;
-const SUN_SHADOW_SIZE = 1024;
 const U_PT_SHADOW_IDX = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowIdx[${i}]`);
 const U_PT_SHADOW_POS = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowPos[${i}]`);
 const U_PT_SHADOW_PRM = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowPrm[${i}]`);
@@ -100,46 +100,6 @@ const U_WAKE_POS = Array.from({ length: MAX_WAKES }, (_, i) => `uWakePos[${i}]`)
 const U_WAKE_VEL = Array.from({ length: MAX_WAKES }, (_, i) => `uWakeVel[${i}]`);
 const CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
 const CLEAR_MOTION = new Float32Array(MOTION_CLEAR);
-
-/** Build column-major orthographic light VP matrix centered on the camera's visible ground focus. */
-function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: Float32Array): void {
-  // Light forward points FROM light toward scene (-sunDir).
-  const fx = -sunDir[0], fy = -sunDir[1], fz = -sunDir[2];
-  const fl = Math.hypot(fx, fy, fz) || 1;
-  const zx = -fx / fl, zy = -fy / fl, zz = -fz / fl; // +Z points toward light (RH)
-  const upX = Math.abs(zz) > 0.92 ? 0 : 0;
-  const upY = Math.abs(zz) > 0.92 ? 1 : 0;
-  const upZ = Math.abs(zz) > 0.92 ? 0 : 1;
-  let rx = upY * zz - upZ * zy, ry = upZ * zx - upX * zz, rz = upX * zy - upY * zx;
-  const rl = Math.hypot(rx, ry, rz) || 1;
-  rx /= rl; ry /= rl; rz /= rl;
-  const ux = zy * rz - zz * ry, uy = zz * rx - zx * rz, uz = zx * ry - zy * rx;
-
-  // Focus box on the camera's ground intersection (top-down / 3/4 views) so shadows
-  // cover the entire screen from foreground to upper horizon without fading out.
-  const focusDist = cam.fwd[2] < -0.05
-    ? Math.max(140, Math.min(290, cam.eye[2] / Math.max(0.25, -cam.fwd[2])))
-    : 180;
-  const cx = cam.eye[0] + cam.fwd[0] * focusDist;
-  const cy = cam.eye[1] + cam.fwd[1] * focusDist;
-  const cz = cam.eye[2] + cam.fwd[2] * focusDist;
-  const half = 320;
-  const halfZ = 340;
-  const invH = 1 / half;
-  const invZ = 1 / halfZ;
-
-  // Snap center to shadow texel grid to prevent shimmering while camera moves.
-  const texelWorld = (2 * half) / SUN_SHADOW_SIZE;
-  const tx = -Math.round((rx * cx + ry * cy + rz * cz) / texelWorld) * texelWorld;
-  const ty = -Math.round((ux * cx + uy * cy + uz * cz) / texelWorld) * texelWorld;
-  const tz = -(zx * cx + zy * cy + zz * cz);
-
-  // Column-major 4x4: clip = M * world
-  out[0] = rx * invH;  out[1] = ux * invH;  out[2] = -zx * invZ; out[3] = 0;
-  out[4] = ry * invH;  out[5] = uy * invH;  out[6] = -zy * invZ; out[7] = 0;
-  out[8] = rz * invH;  out[9] = uz * invH;  out[10] = -zz * invZ; out[11] = 0;
-  out[12] = tx * invH; out[13] = ty * invH; out[14] = -tz * invZ; out[15] = 1;
-}
 
 export function makePortRenderer(
   gl: SpikeGL,
@@ -205,6 +165,7 @@ export function makePortRenderer(
   let grassTipBuf: GLBuffer | null = null;
   let grassInstBuf: GLBuffer | null = null;
   let grassUploadedVersion = -1;
+  let grassUploadedCount = 0;
   const GRASS_VERTS = 12;
   let bbCap = 0;
   let bbPosArr = new Float32Array(0);
@@ -307,24 +268,12 @@ export function makePortRenderer(
       aInstPrm: gl.getAttribLocation(grassProg, "aInstPrm"),
     };
     // Static 4-blade crossed grass tuft template (12 verts, uploaded once).
-    const blades: ReadonlyArray<[number, number, number, number]> = [
-      [0.0, 0.58, 1.5, 5.4],
-      [1.42, 0.52, 1.8, 6.4],
-      [2.85, 0.56, 1.4, 4.8],
-      [4.45, 0.50, 1.7, 5.9],
-    ];
+    const template = grassTemplate();
     const gPos = new Float32Array(GRASS_VERTS * 3);
     const gTip = new Float32Array(GRASS_VERTS);
-    for (let b = 0; b < blades.length; b++) {
-      const [ang, hw, splay, h] = blades[b];
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      const ox = ca * 0.55, oy = sa * 0.55;
-      const px = -sa * hw, py = ca * hw;
-      const o = b * 9;
-      gPos[o] = ox - px; gPos[o + 1] = oy - py; gPos[o + 2] = -0.2;
-      gPos[o + 3] = ox + px; gPos[o + 4] = oy + py; gPos[o + 5] = -0.2;
-      gPos[o + 6] = ox + ca * splay; gPos[o + 7] = oy + sa * splay; gPos[o + 8] = h;
-      gTip[b * 3] = 0; gTip[b * 3 + 1] = 0; gTip[b * 3 + 2] = 1;
+    for (let i = 0; i < GRASS_VERTS; i++) {
+      gPos.set(template.subarray(i * 4, i * 4 + 3), i * 3);
+      gTip[i] = template[i * 4 + 3];
     }
     grassTemplateBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, grassTemplateBuf);
@@ -1133,9 +1082,13 @@ export function makePortRenderer(
     }
   };
   let landScorchCount = 0;
+  let landWet: [number, number, number] = [0, 0, 0];
+  let puddleSource: Uint8Array | null = null;
+  let puddleTexture: GLTexture | null = null;
   const drawSet = (s: Set) => {
     gl.useProgram(portProg);
     gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
+    gl.uniform3f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2]);
     for (const name of PORT_ATTRS) {
       if (locs[name] < 0) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
@@ -1392,6 +1345,28 @@ export function makePortRenderer(
         gl.uniform4f(u(portProg, SCORCH_UNIFORMS[i]), data[j], data[j + 1], data[j + 2], data[j + 3]);
       }
     },
+    setLandWetness(wetness): void {
+      landWet = wetness ? [wetness.amount, wetness.side, wetness.extent] : [0, 0, 0];
+      if (!wetness) return;
+      gl.useProgram(portProg);
+      gl.activeTexture(gl.TEXTURE0 + 6);
+      if (!puddleTexture) {
+        puddleTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, puddleTexture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      } else gl.bindTexture(gl.TEXTURE_2D, puddleTexture);
+      if (puddleSource !== wetness.puddles) {
+        puddleSource = wetness.puddles;
+        const rgba = new Uint8Array(puddleSource.length * 4);
+        for (let i = 0; i < puddleSource.length; i++) rgba[i * 4] = puddleSource[i];
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, wetness.side, wetness.side, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      }
+      gl.uniform1i(u(portProg, "uPuddleMap"), 6);
+      gl.activeTexture(gl.TEXTURE0);
+    },
     setMist(mist: PortMistUniforms | null): void {
       mistU = mist;
     },
@@ -1582,11 +1557,12 @@ export function makePortRenderer(
       drawTriArrays(0, 3);
       gl.depthMask(true);
     },
-    drawGrass(data: Float32Array, count: number, version: number, wind: number, focus?: readonly [number, number, number] | null): void {
+    drawGrass(data, count, version, wind, focus, lod): void {
       if (!enhancedActive || !grassProg || !grassTemplateBuf || !grassTipBuf || !grassInstBuf || count <= 0 || !gl.drawArraysInstanced || !gl.vertexAttribDivisor) return;
       disableAttribs();
-      if (version !== grassUploadedVersion) {
+      if (version !== grassUploadedVersion || count > grassUploadedCount) {
         grassUploadedVersion = version;
+        grassUploadedCount = count;
         gl.bindBuffer(gl.ARRAY_BUFFER, grassInstBuf);
         gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, count * 6), gl.STATIC_DRAW);
       }
@@ -1608,6 +1584,7 @@ export function makePortRenderer(
       gl.uniform1f(u(grassProg, "uTime"), timeSec);
       gl.uniform1f(u(grassProg, "uWind"), wind);
       gl.uniform3f(u(grassProg, "uFocus"), focus?.[0] ?? 0, focus?.[1] ?? 0, focus?.[2] ?? 0);
+      gl.uniform4f(u(grassProg, "uGrassLod"), ...lod);
       gl.uniform1f(u(grassProg, "uFogStart"), fog.start);
       gl.uniform1f(u(grassProg, "uFogEnd"), fog.end);
       gl.uniform3f(u(grassProg, "uFogCol"), ...fog.col);

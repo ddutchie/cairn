@@ -98,7 +98,6 @@ export interface PortRiverCell {
   br: number; bg: number; bb: number;
 }
 
-
 export type PortTerrainBounds = readonly [minX: number, minY: number, maxX: number, maxY: number];
 
 export interface PortTerrainChunk {
@@ -114,6 +113,7 @@ export interface PortStaticGeometry {
   /** Optional resident pieces. Identity changes only when that piece changes. */
   chunks?: readonly PortTerrainChunk[];
 }
+
 /** Last clearSky call (sky gradient for the port sky pass). */
 export interface PortSky {
   topR: number; topG: number; topB: number;
@@ -429,6 +429,47 @@ export function meshFromModel(m: Model, scale = 1.6, zScale = scale, flat = fals
   return mesh;
 }
 
+function voxelSphere(w: number, d: number, h: number, scale: number, zScale: number) {
+  const cz = (h * zScale) / 2;
+  return { cz, rad: Math.hypot(w * 0.5 * scale, d * 0.5 * scale, cz) };
+}
+
+/** Mesh articulated parts at their original coordinates, without building unused LODs. */
+export function meshModelParts(m: Model, count: number, classify: (x: number, y: number, z: number) => number,
+                               scale: number, flat: boolean, closeBottom: boolean) {
+  const { w, d, h } = m;
+  const parts = Array.from({ length: count }, () => ({
+    voxels: [] as number[], x0: w, y0: d, z0: h, x1: 0, y1: 0, z1: 0,
+  }));
+  for (let z = 0; z < h; z++) {
+    const layer = m.layers[z];
+    for (let y = 0; y < d; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (layer[i + 3] < 128) continue;
+      const part = parts[classify(x - 1, y - 1, z)];
+      if (!part) continue;
+      part.voxels.push(x, y, z, ((layer[i] << 16) | (layer[i + 1] << 8) | layer[i + 2]) + 1);
+      part.x0 = Math.min(part.x0, x); part.x1 = Math.max(part.x1, x);
+      part.y0 = Math.min(part.y0, y); part.y1 = Math.max(part.y1, y);
+      part.z0 = Math.min(part.z0, z); part.z1 = Math.max(part.z1, z);
+    }
+  }
+  const sphere = voxelSphere(w, d, h, scale, scale);
+  const meshes: Mesh3D[] = parts.map(({ voxels, x0, y0, z0, x1, y1, z1 }) => {
+    if (!voxels.length) return { tris: [], ...sphere };
+    const width = x1 - x0 + 1, depth = y1 - y0 + 1, height = z1 - z0 + 1;
+    const grid = new Int32Array(width * depth * height);
+    for (let i = 0; i < voxels.length; i += 4) {
+      const x = voxels[i] - x0, y = voxels[i + 1] - y0, z = voxels[i + 2] - z0;
+      grid[(z * depth + y) * width + x] = voxels[i + 3];
+    }
+    const { tris } = meshVoxels(grid, width, depth, height, scale, scale, flat, closeBottom,
+      x0 - w * 0.5, y0 - d * 0.5, z0);
+    return { tris, ...sphere };
+  });
+  return { meshes, ...sphere };
+}
+
 /**
  * Halve a voxel grid: each 2×2×2 block becomes one voxel when at least half of
  * it is solid, coloured by its most common colour.
@@ -457,13 +498,13 @@ function halveVoxels(vox: Int32Array, W: number, D: number, H: number): { vox: I
   return { vox: out, w, d, h };
 }
 
-function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: number, zScale: number, flat: boolean, closeBottom: boolean): Mesh3D {
+function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: number, zScale: number, flat: boolean, closeBottom: boolean,
+                    ox = -W * 0.5, oy = -D * 0.5, oz = 0): Mesh3D {
   const tris: Tri3D[] = [];
-  const hw = W * 0.5, hd = D * 0.5;
   const at = (x: number, y: number, z: number): number =>
     x < 0 || y < 0 || z < 0 || x >= W || y >= D || z >= H ? 0 : vox[(z * D + y) * W + x];
 
-  const X = (x: number) => (x - hw) * scale, Y = (y: number) => (y - hd) * scale, Z = (z: number) => z * zScale;
+  const X = (x: number) => (x + ox) * scale, Y = (y: number) => (y + oy) * scale, Z = (z: number) => (z + oz) * zScale;
   const emit = (p: number[], key: number, shade: number) => {
     const c = key - 1;
     const r = clamp(Math.round(((c >> 16) & 255) * shade), 0, 255);
@@ -531,9 +572,7 @@ function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: num
   sweep(W, D, H, (x, y, z) => vis(x, y, z, 1, 0, 0),
     (x, y0, y1, z0, z1) => [X(x + 1), Y(y0), Z(z0), X(x + 1), Y(y1), Z(z0), X(x + 1), Y(y1), Z(z1), X(x + 1), Y(y0), Z(z1)], east);
 
-  const cz = (H * zScale) / 2;
-  const rad = Math.hypot(hw * scale, hd * scale, cz);
-  return { tris, cz, rad };
+  return { tris, ...voxelSphere(W, D, H, scale, zScale) };
 }
 
 /**
@@ -704,10 +743,13 @@ export class Framebuffer3D {
   /** Packed GPU-instanced grass buffer (6 floats per tuft: x, y, z, scale, yaw, kind), uploaded only when `gpuGrassVersion` changes. */
   gpuGrass: Float32Array | null = null;
   gpuGrassCount = 0;
+  gpuGrassBalancedCount = 0;
   gpuGrassVersion = 0;
   gpuGrassWind = 0;
   /** Where tall grass is trampled down so the hero stays in view: world x, y and radius (null = nowhere). */
   gpuGrassFocus: [number, number, number] | null = null;
+  /** World-space focus XY, start of scale fade, and zero-scale radius. */
+  gpuGrassLod: [number, number, number, number] = [0, 0, 0, 0];
   /**
    * GPU composite foam on water where it meets banks and objects (0 = off). A
    * game that sets it should leave its own per-tri foam out on the GPU path.
@@ -718,6 +760,13 @@ export class Framebuffer3D {
   /** Little Fire terrain material marks: x, y, radius, darkness. */
   readonly gpuScorches = new Float32Array(12 * 4);
   gpuScorchCount = 0;
+  gpuLandWetness: { amount: number; puddles: Uint8Array; side: number; extent: number } | null = null;
+  /** Optional backend that draws its own resident river geometry. */
+  drawResidentRiver?: (version: number, cells: readonly PortRiverCell[]) => void;
+  /** Optional backend accepting a mesh-space to world-space affine matrix (three rows of four). */
+  drawResidentMesh?: (mesh: Mesh3D, transform: readonly number[], tint: number,
+                      emit: number | undefined, sunMul: number, lit: boolean,
+                      swayX?: number, swayY?: number, swayZ?: number, swayWeightScale?: number) => boolean;
   /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */
   gpuSpot: GpuSpotLight | null = null;
   /**
@@ -964,6 +1013,7 @@ export class Framebuffer3D {
       this.gpuBillboards.length = 0;
       this.gpuStatic = null;
       this.gpuScorchCount = 0;
+      this.gpuLandWetness = null;
       this.gpuSpot = null;
       this.glowDirty = false;
       if (!this.customBackdrop) return;
@@ -1600,6 +1650,13 @@ export class Framebuffer3D {
       if (depth > 0 && (rad * cam.focal) / depth < lodPx) mesh = mesh.lod;
     }
     const c = Math.cos(yaw), s = Math.sin(yaw);
+    if (this.gpuOnly && this.drawResidentMesh && !this.stipple &&
+        this.drawResidentMesh(mesh, [
+          c * scale, -s * scale, 0, tx,
+          s * scale, c * scale, 0, ty,
+          0, 0, scale, tz,
+        ], tint, emit, sunMul, this.lights !== null,
+        this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH))) return;
     const pm = getPackedMesh(mesh);
     const pn = pm.n;
     // Camera eye in mesh-local space for early backface culling.
