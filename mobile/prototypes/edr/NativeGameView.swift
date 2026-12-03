@@ -187,6 +187,16 @@ final class NativeGameView: UIView {
     private var gradeTexture: MTLTexture?
     private var gradeEntries: Float = 255
     private var history: [MTLTexture] = []
+    /// Depth of field (WebGL's dof.ts): two half-res blur targets over TAA's resolved frame.
+    private var dofA: MTLTexture?
+    private var dofB: MTLTexture?
+    /// Half-res blur amount with the near-field spill, so the full-res finish reads one tap.
+    private var dofCoc: MTLTexture?
+    private let dofPipeline: MTLRenderPipelineState
+    private let dofCocPipeline: MTLRenderPipelineState
+    private let dofEnabled = !ProcessInfo.processInfo.arguments.contains("--no-dof")
+    /// `--focus DIST` forces a close-up focus at that view depth (to test DOF outside the shots).
+    private static let forcedFocus = argInt("--focus")
     private var historyValid = false
     private var taaFrame = 0
     private var prevCamera = [Float](repeating: 0, count: 16)
@@ -344,6 +354,8 @@ final class NativeGameView: UIView {
         presentPipeline = try pipeline("nativeFullscreenVertex", "nativePresentFragment")
         taaPipeline = try pipeline("nativeFullscreenVertex", "nativeTAA")
         finishPipeline = try pipeline("nativeFullscreenVertex", "nativeFinish")
+        dofPipeline = try pipeline("nativeFullscreenVertex", "nativeDOF")
+        dofCocPipeline = try pipeline("nativeFullscreenVertex", "nativeDOFCoc")
         bloomExtractPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomExtract")
         bloomBlurPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomBlur")
         bloomAddPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomAdd", additive: true)
@@ -454,6 +466,9 @@ final class NativeGameView: UIView {
             if Self.taaOn {
                 depthTargets = [depth, target(.depth32Float, targetUse, rw, rh)].compactMap { $0 }
                 history = (0..<2).compactMap { _ in target(.rgba16Float, targetUse, w * Self.crisp, h * Self.crisp) }
+                dofA = target(.rgba16Float, targetUse, max(w * Self.crisp / 2, 1), max(h * Self.crisp / 2, 1))
+                dofB = target(.rgba16Float, targetUse, max(w * Self.crisp / 2, 1), max(h * Self.crisp / 2, 1))
+                dofCoc = target(.rgba16Float, targetUse, max(w * Self.crisp / 2, 1), max(h * Self.crisp / 2, 1))
                 historyValid = false
             }
             if fogEnabled || fogDebug {
@@ -756,6 +771,11 @@ final class NativeGameView: UIView {
         }
         var limit: Float = hdr ? 2 : 1
         var source = color
+        // Close-up focus (GEAR, a trade, the cozy fire): view depth and amount, from fb.focus.
+        let focusPair = frame.objectForKeyedSubscript("focus")?.toArray() as? [Double]
+        var focus = SIMD2<Float>(Float(focusPair?.first ?? 0), Float(focusPair?.last ?? 0))
+        if let forced = Self.forcedFocus { focus = SIMD2(Float(forced), 1) }
+        let dofOn = taa && dofEnabled && passView == 0 && focus.x > 0 && focus.y > 0.01 && dofA != nil
         if taa {
             // Resolve before the HUD, so the HUD never enters the history.
             let resolved = history[taaFrame & 1]
@@ -776,6 +796,39 @@ final class NativeGameView: UIView {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
             source = resolved
+            if dofOn, let dofA, let dofB, let dofCoc {
+                let cocPass = MTLRenderPassDescriptor()
+                cocPass.colorAttachments[0].texture = dofCoc
+                cocPass.colorAttachments[0].loadAction = .dontCare
+                cocPass.colorAttachments[0].storeAction = .store
+                guard let coc = command.makeRenderCommandEncoder(descriptor: cocPass) else { return }
+                coc.setRenderPipelineState(dofCocPipeline)
+                coc.setFragmentTexture(depth, index: 1)
+                coc.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+                coc.setFragmentBytes(&focus, length: 8, index: 2)
+                coc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                coc.endEncoding()
+                // Separable 9-tap Gaussian, each tap weighted by its own blur amount; reach in
+                // half-res texels, about the same on screen at any size (dof.ts).
+                let reach = 0.9 * Float(dofA.height) / 160
+                for (src, dst, step, first) in [(resolved, dofA, SIMD2<Float>(reach, 0), Float(1)),
+                                                 (dofA, dofB, SIMD2<Float>(0, reach), Float(0))] {
+                    let pass = MTLRenderPassDescriptor()
+                    pass.colorAttachments[0].texture = dst
+                    pass.colorAttachments[0].loadAction = .dontCare
+                    pass.colorAttachments[0].storeAction = .store
+                    guard let blur = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+                    blur.setRenderPipelineState(dofPipeline)
+                    blur.setFragmentTexture(src, index: 0)
+                    blur.setFragmentTexture(depth, index: 1)
+                    blur.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+                    var params = SIMD4<Float>(step.x / Float(dst.width), step.y / Float(dst.height), first, 0)
+                    blur.setFragmentBytes(&params, length: 16, index: 0)
+                    blur.setFragmentBytes(&focus, length: 8, index: 2)
+                    blur.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                    blur.endEncoding()
+                }
+            }
         } else if overlayCount > 0 {
             let hud = MTLRenderPassDescriptor()
             hud.colorAttachments[0].texture = color
@@ -801,9 +854,12 @@ final class NativeGameView: UIView {
             encoder.setRenderPipelineState(finishPipeline)
             let clean = passView != 0
             var finish = SIMD4<Float>(limit, Self.taau ? Self.sharpen : 0, clean ? 0 : frameUniforms[297], clean ? 0 : frameUniforms[298])
-            var finishSeed = SIMD4<Float>(frameUniforms[299], Float(Self.crisp), 0, 0)
+            var finishSeed = SIMD4<Float>(frameUniforms[299], Float(Self.crisp), dofOn ? focus.x : 0, dofOn ? focus.y : 0)
             encoder.setFragmentBytes(&finish, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
             encoder.setFragmentBytes(&finishSeed, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
+            encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 2)
+            encoder.setFragmentTexture(dofB ?? source, index: 1)
+            encoder.setFragmentTexture(dofCoc ?? source, index: 2)
         } else {
             encoder.setRenderPipelineState(presentPipeline)
             encoder.setFragmentBytes(&limit, length: MemoryLayout<Float>.size, index: 0)
@@ -2384,10 +2440,56 @@ final class NativeGameView: UIView {
         x = max(x, 0.0);
         return select(x * 12.92, 1.055 * pow(x, float3(1.0 / 2.4)) - 0.055, x > 0.0031308);
     }
+    // Depth of field (dof.ts): blur amount at view depth z for focus f = (distance, amount),
+    // tilt-shift shaped: a band round the subject stays sharp, nearer ground and the far world soften.
+    float dofNear(float z, float2 f) { return (1.0 - smoothstep(f.x * 0.3, f.x * 0.72, z)) * 0.7 * f.y; }
+    float dofCoc(float z, float2 f) { return max(smoothstep(f.x * 1.2, f.x * 2.8, z) * f.y, dofNear(z, f)); }
+    // Blur amount at half res, raised by the near-field spill: a blurred object right in front of
+    // the camera spreads over what lies behind it, as a lens does (two rings of nearer neighbours).
+    fragment half4 nativeDOFCoc(PresentOut in [[stage_in]], depth2d<float> depth [[texture(1)]],
+                                constant float4* u [[buffer(1)]], constant float2& f [[buffer(2)]]) {
+        constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+        float z = nativeViewDepth(depth.sample(nearest, in.uv), u);
+        float2 radius = 5.0 / 320.0 * float2(float(depth.get_height()) / float(depth.get_width()), 1.0);
+        float spill = 0.0;
+        for (int i = 0; i < 8; i++) {
+            float a = float(i) * 0.785398 + 0.39;
+            float2 o = float2(cos(a), sin(a)) * radius;
+            float z1 = nativeViewDepth(depth.sample(nearest, in.uv + o), u);
+            float z2 = nativeViewDepth(depth.sample(nearest, in.uv + o * 2.0), u);
+            if (z1 < z) spill = max(spill, dofNear(z1, f));
+            if (z2 < z) spill = max(spill, dofNear(z2, f) * 0.5);
+        }
+        return half4(half(saturate(max(dofCoc(z, f), spill))), 0.0, 0.0, 1.0);
+    }
+    // p: xy = tap step (uv), z = first pass (blur amount from depth; later, from alpha).
+    fragment half4 nativeDOF(PresentOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                             depth2d<float> depth [[texture(1)]], constant float4* u [[buffer(1)]],
+                             constant float4& p [[buffer(0)]], constant float2& focus [[buffer(2)]]) {
+        constexpr sampler linear(filter::linear, address::clamp_to_edge);
+        constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+        constexpr float wts[5] = {0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216};
+        float2 d = p.xy;
+        float3 acc = 0.0;
+        float wAcc = 0.0;
+        for (int i = -4; i <= 4; i++) {
+            float2 q = saturate(in.uv + d * float(i));
+            float4 s = src.sample(linear, q);
+            float c = p.z > 0.5 ? dofCoc(nativeViewDepth(depth.sample(nearest, q), u), focus) : s.a;
+            float w = wts[abs(i)] * c;
+            acc += s.rgb * w;
+            wAcc += w;
+        }
+        float3 rgb = wAcc > 1e-4 ? acc / wAcc : src.sample(linear, in.uv).rgb;
+        return half4(half3(rgb), half(saturate(wAcc)));
+    }
     // p: x = output peak, y = sharpen (0 = off), z = vignette, w = grain.
-    // q: x = grain seed, y = history pixels per game pixel (the grain holds one value per game pixel).
+    // q: x = grain seed, y = history pixels per game pixel (the grain holds one value per game pixel),
+    //    zw = depth-of-field focus (distance, amount; 0 = off).
     fragment half4 nativeFinish(PresentOut in [[stage_in]], texture2d<float> scene [[texture(0)]],
-                                constant float4& p [[buffer(0)]], constant float4& q [[buffer(1)]]) {
+                                texture2d<float> soft [[texture(1)]], texture2d<float> coc [[texture(2)]],
+                                constant float4& p [[buffer(0)]], constant float4& q [[buffer(1)]],
+                                constant float4* u [[buffer(2)]]) {
         int2 mx = int2(scene.get_width(), scene.get_height()) - 1;
         int2 px = clamp(int2(in.uv * float2(mx + 1)), int2(0), mx);
         float3 rgb = scene.read(uint2(px)).rgb;
@@ -2401,6 +2503,20 @@ final class NativeGameView: UIView {
             float3 amp = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, float3(1e-4))));
             float3 k = amp * (-1.0 / mix(8.0, 5.0, p.y));
             rgb = (rgb + (nn + ss + ee + ww) * k) / (1.0 + 4.0 * k);
+        }
+        if (q.w > 0.01) {
+            constexpr sampler linear(filter::linear, address::clamp_to_edge);
+            float2 f = q.zw;
+            float4 blurred = soft.sample(linear, in.uv);
+            // Stay sharp where few soft texels were gathered; at most two thirds soft.
+            float k = coc.sample(linear, in.uv).r * 0.68 * smoothstep(0.05, 0.35, blurred.a);
+            float3 e = mix(nativeEncode(rgb), nativeEncode(blurred.rgb), k);
+            // A miniature's colour: a touch more saturation and contrast.
+            float l = dot(e, float3(0.299, 0.587, 0.114));
+            e = mix(float3(l), e, 1.0 + 0.08 * f.y);
+            float3 dr = saturate(e);
+            e += (dr * dr * (3.0 - 2.0 * dr) - dr) * (0.08 * f.y);
+            rgb = nativeLinear(max(e, 0.0));
         }
         // Vignette and grain as POST_FINISH_GLSL (comp.ts), in display-encoded values.
         if (p.z > 0.0 || p.w > 0.0) {

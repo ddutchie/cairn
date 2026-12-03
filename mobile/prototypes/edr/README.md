@@ -755,6 +755,26 @@ On the Duo at night, TAA 1×, GPU p95 was 4.55 ms without GI, 5.27 ms with GI at
 half resolution, and 6.4 ms at full resolution (`--gi-full`). The two looked
 the same.
 
+### Depth of field
+
+The close-ups (GEAR, a trade, the cozy fire) set `fb.focus`, and native renders
+the same tilt-shift depth of field as WebGL's `dof.ts`. A band round the
+subject stays sharp, and the ground nearer the camera and the world beyond
+soften, so the scene reads as a miniature. It runs over TAA's resolved frame:
+
+1. Blur amount at half res, raised by the near-field spill: a blurred object
+   right in front of the camera spreads over what lies behind it
+   (`nativeDOFCoc`, two rings of 8 depth taps).
+2. A separable 9-tap Gaussian at half res, each tap weighted by its own blur
+   amount, so the sharp subject never bleeds into the soft background
+   (`nativeDOF`, two passes).
+3. The finish pass mixes the sharp frame toward the soft one (at most two
+   thirds) and lifts saturation and contrast a little, before vignette and grain.
+
+`--no-dof` turns it off. `--focus DIST` forces a focus at that view depth.
+With the spill at half res, the cozy close-up's GPU p95 went from 5.32 ms to
+6.45 ms. Computing it per output pixel cost 4.7 ms. Needs TAA.
+
 ### Pass views
 
 `--view NAME` replaces the frame with one pass. The post passes, sky and
