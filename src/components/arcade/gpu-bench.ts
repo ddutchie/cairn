@@ -17,7 +17,7 @@
  * (the pass audit's mute bits). The run ends by timing the first setting again,
  * so heat throttling shows as drift between the two.
  */
-import { gpuAuditState, gpuSync, setGpuAudit } from "./pixel/canvas-backend";
+import { gpuAuditState, gpuHdrTargets, gpuSync, setGpuAudit } from "./pixel/canvas-backend";
 import { arcadeFx, setArcadeFx, type CrispLevel, type QualityTier } from "@cairn/shared/arcade/pixel/fx-settings";
 
 export interface BenchConfig {
@@ -100,6 +100,8 @@ export interface BenchRun {
   presented: PresentedResult[];
   /** The smallest step performance.now() takes here, ms. */
   timerStepMs: number;
+  /** Whether TAA and lighting history is half-float (else 8-bit); null when unknown. */
+  hdr: boolean | null;
 }
 
 const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -196,7 +198,7 @@ export async function runGpuBench(host: BenchHost): Promise<BenchRun> {
       presented.push({ crisp, upscale, fps: (gaps.length * 1000) / total, slow: gaps.filter((g) => g > refresh * 1.5).length, frames: gaps.length });
     }
     host.progress?.(steps, steps);
-    return { rows, presented, timerStepMs };
+    return { rows, presented, timerStepMs, hdr: gpuHdrTargets() };
   } finally {
     setArcadeFx({ crisp: saved.crisp, taa: saved.taa, quality: saved.quality, upscale: saved.upscale });
     setGpuAudit(audit.on, audit.mute);
@@ -212,7 +214,8 @@ const padL = (s: string, n: number): string => s.padStart(n);
 export function benchText(run: BenchRun, header: readonly string[]): string {
   const results = run.rows;
   const find = (crisp: CrispLevel, label: string) => results.find((r) => r.crisp === crisp && r.label === label);
-  const lines = [...header, ""];
+  const hdr = run.hdr === null ? "unknown" : run.hdr ? "half-float" : "8-bit (small temporal blends round away)";
+  const lines = [...header, `history targets: ${hdr}`, ""];
   lines.push(`Frame cost, ms (GPU finished; median of ${BATCHES} batches of ${BATCH_FRAMES} frames; timer step ${run.timerStepMs.toFixed(3)} ms)`);
   lines.push(`${pad("crisp", 7)}${padL("full", 7)}${padL("fps", 6)}${padL("submit", 8)}${padL("scene", 7)}`);
   for (const k of BENCH_CRISP) {

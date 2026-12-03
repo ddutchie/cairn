@@ -262,18 +262,39 @@ void main() {
 }
 `;
 
-/** Copies the resolved frame to the screen with the vignette and grain. */
+/**
+ * Copies the resolved frame to the screen with the vignette and grain. After
+ * temporal upscaling it first sharpens (contrast-adaptive, as AMD's CAS): each
+ * pixel pulls away from its four neighbours, less where it is already near
+ * black or white, so rebuilt edges regain their crispness without halos.
+ */
 export const TAA_FINISH_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uTex;
 uniform float uPostVig;
 uniform float uPostGrain;
 uniform float uPostSeed;
+/** 0 = off, 1 = strongest. */
+uniform float uSharpen;
 out vec4 oCol;
 ${POST_FINISH_GLSL}
 void main() {
   vec2 sz = vec2(textureSize(uTex, 0));
-  vec4 c = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0);
-  oCol = vec4(postFinish(c.rgb, c.a, gl_FragCoord.xy / sz), c.a);
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(uTex, px, 0);
+  vec3 rgb = c.rgb;
+  if (uSharpen > 0.0) {
+    ivec2 mx = ivec2(sz) - 1;
+    vec3 n = texelFetch(uTex, clamp(px + ivec2(0, 1), ivec2(0), mx), 0).rgb;
+    vec3 s = texelFetch(uTex, clamp(px - ivec2(0, 1), ivec2(0), mx), 0).rgb;
+    vec3 e = texelFetch(uTex, clamp(px + ivec2(1, 0), ivec2(0), mx), 0).rgb;
+    vec3 w = texelFetch(uTex, clamp(px - ivec2(1, 0), ivec2(0), mx), 0).rgb;
+    vec3 lo = min(rgb, min(min(n, s), min(e, w)));
+    vec3 hi = max(rgb, max(max(n, s), max(e, w)));
+    vec3 amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3(1e-4)), 0.0, 1.0));
+    vec3 k = amp * (-1.0 / mix(8.0, 5.0, uSharpen));
+    rgb = clamp((rgb + (n + s + e + w) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
+  }
+  oCol = vec4(postFinish(rgb, c.a, gl_FragCoord.xy / sz), c.a);
 }
 `;

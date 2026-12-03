@@ -47,6 +47,9 @@ export const setGpuAudit = (on: boolean, mute = 0): void => {
 export const gpuPassMs = (): Record<string, number> | null => lastPassMs;
 /** The audit as last set, so a caller that changes it can put it back. */
 export const gpuAuditState = (): { on: boolean; mute: number } => ({ ...gpuAudit });
+/** Whether the last 3D frame kept its history in half-float (else 8-bit); null before one. */
+let lastHdr: boolean | null = null;
+export const gpuHdrTargets = (): boolean | null => lastHdr;
 /** The 3D context of the last backend that drew, for `gpuSync`. */
 let lastGl: WebGL2RenderingContext | null = null;
 const syncPixel = new Uint8Array(4);
@@ -426,6 +429,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
     ren.setSize(fb.w * renK, fb.h * renK);
     ren.setOutputSize?.(glW, glH);
+    lastHdr = ren.hdrTargets?.() ?? null;
     ren.setDebugView(debugIdx);
     ren.setDetailScale?.(renK);
     if (!fb.gpuOnly) {

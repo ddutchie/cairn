@@ -176,6 +176,8 @@ export function makePortRenderer(
   let taauProg: GLProgram | null = null;
   /** TAAU sample falloff (tuning; `setTaauSampleK` in the harness). */
   let taauSampleK = 2.0;
+  /** Sharpening after upscaling, 0..1 (tuning; `setTaauSharpen` in the harness). */
+  let taauSharpen = 0.25;
   /** `shrink`: built on first use, with the copy of the frame it reads. */
   let shrinkProg: GLProgram | null = null;
   let shrinkTex: GLTexture | null = null;
@@ -1327,6 +1329,12 @@ export function makePortRenderer(
       gl.bindTexture(gl.TEXTURE_2D, null);
       return true;
     },
+    setTaauSharpen(v: number): void {
+      taauSharpen = v;
+    },
+    hdrTargets(): boolean {
+      return canHalfFloat();
+    },
     setTaauSampleK(k: number): void {
       taauSampleK = k;
     },
@@ -2212,6 +2220,7 @@ export function makePortRenderer(
           gl.uniform1f(u(taaFinishProg, "uPostGrain"), post?.grain ?? 0);
           gl.uniform1f(u(taaFinishProg, "uPostGrainCell"), post?.grainCell ?? 1);
           gl.uniform1f(u(taaFinishProg, "uPostSeed"), post?.seed ?? 0);
+          gl.uniform1f(u(taaFinishProg, "uSharpen"), upscaling ? taauSharpen : 0);
           drawTriArrays(0, 3);
         }
       } else {

@@ -150,6 +150,10 @@ export interface PortRenderer {
   setOutputSize?(w: number, h: number): void;
   /** Tuning: how sharply temporal upscaling favours samples near each output pixel. */
   setTaauSampleK?(k: number): void;
+  /** Tuning: sharpening after temporal upscaling, 0..1. */
+  setTaauSharpen?(v: number): void;
+  /** Whether history targets are half-float (else 8-bit, where small temporal blends round away). */
+  hdrTargets?(): boolean;
   /** The frame's supersample factor (Crisp); AO, GI and fog stay at the base size. */
   setDetailScale?(k: number): void;
   setDebugView(v: number): void;
