@@ -364,7 +364,8 @@ export function makePortRenderer(
 
   // Enhanced FBO targets (allocated lazily on setSize).
   let enhancedActive = false;
-  let fboW = 0, fboH = 0, blurW = 0, blurH = 0;
+  /** Bloom chain size (half the base size, whatever the Crisp) and depth-of-field size (half the target). */
+  let fboW = 0, fboH = 0, blurW = 0, blurH = 0, dofW = 0, dofH = 0, targetsK = 0;
   /**
    * The supersample factor the frame is drawn at (Crisp: 1, 2 or 4). The fog is
    * soft light with no edges of its own, so it renders at half the base size
@@ -735,7 +736,7 @@ export function makePortRenderer(
 
   const ensureTargets = (w: number, h: number) => {
     if (!wantEnhanced || w <= 0 || h <= 0) return;
-    if (sceneFbo && fboW === w && fboH === h && aoW === Math.max(1, Math.round(w / aoScale()))) return;
+    if (sceneFbo && fboW === w && fboH === h && targetsK === detailK) return;
 
     // Clean up previous size-dependent targets.
     if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
@@ -785,8 +786,13 @@ export function makePortRenderer(
     giLitReady = false;
 
     fboW = w; fboH = h;
-    blurW = Math.max(1, w >> 1);
-    blurH = Math.max(1, h >> 1);
+    targetsK = detailK;
+    // Bloom blurs at half the base size at any Crisp: its taps then step the
+    // same distance on screen, one texel apart, as with Crisp off.
+    blurW = Math.max(1, Math.round(w / detailK) >> 1);
+    blurH = Math.max(1, Math.round(h / detailK) >> 1);
+    dofW = Math.max(1, w >> 1);
+    dofH = Math.max(1, h >> 1);
     aoW = Math.max(1, Math.round(w / aoScale()));
     aoH = Math.max(1, Math.round(h / aoScale()));
     volW = Math.max(1, Math.round(w / detailK) >> 1);
@@ -831,8 +837,8 @@ export function makePortRenderer(
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
 
-    wideW = Math.max(1, w >> 2);
-    wideH = Math.max(1, h >> 2);
+    wideW = Math.max(1, blurW >> 1);
+    wideH = Math.max(1, blurH >> 1);
     wideAFbo = gl.createFramebuffer();
     wideATex = mkTex(wideW, wideH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, wideAFbo);
@@ -848,12 +854,12 @@ export function makePortRenderer(
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, litTex, 0);
 
     dofAFbo = gl.createFramebuffer();
-    dofATex = mkTex(blurW, blurH, gl.LINEAR);
+    dofATex = mkTex(dofW, dofH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, dofAFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofATex, 0);
 
     dofBFbo = gl.createFramebuffer();
-    dofBTex = mkTex(blurW, blurH, gl.LINEAR);
+    dofBTex = mkTex(dofW, dofH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, dofBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofBTex, 0);
 
@@ -1672,16 +1678,26 @@ export function makePortRenderer(
         gl.useProgram(blurProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, glowTex);
+        // Each pass that shrinks the image reads its source from the mip at
+        // the target's size, so its taps (spaced in target texels) don't step
+        // over glow texels and leave stripes. The glow is twice the bloom size,
+        // times the Crisp factor.
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.generateMipmap(gl.TEXTURE_2D);
         gl.uniform1i(u(blurProg, "uTex"), 0);
+        gl.uniform1f(u(blurProg, "uLod"), Math.log2(fboW / blurW));
         gl.uniform2f(u(blurProg, "uDstSize"), blurW, blurH);
-        gl.uniform2f(u(blurProg, "uStep"), 1.6 * detailK, 0.0);
+        gl.uniform2f(u(blurProg, "uStep"), 1.0, 0.0);
         drawTriArrays(0, 3);
+        gl.uniform1f(u(blurProg, "uLod"), 0);
+        // Back to plain filtering: other reads use texture(), which would pick a mip.
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 
         // Vertical blur: blurATex -> blurBFbo
         gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
         gl.viewport(0, 0, blurW, blurH);
         gl.bindTexture(gl.TEXTURE_2D, blurATex);
-        gl.uniform2f(u(blurProg, "uStep"), 0.0, 1.6 * detailK);
+        gl.uniform2f(u(blurProg, "uStep"), 0.0, 1.0);
         drawTriArrays(0, 3);
 
         // Wide bloom: the half-res bloom blurred again at quarter res.
@@ -1689,12 +1705,19 @@ export function makePortRenderer(
           gl.bindFramebuffer(gl.FRAMEBUFFER, wideAFbo);
           gl.viewport(0, 0, wideW, wideH);
           gl.bindTexture(gl.TEXTURE_2D, blurBTex);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          gl.uniform1f(u(blurProg, "uLod"), Math.log2(blurW / wideW));
           gl.uniform2f(u(blurProg, "uDstSize"), wideW, wideH);
-          gl.uniform2f(u(blurProg, "uStep"), 2.2 * detailK, 0.0);
+          gl.uniform2f(u(blurProg, "uStep"), 1.375, 0.0);
           drawTriArrays(0, 3);
+          gl.uniform1f(u(blurProg, "uLod"), 0);
+          // GI, SSR and the rays read this as uBloom with texture(): with a mip
+          // filter left on they'd land on coarse (or, with wide bloom off, stale) mips.
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
           gl.bindFramebuffer(gl.FRAMEBUFFER, wideBFbo);
           gl.bindTexture(gl.TEXTURE_2D, wideATex);
-          gl.uniform2f(u(blurProg, "uStep"), 0.0, 2.2 * detailK);
+          gl.uniform2f(u(blurProg, "uStep"), 0.0, 1.375);
           drawTriArrays(0, 3);
         }
       }
@@ -2113,10 +2136,10 @@ export function makePortRenderer(
         markPass("dof");
         const dofDist = post?.dofDist ?? 0;
         // Blur reach, in half-res texels: about the same on screen at any resolution.
-        const reach = 0.9 * blurH / 160;
+        const reach = 0.9 * dofH / 160;
         const dofPass = (fbo: GLFramebuffer | null, src: GLTexture, first: boolean, sx: number, sy: number) => {
           gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-          gl.viewport(0, 0, blurW, blurH);
+          gl.viewport(0, 0, dofW, dofH);
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, src);
           gl.uniform1i(u(dofProg!, "uTex"), 0);
@@ -2128,7 +2151,7 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 1);
         gl.bindTexture(gl.TEXTURE_2D, sceneDepthTex);
         gl.uniform1i(u(dofProg, "uDepthMap"), 1);
-        gl.uniform2f(u(dofProg, "uDstSize"), blurW, blurH);
+        gl.uniform2f(u(dofProg, "uDstSize"), dofW, dofH);
         gl.uniform1f(u(dofProg, "uNear"), camU.near);
         gl.uniform1f(u(dofProg, "uFar"), camU.far);
         gl.uniform1f(u(dofProg, "uDofDist"), dofDist);

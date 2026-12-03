@@ -68,7 +68,7 @@ vec4 giAmbient(vec3 wp) {
     miss = min(miss, abs(prevZ - z));
   }
   if (miss > max(1.0, z * 0.03)) return vec4(0.0);
-  return vec4(giDecode(texture(uGiLight, uv).rgb), 1.0);
+  return vec4(giDecode(texture(uGiLight, dUv).rgb), 1.0);
 }
 `;
 
@@ -215,8 +215,10 @@ void main() {
       float ws = mix(GI_BANDS[i], GI_BANDS[i + 1], bandJitter);
       // uFocal projects directly into depth texels. The tap limits are in
       // base pixels so the distance bands keep their reach with Crisp.
+      // The floor grows per tap, so on far surfaces the bands don't all clamp
+      // to one texel and read it five times.
       float stepPx = clamp(ws * uFocal / max(z0, 1.0),
-        uDetailScale, 96.0 * uDetailScale);
+        (float(i) + 1.0) * uDetailScale, 96.0 * uDetailScale);
       // Each tap stands for the stretch of its slice since the last one.
       float tapLod = clamp(log2(stepPx) - 1.0, 0.75, 5.0);
 
