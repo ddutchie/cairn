@@ -67,6 +67,7 @@ uniform float uFoam;
 uniform float uFoamTime;
 uniform float uHdrHighlights;
 uniform float uOutputPeak;
+uniform float uOutputScale;
 uniform float uDetailScale;
 uniform vec3 uEye;
 uniform vec3 uRight;
@@ -477,6 +478,6 @@ void main() {
 
   // With depth of field on, the lit frame goes to a texture to be blurred, and the dof pass finishes it.
   if (uSkipFinish < 0.5) rgb = postFinish(rgb, alpha, uv);
-  oCol = vec4(clamp(rgb, 0.0, uOutputPeak), alpha);
+  oCol = vec4(clamp(rgb, 0.0, uOutputPeak) * (uSkipFinish < 0.5 ? uOutputScale : 1.0), alpha);
 }
 `;

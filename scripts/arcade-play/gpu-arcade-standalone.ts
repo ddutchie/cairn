@@ -10,7 +10,7 @@
  * `mobile/scripts/gen-gpu-arcade.js`.
  */
 
-import { createCanvasBackend, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { createCanvasBackend, gpuRenderStats, type NativeHdrFrameSink } from "@app/components/arcade/pixel/canvas-backend";
 import { AstroMinerRenderer } from "@cairn/shared/arcade/astro-miner/render";
 import { AstroMinerSim } from "@cairn/shared/arcade/astro-miner/sim";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
@@ -64,6 +64,8 @@ export type NativeToWebMsg =
 declare global {
   interface Window {
     __arcadeBoot?: ArcadeBootPayload;
+    __arcadeNativeHdr?: NativeHdrFrameSink;
+    __arcadePrototypeStart?: (sim: LittleFireSim, width: number, height: number) => void;
     __arcadeBuild?: string;
     __arcadeCmd?: (msg: NativeToWebMsg) => void;
     ReactNativeWebView?: { postMessage(data: string): void };
@@ -79,7 +81,7 @@ function createGame(
   canvas: HTMLCanvasElement,
   boot: ArcadeBootPayload,
 ): { sim: RegistrySim; renderer: RegistryRenderer<void> } {
-  const backend = createCanvasBackend(canvas, { gpu3D: true, hdr: true });
+  const backend = createCanvasBackend(canvas, { gpu3D: true, hdr: !window.__arcadeNativeHdr, nativeHdr: window.__arcadeNativeHdr });
   const spec = {
     width: boot.width,
     height: boot.height,
@@ -91,6 +93,7 @@ function createGame(
   switch (id) {
     case "little-fire": {
       const sim = new LittleFireSim({ ...spec, save: boot.save });
+      window.__arcadePrototypeStart?.(sim, boot.width, boot.height);
       return { sim, renderer: new LittleFireRenderer(backend, sim) };
     }
     case "powder-run": {
@@ -126,8 +129,9 @@ function ambienceChanged(a: AmbienceLevels | undefined, b: AmbienceLevels | unde
 }
 
 function start(boot: ArcadeBootPayload): void {
-  document.documentElement.style.cssText = `margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${INK};`;
-  document.body.style.cssText = `margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${INK};touch-action:none;-webkit-user-select:none;user-select:none;`;
+  const background = window.__arcadeNativeHdr ? "transparent" : INK;
+  document.documentElement.style.cssText = `margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${background};`;
+  document.body.style.cssText = `margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${background};touch-action:none;-webkit-user-select:none;user-select:none;`;
 
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;touch-action:none;";

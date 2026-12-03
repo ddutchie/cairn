@@ -1769,6 +1769,7 @@ export function makePortRenderer(
       const quality = post?.quality ?? 2;
       // 1.35 in extended sRGB is about twice SDR reference white in light.
       const outputPeak = post?.hdrOutput && canHalfFloat() && debugView === 0 ? 1.35 : 1;
+      const outputScale = post?.packHdrOutput && debugView === 0 ? 0.5 : 1;
       // Golden-ratio R1 temporal jitter sequence for ~6x effective sample accumulation.
       const jitter = (frameIdx * 0.7548776662) % 1;
       frameIdx++;
@@ -2209,6 +2210,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uFoamTime"), timeSec);
       gl.uniform1f(u(compProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
       gl.uniform1f(u(compProg, "uOutputPeak"), outputPeak);
+      gl.uniform1f(u(compProg, "uOutputScale"), outputScale);
       gl.uniform1f(u(compProg, "uDetailScale"), detailK);
       gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
       gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
@@ -2295,6 +2297,7 @@ export function makePortRenderer(
           gl.uniform1f(u(taaFinishProg, "uPostSeed"), post?.seed ?? 0);
           gl.uniform1f(u(taaFinishProg, "uSharpen"), upscaling ? taauSharpen : 0);
           gl.uniform1f(u(taaFinishProg, "uOutputPeak"), outputPeak);
+          gl.uniform1f(u(taaFinishProg, "uOutputScale"), outputScale);
           drawTriArrays(0, 3);
         }
       } else {
@@ -2359,6 +2362,7 @@ export function makePortRenderer(
         gl.uniform1f(u(dofFinalProg, "uDofDist"), dofDist);
         gl.uniform1f(u(dofFinalProg, "uDofAmt"), dofAmt);
         gl.uniform1f(u(dofFinalProg, "uOutputPeak"), outputPeak);
+        gl.uniform1f(u(dofFinalProg, "uOutputScale"), outputScale);
         gl.uniform1f(u(dofFinalProg, "uPostVig"), post?.vignette ?? 0);
         gl.uniform1f(u(dofFinalProg, "uPostGrain"), post?.grain ?? 0);
         gl.uniform1f(u(dofFinalProg, "uPostGrainCell"), post?.grainCell ?? 1);

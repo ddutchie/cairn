@@ -35,6 +35,8 @@ export interface RigUniforms {
 export interface PortPostUniforms {
   /** True only when the presentation canvases preserve values above SDR white. */
   hdrOutput?: boolean;
+  /** Pack the final extended sRGB frame into RGBA8 for the native test presenter. */
+  packHdrOutput?: boolean;
   bloom: number;
   vignette: number;
   grain: number;

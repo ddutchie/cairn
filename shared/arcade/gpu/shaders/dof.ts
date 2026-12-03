@@ -70,6 +70,7 @@ uniform float uFar;
 uniform float uDofDist;
 uniform float uDofAmt;
 uniform float uOutputPeak;
+uniform float uOutputScale;
 uniform float uPostVig;
 uniform float uPostGrain;
 uniform float uPostSeed;
@@ -113,6 +114,6 @@ void main() {
   vec3 displayRange = clamp(rgb, 0.0, 1.0);
   rgb += (displayRange * displayRange * (3.0 - 2.0 * displayRange) - displayRange) * (0.08 * uDofAmt);
   rgb = postFinish(rgb, sharp.a, uv);
-  oCol = vec4(clamp(rgb, 0.0, uOutputPeak), sharp.a);
+  oCol = vec4(clamp(rgb, 0.0, uOutputPeak) * uOutputScale, sharp.a);
 }
 `;

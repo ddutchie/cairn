@@ -107,6 +107,12 @@ function makeStackAtlas(m: Model): AtlasHandle<HTMLCanvasElement> {
   };
 }
 
+export interface NativeHdrFrameSink {
+  enabled(): boolean;
+  ready(): boolean;
+  receive(pixels: Uint8Array, w: number, h: number, rect: DOMRectReadOnly, readMS: number): void;
+}
+
 class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   W: number;
   H: number;
@@ -135,8 +141,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 
   private readonly hdrDisplay: MediaQueryList | null;
   private hdrBuffer = false;
+  private hdrPixels: Uint8Array | null = null;
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true, hdr = false) {
+  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true, hdr = false, private readonly nativeHdr?: NativeHdrFrameSink) {
     this.canvas = canvas;
     this.gpu3DEnabled = gpu3D;
     this.W = width;
@@ -342,7 +349,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     try {
       if (this.hdrDisplay && (resized || !this.glRen)) this.hdrBuffer = resizeHdrBuffer(gl, w, h);
       if (!this.glRen) {
-        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true, hdrOutput: !!this.hdrDisplay });
+        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true, hdrOutput: !!this.hdrDisplay || !!this.nativeHdr });
         this.lastStaticKey = "";
         this.lastStaticVersion = -1;
         this.lastStaticTris = 0;
@@ -600,6 +607,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     lastUploadKb = uploadedTris * TRI_KB;
     const post = fb.gpuPost;
     const acoustics = fb.gpuAcoustics;
+    const nativeOutput = debugIdx === 0 && !fb.customBackdrop && alpha === 1 && !!this.nativeHdr?.enabled();
+    const packHdrOutput = nativeOutput && !!this.nativeHdr?.ready();
     ren.present?.({
       bloom: post?.bloom ?? 0,
       vignette: !post || fb.customBackdrop ? 0 : post.vignette,
@@ -613,7 +622,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       dofDist: fb.focus?.dist ?? 0,
       dofAmt: fb.customBackdrop ? 0 : fb.focus?.amount ?? 0,
       taa: arcadeFx().taa,
-      hdrOutput: this.hdrBuffer && this.hdrDisplay?.matches,
+      hdrOutput: nativeOutput || (this.hdrBuffer && this.hdrDisplay?.matches),
+      packHdrOutput,
       foam: fb.customBackdrop ? 0 : fb.waterFoam,
     }, acoustics?.probe, acoustics ? (probe, samples) => {
       const [x, y, z] = probe.source;
@@ -627,7 +637,24 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Crisp frames bigger than the canvas are averaged down on the GPU: the
     // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
     const down = Math.round(resK / this.outK);
-    if (down > 1 && !this.hdrBuffer && ren.shrink?.(down)) {
+    if (nativeOutput) {
+      if (packHdrOutput && this.nativeHdr && this.gl) {
+        const start = performance.now();
+        const reduced = down > 1 && ren.shrink?.(down);
+        const w = reduced ? Math.floor(glW / down) : glW, h = reduced ? Math.floor(glH / down) : glH;
+        if (this.hdrPixels?.length !== w * h * 4) this.hdrPixels = new Uint8Array(w * h * 4);
+        this.gl.readPixels(0, 0, w, h, this.gl.RGBA, this.gl.UNSIGNED_BYTE, this.hdrPixels);
+        const bounds = this.canvas.getBoundingClientRect();
+        this.nativeHdr.receive(this.hdrPixels, w, h, new DOMRectReadOnly(
+          bounds.x + dx / this.W * bounds.width,
+          bounds.y + dy / this.H * bounds.height,
+          dw / this.W * bounds.width, dh / this.H * bounds.height
+        ), performance.now() - start);
+      }
+      // The native layer supplies this rectangle. Subsequent 2D overlays
+      // draw normally above it, with their original SDR colors and input.
+      this.ctx.clearRect(dx, dy, dw, dh);
+    } else if (down > 1 && !this.hdrBuffer && ren.shrink?.(down)) {
       const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
       this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
     } else {
@@ -855,7 +882,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 /** Create a Canvas2D PixelBackend bound to an existing screen `<canvas>`. */
 export function createCanvasBackend(
   canvas: HTMLCanvasElement,
-  opts?: { gpu3D?: boolean; hdr?: boolean },
+  opts?: { gpu3D?: boolean; hdr?: boolean; nativeHdr?: NativeHdrFrameSink },
 ): PixelBackend<HTMLCanvasElement, void> {
   const gpu3D = opts?.gpu3D ?? true;
   // A new game starts with an empty census, so a 2D one never shows the last 3D game's.
@@ -863,7 +890,7 @@ export function createCanvasBackend(
   lastGpuMs = lastGlMs = null;
   lastUploadKb = 0;
   return {
-    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr),
+    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr, opts?.nativeHdr),
     makeImage: rgbaToCanvas,
     makeAtlas: makeStackAtlas,
   };

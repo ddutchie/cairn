@@ -288,6 +288,7 @@ uniform float uPostGrain;
 uniform float uPostSeed;
 /** 0 = off, 1 = strongest. */
 uniform float uSharpen;
+uniform float uOutputScale;
 uniform float uOutputPeak;
 out vec4 oCol;
 ${POST_FINISH_GLSL}
@@ -308,6 +309,6 @@ void main() {
     vec3 k = amp * (-1.0 / mix(8.0, 5.0, uSharpen));
     rgb = clamp((rgb + (n + s + e + w) * k) / (1.0 + 4.0 * k), 0.0, uOutputPeak);
   }
-  oCol = vec4(clamp(postFinish(rgb, c.a, gl_FragCoord.xy / sz), 0.0, uOutputPeak), c.a);
+  oCol = vec4(clamp(postFinish(rgb, c.a, gl_FragCoord.xy / sz), 0.0, uOutputPeak) * uOutputScale, c.a);
 }
 `;
