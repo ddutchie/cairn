@@ -10,6 +10,7 @@
     "ios": {
       "icon": "./assets/CairnMacIcon.icon",
       "supportsTablet": true,
+      "deploymentTarget": "17.0",
       "bundleIdentifier": "com.gerardslee.cairn",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -119,7 +120,7 @@
         "expo-build-properties",
         {
           "ios": {
-            "deploymentTarget": "16.4"
+            "deploymentTarget": "17.0"
           }
         }
       ],

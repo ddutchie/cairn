@@ -262,10 +262,18 @@ final class NativeGameView: UIView {
         var cpuTimes: [Double] = [], drawableWaits: [Double] = [], presentGaps: [Double] = []
     }
 
+    /// The game script: in the app bundle (the prototype) or the pod's NativeArcade resource bundle.
+    private static func scriptURL(_ resource: String) -> URL? {
+        if let url = Bundle.main.url(forResource: resource, withExtension: "js") { return url }
+        let owner = Bundle(for: NativeGameView.self)
+        guard let pod = owner.url(forResource: "NativeArcade", withExtension: "bundle").flatMap(Bundle.init(url:)) else { return nil }
+        return pod.url(forResource: resource, withExtension: "js")
+    }
+
     init(resource: String) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
               let context = JSContext(),
-              let url = Bundle.main.url(forResource: resource, withExtension: "js") else {
+              let url = Self.scriptURL(resource) else {
             throw NativeGameError.unavailable
         }
         self.context = context

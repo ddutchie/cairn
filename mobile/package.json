@@ -6,8 +6,8 @@
   "scripts": {
     "postinstall": "node scripts/link-shared.js",
     "link-shared": "node scripts/link-shared.js",
-    "prestart": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js --if-available",
-    "preios": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js --if-available",
+    "prestart": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js --if-available && node scripts/gen-native-arcade.js --if-available",
+    "preios": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js --if-available && node scripts/gen-native-arcade.js --if-available",
     "preandroid": "node scripts/link-shared.js && node scripts/gen-gpu-arcade.js --if-available",
     "prebuild": "node scripts/link-shared.js",
     "start": "expo start",
@@ -15,7 +15,8 @@
     "ios": "expo run:ios",
     "type-check": "node node_modules/@typescript/native/bin/tsc --noEmit",
     "gen:gpu-arcade": "node scripts/gen-gpu-arcade.js",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "gen:native-arcade": "node scripts/gen-native-arcade.js"
   },
   "dependencies": {
     "@expo-google-fonts/manrope": "^0.4.2",

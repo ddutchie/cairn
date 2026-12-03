@@ -1,0 +1,7 @@
+{
+  "name": "native-arcade",
+  "version": "0.1.0",
+  "description": "Native Metal renderer for the 3D arcade games (hardware ray tracing, EDR). Local Expo module (iOS only).",
+  "main": "index.ts",
+  "private": true
+}

@@ -1,16 +1,16 @@
-import { LittleFireSim, WORLD_R } from "../../../shared/arcade/little-fire/sim";
-import { BAKE_R } from "../../../shared/arcade/little-fire/ground";
-import { LittleFireRenderer } from "../../../shared/arcade/little-fire/render";
-import { ADVANCE, GLYPH_H, GLYPH_W } from "../../../shared/arcade/pixel/font";
-import { buildLightVP } from "../../../shared/arcade/gpu/shaders/sun-shadow";
-import { grassTemplate } from "../../../shared/arcade/gpu/shaders/grass";
-import { volSteps } from "../../../shared/arcade/gpu/shaders/vol";
-import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "../../../shared/arcade/gpu/shaders/blue-noise";
-import { NO_HUD } from "../../../shared/arcade/pixel/hud";
-import { setArcadeFx } from "../../../shared/arcade/pixel/fx-settings";
-import { setupNight8 } from "../../../scripts/arcade-play/games";
-import { TERRAIN_WORKER_SOURCE } from "../../../shared/arcade/little-fire/passes/terrain-worker-source";
-import { createTerrainBackground } from "../../../shared/arcade/little-fire/passes/terrain-work";
+import { LittleFireSim, WORLD_R } from "../../../../shared/arcade/little-fire/sim";
+import { BAKE_R } from "../../../../shared/arcade/little-fire/ground";
+import { LittleFireRenderer } from "../../../../shared/arcade/little-fire/render";
+import { ADVANCE, GLYPH_H, GLYPH_W } from "../../../../shared/arcade/pixel/font";
+import { buildLightVP } from "../../../../shared/arcade/gpu/shaders/sun-shadow";
+import { grassTemplate } from "../../../../shared/arcade/gpu/shaders/grass";
+import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
+import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "../../../../shared/arcade/gpu/shaders/blue-noise";
+import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
+import { setArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
+import { setupNight8 } from "../../../../scripts/arcade-play/games";
+import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
+import { createTerrainBackground } from "../../../../shared/arcade/little-fire/passes/terrain-work";
 
 class Stream {
   size = 0;
