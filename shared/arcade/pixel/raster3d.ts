@@ -770,6 +770,13 @@ export class Framebuffer3D {
   gpuLandWetness: { amount: number; puddles: Uint8Array; side: number; extent: number } | null = null;
   /** Optional backend that draws its own resident river geometry. */
   drawResidentRiver?: (version: number, cells: readonly PortRiverCell[]) => void;
+  /** Let a backend prepare a cell's upload data when terrain is generated ahead of view. */
+  prepareTerrainBlock?: (triangles: PortTri[], lit: boolean) => void;
+  terrainBackground?: import("../little-fire/passes/terrain-work").TerrainBackground;
+  /** Optional GPU backend that consumes dynamic triangles without the WebGL record format. */
+  captureGpuTriangle?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+                        cx: number, cy: number, cz: number, r: number, g: number, b: number,
+                        emit: number, sunMul: number, lit: boolean) => void;
   /** Optional backend accepting a mesh-space to world-space affine matrix (three rows of four). */
   drawResidentMesh?: (mesh: Mesh3D, transform: readonly number[], tint: number,
                       emit: number | undefined, sunMul: number, lit: boolean,
@@ -844,8 +851,12 @@ export class Framebuffer3D {
     // they bloom, skip AO darkening, and bounce light in SSGI/SSR.
     // Keep `gpuOnly === false` untouched so the CPU parity oracle stays exact.
     if (this.gpuOnly && rec === this.gpuRecordArr) {
-      const idx = rec.length;
       const effEmit = emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
+      if (this.captureGpuTriangle) {
+        this.captureGpuTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, effEmit, sunMul, lights !== null);
+        return;
+      }
+      const idx = rec.length;
       let preCopy: LitRGB | null = null;
       if (pre) {
         let p = this.prePool[idx];
@@ -1164,6 +1175,11 @@ export class Framebuffer3D {
   }
 
   /** Evaluate height mist (with optional drifting patchiness & point-light warmth) per triangle. */
+  private get recordedTriangleMist(): Framebuffer3D["mist"] {
+    // A direct triangle consumer handles its own fog and has no per-triangle mist attribute.
+    return this.gpuOnly && this.captureGpuTriangle && this.record === this.gpuRecordArr ? null : this.mist;
+  }
+
   private evalMist(wx: number, wy: number, wz: number, avgCamZ: number, pr: number, pg: number, pb: number): void {
     const mist = this.mist;
     if (!mist) {
@@ -1299,7 +1315,7 @@ export class Framebuffer3D {
       if (minY > maxY) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
 
       if (this.gpuOnly) {
-        const mist = this.mist;
+        const mist = this.recordedTriangleMist;
         if (mist) {
           const mz = (az + bz + cz) * 0.3333;
           if (mz < mist.top) {
@@ -1372,7 +1388,7 @@ export class Framebuffer3D {
     }
 
     if (this.gpuOnly) {
-      const mist = this.mist;
+      const mist = this.recordedTriangleMist;
       if (mist) {
         const mz = (az + bz + cz) * 0.3333;
         if (mz < mist.top) {
@@ -1535,7 +1551,7 @@ export class Framebuffer3D {
     if (minY > maxY) return;
 
     if (this.gpuOnly) {
-      const mist = this.mist;
+      const mist = this.recordedTriangleMist;
       if (mist && wz < mist.top) {
         this.evalMist(wx, wy, wz, (z0 + z1 + z2) * 0.3333, pre?.pr ?? 0, pre?.pg ?? 0, pre?.pb ?? 0);
       } else this.triMist = 0;
@@ -1713,7 +1729,7 @@ export class Framebuffer3D {
         const gg = tint === 1 ? t.g : Math.min(255, Math.round(t.g * tint));
         const bb = tint === 1 ? t.b : Math.min(255, Math.round(t.b * tint));
         if (this.gpuOnly && this.lights !== null) {
-          const mist = this.mist;
+          const mist = this.recordedTriangleMist;
           if (mist) {
             const mz = (az + bz + cz) * 0.3333;
             if (mz < mist.top) {
@@ -1746,7 +1762,7 @@ export class Framebuffer3D {
     const camAx = cam.ax, camAy = cam.ay, wLim = this.w - 1, hLim = this.h - 1;
     const hasLights = this.lights !== null;
     const maxCh = hasLights && this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
-    const mist = this.mist;
+    const mist = this.recordedTriangleMist;
     const noTint = tint === 1;
     const pmCent = pm.m;
     const casting = this.casting;

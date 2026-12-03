@@ -41,7 +41,8 @@ import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
-import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
+import { createRenderHeightSampler } from "./world/render-height";
+import { aoBilinear, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import type { LandCellCache } from "./passes/terrain";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
@@ -247,52 +248,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Eased sky state (lerps toward the hero's biome each frame). */
   private sky: SkyState | null = null;
 
-  /** Ground height at the bake grid's vertices, filled lazily per world (NaN = not yet sampled). */
-  private hgrid = new Float32Array((BAKE_N + 1) * (BAKE_N + 1)).fill(NaN);
   private hgridWorld = -1;
-  private readonly ridgeHeights = new Map<number, number>();
-  private sampleGroundHeight: (x: number, y: number) => number;
+  private sampleRenderHeight: (x: number, y: number) => number;
 
-  /** `groundHeight` at a grid vertex (i, j), cached: the noise is the terrain pass's main cost. */
-  private hv(i: number, j: number): number {
-    const k = j * (BAKE_N + 1) + i;
-    let h = this.hgrid[k];
-    if (h !== h) h = this.hgrid[k] = this.sampleGroundHeight(i * BAKE_CELL - BAKE_R, j * BAKE_CELL - BAKE_R);
-    return h;
-  }
-
-  /**
-   * Render-side ground height: exact (cached) at grid vertices, bilinear
-   * between them, the sim's own function outside the baked square. Sim code
-   * keeps calling `groundHeight` directly.
-   */
   private heightAt(x: number, y: number): number {
     if (this.hgridWorld !== this.sim.worldVersion) {
-      this.hgrid.fill(NaN);
-      this.ridgeHeights.clear();
-      this.sampleGroundHeight = this.sim.createGroundSampler();
+      this.sampleRenderHeight = createRenderHeightSampler(this.sim.createGroundSampler());
       this.hgridWorld = this.sim.worldVersion;
     }
-    const gx = (x + BAKE_R) / BAKE_CELL, gy = (y + BAKE_R) / BAKE_CELL;
-    if (!(gx >= 0 && gy >= 0 && gx < BAKE_N && gy < BAKE_N)) {
-      // Terrain and its stitch edges sample a 10-unit lattice outside the
-      // bake too. Cache those exact heights across coverage updates.
-      const margin = 100; // Enough for the largest terrain window past the rim.
-      if (Number.isInteger(gx) && Number.isInteger(gy) && gx >= -margin && gy >= -margin &&
-          gx <= BAKE_N + margin && gy <= BAKE_N + margin) {
-        const key = (gx + margin) * (BAKE_N + 2 * margin + 1) + gy + margin;
-        const cached = this.ridgeHeights.get(key);
-        if (cached !== undefined) return cached;
-        const height = this.sampleGroundHeight(x, y);
-        this.ridgeHeights.set(key, height);
-        return height;
-      }
-      return this.sim.groundHeight(x, y);
-    }
-    const i = gx | 0, j = gy | 0, u = gx - i, v = gy - j;
-    if (u === 0 && v === 0) return this.hv(i, j);
-    const a = this.hv(i, j), b = this.hv(i + 1, j), c = this.hv(i, j + 1), d = this.hv(i + 1, j + 1);
-    return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
+    return this.sampleRenderHeight(x, y);
   }
   private readonly heightFn = (x: number, y: number) => this.heightAt(x, y);
 
@@ -327,7 +291,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   constructor(backend: PixelBackend<Img, Frame>, sim: LittleFireSim) {
     super(backend, sim.W, sim.H);
     this.sim = sim;
-    this.sampleGroundHeight = sim.createGroundSampler();
+    this.sampleRenderHeight = createRenderHeightSampler(sim.createGroundSampler());
     this.fb = ensureFB(null, sim.W, sim.H, 48_000);
     this.fb.enableGlow(true);
     this.fb.dither = 1;
@@ -933,7 +897,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   /** How far props and actors are drawn from the detail centre. */
   private propRadius(): number {
-    return this.cozyBlend > 0.05 ? (this.fb.gpuOnly ? 820 : 540) : (this.fb.gpuOnly ? 500 : PROP_RADIUS);
+    if (!this.fb.gpuOnly) return this.cozyBlend > 0.05 ? 540 : PROP_RADIUS;
+    // Match the terrain glide so the distant village and woods don't enter on one frame.
+    return 500 + 320 * clamp((this.cozyBlend - 0.05) / 0.70, 0, 1);
   }
 
   draw(alpha = 0): Frame {

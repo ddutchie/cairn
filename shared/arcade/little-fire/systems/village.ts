@@ -171,22 +171,7 @@ export class VillageSystem {
    * road out toward the camp. The ground bake draws it as dirt path.
    */
   isGround(x: number, y: number): boolean {
-    const v = this.village;
-    if (!v) return false;
-    // The road runs straight from the camp to the village square.
-    const fx = this.ctx.fire.x, fy = this.ctx.fire.y;
-    const along = Math.hypot(x - fx, y - fy);
-    if (onSegment(x, y, fx, fy, v.x, v.y, ROAD_HALF + Math.sin(along * 0.045) * 1.5)) return true;
-    const dx = x - v.x, dy = y - v.y;
-    if (Math.abs(dx) > CLEARING_R + 60 || Math.abs(dy) > CLEARING_R + 60) return false;
-    // A ragged edge, so the square reads as worn ground rather than a disc.
-    const a = Math.atan2(dy, dx);
-    if (Math.hypot(dx, dy) < SQUARE_R + Math.sin(a * 5 + v.bearing) * 3) return true;
-    for (const c of v.cottages) {
-      const d = doorOf(c, v);
-      if (onSegment(x, y, v.x, v.y, d.x + d.nx * 3, d.y + d.ny * 3, LANE_HALF)) return true;
-    }
-    return false;
+    return villageGroundAt(this.village, this.ctx.fire.x, this.ctx.fire.y, x, y);
   }
 
   /** The road to a spot must keep to dry ground clear of crags and boulders. */
@@ -430,6 +415,23 @@ export function doorOf(c: Cottage, v: { x: number; y: number }): { x: number; y:
 export function chimneyOf(c: Cottage): { x: number; y: number; z: number } {
   const sz = cottageSize(c);
   return sz.hx >= sz.hy ? { x: c.x + sz.hx - 4, y: c.y, z: c.z + sz.h + 15 } : { x: c.x, y: c.y + sz.hy - 4, z: c.z + sz.h + 15 };
+}
+
+export function villageGroundAt(v: Village | null, fx: number, fy: number, x: number, y: number): boolean {
+  if (!v) return false;
+  // The road runs straight from the camp to the village square.
+  const along = Math.hypot(x - fx, y - fy);
+  if (onSegment(x, y, fx, fy, v.x, v.y, ROAD_HALF + Math.sin(along * 0.045) * 1.5)) return true;
+  const dx = x - v.x, dy = y - v.y;
+  if (Math.abs(dx) > CLEARING_R + 60 || Math.abs(dy) > CLEARING_R + 60) return false;
+  // A ragged edge, so the square reads as worn ground rather than a disc.
+  const a = Math.atan2(dy, dx);
+  if (Math.hypot(dx, dy) < SQUARE_R + Math.sin(a * 5 + v.bearing) * 3) return true;
+  for (const c of v.cottages) {
+    const d = doorOf(c, v);
+    if (onSegment(x, y, v.x, v.y, d.x + d.nx * 3, d.y + d.ny * 3, LANE_HALF)) return true;
+  }
+  return false;
 }
 
 /** Within `half` of the segment a–b. */

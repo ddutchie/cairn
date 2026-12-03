@@ -10,6 +10,8 @@ import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
 import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS, renderScale, res3dScale } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
+import { createBrowserTerrainBackground } from "./browser-terrain";
+import type { TerrainBackground } from "@cairn/shared/arcade/little-fire/passes/terrain-work";
 import type { Framebuffer3D, PortTerrainChunk } from "@cairn/shared/arcade/pixel/raster3d";
 import { bakePortSoup, createPortSoupScratch, portRig } from "@cairn/shared/arcade/gpu/port";
 import { makePortRenderer, type PortRenderer } from "@cairn/shared/arcade/gpu/shaders";
@@ -126,6 +128,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private lastStaticKey = "";
   private lastStaticVersion = -1;
   private lastStaticTris = 0;
+  private terrainBackground: TerrainBackground | null | undefined;
   private terrainChunks = new Map<string, PortTerrainChunk>();
   private lastCalls = 0;
   private lastTris = 0;
@@ -509,6 +512,10 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
+    if (st?.key === "lf-land") {
+      if (this.terrainBackground === undefined) this.terrainBackground = createBrowserTerrainBackground(this) ?? null;
+      fb.terrainBackground = this.terrainBackground ?? undefined;
+    }
     ren.setLandScorches?.(fb.gpuScorches, st?.key === "lf-land" ? fb.gpuScorchCount : 0);
     ren.setLandWetness?.(fb.gpuLandWetness);
     let uploadedTris = 0;

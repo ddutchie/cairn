@@ -862,6 +862,9 @@ export class LittleFireSim implements RendererPort {
   isDirtPath(x: number, y: number): boolean { return this.terrain.isDirtPath(x, y) || this.villageSystem.isGround(x, y); }
   groundHeight(x: number, y: number): number { return this.terrain.groundHeight(x, y); }
   createGroundSampler(): (x: number, y: number) => number { return this.terrain.createGroundSampler(); }
+  terrainShape(): import("./passes/terrain-work").TerrainShape {
+    return { seed: this.seed, terrain: { ...this.terrain }, village: this.village, fireX: this.fire.x, fireY: this.fire.y };
+  }
 
   /** True if (x, y) is in the water channel and NOT on a bridge. Never underground. */
   isWater(x: number, y: number): boolean {

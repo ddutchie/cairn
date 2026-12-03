@@ -3,6 +3,7 @@
  * trees and dropped firewood.
  */
 import { getFlora, speciesFor } from "../../pixel/flora";
+import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
 import type { Mesh3D, PortStaticGeometry } from "../../pixel/raster3d";
 import { hash2, vnoise } from "../../pixel/terrain";
@@ -38,6 +39,8 @@ const sceneryWindows = new WeakMap<readonly SceneryPoint[], SceneryWindow>();
 
 /** Reuse an ordered candidate list until the focus leaves its coarse cell. */
 function nearbyScenery(list: readonly SceneryPoint[], cx: number, cy: number, radius: number): readonly number[] {
+  // Callers still test the exact radius. Cache the candidate superset at coarse steps.
+  radius = Math.ceil(radius / SCENERY_CELL) * SCENERY_CELL;
   const x = Math.floor(cx / SCENERY_CELL) * SCENERY_CELL;
   const y = Math.floor(cy / SCENERY_CELL) * SCENERY_CELL;
   const cached = sceneryWindows.get(list);
@@ -200,8 +203,8 @@ interface GrassWindow {
   land: PortStaticGeometry | null;
   anchorX: number;
   anchorY: number;
+  cozyReach: number;
   settings: string;
-  deferred: boolean;
 }
 const grassPlacements = new WeakMap<LittleFireSim, GrassWindow>();
 
@@ -242,7 +245,20 @@ export function drawGrass(f: PropsFrame): void {
     const grassCell = GRASS_CELL;
     const aspect = f.cam.hw / f.cam.hh;
     const extra = Math.round(Math.min(100, Math.max(0, (aspect - 1) * 65)) / 10) * 10;
-    const fadeEnd = (f.cozyBlend > 0.05 ? 400 : 300) + extra;
+    const targetReach = Math.floor(clamp((f.cozyBlend - 0.08) / 0.72, 0, 1) * 10) * GRASS_CELL;
+    let placements = grassPlacements.get(s);
+    if (placements?.world !== s.worldVersion) {
+      placements = {
+        world: s.worldVersion, grid: new Array(GRASS_GRID_WIDTH ** 2), land: null,
+        anchorX: cx, anchorY: cy, cozyReach: targetReach, settings: "",
+      };
+      grassPlacements.set(s, placements);
+    }
+    const landChanged = placements.land !== fb.gpuStatic;
+    placements.land = fb.gpuStatic;
+    // Fill the newly visible fringe in narrow bands on frames without a land rebuild.
+    if (!landChanged) placements.cozyReach += clamp(targetReach - placements.cozyReach, -GRASS_CELL, GRASS_CELL);
+    const fadeEnd = 300 + extra + placements.cozyReach;
     const grassR = fadeEnd + GRASS_WINDOW_STEP;
     const anchorX = Math.round(cx / GRASS_WINDOW_STEP) * GRASS_WINDOW_STEP;
     const anchorY = Math.round(cy / GRASS_WINDOW_STEP) * GRASS_WINDOW_STEP;
@@ -252,33 +268,25 @@ export function drawGrass(f: PropsFrame): void {
     const gMeltStep = s.snowCover > 0.05 ? `${Math.round(s.fireMeltRadius / 10)}:${s.torches.length}` : "0";
     const settings = `${grassR}:${gSnowStep}:${gMeltStep}`;
     const gKey = `${s.worldVersion}:${anchorX}:${anchorY}:${settings}`;
-    let placements = grassPlacements.get(s);
-    if (placements?.world !== s.worldVersion) {
-      placements = {
-        world: s.worldVersion, grid: new Array(GRASS_GRID_WIDTH ** 2), land: null,
-        anchorX, anchorY, settings: "", deferred: false,
-      };
-      grassPlacements.set(s, placements);
-    }
-    const landChanged = placements.land !== fb.gpuStatic;
-    placements.land = fb.gpuStatic;
     // A tuft can extend another 8 units from its seed. If the old window
     // still covers the visible fade, let land and grass refresh on separate frames.
-    const mayDefer = landChanged && !placements.deferred && settings === placements.settings &&
+    const mayDefer = landChanged && settings === placements.settings &&
       Math.hypot(cx - placements.anchorX, cy - placements.anchorY) + fadeEnd + 8 < grassR;
-    if (gKey !== f.gpuGrassKey && mayDefer) placements.deferred = true;
-    else if (gKey !== f.gpuGrassKey) {
+    if (gKey !== f.gpuGrassKey && !mayDefer) {
       f.gpuGrassKey = gKey;
       placements.anchorX = anchorX;
       placements.anchorY = anchorY;
       placements.settings = settings;
-      placements.deferred = false;
       const gx0 = Math.max(-BAKE_R, anchorX - grassR);
       const gx1 = Math.min(BAKE_R, anchorX + grassR);
       const gy0 = Math.max(-BAKE_R, anchorY - grassR);
       const gy1 = Math.min(BAKE_R, anchorY + grassR);
       const ss = (s.seed >>> 0) % 7919;
       const r2Max = grassR * grassR;
+      // A placement moves at most 0.45 cells on each axis. Skip grid points
+      // that cannot reach the circular window, even with the full jitter.
+      const maxSeedRadius = grassR + grassCell * 0.45 * Math.SQRT2;
+      const maxSeedRadius2 = maxSeedRadius * maxSeedRadius;
       const { grid } = placements;
       // Balanced uses the stable first group (tall grass and a seeded subset).
       const out = f.gpuGrassBuf;
@@ -293,7 +301,9 @@ export function drawGrass(f: PropsFrame): void {
       };
       for (let gx = gx0; gx <= gx1 && count + rest < maxCap; gx += grassCell) {
         const column = (gx + BAKE_R) / grassCell * GRASS_GRID_WIDTH;
+        const seedDx2 = (gx - anchorX) ** 2;
         for (let gy = gy0; gy <= gy1 && count + rest < maxCap; gy += grassCell) {
+          if (seedDx2 + (gy - anchorY) ** 2 > maxSeedRadius2) continue;
           const index = column + (gy + BAKE_R) / grassCell;
           let placement = grid[index];
           if (placement === undefined) placement = grid[index] = placeGrass(f, bakedGrass, gx, gy, ss);
@@ -331,7 +341,8 @@ export function drawGrass(f: PropsFrame): void {
 /** Set dressing (slice 24): graves, bones, webs, fences, carts, wells, signposts, cairns, statues and grass, by zone. Grass and webs sway. */
 export function drawDecor(f: PropsFrame): void {
   const fb = f.fb;
-  const decorR = f.cozyBlend > 0.05 ? (fb.gpuOnly ? 500 : 320) : (fb.gpuOnly ? 360 : DECOR_RADIUS);
+  const decorR = fb.gpuOnly ? 360 + 140 * clamp((f.cozyBlend - 0.05) / 0.70, 0, 1)
+    : f.cozyBlend > 0.05 ? 320 : DECOR_RADIUS;
   drawDecorList(f, f.sim.decor, decorR);
 }
 
