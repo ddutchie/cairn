@@ -79,7 +79,7 @@ function createGame(
   canvas: HTMLCanvasElement,
   boot: ArcadeBootPayload,
 ): { sim: RegistrySim; renderer: RegistryRenderer<void> } {
-  const backend = createCanvasBackend(canvas, { gpu3D: true });
+  const backend = createCanvasBackend(canvas, { gpu3D: true, hdr: true });
   const spec = {
     width: boot.width,
     height: boot.height,

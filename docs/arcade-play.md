@@ -22,6 +22,7 @@ The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` +
 | `debug3d` | `off` | Isolate a WebGL2 G-Buffer or render pass: `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow`, `wakes` (where movers, fires and the hero's trail part the mist) |
 | `crisp` | `4` | Supersampled 3D edges: `0` off, `2` or `4`. The harness and the desktop app default to 4× so captures are clean; phones default to off. |
 | `hud` | off | `hud=1` shows the performance overlay with its panel open (FPS, draw time, JS heap; for GPU-rendered 3D frames also draw calls, verts, `GPU:X.XMS` or `GL:X.XMS`, and the render pass) |
+| `hdr` | off | `hdr=1` requests the mobile HDR presentation path when the browser reports an HDR display and the WebGL-to-2D transfer preserves above-white pixels. |
 | `cpu` | off | `cpu=1` forces the software CPU rasterizer instead of WebGL2 |
 
 Examples:

@@ -73,7 +73,7 @@ const writeSave = (save: unknown): boolean => {
   }
 };
 const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data(), save: readSave() });
-const ren = new game.Ren(createCanvasBackend(canvas, { gpu3D: q.get("cpu") !== "1" }), sim);
+const ren = new game.Ren(createCanvasBackend(canvas, { gpu3D: q.get("cpu") !== "1", hdr: q.get("hdr") === "1" }), sim);
 // Engine profiler (toolbar toggle, persists `prof=1` in the URL): per-frame
 // tri/light census + span table in the status line. Renderers read `fb.prof`,
 // so only games with spans show a breakdown — every game gets tri/lit counts.

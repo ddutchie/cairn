@@ -66,6 +66,7 @@ uniform float uQuality;
 uniform float uFoam;
 uniform float uFoamTime;
 uniform float uHdrHighlights;
+uniform float uOutputPeak;
 uniform float uDetailScale;
 uniform vec3 uEye;
 uniform vec3 uRight;
@@ -468,13 +469,14 @@ void main() {
     const float knee = 0.9;
     if (peak > knee) {
       float excess = peak - knee;
-      rgb *= (knee + (1.0 - knee) * excess / (excess + 1.0 - knee)) / peak;
+      float shoulder = uOutputPeak - knee;
+      rgb *= (knee + shoulder * excess / (excess + shoulder)) / peak;
     }
   }
   float alpha = max(sc.a, clamp(dot(bl, vec3(0.3, 0.59, 0.11)) * 2.0, 0.0, 1.0));
 
   // With depth of field on, the lit frame goes to a texture to be blurred, and the dof pass finishes it.
   if (uSkipFinish < 0.5) rgb = postFinish(rgb, alpha, uv);
-  oCol = vec4(clamp(rgb, 0.0, 1.0), alpha);
+  oCol = vec4(clamp(rgb, 0.0, uOutputPeak), alpha);
 }
 `;

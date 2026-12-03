@@ -89,6 +89,7 @@ uniform vec2 uClip;
 uniform vec2 uPrevClip;
 uniform vec2 uDepthJitterDelta;
 uniform float uHasHist;
+uniform float uOutputPeak;
 out vec4 oCol;
 ${MOTION_DECODE_GLSL}
 
@@ -163,7 +164,7 @@ void main() {
   float a = max(mix(0.1, 0.35, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0);
   a = mix(a, 0.85, smoothstep(0.02, 0.45, reactive));
   vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
-  oCol = vec4(clamp(col, 0.0, 1.0), cur.a);
+  oCol = vec4(clamp(col, 0.0, uOutputPeak), cur.a);
 }
 `;
 
@@ -195,6 +196,7 @@ uniform vec2 uJitter;
 /** How fast a sample's weight falls with its distance, in output pixels. */
 uniform float uSampleK;
 uniform float uHasHist;
+uniform float uOutputPeak;
 out vec4 oCol;
 ${MOTION_DECODE_GLSL}
 ${TAA_COMMON_GLSL}
@@ -268,7 +270,7 @@ void main() {
   float a = max(mix(0.12, 0.4, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0) * wMax;
   a = mix(a, 0.85, smoothstep(0.02, 0.45, reactive));
   vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
-  oCol = vec4(clamp(col, 0.0, 1.0), cur.a);
+  oCol = vec4(clamp(col, 0.0, uOutputPeak), cur.a);
 }
 `;
 
@@ -286,6 +288,7 @@ uniform float uPostGrain;
 uniform float uPostSeed;
 /** 0 = off, 1 = strongest. */
 uniform float uSharpen;
+uniform float uOutputPeak;
 out vec4 oCol;
 ${POST_FINISH_GLSL}
 void main() {
@@ -303,8 +306,8 @@ void main() {
     vec3 hi = max(rgb, max(max(n, s), max(e, w)));
     vec3 amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3(1e-4)), 0.0, 1.0));
     vec3 k = amp * (-1.0 / mix(8.0, 5.0, uSharpen));
-    rgb = clamp((rgb + (n + s + e + w) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
+    rgb = clamp((rgb + (n + s + e + w) * k) / (1.0 + 4.0 * k), 0.0, uOutputPeak);
   }
-  oCol = vec4(postFinish(rgb, c.a, gl_FragCoord.xy / sz), c.a);
+  oCol = vec4(clamp(postFinish(rgb, c.a, gl_FragCoord.xy / sz), 0.0, uOutputPeak), c.a);
 }
 `;

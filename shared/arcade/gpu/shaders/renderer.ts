@@ -141,7 +141,7 @@ function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: F
 export function makePortRenderer(
   gl: SpikeGL,
   clearCol: [number, number, number],
-  opts?: { enhanced?: boolean },
+  opts?: { enhanced?: boolean; hdrOutput?: boolean },
 ): PortRenderer {
   const wantEnhanced = Boolean(opts?.enhanced);
   const compileInto = (p: GLProgram, type: GLenum, src: string, label: string) => {
@@ -908,17 +908,17 @@ export function makePortRenderer(
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, wideBTex, 0);
 
     litFbo = gl.createFramebuffer();
-    litTex = mkTex(w, h, gl.LINEAR);
+    litTex = (opts?.hdrOutput ? mkHdrTex : mkTex)(w, h, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, litFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, litTex, 0);
 
     dofAFbo = gl.createFramebuffer();
-    dofATex = mkTex(dofW, dofH, gl.LINEAR);
+    dofATex = (opts?.hdrOutput ? mkHdrTex : mkTex)(dofW, dofH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, dofAFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofATex, 0);
 
     dofBFbo = gl.createFramebuffer();
-    dofBTex = mkTex(dofW, dofH, gl.LINEAR);
+    dofBTex = (opts?.hdrOutput ? mkHdrTex : mkTex)(dofW, dofH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, dofBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofBTex, 0);
 
@@ -1746,6 +1746,8 @@ export function makePortRenderer(
       const bloomWide = bloomAmt > 0.005 ? Math.max(0, post?.bloomWide ?? 0) : 0;
       const debugView = post?.debug ?? 0;
       const quality = post?.quality ?? 2;
+      // 1.35 in extended sRGB is about twice SDR reference white in light.
+      const outputPeak = post?.hdrOutput && canHalfFloat() && debugView === 0 ? 1.35 : 1;
       // Golden-ratio R1 temporal jitter sequence for ~6x effective sample accumulation.
       const jitter = (frameIdx * 0.7548776662) % 1;
       frameIdx++;
@@ -2185,6 +2187,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uFoam"), post?.foam ?? 0);
       gl.uniform1f(u(compProg, "uFoamTime"), timeSec);
       gl.uniform1f(u(compProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
+      gl.uniform1f(u(compProg, "uOutputPeak"), outputPeak);
       gl.uniform1f(u(compProg, "uDetailScale"), detailK);
       gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
       gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
@@ -2253,6 +2256,7 @@ export function makePortRenderer(
           gl.uniform1f(u(tp, "uSampleK"), taauSampleK);
         }
         gl.uniform1f(u(tp, "uHasHist"), hasTaaHist && hasPrevDepth ? 1 : 0);
+        gl.uniform1f(u(tp, "uOutputPeak"), outputPeak);
         drawTriArrays(0, 3);
         taaHistIdx = wr;
         hasTaaHist = true;
@@ -2269,6 +2273,7 @@ export function makePortRenderer(
           gl.uniform1f(u(taaFinishProg, "uPostGrainCell"), post?.grainCell ?? 1);
           gl.uniform1f(u(taaFinishProg, "uPostSeed"), post?.seed ?? 0);
           gl.uniform1f(u(taaFinishProg, "uSharpen"), upscaling ? taauSharpen : 0);
+          gl.uniform1f(u(taaFinishProg, "uOutputPeak"), outputPeak);
           drawTriArrays(0, 3);
         }
       } else {
@@ -2332,6 +2337,7 @@ export function makePortRenderer(
         gl.uniform1f(u(dofFinalProg, "uFar"), camU.far);
         gl.uniform1f(u(dofFinalProg, "uDofDist"), dofDist);
         gl.uniform1f(u(dofFinalProg, "uDofAmt"), dofAmt);
+        gl.uniform1f(u(dofFinalProg, "uOutputPeak"), outputPeak);
         gl.uniform1f(u(dofFinalProg, "uPostVig"), post?.vignette ?? 0);
         gl.uniform1f(u(dofFinalProg, "uPostGrain"), post?.grain ?? 0);
         gl.uniform1f(u(dofFinalProg, "uPostGrainCell"), post?.grainCell ?? 1);

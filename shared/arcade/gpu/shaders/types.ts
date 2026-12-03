@@ -32,6 +32,8 @@ export interface RigUniforms {
 
 /** Post-processing uniforms for the unified WebGL2 composite pass. */
 export interface PortPostUniforms {
+  /** True only when the presentation canvases preserve values above SDR white. */
+  hdrOutput?: boolean;
   bloom: number;
   vignette: number;
   grain: number;

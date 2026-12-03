@@ -1,3 +1,4 @@
+import { createHdrCanvasContext, resizeHdrBuffer } from "./canvas-hdr";
 /**
  * HTML5 Canvas2D PixelBackend for desktop Cairn Arcade.
  * Adapts @cairn/shared/arcade PixelBackend<HTMLCanvasElement, void> to an
@@ -128,12 +129,17 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private lastCalls = 0;
   private lastTris = 0;
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true) {
+  private readonly hdrDisplay: MediaQueryList | null;
+  private hdrBuffer = false;
+
+  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true, hdr = false) {
     this.canvas = canvas;
     this.gpu3DEnabled = gpu3D;
     this.W = width;
     this.H = height;
-    const ctx = canvas.getContext("2d");
+    const hdrContext = hdr && gpu3D ? createHdrCanvasContext(canvas) : null;
+    const ctx = hdrContext ?? canvas.getContext("2d");
+    this.hdrDisplay = hdrContext ? matchMedia("(dynamic-range: high)") : null;
     if (!ctx) throw new Error("2D canvas unavailable");
     this.ctx = ctx;
     this.applySize(1);
@@ -330,8 +336,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       canvas.height = h;
     }
     try {
+      if (this.hdrDisplay && (resized || !this.glRen)) this.hdrBuffer = resizeHdrBuffer(gl, w, h);
       if (!this.glRen) {
-        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true });
+        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true, hdrOutput: !!this.hdrDisplay });
         this.lastStaticKey = "";
         this.lastStaticVersion = -1;
         this.lastStaticTris = 0;
@@ -568,6 +575,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       dofDist: fb.focus?.dist ?? 0,
       dofAmt: fb.customBackdrop ? 0 : fb.focus?.amount ?? 0,
       taa: arcadeFx().taa,
+      hdrOutput: this.hdrBuffer && this.hdrDisplay?.matches,
       foam: fb.customBackdrop ? 0 : fb.waterFoam,
     }, acoustics?.probe, acoustics ? (probe, samples) => {
       const [x, y, z] = probe.source;
@@ -581,7 +589,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Crisp frames bigger than the canvas are averaged down on the GPU: the
     // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
     const down = Math.round(resK / this.outK);
-    if (down > 1 && ren.shrink?.(down)) {
+    if (down > 1 && !this.hdrBuffer && ren.shrink?.(down)) {
       const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
       this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
     } else {
@@ -809,7 +817,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 /** Create a Canvas2D PixelBackend bound to an existing screen `<canvas>`. */
 export function createCanvasBackend(
   canvas: HTMLCanvasElement,
-  opts?: { gpu3D?: boolean },
+  opts?: { gpu3D?: boolean; hdr?: boolean },
 ): PixelBackend<HTMLCanvasElement, void> {
   const gpu3D = opts?.gpu3D ?? true;
   // A new game starts with an empty census, so a 2D one never shows the last 3D game's.
@@ -817,7 +825,7 @@ export function createCanvasBackend(
   lastGpuMs = lastGlMs = null;
   lastUploadKb = 0;
   return {
-    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D),
+    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr),
     makeImage: rgbaToCanvas,
     makeAtlas: makeStackAtlas,
   };
