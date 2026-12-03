@@ -130,24 +130,57 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.gpu3DEnabled = gpu3D;
     this.W = width;
     this.H = height;
-    this.canvas.width = width;
-    this.canvas.height = height;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("2D canvas unavailable");
-    ctx.imageSmoothingEnabled = false;
     this.ctx = ctx;
+    this.applySize(1);
+  }
+
+  /**
+   * Canvas pixels per game pixel: 1, or the Crisp level with Full-res 3D on
+   * in a 3D game. The 2D drawing is scaled up by the same factor, with no
+   * smoothing, so it stays chunky; only the 3D gains the detail.
+   */
+  private outK = 1;
+
+  private wantOutK(): number {
+    const fx = arcadeFx();
+    return fx.fullRes && fx.crisp && this.glCanvas ? fx.crisp : 1;
+  }
+
+  /** Size the canvas for `k` and reset the drawing state a resize clears. */
+  private applySize(k: number): void {
+    this.outK = k;
+    this.canvas.width = this.W * k;
+    this.canvas.height = this.H * k;
+    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.setTransform(k, 0, 0, k, 0, 0);
+    // A Full-res canvas has finer pixels than the screen's whole multiple of them: let the page smooth it.
+    this.canvas.style.imageRendering = k > 1 ? "auto" : "pixelated";
+  }
+
+  /** Follow a Full-res or Crisp change. Resizing clears the canvas, so mid-frame it costs that one frame. */
+  private syncOutK(): void {
+    const k = this.wantOutK();
+    if (k !== this.outK || this.canvas.width !== this.W * k || this.canvas.height !== this.H * k) this.applySize(k);
+  }
+
+  /** `setTransform` in game pixels, on top of the output scale. */
+  private xf(a: number, b: number, c: number, d: number, e: number, f: number): void {
+    const k = this.outK;
+    this.ctx.setTransform(a * k, b * k, c * k, d * k, e * k, f * k);
   }
 
   resize(width: number, height: number): void {
-    if (this.W === width && this.H === height && this.canvas.width === width && this.canvas.height === height) return;
+    const k = this.wantOutK();
+    if (this.W === width && this.H === height && this.outK === k && this.canvas.width === width * k && this.canvas.height === height * k) return;
     this.W = width;
     this.H = height;
-    this.canvas.width = width;
-    this.canvas.height = height;
-    this.ctx.imageSmoothingEnabled = false;
+    this.applySize(k);
   }
 
   clear(color: string): void {
+    this.syncOutK();
     this.ctx.globalAlpha = 1;
     this.ctx.fillStyle = color;
     this.ctx.fillRect(0, 0, this.W, this.H);
@@ -394,6 +427,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       return false;
     }
     lastGpuPath = "gpu";
+    this.syncOutK();
     const cam = fb.recordCam;
     const records = fb.record;
     if (!records) {
@@ -531,9 +565,17 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     } : undefined);
 
     this.ctx.globalAlpha = alpha;
-    if (crispK) this.ctx.imageSmoothingEnabled = true;
-    this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
-    if (crispK) this.ctx.imageSmoothingEnabled = false;
+    // Crisp frames bigger than the canvas are averaged down on the GPU: the
+    // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
+    const down = Math.round(resK / this.outK);
+    if (down > 1 && ren.shrink?.(down)) {
+      const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
+      this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
+    } else {
+      if (down > 1) this.ctx.imageSmoothingEnabled = true;
+      this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
+      this.ctx.imageSmoothingEnabled = false;
+    }
     this.ctx.globalAlpha = 1;
     if (debugAcoustics && acoustics && cam) {
       const project = ([x, y, z]: AcousticPoint): [number, number] | undefined => {
@@ -664,9 +706,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     if (w <= 0 || h <= 0) return;
     const c = Math.cos(ang), s = Math.sin(ang);
     this.ctx.globalAlpha = alpha;
-    this.ctx.setTransform(c, s, -s, c, Math.round(tx), Math.round(ty));
+    this.xf(c, s, -s, c, Math.round(tx), Math.round(ty));
     this.ctx.drawImage(img, sx, sy, w, h, -Math.round(w / 2), -Math.round(h / 2), w, h);
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.xf(1, 0, 0, 1, 0, 0);
     this.ctx.globalAlpha = 1;
   }
 
@@ -683,7 +725,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     for (let z = 0; opts.outline !== false && z < m.h; z++) {
       const sy = z * m.d;
       for (let j = 0; j < steps; j++) {
-        this.ctx.setTransform(c, s, -s, c, tx, ty - z * lift - j);
+        this.xf(c, s, -s, c, tx, ty - z * lift - j);
         this.ctx.drawImage(atlas.image, 0, sy, m.w, m.d, hw, hd, m.w, m.d);
       }
     }
@@ -691,11 +733,11 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     for (let z = 0; z < m.h; z++) {
       const sy = (baseRow + z) * m.d;
       for (let j = 0; j < steps; j++) {
-        this.ctx.setTransform(c, s, -s, c, tx, ty - z * lift - j);
+        this.xf(c, s, -s, c, tx, ty - z * lift - j);
         this.ctx.drawImage(atlas.image, 0, sy, m.w, m.d, hw, hd, m.w, m.d);
       }
     }
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.xf(1, 0, 0, 1, 0, 0);
   }
 
   drawShadow(atlas: AtlasHandle<HTMLCanvasElement>, tx: number, ty: number, ang: number, alpha: number, k: number): void {
@@ -703,9 +745,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const c = Math.cos(ang) * k;
     const s = Math.sin(ang) * k;
     this.ctx.globalAlpha = alpha;
-    this.ctx.setTransform(c, s, -s, c, tx, ty);
+    this.xf(c, s, -s, c, tx, ty);
     this.ctx.drawImage(atlas.shadow, -(m.w >> 1), -(m.d >> 1));
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.xf(1, 0, 0, 1, 0, 0);
     this.ctx.globalAlpha = 1;
   }
 

@@ -39,6 +39,7 @@ import type {
 import { ACOUSTIC_GRID, type AcousticProbe } from "../../pixel/acoustics";
 import { ACOUSTICS_FS } from "./acoustics";
 import { FULLSCREEN_VS } from "./fullscreen";
+import { SHRINK_FS } from "./shrink";
 import { ENH_PORT_FS, ENH_PORT_VS } from "./enh-port";
 import { PORT_FS, PORT_VS } from "./parity";
 import { ENH_SKY_FS, SKY_FS } from "./sky";
@@ -171,6 +172,10 @@ export function makePortRenderer(
   let dofFinalProg: GLProgram | null = null;
   let taaProg: GLProgram | null = null;
   let taaFinishProg: GLProgram | null = null;
+  /** `shrink`: built on first use, with the copy of the frame it reads. */
+  let shrinkProg: GLProgram | null = null;
+  let shrinkTex: GLTexture | null = null;
+  let shrinkW = 0, shrinkH = 0;
   let aoGiProg: GLProgram | null = null;
   let aoGiBlurProg: GLProgram | null = null;
   let volProg: GLProgram | null = null;
@@ -1265,6 +1270,36 @@ export function makePortRenderer(
         else gl.clearColor(clearCol[0] / 255, clearCol[1] / 255, clearCol[2] / 255, alpha);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       }
+    },
+    shrink(k: number): boolean {
+      k = Math.round(k);
+      if (k < 2 || k > 4 || !gl.copyTexSubImage2D) return false;
+      if (!shrinkProg) {
+        const p = gl.createProgram()!;
+        compileInto(p, gl.VERTEX_SHADER, FULLSCREEN_VS, "shrink vs");
+        compileInto(p, gl.FRAGMENT_SHADER, SHRINK_FS, "shrink fs");
+        link(p, "shrink");
+        shrinkProg = p;
+      }
+      const w = size.w, h = size.h;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE0);
+      if (!shrinkTex || shrinkW !== w || shrinkH !== h) {
+        if (shrinkTex) gl.deleteTexture(shrinkTex);
+        shrinkTex = mkTex(w, h, gl.NEAREST);
+        shrinkW = w;
+        shrinkH = h;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, shrinkTex);
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+      // Present leaves depth test and blending off; the output lands bottom-left.
+      gl.viewport(0, 0, Math.floor(w / k), Math.floor(h / k));
+      gl.useProgram(shrinkProg);
+      gl.uniform1i(u(shrinkProg, "uSrc"), 0);
+      gl.uniform1i(u(shrinkProg, "uK"), k);
+      drawTriArrays(0, 3);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return true;
     },
     setSize(w: number, h: number): void {
       size.w = w; size.h = h;

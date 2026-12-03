@@ -134,6 +134,12 @@ export interface PortRenderer {
   /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */
   present?(post: PortPostUniforms | null, acoustics?: AcousticProbe, onAcoustics?: (probe: AcousticProbe, samples: Uint8Array) => void): void;
   /** Isolated pipeline pass for the tri programs (shadow-on-world reads it). */
+  /**
+   * Average the finished frame down by `k` (2 to 4) into the bottom-left
+   * (w/k)×(h/k) of the drawing buffer. False when it can't, so the caller
+   * scales the frame itself.
+   */
+  shrink?(k: number): boolean;
   /** The frame's supersample factor (Crisp); AO, GI and fog stay at the base size. */
   setDetailScale?(k: number): void;
   setDebugView(v: number): void;

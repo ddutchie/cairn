@@ -117,6 +117,7 @@ export interface SpikeGL {
   drawArrays(m: GLenum, f: number, n: number): void;
   drawArraysInstanced?(m: GLenum, f: number, n: number, instanceCount: number): void;
   readPixels(x: number, y: number, w: number, h: number, f: GLenum, t: GLenum, d: Uint8Array): void;
+  copyTexSubImage2D?(target: GLenum, level: number, xoff: number, yoff: number, x: number, y: number, w: number, h: number): void;
   deleteBuffer(b: GLBuffer | null): void;
   createTexture(): GLTexture | null;
   bindTexture(target: GLenum, tex: GLTexture | null): void;

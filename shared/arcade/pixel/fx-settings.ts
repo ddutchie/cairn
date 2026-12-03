@@ -18,6 +18,11 @@ export interface ArcadeFx {
   weather: boolean;
   /** WebGL2 3D supersample factor (0 = native pixels, 2/4 = sharper low-poly). */
   crisp: CrispLevel;
+  /**
+   * With Crisp on, show the 3D at the Crisp resolution instead of averaging it
+   * down to game pixels. The 2D art and HUD stay chunky on top.
+   */
+  fullRes: boolean;
   /** GPU post-processing quality preset (low = direct+shadows+bloom, balanced = +GTAO+SSR, high = +SSGI+volumetric+dense grass). */
   quality: QualityTier;
   /** Performance overlay: an FPS tab on the left edge that opens a panel. */
@@ -76,7 +81,7 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, taa: true, sfxVolume: 1, ambienceVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, fullRes: false, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, taa: true, sfxVolume: 1, ambienceVolume: 1 };
 /**
  * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
  * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
@@ -134,6 +139,7 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     weather: typeof o.weather === "boolean" ? o.weather : defaults.weather,
     // A saved Off (0, or the old `false`) stays off even where the default is on.
     crisp: o.crisp === 0 || o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : o.crisp === false ? 0 : defaults.crisp,
+    fullRes: o.fullRes === true,
     quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : defaults.quality,
     // `showFps` and `profHud` were the two switches this replaced.
     perfOverlay: typeof o.perfOverlay === "boolean" ? o.perfOverlay : o.showFps === true || o.profHud === true,

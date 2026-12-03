@@ -185,6 +185,7 @@ function buildFxControls(): Node[] {
       panel.chip("Bloom", fx.bloom, () => setArcadeFx({ bloom: !arcadeFx().bloom })),
       panel.chip("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),
       panel.chip("Weather", fx.weather, () => setArcadeFx({ weather: !arcadeFx().weather })),
+      panel.chip("Full-res", fx.fullRes, () => setArcadeFx({ fullRes: !arcadeFx().fullRes })),
       panel.chip("TAA", fx.taa, () => setArcadeFx({ taa: !arcadeFx().taa })),
       panel.chip("Perf overlay", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
     ),

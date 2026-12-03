@@ -92,6 +92,9 @@ export function PixelGameRoute({ children, pausable = true }: { children: ReactN
               <Stack.Toolbar.MenuAction isOn={fx.acoustics} onPress={() => updateFx({ acoustics: !fx.acoustics })}>
                 Acoustic reflections
               </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction isOn={fx.fullRes} onPress={() => updateFx({ fullRes: !fx.fullRes })}>
+                Full-res 3D
+              </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.taa} onPress={() => updateFx({ taa: !fx.taa })}>
                 Temporal AA
               </Stack.Toolbar.MenuAction>
