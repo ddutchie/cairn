@@ -688,7 +688,8 @@ ray tracing it mirrors the night sky, and foam traces both banks.
 WebGL lights its ambient with screen-space GTAO and SSGI. GTAO's bent normal
 looks up the sky; SSGI's bounce comes from what is on screen. Here every lit
 surface traces two cosine-weighted hemisphere rays a frame, up to 24 units,
-against the same scene as the reflections. TAA accumulates them.
+against the same scene as the reflections, and a denoiser (below) turns that
+into a smooth result.
 
 - Directions come from WebGL's 64×64 blue-noise tile (`blue-noise.ts`, sent
   through the JS bundle into an RG8 texture), stepped each frame by the R2
@@ -707,7 +708,29 @@ against the same scene as the reflections. TAA accumulates them.
   bends are tagged in the material table, and AO and GI rays ignore them within
   3 units, so a canopy doesn't occlude itself.
 - `--no-rt-gi` is the control: hemisphere ambient plus the screen-space AO pass.
-  On the Duo at night, GPU p95 was 4.9–5.1 ms with GI and 4.8–5.0 ms without.
+
+Two rays a pixel are far too few for TAA alone. TAA keeps at least 10% of each
+new frame and clips its history to the neighbourhood, so it averages about 20
+samples and leaves visible grain. The rays therefore run in their own passes,
+on a half-resolution grid, and are denoised before shading uses them:
+
+1. Trace: rebuild the position and face normal from the depth buffer and trace
+   the rays (`nativeGITrace`).
+2. Temporal: reproject along the motion vectors (or the camera, for static
+   surfaces), reject on a depth mismatch, and average over up to 32 frames.
+   The frame count goes in a second target (`nativeGITemporal`).
+3. Spatial: two à-trous passes (5×5 taps, 1 then 2 texels apart; twice as wide
+   for pixels younger than 4 frames). A tap counts by how close it lies to the
+   centre pixel's plane, so the blur stops at edges (`nativeGIFilter`).
+
+The world shader samples the next frame's result where the surface was last
+frame, and falls back to plain ambient where the depth there doesn't match. The
+denoiser needs TAA. Unlit surfaces (the ring, particles, ground decals) take no
+ambient, so they read black in the `gi` view.
+
+On the Duo at night, TAA 1×, GPU p95 was 4.55 ms without GI, 5.27 ms with GI at
+half resolution, and 6.4 ms at full resolution (`--gi-full`). The two looked
+the same.
 
 ### Pass views
 
@@ -718,8 +741,8 @@ billboards are off in a view; TAA keeps accumulating. The views:
 |---|---|
 | `final` | the normal frame |
 | `ao` | traced ambient visibility |
-| `gi` | the traced bounce (× 4) |
-| `sky` | the traced sky light |
+| `gi` | denoised indirect light: bounce plus sky (× 2) |
+| `gi-raw` | the same before denoising, one frame of rays |
 | `reflect` | reflection colour × its weight |
 | `foam` | the foam mask (water tinted blue) |
 | `albedo` | surface colour after marks and wetness |

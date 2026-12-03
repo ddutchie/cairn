@@ -74,10 +74,21 @@ final class NativeGameView: UIView {
     // Hardware ray tracing for reflections and foam; `--no-rt` is the control (sky-tinted fallback).
     private let rayScene: NativeRayScene?
     private let rtGI = !ProcessInfo.processInfo.arguments.contains("--no-rt-gi")
+    // Denoised GI: raw trace, accumulated history and frame count (ping-pong), blur scratch, result.
+    private var giRaw: MTLTexture?
+    private var giHistory: [MTLTexture] = []
+    private var giCount: [MTLTexture] = []
+    private var giTemp: MTLTexture?
+    private var giFinal: MTLTexture?
+    private var giFrame = 0
+    private var giValid = false
+    private var giTracePipeline: MTLRenderPipelineState?
+    private var giTemporalPipeline: MTLRenderPipelineState?
+    private var giFilterPipeline: MTLRenderPipelineState?
     // Pass views: `--view NAME` shows one pass's output in place of the frame (post passes
     // off, TAA still accumulating). `--view-cycle` steps through them every 3 s;
     // `--capture-views` writes Documents/view-NAME.png for each, one second apart.
-    static let passViews = ["final", "ao", "gi", "sky", "reflect", "foam", "albedo", "normal", "light"]
+    static let passViews = ["final", "ao", "gi", "gi-raw", "reflect", "foam", "albedo", "normal", "light"]
     private static let fixedView: Int = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "--view"), i + 1 < args.count else { return 0 }
@@ -154,6 +165,8 @@ final class NativeGameView: UIView {
         return Int(args[i + 1])
     }
     private static let taaOn = !ProcessInfo.processInfo.arguments.contains("--no-taa")
+    /// Traced GI on the full render grid instead of half (about 1.4 ms more on the Duo).
+    private static let giFull = ProcessInfo.processInfo.arguments.contains("--gi-full")
     private static let crisp = [1, 2, 4].contains(argInt("--crisp") ?? 1) ? argInt("--crisp") ?? 1 : 1
     private static let taau = taaOn && crisp >= 2 && ProcessInfo.processInfo.arguments.contains("--taau")
     private static let renderScale = taau ? crisp / 2 : crisp
@@ -299,6 +312,12 @@ final class NativeGameView: UIView {
         meshPipeline = try pipeline("nativeMeshVertex", "nativeWorldFragment", depth: true, motion: true)
         overlayPipeline = try pipeline("nativeHUDVertex", "nativeHUDFragment", blend: true)
         skyPipeline = try pipeline("nativeFullscreenVertex", "nativeSky", depth: true, motion: true)
+        var giTrace: MTLRenderPipelineState?, giTemporal: MTLRenderPipelineState?, giFilter: MTLRenderPipelineState?
+        if rt {
+            giTrace = try pipeline("nativeFullscreenVertex", "nativeGITrace")
+            giTemporal = try pipeline("nativeFullscreenVertex", "nativeGITemporal", motion: true)
+            giFilter = try pipeline("nativeFullscreenVertex", "nativeGIFilter")
+        }
         let sprites = MTLRenderPipelineDescriptor()
         sprites.vertexFunction = lib.makeFunction(name: "nativeBillboardVertex")
         sprites.fragmentFunction = lib.makeFunction(name: "nativeBillboardFragment")
@@ -344,6 +363,9 @@ final class NativeGameView: UIView {
         }
         self.skyDepthState = skyDepthState
         super.init(frame: .zero)
+        giTracePipeline = giTrace
+        giTemporalPipeline = giTemporal
+        giFilterPipeline = giFilter
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
            let source = game.objectForKeyedSubscript("terrainWorkerSource")?.toString() {
             let worker = NativeTerrainWorker(source: source)
@@ -428,6 +450,15 @@ final class NativeGameView: UIView {
                 historyValid = false
             }
             if fogEnabled || fogDebug { fogVolume = target(.rgba16Float, targetUse, rw / 2, rh / 2) }
+            if Self.taaOn && rayScene != nil && rtGI {
+                let gw = Self.giFull ? rw : max(rw / 2, 1), gh = Self.giFull ? rh : max(rh / 2, 1)
+                giRaw = target(.rgba16Float, targetUse, gw, gh)
+                giHistory = (0..<2).compactMap { _ in target(.rgba16Float, targetUse, gw, gh) }
+                giCount = (0..<2).compactMap { _ in target(.rgba16Float, targetUse, gw, gh) }
+                giTemp = target(.rgba16Float, targetUse, gw, gh)
+                giFinal = target(.rgba16Float, targetUse, gw, gh)
+                giValid = false
+            }
             if bloomEnabled {
                 bloomA = target(.rgba16Float, targetUse, rw / 2, rh / 2)
                 bloomB = target(.rgba16Float, targetUse, rw / 2, rh / 2)
@@ -620,6 +651,8 @@ final class NativeGameView: UIView {
         let captureView = Self.captureViews && viewStep >= 0 && viewStep < Self.passViews.count &&
             (presentedCount - Self.viewWarmup) % viewFrames == viewFrames - 1
         frameUniforms[316] = Float(passView)
+        let giOn = traced && rtGI && taa && giRaw != nil && giFinal != nil
+        frameUniforms[317] = giOn && giValid ? 1 : 0
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear
@@ -647,6 +680,9 @@ final class NativeGameView: UIView {
         sceneEncoder.setFragmentTexture(puddleTexture, index: 5)
         sceneEncoder.setFragmentTexture(gradeTexture ?? puddleTexture, index: 6)
         sceneEncoder.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
+        sceneEncoder.setFragmentTexture(giFinal ?? puddleTexture, index: 8)
+        sceneEncoder.setFragmentTexture(taa ? depthTargets[(taaFrame + 1) & 1] : shadowDepth, index: 9)
+        sceneEncoder.setFragmentTexture(giRaw ?? puddleTexture, index: 10)
         if let rayScene, let top = rayScene.top, let materials = rayScene.materials {
             sceneEncoder.setFragmentAccelerationStructure(top, bufferIndex: 2)
             sceneEncoder.setFragmentBuffer(materials, offset: 0, index: 3)
@@ -687,6 +723,7 @@ final class NativeGameView: UIView {
             sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: billboardCount)
         }
         sceneEncoder.endEncoding()
+        if giOn { encodeGI(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
         if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
         if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer) }
         if !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color, strength: frameUniforms[296]) }
@@ -987,6 +1024,58 @@ final class NativeGameView: UIView {
         pass(bloomBlurPipeline, source: bloomB, target: bloomA, step: SIMD2<Float>(0, 1 / Float(bloomA.height)))
         // Blend into the scene before drawing the HUD at SDR white.
         pass(bloomAddPipeline, source: bloomA, target: scene, load: .load)
+    }
+
+    private func encodeGI(_ command: MTLCommandBuffer, depth: MTLTexture, prevDepth: MTLTexture, uniforms: MTLBuffer) {
+        guard let rayScene, let top = rayScene.top, let materials = rayScene.materials,
+              let giRaw, let giTemp, let giFinal, giHistory.count == 2, giCount.count == 2,
+              let giTracePipeline, let giTemporalPipeline, let giFilterPipeline, let motion else { return }
+        func pass(_ targets: [MTLTexture], _ pipeline: MTLRenderPipelineState,
+                  _ body: (MTLRenderCommandEncoder) -> Void) {
+            let descriptor = MTLRenderPassDescriptor()
+            for (i, texture) in targets.enumerated() {
+                descriptor.colorAttachments[i].texture = texture
+                descriptor.colorAttachments[i].loadAction = .dontCare
+                descriptor.colorAttachments[i].storeAction = .store
+            }
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: descriptor) else { return }
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentBuffer(uniforms, offset: 0, index: 1)
+            body(encoder)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+        pass([giRaw], giTracePipeline) { e in
+            var size = SIMD2<Float>(Float(giRaw.width), Float(giRaw.height))
+            e.setFragmentBytes(&size, length: 8, index: 0)
+            e.setFragmentTexture(depth, index: 0)
+            e.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
+            e.setFragmentAccelerationStructure(top, bufferIndex: 2)
+            e.setFragmentBuffer(materials, offset: 0, index: 3)
+            e.useResources(rayScene.resident, usage: .read, stages: .fragment)
+        }
+        let cur = giFrame & 1, prev = (giFrame + 1) & 1
+        pass([giHistory[cur], giCount[cur]], giTemporalPipeline) { e in
+            e.setFragmentTexture(giRaw, index: 0)
+            e.setFragmentTexture(depth, index: 1)
+            e.setFragmentTexture(prevDepth, index: 2)
+            e.setFragmentTexture(giHistory[prev], index: 3)
+            e.setFragmentTexture(giCount[prev], index: 4)
+            e.setFragmentTexture(motion, index: 5)
+            var valid: Float = giValid ? 1 : 0
+            e.setFragmentBytes(&valid, length: 4, index: 0)
+        }
+        for (source, target, step) in [(giHistory[cur], giTemp, Float(1)), (giTemp, giFinal, Float(2))] {
+            pass([target], giFilterPipeline) { e in
+                e.setFragmentTexture(source, index: 0)
+                e.setFragmentTexture(depth, index: 1)
+                e.setFragmentTexture(giCount[cur], index: 2)
+                var reach = step
+                e.setFragmentBytes(&reach, length: 4, index: 0)
+            }
+        }
+        giFrame += 1
+        giValid = true
     }
 
     private func encodeAO(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
@@ -1574,10 +1663,11 @@ final class NativeGameView: UIView {
     }
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
                            depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade,
-                           texture2d<float> blueNoise RT_PARAMS) {
+                           texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
+                           texture2d<float> giRaw RT_PARAMS) {
         float3 n = in.normal;
         bool traced = NATIVE_RT && u[78].x > 0.5;
-        // Pass views (u[79].x): 1 AO, 2 GI bounce, 3 sky GI, 4 reflections, 5 foam, 6 albedo, 7 normal, 8 light.
+        // Pass views (u[79].x): 1 AO, 2 GI (bounce + sky, denoised), 3 GI before denoising, 4 reflections, 5 foam, 6 albedo, 7 normal, 8 light.
         int passView = int(u[79].x);
         float viewAO = 1.0, viewFoam = 0.0, viewReflectK = 0.0;
         float3 viewGI = 0.0, viewReflect = 0.0, viewSky = 0.0;
@@ -1615,40 +1705,22 @@ final class NativeGameView: UIView {
         if (in.flags.y > 0.5) {
             light = mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5);
             #if NATIVE_RT
-            if (traced && u[78].z > 0.0 && !river) {
-                // Ray-traced AO and one bounce (u[78].z = GI gain, .w = frame). Two cosine rays a
-                // pixel a frame, rotated each frame, which TAA accumulates. A miss sees the sky the
-                // game's ambient already models; a nearby hit blocks it and returns its own light.
-                float3 t1 = normalize(cross(n, abs(n.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
-                float3 t2 = cross(n, t1);
-                // WebGL's blue-noise tile (noise.ts), walked by the R2 sequence each frame: every frame's
-                // pattern stays blue while each pixel steps evenly through its samples.
-                float2 base2 = fract(blueNoise.read(uint2(in.position.xy) & 63u).rg + u[78].w * float2(0.7548777, 0.5698403));
-                float open = 0.0;
-                float3 bounce = 0.0, sky = 0.0;
-                for (int k = 0; k < 2; k++) {
-                    float2 xi = fract(base2 + float(k) * float2(0.5, 0.5));
-                    float r = sqrt(xi.x), phi = 6.2831853 * xi.y;
-                    float3 d = t1 * (r * cos(phi)) + t2 * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - xi.x));
-                    RTHit h = rtCast(in.world + n * 0.08, d, 24.0, rtScene, rtMaterials);
-                    // A swaying tree is traced unbent: ignore it close by, where that offset lives.
-                    if (!h.hit || (h.sway && h.t < 3.0)) { open += 1.0; sky += rtSky(d, u); continue; }
-                    float near = 1.0 - smoothstep(3.0, 14.0, h.t);
-                    open += 1.0 - near;
-                    bounce += rtLit(h, u) * near;
+            if (traced && u[78].z > 0.0 && !river && u[79].y > 0.5) {
+                // Denoised traced GI from last frame (nativeGITrace → Temporal → Filter), read
+                // where this surface was then; skipped where something else was there.
+                constexpr sampler s(filter::linear, address::clamp_to_edge);
+                float2 puv = in.prev.xy / max(in.prev.z, 1e-4) * float2(0.5, -0.5) + 0.5;
+                if (in.prev.z > u[70].w && all(puv > 0.0) && all(puv < 1.0)) {
+                    float od = giDepth.sample(s, puv + float2(u[67].z, -u[67].w) * 0.5);
+                    float nz = u[70].w, fz = u[71].w;
+                    float oldZ = nz * fz / (fz - od * (fz - nz));
+                    if (od < 1.0 && abs(oldZ - in.prev.z) < max(0.8, in.prev.z * 0.04)) {
+                        float4 g = giMap.sample(s, puv);
+                        viewAO = g.a;
+                        viewGI = g.rgb;
+                        light = light * g.a * (u[77].z > 0.5 ? 0.5 : 1.0) + g.rgb;
+                    }
                 }
-                viewAO = mix(1.0, open * 0.5, 0.85);
-                viewGI = bounce * (0.5 * 0.34 * u[78].z);
-                float3 ambient = light * viewAO;
-                if (u[77].z > 0.5) {
-                    // Sky through the open rays: its colour and direction, at the game's ambient
-                    // level (scaled so the zenith matches the art-directed ambient), half the ambient.
-                    float3 lumW = float3(0.299, 0.587, 0.114);
-                    float scale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 0.02);
-                    viewSky = sky * 0.5 * scale;
-                    ambient = mix(ambient, viewSky, 0.5);
-                }
-                light = ambient + viewGI;
             }
             #endif
             float sunFacing = max(dot(n, u[7].xyz), 0.0);
@@ -1724,8 +1796,9 @@ final class NativeGameView: UIView {
         #endif
         if (passView != 0) {
             float3 v = passView == 1 ? float3(viewAO)
-                     : passView == 2 ? viewGI * 4.0
-                     : passView == 3 ? viewSky
+                     : passView == 2 ? viewGI * 2.0
+                     : passView == 3 ? giRaw.read(uint2(in.position.xy / float2(giDepth.get_width(), giDepth.get_height())
+                                                       * float2(giRaw.get_width(), giRaw.get_height()))).rgb * 2.0
                      : passView == 4 ? viewReflect * viewReflectK
                      : passView == 5 ? float3(viewFoam) + float3(0.0, 0.0, river ? 0.15 : 0.0)
                      : passView == 6 ? base
@@ -1742,9 +1815,12 @@ final class NativeGameView: UIView {
                                               depth2d<float> pointMap [[texture(4)]],
                                               texture2d<float> puddleMap [[texture(5)]],
                                               texture2d<float> grade [[texture(6)]],
-                                              texture2d<float> blueNoise [[texture(7)]] RT_BIND) {
+                                              texture2d<float> blueNoise [[texture(7)]],
+                                              texture2d<float> giMap [[texture(8)]],
+                                              depth2d<float> giDepth [[texture(9)]],
+                                              texture2d<float> giRaw [[texture(10)]] RT_BIND) {
         WorldTargets out;
-        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise RT_ARGS);
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw RT_ARGS);
         // A point that was behind last frame's camera has no history.
         if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
         float2 offset = (in.prev.xy / in.prev.z - in.cur.xy / in.cur.z) * float2(0.5, -0.5);
@@ -2226,6 +2302,138 @@ final class NativeGameView: UIView {
             rgb = nativeLinear(e);
         }
         return half4(half3(clamp(rgb, 0.0, p.x)), 1.0);
+    }
+
+    // Denoised traced GI (WebGL's GI-lit mode, traced): trace from the depth buffer, accumulate
+    // over frames along the motion vectors, then an edge-aware à-trous blur. Next frame's world
+    // shader reads the result where each surface was. rgb = indirect light to add (bounce and
+    // half the sky light), a = ambient visibility.
+    // `sz` is the GI grid (half the render size by default); depth is read at the matching texel.
+    float giDepthAt(int2 px, float2 sz, depth2d<float> depth) {
+        float2 dsz = float2(depth.get_width(), depth.get_height());
+        int2 q = clamp(px, int2(0), int2(sz) - 1);
+        return depth.read(uint2((float2(q) + 0.5) * dsz / sz));
+    }
+    float3 giWorld(int2 px, float2 sz, depth2d<float> depth, constant float4* u, thread float& raw) {
+        raw = giDepthAt(px, sz, depth);
+        float2 uv = (float2(clamp(px, int2(0), int2(sz) - 1)) + 0.5) / sz - float2(u[67].x, -u[67].y) * 0.5;
+        float3 v = nativeViewPosition(uv, raw, u);
+        return u[0].xyz + u[1].xyz * v.x + u[2].xyz * v.y + u[3].xyz * v.z;
+    }
+    // Face normal from depth: the flatter of the two neighbours on each axis (no smearing over edges).
+    float3 giNormal(int2 px, float2 sz, depth2d<float> depth, constant float4* u, float3 p) {
+        float r;
+        float3 l = giWorld(px - int2(1, 0), sz, depth, u, r), rt = giWorld(px + int2(1, 0), sz, depth, u, r);
+        float3 dn = giWorld(px + int2(0, 1), sz, depth, u, r), up = giWorld(px - int2(0, 1), sz, depth, u, r);
+        float3 dx = length(rt - p) < length(p - l) ? rt - p : p - l;
+        float3 dy = length(dn - p) < length(p - up) ? dn - p : p - up;
+        float3 n = cross(dx, dy);
+        n *= rsqrt(max(dot(n, n), 1e-12));
+        return dot(n, u[0].xyz - p) < 0.0 ? -n : n;
+    }
+    #if NATIVE_RT
+    fragment half4 nativeGITrace(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
+                                 texture2d<float> blueNoise [[texture(7)]], constant float4* u [[buffer(1)]],
+                                 constant float2& sz [[buffer(0)]] RT_BIND) {
+        int2 px = int2(in.position.xy);
+        float raw;
+        float3 p = giWorld(px, sz, depth, u, raw);
+        if (raw >= 1.0) return half4(0.0, 0.0, 0.0, 1.0);
+        float3 n = giNormal(px, sz, depth, u, p);
+        float z = dot(p - u[0].xyz, u[3].xyz);
+        float3 t1 = normalize(cross(n, abs(n.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+        float3 t2 = cross(n, t1);
+        float2 base2 = fract(blueNoise.read(uint2(px) & 63u).rg + u[78].w * float2(0.7548777, 0.5698403));
+        float open = 0.0;
+        float3 bounce = 0.0, sky = 0.0;
+        for (int k = 0; k < 2; k++) {
+            float2 xi = fract(base2 + float(k) * float2(0.5, 0.5));
+            float r = sqrt(xi.x), phi = 6.2831853 * xi.y;
+            float3 d = t1 * (r * cos(phi)) + t2 * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - xi.x));
+            RTHit h = rtCast(p + n * (0.08 + z * 0.002), d, 24.0, rtScene, rtMaterials);
+            // A swaying tree is traced unbent: ignore it close by, where that offset lives.
+            if (!h.hit || (h.sway && h.t < 3.0)) { open += 1.0; sky += rtSky(d, u); continue; }
+            float near = 1.0 - smoothstep(3.0, 14.0, h.t);
+            open += 1.0 - near;
+            bounce += rtLit(h, u) * near;
+        }
+        float3 add = bounce * (0.5 * 0.34 * u[78].z);
+        if (u[77].z > 0.5) {
+            // Sky through the open rays, at the game's ambient level (the zenith matches it): half the ambient.
+            float3 lumW = float3(0.299, 0.587, 0.114);
+            float scale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 0.02);
+            add += sky * 0.25 * scale;
+        }
+        return half4(half3(add), half(mix(1.0, open * 0.5, 0.85)));
+    }
+    #endif
+    struct GIHistory { half4 value [[color(0)]]; half4 count [[color(1)]]; };
+    fragment GIHistory nativeGITemporal(PresentOut in [[stage_in]], texture2d<float> raw [[texture(0)]],
+                                        depth2d<float> depth [[texture(1)]], depth2d<float> prevDepth [[texture(2)]],
+                                        texture2d<float> hist [[texture(3)]], texture2d<float> count [[texture(4)]],
+                                        texture2d<float> motion [[texture(5)]], constant float4* u [[buffer(1)]],
+                                        constant float& valid [[buffer(0)]]) {
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float2 sz = float2(raw.get_width(), raw.get_height());
+        uint2 px = uint2(in.position.xy);
+        float4 now = raw.read(px);
+        float d = giDepthAt(int2(px), sz, depth);
+        GIHistory out;
+        out.value = half4(now);
+        out.count = half4(1.0);
+        if (d >= 1.0 || valid < 0.5) return out;
+        float2 uv = in.position.xy / sz;
+        float2 jitUv = float2(u[67].x, -u[67].y) * 0.5, prevJitUv = float2(u[67].z, -u[67].w) * 0.5;
+        float4 mv = motion.read(px);
+        float3 back;
+        if (fmod(mv.a, 2.0) > 0.5) back = mv.xyz;
+        else {
+            float3 c = taaReproject(uv - jitUv, d, u);
+            if (c.x < 0.0) return out;
+            back = float3(c.xy - (uv - jitUv), c.z);
+        }
+        float2 prevUv = uv + back.xy;
+        if (any(prevUv < 0.0) || any(prevUv > 1.0)) return out;
+        float od = prevDepth.sample(s, prevUv + prevJitUv);
+        float n = u[70].w, f = u[71].w;
+        float oldZ = n * f / (f - od * (f - n));
+        if (od >= 1.0 || abs(oldZ - back.z) > max(0.6, back.z * 0.025)) return out;
+        float frames = min(count.sample(s, prevUv).r + 1.0, 32.0);
+        out.value = half4(mix(hist.sample(s, prevUv), now, 1.0 / frames));
+        out.count = half4(frames);
+        return out;
+    }
+    // One à-trous step (B3 spline, 5×5 taps `step` apart); a tap counts by how close it lies to
+    // this pixel's plane, so the blur stops at edges and creases. Fresh pixels blur wider.
+    fragment half4 nativeGIFilter(PresentOut in [[stage_in]], texture2d<float> src [[texture(0)]],
+                                  depth2d<float> depth [[texture(1)]], texture2d<float> count [[texture(2)]],
+                                  constant float4* u [[buffer(1)]], constant float& step [[buffer(0)]]) {
+        float2 sz = float2(src.get_width(), src.get_height());
+        int2 px = int2(in.position.xy);
+        float raw;
+        float3 p = giWorld(px, sz, depth, u, raw);
+        float4 center = src.read(uint2(px));
+        if (raw >= 1.0) return half4(center);
+        float3 nrm = giNormal(px, sz, depth, u, p);
+        float z = dot(p - u[0].xyz, u[3].xyz);
+        float frames = count.read(uint2(px)).r;
+        float reach = step * (frames < 4.0 ? 2.0 : 1.0);
+        constexpr float kw[3] = {0.375, 0.25, 0.0625};
+        float4 sum = 0.0;
+        float wSum = 0.0;
+        for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+                int2 q = clamp(px + int2(x, y) * int(reach), int2(0), int2(sz) - 1);
+                float qRaw;
+                float3 qp = giWorld(q, sz, depth, u, qRaw);
+                if (qRaw >= 1.0) continue;
+                float plane = abs(dot(qp - p, nrm)) + 0.25 * max(0.0, length(qp - p) - reach * z * 0.01);
+                float w = kw[abs(x)] * kw[abs(y)] * exp(-plane / (0.12 + z * 0.004));
+                sum += src.read(uint2(q)) * w;
+                wSum += w;
+            }
+        }
+        return half4(wSum > 1e-5 ? sum / wSum : center);
     }
     """
 }
