@@ -118,19 +118,29 @@ void main() {
     oCol = cur;
     return;
   }
-  float curDepth = texelFetch(uDepthMap, px, 0).r;
-  float oldDepth = texture(uPrevDepth, prevDepthUv).r;
-  float expectedZ = viewDepth(curDepth, uClip) + (mv.a > 0.5 ? motionFwd(mv) : 0.0);
-  float oldZ = viewDepth(oldDepth, uPrevClip);
-  if ((curDepth >= 1.0) != (oldDepth >= 1.0) ||
-      (curDepth < 1.0 && abs(expectedZ - oldZ) > max(1.0, expectedZ * 0.03))) {
-    oCol = cur;
-    return;
+  // Disocclusion: compare the nearest surface around this pixel with the
+  // nearest around where it was last frame. A mismatch does not throw the
+  // history away: thin things (grass blades, leaf and roof edges) land on a
+  // different surface each frame as the jitter moves, and dropping history
+  // there showed the raw jittered frame, which shimmered. Instead it clips
+  // the history hard to this frame's colours and leans on this frame, which
+  // still stops a revealed surface from ghosting.
+  ivec2 prevPx = ivec2(prevDepthUv * sz);
+  float oldDepth = 2.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      oldDepth = min(oldDepth, texelFetch(uPrevDepth, clamp(prevPx + ivec2(x, y), ivec2(0), maxPx), 0).r);
+    }
   }
+  float expectedZ = viewDepth(nearD, uClip) + (mv.a > 0.5 ? motionFwd(mv) : 0.0);
+  float oldZ = viewDepth(oldDepth, uPrevClip);
+  bool moved = (nearD >= 1.0) != (oldDepth >= 1.0) ||
+    (nearD < 1.0 && abs(expectedZ - oldZ) > max(1.0, expectedZ * 0.03));
 
   // Clip the history toward the box's centre until it lies inside it.
   vec3 hist = toYCoCg(historyAt(prevUv, sz));
-  vec3 lo = mean - sigma * 1.25, hi = mean + sigma * 1.25;
+  float boxK = moved ? 0.6 : 1.25;
+  vec3 lo = mean - sigma * boxK, hi = mean + sigma * boxK;
   vec3 ctr = 0.5 * (lo + hi), ext = max(0.5 * (hi - lo), vec3(1e-4));
   vec3 rel = (hist - ctr) / ext;
   float m = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
@@ -138,7 +148,7 @@ void main() {
 
   // Faster pixels lean on this frame (less smear, a little less smoothing).
   float speedPx = length(off * sz);
-  float a = mix(0.1, 0.35, clamp(speedPx / 8.0, 0.0, 1.0));
+  float a = max(mix(0.1, 0.35, clamp(speedPx / 8.0, 0.0, 1.0)), moved ? 0.3 : 0.0);
   vec3 col = mix(fromYCoCg(hist), cur.rgb, a);
   oCol = vec4(clamp(col, 0.0, 1.0), cur.a);
 }

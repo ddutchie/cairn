@@ -55,9 +55,19 @@ vec4 giAmbient(vec3 wp) {
   if (z <= 0.5) return vec4(0.0);
   vec2 uv = vec2(dot(d, uGiRight) * uGiLens.x / uGiLens.y, dot(d, uGiUp) * uGiLens.x / uGiLens.z) / z * 0.5 + 0.5;
   if (uv.x < 0.002 || uv.y < 0.002 || uv.x > 0.998 || uv.y > 0.998) return vec4(0.0);
-  float prevDepth = texture(uGiPrevDepth, uv + uGiPrevJitter).r;
-  float prevZ = 1.0 / mix(1.0 / uGiPrevClip.x, 1.0 / uGiPrevClip.y, prevDepth);
-  if (abs(prevZ - z) > max(1.0, z * 0.03)) return vec4(0.0);
+  // Last frame's light belongs to this surface only if last frame saw it
+  // there. Any of four nearby depth texels will do: one texel alone flips
+  // between a thin blade or an edge and what lies behind it as the TAA
+  // jitter moves, and the ambient flickered with it.
+  vec2 dUv = uv + uGiPrevJitter;
+  vec2 dTx = 0.75 / vec2(textureSize(uGiPrevDepth, 0));
+  float miss = 1e9;
+  for (int i = 0; i < 4; i++) {
+    vec2 o = vec2(i == 1 || i == 3 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0) * dTx;
+    float prevZ = 1.0 / mix(1.0 / uGiPrevClip.x, 1.0 / uGiPrevClip.y, texture(uGiPrevDepth, dUv + o).r);
+    miss = min(miss, abs(prevZ - z));
+  }
+  if (miss > max(1.0, z * 0.03)) return vec4(0.0);
   return vec4(giDecode(texture(uGiLight, uv).rgb), 1.0);
 }
 `;
