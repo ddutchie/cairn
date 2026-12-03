@@ -3,7 +3,7 @@
  * bridges, fences and the horizon mountains.
  */
 import { clamp } from "../../pixel/kinds";
-import type { Cam3D, PortRiverCell, PortTri } from "../../pixel/raster3d";
+import type { Cam3D, PortRiverCell, PortStaticGeometry, PortTerrainChunk, PortTri } from "../../pixel/raster3d";
 import { hash2, mulberry32 } from "../../pixel/terrain";
 import { drawVoxelFlame } from "../../pixel/voxels";
 import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex, dirtySnow } from "../ground";
@@ -20,6 +20,7 @@ const FINE_RX = 120;
 const GROUND_RADIUS = 300;
 const SCORCH_FADE_TICKS = 300;
 const FINE_CELL = 16; // Disjoint from the four stitch bits.
+const CHUNK_SIZE = CELL * 12;
 
 interface CachedLandCell {
   shape: number;
@@ -34,12 +35,14 @@ export interface LandCellCache {
   horizon: readonly number[];
   heats: { x: number; y: number; r: number; r2: number }[];
   cells: Map<string, CachedLandCell>;
+  chunks: Map<string, { cells: CachedLandCell[]; geometry: PortTerrainChunk }>;
+  land?: PortStaticGeometry;
 }
 
 export type TerrainFrame = Pick<FrameCtx,
   | "afterlife" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
   | "heightAt" | "horizonMeshes" | "horizonPeaks" | "horizonWorld" | "sharedCellLit" | "sim" | "sky"
-  | "landCellCache" | "staticLandKey" | "staticLandRecs" | "staticLandVer" | "staticWaterCells" | "wet">;
+  | "landCellCache" | "staticLandKey" | "staticLandVer" | "staticWaterCells" | "wet">;
 
 export function drawTerrainAndRiver(f: TerrainFrame): void {
   const { cam } = f;
@@ -270,12 +273,11 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       fb.prof?.begin(reason);
       f.staticLandKey = lKey;
       f.staticLandVer++;
-      const recs = f.staticLandRecs;
       const waterCells = f.staticWaterCells;
       const previous = cache.cells;
       const visible = new Map<string, CachedLandCell>();
+      const chunkCells = new Map<string, { x: number; y: number; cells: CachedLandCell[] }>();
       let cell: CachedLandCell;
-      recs.length = 0;
       waterCells.length = 0;
 
       const pushLandTri = (
@@ -377,6 +379,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       };
 
       for (let x = x0; x < x1; x += CELL) {
+        const chunkX = Math.floor(x / CHUNK_SIZE) * CHUNK_SIZE;
         const mx = x + CELL * 0.5;
         const dx = mx - cx, dx2 = dx * dx;
         const inFineX = x >= fx0 && x < fx1;
@@ -422,21 +425,51 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
             }
           }
           visible.set(key, cell);
-          for (const tri of cell.records) {
-            // The backend refreshes the resident draw's rig each frame.
-            // Normalize references here so the next upload stays one group.
-            tri.lights = fb.lights;
-            recs.push(tri);
+          const chunkY = Math.floor(y / CHUNK_SIZE) * CHUNK_SIZE;
+          const chunkKey = `${chunkX}:${chunkY}`;
+          let chunk = chunkCells.get(chunkKey);
+          if (!chunk) {
+            chunk = { x: chunkX, y: chunkY, cells: [] };
+            chunkCells.set(chunkKey, chunk);
           }
+          chunk.cells.push(cell);
           for (const water of cell.water) waterCells.push(water);
         }
       }
+      const chunks: PortTerrainChunk[] = [];
+      const next = new Map<string, { cells: CachedLandCell[]; geometry: PortTerrainChunk }>();
+      for (const [key, { x, y, cells }] of chunkCells) {
+        let chunk = cache.chunks.get(key);
+        if (!chunk || chunk.cells.length !== cells.length || cells.some((c, i) => c !== chunk!.cells[i])) {
+          const records: PortTri[] = [];
+          for (const cell of cells) {
+            for (const tri of cell.records) {
+              tri.lights = fb.lights;
+              records.push(tri);
+            }
+          }
+          chunk = { cells, geometry: { key, bounds: [x, y, x + CHUNK_SIZE, y + CHUNK_SIZE], records } };
+        }
+        next.set(key, chunk);
+        if (chunk.geometry.records.length) chunks.push(chunk.geometry);
+      }
+      cache.chunks = next;
       cache.cells = visible;
+      let combined: PortTri[] | undefined;
+      cache.land = {
+        key: "lf-land", version: f.staticLandVer, chunks,
+        // Keep the original ordering for the software comparison harness.
+        get records() {
+          if (combined) return combined;
+          combined = [];
+          for (const cell of visible.values()) for (const tri of cell.records) combined.push(tri);
+          return combined;
+        },
+      };
       fb.prof?.end(reason);
     }
     fb.prof?.end("land-cache");
-    const recs = f.staticLandRecs;
-    fb.gpuStatic = { key: "lf-land", version: f.staticLandVer, records: recs };
+    fb.gpuStatic = cache.land ?? null;
     const waterCells = f.staticWaterCells;
     fb.prof?.begin("river");
     for (let i = 0; i < waterCells.length; i++) {

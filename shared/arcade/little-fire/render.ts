@@ -239,8 +239,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private gpuGrassKey = "";
   private gpuGrassVer = 0;
   /** GPU terrain coverage reuses cells while their material and stitch shape match. */
-  private staticLandRecs: import("../pixel/raster3d").PortTri[] = [];
-  private landCellCache: LandCellCache = { materialKey: "", wet: 0, snow: 0, horizon: [], heats: [], cells: new Map() };
+  private landCellCache: LandCellCache = { materialKey: "", wet: 0, snow: 0, horizon: [], heats: [], cells: new Map(), chunks: new Map() };
   private staticWaterCells: PortRiverCell[] = [];
   private staticLandKey = "";
   private staticLandVer = 0;
@@ -829,7 +828,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       set staticLandKey(v) { r.staticLandKey = v; },
       get staticLandVer() { return r.staticLandVer; },
       set staticLandVer(v) { r.staticLandVer = v; },
-      get staticLandRecs() { return r.staticLandRecs; },
       get landCellCache() { return r.landCellCache; },
       get staticWaterCells() { return r.staticWaterCells; },
       get bridgeMesh() { return r.bridgeMesh; },

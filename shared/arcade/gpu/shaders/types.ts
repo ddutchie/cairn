@@ -4,6 +4,7 @@
  */
 
 import type { AcousticProbe } from "../../pixel/acoustics";
+import type { PortTerrainBounds } from "../../pixel/raster3d";
 
 export interface CamUniforms {
   eye: [number, number, number];
@@ -120,7 +121,9 @@ export interface PortRenderer {
   setSpot?(spot: PortSpotUniforms | null): void;
   setGrade(lut: Uint8Array | null, sat: number): void;
   setTime?(sec: number): void;
-  upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
+  upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean, bounds?: PortTerrainBounds, replace?: boolean): void;
+  removeStatic(key: string): void;
+  setTerrainRig(rig: RigUniforms | null): void;
   /** Reset streaming group counts at frame start without releasing buffers. */
   resetStream(): void;
   /** Triangles drawn into the shadow maps only (`tris` × 9 position floats); cleared by `resetStream`. */

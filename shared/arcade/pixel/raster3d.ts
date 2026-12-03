@@ -98,6 +98,22 @@ export interface PortRiverCell {
   br: number; bg: number; bb: number;
 }
 
+
+export type PortTerrainBounds = readonly [minX: number, minY: number, maxX: number, maxY: number];
+
+export interface PortTerrainChunk {
+  key: string;
+  bounds: PortTerrainBounds;
+  records: PortTri[];
+}
+
+export interface PortStaticGeometry {
+  key: string;
+  version: number;
+  records: PortTri[];
+  /** Optional resident pieces. Identity changes only when that piece changes. */
+  chunks?: readonly PortTerrainChunk[];
+}
 /** Last clearSky call (sky gradient for the port sky pass). */
 export interface PortSky {
   topR: number; topG: number; topB: number;
@@ -698,7 +714,7 @@ export class Framebuffer3D {
    */
   waterFoam = 0;
   /** Optional static GPU VBO chunk (re-baked/uploaded only when `version` changes, drawn before dynamic stream). */
-  gpuStatic: { key: string; version: number; records: PortTri[] } | null = null;
+  gpuStatic: PortStaticGeometry | null = null;
   /** Little Fire terrain material marks: x, y, radius, darkness. */
   readonly gpuScorches = new Float32Array(12 * 4);
   gpuScorchCount = 0;

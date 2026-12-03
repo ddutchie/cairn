@@ -25,6 +25,7 @@ import type {
   GLUniformLocation,
   SpikeGL,
 } from "../gl-types";
+import type { PortTerrainBounds } from "../../pixel/raster3d";
 import type {
   CamUniforms,
   PortAttribs,
@@ -1082,7 +1083,7 @@ export function makePortRenderer(
     }
   };
 
-  interface Set { bufs: Record<string, GLBuffer | null>; count: number; rig: RigUniforms | null; stream: boolean; filled: boolean }
+  interface Set { bufs: Record<string, GLBuffer | null>; count: number; rig: RigUniforms | null; stream: boolean; filled: boolean; bounds?: PortTerrainBounds }
   const sets = new Map<string, Set>();
   const locs: Record<string, number> = {};
   for (const name of PORT_ATTRS) locs[name] = gl.getAttribLocation(portProg, name);
@@ -1152,17 +1153,19 @@ export function makePortRenderer(
     // 1. Directional sun shadow pass (includes resident static VBOs + active pass)
     let sunRig: RigUniforms | null = null;
     let ptRig: RigUniforms | null = null;
-    for (const [, s] of sets) {
-      if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
-      if (!sunRig) {
-        const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
-        // Low threshold so the moon (dim blue, ~0.08 luma) holds a shadow
-        // map all night instead of flickering at the day cutoff.
-        if (lum > 0.045 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
+    for (const stream of [false, true]) {
+      if (stream && !streamOnly) break;
+      for (const s of sets.values()) {
+        if (s.count === 0 || s.stream !== stream || !s.rig) continue;
+        if (!sunRig) {
+          const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
+          // Low threshold keeps the moon's map at night.
+          if (lum > 0.045 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
+        }
+        if (!ptRig && ptShadowCasters(s.rig.pts).length > 0) ptRig = s.rig;
+        if (sunRig && ptRig) break;
       }
-      if (!ptRig && ptShadowCasters(s.rig.pts).length > 0) {
-        ptRig = s.rig;
-      }
+      if (sunRig && ptRig) break;
     }
 
     if (sunRig && shadowProg && shadowFbo) {
@@ -1226,6 +1229,12 @@ export function makePortRenderer(
           gl.uniform3f(u(ptShadowProg!, "uFaceFwd"), ...face.f);
           for (const [, s] of sets) {
             if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
+            if (s.bounds) {
+              const [x0, y0, x1, y1] = s.bounds;
+              const dx = Math.max(x0 - slot.pos[0], 0, slot.pos[0] - x1);
+              const dy = Math.max(y0 - slot.pos[1], 0, slot.pos[1] - y1);
+              if (dx * dx + dy * dy > slot.range * slot.range) continue;
+            }
             gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
             gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
             drawTriArrays(0, s.count * 3);
@@ -1460,17 +1469,27 @@ export function makePortRenderer(
     passMs(): Record<string, number> | null {
       return auditTimes();
     },
-    upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void {
+    upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean, bounds?: PortTerrainBounds, replace = false): void {
       let s = sets.get(key);
       if (!s) {
         s = { bufs: {}, count: group.triCount, rig, stream, filled: false };
         sets.set(key, s);
       }
       s.rig = rig;
-      if (!stream && s.filled) return;
+      s.bounds = bounds;
+      if (!stream && s.filled && !replace) return;
       for (const name of PORT_ATTRS) uploadInto(s.bufs, name, dataOf(group, name));
       s.count = group.triCount;
       s.filled = true;
+    },
+    removeStatic(key: string): void {
+      const set = sets.get(key);
+      if (!set || set.stream) return;
+      for (const buffer of Object.values(set.bufs)) gl.deleteBuffer(buffer);
+      sets.delete(key);
+    },
+    setTerrainRig(rig: RigUniforms | null): void {
+      for (const set of sets.values()) if (set.bounds) set.rig = rig;
     },
     uploadCasters(pos: Float32Array, tris: number): void {
       casterTris = tris;
@@ -1502,11 +1521,15 @@ export function makePortRenderer(
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       bindShadowUniforms();
+      let lastRig: RigUniforms | null | undefined;
       for (const [, s] of sets) {
         if (s.stream || s.count === 0) continue;
-        applyRig(s.rig);
-        applyGrade(portProg);
-        applyDebugView(portProg);
+        if (s.rig !== lastRig) {
+          lastRig = s.rig;
+          applyRig(s.rig);
+          applyGrade(portProg);
+          applyDebugView(portProg);
+        }
         drawSet(s);
       }
     },
@@ -1516,12 +1539,20 @@ export function makePortRenderer(
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       bindShadowUniforms();
-      for (const [, s] of sets) {
-        if (s.count === 0) continue;
-        applyRig(s.rig);
-        applyGrade(portProg);
-        applyDebugView(portProg);
-        drawSet(s);
+      let lastRig: RigUniforms | null | undefined;
+      // Keep resident surfaces ahead of streaming geometry even when a
+      // chunk was inserted after the stream's buffers were created.
+      for (const stream of [false, true]) {
+        for (const s of sets.values()) {
+          if (s.count === 0 || s.stream !== stream) continue;
+          if (s.rig !== lastRig) {
+            lastRig = s.rig;
+            applyRig(s.rig);
+            applyGrade(portProg);
+            applyDebugView(portProg);
+          }
+          drawSet(s);
+        }
       }
     },
     drawSky(sky: PortSkyUniforms): void {

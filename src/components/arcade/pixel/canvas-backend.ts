@@ -10,7 +10,7 @@ import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
 import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS, renderScale, res3dScale } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
-import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
+import type { Framebuffer3D, PortTerrainChunk } from "@cairn/shared/arcade/pixel/raster3d";
 import { bakePortSoup, createPortSoupScratch, portRig } from "@cairn/shared/arcade/gpu/port";
 import { makePortRenderer, type PortRenderer } from "@cairn/shared/arcade/gpu/shaders";
 
@@ -126,6 +126,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private lastStaticKey = "";
   private lastStaticVersion = -1;
   private lastStaticTris = 0;
+  private terrainChunks = new Map<string, PortTerrainChunk>();
   private lastCalls = 0;
   private lastTris = 0;
 
@@ -342,6 +343,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         this.lastStaticKey = "";
         this.lastStaticVersion = -1;
         this.lastStaticTris = 0;
+        this.terrainChunks.clear();
         this.glRen.setSize(w, h);
       } else if (resized) {
         this.glRen.setSize(w, h);
@@ -511,7 +513,34 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     let uploadedTris = 0;
     // A frame that returns early below uploaded nothing.
     lastUploadKb = 0;
-    if (st && st.records.length > 0) {
+    if (st?.chunks) {
+      const rig = portRig(fb.lights);
+      if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
+        if (this.lastStaticKey && !this.terrainChunks.size) ren.resetStatic?.();
+        const next = new Map<string, PortTerrainChunk>();
+        this.lastStaticTris = 0;
+        for (const chunk of st.chunks) {
+          const key = `terrain:${chunk.key}`;
+          const previous = this.terrainChunks.get(key);
+          next.set(key, chunk);
+          this.lastStaticTris += chunk.records.length;
+          if (previous === chunk) continue;
+          const soup = bakePortSoup(chunk.records, this.staticBakeScratch);
+          // All land triangles use one scene rig.
+          ren.upload(key, rig, soup.groups[0], false, chunk.bounds, true);
+          uploadedTris += soup.triCount;
+        }
+        for (const key of this.terrainChunks.keys()) if (!next.has(key)) ren.removeStatic(key);
+        this.terrainChunks = next;
+        this.lastStaticKey = st.key;
+        this.lastStaticVersion = st.version;
+      }
+      ren.setTerrainRig(rig);
+    } else {
+      for (const key of this.terrainChunks.keys()) ren.removeStatic(key);
+      this.terrainChunks.clear();
+    }
+    if (st && !st.chunks && st.records.length > 0) {
       if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
         ren.resetStatic?.();
         const stSoup = bakePortSoup(st.records, this.staticBakeScratch);
@@ -528,7 +557,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         const curRig = portRig(fb.lights);
         ren.upload("st0", curRig, { triCount: this.lastStaticTris } as never, false);
       }
-    } else if (this.lastStaticTris > 0) {
+    } else if (!st?.chunks && this.lastStaticTris > 0) {
       ren.resetStatic?.();
       this.lastStaticKey = "";
       this.lastStaticVersion = -1;
