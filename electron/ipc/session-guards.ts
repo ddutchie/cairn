@@ -24,6 +24,19 @@ import { broadcastEvent, registerIpcOn } from "./registry";
 import { failedTurnEnd } from "../agent/index";
 import { makeSessionProjection, type SessionBusyReason } from "../../shared/agent/session-projection";
 
+/**
+ * Guard a response to a pending tool call. Session ids can reach filesystem
+ * paths, but provider call ids are opaque lookup keys (Responses uses
+ * `call_…|fc_…`). Preserve them verbatim; the pending ask and nonce checks
+ * authenticate the response, not a filesystem-safe character allowlist.
+ */
+export function assertSessionCallIds(sessionId: unknown, callId: unknown): void {
+  assertSafeId(sessionId, "sessionId");
+  if (typeof callId !== "string" || callId.length === 0) {
+    throw new Error("invalid callId: must be a non-empty string");
+  }
+}
+
 /** Refuse a renderer-supplied id that fails `assertSafeId`. No turn/end. */
 export function rejectInvalidId(raw: unknown): string {
   const sessionId = String((raw as string | null | undefined) ?? "unknown");
