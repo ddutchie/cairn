@@ -252,8 +252,17 @@ void main() {
       }
     }
 
+    // Flames burn the air around them clear: a sphere around each point light, a quarter of
+    // its reach (at most 50 units), so the flame reads crisply and its glow stays a halo.
+    float burn = 1.0;
+    for (int p = 0; p < 4; p++) {
+      if (p >= uPtCount) break;
+      float clearR = min(0.25 / max(uPtPrm[p].y, 1e-4), 50.0);
+      burn *= smoothstep(0.35, 1.0, length(Q - uPtPos[p]) / max(clearR, 1.0));
+    }
+
     float n3 = fogNoise3D(Q + vec3(swirlOff, 0.0), uTime);
-    float sigma = baseSigma * hDensity * n3 * (wakePart + rimPile);
+    float sigma = baseSigma * hDensity * n3 * (wakePart + rimPile) * burn;
     if (sigma < 1e-5) continue;
 
     // 1. Ambient valley mist illumination (subtle cool twilight/moon mist over river & woods)

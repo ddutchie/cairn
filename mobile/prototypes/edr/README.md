@@ -356,7 +356,7 @@ Parity with WebGL's `vol.ts`:
   blob of its own in-scatter.
 - Every projectile stamps a wake and leaves still marks 20 units apart, so
   shots cut corridors through the mist (shared `little-fire/render.ts`, so
-  WebGL has it too).
+  WebGL has it too). WebGL's `vol.ts` clears around flames the same way.
 - Bloom needs no transmittance dimming here: the fog resolves into the scene
   before bloom reads it.
 
