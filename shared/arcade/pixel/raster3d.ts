@@ -91,6 +91,13 @@ export interface PortTri {
   mvx: number; mvy: number; mvz: number;
 }
 
+/** Tessellated river cell shared by streaming and resident geometry backends. */
+export interface PortRiverCell {
+  qx: number; qy: number; step: number;
+  ry: number; hw: number;
+  br: number; bg: number; bb: number;
+}
+
 /** Last clearSky call (sky gradient for the port sky pass). */
 export interface PortSky {
   topR: number; topG: number; topB: number;
@@ -692,6 +699,9 @@ export class Framebuffer3D {
   waterFoam = 0;
   /** Optional static GPU VBO chunk (re-baked/uploaded only when `version` changes, drawn before dynamic stream). */
   gpuStatic: { key: string; version: number; records: PortTri[] } | null = null;
+  /** Little Fire terrain material marks: x, y, radius, darkness. */
+  readonly gpuScorches = new Float32Array(12 * 4);
+  gpuScorchCount = 0;
   /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */
   gpuSpot: GpuSpotLight | null = null;
   /**
@@ -937,6 +947,7 @@ export class Framebuffer3D {
       this.gpuOverlays.length = 0;
       this.gpuBillboards.length = 0;
       this.gpuStatic = null;
+      this.gpuScorchCount = 0;
       this.gpuSpot = null;
       this.glowDirty = false;
       if (!this.customBackdrop) return;

@@ -43,13 +43,26 @@ function drawCamp(f: FrameCtx): void {
 }
 
 function drawProps(f: FrameCtx): void {
+  const prof = f.fb.prof;
+  prof?.begin("props-rocks");
   drawRocks(f);
+  prof?.end("props-rocks");
+  prof?.begin("props-scatter");
   drawScatter(f);
+  prof?.end("props-scatter");
+  prof?.begin("props-grass");
   drawGrass(f);
+  prof?.end("props-grass");
+  prof?.begin("props-decor");
   drawDecor(f);
   drawUndergrowth(f);
+  prof?.end("props-decor");
+  prof?.begin("props-trees");
   drawTrees(f);
+  prof?.end("props-trees");
+  prof?.begin("props-drops");
   drawDrops(f);
+  prof?.end("props-drops");
 }
 
 function drawActors(f: FrameCtx): void {

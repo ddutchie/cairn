@@ -115,6 +115,7 @@ export interface PortRenderer {
   setCam(cam: CamUniforms): void;
   setRig(rig: RigUniforms | null): void;
   setFog(start: number, end: number, col: [number, number, number]): void;
+  setLandScorches?(data: Float32Array, count: number): void;
   setMist?(mist: PortMistUniforms | null): void;
   setSpot?(spot: PortSpotUniforms | null): void;
   setGrade(lut: Uint8Array | null, sat: number): void;

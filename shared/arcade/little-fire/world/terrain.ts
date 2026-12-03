@@ -4,7 +4,7 @@
  * about the cavern; the sim layers that on top.
  */
 import { clamp } from "../../pixel/kinds";
-import { fbm } from "../../pixel/terrain";
+import { fbm, fbmSampler, type FbmSampler } from "../../pixel/terrain";
 import { bridgeBounds, bridgeRailHit, type BridgeSpec } from "../bridge-collision";
 import { WORLD_SCALE as WS } from "../ground";
 import type { TerrainZone } from "../sim";
@@ -131,7 +131,7 @@ export class Terrain {
   }
 
   /** Terrain elevation in world units (+Z up), shaped by zone (sunken cavern/hollow, raised crag plateau). */
-  groundHeight(x: number, y: number): number {
+  groundHeight(x: number, y: number, noise?: FbmSampler): number {
     const ry = this.riverCenterY(x);
     const rd = Math.abs(y - ry);
     const hw = this.riverHalfWidth(x);
@@ -141,7 +141,9 @@ export class Terrain {
     }
     const r = Math.hypot(x, y);
     const clearingFlat = clamp((r - 55) / 65, 0, 1);
-    const n = fbm((x + this.terrainOffX) * 0.0045, (y + this.terrainOffY) * 0.0045, this.terrainSalt);
+    const nx = (x + this.terrainOffX) * 0.0045;
+    const ny = (y + this.terrainOffY) * 0.0045;
+    const n = noise ? noise.at(nx, ny) : fbm(nx, ny, this.terrainSalt);
     let h = (2.5 + Math.max(0, n - 0.42) * this.terrainRelief) * clearingFlat;
 
     if (r < 410) {
@@ -191,5 +193,11 @@ export class Terrain {
     }
 
     return h;
+  }
+
+  /** Reuse noise lattice cells when sampling the ground in scan order. */
+  createGroundSampler(): (x: number, y: number) => number {
+    const noise = fbmSampler(this.terrainSalt);
+    return (x, y) => this.groundHeight(x, y, noise);
   }
 }

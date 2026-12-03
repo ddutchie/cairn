@@ -3,6 +3,8 @@
  * Flat per-tri lighting, mist, stipple, fog + grade LUT.
  */
 
+import { SCORCH_GLSL } from "./scorch";
+
 export const PORT_VS = `#version 300 es
 in vec3 aPos;
 in vec3 aCtr;
@@ -39,6 +41,7 @@ uniform vec3 uFogCol;
 uniform float uMaxCh;
 flat out vec3 vLit;
 flat out float vStipple;
+${SCORCH_GLSL}
 void main() {
   vec3 light;
   vec3 spec = vec3(0.0);
@@ -83,7 +86,8 @@ void main() {
   } else {
     light = vec3(1.0);
   }
-  vec3 lit = min(floor(aCol * light + aCol * aEmit.x + spec * 255.0 + 0.5), vec3(uMaxCh));
+  vec3 base = aCol * scorchTint(aCtr.xy);
+  vec3 lit = min(floor(base * light + base * aEmit.x + spec * 255.0 + 0.5), vec3(uMaxCh));
   vec3 misted = lit + (aMist.yzw - lit) * aMist.x;
   float avgZ = dot(aCtr - uEye, uFwd);
   float fog = clamp((avgZ - uFogStart) / (uFogEnd - uFogStart), 0.0, 0.85);

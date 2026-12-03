@@ -7,7 +7,7 @@ import { propMesh } from "../../pixel/props";
 import type { Mesh3D } from "../../pixel/raster3d";
 import { hash2, vnoise } from "../../pixel/terrain";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
-import { bakeIndex } from "../ground";
+import { BAKE_R, bakeIndex } from "../ground";
 import { getForestMeshes } from "../models";
 import type { DecorProp } from "../decor";
 import { CYCLE_FRAMES, WORLD_R, type LittleFireSim } from "../sim";
@@ -149,6 +149,45 @@ const TALL_CAMP_R2 = 70 * 70;
 const TALL_TRAMPLE_R = 20;
 /** Scratch for the second half of the tuft list (see `drawGrass`). */
 let grassRest = new Float32Array(0);
+const GRASS_GRID_WIDTH = BAKE_R * 2 / GRASS_CELL + 1;
+
+interface GrassPlacement {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  yaw: number;
+  reed: number;
+  first: boolean;
+  tall: number[] | null;
+}
+const grassPlacements = new WeakMap<LittleFireSim, { world: number; grid: (GrassPlacement | null)[] }>();
+
+function placeGrass(f: PropsFrame, baked: Uint8Array, gx: number, gy: number, seed: number): GrassPlacement | null {
+  const ci = gx / GRASS_CELL, cj = gy / GRASS_CELL;
+  const h0 = hash2(ci, cj, 31 + seed);
+  if (h0 < 0.24) return null;
+  const x = gx + (hash2(ci, cj, 47 + seed) - 0.5) * GRASS_CELL * 0.9;
+  const y = gy + (hash2(ci, cj, 61 + seed) - 0.5) * GRASS_CELL * 0.9;
+  const { tent, fire } = f.sim;
+  if ((x - tent.x) ** 2 + (y - tent.y) ** 2 < 450) return null;
+  const kind = baked[bakeIndex(x, y)];
+  if (!kind) return null;
+  const z = f.heightAt(x, y), yaw = hash2(ci, cj, 73 + seed) * 6.283;
+  const reed = kind === 2 && h0 > 0.56 ? 1 : 0;
+  const scale = reed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85;
+  let tall: number[] | null = null;
+  if (kind === 1 && vnoise(x * TALL_SCALE, y * TALL_SCALE, 211 + seed) > TALL_AT
+      && (x - fire.x) ** 2 + (y - fire.y) ** 2 > TALL_CAMP_R2) {
+    tall = [x, y, z, 0.95 + hash2(ci, cj, 97 + seed) * 0.35, yaw];
+    for (let t = 1; t < TALL_PER_CELL; t++) {
+      const qx = x + (hash2(ci, cj, 101 + seed + t * 13) - 0.5) * GRASS_CELL;
+      const qy = y + (hash2(ci, cj, 103 + seed + t * 13) - 0.5) * GRASS_CELL;
+      tall.push(qx, qy, f.heightAt(qx, qy), 0.85 + hash2(ci, cj, 107 + seed + t * 13) * 0.4, yaw + t * 2.1);
+    }
+  }
+  return { x, y, z, scale, yaw, reed, first: hash2(ci, cj, 89 + seed) < 0.5, tall };
+}
 
 /** GPU-instanced interactive grass: dense taller blades strictly contained to baked grass & riverbank reed surfaces (never on dirt paths, camp dirt, ruins, or snow). Rebuilt only when hero crosses a cell boundary; wind sway + WakeField movement-map bending run 100% in GRASS_VS in 1 single draw call. */
 export function drawGrass(f: PropsFrame): void {
@@ -167,12 +206,18 @@ export function drawGrass(f: PropsFrame): void {
     const gKey = `${s.worldVersion}:${cellX}:${cellY}:${grassR}:${gSnowStep}:${gMeltStep}`;
     if (gKey !== f.gpuGrassKey) {
       f.gpuGrassKey = gKey;
-      const gx0 = Math.floor((cx - grassR) / grassCell) * grassCell;
-      const gx1 = Math.ceil((cx + grassR) / grassCell) * grassCell;
-      const gy0 = Math.floor((cy - grassR) / grassCell) * grassCell;
-      const gy1 = Math.ceil((cy + grassR) / grassCell) * grassCell;
+      const gx0 = Math.max(-BAKE_R, Math.floor((cx - grassR) / grassCell) * grassCell);
+      const gx1 = Math.min(BAKE_R, Math.ceil((cx + grassR) / grassCell) * grassCell);
+      const gy0 = Math.max(-BAKE_R, Math.floor((cy - grassR) / grassCell) * grassCell);
+      const gy1 = Math.min(BAKE_R, Math.ceil((cy + grassR) / grassCell) * grassCell);
       const ss = (s.seed >>> 0) % 7919;
       const r2Max = grassR * grassR;
+      let placements = grassPlacements.get(s);
+      if (placements?.world !== s.worldVersion) {
+        placements = { world: s.worldVersion, grid: new Array(GRASS_GRID_WIDTH ** 2) };
+        grassPlacements.set(s, placements);
+      }
+      const { grid } = placements;
       // Balanced quality draws the first half of the list, so tall grass and every
       // other tuft go first, and the rest after (copied in from `grassRest`).
       const out = f.gpuGrassBuf;
@@ -186,36 +231,22 @@ export function drawGrass(f: PropsFrame): void {
         buf[o] = x; buf[o + 1] = y; buf[o + 2] = z; buf[o + 3] = sc; buf[o + 4] = yaw; buf[o + 5] = kind;
       };
       for (let gx = gx0; gx <= gx1 && count + rest < maxCap; gx += grassCell) {
+        const column = (gx + BAKE_R) / grassCell * GRASS_GRID_WIDTH;
         for (let gy = gy0; gy <= gy1 && count + rest < maxCap; gy += grassCell) {
-          const ci = gx / grassCell, cj = gy / grassCell;
-          const h0 = hash2(ci, cj, 31 + ss);
-          if (h0 < 0.24) continue;
-          const px = gx + (hash2(ci, cj, 47 + ss) - 0.5) * grassCell * 0.9;
-          const py = gy + (hash2(ci, cj, 61 + ss) - 0.5) * grassCell * 0.9;
-          if ((px - cx) ** 2 + (py - cy) ** 2 > r2Max) continue;
-          if ((px - s.tent.x) ** 2 + (py - s.tent.y) ** 2 < 450) continue;
-          const bi = bakeIndex(px, py);
-          if (bi < 0) continue;
-          const gKind = bakedGrass[bi];
-          if (gKind === 0) continue;
-          const pz = f.heightAt(px, py);
-          const isReed = gKind === 2 && h0 > 0.56 ? 1 : 0;
-          const localSnow = s.snowCover > 0.05 ? s.snowDepthAt(px, py) : 0;
-          const yaw = hash2(ci, cj, 73 + ss) * 6.283;
-          // Tall meadow grass in patches, about chest to head height on the hero, and twice as thick.
-          const tall = gKind === 1 && localSnow < 0.05 && vnoise(px * TALL_SCALE, py * TALL_SCALE, 211 + ss) > TALL_AT
-            && (px - s.fire.x) ** 2 + (py - s.fire.y) ** 2 > TALL_CAMP_R2;
-          if (tall) {
-            put(true, px, py, pz, 0.95 + hash2(ci, cj, 97 + ss) * 0.35, yaw, 2);
-            for (let t = 1; t < TALL_PER_CELL; t++) {
-              const qx = px + (hash2(ci, cj, 101 + ss + t * 13) - 0.5) * grassCell;
-              const qy = py + (hash2(ci, cj, 103 + ss + t * 13) - 0.5) * grassCell;
-              put(true, qx, qy, f.heightAt(qx, qy), 0.85 + hash2(ci, cj, 107 + ss + t * 13) * 0.4, yaw + t * 2.1, 2);
+          const index = column + (gy + BAKE_R) / grassCell;
+          let placement = grid[index];
+          if (placement === undefined) placement = grid[index] = placeGrass(f, bakedGrass, gx, gy, ss);
+          if (!placement) continue;
+          const { x, y, z, scale, yaw, reed, first, tall } = placement;
+          if ((x - cx) ** 2 + (y - cy) ** 2 > r2Max) continue;
+          const localSnow = s.snowCover > 0.05 ? s.snowDepthAt(x, y) : 0;
+          if (tall && localSnow < 0.05) {
+            for (let i = 0; i < tall.length; i += 5) {
+              put(true, tall[i], tall[i + 1], tall[i + 2], tall[i + 3], tall[i + 4], 2);
             }
-            continue;
+          } else {
+            put(first, x, y, z, scale * (1 - localSnow * 0.55), yaw, reed);
           }
-          const sc = (isReed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85) * (1 - localSnow * 0.55);
-          put(hash2(ci, cj, 89 + ss) < 0.5, px, py, pz, sc, yaw, isReed);
         }
       }
       out.set(grassRest.subarray(0, rest * 6), count * 6);

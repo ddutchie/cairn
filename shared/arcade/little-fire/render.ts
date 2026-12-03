@@ -38,10 +38,11 @@ import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
-import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D, type RigPointLight } from "../pixel/raster3d";
+import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D, type PortRiverCell, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
 import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
+import type { LandCellCache } from "./passes/terrain";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
@@ -237,10 +238,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private gpuGrassCount = 0;
   private gpuGrassKey = "";
   private gpuGrassVer = 0;
-  /** Cached GPU static land terrain VBO records (rebuilt only when hero crosses a 20-unit cell or wetness/scorch changes). */
+  /** GPU terrain coverage reuses cells while their material and stitch shape match. */
   private staticLandRecs: import("../pixel/raster3d").PortTri[] = [];
-  private staticLandPool: import("../pixel/raster3d").PortTri[] = [];
-  private staticWaterCells: { qx: number; qy: number; step: number; ry: number; hw: number; br: number; bg: number; bb: number }[] = [];
+  private landCellCache: LandCellCache = { materialKey: "", wet: 0, snow: 0, horizon: [], heats: [], cells: new Map() };
+  private staticWaterCells: PortRiverCell[] = [];
   private staticLandKey = "";
   private staticLandVer = 0;
   /** Eased sky state (lerps toward the hero's biome each frame). */
@@ -288,7 +289,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.treeMesh.clear(); // tree ids are per world
       this.baked = bakeGround({
         seed: s.seed,
-        groundHeight: (x, y) => s.groundHeight(x, y),
+        groundHeight: s.createGroundSampler(),
         zoneAt: (x, y) => s.zoneAt(x, y),
         isDirtPath: (x, y) => s.isDirtPath(x, y),
         isWater: (x, y) => s.isWater(x, y),
@@ -829,7 +830,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get staticLandVer() { return r.staticLandVer; },
       set staticLandVer(v) { r.staticLandVer = v; },
       get staticLandRecs() { return r.staticLandRecs; },
-      get staticLandPool() { return r.staticLandPool; },
+      get landCellCache() { return r.landCellCache; },
       get staticWaterCells() { return r.staticWaterCells; },
       get bridgeMesh() { return r.bridgeMesh; },
       get horizonMeshes() { return r.horizonMeshes; },
@@ -1016,6 +1017,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       prof?.end("post");
       prof?.begin("blit");
       this.blitFB(fb);
+      prof?.end("blit");
     }
 
     // On the GPU path, SSR handles river reflections and sparks/fireflies/leaves
@@ -1025,11 +1027,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawParticleFx(this.passFrame);
     }
 
+    prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
     drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
+    prof?.end("world-overlay");
 
+    prof?.begin("hud");
     if (s.state === "title") {
       drawTitle(this.passFrame);
     } else if (s.state === "play") {
@@ -1041,7 +1046,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);
     }
-    prof?.end("blit");
+    prof?.end("hud");
 
     return this.snapshot();
   }

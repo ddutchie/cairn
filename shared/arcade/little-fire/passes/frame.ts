@@ -96,7 +96,7 @@ export interface FrameCtx {
   staticLandKey: Renderer["staticLandKey"];
   staticLandVer: Renderer["staticLandVer"];
   readonly staticLandRecs: Renderer["staticLandRecs"];
-  readonly staticLandPool: Renderer["staticLandPool"];
+  readonly landCellCache: Renderer["landCellCache"];
   readonly staticWaterCells: Renderer["staticWaterCells"];
   readonly bridgeMesh: Renderer["bridgeMesh"];
   horizonMeshes: Renderer["horizonMeshes"];

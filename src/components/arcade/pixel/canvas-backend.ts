@@ -507,6 +507,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
+    ren.setLandScorches?.(fb.gpuScorches, st?.key === "lf-land" ? fb.gpuScorchCount : 0);
     let uploadedTris = 0;
     // A frame that returns early below uploaded nothing.
     lastUploadKb = 0;

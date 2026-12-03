@@ -3,7 +3,7 @@
  * bridges, fences and the horizon mountains.
  */
 import { clamp } from "../../pixel/kinds";
-import type { Cam3D } from "../../pixel/raster3d";
+import type { Cam3D, PortRiverCell, PortTri } from "../../pixel/raster3d";
 import { hash2, mulberry32 } from "../../pixel/terrain";
 import { drawVoxelFlame } from "../../pixel/voxels";
 import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex, dirtySnow } from "../ground";
@@ -18,11 +18,28 @@ const CELL = 20;
 const FINE = 10;
 const FINE_RX = 120;
 const GROUND_RADIUS = 300;
+const SCORCH_FADE_TICKS = 300;
+const FINE_CELL = 16; // Disjoint from the four stitch bits.
+
+interface CachedLandCell {
+  shape: number;
+  records: PortTri[];
+  water: PortRiverCell[];
+}
+
+export interface LandCellCache {
+  materialKey: string;
+  wet: number;
+  snow: number;
+  horizon: readonly number[];
+  heats: { x: number; y: number; r: number; r2: number }[];
+  cells: Map<string, CachedLandCell>;
+}
 
 export type TerrainFrame = Pick<FrameCtx,
   | "afterlife" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
   | "heightAt" | "horizonMeshes" | "horizonPeaks" | "horizonWorld" | "sharedCellLit" | "sim" | "sky"
-  | "staticLandKey" | "staticLandPool" | "staticLandRecs" | "staticLandVer" | "staticWaterCells" | "wet">;
+  | "landCellCache" | "staticLandKey" | "staticLandRecs" | "staticLandVer" | "staticWaterCells" | "wet">;
 
 export function drawTerrainAndRiver(f: TerrainFrame): void {
   const { cam } = f;
@@ -52,14 +69,13 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   const L = f.cellLit;
   const SL = f.sharedCellLit;
   const hasLights = fb.lights !== null;
-  const wetK = 1 - 0.22 * f.wet;
   const scorches = s.scorches;
-  const horSky = f.sky ? f.sky.hor : [149, 171, 122];
-  const hSkyR = horSky[0], hSkyG = horSky[1], hSkyB = horSky[2];
   const wt = s.calm ? 0 : s.t * 0.08;
   const bakeData = baked.data, bakeCorner = baked.corner, bakePuddles = baked.puddles;
   const salt = (s.seed >>> 0) % 9973;
-  const snowCov = s.snowCover;
+  let wet = f.wet;
+  let snowCov = s.snowCover;
+  let horSky: readonly number[] = f.sky?.hor ?? [149, 171, 122];
   const heats: { x: number; y: number; r: number; r2: number }[] = [];
   if (snowCov > 0.01) {
     const mainR = s.fireMeltRadius;
@@ -71,6 +87,29 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     if (s.rimNomad) heats.push({ x: s.rimNomad.fireX, y: s.rimNomad.fireY, r: 42, r2: 42 * 42 });
     for (const tc of s.torches) heats.push({ x: tc.x, y: tc.y, r: 28, r2: 28 * 28 });
   }
+  const cache = f.landCellCache;
+  let landMaterialChanged = false;
+  if (fb.gpuOnly) {
+    const melt = heats.map(({ x, y, r }) => `${x},${y},${Math.round(r / 6)}`).join("/");
+    const key = `${s.worldVersion}:${Math.round(wet * 10)}:${Math.round(snowCov * 12)}:${melt}`;
+    landMaterialChanged = key !== cache.materialKey;
+    if (landMaterialChanged) {
+      cache.materialKey = key;
+      cache.cells.clear();
+      cache.wet = wet;
+      cache.snow = snowCov;
+      cache.horizon = [...horSky];
+      cache.heats = heats;
+    }
+    // Newly exposed cells use the same inputs as retained cells until the
+    // next material update, so moving the window cannot leave color seams.
+    wet = cache.wet;
+    snowCov = cache.snow;
+    horSky = cache.horizon;
+  }
+  const wetK = 1 - 0.22 * wet;
+  const heatSources = fb.gpuOnly ? cache.heats : heats;
+  const hSkyR = horSky[0], hSkyG = horSky[1], hSkyB = horSky[2];
   const cellCol = { r: 75, g: 93, b: 59, ao: 1, snow: 0 };
   const sampleCell = (mx: number, my: number, bi: number, z00: number, z10: number, z01: number, z11: number, step: number): void => {
     if (bi >= 0) {
@@ -113,8 +152,8 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     if (snowCov > 0.01) {
       const hCell = hash2(Math.floor(mx / BAKE_CELL), Math.floor(my / BAKE_CELL), 53 + salt);
       let melt = 0;
-      for (let hi = 0; hi < heats.length; hi++) {
-        const h = heats[hi];
+      for (let hi = 0; hi < heatSources.length; hi++) {
+        const h = heatSources[hi];
         const hx = mx - h.x, hy = my - h.y;
         const d2 = hx * hx + hy * hy;
         const rr = h.r + (hCell - 0.5) * 8;
@@ -203,21 +242,39 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   };
 
   // On GPU, keep all land & riverbank skirt triangles resident in a static VBO (`fb.gpuStatic`)
-  // rebuilt only when the hero crosses a 20-unit cell boundary, wetness shifts, or a scorch appears.
+  // Rebuild when coverage or the baked colors change.
   if (fb.gpuOnly) {
     const cellX = Math.floor(cx / CELL);
     const cellY = Math.floor(cy / CELL);
-    const wetStep = Math.round(f.wet * 10);
-    const snowStep = Math.round(snowCov * 12);
-    const meltStep = snowCov > 0.01 ? `${Math.round(s.fireMeltRadius / 6)}:${s.torches.length}` : "0";
-    const scSig = scorches.length > 0 ? `${scorches.length}:${Math.round(scorches[0].x)}:${ scorches[0].ttl >> 5}` : "0";
-    const lKey = `${s.worldVersion}:${cellX}:${cellY}:${groundR}:${wetStep}:${snowStep}:${meltStep}:${scSig}`;
+    const margin = groundR + CELL + FINE;
+    const packed = fb.gpuScorches;
+    let offset = 0;
+    for (const mark of scorches) {
+      // Use the cache cell's bounds so camera motion within it cannot change
+      // the key. Include fine quad centers beyond the coarse-cell cutoff.
+      const reach = margin + mark.r;
+      if (mark.x < cellX * CELL - reach || mark.x > (cellX + 1) * CELL + reach ||
+          mark.y < cellY * CELL - reach || mark.y > (cellY + 1) * CELL + reach) continue;
+      if (offset === packed.length) break;
+      if (mark.r <= 0) continue;
+      packed[offset++] = mark.x;
+      packed[offset++] = mark.y;
+      packed[offset++] = mark.r;
+      packed[offset++] = 0.62 * Math.min(1, mark.ttl / SCORCH_FADE_TICKS);
+    }
+    fb.gpuScorchCount = offset / 4;
+    const lKey = `${cache.materialKey}:${cellX}:${cellY}:${groundR}`;
+    fb.prof?.begin("land-cache");
     if (lKey !== f.staticLandKey) {
+      const reason = landMaterialChanged ? "land-material" : "land-coverage";
+      fb.prof?.begin(reason);
       f.staticLandKey = lKey;
       f.staticLandVer++;
       const recs = f.staticLandRecs;
-      const pool = f.staticLandPool;
       const waterCells = f.staticWaterCells;
+      const previous = cache.cells;
+      const visible = new Map<string, CachedLandCell>();
+      let cell: CachedLandCell;
       recs.length = 0;
       waterCells.length = 0;
 
@@ -228,25 +285,12 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         r: number, g: number, b: number,
         spec: number, shin: number,
       ): void => {
-        const idx = recs.length;
-        let t = pool[idx];
-        if (!t) {
-          t = {
-            ax, ay, az, bx, by, bz, cx: tx, cy: ty, cz: tz,
-            r, g, b, lights: fb.lights, pre: null,
-            emit: 0, spec, shin, sunMul: 1, maxPoints: 16,
-            mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false, mvx: 0, mvy: 0, mvz: 0,
-          };
-          pool[idx] = t;
-        } else {
-          t.ax = ax; t.ay = ay; t.az = az;
-          t.bx = bx; t.by = by; t.bz = bz;
-          t.cx = tx; t.cy = ty; t.cz = tz;
-          t.r = r; t.g = g; t.b = b;
-          t.lights = fb.lights;
-          t.spec = spec; t.shin = shin;
-        }
-        recs.push(t);
+        cell.records.push({
+          ax, ay, az, bx, by, bz, cx: tx, cy: ty, cz: tz,
+          r, g, b, lights: fb.lights, pre: null,
+          emit: 0, spec, shin, sunMul: 1, maxPoints: 16,
+          mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false, mvx: 0, mvy: 0, mvz: 0,
+        });
       };
 
       const buildStaticQuad = (
@@ -265,7 +309,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
           const wy = rd < hw ? my : ry + Math.sign(my - ry) * Math.max(0, hw - step * 0.5);
           const wi = bakeIndex(mx, wy);
           sampleCell(mx, wy, wi, z00, z10, z01, z11, step);
-          waterCells.push({
+          cell.water.push({
             qx, qy, step, ry, hw,
             br: wi < 0 ? 74 : cellCol.r, bg: wi < 0 ? 138 : cellCol.g, bb: wi < 0 ? 158 : cellCol.b,
           });
@@ -279,15 +323,6 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         const bi = bakeIndex(mx, my);
         sampleCell(mx, my, bi, z00, z10, z01, z11, step);
         const br = cellCol.r, bg = cellCol.g, bb = cellCol.b, ao = cellCol.ao;
-        let sc = 1;
-        for (let i = 0; i < scorches.length; i++) {
-          const dz = scorches[i];
-          const sx = mx - dz.x, sy = my - dz.y, ds2 = sx * sx + sy * sy;
-          if (ds2 < dz.r * dz.r) {
-            const u = 1 - Math.sqrt(ds2) / dz.r;
-            sc *= 1 - 0.62 * u * Math.min(1, dz.ttl / 300);
-          }
-        }
         let aoA = ao, aoB = ao;
         if (bi >= 0) {
           const m = BAKE_N + 1;
@@ -300,8 +335,8 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
             aoB = (c00 + c11 + c01) / 3;
           }
         }
-        const puddle = bi >= 0 && f.wet > 0.12 ? (bakePuddles[bi] / 255) * f.wet : 0;
-        const wk = sc * wetK * (1 - 0.16 * puddle);
+        const puddle = bi >= 0 && wet > 0.12 ? (bakePuddles[bi] / 255) * wet : 0;
+        const wk = wetK * (1 - 0.16 * puddle);
         const vA = aoA * wk, vB = aoB * wk * 0.95;
         let rA = clamp(Math.round(br * vA), 0, 255), gA = clamp(Math.round(bg * vA), 0, 255), bA = clamp(Math.round(bb * vA), 0, 255);
         let rB = clamp(Math.round(br * vB), 0, 255), gB = clamp(Math.round(bg * vB), 0, 255), bB = clamp(Math.round(bb * vB), 0, 255);
@@ -310,7 +345,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
           rA = Math.round(rA + (hSkyR - rA) * pk); gA = Math.round(gA + (hSkyG - gA) * pk); bA = Math.round(bA + (hSkyB - bA) * pk);
           rB = Math.round(rB + (hSkyR - rB) * pk); gB = Math.round(gB + (hSkyG - gB) * pk); bB = Math.round(bB + (hSkyB - bB) * pk);
         }
-        const landSpec = 0.35 * f.wet + 0.65 * puddle + 0.28 * cellCol.snow;
+        const landSpec = 0.35 * wet + 0.65 * puddle + 0.28 * cellCol.snow;
         const landShin = puddle > 0 ? 14 : 10;
         if (stitchMask === 0) {
           pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, rA, gA, bA, landSpec, landShin);
@@ -355,41 +390,56 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
           const dy = my - cy;
           if (dx2 + dy * dy > maxR2) continue;
           const inFineY = y >= fy0 && y < fy1;
-          if (inFineX && inFineY) {
-            const z00 = f.heightAt(x, y), z10 = f.heightAt(x + FINE, y), z20 = f.heightAt(x + CELL, y);
-            const z01 = f.heightAt(x, y + FINE), z11 = f.heightAt(mx, my), z21 = f.heightAt(x + CELL, y + FINE);
-            const z02 = f.heightAt(x, y + CELL), z12 = f.heightAt(x + FINE, y + CELL), z22 = f.heightAt(x + CELL, y + CELL);
-            buildStaticQuad(x, y, FINE, z00, z10, z01, z11, ryL, hwL, 0);
-            buildStaticQuad(x + FINE, y, FINE, z10, z20, z11, z21, ryR, hwR, 0);
-            buildStaticQuad(x, y + FINE, FINE, z01, z11, z02, z12, ryL, hwL, 0);
-            buildStaticQuad(x + FINE, y + FINE, FINE, z11, z21, z12, z22, ryR, hwR, 0);
-          } else {
-            let mask = 0;
+          let shape = inFineX && inFineY ? FINE_CELL : 0;
+          if (shape !== FINE_CELL) {
             if (inFineX) {
-              if (y + CELL === fy0) mask |= 4;
-              else if (y === fy1) mask |= 1;
+              if (y + CELL === fy0) shape |= 4;
+              else if (y === fy1) shape |= 1;
             }
             if (inFineY) {
-              if (x + CELL === fx0) mask |= 2;
-              else if (x === fx1) mask |= 8;
+              if (x + CELL === fx0) shape |= 2;
+              else if (x === fx1) shape |= 8;
             }
-            const z00 = f.heightAt(x, y), z20 = f.heightAt(x + CELL, y);
-            const z02 = f.heightAt(x, y + CELL), z22 = f.heightAt(x + CELL, y + CELL);
-            buildStaticQuad(x, y, CELL, z00, z20, z02, z22, ryM, hwM, mask);
           }
+          const key = `${x}:${y}`;
+          const cached = previous.get(key);
+          if (cached?.shape === shape) {
+            cell = cached;
+          } else {
+            cell = { shape, records: [], water: [] };
+            if (shape === FINE_CELL) {
+              const z00 = f.heightAt(x, y), z10 = f.heightAt(x + FINE, y), z20 = f.heightAt(x + CELL, y);
+              const z01 = f.heightAt(x, y + FINE), z11 = f.heightAt(mx, my), z21 = f.heightAt(x + CELL, y + FINE);
+              const z02 = f.heightAt(x, y + CELL), z12 = f.heightAt(x + FINE, y + CELL), z22 = f.heightAt(x + CELL, y + CELL);
+              buildStaticQuad(x, y, FINE, z00, z10, z01, z11, ryL, hwL, 0);
+              buildStaticQuad(x + FINE, y, FINE, z10, z20, z11, z21, ryR, hwR, 0);
+              buildStaticQuad(x, y + FINE, FINE, z01, z11, z02, z12, ryL, hwL, 0);
+              buildStaticQuad(x + FINE, y + FINE, FINE, z11, z21, z12, z22, ryR, hwR, 0);
+            } else {
+              const z00 = f.heightAt(x, y), z20 = f.heightAt(x + CELL, y);
+              const z02 = f.heightAt(x, y + CELL), z22 = f.heightAt(x + CELL, y + CELL);
+              buildStaticQuad(x, y, CELL, z00, z20, z02, z22, ryM, hwM, shape);
+            }
+          }
+          visible.set(key, cell);
+          for (const tri of cell.records) recs.push(tri);
+          for (const water of cell.water) waterCells.push(water);
         }
       }
+      cache.cells = visible;
+      fb.prof?.end(reason);
     }
-    // Keep static land rig pointer current for the active frame's light rig.
+    fb.prof?.end("land-cache");
     const recs = f.staticLandRecs;
-    for (let i = 0; i < recs.length; i++) recs[i].lights = fb.lights;
     fb.gpuStatic = { key: "lf-land", version: f.staticLandVer, records: recs };
-    // Stream only the animated river water cells each frame.
     const waterCells = f.staticWaterCells;
+    fb.prof?.begin("river");
+    for (let i = 0; i < recs.length; i++) recs[i].lights = fb.lights;
     for (let i = 0; i < waterCells.length; i++) {
       const w = waterCells[i];
       drawWaterCell(w.qx, w.qy, w.step, w.ry, w.hw, w.br, w.bg, w.bb);
     }
+    fb.prof?.end("river");
     return;
   }
 
@@ -442,7 +492,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       const sx = mx - dz.x, sy = my - dz.y, ds2 = sx * sx + sy * sy;
       if (ds2 < dz.r * dz.r) {
         const u = 1 - Math.sqrt(ds2) / dz.r;
-        sc *= 1 - 0.62 * u * Math.min(1, dz.ttl / 300);
+        sc *= 1 - 0.62 * u * Math.min(1, dz.ttl / SCORCH_FADE_TICKS);
       }
     }
     let aoA = ao, aoB = ao;

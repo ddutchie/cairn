@@ -57,6 +57,8 @@ import { GRASS_FS, GRASS_VS } from "./grass";
 import { MOTION_CLEAR } from "./motion";
 import { TAA_FINISH_FS, TAA_FS, TAAU_FS, taaJitter } from "./taa";
 
+const SCORCH_UNIFORMS = Array.from({ length: 12 }, (_, i) => `uScorches[${i}]`);
+
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
 export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
   const raw = new Uint8Array(w * h * 4);
@@ -1129,8 +1131,10 @@ export function makePortRenderer(
       gl.disableVertexAttribArray(grassLocs.aInstPrm);
     }
   };
+  let landScorchCount = 0;
   const drawSet = (s: Set) => {
     gl.useProgram(portProg);
+    gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
     for (const name of PORT_ATTRS) {
       if (locs[name] < 0) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
@@ -1369,6 +1373,15 @@ export function makePortRenderer(
     setFog(start: number, end: number, col: [number, number, number]): void {
       fog = { start, end, col };
       applyCam();
+    },
+    setLandScorches(data: Float32Array, count: number): void {
+      landScorchCount = Math.min(count, SCORCH_UNIFORMS.length);
+      if (!landScorchCount) return;
+      gl.useProgram(portProg);
+      for (let i = 0; i < landScorchCount; i++) {
+        const j = i * 4;
+        gl.uniform4f(u(portProg, SCORCH_UNIFORMS[i]), data[j], data[j + 1], data[j + 2], data[j + 3]);
+      }
     },
     setMist(mist: PortMistUniforms | null): void {
       mistU = mist;

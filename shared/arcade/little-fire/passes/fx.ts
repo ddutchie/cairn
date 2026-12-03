@@ -110,6 +110,7 @@ export function drawBlobShadows(f: FxFrame): void {
   // the painted fans whenever the GPU ran them last frame; the CPU path
   // and pre-first-frame keep blobs as the only grounding.
   if (f.fb.gpuOnly && f.fb.shadowActive) return;
+  f.fb.prof?.begin("blob-shadows");
   f.fb.setLights(null);
   const fireShadowK = fireLightAtten(day).shadow;
   const cast = (wx: number, wy: number, rad: number) => {
@@ -148,6 +149,7 @@ export function drawBlobShadows(f: FxFrame): void {
     cast(r.x, r.y, 3 + r.scale * 2);
   }
   f.fb.setLights(rig);
+  f.fb.prof?.end("blob-shadows");
 }
 
 /** Draw ground-draped slam windup telegraph rings and impact shockwaves inside `fb`. */

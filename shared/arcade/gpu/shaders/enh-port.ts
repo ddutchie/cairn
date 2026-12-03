@@ -7,6 +7,7 @@
 import { GI_SCENE_GLSL } from "./aogi";
 import { MOTION_FS_GLSL, MOTION_VS_GLSL } from "./motion";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
+import { SCORCH_GLSL } from "./scorch";
 
 export const ENH_PORT_VS = `#version 300 es
 in vec3 aPos;
@@ -67,6 +68,7 @@ flat in vec3 vBase;
 flat in vec4 vMist;
 flat in vec4 vFlags;
 flat in vec4 vEmit;
+${SCORCH_GLSL}
 uniform vec3 uEye;
 uniform vec3 uFwd;
 uniform vec3 uAmbient;
@@ -159,6 +161,7 @@ float sampleShadow(vec3 wp, vec3 n) {
 
 void main() {
   oMotion = motionValue();
+  vec3 base = vBase * scorchTint(vWorldPos.xy);
   if (vFlags.w > 0.5) {
     ivec2 px = ivec2(gl_FragCoord.xy);
     if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;
@@ -235,7 +238,7 @@ void main() {
   // shadow terms (no 0.42/0.22 floor the composite applies).
   // Debug view 12 (albedo): the raw base colour, unlit and ungraded.
   if (uDebugView > 11.5) {
-    oCol = vec4(clamp(vBase * (1.0 / 255.0), 0.0, 1.0), 1.0);
+    oCol = vec4(clamp(base * (1.0 / 255.0), 0.0, 1.0), 1.0);
     oGlow = vec4(0.0);
     oNorm = vec4(n * 0.5 + 0.5, 0.12);
     return;
@@ -248,7 +251,7 @@ void main() {
     return;
   }
 
-  vec3 rawLit = vBase * light + vBase * vEmit.x + spec * 255.0;
+  vec3 rawLit = base * light + base * vEmit.x + spec * 255.0;
   if (isWater) {
     float fres = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
     float shimmer = 0.5 + 0.5 * sin(vWorldPos.x * 0.42 + uTime * 2.8 - vWorldPos.y * 0.25);
@@ -262,7 +265,7 @@ void main() {
 
   // Phase 2: HDR bright/emissive extract in oGlow + G-Buffer world normal & reflectivity in oNorm.
   vec3 over = max(rawLit - vec3(232.0), vec3(0.0)) * (1.0 / 255.0);
-  vec3 emGlow = vBase * (vEmit.x * (1.0 / 255.0));
+  vec3 emGlow = base * (vEmit.x * (1.0 / 255.0));
   vec3 glowCol = (over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog);
   if (uHdrHighlights < 0.5) glowCol = clamp(glowCol, 0.0, 1.0);
   oGlow = vec4(glowCol, 0.0);
