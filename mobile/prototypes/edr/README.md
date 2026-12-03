@@ -775,6 +775,21 @@ soften, so the scene reads as a miniature. It runs over TAA's resolved frame:
 With the spill at half res, the cozy close-up's GPU p95 went from 5.32 ms to
 6.45 ms. Computing it per output pixel cost 4.7 ms. Needs TAA.
 
+### Wide bloom and traced point shadows
+
+- Wide bloom: when the game sets `fb.bloomWide` (Little Fire: 0.35 by day to
+  0.8 at night), the half-res bloom is blurred again at quarter res and added
+  at that weight, as in `comp.ts`, for a soft halo round fires and sparks.
+  `--no-bloom-wide` turns it off. It cost nothing measurable.
+- Point shadows: the cube atlas shadows one light, the campfire by priority.
+  With ray tracing, each other point light traces one shadow ray wherever it
+  lights the pixel noticeably. The ray stops 8 units short of the light, so the
+  torch or lantern itself doesn't block it, and ignores nearby swaying trees
+  as GI does. `--no-rt-point-shadows` turns it off. It cost nothing measurable
+  at night (GPU p95 4.89 vs 4.86 ms).
+- Shadow maps themselves cost about 0.05 ms at night (4.87–4.93 ms vs
+  4.81–4.86 ms with `--no-directional-shadows --no-point-shadows`).
+
 ### Pass views
 
 `--view NAME` replaces the frame with one pass. The post passes, sky and

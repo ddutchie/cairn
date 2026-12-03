@@ -74,6 +74,8 @@ final class NativeGameView: UIView {
     // Hardware ray tracing for reflections and foam; `--no-rt` is the control (sky-tinted fallback).
     private let rayScene: NativeRayScene?
     private let rtGI = !ProcessInfo.processInfo.arguments.contains("--no-rt-gi")
+    /// Ray-traced shadows for the point lights the cube atlas doesn't cover.
+    private let rtPointShadows = !ProcessInfo.processInfo.arguments.contains("--no-rt-point-shadows")
     // Denoised GI: raw trace, accumulated history and frame count (ping-pong), blur scratch, result.
     private var giRaw: MTLTexture?
     private var giHistory: [MTLTexture] = []
@@ -690,6 +692,7 @@ final class NativeGameView: UIView {
         frameUniforms[316] = Float(passView)
         let giOn = traced && rtGI && taa && giRaw != nil && giFinal != nil
         frameUniforms[317] = giOn && giValid ? 1 : 0
+        frameUniforms[319] = traced && rtPointShadows ? 1 : 0
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear
@@ -1848,6 +1851,15 @@ final class NativeGameView: UIView {
                 if (i + 1 == int(u[27].z) && reach > 0.0) {
                     pointVisibility = mix(0.22, 1.0, nativePointVisibility(in.world, n, p, pointMap));
                 }
+                #if NATIVE_RT
+                // The other lights trace one shadow ray each where they light this pixel noticeably,
+                // stopping short of the light's own torch or lantern.
+                else if (traced && u[79].w > 0.5 && d > 10.0 && c.w * reach * reach * face > 0.015) {
+                    float3 dir = delta / d;
+                    RTHit h = rtCast(in.world + n * 0.15, dir, d - 8.0, rtScene, rtMaterials);
+                    if (h.hit && !(h.sway && h.t < 3.0)) pointVisibility = 0.22;
+                }
+                #endif
                 light += c.xyz * (c.w * reach * reach * face * pointVisibility);
             }
         }
