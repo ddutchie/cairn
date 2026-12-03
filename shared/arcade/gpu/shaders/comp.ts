@@ -60,6 +60,7 @@ uniform float uQuality;
 // Shore and contact foam on water (0 = off; games opt in), and its clock in seconds.
 uniform float uFoam;
 uniform float uFoamTime;
+uniform float uDetailScale;
 uniform vec3 uEye;
 uniform vec3 uRight;
 uniform vec3 uUp;
@@ -273,7 +274,7 @@ void main() {
     if (uFoam > 0.0 && mat > 0.97 && (uMute & 64) == 0) {
       const float REACH = 12.0;
       float upp = z0 * 2.0 * uHw / (uFocal * sz.x);
-      float rPx = clamp(REACH / max(upp, 0.05), 1.5, 28.0);
+      float rPx = clamp(REACH / max(upp * uDetailScale, 0.05), 1.5, 28.0) * uDetailScale;
       float contact = 0.0;
       float hits = 0.0;
       for (int k = 0; k < 16; k++) {

@@ -368,8 +368,10 @@ void main() {
     float pz = dot(pd, uPrevFwd);
     if (pz > uNear) {
       vec2 pUv = vec2(dot(pd, uPrevRight) * uPrevFocal / uPrevHw, dot(pd, uPrevUp) * uPrevFocal / uPrevHh) / pz * 0.5 + 0.5;
-      if (pUv.x > 0.005 && pUv.x < 0.995 && pUv.y > 0.005 && pUv.y < 0.995) {
-        vec4 hist = texture(uPrevVol, pUv);
+      // Transport the fog pixel center by the depth sample's motion.
+      vec2 histUv = uv + (pUv - cRef);
+      if (histUv.x > 0.005 && histUv.x < 0.995 && histUv.y > 0.005 && histUv.y < 0.995) {
+        vec4 hist = texture(uPrevVol, histUv);
         vec4 slack = vec4(0.05, 0.05, 0.05, 0.06);
         hist = clamp(hist, mn - slack, mx + slack);
         cur = mix(cur, hist, 0.78);

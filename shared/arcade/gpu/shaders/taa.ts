@@ -42,9 +42,17 @@ uniform sampler2D uCur;
 uniform sampler2D uHist;
 uniform sampler2D uMotion;
 uniform sampler2D uDepthMap;
+uniform sampler2D uPrevDepth;
+uniform vec2 uClip;
+uniform vec2 uPrevClip;
+uniform vec2 uDepthJitterDelta;
 uniform float uHasHist;
 out vec4 oCol;
 ${MOTION_DECODE_GLSL}
+
+float viewDepth(float d, vec2 clip) {
+  return 1.0 / mix(1.0 / clip.x, 1.0 / clip.y, d);
+}
 
 vec3 toYCoCg(vec3 c) {
   return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25)));
@@ -104,6 +112,21 @@ void main() {
   vec2 off = mv.a > 0.5 ? motionUv(mv) : vec2(0.0);
   vec2 prevUv = uv + off;
   if (prevUv.x < 0.0 || prevUv.y < 0.0 || prevUv.x > 1.0 || prevUv.y > 1.0) { oCol = cur; return; }
+
+  vec2 prevDepthUv = prevUv + uDepthJitterDelta;
+  if (any(lessThan(prevDepthUv, vec2(0.0))) || any(greaterThanEqual(prevDepthUv, vec2(1.0)))) {
+    oCol = cur;
+    return;
+  }
+  float curDepth = texelFetch(uDepthMap, px, 0).r;
+  float oldDepth = texture(uPrevDepth, prevDepthUv).r;
+  float expectedZ = viewDepth(curDepth, uClip) + (mv.a > 0.5 ? motionFwd(mv) : 0.0);
+  float oldZ = viewDepth(oldDepth, uPrevClip);
+  if ((curDepth >= 1.0) != (oldDepth >= 1.0) ||
+      (curDepth < 1.0 && abs(expectedZ - oldZ) > max(1.0, expectedZ * 0.03))) {
+    oCol = cur;
+    return;
+  }
 
   // Clip the history toward the box's centre until it lies inside it.
   vec3 hist = toYCoCg(historyAt(prevUv, sz));

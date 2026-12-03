@@ -45,6 +45,9 @@ uniform vec3 uGiRight;
 uniform vec3 uGiUp;
 uniform vec3 uGiFwd;
 uniform vec3 uGiLens;
+uniform sampler2D uGiPrevDepth;
+uniform vec2 uGiPrevClip;
+uniform vec2 uGiPrevJitter;
 ${GI_CODEC_GLSL_BODY}
 vec4 giAmbient(vec3 wp) {
   vec3 d = wp - uGiEye;
@@ -52,6 +55,9 @@ vec4 giAmbient(vec3 wp) {
   if (z <= 0.5) return vec4(0.0);
   vec2 uv = vec2(dot(d, uGiRight) * uGiLens.x / uGiLens.y, dot(d, uGiUp) * uGiLens.x / uGiLens.z) / z * 0.5 + 0.5;
   if (uv.x < 0.002 || uv.y < 0.002 || uv.x > 0.998 || uv.y > 0.998) return vec4(0.0);
+  float prevDepth = texture(uGiPrevDepth, uv + uGiPrevJitter).r;
+  float prevZ = 1.0 / mix(1.0 / uGiPrevClip.x, 1.0 / uGiPrevClip.y, prevDepth);
+  if (abs(prevZ - z) > max(1.0, z * 0.03)) return vec4(0.0);
   return vec4(giDecode(texture(uGiLight, uv).rgb), 1.0);
 }
 `;
@@ -63,6 +69,7 @@ uniform sampler2D uBloom;
 uniform sampler2D uNormalMap;
 uniform sampler2D uDepthMap;
 uniform vec2 uDstSize;
+uniform float uDetailScale;
 uniform vec3 uEye;
 uniform vec3 uRight;
 uniform vec3 uUp;
@@ -95,7 +102,7 @@ ${GI_CODEC_GLSL}${SKY_DOME_GLSL}
 
 const float PI = 3.14159265;
 // Tap distance bands (world units) for the GI/AO horizon march.
-const float GI_BANDS[5] = float[5](0.5, 4.0, 14.0, 34.0, 72.0);
+const float GI_BANDS[6] = float[6](0.5, 4.0, 8.0, 14.0, 34.0, 72.0);
 
 // Light leaving a tapped surface: its direct light (plus bloom for bright
 // emitters), and a share of the bounce light it received last frame, tinted by
@@ -156,11 +163,10 @@ void main() {
   float ang0 = fract(bn.r + uJitter) * PI;
   float jr = fract(bn.g + uJitter * 1.6180339);
   float R_ao = 16.0;
-  // Bounce gathers out to 72 units. Each of the four taps per side covers its
+  // Bounce gathers out to 72 units. Each of the five taps per side covers its
   // own distance band (jittered within it), so near taps still feed the AO and
   // the far ones carry the fire's light across the clearing.
   float R_gi = 72.0;
-  float pxK = fullSz.x / max(2.0 * uHw, 1.0);
   float visSum = 0.0;
   float wSum = 0.0;
   vec3 giAcc = vec3(0.0);
@@ -194,18 +200,20 @@ void main() {
     float cMaxGiB = cBaseB;
     vec3 giSlice = vec3(0.0);
 
-    for (int i = 0; i < 4; i++) {
-      float ws = mix(GI_BANDS[i], GI_BANDS[i + 1], 0.15 + jr * 0.85);
-      // uFocal is in base pixels, the taps step in depth texels (Crisp makes
-      // those smaller): scale so a band reaches the same distance at any Crisp.
-      float stepPx = clamp(ws * uFocal / max(z0, 1.0), float(i) + 1.0, 96.0) * pxK;
+    for (int i = 0; i < 5; i++) {
+      float bandJitter = fract(jr + float(i) * 0.61803399);
+      float ws = mix(GI_BANDS[i], GI_BANDS[i + 1], bandJitter);
+      // uFocal projects directly into depth texels. The tap limits are in
+      // base pixels so the distance bands keep their reach with Crisp.
+      float stepPx = clamp(ws * uFocal / max(z0, 1.0),
+        uDetailScale, 96.0 * uDetailScale);
       // Each tap stands for the stretch of its slice since the last one.
       float tapLod = clamp(log2(stepPx) - 1.0, 0.75, 5.0);
 
       // Forward (+d2) tap
-      vec2 sPx = floor(clamp(cPx + d2 * stepPx, vec2(0.0), fullSz - 1.0)) + 0.5;
+      vec2 sPx = floor(cPx + d2 * stepPx) + 0.5;
       vec2 suv = sPx / fullSz;
-      float z1 = viewZ(suv);
+      float z1 = all(greaterThan(suv, vec2(0.0))) && all(lessThan(suv, vec2(1.0))) ? viewZ(suv) : uFar;
       if (z1 < uFar * 0.96) {
         vec3 W = worldPosAt(suv, z1) - P;
         float dist = length(W);
@@ -234,9 +242,9 @@ void main() {
       }
 
       // Backward (-d2) tap
-      sPx = floor(clamp(cPx - d2 * stepPx, vec2(0.0), fullSz - 1.0)) + 0.5;
+      sPx = floor(cPx - d2 * stepPx) + 0.5;
       suv = sPx / fullSz;
-      z1 = viewZ(suv);
+      z1 = all(greaterThan(suv, vec2(0.0))) && all(lessThan(suv, vec2(1.0))) ? viewZ(suv) : uFar;
       if (z1 < uFar * 0.96) {
         vec3 W = worldPosAt(suv, z1) - P;
         float dist = length(W);
@@ -411,11 +419,16 @@ void main() {
     vec4 mv = uHasMotion > 0.5 ? texture(uMotion, cRef) : vec4(0.0);
     if (mv.a > 0.5) {
       pUv = cRef + motionUv(mv);
-      pz -= motionFwd(mv);
+      pz = z0 + motionFwd(mv);
     }
+    // Depth and AO/GI use different texel centers with supersampling.
+    // Apply the motion of the depth sample to the AO/GI pixel center.
+    vec2 motion = pUv - cRef;
+    vec2 histUv = uv + motion;
     if (pz > uNear) {
-      if (pUv.x > 0.005 && pUv.x < 0.995 && pUv.y > 0.005 && pUv.y < 0.995) {
-        vec4 hist = texture(uPrevAoGi, pUv);
+      if (pUv.x > 0.005 && pUv.x < 0.995 && pUv.y > 0.005 && pUv.y < 0.995 &&
+          histUv.x > 0.005 && histUv.x < 0.995 && histUv.y > 0.005 && histUv.y < 0.995) {
+        vec4 hist = texture(uPrevAoGi, histUv);
         // Variance clipping: history may sit within 1.5 sigma of the local
         // mean, so noise in this frame no longer throws good history away the
         // way a tight min/max box did. AO keeps the min/max box.
@@ -426,7 +439,7 @@ void main() {
         hist.a = clamp(hist.a, mn.a - 0.08, mx.a + 0.08);
         // Accumulate longer where the surface barely moved on screen (about 16
         // frames when still, 4 when moving), so the jittered taps average out.
-        float motionPx = length((pUv - uv) * uDstSize);
+        float motionPx = length(motion * uDstSize);
         float histW = mix(0.94, 0.76, clamp(motionPx * 0.5, 0.0, 1.0));
         // Disocclusion: last frame's depth at the reprojected spot should be
         // this point's depth as last frame's camera saw it. Something nearer

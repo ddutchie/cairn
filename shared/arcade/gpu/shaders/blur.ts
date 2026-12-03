@@ -11,7 +11,7 @@ uniform vec2 uStep;
 out vec4 oCol;
 void main() {
   vec2 p = gl_FragCoord.xy / uDstSize;
-  vec2 d = uStep / vec2(textureSize(uTex, 0));
+  vec2 d = uStep / uDstSize;
   vec3 acc = texture(uTex, p).rgb * 0.227027;
   acc += (texture(uTex, p + d * 1.384615).rgb + texture(uTex, p - d * 1.384615).rgb) * 0.316216;
   acc += (texture(uTex, p + d * 3.230769).rgb + texture(uTex, p - d * 3.230769).rgb) * 0.070270;

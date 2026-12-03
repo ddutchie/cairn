@@ -91,7 +91,7 @@ void main() {
   // it, as a real lens does: take the strongest near blur among nearer
   // neighbours on two rings, fading with distance, so its edge goes soft
   // instead of being cut sharp against the subject.
-  float r = 5.0 * max(1.0, sz.y / 320.0);
+  float r = 5.0 * sz.y / 320.0;
   float spill = 0.0;
   for (int i = 0; i < 8; i++) {
     float a = float(i) * 0.785398 + 0.39;

@@ -186,7 +186,7 @@ ${SKY_DOME_GLSL}
 void main() {
   oNorm = vec4(0.0);
   // The sky has no motion target: the passes that read it skip sky pixels.
-  oMotion = vec4(0.5, 0.5, 0.5, 0.0);
+  oMotion = vec4(0.0);
   // Shadow debug view: white sky to match the black-shadows-on-white world.
   if (uDebugView > 8.5 && uDebugView < 9.5) {
     oCol = vec4(1.0);
