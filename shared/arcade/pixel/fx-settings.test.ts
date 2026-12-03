@@ -44,10 +44,14 @@ describe("arcade visual effect settings", () => {
 });
 
 describe("capCrisp", () => {
-  it("plays a saved 4x at the phone's 2x and leaves lower settings alone", () => {
-    expect(capCrisp({ crisp: 4 }, PHONE_MAX_CRISP).crisp).toBe(2);
-    expect(capCrisp({ crisp: 2 }, PHONE_MAX_CRISP).crisp).toBe(2);
-    expect(capCrisp({ crisp: 0 }, PHONE_MAX_CRISP).crisp).toBe(0);
-    expect(capCrisp({ bloom: false }, PHONE_MAX_CRISP)).toEqual({ bloom: false });
+  it("lowers a Crisp above the cap and leaves lower settings alone", () => {
+    expect(capCrisp({ crisp: 4 }, 2).crisp).toBe(2);
+    expect(capCrisp({ crisp: 2 }, 2).crisp).toBe(2);
+    expect(capCrisp({ crisp: 0 }, 2).crisp).toBe(0);
+    expect(capCrisp({ bloom: false }, 2)).toEqual({ bloom: false });
+  });
+
+  it("lets a phone play 4x", () => {
+    expect(capCrisp({ crisp: 4 }, PHONE_MAX_CRISP).crisp).toBe(4);
   });
 });
