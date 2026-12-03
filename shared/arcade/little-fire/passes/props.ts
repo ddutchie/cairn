@@ -25,13 +25,45 @@ export type PropsFrame = Pick<FrameCtx,
 const TREE_FLAMES: MeshFlameOpts = { count: 6, size: 0.42, sway: true };
 const STONE_FLAMES: MeshFlameOpts = { count: 3, size: 0.45, topFrac: 0.6 };
 
+const SCENERY_CELL = 80;
+type SceneryPoint = { x: number; y: number };
+interface SceneryWindow {
+  x: number;
+  y: number;
+  radius: number;
+  length: number;
+  indices: number[];
+}
+const sceneryWindows = new WeakMap<readonly SceneryPoint[], SceneryWindow>();
+
+/** Reuse an ordered candidate list until the focus leaves its coarse cell. */
+function nearbyScenery(list: readonly SceneryPoint[], cx: number, cy: number, radius: number): readonly number[] {
+  const x = Math.floor(cx / SCENERY_CELL) * SCENERY_CELL;
+  const y = Math.floor(cy / SCENERY_CELL) * SCENERY_CELL;
+  const cached = sceneryWindows.get(list);
+  if (cached?.x === x && cached.y === y && cached.radius === radius && cached.length === list.length) {
+    return cached.indices;
+  }
+  // Include the full draw radius for every focus position in the cell.
+  const x0 = x - radius, x1 = x + SCENERY_CELL + radius;
+  const y0 = y - radius, y1 = y + SCENERY_CELL + radius;
+  const indices: number[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) indices.push(i);
+  }
+  sceneryWindows.set(list, { x, y, radius, length: list.length, indices });
+  return indices;
+}
+
 export function drawRocks(f: PropsFrame): void {
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = f;
   const forest = getForestMeshes();
-  for (const r of s.rocks) {
+  for (const index of nearbyScenery(s.rocks, cx, cy, Math.sqrt(propR2))) {
+    const r = s.rocks[index];
     if ((r.x - cx) ** 2 + (r.y - cy) ** 2 > propR2) continue;
     let mesh: Mesh3D;
     const tint = 1;
@@ -306,7 +338,8 @@ function drawDecorList(f: PropsFrame, list: readonly DecorProp[], decorR: number
   const fb = f.fb;
   const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = f;
   const wind = s.calm ? 0 : treeWind(s.weather);
-  for (const d of list) {
+  for (const index of nearbyScenery(list, cx, cy, decorR)) {
+    const d = list[index];
     if (Math.abs(d.x - cx) > decorR || Math.abs(d.y - cy) > decorR) continue;
     const mesh = propMesh(d.kind, d.v);
     if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s + (mesh.sway ? 6 : 0))) continue;
@@ -339,7 +372,8 @@ export function drawTrees(f: PropsFrame): void {
   const { cx, cy, propR2, cx: focusX, cy: focusY, cz: focusZ } = f;
   const forest = getForestMeshes();
   const wind = s.calm ? 0 : treeWind(s.weather);
-  for (const tr of s.trees) {
+  for (const index of nearbyScenery(s.trees, cx, cy, Math.sqrt(propR2))) {
+    const tr = s.trees[index];
     if ((tr.x - cx) ** 2 + (tr.y - cy) ** 2 > propR2) continue;
     if (tr.respawnTimer > 0) {
       const isSap = tr.respawnTimer < CYCLE_FRAMES;
@@ -378,7 +412,7 @@ export function drawTrees(f: PropsFrame): void {
     fb.stipple = tFade === "stipple";
     if (!s.calm) {
       const gust = 0.6 + 0.4 * Math.sin(s.t * 0.035 + tr.x * 0.012 + tr.y * 0.008);
-      const sw = treeWind(s.weather) * (gust + 0.15 * Math.sin(s.t * 0.21 + tr.x));
+      const sw = wind * (gust + 0.15 * Math.sin(s.t * 0.21 + tr.x));
       fb.swayX = sw;
       fb.swayY = sw * 0.35;
       fb.swayH = (mesh.cz + mesh.rad) * tr.scale;

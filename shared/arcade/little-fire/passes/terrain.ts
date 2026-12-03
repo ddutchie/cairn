@@ -422,7 +422,12 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
             }
           }
           visible.set(key, cell);
-          for (const tri of cell.records) recs.push(tri);
+          for (const tri of cell.records) {
+            // The backend refreshes the resident draw's rig each frame.
+            // Normalize references here so the next upload stays one group.
+            tri.lights = fb.lights;
+            recs.push(tri);
+          }
           for (const water of cell.water) waterCells.push(water);
         }
       }
@@ -434,7 +439,6 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     fb.gpuStatic = { key: "lf-land", version: f.staticLandVer, records: recs };
     const waterCells = f.staticWaterCells;
     fb.prof?.begin("river");
-    for (let i = 0; i < recs.length; i++) recs[i].lights = fb.lights;
     for (let i = 0; i < waterCells.length; i++) {
       const w = waterCells[i];
       drawWaterCell(w.qx, w.qy, w.step, w.ry, w.hw, w.br, w.bg, w.bb);
