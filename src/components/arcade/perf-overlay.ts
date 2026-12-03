@@ -9,12 +9,6 @@ import { arcadeFx, DEBUG3D_GROUPS, type ArcadeFx } from "@cairn/shared/arcade/pi
 import { HitchRecorder, type FrameWork } from "@cairn/shared/arcade/pixel/hitch";
 import type { BenchRun } from "./gpu-bench";
 import { benchText } from "./gpu-bench";
-
-/** The host's note on the display frame rate (`window.cairnFrameRate`), if it left one. */
-const frameRateNote = (): string[] => {
-  const note = (globalThis as { cairnFrameRate?: unknown }).cairnFrameRate;
-  return typeof note === "string" ? [note] : [];
-};
 import { drawBenchRow, drawHitchButton, drawHitchLabel, drawPassRow, drawPerfTab, HITCH_BTN_W, HITCH_H, HITCH_LABEL_W, hudContentH, HUD_W, PASS_H, ProfilerHud, TAB_H, TAB_W, type ProfilerHudStats } from "@cairn/shared/arcade/pixel/profiler-hud";
 
 /** Backing pixels per game pixel; the CSS size shrinks on narrow screens. */
@@ -268,8 +262,6 @@ export function mountPerfOverlay(parent: HTMLElement, onPatch: (patch: Partial<A
           `screen ${window.innerWidth}x${window.innerHeight} @${window.devicePixelRatio}x, settings: crisp ${fx.crisp}, taa ${fx.taa}, quality ${fx.quality}`,
           `build ${options.build ?? "unknown"}`,
           navigator.userAgent,
-          // Set by the phone app: whether WebKit's near-60 fps cap was lifted.
-          ...frameRateNote(),
         ])),
         (e: unknown) => showSheet(`Benchmark failed: ${e instanceof Error ? e.message : String(e)}`),
       )

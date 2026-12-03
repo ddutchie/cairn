@@ -1,7 +1,0 @@
-{
-  "name": "webview-frame-rate",
-  "version": "0.1.0",
-  "description": "Lets WKWebView pages animate at the full ProMotion rate (120 Hz) instead of WebKit's default near-60 fps cap. Local Expo module (iOS only).",
-  "main": "index.ts",
-  "private": true
-}
