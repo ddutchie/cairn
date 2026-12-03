@@ -1,0 +1,586 @@
+import { LittleFireSim, WORLD_R } from "../../../shared/arcade/little-fire/sim";
+import { BAKE_R } from "../../../shared/arcade/little-fire/ground";
+import { LittleFireRenderer } from "../../../shared/arcade/little-fire/render";
+import { ADVANCE, GLYPH_H, GLYPH_W } from "../../../shared/arcade/pixel/font";
+import { buildLightVP } from "../../../shared/arcade/gpu/shaders/sun-shadow";
+import { grassTemplate } from "../../../shared/arcade/gpu/shaders/grass";
+import { volSteps } from "../../../shared/arcade/gpu/shaders/vol";
+import { NO_HUD } from "../../../shared/arcade/pixel/hud";
+import { setArcadeFx } from "../../../shared/arcade/pixel/fx-settings";
+import { setupNight8 } from "../../../scripts/arcade-play/games";
+import { TERRAIN_WORKER_SOURCE } from "../../../shared/arcade/little-fire/passes/terrain-worker-source";
+import { createTerrainBackground } from "../../../shared/arcade/little-fire/passes/terrain-work";
+
+class Stream {
+  size = 0;
+
+  constructor(capacity = 4096) { this.data = new Float32Array(capacity); }
+
+  reserve(count) {
+    if (this.data.length >= count) return;
+    const next = new Float32Array(Math.max(count, this.data.length * 2));
+    next.set(this.data);
+    this.data = next;
+  }
+
+  view() { return this.data.subarray(0, this.size); }
+}
+
+function writeWorld(records, output, mesh, lit) {
+  // One record per triangle. Metal expands the three vertices and computes
+  // the face normal, avoiding duplicate attributes and normalization in JS.
+  const stride = mesh ? 20 : 16;
+  output.reserve(records.length * stride);
+  const bytes = output.data;
+  let i = 0;
+  for (const t of records) {
+    bytes[i] = t.ax; bytes[i + 1] = t.ay; bytes[i + 2] = t.az;
+    bytes[i + 3] = t.bx; bytes[i + 4] = t.by; bytes[i + 5] = t.bz;
+    bytes[i + 6] = t.cx; bytes[i + 7] = t.cy; bytes[i + 8] = t.cz;
+    bytes[i + 9] = t.r; bytes[i + 10] = t.g; bytes[i + 11] = t.b;
+    bytes[i + 12] = t.emit ?? 0; bytes[i + 13] = t.sunMul ?? 1; bytes[i + 14] = (lit ?? !!t.lights) ? 1 : 0;
+    if (mesh) {
+      const index = i / stride * 3;
+      bytes[i + 16] = mesh.sway?.[index] ?? -1;
+      bytes[i + 17] = mesh.sway?.[index + 1] ?? -1;
+      bytes[i + 18] = mesh.sway?.[index + 2] ?? -1;
+    }
+    i += stride;
+  }
+  output.size = i;
+}
+
+const noop = () => {};
+const width = 233, height = 320;
+setArcadeFx({ acoustics: false, grain: false });
+const sim = new LittleFireSim({ width, height, hud: NO_HUD, inputMode: "touch", best: 0, projects: [] });
+setupNight8(sim, width, height);
+const river = new Stream();
+const world = new Stream(), overlay = new Stream();
+// The shared framebuffer's per-object motion (fb.motionX/Y/Z, set by beginMotion
+// around a mover's draw: the same source WebGL's aVel uses), packed into one float
+// that is an exact integer: 1 + three 8-bit axes over ±8 world units, 0 = none.
+// At 120 Hz a mover covers far less than 8 units per frame; larger jumps get none.
+function motionCode() {
+  const fb = renderer.fb;
+  const x = fb.motionX, y = fb.motionY, z = fb.motionZ;
+  if (x === 0 && y === 0 && z === 0) return 0;
+  if (Math.abs(x) > 8 || Math.abs(y) > 8 || Math.abs(z) > 8) return 0;
+  const q = (v) => Math.round((v + 8) * 254 / 16);
+  return 1 + q(x) + q(y) * 256 + q(z) * 65536;
+}
+function captureWorldTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, emit, sunMul, lit) {
+  const i = world.size;
+  const end = i + 16;
+  if (end > world.data.length) world.reserve(end);
+  const data = world.data;
+  data[i] = ax; data[i + 1] = ay; data[i + 2] = az;
+  data[i + 3] = bx; data[i + 4] = by; data[i + 5] = bz;
+  data[i + 6] = cx; data[i + 7] = cy; data[i + 8] = cz;
+  data[i + 9] = r; data[i + 10] = g; data[i + 11] = b;
+  data[i + 12] = emit; data[i + 13] = sunMul; data[i + 14] = lit ? 1 : 0;
+  data[i + 15] = motionCode();
+  world.size = end;
+}
+const terrainUpdates = [], terrainRemovals = [];
+const packedLand = new WeakMap();
+let cachedLand = null;
+let residentLand = new Map();
+let flatLand = false;
+let backgroundTerrain;
+let workerCells = 0;
+let terrainWalk = null;
+let cozyExitFrames = 0;
+let cozyCycleFrame = -1;
+const uniforms = new Float32Array(268);
+let cachedPuddles = null;
+let puddleMap = null;
+const lightVP = uniforms.subarray(112, 128);
+let grassVersion = -1;
+let grass = null;
+let grassCount = 0;
+const lightCamera = { eye: [0, 0, 0], fwd: [0, 0, 1] };
+const sunDirection = [0, 0, 1];
+let directionalShadows = false;
+let shadowDebug = false;
+let pointShadows = false;
+let pointDebug = false;
+let shadowCasters = null;
+let capturing = false;
+const profile = new Float32Array(27);
+const spanStarts = new Float64Array(profile.length);
+const spanIndex = { setup: 1, terrain: 2, camp: 3, props: 4, actors: 5, fx: 6, blit: 7, river: 10, "land-cache": 11, "blob-shadows": 12, "props-rocks": 13, "props-scatter": 14, "props-grass": 15, "props-decor": 16, "props-trees": 17, "props-drops": 18, "world-overlay": 19, hud: 20, "land-material": 21, "land-coverage": 22, "actors-foes": 23, "actors-wildlife": 24, "actors-fx": 25, "actors-hero": 26 };
+const profiler = {
+  begin(name) {
+    const i = spanIndex[name];
+    if (i !== undefined) spanStarts[i] = performance.now();
+  },
+  end(name) {
+    const i = spanIndex[name];
+    if (i !== undefined) profile[i] += performance.now() - spanStarts[i];
+  },
+  add() {}
+};
+const colors = new Map();
+
+function rgba(hex) {
+  let color = colors.get(hex);
+  if (!color) {
+    const value = parseInt(hex.slice(1), 16);
+    color = [(value >> 16 & 255) / 255, (value >> 8 & 255) / 255, (value & 255) / 255];
+    if (colors.size < 4096) colors.set(hex, color);
+  }
+  return color;
+}
+
+function rect(x, y, w, h, color, a = 1) {
+  if (!capturing || w <= 0 || h <= 0 || a <= 0) return;
+  const c = rgba(color);
+  const i = overlay.size;
+  overlay.reserve(i + 8);
+  const data = overlay.data;
+  data[i] = x;
+  data[i + 1] = y;
+  data[i + 2] = w;
+  data[i + 3] = h;
+  data[i + 4] = c[0];
+  data[i + 5] = c[1];
+  data[i + 6] = c[2];
+  data[i + 7] = a;
+  overlay.size += 8;
+}
+
+const glyphRuns = [];
+function getGlyphRuns(font, index) {
+  let runs = glyphRuns[index];
+  if (runs) return runs;
+  runs = [];
+  for (let row = 0; row < GLYPH_H; row++) {
+    const offset = (row * font.w + index * ADVANCE) * 4;
+    let start = 0;
+    for (let col = 0; col <= GLYPH_W; col++) {
+      if (col < GLYPH_W && font.pixels[offset + col * 4 + 3]) continue;
+      if (start < col) runs.push(start, row, col - start);
+      start = col + 1;
+    }
+  }
+  glyphRuns[index] = runs;
+  return runs;
+}
+
+const meshes = new WeakMap();
+const packedInstances = new Stream();
+const newMeshes = [];
+const activeBatches = [];
+const batches = [];
+let meshCount = 0;
+let meshTriangles = 0;
+function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY = 0, swayZ = 0, swayWeightScale = 0) {
+  let batch = meshes.get(mesh);
+  if (!batch) {
+    // Leave transient meshes on the old path once the prototype cache is full.
+    if (meshCount >= 512 || meshTriangles + mesh.tris.length > 120_000) return false;
+    batch = { id: ++meshCount, instances: new Stream() };
+    meshes.set(mesh, batch);
+    meshTriangles += mesh.tris.length;
+    const geometry = new Stream();
+    writeWorld(mesh.tris, geometry, mesh);
+    newMeshes.push({ id: batch.id, triangles: geometry.view() });
+  }
+  const dst = batch.instances;
+  if (dst.size === 0) activeBatches.push(batch);
+  const i = dst.size;
+  dst.reserve(i + 24);
+  dst.data.set(transform, i);
+  dst.data[i + 12] = tint;
+  dst.data[i + 13] = emit ?? -1;
+  dst.data[i + 14] = sunMul;
+  dst.data[i + 15] = lit ? 1 : 0;
+  dst.data[i + 16] = swayX;
+  dst.data[i + 17] = swayY;
+  dst.data[i + 18] = swayZ;
+  dst.data[i + 19] = swayWeightScale;
+  dst.data[i + 20] = motionCode();
+  dst.data[i + 21] = dst.data[i + 22] = dst.data[i + 23] = 0;
+  dst.size += 24;
+  return true;
+}
+
+function captureRigidMesh(mesh, transform, tint, emit, sunMul, lit, swayX, swayY, swayZ) {
+  return !swayX && !swayY && !swayZ && captureMesh(mesh, transform, tint, emit, sunMul, lit);
+}
+
+function packInstances() {
+  packedInstances.size = 0;
+  batches.length = 0;
+  for (const batch of activeBatches) {
+    const src = batch.instances;
+    batches.push(batch.id, packedInstances.size / 24, src.size / 24);
+    packedInstances.reserve(packedInstances.size + src.size);
+    packedInstances.data.set(src.view(), packedInstances.size);
+    packedInstances.size += src.size;
+    src.size = 0;
+  }
+  activeBatches.length = 0;
+}
+
+let riverVersion = -1;
+let riverSeen = false;
+let riverDirty = false;
+function captureRiver(version, cells) {
+  riverSeen = true;
+  if (version === riverVersion) return;
+  riverVersion = version;
+  riverDirty = true;
+  river.size = cells.length * 8;
+  river.reserve(river.size);
+  let i = 0;
+  for (const cell of cells) {
+    river.data[i++] = cell.qx;
+    river.data[i++] = cell.qy;
+    river.data[i++] = cell.step;
+    river.data[i++] = -1.5;
+    river.data[i++] = cell.br / 255;
+    river.data[i++] = cell.bg / 255;
+    river.data[i++] = cell.bb / 255;
+    river.data[i++] = 0;
+  }
+}
+
+function packTerrainBlock(block, lit) {
+  let packed = packedLand.get(block);
+  if (!packed || packed.lit !== lit) {
+    const output = new Stream(block.length * 16);
+    writeWorld(block, output, undefined, lit);
+    packed = { data: output.data, lit };
+    packedLand.set(block, packed);
+  }
+  return packed.data;
+}
+
+function packLandChunk(chunk, stream, lit, previous) {
+  const previousSize = stream.size;
+  stream.size = chunk.triCount * 16;
+  stream.reserve(stream.size);
+  const blocks = chunk.blocks;
+  const old = previous?.lit === lit ? previous.chunk.blocks : undefined;
+  let first = 0, last = blocks.length;
+  let offset = 0;
+  if (old) {
+    const shared = Math.min(old.length, blocks.length);
+    while (first < shared && old[first] === blocks[first]) offset += blocks[first++].length * 16;
+    let oldLast = old.length;
+    let suffixSize = 0;
+    while (last > first && oldLast > first && old[oldLast - 1] === blocks[last - 1]) {
+      suffixSize += blocks[--last].length * 16;
+      oldLast--;
+    }
+    if (suffixSize && previousSize !== stream.size) {
+      stream.data.copyWithin(stream.size - suffixSize, previousSize - suffixSize, previousSize);
+    }
+  }
+  for (let i = first; i < last; i++) {
+    const block = blocks[i];
+    if (block.length === 0) continue;
+    const packed = packTerrainBlock(block, lit);
+    stream.data.set(packed, offset);
+    offset += packed.length;
+  }
+}
+
+function captureWorld(fb) {
+  const camera = fb.recordCam;
+  if (!camera || !fb.record) return true;
+  capturing = true;
+  grassCount = fb.gpuStatic?.key === "lf-land" ? fb.gpuGrassCount : 0;
+  uniforms[132] = fb.gpuScorchCount;
+  if (fb.gpuScorchCount) uniforms.set(fb.gpuScorches, 136);
+  const mist = fb.mist;
+  const mistAmount = (sim.cave ? mist?.amount : mist?.volAmount ?? mist?.amount) ?? 0;
+  uniforms[187] = mistAmount;
+  if (mist && mistAmount > 0) {
+    const clearings = mist.clearings ?? [];
+    const count = Math.min(clearings.length, 16);
+    uniforms.set([
+      mist.r / 255, mist.g / 255, mist.b / 255, mistAmount,
+      sim.cave ? mist.top : mist.volTop ?? mist.top, mist.depth, mist.density ?? 1, mist.haze ?? 0.2,
+      mist.shafts ?? 1, mist.glow ?? 1, volSteps(mistAmount), count,
+    ], 184);
+    for (let i = 0; i < count; i++) {
+      const clearing = clearings[i];
+      const offset = 196 + i * 4;
+      uniforms[offset] = clearing.x;
+      uniforms[offset + 1] = clearing.y;
+      uniforms[offset + 2] = clearing.r;
+      uniforms[offset + 3] = clearing.strength;
+    }
+  }
+  if (grassCount && fb.gpuGrassVersion !== grassVersion) {
+    grassVersion = fb.gpuGrassVersion;
+    grass = fb.gpuGrass.subarray(0, grassCount * 6);
+  }
+  const focus = fb.gpuGrassFocus;
+  uniforms[128] = focus?.[0] ?? 0;
+  uniforms[129] = focus?.[1] ?? 0;
+  uniforms[130] = focus?.[2] ?? 0;
+  uniforms[131] = fb.gpuGrassWind;
+  uniforms.set(fb.gpuGrassLod, 260);
+  const wetness = fb.gpuLandWetness;
+  uniforms[264] = wetness?.amount ?? 0;
+  uniforms[265] = wetness?.side ?? 0;
+  uniforms[266] = wetness?.extent ?? 0;
+  if (wetness && wetness.puddles !== cachedPuddles) {
+    cachedPuddles = wetness.puddles;
+    puddleMap = cachedPuddles;
+  }
+  const packStart = performance.now();
+  const land = fb.gpuStatic;
+  if (land !== cachedLand) {
+    cachedLand = land;
+    const next = new Map();
+    const lit = !!fb.lights;
+    const chunks = !land ? [] : !flatLand && land.chunks ? land.chunks : [{ key: "flat", bounds: null, records: land.records }];
+    for (const chunk of chunks) {
+      const previous = residentLand.get(chunk.key);
+      if (previous?.chunk === chunk && previous.lit === lit) {
+        next.set(chunk.key, previous);
+        continue;
+      }
+      const stream = previous?.stream ?? new Stream();
+      if (chunk.blocks) packLandChunk(chunk, stream, lit, previous);
+      else writeWorld(chunk.records, stream);
+      next.set(chunk.key, { chunk, stream, lit });
+      terrainUpdates.push({ key: chunk.key, bounds: chunk.bounds, triangles: stream.view() });
+    }
+    for (const key of residentLand.keys()) if (!next.has(key)) terrainRemovals.push(key);
+    residentLand = next;
+    profile[9] += performance.now() - packStart;
+  }
+  const c = camera, rig = fb.lights;
+  const sky = fb.recordSky;
+  uniforms.set([
+    c.ex, c.ey, c.ez, c.focal / c.hw,
+    c.rx, c.ry, c.rz, c.focal / c.hh,
+    c.ux, c.uy, c.uz, c.near,
+    c.fx, c.fy, c.fz, c.far,
+    (sky?.horR ?? 20) / 255, (sky?.horG ?? 24) / 255, (sky?.horB ?? 35) / 255, sim.calm ? 0 : sim.t * 0.08,
+    rig?.ambientR ?? 0.25, rig?.ambientG ?? 0.25, rig?.ambientB ?? 0.25, sim.t / 60,
+    rig?.groundR ?? 0.15, rig?.groundG ?? 0.15, rig?.groundB ?? 0.15, 0,
+    rig?.sunDirX ?? 0, rig?.sunDirY ?? 0, rig?.sunDirZ ?? 1, 0,
+    rig?.sunR ?? 0, rig?.sunG ?? 0, rig?.sunB ?? 0, 0,
+    fb.fogStart, fb.fogEnd, renderer.W, renderer.H,
+    fb.fogR / 255, fb.fogG / 255, fb.fogB / 255, Math.min(rig?.points.length ?? 0, 8)
+  ]);
+  const hasSun = directionalShadows && rig && rig.sunDirZ > 0.08 &&
+    rig.sunR * 0.299 + rig.sunG * 0.587 + rig.sunB * 0.114 > 0.045;
+  uniforms[108] = hasSun ? 1 : 0;
+  uniforms[109] = shadowDebug ? 1 : 0;
+  if (hasSun) {
+    lightCamera.eye[0] = c.ex; lightCamera.eye[1] = c.ey; lightCamera.eye[2] = c.ez;
+    lightCamera.fwd[0] = c.fx; lightCamera.fwd[1] = c.fy; lightCamera.fwd[2] = c.fz;
+    sunDirection[0] = rig.sunDirX; sunDirection[1] = rig.sunDirY; sunDirection[2] = rig.sunDirZ;
+    buildLightVP(lightCamera, sunDirection, lightVP);
+  }
+  let pointIndex = -1;
+  let bestPriority = 0;
+  if (pointShadows) {
+    for (let i = 0; i < uniforms[43]; i++) {
+      const p = rig.points[i];
+      const campfire = !sim.cave && sim.fire.lit && sim.fire.fuel > 0 &&
+        p.x === sim.fire.x && p.y === sim.fire.y && i === 0;
+      const priority = campfire ? 2 : p.shadow ?? 0;
+      if (p.intensity > 0.04 && p.range > 16 && priority > bestPriority) {
+        bestPriority = priority;
+        pointIndex = i;
+      }
+    }
+  }
+  uniforms[35] = pointIndex >= 0 ? rig.points[pointIndex].shadowHole ?? 14 : 0;
+  uniforms[110] = pointIndex + 1;
+  uniforms[111] = pointDebug ? 1 : 0;
+  if (hasSun || pointIndex >= 0) shadowCasters = fb.casterPos.subarray(0, fb.casterCount * 9);
+  for (let i = 0; i < uniforms[43]; i++) {
+    const p = rig.points[i];
+    uniforms.set([p.x, p.y, p.z, p.range, p.r, p.g, p.b, p.intensity], 44 + i * 8);
+  }
+  return true;
+}
+
+const surface = {
+  W: width, H: height,
+  resize(w, h) { this.W = w; this.H = h; },
+  drawFB: captureWorld,
+  clear: noop, snapshot: noop, toImage: noop,
+  drawRect: rect,
+  drawStrokeRect(x, y, w, h, c, a) {
+    rect(x, y, w, 1, c, a); rect(x, y + h - 1, w, 1, c, a);
+    rect(x, y, 1, h, c, a); rect(x + w - 1, y, 1, h, c, a);
+  },
+  drawLine(x1, y1, x2, y2, c, a) {
+    const length = Math.ceil(Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
+    for (let i = 0; i <= length; i++) {
+      const t = i / Math.max(1, length);
+      rect(Math.round(x1 + (x2 - x1) * t), Math.round(y1 + (y2 - y1) * t), 1, 1, c, a);
+    }
+  },
+  drawCircle(cx, cy, r, c, a, stroke) {
+    const radius = Math.ceil(r);
+    for (let y = -radius; y <= radius; y++) {
+      const half = Math.floor(Math.sqrt(Math.max(0, r * r - y * y)));
+      if (stroke) {
+        rect(cx - half, cy + y, 1, 1, c, a);
+        if (half > 0) rect(cx + half, cy + y, 1, 1, c, a);
+      } else rect(cx - half, cy + y, half * 2 + 1, 1, c, a);
+    }
+  },
+  drawGlyphs(font, indices, x, y, k, c, a) {
+    if (!capturing) return;
+    for (const index of indices) {
+      const runs = getGlyphRuns(font, index);
+      for (let i = 0; i < runs.length; i += 3) {
+        rect(x + runs[i] * k, y + runs[i + 1] * k, runs[i + 2] * k, k, c, a);
+      }
+      x += ADVANCE * k;
+    }
+  },
+  // The first native test only ports meshes and the primitive/text HUD.
+  drawImage: noop, drawImageRect: noop, drawTintedImage: noop,
+  drawSprite: noop, drawStack: noop, drawShadow: noop, drawRGBA: noop,
+  clipRect(_x, _y, _w, _h, run) { run(); }
+};
+const renderer = new LittleFireRenderer({
+  createSurface: () => surface,
+  makeImage: (w, h, pixels) => ({ w, h, pixels }),
+  makeAtlas: model => ({ model, image: null, shadow: null })
+}, sim);
+
+function enterCozyNight(angle) {
+  sim.setPhase("night");
+  const penguin = sim.spawnPenguin();
+  penguin.x = sim.fire.x + Math.cos(angle) * 26;
+  penguin.y = sim.fire.y + Math.sin(angle) * 26;
+  penguin.z = sim.surfaceZ(penguin.x, penguin.y);
+  return sim.enterCozyMode(penguin);
+}
+
+globalThis.nativeGame = {
+  terrainWorkerSource: TERRAIN_WORKER_SOURCE,
+  enableBackgroundTerrain() {
+    backgroundTerrain = createTerrainBackground(work => {
+      if (work.snapshot) {
+        const { data, corner } = work.snapshot.ground;
+        work = { ...work, snapshot: { ...work.snapshot, ground: { data: Array.from(data), corner: Array.from(corner) } } };
+      }
+      nativeTerrainRequest(JSON.stringify(work));
+    });
+  },
+  terrainReady(reply) {
+    const completed = reply ? JSON.parse(reply) : null;
+    workerCells += completed?.cells.length ?? 0;
+    backgroundTerrain?.finish(completed);
+  },
+  terrainStatus() {
+    return backgroundTerrain && !backgroundTerrain.failed ? `background built ${workerCells} cells` : "synchronous";
+  },
+  grassTemplate: grassTemplate(),
+  resize(w, h, top, bottom, left, right) {
+    renderer.resize(w, h, { top, bottom, left, right, topLeft: left, topRight: right, bottomLeft: left, bottomRight: right });
+  },
+  down(x, y) { sim.down(x, y); },
+  move(x, y) { sim.move(x, y); },
+  up() { sim.up(); },
+  setDaylight() { sim.setPhase("day"); },
+  setCozyNight(exitAfterFrames) {
+    sim.calm = true;
+    if (enterCozyNight(0)) cozyExitFrames = exitAfterFrames;
+  },
+  setCozyCycle() { cozyCycleFrame = 0; },
+  setTerrainWalk(edge) {
+    terrainWalk = { x: sim.hero.x, y: sim.hero.y, frame: 0, edge };
+    sim.calm = true;
+    sim.weather = "clear";
+  },
+  disableRidgeCache() {
+    const sample = renderer.heightAt.bind(renderer);
+    renderer.heightAt = (x, y) => x < -BAKE_R || x >= BAKE_R || y < -BAKE_R || y >= BAKE_R
+      ? sim.groundHeight(x, y) : sample(x, y);
+  },
+  setWetGround() {
+    sim.weather = "storm";
+    renderer.wet = 1;
+  },
+  frame(steps, alpha, residentRiver, residentMeshes, skipBlobShadows, metalSway, shadows, debug, point, pointView, flatTerrain) {
+    directionalShadows = shadows;
+    shadowDebug = debug;
+    pointShadows = point;
+    pointDebug = pointView;
+    uniforms[110] = 0;
+    uniforms[187] = 0;
+    shadowCasters = null;
+    grass = null;
+    puddleMap = null;
+    uniforms[264] = 0;
+    grassCount = 0;
+    uniforms[108] = 0;
+    profile.fill(0);
+    const simStart = performance.now();
+    if (cozyExitFrames > 0 && --cozyExitFrames === 0) sim.exitCozyMode();
+    if (cozyCycleFrame >= 0) {
+      // Hold the starting combat state between camera transitions.
+      if (cozyCycleFrame === 120) enterCozyNight(0);
+      if (cozyCycleFrame === 360) sim.exitCozyMode();
+      if (cozyCycleFrame === 480) enterCozyNight(Math.PI / 2);
+      if (cozyCycleFrame === 720) sim.exitCozyMode();
+      cozyCycleFrame++;
+      if (sim.cozyMode) for (let i = 0; i < steps; i++) sim.step();
+    } else if (terrainWalk) {
+      const ticks = Math.max(0, terrainWalk.frame++ - 60);
+      if (terrainWalk.edge) {
+        const route = ticks % 1100;
+        const towardRim = Math.min(route, 1100 - route) / 550;
+        sim.hero.x = terrainWalk.x + (WORLD_R - terrainWalk.x) * towardRim;
+        sim.hero.y = terrainWalk.y + (WORLD_R - terrainWalk.y) * towardRim;
+      } else {
+        const route = ticks % 480;
+        sim.hero.x = terrainWalk.x + Math.max(0, Math.min(route, 360 - route, 120)) * 1.5;
+        sim.hero.y = terrainWalk.y + Math.max(0, Math.min(route - 120, 480 - route, 120)) * 1.5;
+      }
+      sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
+    } else {
+      for (let i = 0; i < steps; i++) sim.step();
+    }
+    profile[0] = performance.now() - simStart;
+    sim.events.length = 0;
+    sim.soundCues.length = 0;
+    capturing = false;
+    flatLand = flatTerrain;
+    terrainUpdates.length = 0;
+    terrainRemovals.length = 0;
+    riverSeen = false;
+    riverDirty = false;
+    overlay.size = 0;
+    world.size = 0;
+    newMeshes.length = 0;
+    // The test harness attaches a span-only recorder to the game's existing profiler hook.
+    renderer.fb.prof = profiler;
+    renderer.fb.gpuOnly = true;
+    renderer.fb.captureGpuTriangle = captureWorldTriangle;
+    renderer.fb.prepareTerrainBlock = packTerrainBlock;
+    renderer.fb.terrainBackground = backgroundTerrain;
+    renderer.fb.shadowSlots = point ? 1 : 0;
+    // The native shadows replace blobs. Decals still draw before the blob-shadow gate.
+    renderer.fb.shadowActive = skipBlobShadows;
+    renderer.fb.drawResidentRiver = residentRiver ? captureRiver : undefined;
+    renderer.fb.drawResidentMesh = residentMeshes ? (metalSway ? captureMesh : captureRigidMesh) : undefined;
+    renderer.draw(alpha);
+    packInstances();
+    if (!riverSeen && riverVersion !== -1) {
+      riverVersion = -1;
+      river.size = 0;
+      riverDirty = true;
+    }
+    return { profile: Array.from(profile), uniforms, terrainUpdates, terrainRemovals,
+      river: riverDirty ? river.view() : null, world: world.view(), overlay: overlay.view(),
+      newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap };
+  }
+};

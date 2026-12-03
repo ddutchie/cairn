@@ -1,0 +1,54 @@
+require "tmpdir"
+require "xcodeproj"
+
+output = Dir.mktmpdir("cairn-edr-")
+project_path = File.join(output, "CairnEDR.xcodeproj")
+asset = File.expand_path("../../src/webview-assets/gpu-arcade-assets.ts", __dir__)
+html, result = IO.popen(["node", "-e", "process.stdout.write(require(process.argv[1]).GPU_ARCADE_HTML)", asset], &:read), $?
+abort "Could not load the generated arcade bundle" unless result.success?
+root = File.expand_path("../../..", __dir__)
+esbuild = File.join(root, "node_modules/esbuild")
+def bundle(esbuild, entry)
+  js = IO.popen(["node", "-e", "process.stdout.write(require(process.argv[1]).buildSync({entryPoints:[process.argv[2]],bundle:true,write:false,format:'iife'}).outputFiles[0].text)", esbuild, entry], &:read)
+  abort "Could not bundle #{entry}" unless $?.success?
+  js
+end
+prelude = bundle(esbuild, File.join(__dir__, "GameBridge.js"))
+simulation_path = File.join(output, "NativeSimulation.js")
+File.write(simulation_path, bundle(esbuild, File.join(__dir__, "NativeSimulation.js")))
+native_game_path = File.join(output, "NativeGame.js")
+File.write(native_game_path, bundle(esbuild, File.join(__dir__, "NativeGame.js")))
+game_path = File.join(output, "LittleFire.html")
+File.write(game_path, html.sub("initial-scale=1", "viewport-fit=cover,initial-scale=1").sub("<body>") { "<body><script>#{prelude}</script>" })
+# ProMotion iPhones cap apps at 60 Hz without this key.
+info_path = File.join(output, "Info.plist")
+File.write(info_path, <<~PLIST)
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0"><dict><key>CADisableMinimumFrameDurationOnPhone</key><true/></dict></plist>
+PLIST
+project = Xcodeproj::Project.new(project_path)
+target = project.new_target(:application, "CairnEDR", :ios, "17.0")
+target.add_file_references(%w[EDRPrototype.swift NativeSimulationProbe.swift NativeGameView.swift].map { |filename| project.main_group.new_file(File.join(__dir__, filename)) })
+target.resources_build_phase.add_file_reference(project.main_group.new_file(File.join(__dir__, "FrameSource.html")))
+target.resources_build_phase.add_file_reference(project.main_group.new_file(game_path))
+target.resources_build_phase.add_file_reference(project.main_group.new_file(simulation_path))
+target.resources_build_phase.add_file_reference(project.main_group.new_file(native_game_path))
+target.build_configurations.each do |configuration|
+  configuration.build_settings.merge!(
+    "PRODUCT_BUNDLE_IDENTIFIER" => "dev.cairn.edr-prototype",
+    "SWIFT_VERSION" => "6.0",
+    "GENERATE_INFOPLIST_FILE" => "YES",
+    "INFOPLIST_KEY_CFBundleDisplayName" => "Cairn EDR",
+    "INFOPLIST_KEY_UIApplicationSceneManifest_Generation" => "YES",
+    "INFOPLIST_KEY_UILaunchScreen_Generation" => "YES",
+    "INFOPLIST_FILE" => info_path,
+    "TARGETED_DEVICE_FAMILY" => "1,2",
+    "CODE_SIGN_STYLE" => "Automatic"
+  )
+end
+project.save
+scheme = Xcodeproj::XCScheme.new
+scheme.configure_with_targets(target, nil)
+scheme.save_as(project_path, "CairnEDR", true)
+puts project_path

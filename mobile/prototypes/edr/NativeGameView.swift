@@ -1,0 +1,1673 @@
+import JavaScriptCore
+import Metal
+import QuartzCore
+import UIKit
+
+/// The context belongs to this serial queue. Only immutable requests and replies cross to the view.
+private final class NativeTerrainWorker: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "cairn.terrain", qos: .userInitiated)
+    private let source: String
+    private var context: JSContext?
+
+    init(source: String) { self.source = source }
+
+    func submit(_ request: String, complete: @escaping @Sendable (String?) -> Void) {
+        queue.async { [self] in
+            autoreleasepool {
+                if context == nil {
+                    context = JSContext()
+                    context?.evaluateScript(source)
+                }
+                context?.exception = nil
+                let reply = context?.objectForKeyedSubscript("buildTerrainJSON")?.call(withArguments: [request])
+                complete(context?.exception == nil && reply?.isString == true ? reply?.toString() : nil)
+            }
+        }
+    }
+}
+
+@MainActor
+final class NativeGameView: UIView {
+    override class var layerClass: AnyClass { CAMetalLayer.self }
+    private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+
+    var report: ((String) -> Void)?
+    var hdr = true {
+        didSet { metalLayer.wantsExtendedDynamicRangeContent = hdr }
+    }
+    var hudInsets: UIEdgeInsets = .zero {
+        didSet { if hudInsets != oldValue { setNeedsLayout() } }
+    }
+    private let context: JSContext
+    private let game: JSValue
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let worldPipeline: MTLRenderPipelineState
+    private let landPipeline: MTLRenderPipelineState
+    private let riverPipeline: MTLRenderPipelineState
+    private let grassPipeline: MTLRenderPipelineState
+    private let grassEnabled = !ProcessInfo.processInfo.arguments.contains("--no-grass")
+    private let shadowWorldPipeline: MTLRenderPipelineState
+    private let shadowCasterPipeline: MTLRenderPipelineState
+    private let shadowMeshPipeline: MTLRenderPipelineState
+    private let directionalShadows = !ProcessInfo.processInfo.arguments.contains("--no-directional-shadows")
+    private let shadowDebug = ProcessInfo.processInfo.arguments.contains("--shadow-debug")
+    private let shadowDepth: MTLTexture
+    private let pointWorldPipeline: MTLRenderPipelineState
+    private let pointCasterPipeline: MTLRenderPipelineState
+    private let pointMeshPipeline: MTLRenderPipelineState
+    private let pointDepth: MTLTexture
+    private let pointShadows = !ProcessInfo.processInfo.arguments.contains("--no-point-shadows")
+    private let pointDebug = ProcessInfo.processInfo.arguments.contains("--point-shadow-debug")
+    private static let pointTileSize = 256
+    private let meshPipeline: MTLRenderPipelineState
+    private let residentMeshes = !ProcessInfo.processInfo.arguments.contains("--stream-meshes")
+    private let metalSway = !ProcessInfo.processInfo.arguments.contains("--cpu-sway")
+    private let residentRiver = !ProcessInfo.processInfo.arguments.contains("--stream-river")
+    private let overlayPipeline: MTLRenderPipelineState
+    private let presentPipeline: MTLRenderPipelineState
+    private let bloomExtractPipeline: MTLRenderPipelineState
+    private let bloomBlurPipeline: MTLRenderPipelineState
+    private let bloomAddPipeline: MTLRenderPipelineState
+    private let bloomEnabled = !ProcessInfo.processInfo.arguments.contains("--no-bloom")
+    private let aoPipeline: MTLRenderPipelineState
+    private let aoEnabled = !ProcessInfo.processInfo.arguments.contains("--no-ao")
+    private let aoDebug = ProcessInfo.processInfo.arguments.contains("--ao-debug")
+    private let fogPipeline: MTLRenderPipelineState
+    private let fogResolvePipeline: MTLRenderPipelineState
+    private let fogEnabled = !ProcessInfo.processInfo.arguments.contains("--no-fog")
+    private let fogDebug = ProcessInfo.processInfo.arguments.contains("--fog-debug")
+    private var fogVolume: MTLTexture?
+    private let skipBlobShadows = !ProcessInfo.processInfo.arguments.contains("--blob-shadows")
+    private var bloomA: MTLTexture?
+    private var bloomB: MTLTexture?
+    private let depthState: MTLDepthStencilState
+    private var depth: MTLTexture?
+    private var color: MTLTexture?
+    private struct TerrainChunk {
+        let buffer: MTLBuffer
+        let vertices: Int
+        let bounds: SIMD4<Float>?
+    }
+    private let flatTerrain = ProcessInfo.processInfo.arguments.contains("--flat-terrain")
+    private var terrainChunks: [String: TerrainChunk] = [:]
+    private var uploadedTerrainVertices = 0
+    private var river: MTLBuffer?
+    private var riverCount = 0
+    private var grassTemplate: MTLBuffer?
+    private var grassTemplateCount = 0
+    private var grass: MTLBuffer?
+    private var grassBufferCount = 0
+    private var grassCount = 0
+    private var puddleTexture: MTLTexture?
+    private var puddleBytes: MTLBuffer?
+    private var shadowCasters: MTLBuffer?
+    private var meshes: [Int: (buffer: MTLBuffer, vertices: Int)] = [:]
+    private var instances: MTLBuffer?
+    private var world: MTLBuffer?
+    private var overlay: MTLBuffer?
+    private var uniforms: MTLBuffer?
+    private var drawLink: CADisplayLink?
+    // Buffers JS rewrites every frame rotate through three slots, so the CPU can
+    // build frame N+1 while the GPU still reads frame N. `--serial` is the control.
+    private struct FrameBuffers { var uniforms, world, overlay, instances, shadowCasters: MTLBuffer? }
+    private var frameBuffers = [FrameBuffers](repeating: FrameBuffers(), count: 3)
+    private var frameSlot = 0
+    private var inFlight = 0
+    // When nextDrawable blocks, every drawable is queued for display: the game has
+    // drifted a refresh ahead and stays there, adding a frame of latency. Skipping
+    // one tick lets the display drain the queue.
+    private var drainNext = false
+    private let maxInFlight = ProcessInfo.processInfo.arguments.contains("--serial") ? 1 : 2
+    // Temporal AA. The scene renders at `--crisp N` × game pixels (1, 2 or 4) with a
+    // sub-pixel jitter; the resolve blends it into a history at the same size, or, with
+    // `--taau`, renders at half that size per side and rebuilds the full size over frames.
+    // `--no-taa` is the control. Uniform floats 268–287 carry the TAA inputs:
+    // u[67] = this and last frame's jitter (NDC), u[68...71] = last frame's camera.
+    private static func argInt(_ name: String) -> Int? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+        return Int(args[i + 1])
+    }
+    private static let taaOn = !ProcessInfo.processInfo.arguments.contains("--no-taa")
+    private static let crisp = [1, 2, 4].contains(argInt("--crisp") ?? 1) ? argInt("--crisp") ?? 1 : 1
+    private static let taau = taaOn && crisp >= 2 && ProcessInfo.processInfo.arguments.contains("--taau")
+    private static let renderScale = taau ? crisp / 2 : crisp
+    private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
+    private static let uniformFloats = 292
+    // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
+    private static let objectMotion: Float = ProcessInfo.processInfo.arguments.contains("--camera-motion") ? 0 : 1
+    private var depthTargets: [MTLTexture] = []
+    // Per pixel: rg = uv offset to last frame, b = last frame's view depth, a = 1 where written.
+    private var motion: MTLTexture?
+    private var history: [MTLTexture] = []
+    private var historyValid = false
+    private var taaFrame = 0
+    private var prevCamera = [Float](repeating: 0, count: 16)
+    private var prevJitter = SIMD2<Float>(0, 0)
+    private let taaPipeline: MTLRenderPipelineState
+    // `--capture N` writes the presented frame N to Documents/capture.png (8-bit sRGB).
+    private static let captureFrame = argInt("--capture") ?? 0
+    private var presentedCount = 0
+    private let finishPipeline: MTLRenderPipelineState
+    private var width = 233
+    private var height = 320
+    private var lastResize: [Int] = []
+    private var lastTime: CFTimeInterval = 0
+    private var bank: CFTimeInterval = 0
+    private var frames = 0
+    private var reportStart: CFTimeInterval = 0
+    private var buildTimes: [Double] = []
+    private var recordTimes: [Double] = []
+    private var profileTotals = [Double](repeating: 0, count: 27)
+    private var peakProfile: [Double] = []
+    private var peakPropsProfile: [Double] = []
+    private var peakLandProfile: [Double] = []
+    private var peakActorProfile: [Double] = []
+    private var gpuTimes: [Double] = []
+    private var profileFrames = 0
+    private var lastInstanceCount = 0
+    // ProMotion pacing. `--60` keeps the earlier 60 Hz cap as the control.
+    private let maxRate: Float = ProcessInfo.processInfo.arguments.contains("--60") ? 60 : 120
+    private var lastTick: CFTimeInterval = 0
+    private var lastPresent: CFTimeInterval = 0
+    private var refresh: Double = 1.0 / 60
+    private var pace = Pace()
+    private struct Pace {
+        var ticks = 0, missedTicks = 0, busySkips = 0, aheadSkips = 0, overBudget = 0, missedPresents = 0
+        var cpuTimes: [Double] = [], drawableWaits: [Double] = [], presentGaps: [Double] = []
+    }
+
+    init(resource: String) throws {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+              let context = JSContext(),
+              let url = Bundle.main.url(forResource: resource, withExtension: "js") else {
+            throw NativeGameError.unavailable
+        }
+        self.context = context
+        self.device = device
+        self.queue = queue
+        let now: @convention(block) () -> Double = { CACurrentMediaTime() * 1000 }
+        context.setObject(now, forKeyedSubscript: "nativeClockMS" as NSString)
+        context.evaluateScript("globalThis.performance = { now: nativeClockMS }")
+        context.evaluateScript(try String(contentsOf: url, encoding: .utf8), withSourceURL: url)
+        if let exception = context.exception { throw NativeGameError.script(exception.toString()) }
+        guard let game = context.objectForKeyedSubscript("nativeGame"), !game.isUndefined else {
+            throw NativeGameError.unavailable
+        }
+        self.game = game
+        if ProcessInfo.processInfo.arguments.contains("--shadow-day") {
+            game.invokeMethod("setDaylight", withArguments: [])
+        }
+        if ProcessInfo.processInfo.arguments.contains("--cozy-night") {
+            let exitAfterFrames = ProcessInfo.processInfo.arguments.contains("--cozy-exit") ? 180 : 0
+            game.invokeMethod("setCozyNight", withArguments: [exitAfterFrames])
+        }
+        if ProcessInfo.processInfo.arguments.contains("--cozy-cycle") {
+            game.invokeMethod("setCozyCycle", withArguments: [])
+        }
+        let edgeWalk = ProcessInfo.processInfo.arguments.contains("--edge-walk")
+        if edgeWalk || ProcessInfo.processInfo.arguments.contains("--terrain-walk") {
+            game.invokeMethod("setTerrainWalk", withArguments: [edgeWalk])
+        }
+        if ProcessInfo.processInfo.arguments.contains("--uncached-ridge") {
+            game.invokeMethod("disableRidgeCache", withArguments: [])
+        }
+        if ProcessInfo.processInfo.arguments.contains("--wet-ground") {
+            game.invokeMethod("setWetGround", withArguments: [])
+        }
+        let lib = try device.makeLibrary(source: Self.shaders, options: nil)
+        func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false) throws -> MTLRenderPipelineState {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = lib.makeFunction(name: vertex)
+            descriptor.fragmentFunction = lib.makeFunction(name: fragment)
+            descriptor.colorAttachments[0].pixelFormat = .rgba16Float
+            if depth { descriptor.depthAttachmentPixelFormat = .depth32Float }
+            if motion { descriptor.colorAttachments[1].pixelFormat = .rgba16Float }
+            if blend || additive || multiply || premultiplied {
+                descriptor.colorAttachments[0].isBlendingEnabled = true
+                descriptor.colorAttachments[0].sourceRGBBlendFactor = multiply ? .destinationColor : additive || premultiplied ? .one : .sourceAlpha
+                descriptor.colorAttachments[0].destinationRGBBlendFactor = multiply ? .zero : additive ? .one : .oneMinusSourceAlpha
+            }
+            return try device.makeRenderPipelineState(descriptor: descriptor)
+        }
+        func shadowPipeline(_ vertex: String, point: Bool = false) throws -> MTLRenderPipelineState {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = lib.makeFunction(name: vertex)
+            if point {
+                guard let fragment = lib.makeFunction(name: "nativePointDepth") else { throw NativeGameError.unavailable }
+                descriptor.fragmentFunction = fragment
+            }
+            descriptor.depthAttachmentPixelFormat = .depth32Float
+            return try device.makeRenderPipelineState(descriptor: descriptor)
+        }
+        let shadowTexture = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .depth32Float, width: 1024, height: 1024, mipmapped: false
+        )
+        shadowTexture.usage = [.renderTarget, .shaderRead]
+        shadowTexture.storageMode = .private
+        guard let shadowDepth = device.makeTexture(descriptor: shadowTexture) else { throw NativeGameError.unavailable }
+        self.shadowDepth = shadowDepth
+        shadowWorldPipeline = try shadowPipeline("nativeShadowWorld")
+        shadowCasterPipeline = try shadowPipeline("nativeShadowCaster")
+        shadowMeshPipeline = try shadowPipeline("nativeShadowMesh")
+        let pointTexture = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .depth32Float, width: Self.pointTileSize * 6, height: Self.pointTileSize, mipmapped: false
+        )
+        pointTexture.usage = [.renderTarget, .shaderRead]
+        pointTexture.storageMode = .private
+        guard let pointDepth = device.makeTexture(descriptor: pointTexture) else { throw NativeGameError.unavailable }
+        self.pointDepth = pointDepth
+        pointWorldPipeline = try shadowPipeline("nativePointWorld", point: true)
+        pointCasterPipeline = try shadowPipeline("nativePointCaster", point: true)
+        pointMeshPipeline = try shadowPipeline("nativePointMesh", point: true)
+        worldPipeline = try pipeline("nativeWorldVertex", "nativeWorldFragment", depth: true, motion: true)
+        landPipeline = try pipeline("nativeLandVertex", "nativeWorldFragment", depth: true, motion: true)
+        riverPipeline = try pipeline("nativeRiverVertex", "nativeWorldFragment", depth: true, motion: true)
+        grassPipeline = try pipeline("nativeGrassVertex", "nativeWorldFragment", depth: true, motion: true)
+        meshPipeline = try pipeline("nativeMeshVertex", "nativeWorldFragment", depth: true, motion: true)
+        overlayPipeline = try pipeline("nativeHUDVertex", "nativeHUDFragment", blend: true)
+        presentPipeline = try pipeline("nativeFullscreenVertex", "nativePresentFragment")
+        taaPipeline = try pipeline("nativeFullscreenVertex", "nativeTAA")
+        finishPipeline = try pipeline("nativeFullscreenVertex", "nativeFinish")
+        bloomExtractPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomExtract")
+        bloomBlurPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomBlur")
+        bloomAddPipeline = try pipeline("nativeFullscreenVertex", "nativeBloomAdd", additive: true)
+        aoPipeline = try pipeline("nativeFullscreenVertex", "nativeAO", multiply: !aoDebug)
+        fogPipeline = try pipeline("nativeFullscreenVertex", "nativeVolume")
+        fogResolvePipeline = try pipeline("nativeFullscreenVertex", fogDebug ? "nativeVolumeDebug" : "nativeVolumeResolve",
+                                          premultiplied: !fogDebug)
+        let descriptor = MTLDepthStencilDescriptor()
+        descriptor.depthCompareFunction = .less
+        descriptor.isDepthWriteEnabled = true
+        guard let depthState = device.makeDepthStencilState(descriptor: descriptor) else {
+            throw NativeGameError.unavailable
+        }
+        self.depthState = depthState
+        super.init(frame: .zero)
+        if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
+           let source = game.objectForKeyedSubscript("terrainWorkerSource")?.toString() {
+            let worker = NativeTerrainWorker(source: source)
+            let request: @convention(block) (String) -> Void = { [weak self] payload in
+                worker.submit(payload) { [weak self] reply in
+                    Task { @MainActor in
+                        _ = self?.game.invokeMethod("terrainReady", withArguments: [reply ?? ""])
+                    }
+                }
+            }
+            context.setObject(request, forKeyedSubscript: "nativeTerrainRequest" as NSString)
+            game.invokeMethod("enableBackgroundTerrain", withArguments: [])
+        }
+        let blank = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false)
+        blank.usage = .shaderRead
+        puddleTexture = device.makeTexture(descriptor: blank)
+        grassTemplateCount = copy(game.objectForKeyedSubscript("grassTemplate"), into: &grassTemplate) / 16
+        metalLayer.device = device
+        metalLayer.isOpaque = true
+        metalLayer.pixelFormat = .rgba16Float
+        metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+        metalLayer.wantsExtendedDynamicRangeContent = hdr
+        metalLayer.framebufferOnly = Self.captureFrame == 0
+        isMultipleTouchEnabled = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func setRunning(_ running: Bool) {
+        if running && drawLink == nil {
+            lastTime = 0
+            lastTick = 0
+            lastPresent = 0
+            pace = Pace()
+            bank = 0
+            reportStart = 0
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: maxRate > 60 ? 80 : 30, maximum: maxRate, preferred: maxRate)
+            link.add(to: .main, forMode: .common)
+            drawLink = link
+        } else if !running {
+            drawLink?.invalidate()
+            drawLink = nil
+            game.invokeMethod("up", withArguments: [])
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let screenScale = window?.windowScene?.screen.scale ?? traitCollection.displayScale
+        metalLayer.drawableSize = CGSize(width: bounds.width * screenScale, height: bounds.height * screenScale)
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let scale = max(1, min((bounds.height / 320).rounded(), floor(bounds.width / 160)))
+        let w = max(1, Int(bounds.width / scale)), h = max(1, Int(bounds.height / scale))
+        let resize = [w, h, Int(ceil(hudInsets.top / scale)), Int(ceil(hudInsets.bottom / scale)),
+                      Int(ceil(hudInsets.left / scale)), Int(ceil(hudInsets.right / scale))]
+        guard resize != lastResize else { return }
+        lastResize = resize
+        game.invokeMethod("resize", withArguments: resize)
+        if color == nil || w != width || h != height {
+            width = w
+            height = h
+            let rw = w * Self.renderScale, rh = h * Self.renderScale
+            let targetUse: MTLTextureUsage = [.renderTarget, .shaderRead]
+            color = target(.rgba16Float, targetUse, rw, rh)
+            depth = target(.depth32Float, targetUse, rw, rh)
+            motion = target(.rgba16Float, targetUse, rw, rh)
+            if Self.taaOn {
+                depthTargets = [depth, target(.depth32Float, targetUse, rw, rh)].compactMap { $0 }
+                history = (0..<2).compactMap { _ in target(.rgba16Float, targetUse, w * Self.crisp, h * Self.crisp) }
+                historyValid = false
+            }
+            if fogEnabled || fogDebug { fogVolume = target(.rgba16Float, targetUse, rw / 2, rh / 2) }
+            if bloomEnabled {
+                bloomA = target(.rgba16Float, targetUse, rw / 2, rh / 2)
+                bloomB = target(.rgba16Float, targetUse, rw / 2, rh / 2)
+            }
+        }
+    }
+
+    private func target(_ format: MTLPixelFormat, _ usage: MTLTextureUsage, _ w: Int, _ h: Int) -> MTLTexture? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: max(1, w), height: max(1, h), mipmapped: false)
+        descriptor.usage = usage
+        descriptor.storageMode = .private
+        return device.makeTexture(descriptor: descriptor)
+    }
+
+    private func copy(_ value: JSValue?, into buffer: inout MTLBuffer?) -> Int {
+        guard let value, !value.isNull, !value.isUndefined,
+              let object = JSValueToObject(context.jsGlobalContextRef, value.jsValueRef, nil) else { return 0 }
+        let length = JSObjectGetTypedArrayByteLength(context.jsGlobalContextRef, object, nil)
+        guard length > 0 else { return 0 }
+        if buffer == nil || buffer!.length < length {
+            buffer = device.makeBuffer(length: max(length, (buffer?.length ?? 0) * 2), options: .storageModeShared)
+        }
+        // The JS pointer is valid only until the next JavaScriptCore API call.
+        guard let bytes = JSObjectGetTypedArrayBytesPtr(context.jsGlobalContextRef, object, nil), let buffer else { return 0 }
+        buffer.contents().copyMemory(from: bytes, byteCount: length)
+        return length
+    }
+
+    private static let step = 1.0 / 60.0
+
+    @objc private func tick(_ link: CADisplayLink) {
+        // Refreshes the main thread never saw: the previous tick ran past them.
+        let interval = link.targetTimestamp - link.timestamp
+        if interval > 0.002 { refresh = interval }
+        if lastTick > 0 {
+            pace.ticks += 1
+            pace.missedTicks += max(0, Int(((link.timestamp - lastTick) / refresh).rounded()) - 1)
+        }
+        lastTick = link.timestamp
+        if inFlight >= maxInFlight { pace.busySkips += 1; return }
+        if drainNext { drainNext = false; pace.aheadSkips += 1; return }
+        let taa = Self.taaOn && depthTargets.count == 2 && history.count == 2
+        if taa { depth = depthTargets[taaFrame & 1] }
+        guard let color, let depth, window != nil else { return }
+        frameSlot = (frameSlot + 1) % frameBuffers.count
+        let slot = frameBuffers[frameSlot]
+        uniforms = slot.uniforms; world = slot.world; overlay = slot.overlay
+        instances = slot.instances; shadowCasters = slot.shadowCasters
+        defer {
+            frameBuffers[frameSlot] = FrameBuffers(uniforms: uniforms, world: world, overlay: overlay,
+                                                   instances: instances, shadowCasters: shadowCasters)
+        }
+        let start = CACurrentMediaTime()
+        bank += lastTime == 0 ? Self.step : min(4 * Self.step, link.timestamp - lastTime)
+        lastTime = link.timestamp
+        let steps = Int(bank / Self.step)
+        bank -= Double(steps) * Self.step
+        guard let frame = game.invokeMethod("frame", withArguments: [steps, bank / Self.step, residentRiver, residentMeshes, skipBlobShadows, metalSway, directionalShadows, shadowDebug, pointShadows, pointDebug, flatTerrain]),
+              !frame.isNull, !frame.isUndefined else { return }
+        let recorded = CACurrentMediaTime()
+        if let exc = context.exception {
+            report?(exc.toString())
+            setRunning(false)
+            return
+        }
+        if (uniforms?.length ?? 0) < Self.uniformFloats * 4 {
+            uniforms = device.makeBuffer(length: Self.uniformFloats * 4, options: .storageModeShared)
+        }
+        guard copy(frame.objectForKeyedSubscript("uniforms"), into: &uniforms) == 268 * 4,
+              let uniformBuffer = uniforms else { return }
+        let frameUniforms = uniformBuffer.contents().assumingMemoryBound(to: Float.self)
+        let jitter = taa ? Self.halton(taaFrame) * SIMD2<Float>(2 / Float(color.width), 2 / Float(color.height)) : .zero
+        frameUniforms[268] = jitter.x
+        frameUniforms[269] = jitter.y
+        frameUniforms[270] = prevJitter.x
+        frameUniforms[271] = prevJitter.y
+        for i in 0..<16 { frameUniforms[272 + i] = historyValid ? prevCamera[i] : frameUniforms[i] }
+        frameUniforms[288] = Self.objectMotion
+        if let map = frame.objectForKeyedSubscript("puddleMap"), !map.isNull {
+            updatePuddles(map, side: Int(frameUniforms[265]))
+        }
+        if let removals = frame.objectForKeyedSubscript("terrainRemovals")?.toArray() as? [String] {
+            for key in removals { terrainChunks.removeValue(forKey: key) }
+        }
+        if let updates = frame.objectForKeyedSubscript("terrainUpdates") {
+            let count = Int(updates.objectForKeyedSubscript("length")?.toInt32() ?? 0)
+            for i in 0..<count {
+                guard let chunk = updates.atIndex(i), let key = chunk.objectForKeyedSubscript("key")?.toString() else { continue }
+                var buffer: MTLBuffer?
+                let vertices = copy(chunk.objectForKeyedSubscript("triangles"), into: &buffer) / 64 * 3
+                let values = chunk.objectForKeyedSubscript("bounds")?.toArray() as? [Double]
+                let bounds = values.flatMap { $0.count == 4 ? SIMD4<Float>(Float($0[0]), Float($0[1]), Float($0[2]), Float($0[3])) : nil }
+                if let buffer, vertices > 0 {
+                    terrainChunks[key] = TerrainChunk(buffer: buffer, vertices: vertices, bounds: bounds)
+                    uploadedTerrainVertices += vertices
+                }
+            }
+        }
+        if let cells = frame.objectForKeyedSubscript("river"), !cells.isNull {
+            var fresh: MTLBuffer?
+            riverCount = copy(cells, into: &fresh) / 32
+            river = fresh
+        }
+        if grassEnabled, let tufts = frame.objectForKeyedSubscript("grass"), !tufts.isNull {
+            var fresh: MTLBuffer?
+            grassBufferCount = copy(tufts, into: &fresh) / 24
+            grass = fresh
+        }
+        let requestedGrass = Int(frame.objectForKeyedSubscript("grassCount")?.toInt32() ?? 0)
+        grassCount = min(requestedGrass, grassBufferCount)
+        if let newMeshes = frame.objectForKeyedSubscript("newMeshes") {
+            let count = Int(newMeshes.objectForKeyedSubscript("length")?.toInt32() ?? 0)
+            for i in 0..<count {
+                guard let mesh = newMeshes.atIndex(i), let id = mesh.objectForKeyedSubscript("id") else { continue }
+                var buffer: MTLBuffer?
+                let vertices = copy(mesh.objectForKeyedSubscript("triangles"), into: &buffer) / 80 * 3
+                if let buffer, vertices > 0 { meshes[Int(id.toInt32())] = (buffer, vertices) }
+            }
+        }
+        let instanceCount = copy(frame.objectForKeyedSubscript("instances"), into: &instances) / 96
+        lastInstanceCount = instanceCount
+        let batches = frame.objectForKeyedSubscript("batches")?.toArray() as? [Int] ?? []
+        let dynamicCount = copy(frame.objectForKeyedSubscript("world"), into: &world) / 64 * 3
+        let overlayCount = copy(frame.objectForKeyedSubscript("overlay"), into: &overlay) / 32
+        let casterCount = copy(frame.objectForKeyedSubscript("shadowCasters"), into: &shadowCasters) / 12
+        guard !terrainChunks.isEmpty || dynamicCount > 0, let command = queue.makeCommandBuffer() else { return }
+        let recordMS = (recorded - start) * 1000
+        if let timings = frame.objectForKeyedSubscript("profile")?.toArray() as? [Double],
+           timings.count == profileTotals.count {
+            for i in timings.indices { profileTotals[i] += timings[i] }
+            profileFrames += 1
+            if recordMS > (peakProfile.first ?? 0) { peakProfile = [recordMS] + timings }
+            if peakPropsProfile.isEmpty || timings[4] > peakPropsProfile[4] { peakPropsProfile = timings }
+            if peakLandProfile.isEmpty || timings[11] > peakLandProfile[11] { peakLandProfile = timings }
+            if peakActorProfile.isEmpty || timings[5] > peakActorProfile[5] { peakActorProfile = timings }
+        }
+        recordTimes.append(recordMS)
+        buildTimes.append((CACurrentMediaTime() - recorded) * 1000)
+
+        if frameUniforms[108] > 0.5 {
+            encodeShadowMap(command, point: false, uniforms: uniformBuffer, dynamicCount: dynamicCount,
+                            casterCount: casterCount, batches: batches, instanceCount: instanceCount)
+        }
+        if frameUniforms[110] > 0.5 {
+            encodeShadowMap(command, point: true, uniforms: uniformBuffer, dynamicCount: dynamicCount,
+                            casterCount: casterCount, batches: batches, instanceCount: instanceCount)
+        }
+        let scene = MTLRenderPassDescriptor()
+        scene.colorAttachments[0].texture = color
+        scene.colorAttachments[0].loadAction = .clear
+        scene.colorAttachments[0].storeAction = .store
+        func linear(_ x: Float) -> Double { x <= 0.04045 ? Double(x / 12.92) : pow(Double((x + 0.055) / 1.055), 2.4) }
+        scene.colorAttachments[0].clearColor = MTLClearColorMake(linear(frameUniforms[16]), linear(frameUniforms[17]), linear(frameUniforms[18]), 1)
+        scene.depthAttachment.texture = depth
+        scene.colorAttachments[1].texture = motion
+        scene.colorAttachments[1].loadAction = .clear
+        scene.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
+        scene.colorAttachments[1].storeAction = taa ? .store : .dontCare
+        scene.depthAttachment.loadAction = .clear
+        let isolateShadow = shadowDebug || pointDebug
+        let drawAO = (aoEnabled || aoDebug) && !isolateShadow && !fogDebug
+        let drawFog = (fogEnabled || fogDebug) && !isolateShadow && !aoDebug && frameUniforms[187] > 0
+        scene.depthAttachment.storeAction = drawAO || drawFog || taa ? .store : .dontCare
+        scene.depthAttachment.clearDepth = 1
+        guard let sceneEncoder = command.makeRenderCommandEncoder(descriptor: scene) else { return }
+        sceneEncoder.setDepthStencilState(depthState)
+        sceneEncoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
+        sceneEncoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+        sceneEncoder.setFragmentTexture(shadowDepth, index: 3)
+        sceneEncoder.setFragmentTexture(pointDepth, index: 4)
+        sceneEncoder.setFragmentTexture(puddleTexture, index: 5)
+        sceneEncoder.setRenderPipelineState(landPipeline)
+        drawTerrain(sceneEncoder)
+        if let world, dynamicCount > 0 {
+            sceneEncoder.setRenderPipelineState(worldPipeline)
+            sceneEncoder.setVertexBuffer(world, offset: 0, index: 0)
+            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicCount)
+        }
+        if let river, riverCount > 0 {
+            sceneEncoder.setRenderPipelineState(riverPipeline)
+            sceneEncoder.setVertexBuffer(river, offset: 0, index: 0)
+            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: riverCount)
+        }
+        drawMeshBatches(sceneEncoder, pipeline: meshPipeline, batches: batches, instanceCount: instanceCount)
+        if let grass, let grassTemplate, grassCount > 0, grassTemplateCount > 0 {
+            sceneEncoder.setRenderPipelineState(grassPipeline)
+            sceneEncoder.setVertexBuffer(grass, offset: 0, index: 0)
+            sceneEncoder.setVertexBuffer(grassTemplate, offset: 0, index: 2)
+            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: grassTemplateCount, instanceCount: grassCount)
+        }
+        sceneEncoder.endEncoding()
+        if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
+        if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer) }
+        if !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color) }
+
+        func drawHUD(_ encoder: MTLRenderCommandEncoder) {
+            guard let overlay, overlayCount > 0 else { return }
+            encoder.setRenderPipelineState(overlayPipeline)
+            var size = SIMD2<Float>(Float(width), Float(height))
+            encoder.setVertexBytes(&size, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
+            encoder.setVertexBuffer(overlay, offset: 0, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: overlayCount)
+        }
+        var limit: Float = hdr ? 2 : 1
+        var source = color
+        if taa {
+            // Resolve before the HUD, so the HUD never enters the history.
+            let resolved = history[taaFrame & 1]
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = resolved
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+            encoder.setRenderPipelineState(taaPipeline)
+            encoder.setFragmentTexture(color, index: 0)
+            encoder.setFragmentTexture(depth, index: 1)
+            encoder.setFragmentTexture(depthTargets[(taaFrame + 1) & 1], index: 2)
+            encoder.setFragmentTexture(history[(taaFrame + 1) & 1], index: 3)
+            encoder.setFragmentTexture(motion, index: 4)
+            encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+            var params = SIMD4<Float>(historyValid ? 1 : 0, 1.5, limit, Self.taau ? 1 : 0)
+            encoder.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+            source = resolved
+        } else if overlayCount > 0 {
+            let hud = MTLRenderPassDescriptor()
+            hud.colorAttachments[0].texture = color
+            hud.colorAttachments[0].loadAction = .load
+            hud.colorAttachments[0].storeAction = .store
+            if let encoder = command.makeRenderCommandEncoder(descriptor: hud) {
+                drawHUD(encoder)
+                encoder.endEncoding()
+            }
+        }
+
+        let drawableStart = CACurrentMediaTime()
+        guard let drawable = metalLayer.nextDrawable() else { return }
+        let drawableWait = (CACurrentMediaTime() - drawableStart) * 1000
+        pace.drawableWaits.append(drawableWait)
+        drainNext = drawableWait > 1
+        let present = MTLRenderPassDescriptor()
+        present.colorAttachments[0].texture = drawable.texture
+        present.colorAttachments[0].loadAction = .dontCare
+        present.colorAttachments[0].storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: present) else { return }
+        if taa {
+            encoder.setRenderPipelineState(finishPipeline)
+            var finish = SIMD2<Float>(limit, Self.taau ? Self.sharpen : 0)
+            encoder.setFragmentBytes(&finish, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
+        } else {
+            encoder.setRenderPipelineState(presentPipeline)
+            encoder.setFragmentBytes(&limit, length: MemoryLayout<Float>.size, index: 0)
+        }
+        encoder.setFragmentTexture(source, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        if taa { drawHUD(encoder) }
+        encoder.endEncoding()
+        presentedCount += 1
+        if presentedCount == Self.captureFrame { encodeCapture(command, drawable.texture) }
+        command.present(drawable)
+        drawable.addPresentedHandler { [weak self] shown in
+            let time = shown.presentedTime
+            guard time > 0 else { return }
+            Task { @MainActor [weak self] in self?.notePresent(time) }
+        }
+        inFlight += 1
+        command.addCompletedHandler { [weak self] buffer in
+            let success = buffer.status == .completed
+            let gpuMS = max(0, buffer.gpuEndTime - buffer.gpuStartTime) * 1000
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.inFlight -= 1
+                if success { self.countFrame(gpuMS: gpuMS) }
+            }
+        }
+        command.commit()
+        if taa {
+            for i in 0..<16 { prevCamera[i] = frameUniforms[i] }
+            prevJitter = jitter
+            historyValid = true
+            taaFrame += 1
+        }
+        let cpuMS = (CACurrentMediaTime() - start) * 1000
+        pace.cpuTimes.append(cpuMS)
+        if cpuMS > refresh * 1000 { pace.overBudget += 1 }
+    }
+
+    private func encodeCapture(_ command: MTLCommandBuffer, _ texture: MTLTexture) {
+        let w = texture.width, h = texture.height, row = w * 8
+        guard texture.pixelFormat == .rgba16Float,
+              let buffer = device.makeBuffer(length: row * h, options: .storageModeShared),
+              let blit = command.makeBlitCommandEncoder() else { return }
+        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: w, height: h, depth: 1), to: buffer,
+                  destinationOffset: 0, destinationBytesPerRow: row, destinationBytesPerImage: row * h)
+        blit.endEncoding()
+        command.addCompletedHandler { _ in
+            let half = buffer.contents().assumingMemoryBound(to: Float16.self)
+            var bytes = [UInt8](repeating: 255, count: w * h * 4)
+            for i in 0..<(w * h) {
+                for c in 0..<3 {
+                    let x = min(max(Float(half[i * 4 + c]), 0), 1)
+                    let srgb = x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055
+                    bytes[i * 4 + c] = UInt8(srgb * 255 + 0.5)
+                }
+            }
+            guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+                  let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+                  let png = UIImage(cgImage: image).pngData(),
+                  let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+            try? png.write(to: docs.appendingPathComponent("capture.png"))
+            NSLog("Captured frame %d (%d×%d)", Self.captureFrame, w, h)
+        }
+    }
+
+    /// Halton (2, 3) over 8 frames, in pixels within ±0.5.
+    private static func halton(_ frame: Int) -> SIMD2<Float> {
+        func h(_ n: Int, _ b: Int) -> Float {
+            var f: Float = 1, r: Float = 0, k = n
+            while k > 0 { f /= Float(b); r += f * Float(k % b); k /= b }
+            return r
+        }
+        let n = frame % 8 + 1
+        return SIMD2<Float>(h(n, 2) - 0.5, h(n, 3) - 0.5)
+    }
+
+    private func notePresent(_ time: CFTimeInterval) {
+        if lastPresent > 0 {
+            let gap = time - lastPresent
+            pace.presentGaps.append(gap * 1000)
+            pace.missedPresents += max(0, Int((gap / refresh).rounded()) - 1)
+        }
+        lastPresent = time
+    }
+
+    private func paceReport() -> String {
+        func pct(_ values: [Double], _ q: Double) -> Double {
+            let ordered = values.sorted()
+            return ordered.isEmpty ? 0 : ordered[Int(Double(ordered.count - 1) * q)]
+        }
+        let p = pace
+        let hz = Int((1 / refresh).rounded())
+        let info = ProcessInfo.processInfo
+        let screenMax = window?.windowScene?.screen.maximumFramesPerSecond ?? 0
+        let limits = "screen max \(screenMax) · low power \(info.isLowPowerModeEnabled ? "on" : "off") · thermal \(info.thermalState.rawValue)"
+        let mode = (Self.objectMotion > 0 ? "" : "camera motion only · ") + (!Self.taaOn ? "TAA off" : Self.taau ? "TAAU \(Self.renderScale)× → \(Self.crisp)× · sharpen \(Self.sharpen)" : "TAA \(Self.crisp)×")
+        return mode + " · " + String(format: "Pacing · %d Hz panel (cap %d) · %d presented · %d refreshes missed · ",
+                      hz, Int(maxRate), p.presentGaps.count, p.missedPresents) + limits
+            + String(format: "\nPresent gap p50 %.2f · p95 %.2f · p99 %.2f · max %.2f ms",
+                     pct(p.presentGaps, 0.5), pct(p.presentGaps, 0.95), pct(p.presentGaps, 0.99), p.presentGaps.max() ?? 0)
+            + String(format: "\nMiss causes: CPU frame over %.1f ms %d · main thread late %d ticks · previous frame on GPU %d · drained %d · drawable wait p95 %.2f ms",
+                     refresh * 1000, p.overBudget, p.missedTicks, p.busySkips, p.aheadSkips, pct(p.drawableWaits, 0.95))
+            + String(format: "\nCPU frame (JS + upload + encode) p50 %.2f · p95 %.2f · p99 %.2f ms",
+                     pct(p.cpuTimes, 0.5), pct(p.cpuTimes, 0.95), pct(p.cpuTimes, 0.99))
+    }
+
+    private func drawMeshBatches(_ encoder: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
+                                 batches: [Int], instanceCount: Int) {
+        guard let instances, instanceCount > 0, batches.count.isMultiple(of: 3) else { return }
+        encoder.setRenderPipelineState(pipeline)
+        for i in stride(from: 0, to: batches.count, by: 3) {
+            let index = batches[i + 1], count = batches[i + 2]
+            guard let mesh = meshes[batches[i]], index >= 0, count > 0,
+                  index + count <= instanceCount else { continue }
+            encoder.setVertexBuffer(mesh.buffer, offset: 0, index: 0)
+            encoder.setVertexBuffer(instances, offset: index * 96, index: 2)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.vertices, instanceCount: count)
+        }
+    }
+
+    private func encodeShadowMap(_ command: MTLCommandBuffer, point: Bool, uniforms: MTLBuffer,
+                                 dynamicCount: Int, casterCount: Int, batches: [Int], instanceCount: Int) {
+        let pass = MTLRenderPassDescriptor()
+        pass.depthAttachment.texture = point ? pointDepth : shadowDepth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .store
+        pass.depthAttachment.clearDepth = 1
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.setDepthStencilState(depthState)
+        encoder.setVertexBuffer(uniforms, offset: 0, index: 1)
+        var light: SIMD4<Float>?
+        if point {
+            let data = uniforms.contents().assumingMemoryBound(to: Float.self)
+            let offset = 44 + (Int(data[110]) - 1) * 8
+            light = SIMD4<Float>(data[offset], data[offset + 1], data[offset + 2], data[offset + 3])
+        }
+        if point { encoder.setFragmentBuffer(uniforms, offset: 0, index: 1) }
+        for face in 0..<(point ? 6 : 1) {
+            if point {
+                let tile = Self.pointTileSize
+                encoder.setViewport(MTLViewport(originX: Double(face * tile), originY: 0,
+                                                width: Double(tile), height: Double(tile), znear: 0, zfar: 1))
+                encoder.setScissorRect(MTLScissorRect(x: face * tile, y: 0, width: tile, height: tile))
+                var faceIndex = UInt32(face)
+                encoder.setVertexBytes(&faceIndex, length: MemoryLayout<UInt32>.size, index: 3)
+            }
+            encoder.setRenderPipelineState(point ? pointWorldPipeline : shadowWorldPipeline)
+            drawTerrain(encoder, light: light)
+            if let world, dynamicCount > 0 {
+                encoder.setVertexBuffer(world, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicCount)
+            }
+            if let shadowCasters, casterCount > 0 {
+                encoder.setRenderPipelineState(point ? pointCasterPipeline : shadowCasterPipeline)
+                encoder.setVertexBuffer(shadowCasters, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: casterCount)
+            }
+            drawMeshBatches(encoder, pipeline: point ? pointMeshPipeline : shadowMeshPipeline,
+                            batches: batches, instanceCount: instanceCount)
+        }
+        encoder.endEncoding()
+    }
+
+    private func drawTerrain(_ encoder: MTLRenderCommandEncoder, light: SIMD4<Float>? = nil) {
+        for chunk in terrainChunks.values {
+            if let light, let box = chunk.bounds {
+                let dx = max(box.x - light.x, 0, light.x - box.z)
+                let dy = max(box.y - light.y, 0, light.y - box.w)
+                if dx * dx + dy * dy > light.w * light.w { continue }
+            }
+            encoder.setVertexBuffer(chunk.buffer, offset: 0, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: chunk.vertices)
+        }
+    }
+
+    private func updatePuddles(_ map: JSValue, side: Int) {
+        guard side > 0, copy(map, into: &puddleBytes) == side * side, let puddleBytes else { return }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: side, height: side, mipmapped: false)
+        descriptor.usage = .shaderRead
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return }
+        texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: puddleBytes.contents(), bytesPerRow: side)
+        puddleTexture = texture
+    }
+
+    private func encodeBloom(_ command: MTLCommandBuffer, scene: MTLTexture) {
+        guard let bloomA, let bloomB else { return }
+        func pass(_ pipeline: MTLRenderPipelineState, source: MTLTexture, target: MTLTexture,
+                  load: MTLLoadAction = .dontCare, step: SIMD2<Float> = .zero) {
+            let descriptor = MTLRenderPassDescriptor()
+            descriptor.colorAttachments[0].texture = target
+            descriptor.colorAttachments[0].loadAction = load
+            descriptor.colorAttachments[0].storeAction = .store
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: descriptor) else { return }
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentTexture(source, index: 0)
+            var direction = step
+            encoder.setFragmentBytes(&direction, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+        pass(bloomExtractPipeline, source: scene, target: bloomA)
+        pass(bloomBlurPipeline, source: bloomA, target: bloomB, step: SIMD2<Float>(1 / Float(bloomA.width), 0))
+        pass(bloomBlurPipeline, source: bloomB, target: bloomA, step: SIMD2<Float>(0, 1 / Float(bloomA.height)))
+        // Blend into the scene before drawing the HUD at SDR white.
+        pass(bloomAddPipeline, source: bloomA, target: scene, load: .load)
+    }
+
+    private func encodeAO(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = scene
+        pass.colorAttachments[0].loadAction = aoDebug ? .dontCare : .load
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.setRenderPipelineState(aoPipeline)
+        encoder.setFragmentTexture(depth, index: 0)
+        encoder.setFragmentBuffer(uniforms, offset: 0, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+    }
+
+    private func encodeFog(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
+        guard let fogVolume else { return }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = fogVolume
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let march = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        march.setRenderPipelineState(fogPipeline)
+        march.setFragmentTexture(depth, index: 0)
+        march.setFragmentTexture(shadowDepth, index: 3)
+        march.setFragmentTexture(pointDepth, index: 4)
+        march.setFragmentBuffer(uniforms, offset: 0, index: 1)
+        march.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        march.endEncoding()
+
+        pass.colorAttachments[0].texture = scene
+        pass.colorAttachments[0].loadAction = fogDebug ? .dontCare : .load
+        guard let resolve = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        resolve.setRenderPipelineState(fogResolvePipeline)
+        resolve.setFragmentTexture(depth, index: 0)
+        resolve.setFragmentTexture(fogVolume, index: 1)
+        resolve.setFragmentTexture(shadowDepth, index: 3)
+        resolve.setFragmentTexture(pointDepth, index: 4)
+        resolve.setFragmentBuffer(uniforms, offset: 0, index: 1)
+        resolve.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        resolve.endEncoding()
+    }
+
+    private func countFrame(gpuMS: Double) {
+        gpuTimes.append(gpuMS)
+        let now = CACurrentMediaTime()
+        if reportStart == 0 { reportStart = now; return }
+        frames += 1
+        guard now - reportStart >= 1 else { return }
+        let fps = Double(frames) / (now - reportStart)
+        func p95(_ values: [Double]) -> Double {
+            let ordered = values.sorted()
+            return ordered.isEmpty ? 0 : ordered[Int(Double(ordered.count - 1) * 0.95)]
+        }
+        let mean = profileTotals.map { $0 / Double(max(1, profileFrames)) }
+        let breakdown = String(format: "Mean ms: sim %.2f · setup %.2f · terrain %.2f · camp %.2f · props %.2f · actors %.2f · effects %.2f · world overlay %.2f · HUD %.2f · blit %.2f · terrain pack %.2f",
+                               mean[0], mean[1], mean[2], mean[3], mean[4], mean[5], mean[6],
+                               mean[19], mean[20], max(0, mean[7] - mean[9]), mean[9])
+        let riverReport = String(format: " · land cache %.2f · river %.2f ms · %d resident cells · %d instances",
+                                 mean[11], mean[10], riverCount, lastInstanceCount)
+        let message = String(format: "Metal · %d×%d · %.1f scene fps\nP95 JS build %.2f · upload %.2f · GPU %.2f ms",
+                             width, height, fps, p95(recordTimes), p95(buildTimes), p95(gpuTimes))
+            + "\n" + breakdown + riverReport + String(format: " · blobs %.2f ms · bloom %@ · sway %@ · sun map %@ · point map %@", mean[12], bloomEnabled ? "on" : "off", metalSway ? "Metal" : "CPU", directionalShadows ? "on" : "off", pointShadows ? "on" : "off")
+        let props = String(format: "Props mean ms: rocks %.2f · scatter %.2f · grass %.2f (%d tufts) · decor %.2f · trees %.2f · drops %.2f",
+                           mean[13], mean[14], mean[15], grassCount, mean[16], mean[17], mean[18])
+        var peak = ""
+        if peakProfile.count == profileTotals.count + 1 {
+            peak = String(format: "\nSlowest JS frame %.2f ms · sim %.2f · terrain %.2f (land rebuild %.2f) · props %.2f · actors %.2f · world overlay %.2f · HUD %.2f · terrain pack %.2f",
+                          peakProfile[0], peakProfile[1], peakProfile[3], peakProfile[12], peakProfile[5],
+                          peakProfile[6], peakProfile[20], peakProfile[21], peakProfile[10])
+            peak += String(format: "\nSlow-frame props %.2f rocks · %.2f scatter · %.2f grass · %.2f decor · %.2f trees · %.2f drops (ms)",
+                           peakProfile[14], peakProfile[15], peakProfile[16], peakProfile[17], peakProfile[18], peakProfile[19])
+            // The pack spans are inside blit. Count each top-level span only once.
+            let measured = peakProfile[1...8].reduce(0, +) + peakProfile[20] + peakProfile[21]
+            peak += String(format: "\nSlow-frame setup %.2f · camp %.2f · effects %.2f · blit %.2f · unmeasured %.2f ms",
+                           peakProfile[2], peakProfile[4], peakProfile[7], peakProfile[8], max(0, peakProfile[0] - measured))
+        }
+        if !peakPropsProfile.isEmpty, !peakLandProfile.isEmpty {
+            let p = peakPropsProfile
+            let l = peakLandProfile
+            peak += String(format: "\nPeak props %.2f ms · rocks %.2f · scatter %.2f · grass %.2f · decor %.2f · trees %.2f · drops %.2f",
+                           p[4], p[13], p[14], p[15], p[16], p[17], p[18])
+            peak += String(format: "\nPeak land %.2f ms · material %.2f · coverage %.2f",
+                           l[11], l[21], l[22])
+        }
+        if !peakActorProfile.isEmpty {
+            let a = peakActorProfile
+            peak += String(format: "\nPeak actors %.2f ms · foes %.2f · wildlife %.2f · projectiles/particles %.2f · hero %.2f",
+                           a[5], a[23], a[24], a[25], a[26])
+        }
+        let terrainStatus = game.invokeMethod("terrainStatus", withArguments: [])?.toString() ?? "synchronous"
+        report?(message + "\n" + paceReport() + "\n" + props + peak + "\nTerrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)")
+        frames = 0
+        reportStart = now
+        buildTimes.removeAll(keepingCapacity: true)
+        recordTimes.removeAll(keepingCapacity: true)
+        peakProfile.removeAll(keepingCapacity: true)
+        peakPropsProfile.removeAll(keepingCapacity: true)
+        peakLandProfile.removeAll(keepingCapacity: true)
+        peakActorProfile.removeAll(keepingCapacity: true)
+        gpuTimes.removeAll(keepingCapacity: true)
+        pace = Pace()
+        profileTotals = [Double](repeating: 0, count: profileTotals.count)
+        profileFrames = 0
+        uploadedTerrainVertices = 0
+    }
+
+    private func sendTouch(_ touches: Set<UITouch>, method: String) {
+        guard let touch = touches.first, bounds.width > 0, bounds.height > 0 else { return }
+        let p = touch.location(in: self)
+        game.invokeMethod(method, withArguments: [p.x * CGFloat(width) / bounds.width, p.y * CGFloat(height) / bounds.height])
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouch(touches, method: "down") }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouch(touches, method: "move") }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { game.invokeMethod("up", withArguments: []) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { game.invokeMethod("up", withArguments: []) }
+
+    private enum NativeGameError: Error { case unavailable, script(String) }
+
+    private static let shaders = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    float3 nativeLinear(float3 rgb) {
+        rgb = max(rgb, 0.0);
+        return select(rgb / 12.92, pow((rgb + 0.055) / 1.055, float3(2.4)), rgb > 0.04045);
+    }
+    struct WorldOut {
+        float4 position [[position]];
+        float3 world;
+        float3 normal [[flat]];
+        float4 material;
+        float3 flags [[flat]];
+        float z;
+        // Unjittered clip x, y and view depth now, and last frame (camera and own motion).
+        float3 cur;
+        float3 prev;
+    };
+    float3 nativeViewClip(float3 p, float4 eye, float4 right, float4 up, float4 fwd) {
+        float3 d = p - eye.xyz;
+        return float3(dot(d, right.xyz) * eye.w, dot(d, up.xyz) * right.w, dot(d, fwd.xyz));
+    }
+    float3 nativeNowClip(float3 p, constant float4* u) { return nativeViewClip(p, u[0], u[1], u[2], u[3]); }
+    float3 nativePrevClip(float3 p, constant float4* u) { return nativeViewClip(p, u[68], u[69], u[70], u[71]); }
+    // Decode NativeGame.js motionCode(): how far the mover moved since last frame.
+    float3 nativeMotion(float code, constant float4* u) {
+        if (code < 0.5 || u[72].x < 0.5) return float3(0.0);
+        uint c = uint(code) - 1u;
+        return float3(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u) * (16.0 / 254.0) - 8.0;
+    }
+    WorldOut nativeTriangle(uint id, const device float* vertices, constant float4* u, float land) {
+        const device float* v = vertices + (id / 3) * 16;
+        float3 a = float3(v[0], v[1], v[2]), b = float3(v[3], v[4], v[5]), c = float3(v[6], v[7], v[8]);
+        float3 crossNormal = cross(b - a, c - a);
+        float3 normal = crossNormal * rsqrt(max(dot(crossNormal, crossNormal), 1e-12));
+        float3 p = id % 3 == 0 ? a : id % 3 == 1 ? b : c;
+        float3 d = p - u[0].xyz;
+        float z = dot(d, u[3].xyz);
+        float n = u[2].w, f = u[3].w;
+        return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
+                p, normal, float4(float3(v[9], v[10], v[11]) / 255.0, v[12]), float3(v[13], v[14], land), z,
+                nativeNowClip(p, u), nativePrevClip(p - (land > 0.5 ? float3(0.0) : nativeMotion(v[15], u)), u)};
+    }
+    vertex WorldOut nativeWorldVertex(uint id [[vertex_id]], const device float* vertices [[buffer(0)]],
+                                       constant float4* u [[buffer(1)]]) {
+        return nativeTriangle(id, vertices, u, 0.0);
+    }
+    vertex WorldOut nativeLandVertex(uint id [[vertex_id]], const device float* vertices [[buffer(0)]],
+                                      constant float4* u [[buffer(1)]]) {
+        return nativeTriangle(id, vertices, u, 1.0);
+    }
+    float3 nativePlace(float3 p, const device float4* transform) {
+        float4 h = float4(p, 1.0);
+        return float3(dot(h, transform[0]), dot(h, transform[1]), dot(h, transform[2]));
+    }
+    float3 nativeBentPlace(float3 local, float weight, const device float4* transform) {
+        float3 world = nativePlace(local, transform);
+        float4 sway = transform[4];
+        float height = max(0.0, local.z) * sway.w;
+        float w = weight < 0.0 ? height * height : weight;
+        world += sway.xyz * w;
+        if (sway.z != 0.0 && w > 0.0) world.z = max(transform[2].w + 0.1, world.z);
+        return world;
+    }
+    float4 nativeShadowPosition(float3 p, constant float4* u) {
+        float4 clip = float4x4(u[28], u[29], u[30], u[31]) * float4(p, 1.0);
+        clip.z = (clip.z + clip.w) * 0.5;
+        return clip;
+    }
+    vertex float4 nativeShadowWorld(uint id [[vertex_id]], const device float* vertices [[buffer(0)]],
+                                     constant float4* u [[buffer(1)]]) {
+        const device float* v = vertices + (id / 3) * 16;
+        if (v[14] < 0.5) return float4(2, 2, 2, 1);
+        const device float* p = v + (id % 3) * 3;
+        return nativeShadowPosition(float3(p[0], p[1], p[2]), u);
+    }
+    vertex float4 nativeShadowCaster(uint id [[vertex_id]], const device packed_float3* vertices [[buffer(0)]],
+                                      constant float4* u [[buffer(1)]]) {
+        return nativeShadowPosition(float3(vertices[id]), u);
+    }
+    vertex float4 nativeShadowMesh(uint id [[vertex_id]], uint instance [[instance_id]],
+                                    const device float* vertices [[buffer(0)]], constant float4* u [[buffer(1)]],
+                                    const device float4* instances [[buffer(2)]]) {
+        const device float4* transform = instances + instance * 6;
+        if (transform[3].w < 0.5) return float4(2, 2, 2, 1);
+        const device float* v = vertices + (id / 3) * 20;
+        uint i = id % 3;
+        const device float* p = v + i * 3;
+        return nativeShadowPosition(nativeBentPlace(float3(p[0], p[1], p[2]), v[16 + i], transform), u);
+    }
+    float4 nativePointLight(constant float4* u) {
+        return u[11 + (int(u[27].z) - 1) * 2];
+    }
+    float3 nativePointFace(float3 v, uint face) {
+        switch (face) {
+            case 0: return float3(v.y, v.z, v.x);
+            case 1: return float3(-v.y, v.z, -v.x);
+            case 2: return float3(-v.x, v.z, v.y);
+            case 3: return float3(v.x, v.z, -v.y);
+            case 4: return float3(v.x, v.y, -v.z);
+            default: return float3(v.x, -v.y, v.z);
+        }
+    }
+    struct PointShadowOut { float4 position [[position]]; float3 relative; };
+    PointShadowOut nativePointPosition(float3 world, constant float4* u, uint face) {
+        float4 light = nativePointLight(u);
+        float3 relative = world - light.xyz;
+        float3 axis = nativePointFace(relative, face);
+        constexpr float nearClip = 3.0;
+        return {float4(axis.xy, light.w * (axis.z - nearClip) / (light.w - nearClip), axis.z), relative};
+    }
+    vertex PointShadowOut nativePointWorld(uint id [[vertex_id]], const device float* vertices [[buffer(0)]],
+                                           constant float4* u [[buffer(1)]], constant uint& face [[buffer(3)]]) {
+        const device float* v = vertices + (id / 3) * 16;
+        if (v[14] < 0.5) return {float4(2, 2, 2, 1), float3(0)};
+        const device float* p = v + (id % 3) * 3;
+        return nativePointPosition(float3(p[0], p[1], p[2]), u, face);
+    }
+    vertex PointShadowOut nativePointCaster(uint id [[vertex_id]], const device packed_float3* vertices [[buffer(0)]],
+                                            constant float4* u [[buffer(1)]], constant uint& face [[buffer(3)]]) {
+        return nativePointPosition(float3(vertices[id]), u, face);
+    }
+    vertex PointShadowOut nativePointMesh(uint id [[vertex_id]], uint instance [[instance_id]],
+                                          const device float* vertices [[buffer(0)]], constant float4* u [[buffer(1)]],
+                                          const device float4* instances [[buffer(2)]], constant uint& face [[buffer(3)]]) {
+        const device float4* transform = instances + instance * 6;
+        if (transform[3].w < 0.5) return {float4(2, 2, 2, 1), float3(0)};
+        const device float* v = vertices + (id / 3) * 20;
+        uint i = id % 3;
+        const device float* p = v + i * 3;
+        return nativePointPosition(nativeBentPlace(float3(p[0], p[1], p[2]), v[16 + i], transform), u, face);
+    }
+    struct PointDepthOut { float value [[depth(any)]]; };
+    fragment PointDepthOut nativePointDepth(PointShadowOut in [[stage_in]],
+                                            constant float4* u [[buffer(1)]]) {
+        // Keep the fire ring from shadowing the whole camp.
+        if (length(in.relative.xy) < u[8].w) discard_fragment();
+        return {saturate(length(in.relative) / nativePointLight(u).w)};
+    }
+    vertex WorldOut nativeMeshVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                      const device float* vertices [[buffer(0)]], constant float4* u [[buffer(1)]],
+                                      const device float4* instances [[buffer(2)]]) {
+        const device float* v = vertices + (id / 3) * 20;
+        const device float4* transform = instances + instance * 6;
+        float3 a = nativePlace(float3(v[0], v[1], v[2]), transform);
+        float3 b = nativePlace(float3(v[3], v[4], v[5]), transform);
+        float3 c = nativePlace(float3(v[6], v[7], v[8]), transform);
+        float3 originalNormal = cross(b - a, c - a);
+        bool backface = dot(originalNormal, u[0].xyz - a) < 0.0;
+        if (any(transform[4].xyz != float3(0.0))) {
+            a = nativeBentPlace(float3(v[0], v[1], v[2]), v[16], transform);
+            b = nativeBentPlace(float3(v[3], v[4], v[5]), v[17], transform);
+            c = nativeBentPlace(float3(v[6], v[7], v[8]), v[18], transform);
+        }
+        float3 p = id % 3 == 0 ? a : id % 3 == 1 ? b : c;
+        float3 normal = cross(b - a, c - a);
+        normal *= rsqrt(max(dot(normal, normal), 1e-12));
+        float3 d = p - u[0].xyz;
+        float z = dot(d, u[3].xyz);
+        float nearClip = u[2].w, farClip = u[3].w;
+        float4 clip = float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z,
+                             farClip * (z - nearClip) / (farClip - nearClip), z);
+        if (backface) clip = float4(2.0, 2.0, 2.0, 1.0);
+        float4 style = transform[3];
+        float emission = style.y < 0.0 ? v[12] : style.y;
+        float tint = style.y < 0.0 && emission > 0.0 ? max(style.x, 1.15) : style.x;
+        float3 color = saturate(float3(v[9], v[10], v[11]) * (tint / 255.0));
+        return {clip, p, normal, float4(color, emission), float3(style.zw, 0.0), z,
+                nativeNowClip(p, u), nativePrevClip(p - nativeMotion(transform[5].x, u), u)};
+    }
+    vertex WorldOut nativeRiverVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                       const device float4* cells [[buffer(0)]], constant float4* u [[buffer(1)]]) {
+        constexpr float2 corners[6] = {float2(0,0), float2(1,0), float2(1,1),
+                                        float2(0,0), float2(1,1), float2(0,1)};
+        float4 cell = cells[instance * 2];
+        float3 p = float3(cell.xy + corners[id] * cell.z, cell.w);
+        float3 d = p - u[0].xyz;
+        float z = dot(d, u[3].xyz);
+        float n = u[2].w, f = u[3].w;
+        return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
+                p, float3(0,0,1), float4(cells[instance * 2 + 1].xyz, -1.0), float3(1.0,1.0,0.0), z,
+                nativeNowClip(p, u), nativePrevClip(p, u)};
+    }
+    vertex WorldOut nativeGrassVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                       const device packed_float3* tufts [[buffer(0)]],
+                                       constant float4* u [[buffer(1)]], const device float4* blades [[buffer(2)]]) {
+        float3 origin = float3(tufts[instance * 2]);
+        float3 style = float3(tufts[instance * 2 + 1]);
+        float4 lod = u[65];
+        float edgeFade = 1.0 - smoothstep(lod.z, lod.w, distance(origin.xy, lod.xy));
+        if (edgeFade <= 0.001) return {float4(2,2,2,1), float3(0), float3(0,0,1), float4(0), float3(0), 0};
+        float4 blade = blades[id];
+        bool reed = style.z > 0.5 && style.z < 1.5;
+        bool tall = style.z > 1.5;
+        float4 focus = u[32];
+        float nearHero = focus.z > 0.0 ? 1.0 - smoothstep(focus.z * 0.35, focus.z, distance(origin.xy, focus.xy)) : 0.0;
+        float3 shape = reed ? float3(0.72, 0.72, 1.45) : tall ? float3(1.6, 1.6, mix(2.6, 0.9, nearHero)) : float3(1.0);
+        float3 local = blade.xyz * shape * (style.x * edgeFade);
+        float c = cos(style.y), s = sin(style.y);
+        float3 p = origin + float3(c * local.x - s * local.y, s * local.x + c * local.y, local.z);
+        if (blade.w > 0.0) {
+            float time = u[5].w;
+            float gust = 0.65 + 0.35 * sin(time * 1.9 + dot(origin.xy, float2(0.045, 0.032)));
+            float flutter = 0.35 * sin(time * 3.4 + dot(origin.xy, float2(0.11, -0.09)));
+            p.xy += edgeFade * clamp(focus.w * float2(gust + flutter, 0.42 * (gust - flutter * 0.5)), -9.5, 9.5);
+        }
+        float3 root = reed ? float3(62,82,40) : tall ? float3(58,80,38) : float3(68,92,44);
+        float3 tip = reed ? float3(138,146,74) : tall ? float3(156,164,82) : float3(134,168,78);
+        float tint = 0.88 + 0.24 * fract(sin(dot(origin.xy, float2(12.9898, 78.233))) * 43758.5453);
+        float3 color = mix(root, tip, blade.w) * (tint / 255.0);
+        float3 normal = normalize(float3((p.xy - origin.xy) * 0.14, 1.0));
+        float3 d = p - u[0].xyz;
+        float z = dot(d, u[3].xyz);
+        float n = u[2].w, f = u[3].w;
+        return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
+                p, normal, float4(color, 0.0), float3(1.0,1.0,0.0), z,
+                nativeNowClip(p, u), nativePrevClip(p, u)};
+    }
+    float nativeSunVisibility(float3 world, float3 normal, constant float4* u, depth2d<float> shadowMap) {
+        if (u[27].x < 0.5) return 1.0;
+        float3 p = nativeShadowPosition(world + normal * 1.15, u).xyz;
+        float2 uv = p.xy * float2(0.5, -0.5) + 0.5;
+        float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        if (edge <= 0.01 || p.z <= 0.0 || p.z >= 1.0) return 1.0;
+        constexpr sampler depthCompare(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+        float2 step = 1.5 / float2(shadowMap.get_width(), shadowMap.get_height());
+        float z = p.z - 0.0028;
+        float vis = shadowMap.sample_compare(depthCompare, uv, z);
+        vis += shadowMap.sample_compare(depthCompare, uv + float2(step.x, 0.0), z);
+        vis += shadowMap.sample_compare(depthCompare, uv - float2(step.x, 0.0), z);
+        vis += shadowMap.sample_compare(depthCompare, uv + float2(0.0, step.y), z);
+        vis += shadowMap.sample_compare(depthCompare, uv - float2(0.0, step.y), z);
+        return mix(1.0, vis * 0.2, smoothstep(0.01, 0.10, edge));
+    }
+    uint nativePointFaceIndex(float3 relative) {
+        float3 a = abs(relative);
+        if (a.z >= max(a.x, a.y)) return relative.z < 0.0 ? 4 : 5;
+        if (a.x >= a.y) return relative.x >= 0.0 ? 0 : 1;
+        return relative.y >= 0.0 ? 2 : 3;
+    }
+    float nativePointVisibility(float3 world, float3 normal, float4 light, depth2d<float> pointMap) {
+        float3 relative = world - light.xyz;
+        float r = length(relative);
+        if (r <= 6.0 || r >= light.w) return 1.0;
+        float texel = 1.0 / float(pointMap.get_height());
+        // The filter covers more world space farther from the light.
+        float footprint = 2.0 * r * texel;
+        float3 biased = relative + normal * (0.65 + footprint);
+        uint face = nativePointFaceIndex(biased);
+        float3 axis = nativePointFace(biased, face);
+        float2 uv = axis.xy / axis.z * float2(0.5, -0.5) + 0.5;
+        constexpr sampler depthCompare(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+        constexpr float2 offsets[5] = {float2(0), float2(1,0), float2(-1,0), float2(0,1), float2(0,-1)};
+        float compareDepth = (length(biased) - 1.25 - footprint) / light.w;
+        float visibility = 0.0;
+        for (uint i = 0; i < 5; i++) {
+            float2 tap = clamp(uv + offsets[i] * 1.25 * texel, texel, 1.0 - texel);
+            visibility += pointMap.sample_compare(depthCompare, float2((float(face) + tap.x) / 6.0, tap.y), compareDepth);
+        }
+        return visibility * 0.2;
+    }
+    float nativePuddleMask(float2 world, float3 wet, texture2d<float> map) {
+        if (wet.x <= 0.12) return 0.0;
+        float2 grid = (world + wet.z) * (wet.y / (2.0 * wet.z));
+        if (any(grid < 0.0) || any(grid >= wet.y)) return 0.0;
+        float fill = smoothstep(0.12, 0.95, wet.x);
+        int2 first = int2(floor(grid - 0.5));
+        float closest = -1.0;
+        float second = -1.0;
+        float strength = 0.0;
+        for (int i = 0; i < 4; i++) {
+            int2 cell = first + int2(i & 1, i >> 1);
+            if (any(cell < 0) || any(cell >= int(wet.y))) continue;
+            float mark = map.read(uint2(cell)).r;
+            if (mark <= 0.0) continue;
+            float2 offset = (grid - (float2(cell) + 0.5)) * float2(1.0, 1.10);
+            float d = length(offset);
+            float radius = mix(0.12, 0.45, fill) * mix(0.84, 1.0, mark);
+            float margin = radius - d;
+            second = max(second, min(margin, closest));
+            closest = max(closest, margin);
+            strength = max(strength, mark * (1.0 - smoothstep(0.48, 0.78, d)));
+        }
+        float blend = 0.52 * fill * fill;
+        float overlap = max(blend - (closest - second), 0.0);
+        float joined = closest + overlap * overlap / max(4.0 * blend, 0.001);
+        return strength * fill * smoothstep(-0.065, 0.0, joined);
+    }
+    half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
+                           depth2d<float> pointMap, texture2d<float> puddleMap) {
+        float3 n = in.normal;
+        float3 base = in.material.xyz;
+        float puddle = 0.0;
+        if (in.flags.z > 0.5) {
+            for (int i = 0; i < int(u[33].x); i++) {
+                float4 mark = u[34 + i];
+                float2 delta = in.world.xy - mark.xy;
+                float d2 = dot(delta, delta);
+                if (d2 < mark.z * mark.z) base *= 1.0 - mark.w * (1.0 - sqrt(d2) / mark.z);
+            }
+            float3 wet = u[66].xyz;
+            puddle = nativePuddleMask(in.world.xy, wet, puddleMap);
+            base *= (1.0 - 0.22 * wet.x) * (1.0 - 0.16 * puddle);
+        }
+        bool river = in.material.w < 0.0;
+        if (river) {
+            float2 p = in.world.xy;
+            float time = u[4].w;
+            float wave = sin(time * 1.15 + dot(p, float2(0.11, 0.14)));
+            n = normalize(float3(sin(time + dot(p, float2(0.055, 0.03))) * 0.13,
+                                 cos(time * 0.9 + dot(p, float2(-0.035, 0.06))) * 0.13, 1.0));
+            float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
+            base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
+            base += wave * (float3(3.0, 7.0, 7.0) / 255.0);
+        }
+        if (dot(n, u[0].xyz - in.world) < 0.0) n = -n;
+        if (u[27].w > 0.5) {
+            float visibility = u[27].z > 0.5 && in.flags.y > 0.5
+                ? nativePointVisibility(in.world, n, nativePointLight(u), pointMap) : 1.0;
+            return half4(half3(visibility), 1.0);
+        }
+        float3 light = float3(1.0);
+        if (in.flags.y > 0.5) {
+            light = mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5);
+            float sunFacing = max(dot(n, u[7].xyz), 0.0);
+            float visibility = sunFacing > 0.0 ? nativeSunVisibility(in.world, n, u, shadowMap) : 1.0;
+            if (u[27].y > 0.5) return half4(half3(visibility), 1.0);
+            light += u[8].xyz * sunFacing * in.flags.x * mix(0.42, 1.0, visibility);
+            for (int i = 0; i < int(u[10].w); i++) {
+                float4 p = u[11 + i * 2], c = u[12 + i * 2];
+                float3 delta = p.xyz - in.world;
+                float d = length(delta);
+                float reach = saturate(1.0 - d / max(p.w, 0.01));
+                float face = 0.45 + 0.55 * max(0.0, dot(delta / max(d, 0.01), n));
+                float pointVisibility = 1.0;
+                if (i + 1 == int(u[27].z) && reach > 0.0) {
+                    pointVisibility = mix(0.22, 1.0, nativePointVisibility(in.world, n, p, pointMap));
+                }
+                light += c.xyz * (c.w * reach * reach * face * pointVisibility);
+            }
+        }
+        float fog = clamp((in.z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
+        float3 lit = base * (light + max(0.0, in.material.w));
+        float fresnel = 1.0 - saturate(dot(n, normalize(u[0].xyz - in.world)));
+        lit = mix(lit, u[4].xyz, puddle * (0.18 + 0.38 * fresnel * fresnel * fresnel));
+        float3 srgb = mix(lit, u[10].xyz, fog);
+        return half4(half3(nativeLinear(srgb)), 1.0);
+    }
+
+    struct WorldTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
+    fragment WorldTargets nativeWorldFragment(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
+                                              depth2d<float> shadowMap [[texture(3)]],
+                                              depth2d<float> pointMap [[texture(4)]],
+                                              texture2d<float> puddleMap [[texture(5)]]) {
+        WorldTargets out;
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap);
+        // A point that was behind last frame's camera has no history.
+        if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
+        float2 offset = (in.prev.xy / in.prev.z - in.cur.xy / in.cur.z) * float2(0.5, -0.5);
+        out.motion = half4(half2(offset), half(in.prev.z), 1.0);
+        return out;
+    }
+    struct HUDOut { float4 position [[position]]; float4 color; };
+    vertex HUDOut nativeHUDVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                  const device float4* rectangles [[buffer(0)]],
+                                  constant float2& size [[buffer(1)]]) {
+        constexpr float2 corners[6] = {float2(0,0), float2(1,0), float2(0,1),
+                                        float2(1,0), float2(1,1), float2(0,1)};
+        float4 rect = rectangles[instance * 2];
+        float4 color = rectangles[instance * 2 + 1];
+        float2 p = (rect.xy + rect.zw * corners[id]) / size;
+        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), float4(nativeLinear(color.rgb), color.a)};
+    }
+    fragment half4 nativeHUDFragment(HUDOut in [[stage_in]]) { return half4(in.color); }
+
+    struct PresentOut { float4 position [[position]]; float2 uv; };
+    vertex PresentOut nativeFullscreenVertex(uint id [[vertex_id]]) {
+        float2 p = float2((id << 1) & 2, id & 2);
+        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), p};
+    }
+    float nativeViewDepth(float depth, constant float4* u) {
+        float n = u[2].w, f = u[3].w;
+        return n * f / (f - depth * (f - n));
+    }
+    float3 nativeViewRay(float2 uv, constant float4* u) {
+        return float3((uv.x * 2.0 - 1.0) / u[0].w, (1.0 - uv.y * 2.0) / u[1].w, 1.0);
+    }
+    float3 nativeViewPosition(float2 uv, float depth, constant float4* u) {
+        return nativeViewRay(uv, u) * nativeViewDepth(depth, u);
+    }
+    float fogSunVisibility(float3 p, constant float4* u, depth2d<float> shadow) {
+        if (u[27].x < 0.5) return 1.0;
+        float3 clip = nativeShadowPosition(p, u).xyz;
+        float2 uv = clip.xy * float2(0.5, -0.5) + 0.5;
+        if (any(uv < 0.01) || any(uv > 0.99) || clip.z <= 0.0 || clip.z >= 1.0) return 1.0;
+        constexpr sampler compare(filter::nearest, address::clamp_to_edge, compare_func::less_equal);
+        return shadow.sample_compare(compare, uv, clip.z - 0.004);
+    }
+    float fogPointVisibility(float3 delta, float distance, float range, depth2d<float> atlas) {
+        if (distance < 14.5) return 1.0;
+        uint face = nativePointFaceIndex(delta);
+        float3 axis = nativePointFace(delta, face);
+        float edge = 0.5 / float(atlas.get_height());
+        float2 uv = clamp(axis.xy / axis.z * float2(0.5, -0.5) + 0.5, edge, 1.0 - edge);
+        constexpr sampler compare(filter::nearest, address::clamp_to_edge, compare_func::less_equal);
+        return atlas.sample_compare(compare, float2((float(face) + uv.x) / 6.0, uv.y), distance / range - 0.016);
+    }
+    float nativeFogNoise(float3 p, float time) {
+        float3 q = p * float3(0.026, 0.026, 0.048) + time * float3(0.22, 0.09, 0.04);
+        float n = sin(q.x + cos(q.y * 1.13 + q.z)) * cos(q.y - sin(q.x * 0.87 - q.z * 0.7));
+        float3 fine = p * float3(0.062, 0.058, 0.085) - time * float3(0.30, -0.18, 0.06);
+        return clamp(0.72 + 0.54 * n + 0.34 * sin(fine.x + fine.y * 0.7) * cos(fine.y - fine.x * 0.6 + fine.z), 0.12, 1.65);
+    }
+    float4 nativeMarchFog(float2 uv, float depthSample, depth2d<float> sun, depth2d<float> point, constant float4* u) {
+        float3 view = nativeViewRay(uv, u);
+        float rayScale = length(view);
+        float3 ray = (u[1].xyz * view.x + u[2].xyz * view.y + u[3].xyz) / rayScale;
+        float3 eye = u[0].xyz;
+        float start = max(14.0, u[2].w * rayScale);
+        float end = depthSample >= 1.0 ? 420.0 : min(nativeViewDepth(depthSample, u) * rayScale, 460.0);
+        float top = u[47].x;
+        float ceiling = top + 46.0;
+        if (ray.z < -0.0001) start = max(start, (ceiling - eye.z) / ray.z);
+        else if (ray.z > 0.0001) end = min(end, (ceiling - eye.z) / ray.z);
+        else if (eye.z > ceiling) return float4(0.0);
+        float span = end - start;
+        if (span < 1.5) return float4(0.0);
+
+        // Reject clearings outside this ray before the march.
+        float2 first = (eye + ray * start).xy;
+        float2 along = ray.xy * span;
+        float invLength = 1.0 / max(dot(along, along), 0.0001);
+        ushort mask = 0;
+        for (uint i = 0; i < uint(u[48].w); i++) {
+            float4 wk = u[49 + i];
+            float2 d = wk.xy - first;
+            float2 gap = d - along * saturate(dot(d, along) * invLength);
+            if (dot(gap, gap) < wk.z * wk.z) mask |= ushort(1 << i);
+        }
+
+        float thick = smoothstep(0.20, 0.52, u[46].w);
+        float sigma = (0.00125 * u[47].w + 0.0092 * thick) * u[47].z;
+        float3 ambient = mix(u[46].xyz, u[5].xyz * 0.55 + u[10].xyz * 0.45, 0.38);
+        float sunPhase = 0.34 + 0.35 * pow(saturate(dot(ray, u[7].xyz)), 4.0);
+        float3 directional = u[8].xyz * (sunPhase * (0.75 + 1.35 * thick) * u[48].x);
+        float transmittance = 1.0;
+        float3 scatter = float3(0);
+        int steps = int(u[48].z);
+        float dt = span / float(steps);
+        float stepJitter = 0.5;
+        for (int i = 0; i < steps; i++) {
+            float3 p = eye + ray * (start + (float(i) + stepJitter) * dt);
+            float h = p.z - top;
+            float height = exp(-max(0.0, h) / max(15.0, u[47].y * 1.75));
+            height *= 0.42 + 1.05 * (1.0 - smoothstep(-3.0, 20.0, h));
+            float parting = 1.0;
+            for (ushort remaining = mask; remaining != 0; remaining &= remaining - 1) {
+                uint index = ctz(uint(remaining));
+                float4 wk = u[49 + index];
+                float d = distance(p.xy, wk.xy) / max(wk.z, 1.0);
+                parting *= 1.0 - 0.88 * wk.w * (1.0 - smoothstep(0.12, 1.02, d));
+            }
+            float extinction = sigma * height * nativeFogNoise(p, u[5].w) * parting;
+            float weight = min(transmittance - 0.38, transmittance * (1.0 - exp(-extinction * dt)));
+            float3 light = ambient * (0.20 + 0.32 * thick);
+            light += directional * fogSunVisibility(p, u, sun);
+            for (int j = 0; j < min(4, int(u[10].w)); j++) {
+                float4 pos = u[11 + j * 2];
+                float3 delta = p - pos.xyz;
+                float d2 = dot(delta, delta);
+                if (d2 >= pos.w * pos.w) continue;
+                float d = sqrt(d2);
+                float range = 1.0 - d / pos.w;
+                float4 rgb = u[12 + j * 2];
+                float energy = rgb.w * range * range;
+                if (energy < 0.005) continue;
+                float visibility = j + 1 == int(u[27].z) ? fogPointVisibility(delta, d, pos.w, point) : 1.0;
+                light += rgb.xyz * (energy * visibility * (0.45 + thick * 0.38) * u[48].y);
+            }
+            scatter += nativeLinear(light) * weight;
+            transmittance -= weight;
+            if (transmittance <= 0.381) break;
+        }
+        return float4(scatter, 1.0 - transmittance);
+    }
+    fragment half4 nativeVolume(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
+                                depth2d<float> sun [[texture(3)]], depth2d<float> point [[texture(4)]],
+                                constant float4* u [[buffer(1)]]) {
+        constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+        return half4(nativeMarchFog(in.uv, depth.sample(nearest, in.uv), sun, point, u));
+    }
+
+    half4 nativeFogSample(float2 uv, depth2d<float> depth, texture2d<half> volume,
+                          depth2d<float> sun, depth2d<float> point, constant float4* u) {
+        constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+        float rawDepth = depth.sample(nearest, uv);
+        float z = nativeViewDepth(rawDepth, u);
+        float2 dims = float2(volume.get_width(), volume.get_height());
+        float2 grid = uv * dims - 0.5;
+        float2 base = floor(grid), frac = fract(grid);
+        float4 sum = float4(0);
+        float weights = 0.0;
+        for (uint i = 0; i < 4; i++) {
+            float2 offset = float2(i & 1, i >> 1);
+            float2 p = (clamp(base + offset, float2(0), dims - 1.0) + 0.5) / dims;
+            float sampleZ = nativeViewDepth(depth.sample(nearest, p), u);
+            float2 bilinear = mix(1.0 - frac, frac, offset);
+            float weight = bilinear.x * bilinear.y * exp(-abs(sampleZ - z) / max(2.0, z * 0.022));
+            sum += float4(volume.sample(nearest, p)) * weight;
+            weights += weight;
+        }
+        // Thin blades and silhouettes can miss all four half-resolution taps.
+        // Integrate to the actual surface depth when the taps disagree.
+        if (weights >= 0.12) return half4(sum / weights);
+        float4 local = nativeMarchFog(uv, rawDepth, sun, point, u);
+        float confidence = smoothstep(0.015, 0.12, weights);
+        return half4(mix(local, sum / max(weights, 0.015), confidence));
+    }
+    fragment half4 nativeVolumeResolve(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
+                                       texture2d<half> volume [[texture(1)]], depth2d<float> sun [[texture(3)]],
+                                       depth2d<float> point [[texture(4)]], constant float4* u [[buffer(1)]]) {
+        return nativeFogSample(in.uv, depth, volume, sun, point, u);
+    }
+    fragment half4 nativeVolumeDebug(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
+                                     texture2d<half> volume [[texture(1)]], depth2d<float> sun [[texture(3)]],
+                                     depth2d<float> point [[texture(4)]], constant float4* u [[buffer(1)]]) {
+        half4 fog = nativeFogSample(in.uv, depth, volume, sun, point, u);
+        return half4(half3(fog.a * half(0.65)) + fog.rgb * half(1.7), 1.0);
+    }
+    fragment half4 nativeAO(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
+                             constant float4* u [[buffer(1)]]) {
+        constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+        float raw = depth.sample(nearest, in.uv);
+        float3 center = nativeViewPosition(in.uv, raw, u);
+        float3 normal = normalize(cross(dfdx(center), dfdy(center)));
+        if (raw >= 1.0) return half4(1.0);
+        constexpr float radius = 11.0;
+        float2 size = float2(depth.get_width(), depth.get_height());
+        float pixels = clamp(radius * 0.5 * u[0].w * size.x / center.z, 1.5, 5.0);
+        constexpr float2 taps[6] = {float2(1,0), float2(-1,0), float2(0,1), float2(0,-1),
+                                     float2(0.5,0.5), float2(-0.5,-0.5)};
+        float occ = 0.0;
+        for (uint i = 0; i < 6; i++) {
+            float2 uv = in.uv + round(taps[i] * pixels) / size;
+            if (any(uv <= 0.0) || any(uv >= 1.0)) continue;
+            float3 delta = nativeViewPosition(uv, depth.sample(nearest, uv), u) - center;
+            float d = max(length(delta), 0.001);
+            occ += max(dot(normal, delta / d) - 0.12, 0.0) * (1.0 - smoothstep(1.5, radius, d));
+        }
+        return half4(half3(1.0 - occ * 0.08), 1.0);
+    }
+    fragment half4 nativeBloomExtract(PresentOut in [[stage_in]], texture2d<half> scene [[texture(0)]]) {
+        constexpr sampler linearSample(filter::linear, address::clamp_to_edge);
+        half3 rgb = scene.sample(linearSample, in.uv).rgb;
+        half peak = max(rgb.r, max(rgb.g, rgb.b));
+        half shoulder = clamp(peak - half(0.48), half(0), half(0.28));
+        half energy = max(peak - half(0.76), half(0)) + shoulder * shoulder / half(0.56);
+        return half4(rgb * (energy / max(peak, half(0.001))), 1);
+    }
+    fragment half4 nativeBloomBlur(PresentOut in [[stage_in]], texture2d<half> source [[texture(0)]],
+                                   constant float2& step [[buffer(0)]]) {
+        constexpr sampler linearSample(filter::linear, address::clamp_to_edge);
+        half3 c = source.sample(linearSample, in.uv).rgb * half(0.227027);
+        c += (source.sample(linearSample, in.uv + step * 1.384615).rgb
+            + source.sample(linearSample, in.uv - step * 1.384615).rgb) * half(0.316216);
+        c += (source.sample(linearSample, in.uv + step * 3.230769).rgb
+            + source.sample(linearSample, in.uv - step * 3.230769).rgb) * half(0.070270);
+        return half4(c, 1);
+    }
+    fragment half4 nativeBloomAdd(PresentOut in [[stage_in]], texture2d<half> source [[texture(0)]]) {
+        constexpr sampler linearSample(filter::linear, address::clamp_to_edge);
+        return half4(source.sample(linearSample, in.uv).rgb * half(0.45), 1);
+    }
+    fragment half4 nativePresentFragment(PresentOut in [[stage_in]], texture2d<half> scene [[texture(0)]],
+                                          constant float& limit [[buffer(0)]]) {
+        constexpr sampler pixelSampler(filter::nearest, address::clamp_to_edge);
+        return half4(min(scene.sample(pixelSampler, in.uv).rgb, half3(limit)), 1.0);
+    }
+
+    // Temporal AA, ported from shared/arcade/gpu/shaders/taa.ts. Motion comes from the
+    // scene's motion target: last frame's camera (u[68...71]) plus each mover's own
+    // motion from the shared framebuffer. The sky, which writes none, is rebuilt
+    // from depth and projected with last frame's camera.
+    float3 taaYCoCg(float3 c) {
+        return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0.0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25)));
+    }
+    float3 taaRGB(float3 c) { return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+    // 5-tap Catmull-Rom (the corner taps dropped): a sharp history read.
+    float3 taaHistory(texture2d<float> hist, float2 uv) {
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float2 sz = float2(hist.get_width(), hist.get_height());
+        float2 p = uv * sz;
+        float2 t1 = floor(p - 0.5) + 0.5;
+        float2 f = p - t1;
+        float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+        float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+        float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+        float2 w3 = f * f * (-0.5 + 0.5 * f);
+        float2 w12 = w1 + w2;
+        float2 tc0 = (t1 - 1.0) / sz, tc3 = (t1 + 2.0) / sz, tc12 = (t1 + w2 / w12) / sz;
+        float3 r = hist.sample(s, float2(tc12.x, tc0.y)).rgb * (w12.x * w0.y)
+                 + hist.sample(s, float2(tc0.x, tc12.y)).rgb * (w0.x * w12.y)
+                 + hist.sample(s, tc12).rgb * (w12.x * w12.y)
+                 + hist.sample(s, float2(tc3.x, tc12.y)).rgb * (w3.x * w12.y)
+                 + hist.sample(s, float2(tc12.x, tc3.y)).rgb * (w12.x * w3.y);
+        float w = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+        return max(r / w, float3(0.0));
+    }
+    // Where an unjittered screen position was last frame; z = last frame's view depth.
+    float3 taaReproject(float2 uv, float rawDepth, constant float4* u) {
+        float3 v = nativeViewPosition(uv, rawDepth, u);
+        float3 p = u[0].xyz + u[1].xyz * v.x + u[2].xyz * v.y + u[3].xyz * v.z;
+        float3 d = p - u[68].xyz;
+        float z = dot(d, u[71].xyz);
+        if (z <= u[70].w) return float3(-1.0, -1.0, z);
+        float2 ndc = float2(dot(d, u[69].xyz) * u[68].w, dot(d, u[70].xyz) * u[69].w) / z;
+        return float3(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, z);
+    }
+    // p: x = history valid, y = sample falloff (upscaling), z = output peak, w = upscaling.
+    fragment half4 nativeTAA(PresentOut in [[stage_in]], texture2d<float> cur [[texture(0)]],
+                             depth2d<float> depth [[texture(1)]], depth2d<float> prevDepth [[texture(2)]],
+                             texture2d<float> hist [[texture(3)]], texture2d<float> motion [[texture(4)]],
+                             constant float4* u [[buffer(1)]],
+                             constant float4& p [[buffer(0)]]) {
+        float2 outSz = float2(hist.get_width(), hist.get_height());
+        float2 rSz = float2(cur.get_width(), cur.get_height());
+        int2 rMax = int2(rSz) - 1;
+        float2 uv = in.position.xy / outSz;
+        // Jitter in texture space (NDC y points up): this frame's, and last frame's.
+        float2 jitUv = float2(u[67].x, -u[67].y) * 0.5;
+        float2 prevJitUv = float2(u[67].z, -u[67].w) * 0.5;
+        bool upscale = p.w > 0.5;
+        float2 pj = uv * rSz + jitUv * rSz;
+        int2 c0 = upscale ? int2(floor(pj)) : int2(in.position.xy);
+
+        float3 m1 = 0.0, m2 = 0.0;
+        float4 acc = 0.0;
+        float wSum = 0.0, wMax = 0.0;
+        float nearD = 2.0;
+        int2 nearPx = clamp(c0, int2(0), rMax);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                int2 q = clamp(c0 + int2(x, y), int2(0), rMax);
+                float4 c = cur.read(uint2(q));
+                if (upscale) {
+                    // Distance in output pixels: only samples near this pixel's centre count much.
+                    float2 d = (float2(c0 + int2(x, y)) + 0.5 - pj) * (outSz / rSz);
+                    float w = exp(-p.y * dot(d, d));
+                    acc += c * w;
+                    wSum += w;
+                    wMax = max(wMax, w);
+                }
+                float3 yc = taaYCoCg(c.rgb);
+                m1 += yc;
+                m2 += yc * yc;
+                float dz = depth.read(uint2(q));
+                if (dz < nearD) { nearD = dz; nearPx = q; }
+            }
+        }
+        float4 now = upscale ? acc / max(wSum, 1e-4) : cur.read(uint2(clamp(c0, int2(0), rMax)));
+        if (!upscale) wMax = 1.0;
+        if (p.x < 0.5) return half4(now);
+        float3 mean = m1 / 9.0;
+        float3 sigma = sqrt(max(m2 / 9.0 - mean * mean, float3(0.0)));
+
+        // The nearest surface's motion, so a moving edge carries its own history.
+        // back: xy = uv offset to last frame, z = last frame's view depth.
+        float4 mv = motion.read(uint2(nearPx));
+        float3 back;
+        if (mv.a > 0.5) {
+            back = mv.xyz;
+        } else {
+            // Surfaces always write motion; none means it was behind last frame's camera.
+            if (nearD < 1.0) return half4(now);
+            float2 nearUv = (float2(nearPx) + 0.5) / rSz - jitUv;
+            float3 sky = taaReproject(nearUv, nearD, u);
+            if (sky.x < 0.0) return half4(now);
+            back = float3(sky.xy - nearUv, sky.z);
+        }
+        float2 prevUv = uv + back.xy;
+        if (any(prevUv < 0.0) || any(prevUv > 1.0)) return half4(now);
+
+        // Disocclusion: the nearest surface around where this was last frame.
+        float2 prevDepthUv = prevUv + prevJitUv;
+        int2 prevPx = int2(clamp(prevDepthUv, 0.0, 0.9999) * rSz);
+        float oldDepth = 2.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                oldDepth = min(oldDepth, prevDepth.read(uint2(clamp(prevPx + int2(x, y), int2(0), rMax))));
+            }
+        }
+        float n = u[70].w, f = u[71].w;
+        float oldZ = n * f / (f - oldDepth * (f - n));
+        bool moved = (nearD >= 1.0) != (oldDepth >= 1.0) ||
+            (nearD < 1.0 && abs(back.z - oldZ) > max(1.0, back.z * 0.03));
+
+        // Clip the history toward the neighbourhood's colour box.
+        float3 h = taaYCoCg(taaHistory(hist, prevUv));
+        float boxK = moved ? 0.6 : 1.25;
+        float3 lo = mean - sigma * boxK, hi = mean + sigma * boxK;
+        float3 ctr = 0.5 * (lo + hi), ext = max(0.5 * (hi - lo), float3(1e-4));
+        float3 rel = (h - ctr) / ext;
+        float m = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
+        if (m > 1.0) h = ctr + (h - ctr) / m;
+
+        // Faster pixels lean on this frame.
+        float speedPx = length((prevUv - uv) * rSz);
+        float a = upscale ? max(mix(0.12, 0.4, saturate(speedPx / 8.0)), moved ? 0.3 : 0.0) * wMax
+                          : max(mix(0.1, 0.35, saturate(speedPx / 8.0)), moved ? 0.3 : 0.0);
+        float3 col = mix(taaRGB(h), now.rgb, a);
+        return half4(half3(clamp(col, 0.0, p.z)), 1.0);
+    }
+    // To the drawable. After temporal upscaling it sharpens (contrast-adaptive, as AMD's CAS).
+    fragment half4 nativeFinish(PresentOut in [[stage_in]], texture2d<float> scene [[texture(0)]],
+                                constant float2& p [[buffer(0)]]) {
+        int2 mx = int2(scene.get_width(), scene.get_height()) - 1;
+        int2 px = clamp(int2(in.uv * float2(mx + 1)), int2(0), mx);
+        float3 rgb = scene.read(uint2(px)).rgb;
+        if (p.y > 0.0) {
+            float3 nn = scene.read(uint2(clamp(px + int2(0, 1), int2(0), mx))).rgb;
+            float3 ss = scene.read(uint2(clamp(px - int2(0, 1), int2(0), mx))).rgb;
+            float3 ee = scene.read(uint2(clamp(px + int2(1, 0), int2(0), mx))).rgb;
+            float3 ww = scene.read(uint2(clamp(px - int2(1, 0), int2(0), mx))).rgb;
+            float3 lo = min(rgb, min(min(nn, ss), min(ee, ww)));
+            float3 hi = max(rgb, max(max(nn, ss), max(ee, ww)));
+            float3 amp = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, float3(1e-4))));
+            float3 k = amp * (-1.0 / mix(8.0, 5.0, p.y));
+            rgb = (rgb + (nn + ss + ee + ww) * k) / (1.0 + 4.0 * k);
+        }
+        return half4(half3(clamp(rgb, 0.0, p.x)), 1.0);
+    }
+    """
+}
