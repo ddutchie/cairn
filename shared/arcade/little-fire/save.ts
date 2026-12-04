@@ -21,10 +21,40 @@ import type { GuardianState } from "./systems/cave";
 import type { Village } from "./systems/village";
 
 /**
- * Bump whenever the shape or meaning of a save changes: an older save is then cleared, not migrated.
- * A new field that an older save can do without is optional instead, and needs no bump.
+ * Bump whenever the shape or meaning of a save changes, and add the step that
+ * upgrades the version before it to `MIGRATIONS`. A new field that an older
+ * save can do without is optional instead, and needs no bump. A field added to
+ * the hero, the fire, the upgrades or the boons needs neither: the sim lays a
+ * save's copy over a new run's, so a missing field keeps its default.
  */
 export const SAVE_VERSION = 1;
+
+/** A save as stored by some version: only its `v` is known. */
+type AnySave = Record<string, unknown> & { v: number };
+
+/**
+ * Steps that upgrade a save, keyed by the version they upgrade from: the step
+ * at `n` takes a version `n` save to version `n + 1`. A step returns null
+ * when the old save cannot be mapped (it is then cleared, with a note).
+ * Keep every step: a player may come back after several versions.
+ */
+export const MIGRATIONS: Record<number, (save: AnySave) => AnySave | null> = {};
+
+/**
+ * Upgrades a stored save to `SAVE_VERSION`, one step at a time; null when it
+ * comes from a newer build, or a step is missing or gives up.
+ */
+export function migrateSave(raw: AnySave, steps = MIGRATIONS, target = SAVE_VERSION): AnySave | null {
+  let save: AnySave | null = raw;
+  while (save && save.v < target) {
+    const step: ((s: AnySave) => AnySave | null) | undefined = steps[save.v];
+    if (!step) return null;
+    const from: number = save.v;
+    save = step(save);
+    if (save && save.v !== from + 1) save = { ...save, v: from + 1 };
+  }
+  return save && save.v === target ? save : null;
+}
 
 /** Taken at dawn (the checkpoint) or during the day (when the player leaves, and every so often). */
 export type SaveKind = "dawn" | "day";
@@ -130,7 +160,7 @@ export function hasReachedValhalla(raw: unknown): boolean {
 /** What a host's stored value turned out to be. */
 export type SaveCheck =
   | { status: "ok"; save: LittleFireSave }
-  /** A save from an earlier version of the game: tell the player once, then clear it. */
+  /** A save that cannot be upgraded (from a newer build, or a change with no mapping): tell the player once, then clear it. */
   | { status: "stale" }
   | { status: "none" };
 
@@ -139,10 +169,12 @@ const CLASSES: readonly HeroClass[] = ["range", "magic", "melee"];
 /** Checks a stored value before it is trusted. Anything not shaped like a save counts as no save. */
 export function checkSave(raw: unknown): SaveCheck {
   if (!raw || typeof raw !== "object") return { status: "none" };
-  const save = raw as Partial<LittleFireSave>;
-  if (typeof save.v !== "number") return { status: "none" };
-  if (save.v !== SAVE_VERSION) return { status: "stale" };
-  if ((save as { kind?: unknown }).kind === "record") return { status: "none" };
+  const stored = raw as Partial<LittleFireSave>;
+  if (typeof stored.v !== "number") return { status: "none" };
+  if ((stored as { kind?: unknown }).kind === "record") return { status: "none" };
+  const migrated = migrateSave(stored as AnySave);
+  if (!migrated) return { status: "stale" };
+  const save = migrated as Partial<LittleFireSave>;
   const shaped = (save.kind === "dawn" || save.kind === "day") && Array.isArray(save.projects) && save.projects.length > 0 &&
     CLASSES.includes(save.heroClass as HeroClass) && Number.isFinite(save.day) && (save.day ?? 0) >= 1 &&
     !!save.hero && !!save.fire && Array.isArray(save.trees) && Array.isArray(save.camps);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { Autopilot, playDay } from "./autopilot";
-import { checkSave, SAVE_VERSION, type LittleFireSave, type ValhallaRecord } from "./save";
+import { checkSave, migrateSave, SAVE_VERSION, type LittleFireSave, type ValhallaRecord } from "./save";
 import { CYCLE_FRAMES, LittleFireSim } from "./sim";
 
 const SIZE = { width: 233, height: 320 };
@@ -247,7 +247,37 @@ describe("Saved runs", () => {
     expect(title.day).toBe(2);
   });
 
-  it("clears a save from an older version, once, with a note", () => {
+  it("upgrades an older save step by step, and gives up on a gap or a refusal", () => {
+    const steps = {
+      1: (s: { v: number } & Record<string, unknown>) => ({ ...s, v: 2, torches: s.torches ?? [] }),
+      2: (s: { v: number } & Record<string, unknown>) => ({ ...s, renamed: s.old, old: undefined }),
+    };
+    expect(migrateSave({ v: 1, old: 5 }, steps, 3)).toEqual({ v: 3, torches: [], renamed: 5, old: undefined });
+    expect(migrateSave({ v: 3 }, steps, 3)).toEqual({ v: 3 });
+    expect(migrateSave({ v: 0 }, steps, 3)).toBeNull();
+    expect(migrateSave({ v: 4 }, steps, 3)).toBeNull();
+    expect(migrateSave({ v: 1 }, { ...steps, 2: () => null }, 3)).toBeNull();
+  });
+
+  it("fills fire, upgrade and boon fields an older save lacks with a new run's defaults", () => {
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("melee");
+    let save: LittleFireSave | null = null;
+    sim.suspend();
+    sim.persist(s => { save = JSON.parse(JSON.stringify(s)); return true; });
+    const old = save! as unknown as { fire: Record<string, unknown>; boons: Record<string, unknown> };
+    const fuel = old.fire.fuel;
+    delete old.boons.lantern;
+    const keys = Object.keys(old.fire);
+    delete old.fire[keys[keys.length - 1]];
+    const resumed = new LittleFireSim({ ...SIZE, save: save! });
+    resumed.continueRun();
+    expect(resumed.fire.fuel).toBe(fuel);
+    expect(Object.keys(resumed.fire)).toEqual(expect.arrayContaining(keys));
+    expect(resumed.boons.lantern).toBe(0);
+  });
+
+  it("clears a save it cannot upgrade, once, with a note", () => {
     const { store, write } = storage();
     const sim = new LittleFireSim({ ...SIZE, save: { v: SAVE_VERSION + 99, day: 4 } });
     expect(sim.savedRun).toBeNull();

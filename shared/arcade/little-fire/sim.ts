@@ -734,7 +734,7 @@ export class LittleFireSim implements RendererPort {
       this.savedRun = check.save;
       this.heroClass = check.save.heroClass;
     } else if (check.status === "stale") {
-      this.saveNotice = "YOUR SAVED RUN IS FROM AN OLDER VERSION";
+      this.saveNotice = "YOUR SAVED RUN COULD NOT BE LOADED BY THIS VERSION";
       this.pendingSave = null;
     }
     this.buildWorld();
@@ -2979,8 +2979,10 @@ export class LittleFireSim implements RendererPort {
       foesSlain: save.foesSlain, tradesMade: save.tradesMade, campTopUps: save.campTopUps,
       furthestDist: save.furthestDist, edgeEventsClaimed: save.edgeEventsClaimed, t: save.t, nextId: save.nextId,
       caveEntrance: save.caveEntrance, weapon: save.weapon, armor: save.armor,
-      selectedItem: save.selectedItem, hasForgedWeapon: save.hasForgedWeapon, fire: save.fire,
-      upgrades: save.upgrades, boons: save.boons, torches: save.torches, drops: save.drops,
+      selectedItem: save.selectedItem, hasForgedWeapon: save.hasForgedWeapon,
+      // Laid over the new run's, so a field added since the save keeps its default.
+      fire: { ...this.fire, ...save.fire }, upgrades: { ...this.upgrades, ...save.upgrades },
+      boons: { ...this.boons, ...save.boons }, torches: save.torches, drops: save.drops,
       edgeEvent: save.edgeEvent, rimNomad: save.rimNomad,
     });
     // Older saves carried one chest reward: it comes back as the first relic.
