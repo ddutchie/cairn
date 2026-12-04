@@ -76,6 +76,11 @@ export const panel = {
     };
     return el("div", { className: "field" }, el("span", {}, label), el("div", { className: "stepper" }, step(-1, "Previous"), control, step(1, "Next")));
   },
+  /** A titled row of chips (not `field`: a <label> round several buttons would also click the first). */
+  chipRow(title: string, chips: Node): HTMLElement {
+    const el = makeEl();
+    return el("div", { className: "chip-row" }, el("span", {}, title), chips);
+  },
   /** A row of chips. */
   chips(...kids: Node[]): HTMLElement {
     const el = makeEl();
@@ -158,13 +163,18 @@ export function mountToolbar(
  * renderers read the shared setting each frame); no reload, no URL state.
  */
 function mountFxToolbar(optsEl: HTMLElement): void {
-  const card = panel.group("Visuals", []);
-  const body = document.createElement("div");
-  body.className = "stack";
-  card.append(body);
-  const sync = () => body.replaceChildren(...buildFxControls());
+  const card = (title: string, build: () => Node[]) => {
+    const group = panel.group(title, []);
+    const body = document.createElement("div");
+    body.className = "stack";
+    group.append(body);
+    optsEl.append(group);
+    return () => body.replaceChildren(...build());
+  };
+  // Visuals holds what a player sets; Debug holds the game's Debug menu.
+  const syncs = [card("Visuals", buildFxControls), card("Debug", buildDebugControls)];
+  const sync = () => syncs.forEach(f => f());
   sync();
-  optsEl.append(card);
   // Poll cheaply: the card only rebuilds when the serialized setting changes.
   let last = JSON.stringify(arcadeFx());
   setInterval(() => {
@@ -184,21 +194,32 @@ function buildFxControls(): Node[] {
     panel.field("Vignette", panel.select<VignetteLevel>(fx.vignette, ["off", "soft", "strong"], cap, (v) => setArcadeFx({ vignette: v }))),
     panel.field("Crisp", panel.select<string>(String(fx.crisp), ["0", "2", "4"], (v) => (v === "0" ? "Off" : `${v}×`), (v) => setArcadeFx({ crisp: Number(v) as 0 | 2 | 4 }))),
     panel.field("3D pixels", panel.select<Res3d>(fx.res3d, RES3D_LEVELS, cap, (v) => setArcadeFx({ res3d: v }))),
-    panel.field("Pass", panel.groupedSelect<Debug3dView>(fx.debug3d, DEBUG3D_GROUPS, (v) => setArcadeFx({ debug3d: v }))),
     panel.chips(
       panel.chip("Bloom", fx.bloom, () => setArcadeFx({ bloom: !arcadeFx().bloom })),
       panel.chip("Grain", fx.grain, () => setArcadeFx({ grain: !arcadeFx().grain })),
       panel.chip("Weather", fx.weather, () => setArcadeFx({ weather: !arcadeFx().weather })),
       panel.chip("TAA", fx.taa, () => setArcadeFx({ taa: !arcadeFx().taa })),
       panel.chip("Upscale", fx.upscale, () => setArcadeFx({ upscale: !arcadeFx().upscale })),
-      panel.chip("Perf overlay", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
     ),
-    // The game's Debug menu: overlays and time controls.
-    panel.chips(
+  ];
+}
+
+/** The game's Debug menu: render passes, overlays, sound and time. */
+function buildDebugControls(): Node[] {
+  const fx = arcadeFx();
+  return [
+    panel.field("Pass", panel.groupedSelect<Debug3dView>(fx.debug3d, DEBUG3D_GROUPS, (v) => setArcadeFx({ debug3d: v }))),
+    panel.chipRow("Overlays", panel.chips(
+      panel.chip("Perf overlay", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
       ...DEBUG_OVERLAY_ROWS.map(([key, label]) => panel.chip(label, fx[key], () => setArcadeFx({ [key]: !arcadeFx()[key] }))),
+    )),
+    panel.chipRow("Sound", panel.chips(
+      panel.chip("Acoustic reflections", fx.acoustics, () => setArcadeFx({ acoustics: !arcadeFx().acoustics })),
+    )),
+    panel.chipRow("Time", panel.chips(
       panel.chip("Slow motion", fx.slowMotion, () => setArcadeFx({ slowMotion: !arcadeFx().slowMotion })),
       panel.chip("Skip to night", false, () => setArcadeFx({ skipNight: arcadeFx().skipNight + 1 })),
-    ),
+    )),
   ];
 }
 
