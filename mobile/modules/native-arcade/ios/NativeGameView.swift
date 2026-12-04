@@ -3025,8 +3025,21 @@ final class NativeGameView: PlatformView {
             float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
             float wave = sin(time * 1.15 + dot(wp, float2(0.11, 0.14)));
             float2 ws = nativeWaterWake(p, time, u, wakeFoam) + nativeRainRings(p, time, u[109].y);
-            n = normalize(float3(sin(time + dot(wp, float2(0.055, 0.03))) * 0.13 + ws.x,
-                                 cos(time * 0.9 + dot(wp, float2(-0.035, 0.06))) * 0.13 + ws.y, 1.0));
+            // A gentle swell plus three finer ripple layers at turning angles, each about twice as
+            // fine and weaker. Wind (u[32].w, the grass sway: 0 calm .. ~10 storm) sets how choppy
+            // the small layers are, so calm water reads glassy and a storm reads rough.
+            float chop = saturate(abs(u[32].w) / 10.0);
+            float2 slope = float2(0.0);
+            float2 sd = normalize(float2(0.8, 0.6));
+            slope += sd * cos(dot(wp, sd) * 0.07 - time * 0.9) * 0.06;
+            const float2 dirs[3] = {float2(0.94, 0.34), float2(-0.42, 0.91), float2(0.62, -0.78)};
+            const float3 layer[3] = {float3(0.17, 1.7, 0.07), float3(0.33, 2.6, 0.05), float3(0.64, 3.8, 0.035)};
+            float gain = mix(0.3, 1.35, chop);
+            for (int k = 0; k < 3; k++) {
+                float f = dot(wp, dirs[k]) * layer[k].x - time * layer[k].y * mix(0.7, 1.2, chop);
+                slope += dirs[k] * cos(f + float(k) * 1.7) * layer[k].z * gain;
+            }
+            n = normalize(float3(slope + ws, 1.0));
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
             if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
             base += wave * (float3(3.0, 7.0, 7.0) / 255.0);

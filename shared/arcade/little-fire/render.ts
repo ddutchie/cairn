@@ -143,6 +143,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Last seen position, derived velocity and last trail mark per foe. */
   private readonly foeTracks = new WeakMap<object, { x: number; y: number; vx: number; vy: number; tx: number; ty: number }>();
   /** Where each live projectile last left a still mark in the mist, by projectile id. */
+  /** Shockwaves that have already blown their ring into the mist. */
+  private readonly blownWaves = new WeakSet<object>();
   private readonly shotTrails = new Map<number, { x: number; y: number }>();
   private heroPrevY = 0;
   private heroVx = 0;
@@ -1432,6 +1434,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         }
       }
       for (const id of this.shotTrails.keys()) if (!live.has(id)) this.shotTrails.delete(id);
+      // A slam or stomp blows the mist out in a ring from where it lands: a still clearing at
+      // the centre that slowly fills back in, and four stamps pushed outward to swirl its rim.
+      for (const w of s.shockwaves) {
+        if (this.blownWaves.has(w)) continue;
+        this.blownWaves.add(w);
+        const reach = Math.max(30, w.maxR);
+        this.wake.trail(w.x, w.y, reach * 0.55, 1, 150);
+        for (let k = 0; k < 4; k++) {
+          const a = k * Math.PI / 2 + 0.4, cx = Math.cos(a), cy = Math.sin(a);
+          this.wake.stamp(w.x + cx * reach * 0.45, w.y + cy * reach * 0.45, cx * 4, cy * 4, reach * 0.4, 1, 70, true);
+        }
+      }
     }
     const stat = this.staticClearings;
     stat.length = 0;
