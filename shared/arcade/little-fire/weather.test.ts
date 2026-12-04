@@ -48,3 +48,49 @@ describe("ash", () => {
     expect(pickWeather("ash", "clearing", 0).type).toBe("ash");
   });
 });
+
+describe("lightning and the northern lights", () => {
+  const night = () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, projects: DEMO_DATA.projects });
+    sim.startGame("melee");
+    Object.assign(sim, { weather: "storm", phase: "night" });
+    return sim;
+  };
+
+  it("strikes a tree outside the fire's light, which burns, then falls as logs", async () => {
+    const { LIGHTNING_BURN, LIGHTNING_GAP_MIN } = await import("./tuning");
+    const sim = night();
+    const inner = sim as unknown as { strikeCd: number; stepLightning(): void; woodlandSystem: { stepTreesAndDrops(): void } };
+    inner.strikeCd = 1;
+    inner.stepLightning();
+    const struck = sim.trees.find(t => t.burn);
+    expect(struck).toBeTruthy();
+    expect(Math.hypot(struck!.x - sim.fire.x, struck!.y - sim.fire.y)).toBeGreaterThan(sim.fireLightRadius);
+    expect(inner.strikeCd).toBeGreaterThanOrEqual(LIGHTNING_GAP_MIN);
+    expect(sim.lightning).toBeTruthy();
+    const drops = sim.drops.length, chopped = sim.treesChopped;
+    for (let i = 0; i < LIGHTNING_BURN; i++) inner.woodlandSystem.stepTreesAndDrops();
+    expect(struck!.hp).toBe(0);
+    expect(sim.drops.length).toBeGreaterThan(drops);
+    expect(sim.treesChopped).toBe(chopped);
+  });
+
+  it("hurts a hero standing too close", async () => {
+    const { LIGHTNING_DAMAGE } = await import("./tuning");
+    const sim = night();
+    const tr = sim.trees.find(t => t.hp > 0)!;
+    Object.assign(sim.hero, { x: tr.x + 10, y: tr.y });
+    const hp = sim.hero.hp;
+    sim.strikeTree(tr);
+    expect(sim.hero.hp).toBe(hp - LIGHTNING_DAMAGE);
+  });
+
+  it("brings the northern lights on most snowy nights, the same for a seed and day", async () => {
+    const { auroraTonight } = await import("./weather");
+    expect(auroraTonight(7, 10, "storm")).toBe(false);
+    const nights = Array.from({ length: 30 }, (_, d) => auroraTonight(7, d, "snow"));
+    expect(nights.filter(Boolean).length).toBeGreaterThan(10);
+    expect(nights.filter(Boolean).length).toBeLessThan(30);
+    expect(auroraTonight(7, 11, "snow")).toBe(auroraTonight(7, 11, "snow"));
+  });
+});

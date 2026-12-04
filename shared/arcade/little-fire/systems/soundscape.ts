@@ -289,6 +289,13 @@ export class SoundSystem {
   /** Footstep echoes waiting to come back off the far walls of a big hall. */
   private stepEchoes: { at: number; event: LittleFireCue["event"]; gain: number; pan: number }[] = [];
 
+  /** A strike the sim chose (storm nights): the flash now, thunder close behind. */
+  strike(x: number, y: number): void {
+    this.lightning = { t: this.ctx.animT, x, y };
+    const d = Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y);
+    this.pendingThunder = { at: this.ctx.animT + 4 + Math.round(d * 0.08), x, y };
+  }
+
   /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
   stepSoundscape(): void {
     const th = this.pendingThunder;

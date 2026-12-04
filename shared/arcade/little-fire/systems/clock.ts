@@ -10,6 +10,8 @@ import { dawnLine, GUARDIAN_NIGHT, hasBossTonight, nightBanner } from "../acts";
 import { caveBossFor } from "../cave-boss";
 import { BURN_DAY, BURN_NIGHT, CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
 import { DARK_NIGHTS_RAIDERS, HUNGRY_FIRE_BURN } from "../oaths";
+import { AURORA_RAIDERS } from "../tuning";
+import { auroraTonight } from "../weather";
 import { SLOW_COAL } from "../relics";
 import type { SimCtx } from "./ctx";
 
@@ -19,14 +21,15 @@ export type ClockCtx = Pick<SimCtx,
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
-  | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing">;
+  | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing" | "seed">;
 
 export class ClockSystem {
   constructor(private readonly ctx: ClockCtx) {}
 
   /** Tonight's raiders, a third more under the Dark Nights oath. */
   private raiders(): number {
-    const n = raidersForNight(this.ctx.day);
+    let n = raidersForNight(this.ctx.day);
+    if (auroraTonight(this.ctx.seed, this.ctx.day, this.ctx.weather)) n = Math.max(1, Math.round(n * AURORA_RAIDERS));
     return this.ctx.hasOath("dark-nights") ? Math.round(n * DARK_NIGHTS_RAIDERS) : n;
   }
 
@@ -82,7 +85,10 @@ export class ClockSystem {
         this.ctx.waveBudget = this.raiders();
         this.ctx.spawnTimer = 25;
         this.ctx.waveClearedTonight = false;
-        this.ctx.banner(this.guardianRising ? `NIGHT ${this.ctx.day} · THE ${this.guardianName} COMES FOR THE FIRE` : nightBanner(this.ctx.day, !!this.ctx.guardian?.defeated), "#ff4d6d");
+        const aurora = !this.guardianRising && auroraTonight(this.ctx.seed, this.ctx.day, this.ctx.weather);
+        this.ctx.banner(this.guardianRising ? `NIGHT ${this.ctx.day} · THE ${this.guardianName} COMES FOR THE FIRE`
+          : aurora ? `${nightBanner(this.ctx.day, !!this.ctx.guardian?.defeated)} · THE NORTHERN LIGHTS: A CALMER NIGHT`
+          : nightBanner(this.ctx.day, !!this.ctx.guardian?.defeated), aurora ? "#8dffc8" : "#ff4d6d");
       }
     }
 

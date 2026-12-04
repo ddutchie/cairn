@@ -66,6 +66,7 @@ import {
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
   NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST, TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES,
   WAYSTONE_STRIDE, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
+  LIGHTNING_BURN, LIGHTNING_DAMAGE, LIGHTNING_GAP_MIN, LIGHTNING_GAP_SPREAD, LIGHTNING_HURT_R, LIGHTNING_REACH,
 } from "./tuning";
 
 export {
@@ -188,6 +189,8 @@ export interface TreeNode {
   /** Counts down from TREE_RESPAWN_FRAMES while chopped; 0 when standing. */
   respawnTimer: number;
   shake: number;
+  /** Ticks left burning after a lightning strike; it falls at 0. */
+  burn?: number;
 }
 
 export interface RockProp {
@@ -1716,6 +1719,37 @@ export class LittleFireSim implements RendererPort {
   placeTorch(): boolean { return this.fireSystem.placeTorch(); }
   feedFire(): boolean { return this.fireSystem.feedFire(); }
   get fireLightRadius() { return this.fireSystem.fireLightRadius; }
+
+  private strikeCd = LIGHTNING_GAP_MIN;
+
+  /** Storm nights: now and then lightning strikes a tree near the hero, outside the fire's light. */
+  private stepLightning(): void {
+    if (this.weather !== "storm" || this.phase !== "night" || this.state !== "play") return;
+    if (--this.strikeCd > 0) return;
+    this.strikeCd = LIGHTNING_GAP_MIN + Math.floor(this.rand() * LIGHTNING_GAP_SPREAD);
+    const ring = this.fireLightRadius + 24, h = this.hero;
+    const pool = this.trees.filter(t => t.hp > 0 && t.respawnTimer === 0 && !t.burn &&
+      Math.hypot(t.x - this.fire.x, t.y - this.fire.y) > ring && Math.hypot(t.x - h.x, t.y - h.y) < LIGHTNING_REACH);
+    if (pool.length) this.strikeTree(pool[Math.floor(this.rand() * pool.length)]);
+  }
+
+  /** A strike: the tree catches fire (and falls as free logs when it burns through); too close, it hurts. */
+  strikeTree(tr: TreeNode): void {
+    tr.burn = LIGHTNING_BURN;
+    tr.shake = 14;
+    this.soundSystem.strike(tr.x, tr.y);
+    this.particleSystem.spawnBurst(tr.x, tr.y, tr.z + 28, "#fff2c0", 16);
+    if (!this.calm) this.shake = Math.max(this.shake, 3);
+    this.pops.push({ text: "STRUCK!", color: "#fff2c0", x: tr.x, y: tr.y, z: tr.z + 34, life: 50 });
+    const h = this.hero;
+    if (Math.hypot(tr.x - h.x, tr.y - h.y) < LIGHTNING_HURT_R && h.knockdownTimer <= 0 && h.hp > 0) {
+      h.hp = Math.max(0, h.hp - LIGHTNING_DAMAGE);
+      h.hurtTimer = 12;
+      this.events.push("hero-hurt");
+      this.pops.push({ text: `-${LIGHTNING_DAMAGE} SHOCK`, color: "#c9e6ff", x: h.x, y: h.y, z: h.z + 22, life: 40 });
+      if (h.hp <= 0) this.endRun("STRUCK BY LIGHTNING", "hero");
+    }
+  }
   setPhase(p: DayPhase): void { return this.clockSystem.setPhase(p); }
   cyclePhase(): void { return this.clockSystem.cyclePhase(); }
   private pushDrop(d: WoodDrop): void { return this.woodlandSystem.pushDrop(d); }
@@ -3031,6 +3065,7 @@ export class LittleFireSim implements RendererPort {
     const dayBefore = this.day;
     this.clockSystem.stepClock();
     this.stormSystem.step();
+    this.stepLightning();
     this.villageSystem.step();
     if (this.day !== dayBefore && this.state === "play") {
       this.villageSystem.burnIfDue();

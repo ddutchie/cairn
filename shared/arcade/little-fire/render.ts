@@ -33,7 +33,7 @@ import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
-import { isRainy, isSnowy } from "./weather";
+import { auroraTonight, isRainy, isSnowy } from "./weather";
 import { Wildlife, type WildlifeEnv } from "./wildlife";
 import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
@@ -1166,7 +1166,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const bowTarget = !s.cave && !isRainy(s.weather) && playing ? clamp((this.puddleLevel - 0.25) / 0.35, 0, 1) * clamp((s.daylight - 0.45) / 0.3, 0, 1) : 0;
       this.rainbow += (bowTarget - this.rainbow) * 0.008;
       // A snowy night clears enough for the northern lights.
-      const auroraTarget = !s.cave && s.weather === "snow" ? clamp((0.4 - s.daylight) / 0.2, 0, 1) : 0;
+      const auroraTarget = !s.cave && auroraTonight(s.seed, s.day, s.weather) ? clamp((0.4 - s.daylight) / 0.2, 0, 1) : 0;
       this.aurora += (auroraTarget - this.aurora) * 0.006;
       if (this.wetFeet > 0) this.wetFeet--;
     }

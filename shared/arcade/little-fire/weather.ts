@@ -24,6 +24,15 @@ export function isGusty(weather: WeatherKind): boolean {
   return weather === "storm" || weather === "blizzard";
 }
 
+/**
+ * Whether the northern lights come out tonight: two snowy nights in three,
+ * picked by the run's seed and the day, so the sim and the renderer agree.
+ */
+export function auroraTonight(seed: number, day: number, weather: WeatherKind): boolean {
+  if (weather !== "snow") return false;
+  return ((seed ^ Math.imul(day, 0x9e3779b1)) >>> 0) % 3 !== 0;
+}
+
 /** Rain falls: a squall or a storm. */
 export function isRainy(weather: WeatherKind): boolean {
   return weather === "squall" || weather === "storm";

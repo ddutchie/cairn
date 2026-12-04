@@ -2,6 +2,7 @@
  * Standing scenery: rocks and landmarks, camp scatter, GPU grass, set dressing,
  * trees and dropped firewood.
  */
+import { LIGHTNING_BURN } from "../tuning";
 import { getFlora, speciesFor } from "../../pixel/flora";
 import { clamp } from "../../pixel/kinds";
 import { propMesh } from "../../pixel/props";
@@ -24,6 +25,7 @@ export type PropsFrame = Pick<FrameCtx,
 
 /** Afterlife flames: a tree's crown burns; a landmark stone has a few flames on top. */
 const TREE_FLAMES: MeshFlameOpts = { count: 6, size: 0.42, sway: true };
+const STRUCK_FLAMES: MeshFlameOpts = { count: 9, size: 0.6, topFrac: 0.25, sway: true };
 const STONE_FLAMES: MeshFlameOpts = { count: 3, size: 0.45, topFrac: 0.6 };
 
 const SCENERY_CELL = 80;
@@ -460,8 +462,11 @@ export function drawTrees(f: PropsFrame): void {
       fb.swayH = (mesh.cz + mesh.rad) * tr.scale;
     }
     // In the afterlife the trees are charred dark under their flames.
-    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, charTint(f.afterlife));
-    if (tFade === "none") drawMeshFlames(fb, cam, s, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, f.afterlife, TREE_FLAMES);
+    // A tree struck by lightning burns too: flames that catch fast and gutter as it burns through.
+    const struck = tr.burn ? Math.min(1, (LIGHTNING_BURN - tr.burn) / 12) * Math.min(1, tr.burn / 40) : 0;
+    const burnK = Math.max(f.afterlife, struck);
+    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, charTint(Math.max(f.afterlife, tr.burn ? 0.8 : 0)));
+    if (tFade === "none") drawMeshFlames(fb, cam, s, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, burnK, struck > f.afterlife ? STRUCK_FLAMES : TREE_FLAMES);
     fb.swayX = fb.swayY = 0;
     fb.stipple = false;
   }
