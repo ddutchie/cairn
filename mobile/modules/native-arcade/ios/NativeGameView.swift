@@ -1269,7 +1269,11 @@ final class NativeGameView: PlatformView {
         if captureView { encodeCapture(command, drawable.texture, name: "view-" + Self.passViews[passView]) }
         // At 60 each frame holds the screen for at least one 60 Hz period, so a 120 Hz panel can't
         // show some frames for 8 ms and others for 25 (even 60 on average, but it judders).
+        #if targetEnvironment(simulator)
+        command.present(drawable)
+        #else
         if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 1.0 / 60) } else { command.present(drawable) }
+        #endif
         #if !targetEnvironment(simulator)
         // The simulator has no presented-time callbacks; its pacing lines read zero.
         drawable.addPresentedHandler { [weak self] shown in
@@ -2160,7 +2164,7 @@ final class NativeGameView: PlatformView {
 
     private enum NativeGameError: Error { case unavailable, script(String) }
 
-    private static let shaders = """
+    static let shaders = """
     #include <metal_stdlib>
     using namespace metal;
 
@@ -2545,12 +2549,30 @@ final class NativeGameView: PlatformView {
     float3 skyStars(float3 d, float3 top, float time, float cell) {
         float topLuma = dot(top, float3(0.299, 0.587, 0.114));
         if (topLuma >= 58.0 || d.z <= 0.04) return float3(0.0);
-        float3 c = floor(d / cell);
+        // Chunky pixel stars: one in about eight cells of 8 screen pixels holds a star, placed
+        // anywhere in its cell. Most are 2-pixel squares; one in four is a sparkle (a square
+        // with a cross whose arms pulse as it twinkles). Water mirrors them as it mirrors the sky.
+        float size = cell * 8.0;
+        float3 g = d / size;
+        float3 c = floor(g);
         float r = fract(sin(dot(c, float3(12.9898, 78.233, 37.719))) * 43758.5453);
-        if (r <= 0.9935) return float3(0.0);
+        if (r <= 0.88) return float3(0.0);
+        // Measure across the two axes the direction is least aligned with, in cell units.
+        float3 a = abs(d);
+        float3 f = fract(g) - 0.5;
+        float2 q = a.z >= a.x && a.z >= a.y ? f.xy : a.x >= a.y ? f.yz : f.xz;
+        float2 jit = float2(fract(r * 91.7), fract(r * 37.3)) * 0.4 - 0.2;
+        // In pixels from the star's centre, snapped so its edges land on pixels.
+        float2 px = floor((q - jit) * 8.0 + 0.5);
+        float2 ap = abs(px);
         float tw = 0.55 + 0.45 * sin(time * 2.4 + r * 628.0);
+        bool sparkle = r > 0.97;
+        float k = 0.0;
+        if (max(ap.x, ap.y) <= (sparkle ? 1.0 : 0.0)) k = sparkle ? 1.0 : 0.75;
+        else if (sparkle && min(ap.x, ap.y) == 0.0 && max(ap.x, ap.y) <= 1.0 + floor(tw * 2.5)) k = 0.6;
+        if (k == 0.0) return float3(0.0);
         float fade = smoothstep(0.04, 0.35, d.z) * clamp((58.0 - topLuma) / 38.0, 0.0, 1.0);
-        return float3(195.0, 215.0, 255.0) * (tw * fade * 0.65);
+        return float3(195.0, 215.0, 255.0) * (k * (sparkle ? 1.0 : tw) * fade);
     }
     float skyLow(float3 sunDir) {
         return smoothstep(-0.22, 0.0, sunDir.z) * (1.0 - smoothstep(0.08, 0.5, sunDir.z));
@@ -2613,6 +2635,54 @@ final class NativeGameView: PlatformView {
             float3 w = nativeBentPlace(float3(v[k * 3], v[k * 3 + 1], v[k * 3 + 2]), v[16 + k], transform);
             out[i * 9 + k * 3] = w.x; out[i * 9 + k * 3 + 1] = w.y; out[i * 9 + k * 3 + 2] = w.z;
         }
+    }
+    // Everything in the sky over its base gradient `col` (0..255), seen along `ray`: stars,
+    // scattering, the sun or moon disc, clouds and the rainbow. `cell` is the size of one pixel
+    // in direction units (the stars' grid and the moon's mottling). The screen sky and every
+    // reflection (rtSky) go through this, so water mirrors what is overhead. `glow` is the
+    // headroom over white that the bloom picks up.
+    float3 nativeSkyDetail(float3 col, float3 ray, float cell, constant float4* u, thread float3& glow) {
+        float3 top = u[75].xyz, hor = u[76].xyz;
+        float time = u[5].w;
+        float3 sunDir = u[7].xyz, sunCol = u[8].xyz;
+        float sunLuma = dot(sunCol, float3(0.299, 0.587, 0.114));
+        float sd = max(dot(ray, sunDir), 0.0);
+        col += skyStars(ray, top, time, cell);
+        col += skyScatter(ray, sunDir, sunCol);
+        if (sunLuma > 0.08) glow += sunCol * (pow(sd, 48.0) * 0.45);
+        // The sun by day, the moon by night.
+        float moonK = clamp((0.3 - sunLuma) / 0.2, 0.0, 1.0);
+        float cosR = mix(0.99939, 0.99896, moonK);
+        if (sd > cosR) {
+            float3 disc = mix(float3(255.0, 252.0, 240.0), float3(232.0, 238.0, 248.0), moonK);
+            if (moonK > 0.01) {
+                // Mottled in 4-pixel blocks across the disc's face.
+                float3 t1 = normalize(cross(sunDir, abs(sunDir.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+                float3 t2 = cross(sunDir, t1);
+                float2 q = floor(float2(dot(ray, t1), dot(ray, t2)) / (cell * 4.0)) + 7.0;
+                if (fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) > 0.55) disc *= 0.86;
+            }
+            float limbU = clamp((sd - cosR) / max(1.0 - cosR, 0.0001), 0.0, 1.0);
+            float limb = limbU * limbU * (3.0 - 2.0 * limbU);
+            col = mix(col, disc, limb);
+            glow += disc / 255.0 * (limb * (0.9 - moonK * 0.45));
+        }
+        float4 cloud = skyClouds(ray, top, hor, sunDir, sunCol, time, u[77].x);
+        col = mix(col, cloud.rgb, cloud.a);
+        glow *= 1.0 - cloud.a;
+        col += nativeRainbow(ray, sunDir, u[77].y) * (1.0 - 0.5 * cloud.a);
+        return col;
+    }
+    // The sky a reflection or GI ray sees, 0..1 sRGB. With `glow` it gets the full sky, sun and
+    // moon included; the GI and sky-light callers use the overload without them, so a ray that
+    // happens to hit the sun's disc doesn't light the ground like a lamp.
+    float3 rtSky(float3 d, constant float4* u, thread float3& glow) {
+        if (u[77].z < 0.5) return u[4].xyz;
+        float3 top = u[75].xyz, hor = u[76].xyz;
+        float3 col = mix(hor, top, smoothstep(0.0, 0.6, d.z));
+        // About the screen's pixel size, so stars and the moon's face read as they do overhead.
+        col = nativeSkyDetail(col, d, 2.0 / max(u[0].w * u[9].z * 0.5, 1.0), u, glow);
+        return saturate(col / 255.0);
     }
     float3 rtSky(float3 d, constant float4* u) {
         if (u[77].z < 0.5) return u[4].xyz;
@@ -2949,6 +3019,23 @@ final class NativeGameView: PlatformView {
         c = clamp(floor(l + (c - l) * g.y), 0.0, g.z);
         return float3(grade.read(uint2(c.r, 0)).r, grade.read(uint2(c.g, 0)).g, grade.read(uint2(c.b, 0)).b) + headroom;
     }
+    // The water surface's slope at `wp` (world xy times the water scale): a gentle swell plus three
+    // finer ripple layers at turning angles, each about twice as fine and weaker. Wind (u[32].w,
+    // the grass sway: 0 calm .. ~10 storm) sets how choppy the small layers are, so calm water
+    // reads glassy and a storm reads rough.
+    float2 nativeWaterSlope(float2 wp, float time, constant float4* u) {
+        float chop = saturate(abs(u[32].w) / 10.0);
+        float2 sd = normalize(float2(0.8, 0.6));
+        float2 slope = sd * cos(dot(wp, sd) * 0.07 - time * 0.9) * 0.06;
+        const float2 dirs[3] = {float2(0.94, 0.34), float2(-0.42, 0.91), float2(0.62, -0.78)};
+        const float3 layer[3] = {float3(0.17, 1.7, 0.07), float3(0.33, 2.6, 0.05), float3(0.64, 3.8, 0.035)};
+        float gain = mix(0.3, 1.35, chop);
+        for (int k = 0; k < 3; k++) {
+            float f = dot(wp, dirs[k]) * layer[k].x - time * layer[k].y * mix(0.7, 1.2, chop);
+            slope += dirs[k] * cos(f + float(k) * 1.7) * layer[k].z * gain;
+        }
+        return slope;
+    }
     // Wake ripples on water and rain puddles from the shared wake field (u[49...64] + u[80...87]).
     float2 nativeWaterWake(float2 p, float time, constant float4* u, thread float& wakeFoam) {
         uint count = uint(u[48].w);
@@ -3025,21 +3112,7 @@ final class NativeGameView: PlatformView {
             float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
             float wave = sin(time * 1.15 + dot(wp, float2(0.11, 0.14)));
             float2 ws = nativeWaterWake(p, time, u, wakeFoam) + nativeRainRings(p, time, u[109].y);
-            // A gentle swell plus three finer ripple layers at turning angles, each about twice as
-            // fine and weaker. Wind (u[32].w, the grass sway: 0 calm .. ~10 storm) sets how choppy
-            // the small layers are, so calm water reads glassy and a storm reads rough.
-            float chop = saturate(abs(u[32].w) / 10.0);
-            float2 slope = float2(0.0);
-            float2 sd = normalize(float2(0.8, 0.6));
-            slope += sd * cos(dot(wp, sd) * 0.07 - time * 0.9) * 0.06;
-            const float2 dirs[3] = {float2(0.94, 0.34), float2(-0.42, 0.91), float2(0.62, -0.78)};
-            const float3 layer[3] = {float3(0.17, 1.7, 0.07), float3(0.33, 2.6, 0.05), float3(0.64, 3.8, 0.035)};
-            float gain = mix(0.3, 1.35, chop);
-            for (int k = 0; k < 3; k++) {
-                float f = dot(wp, dirs[k]) * layer[k].x - time * layer[k].y * mix(0.7, 1.2, chop);
-                slope += dirs[k] * cos(f + float(k) * 1.7) * layer[k].z * gain;
-            }
-            n = normalize(float3(slope + ws, 1.0));
+            n = normalize(float3(nativeWaterSlope(wp, time, u) + ws, 1.0));
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
             if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
             base += wave * (float3(3.0, 7.0, 7.0) / 255.0);
@@ -3135,15 +3208,18 @@ final class NativeGameView: PlatformView {
         float3 view = normalize(u[0].xyz - in.world);
         float fresnel = 1.0 - saturate(dot(n, view));
         float3 srgb;
+        // The sun or moon mirrored in water: headroom over white for the bloom, as the sky's own glow.
+        float3 reflectGlow = 0.0;
         #if NATIVE_RT
         if (traced && (river || puddle > 0.02)) {
             // As comp.ts SSR: water mirrors from 0.5 even seen from above, wet ground from 0.28.
             // A ray never leaves the screen here: what it misses is the sky.
             float3 r = reflect(-view, n);
-            float3 reflection = rtSky(r, u);
+            float3 skyGlow = 0.0;
+            float3 reflection = rtSky(r, u, skyGlow);
             if (r.z > -0.2) {
                 RTHit h = rtCast(in.world + n * 0.15, r, 420.0, rtScene, rtMaterials);
-                if (h.hit) reflection = rtShade(h, u);
+                if (h.hit) { reflection = rtShade(h, u); skyGlow = 0.0; }
             }
             float fBase = river ? 0.5 : 0.28;
             float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
@@ -3151,6 +3227,7 @@ final class NativeGameView: PlatformView {
             if (!river) k *= saturate(viewAO * 1.4);
             viewSpecOcc = river ? 1.0 : saturate(viewAO * 1.4);
             srgb = mix(mix(lit, u[10].xyz, fog), reflection, k);
+            reflectGlow = skyGlow * k;
             viewReflect = reflection;
             viewReflectK = k;
         } else
@@ -3210,7 +3287,7 @@ final class NativeGameView: PlatformView {
                      : light * 0.5;
             return half4(half3(nativeLinear(saturate(v))), 1.0);
         }
-        return half4(half3(nativeLinear(nativeGrade(srgb, lit, fog, u, grade))), 1.0);
+        return half4(half3(nativeLinear(nativeGrade(srgb, lit, fog, u, grade)) + reflectGlow), 1.0);
     }
 
     struct WorldTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
@@ -3312,35 +3389,11 @@ final class NativeGameView: PlatformView {
             int2 g = int2(floor(px));
             col += skyBayer[(g.y & 3) * 4 + (g.x & 3)] * u[76].w * 0.4;
         }
-        float time = u[5].w;
-        float3 sunDir = u[7].xyz, sunCol = u[8].xyz;
         float2 ndc = float2(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
         float3 ray = normalize(u[3].xyz + u[1].xyz * (ndc.x / u[0].w) + u[2].xyz * (ndc.y / u[1].w));
         float focal = u[0].w * size.x * 0.5;
-        float sunLuma = dot(sunCol, float3(0.299, 0.587, 0.114));
-        float sd = max(dot(ray, sunDir), 0.0);
         float3 glow = 0.0;
-        col += skyStars(ray, top, time, 2.0 / focal);
-        col += skyScatter(ray, sunDir, sunCol);
-        if (sunLuma > 0.08) glow += sunCol * (pow(sd, 48.0) * 0.45);
-        // The sun by day, the moon by night.
-        float moonK = clamp((0.3 - sunLuma) / 0.2, 0.0, 1.0);
-        float cosR = mix(0.99939, 0.99896, moonK);
-        if (sd > cosR) {
-            float3 disc = mix(float3(255.0, 252.0, 240.0), float3(232.0, 238.0, 248.0), moonK);
-            if (moonK > 0.01) {
-                float2 q = floor(float2(px.x, size.y - px.y) * 0.25) + 7.0;
-                if (fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453) > 0.55) disc *= 0.86;
-            }
-            float limbU = clamp((sd - cosR) / max(1.0 - cosR, 0.0001), 0.0, 1.0);
-            float limb = limbU * limbU * (3.0 - 2.0 * limbU);
-            col = mix(col, disc, limb);
-            glow += disc / 255.0 * (limb * (0.9 - moonK * 0.45));
-        }
-        float4 cloud = skyClouds(ray, top, hor, sunDir, sunCol, time, u[77].x);
-        col = mix(col, cloud.rgb, cloud.a);
-        glow *= 1.0 - cloud.a;
-        col += nativeRainbow(ray, sunDir, u[77].y) * (1.0 - 0.5 * cloud.a);
+        col = nativeSkyDetail(col, ray, 2.0 / focal, u, glow);
         float3 c = clamp(floor(col + 0.5), 0.0, 255.0) / 255.0;
         // WebGL's glow target feeds its bloom; here it is headroom the native bloom picks up.
         float3 linear = nativeLinear(nativeGrade(c, c, 0.0, u, grade)) + saturate(glow);

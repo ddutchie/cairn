@@ -22,7 +22,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = PrototypeController()
+        window.rootViewController = ProcessInfo.processInfo.arguments.contains("--sky-lab") ? SkyLabController() : PrototypeController()
         self.window = window
         window.makeKeyAndVisible()
     }

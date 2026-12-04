@@ -901,3 +901,13 @@ it to `Documents/bench.txt`:
   bench bot's own time (kept out of the sim span)
 
 Combine it with `--quality`, `--gpu-timers` and the other flags as usual.
+
+## Sky lab (`--sky-lab`)
+
+Launch with `--sky-lab` for A Little Fire's sky over an endless rippled mirror, through one day
+(60 s per cycle; the slider scrubs). It compiles the native renderer's own shader source and draws
+with its sky and water functions (`nativeSkyDetail`, `rtSky`, `nativeWaterSlope`), so it shows
+what the game draws, reflections included. The day comes from the game code: `SkyTable.ts`
+samples Little Fire's daylight, `rigSun` and the clearing's `skyTarget` into `SkyTable.json` when
+`make-project.rb` runs. The camera faces the sun or moon until you drag; the pickers set cloud
+cover (as the weathers' `SKY_COVER`) and wind (the water's chop). It runs in the simulator.
