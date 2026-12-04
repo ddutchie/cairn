@@ -425,7 +425,9 @@ final class NativeGameView: PlatformView {
         }
         let rt = !ProcessInfo.processInfo.arguments.contains("--no-rt") && Self.startQuality >= .balanced &&
             device.supportsRaytracing && device.supportsRaytracingFromRender
-        let lib = try device.makeLibrary(source: (rt ? "#define NATIVE_RT 1\n" : "#define NATIVE_RT 0\n") + Self.shaders, options: nil)
+        let compileOptions = MTLCompileOptions()
+        compileOptions.preserveInvariance = true
+        let lib = try device.makeLibrary(source: (rt ? "#define NATIVE_RT 1\n" : "#define NATIVE_RT 0\n") + Self.shaders, options: compileOptions)
         rayScene = rt ? try NativeRayScene(device: device, library: lib) : nil
         if !rt {
             targetQuality = .low
@@ -584,7 +586,9 @@ final class NativeGameView: PlatformView {
             throw NativeGameError.unavailable
         }
         self.billboardDepthState = billboardDepthState
-        descriptor.depthCompareFunction = .lessEqual
+        // Exactly equal: with less-equal, a part the prepass cut away still drew over what lay
+        // behind it, depending on draw order (flickering see-through ghosts).
+        descriptor.depthCompareFunction = .equal
         guard let depthEqualState = device.makeDepthStencilState(descriptor: descriptor) else {
             throw NativeGameError.unavailable
         }
@@ -2165,7 +2169,8 @@ final class NativeGameView: PlatformView {
         return select(rgb / 12.92, pow((rgb + 0.055) / 1.055, float3(2.4)), rgb > 0.04045);
     }
     struct WorldOut {
-        float4 position [[position]];
+        // Invariant: the cutaway's depth prepass and the shading pass must land on the same depth.
+        float4 position [[position, invariant]];
         float3 world;
         float3 normal [[flat]];
         float4 material;
