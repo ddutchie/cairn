@@ -53,6 +53,8 @@ export class SoundSystem {
   constructor(private readonly ctx: SoundCtx) {}
 
   readonly soundCues: LittleFireCue[] = [];
+  /** Debug: the last sounds played (only while the sound-cue overlay is on), newest last. */
+  readonly debugLog: { event: string; x: number; y: number; gain: number; muffle: number; blocked: boolean; at: number }[] = [];
 
   private nextAmbientCallAt = 240;
 
@@ -71,6 +73,10 @@ export class SoundSystem {
     // Air takes the top end off far sounds; rock in the way takes more.
     const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
     this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle });
+    if (arcadeFx().debugSounds) {
+      this.debugLog.push({ event, x, y, gain, muffle, blocked, at: Date.now() });
+      if (this.debugLog.length > 40) this.debugLog.shift();
+    }
     if (isReflectiveImpact(event) && (arcadeFx().acoustics || arcadeFx().debug3d === "acoustics")) {
       this.impactProbe = {
         source: [x, y, (source.z ?? this.ctx.surfaceZ(x, y)) + 3],

@@ -30,6 +30,7 @@ import type { FrameCtx } from "../frame";
 import { drawHearingDebug, drawSlamRings } from "../fx";
 import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, knockdownPose } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
+import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
 import { CAVE_IMPACT_TICKS, DEATH_STYLE, LiveFoe } from "../shared";
@@ -198,6 +199,7 @@ export function drawCave(f: CaveFrame): void {
   }
   points.push(...bosses);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
+  recordDebugLights(points);
   fb.setLights({
     ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
     groundR: 0.13, groundG: 0.15, groundB: 0.18,
@@ -572,6 +574,7 @@ export function drawCave(f: CaveFrame): void {
   }
   drawEnemyHealthBars(f, cam);
   drawKnockdownStars(f, cam);
+  drawDebugOverlays(f, cam);
   const hud = hudFrame(s.hud, f.W, f.H);
   if (revealing) {
     drawCaveRewards(f);

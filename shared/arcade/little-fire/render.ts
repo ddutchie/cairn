@@ -7,6 +7,7 @@ import type { FrameCtx } from "./passes/frame";
 import { PASSES } from "./passes/index";
 import type { CaveBossAttack } from "./cave-boss";
 import { CaveChunkCache } from "./cave-chunks";
+import { drawDebugOverlays, recordDebugLights } from "./passes/hud/debug";
 /**
  * A Little Fire — 3D renderer.
  *
@@ -800,6 +801,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Shadows go to the nearest fires, fading in as each grows bright enough to cast one.
     assignShadows(pts, fires, this.fb.shadowSlots, fromFocus, 60);
     for (const p of fires) if (p.shadow) p.shadow *= clamp((p.intensity - 0.2) / 0.2, 0, 1);
+    recordDebugLights(pts.slice(0, gpu ? 16 : 8));
   }
 
   /** Draw 3D split-rail wooden fences along the dirt road (screenshot 2). */
@@ -1079,6 +1081,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
+    drawDebugOverlays(this.passFrame, this.passFrame.cam);
     prof?.end("world-overlay");
 
     prof?.begin("hud");

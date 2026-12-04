@@ -17,7 +17,6 @@ const METAL_PASSES: readonly [Debug3dView, string][] = [
   ["rays", "Rays"],
   ["specocc", "SpecOcc"],
   ["probes", "Probes"],
-  ["acoustics", "Hearing"],
 ];
 
 const THERMAL_LABELS = ["Nominal", "Fair", "Serious", "Critical"] as const;

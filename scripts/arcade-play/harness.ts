@@ -19,6 +19,7 @@ import {
   QUALITY_TIERS,
   RES3D_LEVELS,
   setArcadeFx,
+  DEBUG_OVERLAY_ROWS,
   type Debug3dView,
   type QualityTier,
   type Res3d,
@@ -191,6 +192,12 @@ function buildFxControls(): Node[] {
       panel.chip("TAA", fx.taa, () => setArcadeFx({ taa: !arcadeFx().taa })),
       panel.chip("Upscale", fx.upscale, () => setArcadeFx({ upscale: !arcadeFx().upscale })),
       panel.chip("Perf overlay", fx.perfOverlay, () => setArcadeFx({ perfOverlay: !arcadeFx().perfOverlay })),
+    ),
+    // The game's Debug menu: overlays and time controls.
+    panel.chips(
+      ...DEBUG_OVERLAY_ROWS.map(([key, label]) => panel.chip(label, fx[key], () => setArcadeFx({ [key]: !arcadeFx()[key] }))),
+      panel.chip("Slow motion", fx.slowMotion, () => setArcadeFx({ slowMotion: !arcadeFx().slowMotion })),
+      panel.chip("Skip to night", false, () => setArcadeFx({ skipNight: arcadeFx().skipNight + 1 })),
     ),
   ];
 }

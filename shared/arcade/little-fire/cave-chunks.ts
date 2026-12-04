@@ -508,12 +508,15 @@ export class CaveChunkCache {
   private world: object | null = null;
   /** Chunks baked so far, read by the performance overlay's hitch recorder. */
   bakes = 0;
+  /** Debug: every chunk in the cache, with when it was baked (ms) and whether it had any terrain. */
+  readonly baked = new Map<number, { column: number; row: number; at: number; empty: boolean }>();
 
   get(world: object, stamp: string, input: () => CaveChunkInput, column: number, row: number): CaveChunk | null {
     if (world !== this.world || stamp !== this.stamp) {
       this.world = world;
       this.stamp = stamp;
       this.chunks.clear();
+      this.baked.clear();
     }
     const key = caveCellKey(column, row);
     let chunk = this.chunks.get(key);
@@ -521,6 +524,7 @@ export class CaveChunkCache {
       chunk = bakeCaveChunk(input(), column, row);
       this.bakes++;
       this.chunks.set(key, chunk);
+      this.baked.set(key, { column, row, at: Date.now(), empty: !chunk });
     }
     return chunk;
   }

@@ -650,6 +650,8 @@ export class LittleFireSim implements RendererPort {
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+  /** The debug skip-to-night counter last acted on (see `ArcadeFx.skipNight`). */
+  private seenSkipNight = arcadeFx().skipNight;
   /** `animT` when the hero last drank from a healing pot: the renderer plays the heal glow from it. */
   healFxT = -999;
   /** Gameplay clock: stops during hitstop and on skipped slow-motion ticks, so rig poses and debris freeze with the action. */
@@ -1641,6 +1643,10 @@ export class LittleFireSim implements RendererPort {
   pendingImpactProbe() { return this.soundSystem.pendingImpactProbe(); }
   hearReflection(...args: Parameters<SoundSystem["hearReflection"]>) { return this.soundSystem.hearReflection(...args); }
   get weaponReflection() { return this.soundSystem.weaponReflection; }
+  /** Debug: the cave's routes as they stand (see CaveMode.debugRoutes); null above ground. */
+  debugRoutes() { return this.caveMode.debugRoutes(); }
+  /** Debug: sounds played lately, for the sound-cue overlay. */
+  get debugSoundLog() { return this.soundSystem.debugLog; }
   /** A ray-tracing renderer's hearing map (muffling and reverb only); see TracedHearing. */
   setTracedHearing(h: TracedHearing | undefined) { this.soundSystem.traced = h; }
   /** The hearing map if it is fresh (under a second old), for the acoustics debug view. */
@@ -2953,6 +2959,13 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.slowmo > 0 && --this.slowmo & 1) return;
+    // Debug controls: quarter speed, and a jump to night when the setting's counter moves.
+    const fx = arcadeFx();
+    if (fx.slowMotion && (this.t & 3)) return;
+    if (fx.skipNight !== this.seenSkipNight) {
+      this.seenSkipNight = fx.skipNight;
+      if (!this.cave) this.setPhase("night");
+    }
     this.animT++;
 
     if (this.cave) {

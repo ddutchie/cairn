@@ -679,6 +679,36 @@ export class CaveMode {
     return this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z) ?? { x: tx, y: ty };
   }
 
+  /**
+   * Debug view of the routes as they stand: the hero's tapped route traced tile by tile
+   * to its goal, each foe's next few tiles, and the tiles a tapped route steps round.
+   * Reads the fields only; never builds one.
+   */
+  debugRoutes(): { hero: { x: number; y: number }[]; foes: { x: number; y: number }[][]; avoid: { x: number; y: number }[] } | null {
+    const cave = this.cave;
+    if (!cave) return null;
+    const { floor, decks } = cave.world;
+    const trace = (flow: CaveFlow, x: number, y: number, z: number, steps: number) => {
+      const points = [{ x, y }];
+      for (let i = 0; i < steps; i++) {
+        const next = flow.next(floor, x, y, 1, decks, z);
+        if (!next || (Math.abs(next.x - x) < 0.5 && Math.abs(next.y - y) < 0.5)) break;
+        points.push(next);
+        x = next.x; y = next.y;
+      }
+      return points;
+    };
+    const hero = this.ctx.hero, target = this.ctx.moveTarget;
+    const heroRoute = target && this.heroFlow.dist.size ? [...trace(this.heroFlow, hero.x, hero.y, hero.z, 80), target] : [];
+    const foes = this.foeFlow.dist.size
+      ? this.ctx.enemies.filter(e => e.hp > 0 && !e.dormant && !FOES[e.kind].flies).map(e => trace(this.foeFlow, e.x, e.y, e.z, 10))
+      : [];
+    // The same tiles as `trapAvoid`: pressure plates, and cracked flags until they give way.
+    const avoid = cave.traps.flatMap(trap => [...trap.plates, ...(trap.kind === "collapse" ? trap.lane : [])])
+      .map(cell => ({ x: cell.x + CAVE_TILE / 2, y: cell.y + CAVE_TILE / 2 }));
+    return { hero: heroRoute, foes, avoid };
+  }
+
   /** Forget every route field, so the next request builds a fresh one (a new cavern, an opened tile). */
   private resetRoutes(): void {
     this.heroFlowStamp = this.foeFlowStamp = this.climbFlowStamp = "";

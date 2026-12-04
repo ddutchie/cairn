@@ -55,6 +55,22 @@ export interface ArcadeFx {
   acoustics: boolean;
   /** Debug: draw collision shapes while playing (keyboard C and pausing on touch show them too). */
   colliders: boolean;
+  /** Debug: the hero's tapped route, foe routes and tiles routes avoid. */
+  debugPaths: boolean;
+  /** Debug: each foe's state over its head and a line to what it aims at. */
+  debugAi: boolean;
+  /** Debug: where sounds played, how loud, and whether rock muffled them. */
+  debugSounds: boolean;
+  /** Debug: the point lights that won a slot this frame (shadow casters ringed). */
+  debugLights: boolean;
+  /** Debug: cave terrain chunk outlines, flashing as they bake. */
+  debugChunks: boolean;
+  /** Debug: the ray-traced hearing map round the hero (Metal only). */
+  hearingMap: boolean;
+  /** Debug: the game runs at quarter speed. */
+  slowMotion: boolean;
+  /** Debug: bumped to jump the clock to night; a game acts on a change, never on the stored value. */
+  skipNight: number;
   /** Temporal anti-aliasing: smooth edges from jittered frames, at about one extra pass's cost. */
   taa: boolean;
   /** Effects volume (hits, steps, cues). */
@@ -62,6 +78,18 @@ export interface ArcadeFx {
   /** Background volume (fire, wind, water, night and cave beds). */
   ambienceVolume: VolumeLevel;
 }
+
+/** The Debug menus' overlay switches. */
+export type DebugOverlayKey = "colliders" | "debugPaths" | "debugAi" | "debugSounds" | "debugLights" | "debugChunks" | "hearingMap";
+export const DEBUG_OVERLAY_ROWS: readonly (readonly [DebugOverlayKey, string, string])[] = [
+  ["colliders", "Colliders", "Collision shapes"],
+  ["debugPaths", "Paths", "Tapped route, foe routes and tiles routes avoid"],
+  ["debugAi", "Foe AI", "Each foe's state and target"],
+  ["debugSounds", "Sound cues", "Where sounds played; red when rock blocked them"],
+  ["debugLights", "Light budget", "Lights in use this frame; S casts shadows"],
+  ["debugChunks", "Cave chunks", "Terrain chunks, amber as they bake"],
+  ["hearingMap", "Hearing map", "Traced hearing round the hero (Metal)"],
+];
 
 /** Bus volume steps: off, low, medium, full. */
 export type VolumeLevel = 0 | 0.35 | 0.7 | 1;
@@ -109,7 +137,7 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, colliders: false, taa: true, sfxVolume: 1, ambienceVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, sfxVolume: 1, ambienceVolume: 1 };
 /**
  * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
  * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
@@ -176,6 +204,14 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     perfOpen: typeof o.perfOpen === "boolean" ? o.perfOpen : o.profHud === true,
     acoustics: o.acoustics === true,
     colliders: o.colliders === true,
+    debugPaths: o.debugPaths === true,
+    debugAi: o.debugAi === true,
+    debugSounds: o.debugSounds === true,
+    debugLights: o.debugLights === true,
+    debugChunks: o.debugChunks === true,
+    hearingMap: o.hearingMap === true,
+    slowMotion: o.slowMotion === true,
+    skipNight: typeof o.skipNight === "number" ? o.skipNight : 0,
     taa: typeof o.taa === "boolean" ? o.taa : defaults.taa,
     sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : defaults.sfxVolume,
     ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : defaults.ambienceVolume,

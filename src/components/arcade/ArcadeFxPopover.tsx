@@ -6,12 +6,12 @@
  * applied to the running game at once (renderers read `arcadeFx()` each frame).
  */
 
-import { useSyncExternalStore } from "react";
+import { Fragment, useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, DEBUG3D_GROUPS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dGroup, type QualityTier, type Res3d, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_GROUPS, DEBUG_OVERLAY_ROWS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dGroup, type DebugOverlayKey, type QualityTier, type Res3d, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
-import { MicroLabel } from "@/components/ui/labels";
+import { MicroLabel, SectionLabel } from "@/components/ui/labels";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Toggle } from "@/components/ui/toggle";
@@ -54,7 +54,7 @@ const RENDERER_OPTIONS: { value: "metal" | "webgl"; label: string }[] = [
 ];
 
 /** The shared views the Metal renderer draws (NativeGameView `passViewFromPayload`). */
-const METAL_PASS_VIEWS = new Set(["off", "albedo", "normal", "scene", "ao", "gi", "ssr", "shadow", "rays", "acoustics"]);
+const METAL_PASS_VIEWS = new Set(["off", "albedo", "normal", "scene", "ao", "gi", "ssr", "shadow", "rays"]);
 
 export function ArcadeFxPopover({
   metalAvailable = false,
@@ -84,7 +84,7 @@ export function ArcadeFxPopover({
         { title: "Ray tracing", views: METAL_ONLY_DEBUG3D },
       ]
     : DEBUG3D_GROUPS;
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa" | "upscale" | "colliders", hint: string) => (
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa" | "upscale" | "slowMotion" | DebugOverlayKey, hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -150,7 +150,6 @@ export function ArcadeFxPopover({
           </div>
           {row("Bloom", "bloom", "Glow around fires, lamps and crystals")}
           {row("Film grain", "grain", "Faint moving speckle")}
-          {row("Acoustic reflections", "acoustics", "Experimental: echoes from visible surfaces in A Little Fire")}
           {row("Weather", "weather", "Rain, snow and drifting ash")}
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">Crisp 3D</span>
@@ -164,8 +163,21 @@ export function ArcadeFxPopover({
           </div>
           {row("Temporal AA", "taa", "Smooths edges over several frames, cheaper than Crisp")}
           {row("Temporal upscale", "upscale", "With Crisp and TAA: renders at half the Crisp size and rebuilds the detail over frames")}
-          {row("Performance overlay", "perfOverlay", "FPS tab on the left edge; click it for the full panel")}
-          {row("Colliders", "colliders", "Debug: draw collision shapes while playing")}
+          {/* Developer overlays over the running game; sim views (paths, AI) join them here. */}
+          <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-2.5">
+            <SectionLabel>Debug</SectionLabel>
+            {row("Performance overlay", "perfOverlay", "FPS tab on the left edge; click it for the full panel")}
+            {DEBUG_OVERLAY_ROWS.map(([key, label, hint]) => <Fragment key={key}>{row(label, key, hint)}</Fragment>)}
+            {row("Acoustic reflections", "acoustics", "Experimental: echoes from visible surfaces in A Little Fire")}
+            {row("Slow motion", "slowMotion", "The game runs at quarter speed")}
+            <button
+              type="button"
+              onClick={() => update({ skipNight: fx.skipNight + 1 })}
+              className="self-start rounded bg-[var(--surface-secondary)] px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              Skip to night
+            </button>
+          </div>
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">G-Buffer & passes</span>
             <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="G-Buffer & passes">

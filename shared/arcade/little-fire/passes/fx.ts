@@ -359,14 +359,14 @@ const HEARING_SPACE: Record<AcousticSpace, readonly [number, number, number]> = 
 };
 
 /**
- * Acoustics debug view on a ray-tracing renderer (Metal): the traced hearing map
+ * Hearing map (Debug menu) on a ray-tracing renderer (Metal): the traced hearing map
  * laid on the ground round the hero. Spots the hero can hear are tinted by the
  * space the rays measured (green open, tan ruins, teal cave, amber crypt, violet
- * chamber); spots cut off by rock are red. WebGL has its own acoustics pass and
- * no hearing map, so this draws nothing there.
+ * chamber); spots cut off by rock are red. WebGL traces no hearing map, so this
+ * draws nothing there.
  */
 export function drawHearingDebug(f: Pick<FxFrame, "fb" | "sim">, cam: Cam3D): void {
-  if (arcadeFx().debug3d !== "acoustics") return;
+  if (!arcadeFx().hearingMap) return;
   const s = f.sim, h = s.tracedHearing;
   if (!h) return;
   const space: AcousticSpace = h.space ?? s.acousticSpace;
