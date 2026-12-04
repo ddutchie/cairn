@@ -3092,9 +3092,12 @@ final class NativeGameView: PlatformView {
                 }
                 #if NATIVE_RT
                 // Trace shadows for the top 4 lights (sorted by reach/priority); remaining cave lights shade without shadow rays.
-                // Below 5% of full light the shadow (to 0.22) can't be told apart in the TAA'd result, so no ray.
+                // Weak light gets no ray, but the shadow fades out over 2-5% of full light instead of
+                // stopping at a hard edge: at dusk, with the sun gone, a hard cutoff showed as a pale,
+                // flickering cut-out where the shadow ended.
                 float hole = (i + 1 == int(u[27].z)) ? max(2.0, u[8].w) : 10.0;
-                if (tracedShadows && i < int(u[79].w) && d > hole + 2.0 && c.w * reach * reach * face > 0.05) {
+                float strength = c.w * reach * reach * face;
+                if (tracedShadows && i < int(u[79].w) && d > hole + 2.0 && strength > 0.02) {
                     float z = shadowXi.x * 2.0 - 1.0, phi = 6.2831853 * shadowXi.y;
                     // Rays aim at a ball the size of the flame (wider for big fires), so shadows
                     // soften with distance from the light like an area light's.
@@ -3102,7 +3105,7 @@ final class NativeGameView: PlatformView {
                     float3 ball = float3(sqrt(max(0.0, 1.0 - z * z)) * float2(cos(phi), sin(phi)), z) * flame;
                     float3 to = p.xyz + ball - in.world;
                     float len = length(to);
-                    if (len > hole && rtOccluded(in.world + n * 0.15, to / len, len - hole, rtScene)) pointVisibility = 0.22;
+                    if (len > hole && rtOccluded(in.world + n * 0.15, to / len, len - hole, rtScene)) pointVisibility = mix(1.0, 0.22, smoothstep(0.02, 0.05, strength));
                 }
                 #endif
                 light += c.xyz * (c.w * reach * reach * face * pointVisibility);
