@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+import { BONE_PILE_TICKS, DANCE_BEAT, DANCE_PHRASE, danceBeat, type SkeletonBrain } from "./foes/skeleton";
+import { planCaveEncounter } from "./cave-encounters";
+import { LURKER_BURST_R, type LurkerBrain } from "./foes/lurker";
+import { THIEF_ESCAPE, THIEF_STEAL, type ThiefBrain } from "./foes/thief";
+import { LittleFireSim, type Enemy } from "./sim";
+import { championChance, championName, rollChampion } from "./champions";
+import { FOES } from "./foes";
+
+type Hit = { damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, fromHero?: boolean): void };
+const hit = (sim: LittleFireSim, e: Enemy, dmg: number) => (sim as unknown as Hit).damageEnemy(e, dmg, 0, 0, true);
+
+function field(): LittleFireSim {
+  const sim = new LittleFireSim({ width: 233, height: 320 });
+  sim.startGame("melee");
+  sim.enemies = [];
+  Object.assign(sim.hero, { x: 0, y: 60, attackCd: 1e6 });
+  return sim;
+}
+
+describe("bone dancers", () => {
+  it("keep one four-beat phrase off the clock, so a troupe moves as one", () => {
+    expect(danceBeat(0).beat).toBe(0);
+    expect(danceBeat(DANCE_BEAT * 3).beat).toBe(3);
+    expect(danceBeat(DANCE_BEAT * DANCE_PHRASE).beat).toBe(0);
+    const sim = field();
+    const a = sim.spawnWaveEnemy("skeleton"), b = sim.spawnWaveEnemy("skeleton");
+    Object.assign(a, { x: -60, y: 200 });
+    Object.assign(b, { x: 60, y: 200 });
+    for (let i = 0; i < 30; i++) sim.step();
+    expect((a.brain as SkeletonBrain).beat).toBe((b.brain as SkeletonBrain).beat);
+  });
+
+  it("collapse into bones on their first killing blow, and rise again if left", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("skeleton");
+    Object.assign(e, { x: 0, y: 200, hp: 10, maxHp: 20 });
+    hit(sim, e, 50);
+    const brain = e.brain as SkeletonBrain;
+    expect(e.hp).toBe(1);
+    expect(brain.pile).toBe(BONE_PILE_TICKS);
+    for (let i = 0; i < BONE_PILE_TICKS + 2; i++) sim.step();
+    expect(brain.pile).toBe(0);
+    expect(e.hp).toBe(12);
+    // The second time is for good.
+    hit(sim, e, 50);
+    expect(e.hp).toBeLessThanOrEqual(0);
+  });
+
+  it("die to any blow on the pile", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("skeleton");
+    Object.assign(e, { x: 0, y: 200, hp: 10, maxHp: 20 });
+    hit(sim, e, 50);
+    hit(sim, e, 1);
+    expect(e.hp).toBeLessThanOrEqual(0);
+  });
+
+  it("dance in a cavern hall from the second chamber on", () => {
+    const roll = () => 0.99;
+    expect(planCaveEncounter("hall", 0, roll).foes.some(f => f.kind === "skeleton")).toBe(false);
+    const troupe = planCaveEncounter("hall", 1, roll).foes.filter(f => f.kind === "skeleton");
+    expect(troupe).toHaveLength(3);
+    expect(troupe.every(f => f.dormant)).toBe(true);
+  });
+});
+
+describe("ember thieves", () => {
+  it("steal from the fire, flee with it, and spill logs when caught", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("thief");
+    Object.assign(e, { x: sim.fire.x + 12, y: sim.fire.y });
+    const fuel = sim.fire.fuel;
+    sim.step();
+    const brain = e.brain as ThiefBrain;
+    expect(brain.carry).toBeGreaterThan(0);
+    expect(sim.fire.fuel).toBeLessThan(fuel);
+    const d0 = Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y);
+    for (let i = 0; i < 30; i++) sim.step();
+    expect(Math.hypot(e.x - sim.fire.x, e.y - sim.fire.y)).toBeGreaterThan(d0 + 10);
+    const drops = sim.drops.length;
+    hit(sim, e, 999);
+    expect(sim.drops.length).toBe(drops + 2);
+  });
+
+  it("get away with the fuel once far enough out", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("thief");
+    (e.brain as ThiefBrain).carry = THIEF_STEAL;
+    Object.assign(e, { x: sim.fire.x + THIEF_ESCAPE + 5, y: sim.fire.y });
+    const slain = sim.foesSlain;
+    sim.step();
+    expect(e.hp).toBeLessThanOrEqual(0);
+    expect(sim.foesSlain).toBe(slain);
+  });
+});
+
+describe("snow lurkers", () => {
+  it("travel buried, and burst out when the hero comes close or strikes the drift", () => {
+    const sim = field();
+    const e = sim.spawnWaveEnemy("lurker");
+    Object.assign(e, { x: sim.hero.x + 120, y: sim.hero.y });
+    sim.step();
+    expect((e.brain as LurkerBrain).buried).toBe(true);
+    e.x = sim.hero.x + LURKER_BURST_R - 5;
+    sim.step();
+    expect((e.brain as LurkerBrain).buried).toBe(false);
+
+    const struck = sim.spawnWaveEnemy("lurker");
+    Object.assign(struck, { x: sim.hero.x - 150, y: sim.hero.y, hp: 500, maxHp: 500 });
+    hit(sim, struck, 10);
+    expect(struck.hp).toBe(495);
+    sim.step();
+    expect((struck.brain as LurkerBrain).buried).toBe(false);
+  });
+});
+
+describe("champions", () => {
+  it("roll from night 3, never as titans or thieves, at up to one in ten", () => {
+    expect(championChance(2)).toBe(0);
+    expect(championChance(30)).toBe(0.1);
+    expect(rollChampion("imp", 2, () => 0)).toBeNull();
+    expect(rollChampion("titan", 9, () => 0)).toBeNull();
+    expect(rollChampion("thief", 9, () => 0)).toBeNull();
+    expect(rollChampion("imp", 9, () => 0.99)).toBeNull();
+    expect(rollChampion("imp", 9, () => 0)).toBe("swift");
+    expect(championName("skeleton", "hulking")).toBe("HULKING DANCER");
+  });
+
+  it("take less as warded, pay three times the score, and a brooding one splits into imps", () => {
+    const sim = field();
+    const warded = sim.spawnWaveEnemy("stalker");
+    Object.assign(warded, { x: 0, y: 300, hp: 500, maxHp: 500, champion: "warded" });
+    hit(sim, warded, 10);
+    expect(warded.hp).toBe(494);
+
+    const brood = sim.spawnWaveEnemy("brute");
+    Object.assign(brood, { x: 100, y: 300, hp: 5, maxHp: 5, champion: "brooding" });
+    const score = sim.score, foes = sim.enemies.length;
+    hit(sim, brood, 50);
+    expect(sim.score - score).toBe(3 * FOES.brute.tuning.score);
+    const imps = sim.enemies.filter(e => e.kind === "imp");
+    expect(imps).toHaveLength(2);
+    expect(imps.every(e => !e.champion)).toBe(true);
+    expect(sim.enemies.length).toBe(foes + 2);
+  });
+});

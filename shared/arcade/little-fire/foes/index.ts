@@ -8,13 +8,16 @@ import { brute } from "./brute";
 import { crawler } from "./crawler";
 import { imp } from "./imp";
 import { shaman } from "./shaman";
+import { skeleton } from "./skeleton";
+import { thief } from "./thief";
+import { lurker } from "./lurker";
 import { spitter } from "./spitter";
 import { stalker } from "./stalker";
 import { titan } from "./titan";
 import type { AnyFoeArchetype, FoeLook, FoeTuning } from "./types";
 
 export const FOES: Readonly<Record<FoeKind, AnyFoeArchetype>> = {
-  imp, stalker, brute, titan, bat, spitter, crawler, shaman,
+  imp, stalker, brute, titan, bat, spitter, crawler, shaman, skeleton, thief, lurker,
 };
 
 /** A per-kind table read from the definitions (kept for callers that index by kind). */
@@ -36,4 +39,7 @@ export { altitudeOf, outOfBladeReach, type BatBrain } from "./bat";
 export { imp, type ImpBrain } from "./imp";
 export { titanBrain, type TitanBrain } from "./titan";
 export type { CrawlerBrain } from "./crawler";
+export { LURKER_BURST_R, type LurkerBrain } from "./lurker";
+export { THIEF_ESCAPE, THIEF_STEAL, type ThiefBrain } from "./thief";
+export { danceBeat, DANCE_BEAT, BONE_PILE_TICKS, type SkeletonBrain } from "./skeleton";
 export { stalker, STALKER_CROUCH, type StalkerBrain } from "./stalker";

@@ -34,7 +34,7 @@ export function drawFoes(f: FoesFrame): void {
     // shadow and baked AO apply on top so foes sit in the world light.
     const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;
     const def = FOES[e.kind], brain = e.brain as never;
-    const boost = def.glow?.(e, brain) ?? 1;
+    const boost = (def.glow?.(e, brain) ?? 1) * (e.champion ? 1.5 : 1);
     const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * f.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
     // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
     const fr = f.rigs.foeRig(e.kind, false, e.giant);

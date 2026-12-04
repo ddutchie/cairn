@@ -17,6 +17,7 @@ import { caveBossFor, type CaveBossAttack } from "./cave-boss";
  *   forest creatures (Imps, Stalkers, and Overdue Task Brutes).
  */
 
+import type { ChampionTrait } from "./champions";
 import type { AcousticProbe, AcousticReflection } from "../pixel/acoustics";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
 import { arcadeFx } from "../pixel/fx-settings";
@@ -315,8 +316,10 @@ export interface Enemy {
   warded?: number;
   /** Cavern breed: pale and crystal-lit. */
   cave?: boolean;
-  /** Act II's giant Titan, drawn a size up. */
+  /** Act II's giant Titan, drawn a size up (champions too). */
   giant?: boolean;
+  /** A named champion's trait (`champions.ts`). */
+  champion?: ChampionTrait;
   /** Fire arrows: ticks left burning, and the damage of each burn. */
   burn?: { t: number; dmg: number };
   /** Rope arrows: ticks left pinned in place. */

@@ -12,7 +12,8 @@ import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
 import { SWIFT_FOES_SPEED } from "../oaths";
-import { MIST_SPAWN } from "../weather";
+import { isSnowy, MIST_SPAWN } from "../weather";
+import { CHAMPION_HP, CHAMPION_SCORE, HULKING_HP, SWIFT_SPEED, WARDED_TAKE, championName, rollChampion } from "../champions";
 import { EMBER_HEART } from "../relics";
 import { BLINK_COOLDOWN, BLINK_DIST, BURN_EVERY, FROST_R, FROST_SLOW } from "../skills";
 import { CINDER_TRIAL_NIGHT } from "../night-waves";
@@ -96,6 +97,7 @@ export class FoeSystem {
     if (e.caveDazed && e.caveDazed > 0) finalDmg = Math.round(finalDmg * 1.5);
     // A shaman's ward halves every blow until it fades.
     if (e.warded && e.warded > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
+    if (e.champion === "warded") finalDmg = Math.max(1, Math.round(finalDmg * WARDED_TAKE));
 
     e.hp -= finalDmg;
     e.hitFlash = 8;
@@ -147,7 +149,8 @@ export class FoeSystem {
       if (this.ctx.heroClass === "melee" && this.ctx.hero.hp < this.ctx.hero.maxHp) {
         this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 4);
       }
-      const pts = def.tuning.score;
+      const pts = def.tuning.score * (e.champion ? CHAMPION_SCORE : 1);
+      if (e.champion) this.championFell(e);
       this.ctx.addScore(pts);
       this.ctx.events.push("foe-fell");
       this.ctx.soundAt(foeDeathCue(e), e);
@@ -204,6 +207,10 @@ export class FoeSystem {
       ["bat", 0.2],
       ["spitter", day >= 3 ? 0.12 : 0],
       ["shaman", day >= 4 ? 0.06 : 0],
+      // Act II's burned village sends ember thieves; a few keep coming after.
+      ["thief", day >= 4 && day <= 6 ? 0.1 : day > 6 ? 0.04 : 0],
+      // Act IV's snow hides lurkers.
+      ["lurker", day >= 10 && isSnowy(this.ctx.weather) ? 0.14 : 0],
     ];
     let roll = this.ctx.rand();
     for (const [kind, weight] of weights) {
@@ -214,7 +221,7 @@ export class FoeSystem {
     return roll < 0.72 - weights.reduce((sum, [, w]) => sum + w, 0) ? "stalker" : "imp";
   }
 
-  spawnWaveEnemy(forcedKind?: FoeKind, angleHint?: number): Enemy {
+  spawnWaveEnemy(forcedKind?: FoeKind, angleHint?: number, plain = false): Enemy {
     const kind: FoeKind = forcedKind ?? this.rollWaveKind();
     const def = FOES[kind], tune = def.tuning;
     const flying = !!def.flies;
@@ -264,8 +271,35 @@ export class FoeSystem {
       attackCd: def.firstAttackDelay ?? 0,
       cave: this.ctx.cave ? true : undefined,
     };
+    // Champions walk the surface only (the cavern draws its own breed), and never from a champion's brood.
+    const trait = plain || this.ctx.cave ? null : rollChampion(kind, this.ctx.day, () => this.ctx.rand());
+    if (trait) {
+      foe.champion = trait;
+      foe.giant = true;
+      foe.maxHp = foe.hp = Math.round(maxHp * CHAMPION_HP * (trait === "hulking" ? HULKING_HP : 1));
+      if (trait === "swift") foe.speed *= SWIFT_SPEED;
+      foe.accent = "#ffd27a";
+      foe.taskTitle = undefined;
+    }
     this.ctx.enemies.push(foe);
     return foe;
+  }
+
+  /** A champion's fall: its name, an extra log, and a brooding one's two imps. */
+  private championFell(e: Enemy): void {
+    this.ctx.pops.push({ text: `${championName(e.kind, e.champion!)} FALLS`, color: "#ffd27a", x: e.x, y: e.y, z: e.z + 32, life: 70 });
+    this.ctx.pushDrop({
+      id: this.ctx.nextId(), x: e.x, y: e.y, z: this.ctx.surfaceZ(e.x, e.y) + 3,
+      vx: 0.8, vy: -0.6, bob: 3, ttl: WOOD_DROP_TTL,
+    });
+    if (e.champion !== "brooding") return;
+    for (const side of [-1, 1]) {
+      const imp = this.spawnWaveEnemy("imp", undefined, true);
+      const x = e.x + side * 10, y = e.y;
+      Object.assign(imp, this.ctx.canWalkTo(x, y) ? { x, y } : { x: e.x, y: e.y }, { aggroTimer: 120 });
+      imp.z = this.ctx.surfaceZ(imp.x, imp.y);
+    }
+    this.ctx.burst(e.x, e.y, e.z + 8, "#ff8a3d", 14);
   }
 
   /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam, Cinder Charge & knockdown. */
