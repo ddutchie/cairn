@@ -12,7 +12,7 @@
 
 import { BrowserWindow, webContents } from "electron";
 import { registerContractHandle, registerIpcOn, broadcastEvent } from "./registry";
-import { onSession, rejectBusy, rejectPrompt } from "./session-guards";
+import { assertSessionCallIds, onSession, rejectBusy, rejectPrompt } from "./session-guards";
 import { handle } from "./result-helpers";
 import { forgetWindowSessions, markSessionOnScreen, setWindowVisibleCheck } from "../lib/session-on-screen";
 import type { AgentSession, AgentLLMConfig } from "../lib/session-runtime-types";
@@ -481,8 +481,7 @@ export function registerSessionRuntimeHandlers(
   // never from renderer-supplied fields.
   registerIpcOn("session:respond-tool", (_event, { sessionId, callId, approved, grant, nonce }: { sessionId: string; callId: string; approved: boolean; grant?: "session" | "command" | "workspace"; command?: string; nonce?: string }) => {
     try {
-      assertSafeId(sessionId, "sessionId");
-      assertSafeId(callId, "callId");
+      assertSessionCallIds(sessionId, callId);
     } catch {
       console.warn(`[session] respond-tool rejected: invalid id for ${String(sessionId)}/${String(callId)}`);
       return;
@@ -504,8 +503,7 @@ export function registerSessionRuntimeHandlers(
   // same turn. engine keys by requestId (which the renderer echoes as callId).
   registerIpcOn("session:respond-questions", (_event, { sessionId, callId, answers, nonce }: { sessionId: string; callId: string; answers: string; nonce?: string }) => {
     try {
-      assertSafeId(sessionId, "sessionId");
-      assertSafeId(callId, "callId");
+      assertSessionCallIds(sessionId, callId);
     } catch {
       console.warn(`[session] respond-questions rejected: invalid id for ${String(sessionId)}/${String(callId)}`);
       return;
