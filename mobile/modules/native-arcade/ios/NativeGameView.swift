@@ -327,6 +327,13 @@ final class NativeGameView: PlatformView {
         var passes: String?
     }
     private var benchPhase: String?
+    /// The perf overlay is showing (fx.perfOverlay). With it hidden and no bench running, the
+    /// per-frame profile, the once-a-second report and the onPerf event are skipped: they cost
+    /// a burst of main-thread work (and a React re-render) every second for numbers nobody sees.
+    /// `--perf-log` or `--gpu-timers` keep them for runs read from the device log.
+    private var perfOverlay = false
+    private let perfLog = ProcessInfo.processInfo.arguments.contains("--perf-log") || ProcessInfo.processInfo.arguments.contains("--gpu-timers")
+    private var profiling: Bool { perfOverlay || perfLog || benchPhase != nil }
     private var benchOrder: [String] = []
     private var benchStats: [String: BenchPhase] = [:]
     private var benchReported = false
@@ -443,6 +450,7 @@ final class NativeGameView: PlatformView {
             if let c = fx.crisp { crisp = c }
             if let t = fx.taa { taaOn = t }
             if let u = fx.upscale { upscaleOn = u }
+            if let o = fx.perfOverlay { perfOverlay = o }
         }
         let args = ProcessInfo.processInfo.arguments
         gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") ? NativeGPUTimers(device: device, slots: 3) : nil
@@ -975,7 +983,7 @@ final class NativeGameView: PlatformView {
         let taaActive = taa && !is2DOnly
         gpuTimers?.begin(slot: frameSlot)
         let recordMS = frame.jsMS
-        if let timings = frame.doubles("profile"),
+        if profiling, let timings = frame.doubles("profile"),
            timings.count == profileTotals.count {
             for i in timings.indices { profileTotals[i] += timings[i] }
             profileFrames += 1
@@ -984,8 +992,10 @@ final class NativeGameView: PlatformView {
             if peakLandProfile.isEmpty || timings[11] > peakLandProfile[11] { peakLandProfile = timings }
             if peakActorProfile.isEmpty || timings[5] > peakActorProfile[5] { peakActorProfile = timings }
         }
-        recordTimes.append(recordMS)
-        buildTimes.append((CACurrentMediaTime() - recorded) * 1000)
+        if profiling {
+            recordTimes.append(recordMS)
+            buildTimes.append((CACurrentMediaTime() - recorded) * 1000)
+        }
         if let name = frame.str("bench") {
             if let note = frame.str("benchNote") { benchNote = note }
             benchFrameExtra = ["drawMs", "packMs", "newMeshCount", "outboxMs", "preSimMs", "totalMs", "simLoopMs", "benchBotMs", "steps"].map { frame.num($0) ?? 0 }
@@ -1849,7 +1859,7 @@ final class NativeGameView: PlatformView {
         }
     }
 
-    private static func fxFromPayload(_ json: String) -> (crisp: Int?, taa: Bool?, upscale: Bool?)? {
+    private static func fxFromPayload(_ json: String) -> (crisp: Int?, taa: Bool?, upscale: Bool?, perfOverlay: Bool?)? {
         guard let data = json.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let fx = root["fx"] as? [String: Any] else { return nil }
@@ -1857,7 +1867,7 @@ final class NativeGameView: PlatformView {
         if let raw = fx["crisp"] as? Int {
             c = raw == 4 ? 4 : raw == 2 ? 2 : 1
         }
-        return (c, fx["taa"] as? Bool, fx["upscale"] as? Bool)
+        return (c, fx["taa"] as? Bool, fx["upscale"] as? Bool, fx["perfOverlay"] as? Bool)
     }
 
     private func applyQuality(_ next: Quality) {
@@ -1868,6 +1878,12 @@ final class NativeGameView: PlatformView {
     }
 
     private func countFrame(gpuMS: Double) {
+        guard profiling else {
+            if reportStart != 0 { resetPerfStats(at: 0) }
+            // Pacing samples still collect each frame; keep them from piling up unread.
+            if pace.cpuTimes.count + pace.presentGaps.count > 480 { pace = Pace() }
+            return
+        }
         gpuTimes.append(gpuMS)
         if let phase = benchPhase, phase != "done" { benchStats[phase]?.gpu.append(gpuMS) }
         let now = CACurrentMediaTime()
@@ -1935,6 +1951,11 @@ final class NativeGameView: PlatformView {
         rayScene?.bentRebuilds = 0
         // A bench run reads the pass timings per phase instead.
         if let gpuTimers, benchPhase == nil { report?(gpuTimers.report()) }
+        resetPerfStats(at: now)
+    }
+
+    /// Clears the report window's samples; `at` 0 also stops the window until profiling resumes.
+    private func resetPerfStats(at now: CFTimeInterval) {
         frames = 0
         reportStart = now
         buildTimes.removeAll(keepingCapacity: true)
@@ -1965,6 +1986,7 @@ final class NativeGameView: PlatformView {
             if let c = fx.crisp { crisp = c }
             if let t = fx.taa { taaOn = t }
             if let u = fx.upscale { upscaleOn = u }
+            if let o = fx.perfOverlay { perfOverlay = o }
             if (crisp, taaOn, upscaleOn) != prev, color != nil {
                 rebuildTargets()
             }

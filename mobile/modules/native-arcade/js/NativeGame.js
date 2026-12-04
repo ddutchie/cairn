@@ -198,6 +198,8 @@ let capturing = false;
 const profile = new Float32Array(27);
 const spanStarts = new Float64Array(profile.length);
 const spanIndex = { setup: 1, terrain: 2, camp: 3, props: 4, actors: 5, fx: 6, blit: 7, river: 10, "land-cache": 11, "blob-shadows": 12, "props-rocks": 13, "props-scatter": 14, "props-grass": 15, "props-decor": 16, "props-trees": 17, "props-drops": 18, "world-overlay": 19, hud: 20, "land-material": 21, "land-coverage": 22, "actors-foes": 23, "actors-wildlife": 24, "actors-fx": 25, "actors-hero": 26 };
+/** Whether span timings are wanted: the perf overlay is showing or a bench is running. */
+function profiling() { return !!bench || !!arcadeFx().perfOverlay; }
 const profiler = {
   begin(name) {
     const i = spanIndex[name];
@@ -1114,7 +1116,8 @@ globalThis.nativeGame = {
     const fb = activeFB();
     if (fb) {
       // The test harness attaches a span-only recorder to the game's existing profiler hook.
-      fb.prof = profiler;
+      // Only while the perf overlay shows or a bench runs: otherwise nobody reads the spans.
+      fb.prof = profiling() ? profiler : null;
       fb.gpuOnly = true;
       fb.captureGpuTriangle = captureWorldTriangle;
       fb.prepareTerrainBlock = packTerrainBlock;
@@ -1146,7 +1149,7 @@ globalThis.nativeGame = {
       batches.length = 0;
       packedInstances.size = 0;
       billboards.size = 0;
-      return { profile: Array.from(profile), uniforms, extraLights: null, cut,
+      return { profile: profiling() ? Array.from(profile) : null, uniforms, extraLights: null, cut,
         terrainUpdates, terrainRemovals,
         river: null, world: world.view(), overlay: overlay.view(),
         newMeshes, instances: packedInstances.view(), batches, shadowCasters: null, grass: null, grassCount: 0, puddleMap: null,
@@ -1170,7 +1173,7 @@ globalThis.nativeGame = {
     cutaway += (cutawayTarget - cutaway) * 0.12;
     const hero = sim?.hero;
     const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
-    return { profile: Array.from(profile), uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
+    return { profile: profiling() ? Array.from(profile) : null, uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
       terrainUpdates, terrainRemovals,
       river: riverDirty ? river.view() : null, world: world.view(), overlay: overlay.view(),
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,
