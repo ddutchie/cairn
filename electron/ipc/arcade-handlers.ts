@@ -115,6 +115,11 @@ function trackHandle(sender: WebContents, h: number): void {
   }
 }
 
+/** Whether `sender` created this handle: a window may only drive its own games. */
+function ownsHandle(sender: WebContents, h: number): boolean {
+  return handlesBySender.get(sender.id)?.has(h) ?? false;
+}
+
 export function registerArcadeHandlers(): void {
   registerContractHandle("arcade:capabilities", () =>
     handle<NativeArcadeCapabilities>(() => {
@@ -172,38 +177,44 @@ export function registerArcadeHandlers(): void {
     }),
   );
 
-  registerContractHandle("arcade:setFrame", (_event, req) =>
+  registerContractHandle("arcade:setFrame", (event, req) =>
     handle<void>(() => {
+      if (!ownsHandle(event.sender, req.handle)) return;
       loadAddon()?.setFrame(req.handle, req.x, req.y, req.width, req.height, req.visible);
     }),
   );
 
-  registerContractHandle("arcade:setRunning", (_event, req) =>
+  registerContractHandle("arcade:setRunning", (event, req) =>
     handle<void>(() => {
+      if (!ownsHandle(event.sender, req.handle)) return;
       loadAddon()?.setRunning(req.handle, req.running);
     }),
   );
 
-  registerContractHandle("arcade:setCap60", (_event, req) =>
+  registerContractHandle("arcade:setCap60", (event, req) =>
     handle<void>(() => {
+      if (!ownsHandle(event.sender, req.handle)) return;
       loadAddon()?.setCap60(req.handle, req.cap60);
     }),
   );
 
-  registerContractHandle("arcade:command", (_event, req) =>
+  registerContractHandle("arcade:command", (event, req) =>
     handle<void>(() => {
+      if (!ownsHandle(event.sender, req.handle)) return;
       loadAddon()?.command(req.handle, req.json);
     }),
   );
 
-  registerContractHandle("arcade:key", (_event, req) =>
+  registerContractHandle("arcade:key", (event, req) =>
     handle<void>(() => {
+      if (!ownsHandle(event.sender, req.handle)) return;
       loadAddon()?.key(req.handle, req.code, req.down);
     }),
   );
 
   registerContractHandle("arcade:destroy", (event, req) =>
     handle<void>(() => {
+      if (!ownsHandle(event.sender, req.handle)) return;
       handlesBySender.get(event.sender.id)?.delete(req.handle);
       loadAddon()?.destroy(req.handle);
     }),
