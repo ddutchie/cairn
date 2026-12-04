@@ -94,6 +94,7 @@ export interface FrameCtx {
   readonly sharedCellLit: Renderer["sharedCellLit"];
   readonly wet: Renderer["wet"];
   readonly puddleLevel: Renderer["puddleLevel"];
+  readonly rain: Renderer["rain"];
   readonly sky: Renderer["sky"];
   staticLandKey: Renderer["staticLandKey"];
   staticLandVer: Renderer["staticLandVer"];

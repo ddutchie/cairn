@@ -203,7 +203,11 @@ void main() {
   oMotion = motionValue();
   vec3 base = vBase * scorchTint(vWorldPos.xy);
   float puddle = puddleMask(vWorldPos.xy);
-  base *= (1.0 - 0.22 * uLandWet.x) * (1.0 - 0.16 * puddle);
+  float shelter = landShelter(vWorldPos.xy);
+  base *= (1.0 - 0.22 * uLandWet.x * (1.0 - 0.85 * shelter)) * (1.0 - 0.16 * puddle);
+  // Props and creatures soak too, their tops most.
+  float propWet = uWetExtra.y * (0.55 + 0.45 * max(vNrm.z, 0.0));
+  base *= 1.0 - 0.16 * propWet;
   if (vFlags.w > 0.5) {
     ivec2 px = ivec2(gl_FragCoord.xy);
     if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;
@@ -218,12 +222,12 @@ void main() {
     vec2 wp = vWorldPos.xy * uWaterScale;
     float w1 = sin(wp.x * 0.28 + uTime * 2.1 + wp.y * 0.14);
     float w2 = cos(wp.y * 0.34 - uTime * 1.7 + wp.x * 0.11);
-    vec2 ws = waterWake(vWorldPos.xy, uTime, wakeFoam);
+    vec2 ws = waterWake(vWorldPos.xy, uTime, wakeFoam) + rainRings(vWorldPos.xy, uTime, uWetExtra.x);
     n = normalize(vec3(n.x + w1 * 0.09 + ws.x, n.y + w2 * 0.09 + ws.y, n.z));
   } else if (puddle > 0.02) {
     float pf = 0.0;
-    vec2 ws = waterWake(vWorldPos.xy, uTime, pf);
-    n = normalize(vec3(n.x + ws.x * puddle * 0.7, n.y + ws.y * puddle * 0.7, n.z));
+    vec2 ws = waterWake(vWorldPos.xy, uTime, pf) * 0.7 + rainRings(vWorldPos.xy, uTime, uWetExtra.x);
+    n = normalize(vec3(n.x + ws.x * puddle, n.y + ws.y * puddle, n.z));
   }
 
   vec3 light;
@@ -274,7 +278,7 @@ void main() {
     float rimK = (1.0 - abs(n.z)) * pow(1.0 - max(dot(n, vDir), 0.0), 3.0) * 0.14;
     vec3 rim = (uAmbient + uSunCol * 0.45) * rimK;
     light = amb + uSunCol * sunF + fill + acc + rim;
-    float gloss = vEmit.z + 0.14 * uLandWet.x + 0.65 * puddle;
+    float gloss = vEmit.z + 0.14 * uLandWet.x * (1.0 - shelter) + 0.65 * puddle + 0.22 * propWet;
     if (gloss > 0.0 && vEmit.w > 0.0 && sunF > 0.0) {
       vec3 hv = normalize(uSunDir + vDir);
       float d = dot(n, hv);

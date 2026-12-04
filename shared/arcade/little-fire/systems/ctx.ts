@@ -119,6 +119,7 @@ export interface SimCtx {
   readonly cavePathOpen: LittleFireSim["cavePathOpen"];
   readonly zoneAt: LittleFireSim["zoneAt"];
   readonly animT: LittleFireSim["animT"];
+  healFxT: LittleFireSim["healFxT"];
   readonly bridgeDeckAt: LittleFireSim["bridgeDeckAt"];
   readonly snowDepthAt: LittleFireSim["snowDepthAt"];
   readonly caveLineIsClear: LittleFireSim["caveMode"]["caveLineIsClear"];

@@ -769,7 +769,7 @@ export class Framebuffer3D {
   /** Little Fire terrain material marks: x, y, radius, darkness. */
   readonly gpuScorches = new Float32Array(12 * 4);
   gpuScorchCount = 0;
-  gpuLandWetness: { amount: number; level: number; puddles: Uint8Array; side: number; extent: number } | null = null;
+  gpuLandWetness: { amount: number; level: number; rain: number; puddles: Uint8Array; side: number; extent: number } | null = null;
   /** Optional backend that draws its own resident river geometry. */
   drawResidentRiver?: (version: number, cells: readonly PortRiverCell[]) => void;
   /** Let a backend prepare a cell's upload data when terrain is generated ahead of view. */
@@ -793,6 +793,10 @@ export class Framebuffer3D {
   focus: { dist: number; amount: number } | null = null;
   /** GPU only, set by the game: cloud cover in the enhanced sky and its reflections, 0 clear (default) to 1 overcast. */
   skyClouds = 0;
+  /** Rainbow strength 0..1 (Little Fire, after rain), drawn by the GPU skies. */
+  skyRainbow = 0;
+  /** Heat shimmer columns: up to 4 × (base u, base v, height, strength) in screen 0..1, y down. */
+  heatHaze: Float32Array | null = null;
   /** GPU only, set by the game: multiplies the GI bounce light (1 = the engine's default). */
   giGain = 1;
   /** GPU only, set by the game: a wide, soft bloom halo on top of the tight one (0 = off). */

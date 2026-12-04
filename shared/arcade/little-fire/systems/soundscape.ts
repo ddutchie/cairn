@@ -277,8 +277,17 @@ export class SoundSystem {
     this.soundAt(FOES[nearest.kind].ambientCall ?? "foe-ambient-growl", nearest);
   }
 
+  /** The last lightning strike (animT and where), for the renderer's flash. Its thunder follows later. */
+  lightning: { t: number; x: number; y: number } | null = null;
+  private pendingThunder: { at: number; x: number; y: number } | null = null;
+
   /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
   stepSoundscape(): void {
+    const th = this.pendingThunder;
+    if (th && this.ctx.animT >= th.at) {
+      this.pendingThunder = null;
+      this.soundAt("amb-thunder", th);
+    }
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextAmbientCallAt) return;
     const zone = this.ctx.cave ? this.ctx.currentZone : this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
     const pick = nextAmbientCall({
@@ -289,10 +298,17 @@ export class SoundSystem {
     }, this.ctx.soundRand);
     this.nextAmbientCallAt = this.ctx.animT + pick.wait;
     if (!pick.call) return;
-    this.soundAt(pick.call, {
+    const at = {
       x: this.ctx.hero.x + Math.cos(pick.angle) * pick.distance,
       y: this.ctx.hero.y + Math.sin(pick.angle) * pick.distance,
-    });
+    };
+    // Lightning first, thunder after: the gap grows with distance like the real one (scaled down).
+    if (pick.call === "amb-thunder" && !this.ctx.cave) {
+      this.lightning = { t: this.ctx.animT, ...at };
+      this.pendingThunder = { at: this.ctx.animT + Math.round(pick.distance * 0.25), ...at };
+      return;
+    }
+    this.soundAt(pick.call, at);
   }
 
   private nextHeartbeatAt = 0;

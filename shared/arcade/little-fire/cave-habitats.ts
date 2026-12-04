@@ -2,14 +2,19 @@ import { LowPoly } from "../pixel/lowpoly";
 import { mulberry32 } from "../pixel/terrain";
 import type { Cam3D, Framebuffer3D, Mesh3D } from "../pixel/raster3d";
 
-export type CaveGrowth = "fungi" | "reeds" | "roots" | "dripstone";
+/** Wall and bank growth, plus floor clutter (stalagmites, scree, bones) that sits against the walls. */
+export type CaveGrowth = "fungi" | "reeds" | "roots" | "dripstone" | "stalagmite" | "scree" | "bones";
 
 const rock = { c: "#4e6260", vary: 0.21 };
 const moss = { c: "#467454", vary: 0.22 };
 const stem = { c: "#426b5f", vary: 0.18 };
 const cap = { c: "#70d7c7", vary: 0.12 };
 const root = { c: "#53604a", vary: 0.19 };
+const pale = { c: "#7d8c86", vary: 0.16 };
+const grit = { c: "#5a6662", vary: 0.26 };
+const bone = { c: "#c9bfa2", vary: 0.1 };
 
+const variant = (seed: number) => [11, 37, 89].indexOf(seed);
 const variants = [11, 37, 89].map(seed => {
   const fungi = new LowPoly(mulberry32(seed), true);
   fungi.blob(0, 0, 0.1, 4, 3, 1.4, moss, 0);
@@ -40,7 +45,31 @@ const variants = [11, 37, 89].map(seed => {
   for (const [x, h] of [[-2.5, 10], [0.5, 17], [3, 8]]) {
     dripstone.seg([x, 0, 0], [x - 0.7, -0.8, -h], 1.7, 0, 5, rock);
   }
-  return { fungi: fungi.build(), reeds: reeds.build(), roots: roots.build(), dripstone: dripstone.build() };
+  // Floor clutter: a cluster of stalagmites rising off a rubble foot.
+  const stalagmite = new LowPoly(mulberry32(seed + 1), true);
+  stalagmite.blob(0, 0, 0, 4.2, 3.4, 1.6, grit, 0);
+  const spires = [[[0, 0, 12 - seed % 3], [-2.4, 1.3, 6], [2.2, -1, 8]], [[0.5, 0, 9], [-2, -1.5, 5]], [[-1, 0.5, 14], [2, 1, 7], [0.5, -2.2, 4]]][variant(seed)];
+  for (const [x, y, h] of spires) {
+    stalagmite.seg([x, y, 0], [x * 0.8 + 0.3, y * 0.8, h * 0.55], 1.7 * Math.min(1, h / 9) + 0.5, 1.1 * Math.min(1, h / 9), 5, pale);
+    stalagmite.seg([x * 0.8 + 0.3, y * 0.8, h * 0.55], [x * 0.7 + 0.4, y * 0.7, h], 1.1 * Math.min(1, h / 9), 0, 5, pale);
+  }
+  // A scatter of fallen stone.
+  const scree = new LowPoly(mulberry32(seed + 2), true);
+  for (const [x, y, w, h, yaw] of [[0, 0, 3.4, 2.2, 0.3], [3, 1.2, 2.2, 1.4, 1.1], [-2.6, 1.6, 1.8, 1.1, 0.6], [1.2, -2.4, 2, 1.2, 2], [-1.4, -1.8, 1.2, 0.8, 0.9]]) {
+    scree.box(x, y, 0, w, w * 0.8, h, (x + y) % 2 ? grit : pale, yaw);
+  }
+  // Old bones: a skull and a few long bones.
+  const bones = new LowPoly(mulberry32(seed + 3), true);
+  bones.box(0, 0, 0, 2.4, 2.8, 2, bone, 0.2);
+  bones.box(0.1, -1.3, 0, 1.4, 0.8, 1, bone, 0.2);
+  for (const [ax, ay, bx, by] of [[2, -1, 7, 1.5], [-2.5, 2, 1.5, 4.5], [-4, -2, -1.5, -4.5]]) {
+    bones.seg([ax, ay, 0.4], [bx, by, 0.4], 0.45, 0.45, 4, bone);
+    bones.blob(bx, by, 0.4, 0.8, 0.8, 0.6, bone, 0);
+  }
+  return {
+    fungi: fungi.build(), reeds: reeds.build(), roots: roots.build(), dripstone: dripstone.build(),
+    stalagmite: stalagmite.build(), scree: scree.build(), bones: bones.build(),
+  };
 });
 
 export function caveGrowthMesh(kind: CaveGrowth, variant: number): Mesh3D {

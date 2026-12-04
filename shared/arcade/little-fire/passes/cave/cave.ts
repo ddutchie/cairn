@@ -28,7 +28,7 @@ import type { LittleFireSim } from "../../sim";
 import { foePose, foeSquash } from "../foes";
 import type { FrameCtx } from "../frame";
 import { drawSlamRings } from "../fx";
-import { drawKnockdownStars, knockdownPose } from "../hero";
+import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, knockdownPose } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
@@ -149,6 +149,11 @@ export function drawCave(f: CaveFrame): void {
     const gather = e.caveAttack ? 1 - e.caveAttack.remaining / e.caveAttack.duration : 0;
     const pulse = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.12;
     bosses.push({ x: e.x, y: e.y, z: e.z + 30, r: br / 255, g: bg / 255, b: bb / 255, intensity: (1.1 + pulse + gather * 1.1) * near, range: 150 + gather * 40 });
+  }
+  // A heal lights the floor round the hero green as it fades.
+  const healAge = s.animT - s.healFxT;
+  if (healAge >= 0 && healAge < HEAL_FX_TICKS) {
+    bosses.push({ x: hero.x, y: hero.y, z: hero.z + 12, r: 0.45, g: 1, b: 0.55, intensity: 1.4 * (1 - healAge / HEAL_FX_TICKS), range: 70 });
   }
   // Besides the torch, shadow slots go to the nearest pools wide enough to throw
   // a readable shadow. Chosen from every candidate, before the light budget, so
@@ -357,13 +362,21 @@ export function drawCave(f: CaveFrame): void {
     if (Math.hypot(x - hero.x, y - hero.y) > 220) continue;
     const potZ = s.surfaceZ(x, y);
     if (pot.broken) {
-      fb.drawBox(cam, x - 5, y - 2, potZ, x - 1, y + 1, potZ + 1, 130, 82, 66);
-      fb.drawBox(cam, x + 2, y + 1, potZ, x + 6, y + 4, potZ + 2, 155, 98, 73);
+      // The base stays standing among its shards.
+      fb.drawBox(cam, x - 3.5, y - 3.5, potZ, x + 3.5, y + 3.5, potZ + 2.5, 116, 70, 52);
+      fb.drawBox(cam, x - 7, y - 2, potZ, x - 3.5, y + 1, potZ + 1, 140, 88, 66);
+      fb.drawBox(cam, x + 3.5, y + 1, potZ, x + 7, y + 4, potZ + 1.5, 158, 100, 74);
+      fb.drawBox(cam, x - 1, y + 4, potZ, x + 2, y + 6.5, potZ + 0.8, 150, 95, 70);
+      fb.drawBox(cam, x + 1, y - 7, potZ, x + 4, y - 4.5, potZ + 1, 132, 82, 62);
       continue;
     }
-    fb.drawBox(cam, x - 4, y - 4, potZ, x + 4, y + 4, potZ + 3, 127, 78, 57);
-    fb.drawBox(cam, x - 6, y - 5, potZ + 3, x + 6, y + 5, potZ + 10, 164, 105, 76);
-    fb.drawBox(cam, x - 3, y - 3, potZ + 10, x + 3, y + 3, potZ + 13, 187, 124, 83);
+    // Foot, belly, a painted shoulder band, neck and lip.
+    fb.drawBox(cam, x - 3.5, y - 3.5, potZ, x + 3.5, y + 3.5, potZ + 2, 118, 72, 53);
+    fb.drawBox(cam, x - 5.5, y - 5, potZ + 2, x + 5.5, y + 5, potZ + 6, 160, 102, 74);
+    fb.drawBox(cam, x - 6, y - 5.5, potZ + 6, x + 6, y + 5.5, potZ + 8, 128, 70, 50);
+    fb.drawBox(cam, x - 5, y - 4.5, potZ + 8, x + 5, y + 4.5, potZ + 10, 168, 108, 78);
+    fb.drawBox(cam, x - 2.5, y - 2.5, potZ + 10, x + 2.5, y + 2.5, potZ + 12, 150, 95, 69);
+    fb.drawBox(cam, x - 3.5, y - 3.5, potZ + 12, x + 3.5, y + 3.5, potZ + 13, 190, 128, 86);
   }
   for (const ruin of nearby(scenery.ruins)) {
     if (Math.hypot(ruin.x - hero.x, ruin.y - hero.y) > 185) continue;
@@ -508,6 +521,7 @@ export function drawCave(f: CaveFrame): void {
     const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
     const downK = knockdownPose(f, kit, pose);
     drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+    drawHealGlow(f, cam);
     // Hip lantern hung from the belt on the hero's free (right) side: clip, base, cap, and voxel flame.
     const hipX = hero.x + fwdX * 1.2 + rightX * 4.2;
     const hipY = hero.y + fwdY * 1.2 + rightY * 4.2;

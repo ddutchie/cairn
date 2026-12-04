@@ -42,7 +42,7 @@ import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, 
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
 import { createRenderHeightSampler } from "./world/render-height";
-import { aoBilinear, bakeGround, bakeIndex, type BakedGround } from "./ground";
+import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import type { LandCellCache } from "./passes/terrain";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
@@ -208,6 +208,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private wet = 0;
   /** Standing water 0..1: fills slower than the ground soaks and lingers long after it dries. */
   private puddleLevel = 0;
+  /** Rain on the ground right now 0..1 (raindrop rings on puddles and the river), eased. */
+  private rain = 0;
+  /** Lightning flash 0..1 this frame (a bright strike, a dimmer second stroke). */
+  private flash = 0;
+  /** Rainbow strength 0..1: after rain, in daylight, while puddles still stand. */
+  private rainbow = 0;
+  /** Ticks left of wet footprints after the hero walks through a puddle. */
+  private wetFeet = 0;
   /** Eased cloud cover for the GPU sky and reflections (see SKY_COVER). */
   private skyCover = 0.3;
   private lastCam: Cam3D | null = null;
@@ -652,6 +660,44 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     return hit && this.sim.cave ? { x: hit.x, y: hit.y } : hit ? { x: clamp(hit.x, -WORLD_R, WORLD_R), y: clamp(hit.y, -WORLD_R, WORLD_R) } : null;
   }
 
+  /** True when the baked puddle map holds a hollow deep enough to be filled at the current level. */
+  private puddleAt(x: number, y: number): boolean {
+    const g = this.baked;
+    if (!g) return false;
+    const ix = Math.floor((x + BAKE_R) / BAKE_CELL), iy = Math.floor((y + BAKE_R) / BAKE_CELL);
+    if (ix < 0 || iy < 0 || ix >= BAKE_N || iy >= BAKE_N) return false;
+    const m = g.puddles[iy * BAKE_N + ix] / 255;
+    if (m < 0.5) return false;
+    const depth = clamp((m - 0.55) / 0.45, 0, 1);
+    return this.puddleLevel > 0.12 + (1 - depth) * 0.55;
+  }
+
+  /**
+   * Heat shimmer over the nearest burning fires: per fire, its base on screen (0..1, y down),
+   * the column's height there and a strength. Up to four, nearest the camera focus first.
+   */
+  private heatHaze(cam: Cam3D): Float32Array | null {
+    const s = this.sim;
+    if (s.cave || !arcadeFx().weather) return null;
+    const df = this.detailFocus();
+    const fires: { x: number; y: number; z: number; k: number }[] = [];
+    if (s.fire.lit && s.fire.fuel > 0) fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y), k: clamp(s.fire.fuel / 40, 0.35, 1) });
+    for (const n of s.npcs) fires.push({ x: n.fireX, y: n.fireY, z: n.fireZ, k: 0.6 });
+    fires.sort((a, b) => Math.hypot(a.x - df.x, a.y - df.y) - Math.hypot(b.x - df.x, b.y - df.y));
+    const out = this.heatOut;
+    out.fill(0);
+    let j = 0;
+    for (const f of fires) {
+      if (j >= 4 || Math.hypot(f.x - df.x, f.y - df.y) > 260) break;
+      const a = this.toScreen2D(cam, f.x, f.y, f.z + 6), b = this.toScreen2D(cam, f.x, f.y, f.z + 42);
+      if (!a || !b || a.y - b.y < 2) continue;
+      out.set([a.x / this.W, a.y / this.H, (a.y - b.y) / this.H, f.k], j * 4);
+      j++;
+    }
+    return j ? out : null;
+  }
+  private readonly heatOut = new Float32Array(16);
+
   private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
     return projectToScreen(cam, this.fb.w, this.fb.h, this.W, this.H, wx, wy, wz);
   }
@@ -728,10 +774,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fdx = -sun.dirX * 0.8, fdy = 0.55, fdz = 0.35;
     const fl = Math.hypot(fdx, fdy, fdz) || 1;
     const fillK = 0.05 + 0.04 * day;
+    // Lightning: a cold flash over everything, strongest from the sky.
+    const fl2 = this.flash * 0.85;
     this.fb.setLights({
-      ambientR: ambR,
-      ambientG: ambG,
-      ambientB: ambB,
+      ambientR: ambR + fl2 * 0.78,
+      ambientG: ambG + fl2 * 0.84,
+      ambientB: ambB + fl2 * 1.0,
       groundR: ambR * 0.56 + 0.03 * duskK,
       groundG: ambG * 0.5,
       groundB: ambB * 0.42,
@@ -814,6 +862,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get sharedCellLit() { return r.sharedCellLit; },
       get wet() { return r.wet; },
       get puddleLevel() { return r.puddleLevel; },
+      get rain() { return r.rain; },
       get sky() { return r.sky; },
       get staticLandKey() { return r.staticLandKey; },
       set staticLandKey(v) { r.staticLandKey = v; },
@@ -938,21 +987,26 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const top = [40 + 50 * day, 6 + 14 * day, 10 + 12 * day], hor = [110 + 110 * day, 28 + 46 * day, 18 + 22 * day];
     const mixC = (a: number, b: number) => Math.round(a + (b - a) * k);
     const tr = mixC(this.sky.top[0], top[0]), tg = mixC(this.sky.top[1], top[1]), tb = mixC(this.sky.top[2], top[2]);
-    const hr = mixC(this.sky.hor[0], hor[0]), hg = mixC(this.sky.hor[1], hor[1]), hb = mixC(this.sky.hor[2], hor[2]);
+    let hr = mixC(this.sky.hor[0], hor[0]), hg = mixC(this.sky.hor[1], hor[1]), hb = mixC(this.sky.hor[2], hor[2]);
 
-    fb.fogR = hr;
-    fb.fogG = hg;
-    fb.fogB = hb;
+    // Lightning lights the whole sky (and the fog the world fades into).
+    const fk = this.flash * 0.6;
+    const strikeLit = (c: number, to: number) => Math.round(c + (to - c) * fk);
+    fb.fogR = hr = strikeLit(hr, 200);
+    fb.fogG = hg = strikeLit(hg, 205);
+    fb.fogB = hb = strikeLit(hb, 225);
     this.configurePost(hr, hg, hb);
     // Cloud cover follows the day's weather, eased so a squall rolls in.
     const coverTarget = SKY_COVER[s.weather] ?? 0.3;
     this.skyCover += (coverTarget - this.skyCover) * 0.01;
     fb.skyClouds = this.skyCover;
-    fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
+    fb.skyRainbow = this.rainbow;
+    fb.clearSky(strikeLit(tr, 175), strikeLit(tg, 180), strikeLit(tb, 210), hr, hg, hb, 0.35);
 
     const prof = this.fb.prof;
     prof?.begin("setup");
     const cam = this.buildCam(alpha);
+    fb.heatHaze = this.heatHaze(cam);
     this.setFocus(cam);
     const cozy = s.cozyMode || this.cozyBlend > 0.05;
     fb.fogStart = cozy
@@ -1086,7 +1140,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
       this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
       this.puddleLevel = isRainy(s.weather) ? Math.min(1, this.puddleLevel + 1 / 520) : Math.max(0, this.puddleLevel - 1 / 3600);
+      const rainTarget = isRainy(s.weather) && !s.cave ? (s.weather === "storm" ? 1 : 0.7) : 0;
+      this.rain += (rainTarget - this.rain) * 0.02;
+      const bowTarget = !s.cave && !isRainy(s.weather) && playing ? clamp((this.puddleLevel - 0.25) / 0.35, 0, 1) * clamp((s.daylight - 0.45) / 0.3, 0, 1) : 0;
+      this.rainbow += (bowTarget - this.rainbow) * 0.008;
+      if (this.wetFeet > 0) this.wetFeet--;
     }
+    // A strike: full flash, a dip, a second dimmer stroke, then a fade.
+    const strike = s.lightning;
+    const age = strike && !s.cave ? s.animT - strike.t : -1;
+    this.flash = age < 0 || age > 30 ? 0 : (age < 3 ? 1 : age < 6 ? 0.2 : age < 9 ? 0.75 : 0.75 * Math.exp(-(age - 9) / 5));
     this.stepWildlife(steps);
   }
 
@@ -1307,8 +1370,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         const localSnow = s.snowDepthAt(h.x, h.y);
         const meltMud = s.snowCover > 0.25 && localSnow < 0.15;
         const pk: FootprintKind | null =
-          localSnow > 0.22 || hz > SNOW_LINE ? "snow" : this.wet > 0.22 || meltMud ? "mud" : s.zoneAt(h.x, h.y) === "crags" ? "ash" : null;
+          localSnow > 0.22 || hz > SNOW_LINE ? "snow" : this.wet > 0.22 || meltMud || this.wetFeet > 0 ? "mud" : s.zoneAt(h.x, h.y) === "crags" ? "ash" : null;
         if (pk) this.prints.record("hero", h.x, h.y, pk, 340);
+        // Stepping through standing water wets the hero's feet for a few seconds of prints.
+        if (this.puddleLevel > 0.3 && this.puddleAt(h.x, h.y)) this.wetFeet = 180;
       }
       if (s.heroClass === "melee" && h.swingTimer > 0) {
         const fx = Math.sin(h.yaw), fy = Math.cos(h.yaw);

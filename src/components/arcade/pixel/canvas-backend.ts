@@ -518,7 +518,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     if (!fb.customBackdrop && fb.recordSky) {
       const s = fb.recordSky;
-      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither, clouds: fb.skyClouds });
+      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither, clouds: fb.skyClouds, rainbow: fb.skyRainbow });
     }
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
@@ -528,6 +528,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     ren.setLandScorches?.(fb.gpuScorches, st?.key === "lf-land" ? fb.gpuScorchCount : 0);
     ren.setLandWetness?.(fb.gpuLandWetness);
+    ren.setHeatHaze?.(fb.heatHaze);
     let uploadedTris = 0;
     // A frame that returns early below uploaded nothing.
     lastUploadKb = 0;

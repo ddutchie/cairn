@@ -253,7 +253,7 @@ final class NativeGameView: PlatformView {
     private var taau: Bool { taaOn && crisp >= 2 && upscaleOn }
     private var renderScale: Int { taau ? crisp / 2 : crisp }
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
-    private static let uniformFloats = 448
+    private static let uniformFloats = 464
     // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
     private static let objectMotion: Float = ProcessInfo.processInfo.arguments.contains("--camera-motion") ? 0 : 1
     private var depthTargets: [MTLTexture] = []
@@ -824,6 +824,10 @@ final class NativeGameView: PlatformView {
         for i in 0..<4 { frameUniforms[432 + i] = Float(cutaway.count == 4 ? cutaway[i] : 0) }
         // u[109].x = puddle level (standing water, lingers after the ground dries).
         frameUniforms[436] = Float(frame.num("puddleLevel") ?? 0)
+        // u[109].y = rain falling now (raindrop rings); u[110...113] = heat shimmer columns over fires.
+        frameUniforms[437] = Float(frame.num("rain") ?? 0)
+        let heat = frame.doubles("heat") ?? []
+        for i in 0..<16 { frameUniforms[440 + i] = Float(heat.count == 16 ? heat[i] : 0) }
         if let extra = frame.doubles("extraLights"), extra.count == 64 {
             for i in 0..<64 { frameUniforms[368 + i] = Float(extra[i]) }
         }
@@ -2353,6 +2357,45 @@ final class NativeGameView: PlatformView {
         }
         return visibility * 0.2;
     }
+    // As landShelter (puddle.ts): 1..120 in the puddle map is rain shelter (tree crowns, tent, fires).
+    float nativeLandShelter(float2 world, float3 wet, texture2d<float> map) {
+        if (wet.y <= 0.0) return 0.0;
+        int2 cell = int2(floor((world + wet.z) * (wet.y / (2.0 * wet.z))));
+        if (any(cell < 0) || any(cell >= int(wet.y))) return 0.0;
+        float v = map.read(uint2(cell)).r;
+        return v > 0.0 && v < 0.5 ? saturate(v * (255.0 / 120.0)) : 0.0;
+    }
+    // As rainRings (puddle.ts): a drop per 3-unit cell now and then, its ring spreading over ~1 s.
+    float2 nativeRainRings(float2 world, float time, float rain) {
+        if (rain <= 0.01) return 0.0;
+        float2 g = world / 3.0;
+        float2 first = floor(g - 0.5);
+        float2 slope = 0.0;
+        for (int i = 0; i < 4; i++) {
+            float2 c = first + float2(float(i & 1), float(i >> 1));
+            float h = fract(sin(dot(c, float2(127.1, 311.7))) * 43758.5453);
+            float h2 = fract(sin(dot(c, float2(269.5, 183.3))) * 43758.5453);
+            float life = time * 1.1 + h * 7.0;
+            float ph = fract(life);
+            if (fract(sin(floor(life) * 12.9898 + h2 * 78.233) * 43758.5453) > rain * 0.85) continue;
+            float2 d = world - (c + 0.25 + 0.5 * float2(h, h2)) * 3.0;
+            float r = length(d);
+            float x = (r - ph * 1.8) / 0.32;
+            float w = exp(-x * x) * (1.0 - ph) * (1.0 - ph);
+            slope += (r > 0.001 ? d / r : float2(0.0)) * (w * sin(x * 2.4) * 0.55);
+        }
+        return slope;
+    }
+    // As skyRainbow (sky.ts), on 0..255 colours.
+    float3 nativeRainbow(float3 ray, float3 sunDir, float k) {
+        if (k <= 0.0 || ray.z <= 0.0 || sunDir.z <= 0.02) return 0.0;
+        float a = acos(clamp(dot(ray, -sunDir), -1.0, 1.0));
+        float x = (a - 0.695) / 0.04;
+        float3 band = saturate(float3(1.0 - abs(x - 0.85) * 2.2, 1.0 - abs(x - 0.45) * 2.2, 1.0 - abs(x - 0.05) * 2.2));
+        float inside = smoothstep(0.0, -1.5, x) * smoothstep(-8.0, -1.5, x) * 0.12;
+        float fade = smoothstep(0.0, 0.06, ray.z) * (1.0 - smoothstep(0.35, 0.75, ray.z));
+        return (band * float3(255.0, 225.0, 255.0) * 0.32 + inside * 255.0) * fade * k;
+    }
     // As PUDDLE_GLSL: level is the puddle level (u[109].x), deeper marks fill first.
     float nativePuddleCellFill(float fill, float mark) {
         float depth = saturate((mark - 0.55) / 0.45);
@@ -2371,7 +2414,7 @@ final class NativeGameView: PlatformView {
             int2 cell = first + int2(i & 1, i >> 1);
             if (any(cell < 0) || any(cell >= int(wet.y))) continue;
             float mark = map.read(uint2(cell)).r;
-            if (mark <= 0.0) continue;
+            if (mark < 0.5) continue;
             float2 offset = (grid - (float2(cell) + 0.5)) * float2(1.0, 1.10);
             float d = length(offset);
             float cf = nativePuddleCellFill(fill, mark);
@@ -2862,7 +2905,7 @@ final class NativeGameView: PlatformView {
         float viewAO = 1.0, viewFoam = 0.0, viewReflectK = 0.0;
         float3 viewGI = 0.0, viewReflect = 0.0, viewSky = 0.0;
         float3 base = in.material.xyz;
-        float puddle = 0.0;
+        float puddle = 0.0, propWet = 0.0;
         float wakeFoam = 0.0;
         if (in.flags.z > 0.5) {
             for (int i = 0; i < int(u[33].x); i++) {
@@ -2873,12 +2916,17 @@ final class NativeGameView: PlatformView {
             }
             float3 wet = u[66].xyz;
             puddle = nativePuddleMask(in.world.xy, wet, u[109].x, puddleMap);
-            base *= (1.0 - 0.22 * wet.x) * (1.0 - 0.16 * puddle);
+            float shelter = nativeLandShelter(in.world.xy, wet, puddleMap);
+            base *= (1.0 - 0.22 * wet.x * (1.0 - 0.85 * shelter)) * (1.0 - 0.16 * puddle);
             if (puddle > 0.02) {
                 float puddleFoam = 0.0;
-                float2 ws = nativeWaterWake(in.world.xy, u[4].w, u, puddleFoam);
-                n = normalize(n + float3(ws * (puddle * 0.7), 0.0));
+                float2 ws = nativeWaterWake(in.world.xy, u[4].w, u, puddleFoam) * 0.7 + nativeRainRings(in.world.xy, u[4].w, u[109].y);
+                n = normalize(n + float3(ws * puddle, 0.0));
             }
+        } else if (in.material.w >= 0.0 && in.material.w < 0.01) {
+            // Props and creatures soak in the rain too, their tops most (u[66].x is 0 underground).
+            propWet = u[66].x * (0.55 + 0.45 * max(n.z, 0.0));
+            base *= 1.0 - 0.16 * propWet;
         }
         bool river = in.material.w < 0.0;
         if (river) {
@@ -2886,7 +2934,7 @@ final class NativeGameView: PlatformView {
             float time = u[4].w;
             float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
             float wave = sin(time * 1.15 + dot(wp, float2(0.11, 0.14)));
-            float2 ws = nativeWaterWake(p, time, u, wakeFoam);
+            float2 ws = nativeWaterWake(p, time, u, wakeFoam) + nativeRainRings(p, time, u[109].y);
             n = normalize(float3(sin(time + dot(wp, float2(0.055, 0.03))) * 0.13 + ws.x,
                                  cos(time * 0.9 + dot(wp, float2(-0.035, 0.06))) * 0.13 + ws.y, 1.0));
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
@@ -2998,7 +3046,7 @@ final class NativeGameView: PlatformView {
         } else
         #endif
         {
-            lit = mix(lit, u[4].xyz, puddle * (0.18 + 0.38 * fresnel * fresnel * fresnel));
+            lit = mix(lit, u[4].xyz, puddle * (0.18 + 0.38 * fresnel * fresnel * fresnel) + propWet * 0.14 * fresnel * fresnel);
             srgb = mix(lit, u[10].xyz, fog);
         }
         #if NATIVE_RT
@@ -3162,6 +3210,7 @@ final class NativeGameView: PlatformView {
         float4 cloud = skyClouds(ray, top, hor, sunDir, sunCol, time, u[77].x);
         col = mix(col, cloud.rgb, cloud.a);
         glow *= 1.0 - cloud.a;
+        col += nativeRainbow(ray, sunDir, u[77].y) * (1.0 - 0.5 * cloud.a);
         float3 c = clamp(floor(col + 0.5), 0.0, 255.0) / 255.0;
         // WebGL's glow target feeds its bloom; here it is headroom the native bloom picks up.
         float3 linear = nativeLinear(nativeGrade(c, c, 0.0, u, grade)) + saturate(glow);
@@ -3713,6 +3762,21 @@ final class NativeGameView: PlatformView {
                                 constant float4* u [[buffer(2)]]) {
         int2 mx = int2(scene.get_width(), scene.get_height()) - 1;
         int2 px = clamp(int2(in.uv * float2(mx + 1)), int2(0), mx);
+        // Heat shimmer (u[110...113], as comp.ts): rows above a fire swim sideways a pixel or two.
+        float shimmer = 0.0;
+        for (int i = 0; i < 4; i++) {
+            float4 h = u[110 + i];
+            if (h.w <= 0.0) continue;
+            float up = (h.y - in.uv.y) / h.z;
+            float side = abs(in.uv.x - h.x) / max(h.z * 0.32 * float(mx.y + 1) / float(mx.x + 1), 1e-4);
+            shimmer += h.w * smoothstep(-0.05, 0.2, up) * (1.0 - smoothstep(0.6, 1.25, up)) * (1.0 - smoothstep(0.45, 1.0, side));
+        }
+        if (shimmer > 0.0) {
+            // In game rows (about 320 high), scaled to this target's supersampling.
+            float scale = float(mx.y + 1) / 320.0;
+            float wave = sin(in.uv.y * 320.0 * 0.55 - u[4].w * 9.0) * 1.6 * min(shimmer, 1.0) * scale;
+            px.x = clamp(px.x + int(floor(wave + 0.5)), 0, mx.x);
+        }
         float3 rgb = scene.read(uint2(px)).rgb;
         if (p.y > 0.0) {
             float3 nn = scene.read(uint2(clamp(px + int2(0, 1), int2(0), mx))).rgb;

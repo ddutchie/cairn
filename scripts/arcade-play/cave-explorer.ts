@@ -148,7 +148,6 @@ function build(): void {
     `${cave.world.decks.size} bridge deck tiles`,
     `${cave.wings.length} grottoes · ${cave.world.pots.length} pots · ${all(cave.scenery.crystals).length} crystals`,
     `${cave.ruins.length / 20} courtyards · ${cave.wards.filter(Boolean).length} wards · ${all(cave.scenery.lamps).length} lamps`,
-    `reward: ${cave.rewards.map(r => r.name).join(" / ")}`,
   ].join("\n");
   regionList.replaceChildren(...cave.regions.map((region, i) => {
     const tags = [

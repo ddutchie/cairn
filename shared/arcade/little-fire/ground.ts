@@ -30,7 +30,7 @@ export function dirtySnow(snow: readonly number[], r: number, g: number, b: numb
   const k = 0.42 + 0.24 * streak;
   return [snow[0] * (1 - k) + r * k, snow[1] * (1 - k) + g * k, snow[2] * (1 - k) + b * k];
 }
-export const BAKE_N = (BAKE_R * 2) / BAKE_CELL; // 100
+export const BAKE_N = (BAKE_R * 2) / BAKE_CELL; // 200
 
 /** Static world view the bake needs. LittleFireSim satisfies this structurally. */
 export interface BakedGroundSource {
@@ -60,7 +60,10 @@ export interface BakedGround {
    * sample it bilinearly, so shade fades across cells instead of stepping.
    */
   corner: Float32Array;
-  /** Non-zero (140..255) on dirt-road cells that collect puddles during rain. */
+  /**
+   * Per cell: 140..255 marks a hollow that collects a puddle in rain (higher = deeper), 1..120 is rain
+   * shelter under a tree crown or the tent (higher = drier), 0 is open ground.
+   */
   puddles: Uint8Array;
   /** Surface vegetation mask: 0 = dirt/road/stone/water/snow, 1 = meadow/hollow grass, 2 = riverbank reeds. */
   grass: Uint8Array;
@@ -193,14 +196,14 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
       // Puddles gather where the ground dips and is nearly flat: concavity against the 8 neighbours,
       // with a bonus on rutted road and a little noise. The mark (140..255) is the hollow's depth, and
       // deeper hollows fill first in rain (see PUDDLE_GLSL). Never in camp, by fires or in the cavern.
-      if (rCamp >= 38 && !nearNpcFire && zone !== "cavern" && ix > 0 && iy > 0 && ix < n - 1 && iy < n - 1) {
+      if (rCamp >= 52 && !nearNpcFire && zone !== "cavern" && ix > 0 && iy > 0 && ix < n - 1 && iy < n - 1) {
         let sum = 0;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) sum += heights[(iy + dy) * n + ix + dx];
         const dip = sum / 8 - h;
         const gx = heights[i + 1] - heights[i - 1], gy = heights[i + n] - heights[i - n];
         const slope = Math.hypot(gx, gy) / (4 * BAKE_CELL);
         if (slope < 0.25) {
-          const score = clamp(dip / 3, 0, 0.6) + (onRoad ? 0.35 : 0) + hash2(ix, iy, 31 + salt) * 0.25 - slope;
+          const score = clamp(dip / 3, 0, 0.6) + (onRoad ? 0.22 : 0) + hash2(ix, iy, 31 + salt) * 0.25 - slope;
           if (score > 0.45) puddles[i] = Math.round(140 + Math.min(1, score) * 115);
         }
       }
@@ -316,6 +319,28 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
   for (let i = 0; i < n * n; i++) {
     const o = i * 4;
     if (data[o + 3] < 0.6) data[o + 3] = 0.6;
+  }
+  // Rain shelter under tree crowns and the tent, and the dry ring round each fire: 1..120 in the puddle map (no puddle there),
+  // the ground staying drier the nearer the trunk (PUDDLE_GLSL landShelter).
+  const covers = [
+    ...src.trees.map((t) => ({ x: t.x, y: t.y, r: 12 + t.scale * 8 })),
+    { x: src.tent.x, y: src.tent.y, r: 14 },
+    // A fire's heat keeps the ground round it from soaking.
+    { x: src.fire.x, y: src.fire.y, r: 34 },
+    ...src.npcFires.map((f) => ({ x: f.x, y: f.y, r: 26 })),
+  ];
+  for (const p of covers) {
+    const ix0 = Math.max(0, Math.floor((p.x - p.r + BAKE_R) / BAKE_CELL)), ix1 = Math.min(n - 1, Math.floor((p.x + p.r + BAKE_R) / BAKE_CELL));
+    const iy0 = Math.max(0, Math.floor((p.y - p.r + BAKE_R) / BAKE_CELL)), iy1 = Math.min(n - 1, Math.floor((p.y + p.r + BAKE_R) / BAKE_CELL));
+    for (let iy = iy0; iy <= iy1; iy++) {
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const d = Math.hypot((ix + 0.5) * BAKE_CELL - BAKE_R - p.x, (iy + 0.5) * BAKE_CELL - BAKE_R - p.y);
+        if (d >= p.r) continue;
+        const i = iy * n + ix;
+        const v = Math.round(1 + Math.min(1, (1 - d / p.r) * 1.6) * 119);
+        puddles[i] = puddles[i] >= 140 ? v : Math.max(puddles[i], v);
+      }
+    }
   }
 
   const m = n + 1, corner = new Float32Array(m * m);

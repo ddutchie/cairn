@@ -87,6 +87,8 @@ export interface PortSkyUniforms {
   dither: number;
   /** Cloud cover 0 (clear, default) to 1 (overcast); drawn by the enhanced sky and seen in reflections. */
   clouds?: number;
+  /** Rainbow strength 0..1, opposite the sun (enhanced sky only). */
+  rainbow?: number;
 }
 
 export interface PortBillboard {
@@ -122,6 +124,8 @@ export interface PortRenderer {
   setFog(start: number, end: number, col: [number, number, number]): void;
   setLandScorches?(data: Float32Array, count: number): void;
   setLandWetness?(wetness: Framebuffer3D["gpuLandWetness"]): void;
+  /** Heat shimmer columns over fires (Framebuffer3D.heatHaze); null clears them. */
+  setHeatHaze?(heat: Float32Array | null): void;
   setMist?(mist: PortMistUniforms | null): void;
   setSpot?(spot: PortSpotUniforms | null): void;
   setGrade(lut: Uint8Array | null, sat: number): void;

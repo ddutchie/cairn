@@ -44,7 +44,7 @@ export interface LandCellCache {
 export type TerrainFrame = Pick<FrameCtx,
   | "afterlife" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
   | "heightAt" | "horizonMeshes" | "horizonPeaks" | "horizonWorld" | "sharedCellLit" | "sim" | "sky"
-  | "landCellCache" | "propRadius" | "staticLandKey" | "staticLandVer" | "staticWaterCells" | "wet" | "puddleLevel">;
+  | "landCellCache" | "propRadius" | "staticLandKey" | "staticLandVer" | "staticWaterCells" | "wet" | "puddleLevel" | "rain">;
 
 export function drawTerrainAndRiver(f: TerrainFrame): void {
   const { cam } = f;
@@ -111,9 +111,8 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     // Newly exposed cells use the same inputs as retained cells until the
     // next material update, so moving the window cannot leave color seams.
     snowCov = cache.snow;
-    fb.gpuLandWetness = { amount: wet, level: f.puddleLevel, puddles: bakePuddles, side: BAKE_N, extent: BAKE_R };
+    fb.gpuLandWetness = { amount: wet, level: f.puddleLevel, rain: f.rain, puddles: bakePuddles, side: BAKE_N, extent: BAKE_R };
   }
-  const wetK = 1 - 0.22 * wet;
   const heatSources = fb.gpuOnly ? cache.heats : heats;
   const hSkyR = horSky[0], hSkyG = horSky[1], hSkyB = horSky[2];
   const materialParams = { salt, snowCov, heatSources };
@@ -493,10 +492,11 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         aoB = (c00 + c11 + c01) / 3;
       }
     }
-    const pm = bi >= 0 ? bakePuddles[bi] / 255 : 0;
+    const pm = bi >= 0 && bakePuddles[bi] >= 140 ? bakePuddles[bi] / 255 : 0;
     // Deeper hollows (higher mark) fill first, as puddleCellFill in PUDDLE_GLSL.
     const puddle = pm > 0 && f.puddleLevel > 0.12 ? pm * clamp((f.puddleLevel - (1 - clamp((pm - 0.55) / 0.45, 0, 1)) * 0.55) / 0.45, 0, 1) : 0;
-    const wk = sc * wetK * (1 - 0.16 * puddle);
+    const shelter = bi >= 0 && bakePuddles[bi] > 0 && bakePuddles[bi] < 140 ? bakePuddles[bi] / 120 : 0;
+    const wk = sc * (1 - 0.22 * wet * (1 - 0.85 * shelter)) * (1 - 0.16 * puddle);
     const vA = aoA * wk, vB = aoB * wk * 0.95;
     let rA = clamp(Math.round(br * vA), 0, 255), gA = clamp(Math.round(bg * vA), 0, 255), bA = clamp(Math.round(bb * vA), 0, 255);
     let rB = clamp(Math.round(br * vB), 0, 255), gB = clamp(Math.round(bg * vB), 0, 255), bB = clamp(Math.round(bb * vB), 0, 255);

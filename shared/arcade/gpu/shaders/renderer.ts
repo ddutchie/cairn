@@ -97,6 +97,7 @@ const U_PT_PRM = Array.from({ length: 16 }, (_, i) => `uPtPrm[${i}]`);
 /** Wake slots the fog, grass and Wakes view read (`uWakePos[16]`); clearings past it are dropped. */
 const MAX_WAKES = 16;
 const U_WAKE_POS = Array.from({ length: MAX_WAKES }, (_, i) => `uWakePos[${i}]`);
+const U_HEAT = Array.from({ length: 4 }, (_, i) => `uHeat[${i}]`);
 const U_WAKE_VEL = Array.from({ length: MAX_WAKES }, (_, i) => `uWakeVel[${i}]`);
 const CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
 const CLEAR_MOTION = new Float32Array(MOTION_CLEAR);
@@ -1100,12 +1101,15 @@ export function makePortRenderer(
   };
   let landScorchCount = 0;
   let landWet: [number, number, number, number] = [0, 0, 0, 0];
+  let landRain = 0;
+  const heatHaze = new Float32Array(16);
   let puddleSource: Uint8Array | null = null;
   let puddleTexture: GLTexture | null = null;
   const drawSet = (s: Set) => {
     gl.useProgram(portProg);
     gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
     gl.uniform4f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2], s.bounds ? landWet[3] : 0);
+    gl.uniform2f(u(portProg, "uWetExtra"), landRain, s.bounds ? 0 : landWet[0]);
     for (const name of PORT_ATTRS) {
       if (locs[name] < 0) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
@@ -1362,8 +1366,13 @@ export function makePortRenderer(
         gl.uniform4f(u(portProg, SCORCH_UNIFORMS[i]), data[j], data[j + 1], data[j + 2], data[j + 3]);
       }
     },
+    setHeatHaze(heat): void {
+      if (heat) heatHaze.set(heat);
+      else heatHaze.fill(0);
+    },
     setLandWetness(wetness): void {
       landWet = wetness ? [wetness.amount, wetness.side, wetness.extent, wetness.level] : [0, 0, 0, 0];
+      landRain = wetness?.rain ?? 0;
       if (!wetness) return;
       gl.useProgram(portProg);
       gl.activeTexture(gl.TEXTURE0 + 6);
@@ -1568,6 +1577,7 @@ export function makePortRenderer(
         gl.uniform3f(u(skyProg, "uFwd"), ...camU.fwd);
         gl.uniform1f(u(skyProg, "uFocal"), camU.focal);
         gl.uniform1f(u(skyProg, "uClouds"), sky.clouds ?? 0);
+        gl.uniform1f(u(skyProg, "uRainbow"), sky.rainbow ?? 0);
         frameSky = { top: sky.top, hor: sky.hor, clouds: sky.clouds ?? 0 };
       }
       applyGrade(skyProg);
@@ -2226,6 +2236,7 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uQuality"), quality);
       gl.uniform1f(u(compProg, "uFoam"), post?.foam ?? 0);
       gl.uniform1f(u(compProg, "uFoamTime"), timeSec);
+      for (let i = 0; i < 4; i++) gl.uniform4f(u(compProg, U_HEAT[i]), heatHaze[i * 4], heatHaze[i * 4 + 1], heatHaze[i * 4 + 2], heatHaze[i * 4 + 3]);
       gl.uniform1f(u(compProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
       gl.uniform1f(u(compProg, "uOutputPeak"), outputPeak);
       gl.uniform1f(u(compProg, "uOutputScale"), outputScale);

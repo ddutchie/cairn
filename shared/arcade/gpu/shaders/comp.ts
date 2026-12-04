@@ -43,6 +43,8 @@ vec3 postFinish(vec3 rgb, float alpha, vec2 uv) {
 export const COMP_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
+/** Heat shimmer over fires: per column base (u, v from the top), height, strength (Framebuffer3D.heatHaze). */
+uniform vec4 uHeat[4];
 uniform sampler2D uBloom;
 uniform sampler2D uBloomWide;
 uniform float uBloomWideK;
@@ -234,6 +236,21 @@ void main() {
   vec2 sz = vec2(textureSize(uScene, 0));
   ivec2 px = ivec2(gl_FragCoord.xy);
   vec2 uv = gl_FragCoord.xy / sz;
+  // Heat shimmer: rows above a fire swim sideways a pixel or two.
+  float shimmer = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec4 h = uHeat[i];
+    if (h.w <= 0.0) continue;
+    vec2 q = vec2(uv.x, 1.0 - uv.y);
+    float up = (h.y - q.y) / h.z;
+    float side = abs(q.x - h.x) / max(h.z * 0.32 * sz.y / sz.x, 1e-4);
+    shimmer += h.w * smoothstep(-0.05, 0.2, up) * (1.0 - smoothstep(0.6, 1.25, up)) * (1.0 - smoothstep(0.45, 1.0, side));
+  }
+  if (shimmer > 0.0) {
+    // In game rows (about 320 high), scaled to this target's supersampling.
+    float wave = sin((1.0 - uv.y) * 320.0 * 0.55 - uFoamTime * 9.0) * 1.6 * min(shimmer, 1.0) * sz.y / 320.0;
+    px.x = clamp(px.x + int(floor(wave + 0.5)), 0, int(sz.x) - 1);
+  }
   vec4 sc = texelFetch(uScene, px, 0);
   vec4 gN = texelFetch(uNormalMap, px, 0);
   vec3 rgb = sc.rgb;

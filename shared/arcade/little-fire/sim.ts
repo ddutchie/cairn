@@ -649,6 +649,8 @@ export class LittleFireSim implements RendererPort {
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+  /** `animT` when the hero last drank from a healing pot: the renderer plays the heal glow from it. */
+  healFxT = -999;
   /** Gameplay clock: stops during hitstop and on skipped slow-motion ticks, so rig poses and debris freeze with the action. */
   animT = 0;
   /** Bumped each time the world is (re)built: the title world and each run's world differ, so render caches key on it. */
@@ -1401,6 +1403,8 @@ export class LittleFireSim implements RendererPort {
     get cavePathOpen() { return sim.cavePathOpen; },
     zoneAt: (...args) => sim.zoneAt(...args),
     get animT() { return sim.animT; },
+    get healFxT() { return sim.healFxT; },
+    set healFxT(value) { sim.healFxT = value; },
     bridgeDeckAt: (...args) => sim.bridgeDeckAt(...args),
     snowDepthAt: (...args) => sim.snowDepthAt(...args),
     get penguins() { return sim.penguins; },
@@ -1637,6 +1641,8 @@ export class LittleFireSim implements RendererPort {
   get weaponReflection() { return this.soundSystem.weaponReflection; }
   /** A ray-tracing renderer's hearing map (muffling and reverb only); see TracedHearing. */
   setTracedHearing(h: TracedHearing | undefined) { this.soundSystem.traced = h; }
+  /** The last lightning strike (animT and where), for the renderer's flash. */
+  get lightning() { return this.soundSystem.lightning; }
   get acousticSpace() { return this.soundSystem.acousticSpace; }
   get ambience() { return this.soundSystem.ambience; }
   get nearbyCozyPenguin() { return this.cozySystem.nearbyCozyPenguin; }
