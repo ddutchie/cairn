@@ -82,6 +82,29 @@ describe("A Little Fire progression", () => {
     expect(sim.heroAttackDamage).toBeGreaterThan(sim.attackDamageFor("standard"));
   });
 
+  it("goes back to the trade panel after an upgrade when another is affordable", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
+    sim.startGame("range");
+    const smith = sim.npcs.find(n => n.id === "smith")!;
+    sim.hero.x = smith.fireX;
+    sim.hero.y = smith.fireY;
+    sim.hero.wood = 40;
+    tap(sim, sim.feedButtonRect());
+    tap(sim, sim.npcTradeLayout().upgrade);
+    expect(sim.npcUnlock?.npc).toBe(smith);
+    expect(sim.npcTradeOptions(smith).upgrade.enabled).toBe(true);
+    tap(sim, { x: 5, y: 5, w: 1, h: 1 });
+    expect(sim.npcUnlock).toBeNull();
+    expect(sim.npcTrade).toBe(smith);
+
+    // With too little wood left, dismissing the card leaves the camp.
+    tap(sim, sim.npcTradeLayout().upgrade);
+    sim.hero.wood = 0;
+    tap(sim, { x: 5, y: 5, w: 1, h: 1 });
+    expect(sim.npcUnlock).toBeNull();
+    expect(sim.npcTrade).toBeNull();
+  });
+
   it("lets the player refill a stack without buying an affordable tier", () => {
     const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
     sim.startGame("range");

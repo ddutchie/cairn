@@ -1686,6 +1686,16 @@ export class LittleFireSim implements RendererPort {
   npcUpgradeCost(...args: Parameters<WandererSystem["npcUpgradeCost"]>) { return this.wandererSystem.npcUpgradeCost(...args); }
   npcTradeOptions(...args: Parameters<WandererSystem["npcTradeOptions"]>) { return this.wandererSystem.npcTradeOptions(...args); }
   npcTradeLayout(...args: Parameters<WandererSystem["npcTradeLayout"]>) { return this.wandererSystem.npcTradeLayout(...args); }
+  /**
+   * Close the upgrade card. If the camp can be upgraded again with the wood in hand, go
+   * straight back to its trade panel (the close-up stays) instead of pulling away, so a
+   * second upgrade is one tap. Escape always leaves.
+   */
+  private dismissNpcUnlock(stay = true): void {
+    const npc = this.npcUnlock?.npc;
+    this.npcUnlock = null;
+    if (stay && npc && this.npcTradeOptions(npc).upgrade.enabled) this.openNpcTrade(npc);
+  }
   private openNpcTrade(npc: WandererCamp): void {
     if (this.refuseLoneRoad(npc)) return;
     this.wandererSystem.openNpcTrade(npc);
@@ -2137,7 +2147,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.npcUnlock) {
-      this.npcUnlock = null;
+      this.dismissNpcUnlock();
       return;
     }
     if (this.cozyMode) {
@@ -2431,7 +2441,7 @@ export class LittleFireSim implements RendererPort {
 
     if (this.npcUnlock) {
       if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) {
-        this.npcUnlock = null;
+        this.dismissNpcUnlock(code !== "Escape");
       }
       return true;
     }
