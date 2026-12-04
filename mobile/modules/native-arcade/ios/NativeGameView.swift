@@ -327,8 +327,8 @@ final class NativeGameView: PlatformView {
         self.game = game
         game.invokeMethod("boot", withArguments: [boot as Any? ?? NSNull()])
         if let exception = context.exception { throw NativeGameError.script(exception.toString()) }
-        if ProcessInfo.processInfo.arguments.contains("--cave") {
-            game.invokeMethod("setCave", withArguments: [])
+        if ProcessInfo.processInfo.arguments.contains("--cave") || ProcessInfo.processInfo.arguments.contains("--cave-water") {
+            game.invokeMethod("setCave", withArguments: [ProcessInfo.processInfo.arguments.contains("--cave-water")])
         }
         if ProcessInfo.processInfo.arguments.contains("--shadow-day") {
             game.invokeMethod("setDaylight", withArguments: [])
@@ -2270,6 +2270,8 @@ final class NativeGameView: PlatformView {
         uint count = uint(u[48].w);
         if (count == 0u) return float2(0.0);
         float2 slope = float2(0.0);
+        // u[66].w: ripple frequency (1 outdoors, finer in the cave); 0 before the game sets it.
+        float waterScale = u[66].w > 0.0 ? u[66].w : 1.0;
         for (uint w = 0; w < count; w++) {
             float4 wk = u[49 + w];
             float2 d = p - wk.xy;
@@ -2282,14 +2284,14 @@ final class NativeGameView: PlatformView {
             float2 dir = dist > 0.1 ? d / dist : float2(1.0, 0.0);
             float2 vel = fogWakeVelocity(w, u);
             float speed = length(vel);
-            float phase = dist * 0.48 - time * 5.2;
+            float phase = dist * 0.48 * waterScale - time * 5.2;
             float ring = cos(phase) * env * (0.22 + min(speed, 2.5) * 0.12);
             slope += dir * ring;
             if (speed > 0.15) {
                 float2 vd = vel / speed;
                 float along = dot(dir, vd);
                 float perp = abs(dir.x * vd.y - dir.y * vd.x);
-                float vWave = sin((perp * 1.4 - along * 0.65) * dist * 0.42 - time * 6.0) * env * min(speed, 2.5) * 0.14;
+                float vWave = sin((perp * 1.4 - along * 0.65) * dist * 0.42 * waterScale - time * 6.0) * env * min(speed, 2.5) * 0.14;
                 slope += dir * vWave;
             }
             float crest = max(0.0, sin(phase) * 0.5 + 0.5) * smoothstep(0.06, 0.24, uDist);
@@ -2330,10 +2332,11 @@ final class NativeGameView: PlatformView {
         if (river) {
             float2 p = in.world.xy;
             float time = u[4].w;
-            float wave = sin(time * 1.15 + dot(p, float2(0.11, 0.14)));
+            float2 wp = p * (u[66].w > 0.0 ? u[66].w : 1.0);
+            float wave = sin(time * 1.15 + dot(wp, float2(0.11, 0.14)));
             float2 ws = nativeWaterWake(p, time, u, wakeFoam);
-            n = normalize(float3(sin(time + dot(p, float2(0.055, 0.03))) * 0.13 + ws.x,
-                                 cos(time * 0.9 + dot(p, float2(-0.035, 0.06))) * 0.13 + ws.y, 1.0));
+            n = normalize(float3(sin(time + dot(wp, float2(0.055, 0.03))) * 0.13 + ws.x,
+                                 cos(time * 0.9 + dot(wp, float2(-0.035, 0.06))) * 0.13 + ws.y, 1.0));
             float fresnel = 1.0 - saturate(normalize(u[0].xyz - in.world).z);
             if (!traced) base = mix(base, u[4].xyz, 0.08 + 0.34 * fresnel * fresnel);
             base += wave * (float3(3.0, 7.0, 7.0) / 255.0);

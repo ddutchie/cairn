@@ -118,6 +118,8 @@ export function drawCave(f: CaveFrame): void {
   const [tr, tg, tb] = style.trim;
   fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
   fb.fogStart = 235; fb.fogEnd = 440;
+  // The cave camera is close: outdoor-sized ripples read as huge swells on its pools.
+  fb.waterScale = 2.2;
   // Lights are chosen by how close their pool comes to the middle of the view,
   // a little ahead of the hero, and fade out before they lose a slot.
   const focusY = hero.y + CAVE_LIGHT.ahead;

@@ -952,6 +952,7 @@ export function makePortRenderer(
     const wakes = mistU?.clearings ?? [];
     const wn = Math.min(MAX_WAKES, wakes.length);
     gl.uniform1i(u(portProg, "uWakeCount"), wn);
+    gl.uniform1f(u(portProg, "uWaterScale"), mistU?.waterScale ?? 1);
     for (let i = 0; i < wn; i++) {
       const wk = wakes[i];
       gl.uniform4f(u(portProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);

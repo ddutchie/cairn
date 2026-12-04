@@ -762,6 +762,8 @@ export class Framebuffer3D {
    * game that sets it should leave its own per-tri foam out on the GPU path.
    */
   waterFoam = 0;
+  /** Ripple frequency on water and puddles (1 = outdoors). Closer cameras, as in the cave, want finer ripples. */
+  waterScale = 1;
   /** Optional static GPU VBO chunk (re-baked/uploaded only when `version` changes, drawn before dynamic stream). */
   gpuStatic: PortStaticGeometry | null = null;
   /** Little Fire terrain material marks: x, y, radius, darkness. */

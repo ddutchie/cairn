@@ -98,6 +98,8 @@ uniform float uStippleFlip;
 uniform float uTime;
 uniform float uDebugView;
 uniform int uWakeCount;
+/** Ripple frequency on water and puddles (1 outdoors; finer in the cave). */
+uniform float uWaterScale;
 uniform vec4 uWakePos[16];
 uniform vec2 uWakeVel[16];
 ${GI_SCENE_GLSL}uniform float uHasShadow;
@@ -181,14 +183,14 @@ vec2 waterWake(vec2 p, float time, out float wakeFoam) {
     vec2 dir = dist > 0.1 ? d / dist : vec2(1.0, 0.0);
     vec2 vel = uWakeVel[i];
     float speed = length(vel);
-    float phase = dist * 0.48 - time * 5.2;
+    float phase = dist * 0.48 * uWaterScale - time * 5.2;
     float ring = cos(phase) * env * (0.22 + min(speed, 2.5) * 0.12);
     slope += dir * ring;
     if (speed > 0.15) {
       vec2 vd = vel / speed;
       float along = dot(dir, vd);
       float perp = abs(dir.x * vd.y - dir.y * vd.x);
-      float vWave = sin((perp * 1.4 - along * 0.65) * dist * 0.42 - time * 6.0) * env * min(speed, 2.5) * 0.14;
+      float vWave = sin((perp * 1.4 - along * 0.65) * dist * 0.42 * uWaterScale - time * 6.0) * env * min(speed, 2.5) * 0.14;
       slope += dir * vWave;
     }
     float crest = max(0.0, sin(phase) * 0.5 + 0.5) * smoothstep(0.06, 0.24, uDist);
@@ -213,8 +215,9 @@ void main() {
   float wakeFoam = 0.0;
   if (isWater) {
     // Phase 4: animated per-pixel water ripple normal perturbation + wake ripples.
-    float w1 = sin(vWorldPos.x * 0.28 + uTime * 2.1 + vWorldPos.y * 0.14);
-    float w2 = cos(vWorldPos.y * 0.34 - uTime * 1.7 + vWorldPos.x * 0.11);
+    vec2 wp = vWorldPos.xy * uWaterScale;
+    float w1 = sin(wp.x * 0.28 + uTime * 2.1 + wp.y * 0.14);
+    float w2 = cos(wp.y * 0.34 - uTime * 1.7 + wp.x * 0.11);
     vec2 ws = waterWake(vWorldPos.xy, uTime, wakeFoam);
     n = normalize(vec3(n.x + w1 * 0.09 + ws.x, n.y + w2 * 0.09 + ws.y, n.z));
   } else if (puddle > 0.02) {

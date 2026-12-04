@@ -110,6 +110,8 @@ export interface PortMistUniforms {
   /** Multiplies the glow round point lights: fires, torches (default 1). */
   glow?: number;
   clearings?: ReadonlyArray<{ x: number; y: number; r: number; strength: number; vx?: number; vy?: number }>;
+  /** Ripple frequency on water and puddles (default 1). */
+  waterScale?: number;
 }
 
 export interface PortRenderer {

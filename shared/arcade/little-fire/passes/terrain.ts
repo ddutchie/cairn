@@ -51,6 +51,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   const s = f.sim;
   const fb = f.fb;
   fb.waterFoam = 1;
+  fb.waterScale = 1;
   const cozy = f.cozyBlend > 0.05;
   const df = f.detailFocus();
   const cx = df.x;

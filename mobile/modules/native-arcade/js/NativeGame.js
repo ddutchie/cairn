@@ -405,6 +405,7 @@ function captureWorld(fb) {
   uniforms[131] = fb.gpuGrassWind;
   uniforms.set(fb.gpuGrassLod, 260);
   const wetness = fb.gpuLandWetness;
+  uniforms[267] = fb.waterScale ?? 1;
   uniforms[264] = wetness?.amount ?? 0;
   uniforms[265] = wetness?.side ?? 0;
   uniforms[266] = wetness?.extent ?? 0;
@@ -792,11 +793,23 @@ globalThis.nativeGame = {
   key(code, down) { if (!paused) sim.setKey?.(code, down); },
   setDaylight() { sim.setPhase("day"); },
   /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
-  setCave() {
+  setCave(wade) {
     sim.setPhase("day");
     sim.discoverCave();
     if (sim.caveEntrance) Object.assign(sim.hero, sim.caveEntrance);
     sim.enterCave();
+    // `--cave-water`: stand the hero in the nearest pool, for checking water and wakes.
+    const water = wade ? sim.cave?.world?.water ?? [] : [];
+    let best = null, bestD = Infinity;
+    for (const c of water) {
+      const d = (c.x - sim.hero.x) ** 2 + (c.y - sim.hero.y) ** 2;
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    if (best) {
+      sim.hero.x = best.x;
+      sim.hero.y = best.y;
+      sim.hero.z = sim.surfaceZ(best.x, best.y);
+    }
   },
   setCozyNight(exitAfterFrames) {
     sim.calm = true;

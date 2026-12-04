@@ -498,6 +498,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
               shafts: fb.mist.shafts,
               glow: fb.mist.glow,
               clearings: fb.mist.clearings,
+              waterScale: fb.waterScale,
             }
           : null,
       );
