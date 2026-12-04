@@ -288,6 +288,44 @@ function requestAcoustics(fb) {
   return [...probe.source, ...probe.listener, probe.unitsPerMeter];
 }
 
+// Hearing map (nativeHearing): every 8 frames in a game that can use it (Little Fire), traced round
+// the hero for muffling behind rock, the room the reverb uses, and the camera cutaway.
+const HEARING_N = 32, HEARING_SPACING = 15;
+let hearingPending = null;
+let hearingFrame = 0;
+let cutawayTarget = 0, cutaway = 0;
+function requestHearing() {
+  const hero = sim?.hero;
+  if (!hero || typeof sim.setTracedHearing !== "function") return null;
+  if (hearingPending && performance.now() - hearingPending.at > 500) hearingPending = null;
+  if (hearingPending || ++hearingFrame % 8 !== 0) return null;
+  const originX = Math.floor(hero.x / HEARING_SPACING - HEARING_N / 2) * HEARING_SPACING;
+  const originY = Math.floor(hero.y / HEARING_SPACING - HEARING_N / 2) * HEARING_SPACING;
+  hearingPending = { originX, originY, at: performance.now(), cave: !!sim.cave };
+  return [hero.x, hero.y, hero.z + 11, HEARING_SPACING, originX, originY, hero.z];
+}
+
+/**
+ * The room from 64 rays round the hero's head (distance, or -1 for nothing within 160). Caves have
+ * no ceiling to trace, so underground the room is how far the walls are; outdoors, how much of the
+ * horizon is walled in.
+ */
+function hearingSpace(dists, cave) {
+  let near = 0, flat = 0, sum = 0, hits = 0;
+  for (let k = 0; k < 64; k++) {
+    const z = 1 - (k + 0.5) / 32;
+    const d = dists[k];
+    if (Math.abs(z) < 0.45) {
+      flat++;
+      if (d >= 0 && d < 60) near++;
+    }
+    if (d >= 0 && Math.abs(z) < 0.7) { sum += d; hits++; }
+  }
+  const mean = hits ? sum / hits : 160;
+  if (cave) return mean < 30 ? "crypt" : mean < 70 ? "cave" : "chamber";
+  return flat && near / flat > 0.55 ? "ruins" : "open";
+}
+
 function rect(x, y, w, h, color, a = 1) {
   if (!capturing || w <= 0 || h <= 0 || a <= 0) return;
   const c = rgba(color);
@@ -872,6 +910,19 @@ globalThis.nativeGame = {
       nativeTerrainRequest(JSON.stringify(work));
     });
   },
+  /** The Metal hearing map for the request in flight (1089 floats; empty without ray tracing). */
+  hearingResult(values) {
+    const pending = hearingPending;
+    hearingPending = null;
+    if (!pending || !values || values.length !== 1089 || typeof sim?.setTracedHearing !== "function") return;
+    const blocked = new Uint8Array(HEARING_N * HEARING_N);
+    for (let i = 0; i < blocked.length; i++) blocked[i] = values[i] > 0.5 ? 1 : 0;
+    sim.setTracedHearing({
+      originX: pending.originX, originY: pending.originY, spacing: HEARING_SPACING, n: HEARING_N, blocked,
+      space: hearingSpace(values.slice(1024, 1088), pending.cave), at: Date.now(),
+    });
+    cutawayTarget = values[1088] > 0.5 ? 1 : 0;
+  },
   /** The Metal acoustic grid for the request in flight (empty when Metal could not trace it). */
   acousticResult(samples) {
     const pending = acousticPending;
@@ -1076,6 +1127,10 @@ globalThis.nativeGame = {
     }
     const post = fb.gpuPost;
     const acoustic = requestAcoustics(fb);
+    const hearing = requestHearing();
+    // The cutaway eases in and out over about a third of a second.
+    cutaway += (cutawayTarget - cutaway) * 0.12;
+    const hero = sim?.hero;
     const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
     return { profile: Array.from(profile), uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
       terrainUpdates, terrainRemovals,
@@ -1094,7 +1149,8 @@ globalThis.nativeGame = {
       bench: bench?.phase ?? null, benchNote: bench?.note ?? null, benchBotMs,
       focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1,
       // Where the GI probe grid centres: the hero, in games that have one.
-      acoustic,
+      acoustic, hearing,
+      cutaway: hero && cutaway > 0.01 ? [hero.x, hero.y, hero.z + 7, cutaway] : null,
       probeCenter: sim?.hero ? [sim.hero.x, sim.hero.y, sim.hero.z ?? 0] : null };
   }
 };

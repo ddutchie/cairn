@@ -25,7 +25,31 @@ export type SoundCtx = Pick<SimCtx,
   | "fire" | "hero" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "weather" | "zoneAt">;
 
+/**
+ * What a ray-tracing renderer heard around the hero (the native Metal renderer's nativeHearing):
+ * which spots of an n × n grid are cut off from the hero by rock, and the kind of space the rays
+ * measured. Sound only: muffling and reverb, never gameplay. Older than a second is ignored.
+ */
+export interface TracedHearing {
+  originX: number;
+  originY: number;
+  spacing: number;
+  n: number;
+  /** 1 where rock lies between the hero and that spot, row-major from the origin. */
+  blocked: Uint8Array;
+  space?: AcousticSpace;
+  at: number;
+}
+
 export class SoundSystem {
+  /** Set by renderers that can trace (see TracedHearing); otherwise the checks below are used. */
+  traced?: TracedHearing;
+
+  private freshTraced(): TracedHearing | undefined {
+    const t = this.traced;
+    return t && Date.now() - t.at < 1000 ? t : undefined;
+  }
+
   constructor(private readonly ctx: SoundCtx) {}
 
   readonly soundCues: LittleFireCue[] = [];
@@ -64,6 +88,11 @@ export class SoundSystem {
   }
 
   private soundObstructed(x: number, y: number): boolean {
+    const traced = this.freshTraced();
+    if (traced) {
+      const i = Math.floor((x - traced.originX) / traced.spacing), j = Math.floor((y - traced.originY) / traced.spacing);
+      if (i >= 0 && j >= 0 && i < traced.n && j < traced.n) return traced.blocked[j * traced.n + i] === 1;
+    }
     const { x: fromX, y: fromY } = this.ctx.hero;
     const dx = x - fromX, dy = y - fromY;
     const cave = this.ctx.cave;
@@ -144,6 +173,9 @@ export class SoundSystem {
   /** The space the hero hears through: reverb on every world effect. */
   get acousticSpace(): AcousticSpace {
     const cave = this.ctx.cave;
+    // The boss chamber keeps its own room; elsewhere a traced measurement wins.
+    const traced = this.freshTraced()?.space;
+    if (traced && !(cave && cave.index === cave.regions.length - 1)) return traced;
     if (cave) return cave.index === cave.regions.length - 1 ? "chamber" : cave.index >= CRYPT_FROM ? "crypt" : "cave";
     return this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y) === "ruins" ? "ruins" : "open";
   }

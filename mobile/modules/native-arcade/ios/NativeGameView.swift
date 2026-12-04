@@ -146,6 +146,7 @@ final class NativeGameView: PlatformView {
     private var probeCenter: [Double]?
     private var probeDebugPipeline: MTLRenderPipelineState?
     private var acousticsPipeline: MTLComputePipelineState?
+    private var hearingPipeline: MTLComputePipelineState?
     /// The grid the last probe update used, for the debug view (drawn before this frame's update).
     private var lastProbeGrid = [SIMD4<Float>](repeating: .zero, count: 2)
     private static let probeN = 24, probeNZ = 6
@@ -252,7 +253,7 @@ final class NativeGameView: PlatformView {
     private var taau: Bool { taaOn && crisp >= 2 && upscaleOn }
     private var renderScale: Int { taau ? crisp / 2 : crisp }
     private static let sharpen = Float(argInt("--sharpen") ?? 25) / 100
-    private static let uniformFloats = 432
+    private static let uniformFloats = 448
     // `--camera-motion` ignores each mover's own motion (u[72].x = 0), the control.
     private static let objectMotion: Float = ProcessInfo.processInfo.arguments.contains("--camera-motion") ? 0 : 1
     private var depthTargets: [MTLTexture] = []
@@ -475,12 +476,16 @@ final class NativeGameView: PlatformView {
         var giTrace: MTLRenderPipelineState?, giFilter: MTLRenderPipelineState?
         var probeUpdate: MTLComputePipelineState?
         var acousticsUpdate: MTLComputePipelineState?
+        var hearingUpdate: MTLComputePipelineState?
         if rt {
             if let fn = lib.makeFunction(name: "nativeProbeUpdate") {
                 probeUpdate = try device.makeComputePipelineState(function: fn)
             }
             if let fn = lib.makeFunction(name: "nativeAcoustics") {
                 acousticsUpdate = try device.makeComputePipelineState(function: fn)
+            }
+            if let fn = lib.makeFunction(name: "nativeHearing") {
+                hearingUpdate = try device.makeComputePipelineState(function: fn)
             }
             giTrace = try pipeline("nativeFullscreenVertex", "nativeGITrace", motion: true)
             giFilter = try pipeline("nativeFullscreenVertex", "nativeGIFilter")
@@ -542,6 +547,7 @@ final class NativeGameView: PlatformView {
         giTracePipeline = giTrace
         probePipeline = probeUpdate
         acousticsPipeline = acousticsUpdate
+        hearingPipeline = hearingUpdate
         probeDebugPipeline = probeDebug
         giFilterPipeline = giFilter
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
@@ -813,6 +819,9 @@ final class NativeGameView: PlatformView {
             fogValid = false
         }
         let frameUniforms = uniformBuffer.contents().assumingMemoryBound(to: Float.self)
+        // u[108] = camera cutaway (hero chest, amount), from NativeGame.js.
+        let cutaway = frame.doubles("cutaway") ?? []
+        for i in 0..<4 { frameUniforms[432 + i] = Float(cutaway.count == 4 ? cutaway[i] : 0) }
         if let extra = frame.doubles("extraLights"), extra.count == 64 {
             for i in 0..<64 { frameUniforms[368 + i] = Float(extra[i]) }
         }
@@ -1053,6 +1062,9 @@ final class NativeGameView: PlatformView {
         if giOn { encodeGI(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
         if let acoustic = frame.doubles("acoustic"), acoustic.count == 7 {
             encodeAcoustics(command, uniforms: uniformBuffer, probe: acoustic)
+        }
+        if let hearing = frame.doubles("hearing"), hearing.count == 7 {
+            encodeHearing(command, uniforms: uniformBuffer, request: hearing)
         }
         if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
         if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer, temporal: fogTemporalOn) }
@@ -1574,6 +1586,35 @@ final class NativeGameView: PlatformView {
         command.addCompletedHandler { _ in
             let bytes = UnsafeBufferPointer(start: result.contents().assumingMemoryBound(to: UInt8.self), count: 16 * 16 * 4)
             script.call("acousticResult", [bytes.map { Int($0) }])
+        }
+    }
+
+    /// The hearing map (NativeGame.js requestHearing → nativeHearing): sent back as 1089 floats once
+    /// the GPU is done, or empty without ray tracing.
+    private func encodeHearing(_ command: MTLCommandBuffer, uniforms: MTLBuffer, request: [Double]) {
+        let script = script
+        let count = 1089
+        guard let hearingPipeline, let rayScene, let top = rayScene.top, let materials = rayScene.materials,
+              let out = device.makeBuffer(length: count * 4, options: .storageModeShared),
+              let encoder = command.makeComputeCommandEncoder() else {
+            script.call("hearingResult", [[Double]()])
+            return
+        }
+        var params = [SIMD4<Float>(Float(request[0]), Float(request[1]), Float(request[2]), Float(request[3])),
+                      SIMD4<Float>(Float(request[4]), Float(request[5]), Float(request[6]), 0)]
+        encoder.setComputePipelineState(hearingPipeline)
+        encoder.setBuffer(uniforms, offset: 0, index: 1)
+        encoder.setBytes(&params, length: 32, index: 4)
+        encoder.setBuffer(out, offset: 0, index: 5)
+        encoder.setAccelerationStructure(top, bufferIndex: 2)
+        encoder.setBuffer(materials, offset: 0, index: 3)
+        encoder.useResources(rayScene.resident, usage: .read)
+        encoder.dispatchThreads(MTLSize(width: count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+        encoder.endEncoding()
+        nonisolated(unsafe) let result = out
+        command.addCompletedHandler { _ in
+            let values = UnsafeBufferPointer(start: result.contents().assumingMemoryBound(to: Float.self), count: count)
+            script.call("hearingResult", [values.map { Double($0) }])
         }
     }
 
@@ -2705,6 +2746,40 @@ final class NativeGameView: PlatformView {
         float4 v = saturate(float4(strength, delay / MAX_ECHO, pan * 0.5 + 0.5, confidence));
         out[index] = uchar4(round(v * 255.0));
     }
+    // Hearing map (TracedHearing in soundscape.ts), one kernel, 1024 + 64 + 1 threads:
+    //   0…1023: a 32 × 32 grid round the hero; 1 where rock lies between the hero's head and a spot
+    //           6 units over the ground there (found with a ray straight down).
+    //   1024…1087: 64 rays from the head over the sphere; how far each went (-1 if nothing in 160).
+    //   1088: 1 if something lies between the camera and the hero's chest (the camera cutaway).
+    // h[0] = (head xyz, grid spacing), h[1] = (grid origin x, y, hero feet z, 0).
+    kernel void nativeHearing(constant float4* u [[buffer(1)]], constant float4* h [[buffer(4)]],
+                              device float* out [[buffer(5)]],
+                              instance_acceleration_structure rtScene [[buffer(2)]],
+                              const device RTMaterial* rtMaterials [[buffer(3)]],
+                              uint id [[thread_position_in_grid]]) {
+        float3 head = h[0].xyz;
+        if (id < 1024u) {
+            float2 xy = h[1].xy + (float2(id % 32u, id / 32u) + 0.5) * h[0].w;
+            RTHit g = rtCast(float3(xy, head.z + 80.0), float3(0.0, 0.0, -1.0), 240.0, rtScene, rtMaterials);
+            float3 target = float3(xy, g.hit ? g.p.z + 6.0 : h[1].z + 6.0);
+            float3 to = target - head;
+            float len = length(to);
+            out[id] = (len > 6.0 && rtOccluded(head + to / len * 2.0, to / len, len - 4.0, rtScene)) ? 1.0 : 0.0;
+        } else if (id < 1088u) {
+            float k = float(id - 1024u);
+            float zk = 1.0 - (k + 0.5) / 32.0;
+            float rk = sqrt(max(0.0, 1.0 - zk * zk));
+            float3 d = float3(rk * cos(k * 2.3999632), rk * sin(k * 2.3999632), zk);
+            RTHit r = rtCast(head + d * 1.5, d, 160.0, rtScene, rtMaterials);
+            out[id] = r.hit ? r.t + 1.5 : -1.0;
+        } else if (id == 1088u) {
+            float3 chest = float3(head.xy, h[1].z + 7.0);
+            float3 to = chest - u[0].xyz;
+            float len = length(to);
+            // Stop well short of the chest, so the hero's own head and hat don't count as in the way.
+            out[id] = (len > 24.0 && rtOccluded(u[0].xyz, to / len, len - 18.0, rtScene)) ? 1.0 : 0.0;
+        }
+    }
     float3 rtShade(RTHit h, constant float4* u) {
         float3 lit = rtLit(h, u);
         float z = dot(h.p - u[0].xyz, u[3].xyz);
@@ -2877,7 +2952,10 @@ final class NativeGameView: PlatformView {
                 float hole = (i + 1 == int(u[27].z)) ? max(2.0, u[8].w) : 10.0;
                 if (tracedShadows && i < 4 && d > hole + 2.0 && c.w * reach * reach * face > 0.015) {
                     float z = shadowXi.x * 2.0 - 1.0, phi = 6.2831853 * shadowXi.y;
-                    float3 ball = float3(sqrt(max(0.0, 1.0 - z * z)) * float2(cos(phi), sin(phi)), z) * 1.5;
+                    // Rays aim at a ball the size of the flame (wider for big fires), so shadows
+                    // soften with distance from the light like an area light's.
+                    float flame = mix(1.5, RT_FLAME_R, saturate((p.w - 40.0) / 80.0));
+                    float3 ball = float3(sqrt(max(0.0, 1.0 - z * z)) * float2(cos(phi), sin(phi)), z) * flame;
                     float3 to = p.xyz + ball - in.world;
                     float len = length(to);
                     if (len > hole && rtOccluded(in.world + n * 0.15, to / len, len - hole, rtScene)) pointVisibility = 0.22;
@@ -2903,6 +2981,8 @@ final class NativeGameView: PlatformView {
             }
             float fBase = river ? 0.5 : 0.28;
             float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
+            // Specular occlusion: wet ground in a crevice (low GI occlusion) can't see the sky it would mirror.
+            if (!river) k *= saturate(viewAO * 1.4);
             srgb = mix(mix(lit, u[10].xyz, fog), reflection, k);
             viewReflect = reflection;
             viewReflectK = k;
@@ -2971,6 +3051,23 @@ final class NativeGameView: PlatformView {
                                               texture2d<float> giMap [[texture(8)]],
                                               depth2d<float> giDepth [[texture(9)]],
                                               texture2d<float> giRaw [[texture(10)]] RT_BIND) {
+        // Camera cutaway (u[108] = hero chest xyz, amount): when the ray tracer finds something between
+        // the camera and the hero, what lies in a tube round that line, nearer than the hero and above
+        // their feet, is screen-doored away (a quarter kept, so its outline still reads; TAA blends it).
+        if (u[108].w > 0.01) {
+            float3 eye = u[0].xyz, chest = u[108].xyz;
+            float3 axis = chest - eye;
+            float span = length(axis);
+            float t = dot(in.world - eye, axis) / max(span * span, 1e-4);
+            float off = distance(in.world, eye + axis * saturate(t));
+            // The hero (head, hat, held light) is a sphere about 14 units round the chest: never cut.
+            if (t < 1.0 - 18.0 / max(span, 18.0) && off < 16.0 && in.world.z > chest.z - 4.0
+                && distance(in.world, chest) > 14.0) {
+                float edge = smoothstep(16.0, 9.0, off);
+                float hash = blueNoise.read(uint2(in.position.xy) & 63u).r;
+                if (hash < u[108].w * edge * 0.75) discard_fragment();
+            }
+        }
         WorldTargets out;
         out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw RT_ARGS);
         // A point that was behind last frame's camera has no history.
@@ -3274,6 +3371,12 @@ final class NativeGameView: PlatformView {
                 float energy = rgb.w * range * range;
                 if (energy < 0.005) continue;
                 float visibility = 1.0;
+                #if NATIVE_RT
+                // Traced shafts from the two brightest lights (the shadow-mapped one included).
+                if (u[79].w > 0.5 && j < 2 && j + 1 != int(u[27].z)) {
+                    visibility = (d > 10.0 && rtOccluded(p, -delta / d, d - 10.0, rtScene)) ? 0.0 : 1.0;
+                }
+                #endif
                 if (j + 1 == int(u[27].z)) {
                     #if NATIVE_RT
                     if (u[79].w > 0.5) {

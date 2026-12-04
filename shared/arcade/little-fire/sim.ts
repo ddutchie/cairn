@@ -51,7 +51,7 @@ import { FireSystem } from "./systems/fire";
 import { WandererSystem } from "./systems/wanderers";
 import { compassDir, RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
-import { SoundSystem } from "./systems/soundscape";
+import { SoundSystem, type TracedHearing } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
 import { generateWorld } from "./world/generate";
 import { Terrain } from "./world/terrain";
@@ -1635,6 +1635,8 @@ export class LittleFireSim implements RendererPort {
   pendingImpactProbe() { return this.soundSystem.pendingImpactProbe(); }
   hearReflection(...args: Parameters<SoundSystem["hearReflection"]>) { return this.soundSystem.hearReflection(...args); }
   get weaponReflection() { return this.soundSystem.weaponReflection; }
+  /** A ray-tracing renderer's hearing map (muffling and reverb only); see TracedHearing. */
+  setTracedHearing(h: TracedHearing | undefined) { this.soundSystem.traced = h; }
   get acousticSpace() { return this.soundSystem.acousticSpace; }
   get ambience() { return this.soundSystem.ambience; }
   get nearbyCozyPenguin() { return this.cozySystem.nearbyCozyPenguin; }
