@@ -85,6 +85,7 @@ export function NativePerfOverlay({
             <View style={styles.metric}>
               <Text style={styles.metricLabel}>GPU p95</Text>
               <Text style={styles.metricVal}>{stats ? `${stats.gpuMs.toFixed(1)} ms` : "—"}</Text>
+              {stats?.genMs ? <Text style={styles.tabSplit}>{`+ gen ${stats.genMs.toFixed(1)} ms`}</Text> : null}
             </View>
             <View style={styles.metric}>
               <Text style={styles.metricLabel}>JS p95</Text>
@@ -137,6 +138,9 @@ export function NativePerfOverlay({
       >
         <Text style={styles.tabTag}>MTL</Text>
         <Text style={[styles.tabFps, { color: stats ? fpsColor(fps) : "#a8b4c8" }]}>{stats ? fps : "—"}</Text>
+        {stats?.genFps ? (
+          <Text style={styles.tabSplit}>{`${Math.round(stats.realFps ?? 0)}+${Math.round(stats.genFps)}`}</Text>
+        ) : null}
       </Pressable>
     </View>
   );
@@ -206,4 +210,5 @@ const styles = StyleSheet.create({
   },
   tabTag: { color: "#9aa8c2", fontSize: 8, fontWeight: "800", letterSpacing: 0.5 },
   tabFps: { fontSize: 13, fontWeight: "800", fontVariant: ["tabular-nums"] },
+  tabSplit: { fontSize: 8, fontWeight: "700", color: "#a8b4c8", fontVariant: ["tabular-nums"] },
 });

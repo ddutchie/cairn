@@ -923,3 +923,19 @@ from it and the frame before, then the real frame follows: one frame of extra la
 HUD bar goes in the interpolator's UI texture so it is composited after interpolation. "Pan"
 turns and drifts the camera. Run on a device and compare the panning water, stars and HUD bar
 between "120 real" and "60 + gen"; the label shows real frames and refreshes per second.
+
+### Frame generation in the game (`--frame-gen`, shelved)
+
+The game (`NativeGameView.swift`) has the same path behind the `--frame-gen` launch flag, off by
+default. While the frame rate is capped at 60 (the user's cap or the thermal one) and the panel
+really refreshes at 120, the finished real frame goes to an offscreen target instead of the screen.
+The HUD goes into its own texture, and the interpolation and its present go in a separate command
+buffer so the perf overlay shows its GPU time ("+ gen"). The MTL chip shows real + generated a
+second. The game's motion is a uv offset, scaled to pixels by the render size; depth is not reversed.
+
+Shelved 2026-12-04 after testing on the iPhone Duo: at the resolved game size the interpolation
+alone took about 24 ms p95, more than a real frame (about 18 ms). Real frames fell to about 30, so
+60 real + 60 generated never held. When the phone is warm iOS also holds the panel at 60, which
+halves a strict real/generated alternation; the game now only generates while refreshes come at 120.
+The last test ran the interpolation at the render size (the depth buffer's size). Revisit on a
+faster GPU, or if MetalFX gets cheaper.

@@ -1,5 +1,8 @@
 import JavaScriptCore
 @preconcurrency import Metal
+#if canImport(MetalFX)
+import MetalFX
+#endif
 import QuartzCore
 #if os(iOS)
 import UIKit
@@ -276,6 +279,22 @@ final class NativeGameView: PlatformView {
     private var depthTargets: [MTLTexture] = []
     // Per pixel: rg = uv offset to last frame, b = last frame's view depth, a = 1 where written.
     private var motion: MTLTexture?
+    // `--frame-gen`: MetalFX frame interpolation (iOS 26). Real frames render at 60 and every
+    // other 120 Hz refresh shows one generated between the last two, then the newer real one.
+    // color = the finished real frames (current and previous), ui = the HUD alone.
+    // Shelved: the interpolation cost more GPU than a real frame on the Duo (see the EDR README,
+    // "Frame generation in the game"). Off unless launched with the flag.
+    private static let frameGen = ProcessInfo.processInfo.arguments.contains("--frame-gen")
+    private var fg: (color: [MTLTexture], ui: MTLTexture, output: MTLTexture)?
+    private var fgInterpolator: AnyObject?
+    private var fgUnsupported = false
+    private var fgCurrent = 0
+    private var fgHistory = false
+    private var fgShowReal = false
+    // Presents this second: real frames and generated ones (for the perf overlay).
+    private var fgReal = 0
+    private var fgGenerated = 0
+    private var genTimes: [Double] = []
     // The game's colour grade: R, G and B curves in one row (256 or 512 entries).
     private var gradeTexture: MTLTexture?
     private var gradeEntries: Float = 255
@@ -350,6 +369,13 @@ final class NativeGameView: PlatformView {
     private var userMaxRate: Float = ProcessInfo.processInfo.arguments.contains("--60") ? 60 : 120
     private var thermalCap60 = false
     private var maxRate: Float { thermalCap60 ? 60 : userMaxRate }
+    // Frame generation fills in a 60 Hz cap (the user's or the thermal one): the panel runs at
+    // 120, 60 real + 60 generated. Uncapped, the game renders every refresh itself as before.
+    // When warm, iOS can hold the panel at 60 whatever the link asks for; generating then would
+    // halve the real rate (30 + 30), so it only runs while refreshes really come at 120.
+    private var frameGenWanted: Bool { Self.frameGen && !fgUnsupported && maxRate <= 60 }
+    private var frameGenActive: Bool { frameGenWanted && refresh < 0.012 }
+    private var displayRate: Float { frameGenWanted ? 120 : maxRate }
     private var activeTouches: [ObjectIdentifier: Int] = [:]
     private var nextTouchId = 1
     private var lastTick: CFTimeInterval = 0
@@ -664,7 +690,7 @@ final class NativeGameView: PlatformView {
     deinit { Self.live -= 1 }
 
     private func applyDisplayRate() {
-        let rate = maxRate
+        let rate = displayRate
         drawLink?.preferredFrameRateRange = CAFrameRateRange(minimum: rate > 60 ? 80 : 60, maximum: rate, preferred: rate)
     }
 
@@ -688,7 +714,7 @@ final class NativeGameView: PlatformView {
             #else
             let link = displayLink(target: self, selector: #selector(tick))
             #endif
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: maxRate > 60 ? 80 : 60, maximum: maxRate, preferred: maxRate)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: displayRate > 60 ? 80 : 60, maximum: displayRate, preferred: displayRate)
             link.add(to: .main, forMode: .common)
             drawLink = link
         } else if !running {
@@ -781,6 +807,166 @@ final class NativeGameView: PlatformView {
         }
     }
 
+    private func encodeHUD(_ encoder: MTLRenderCommandEncoder) {
+        guard let overlay, hudCount > 0 else { return }
+        encoder.setRenderPipelineState(overlayPipeline)
+        var size = SIMD2<Float>(Float(width), Float(height))
+        encoder.setVertexBytes(&size, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
+        encoder.setVertexBuffer(overlay, offset: 0, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: hudCount)
+    }
+    private var hudCount = 0
+
+    /// Generation runs at the resolved game size (not the screen's), then scales up nearest like
+    /// the normal present: a full-screen interpolation cost as much GPU time as the real frame.
+    /// Makes (or remakes, on a resize) the frame-generation targets and interpolator; false
+    /// when MetalFX frame interpolation isn't available, which turns `--frame-gen` off.
+    private func prepareFrameGen(input: MTLTexture, output: MTLTexture) -> Bool {
+        if fgUnsupported { return false }
+        if let fg, fg.output.width == output.width, fg.output.height == output.height,
+           fgInputSize == SIMD2(input.width, input.height) { return true }
+        #if canImport(MetalFX)
+        guard #available(iOS 26.0, macOS 26.0, *) else { return disableFrameGen("needs iOS 26") }
+        let d = MTLFXFrameInterpolatorDescriptor()
+        d.colorTextureFormat = .rgba16Float
+        d.outputTextureFormat = .rgba16Float
+        d.depthTextureFormat = .depth32Float
+        d.motionTextureFormat = .rgba16Float
+        d.uiTextureFormat = .rgba16Float
+        d.inputWidth = input.width; d.inputHeight = input.height
+        d.outputWidth = output.width; d.outputHeight = output.height
+        guard MTLFXFrameInterpolatorDescriptor.supportsDevice(device),
+              let fi = d.makeFrameInterpolator(device: device) else { return disableFrameGen("not supported on this device") }
+        let use: MTLTextureUsage = [.renderTarget, .shaderRead, .shaderWrite]
+        func make(_ extra: MTLTextureUsage) -> MTLTexture? {
+            let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: output.width, height: output.height, mipmapped: false)
+            t.usage = use.union(extra)
+            t.storageMode = .private
+            return device.makeTexture(descriptor: t)
+        }
+        guard let a = make(fi.colorTextureUsage), let b = make(fi.colorTextureUsage),
+              let ui = make(fi.uiTextureUsage), let out = make(fi.outputTextureUsage) else { return disableFrameGen("no targets") }
+        NSLog("FRAME GEN on: input %dx%d output %dx%d (depth usage %lu, motion usage %lu)", input.width, input.height,
+              output.width, output.height, fi.depthTextureUsage.rawValue, fi.motionTextureUsage.rawValue)
+        fg = ([a, b], ui, out)
+        fgInterpolator = fi
+        fgInputSize = SIMD2(input.width, input.height)
+        fgHistory = false
+        fgShowReal = false
+        return true
+        #else
+        return disableFrameGen("no MetalFX")
+        #endif
+    }
+    private var fgInputSize = SIMD2<Int>(0, 0)
+
+    private func disableFrameGen(_ why: String) -> Bool {
+        NSLog("FRAME GEN off: %@", why)
+        fgUnsupported = true
+        fg = nil
+        applyDisplayRate()
+        return false
+    }
+
+    /// After the real frame is finished into `fg.color[fgCurrent]`: the HUD into its own texture,
+    /// then the generated frame between the previous real one and this onto the screen (this one
+    /// shows on the next refresh), or this one straight away when there's no history yet.
+    private func encodeFrameGen(_ command: MTLCommandBuffer, to drawable: CAMetalDrawable, depth: MTLTexture,
+                                jitter: SIMD2<Float>, u: UnsafeMutablePointer<Float>) -> MTLCommandBuffer? {
+        guard let fg, let gen = queue.makeCommandBuffer() else { return nil }
+        let hud = MTLRenderPassDescriptor()
+        hud.colorAttachments[0].texture = fg.ui
+        hud.colorAttachments[0].loadAction = .clear
+        hud.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        hud.colorAttachments[0].storeAction = .store
+        if let encoder = command.makeRenderCommandEncoder(descriptor: hud) {
+            encodeHUD(encoder)
+            encoder.endEncoding()
+        }
+        let current = fg.color[fgCurrent]
+        var generated = false
+        #if canImport(MetalFX)
+        if fgHistory, #available(iOS 26.0, macOS 26.0, *), let fi = fgInterpolator as? MTLFXFrameInterpolator, let motion {
+            fi.colorTexture = current
+            fi.prevColorTexture = fg.color[fgCurrent ^ 1]
+            fi.depthTexture = depth
+            fi.motionTexture = motion
+            // Motion is a uv offset to last frame (y down), so pixels are uv × the render size.
+            fi.motionVectorScaleX = Float(motion.width)
+            fi.motionVectorScaleY = Float(motion.height)
+            fi.jitterOffsetX = jitter.x * Float(depth.width) / 2
+            fi.jitterOffsetY = -jitter.y * Float(depth.height) / 2
+            fi.deltaTime = 1.0 / 60
+            // u[70].w = near plane; u[69].w = 1 / tan(vertical fov / 2).
+            fi.nearPlane = max(u[283], 0.01)
+            fi.farPlane = 4000
+            fi.fieldOfView = 2 * atan(1 / max(u[279], 0.001)) * 180 / .pi
+            fi.aspectRatio = Float(width) / Float(max(height, 1))
+            fi.isDepthReversed = false
+            fi.uiTexture = fg.ui
+            fi.isUITextureComposited = false
+            fi.shouldResetHistory = false
+            fi.outputTexture = fg.output
+            fi.encode(commandBuffer: gen)
+            generated = true
+        }
+        #endif
+        if generated {
+            showFrameGen(gen, fg.output, on: drawable, hud: false)
+            fgShowReal = true
+            fgGenerated += 1
+        } else {
+            showFrameGen(gen, current, on: drawable, hud: true)
+            fgCurrent ^= 1
+            fgReal += 1
+        }
+        fgHistory = true
+        return gen
+    }
+
+    private func showFrameGen(_ command: MTLCommandBuffer, _ source: MTLTexture, on drawable: CAMetalDrawable, hud: Bool) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.setRenderPipelineState(presentPipeline)
+        var limit: Float = 1000
+        encoder.setFragmentBytes(&limit, length: MemoryLayout<Float>.size, index: 0)
+        encoder.setFragmentTexture(source, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        if hud { encodeHUD(encoder) }
+        encoder.endEncoding()
+    }
+
+    /// The refresh after a generated frame: the real frame it led up to, with its HUD.
+    private func presentHeldReal() {
+        fgShowReal = false
+        guard let fg, let command = queue.makeCommandBuffer(), let drawable = metalLayer.nextDrawable() else { return }
+        showFrameGen(command, fg.color[fgCurrent], on: drawable, hud: true)
+        fgCurrent ^= 1
+        fgReal += 1
+        command.present(drawable)
+        #if !targetEnvironment(simulator)
+        drawable.addPresentedHandler { [weak self] shown in
+            let time = shown.presentedTime
+            guard time > 0 else { return }
+            Task { @MainActor [weak self] in self?.notePresent(time) }
+        }
+        #endif
+        inFlight += 1
+        command.addCompletedHandler { [weak self] buffer in
+            let gpuMS = max(0, buffer.gpuEndTime - buffer.gpuStartTime) * 1000
+            let success = buffer.status == .completed
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.inFlight -= 1
+                if success { self.countFrame(gpuMS: gpuMS) }
+            }
+        }
+        command.commit()
+    }
+
     private func target(_ format: MTLPixelFormat, _ usage: MTLTextureUsage, _ w: Int, _ h: Int) -> MTLTexture? {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: max(1, w), height: max(1, h), mipmapped: false)
         descriptor.usage = usage
@@ -850,6 +1036,13 @@ final class NativeGameView: PlatformView {
         }
         lastTick = link.timestamp
         if inFlight >= maxInFlight { pace.busySkips += 1; return }
+        if fgShowReal {
+            // Keep the script busy on the shown-real refresh too, so the next real frame is ready
+            // in time (it otherwise only started on real refreshes, and one slow step halved the rate).
+            if !scriptBusy && readyFrame == nil { runScriptFrame(link) }
+            presentHeldReal()
+            return
+        }
         if drainNext { drainNext = false; pace.aheadSkips += 1; return }
         let taa = taaOn && depthTargets.count == 2 && history.count == 2
         if taa { depth = depthTargets[taaFrame & 1] }
@@ -880,6 +1073,7 @@ final class NativeGameView: PlatformView {
         if frame.bool("cut") {
             probeReset = true
             historyValid = false
+            fgHistory = false
             giValid = false
             fogValid = false
         }
@@ -977,6 +1171,7 @@ final class NativeGameView: PlatformView {
         let batches = frame.doubles("batches")?.map { Int($0) } ?? []
         let dynamicCount = copy(frame.bytes("world"), into: &world) / 64 * 3
         let overlayCount = copy(frame.bytes("overlay"), into: &overlay) / 32
+        hudCount = overlayCount
         let casterCount = copy(frame.bytes("shadowCasters"), into: &shadowCasters) / 12
         guard !terrainChunks.isEmpty || dynamicCount > 0 || hasBackdrop, let command = queue.makeCommandBuffer() else { return }
         let is2DOnly = hasBackdrop && terrainChunks.isEmpty && dynamicCount == 0 && overlayCount == 0
@@ -1161,14 +1356,7 @@ final class NativeGameView: PlatformView {
         if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer, temporal: fogTemporalOn) }
         if !is2DOnly && !isolateShadow && !aoDebug && !fogDebug && !raysView { encodeBloom(command, scene: color, strength: frameUniforms[296], wide: bloomWide) }
 
-        func drawHUD(_ encoder: MTLRenderCommandEncoder) {
-            guard let overlay, overlayCount > 0 else { return }
-            encoder.setRenderPipelineState(overlayPipeline)
-            var size = SIMD2<Float>(Float(width), Float(height))
-            encoder.setVertexBytes(&size, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
-            encoder.setVertexBuffer(overlay, offset: 0, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: overlayCount)
-        }
+        func drawHUD(_ encoder: MTLRenderCommandEncoder) { encodeHUD(encoder) }
         var limit: Float = hdr ? 2 : 1
         var source = color
         // Close-up focus (GEAR, a trade, the cozy fire): view depth and amount, from fb.focus.
@@ -1251,9 +1439,11 @@ final class NativeGameView: PlatformView {
         // Waiting on a drawable at 120 Hz means the GPU queue is ahead of the display, so the next
         // tick is skipped to drain it. At 60 Hz that wait is ordinary vsync pacing; skipping a whole
         // 16.7 ms tick there halved the rate (60 FPS mode sat at 20-40 while uncapped ran 80-120).
-        drainNext = drawableWait > 1 && maxRate > 60
+        if !frameGenActive { fgHistory = false; fgShowReal = false }
+        let fgOn = frameGenActive && taaActive && prepareFrameGen(input: depth, output: depth)
+        drainNext = drawableWait > 1 && maxRate > 60 && !fgOn
         let present = MTLRenderPassDescriptor()
-        present.colorAttachments[0].texture = drawable.texture
+        present.colorAttachments[0].texture = fgOn ? fg!.color[fgCurrent] : drawable.texture
         present.colorAttachments[0].loadAction = .dontCare
         present.colorAttachments[0].storeAction = .store
         gpuTimers?.render(present, "finish")
@@ -1274,17 +1464,21 @@ final class NativeGameView: PlatformView {
         }
         encoder.setFragmentTexture(source, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        if taa { drawHUD(encoder) }
+        if taa && !fgOn { drawHUD(encoder) }
         encoder.endEncoding()
+        // The interpolation and its present go in their own command buffer, so the overlay can
+        // show its GPU time apart from the real frame's.
+        let genCommand = fgOn ? encodeFrameGen(command, to: drawable, depth: depth, jitter: jitter, u: frameUniforms) : nil
+        let presenter = genCommand ?? command
         presentedCount += 1
         if presentedCount == Self.captureFrame { encodeCapture(command, drawable.texture) }
         if captureView { encodeCapture(command, drawable.texture, name: "view-" + Self.passViews[passView]) }
         // At 60 each frame holds the screen for at least one 60 Hz period, so a 120 Hz panel can't
         // show some frames for 8 ms and others for 25 (even 60 on average, but it judders).
         #if targetEnvironment(simulator)
-        command.present(drawable)
+        presenter.present(drawable)
         #else
-        if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 1.0 / 60) } else { command.present(drawable) }
+        if fgOn { presenter.present(drawable) } else if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 1.0 / 60) } else { command.present(drawable) }
         #endif
         #if !targetEnvironment(simulator)
         // The simulator has no presented-time callbacks; its pacing lines read zero.
@@ -1308,6 +1502,13 @@ final class NativeGameView: PlatformView {
                                                 cutawayPass == 1 ? "on" : "off", Int(frameUniforms[43]), instanceCount, dynamicCount / 3, overlayCount,
                                                 frame.str("gpuNote") ?? ""))
         command.commit()
+        if let genCommand {
+            genCommand.addCompletedHandler { [weak self] buffer in
+                let ms = max(0, buffer.gpuEndTime - buffer.gpuStartTime) * 1000
+                Task { @MainActor [weak self] in self?.genTimes.append(ms) }
+            }
+            genCommand.commit()
+        }
         if taa {
             for i in 0..<16 { prevCamera[i] = frameUniforms[i] }
             prevJitter = jitter
@@ -1891,6 +2092,13 @@ final class NativeGameView: PlatformView {
         frames += 1
         guard now - reportStart >= 1 else { return }
         let fps = Double(frames) / (now - reportStart)
+        let span = now - reportStart
+        let realFps = Double(fgReal) / span, genFps = Double(fgGenerated) / span
+        let genMs = p95(genTimes)
+        genTimes.removeAll(keepingCapacity: true)
+        let fgLine = !frameGenActive ? "" : String(format: " (%.0f real + %.0f generated%@ · interpolation P95 %.2f ms)", Double(fgReal) / span,
+                                               Double(fgGenerated) / span, thermalCap60 ? " · warm" : "", genMs)
+        fgReal = 0; fgGenerated = 0
         func p95(_ values: [Double]) -> Double {
             let ordered = values.sorted()
             return ordered.isEmpty ? 0 : ordered[Int(Double(ordered.count - 1) * 0.95)]
@@ -1901,8 +2109,8 @@ final class NativeGameView: PlatformView {
                                mean[19], mean[20], max(0, mean[7] - mean[9]), mean[9])
         let riverReport = String(format: " · land cache %.2f · river %.2f ms · %d resident cells · %d instances",
                                  mean[11], mean[10], riverCount, lastInstanceCount)
-        let message = String(format: "Metal · %d×%d · %.1f scene fps\nP95 JS build %.2f · upload %.2f · GPU %.2f ms",
-                             width, height, fps, p95(recordTimes), p95(buildTimes), p95(gpuTimes))
+        let message = String(format: "Metal · %d×%d · %.1f scene fps%@\nP95 JS build %.2f · upload %.2f · GPU %.2f ms",
+                             width, height, fps, fgLine, p95(recordTimes), p95(buildTimes), p95(gpuTimes))
             + "\n" + breakdown + riverReport + String(format: " · blobs %.2f ms · bloom %@ · sway %@ · sun map %@ · point map %@", mean[12], bloomEnabled ? "on" : "off", metalSway ? "Metal" : "CPU", directionalShadows ? "on" : "off", pointShadows ? "on" : "off")
         let props = String(format: "Props mean ms: rocks %.2f · scatter %.2f · grass %.2f (%d tufts) · decor %.2f · trees %.2f · drops %.2f",
                            mean[13], mean[14], mean[15], grassCount, mean[16], mean[17], mean[18])
@@ -1936,6 +2144,9 @@ final class NativeGameView: PlatformView {
         report?(fullReport)
         perf?([
             "fps": fps,
+            "realFps": frameGenActive ? realFps : 0,
+            "genFps": frameGenActive ? genFps : 0,
+            "genMs": frameGenActive ? genMs : 0,
             "jsMs": p95(recordTimes),
             "uploadMs": p95(buildTimes),
             "gpuMs": p95(gpuTimes),
@@ -1957,6 +2168,7 @@ final class NativeGameView: PlatformView {
     /// Clears the report window's samples; `at` 0 also stops the window until profiling resumes.
     private func resetPerfStats(at now: CFTimeInterval) {
         frames = 0
+        fgReal = 0; fgGenerated = 0
         reportStart = now
         buildTimes.removeAll(keepingCapacity: true)
         recordTimes.removeAll(keepingCapacity: true)

@@ -32,6 +32,11 @@ export interface NativeArcadePerfStats {
   jsMs: number;
   uploadMs: number;
   gpuMs: number;
+  /** With `--frame-gen`: real and generated presents a second (0 when off). */
+  realFps?: number;
+  genFps?: number;
+  /** P95 GPU ms of the interpolation pass alone. */
+  genMs?: number;
   quality: string;
   thermal: number;
   rt: boolean;
