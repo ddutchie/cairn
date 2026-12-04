@@ -8,6 +8,7 @@
  */
 
 import type { AcousticSpace } from "../pixel/acoustics";
+import type { WeatherKind } from "./sim";
 
 export type AmbientCall =
   | "amb-bird-chirp" | "amb-bird-trill" | "amb-woodpecker" | "amb-evening-song"
@@ -17,7 +18,7 @@ export type AmbientCall =
 export interface SoundscapeContext {
   space: AcousticSpace;
   phase: "day" | "dusk" | "night";
-  weather: "clear" | "breeze" | "mist" | "squall" | "storm" | "snow" | "blizzard";
+  weather: WeatherKind;
   /** The hero is among trees (woods, hollow). */
   wooded: boolean;
 }
@@ -29,7 +30,7 @@ export function soundscapePool(ctx: SoundscapeContext): [AmbientCall, number][] 
   if (ctx.space === "chamber") return [["amb-cave-groan", 2], ["amb-crypt-settle", 1]];
   const pool: [AmbientCall, number][] = [];
   const rainy = ctx.weather === "squall" || ctx.weather === "storm";
-  const birds = rainy || ctx.weather === "blizzard" ? 0 : ctx.weather === "snow" ? 0.4 : ctx.weather === "mist" ? 0.5 : 1;
+  const birds = rainy || ctx.weather === "blizzard" ? 0 : ctx.weather === "snow" ? 0.4 : ctx.weather === "mist" ? 0.5 : ctx.weather === "ash" ? 0.25 : 1;
   if (ctx.phase === "day") {
     pool.push(["amb-bird-chirp", 3 * birds], ["amb-bird-trill", 2 * birds]);
     if (ctx.wooded) pool.push(["amb-woodpecker", 1 * birds]);

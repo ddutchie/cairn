@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { DEMO_DATA } from "../pixel/arcade-data";
 import { FINAL_NIGHT } from "./acts";
 import { Autopilot } from "./autopilot";
-import { oathMultiplier, oathOffer, OATHS } from "./oaths";
+import { oathMultiplier, oathOffer, OATHS, oathTier, OATH_BY_ID } from "./oaths";
+import { valhallaLine } from "./acts";
 import type { LittleFireSave, ValhallaRecord } from "./save";
 import { LittleFireSim } from "./sim";
 
@@ -32,7 +33,9 @@ describe("Valhalla", () => {
     const a = oathOffer(7, 14, []), b = oathOffer(7, 14, []);
     expect(a).toEqual(b);
     expect(new Set(a).size).toBe(3);
-    expect(oathOffer(7, 14, ["glass-hero", "lone-road", "swift-foes", "no-torches"])).toHaveLength(2);
+    const sworn = ["glass-hero", "lone-road", "swift-foes", "no-torches", "hungry-fire", "dark-nights", "cold-hearth"] as const;
+    // Lantern Bearer covers No Torches' ground: with No Torches sworn, only two remain.
+    expect(oathOffer(7, 14, [...sworn]).sort()).toEqual(["no-bridges", "open-ground"]);
     expect(oathOffer(7, 14, OATHS.map(o => o.id))).toEqual([]);
     expect(oathMultiplier(["swift-foes", "glass-hero"])).toBe(2.3);
   });
@@ -40,9 +43,15 @@ describe("Valhalla", () => {
   it("opens with a card after the Cinder Trial, then the oaths", () => {
     expect(dawnOn(FINAL_NIGHT).oathChoices).toBeNull();
     const sim = dawnOn(FINAL_NIGHT + 1);
-    expect(sim.storyCard?.title).toBe("VALHALLA");
+    // The run's ending first, then the VALHALLA card, then the oaths.
+    expect(sim.storyCard?.title).toBe("THE TWELFTH DAWN");
+    expect(sim.storyCard?.costs[0]).toMatch(/FELLED FOR THE FIRE$/);
     expect(sim.valhallaReached).toBe(true);
+    sim.storyCardAt = -999;
+    sim.dismissStoryCard();
+    expect(sim.storyCard?.title).toBe("VALHALLA");
     expect(sim.oathChoices).toBeNull();
+    sim.storyCardAt = -999;
     sim.dismissStoryCard();
     expect(sim.oathChoices).toHaveLength(3);
   });
@@ -133,6 +142,9 @@ describe("Valhalla", () => {
     expect(answered.oathChoices).toBeNull();
     // The first Valhalla dawn left before its card was closed: the card, then the oaths.
     const card = leftAtDawn(FINAL_NIGHT + 1);
+    expect(card.storyCard?.title).toBe("THE TWELFTH DAWN");
+    card.storyCardAt = -999;
+    card.dismissStoryCard();
     expect(card.storyCard?.title).toBe("VALHALLA");
     card.storyCardAt = -999;
     card.dismissStoryCard();
@@ -184,5 +196,60 @@ describe("Valhalla", () => {
     expect(title.afterlife).toBe(true);
     expect(dawnOn(FINAL_NIGHT).afterlife).toBe(false);
     expect(dawnOn(FINAL_NIGHT + 1).afterlife).toBe(true);
+  });
+});
+
+describe("the oath screen and the newer oaths", () => {
+  it("raises a card on the first tap and swears it on the second", () => {
+    const sim = dawnOn(FINAL_NIGHT + 2);
+    const offered = sim.oathChoices!;
+    const card = sim.oathLayout().cards[1];
+    const tap = () => { sim.down(card.x + 4, card.y + 4); sim.up(); };
+    tap();
+    expect(sim.oathFocus).toBe(1);
+    expect(sim.oaths).toEqual([]);
+    tap();
+    expect(sim.oaths).toEqual([offered[1]]);
+    expect(sim.oathChoices).toBeNull();
+  });
+
+  it("weighs each oath for its card", () => {
+    expect(oathTier(OATH_BY_ID["glass-hero"])).toBe("dire");
+    expect(oathTier(OATH_BY_ID["cold-hearth"])).toBe("heavy");
+    expect(oathTier(OATH_BY_ID["open-ground"])).toBe("light");
+    expect(OATHS.every(o => o.quote.length > 0)).toBe(true);
+  });
+
+  it("Cold Hearth takes no wood at night; Open Ground allows no windbreak; Lantern Bearer no torches", () => {
+    const sim = dawnOn(FINAL_NIGHT + 2);
+    sim.oathChoices = null;
+    sim.oaths = ["cold-hearth", "open-ground", "lantern-bearer"];
+    Object.assign(sim.hero, { x: sim.fire.x + 16, y: sim.fire.y, wood: 20 });
+    sim.phase = "day";
+    expect(sim.canFeedFire).toBe(true);
+    sim.phase = "night";
+    expect(sim.canFeedFire).toBe(false);
+    sim.weather = "storm";
+    expect(sim.canBuildWindbreak).toBe(false);
+    expect(sim.canPlaceTorch).toBe(false);
+  });
+
+  it("No Bridges bars the decks at night only", () => {
+    const sim = dawnOn(FINAL_NIGHT + 2);
+    sim.oathChoices = null;
+    const b = sim.bridges[0];
+    const deck = { x: b.x, y: b.y };
+    sim.phase = "day";
+    sim.oaths = ["no-bridges"];
+    expect(sim.canWalkTo(deck.x, deck.y)).toBe(true);
+    sim.phase = "night";
+    expect(sim.canWalkTo(deck.x, deck.y)).toBe(false);
+  });
+
+  it("tells Valhalla's story after each dawn's oath", () => {
+    expect(valhallaLine(14, "ROADMAP")).toBe("BRAM REBUILDS ROADMAP, ONE BEAM AT A TIME");
+    const sim = dawnOn(FINAL_NIGHT + 2);
+    sim.swearOath(-1);
+    expect(sim.bannerText).toContain(valhallaLine(FINAL_NIGHT + 2, sim.village?.cottages[0]?.name));
   });
 });

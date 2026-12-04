@@ -31,6 +31,8 @@ export interface FrameCtx {
   propR2: number;
   /** How far Valhalla's afterlife look has come in (0 to 1, eased). */
   readonly afterlife: number;
+  /** How far the bridges are alight for No Bridges (a Valhalla oath) at night (0 to 1, eased). */
+  readonly bridgeFire: number;
   /** The hero's biome and the eased horizon colour, for fog and weather. */
   zone: TerrainZone;
   horizon: [number, number, number];

@@ -101,11 +101,15 @@ const MIST_DAY_SURFACE = 0.25;
 /** How much the glow round the fire and torches dims at full mist. */
 const MIST_DAY_GLOW = 0.45;
 
+/** How far an ash day thickens the valley mist (a misty day is 1). */
+const ASH_DAY_FOG = 0.5;
+
 /** Cloud cover by the day's weather: a few fair-weather clouds when clear, overcast in storms. */
 const SKY_COVER: Record<WeatherKind, number> = {
   clear: 0.3,
   breeze: 0.45,
   mist: 0.62,
+  ash: 0.7,
   squall: 0.86,
   storm: 1,
   snow: 0.8,
@@ -116,6 +120,8 @@ const SKY_COVER: Record<WeatherKind, number> = {
 export function pickWeather(weather: WeatherKind, zone: string, height: number, daylight = 1): { type: WeatherType; intensity: number } {
   if (weather === "snow") return { type: "snow", intensity: 0.88 };
   if (weather === "blizzard") return { type: "snow", intensity: 1 };
+  // Act II's first day: ash from the burned village drifts over the whole valley.
+  if (weather === "ash") return { type: "ash", intensity: 0.75 };
   if (weather === "squall" || weather === "storm") {
     const heavy = weather === "storm" ? 1 : 0.9;
     return height > SNOW_LINE ? { type: "snow", intensity: heavy - 0.1 } : { type: "rain", intensity: heavy };
@@ -732,6 +738,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10, r: 1, g: 0.64, b: 0.27, intensity: 1.4 * flicker * fa.fire, range: s.fireLightRadius * fa.range });
       pts.push(fires[0]);
     }
+    // Lantern Bearer (a Valhalla oath): no torches, but a warm light goes with the hero.
+    if (s.hasOath("lantern-bearer") && !s.cave) {
+      pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 16, r: 1, g: 0.72, b: 0.36, intensity: 0.9 * flicker * fa.fire, range: 120 * fa.range });
+    }
     if (fa.aura > 0.01) {
       pts.push({ x: s.hero.x, y: s.hero.y, z: s.hero.z + 12, r: 0.55, g: 0.75, b: 0.85, intensity: 0.5 * fa.aura, range: 75 });
     }
@@ -841,6 +851,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       stepCaveBlows: (...a) => r.stepCaveBlows(...a),
       configurePost: (...a) => r.configurePost(...a),
       get afterlife() { return r.hellK; },
+      get bridgeFire() { return r.bridgeFireK; },
       get caveChunks() { return r.caveChunks; },
       get caveImpacts() { return r.caveImpacts; },
       get caveBossRigs() { return r.caveBossRigs; },
@@ -988,6 +999,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     // Valhalla's afterlife: the sky burns, ember red by day and blood dark by night.
     this.hellK += ((s.afterlife ? 1 : 0) - this.hellK) * 0.03;
+    this.bridgeFireK += ((s.phase === "night" && s.hasOath("no-bridges") ? 1 : 0) - this.bridgeFireK) * 0.04;
     if (this.hellK < 0.002) this.hellK = 0;
     const k = this.hellK * 0.75;
     const top = [40 + 50 * day, 6 + 14 * day, 10 + 12 * day], hor = [110 + 110 * day, 28 + 46 * day, 18 + 22 * day];
@@ -1197,7 +1209,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const env: WildlifeEnv = {
       x: hx, y: hy,
       daylight: s.daylight,
-      fair: w === "clear" ? 1 : w === "breeze" ? 0.75 : w === "mist" ? 0.55 : 0,
+      fair: w === "clear" ? 1 : w === "breeze" ? 0.75 : w === "mist" ? 0.55 : w === "ash" ? 0.35 : 0,
       isWater: (x, y) => s.isWater(x, y),
       isBare: (x, y) => {
         if (s.isDirtPath(x, y)) return true;
@@ -1267,9 +1279,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
   /** How far Valhalla's afterlife look has come in (0 to 1). */
   private hellK = 0;
+  /** No Bridges at night: the bridges burn, so it reads that they can't be crossed. */
+  private bridgeFireK = 0;
 
   /** How far a misty day's fog has rolled in (0 to 1). */
   private fogK = 0;
+  /** Eased 0..1 toward an ash day: warms the mist toward smoke. */
+  private ashK = 0;
 
   /** Per-tri grade + valley mist for this frame (before clearSky, which grades the sky too). */
   private configurePost(hr: number, hg: number, hb: number): void {
@@ -1294,9 +1310,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     this.post.setGrade(fb, grade);
     // A misty day thickens the valley mist and lifts it, eased in and out.
-    const fogTarget = s.weather === "mist" && !s.cave && s.state !== "title" ? 1 : 0;
+    // An ash day brings a thinner haze, warmed toward smoke.
+    const outside = !s.cave && s.state !== "title";
+    const fogTarget = outside ? (s.weather === "mist" ? 1 : s.weather === "ash" ? ASH_DAY_FOG : 0) : 0;
     this.fogK += (fogTarget - this.fogK) * 0.02;
+    this.ashK += ((outside && s.weather === "ash" ? 1 : 0) - this.ashK) * 0.02;
     const k = this.fogK, grey = 150 + 60 * s.daylight;
+    const smokeR = 16 * this.ashK, smokeB = -22 * this.ashK;
     // Where the volumetric fog runs (GPU, High), it carries the misty day: the
     // per-surface mist only takes a little of the boost, or the two stack.
     const volFog = fb.gpuOnly && arcadeFx().quality === "high";
@@ -1305,7 +1325,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // The fire and torches scatter less in thick mist, so they read as warm pools, not a white-out.
     fb.bloomWide *= 1 - 0.3 * k;
     fb.mist = {
-      r: hr + (grey - hr) * k * 0.6, g: hg + (grey + 4 - hg) * k * 0.6, b: hb + (grey + 10 - hb) * k * 0.6,
+      r: hr + (grey + smokeR - hr) * k * 0.6, g: hg + (grey + 4 - hg) * k * 0.6, b: hb + (grey + 10 + smokeB - hb) * k * 0.6,
       amount: Math.min(0.95, mistBase + 0.45 * ks), top: ground + 1 + 22 * ks, depth: 14 + 16 * ks, near: 195 - 95 * ks,
       windX: s.calm ? 0 : s.t * 0.008, windY: s.calm ? 0 : s.t * 0.0035, patch: 0.45, lightGain: 0.85,
       // The volumetric layer: the full misty-day amount, but its top lifts only to

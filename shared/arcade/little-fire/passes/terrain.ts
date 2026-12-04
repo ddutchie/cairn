@@ -42,7 +42,7 @@ export interface LandCellCache {
 }
 
 export type TerrainFrame = Pick<FrameCtx,
-  | "afterlife" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
+  | "afterlife" | "bridgeFire" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
   | "heightAt" | "horizonMeshes" | "horizonPeaks" | "horizonWorld" | "sharedCellLit" | "sim" | "sky"
   | "landCellCache" | "propRadius" | "staticLandKey" | "staticLandVer" | "staticWaterCells" | "wet" | "puddleLevel" | "rain">;
 
@@ -615,12 +615,28 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
 /** Draw the arched wooden plank bridges. */
 export function drawBridge(f: TerrainFrame, cam: Cam3D, b: BridgeSpec): void {
   const fb = f.fb;
-  fb.drawMesh(cam, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, charTint(f.afterlife));
+  fb.drawMesh(cam, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, charTint(Math.max(f.afterlife, 0.6 * f.bridgeFire)));
   drawMeshFlames(fb, cam, f.sim, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, f.afterlife, BRIDGE_FLAMES);
+  // No Bridges (a Valhalla oath): at night the deck burns end to end, so it reads as barred.
+  if (f.bridgeFire > 0.05) {
+    const k = f.bridgeFire, s = f.sim;
+    drawMeshFlames(fb, cam, s, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, k, BARRED_FLAMES);
+    // And down the middle of the deck, so it reads as burning, not lit.
+    const ax = Math.cos(b.yaw), ay = Math.sin(b.yaw);
+    for (let i = 0; i < 5; i++) {
+      const along = (i / 4 - 0.5) * 1.3 * b.halfLen;
+      const x = b.x + ax * along, y = b.y + ay * along;
+      drawVoxelFlame(fb, cam, {
+        x, y, baseZ: s.surfaceZ(x, y) - 0.4, size: 1.1 * k, heat: 0.7 + 0.25 * ((i * 37) % 5) / 5, glowK: 0.8 * k,
+        daylight: s.daylight, windX: -0.6, windY: 0, t: s.t + i * 13, calm: s.calm, emberBed: true, smoke: !fb.stipple, lite: true,
+      });
+    }
+  }
 }
 
 /** In the afterlife the bridges' rails burn, and the fence posts and cave arches carry a flame. */
 const BRIDGE_FLAMES: MeshFlameOpts = { count: 6, size: 0.45, topFrac: 0.55 };
+const BARRED_FLAMES: MeshFlameOpts = { count: 8, size: 0.6, topFrac: 0.4 };
 const ARCH_FLAMES: MeshFlameOpts = { count: 3, size: 0.5, topFrac: 0.6 };
 
 export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, fz: number): void {

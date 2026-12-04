@@ -12,7 +12,7 @@ const SIZE = { width: 233, height: 320 };
 function stormCtx(more: Partial<StormCtx> = {}) {
   const ctx = {
     addScore: () => {}, banner: () => {}, burst: () => {}, soundAt: () => {}, surfaceZ: () => 0,
-    calm: false, day: 8, events: [], pops: [], phase: "night", state: "play", weather: "storm", shake: 0,
+    calm: false, day: 8, hasOath: () => false, events: [], pops: [], phase: "night", state: "play", weather: "storm", shake: 0,
     fire: { x: 0, y: 0, lit: true, fuel: 80, maxFuel: 120, level: 2 },
     hero: { x: 6, y: 0, wood: 5 },
     rand: () => 0.5,

@@ -39,7 +39,7 @@ describe("Acts", () => {
     const days = Array.from({ length: 12 }, (_, i) => weatherForDay(i + 1));
     expect(days).toEqual([
       "clear", "breeze", "mist",
-      "clear", "squall", "storm",
+      "ash", "squall", "storm",
       "mist", "storm", "storm",
       "snow", "snow", "blizzard",
     ]);
@@ -143,5 +143,15 @@ describe("Act I's card", () => {
     expect(dawnLine(9, true)).toContain("YOURS");
     expect(actCard(ACTS[3], { guardianSlain: true })?.lines[0]).toContain("FIRST EMBER");
     expect(actCard(ACTS[3])?.lines[0]).not.toContain("FIRST EMBER");
+  });
+});
+
+describe("epilogue", () => {
+  it("tells the run's ending with what it did", async () => {
+    const { epilogueCard } = await import("./acts");
+    const card = epilogueCard({ trees: 1, foes: 40, trades: 0, guardianSlain: true });
+    expect(card.title).toBe("THE TWELFTH DAWN");
+    expect(card.lines[0]).toMatch(/FIRST EMBER/);
+    expect(card.costs).toEqual(["1 TREE FELLED FOR THE FIRE", "40 RAIDERS TURNED BACK", "NOT ONE TRADE: THE FIRE WAS YOURS ALONE"]);
   });
 });

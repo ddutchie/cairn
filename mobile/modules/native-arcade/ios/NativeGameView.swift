@@ -368,7 +368,10 @@ final class NativeGameView: PlatformView {
     // ProMotion pacing. `--60`, `setMaxRate(60)`, or thermal adaptation caps to 60 Hz for cooler thermals.
     private var userMaxRate: Float = ProcessInfo.processInfo.arguments.contains("--60") ? 60 : 120
     private var thermalCap60 = false
-    private var maxRate: Float { thermalCap60 ? 60 : userMaxRate }
+    // `.serious` heat goes further, to 40: a third of the 120 Hz panel, so every frame still holds
+    // for the same three refreshes (even pacing), for about a third less GPU work than 60.
+    private var thermalCap40 = false
+    private var maxRate: Float { thermalCap40 ? 40 : thermalCap60 ? 60 : min(userMaxRate, 120) }
     // Frame generation fills in a 60 Hz cap (the user's or the thermal one): the panel runs at
     // 120, 60 real + 60 generated. Uncapped, the game renders every refresh itself as before.
     // When warm, iOS can hold the panel at 60 whatever the link asks for; generating then would
@@ -691,7 +694,11 @@ final class NativeGameView: PlatformView {
 
     private func applyDisplayRate() {
         let rate = displayRate
-        drawLink?.preferredFrameRateRange = CAFrameRateRange(minimum: rate > 60 ? 80 : 60, maximum: rate, preferred: rate)
+        drawLink?.preferredFrameRateRange = Self.rateRange(rate)
+    }
+
+    private static func rateRange(_ rate: Float) -> CAFrameRateRange {
+        CAFrameRateRange(minimum: rate > 60 ? 80 : rate, maximum: rate, preferred: rate)
     }
 
     func setMaxRate(_ rate: Float) {
@@ -714,7 +721,7 @@ final class NativeGameView: PlatformView {
             #else
             let link = displayLink(target: self, selector: #selector(tick))
             #endif
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: displayRate > 60 ? 80 : 60, maximum: displayRate, preferred: displayRate)
+            link.preferredFrameRateRange = Self.rateRange(displayRate)
             link.add(to: .main, forMode: .common)
             drawLink = link
         } else if !running {
@@ -1478,7 +1485,7 @@ final class NativeGameView: PlatformView {
         #if targetEnvironment(simulator)
         presenter.present(drawable)
         #else
-        if fgOn { presenter.present(drawable) } else if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 1.0 / 60) } else { command.present(drawable) }
+        if fgOn { presenter.present(drawable) } else if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 1.0 / Double(maxRate)) } else { command.present(drawable) }
         #endif
         #if !targetEnvironment(simulator)
         // The simulator has no presented-time callbacks; its pacing lines read zero.
@@ -1988,7 +1995,8 @@ final class NativeGameView: PlatformView {
     }
 
     /// Adaptive thermal control: step 120 → 60 Hz first at `.fair` (big power drop with zero
-    /// visual loss), then step quality down at `.serious`/`.critical`, and recover after 20 s cool.
+    /// visual loss), then 40 Hz and then quality down at `.serious`/`.critical`, and recover in
+    /// reverse (quality, 40, 60) after 20 s cool each.
     private func stepQuality() {
         guard adaptiveQuality else { return }
         let now = CACurrentMediaTime()
@@ -2006,6 +2014,10 @@ final class NativeGameView: PlatformView {
                 thermalCap60 = true
                 applyDisplayRate()
                 print("Pacing: 60 Hz (hot)")
+            } else if !thermalCap40 {
+                thermalCap40 = true
+                applyDisplayRate()
+                print("Pacing: 40 Hz (hot)")
             } else if quality > .low {
                 quality = Quality(rawValue: quality.rawValue - 1)!
                 print("Quality: \(quality.name) (hot)")
@@ -2015,6 +2027,11 @@ final class NativeGameView: PlatformView {
                 quality = Quality(rawValue: quality.rawValue + 1)!
                 coolSince = now
                 print("Quality: \(quality.name) (cooler)")
+            } else if thermalCap40, quality == targetQuality, now - coolSince > 20 {
+                thermalCap40 = false
+                applyDisplayRate()
+                coolSince = now
+                print("Pacing: \(Int(maxRate)) Hz (cooler)")
             } else if thermalCap60, quality == targetQuality, now - coolSince > 20 {
                 thermalCap60 = false
                 applyDisplayRate()

@@ -36,3 +36,15 @@ describe("mist and blizzard", () => {
     expect(reach("mist")).toBeLessThan(reach("clear") * (MIST_SPAWN + 0.05));
   });
 });
+
+describe("ash", () => {
+  it("falls on Act II's first day, burns the fire a touch slower and piles no snow", async () => {
+    const { weatherForDay } = await import("./weather");
+    const { pickWeather } = await import("./render");
+    expect(weatherForDay(4)).toBe("ash");
+    expect(weatherBurn("ash", false)).toBe(0.95);
+    expect(isSnowy("ash")).toBe(false);
+    expect(isGusty("ash")).toBe(false);
+    expect(pickWeather("ash", "clearing", 0).type).toBe("ash");
+  });
+});

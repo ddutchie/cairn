@@ -39,6 +39,8 @@ export function weatherBurn(weather: WeatherKind, sheltered: boolean): number {
     case "blizzard": return sheltered ? 1.22 : STORM_BURN;
     // Damp air: the fire burns a touch slower.
     case "mist": return 0.95;
+    // Ash from the burned village: still, heavy air, so the fire burns a touch slower.
+    case "ash": return 0.95;
     case "breeze": return 1.12;
     default: return 1;
   }

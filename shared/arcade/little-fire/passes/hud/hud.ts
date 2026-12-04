@@ -65,7 +65,7 @@ export function drawHud(f: HudFrame): void {
   f.band(0, ty + 24, 0.65);
 
   const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
-  const weatherTag = s.weather === "blizzard" ? " · BLIZZARD" : s.weather === "mist" ? " · MIST" : s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
+  const weatherTag = s.weather === "blizzard" ? " · BLIZZARD" : s.weather === "mist" ? " · MIST" : s.weather === "ash" ? " · ASH" : s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
   const act = actForDay(s.day);
   const phaseLabel = `${act ? `${act.numeral} · ` : inValhalla(s.day) ? "VALHALLA · " : ""}DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
   f.circle(lx + 3, ty + 3, 3, phaseCol);

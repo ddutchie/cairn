@@ -103,7 +103,7 @@ A storm is a new weather kind beyond `squall`: rain and **gusts** that strike th
 **Built.** Each act sets its days' weather (`ACTS` in `acts.ts`, read by `weatherForDay`):
 
 - **I:** clear, breeze, mist.
-- **II:** clear, squall, storm.
+- **II:** ash, squall, storm.
 - **III:** mist, storm, storm.
 - **IV:** snow, snow, blizzard. This is the first snow of the run.
 - **Valhalla:** clear, mist, snow, storm, blizzard, round again.
@@ -158,6 +158,12 @@ The hero sheet's GEAR tab is an inventory round the real hero: the sheet has a w
 | Dark Nights | A third more raiders a night | +0.30 |
 | Lone Road | No camp, Bram included, will trade | +0.25 |
 | Glass Hero | One hit point, double damage | +1.00 |
+| Cold Hearth | The fire takes no wood at night | +0.35 |
+| No Bridges | The bridges are barred at night (by day you roam; be home by dusk). At nightfall they catch fire, rails and deck, so they read as barred (`bridgeFire` in the renderer) | +0.30 |
+| Open Ground | No windbreaks | +0.20 |
+| Lantern Bearer | No torches, but a warm light goes with the hero. Not offered with No Torches (`EXCLUSIVE`) | +0.20 |
+
+**The oath screen**, after Hades' boon choice (`drawOathPanel` in `passes/hud/overlays.ts`, `oathLayout` in `sim.ts`): three tall cards rise in one after another over a dimmed world. Each card's frame and label show its weight (`oathTier`: light under +0.30, heavy, dire from +0.60), with a medallion icon, the name, the hardship and the bonus. The first tap raises a card and shows its flavour line (`quote`) in a strip below; a second tap on the card or the strip swears it (`oathFocus`), since an oath lasts the run. On a keyboard 1–3 swear at once, the arrows raise a card and Enter swears it. The oaths already sworn sit as small medallions under the title. After the oath, the dawn banner carries a line of Valhalla's story (`valhallaLine` in `acts.ts`, one names a cottage of the burned village).
 
 **Valhalla mode.** Once a player has reached Valhalla, the title screen shows a VALHALLA toggle (or `V`). A run started with it on is a Valhalla run (`valhallaRun`): the acts play as usual, but oaths are offered from the first morning (after the Act I card) and at every dawn. Reaching Valhalla is remembered with no new host storage: every save carries `valhalla: true`, and when a run ends the stored value becomes a small record (`{ v, kind: "record", valhalla: true }`, `ValhallaRecord`) in place of nothing; `checkSave` treats the record as no saved run. Sworn oaths and the Valhalla-run flag are saved (`oaths`, `valhallaRun`).
 
@@ -250,6 +256,19 @@ Tuning changes often. A save with a different `v` is not migrated: the title sho
 - Asking for a new run with a save waiting needs a second ask; Enter continues.
 
 These are in `save.test.ts`. When acts land, their state (act, oaths) goes into the save, with a `SAVE_VERSION` bump.
+
+## Next: weather, gameplay and story (planned 2026-12-04)
+
+The list to work through before the overlay map, easiest first. Strike an item through and point to its section when it is built.
+
+1. ~~**The run's ending.**~~ Built: `epilogueCard` in `acts.ts`, opened by `openValhallaDawn`, with the VALHALLA card after it (`valhallaAfterCard`). An epilogue card at dawn on day 13, before the VALHALLA card: one story line, then what the run did (trees felled, raiders turned back, trades made). It is the same story card the acts use.
+2. ~~**Ash weather in Act II.**~~ Built: `ash` in `WeatherKind`; `pickWeather` drifts the shared ash particles everywhere, the renderer adds half a misty day's haze warmed toward smoke (`ASH_DAY_FOG`, `ashK`), the HUD tags it ASH and the birds mostly go quiet. A new weather kind, `ash`, on Act II's first day in place of `clear`. Grey flakes drift down slowly, the haze is warm grey and the sky is dimmed. It reuses the snow particles, the mist fog and the sky tint. The fire burns a touch slower (×0.95, like mist), and no snow piles up. It is mostly mood: the village still smoulders.
+3. ~~**More story between the act cards.**~~ Built for Valhalla, the one stretch with none: `valhallaLine` after each dawn's oath (see "Valhalla"). The acts' dawns already had theirs. The dawn banner already carries a line on most days (`dawnLine`), so this is only about filling gaps, such as days 4, 7 and 10 when the act card runs long, or a line that names a project. Low priority.
+4. ~~**More Valhalla oaths.**~~ Built, with a new oath screen: see "Valhalla". No Bridges became night-only, so a hero caught on the far bank is never cut off from the fire for good. Add four that change what the player does, not only numbers. Candidates: No Bridges (project bridges are closed), Cold Hearth (no feeding the fire at night), Lantern Bearer (no torches, but the hero glows), Open Ground (no windbreaks). Pick the final list before building. Each moves the fingerprint `hash`.
+5. **Lightning on storm nights.** A seeded strike on a tree every minute or two, never inside the fire's light ring. The tree burns, then falls as a free log; a strike near camp lights the grass, which a windbreak protects against. Both a reward and a risk.
+6. **The aurora doing something.** Snowy nights with the northern lights bring fewer raiders (about 0.8×): a calm night as a gift in the long winter. Or it stays pure scenery; decide when building 5.
+7. **A note in the ruins.** In Acts III and IV, one charred sign or grave in the village remnants. Walking up to it shows a line naming the burned project. Found, not required.
+8. **Save migration.** Upgrade saves field by field with defaults instead of discarding any save from an older `v`, and discard only when a change cannot be mapped. Do this before the map, whose fog of war changes the save.
 
 ## In development: the overlay map
 
