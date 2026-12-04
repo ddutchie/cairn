@@ -27,7 +27,7 @@ import { FOE_MASS } from "../../foes";
 import type { LittleFireSim } from "../../sim";
 import { foePose, foeSquash } from "../foes";
 import type { FrameCtx } from "../frame";
-import { drawSlamRings } from "../fx";
+import { drawHearingDebug, drawSlamRings } from "../fx";
 import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, knockdownPose } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -553,6 +553,7 @@ export function drawCave(f: CaveFrame): void {
     fb.drawBox(cam, p.x - size, p.y - size, p.z - size, p.x + size, p.y + size, p.z + size, r, g, b);
   }
   drawSlamRings(f, cam);
+  drawHearingDebug(f, cam);
   prof?.end("actors");
   f.probeWeaponAcoustics();
   prof?.begin("post");

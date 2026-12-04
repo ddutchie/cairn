@@ -7,7 +7,7 @@ import { drawEdgeEvent, drawNpcs, drawRimNomad } from "./npcs";
 import { drawFirePit, drawTent, drawTorches, drawVillage, drawWindbreak } from "./camp";
 import { drawFoes } from "./foes";
 import type { FrameCtx } from "./frame";
-import { drawAtmosphere, drawBlobShadows, drawSlamRings, drawVoxelFlames } from "./fx";
+import { drawAtmosphere, drawBlobShadows, drawHearingDebug, drawSlamRings, drawVoxelFlames } from "./fx";
 import { drawHero } from "./hero";
 import { drawPenguins } from "./penguins";
 import { drawWildlife } from "./wildlife";
@@ -88,6 +88,7 @@ function drawEffects(f: FrameCtx): void {
   drawVoxelFlames(f);
   drawBlobShadows(f);
   drawSlamRings(f, f.cam);
+  drawHearingDebug(f, f.cam);
   drawAtmosphere(f, f.cam, f.zone, ...f.horizon);
 }
 

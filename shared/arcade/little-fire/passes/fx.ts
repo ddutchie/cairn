@@ -4,6 +4,8 @@
  */
 import { fireLightAtten, rigSun } from "../../pixel/daycycle";
 import { castGroundShadow } from "../../pixel/decals";
+import type { AcousticSpace } from "../../pixel/acoustics";
+import { arcadeFx } from "../../pixel/fx-settings";
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { drawVoxelFlame } from "../../pixel/voxels";
@@ -348,5 +350,35 @@ export function drawWaterGlints(f: FxFrame): void {
     const w = 2.5 + hw * 0.03;
     f.rect(sp.x - w / 2, sp.y, w, 26 * fl, "#ffb347", g.a * fl * glintK);
     f.rect(sp.x - w / 4, sp.y, w / 2, 40 * fl, "#ffd9a0", g.a * 1.2 * fl * glintK);
+  }
+}
+
+/** Floor tint per measured space in the hearing view. */
+const HEARING_SPACE: Record<AcousticSpace, readonly [number, number, number]> = {
+  open: [90, 200, 110], ruins: [200, 170, 110], cave: [70, 190, 200], crypt: [220, 150, 70], chamber: [170, 110, 230],
+};
+
+/**
+ * Acoustics debug view on a ray-tracing renderer (Metal): the traced hearing map
+ * laid on the ground round the hero. Spots the hero can hear are tinted by the
+ * space the rays measured (green open, tan ruins, teal cave, amber crypt, violet
+ * chamber); spots cut off by rock are red. WebGL has its own acoustics pass and
+ * no hearing map, so this draws nothing there.
+ */
+export function drawHearingDebug(f: Pick<FxFrame, "fb" | "sim">, cam: Cam3D): void {
+  if (arcadeFx().debug3d !== "acoustics") return;
+  const s = f.sim, h = s.tracedHearing;
+  if (!h) return;
+  const space: AcousticSpace = h.space ?? s.acousticSpace;
+  const [sr, sg, sb] = HEARING_SPACE[space];
+  const half = h.spacing * 0.4;
+  for (let j = 0; j < h.n; j++) {
+    for (let i = 0; i < h.n; i++) {
+      const x = h.originX + (i + 0.5) * h.spacing, y = h.originY + (j + 0.5) * h.spacing;
+      const z = s.surfaceZ(x, y) + 0.5;
+      const blocked = h.blocked[j * h.n + i] === 1;
+      f.fb.drawBox(cam, x - half, y - half, z, x + half, y + half, z + 0.2,
+        blocked ? 220 : sr, blocked ? 60 : sg, blocked ? 70 : sb, true);
+    }
   }
 }

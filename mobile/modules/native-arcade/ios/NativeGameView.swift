@@ -156,8 +156,10 @@ final class NativeGameView: PlatformView {
     // Pass views: `--view NAME` shows one pass's output in place of the frame (post passes
     // off, TAA still accumulating). `--view-cycle` steps through them every 3 s;
     // `--capture-views` writes Documents/view-NAME.png for each, one second apart.
-    static let passViews = ["final", "ao", "gi", "gi-raw", "reflect", "foam", "albedo", "normal", "light", "probes"]
+    static let passViews = ["final", "ao", "gi", "gi-raw", "reflect", "foam", "albedo", "normal", "light", "probes", "shadow", "rays", "specocc"]
     static let probeView = 9
+    /// The fog march on its own (the --fog-debug resolve), chosen at runtime.
+    static let raysView = 11
     private static let fixedView: Int = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "--view"), i + 1 < args.count else { return 0 }
@@ -179,6 +181,7 @@ final class NativeGameView: PlatformView {
     private let aoDebug = ProcessInfo.processInfo.arguments.contains("--ao-debug")
     private let fogPipeline: MTLRenderPipelineState
     private let fogResolvePipeline: MTLRenderPipelineState
+    private let fogDebugPipeline: MTLRenderPipelineState
     private let fogEnabled = !ProcessInfo.processInfo.arguments.contains("--no-fog")
     private let fogDebug = ProcessInfo.processInfo.arguments.contains("--fog-debug")
     private var fogVolume: MTLTexture?
@@ -525,6 +528,7 @@ final class NativeGameView: PlatformView {
         fogPipeline = try pipeline("nativeFullscreenVertex", "nativeVolume")
         fogResolvePipeline = try pipeline("nativeFullscreenVertex", fogDebug ? "nativeVolumeDebug" : "nativeVolumeResolve",
                                           premultiplied: !fogDebug)
+        fogDebugPipeline = try pipeline("nativeFullscreenVertex", "nativeVolumeDebug", premultiplied: false)
         let descriptor = MTLDepthStencilDescriptor()
         descriptor.depthCompareFunction = .less
         descriptor.isDepthWriteEnabled = true
@@ -974,8 +978,9 @@ final class NativeGameView: PlatformView {
         }
         let captureView = Self.captureViews && viewStep >= 0 && viewStep < Self.passViews.count &&
             (presentedCount - Self.viewWarmup) % viewFrames == viewFrames - 1
-        // The probe view is the final image with the probes drawn in; the shaders see view 0.
-        frameUniforms[316] = Float(passView == Self.probeView ? 0 : passView)
+        // The probe and rays views are the final image with probes or the fog march drawn over it; the shaders see view 0.
+        let raysView = passView == Self.raysView
+        frameUniforms[316] = Float(passView == Self.probeView || raysView ? 0 : passView)
         let giOn = !is2DOnly && traced && rtGI && taaActive && giHistory.count == 2 && giFinal != nil
         frameUniforms[317] = giOn && giValid ? 1 : 0
         frameUniforms[319] = traced && rtShadows ? 1 : 0
@@ -991,7 +996,7 @@ final class NativeGameView: PlatformView {
         scene.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
         scene.colorAttachments[1].storeAction = taa ? .store : .dontCare
         scene.depthAttachment.loadAction = .clear
-        let isolateShadow = shadowDebug || pointDebug || passView != 0
+        let isolateShadow = shadowDebug || pointDebug || (passView != 0 && !raysView)
         // Traced AO replaces the screen-space pass (`--no-rt-gi` brings it back).
         let drawAO = !is2DOnly && (aoEnabled || aoDebug) && !isolateShadow && !fogDebug && !(traced && rtGI && !aoDebug)
         let drawFog = !is2DOnly && (fogEnabled || fogDebug) && !isolateShadow && !aoDebug && frameUniforms[187] > 0
@@ -1074,7 +1079,7 @@ final class NativeGameView: PlatformView {
         }
         if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
         if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer, temporal: fogTemporalOn) }
-        if !is2DOnly && !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color, strength: frameUniforms[296], wide: bloomWide) }
+        if !is2DOnly && !isolateShadow && !aoDebug && !fogDebug && !raysView { encodeBloom(command, scene: color, strength: frameUniforms[296], wide: bloomWide) }
 
         func drawHUD(_ encoder: MTLRenderCommandEncoder) {
             guard let overlay, overlayCount > 0 else { return }
@@ -1671,10 +1676,11 @@ final class NativeGameView: PlatformView {
         }
 
         pass.colorAttachments[0].texture = scene
-        pass.colorAttachments[0].loadAction = fogDebug ? .dontCare : .load
+        let debug = fogDebug || passView == Self.raysView
+        pass.colorAttachments[0].loadAction = debug ? .dontCare : .load
         gpuTimers?.render(pass, "fog")
         guard let resolve = command.makeRenderCommandEncoder(descriptor: pass) else { return }
-        resolve.setRenderPipelineState(fogResolvePipeline)
+        resolve.setRenderPipelineState(debug ? fogDebugPipeline : fogResolvePipeline)
         resolve.setFragmentTexture(depth, index: 0)
         resolve.setFragmentTexture(cur, index: 1)
         resolve.setFragmentTexture(shadowDepth, index: 3)
@@ -1755,6 +1761,9 @@ final class NativeGameView: PlatformView {
         case "normal": return 7
         case "scene", "light": return 8
         case "probes": return probeView
+        case "shadow": return 10
+        case "rays": return raysView
+        case "specocc": return 12
         default: return 0
         }
     }
@@ -2894,6 +2903,7 @@ final class NativeGameView: PlatformView {
         }
         return clamp(slope, -0.45, 0.45);
     }
+    float sunFacingView(float3 n, constant float4* u) { return 0.5 + 0.5 * max(dot(n, u[7].xyz), 0.0); }
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
                            depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
@@ -2902,7 +2912,7 @@ final class NativeGameView: PlatformView {
         bool traced = NATIVE_RT && u[78].x > 0.5;
         // Pass views (u[79].x): 1 AO, 2 GI (bounce + sky, denoised), 3 GI before denoising, 4 reflections, 5 foam, 6 albedo, 7 normal, 8 light.
         int passView = int(u[79].x);
-        float viewAO = 1.0, viewFoam = 0.0, viewReflectK = 0.0;
+        float viewAO = 1.0, viewFoam = 0.0, viewReflectK = 0.0, viewSun = 1.0, viewPoint = 1.0, viewSpecOcc = -1.0;
         float3 viewGI = 0.0, viewReflect = 0.0, viewSky = 0.0;
         float3 base = in.material.xyz;
         float puddle = 0.0, propWet = 0.0;
@@ -2993,6 +3003,7 @@ final class NativeGameView: PlatformView {
             }
             #endif
             if (u[27].y > 0.5) return half4(half3(visibility), 1.0);
+            viewSun = sunFacing > 0.0 ? visibility : 0.0;
             light += u[8].xyz * sunFacing * in.flags.x * mix(0.42, 1.0, visibility);
             for (int i = 0; i < int(u[10].w); i++) {
                 float4 p = nativeLightPos(i, u), c = nativeLightCol(i, u);
@@ -3019,6 +3030,7 @@ final class NativeGameView: PlatformView {
                 }
                 #endif
                 light += c.xyz * (c.w * reach * reach * face * pointVisibility);
+                if (reach > 0.05) viewPoint = min(viewPoint, pointVisibility);
             }
         }
         float fog = clamp((in.z - u[9].x) / max(1.0, u[9].y - u[9].x), 0.0, 0.85);
@@ -3040,6 +3052,7 @@ final class NativeGameView: PlatformView {
             float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
             // Specular occlusion: wet ground in a crevice (low GI occlusion) can't see the sky it would mirror.
             if (!river) k *= saturate(viewAO * 1.4);
+            viewSpecOcc = river ? 1.0 : saturate(viewAO * 1.4);
             srgb = mix(mix(lit, u[10].xyz, fog), reflection, k);
             viewReflect = reflection;
             viewReflectK = k;
@@ -3092,6 +3105,11 @@ final class NativeGameView: PlatformView {
                      : passView == 5 ? float3(viewFoam) + float3(0.0, 0.0, river ? 0.15 : 0.0)
                      : passView == 6 ? base
                      : passView == 7 ? n * 0.5 + 0.5
+                     // 10 shadows: sun visibility in red and blue, the worst point-light shadow in green
+                     // (white lit by both, magenta in a fire's shadow, green in the sun's).
+                     : passView == 10 ? float3(viewSun, viewPoint, viewSun) * (0.35 + 0.65 * saturate(sunFacingView(n, u)))
+                     // 12 specular occlusion on wet ground and water (white sees the sky, black can't); dry ground dark blue.
+                     : passView == 12 ? (viewSpecOcc < 0.0 ? float3(0.03, 0.04, 0.12) : float3(viewSpecOcc))
                      : light * 0.5;
             return half4(half3(nativeLinear(saturate(v))), 1.0);
         }
@@ -3111,6 +3129,7 @@ final class NativeGameView: PlatformView {
         // Camera cutaway (u[108] = hero chest xyz, amount): when the ray tracer finds something between
         // the camera and the hero, what lies in a tube round that line, nearer than the hero and above
         // their feet, is screen-doored away (a quarter kept, so its outline still reads; TAA blends it).
+        float cutK = 0.0;
         if (u[108].w > 0.01) {
             float3 eye = u[0].xyz, chest = u[108].xyz;
             float3 axis = chest - eye;
@@ -3122,11 +3141,14 @@ final class NativeGameView: PlatformView {
                 && distance(in.world, chest) > 14.0) {
                 float edge = smoothstep(16.0, 9.0, off);
                 float hash = blueNoise.read(uint2(in.position.xy) & 63u).r;
-                if (hash < u[108].w * edge * 0.75) discard_fragment();
+                // The shadows view shows the cut in blue instead of removing it.
+                if (int(u[79].x) == 10) cutK = u[108].w * edge;
+                else if (hash < u[108].w * edge * 0.75) discard_fragment();
             }
         }
         WorldTargets out;
         out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw RT_ARGS);
+        if (cutK > 0.0) out.color.rgb = mix(out.color.rgb, half3(0.2, 0.45, 1.0), half(0.7 * cutK));
         // A point that was behind last frame's camera has no history.
         if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
         float2 offset = (in.prev.xy / in.prev.z - in.cur.xy / in.cur.z) * float2(0.5, -0.5);

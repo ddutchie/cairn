@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { arcadeFx, capCrisp, renderScale, res3dScale, DEBUG3D_GROUPS, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
+import { arcadeFx, capCrisp, renderScale, res3dScale, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
 describe("arcade visual effect settings", () => {
   it("lists every WebGL debug view in exactly one menu group", () => {
     const listed = DEBUG3D_GROUPS.flatMap((g) => g.views.map(([v]) => v));
-    // "probes" is native-only (the mobile Metal menu lists it).
-    expect([...listed].sort()).toEqual(DEBUG3D_VIEWS.filter((v) => v !== "probes").sort());
+    // The Metal-only views (GI probes, specular occlusion) are listed by the Metal menus instead.
+    const metalOnly = METAL_ONLY_DEBUG3D.map(([v]) => v);
+    expect([...listed].sort()).toEqual(DEBUG3D_VIEWS.filter((v) => !metalOnly.includes(v)).sort());
   });
 
   it("parses saved JSON or objects, falling back per field", () => {

@@ -19,6 +19,7 @@ import { caveBossFor, type CaveBossAttack } from "./cave-boss";
 
 import type { AcousticProbe, AcousticReflection } from "../pixel/acoustics";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
+import { arcadeFx } from "../pixel/fx-settings";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
@@ -602,7 +603,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Collision inspection follows the day-label freeze on touch. */
   get showColliders(): boolean {
-    return this.keyboardColliders || (this.inputMode === "touch" && this.frozen);
+    return this.keyboardColliders || arcadeFx().colliders || (this.inputMode === "touch" && this.frozen);
   }
   /** Ambient fireside break: zoomed in on hero + penguin + campfire while gameplay pauses safely. */
   cozyMode = false;
@@ -1642,6 +1643,11 @@ export class LittleFireSim implements RendererPort {
   get weaponReflection() { return this.soundSystem.weaponReflection; }
   /** A ray-tracing renderer's hearing map (muffling and reverb only); see TracedHearing. */
   setTracedHearing(h: TracedHearing | undefined) { this.soundSystem.traced = h; }
+  /** The hearing map if it is fresh (under a second old), for the acoustics debug view. */
+  get tracedHearing(): TracedHearing | undefined {
+    const t = this.soundSystem.traced;
+    return t && Date.now() - t.at < 1000 ? t : undefined;
+  }
   /** The last lightning strike (animT and where), for the renderer's flash. */
   get lightning() { return this.soundSystem.lightning; }
   get acousticSpace() { return this.soundSystem.acousticSpace; }

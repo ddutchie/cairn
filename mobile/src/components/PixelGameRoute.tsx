@@ -5,7 +5,7 @@ import { ICON_APPEARANCE, ICON_CLOSE, ICON_LAYERS, ICON_PAUSE, ICON_PLAY, ICON_S
 import { isArcadeMuted, setArcadeMuted } from "@/games/pixel/arcade-audio";
 import { arcadeCap60, arcadeRenderer, loadArcadeFx, saveArcadeCap60, saveArcadeFx, saveArcadeRenderer, subscribeArcadeCap60, subscribeArcadeRenderer, type ArcadeRenderer } from "@/games/pixel/arcade-fx";
 import { NATIVE_ARCADE_GAMES, nativeArcadeCapabilities } from "@modules/native-arcade";
-import { arcadeFx, DEBUG3D_GROUPS, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dGroup, type QualityTier, type Res3d, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_GROUPS, METAL_ONLY_DEBUG3D, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dGroup, type QualityTier, type Res3d, type VignetteLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 
 const VIGNETTE: [VignetteLevel, string][] = [["off", "Off"], ["soft", "Soft"], ["strong", "Strong"]];
 const QUALITY: [QualityTier, string][] = [["low", "Low"], ["balanced", "Balanced"], ["high", "High"]];
@@ -13,7 +13,8 @@ const RENDERERS: [ArcadeRenderer, string][] = [["metal", "Metal"], ["webgl", "We
 const METAL_DEBUG3D_GROUPS: readonly Debug3dGroup[] = [
   { title: "Output", views: [["off", "Final"]] },
   { title: "Surfaces", views: [["albedo", "Albedo"], ["normal", "Normals"], ["scene", "Lit scene"]] },
-  { title: "Ray tracing", views: [["ao", "AO"], ["gi", "GI"], ["probes", "GI probes"], ["ssr", "Reflections"]] },
+  { title: "Ray tracing", views: [["ao", "AO"], ["gi", "GI"], ["ssr", "Reflections"], ["shadow", "Shadows"], ["rays", "God rays"], ...METAL_ONLY_DEBUG3D] },
+  { title: "Overlays", views: [["acoustics", "Hearing map"]] },
 ];
 const CRISP: [CrispLevel, string][] = [[0, "Off"], [2, "2×"], [4, "4×"]];
 const RES3D: [Res3d, string][] = [["game", "Game"], ["double", "Double"], ["full", "Full"]];
@@ -134,6 +135,9 @@ export function PixelGameRoute({ children, pausable = true, gameId }: { children
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction isOn={fx.perfOverlay} onPress={() => updateFx({ perfOverlay: !fx.perfOverlay })}>
                 Performance overlay
+              </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction isOn={fx.colliders} onPress={() => updateFx({ colliders: !fx.colliders })}>
+                Colliders
               </Stack.Toolbar.MenuAction>
             </Stack.Toolbar.Menu>
           </Stack.Toolbar.Menu>

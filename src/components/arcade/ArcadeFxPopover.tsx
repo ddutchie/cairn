@@ -8,7 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Sparkles } from "lucide-react";
-import { arcadeFx, DEBUG3D_GROUPS, DESKTOP_ARCADE_FX, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type QualityTier, type Res3d, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_GROUPS, DESKTOP_ARCADE_FX, METAL_ONLY_DEBUG3D, parseArcadeFx, setArcadeFx, subscribeArcadeFx, VOLUME_LEVELS, type ArcadeFx, type CrispLevel, type Debug3dGroup, type QualityTier, type Res3d, type VignetteLevel, type VolumeLevel } from "@cairn/shared/arcade/pixel/fx-settings";
 import { storage } from "@/lib/storage";
 import { IconButton } from "@/components/ui/icon-button";
 import { MicroLabel } from "@/components/ui/labels";
@@ -53,17 +53,8 @@ const RENDERER_OPTIONS: { value: "metal" | "webgl"; label: string }[] = [
   { value: "webgl", label: "WebGL" },
 ];
 
-const METAL_PASS_VIEWS = new Set([
-  "off",
-  "albedo",
-  "normal",
-  "depth",
-  "ao",
-  "gi",
-  "fog",
-  "bloom",
-  "reflect",
-]);
+/** The shared views the Metal renderer draws (NativeGameView `passViewFromPayload`). */
+const METAL_PASS_VIEWS = new Set(["off", "albedo", "normal", "scene", "ao", "gi", "ssr", "shadow", "rays", "acoustics"]);
 
 export function ArcadeFxPopover({
   metalAvailable = false,
@@ -84,13 +75,16 @@ export function ArcadeFxPopover({
   const fx = useSyncExternalStore(subscribeArcadeFx, arcadeFx, arcadeFx);
   const update = (patch: Partial<ArcadeFx>) => storage.set(FX_KEY, setArcadeFx(patch));
   const metalActive = metalAvailable && renderer === "metal";
-  const debugGroups = metalActive
-    ? DEBUG3D_GROUPS.map((g) => ({
-        title: g.title,
-        views: g.views.filter(([v]) => METAL_PASS_VIEWS.has(v)),
-      })).filter((g) => g.views.length > 0)
+  const debugGroups: readonly Debug3dGroup[] = metalActive
+    ? [
+        ...DEBUG3D_GROUPS.map((g) => ({
+          title: g.title,
+          views: g.views.filter(([v]) => METAL_PASS_VIEWS.has(v)),
+        })).filter((g) => g.views.length > 0),
+        { title: "Ray tracing", views: METAL_ONLY_DEBUG3D },
+      ]
     : DEBUG3D_GROUPS;
-  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa" | "upscale", hint: string) => (
+  const row = (label: string, key: "bloom" | "grain" | "weather" | "perfOverlay" | "acoustics" | "taa" | "upscale" | "colliders", hint: string) => (
     <label className="flex items-center justify-between gap-3">
       <span className="flex flex-col">
         <span className="text-sm text-[var(--text-primary)]">{label}</span>
@@ -171,6 +165,7 @@ export function ArcadeFxPopover({
           {row("Temporal AA", "taa", "Smooths edges over several frames, cheaper than Crisp")}
           {row("Temporal upscale", "upscale", "With Crisp and TAA: renders at half the Crisp size and rebuilds the detail over frames")}
           {row("Performance overlay", "perfOverlay", "FPS tab on the left edge; click it for the full panel")}
+          {row("Colliders", "colliders", "Debug: draw collision shapes while playing")}
           <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">G-Buffer & passes</span>
             <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="G-Buffer & passes">
