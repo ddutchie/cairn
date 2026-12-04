@@ -11,8 +11,9 @@ import { ARMOR, type ArmorId, WEAPONS, type WeaponId } from "../../equipment";
 import { HERO_SPECS, type HeroClass } from "../../models";
 import { RELIC_BY_ID, relicColor, type RelicId } from "../../relics";
 import { OATH_BY_ID } from "../../oaths";
-import { type LittleFireSim, WORLD_R } from "../../sim";
+import { type LittleFireSim, MAP_OVERLAY_ENABLED, WORLD_R } from "../../sim";
 import { CLASS_SKILLS, skillTier } from "../../skills";
+import { FOG_CELL, FOG_SIGHT } from "../../fog";
 import type { FrameCtx } from "../frame";
 
 export type PanelsFrame = Pick<FrameCtx,
@@ -90,6 +91,25 @@ export function drawMap(f: PanelsFrame): void {
     }
   }
 
+  // 4b. The fog of war: ground not yet explored lies under a near-black shroud,
+  // drawn a row of grid cells at a time, each unbroken run as one rect.
+  // Only with the overlay map: while it is hidden, the full map shows the whole valley as before.
+  const fogged = MAP_OVERLAY_ENABLED;
+  const fog = s.fog;
+  for (let gy = 0; fogged && gy < fog.side; gy++) {
+    let run = -1;
+    for (let gx = 0; gx <= fog.side; gx++) {
+      const hidden = gx < fog.side && !fog.knownCell(gx, gy);
+      if (hidden && run < 0) run = gx;
+      if (!hidden && run >= 0) {
+        const [x0, y1] = at(run * FOG_CELL - WORLD_R, gy * FOG_CELL - WORLD_R);
+        const [x1, y0] = at(gx * FOG_CELL - WORLD_R, (gy + 1) * FOG_CELL - WORLD_R);
+        f.rect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), "#070b08", 0.9);
+        run = -1;
+      }
+    }
+  }
+
   // 5. Campfire & light radius ring
   const [fx, fy] = at(s.fire.x, s.fire.y);
   if (s.fire.lit) {
@@ -99,6 +119,7 @@ export function drawMap(f: PanelsFrame): void {
 
   // 6. Four Wanderer NPC Fires, their upgrade levels & wood stack status
   for (const n of s.npcs) {
+    if (fogged && !n.discovered && !fog.known(n.fireX, n.fireY)) continue;
     const [nx, ny] = at(n.fireX, n.fireY);
     f.circle(nx, ny, 2.5, n.accent);
     const tag = n.level > 0 ? `${n.name} L${n.level}` : n.name;
@@ -107,6 +128,7 @@ export function drawMap(f: PanelsFrame): void {
 
   // 6b. Daytime edge event beacon & Bram the Rim Peddler
   for (const entrance of s.caveEntrances) {
+    if (fogged && !fog.known(entrance.x, entrance.y)) continue;
     const [x, y] = at(entrance.x, entrance.y);
     const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
     f.rect(x - 2, y - 2, 5, 5, open ? "#a8d7ff" : "#666981");
@@ -121,7 +143,7 @@ export function drawMap(f: PanelsFrame): void {
     f.rect(ex - 2 - pulse, ey - 2 - pulse, 5 + pulse * 2, 5 + pulse * 2, s.edgeEvent.accent);
     f.textC(s.edgeEvent.dirLabel, clamp(ex, cx - R + 10, cx + R - 10), ey - 9, s.edgeEvent.accent);
   }
-  if (s.rimNomad) {
+  if (s.rimNomad && (!fogged || fog.known(s.rimNomad.fireX, s.rimNomad.fireY))) {
     const nm = s.rimNomad;
     const [nx, ny] = at(nm.fireX, nm.fireY);
     f.circle(nx, ny, 3, nm.accent);
@@ -130,8 +152,12 @@ export function drawMap(f: PanelsFrame): void {
   }
 
   // 7. Night enemies (red dots; pulsing crimson/gold square for bosses)
+  // Bosses always; the rest only within sight or the fire's light, as on the overlay.
+  const lightR = s.fire.lit ? s.fireLightRadius : 0;
   for (const e of s.enemies) {
     if (e.hp <= 0) continue;
+    if (fogged && !e.isBoss && (e.x - s.hero.x) ** 2 + (e.y - s.hero.y) ** 2 > FOG_SIGHT * FOG_SIGHT &&
+      (e.x - s.fire.x) ** 2 + (e.y - s.fire.y) ** 2 > lightR * lightR) continue;
     const [ex, ey] = at(e.x, e.y);
     if (e.isBoss) {
       const bp = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;

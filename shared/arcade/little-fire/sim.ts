@@ -27,6 +27,7 @@ import { mulberry32, seededRandom, type SeededRandom } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
 import { CAVE_TILE, caveTileKey } from "./cave";
+import { Fog, FOG_ROAD, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
@@ -588,6 +589,10 @@ export class LittleFireSim implements RendererPort {
   showMap = false;
   /** The see-through map over the world while play goes on (Tab, or the MAP button's first press). */
   mapOverlay = false;
+  /** The overlay map's zoom: 0 near, 1 far (`OVERLAY_ZOOMS`). */
+  mapZoom = 0;
+  /** What of the valley the overlay map shows: revealed as the hero walks, kept in the save. */
+  fog = new Fog();
   showSheet = false;
   sheetTab: SheetTab = "hero";
   /** The GEAR tab's selected slot. */
@@ -1144,7 +1149,19 @@ export class LittleFireSim implements RendererPort {
     this.events.push("select");
   }
 
-  /** The MAP button: off, then the overlay (once enabled) over play, then the full map, then off. */
+  /** The MAP button: off, the overlay near, the overlay far, the full map, then off (without the overlay: off and the full map). */
+  /** Reveals the fog around the hero; a new run (or an older save) first learns the clearing, the roads and its found camps. */
+  private stepFog(): void {
+    const fog = this.fog;
+    if (!fog.seeded) {
+      fog.seeded = true;
+      fog.reveal(this.fire.x, this.fire.y, FOG_SIGHT * 1.5);
+      for (const [x0, y0, x1, y1] of this.roads) fog.revealLine(x0, y0, x1, y1, FOG_ROAD);
+      for (const n of this.npcs) if (n.discovered) fog.reveal(n.fireX, n.fireY, FOG_SIGHT);
+    }
+    if (this.t % 6 === 0) fog.reveal(this.hero.x, this.hero.y, FOG_SIGHT);
+  }
+
   private cycleMap(): void {
     if (!MAP_OVERLAY_ENABLED) {
       this.showMap = !this.showMap;
@@ -1153,8 +1170,9 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.showMap) this.showMap = false;
+    else if (this.mapOverlay && this.mapZoom === 0) this.mapZoom = 1;
     else if (this.mapOverlay) { this.mapOverlay = false; this.showMap = true; this.showSheet = false; }
-    else this.mapOverlay = true;
+    else { this.mapOverlay = true; this.mapZoom = 0; }
     this.events.push("panel");
   }
 
@@ -1294,6 +1312,7 @@ export class LittleFireSim implements RendererPort {
     this.caveEntrance = null;
     this.caveEntrances = [];
     this.relics = [];
+    this.fog = new Fog();
     this.caveMode.caveAttempted = false;
     this.caveMode.caveRun++;
     this.caveMode.resetGuardian();
@@ -2530,8 +2549,11 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (isDown && code === "Tab" && MAP_OVERLAY_ENABLED) {
+      // Tab: off, near, far, off.
       this.showMap = false;
-      this.mapOverlay = !this.mapOverlay;
+      if (!this.mapOverlay) { this.mapOverlay = true; this.mapZoom = 0; }
+      else if (this.mapZoom === 0) this.mapZoom = 1;
+      else this.mapOverlay = false;
       this.events.push("panel");
       return true;
     }
@@ -2962,6 +2984,7 @@ export class LittleFireSim implements RendererPort {
       gustCd: this.stormSystem.gustCd,
       guardian: this.caveMode.guardian,
       village: this.villageSystem.village,
+      fog: this.fog.encode(),
       oaths: this.oaths.length ? [...this.oaths] : undefined,
       valhallaRun: this.valhallaRun || undefined,
       oathDay: this.oathDay,
@@ -3000,6 +3023,8 @@ export class LittleFireSim implements RendererPort {
     this.oaths = (save.oaths ?? []).filter(id => id in OATH_BY_ID);
     this.valhallaRun = !!save.valhallaRun;
     this.oathDay = save.oathDay ?? save.day;
+    // A save from before the fog knows nothing: it is seeded fresh, with the found camps.
+    this.fog = Fog.decode(save.fog);
     this.villageSystem.burnIfDue();
     this.foeSystem.taskCursor = save.taskCursor;
     this.wandererSystem.wispCd = save.wispCd;
@@ -3068,6 +3093,7 @@ export class LittleFireSim implements RendererPort {
     this.clockSystem.stepClock();
     this.stormSystem.step();
     this.stepLightning();
+    this.stepFog();
     this.villageSystem.step();
     if (this.day !== dayBefore && this.state === "play") {
       this.villageSystem.burnIfDue();

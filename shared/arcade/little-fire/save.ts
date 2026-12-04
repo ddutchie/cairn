@@ -131,6 +131,8 @@ export interface LittleFireSave {
   guardian?: GuardianState | null;
   /** The village as the run left it (optional for the same reason; a save without it rebuilds it from the seed). */
   village?: Village | null;
+  /** The overlay map's fog of war, as hex (optional; a save without it starts the fog afresh). */
+  fog?: string;
   /** Valhalla's sworn oaths (optional; none before Valhalla). */
   oaths?: OathId[];
   /** A run started from the title in Valhalla mode: oaths from the first dawn. */
