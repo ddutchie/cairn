@@ -1534,6 +1534,7 @@ export class LittleFireSim implements RendererPort {
     nextId: () => sim.nextId++,
     soundAt: (event, at) => sim.soundSystem.soundAt(event, at),
     burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
+    dust: (...args) => sim.particleSystem.spawnDust(...args),
     addScore: (points) => sim.addScore(points),
     isWater: (x, y) => sim.isWater(x, y),
     isEnemyBlocked: (...args) => sim.isEnemyBlocked(...args),
@@ -1873,6 +1874,8 @@ export class LittleFireSim implements RendererPort {
       wall.hits--;
       this.soundSystem.soundAt("impact-stone", wall);
       this.particleSystem.spawnBurst(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 10, "#c0aa8b", wall.hits ? 6 : 15);
+      // Each blow shakes dust off the wall; the last brings it down in a cloud.
+      this.particleSystem.spawnDust(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 4, "#b0a291", wall.hits ? 4 : 16, wall.hits ? 0.6 : 1.4);
       if (!wall.hits) this.banner("HIDDEN ALCOVE", "#ffd58c");
       return true;
     }

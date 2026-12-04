@@ -47,7 +47,7 @@ const CAVE_SIGHT_TILES = 8;
 export type CaveCtx = Pick<SimCtx,
   | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "caveEntrance" | "caveEntrances"
   | "damageEnemy" | "damageToHero" | "day" | "endRun" | "enemies" | "events" | "groundHeight" | "hero"
-  | "healFxT" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
+  | "dust" | "healFxT" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
   | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles"
   | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics">;
@@ -144,6 +144,7 @@ export class CaveMode {
     this.resetRoutes();
     this.ctx.soundAt("world-pot-break", pot);
     this.ctx.burst(pot.x, pot.y, 5, "#c98d64", 11);
+    this.ctx.dust(pot.x, pot.y, this.ctx.surfaceZ(pot.x, pot.y) + 2, "#b49a86", 6);
     if (pot.healing > 0 && this.ctx.hero.hp < this.ctx.hero.maxHp) {
       const healed = Math.min(pot.healing, this.ctx.hero.maxHp - this.ctx.hero.hp);
       this.ctx.hero.hp += healed;

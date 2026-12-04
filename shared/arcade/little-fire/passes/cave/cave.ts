@@ -457,7 +457,10 @@ export function drawCave(f: CaveFrame): void {
     if (crypt && Math.abs(mouthY - hero.y) < 200 && Math.abs(region.x - hero.x) < 180) {
       drawCryptDoorway(f, cam, region.x, mouthY, s.surfaceZ(region.x, mouthY + 9), 24, style);
     }
-    if (unlocked && final) drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
+    if (unlocked && final) {
+      drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
+      if (!revealing && !s.calm) drawChestGlints(f, cam, chestX, chestY, chestLevel);
+    }
   }
   if (!s.calm) drawCaveAmbience(f, cam, cave, drained);
   prof?.end("props");
@@ -537,6 +540,15 @@ export function drawCave(f: CaveFrame): void {
   }
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
+    if (p.kind === "smoke") {
+      // Dust: a stippled puff that swells as it thins out.
+      const age = 1 - p.life / Math.max(1, p.maxLife);
+      const hs = p.size * (0.6 + age * 0.9);
+      fb.stipple = true;
+      fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs * 0.6, p.x + hs, p.y + hs, p.z + hs * 0.6, r, g, b);
+      fb.stipple = false;
+      continue;
+    }
     const size = Math.max(0.6, p.size * 0.45);
     fb.drawBox(cam, p.x - size, p.y - size, p.z - size, p.x + size, p.y + size, p.z + size, r, g, b);
   }
@@ -762,4 +774,26 @@ function drawCryptDoorway(f: CaveFrame, cam: Cam3D, x: number, y: number, g: num
   }
   fb.drawBox(cam, x - gap - 6, y - 1, g + 27, x + gap + 6, y + 7, g + 33, sr + 6, sg + 6, sb + 6);
   fb.drawBox(cam, x - 3, y - 1.5, g + 26, x + 3, y + 7.5, g + 34, tr * 0.6 + sr * 0.5, tg * 0.6 + sg * 0.5, tb * 0.6 + sb * 0.5);
+}
+
+/**
+ * Treasure glints: small four-pointed twinkles over the closed chest, each on
+ * its own beat, brighter as the hero comes up the alcove.
+ */
+function drawChestGlints(f: CaveFrame, cam: Cam3D, x: number, y: number, z: number): void {
+  const s = f.sim, fb = f.fb;
+  const near = 1 - Math.min(1, Math.max(0, (Math.hypot(s.hero.x - x, s.hero.y - y) - 40) / 160));
+  if (near <= 0) return;
+  fb.glowPaint = 240;
+  for (let i = 0; i < 4; i++) {
+    const cycle = (s.animT + i * 37) % 90;
+    if (cycle >= 22) continue;
+    const k = Math.sin((cycle / 22) * Math.PI) * near;
+    const gx = x + Math.sin(i * 2.4) * 7, gy = y + Math.cos(i * 1.7) * 3, gz = z + 9 + (i % 3) * 3;
+    const arm = 0.6 + 2.2 * k, w = 0.35;
+    const g = Math.round(200 + 55 * k);
+    fb.drawBox(cam, gx - arm, gy - w, gz - w, gx + arm, gy + w, gz + w, 255, g, Math.round(150 + 60 * k), false, 1);
+    fb.drawBox(cam, gx - w, gy - w, gz - arm, gx + w, gy + w, gz + arm, 255, g, Math.round(150 + 60 * k), false, 1);
+  }
+  fb.glowPaint = 0;
 }

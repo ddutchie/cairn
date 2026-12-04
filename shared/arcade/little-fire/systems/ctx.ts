@@ -37,6 +37,7 @@ export interface SimCtx {
   readonly nextId: () => number;
   readonly soundAt: LittleFireSim["soundSystem"]["soundAt"];
   readonly burst: LittleFireSim["particleSystem"]["spawnBurst"];
+  readonly dust: LittleFireSim["particleSystem"]["spawnDust"];
   readonly addScore: LittleFireSim["addScore"];
   readonly isWater: LittleFireSim["isWater"];
   readonly isEnemyBlocked: LittleFireSim["isEnemyBlocked"];

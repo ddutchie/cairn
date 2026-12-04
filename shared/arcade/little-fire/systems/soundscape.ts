@@ -280,6 +280,8 @@ export class SoundSystem {
   /** The last lightning strike (animT and where), for the renderer's flash. Its thunder follows later. */
   lightning: { t: number; x: number; y: number } | null = null;
   private pendingThunder: { at: number; x: number; y: number } | null = null;
+  /** Footstep echoes waiting to come back off the far walls of a big hall. */
+  private stepEchoes: { at: number; event: LittleFireCue["event"]; gain: number; pan: number }[] = [];
 
   /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
   stepSoundscape(): void {
@@ -287,6 +289,12 @@ export class SoundSystem {
     if (th && this.ctx.animT >= th.at) {
       this.pendingThunder = null;
       this.soundAt("amb-thunder", th);
+    }
+    while (this.stepEchoes.length && this.ctx.animT >= this.stepEchoes[0].at) {
+      const echo = this.stepEchoes.shift()!;
+      if (this.soundCues.length < 48) {
+        this.soundCues.push({ event: echo.event, x: this.ctx.hero.x, y: this.ctx.hero.y, gain: echo.gain, pan: echo.pan, muffle: 0.7 });
+      }
     }
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextAmbientCallAt) return;
     const zone = this.ctx.cave ? this.ctx.currentZone : this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
@@ -334,6 +342,29 @@ export class SoundSystem {
     }
   }
 
+  /**
+   * In a wide hall a footstep comes back off the far walls: a faint, dull
+   * repeat a beat later, later and louder the more open floor there is round
+   * the hero. Narrow passages and side tunnels stay dry.
+   */
+  private echoStep(cave: NonNullable<SoundCtx["cave"]>, h: { x: number; y: number }): void {
+    let open = 0;
+    const reach = 5;
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        if (cave.world.floor.has(caveTileKey(h.x + dx * CAVE_TILE, h.y + dy * CAVE_TILE))) open++;
+      }
+    }
+    const openness = open / ((2 * reach + 1) ** 2);
+    if (openness < 0.55 || this.stepEchoes.length >= 4) return;
+    const k = (openness - 0.55) / 0.45;
+    const side = this.ctx.soundRand() < 0.5 ? -1 : 1;
+    this.stepEchoes.push({
+      at: this.ctx.animT + Math.round(7 + k * 9), event: "step-stone",
+      gain: 0.12 + 0.18 * k, pan: side * (0.25 + 0.3 * this.ctx.soundRand()),
+    });
+  }
+
   stepSound(): void {
     const h = this.ctx.hero;
     const cave = this.ctx.cave;
@@ -347,6 +378,7 @@ export class SoundSystem {
         }
       }
       this.soundAt(wet ? "step-water" : "step-stone", h);
+      if (!wet) this.echoStep(cave, h);
     } else if (this.ctx.bridgeDeckAt(h.x, h.y).onBridge) {
       this.soundAt("step-wood", h);
     } else {
