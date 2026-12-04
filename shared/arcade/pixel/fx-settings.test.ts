@@ -4,9 +4,10 @@ import { arcadeFx, capCrisp, renderScale, res3dScale, DEBUG3D_GROUPS, DEBUG3D_VI
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
 describe("arcade visual effect settings", () => {
-  it("lists every debug view in exactly one menu group", () => {
+  it("lists every WebGL debug view in exactly one menu group", () => {
     const listed = DEBUG3D_GROUPS.flatMap((g) => g.views.map(([v]) => v));
-    expect([...listed].sort()).toEqual([...DEBUG3D_VIEWS].sort());
+    // "probes" is native-only (the mobile Metal menu lists it).
+    expect([...listed].sort()).toEqual(DEBUG3D_VIEWS.filter((v) => v !== "probes").sort());
   });
 
   it("parses saved JSON or objects, falling back per field", () => {

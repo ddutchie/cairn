@@ -71,7 +71,7 @@ const isVolume = (v: unknown): v is VolumeLevel => VOLUME_LEVELS.some(([level]) 
  * The order is the shader's view index (`uDebugView`), so append only; menus
  * show them through `DEBUG3D_GROUPS` instead.
  */
-export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics", "wakes", "albedo", "bent", "motion"] as const;
+export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics", "wakes", "albedo", "bent", "motion", "probes"] as const;
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
 
 /** One pass in the debug-view menus. */
@@ -83,7 +83,8 @@ export interface Debug3dGroup {
 /**
  * The debug views as every menu shows them, in pipeline order: the final image,
  * then what the scene pass writes, the lighting built on it, the post effects,
- * and the gameplay overlays. Covers every view in `DEBUG3D_VIEWS` exactly once.
+ * and the gameplay overlays. Covers every view in `DEBUG3D_VIEWS` once, except "probes": the
+ * native renderer's GI probe grid, listed only in the mobile Metal menu (`PixelGameRoute.tsx`).
  */
 export const DEBUG3D_GROUPS: readonly Debug3dGroup[] = [
   { title: "Output", views: [["off", "Final"]] },

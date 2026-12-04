@@ -13,7 +13,7 @@ const RENDERERS: [ArcadeRenderer, string][] = [["metal", "Metal"], ["webgl", "We
 const METAL_DEBUG3D_GROUPS: readonly Debug3dGroup[] = [
   { title: "Output", views: [["off", "Final"]] },
   { title: "Surfaces", views: [["albedo", "Albedo"], ["normal", "Normals"], ["scene", "Lit scene"]] },
-  { title: "Ray tracing", views: [["ao", "AO"], ["gi", "GI"], ["ssr", "Reflections"]] },
+  { title: "Ray tracing", views: [["ao", "AO"], ["gi", "GI"], ["probes", "GI probes"], ["ssr", "Reflections"]] },
 ];
 const CRISP: [CrispLevel, string][] = [[0, "Off"], [2, "2×"], [4, "4×"]];
 const RES3D: [Res3d, string][] = [["game", "Game"], ["double", "Double"], ["full", "Full"]];

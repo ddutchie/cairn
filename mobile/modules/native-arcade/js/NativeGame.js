@@ -15,7 +15,7 @@ import { ADVANCE, GLYPH_H, GLYPH_W } from "../../../../shared/arcade/pixel/font"
 import { buildLightVP } from "../../../../shared/arcade/gpu/shaders/sun-shadow";
 import { grassTemplate } from "../../../../shared/arcade/gpu/shaders/grass";
 import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
-import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "../../../../shared/arcade/gpu/shaders/blue-noise";
+import { STBN_RG_B64, STBN_SIZE, STBN_SLICES } from "../../../../shared/arcade/gpu/shaders/stbn";
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
@@ -218,9 +218,17 @@ function rgba(hex) {
   return color;
 }
 
-function rect(x, y, w, h, color, a = 1) {
-  if (!capturing || w <= 0 || h <= 0 || a <= 0) return;
-  const c = rgba(color);
+// The HUD's clip (the painter's clipRect: ticker text inside its frame), as [x0, y0, x1, y1], or null.
+let hudClip = null;
+
+/** One HUD quad, cut to the clip: every HUD quad is an axis-aligned rectangle, so clipping is exact. */
+function overlayQuad(x, y, w, h, r, g, b, a) {
+  if (hudClip) {
+    const x0 = Math.max(x, hudClip[0]), y0 = Math.max(y, hudClip[1]);
+    const x1 = Math.min(x + w, hudClip[2]), y1 = Math.min(y + h, hudClip[3]);
+    if (x1 <= x0 || y1 <= y0) return;
+    x = x0; y = y0; w = x1 - x0; h = y1 - y0;
+  }
   const i = overlay.size;
   overlay.reserve(i + 8);
   const data = overlay.data;
@@ -228,11 +236,17 @@ function rect(x, y, w, h, color, a = 1) {
   data[i + 1] = y;
   data[i + 2] = w;
   data[i + 3] = h;
-  data[i + 4] = c[0];
-  data[i + 5] = c[1];
-  data[i + 6] = c[2];
+  data[i + 4] = r;
+  data[i + 5] = g;
+  data[i + 6] = b;
   data[i + 7] = a;
   overlay.size += 8;
+}
+
+function rect(x, y, w, h, color, a = 1) {
+  if (!capturing || w <= 0 || h <= 0 || a <= 0) return;
+  const c = rgba(color);
+  overlayQuad(x, y, w, h, c[0], c[1], c[2], a);
 }
 
 const glyphRuns = [];
@@ -640,18 +654,7 @@ const surface = {
           if (pixels[n] !== r || pixels[n + 1] !== g || pixels[n + 2] !== b || pixels[n + 3] !== pa) break;
           run++;
         }
-        const i = overlay.size;
-        overlay.reserve(i + 8);
-        const data = overlay.data;
-        data[i] = dx + col * scaleX;
-        data[i + 1] = dy + row * scaleY;
-        data[i + 2] = run * scaleX;
-        data[i + 3] = scaleY;
-        data[i + 4] = r / 255;
-        data[i + 5] = g / 255;
-        data[i + 6] = b / 255;
-        data[i + 7] = (pa / 255) * alpha;
-        overlay.size += 8;
+        overlayQuad(dx + col * scaleX, dy + row * scaleY, run * scaleX, scaleY, r / 255, g / 255, b / 255, (pa / 255) * alpha);
         col += run;
       }
     }
@@ -676,7 +679,12 @@ const surface = {
   },
   clipRect(x, y, w, h, run) {
     if (mode2d) { surf2d.clipRect(x, y, w, h, run); return; }
-    run();
+    // Nested clips intersect, as the canvas's do.
+    const outer = hudClip;
+    hudClip = outer
+      ? [Math.max(x, outer[0]), Math.max(y, outer[1]), Math.min(x + w, outer[2]), Math.min(y + h, outer[3])]
+      : [x, y, x + w, y + h];
+    try { run(); } finally { hudClip = outer; }
   }
 };
 const backend = {
@@ -827,9 +835,11 @@ globalThis.nativeGame = {
     return backgroundTerrain && !backgroundTerrain.failed ? `background built ${workerCells} cells` : "synchronous";
   },
   grassTemplate: grassTemplate(),
-  // WebGL's blue-noise tile (RG8, row-major), so the traced passes use the same offsets.
-  blueNoise: BLUE_NOISE_RG_B64,
-  blueNoiseSize: BLUE_NOISE_SIZE,
+  // Spatiotemporal blue noise (RG8): 16 slices of 64×64 stacked vertically. Slice 0 is an ordinary
+  // blue-noise tile, so passes that read y & 63 still get one; traced GI steps a slice per frame.
+  blueNoise: STBN_RG_B64,
+  blueNoiseSize: STBN_SIZE,
+  blueNoiseSlices: STBN_SLICES,
   resize(w, h, top, bottom, left, right) {
     lastW = w;
     lastH = h;
@@ -1021,6 +1031,8 @@ globalThis.nativeGame = {
       drawMs, packMs: performance.now() - packStart, newMeshCount: newMeshes.length,
       outboxMs, preSimMs: simStart - frameStart, totalMs: performance.now() - frameStart, simLoopMs, steps,
       bench: bench?.phase ?? null, benchNote: bench?.note ?? null, benchBotMs,
-      focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1 };
+      focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1,
+      // Where the GI probe grid centres: the hero, in games that have one.
+      probeCenter: sim?.hero ? [sim.hero.x, sim.hero.y, sim.hero.z ?? 0] : null };
   }
 };

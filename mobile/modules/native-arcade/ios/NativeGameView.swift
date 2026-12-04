@@ -137,11 +137,25 @@ final class NativeGameView: PlatformView {
     private var giFrame = 0
     private var giValid = false
     private var giTracePipeline: MTLRenderPipelineState?
+    // GI probe grid (nativeProbeUpdate): two ping-pong ambient-cube textures round the hero.
+    private var probePipeline: MTLComputePipelineState?
+    private var probeTextures: [MTLTexture] = []
+    private var probeFlip = 0
+    private var probeFrame: Float = 0
+    private var probeReset = true
+    private var probeCenter: [Double]?
+    private var probeDebugPipeline: MTLRenderPipelineState?
+    /// The grid the last probe update used, for the debug view (drawn before this frame's update).
+    private var lastProbeGrid = [SIMD4<Float>](repeating: .zero, count: 2)
+    private static let probeN = 24, probeNZ = 6
+    private static let probeSpacing: Float = 12, probeSpacingZ: Float = 8
+    private static let probesOn = !ProcessInfo.processInfo.arguments.contains("--no-probes")
     private var giFilterPipeline: MTLRenderPipelineState?
     // Pass views: `--view NAME` shows one pass's output in place of the frame (post passes
     // off, TAA still accumulating). `--view-cycle` steps through them every 3 s;
     // `--capture-views` writes Documents/view-NAME.png for each, one second apart.
-    static let passViews = ["final", "ao", "gi", "gi-raw", "reflect", "foam", "albedo", "normal", "light"]
+    static let passViews = ["final", "ao", "gi", "gi-raw", "reflect", "foam", "albedo", "normal", "light", "probes"]
+    static let probeView = 9
     private static let fixedView: Int = {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "--view"), i + 1 < args.count else { return 0 }
@@ -458,7 +472,11 @@ final class NativeGameView: PlatformView {
         overlayPipeline = try pipeline("nativeHUDVertex", "nativeHUDFragment", blend: true)
         skyPipeline = try pipeline("nativeFullscreenVertex", "nativeSky", depth: true, motion: true)
         var giTrace: MTLRenderPipelineState?, giFilter: MTLRenderPipelineState?
+        var probeUpdate: MTLComputePipelineState?
         if rt {
+            if let fn = lib.makeFunction(name: "nativeProbeUpdate") {
+                probeUpdate = try device.makeComputePipelineState(function: fn)
+            }
             giTrace = try pipeline("nativeFullscreenVertex", "nativeGITrace", motion: true)
             giFilter = try pipeline("nativeFullscreenVertex", "nativeGIFilter")
         }
@@ -479,6 +497,12 @@ final class NativeGameView: PlatformView {
         sprites.colorAttachments[1].sourceAlphaBlendFactor = .one
         sprites.colorAttachments[1].destinationAlphaBlendFactor = .one
         billboardPipeline = try device.makeRenderPipelineState(descriptor: sprites)
+        var probeDebug: MTLRenderPipelineState?
+        if let pv = lib.makeFunction(name: "nativeProbeDebugVertex"), let pf = lib.makeFunction(name: "nativeProbeDebugFragment") {
+            sprites.vertexFunction = pv
+            sprites.fragmentFunction = pf
+            probeDebug = try? device.makeRenderPipelineState(descriptor: sprites)
+        }
         presentPipeline = try pipeline("nativeFullscreenVertex", "nativePresentFragment")
         taaPipeline = try pipeline("nativeFullscreenVertex", "nativeTAA")
         finishPipeline = try pipeline("nativeFullscreenVertex", "nativeFinish")
@@ -511,6 +535,8 @@ final class NativeGameView: PlatformView {
         super.init(frame: .zero)
         Self.live += 1
         giTracePipeline = giTrace
+        probePipeline = probeUpdate
+        probeDebugPipeline = probeDebug
         giFilterPipeline = giFilter
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
            let source = game.objectForKeyedSubscript("terrainWorkerSource")?.toString() {
@@ -530,10 +556,12 @@ final class NativeGameView: PlatformView {
         if let encoded = game.objectForKeyedSubscript("blueNoise")?.toString(),
            let data = Data(base64Encoded: encoded) {
             let side = Int(game.objectForKeyedSubscript("blueNoiseSize")?.toInt32() ?? 64)
-            let noise = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg8Unorm, width: side, height: side, mipmapped: false)
+            let slices = max(1, Int(game.objectForKeyedSubscript("blueNoiseSlices")?.toInt32() ?? 1))
+            let tall = side * slices
+            let noise = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg8Unorm, width: side, height: tall, mipmapped: false)
             noise.usage = .shaderRead
-            if data.count == side * side * 2, let texture = device.makeTexture(descriptor: noise) {
-                data.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0,
+            if data.count == side * tall * 2, let texture = device.makeTexture(descriptor: noise) {
+                data.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, side, tall), mipmapLevel: 0,
                                                        withBytes: $0.baseAddress!, bytesPerRow: side * 2) }
                 blueNoise = texture
             }
@@ -771,7 +799,9 @@ final class NativeGameView: PlatformView {
         }
         guard copy(frame.bytes("uniforms"), into: &uniforms) == 268 * 4,
               let uniformBuffer = uniforms else { return }
+        probeCenter = frame.doubles("probeCenter")
         if frame.bool("cut") {
+            probeReset = true
             historyValid = false
             giValid = false
             fogValid = false
@@ -922,7 +952,8 @@ final class NativeGameView: PlatformView {
         }
         let captureView = Self.captureViews && viewStep >= 0 && viewStep < Self.passViews.count &&
             (presentedCount - Self.viewWarmup) % viewFrames == viewFrames - 1
-        frameUniforms[316] = Float(passView)
+        // The probe view is the final image with the probes drawn in; the shaders see view 0.
+        frameUniforms[316] = Float(passView == Self.probeView ? 0 : passView)
         let giOn = !is2DOnly && traced && rtGI && taaActive && giHistory.count == 2 && giFinal != nil
         frameUniforms[317] = giOn && giValid ? 1 : 0
         frameUniforms[319] = traced && rtShadows ? 1 : 0
@@ -999,6 +1030,17 @@ final class NativeGameView: PlatformView {
             sceneEncoder.setRenderPipelineState(billboardPipeline)
             sceneEncoder.setVertexBuffer(billboards, offset: 0, index: 0)
             sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: billboardCount)
+        }
+        if passView == Self.probeView, let probeDebugPipeline, probeTextures.count == 2, lastProbeGrid[1].z > 0.5 {
+            sceneEncoder.setDepthStencilState(billboardDepthState)
+            sceneEncoder.setRenderPipelineState(probeDebugPipeline)
+            sceneEncoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
+            sceneEncoder.setVertexBytes(&lastProbeGrid, length: 32, index: 4)
+            sceneEncoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
+            sceneEncoder.setFragmentBytes(&lastProbeGrid, length: 32, index: 4)
+            sceneEncoder.setFragmentTexture(probeTextures[probeFlip], index: 0)
+            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6,
+                                        instanceCount: Self.probeN * Self.probeN * Self.probeNZ)
         }
         sceneEncoder.endEncoding()
         if giOn { encodeGI(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
@@ -1424,6 +1466,49 @@ final class NativeGameView: PlatformView {
             encoder.endEncoding()
         }
         let cur = giFrame & 1, prev = (giFrame + 1) & 1
+        // The probe grid first: every probe traces its rays and blends into the other texture.
+        var grid = [SIMD4<Float>](repeating: .zero, count: 2)
+        var probes: MTLTexture = puddleTexture!
+        if Self.probesOn, let probePipeline, let center = probeCenter, center.count == 3 {
+            if probeTextures.isEmpty {
+                let w = Self.probeN * 6, h = Self.probeN * Self.probeNZ
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
+                d.usage = [.shaderRead, .shaderWrite]
+                d.storageMode = .shared
+                let zeros = [UInt16](repeating: 0, count: w * h * 4)
+                probeTextures = (0..<2).compactMap { _ in
+                    let t = device.makeTexture(descriptor: d)
+                    t?.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: zeros, bytesPerRow: w * 8)
+                    return t
+                }
+            }
+            if probeTextures.count == 2, let encoder = command.makeComputeCommandEncoder() {
+                let half = SIMD3<Float>(Float(Self.probeN / 2), Float(Self.probeN / 2), Float(Self.probeNZ / 2))
+                let origin = SIMD3<Float>((Float(center[0]) / Self.probeSpacing).rounded(.down),
+                                          (Float(center[1]) / Self.probeSpacing).rounded(.down),
+                                          (Float(center[2]) / Self.probeSpacingZ).rounded(.down)) - half
+                grid[0] = SIMD4<Float>(origin, Self.probeSpacing)
+                grid[1] = SIMD4<Float>(Self.probeSpacingZ, probeFrame, 1, probeReset ? 1 : 0)
+                encoder.setComputePipelineState(probePipeline)
+                encoder.setTexture(probeTextures[probeFlip], index: 0)
+                encoder.setTexture(probeTextures[1 - probeFlip], index: 1)
+                encoder.setBuffer(uniforms, offset: 0, index: 1)
+                encoder.setBytes(&grid, length: 32, index: 4)
+                encoder.setAccelerationStructure(top, bufferIndex: 2)
+                encoder.setBuffer(materials, offset: 0, index: 3)
+                encoder.useResources(rayScene.resident, usage: .read)
+                let count = Self.probeN * Self.probeN * Self.probeNZ
+                encoder.dispatchThreads(MTLSize(width: count, height: 1, depth: 1),
+                                        threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+                encoder.endEncoding()
+                probeFlip = 1 - probeFlip
+                probes = probeTextures[probeFlip]
+                probeFrame += 1
+                probeReset = false
+                grid[1].w = 0
+                lastProbeGrid = grid
+            }
+        }
         // Fused trace + temporal accumulation: avoids writing/reading an intermediate giRaw buffer.
         pass([giHistory[cur], giCount[cur]], giTracePipeline) { e in
             var params = SIMD4<Float>(Float(giHistory[cur].width), Float(giHistory[cur].height), giValid ? 1 : 0, 0)
@@ -1434,6 +1519,8 @@ final class NativeGameView: PlatformView {
             e.setFragmentTexture(giCount[prev], index: 3)
             e.setFragmentTexture(motion, index: 4)
             e.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
+            e.setFragmentTexture(probes, index: 5)
+            e.setFragmentBytes(&grid, length: 32, index: 4)
             e.setFragmentAccelerationStructure(top, bufferIndex: 2)
             e.setFragmentBuffer(materials, offset: 0, index: 3)
             e.useResources(rayScene.resident, usage: .read, stages: .fragment)
@@ -1581,6 +1668,7 @@ final class NativeGameView: PlatformView {
         case "albedo": return 6
         case "normal": return 7
         case "scene", "light": return 8
+        case "probes": return probeView
         default: return 0
         }
     }
@@ -2317,7 +2405,7 @@ final class NativeGameView: PlatformView {
     #if NATIVE_RT
     using namespace metal::raytracing;
     struct RTMaterial { float4 rows[3]; const device float* records; uint stride; uint kind; float4 style; };
-    struct RTHit { bool hit; float t; float3 p; float3 n; float3 color; float emission; float sunK; bool lit; bool sway; };
+    struct RTHit { bool hit; float t; float3 p; float3 n; float3 color; float emission; float sunK; bool lit; bool sway; bool back; };
     // Shadow rays: any hit will do, so the traversal stops at the first one and nothing is shaded.
     bool rtOccluded(float3 o, float3 d, float tMax, instance_acceleration_structure scene) {
         ray r(o, d, 0.02, tMax);
@@ -2344,7 +2432,8 @@ final class NativeGameView: PlatformView {
         float3 c = float3(dot(float4(v[6], v[7], v[8], 1.0), m.rows[0]), dot(float4(v[6], v[7], v[8], 1.0), m.rows[1]), dot(float4(v[6], v[7], v[8], 1.0), m.rows[2]));
         float3 n = cross(b - a, c - a);
         n *= rsqrt(max(dot(n, n), 1e-12));
-        out.n = dot(n, d) > 0.0 ? -n : n;
+        out.back = dot(n, d) > 0.0;
+        out.n = out.back ? -n : n;
         out.t = h.distance;
         out.p = o + d * h.distance;
         out.sway = m.kind == 2;
@@ -2382,7 +2471,22 @@ final class NativeGameView: PlatformView {
     }
     // Bounce light for traced GI: point lights (fire, lantern, torches) count `pointGain` times, and the
     // surface's colour is pushed further from grey so what it bounces is tinted by what it is.
-    float3 rtBounce(RTHit h, constant float4* u, float pointGain) {
+    // How far round a point light its flame's glowing cubes reach.
+    constant float RT_FLAME_R = 3.0;
+    bool rtNearLight(float3 q, constant float4* u) {
+        for (int i = 0; i < int(u[10].w); i++) {
+            if (distance(nativeLightPos(i, u).xyz, q) < RT_FLAME_R + 1.0) return true;
+        }
+        return false;
+    }
+    // How likely the light-aimed GI ray picks light i from q: brightness over distance², 0 out of reach.
+    float rtLightWeight(int i, float3 q, constant float4* u) {
+        float4 lp = nativeLightPos(i, u), c = nativeLightCol(i, u);
+        float d2 = max(distance_squared(lp.xyz, q), 1.0);
+        if (d2 > lp.w * lp.w) return 0.0;
+        return max(0.0, c.w) * dot(c.xyz, float3(0.299, 0.587, 0.114)) / d2;
+    }
+    float3 rtBounce(RTHit h, constant float4* u, float pointGain, bool skipGlow = false) {
         float3 light = float3(1.0);
         if (h.lit) {
             light = mix(u[6].xyz, u[5].xyz, h.n.z * 0.5 + 0.5);
@@ -2398,7 +2502,122 @@ final class NativeGameView: PlatformView {
         }
         float l = dot(h.color, float3(0.299, 0.587, 0.114));
         float3 tint = max(l + (h.color - l) * 1.6, 0.0);
-        return tint * (light + max(0.0, h.emission));
+        // Glowing cubes (flames, embers, lit windows) are far brighter than the walls they light:
+        // in GI their glow counts several times over, more in the dark.
+        float emit = skipGlow ? 0.0 : max(0.0, h.emission) * (1.0 + 2.0 * pointGain);
+        return tint * (light + emit);
+    }
+    // GI probe grid (a light DDGI): PROBE_N × PROBE_N × PROBE_NZ probes round the hero, each an ambient
+    // cube (six directions) of incoming light, kept in a toroidal texture so the grid scrolls without
+    // copying. Texel (face + 6·(x mod N), (y mod N) + N·(z mod NZ)); faces 0…2 carry the probe's world
+    // cell in alpha (a stale texel is one whose cell differs), face 3's alpha is 0 for a probe in rock.
+    // grid[0] = (origin cell x, y, z, spacing), grid[1] = (vertical spacing, frame, on, 0).
+    constant int PROBE_N = 24;
+    constant int PROBE_NZ = 6;
+    uint2 probeTexel(int3 cell, int face) {
+        int3 m = int3(((cell.x % PROBE_N) + PROBE_N) % PROBE_N, ((cell.y % PROBE_N) + PROBE_N) % PROBE_N,
+                      ((cell.z % PROBE_NZ) + PROBE_NZ) % PROBE_NZ);
+        return uint2(face + 6 * m.x, m.y + PROBE_N * m.z);
+    }
+    float3 probeCellPos(int3 cell, constant float4* grid) {
+        return float3(float(cell.x) * grid[0].w, float(cell.y) * grid[0].w, float(cell.z) * grid[1].x);
+    }
+    bool probeLive(texture2d<float> probes, int3 cell) {
+        float4 a = probes.read(probeTexel(cell, 0)), b = probes.read(probeTexel(cell, 1));
+        float4 c = probes.read(probeTexel(cell, 2)), d = probes.read(probeTexel(cell, 3));
+        return a.a == float(cell.x & 2047) && b.a == float(cell.y & 2047) && c.a == float(cell.z & 2047) && d.a > 0.5;
+    }
+    float3 probeEval(texture2d<float> probes, int3 cell, float3 n) {
+        float3 n2 = n * n;
+        return n2.x * probes.read(probeTexel(cell, n.x >= 0.0 ? 0 : 1)).rgb
+             + n2.y * probes.read(probeTexel(cell, n.y >= 0.0 ? 2 : 3)).rgb
+             + n2.z * probes.read(probeTexel(cell, n.z >= 0.0 ? 4 : 5)).rgb;
+    }
+    // Light arriving at q (normal n) from the eight probes round it: trilinear, leaning away from
+    // probes behind the surface, skipping stale probes and probes in rock. 0 off the grid.
+    float3 probeIrradiance(texture2d<float> probes, constant float4* grid, float3 q, float3 n) {
+        if (grid[1].z < 0.5) return 0.0;
+        float3 g = float3(q.x / grid[0].w, q.y / grid[0].w, q.z / grid[1].x);
+        int3 base = int3(floor(g));
+        float3 f = g - float3(base);
+        int3 lo = int3(grid[0].xyz);
+        float3 sum = 0.0;
+        float wSum = 0.0;
+        for (int i = 0; i < 8; i++) {
+            int3 o = int3(i & 1, (i >> 1) & 1, i >> 2);
+            int3 cell = base + o;
+            int3 local = cell - lo;
+            if (any(local < 0) || local.x >= PROBE_N || local.y >= PROBE_N || local.z >= PROBE_NZ) continue;
+            if (!probeLive(probes, cell)) continue;
+            float3 tri = mix(1.0 - f, f, float3(o));
+            float3 dir = normalize(probeCellPos(cell, grid) - q + n * 0.5);
+            float wrap = (dot(dir, n) + 1.0) * 0.5;
+            float w = tri.x * tri.y * tri.z * (wrap * wrap + 0.05);
+            sum += probeEval(probes, cell, n) * w;
+            wSum += w;
+        }
+        return wSum > 1e-4 ? sum / wSum : 0.0;
+    }
+    // One thread per probe: 12 rays in a spherical Fibonacci spiral, turned a new way each frame; each
+    // hit brings its own light plus what the grid held there last frame (so bounces build up without
+    // limit), misses bring the sky. Blended into last frame's value for that cell.
+    kernel void nativeProbeUpdate(texture2d<float> old [[texture(0)]],
+                                  texture2d<float, access::write> next [[texture(1)]],
+                                  constant float4* u [[buffer(1)]], constant float4* grid [[buffer(4)]],
+                                  instance_acceleration_structure rtScene [[buffer(2)]],
+                                  const device RTMaterial* rtMaterials [[buffer(3)]],
+                                  uint id [[thread_position_in_grid]]) {
+        if (id >= uint(PROBE_N * PROBE_N * PROBE_NZ)) return;
+        int3 local = int3(int(id) % PROBE_N, (int(id) / PROBE_N) % PROBE_N, int(id) / (PROBE_N * PROBE_N));
+        int3 cell = int3(grid[0].xyz) + local;
+        float3 pos = probeCellPos(cell, grid);
+        float dark = 1.0 - saturate(dot(u[5].xyz, float3(0.299, 0.587, 0.114)) * 4.0);
+        float3 lumW = float3(0.299, 0.587, 0.114);
+        float skyScale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 0.02);
+        float spin = fract(grid[1].y * 0.618034) * 6.2831853;
+        float cs = cos(spin), sn = sin(spin);
+        const int RAYS = 12;
+        float3 acc[6];
+        float wAcc[6];
+        for (int f = 0; f < 6; f++) { acc[f] = float3(0.0); wAcc[f] = 0.0; }
+        int backs = 0;
+        for (int k = 0; k < RAYS; k++) {
+            float zk = 1.0 - (float(k) + 0.5) * 2.0 / float(RAYS);
+            float rk = sqrt(max(0.0, 1.0 - zk * zk));
+            float ang = float(k) * 2.3999632 + fract(grid[1].y * 0.7548777) * 2.3999632;
+            float3 d = float3(rk * cos(ang), rk * sin(ang), zk);
+            d = float3(d.x * cs - d.z * sn, d.y, d.x * sn + d.z * cs);
+            RTHit h = rtCast(pos, d, mix(64.0, 96.0, dark), rtScene, rtMaterials);
+            float3 L;
+            if (!h.hit) {
+                L = rtSky(d, u) * skyScale * 0.5;
+            } else {
+                if (h.back) backs++;
+                L = h.back ? float3(0.0) : rtBounce(h, u, 1.0 + 1.5 * dark);
+                if (!h.back) {
+                    float l = dot(h.color, lumW);
+                    L += max(l + (h.color - l) * 1.6, 0.0) * probeIrradiance(old, grid, h.p, h.n) * 0.9;
+                }
+            }
+            float3 axes[6] = {float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1)};
+            for (int f = 0; f < 6; f++) {
+                float w = max(0.0, dot(d, axes[f]));
+                acc[f] += L * w;
+                wAcc[f] += w;
+            }
+        }
+        // A probe inside rock sees mostly the backs of faces: mark it dead so nothing reads it.
+        float alive = backs * 10 > RAYS * 6 ? 0.0 : 1.0;
+        bool fresh = grid[1].w > 0.5 || !(old.read(probeTexel(cell, 0)).a == float(cell.x & 2047)
+                     && old.read(probeTexel(cell, 1)).a == float(cell.y & 2047)
+                     && old.read(probeTexel(cell, 2)).a == float(cell.z & 2047));
+        float keep = fresh ? 0.0 : 0.9;
+        float tags[6] = {float(cell.x & 2047), float(cell.y & 2047), float(cell.z & 2047), alive, 0.0, 0.0};
+        for (int f = 0; f < 6; f++) {
+            float3 now = wAcc[f] > 0.0 ? acc[f] / wAcc[f] : 0.0;
+            float3 prev = old.read(probeTexel(cell, f)).rgb;
+            next.write(float4(mix(now, prev, keep), tags[f]), probeTexel(cell, f));
+        }
     }
     float3 rtShade(RTHit h, constant float4* u) {
         float3 lit = rtLit(h, u);
@@ -2785,6 +3004,40 @@ final class NativeGameView: PlatformView {
         out.motion = half4(0.0, 0.0, 0.0, 2.0);
         return out;
     }
+    #if NATIVE_RT
+    // "GI probes" debug view: every probe as a small sphere, each point of it lit by the probe's
+    // ambient cube in that direction; a probe marked as in rock is dark red. Drawn into the scene.
+    struct ProbeDotOut { float4 position [[position]]; float2 uv; uint probe [[flat]]; };
+    vertex ProbeDotOut nativeProbeDebugVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+                                              constant float4* u [[buffer(1)]], constant float4* grid [[buffer(4)]]) {
+        constexpr float2 corners[6] = {float2(-1,-1), float2(1,-1), float2(1,1),
+                                        float2(-1,-1), float2(1,1), float2(-1,1)};
+        int3 local = int3(int(instance) % PROBE_N, (int(instance) / PROBE_N) % PROBE_N, int(instance) / (PROBE_N * PROBE_N));
+        float3 c = probeCellPos(int3(grid[0].xyz) + local, grid);
+        float2 k = corners[id];
+        float r = 1.1;
+        float3 p = c + u[1].xyz * (r * k.x) + u[2].xyz * (r * k.y);
+        float3 d = p - u[0].xyz;
+        float z = dot(d, u[3].xyz);
+        float n = u[2].w, f = u[3].w;
+        return {float4(dot(d, u[1].xyz) * u[0].w + u[67].x * z, dot(d, u[2].xyz) * u[1].w + u[67].y * z, f * (z - n) / (f - n), z),
+                k, instance};
+    }
+    fragment SceneTargets nativeProbeDebugFragment(ProbeDotOut in [[stage_in]], constant float4* u [[buffer(1)]],
+                                                   constant float4* grid [[buffer(4)]], texture2d<float> probes [[texture(0)]]) {
+        float d2 = dot(in.uv, in.uv);
+        if (d2 >= 1.0) discard_fragment();
+        int3 local = int3(int(in.probe) % PROBE_N, (int(in.probe) / PROBE_N) % PROBE_N, int(in.probe) / (PROBE_N * PROBE_N));
+        int3 cell = int3(grid[0].xyz) + local;
+        // The sphere's normal, from its facing disc: right, up, and back toward the camera.
+        float3 nrm = normalize(u[1].xyz * in.uv.x + u[2].xyz * in.uv.y - u[3].xyz * sqrt(1.0 - d2));
+        float3 rgb = probeLive(probes, cell) ? probeEval(probes, cell, nrm) : float3(0.35, 0.02, 0.02);
+        SceneTargets out;
+        out.color = half4(half3(rgb), 1.0h);
+        out.motion = half4(0.0, 0.0, 0.0, 2.0);
+        return out;
+    }
+    #endif
     float nativeViewDepth(float depth, constant float4* u) {
         float n = u[2].w, f = u[3].w;
         return n * f / (f - depth * (f - n));
@@ -3332,7 +3585,8 @@ final class NativeGameView: PlatformView {
                                      depth2d<float> prevDepth [[texture(1)]], texture2d<float> hist [[texture(2)]],
                                      texture2d<float> count [[texture(3)]], texture2d<float> motion [[texture(4)]],
                                      texture2d<float> blueNoise [[texture(7)]], constant float4* u [[buffer(1)]],
-                                     constant float4& params [[buffer(0)]] RT_BIND) {
+                                     constant float4& params [[buffer(0)]], texture2d<float> probes [[texture(5)]],
+                                     constant float4* grid [[buffer(4)]] RT_BIND) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 sz = params.xy;
         float valid = params.z;
@@ -3349,21 +3603,96 @@ final class NativeGameView: PlatformView {
         float z = dot(p - u[0].xyz, u[3].xyz);
         float3 t1 = normalize(cross(n, abs(n.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
         float3 t2 = cross(n, t1);
-        float2 base2 = fract(blueNoise.read(uint2(px) & 63u).rg + u[78].w * float2(0.7548777, 0.5698403));
+        // Spatiotemporal blue noise: one slice per frame, shifted along R2 each time the slices wrap.
+        uint frameN = uint(u[78].w);
+        uint slices = max(1u, blueNoise.get_height() / 64u);
+        float2 base2 = fract(blueNoise.read((uint2(px) & 63u) + uint2(0u, (frameN % slices) * 64u)).rg
+                             + float(frameN / slices) * float2(0.7548777, 0.5698403));
         float open = 0.0;
         float3 bounce = 0.0, sky = 0.0;
         // How dark the scene's ambient is (night, caves): 0 in daylight, 1 in the dark.
         float dark = 1.0 - saturate(dot(u[5].xyz, float3(0.299, 0.587, 0.114)) * 4.0);
-        for (int k = 0; k < 2; k++) {
-            float2 xi = fract(base2 + float(k) * float2(0.5, 0.5));
+        // Rays per pixel from last frame: 4 where the surface is enclosed (AO below half, so most of
+        // its light is bounce) or its history is new, else 2.
+        float2 here = (float2(px) + 0.5) / sz;
+        int rays = (valid > 0.5 && hist.sample(s, here).a >= 0.5 && count.sample(s, here).r >= 4.0) ? 2 : 4;
+        for (int k = 0; k < rays; k++) {
+            float2 xi = fract(base2 + float(k) * float2(0.7548777, 0.5698403));
             float r = sqrt(xi.x), phi = 6.2831853 * xi.y;
             float3 d = t1 * (r * cos(phi)) + t2 * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - xi.x));
-            RTHit h = rtCast(p + n * (0.08 + z * 0.002), d, 64.0, rtScene, rtMaterials);
+            // In the dark (night, caves) rays reach further and far walls keep more of their bounce.
+            RTHit h = rtCast(p + n * (0.08 + z * 0.002), d, mix(64.0, 96.0, dark), rtScene, rtMaterials);
             if (!h.hit || (h.sway && h.t < 3.0)) { open += 1.0; sky += rtSky(d, u); continue; }
             float aoNear = 1.0 - smoothstep(3.0, 14.0, h.t);
-            float bounceW = 1.0 - smoothstep(10.0, 56.0, h.t);
+            float bounceW = 1.0 - smoothstep(mix(10.0, 24.0, dark), mix(56.0, 90.0, dark), h.t);
             open += 1.0 - aoNear;
-            bounce += rtBounce(h, u, 1.0 + 1.5 * dark) * bounceW;
+            // Glow within a flame's reach of a light is the light-aimed ray's job (below), not this one's.
+            float3 hitLight = rtBounce(h, u, 1.0 + 1.5 * dark, rtNearLight(h.p, u));
+            // Second bounce, nearly free: last frame's GI where the ray landed, when that spot was on
+            // screen and not hidden then. Light builds up over frames and reaches round corners.
+            bool onScreen = false;
+            float3 hc = nativePrevClip(h.p, u);
+            float2 huv = hc.xy / max(hc.z, 1e-4) * float2(0.5, -0.5) + 0.5;
+            if (valid > 0.5 && hc.z > u[70].w && all(huv > 0.0) && all(huv < 1.0)) {
+                float hd = prevDepth.sample(s, huv);
+                float nz = u[70].w, fz = u[71].w;
+                float hz = nz * fz / (fz - hd * (fz - nz));
+                if (hd < 1.0 && abs(hz - hc.z) < max(0.8, hc.z * 0.04)) {
+                    float l = dot(h.color, float3(0.299, 0.587, 0.114));
+                    hitLight += max(l + (h.color - l) * 1.6, 0.0) * hist.sample(s, huv).rgb;
+                    onScreen = true;
+                }
+            }
+            // Off screen (or hidden last frame): the probe grid's light there instead.
+            if (!onScreen) {
+                float l = dot(h.color, float3(0.299, 0.587, 0.114));
+                hitLight += max(l + (h.color - l) * 1.6, 0.0) * probeIrradiance(probes, grid, h.p, h.n);
+            }
+            bounce += hitLight * bounceW;
+        }
+        // Back to the two-ray scale the gains were tuned on.
+        float perRay = 2.0 / float(rays);
+        bounce *= perRay; sky *= perRay; open *= perRay;
+        // Light-aimed ray (next-event estimation): pick one light by brightness over distance², aim
+        // into a cone round its flame, and count the glow it hits, weighted by the cone and the pick.
+        // Hemisphere rays rarely find a flame a few units across; this finds it every frame.
+        {
+            int nl = int(u[10].w);
+            float wsum = 0.0;
+            for (int i = 0; i < nl; i++) wsum += rtLightWeight(i, p, u);
+            if (wsum > 0.0) {
+                float2 xl = fract(base2 + float2(0.3819660, 0.7548777));
+                float pick = xl.x * wsum, pdf = 0.0;
+                int li = 0;
+                for (int i = 0; i < nl; i++) {
+                    float w = rtLightWeight(i, p, u);
+                    li = i; pdf = w / wsum;
+                    if (pick < w) break;
+                    pick -= w;
+                }
+                float3 to = nativeLightPos(li, u).xyz - p;
+                float dist = length(to);
+                if (dist > RT_FLAME_R + 0.5 && pdf > 0.0) {
+                    float3 w0 = to / dist;
+                    float cosMax = sqrt(max(0.0, 1.0 - (RT_FLAME_R / dist) * (RT_FLAME_R / dist)));
+                    float cosT = mix(1.0, cosMax, xl.y);
+                    float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
+                    float ph = 6.2831853 * nativeHash12(float2(px) + float(frameN) * 7.13);
+                    float3 a1 = normalize(cross(w0, abs(w0.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+                    float3 a2 = cross(w0, a1);
+                    float3 d = a1 * (sinT * cos(ph)) + a2 * (sinT * sin(ph)) + w0 * cosT;
+                    float cosN = dot(d, n);
+                    if (cosN > 0.0) {
+                        RTHit h = rtCast(p + n * (0.08 + z * 0.002), d, dist + RT_FLAME_R, rtScene, rtMaterials);
+                        if (h.hit && h.emission > 0.0) {
+                            // Two-ray scale: an average of L over cosine-weighted rays is E/π; the cone
+                            // estimate of the same is L cosθ / (π pdf) = L cosθ · 2(1 − cosMax).
+                            float3 le = rtBounce(h, u, 1.0 + 1.5 * dark, false);
+                            bounce += le * (cosN * 2.0 * (1.0 - cosMax) / pdf) * 2.0;
+                        }
+                    }
+                }
+            }
         }
         float3 add = bounce * (0.5 * 0.42 * u[78].z);
         if (u[77].z > 0.5) {

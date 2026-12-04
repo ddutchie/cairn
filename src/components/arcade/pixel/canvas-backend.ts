@@ -442,7 +442,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Isolated pass for the tri programs (shadow-on-world reads it here;
     // the composite pass reads the same index in present()).
     const debugAcoustics = arcadeFx().debug3d === "acoustics";
-    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
+    // "probes" is the native renderer's GI probe grid; WebGL has none, so it shows the final image.
+    const debugView = arcadeFx().debug3d === "probes" ? "off" : arcadeFx().debug3d;
+    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(debugView));
     // Temporal upscaling draws the scene smaller and lets TAA rebuild the
     // Crisp size; debug views show the raw passes, so they skip it.
     const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
