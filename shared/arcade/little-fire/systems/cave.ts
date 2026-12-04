@@ -685,7 +685,9 @@ export class CaveMode {
       this.heroFlowGoal = { x: tx, y: ty };
       // A tapped route steps round pressure plates and cracked flags; walking onto one is the player's own doing.
       const avoid = cave.trapAvoid;
-      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z);
+      // Only as far as the hero plus some room: it keeps the field a quarter second and may drift back.
+      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z,
+        { x: hero.x, y: hero.y, slack: 8 });
     }
     return this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z) ?? { x: tx, y: ty };
   }

@@ -107,8 +107,13 @@ export class CaveFlow {
     return n;
   }
 
+  /**
+   * `from` (a walker's position) ends the flood `slack` steps past the walker's tile: the field fills
+   * outward from the goal, so nothing further on is ever read by `next` from there. A walker it never
+   * reaches (another level) still gets the whole radius.
+   */
   build(floor: Floor, goalX: number, goalY: number, radius: number, open: (column: number, row: number) => boolean,
-    decks: Decks = NO_DECKS, goalZ?: number): void {
+    decks: Decks = NO_DECKS, goalZ?: number, from?: { x: number; y: number; slack: number }): void {
     const dist = this.dist;
     dist.clear();
     const gc = Math.floor(goalX / CAVE_TILE), gr = Math.floor(goalY / CAVE_TILE);
@@ -118,6 +123,7 @@ export class CaveFlow {
     if (!goal) return;
     const queueC = [gc], queueR = [gr], queueCell = [goal], queueKey = [this.goalKey];
     dist.set(this.goalKey, 0);
+    const fromC = from ? Math.floor(from.x / CAVE_TILE) : NaN, fromR = from ? Math.floor(from.y / CAVE_TILE) : NaN;
     for (let i = 0; i < queueC.length; i++) {
       const c = queueC[i], r = queueR[i], cell = queueCell[i];
       const d = dist.get(queueKey[i])!;
@@ -132,6 +138,7 @@ export class CaveFlow {
           if (dist.has(key)) continue;
           if (dc && dr && (!diagonalOk(floor, decks, cell, next, c, r, dc, dr, this.maxStep) || !open(nc, r) || !open(c, nr))) continue;
           dist.set(key, d + 1);
+          if (nc === fromC && nr === fromR) radius = Math.min(radius, d + 1 + from!.slack);
           queueC.push(nc);
           queueR.push(nr);
           queueCell.push(next);
