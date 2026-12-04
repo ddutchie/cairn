@@ -190,6 +190,21 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
       const hx = ix - BAKE_R / BAKE_CELL;
       const hh = hash2(hx, hy, 19 + salt);
 
+      // Puddles gather where the ground dips and is nearly flat: concavity against the 8 neighbours,
+      // with a bonus on rutted road and a little noise. The mark (140..255) is the hollow's depth, and
+      // deeper hollows fill first in rain (see PUDDLE_GLSL). Never in camp, by fires or in the cavern.
+      if (rCamp >= 38 && !nearNpcFire && zone !== "cavern" && ix > 0 && iy > 0 && ix < n - 1 && iy < n - 1) {
+        let sum = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) sum += heights[(iy + dy) * n + ix + dx];
+        const dip = sum / 8 - h;
+        const gx = heights[i + 1] - heights[i - 1], gy = heights[i + n] - heights[i - n];
+        const slope = Math.hypot(gx, gy) / (4 * BAKE_CELL);
+        if (slope < 0.25) {
+          const score = clamp(dip / 3, 0, 0.6) + (onRoad ? 0.35 : 0) + hash2(ix, iy, 31 + salt) * 0.25 - slope;
+          if (score > 0.45) puddles[i] = Math.round(140 + Math.min(1, score) * 115);
+        }
+      }
+
       // Soil triplets come from pre-parsed biome tables (zero per-cell hex parsing).
       let base: readonly [number, number, number];
       let grassKind = 0;
@@ -197,7 +212,6 @@ export function bakeGround(src: BakedGroundSource): BakedGround {
         base = hh < 0.5 ? CLEARING_RGB[0] : CLEARING_RGB[1]; // warm camp earth
       } else if (onRoad) {
         base = hh < 0.45 ? ROAD_RGB[0] : ROAD_RGB[1]; // dark rich dirt path
-        if (rCamp >= 38 && hash2(ix, iy, 31 + salt) > 0.86) puddles[i] = Math.round(140 + hash2(ix, iy, 32 + salt) * 115);
       } else if (zone === "cavern") {
         base = hh < 0.35 ? CAVERN_RGB[0] : hh < 0.7 ? CAVERN_RGB[1] : CAVERN_RGB[2];
       } else if (zone === "crags") {

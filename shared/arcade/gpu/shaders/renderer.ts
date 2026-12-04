@@ -1099,13 +1099,13 @@ export function makePortRenderer(
     }
   };
   let landScorchCount = 0;
-  let landWet: [number, number, number] = [0, 0, 0];
+  let landWet: [number, number, number, number] = [0, 0, 0, 0];
   let puddleSource: Uint8Array | null = null;
   let puddleTexture: GLTexture | null = null;
   const drawSet = (s: Set) => {
     gl.useProgram(portProg);
     gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
-    gl.uniform3f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2]);
+    gl.uniform4f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2], s.bounds ? landWet[3] : 0);
     for (const name of PORT_ATTRS) {
       if (locs[name] < 0) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
@@ -1363,7 +1363,7 @@ export function makePortRenderer(
       }
     },
     setLandWetness(wetness): void {
-      landWet = wetness ? [wetness.amount, wetness.side, wetness.extent] : [0, 0, 0];
+      landWet = wetness ? [wetness.amount, wetness.side, wetness.extent, wetness.level] : [0, 0, 0, 0];
       if (!wetness) return;
       gl.useProgram(portProg);
       gl.activeTexture(gl.TEXTURE0 + 6);

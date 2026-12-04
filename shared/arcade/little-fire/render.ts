@@ -206,6 +206,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
   private wet = 0;
+  /** Standing water 0..1: fills slower than the ground soaks and lingers long after it dries. */
+  private puddleLevel = 0;
   /** Eased cloud cover for the GPU sky and reflections (see SKY_COVER). */
   private skyCover = 0.3;
   private lastCam: Cam3D | null = null;
@@ -811,6 +813,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get cellLit() { return r.cellLit; },
       get sharedCellLit() { return r.sharedCellLit; },
       get wet() { return r.wet; },
+      get puddleLevel() { return r.puddleLevel; },
       get sky() { return r.sky; },
       get staticLandKey() { return r.staticLandKey; },
       set staticLandKey(v) { r.staticLandKey = v; },
@@ -1082,6 +1085,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.weather.step(screenType, screenType === "none" ? 0 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
       this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
+      this.puddleLevel = isRainy(s.weather) ? Math.min(1, this.puddleLevel + 1 / 520) : Math.max(0, this.puddleLevel - 1 / 3600);
     }
     this.stepWildlife(steps);
   }

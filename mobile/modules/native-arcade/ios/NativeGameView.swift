@@ -822,6 +822,8 @@ final class NativeGameView: PlatformView {
         // u[108] = camera cutaway (hero chest, amount), from NativeGame.js.
         let cutaway = frame.doubles("cutaway") ?? []
         for i in 0..<4 { frameUniforms[432 + i] = Float(cutaway.count == 4 ? cutaway[i] : 0) }
+        // u[109].x = puddle level (standing water, lingers after the ground dries).
+        frameUniforms[436] = Float(frame.num("puddleLevel") ?? 0)
         if let extra = frame.doubles("extraLights"), extra.count == 64 {
             for i in 0..<64 { frameUniforms[368 + i] = Float(extra[i]) }
         }
@@ -2351,11 +2353,16 @@ final class NativeGameView: PlatformView {
         }
         return visibility * 0.2;
     }
-    float nativePuddleMask(float2 world, float3 wet, texture2d<float> map) {
-        if (wet.x <= 0.12) return 0.0;
+    // As PUDDLE_GLSL: level is the puddle level (u[109].x), deeper marks fill first.
+    float nativePuddleCellFill(float fill, float mark) {
+        float depth = saturate((mark - 0.55) / 0.45);
+        return saturate((fill - (1.0 - depth) * 0.55) / 0.45);
+    }
+    float nativePuddleMask(float2 world, float3 wet, float level, texture2d<float> map) {
+        if (level <= 0.12) return 0.0;
         float2 grid = (world + wet.z) * (wet.y / (2.0 * wet.z));
         if (any(grid < 0.0) || any(grid >= wet.y)) return 0.0;
-        float fill = smoothstep(0.12, 0.95, wet.x);
+        float fill = smoothstep(0.12, 0.95, level);
         int2 first = int2(floor(grid - 0.5));
         float closest = -1.0;
         float second = -1.0;
@@ -2367,16 +2374,18 @@ final class NativeGameView: PlatformView {
             if (mark <= 0.0) continue;
             float2 offset = (grid - (float2(cell) + 0.5)) * float2(1.0, 1.10);
             float d = length(offset);
-            float radius = mix(0.12, 0.45, fill) * mix(0.84, 1.0, mark);
+            float cf = nativePuddleCellFill(fill, mark);
+            if (cf <= 0.0) continue;
+            float radius = mix(0.12, 0.45, cf) * mix(0.84, 1.0, mark);
             float margin = radius - d;
             second = max(second, min(margin, closest));
             closest = max(closest, margin);
-            strength = max(strength, mark * (1.0 - smoothstep(0.48, 0.78, d)));
+            strength = max(strength, mark * sqrt(cf) * (1.0 - smoothstep(0.48, 0.78, d)));
         }
         float blend = 0.52 * fill * fill;
         float overlap = max(blend - (closest - second), 0.0);
         float joined = closest + overlap * overlap / max(4.0 * blend, 0.001);
-        return strength * fill * smoothstep(-0.065, 0.0, joined);
+        return strength * smoothstep(-0.065, 0.0, joined);
     }
     // The game's colour grade, as enh-port.ts: per channel on 0-255 (or 0-511) steps,
     // saturation first, with lit energy above white kept as headroom.
@@ -2863,7 +2872,7 @@ final class NativeGameView: PlatformView {
                 if (d2 < mark.z * mark.z) base *= 1.0 - mark.w * (1.0 - sqrt(d2) / mark.z);
             }
             float3 wet = u[66].xyz;
-            puddle = nativePuddleMask(in.world.xy, wet, puddleMap);
+            puddle = nativePuddleMask(in.world.xy, wet, u[109].x, puddleMap);
             base *= (1.0 - 0.22 * wet.x) * (1.0 - 0.16 * puddle);
             if (puddle > 0.02) {
                 float puddleFoam = 0.0;

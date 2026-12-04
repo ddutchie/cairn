@@ -769,7 +769,7 @@ export class Framebuffer3D {
   /** Little Fire terrain material marks: x, y, radius, darkness. */
   readonly gpuScorches = new Float32Array(12 * 4);
   gpuScorchCount = 0;
-  gpuLandWetness: { amount: number; puddles: Uint8Array; side: number; extent: number } | null = null;
+  gpuLandWetness: { amount: number; level: number; puddles: Uint8Array; side: number; extent: number } | null = null;
   /** Optional backend that draws its own resident river geometry. */
   drawResidentRiver?: (version: number, cells: readonly PortRiverCell[]) => void;
   /** Let a backend prepare a cell's upload data when terrain is generated ahead of view. */

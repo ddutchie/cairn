@@ -44,7 +44,7 @@ export interface LandCellCache {
 export type TerrainFrame = Pick<FrameCtx,
   | "afterlife" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
   | "heightAt" | "horizonMeshes" | "horizonPeaks" | "horizonWorld" | "sharedCellLit" | "sim" | "sky"
-  | "landCellCache" | "propRadius" | "staticLandKey" | "staticLandVer" | "staticWaterCells" | "wet">;
+  | "landCellCache" | "propRadius" | "staticLandKey" | "staticLandVer" | "staticWaterCells" | "wet" | "puddleLevel">;
 
 export function drawTerrainAndRiver(f: TerrainFrame): void {
   const { cam } = f;
@@ -111,7 +111,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     // Newly exposed cells use the same inputs as retained cells until the
     // next material update, so moving the window cannot leave color seams.
     snowCov = cache.snow;
-    fb.gpuLandWetness = { amount: wet, puddles: bakePuddles, side: BAKE_N, extent: BAKE_R };
+    fb.gpuLandWetness = { amount: wet, level: f.puddleLevel, puddles: bakePuddles, side: BAKE_N, extent: BAKE_R };
   }
   const wetK = 1 - 0.22 * wet;
   const heatSources = fb.gpuOnly ? cache.heats : heats;
@@ -493,7 +493,9 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         aoB = (c00 + c11 + c01) / 3;
       }
     }
-    const puddle = bi >= 0 && f.wet > 0.12 ? (bakePuddles[bi] / 255) * f.wet : 0;
+    const pm = bi >= 0 ? bakePuddles[bi] / 255 : 0;
+    // Deeper hollows (higher mark) fill first, as puddleCellFill in PUDDLE_GLSL.
+    const puddle = pm > 0 && f.puddleLevel > 0.12 ? pm * clamp((f.puddleLevel - (1 - clamp((pm - 0.55) / 0.45, 0, 1)) * 0.55) / 0.45, 0, 1) : 0;
     const wk = sc * wetK * (1 - 0.16 * puddle);
     const vA = aoA * wk, vB = aoB * wk * 0.95;
     let rA = clamp(Math.round(br * vA), 0, 255), gA = clamp(Math.round(bg * vA), 0, 255), bA = clamp(Math.round(bb * vA), 0, 255);
