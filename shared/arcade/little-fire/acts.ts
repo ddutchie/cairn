@@ -3,10 +3,9 @@
  * boss night. An act sets the weather for its days, and a card opens it at
  * dawn. Pure, so the clock, the HUD and the tests agree.
  *
- * Not built yet (see DESIGN.md "Planned: Acts"): mist and blizzard (Act I's and
- * Act III's mist days are breezes for now, Act IV's blizzard is snow), class
- * skills and Valhalla (after night 12 the run goes on as
- * before, a Titan every third night).
+ * After night 12 comes Valhalla (`epilogueCard`, `valhallaLine`, and the
+ * oaths in `oaths.ts`), with a Titan every third night; class skills arrive
+ * with the acts (`skills.ts`).
  */
 import type { WeatherKind } from "./sim";
 
