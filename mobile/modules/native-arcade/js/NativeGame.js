@@ -791,6 +791,13 @@ globalThis.nativeGame = {
   up() { sim.up(); },
   key(code, down) { if (!paused) sim.setKey?.(code, down); },
   setDaylight() { sim.setPhase("day"); },
+  /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
+  setCave() {
+    sim.setPhase("day");
+    sim.discoverCave();
+    if (sim.caveEntrance) Object.assign(sim.hero, sim.caveEntrance);
+    sim.enterCave();
+  },
   setCozyNight(exitAfterFrames) {
     sim.calm = true;
     if (enterCozyNight(0)) cozyExitFrames = exitAfterFrames;

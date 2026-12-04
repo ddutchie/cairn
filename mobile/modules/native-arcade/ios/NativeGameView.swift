@@ -327,6 +327,9 @@ final class NativeGameView: PlatformView {
         self.game = game
         game.invokeMethod("boot", withArguments: [boot as Any? ?? NSNull()])
         if let exception = context.exception { throw NativeGameError.script(exception.toString()) }
+        if ProcessInfo.processInfo.arguments.contains("--cave") {
+            game.invokeMethod("setCave", withArguments: [])
+        }
         if ProcessInfo.processInfo.arguments.contains("--shadow-day") {
             game.invokeMethod("setDaylight", withArguments: [])
         }
@@ -2400,7 +2403,7 @@ final class NativeGameView: PlatformView {
                 }
                 #if NATIVE_RT
                 // Trace shadows for the top 4 lights (sorted by reach/priority); remaining cave lights shade without shadow rays.
-                float hole = (i + 1 == int(u[27].z)) ? max(8.0, u[8].w) : 10.0;
+                float hole = (i + 1 == int(u[27].z)) ? max(2.0, u[8].w) : 10.0;
                 if (tracedShadows && i < 4 && d > hole + 2.0 && c.w * reach * reach * face > 0.015) {
                     float z = shadowXi.x * 2.0 - 1.0, phi = 6.2831853 * shadowXi.y;
                     float3 ball = float3(sqrt(max(0.0, 1.0 - z * z)) * float2(cos(phi), sin(phi)), z) * 1.5;
@@ -2763,7 +2766,7 @@ final class NativeGameView: PlatformView {
                 if (j + 1 == int(u[27].z)) {
                     #if NATIVE_RT
                     if (u[79].w > 0.5) {
-                        float hole = max(8.0, u[8].w);
+                        float hole = max(2.0, u[8].w);
                         visibility = (d > hole && rtOccluded(p, -delta / d, d - hole, rtScene)) ? 0.0 : 1.0;
                     } else
                     #endif

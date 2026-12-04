@@ -169,14 +169,16 @@ export function drawCave(f: CaveFrame): void {
   const lanternBob = s.calm ? 0 : Math.sin(hero.walkPhase * 2) * 0.45;
   const lanternSway = s.calm ? 0 : Math.sin(s.animT * 0.1) * 0.35;
   const heroDownK = hero.knockdownTimer > 0 ? Math.min(1, hero.knockdownTimer / 18) : 0;
-  const lanternX = hero.x + fwdX * 1.5 + rightX * (5.6 + lanternSway);
-  const lanternY = hero.y + fwdY * 1.5 + rightY * (5.6 + lanternSway);
+  const lanternX = hero.x + fwdX * 1.5 + rightX * (8.1 + lanternSway);
+  const lanternY = hero.y + fwdY * 1.5 + rightY * (8.1 + lanternSway);
   const lanternZ = hero.z + 8.8 + lanternBob - 5.2 * heroDownK;
   const torch: RigPointLight = {
     x: lanternX + rightX * 1.2,
     y: lanternY + rightY * 1.2,
     z: lanternZ + 2.2,
-    r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 5,
+    // The hole only clears the lantern's own frame: the hero stays fully outside it (the
+    // nearest point of the body is ~6 away), so the hero casts a whole shadow, never fragments.
+    r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 3,
   };
   const points = [torch, ...chosen];
   // The cube the hero holds up at the chest lights the alcove.
