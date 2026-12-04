@@ -3,7 +3,7 @@
  * forest and what they leave at its edge.
  */
 import { bannerMesh } from "../../pixel/lowpoly";
-import { drawRig, HUMANOID_SLOTS, humanoidPose, posePart } from "../../pixel/rig";
+import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, posePart } from "../../pixel/rig";
 import { rgb } from "../../pixel/terrain";
 import type { FrameCtx } from "./frame";
 import { treeWind } from "./shared";
@@ -47,7 +47,7 @@ export function drawNpcs(f: NpcsFrame): void {
     } else {
       npcPose.parts[0].pitch = Math.sin(s.t * 0.05 + n.x) * 0.04;
     }
-    drawRig(fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
+    drawMovingRig(n, fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
 
     // Camp banner in the wanderer's colours (slice 20), snapping in the wind.
     const bx = n.fireX - 20, by = n.fireY + 10; // back-left of the fire, clear of the name label
@@ -82,7 +82,7 @@ export function drawRimNomad(f: NpcsFrame): void {
     } else {
       pose.parts[0].pitch = Math.sin(s.t * 0.05 + nm.x) * 0.04;
     }
-    drawRig(fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
+    drawMovingRig(nm, fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
     const bx = nm.fireX - 20, by = nm.fireY + 10;
     if (!s.calm) {
       const sw = treeWind(s.weather) * 1.4 * (0.7 + 0.3 * Math.sin(s.t * 0.27 + nm.fireX * 0.07));

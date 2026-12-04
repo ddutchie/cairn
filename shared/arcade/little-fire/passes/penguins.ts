@@ -3,7 +3,7 @@
  * flipper flaps, and the ember carried in the beak of a thief. The visual half
  * of `systems/penguins.ts`.
  */
-import { drawRig, type RigPose } from "../../pixel/rig";
+import { drawMovingRig, type RigPose } from "../../pixel/rig";
 import type { FrameCtx } from "./frame";
 
 export function drawPenguins(f: FrameCtx): void {
@@ -29,7 +29,7 @@ export function drawPenguins(f: FrameCtx): void {
     };
     const pyaw = -p.yaw + Math.PI;
     const swimPitch = inWater ? 0.85 : 0;
-    drawRig(fb, cam, pKit, pPose, p.x, p.y, p.z, pyaw, 1.15, f.sunExposure(p.x, p.y, p.z + 8), swimPitch, 0);
+    drawMovingRig(p, fb, cam, pKit, pPose, p.x, p.y, p.z, pyaw, 1.15, f.sunExposure(p.x, p.y, p.z + 8), swimPitch, 0);
     if (p.carryingEmber) {
       const ex = p.x + Math.sin(p.yaw) * 6.2;
       const ey = p.y + Math.cos(p.yaw) * 6.2;

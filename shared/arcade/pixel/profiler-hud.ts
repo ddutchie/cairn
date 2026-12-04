@@ -17,6 +17,7 @@
  */
 
 import { ADVANCE, FONT, fontSafe, GLYPH_H, GLYPH_W } from "./font";
+import { debug3dLabel, type Debug3dView } from "./fx-settings";
 
 export interface ProfilerHudStats {
   /** Exact GL draw calls issued for the frame (shadows + sky + geometry + post). */
@@ -241,6 +242,14 @@ export function drawHitchButton(ctx: HudCtx, label: string): void {
   text(ctx, label, Math.round((HITCH_BTN_W - (label.length * ADVANCE - 1)) / 2), 3, BLUE);
 }
 
+/** The benchmark row under the hitch row: a label, amber while it runs. */
+export function drawBenchRow(ctx: HudCtx, label: string, running: boolean): void {
+  box(ctx, HUD_W, PASS_H);
+  ctx.fillStyle = EDGE;
+  ctx.fillRect(0, 0, 1, PASS_H);
+  text(ctx, label, 3, 3, running ? AMBER : BLUE);
+}
+
 function box(ctx: HudCtx, w: number, h: number): void {
   ctx.fillStyle = BG;
   ctx.fillRect(0, 0, w, h);
@@ -261,6 +270,6 @@ export function drawPassRow(ctx: HudCtx, pass: string): void {
   box(ctx, HUD_W, PASS_H);
   ctx.fillStyle = EDGE;
   ctx.fillRect(0, 0, 1, PASS_H);
-  text(ctx, `PASS: ${pass === "off" ? "FINAL" : pass}`, 3, 3, pass === "off" ? INK : AMBER);
+  text(ctx, `PASS: ${debug3dLabel(pass as Debug3dView).toUpperCase()}`, 3, 3, pass === "off" ? INK : AMBER);
   text(ctx, ">", HUD_W - 6, 3, INK);
 }

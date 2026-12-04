@@ -9,8 +9,11 @@ import type { Cam3D } from "../../../pixel/raster3d";
 import { titanBrain } from "../../foes";
 import { HERO_SPECS } from "../../models";
 import { CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../../sim";
+import { GUST_WARN, WINDBREAK_COST } from "../../tuning";
+import { actForDay, bossBarName } from "../../acts";
 import type { FrameCtx } from "../frame";
-import { drawNpcTrade, drawNpcUnlock } from "./overlays";
+import { inValhalla } from "../../oaths";
+import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "drawCompass"
@@ -26,8 +29,22 @@ export function drawHud(f: HudFrame): void {
     return;
   }
 
+  if (s.nomadTrade) {
+    drawNomadTrade(f, s.nomadTrade);
+    return;
+  }
   if (s.npcTrade) {
     drawNpcTrade(f, s.npcTrade);
+    return;
+  }
+
+  if (s.storyCard) {
+    drawStoryCard(f, s.storyCard, frameRect.bottom, s.storyCardReady);
+    return;
+  }
+
+  if (s.oathChoices) {
+    drawOathPanel(f, s.oathChoices);
     return;
   }
 
@@ -48,8 +65,9 @@ export function drawHud(f: HudFrame): void {
   f.band(0, ty + 24, 0.65);
 
   const phaseCol = s.phase === "day" ? "#fff2a0" : s.phase === "dusk" ? "#ff9e44" : "#8fb8ff";
-  const weatherTag = s.weather === "snow" ? " · SNOW" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
-  const phaseLabel = `DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
+  const weatherTag = s.weather === "blizzard" ? " · BLIZZARD" : s.weather === "mist" ? " · MIST" : s.weather === "snow" ? " · SNOW" : s.weather === "storm" ? " · STORM" : s.weather === "squall" ? " · RAIN" : s.weather === "breeze" ? " · WIND" : "";
+  const act = actForDay(s.day);
+  const phaseLabel = `${act ? `${act.numeral} · ` : inValhalla(s.day) ? "VALHALLA · " : ""}DAY ${s.day} · ${s.phase.toUpperCase()}${weatherTag}`;
   f.circle(lx + 3, ty + 3, 3, phaseCol);
   f.text(phaseLabel, lx + 9, ty + 1, phaseCol);
   if (s.frozen) {
@@ -59,6 +77,10 @@ export function drawHud(f: HudFrame): void {
 
   const sc = String(s.score).padStart(5, "0");
   f.text(sc, rx - textWidth(sc), ty + 1, "#fff2a0");
+  if (s.scoreMult > 1) {
+    const mult = `X${s.scoreMult.toFixed(2)}`;
+    f.text(mult, rx - textWidth(sc) - 4 - textWidth(mult), ty + 1, "#8dff9a");
+  }
 
   // Second row: Fire Fuel Bar, Wood Count, Hero HP
   const fireBarW = 48;
@@ -89,10 +111,16 @@ export function drawHud(f: HudFrame): void {
     const mb = s.mapButtonRect();
     drawCompassStrip(f, cam, lx, rx, ty + 23);
     f.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-    f.pill(mb, "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+    // A class skill has come with the act: a dot on HERO until the sheet shows it.
+    if (s.newSkill) {
+      const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
+      f.circle(sb2.x + sb2.w - 2, sb2.y + 2, 3 + pulse, "#fff2a0");
+      f.circle(sb2.x + sb2.w - 2, sb2.y + 2, 2, "#ff8a3d");
+    }
+    f.pill(mb, "MAP", { active: s.showMap || s.mapOverlay, fg: "#c7e4ff", border: "#c7e4ff" });
   }
 
-  const boss = drawBossBar(f, frameRect, ty + 39, "CINDER TITAN");
+  const boss = drawBossBar(f, frameRect, ty + 39, bossBarName(s.day));
 
   if (s.bannerTimer > 0) {
     f.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
@@ -107,13 +135,17 @@ export function drawHud(f: HudFrame): void {
   // action dome under the retry dock.
   if (s.state === "over") return;
 
+  if (s.gustWarn > 0) drawGustWarning(f, frameRect, boss ? ty + 72 : ty + 55);
+
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;
   const nomad = s.nearbyRimNomad;
   const npc = s.nearbyNpc;
   const kbE = s.inputMode === "pointer" ? "E" : null;
   if (s.canEnterCave) {
-    f.bevelButton(s.feedButtonRect(), "ENTER CAVERN", {
+    const g = s.guardian;
+    const hunting = g && !g.defeated && actForDay(s.day)?.number === 3;
+    f.bevelButton(s.feedButtonRect(), hunting ? `ENTER CAVERN · GUARDIAN ${Math.ceil((g.hp / g.maxHp) * 100)}%` : "ENTER CAVERN", {
       bg: "#293e5b", accent: "#a8d7ff", fg: "#eff8ff", keyBadge: kbE, depth: 3,
     });
   } else if (ev) {
@@ -145,6 +177,10 @@ export function drawHud(f: HudFrame): void {
     f.bevelButton(fb, `TRADE WITH ${npc.name}`, {
       shape: "chamfer", bg: "#255372", accent: npc.accent, fg: "#fff2a0", keyBadge: kbE, depth: 3,
     });
+  } else if (s.canBuildWindbreak) {
+    f.bevelButton(s.feedButtonRect(), `BUILD WINDBREAK (${WINDBREAK_COST}W)`, {
+      shape: "chamfer", bg: "#2b4560", accent: "#c9e6ff", fg: "#fff2a0", keyBadge: kbE, pulse: ((s.t >> 4) & 1) === 1, depth: 3,
+    });
   } else if (s.canFeedFire) {
     const fb = s.feedButtonRect();
     const label = !s.fire.lit
@@ -160,6 +196,33 @@ export function drawHud(f: HudFrame): void {
   }
 
   drawActionButton(f);
+}
+
+/**
+ * A storm gust on its way: wind lines sweep across the screen, thickening as it
+ * nears, under a flashing call to get back to the fire.
+ */
+function drawGustWarning(f: HudFrame, frameRect: ReturnType<typeof hudFrame>, y: number): void {
+  const s = f.sim;
+  const k = 1 - s.gustWarn / GUST_WARN;
+  if (!s.calm) {
+    const lines = 6 + Math.round(k * 10);
+    for (let i = 0; i < lines; i++) {
+      const ly = Math.round(y + 14 + ((i * 53) % Math.max(1, f.H - y - 60)));
+      const len = 14 + ((i * 29) % 22) + Math.round(k * 18);
+      const speed = 5 + (i % 3) * 2;
+      const lx = f.W - ((s.t * speed + i * 71) % (f.W + len));
+      f.rect(Math.round(lx), ly, len, 1, "#c9e6ff", 0.25 + 0.35 * k);
+    }
+  }
+  const sheltered = !!s.windbreak;
+  const text = sheltered ? "GUST COMING · THE WINDBREAK WILL HOLD" : "GUST COMING · STOKE THE FIRE";
+  if (sheltered || ((s.t >> 3) & 1) === 0 || s.calm) {
+    const w = textWidth(text) + 10;
+    const x = Math.round(frameRect.content.cx - w / 2);
+    f.rect(x, y, w, 11, INK, 0.55);
+    f.textC(text, frameRect.content.cx, y + 2, sheltered ? "#c9e6ff" : "#8fb8ff");
+  }
 }
 
 export function drawHudHealth(f: HudFrame, rx: number, y: number): void {
@@ -178,7 +241,7 @@ export function drawBossBar(f: HudFrame, hud: ReturnType<typeof hudFrame>, y: nu
   const windup = state.slamWindup > 0;
   const charging = state.chargeTimer > 0;
   const hpColor = boss.caveBoss?.color ?? (windup && ((s.t >> 2) & 1) ? "#ffb347" : state.enraged ? "#ff3b2f" : "#ff5a2a");
-  const label = boss.caveBoss?.name.toUpperCase() ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : state.enraged ? " · ENRAGED" : ""));
+  const label = boss.caveBoss?.name.toUpperCase() ?? boss.title ?? (name + (windup ? " · SLAM!" : charging ? " · CHARGE!" : state.enraged ? " · ENRAGED" : ""));
   const hp = `${Math.ceil(boss.hp)}/${boss.maxHp}`;
   f.text(label, x, y, windup ? "#ffb347" : state.enraged ? "#ff6b4a" : "#ff8d5c");
   f.text(hp, x + width - textWidth(hp), y, "#fff2a0");
@@ -194,7 +257,7 @@ export function drawActionButton(f: HudFrame): void {
   const spec = HERO_SPECS[s.heroClass];
   const target = s.findActionTarget();
   const down = s.hero.knockdownTimer > 0;
-  const actLabel = down ? "DOWN" : s.canDrainCaveLake ? "DRAIN" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.nearbyCrackedWall ? "BREAK" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
+  const actLabel = down ? "DOWN" : s.canDrainCaveLake ? "DRAIN" : target?.kind === "enemy" ? "ATK" : target?.kind === "tree" ? "CHOP" : s.nearbyBeam ? "PRY" : s.nearbyCrackedWall ? "BREAK" : s.heroClass === "magic" ? "CAST" : s.heroClass === "range" ? "SHOT" : "AXE";
   f.bevelButton(ab, actLabel, {
     shape: "dome",
     bg: down ? "#38202a" : target?.kind === "enemy" ? "#8c2c3c" : "#245874",
@@ -260,6 +323,12 @@ export function drawCompassStrip(f: HudFrame, cam: Cam3D, lx: number, rx: number
       hot: !nm.tradedToday && s.hero.wood >= nm.offerCost,
       showLabel: !nm.tradedToday && d < 520,
     });
+  }
+  // The burning ruins, while beams are left to salvage.
+  const v = s.village;
+  if (v && s.villageStage === "burning" && s.phase === "day" && v.cottages.some(c => c.beams.some(b => b.hp > 0))) {
+    const d = Math.hypot(v.x - s.hero.x, v.y - s.hero.y);
+    markers.push({ x: v.x, y: v.y, label: `RUINS ${Math.round(d / 10)}M`, col: "#ff9e44", hot: false, showLabel: d > 120 });
   }
   for (const e of s.enemies) {
     if (!e.isBoss || e.hp <= 0) continue;

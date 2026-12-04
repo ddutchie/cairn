@@ -1,11 +1,26 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_ARCADE_FX, arcadeFx, parseArcadeFx, setArcadeFx, vignetteFor } from "./fx-settings";
+import { arcadeFx, capCrisp, renderScale, res3dScale, DEBUG3D_GROUPS, DEBUG3D_VIEWS, DEFAULT_ARCADE_FX, DESKTOP_ARCADE_FX, parseArcadeFx, PHONE_MAX_CRISP, setArcadeFx, vignetteFor } from "./fx-settings";
 
 afterEach(() => setArcadeFx(DEFAULT_ARCADE_FX));
 
 describe("arcade visual effect settings", () => {
+  it("lists every debug view in exactly one menu group", () => {
+    const listed = DEBUG3D_GROUPS.flatMap((g) => g.views.map(([v]) => v));
+    expect([...listed].sort()).toEqual([...DEBUG3D_VIEWS].sort());
+  });
+
   it("parses saved JSON or objects, falling back per field", () => {
     expect(parseArcadeFx(null)).toEqual(DEFAULT_ARCADE_FX);
+    // Desktop defaults to crisp 4×, but a saved Off stays off on either host.
+    expect(parseArcadeFx(null, DESKTOP_ARCADE_FX).crisp).toBe(4);
+    expect(parseArcadeFx({ crisp: 0 }, DESKTOP_ARCADE_FX).crisp).toBe(0);
+    expect(parseArcadeFx({ crisp: false }, DESKTOP_ARCADE_FX).crisp).toBe(0);
+    // Phones smooth edges with Temporal AA; desktop uses Crisp 4× instead. A saved choice wins.
+    expect(parseArcadeFx(null).taa).toBe(true);
+    expect(parseArcadeFx(null, DESKTOP_ARCADE_FX).taa).toBe(false);
+    expect(parseArcadeFx({ taa: false }).taa).toBe(false);
+    expect(parseArcadeFx({ crisp: true }).crisp).toBe(2);
+    expect(parseArcadeFx({}).crisp).toBe(0);
     expect(parseArcadeFx("not json")).toEqual(DEFAULT_ARCADE_FX);
     expect(parseArcadeFx('{"vignette":"off","bloom":false}')).toEqual({ ...DEFAULT_ARCADE_FX, vignette: "off", bloom: false });
     expect(parseArcadeFx({ vignette: "huge", grain: "yes", weather: false })).toEqual({ ...DEFAULT_ARCADE_FX, weather: false });
@@ -25,5 +40,44 @@ describe("arcade visual effect settings", () => {
     expect(vignetteFor(1.1)).toBeCloseTo(1.1);
     setArcadeFx({ vignette: "off" });
     expect(vignetteFor(1.1)).toBe(0);
+  });
+});
+
+describe("capCrisp", () => {
+  it("lowers a Crisp above the cap and leaves lower settings alone", () => {
+    expect(capCrisp({ crisp: 4 }, 2).crisp).toBe(2);
+    expect(capCrisp({ crisp: 2 }, 2).crisp).toBe(2);
+    expect(capCrisp({ crisp: 0 }, 2).crisp).toBe(0);
+    expect(capCrisp({ bloom: false }, 2)).toEqual({ bloom: false });
+  });
+
+  it("lets a phone play 4x", () => {
+    expect(capCrisp({ crisp: 4 }, PHONE_MAX_CRISP).crisp).toBe(4);
+  });
+});
+
+describe("res3d", () => {
+  it("reads the old Full-res switch as Full", () => {
+    expect(parseArcadeFx({ fullRes: true }).res3d).toBe("full");
+    expect(parseArcadeFx({ fullRes: false }).res3d).toBe("game");
+    expect(parseArcadeFx({ res3d: "double" }).res3d).toBe("double");
+  });
+
+  it("never asks for finer 3D pixels than Crisp renders", () => {
+    expect(res3dScale("double", 4)).toBe(2);
+    expect(res3dScale("double", 2)).toBe(2);
+    expect(res3dScale("full", 4)).toBe(4);
+    expect(res3dScale("full", 0)).toBe(1);
+    expect(res3dScale("game", 4)).toBe(1);
+  });
+});
+
+describe("renderScale", () => {
+  it("halves Crisp when upscaling with TAA, and only then", () => {
+    expect(renderScale({ crisp: 4, upscale: true, taa: true })).toBe(2);
+    expect(renderScale({ crisp: 2, upscale: true, taa: true })).toBe(1);
+    expect(renderScale({ crisp: 4, upscale: true, taa: false })).toBe(4);
+    expect(renderScale({ crisp: 0, upscale: true, taa: true })).toBe(1);
+    expect(renderScale({ crisp: 4, upscale: false, taa: true })).toBe(4);
   });
 });

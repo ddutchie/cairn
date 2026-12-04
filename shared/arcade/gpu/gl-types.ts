@@ -42,6 +42,9 @@ export interface SpikeGL {
   readonly TRIANGLES: GLenum;
   readonly RGBA: GLenum;
   readonly UNSIGNED_BYTE: GLenum;
+  /** WebGL2 half-float colour targets (render to them needs EXT_color_buffer_float or _half_float). */
+  readonly RGBA16F?: GLenum;
+  readonly HALF_FLOAT?: GLenum;
   readonly TEXTURE_2D: GLenum;
   readonly TEXTURE0: GLenum;
   readonly TEXTURE_MIN_FILTER: GLenum;
@@ -57,6 +60,7 @@ export interface SpikeGL {
   readonly COLOR_ATTACHMENT0: GLenum;
   readonly COLOR_ATTACHMENT1: GLenum;
   readonly COLOR_ATTACHMENT2: GLenum;
+  readonly COLOR_ATTACHMENT3: GLenum;
   readonly DEPTH_ATTACHMENT: GLenum;
   readonly DEPTH_COMPONENT16: GLenum;
   readonly DEPTH_COMPONENT24: GLenum;
@@ -113,6 +117,7 @@ export interface SpikeGL {
   drawArrays(m: GLenum, f: number, n: number): void;
   drawArraysInstanced?(m: GLenum, f: number, n: number, instanceCount: number): void;
   readPixels(x: number, y: number, w: number, h: number, f: GLenum, t: GLenum, d: Uint8Array): void;
+  copyTexSubImage2D?(target: GLenum, level: number, xoff: number, yoff: number, x: number, y: number, w: number, h: number): void;
   deleteBuffer(b: GLBuffer | null): void;
   createTexture(): GLTexture | null;
   bindTexture(target: GLenum, tex: GLTexture | null): void;

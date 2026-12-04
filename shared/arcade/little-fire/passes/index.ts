@@ -4,14 +4,15 @@
  * and between them is part of the picture.
  */
 import { drawEdgeEvent, drawNpcs, drawRimNomad } from "./npcs";
-import { drawFirePit, drawTent, drawTorches } from "./camp";
+import { drawFirePit, drawTent, drawTorches, drawVillage, drawWindbreak } from "./camp";
 import { drawFoes } from "./foes";
 import type { FrameCtx } from "./frame";
 import { drawAtmosphere, drawBlobShadows, drawSlamRings, drawVoxelFlames } from "./fx";
 import { drawHero } from "./hero";
 import { drawPenguins } from "./penguins";
+import { drawWildlife } from "./wildlife";
 import { drawParticles, drawProjectiles } from "./projectiles";
-import { drawDecor, drawDrops, drawGrass, drawRocks, drawScatter, drawTrees } from "./props";
+import { drawDecor, drawDrops, drawGrass, drawRocks, drawScatter, drawTrees, drawUndergrowth } from "./props";
 import { DECOR_RADIUS } from "./shared";
 import { drawBridge, drawCaveEntrances, drawFences, drawHorizonMountains, drawTerrainAndRiver } from "./terrain";
 
@@ -33,6 +34,8 @@ function drawTerrain(f: FrameCtx): void {
 function drawCamp(f: FrameCtx): void {
   drawTent(f);
   drawFirePit(f);
+  drawWindbreak(f);
+  drawVillage(f);
   drawNpcs(f);
   drawRimNomad(f);
   drawEdgeEvent(f);
@@ -44,6 +47,7 @@ function drawProps(f: FrameCtx): void {
   drawScatter(f);
   drawGrass(f);
   drawDecor(f);
+  drawUndergrowth(f);
   drawTrees(f);
   drawDrops(f);
 }
@@ -51,6 +55,7 @@ function drawProps(f: FrameCtx): void {
 function drawActors(f: FrameCtx): void {
   drawFoes(f);
   drawPenguins(f);
+  drawWildlife(f);
   drawProjectiles(f);
   drawParticles(f);
   drawHero(f);

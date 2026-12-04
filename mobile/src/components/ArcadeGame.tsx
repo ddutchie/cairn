@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { getMeta, setMeta } from "@/db";
+import { getActiveSource, getMeta, setMeta } from "@/db";
 import { listArcadeLiveIds, loadArcadeProjects } from "@/db/arcade";
 import { haptics } from "@/haptics";
 import { PixelGameView, type PixelGame, type PixelGameSpec } from "@/components/PixelGameView";
@@ -74,7 +74,7 @@ function createMobileGame(id: PlayableGameId) {
       inputMode: "touch",
       best,
       data,
-      anglerSave: id === "angler" ? loadTank() : undefined,
+      save: id === "angler" ? loadTank() : undefined,
     });
 
     const pressButton = sim.pressButton?.bind(sim);
@@ -105,7 +105,7 @@ function createMobileGame(id: PlayableGameId) {
       },
       step: () => {
         sim.step();
-        if (sim.persist) sim.persist(saveTank);
+        if (sim.persist) sim.persist((save) => saveTank(save as AnglerSave));
       },
       draw: () => renderer.draw(),
       resize: (w, h, h2) => renderer.resize(w, h, h2),
@@ -156,7 +156,8 @@ export function ArcadeGameView({ id }: { id: PlayableGameId }) {
   }, [id]);
 
   if (gpuData && GPU_3D_GAMES.has(id)) {
-    return <WebViewArcadeView id={id as Gpu3DGameId} bestKey={entry.bestKey} data={gpuData} onEvent={onEvent} />;
+    const saveKey = entry.saveKey ? (entry.saveScope === "workspace" ? `${entry.saveKey}:${getActiveSource() ?? "none"}` : entry.saveKey) : null;
+    return <WebViewArcadeView id={id as Gpu3DGameId} bestKey={entry.bestKey} saveKey={saveKey} data={gpuData} onEvent={onEvent} />;
   }
   return <PixelGameView create={createMobileGame(id)} bestKey={entry.bestKey} onEvent={onEvent} />;
 }

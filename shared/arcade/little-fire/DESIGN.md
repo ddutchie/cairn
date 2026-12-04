@@ -24,11 +24,240 @@ You start in a mossy forest clearing beside a crackling campfire pit and your te
      - **Peat Hollow (`VELA · HOLLOW MYSTIC`):** Orbiting Ember Wisp guardians.
 3. **Night (34% of the cycle):**
    - Raiding packs of **Shadow Imps** (pack flankers), **Forest Stalkers** (hero-hunting wolves with a lunging pounce), **Dusk Bats** (flying enemies from Night 2+ that cross the river unimpeded and swoop low to strike), and **Task Brutes** (high-poise fire siege tanks) spread around terrain obstacles and route cleanly across bridges to extinguish the campfire or strike the hero.
-   - **Cinder Titan Boss (Nights 3, 5, 8 and 10, then every third night):** Arrives with an imp escort, resists passive camp turrets (`50%`) and knockback, surges forward with **Cinder Charge** if kited from range, gains super-armor during its telegraphed **Ground Slam** (knocking the hero flat for 1s if not dodged), and enrages below 50% HP. From night 10, an enraged Titan follows its first slam with a wider, separately telegraphed Cinder Echo.
+   - **Cinder Titan Boss (Nights 3, 6, 9 and 12, then every third night):** Arrives with an imp escort, resists passive camp turrets (`50%`) and knockback, surges forward with **Cinder Charge** if kited from range, gains super-armor during its telegraphed **Ground Slam** (knocking the hero flat for 1s if not dodged), and enrages below 50% HP. From night 12, an enraged Titan follows its first slam with a wider, separately telegraphed Cinder Echo.
 4. **Dawn & Progression:**
    - Surviving until dawn banishes remaining foes, restores `+35 HP`, ticks down portable torch lifetimes, and awards `150 × nightsSurvived + fire.fuel` points.
    - **Hero levels and equipment.** Dawn after nights 1, 3, 5, 7 and 9 grants a hero level with extra max HP and attack damage. The first dawn unlocks the Trailcoat and Hearthplate. Torin's first upgrade or a Titan kill unlocks a class weapon with its own attack pattern. Equip items from the Hero sheet. Equipment lasts for the run, including when a Wanderer's temporary craft bonus expires.
-   - **Milestones.** Night 5 awards a Hearth Ward that reduces damage from enemies to the fire. Night 10 is the Cinder Trial. Surviving it awards bonus score and opens continued endless play.
+   - **Milestones.** Surviving night 6 (the end of Act II) awards a Hearth Ward that reduces damage from enemies to the fire. Night 12 is the Cinder Trial. Surviving it masters the class, awards bonus score and opens Valhalla (see "Valhalla" below). Night 6 brings a giant Titan (×1.5 health, ×1.2 damage), drawn from its own rig at ×1.4 the size (`giant` on the foe, `GIANT_RIG_SCALE`).
+
+## Acts (from the original VR game)
+
+Status: built (3.3.3): storm nights, the act frame, Act II's village, Act III's guardian, class skills, Act IV and Valhalla (see "Build order"). Source: the Unity notes under "A Little Fire — Original Unity Reference" in `docs/arcade-game-ideas.md`.
+
+Today a run is one loop repeated. The Titan nights (3, 5, 8, 10) and the Cinder Trial are its only landmarks, and after night 10 it turns endless. The original VR game told the same survival story in four acts of three chapters, each ending in a boss, with Valhalla after the last. This plan brings that shape across **without leaving the valley**: each act changes the seeded world you already know instead of swapping maps. The river, the project bridges and the camps are what make the world yours, and a map swap would throw them away.
+
+### Shape of a run
+
+Four acts of three days. The third night of each act is its boss night. A full run ends at dawn after night 12, close to where the Cinder Trial sits now.
+
+| Act | Days | The valley changes | Goal and boss | Reward at dawn |
+|-----|------|--------------------|---------------|----------------|
+| I · The Clearing | 1–3 | As now | Night 3: the Cinder Titan, *A Contender* | Armor (as now, after night 1) and the act's class skill |
+| II · The Burned Village | 4–6 | The village from Act I burns: smouldering ruins, named after workspace notes | Night 6: *An Even Larger Contender*, a giant Titan | Hearth Ward (moved from night 5) and the act's class skill |
+| III · The Cavern | 7–9 | Storms; the cavern is the act's goal | Beat the cavern guardian by night 9, or it climbs out on the storm night | The guardian's chest, and the act's class skill |
+| IV · The Long Winter | 10–12 | Snow stays; blizzard nights | Night 12: the Cinder Trial, moved here as the finale | Valhalla opens |
+
+A banner and a short card (the same card as the cave screens) open each act: its fixed name, one line of story, and what changed. Where it fits, the story line names a project or note, for example the project whose bridge leads to the ruins.
+
+### Act II: the burned village
+
+**Built (3.3.3), as a village that changes with the run** (`systems/village.ts`, drawn by `drawVillage` in `passes/camp.ts`). It lies straight out from the fire on a compass axis, 520–760 out, at the end of its own road (`isGround`, 20 wide, cut through the woods beyond the camp's own trees). The axis away from the river comes first, since the bridges and the near camps' roads take the others; the spot must have a clear road (no water, crags or boulders) and a clearing of its own: the most open, dry ground, at least 170 from any wanderer's camp and clear of the river. A blocked axis may turn up to 7°. Its trees and loose stones are cleared from the world for good. Four half-timbered cottages on stone footings carry workspace note titles, each with its door facing a trodden square round Bram's fire; dirt lanes run to the doors and a road leaves toward the camp (`isGround`, drawn as dirt path by the ground bake, so it also speeds the hero).
+
+- **Standing (Act I).** Cottages with a pitched roof, a chimney with a thread of smoke, and lit windows, solid to walk into. A broken split-rail fence rings the clearing with a gap for each lane and the road; fenced gardens run off the cottages' back walls, with woodpiles, barrels, a haystack by the gate and a roofed well on the square (`villageDressing`, derived from the layout, so saves need nothing). Bram keeps his fire in the middle. Tapping him opens a trade panel like the camps' (`nomadTrade`), and the same NPC camera frames him, pulled wider while he is at home so the village shows round him. Beside his one trade a day, NEWS gives a free line per press, cycling through what is true now (`nomadNewsLines`: the cavern's direction, the next Titan, tomorrow's storm or snow, a camp running low or waiting for wood, and a line for the act).
+- **Burning (Act II).** At dawn on day 4 the village has burned (the act card says so). Bram got out and wanders the rim from then on, as before. Each ruin has charred wall stubs, two smouldering beams and a patch of embers. Beams are **salvage**: hit like a tree (the action button reads PRY), each gives 3–4 wood and +40 score and never grows back. The gardens, woodpiles and hay are gone, and most of the fence with them; the well's stones stand. Embers burn a hero standing in them (4 health every 24 ticks), so salvage takes care. Half of Act II's raider packs come from the village's side of the valley. The compass shows the ruins by day while beams are left.
+- **Remnants (Act III on).** The ruins go cold: lower stubs, grass between them, no embers, weeds in the gardens and bare fence posts. Beams nobody took are still there to salvage, safely.
+
+A save keeps the village whole, burned state and salvaged beams included (`village` in the save; optional, so older saves load and build it from the seed).
+
+### The cavern's length
+
+**3.3.3:** a cavern is 8 chambers, down from 12 (`buildCave` in `cave.ts`): the descent, two fights, the Spring Basin, a fight, then the built crypt from the fifth chamber (`CRYPT_FROM = 4`) through the Quiet Grotto to the sanctum. The traps live on the crypt's stairs and halls, so they now start at chamber 5 instead of 8. The Spring Basin always holds the lake and its sluice, so the drain never cuts off a trapped stair; the Quiet Grotto has a fountain. Two secret walls a run. Foe budgets were tuned on 12 chambers, so `planCaveEncounter` reads a chamber as deep as its place in the descent: the last fight is as hard as before, and fights get harder faster. If no other crypt stair has room, the dart wall shares the boulder's stair below its plate.
+
+### Act III: the cavern as the goal
+
+Builds on the 3.3.3 cavern work: day-scaled foes, the fall and exit screens.
+
+- The cavern opens each day as now. Falling or leaving costs that day's attempt, not the run.
+- Beating the guardian ends the act early, and the remaining Act III nights are ordinary.
+- If the guardian is still alive at dusk on day 9, it climbs out and comes for the fire on the storm night, with the health it had left.
+
+**Built (3.3.3).** Each day's cavern still has its own layout, but in Act III one guardian waits at the end of every one: its look and name come from a seed fixed for the run (`GuardianState` in `systems/cave.ts`), and it keeps its wounds between visits. It is a true boss: 1,200 health (`GUARDIAN_HP`), about twice a day's cavern boss, and heavier blows. Once a visit has taken 40% of its health (`GUARDIAN_VISIT_SHARE`), it escapes in a short scripted scene (`stepGuardianEscape`): it roars and its shockwave knocks the hero flat, charges off away from the hero, and burrows down into the rock. It takes no damage and makes no attacks meanwhile. Then the chamber counts as cleared and the chest opens, so every visit pays, but no single visit can kill it from full. Killing it in time takes a strong visit on each of days 7, 8 and 9; below 40% it fights to the death.
+
+- The Act III card names the guardian; the cavern's button shows its health left ("ENTER CAVERN · GUARDIAN 60%").
+- Slaying it, underground or on the surface, wins Act III (+1,500) and night 9 has no boss.
+- Alive at dusk on day 9: the dusk and night banners warn, and it climbs out as the night's boss with the health it has left and ×1.35 a Titan's damage, named on the boss bar. On the surface it moves and fights as a Titan.
+- Saves keep the guardian (an optional field).
+
+### Storm nights (Acts II–III)
+
+A storm is a new weather kind beyond `squall`: rain and **gusts** that strike the fire.
+
+- A gust is telegraphed (wind lines and a sound cue across the valley 2 s ahead) and takes 4–6 fuel.
+- **Windbreak:** build one at the fire for 3 wood. It lasts the night, blocks gusts and cuts storm burn back to squall level. Brutes target it first, so it is also a decoy.
+- Storm burn without a windbreak is ×1.45 (squall is ×1.32).
+
+**Built (3.3.3).** `systems/storm.ts` owns the gusts and the windbreak; `weather.ts` gives each day's burn, and the act table sets which days storm: night 6, and nights 8 and 9.
+
+- Gusts come only at night, every 8–14 s (`GUST_GAP_*`), each announced 2 s ahead (`GUST_WARN`): wind lines across the screen, a "GUST COMING" line and a rising howl. A gust alone never puts the fire out (it leaves at least 1 fuel).
+- The windbreak is a fence of stakes on the windward side of the fire. It can go up any time on a storm day, from the fire's action button (it comes before Feed Fire), and comes down at dawn. It has 60 health: brute bites on the fire land on it instead, it loses stakes as it is hit, and it falls when emptied. Other foes still bite the fire.
+- Dusk on a storm day warns "A STORM IS COMING · BUILD A WINDBREAK"; the HUD tag reads STORM.
+- A save keeps the windbreak and the time to the next gust (optional fields, so saves from before storms still load).
+
+### Mist (Acts I and III)
+
+- Sight falls to the fire's light, torches, wisps and the hero's own small light radius. Foes outside it draw only as eyes.
+- Torches and wisps become worth more, and the light work in 3.3.3 carries the look.
+
+### Weather by act
+
+**Built.** Each act sets its days' weather (`ACTS` in `acts.ts`, read by `weatherForDay`):
+
+- **I:** clear, breeze, mist.
+- **II:** clear, squall, storm.
+- **III:** mist, storm, storm.
+- **IV:** snow, snow, blizzard. This is the first snow of the run.
+- **Valhalla:** clear, mist, snow, storm, blizzard, round again.
+
+**Mist** thickens the valley's height mist and lifts it over the hero's head (eased in by the renderer, `fogK`), greyed toward daylight, with the fire's clearing kept open. Raiders come out of it closer: night spawns sit at 72% of the usual distance (`MIST_SPAWN`). The damp air slows the fire's burn a little (×0.95), and the birds go quiet.
+
+**Blizzard** is snow with a storm's wind (`isSnowy` and `isGusty` in `weather.ts`): snow piles up, gusts strike at night with the storm's warning, the fire burns at the storm rate, and a windbreak can go up and brings the burn down to snow's.
+
+### Class skills (one per act, Acts I–III)
+
+From the original's special arrows, throwing axe and shields, made passive: no new buttons, each skill changes the attack the hero already has. Act I's comes with the run; each later act's arrives at its first dawn. The act card names it (`NEW SKILL · …`). The hero sheet's HERO tab has a slot per skill (I–III) with its line; those still to come are dimmed with the act that brings them. A skill the sheet has not shown yet puts a dot on the HERO button (`newSkill`, against `skillsSeen`); opening the sheet then goes to HERO with that slot tagged NEW (`sheetFresh`). A resumed run counts its skills as seen. The sheet's other tabs are GEAR (equipment) and CAMP (crafts, boons, rim news). Built in `skills.ts` (the table and tuning); the skills follow from the day, like the act, so saves need nothing new.
+
+- **Ranger:**
+  - Fire arrows: a hit sets the foe burning, a bite of 14% of the arrow every 25 ticks for 150 ticks.
+  - Explosive tips: arrows burst on a hit (28 reach), like a smaller Mystic burst.
+  - Rope arrows: every fourth arrow pins a ground foe for 100 ticks (a boss for 30). Fliers can't be pinned.
+- **Warden:**
+  - Throwing axe: with no foe in the blade's reach, a swing throws the axe at one up to 130 out, for 80% of a swing. It bites, turns and flies back to the hand. There is one axe, so there is no second throw until it is back.
+  - Shield bash: a blow on a foe winding up breaks the wind-up, and the foe reels for 50 ticks. On the Titan it breaks the ground slam (`interrupt` on the foe kind).
+  - Hearth shield: standing within 52 of the fire, the Warden takes 60% off every blow on it, from bites, globs, bats and the Titan's slam. A gold ring at the fire shows it while foes are about.
+- **Mystic:**
+  - Chained bursts: a burst leaps on to the nearest foe past its splash, up to 80 away, for half its damage.
+  - Frost ward: foes on the ground within 46 move at 55% speed. An icy ring shows it when foes are near.
+  - Ember blink: a blow that would land instead blinks the Mystic 44 away from the nearest foe, then not again for 600 ticks (10 seconds).
+
+### Cave relics
+
+**Built (3.3.3)** in `relics.ts`. The cavern chest gives relics, and they stack: a hero carries up to three (`MAX_RELICS`). Taking one already carried raises it to level II, which is stronger; with three carried, taking a new one asks which to give up, or leaves the new one in the chest. Their numbers combine (`relicStats`: multipliers multiply, additions add).
+
+The chest offers three, drawn from a seed for that visit (`relicOffer`), so a resumed run sees the same offer: one for the hero's class, then two of the stat and camp relics. In Act III the chest is the guardian's, and the third is always the cursed crown. A relic carried at level II is never offered again.
+
+| Kind | Relics |
+|------|--------|
+| Stat | Heavy edge, Long reach, Basalt lining, Silk lining, Deepwell boon, Dawnlight boon (the old six rewards, now with a level II) |
+| Ranger | Pitch fletching (burns last longer), Blast powder (wider arrow bursts) |
+| Warden | Rune-bound axe (the thrown axe hits harder), Hearth iron (the hearth shield blocks more, from farther) |
+| Mystic | Ember heart (the blink comes back sooner), Storm glass (chained bursts leap farther and harder) |
+| Camp | Slow coal (the fire burns slower), Tallow candles (torches last longer), Woodsman's charm (more logs per tree) |
+| Cursed | Ashen crown: +40% power for -40 max HP (II: +70% for -60); only in the guardian's chest |
+
+The hero sheet's GEAR tab is an inventory round the real hero: the sheet has a window cut in it, and the camera comes in close on the hero in the world (`gearShot` in render.ts, eased like the trade close-up, turning slowly, on whichever side keeps the tent out of the way), so the 3D model shows the armor worn and the weapon held. Like the trade and cozy-fire shots, it uses depth of field (`setFocus` in render.ts, GPU only): the subject stays sharp and what lies behind softens as the camera arrives. The weapon slot sits on one side of the window, the armor on the other, and three relic slots beneath, each with a mark for its kind in its colour: an arrowhead, an axe or a glass shard for the classes, a coal for the camp, a crown for the curse, a gem for the rest. Selecting a slot shows what it holds; a weapon or armor slot lists the owned choices along the foot, and tapping one wears it.
+
+### Valhalla
+
+**Built** (`oaths.ts`). After Act IV the run continues as Valhalla, in place of the old endless mode. The Titan keeps its every-third-night schedule. Dawn on day 13 opens a VALHALLA card (the Cinder Trial won, the class mastered); from then on each dawn offers three **oaths**, drawn from the run's seed and the day (so a resumed run is offered the same), and the world holds still while the panel is up. An oath is sworn for the rest of the run and adds to the score multiplier (shown in green beside the score, and applied to every point scored); refusing all three is allowed.
+
+| Oath | Hardship | Multiplier |
+|---|---|---|
+| No Torches | Torches gutter out and can't be planted | +0.25 |
+| Swift Foes | Foes, the Titan too, move 20% faster | +0.30 |
+| Hungry Fire | The fire burns 25% faster | +0.30 |
+| Dark Nights | A third more raiders a night | +0.30 |
+| Lone Road | No camp, Bram included, will trade | +0.25 |
+| Glass Hero | One hit point, double damage | +1.00 |
+
+**Valhalla mode.** Once a player has reached Valhalla, the title screen shows a VALHALLA toggle (or `V`). A run started with it on is a Valhalla run (`valhallaRun`): the acts play as usual, but oaths are offered from the first morning (after the Act I card) and at every dawn. Reaching Valhalla is remembered with no new host storage: every save carries `valhalla: true`, and when a run ends the stored value becomes a small record (`{ v, kind: "record", valhalla: true }`, `ValhallaRecord`) in place of nothing; `checkSave` treats the record as no saved run. Sworn oaths and the Valhalla-run flag are saved (`oaths`, `valhallaRun`).
+
+**The afterlife look** (`sim.afterlife`): a Valhalla run, any run past the Cinder Trial, and the title screen while the toggle is on. The renderer eases it in (`hellK`): the sky burns ember red by day and blood dark by night, the grade pushes reds and pulls greens and blues down, embers and ash drift over the screen (unless it snows or rains), and the world burns, as the VR game's Valhalla set vegetation alight. `passes/afterlife.ts` puts small voxel flames (the campfire's fire, in its `lite` build: a core, two body cubes and a spark) on a mesh's upper vertices, spread as far apart as they go (cached per mesh): six on each tree's crown, swaying with it; six along each bridge; four on the tent's ridge; three on crags, ruins, runestones and cave arches. Every other fence post carries one. Trees, bridges, fences and the tent are charred dark under them. The flames cost about 0.7 ms a frame at the camp on desktop (about 1.2 ms before the `lite` build).
+
+### What we are not porting
+
+- **Map swaps** between acts (dissolve, new prop pool, moving lake). The valley changes in place instead.
+- **The full eight-weather list.** Storm, mist and blizzard on top of today's four cover it; tall grass stays scenery.
+
+### Decisions (2026-12-01)
+
+- **Run length:** 12 nights, four acts of three days (about 18 minutes).
+- **Hearth Ward:** unlocks at dawn after night 6, the end of Act II, as the reward for beating the giant Titan. It no longer unlocks after night 5.
+- **Snow:** saved for Act IV. No snow falls before day 10, so the Long Winter is the first snow of the run. Penguins, which snow draws in faster, arrive in numbers with it.
+- **Workspace data:** a light touch. Act names and story lines are fixed. The village ruins and the act cards mention project or note names where they fit, as bridges and camps already do.
+
+### Build order
+
+1. ~~**Storm nights and the windbreak.**~~ Built: see "Storm nights" above.
+2. ~~**Act frame.**~~ Built: `acts.ts` holds the act table (names, first days, each day's weather, accents), boss nights (`isBossNight`: 3, 6, 9, 12, then every third night), the giant Titan on night 6, boss names, the night banners and the act cards. `night-waves.ts` now reads its milestones from it (Hearth Ward after night 6, mastery and the Cinder Trial on night 12). The act's numeral leads the HUD's day label. Acts II–IV open with a card at dawn on their first day, the same story card as the cavern screens (renamed from `caveOutcome` to `storyCard`). Act I's opens a new run started from the title screen (`requestNewRun`), naming the road to the village; a resumed run shows none. Act II's card names the first project. Night 9's boss is the guardian (step 3). The act follows from the day, so saves need nothing new, and a resumed run shows no card.
+3. ~~**Act III, the cavern as the goal.**~~ Built: see "Act III" above.
+4. ~~**Act II, the burned village.**~~ Built: see "Act II" above. It grew into a village that stands in Act I, burns for Act II and lies in cold remnants after.
+5. ~~**Class skills.**~~ Built for all three classes at once: see "Class skills" above.
+6. ~~**Act IV and Valhalla.**~~ Built: see "Valhalla" above. Act IV itself (its card, snow every day, the Cinder Trial on night 12 and mastery) came with the act frame.
+
+Each step runs `npm run arcade:fingerprint` before and after. Steps that change gameplay are expected to move `hash`, and the change must be explained in the PR.
+
+## Save and resume
+
+Status: built (`save.ts`, the sim's "Saved runs" section, the registry's `persist` / `suspend`). A 12-night run is about 18 minutes, longer than many phone sessions, so a run has to survive closing the arcade, switching apps and restarting the app.
+
+### When the game saves
+
+1. **Dawn checkpoint (always).** Each dawn already banishes every foe, clears projectiles and ends any cave trip, so the world is at its simplest. The run is saved right after the dawn bookkeeping: level-ups, score, weather, act changes.
+2. **Daytime save (on leaving, and every 30 s).** When the arcade closes or the app goes to the background during the day or dusk, outside a cavern and with no card open, the run is saved where it stands (`suspend()`). The same save is also taken quietly every 30 seconds of daytime, because a phone can kill the game without warning. Day has no foes, so this costs little more than a dawn save.
+3. **Night and cavern: no save.** Leaving during the night or underground keeps the last save: the latest daytime one, or that morning's dawn checkpoint. The night or the cave attempt is played again from before it.
+
+**Losing ends the save.** Game over deletes the saved run before the death screen shows. Falling in the cavern is not game over (you wake by the fire), so it keeps the save.
+
+**Known give:** closing the app at night to replay it from dawn is possible. That fits a cozy game and is not worth fighting. If it becomes a problem, add a "night begun" flag that counts a skipped night as a fire-damage penalty on resume.
+
+### What a save holds
+
+A versioned JSON object, `LittleFireSave` in a new `save.ts`, with `v` and the game's build. It holds only what cannot be rebuilt:
+
+- **World inputs:** the project list the world was built from (ids, names, biome data) and the seed. The world is generated from the projects (`seedFromProjects`). A workspace edit between sessions must not move the river or rename a bridge mid-run. A new run uses the live projects again.
+- **Run:** hero class, day, phase, `cycleTick`, `nightsSurvived`, weather, `snowCover`, score and its counters (`treesChopped`, `foesSlain`, `tradesMade`, …), act state once acts exist.
+- **Hero:** position, hp, wood, level, equipment owned and worn, `hasForgedWeapon`, and the cave relics carried (`relics`; optional. A save from before relics carries one `caveReward`, read by name as the first relic).
+- **Camp and fire:** fuel, level, the upgrades, the boons and the Hearth Ward.
+- **World changes:** each chopped tree's id and regrowth timer (trees are regenerated from the seed, so only the changes are stored), torches and their nights left, wood drops, and each wanderer camp's level, max level and stack fuel. Also the rim event, Bram's quadrant, and the cavern's entrance and `caveAttempted`.
+- **Random state:** see below.
+
+It does not hold foes, projectiles, particles, pops, penguins, the camera or any open card. They are empty at a checkpoint or rebuild themselves. Penguins come back from the river.
+
+### Random numbers
+
+`sim.rand` is `seededRandom` (`pixel/terrain.ts`): the same sequence as `mulberry32`, with its one-number state readable and settable. The save stores that number, so loading the same save twice plays the same way every time (tested).
+
+A resumed run is not guaranteed to roll exactly like the unbroken run would have. Particles and ember effects draw from the same generator, and particles are not saved, so later rolls can shift. The player cannot tell, and saving particles is not worth it. Moving effects to their own generator would fix it, at the cost of a `hash` fingerprint change.
+
+### Where it is stored
+
+Reuse Angler's path rather than add a second one. Angler saves its tank through `persist()` on the registry sim and `anglerSave` in `GameCreateEnv` (`shared/arcade/registry.ts`). Make that generic: `GameCreateEnv.save?: unknown`, `persist?(write: (save: unknown) => boolean)`, and a `saveKey` on each `GameEntry`. Each game then checks its own save's shape and `v`, so Angler moves across unchanged.
+
+- **Desktop:** `ArcadeView` stores it with the renderer's `storage`, keyed by game and workspace (`saveScope: "workspace"` on the registry entry; Angler's tank stays one per device under its old key). Leaving the game (`dispose`) saves where the run stands.
+- **Phone:** the game runs in a WebView (`scripts/arcade-play/gpu-arcade-standalone.ts`). The boot payload carries the save in. The page posts `{ type: "save", save }` out (a null save clears it), and `WebViewArcadeView` stores it with `setMeta`, keyed by the active workspace (`getActiveSource()`). On `pause`, which the app sends when it goes to the background or the screen loses focus, the page saves the run where it stands and posts it at once. The boot payload re-reads the save on every reload, so a WebView the system killed in the background resumes the latest save.
+- **Harness:** `npm run arcade:play` keeps the save in `localStorage`; `clearSave()` in the console forgets it.
+
+One saved run per workspace. Saves are not synced between devices.
+
+### Title screen
+
+When a save exists, the title shows **CONTINUE · DAY 7 · RANGER** (with the act name once acts exist) above class selection; Enter continues on a keyboard. The start button becomes **NEW RUN**. Starting over takes two asks: the first turns the button into "TAP AGAIN TO START OVER" with "YOUR DAY 7 RUN WILL BE LOST" above, so a stray tap cannot lose a run.
+
+CONTINUE takes two presses too, like the Valhalla toggle's preview. The first (`pressContinue`) loads the saved run behind the title: its camp, torches, weather, time of day and, past the Cinder Trial, Valhalla's look. The button becomes **PLAY · DAY 7 · RANGER**, and the second press plays it, restored afresh from the save so nothing the title did while it showed carries in. NEW RUN still works from the preview, with the same confirm.
+
+### Old saves
+
+Tuning changes often. A save with a different `v` is not migrated: the title shows "YOUR SAVED RUN IS FROM AN OLDER VERSION" once, then clears it. Bump `v` whenever the saved shape or its meaning changes. Migration can be added later if runs get long enough to be worth keeping across updates.
+
+### Tests
+
+- A daytime save puts the run back exactly, and saving the resumed run gives back the same save.
+- Two loads of one save play a full day and night identically.
+- Leaving at night or in a cavern writes nothing new; the quiet 30-second save happens by day.
+- Game over clears the save. A cavern fall keeps it.
+- Changing the workspace projects between save and load keeps the saved world (the same bridge names and river).
+- A save with an unknown `v` is refused and cleared.
+- Asking for a new run with a save waiting needs a second ask; Enter continues.
+
+These are in `save.test.ts`. When acts land, their state (act, oaths) goes into the save, with a `SAVE_VERSION` bump.
+
+## In development: the overlay map
+
+Status: in development, hidden behind `MAP_OVERLAY_ENABLED` (sim.ts, false). A see-through line map drawn over the world while play goes on, like Diablo's automap, instead of the full MAP panel that covers the screen. Drawn by `passes/hud/map-overlay.ts`.
+
+- **Built.** Centred on the hero at `OVERLAY_SCALE` (0.22) of the 3D view, out to 620 world units, and turned and tilted like the camera: the camera's ground axes at the hero are measured each frame with `toScreen2D`, so a road that leads up the map leads up the screen. It shows the world's edge, roads, the river, bridges, the village (dark once burned), camps, cave mouths (bright when open), torches, the fire and its light ring, foes (bosses larger) and the hero. Play, input and saves carry on under it; it costs about nothing to draw. Not shown in the cavern, which keeps its own map.
+- **Controls when enabled.** Tab toggles it; M opens the full map. On touch the MAP button goes off → overlay → full map → off (`cycleMap`).
+- **Still to do.** Tune the scale and reach on the Duo; the tree stipple is too faint to read, and the lines need a darker veil or outline over bright snow. Then decide on fog of war: reveal ground as the hero walks and keep it in the save (a `SAVE_VERSION` bump), which would make the map a reason to explore. Add a test for the button order and a changelog line when it ships.
 
 ## Code layout
 

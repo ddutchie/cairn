@@ -11,7 +11,14 @@ import type { LittleFireCue } from "../../pixel/sound";
 import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
+import { SWIFT_FOES_SPEED } from "../oaths";
+import { MIST_SPAWN } from "../weather";
+import { EMBER_HEART } from "../relics";
+import { BLINK_COOLDOWN, BLINK_DIST, BURN_EVERY, FROST_R, FROST_SLOW } from "../skills";
 import { CINDER_TRIAL_NIGHT } from "../night-waves";
+import { GIANT_DAMAGE_MULT, GIANT_HP_MULT, GIANT_NIGHT } from "../acts";
+import { caveBossFor } from "../cave-boss";
+import { GUARDIAN_SURFACE_DAMAGE_MULT } from "../tuning";
 import type { Enemy } from "../sim";
 import { WOOD_DROP_TTL, WORLD_R } from "../tuning";
 import type { SimCtx } from "./ctx";
@@ -19,11 +26,11 @@ import type { SimCtx } from "./ctx";
 export type FoeSystemCtx = Pick<SimCtx,
   | "addScore" | "addScorch" | "animT" | "banner" | "bridgeWaypoint" | "burst" | "calm" | "canWalkTo" | "cave"
   | "caveFoeWaypoint" | "caveLineIsClear" | "cleared" | "crossesBridgeRail" | "damageToFire" | "damageToHero"
-  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hero" | "heroClass" | "hitstop"
+  | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
-  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "strikeFire" | "surfaceZ"
-  | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget">;
+  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
+  | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
 
 /** Each kind of foe falls with its own sound. */
 function foeDeathCue(e: { kind: FoeKind; isBoss?: boolean }): LittleFireCue["event"] {
@@ -80,6 +87,7 @@ export class FoeSystem {
   }
 
   damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, fromHero = true, fromTurret = false): void {
+    if (e.fleeing) return;
     let finalDmg = dmg;
     // Bosses resist passive camp turrets (wisps/torches) so the hero must fight them directly
     if (e.isBoss && fromTurret) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
@@ -120,6 +128,7 @@ export class FoeSystem {
 
     if (e.hp <= 0) {
       this.ctx.foesSlain++;
+      if (e.guardian) this.ctx.slayGuardian();
       const kl = Math.hypot(kx, ky) || 1;
       if (e.nest) this.ctx.burst(e.x, e.y, e.z + 4, "#8a6a52", 18);
       else this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
@@ -213,7 +222,8 @@ export class FoeSystem {
     let x = 0, y = 240;
     for (let tries = 0; tries < 12; tries++) {
       const a = angleHint !== undefined ? angleHint + (this.ctx.rand() - 0.5) * 0.65 : this.ctx.rand() * Math.PI * 2;
-      const r = flying ? 225 + this.ctx.rand() * 65 : 210 + this.ctx.rand() * 80;
+      // Mist hides the dark: raiders come out of it closer to the fire.
+      const r = (flying ? 225 + this.ctx.rand() * 65 : 210 + this.ctx.rand() * 80) * (this.ctx.weather === "mist" ? MIST_SPAWN : 1);
       x = Math.cos(a) * r;
       y = Math.sin(a) * r;
       if (flying) break;
@@ -226,7 +236,7 @@ export class FoeSystem {
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
     const maxHp = tune.hp[0] + threat * tune.hp[1];
     const lateSpd = Math.max(0, threat - 4) * 0.014;
-    const speed = tune.speed + lateSpd;
+    const speed = (tune.speed + lateSpd) * (this.ctx.hasOath("swift-foes") ? SWIFT_FOES_SPEED : 1);
     const dayDmgMult = 1 + (threat - 1) * 0.05;
     const damage = Math.round(tune.damage * dayDmgMult);
 
@@ -272,9 +282,11 @@ export class FoeSystem {
       if (!this.isEnemyBlocked(x, y)) break;
     }
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
-    const maxHp = 230 + threat * 39;
-    const speed = 0.82 + Math.max(0, threat - 4) * 0.018;
-    const damage = Math.round(18 * (1 + (threat - 1) * 0.05));
+    // The giant Titan that closes Act II is a size up on the night's ordinary one.
+    const giant = !this.ctx.cave && this.ctx.day === GIANT_NIGHT;
+    const maxHp = Math.round((230 + threat * 39) * (giant ? GIANT_HP_MULT : 1));
+    const speed = (0.82 + Math.max(0, threat - 4) * 0.018) * (this.ctx.hasOath("swift-foes") ? SWIFT_FOES_SPEED : 1);
+    const damage = Math.round(18 * (1 + (threat - 1) * 0.05) * (giant ? GIANT_DAMAGE_MULT : 1));
     const task = !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
     const id = this.ctx.nextId();
     const boss: Enemy = {
@@ -296,11 +308,22 @@ export class FoeSystem {
       accent: "#ff5a2a",
       isBoss: true,
       brain: FOES.titan.brain!(id),
+      giant: giant || undefined,
     };
+    // Night 9: the cavern guardian climbs out with the wounds it carries, and hits harder than a Titan.
+    const climbing = this.ctx.climbingGuardian();
+    if (climbing) {
+      const look = caveBossFor(climbing.seed);
+      Object.assign(boss, {
+        hp: climbing.hp, maxHp: climbing.maxHp, guardian: true, title: look.name.toUpperCase(), accent: look.color,
+        damage: Math.round(damage * GUARDIAN_SURFACE_DAMAGE_MULT), taskTitle: undefined,
+      });
+    }
     this.ctx.enemies.push(boss);
     this.ctx.events.push("sting-boss");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
-    this.ctx.banner(
+    if (climbing) this.ctx.banner(`THE ${boss.title} CLIMBS OUT!`, boss.accent);
+    else this.ctx.banner(
       task?.title ? `BOSS: CINDER TITAN · ${task.title.slice(0, 18).toUpperCase()}` : "BOSS: CINDER TITAN APPROACHES!",
       "#ff5a2a",
     );
@@ -349,6 +372,7 @@ export class FoeSystem {
 
   stepEnemies(): void {
     const inCave = !!this.ctx.cave;
+    const frostWard = this.ctx.heroClass === "magic" && this.ctx.hasSkill("frost-ward");
     this.ctx.stepFoeShots();
     // A glob that ends the run, or the cavern expedition, leaves a different wave in `enemies`.
     if (this.ctx.state !== "play" || inCave !== !!this.ctx.cave) return;
@@ -359,6 +383,10 @@ export class FoeSystem {
         continue;
       }
       if (e.hitFlash > 0) e.hitFlash--;
+      if (e.burn && this.stepBurn(e)) continue;
+      if (e.pinned && e.pinned > 0) e.pinned--;
+      // The guardian's escape is scripted by the cavern (`CaveMode.stepGuardian`).
+      if (e.fleeing) continue;
       if (e.attackCd > 0) e.attackCd--;
       if (e.aggroTimer && e.aggroTimer > 0) e.aggroTimer--;
       if (e.warded && e.warded > 0) e.warded--;
@@ -458,6 +486,9 @@ export class FoeSystem {
 
       // The kind's lunge, charge or rage.
       let moveSpeed = def.speed ? def.speed(e, brain, e.speed) : e.speed;
+      // A rope arrow holds it; the Mystic's frost ward slows it.
+      if (e.pinned) moveSpeed = 0;
+      else if (frostWard && !def.flies && dHero <= FROST_R) moveSpeed *= FROST_SLOW;
 
       const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z);
       // Bridge mouths are transit points, so keep moving past melee range.
@@ -545,7 +576,10 @@ export class FoeSystem {
       if (dFire <= 22 && e.attackCd === 0 && this.ctx.fire.hurtTimer === 0) {
         e.attackCd = 54;
         this.ctx.fire.hurtTimer = 18;
-        if (this.ctx.strikeFire(e.damage * (def.fireBite ?? 0.78), 3)) return;
+        const bite = e.damage * (def.fireBite ?? 0.78);
+        // A brute tears at a storm windbreak before it can reach the fire.
+        const shielded = e.kind === "brute" && this.ctx.shieldFire(bite);
+        if (!shielded && this.ctx.strikeFire(bite, 3)) return;
       }
 
       if (dHero <= 20 && e.attackCd === 0 && this.ctx.hero.hurtTimer <= 0) {
@@ -585,8 +619,52 @@ export class FoeSystem {
     }
   }
 
+  /** Fire arrows: the burn bites every `BURN_EVERY` ticks. True when it killed the foe. */
+  private stepBurn(e: Enemy): boolean {
+    const burn = e.burn!;
+    if (--burn.t <= 0) { e.burn = undefined; return false; }
+    if (!this.ctx.calm && (burn.t & 3) === 0) {
+      const a = (e.id * 2.4 + burn.t * 0.9) % (Math.PI * 2);
+      this.ctx.particles.push({
+        x: e.x + Math.cos(a) * 4, y: e.y + Math.sin(a) * 4, z: e.z + 8 + (burn.t % 7),
+        vx: 0, vy: 0, vz: 0.5, size: 2, color: "#ff8a3d", life: 16, maxLife: 16, kind: "ember",
+      });
+    }
+    if (burn.t % BURN_EVERY !== 0) return false;
+    this.damageEnemy(e, burn.dmg, 0, 0, false);
+    return e.hp <= 0;
+  }
+
+  /** Ember blink: the Mystic blinks clear of a blow, away from the nearest foe. True when it did. */
+  private emberBlink(): boolean {
+    const hero = this.ctx.hero;
+    if (this.ctx.heroClass !== "magic" || hero.blinkCd > 0 || !this.ctx.hasSkill("ember-blink")) return false;
+    let near: Enemy | null = null, nearD = Infinity;
+    for (const e of this.ctx.enemies) {
+      const d = Math.hypot(e.x - hero.x, e.y - hero.y);
+      if (e.hp > 0 && d < nearD) { near = e; nearD = d; }
+    }
+    const away = near ? Math.atan2(hero.y - near.y, hero.x - near.x) : hero.yaw;
+    for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8]) {
+      for (const dist of [BLINK_DIST, BLINK_DIST * 0.6]) {
+        const x = hero.x + Math.cos(away + turn) * dist, y = hero.y + Math.sin(away + turn) * dist;
+        if (!this.ctx.cave && Math.hypot(x, y) > WORLD_R - 10) continue;
+        if (!this.ctx.canWalkTo(x, y)) continue;
+        this.ctx.burst(hero.x, hero.y, hero.z + 8, "#ffad58", 10);
+        Object.assign(hero, { x, y, z: this.ctx.surfaceZ(x, y), blinkCd: Math.round(BLINK_COOLDOWN * EMBER_HEART[this.ctx.relicLevel("ember-heart")]), hurtTimer: 14 });
+        this.ctx.moveTarget = null;
+        this.ctx.burst(x, y, hero.z + 8, "#ffad58", 10);
+        this.ctx.events.push("fire-magic");
+        this.ctx.pops.push({ text: "BLINK!", color: "#ffad58", x, y, z: hero.z + 24, life: 34 });
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** A foe's blow lands on the hero. True when it ends the run. */
   strikeHero(damage: number, shake = 2.5): boolean {
+    if (this.emberBlink()) return false;
     const taken = this.ctx.damageToHero(damage, this.ctx.heroClass === "melee" ? 0.75 : 1);
     this.ctx.hero.hp = Math.max(0, this.ctx.hero.hp - taken);
     this.ctx.hero.hurtTimer = 14;

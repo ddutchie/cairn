@@ -1,8 +1,20 @@
 /**
  * Half-res 3D world-space volumetric fog & light-scattering pass
  * (in-scatter RGB + transmittance) plus its depth-aware blur + temporal
- * resolve (8-step march smoothed toward ~48-step cinematic mist).
+ * resolve (a 6- to 12-step march smoothed toward ~48-step cinematic mist).
  */
+
+/**
+ * March steps for this frame's mist: 12 where it is thick (night, misty days),
+ * down to 6 in thin daytime air, where the fog adds little to the frame and the
+ * jitter plus the temporal resolve hide the coarser march. `amount` is the
+ * mist's `PortMistUniforms.amount`; the shader's `volK` uses the same ramp.
+ */
+export function volSteps(amount: number): number {
+  const x = Math.min(1, Math.max(0, (amount - 0.2) / 0.32));
+  const volK = x * x * (3 - 2 * x);
+  return Math.round(6 + 6 * volK);
+}
 
 // Half-res 3D world-space volumetric fog & shadow-map light-scattering pass.
 // Outputs vec4(inScatterRGB, transmittance) at blurW x blurH:
@@ -10,6 +22,7 @@
 // - Interactive wake parting & tangential vortex swirl around player/fire/spell wakes
 // - Real 3D sun/moon god-rays sampled from the directional shadow map
 // - Volumetric campfire & torch light cones sampled from the point-light shadow atlas
+import { BLUE_NOISE_GLSL } from "./noise";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
 export const VOL_FS = `#version 300 es
@@ -42,9 +55,16 @@ uniform float uMistAmt;
 uniform float uMistTop;
 uniform float uMistDepth;
 uniform vec3 uMistCol;
-uniform vec4 uWakePos[12];
-uniform vec2 uWakeVel[12];
+uniform float uHaze;
+uniform float uFogDensity;
+uniform float uShaftK;
+uniform float uGlowK;
+uniform float uVolEnc;
+uniform vec4 uWakePos[16];
+uniform vec2 uWakeVel[16];
 uniform int uWakeCount;
+// March steps, 6 to 12: fewer when the air is thin (volSteps).
+uniform int uSteps;
 uniform float uHasSpot;
 uniform vec3 uSpotPos;
 uniform vec3 uSpotDir;
@@ -53,10 +73,7 @@ uniform float uSpotRange;
 uniform vec3 uSpotCol;
 out vec4 oVol;
 
-float ign(vec2 p) {
-  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-
+${BLUE_NOISE_GLSL}
 float viewZ(vec2 uuv) {
   float t = 1.0 - texture(uDepthMap, uuv).r;
   return 1.0 / (t * (1.0 / uNear - 1.0 / uFar) + 1.0 / uFar);
@@ -120,7 +137,7 @@ void main() {
   float surfDist = (z0 >= uFar * 0.96) ? 420.0 : min(z0 * rayScale, 460.0);
 
   // Intersect the camera ray with the atmospheric fog slab (Q.z <= fogCeil)
-  // so all 12 steps concentrate inside the fog, tree-canopy shafts, and
+  // so every step concentrates inside the fog, tree-canopy shafts, and
   // interactive wake layer instead of wasting steps in empty high air!
   float fogCeil = max(uMistTop + 46.0, uHasSpot > 0.5 ? uSpotPos.z + 24.0 : -1e9);
   float tBegin = max(uNear * rayScale, 14.0);
@@ -145,19 +162,36 @@ void main() {
   // rises smoothly to atmospheric valley mist from dusk through night to dawn
   // without washing out deep night contrast.
   float volK = smoothstep(0.20, 0.52, uMistAmt);
-  float baseSigma = (0.00025 + 0.0092 * volK);
+  float baseSigma = (0.00125 * uHaze + 0.0092 * volK) * uFogDensity;
   float cosSun = dot(rayDir, uSunDir);
   float sunPhase = mix(0.34, 1.0, clamp(hgPhase(cosSun, 0.56) * 1.55, 0.0, 1.75));
   float sunLum = dot(uSunCol, vec3(0.299, 0.587, 0.114));
   vec3 ambFog = mix(uMistCol * (1.0 / 255.0), uAmbient * 0.55 + uFogCol * (0.45 / 255.0), 0.38);
 
-  const int STEPS = 8;
-  float dt = span / float(STEPS);
-  float jitter = fract(ign(gl_FragCoord.xy) + uJitter);
+  // Only the wakes this ray passes near (its ground track within a wake's reach),
+  // so the 16-wake loop runs once per pixel instead of once per step.
+  vec2 trackA = (uEye + rayDir * tBegin).xy;
+  vec2 trackB = (uEye + rayDir * tEnd).xy;
+  vec2 trackD = trackB - trackA;
+  float trackL2 = max(dot(trackD, trackD), 1e-4);
+  int nearWake[16];
+  int nearCount = 0;
+  for (int w = 0; w < 16; w++) {
+    if (w >= uWakeCount) break;
+    vec4 wp = uWakePos[w];
+    vec2 c = trackA + trackD * clamp(dot(wp.xy - trackA, trackD) / trackL2, 0.0, 1.0);
+    vec2 off = wp.xy - c;
+    float rr = wp.z * 1.5;
+    if (dot(off, off) < rr * rr) nearWake[nearCount++] = w;
+  }
+
+  float dt = span / float(uSteps);
+  float jitter = fract(blueNoise(gl_FragCoord.xy).r + uJitter);
   float T = 1.0;
   vec3 scatter = vec3(0.0);
 
-  for (int i = 0; i < STEPS; i++) {
+  for (int i = 0; i < 12; i++) {
+    if (i >= uSteps) break;
     float t = tBegin + (float(i) + jitter) * dt;
     vec3 Q = uEye + rayDir * t;
 
@@ -191,8 +225,9 @@ void main() {
     float wakePart = 1.0;
     float rimPile = 0.0;
     vec2 swirlOff = vec2(0.0);
-    for (int w = 0; w < 12; w++) {
-      if (w >= uWakeCount) break;
+    for (int k = 0; k < 16; k++) {
+      if (k >= nearCount) break;
+      int w = nearWake[k];
       vec4 wp = uWakePos[w];
       vec2 d = Q.xy - wp.xy;
       float rr = wp.z * 1.5;
@@ -227,7 +262,7 @@ void main() {
     // 2. Real 3D shadow-map volumetric sun/moon shafts
     if (sunLum > 0.03) {
       float sVis = sampleSunShadowVol(Q);
-      stepLight += uSunCol * (sVis * sunPhase * (0.75 + 1.35 * volK));
+      stepLight += uSunCol * (sVis * sunPhase * (0.75 + 1.35 * volK) * uShaftK);
     }
 
     // 3. Real 3D volumetric campfire & torch light cones
@@ -246,7 +281,7 @@ void main() {
         if (uPtShadowIdx[s] == p) pVis = mix(1.0, samplePtShadowVol(s, Q), uPtShadowPrm[s].y);
       }
       float pPhase = 0.45 + 0.55 * clamp(hgPhase(dot(rayDir, lv / max(ld, 0.1)), 0.35) * 2.0, 0.0, 1.5);
-      stepLight += uPtCol[p] * (atten * pVis * pPhase * (0.78 + 0.85 * volK));
+      stepLight += uPtCol[p] * (atten * pVis * pPhase * (0.78 + 0.85 * volK) * uGlowK);
     }
 
     float stepT = exp(-sigma * dt);
@@ -255,13 +290,14 @@ void main() {
     if (T < 0.25) break;
   }
 
-  oVol = vec4(clamp(scatter, 0.0, 1.0), clamp(T, 0.38, 1.0));
+  // uVolEnc lifts faint scatter into range when the buffers are 8-bit; the composite divides it back out.
+  oVol = vec4(clamp(scatter * uVolEnc, 0.0, 1.0), clamp(T, 0.38, 1.0));
 }
 `;
 
 
 // Separable 9-tap depth-aware Gaussian blur + optional temporal reprojection resolve (on V pass)
-// for the half-res volumetric fog buffer (smooths 8-step jitter into ~48-step cinematic mist).
+// for the half-res volumetric fog buffer (smooths the jittered 6- to 12-step march into ~48-step cinematic mist).
 export const VOL_BLUR_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uVol;
@@ -332,8 +368,10 @@ void main() {
     float pz = dot(pd, uPrevFwd);
     if (pz > uNear) {
       vec2 pUv = vec2(dot(pd, uPrevRight) * uPrevFocal / uPrevHw, dot(pd, uPrevUp) * uPrevFocal / uPrevHh) / pz * 0.5 + 0.5;
-      if (pUv.x > 0.005 && pUv.x < 0.995 && pUv.y > 0.005 && pUv.y < 0.995) {
-        vec4 hist = texture(uPrevVol, pUv);
+      // Transport the fog pixel center by the depth sample's motion.
+      vec2 histUv = uv + (pUv - cRef);
+      if (histUv.x > 0.005 && histUv.x < 0.995 && histUv.y > 0.005 && histUv.y < 0.995) {
+        vec4 hist = texture(uPrevVol, histUv);
         vec4 slack = vec4(0.05, 0.05, 0.05, 0.06);
         hist = clamp(hist, mn - slack, mx + slack);
         cur = mix(cur, hist, 0.78);

@@ -6,7 +6,7 @@ import { ArcadeMenu, type ArcadeGameId } from "@cairn/shared/arcade/menu";
 import { ArcadeRenderer } from "@cairn/shared/arcade/menu-render";
 import { createCanvasBackend } from "@app/components/arcade/pixel/canvas-backend";
 import { playEvents } from "@app/components/arcade/sound";
-import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
+import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar, panel } from "./harness";
 
 export function showHome(): void {
   const q = new URLSearchParams(location.search);
@@ -100,7 +100,6 @@ export function showHome(): void {
     e.preventDefault();
     location.search = `?g=models&${params()}`;
   };
-  optsEl.append(modelsLink);
 
   // Way into the cave explorer (?g=caves): A Little Fire cavern maps by seed.
   const cavesLink = document.createElement("a");
@@ -111,7 +110,10 @@ export function showHome(): void {
     e.preventDefault();
     location.search = `?g=caves&${params()}`;
   };
-  optsEl.append(cavesLink);
+  const links = document.createElement("div");
+  links.className = "links";
+  links.append(modelsLink, cavesLink);
+  optsEl.append(panel.group("Go to", [links]));
 
   attachWindowTools(() => menu, () => ren);
   bindCanvasInput(canvas, {

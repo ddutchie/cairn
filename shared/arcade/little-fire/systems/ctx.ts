@@ -69,7 +69,9 @@ export interface SimCtx {
   caveEntrance: LittleFireSim["caveEntrance"];
   readonly syncUpgradeStats: LittleFireSim["syncUpgradeStats"];
   selectedItem: LittleFireSim["selectedItem"];
-  readonly caveReward: LittleFireSim["caveReward"];
+  relics: LittleFireSim["relics"];
+  readonly relicStats: LittleFireSim["relicStats"];
+  readonly relicLevel: LittleFireSim["relicLevel"];
   readonly torches: LittleFireSim["torches"];
   readonly relocateRimNomad: LittleFireSim["relocateRimNomad"];
   readonly masteredClasses: LittleFireSim["masteredClasses"];
@@ -84,6 +86,7 @@ export interface SimCtx {
   readonly W: LittleFireSim["W"];
   readonly H: LittleFireSim["H"];
   npcTrade: LittleFireSim["npcTrade"];
+  nomadTrade: LittleFireSim["nomadTrade"];
   readonly keys: LittleFireSim["keys"];
   moveTarget: LittleFireSim["moveTarget"];
   readonly cancel: LittleFireSim["cancel"];
@@ -124,7 +127,18 @@ export interface SimCtx {
   readonly damageEnemy: LittleFireSim["damageEnemy"];
   readonly foeShots: LittleFireSim["foeShots"];
   readonly strikeFire: LittleFireSim["fireSystem"]["strikeFire"];
+  readonly shieldFire: LittleFireSim["stormSystem"]["shieldFire"];
+  readonly projects: LittleFireSim["projects"];
+  readonly zoneCenters: LittleFireSim["zoneCenters"];
+  readonly villageHome: LittleFireSim["villageSystem"]["home"];
+  readonly villageRaidBearing: LittleFireSim["villageSystem"]["raidBearing"];
+  readonly climbingGuardian: LittleFireSim["caveMode"]["climbingGuardian"];
+  readonly slayGuardian: LittleFireSim["caveMode"]["slayGuardian"];
+  readonly guardian: LittleFireSim["caveMode"]["guardian"];
+  readonly windbreak: LittleFireSim["windbreak"];
   readonly strikeHero: LittleFireSim["strikeHero"];
+  readonly hasSkill: LittleFireSim["hasSkill"];
+  readonly hasOath: LittleFireSim["hasOath"];
   readonly seed: LittleFireSim["seed"];
   readonly stepHero: LittleFireSim["stepHero"];
   readonly stepProjectiles: LittleFireSim["projectileSystem"]["stepProjectiles"];

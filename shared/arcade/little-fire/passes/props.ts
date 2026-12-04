@@ -5,18 +5,25 @@
 import { getFlora, speciesFor } from "../../pixel/flora";
 import { propMesh } from "../../pixel/props";
 import type { Mesh3D } from "../../pixel/raster3d";
-import { hash2 } from "../../pixel/terrain";
+import { hash2, vnoise } from "../../pixel/terrain";
 import { drawCaveRuin, ruinMeshes } from "../cave-ruin-models";
 import { bakeIndex } from "../ground";
 import { getForestMeshes } from "../models";
-import { CYCLE_FRAMES } from "../sim";
+import type { DecorProp } from "../decor";
+import { CYCLE_FRAMES, WORLD_R, type LittleFireSim } from "../sim";
+import { placeUndergrowth } from "../undergrowth";
+import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
 import { DECOR_RADIUS, dropHop, treeWind } from "./shared";
 
 export type PropsFrame = Pick<FrameCtx,
   | "bendOut" | "cam" | "cozyBlend" | "cx" | "cy" | "cz" | "dropBorn" | "fb" | "foregroundFade" | "gpuGrassBuf"
   | "gpuGrassCount" | "gpuGrassKey" | "gpuGrassVer" | "ground" | "heightAt" | "liveDrop" | "logMesh" | "propR2"
-  | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "wake">;
+  | "afterlife" | "scatterCache" | "scatterWorld" | "sim" | "treeMesh" | "wake">;
+
+/** Afterlife flames: a tree's crown burns; a landmark stone has a few flames on top. */
+const TREE_FLAMES: MeshFlameOpts = { count: 6, size: 0.42, sway: true };
+const STONE_FLAMES: MeshFlameOpts = { count: 3, size: 0.45, topFrac: 0.6 };
 
 export function drawRocks(f: PropsFrame): void {
   const { cam } = f;
@@ -68,6 +75,8 @@ export function drawRocks(f: PropsFrame): void {
     if (rockFade === "hide") { fb.swayX = fb.swayY = fb.swayZ = 0; continue; }
     fb.stipple = rockFade === "stipple";
     fb.drawMesh(cam, mesh, r.x, r.y, r.z, r.yaw, r.scale, tint, emit, spec, shin);
+    const burns = r.kind === "crag" || r.kind === "ruin" || r.kind === "runestone" || r.kind === "cavern-arch";
+    if (burns && rockFade === "none") drawMeshFlames(fb, cam, s, mesh, r.x, r.y, r.z, r.yaw, r.scale, f.afterlife, STONE_FLAMES);
     fb.stipple = false;
     fb.swayX = fb.swayY = fb.swayZ = 0;
   }
@@ -128,6 +137,19 @@ export function drawScatter(f: PropsFrame): void {
   }
 }
 
+/** World units between grass tufts on the GPU (one tuft per cell, `TALL_PER_CELL` in tall patches). */
+const GRASS_CELL = 10;
+const TALL_PER_CELL = 4;
+/** Tall-grass patches: meadow where this noise (features ~55 units across) passes the threshold. */
+const TALL_SCALE = 0.018;
+const TALL_AT = 0.64;
+/** Tall grass stays this far from the camp fire (squared), so the camp stays readable. */
+const TALL_CAMP_R2 = 70 * 70;
+/** Radius round the hero where tall grass is trampled to ordinary height. */
+const TALL_TRAMPLE_R = 20;
+/** Scratch for the second half of the tuft list (see `drawGrass`). */
+let grassRest = new Float32Array(0);
+
 /** GPU-instanced interactive grass: dense taller blades strictly contained to baked grass & riverbank reed surfaces (never on dirt paths, camp dirt, ruins, or snow). Rebuilt only when hero crosses a cell boundary; wind sway + WakeField movement-map bending run 100% in GRASS_VS in 1 single draw call. */
 export function drawGrass(f: PropsFrame): void {
   const s = f.sim;
@@ -136,7 +158,7 @@ export function drawGrass(f: PropsFrame): void {
   const wind = s.calm ? 0 : treeWind(s.weather);
   const bakedGrass = f.ground().grass;
   if (fb.gpuOnly) {
-    const grassCell = 14;
+    const grassCell = GRASS_CELL;
     const grassR = f.cozyBlend > 0.05 ? 360 : 250;
     const cellX = Math.floor(cx / grassCell);
     const cellY = Math.floor(cy / grassCell);
@@ -151,11 +173,20 @@ export function drawGrass(f: PropsFrame): void {
       const gy1 = Math.ceil((cy + grassR) / grassCell) * grassCell;
       const ss = (s.seed >>> 0) % 7919;
       const r2Max = grassR * grassR;
+      // Balanced quality draws the first half of the list, so tall grass and every
+      // other tuft go first, and the rest after (copied in from `grassRest`).
       const out = f.gpuGrassBuf;
       const maxCap = (out.length / 6) | 0;
-      let count = 0;
-      for (let gx = gx0; gx <= gx1 && count < maxCap; gx += grassCell) {
-        for (let gy = gy0; gy <= gy1 && count < maxCap; gy += grassCell) {
+      if (grassRest.length < out.length) grassRest = new Float32Array(out.length);
+      let count = 0, rest = 0;
+      const put = (first: boolean, x: number, y: number, z: number, sc: number, yaw: number, kind: number): void => {
+        if (count + rest >= maxCap) return;
+        const buf = first ? out : grassRest;
+        const o = (first ? count++ : rest++) * 6;
+        buf[o] = x; buf[o + 1] = y; buf[o + 2] = z; buf[o + 3] = sc; buf[o + 4] = yaw; buf[o + 5] = kind;
+      };
+      for (let gx = gx0; gx <= gx1 && count + rest < maxCap; gx += grassCell) {
+        for (let gy = gy0; gy <= gy1 && count + rest < maxCap; gy += grassCell) {
           const ci = gx / grassCell, cj = gy / grassCell;
           const h0 = hash2(ci, cj, 31 + ss);
           if (h0 < 0.24) continue;
@@ -170,18 +201,25 @@ export function drawGrass(f: PropsFrame): void {
           const pz = f.heightAt(px, py);
           const isReed = gKind === 2 && h0 > 0.56 ? 1 : 0;
           const localSnow = s.snowCover > 0.05 ? s.snowDepthAt(px, py) : 0;
-          const sc = (isReed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85) * (1 - localSnow * 0.55);
           const yaw = hash2(ci, cj, 73 + ss) * 6.283;
-          const o = count * 6;
-          out[o] = px;
-          out[o + 1] = py;
-          out[o + 2] = pz;
-          out[o + 3] = sc;
-          out[o + 4] = yaw;
-          out[o + 5] = isReed;
-          count++;
+          // Tall meadow grass in patches, about chest to head height on the hero, and twice as thick.
+          const tall = gKind === 1 && localSnow < 0.05 && vnoise(px * TALL_SCALE, py * TALL_SCALE, 211 + ss) > TALL_AT
+            && (px - s.fire.x) ** 2 + (py - s.fire.y) ** 2 > TALL_CAMP_R2;
+          if (tall) {
+            put(true, px, py, pz, 0.95 + hash2(ci, cj, 97 + ss) * 0.35, yaw, 2);
+            for (let t = 1; t < TALL_PER_CELL; t++) {
+              const qx = px + (hash2(ci, cj, 101 + ss + t * 13) - 0.5) * grassCell;
+              const qy = py + (hash2(ci, cj, 103 + ss + t * 13) - 0.5) * grassCell;
+              put(true, qx, qy, f.heightAt(qx, qy), 0.85 + hash2(ci, cj, 107 + ss + t * 13) * 0.4, yaw + t * 2.1, 2);
+            }
+            continue;
+          }
+          const sc = (isReed ? 1.15 + (h0 - 0.56) * 0.8 : 1.05 + (h0 - 0.24) * 0.85) * (1 - localSnow * 0.55);
+          put(hash2(ci, cj, 89 + ss) < 0.5, px, py, pz, sc, yaw, isReed);
         }
       }
+      out.set(grassRest.subarray(0, rest * 6), count * 6);
+      count += rest;
       f.gpuGrassCount = count;
       f.gpuGrassVer++;
     }
@@ -189,20 +227,55 @@ export function drawGrass(f: PropsFrame): void {
     fb.gpuGrassCount = f.gpuGrassCount;
     fb.gpuGrassVersion = f.gpuGrassVer;
     fb.gpuGrassWind = wind * 2.4;
+    fb.gpuGrassFocus = s.state === "play" ? [s.hero.x, s.hero.y, TALL_TRAMPLE_R] : null;
   } else {
     fb.gpuGrassCount = 0;
+    fb.gpuGrassFocus = null;
   }
 }
 
 /** Set dressing (slice 24): graves, bones, webs, fences, carts, wells, signposts, cairns, statues and grass, by zone. Grass and webs sway. */
 export function drawDecor(f: PropsFrame): void {
+  const fb = f.fb;
+  const decorR = f.cozyBlend > 0.05 ? (fb.gpuOnly ? 500 : 320) : (fb.gpuOnly ? 360 : DECOR_RADIUS);
+  drawDecorList(f, f.sim.decor, decorR);
+}
+
+/** Undergrowth per world, built when it first draws (see `undergrowth.ts`). */
+const undergrowthCache = new WeakMap<LittleFireSim, { ver: number; list: DecorProp[] }>();
+
+function undergrowthOf(s: LittleFireSim): DecorProp[] {
+  const hit = undergrowthCache.get(s);
+  if (hit && hit.ver === s.worldVersion) return hit.list;
+  const v = s.village;
+  const list = placeUndergrowth({
+    seed: s.seed, fire: s.fire, tent: s.tent,
+    trees: s.trees, rocks: s.rocks, npcs: s.npcs, decor: s.decor, fences: s.fences, roads: s.roads,
+    keepOut: v ? [{ x: v.x, y: v.y, r: 120 }] : [],
+    zoneAt: (x, y) => s.zoneAt(x, y),
+    isWater: (x, y) => s.isWater(x, y),
+    isDirtPath: (x, y) => s.isDirtPath(x, y),
+    groundHeight: (x, y) => s.groundHeight(x, y),
+  }, WORLD_R);
+  undergrowthCache.set(s, { ver: s.worldVersion, list });
+  return list;
+}
+
+/** Bushes, ferns, berry bushes, mossy rocks and the fences along the paths: a shorter reach than the decor, as they are small. */
+export function drawUndergrowth(f: PropsFrame): void {
+  const s = f.sim, fb = f.fb;
+  if (s.cave || s.state === "title") return;
+  const r = f.cozyBlend > 0.05 ? (fb.gpuOnly ? 400 : 260) : (fb.gpuOnly ? 280 : DECOR_RADIUS * 0.8);
+  drawDecorList(f, undergrowthOf(s), r);
+}
+
+function drawDecorList(f: PropsFrame, list: readonly DecorProp[], decorR: number): void {
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, cx: focusX, cy: focusY, cz: focusZ } = f;
   const wind = s.calm ? 0 : treeWind(s.weather);
-  const decorR = f.cozyBlend > 0.05 ? (fb.gpuOnly ? 500 : 320) : (fb.gpuOnly ? 360 : DECOR_RADIUS);
-  for (const d of s.decor) {
+  for (const d of list) {
     if (Math.abs(d.x - cx) > decorR || Math.abs(d.y - cy) > decorR) continue;
     const mesh = propMesh(d.kind, d.v);
     if (fb.sphereHidden(cam, d.x, d.y, d.z + mesh.cz * d.s, mesh.rad * d.s + (mesh.sway ? 6 : 0))) continue;
@@ -279,7 +352,9 @@ export function drawTrees(f: PropsFrame): void {
       fb.swayY = sw * 0.35;
       fb.swayH = (mesh.cz + mesh.rad) * tr.scale;
     }
-    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, 1);
+    // In the afterlife the trees are charred dark under their flames.
+    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, charTint(f.afterlife));
+    if (tFade === "none") drawMeshFlames(fb, cam, s, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, f.afterlife, TREE_FLAMES);
     fb.swayX = fb.swayY = 0;
     fb.stipple = false;
   }
@@ -305,13 +380,16 @@ export function drawDrops(f: PropsFrame): void {
   for (const id of f.dropBorn.keys()) if (!liveDrop.has(id)) f.dropBorn.delete(id);
 }
 
+/** Which flora a tree is drawn as: some broadleaf spots get a conifer instead. */
+export function treeLook(s: LittleFireSim, tr: { id: number; x: number; y: number; kind: "oak" | "birch" }): ReturnType<typeof speciesFor> | "pine" {
+  const species = speciesFor(tr.kind, s.zoneAt(tr.x, tr.y), Math.abs(tr.y - s.riverCenterY(tr.x)));
+  return species === "broadleaf" && hash2(tr.id, 13, s.seed) < 0.36 ? "pine" : species;
+}
+
 export function treeMeshFor(f: PropsFrame, tr: { id: number; x: number; y: number; kind: "oak" | "birch"; variant: number }, birch: Mesh3D[]): Mesh3D {
   let m = f.treeMesh.get(tr.id);
   if (m) return m;
-  const s = f.sim;
-  const species = speciesFor(tr.kind, s.zoneAt(tr.x, tr.y), Math.abs(tr.y - s.riverCenterY(tr.x)));
-  const conifer = species === "broadleaf" && hash2(tr.id, 13, s.seed) < 0.36;
-  const sp = conifer ? "pine" : species;
+  const sp = treeLook(f.sim, tr);
   const list = sp === "birch" ? birch : getFlora()[sp];
   m = list[tr.variant % list.length];
   f.treeMesh.set(tr.id, m);

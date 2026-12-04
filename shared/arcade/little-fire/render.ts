@@ -1,6 +1,7 @@
 import { type AcousticProbe, type AcousticReflection } from "../pixel/acoustics";
 import { CharacterRigs } from "./character-rigs";
-import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS } from "./passes/shared";
+import { CAVE_IMPACT_TICKS, DECOR_RADIUS, LiveFoe, PROP_RADIUS, treeWind } from "./passes/shared";
+import { treeLook } from "./passes/props";
 export { dropHop, treeWind } from "./passes/shared";
 import type { FrameCtx } from "./passes/frame";
 import { PASSES } from "./passes/index";
@@ -31,13 +32,16 @@ import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
+import { isRainy, isSnowy } from "./weather";
+import { Wildlife, type WildlifeEnv } from "./wildlife";
+import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import { WeatherFx, WorldFireflies, type WeatherLight, type WeatherType } from "../pixel/weather";
 import { Framebuffer3D, ensureFB, makeCam3D, meshFromModel, raycastHeightfield, type Cam3D, type Mesh3D, type RigPointLight } from "../pixel/raster3d";
 import { assignShadows, budgetLights, edgeFade } from "../pixel/light-budget";
 import { rgb } from "../pixel/terrain";
-import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, type BakedGround } from "./ground";
+import { aoBilinear, BAKE_CELL, BAKE_N, BAKE_R, bakeGround, bakeIndex, type BakedGround } from "./ground";
 import { easeSky, lookOf, skyTarget, type SkyState } from "./biomes";
 import {
   buildBridgeMesh,
@@ -51,6 +55,7 @@ import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type Weat
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
 import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
 import { drawHud } from "./passes/hud/hud";
+import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawMap, drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawCave } from "./passes/cave/cave";
 
@@ -70,10 +75,46 @@ function buildTorchMesh(): Mesh3D {
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
 const SNOW_LINE = 19;
 
+/** World units between the still marks a walking hero leaves in the mist. */
+const TRAIL_GAP = 18;
+/** The same for foes, whose trails are lighter and shorter. */
+const FOE_TRAIL_GAP = 22;
+
+/**
+ * A misty day's look on the GPU's volumetric fog (High quality). The aim is a
+ * budget: the fog changes the frame about 3× as much as on a clear day, at any
+ * time of day, measured with the harness's pass audit.
+ */
+/** How much the fog thins at full daylight (0 = as thick as at night). */
+const MIST_DAY_THIN = 0.45;
+/** Extra fog density at full mist (on top of 1.35). */
+const MIST_DAY_DENSITY = 0.35;
+/** How far the fog's top lifts above the ground (world units; the per-surface mist lifts 22). */
+const MIST_DAY_LIFT = 10;
+/** The share of the misty-day boost the per-surface mist keeps where the volumetric fog runs. */
+const MIST_DAY_SURFACE = 0.25;
+/** How much the glow round the fire and torches dims at full mist. */
+const MIST_DAY_GLOW = 0.45;
+
+/** Cloud cover by the day's weather: a few fair-weather clouds when clear, overcast in storms. */
+const SKY_COVER: Record<WeatherKind, number> = {
+  clear: 0.3,
+  breeze: 0.45,
+  mist: 0.62,
+  squall: 0.86,
+  storm: 1,
+  snow: 0.8,
+  blizzard: 0.95,
+};
+
 /** Weather type + intensity for the day's weather at the hero's zone and height. Pure. */
 export function pickWeather(weather: WeatherKind, zone: string, height: number, daylight = 1): { type: WeatherType; intensity: number } {
   if (weather === "snow") return { type: "snow", intensity: 0.88 };
-  if (weather === "squall") return height > SNOW_LINE ? { type: "snow", intensity: 0.8 } : { type: "rain", intensity: 0.9 };
+  if (weather === "blizzard") return { type: "snow", intensity: 1 };
+  if (weather === "squall" || weather === "storm") {
+    const heavy = weather === "storm" ? 1 : 0.9;
+    return height > SNOW_LINE ? { type: "snow", intensity: heavy - 0.1 } : { type: "rain", intensity: heavy };
+  }
   if (zone === "crags") return { type: "ash", intensity: weather === "breeze" ? 0.4 : 0.22 };
   if (weather === "clear" && daylight < 0.55 && (zone === "hollow" || zone === "woods")) return { type: "firefly", intensity: 0.45 };
   return { type: "none", intensity: 0 };
@@ -85,14 +126,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly post = new PostFx(4);
   private readonly weather = new WeatherFx(140, 7);
   private readonly fireflies = new WorldFireflies(28, 19);
+  private readonly wildlife = new Wildlife(41);
   private prevWxCamX = 0;
   private prevWxCamY = 0;
   private prevWxCamZ = 0;
   private hasWxCam = false;
   private readonly flashes = new LightFlashPool(3);
-  private readonly wake = new WakeField(20);
+  private readonly wake = new WakeField(32);
+  private trailX = -1e9;
+  private heroPrevX = 0;
+  /** Last seen position, derived velocity and last trail mark per foe. */
+  private readonly foeTracks = new WeakMap<object, { x: number; y: number; vx: number; vy: number; tx: number; ty: number }>();
+  private heroPrevY = 0;
+  private heroVx = 0;
+  private heroVy = 0;
+  private trailY = -1e9;
   private readonly fog = new GroundFog(28, 7);
   private readonly clearings: WakeClearing[] = [];
+  /** Whether the wakes were last stepped in a cavern. */
+  private wakeUnderground = false;
   private readonly staticClearings: WakeClearing[] = [];
   private readonly bendOut = { bx: 0, by: 0, bz: 0 };
   private readonly wakeTick = new FxTicker();
@@ -110,8 +162,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private camZoom = 1;
   private cozyBlend = 0;
   private npcBlend = 0;
+  /** The GEAR close-up: how far the camera has come in on the hero. */
+  private gearBlend = 0;
   private npcShot: {
-    npc: WandererCamp;
+    /** A camp NPC or Bram: anyone with a fire of their own. */
+    npc: Pick<WandererCamp, "x" | "y" | "z" | "fireX" | "fireY" | "fireZ">;
     eye: { x: number; y: number; z: number };
     target: { x: number; y: number; z: number };
   } | null = null;
@@ -145,6 +200,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
   private wet = 0;
+  /** Eased cloud cover for the GPU sky and reflections (see SKY_COVER). */
+  private skyCover = 0.3;
   private lastCam: Cam3D | null = null;
   private readonly heroMeshes = new Map<string, Mesh3D>();
   private readonly logMesh: Mesh3D;
@@ -176,7 +233,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Baked static ground (base colours, AO, water mask, grass mask), rebuilt when the seed changes. */
   private baked: BakedGround | null = null;
   /** Cached GPU-instanced meadow grass (rebuilt only when hero crosses a cell boundary or world changes). */
-  private gpuGrassBuf = new Float32Array(2048 * 6);
+  private gpuGrassBuf = new Float32Array(4096 * 6);
   private gpuGrassCount = 0;
   private gpuGrassKey = "";
   private gpuGrassVer = 0;
@@ -300,6 +357,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const isTitle = s.state === "title";
     const isOver = s.state === "over";
     const overFire = isOver && s.overFocus === "fire";
+    // The card after a cavern holds the world still: push in on the hero, as the death cam does.
+    const outcome = !isOver && !!s.storyCard;
     const subDt = !isTitle && !s.calm ? alpha : 0;
     // Death cam tracks whatever ended the run: the fallen hero or the dead fire.
     const fx = overFire ? s.fire.x : s.hero.x;
@@ -313,6 +372,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (isOver) {
       // Death cam: push in for a true action shot of where the hero fell.
       zt = 1.3;
+    } else if (outcome) {
+      zt = 1.45;
     } else if (!isTitle && !s.calm) {
       if (Math.abs(s.hero.vx) + Math.abs(s.hero.vy) > 0.15) {
         rx += Math.sin(s.hero.yaw) * 8;
@@ -337,8 +398,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const camRes = this.camTick.tick(s.t, s.worldVersion);
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
-    const focusNpc = s.npcUnlock?.npc ?? s.npcTrade;
+    const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
+    const gearOpen = s.showSheet && s.sheetTab === "equipment" && !s.cave && !isTitle;
+    const gearTargetBlend = gearOpen ? 1 : 0;
     if (camRes.reset || s.calm || isTitle) {
       this.camTick.reset(s.t, s.worldVersion);
       this.camFX = this.camSX = rx;
@@ -347,6 +410,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.camZoom = 1;
       this.cozyBlend = isTitle ? 0 : cozyTargetBlend;
       this.npcBlend = isTitle ? 0 : npcTargetBlend;
+      this.gearBlend = gearTargetBlend;
     } else {
       const dt = camRes.steps > 0 ? camRes.steps : (subDt > 0 ? 0.5 : 0);
       if (dt > 0) {
@@ -365,11 +429,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         if (Math.abs(cozyTargetBlend - this.cozyBlend) < 0.002) this.cozyBlend = cozyTargetBlend;
         this.npcBlend += (npcTargetBlend - this.npcBlend) * kc;
         if (Math.abs(npcTargetBlend - this.npcBlend) < 0.002) this.npcBlend = npcTargetBlend;
+        // The GEAR close-up comes in quicker than a trade's: the sheet is open and waiting.
+        this.gearBlend += (gearTargetBlend - this.gearBlend) * (1 - Math.exp(-0.16 * dt));
+        if (Math.abs(gearTargetBlend - this.gearBlend) < 0.002) this.gearBlend = gearTargetBlend;
       }
     }
 
     const tx = this.camSX, ty = this.camSY, tz = this.camSZ;
-    const shake = s.calm || s.cozyMode || focusNpc ? 0 : s.shake;
+    const shake = s.calm || s.cozyMode || focusNpc || outcome || gearOpen ? 0 : s.shake;
     const jx = Math.sin(s.t * 1.9) * shake * 1.5;
     const jz = Math.cos(s.t * 2.3) * shake * 1.1;
 
@@ -419,12 +486,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       const x = npc.x * 0.68 + npc.fireX * 0.22 + s.hero.x * 0.1;
       const y = npc.y * 0.68 + npc.fireY * 0.22 + s.hero.y * 0.1;
       const z = npc.z * 0.68 + npc.fireZ * 0.32;
-      const distance = 96 + Math.max(0, Math.hypot(hx, hy) - 36) * 0.6;
+      // Bram at home: pull back and up so the village stands round him.
+      const v = s.village;
+      const village = npc === s.nomadTrade && v && s.villageStage === "standing" && Math.hypot(npc.fireX - v.x, npc.fireY - v.y) < 40;
+      const distance = (village ? 150 : 96) + Math.max(0, Math.hypot(hx, hy) - 36) * 0.6;
       const ex = x + Math.cos(angle) * distance;
       const ey = y + Math.sin(angle) * distance;
       this.npcShot = {
         npc,
-        eye: { x: ex, y: ey, z: Math.max(z + 40, this.heightAt(ex, ey) + 24) },
+        eye: { x: ex, y: ey, z: Math.max(z + (village ? 85 : 40), this.heightAt(ex, ey) + 24) },
         target: { x, y, z: z + 9 },
       };
     }
@@ -441,18 +511,104 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.z += (shot.target.z - target.z) * u;
     }
 
+    if (this.gearBlend > 0) {
+      const shot = this.gearShot();
+      const b = this.gearBlend;
+      const u = b * b * (3 - 2 * b);
+      eye.x += (shot.eye.x - eye.x) * u;
+      eye.y += (shot.eye.y - eye.y) * u;
+      eye.z += (shot.eye.z - eye.z) * u;
+      target.x += (shot.target.x - target.x) * u;
+      target.y += (shot.target.y - target.y) * u;
+      target.z += (shot.target.z - target.z) * u;
+    }
+
     const farPlane = this.cozyBlend > 0.05 ? 2200 : this.fb.gpuOnly ? 2000 : 2000;
-    if (isOver) {
-      // Slow cinematic orbit around whatever ended the run. Phase starts at
-      // death (overAt) so the camera glides in without snapping: one full
-      // turn every 12 seconds (60 ticks/sec).
-      const orbit = ((s.t - s.overAt) * Math.PI * 2) / 720;
+    // Climbing out holds the usual angle: an orbit would swing behind the cavern's arch.
+    if (isOver || s.storyCard?.kind === "fell") {
+      // Slow cinematic orbit around whatever ended the run, or the hero back
+      // from the cavern. Phase starts when the shot opens so the camera glides
+      // in without snapping: one full turn every 12 seconds (60 ticks/sec).
+      const orbit = ((s.t - (isOver ? s.overAt : s.storyCardAt)) * Math.PI * 2) / 720;
       const c = Math.cos(orbit), n = Math.sin(orbit);
       const ox = eye.x - target.x, oy = eye.y - target.y;
       eye.x = target.x + ox * c - oy * n;
       eye.y = target.y + ox * n + oy * c;
     }
+    if (outcome) {
+      // Aim short of the hero, toward the eye, so they stand clear of the card along the bottom.
+      const dx = eye.x - target.x, dy = eye.y - target.y, d = Math.hypot(dx, dy) || 1;
+      target.x += (dx / d) * 24;
+      target.y += (dy / d) * 24;
+    }
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
+  }
+
+  /**
+   * The GEAR close-up: the camera in front of the hero and a little to one
+   * side, turning slowly about them, moved so the hero stands in the sheet's
+   * window rather than at the middle of the screen.
+   */
+  private gearShot(): { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } {
+    const s = this.sim;
+    const h = s.hero;
+    const distance = 98;
+    const swing = 0.35;
+    // In front of the hero and a little aside, on whichever side keeps the tent out of the way.
+    const clear = (a: number) => {
+      const t = s.tent;
+      if (!t) return true;
+      for (const k of [-swing, 0, swing]) {
+        const ex = h.x + Math.sin(a + k) * distance, ey = h.y + Math.cos(a + k) * distance;
+        const dx = ex - h.x, dy = ey - h.y, len2 = dx * dx + dy * dy;
+        const u = clamp(((t.x - h.x) * dx + (t.y - h.y) * dy) / len2, 0, 1);
+        if (Math.hypot(h.x + dx * u - t.x, h.y + dy * u - t.y) < 34) return false;
+      }
+      return true;
+    };
+    const side = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8].find(o => clear(h.yaw + o)) ?? 0.45;
+    const turn = s.calm ? 0 : Math.sin(s.t * 0.012) * swing;
+    const a = h.yaw + side + turn;
+    const target = { x: h.x, y: h.y, z: h.z + 12 };
+    const eye = {
+      x: h.x + Math.sin(a) * distance,
+      y: h.y + Math.cos(a) * distance,
+      z: Math.max(h.z + 26, this.heightAt(h.x + Math.sin(a) * distance, h.y + Math.cos(a) * distance) + 10),
+    };
+    // Slide the camera, both ends alike, so the hero lands in the window's middle.
+    const win = s.sheetLayout().window;
+    const kx = this.fb.w / Math.max(1, s.W), ky = this.fb.h / Math.max(1, s.H);
+    const ox = (win.x + win.w / 2) * kx - this.fb.w / 2;
+    const oy = (win.y + win.h / 2) * ky - this.fb.h / 2;
+    const cam = makeCam3D(eye, target, this.fb.w, this.fb.h, 50);
+    const d = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+    const right = -ox * d / cam.focal, up = oy * d / cam.focal;
+    const px = cam.rx * right + cam.ux * up, py = cam.ry * right + cam.uy * up, pz = cam.rz * right + cam.uz * up;
+    return {
+      eye: { x: eye.x + px, y: eye.y + py, z: eye.z + pz },
+      target: { x: target.x + px, y: target.y + py, z: target.z + pz },
+    };
+  }
+
+  /**
+   * Depth of field in the close-ups (GEAR, a trade, the cozy fire): the
+   * subject stays sharp and what lies behind softens, coming in with the shot.
+   */
+  private setFocus(cam: Cam3D): void {
+    const s = this.sim;
+    const shots: [number, { x: number; y: number; z: number } | null][] = [
+      [this.gearBlend, { x: s.hero.x, y: s.hero.y, z: s.hero.z + 12 }],
+      [this.npcBlend, this.npcShot?.target ?? null],
+      [this.cozyBlend, { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 }],
+    ];
+    let k = 0, at: { x: number; y: number; z: number } | null = null;
+    for (const [blend, p] of shots) if (p && blend > k) { k = blend; at = p; }
+    if (!at || k < 0.02 || s.state !== "play") {
+      this.fb.focus = null;
+      return;
+    }
+    const dist = (at.x - cam.ex) * cam.fx + (at.y - cam.ey) * cam.fy + (at.z - cam.ez) * cam.fz;
+    this.fb.focus = { dist: Math.max(10, dist), amount: k * k * (3 - 2 * k) };
   }
 
   private foregroundFade(
@@ -466,7 +622,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     oRad: number,
   ): "none" | "stipple" | "hide" {
     if (this.sim.state !== "play" && this.sim.state !== "over") return "none";
-    const close = this.cozyBlend > 0.05 || this.npcBlend > 0.05;
+    const close = this.cozyBlend > 0.05 || this.npcBlend > 0.05 || this.gearBlend > 0.05;
     const dx = ox - cam.ex, dy = oy - cam.ey;
     const eyeDist = Math.hypot(dx, dy);
     if (close && eyeDist < oRad + 26 && ozTop > cam.ez - 30) return "hide";
@@ -640,6 +796,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       stepFlashes: (...a) => r.stepFlashes(...a),
       stepCaveBlows: (...a) => r.stepCaveBlows(...a),
       configurePost: (...a) => r.configurePost(...a),
+      get afterlife() { return r.hellK; },
       get caveChunks() { return r.caveChunks; },
       get caveImpacts() { return r.caveImpacts; },
       get caveBossRigs() { return r.caveBossRigs; },
@@ -689,6 +846,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       get wxLights() { return r.wxLights; },
       get weather() { return r.weather; },
       get fireflies() { return r.fireflies; },
+      get wildlife() { return r.wildlife; },
       line: (...a) => r.line(...a),
       circle: (...a) => r.circle(...a),
       rect: (...a) => r.rect(...a),
@@ -763,6 +921,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
     this.prevState = s.state;
     if (s.cave) {
+      // The cavern's haze parts round the hero and foes as the valley mist does.
+      this.stepWakeAndPrints(true);
       drawCave(this.passFrame);
       return this.snapshot();
     }
@@ -777,18 +937,29 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     } else {
       easeSky(this.sky, skyT);
     }
-    const tr = Math.round(this.sky.top[0]), tg = Math.round(this.sky.top[1]), tb = Math.round(this.sky.top[2]);
-    const hr = Math.round(this.sky.hor[0]), hg = Math.round(this.sky.hor[1]), hb = Math.round(this.sky.hor[2]);
+    // Valhalla's afterlife: the sky burns, ember red by day and blood dark by night.
+    this.hellK += ((s.afterlife ? 1 : 0) - this.hellK) * 0.03;
+    if (this.hellK < 0.002) this.hellK = 0;
+    const k = this.hellK * 0.75;
+    const top = [40 + 50 * day, 6 + 14 * day, 10 + 12 * day], hor = [110 + 110 * day, 28 + 46 * day, 18 + 22 * day];
+    const mixC = (a: number, b: number) => Math.round(a + (b - a) * k);
+    const tr = mixC(this.sky.top[0], top[0]), tg = mixC(this.sky.top[1], top[1]), tb = mixC(this.sky.top[2], top[2]);
+    const hr = mixC(this.sky.hor[0], hor[0]), hg = mixC(this.sky.hor[1], hor[1]), hb = mixC(this.sky.hor[2], hor[2]);
 
     fb.fogR = hr;
     fb.fogG = hg;
     fb.fogB = hb;
     this.configurePost(hr, hg, hb);
+    // Cloud cover follows the day's weather, eased so a squall rolls in.
+    const coverTarget = SKY_COVER[s.weather] ?? 0.3;
+    this.skyCover += (coverTarget - this.skyCover) * 0.01;
+    fb.skyClouds = this.skyCover;
     fb.clearSky(tr, tg, tb, hr, hg, hb, 0.35);
 
     const prof = this.fb.prof;
     prof?.begin("setup");
     const cam = this.buildCam(alpha);
+    this.setFocus(cam);
     const cozy = s.cozyMode || this.cozyBlend > 0.05;
     fb.fogStart = cozy
       ? (fb.gpuOnly ? 380 + day * 140 : 280 + day * 110)
@@ -862,6 +1033,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.state === "title") {
       drawTitle(this.passFrame);
     } else if (s.state === "play") {
+      if (s.mapOverlay && !s.showMap && !s.cave) drawMapOverlay(this.passFrame);
       drawHud(this.passFrame);
       if (s.showMap) drawMap(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
@@ -887,6 +1059,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const wxRes = this.weatherTick.tick(s.t, s.worldVersion);
     if (wxRes.reset) {
       this.fireflies.clear();
+      this.wildlife.clear();
       this.hasWxCam = false;
     }
     const playing = s.state === "play";
@@ -904,15 +1077,70 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     const steps = wxRes.reset ? 1 : wxRes.steps;
     const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? this.heightAt(s.hero.x, s.hero.y) : 0, playing ? s.daylight : 1);
-    const fxOn = !s.calm && playing && arcadeFx().weather;
-    const type: WeatherType = !fxOn ? "none" : pick.type;
+    // In the afterlife, embers and ash drift over everything, the title screen too.
+    const hell = s.afterlife && !s.cave;
+    const fxOn = !s.calm && (playing || hell) && arcadeFx().weather;
+    const type: WeatherType = !fxOn ? "none" : hell && !isSnowy(s.weather) && !isRainy(s.weather) ? "ash" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
-    const wind = s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
+    const wind = s.weather === "blizzard" ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
-      this.weather.step(screenType, screenType === "none" ? 0 : pick.intensity, wind, this.fb.w, this.fb.h);
+      this.weather.step(screenType, screenType === "none" ? 0 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
-      this.wet = s.weather === "squall" ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
+      this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
     }
+    this.stepWildlife(steps);
+  }
+
+  /** Standing broadleaf trees near (x, y) that have been drawn, with the top of the canopy (leaves fall from these). */
+  private leafyTrees(x: number, y: number): { x: number; y: number; top: number }[] {
+    const s = this.sim, out: { x: number; y: number; top: number }[] = [];
+    for (const tr of s.trees) {
+      if (tr.respawnTimer > 0 || (tr.x - x) ** 2 + (tr.y - y) ** 2 > 170 * 170) continue;
+      const m = this.treeMesh.get(tr.id);
+      if (!m) continue;
+      const look = treeLook(s, tr);
+      if (look === "pine" || look === "charred") continue;
+      out.push({ x: tr.x, y: tr.y, top: tr.z + (m.cz + m.rad) * tr.scale });
+    }
+    return out;
+  }
+
+  /** Birds, butterflies, moths, fish and frogs round the hero (look only; see `wildlife.ts`). */
+  private stepWildlife(steps: number): void {
+    const s = this.sim;
+    if (s.state !== "play" || s.cave || s.afterlife) {
+      this.wildlife.clear();
+      return;
+    }
+    if (s.calm || steps <= 0 || !arcadeFx().weather) return;
+    const hx = s.hero.x, hy = s.hero.y, R2 = 220 * 220;
+    const close = (x: number, y: number) => (x - hx) ** 2 + (y - hy) ** 2 < R2;
+    const fires: { x: number; y: number; z: number }[] = [];
+    if (s.fire.lit && s.fire.fuel > 0 && close(s.fire.x, s.fire.y)) fires.push({ x: s.fire.x, y: s.fire.y, z: this.pitBaseZ(s.fire.x, s.fire.y) + 8 });
+    for (const n of s.npcs) if (close(n.fireX, n.fireY)) fires.push({ x: n.fireX, y: n.fireY, z: n.fireZ + 8 });
+    for (const tc of s.torches) if (close(tc.x, tc.y)) fires.push({ x: tc.x, y: tc.y, z: tc.z + 10 });
+    const w = s.weather;
+    const env: WildlifeEnv = {
+      x: hx, y: hy,
+      daylight: s.daylight,
+      fair: w === "clear" ? 1 : w === "breeze" ? 0.75 : w === "mist" ? 0.55 : 0,
+      isWater: (x, y) => s.isWater(x, y),
+      isBare: (x, y) => {
+        if (s.isDirtPath(x, y)) return true;
+        const bi = bakeIndex(x, y);
+        return !!this.baked && bi >= 0 && this.baked.grass[bi] === 0;
+      },
+      groundAt: (x, y) => this.heightAt(x, y),
+      riverCenterY: (x) => s.riverCenterY(x),
+      riverHalfWidth: (x) => s.riverHalfWidth(x),
+      flowers: s.rocks.filter((r) => r.kind === "flower" && close(r.x, r.y)),
+      fires,
+      threats: s.enemies.filter((e) => e.hp > 0 && close(e.x, e.y)),
+      wind: treeWind(s.weather),
+      trees: this.leafyTrees(hx, hy),
+      ruins: s.villageStage === "remnants" && s.village ? s.village.cottages : [],
+    };
+    for (let i = 0; i < Math.min(steps, 4); i++) this.wildlife.step(env);
   }
 
   private applyPost(): void {
@@ -963,6 +1191,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
   }
 
+  /** How far Valhalla's afterlife look has come in (0 to 1). */
+  private hellK = 0;
+
+  /** How far a misty day's fog has rolled in (0 to 1). */
+  private fogK = 0;
+
   /** Per-tri grade + valley mist for this frame (before clearSky, which grades the sky too). */
   private configurePost(hr: number, hg: number, hb: number): void {
     const s = this.sim, fb = this.fb;
@@ -972,21 +1206,64 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const dfp = this.detailFocus();
     const ground = s.state === "title" ? 0 : this.heightAt(dfp.x, dfp.y);
     fb.glowFloor = 275 + Math.round(s.daylight * 155);
-    this.post.setGrade(fb, phaseGrade(s.daylight, warm));
+    // GPU passes: the fire's warm bounce on the ground and props, more of it as night falls,
+    // and a soft halo round the fire and torches on top of the tight bloom.
+    fb.giGain = 2.2 + 1.3 * dark;
+    fb.bloomWide = 0.35 + 0.45 * dark;
+    const grade = phaseGrade(s.daylight, warm);
+    const hk = this.hellK;
+    if (hk > 0) {
+      // The afterlife grade: reds pushed, greens and blues pulled down.
+      grade.gain = [grade.gain[0] * (1 + 0.22 * hk), grade.gain[1] * (1 - 0.3 * hk), grade.gain[2] * (1 - 0.4 * hk)];
+      grade.lift = [grade.lift[0] + 0.03 * hk, grade.lift[1], grade.lift[2]];
+      grade.sat *= 1 + 0.2 * hk;
+    }
+    this.post.setGrade(fb, grade);
+    // A misty day thickens the valley mist and lifts it, eased in and out.
+    const fogTarget = s.weather === "mist" && !s.cave && s.state !== "title" ? 1 : 0;
+    this.fogK += (fogTarget - this.fogK) * 0.02;
+    const k = this.fogK, grey = 150 + 60 * s.daylight;
+    // Where the volumetric fog runs (GPU, High), it carries the misty day: the
+    // per-surface mist only takes a little of the boost, or the two stack.
+    const volFog = fb.gpuOnly && arcadeFx().quality === "high";
+    const ks = volFog ? MIST_DAY_SURFACE * k : k;
+    const mistBase = 0.18 + 0.32 * dark + 0.2 * warm;
+    // The fire and torches scatter less in thick mist, so they read as warm pools, not a white-out.
+    fb.bloomWide *= 1 - 0.3 * k;
     fb.mist = {
-      r: hr, g: hg, b: hb,
-      amount: 0.18 + 0.32 * dark + 0.2 * warm, top: ground + 1, depth: 14, near: 195,
+      r: hr + (grey - hr) * k * 0.6, g: hg + (grey + 4 - hg) * k * 0.6, b: hb + (grey + 10 - hb) * k * 0.6,
+      amount: Math.min(0.95, mistBase + 0.45 * ks), top: ground + 1 + 22 * ks, depth: 14 + 16 * ks, near: 195 - 95 * ks,
       windX: s.calm ? 0 : s.t * 0.008, windY: s.calm ? 0 : s.t * 0.0035, patch: 0.45, lightGain: 0.85,
+      // The volumetric layer: the full misty-day amount, but its top lifts only to
+      // about knee height, so it lies in the valley rather than over everyone's head.
+      volAmount: Math.min(0.95, mistBase + 0.45 * k),
+      volTop: ground + 1 + MIST_DAY_LIFT * k,
+      // GPU volumetrics: a light haze by day so the sun shafts show under the trees,
+      // thicker valley mist toward night, and a real glow round the fire and torches.
+      haze: 0.3 + 1.2 * s.daylight,
+      // A misty day thickens it, but less in full daylight: lit by the sun, the same
+      // mist reads far heavier than at night. Overcast light makes softer shafts.
+      density: (1.35 + MIST_DAY_DENSITY * k) * (1 - MIST_DAY_THIN * k * s.daylight),
+      shafts: 1.5 * (1 - 0.4 * k * s.daylight),
+      glow: 2.2 * (1 - MIST_DAY_GLOW * k),
       clearings: this.clearings,
     };
   }
 
   /** Stamp mover/attack/magic wakes, static fire clearings, and ground footprints (slices 36/37/39). */
-  private stepWakeAndPrints(): void {
+  private stepWakeAndPrints(underground = false): void {
     const s = this.sim;
     const wakeRes = this.wakeTick.tick(s.t, s.worldVersion);
+    // Caverns and the valley use different coordinates: start the wakes over on the way in or out.
+    if (underground !== this.wakeUnderground) {
+      this.wakeUnderground = underground;
+      this.wake.clear();
+      this.clearings.length = 0;
+      this.trailX = this.trailY = -1e9;
+    }
     if (wakeRes.reset) {
       this.wake.clear();
+      this.trailX = this.trailY = -1e9;
       this.fog.clear();
       this.prints.clear();
       this.lastWakeSteps = 1;
@@ -1000,13 +1277,33 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     if (s.state === "play") {
       const h = s.hero;
-      if (Math.abs(h.vx) + Math.abs(h.vy) > 0.15) {
-        this.wake.stamp(h.x, h.y, h.vx, h.vy, 28, 1.0, 110, true);
+      // The sim moves the hero by position and leaves hero.vx/vy at 0, so take
+      // the walking velocity from how far they went since the last wake step
+      // (a jump of more than a few strides is a teleport, not a walk).
+      if (steps > 0) {
+        const mx = h.x - this.heroPrevX, my = h.y - this.heroPrevY;
+        const per = Math.hypot(mx, my) / steps;
+        this.heroVx = per < 6 ? mx / steps : 0;
+        this.heroVy = per < 6 ? my / steps : 0;
+        this.heroPrevX = h.x;
+        this.heroPrevY = h.y;
+      }
+      const hvx = h.vx || this.heroVx, hvy = h.vy || this.heroVy;
+      if (Math.abs(hvx) + Math.abs(hvy) > 0.15) {
+        this.wake.stamp(h.x, h.y, hvx, hvy, 28, 1.0, 110, true);
+        // Every few steps leave a still mark, so the mist stays parted along
+        // the path and closes back in slowly behind the hero.
+        const tdx = h.x - this.trailX, tdy = h.y - this.trailY;
+        if (tdx * tdx + tdy * tdy > TRAIL_GAP * TRAIL_GAP) {
+          this.wake.trail(h.x, h.y, 22, 0.7, 170);
+          this.trailX = h.x;
+          this.trailY = h.y;
+        }
       } else {
         // Keep grass & fog gently parted right around the standing hero too.
         this.wake.stamp(h.x, h.y, 0, 0, 15, 0.75, 18, false);
       }
-      if (!s.isWater(h.x, h.y)) {
+      if (!underground && !s.isWater(h.x, h.y)) {
         const hz = this.heightAt(h.x, h.y);
         const localSnow = s.snowDepthAt(h.x, h.y);
         const meltMud = s.snowCover > 0.25 && localSnow < 0.15;
@@ -1025,7 +1322,27 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
         if (e.hp <= 0) continue;
         const dx = e.x - h.x, dy = e.y - h.y;
         if (dx * dx + dy * dy > r2) continue;
-        this.wake.stamp(e.x, e.y, 0, 0, 18, 0.65, 65, true);
+        // Foes move by position too: velocity from the last wake step, and a
+        // lighter, shorter trail than the hero's.
+        let tr = this.foeTracks.get(e);
+        if (!tr) {
+          tr = { x: e.x, y: e.y, vx: 0, vy: 0, tx: e.x, ty: e.y };
+          this.foeTracks.set(e, tr);
+        } else if (steps > 0) {
+          const mx = e.x - tr.x, my = e.y - tr.y;
+          const ok = Math.hypot(mx, my) / steps < 6;
+          tr.vx = ok ? mx / steps : 0;
+          tr.vy = ok ? my / steps : 0;
+          tr.x = e.x;
+          tr.y = e.y;
+        }
+        this.wake.stamp(e.x, e.y, tr.vx, tr.vy, 18, 0.65, 65, true);
+        const fdx = e.x - tr.tx, fdy = e.y - tr.ty;
+        if (Math.abs(tr.vx) + Math.abs(tr.vy) > 0.15 && fdx * fdx + fdy * fdy > FOE_TRAIL_GAP * FOE_TRAIL_GAP) {
+          this.wake.trail(e.x, e.y, 15, 0.5, 100);
+          tr.tx = e.x;
+          tr.ty = e.y;
+        }
         stamped++;
       }
       for (const p of s.projectiles) {
@@ -1034,9 +1351,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     const stat = this.staticClearings;
     stat.length = 0;
-    forFires(this.passFrame, (fx, fy, _fz, size, heat) => {
-      stat.push({ x: fx, y: fy, r: (36 + heat * 24) * size, strength: Math.min(1, 0.88 * heat) });
-    });
+    if (!underground) {
+      forFires(this.passFrame, (fx, fy, _fz, size, heat) => {
+        stat.push({ x: fx, y: fy, r: (36 + heat * 24) * size, strength: Math.min(1, 0.88 * heat) });
+      });
+    }
     this.wake.toClearings(this.clearings, stat);
     if (this.fb.mist) this.fb.mist.clearings = this.clearings;
   }

@@ -7,7 +7,7 @@ const tri = (over: Partial<PortTri> = {}): PortTri => ({
   ax: 0, ay: 0, az: 0, bx: 1, by: 0, bz: 0, cx: 0, cy: 1, cz: 0,
   r: 100, g: 110, b: 120, lights: null, pre: null,
   emit: 0, spec: 0, shin: 0, sunMul: 1, maxPoints: 8,
-  mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false,
+  mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false, mvx: 0, mvy: 0, mvz: 0,
   ...over,
 });
 
@@ -59,5 +59,12 @@ describe("gpu port baker", () => {
     expect(second.groups[0].pos.length).toBe(9);
     expect(second.groups[0].preA[0]).toBe(0);
     expect(second.groups[0].preB[2]).toBe(0);
+  });
+
+  it("carries each tri's motion to all three vertices", () => {
+    const soup = bakePortSoup([tri({ mvx: 1.5, mvy: -2, mvz: 0.25 }), tri()]);
+    const v = soup.groups[0].vel;
+    expect(Array.from(v.subarray(0, 9))).toEqual([1.5, -2, 0.25, 1.5, -2, 0.25, 1.5, -2, 0.25]);
+    expect(Array.from(v.subarray(9, 18))).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });

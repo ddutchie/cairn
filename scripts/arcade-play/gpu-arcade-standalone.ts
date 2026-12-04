@@ -18,7 +18,8 @@ import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
 import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
 import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
-import { arcadeFx, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
+import { runGpuBench } from "@app/components/arcade/gpu-bench";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
@@ -48,6 +49,8 @@ export interface ArcadeBootPayload {
   paused?: boolean;
   fx: ArcadeFx;
   data: ArcadeData;
+  /** What the game last persisted (a Little Fire run), unchecked; the game decides whether to trust it. */
+  save?: unknown;
 }
 
 export type NativeToWebMsg =
@@ -87,7 +90,7 @@ function createGame(
   };
   switch (id) {
     case "little-fire": {
-      const sim = new LittleFireSim(spec);
+      const sim = new LittleFireSim({ ...spec, save: boot.save });
       return { sim, renderer: new LittleFireRenderer(backend, sim) };
     }
     case "powder-run": {
@@ -133,6 +136,7 @@ function start(boot: ArcadeBootPayload): void {
   let copyId = 0;
   const copies = new Map<number, (ok: boolean) => void>();
   const perf = mountPerfOverlay(document.body, (patch) => {
+    patch = capCrisp(patch, PHONE_MAX_CRISP);
     setArcadeFx(patch);
     // The app owns the saved settings; it persists this and echoes it back.
     post({ type: "fxPatch", patch });
@@ -154,7 +158,20 @@ function start(boot: ArcadeBootPayload): void {
         });
         post({ type: "copy", id, text });
       }),
+    // Up to 4x Crisp here, past the phone cap: the point is to see what it costs.
+    bench: (progress) => {
+      benching = true;
+      cancelInput();
+      return runGpuBench({ draw: () => renderer.draw(0), progress }).finally(() => {
+        benching = false;
+        clock.reset();
+        last = performance.now();
+        dirtyResize = true;
+      });
+    },
   });
+  /** True while the benchmark draws: the game holds still and the loop draws nothing. */
+  let benching = false;
 
   let gw = boot.width;
   let gh = boot.height;
@@ -171,8 +188,13 @@ function start(boot: ArcadeBootPayload): void {
   };
   layoutCanvas();
 
-  setArcadeFx(boot.fx);
+  setArcadeFx(capCrisp(boot.fx, PHONE_MAX_CRISP));
   const { sim, renderer } = createGame(boot.id, canvas, boot);
+  /** Hands anything the game wants kept to the app, which stores it (null clears it). */
+  const persist = () => sim.persist?.((save) => {
+    post({ type: "save", save });
+    return true;
+  });
   sim.calm = boot.calm;
   const probeFrame = createFrameProbe(sim, renderer);
 
@@ -341,6 +363,9 @@ function start(boot: ArcadeBootPayload): void {
       if (paused) {
         cancelInput();
         lastAmb = undefined;
+        // The app may be about to go away: save the run where it stands and send it now.
+        sim.suspend?.();
+        persist();
       }
     } else if (msg.type === "wake") {
       probe = msg.probe;
@@ -348,7 +373,7 @@ function start(boot: ArcadeBootPayload): void {
     } else if (msg.type === "calm") {
       sim.calm = msg.calm;
     } else if (msg.type === "fx") {
-      setArcadeFx(msg.fx);
+      setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP));
       dirtyResize = true;
     } else if (msg.type === "copyResult") {
       const done = copies.get(msg.id);
@@ -365,7 +390,7 @@ function start(boot: ArcadeBootPayload): void {
     const gap = Math.max(0, Math.min(100, now - last));
     last = now;
     let steps = 0;
-    if (paused || contextLost || document.hidden) clock.reset();
+    if (paused || benching || contextLost || document.hidden) clock.reset();
     else steps = clock.advance(gap, 3);
     for (let i = 0; i < steps; i++) {
       sim.step();
@@ -398,8 +423,9 @@ function start(boot: ArcadeBootPayload): void {
       savedBest = sim.best;
       post({ type: "best", best: savedBest });
     }
+    persist();
 
-    if (!contextLost && !document.hidden && (!paused || dirtyResize)) {
+    if (!benching && !contextLost && !document.hidden && (!paused || dirtyResize)) {
       const t0 = performance.now();
       renderer.draw(paused ? 0 : clock.alpha);
       if (sim.impactEcho) {

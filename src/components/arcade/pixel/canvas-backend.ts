@@ -6,7 +6,7 @@
 
 import { ACOUSTIC_GRID, MAX_ECHO_MS, strongestReflection, type AcousticPoint, type AcousticProbe } from "@cairn/shared/arcade/pixel/acoustics";
 import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
-import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS } from "@cairn/shared/arcade/pixel/fx-settings";
+import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS, renderScale, res3dScale } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
 import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
@@ -37,6 +37,32 @@ export const gpuRenderStats = (): { calls: number; tris: number; gpuMs: number |
   glMs: lastGlMs,
   uploadKb: lastUploadKb,
 });
+/** Pass audit (arcade-play harness): per-pass GPU timing plus mute bits, see `PortRenderer.setAudit`. */
+let gpuAudit: { on: boolean; mute: number } = { on: false, mute: 0 };
+let lastPassMs: Record<string, number> | null = null;
+export const setGpuAudit = (on: boolean, mute = 0): void => {
+  gpuAudit = { on, mute };
+};
+/** Averaged GPU ms per pass while the audit is on, else null. */
+export const gpuPassMs = (): Record<string, number> | null => lastPassMs;
+/** The audit as last set, so a caller that changes it can put it back. */
+export const gpuAuditState = (): { on: boolean; mute: number } => ({ ...gpuAudit });
+/** Whether the last 3D frame kept its history in half-float (else 8-bit); null before one. */
+let lastHdr: boolean | null = null;
+export const gpuHdrTargets = (): boolean | null => lastHdr;
+/** The 3D context of the last backend that drew, for `gpuSync`. */
+let lastGl: WebGL2RenderingContext | null = null;
+const syncPixel = new Uint8Array(4);
+/**
+ * Block until the GPU has finished everything sent so far: a one-pixel read
+ * has to wait for it. The benchmark times with this where there are no timer
+ * queries (Safari, so every phone). False when there is no 3D context.
+ */
+export const gpuSync = (): boolean => {
+  if (!lastGl || lastGl.isContextLost()) return false;
+  lastGl.readPixels(0, 0, 1, 1, lastGl.RGBA, lastGl.UNSIGNED_BYTE, syncPixel);
+  return true;
+};
 /** Why the CPU path is active (null-context, init exception, …). */
 let lastGpuNote = "startup";
 let gpuWarned = false;
@@ -107,24 +133,60 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     this.gpu3DEnabled = gpu3D;
     this.W = width;
     this.H = height;
-    this.canvas.width = width;
-    this.canvas.height = height;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("2D canvas unavailable");
-    ctx.imageSmoothingEnabled = false;
     this.ctx = ctx;
+    this.applySize(1);
+  }
+
+  /**
+   * Canvas pixels per game pixel: 1, or what the 3D pixels setting asks for
+   * in a 3D game. The 2D drawing is scaled up by the same factor, with no
+   * smoothing, so it stays chunky; only the 3D gains the detail.
+   */
+  private outK = 1;
+
+  private wantOutK(): number {
+    const fx = arcadeFx();
+    return this.glCanvas ? res3dScale(fx.res3d, fx.crisp) : 1;
+  }
+
+  /** Size the canvas for `k` and reset the drawing state a resize clears. */
+  private applySize(k: number): void {
+    this.outK = k;
+    this.canvas.width = this.W * k;
+    this.canvas.height = this.H * k;
+    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.setTransform(k, 0, 0, k, 0, 0);
+    // Keep pixels square-edged when each covers a whole number of screen
+    // pixels (Double on the Duo's outer screen: 3); otherwise let the page smooth them.
+    const perPx = (this.canvas.clientWidth * (window.devicePixelRatio || 1)) / this.canvas.width;
+    const whole = k === 1 || !(perPx > 0) || Math.abs(perPx - Math.round(perPx)) < 0.02;
+    this.canvas.style.imageRendering = whole ? "pixelated" : "auto";
+  }
+
+  /** Follow a 3D pixels or Crisp change. Resizing clears the canvas, so mid-frame it costs that one frame. */
+  private syncOutK(): void {
+    const k = this.wantOutK();
+    if (k !== this.outK || this.canvas.width !== this.W * k || this.canvas.height !== this.H * k) this.applySize(k);
+  }
+
+  /** `setTransform` in game pixels, on top of the output scale. */
+  private xf(a: number, b: number, c: number, d: number, e: number, f: number): void {
+    const k = this.outK;
+    this.ctx.setTransform(a * k, b * k, c * k, d * k, e * k, f * k);
   }
 
   resize(width: number, height: number): void {
-    if (this.W === width && this.H === height && this.canvas.width === width && this.canvas.height === height) return;
+    const k = this.wantOutK();
+    if (this.W === width && this.H === height && this.outK === k && this.canvas.width === width * k && this.canvas.height === height * k) return;
     this.W = width;
     this.H = height;
-    this.canvas.width = width;
-    this.canvas.height = height;
-    this.ctx.imageSmoothingEnabled = false;
+    this.applySize(k);
   }
 
   clear(color: string): void {
+    this.syncOutK();
     this.ctx.globalAlpha = 1;
     this.ctx.fillStyle = color;
     this.ctx.fillRect(0, 0, this.W, this.H);
@@ -256,6 +318,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       }
     }
     const gl = this.gl!;
+    lastGl = gl;
     if (gl.isContextLost()) {
       this.glRen = null;
       return null;
@@ -361,7 +424,14 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // the composite pass reads the same index in present()).
     const debugAcoustics = arcadeFx().debug3d === "acoustics";
     const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
+    // Temporal upscaling draws the scene smaller and lets TAA rebuild the
+    // Crisp size; debug views show the raw passes, so they skip it.
+    const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
+    ren.setSize(fb.w * renK, fb.h * renK);
+    ren.setOutputSize?.(glW, glH);
+    lastHdr = ren.hdrTargets?.() ?? null;
     ren.setDebugView(debugIdx);
+    ren.setDetailScale?.(renK);
     if (!fb.gpuOnly) {
       // Frame 0 was already rendered on CPU before gpuOnly was armed; arm for
       // all subsequent frames and let blitFB present the CPU buffer once.
@@ -369,6 +439,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       return false;
     }
     lastGpuPath = "gpu";
+    this.syncOutK();
     const cam = fb.recordCam;
     const records = fb.record;
     if (!records) {
@@ -384,6 +455,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 
     const glStart = performance.now();
     ren.setTime?.(glStart * 0.001);
+    ren.setAudit?.(gpuAudit.on, gpuAudit.mute);
     ren.clear(fb.customBackdrop ? 0 : 1);
     ren.setGrade(fb.gradeLUT, fb.gradeSat);
     if (cam) {
@@ -392,16 +464,20 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         right: [cam.rx, cam.ry, cam.rz],
         up: [cam.ux, cam.uy, cam.uz],
         fwd: [cam.fx, cam.fy, cam.fz],
-        focal: cam.focal * resK, hw: cam.hw * resK, hh: cam.hh * resK, near: cam.near, far: cam.far,
+        focal: cam.focal * renK, hw: cam.hw * renK, hh: cam.hh * renK, near: cam.near, far: cam.far,
       });
       ren.setFog(fb.fogStart, fb.fogEnd, [fb.fogR, fb.fogG, fb.fogB]);
       ren.setMist?.(
         fb.mist
           ? {
-              amount: fb.mist.amount,
-              top: fb.mist.top,
+              amount: fb.mist.volAmount ?? fb.mist.amount,
+              top: fb.mist.volTop ?? fb.mist.top,
               depth: fb.mist.depth,
               col: [fb.mist.r, fb.mist.g, fb.mist.b],
+              haze: fb.mist.haze,
+              density: fb.mist.density,
+              shafts: fb.mist.shafts,
+              glow: fb.mist.glow,
               clearings: fb.mist.clearings,
             }
           : null,
@@ -420,7 +496,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     if (!fb.customBackdrop && fb.recordSky) {
       const s = fb.recordSky;
-      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither });
+      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither, clouds: fb.skyClouds });
     }
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
@@ -468,7 +544,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       let grassTris = 0;
       if (fb.gpuGrass && fb.gpuGrassCount > 0 && qualIdx >= 1) {
         const gCount = qualIdx >= 2 ? fb.gpuGrassCount : (fb.gpuGrassCount >> 1);
-        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind);
+        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind, fb.gpuGrassFocus);
         grassTris = gCount * 4;
       }
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
@@ -483,9 +559,16 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       bloom: post?.bloom ?? 0,
       vignette: !post || fb.customBackdrop ? 0 : post.vignette,
       grain: !post || fb.customBackdrop ? 0 : post.grain,
+      grainCell: Math.max(1, Math.round(resK / this.outK)),
       seed: post?.seed ?? 0,
       debug: debugIdx,
       quality: qualIdx,
+      gi: fb.giGain,
+      bloomWide: fb.bloomWide,
+      dofDist: fb.focus?.dist ?? 0,
+      dofAmt: fb.customBackdrop ? 0 : fb.focus?.amount ?? 0,
+      taa: arcadeFx().taa,
+      foam: fb.customBackdrop ? 0 : fb.waterFoam,
     }, acoustics?.probe, acoustics ? (probe, samples) => {
       const [x, y, z] = probe.source;
       const direct = Math.hypot(x - probe.listener[0], y - probe.listener[1], z - probe.listener[2]) / probe.unitsPerMeter;
@@ -495,9 +578,17 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     } : undefined);
 
     this.ctx.globalAlpha = alpha;
-    if (crispK) this.ctx.imageSmoothingEnabled = true;
-    this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
-    if (crispK) this.ctx.imageSmoothingEnabled = false;
+    // Crisp frames bigger than the canvas are averaged down on the GPU: the
+    // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
+    const down = Math.round(resK / this.outK);
+    if (down > 1 && ren.shrink?.(down)) {
+      const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
+      this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
+    } else {
+      if (down > 1) this.ctx.imageSmoothingEnabled = true;
+      this.ctx.drawImage(this.glCanvas!, 0, 0, glW, glH, dx, dy, dw, dh);
+      this.ctx.imageSmoothingEnabled = false;
+    }
     this.ctx.globalAlpha = 1;
     if (debugAcoustics && acoustics && cam) {
       const project = ([x, y, z]: AcousticPoint): [number, number] | undefined => {
@@ -520,6 +611,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const glElapsed = performance.now() - glStart;
     this.lastCalls = ren.drawCalls();
     lastGpuMs = ren.gpuMs();
+    lastPassMs = ren.passMs?.() ?? null;
     lastGlMs = lastGlMs === null ? glElapsed : lastGlMs + (glElapsed - lastGlMs) * 0.15;
 
     const sx = dw / Math.max(1, fb.w);
@@ -627,9 +719,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     if (w <= 0 || h <= 0) return;
     const c = Math.cos(ang), s = Math.sin(ang);
     this.ctx.globalAlpha = alpha;
-    this.ctx.setTransform(c, s, -s, c, Math.round(tx), Math.round(ty));
+    this.xf(c, s, -s, c, Math.round(tx), Math.round(ty));
     this.ctx.drawImage(img, sx, sy, w, h, -Math.round(w / 2), -Math.round(h / 2), w, h);
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.xf(1, 0, 0, 1, 0, 0);
     this.ctx.globalAlpha = 1;
   }
 
@@ -646,7 +738,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     for (let z = 0; opts.outline !== false && z < m.h; z++) {
       const sy = z * m.d;
       for (let j = 0; j < steps; j++) {
-        this.ctx.setTransform(c, s, -s, c, tx, ty - z * lift - j);
+        this.xf(c, s, -s, c, tx, ty - z * lift - j);
         this.ctx.drawImage(atlas.image, 0, sy, m.w, m.d, hw, hd, m.w, m.d);
       }
     }
@@ -654,11 +746,11 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     for (let z = 0; z < m.h; z++) {
       const sy = (baseRow + z) * m.d;
       for (let j = 0; j < steps; j++) {
-        this.ctx.setTransform(c, s, -s, c, tx, ty - z * lift - j);
+        this.xf(c, s, -s, c, tx, ty - z * lift - j);
         this.ctx.drawImage(atlas.image, 0, sy, m.w, m.d, hw, hd, m.w, m.d);
       }
     }
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.xf(1, 0, 0, 1, 0, 0);
   }
 
   drawShadow(atlas: AtlasHandle<HTMLCanvasElement>, tx: number, ty: number, ang: number, alpha: number, k: number): void {
@@ -666,9 +758,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     const c = Math.cos(ang) * k;
     const s = Math.sin(ang) * k;
     this.ctx.globalAlpha = alpha;
-    this.ctx.setTransform(c, s, -s, c, tx, ty);
+    this.xf(c, s, -s, c, tx, ty);
     this.ctx.drawImage(atlas.shadow, -(m.w >> 1), -(m.d >> 1));
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.xf(1, 0, 0, 1, 0, 0);
     this.ctx.globalAlpha = 1;
   }
 

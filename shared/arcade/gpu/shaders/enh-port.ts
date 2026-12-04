@@ -4,6 +4,8 @@
  * + G-Buffer normal/material (oNorm).
  */
 
+import { GI_SCENE_GLSL } from "./aogi";
+import { MOTION_FS_GLSL, MOTION_VS_GLSL } from "./motion";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
 export const ENH_PORT_VS = `#version 300 es
@@ -16,6 +18,7 @@ in vec3 aPreB;
 in vec4 aMist;
 in vec4 aFlags;
 in vec4 aEmit;
+in vec3 aVel;
 uniform vec3 uEye;
 uniform vec3 uRight;
 uniform vec3 uUp;
@@ -25,12 +28,15 @@ uniform float uHw;
 uniform float uHh;
 uniform float uNear;
 uniform float uFar;
+// Temporal AA sub-pixel offset in NDC (0 when off).
+uniform vec2 uTaaJitter;
 out vec3 vWorldPos;
 flat out vec3 vNrm;
 flat out vec3 vBase;
 flat out vec4 vMist;
 flat out vec4 vFlags;
 flat out vec4 vEmit;
+${MOTION_VS_GLSL}
 void main() {
   vec3 n = aNrm;
   if (dot(n, uEye - aCtr) < 0.0) n = -n;
@@ -48,6 +54,8 @@ void main() {
   // shadow-caster triangles crossing z <= 0 behind the camera clip cleanly (no NaN).
   float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
   gl_Position = vec4(cx, cy, cz, z);
+  gl_Position.xy += uTaaJitter * z;
+  writeMotion(aPos, aVel, uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
 }
 `;
 
@@ -84,12 +92,13 @@ uniform float uGradeSat;
 uniform float uStippleFlip;
 uniform float uTime;
 uniform float uDebugView;
-uniform float uHasShadow;
+${GI_SCENE_GLSL}uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
 ${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
+${MOTION_FS_GLSL}
 
 float unpackDepth(vec2 rg) {
   return rg.r + rg.g * (1.0 / 255.0);
@@ -148,6 +157,7 @@ float sampleShadow(vec3 wp, vec3 n) {
 }
 
 void main() {
+  oMotion = motionValue();
   if (vFlags.w > 0.5) {
     ivec2 px = ivec2(gl_FragCoord.xy);
     if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;
@@ -196,6 +206,12 @@ void main() {
     }
     float h = n.z * 0.5 + 0.5;
     vec3 amb = mix(uGround, uAmbient, h);
+    // GI-lit (High): opaque matte/glossy surfaces take their ambient from the
+    // GI buffer; water and emissive keep the hemisphere.
+    if (uIndirect > 0.5 && !isWater && vEmit.x <= 0.25) {
+      vec4 g = giAmbient(vWorldPos);
+      if (g.a > 0.5) amb = g.rgb;
+    }
     vec3 fill = vec3(0.0);
     if (uHasFill > 0.5) {
       float fd = dot(n, uFillDir);
@@ -216,6 +232,13 @@ void main() {
 
   // Debug view 9 (shadow): black shadows on white, straight from the raw
   // shadow terms (no 0.42/0.22 floor the composite applies).
+  // Debug view 12 (albedo): the raw base colour, unlit and ungraded.
+  if (uDebugView > 11.5) {
+    oCol = vec4(clamp(vBase * (1.0 / 255.0), 0.0, 1.0), 1.0);
+    oGlow = vec4(0.0);
+    oNorm = vec4(n * 0.5 + 0.5, 0.12);
+    return;
+  }
   if (uDebugView > 8.5) {
     float v = dbgSunRaw * dbgPtRaw;
     oCol = vec4(vec3(v), 1.0);

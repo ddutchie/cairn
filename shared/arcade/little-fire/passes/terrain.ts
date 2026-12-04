@@ -5,9 +5,11 @@
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { hash2, mulberry32 } from "../../pixel/terrain";
-import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex } from "../ground";
+import { drawVoxelFlame } from "../../pixel/voxels";
+import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex, dirtySnow } from "../ground";
 import { getForestMeshes, getMountainRanges } from "../models";
 import type { BridgeSpec } from "../sim";
+import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
 import { PROP_RADIUS } from "./shared";
 
@@ -18,7 +20,7 @@ const FINE_RX = 120;
 const GROUND_RADIUS = 300;
 
 export type TerrainFrame = Pick<FrameCtx,
-  | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
+  | "afterlife" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
   | "heightAt" | "horizonMeshes" | "horizonPeaks" | "horizonWorld" | "sharedCellLit" | "sim" | "sky"
   | "staticLandKey" | "staticLandPool" | "staticLandRecs" | "staticLandVer" | "staticWaterCells" | "wet">;
 
@@ -26,6 +28,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
+  fb.waterFoam = 1;
   const cozy = f.cozyBlend > 0.05;
   const df = f.detailFocus();
   const cx = df.x;
@@ -132,9 +135,12 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       }
       if (localSnow > 0.01) {
         const sg = 0.95 + hCell * 0.08;
-        cellCol.r += (220 * sg - cellCol.r) * localSnow;
-        cellCol.g += (229 * sg - cellCol.g) * localSnow;
-        cellCol.b += (238 * sg - cellCol.b) * localSnow;
+        let wr = 220 * sg, wg = 229 * sg, wb = 238 * sg;
+        // Roads stay trodden: dirty snow churned with the dirt under it.
+        if (Math.hypot(mx, my) >= 34 && s.isDirtPath(mx, my)) [wr, wg, wb] = dirtySnow([wr, wg, wb], cellCol.r, cellCol.g, cellCol.b, hCell);
+        cellCol.r += (wr - cellCol.r) * localSnow;
+        cellCol.g += (wg - cellCol.g) * localSnow;
+        cellCol.b += (wb - cellCol.b) * localSnow;
       }
     }
   };
@@ -164,9 +170,11 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     const watG = Math.round(bg + (hSkyG - bg) * fkBase);
     const watB = Math.round(bb + (hSkyB - bb) * fkBase);
     const fineWater = step === FINE && (cmx - cx) ** 2 + (cmy - cy) ** 2 < fineWaterR2;
+    // On the GPU the composite draws the foam (fb.waterFoam), aware of what meets the water.
+    const tileFoam = !fb.gpuOnly;
     if (!fineWater) {
       const wave = Math.sin(s.t * 0.08 + cmx * 0.05 + cmy * 0.08);
-      const foam = Math.abs(Math.abs(cmy - ry) - hw * 0.45) < 4.5 || wave > 0.72;
+      const foam = tileFoam && (Math.abs(Math.abs(cmy - ry) - hw * 0.45) < 4.5 || wave > 0.72);
       const r = foam ? foamR : watR, g = foam ? foamG : watG, b = foam ? foamB : watB;
       fb.drawTri(cam, qx, qy, wz, qx + step, qy, wz, qx + step, qy + step, wz, r, g, b, false, L, 0, 1.15, 14);
       fb.drawTri(cam, qx, qy, wz, qx + step, qy + step, wz, qx, qy + step, wz, (r * 0.94) | 0, (g * 0.96) | 0, b, false, L, 0, 1.15, 14);
@@ -175,12 +183,12 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     const sub = step * 0.5;
     for (let sy = 0; sy < 2; sy++) {
       const y = qy + sy * sub, smy = y + sub * 0.5;
-      const edgeFoam = Math.abs(Math.abs(smy - ry) - hw * 0.8) < 2.6;
+      const edgeFoam = tileFoam && Math.abs(Math.abs(smy - ry) - hw * 0.8) < 2.6;
       for (let sx = 0; sx < 2; sx++) {
         const x = qx + sx * sub, smx = x + sub * 0.5;
         const wave = Math.sin(wt * 1.15 + smx * 0.11 + smy * 0.14);
         let r: number, g: number, b: number;
-        if (edgeFoam || wave > 0.72) {
+        if (edgeFoam || (tileFoam && wave > 0.72)) {
           r = foamR; g = foamG; b = foamB;
         } else {
           const sh = (wave * 7) | 0;
@@ -227,7 +235,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
             ax, ay, az, bx, by, bz, cx: tx, cy: ty, cz: tz,
             r, g, b, lights: fb.lights, pre: null,
             emit: 0, spec, shin, sunMul: 1, maxPoints: 16,
-            mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false,
+            mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false, mvx: 0, mvy: 0, mvz: 0,
           };
           pool[idx] = t;
         } else {
@@ -248,38 +256,29 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       ): void => {
         const mx = qx + step * 0.5, my = qy + step * 0.5;
         const rd = Math.abs(my - ry);
+        // The land is one continuous surface, riverbed included (it dips well under
+        // the water), and the water is a flat plane reaching a cell under each bank:
+        // the depth test cuts the shoreline where the ground crosses water level, a
+        // smooth line through the triangles instead of whole cells in steps.
+        if (rd < hw + step) {
+          // Water colour from the river side of the cell, so a bank cell's plane matches its neighbours.
+          const wy = rd < hw ? my : ry + Math.sign(my - ry) * Math.max(0, hw - step * 0.5);
+          const wi = bakeIndex(mx, wy);
+          sampleCell(mx, wy, wi, z00, z10, z01, z11, step);
+          waterCells.push({
+            qx, qy, step, ry, hw,
+            br: wi < 0 ? 74 : cellCol.r, bg: wi < 0 ? 138 : cellCol.g, bb: wi < 0 ? 158 : cellCol.b,
+          });
+        }
+        if (rd < hw) {
+          // Riverbed: wet earth, seen only where it rises out of the water at the edges.
+          pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, 70, 66, 52, 0.3, 12);
+          pushLandTri(qx, qy, z00, qx + step, qy + step, z11, qx, qy + step, z01, 66, 62, 48, 0.3, 12);
+          return;
+        }
         const bi = bakeIndex(mx, my);
         sampleCell(mx, my, bi, z00, z10, z01, z11, step);
         const br = cellCol.r, bg = cellCol.g, bb = cellCol.b, ao = cellCol.ao;
-        if (rd < hw) {
-          waterCells.push({
-            qx, qy, step, ry, hw,
-            br: bi < 0 ? 74 : br, bg: bi < 0 ? 138 : bg, bb: bi < 0 ? 158 : bb,
-          });
-          const wz = -1.5;
-          const x2 = qx + step, y2 = qy + step;
-          if (z01 > wz + 0.25 || z11 > wz + 0.25) {
-            const za = Math.max(wz, z01), zb = Math.max(wz, z11);
-            pushLandTri(qx, y2, wz, x2, y2, wz, x2, y2, zb, 70, 66, 52, 0.2, 10);
-            pushLandTri(qx, y2, wz, x2, y2, zb, qx, y2, za, 70, 66, 52, 0.2, 10);
-          }
-          if (z10 > wz + 0.25 || z11 > wz + 0.25) {
-            const za = Math.max(wz, z10), zb = Math.max(wz, z11);
-            pushLandTri(x2, qy, wz, x2, y2, wz, x2, y2, zb, 66, 62, 48, 0.2, 10);
-            pushLandTri(x2, qy, wz, x2, y2, zb, x2, qy, za, 66, 62, 48, 0.2, 10);
-          }
-          if (z00 > wz + 0.25 || z01 > wz + 0.25) {
-            const za = Math.max(wz, z00), zb = Math.max(wz, z01);
-            pushLandTri(qx, qy, wz, qx, y2, wz, qx, y2, zb, 66, 62, 48, 0.2, 10);
-            pushLandTri(qx, qy, wz, qx, y2, zb, qx, qy, za, 66, 62, 48, 0.2, 10);
-          }
-          if (z00 > wz + 0.25 || z10 > wz + 0.25) {
-            const za = Math.max(wz, z00), zb = Math.max(wz, z10);
-            pushLandTri(qx, qy, wz, x2, qy, wz, x2, qy, zb, 64, 60, 46, 0.2, 10);
-            pushLandTri(qx, qy, wz, x2, qy, zb, qx, qy, za, 64, 60, 46, 0.2, 10);
-          }
-          return;
-        }
         let sc = 1;
         for (let i = 0; i < scorches.length; i++) {
           const dz = scorches[i];
@@ -578,8 +577,13 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
 /** Draw the arched wooden plank bridges. */
 export function drawBridge(f: TerrainFrame, cam: Cam3D, b: BridgeSpec): void {
   const fb = f.fb;
-  fb.drawMesh(cam, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, 1);
+  fb.drawMesh(cam, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, charTint(f.afterlife));
+  drawMeshFlames(fb, cam, f.sim, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, f.afterlife, BRIDGE_FLAMES);
 }
+
+/** In the afterlife the bridges' rails burn, and the fence posts and cave arches carry a flame. */
+const BRIDGE_FLAMES: MeshFlameOpts = { count: 6, size: 0.45, topFrac: 0.55 };
+const ARCH_FLAMES: MeshFlameOpts = { count: 3, size: 0.5, topFrac: 0.6 };
 
 export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, fz: number): void {
   const s = f.sim;
@@ -602,7 +606,8 @@ export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, 
     const fade = f.foregroundFade(cam, fx, fy, fz, mx, my, mz + 9, rad * 0.7);
     if (fade === "hide") continue;
     fb.stipple = fade === "stipple";
-    const r = 132, g = 92, b = 52;
+    const ch = charTint(f.afterlife);
+    const r = Math.round(132 * ch), g = Math.round(92 * ch), b = Math.round(52 * ch);
     // Posts
     fb.drawBox(cam, fence.ax - 1.3, fence.ay - 1.3, za, fence.ax + 1.3, fence.ay + 1.3, za + 8.5, r, g, b, true);
     fb.drawBox(cam, fence.bx - 1.3, fence.by - 1.3, zb, fence.bx + 1.3, fence.by + 1.3, zb + 8.5, r, g, b, true);
@@ -615,6 +620,10 @@ export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, 
         const rz = za + (zb - za) * u + h;
         fb.drawBox(cam, rx - 1.6, ry - 2.6, rz - 0.8, rx + 1.6, ry + 2.6, rz + 0.8, r, g, b, true);
       }
+    }
+    // A flame on every other post.
+    if (f.afterlife > 0.05 && fade === "none" && (Math.round(fence.ax * 7 + fence.ay * 3) & 1) === 0) {
+      drawVoxelFlame(fb, cam, { x: fence.ax, y: fence.ay, baseZ: za + 8, size: 0.36 * f.afterlife, heat: 0.7, glowK: 0.75 * f.afterlife, daylight: s.daylight, windX: -0.6, t: s.t, calm: s.calm, emberBed: false, smoke: false, lite: true });
     }
     fb.stipple = false;
   }
@@ -682,6 +691,7 @@ export function drawCaveEntrances(f: TerrainFrame): void {
     const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
     const { x, y, z } = entrance;
     fb.drawMesh(cam, arch, x, y, z, 0, 1.4, open ? 1.2 : 0.8);
+    drawMeshFlames(fb, cam, s, arch, x, y, z, 0, 1.4, f.afterlife, ARCH_FLAMES);
     if (!open) fb.drawBox(cam, x - 9, y + 2, z, x + 9, y + 10, z + 20, 66, 63, 68);
     else {
       const lights = fb.lights;

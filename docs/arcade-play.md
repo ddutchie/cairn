@@ -19,7 +19,8 @@ The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` +
 | `k` | `2` | Display zoom (CSS pixels per game pixel) |
 | `duo` | off | `duo=1` applies a rough iPhone Duo HUD cut-out, so HUD placement inside `hudFrame()` can be checked |
 | `touch` | off | `touch=1` starts the sim in `inputMode: "touch"` (on-screen buttons, swipe controls) instead of pointer + keyboard |
-| `debug3d` | `off` | Isolate a WebGL2 G-Buffer or render pass: `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow` |
+| `debug3d` | `off` | Isolate a WebGL2 G-Buffer or render pass: `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow`, `wakes` (where movers, fires and the hero's trail part the mist) |
+| `crisp` | `4` | Supersampled 3D edges: `0` off, `2` or `4`. The harness and the desktop app default to 4× so captures are clean; phones default to off. |
 | `hud` | off | `hud=1` shows the performance overlay with its panel open (FPS, draw time, JS heap; for GPU-rendered 3D frames also draw calls, verts, `GPU:X.XMS` or `GL:X.XMS`, and the render pass) |
 | `cpu` | off | `cpu=1` forces the software CPU rasterizer instead of WebGL2 |
 
@@ -57,6 +58,7 @@ On an iPhone, the frame after each finger-down arrives 28–33 ms after the last
 | `calls()` | Surface calls one frame makes (`drawRect`, `drawStack`, `drawImageRect`…) |
 | `prof()` | Engine census + span sample for the last frames (`tri`, `lit`, per-section ms) — only while the Profiler toggle is on |
 | `landAt(i?)` | Wayfinder: park the boat beside island `i` (default: the first unexplored one) and land, to get straight to the 3D island stage |
+| `clearSave()` | Forget the game's saved run (A Little Fire keeps one in this browser's `localStorage`, under `arcadePlay:save:<game>`); reload to see the title without CONTINUE |
 
 `measure()` is the CPU cost of drawing in Chrome. **`calls()` is the better predictor of mobile cost:** on the Skia backend every surface call crosses into native code, so a frame of a thousand `drawRect`s is slow on a phone even when Chrome draws it in 2 ms. The 3D games render into a `Framebuffer3D` and hand it over in one `drawImageRect`, which is why they make tens of calls per frame, not thousands. Confirm on a device before trusting either number, or start with the benchmark below.
 
@@ -141,7 +143,14 @@ npm run arcade:transition
 
 It runs with the JIT by default; `npm run arcade:transition:jitless` gives phone-like proportions. Each run bundles into its own temp directory (`scripts/arcade-play/run-ts.mjs`), so parallel runs don't clash. `SLOW_PHASE="cave run"` lists every over-budget frame of one phase. It can't see GPU-side stalls (shader compiles, driver uploads); use the in-browser profiler for those.
 
-In the browser, the toolbar's Profiler checkbox attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation — arming it on the menu carries it into the picked game): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes. `?fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz). The full ledger of what has been tried lives in `docs/arcade-performance.md`.
+In the browser, the View card's Profiler chip attaches a profiler to the live renderer (persists `prof=1` in the URL, so it survives reloads and menu navigation — arming it on the menu carries it into the picked game): the status line extends with tri/lit counts plus the three hottest spans, and `prof()` in the console returns the full sample. Pause (`paused = true`), jump to the heavy scene, read the overlay, `measure()` to confirm — that loop is the development workflow for rasterizer and terrain changes. `?fps=30` previews the in-game 30 fps stopgap (sim stays 60 Hz). The full ledger of what has been tried lives in `docs/arcade-performance.md`.
+
+### Pass audit
+
+The harness controls sit in a side panel of cards (View, Visuals, Pass audit; Go to on the menu). Each dropdown has ‹ › arrows that step through its options without opening it.
+
+
+The side panel's **Pass audit** card measures the GPU post passes. Turn it **On** and it lists the GPU milliseconds for each pass (scene and shadows, bloom, AO + GI, fog, composite, depth of field), using one timer query per pass instead of the usual single frame query. **Measure** pauses the game and switches off AO, GI, SSR, bloom, fog and depth of field one at a time. It compares each frame against a fresh unmuted one and reports the mean change and the share of pixels that moved. The noise row shows what flames and fireflies change on their own, so a pass at that level adds nothing in this shot. `passAudit()` in the console runs the same measurement and returns the rows. The renderer side is `PortRenderer.setAudit` / `passMs`; the composite's `uMute` bits switch the passes off. The numbers come from the desktop GPU, so use them to compare passes, not to predict cost on the Duo.
 
 ## Adding a game
 

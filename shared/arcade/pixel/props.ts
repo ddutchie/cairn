@@ -15,11 +15,14 @@ import { mulberry32 } from "./terrain";
 export type PropKind =
   | "grave" | "bones" | "web" | "fence" | "cart" | "well"
   | "signpost" | "cairn" | "statue" | "tuft"
-  | "shroom" | "reeds" | "basalt" | "log";
+  | "shroom" | "reeds" | "basalt" | "log"
+  | "bush" | "fern" | "berry" | "mossrock" | "brokenfence";
 
 export const PROP_KINDS: PropKind[] = [
   "grave", "bones", "web", "fence", "cart", "well", "signpost", "cairn", "statue", "tuft",
   "shroom", "reeds", "basalt", "log",
+  // Appended, so the kinds above keep their variant seeds.
+  "bush", "fern", "berry", "mossrock", "brokenfence",
 ];
 
 const STONE: FaceStyle = { c: "#7a7670", top: "#5f7a4a", topAt: 0.75, vary: 0.08 };
@@ -156,6 +159,72 @@ const BUILD: Record<PropKind, Builder> = {
     lp.seg([len * 0.5 - 0.3, 0, rad * 0.82], [len * 0.5 + 0.1, 0, rad * 0.82], rad * 0.86, rad * 0.85, 6, cut);
     lp.seg([-len * 0.5 - 0.1, 0, rad * 0.75], [-len * 0.5 + 0.3, 0, rad * 0.75], rad * 0.95, rad * 0.94, 6, cut);
     lp.seg([0, 0, rad * 0.9], [r(-2, 2), r(-3, 3), rad * 2.5], rad * 0.4, rad * 0.2, 4, WOOD_D);
+  },
+  bush(lp, r) {
+    const leaf: FaceStyle = { c: "#3f5f30", top: "#6b8a44", topAt: 0.45, vary: 0.12 };
+    const n = 3 + Math.floor(r(0, 2));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 6.283 + r(-0.5, 0.5), d = k ? r(2.2, 3.6) : 0, rad = k ? r(2.6, 3.6) : r(3.6, 4.4);
+      lp.blob(Math.cos(a) * d, Math.sin(a) * d, rad * 0.75, rad, rad * r(0.85, 1.1), rad * 0.8, leaf, 0, 0.25, { sway: (v) => Math.min(1, v[2] / 7) * 0.35 });
+    }
+  },
+  fern(lp, r) {
+    const g: FaceStyle = { c: "#3e6a34", top: "#6f9a4c", topAt: 0.25, vary: 0.12 };
+    const n = 6 + Math.floor(r(0, 3));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 6.283 + r(-0.25, 0.25);
+      // Arching fronds: a short stem up, then a blade whose tip droops back down.
+      const h = r(2.6, 3.6), sx = Math.cos(a) * 1.4, sy = Math.sin(a) * 1.4;
+      lp.frond(0, 0, 0, a, 1.5, 0.35, -h, g);
+      lp.frond(sx, sy, h, a, r(5, 7), r(1.1, 1.5), h - r(0.3, 1), g, { sway: (v) => Math.min(1, Math.hypot(v[0], v[1]) / 6) });
+    }
+  },
+  berry(lp, r) {
+    const leaf: FaceStyle = { c: "#36552c", top: "#5a7d3e", topAt: 0.45, vary: 0.1 };
+    const fruit: FaceStyle = r(0, 1) < 0.5 ? { c: "#b0283a", vary: 0.1 } : { c: "#3b3f8e", vary: 0.1 };
+    const n = 3;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 6.283 + r(-0.4, 0.4), d = k ? r(1.8, 2.8) : 0, rad = k ? r(2.2, 2.8) : r(3, 3.6);
+      lp.blob(Math.cos(a) * d, Math.sin(a) * d, rad * 0.75, rad, rad, rad * 0.8, leaf, 0, 0.22);
+    }
+    for (let k = 0; k < 7; k++) {
+      const a = r(0, 6.283), d = r(1.5, 3.8), z = r(1.8, 4.4);
+      lp.blob(Math.cos(a) * d, Math.sin(a) * d, z, 0.55, 0.55, 0.55, fruit, 0, 0.1);
+    }
+  },
+  mossrock(lp, r) {
+    const moss: FaceStyle = { c: "#6e6b65", top: "#557a3c", topAt: 0.5, vary: 0.1 };
+    lp.blob(0, 0, 1.2, r(3.6, 4.8), r(3, 4), r(2.2, 3), moss, 0, 0.3);
+    if (r(0, 1) < 0.6) lp.blob(r(3, 4.5), r(-2, 2), 0.6, r(1.6, 2.2), r(1.4, 2), r(1.1, 1.5), moss, 0, 0.3);
+    const g: FaceStyle = { c: "#5d7a3c", top: "#86a052", topAt: 0.3, vary: 0.12 };
+    for (let k = 0; k < 3; k++) {
+      const a = r(0, 6.283);
+      lp.frond(Math.cos(a) * 3.8, Math.sin(a) * 3.2, 0, a, r(1, 1.8), r(0.4, 0.7), -r(2.5, 4), g, { sway: (v) => Math.min(1, v[2] / 4) });
+    }
+  },
+  brokenfence(lp, r) {
+    // A weathered run beside a path: posts that lean, a rail come loose, and
+    // pieces fallen in the grass. The variant picks how far gone it is.
+    const posts = 3, gap = 9;
+    const broken = r(0, 1);
+    for (let i = 0; i < posts; i++) {
+      const x = -gap + i * gap;
+      if (broken > 0.55 && i === 2) {
+        lp.box(x + 2.5, r(2, 3.5), 0.9, 7.5, 1.8, 1.8, WOOD_D, r(-0.3, 0.3), 0); // a post down in the grass
+        continue;
+      }
+      lp.box(x, r(-0.3, 0.3), 0, 2, 2, r(7, 9), WOOD_D, r(-0.2, 0.2), r(-0.2, 0.2));
+    }
+    lp.box(-gap / 2, 0, r(5.2, 6), gap + 2, 1.1, 1.4, WOOD, 0, r(-0.05, 0.05));
+    if (broken < 0.35) {
+      lp.box(gap / 2, 0, 5.6, gap + 2, 1.1, 1.4, WOOD, 0, 0);
+      lp.box(-gap / 2, 0, 2.6, gap + 2, 1.1, 1.4, WOOD, 0, 0);
+    } else {
+      // The second span's rail hangs from one post down to the ground.
+      const drop = r(0.35, 0.6);
+      lp.seg([0, 0, 5.6], [gap * drop * 1.6, r(-0.6, 0.6), 0.6], 0.7, 0.7, 4, WOOD);
+      lp.box(r(-6, 6), r(3, 4.5), 0.4, r(6, 9), 1.1, 1.2, WOOD, r(-0.6, 0.6), 0); // a rail on the ground
+    }
   },
 };
 

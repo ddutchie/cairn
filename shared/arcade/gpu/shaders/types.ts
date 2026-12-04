@@ -35,11 +35,25 @@ export interface PortPostUniforms {
   bloom: number;
   vignette: number;
   grain: number;
+  /** Render pixels per shown pixel (Crisp over the 3D pixels scale): the grain's cell size. */
+  grainCell?: number;
   seed: number;
   /** Isolated pipeline pass to show instead of the final composite (0 = final). */
   debug?: number;
   /** Quality tier: 0 = low (direct+shadows+bloom), 1 = balanced (+GTAO+SSR), 2 = high (+SSGI+volumetric+dense grass). */
   quality?: number;
+  /** Multiplies the GI bounce light (default 1). */
+  gi?: number;
+  /** A wide, soft bloom halo on top of the tight one, 0 (off, the default) to about 1. */
+  bloomWide?: number;
+  /** Depth of field: the view distance kept sharp (world units). */
+  dofDist?: number;
+  /** Depth of field: how far in it is, 0 (off) to 1; only what lies beyond `dofDist` softens. */
+  dofAmt?: number;
+  /** Shore and contact foam on water (0 = off, the default; 1 = full). */
+  foam?: number;
+  /** Temporal anti-aliasing (shaders/taa.ts): jittered frames blended over time. */
+  taa?: boolean;
 }
 
 /** Optional 3D volumetric spotlight cone (e.g. Tideglass rotating lighthouse beam). */
@@ -56,6 +70,8 @@ export interface PortAttribs {
   pos: Float32Array; ctr: Float32Array; nrm: Float32Array; base: Float32Array;
   preA: Float32Array; preB: Float32Array;
   mist: Float32Array; flags: Float32Array; emit: Float32Array;
+  /** World motion per vertex since last frame (per-object motion vectors). */
+  vel: Float32Array;
 }
 
 /** Sky pass inputs (from the recorded clearSky call + grade state). */
@@ -64,6 +80,8 @@ export interface PortSkyUniforms {
   hor: [number, number, number];
   horFrac: number;
   dither: number;
+  /** Cloud cover 0 (clear, default) to 1 (overcast); drawn by the enhanced sky and seen in reflections. */
+  clouds?: number;
 }
 
 export interface PortBillboard {
@@ -78,6 +96,14 @@ export interface PortMistUniforms {
   top: number;
   depth: number;
   col: [number, number, number];
+  /** Daytime haze floor under the mist (default 0.2: barely there). */
+  haze?: number;
+  /** Multiplies the fog's thickness (default 1). */
+  density?: number;
+  /** Multiplies the sun and moon shafts' light (default 1). */
+  shafts?: number;
+  /** Multiplies the glow round point lights: fires, torches (default 1). */
+  glow?: number;
   clearings?: ReadonlyArray<{ x: number; y: number; r: number; strength: number; vx?: number; vy?: number }>;
 }
 
@@ -104,12 +130,32 @@ export interface PortRenderer {
   drawStream(): void;
   drawSky(sky: PortSkyUniforms): void;
   /** Draw GPU-instanced interactive grass tufts in 1 draw call (uploaded only when `version` changes). */
-  drawGrass?(data: Float32Array, count: number, version: number, wind: number): void;
+  drawGrass?(data: Float32Array, count: number, version: number, wind: number, focus?: readonly [number, number, number] | null): void;
   /** Draw Z-buffered 3D camera-facing billboards (fireflies, ground fog wisps) into the scene FBO. */
   drawBillboards?(items: readonly PortBillboard[]): void;
   /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */
   present?(post: PortPostUniforms | null, acoustics?: AcousticProbe, onAcoustics?: (probe: AcousticProbe, samples: Uint8Array) => void): void;
   /** Isolated pipeline pass for the tri programs (shadow-on-world reads it). */
+  /**
+   * Average the finished frame down by `k` (2 to 4) into the bottom-left
+   * (w/k)×(h/k) of the drawing buffer. False when it can't, so the caller
+   * scales the frame itself.
+   */
+  shrink?(k: number): boolean;
+  /**
+   * The drawing buffer's size when the scene (`setSize`) renders smaller:
+   * TAA then rebuilds this size over frames (temporal upscaling). TAA runs
+   * whenever the two differ.
+   */
+  setOutputSize?(w: number, h: number): void;
+  /** Tuning: how sharply temporal upscaling favours samples near each output pixel. */
+  setTaauSampleK?(k: number): void;
+  /** Tuning: sharpening after temporal upscaling, 0..1. */
+  setTaauSharpen?(v: number): void;
+  /** Whether history targets are half-float (else 8-bit, where small temporal blends round away). */
+  hdrTargets?(): boolean;
+  /** The frame's supersample factor (Crisp); AO, GI and fog stay at the base size. */
+  setDetailScale?(k: number): void;
   setDebugView(v: number): void;
   /** Whether the last static/stream draws ran real shadow maps. */
   shadowsActive(): boolean;
@@ -117,4 +163,8 @@ export interface PortRenderer {
   drawCalls(): number;
   /** Hardware GPU frame time in ms (via EXT_disjoint_timer_query_webgl2), or null if unsupported. */
   gpuMs(): number | null;
+  /** Pass audit (harness): time each pass on its own, and switch passes off by bit (1 AO, 2 GI, 4 SSR, 8 bloom, 16 fog, 32 depth of field). */
+  setAudit?(on: boolean, mute?: number): void;
+  /** While auditing: averaged GPU ms per pass ("scene", "bloom", "ao-gi", "fog", "composite", "dof"). */
+  passMs?(): Record<string, number> | null;
 }

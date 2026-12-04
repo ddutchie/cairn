@@ -87,6 +87,8 @@ export interface PortTri {
   /** Height-mist result (evaluated by the real evalMist at record time). */
   mist: number; mistR: number; mistG: number; mistB: number;
   stipple: boolean;
+  /** World units this tri's object moved since last frame (per-object motion; 0 for the static world). */
+  mvx: number; mvy: number; mvz: number;
 }
 
 /** Last clearSky call (sky gradient for the port sky pass). */
@@ -587,6 +589,16 @@ export class Framebuffer3D {
    */
   glowPaint = 0;
   /**
+   * World units the tris being drawn moved since last frame, for the GPU's
+   * per-object motion vectors. Set with `beginMotion` around a mover's draw and
+   * cleared with `endMotion`; everything else draws with no motion of its own.
+   */
+  motionX = 0;
+  motionY = 0;
+  motionZ = 0;
+  private motionFrame = 0;
+  private readonly motionPrev = new WeakMap<object, { x: number; y: number; z: number; frame: number; mx: number; my: number; mz: number }>();
+  /**
    * Per-tri colour grade (slice 14): 768-byte table, R curve then G then B,
    * applied after fog with `gradeSat` saturation. Tris are flat-coloured, so
    * grading per tri equals grading per pixel at a fraction of the cost.
@@ -606,6 +618,13 @@ export class Framebuffer3D {
     r: number; g: number; b: number;
     amount: number; top: number; depth: number; near: number;
     windX?: number; windY?: number; patch?: number; lightGain?: number;
+    /** GPU volumetrics: daytime haze, fog thickness, sun shafts and the glow round lights (see `PortMistUniforms`). */
+    haze?: number; density?: number; shafts?: number; glow?: number;
+    /**
+     * GPU volumetrics: the fog's own amount and top, where a game wants the
+     * volumetric layer to differ from the per-surface mist (default: the same).
+     */
+    volAmount?: number; volTop?: number;
     clearings?: readonly { x: number; y: number; r: number; strength: number }[];
   } | null = null;
   private triMist = 0;
@@ -664,10 +683,28 @@ export class Framebuffer3D {
   gpuGrassCount = 0;
   gpuGrassVersion = 0;
   gpuGrassWind = 0;
+  /** Where tall grass is trampled down so the hero stays in view: world x, y and radius (null = nowhere). */
+  gpuGrassFocus: [number, number, number] | null = null;
+  /**
+   * GPU composite foam on water where it meets banks and objects (0 = off). A
+   * game that sets it should leave its own per-tri foam out on the GPU path.
+   */
+  waterFoam = 0;
   /** Optional static GPU VBO chunk (re-baked/uploaded only when `version` changes, drawn before dynamic stream). */
   gpuStatic: { key: string; version: number; records: PortTri[] } | null = null;
   /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */
   gpuSpot: GpuSpotLight | null = null;
+  /**
+   * Depth of field for close-up shots, set by the game each frame: what lies
+   * beyond `dist` (view distance, world units) softens, `amount` 0 to 1. GPU only.
+   */
+  focus: { dist: number; amount: number } | null = null;
+  /** GPU only, set by the game: cloud cover in the enhanced sky and its reflections, 0 clear (default) to 1 overcast. */
+  skyClouds = 0;
+  /** GPU only, set by the game: multiplies the GI bounce light (1 = the engine's default). */
+  giGain = 1;
+  /** GPU only, set by the game: a wide, soft bloom halo on top of the tight one (0 = off). */
+  bloomWide = 0;
   /**
    * Set by the GPU backend after a frame that ran real shadow maps
    * (sun/moon and/or point-light atlas). Games read the *previous* frame's
@@ -745,7 +782,7 @@ export class Framebuffer3D {
           ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, lights,
           pre: preCopy, emit: effEmit, spec, shin, sunMul, maxPoints,
           mist: this.triMist, mistR: this.triMistR, mistG: this.triMistG, mistB: this.triMistB,
-          stipple,
+          stipple, mvx: 0, mvy: 0, mvz: 0,
         };
         this.recordPool[idx] = t;
       } else {
@@ -758,6 +795,7 @@ export class Framebuffer3D {
         t.mist = this.triMist; t.mistR = this.triMistR; t.mistG = this.triMistG; t.mistB = this.triMistB;
         t.stipple = stipple;
       }
+      t.mvx = this.motionX; t.mvy = this.motionY; t.mvz = this.motionZ;
       rec.push(t);
       return;
     }
@@ -767,8 +805,35 @@ export class Framebuffer3D {
       pre: pre ? { lr: pre.lr, lg: pre.lg, lb: pre.lb, sr: pre.sr, sg: pre.sg, sb: pre.sb } : null,
       emit: effEmit, spec, shin, sunMul, maxPoints,
       mist: this.triMist, mistR: this.triMistR, mistG: this.triMistG, mistB: this.triMistB,
-      stipple,
+      stipple, mvx: this.motionX, mvy: this.motionY, mvz: this.motionZ,
     });
+  }
+
+  /**
+   * Start drawing a mover: `key` is any object that stays the same from frame
+   * to frame (the hero, a foe), and x, y, z where it is drawn now. Its motion
+   * is how far it moved since it was drawn last frame; a mover that wasn't
+   * drawn last frame, or jumped further than a stride, has none.
+   */
+  beginMotion(key: object, x: number, y: number, z: number): void {
+    let m = this.motionPrev.get(key);
+    if (!m) {
+      m = { x, y, z, frame: this.motionFrame, mx: 0, my: 0, mz: 0 };
+      this.motionPrev.set(key, m);
+    } else if (m.frame !== this.motionFrame) {
+      // First draw this frame: motion from where it was drawn last frame.
+      const dx = x - m.x, dy = y - m.y, dz = z - m.z;
+      const keep = m.frame === this.motionFrame - 1 && dx * dx + dy * dy + dz * dz <= 24 * 24;
+      m.mx = keep ? dx : 0; m.my = keep ? dy : 0; m.mz = keep ? dz : 0;
+      m.x = x; m.y = y; m.z = z; m.frame = this.motionFrame;
+    }
+    // A second draw in the same frame (another pass) keeps the first motion.
+    this.motionX = m.mx; this.motionY = m.my; this.motionZ = m.mz;
+  }
+
+  /** Stop tagging tris with a mover's motion. */
+  endMotion(): void {
+    this.motionX = this.motionY = this.motionZ = 0;
   }
 
   /** Whether triangles culled from this frame's view should still cast shadows. */
@@ -858,6 +923,8 @@ export class Framebuffer3D {
 
   /** Fill sky-to-horizon vertical gradient and reset 1/Z depth buffer. */
   clearSky(topR: number, topG: number, topB: number, horR: number, horG: number, horB: number, horFrac = 0.45): void {
+    this.motionFrame++;
+    this.motionX = this.motionY = this.motionZ = 0;
     if (this.gpuOnly) {
       this.gpuRecordArr.length = 0;
       this.casterCount = 0;

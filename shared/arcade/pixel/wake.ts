@@ -35,11 +35,14 @@ interface WakeStamp {
   age: number;
   maxAge: number;
   spring: boolean;
+  /** A trail mark left behind a mover: never follows it, never bends props. */
+  trail?: boolean;
 }
 
 /** Fixed-cap ring buffer of world-space motion wakes and disturbance stamps. */
 export class WakeField {
   private readonly stamps: WakeStamp[] = [];
+  private readonly order: WakeStamp[] = [];
 
   constructor(readonly cap = 20) {}
 
@@ -67,7 +70,7 @@ export class WakeField {
     const coalesceR2 = r * r * 0.14;
     for (let i = s.length - 1; i >= 0; i--) {
       const st = s[i];
-      if (st.age > 6 || st.spring !== spring) continue;
+      if (st.trail || st.age > 6 || st.spring !== spring) continue;
       const dx = st.x - x, dy = st.y - y;
       if (dx * dx + dy * dy <= coalesceR2) {
         st.x = x;
@@ -81,17 +84,49 @@ export class WakeField {
         return;
       }
     }
-    if (s.length >= this.cap) s.shift();
-    s.push({ x, y, vx, vy, r, strength, age: 0, maxAge, spring });
+    this.push({ x, y, vx, vy, r, strength, age: 0, maxAge, spring });
   }
 
-  /** Populate `out` with static clearings (fires/lamps) plus decaying active wakes. */
+  /**
+   * Leave a still mark behind a mover: the mist stays parted there and slowly
+   * fills back in over `maxAge` steps. Unlike `stamp`, it never coalesces, so
+   * the moving stamp can't drag it along.
+   */
+  trail(x: number, y: number, r: number, strength: number, maxAge: number): void {
+    this.push({ x, y, vx: 0, vy: 0, r, strength, age: 0, maxAge, spring: false, trail: true });
+  }
+
+  /** Append, evicting the stamp closest to expiry when full (never the live mover stamp). */
+  private push(st: WakeStamp): void {
+    const s = this.stamps;
+    if (s.length >= this.cap) {
+      let worst = 0, worstK = -1;
+      for (let i = 0; i < s.length; i++) {
+        const k = s[i].age / s[i].maxAge;
+        if (k > worstK) {
+          worstK = k;
+          worst = i;
+        }
+      }
+      s.splice(worst, 1);
+    }
+    s.push(st);
+  }
+
+  /**
+   * Populate `out` with static clearings (fires/lamps) plus decaying active
+   * wakes, freshest first: the GPU fog and grass read only the first 16, so a
+   * long trail loses its oldest, faintest marks rather than the live ones.
+   */
   toClearings(out: WakeClearing[], extra?: readonly WakeClearing[]): void {
     out.length = 0;
     if (extra) {
       for (let i = 0; i < extra.length; i++) out.push(extra[i]);
     }
-    const s = this.stamps;
+    const s = this.order;
+    s.length = 0;
+    for (let i = 0; i < this.stamps.length; i++) s.push(this.stamps[i]);
+    s.sort((a, b) => a.age / a.maxAge - b.age / b.maxAge);
     for (let i = 0; i < s.length; i++) {
       const st = s[i];
       const decay = 1 - st.age / st.maxAge;
@@ -108,6 +143,7 @@ export class WakeField {
     const s = this.stamps;
     for (let i = 0; i < s.length; i++) {
       const st = s[i];
+      if (st.trail) continue;
       const dx = x - st.x, dy = y - st.y;
       const r = st.r;
       if (Math.abs(dx) > r || Math.abs(dy) > r) continue;

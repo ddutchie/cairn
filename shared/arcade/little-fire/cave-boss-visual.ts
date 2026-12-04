@@ -1,5 +1,5 @@
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
-import { drawRig, HUMANOID_SLOTS, humanoidPose, QUAD_SLOTS, quadrupedPose, type RigKit, posePart } from "../pixel/rig";
+import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, posePart, QUAD_SLOTS, quadrupedPose, type RigKit } from "../pixel/rig";
 import { rgb } from "../pixel/terrain";
 import { caveAttackHits, type caveBossFor, type CaveBossAttack } from "./cave-boss";
 
@@ -53,7 +53,7 @@ export function drawCaveBoss(
   // The body heats as a blow gathers, flickering in the last beat before it lands.
   const flicker = !fx.calm && progress > 0.8 && Math.floor((fx.time ?? 0) / 3) % 2 === 0 ? 0.25 : 0;
   const tint = hitFlash ? 2 : 1.25 + 0.45 * progress + flicker + (fx.enraged ? 0.15 : 0);
-  drawRig(fb, cam, rig, pose, x, y, z, yaw, tint);
+  drawMovingRig(boss, fb, cam, rig, pose, x, y, z, yaw, tint);
   drawBossAura(fb, cam, boss, x, y, z, progress, fx);
   if (fx.dazed) drawDazed(fb, cam, x, y, z + 42, fx.calm ? 0 : fx.time ?? 0);
 }

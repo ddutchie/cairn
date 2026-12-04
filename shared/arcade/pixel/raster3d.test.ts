@@ -221,3 +221,39 @@ describe("Software 3D Rasterizer", () => {
     }
   });
 });
+
+describe("per-object motion", () => {
+  const frame = (fb: Framebuffer3D) => fb.clearSky(0, 0, 0, 0, 0, 0);
+
+  it("measures a mover from where it was drawn last frame", () => {
+    const fb = new Framebuffer3D(8, 8);
+    const hero = {};
+    frame(fb);
+    fb.beginMotion(hero, 10, 20, 0);
+    expect([fb.motionX, fb.motionY, fb.motionZ]).toEqual([0, 0, 0]);
+    fb.endMotion();
+    frame(fb);
+    fb.beginMotion(hero, 12, 19, 0.5);
+    expect([fb.motionX, fb.motionY, fb.motionZ]).toEqual([2, -1, 0.5]);
+    // A second draw in the same frame keeps the first motion.
+    fb.endMotion();
+    fb.beginMotion(hero, 12, 19, 0.5);
+    expect(fb.motionX).toBe(2);
+    fb.endMotion();
+    expect([fb.motionX, fb.motionY, fb.motionZ]).toEqual([0, 0, 0]);
+  });
+
+  it("gives no motion after a skipped frame or a jump", () => {
+    const fb = new Framebuffer3D(8, 8);
+    const foe = {};
+    frame(fb);
+    fb.beginMotion(foe, 0, 0, 0);
+    frame(fb);
+    frame(fb);
+    fb.beginMotion(foe, 3, 0, 0);
+    expect(fb.motionX).toBe(0);
+    frame(fb);
+    fb.beginMotion(foe, 300, 0, 0);
+    expect(fb.motionX).toBe(0);
+  });
+});

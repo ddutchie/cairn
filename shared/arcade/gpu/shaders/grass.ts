@@ -4,8 +4,11 @@
  */
 
 // Single-draw-call GPU-instanced interactive meadow grass & riverbank reeds.
-// Per-vertex local blade (aLocal.xyz, aTip), per-instance world tuft (aInstPos.xyz, aInstPrm = scale, yaw, kind).
+// Per-vertex local blade (aLocal.xyz, aTip), per-instance world tuft (aInstPos.xyz, aInstPrm = scale, yaw, kind:
+// 0 meadow, 1 reed, 2 tall grass, trampled to meadow height within uFocus.z of uFocus.xy, the hero).
 // Animated directly in VS by traveling wind waves + live WakeField movement map (uWakePos/uWakeVel).
+import { GI_SCENE_GLSL } from "./aogi";
+import { MOTION_FS_GLSL, MOTION_VS_GLSL } from "./motion";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
 export const GRASS_VS = `#version 300 es
@@ -20,23 +23,36 @@ uniform vec3 uFwd;
 uniform float uFocal;
 uniform float uHw;
 uniform float uHh;
+// Temporal AA sub-pixel offset in NDC (0 when off).
+uniform vec2 uTaaJitter;
 uniform float uNear;
 uniform float uFar;
 uniform float uTime;
 uniform float uWind;
-uniform vec4 uWakePos[12];
-uniform vec2 uWakeVel[12];
+uniform vec4 uWakePos[16];
+uniform vec2 uWakeVel[16];
 uniform int uWakeCount;
+uniform vec3 uFocus;
 out vec3 vWorldPos;
 out vec3 vNrm;
 out vec3 vBase;
+${MOTION_VS_GLSL}
 void main() {
   float sc = aInstPrm.x;
   float yaw = aInstPrm.y;
   float kind = aInstPrm.z;
   float c = cos(yaw), s = sin(yaw);
-  // Reeds (kind > 0.5) grow taller and slimmer.
-  vec3 loc = aLocal * vec3(kind > 0.5 ? 0.72 : 1.0, kind > 0.5 ? 0.72 : 1.0, kind > 0.5 ? 1.45 : 1.0) * sc;
+  bool reed = kind > 0.5 && kind < 1.5;
+  bool tall = kind > 1.5;
+  // Reeds grow taller and slimmer; tall grass stands about 2.6x a meadow tuft,
+  // pressed back down near the hero so they stay in view.
+  float tallZ = 1.0;
+  if (tall) {
+    vec2 fd = aInstPos.xy - uFocus.xy;
+    float near = uFocus.z > 0.0 ? smoothstep(uFocus.z, uFocus.z * 0.35, length(fd)) : 0.0;
+    tallZ = mix(2.6, 0.9, near);
+  }
+  vec3 loc = aLocal * (reed ? vec3(0.72, 0.72, 1.45) : tall ? vec3(1.6, 1.6, tallZ) : vec3(1.0)) * sc;
   vec3 wp = aInstPos + vec3(loc.x * c - loc.y * s, loc.x * s + loc.y * c, loc.z);
 
   float bend = aTip * aTip;
@@ -47,7 +63,7 @@ void main() {
     vec2 sway = vec2(uWind * (gust + flt), uWind * 0.42 * (gust - flt * 0.5));
     float dz = 0.0;
     // Live movement-map interaction: radial parting + directional push + underfoot flatten.
-    for (int w = 0; w < 12; w++) {
+    for (int w = 0; w < 16; w++) {
       if (w >= uWakeCount) break;
       vec4 wk = uWakePos[w];
       vec2 d = aInstPos.xy - wk.xy;
@@ -74,8 +90,8 @@ void main() {
   vNrm = n;
   // Subtle seeded colour variety per tuft + darker root to bright sunlit tip.
   float tint = 0.88 + 0.24 * fract(sin(dot(aInstPos.xy, vec2(12.9898, 78.233))) * 43758.5453);
-  vec3 rootCol = kind > 0.5 ? vec3(62.0, 82.0, 40.0) : vec3(68.0, 92.0, 44.0);
-  vec3 tipCol  = kind > 0.5 ? vec3(138.0, 146.0, 74.0) : vec3(134.0, 168.0, 78.0);
+  vec3 rootCol = reed ? vec3(62.0, 82.0, 40.0) : tall ? vec3(58.0, 80.0, 38.0) : vec3(68.0, 92.0, 44.0);
+  vec3 tipCol  = reed ? vec3(138.0, 146.0, 74.0) : tall ? vec3(156.0, 164.0, 82.0) : vec3(134.0, 168.0, 78.0);
   vBase = mix(rootCol, tipCol, aTip) * tint;
 
   vec3 d = wp - uEye;
@@ -84,6 +100,9 @@ void main() {
   float cy = dot(d, uUp) * uFocal / uHh;
   float cz = ((uFar + uNear) * z - 2.0 * uFar * uNear) / (uFar - uNear);
   gl_Position = vec4(cx, cy, cz, z);
+  gl_Position.xy += uTaaJitter * z;
+  // Blades move with the camera; their sway between frames is left out.
+  writeMotion(wp, vec3(0.0), uEye, uRight, uUp, uFwd, uFocal, uHw, uHh);
 }
 `;
 
@@ -114,12 +133,13 @@ uniform float uHasGrade;
 uniform float uGradeMax;
 uniform float uGradeSat;
 uniform float uDebugView;
-uniform float uHasShadow;
+${GI_SCENE_GLSL}uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
 ${PT_SHADOW_GLSL}layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
+${MOTION_FS_GLSL}
 
 float unpackDepth(vec2 rg) {
   return rg.r + rg.g * (1.0 / 255.0);
@@ -150,6 +170,7 @@ float samplePtShadow(int slot, vec3 wp, vec3 n) {
 }
 
 void main() {
+  oMotion = motionValue();
   vec3 n = normalize(vNrm);
   float sd = dot(n, uSunDir);
   float shadowVis = sd > 0.0 ? sampleShadow(vWorldPos, n) : 1.0;
@@ -179,9 +200,20 @@ void main() {
   }
   float h = n.z * 0.5 + 0.5;
   vec3 amb = mix(uGround, uAmbient, h);
+  if (uIndirect > 0.5) {
+    vec4 g = giAmbient(vWorldPos);
+    if (g.a > 0.5) amb = g.rgb;
+  }
   vec3 fill = uHasFill > 0.5 ? uFillCol * max(dot(n, uFillDir), 0.0) : vec3(0.0);
   vec3 light = amb + uSunCol * sunF + fill + acc;
 
+  // Debug view 12 (albedo): the raw base colour, unlit and ungraded.
+  if (uDebugView > 11.5) {
+    oCol = vec4(clamp(vBase * (1.0 / 255.0), 0.0, 1.0), 1.0);
+    oGlow = vec4(0.0);
+    oNorm = vec4(n * 0.5 + 0.5, 0.12);
+    return;
+  }
   if (uDebugView > 8.5) {
     oCol = vec4(vec3(shadowVis * dbgPtRaw), 1.0);
     oGlow = vec4(0.0);

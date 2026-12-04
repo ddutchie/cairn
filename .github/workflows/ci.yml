@@ -50,6 +50,11 @@ jobs:
       - name: Type check
         run: npm run type-check:all
 
+      # EAS builds can't regenerate the mobile arcade WebView bundle (esbuild is a
+      # root dependency), so they ship the checked-in copy: it must match shared/arcade.
+      - name: Mobile arcade bundle is up to date
+        run: node mobile/scripts/gen-gpu-arcade.js --check
+
   # ── Lint ────────────────────────────────────────────────────────────────────
   lint:
     name: Lint

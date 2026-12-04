@@ -16,9 +16,13 @@ export const caveLevel = (index: number) => -CAVE_DESCENT * index;
 export const OVERPASS_RISE = 18;
 
 /** Chambers that hold a ruined courtyard. */
-const RUIN_ROOMS = [7, 9, 10, 11];
-/** The first chamber of the built crypt: it and every chamber after it are dressed stone, down to the sanctum. */
-export const CRYPT_FROM = 7;
+const RUIN_ROOMS = [4, 6, 7];
+/**
+ * The first chamber of the built crypt: it and every chamber after it are
+ * dressed stone, down to the sanctum. The traps live on the crypt's stairs
+ * and halls, so this is also where they start.
+ */
+export const CRYPT_FROM = 4;
 
 /** A wall light. No tint is an amber lantern; violet marks a side tunnel, blue a high road. */
 export type CaveLamp = { x: number; y: number; z: number; tint?: "violet" | "blue" };
@@ -56,12 +60,8 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     { name: "FLOODED GALLERY", width: 180, depth: 144 },
     { name: "SPRING BASIN", width: 144, depth: 156, sanctuary: true },
     { name: "MOSS TERRACES", width: 156, depth: 192 },
-    { name: "CRYSTAL FIELDS", width: 192, depth: 168 },
-    { name: "UNDERGROUND OASIS", width: 168, depth: 180, sanctuary: true },
-    { name: "BLACKWATER HALL", width: 192, depth: 192 },
     { name: "RUINED COURT", width: 180, depth: 192 },
     { name: "QUIET GROTTO", width: 144, depth: 168, sanctuary: true },
-    { name: "DROWNED ARCHES", width: 180, depth: 204 },
     { name: "THE LOWER VAULT", width: 156, depth: 192 },
     { name: "GUARDIAN'S SANCTUM", width: 180, depth: 216 },
   ];
@@ -92,13 +92,15 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     layouts[index].name = names[Math.floor(reliefRoll() * names.length)];
   }
   const rooms = layouts.map(({ width, depth, sanctuary }, index) => {
-    const springKind = sanctuary ? ((index + seed) % 2 === 0 ? "lake" : "fountain") : "seep";
+    // One lake a run, in the sanctuary before the crypt: its sluice must not cut off a trapped stair.
+    const springKind = sanctuary ? (index < CRYPT_FROM ? "lake" : "fountain") : "seep";
     const chamberWidth = width + Math.floor(roll() * 3) * CAVE_TILE;
     const chamberDepth = depth + Math.floor(roll() * 3) * CAVE_TILE;
     const halfLength = chamberDepth + NECK_LENGTH;
     const side = index % 2 ? -mirrored : mirrored;
     const spurLength = 72 + Math.floor(roll() * 5) * CAVE_TILE;
-    const hasSecret = index > 0 && index < layouts.length - 1 && ((index + seed) & 3) === 1;
+    // Every third chamber between the first and the last: two secret walls a run.
+    const hasSecret = index > 0 && index < layouts.length - 1 && (index + (seed >>> 0)) % 3 === 1;
     const halfWidth = chamberWidth + Math.max(spurLength + 36, hasSecret ? 228 : 120);
     const spurY = index === 0 ? 0 : (Math.floor(roll() * 5) - 2) * CAVE_TILE;
     const pocketX = chamberWidth + spurLength;
@@ -905,9 +907,6 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     lamps: bucketCaveScenery(lamps),
   };
   const chest = { x: regions[regions.length - 1].x, y: world.halfLength - 18 };
-  const heavy = roll() < 0.5;
-  const plated = roll() < 0.5;
-  const vitality = roll() < 0.5;
   return {
     style: CAVE_STYLES[styleIndex] ?? CAVE_STYLES[0],
     rooms, regions, galleryLinks, tunnels, wings, overpasses, mainPassage, tunnelTiles, overpassTiles, built, cryptCells, world, blocked, potTiles, springs, falls, minnows, ruins, wards, chest, sluice, scenery, traps,
@@ -916,14 +915,6 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
       .map(cell => caveTileKey(cell.x, cell.y)))),
     /** Floors given way so far: part of the route and chunk stamps. */
     collapses: 0,
-    rewards: [
-      { name: heavy ? "Heavy edge" : "Long reach", effect: heavy ? "+20% power · shorter reach" : "+18% reach · less power",
-        power: heavy ? 1.2 : 0.94, reach: heavy ? 0.88 : 1.18, guard: 1, speed: 1, health: 0, heal: 0 },
-      { name: plated ? "Basalt lining" : "Silk lining", effect: plated ? "15% less damage · slower" : "+12% speed · less defense",
-        power: 1, reach: 1, guard: plated ? 0.85 : 1.08, speed: plated ? 0.93 : 1.12, health: 0, heal: 0 },
-      { name: vitality ? "Deepwell boon" : "Dawnlight boon", effect: vitality ? "+18 max HP" : "+18 extra HP at dawn",
-        power: 1, reach: 1, guard: 1, speed: 1, health: vitality ? 18 : 0, heal: vitality ? 0 : 18 },
-    ],
   };
 }
 

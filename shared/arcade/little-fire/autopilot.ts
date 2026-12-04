@@ -58,7 +58,16 @@ export class Autopilot {
   }
 
   tick(sim: LittleFireSim): void {
-    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.showMap || sim.showSheet) return;
+    if (sim.storyCard) {
+      sim.dismissStoryCard();
+      return;
+    }
+    // Oaths change the run's difficulty; the bot refuses them and plays on.
+    if (sim.oathChoices) {
+      sim.swearOath(-1);
+      return;
+    }
+    if (sim.state !== "play" || sim.cozyMode || sim.npcUnlock || sim.npcTrade || sim.nomadTrade || sim.showMap || sim.showSheet) return;
     if (sim.hasForgedWeapon && sim.weapon !== "forge") sim.equipItem("forge");
     if (sim.nightsSurvived > 0 && sim.armor === "clothes") {
       sim.equipItem(sim.heroClass === "melee" ? "hearthplate" : "trailcoat");
@@ -71,6 +80,8 @@ export class Autopilot {
       this.treeId = null;
     }
     const fuelTarget = sim.phase === "night" ? sim.fire.maxFuel * this.feedThreshold : sim.fire.maxFuel - WOOD_FUEL / 2;
+    // A storm is coming: put the windbreak up before stoking.
+    if (sim.phase !== "day" && sim.canBuildWindbreak) sim.buildWindbreak();
     if (sim.canFeedFire && sim.fire.fuel < fuelTarget) sim.feedFire();
 
     if (sim.phase === "night") {
@@ -435,7 +446,7 @@ export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result:
   let result = "timed out";
   for (; frame < 36000 && sim.cave && sim.state === "play"; frame++) {
     if (sim.caveChestOpen) {
-      if (sim.chooseCaveReward(0)) result = sim.caveReward!.name;
+      if (sim.chooseCaveReward(0)) result = sim.relics.at(-1)?.id ?? "relic";
       break;
     }
     if (retreat && sim.cave.cleared) {
@@ -472,6 +483,7 @@ export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result:
   }
   if (sim.state === "play") {
     sim.leaveCave();
+    sim.storyCard = null;
     Object.assign(sim.hero, previous);
   }
   return { result, frames: frame };

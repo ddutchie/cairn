@@ -2,15 +2,27 @@
  * Things in flight: the hero's and the camp's shots, and the spitters' lobbed
  * globs. The lists stay on the sim.
  */
+import { PITCH_BURN, STORM_GLASS_REACH, STORM_GLASS_SHARE } from "../relics";
 import { clamp } from "../../pixel/kinds";
 import { SPIT_SPLASH } from "../foes/spitter";
-import type { Enemy } from "../sim";
+import { FOES } from "../foes";
+import type { Enemy, Projectile } from "../sim";
+import {
+  BURN_SHARE, BURN_TICKS, CHAIN_RANGE, CHAIN_SHARE, ROPE_BOSS_TICKS, ROPE_TICKS,
+} from "../skills";
 import type { SimCtx } from "./ctx";
 
 export type ProjectileCtx = Pick<SimCtx,
   | "breakCavePot" | "burst" | "cave" | "caveLineIsClear" | "caveRoom" | "damageEnemy" | "enemies" | "fire"
-  | "foeShots" | "hero" | "particles" | "projectiles" | "rand" | "soundAt" | "strikeFire" | "strikeHero"
-  | "surfaceZ" | "t">;
+  | "foeShots" | "hasSkill" | "hero" | "relicLevel" | "particles" | "pops" | "projectiles" | "rand" | "soundAt" | "strikeFire"
+  | "strikeHero" | "surfaceZ" | "t">;
+
+/** The axe heads back to the hand, with this long to get there. */
+function turnAxe(p: Projectile): void {
+  if (p.returning) return;
+  p.returning = true;
+  p.life = 120;
+}
 
 export class ProjectileSystem {
   constructor(private readonly ctx: ProjectileCtx) {}
@@ -18,7 +30,12 @@ export class ProjectileSystem {
   stepProjectiles(): void {
     for (let i = this.ctx.projectiles.length - 1; i >= 0; i--) {
       const p = this.ctx.projectiles[i];
+      if (p.returning && this.stepReturningAxe(p)) {
+        this.ctx.projectiles.splice(i, 1);
+        continue;
+      }
       if (!this.ctx.caveLineIsClear(p.x, p.y, p.x + p.vx, p.y + p.vy)) {
+        if (p.axe && !p.returning) { turnAxe(p); continue; }
         this.ctx.soundAt(p.cls === "magic" ? "impact-magic" : "impact-stone", p);
         this.ctx.projectiles.splice(i, 1);
         continue;
@@ -49,7 +66,8 @@ export class ProjectileSystem {
         this.ctx.caveLineIsClear(p.x, p.y, pot.x, pot.y));
       if (pot) {
         this.ctx.breakCavePot(pot);
-        this.ctx.projectiles.splice(i, 1);
+        if (p.axe) turnAxe(p);
+        else this.ctx.projectiles.splice(i, 1);
         continue;
       }
       let hit = false;
@@ -71,7 +89,13 @@ export class ProjectileSystem {
               }
             }
           }
-          if (p.pierce && p.piercedFoe === undefined) {
+          if (fromHero) this.skillHit(p, e);
+          if (p.axe) {
+            // The axe bites and turns for home; it never strikes the same foe twice running.
+            p.piercedFoe = e.id;
+            turnAxe(p);
+            hit = false;
+          } else if (p.pierce && p.piercedFoe === undefined) {
             p.piercedFoe = e.id;
             p.damage = Math.round(p.damage * 0.75);
             hit = false;
@@ -80,10 +104,64 @@ export class ProjectileSystem {
         }
       }
 
-      if (hit || p.life <= 0) {
+      if (p.axe && p.life <= 0 && !p.returning) {
+        turnAxe(p);
+        continue;
+      }
+      if (hit || (p.life <= 0 && !p.axe)) {
         this.ctx.projectiles.splice(i, 1);
       }
     }
+  }
+
+  /** The axe flies back to the hero's hand; true once it is caught (or lost). */
+  private stepReturningAxe(p: Projectile): boolean {
+    const h = this.ctx.hero;
+    const dx = h.x - p.x, dy = h.y - p.y, dz = h.z + 11 - p.z;
+    const d = Math.hypot(dx, dy);
+    if (d < 9) return true;
+    // A turn for home is quick but not instant, so the flight back is an arc.
+    const speed = Math.hypot(p.vx, p.vy) || 5;
+    p.vx += (dx / d * speed - p.vx) * 0.35;
+    p.vy += (dy / d * speed - p.vy) * 0.35;
+    p.vz = dz / Math.max(3, d / speed);
+    // Lost if it can't find its way back (a wall in the cavern, say).
+    return p.life <= 0;
+  }
+
+  /** Class skills that ride on a hero's shot (`skills.ts`). */
+  private skillHit(p: Projectile, e: Enemy): void {
+    if (p.burn && e.hp > 0) {
+      e.burn = { t: Math.round(BURN_TICKS * PITCH_BURN[this.ctx.relicLevel("pitch-fletching")]), dmg: Math.max(1, Math.round(p.damage * BURN_SHARE)) };
+    }
+    if (p.rope && e.hp > 0 && !FOES[e.kind].flies) {
+      e.pinned = e.isBoss ? ROPE_BOSS_TICKS : ROPE_TICKS;
+      this.ctx.pops.push({ text: "PINNED!", color: "#e8d6a8", x: e.x, y: e.y, z: e.z + (e.isBoss ? 46 : 22), life: 36 });
+    }
+    if (p.cls === "magic" && !p.fromWisp && this.ctx.hasSkill("chain-burst")) this.chainBurst(p, e);
+  }
+
+  /** Chained bursts: the Mystic's burst leaps on to the nearest foe beyond its splash. */
+  private chainBurst(p: Projectile, from: Enemy): void {
+    const glass = this.ctx.relicLevel("storm-glass");
+    let next: Enemy | null = null, bestD = CHAIN_RANGE * STORM_GLASS_REACH[glass];
+    for (const o of this.ctx.enemies) {
+      if (o === from || o.hp <= 0) continue;
+      const d = Math.hypot(o.x - from.x, o.y - from.y);
+      if (d > p.splash && d <= bestD && this.ctx.caveLineIsClear(from.x, from.y, o.x, o.y)) { next = o; bestD = d; }
+    }
+    if (!next) return;
+    const dx = next.x - from.x, dy = next.y - from.y, l = Math.hypot(dx, dy) || 1;
+    // A run of sparks along the leap.
+    const steps = Math.max(3, Math.round(l / 8));
+    for (let k = 1; k < steps; k++) {
+      const u = k / steps;
+      this.ctx.particles.push({
+        x: from.x + dx * u, y: from.y + dy * u, z: from.z + 10 + (next.z - from.z) * u + Math.sin(u * Math.PI) * 6,
+        vx: 0, vy: 0, vz: 0.2, size: 2, color: p.forged ? "#ffad58" : "#9ff7ea", life: 12, maxLife: 12, kind: "spark",
+      });
+    }
+    this.ctx.damageEnemy(next, Math.max(1, Math.round(p.damage * Math.max(CHAIN_SHARE, STORM_GLASS_SHARE[glass]))), dx / l, dy / l, true, false);
   }
 
   /** A spitter looses its glob at the spot it marked when it began to wind up. */

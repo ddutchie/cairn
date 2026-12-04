@@ -55,3 +55,71 @@ export const CAVE_BOSS_DAZE = 75;
 /** How far a wound-up strike still reaches when it lands: step out of the ring to dodge. */
 /** A cavern boss's health: enough that its phase-two combos and the dais play come into the fight. */
 export const CAVE_BOSS_HP = 290;
+
+/**
+ * Stride from Trail Boots, per tier. Each tier adds less than the last, so the
+ * Wayfarer's later tiers (waystones push it to 5) lean on HP and carry instead.
+ */
+export const BOOTS_STRIDE = [0.1, 0.08, 0.06, 0.04, 0.03];
+
+/** Stride from each Moss Waystone stack. */
+export const WAYSTONE_STRIDE = 0.04;
+
+/** Ceiling on the hero's speed multiplier from all gear on the surface (the dirt-path bonus rides on top). */
+export const HERO_SPEED_CAP = 1.45;
+
+/** Underground the halls are tight and the foes close: the stride ceiling is lower. */
+export const CAVE_SPEED_CAP = 1.22;
+
+/** Cavern foes are tougher than the same kind on the surface, and harden with every chamber deeper. */
+export const CAVE_FOE_HP_MULT = 1.45;
+export const CAVE_FOE_DAMAGE_MULT = 1.3;
+export const CAVE_DEPTH_GROWTH = 0.05;
+
+/** Extra cavern-boss health and damage for each day past the first. */
+export const CAVE_BOSS_HP_PER_DAY = 45;
+export const CAVE_BOSS_DAMAGE = 16;
+export const CAVE_BOSS_DAMAGE_PER_DAY = 0.08;
+
+/** Falling in the cavern: the hero wakes by the fire with this share of health, and the fire burns this much lower. */
+export const CAVE_FALL_HP = 0.35;
+export const CAVE_FALL_FUEL = 20;
+
+/** Burn multiplier by weather. A storm with a windbreak up burns like a squall. */
+export const SQUALL_BURN = 1.32;
+export const STORM_BURN = 1.45;
+/** Storm gusts at night: ticks between gusts, the warning before one lands, and the fuel it tears off. */
+export const GUST_GAP_MIN = 480;
+export const GUST_GAP_SPREAD = 360;
+export const GUST_WARN = 120;
+export const GUST_FUEL_MIN = 4;
+export const GUST_FUEL_SPREAD = 3;
+/** A windbreak at the fire: what it costs, and the brute blows it takes before it falls. */
+export const WINDBREAK_COST = 3;
+export const WINDBREAK_HP = 60;
+
+/**
+ * Act III's cavern guardian: one foe for the whole act, waiting at the end of
+ * each day's cavern and keeping its wounds between visits. It flees deeper once
+ * a visit has taken this share of its health, so killing it takes a strong
+ * visit on each of the act's three days.
+ */
+export const GUARDIAN_HP = 1200;
+export const GUARDIAN_VISIT_SHARE = 0.4;
+export const GUARDIAN_DAMAGE = 26;
+/** Its blows when it climbs out on night 9, over that night's Titan. */
+export const GUARDIAN_SURFACE_DAMAGE_MULT = 1.35;
+export const GUARDIAN_SCORE = 1500;
+
+/** Act II's burned village (`systems/village.ts`). */
+export const VILLAGE_ACT = 2;
+export const VILLAGE_COTTAGES = 4;
+/** A smouldering beam: heavier to break than a tree, and 3–4 wood when it goes. Two per cottage, no regrowth. */
+export const BEAM_HP = 70;
+export const BEAM_WOOD_MIN = 3;
+export const BEAM_WOOD_SPREAD = 2;
+/** Embers in the ruins: the burn, and the ticks between burns while the hero stands in them. */
+export const EMBER_DAMAGE = 4;
+export const EMBER_TICK = 24;
+/** On Act II's nights, the share of raider packs that come from the village's side. */
+export const VILLAGE_RAID_SHARE = 0.5;

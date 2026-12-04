@@ -10,6 +10,20 @@ export type VignetteLevel = "off" | "soft" | "strong";
 export type QualityTier = "low" | "balanced" | "high";
 /** WebGL2 3D supersample factor (0 = native pixels, 2/4 = sharper low-poly). */
 export type CrispLevel = 0 | 2 | 4;
+export type Res3d = "game" | "double" | "full";
+export const RES3D_LEVELS: readonly Res3d[] = ["game", "double", "full"];
+
+/** Scene pixels per game pixel: half of Crisp when temporally upscaling (it needs TAA), else Crisp (Off is 1). */
+export function renderScale(fx: Pick<ArcadeFx, "crisp" | "upscale" | "taa">): number {
+  const k = fx.crisp || 1;
+  return fx.upscale && fx.taa && k >= 2 ? k / 2 : k;
+}
+
+/** Canvas pixels per game pixel for the 3D: never more than Crisp renders. */
+export function res3dScale(res: Res3d, crisp: CrispLevel): number {
+  if (!crisp || res === "game") return 1;
+  return res === "double" ? 2 : crisp;
+}
 
 export interface ArcadeFx {
   vignette: VignetteLevel;
@@ -18,6 +32,17 @@ export interface ArcadeFx {
   weather: boolean;
   /** WebGL2 3D supersample factor (0 = native pixels, 2/4 = sharper low-poly). */
   crisp: CrispLevel;
+  /**
+   * How fine the 3D pixels are, with Crisp on: game pixels, twice as fine, or
+   * the full Crisp resolution. The Crisp render is averaged down to that size.
+   * The 2D art and HUD stay in game pixels on top.
+   */
+  res3d: Res3d;
+  /**
+   * Temporal upscaling: with Crisp and TAA on, the scene renders at half the
+   * Crisp size per side and TAA rebuilds the Crisp detail over frames.
+   */
+  upscale: boolean;
   /** GPU post-processing quality preset (low = direct+shadows+bloom, balanced = +GTAO+SSR, high = +SSGI+volumetric+dense grass). */
   quality: QualityTier;
   /** Performance overlay: an FPS tab on the left edge that opens a panel. */
@@ -28,6 +53,8 @@ export interface ArcadeFx {
   debug3d: Debug3dView;
   /** Experimental early reflections from the G-buffer. */
   acoustics: boolean;
+  /** Temporal anti-aliasing: smooth edges from jittered frames, at about one extra pass's cost. */
+  taa: boolean;
   /** Effects volume (hits, steps, cues). */
   sfxVolume: VolumeLevel;
   /** Background volume (fire, wind, water, night and cave beds). */
@@ -39,12 +66,59 @@ export type VolumeLevel = 0 | 0.35 | 0.7 | 1;
 export const VOLUME_LEVELS: readonly [VolumeLevel, string][] = [[0, "Off"], [0.35, "Low"], [0.7, "Medium"], [1, "Full"]];
 const isVolume = (v: unknown): v is VolumeLevel => VOLUME_LEVELS.some(([level]) => level === v);
 
-/** GPU composite debug views: final image plus G-buffer and screen-space passes. */
-export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics"] as const;
+/**
+ * GPU composite debug views: final image plus G-buffer and screen-space passes.
+ * The order is the shader's view index (`uDebugView`), so append only; menus
+ * show them through `DEBUG3D_GROUPS` instead.
+ */
+export const DEBUG3D_VIEWS = ["off", "scene", "depth", "normal", "ao", "gi", "ssr", "bloom", "rays", "shadow", "acoustics", "wakes", "albedo", "bent", "motion"] as const;
 export type Debug3dView = (typeof DEBUG3D_VIEWS)[number];
+
+/** One pass in the debug-view menus. */
+export interface Debug3dGroup {
+  title: string;
+  views: readonly (readonly [Debug3dView, string])[];
+}
+
+/**
+ * The debug views as every menu shows them, in pipeline order: the final image,
+ * then what the scene pass writes, the lighting built on it, the post effects,
+ * and the gameplay overlays. Covers every view in `DEBUG3D_VIEWS` exactly once.
+ */
+export const DEBUG3D_GROUPS: readonly Debug3dGroup[] = [
+  { title: "Output", views: [["off", "Final"]] },
+  { title: "Surfaces", views: [["albedo", "Albedo"], ["normal", "Normals"], ["bent", "Bent normals"], ["depth", "Depth"], ["motion", "Motion vectors"], ["scene", "Lit scene"]] },
+  { title: "Lighting", views: [["shadow", "Shadows"], ["ao", "GTAO"], ["gi", "SSGI"], ["ssr", "SSR"]] },
+  { title: "Effects", views: [["bloom", "Bloom"], ["rays", "God rays"]] },
+  { title: "Overlays", views: [["wakes", "Wakes"], ["acoustics", "Acoustics"]] },
+];
+
+/** Menu label for a debug view. */
+export function debug3dLabel(v: Debug3dView): string {
+  for (const g of DEBUG3D_GROUPS) for (const [view, label] of g.views) if (view === v) return label;
+  return v;
+}
+
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, sfxVolume: 1, ambienceVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, taa: true, sfxVolume: 1, ambienceVolume: 1 };
+/**
+ * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
+ * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
+ */
+export const DESKTOP_ARCADE_FX: ArcadeFx = { ...DEFAULT_ARCADE_FX, crisp: 4, taa: false };
+
+/**
+ * The sharpest Crisp a phone gets. The GPU benchmark on an iPhone Duo
+ * (2026-12-03) had 4× at about 4 ms a frame, holding 60 fps with no more
+ * late frames than Off. Phones still start at Off.
+ */
+export const PHONE_MAX_CRISP: CrispLevel = 4;
+
+/** `fx` with Crisp lowered to `max` if it asks for more (a saved 4× on a phone plays at 2×). */
+export function capCrisp<T extends Partial<ArcadeFx>>(fx: T, max: CrispLevel): T {
+  return fx.crisp !== undefined && fx.crisp > max ? { ...fx, crisp: max } : fx;
+}
 
 let current: ArcadeFx = { ...DEFAULT_ARCADE_FX };
 
@@ -66,8 +140,8 @@ export function setArcadeFx(fx: Partial<ArcadeFx>): ArcadeFx {
   return current;
 }
 
-/** Parse a saved value (JSON from either host), falling back field by field to the defaults. */
-export function parseArcadeFx(raw: unknown): ArcadeFx {
+/** Parse a saved value (JSON from either host), falling back field by field to the host's defaults. */
+export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_FX): ArcadeFx {
   let v: unknown = raw;
   if (typeof raw === "string") {
     try {
@@ -79,19 +153,24 @@ export function parseArcadeFx(raw: unknown): ArcadeFx {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const vig = o.vignette;
   return {
-    vignette: vig === "off" || vig === "soft" || vig === "strong" ? vig : DEFAULT_ARCADE_FX.vignette,
-    bloom: typeof o.bloom === "boolean" ? o.bloom : DEFAULT_ARCADE_FX.bloom,
-    grain: typeof o.grain === "boolean" ? o.grain : DEFAULT_ARCADE_FX.grain,
-    weather: typeof o.weather === "boolean" ? o.weather : DEFAULT_ARCADE_FX.weather,
-    crisp: o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : DEFAULT_ARCADE_FX.crisp,
-    quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : DEFAULT_ARCADE_FX.quality,
+    vignette: vig === "off" || vig === "soft" || vig === "strong" ? vig : defaults.vignette,
+    bloom: typeof o.bloom === "boolean" ? o.bloom : defaults.bloom,
+    grain: typeof o.grain === "boolean" ? o.grain : defaults.grain,
+    weather: typeof o.weather === "boolean" ? o.weather : defaults.weather,
+    // A saved Off (0, or the old `false`) stays off even where the default is on.
+    crisp: o.crisp === 0 || o.crisp === 2 || o.crisp === 4 ? o.crisp : o.crisp === true ? 2 : o.crisp === false ? 0 : defaults.crisp,
+    // `fullRes` was the on/off switch this replaced.
+    res3d: o.res3d === "game" || o.res3d === "double" || o.res3d === "full" ? o.res3d : o.fullRes === true ? "full" : defaults.res3d,
+    upscale: o.upscale === true,
+    quality: o.quality === "low" || o.quality === "balanced" || o.quality === "high" ? o.quality : defaults.quality,
     // `showFps` and `profHud` were the two switches this replaced.
     perfOverlay: typeof o.perfOverlay === "boolean" ? o.perfOverlay : o.showFps === true || o.profHud === true,
     perfOpen: typeof o.perfOpen === "boolean" ? o.perfOpen : o.profHud === true,
     acoustics: o.acoustics === true,
-    sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : DEFAULT_ARCADE_FX.sfxVolume,
-    ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : DEFAULT_ARCADE_FX.ambienceVolume,
-    debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : DEFAULT_ARCADE_FX.debug3d,
+    taa: typeof o.taa === "boolean" ? o.taa : defaults.taa,
+    sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : defaults.sfxVolume,
+    ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : defaults.ambienceVolume,
+    debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : defaults.debug3d,
   };
 }
 

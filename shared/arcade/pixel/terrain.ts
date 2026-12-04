@@ -79,6 +79,24 @@ export function mulberry32(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+/** `mulberry32` whose whole state can be read and set, so a saved game can pick up its rolls where they stopped. */
+export interface SeededRandom {
+  (): number;
+  state: number;
+}
+
+/** The same sequence as `mulberry32(seed)`, with its state exposed as `state`. */
+export function seededRandom(seed: number): SeededRandom {
+  const next = (() => {
+    next.state = (next.state + 0x6d2b79f5) >>> 0;
+    let t = next.state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }) as SeededRandom;
+  next.state = seed >>> 0;
+  return next;
+}
 export function vnoise(x: number, y: number, s: number): number {
   const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
   const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);

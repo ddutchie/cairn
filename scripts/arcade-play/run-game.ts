@@ -3,16 +3,19 @@
  * browser canvas, with no Electron or Expo around it. See docs/arcade-play.md.
  *
  * URL: ?g=<game>&w=<width>&h=<height>&k=<zoom>[&duo=1][&touch=1][&prof=1] (no `g`: the live ArcadeMenu)
- * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder)
+ * Console: window.sim, window.ren, window.paused, window.measure(n), window.calls(), window.landAt(i) (Wayfinder),
+ * window.clearSave() (forget a saved Little Fire run), window.passAudit() (GPU pass cost and contribution)
  */
 import { createCanvasBackend, gpuNote, gpuPath, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { runGpuBench } from "@app/components/arcade/gpu-bench";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
 import { playEvents } from "@app/components/arcade/sound";
-import { DEBUG3D_VIEWS, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
+import { DEBUG3D_VIEWS, DESKTOP_ARCADE_FX, arcadeFx, setArcadeFx, type Debug3dView } from "@cairn/shared/arcade/pixel/fx-settings";
 import { Profiler } from "@cairn/shared/arcade/pixel/prof";
 import { findGame } from "./games";
+import { mountPassAudit } from "./pass-audit";
 import { attachWindowTools, bindCanvasInput, hudFor, mountToolbar } from "./harness";
 
 const q = new URLSearchParams(location.search);
@@ -30,6 +33,8 @@ const params = (): URLSearchParams => {
   if (opts.touch) p.set("touch", "1");
   if (opts.duo) p.set("duo", "1");
   if (opts.prof) p.set("prof", "1");
+  // Keep a ?crisp= override across the reloads these URLs cause.
+  if (q.has("crisp")) p.set("crisp", String(arcadeFx().crisp));
   return p;
 };
 let W = +opts.w, H = +opts.h, K = +opts.k;
@@ -42,11 +47,32 @@ canvas.style.height = H * K + "px";
 const game = findGame(name);
 // Permanent URL hook for the GPU pass-isolation debug views (see
 // ArcadeFxPopover "3D debug pass"): ?g=little-fire&debug3d=depth
+// Desktop defaults (crisp 4×) for clean captures; ?crisp=0|2|4 overrides.
+const crispQ = q.has("crisp") ? Number(q.get("crisp")) : DESKTOP_ARCADE_FX.crisp;
+setArcadeFx({ crisp: crispQ === 0 || crispQ === 2 || crispQ === 4 ? crispQ : DESKTOP_ARCADE_FX.crisp, taa: q.has("taa") ? q.get("taa") === "1" : DESKTOP_ARCADE_FX.taa });
 const dbg = q.get("debug3d");
 if (dbg && (DEBUG3D_VIEWS as readonly string[]).includes(dbg)) setArcadeFx({ debug3d: dbg as Debug3dView });
 if (q.get("hud") === "1") setArcadeFx({ perfOverlay: true, perfOpen: true });
 const touch = opts.touch;
-const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data() });
+// Games that keep something between visits (a Little Fire run) keep it in this browser.
+const saveKey = `arcadePlay:save:${game.id}`;
+const readSave = (): unknown => {
+  try {
+    return JSON.parse(localStorage.getItem(saveKey) ?? "null");
+  } catch {
+    return null;
+  }
+};
+const writeSave = (save: unknown): boolean => {
+  try {
+    if (save === null) localStorage.removeItem(saveKey);
+    else localStorage.setItem(saveKey, JSON.stringify(save));
+    return true;
+  } catch {
+    return false;
+  }
+};
+const sim = new game.Sim({ width: W, height: H, hud, inputMode: touch ? "touch" : "pointer", ...game.data(), save: readSave() });
 const ren = new game.Ren(createCanvasBackend(canvas, { gpu3D: q.get("cpu") !== "1" }), sim);
 // Engine profiler (toolbar toggle, persists `prof=1` in the URL): per-frame
 // tri/light census + span table in the status line. Renderers read `fb.prof`,
@@ -101,8 +127,21 @@ setProf(opts.prof);
 
 attachWindowTools(() => sim, () => ren);
 const win = window as any;
+/** Forget this game's saved run (reload to see the title without CONTINUE). */
+/** Set by clearSave(), so the reload that follows doesn't write the run back. */
+let saveCleared = false;
+win.clearSave = (): void => {
+  saveCleared = true;
+  localStorage.removeItem(saveKey);
+};
+addEventListener("pagehide", () => {
+  if (saveCleared) return;
+  sim.suspend?.();
+  sim.persist?.(writeSave);
+});
 win.fx = () => ({ ...arcadeFx() });
 win.prof = () => prof.sample();
+win.gpuStats = gpuRenderStats;
 
 /** Wayfinder: sail alongside island `i` (default: the first unexplored), settle the camera, and land. */
 win.landAt = (i?: number): void => {
@@ -134,12 +173,29 @@ const gameView = document.createElement("div");
 gameView.style.cssText = "position:relative;display:inline-block;vertical-align:top;";
 canvas.before(gameView);
 gameView.appendChild(canvas);
-const perf = mountPerfOverlay(gameView, (patch) => setArcadeFx(patch), { title: () => `${name} ${W}x${H} (harness)` });
+/** True while the benchmark draws: the loop neither steps nor draws. */
+let benching = false;
+const perf = mountPerfOverlay(gameView, (patch) => setArcadeFx(patch), {
+  title: () => `${name} ${W}x${H} (harness)`,
+  bench: (progress) => {
+    benching = true;
+    return runGpuBench({ draw: () => ren.draw(0), progress }).finally(() => {
+      benching = false;
+      clock.reset();
+    });
+  },
+});
 const probe = createFrameProbe(sim, ren);
+const audit = mountPassAudit(optsEl, canvas);
 const tick = (now: number) => {
   const tickStart = performance.now();
   const gap = Math.min(100, now - last);
   last = now;
+  if (benching) {
+    perf.idle();
+    requestAnimationFrame(tick);
+    return;
+  }
   let steps = 0;
   if (win.paused) clock.reset();
   else steps = clock.advance(gap, Infinity);
@@ -148,6 +204,7 @@ const tick = (now: number) => {
     probe.stepped();
     playEvents(sim.events);
   }
+  sim.persist?.(writeSave);
   const t = performance.now();
   const stepMs = t - tickStart;
   ren.draw(win.paused ? 0 : clock.alpha);
@@ -155,6 +212,7 @@ const tick = (now: number) => {
   drawn++;
   drawT += dt;
   if (opts.prof) prof.frame();
+  audit.frame();
   const stats = gpuRenderStats();
   perf.frame(now, dt, stats, canvas.getBoundingClientRect().width, { step: stepMs, steps, draw: dt, tick: performance.now() - tickStart, late: Math.max(0, tickStart - now), kb: stats.uploadKb, ...probe.read(stats.tris) });
   if (++frames % 30 === 0) {

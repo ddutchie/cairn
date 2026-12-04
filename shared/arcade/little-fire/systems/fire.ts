@@ -7,10 +7,13 @@ import { clamp } from "../../pixel/kinds";
 import { ARMOR } from "../equipment";
 import { SURVIVE_NIGHTS } from "../night-waves";
 import { FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, MAX_TORCHES, TORCH_COST, WOOD_FUEL, WORLD_R } from "../tuning";
+import { HEARTH_IRON_BLOCK, HEARTH_IRON_REACH } from "../relics";
+import { HEARTH_SHIELD_BLOCK, HEARTH_SHIELD_R } from "../skills";
 import type { SimCtx } from "./ctx";
 
 export type FireCtx = Pick<SimCtx,
-  | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "caveReward" | "endRun" | "events" | "fire" | "hero"
+  | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "cave" | "relicLevel" | "relicStats" | "endRun" | "events" | "fire"
+  | "hasOath" | "hasSkill" | "hero" | "heroClass"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
 
@@ -21,12 +24,19 @@ export class FireSystem {
     return this.ctx.nightsSurvived >= SURVIVE_NIGHTS ? 0.20 : 0;
   }
 
+  /** The Warden's hearth shield: up while they stand by the fire. */
+  get hearthShieldUp(): boolean {
+    return this.ctx.heroClass === "melee" && !this.ctx.cave && this.heroFireDist <= HEARTH_SHIELD_R * HEARTH_IRON_REACH[this.ctx.relicLevel("hearth-iron")] &&
+      this.ctx.hasSkill("hearth-shield");
+  }
+
   damageToFire(damage: number): number {
-    return Math.max(1, Math.round(damage * (1 - this.hearthWard)));
+    const shield = this.hearthShieldUp ? Math.max(HEARTH_SHIELD_BLOCK, HEARTH_IRON_BLOCK[this.ctx.relicLevel("hearth-iron")]) : 0;
+    return Math.max(1, Math.round(damage * (1 - this.hearthWard) * (1 - shield)));
   }
 
   damageToHero(damage: number, classMultiplier: number): number {
-    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.ctx.armor].guard) * (this.ctx.caveReward?.guard ?? 1)));
+    return Math.max(1, Math.round(damage * classMultiplier * (1 - ARMOR[this.ctx.armor].guard) * this.ctx.relicStats.guard));
   }
 
   /** Distance from hero to the main campfire. */
@@ -42,6 +52,7 @@ export class FireSystem {
   get canPlaceTorch(): boolean {
     return (
       this.ctx.state === "play" &&
+      !this.ctx.hasOath("no-torches") &&
       this.ctx.hero.wood >= TORCH_COST &&
       this.ctx.torches.length < MAX_TORCHES &&
       !this.ctx.nearbyNpc &&
@@ -67,7 +78,7 @@ export class FireSystem {
       x: tx,
       y: ty,
       z: tz,
-      nightsLeft: 2,
+      nightsLeft: 2 + this.ctx.relicLevel("tallow"),
       cd: 0,
     });
     this.ctx.addScore(45);
@@ -135,6 +146,10 @@ export class FireSystem {
   /** A blow on the fire eats its fuel. True when it puts the fire out. */
   strikeFire(damage: number, shake = 0): boolean {
     const fireDamage = this.damageToFire(damage);
+    if (this.hearthShieldUp) {
+      const { hero } = this.ctx;
+      this.ctx.burst((hero.x + this.ctx.fire.x) / 2, (hero.y + this.ctx.fire.y) / 2, hero.z + 12, "#ffd58c", 8);
+    }
     this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - fireDamage);
     this.ctx.events.push("hero-hurt");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, shake);

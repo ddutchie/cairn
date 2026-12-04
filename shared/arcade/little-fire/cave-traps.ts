@@ -179,10 +179,9 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
     if (boulderStair >= 0) break;
   }
   // A dart wall on every other crypt stair: the plate, then the lane two rows on.
-  for (const [index, rows] of stairs) {
-    if (index === boulderStair) continue;
+  const placeDarts = (index: number, rows: Row[], fromRow: number): boolean => {
     const candidates: number[] = [];
-    for (let k = MOUTH_ROWS + 1; k + 2 < rows.length - MOUTH_ROWS; k++) {
+    for (let k = Math.max(MOUTH_ROWS + 1, fromRow); k + 2 < rows.length - MOUTH_ROWS; k++) {
       if (dressed(rows[k]) && dressed(rows[k + 2]) && dressed(rows[k + 1])) candidates.push(k);
     }
     // Try them in a seeded order until one has a safe flag that joins the rows either side.
@@ -201,8 +200,20 @@ export function placeCaveTraps(input: TrapPlacement): CaveTrap[] {
       // From the wall the stair hugs least, so the darts cross its whole width.
       const side: -1 | 1 = row.walk - row.xs[0] > row.xs[row.xs.length - 1] + TILE - row.walk ? -1 : 1;
       traps.push(trap("darts", index, { plate: plates[0], plates, lane: lane(row), side }));
-      break;
+      return true;
     }
+    return false;
+  };
+  let darts = 0;
+  for (const [index, rows] of stairs) {
+    if (index !== boulderStair && placeDarts(index, rows, 0)) darts++;
+  }
+  // A short crypt may have no other stair with room: then the darts share the
+  // boulder's, well below its plate.
+  if (!darts && boulderStair >= 0) {
+    const boulder = traps.find(t => t.kind === "boulder")!;
+    const rows = stairs.get(boulderStair)!;
+    placeDarts(boulderStair, rows, rows.findIndex(row => row.y === boulder.plate!.y) + 3);
   }
   // Spikes in every vault doorway.
   for (const cell of input.doors) {

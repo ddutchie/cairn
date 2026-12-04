@@ -29,6 +29,8 @@ export interface FrameCtx {
   /** Height of the detail centre. */
   cz: number;
   propR2: number;
+  /** How far Valhalla's afterlife look has come in (0 to 1, eased). */
+  readonly afterlife: number;
   /** The hero's biome and the eased horizon colour, for fog and weather. */
   zone: TerrainZone;
   horizon: [number, number, number];
@@ -83,6 +85,7 @@ export interface FrameCtx {
   readonly wxLights: Renderer["wxLights"];
   readonly weather: Renderer["weather"];
   readonly fireflies: Renderer["fireflies"];
+  readonly wildlife: Renderer["wildlife"];
   readonly line: Painter["line"];
   readonly circle: Painter["circle"];
   readonly rect: Painter["rect"];

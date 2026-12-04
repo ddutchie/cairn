@@ -3,21 +3,32 @@
  * come with them, and each night's waves and boss. The clock's state stays on
  * the sim, which the renderer, saves and a cave expedition all read.
  */
-import { CINDER_TRIAL_NIGHT, hasTitan, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
-import type { DayPhase, WeatherKind } from "../sim";
+import { CINDER_TRIAL_NIGHT, raidersForNight, SURVIVE_NIGHTS } from "../night-waves";
+import type { DayPhase } from "../sim";
+import { isGusty, isRainy, isSnowy, weatherBurn, weatherForDay } from "../weather";
+import { dawnLine, GUARDIAN_NIGHT, hasBossTonight, nightBanner } from "../acts";
+import { caveBossFor } from "../cave-boss";
 import { BURN_DAY, BURN_NIGHT, CYCLE_FRAMES, DUSK_FRAC, NIGHT_FRAC } from "../tuning";
+import { DARK_NIGHTS_RAIDERS, HUNGRY_FIRE_BURN } from "../oaths";
+import { SLOW_COAL } from "../relics";
 import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "caveReward"
-  | "cycleTick" | "day" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
+  | "addScore" | "banner" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
+  | "cycleTick" | "day" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
-  | "waveClearedTonight" | "weather">;
+  | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing">;
 
 export class ClockSystem {
   constructor(private readonly ctx: ClockCtx) {}
+
+  /** Tonight's raiders, a third more under the Dark Nights oath. */
+  private raiders(): number {
+    const n = raidersForNight(this.ctx.day);
+    return this.ctx.hasOath("dark-nights") ? Math.round(n * DARK_NIGHTS_RAIDERS) : n;
+  }
 
   /** Jump the clock to a phase (debug inspection). */
   setPhase(p: DayPhase): void {
@@ -29,6 +40,16 @@ export class ClockSystem {
   /** Cycle day -> dusk -> night for inspection. */
   cyclePhase(): void {
     this.setPhase(this.ctx.phase === "day" ? "dusk" : this.ctx.phase === "dusk" ? "night" : "day");
+  }
+
+  /** Night 9 with the guardian alive: it is coming up out of the cavern. */
+  private get guardianRising(): boolean {
+    return this.ctx.day === GUARDIAN_NIGHT && !this.ctx.guardian?.defeated;
+  }
+
+  private get guardianName(): string {
+    const g = this.ctx.guardian;
+    return g ? caveBossFor(g.seed).name.toUpperCase() : "CAVERN GUARDIAN";
   }
 
   stepClock(): void {
@@ -48,7 +69,9 @@ export class ClockSystem {
       this.ctx.phase = nextPhase;
       this.ctx.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
       if (nextPhase === "dusk") {
-        this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
+        if (this.guardianRising) this.ctx.banner(`DUSK · THE ${this.guardianName} IS CLIMBING OUT`, "#ff6b4a");
+        else if (isGusty(this.ctx.weather)) this.ctx.banner(`DUSK · A ${this.ctx.weather === "blizzard" ? "BLIZZARD" : "STORM"} IS COMING · BUILD A WINDBREAK`, "#8fb8ff");
+        else this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
         this.ctx.edgeEvent = null;
         this.ctx.bossSpawnedTonight = false;
@@ -56,17 +79,17 @@ export class ClockSystem {
           this.ctx.fire.lit = true;
           this.ctx.fire.fuel = 28;
         }
-        this.ctx.waveBudget = raidersForNight(this.ctx.day);
+        this.ctx.waveBudget = this.raiders();
         this.ctx.spawnTimer = 25;
         this.ctx.waveClearedTonight = false;
-        this.ctx.banner(this.ctx.day === CINDER_TRIAL_NIGHT ? "NIGHT 10 · THE CINDER TRIAL" : `NIGHT ${this.ctx.day} · PROTECT THE LITTLE FIRE`, "#ff4d6d");
+        this.ctx.banner(this.guardianRising ? `NIGHT ${this.ctx.day} · THE ${this.guardianName} COMES FOR THE FIRE` : nightBanner(this.ctx.day, !!this.ctx.guardian?.defeated), "#ff4d6d");
       }
     }
 
     // Accumulate snow during snowfall; rain washes it away quickly, sun melts it slowly
-    if (this.ctx.weather === "snow") {
+    if (isSnowy(this.ctx.weather)) {
       this.ctx.snowCover = Math.min(1, this.ctx.snowCover + 1 / 900);
-    } else if (this.ctx.weather === "squall") {
+    } else if (isRainy(this.ctx.weather)) {
       this.ctx.snowCover = Math.max(0, this.ctx.snowCover - 1 / 420);
     } else if (this.ctx.snowCover > 0) {
       this.ctx.snowCover = Math.max(0, this.ctx.snowCover - (this.ctx.phase === "day" ? 1 / 1800 : 1 / 3600));
@@ -76,8 +99,10 @@ export class ClockSystem {
     if (this.ctx.fire.lit) {
       const burnMult = Math.max(0.45, 1 - this.ctx.upgrades.hearth * 0.16);
       const dayChill = Math.min(2.15, 1 + (this.ctx.day - 1) * 0.10);
-      const weatherMult = this.ctx.weather === "squall" ? 1.32 : this.ctx.weather === "snow" ? 1.22 : this.ctx.weather === "breeze" ? 1.12 : 1;
-      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult;
+      const weatherMult = weatherBurn(this.ctx.weather, !!this.ctx.windbreak);
+      const oath = this.ctx.hasOath("hungry-fire") ? HUNGRY_FIRE_BURN : 1;
+      const coal = SLOW_COAL[this.ctx.relicLevel("slow-coal")];
+      const rate = (this.ctx.phase === "night" ? BURN_NIGHT : BURN_DAY) * dayChill * weatherMult * burnMult * oath * coal;
       this.ctx.fire.fuel = Math.max(0, this.ctx.fire.fuel - rate);
       this.ctx.fire.level = this.ctx.fire.fuel >= 85 ? 3 : this.ctx.fire.fuel >= 45 ? 2 : 1;
       if (this.ctx.fire.stoked > 0) this.ctx.fire.stoked--;
@@ -100,7 +125,7 @@ export class ClockSystem {
       }
 
       // Steam when rain or snow hits the fire, smoke when it burns low
-      const steamy = this.ctx.weather === "squall" || (this.ctx.weather === "snow" && (this.ctx.t & 15) === 0);
+      const steamy = isRainy(this.ctx.weather) || (isSnowy(this.ctx.weather) && (this.ctx.t & 15) === 0);
       if ((steamy || this.ctx.fire.fuel < 20) && (this.ctx.t & 7) === 0) {
         this.ctx.particles.push({
           x: this.ctx.fire.x + (this.ctx.rand() - 0.5) * 10,
@@ -132,12 +157,12 @@ export class ClockSystem {
         } else {
           const rolled = this.ctx.day <= 2 ? 1 + Number(this.ctx.rand() < 0.45) : 2 + Number(this.ctx.day >= 6 && this.ctx.rand() < 0.42);
           const pack = Math.min(this.ctx.waveBudget, rolled, capacity);
-          const bearing = this.ctx.rand() * Math.PI * 2;
-          if (this.ctx.waveBudget === raidersForNight(this.ctx.day)) this.ctx.events.push("sting-wave");
+          const bearing = this.ctx.villageRaidBearing() ?? this.ctx.rand() * Math.PI * 2;
+          if (this.ctx.waveBudget === this.raiders()) this.ctx.events.push("sting-wave");
           for (let k = 0; k < pack; k++) this.ctx.spawnWaveEnemy(undefined, bearing);
           this.ctx.waveBudget -= pack;
           this.ctx.spawnTimer = Math.max(111, 168 - this.ctx.day * 5);
-          if (!this.ctx.bossSpawnedTonight && hasTitan(this.ctx.day) && this.ctx.waveBudget <= Math.floor(raidersForNight(this.ctx.day) * 0.79)) {
+          if (!this.ctx.bossSpawnedTonight && hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(this.raiders() * 0.79)) {
             this.ctx.bossSpawnedTonight = true;
             const boss = this.ctx.spawnBoss();
             this.ctx.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);
@@ -164,7 +189,7 @@ export class ClockSystem {
       if (this.ctx.heroLevel !== oldLevel) this.ctx.syncUpgradeStats();
       if (this.ctx.nightsSurvived === 1 && this.ctx.selectedItem === "standard") this.ctx.selectedItem = "trailcoat";
       this.ctx.addScore(150 * this.ctx.nightsSurvived + Math.round(this.ctx.fire.fuel));
-      this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 35 + (this.ctx.caveReward?.heal ?? 0));
+      this.ctx.hero.hp = Math.min(this.ctx.hero.maxHp, this.ctx.hero.hp + 35 + this.ctx.relicStats.heal);
 
       for (const e of this.ctx.enemies) {
         this.ctx.burst(e.x, e.y, e.z + 8, "#fff2a0", 6);
@@ -177,38 +202,46 @@ export class ClockSystem {
         if (--this.ctx.torches[i].nightsLeft <= 0) this.ctx.torches.splice(i, 1);
       }
 
-      // Roll daily weather (4-day cycle: clear -> breeze -> snow -> squall) & move Bram to a fresh outer quadrant
-      const cycle: readonly WeatherKind[] = ["clear", "breeze", "snow", "squall"];
-      this.ctx.weather = cycle[(this.ctx.day - 1) % cycle.length];
+      // Roll daily weather (4-day cycle: clear -> breeze -> snow -> squall, storms later) & move Bram to a fresh outer quadrant
+      this.ctx.weather = weatherForDay(this.ctx.day);
       this.ctx.relocateRimNomad();
 
+      // The day's line of the run's story follows the dawn news.
+      const story = dawnLine(this.ctx.day, !!this.ctx.guardian?.defeated);
+      const withStory = (text: string) => (story ? `${text} · ${story}` : text);
       if (this.ctx.nightsSurvived === SURVIVE_NIGHTS) {
-        this.ctx.masteredClasses.add(this.ctx.heroClass);
         this.ctx.events.push("win");
-        this.ctx.banner("FIVE NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
+        this.ctx.banner(withStory("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)"), "#8dff9a");
         this.ctx.addScore(500);
       } else if (this.ctx.nightsSurvived === CINDER_TRIAL_NIGHT) {
+        this.ctx.masteredClasses.add(this.ctx.heroClass);
         this.ctx.events.push("win");
-        this.ctx.banner("TEN NIGHTS · THE CINDER TRIAL IS OVER! (+1000)", "#ffe49e");
+        this.ctx.banner("TWELVE NIGHTS · THE CINDER TRIAL IS OVER! (+1000)", "#ffe49e");
         this.ctx.addScore(1000);
       } else if (this.ctx.nightsSurvived === 1) {
         this.ctx.events.push("sting-dawn");
-        this.ctx.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
+        this.ctx.banner(withStory("LEVEL 2 · ARMOR UNLOCKED IN HERO"), "#ffe49e");
       } else if (this.ctx.heroLevel !== oldLevel) {
         this.ctx.events.push("sting-dawn");
-        this.ctx.banner(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`, "#ffe49e");
+        this.ctx.banner(withStory(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`), "#ffe49e");
       } else {
         this.ctx.events.push("sting-dawn");
         const wNote =
-          this.ctx.weather === "squall"
+          this.ctx.weather === "blizzard"
+            ? " · BLIZZARD (BUILD A WINDBREAK)"
+            : this.ctx.weather === "mist"
+            ? " · MIST (FOES COME CLOSE)"
+            : this.ctx.weather === "storm"
+            ? " · STORM (BUILD A WINDBREAK)"
+            : this.ctx.weather === "squall"
             ? " · RAIN SQUALL (+BURN)"
             : this.ctx.weather === "snow"
               ? " · SNOWFALL (+CHILL)"
               : this.ctx.weather === "breeze"
                 ? " · AUTUMN WIND"
                 : "";
-        const wCol = this.ctx.weather === "snow" ? "#d6ecff" : this.ctx.weather === "squall" ? "#8fb8ff" : "#a8f4e8";
-        this.ctx.banner(`DAWN · DAY ${this.ctx.day}${wNote}`, wCol);
+        const wCol = isSnowy(this.ctx.weather) ? "#d6ecff" : isRainy(this.ctx.weather) ? "#8fb8ff" : "#a8f4e8";
+        this.ctx.banner(withStory(`DAWN · DAY ${this.ctx.day}${wNote}`), wCol);
       }
     }
   }

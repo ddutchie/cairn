@@ -3,7 +3,7 @@
  * draw, and the shatter for those that vanished since the last frame. The cave
  * pass shares `foePose` and `foeSquash`.
  */
-import { drawRig, humanoidPose, posePart, QUAD_SLOTS, quadrupedPose, type RigPose } from "../../pixel/rig";
+import { drawMovingRig, humanoidPose, posePart, QUAD_SLOTS, quadrupedPose, type RigPose } from "../../pixel/rig";
 import { lookOf } from "../biomes";
 import { CharacterRigs } from "../character-rigs";
 import { type FoeLook, FOES, foeTable } from "../foes";
@@ -37,7 +37,7 @@ export function drawFoes(f: FoesFrame): void {
     const boost = def.glow?.(e, brain) ?? 1;
     const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * f.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
     // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
-    const fr = f.rigs.foeRig(e.kind);
+    const fr = f.rigs.foeRig(e.kind, false, e.giant);
     const strideRate = def.strideRate?.(brain) ?? 0.2;
     const ph = s.calm ? 0 : s.animT * strideRate + e.id;
     const mv = s.calm || def.planted?.(brain) ? 0 : 1;
@@ -46,15 +46,15 @@ export function drawFoes(f: FoesFrame): void {
     const { pose, pitch: worldPitch } = foePose(f, e, fr, ph, mv, flinch);
     def.lastPose?.(e, brain, pose, fr.kit);
     const fyaw = -e.yaw + Math.PI;
-    const xf = drawRig(fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, foeSquash(f, e));
-    seen.set(e.id, { kind: e.kind, cave: false, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
+    const xf = drawMovingRig(e, fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, foeSquash(f, e));
+    seen.set(e.id, { kind: e.kind, cave: false, giant: e.giant, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
   }
   // Foes killed this tick break into their parts, each kind in its own way.
   for (const d of s.deaths) {
     const was = f.liveFoes.get(d.id) ?? seen.get(d.id);
     if (!was?.xf) continue;
     const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
+    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave, was.giant).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
     const { deathFlash: flash = DEFAULT_DEATH_FLASH, decal } = FOES[d.kind].look;
     if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
     if (decal) f.decals.add(was.x, was.y, decal.r, 420, decal.color);

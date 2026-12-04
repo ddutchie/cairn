@@ -177,6 +177,21 @@ export function partTransforms(kit: RigKit, pose: RigPose): Xf[] {
 const ZERO: PartPose = { pitch: 0, roll: 0, yaw: 0 };
 
 /**
+ * \`drawRig\` for something that moves (the hero, a foe): its tris carry how far
+ * it moved since last frame, for the GPU's per-object motion vectors. \`key\`
+ * must be the same object every frame, such as the entity being drawn.
+ */
+export function drawMovingRig(key: object, ...args: Parameters<typeof drawRig>): Xf[] | null {
+  const [fb, , , , x, y, z] = args;
+  fb.beginMotion(key, x, y, z);
+  try {
+    return drawRig(...args);
+  } finally {
+    fb.endMotion();
+  }
+}
+
+/**
  * Draw a posed rig at world (x, y, z) turned by `yaw` (and optional world
  * `pitch`, `roll` around `kit.cz`, matching `drawMeshPose`). Same lighting
  * inputs as `drawMesh` (tint, sunMul). `squash` < 1 flattens the rig onto its

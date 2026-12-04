@@ -19,6 +19,17 @@ export function drawProjectiles(f: ProjectilesFrame): void {
     const rig = fb.lights;
     fb.setLights(null);
     for (const p of s.projectiles) {
+      if (p.axe) {
+        // The Warden's axe, end over end: a haft and a head turning about its middle.
+        const a = s.animT * 0.55 + p.id;
+        const sp = Math.hypot(p.vx, p.vy) || 1;
+        const fx = p.vx / sp, fy = p.vy / sp;
+        const c = Math.cos(a), sn = Math.sin(a);
+        const hx = fx * c * 5, hy = fy * c * 5, hz = sn * 5;
+        fb.drawRibbon(cam, p.x - hx, p.y - hy, p.z - hz, p.x + hx, p.y + hy, p.z + hz, 1.3, 150, 104, 62, 90);
+        fb.drawBox(cam, p.x + hx - 2.4, p.y + hy - 2.4, p.z + hz - 2.4, p.x + hx + 2.4, p.y + hy + 2.4, p.z + hz + 2.4, 226, 231, 240, false, 1);
+        continue;
+      }
       const cinderBolt = p.forged && p.cls === "magic";
       const [pr, pg, pb] = rgb(cinderBolt ? "#ffad58" : p.color);
       const sz = p.cls === "magic" ? 2.4 : 1.5;
@@ -122,10 +133,8 @@ export function drawParticles(f: ProjectilesFrame): void {
         const rad = Math.max(1.3, p.size * 0.95 * tw);
         fb.gpuBillboards.push({ x: p.x, y: p.y, z: p.z, rx: rad, ry: rad, r: pr, g: pg, b: pb, a: 0.4 + 0.6 * tw, glow: 1.0 * tw });
       } else if (fb.gpuOnly && kind === "leaf") {
-        if (lightsOff) { fb.glowPaint = 0; fb.setLights(prevLights); lightsOff = false; }
-        const [pr, pg, pb] = rgb(p.color);
-        const sway = s.calm ? 0 : Math.sin(s.t * 0.3 + p.x * 0.1 + p.y * 0.13) * 1.5;
-        fb.drawBox(cam, p.x + sway - 0.85, p.y - 0.85, p.z - 0.3, p.x + sway + 0.85, p.y + 0.85, p.z + 0.3, pr, pg, pb, true);
+        // The wildlife's leaves fall from the trees on the GPU path (see `wildlife.ts`).
+        continue;
       }
     }
     if (lightsOff) {

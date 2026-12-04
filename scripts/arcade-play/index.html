@@ -2,15 +2,65 @@
 <meta charset="utf-8" />
 <title>Arcade play</title>
 <style>
-  body { margin: 0; background: #0b0d14; color: #c7d0e6; font: 12px ui-monospace, monospace; padding: 8px; }
-  canvas { image-rendering: pixelated; display: block; touch-action: none; margin-top: 6px; }
+  :root {
+    --bg: #0b0d14;
+    --card: #121624;
+    --line: #242c42;
+    --line-hi: #3a4566;
+    --text: #c7d0e6;
+    --dim: #7d88a6;
+    --on: #2b3550;
+    --accent: #ffb347;
+  }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
   a { color: inherit; }
   [hidden] { display: none !important; }
-  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-  .opts { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 6px; }
-  label { display: inline-flex; align-items: center; gap: 4px; }
+  canvas { image-rendering: pixelated; display: block; touch-action: none; }
+
+  /* Header: way back on the left, the live status line after it. */
+  .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .top a { color: var(--dim); text-decoration: none; }
+  .top a:hover { color: var(--text); }
+  #ms { color: var(--dim); }
+
+  /* The game on the left, one column of cards on the right (below it when narrow). */
+  .layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; padding: 12px; }
+  .panel { display: flex; flex-direction: column; gap: 8px; flex: 1 1 236px; min-width: 236px; max-width: 300px; }
+  .group { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+  .group > h2 { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; font-size: 11px; font-weight: 600; color: var(--dim); }
+  .group > h2 > span:first-child { flex: 1; }
+  .stack { display: flex; flex-direction: column; gap: 6px; }
+  .field { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 8px; }
+  .field > span { color: var(--dim); }
+  select, button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
+  select { width: 100%; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--line-hi); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .stepper { display: flex; gap: 3px; min-width: 0; }
+  .stepper select { flex: 1; min-width: 0; }
+  .step { padding: 0 6px; line-height: 1; color: var(--dim); }
+  .step:hover { color: var(--text); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { border-radius: 999px; padding: 1px 8px; color: var(--dim); }
+  .chip[aria-pressed="true"] { background: var(--on); border-color: var(--line-hi); color: var(--text); }
+  .links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .note { color: var(--dim); }
+
+  /* Pass audit tables. */
+  .audit { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .audit th { color: var(--dim); font-weight: 400; text-align: right; padding: 0 0 2px; }
+  .audit td { text-align: right; padding: 1px 0; }
+  .audit th:first-child, .audit td:first-child { text-align: left; }
+  .audit .muted td { color: var(--dim); }
+  .audit th, .audit td { white-space: nowrap; }
+  .audit th + th, .audit td + td { padding-left: 8px; }
+  .audit .meter { width: 40px; }
+  .audit .meter i { display: block; height: 5px; border-radius: 2px; background: var(--accent); opacity: 0.85; }
 </style>
-<div class="bar"><a id="home" href="./" hidden>← All games</a><span id="ms"></span></div>
-<div id="opts" class="opts" hidden></div>
-<canvas id="c"></canvas>
+<header class="top"><a id="home" href="./" hidden>← All games</a><span id="ms"></span></header>
+<main class="layout">
+  <canvas id="c"></canvas>
+  <aside id="opts" class="panel" hidden></aside>
+</main>
 <script src="play.js"></script>

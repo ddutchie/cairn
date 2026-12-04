@@ -1,6 +1,7 @@
 /**
  * 2D marks pinned to the world: health bars, names and dialogue, bridge labels,
- * the NPC trade and unlock cards, and the debug collision overlay.
+ * the NPC trade and unlock cards, the screen after a cavern, and the debug
+ * collision overlay.
  */
 import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
 import type { HudRow } from "../../../pixel/hud";
@@ -9,12 +10,13 @@ import { INK, PixelPainter } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { decorRadius } from "../../decor";
 import { FOES } from "../../foes";
-import { bridgeBounds, type NpcUnlock, type WandererCamp } from "../../sim";
+import { OATH_BY_ID, type OathId } from "../../oaths";
+import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawKnockdownStars } from "../hero";
 
 export type OverlaysFrame = Pick<FrameCtx,
-  | "W" | "aoAt" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "fb" | "heightAt" | "heroMove" | "lastWalk"
+  | "H" | "W" | "aoAt" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "fb" | "heightAt" | "heroMove" | "lastWalk"
   | "line" | "pill" | "px" | "rect" | "rigs" | "sim" | "speechBubble" | "sunExposure" | "text" | "textC"
   | "toScreen2D">;
 
@@ -29,7 +31,7 @@ export function drawEnemyHealthBars(f: OverlaysFrame, cam: Cam3D): void {
     f.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
     f.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
     if (e.isBoss) {
-      f.textC(e.caveBoss?.name.toUpperCase() ?? "CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
+      f.textC(e.caveBoss?.name.toUpperCase() ?? e.title ?? "CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
     } else if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
       f.textC(PixelPainter.clip(e.taskTitle, 14), sp.x, sp.y - 8, e.accent);
     }
@@ -61,6 +63,38 @@ export function drawNpcUnlock(f: OverlaysFrame, { npc, reward }: NpcUnlock, bott
   for (const line of hint) { f.textC(line, bottom.cx, ty, "#d5c1a4"); ty += lineH; }
 }
 
+/** The card after a cavern: waking by the fire after a fall, or climbing out by choice, and what it cost. */
+export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudRow, ready: boolean): void {
+  const w = Math.min(236, bottom.rx - bottom.lx);
+  const x = Math.round(bottom.cx - w / 2);
+  const chars = Math.max(1, Math.floor((w - 20) / ADVANCE));
+  const title = wrap(outcome.title, chars);
+  const lines = outcome.lines.flatMap(line => wrap(line, chars));
+  const costs = outcome.costs.flatMap(line => wrap(line, chars));
+  const skill = outcome.skill ? [...wrap(`NEW SKILL · ${outcome.skill.name}`, chars), ...wrap(outcome.skill.line, chars)] : [];
+  const hint = wrap(f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
+  const lineH = 9;
+  const h = 28 + (title.length + lines.length + costs.length + skill.length + hint.length) * lineH + (skill.length ? 6 : 0);
+  const y = bottom.y - h - 3;
+  // The world dims behind a fall; climbing out by choice keeps it bright.
+  if (outcome.kind === "fell") f.rect(0, 0, f.W, f.H, INK, 0.45);
+  f.bevelPanel({ x, y, w, h }, { bg: "#171614", border: "#9c7954", accentBar: outcome.accent, cut: 3 });
+  let ty = y + 9;
+  for (const line of title) { f.text(line, x + 10, ty, outcome.accent); ty += lineH; }
+  ty += 3;
+  for (const line of lines) { f.text(line, x + 10, ty, "#fff0d3"); ty += lineH; }
+  f.rect(x + 10, ty + 1, w - 20, 1, "#9c7954", 0.55);
+  ty += 6;
+  for (const line of costs) { f.text(line, x + 10, ty, "#ffd58c"); ty += lineH; }
+  if (skill.length) {
+    f.rect(x + 10, ty + 1, w - 20, 1, "#9c7954", 0.55);
+    ty += 6;
+    skill.forEach((line, i) => { f.text(line, x + 10, ty, i === 0 ? "#8ff0d8" : "#fff0d3"); ty += lineH; });
+  }
+  ty += 4;
+  if (ready) for (const line of hint) { f.textC(line, bottom.cx, ty, "#d5c1a4"); ty += lineH; }
+}
+
 export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
   const s = f.sim;
   const layout = s.npcTradeLayout();
@@ -90,10 +124,34 @@ export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
   f.pill(layout.close, keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
 }
 
+/** Bram's panel: his one bargain of the day. */
+export function drawNomadTrade(f: OverlaysFrame, nomad: RimNomad): void {
+  const s = f.sim;
+  const layout = s.nomadTradeLayout();
+  const { x, y, w } = layout.panel;
+  const keyHints = s.inputMode === "pointer";
+  const ready = s.nomadTradeReady(nomad);
+  f.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: nomad.accent, cut: 3 });
+  f.text(nomad.name, x + 9, y + 9, nomad.accent);
+  const wood = `PACK ${s.hero.wood}W`;
+  f.text(wood, x + w - 9 - textWidth(wood), y + 9, "#fff0d3");
+  f.text(PixelPainter.clip(nomad.offerLabel, Math.floor((w - 18) / ADVANCE)), x + 9, y + 21, "#fff0d3");
+  const news = s.nomadNews;
+  const note = news ?? (nomad.tradedToday ? "ONE BARGAIN A DAY · BACK AT DAWN" : "ONE CLEAN TRADE · NO UPKEEP");
+  f.text(PixelPainter.clip(note, Math.floor((w - 18) / ADVANCE)), x + 9, y + 33, news ? "#ffe8b0" : "#d5c1a4");
+  const label = nomad.tradedToday ? "TRADED TODAY" : `TRADE ${nomad.offerCost}W`;
+  // The same buttons as the camps' panels.
+  f.bevelButton(layout.trade, label, {
+    bg: "#4d3828", accent: "#efbd78", disabled: !ready, keyBadge: keyHints && ready ? "1" : null,
+  });
+  f.bevelButton(layout.news, "NEWS", { bg: "#334a38", accent: "#9ecc8a", keyBadge: keyHints ? "2" : null });
+  f.pill(layout.close, keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
+}
+
 export function drawWorldOverlays(f: OverlaysFrame): void {
   const { cam } = f;
   const s = f.sim;
-  if (s.npcUnlock || s.npcTrade) return;
+  if (s.npcUnlock || s.npcTrade || s.nomadTrade || s.storyCard) return;
   if (s.cozyMode) {
     for (const p of s.pops) {
       const sp = f.toScreen2D(cam, p.x, p.y, p.z);
@@ -123,6 +181,14 @@ export function drawWorldOverlays(f: OverlaysFrame): void {
     const w = 18;
     f.rect(sp.x - w / 2 - 1, sp.y - 1, w + 2, 4, INK, 0.85);
     f.rect(sp.x - w / 2, sp.y, Math.round((w * tr.hp) / tr.maxHp), 2, "#a8e05f");
+  }
+
+  // Cottage names (workspace note titles) over the village, standing or in ruins
+  for (const c of s.village?.cottages ?? []) {
+    const d = Math.hypot(c.x - s.hero.x, c.y - s.hero.y);
+    if (d > 90) continue;
+    const sp = f.toScreen2D(cam, c.x, c.y, c.z + (s.villageStage === "standing" ? 30 : 16));
+    if (sp) f.textC(c.name, sp.x, sp.y - 4, s.villageStage === "burning" ? "#ff9e44" : s.villageStage === "standing" ? "#ffe8b0" : "#9c8f80");
   }
 
   // Wanderer NPC name tags, upgrade tier/stack badges & dialogue speech bubbles
@@ -304,4 +370,25 @@ export function drawColliders(f: OverlaysFrame): void {
   // Hero marker.
   const hp = pt(s.hero.x, s.hero.y, s.hero.z + 6);
   if (hp) f.circle(hp.x, hp.y, 3, "#ffffff");
+}
+
+/** Valhalla's dawn: three oaths to swear for the rest of the run, or refuse them all. */
+export function drawOathPanel(f: OverlaysFrame, choices: readonly OathId[]): void {
+  const s = f.sim;
+  const layout = s.oathLayout();
+  const { x, y } = layout.panel;
+  const keys = s.inputMode === "pointer";
+  f.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: "#ff5e8a", cut: 3 });
+  f.text(`VALHALLA · DAWN ${s.day}`, x + 10, y + 9, "#ff7a95");
+  f.text(`SWEAR AN OATH · SCORE X${s.scoreMult.toFixed(2)} NOW`, x + 10, y + 19, "#d5c1a4");
+  layout.cards.forEach((rect, i) => {
+    const oath = OATH_BY_ID[choices[i]];
+    f.bevelPanel(rect, { bg: "#2a221b", border: "#7a5d3e", shadow: false });
+    const name = keys ? `${i + 1}  ${oath.name}` : oath.name;
+    f.text(name, rect.x + 5, rect.y + 4, "#ffeac3");
+    const bonus = `+${oath.bonus.toFixed(2)}X`;
+    f.text(bonus, rect.x + rect.w - 5 - textWidth(bonus), rect.y + 4, "#8dff9a");
+    f.text(oath.line, rect.x + 5, rect.y + 13, "#c7b49a");
+  });
+  f.pill(layout.refuse, keys ? "0  REFUSE THEM ALL" : "REFUSE THEM ALL", { border: "#657495" });
 }

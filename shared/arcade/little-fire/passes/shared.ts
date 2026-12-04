@@ -9,11 +9,11 @@ import type { WeatherKind } from "../sim";
 export const DEATH_STYLE: Record<FoeKind, ShatterStyle> = foeTable((_t, look) => look.deathStyle);
 
 /** Where each foe was last drawn, so a kill can shatter the posed rig. */
-export interface LiveFoe { kind: FoeKind; cave: boolean; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }
+export interface LiveFoe { kind: FoeKind; cave: boolean; giant?: boolean; x: number; y: number; z: number; yaw: number; xf: ReturnType<typeof drawRig> }
 
 /** Crown sway in world units at full gust for the day's weather (slice 16). Pure. */
 export function treeWind(weather: WeatherKind): number {
-  return weather === "squall" ? -3.2 : weather === "breeze" ? -2 : weather === "snow" ? -1.4 : -0.7;
+  return weather === "storm" || weather === "blizzard" ? -4.2 : weather === "squall" ? -3.2 : weather === "breeze" ? -2 : weather === "snow" ? -1.4 : -0.7;
 }
 
 /** Set dressing is small: drawn only nearer than the trees (square test). */

@@ -4,7 +4,7 @@
  */
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
-import { drawRig, HUMANOID_SLOTS, humanoidPose, type RigPose, type RigKit, posePart } from "../../pixel/rig";
+import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, posePart, type RigKit, type RigPose } from "../../pixel/rig";
 import type { FrameCtx } from "./frame";
 
 export type HeroFrame = Pick<FrameCtx,
@@ -57,7 +57,7 @@ export function drawHero(f: HeroFrame): void {
     const downK = knockdownPose(f, kit, pose);
     const heroPitch = -Math.PI * 0.48 * downK;
     const heroZOff = -6.5 * downK;
-    drawRig(fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, f.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
+    drawMovingRig(h, fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, f.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
   }
 }
 

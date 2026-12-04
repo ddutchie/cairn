@@ -27,6 +27,17 @@ const MIN_GAME_W = 160;
 const TARGET_GAME_H = 320;
 const MAX_BOTTOM_RESERVE = 12;
 
+/** A game's stored save, or null; an empty value is a cleared save. */
+function loadSave(key: string | null): unknown {
+  if (!key) return null;
+  try {
+    const raw = getMeta(key);
+    return raw ? (JSON.parse(raw) as unknown) : null;
+  } catch {
+    return null;
+  }
+}
+
 function loadBest(key: string): number {
   const n = parseInt(getMeta(key) ?? "", 10);
   return Number.isFinite(n) && n > 0 ? n : 0;
@@ -42,11 +53,14 @@ function loadBest(key: string): number {
 export function WebViewArcadeView({
   id,
   bestKey,
+  saveKey = null,
   data,
   onEvent,
 }: {
   id: Gpu3DGameId;
   bestKey: string;
+  /** Where the game's save is kept in meta (a Little Fire run), or null for games that keep nothing. */
+  saveKey?: string | null;
   data: ArcadeData;
   onEvent: (e: string) => void;
 }) {
@@ -61,7 +75,7 @@ export function WebViewArcadeView({
         setSize((prev) => (prev && prev.w === width && prev.h === height ? prev : { w: width, h: height }));
       }}
     >
-      {size ? <WebHost id={id} bestKey={bestKey} data={data} onEvent={onEvent} width={size.w} height={size.h} /> : null}
+      {size ? <WebHost id={id} bestKey={bestKey} saveKey={saveKey} data={data} onEvent={onEvent} width={size.w} height={size.h} /> : null}
     </View>
   );
 }
@@ -77,11 +91,13 @@ type WebToNativeMsg =
   | { type: "over"; over: boolean; cleared?: string[] }
   | { type: "ambience"; ambience?: AmbienceLevels }
   | { type: "fxPatch"; patch: Partial<ArcadeFx> }
-  | { type: "copy"; id: number; text: string };
+  | { type: "copy"; id: number; text: string }
+  | { type: "save"; save: unknown };
 
 function WebHost({
   id,
   bestKey,
+  saveKey,
   data,
   onEvent,
   width,
@@ -89,6 +105,7 @@ function WebHost({
 }: {
   id: Gpu3DGameId;
   bestKey: string;
+  saveKey: string | null;
   data: ArcadeData;
   onEvent: (e: string) => void;
   width: number;
@@ -140,9 +157,12 @@ function WebHost({
       paused: effectivePaused,
       fx: arcadeFx(),
       data,
+      // Read afresh on every boot (webKey), so a document reloaded after the app was away resumes the latest save.
+      save: loadSave(saveKey),
     };
     return `window.__arcadeBoot ??= ${JSON.stringify(payload)};true;`;
-  }, [id, gw, gh, width, height, k, hud, bestKey, motion.reduced, effectivePaused, data]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- webKey only forces the re-read above
+  }, [id, gw, gh, width, height, k, hud, bestKey, saveKey, motion.reduced, effectivePaused, data, webKey]);
 
   const sendCmd = useCallback((cmd: Record<string, unknown>) => {
     webRef.current?.injectJavaScript(`window.__arcadeCmd&&window.__arcadeCmd(${JSON.stringify(cmd)});true;`);
@@ -259,6 +279,8 @@ function WebHost({
     } else if (msg.type === "over") {
       const found = msg.over ? clearedTasks(msg.cleared ?? [], data) : [];
       setResults(found.length ? found : null);
+    } else if (msg.type === "save") {
+      if (saveKey) setMeta(saveKey, msg.save === null ? "" : JSON.stringify(msg.save));
     } else if (msg.type === "fxPatch") {
       saveArcadeFx(msg.patch);
     } else if (msg.type === "copy") {

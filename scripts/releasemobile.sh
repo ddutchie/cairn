@@ -66,7 +66,7 @@ fi
 # Pre-flight gate: type-check + lint from mobile/ (the mirror of desktop's
 # pre-release-check.sh). Cheap, and stops us from pushing a tag that would only
 # fail once EAS starts the cloud build. Ensures @cairn/shared is linked first.
-echo "▶ Pre-flight checks (mobile type-check + lint)…"
+echo "▶ Pre-flight checks (mobile type-check + lint + arcade bundle)…"
 (
     cd "$REPO_ROOT/mobile"
     node scripts/link-shared.js >/dev/null 2>&1 || true
@@ -74,6 +74,9 @@ echo "▶ Pre-flight checks (mobile type-check + lint)…"
     npx tsc --noEmit
     echo "  · lint"
     npm run lint
+    # EAS ships the checked-in arcade WebView bundle; make sure it matches shared/arcade.
+    echo "  · arcade bundle"
+    node scripts/gen-gpu-arcade.js --check
 ) || { echo "✗ Pre-flight checks failed — fix the above before releasing."; exit 1; }
 echo "✓ Pre-flight checks passed."
 
