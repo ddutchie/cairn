@@ -61,6 +61,13 @@ final class NativeGameView: PlatformView {
     #endif
     private let context: JSContext
     private let game: JSValue
+    /// After init, every call into the game script goes through here, off the main thread.
+    private let script: NativeGameScript
+    /// The script's last frame, copied out and waiting to be encoded.
+    private var readyFrame: FrameData?
+    private var scriptBusy = false
+    /// Live game views in this process: more than one means a closed game was never freed.
+    nonisolated(unsafe) static var live = 0
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let worldPipeline: MTLRenderPipelineState
@@ -336,7 +343,10 @@ final class NativeGameView: PlatformView {
         context.setObject(now, forKeyedSubscript: "nativeClockMS" as NSString)
         context.evaluateScript("globalThis.performance = { now: nativeClockMS }")
         if let post {
-            let send: @convention(block) (String) -> Void = { post($0) }
+            // The script runs on its own queue; messages go out on the main thread.
+            let send: @convention(block) (String) -> Void = { message in
+                DispatchQueue.main.async { post(message) }
+            }
             context.setObject(send, forKeyedSubscript: "nativeArcadePost" as NSString)
         }
         context.evaluateScript(try String(contentsOf: url, encoding: .utf8), withSourceURL: url)
@@ -345,6 +355,7 @@ final class NativeGameView: PlatformView {
             throw NativeGameError.unavailable
         }
         self.game = game
+        self.script = NativeGameScript(context: context, game: game)
         game.invokeMethod("boot", withArguments: [boot as Any? ?? NSNull()])
         if let exception = context.exception { throw NativeGameError.script(exception.toString()) }
         if ProcessInfo.processInfo.arguments.contains("--cave") || ProcessInfo.processInfo.arguments.contains("--cave-water") {
@@ -498,6 +509,7 @@ final class NativeGameView: PlatformView {
         }
         self.skyDepthState = skyDepthState
         super.init(frame: .zero)
+        Self.live += 1
         giTracePipeline = giTrace
         giFilterPipeline = giFilter
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
@@ -505,9 +517,7 @@ final class NativeGameView: PlatformView {
             let worker = NativeTerrainWorker(source: source)
             let request: @convention(block) (String) -> Void = { [weak self] payload in
                 worker.submit(payload) { [weak self] reply in
-                    Task { @MainActor in
-                        _ = self?.game.invokeMethod("terrainReady", withArguments: [reply ?? ""])
-                    }
+                    self?.script.call("terrainReady", [reply ?? ""])
                 }
             }
             context.setObject(request, forKeyedSubscript: "nativeTerrainRequest" as NSString)
@@ -545,6 +555,9 @@ final class NativeGameView: PlatformView {
 
     required init?(coder: NSCoder) { nil }
 
+    // `live` is only read for the perf report, so a racy decrement here is harmless.
+    deinit { Self.live -= 1 }
+
     private func applyDisplayRate() {
         let rate = maxRate
         drawLink?.preferredFrameRateRange = CAFrameRateRange(minimum: rate > 60 ? 80 : 30, maximum: rate, preferred: rate)
@@ -577,7 +590,7 @@ final class NativeGameView: PlatformView {
             drawLink?.invalidate()
             drawLink = nil
             activeTouches.removeAll()
-            game.invokeMethod("touch", withArguments: ["cancel", 0, 0, 0])
+            script.call("touch", ["cancel", 0, 0, 0])
         }
     }
 
@@ -608,7 +621,7 @@ final class NativeGameView: PlatformView {
                       Int(ceil(hudInsets.left / scale)), Int(ceil(hudInsets.right / scale))]
         guard resize != lastResize else { return }
         lastResize = resize
-        game.invokeMethod("resize", withArguments: resize)
+        script.call("resize", resize)
         if color == nil || w != width || h != height {
             width = w
             height = h
@@ -686,6 +699,42 @@ final class NativeGameView: PlatformView {
 
     private static let step = 1.0 / 60.0
 
+    private func copy(_ data: Data?, into buffer: inout MTLBuffer?) -> Int {
+        guard let data, !data.isEmpty else { return 0 }
+        if buffer == nil || buffer!.length < data.count {
+            buffer = device.makeBuffer(length: max(data.count, (buffer?.length ?? 0) * 2), options: .storageModeShared)
+        }
+        guard let buffer else { return 0 }
+        data.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: data.count) }
+        return data.count
+    }
+
+    /// Starts the script's next frame on its queue; the result is encoded on a later tick.
+    private func runScriptFrame(_ link: CADisplayLink) {
+        bank += lastTime == 0 ? Self.step : min(4 * Self.step, link.timestamp - lastTime)
+        lastTime = link.timestamp
+        // `--freeze N` (and `--capture-views`, from the end of warm-up) holds the simulation, so every
+        // pass view shows the same frame and TAA converges the traced noise.
+        let frozen = Self.freezeFrame > 0 && presentedCount >= Self.freezeFrame
+        // At most two steps a frame. A slow frame drops its backlog rather than running four steps
+        // next time, which made that frame slow too and kept the game stuck below the display rate.
+        let steps = frozen ? 0 : min(2, Int(bank / Self.step))
+        bank -= Double(steps) * Self.step
+        if frozen { bank = 0 } else if bank >= Self.step { bank = bank.truncatingRemainder(dividingBy: Self.step) }
+        scriptBusy = true
+        script.frame([steps, bank / Self.step, residentRiver, residentMeshes, skipBlobShadows, metalSway, directionalShadows,
+                      shadowDebug, pointShadows, pointDebug, flatTerrain]) { [weak self] frame, error in
+            guard let self else { return }
+            scriptBusy = false
+            if let error {
+                report?(error)
+                setRunning(false)
+                return
+            }
+            readyFrame = frame
+        }
+    }
+
     @objc private func tick(_ link: CADisplayLink) {
         // Refreshes the main thread never saw: the previous tick ran past them.
         let interval = link.targetTimestamp - link.timestamp
@@ -700,6 +749,12 @@ final class NativeGameView: PlatformView {
         let taa = taaOn && depthTargets.count == 2 && history.count == 2
         if taa { depth = depthTargets[taaFrame & 1] }
         guard let color, let depth, window != nil else { return }
+        // Pipelined: the script runs the next frame on its own queue while this encodes the last one,
+        // so the main thread only uploads and encodes.
+        let ready = readyFrame
+        readyFrame = nil
+        if !scriptBusy { runScriptFrame(link) }
+        guard let frame = ready else { return }
         frameSlot = (frameSlot + 1) % frameBuffers.count
         let slot = frameBuffers[frameSlot]
         uniforms = slot.uniforms; world = slot.world; overlay = slot.overlay
@@ -710,34 +765,19 @@ final class NativeGameView: PlatformView {
                                                    billboards: billboards)
         }
         let start = CACurrentMediaTime()
-        bank += lastTime == 0 ? Self.step : min(4 * Self.step, link.timestamp - lastTime)
-        lastTime = link.timestamp
-        // `--freeze N` (and `--capture-views`, from the end of warm-up) holds the simulation, so every
-        // pass view shows the same frame and TAA converges the traced noise.
-        let frozen = Self.freezeFrame > 0 && presentedCount >= Self.freezeFrame
-        let steps = frozen ? 0 : Int(bank / Self.step)
-        bank -= Double(steps) * Self.step
-        if frozen { bank = 0 }
-        guard let frame = game.invokeMethod("frame", withArguments: [steps, bank / Self.step, residentRiver, residentMeshes, skipBlobShadows, metalSway, directionalShadows, shadowDebug, pointShadows, pointDebug, flatTerrain]),
-              !frame.isNull, !frame.isUndefined else { return }
-        let recorded = CACurrentMediaTime()
-        if let exc = context.exception {
-            report?(exc.toString())
-            setRunning(false)
-            return
-        }
+        let recorded = start
         if (uniforms?.length ?? 0) < Self.uniformFloats * 4 {
             uniforms = device.makeBuffer(length: Self.uniformFloats * 4, options: .storageModeShared)
         }
-        guard copy(frame.objectForKeyedSubscript("uniforms"), into: &uniforms) == 268 * 4,
+        guard copy(frame.bytes("uniforms"), into: &uniforms) == 268 * 4,
               let uniformBuffer = uniforms else { return }
-        if frame.objectForKeyedSubscript("cut")?.toBool() == true {
+        if frame.bool("cut") {
             historyValid = false
             giValid = false
             fogValid = false
         }
         let frameUniforms = uniformBuffer.contents().assumingMemoryBound(to: Float.self)
-        if let extra = frame.objectForKeyedSubscript("extraLights")?.toArray() as? [Double], extra.count == 64 {
+        if let extra = frame.doubles("extraLights"), extra.count == 64 {
             for i in 0..<64 { frameUniforms[368 + i] = Float(extra[i]) }
         }
         let jitter = taa ? Self.halton(taaFrame) * SIMD2<Float>(2 / Float(color.width), 2 / Float(color.height)) : .zero
@@ -748,45 +788,44 @@ final class NativeGameView: PlatformView {
         for i in 0..<16 { frameUniforms[272 + i] = historyValid ? prevCamera[i] : frameUniforms[i] }
         frameUniforms[288] = Self.objectMotion
         // u[73] = grade (on, saturation, top entry); u[74] = post (bloom, vignette, grain, seed).
-        updateGrade(frame.objectForKeyedSubscript("grade"))
-        let hasGrade = frame.objectForKeyedSubscript("hasGrade")?.toBool() == true && gradeTexture != nil
+        updateGrade(frame.doubles("grade"))
+        let hasGrade = frame.bool("hasGrade") && gradeTexture != nil
         frameUniforms[292] = hasGrade ? 1 : 0
-        frameUniforms[293] = Float(frame.objectForKeyedSubscript("gradeSat")?.toDouble() ?? 1)
+        frameUniforms[293] = Float(frame.num("gradeSat") ?? 1)
         frameUniforms[294] = gradeEntries
-        let post = frame.objectForKeyedSubscript("post")?.toArray() as? [Double]
+        let post = frame.doubles("post")
         let bloomWide = ProcessInfo.processInfo.arguments.contains("--no-bloom-wide") || quality < .balanced ? 0
-            : Float(frame.objectForKeyedSubscript("bloomWide")?.toDouble() ?? 0)
+            : Float(frame.num("bloomWide") ?? 0)
         for i in 0..<4 { frameUniforms[296 + i] = Float(post?.count == 4 ? post![i] : 0) }
         // u[75...77] = sky: top (0..255) + horizon row, horizon + dither, clouds + on + custom backdrop.
-        let sky = frame.objectForKeyedSubscript("sky")?.toArray() as? [Double]
+        let sky = frame.doubles("sky")
         let hasSky = skyEnabled && sky?.count == 12
         for i in 0..<12 { frameUniforms[300 + i] = Float(hasSky ? sky![i] : 0) }
         frameUniforms[310] = hasSky ? 1 : 0
         var hasBackdrop = false
-        if let backdrop = frame.objectForKeyedSubscript("backdrop"), !backdrop.isNull, !backdrop.isUndefined {
-            let bw = Int(frame.objectForKeyedSubscript("backdropW")?.toInt32() ?? 0)
-            let bh = Int(frame.objectForKeyedSubscript("backdropH")?.toInt32() ?? 0)
+        if let backdrop = frame.bytes("backdrop") {
+            let bw = Int(frame.num("backdropW") ?? 0)
+            let bh = Int(frame.num("backdropH") ?? 0)
             hasBackdrop = updateBackdrop(backdrop, width: bw, height: bh)
         }
         frameUniforms[311] = hasBackdrop ? 1 : 0
         // u[80...90] = fog extras: wake velocities and the spot cone.
-        let fogExtra = frame.objectForKeyedSubscript("fog")?.toArray() as? [Double]
+        let fogExtra = frame.doubles("fog")
         for i in 0..<48 { frameUniforms[320 + i] = Float(fogExtra?.count == 48 ? fogExtra![i] : 0) }
-        let billboardCount = copy(frame.objectForKeyedSubscript("billboards"), into: &billboards) / 48
-        let waterFoam = Float(frame.objectForKeyedSubscript("foam")?.toDouble() ?? 0)
-        if let map = frame.objectForKeyedSubscript("puddleMap"), !map.isNull {
+        let billboardCount = copy(frame.bytes("billboards"), into: &billboards) / 48
+        let waterFoam = Float(frame.num("foam") ?? 0)
+        if let map = frame.bytes("puddleMap") {
             updatePuddles(map, side: Int(frameUniforms[265]))
         }
-        if let removals = frame.objectForKeyedSubscript("terrainRemovals")?.toArray() as? [String] {
+        if let removals = frame.strings("terrainRemovals") {
             for key in removals { terrainChunks.removeValue(forKey: key) }
         }
-        if let updates = frame.objectForKeyedSubscript("terrainUpdates") {
-            let count = Int(updates.objectForKeyedSubscript("length")?.toInt32() ?? 0)
-            for i in 0..<count {
-                guard let chunk = updates.atIndex(i), let key = chunk.objectForKeyedSubscript("key")?.toString() else { continue }
+        do {
+            for chunk in frame.list("terrainUpdates") {
+                guard let key = chunk.str("key") else { continue }
                 var buffer: MTLBuffer?
-                let vertices = copy(chunk.objectForKeyedSubscript("triangles"), into: &buffer) / 64 * 3
-                let values = chunk.objectForKeyedSubscript("bounds")?.toArray() as? [Double]
+                let vertices = copy(chunk.bytes("triangles"), into: &buffer) / 64 * 3
+                let values = chunk.doubles("bounds")
                 let bounds = values.flatMap { $0.count == 4 ? SIMD4<Float>(Float($0[0]), Float($0[1]), Float($0[2]), Float($0[3])) : nil }
                 if let buffer, vertices > 0 {
                     terrainChunks[key] = TerrainChunk(buffer: buffer, vertices: vertices, bounds: bounds)
@@ -794,39 +833,38 @@ final class NativeGameView: PlatformView {
                 }
             }
         }
-        if let cells = frame.objectForKeyedSubscript("river"), !cells.isNull {
+        if let cells = frame.bytes("river") {
             var fresh: MTLBuffer?
             riverCount = copy(cells, into: &fresh) / 32
             river = fresh
         }
-        if grassEnabled, let tufts = frame.objectForKeyedSubscript("grass"), !tufts.isNull {
+        if grassEnabled, let tufts = frame.bytes("grass") {
             var fresh: MTLBuffer?
             grassBufferCount = copy(tufts, into: &fresh) / 24
             grass = fresh
         }
-        let requestedGrass = Int(frame.objectForKeyedSubscript("grassCount")?.toInt32() ?? 0)
+        let requestedGrass = Int(frame.num("grassCount") ?? 0)
         grassCount = min(requestedGrass, grassBufferCount)
-        if let newMeshes = frame.objectForKeyedSubscript("newMeshes") {
-            let count = Int(newMeshes.objectForKeyedSubscript("length")?.toInt32() ?? 0)
-            for i in 0..<count {
-                guard let mesh = newMeshes.atIndex(i), let id = mesh.objectForKeyedSubscript("id") else { continue }
+        do {
+            for mesh in frame.list("newMeshes") {
+                guard let id = mesh.num("id") else { continue }
                 var buffer: MTLBuffer?
-                let vertices = copy(mesh.objectForKeyedSubscript("triangles"), into: &buffer) / 80 * 3
-                if let buffer, vertices > 0 { meshes[Int(id.toInt32())] = (buffer, vertices) }
+                let vertices = copy(mesh.bytes("triangles"), into: &buffer) / 80 * 3
+                if let buffer, vertices > 0 { meshes[Int(id)] = (buffer, vertices) }
             }
         }
-        let instanceCount = copy(frame.objectForKeyedSubscript("instances"), into: &instances) / 96
+        let instanceCount = copy(frame.bytes("instances"), into: &instances) / 96
         lastInstanceCount = instanceCount
-        let batches = frame.objectForKeyedSubscript("batches")?.toArray() as? [Int] ?? []
-        let dynamicCount = copy(frame.objectForKeyedSubscript("world"), into: &world) / 64 * 3
-        let overlayCount = copy(frame.objectForKeyedSubscript("overlay"), into: &overlay) / 32
-        let casterCount = copy(frame.objectForKeyedSubscript("shadowCasters"), into: &shadowCasters) / 12
+        let batches = frame.doubles("batches")?.map { Int($0) } ?? []
+        let dynamicCount = copy(frame.bytes("world"), into: &world) / 64 * 3
+        let overlayCount = copy(frame.bytes("overlay"), into: &overlay) / 32
+        let casterCount = copy(frame.bytes("shadowCasters"), into: &shadowCasters) / 12
         guard !terrainChunks.isEmpty || dynamicCount > 0 || hasBackdrop, let command = queue.makeCommandBuffer() else { return }
         let is2DOnly = hasBackdrop && terrainChunks.isEmpty && dynamicCount == 0 && overlayCount == 0
         let taaActive = taa && !is2DOnly
         gpuTimers?.begin(slot: frameSlot)
-        let recordMS = (recorded - start) * 1000
-        if let timings = frame.objectForKeyedSubscript("profile")?.toArray() as? [Double],
+        let recordMS = frame.jsMS
+        if let timings = frame.doubles("profile"),
            timings.count == profileTotals.count {
             for i in timings.indices { profileTotals[i] += timings[i] }
             profileFrames += 1
@@ -837,12 +875,12 @@ final class NativeGameView: PlatformView {
         }
         recordTimes.append(recordMS)
         buildTimes.append((CACurrentMediaTime() - recorded) * 1000)
-        if let phase = frame.objectForKeyedSubscript("bench"), phase.isString, let name = phase.toString() {
-            if let note = frame.objectForKeyedSubscript("benchNote"), note.isString { benchNote = note.toString() }
-            benchFrameExtra = ["drawMs", "packMs", "newMeshCount", "outboxMs", "preSimMs", "totalMs", "simLoopMs", "benchBotMs", "steps"].map { frame.objectForKeyedSubscript($0)?.toDouble() ?? 0 }
-            if name != "done", let bot = frame.objectForKeyedSubscript("benchBotMs")?.toDouble() { benchStats[name]?.bot.append(bot) }
+        if let name = frame.str("bench") {
+            if let note = frame.str("benchNote") { benchNote = note }
+            benchFrameExtra = ["drawMs", "packMs", "newMeshCount", "outboxMs", "preSimMs", "totalMs", "simLoopMs", "benchBotMs", "steps"].map { frame.num($0) ?? 0 }
+            if name != "done", let bot = frame.num("benchBotMs") { benchStats[name]?.bot.append(bot) }
             noteBench(name, jsMS: recordMS, uploadMS: (CACurrentMediaTime() - recorded) * 1000,
-                      profile: frame.objectForKeyedSubscript("profile")?.toArray() as? [Double])
+                      profile: frame.doubles("profile"))
         }
 
         stepQuality()
@@ -867,7 +905,7 @@ final class NativeGameView: PlatformView {
         }
         frameUniforms[312] = traced ? 1 : 0
         frameUniforms[313] = waterFoam
-        frameUniforms[314] = traced && rtGI ? Float(frame.objectForKeyedSubscript("gi")?.toDouble() ?? 1) : 0
+        frameUniforms[314] = traced && rtGI ? Float(frame.num("gi") ?? 1) : 0
         frameUniforms[315] = Float(presentedCount % 64)
         // Views change after a 5 s warm-up; each holds 3 s (cycle) or 1 s (captures).
         let viewFrames = Self.captureViews ? 120 : 360
@@ -979,7 +1017,7 @@ final class NativeGameView: PlatformView {
         var limit: Float = hdr ? 2 : 1
         var source = color
         // Close-up focus (GEAR, a trade, the cozy fire): view depth and amount, from fb.focus.
-        let focusPair = frame.objectForKeyedSubscript("focus")?.toArray() as? [Double]
+        let focusPair = frame.doubles("focus")
         var focus = SIMD2<Float>(Float(focusPair?.first ?? 0), Float(focusPair?.last ?? 0))
         if let forced = Self.forcedFocus { focus = SIMD2(Float(forced), 1) }
         let dofOn = taaActive && dofEnabled && passView == 0 && focus.x > 0 && focus.y > 0.01 && dofA != nil
@@ -1173,9 +1211,9 @@ final class NativeGameView: PlatformView {
         }
     }
 
-    private func updateGrade(_ value: JSValue?) {
-        guard let value, !value.isNull, !value.isUndefined,
-              let bytes = value.toArray() as? [UInt8], bytes.count == 768 || bytes.count == 1536 else { return }
+    private func updateGrade(_ values: [Double]?) {
+        guard let values, values.count == 768 || values.count == 1536 else { return }
+        let bytes = values.map { UInt8(clamping: Int($0)) }
         let n = bytes.count / 3
         var rgba = [UInt8](repeating: 255, count: n * 4)
         for i in 0..<n { rgba[i * 4] = bytes[i]; rgba[i * 4 + 1] = bytes[n + i]; rgba[i * 4 + 2] = bytes[2 * n + i] }
@@ -1307,7 +1345,7 @@ final class NativeGameView: PlatformView {
         }
     }
 
-    private func updatePuddles(_ map: JSValue, side: Int) {
+    private func updatePuddles(_ map: Data, side: Int) {
         guard side > 0, copy(map, into: &puddleBytes) == side * side, let puddleBytes else { return }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: side, height: side, mipmapped: false)
         descriptor.usage = .shaderRead
@@ -1316,7 +1354,7 @@ final class NativeGameView: PlatformView {
         puddleTexture = texture
     }
 
-    private func updateBackdrop(_ pixels: JSValue, width bw: Int, height bh: Int) -> Bool {
+    private func updateBackdrop(_ pixels: Data, width bw: Int, height bh: Int) -> Bool {
         let expected = bw * bh * 4
         guard bw > 0, bh > 0, copy(pixels, into: &backdropBytes) == expected, let backdropBytes else { return false }
         if backdropTexture?.width != bw || backdropTexture?.height != bh {
@@ -1613,7 +1651,7 @@ final class NativeGameView: PlatformView {
             peak += String(format: "\nPeak actors %.2f ms · foes %.2f · wildlife %.2f · projectiles/particles %.2f · hero %.2f",
                            a[5], a[23], a[24], a[25], a[26])
         }
-        let terrainStatus = game.invokeMethod("terrainStatus", withArguments: [])?.toString() ?? "synchronous"
+        let terrainStatus = script.terrainStatus
         let fullReport = message + "\n" + paceReport() + "\n" + props + peak + "\nRay tracing \(rayScene == nil ? "off" : "\(rayScene!.instanceCount) instances, \(rayScene!.bentCount) bent, \(rayScene!.bentRebuilds) rebuilds") · Terrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)"
         report?(fullReport)
         perf?([
@@ -1627,6 +1665,7 @@ final class NativeGameView: PlatformView {
             "width": width,
             "height": height,
             "instances": lastInstanceCount,
+            "liveViews": Self.live,
             "report": fullReport,
         ])
         rayScene?.bentRebuilds = 0
@@ -1665,7 +1704,7 @@ final class NativeGameView: PlatformView {
                 rebuildTargets()
             }
         }
-        game.invokeMethod("command", withArguments: [json])
+        script.call("command", [json])
     }
 
     #if os(iOS)
@@ -1691,7 +1730,7 @@ final class NativeGameView: PlatformView {
             }
             if kind == "up" { activeTouches.removeValue(forKey: key) }
             let p = touch.location(in: self)
-            game.invokeMethod("touch", withArguments: [kind, id, p.x * CGFloat(width) / bounds.width, p.y * CGFloat(height) / bounds.height])
+            script.call("touch", [kind, id, p.x * CGFloat(width) / bounds.width, p.y * CGFloat(height) / bounds.height])
         }
     }
 
@@ -1726,29 +1765,29 @@ final class NativeGameView: PlatformView {
         window?.makeFirstResponder(self)
         let p = gamePoint(for: event)
         lastMouseGame = p
-        game.invokeMethod("down", withArguments: [p.x, p.y])
+        script.call("down", [p.x, p.y])
     }
 
     override func mouseDragged(with event: NSEvent) {
         let p = gamePoint(for: event)
         let dx = p.x - lastMouseGame.x, dy = p.y - lastMouseGame.y
         lastMouseGame = p
-        game.invokeMethod("move", withArguments: [p.x, p.y, dx, dy])
+        script.call("move", [p.x, p.y, dx, dy])
     }
 
     override func mouseMoved(with event: NSEvent) {
         let p = gamePoint(for: event)
         let dx = p.x - lastMouseGame.x, dy = p.y - lastMouseGame.y
         lastMouseGame = p
-        game.invokeMethod("move", withArguments: [p.x, p.y, dx, dy])
+        script.call("move", [p.x, p.y, dx, dy])
     }
 
     override func mouseUp(with event: NSEvent) {
-        game.invokeMethod("up", withArguments: [])
+        script.call("up")
     }
 
     func sendKey(_ code: String, down: Bool) {
-        game.invokeMethod("key", withArguments: [code, down])
+        script.call("key", [code, down])
     }
 
     override func keyDown(with event: NSEvent) {
@@ -2340,6 +2379,26 @@ final class NativeGameView: PlatformView {
             }
         }
         return h.color * (light + max(0.0, h.emission));
+    }
+    // Bounce light for traced GI: point lights (fire, lantern, torches) count `pointGain` times, and the
+    // surface's colour is pushed further from grey so what it bounces is tinted by what it is.
+    float3 rtBounce(RTHit h, constant float4* u, float pointGain) {
+        float3 light = float3(1.0);
+        if (h.lit) {
+            light = mix(u[6].xyz, u[5].xyz, h.n.z * 0.5 + 0.5);
+            light += u[8].xyz * max(dot(h.n, u[7].xyz), 0.0) * h.sunK;
+            for (int i = 0; i < int(u[10].w); i++) {
+                float4 p = nativeLightPos(i, u), c = nativeLightCol(i, u);
+                float3 delta = p.xyz - h.p;
+                float d = length(delta);
+                float reach = saturate(1.0 - d / max(p.w, 0.01));
+                float face = 0.45 + 0.55 * max(0.0, dot(delta / max(d, 0.01), h.n));
+                light += c.xyz * (c.w * reach * reach * face * pointGain);
+            }
+        }
+        float l = dot(h.color, float3(0.299, 0.587, 0.114));
+        float3 tint = max(l + (h.color - l) * 1.6, 0.0);
+        return tint * (light + max(0.0, h.emission));
     }
     float3 rtShade(RTHit h, constant float4* u) {
         float3 lit = rtLit(h, u);
@@ -3293,6 +3352,8 @@ final class NativeGameView: PlatformView {
         float2 base2 = fract(blueNoise.read(uint2(px) & 63u).rg + u[78].w * float2(0.7548777, 0.5698403));
         float open = 0.0;
         float3 bounce = 0.0, sky = 0.0;
+        // How dark the scene's ambient is (night, caves): 0 in daylight, 1 in the dark.
+        float dark = 1.0 - saturate(dot(u[5].xyz, float3(0.299, 0.587, 0.114)) * 4.0);
         for (int k = 0; k < 2; k++) {
             float2 xi = fract(base2 + float(k) * float2(0.5, 0.5));
             float r = sqrt(xi.x), phi = 6.2831853 * xi.y;
@@ -3302,7 +3363,7 @@ final class NativeGameView: PlatformView {
             float aoNear = 1.0 - smoothstep(3.0, 14.0, h.t);
             float bounceW = 1.0 - smoothstep(10.0, 56.0, h.t);
             open += 1.0 - aoNear;
-            bounce += rtLit(h, u) * bounceW;
+            bounce += rtBounce(h, u, 1.0 + 1.5 * dark) * bounceW;
         }
         float3 add = bounce * (0.5 * 0.42 * u[78].z);
         if (u[77].z > 0.5) {
@@ -3311,7 +3372,8 @@ final class NativeGameView: PlatformView {
             float scale = dot(u[5].xyz, lumW) / max(dot(rtSky(float3(0.0, 0.0, 1.0), u), lumW), 0.02);
             add += sky * 0.25 * scale;
         }
-        float4 now = float4(add, mix(1.0, open * 0.5, 0.85));
+        // Occlusion eases off in the dark, where it would take away most of the little ambient left.
+        float4 now = float4(add, mix(1.0, open * 0.5, mix(0.85, 0.55, dark)));
         out.value = half4(now);
         out.count = half4(1.0);
         if (valid < 0.5) return out;

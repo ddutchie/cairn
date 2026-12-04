@@ -31,7 +31,7 @@ PLIST
 project = Xcodeproj::Project.new(project_path)
 target = project.new_target(:application, "CairnEDR", :ios, "17.0")
 local_swift = %w[EDRPrototype.swift NativeSimulationProbe.swift].map { |filename| File.join(__dir__, filename) }
-module_swift = %w[NativeGameView.swift NativeRayScene.swift NativeGPUTimers.swift].map { |filename| File.join(module_dir, "ios", filename) }
+module_swift = %w[NativeGameView.swift NativeGameScript.swift NativeRayScene.swift NativeGPUTimers.swift].map { |filename| File.join(module_dir, "ios", filename) }
 target.add_file_references((local_swift + module_swift).map { |path| project.main_group.new_file(path) })
 target.resources_build_phase.add_file_reference(project.main_group.new_file(File.join(__dir__, "FrameSource.html")))
 target.resources_build_phase.add_file_reference(project.main_group.new_file(game_path))

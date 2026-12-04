@@ -5,7 +5,7 @@ RGBA16Float Metal layer in extended-linear sRGB. The three reference patches
 are 1×, 2×, and 4× SDR white, subject to display headroom. The switch caps all
 three at SDR white for comparison.
 
-The native renderer sources (`NativeGameView.swift`, `NativeRayScene.swift`,
+The native renderer sources (`NativeGameView.swift`, `NativeGameScript.swift`, `NativeRayScene.swift`,
 `NativeGPUTimers.swift`, `NativeGame.js`) live in the Expo module
 `mobile/modules/native-arcade`; this project compiles them from there.
 
