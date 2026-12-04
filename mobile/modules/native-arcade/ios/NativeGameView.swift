@@ -309,6 +309,8 @@ final class NativeGameView: PlatformView {
         var missed = 0
         var profile = [Double](repeating: 0, count: 27)
         var profileFrames = 0
+        /// GPU time per pass over the phase (`NativeGPUTimers.report`).
+        var passes: String?
     }
     private var benchPhase: String?
     private var benchOrder: [String] = []
@@ -426,7 +428,8 @@ final class NativeGameView: PlatformView {
             if let t = fx.taa { taaOn = t }
             if let u = fx.upscale { upscaleOn = u }
         }
-        gpuTimers = ProcessInfo.processInfo.arguments.contains("--gpu-timers") ? NativeGPUTimers(device: device, slots: 3) : nil
+        let args = ProcessInfo.processInfo.arguments
+        gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") ? NativeGPUTimers(device: device, slots: 3) : nil
         rayScene?.timers = gpuTimers
         print("Ray tracing: \(rt ? "on" : "off") (supported \(device.supportsRaytracing), from render \(device.supportsRaytracingFromRender))")
         func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false) throws -> MTLRenderPipelineState {
@@ -987,7 +990,8 @@ final class NativeGameView: PlatformView {
         frameUniforms[316] = Float(passView == Self.probeView || raysView ? 0 : passView)
         let giOn = !is2DOnly && traced && rtGI && taaActive && giHistory.count == 2 && giFinal != nil
         frameUniforms[317] = giOn && giValid ? 1 : 0
-        frameUniforms[319] = traced && rtShadows ? 1 : 0
+        // u[79].w: how many lights trace a shadow ray (0 = shadow maps).
+        frameUniforms[319] = traced && rtShadows ? Float(frame.num("shadowRays") ?? 4) : 0
         let scene = MTLRenderPassDescriptor()
         scene.colorAttachments[0].texture = color
         scene.colorAttachments[0].loadAction = .clear
@@ -1861,7 +1865,8 @@ final class NativeGameView: PlatformView {
             "report": fullReport,
         ])
         rayScene?.bentRebuilds = 0
-        if let gpuTimers { report?(gpuTimers.report()) }
+        // A bench run reads the pass timings per phase instead.
+        if let gpuTimers, benchPhase == nil { report?(gpuTimers.report()) }
         frames = 0
         reportStart = now
         buildTimes.removeAll(keepingCapacity: true)
@@ -2023,7 +2028,9 @@ final class NativeGameView: PlatformView {
         let cpuMS = jsMS + uploadMS
         let now = CACurrentMediaTime()
         if name != benchPhase {
-            if let previous = benchPhase { benchStats[previous]?.end = now }
+            // Reading the timers also resets them, so each phase gets its own passes.
+            let passes = gpuTimers?.report()
+            if let previous = benchPhase { benchStats[previous]?.end = now; benchStats[previous]?.passes = passes }
             benchPhase = name
             if name != "done", benchStats[name] == nil {
                 benchOrder.append(name)
@@ -2068,6 +2075,7 @@ final class NativeGameView: PlatformView {
             text += String(format: "  JS mean ms: sim %.2f · setup %.2f · terrain %.2f · camp %.2f · props %.2f · actors %.2f · effects %.2f · overlay %.2f · HUD %.2f · blit %.2f\n",
                            m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[19], m[20], m[7])
             text += String(format: "  (bench bot mean %.2f max %.2f ms, in JS but not in sim)\n", b.bot.reduce(0, +) / Double(max(1, b.bot.count)), b.bot.max() ?? 0)
+            if let passes = b.passes { text += "  \(passes)\n" }
             text += String(format: "  JS p95 %.2f p99 %.2f · upload+encode p95 %.2f p99 %.2f ms\n",
                            pct(b.js, 0.95), pct(b.js, 0.99), pct(b.upload, 0.95), pct(b.upload, 0.99))
             if b.peak.count == 30 {
@@ -3026,8 +3034,9 @@ final class NativeGameView: PlatformView {
                 }
                 #if NATIVE_RT
                 // Trace shadows for the top 4 lights (sorted by reach/priority); remaining cave lights shade without shadow rays.
+                // Below 5% of full light the shadow (to 0.22) can't be told apart in the TAA'd result, so no ray.
                 float hole = (i + 1 == int(u[27].z)) ? max(2.0, u[8].w) : 10.0;
-                if (tracedShadows && i < 4 && d > hole + 2.0 && c.w * reach * reach * face > 0.015) {
+                if (tracedShadows && i < int(u[79].w) && d > hole + 2.0 && c.w * reach * reach * face > 0.05) {
                     float z = shadowXi.x * 2.0 - 1.0, phi = 6.2831853 * shadowXi.y;
                     // Rays aim at a ball the size of the flame (wider for big fires), so shadows
                     // soften with distance from the light like an area light's.
@@ -3461,8 +3470,9 @@ final class NativeGameView: PlatformView {
                 if (energy < 0.005) continue;
                 float visibility = 1.0;
                 #if NATIVE_RT
-                // Traced shafts from the two brightest lights (the shadow-mapped one included).
-                if (u[79].w > 0.5 && j < 2 && j + 1 != int(u[27].z)) {
+                // Traced shafts from the two brightest lights (the shadow-mapped one included); one
+                // where the frame traces fewer than four (caves: u[79].w = 2).
+                if (u[79].w > 0.5 && j < (u[79].w > 3.5 ? 2 : 1) && j + 1 != int(u[27].z)) {
                     visibility = (d > 10.0 && rtOccluded(p, -delta / d, d - 10.0, rtScene)) ? 0.0 : 1.0;
                 }
                 #endif

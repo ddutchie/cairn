@@ -627,7 +627,9 @@ function captureWorld(fb) {
     fb.fogStart, fb.fogEnd, renderer.W, renderer.H,
     fb.fogR / 255, fb.fogG / 255, fb.fogB / 255, Math.min(rig?.points.length ?? 0, 16)
   ]);
-  const hasSun = directionalShadows && rig && rig.sunDirZ > 0.08 &&
+  // Underground the "sun" is a dim fill with nothing above to cast from: its shadow ray per pixel
+  // only found cave walls, about a third of the cave's traced-shadow time.
+  const hasSun = directionalShadows && rig && !sim?.cave && rig.sunDirZ > 0.08 &&
     rig.sunR * 0.299 + rig.sunG * 0.587 + rig.sunB * 0.114 > 0.045;
   uniforms[108] = hasSun ? 1 : 0;
   uniforms[109] = shadowDebug ? 1 : 0;
@@ -1172,6 +1174,9 @@ globalThis.nativeGame = {
       terrainUpdates, terrainRemovals,
       river: riverDirty ? river.view() : null, world: world.view(), overlay: overlay.view(),
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,
+      // Lights that get a traced shadow ray: caves hold many torches close together, where the two
+      // strongest carry the shadows you see and four rays a pixel cost most of the cave's GPU time.
+      shadowRays: sim?.cave ? 2 : 4,
       // Balanced draws only this prefix of the tufts, as WebGL does.
       grassBalancedCount: grassCount ? Math.min(grassCount, fb.gpuGrassBalancedCount ?? grassCount) : 0,
       // The same grade and post settings WebGL's composite and TAA finish read.

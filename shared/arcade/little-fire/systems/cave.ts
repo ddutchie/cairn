@@ -677,7 +677,9 @@ export class CaveMode {
     const sameWorld = stamp.slice(stamp.indexOf("|")) === this.heroFlowStamp.slice(this.heroFlowStamp.indexOf("|"));
     const drift = Math.max(Math.abs(tx - this.heroFlowGoal.x), Math.abs(ty - this.heroFlowGoal.y));
     if (stamp !== this.heroFlowStamp &&
-        (!sameWorld || drift > CAVE_TILE * 2 || this.ctx.t - this.heroFlowTick >= 15 || !this.heroFlow.dist.size)) {
+        (!sameWorld || drift > CAVE_TILE * 2 || this.ctx.t - this.heroFlowTick >= 15 || !this.heroFlow.dist.size ||
+         // Near the old goal its field runs out and the hero would head straight for the new one, into a ledge.
+         Math.max(Math.abs(hero.x - this.heroFlowGoal.x), Math.abs(hero.y - this.heroFlowGoal.y)) < CAVE_TILE * 3)) {
       this.heroFlowStamp = stamp;
       this.heroFlowTick = this.ctx.t;
       this.heroFlowGoal = { x: tx, y: ty };
