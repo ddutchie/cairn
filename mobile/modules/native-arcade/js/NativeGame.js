@@ -1177,6 +1177,8 @@ globalThis.nativeGame = {
       // Lights that get a traced shadow ray: caves hold many torches close together, where the two
       // strongest carry the shadows you see and four rays a pixel cost most of the cave's GPU time.
       shadowRays: sim?.cave ? 2 : 4,
+      // What the scene held, for the bench's slowest-GPU-frame lines.
+      gpuNote: bench ? `${sim.enemies.filter(e => e.hp > 0 && Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < 200).length} foes near · ${sim.particles?.length ?? 0} particles · ${fb.gpuOverlays?.length ?? 0} weather bits` : null,
       // Balanced draws only this prefix of the tufts, as WebGL does.
       grassBalancedCount: grassCount ? Math.min(grassCount, fb.gpuGrassBalancedCount ?? grassCount) : 0,
       // The same grade and post settings WebGL's composite and TAA finish read.

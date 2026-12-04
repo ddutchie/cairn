@@ -70,10 +70,25 @@ final class NativeGameView: PlatformView {
     nonisolated(unsafe) static var live = 0
     private let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let worldPipeline: MTLRenderPipelineState
-    private let landPipeline: MTLRenderPipelineState
-    private let riverPipeline: MTLRenderPipelineState
-    private let grassPipeline: MTLRenderPipelineState
+    /// Each scene pipeline twice: without the camera cutaway's discard (index 0) and with it (1). A
+    /// shader that can discard turns off the GPU's hidden-surface removal for everything it draws, so
+    /// every overlapping wall was shaded in full (over every light); the cut one is used only while
+    /// the cutaway is on.
+    private let worldPipelines: [MTLRenderPipelineState]
+    private let landPipelines: [MTLRenderPipelineState]
+    private let riverPipelines: [MTLRenderPipelineState]
+    private let grassPipelines: [MTLRenderPipelineState]
+    private let meshPipelines: [MTLRenderPipelineState]
+    private var cutawayPass = 0
+    /// While the cutaway is on, a depth-only prepass (`nativeCutDepth`) does the cut, then the scene is
+    /// shaded once per pixel by the discard-free pipelines against that depth (`depthEqualState`).
+    private let cutDepthPipelines: [String: MTLRenderPipelineState]
+    private let depthEqualState: MTLDepthStencilState
+    private var worldPipeline: MTLRenderPipelineState { worldPipelines[cutawayPass] }
+    private var landPipeline: MTLRenderPipelineState { landPipelines[cutawayPass] }
+    private var riverPipeline: MTLRenderPipelineState { riverPipelines[cutawayPass] }
+    private var grassPipeline: MTLRenderPipelineState { grassPipelines[cutawayPass] }
+    private var meshPipeline: MTLRenderPipelineState { meshPipelines[cutawayPass] }
     private let grassEnabled = !ProcessInfo.processInfo.arguments.contains("--no-grass")
     private let shadowWorldPipeline: MTLRenderPipelineState
     private let shadowCasterPipeline: MTLRenderPipelineState
@@ -88,7 +103,6 @@ final class NativeGameView: PlatformView {
     private let pointShadows = !ProcessInfo.processInfo.arguments.contains("--no-point-shadows")
     private let pointDebug = ProcessInfo.processInfo.arguments.contains("--point-shadow-debug")
     private static let pointTileSize = 256
-    private let meshPipeline: MTLRenderPipelineState
     private let residentMeshes = !ProcessInfo.processInfo.arguments.contains("--stream-meshes")
     private let metalSway = !ProcessInfo.processInfo.arguments.contains("--cpu-sway")
     private let residentRiver = !ProcessInfo.processInfo.arguments.contains("--stream-river")
@@ -432,10 +446,16 @@ final class NativeGameView: PlatformView {
         gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") ? NativeGPUTimers(device: device, slots: 3) : nil
         rayScene?.timers = gpuTimers
         print("Ray tracing: \(rt ? "on" : "off") (supported \(device.supportsRaytracing), from render \(device.supportsRaytracingFromRender))")
-        func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false) throws -> MTLRenderPipelineState {
+        func pipeline(_ vertex: String, _ fragment: String, depth: Bool = false, motion: Bool = false, blend: Bool = false, additive: Bool = false, multiply: Bool = false, premultiplied: Bool = false, cutaway: Bool? = nil) throws -> MTLRenderPipelineState {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = lib.makeFunction(name: vertex)
-            descriptor.fragmentFunction = lib.makeFunction(name: fragment)
+            if var cut = cutaway {
+                let constants = MTLFunctionConstantValues()
+                constants.setConstantValue(&cut, type: .bool, index: 0)
+                descriptor.fragmentFunction = try lib.makeFunction(name: fragment, constantValues: constants)
+            } else {
+                descriptor.fragmentFunction = lib.makeFunction(name: fragment)
+            }
             descriptor.colorAttachments[0].pixelFormat = .rgba16Float
             if depth { descriptor.depthAttachmentPixelFormat = .depth32Float }
             if motion { descriptor.colorAttachments[1].pixelFormat = .rgba16Float }
@@ -476,11 +496,27 @@ final class NativeGameView: PlatformView {
         pointWorldPipeline = try shadowPipeline("nativePointWorld", point: true)
         pointCasterPipeline = try shadowPipeline("nativePointCaster", point: true)
         pointMeshPipeline = try shadowPipeline("nativePointMesh", point: true)
-        worldPipeline = try pipeline("nativeWorldVertex", "nativeWorldFragment", depth: true, motion: true)
-        landPipeline = try pipeline("nativeLandVertex", "nativeWorldFragment", depth: true, motion: true)
-        riverPipeline = try pipeline("nativeRiverVertex", "nativeWorldFragment", depth: true, motion: true)
-        grassPipeline = try pipeline("nativeGrassVertex", "nativeWorldFragment", depth: true, motion: true)
-        meshPipeline = try pipeline("nativeMeshVertex", "nativeWorldFragment", depth: true, motion: true)
+        func scenePair(_ vertex: String) throws -> [MTLRenderPipelineState] {
+            try [false, true].map { try pipeline(vertex, "nativeWorldFragment", depth: true, motion: true, cutaway: $0) }
+        }
+        worldPipelines = try scenePair("nativeWorldVertex")
+        landPipelines = try scenePair("nativeLandVertex")
+        riverPipelines = try scenePair("nativeRiverVertex")
+        grassPipelines = try scenePair("nativeGrassVertex")
+        meshPipelines = try scenePair("nativeMeshVertex")
+        var cutDepth: [String: MTLRenderPipelineState] = [:]
+        for vertex in ["nativeWorldVertex", "nativeLandVertex", "nativeRiverVertex", "nativeGrassVertex", "nativeMeshVertex"] {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = lib.makeFunction(name: vertex)
+            descriptor.fragmentFunction = lib.makeFunction(name: "nativeCutDepth")
+            descriptor.colorAttachments[0].pixelFormat = .rgba16Float
+            descriptor.colorAttachments[0].writeMask = []
+            descriptor.colorAttachments[1].pixelFormat = .rgba16Float
+            descriptor.colorAttachments[1].writeMask = []
+            descriptor.depthAttachmentPixelFormat = .depth32Float
+            cutDepth[vertex] = try device.makeRenderPipelineState(descriptor: descriptor)
+        }
+        cutDepthPipelines = cutDepth
         overlayPipeline = try pipeline("nativeHUDVertex", "nativeHUDFragment", blend: true)
         skyPipeline = try pipeline("nativeFullscreenVertex", "nativeSky", depth: true, motion: true)
         var giTrace: MTLRenderPipelineState?, giFilter: MTLRenderPipelineState?
@@ -548,6 +584,12 @@ final class NativeGameView: PlatformView {
             throw NativeGameError.unavailable
         }
         self.billboardDepthState = billboardDepthState
+        descriptor.depthCompareFunction = .lessEqual
+        guard let depthEqualState = device.makeDepthStencilState(descriptor: descriptor) else {
+            throw NativeGameError.unavailable
+        }
+        self.depthEqualState = depthEqualState
+        descriptor.depthCompareFunction = .less
         descriptor.depthCompareFunction = .always
         guard let skyDepthState = device.makeDepthStencilState(descriptor: descriptor) else {
             throw NativeGameError.unavailable
@@ -1040,24 +1082,38 @@ final class NativeGameView: PlatformView {
             sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             sceneEncoder.setDepthStencilState(depthState)
         }
-        sceneEncoder.setRenderPipelineState(landPipeline)
-        drawTerrain(sceneEncoder)
-        if let world, dynamicCount > 0 {
-            sceneEncoder.setRenderPipelineState(worldPipeline)
-            sceneEncoder.setVertexBuffer(world, offset: 0, index: 0)
-            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicCount)
+        let cutawayOn = frameUniforms[435] > 0.01
+        // The shadows view tints the cut instead of removing it, so it keeps the discarding shader.
+        cutawayPass = cutawayOn && passView == 10 ? 1 : 0
+        func drawGeometry(_ pick: (String, MTLRenderPipelineState) -> MTLRenderPipelineState) {
+            sceneEncoder.setRenderPipelineState(pick("nativeLandVertex", landPipeline))
+            drawTerrain(sceneEncoder)
+            if let world, dynamicCount > 0 {
+                sceneEncoder.setRenderPipelineState(pick("nativeWorldVertex", worldPipeline))
+                sceneEncoder.setVertexBuffer(world, offset: 0, index: 0)
+                sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicCount)
+            }
+            if let river, riverCount > 0 {
+                sceneEncoder.setRenderPipelineState(pick("nativeRiverVertex", riverPipeline))
+                sceneEncoder.setVertexBuffer(river, offset: 0, index: 0)
+                sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: riverCount)
+            }
+            drawMeshBatches(sceneEncoder, pipeline: pick("nativeMeshVertex", meshPipeline), batches: batches, instanceCount: instanceCount)
+            if let grass, let grassTemplate, grassCount > 0, grassTemplateCount > 0 {
+                sceneEncoder.setRenderPipelineState(pick("nativeGrassVertex", grassPipeline))
+                sceneEncoder.setVertexBuffer(grass, offset: 0, index: 0)
+                sceneEncoder.setVertexBuffer(grassTemplate, offset: 0, index: 2)
+                sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: grassTemplateCount, instanceCount: grassCount)
+            }
         }
-        if let river, riverCount > 0 {
-            sceneEncoder.setRenderPipelineState(riverPipeline)
-            sceneEncoder.setVertexBuffer(river, offset: 0, index: 0)
-            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: riverCount)
-        }
-        drawMeshBatches(sceneEncoder, pipeline: meshPipeline, batches: batches, instanceCount: instanceCount)
-        if let grass, let grassTemplate, grassCount > 0, grassTemplateCount > 0 {
-            sceneEncoder.setRenderPipelineState(grassPipeline)
-            sceneEncoder.setVertexBuffer(grass, offset: 0, index: 0)
-            sceneEncoder.setVertexBuffer(grassTemplate, offset: 0, index: 2)
-            sceneEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: grassTemplateCount, instanceCount: grassCount)
+        if cutawayOn && cutawayPass == 0 {
+            // Depth first, with the cut; then shade only what survived, once per pixel.
+            drawGeometry { vertex, shade in cutDepthPipelines[vertex] ?? shade }
+            sceneEncoder.setDepthStencilState(depthEqualState)
+            drawGeometry { _, shade in shade }
+            sceneEncoder.setDepthStencilState(depthState)
+        } else {
+            drawGeometry { _, shade in shade }
         }
         if let billboards, billboardCount > 0, !isolateShadow {
             // Depth-tested, no depth write, alpha blended; they mark themselves reactive for TAA.
@@ -1228,7 +1284,9 @@ final class NativeGameView: PlatformView {
                 if success { self.countFrame(gpuMS: gpuMS) }
             }
         }
-        gpuTimers?.finish(command)
+        gpuTimers?.finish(command, note: String(format: "cutaway %@ · %d lights · %d instances · %d dynamic tris · %d overlay quads · %@",
+                                                cutawayPass == 1 ? "on" : "off", Int(frameUniforms[43]), instanceCount, dynamicCount / 3, overlayCount,
+                                                frame.str("gpuNote") ?? ""))
         command.commit()
         if taa {
             for i in 0..<16 { prevCamera[i] = frameUniforms[i] }
@@ -3135,6 +3193,29 @@ final class NativeGameView: PlatformView {
     }
 
     struct WorldTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
+    // Camera cutaway (u[108] = hero chest xyz, amount): when the ray tracer finds something between
+    // the camera and the hero, what lies in a tube round that line, nearer than the hero and above
+    // their feet, is screen-doored away (a quarter kept, so its outline still reads; TAA blends it).
+    // 0 outside the tube, rising to 1 at its core.
+    float nativeCutEdge(float3 world, constant float4* u) {
+        float3 eye = u[0].xyz, chest = u[108].xyz;
+        float3 axis = chest - eye;
+        float span = length(axis);
+        float t = dot(world - eye, axis) / max(span * span, 1e-4);
+        float off = distance(world, eye + axis * saturate(t));
+        // The hero (head, hat, held light) is a sphere about 14 units round the chest: never cut.
+        if (t < 1.0 - 18.0 / max(span, 18.0) && off < 16.0 && world.z > chest.z - 4.0 && distance(world, chest) > 14.0)
+            return smoothstep(16.0, 9.0, off);
+        return 0.0;
+    }
+    float nativeCutHash(float2 position, texture2d<float> blueNoise) { return blueNoise.read(uint2(position) & 63u).r; }
+    // Depth-only prepass while the cutaway is on: the only discarding shader, and a cheap one.
+    fragment void nativeCutDepth(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
+                                 texture2d<float> blueNoise [[texture(7)]]) {
+        if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * nativeCutEdge(in.world, u) * 0.75) discard_fragment();
+    }
+    // Compiled out of the scene pipelines used while the camera cutaway is off (see worldPipelines).
+    constant bool nativeCutaway [[function_constant(0)]];
     fragment WorldTargets nativeWorldFragment(WorldOut in [[stage_in]], constant float4* u [[buffer(1)]],
                                               depth2d<float> shadowMap [[texture(3)]],
                                               depth2d<float> pointMap [[texture(4)]],
@@ -3144,25 +3225,13 @@ final class NativeGameView: PlatformView {
                                               texture2d<float> giMap [[texture(8)]],
                                               depth2d<float> giDepth [[texture(9)]],
                                               texture2d<float> giRaw [[texture(10)]] RT_BIND) {
-        // Camera cutaway (u[108] = hero chest xyz, amount): when the ray tracer finds something between
-        // the camera and the hero, what lies in a tube round that line, nearer than the hero and above
-        // their feet, is screen-doored away (a quarter kept, so its outline still reads; TAA blends it).
+        // Camera cutaway: see nativeCutEdge.
         float cutK = 0.0;
-        if (u[108].w > 0.01) {
-            float3 eye = u[0].xyz, chest = u[108].xyz;
-            float3 axis = chest - eye;
-            float span = length(axis);
-            float t = dot(in.world - eye, axis) / max(span * span, 1e-4);
-            float off = distance(in.world, eye + axis * saturate(t));
-            // The hero (head, hat, held light) is a sphere about 14 units round the chest: never cut.
-            if (t < 1.0 - 18.0 / max(span, 18.0) && off < 16.0 && in.world.z > chest.z - 4.0
-                && distance(in.world, chest) > 14.0) {
-                float edge = smoothstep(16.0, 9.0, off);
-                float hash = blueNoise.read(uint2(in.position.xy) & 63u).r;
-                // The shadows view shows the cut in blue instead of removing it.
-                if (int(u[79].x) == 10) cutK = u[108].w * edge;
-                else if (hash < u[108].w * edge * 0.75) discard_fragment();
-            }
+        if (nativeCutaway && u[108].w > 0.01) {
+            float edge = nativeCutEdge(in.world, u);
+            // The shadows view shows the cut in blue instead of removing it.
+            if (int(u[79].x) == 10) cutK = u[108].w * edge;
+            else if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * edge * 0.75) discard_fragment();
         }
         WorldTargets out;
         out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw RT_ARGS);

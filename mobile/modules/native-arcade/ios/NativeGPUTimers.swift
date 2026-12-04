@@ -15,6 +15,9 @@ final class NativeGPUTimers {
     private var sums: [String: Double] = [:]
     private var order: [String] = []
     private var frames = 0
+    /// The slowest frames since the last report: GPU ms, each pass's ms, and what the frame held.
+    private var worst: [(ms: Double, passes: [(String, Double)], note: String)] = []
+    private static let worstKept = 5
 
     init?(device: MTLDevice, slots: Int) {
         guard device.supportsCounterSampling(.atStageBoundary),
@@ -79,7 +82,7 @@ final class NativeGPUTimers {
     }
 
     /// Resolves this frame's samples once `command` completes, then folds them into the averages.
-    func finish(_ command: MTLCommandBuffer) {
+    func finish(_ command: MTLCommandBuffer, note: String = "") {
         let buffer = buffers[slot], frameNames = names[slot]
         guard !frameNames.isEmpty else { return }
         command.addCompletedHandler { [weak self] done in
@@ -87,14 +90,14 @@ final class NativeGPUTimers {
                   let data = try? buffer.resolveCounterRange(0..<(frameNames.count * 2)) else { return }
             let ticks = data.withUnsafeBytes { Array($0.bindMemory(to: MTLCounterResultTimestamp.self)).map(\.timestamp) }
             let frameMS = max(0, done.gpuEndTime - done.gpuStartTime) * 1000
-            Task { @MainActor [weak self] in self?.add(frameNames, ticks, frameMS) }
+            Task { @MainActor [weak self] in self?.add(frameNames, ticks, frameMS, note) }
         }
     }
 
     /// Passes overlap (the next pass's vertex work runs under this one's fragments), so a pass is
     /// charged only the time it adds past the latest end so far, in submission order. The charges
     /// then add up to the frame's span, which the command buffer's own GPU time calibrates.
-    private func add(_ frameNames: [String], _ ticks: [UInt64], _ frameMS: Double) {
+    private func add(_ frameNames: [String], _ ticks: [UInt64], _ frameMS: Double, _ note: String) {
         var spans: [(String, UInt64, UInt64)] = []
         for (i, name) in frameNames.enumerated() {
             let a = ticks[i * 2], b = ticks[i * 2 + 1]
@@ -104,11 +107,25 @@ final class NativeGPUTimers {
         guard let first = spans.map(\.1).min(), let last = spans.map(\.2).max(), last > first else { return }
         let msPerTick = frameMS / Double(last - first)
         var reached = first
+        var passes: [(String, Double)] = []
+        var idle: [(String, UInt64)] = []
         for (name, a, b) in spans {
+            // A pass that starts after everything before it finished: the GPU sat idle in between.
+            if a > reached, a - reached > 0 { idle.append(("idle before \(name)", a - reached)) }
             let added = b > max(a, reached) ? b - max(a, reached) : 0
             reached = max(reached, b)
             if sums[name] == nil { order.append(name) }
-            sums[name, default: 0] += Double(added) * msPerTick
+            let ms = Double(added) * msPerTick
+            sums[name, default: 0] += ms
+            if let i = passes.firstIndex(where: { $0.0 == name }) { passes[i].1 += ms } else { passes.append((name, ms)) }
+        }
+        if worst.count < Self.worstKept || frameMS > worst[worst.count - 1].ms {
+            var sorted = passes.sorted { $0.1 > $1.1 }
+            for (label, ticks) in idle.sorted(by: { $0.1 > $1.1 }).prefix(2).reversed()
+            where Double(ticks) * msPerTick > 0.25 { sorted.insert((label, Double(ticks) * msPerTick), at: 0) }
+            worst.append((frameMS, sorted, note))
+            worst.sort { $0.ms > $1.ms }
+            if worst.count > Self.worstKept { worst.removeLast() }
         }
         frames += 1
     }
@@ -117,7 +134,13 @@ final class NativeGPUTimers {
     func report() -> String {
         guard frames > 0 else { return "GPU passes: no samples" }
         let rows = order.map { ($0, sums[$0]! / Double(frames)) }.sorted { $0.1 > $1.1 }
-        let text = "GPU passes (ms/frame): " + rows.map { String(format: "%@ %.2f", $0.0, $0.1) }.joined(separator: " · ")
+        var text = "GPU passes (ms/frame): " + rows.map { String(format: "%@ %.2f", $0.0, $0.1) }.joined(separator: " · ")
+        for w in worst {
+            text += String(format: "\n    slow GPU frame %.2f ms: ", w.ms)
+                + w.passes.prefix(7).map { String(format: "%@ %.2f", $0.0, $0.1) }.joined(separator: " · ")
+                + (w.note.isEmpty ? "" : "\n      " + w.note)
+        }
+        worst.removeAll(keepingCapacity: true)
         sums.removeAll(keepingCapacity: true)
         order.removeAll(keepingCapacity: true)
         frames = 0
