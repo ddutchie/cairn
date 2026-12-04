@@ -145,6 +145,7 @@ final class NativeGameView: PlatformView {
     private var probeReset = true
     private var probeCenter: [Double]?
     private var probeDebugPipeline: MTLRenderPipelineState?
+    private var acousticsPipeline: MTLComputePipelineState?
     /// The grid the last probe update used, for the debug view (drawn before this frame's update).
     private var lastProbeGrid = [SIMD4<Float>](repeating: .zero, count: 2)
     private static let probeN = 24, probeNZ = 6
@@ -473,9 +474,13 @@ final class NativeGameView: PlatformView {
         skyPipeline = try pipeline("nativeFullscreenVertex", "nativeSky", depth: true, motion: true)
         var giTrace: MTLRenderPipelineState?, giFilter: MTLRenderPipelineState?
         var probeUpdate: MTLComputePipelineState?
+        var acousticsUpdate: MTLComputePipelineState?
         if rt {
             if let fn = lib.makeFunction(name: "nativeProbeUpdate") {
                 probeUpdate = try device.makeComputePipelineState(function: fn)
+            }
+            if let fn = lib.makeFunction(name: "nativeAcoustics") {
+                acousticsUpdate = try device.makeComputePipelineState(function: fn)
             }
             giTrace = try pipeline("nativeFullscreenVertex", "nativeGITrace", motion: true)
             giFilter = try pipeline("nativeFullscreenVertex", "nativeGIFilter")
@@ -536,6 +541,7 @@ final class NativeGameView: PlatformView {
         Self.live += 1
         giTracePipeline = giTrace
         probePipeline = probeUpdate
+        acousticsPipeline = acousticsUpdate
         probeDebugPipeline = probeDebug
         giFilterPipeline = giFilter
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
@@ -873,7 +879,8 @@ final class NativeGameView: PlatformView {
             grassBufferCount = copy(tufts, into: &fresh) / 24
             grass = fresh
         }
-        let requestedGrass = Int(frame.num("grassCount") ?? 0)
+        // High draws every tuft; Balanced and below draw the game's smaller set, as WebGL does.
+        let requestedGrass = Int((quality >= .high ? frame.num("grassCount") : frame.num("grassBalancedCount") ?? frame.num("grassCount")) ?? 0)
         grassCount = min(requestedGrass, grassBufferCount)
         do {
             for mesh in frame.list("newMeshes") {
@@ -1044,6 +1051,9 @@ final class NativeGameView: PlatformView {
         }
         sceneEncoder.endEncoding()
         if giOn { encodeGI(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
+        if let acoustic = frame.doubles("acoustic"), acoustic.count == 7 {
+            encodeAcoustics(command, uniforms: uniformBuffer, probe: acoustic)
+        }
         if drawAO { encodeAO(command, scene: color, depth: depth, uniforms: uniformBuffer) }
         if drawFog { encodeFog(command, scene: color, depth: depth, uniforms: uniformBuffer, temporal: fogTemporalOn) }
         if !is2DOnly && !isolateShadow && !aoDebug && !fogDebug { encodeBloom(command, scene: color, strength: frameUniforms[296], wide: bloomWide) }
@@ -1536,6 +1546,35 @@ final class NativeGameView: PlatformView {
         }
         giFrame += 1
         giValid = true
+    }
+
+    /// Answers the game's acoustic probe (NativeGame.js requestAcoustics) with the 16×16 echo grid,
+    /// traced against the ray-tracing scene; the bytes go back once the GPU has finished. Without
+    /// ray tracing (Low) it answers empty so the game doesn't wait.
+    private func encodeAcoustics(_ command: MTLCommandBuffer, uniforms: MTLBuffer, probe: [Double]) {
+        let script = script
+        guard let acousticsPipeline, let rayScene, let top = rayScene.top, let materials = rayScene.materials,
+              let out = device.makeBuffer(length: 16 * 16 * 4, options: .storageModeShared),
+              let encoder = command.makeComputeCommandEncoder() else {
+            script.call("acousticResult", [[Int]()])
+            return
+        }
+        var params = [SIMD4<Float>(Float(probe[0]), Float(probe[1]), Float(probe[2]), Float(probe[6])),
+                      SIMD4<Float>(Float(probe[3]), Float(probe[4]), Float(probe[5]), 0)]
+        encoder.setComputePipelineState(acousticsPipeline)
+        encoder.setBuffer(uniforms, offset: 0, index: 1)
+        encoder.setBytes(&params, length: 32, index: 4)
+        encoder.setBuffer(out, offset: 0, index: 5)
+        encoder.setAccelerationStructure(top, bufferIndex: 2)
+        encoder.setBuffer(materials, offset: 0, index: 3)
+        encoder.useResources(rayScene.resident, usage: .read)
+        encoder.dispatchThreads(MTLSize(width: 16, height: 16, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+        encoder.endEncoding()
+        nonisolated(unsafe) let result = out
+        command.addCompletedHandler { _ in
+            let bytes = UnsafeBufferPointer(start: result.contents().assumingMemoryBound(to: UInt8.self), count: 16 * 16 * 4)
+            script.call("acousticResult", [bytes.map { Int($0) }])
+        }
     }
 
     private func encodeAO(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
@@ -2619,6 +2658,53 @@ final class NativeGameView: PlatformView {
             next.write(float4(mix(now, prev, keep), tags[f]), probeTexel(cell, f));
         }
     }
+    // Acoustic echoes: WebGL's ACOUSTICS_FS (shared/arcade/gpu/shaders/acoustics.ts) on the ray tracer.
+    // One thread per cell of a 16×16 grid over the view, rows bottom-up as WebGL's G-buffer: find the
+    // wall the camera ray lands on, and how strongly a sound from `source` would reflect off it to
+    // `listener`, if neither leg is blocked. Writes RGBA8 (strength, delay / 96 ms, pan, confidence).
+    // a = (source xyz, units per metre), b = (listener xyz, 0).
+    kernel void nativeAcoustics(constant float4* u [[buffer(1)]], constant float4* probe [[buffer(4)]],
+                                device uchar4* out [[buffer(5)]],
+                                instance_acceleration_structure rtScene [[buffer(2)]],
+                                const device RTMaterial* rtMaterials [[buffer(3)]],
+                                uint2 gid [[thread_position_in_grid]]) {
+        const int GRID = 16;
+        const float MAX_ECHO = 96.0;
+        if (gid.x >= uint(GRID) || gid.y >= uint(GRID)) return;
+        uint index = gid.y * uint(GRID) + gid.x;
+        out[index] = uchar4(0);
+        float2 uv = (float2(gid) + 0.5) / float(GRID);
+        // Bottom-up rows: uv.y = 0 is the bottom of the view.
+        float3 dir = normalize(u[3].xyz + u[1].xyz * ((uv.x * 2.0 - 1.0) / u[0].w) + u[2].xyz * ((uv.y * 2.0 - 1.0) / u[1].w));
+        RTHit h = rtCast(u[0].xyz, dir, u[3].w, rtScene, rtMaterials);
+        if (!h.hit || h.sway) return;
+        float3 n = h.n;
+        // Prefer walls and rock faces over ground and small props near the hero.
+        if (abs(n.z) > 0.72) return;
+        float3 src = probe[0].xyz, lis = probe[1].xyz;
+        float upm = probe[0].w;
+        float3 point = h.p;
+        float3 fromSource = point - src, toListener = lis - point;
+        float sourceDistance = length(fromSource), listenerDistance = length(toListener);
+        if (min(sourceDistance, listenerDistance) < 1.4 * upm) return;
+        float pathMeters = (sourceDistance + listenerDistance) / upm;
+        float delay = (pathMeters - distance(src, lis) / upm) * (1000.0 / 343.0);
+        if (delay < 10.0 || delay > MAX_ECHO) return;
+        float confidence = smoothstep(0.83, 0.995, dot(reflect(fromSource / sourceDistance, n), toListener / listenerDistance));
+        if (confidence < 0.06) { out[index] = uchar4(0, 0, 0, 1); return; }
+        // Each leg is blocked if rock lies between: start past the speaker's own body, stop short of the wall.
+        float3 d1 = fromSource / sourceDistance, d2 = -toListener / listenerDistance;
+        float skip = 1.2 * upm, stop = 0.6 * upm;
+        if (rtOccluded(src + d1 * skip, d1, max(0.05, sourceDistance - skip - stop), rtScene)
+            || rtOccluded(lis + d2 * skip, d2, max(0.05, listenerDistance - skip - stop), rtScene)) {
+            out[index] = uchar4(0, 0, 0, 1);
+            return;
+        }
+        float strength = confidence / (1.0 + pathMeters * 0.065);
+        float pan = dot(-toListener / listenerDistance, u[1].xyz);
+        float4 v = saturate(float4(strength, delay / MAX_ECHO, pan * 0.5 + 0.5, confidence));
+        out[index] = uchar4(round(v * 255.0));
+    }
     float3 rtShade(RTHit h, constant float4* u) {
         float3 lit = rtLit(h, u);
         float z = dot(h.p - u[0].xyz, u[3].xyz);
@@ -2893,7 +2979,8 @@ final class NativeGameView: PlatformView {
         out.motion = half4(half2(offset), half(in.prev.z), 1.0);
         return out;
     }
-    struct HUDOut { float4 position [[position]]; float4 color; };
+    // A negative alpha marks a soft quad (ground-fog wisps): alpha fades from the centre to the rim.
+    struct HUDOut { float4 position [[position]]; float4 color; float2 uv; float soft; };
     vertex HUDOut nativeHUDVertex(uint id [[vertex_id]], uint instance [[instance_id]],
                                   const device float4* rectangles [[buffer(0)]],
                                   constant float2& size [[buffer(1)]]) {
@@ -2902,9 +2989,14 @@ final class NativeGameView: PlatformView {
         float4 rect = rectangles[instance * 2];
         float4 color = rectangles[instance * 2 + 1];
         float2 p = (rect.xy + rect.zw * corners[id]) / size;
-        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), float4(nativeLinear(color.rgb), color.a)};
+        return {float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), float4(nativeLinear(color.rgb), abs(color.a)),
+                corners[id] * 2.0 - 1.0, color.a < 0.0 ? 1.0 : 0.0};
     }
-    fragment half4 nativeHUDFragment(HUDOut in [[stage_in]]) { return half4(in.color); }
+    fragment half4 nativeHUDFragment(HUDOut in [[stage_in]]) {
+        float a = in.color.a;
+        if (in.soft > 0.5) a *= max(0.0, 1.0 - length(in.uv));
+        return half4(half3(in.color.rgb), half(a));
+    }
 
     struct PresentOut { float4 position [[position]]; float2 uv; };
     vertex PresentOut nativeFullscreenVertex(uint id [[vertex_id]]) {

@@ -19,6 +19,7 @@ import { STBN_RG_B64, STBN_SIZE, STBN_SLICES } from "../../../../shared/arcade/g
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
+import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
 import { caveBotStep } from "../../../../shared/arcade/little-fire/autopilot";
 import { setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
@@ -243,6 +244,50 @@ function overlayQuad(x, y, w, h, r, g, b, a) {
   overlay.size += 8;
 }
 
+// Weather and small effects WebGL draws over the composite (fb.gpuOverlays: rain and dust streaks, snow,
+// ash, fireflies, ember dots, ground-fog wisps), in game pixels under the HUD. Dots are rectangles,
+// streaks a run of pixel steps, wisps soft quads (negative alpha: the HUD shader fades them radially).
+function packWeather(fb) {
+  const list = fb.gpuOverlays;
+  if (!list?.length) return;
+  for (const o of list) {
+    const r = o.r / 255, g = o.g / 255, b = o.b / 255;
+    if (o.kind === "dot") {
+      overlayQuad(Math.round(o.x), Math.round(o.y), Math.max(1, Math.round(o.w)), 1, r, g, b, o.a);
+    } else if (o.kind === "line") {
+      const dx = o.x1 - o.x0, dy = o.y1 - o.y0;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy)));
+      for (let i = 0; i < steps; i++) {
+        const t = steps === 1 ? 0 : i / (steps - 1);
+        overlayQuad(o.x0 + dx * t - 0.4, o.y0 + dy * t - 0.4, 0.8, 0.8, r, g, b, o.a);
+      }
+    } else if (o.rx > 0.25 && o.ry > 0.25) {
+      overlayQuad(o.x - o.rx, o.y - o.ry, o.rx * 2, o.ry * 2, r, g, b, -o.a);
+    }
+  }
+}
+
+// Acoustic echoes (fb.gpuAcoustics), scheduled as WebGL's renderer.ts does: a probe at most every
+// 120 ms, an impact at once, one request in flight. Metal answers with a 16×16 RGBA grid (the
+// nativeAcoustics kernel) a frame or two later, through acousticResult().
+let acousticPending = null;
+let acousticNextAt = 0;
+let acousticLastImpact = null;
+let acousticSpace = null;
+function requestAcoustics(fb) {
+  const request = fb.gpuAcoustics;
+  acousticSpace = request?.probe.space ?? null;
+  const now = performance.now();
+  // A request the renderer never encoded (a frame it skipped) is given up after half a second.
+  if (acousticPending && now - acousticPending.at > 500) acousticPending = null;
+  if (!request || acousticPending) return null;
+  const probe = request.probe;
+  if (probe.impact ? probe === acousticLastImpact : now < acousticNextAt) return null;
+  acousticNextAt = now + 120;
+  acousticPending = { probe, accept: request.accept, at: now };
+  return [...probe.source, ...probe.listener, probe.unitsPerMeter];
+}
+
 function rect(x, y, w, h, color, a = 1) {
   if (!capturing || w <= 0 || h <= 0 || a <= 0) return;
   const c = rgba(color);
@@ -430,6 +475,7 @@ function captureWorld(fb) {
   const camera = fb.recordCam;
   if (!camera || !fb.record) return true;
   capturing = true;
+  packWeather(fb);
   grassCount = fb.gpuStatic?.key === "lf-land" ? fb.gpuGrassCount : 0;
   uniforms[132] = fb.gpuScorchCount;
   if (fb.gpuScorchCount) uniforms.set(fb.gpuScorches, 136);
@@ -826,6 +872,18 @@ globalThis.nativeGame = {
       nativeTerrainRequest(JSON.stringify(work));
     });
   },
+  /** The Metal acoustic grid for the request in flight (empty when Metal could not trace it). */
+  acousticResult(samples) {
+    const pending = acousticPending;
+    acousticPending = null;
+    if (!pending) return;
+    if (pending.probe.impact) acousticLastImpact = pending.probe;
+    if (!samples || samples.length !== 1024) return;
+    if (acousticSpace !== pending.probe.space || performance.now() - pending.at > 350) return;
+    const { source: [x, y, z], listener, unitsPerMeter } = pending.probe;
+    const direct = Math.hypot(x - listener[0], y - listener[1], z - listener[2]) / unitsPerMeter;
+    pending.accept(pending.probe, strongestReflection(Uint8Array.from(samples), direct));
+  },
   terrainReady(reply) {
     const completed = reply ? JSON.parse(reply) : null;
     workerCells += completed?.cells.length ?? 0;
@@ -1017,11 +1075,14 @@ globalThis.nativeGame = {
       riverDirty = true;
     }
     const post = fb.gpuPost;
+    const acoustic = requestAcoustics(fb);
     const backdrop = fb.customBackdrop ? new Uint8Array(fb.buf32.buffer, fb.buf32.byteOffset, fb.w * fb.h * 4) : null;
     return { profile: Array.from(profile), uniforms, extraLights: uniforms[43] > 8 ? extraLights : null, cut,
       terrainUpdates, terrainRemovals,
       river: riverDirty ? river.view() : null, world: world.view(), overlay: overlay.view(),
       newMeshes, instances: packedInstances.view(), batches, shadowCasters, grass, grassCount, puddleMap,
+      // Balanced draws only this prefix of the tufts, as WebGL does.
+      grassBalancedCount: grassCount ? Math.min(grassCount, fb.gpuGrassBalancedCount ?? grassCount) : 0,
       // The same grade and post settings WebGL's composite and TAA finish read.
       post: post ? [post.bloom, post.vignette, post.grain, post.seed] : null,
       grade: changedGrade(fb.gradeLUT), hasGrade: !!fb.gradeLUT, gradeSat: fb.gradeSat,
@@ -1033,6 +1094,7 @@ globalThis.nativeGame = {
       bench: bench?.phase ?? null, benchNote: bench?.note ?? null, benchBotMs,
       focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1,
       // Where the GI probe grid centres: the hero, in games that have one.
+      acoustic,
       probeCenter: sim?.hero ? [sim.hero.x, sim.hero.y, sim.hero.z ?? 0] : null };
   }
 };
