@@ -169,15 +169,17 @@ export function drawCave(f: CaveFrame): void {
   const lanternBob = s.calm ? 0 : Math.sin(hero.walkPhase * 2) * 0.45;
   const lanternSway = s.calm ? 0 : Math.sin(s.animT * 0.1) * 0.35;
   const heroDownK = hero.knockdownTimer > 0 ? Math.min(1, hero.knockdownTimer / 18) : 0;
-  const lanternX = hero.x + fwdX * 1.5 + rightX * (8.1 + lanternSway);
-  const lanternY = hero.y + fwdY * 1.5 + rightY * (8.1 + lanternSway);
+  const lanternX = hero.x + fwdX * 1.5 + rightX * (5.6 + lanternSway);
+  const lanternY = hero.y + fwdY * 1.5 + rightY * (5.6 + lanternSway);
   const lanternZ = hero.z + 8.8 + lanternBob - 5.2 * heroDownK;
   const torch: RigPointLight = {
-    x: lanternX + rightX * 1.2,
-    y: lanternY + rightY * 1.2,
+    // The light sits a few units out from the lantern itself: far enough that the whole hero is
+    // outside the shadow hole (so it casts one whole shadow), close enough that nobody notices.
+    x: lanternX + rightX * 3.7,
+    y: lanternY + rightY * 3.7,
     z: lanternZ + 2.2,
     // The hole only clears the lantern's own frame: the hero stays fully outside it (the
-    // nearest point of the body is ~6 away), so the hero casts a whole shadow, never fragments.
+    // nearest point of the body is ~6 away), so the hero never casts a broken shadow.
     r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 3,
   };
   const points = [torch, ...chosen];
