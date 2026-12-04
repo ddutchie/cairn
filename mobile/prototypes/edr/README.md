@@ -885,3 +885,19 @@ simulation after a 5 s warm-up and writes `Documents/view-NAME.png` for each vie
 one second apart. That gives the same frame in every pass, with TAA converged,
 ready to compare or composite. `--freeze N` freezes the simulation at frame N on
 its own. Captures show non-finite pixels in magenta and log how many there are.
+
+## Cave benchmark (`--bench-cave`)
+
+A scripted run for profiling: the hero walks from camp to the cavern mouth ("walk", sidestepping
+whatever holds it up), goes in, and fights through with the cave bot (`caveBotStep` in
+`shared/arcade/little-fire/autopilot.ts`) for 90 seconds ("cave"). The hero can't die and the fire
+can't go out, so every run covers the same ground. At the end it logs a summary per phase and writes
+it to `Documents/bench.txt`:
+
+- frame rate, missed refreshes and present gaps (device only; the simulator has no present times)
+- CPU frame p50/p95/p99, split into JS and upload/encode, and GPU p50/p95/p99
+- mean JS spans (sim, terrain, props, actors, effects, HUD, blit)
+- the slowest frame, broken down into its spans, the whole draw, packing, the sim loop and the
+  bench bot's own time (kept out of the sim span)
+
+Combine it with `--quality`, `--gpu-timers` and the other flags as usual.

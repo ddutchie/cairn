@@ -19,6 +19,7 @@ import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "../../../../shared/arcade/gp
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
+import { caveBotStep } from "../../../../shared/arcade/little-fire/autopilot";
 import { setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
 import { createTerrainBackground } from "../../../../shared/arcade/little-fire/passes/terrain-work";
@@ -67,6 +68,53 @@ const noop = () => {};
 // prototype's Night 8 fixture when nothing boots it.
 let sim, renderer, outbox;
 let paused = false;
+/**
+ * `--bench-cave`: a scripted run for profiling. The hero walks from camp to the cavern mouth
+ * ("walk"), goes in ("cave") and fights through with the cave bot for BENCH_CAVE_STEPS, then
+ * "done". The hero can't die, so every run covers the same ground.
+ */
+let bench = null;
+const BENCH_WALK_STEPS = 60 * 40, BENCH_CAVE_STEPS = 60 * 90;
+function benchStep() {
+  // Nothing ends the run: the hero can't die and the fire can't go out.
+  sim.hero.hp = sim.hero.maxHp;
+  if (sim.fire) sim.fire.fuel = sim.fire.maxFuel;
+  bench.steps++;
+  if (bench.phase === "walk") {
+    const mouth = sim.caveEntrance;
+    if (!mouth) { bench.phase = "done"; return; }
+    // Straight at the mouth, sidestepping for a moment whenever something (a tree) holds the hero up.
+    if (bench.steps % 30 === 0) {
+      const moved = Math.hypot(sim.hero.x - (bench.lastX ?? 0), sim.hero.y - (bench.lastY ?? 0));
+      if (moved < 6 && bench.steps > 30) bench.sidestep = 45 * (bench.side = -(bench.side ?? 1));
+      bench.lastX = sim.hero.x;
+      bench.lastY = sim.hero.y;
+    }
+    const dx = mouth.x - sim.hero.x, dy = mouth.y - sim.hero.y, len = Math.hypot(dx, dy) || 1;
+    if (bench.sidestep) {
+      const k = Math.sign(bench.sidestep);
+      sim.moveTarget = { x: sim.hero.x - dy / len * 40 * k + dx / len * 10, y: sim.hero.y + dx / len * 40 * k + dy / len * 10 };
+      bench.sidestep -= k;
+    } else sim.moveTarget = { x: mouth.x, y: mouth.y };
+    if (Math.hypot(mouth.x - sim.hero.x, mouth.y - sim.hero.y) < 14 || bench.steps > BENCH_WALK_STEPS) {
+      if (bench.steps > BENCH_WALK_STEPS) bench.note = "walk timed out; placed at the mouth";
+      Object.assign(sim.hero, mouth);
+      sim.moveTarget = null;
+      if (!sim.enterCave()) {
+        bench.note = `cave refused: state ${sim.state}, phase ${sim.phase}, attempted ${sim.caveMode?.caveAttempted}`;
+        bench.phase = "done";
+        return;
+      }
+      bench.phase = "cave";
+      bench.steps = 0;
+    }
+  } else if (bench.phase === "cave") {
+    if (!sim.cave || bench.steps > BENCH_CAVE_STEPS) { bench.phase = "done"; return; }
+    if (sim.caveChestOpen) sim.chooseCaveReward(0);
+    sim.storyCard = null;
+    caveBotStep(sim);
+  }
+}
 let probe;
 let hostHud = null;
 let lastW = 233, lastH = 320;
@@ -792,6 +840,13 @@ globalThis.nativeGame = {
   up() { sim.up(); },
   key(code, down) { if (!paused) sim.setKey?.(code, down); },
   setDaylight() { sim.setPhase("day"); },
+  startBench() {
+    sim.setPhase("day");
+    sim.discoverCave();
+    // The fixture's day may already have spent its cavern visit.
+    if (sim.caveMode) sim.caveMode.caveAttempted = false;
+    bench = { phase: "walk", steps: 0, botMs: 0 };
+  },
   /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
   setCave(wade) {
     sim.setPhase("day");
@@ -831,6 +886,7 @@ globalThis.nativeGame = {
     renderer.wet = 1;
   },
   frame(steps, alpha, residentRiver, residentMeshes, skipBlobShadows, metalSway, shadows, debug, point, pointView, flatTerrain) {
+    const frameStart = performance.now();
     directionalShadows = shadows;
     shadowDebug = debug;
     pointShadows = point;
@@ -868,10 +924,26 @@ globalThis.nativeGame = {
       }
       sim.hero.z = sim.surfaceZ(sim.hero.x, sim.hero.y);
     } else if (!paused) {
-      for (let i = 0; i < steps; i++) sim.step();
+      for (let i = 0; i < steps; i++) {
+        if (bench && bench.phase !== "done") {
+          const b0 = performance.now();
+          benchStep();
+          bench.botMs += performance.now() - b0;
+        }
+        sim.step();
+      }
     }
     profile[0] = performance.now() - simStart;
+    const simLoopMs = profile[0];
+    let benchBotMs = 0;
+    if (bench) {
+      benchBotMs = bench.botMs;
+      profile[0] -= benchBotMs;
+      bench.botMs = 0;
+    }
+    const outboxStart = performance.now();
     if (!paused) outbox.afterSteps(arcadeFx(), true);
+    const outboxMs = performance.now() - outboxStart;
     capturing = false;
     mode2d = false;
     flatLand = flatTerrain;
@@ -896,7 +968,9 @@ globalThis.nativeGame = {
       fb.drawResidentRiver = residentRiver ? captureRiver : undefined;
       fb.drawResidentMesh = residentMeshes ? (metalSway ? captureMesh : captureRigidMesh) : undefined;
     }
+    const drawStart = performance.now();
     renderer.draw(alpha);
+    const drawMs = performance.now() - drawStart;
     outbox.afterDraw(arcadeFx(), paused);
     outbox.ambience(performance.now(), paused);
     if (probe !== undefined) {
@@ -924,6 +998,7 @@ globalThis.nativeGame = {
         backdrop: surf2d.pixels, backdropW: surf2d.w, backdropH: surf2d.h,
         bloomWide: 0, focus: null, billboards: billboards.view(), foam: 0, gi: 1 };
     }
+    const packStart = performance.now();
     packInstances();
     packBillboards(fb.gpuBillboards);
     if (!riverSeen && riverVersion !== -1) {
@@ -943,6 +1018,9 @@ globalThis.nativeGame = {
       sky: packSky(fb), fog: packFogExtra(fb),
       backdrop, backdropW: backdrop ? fb.w : 0, backdropH: backdrop ? fb.h : 0,
       bloomWide: fb.bloomWide ?? 0,
+      drawMs, packMs: performance.now() - packStart, newMeshCount: newMeshes.length,
+      outboxMs, preSimMs: simStart - frameStart, totalMs: performance.now() - frameStart, simLoopMs, steps,
+      bench: bench?.phase ?? null, benchNote: bench?.note ?? null, benchBotMs,
       focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1 };
   }
 };

@@ -270,6 +270,26 @@ final class NativeGameView: PlatformView {
     private var buildTimes: [Double] = []
     private var recordTimes: [Double] = []
     private var profileTotals = [Double](repeating: 0, count: 27)
+    /// `--bench-cave`: per-phase timings of the scripted camp → cavern run, summarised at "done".
+    private struct BenchPhase {
+        var start: CFTimeInterval = 0, end: CFTimeInterval = 0
+        var cpu: [Double] = [], js: [Double] = [], upload: [Double] = [], gpu: [Double] = [], gaps: [Double] = []
+        /// The slowest frame: its CPU ms, then its JS spans.
+        var peak: [Double] = []
+        /// The bench bot's own time (pathing, choices), kept out of the sim span.
+        var bot: [Double] = []
+        /// The slowest frame's whole draw, its packing after the draw, and how many meshes it first sent.
+        var peakExtra: [Double] = []
+        var missed = 0
+        var profile = [Double](repeating: 0, count: 27)
+        var profileFrames = 0
+    }
+    private var benchPhase: String?
+    private var benchOrder: [String] = []
+    private var benchStats: [String: BenchPhase] = [:]
+    private var benchReported = false
+    private var benchNote: String?
+    private var benchFrameExtra: [Double] = []
     private var peakProfile: [Double] = []
     private var peakPropsProfile: [Double] = []
     private var peakLandProfile: [Double] = []
@@ -329,6 +349,9 @@ final class NativeGameView: PlatformView {
         if let exception = context.exception { throw NativeGameError.script(exception.toString()) }
         if ProcessInfo.processInfo.arguments.contains("--cave") || ProcessInfo.processInfo.arguments.contains("--cave-water") {
             game.invokeMethod("setCave", withArguments: [ProcessInfo.processInfo.arguments.contains("--cave-water")])
+        }
+        if ProcessInfo.processInfo.arguments.contains("--bench-cave") {
+            game.invokeMethod("startBench", withArguments: [])
         }
         if ProcessInfo.processInfo.arguments.contains("--shadow-day") {
             game.invokeMethod("setDaylight", withArguments: [])
@@ -814,6 +837,13 @@ final class NativeGameView: PlatformView {
         }
         recordTimes.append(recordMS)
         buildTimes.append((CACurrentMediaTime() - recorded) * 1000)
+        if let phase = frame.objectForKeyedSubscript("bench"), phase.isString, let name = phase.toString() {
+            if let note = frame.objectForKeyedSubscript("benchNote"), note.isString { benchNote = note.toString() }
+            benchFrameExtra = ["drawMs", "packMs", "newMeshCount", "outboxMs", "preSimMs", "totalMs", "simLoopMs", "benchBotMs", "steps"].map { frame.objectForKeyedSubscript($0)?.toDouble() ?? 0 }
+            if name != "done", let bot = frame.objectForKeyedSubscript("benchBotMs")?.toDouble() { benchStats[name]?.bot.append(bot) }
+            noteBench(name, jsMS: recordMS, uploadMS: (CACurrentMediaTime() - recorded) * 1000,
+                      profile: frame.objectForKeyedSubscript("profile")?.toArray() as? [Double])
+        }
 
         stepQuality()
         if !is2DOnly, let rayScene, quality >= .balanced {
@@ -1174,6 +1204,10 @@ final class NativeGameView: PlatformView {
             let gap = time - lastPresent
             pace.presentGaps.append(gap * 1000)
             pace.missedPresents += max(0, Int((gap / refresh).rounded()) - 1)
+            if let phase = benchPhase, phase != "done" {
+                benchStats[phase]?.gaps.append(gap * 1000)
+                benchStats[phase]?.missed += max(0, Int((gap / refresh).rounded()) - 1)
+            }
         }
         lastPresent = time
     }
@@ -1533,6 +1567,7 @@ final class NativeGameView: PlatformView {
 
     private func countFrame(gpuMS: Double) {
         gpuTimes.append(gpuMS)
+        if let phase = benchPhase, phase != "done" { benchStats[phase]?.gpu.append(gpuMS) }
         let now = CACurrentMediaTime()
         if reportStart == 0 { reportStart = now; return }
         frames += 1
@@ -1752,6 +1787,75 @@ final class NativeGameView: PlatformView {
         return nil
     }
     #endif
+
+    private func noteBench(_ name: String, jsMS: Double, uploadMS: Double, profile: [Double]?) {
+        let cpuMS = jsMS + uploadMS
+        let now = CACurrentMediaTime()
+        if name != benchPhase {
+            if let previous = benchPhase { benchStats[previous]?.end = now }
+            benchPhase = name
+            if name != "done", benchStats[name] == nil {
+                benchOrder.append(name)
+                benchStats[name] = BenchPhase(start: now)
+            }
+            report?("Bench phase: \(name)")
+        }
+        if name == "done" {
+            if !benchReported { benchReported = true; writeBenchSummary() }
+            return
+        }
+        benchStats[name]?.cpu.append(cpuMS)
+        benchStats[name]?.js.append(jsMS)
+        benchStats[name]?.upload.append(uploadMS)
+        if let profile, profile.count == 27, cpuMS > (benchStats[name]?.peak.first ?? 0) {
+            benchStats[name]?.peak = [cpuMS, jsMS, uploadMS] + profile
+            benchStats[name]?.peakExtra = benchFrameExtra
+        }
+        if let profile, profile.count == 27 {
+            for i in profile.indices { benchStats[name]?.profile[i] += profile[i] }
+            benchStats[name]?.profileFrames += 1
+        }
+    }
+
+    /// One block per phase: frame rate, CPU and GPU percentiles, missed refreshes and the JS spans.
+    /// Logged and written to Documents/bench.txt.
+    private func writeBenchSummary() {
+        func pct(_ values: [Double], _ p: Double) -> Double {
+            let o = values.sorted()
+            return o.isEmpty ? 0 : o[Int(Double(o.count - 1) * p)]
+        }
+        var text = "BENCH cave · quality \(quality.name) · \(width)×\(height) · thermal \(ProcessInfo.processInfo.thermalState.rawValue)\(benchNote.map { " · " + $0 } ?? "")\n"
+        for name in benchOrder {
+            guard let b = benchStats[name] else { continue }
+            let secs = max(0.001, b.end - b.start)
+            let n = Double(max(1, b.profileFrames))
+            let m = b.profile.map { $0 / n }
+            text += String(format: "[%@] %.1f s · %.1f fps · missed %d · gap p95 %.2f max %.2f ms\n",
+                           name, secs, Double(b.cpu.count) / secs, b.missed, pct(b.gaps, 0.95), b.gaps.max() ?? 0)
+            text += String(format: "  CPU frame p50 %.2f p95 %.2f p99 %.2f · GPU p50 %.2f p95 %.2f p99 %.2f ms\n",
+                           pct(b.cpu, 0.5), pct(b.cpu, 0.95), pct(b.cpu, 0.99), pct(b.gpu, 0.5), pct(b.gpu, 0.95), pct(b.gpu, 0.99))
+            text += String(format: "  JS mean ms: sim %.2f · setup %.2f · terrain %.2f · camp %.2f · props %.2f · actors %.2f · effects %.2f · overlay %.2f · HUD %.2f · blit %.2f\n",
+                           m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[19], m[20], m[7])
+            text += String(format: "  (bench bot mean %.2f max %.2f ms, in JS but not in sim)\n", b.bot.reduce(0, +) / Double(max(1, b.bot.count)), b.bot.max() ?? 0)
+            text += String(format: "  JS p95 %.2f p99 %.2f · upload+encode p95 %.2f p99 %.2f ms\n",
+                           pct(b.js, 0.95), pct(b.js, 0.99), pct(b.upload, 0.95), pct(b.upload, 0.99))
+            if b.peak.count == 30 {
+                let k = Array(b.peak[3...])
+                text += String(format: "  Slowest frame %.2f ms (JS %.2f, upload %.2f): sim %.2f · terrain %.2f (land cache %.2f) · props %.2f · actors %.2f · effects %.2f · blit %.2f\n",
+                               b.peak[0], b.peak[1], b.peak[2], k[0], k[2], k[11], k[4], k[5], k[6], k[7])
+                if b.peakExtra.count == 9 {
+                    let e = b.peakExtra
+                    text += String(format: "  Slowest frame's JS: total %.2f · before sim %.2f · outbox (events, save) %.2f · whole draw %.2f · pack %.2f ms · %.0f new meshes\n", e[5], e[4], e[3], e[0], e[1], e[2])
+                    text += String(format: "  Slowest frame's sim loop %.2f (bot %.2f) over %.0f steps\n", e[6], e[7], e[8])
+                }
+            }
+        }
+        report?(text)
+        NSLog("%@", text)
+        if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            try? text.write(to: docs.appendingPathComponent("bench.txt"), atomically: true, encoding: .utf8)
+        }
+    }
 
     private enum NativeGameError: Error { case unavailable, script(String) }
 
