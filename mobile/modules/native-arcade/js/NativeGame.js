@@ -352,7 +352,8 @@ function getGlyphRuns(font, index) {
   return runs;
 }
 
-const meshes = new WeakMap();
+// Each resident mesh carries its batch on itself: a WeakMap lookup per drawn mesh was slow in Hermes.
+const BATCH = Symbol("nativeBatch");
 const packedInstances = new Stream();
 const billboards = new Stream(1024);
 const skyParams = new Float32Array(12);
@@ -410,14 +411,14 @@ function evictMesh() {
   let oldest = null;
   for (const b of residentBatches) if (b && b.lastFrame < meshFrame - 1 && (!oldest || b.lastFrame < oldest.lastFrame)) oldest = b;
   if (!oldest) return false;
-  meshes.delete(oldest.mesh);
+  oldest.mesh[BATCH] = undefined;
   meshTriangles -= oldest.triangles;
   residentBatches[oldest.id - 1] = null;
   freeMeshIds.push(oldest.id);
   return true;
 }
 function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY = 0, swayZ = 0, swayWeightScale = 0, spec = 0, shin = 0) {
-  let batch = meshes.get(mesh);
+  let batch = mesh[BATCH];
   if (!batch) {
     const triangles = mesh.tris.length;
     if (triangles > MESH_TRIANGLES) return false;
@@ -427,7 +428,7 @@ function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY 
     const id = freeMeshIds.pop() ?? residentBatches.length + 1;
     batch = { id, mesh, triangles, lastFrame: meshFrame, instances: new Stream() };
     residentBatches[id - 1] = batch;
-    meshes.set(mesh, batch);
+    mesh[BATCH] = batch;
     meshTriangles += triangles;
     const geometry = new Stream();
     writeWorld(mesh.tris, geometry, mesh);
@@ -696,9 +697,11 @@ const surface = {
       rect(Math.round(x1 + (x2 - x1) * t), Math.round(y1 + (y2 - y1) * t), 1, 1, c, a);
     }
   },
-  drawCircle(cx, cy, r, c, a, stroke) {
+  drawCircle(cx, cy, r, c, a = 1, stroke) {
     if (mode2d) { const [cr, cg, cb] = rgba255(c); surf2d.drawCircle(cx, cy, r, cr, cg, cb, a, stroke); return; }
     if (!capturing || r <= 0 || a <= 0) return;
+    const [cr, cg, cb] = rgba(c);
+    const quad = (x, y, w, h) => overlayQuad(x, y, w, h, cr, cg, cb, a);
     const step = 0.5;
     const rows = Math.ceil(r / step);
     const innerR = Math.max(0, r - 1);
@@ -711,19 +714,19 @@ const surface = {
       if (stroke) {
         const i2 = innerR2 - y * y;
         if (i2 <= 0) {
-          rect(cx - outer, cy + y - step * 0.5, outer * 2, step, c, a);
+          quad(cx - outer, cy + y - step * 0.5, outer * 2, step);
         } else {
           const inner = Math.sqrt(i2);
           const w = Math.max(0.75, outer - inner);
-          rect(cx - outer, cy + y - step * 0.5, w, step, c, a);
-          rect(cx + inner, cy + y - step * 0.5, w, step, c, a);
+          quad(cx - outer, cy + y - step * 0.5, w, step);
+          quad(cx + inner, cy + y - step * 0.5, w, step);
         }
       } else {
-        rect(cx - outer, cy + y - step * 0.5, outer * 2, step, c, a);
+        quad(cx - outer, cy + y - step * 0.5, outer * 2, step);
       }
     }
   },
-  drawGlyphs(font, indices, x, y, k, c, a) {
+  drawGlyphs(font, indices, x, y, k, c, a = 1) {
     if (mode2d) {
       const [cr, cg, cb] = rgba255(c);
       for (const index of indices) {
@@ -735,11 +738,13 @@ const surface = {
       }
       return;
     }
-    if (!capturing) return;
+    if (!capturing || a <= 0 || k <= 0) return;
+    // The colour once per string, not per pixel run.
+    const [r, g, b] = rgba(c);
     for (const index of indices) {
       const runs = getGlyphRuns(font, index);
       for (let i = 0; i < runs.length; i += 3) {
-        rect(x + runs[i] * k, y + runs[i + 1] * k, runs[i + 2] * k, k, c, a);
+        overlayQuad(x + runs[i] * k, y + runs[i + 1] * k, runs[i + 2] * k, k, r, g, b, a);
       }
       x += ADVANCE * k;
     }

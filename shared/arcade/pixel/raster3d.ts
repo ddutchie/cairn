@@ -622,6 +622,19 @@ export function glowOf(r: number, g: number, b: number, lr: number, lg: number, 
 }
 
 /** Software 3D framebuffer with Z-buffer and sky/fog gradient. */
+/**
+ * One reused 3×4 transform for `drawResidentMesh`, which copies it straight away. A fresh array per
+ * mesh was ~200 allocations a frame on the phone's interpreter.
+ */
+const RESIDENT_TRANSFORM = new Float32Array(12);
+function residentTransform(c: number, s: number, scale: number, tx: number, ty: number, tz: number): Float32Array {
+  const m = RESIDENT_TRANSFORM;
+  m[0] = c * scale; m[1] = -s * scale; m[2] = 0; m[3] = tx;
+  m[4] = s * scale; m[5] = c * scale; m[6] = 0; m[7] = ty;
+  m[8] = 0; m[9] = 0; m[10] = scale; m[11] = tz;
+  return m;
+}
+
 export class Framebuffer3D {
   readonly w: number;
   readonly h: number;
@@ -780,7 +793,7 @@ export class Framebuffer3D {
                         cx: number, cy: number, cz: number, r: number, g: number, b: number,
                         emit: number, sunMul: number, lit: boolean) => void;
   /** Optional backend accepting a mesh-space to world-space affine matrix (three rows of four). */
-  drawResidentMesh?: (mesh: Mesh3D, transform: readonly number[], tint: number,
+  drawResidentMesh?: (mesh: Mesh3D, transform: ArrayLike<number>, tint: number,
                       emit: number | undefined, sunMul: number, lit: boolean,
                       swayX?: number, swayY?: number, swayZ?: number, swayWeightScale?: number,
                       spec?: number, shin?: number) => boolean;
@@ -1660,11 +1673,7 @@ export class Framebuffer3D {
         // A resident copy casts from the GPU's own shadow pass (and is clipped from the view), so
         // nothing goes triangle by triangle through JS; a cave's off-screen chunks were ~2k a frame.
         if (this.drawResidentMesh && !this.stipple &&
-            this.drawResidentMesh(sm, [
-              c * scale, -s * scale, 0, tx,
-              s * scale, c * scale, 0, ty,
-              0, 0, scale, tz,
-            ], tint, emit, sunMul, true, this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH), spec, shin)) return;
+            this.drawResidentMesh(sm, residentTransform(c, s, scale, tx, ty, tz), tint, emit, sunMul, true, this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH), spec, shin)) return;
         const tris = sm.tris;
         this.triMist = 0;
         for (let i = 0; i < tris.length; i++) {
@@ -1689,11 +1698,7 @@ export class Framebuffer3D {
     }
     const c = Math.cos(yaw), s = Math.sin(yaw);
     if (this.gpuOnly && this.drawResidentMesh && !this.stipple &&
-        this.drawResidentMesh(mesh, [
-          c * scale, -s * scale, 0, tx,
-          s * scale, c * scale, 0, ty,
-          0, 0, scale, tz,
-        ], tint, emit, sunMul, this.lights !== null,
+        this.drawResidentMesh(mesh, residentTransform(c, s, scale, tx, ty, tz), tint, emit, sunMul, this.lights !== null,
         this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH), spec, shin)) return;
     const pm = getPackedMesh(mesh);
     const pn = pm.n;
