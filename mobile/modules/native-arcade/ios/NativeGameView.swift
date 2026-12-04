@@ -883,6 +883,8 @@ final class NativeGameView: PlatformView {
         frameUniforms[436] = Float(frame.num("puddleLevel") ?? 0)
         // u[109].y = rain falling now (raindrop rings); u[110...113] = heat shimmer columns over fires.
         frameUniforms[437] = Float(frame.num("rain") ?? 0)
+        // u[109].z = northern lights (snowy nights), 0..1.
+        frameUniforms[438] = Float(frame.num("aurora") ?? 0)
         let heat = frame.doubles("heat") ?? []
         for i in 0..<16 { frameUniforms[440 + i] = Float(heat.count == 16 ? heat[i] : 0) }
         if let extra = frame.doubles("extraLights"), extra.count == 64 {
@@ -2601,10 +2603,14 @@ final class NativeGameView: PlatformView {
         if (cover <= 0.001 || d.z <= 0.02) return float4(0.0);
         float2 p = d.xy / (d.z + 0.08) * 3.2 + float2(time * 0.022, time * 0.009);
         float n = skyFbm(p);
-        float edge = 1.0 - cover * 0.62;
-        float a = smoothstep(edge - 0.06, edge + 0.16, n) * smoothstep(0.02, 0.22, d.z);
+        // Pixel-art clouds: crisper edges than a soft fade, coverage in three steps (wisp, half,
+        // solid) and light in three bands (shade, mid, sunlit), so they read as drawn shapes.
+        float edge = 1.0 - cover * 0.7;
+        float a = smoothstep(edge - 0.03, edge + 0.09, n) * smoothstep(0.02, 0.16, d.z);
+        a = floor(a * 3.0 + 0.35) / 3.0;
         if (a <= 0.001) return float4(0.0);
         float lit = clamp((n - skyFbm(p + sunDir.xy * 0.18)) * 4.0 + 0.5, 0.0, 1.0);
+        lit = floor(lit * 2.99) / 2.0;
         float day = clamp(dot(top, float3(0.299, 0.587, 0.114)) / 140.0, 0.0, 1.0);
         float3 base = mix(hor, top, 0.25) * mix(0.62, 1.0, day) + float3(70.0) * day;
         float3 sun = sunCol * 255.0 * (0.18 + 0.32 * lit) * mix(0.4, 1.0, day);
@@ -2613,7 +2619,9 @@ final class NativeGameView: PlatformView {
         float toward = max(dot(normalize(d), sunDir), 0.0);
         float3 under = skyTint(moonK) * 255.0 * low * (0.18 + 0.4 * lit) * (0.5 + 0.5 * toward) * mix(1.0, 0.25, moonK);
         float storm = smoothstep(0.55, 1.0, cover);
-        float3 col = (base + sun + under * (1.0 - 0.6 * storm)) * (1.0 - 0.38 * storm);
+        // Thick middles darken a step, like a cloud's shaded belly.
+        float belly = step(edge + 0.22, n) * 0.12;
+        float3 col = (base + sun + under * (1.0 - 0.6 * storm)) * (1.0 - 0.38 * storm) * (1.0 - belly);
         col = mix(col, float3(dot(col, float3(0.333))), 0.35 * storm);
         return float4(col, a * mix(0.85, 0.97, storm));
     }
@@ -2636,6 +2644,36 @@ final class NativeGameView: PlatformView {
             out[i * 9 + k * 3] = w.x; out[i * 9 + k * 3 + 1] = w.y; out[i * 9 + k * 3 + 2] = w.z;
         }
     }
+    // Northern lights (u[109].z, snowy nights): two curtains hanging low over the sky. Each
+    // has a sharp green hem that wanders round the horizon, fading upward into violet, and is
+    // streaked with vertical rays that drift. Sampled on a 3-pixel grid of azimuth and height
+    // and lit in four steps, so it reads as pixel art; only on a dark sky.
+    float3 nativeAurora(float3 d, float3 top, float time, float k, float cell) {
+        if (k <= 0.001 || d.z <= 0.02) return float3(0.0);
+        float dark = clamp((70.0 - dot(top, float3(0.299, 0.587, 0.114))) / 40.0, 0.0, 1.0);
+        if (dark <= 0.0) return float3(0.0);
+        float step3 = cell * 3.0;
+        float el = floor(d.z / step3) * step3;
+        float az = atan2(d.y, d.x);
+        float azStep = step3 / max(length(d.xy), 0.2);
+        az = floor(az / azStep) * azStep;
+        float3 col = 0.0;
+        for (int b = 0; b < 2; b++) {
+            float off = float(b) * 2.1;
+            float hem = 0.09 + 0.07 * float(b) + 0.05 * sin(az * 2.0 + time * 0.07 + off) + 0.025 * sin(az * 5.0 - time * 0.12 + off);
+            float span = pow(0.5 + 0.5 * sin(az * 1.0 + off * 1.7 + time * 0.02), 2.0);
+            float above = el - hem;
+            float curtain = above >= 0.0 ? exp(-above / 0.16) : exp(-above * above / 0.0003);
+            float ray1 = 0.5 + 0.5 * sin(az * 120.0 + skyNoise(float2(az * 9.0 + off, time * 0.25)) * 9.0);
+            float ray2 = 0.5 + 0.5 * sin(az * 47.0 - time * 0.4 + off);
+            float rays = 0.5 + 0.5 * ray1 * (0.5 + 0.5 * ray2);
+            float light = curtain * rays * span * (0.7 + 0.3 * sin(time * 0.5 + az * 3.0 + off));
+            light = floor(min(light * 1.3, 1.0) * 4.0 + 0.25) / 4.0;
+            float3 tint = mix(float3(80.0, 255.0, 160.0), float3(170.0, 90.0, 255.0), smoothstep(0.04, 0.28, max(above, 0.0)));
+            col += tint * light;
+        }
+        return col * (k * dark * 0.6);
+    }
     // Everything in the sky over its base gradient `col` (0..255), seen along `ray`: stars,
     // scattering, the sun or moon disc, clouds and the rainbow. `cell` is the size of one pixel
     // in direction units (the stars' grid and the moon's mottling). The screen sky and every
@@ -2648,6 +2686,9 @@ final class NativeGameView: PlatformView {
         float sunLuma = dot(sunCol, float3(0.299, 0.587, 0.114));
         float sd = max(dot(ray, sunDir), 0.0);
         col += skyStars(ray, top, time, cell);
+        float3 aurora = nativeAurora(ray, top, time, u[109].z, cell);
+        col += aurora;
+        glow += aurora * (0.35 / 255.0);
         col += skyScatter(ray, sunDir, sunCol);
         if (sunLuma > 0.08) glow += sunCol * (pow(sd, 48.0) * 0.45);
         // The sun by day, the moon by night.

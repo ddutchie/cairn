@@ -808,6 +808,8 @@ export class Framebuffer3D {
   skyClouds = 0;
   /** Rainbow strength 0..1 (Little Fire, after rain), drawn by the GPU skies. */
   skyRainbow = 0;
+  /** Northern lights, 0..1 (the native renderer draws them). */
+  skyAurora = 0;
   /** Heat shimmer columns: up to 4 × (base u, base v, height, strength) in screen 0..1, y down. */
   heatHaze: Float32Array | null = null;
   /** GPU only, set by the game: multiplies the GI bounce light (1 = the engine's default). */

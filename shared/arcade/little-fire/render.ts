@@ -217,6 +217,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private flash = 0;
   /** Rainbow strength 0..1: after rain, in daylight, while puddles still stand. */
   private rainbow = 0;
+  /** Northern lights over a snowy night, eased in and out (0..1). */
+  private aurora = 0;
   /** Ticks left of wet footprints after the hero walks through a puddle. */
   private wetFeet = 0;
   /** Eased cloud cover for the GPU sky and reflections (see SKY_COVER). */
@@ -1001,10 +1003,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.fogB = hb = strikeLit(hb, 225);
     this.configurePost(hr, hg, hb);
     // Cloud cover follows the day's weather, eased so a squall rolls in.
-    const coverTarget = SKY_COVER[s.weather] ?? 0.3;
+    // Under the aurora the snow clouds break up so it shows.
+    const coverTarget = (SKY_COVER[s.weather] ?? 0.3) * (1 - 0.6 * this.aurora);
     this.skyCover += (coverTarget - this.skyCover) * 0.01;
     fb.skyClouds = this.skyCover;
     fb.skyRainbow = this.rainbow;
+    fb.skyAurora = this.aurora;
     fb.clearSky(strikeLit(tr, 175), strikeLit(tg, 180), strikeLit(tb, 210), hr, hg, hb, 0.35);
 
     const prof = this.fb.prof;
@@ -1149,6 +1153,9 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       this.rain += (rainTarget - this.rain) * 0.02;
       const bowTarget = !s.cave && !isRainy(s.weather) && playing ? clamp((this.puddleLevel - 0.25) / 0.35, 0, 1) * clamp((s.daylight - 0.45) / 0.3, 0, 1) : 0;
       this.rainbow += (bowTarget - this.rainbow) * 0.008;
+      // A snowy night clears enough for the northern lights.
+      const auroraTarget = !s.cave && s.weather === "snow" ? clamp((0.4 - s.daylight) / 0.2, 0, 1) : 0;
+      this.aurora += (auroraTarget - this.aurora) * 0.006;
       if (this.wetFeet > 0) this.wetFeet--;
     }
     // A strike: full flash, a dip, a second dimmer stroke, then a fade.

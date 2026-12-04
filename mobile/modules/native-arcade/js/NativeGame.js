@@ -1193,7 +1193,7 @@ globalThis.nativeGame = {
       focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1,
       // Where the GI probe grid centres: the hero, in games that have one.
       acoustic, hearing,
-      puddleLevel: fb.gpuLandWetness?.level ?? 0, rain: fb.gpuLandWetness?.rain ?? 0,
+      puddleLevel: fb.gpuLandWetness?.level ?? 0, rain: fb.gpuLandWetness?.rain ?? 0, aurora: fb.skyAurora ?? 0,
       heat: fb.heatHaze ? Array.from(fb.heatHaze) : null,
       cutaway: hero && cutaway > 0.01 ? [hero.x, hero.y, hero.z + 7, cutaway] : null,
       probeCenter: sim?.hero ? [sim.hero.x, sim.hero.y, sim.hero.z ?? 0] : null };

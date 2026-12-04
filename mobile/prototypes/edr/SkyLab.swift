@@ -34,6 +34,8 @@ final class SkyLabController: UIViewController {
     private let playButton = UIButton(type: .system)
     private let coverPicker = UISegmentedControl(items: ["No clouds", "Clear", "Mist", "Storm"])
     private let windPicker = UISegmentedControl(items: ["Calm", "Breeze", "Storm"])
+    private let auroraPicker = UISegmentedControl(items: ["No aurora", "Aurora"])
+    private var aurora: Float = 0
     private static let covers: [Float] = [0, 0.3, 0.62, 1]
     private static let winds: [Float] = [0, 4.8, 10]
 
@@ -66,11 +68,13 @@ final class SkyLabController: UIViewController {
         windPicker.selectedSegmentIndex = 0
         windPicker.addAction(UIAction { [unowned self] _ in wind = Self.winds[windPicker.selectedSegmentIndex] }, for: .valueChanged)
         wind = Self.winds[0]
+        auroraPicker.selectedSegmentIndex = 0
+        auroraPicker.addAction(UIAction { [unowned self] _ in aurora = Float(auroraPicker.selectedSegmentIndex) }, for: .valueChanged)
         setPlaying(true)
 
         let row = UIStackView(arrangedSubviews: [playButton, slider])
         row.spacing = 12
-        let panel = UIStackView(arrangedSubviews: [label, row, coverPicker, windPicker])
+        let panel = UIStackView(arrangedSubviews: [label, row, coverPicker, windPicker, auroraPicker])
         panel.axis = .vertical
         panel.spacing = 8
         panel.translatesAutoresizingMaskIntoConstraints = false
@@ -165,6 +169,7 @@ final class SkyLabController: UIViewController {
         uniforms[75] = SIMD4(row[8], row[9], row[10], 0.35)
         uniforms[76] = SIMD4(row[11], row[12], row[13], 0)
         uniforms[77] = SIMD4(cover, 0, 1, 0)
+        uniforms[109] = SIMD4(0, 0, aurora, 0)
 
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
