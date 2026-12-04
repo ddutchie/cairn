@@ -44,11 +44,10 @@ describe("the fog of war", () => {
     expect(Fog.decode("abc").known(0, 0)).toBe(false);
   });
 
-  it("knows the clearing and the roads from the start, and learns ground as the hero walks", () => {
+  it("knows only the fire's clearing from the start, and learns ground as the hero walks", () => {
     const sim = playing();
     expect(sim.fog.known(sim.fire.x, sim.fire.y)).toBe(true);
-    const [x0, y0, x1, y1] = sim.roads[0];
-    expect(sim.fog.known((x0 + x1) / 2, (y0 + y1) / 2)).toBe(true);
+    expect(sim.npcs.some(n => sim.fog.known(n.fireX, n.fireY))).toBe(false);
     // Somewhere off the roads, well away from the fire.
     let spot: { x: number; y: number } | null = null;
     for (let a = 0; a < 64 && !spot; a++) {

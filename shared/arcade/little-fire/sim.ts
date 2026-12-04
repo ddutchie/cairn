@@ -27,7 +27,7 @@ import { mulberry32, seededRandom, type SeededRandom } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
 import { CAVE_TILE, caveTileKey } from "./cave";
-import { Fog, FOG_ROAD, FOG_SIGHT } from "./fog";
+import { Fog, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
@@ -1150,13 +1150,12 @@ export class LittleFireSim implements RendererPort {
   }
 
   /** The MAP button: off, the overlay near, the overlay far, the full map, then off (without the overlay: off and the full map). */
-  /** Reveals the fog around the hero; a new run (or an older save) first learns the clearing, the roads and its found camps. */
+  /** Reveals the fog around the hero; a new run knows only the fire's clearing (an older save also its found camps). */
   private stepFog(): void {
     const fog = this.fog;
     if (!fog.seeded) {
       fog.seeded = true;
       fog.reveal(this.fire.x, this.fire.y, FOG_SIGHT * 1.5);
-      for (const [x0, y0, x1, y1] of this.roads) fog.revealLine(x0, y0, x1, y1, FOG_ROAD);
       for (const n of this.npcs) if (n.discovered) fog.reveal(n.fireX, n.fireY, FOG_SIGHT);
     }
     if (this.t % 6 === 0) fog.reveal(this.hero.x, this.hero.y, FOG_SIGHT);

@@ -1,7 +1,7 @@
 /**
  * The overlay map's fog of war: a coarse grid over the valley, revealed in a
  * circle around the hero as they walk, and kept in the save as a hex string.
- * The fire's clearing and the roads are known from the start. Pure.
+ * Only the fire's clearing is known from the start. Pure.
  */
 import { WORLD_R } from "./tuning";
 
@@ -9,8 +9,6 @@ import { WORLD_R } from "./tuning";
 export const FOG_CELL = 32;
 /** How far the hero sees ground around them, in world units. */
 export const FOG_SIGHT = 150;
-/** How wide a band along the roads the map knows from the start, in world units. */
-export const FOG_ROAD = 40;
 const SIDE = Math.ceil((WORLD_R * 2) / FOG_CELL);
 
 export class Fog {
