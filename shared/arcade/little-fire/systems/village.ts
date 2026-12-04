@@ -62,6 +62,22 @@ export interface Village {
   x: number;
   y: number;
   cottages: Cottage[];
+  /** The charred sign on the square has been read (Act III on; saved with the village). */
+  noteRead?: boolean;
+}
+
+/** Close enough to read the charred sign. */
+export const RUIN_SIGN_REACH = 22;
+
+/** The charred sign on the village square, found once the ruins have gone cold. */
+export function ruinSign(v: Village): { x: number; y: number } {
+  return { x: v.x + 9, y: v.y - 7 };
+}
+
+/** What the sign says: the first cottage's name, and a line scratched under it. */
+export function ruinSignLine(v: Village): string {
+  const name = v.cottages[0]?.name ?? "THE VILLAGE";
+  return `A CHARRED SIGN IN THE ASHES: ${name} · SCRATCHED UNDER IT: WE WILL COME BACK`;
 }
 
 export type VillageCtx = Pick<SimCtx,
@@ -353,6 +369,17 @@ export class VillageSystem {
     for (const c of v.cottages) for (const b of c.beams) if (b.shake > 0) b.shake--;
     if (this.ctx.state !== "play") return;
     const hero = this.ctx.hero;
+    // Act III on: walking up to the charred sign on the square reads it, once.
+    if (this.stage === "remnants" && !v.noteRead) {
+      const sign = ruinSign(v);
+      if (Math.hypot(sign.x - hero.x, sign.y - hero.y) < RUIN_SIGN_REACH) {
+        v.noteRead = true;
+        this.ctx.banner(ruinSignLine(v), "#ffd27a");
+        this.ctx.addScore(50);
+        this.ctx.events.push("select");
+        this.ctx.pops.push({ text: "+50 FOUND", color: "#ffd27a", x: sign.x, y: sign.y, z: this.ctx.surfaceZ(sign.x, sign.y) + 20, life: 50 });
+      }
+    }
     // While the village stands, a thread of smoke rises from each chimney.
     if (this.stage === "standing") {
       if (this.ctx.calm || (this.ctx.t % 18) !== 0) return;
