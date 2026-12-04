@@ -1657,6 +1657,14 @@ export class Framebuffer3D {
       if (this.gpuOnly && this.lights !== null && this.inShadowZone(cam, tx, ty, wz, rad)) {
         const sm = mesh.lod ?? mesh;
         const c = Math.cos(yaw), s = Math.sin(yaw);
+        // A resident copy casts from the GPU's own shadow pass (and is clipped from the view), so
+        // nothing goes triangle by triangle through JS; a cave's off-screen chunks were ~2k a frame.
+        if (this.drawResidentMesh && !this.stipple &&
+            this.drawResidentMesh(sm, [
+              c * scale, -s * scale, 0, tx,
+              s * scale, c * scale, 0, ty,
+              0, 0, scale, tz,
+            ], tint, emit, sunMul, true, this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH), spec, shin)) return;
         const tris = sm.tris;
         this.triMist = 0;
         for (let i = 0; i < tris.length; i++) {

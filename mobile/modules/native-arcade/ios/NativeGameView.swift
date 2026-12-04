@@ -604,7 +604,7 @@ final class NativeGameView: PlatformView {
 
     private func applyDisplayRate() {
         let rate = maxRate
-        drawLink?.preferredFrameRateRange = CAFrameRateRange(minimum: rate > 60 ? 80 : 30, maximum: rate, preferred: rate)
+        drawLink?.preferredFrameRateRange = CAFrameRateRange(minimum: rate > 60 ? 80 : 60, maximum: rate, preferred: rate)
     }
 
     func setMaxRate(_ rate: Float) {
@@ -627,7 +627,7 @@ final class NativeGameView: PlatformView {
             #else
             let link = displayLink(target: self, selector: #selector(tick))
             #endif
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: maxRate > 60 ? 80 : 30, maximum: maxRate, preferred: maxRate)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: maxRate > 60 ? 80 : 60, maximum: maxRate, preferred: maxRate)
             link.add(to: .main, forMode: .common)
             drawLink = link
         } else if !running {
@@ -1168,7 +1168,10 @@ final class NativeGameView: PlatformView {
         guard let drawable = metalLayer.nextDrawable() else { return }
         let drawableWait = (CACurrentMediaTime() - drawableStart) * 1000
         pace.drawableWaits.append(drawableWait)
-        drainNext = drawableWait > 1
+        // Waiting on a drawable at 120 Hz means the GPU queue is ahead of the display, so the next
+        // tick is skipped to drain it. At 60 Hz that wait is ordinary vsync pacing; skipping a whole
+        // 16.7 ms tick there halved the rate (60 FPS mode sat at 20-40 while uncapped ran 80-120).
+        drainNext = drawableWait > 1 && maxRate > 60
         let present = MTLRenderPassDescriptor()
         present.colorAttachments[0].texture = drawable.texture
         present.colorAttachments[0].loadAction = .dontCare
@@ -1196,7 +1199,9 @@ final class NativeGameView: PlatformView {
         presentedCount += 1
         if presentedCount == Self.captureFrame { encodeCapture(command, drawable.texture) }
         if captureView { encodeCapture(command, drawable.texture, name: "view-" + Self.passViews[passView]) }
-        command.present(drawable)
+        // At 60 each frame holds the screen for at least one 60 Hz period, so a 120 Hz panel can't
+        // show some frames for 8 ms and others for 25 (even 60 on average, but it judders).
+        if maxRate <= 60 { command.present(drawable, afterMinimumDuration: 1.0 / 60) } else { command.present(drawable) }
         #if !targetEnvironment(simulator)
         // The simulator has no presented-time callbacks; its pacing lines read zero.
         drawable.addPresentedHandler { [weak self] shown in

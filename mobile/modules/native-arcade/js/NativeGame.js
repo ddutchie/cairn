@@ -101,6 +101,8 @@ function benchStep() {
       if (bench.steps > BENCH_WALK_STEPS) bench.note = "walk timed out; placed at the mouth";
       Object.assign(sim.hero, mouth);
       sim.moveTarget = null;
+      // Walking up to the mouth can spend the day's visit before the bot steps in.
+      if (sim.caveMode) sim.caveMode.caveAttempted = false;
       if (!sim.enterCave()) {
         bench.note = `cave refused: state ${sim.state}, phase ${sim.phase}, attempted ${sim.caveMode?.caveAttempted}`;
         bench.phase = "done";
@@ -393,21 +395,46 @@ function packSky(fb) {
 const newMeshes = [];
 const activeBatches = [];
 const batches = [];
-let meshCount = 0;
+const MESH_SLOTS = 512, MESH_TRIANGLES = 120_000;
+/** Every resident mesh, by id; an evicted mesh's id goes to the next one (Metal replaces the buffer). */
+const residentBatches = [];
+const freeMeshIds = [];
 let meshTriangles = 0;
+let meshFrame = 0;
+/**
+ * Frees the least recently drawn mesh not drawn in the last two frames. Without this the cache
+ * filled up in a long cave run (each baked chunk, and each re-bake after a wall breaks, is new)
+ * and every mesh after that fell back to sending its triangles from JS each frame.
+ */
+function evictMesh() {
+  let oldest = null;
+  for (const b of residentBatches) if (b && b.lastFrame < meshFrame - 1 && (!oldest || b.lastFrame < oldest.lastFrame)) oldest = b;
+  if (!oldest) return false;
+  meshes.delete(oldest.mesh);
+  meshTriangles -= oldest.triangles;
+  residentBatches[oldest.id - 1] = null;
+  freeMeshIds.push(oldest.id);
+  return true;
+}
 function captureMesh(mesh, transform, tint, emit, sunMul, lit, swayX = 0, swayY = 0, swayZ = 0, swayWeightScale = 0, spec = 0, shin = 0) {
   let batch = meshes.get(mesh);
   if (!batch) {
-    // Leave transient meshes on the old path once the prototype cache is full.
-    if (meshCount >= 512 || meshTriangles + mesh.tris.length > 120_000) return false;
-    batch = { id: ++meshCount, instances: new Stream() };
+    const triangles = mesh.tris.length;
+    if (triangles > MESH_TRIANGLES) return false;
+    const full = () => !freeMeshIds.length && residentBatches.length >= MESH_SLOTS;
+    // Everything resident was drawn just now: leave this one on the streamed path.
+    while (full() || meshTriangles + triangles > MESH_TRIANGLES) if (!evictMesh()) return false;
+    const id = freeMeshIds.pop() ?? residentBatches.length + 1;
+    batch = { id, mesh, triangles, lastFrame: meshFrame, instances: new Stream() };
+    residentBatches[id - 1] = batch;
     meshes.set(mesh, batch);
-    meshTriangles += mesh.tris.length;
+    meshTriangles += triangles;
     const geometry = new Stream();
     writeWorld(mesh.tris, geometry, mesh);
     newMeshes.push({ id: batch.id, triangles: geometry.view() });
   }
   const dst = batch.instances;
+  batch.lastFrame = meshFrame;
   if (dst.size === 0) activeBatches.push(batch);
   const i = dst.size;
   dst.reserve(i + 24);
@@ -432,6 +459,7 @@ function captureRigidMesh(mesh, transform, tint, emit, sunMul, lit, swayX, swayY
 }
 
 function packInstances() {
+  meshFrame++;
   packedInstances.size = 0;
   batches.length = 0;
   for (const batch of activeBatches) {
@@ -960,6 +988,8 @@ globalThis.nativeGame = {
   key(code, down) { if (!paused) sim.setKey?.(code, down); },
   setDaylight() { sim.setPhase("day"); },
   startBench() {
+    // Fixtures skip the start screen, which came after them.
+    if (sim.state === "title") sim.startGame("melee");
     sim.setPhase("day");
     sim.discoverCave();
     // The fixture's day may already have spent its cavern visit.
@@ -968,6 +998,7 @@ globalThis.nativeGame = {
   },
   /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
   setCave(wade) {
+    if (sim.state === "title") sim.startGame("melee");
     sim.setPhase("day");
     sim.discoverCave();
     if (sim.caveEntrance) Object.assign(sim.hero, sim.caveEntrance);

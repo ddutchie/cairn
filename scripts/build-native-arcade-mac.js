@@ -35,6 +35,7 @@ const targetTriple = `${swiftArch}-apple-macosx14.0`;
 const SWIFT_SOURCES = [
   path.join(ROOT, "mobile/modules/native-arcade/ios/NativeRayScene.swift"),
   path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGPUTimers.swift"),
+  path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGameScript.swift"),
   path.join(ROOT, "mobile/modules/native-arcade/ios/NativeGameView.swift"),
   path.join(ROOT, "electron/native-arcade/MacArcadeBridge.swift"),
 ];
