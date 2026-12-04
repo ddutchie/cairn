@@ -103,6 +103,8 @@ export class CaveMode {
   private readonly climbFlow = new CaveFlow(Infinity);
 
   private heroFlowStamp = "";
+  private heroFlowTick = -Infinity;
+  private heroFlowGoal = { x: 0, y: 0 };
 
   private foeFlowStamp = "";
 
@@ -670,8 +672,15 @@ export class CaveMode {
     const hero = this.ctx.hero;
     // A tap on a bridge means the level the hero is on: the deck from up there, the passage from below.
     const stamp = this.caveRouteStamp(tx, ty, hero.z);
-    if (stamp !== this.heroFlowStamp) {
+    // A goal that only drifts a tile or two (a foe the hero is chasing) keeps the field for a
+    // quarter second: rebuilding it every step was most of the cave's sim time.
+    const sameWorld = stamp.slice(stamp.indexOf("|")) === this.heroFlowStamp.slice(this.heroFlowStamp.indexOf("|"));
+    const drift = Math.max(Math.abs(tx - this.heroFlowGoal.x), Math.abs(ty - this.heroFlowGoal.y));
+    if (stamp !== this.heroFlowStamp &&
+        (!sameWorld || drift > CAVE_TILE * 2 || this.ctx.t - this.heroFlowTick >= 15 || !this.heroFlow.dist.size)) {
       this.heroFlowStamp = stamp;
+      this.heroFlowTick = this.ctx.t;
+      this.heroFlowGoal = { x: tx, y: ty };
       // A tapped route steps round pressure plates and cracked flags; walking onto one is the player's own doing.
       const avoid = cave.trapAvoid;
       this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z);
@@ -712,7 +721,7 @@ export class CaveMode {
   /** Forget every route field, so the next request builds a fresh one (a new cavern, an opened tile). */
   private resetRoutes(): void {
     this.heroFlowStamp = this.foeFlowStamp = this.climbFlowStamp = "";
-    this.foeFlowTick = this.climbFlowTick = -Infinity;
+    this.foeFlowTick = this.climbFlowTick = this.heroFlowTick = -Infinity;
   }
 
   /** Foes route toward the hero over treads; rebuilt as the hero changes tile. */

@@ -382,6 +382,10 @@ final class NativeGameView: PlatformView {
         }
         if ProcessInfo.processInfo.arguments.contains("--bench-cave") {
             game.invokeMethod("startBench", withArguments: [])
+            #if os(iOS)
+            // Nobody should touch the screen during a run: a tap takes over from the bench bot.
+            DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
+            #endif
         }
         if ProcessInfo.processInfo.arguments.contains("--shadow-day") {
             game.invokeMethod("setDaylight", withArguments: [])
