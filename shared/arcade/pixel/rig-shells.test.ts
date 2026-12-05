@@ -5,6 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { RigKit } from "./rig";
+import type { PixelBackend } from "./painter";
 
 const built: RigKit[] = [];
 vi.mock("./rig", async (orig) => {
@@ -12,7 +13,8 @@ vi.mock("./rig", async (orig) => {
   return { ...mod, buildRig: (...args: Parameters<typeof mod.buildRig>) => { const kit = mod.buildRig(...args); built.push(kit); return kit; } };
 });
 
-const shell = (issue: string) => / is open| winds inward/.test(issue);
+/** A backend whose every method is a no-op, so a renderer can be built headless. */
+const stubBackend = new Proxy({}, { get: () => () => undefined }) as PixelBackend;
 
 describe("other games' rigs", () => {
   it("Wayfinder: every rigged figure", async () => {
@@ -24,8 +26,7 @@ describe("other games' rigs", () => {
     const self = { rigs: new Map() };
     for (const m of figures) rigFor.call(self, m, 1);
     expect(built.length).toBeGreaterThan(5);
-    // Its shared part lists leave some joints empty on purpose (a ghost has no legs); only shells count here.
-    expect(built.flatMap((k) => k.issues).filter(shell)).toEqual([]);
+    expect(built.flatMap((k) => k.issues)).toEqual([]);
   });
 
   it("Tideglass: the keepers", async () => {
@@ -34,6 +35,18 @@ describe("other games' rigs", () => {
     const npcRig = (TideglassRenderer.prototype as unknown as { npcRig(this: unknown, a: string): unknown }).npcRig;
     npcRig.call({ npcRigs: new Map() }, "#ffb347");
     expect(built).toHaveLength(1);
-    expect(built[0].issues.filter(shell)).toEqual([]);
+    expect(built[0].issues).toEqual([]);
+  });
+
+  it("Powder Run: the boarder", async () => {
+    const { PowderRunRenderer } = await import("../powder-run/render");
+    built.length = 0;
+    try {
+      new PowderRunRenderer(stubBackend, { W: 64, H: 64 } as never);
+    } catch {
+      // Only the rig matters here: it is built before anything that needs a real sim.
+    }
+    expect(built.length).toBeGreaterThan(0);
+    expect(built.flatMap((k) => k.issues)).toEqual([]);
   });
 });

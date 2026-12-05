@@ -177,15 +177,18 @@ const WF_CAPTAIN_PARTS: PartSpec[] = [
   ...HUMANOID_PARTS.slice(0, 5),
   { name: "armR", parent: 0, pivot: { top: 15 } },
 ];
+/** One list for every creature; each uses the limbs it has (a crab has no tail), so all but the body are optional. */
 const WF_CREATURE_PARTS: PartSpec[] = [
   { name: "body", parent: -1, pivot: "bottom" },
-  { name: "legsL", parent: 0, pivot: "top" },
-  { name: "legsR", parent: 0, pivot: "top" },
-  { name: "head", parent: 0, pivot: "bottom" },
-  { name: "tail", parent: 0, pivot: "bottom" },
-  { name: "clawL", parent: 0, pivot: "bottom" },
-  { name: "clawR", parent: 0, pivot: "bottom" },
+  { name: "legsL", parent: 0, pivot: "top", optional: true },
+  { name: "legsR", parent: 0, pivot: "top", optional: true },
+  { name: "head", parent: 0, pivot: "bottom", optional: true },
+  { name: "tail", parent: 0, pivot: "bottom", optional: true },
+  { name: "clawL", parent: 0, pivot: "bottom", optional: true },
+  { name: "clawR", parent: 0, pivot: "bottom", optional: true },
 ];
+/** The humanoid list for figures without every limb (the robed hermit, a ghost): limbs optional. */
+const WF_FIGURE_PARTS: PartSpec[] = HUMANOID_PARTS.map((p, i) => (i ? { ...p, optional: true } : p));
 const WF_CREATURE_SLOTS: CreatureSlots = { body: 0, legsL: 1, legsR: 2, head: 3, tail: 4, clawL: 5, clawR: 6 };
 
 export class IslandStage3D {
@@ -1238,7 +1241,7 @@ export class IslandStage3D {
     } else if (m === HERMIT_MODEL) {
       entry = {
         kind: "human",
-        kit: buildRig(m, HUMANOID_PARTS, (x, y, z) => {
+        kit: buildRig(m, WF_FIGURE_PARTS, (x, y, z) => {
           if (z >= 11 && !(x === 9 && y === 6)) return 3;
           if (x >= 8 && z >= 5) return 5;
           if (x <= 2 && z >= 5 && z < 11) return 4;
@@ -1248,7 +1251,7 @@ export class IslandStage3D {
     } else if (m === FOE_ROSTER.volcano[0].model) {
       entry = {
         kind: "human",
-        kit: buildRig(m, HUMANOID_PARTS, (x, _y, z) => {
+        kit: buildRig(m, WF_FIGURE_PARTS, (x, _y, z) => {
           if (z < 4) return x < 5 ? 1 : 2;
           if (z >= 10) return 3;
           if (x <= 1) return 4;
@@ -1259,7 +1262,7 @@ export class IslandStage3D {
     } else if (m === FOE_ROSTER.tundra[1].model) {
       entry = {
         kind: "human",
-        kit: buildRig(m, HUMANOID_PARTS, (x, _y, z) => {
+        kit: buildRig(m, WF_FIGURE_PARTS, (x, _y, z) => {
           if (z < 5) return x < 6 ? 1 : 2;
           if (z >= 12) return 3;
           if (Math.abs(x - 6) >= 5 && z >= 4 && z <= 10) return x < 6 ? 4 : 5;
@@ -1272,7 +1275,7 @@ export class IslandStage3D {
       const cx = m === GHOST_FOE.model ? 5 : 4;
       entry = {
         kind: "hover",
-        kit: buildRig(m, HUMANOID_PARTS, (x, _y, z) => (z < splitZ ? (x < cx ? 1 : 2) : z >= headZ ? 3 : 0), scale, true),
+        kit: buildRig(m, WF_FIGURE_PARTS, (x, _y, z) => (z < splitZ ? (x < cx ? 1 : 2) : z >= headZ ? 3 : 0), scale, true),
       };
     } else if (m === FOE_ROSTER.tropic[0].model) {
       entry = {

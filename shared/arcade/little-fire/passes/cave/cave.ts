@@ -8,7 +8,7 @@ import { PixelPainter } from "../../../pixel/painter";
 import { clamp } from "../../../pixel/kinds";
 import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budget";
 import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
-import { drawMovingRig, drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
+import { drawMovingRig, drawRig, humanoidPose, posePart } from "../../../pixel/rig";
 import { hash2, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
@@ -690,10 +690,10 @@ export function drawChestPresent(f: CaveFrame, cam: Cam3D, x: number, y: number,
   const pose = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
   const raise = -2.9 * lift;
   for (const [slot, roll] of [["armL", 0.32], ["armR", -0.32]] as const) {
-    const part = pose.parts[HUMANOID_SLOTS[slot]];
+    const part = posePart(kit, pose, slot);
     if (part) Object.assign(part, { pitch: raise, roll: roll * lift });
   }
-  const head = pose.parts[HUMANOID_SLOTS.head];
+  const head = posePart(kit, pose, "head");
   if (head) head.pitch = -0.25 * lift;
   drawRig(fb, cam, kit, pose, x, y, z, CHEST_STAGE.faceCamera, 1.3, 1);
   if (lift <= 0.05) return;
