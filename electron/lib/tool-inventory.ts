@@ -8,7 +8,7 @@
  * and plugin tools are per-workspace and not part of this static view.
  */
 
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { CHAT_ONLY_TOOLS, CHAT_EXCLUDED_TOOLS, toolCategory, TOOL_SCHEMAS } from "./tool-schemas";
 import { isCairnReadTool } from "../../shared/agent/tool-names";
 import { type AgentTool, buildToolset, type ToolsetDeps, type ToolSurface } from "../agent/index";

@@ -8,7 +8,7 @@ import { repairInterrupted } from "./repair";
 import { createReviewerState, type Reviewer } from "./reviewer";
 import { presetRules, type Rule } from "./rules";
 import { defineTool } from "./tool-types";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { call, drive, makeHarness, makeTools, ofType, toolResults, toolUse, types, type Harness } from "./test-harness";
 
 const fail = (msg: string) => fauxAssistantMessage([], { stopReason: "error", errorMessage: msg });

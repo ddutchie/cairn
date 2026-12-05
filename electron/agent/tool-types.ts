@@ -1,5 +1,6 @@
 /** Tools carry their own risk. See docs/plans/agent-engine-design.md §2. */
-import type { Static, TSchema, Tool, ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type { Static, TSchema } from "typebox";
+import type { Tool, ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { RiskInfo } from "./rules";
 
 export interface ToolContext {

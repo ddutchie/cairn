@@ -72,6 +72,8 @@ export function tokenToCssVar(token: string): string {
  * bundled Chromium supports `color-mix()` as a fill/stroke style.
  */
 export function withAlpha(color: string, opacity: number): string {
+  // An unresolved token reads as "": canvas would throw on the color-mix below.
+  if (!color.trim()) return "transparent";
   const o = Math.max(0, Math.min(1, opacity));
   if (color.startsWith("#")) {
     const a = Math.round(o * 255).toString(16).padStart(2, "0");

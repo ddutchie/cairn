@@ -4,7 +4,7 @@
  * unless the model asks for `unsandboxed`, which always goes to the human.
  */
 import path from "node:path";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import type { JobRegistry } from "../jobs";
 import { platformShell, runProcess } from "../../lib/proc";

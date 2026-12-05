@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import type { ToolOutput } from "../tool-types";
 
 /** Wrap a plain JSON Schema (from zod or an MCP server) as a tool parameter schema. */

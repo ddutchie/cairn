@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool, type ToolOutput } from "../tool-types";
 import { fail, ok } from "./schema";
 

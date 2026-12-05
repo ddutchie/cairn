@@ -18,7 +18,7 @@ import {
   type Edge,
   type Node,
   type NodeMouseHandler,
-  type NodeChange,
+  type NodeChangeset,
   Panel,
 } from "@xyflow/react";
 
@@ -391,9 +391,11 @@ function IdeaFlowCanvas() {
 
   // ── Handle nodes change — intercept resize to persist size + resolve membership ──
 
-  const handleNodesChange = useCallback((changes: NodeChange[]) => {
+  const handleNodesChange = useCallback((changes: NodeChangeset<Node>) => {
+    // Read the batch before React Flow applies it (v13 passes a changeset, not an array).
+    const list = changes.toArray();
     onNodesChange(changes);
-    for (const change of changes) {
+    for (const change of list) {
       if (change.type === "dimensions" && change.resizing === false) {
         const { id, dimensions } = change;
         if (!dimensions) continue;

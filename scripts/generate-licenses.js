@@ -35,6 +35,7 @@ const ROLE_MAP = {
   "better-sqlite3":                ["better-sqlite3",      "Local database",              "Data"],
   "zustand":                       ["Zustand",             "State management",            "Data"],
   "zod":                           ["Zod",                 "Schema validation",           "Data"],
+  "typebox":                       ["TypeBox",             "Agent tool schemas",          "Agent"],
   "nanoid":                        ["nanoid",              "ID generation",               "Data"],
   "gray-matter":                   ["gray-matter",         "Note frontmatter",            "Data"],
   "chokidar":                      ["chokidar",            "File watcher",                "Data"],
@@ -119,6 +120,7 @@ const allDeps = {
 // These are build/test/dev-only tools that are never shipped to end users.
 // Type stubs (@types/*) are excluded automatically via the prefix check below.
 const DEV_ONLY = new Set([
+  "@napi-rs/canvas",
   "@playwright/test",
   "@tailwindcss/postcss",
   "@vitest/coverage-v8",
@@ -131,6 +133,7 @@ const DEV_ONLY = new Set([
   "eslint-config-next",
   "markdown-it",
   "patch-package",
+  "vite",
   "vitest",
   "wait-on",
 ]);
