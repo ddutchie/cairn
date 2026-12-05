@@ -71,7 +71,8 @@ echo "▶ Pre-flight checks (mobile type-check + lint + arcade bundle)…"
     cd "$REPO_ROOT/mobile"
     node scripts/link-shared.js >/dev/null 2>&1 || true
     echo "  · type-check"
-    npx tsc --noEmit
+    # TypeScript 7 (@typescript/native), as CI runs it; `npx tsc` would pick TS 6.
+    npm run type-check --silent
     echo "  · lint"
     npm run lint
     # EAS ships the checked-in arcade WebView bundle; make sure it matches shared/arcade.
