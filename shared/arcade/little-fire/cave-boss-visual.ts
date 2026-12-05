@@ -23,7 +23,7 @@ export interface CaveBossFx {
 export function drawCaveBoss(
   fb: Framebuffer3D, cam: Cam3D, rig: RigKit, boss: ReturnType<typeof caveBossFor>, x: number, y: number, z: number, yaw: number,
   phase: number, attack: CaveBossAttack | undefined, recovery: number, hitFlash: number, fx: CaveBossFx = {},
-): void {
+): ReturnType<typeof drawMovingRig> {
   const progress = attack ? 1 - attack.remaining / attack.duration : 0;
   const quadruped = boss.move === "ring";
   const floating = boss.move === "cross" || boss.move === "mark";
@@ -57,9 +57,10 @@ export function drawCaveBoss(
   // The body heats as a blow gathers, flickering in the last beat before it lands.
   const flicker = !fx.calm && progress > 0.8 && Math.floor((fx.time ?? 0) / 3) % 2 === 0 ? 0.25 : 0;
   const tint = hitFlash ? 2 : 1.25 + 0.45 * progress + flicker + (fx.enraged ? 0.15 : 0);
-  drawMovingRig(boss, fb, cam, rig, shown, x, y, z, yaw, tint);
+  const xf = drawMovingRig(boss, fb, cam, rig, shown, x, y, z, yaw, tint);
   drawBossAura(fb, cam, boss, x, y, z, progress, fx);
   if (fx.dazed) drawDazed(fb, cam, x, y, z + 42, fx.calm ? 0 : fx.time ?? 0);
+  return xf;
 }
 
 /** Sparks circling a staggered boss's head. */

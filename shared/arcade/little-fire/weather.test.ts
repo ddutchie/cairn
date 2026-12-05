@@ -35,6 +35,23 @@ describe("mist and blizzard", () => {
     };
     expect(reach("mist")).toBeLessThan(reach("clear") * (MIST_SPAWN + 0.05));
   });
+
+  it("turns a storm into full blizzard snow above the snow line and fades out rain audio", async () => {
+    const { pickWeather } = await import("./render");
+    const { SNOW_LINE } = await import("./weather");
+    expect(pickWeather("storm", "clearing", SNOW_LINE + 1)).toEqual({ type: "snow", intensity: 1 });
+    expect(pickWeather("squall", "clearing", SNOW_LINE + 1)).toEqual({ type: "snow", intensity: 0.8 });
+    expect(pickWeather("storm", "clearing", 0)).toEqual({ type: "rain", intensity: 1 });
+
+    const sim = new LittleFireSim({ ...SIZE, projects: DEMO_DATA.projects });
+    sim.startGame("melee");
+    Object.assign(sim, { weather: "storm" });
+    sim.hero.z = 0;
+    expect(sim.ambience.rain).toBe(1);
+    sim.hero.z = SNOW_LINE + 4;
+    expect(sim.ambience.rain).toBe(0);
+    expect(sim.ambience.wind).toBe(1);
+  });
 });
 
 describe("ash", () => {

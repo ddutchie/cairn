@@ -17,9 +17,9 @@ import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
   | "addScore" | "banner" | "tellStory" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
-  | "cycleTick" | "day" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
+  | "cycleTick" | "day" | "deaths" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
-  | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
+  | "relocateRimNomad" | "selectedItem" | "shockwaves" | "slowActive" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
   | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing" | "seed">;
 
@@ -183,6 +183,12 @@ export class ClockSystem {
       this.ctx.events.push("sting-cleared");
     }
 
+    // Let an active kill-shot or night-end slow motion finish before dawn clears the field and opens an act card.
+    if (this.ctx.cycleTick >= CYCLE_FRAMES && this.ctx.slowActive) {
+      this.ctx.cycleTick = CYCLE_FRAMES - 1;
+      return;
+    }
+
     if (this.ctx.cycleTick >= CYCLE_FRAMES) {
       this.ctx.cycleTick = 0;
       this.ctx.phase = "day";
@@ -199,6 +205,10 @@ export class ClockSystem {
 
       for (const e of this.ctx.enemies) {
         this.ctx.burst(e.x, e.y, e.z + 8, "#fff2a0", 6);
+        if (e.hp > 0 && !e.nest) {
+          this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: 0, ky: 0, boss: !!(e.isBoss || e.caveBoss || e.guardian) });
+          if (this.ctx.deaths.length > 16) this.ctx.deaths.shift();
+        }
       }
       this.ctx.enemies = [];
       this.ctx.shockwaves = [];

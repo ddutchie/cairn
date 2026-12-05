@@ -178,6 +178,7 @@ export interface SimCtx {
   readonly startCutaway: LittleFireSim["startCutaway"];
   meteorShown: LittleFireSim["meteorShown"];
   readonly slowMotion: LittleFireSim["slow"]["start"];
+  readonly slowActive: boolean;
   readonly stepCaveBoss: LittleFireSim["caveMode"]["stepCaveBoss"];
   readonly stepFoeShots: LittleFireSim["projectileSystem"]["stepFoeShots"];
   readonly taskPool: LittleFireSim["taskPool"];

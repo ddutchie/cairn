@@ -394,8 +394,16 @@ export class VillageSystem {
       return;
     }
     if (!this.smouldering) return;
-    // Smoke drifts up from the ruins (only near the hero: nobody sees it from across the valley).
+    // Smoke drifts up from the ruins and the smoldering pyre (only near the hero).
     if (!this.ctx.calm && (this.ctx.t & 7) === 0) {
+      if (Math.hypot(v.x - hero.x, v.y - hero.y) <= 220) {
+        const pz = this.ctx.surfaceZ(v.x, v.y);
+        this.ctx.particles.push({
+          x: v.x + (this.ctx.rand() - 0.5) * 8, y: v.y + (this.ctx.rand() - 0.5) * 8, z: pz + 8,
+          vx: -0.22 + (this.ctx.rand() - 0.5) * 0.14, vy: (this.ctx.rand() - 0.5) * 0.14, vz: 0.55 + this.ctx.rand() * 0.3,
+          size: 3.4, color: this.ctx.rand() < 0.35 ? "#635a53" : "#3a3633", life: 85, maxLife: 85, kind: "smoke",
+        });
+      }
       for (const c of v.cottages) {
         if (Math.hypot(c.x - hero.x, c.y - hero.y) > 220) continue;
         this.ctx.particles.push({

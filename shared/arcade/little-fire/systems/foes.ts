@@ -146,7 +146,7 @@ export class FoeSystem {
       if (e.guardian) this.ctx.slayGuardian();
       const kl = Math.hypot(kx, ky) || 1;
       if (e.nest) this.ctx.burst(e.x, e.y, e.z + 4, "#8a6a52", 18);
-      else this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl });
+      else this.ctx.deaths.push({ id: e.id, kind: e.kind, kx: kx / kl, ky: ky / kl, boss: !!(e.isBoss || e.caveBoss || e.guardian) });
       if (this.ctx.deaths.length > 16) this.ctx.deaths.shift();
       if (!this.ctx.calm) {
         const impact = def.killImpact;

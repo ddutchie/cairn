@@ -187,7 +187,11 @@ export function drawVillage(f: CampFrame): void {
   const stage = s.villageStage;
   const t = s.t;
   drawVillageDressing(f, stage);
-  if (stage === "burning" && s.cutaway?.kind === "village") drawVillagePyre(f, v.x, v.y);
+  if (stage === "burning") {
+    drawVillagePyre(f, v.x, v.y, s.cutaway?.kind === "village" ? "blazing" : "smoldering");
+  } else if (stage === "remnants") {
+    drawVillagePyre(f, v.x, v.y, "remnants");
+  }
   // Act III on: a charred sign on the square, an ember still glowing in it until it has been read.
   if (stage === "remnants") {
     const sg = ruinSign(v), gz = f.heightAt(sg.x, sg.y);
@@ -310,24 +314,64 @@ export function drawVillage(f: CampFrame): void {
   }
 }
 
-/** The village square's timber pyre, open between the alternating layers. */
-function drawVillagePyre(f: CampFrame, x: number, y: number): void {
+/** The village square's timber pyre: blazing in the Act II cutaway, smoldering through Act II, and charred remnants after. */
+function drawVillagePyre(f: CampFrame, x: number, y: number, mode: "blazing" | "smoldering" | "remnants"): void {
   const { cam, fb } = f;
   const z = f.heightAt(x, y);
-  fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 49, 65, 43, 30);
-  fb.drawBox(cam, x - 1.7, y - 1.3, z + 46, x + 1.7, y + 1.3, z + 51, 45, 33, 27);
-  for (let i = 0; i < 6; i++) {
-    const length = 13 - i * 1.6, spread = 8 - i * 1.1, h = z + i * 2.85;
-    const width = 1.65 - i * 0.09;
+  const t = f.sim.t;
+  if (mode === "blazing") {
+    fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 49, 65, 43, 30);
+    fb.drawBox(cam, x - 1.7, y - 1.3, z + 46, x + 1.7, y + 1.3, z + 51, 45, 33, 27);
+    for (let i = 0; i < 6; i++) {
+      const length = 13 - i * 1.6, spread = 8 - i * 1.1, h = z + i * 2.85;
+      const width = 1.65 - i * 0.09;
+      for (const side of [-1, 1]) {
+        const offset = side * spread;
+        if (i % 2 === 0) {
+          fb.drawBox(cam, x - length, y + offset - width, h, x + length, y + offset + width, h + 2.8, 82 + i * 4, 48 + i * 3, 28);
+          fb.drawBox(cam, x + length - 0.3, y + offset - width + 0.2, h + 0.2, x + length + 0.1, y + offset + width - 0.2, h + 2.6, 142, 85, 44);
+        } else {
+          fb.drawBox(cam, x + offset - width, y - length, h, x + offset + width, y + length, h + 2.8, 93 + i * 4, 54 + i * 3, 29);
+          fb.drawBox(cam, x + offset - width + 0.2, y - length - 0.1, h + 0.2, x + offset + width - 0.2, y - length + 0.3, h + 2.6, 147, 87, 44);
+        }
+      }
+    }
+    return;
+  }
+
+  // Charred ash bed under the pyre.
+  const ashR = mode === "smoldering" ? 11 : 9.5;
+  fb.drawBox(cam, x - ashR, y - ashR, z - 0.2, x + ashR, y + ashR, z + 0.7, 34, 30, 28);
+  // Blackened, broken center stake — taller while smoldering, stump once cold.
+  const stakeH = mode === "smoldering" ? 31 : 18;
+  fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + stakeH, 42, 32, 26);
+  fb.drawBox(cam, x - 0.7, y - 0.9, z + stakeH - 2, x + 1.1, y + 0.6, z + stakeH + 2.5, 30, 24, 21);
+
+  // Collapsed charred timber tiers: 4 while smoldering in Act II, 2 as cold bandit remnants from Act III on.
+  const layers = mode === "smoldering" ? 4 : 2;
+  const [cr, cg, cb] = mode === "smoldering" ? [46, 34, 28] : [64, 56, 50];
+  for (let i = 0; i < layers; i++) {
+    const length = (mode === "smoldering" ? 11.5 : 9.5) - i * 1.7;
+    const spread = (mode === "smoldering" ? 7.2 : 6.0) - i * 1.1;
+    const h = z + 0.4 + i * 2.4;
+    const width = 1.5 - i * 0.1;
     for (const side of [-1, 1]) {
       const offset = side * spread;
       if (i % 2 === 0) {
-        fb.drawBox(cam, x - length, y + offset - width, h, x + length, y + offset + width, h + 2.8, 82 + i * 4, 48 + i * 3, 28);
-        fb.drawBox(cam, x + length - 0.3, y + offset - width + 0.2, h + 0.2, x + length + 0.1, y + offset + width - 0.2, h + 2.6, 142, 85, 44);
+        fb.drawBox(cam, x - length, y + offset - width, h, x + length, y + offset + width, h + 2.3, cr + i * 2, cg + i * 2, cb + i * 2);
       } else {
-        fb.drawBox(cam, x + offset - width, y - length, h, x + offset + width, y + length, h + 2.8, 93 + i * 4, 54 + i * 3, 29);
-        fb.drawBox(cam, x + offset - width + 0.2, y - length - 0.1, h + 0.2, x + offset + width - 0.2, y - length + 0.3, h + 2.6, 147, 87, 44);
+        fb.drawBox(cam, x + offset - width, y - length, h, x + offset + width, y + length, h + 2.3, cr + 4 + i * 2, cg + 3 + i * 2, cb + 2 + i * 2);
       }
+    }
+  }
+
+  // Flickering ember core while smoldering in Act II.
+  if (mode === "smoldering") {
+    for (let k = 0; k < 7; k++) {
+      const a = k * 2.399, r = 1.8 + (k % 4) * 1.7;
+      const ex = x + Math.cos(a) * r, ey = y + Math.sin(a) * r;
+      const glow = 0.5 + 0.35 * Math.sin(t * 0.14 + k * 1.9);
+      fb.drawBox(cam, ex - 1.3, ey - 1.3, z + 0.6, ex + 1.3, ey + 1.3, z + 1.8 + (k % 2) * 0.8, 255, 115 + k * 8, 38, false, glow);
     }
   }
 }

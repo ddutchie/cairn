@@ -34,7 +34,7 @@ import { GroundFog, WakeField, type WakeClearing } from "../pixel/wake";
 import { type AsmPiece } from "../pixel/assemble";
 import { LowPoly } from "../pixel/lowpoly";
 import { decorRadius } from "./decor";
-import { auroraTonight, isRainy, isSnowy } from "./weather";
+import { auroraTonight, isRainy, isSnowy, SNOW_LINE } from "./weather";
 import { Wildlife, type WildlifeEnv } from "./wildlife";
 import { GUST_WARN } from "./tuning";
 import { Debris, type RigKit } from "../pixel/rig";
@@ -75,7 +75,7 @@ function buildTorchMesh(): Mesh3D {
 }
 
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
-const SNOW_LINE = 19;
+/** Height of the valley snow line is shared via `SNOW_LINE` in `weather.ts`. */
 
 /** How strongly fires make the air above them swim (1 was the old strength). */
 const HEAT_HAZE_GAIN = 0.55;
@@ -127,8 +127,8 @@ export function pickWeather(weather: WeatherKind, zone: string, height: number, 
   // Act II's first day: ash from the burned village drifts over the whole valley.
   if (weather === "ash") return { type: "ash", intensity: 0.75 };
   if (weather === "squall" || weather === "storm") {
-    const heavy = weather === "storm" ? 1 : 0.9;
-    return height > SNOW_LINE ? { type: "snow", intensity: heavy - 0.1 } : { type: "rain", intensity: heavy };
+    if (height > SNOW_LINE) return { type: "snow", intensity: weather === "storm" ? 1 : 0.8 };
+    return { type: "rain", intensity: weather === "storm" ? 1 : 0.9 };
   }
   if (zone === "crags") return { type: "ash", intensity: weather === "breeze" ? 0.4 : 0.22 };
   if (weather === "clear" && daylight < 0.55 && (zone === "hollow" || zone === "woods")) return { type: "firefly", intensity: 0.45 };
@@ -211,7 +211,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Blows that just landed: the wave across the struck area, by animT. */
   private caveImpacts: { attack: CaveBossAttack; color: string; start: number }[] = [];
   private readonly caveChunks = new CaveChunkCache();
-  private readonly debris = new Debris(48, mulberry32(21));
+  private readonly debris = new Debris(80, mulberry32(21));
   private heroMove = 0;
   private lastWalk = 0;
   /** Foes drawn last frame (id → where and how), to shatter the ones that vanish at night. */
@@ -1226,13 +1226,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.hasWxCam = true;
 
     const steps = wxRes.reset ? 1 : wxRes.steps;
-    const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", playing ? this.heightAt(s.hero.x, s.hero.y) : 0, playing ? s.daylight : 1);
+    const heroHeight = playing ? this.heightAt(s.hero.x, s.hero.y) : 0;
+    const pick = pickWeather(s.weather, playing ? s.zoneAt(s.hero.x, s.hero.y) : "clearing", heroHeight, playing ? s.daylight : 1);
     // In the afterlife, embers and ash drift over everything, the title screen too.
     const hell = s.afterlife && !s.cave;
     const fxOn = !s.calm && (playing || hell) && arcadeFx().weather;
     const type: WeatherType = !fxOn ? "none" : hell && !isSnowy(s.weather) && !isRainy(s.weather) ? "ash" : pick.type;
     const screenType: WeatherType = type === "firefly" ? "none" : type;
-    const wind = s.weather === "blizzard" ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
+    const blizzardLike = s.weather === "blizzard" || (s.weather === "storm" && heroHeight > SNOW_LINE);
+    const wind = blizzardLike ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
       this.weather.step(screenType, screenType === "none" ? 0 : type === "ash" && s.cutaway?.kind === "village" ? 0.9 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h, this.W * this.H);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
@@ -1425,15 +1427,19 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private stepWakeAndPrints(underground = false): void {
     const s = this.sim;
     const wakeRes = this.wakeTick.tick(s.t, s.worldVersion);
-    // Caverns and the valley use different coordinates: start the wakes over on the way in or out.
+    // Caverns and the valley use different coordinates: start the wakes and debris over on the way in or out.
     if (underground !== this.wakeUnderground) {
       this.wakeUnderground = underground;
       this.wake.clear();
+      this.debris.clear();
+      this.liveFoes.clear();
       this.clearings.length = 0;
       this.trailX = this.trailY = -1e9;
     }
     if (wakeRes.reset) {
       this.wake.clear();
+      this.debris.clear();
+      this.liveFoes.clear();
       this.trailX = this.trailY = -1e9;
       this.fog.clear();
       this.prints.clear();

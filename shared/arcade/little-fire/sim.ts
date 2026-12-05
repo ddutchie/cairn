@@ -409,6 +409,8 @@ export interface FoeDeath {
   /** Unit direction the killing blow pushed it. */
   kx: number;
   ky: number;
+  /** Bosses and the cavern guardian leave longer-lived wreckage on the ground. */
+  boss?: boolean;
 }
 
 
@@ -1792,6 +1794,7 @@ export class LittleFireSim implements RendererPort {
     get meteorShown() { return sim.meteorShown; },
     set meteorShown(v) { sim.meteorShown = v; },
     slowMotion: (...args) => sim.slow.start(...args),
+    get slowActive() { return sim.slow.active; },
     stepCaveBoss: (...args) => sim.caveMode.stepCaveBoss(...args),
     stepFoeShots: (...args) => sim.projectileSystem.stepFoeShots(...args),
     get taskPool() { return sim.taskPool; },

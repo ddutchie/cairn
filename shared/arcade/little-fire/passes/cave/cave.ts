@@ -500,8 +500,10 @@ export function drawCave(f: CaveFrame): void {
         rig = buildCaveBossRig(e.caveBoss);
         f.caveBossRigs.set(e.accent, rig);
       }
-      drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, -e.yaw + Math.PI, phase, e.caveAttack, titanBrain(e)!.slamRecover, e.hitFlash,
+      const yaw = -e.yaw + Math.PI;
+      const xf = drawCaveBoss(fb, cam, rig, e.caveBoss, e.x, e.y, e.z, yaw, phase, e.caveAttack, titanBrain(e)!.slamRecover, e.hitFlash,
         { ground, time: s.animT, enraged: titanBrain(e)!.enraged, calm: s.calm, dazed: (e.caveDazed ?? 0) > 0 });
+      caveSeen.set(e.id, { kind: e.kind, cave: true, kit: rig, x: e.x, y: e.y, z: e.z, yaw, xf });
       continue;
     }
     if (e.nest) {
@@ -523,7 +525,11 @@ export function drawCave(f: CaveFrame): void {
     const was = f.liveFoes.get(d.id) ?? caveSeen.get(d.id);
     if (!was?.xf) continue;
     const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
+    const baseStyle = DEATH_STYLE[d.kind];
+    const style = d.boss ? { ...baseStyle, life: (baseStyle?.life ?? 1) * 6 } : baseStyle;
+    f.debris.shatter(was.kit ?? f.rigs.foeRig(was.kind, was.cave).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
+    const flash = FOES[d.kind].look.deathFlash ?? { dz: 10, rgb: [0.55, 0.8, 1.0] as const, power: 1.1, size: 20, radius: 105 };
+    if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
   }
   s.deaths.length = 0;
   f.liveFoes = caveSeen;

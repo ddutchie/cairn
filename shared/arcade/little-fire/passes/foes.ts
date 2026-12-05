@@ -54,7 +54,9 @@ export function drawFoes(f: FoesFrame): void {
     const was = f.liveFoes.get(d.id) ?? seen.get(d.id);
     if (!was?.xf) continue;
     const k = 1.4 / Math.sqrt(FOE_MASS[d.kind]);
-    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave, was.giant).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, DEATH_STYLE[d.kind]);
+    const baseStyle = DEATH_STYLE[d.kind];
+    const style = d.boss ? { ...baseStyle, life: (baseStyle?.life ?? 1) * 6 } : baseStyle;
+    f.debris.shatter(f.rigs.foeRig(was.kind, was.cave, was.giant).kit, was.xf, was.x, was.y, was.z, was.yaw, d.kx * k, d.ky * k, 1, style);
     const { deathFlash: flash = DEFAULT_DEATH_FLASH, decal } = FOES[d.kind].look;
     if (!s.calm) f.flashes.add(was.x, was.y, was.z + flash.dz, ...flash.rgb, flash.power, flash.size, flash.radius);
     if (decal) f.decals.add(was.x, was.y, decal.r, 420, decal.color);
