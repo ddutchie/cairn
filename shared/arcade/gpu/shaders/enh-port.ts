@@ -7,6 +7,8 @@
 import { GI_SCENE_GLSL } from "./aogi";
 import { MOTION_FS_GLSL, MOTION_VS_GLSL } from "./motion";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
+import { SCORCH_GLSL } from "./scorch";
+import { PUDDLE_GLSL } from "./puddle";
 
 export const ENH_PORT_VS = `#version 300 es
 in vec3 aPos;
@@ -67,6 +69,8 @@ flat in vec3 vBase;
 flat in vec4 vMist;
 flat in vec4 vFlags;
 flat in vec4 vEmit;
+${SCORCH_GLSL}
+${PUDDLE_GLSL}
 uniform vec3 uEye;
 uniform vec3 uFwd;
 uniform vec3 uAmbient;
@@ -88,10 +92,16 @@ uniform float uMaxCh;
 uniform sampler2D uGrade;
 uniform float uHasGrade;
 uniform float uGradeMax;
+uniform float uHdrHighlights;
 uniform float uGradeSat;
 uniform float uStippleFlip;
 uniform float uTime;
 uniform float uDebugView;
+uniform int uWakeCount;
+/** Ripple frequency on water and puddles (1 outdoors; finer in the cave). */
+uniform float uWaterScale;
+uniform vec4 uWakePos[16];
+uniform vec2 uWakeVel[16];
 ${GI_SCENE_GLSL}uniform float uHasShadow;
 uniform mat4 uLightVP;
 uniform sampler2D uShadowMap;
@@ -156,8 +166,48 @@ float sampleShadow(vec3 wp, vec3 n) {
   return mix(1.0, vis, edge);
 }
 
+vec2 waterWake(vec2 p, float time, out float wakeFoam) {
+  wakeFoam = 0.0;
+  if (uWakeCount <= 0) return vec2(0.0);
+  vec2 slope = vec2(0.0);
+  for (int i = 0; i < 16; i++) {
+    if (i >= uWakeCount) break;
+    vec4 wk = uWakePos[i];
+    vec2 d = p - wk.xy;
+    float r = max(wk.z, 1.0);
+    float d2 = dot(d, d);
+    if (d2 >= r * r) continue;
+    float dist = sqrt(d2);
+    float uDist = dist / r;
+    float env = (1.0 - uDist) * (1.0 - uDist) * wk.w;
+    vec2 dir = dist > 0.1 ? d / dist : vec2(1.0, 0.0);
+    vec2 vel = uWakeVel[i];
+    float speed = length(vel);
+    float phase = dist * 0.48 * uWaterScale - time * 5.2;
+    float ring = cos(phase) * env * (0.22 + min(speed, 2.5) * 0.12);
+    slope += dir * ring;
+    if (speed > 0.15) {
+      vec2 vd = vel / speed;
+      float along = dot(dir, vd);
+      float perp = abs(dir.x * vd.y - dir.y * vd.x);
+      float vWave = sin((perp * 1.4 - along * 0.65) * dist * 0.42 * uWaterScale - time * 6.0) * env * min(speed, 2.5) * 0.14;
+      slope += dir * vWave;
+    }
+    float crest = max(0.0, sin(phase) * 0.5 + 0.5) * smoothstep(0.06, 0.24, uDist);
+    wakeFoam += crest * env * (0.16 + min(speed, 2.5) * 0.28);
+  }
+  return clamp(slope, vec2(-0.45), vec2(0.45));
+}
+
 void main() {
   oMotion = motionValue();
+  vec3 base = vBase * scorchTint(vWorldPos.xy);
+  float puddle = puddleMask(vWorldPos.xy);
+  float shelter = landShelter(vWorldPos.xy);
+  base *= (1.0 - 0.22 * uLandWet.x * (1.0 - 0.85 * shelter)) * (1.0 - 0.16 * puddle);
+  // Props and creatures soak too, their tops most.
+  float propWet = uWetExtra.y * (0.55 + 0.45 * max(vNrm.z, 0.0));
+  base *= 1.0 - 0.16 * propWet;
   if (vFlags.w > 0.5) {
     ivec2 px = ivec2(gl_FragCoord.xy);
     if (((px.x + px.y + int(uStippleFlip)) & 1) != 0) discard;
@@ -166,11 +216,18 @@ void main() {
   vec3 n = vNrm;
   vec3 vDir = normalize(uEye - vWorldPos);
   bool isWater = vEmit.z >= 0.3 && vEmit.w >= 12.0 && abs(n.z) > 0.88;
+  float wakeFoam = 0.0;
   if (isWater) {
-    // Phase 4: animated per-pixel water ripple normal perturbation.
-    float w1 = sin(vWorldPos.x * 0.28 + uTime * 2.1 + vWorldPos.y * 0.14);
-    float w2 = cos(vWorldPos.y * 0.34 - uTime * 1.7 + vWorldPos.x * 0.11);
-    n = normalize(vec3(n.x + w1 * 0.09, n.y + w2 * 0.09, n.z));
+    // Phase 4: animated per-pixel water ripple normal perturbation + wake ripples.
+    vec2 wp = vWorldPos.xy * uWaterScale;
+    float w1 = sin(wp.x * 0.28 + uTime * 2.1 + wp.y * 0.14);
+    float w2 = cos(wp.y * 0.34 - uTime * 1.7 + wp.x * 0.11);
+    vec2 ws = waterWake(vWorldPos.xy, uTime, wakeFoam) + rainRings(vWorldPos.xy, uTime, uWetExtra.x);
+    n = normalize(vec3(n.x + w1 * 0.09 + ws.x, n.y + w2 * 0.09 + ws.y, n.z));
+  } else if (puddle > 0.02) {
+    float pf = 0.0;
+    vec2 ws = waterWake(vWorldPos.xy, uTime, pf) * 0.7 + rainRings(vWorldPos.xy, uTime, uWetExtra.x);
+    n = normalize(vec3(n.x + ws.x * puddle, n.y + ws.y * puddle, n.z));
   }
 
   vec3 light;
@@ -221,10 +278,11 @@ void main() {
     float rimK = (1.0 - abs(n.z)) * pow(1.0 - max(dot(n, vDir), 0.0), 3.0) * 0.14;
     vec3 rim = (uAmbient + uSunCol * 0.45) * rimK;
     light = amb + uSunCol * sunF + fill + acc + rim;
-    if (vEmit.z > 0.0 && vEmit.w > 0.0 && sunF > 0.0) {
+    float gloss = vEmit.z + 0.14 * uLandWet.x * (1.0 - shelter) + 0.65 * puddle + 0.22 * propWet;
+    if (gloss > 0.0 && vEmit.w > 0.0 && sunF > 0.0) {
       vec3 hv = normalize(uSunDir + vDir);
       float d = dot(n, hv);
-      if (d > 0.0) spec = uSunCol * (pow(d, vEmit.w) * vEmit.z * sunVis);
+      if (d > 0.0) spec = uSunCol * (pow(d, mix(vEmit.w, 24.0, puddle)) * gloss * sunVis);
     }
   } else {
     light = vec3(1.0);
@@ -234,7 +292,7 @@ void main() {
   // shadow terms (no 0.42/0.22 floor the composite applies).
   // Debug view 12 (albedo): the raw base colour, unlit and ungraded.
   if (uDebugView > 11.5) {
-    oCol = vec4(clamp(vBase * (1.0 / 255.0), 0.0, 1.0), 1.0);
+    oCol = vec4(clamp(mix(base, uFogCol, puddle * 0.28) * (1.0 / 255.0), 0.0, 1.0), 1.0);
     oGlow = vec4(0.0);
     oNorm = vec4(n * 0.5 + 0.5, 0.12);
     return;
@@ -247,11 +305,18 @@ void main() {
     return;
   }
 
-  vec3 rawLit = vBase * light + vBase * vEmit.x + spec * 255.0;
+  vec3 rawLit = base * light + base * vEmit.x + spec * 255.0;
+  float puddleFresnel = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
+  rawLit = mix(rawLit, uFogCol, puddle * (0.18 + 0.38 * puddleFresnel));
   if (isWater) {
     float fres = pow(1.0 - max(dot(n, vDir), 0.0), 3.0);
     float shimmer = 0.5 + 0.5 * sin(vWorldPos.x * 0.42 + uTime * 2.8 - vWorldPos.y * 0.25);
     rawLit = mix(rawLit, uFogCol * (1.06 + shimmer * 0.08), fres * 0.34);
+    if (wakeFoam > 0.01) {
+      float foamK = clamp(wakeFoam * 0.65, 0.0, 0.75);
+      float lum = dot(rawLit, vec3(0.299, 0.587, 0.114));
+      rawLit = mix(rawLit, min(mix(rawLit, vec3(lum * 1.6 + 40.0), 0.85), vec3(255.0)), foamK);
+    }
   }
   vec3 lit = min(rawLit, vec3(uMaxCh));
   vec3 misted = lit + (vMist.yzw - lit) * vMist.x;
@@ -261,17 +326,20 @@ void main() {
 
   // Phase 2: HDR bright/emissive extract in oGlow + G-Buffer world normal & reflectivity in oNorm.
   vec3 over = max(rawLit - vec3(232.0), vec3(0.0)) * (1.0 / 255.0);
-  vec3 emGlow = vBase * (vEmit.x * (1.0 / 255.0));
-  vec3 glowCol = clamp((over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog), 0.0, 1.0);
-  oGlow = vec4(glowCol, 1.0);
+  vec3 emGlow = base * (vEmit.x * (1.0 / 255.0));
+  vec3 glowCol = (over * 0.9 + emGlow * 1.15 + spec * 1.1) * (1.0 - fog);
+  if (uHdrHighlights < 0.5) glowCol = clamp(glowCol, 0.0, 1.0);
+  oGlow = vec4(glowCol, 0.0);
   // Material tag: 0 = sky, 0.04 = self-emissive (flames/crystals, skip AO darkening),
   // 0.12 = matte surface (both lit & pre-shaded games like Tideglass),
   // 0.12..0.77 = glossy/wet specular (shin >= 11), 1.0 = water (full SSR).
-  float glossy = vEmit.w >= 11.0 ? clamp(vEmit.z * 0.65, 0.0, 0.65) : 0.0;
+  float glossy = clamp((vEmit.w >= 11.0 ? vEmit.z * 0.65 : 0.0) + puddle * 0.62, 0.0, 0.65);
   float mat = vEmit.x > 0.25 ? 0.04 : (isWater ? 1.0 : (0.12 + glossy));
   oNorm = vec4(n * 0.5 + 0.5, mat);
 
   vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);
+  // Preserve energy above the display range alongside the authored grade.
+  vec3 headroom = max(rawLit - 255.0, 0.0) * (uHdrHighlights * (1.0 - fog) * (1.0 - vMist.x) / 255.0);
   if (uHasGrade > 0.5) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = clamp(floor(l + (c - l) * uGradeSat), 0.0, uGradeMax);
@@ -279,9 +347,9 @@ void main() {
       texelFetch(uGrade, ivec2(int(c.r), 0), 0).r,
       texelFetch(uGrade, ivec2(int(c.g), 0), 0).g,
       texelFetch(uGrade, ivec2(int(c.b), 0), 0).b);
-    oCol = vec4(g, 1.0);
+    oCol = vec4(g + headroom, 1.0);
   } else {
-    oCol = vec4(c * (1.0 / 255.0), 1.0);
+    oCol = vec4(c * (1.0 / 255.0) + headroom, 1.0);
   }
 }
 `;

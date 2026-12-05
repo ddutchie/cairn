@@ -13,7 +13,7 @@
  * a cap. Pure TypeScript, no DOM.
  */
 import type { Model } from "./models";
-import { meshFromModel, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D } from "./raster3d";
+import { meshModelParts, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D } from "./raster3d";
 
 export type V3 = [number, number, number];
 
@@ -71,23 +71,10 @@ export function buildRig(
 ): RigKit {
   const glowByRgb = new Map<number, number>();
   for (const [hex, emit] of Object.entries(glow ?? {})) glowByRgb.set(parseInt(hex.slice(1), 16), emit);
-  const PW = m.w, PD = m.d;
   const parts: RigPart[] = [];
-  const whole = meshFromModel(m, scale, scale, flat);
+  const { meshes, cz, rad } = meshModelParts(m, specs.length, classify, scale, flat, closeBottom);
   for (let p = 0; p < specs.length; p++) {
-    const layers = m.layers.map((src, z) => {
-      const out = new Uint8Array(src.length);
-      for (let py = 0; py < PD; py++) {
-        for (let px = 0; px < PW; px++) {
-          const i = (py * PW + px) * 4;
-          if (src[i + 3] < 128 || classify(px - 1, py - 1, z) !== p) continue;
-          out[i] = src[i]; out[i + 1] = src[i + 1]; out[i + 2] = src[i + 2]; out[i + 3] = src[i + 3];
-        }
-      }
-      return out;
-    });
-    const mesh = meshFromModel({ ...m, layers }, scale, scale, flat, closeBottom);
-    mesh.lod = undefined;
+    const mesh = meshes[p];
     if (glowByRgb.size) {
       for (const t of mesh.tris) {
         const emit = glowByRgb.get((t.r << 16) | (t.g << 8) | t.b);
@@ -97,11 +84,9 @@ export function buildRig(
     // Pivot from the part's bounds (mesh space).
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (const t of mesh.tris) {
-      for (const [x, y, z] of [[t.ax, t.ay, t.az], [t.bx, t.by, t.bz], [t.cx, t.cy, t.cz]]) {
-        if (x < x0) x0 = x; if (x > x1) x1 = x;
-        if (y < y0) y0 = y; if (y > y1) y1 = y;
-        if (z < z0) z0 = z; if (z > z1) z1 = z;
-      }
+      x0 = Math.min(x0, t.ax, t.bx, t.cx); x1 = Math.max(x1, t.ax, t.bx, t.cx);
+      y0 = Math.min(y0, t.ay, t.by, t.cy); y1 = Math.max(y1, t.ay, t.by, t.cy);
+      z0 = Math.min(z0, t.az, t.bz, t.cz); z1 = Math.max(z1, t.az, t.bz, t.cz);
     }
     const spec = specs[p];
     const pv = spec.pivot;
@@ -120,7 +105,7 @@ export function buildRig(
   // No prototype, so a part named like an Object.prototype key still gets its own slot.
   const slot: Record<string, number> = Object.create(null);
   specs.forEach((spec, i) => { slot[spec.name] = i; });
-  return { parts, slot, cz: whole.cz, rad: whole.rad * 1.2 };
+  return { parts, slot, cz, rad: rad * 1.2 };
 }
 
 /**
@@ -201,6 +186,7 @@ export function drawMovingRig(key: object, ...args: Parameters<typeof drawRig>):
 export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPose, x: number, y: number, z: number, yaw: number, tint = 1, sunMul = 1, pitch = 0, roll = 0, squash = 1): Xf[] | null {
   if (fb.sphereHidden(cam, x, y, z + kit.cz, kit.rad)) return null;
   const xf = partTransforms(kit, pose);
+  if (fb.gpuOnly && fb.drawResidentMesh) fb.recordCam = cam;
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const tilted = pitch !== 0 || roll !== 0;
   let m00 = c, m01 = -s, m02 = 0, m10 = s, m11 = c, m12 = 0, m20 = 0, m21 = 0, m22 = 1;
@@ -215,7 +201,23 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
   }
   for (let i = 0; i < kit.parts.length; i++) {
     const { r, t } = xf[i];
-    const tris = kit.parts[i].mesh.tris;
+    const mesh = kit.parts[i].mesh;
+    if (fb.gpuOnly && fb.drawResidentMesh && !fb.stipple) {
+      // Compose the posed part, squash and world yaw/tilt once per part.
+      const tx = t[0] * wide, ty = t[1] * wide, tz = t[2] * squash - pz;
+      const worldRow = (a: number, b: number, c: number, d: number) => [
+        a * wide * r[0] + b * wide * r[3] + c * squash * r[6],
+        a * wide * r[1] + b * wide * r[4] + c * squash * r[7],
+        a * wide * r[2] + b * wide * r[5] + c * squash * r[8],
+        a * tx + b * ty + c * tz + d,
+      ];
+      if (fb.drawResidentMesh(mesh, [
+        ...worldRow(m00, m01, m02, x),
+        ...worldRow(m10, m11, m12, y),
+        ...worldRow(m20, m21, m22, z + pz),
+      ], tint, undefined, sunMul, fb.lights !== null)) continue;
+    }
+    const tris = mesh.tris;
     // Per-part (not per-tri): one closure per limb instead of one per facet.
     const w = (vx: number, vy: number, vz: number, o: number[], j: number) => {
       const mx = (r[0] * vx + r[1] * vy + r[2] * vz + t[0]) * wide;

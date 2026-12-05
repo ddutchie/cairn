@@ -17,8 +17,10 @@ import { caveBossFor, type CaveBossAttack } from "./cave-boss";
  *   forest creatures (Imps, Stalkers, and Overdue Task Brutes).
  */
 
+import type { ChampionTrait } from "./champions";
 import type { AcousticProbe, AcousticReflection } from "../pixel/acoustics";
 import { DEMO_DATA, type ArcadeProject } from "../pixel/arcade-data";
+import { arcadeFx } from "../pixel/fx-settings";
 import { hudFrame, NO_HUD, type InputMode, type PixelHud } from "../pixel/hud";
 import { clamp } from "../pixel/kinds";
 import { fnv1a } from "../pixel/sim-kit";
@@ -26,6 +28,7 @@ import { mulberry32, seededRandom, type SeededRandom } from "../pixel/terrain";
 import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
 import { CAVE_TILE, caveTileKey } from "./cave";
+import { Fog, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
@@ -36,7 +39,7 @@ import {
   relicStats, type RelicStats, RUNE_AXE,
 } from "./relics";
 import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
-import { FOES, outOfBladeReach } from "./foes";
+import { FOES, foeIgnored, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
 import type { SimCtx } from "./systems/ctx";
@@ -51,7 +54,7 @@ import { FireSystem } from "./systems/fire";
 import { WandererSystem } from "./systems/wanderers";
 import { compassDir, RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
-import { SoundSystem } from "./systems/soundscape";
+import { SoundSystem, type TracedHearing } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
 import { generateWorld } from "./world/generate";
 import { Terrain } from "./world/terrain";
@@ -59,12 +62,13 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { actCard, actForDay, FINAL_NIGHT } from "./acts";
+import { actCard, actForDay, epilogueCard, FINAL_NIGHT, valhallaLine } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_SPEED_CAP,
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
   NIGHT_FRAC, NPC_TOPUP_COST, NPC_TOPUP_GAIN, PARTICLE_CAP, TORCH_COST, TREE_RESPAWN_DAYS, TREE_RESPAWN_FRAMES,
   WAYSTONE_STRIDE, WOOD_DROP_TTL, WOOD_FUEL, WORLD_R,
+  LIGHTNING_BURN, LIGHTNING_DAMAGE, LIGHTNING_GAP_MIN, LIGHTNING_GAP_SPREAD, LIGHTNING_HURT_R, LIGHTNING_REACH,
 } from "./tuning";
 
 export {
@@ -100,7 +104,7 @@ export interface StoryCard {
 const STORY_CARD_HOLD = 30;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
-export type WeatherKind = "clear" | "breeze" | "mist" | "squall" | "storm" | "snow" | "blizzard";
+export type WeatherKind = "clear" | "breeze" | "mist" | "ash" | "squall" | "storm" | "snow" | "blizzard";
 export type EdgeEventKind = "meteor" | "waystone" | "heartwood" | "lantern";
 export type RimOfferKind = "stoke-all" | "torches" | "relic" | "hearth-surge";
 
@@ -187,6 +191,8 @@ export interface TreeNode {
   /** Counts down from TREE_RESPAWN_FRAMES while chopped; 0 when standing. */
   respawnTimer: number;
   shake: number;
+  /** Ticks left burning after a lightning strike; it falls at 0. */
+  burn?: number;
 }
 
 export interface RockProp {
@@ -310,8 +316,10 @@ export interface Enemy {
   warded?: number;
   /** Cavern breed: pale and crystal-lit. */
   cave?: boolean;
-  /** Act II's giant Titan, drawn a size up. */
+  /** Act II's giant Titan, drawn a size up (champions too). */
   giant?: boolean;
+  /** A named champion's trait (`champions.ts`). */
+  champion?: ChampionTrait;
   /** Fire arrows: ticks left burning, and the damage of each burn. */
   burn?: { t: number; dmg: number };
   /** Rope arrows: ticks left pinned in place. */
@@ -584,6 +592,10 @@ export class LittleFireSim implements RendererPort {
   showMap = false;
   /** The see-through map over the world while play goes on (Tab, or the MAP button's first press). */
   mapOverlay = false;
+  /** The overlay map's zoom: 0 near, 1 far (`OVERLAY_ZOOMS`). */
+  mapZoom = 0;
+  /** What of the valley the overlay map shows: revealed as the hero walks, kept in the save. */
+  fog = new Fog();
   showSheet = false;
   sheetTab: SheetTab = "hero";
   /** The GEAR tab's selected slot. */
@@ -602,7 +614,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Collision inspection follows the day-label freeze on touch. */
   get showColliders(): boolean {
-    return this.keyboardColliders || (this.inputMode === "touch" && this.frozen);
+    return this.keyboardColliders || arcadeFx().colliders || (this.inputMode === "touch" && this.frozen);
   }
   /** Ambient fireside break: zoomed in on hero + penguin + campfire while gameplay pauses safely. */
   cozyMode = false;
@@ -616,6 +628,12 @@ export class LittleFireSim implements RendererPort {
   oathChoices: OathId[] | null = null;
   /** The Valhalla card is up; the oaths follow it. */
   private oathsAfterCard = false;
+  /** The epilogue is up: the VALHALLA card opens when it closes. */
+  private valhallaAfterCard = false;
+  /** The oath card raised by a first tap (-1: none); a second tap swears it. */
+  oathFocus = -1;
+  /** When the oaths were offered: the cards rise in from it. */
+  oathOfferAt = 0;
   /** The last day whose dawn oath was sworn or refused. */
   oathDay = 0;
   /** This player has reached Valhalla, in this run or an earlier one: the title offers Valhalla mode. */
@@ -649,6 +667,10 @@ export class LittleFireSim implements RendererPort {
   projectiles: Projectile[] = [];
   particles: Particle3D[] = [];
   pops: PopText[] = [];
+  /** The debug skip-to-night counter last acted on (see `ArcadeFx.skipNight`). */
+  private seenSkipNight = arcadeFx().skipNight;
+  /** `animT` when the hero last drank from a healing pot: the renderer plays the heal glow from it. */
+  healFxT = -999;
   /** Gameplay clock: stops during hitstop and on skipped slow-motion ticks, so rig poses and debris freeze with the action. */
   animT = 0;
   /** Bumped each time the world is (re)built: the title world and each run's world differ, so render caches key on it. */
@@ -720,7 +742,7 @@ export class LittleFireSim implements RendererPort {
       this.savedRun = check.save;
       this.heroClass = check.save.heroClass;
     } else if (check.status === "stale") {
-      this.saveNotice = "YOUR SAVED RUN IS FROM AN OLDER VERSION";
+      this.saveNotice = "YOUR SAVED RUN COULD NOT BE LOADED BY THIS VERSION";
       this.pendingSave = null;
     }
     this.buildWorld();
@@ -861,6 +883,10 @@ export class LittleFireSim implements RendererPort {
   bridgeDeckAt(x: number, y: number) { return this.terrain.bridgeDeckAt(x, y); }
   isDirtPath(x: number, y: number): boolean { return this.terrain.isDirtPath(x, y) || this.villageSystem.isGround(x, y); }
   groundHeight(x: number, y: number): number { return this.terrain.groundHeight(x, y); }
+  createGroundSampler(): (x: number, y: number) => number { return this.terrain.createGroundSampler(); }
+  terrainShape(): import("./passes/terrain-work").TerrainShape {
+    return { seed: this.seed, terrain: { ...this.terrain }, village: this.village, fireX: this.fire.x, fireY: this.fire.y };
+  }
 
   /** True if (x, y) is in the water channel and NOT on a bridge. Never underground. */
   isWater(x: number, y: number): boolean {
@@ -911,6 +937,7 @@ export class LittleFireSim implements RendererPort {
     this.oaths = [];
     this.oathChoices = null;
     this.oathsAfterCard = false;
+    this.valhallaAfterCard = false;
     this.oathDay = 0;
     this.wandererSystem.babbles = [];
     this.cozySystem.cozySavedHero = null;
@@ -1125,7 +1152,18 @@ export class LittleFireSim implements RendererPort {
     this.events.push("select");
   }
 
-  /** The MAP button: off, then the overlay (once enabled) over play, then the full map, then off. */
+  /** The MAP button: off, the overlay near, the overlay far, the full map, then off (without the overlay: off and the full map). */
+  /** Reveals the fog around the hero; a new run knows only the fire's clearing (an older save also its found camps). */
+  private stepFog(): void {
+    const fog = this.fog;
+    if (!fog.seeded) {
+      fog.seeded = true;
+      fog.reveal(this.fire.x, this.fire.y, FOG_SIGHT * 1.5);
+      for (const n of this.npcs) if (n.discovered) fog.reveal(n.fireX, n.fireY, FOG_SIGHT);
+    }
+    if (this.t % 6 === 0) fog.reveal(this.hero.x, this.hero.y, FOG_SIGHT);
+  }
+
   private cycleMap(): void {
     if (!MAP_OVERLAY_ENABLED) {
       this.showMap = !this.showMap;
@@ -1134,8 +1172,9 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.showMap) this.showMap = false;
+    else if (this.mapOverlay && this.mapZoom === 0) this.mapZoom = 1;
     else if (this.mapOverlay) { this.mapOverlay = false; this.showMap = true; this.showSheet = false; }
-    else this.mapOverlay = true;
+    else { this.mapOverlay = true; this.mapZoom = 0; }
     this.events.push("panel");
   }
 
@@ -1275,6 +1314,7 @@ export class LittleFireSim implements RendererPort {
     this.caveEntrance = null;
     this.caveEntrances = [];
     this.relics = [];
+    this.fog = new Fog();
     this.caveMode.caveAttempted = false;
     this.caveMode.caveRun++;
     this.caveMode.resetGuardian();
@@ -1397,6 +1437,8 @@ export class LittleFireSim implements RendererPort {
     get cavePathOpen() { return sim.cavePathOpen; },
     zoneAt: (...args) => sim.zoneAt(...args),
     get animT() { return sim.animT; },
+    get healFxT() { return sim.healFxT; },
+    set healFxT(value) { sim.healFxT = value; },
     bridgeDeckAt: (...args) => sim.bridgeDeckAt(...args),
     snowDepthAt: (...args) => sim.snowDepthAt(...args),
     get penguins() { return sim.penguins; },
@@ -1526,6 +1568,7 @@ export class LittleFireSim implements RendererPort {
     nextId: () => sim.nextId++,
     soundAt: (event, at) => sim.soundSystem.soundAt(event, at),
     burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
+    dust: (...args) => sim.particleSystem.spawnDust(...args),
     addScore: (points) => sim.addScore(points),
     isWater: (x, y) => sim.isWater(x, y),
     isEnemyBlocked: (...args) => sim.isEnemyBlocked(...args),
@@ -1631,6 +1674,19 @@ export class LittleFireSim implements RendererPort {
   pendingImpactProbe() { return this.soundSystem.pendingImpactProbe(); }
   hearReflection(...args: Parameters<SoundSystem["hearReflection"]>) { return this.soundSystem.hearReflection(...args); }
   get weaponReflection() { return this.soundSystem.weaponReflection; }
+  /** Debug: the cave's routes as they stand (see CaveMode.debugRoutes); null above ground. */
+  debugRoutes() { return this.caveMode.debugRoutes(); }
+  /** Debug: sounds played lately, for the sound-cue overlay. */
+  get debugSoundLog() { return this.soundSystem.debugLog; }
+  /** A ray-tracing renderer's hearing map (muffling and reverb only); see TracedHearing. */
+  setTracedHearing(h: TracedHearing | undefined) { this.soundSystem.traced = h; }
+  /** The hearing map if it is fresh (under a second old), for the acoustics debug view. */
+  get tracedHearing(): TracedHearing | undefined {
+    const t = this.soundSystem.traced;
+    return t && Date.now() - t.at < 1000 ? t : undefined;
+  }
+  /** The last lightning strike (animT and where), for the renderer's flash. */
+  get lightning() { return this.soundSystem.lightning; }
   get acousticSpace() { return this.soundSystem.acousticSpace; }
   get ambience() { return this.soundSystem.ambience; }
   get nearbyCozyPenguin() { return this.cozySystem.nearbyCozyPenguin; }
@@ -1661,6 +1717,16 @@ export class LittleFireSim implements RendererPort {
   npcUpgradeCost(...args: Parameters<WandererSystem["npcUpgradeCost"]>) { return this.wandererSystem.npcUpgradeCost(...args); }
   npcTradeOptions(...args: Parameters<WandererSystem["npcTradeOptions"]>) { return this.wandererSystem.npcTradeOptions(...args); }
   npcTradeLayout(...args: Parameters<WandererSystem["npcTradeLayout"]>) { return this.wandererSystem.npcTradeLayout(...args); }
+  /**
+   * Close the upgrade card. If the camp can be upgraded again with the wood in hand, go
+   * straight back to its trade panel (the close-up stays) instead of pulling away, so a
+   * second upgrade is one tap. Escape always leaves.
+   */
+  private dismissNpcUnlock(stay = true): void {
+    const npc = this.npcUnlock?.npc;
+    this.npcUnlock = null;
+    if (stay && npc && this.npcTradeOptions(npc).upgrade.enabled) this.openNpcTrade(npc);
+  }
   private openNpcTrade(npc: WandererCamp): void {
     if (this.refuseLoneRoad(npc)) return;
     this.wandererSystem.openNpcTrade(npc);
@@ -1674,6 +1740,37 @@ export class LittleFireSim implements RendererPort {
   placeTorch(): boolean { return this.fireSystem.placeTorch(); }
   feedFire(): boolean { return this.fireSystem.feedFire(); }
   get fireLightRadius() { return this.fireSystem.fireLightRadius; }
+
+  private strikeCd = LIGHTNING_GAP_MIN;
+
+  /** Storm nights: now and then lightning strikes a tree near the hero, outside the fire's light. */
+  private stepLightning(): void {
+    if (this.weather !== "storm" || this.phase !== "night" || this.state !== "play") return;
+    if (--this.strikeCd > 0) return;
+    this.strikeCd = LIGHTNING_GAP_MIN + Math.floor(this.rand() * LIGHTNING_GAP_SPREAD);
+    const ring = this.fireLightRadius + 24, h = this.hero;
+    const pool = this.trees.filter(t => t.hp > 0 && t.respawnTimer === 0 && !t.burn &&
+      Math.hypot(t.x - this.fire.x, t.y - this.fire.y) > ring && Math.hypot(t.x - h.x, t.y - h.y) < LIGHTNING_REACH);
+    if (pool.length) this.strikeTree(pool[Math.floor(this.rand() * pool.length)]);
+  }
+
+  /** A strike: the tree catches fire (and falls as free logs when it burns through); too close, it hurts. */
+  strikeTree(tr: TreeNode): void {
+    tr.burn = LIGHTNING_BURN;
+    tr.shake = 14;
+    this.soundSystem.strike(tr.x, tr.y);
+    this.particleSystem.spawnBurst(tr.x, tr.y, tr.z + 28, "#fff2c0", 16);
+    if (!this.calm) this.shake = Math.max(this.shake, 3);
+    this.pops.push({ text: "STRUCK!", color: "#fff2c0", x: tr.x, y: tr.y, z: tr.z + 34, life: 50 });
+    const h = this.hero;
+    if (Math.hypot(tr.x - h.x, tr.y - h.y) < LIGHTNING_HURT_R && h.knockdownTimer <= 0 && h.hp > 0) {
+      h.hp = Math.max(0, h.hp - LIGHTNING_DAMAGE);
+      h.hurtTimer = 12;
+      this.events.push("hero-hurt");
+      this.pops.push({ text: `-${LIGHTNING_DAMAGE} SHOCK`, color: "#c9e6ff", x: h.x, y: h.y, z: h.z + 22, life: 40 });
+      if (h.hp <= 0) this.endRun("STRUCK BY LIGHTNING", "hero");
+    }
+  }
   setPhase(p: DayPhase): void { return this.clockSystem.setPhase(p); }
   cyclePhase(): void { return this.clockSystem.cyclePhase(); }
   private pushDrop(d: WoodDrop): void { return this.woodlandSystem.pushDrop(d); }
@@ -1776,7 +1873,7 @@ export class LittleFireSim implements RendererPort {
     let bestEnemy: Enemy | null = null;
     let bestED = reach;
     for (const e of this.enemies) {
-      if (e.hp <= 0) continue;
+      if (e.hp <= 0 || foeIgnored(e)) continue;
       // A bat flying over the blade can't be cut, so a swing shouldn't turn to face it.
       if (this.heroClass === "melee" && outOfBladeReach(e)) continue;
       const d = Math.hypot(e.x - this.hero.x, e.y - this.hero.y);
@@ -1843,7 +1940,7 @@ export class LittleFireSim implements RendererPort {
       let bestD = 26;
       aimEnemy = null;
       for (const e of this.enemies) {
-        if (e.hp <= 0) continue;
+        if (e.hp <= 0 || foeIgnored(e)) continue;
         const d = Math.hypot(e.x - tx, e.y - ty);
         if (d < bestD && this.hasClearAttackLine(e.x, e.y)) { bestD = d; aimEnemy = e; }
       }
@@ -1861,6 +1958,8 @@ export class LittleFireSim implements RendererPort {
       wall.hits--;
       this.soundSystem.soundAt("impact-stone", wall);
       this.particleSystem.spawnBurst(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 10, "#c0aa8b", wall.hits ? 6 : 15);
+      // Each blow shakes dust off the wall; the last brings it down in a cloud.
+      this.particleSystem.spawnDust(wall.x, wall.y, this.surfaceZ(wall.x, wall.y) + 4, "#b0a291", wall.hits ? 4 : 16, wall.hits ? 0.6 : 1.4);
       if (!wall.hits) this.banner("HIDDEN ALCOVE", "#ffd58c");
       return true;
     }
@@ -1904,7 +2003,7 @@ export class LittleFireSim implements RendererPort {
       const bash = this.hasSkill("shield-bash");
       let hitAny = false;
       for (const e of this.enemies) {
-        if (e.hp <= 0) continue;
+        if (e.hp <= 0 || foeIgnored(e)) continue;
         if (outOfBladeReach(e)) continue;
         const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
         const ed = Math.hypot(ex, ey);
@@ -1977,7 +2076,7 @@ export class LittleFireSim implements RendererPort {
     const h = this.hero;
     let best: Enemy | null = null, bestD = AXE_RANGE;
     for (const e of this.enemies) {
-      if (e.hp <= 0) continue;
+      if (e.hp <= 0 || foeIgnored(e)) continue;
       const d = Math.hypot(e.x - h.x, e.y - h.y);
       // A foe the blade can reach gets the blade.
       if (d <= bladeReach && !outOfBladeReach(e)) return null;
@@ -2085,7 +2184,11 @@ export class LittleFireSim implements RendererPort {
     if (this.oathChoices) {
       const layout = this.oathLayout();
       const index = layout.cards.findIndex(rect => inRect(rect, x, y));
-      if (index >= 0) this.swearOath(index);
+      // Tap twice: the first tap raises the card, the second (or the SWEAR strip) swears it.
+      if (index >= 0) {
+        if (this.oathFocus === index) this.swearOath(index);
+        else this.focusOath(index);
+      } else if (this.oathFocus >= 0 && inRect(layout.detail, x, y)) this.swearOath(this.oathFocus);
       else if (inRect(layout.refuse, x, y)) this.swearOath(-1);
       return;
     }
@@ -2110,7 +2213,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.npcUnlock) {
-      this.npcUnlock = null;
+      this.dismissNpcUnlock();
       return;
     }
     if (this.cozyMode) {
@@ -2371,9 +2474,13 @@ export class LittleFireSim implements RendererPort {
 
     if (this.oathChoices) {
       if (isDown) {
+        const n = this.oathChoices.length;
         const index = ["Digit1", "Digit2", "Digit3"].indexOf(code);
-        if (index >= 0 && index < this.oathChoices.length) this.swearOath(index);
+        if (index >= 0 && index < n) this.swearOath(index);
         else if (code === "Escape" || code === "Digit0") this.swearOath(-1);
+        else if (code === "ArrowLeft" || code === "KeyA") this.focusOath(this.oathFocus < 0 ? n - 1 : (this.oathFocus + n - 1) % n);
+        else if (code === "ArrowRight" || code === "KeyD") this.focusOath(this.oathFocus < 0 ? 0 : (this.oathFocus + 1) % n);
+        else if ((code === "Enter" || code === "Space") && this.oathFocus >= 0) this.swearOath(this.oathFocus);
       }
       return true;
     }
@@ -2404,7 +2511,7 @@ export class LittleFireSim implements RendererPort {
 
     if (this.npcUnlock) {
       if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) {
-        this.npcUnlock = null;
+        this.dismissNpcUnlock(code !== "Escape");
       }
       return true;
     }
@@ -2444,8 +2551,11 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (isDown && code === "Tab" && MAP_OVERLAY_ENABLED) {
+      // Tab: off, near, far, off.
       this.showMap = false;
-      this.mapOverlay = !this.mapOverlay;
+      if (!this.mapOverlay) { this.mapOverlay = true; this.mapZoom = 0; }
+      else if (this.mapZoom === 0) this.mapZoom = 1;
+      else this.mapOverlay = false;
       this.events.push("panel");
       return true;
     }
@@ -2640,41 +2750,66 @@ export class LittleFireSim implements RendererPort {
     if (!inValhalla(this.day) && !this.valhallaRun) return;
     if (inValhalla(this.day)) this.valhallaReached = true;
     if (this.day === FINAL_NIGHT + 1) {
+      // The run's ending first; the VALHALLA card follows when it closes.
       this.bannerTimer = 0;
-      this.openStoryCard({
-        kind: "act", title: "VALHALLA", accent: "#ffe49e",
-        lines: ["THE LONG WINTER BREAKS. THE CINDER TRIAL IS WON, AND THE CLASS MASTERED. YOU ARE THE KEEPER NOW."],
-        costs: ["THE FIRE BURNS ON, AND THE DARK KEEPS COMING", "EACH DAWN, SWEAR AN OATH FOR MORE SCORE", "A TITAN EVERY THIRD NIGHT"],
-      });
+      this.openStoryCard(epilogueCard({
+        trees: this.treesChopped, foes: this.foesSlain, trades: this.tradesMade,
+        guardianSlain: !!this.caveMode.guardian?.defeated,
+      }));
       this.events.push("sting-cave");
-      this.oathsAfterCard = true;
+      this.valhallaAfterCard = true;
       return;
     }
     this.offerOaths();
+  }
+
+  /** The first morning in Valhalla, after the epilogue: the oaths follow it. */
+  private openValhallaCard(): void {
+    this.openStoryCard({
+      kind: "act", title: "VALHALLA", accent: "#ffe49e",
+      lines: ["THE LONG WINTER BREAKS. THE CINDER TRIAL IS WON, AND THE CLASS MASTERED. YOU ARE THE KEEPER NOW."],
+      costs: ["THE FIRE BURNS ON, AND THE DARK KEEPS COMING", "EACH DAWN, SWEAR AN OATH FOR MORE SCORE", "A TITAN EVERY THIRD NIGHT"],
+    });
+    this.events.push("sting-cave");
+    this.oathsAfterCard = true;
   }
 
   private offerOaths(): void {
     const choices = oathOffer(this.seed, this.day, this.oaths);
     if (!choices.length) return;
     this.oathChoices = choices;
+    this.oathFocus = -1;
+    this.oathOfferAt = this.t;
     this.keys.clear();
     this.moveTarget = null;
     this.cancel();
   }
 
   /** The oath panel: three oath cards and a refuse button, above the bottom bar. */
+  /** The oath screen: three tall cards side by side, a strip under them for the raised card, and refuse. */
   oathLayout() {
     const { bottom } = hudFrame(this.hud, this.W, this.H);
-    const w = Math.min(196, bottom.rx - bottom.lx - 8);
-    const x = Math.round(bottom.cx - w / 2);
+    const w = Math.min(236, this.W - 10);
+    const x = Math.round((this.W - w) / 2);
     const n = this.oathChoices?.length ?? 3;
-    const h = 44 + n * 27 + 18;
-    const y = bottom.y - h - 3;
+    const gap = 4, cardsTop = 46, cardH = 106, detailH = 24;
+    const cardW = Math.floor((w - 16 - gap * (n - 1)) / Math.max(1, n));
+    const h = cardsTop + cardH + 6 + detailH + 6 + 16 + 8;
+    const y = Math.max(4, bottom.y - h - 3);
+    const left = x + Math.round((w - (cardW * n + gap * (n - 1))) / 2);
+    const detailY = y + cardsTop + cardH + 6;
     return {
       panel: { x, y, w, h },
-      cards: Array.from({ length: n }, (_, i) => ({ x: x + 8, y: y + 32 + i * 27, w: w - 16, h: 23 })),
-      refuse: { x: x + 8, y: y + h - 26, w: w - 16, h: 16 },
+      cards: Array.from({ length: n }, (_, i) => ({ x: left + i * (cardW + gap), y: y + cardsTop, w: cardW, h: cardH })),
+      detail: { x: x + 8, y: detailY, w: w - 16, h: detailH },
+      refuse: { x: x + 8, y: y + h - 24, w: w - 16, h: 16 },
     };
+  }
+
+  private focusOath(index: number): void {
+    if (!this.oathChoices || index < 0 || index >= this.oathChoices.length) return;
+    this.oathFocus = index;
+    this.events.push("select");
   }
 
   /** Swears the offered oath at `index`, or refuses them all (-1). */
@@ -2685,14 +2820,17 @@ export class LittleFireSim implements RendererPort {
     this.oathDay = this.day;
     this.events.push("select");
     const id = choices[index];
+    // Valhalla's dawns carry a line of story after the oath, as the acts' dawns do.
+    const story = valhallaLine(this.day, this.village?.cottages[0]?.name);
     if (!id) {
-      this.banner(`OATHS REFUSED · SCORE X${this.scoreMult.toFixed(2)}`, "#c7d4e6");
+      this.banner(`OATHS REFUSED · SCORE X${this.scoreMult.toFixed(2)} · ${story}`, "#c7d4e6");
       return;
     }
     this.oaths.push(id);
-    if (id === "no-torches") this.torches.length = 0;
+    if (id === "no-torches" || id === "lantern-bearer") this.torches.length = 0;
+    if (id === "open-ground") this.stormSystem.windbreak = null;
     if (id === "glass-hero") this.syncUpgradeStats();
-    this.banner(`OATH SWORN · ${OATH_BY_ID[id].name} · SCORE X${this.scoreMult.toFixed(2)}`, "#ffe49e");
+    this.banner(`OATH SWORN · ${OATH_BY_ID[id].name} · SCORE X${this.scoreMult.toFixed(2)} · ${story}`, "#ffe49e");
   }
 
   /** Whether the story card has been up long enough to close. */
@@ -2705,7 +2843,10 @@ export class LittleFireSim implements RendererPort {
     if (!this.storyCardReady) return false;
     this.storyCard = null;
     this.events.push("select");
-    if (this.oathsAfterCard) {
+    if (this.valhallaAfterCard) {
+      this.valhallaAfterCard = false;
+      this.openValhallaCard();
+    } else if (this.oathsAfterCard) {
       this.oathsAfterCard = false;
       this.offerOaths();
     }
@@ -2845,6 +2986,7 @@ export class LittleFireSim implements RendererPort {
       gustCd: this.stormSystem.gustCd,
       guardian: this.caveMode.guardian,
       village: this.villageSystem.village,
+      fog: this.fog.encode(),
       oaths: this.oaths.length ? [...this.oaths] : undefined,
       valhallaRun: this.valhallaRun || undefined,
       oathDay: this.oathDay,
@@ -2862,8 +3004,10 @@ export class LittleFireSim implements RendererPort {
       foesSlain: save.foesSlain, tradesMade: save.tradesMade, campTopUps: save.campTopUps,
       furthestDist: save.furthestDist, edgeEventsClaimed: save.edgeEventsClaimed, t: save.t, nextId: save.nextId,
       caveEntrance: save.caveEntrance, weapon: save.weapon, armor: save.armor,
-      selectedItem: save.selectedItem, hasForgedWeapon: save.hasForgedWeapon, fire: save.fire,
-      upgrades: save.upgrades, boons: save.boons, torches: save.torches, drops: save.drops,
+      selectedItem: save.selectedItem, hasForgedWeapon: save.hasForgedWeapon,
+      // Laid over the new run's, so a field added since the save keeps its default.
+      fire: { ...this.fire, ...save.fire }, upgrades: { ...this.upgrades, ...save.upgrades },
+      boons: { ...this.boons, ...save.boons }, torches: save.torches, drops: save.drops,
       edgeEvent: save.edgeEvent, rimNomad: save.rimNomad,
     });
     // Older saves carried one chest reward: it comes back as the first relic.
@@ -2881,6 +3025,8 @@ export class LittleFireSim implements RendererPort {
     this.oaths = (save.oaths ?? []).filter(id => id in OATH_BY_ID);
     this.valhallaRun = !!save.valhallaRun;
     this.oathDay = save.oathDay ?? save.day;
+    // A save from before the fog knows nothing: it is seeded fresh, with the found camps.
+    this.fog = Fog.decode(save.fog);
     this.villageSystem.burnIfDue();
     this.foeSystem.taskCursor = save.taskCursor;
     this.wandererSystem.wispCd = save.wispCd;
@@ -2932,6 +3078,13 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     if (this.slowmo > 0 && --this.slowmo & 1) return;
+    // Debug controls: quarter speed, and a jump to night when the setting's counter moves.
+    const fx = arcadeFx();
+    if (fx.slowMotion && (this.t & 3)) return;
+    if (fx.skipNight !== this.seenSkipNight) {
+      this.seenSkipNight = fx.skipNight;
+      if (!this.cave) this.setPhase("night");
+    }
     this.animT++;
 
     if (this.cave) {
@@ -2941,6 +3094,8 @@ export class LittleFireSim implements RendererPort {
     const dayBefore = this.day;
     this.clockSystem.stepClock();
     this.stormSystem.step();
+    this.stepLightning();
+    this.stepFog();
     this.villageSystem.step();
     if (this.day !== dayBefore && this.state === "play") {
       this.villageSystem.burnIfDue();
@@ -3131,6 +3286,10 @@ export class LittleFireSim implements RendererPort {
       return !this.caveMode.caveSolidAt(x, y, closedGateY, !climber, true, z);
     }
     if (this.isWater(x, y)) return false;
+    // No Bridges (a Valhalla oath): the decks are barred after dark.
+    // Whoever is already on a deck when night falls may still walk off it.
+    if (this.phase === "night" && this.hasOath("no-bridges") && this.bridgeDeckAt(x, y).onBridge
+      && !this.bridgeDeckAt(this.hero.x, this.hero.y).onBridge) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
     if (this.villageSystem.blocks(x, y)) return false;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 20) return false;

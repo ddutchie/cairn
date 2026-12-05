@@ -47,7 +47,7 @@ const CAVE_SIGHT_TILES = 8;
 export type CaveCtx = Pick<SimCtx,
   | "H" | "W" | "addScore" | "animT" | "banner" | "burst" | "calm" | "canWalkTo" | "cancel" | "caveEntrance" | "caveEntrances"
   | "damageEnemy" | "damageToHero" | "day" | "endRun" | "enemies" | "events" | "groundHeight" | "hero"
-  | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
+  | "dust" | "healFxT" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
   | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles"
   | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics">;
@@ -103,6 +103,8 @@ export class CaveMode {
   private readonly climbFlow = new CaveFlow(Infinity);
 
   private heroFlowStamp = "";
+  private heroFlowTick = -Infinity;
+  private heroFlowGoal = { x: 0, y: 0 };
 
   private foeFlowStamp = "";
 
@@ -144,10 +146,14 @@ export class CaveMode {
     this.resetRoutes();
     this.ctx.soundAt("world-pot-break", pot);
     this.ctx.burst(pot.x, pot.y, 5, "#c98d64", 11);
+    this.ctx.dust(pot.x, pot.y, this.ctx.surfaceZ(pot.x, pot.y) + 2, "#b49a86", 6);
     if (pot.healing > 0 && this.ctx.hero.hp < this.ctx.hero.maxHp) {
       const healed = Math.min(pot.healing, this.ctx.hero.maxHp - this.ctx.hero.hp);
       this.ctx.hero.hp += healed;
-      this.ctx.pops.push({ text: `+${healed} HP`, color: "#a8edb3", x: pot.x, y: pot.y, z: 16, life: 45 });
+      this.ctx.healFxT = this.ctx.animT;
+      this.ctx.soundAt("world-heal", this.ctx.hero);
+      this.ctx.burst(this.ctx.hero.x, this.ctx.hero.y, 10, "#8ff0a4", 14);
+      this.ctx.pops.push({ text: `+${healed} HP`, color: "#a8edb3", x: this.ctx.hero.x, y: this.ctx.hero.y, z: this.ctx.hero.z + 22, life: 45 });
     }
   }
 
@@ -666,19 +672,60 @@ export class CaveMode {
     const hero = this.ctx.hero;
     // A tap on a bridge means the level the hero is on: the deck from up there, the passage from below.
     const stamp = this.caveRouteStamp(tx, ty, hero.z);
-    if (stamp !== this.heroFlowStamp) {
+    // A goal that only drifts a tile or two (a foe the hero is chasing) keeps the field for a
+    // quarter second: rebuilding it every step was most of the cave's sim time.
+    const sameWorld = stamp.slice(stamp.indexOf("|")) === this.heroFlowStamp.slice(this.heroFlowStamp.indexOf("|"));
+    const drift = Math.max(Math.abs(tx - this.heroFlowGoal.x), Math.abs(ty - this.heroFlowGoal.y));
+    if (stamp !== this.heroFlowStamp &&
+        (!sameWorld || drift > CAVE_TILE * 2 || this.ctx.t - this.heroFlowTick >= 15 || !this.heroFlow.dist.size ||
+         // Near the old goal its field runs out and the hero would head straight for the new one, into a ledge.
+         Math.max(Math.abs(hero.x - this.heroFlowGoal.x), Math.abs(hero.y - this.heroFlowGoal.y)) < CAVE_TILE * 3)) {
       this.heroFlowStamp = stamp;
+      this.heroFlowTick = this.ctx.t;
+      this.heroFlowGoal = { x: tx, y: ty };
       // A tapped route steps round pressure plates and cracked flags; walking onto one is the player's own doing.
       const avoid = cave.trapAvoid;
-      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z);
+      // Only as far as the hero plus some room: it keeps the field a quarter second and may drift back.
+      this.heroFlow.build(floor, tx, ty, 48, (c, r) => this.caveTileOpen(c, r) && !avoid.has(caveCellKey(c, r)), decks, hero.z,
+        { x: hero.x, y: hero.y, slack: 8 });
     }
     return this.heroFlow.next(floor, hero.x, hero.y, 2, decks, hero.z) ?? { x: tx, y: ty };
+  }
+
+  /**
+   * Debug view of the routes as they stand: the hero's tapped route traced tile by tile
+   * to its goal, each foe's next few tiles, and the tiles a tapped route steps round.
+   * Reads the fields only; never builds one.
+   */
+  debugRoutes(): { hero: { x: number; y: number }[]; foes: { x: number; y: number }[][]; avoid: { x: number; y: number }[] } | null {
+    const cave = this.cave;
+    if (!cave) return null;
+    const { floor, decks } = cave.world;
+    const trace = (flow: CaveFlow, x: number, y: number, z: number, steps: number) => {
+      const points = [{ x, y }];
+      for (let i = 0; i < steps; i++) {
+        const next = flow.next(floor, x, y, 1, decks, z);
+        if (!next || (Math.abs(next.x - x) < 0.5 && Math.abs(next.y - y) < 0.5)) break;
+        points.push(next);
+        x = next.x; y = next.y;
+      }
+      return points;
+    };
+    const hero = this.ctx.hero, target = this.ctx.moveTarget;
+    const heroRoute = target && this.heroFlow.dist.size ? [...trace(this.heroFlow, hero.x, hero.y, hero.z, 80), target] : [];
+    const foes = this.foeFlow.dist.size
+      ? this.ctx.enemies.filter(e => e.hp > 0 && !e.dormant && !FOES[e.kind].flies).map(e => trace(this.foeFlow, e.x, e.y, e.z, 10))
+      : [];
+    // The same tiles as `trapAvoid`: pressure plates, and cracked flags until they give way.
+    const avoid = cave.traps.flatMap(trap => [...trap.plates, ...(trap.kind === "collapse" ? trap.lane : [])])
+      .map(cell => ({ x: cell.x + CAVE_TILE / 2, y: cell.y + CAVE_TILE / 2 }));
+    return { hero: heroRoute, foes, avoid };
   }
 
   /** Forget every route field, so the next request builds a fresh one (a new cavern, an opened tile). */
   private resetRoutes(): void {
     this.heroFlowStamp = this.foeFlowStamp = this.climbFlowStamp = "";
-    this.foeFlowTick = this.climbFlowTick = -Infinity;
+    this.foeFlowTick = this.climbFlowTick = this.heroFlowTick = -Infinity;
   }
 
   /** Foes route toward the hero over treads; rebuilt as the hero changes tile. */

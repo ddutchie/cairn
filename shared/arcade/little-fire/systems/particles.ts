@@ -33,6 +33,20 @@ export class ParticleSystem {
     }
   }
 
+  /** A slow puff of dust that spreads low and settles: stone or clay giving way. */
+  spawnDust(x: number, y: number, z: number, color: string, count: number, spread = 1): void {
+    for (let i = 0; i < count; i++) {
+      const a = this.ctx.rand() * Math.PI * 2;
+      const sp = (0.25 + this.ctx.rand() * 0.55) * spread;
+      const life = 40 + Math.floor(this.ctx.rand() * 30);
+      this.ctx.particles.push({
+        x: x + Math.cos(a) * 2, y: y + Math.sin(a) * 2, z: z + this.ctx.rand() * 3,
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: 0.05 + this.ctx.rand() * 0.12,
+        size: 2 + this.ctx.rand() * 1.5, color, life, maxLife: life, kind: "smoke",
+      });
+    }
+  }
+
   stepParticles(): void {
     for (let i = this.ctx.particles.length - 1; i >= 0; i--) {
       const p = this.ctx.particles[i];

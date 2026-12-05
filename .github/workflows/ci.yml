@@ -55,6 +55,11 @@ jobs:
       - name: Mobile arcade bundle is up to date
         run: node mobile/scripts/gen-gpu-arcade.js --check
 
+      # The native (Metal) arcade game script is checked in too: the iOS app and
+      # the desktop Mac addon both ship mobile/modules/native-arcade/ios/NativeGame.js.
+      - name: Native arcade bundle is up to date
+        run: node mobile/scripts/gen-native-arcade.js --check
+
   # ── Lint ────────────────────────────────────────────────────────────────────
   lint:
     name: Lint

@@ -1,0 +1,156 @@
+/**
+ * The message contract between the mobile app and a 3D arcade game runtime: the WebView runtime
+ * (`scripts/arcade-play/gpu-arcade-standalone.ts`) and the native Metal one
+ * (`mobile/modules/native-arcade/js/NativeGame.js`) speak it the same way, so the app's handling
+ * (`WebViewArcadeView.tsx`) serves both.
+ */
+
+import type { AcousticEcho, AcousticReflection } from "./pixel/acoustics";
+import { reflectedWeapon } from "./pixel/acoustics";
+import type { AmbienceLevels } from "./pixel/ambience";
+import type { ArcadeData } from "./pixel/arcade-data";
+import type { ArcadeFx } from "./pixel/fx-settings";
+import type { PixelHud } from "./pixel/hud";
+import { isRunOver } from "./pixel/results";
+import type { LittleFireCue } from "./pixel/sound";
+import type { RegistrySim } from "./registry";
+
+export type Gpu3DGameId = "little-fire" | "powder-run" | "tideglass" | "astro-miner" | "wayfinder";
+
+/** What the app hands a runtime to start a game. */
+export interface ArcadeBootPayload {
+  id: Gpu3DGameId;
+  width: number;
+  height: number;
+  viewW: number;
+  viewH: number;
+  k: number;
+  hud: PixelHud;
+  /** Input mode for the sim ("touch" on mobile, "pointer" on desktop). */
+  inputMode?: "touch" | "pointer";
+  best: number;
+  calm: boolean;
+  paused?: boolean;
+  fx: ArcadeFx;
+  data: ArcadeData;
+  /** What the game last persisted (a Little Fire run), unchecked; the game decides whether to trust it. */
+  save?: unknown;
+}
+
+/** App → game. */
+export type HostToGameMsg =
+  | { type: "resize"; width: number; height: number; viewW: number; viewH: number; k: number; hud: PixelHud }
+  | { type: "pause"; paused: boolean }
+  | { type: "wake"; probe: number }
+  | { type: "calm"; calm: boolean }
+  | { type: "fx"; fx: Partial<ArcadeFx> }
+  | { type: "copyResult"; id: number; ok: boolean };
+
+/** Game → app. */
+export type GameToHostMsg =
+  | { type: "ready" }
+  | { type: "frame"; probe: number }
+  | { type: "impactEcho"; echo: AcousticEcho; audible: boolean; debug: boolean }
+  | { type: "soundCues"; list: LittleFireCue[] }
+  | { type: "events"; list: string[]; reflection?: AcousticReflection }
+  | { type: "acoustics"; space: string; tick: number; reflection: AcousticReflection | null }
+  | { type: "best"; best: number }
+  | { type: "over"; over: boolean; cleared?: string[] }
+  | { type: "ambience"; ambience?: AmbienceLevels }
+  | { type: "fxPatch"; patch: Partial<ArcadeFx> }
+  | { type: "copy"; id: number; text: string }
+  | { type: "save"; save: unknown };
+
+export function ambienceChanged(a: AmbienceLevels | undefined, b: AmbienceLevels | undefined): boolean {
+  if (a === b) return false;
+  if (!a || !b) return true;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AmbienceLevels>;
+  for (const k of keys) {
+    const x = a[k], y = b[k];
+    if (typeof x === "string" || typeof y === "string") {
+      if (x !== y) return true;
+    } else if (Math.abs((x ?? 0) - (y ?? 0)) > 0.03) return true;
+  }
+  return false;
+}
+
+/** The sim fields the outbox reads beyond `RegistrySim` (Little Fire's audio extras). */
+type OutboxSim = RegistrySim & {
+  soundCues?: LittleFireCue[];
+  weaponReflection?: AcousticReflection;
+  acousticDebug?: { space: string; tick: number };
+  impactEcho?: AcousticEcho;
+};
+
+export interface GameOutbox {
+  /** After the frame's sim steps: events, sound cues, run over, best score, save. */
+  afterSteps(fx: ArcadeFx, audible: boolean): void;
+  /** After the frame draws: the impact echo the draw computed. */
+  afterDraw(fx: ArcadeFx, paused: boolean): void;
+  /** At most every 180 ms: the ambient sound bed, or none while quiet. */
+  ambience(now: number, quiet: boolean): void;
+  /** On pause: forget the ambience sent, so resuming sends it again; save now. */
+  paused(): void;
+  /** Saves the run now (the game decides whether anything changed). */
+  persist(): void;
+}
+
+/** Turns what a sim produces each frame into `GameToHostMsg`s, the same way in every runtime. */
+export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameToHostMsg) => void): GameOutbox {
+  let savedBest = best;
+  let ended = false;
+  let lastAmb: AmbienceLevels | undefined;
+  let lastAmbAt = 0;
+  const persist = () => sim.persist?.((save) => {
+    post({ type: "save", save });
+    return true;
+  });
+  return {
+    afterSteps(fx, audible) {
+      if (sim.events.length) {
+        const isShot = sim.events.some(reflectedWeapon);
+        const reflection = isShot ? sim.weaponReflection : undefined;
+        if (isShot && sim.acousticDebug && fx.debug3d === "acoustics") {
+          post({ type: "acoustics", ...sim.acousticDebug, reflection: reflection ?? null });
+        }
+        post({ type: "events", list: sim.events.slice(), reflection: fx.acoustics ? reflection : undefined });
+        sim.events.length = 0;
+      }
+      if (sim.soundCues?.length) {
+        if (audible) post({ type: "soundCues", list: sim.soundCues.slice() });
+        sim.soundCues.length = 0;
+      }
+      const over = isRunOver(sim);
+      if (over !== ended) {
+        ended = over;
+        post({ type: "over", over, cleared: over && sim.cleared ? [...sim.cleared] : [] });
+      }
+      if (sim.best > savedBest) {
+        savedBest = sim.best;
+        post({ type: "best", best: savedBest });
+      }
+      persist();
+    },
+    afterDraw(fx, paused) {
+      if (!sim.impactEcho) return;
+      const echo = sim.impactEcho;
+      sim.impactEcho = undefined;
+      if (!paused) post({ type: "impactEcho", echo, audible: fx.acoustics, debug: fx.debug3d === "acoustics" });
+    },
+    ambience(now, quiet) {
+      if (now - lastAmbAt <= 180) return;
+      lastAmbAt = now;
+      const next = quiet || ended ? undefined : sim.ambience;
+      if (ambienceChanged(next, lastAmb)) {
+        lastAmb = next ? { ...next } : undefined;
+        post({ type: "ambience", ambience: lastAmb });
+      }
+    },
+    paused() {
+      lastAmb = undefined;
+      sim.suspend?.();
+      persist();
+    },
+    persist,
+  };
+}

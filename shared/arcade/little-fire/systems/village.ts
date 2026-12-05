@@ -62,6 +62,22 @@ export interface Village {
   x: number;
   y: number;
   cottages: Cottage[];
+  /** The charred sign on the square has been read (Act III on; saved with the village). */
+  noteRead?: boolean;
+}
+
+/** Close enough to read the charred sign. */
+export const RUIN_SIGN_REACH = 22;
+
+/** The charred sign on the village square, found once the ruins have gone cold. */
+export function ruinSign(v: Village): { x: number; y: number } {
+  return { x: v.x + 9, y: v.y - 7 };
+}
+
+/** What the sign says: the first cottage's name, and a line scratched under it. */
+export function ruinSignLine(v: Village): string {
+  const name = v.cottages[0]?.name ?? "THE VILLAGE";
+  return `A CHARRED SIGN IN THE ASHES: ${name} · SCRATCHED UNDER IT: WE WILL COME BACK`;
 }
 
 export type VillageCtx = Pick<SimCtx,
@@ -171,22 +187,7 @@ export class VillageSystem {
    * road out toward the camp. The ground bake draws it as dirt path.
    */
   isGround(x: number, y: number): boolean {
-    const v = this.village;
-    if (!v) return false;
-    // The road runs straight from the camp to the village square.
-    const fx = this.ctx.fire.x, fy = this.ctx.fire.y;
-    const along = Math.hypot(x - fx, y - fy);
-    if (onSegment(x, y, fx, fy, v.x, v.y, ROAD_HALF + Math.sin(along * 0.045) * 1.5)) return true;
-    const dx = x - v.x, dy = y - v.y;
-    if (Math.abs(dx) > CLEARING_R + 60 || Math.abs(dy) > CLEARING_R + 60) return false;
-    // A ragged edge, so the square reads as worn ground rather than a disc.
-    const a = Math.atan2(dy, dx);
-    if (Math.hypot(dx, dy) < SQUARE_R + Math.sin(a * 5 + v.bearing) * 3) return true;
-    for (const c of v.cottages) {
-      const d = doorOf(c, v);
-      if (onSegment(x, y, v.x, v.y, d.x + d.nx * 3, d.y + d.ny * 3, LANE_HALF)) return true;
-    }
-    return false;
+    return villageGroundAt(this.village, this.ctx.fire.x, this.ctx.fire.y, x, y);
   }
 
   /** The road to a spot must keep to dry ground clear of crags and boulders. */
@@ -368,6 +369,17 @@ export class VillageSystem {
     for (const c of v.cottages) for (const b of c.beams) if (b.shake > 0) b.shake--;
     if (this.ctx.state !== "play") return;
     const hero = this.ctx.hero;
+    // Act III on: walking up to the charred sign on the square reads it, once.
+    if (this.stage === "remnants" && !v.noteRead) {
+      const sign = ruinSign(v);
+      if (Math.hypot(sign.x - hero.x, sign.y - hero.y) < RUIN_SIGN_REACH) {
+        v.noteRead = true;
+        this.ctx.banner(ruinSignLine(v), "#ffd27a");
+        this.ctx.addScore(50);
+        this.ctx.events.push("select");
+        this.ctx.pops.push({ text: "+50 FOUND", color: "#ffd27a", x: sign.x, y: sign.y, z: this.ctx.surfaceZ(sign.x, sign.y) + 20, life: 50 });
+      }
+    }
     // While the village stands, a thread of smoke rises from each chimney.
     if (this.stage === "standing") {
       if (this.ctx.calm || (this.ctx.t % 18) !== 0) return;
@@ -430,6 +442,23 @@ export function doorOf(c: Cottage, v: { x: number; y: number }): { x: number; y:
 export function chimneyOf(c: Cottage): { x: number; y: number; z: number } {
   const sz = cottageSize(c);
   return sz.hx >= sz.hy ? { x: c.x + sz.hx - 4, y: c.y, z: c.z + sz.h + 15 } : { x: c.x, y: c.y + sz.hy - 4, z: c.z + sz.h + 15 };
+}
+
+export function villageGroundAt(v: Village | null, fx: number, fy: number, x: number, y: number): boolean {
+  if (!v) return false;
+  // The road runs straight from the camp to the village square.
+  const along = Math.hypot(x - fx, y - fy);
+  if (onSegment(x, y, fx, fy, v.x, v.y, ROAD_HALF + Math.sin(along * 0.045) * 1.5)) return true;
+  const dx = x - v.x, dy = y - v.y;
+  if (Math.abs(dx) > CLEARING_R + 60 || Math.abs(dy) > CLEARING_R + 60) return false;
+  // A ragged edge, so the square reads as worn ground rather than a disc.
+  const a = Math.atan2(dy, dx);
+  if (Math.hypot(dx, dy) < SQUARE_R + Math.sin(a * 5 + v.bearing) * 3) return true;
+  for (const c of v.cottages) {
+    const d = doorOf(c, v);
+    if (onSegment(x, y, v.x, v.y, d.x + d.nx * 3, d.y + d.ny * 3, LANE_HALF)) return true;
+  }
+  return false;
 }
 
 /** Within `half` of the segment a–b. */

@@ -25,7 +25,7 @@ export const PERCH_BANDS: Record<FoePerch, [number, number]> = {
   top: [19, 48],
 };
 
-const COST: Partial<Record<FoeKind, number>> = { imp: 1, bat: 1, stalker: 2, spitter: 2, crawler: 2, shaman: 2, brute: 3 };
+const COST: Partial<Record<FoeKind, number>> = { imp: 1, skeleton: 1, bat: 1, stalker: 2, spitter: 2, crawler: 2, shaman: 2, brute: 3 };
 
 /**
  * The fight a chamber holds. Each room shape hides its foes where that shape
@@ -64,9 +64,15 @@ export function planCaveEncounter(kind: ChamberKind | null | undefined, chamber:
       break;
     case "hall":
       if (index >= 3) add("brute", "floor");
-      if (index >= 5) add("shaman", "floor");
-      add("imp", "floor");
-      add("imp", "floor");
+      // From the second chamber down, a hall holds a troupe of bone dancers, asleep until the
+      // hero comes in, with the shaman who keeps raising them.
+      if (index >= 2) {
+        add("shaman", "floor");
+        for (let i = 0; i < 3; i++) add("skeleton", "floor", true);
+      } else {
+        add("imp", "floor");
+        add("imp", "floor");
+      }
       break;
     default:
       add("imp", "floor");

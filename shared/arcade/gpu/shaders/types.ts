@@ -4,6 +4,7 @@
  */
 
 import type { AcousticProbe } from "../../pixel/acoustics";
+import type { Framebuffer3D, PortTerrainBounds } from "../../pixel/raster3d";
 
 export interface CamUniforms {
   eye: [number, number, number];
@@ -32,6 +33,10 @@ export interface RigUniforms {
 
 /** Post-processing uniforms for the unified WebGL2 composite pass. */
 export interface PortPostUniforms {
+  /** True only when the presentation canvases preserve values above SDR white. */
+  hdrOutput?: boolean;
+  /** Pack the final extended sRGB frame into RGBA8 for the native test presenter. */
+  packHdrOutput?: boolean;
   bloom: number;
   vignette: number;
   grain: number;
@@ -82,6 +87,8 @@ export interface PortSkyUniforms {
   dither: number;
   /** Cloud cover 0 (clear, default) to 1 (overcast); drawn by the enhanced sky and seen in reflections. */
   clouds?: number;
+  /** Rainbow strength 0..1, opposite the sun (enhanced sky only). */
+  rainbow?: number;
 }
 
 export interface PortBillboard {
@@ -105,6 +112,8 @@ export interface PortMistUniforms {
   /** Multiplies the glow round point lights: fires, torches (default 1). */
   glow?: number;
   clearings?: ReadonlyArray<{ x: number; y: number; r: number; strength: number; vx?: number; vy?: number }>;
+  /** Ripple frequency on water and puddles (default 1). */
+  waterScale?: number;
 }
 
 export interface PortRenderer {
@@ -113,11 +122,17 @@ export interface PortRenderer {
   setCam(cam: CamUniforms): void;
   setRig(rig: RigUniforms | null): void;
   setFog(start: number, end: number, col: [number, number, number]): void;
+  setLandScorches?(data: Float32Array, count: number): void;
+  setLandWetness?(wetness: Framebuffer3D["gpuLandWetness"]): void;
+  /** Heat shimmer columns over fires (Framebuffer3D.heatHaze); null clears them. */
+  setHeatHaze?(heat: Float32Array | null): void;
   setMist?(mist: PortMistUniforms | null): void;
   setSpot?(spot: PortSpotUniforms | null): void;
   setGrade(lut: Uint8Array | null, sat: number): void;
   setTime?(sec: number): void;
-  upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void;
+  upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean, bounds?: PortTerrainBounds, replace?: boolean): void;
+  removeStatic(key: string): void;
+  setTerrainRig(rig: RigUniforms | null): void;
   /** Reset streaming group counts at frame start without releasing buffers. */
   resetStream(): void;
   /** Triangles drawn into the shadow maps only (`tris` × 9 position floats); cleared by `resetStream`. */
@@ -130,7 +145,8 @@ export interface PortRenderer {
   drawStream(): void;
   drawSky(sky: PortSkyUniforms): void;
   /** Draw GPU-instanced interactive grass tufts in 1 draw call (uploaded only when `version` changes). */
-  drawGrass?(data: Float32Array, count: number, version: number, wind: number, focus?: readonly [number, number, number] | null): void;
+  drawGrass?(data: Float32Array, count: number, version: number, wind: number,
+    focus: readonly [number, number, number] | null, lod: readonly [number, number, number, number]): void;
   /** Draw Z-buffered 3D camera-facing billboards (fireflies, ground fog wisps) into the scene FBO. */
   drawBillboards?(items: readonly PortBillboard[]): void;
   /** Finalize enhanced FBO pipeline (blur bloom + SSAO + god-rays + vignette/grain to default framebuffer). */

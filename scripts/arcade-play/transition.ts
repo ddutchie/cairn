@@ -19,7 +19,7 @@ import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
 import { DEMO_ARCADE_PROJECTS } from "@cairn/shared/arcade/pixel/arcade-data";
 import { NO_HUD } from "@cairn/shared/arcade/pixel/hud";
 import type { PixelBackend } from "@cairn/shared/arcade/pixel/painter";
-import type { PortTri } from "@cairn/shared/arcade/pixel/raster3d";
+import type { Framebuffer3D, PortStaticGeometry, PortTerrainChunk } from "@cairn/shared/arcade/pixel/raster3d";
 
 const CAVE_FRAMES = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 1500);
 const BUDGET = 1000 / 60;
@@ -52,7 +52,7 @@ const backend = {
 
 const sim = new LittleFireSim({ width: 233, height: 339, hud: NO_HUD, inputMode: "touch", projects: DEMO_ARCADE_PROJECTS });
 const ren = new LittleFireRenderer(backend, sim);
-interface GpuFb { gpuOnly: boolean; record: PortTri[] | null; gpuStatic: { version: number; records: PortTri[] } | null }
+type GpuFb = Pick<Framebuffer3D, "gpuOnly" | "record" | "gpuStatic" | "lights">;
 const fb = (ren as unknown as { fb: GpuFb }).fb;
 
 interface Frame { i: number; phase: string; step: number; draw: number; gpu: number; start: number; end: number; tags: string[]; tris: number }
@@ -61,12 +61,24 @@ let phase = "surface";
 let lastStatic = -1, inCave = false;
 // What the app's backend does in JS before WebGL: bake the records into groups (canvas-backend drawFB).
 const streamScratch = createPortSoupScratch(), staticScratch = createPortSoupScratch();
+let lastGeometry: PortStaticGeometry | null = null;
+let lastChunks = new Set<PortTerrainChunk>();
 function gpuPrep(): boolean {
-  const ver = fb.gpuStatic?.version ?? -1;
-  const reupload = ver !== lastStatic && ver >= 0;
-  if (reupload && fb.gpuStatic!.records.length) for (const g of bakePortSoup(fb.gpuStatic!.records, staticScratch).groups) portRig(g.rig);
+  const st = fb.gpuStatic;
+  const changed = st !== lastGeometry;
+  if (st?.chunks) {
+    portRig(fb.lights);
+    if (changed) {
+      for (const chunk of st.chunks) if (!lastChunks.has(chunk)) bakePortSoup(chunk.records, staticScratch);
+      lastChunks = new Set(st.chunks);
+    }
+  } else if (changed) {
+    lastChunks.clear();
+    if (st?.records.length) for (const g of bakePortSoup(st.records, staticScratch).groups) portRig(g.rig);
+  }
+  lastGeometry = st;
   if (fb.record?.length) for (const g of bakePortSoup(fb.record, streamScratch).groups) portRig(g.rig);
-  return reupload;
+  return changed && st !== null;
 }
 
 /** `drive` is the bot's input (not timed); `advance` is the sim's step. */

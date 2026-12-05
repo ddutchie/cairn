@@ -1,3 +1,4 @@
+import { createHdrCanvasContext, resizeHdrBuffer } from "./canvas-hdr";
 /**
  * HTML5 Canvas2D PixelBackend for desktop Cairn Arcade.
  * Adapts @cairn/shared/arcade PixelBackend<HTMLCanvasElement, void> to an
@@ -9,7 +10,9 @@ import { ADVANCE, GLYPH_H, GLYPH_W } from "@cairn/shared/arcade/pixel/font";
 import { arcadeFx, DEBUG3D_VIEWS, QUALITY_TIERS, renderScale, res3dScale } from "@cairn/shared/arcade/pixel/fx-settings";
 import type { Model } from "@cairn/shared/arcade/pixel/models";
 import type { AtlasHandle, PixelBackend, PixelSurface, StackOptions } from "@cairn/shared/arcade/pixel/painter";
-import type { Framebuffer3D } from "@cairn/shared/arcade/pixel/raster3d";
+import { createBrowserTerrainBackground } from "./browser-terrain";
+import type { TerrainBackground } from "@cairn/shared/arcade/little-fire/passes/terrain-work";
+import type { Framebuffer3D, PortTerrainChunk } from "@cairn/shared/arcade/pixel/raster3d";
 import { bakePortSoup, createPortSoupScratch, portRig } from "@cairn/shared/arcade/gpu/port";
 import { makePortRenderer, type PortRenderer } from "@cairn/shared/arcade/gpu/shaders";
 
@@ -104,6 +107,12 @@ function makeStackAtlas(m: Model): AtlasHandle<HTMLCanvasElement> {
   };
 }
 
+export interface NativeHdrFrameSink {
+  enabled(): boolean;
+  ready(): boolean;
+  receive(pixels: Uint8Array, w: number, h: number, rect: DOMRectReadOnly, readMS: number): void;
+}
+
 class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   W: number;
   H: number;
@@ -125,15 +134,23 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
   private lastStaticKey = "";
   private lastStaticVersion = -1;
   private lastStaticTris = 0;
+  private terrainBackground: TerrainBackground | null | undefined;
+  private terrainChunks = new Map<string, PortTerrainChunk>();
   private lastCalls = 0;
   private lastTris = 0;
 
-  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true) {
+  private readonly hdrDisplay: MediaQueryList | null;
+  private hdrBuffer = false;
+  private hdrPixels: Uint8Array | null = null;
+
+  constructor(canvas: HTMLCanvasElement, width: number, height: number, gpu3D = true, hdr = false, private readonly nativeHdr?: NativeHdrFrameSink) {
     this.canvas = canvas;
     this.gpu3DEnabled = gpu3D;
     this.W = width;
     this.H = height;
-    const ctx = canvas.getContext("2d");
+    const hdrContext = hdr && gpu3D ? createHdrCanvasContext(canvas) : null;
+    const ctx = hdrContext ?? canvas.getContext("2d");
+    this.hdrDisplay = hdrContext ? matchMedia("(dynamic-range: high)") : null;
     if (!ctx) throw new Error("2D canvas unavailable");
     this.ctx = ctx;
     this.applySize(1);
@@ -330,11 +347,13 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       canvas.height = h;
     }
     try {
+      if (this.hdrDisplay && (resized || !this.glRen)) this.hdrBuffer = resizeHdrBuffer(gl, w, h);
       if (!this.glRen) {
-        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true });
+        this.glRen = makePortRenderer(gl, [0, 0, 0], { enhanced: true, hdrOutput: !!this.hdrDisplay || !!this.nativeHdr });
         this.lastStaticKey = "";
         this.lastStaticVersion = -1;
         this.lastStaticTris = 0;
+        this.terrainChunks.clear();
         this.glRen.setSize(w, h);
       } else if (resized) {
         this.glRen.setSize(w, h);
@@ -423,7 +442,9 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Isolated pass for the tri programs (shadow-on-world reads it here;
     // the composite pass reads the same index in present()).
     const debugAcoustics = arcadeFx().debug3d === "acoustics";
-    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(arcadeFx().debug3d));
+    // "probes" is the native renderer's GI probe grid; WebGL has none, so it shows the final image.
+    const debugView = arcadeFx().debug3d === "probes" ? "off" : arcadeFx().debug3d;
+    const debugIdx = debugAcoustics ? 1 : Math.max(0, DEBUG3D_VIEWS.indexOf(debugView));
     // Temporal upscaling draws the scene smaller and lets TAA rebuild the
     // Crisp size; debug views show the raw passes, so they skip it.
     const renK = debugIdx === 0 && ren.setOutputSize ? renderScale(arcadeFx()) : resK;
@@ -479,6 +500,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
               shafts: fb.mist.shafts,
               glow: fb.mist.glow,
               clearings: fb.mist.clearings,
+              waterScale: fb.waterScale,
             }
           : null,
       );
@@ -496,14 +518,48 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     }
     if (!fb.customBackdrop && fb.recordSky) {
       const s = fb.recordSky;
-      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither, clouds: fb.skyClouds });
+      ren.drawSky({ top: [s.topR, s.topG, s.topB], hor: [s.horR, s.horG, s.horB], horFrac: s.horFrac, dither: s.dither, clouds: fb.skyClouds, rainbow: fb.skyRainbow });
     }
     const qualIdx = Math.max(0, QUALITY_TIERS.indexOf(arcadeFx().quality));
     const st = fb.gpuStatic;
+    if (st?.key === "lf-land") {
+      if (this.terrainBackground === undefined) this.terrainBackground = createBrowserTerrainBackground(this) ?? null;
+      fb.terrainBackground = this.terrainBackground ?? undefined;
+    }
+    ren.setLandScorches?.(fb.gpuScorches, st?.key === "lf-land" ? fb.gpuScorchCount : 0);
+    ren.setLandWetness?.(fb.gpuLandWetness);
+    ren.setHeatHaze?.(fb.heatHaze);
     let uploadedTris = 0;
     // A frame that returns early below uploaded nothing.
     lastUploadKb = 0;
-    if (st && st.records.length > 0) {
+    if (st?.chunks) {
+      const rig = portRig(fb.lights);
+      if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
+        if (this.lastStaticKey && !this.terrainChunks.size) ren.resetStatic?.();
+        const next = new Map<string, PortTerrainChunk>();
+        this.lastStaticTris = 0;
+        for (const chunk of st.chunks) {
+          const key = `terrain:${chunk.key}`;
+          const previous = this.terrainChunks.get(key);
+          next.set(key, chunk);
+          this.lastStaticTris += chunk.triCount;
+          if (previous === chunk) continue;
+          const soup = bakePortSoup(chunk.records, this.staticBakeScratch);
+          // All land triangles use one scene rig.
+          ren.upload(key, rig, soup.groups[0], false, chunk.bounds, true);
+          uploadedTris += soup.triCount;
+        }
+        for (const key of this.terrainChunks.keys()) if (!next.has(key)) ren.removeStatic(key);
+        this.terrainChunks = next;
+        this.lastStaticKey = st.key;
+        this.lastStaticVersion = st.version;
+      }
+      ren.setTerrainRig(rig);
+    } else {
+      for (const key of this.terrainChunks.keys()) ren.removeStatic(key);
+      this.terrainChunks.clear();
+    }
+    if (st && !st.chunks && st.records.length > 0) {
       if (st.key !== this.lastStaticKey || st.version !== this.lastStaticVersion) {
         ren.resetStatic?.();
         const stSoup = bakePortSoup(st.records, this.staticBakeScratch);
@@ -520,7 +576,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
         const curRig = portRig(fb.lights);
         ren.upload("st0", curRig, { triCount: this.lastStaticTris } as never, false);
       }
-    } else if (this.lastStaticTris > 0) {
+    } else if (!st?.chunks && this.lastStaticTris > 0) {
       ren.resetStatic?.();
       this.lastStaticKey = "";
       this.lastStaticVersion = -1;
@@ -543,8 +599,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       ren.drawStream();
       let grassTris = 0;
       if (fb.gpuGrass && fb.gpuGrassCount > 0 && qualIdx >= 1) {
-        const gCount = qualIdx >= 2 ? fb.gpuGrassCount : (fb.gpuGrassCount >> 1);
-        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind, fb.gpuGrassFocus);
+        const gCount = qualIdx >= 2 ? fb.gpuGrassCount : fb.gpuGrassBalancedCount;
+        ren.drawGrass?.(fb.gpuGrass, gCount, fb.gpuGrassVersion, fb.gpuGrassWind, fb.gpuGrassFocus, fb.gpuGrassLod);
         grassTris = gCount * 4;
       }
       if (fb.gpuBillboards.length > 0) ren.drawBillboards?.(fb.gpuBillboards);
@@ -555,6 +611,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     lastUploadKb = uploadedTris * TRI_KB;
     const post = fb.gpuPost;
     const acoustics = fb.gpuAcoustics;
+    const nativeOutput = debugIdx === 0 && !fb.customBackdrop && alpha === 1 && !!this.nativeHdr?.enabled();
+    const packHdrOutput = nativeOutput && !!this.nativeHdr?.ready();
     ren.present?.({
       bloom: post?.bloom ?? 0,
       vignette: !post || fb.customBackdrop ? 0 : post.vignette,
@@ -568,6 +626,8 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
       dofDist: fb.focus?.dist ?? 0,
       dofAmt: fb.customBackdrop ? 0 : fb.focus?.amount ?? 0,
       taa: arcadeFx().taa,
+      hdrOutput: nativeOutput || (this.hdrBuffer && this.hdrDisplay?.matches),
+      packHdrOutput,
       foam: fb.customBackdrop ? 0 : fb.waterFoam,
     }, acoustics?.probe, acoustics ? (probe, samples) => {
       const [x, y, z] = probe.source;
@@ -581,7 +641,24 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
     // Crisp frames bigger than the canvas are averaged down on the GPU: the
     // browser's bilinear downscale reads only 4 of every 16 samples at 4×.
     const down = Math.round(resK / this.outK);
-    if (down > 1 && ren.shrink?.(down)) {
+    if (nativeOutput) {
+      if (packHdrOutput && this.nativeHdr && this.gl) {
+        const start = performance.now();
+        const reduced = down > 1 && ren.shrink?.(down);
+        const w = reduced ? Math.floor(glW / down) : glW, h = reduced ? Math.floor(glH / down) : glH;
+        if (this.hdrPixels?.length !== w * h * 4) this.hdrPixels = new Uint8Array(w * h * 4);
+        this.gl.readPixels(0, 0, w, h, this.gl.RGBA, this.gl.UNSIGNED_BYTE, this.hdrPixels);
+        const bounds = this.canvas.getBoundingClientRect();
+        this.nativeHdr.receive(this.hdrPixels, w, h, new DOMRectReadOnly(
+          bounds.x + dx / this.W * bounds.width,
+          bounds.y + dy / this.H * bounds.height,
+          dw / this.W * bounds.width, dh / this.H * bounds.height
+        ), performance.now() - start);
+      }
+      // The native layer supplies this rectangle. Subsequent 2D overlays
+      // draw normally above it, with their original SDR colors and input.
+      this.ctx.clearRect(dx, dy, dw, dh);
+    } else if (down > 1 && !this.hdrBuffer && ren.shrink?.(down)) {
       const sw = Math.floor(glW / down), sh = Math.floor(glH / down);
       this.ctx.drawImage(this.glCanvas!, 0, glH - sh, sw, sh, dx, dy, dw, dh);
     } else {
@@ -809,7 +886,7 @@ class CanvasPixelSurface implements PixelSurface<HTMLCanvasElement, void> {
 /** Create a Canvas2D PixelBackend bound to an existing screen `<canvas>`. */
 export function createCanvasBackend(
   canvas: HTMLCanvasElement,
-  opts?: { gpu3D?: boolean },
+  opts?: { gpu3D?: boolean; hdr?: boolean; nativeHdr?: NativeHdrFrameSink },
 ): PixelBackend<HTMLCanvasElement, void> {
   const gpu3D = opts?.gpu3D ?? true;
   // A new game starts with an empty census, so a 2D one never shows the last 3D game's.
@@ -817,7 +894,7 @@ export function createCanvasBackend(
   lastGpuMs = lastGlMs = null;
   lastUploadKb = 0;
   return {
-    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D),
+    createSurface: (w, h) => new CanvasPixelSurface(canvas, w, h, gpu3D, opts?.hdr, opts?.nativeHdr),
     makeImage: rgbaToCanvas,
     makeAtlas: makeStackAtlas,
   };

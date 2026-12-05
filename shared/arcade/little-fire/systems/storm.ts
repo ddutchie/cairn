@@ -31,7 +31,7 @@ export const WINDWARD_X = 1;
 export const WINDBREAK_OFFSET = 16;
 
 export type StormCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "burst" | "calm" | "day" | "events" | "fire" | "hero" | "phase" | "pops" | "rand"
+  | "addScore" | "banner" | "burst" | "calm" | "day" | "events" | "fire" | "hasOath" | "hero" | "phase" | "pops" | "rand"
   | "shake" | "soundAt" | "state" | "surfaceZ" | "weather">;
 
 export class StormSystem {
@@ -60,7 +60,7 @@ export class StormSystem {
   /** Can the hero build a windbreak here and now? */
   get canBuildWindbreak(): boolean {
     const { hero, fire } = this.ctx;
-    return this.ctx.state === "play" && isGusty(this.ctx.weather) && !this.windbreak &&
+    return this.ctx.state === "play" && isGusty(this.ctx.weather) && !this.windbreak && !this.ctx.hasOath("open-ground") &&
       hero.wood >= WINDBREAK_COST && Math.hypot(hero.x - fire.x, hero.y - fire.y) <= FIRE_FEED_RANGE;
   }
 

@@ -37,6 +37,7 @@ export interface SimCtx {
   readonly nextId: () => number;
   readonly soundAt: LittleFireSim["soundSystem"]["soundAt"];
   readonly burst: LittleFireSim["particleSystem"]["spawnBurst"];
+  readonly dust: LittleFireSim["particleSystem"]["spawnDust"];
   readonly addScore: LittleFireSim["addScore"];
   readonly isWater: LittleFireSim["isWater"];
   readonly isEnemyBlocked: LittleFireSim["isEnemyBlocked"];
@@ -119,6 +120,7 @@ export interface SimCtx {
   readonly cavePathOpen: LittleFireSim["cavePathOpen"];
   readonly zoneAt: LittleFireSim["zoneAt"];
   readonly animT: LittleFireSim["animT"];
+  healFxT: LittleFireSim["healFxT"];
   readonly bridgeDeckAt: LittleFireSim["bridgeDeckAt"];
   readonly snowDepthAt: LittleFireSim["snowDepthAt"];
   readonly caveLineIsClear: LittleFireSim["caveMode"]["caveLineIsClear"];

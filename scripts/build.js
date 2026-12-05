@@ -79,6 +79,12 @@ run(`node scripts/build-mcp-binary.js ${platformFlags}`);
 // for every packaged arch — npm only installed the build machine's.
 run(`node scripts/fetch-cross-arch-natives.js ${platformFlags}`);
 
+// 6b. Build macOS native Metal arcade addon (arm64 + x64) when packaging macOS.
+if (platforms.mac) {
+  run("node scripts/build-native-arcade-mac.js --arch arm64");
+  run("node scripts/build-native-arcade-mac.js --arch x64");
+}
+
 // 7. Package with electron-builder
 run(`electron-builder ${platformFlags}`);
 

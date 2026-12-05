@@ -123,3 +123,17 @@ export const EMBER_DAMAGE = 4;
 export const EMBER_TICK = 24;
 /** On Act II's nights, the share of raider packs that come from the village's side. */
 export const VILLAGE_RAID_SHARE = 0.5;
+
+/** Lightning on storm nights: ticks between strikes (40 to 100 s). */
+export const LIGHTNING_GAP_MIN = 2400;
+export const LIGHTNING_GAP_SPREAD = 3600;
+/** Strikes land on a tree within this reach of the hero (so they're seen), never inside the fire's light. */
+export const LIGHTNING_REACH = 320;
+/** A struck tree burns this long, then falls as logs. */
+export const LIGHTNING_BURN = 240;
+/** Standing this close to a struck tree hurts. */
+export const LIGHTNING_HURT_R = 26;
+export const LIGHTNING_DAMAGE = 15;
+/** Raiders on a night with the northern lights: a calm night. */
+export const AURORA_RAIDERS = 0.8;
+

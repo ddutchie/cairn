@@ -91,6 +91,32 @@ export interface PortTri {
   mvx: number; mvy: number; mvz: number;
 }
 
+/** Tessellated river cell shared by streaming and resident geometry backends. */
+export interface PortRiverCell {
+  qx: number; qy: number; step: number;
+  ry: number; hw: number;
+  br: number; bg: number; bb: number;
+}
+
+export type PortTerrainBounds = readonly [minX: number, minY: number, maxX: number, maxY: number];
+
+export interface PortTerrainChunk {
+  key: string;
+  bounds: PortTerrainBounds;
+  /** Stable triangle lists for individual cells, in draw order. */
+  blocks: readonly PortTri[][];
+  triCount: number;
+  records: PortTri[];
+}
+
+export interface PortStaticGeometry {
+  key: string;
+  version: number;
+  records: PortTri[];
+  /** Optional resident pieces. Identity changes only when that piece changes. */
+  chunks?: readonly PortTerrainChunk[];
+}
+
 /** Last clearSky call (sky gradient for the port sky pass). */
 export interface PortSky {
   topR: number; topG: number; topB: number;
@@ -197,6 +223,10 @@ const G_CZ = new Float64Array(9);
 const G_Z = new Float64Array(9);
 const G_WX = new Float64Array(9);
 const G_WY = new Float64Array(9);
+
+// Box vertices use bit 0 for X, bit 1 for Y and bit 2 for Z.
+const BOX_TRIANGLES = [4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 3, 2, 6, 3, 6, 7,
+  2, 0, 4, 2, 4, 6, 1, 3, 7, 1, 7, 5];
 
 interface PackedMesh {
   len: number;
@@ -406,6 +436,47 @@ export function meshFromModel(m: Model, scale = 1.6, zScale = scale, flat = fals
   return mesh;
 }
 
+function voxelSphere(w: number, d: number, h: number, scale: number, zScale: number) {
+  const cz = (h * zScale) / 2;
+  return { cz, rad: Math.hypot(w * 0.5 * scale, d * 0.5 * scale, cz) };
+}
+
+/** Mesh articulated parts at their original coordinates, without building unused LODs. */
+export function meshModelParts(m: Model, count: number, classify: (x: number, y: number, z: number) => number,
+                               scale: number, flat: boolean, closeBottom: boolean) {
+  const { w, d, h } = m;
+  const parts = Array.from({ length: count }, () => ({
+    voxels: [] as number[], x0: w, y0: d, z0: h, x1: 0, y1: 0, z1: 0,
+  }));
+  for (let z = 0; z < h; z++) {
+    const layer = m.layers[z];
+    for (let y = 0; y < d; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (layer[i + 3] < 128) continue;
+      const part = parts[classify(x - 1, y - 1, z)];
+      if (!part) continue;
+      part.voxels.push(x, y, z, ((layer[i] << 16) | (layer[i + 1] << 8) | layer[i + 2]) + 1);
+      part.x0 = Math.min(part.x0, x); part.x1 = Math.max(part.x1, x);
+      part.y0 = Math.min(part.y0, y); part.y1 = Math.max(part.y1, y);
+      part.z0 = Math.min(part.z0, z); part.z1 = Math.max(part.z1, z);
+    }
+  }
+  const sphere = voxelSphere(w, d, h, scale, scale);
+  const meshes: Mesh3D[] = parts.map(({ voxels, x0, y0, z0, x1, y1, z1 }) => {
+    if (!voxels.length) return { tris: [], ...sphere };
+    const width = x1 - x0 + 1, depth = y1 - y0 + 1, height = z1 - z0 + 1;
+    const grid = new Int32Array(width * depth * height);
+    for (let i = 0; i < voxels.length; i += 4) {
+      const x = voxels[i] - x0, y = voxels[i + 1] - y0, z = voxels[i + 2] - z0;
+      grid[(z * depth + y) * width + x] = voxels[i + 3];
+    }
+    const { tris } = meshVoxels(grid, width, depth, height, scale, scale, flat, closeBottom,
+      x0 - w * 0.5, y0 - d * 0.5, z0);
+    return { tris, ...sphere };
+  });
+  return { meshes, ...sphere };
+}
+
 /**
  * Halve a voxel grid: each 2×2×2 block becomes one voxel when at least half of
  * it is solid, coloured by its most common colour.
@@ -434,13 +505,13 @@ function halveVoxels(vox: Int32Array, W: number, D: number, H: number): { vox: I
   return { vox: out, w, d, h };
 }
 
-function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: number, zScale: number, flat: boolean, closeBottom: boolean): Mesh3D {
+function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: number, zScale: number, flat: boolean, closeBottom: boolean,
+                    ox = -W * 0.5, oy = -D * 0.5, oz = 0): Mesh3D {
   const tris: Tri3D[] = [];
-  const hw = W * 0.5, hd = D * 0.5;
   const at = (x: number, y: number, z: number): number =>
     x < 0 || y < 0 || z < 0 || x >= W || y >= D || z >= H ? 0 : vox[(z * D + y) * W + x];
 
-  const X = (x: number) => (x - hw) * scale, Y = (y: number) => (y - hd) * scale, Z = (z: number) => z * zScale;
+  const X = (x: number) => (x + ox) * scale, Y = (y: number) => (y + oy) * scale, Z = (z: number) => (z + oz) * zScale;
   const emit = (p: number[], key: number, shade: number) => {
     const c = key - 1;
     const r = clamp(Math.round(((c >> 16) & 255) * shade), 0, 255);
@@ -508,9 +579,7 @@ function meshVoxels(vox: Int32Array, W: number, D: number, H: number, scale: num
   sweep(W, D, H, (x, y, z) => vis(x, y, z, 1, 0, 0),
     (x, y0, y1, z0, z1) => [X(x + 1), Y(y0), Z(z0), X(x + 1), Y(y1), Z(z0), X(x + 1), Y(y1), Z(z1), X(x + 1), Y(y0), Z(z1)], east);
 
-  const cz = (H * zScale) / 2;
-  const rad = Math.hypot(hw * scale, hd * scale, cz);
-  return { tris, cz, rad };
+  return { tris, ...voxelSphere(W, D, H, scale, zScale) };
 }
 
 /**
@@ -553,6 +622,19 @@ export function glowOf(r: number, g: number, b: number, lr: number, lg: number, 
 }
 
 /** Software 3D framebuffer with Z-buffer and sky/fog gradient. */
+/**
+ * One reused 3×4 transform for `drawResidentMesh`, which copies it straight away. A fresh array per
+ * mesh was ~200 allocations a frame on the phone's interpreter.
+ */
+const RESIDENT_TRANSFORM = new Float32Array(12);
+function residentTransform(c: number, s: number, scale: number, tx: number, ty: number, tz: number): Float32Array {
+  const m = RESIDENT_TRANSFORM;
+  m[0] = c * scale; m[1] = -s * scale; m[2] = 0; m[3] = tx;
+  m[4] = s * scale; m[5] = c * scale; m[6] = 0; m[7] = ty;
+  m[8] = 0; m[9] = 0; m[10] = scale; m[11] = tz;
+  return m;
+}
+
 export class Framebuffer3D {
   readonly w: number;
   readonly h: number;
@@ -681,17 +763,40 @@ export class Framebuffer3D {
   /** Packed GPU-instanced grass buffer (6 floats per tuft: x, y, z, scale, yaw, kind), uploaded only when `gpuGrassVersion` changes. */
   gpuGrass: Float32Array | null = null;
   gpuGrassCount = 0;
+  gpuGrassBalancedCount = 0;
   gpuGrassVersion = 0;
   gpuGrassWind = 0;
   /** Where tall grass is trampled down so the hero stays in view: world x, y and radius (null = nowhere). */
   gpuGrassFocus: [number, number, number] | null = null;
+  /** World-space focus XY, start of scale fade, and zero-scale radius. */
+  gpuGrassLod: [number, number, number, number] = [0, 0, 0, 0];
   /**
    * GPU composite foam on water where it meets banks and objects (0 = off). A
    * game that sets it should leave its own per-tri foam out on the GPU path.
    */
   waterFoam = 0;
+  /** Ripple frequency on water and puddles (1 = outdoors). Closer cameras, as in the cave, want finer ripples. */
+  waterScale = 1;
   /** Optional static GPU VBO chunk (re-baked/uploaded only when `version` changes, drawn before dynamic stream). */
-  gpuStatic: { key: string; version: number; records: PortTri[] } | null = null;
+  gpuStatic: PortStaticGeometry | null = null;
+  /** Little Fire terrain material marks: x, y, radius, darkness. */
+  readonly gpuScorches = new Float32Array(12 * 4);
+  gpuScorchCount = 0;
+  gpuLandWetness: { amount: number; level: number; rain: number; puddles: Uint8Array; side: number; extent: number } | null = null;
+  /** Optional backend that draws its own resident river geometry. */
+  drawResidentRiver?: (version: number, cells: readonly PortRiverCell[]) => void;
+  /** Let a backend prepare a cell's upload data when terrain is generated ahead of view. */
+  prepareTerrainBlock?: (triangles: PortTri[], lit: boolean) => void;
+  terrainBackground?: import("../little-fire/passes/terrain-work").TerrainBackground;
+  /** Optional GPU backend that consumes dynamic triangles without the WebGL record format. */
+  captureGpuTriangle?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+                        cx: number, cy: number, cz: number, r: number, g: number, b: number,
+                        emit: number, sunMul: number, lit: boolean) => void;
+  /** Optional backend accepting a mesh-space to world-space affine matrix (three rows of four). */
+  drawResidentMesh?: (mesh: Mesh3D, transform: ArrayLike<number>, tint: number,
+                      emit: number | undefined, sunMul: number, lit: boolean,
+                      swayX?: number, swayY?: number, swayZ?: number, swayWeightScale?: number,
+                      spec?: number, shin?: number) => boolean;
   /** Optional 3D volumetric spotlight cone (cleared each frame on `clear`). */
   gpuSpot: GpuSpotLight | null = null;
   /**
@@ -701,6 +806,12 @@ export class Framebuffer3D {
   focus: { dist: number; amount: number } | null = null;
   /** GPU only, set by the game: cloud cover in the enhanced sky and its reflections, 0 clear (default) to 1 overcast. */
   skyClouds = 0;
+  /** Rainbow strength 0..1 (Little Fire, after rain), drawn by the GPU skies. */
+  skyRainbow = 0;
+  /** Northern lights, 0..1 (the native renderer draws them). */
+  skyAurora = 0;
+  /** Heat shimmer columns: up to 4 × (base u, base v, height, strength) in screen 0..1, y down. */
+  heatHaze: Float32Array | null = null;
   /** GPU only, set by the game: multiplies the GI bounce light (1 = the engine's default). */
   giGain = 1;
   /** GPU only, set by the game: a wide, soft bloom halo on top of the tight one (0 = off). */
@@ -762,8 +873,12 @@ export class Framebuffer3D {
     // they bloom, skip AO darkening, and bounce light in SSGI/SSR.
     // Keep `gpuOnly === false` untouched so the CPU parity oracle stays exact.
     if (this.gpuOnly && rec === this.gpuRecordArr) {
-      const idx = rec.length;
       const effEmit = emit === 0 && this.glowPaint > 0 ? this.glowPaint / 255 : emit;
+      if (this.captureGpuTriangle) {
+        this.captureGpuTriangle(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, effEmit, sunMul, lights !== null);
+        return;
+      }
+      const idx = rec.length;
       let preCopy: LitRGB | null = null;
       if (pre) {
         let p = this.prePool[idx];
@@ -937,6 +1052,8 @@ export class Framebuffer3D {
       this.gpuOverlays.length = 0;
       this.gpuBillboards.length = 0;
       this.gpuStatic = null;
+      this.gpuScorchCount = 0;
+      this.gpuLandWetness = null;
       this.gpuSpot = null;
       this.glowDirty = false;
       if (!this.customBackdrop) return;
@@ -1080,6 +1197,11 @@ export class Framebuffer3D {
   }
 
   /** Evaluate height mist (with optional drifting patchiness & point-light warmth) per triangle. */
+  private get recordedTriangleMist(): Framebuffer3D["mist"] {
+    // A direct triangle consumer handles its own fog and has no per-triangle mist attribute.
+    return this.gpuOnly && this.captureGpuTriangle && this.record === this.gpuRecordArr ? null : this.mist;
+  }
+
   private evalMist(wx: number, wy: number, wz: number, avgCamZ: number, pr: number, pg: number, pb: number): void {
     const mist = this.mist;
     if (!mist) {
@@ -1215,7 +1337,7 @@ export class Framebuffer3D {
       if (minY > maxY) return this.cullTri(ax, ay, az, bx, by, bz, cx, cy, cz);
 
       if (this.gpuOnly) {
-        const mist = this.mist;
+        const mist = this.recordedTriangleMist;
         if (mist) {
           const mz = (az + bz + cz) * 0.3333;
           if (mz < mist.top) {
@@ -1288,7 +1410,7 @@ export class Framebuffer3D {
     }
 
     if (this.gpuOnly) {
-      const mist = this.mist;
+      const mist = this.recordedTriangleMist;
       if (mist) {
         const mz = (az + bz + cz) * 0.3333;
         if (mz < mist.top) {
@@ -1451,7 +1573,7 @@ export class Framebuffer3D {
     if (minY > maxY) return;
 
     if (this.gpuOnly) {
-      const mist = this.mist;
+      const mist = this.recordedTriangleMist;
       if (mist && wz < mist.top) {
         this.evalMist(wx, wy, wz, (z0 + z1 + z2) * 0.3333, pre?.pr ?? 0, pre?.pg ?? 0, pre?.pb ?? 0);
       } else this.triMist = 0;
@@ -1550,6 +1672,10 @@ export class Framebuffer3D {
       if (this.gpuOnly && this.lights !== null && this.inShadowZone(cam, tx, ty, wz, rad)) {
         const sm = mesh.lod ?? mesh;
         const c = Math.cos(yaw), s = Math.sin(yaw);
+        // A resident copy casts from the GPU's own shadow pass (and is clipped from the view), so
+        // nothing goes triangle by triangle through JS; a cave's off-screen chunks were ~2k a frame.
+        if (this.drawResidentMesh && !this.stipple &&
+            this.drawResidentMesh(sm, residentTransform(c, s, scale, tx, ty, tz), tint, emit, sunMul, true, this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH), spec, shin)) return;
         const tris = sm.tris;
         this.triMist = 0;
         for (let i = 0; i < tris.length; i++) {
@@ -1573,6 +1699,9 @@ export class Framebuffer3D {
       if (depth > 0 && (rad * cam.focal) / depth < lodPx) mesh = mesh.lod;
     }
     const c = Math.cos(yaw), s = Math.sin(yaw);
+    if (this.gpuOnly && this.drawResidentMesh && !this.stipple &&
+        this.drawResidentMesh(mesh, residentTransform(c, s, scale, tx, ty, tz), tint, emit, sunMul, this.lights !== null,
+        this.swayX, this.swayY, this.swayZ, scale / Math.max(1e-3, this.swayH), spec, shin)) return;
     const pm = getPackedMesh(mesh);
     const pn = pm.n;
     // Camera eye in mesh-local space for early backface culling.
@@ -1622,7 +1751,7 @@ export class Framebuffer3D {
         const gg = tint === 1 ? t.g : Math.min(255, Math.round(t.g * tint));
         const bb = tint === 1 ? t.b : Math.min(255, Math.round(t.b * tint));
         if (this.gpuOnly && this.lights !== null) {
-          const mist = this.mist;
+          const mist = this.recordedTriangleMist;
           if (mist) {
             const mz = (az + bz + cz) * 0.3333;
             if (mz < mist.top) {
@@ -1655,7 +1784,7 @@ export class Framebuffer3D {
     const camAx = cam.ax, camAy = cam.ay, wLim = this.w - 1, hLim = this.h - 1;
     const hasLights = this.lights !== null;
     const maxCh = hasLights && this.gradeLUT && this.gradeLUT.length === 1536 ? 511 : 255;
-    const mist = this.mist;
+    const mist = this.recordedTriangleMist;
     const noTint = tint === 1;
     const pmCent = pm.m;
     const casting = this.casting;
@@ -1932,6 +2061,33 @@ export class Framebuffer3D {
    */
   drawBox(cam: Cam3D, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, g: number, b: number, flat = false, emit = 0): void {
     if (this.prof) this.prof.add("box");
+    if (this.gpuOnly) {
+      const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+      const radius = Math.sqrt(dx * dx + dy * dy + dz * dz) * 0.5;
+      if (this.sphereHidden(cam, x0 + dx * 0.5, y0 + dy * 0.5, z0 + dz * 0.5, radius)) {
+        this.recordCam = cam;
+        // Off-screen geometry still casts shadows. Write the same faces
+        // straight to the caster buffer without projecting each triangle.
+        if (this.casting) {
+          const base = this.casterCount * 9;
+          const end = base + BOX_TRIANGLES.length * 3;
+          if (end > this.casterPos.length) {
+            const grown = new Float32Array(Math.max(end, this.casterPos.length * 2));
+            grown.set(this.casterPos);
+            this.casterPos = grown;
+          }
+          const vertices = this.casterPos;
+          let i = base;
+          for (const corner of BOX_TRIANGLES) {
+            vertices[i++] = corner & 1 ? x1 : x0;
+            vertices[i++] = corner & 2 ? y1 : y0;
+            vertices[i++] = corner & 4 ? z1 : z0;
+          }
+          this.casterCount += BOX_TRIANGLES.length / 3;
+        }
+        return;
+      }
+    }
     const sh = (v: number, k: number) => Math.round(v * k);
     // top (+Z)
     this.drawTri(cam, x0, y0, z1, x1, y0, z1, x1, y1, z1, r, g, b, false, null, emit);

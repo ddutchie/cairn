@@ -77,6 +77,7 @@ echo "▶ Pre-flight checks (mobile type-check + lint + arcade bundle)…"
     # EAS ships the checked-in arcade WebView bundle; make sure it matches shared/arcade.
     echo "  · arcade bundle"
     node scripts/gen-gpu-arcade.js --check
+    node scripts/gen-native-arcade.js --check
 ) || { echo "✗ Pre-flight checks failed — fix the above before releasing."; exit 1; }
 echo "✓ Pre-flight checks passed."
 

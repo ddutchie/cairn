@@ -25,10 +25,36 @@ export type SoundCtx = Pick<SimCtx,
   | "fire" | "hero" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "weather" | "zoneAt">;
 
+/**
+ * What a ray-tracing renderer heard around the hero (the native Metal renderer's nativeHearing):
+ * which spots of an n × n grid are cut off from the hero by rock, and the kind of space the rays
+ * measured. Sound only: muffling and reverb, never gameplay. Older than a second is ignored.
+ */
+export interface TracedHearing {
+  originX: number;
+  originY: number;
+  spacing: number;
+  n: number;
+  /** 1 where rock lies between the hero and that spot, row-major from the origin. */
+  blocked: Uint8Array;
+  space?: AcousticSpace;
+  at: number;
+}
+
 export class SoundSystem {
+  /** Set by renderers that can trace (see TracedHearing); otherwise the checks below are used. */
+  traced?: TracedHearing;
+
+  private freshTraced(): TracedHearing | undefined {
+    const t = this.traced;
+    return t && Date.now() - t.at < 1000 ? t : undefined;
+  }
+
   constructor(private readonly ctx: SoundCtx) {}
 
   readonly soundCues: LittleFireCue[] = [];
+  /** Debug: the last sounds played (only while the sound-cue overlay is on), newest last. */
+  readonly debugLog: { event: string; x: number; y: number; gain: number; muffle: number; blocked: boolean; at: number }[] = [];
 
   private nextAmbientCallAt = 240;
 
@@ -47,6 +73,10 @@ export class SoundSystem {
     // Air takes the top end off far sounds; rock in the way takes more.
     const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
     this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle });
+    if (arcadeFx().debugSounds) {
+      this.debugLog.push({ event, x, y, gain, muffle, blocked, at: Date.now() });
+      if (this.debugLog.length > 40) this.debugLog.shift();
+    }
     if (isReflectiveImpact(event) && (arcadeFx().acoustics || arcadeFx().debug3d === "acoustics")) {
       this.impactProbe = {
         source: [x, y, (source.z ?? this.ctx.surfaceZ(x, y)) + 3],
@@ -64,6 +94,11 @@ export class SoundSystem {
   }
 
   private soundObstructed(x: number, y: number): boolean {
+    const traced = this.freshTraced();
+    if (traced) {
+      const i = Math.floor((x - traced.originX) / traced.spacing), j = Math.floor((y - traced.originY) / traced.spacing);
+      if (i >= 0 && j >= 0 && i < traced.n && j < traced.n) return traced.blocked[j * traced.n + i] === 1;
+    }
     const { x: fromX, y: fromY } = this.ctx.hero;
     const dx = x - fromX, dy = y - fromY;
     const cave = this.ctx.cave;
@@ -144,6 +179,9 @@ export class SoundSystem {
   /** The space the hero hears through: reverb on every world effect. */
   get acousticSpace(): AcousticSpace {
     const cave = this.ctx.cave;
+    // The boss chamber keeps its own room; elsewhere a traced measurement wins.
+    const traced = this.freshTraced()?.space;
+    if (traced && !(cave && cave.index === cave.regions.length - 1)) return traced;
     if (cave) return cave.index === cave.regions.length - 1 ? "chamber" : cave.index >= CRYPT_FROM ? "crypt" : "cave";
     return this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y) === "ruins" ? "ruins" : "open";
   }
@@ -245,8 +283,32 @@ export class SoundSystem {
     this.soundAt(FOES[nearest.kind].ambientCall ?? "foe-ambient-growl", nearest);
   }
 
+  /** The last lightning strike (animT and where), for the renderer's flash. Its thunder follows later. */
+  lightning: { t: number; x: number; y: number } | null = null;
+  private pendingThunder: { at: number; x: number; y: number } | null = null;
+  /** Footstep echoes waiting to come back off the far walls of a big hall. */
+  private stepEchoes: { at: number; event: LittleFireCue["event"]; gain: number; pan: number }[] = [];
+
+  /** A strike the sim chose (storm nights): the flash now, thunder close behind. */
+  strike(x: number, y: number): void {
+    this.lightning = { t: this.ctx.animT, x, y };
+    const d = Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y);
+    this.pendingThunder = { at: this.ctx.animT + 4 + Math.round(d * 0.08), x, y };
+  }
+
   /** Now and then, a distant bird, owl, gust, thunderclap or settling rock somewhere around the hero. */
   stepSoundscape(): void {
+    const th = this.pendingThunder;
+    if (th && this.ctx.animT >= th.at) {
+      this.pendingThunder = null;
+      this.soundAt("amb-thunder", th);
+    }
+    while (this.stepEchoes.length && this.ctx.animT >= this.stepEchoes[0].at) {
+      const echo = this.stepEchoes.shift()!;
+      if (this.soundCues.length < 48) {
+        this.soundCues.push({ event: echo.event, x: this.ctx.hero.x, y: this.ctx.hero.y, gain: echo.gain, pan: echo.pan, muffle: 0.7 });
+      }
+    }
     if (this.ctx.state !== "play" || this.ctx.animT < this.nextAmbientCallAt) return;
     const zone = this.ctx.cave ? this.ctx.currentZone : this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
     const pick = nextAmbientCall({
@@ -257,10 +319,17 @@ export class SoundSystem {
     }, this.ctx.soundRand);
     this.nextAmbientCallAt = this.ctx.animT + pick.wait;
     if (!pick.call) return;
-    this.soundAt(pick.call, {
+    const at = {
       x: this.ctx.hero.x + Math.cos(pick.angle) * pick.distance,
       y: this.ctx.hero.y + Math.sin(pick.angle) * pick.distance,
-    });
+    };
+    // Lightning first, thunder after: the gap grows with distance like the real one (scaled down).
+    if (pick.call === "amb-thunder" && !this.ctx.cave) {
+      this.lightning = { t: this.ctx.animT, ...at };
+      this.pendingThunder = { at: this.ctx.animT + Math.round(pick.distance * 0.25), ...at };
+      return;
+    }
+    this.soundAt(pick.call, at);
   }
 
   private nextHeartbeatAt = 0;
@@ -286,6 +355,29 @@ export class SoundSystem {
     }
   }
 
+  /**
+   * In a wide hall a footstep comes back off the far walls: a faint, dull
+   * repeat a beat later, later and louder the more open floor there is round
+   * the hero. Narrow passages and side tunnels stay dry.
+   */
+  private echoStep(cave: NonNullable<SoundCtx["cave"]>, h: { x: number; y: number }): void {
+    let open = 0;
+    const reach = 5;
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        if (cave.world.floor.has(caveTileKey(h.x + dx * CAVE_TILE, h.y + dy * CAVE_TILE))) open++;
+      }
+    }
+    const openness = open / ((2 * reach + 1) ** 2);
+    if (openness < 0.55 || this.stepEchoes.length >= 4) return;
+    const k = (openness - 0.55) / 0.45;
+    const side = this.ctx.soundRand() < 0.5 ? -1 : 1;
+    this.stepEchoes.push({
+      at: this.ctx.animT + Math.round(7 + k * 9), event: "step-stone",
+      gain: 0.12 + 0.18 * k, pan: side * (0.25 + 0.3 * this.ctx.soundRand()),
+    });
+  }
+
   stepSound(): void {
     const h = this.ctx.hero;
     const cave = this.ctx.cave;
@@ -299,6 +391,7 @@ export class SoundSystem {
         }
       }
       this.soundAt(wet ? "step-water" : "step-stone", h);
+      if (!wet) this.echoStep(cave, h);
     } else if (this.ctx.bridgeDeckAt(h.x, h.y).onBridge) {
       this.soundAt("step-wood", h);
     } else {

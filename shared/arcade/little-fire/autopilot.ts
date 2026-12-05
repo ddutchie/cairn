@@ -430,6 +430,30 @@ export function playNight(sim: LittleFireSim, cls: HeroClass, day: number, upgra
   return playDay(sim, bot);
 }
 
+/** One frame of the cave bot's choices (before `sim.step()`): drain the lake, chase the nearest foe or travel on. */
+export function caveBotStep(sim: LittleFireSim): void {
+  if (sim.canDrainCaveLake) sim.performAction();
+  // The nearest foe; the hero's tap-to-move route finds the way round cliffs.
+  let foe: (typeof sim.enemies)[number] | undefined;
+  for (const e of sim.enemies) {
+    if (e.hp > 0 && (!foe || Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < Math.hypot(foe.x - sim.hero.x, foe.y - sim.hero.y))) foe = e;
+  }
+  if (!foe) {
+    sim.moveTarget = caveTravelTarget(sim);
+  } else {
+    const dx = foe.x - sim.hero.x;
+    const dy = foe.y - sim.hero.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const minimum = titanBrain(foe)?.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
+    // Keep closing while rock blocks the shot, as a player would step round it.
+    const sighted = (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(foe.x, foe.y);
+    const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 || !sighted ? 1 : 0;
+    sim.moveTarget = direction > 0 ? { x: foe.x, y: foe.y }
+      : direction < 0 ? { x: sim.hero.x - 24 * dx / dist, y: sim.hero.y - 24 * dy / dist }
+      : null;
+  }
+}
+
 /**
  * Fight through the world's cavern from its mouth, then come back out. Travel
  * to the mouth is skipped so runs compare combat and loot alone. With
@@ -454,26 +478,7 @@ export function playCaveFixture(sim: LittleFireSim, retreat: boolean): { result:
       result = "retreated";
       break;
     }
-    if (sim.canDrainCaveLake) sim.performAction();
-    // The nearest foe; the hero's tap-to-move route finds the way round cliffs.
-    let foe: (typeof sim.enemies)[number] | undefined;
-    for (const e of sim.enemies) {
-      if (e.hp > 0 && (!foe || Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < Math.hypot(foe.x - sim.hero.x, foe.y - sim.hero.y))) foe = e;
-    }
-    if (!foe) {
-      sim.moveTarget = caveTravelTarget(sim);
-    } else {
-      const dx = foe.x - sim.hero.x;
-      const dy = foe.y - sim.hero.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      const minimum = titanBrain(foe)?.slamWindup ? 85 : sim.heroClass === "melee" ? 0 : 44;
-      // Keep closing while rock blocks the shot, as a player would step round it.
-      const sighted = (sim as unknown as { hasClearAttackLine(x: number, y: number): boolean }).hasClearAttackLine(foe.x, foe.y);
-      const direction = dist < minimum ? -1 : dist > sim.heroAttackRange * 0.88 || !sighted ? 1 : 0;
-      sim.moveTarget = direction > 0 ? { x: foe.x, y: foe.y }
-        : direction < 0 ? { x: sim.hero.x - 24 * dx / dist, y: sim.hero.y - 24 * dy / dist }
-        : null;
-    }
+    caveBotStep(sim);
     sim.step();
     if (!sim.cave) result = "defeated";
   }

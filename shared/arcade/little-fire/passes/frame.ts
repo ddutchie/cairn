@@ -31,6 +31,8 @@ export interface FrameCtx {
   propR2: number;
   /** How far Valhalla's afterlife look has come in (0 to 1, eased). */
   readonly afterlife: number;
+  /** How far the bridges are alight for No Bridges (a Valhalla oath) at night (0 to 1, eased). */
+  readonly bridgeFire: number;
   /** The hero's biome and the eased horizon colour, for fog and weather. */
   zone: TerrainZone;
   horizon: [number, number, number];
@@ -73,6 +75,7 @@ export interface FrameCtx {
   gpuGrassKey: Renderer["gpuGrassKey"];
   readonly gpuGrassBuf: Renderer["gpuGrassBuf"];
   gpuGrassCount: Renderer["gpuGrassCount"];
+  gpuGrassBalancedCount: Renderer["gpuGrassBalancedCount"];
   gpuGrassVer: Renderer["gpuGrassVer"];
   readonly liveDrop: Renderer["liveDrop"];
   readonly dropBorn: Renderer["dropBorn"];
@@ -92,11 +95,12 @@ export interface FrameCtx {
   readonly cellLit: Renderer["cellLit"];
   readonly sharedCellLit: Renderer["sharedCellLit"];
   readonly wet: Renderer["wet"];
+  readonly puddleLevel: Renderer["puddleLevel"];
+  readonly rain: Renderer["rain"];
   readonly sky: Renderer["sky"];
   staticLandKey: Renderer["staticLandKey"];
   staticLandVer: Renderer["staticLandVer"];
-  readonly staticLandRecs: Renderer["staticLandRecs"];
-  readonly staticLandPool: Renderer["staticLandPool"];
+  readonly landCellCache: Renderer["landCellCache"];
   readonly staticWaterCells: Renderer["staticWaterCells"];
   readonly bridgeMesh: Renderer["bridgeMesh"];
   horizonMeshes: Renderer["horizonMeshes"];

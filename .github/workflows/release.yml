@@ -201,6 +201,7 @@ jobs:
           node -e "const fs = require('fs'); ['win32', 'linux'].forEach(p => fs.rmSync('node_modules/onnxruntime-node/bin/napi-v6/' + p, { recursive: true, force: true }))"
           node -e "const fs = require('fs'); ['win32-arm64', 'win32-x64'].forEach(p => fs.rmSync('node_modules/node-pty/prebuilds/' + p, { recursive: true, force: true }))"
           node scripts/build-mcp-binary.js --mac --arch="$ARCH"
+          node scripts/build-native-arcade-mac.js --arch "$ARCH" --force
           if [ "$ARCH" = "arm64" ]; then
             chmod +x dist-mcp/cairn-mcp
             # The runner is arm64, so smoke-test:mcp only exercises the arm64 binary.
@@ -240,6 +241,29 @@ jobs:
           if [ "$ARCH" = "arm64" ]; then bad=$(ls dist-app/*.dmg dist-app/*.zip | grep -v arm64 || true)
           else bad=$(ls dist-app/*.dmg dist-app/*.zip | grep arm64 || true); fi
           if [ -n "$bad" ]; then echo "::error::unexpected other-arch artifacts: $bad"; exit 1; fi
+          # The binaries we stage ourselves (electron-native: sqlite + the Metal
+          # arcade addon; dist-mcp: the MCP binary + its sqlite sidecar) must be
+          # this arch (after-pack.js strips the other arch's copies; this proves it,
+          # and catches an x64 job packaging an arm64-built addon or vice versa).
+          # node_modules prebuilds stay per-arch by design.
+          WANT=$([ "$ARCH" = "arm64" ] && echo arm64 || echo x86_64)
+          APP=$(find dist-app -maxdepth 2 -name 'Cairn.app' -type d | head -1)
+          [ -n "$APP" ] || { echo "::error::no Cairn.app under dist-app"; exit 1; }
+          test -f "$APP/Contents/Resources/app.asar.unpacked/electron-native/$ARCH/cairn_native_arcade.node" \
+            || { echo "::error::native arcade addon missing for $ARCH"; exit 1; }
+          U="$APP/Contents/Resources/app.asar.unpacked"
+          for d in electron-native dist-mcp; do [ -d "$U/$d" ] || { echo "::error::$d missing from the app"; exit 1; }; done
+          wrong=""; checked=0
+          while IFS= read -r f; do
+            archs=$(lipo -archs "$f" 2>/dev/null) || continue
+            checked=$((checked + 1))
+            case " $archs " in *" $WANT "*) ;; *) wrong="$wrong\n$f ($archs)";; esac
+          done < <(find "$U/electron-native" "$U/dist-mcp" -type f)
+          # sqlite + arcade addon + MCP binary + its sqlite sidecar: anything less
+          # means lipo couldn't read one and it went unchecked.
+          [ "$checked" -ge 4 ] || { echo "::error::only $checked Mach-O files checked"; exit 1; }
+          if [ -n "$wrong" ]; then echo -e "::error::native binaries not built for $WANT:$wrong"; exit 1; fi
+          echo "All native binaries in $APP include $WANT"
 
       - name: Upload macOS assets
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f

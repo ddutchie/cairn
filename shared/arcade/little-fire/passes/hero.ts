@@ -73,6 +73,36 @@ export function knockdownPose(f: HeroFrame, kit: RigKit, pose: RigPose): number 
   return down;
 }
 
+/** Ticks the heal glow lasts after the hero drinks from a healing pot. */
+export const HEAL_FX_TICKS = 60;
+
+/**
+ * The heal: green motes spiral up round the hero from the feet, with a ring
+ * of light at the ground that widens and fades.
+ */
+export function drawHealGlow(f: Pick<HeroFrame, "fb" | "sim">, cam: Cam3D): void {
+  const s = f.sim, h = s.hero, fb = f.fb;
+  const age = s.animT - s.healFxT;
+  if (age < 0 || age >= HEAL_FX_TICKS) return;
+  const k = age / HEAL_FX_TICKS;
+  fb.glowPaint = 230;
+  for (let i = 0; i < 8; i++) {
+    const lift = ((k * 1.6 + i / 8) % 1);
+    const a = age * 0.16 + (i * Math.PI * 2) / 8;
+    const r = 6.5 - lift * 3;
+    const fade = (1 - k) * (1 - lift * 0.6);
+    const mx = h.x + Math.cos(a) * r, my = h.y + Math.sin(a) * r, mz = h.z + 1 + lift * 22;
+    fb.drawBox(cam, mx - 0.9, my - 0.9, mz, mx + 0.9, my + 0.9, mz + 1.8,
+      Math.round(120 + 100 * fade), Math.round(200 + 50 * fade), Math.round(130 + 60 * fade), false, 1);
+  }
+  const ring = 3 + k * 9, w = 0.7, z = h.z + 0.3;
+  const g = Math.round(90 + 140 * (1 - k));
+  for (const [x0, y0, x1, y1] of [[-ring, -ring, ring, -ring + w], [-ring, ring - w, ring, ring], [-ring, -ring, -ring + w, ring], [ring - w, -ring, ring, ring]]) {
+    fb.drawBox(cam, h.x + x0, h.y + y0, z, h.x + x1, h.y + y1, z + 0.1, Math.round(g * 0.55), g, Math.round(g * 0.65), true);
+  }
+  fb.glowPaint = 0;
+}
+
 export function drawKnockdownStars(f: HeroFrame, cam: Cam3D): void {
   const s = f.sim;
   if (s.hero.knockdownTimer > 0) {

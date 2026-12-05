@@ -3,6 +3,7 @@
  * the NPC trade and unlock cards, the screen after a cavern, and the debug
  * collision overlay.
  */
+import { championName } from "../../champions";
 import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
 import type { HudRow } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
@@ -10,7 +11,7 @@ import { INK, PixelPainter } from "../../../pixel/painter";
 import type { Cam3D } from "../../../pixel/raster3d";
 import { decorRadius } from "../../decor";
 import { FOES } from "../../foes";
-import { OATH_BY_ID, type OathId } from "../../oaths";
+import { OATH_BY_ID, oathTier, type OathId, type OathTier } from "../../oaths";
 import { bridgeBounds, type StoryCard, type NpcUnlock, type RimNomad, type WandererCamp } from "../../sim";
 import type { FrameCtx } from "../frame";
 import { drawKnockdownStars } from "../hero";
@@ -32,6 +33,8 @@ export function drawEnemyHealthBars(f: OverlaysFrame, cam: Cam3D): void {
     f.rect(sp.x - w / 2, sp.y, Math.round((w * e.hp) / e.maxHp), 2, e.isBoss ? "#ff7242" : "#ff4d6d");
     if (e.isBoss) {
       f.textC(e.caveBoss?.name.toUpperCase() ?? e.title ?? "CINDER TITAN", sp.x, sp.y - 8, "#ffb347");
+    } else if (e.champion && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 220) {
+      f.textC(championName(e.kind, e.champion), sp.x, sp.y - 8, "#ffd27a");
     } else if (e.taskTitle && Math.hypot(e.x - s.hero.x, e.y - s.hero.y) < 140) {
       f.textC(PixelPainter.clip(e.taskTitle, 14), sp.x, sp.y - 8, e.accent);
     }
@@ -373,22 +376,114 @@ export function drawColliders(f: OverlaysFrame): void {
 }
 
 /** Valhalla's dawn: three oaths to swear for the rest of the run, or refuse them all. */
+const OATH_TIER_STYLE: Record<OathTier, { label: string; frame: string; glow: string; bg: string }> = {
+  light: { label: "LIGHT OATH", frame: "#8d97a8", glow: "#c9d6ea", bg: "#1d1f24" },
+  heavy: { label: "HEAVY OATH", frame: "#d07a3c", glow: "#ffb36a", bg: "#241a14" },
+  dire: { label: "DIRE OATH", frame: "#ff5e8a", glow: "#ffd0dc", bg: "#2a1219" },
+};
+
+/**
+ * Valhalla's oath screen, after Hades' boon choice: three tall cards rise in,
+ * each with its weight (frame and label), a medallion, the hardship and the
+ * bonus. The first tap raises a card and shows its oath in full below; the
+ * second swears it. The oaths already sworn sit in a row under the title.
+ */
 export function drawOathPanel(f: OverlaysFrame, choices: readonly OathId[]): void {
   const s = f.sim;
   const layout = s.oathLayout();
-  const { x, y } = layout.panel;
+  const { x, y, w } = layout.panel;
   const keys = s.inputMode === "pointer";
-  f.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: "#ff5e8a", cut: 3 });
-  f.text(`VALHALLA · DAWN ${s.day}`, x + 10, y + 9, "#ff7a95");
-  f.text(`SWEAR AN OATH · SCORE X${s.scoreMult.toFixed(2)} NOW`, x + 10, y + 19, "#d5c1a4");
+  const since = s.t - s.oathOfferAt;
+  f.rect(0, 0, f.W, f.H, "#07050a", Math.min(0.55, since / 30));
+  f.bevelPanel(layout.panel, { bg: "#141113", border: "#9c7954", accentBar: "#ff5e8a", cut: 3 });
+  f.textC(`VALHALLA · DAWN ${s.day}`, x + w / 2, y + 8, "#ff7a95");
+  f.textC(`SWEAR AN OATH · SCORE X${s.scoreMult.toFixed(2)}`, x + w / 2, y + 17, "#d5c1a4");
+  // The oaths sworn so far: small medallions under the title.
+  if (s.oaths.length) {
+    const step = 11, rowW = s.oaths.length * step - 2;
+    s.oaths.forEach((id, i) => {
+      const cx = Math.round(x + w / 2 - rowW / 2 + i * step + 4), cy = y + 32;
+      f.circle(cx, cy, 5, OATH_TIER_STYLE[oathTier(OATH_BY_ID[id])].frame, 0.9);
+      f.circle(cx, cy, 4, "#120e10", 1);
+      drawOathIcon(f, id, cx, cy, 0.5);
+    });
+  }
   layout.cards.forEach((rect, i) => {
     const oath = OATH_BY_ID[choices[i]];
-    f.bevelPanel(rect, { bg: "#2a221b", border: "#7a5d3e", shadow: false });
-    const name = keys ? `${i + 1}  ${oath.name}` : oath.name;
-    f.text(name, rect.x + 5, rect.y + 4, "#ffeac3");
-    const bonus = `+${oath.bonus.toFixed(2)}X`;
-    f.text(bonus, rect.x + rect.w - 5 - textWidth(bonus), rect.y + 4, "#8dff9a");
-    f.text(oath.line, rect.x + 5, rect.y + 13, "#c7b49a");
+    const tier = OATH_TIER_STYLE[oathTier(oath)];
+    const focused = s.oathFocus === i;
+    // Rise in one after another, then the raised card lifts a little more.
+    const rise = Math.max(0, 22 - Math.max(0, since - i * 6) * 2.2);
+    const r = { x: rect.x, y: rect.y + Math.round(rise) - (focused ? 4 : 0), w: rect.w, h: rect.h };
+    const pulse = 0.55 + 0.45 * Math.sin(s.t * 0.12);
+    if (focused) f.rect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, tier.glow, 0.25 + 0.25 * pulse);
+    f.bevelPanel(r, { bg: focused ? shade(tier.bg, 1.35) : tier.bg, border: tier.frame, cut: 3, shadow: true });
+    f.rect(r.x + 3, r.y + 3, r.w - 6, 1, tier.frame, 0.8);
+    f.textC(tier.label, r.x + r.w / 2, r.y + 6, tier.glow);
+    if (keys) f.text(`${i + 1}`, r.x + 4, r.y + 6, "#ffeac3");
+    // The medallion.
+    const mx = Math.round(r.x + r.w / 2), my = r.y + 26;
+    f.circle(mx, my, 11, tier.frame, 1);
+    f.circle(mx, my, 9, "#120e10", 1);
+    if (focused) f.circle(mx, my, 13, tier.glow, 0.25 * pulse);
+    drawOathIcon(f, oath.id, mx, my, 1);
+    const chars = Math.max(6, Math.floor((r.w - 6) / 4));
+    wrap(oath.name, chars).slice(0, 2).forEach((ln, k) => f.textC(ln, r.x + r.w / 2, r.y + 42 + k * 8, "#ffeac3"));
+    wrap(oath.line, chars).slice(0, 4).forEach((ln, k) => f.textC(ln, r.x + r.w / 2, r.y + 60 + k * 7, "#c7b49a"));
+    f.textC(`+${oath.bonus.toFixed(2)}X`, r.x + r.w / 2, r.y + r.h - 16, "#8dff9a", 2);
   });
+  // The raised card's oath in full, and how to swear it.
+  const d = layout.detail;
+  if (s.oathFocus >= 0 && choices[s.oathFocus]) {
+    const oath = OATH_BY_ID[choices[s.oathFocus]];
+    const tier = OATH_TIER_STYLE[oathTier(oath)];
+    f.bevelPanel(d, { bg: "#211a14", border: tier.frame, cut: 2, shadow: false });
+    f.textC(oath.quote, d.x + d.w / 2, d.y + 4, "#f3dcb8");
+    f.textC(keys ? "ENTER OR TAP AGAIN TO SWEAR" : "TAP AGAIN TO SWEAR", d.x + d.w / 2, d.y + 14, tier.glow);
+  } else {
+    f.textC(keys ? "1-3 TO SWEAR · ARROWS TO LOOK" : "TAP AN OATH TO LOOK CLOSER", d.x + d.w / 2, d.y + 9, "#8e7f6c");
+  }
   f.pill(layout.refuse, keys ? "0  REFUSE THEM ALL" : "REFUSE THEM ALL", { border: "#657495" });
+}
+
+function shade(hex: string, k: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (v: number) => Math.min(255, Math.round(v * k)).toString(16).padStart(2, "0");
+  return `#${c((n >> 16) & 255)}${c((n >> 8) & 255)}${c(n & 255)}`;
+}
+
+/** Each oath's glyph, about 14 pixels across, centred on (cx, cy); `a` dims it (the sworn row). */
+function drawOathIcon(f: OverlaysFrame, id: OathId, cx: number, cy: number, k: number): void {
+  const p = (dx: number, dy: number, w: number, h: number, c: string) =>
+    f.rect(cx + Math.round(dx * k), cy + Math.round(dy * k), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), c);
+  switch (id) {
+    case "no-torches": // A torch gone out: a stick and a curl of smoke.
+      p(-1, -2, 2, 8, "#8a5a34"); p(-2, -4, 4, 2, "#3a3a3a"); p(0, -6, 1, 1, "#8d8d8d"); p(1, -8, 1, 1, "#6d6d6d"); break;
+    case "swift-foes": // Speed lines and a chevron.
+      p(-6, -3, 5, 1, "#ff9a7a"); p(-7, 0, 6, 1, "#ff9a7a"); p(-6, 3, 5, 1, "#ff9a7a");
+      for (let i = 0; i < 4; i++) { p(1 + i, -3 + i, 2, 1, "#ffd0b0"); p(1 + i, 3 - i, 2, 1, "#ffd0b0"); }
+      break;
+    case "hungry-fire": // A tall flame.
+      p(-4, -1, 8, 6, "#ff6a2a"); p(-3, -4, 6, 3, "#ff8a3a"); p(-1, -7, 3, 3, "#ffb04a"); p(-2, 1, 4, 3, "#ffe08a"); break;
+    case "dark-nights": // A crescent moon.
+      f.circle(cx, cy, 6 * k, "#cfd8ff", 1); f.circle(cx + 3 * k, cy - 2 * k, 5 * k, "#120e10", 1); break;
+    case "lone-road": // A road running off to a point.
+      for (let i = 0; i < 7; i++) { p(-6 + i, 6 - i * 2, 1, 2, "#c9a46a"); p(5 - i, 6 - i * 2, 1, 2, "#c9a46a"); }
+      p(0, -6, 1, 1, "#ffeac3"); break;
+    case "glass-hero": // A heart with a crack down it.
+      p(-5, -3, 4, 4, "#ff5e7a"); p(1, -3, 4, 4, "#ff5e7a"); p(-4, 1, 8, 2, "#ff5e7a"); p(-2, 3, 4, 2, "#ff5e7a");
+      p(0, -3, 1, 2, "#ffffff"); p(-1, -1, 1, 2, "#ffffff"); p(0, 1, 1, 3, "#ffffff"); break;
+    case "cold-hearth": // A flame gone blue.
+      p(-4, -1, 8, 6, "#3a7aff"); p(-3, -4, 6, 3, "#5a9aff"); p(-1, -7, 3, 3, "#9ad0ff"); p(-2, 1, 4, 3, "#dff2ff"); break;
+    case "no-bridges": // An arched bridge with a bar across.
+      p(-7, 0, 14, 2, "#a8784a"); p(-6, -2, 2, 2, "#a8784a"); p(4, -2, 2, 2, "#a8784a"); p(-4, -3, 8, 1, "#a8784a");
+      p(-6, 3, 1, 3, "#a8784a"); p(5, 3, 1, 3, "#a8784a");
+      for (let i = -6; i <= 6; i++) p(i, -i * 0.6 - 1, 1, 1, "#ff4a4a");
+      break;
+    case "open-ground": // Gusts.
+      p(-7, -4, 9, 1, "#c9e6ff"); p(2, -5, 2, 1, "#c9e6ff"); p(-5, 0, 11, 1, "#c9e6ff"); p(6, -1, 1, 1, "#c9e6ff"); p(-7, 4, 8, 1, "#c9e6ff"); p(1, 5, 2, 1, "#c9e6ff"); break;
+    case "lantern-bearer": // A lantern.
+      p(-1, -7, 2, 2, "#8a6a3a"); p(-4, -5, 8, 1, "#8a6a3a"); p(-4, -4, 1, 8, "#8a6a3a"); p(3, -4, 1, 8, "#8a6a3a"); p(-4, 4, 8, 1, "#8a6a3a");
+      p(-3, -4, 6, 8, "#ffcc5a"); p(-1, -2, 2, 4, "#fff2c0"); break;
+  }
 }

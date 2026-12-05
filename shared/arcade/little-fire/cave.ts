@@ -812,7 +812,7 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
   const minnows = world.water.filter(({ x, y }) => Math.abs(x + 7 * y + seed) % 11 === 0)
     .map(({ x, y }) => ({ x: x + 6, y: y + 6, phase: hash2(x, y, seed) * Math.PI * 2 }));
   const wetTiles = new Set(world.water.map(({ x, y }) => caveTileKey(x, y)));
-  const growth = [...world.floor.values()].flatMap(cell => {
+  const growth: { x: number; y: number; z: number; kind: CaveGrowth; variant: number; scale: number }[] = [...world.floor.values()].flatMap(cell => {
     const { x, y, z } = cell;
     const key = caveTileKey(x, y);
     if (wetTiles.has(key) || plazaTiles.has(key) || ![[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]]
@@ -889,6 +889,44 @@ export function buildCave(seed: number, styleIndex = (seed >>> 0) % CAVE_STYLES.
     halls: regions.flatMap((region, index) => index >= CRYPT_FROM && index < regions.length - 1
       ? [{ index, x: region.x, y: region.origin, width: rooms[index].chamberWidth, depth: rooms[index].chamberDepth }] : []),
   });
+  // Floor clutter at the foot of the walls: stalagmites and scree in raw rock,
+  // bones among them and in the crypt. It is cosmetic and kept to wall tiles
+  // off every route, trap, stair and prop, so nothing a walker uses is covered.
+  const trapTiles = new Set(traps.flatMap(trap => [...trap.plates, ...trap.lane, ...trap.path, ...(trap.plate ? [trap.plate] : [])])
+    .map(cell => caveTileKey(cell.x, cell.y)));
+  const stairTiles = new Set(sluice.stairs.map(step => caveTileKey(step.x, step.y)));
+  const landmarks = [...springs, ...wards.filter(ward => ward !== null), sluice, ...world.decor, ...ruins, ...world.pots];
+  for (const cell of world.floor.values()) {
+    const { x, y, z } = cell;
+    const key = caveTileKey(x, y);
+    if (wetTiles.has(key) || plazaTiles.has(key) || tunnelTiles.has(key) || overpassTiles.has(key) || decks.has(key) ||
+      mainPassage.has(key) || blocked.has(key) || potTiles.has(key) || trapTiles.has(key) || stairTiles.has(key)) continue;
+    if (y > world.halfLength - 72) continue;
+    // Against a wall, on a tile level with the floor beside it.
+    const sides = [[CAVE_TILE, 0], [-CAVE_TILE, 0], [0, CAVE_TILE], [0, -CAVE_TILE]].map(([dx, dy]) => world.floor.get(caveTileKey(x + dx, y + dy)));
+    const wall = sides.findIndex(side => !side);
+    if (sides.some(side => side && Math.abs(side.z - z) > 4)) continue;
+    const roll = hash2(x, y, seed ^ 0x636c7574);
+    const patch = hash2(Math.floor(x / 48), Math.floor(y / 48), seed ^ 0x72756262);
+    // Open floor gets only a little low scree, which a walker steps over.
+    if (wall < 0) {
+      if (roll > 0.05 * patch || landmarks.some(point => Math.hypot(x + 6 - point.x, y + 6 - point.y) < 18)) continue;
+      growth.push({ x: x + 6, y: y + 6, z, kind: "scree", variant: Math.floor(roll * 997) % 3, scale: 0.6 + patch * 0.4 });
+      continue;
+    }
+    if (roll > 0.22 + patch * 0.34) continue;
+    if (landmarks.some(point => Math.hypot(x + 6 - point.x, y + 6 - point.y) < 18)) continue;
+    const crypt = built.has(key);
+    const pick = hash2(y, x, seed ^ 0x6b696e64);
+    const kind: CaveGrowth = crypt ? (pick < 0.55 ? "bones" : "scree")
+      : pick < 0.08 ? "bones" : pick < 0.55 ? "stalagmite" : "scree";
+    // Pushed toward the wall it leans on.
+    const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][wall];
+    growth.push({
+      x: x + 6 + dx * 2.5, y: y + 6 + dy * 2.5, z, kind,
+      variant: Math.floor(roll * 97) % 3, scale: kind === "stalagmite" ? 0.7 + patch * 0.5 : 0.8 + roll * 1.5,
+    });
+  }
   const scenery = {
     growth: bucketCaveScenery(growth),
     water: bucketCaveScenery(world.water),

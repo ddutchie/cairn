@@ -22,6 +22,7 @@ The bare address renders the live shared `ArcadeMenu` (`shared/arcade/menu.ts` +
 | `debug3d` | `off` | Isolate a WebGL2 G-Buffer or render pass: `scene`, `depth`, `normal`, `ao`, `gi`, `ssr`, `bloom`, `rays`, `shadow`, `wakes` (where movers, fires and the hero's trail part the mist) |
 | `crisp` | `4` | Supersampled 3D edges: `0` off, `2` or `4`. The harness and the desktop app default to 4× so captures are clean; phones default to off. |
 | `hud` | off | `hud=1` shows the performance overlay with its panel open (FPS, draw time, JS heap; for GPU-rendered 3D frames also draw calls, verts, `GPU:X.XMS` or `GL:X.XMS`, and the render pass) |
+| `hdr` | off | `hdr=1` requests the mobile HDR presentation path when the browser reports an HDR display and the WebGL-to-2D transfer preserves above-white pixels. |
 | `cpu` | off | `cpu=1` forces the software CPU rasterizer instead of WebGL2 |
 
 Examples:
@@ -151,6 +152,10 @@ The harness controls sit in a side panel of cards (View, Visuals, Pass audit; Go
 
 
 The side panel's **Pass audit** card measures the GPU post passes. Turn it **On** and it lists the GPU milliseconds for each pass (scene and shadows, bloom, AO + GI, fog, composite, depth of field), using one timer query per pass instead of the usual single frame query. **Measure** pauses the game and switches off AO, GI, SSR, bloom, fog and depth of field one at a time. It compares each frame against a fresh unmuted one and reports the mean change and the share of pixels that moved. The noise row shows what flames and fireflies change on their own, so a pass at that level adds nothing in this shot. `passAudit()` in the console runs the same measurement and returns the rows. The renderer side is `PortRenderer.setAudit` / `passMs`; the composite's `uMute` bits switch the passes off. The numbers come from the desktop GPU, so use them to compare passes, not to predict cost on the Duo.
+
+## Metal vs WebGL (not built yet)
+
+The harness only runs WebGL. The Metal renderer (`NativeGameView`) is a native view the addon (`electron-native/<arch>/cairn_native_arcade.node`) attaches inside a real macOS window (`cairn_arcade_create` in `electron/native-arcade/MacArcadeBridge.swift`), so a browser page can't show it. To compare the two quickly without the app, a small Electron launcher could open this same page with a preload exposing the native arcade calls (as `electron/ipc/arcade-handlers.ts` does), and the View card could get a **Renderer: WebGL / Metal** switch that lays the native view over the game canvas, the way `NativeArcadeScreen` does in the app. The Visuals and Debug cards would carry over unchanged, since both renderers read the same `ArcadeFx` settings. macOS only (it needs `node scripts/build-native-arcade-mac.js`); about a day's work. Until then, compare in the app's own renderer switch (Visual effects → 3D renderer).
 
 ## Adding a game
 

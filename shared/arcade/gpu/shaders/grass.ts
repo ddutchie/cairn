@@ -11,6 +11,26 @@ import { GI_SCENE_GLSL } from "./aogi";
 import { MOTION_FS_GLSL, MOTION_VS_GLSL } from "./motion";
 import { PT_SHADOW_GLSL } from "./pt-shadow";
 
+export const GRASS_BLADES = [
+  [0.0, 0.58, 1.5, 5.4],
+  [1.42, 0.52, 1.8, 6.4],
+  [2.85, 0.56, 1.4, 4.8],
+  [4.45, 0.50, 1.7, 5.9],
+] as const;
+
+/** Crossed blades, packed as local XYZ and tip weight for each vertex. */
+export function grassTemplate(): Float32Array {
+  const data = new Float32Array(GRASS_BLADES.length * 12);
+  for (let b = 0; b < GRASS_BLADES.length; b++) {
+    const [angle, halfWidth, splay, height] = GRASS_BLADES[b];
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const x = c * 0.55, y = s * 0.55;
+    const dx = -s * halfWidth, dy = c * halfWidth;
+    data.set([x - dx, y - dy, -0.2, 0, x + dx, y + dy, -0.2, 0, x + c * splay, y + s * splay, height, 1], b * 12);
+  }
+  return data;
+}
+
 export const GRASS_VS = `#version 300 es
 in vec3 aLocal;
 in float aTip;
@@ -33,12 +53,18 @@ uniform vec4 uWakePos[16];
 uniform vec2 uWakeVel[16];
 uniform int uWakeCount;
 uniform vec3 uFocus;
+uniform vec4 uGrassLod;
 out vec3 vWorldPos;
 out vec3 vNrm;
 out vec3 vBase;
 ${MOTION_VS_GLSL}
 void main() {
-  float sc = aInstPrm.x;
+  float edgeFade = 1.0 - smoothstep(uGrassLod.z, uGrassLod.w, distance(aInstPos.xy, uGrassLod.xy));
+  if (edgeFade <= 0.001) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  float sc = aInstPrm.x * edgeFade;
   float yaw = aInstPrm.y;
   float kind = aInstPrm.z;
   float c = cos(yaw), s = sin(yaw);
@@ -55,7 +81,7 @@ void main() {
   vec3 loc = aLocal * (reed ? vec3(0.72, 0.72, 1.45) : tall ? vec3(1.6, 1.6, tallZ) : vec3(1.0)) * sc;
   vec3 wp = aInstPos + vec3(loc.x * c - loc.y * s, loc.x * s + loc.y * c, loc.z);
 
-  float bend = aTip * aTip;
+  float bend = aTip * aTip * edgeFade;
   if (bend > 0.001) {
     // Traveling wind gust wave across the meadow.
     float gust = 0.65 + 0.35 * sin(uTime * 1.9 + aInstPos.x * 0.045 + aInstPos.y * 0.032);
@@ -226,7 +252,7 @@ void main() {
   float pixZ = dot(vWorldPos - uEye, uFwd);
   float fog = clamp((pixZ - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.85);
   vec3 fogged = lit + (uFogCol - lit) * fog;
-  oGlow = vec4(0.0, 0.0, 0.0, 1.0);
+  oGlow = vec4(0.0);
   oNorm = vec4(n * 0.5 + 0.5, 0.12);
 
   vec3 c = clamp(floor(fogged + 0.5), 0.0, uGradeMax);

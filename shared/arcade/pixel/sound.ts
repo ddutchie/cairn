@@ -109,6 +109,9 @@ const LITTLE_FIRE_WEAPONS = {
 const LITTLE_FIRE_CUES = {
   "world-fire-light": [tone("noise", 480, 0.34, 0.37, 0, 2100), tone("noise", 4300, 0.045, 0.25, 0.16, 850)],
   "world-pot-break": [tone("noise", 4500, 0.12, 0.37, 0, 970), tone("triangle", 740, 0.12, 0.18, 0, 290), tone("noise", 2600, 0.07, 0.2, 0.09, 820)],
+  // A warm rising chime with a shimmer on top: the hero drinks from a healing pot.
+  "world-heal": [...run([523, 659, 784, 1047], 0.07, 0.2, "triangle").map(t => ({ ...t, at: t.at + 0.12 })),
+    shape("sine", 1568, 0.5, 0.07, 0.3, 2093, { a: 0.08 })],
   "world-wardstone": [tone("triangle", 392, 0.44, 0.29, 0, 480), tone("triangle", 659, 0.40, 0.2, 0.09, 820)],
   "world-sluice": [tone("noise", 320, 0.31, 0.4, 0, 130), tone("noise", 2400, 0.77, 0.36, 0.13, 500)],
   "world-gate": [tone("noise", 330, 0.5, 0.44, 0, 870), tone("triangle", 94, 0.23, 0.35, 0.4, 42)],
@@ -446,6 +449,7 @@ export const HAPTICS: Record<string, HapticKind> = {
   "hero-hurt": "warning",
   "foe-fell": "impact",
   "wood-pickup": "selection",
+  "world-heal": "success",
   "ember-reclaim": "impact",
   trade: "impactMedium",
   boon: "success",

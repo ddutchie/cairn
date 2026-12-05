@@ -27,9 +27,10 @@ import { FOE_MASS } from "../../foes";
 import type { LittleFireSim } from "../../sim";
 import { foePose, foeSquash } from "../foes";
 import type { FrameCtx } from "../frame";
-import { drawSlamRings } from "../fx";
-import { drawKnockdownStars, knockdownPose } from "../hero";
+import { drawHearingDebug, drawSlamRings } from "../fx";
+import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, knockdownPose } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
+import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
 import { CAVE_IMPACT_TICKS, DEATH_STYLE, LiveFoe } from "../shared";
@@ -118,6 +119,8 @@ export function drawCave(f: CaveFrame): void {
   const [tr, tg, tb] = style.trim;
   fb.fogR = fr >> 2; fb.fogG = fg >> 2; fb.fogB = fbBlue >> 2;
   fb.fogStart = 235; fb.fogEnd = 440;
+  // The cave camera is close: outdoor-sized ripples read as huge swells on its pools.
+  fb.waterScale = 2.2;
   // Lights are chosen by how close their pool comes to the middle of the view,
   // a little ahead of the hero, and fade out before they lose a slot.
   const focusY = hero.y + CAVE_LIGHT.ahead;
@@ -148,6 +151,11 @@ export function drawCave(f: CaveFrame): void {
     const pulse = s.calm ? 0 : Math.sin(s.animT * 0.09) * 0.12;
     bosses.push({ x: e.x, y: e.y, z: e.z + 30, r: br / 255, g: bg / 255, b: bb / 255, intensity: (1.1 + pulse + gather * 1.1) * near, range: 150 + gather * 40 });
   }
+  // A heal lights the floor round the hero green as it fades.
+  const healAge = s.animT - s.healFxT;
+  if (healAge >= 0 && healAge < HEAL_FX_TICKS) {
+    bosses.push({ x: hero.x, y: hero.y, z: hero.z + 12, r: 0.45, g: 1, b: 0.55, intensity: 1.4 * (1 - healAge / HEAL_FX_TICKS), range: 70 });
+  }
   // Besides the torch, shadow slots go to the nearest pools wide enough to throw
   // a readable shadow. Chosen from every candidate, before the light budget, so
   // that a light entering the budget can't take a shadow away at full strength.
@@ -162,7 +170,26 @@ export function drawCave(f: CaveFrame): void {
   const ranked = chosen.map(reach).sort((a, b) => a - b);
   for (const p of chosen) p.shaft = edgeFade(reach(p), ranked[3] ?? CAVE_LIGHT.view, CAVE_LIGHT.fade);
   chosen.sort((a, b) => reach(a) - reach(b));
-  const torch: RigPointLight = { x: hero.x, y: hero.y, z: hero.z + 19, r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 10 };
+  // Hip cave lantern: hung from the hero's belt on the free (right) hip, clear of
+  // both the weapon hand and the hero's torso so shadows fall naturally away from it.
+  const fwdX = Math.sin(hero.yaw), fwdY = Math.cos(hero.yaw);
+  const rightX = Math.cos(hero.yaw), rightY = -Math.sin(hero.yaw);
+  const lanternBob = s.calm ? 0 : Math.sin(hero.walkPhase * 2) * 0.45;
+  const lanternSway = s.calm ? 0 : Math.sin(s.animT * 0.1) * 0.35;
+  const heroDownK = hero.knockdownTimer > 0 ? Math.min(1, hero.knockdownTimer / 18) : 0;
+  const lanternX = hero.x + fwdX * 1.5 + rightX * (5.6 + lanternSway);
+  const lanternY = hero.y + fwdY * 1.5 + rightY * (5.6 + lanternSway);
+  const lanternZ = hero.z + 8.8 + lanternBob - 5.2 * heroDownK;
+  const torch: RigPointLight = {
+    // The light sits a few units out from the lantern itself: far enough that the whole hero is
+    // outside the shadow hole (so it casts one whole shadow), close enough that nobody notices.
+    x: lanternX + rightX * 3.7,
+    y: lanternY + rightY * 3.7,
+    z: lanternZ + 2.2,
+    // The hole only clears the lantern's own frame: the hero stays fully outside it (the
+    // nearest point of the body is ~6 away), so the hero never casts a broken shadow.
+    r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 3,
+  };
   const points = [torch, ...chosen];
   // The cube the hero holds up at the chest lights the alcove.
   if (revealing && opening > 0.05) {
@@ -172,6 +199,7 @@ export function drawCave(f: CaveFrame): void {
   }
   points.push(...bosses);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
+  recordDebugLights(points);
   fb.setLights({
     ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
     groundR: 0.13, groundG: 0.15, groundB: 0.18,
@@ -336,13 +364,21 @@ export function drawCave(f: CaveFrame): void {
     if (Math.hypot(x - hero.x, y - hero.y) > 220) continue;
     const potZ = s.surfaceZ(x, y);
     if (pot.broken) {
-      fb.drawBox(cam, x - 5, y - 2, potZ, x - 1, y + 1, potZ + 1, 130, 82, 66);
-      fb.drawBox(cam, x + 2, y + 1, potZ, x + 6, y + 4, potZ + 2, 155, 98, 73);
+      // The base stays standing among its shards.
+      fb.drawBox(cam, x - 3.5, y - 3.5, potZ, x + 3.5, y + 3.5, potZ + 2.5, 116, 70, 52);
+      fb.drawBox(cam, x - 7, y - 2, potZ, x - 3.5, y + 1, potZ + 1, 140, 88, 66);
+      fb.drawBox(cam, x + 3.5, y + 1, potZ, x + 7, y + 4, potZ + 1.5, 158, 100, 74);
+      fb.drawBox(cam, x - 1, y + 4, potZ, x + 2, y + 6.5, potZ + 0.8, 150, 95, 70);
+      fb.drawBox(cam, x + 1, y - 7, potZ, x + 4, y - 4.5, potZ + 1, 132, 82, 62);
       continue;
     }
-    fb.drawBox(cam, x - 4, y - 4, potZ, x + 4, y + 4, potZ + 3, 127, 78, 57);
-    fb.drawBox(cam, x - 6, y - 5, potZ + 3, x + 6, y + 5, potZ + 10, 164, 105, 76);
-    fb.drawBox(cam, x - 3, y - 3, potZ + 10, x + 3, y + 3, potZ + 13, 187, 124, 83);
+    // Foot, belly, a painted shoulder band, neck and lip.
+    fb.drawBox(cam, x - 3.5, y - 3.5, potZ, x + 3.5, y + 3.5, potZ + 2, 118, 72, 53);
+    fb.drawBox(cam, x - 5.5, y - 5, potZ + 2, x + 5.5, y + 5, potZ + 6, 160, 102, 74);
+    fb.drawBox(cam, x - 6, y - 5.5, potZ + 6, x + 6, y + 5.5, potZ + 8, 128, 70, 50);
+    fb.drawBox(cam, x - 5, y - 4.5, potZ + 8, x + 5, y + 4.5, potZ + 10, 168, 108, 78);
+    fb.drawBox(cam, x - 2.5, y - 2.5, potZ + 10, x + 2.5, y + 2.5, potZ + 12, 150, 95, 69);
+    fb.drawBox(cam, x - 3.5, y - 3.5, potZ + 12, x + 3.5, y + 3.5, potZ + 13, 190, 128, 86);
   }
   for (const ruin of nearby(scenery.ruins)) {
     if (Math.hypot(ruin.x - hero.x, ruin.y - hero.y) > 185) continue;
@@ -423,7 +459,10 @@ export function drawCave(f: CaveFrame): void {
     if (crypt && Math.abs(mouthY - hero.y) < 200 && Math.abs(region.x - hero.x) < 180) {
       drawCryptDoorway(f, cam, region.x, mouthY, s.surfaceZ(region.x, mouthY + 9), 24, style);
     }
-    if (unlocked && final) drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
+    if (unlocked && final) {
+      drawCaveChest(fb, cam, chestX, chestY, opening, chestLevel);
+      if (!revealing && !s.calm) drawChestGlints(f, cam, chestX, chestY, chestLevel);
+    }
   }
   if (!s.calm) drawCaveAmbience(f, cam, cave, drained);
   prof?.end("props");
@@ -487,6 +526,15 @@ export function drawCave(f: CaveFrame): void {
     const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
     const downK = knockdownPose(f, kit, pose);
     drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+    drawHealGlow(f, cam);
+    // Hip lantern hung from the belt on the hero's free (right) side: clip, base, cap, and voxel flame.
+    const hipX = hero.x + fwdX * 1.2 + rightX * 4.2;
+    const hipY = hero.y + fwdY * 1.2 + rightY * 4.2;
+    const hipZ = hero.z + 10.6 - 6.0 * downK;
+    fb.drawRibbon(cam, hipX, hipY, hipZ, lanternX, lanternY, lanternZ + 2.0, 0.45, 68, 56, 50, 255);
+    fb.drawBox(cam, lanternX - 1.1, lanternY - 1.1, lanternZ - 1.5, lanternX + 1.1, lanternY + 1.1, lanternZ - 0.8, 58, 48, 44);
+    fb.drawBox(cam, lanternX - 1.2, lanternY - 1.2, lanternZ + 1.6, lanternX + 1.2, lanternY + 1.2, lanternZ + 2.3, 58, 48, 44);
+    drawVoxelFlame(fb, cam, { x: lanternX, y: lanternY, baseZ: lanternZ - 0.9, size: 0.2, heat: 0.75, glowK: 1, daylight: 0, t: s.t, calm: s.calm, emberBed: false, smoke: false });
   }
   for (const p of s.projectiles) {
     fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,
@@ -494,10 +542,20 @@ export function drawCave(f: CaveFrame): void {
   }
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
+    if (p.kind === "smoke") {
+      // Dust: a stippled puff that swells as it thins out.
+      const age = 1 - p.life / Math.max(1, p.maxLife);
+      const hs = p.size * (0.6 + age * 0.9);
+      fb.stipple = true;
+      fb.drawBox(cam, p.x - hs, p.y - hs, p.z - hs * 0.6, p.x + hs, p.y + hs, p.z + hs * 0.6, r, g, b);
+      fb.stipple = false;
+      continue;
+    }
     const size = Math.max(0.6, p.size * 0.45);
     fb.drawBox(cam, p.x - size, p.y - size, p.z - size, p.x + size, p.y + size, p.z + size, r, g, b);
   }
   drawSlamRings(f, cam);
+  drawHearingDebug(f, cam);
   prof?.end("actors");
   f.probeWeaponAcoustics();
   prof?.begin("post");
@@ -516,6 +574,7 @@ export function drawCave(f: CaveFrame): void {
   }
   drawEnemyHealthBars(f, cam);
   drawKnockdownStars(f, cam);
+  drawDebugOverlays(f, cam);
   const hud = hudFrame(s.hud, f.W, f.H);
   if (revealing) {
     drawCaveRewards(f);
@@ -719,4 +778,26 @@ function drawCryptDoorway(f: CaveFrame, cam: Cam3D, x: number, y: number, g: num
   }
   fb.drawBox(cam, x - gap - 6, y - 1, g + 27, x + gap + 6, y + 7, g + 33, sr + 6, sg + 6, sb + 6);
   fb.drawBox(cam, x - 3, y - 1.5, g + 26, x + 3, y + 7.5, g + 34, tr * 0.6 + sr * 0.5, tg * 0.6 + sg * 0.5, tb * 0.6 + sb * 0.5);
+}
+
+/**
+ * Treasure glints: small four-pointed twinkles over the closed chest, each on
+ * its own beat, brighter as the hero comes up the alcove.
+ */
+function drawChestGlints(f: CaveFrame, cam: Cam3D, x: number, y: number, z: number): void {
+  const s = f.sim, fb = f.fb;
+  const near = 1 - Math.min(1, Math.max(0, (Math.hypot(s.hero.x - x, s.hero.y - y) - 40) / 160));
+  if (near <= 0) return;
+  fb.glowPaint = 240;
+  for (let i = 0; i < 4; i++) {
+    const cycle = (s.animT + i * 37) % 90;
+    if (cycle >= 22) continue;
+    const k = Math.sin((cycle / 22) * Math.PI) * near;
+    const gx = x + Math.sin(i * 2.4) * 7, gy = y + Math.cos(i * 1.7) * 3, gz = z + 9 + (i % 3) * 3;
+    const arm = 0.6 + 2.2 * k, w = 0.35;
+    const g = Math.round(200 + 55 * k);
+    fb.drawBox(cam, gx - arm, gy - w, gz - w, gx + arm, gy + w, gz + w, 255, g, Math.round(150 + 60 * k), false, 1);
+    fb.drawBox(cam, gx - w, gy - w, gz - arm, gx + w, gy + w, gz + arm, 255, g, Math.round(150 + 60 * k), false, 1);
+  }
+  fb.glowPaint = 0;
 }

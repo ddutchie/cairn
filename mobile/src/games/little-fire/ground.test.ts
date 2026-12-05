@@ -139,7 +139,7 @@ describe("bakeGround", () => {
     expect(roadAndBank.puddles).toEqual(roadAgain.puddles);
     let anyRoadPuddle = false, anyOffRoadPuddle = false;
     for (let i = 0; i < roadAndBank.puddles.length; i++) {
-      if (roadAndBank.puddles[i] > 0) {
+      if (roadAndBank.puddles[i] >= 140) { // 1..120 marks dry shelter, not a puddle
         const iy = Math.floor(i / BAKE_N);
         const my = (iy + 0.5) * BAKE_CELL - BAKE_R;
         if (Math.abs(my - 200) < 12) anyRoadPuddle = true;

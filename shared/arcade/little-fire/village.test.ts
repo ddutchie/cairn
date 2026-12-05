@@ -3,7 +3,7 @@ import { DEMO_DATA } from "../pixel/arcade-data";
 import { LittleFireSim } from "./sim";
 import type { LittleFireSave } from "./save";
 import { VILLAGE_COTTAGES } from "./tuning";
-import type { VillageSystem } from "./systems/village";
+import { ruinSign, type VillageSystem } from "./systems/village";
 
 const SIZE = { width: 233, height: 320 };
 type Internals = { villageSystem: VillageSystem; canWalkTo(x: number, y: number): boolean };
@@ -115,6 +115,26 @@ describe("the village", () => {
     }
     expect(inner(runOn(2)).villageSystem.raidBearing()).toBeNull();
     expect(inner(runOn(8)).villageSystem.raidBearing()).toBeNull();
+  });
+
+  it("holds a charred sign in its cold ruins, read once, naming a cottage", () => {
+    const walkTo = (sim: LittleFireSim, n: number) => {
+      sim.dismissStoryCard();
+      const sg = ruinSign(sim.village!);
+      for (let i = 0; i < n; i++) { Object.assign(sim.hero, { x: sg.x, y: sg.y + 4 }); sim.step(); }
+    };
+    const burning = runOn(4);
+    walkTo(burning, 20);
+    expect(burning.village!.noteRead).toBeFalsy();
+
+    const cold = runOn(7);
+    const score = cold.score;
+    walkTo(cold, 20);
+    expect(cold.village!.noteRead).toBe(true);
+    expect(cold.score).toBeGreaterThanOrEqual(score + 50);
+    const after = cold.score;
+    walkTo(cold, 20);
+    expect(cold.score).toBeLessThan(after + 50);
   });
 
   it("keeps its ruins and its salvaged beams through a save", () => {

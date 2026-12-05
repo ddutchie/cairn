@@ -29,11 +29,19 @@ export class WoodlandSystem {
     const chipCol = this.ctx.heroClass === "magic" ? "#2ee6c8" : "#d9b078";
     this.ctx.burst(tr.x, tr.y, tr.z + 10, chipCol, 7);
 
-    if (tr.hp <= 0) {
+    if (tr.hp <= 0) this.fell(tr, true);
+  }
+
+  /** The tree comes down and scatters its logs: chopped by the hero, or burned through by lightning. */
+  fell(tr: TreeNode, chopped: boolean): void {
+    {
       tr.hp = 0;
+      tr.burn = 0;
       tr.respawnTimer = TREE_RESPAWN_FRAMES;
-      this.ctx.treesChopped++;
-      this.ctx.addScore(25 + tr.ring * 15);
+      if (chopped) {
+        this.ctx.treesChopped++;
+        this.ctx.addScore(25 + tr.ring * 15);
+      }
       this.ctx.events.push("fell");
       this.ctx.pops.push({
         text: `+${tr.wood} WOOD`,
@@ -64,6 +72,8 @@ export class WoodlandSystem {
   stepTreesAndDrops(): void {
     for (const tr of this.ctx.trees) {
       if (tr.shake > 0) tr.shake--;
+      // Struck by lightning: it burns, then falls.
+      if (tr.burn && --tr.burn <= 0 && tr.hp > 0) this.fell(tr, false);
       if (tr.respawnTimer > 0) {
         tr.respawnTimer--;
         if (tr.respawnTimer === 0) {

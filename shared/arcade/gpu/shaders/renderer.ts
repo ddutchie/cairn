@@ -1,3 +1,4 @@
+import { buildLightVP, SUN_SHADOW_SIZE } from "./sun-shadow";
 /**
  * WebGL2 forward renderer for Cairn Arcade 3D games: raw WebGL2, no three.js.
  * Replicates the engine's pinhole projection (`sx = hw + x·focal/z`,
@@ -36,6 +37,7 @@ import type {
   PortSpotUniforms,
   RigUniforms,
 } from "./types";
+import type { PortTerrainBounds } from "../../pixel/raster3d";
 import { ACOUSTIC_GRID, type AcousticProbe } from "../../pixel/acoustics";
 import { ACOUSTICS_FS } from "./acoustics";
 import { FULLSCREEN_VS } from "./fullscreen";
@@ -46,15 +48,18 @@ import { ENH_SKY_FS, SKY_FS } from "./sky";
 import { MAX_PT_SHADOWS, PT_SHADOW_FACES, PT_SHADOW_HEIGHT, PT_SHADOW_TILE, PT_SHADOW_WIDTH, ptShadowCasters } from "./pt-shadow";
 import { PT_SHADOW_FS, PT_SHADOW_VS, SHADOW_FS, SHADOW_VS } from "./shadow";
 import { BLUR_FS } from "./blur";
+import { DEPTH_REDUCE_FS } from "./depth-pyramid";
 import { DOF_FINAL_FS, DOF_FS } from "./dof";
 import { AOGI_BLUR_FS, AOGI_FS } from "./aogi";
 import { VOL_BLUR_FS, VOL_FS, volSteps } from "./vol";
 import { BLUE_NOISE_RG_B64, BLUE_NOISE_SIZE } from "./blue-noise";
 import { COMP_FS } from "./comp";
 import { BILLBOARD_FS, BILLBOARD_VS } from "./billboard";
-import { GRASS_FS, GRASS_VS } from "./grass";
+import { grassTemplate, GRASS_FS, GRASS_VS } from "./grass";
 import { MOTION_CLEAR } from "./motion";
 import { TAA_FINISH_FS, TAA_FS, TAAU_FS, taaJitter } from "./taa";
+
+const SCORCH_UNIFORMS = Array.from({ length: 12 }, (_, i) => `uScorches[${i}]`);
 
 /** readPixels flipped to top-left RGBA (CPU buf32 layout) for compare.ts. */
 export function readSoupPixels(gl: SpikeGL, w: number, h: number): Uint8Array {
@@ -82,7 +87,6 @@ interface AcousticReadbackGL {
 }
 
 const PORT_ATTRS = ["aPos", "aCtr", "aNrm", "aCol", "aPreA", "aPreB", "aMist", "aFlags", "aEmit", "aVel"] as const;
-const SUN_SHADOW_SIZE = 1024;
 const U_PT_SHADOW_IDX = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowIdx[${i}]`);
 const U_PT_SHADOW_POS = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowPos[${i}]`);
 const U_PT_SHADOW_PRM = Array.from({ length: MAX_PT_SHADOWS }, (_, i) => `uPtShadowPrm[${i}]`);
@@ -93,54 +97,15 @@ const U_PT_PRM = Array.from({ length: 16 }, (_, i) => `uPtPrm[${i}]`);
 /** Wake slots the fog, grass and Wakes view read (`uWakePos[16]`); clearings past it are dropped. */
 const MAX_WAKES = 16;
 const U_WAKE_POS = Array.from({ length: MAX_WAKES }, (_, i) => `uWakePos[${i}]`);
+const U_HEAT = Array.from({ length: 4 }, (_, i) => `uHeat[${i}]`);
 const U_WAKE_VEL = Array.from({ length: MAX_WAKES }, (_, i) => `uWakeVel[${i}]`);
 const CLEAR_ZERO = new Float32Array([0, 0, 0, 0]);
 const CLEAR_MOTION = new Float32Array(MOTION_CLEAR);
 
-/** Build column-major orthographic light VP matrix centered on the camera's visible ground focus. */
-function buildLightVP(cam: CamUniforms, sunDir: [number, number, number], out: Float32Array): void {
-  // Light forward points FROM light toward scene (-sunDir).
-  const fx = -sunDir[0], fy = -sunDir[1], fz = -sunDir[2];
-  const fl = Math.hypot(fx, fy, fz) || 1;
-  const zx = -fx / fl, zy = -fy / fl, zz = -fz / fl; // +Z points toward light (RH)
-  const upX = Math.abs(zz) > 0.92 ? 0 : 0;
-  const upY = Math.abs(zz) > 0.92 ? 1 : 0;
-  const upZ = Math.abs(zz) > 0.92 ? 0 : 1;
-  let rx = upY * zz - upZ * zy, ry = upZ * zx - upX * zz, rz = upX * zy - upY * zx;
-  const rl = Math.hypot(rx, ry, rz) || 1;
-  rx /= rl; ry /= rl; rz /= rl;
-  const ux = zy * rz - zz * ry, uy = zz * rx - zx * rz, uz = zx * ry - zy * rx;
-
-  // Focus box on the camera's ground intersection (top-down / 3/4 views) so shadows
-  // cover the entire screen from foreground to upper horizon without fading out.
-  const focusDist = cam.fwd[2] < -0.05
-    ? Math.max(140, Math.min(290, cam.eye[2] / Math.max(0.25, -cam.fwd[2])))
-    : 180;
-  const cx = cam.eye[0] + cam.fwd[0] * focusDist;
-  const cy = cam.eye[1] + cam.fwd[1] * focusDist;
-  const cz = cam.eye[2] + cam.fwd[2] * focusDist;
-  const half = 320;
-  const halfZ = 340;
-  const invH = 1 / half;
-  const invZ = 1 / halfZ;
-
-  // Snap center to shadow texel grid to prevent shimmering while camera moves.
-  const texelWorld = (2 * half) / SUN_SHADOW_SIZE;
-  const tx = -Math.round((rx * cx + ry * cy + rz * cz) / texelWorld) * texelWorld;
-  const ty = -Math.round((ux * cx + uy * cy + uz * cz) / texelWorld) * texelWorld;
-  const tz = -(zx * cx + zy * cy + zz * cz);
-
-  // Column-major 4x4: clip = M * world
-  out[0] = rx * invH;  out[1] = ux * invH;  out[2] = -zx * invZ; out[3] = 0;
-  out[4] = ry * invH;  out[5] = uy * invH;  out[6] = -zy * invZ; out[7] = 0;
-  out[8] = rz * invH;  out[9] = uz * invH;  out[10] = -zz * invZ; out[11] = 0;
-  out[12] = tx * invH; out[13] = ty * invH; out[14] = -tz * invZ; out[15] = 1;
-}
-
 export function makePortRenderer(
   gl: SpikeGL,
   clearCol: [number, number, number],
-  opts?: { enhanced?: boolean },
+  opts?: { enhanced?: boolean; hdrOutput?: boolean },
 ): PortRenderer {
   const wantEnhanced = Boolean(opts?.enhanced);
   const compileInto = (p: GLProgram, type: GLenum, src: string, label: string) => {
@@ -168,6 +133,7 @@ export function makePortRenderer(
   let shadowProg: GLProgram | null = null;
   let ptShadowProg: GLProgram | null = null;
   let blurProg: GLProgram | null = null;
+  let depthReduceProg: GLProgram | null = null;
   let dofProg: GLProgram | null = null;
   let dofFinalProg: GLProgram | null = null;
   let taaProg: GLProgram | null = null;
@@ -200,6 +166,7 @@ export function makePortRenderer(
   let grassTipBuf: GLBuffer | null = null;
   let grassInstBuf: GLBuffer | null = null;
   let grassUploadedVersion = -1;
+  let grassUploadedCount = 0;
   const GRASS_VERTS = 12;
   let bbCap = 0;
   let bbPosArr = new Float32Array(0);
@@ -218,6 +185,11 @@ export function makePortRenderer(
     compileInto(ptShadowProg, gl.FRAGMENT_SHADER, PT_SHADOW_FS, "pt shadow fs");
     link(ptShadowProg, "pt shadow");
     ptShadowPosLoc = gl.getAttribLocation(ptShadowProg, "aPos");
+
+    depthReduceProg = gl.createProgram()!;
+    compileInto(depthReduceProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "depth reduce vs");
+    compileInto(depthReduceProg, gl.FRAGMENT_SHADER, DEPTH_REDUCE_FS, "depth reduce fs");
+    link(depthReduceProg, "depth reduce");
 
     blurProg = gl.createProgram()!;
     compileInto(blurProg, gl.VERTEX_SHADER, FULLSCREEN_VS, "blur vs");
@@ -297,24 +269,12 @@ export function makePortRenderer(
       aInstPrm: gl.getAttribLocation(grassProg, "aInstPrm"),
     };
     // Static 4-blade crossed grass tuft template (12 verts, uploaded once).
-    const blades: ReadonlyArray<[number, number, number, number]> = [
-      [0.0, 0.58, 1.5, 5.4],
-      [1.42, 0.52, 1.8, 6.4],
-      [2.85, 0.56, 1.4, 4.8],
-      [4.45, 0.50, 1.7, 5.9],
-    ];
+    const template = grassTemplate();
     const gPos = new Float32Array(GRASS_VERTS * 3);
     const gTip = new Float32Array(GRASS_VERTS);
-    for (let b = 0; b < blades.length; b++) {
-      const [ang, hw, splay, h] = blades[b];
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      const ox = ca * 0.55, oy = sa * 0.55;
-      const px = -sa * hw, py = ca * hw;
-      const o = b * 9;
-      gPos[o] = ox - px; gPos[o + 1] = oy - py; gPos[o + 2] = -0.2;
-      gPos[o + 3] = ox + px; gPos[o + 4] = oy + py; gPos[o + 5] = -0.2;
-      gPos[o + 6] = ox + ca * splay; gPos[o + 7] = oy + sa * splay; gPos[o + 8] = h;
-      gTip[b * 3] = 0; gTip[b * 3 + 1] = 0; gTip[b * 3 + 2] = 1;
+    for (let i = 0; i < GRASS_VERTS; i++) {
+      gPos.set(template.subarray(i * 4, i * 4 + 3), i * 3);
+      gTip[i] = template[i * 4 + 3];
     }
     grassTemplateBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, grassTemplateBuf);
@@ -416,6 +376,9 @@ export function makePortRenderer(
   /** The motion target, for the composite's Motion view. */
   const MOTION_UNIT = 10;
   const PREV_DEPTH_UNIT = 11;
+  // Unit 8 is the first free slot during composite; 12 and 13 are also free.
+  const DEPTH_BOUNDS_UNITS = [8, 12, 13] as const;
+  const depthBounds: { fbo: GLFramebuffer | null; tex: GLTexture; w: number; h: number }[] = [];
   /**
    * GI-lit mode (High): the scene programs take matte surfaces' ambient from
    * last frame's GI buffer instead of the flat ground-to-sky hemisphere.
@@ -636,14 +599,15 @@ export function makePortRenderer(
   let ptShadowDepth: GLRenderbuffer | null = null;
   const SCENE_BUFS = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3];
 
-  const mkTex = (w: number, h: number, minFilter: GLenum, magFilter: GLenum = minFilter): GLTexture => {
+  const mkTex = (w: number, h: number, minFilter: GLenum, magFilter: GLenum = minFilter, halfFloat = false): GLTexture => {
     const t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magFilter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, halfFloat ? gl.RGBA16F! : gl.RGBA, w, h, 0, gl.RGBA,
+      halfFloat ? gl.HALF_FLOAT! : gl.UNSIGNED_BYTE, null);
     return t;
   };
 
@@ -671,12 +635,8 @@ export function makePortRenderer(
     return halfFloatOk;
   };
   /** A buffer for faint light (fog, GI): half-float where it renders, else 8-bit. */
-  const mkHdrTex = (w: number, h: number, filter: GLenum = gl.LINEAR): GLTexture => {
-    const halfFloat = canHalfFloat();
-    const t = mkTex(w, h, filter);
-    if (halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F!, w, h, 0, gl.RGBA, gl.HALF_FLOAT!, null);
-    return t;
-  };
+  const mkHdrTex = (w: number, h: number, filter: GLenum = gl.LINEAR, magFilter: GLenum = filter): GLTexture =>
+    mkTex(w, h, filter, magFilter, canHalfFloat());
   /** How much the fog and GI passes lift faint light before storing it: 1 in half-float, 4 in 8-bit. */
   const faintEnc = (): number => (canHalfFloat() ? 1 : 4);
 
@@ -799,6 +759,11 @@ export function makePortRenderer(
     }
     sceneDepthTex = prevSceneDepthTex = null;
     hasPrevDepth = depthFrameDone = false;
+    for (const target of depthBounds) {
+      gl.deleteFramebuffer(target.fbo);
+      gl.deleteTexture(target.tex);
+    }
+    depthBounds.length = 0;
     if (blurAFbo) gl.deleteFramebuffer(blurAFbo);
     if (blurATex) gl.deleteTexture(blurATex);
     if (blurBFbo) gl.deleteFramebuffer(blurBFbo);
@@ -848,8 +813,8 @@ export function makePortRenderer(
     sceneFbo = gl.createFramebuffer();
     // Mipmapped scene texture: base pixel uses texelFetch(LOD 0), SSR uses LOD 0,
     // and SSGI reads LOD 1.5 for smooth pre-filtered diffuse bounce.
-    sceneTex = mkTex(w, h, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
-    glowTex = mkTex(w, h, gl.LINEAR);
+    sceneTex = mkHdrTex(w, h, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
+    glowTex = mkHdrTex(w, h, gl.LINEAR);
     gNormalTex = mkTex(w, h, gl.NEAREST);
     motionTex = mkHdrTex(w, h, gl.NEAREST);
     for (let i = 0; i < 2; i++) {
@@ -875,38 +840,38 @@ export function makePortRenderer(
     const okScene = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
 
     blurAFbo = gl.createFramebuffer();
-    blurATex = mkTex(blurW, blurH, gl.LINEAR);
+    blurATex = mkHdrTex(blurW, blurH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurAFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurATex, 0);
 
     blurBFbo = gl.createFramebuffer();
-    blurBTex = mkTex(blurW, blurH, gl.LINEAR);
+    blurBTex = mkHdrTex(blurW, blurH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, blurBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurBTex, 0);
 
     wideW = Math.max(1, blurW >> 1);
     wideH = Math.max(1, blurH >> 1);
     wideAFbo = gl.createFramebuffer();
-    wideATex = mkTex(wideW, wideH, gl.LINEAR);
+    wideATex = mkHdrTex(wideW, wideH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, wideAFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, wideATex, 0);
     wideBFbo = gl.createFramebuffer();
-    wideBTex = mkTex(wideW, wideH, gl.LINEAR);
+    wideBTex = mkHdrTex(wideW, wideH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, wideBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, wideBTex, 0);
 
     litFbo = gl.createFramebuffer();
-    litTex = mkTex(w, h, gl.LINEAR);
+    litTex = (opts?.hdrOutput ? mkHdrTex : mkTex)(w, h, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, litFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, litTex, 0);
 
     dofAFbo = gl.createFramebuffer();
-    dofATex = mkTex(dofW, dofH, gl.LINEAR);
+    dofATex = (opts?.hdrOutput ? mkHdrTex : mkTex)(dofW, dofH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, dofAFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofATex, 0);
 
     dofBFbo = gl.createFramebuffer();
-    dofBTex = mkTex(dofW, dofH, gl.LINEAR);
+    dofBTex = (opts?.hdrOutput ? mkHdrTex : mkTex)(dofW, dofH, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, dofBFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dofBTex, 0);
 
@@ -982,6 +947,20 @@ export function makePortRenderer(
     gl.uniform1f(u(prog, "uPrevHh"), prevCamU.hh);
   };
 
+  const applyPortWakes = () => {
+    if (!wantEnhanced) return;
+    gl.useProgram(portProg);
+    const wakes = mistU?.clearings ?? [];
+    const wn = Math.min(MAX_WAKES, wakes.length);
+    gl.uniform1i(u(portProg, "uWakeCount"), wn);
+    gl.uniform1f(u(portProg, "uWaterScale"), mistU?.waterScale ?? 1);
+    for (let i = 0; i < wn; i++) {
+      const wk = wakes[i];
+      gl.uniform4f(u(portProg, U_WAKE_POS[i]), wk.x, wk.y, wk.r, wk.strength);
+      gl.uniform2f(u(portProg, U_WAKE_VEL[i]), wk.vx ?? 0, wk.vy ?? 0);
+    }
+  };
+
   const applyCam = () => {
     gl.useProgram(portProg);
     applyPrevCam(portProg);
@@ -999,7 +978,11 @@ export function makePortRenderer(
     gl.uniform1f(u(portProg, "uFogEnd"), fog.end);
     gl.uniform3f(u(portProg, "uFogCol"), ...fog.col);
     gl.uniform1f(u(portProg, "uStippleFlip"), (size.h - 1) & 1);
-    if (wantEnhanced) gl.uniform1f(u(portProg, "uTime"), timeSec);
+    if (enhancedActive) gl.uniform1f(u(portProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
+    if (wantEnhanced) {
+      gl.uniform1f(u(portProg, "uTime"), timeSec);
+      applyPortWakes();
+    }
   };
 
   const applyRig = (rig: RigUniforms | null) => {
@@ -1067,7 +1050,7 @@ export function makePortRenderer(
     }
   };
 
-  interface Set { bufs: Record<string, GLBuffer | null>; count: number; rig: RigUniforms | null; stream: boolean; filled: boolean }
+  interface Set { bufs: Record<string, GLBuffer | null>; count: number; rig: RigUniforms | null; stream: boolean; filled: boolean; bounds?: PortTerrainBounds }
   const sets = new Map<string, Set>();
   const locs: Record<string, number> = {};
   for (const name of PORT_ATTRS) locs[name] = gl.getAttribLocation(portProg, name);
@@ -1116,8 +1099,17 @@ export function makePortRenderer(
       gl.disableVertexAttribArray(grassLocs.aInstPrm);
     }
   };
+  let landScorchCount = 0;
+  let landWet: [number, number, number, number] = [0, 0, 0, 0];
+  let landRain = 0;
+  const heatHaze = new Float32Array(16);
+  let puddleSource: Uint8Array | null = null;
+  let puddleTexture: GLTexture | null = null;
   const drawSet = (s: Set) => {
     gl.useProgram(portProg);
+    gl.uniform1i(u(portProg, "uScorchCount"), s.stream ? 0 : landScorchCount);
+    gl.uniform4f(u(portProg, "uLandWet"), s.bounds ? landWet[0] : 0, landWet[1], landWet[2], s.bounds ? landWet[3] : 0);
+    gl.uniform2f(u(portProg, "uWetExtra"), landRain, s.bounds ? 0 : landWet[0]);
     for (const name of PORT_ATTRS) {
       if (locs[name] < 0) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs[name]);
@@ -1135,17 +1127,19 @@ export function makePortRenderer(
     // 1. Directional sun shadow pass (includes resident static VBOs + active pass)
     let sunRig: RigUniforms | null = null;
     let ptRig: RigUniforms | null = null;
-    for (const [, s] of sets) {
-      if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
-      if (!sunRig) {
-        const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
-        // Low threshold so the moon (dim blue, ~0.08 luma) holds a shadow
-        // map all night instead of flickering at the day cutoff.
-        if (lum > 0.045 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
+    for (const stream of [false, true]) {
+      if (stream && !streamOnly) break;
+      for (const s of sets.values()) {
+        if (s.count === 0 || s.stream !== stream || !s.rig) continue;
+        if (!sunRig) {
+          const lum = s.rig.sunCol[0] * 0.299 + s.rig.sunCol[1] * 0.587 + s.rig.sunCol[2] * 0.114;
+          // Low threshold keeps the moon's map at night.
+          if (lum > 0.045 && s.rig.sunDir[2] > 0.08) sunRig = s.rig;
+        }
+        if (!ptRig && ptShadowCasters(s.rig.pts).length > 0) ptRig = s.rig;
+        if (sunRig && ptRig) break;
       }
-      if (!ptRig && ptShadowCasters(s.rig.pts).length > 0) {
-        ptRig = s.rig;
-      }
+      if (sunRig && ptRig) break;
     }
 
     if (sunRig && shadowProg && shadowFbo) {
@@ -1209,6 +1203,12 @@ export function makePortRenderer(
           gl.uniform3f(u(ptShadowProg!, "uFaceFwd"), ...face.f);
           for (const [, s] of sets) {
             if (s.count === 0 || (streamOnly ? false : s.stream) || !s.rig) continue;
+            if (s.bounds) {
+              const [x0, y0, x1, y1] = s.bounds;
+              const dx = Math.max(x0 - slot.pos[0], 0, slot.pos[0] - x1);
+              const dy = Math.max(y0 - slot.pos[1], 0, slot.pos[1] - y1);
+              if (dx * dx + dy * dy > slot.range * slot.range) continue;
+            }
             gl.bindBuffer(gl.ARRAY_BUFFER, s.bufs.aPos);
             gl.vertexAttribPointer(ptShadowPosLoc, 3, gl.FLOAT, false, 0, 0);
             drawTriArrays(0, s.count * 3);
@@ -1357,8 +1357,45 @@ export function makePortRenderer(
       fog = { start, end, col };
       applyCam();
     },
+    setLandScorches(data: Float32Array, count: number): void {
+      landScorchCount = Math.min(count, SCORCH_UNIFORMS.length);
+      if (!landScorchCount) return;
+      gl.useProgram(portProg);
+      for (let i = 0; i < landScorchCount; i++) {
+        const j = i * 4;
+        gl.uniform4f(u(portProg, SCORCH_UNIFORMS[i]), data[j], data[j + 1], data[j + 2], data[j + 3]);
+      }
+    },
+    setHeatHaze(heat): void {
+      if (heat) heatHaze.set(heat);
+      else heatHaze.fill(0);
+    },
+    setLandWetness(wetness): void {
+      landWet = wetness ? [wetness.amount, wetness.side, wetness.extent, wetness.level] : [0, 0, 0, 0];
+      landRain = wetness?.rain ?? 0;
+      if (!wetness) return;
+      gl.useProgram(portProg);
+      gl.activeTexture(gl.TEXTURE0 + 6);
+      if (!puddleTexture) {
+        puddleTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, puddleTexture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      } else gl.bindTexture(gl.TEXTURE_2D, puddleTexture);
+      if (puddleSource !== wetness.puddles) {
+        puddleSource = wetness.puddles;
+        const rgba = new Uint8Array(puddleSource.length * 4);
+        for (let i = 0; i < puddleSource.length; i++) rgba[i * 4] = puddleSource[i];
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, wetness.side, wetness.side, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      }
+      gl.uniform1i(u(portProg, "uPuddleMap"), 6);
+      gl.activeTexture(gl.TEXTURE0);
+    },
     setMist(mist: PortMistUniforms | null): void {
       mistU = mist;
+      applyPortWakes();
     },
     setSpot(spot: PortSpotUniforms | null): void {
       spotU = spot;
@@ -1434,17 +1471,27 @@ export function makePortRenderer(
     passMs(): Record<string, number> | null {
       return auditTimes();
     },
-    upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean): void {
+    upload(key: string, rig: RigUniforms | null, group: { triCount: number } & PortAttribs, stream: boolean, bounds?: PortTerrainBounds, replace = false): void {
       let s = sets.get(key);
       if (!s) {
         s = { bufs: {}, count: group.triCount, rig, stream, filled: false };
         sets.set(key, s);
       }
       s.rig = rig;
-      if (!stream && s.filled) return;
+      s.bounds = bounds;
+      if (!stream && s.filled && !replace) return;
       for (const name of PORT_ATTRS) uploadInto(s.bufs, name, dataOf(group, name));
       s.count = group.triCount;
       s.filled = true;
+    },
+    removeStatic(key: string): void {
+      const set = sets.get(key);
+      if (!set || set.stream) return;
+      for (const buffer of Object.values(set.bufs)) gl.deleteBuffer(buffer);
+      sets.delete(key);
+    },
+    setTerrainRig(rig: RigUniforms | null): void {
+      for (const set of sets.values()) if (set.bounds) set.rig = rig;
     },
     uploadCasters(pos: Float32Array, tris: number): void {
       casterTris = tris;
@@ -1476,11 +1523,15 @@ export function makePortRenderer(
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       bindShadowUniforms();
+      let lastRig: RigUniforms | null | undefined;
       for (const [, s] of sets) {
         if (s.stream || s.count === 0) continue;
-        applyRig(s.rig);
-        applyGrade(portProg);
-        applyDebugView(portProg);
+        if (s.rig !== lastRig) {
+          lastRig = s.rig;
+          applyRig(s.rig);
+          applyGrade(portProg);
+          applyDebugView(portProg);
+        }
         drawSet(s);
       }
     },
@@ -1490,12 +1541,20 @@ export function makePortRenderer(
       gl.depthFunc(gl.LESS);
       gl.depthMask(true);
       bindShadowUniforms();
-      for (const [, s] of sets) {
-        if (s.count === 0) continue;
-        applyRig(s.rig);
-        applyGrade(portProg);
-        applyDebugView(portProg);
-        drawSet(s);
+      let lastRig: RigUniforms | null | undefined;
+      // Keep resident surfaces ahead of streaming geometry even when a
+      // chunk was inserted after the stream's buffers were created.
+      for (const stream of [false, true]) {
+        for (const s of sets.values()) {
+          if (s.count === 0 || s.stream !== stream) continue;
+          if (s.rig !== lastRig) {
+            lastRig = s.rig;
+            applyRig(s.rig);
+            applyGrade(portProg);
+            applyDebugView(portProg);
+          }
+          drawSet(s);
+        }
       }
     },
     drawSky(sky: PortSkyUniforms): void {
@@ -1518,6 +1577,7 @@ export function makePortRenderer(
         gl.uniform3f(u(skyProg, "uFwd"), ...camU.fwd);
         gl.uniform1f(u(skyProg, "uFocal"), camU.focal);
         gl.uniform1f(u(skyProg, "uClouds"), sky.clouds ?? 0);
+        gl.uniform1f(u(skyProg, "uRainbow"), sky.rainbow ?? 0);
         frameSky = { top: sky.top, hor: sky.hor, clouds: sky.clouds ?? 0 };
       }
       applyGrade(skyProg);
@@ -1525,11 +1585,12 @@ export function makePortRenderer(
       drawTriArrays(0, 3);
       gl.depthMask(true);
     },
-    drawGrass(data: Float32Array, count: number, version: number, wind: number, focus?: readonly [number, number, number] | null): void {
+    drawGrass(data, count, version, wind, focus, lod): void {
       if (!enhancedActive || !grassProg || !grassTemplateBuf || !grassTipBuf || !grassInstBuf || count <= 0 || !gl.drawArraysInstanced || !gl.vertexAttribDivisor) return;
       disableAttribs();
-      if (version !== grassUploadedVersion) {
+      if (version !== grassUploadedVersion || count > grassUploadedCount) {
         grassUploadedVersion = version;
+        grassUploadedCount = count;
         gl.bindBuffer(gl.ARRAY_BUFFER, grassInstBuf);
         gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, count * 6), gl.STATIC_DRAW);
       }
@@ -1551,6 +1612,7 @@ export function makePortRenderer(
       gl.uniform1f(u(grassProg, "uTime"), timeSec);
       gl.uniform1f(u(grassProg, "uWind"), wind);
       gl.uniform3f(u(grassProg, "uFocus"), focus?.[0] ?? 0, focus?.[1] ?? 0, focus?.[2] ?? 0);
+      gl.uniform4f(u(grassProg, "uGrassLod"), ...lod);
       gl.uniform1f(u(grassProg, "uFogStart"), fog.start);
       gl.uniform1f(u(grassProg, "uFogEnd"), fog.end);
       gl.uniform3f(u(grassProg, "uFogCol"), ...fog.col);
@@ -1733,6 +1795,9 @@ export function makePortRenderer(
       const bloomWide = bloomAmt > 0.005 ? Math.max(0, post?.bloomWide ?? 0) : 0;
       const debugView = post?.debug ?? 0;
       const quality = post?.quality ?? 2;
+      // 1.35 in extended sRGB is about twice SDR reference white in light.
+      const outputPeak = post?.hdrOutput && canHalfFloat() && debugView === 0 ? 1.35 : 1;
+      const outputScale = post?.packHdrOutput && debugView === 0 ? 0.5 : 1;
       // Golden-ratio R1 temporal jitter sequence for ~6x effective sample accumulation.
       const jitter = (frameIdx * 0.7548776662) % 1;
       frameIdx++;
@@ -1757,6 +1822,31 @@ export function makePortRenderer(
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, useSceneMips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
       if (useSceneMips) gl.generateMipmap(gl.TEXTURE_2D);
+
+      if (depthReduceProg && sceneDepthTex && (quality >= 1 || debugView === 6)) {
+        markPass("depth-pyramid");
+        gl.useProgram(depthReduceProg);
+        gl.uniform1i(u(depthReduceProg, "uSource"), 0);
+        let source = sceneDepthTex;
+        for (let i = 0; i < DEPTH_BOUNDS_UNITS.length; i++) {
+          const scale = 2 ** (i + 1);
+          const w = Math.ceil(size.w / scale), h = Math.ceil(size.h / scale);
+          if (!depthBounds[i]) {
+            const fbo = gl.createFramebuffer();
+            const tex = mkTex(w, h, gl.NEAREST);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+            depthBounds[i] = { fbo, tex, w, h };
+          }
+          const target = depthBounds[i];
+          gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+          gl.viewport(0, 0, target.w, target.h);
+          gl.bindTexture(gl.TEXTURE_2D, source);
+          gl.uniform1i(u(depthReduceProg, "uFromScene"), i === 0 ? 1 : 0);
+          drawTriArrays(0, 3);
+          source = target.tex;
+        }
+      }
 
       markPass("bloom");
       // GI and SSR still use current-frame emissive glow with visible bloom off.
@@ -2098,6 +2188,12 @@ export function makePortRenderer(
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(compProg);
       gl.uniform1i(u(compProg, "uBlueNoise"), BLUE_NOISE_UNIT);
+      for (let i = 0; i < DEPTH_BOUNDS_UNITS.length; i++) {
+        const unit = DEPTH_BOUNDS_UNITS[i];
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, depthBounds[i]?.tex ?? gNormalTex);
+        gl.uniform1i(u(compProg, `uDepthBounds[${i}]`), unit);
+      }
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
       gl.uniform1i(u(compProg, "uScene"), 0);
@@ -2140,6 +2236,10 @@ export function makePortRenderer(
       gl.uniform1f(u(compProg, "uQuality"), quality);
       gl.uniform1f(u(compProg, "uFoam"), post?.foam ?? 0);
       gl.uniform1f(u(compProg, "uFoamTime"), timeSec);
+      for (let i = 0; i < 4; i++) gl.uniform4f(u(compProg, U_HEAT[i]), heatHaze[i * 4], heatHaze[i * 4 + 1], heatHaze[i * 4 + 2], heatHaze[i * 4 + 3]);
+      gl.uniform1f(u(compProg, "uHdrHighlights"), canHalfFloat() ? 1 : 0);
+      gl.uniform1f(u(compProg, "uOutputPeak"), outputPeak);
+      gl.uniform1f(u(compProg, "uOutputScale"), outputScale);
       gl.uniform1f(u(compProg, "uDetailScale"), detailK);
       gl.uniform3f(u(compProg, "uEye"), camU.eye[0], camU.eye[1], camU.eye[2]);
       gl.uniform3f(u(compProg, "uRight"), camU.right[0], camU.right[1], camU.right[2]);
@@ -2195,6 +2295,9 @@ export function makePortRenderer(
         gl.activeTexture(gl.TEXTURE0 + 4);
         gl.bindTexture(gl.TEXTURE_2D, prevSceneDepthTex);
         gl.uniform1i(u(tp, "uPrevDepth"), 4);
+        gl.activeTexture(gl.TEXTURE0 + 5);
+        gl.bindTexture(gl.TEXTURE_2D, glowTex);
+        gl.uniform1i(u(tp, "uGlow"), 5);
         gl.uniform2f(u(tp, "uClip"), camU.near, camU.far);
         gl.uniform2f(u(tp, "uPrevClip"), prevCamU.near, prevCamU.far);
         gl.uniform2f(u(tp, "uDepthJitterDelta"),
@@ -2205,6 +2308,7 @@ export function makePortRenderer(
           gl.uniform1f(u(tp, "uSampleK"), taauSampleK);
         }
         gl.uniform1f(u(tp, "uHasHist"), hasTaaHist && hasPrevDepth ? 1 : 0);
+        gl.uniform1f(u(tp, "uOutputPeak"), outputPeak);
         drawTriArrays(0, 3);
         taaHistIdx = wr;
         hasTaaHist = true;
@@ -2221,6 +2325,8 @@ export function makePortRenderer(
           gl.uniform1f(u(taaFinishProg, "uPostGrainCell"), post?.grainCell ?? 1);
           gl.uniform1f(u(taaFinishProg, "uPostSeed"), post?.seed ?? 0);
           gl.uniform1f(u(taaFinishProg, "uSharpen"), upscaling ? taauSharpen : 0);
+          gl.uniform1f(u(taaFinishProg, "uOutputPeak"), outputPeak);
+          gl.uniform1f(u(taaFinishProg, "uOutputScale"), outputScale);
           drawTriArrays(0, 3);
         }
       } else {
@@ -2284,6 +2390,8 @@ export function makePortRenderer(
         gl.uniform1f(u(dofFinalProg, "uFar"), camU.far);
         gl.uniform1f(u(dofFinalProg, "uDofDist"), dofDist);
         gl.uniform1f(u(dofFinalProg, "uDofAmt"), dofAmt);
+        gl.uniform1f(u(dofFinalProg, "uOutputPeak"), outputPeak);
+        gl.uniform1f(u(dofFinalProg, "uOutputScale"), outputScale);
         gl.uniform1f(u(dofFinalProg, "uPostVig"), post?.vignette ?? 0);
         gl.uniform1f(u(dofFinalProg, "uPostGrain"), post?.grain ?? 0);
         gl.uniform1f(u(dofFinalProg, "uPostGrainCell"), post?.grainCell ?? 1);
@@ -2305,7 +2413,7 @@ export function makePortRenderer(
       giLitReady = aoGiRuns && aoHistIndirect;
       // This frame's depth matches prevCamU from here on: next frame may use it.
       depthFrameDone = true;
-      for (let unit = 0; unit <= PREV_DEPTH_UNIT; unit++) {
+      for (let unit = 0; unit <= DEPTH_BOUNDS_UNITS[DEPTH_BOUNDS_UNITS.length - 1]; unit++) {
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }

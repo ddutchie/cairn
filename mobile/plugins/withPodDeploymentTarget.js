@@ -13,7 +13,7 @@
  * generated Podfile's existing `post_install` block via a dangerous mod.
  *
  * Floor: read from ios.deploymentTarget (expo-build-properties) via
- * Podfile.properties.json, defaulting to 16.4 to match app.json.
+ * Podfile.properties.json, defaulting to 17.0 to match app.json.
  */
 
 const { withDangerousMod } = require("@expo/config-plugins");
@@ -36,7 +36,7 @@ module.exports = (config) => {
       // `podfile_properties` (already parsed at the top of the generated Podfile).
       const snippet = `
     ${MARKER}
-    min_ios = (podfile_properties['ios.deploymentTarget'] || '16.4')
+    min_ios = (podfile_properties['ios.deploymentTarget'] || '17.0')
     installer.pods_project.targets.each do |target|
       target.build_configurations.each do |bc|
         current = bc.build_settings['IPHONEOS_DEPLOYMENT_TARGET']

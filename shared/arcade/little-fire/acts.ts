@@ -3,10 +3,9 @@
  * boss night. An act sets the weather for its days, and a card opens it at
  * dawn. Pure, so the clock, the HUD and the tests agree.
  *
- * Not built yet (see DESIGN.md "Planned: Acts"): mist and blizzard (Act I's and
- * Act III's mist days are breezes for now, Act IV's blizzard is snow), class
- * skills and Valhalla (after night 12 the run goes on as
- * before, a Titan every third night).
+ * After night 12 comes Valhalla (`epilogueCard`, `valhallaLine`, and the
+ * oaths in `oaths.ts`), with a Titan every third night; class skills arrive
+ * with the acts (`skills.ts`).
  */
 import type { WeatherKind } from "./sim";
 
@@ -26,7 +25,7 @@ export const ACT_DAYS = 3;
 
 export const ACTS: readonly Act[] = [
   { number: 1, numeral: "I", name: "THE CLEARING", firstDay: 1, weather: ["clear", "breeze", "mist"], accent: "#ffb347" },
-  { number: 2, numeral: "II", name: "THE BURNED VILLAGE", firstDay: 4, weather: ["clear", "squall", "storm"], accent: "#ff7a4a" },
+  { number: 2, numeral: "II", name: "THE BURNED VILLAGE", firstDay: 4, weather: ["ash", "squall", "storm"], accent: "#ff7a4a" },
   { number: 3, numeral: "III", name: "THE CAVERN", firstDay: 7, weather: ["mist", "storm", "storm"], accent: "#a8d7ff" },
   { number: 4, numeral: "IV", name: "THE LONG WINTER", firstDay: 10, weather: ["snow", "snow", "blizzard"], accent: "#d6ecff" },
 ];
@@ -166,6 +165,35 @@ function actCardText(act: Act, detail: ActCardDetail): ActCard | null {
   }
 }
 
+/** What the run did, for its epilogue. */
+export interface RunTally {
+  trees: number;
+  foes: number;
+  trades: number;
+  guardianSlain: boolean;
+}
+
+/**
+ * The run's ending: dawn on day 13, after the Cinder Trial and before the
+ * VALHALLA card. One line closes the story; the rest is what the run did.
+ */
+export function epilogueCard(t: RunTally): ActCard {
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  return {
+    kind: "act",
+    title: "THE TWELFTH DAWN",
+    accent: "#ffd27a",
+    lines: [t.guardianSlain
+      ? "TWELVE NIGHTS, AND THE LITTLE FIRE NEVER WENT OUT. THE FIRST EMBER BURNS IN IT NOW, AND THE VALLEY IS WARM AGAIN."
+      : "TWELVE NIGHTS, AND THE LITTLE FIRE NEVER WENT OUT. THE VALLEY IS WARM AGAIN."],
+    costs: [
+      `${plural(t.trees, "TREE", "TREES")} FELLED FOR THE FIRE`,
+      `${plural(t.foes, "RAIDER", "RAIDERS")} TURNED BACK`,
+      t.trades > 0 ? `${plural(t.trades, "TRADE", "TRADES")} WITH THE CAMPS` : "NOT ONE TRADE: THE FIRE WAS YOURS ALONE",
+    ],
+  };
+}
+
 /**
  * The run's story, a line each dawn (days 2 to 12; the act cards carry days
  * 1, 4, 7 and 10, and Valhalla's card day 13). Who keeps the valley's last
@@ -191,3 +219,19 @@ export function dawnLine(day: number, guardianSlain = false): string | null {
   }
 }
 
+/**
+ * Valhalla's story, a line each dawn after the oath (days 13 on, round again):
+ * the keeper who stayed. One names a cottage of the burned village, from the
+ * workspace's notes.
+ */
+export function valhallaLine(day: number, cottage?: string): string {
+  const lines = [
+    "SPRING COMES TO THE VALLEY. THE DARK DOES NOT CARE",
+    cottage ? `BRAM REBUILDS ${cottage}, ONE BEAM AT A TIME` : "BRAM REBUILDS THE VILLAGE, ONE BEAM AT A TIME",
+    "THE OLD KEEPER KEPT THIS FIRE FOR A HUNDRED WINTERS. THEY SAY HE NEVER SLEPT",
+    "THE WANDERERS NAME THEIR CHILDREN AFTER YOU NOW",
+    "EVERY OATH IS A LOG ON THE FIRE: IT BURNS BRIGHTER, AND FASTER",
+    "THE PENGUINS STAYED. THEY KNOW A GOOD FIRE",
+  ];
+  return lines[(Math.max(1, day) - 1) % lines.length];
+}

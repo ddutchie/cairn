@@ -268,9 +268,11 @@ export function npcModel(role: NpcRole, accent: string): Model {
  * Enemy kinds: shadow imp (fast flanker), stalker (hunter wolf), dusk bat
  * (flying swooper), task brute (siege tank), cinder titan (boss), ember
  * spitter (lobs fire from range), cave crawler (climbs cliffs; caverns only)
- * and hollow shaman (wards the foes around it).
+ * hollow shaman (wards the foes around it) and bone dancer (a cavern
+ * skeleton that fights to its troupe's beat), ember thief (steals fuel from
+ * the fire and runs) and snow lurker (Act IV: hides under the snow, bursts out).
  */
-export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat" | "spitter" | "crawler" | "shaman";
+export type FoeKind = "imp" | "stalker" | "brute" | "titan" | "bat" | "spitter" | "crawler" | "shaman" | "skeleton" | "thief" | "lurker";
 
 type Voxel = (x: number, y: number, z: number) => string | null;
 
@@ -288,11 +290,14 @@ const FOE_GLOW: Record<FoeKind, Record<string, number>> = {
   spitter: { "#d6ff6b": 1, "#ffd36b": 1, "#ff9a3d": 0.7 },
   crawler: { "#7dffb0": 1, "#4fd88a": 0.5 },
   shaman: { "#c9a6ff": 1, "#ffcf6b": 1, "#8e6bd1": 0.45 },
+  skeleton: { "#b8ffe0": 1, "#7dffc0": 0.7 },
+  thief: { "#ffd36b": 1, "#ffb347": 0.9, "#ff6a2a": 0.6 },
+  lurker: { "#7fe9ff": 1, "#a8d7ff": 0.6 },
 };
 
 const FOE_SIZE: Record<FoeKind, [number, number, number]> = {
   imp: [9, 9, 12], stalker: [9, 16, 11], brute: [13, 13, 16], titan: [15, 15, 20], bat: [13, 9, 9],
-  spitter: [11, 11, 12], crawler: [13, 14, 7], shaman: [9, 9, 16],
+  spitter: [11, 11, 12], crawler: [13, 14, 7], shaman: [9, 9, 16], skeleton: [9, 7, 15], thief: [9, 9, 12], lurker: [11, 9, 13],
 };
 
 const FOE_VOXELS: Record<FoeKind, Voxel> = {
@@ -505,6 +510,93 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
     }
     return null;
   },
+  // Snow lurker: a heavy white-furred brawler facing −Y, shaggy shoulders,
+  // long icy claws and pale blue eyes under a frosted brow.
+  lurker: (x, y, z) => {
+    const dx = Math.abs(x - 5), dy = y - 4;
+    const fur = (x + y + z) % 2 ? "#e8f0f8" : "#d2dde8";
+    const shade = "#a9b8c8";
+    // Legs: thick and short.
+    if (z < 4) return dx >= 1 && dx <= 2 && dy >= -1 && dy <= 1 ? (z === 0 ? shade : fur) : null;
+    // Long arms with icy claws reaching below the hips.
+    if (dx >= 4) {
+      if (dx > 4 || dy < -1 || dy > 0 || z < 3 || z > 9) return null;
+      if (z <= 4) return dy === -1 ? "#7fe9ff" : "#a8d7ff";
+      return fur;
+    }
+    // Broad body with a shaggy hump (z 4..9).
+    if (z <= 9) {
+      if (dx > 3 || Math.abs(dy) > 2 || (dx === 3 && Math.abs(dy) === 2)) return null;
+      if (z === 9 && dy === -2) return null;
+      if (dy === -2 && z >= 5 && z <= 7 && dx <= 1) return "#a8d7ff"; // frost on the chest
+      return z >= 8 && dy >= 1 ? "#f4f8fc" : fur;
+    }
+    // Head set low and forward, frosted brow, glowing eyes.
+    if (dx > 2 || dy < -2 || dy > 1) return null;
+    if (z === 10 && dy === -2) return dx === 1 ? "#7fe9ff" : dx === 0 ? "#5a6878" : shade;
+    if (z === 11 && dy === -2) return dx === 1 ? "#7fe9ff" : "#c2d0de";
+    if (z === 12) return dx <= 1 && dy >= -1 ? "#f4f8fc" : null;
+    return fur;
+  },
+  // Ember thief: a hunched ash-grey sneak facing −Y, a glowing sack of stolen
+  // embers slung on its back (+Y) and ember eyes.
+  thief: (x, y, z) => {
+    const dx = Math.abs(x - 4), dy = y - 3;
+    const ash = (x + y + z) % 2 ? "#3a3236" : "#2e272b";
+    // The sack (y 5..8, z 3..9): a lumpy bag, bright where the embers show through.
+    if (dy >= 2 && dy <= 5 && z >= 3 && z <= 9) {
+      const r = Math.abs(dy - 3.5) + dx * 0.9 + Math.abs(z - 6) * 0.6;
+      if (r > 3.6) return null;
+      if (z === 9 && dx === 0) return "#5a4630"; // the tied neck
+      return (x + z) % 3 === 0 ? "#ffd36b" : r < 2.4 ? "#ffb347" : "#ff6a2a";
+    }
+    // Legs, bent and quick.
+    if (z < 3) return dx === 1 && dy >= -1 && dy <= 0 ? (z === 0 ? "#1e191c" : ash) : null;
+    // Arms reaching forward low.
+    if (dx === 3) return z >= 4 && z <= 7 && dy >= -2 && dy <= 0 ? (z === 4 && dy === -2 ? "#ff8a3d" : ash) : null;
+    // Hunched body leaning forward (z 3..8).
+    if (z <= 8) return dx <= 2 && dy >= -2 + (z > 6 ? 1 : 0) && dy <= 1 && !(dx === 2 && dy === 1) ? ash : null;
+    // Hooded head, forward of the body (z 9..11), with ember eyes.
+    if (dx > 1 || dy < -2 || dy > 0) return null;
+    if (z === 10 && dy === -2) return dx === 1 ? "#ffd36b" : "#1e191c";
+    return z === 11 && dy === -2 ? null : "#2a2327";
+  },
+  // Bone dancer: a lanky skeleton facing −Y, bone over dark gaps so the ribs
+  // read, pale green eyes in a dark skull.
+  skeleton: (x, y, z) => {
+    const dx = Math.abs(x - 4), dy = y - 3;
+    const bone = (x + z) % 2 ? "#e8e0c8" : "#d6cdb2", shade = "#a89f86";
+    // Legs: thin shins and thighs, with a foot pointing forward.
+    if (z < 5) {
+      if (dx !== 1 || Math.abs(dy) > (z === 0 ? 1 : 0)) return null;
+      if (z === 0) return dy <= 0 ? shade : null;
+      return z === 2 ? "#f2ecd8" : bone;
+    }
+    // Pelvis.
+    if (z === 5) return dx <= 2 && Math.abs(dy) <= 1 && !(dx === 0 && dy === -1) ? shade : null;
+    // Arms hang from the shoulders: humerus, a knobbly elbow, claw tips.
+    if (dx === 3) {
+      if (z < 6 || z > 10 || dy !== 0) return null;
+      if (z === 6) return "#f2ecd8";
+      return z === 8 ? shade : bone;
+    }
+    // Ribcage and spine (z 6..10): ribs on alternate rows, the spine behind.
+    if (z <= 10) {
+      if (dx === 0 && dy === 1) return shade;
+      // A pale soul-flame inside the ribs, seen between them.
+      if (z >= 6 && z <= 9 && dx <= 1 && dy === 0) return z === 8 && dx === 0 ? "#b8ffe0" : "#7dffc0";
+      if (z === 10) return dx <= 2 && Math.abs(dy) <= 1 ? bone : null;
+      if (z % 2 === 0 && dx <= 2 && Math.abs(dy) <= 1 && !(dx === 2 && dy === 1)) return dy === -1 ? "#f2ecd8" : bone;
+      return null;
+    }
+    // Skull (z 11..14) with dark sockets and pale eyes, a jaw at the bottom.
+    if (dx > 2 || Math.abs(dy) > 1) return null;
+    if (z === 11) return dx <= 1 && dy <= 0 ? shade : null;
+    if (z === 12 && dy === -1) return dx === 1 ? "#b8ffe0" : dx === 0 ? "#2a2620" : bone;
+    if (z === 13 && dy === -1 && dx === 1) return "#7dffc0";
+    if (z === 14) return dx <= 1 ? bone : null;
+    return bone;
+  },
   // Hollow shaman: a hunched hooded cultist with a pointed cowl, glowing rune stole
   // and a crooked lantern staff.
   shaman: (x, y, z) => {
@@ -552,7 +644,7 @@ const FOE_VOXELS: Record<FoeKind, Voxel> = {
 /** Glowing colours (with emissive strength) for a foe's rig; the cave variant's crystal tints included. */
 export function foeGlow(kind: FoeKind, cave = false): Record<string, number> {
   const glow = FOE_GLOW[kind];
-  if (!cave) return glow;
+  if (!cave || BONE_WHITE.has(kind)) return glow;
   const out: Record<string, number> = {};
   // Softer than the surface glow: the cave is dark enough that full strength blooms to white.
   for (const [hex, emit] of Object.entries(glow)) out[caveTint(hex, true)] = emit * 0.7;
@@ -575,9 +667,13 @@ function caveTint(hex: string, glowing: boolean): string {
   return lerpHex(hex, target, 0.58);
 }
 
+/** Kinds that keep their own colours underground (bone stays bone). */
+const BONE_WHITE: ReadonlySet<FoeKind> = new Set(["skeleton"]);
+
 const foeCache = new Map<string, Model>();
 
 export function foeModel(kind: FoeKind, cave = false): Model {
+  if (BONE_WHITE.has(kind)) cave = false;
   const key = cave ? `${kind}:cave` : kind;
   const hit = foeCache.get(key);
   if (hit) return hit;

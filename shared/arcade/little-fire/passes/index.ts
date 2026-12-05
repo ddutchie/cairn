@@ -7,7 +7,7 @@ import { drawEdgeEvent, drawNpcs, drawRimNomad } from "./npcs";
 import { drawFirePit, drawTent, drawTorches, drawVillage, drawWindbreak } from "./camp";
 import { drawFoes } from "./foes";
 import type { FrameCtx } from "./frame";
-import { drawAtmosphere, drawBlobShadows, drawSlamRings, drawVoxelFlames } from "./fx";
+import { drawAtmosphere, drawBlobShadows, drawHearingDebug, drawSlamRings, drawVoxelFlames } from "./fx";
 import { drawHero } from "./hero";
 import { drawPenguins } from "./penguins";
 import { drawWildlife } from "./wildlife";
@@ -43,22 +43,44 @@ function drawCamp(f: FrameCtx): void {
 }
 
 function drawProps(f: FrameCtx): void {
+  const prof = f.fb.prof;
+  prof?.begin("props-rocks");
   drawRocks(f);
+  prof?.end("props-rocks");
+  prof?.begin("props-scatter");
   drawScatter(f);
+  prof?.end("props-scatter");
+  prof?.begin("props-grass");
   drawGrass(f);
+  prof?.end("props-grass");
+  prof?.begin("props-decor");
   drawDecor(f);
   drawUndergrowth(f);
+  prof?.end("props-decor");
+  prof?.begin("props-trees");
   drawTrees(f);
+  prof?.end("props-trees");
+  prof?.begin("props-drops");
   drawDrops(f);
+  prof?.end("props-drops");
 }
 
 function drawActors(f: FrameCtx): void {
+  const prof = f.fb.prof;
+  prof?.begin("actors-foes");
   drawFoes(f);
+  prof?.end("actors-foes");
+  prof?.begin("actors-wildlife");
   drawPenguins(f);
   drawWildlife(f);
+  prof?.end("actors-wildlife");
+  prof?.begin("actors-fx");
   drawProjectiles(f);
   drawParticles(f);
+  prof?.end("actors-fx");
+  prof?.begin("actors-hero");
   drawHero(f);
+  prof?.end("actors-hero");
 }
 
 /** Flames and grounding shadows in the framebuffer, slam rings, ground fog, then weather. */
@@ -66,6 +88,7 @@ function drawEffects(f: FrameCtx): void {
   drawVoxelFlames(f);
   drawBlobShadows(f);
   drawSlamRings(f, f.cam);
+  drawHearingDebug(f, f.cam);
   drawAtmosphere(f, f.cam, f.zone, ...f.horizon);
 }
 

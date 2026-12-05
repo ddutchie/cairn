@@ -10,22 +10,18 @@
  * `mobile/scripts/gen-gpu-arcade.js`.
  */
 
-import { createCanvasBackend, gpuRenderStats } from "@app/components/arcade/pixel/canvas-backend";
+import { createCanvasBackend, gpuRenderStats, type NativeHdrFrameSink } from "@app/components/arcade/pixel/canvas-backend";
 import { AstroMinerRenderer } from "@cairn/shared/arcade/astro-miner/render";
 import { AstroMinerSim } from "@cairn/shared/arcade/astro-miner/sim";
 import { LittleFireRenderer } from "@cairn/shared/arcade/little-fire/render";
 import { LittleFireSim } from "@cairn/shared/arcade/little-fire/sim";
-import { reflectedWeapon } from "@cairn/shared/arcade/pixel/acoustics";
-import type { AmbienceLevels } from "@cairn/shared/arcade/pixel/ambience";
-import type { ArcadeData } from "@cairn/shared/arcade/pixel/arcade-data";
+import { createGameOutbox, type ArcadeBootPayload, type GameToHostMsg, type Gpu3DGameId, type HostToGameMsg } from "@cairn/shared/arcade/bridge";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, type ArcadeFx } from "@cairn/shared/arcade/pixel/fx-settings";
 import { runGpuBench } from "@app/components/arcade/gpu-bench";
 import { mountPerfOverlay } from "@app/components/arcade/perf-overlay";
 import { createFrameProbe } from "@cairn/shared/arcade/pixel/hitch";
 import { StepClock } from "@cairn/shared/arcade/pixel/step-clock";
-import type { PixelHud } from "@cairn/shared/arcade/pixel/hud";
 import { INK } from "@cairn/shared/arcade/pixel/painter";
-import { isRunOver } from "@cairn/shared/arcade/pixel/results";
 import { PowderRunRenderer } from "@cairn/shared/arcade/powder-run/render";
 import { PowderRunSim } from "@cairn/shared/arcade/powder-run/sim";
 import type { RegistryRenderer, RegistrySim } from "@cairn/shared/arcade/registry";
@@ -34,43 +30,20 @@ import { TideglassSim } from "@cairn/shared/arcade/tideglass/sim";
 import { WayfinderRenderer } from "@cairn/shared/arcade/wayfinder/render";
 import { WayfinderSim } from "@cairn/shared/arcade/wayfinder/sim";
 
-export type Gpu3DGameId = "little-fire" | "powder-run" | "tideglass" | "astro-miner" | "wayfinder";
-
-export interface ArcadeBootPayload {
-  id: Gpu3DGameId;
-  width: number;
-  height: number;
-  viewW: number;
-  viewH: number;
-  k: number;
-  hud: PixelHud;
-  best: number;
-  calm: boolean;
-  paused?: boolean;
-  fx: ArcadeFx;
-  data: ArcadeData;
-  /** What the game last persisted (a Little Fire run), unchecked; the game decides whether to trust it. */
-  save?: unknown;
-}
-
-export type NativeToWebMsg =
-  | { type: "resize"; width: number; height: number; viewW: number; viewH: number; k: number; hud: PixelHud }
-  | { type: "pause"; paused: boolean }
-  | { type: "wake"; probe: number }
-  | { type: "calm"; calm: boolean }
-  | { type: "fx"; fx: Partial<ArcadeFx> }
-  | { type: "copyResult"; id: number; ok: boolean };
+export type { ArcadeBootPayload, Gpu3DGameId };
 
 declare global {
   interface Window {
     __arcadeBoot?: ArcadeBootPayload;
+    __arcadeNativeHdr?: NativeHdrFrameSink;
+    __arcadePrototypeStart?: (sim: LittleFireSim, width: number, height: number) => void;
     __arcadeBuild?: string;
-    __arcadeCmd?: (msg: NativeToWebMsg) => void;
+    __arcadeCmd?: (msg: HostToGameMsg) => void;
     ReactNativeWebView?: { postMessage(data: string): void };
   }
 }
 
-function post(msg: unknown): void {
+function post(msg: GameToHostMsg): void {
   window.ReactNativeWebView?.postMessage(JSON.stringify(msg));
 }
 
@@ -79,7 +52,7 @@ function createGame(
   canvas: HTMLCanvasElement,
   boot: ArcadeBootPayload,
 ): { sim: RegistrySim; renderer: RegistryRenderer<void> } {
-  const backend = createCanvasBackend(canvas, { gpu3D: true });
+  const backend = createCanvasBackend(canvas, { gpu3D: true, hdr: !window.__arcadeNativeHdr, nativeHdr: window.__arcadeNativeHdr });
   const spec = {
     width: boot.width,
     height: boot.height,
@@ -91,6 +64,7 @@ function createGame(
   switch (id) {
     case "little-fire": {
       const sim = new LittleFireSim({ ...spec, save: boot.save });
+      window.__arcadePrototypeStart?.(sim, boot.width, boot.height);
       return { sim, renderer: new LittleFireRenderer(backend, sim) };
     }
     case "powder-run": {
@@ -112,22 +86,10 @@ function createGame(
   }
 }
 
-function ambienceChanged(a: AmbienceLevels | undefined, b: AmbienceLevels | undefined): boolean {
-  if (a === b) return false;
-  if (!a || !b) return true;
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AmbienceLevels>;
-  for (const k of keys) {
-    const x = a[k], y = b[k];
-    if (typeof x === "string" || typeof y === "string") {
-      if (x !== y) return true;
-    } else if (Math.abs((x ?? 0) - (y ?? 0)) > 0.03) return true;
-  }
-  return false;
-}
-
 function start(boot: ArcadeBootPayload): void {
-  document.documentElement.style.cssText = `margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${INK};`;
-  document.body.style.cssText = `margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${INK};touch-action:none;-webkit-user-select:none;user-select:none;`;
+  const background = window.__arcadeNativeHdr ? "transparent" : INK;
+  document.documentElement.style.cssText = `margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${background};`;
+  document.body.style.cssText = `margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${background};touch-action:none;-webkit-user-select:none;user-select:none;`;
 
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:absolute;top:0;image-rendering:pixelated;touch-action:none;";
@@ -190,11 +152,8 @@ function start(boot: ArcadeBootPayload): void {
 
   setArcadeFx(capCrisp(boot.fx, PHONE_MAX_CRISP));
   const { sim, renderer } = createGame(boot.id, canvas, boot);
-  /** Hands anything the game wants kept to the app, which stores it (null clears it). */
-  const persist = () => sim.persist?.((save) => {
-    post({ type: "save", save });
-    return true;
-  });
+  /** Events, sounds, score, saves and ambience for the app (shared with the native runtime). */
+  const outbox = createGameOutbox(sim, boot.best, post);
   sim.calm = boot.calm;
   const probeFrame = createFrameProbe(sim, renderer);
 
@@ -209,10 +168,6 @@ function start(boot: ArcadeBootPayload): void {
     dirtyResize = true;
   });
   let dirtyResize = true;
-  let savedBest = boot.best;
-  let ended = false;
-  let lastAmb: AmbienceLevels | undefined;
-  let lastAmbAt = 0;
 
   // Touch input: steering drag, optional held button, and Little Fire's instant action.
   const pressButton = sim.pressButton?.bind(sim);
@@ -346,7 +301,7 @@ function start(boot: ArcadeBootPayload): void {
     }, true);
   }
 
-  window.__arcadeCmd = (msg: NativeToWebMsg) => {
+  window.__arcadeCmd = (msg: HostToGameMsg) => {
     if (msg.type === "resize") {
       gw = msg.width;
       gh = msg.height;
@@ -362,10 +317,8 @@ function start(boot: ArcadeBootPayload): void {
       last = performance.now();
       if (paused) {
         cancelInput();
-        lastAmb = undefined;
         // The app may be about to go away: save the run where it stands and send it now.
-        sim.suspend?.();
-        persist();
+        outbox.paused();
       }
     } else if (msg.type === "wake") {
       probe = msg.probe;
@@ -398,42 +351,12 @@ function start(boot: ArcadeBootPayload): void {
     }
     const stepMs = performance.now() - tickStart;
 
-    if (sim.events.length) {
-      const isShot = sim.events.some(reflectedWeapon);
-      const reflection = isShot ? sim.weaponReflection : undefined;
-      if (isShot && sim.acousticDebug && arcadeFx().debug3d === "acoustics") {
-        post({ type: "acoustics", ...sim.acousticDebug, reflection: reflection ?? null });
-      }
-      post({ type: "events", list: sim.events.slice(), reflection: arcadeFx().acoustics ? reflection : undefined });
-      sim.events.length = 0;
-    }
-
-    if (sim.soundCues?.length) {
-      if (!paused && !document.hidden) post({ type: "soundCues", list: sim.soundCues });
-      sim.soundCues.length = 0;
-    }
-
-    const over = isRunOver(sim);
-    if (over !== ended) {
-      ended = over;
-      post({ type: "over", over, cleared: over && sim.cleared ? [...sim.cleared] : [] });
-    }
-
-    if (sim.best > savedBest) {
-      savedBest = sim.best;
-      post({ type: "best", best: savedBest });
-    }
-    persist();
+    outbox.afterSteps(arcadeFx(), !paused && !document.hidden);
 
     if (!benching && !contextLost && !document.hidden && (!paused || dirtyResize)) {
       const t0 = performance.now();
       renderer.draw(paused ? 0 : clock.alpha);
-      if (sim.impactEcho) {
-        const echo = sim.impactEcho;
-        sim.impactEcho = undefined;
-        const fx = arcadeFx();
-        if (!paused) post({ type: "impactEcho", echo, audible: fx.acoustics, debug: fx.debug3d === "acoustics" });
-      }
+      outbox.afterDraw(arcadeFx(), paused);
       const dt = performance.now() - t0;
       dirtyResize = false;
       if (probe !== undefined) {
@@ -450,14 +373,7 @@ function start(boot: ArcadeBootPayload): void {
       perf.idle();
     }
 
-    if (now - lastAmbAt > 180) {
-      lastAmbAt = now;
-      const nextAmb = paused || ended || document.hidden || contextLost ? undefined : sim.ambience;
-      if (ambienceChanged(nextAmb, lastAmb)) {
-        lastAmb = nextAmb ? { ...nextAmb } : undefined;
-        post({ type: "ambience", ambience: lastAmb });
-      }
-    }
+    outbox.ambience(now, paused || document.hidden || contextLost);
 
     requestAnimationFrame(tick);
   };

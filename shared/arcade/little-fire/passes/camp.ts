@@ -7,7 +7,7 @@ import { assemblyTicks, drawAssembly, splitMesh } from "../../pixel/assemble";
 import { rgb } from "../../pixel/terrain";
 import { HERO_SPECS } from "../models";
 import { WINDBREAK_OFFSET, WINDWARD_X } from "../systems/storm";
-import { chimneyOf, cottageSize, doorOf, type VillageStage } from "../systems/village";
+import { chimneyOf, cottageSize, doorOf, ruinSign, type VillageStage } from "../systems/village";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import { clamp } from "../../pixel/kinds";
 import type { FrameCtx } from "./frame";
@@ -187,6 +187,17 @@ export function drawVillage(f: CampFrame): void {
   const stage = s.villageStage;
   const t = s.t;
   drawVillageDressing(f, stage);
+  // Act III on: a charred sign on the square, an ember still glowing in it until it has been read.
+  if (stage === "remnants") {
+    const sg = ruinSign(v), gz = f.heightAt(sg.x, sg.y);
+    fb.drawBox(cam, sg.x - 0.8, sg.y - 0.8, gz, sg.x + 0.8, sg.y + 0.8, gz + 12, 46, 38, 34);
+    fb.drawBox(cam, sg.x - 5, sg.y - 0.6, gz + 7, sg.x + 5, sg.y + 0.6, gz + 12.5, 70, 58, 50);
+    fb.drawBox(cam, sg.x + 2.6, sg.y - 0.7, gz + 11, sg.x + 5, sg.y + 0.7, gz + 12.6, 24, 20, 18);
+    if (!v.noteRead) {
+      const glow = 0.6 + 0.4 * Math.sin(t * 0.09);
+      fb.drawBox(cam, sg.x - 1.2, sg.y - 0.8, gz + 9, sg.x + 0.2, sg.y + 0.8, gz + 10.2, 255, 140, 60, false, glow);
+    }
+  }
   for (const c of v.cottages) {
     if ((c.x - f.cx) ** 2 + (c.y - f.cy) ** 2 > f.propR2 + 900) continue;
     const sz = cottageSize(c), paint = COTTAGE_PAINT[c.variant % COTTAGE_PAINT.length];

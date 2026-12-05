@@ -173,6 +173,7 @@ uniform float uGradeMax;
 uniform float uGradeSat;
 uniform float uDebugView;
 uniform float uClouds;
+uniform float uRainbow;
 layout(location = 0) out vec4 oCol;
 layout(location = 1) out vec4 oGlow;
 layout(location = 2) out vec4 oNorm;
@@ -182,6 +183,18 @@ float hash21(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 ${SKY_DOME_GLSL}
+
+/** A rainbow 40–42° from the point opposite the sun, red outside; brightest just above the horizon. */
+vec3 skyRainbow(vec3 ray, vec3 sunDir, float k) {
+  if (k <= 0.0 || ray.z <= 0.0 || sunDir.z <= 0.02) return vec3(0.0);
+  float a = acos(clamp(dot(ray, -sunDir), -1.0, 1.0));
+  float x = (a - 0.695) / 0.04;
+  vec3 band = clamp(vec3(1.0 - abs(x - 0.85) * 2.2, 1.0 - abs(x - 0.45) * 2.2, 1.0 - abs(x - 0.05) * 2.2), 0.0, 1.0);
+  // Inside the bow the sky is a touch brighter.
+  float inside = smoothstep(0.0, -1.5, x) * smoothstep(-8.0, -1.5, x) * 0.12;
+  float fade = smoothstep(0.0, 0.06, ray.z) * (1.0 - smoothstep(0.35, 0.75, ray.z));
+  return (band * vec3(255.0, 225.0, 255.0) * 0.32 + inside * 255.0) * fade * k;
+}
 
 void main() {
   oNorm = vec4(0.0);
@@ -241,6 +254,7 @@ void main() {
     vec4 cl = skyClouds(ray0, uTop, uHor, uSunDir, uSunCol, uTime, uClouds);
     col = mix(col, cl.rgb, cl.a);
     glow *= 1.0 - cl.a;
+    col += skyRainbow(ray0, uSunDir, uRainbow) * (1.0 - 0.5 * cl.a);
   }
 
   vec3 c = clamp(floor(col + 0.5), 0.0, 255.0);
@@ -255,6 +269,6 @@ void main() {
   } else {
     oCol = vec4(c * (1.0 / 255.0), 1.0);
   }
-  oGlow = vec4(clamp(glow, 0.0, 1.0), 1.0);
+  oGlow = vec4(clamp(glow, 0.0, 1.0), 0.0);
 }
 `;

@@ -3,40 +3,66 @@
  * bridges, fences and the horizon mountains.
  */
 import { clamp } from "../../pixel/kinds";
-import type { Cam3D } from "../../pixel/raster3d";
-import { hash2, mulberry32 } from "../../pixel/terrain";
+import type { Cam3D, PortStaticGeometry, PortTerrainChunk, PortTri } from "../../pixel/raster3d";
+import { mulberry32 } from "../../pixel/terrain";
 import { drawVoxelFlame } from "../../pixel/voxels";
-import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex, dirtySnow } from "../ground";
+import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex } from "../ground";
 import { getForestMeshes, getMountainRanges } from "../models";
 import type { BridgeSpec } from "../sim";
 import { charTint, drawMeshFlames, type MeshFlameOpts } from "./afterlife";
 import type { FrameCtx } from "./frame";
-import { PROP_RADIUS } from "./shared";
 
 /** Ground grid cell size in world units, inner 2× fine patch, and draw radius around the hero. */
-const CELL = 20;
-const FINE = 10;
+import { createLandCellBuilder, createLandMaterial, LAND_CELL as CELL, LAND_FINE as FINE, LAND_FINE_CELL as FINE_CELL, LAND_ROW_STRIDE, type CachedLandCell } from "./land-mesh";
+import type { TerrainBackground, TerrainWork } from "./terrain-work";
 const FINE_RX = 120;
 const GROUND_RADIUS = 300;
+const SCORCH_FADE_TICKS = 300;
+const CHUNK_SIZE = CELL * 12;
+const LAND_CACHE_LIMIT = 12_288;
+
+interface LandChunkCells {
+  x: number;
+  y: number;
+  cells: CachedLandCell[];
+}
+
+export interface LandCellCache {
+  materialKey: string;
+  snow: number;
+  heats: { x: number; y: number; r: number; r2: number }[];
+  cells: Map<number, CachedLandCell>;
+  chunks: Map<string, { cells: CachedLandCell[]; geometry: PortTerrainChunk }>;
+  land?: PortStaticGeometry;
+  approach?: { x: number; y: number; key: string; cursor: number };
+  background?: TerrainBackground;
+  backgroundWorld?: number;
+  published?: { x: number; y: number; radius: number; materialKey: string };
+  deferredKey?: string;
+}
 
 export type TerrainFrame = Pick<FrameCtx,
-  | "afterlife" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
+  | "afterlife" | "bridgeFire" | "bridgeMesh" | "cam" | "cellLit" | "cozyBlend" | "detailFocus" | "fb" | "foregroundFade" | "ground"
   | "heightAt" | "horizonMeshes" | "horizonPeaks" | "horizonWorld" | "sharedCellLit" | "sim" | "sky"
-  | "staticLandKey" | "staticLandPool" | "staticLandRecs" | "staticLandVer" | "staticWaterCells" | "wet">;
+  | "landCellCache" | "propRadius" | "staticLandKey" | "staticLandVer" | "staticWaterCells" | "wet" | "puddleLevel" | "rain">;
 
 export function drawTerrainAndRiver(f: TerrainFrame): void {
   const { cam } = f;
   const s = f.sim;
   const fb = f.fb;
   fb.waterFoam = 1;
+  fb.waterScale = 1;
   const cozy = f.cozyBlend > 0.05;
   const df = f.detailFocus();
   const cx = df.x;
   const cy = df.y;
-  const groundR = cozy ? (fb.gpuOnly ? 860 : 700) : (fb.gpuOnly ? 560 : GROUND_RADIUS);
+  // The wide shot only needs its far terrain as the camera lowers. Grow
+  // coverage one coarse cell at a time while the camera is still easing.
+  const cozyRings = Math.floor(clamp((f.cozyBlend - 0.05) / 0.70, 0, 1) * 15);
+  const groundR = fb.gpuOnly ? 560 + cozyRings * CELL : cozy ? 700 : GROUND_RADIUS;
   const fineRx = fb.gpuOnly ? 260 : FINE_RX;
-  const fineYBack = cozy ? (fb.gpuOnly ? 260 : 140) : (fb.gpuOnly ? 160 : 80);
-  const fineYFwd = cozy ? (fb.gpuOnly ? 260 : 160) : (fb.gpuOnly ? 320 : 160);
+  const fineYBack = fb.gpuOnly ? 160 + Math.floor(cozyRings / 3) * CELL : cozy ? 140 : 80;
+  const fineYFwd = fb.gpuOnly ? 320 - Math.floor(cozyRings / 5) * CELL : 160;
   const fineWaterR2 = fb.gpuOnly ? 220 * 220 : 95 * 95;
 
   const x0 = Math.floor((cx - groundR) / CELL) * CELL;
@@ -52,14 +78,13 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   const L = f.cellLit;
   const SL = f.sharedCellLit;
   const hasLights = fb.lights !== null;
-  const wetK = 1 - 0.22 * f.wet;
   const scorches = s.scorches;
-  const horSky = f.sky ? f.sky.hor : [149, 171, 122];
-  const hSkyR = horSky[0], hSkyG = horSky[1], hSkyB = horSky[2];
   const wt = s.calm ? 0 : s.t * 0.08;
   const bakeData = baked.data, bakeCorner = baked.corner, bakePuddles = baked.puddles;
   const salt = (s.seed >>> 0) % 9973;
-  const snowCov = s.snowCover;
+  const wet = f.wet;
+  let snowCov = s.snowCover;
+  const horSky = f.sky?.hor ?? [149, 171, 122];
   const heats: { x: number; y: number; r: number; r2: number }[] = [];
   if (snowCov > 0.01) {
     const mainR = s.fireMeltRadius;
@@ -71,79 +96,28 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
     if (s.rimNomad) heats.push({ x: s.rimNomad.fireX, y: s.rimNomad.fireY, r: 42, r2: 42 * 42 });
     for (const tc of s.torches) heats.push({ x: tc.x, y: tc.y, r: 28, r2: 28 * 28 });
   }
-  const cellCol = { r: 75, g: 93, b: 59, ao: 1, snow: 0 };
-  const sampleCell = (mx: number, my: number, bi: number, z00: number, z10: number, z01: number, z11: number, step: number): void => {
-    if (bi >= 0) {
-      const o = bi * 4;
-      cellCol.r = bakeData[o];
-      cellCol.g = bakeData[o + 1];
-      cellCol.b = bakeData[o + 2];
-      cellCol.ao = bakeData[o + 3];
-    } else {
-      // Outside ±BAKE_R: clamp to the exact rim cell (eliminating the stark green seam) and
-      // blend seamlessly into faceted alpine snow & mountain rock as the outer peaks rise.
-      const cmx = clamp(mx, -BAKE_R + 1, BAKE_R - 1);
-      const cmy = clamp(my, -BAKE_R + 1, BAKE_R - 1);
-      const cbi = bakeIndex(cmx, cmy);
-      let br = 204, bg = 213, bb = 204, ao = 1;
-      if (cbi >= 0) {
-        const o = cbi * 4;
-        br = bakeData[o]; bg = bakeData[o + 1]; bb = bakeData[o + 2]; ao = bakeData[o + 3];
-      }
-      const zMean = (z00 + z10 + z01 + z11) * 0.25;
-      const slope = (Math.abs(z10 - z00) + Math.abs(z01 - z00)) / (2 * step);
-      const outU = clamp((Math.max(Math.abs(mx), Math.abs(my)) - BAKE_R) / 180, 0, 1);
-      const snowK = clamp((zMean - 14) / 12, 0, 1);
-      const rockK = clamp((slope - 0.28) / 0.35, 0, 0.85);
-      // Target alpine palette: cool mountain snow on ridges, weathered slate on steep canyon walls
-      let tr = 124 + (214 - 124) * snowK;
-      let tg = 132 + (222 - 132) * snowK;
-      let tb = 128 + (228 - 128) * snowK;
-      tr = tr + (98 - tr) * rockK;
-      tg = tg + (104 - tg) * rockK;
-      tb = tb + (112 - tb) * rockK;
-      const grain = 0.94 + hash2(Math.floor(mx / BAKE_CELL), Math.floor(my / BAKE_CELL), 17 + salt) * 0.12;
-      cellCol.r = br + (tr * grain - br) * outU;
-      cellCol.g = bg + (tg * grain - bg) * outU;
-      cellCol.b = bb + (tb * grain - bb) * outU;
-      cellCol.ao = ao + (1 - ao) * outU;
+  const cache = f.landCellCache;
+  let landMaterialChanged = false;
+  if (fb.gpuOnly) {
+    const melt = heats.map(({ x, y, r }) => `${x},${y},${Math.round(r / 6)}`).join("/");
+    const key = `${s.worldVersion}:${Math.round(snowCov * 12)}:${melt}`;
+    landMaterialChanged = key !== cache.materialKey;
+    if (landMaterialChanged) {
+      cache.materialKey = key;
+      cache.cells.clear();
+      cache.snow = snowCov;
+      cache.heats = heats;
     }
-
-    cellCol.snow = 0;
-    if (snowCov > 0.01) {
-      const hCell = hash2(Math.floor(mx / BAKE_CELL), Math.floor(my / BAKE_CELL), 53 + salt);
-      let melt = 0;
-      for (let hi = 0; hi < heats.length; hi++) {
-        const h = heats[hi];
-        const hx = mx - h.x, hy = my - h.y;
-        const d2 = hx * hx + hy * hy;
-        const rr = h.r + (hCell - 0.5) * 8;
-        if (d2 < rr * rr) {
-          const d = Math.sqrt(d2);
-          const m = clamp((rr - d) / (rr * 0.45), 0, 1);
-          if (m > melt) melt = m;
-        }
-      }
-      const localSnow = clamp(snowCov * (1 - melt) * (0.86 + 0.24 * hCell), 0, 1);
-      cellCol.snow = localSnow;
-      // Warm damp earth halo right along the melt edge around fires & torches
-      if (melt > 0.1 && melt < 0.92) {
-        const damp = 1 - 0.16 * melt * (1 - melt) * 4 * snowCov;
-        cellCol.r *= damp;
-        cellCol.g *= damp;
-        cellCol.b *= damp;
-      }
-      if (localSnow > 0.01) {
-        const sg = 0.95 + hCell * 0.08;
-        let wr = 220 * sg, wg = 229 * sg, wb = 238 * sg;
-        // Roads stay trodden: dirty snow churned with the dirt under it.
-        if (Math.hypot(mx, my) >= 34 && s.isDirtPath(mx, my)) [wr, wg, wb] = dirtySnow([wr, wg, wb], cellCol.r, cellCol.g, cellCol.b, hCell);
-        cellCol.r += (wr - cellCol.r) * localSnow;
-        cellCol.g += (wg - cellCol.g) * localSnow;
-        cellCol.b += (wb - cellCol.b) * localSnow;
-      }
-    }
-  };
+    // Newly exposed cells use the same inputs as retained cells until the
+    // next material update, so moving the window cannot leave color seams.
+    snowCov = cache.snow;
+    fb.gpuLandWetness = { amount: wet, level: f.puddleLevel, rain: f.rain, puddles: bakePuddles, side: BAKE_N, extent: BAKE_R };
+  }
+  const heatSources = fb.gpuOnly ? cache.heats : heats;
+  const hSkyR = horSky[0], hSkyG = horSky[1], hSkyB = horSky[2];
+  const materialParams = { salt, snowCov, heatSources };
+  const material = createLandMaterial(bakeData, materialParams, (x, y) => s.isDirtPath(x, y));
+  const { cellCol, sample: sampleCell } = material;
 
   const drawWaterCell = (
     qx: number, qy: number, step: number, ry: number, hw: number,
@@ -203,193 +177,254 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
   };
 
   // On GPU, keep all land & riverbank skirt triangles resident in a static VBO (`fb.gpuStatic`)
-  // rebuilt only when the hero crosses a 20-unit cell boundary, wetness shifts, or a scorch appears.
+  // Rebuild when coverage or the baked colors change.
   if (fb.gpuOnly) {
     const cellX = Math.floor(cx / CELL);
     const cellY = Math.floor(cy / CELL);
-    const wetStep = Math.round(f.wet * 10);
-    const snowStep = Math.round(snowCov * 12);
-    const meltStep = snowCov > 0.01 ? `${Math.round(s.fireMeltRadius / 6)}:${s.torches.length}` : "0";
-    const scSig = scorches.length > 0 ? `${scorches.length}:${Math.round(scorches[0].x)}:${ scorches[0].ttl >> 5}` : "0";
-    const lKey = `${s.worldVersion}:${cellX}:${cellY}:${groundR}:${wetStep}:${snowStep}:${meltStep}:${scSig}`;
-    if (lKey !== f.staticLandKey) {
-      f.staticLandKey = lKey;
-      f.staticLandVer++;
-      const recs = f.staticLandRecs;
-      const pool = f.staticLandPool;
-      const waterCells = f.staticWaterCells;
-      recs.length = 0;
-      waterCells.length = 0;
-
-      const pushLandTri = (
-        ax: number, ay: number, az: number,
-        bx: number, by: number, bz: number,
-        tx: number, ty: number, tz: number,
-        r: number, g: number, b: number,
-        spec: number, shin: number,
-      ): void => {
-        const idx = recs.length;
-        let t = pool[idx];
-        if (!t) {
-          t = {
-            ax, ay, az, bx, by, bz, cx: tx, cy: ty, cz: tz,
-            r, g, b, lights: fb.lights, pre: null,
-            emit: 0, spec, shin, sunMul: 1, maxPoints: 16,
-            mist: 0, mistR: 0, mistG: 0, mistB: 0, stipple: false, mvx: 0, mvy: 0, mvz: 0,
-          };
-          pool[idx] = t;
-        } else {
-          t.ax = ax; t.ay = ay; t.az = az;
-          t.bx = bx; t.by = by; t.bz = bz;
-          t.cx = tx; t.cy = ty; t.cz = tz;
-          t.r = r; t.g = g; t.b = b;
-          t.lights = fb.lights;
-          t.spec = spec; t.shin = shin;
-        }
-        recs.push(t);
+    const margin = groundR + CELL + FINE;
+    const packed = fb.gpuScorches;
+    let offset = 0;
+    for (const mark of scorches) {
+      // Use the cache cell's bounds so camera motion within it cannot change
+      // the key. Include fine quad centers beyond the coarse-cell cutoff.
+      const reach = margin + mark.r;
+      if (mark.x < cellX * CELL - reach || mark.x > (cellX + 1) * CELL + reach ||
+          mark.y < cellY * CELL - reach || mark.y > (cellY + 1) * CELL + reach) continue;
+      if (offset === packed.length) break;
+      if (mark.r <= 0) continue;
+      packed[offset++] = mark.x;
+      packed[offset++] = mark.y;
+      packed[offset++] = mark.r;
+      packed[offset++] = 0.62 * Math.min(1, mark.ttl / SCORCH_FADE_TICKS);
+    }
+    fb.gpuScorchCount = offset / 4;
+    const lKey = `${cache.materialKey}:${cellX}:${cellY}:${groundR}`;
+    fb.prof?.begin("land-cache");
+    const background = fb.terrainBackground;
+    if (cache.background !== background) {
+      cache.background = background;
+      cache.backgroundWorld = undefined;
+    }
+    const completed = background?.take();
+    if (completed?.world === s.worldVersion && completed.materialKey === cache.materialKey) {
+      for (const cell of completed.cells) {
+        if (cache.cells.size >= LAND_CACHE_LIMIT) break;
+        if (cache.cells.has(cell.key)) continue;
+        cache.cells.set(cell.key, cell);
+        fb.prepareTerrainBlock?.(cell.records, fb.lights !== null);
+      }
+    }
+    const useBackground = background && !background.failed;
+    if (useBackground && !background.busy && cache.backgroundWorld !== s.worldVersion) {
+      const snapshot = { ...s.terrainShape(), ground: { data: baked.data, corner: baked.corner } };
+      if (background.submit({ world: s.worldVersion, materialKey: cache.materialKey, material: materialParams, snapshot, cells: [] })) {
+        cache.backgroundWorld = s.worldVersion;
+      }
+    }
+    const rebuild = lKey !== f.staticLandKey;
+    // While heading toward the rim, seed the next window in small batches
+    // on frames that can reuse all their current geometry.
+    const approach = cache.approach ??= { x: cx, y: cy, key: "", cursor: 0 };
+    const dx = cx - approach.x, dy = cy - approach.y;
+    approach.x = cx;
+    approach.y = cy;
+    const prewarm = !rebuild && !cozy && (!useBackground || !background.busy) && Math.max(Math.abs(cx), Math.abs(cy)) > BAKE_R - groundR &&
+        (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) && cache.cells.size < LAND_CACHE_LIMIT;
+    if (rebuild || prewarm) {
+      const buildCell = createLandCellBuilder(baked, material, f.heightAt,
+        x => s.riverCenterY(x), x => s.riverHalfWidth(x), fb.lights);
+      const landCell = (x: number, y: number, shape: number, key: number): CachedLandCell => {
+        const cached = cache.cells.get(key);
+        if (cached) return cached;
+        const cell = buildCell(x, y, shape, key);
+        cache.cells.set(key, cell);
+        return cell;
       };
 
-      const buildStaticQuad = (
-        qx: number, qy: number, step: number,
-        z00: number, z10: number, z01: number, z11: number,
-        ry: number, hw: number, stitchMask: number,
-      ): void => {
-        const mx = qx + step * 0.5, my = qy + step * 0.5;
-        const rd = Math.abs(my - ry);
-        // The land is one continuous surface, riverbed included (it dips well under
-        // the water), and the water is a flat plane reaching a cell under each bank:
-        // the depth test cuts the shoreline where the ground crosses water level, a
-        // smooth line through the triangles instead of whole cells in steps.
-        if (rd < hw + step) {
-          // Water colour from the river side of the cell, so a bank cell's plane matches its neighbours.
-          const wy = rd < hw ? my : ry + Math.sign(my - ry) * Math.max(0, hw - step * 0.5);
-          const wi = bakeIndex(mx, wy);
-          sampleCell(mx, wy, wi, z00, z10, z01, z11, step);
-          waterCells.push({
-            qx, qy, step, ry, hw,
-            br: wi < 0 ? 74 : cellCol.r, bg: wi < 0 ? 138 : cellCol.g, bb: wi < 0 ? 158 : cellCol.b,
-          });
-        }
-        if (rd < hw) {
-          // Riverbed: wet earth, seen only where it rises out of the water at the edges.
-          pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, 70, 66, 52, 0.3, 12);
-          pushLandTri(qx, qy, z00, qx + step, qy + step, z11, qx, qy + step, z01, 66, 62, 48, 0.3, 12);
-          return;
-        }
-        const bi = bakeIndex(mx, my);
-        sampleCell(mx, my, bi, z00, z10, z01, z11, step);
-        const br = cellCol.r, bg = cellCol.g, bb = cellCol.b, ao = cellCol.ao;
-        let sc = 1;
-        for (let i = 0; i < scorches.length; i++) {
-          const dz = scorches[i];
-          const sx = mx - dz.x, sy = my - dz.y, ds2 = sx * sx + sy * sy;
-          if (ds2 < dz.r * dz.r) {
-            const u = 1 - Math.sqrt(ds2) / dz.r;
-            sc *= 1 - 0.62 * u * Math.min(1, dz.ttl / 300);
-          }
-        }
-        let aoA = ao, aoB = ao;
-        if (bi >= 0) {
-          const m = BAKE_N + 1;
-          const cx0 = Math.round((qx + BAKE_R) / BAKE_CELL), cy0 = Math.round((qy + BAKE_R) / BAKE_CELL);
-          const span = Math.max(1, Math.round(step / BAKE_CELL));
-          if (cx0 >= 0 && cy0 >= 0 && cx0 + span <= BAKE_N && cy0 + span <= BAKE_N) {
-            const c00 = bakeCorner[cy0 * m + cx0], c10 = bakeCorner[cy0 * m + cx0 + span];
-            const c01 = bakeCorner[(cy0 + span) * m + cx0], c11 = bakeCorner[(cy0 + span) * m + cx0 + span];
-            aoA = (c00 + c10 + c11) / 3;
-            aoB = (c00 + c11 + c01) / 3;
-          }
-        }
-        const puddle = bi >= 0 && f.wet > 0.12 ? (bakePuddles[bi] / 255) * f.wet : 0;
-        const wk = sc * wetK * (1 - 0.16 * puddle);
-        const vA = aoA * wk, vB = aoB * wk * 0.95;
-        let rA = clamp(Math.round(br * vA), 0, 255), gA = clamp(Math.round(bg * vA), 0, 255), bA = clamp(Math.round(bb * vA), 0, 255);
-        let rB = clamp(Math.round(br * vB), 0, 255), gB = clamp(Math.round(bg * vB), 0, 255), bB = clamp(Math.round(bb * vB), 0, 255);
-        if (puddle > 0) {
-          const pk = 0.22 * puddle;
-          rA = Math.round(rA + (hSkyR - rA) * pk); gA = Math.round(gA + (hSkyG - gA) * pk); bA = Math.round(bA + (hSkyB - bA) * pk);
-          rB = Math.round(rB + (hSkyR - rB) * pk); gB = Math.round(gB + (hSkyG - gB) * pk); bB = Math.round(bB + (hSkyB - bB) * pk);
-        }
-        const landSpec = 0.35 * f.wet + 0.65 * puddle + 0.28 * cellCol.snow;
-        const landShin = puddle > 0 ? 14 : 10;
-        if (stitchMask === 0) {
-          pushLandTri(qx, qy, z00, qx + step, qy, z10, qx + step, qy + step, z11, rA, gA, bA, landSpec, landShin);
-          pushLandTri(qx, qy, z00, qx + step, qy + step, z11, qx, qy + step, z01, rB, gB, bB, landSpec, landShin);
-        } else {
-          const zc = f.heightAt(mx, my);
-          const x2 = qx + step, y2 = qy + step;
-          if (stitchMask & 1) {
-            const zm = f.heightAt(mx, qy);
-            pushLandTri(mx, my, zc, qx, qy, z00, mx, qy, zm, rA, gA, bA, landSpec, landShin);
-            pushLandTri(mx, my, zc, mx, qy, zm, x2, qy, z10, rA, gA, bA, landSpec, landShin);
-          } else pushLandTri(mx, my, zc, qx, qy, z00, x2, qy, z10, rA, gA, bA, landSpec, landShin);
-          if (stitchMask & 2) {
-            const zm = f.heightAt(x2, my);
-            pushLandTri(mx, my, zc, x2, qy, z10, x2, my, zm, rA, gA, bA, landSpec, landShin);
-            pushLandTri(mx, my, zc, x2, my, zm, x2, y2, z11, rB, gB, bB, landSpec, landShin);
-          } else pushLandTri(mx, my, zc, x2, qy, z10, x2, y2, z11, rA, gA, bA, landSpec, landShin);
-          if (stitchMask & 4) {
-            const zm = f.heightAt(mx, y2);
-            pushLandTri(mx, my, zc, x2, y2, z11, mx, y2, zm, rB, gB, bB, landSpec, landShin);
-            pushLandTri(mx, my, zc, mx, y2, zm, qx, y2, z01, rB, gB, bB, landSpec, landShin);
-          } else pushLandTri(mx, my, zc, x2, y2, z11, qx, y2, z01, rB, gB, bB, landSpec, landShin);
-          if (stitchMask & 8) {
-            const zm = f.heightAt(qx, my);
-            pushLandTri(mx, my, zc, qx, y2, z01, qx, my, zm, rB, gB, bB, landSpec, landShin);
-            pushLandTri(mx, my, zc, qx, my, zm, qx, qy, z00, rA, gA, bA, landSpec, landShin);
-          } else pushLandTri(mx, my, zc, qx, y2, z01, qx, qy, z00, rB, gB, bB, landSpec, landShin);
-        }
+      const shapeAt = (y: number, fineX: boolean, sideStitch: number, fy0: number, fy1: number): number => {
+        if (y >= fy0 && y < fy1) return fineX ? FINE_CELL : sideStitch;
+        if (fineX && y + CELL === fy0) return 4;
+        if (fineX && y === fy1) return 1;
+        return 0;
       };
-
-      for (let x = x0; x < x1; x += CELL) {
-        const mx = x + CELL * 0.5;
-        const dx = mx - cx, dx2 = dx * dx;
-        const inFineX = x >= fx0 && x < fx1;
-        const ryM = s.riverCenterY(mx), hwM = s.riverHalfWidth(mx);
-        const ryL = inFineX ? s.riverCenterY(x + FINE * 0.5) : ryM;
-        const hwL = inFineX ? s.riverHalfWidth(x + FINE * 0.5) : hwM;
-        const ryR = inFineX ? s.riverCenterY(x + FINE * 1.5) : ryM;
-        const hwR = inFineX ? s.riverHalfWidth(x + FINE * 1.5) : hwM;
-        for (let y = y0; y < y1; y += CELL) {
-          const my = y + CELL * 0.5;
-          const dy = my - cy;
-          if (dx2 + dy * dy > maxR2) continue;
-          const inFineY = y >= fy0 && y < fy1;
-          if (inFineX && inFineY) {
-            const z00 = f.heightAt(x, y), z10 = f.heightAt(x + FINE, y), z20 = f.heightAt(x + CELL, y);
-            const z01 = f.heightAt(x, y + FINE), z11 = f.heightAt(mx, my), z21 = f.heightAt(x + CELL, y + FINE);
-            const z02 = f.heightAt(x, y + CELL), z12 = f.heightAt(x + FINE, y + CELL), z22 = f.heightAt(x + CELL, y + CELL);
-            buildStaticQuad(x, y, FINE, z00, z10, z01, z11, ryL, hwL, 0);
-            buildStaticQuad(x + FINE, y, FINE, z10, z20, z11, z21, ryR, hwR, 0);
-            buildStaticQuad(x, y + FINE, FINE, z01, z11, z02, z12, ryL, hwL, 0);
-            buildStaticQuad(x + FINE, y + FINE, FINE, z11, z21, z12, z22, ryR, hwR, 0);
-          } else {
-            let mask = 0;
-            if (inFineX) {
-              if (y + CELL === fy0) mask |= 4;
-              else if (y === fy1) mask |= 1;
-            }
-            if (inFineY) {
-              if (x + CELL === fx0) mask |= 2;
-              else if (x === fx1) mask |= 8;
-            }
-            const z00 = f.heightAt(x, y), z20 = f.heightAt(x + CELL, y);
-            const z02 = f.heightAt(x, y + CELL), z22 = f.heightAt(x + CELL, y + CELL);
-            buildStaticQuad(x, y, CELL, z00, z20, z02, z22, ryM, hwM, mask);
+      if (rebuild) publish: {
+        const reason = landMaterialChanged ? "land-material" : "land-coverage";
+        fb.prof?.begin(reason);
+        const previous = cache.published;
+        // A nearby, same-size window can reuse the previous mesh for one frame.
+        // Large moves and radius/material changes publish immediately.
+        const canWait = !!(useBackground && previous && cache.deferredKey !== lKey &&
+          previous.materialKey === cache.materialKey && previous.radius === groundR &&
+          Math.hypot(cx - previous.x, cy - previous.y) <= CELL);
+        const required: TerrainWork["cells"] = [];
+        const waterCells = canWait ? [] : f.staticWaterCells;
+        const visible: CachedLandCell[] = [];
+        const chunkCells: LandChunkCells[] = [];
+        const firstChunkY = Math.floor(y0 / CHUNK_SIZE) * CHUNK_SIZE;
+        let chunkColumn: (LandChunkCells | undefined)[] = [];
+        let lastChunkX = -Infinity;
+        waterCells.length = 0;
+        for (let x = x0; x < x1; x += CELL) {
+          const chunkX = Math.floor(x / CHUNK_SIZE) * CHUNK_SIZE;
+          if (chunkX !== lastChunkX) {
+            chunkColumn = [];
+            lastChunkX = chunkX;
           }
+          const cellColumn = x / CELL * LAND_ROW_STRIDE;
+          const mx = x + CELL * 0.5;
+          const dx = mx - cx, dx2 = dx * dx;
+          if (dx2 > maxR2) continue;
+          const span = Math.sqrt(maxR2 - dx2);
+          let firstY = Math.max(y0, Math.floor((cy - span - CELL * 0.5) / CELL) * CELL);
+          let lastY = Math.min(y1 - CELL, Math.ceil((cy + span - CELL * 0.5) / CELL) * CELL);
+          // Use the original squared-distance rule at the endpoints, including exact tangencies.
+          while (firstY <= lastY && dx2 + (firstY + CELL * 0.5 - cy) ** 2 > maxR2) firstY += CELL;
+          while (lastY >= firstY && dx2 + (lastY + CELL * 0.5 - cy) ** 2 > maxR2) lastY -= CELL;
+          const fineX = x >= fx0 && x < fx1;
+          const sideStitch = x + CELL === fx0 ? 2 : x === fx1 ? 8 : 0;
+          let cellKey = (cellColumn + firstY / CELL) * (FINE_CELL + 1);
+          let row = Math.floor((firstY - firstChunkY) / CHUNK_SIZE);
+          let nextRowY = firstChunkY + (row + 1) * CHUNK_SIZE;
+          for (let y = firstY; y <= lastY; y += CELL, cellKey += FINE_CELL + 1) {
+            const shape = shapeAt(y, fineX, sideStitch, fy0, fy1);
+            const key = cellKey + shape;
+            const cached = cache.cells.get(key);
+            if (!cached && canWait) {
+              if (required.length < 96) required.push({ x, y, shape, key });
+              continue;
+            }
+            const cell = cached ?? landCell(x, y, shape, key);
+            visible.push(cell);
+            if (y === nextRowY) { row++; nextRowY += CHUNK_SIZE; }
+            let chunk = chunkColumn[row];
+            if (!chunk) {
+              chunk = { x: chunkX, y: firstChunkY + row * CHUNK_SIZE, cells: [] };
+              chunkColumn[row] = chunk;
+              chunkCells.push(chunk);
+            }
+            chunk.cells.push(cell);
+            if (cell.water.length) for (const water of cell.water) waterCells.push(water);
+          }
+        }
+        if (required.length && useBackground) {
+          cache.deferredKey = lKey;
+          background.submit({ world: s.worldVersion, materialKey: cache.materialKey, material: materialParams, cells: required });
+          fb.prof?.end(reason);
+          break publish;
+        }
+        if (canWait) {
+          f.staticWaterCells.length = 0;
+          for (const water of waterCells) f.staticWaterCells.push(water);
+        }
+        cache.deferredKey = undefined;
+        cache.published = { x: cx, y: cy, radius: groundR, materialKey: cache.materialKey };
+        f.staticLandKey = lKey;
+        f.staticLandVer++;
+        const chunks: PortTerrainChunk[] = [];
+        const next = new Map<string, { cells: CachedLandCell[]; geometry: PortTerrainChunk }>();
+        const lights = fb.lights;
+        for (const { x, y, cells } of chunkCells) {
+          const key = `${x}:${y}`;
+          let chunk = cache.chunks.get(key);
+          if (!chunk || chunk.cells.length !== cells.length || cells.some((c, i) => c !== chunk!.cells[i])) {
+            const blocks = cells.map(c => c.records);
+            const triCount = blocks.reduce((n, block) => n + block.length, 0);
+            let records: PortTri[] | undefined;
+            chunk = { cells, geometry: {
+              key, bounds: [x, y, x + CHUNK_SIZE, y + CHUNK_SIZE], blocks, triCount,
+              get records() {
+                if (records) return records;
+                records = [];
+                for (const block of blocks) for (const tri of block) {
+                  tri.lights = lights;
+                  records.push(tri);
+                }
+                return records;
+              },
+            } };
+          }
+          next.set(key, chunk);
+          if (chunk.geometry.triCount) chunks.push(chunk.geometry);
+        }
+        cache.chunks = next;
+        // Keep recently visited cells and both LODs for reversals and the moving
+        // fine-detail boundary. Drop off-screen variants if the cache fills.
+        if (cache.cells.size > LAND_CACHE_LIMIT) {
+          cache.cells.clear();
+          for (const cell of visible) cache.cells.set(cell.key, cell);
+        }
+        let combined: PortTri[] | undefined;
+        cache.land = {
+          key: "lf-land", version: f.staticLandVer, chunks,
+          // Keep the original ordering for the software comparison harness.
+          get records() {
+            if (combined) return combined;
+            combined = [];
+            for (const cell of visible) for (const tri of cell.records) {
+              tri.lights = lights;
+              combined.push(tri);
+            }
+            return combined;
+          },
+        };
+        fb.prof?.end(reason);
+      } else {
+        // A diagonal walk can cross one grid line several frames before the other.
+        const ticksX = Math.abs(dx) > 0.1 ? ((cellX + (dx > 0 ? 1 : 0)) * CELL - cx) / dx : Infinity;
+        const ticksY = Math.abs(dy) > 0.1 ? ((cellY + (dy > 0 ? 1 : 0)) * CELL - cy) / dy : Infinity;
+        const aheadX = ticksX <= ticksY + 1 ? Math.sign(dx) * CELL : 0;
+        const aheadY = ticksY <= ticksX + 1 ? Math.sign(dy) * CELL : 0;
+        const key = `${lKey}:${aheadX}:${aheadY}`;
+        if (approach.key !== key) { approach.key = key; approach.cursor = 0; }
+        const rows = (y1 - y0) / CELL;
+        const columns = (x1 - x0) / CELL;
+        const count = columns * rows;
+        const end = Math.min(count, approach.cursor + 650);
+        const requests: TerrainWork["cells"] = [];
+        let prepared = 0;
+        for (; approach.cursor < end && prepared < 40; approach.cursor++) {
+          // Reach the leading edge first, even when fast movement leaves only
+          // a few frames before the current terrain window has to move.
+          const acrossX = aheadX !== 0;
+          const major = Math.floor(approach.cursor / (acrossX ? rows : columns));
+          const minor = approach.cursor % (acrossX ? rows : columns);
+          const column = acrossX ? major : minor;
+          const row = acrossX ? minor : major;
+          const x = x0 + aheadX + (aheadX > 0 ? columns - 1 - column : column) * CELL;
+          const y = y0 + aheadY + (aheadY > 0 ? rows - 1 - row : row) * CELL;
+          const dx = x + CELL * 0.5 - cx - aheadX, dy = y + CELL * 0.5 - cy - aheadY;
+          if (dx * dx + dy * dy > maxR2) continue;
+          const nextFineStart = fx0 + aheadX, nextFineEnd = fx1 + aheadX;
+          const fineX = x >= nextFineStart && x < nextFineEnd;
+          const sideStitch = x + CELL === nextFineStart ? 2 : x === nextFineEnd ? 8 : 0;
+          const shape = shapeAt(y, fineX, sideStitch, fy0 + aheadY, fy1 + aheadY);
+          const key = (x / CELL * LAND_ROW_STRIDE + y / CELL) * (FINE_CELL + 1) + shape;
+          if (cache.cells.has(key)) continue;
+          if (useBackground) requests.push({ x, y, shape, key });
+          else {
+            const preparedCell = landCell(x, y, shape, key);
+            fb.prepareTerrainBlock?.(preparedCell.records, fb.lights !== null);
+          }
+          prepared++;
+        }
+        if (useBackground && requests.length) {
+          background.submit({ world: s.worldVersion, materialKey: cache.materialKey, material: materialParams, cells: requests });
         }
       }
     }
-    // Keep static land rig pointer current for the active frame's light rig.
-    const recs = f.staticLandRecs;
-    for (let i = 0; i < recs.length; i++) recs[i].lights = fb.lights;
-    fb.gpuStatic = { key: "lf-land", version: f.staticLandVer, records: recs };
-    // Stream only the animated river water cells each frame.
+    fb.prof?.end("land-cache");
+    fb.gpuStatic = cache.land ?? null;
     const waterCells = f.staticWaterCells;
-    for (let i = 0; i < waterCells.length; i++) {
-      const w = waterCells[i];
-      drawWaterCell(w.qx, w.qy, w.step, w.ry, w.hw, w.br, w.bg, w.bb);
+    fb.prof?.begin("river");
+    if (fb.drawResidentRiver) {
+      fb.drawResidentRiver(f.staticLandVer, waterCells);
+    } else {
+      for (let i = 0; i < waterCells.length; i++) {
+        const w = waterCells[i];
+        drawWaterCell(w.qx, w.qy, w.step, w.ry, w.hw, w.br, w.bg, w.bb);
+      }
     }
+    fb.prof?.end("river");
     return;
   }
 
@@ -442,7 +477,7 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
       const sx = mx - dz.x, sy = my - dz.y, ds2 = sx * sx + sy * sy;
       if (ds2 < dz.r * dz.r) {
         const u = 1 - Math.sqrt(ds2) / dz.r;
-        sc *= 1 - 0.62 * u * Math.min(1, dz.ttl / 300);
+        sc *= 1 - 0.62 * u * Math.min(1, dz.ttl / SCORCH_FADE_TICKS);
       }
     }
     let aoA = ao, aoB = ao;
@@ -457,8 +492,11 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
         aoB = (c00 + c11 + c01) / 3;
       }
     }
-    const puddle = bi >= 0 && f.wet > 0.12 ? (bakePuddles[bi] / 255) * f.wet : 0;
-    const wk = sc * wetK * (1 - 0.16 * puddle);
+    const pm = bi >= 0 && bakePuddles[bi] >= 140 ? bakePuddles[bi] / 255 : 0;
+    // Deeper hollows (higher mark) fill first, as puddleCellFill in PUDDLE_GLSL.
+    const puddle = pm > 0 && f.puddleLevel > 0.12 ? pm * clamp((f.puddleLevel - (1 - clamp((pm - 0.55) / 0.45, 0, 1)) * 0.55) / 0.45, 0, 1) : 0;
+    const shelter = bi >= 0 && bakePuddles[bi] > 0 && bakePuddles[bi] < 140 ? bakePuddles[bi] / 120 : 0;
+    const wk = sc * (1 - 0.22 * wet * (1 - 0.85 * shelter)) * (1 - 0.16 * puddle);
     const vA = aoA * wk, vB = aoB * wk * 0.95;
     let rA = clamp(Math.round(br * vA), 0, 255), gA = clamp(Math.round(bg * vA), 0, 255), bA = clamp(Math.round(bb * vA), 0, 255);
     let rB = clamp(Math.round(br * vB), 0, 255), gB = clamp(Math.round(bg * vB), 0, 255), bB = clamp(Math.round(bb * vB), 0, 255);
@@ -577,22 +615,37 @@ export function drawTerrainAndRiver(f: TerrainFrame): void {
 /** Draw the arched wooden plank bridges. */
 export function drawBridge(f: TerrainFrame, cam: Cam3D, b: BridgeSpec): void {
   const fb = f.fb;
-  fb.drawMesh(cam, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, charTint(f.afterlife));
+  fb.drawMesh(cam, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, charTint(Math.max(f.afterlife, 0.6 * f.bridgeFire)));
   drawMeshFlames(fb, cam, f.sim, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, f.afterlife, BRIDGE_FLAMES);
+  // No Bridges (a Valhalla oath): at night the deck burns end to end, so it reads as barred.
+  if (f.bridgeFire > 0.05) {
+    const k = f.bridgeFire, s = f.sim;
+    drawMeshFlames(fb, cam, s, f.bridgeMesh, b.x, b.y, 0.5, b.yaw, 1, k, BARRED_FLAMES);
+    // And down the middle of the deck, so it reads as burning, not lit.
+    const ax = Math.cos(b.yaw), ay = Math.sin(b.yaw);
+    for (let i = 0; i < 5; i++) {
+      const along = (i / 4 - 0.5) * 1.3 * b.halfLen;
+      const x = b.x + ax * along, y = b.y + ay * along;
+      drawVoxelFlame(fb, cam, {
+        x, y, baseZ: s.surfaceZ(x, y) - 0.4, size: 1.1 * k, heat: 0.7 + 0.25 * ((i * 37) % 5) / 5, glowK: 0.8 * k,
+        daylight: s.daylight, windX: -0.6, windY: 0, t: s.t + i * 13, calm: s.calm, emberBed: true, smoke: !fb.stipple, lite: true,
+      });
+    }
+  }
 }
 
 /** In the afterlife the bridges' rails burn, and the fence posts and cave arches carry a flame. */
 const BRIDGE_FLAMES: MeshFlameOpts = { count: 6, size: 0.45, topFrac: 0.55 };
+const BARRED_FLAMES: MeshFlameOpts = { count: 8, size: 0.6, topFrac: 0.4 };
 const ARCH_FLAMES: MeshFlameOpts = { count: 3, size: 0.5, topFrac: 0.6 };
 
 export function drawFences(f: TerrainFrame, cam: Cam3D, fx: number, fy: number, fz: number): void {
   const s = f.sim;
   const fb = f.fb;
-  const cozy = f.cozyBlend > 0.05;
   const df = f.detailFocus();
   const cx = df.x;
   const cy = df.y;
-  const propR = cozy ? (fb.gpuOnly ? 820 : 540) : (fb.gpuOnly ? 500 : PROP_RADIUS);
+  const propR = f.propRadius();
   const propR2 = propR * propR;
 
   for (const fence of s.fences) {

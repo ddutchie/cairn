@@ -13,7 +13,7 @@ import type { SimCtx } from "./ctx";
 
 export type FireCtx = Pick<SimCtx,
   | "addScore" | "armor" | "burst" | "calm" | "canWalkTo" | "cave" | "relicLevel" | "relicStats" | "endRun" | "events" | "fire"
-  | "hasOath" | "hasSkill" | "hero" | "heroClass"
+  | "hasOath" | "hasSkill" | "hero" | "heroClass" | "phase"
   | "nearbyEdgeEvent" | "nearbyNpc" | "nearbyRimNomad" | "nextId" | "nightsSurvived" | "particles" | "pops"
   | "rand" | "shake" | "soundAt" | "state" | "surfaceZ" | "torches">;
 
@@ -46,13 +46,15 @@ export class FireSystem {
 
   /** Can the player stoke / light the main fire right now? */
   get canFeedFire(): boolean {
+    // Cold Hearth (a Valhalla oath): the fire takes no wood after dark.
+    if (this.ctx.hasOath("cold-hearth") && this.ctx.phase === "night") return false;
     return this.ctx.state === "play" && this.ctx.hero.wood > 0 && this.heroFireDist <= FIRE_FEED_RANGE;
   }
 
   get canPlaceTorch(): boolean {
     return (
       this.ctx.state === "play" &&
-      !this.ctx.hasOath("no-torches") &&
+      !this.ctx.hasOath("no-torches") && !this.ctx.hasOath("lantern-bearer") &&
       this.ctx.hero.wood >= TORCH_COST &&
       this.ctx.torches.length < MAX_TORCHES &&
       !this.ctx.nearbyNpc &&
