@@ -160,8 +160,10 @@ export class WeatherFx {
     const t = this.type;
     if (t === "none" || this.pool.length === 0 || (dx === 0 && dy === 0)) return;
     const w = this.w, h = this.h;
-    const xMin = -10, xSpan = w + 20;
-    const yMin = -8, ySpan = h + 16;
+    // The same band drops live in (spawn starts them up to 18 px above the top, and up to 22 px
+    // upwind of a side): narrower, and every new drop would wrap to the far edge at the first pan.
+    const xMin = -24, xSpan = w + 48;
+    const yMin = -20, ySpan = h + 32;
     const pool = this.pool;
     for (let i = 0; i < pool.length; i++) {
       const d = pool[i];

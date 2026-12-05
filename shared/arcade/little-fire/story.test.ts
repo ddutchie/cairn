@@ -67,3 +67,26 @@ describe("rain on a tall screen", () => {
     expect(ys.filter(y => y > h * 0.75).length).toBeGreaterThan(ys.length * 0.12);
   });
 });
+
+describe("rain under a moving camera", () => {
+  it("stays spread over the whole screen however the camera pans", () => {
+    for (const [px, py, wind] of [[0, 0.5, 0], [0, -1.5, 0.3], [1.2, 0, -0.5], [-0.8, 1, 0.6]]) {
+      const fx = new WeatherFx(140, 7, 233 * 320);
+      const gx = [0, 0, 0, 0], gy = [0, 0, 0, 0];
+      for (let t = 0; t < 1500; t++) {
+        fx.step("rain", 1, wind, 233, 320);
+        fx.pan(px, py);
+        if (t < 300) continue;
+        for (const d of (fx as unknown as { pool: { x: number; y: number }[] }).pool) {
+          if (d.x < 0 || d.x >= 233 || d.y < 0 || d.y >= 320) continue;
+          gx[Math.floor((d.x / 233) * 4)]++;
+          gy[Math.floor((d.y / 320) * 4)]++;
+        }
+      }
+      for (const g of [gx, gy]) {
+        const mean = g.reduce((a, b) => a + b) / 4;
+        for (const v of g) expect(Math.abs(v / mean - 1), `pan ${px},${py} wind ${wind}: ${g.join(" ")}`).toBeLessThan(0.2);
+      }
+    }
+  });
+});
