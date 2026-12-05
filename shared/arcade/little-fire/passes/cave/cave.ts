@@ -8,7 +8,7 @@ import { PixelPainter } from "../../../pixel/painter";
 import { clamp } from "../../../pixel/kinds";
 import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budget";
 import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
-import { drawMovingRig, drawRig, HUMANOID_SLOTS, humanoidPose, idleLayer } from "../../../pixel/rig";
+import { drawMovingRig, drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
 import { hash2, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
@@ -28,7 +28,7 @@ import type { LittleFireSim } from "../../sim";
 import { evaluateFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { drawHearingDebug, drawSlamRings } from "../fx";
-import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, knockdownPose } from "../hero";
+import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, evaluateHero } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -521,21 +521,13 @@ export function drawCave(f: CaveFrame): void {
   if (revealing) {
     drawChestPresent(f, cam, chestX, chestY - CHEST_STAGE.heroBack, chestLevel, opening);
   } else {
-    const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
-    const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
-    const pose = humanoidPose(kit.parts.length, kit.slot, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
-    if (!s.calm && swing < 0) {
-      const moving = Math.abs(hero.walkPhase - f.lastWalk) > 1e-4 ? 1 : 0;
-      if (s.hitstop <= 0) { f.lastWalk = hero.walkPhase; f.heroMove += (moving - f.heroMove) * 0.25; }
-      idleLayer(pose, kit.slot, s.animT, 1 - f.heroMove);
-    }
-    const downK = knockdownPose(f, kit, pose);
-    drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
+    const look = evaluateHero(f);
+    drawMovingRig(hero, fb, cam, look.kit, look.pose, hero.x + look.lungeX, hero.y + look.lungeY, hero.z + look.zOff, -hero.yaw + Math.PI, 1.3, 1, look.pitch);
     drawHealGlow(f, cam);
     // Hip lantern hung from the belt on the hero's free (right) side: clip, base, cap, and voxel flame.
     const hipX = hero.x + fwdX * 1.2 + rightX * 4.2;
     const hipY = hero.y + fwdY * 1.2 + rightY * 4.2;
-    const hipZ = hero.z + 10.6 - 6.0 * downK;
+    const hipZ = hero.z + 10.6 - 6.0 * look.down;
     fb.drawRibbon(cam, hipX, hipY, hipZ, lanternX, lanternY, lanternZ + 2.0, 0.45, 68, 56, 50, 255);
     fb.drawBox(cam, lanternX - 1.1, lanternY - 1.1, lanternZ - 1.5, lanternX + 1.1, lanternY + 1.1, lanternZ - 0.8, 58, 48, 44);
     fb.drawBox(cam, lanternX - 1.2, lanternY - 1.2, lanternZ + 1.6, lanternX + 1.2, lanternY + 1.2, lanternZ + 2.3, 58, 48, 44);
