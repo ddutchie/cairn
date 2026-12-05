@@ -1,5 +1,5 @@
 /** todo_write: the session's working checklist. The latest list replaces the previous one. */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import { ok } from "./schema";
 

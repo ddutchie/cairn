@@ -1,7 +1,7 @@
 /** search_sessions / read_session: look up earlier chats and coding sessions in the same workspace. */
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import { listSessions, readSession, SESSION_FILE } from "../session/log";
 import { deriveTitle } from "../session/history";

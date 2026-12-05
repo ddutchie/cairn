@@ -1,5 +1,5 @@
 /** schedule_create / schedule_list / schedule_cancel: reminders that prompt this session later. */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import type { ScheduleEntry } from "../events";
 import { fail, ok } from "./schema";

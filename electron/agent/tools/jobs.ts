@@ -1,5 +1,5 @@
 /** job_output / job_kill: look in on and stop background shell jobs. */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import type { JobRegistry } from "../jobs";
 import { fail, ok } from "./schema";

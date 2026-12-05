@@ -9,6 +9,7 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { Path2D as Path2DImpl } from "@napi-rs/canvas";
 
 // jsdom has no ResizeObserver, but components (e.g. the callout widget, which
 // re-measures on height changes) reference it. A no-op stub lets them mount;
@@ -19,6 +20,12 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
+}
+
+// jsdom 31 draws 2D canvases with @napi-rs/canvas but doesn't expose Path2D,
+// which the graph canvases build their batches with; use the canvas's own.
+if (typeof globalThis.Path2D === "undefined") {
+  globalThis.Path2D = Path2DImpl as unknown as typeof Path2D;
 }
 
 // jsdom does not implement matchMedia. Theme-aware components (e.g. AccentPicker
