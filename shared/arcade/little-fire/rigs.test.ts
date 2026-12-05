@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRig, RigSpecError, resolveParents, type RigKit } from "../pixel/rig";
+import { buildRig, RigSpecError, resolveParents, meshShellIssues } from "../pixel/rig";
 import { CharacterRigs } from "./character-rigs";
 import { ARMOR, WEAPONS, type ArmorId, type WeaponId } from "./equipment";
 import { FOES } from "./foes";
@@ -7,40 +7,16 @@ import { heroModel, type FoeKind, type HeroClass, type NpcRole } from "./models"
 
 const rigs = new CharacterRigs();
 
-/**
- * Problems with a kit's part meshes as closed, outward-facing shells. A closed
- * surface's face normals sum to zero (an open side leaves its missing faces'
- * normal behind), and outward winding encloses positive volume.
- */
-function shellIssues(label: string, kit: RigKit): string[] {
-  const out: string[] = [];
-  kit.parts.forEach((part, i) => {
-    let nx = 0, ny = 0, nz = 0, vol = 0, area = 0;
-    for (const t of part.mesh.tris) {
-      const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az;
-      const vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
-      const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
-      nx += cx; ny += cy; nz += cz;
-      area += Math.hypot(cx, cy, cz);
-      vol += t.ax * (t.by * t.cz - t.bz * t.cy) - t.ay * (t.bx * t.cz - t.bz * t.cx) + t.az * (t.bx * t.cy - t.by * t.cx);
-    }
-    if (!part.mesh.tris.length) return;
-    if (Math.hypot(nx, ny, nz) > area * 1e-6 + 1e-6) out.push(`${label} part ${i} (${part.name}) is open: [${nx.toFixed(1)}, ${ny.toFixed(1)}, ${nz.toFixed(1)}]`);
-    if (vol <= 0) out.push(`${label} part ${i} (${part.name}) winds inward`);
-  });
-  return out;
-}
-
 describe("every rig part is a closed, outward-facing mesh", () => {
   it("foes, heroes, keepers, the penguin and cave bosses", async () => {
     const found: string[] = [];
-    for (const kind of Object.keys(FOES) as FoeKind[]) for (const cave of [false, true]) found.push(...shellIssues(`${kind}${cave ? " (cave)" : ""}`, rigs.foeRig(kind, cave).kit));
-    for (const cls of ["range", "magic", "melee"] as HeroClass[]) found.push(...shellIssues(cls, rigs.heroRig(cls, "clothes", "standard")));
-    for (const role of ["smith", "wayfarer", "keeper", "mystic", "peddler"] as NpcRole[]) found.push(...shellIssues(role, rigs.getNpcRig(role, "#ffb347")));
-    found.push(...shellIssues("penguin", rigs.getPenguinRig()));
+    for (const kind of Object.keys(FOES) as FoeKind[]) for (const cave of [false, true]) found.push(...meshShellIssues(`${kind}${cave ? " (cave)" : ""}`, rigs.foeRig(kind, cave).kit));
+    for (const cls of ["range", "magic", "melee"] as HeroClass[]) found.push(...meshShellIssues(cls, rigs.heroRig(cls, "clothes", "standard")));
+    for (const role of ["smith", "wayfarer", "keeper", "mystic", "peddler"] as NpcRole[]) found.push(...meshShellIssues(role, rigs.getNpcRig(role, "#ffb347")));
+    found.push(...meshShellIssues("penguin", rigs.getPenguinRig()));
     const { buildCaveBossRig } = await import("./cave-boss-models");
     const { caveBossFor } = await import("./cave-boss");
-    for (let i = 0; i < 15; i++) found.push(...shellIssues(`boss ${i}`, buildCaveBossRig(caveBossFor(i))));
+    for (let i = 0; i < 15; i++) found.push(...meshShellIssues(`boss ${i}`, buildCaveBossRig(caveBossFor(i))));
     expect(found).toEqual([]);
   });
 });

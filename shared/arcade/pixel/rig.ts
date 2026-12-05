@@ -216,7 +216,34 @@ export function buildRig(
   }
   const slot: Partial<Record<JointName, number>> = {};
   specs.forEach((spec, i) => { slot[spec.name] = i; });
-  return { parts, slot, cz, rad: rad * 1.2, issues };
+  const kit = { parts, slot, cz, rad: rad * 1.2, issues };
+  // Every part must be a closed, outward shell (a swung part shows any side).
+  issues.push(...meshShellIssues("", kit).map((m) => m.trimStart()));
+  return kit;
+}
+
+/**
+ * Problems with a kit's part meshes as closed, outward-facing shells. A closed
+ * surface's face normals sum to zero (an open side leaves its missing faces'
+ * normal behind), and outward winding encloses positive volume.
+ */
+export function meshShellIssues(label: string, kit: RigKit): string[] {
+  const out: string[] = [];
+  kit.parts.forEach((part, i) => {
+    let nx = 0, ny = 0, nz = 0, vol = 0, area = 0;
+    for (const t of part.mesh.tris) {
+      const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az;
+      const vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
+      const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+      nx += cx; ny += cy; nz += cz;
+      area += Math.hypot(cx, cy, cz);
+      vol += t.ax * (t.by * t.cz - t.bz * t.cy) - t.ay * (t.bx * t.cz - t.bz * t.cx) + t.az * (t.bx * t.cy - t.by * t.cx);
+    }
+    if (!part.mesh.tris.length) return;
+    if (Math.hypot(nx, ny, nz) > area * 1e-6 + 1e-6) out.push(`${label} part ${i} (${part.name}) is open: [${nx.toFixed(1)}, ${ny.toFixed(1)}, ${nz.toFixed(1)}]`);
+    if (vol <= 0) out.push(`${label} part ${i} (${part.name}) winds inward`);
+  });
+  return out;
 }
 
 /** A joint cap: a cube at the pivot (the mesh origin) in the colour of the face nearest it. */
