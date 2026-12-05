@@ -136,13 +136,27 @@ export function drawHud(f: HudFrame): void {
     const mb = s.mapButtonRect();
     drawCompassStrip(f, cam, lx, rx, ty + 23);
     f.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-    // A class skill has come with the act: a dot on HERO until the sheet shows it.
-    if (s.newSkill) {
+    // A new class skill or newly forged weapon: pulsing dot on HERO until the sheet shows it.
+    if (s.newSkill || s.newWeapon) {
       const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
       f.circle(sb2.x + sb2.w - 2, sb2.y + 2, 3 + pulse, "#fff2a0");
       f.circle(sb2.x + sb2.w - 2, sb2.y + 2, 2, "#ff8a3d");
     }
-    f.pill(mb, "MAP", { active: s.showMap || s.mapOverlay, fg: "#c7e4ff", border: "#c7e4ff" });
+    const rimEv = !s.cave && s.edgeEvent && !s.edgeEvent.claimed ? s.edgeEvent : null;
+    const campRaid = !s.cave && s.enemies.some(
+      e => e.hp > 0 && e.kind === "thief" && !!(e.brain as { campId?: string } | undefined)?.campId,
+    );
+    const mapPulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
+    const mapAccent = campRaid ? "#ff4d6d" : rimEv ? rimEv.accent : null;
+    f.pill(mb, "MAP", {
+      active: s.showMap || s.mapOverlay,
+      fg: mapAccent && mapPulse ? mapAccent : "#c7e4ff",
+      border: mapAccent && mapPulse ? mapAccent : "#c7e4ff",
+    });
+    if (mapAccent) {
+      f.circle(mb.x + mb.w - 2, mb.y + 2, 3 + mapPulse, "#fff2a0");
+      f.circle(mb.x + mb.w - 2, mb.y + 2, 2, mapAccent);
+    }
   }
 
   const boss = drawBossBar(f, frameRect, ty + 39, bossBarName(s.day));

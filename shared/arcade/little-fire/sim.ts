@@ -665,6 +665,8 @@ export class LittleFireSim implements RendererPort {
   gearSlot: GearSlot = "weapon";
   /** How many class skills the hero sheet has shown since they came; fewer than the act's marks the newest NEW. */
   skillsSeen = 1;
+  /** Whether the hero sheet has shown the newly forged weapon. */
+  weaponSeen = false;
   /** The skill slot (1–3) tagged NEW while the sheet is open, or 0. */
   sheetFresh = 0;
   selectedItem: EquipmentId = "standard";
@@ -1199,8 +1201,10 @@ export class LittleFireSim implements RendererPort {
 
   equipItem(item: EquipmentId): boolean {
     if (this.state !== "play" || !this.ownedEquipment.includes(item) || item === this.weapon || item === this.armor) return false;
-    if (item === "standard" || item === "forge") this.weapon = item;
-    else this.armor = item;
+    if (item === "standard" || item === "forge") {
+      this.weapon = item;
+      if (item === "forge") this.weaponSeen = true;
+    } else this.armor = item;
     this.events.push("select");
     return true;
   }
@@ -1336,6 +1340,11 @@ export class LittleFireSim implements RendererPort {
       if (this.sheetFresh) {
         this.sheetTab = "hero";
         this.skillsSeen = this.sheetFresh;
+      } else if (this.newWeapon) {
+        this.sheetTab = "equipment";
+        this.gearSlot = "weapon";
+        this.selectedItem = "forge";
+        this.weaponSeen = true;
       }
       this.showMap = false;
       this.keys.clear();
@@ -1353,6 +1362,7 @@ export class LittleFireSim implements RendererPort {
       this.sheetTab = "hero";
     } else if (inRect(layout.equipment, x, y)) {
       this.sheetTab = "equipment";
+      if (this.hasForgedWeapon) this.weaponSeen = true;
     } else if (inRect(layout.camp, x, y)) {
       this.sheetTab = "camp";
     } else if (this.sheetTab === "camp") {
@@ -1383,6 +1393,7 @@ export class LittleFireSim implements RendererPort {
     }
     if (code === "Tab") {
       this.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(this.sheetTab) + 1) % SHEET_TABS.length];
+      if (this.sheetTab === "equipment" && this.hasForgedWeapon) this.weaponSeen = true;
       return true;
     }
     if (code === "KeyM") {
@@ -1431,6 +1442,11 @@ export class LittleFireSim implements RendererPort {
   /** A class skill has come with the act that the hero sheet has not shown yet: HERO wears a dot, the skill a NEW tag. */
   get newSkill(): boolean {
     return this.state === "play" && skillTier(this.day) > this.skillsSeen;
+  }
+
+  /** A forged weapon has unlocked that the hero sheet has not shown yet: HERO wears a dot until viewed or equipped. */
+  get newWeapon(): boolean {
+    return this.state === "play" && this.hasForgedWeapon && !this.weaponSeen && this.weapon !== "forge";
   }
 
   /** The hero's class skills today (`skills.ts`): one per act begun. */
@@ -1551,6 +1567,7 @@ export class LittleFireSim implements RendererPort {
     this.showSheet = false;
     this.sheetTab = "hero";
     this.skillsSeen = 1;
+    this.weaponSeen = false;
     this.selectedItem = "standard";
     this.weapon = "standard";
     this.armor = "clothes";
@@ -3514,8 +3531,9 @@ export class LittleFireSim implements RendererPort {
       ? save.relics.filter(r => r.id in RELIC_BY_ID).slice(0, MAX_RELICS)
       : relicFromLegacyReward(save.caveReward);
     Object.assign(this.hero, save.hero);
-    // A resumed run has seen its skills: the act card brought them.
+    // A resumed run has seen its skills and forged weapon.
     this.skillsSeen = skillTier(save.day);
+    this.weaponSeen = !!save.hasForgedWeapon;
     this.rand.state = save.rand;
     this.caveMode.caveRun = save.caveRun;
     this.caveMode.caveAttempted = save.caveAttempted;

@@ -15,8 +15,38 @@ final class NativeRayScene {
     /// Bytes per material entry: rows (3 × float4), records address, stride, kind, style (float4).
     static let materialStride = 80
     private static let descriptorStride = MemoryLayout<MTLAccelerationStructureInstanceDescriptor>.stride
+    /// Only sway-bend instances within this world radius of the camera focus; distant trees trace unbent (kind 2).
+    private static let bentRadiusSq: Float = 260 * 260
 
-    private struct Built { let structure: MTLAccelerationStructure; let records: MTLBuffer; let stride: Int }
+    private struct Built { var structure: MTLAccelerationStructure; let records: MTLBuffer; let stride: Int }
+    private final class PendingCompact: @unchecked Sendable {
+        let key: ObjectIdentifier
+        let source: MTLAccelerationStructure
+        let sizeBuffer: MTLBuffer
+        var ready = false
+        init(key: ObjectIdentifier, source: MTLAccelerationStructure, sizeBuffer: MTLBuffer) {
+            self.key = key
+            self.source = source
+            self.sizeBuffer = sizeBuffer
+        }
+    }
+    private enum TransformSource {
+        case identity
+        case instance(Int)
+    }
+    private struct Entry {
+        let structure: UInt32
+        let place: TransformSource
+        let rows: TransformSource
+        let built: Built
+        let kind: UInt32
+        let style: SIMD4<Float>
+    }
+    private struct BentMaterial {
+        let instanceIndex: Int
+        let built: Built
+        let style: SIMD4<Float>
+    }
     private struct Slot {
         var positions: MTLBuffer?
         var dynamic: MTLAccelerationStructure?
@@ -41,6 +71,7 @@ final class NativeRayScene {
     private let bend: MTLComputePipelineState
     private var bentSlots = [BentSlot](repeating: BentSlot(), count: 3)
     private var statics: [ObjectIdentifier: Built] = [:]
+    private var pendingCompactions: [PendingCompact] = []
     private var slots = [Slot](repeating: Slot(), count: 3)
     private(set) var top: MTLAccelerationStructure?
     private(set) var materials: MTLBuffer?
@@ -73,14 +104,16 @@ final class NativeRayScene {
 
     /// Builds what is new and the per-frame structures into `command`, before the scene pass.
     func update(_ command: MTLCommandBuffer, slot slotIndex: Int, terrain: [Source], meshes: [Int: Source],
-                dynamic: Source?, instances: MTLBuffer?, batches: [Int], instanceCount meshInstances: Int) {
+                dynamic: Source?, instances: MTLBuffer?, batches: [Int], instanceCount meshInstances: Int,
+                focus: SIMD2<Float>? = nil) {
         builtThisFrame = 0
         var slot = slots[slotIndex]
         defer { slots[slotIndex] = slot }
 
         // Primitive structures that don't exist yet: new terrain chunks and meshes.
         var live = Set<ObjectIdentifier>()
-        var pending: [(Source, MTLBuffer, MTLAccelerationStructure, MTLBuffer, MTLPrimitiveAccelerationStructureDescriptor)] = []
+        var pending: [(Source, MTLBuffer, MTLAccelerationStructure, MTLBuffer, MTLPrimitiveAccelerationStructureDescriptor, PendingCompact?)] = []
+        var newCompactions: [PendingCompact] = []
         func ensure(_ source: Source) {
             let key = ObjectIdentifier(source.buffer)
             live.insert(key)
@@ -90,12 +123,48 @@ final class NativeRayScene {
             let sizes = device.accelerationStructureSizes(descriptor: descriptor)
             guard let structure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize),
                   let scratch = device.makeBuffer(length: max(sizes.buildScratchBufferSize, 16), options: .storageModePrivate) else { return }
+            let compact: PendingCompact?
+            if let sizeBuf = device.makeBuffer(length: MemoryLayout<UInt32>.size, options: .storageModeShared) {
+                sizeBuf.contents().storeBytes(of: UInt32(0), as: UInt32.self)
+                let pc = PendingCompact(key: key, source: structure, sizeBuffer: sizeBuf)
+                newCompactions.append(pc)
+                compact = pc
+            } else {
+                compact = nil
+            }
             statics[key] = Built(structure: structure, records: source.buffer, stride: source.stride)
-            pending.append((source, positions, structure, scratch, descriptor))
+            pending.append((source, positions, structure, scratch, descriptor, compact))
         }
         for source in terrain { ensure(source) }
         for source in meshes.values { ensure(source) }
         statics = statics.filter { live.contains($0.key) }
+        if !newCompactions.isEmpty {
+            pendingCompactions.append(contentsOf: newCompactions)
+            let batchToMark = newCompactions
+            command.addCompletedHandler { _ in
+                Task { @MainActor in
+                    for pc in batchToMark { pc.ready = true }
+                }
+            }
+        }
+        // Gather any static BLASes whose build finished on a prior frame and are ready to compact.
+        var readyToCompact: [(ObjectIdentifier, MTLAccelerationStructure, MTLAccelerationStructure)] = []
+        if !pendingCompactions.isEmpty {
+            var remaining: [PendingCompact] = []
+            for pc in pendingCompactions {
+                guard live.contains(pc.key) else { continue }
+                if !pc.ready {
+                    remaining.append(pc)
+                    continue
+                }
+                let compactedSize = Int(pc.sizeBuffer.contents().load(as: UInt32.self))
+                if compactedSize > 0, compactedSize < pc.source.size,
+                   let compact = device.makeAccelerationStructure(size: compactedSize) {
+                    readyToCompact.append((pc.key, pc.source, compact))
+                }
+            }
+            pendingCompactions = remaining
+        }
 
         // The dynamic triangles: same path, into this slot's reusable buffers.
         var dynamicBuilt: Built?
@@ -113,23 +182,28 @@ final class NativeRayScene {
                     slot.dynamicScratch = device.makeBuffer(length: max(sizes.buildScratchBufferSize * 3 / 2, 16), options: .storageModePrivate)
                 }
                 if let structure = slot.dynamic, let scratch = slot.dynamicScratch {
-                    pending.append((dynamic, positions, structure, scratch, descriptor))
+                    pending.append((dynamic, positions, structure, scratch, descriptor, nil))
                     dynamicBuilt = Built(structure: structure, records: dynamic.buffer, stride: dynamic.stride)
                 }
             }
         }
 
-        // Swaying instances: the raster bends them in its vertex shader, so trace them bent too.
+        // Swaying instances within `bentRadiusSq` of the camera focus: trace bent; distant swaying instances trace unbent (kind 2).
         var bentJobs: [(source: Source, instance: Int)] = []
-        if bendOn, let instances, batches.count.isMultiple(of: 3) {
-            let floats = instances.contents().assumingMemoryBound(to: Float.self)
+        let instanceFloats = instances?.contents().assumingMemoryBound(to: Float.self)
+        func isNearFocus(_ t: UnsafePointer<Float>) -> Bool {
+            guard let focus else { return true }
+            let dx = t[3] - focus.x, dy = t[7] - focus.y
+            return dx * dx + dy * dy <= Self.bentRadiusSq
+        }
+        if bendOn, let floats = instanceFloats, batches.count.isMultiple(of: 3) {
             for i in stride(from: 0, to: batches.count, by: 3) {
                 let first = batches[i + 1], count = batches[i + 2]
                 guard let mesh = meshes[batches[i]], statics[ObjectIdentifier(mesh.buffer)] != nil,
                       first >= 0, count > 0, first + count <= meshInstances else { continue }
                 for k in first..<(first + count) {
                     let t = floats + k * 24
-                    if t[16] != 0 || t[17] != 0 || t[18] != 0 { bentJobs.append((mesh, k)) }
+                    if (t[16] != 0 || t[17] != 0 || t[18] != 0) && isNearFocus(t) { bentJobs.append((mesh, k)) }
                 }
             }
         }
@@ -163,38 +237,47 @@ final class NativeRayScene {
         let bentCount = bentDescriptor == nil ? 0 : bentJobs.count
         self.bentCount = bentCount
 
-        if !pending.isEmpty || bentCount > 0 {
-            guard let compute = timers.map({ command.makeComputeCommandEncoder(descriptor: $0.compute("rt extract")) })
-                    ?? command.makeComputeCommandEncoder() else { return }
-            if bentCount > 0, let instances, let positions = bent.positions {
-                compute.setComputePipelineState(bend)
-                var start = 0
-                for job in bentJobs {
-                    compute.setBuffer(job.source.buffer, offset: 0, index: 0)
-                    compute.setBuffer(positions, offset: start * 36, index: 1)
-                    start += job.source.triangles
-                    var params = SIMD2<UInt32>(UInt32(job.source.stride), UInt32(job.source.triangles))
+        if !pending.isEmpty || bentCount > 0 || !readyToCompact.isEmpty {
+            if !pending.isEmpty || bentCount > 0 {
+                guard let compute = timers.map({ command.makeComputeCommandEncoder(descriptor: $0.compute("rt extract")) })
+                        ?? command.makeComputeCommandEncoder() else { return }
+                if bentCount > 0, let instances, let positions = bent.positions {
+                    compute.setComputePipelineState(bend)
+                    var start = 0
+                    for job in bentJobs {
+                        compute.setBuffer(job.source.buffer, offset: 0, index: 0)
+                        compute.setBuffer(positions, offset: start * 36, index: 1)
+                        start += job.source.triangles
+                        var params = SIMD2<UInt32>(UInt32(job.source.stride), UInt32(job.source.triangles))
+                        compute.setBytes(&params, length: MemoryLayout<SIMD2<UInt32>>.size, index: 2)
+                        compute.setBuffer(instances, offset: job.instance * 24 * 4, index: 3)
+                        compute.dispatchThreads(MTLSize(width: job.source.triangles, height: 1, depth: 1),
+                                                threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+                    }
+                }
+                compute.setComputePipelineState(extract)
+                for (source, positions, _, _, _, _) in pending {
+                    compute.setBuffer(source.buffer, offset: 0, index: 0)
+                    compute.setBuffer(positions, offset: 0, index: 1)
+                    var params = SIMD2<UInt32>(UInt32(source.stride), UInt32(source.triangles))
                     compute.setBytes(&params, length: MemoryLayout<SIMD2<UInt32>>.size, index: 2)
-                    compute.setBuffer(instances, offset: job.instance * 24 * 4, index: 3)
-                    compute.dispatchThreads(MTLSize(width: job.source.triangles, height: 1, depth: 1),
+                    compute.dispatchThreads(MTLSize(width: source.triangles, height: 1, depth: 1),
                                             threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
                 }
+                compute.endEncoding()
             }
-            compute.setComputePipelineState(extract)
-            for (source, positions, _, _, _) in pending {
-                compute.setBuffer(source.buffer, offset: 0, index: 0)
-                compute.setBuffer(positions, offset: 0, index: 1)
-                var params = SIMD2<UInt32>(UInt32(source.stride), UInt32(source.triangles))
-                compute.setBytes(&params, length: MemoryLayout<SIMD2<UInt32>>.size, index: 2)
-                compute.dispatchThreads(MTLSize(width: source.triangles, height: 1, depth: 1),
-                                        threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
-            }
-            compute.endEncoding()
             guard let builder = timers.map({ command.makeAccelerationStructureCommandEncoder(descriptor: $0.structure("rt build")) })
                     ?? command.makeAccelerationStructureCommandEncoder() else { return }
-            for (_, _, structure, scratch, descriptor) in pending {
+            for (_, _, structure, scratch, descriptor, compact) in pending {
                 builder.build(accelerationStructure: structure, descriptor: descriptor,
                               scratchBuffer: scratch, scratchBufferOffset: 0)
+                if let compact {
+                    builder.writeCompactedSize(accelerationStructure: structure, buffer: compact.sizeBuffer, offset: 0)
+                }
+            }
+            for (key, source, compact) in readyToCompact {
+                builder.copyAndCompact(sourceAccelerationStructure: source, destinationAccelerationStructure: compact)
+                statics[key]?.structure = compact
             }
             if let bentDescriptor, let structure = bent.structure, let scratch = bent.scratch {
                 if refitBent {
@@ -211,13 +294,11 @@ final class NativeRayScene {
             builtThisFrame = pending.count
         }
 
-        // Instances: terrain and dynamic triangles in place, each mesh instance with its transform.
+        // Instances: terrain and dynamic triangles in place, each mesh instance with its transform (zero per-instance heap allocs).
         var structures: [MTLAccelerationStructure] = []
         var structureIndex: [ObjectIdentifier: UInt32] = [:]
-        // (structure, placement, material rows, records, kind, style): a bent instance sits in
-        // world space already, but its hits still read their records through the instance rows.
-        var entries: [(UInt32, [Float], [Float], Built, UInt32, SIMD4<Float>)] = []
-        let identity: [Float] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+        var entries: [Entry] = []
+        entries.reserveCapacity(terrain.count + meshInstances + 2)
         func index(of built: Built) -> UInt32 {
             let key = ObjectIdentifier(built.structure)
             if let found = structureIndex[key] { return found }
@@ -228,14 +309,16 @@ final class NativeRayScene {
         }
         for source in terrain {
             guard let built = statics[ObjectIdentifier(source.buffer)] else { continue }
-            entries.append((index(of: built), identity, identity, built, 0, .zero))
+            entries.append(Entry(structure: index(of: built), place: .identity, rows: .identity, built: built, kind: 0, style: .zero))
         }
-        if let dynamicBuilt { entries.append((index(of: dynamicBuilt), identity, identity, dynamicBuilt, 0, .zero)) }
+        if let dynamicBuilt {
+            entries.append(Entry(structure: index(of: dynamicBuilt), place: .identity, rows: .identity, built: dynamicBuilt, kind: 0, style: .zero))
+        }
         // Bent instances get no instance of their own: one instance (placed last) covers them all,
         // and a hit's material is at instance_id + geometry_id, so their table rows follow it.
-        var bentMaterials: [([Float], Built, SIMD4<Float>)] = []
-        if let instances, batches.count.isMultiple(of: 3) {
-            let floats = instances.contents().assumingMemoryBound(to: Float.self)
+        var bentMaterials: [BentMaterial] = []
+        bentMaterials.reserveCapacity(bentCount)
+        if let floats = instanceFloats, batches.count.isMultiple(of: 3) {
             for i in stride(from: 0, to: batches.count, by: 3) {
                 let first = batches[i + 1], count = batches[i + 2]
                 guard let mesh = meshes[batches[i]], let built = statics[ObjectIdentifier(mesh.buffer)],
@@ -243,14 +326,15 @@ final class NativeRayScene {
                 let structure = index(of: built)
                 for k in first..<(first + count) {
                     let t = floats + k * 24
-                    let rows = (0..<12).map { t[$0] }
                     let style = SIMD4(t[12], t[13], t[14], t[15])
                     if t[16] != 0 || t[17] != 0 || t[18] != 0 {
-                        // Kind 2 (traced unbent) only when no bent copy was made this frame.
-                        if bentCount > 0 { bentMaterials.append((rows, built, style)) }
-                        else { entries.append((structure, rows, rows, built, 2, style)) }
+                        if bentCount > 0 && isNearFocus(t) {
+                            bentMaterials.append(BentMaterial(instanceIndex: k, built: built, style: style))
+                        } else {
+                            entries.append(Entry(structure: structure, place: .instance(k), rows: .instance(k), built: built, kind: 2, style: style))
+                        }
                     } else {
-                        entries.append((structure, rows, rows, built, 1, style))
+                        entries.append(Entry(structure: structure, place: .instance(k), rows: .instance(k), built: built, kind: 1, style: style))
                     }
                 }
             }
@@ -262,7 +346,7 @@ final class NativeRayScene {
         }
         let instanceTotal = entries.count + (bentIndex == nil ? 0 : 1)
         let tableTotal = entries.count + (bentIndex == nil ? 0 : bentMaterials.count)
-        instanceCount = entries.count + (bentIndex == nil ? 0 : bentMaterials.count)
+        instanceCount = tableTotal
         guard instanceTotal > 0 else { top = nil; materials = nil; resident = []; return }
 
         let descriptorBytes = instanceTotal * Self.descriptorStride
@@ -275,11 +359,12 @@ final class NativeRayScene {
         guard let descriptors = slot.descriptors, let table = slot.materials else { return }
         var records: [ObjectIdentifier: MTLBuffer] = [:]
         if let bentIndex {
-            for material in bentMaterials { entries.append((bentIndex, identity, material.0, material.1, 1, material.2)) }
+            for material in bentMaterials {
+                entries.append(Entry(structure: bentIndex, place: .identity, rows: .instance(material.instanceIndex), built: material.built, kind: 1, style: material.style))
+            }
         }
         for (i, entry) in entries.enumerated() {
-            let (structure, place, rows, built, kind, style) = entry
-            records[ObjectIdentifier(built.records)] = built.records
+            records[ObjectIdentifier(entry.built.records)] = entry.built.records
             // Table rows past the first bent one belong to the shared bent instance: no descriptor.
             let firstBent = instanceTotal - 1
             let describe = bentIndex == nil || i <= firstBent
@@ -288,20 +373,37 @@ final class NativeRayScene {
                 // options, mask, intersection function table offset and structure index.
                 let d = descriptors.contents().advanced(by: i * Self.descriptorStride)
                 let m = d.assumingMemoryBound(to: Float.self)
-                for column in 0..<4 { for row in 0..<3 { m[column * 3 + row] = place[row * 4 + column] } }
+                switch entry.place {
+                case .identity:
+                    m[0] = 1; m[1] = 0; m[2] = 0
+                    m[3] = 0; m[4] = 1; m[5] = 0
+                    m[6] = 0; m[7] = 0; m[8] = 1
+                    m[9] = 0; m[10] = 0; m[11] = 0
+                case .instance(let k):
+                    let t = instanceFloats! + k * 24
+                    for column in 0..<4 { for row in 0..<3 { m[column * 3 + row] = t[row * 4 + column] } }
+                }
                 let words = d.advanced(by: 48).assumingMemoryBound(to: UInt32.self)
                 words[0] = MTLAccelerationStructureInstanceOptions([.opaque, .disableTriangleCulling]).rawValue
                 words[1] = 0xFF
                 words[2] = 0
-                words[3] = structure
+                words[3] = entry.structure
             }
             let e = table.contents().advanced(by: i * Self.materialStride)
             let f = e.assumingMemoryBound(to: Float.self)
-            for j in 0..<12 { f[j] = rows[j] }
-            e.advanced(by: 48).storeBytes(of: built.records.gpuAddress, as: UInt64.self)
-            e.advanced(by: 56).storeBytes(of: UInt32(built.stride), as: UInt32.self)
-            e.advanced(by: 60).storeBytes(of: kind, as: UInt32.self)
-            e.advanced(by: 64).storeBytes(of: style, as: SIMD4<Float>.self)
+            switch entry.rows {
+            case .identity:
+                f[0] = 1; f[1] = 0; f[2] = 0; f[3] = 0
+                f[4] = 0; f[5] = 1; f[6] = 0; f[7] = 0
+                f[8] = 0; f[9] = 0; f[10] = 1; f[11] = 0
+            case .instance(let k):
+                let t = instanceFloats! + k * 24
+                for j in 0..<12 { f[j] = t[j] }
+            }
+            e.advanced(by: 48).storeBytes(of: entry.built.records.gpuAddress, as: UInt64.self)
+            e.advanced(by: 56).storeBytes(of: UInt32(entry.built.stride), as: UInt32.self)
+            e.advanced(by: 60).storeBytes(of: entry.kind, as: UInt32.self)
+            e.advanced(by: 64).storeBytes(of: entry.style, as: SIMD4<Float>.self)
         }
 
         let instanced = MTLInstanceAccelerationStructureDescriptor()
