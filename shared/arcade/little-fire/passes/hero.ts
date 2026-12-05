@@ -73,6 +73,18 @@ export function drawHero(f: HeroFrame): void {
   const { kit, pose, lungeX, lungeY, pitch, zOff } = evaluateHero(f);
   const x = h.x + lungeX, y = h.y + lungeY;
   drawMovingRig(h, f.fb, f.cam, kit, pose, x, y, h.z + zOff, -h.yaw + Math.PI, tint, f.sunExposure(x, y, h.z + 8), pitch);
+  if (s.heroClass === "keeper" && !s.calm) {
+    // Radiant golden solar motes orbiting the ascended Hearth Keeper.
+    const fb = f.fb;
+    fb.glowPaint = 230;
+    for (let i = 0; i < 3; i++) {
+      const a = s.animT * 0.08 + (i * Math.PI * 2) / 3;
+      const mx = x + Math.cos(a) * 9.5, my = y + Math.sin(a) * 9.5;
+      const mz = h.z + zOff + 13 + Math.sin(s.animT * 0.11 + i * 2.1) * 3.5;
+      fb.drawBox(f.cam, mx - 0.85, my - 0.85, mz - 0.85, mx + 0.85, my + 0.85, mz + 0.85, 255, i === 0 ? 248 : 224, i === 0 ? 185 : 102, false, 1);
+    }
+    fb.glowPaint = 0;
+  }
 }
 
 export function knockdownPose(f: Pick<FrameCtx, "sim">, kit: RigKit, pose: RigPose): number {

@@ -17,6 +17,10 @@ export const WEAPONS = {
     standard: { name: HERO_SPECS.melee.weapon, effect: "Quick forward cleave", damage: 1, cooldown: 0, pierce: false, splash: 0, cleave: 0 },
     forge: { name: "Ashcleaver", effect: "Longer sweep · slower swing", damage: 1.16, cooldown: 4, pierce: false, splash: 0, cleave: 9 },
   },
+  keeper: {
+    standard: { name: HERO_SPECS.keeper.weapon, effect: "Calls sky lightning · chains to 2 foes", damage: 1, cooldown: 0, pierce: false, splash: 0, cleave: 0 },
+    forge: { name: "Sunbreaker", effect: "Twin sky bolts · wider solar shockwave", damage: 1.22, cooldown: 2, pierce: false, splash: 24, cleave: 0 },
+  },
 } satisfies Record<HeroClass, Record<WeaponId, {
   name: string; effect: string; damage: number; cooldown: number; pierce: boolean; splash: number; cleave: number;
 }>>;

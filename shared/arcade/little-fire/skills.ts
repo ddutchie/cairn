@@ -10,7 +10,8 @@ import type { HeroClass } from "./models";
 export type SkillId =
   | "fire-arrows" | "explosive-tips" | "rope-arrows"
   | "throwing-axe" | "shield-bash" | "hearth-shield"
-  | "chain-burst" | "frost-ward" | "ember-blink";
+  | "chain-burst" | "frost-ward" | "ember-blink"
+  | "skyfire" | "living-hearth" | "tempest-nova";
 
 export interface Skill {
   id: SkillId;
@@ -34,6 +35,11 @@ export const CLASS_SKILLS: Record<HeroClass, readonly [Skill, Skill, Skill]> = {
     { id: "chain-burst", name: "CHAINED BURSTS", line: "BURSTS LEAP TO ANOTHER FOE" },
     { id: "frost-ward", name: "FROST WARD", line: "FOES NEAR YOU SLOW" },
     { id: "ember-blink", name: "EMBER BLINK", line: "BLINK CLEAR OF A BLOW" },
+  ],
+  keeper: [
+    { id: "skyfire", name: "SKYFIRE", line: "SKY BOLTS CHAIN TO NEARBY FOES" },
+    { id: "living-hearth", name: "LIVING HEARTH", line: "YOUR FIRE & TORCHES SMITE FOES" },
+    { id: "tempest-nova", name: "TEMPEST NOVA", line: "EVERY 4TH STRIKE CALLS A STORM" },
   ],
 };
 

@@ -15,7 +15,7 @@ import { meshFromModel, type Mesh3D } from "../pixel/raster3d";
 import { mulberry32 } from "../pixel/terrain";
 import type { ArmorId, WeaponId } from "./equipment";
 
-export type HeroClass = "range" | "magic" | "melee";
+export type HeroClass = "range" | "magic" | "melee" | "keeper";
 
 export interface HeroSpec {
   id: HeroClass;
@@ -71,6 +71,19 @@ export const HERO_SPECS: Record<HeroClass, HeroSpec> = {
     chopPower: 1.8,
     speed: 2.12,
   },
+  keeper: {
+    id: "keeper",
+    name: "KEEPER",
+    weapon: "STORMBRAND",
+    blurb: "SKY LIGHTNING · 2X HORDE",
+    accent: "#ffe066",
+    cloak: "#e8b43c",
+    range: 145,
+    cooldown: 18,
+    damage: 32,
+    chopPower: 2.0,
+    speed: 2.25,
+  },
 };
 
 const heroCache = new Map<string, Model>();
@@ -90,6 +103,15 @@ function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): str
     if (x === 9 && y === 3 && z <= 12) return z === 8 || z === 11 ? "#d99f54" : "#754423";
     if (z >= 12 && (z <= 14 || x === 9) && Math.abs(x - 9) + Math.abs(y - 3) <= 1) {
       return z === 14 ? "#fff0b2" : y === 3 ? "#ff7137" : "#c66d38";
+    }
+  } else if (cls === "keeper") {
+    // Sunbreaker: grand gilded solar scepter-hammer with blazing white-gold core & twin gold wings
+    if (x === 9 && y === 3 && z <= 12) return z === 7 || z === 10 ? "#fff2a8" : "#d49b2a";
+    if (z >= 11 && z <= 15 && x >= 8 && x <= 10 && y >= 1 && y <= 5) {
+      if (x === 9 && y === 3 && z >= 12 && z <= 14) return z === 13 ? "#ffffff" : "#ffe066";
+      if ((y === 1 || y === 5) && z >= 12 && z <= 14 && x === 9) return "#ffd24a";
+      if (x === 9 && y >= 2 && y <= 4 && (z === 11 || z === 15)) return "#ffbe3b";
+      if (y === 3 && z === 13 && (x === 8 || x === 10)) return "#fff4b8";
     }
   } else {
     if (x === 9 && y === 3 && z <= 12) return z === 8 ? "#d59450" : "#603924";
@@ -132,6 +154,15 @@ function heroWeaponVoxel(cls: HeroClass, weapon: WeaponId, x: number, y: number,
       if (x >= 7 && x <= 9 && y >= 2 && y <= 4 && z >= 12 && z <= 14 && Math.abs(x - 8) + Math.abs(y - 3) <= 1) {
         return z === 13 ? "#a8fff0" : "#2ee6c8";
       }
+    } else if (cls === "keeper") {
+      // Stormbrand: gilded lightning scepter with twin gold prongs & radiant sky-gold orb
+      if (x === 8 && y === 3 && z >= 4 && z <= 11) return z === 8 ? "#fff0a6" : "#c9942a";
+      if (z >= 11 && z <= 14 && x >= 7 && x <= 9 && y >= 2 && y <= 4) {
+        if (x === 8 && y === 3 && z === 13) return "#ffffff";
+        if (x === 8 && y === 3 && z === 12) return "#8beeff";
+        if ((y === 2 || y === 4) && x === 8 && z >= 12 && z <= 14) return z === 14 ? "#fff4b8" : "#ffd24a";
+        if (z === 11 && Math.abs(x - 8) + Math.abs(y - 3) <= 1) return "#e8b43c";
+      }
     } else {
       // Hearth axe: haft + broad iron/amber blade
       if (x === 8 && y === 3 && z >= 5 && z <= 11) return "#7a4a2a";
@@ -169,7 +200,10 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
     // Boots & legs
     if (z < 4) {
       if (adx !== 1 && adx !== 2) return null;
-      if (Math.abs(dy) <= 1) return z < 2 ? "#2b1d14" : "#3d4659";
+      if (Math.abs(dy) <= 1) {
+        if (cls === "keeper") return z === 0 ? "#c9942a" : z === 1 ? "#ffd95a" : "#2e243a";
+        return z < 2 ? "#2b1d14" : "#3d4659";
+      }
       return null;
     }
 
@@ -194,6 +228,23 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
         }
         if (adx <= 2 && ady <= 2 && z >= 5) return z === 6 ? "#574535" : "#56677b";
       }
+      if (cls === "keeper") {
+        // Broad gilded pauldrons & royal obsidian-gold divine armor
+        if (adx === 3 && ady <= 1 && z >= 8) return z === 9 ? "#ffe066" : "#d99e26";
+        if (adx > 3 || ady > 2) return null;
+        if (adx === 3 && ady === 2) return null;
+        if (z === 6 && adx <= 2 && ady <= 2) return adx === 0 && dy === -2 ? "#fff6b0" : "#e5ab2e";
+        // Flowing royal crimson & gold cape on the back (+Y)
+        if (dy >= 1) {
+          if (z === 4 || dx === 0) return "#e5ab2e";
+          return z % 2 ? "#9e2034" : "#7a1728";
+        }
+        // Deep obsidian tunic with bright gilded sun-crest on the chest
+        if (adx === 0 && dy === -2 && z >= 7) return z === 8 ? "#ffe066" : "#d99e26";
+        if (adx === 1 && dy === -2 && z === 8) return "#c98e20";
+        if (adx === 3) return z === 5 ? "#d99e26" : "#262038";
+        return z >= 7 ? "#241e36" : "#1a1528";
+      }
       if (adx > 3 || ady > 2) return null;
       if (adx === 3 && ady === 2) return null;
       if (z === 6 && adx <= 2 && ady <= 2) return "#52331c"; // belt
@@ -203,13 +254,31 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
 
     // Head & hood/hat
     if (z < 14) {
+      if (cls === "keeper" && z === 13 && adx <= 2 && ady <= 2 && !(adx === 2 && ady === 2)) {
+        // Radiant gold circlet around the brow
+        return adx === 0 && dy === -2 ? "#fff6b0" : "#e5ab2e";
+      }
       if (adx > 2 || ady > 2 || (adx === 2 && ady === 2)) return null;
-      if (z === 11 && dy === -2 && adx === 1) return cls === "magic" ? "#2ee6c8" : "#1a1412"; // eyes
+      if (z === 11 && dy === -2 && adx === 1) return cls === "keeper" ? "#fff6b0" : cls === "magic" ? "#2ee6c8" : "#1a1412"; // eyes
+      if (cls === "keeper") {
+        // Shadowed divine helm/visor with glowing golden eyes & gilded trim
+        if (dy <= -1 && z <= 12) return "#221b30";
+        return z === 12 ? "#d99e26" : "#2c243d";
+      }
       if (dy <= -1 && z <= 12) return "#f0c8a0";
       return spec.cloak;
     }
 
-    // Class crest/hat tip
+    // Class crest/hat tip (Keeper wears a tall radiant sunburst crown/halo)
+    if (cls === "keeper") {
+      if (z === 14 && ((adx === 2 && ady === 0) || (adx === 0 && ady <= 2) || (adx === 1 && dy === -1))) {
+        return adx === 0 && ady === 0 ? "#ffe066" : "#e5ab2e";
+      }
+      if (z === 15 && ((adx === 0 && ady === 0) || (adx === 2 && dy === 0) || (adx === 0 && dy === -2))) {
+        return "#fff6b8";
+      }
+      return null;
+    }
     if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
     if (z === 15 && cls === "magic" && adx === 0 && ady === 0) return "#2ee6c8";
     return null;
@@ -217,6 +286,17 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
 
   heroCache.set(key, m);
   return m;
+}
+
+/** Emissive hex palette for the Hearth Keeper's glowing crown tips, eyes, sun-buckle, and lightning weapon core. */
+export function heroGlow(cls: HeroClass): Readonly<Record<string, number>> | undefined {
+  if (cls !== "keeper") return undefined;
+  return {
+    "#ffffff": 1,
+    "#fff6b8": 0.9,
+    "#fff6b0": 1,
+    "#8beeff": 0.95,
+  };
 }
 
 /** Scattered Wanderer NPCs and nomadic rim peddler who trade for wood. */

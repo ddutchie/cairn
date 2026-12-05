@@ -596,6 +596,12 @@ function drawClassEmblem(f: PanelsFrame, cls: HeroClass, ix: number, iy: number)
     f.rect(ix + 1, iy - 6, 4, 4, "#2ee6c8");
     f.px(ix - 4, iy - 3, "#2ee6c8", 2);
     f.px(ix + 5, iy + 2, "#a8fff0", 2);
+  } else if (cls === "keeper") {
+    // Radiant golden sunburst & lightning bolt emblem.
+    f.circle(ix, iy, 5, "#ffe066", 0.9);
+    f.line(ix + 1, iy - 6, ix - 2, iy, "#ffffff");
+    f.line(ix - 2, iy, ix + 2, iy, "#ffffff");
+    f.line(ix + 2, iy, ix - 1, iy + 6, "#ffffff");
   } else {
     f.line(ix - 4, iy + 5, ix + 3, iy - 5, "#d9b078");
     f.rect(ix, iy - 5, 5, 4, spec.accent);
@@ -767,7 +773,7 @@ export function drawTitle(f: PanelsFrame): void {
     const ix = c.x + c.w / 2, iy = c.y + 22;
     drawClassEmblem(f, c.id, ix, iy);
 
-    const stat = c.id === "range" ? "LONG RANGE" : c.id === "magic" ? "AOE MAGIC" : "FAST CHOP";
+    const stat = c.id === "range" ? "LONG RANGE" : c.id === "magic" ? "AOE MAGIC" : c.id === "keeper" ? "SKY BOLTS" : "FAST CHOP";
     f.textC(stat, c.x + c.w / 2, c.y + 35, sel ? spec.accent : "#8b98bc");
   }
 

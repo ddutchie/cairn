@@ -179,7 +179,7 @@ export type SaveCheck =
   | { status: "stale" }
   | { status: "none" };
 
-const CLASSES: readonly HeroClass[] = ["range", "magic", "melee"];
+const CLASSES: readonly HeroClass[] = ["range", "magic", "melee", "keeper"];
 
 /** Checks a stored value before it is trusted. Anything not shaped like a save counts as no save. */
 export function checkSave(raw: unknown): SaveCheck {

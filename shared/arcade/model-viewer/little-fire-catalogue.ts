@@ -42,7 +42,7 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   (Object.keys(npcAccents) as NpcRole[]).forEach((role) => vox("NPC", role.toUpperCase(), npcModel(role, npcAccents[role]), 1.35));
   const rigs = new CharacterRigs();
   // The hero's rig (the game draws no static hero), every class, in each weapon: the weapon rides the hand socket.
-  (["range", "magic", "melee"] as HeroClass[]).forEach((cls) => {
+  (["range", "magic", "melee", "keeper"] as HeroClass[]).forEach((cls) => {
     for (const weapon of ["standard", "forge"] as const) {
       out.push({ game: "little-fire", id: `HERO-${cls}-${weapon}`, group: "HERO", name: `${cls.toUpperCase()} · ${weapon.toUpperCase()}`,
         mesh: rigs.heroRig(cls, "clothes", weapon).parts[0].mesh, preview: heroPreview(rigs, cls, "clothes", weapon) });

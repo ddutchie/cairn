@@ -553,9 +553,12 @@ function snowyTreeMesh(mesh: Mesh3D, level: 1 | 2 | 3): Mesh3D {
       b: Math.round(t.b * (1 - k) + 252 * k),
     };
   });
+  // Build a fresh Mesh3D without spreading `mesh`, so host-attached GPU batch handles (e.g. `mesh[BATCH]`) aren't copied.
   const out: Mesh3D = {
-    ...mesh,
     tris,
+    cz: mesh.cz,
+    rad: mesh.rad,
+    sway: mesh.sway,
     lod: mesh.lod ? snowyTreeMesh(mesh.lod, level) : undefined,
   };
   slots[level] = out;

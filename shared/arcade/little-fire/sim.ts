@@ -38,7 +38,7 @@ import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models
 import { GLASS_HERO_DAMAGE, inValhalla, OATH_BY_ID, oathMultiplier, oathOffer, type OathId } from "./oaths";
 import {
   BLAST_SPLASH, MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicFromLegacyReward, type RelicId, relicLevel, type RelicLevel,
-  relicStats, type RelicStats, RUNE_AXE,
+  relicStats, type RelicStats, RUNE_AXE, STORMCALLER_JUMPS,
 } from "./relics";
 import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
 import { FOES, foeIgnored, outOfBladeReach } from "./foes";
@@ -403,6 +403,14 @@ export interface Shockwave {
 }
 
 /** A foe killed this tick, for the renderer's shatter (drained by it). */
+export interface SkyBolt {
+  x0: number; y0: number; z0: number;
+  x1: number; y1: number; z1: number;
+  life: number; maxLife: number;
+  color: string;
+  seed: number;
+}
+
 export interface FoeDeath {
   id: number;
   kind: FoeKind;
@@ -743,6 +751,8 @@ export class LittleFireSim implements RendererPort {
   deaths: FoeDeath[] = [];
   /** Spitter globs in flight. */
   foeShots: FoeShot[] = [];
+  /** Hearth Keeper sky-lightning and chain arcs (render-only transient beams). */
+  skyBolts: SkyBolt[] = [];
   /** Hitstop: gameplay holds for this many ticks after a kill (0 under Calm). */
   hitstop = 0;
   /**
@@ -1034,6 +1044,7 @@ export class LittleFireSim implements RendererPort {
     this.cozySystem.cozySavedHero = null;
     this.shockwaves = [];
     this.projectiles = [];
+    this.skyBolts = [];
     this.particles = [];
     this.pops = [];
     this.scorches = [];
@@ -1045,15 +1056,16 @@ export class LittleFireSim implements RendererPort {
   /** Class card rectangles on the title screen: name, emblem and strength, nothing twice (bottom-docked so the death/action stays visible mid-screen). */
   classCardRects(): { id: HeroClass; x: number; y: number; w: number; h: number }[] {
     const f = hudFrame(this.hud, this.W, this.H);
+    const classes: HeroClass[] = this.valhallaReached ? ["range", "magic", "melee", "keeper"] : ["range", "magic", "melee"];
+    const count = classes.length;
     const availW = f.content.rx - f.content.lx - 12;
-    const gap = 6;
-    const cardW = Math.min(68, Math.floor((availW - gap * 2) / 3));
-    const totalW = cardW * 3 + gap * 2;
+    const gap = count > 3 ? 4 : 6;
+    const cardW = Math.min(68, Math.floor((availW - gap * (count - 1)) / count));
+    const totalW = cardW * count + gap * (count - 1);
     const x0 = Math.round(f.content.cx - totalW / 2);
     // Dock above the start button: button sits at bottom.y-28 (h 20),
     // cards sit 6px above it so the middle of the screen stays clear.
     const y0 = Math.round(f.bottom.y - 28 - 6 - CLASS_CARD_H);
-    const classes: HeroClass[] = ["range", "magic", "melee"];
     return classes.map((id, i) => ({
       id,
       x: x0 + i * (cardW + gap),
@@ -1448,7 +1460,7 @@ export class LittleFireSim implements RendererPort {
     this.upgrades.hearth = byId("keeper");
     this.upgrades.wisp = byId("mystic");
 
-    const baseHp = this.heroClass === "melee" ? 120 : 100;
+    const baseHp = this.heroClass === "keeper" ? 145 : this.heroClass === "melee" ? 120 : 100;
     const prevMaxHp = this.hero.maxHp;
     this.hero.maxHp = this.hasOath("glass-hero") ? 1
       : baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10 + this.relicStats.health;
@@ -2377,6 +2389,45 @@ export class LittleFireSim implements RendererPort {
       : this.heroClass === "magic" ? "fire-magic" : "fire-bow";
     this.events.push(sound);
     this.hero.forgedSwing = forged;
+    if (this.heroClass === "keeper") {
+      this.hero.attackCd += weapon.cooldown;
+      const target = aimEnemy ?? (nearEnemy && nearEnemy.d <= range ? nearEnemy.e : null);
+      const hit = new Set<number>();
+      const extraChains = STORMCALLER_JUMPS[this.relicLevel("stormcaller-coil")];
+      const chains = (this.hasSkill("skyfire") ? 2 : 0) + extraChains;
+      if (target) {
+        this.smiteWithSkyBolt(target, scaledDamage, chains, hit);
+        if (forged) {
+          // Sunbreaker: twin sky bolt + wider solar shockwave ring
+          const second = this.enemies
+            .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e) && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= range + 24)
+            .sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y))[0];
+          if (second) this.smiteWithSkyBolt(second, Math.round(scaledDamage * 0.85), Math.max(1, chains - 1), hit);
+          this.shockwaves.push({ x: target.x, y: target.y, z: target.z + 4, r: 8, maxR: 48, life: 16, maxLife: 16, color: "#ffe066" });
+        }
+        if (this.hasSkill("tempest-nova") && ++this.skillShots % 4 === 0) {
+          this.shockwaves.push({ x: this.hero.x, y: this.hero.y, z: this.hero.z + 6, r: 10, maxR: 68, life: 18, maxLife: 18, color: "#fff2a0" });
+          for (const e of this.enemies) {
+            if (e.hp <= 0 || foeIgnored(e)) continue;
+            const dx = e.x - this.hero.x, dy = e.y - this.hero.y, d = Math.hypot(dx, dy);
+            if (d <= 68) this.damageEnemy(e, Math.round(scaledDamage * 0.65), dx / (d || 1), dy / (d || 1), true, false);
+          }
+          const extra = this.enemies.filter(e => e.hp > 0 && !foeIgnored(e) && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= 210);
+          for (let k = 0; k < Math.min(3, extra.length); k++) {
+            const pick = extra[(k * 3 + this.t) % extra.length];
+            this.smiteWithSkyBolt(pick, Math.round(scaledDamage * 0.8), 1, new Set<number>());
+          }
+          this.pops.push({ text: "TEMPEST NOVA!", color: "#ffe066", x: this.hero.x, y: this.hero.y, z: this.hero.z + 24, life: 45 });
+        }
+      } else {
+        // Strike the ground ahead with a golden spark even when swinging into open air.
+        const sx = this.hero.x + ux * 42, sy = this.hero.y + uy * 42, sz = this.surfaceZ(sx, sy);
+        this.skyBolts.push({ x0: sx, y0: sy, z0: sz + 88, x1: sx, y1: sy, z1: sz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
+        this.particleSystem.spawnBurst(sx, sy, sz + 6, "#ffe066", 8);
+      }
+      return true;
+    }
+
     if (this.heroClass === "melee") {
       this.hero.attackCd += weapon.cooldown;
       const cleaveR = range + 4;
@@ -2484,6 +2535,43 @@ export class LittleFireSim implements RendererPort {
   }
 
   /** Shield bash: a Warden's blow breaks a foe's wind-up, and it reels. */
+  /** Call a sky-lightning bolt onto `target`, then arc to nearby unhit foes. */
+  private smiteWithSkyBolt(target: Enemy, damage: number, chainsLeft: number, hit: Set<number>): void {
+    hit.add(target.id);
+    const jx = (this.rand() - 0.5) * 18, jy = (this.rand() - 0.5) * 18;
+    const tz = target.z + (FOES[target.kind].flies ? 6 : 10);
+    this.skyBolts.push({
+      x0: target.x + jx, y0: target.y + jy, z0: tz + (this.cave ? 52 : 95),
+      x1: target.x, y1: target.y, z1: tz,
+      life: 14, maxLife: 14, color: "#ffe066", seed: this.nextId++,
+    });
+    const dx = target.x - this.hero.x, dy = target.y - this.hero.y, d = Math.hypot(dx, dy) || 1;
+    this.damageEnemy(target, damage, dx / d, dy / d, true, false);
+    this.addScorch(target.x, target.y, 14, 360);
+    this.particleSystem.spawnBurst(target.x, target.y, tz, "#ffe066", 7);
+    if (!this.calm) this.shake = Math.max(this.shake, 1.2);
+
+    let prev = target;
+    let chainDmg = Math.round(damage * 0.65);
+    for (let step = 0; step < chainsLeft; step++) {
+      const next = this.enemies
+        .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e) && Math.hypot(e.x - prev.x, e.y - prev.y) <= 95)
+        .sort((a, b) => Math.hypot(a.x - prev.x, a.y - prev.y) - Math.hypot(b.x - prev.x, b.y - prev.y))[0];
+      if (!next) break;
+      hit.add(next.id);
+      this.skyBolts.push({
+        x0: prev.x, y0: prev.y, z0: prev.z + 10,
+        x1: next.x, y1: next.y, z1: next.z + 10,
+        life: 12, maxLife: 12, color: "#8beeff", seed: this.nextId++,
+      });
+      const cdx = next.x - prev.x, cdy = next.y - prev.y, cd = Math.hypot(cdx, cdy) || 1;
+      this.damageEnemy(next, Math.max(4, chainDmg), cdx / cd, cdy / cd, true, false);
+      this.particleSystem.spawnBurst(next.x, next.y, next.z + 8, "#8beeff", 4);
+      prev = next;
+      chainDmg = Math.round(chainDmg * 0.85);
+    }
+  }
+
   private shieldBash(e: Enemy): void {
     const broke = e.windup ? true : !!FOES[e.kind].interrupt?.(e, e.brain as never);
     if (!broke) return;
@@ -3480,18 +3568,27 @@ export class LittleFireSim implements RendererPort {
       this.stepCutaway(this.cutaway);
       this.animT++;
       this.particleSystem.stepParticles();
+    for (let i = this.skyBolts.length - 1; i >= 0; i--) {
+      if (--this.skyBolts[i].life <= 0) this.skyBolts.splice(i, 1);
+    }
       return;
     }
     if (this.npcUnlock || this.storyCard || this.oathChoices) {
       if (this.storyCard) this.storyScroll.step(!this.calm);
       this.animT++;
       this.particleSystem.stepParticles();
+    for (let i = this.skyBolts.length - 1; i >= 0; i--) {
+      if (--this.skyBolts[i].life <= 0) this.skyBolts.splice(i, 1);
+    }
       return;
     }
     if (this.cozyMode) {
       this.animT++;
       this.cozySystem.stepCozyAmbient();
       this.particleSystem.stepParticles();
+    for (let i = this.skyBolts.length - 1; i >= 0; i--) {
+      if (--this.skyBolts[i].life <= 0) this.skyBolts.splice(i, 1);
+    }
       return;
     }
     if (this.hitstop > 0) {
@@ -3543,6 +3640,9 @@ export class LittleFireSim implements RendererPort {
     this.soundSystem.stepSoundscape();
     this.soundSystem.stepWarnings();
     this.particleSystem.stepParticles();
+    for (let i = this.skyBolts.length - 1; i >= 0; i--) {
+      if (--this.skyBolts[i].life <= 0) this.skyBolts.splice(i, 1);
+    }
     if (this.t % DAY_AUTOSAVE_TICKS === 0) this.suspend();
   }
 

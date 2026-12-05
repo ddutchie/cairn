@@ -20,6 +20,10 @@ const WEAPON_ICONS = {
     standard: ["#bac7d3", "#8e5b3b", "#eef1da", ".....mmm./....mhhm./....smhm./...s.mmm./...s...../..s....../..s....../.s......./.s......."],
     forge: ["#df9a61", "#70413d", "#ffe391", "...h..h../....hhhm./.m..hmhm./.mm.mhmm./..ssmmm../...sm..../..ss...../..s....../.s......."],
   },
+  keeper: {
+    standard: ["#ffd24a", "#9c6b1c", "#ffffff", "...h.h.../..mhhhm../...mhm.../....m..../....m..../...ms..../...m...../..ms...../..m......"],
+    forge: ["#ffe066", "#b87320", "#ffffff", "..h...h../.mmhhhmm./.mhhhhhm./..mmmmm../....s..../...ms..../...m...../..ms...../..m......"],
+  },
 } satisfies Record<HeroClass, Record<"standard" | "forge", Icon>>;
 
 const ARMOR_ICONS = {
@@ -41,6 +45,8 @@ const RELIC_ICONS = {
   "hearth-iron": ["#8ba8bf", "#4f6783", "#ffc47c", ".mmmmmmm./.mmmmmmm./.mmhmmms./.mhhhmms./..mhmms../..mhmss../...mss.../....s...."],
   "ember-heart": ["#ed714c", "#9d4652", "#ffd38a", ".hm...mh./hmmm.hmmm/hmhmmmmmm/.mmmmmmm./..mmmmm../...mmm.../....m...."],
   "storm-glass": ["#66b9d6", "#4b648d", "#ddfeec", "....hh.../...hms.../..hms..../.hmhhm.../...hmms../...hms.../..hms..../..s......"],
+  "stormcaller-coil": ["#ffe066", "#8c5c18", "#ffffff", "....hh.../...hh..../..hhhhh../....hh.../...hh..../..hh...../.h......./........."],
+  "solar-ember": ["#ffb347", "#9c3e1c", "#fff6b8", "....h..../.h..m..h./..mmhmm../.mmhhhmm./..mmhmm../.h..m..h./....h..../........."],
   "slow-coal": ["#e47747", "#5a3a32", "#ffd278", ".....h.../..ssss.../.ssmmss../.smhhms../.smmmss../..ssss..."],
   tallow: ["#e7c583", "#947459", "#fff0a9", "..h..h.../.hm..hm../.mm..mm../.mhs.mhm./.mms.mms./.mms.mms./sssssssss"],
   woodsman: ["#b59657", "#664e36", "#ecd599", "...hm..../..hmmh.../.hmssmh../.msmssh../.msmmsm../.hmsmmh../..hmmh.../...ss...."],

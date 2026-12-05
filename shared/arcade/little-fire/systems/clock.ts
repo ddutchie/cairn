@@ -32,7 +32,8 @@ export class ClockSystem {
   private raiders(): number {
     let n = raidersForNight(this.ctx.day);
     if (auroraTonight(this.ctx.seed, this.ctx.day, this.ctx.weather)) n = Math.max(1, Math.round(n * AURORA_RAIDERS));
-    return this.ctx.hasOath("dark-nights") ? Math.round(n * DARK_NIGHTS_RAIDERS) : n;
+    if (this.ctx.hasOath("dark-nights")) n = Math.round(n * DARK_NIGHTS_RAIDERS);
+    return this.ctx.heroClass === "keeper" ? n * 2 : n;
   }
 
   /** Jump the clock to a phase (debug inspection). */
@@ -164,22 +165,33 @@ export class ClockSystem {
     if (this.ctx.phase === "night" && this.ctx.waveBudget > 0) {
       if (--this.ctx.spawnTimer <= 0) {
         const active = this.ctx.enemies.reduce((count, e) => count + Number(e.hp > 0 && !e.isBoss), 0);
-        const capacity = 5 + Math.min(3, Math.floor(this.ctx.day / 3)) - active;
+        const keeper = this.ctx.heroClass === "keeper";
+        const capacity = (keeper ? 11 : 5) + Math.min(3, Math.floor(this.ctx.day / 3)) - active;
         if (capacity <= 0) {
-          this.ctx.spawnTimer = 24;
+          this.ctx.spawnTimer = keeper ? 14 : 24;
         } else {
-          const rolled = this.ctx.day <= 2 ? 1 + Number(this.ctx.rand() < 0.45) : 2 + Number(this.ctx.day >= 6 && this.ctx.rand() < 0.42);
+          const rolled = keeper ? 4 + Number(this.ctx.rand() < 0.5)
+            : this.ctx.day <= 2 ? 1 + Number(this.ctx.rand() < 0.45) : 2 + Number(this.ctx.day >= 6 && this.ctx.rand() < 0.42);
           const pack = Math.min(this.ctx.waveBudget, rolled, capacity);
           const bearing = this.ctx.villageRaidBearing() ?? this.ctx.rand() * Math.PI * 2;
           if (this.ctx.waveBudget === this.raiders()) this.ctx.events.push("sting-wave");
           for (let k = 0; k < pack; k++) this.ctx.spawnWaveEnemy(undefined, bearing);
           this.ctx.waveBudget -= pack;
-          this.ctx.spawnTimer = Math.max(111, 168 - this.ctx.day * 5);
+          const baseCd = Math.max(111, 168 - this.ctx.day * 5);
+          this.ctx.spawnTimer = keeper ? Math.round(baseCd * 0.55) : baseCd;
           if (!this.ctx.bossSpawnedTonight && hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(this.raiders() * 0.79)) {
             this.ctx.bossSpawnedTonight = true;
             const boss = this.ctx.spawnBoss();
             this.ctx.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);
-            this.ctx.spawnTimer += 145;
+            if (keeper) {
+              // Twin Titans for Hearth Keeper!
+              const twin = this.ctx.spawnBoss();
+              twin.x = -boss.x;
+              twin.y = -boss.y;
+              twin.z = boss.z;
+              this.ctx.banner("TWIN TITANS APPROACH!", "#ffe066");
+            }
+            this.ctx.spawnTimer += keeper ? 95 : 145;
           } else if (!this.campRaidTonight && this.ctx.day >= 5 && !hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(this.raiders() * 0.65)) {
             const target = this.ctx.npcs.find((n) => n.discovered && n.level > 0 && n.stackFuel > 15);
             if (target) {

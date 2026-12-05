@@ -50,16 +50,17 @@ export function drawTent(f: CampFrame): void {
       // Class Mastery Trophy Pennants beside the tent — waving cloth ribbons in the wind.
       const cw = s.calm ? { amp: 0, speed: 0 } : clothWind(s.weather, s.gustWarn);
       let flagIdx = 0;
-      for (const cls of ["range", "magic", "melee"] as const) {
+      for (const cls of ["range", "magic", "melee", "keeper"] as const) {
         if (!s.masteredClasses.has(cls)) continue;
         const fx = s.tent.x + 20 + flagIdx * 8;
         const fy = s.tent.y + 4;
         const fz = f.heightAt(fx, fy);
         const [cr, cg, cb] = rgb(HERO_SPECS[cls].accent);
-        fb.drawBox(cam, fx - 0.7, fy - 0.7, fz, fx + 0.7, fy + 0.7, fz + 22, 96, 62, 34, true);
+        const poleH = cls === "keeper" ? 26 : 22;
+        fb.drawBox(cam, fx - 0.7, fy - 0.7, fz, fx + 0.7, fy + 0.7, fz + poleH, cls === "keeper" ? 212 : 96, cls === "keeper" ? 168 : 62, cls === "keeper" ? 54 : 34, true);
         // 3-segment waving pennant cloth anchored at the mast.
         const segs = 3, len = 8.4, h = 6;
-        let px = fx + 0.7, py = fy, pzTop = fz + 21, pzBot = fz + 15;
+        let px = fx + 0.7, py = fy, pzTop = fz + poleH - 1, pzBot = fz + poleH - 7;
         for (let i = 1; i <= segs; i++) {
           const u = i / segs;
           const wave = s.calm ? 0 : Math.sin(s.animT * (0.14 + cw.speed * 0.5) - u * 2.4 + flagIdx * 1.7) * (0.6 + cw.amp * 1.1) * u;
