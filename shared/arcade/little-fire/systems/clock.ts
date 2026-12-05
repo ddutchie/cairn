@@ -17,13 +17,15 @@ import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
   | "addScore" | "banner" | "tellStory" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
-  | "cycleTick" | "day" | "deaths" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
-  | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
-  | "relocateRimNomad" | "selectedItem" | "shockwaves" | "slowActive" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
+  | "cycleTick" | "day" | "deaths" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "fireLightRadius" | "hero"
+  | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "npcs" | "particles" | "phase" | "rand"
+  | "relocateRimNomad" | "selectedItem" | "shockwaves" | "slowActive" | "snowCover" | "spawnBoss" | "spawnCampRaider" | "spawnDuskInterceptor" | "spawnEdgeEvent"
   | "spawnTimer" | "spawnWaveEnemy" | "syncUpgradeStats" | "t" | "torches" | "upgrades" | "waveBudget"
   | "waveClearedTonight" | "weather" | "windbreak" | "guardian" | "villageRaidBearing" | "seed">;
 
 export class ClockSystem {
+  private campRaidTonight = false;
+
   constructor(private readonly ctx: ClockCtx) {}
 
   /** Tonight's raiders, a third more under the Dark Nights oath. */
@@ -72,12 +74,17 @@ export class ClockSystem {
       this.ctx.phase = nextPhase;
       this.ctx.events.push(nextPhase === "night" ? "sting-night" : nextPhase === "dusk" ? "sting-dusk" : "sting-dawn");
       if (nextPhase === "dusk") {
+        const distFromFire = Math.hypot(this.ctx.hero.x - this.ctx.fire.x, this.ctx.hero.y - this.ctx.fire.y);
+        const caughtOut = this.ctx.day >= 2 && distFromFire > Math.max(150, this.ctx.fireLightRadius + 40);
+        if (caughtOut) this.ctx.spawnDuskInterceptor();
         if (this.guardianRising) this.ctx.banner(`DUSK · THE ${this.guardianName} IS CLIMBING OUT`, "#ff6b4a");
+        else if (caughtOut) this.ctx.banner("DUSK AMBUSH · RUN FOR THE FIRE!", "#ff9e44");
         else if (isGusty(this.ctx.weather)) this.ctx.banner(`DUSK · A ${this.ctx.weather === "blizzard" ? "BLIZZARD" : "STORM"} IS COMING · BUILD A WINDBREAK`, "#8fb8ff");
         else this.ctx.banner("DUSK FALLS · HEAD BACK & STOKE THE FIRE", "#ffb347");
       } else if (nextPhase === "night") {
         this.ctx.edgeEvent = null;
         this.ctx.bossSpawnedTonight = false;
+        this.campRaidTonight = false;
         if (!this.ctx.fire.lit) {
           this.ctx.fire.lit = true;
           this.ctx.fire.fuel = 28;
@@ -173,6 +180,13 @@ export class ClockSystem {
             const boss = this.ctx.spawnBoss();
             this.ctx.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);
             this.ctx.spawnTimer += 145;
+          } else if (!this.campRaidTonight && this.ctx.day >= 5 && !hasBossTonight(this.ctx.day, !!this.ctx.guardian?.defeated) && this.ctx.waveBudget <= Math.floor(this.raiders() * 0.65)) {
+            const target = this.ctx.npcs.find((n) => n.discovered && n.level > 0 && n.stackFuel > 15);
+            if (target) {
+              this.campRaidTonight = true;
+              this.ctx.spawnCampRaider(target.id, target.fireX, target.fireY);
+              this.ctx.banner(`EMBER THIEF AT ${target.name}'S CAMP!`, "#ff9a3d");
+            }
           }
         }
       }

@@ -31,7 +31,7 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
-  | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
+  | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ" | "npcs"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
 
 /** Each kind of foe falls with its own sound. */
@@ -73,6 +73,7 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     strikeFire: (damage, shake) => ctx.strikeFire(damage, shake),
     get enemies() { return ctx.enemies; },
     sighted: (x0, y0, x1, y1) => !ctx.cave || ctx.caveLineIsClear(x0, y0, x1, y1),
+    campAt: (id) => ctx.npcs.find((n) => n.id === id),
     soundAt: (event, at) => ctx.soundAt(event, at),
     burst: (x, y, z, color, count) => ctx.burst(x, y, z, color, count),
     addScorch: (x, y, r, ttl) => ctx.addScorch(x, y, r, ttl),
@@ -320,6 +321,79 @@ export class FoeSystem {
       imp.z = this.ctx.surfaceZ(imp.x, imp.y);
     }
     this.ctx.burst(e.x, e.y, e.z + 8, "#ff8a3d", 14);
+  }
+
+  /** Spawn a small daytime ambush pack around `(cx, cy)` that waits dormant until the hero steps close. */
+  spawnAmbushPack(cx: number, cy: number, kinds: readonly FoeKind[], dormantTicks = 99999): Enemy[] {
+    const out: Enemy[] = [];
+    for (let i = 0; i < kinds.length; i++) {
+      const kind = kinds[i];
+      const foe = this.spawnWaveEnemy(kind, undefined, true);
+      let px = cx, py = cy;
+      const baseAngle = (i / Math.max(1, kinds.length)) * Math.PI * 2 + this.ctx.rand() * 0.9;
+      for (let tries = 0; tries < 10; tries++) {
+        const a = baseAngle + tries * 0.6;
+        const r = 20 + (tries % 3) * 8 + this.ctx.rand() * 6;
+        const tx = clamp(cx + Math.cos(a) * r, -WORLD_R + 24, WORLD_R - 24);
+        const ty = clamp(cy + Math.sin(a) * r, -WORLD_R + 24, WORLD_R - 24);
+        if (!this.ctx.isWater(tx, ty) && !this.isEnemyBlocked(tx, ty)) {
+          px = tx;
+          py = ty;
+          break;
+        }
+      }
+      foe.x = px;
+      foe.y = py;
+      foe.z = this.ctx.surfaceZ(px, py) + (FOES[kind].flies ?? 0);
+      foe.yaw = Math.atan2(cx - px, cy - py);
+      foe.dormant = dormantTicks;
+      foe.aggroTimer = 0;
+      out.push(foe);
+    }
+    return out;
+  }
+
+  /** Spawn a fast dusk interceptor between a far-flung hero and the fire. */
+  spawnDuskInterceptor(): Enemy {
+    const kind: FoeKind = (this.ctx.day & 1) === 0 ? "bat" : "stalker";
+    const foe = this.spawnWaveEnemy(kind, undefined, true);
+    const { hero, fire } = this.ctx;
+    const dx = fire.x - hero.x, dy = fire.y - hero.y, d = Math.hypot(dx, dy) || 1;
+    const dist = Math.min(95, d * 0.45);
+    const tx = clamp(hero.x + (dx / d) * dist, -WORLD_R + 24, WORLD_R - 24);
+    const ty = clamp(hero.y + (dy / d) * dist, -WORLD_R + 24, WORLD_R - 24);
+    if (FOES[kind].flies || (!this.ctx.isWater(tx, ty) && !this.isEnemyBlocked(tx, ty))) {
+      foe.x = tx;
+      foe.y = ty;
+    }
+    foe.z = this.ctx.surfaceZ(foe.x, foe.y) + (FOES[kind].flies ?? 0);
+    foe.yaw = Math.atan2(hero.x - foe.x, hero.y - foe.y);
+    foe.aggroTimer = 180;
+    return foe;
+  }
+
+  /** Spawn an Ember Thief aimed at an outer wanderer camp's wood stack. */
+  spawnCampRaider(campId: string, fireX: number, fireY: number): Enemy {
+    const foe = this.spawnWaveEnemy("thief", undefined, true);
+    const outAngle = Math.atan2(fireY, fireX) + (this.ctx.rand() - 0.5) * 1.4;
+    let px = fireX + Math.cos(outAngle) * 72;
+    let py = fireY + Math.sin(outAngle) * 72;
+    for (let tries = 0; tries < 8; tries++) {
+      const a = outAngle + tries * 0.7;
+      const tx = clamp(fireX + Math.cos(a) * 74, -WORLD_R + 24, WORLD_R - 24);
+      const ty = clamp(fireY + Math.sin(a) * 74, -WORLD_R + 24, WORLD_R - 24);
+      if (!this.ctx.isWater(tx, ty) && !this.isEnemyBlocked(tx, ty)) {
+        px = tx;
+        py = ty;
+        break;
+      }
+    }
+    foe.x = px;
+    foe.y = py;
+    foe.z = this.ctx.surfaceZ(px, py);
+    foe.yaw = Math.atan2(fireX - px, fireY - py);
+    if (foe.brain) (foe.brain as { campId?: string }).campId = campId;
+    return foe;
   }
 
   /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam, Cinder Charge & knockdown. */

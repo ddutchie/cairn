@@ -16,6 +16,7 @@ import type { LittleFireSim } from "../sim";
 // is circular for TypeScript 6 (the mobile app's compiler).
 import type { CaveMode } from "./cave";
 import type { FireSystem } from "./fire";
+import type { FoeSystem } from "./foes";
 import type { ProjectileSystem } from "./projectiles";
 import type { RimSystem } from "./rim";
 import type { SoundSystem } from "./soundscape";
@@ -162,6 +163,10 @@ export interface SimCtx {
   readonly suspendSurface: LittleFireSim["suspendSurface"];
   readonly damageToHero: FireSystem["damageToHero"];
   readonly knockHeroDown: LittleFireSim["knockHeroDown"];
+  readonly spawnAmbushPack: FoeSystem["spawnAmbushPack"];
+  readonly spawnDuskInterceptor: FoeSystem["spawnDuskInterceptor"];
+  readonly spawnCampRaider: FoeSystem["spawnCampRaider"];
+  readonly fireLightRadius: number;
   readonly addScorch: LittleFireSim["addScorch"];
   readonly bridgeWaypoint: LittleFireSim["bridgeWaypoint"];
   readonly caveFoeWaypoint: LittleFireSim["caveMode"]["caveFoeWaypoint"];

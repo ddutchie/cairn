@@ -641,6 +641,8 @@ export class LittleFireSim implements RendererPort {
   weather: WeatherKind = "clear";
   /** Dynamic snow blanket depth across the valley (`0..1`), built up during snowfalls and melted by sun, rain, and fires. */
   snowCover = 0;
+  /** Act IV / blizzard winter chill (0..1): builds far from fires, melts near hearth, camps, or torches. */
+  chill = 0;
   showMap = false;
   /** The see-through map over the world while play goes on (Tab, or the MAP button's first press). */
   mapOverlay = false;
@@ -1531,6 +1533,7 @@ export class LittleFireSim implements RendererPort {
     this.weather = "clear";
     this.stormSystem.reset();
     this.snowCover = 0;
+    this.chill = 0;
     this.showMap = false;
     this.showSheet = false;
     this.sheetTab = "hero";
@@ -1715,6 +1718,10 @@ export class LittleFireSim implements RendererPort {
     get upgrades() { return sim.upgrades; },
     endRun: (...args) => sim.endRun(...args),
     spawnWaveEnemy: (...args) => sim.spawnWaveEnemy(...args),
+    spawnAmbushPack: (...args) => sim.foeSystem.spawnAmbushPack(...args),
+    spawnDuskInterceptor: () => sim.foeSystem.spawnDuskInterceptor(),
+    spawnCampRaider: (...args) => sim.foeSystem.spawnCampRaider(...args),
+    get fireLightRadius() { return sim.fireLightRadius; },
     spawnBoss: (...args) => sim.spawnBoss(...args),
     get heroLevel() { return sim.heroLevel; },
     get nightsSurvived() { return sim.nightsSurvived; },
@@ -1983,6 +1990,28 @@ export class LittleFireSim implements RendererPort {
   get fireMeltRadius(): number {
     if (!this.fire.lit || this.fire.fuel <= 0) return 0;
     return 32 + clamp(this.fire.fuel / FIRE_MAX, 0.15, 1.35) * 46;
+  }
+
+  /** Whether `(x, y)` lies inside the warmth of the hearth, a wanderer camp, Bram's fire, or a portable torch. */
+  isWarmAt(x: number, y: number): boolean {
+    if (this.fire.lit && this.fire.fuel > 0 && Math.hypot(x - this.fire.x, y - this.fire.y) <= this.fireLightRadius + 16) return true;
+    for (const tc of this.torches) {
+      if (Math.hypot(x - tc.x, y - tc.y) <= 78) return true;
+    }
+    for (const n of this.npcs) {
+      if ((n.discovered || this.fog.known(n.fireX, n.fireY)) && Math.hypot(x - n.fireX, y - n.fireY) <= 72) return true;
+    }
+    if (this.rimNomad && Math.hypot(x - this.rimNomad.fireX, y - this.rimNomad.fireY) <= 72) return true;
+    return false;
+  }
+
+  private stepChill(): void {
+    const freezing = !this.cave && !this.cozyMode && this.state === "play" && (this.day >= 10 || this.weather === "blizzard");
+    if (!freezing || this.isWarmAt(this.hero.x, this.hero.y)) {
+      this.chill = Math.max(0, this.chill - 1 / 90);
+      return;
+    }
+    this.chill = Math.min(1, this.chill + (this.weather === "blizzard" ? 1 / 480 : 1 / 720));
   }
 
   /** Local ground snow depth (`0..1`) at `(x, y)` after accounting for warm melt rings around fires and torches. */
@@ -3502,6 +3531,7 @@ export class LittleFireSim implements RendererPort {
       if (this.cutaway || this.storyCard || this.oathChoices) return;
     }
     this.stepHero();
+    this.stepChill();
     this.wandererSystem.stepNpcsAndWisps();
     this.penguinSystem.step();
     this.woodlandSystem.stepTreesAndDrops();
@@ -3604,7 +3634,8 @@ export class LittleFireSim implements RendererPort {
         mx /= l;
         my /= l;
       }
-      const spd = spec.speed * this.heroSpeedMult * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
+      const chillSlow = 1 - this.chill * 0.22;
+      const spd = spec.speed * this.heroSpeedMult * chillSlow * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
       const nx = this.cave ? h.x + mx * spd : clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
       const ny = this.cave ? h.y + my * spd : clamp(h.y + my * spd, -WORLD_R, WORLD_R);
 

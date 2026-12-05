@@ -7,7 +7,8 @@ import { actForDay, actWeather, isBossNight } from "../acts";
 import { clamp } from "../../pixel/kinds";
 import { tickerDuration } from "../../pixel/ui";
 import { WORLD_SCALE as WS } from "../ground";
-import type { NpcRole } from "../models";
+import type { FoeKind, NpcRole } from "../models";
+import { isSnowy } from "../weather";
 import type { EdgeEvent, EdgeEventKind, RimNomad, RimOfferKind } from "../sim";
 import { MAX_TORCHES, WORLD_R } from "../tuning";
 import type { SimCtx } from "./ctx";
@@ -23,7 +24,7 @@ export type RimCtx = Pick<SimCtx,
   | "edgeEventsClaimed" | "events" | "fire" | "groundHeight" | "hero" | "isWater" | "nextId" | "npcs" | "pops"
   | "rand" | "rimNomad" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "state" | "syncUpgradeStats"
   | "torches" | "tradesMade" | "trees" | "villageHome" | "hud" | "W" | "H" | "keys" | "moveTarget" | "cancel"
-  | "nomadTrade" | "caveEntrance" | "day" | "startCutaway" | "meteorShown">;
+  | "nomadTrade" | "caveEntrance" | "day" | "startCutaway" | "meteorShown" | "spawnAmbushPack" | "weather">;
 
 export class RimSystem {
   constructor(private readonly ctx: RimCtx) {}
@@ -83,6 +84,15 @@ export class RimSystem {
       claimed: false,
     };
     this.ctx.edgeEvent = ev;
+    // From Day 3 on, outer-rim events are guarded by a small dormant ambush pack.
+    if (this.ctx.day >= 3) {
+      const kinds: FoeKind[] = this.ctx.day >= 10
+        ? (isSnowy(this.ctx.weather) ? ["lurker", "lurker"] : ["lurker", "stalker"])
+        : this.ctx.day >= 7 ? ["stalker", "spitter"]
+        : this.ctx.day >= 5 ? ["stalker", "imp"]
+        : ["stalker"];
+      this.ctx.spawnAmbushPack(ex, ey, kinds);
+    }
     this.ctx.banner(`${def.title} SPOTTED TO THE ${dirLabel}!`, def.accent);
     // The run's first meteor is shown coming down; later ones only get the banner.
     if (chosen === "meteor" && !this.ctx.meteorShown && this.ctx.startCutaway("meteor", ex, ey, ev.z)) this.ctx.meteorShown = true;
@@ -296,7 +306,13 @@ export class RimSystem {
     if (act === 1) lines.push("THEY SAY THE VILLAGE IS SAFE. I WONDER.");
     else if (act === 2) lines.push("RAIDERS COME FROM THE RUINS. MIND THAT SIDE.");
     else if (act === 3) lines.push("SOMETHING OLD STIRS UNDER THE CAVERN.");
-    else lines.push("THE COLD KEEPS COMING. KEEP YOUR FIRE FED.");
+    else lines.push("PLANT TORCHES ALONG YOUR PATH. THE COLD BITES FAR FROM FIRE.");
+    if (day >= 3 && this.ctx.edgeEvent && !this.ctx.edgeEvent.claimed) {
+      lines.push("MIND THE RIM BEACONS. BEASTS WATCH THEM BY DAY.");
+    }
+    if (day >= 5 && this.ctx.npcs.some(n => n.level > 0)) {
+      lines.push("A TORCH BY A WANDERER'S FIRE KEEPS THIEVES OFF THEIR STACK.");
+    }
     return lines;
   }
 

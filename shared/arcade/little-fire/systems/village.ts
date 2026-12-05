@@ -83,7 +83,7 @@ export function ruinSignLine(v: Village): string {
 export type VillageCtx = Pick<SimCtx,
   | "addScore" | "banner" | "burst" | "calm" | "canWalkTo" | "day" | "endRun" | "events" | "fire" | "hero" | "heroChopDamage"
   | "isWater" | "nextId" | "npcs" | "particles" | "phase" | "pops" | "projects" | "pushDrop" | "rand" | "rocks" | "seed" | "shake" | "state"
-  | "riverCenterY" | "riverHalfWidth" | "riverSide" | "surfaceZ" | "t" | "trees" | "zoneAt">;
+  | "riverCenterY" | "riverHalfWidth" | "riverSide" | "surfaceZ" | "t" | "trees" | "zoneAt" | "spawnAmbushPack">;
 
 export type VillageStage = "standing" | "burning" | "remnants";
 
@@ -159,6 +159,8 @@ export class VillageSystem {
     const v = this.village;
     if (!v || v.burned || (actForDay(this.ctx.day)?.number ?? 99) < VILLAGE_ACT) return false;
     v.burned = true;
+    // Bandits still linger in the smoldering square during Act II.
+    if (this.stage === "burning") this.ctx.spawnAmbushPack(v.x, v.y, ["thief", "imp"]);
     return true;
   }
 

@@ -52,6 +52,40 @@ describe("mist and blizzard", () => {
     expect(sim.ambience.rain).toBe(0);
     expect(sim.ambience.wind).toBe(1);
   });
+
+  it("chills a hero out in Act IV winter and warms them back up near a torch or hearth", () => {
+    const sim = new LittleFireSim({ ...SIZE, projects: DEMO_DATA.projects });
+    sim.startGame("melee");
+    Object.assign(sim, { day: 10, weather: "snow" });
+    Object.assign(sim.hero, { x: 400, y: 400 });
+    expect(sim.isWarmAt(400, 400)).toBe(false);
+    for (let i = 0; i < 120; i++) sim.step();
+    expect(sim.chill).toBeGreaterThan(0.1);
+    const chilled = sim.chill;
+    // A portable torch nearby warms the hero back up.
+    sim.torches.push({ id: 999, x: 410, y: 400, z: 0, nightsLeft: 2, cd: 0 });
+    expect(sim.isWarmAt(400, 400)).toBe(true);
+    for (let i = 0; i < 60; i++) sim.step();
+    expect(sim.chill).toBeLessThan(chilled);
+  });
+
+  it("guards Day 3+ rim events with dormant ambushes and sends a dusk interceptor when caught far from camp", async () => {
+    const { CYCLE_FRAMES, DUSK_FRAC } = await import("./sim");
+    const sim = new LittleFireSim({ ...SIZE, projects: DEMO_DATA.projects });
+    sim.startGame("melee");
+    Object.assign(sim, { day: 3, weather: "mist" });
+    const inner = sim as unknown as { rimSystem: { spawnEdgeEvent(): unknown } };
+    inner.rimSystem.spawnEdgeEvent();
+    expect(sim.enemies.some(e => (e.dormant ?? 0) > 0)).toBe(true);
+
+    // Caught out far from the fire when dusk falls -> spawns an interceptor.
+    sim.enemies.length = 0;
+    Object.assign(sim.hero, { x: 450, y: 450 });
+    sim.cycleTick = Math.floor(CYCLE_FRAMES * DUSK_FRAC) - 1;
+    sim.step();
+    expect(sim.phase).toBe("dusk");
+    expect(sim.enemies.length).toBeGreaterThan(0);
+  });
 });
 
 describe("ash", () => {

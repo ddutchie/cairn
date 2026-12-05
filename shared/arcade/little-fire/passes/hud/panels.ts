@@ -134,6 +134,7 @@ export function drawMap(f: PanelsFrame): void {
   }
   for (const tc of s.torches) {
     const [tx, ty] = at(tc.x, tc.y);
+    f.circle(tx, ty, Math.max(3, Math.round(78 * scale)), "#ffb347", 0.32, true);
     f.circle(tx, ty, 2, "#ffb347");
   }
 
@@ -184,6 +185,7 @@ export function drawMap(f: PanelsFrame): void {
     discoveredCamps++;
     if (n.level > 0 && n.stackFuel / Math.max(1, n.stackMax) <= 0.25) lowStackCount++;
     const [nx, ny] = at(n.fireX, n.fireY);
+    f.circle(nx, ny, Math.max(4, Math.round(72 * scale)), n.accent, 0.28, true);
     f.circle(nx, ny, 2.5, n.accent);
     const tag = n.level > 0 ? `${n.name} L${n.level}` : n.name;
     f.textC(tag, clamp(nx, cx - R + 16, cx + R - 16), ny - 8, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
@@ -217,17 +219,22 @@ export function drawMap(f: PanelsFrame): void {
     f.textC("BRAM", clamp(nx, cx - R + 14, cx + R - 14), ny - 9, nm.accent);
   }
 
-  // 7. Night enemies (red dots; pulsing crimson/gold square for bosses)
+  // 7. Night enemies (red dots; pulsing crimson/gold square for bosses; amber pulse for camp raiders)
   const lightR = s.fire.lit ? s.fireLightRadius : 0;
   for (const e of s.enemies) {
     if (e.hp <= 0) continue;
-    if (!e.isBoss && (e.x - s.hero.x) ** 2 + (e.y - s.hero.y) ** 2 > FOG_SIGHT * FOG_SIGHT &&
+    const campRaider = e.kind === "thief" && !!(e.brain as { campId?: string } | undefined)?.campId;
+    const nearCamp = s.npcs.some(n => (n.discovered || fog.known(n.fireX, n.fireY)) && (e.x - n.fireX) ** 2 + (e.y - n.fireY) ** 2 <= 80 * 80);
+    if (!e.isBoss && !campRaider && !nearCamp && (e.x - s.hero.x) ** 2 + (e.y - s.hero.y) ** 2 > FOG_SIGHT * FOG_SIGHT &&
       (e.x - s.fire.x) ** 2 + (e.y - s.fire.y) ** 2 > lightR * lightR) continue;
     const [ex, ey] = at(e.x, e.y);
     if (e.isBoss) {
       const bp = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
       f.rect(ex - 2 - bp, ey - 2 - bp, 4 + bp * 2, 4 + bp * 2, "#ff5a2a");
       f.px(ex, ey, "#fff2a0", 2);
+    } else if (campRaider) {
+      const rp = !s.calm && ((s.t >> 3) & 1) ? 1 : 0;
+      f.rect(ex - 1 - rp, ey - 1 - rp, 3 + rp * 2, 3 + rp * 2, "#ff9a3d");
     } else {
       f.px(ex, ey, "#ff4d6d", 2);
     }
@@ -496,7 +503,10 @@ function drawCampSheet(f: PanelsFrame): void {
     const nomad = cs.nomad;
     const stackFrac = wNpc && wNpc.level > 0 ? clamp(wNpc.stackFuel / Math.max(1, wNpc.stackMax), 0, 1) : 0;
     const fireFrac = cs.id === "hearth" ? clamp(s.fire.fuel / Math.max(1, s.fire.maxFuel), 0, 1) : 0;
-    const lowWarn = (cs.id === "hearth" && fireFrac <= 0.25) || (!!wNpc && known && wNpc.level > 0 && stackFrac <= 0.25);
+    const raided = !!wNpc && known && s.enemies.some(
+      e => e.hp > 0 && e.kind === "thief" && (e.brain as { campId?: string } | undefined)?.campId === wNpc.id,
+    );
+    const lowWarn = raided || (cs.id === "hearth" && fireFrac <= 0.25) || (!!wNpc && known && wNpc.level > 0 && stackFrac <= 0.25);
     const warnPulse = lowWarn && !active && (s.calm || ((s.t >> 4) & 1) === 0);
     const border = active ? "#fff2a0" : warnPulse ? "#ff4d6d" : known ? cs.accent : "#2a3346";
     const bg = active ? "#26324a" : known ? "#161f33" : "#0f1524";
@@ -515,8 +525,8 @@ function drawCampSheet(f: PanelsFrame): void {
       badge = "???";
       badgeColor = "#4a5470";
     } else if (wNpc) {
-      badge = wNpc.level > 0 ? `L${wNpc.level}` : "IDLE";
-      badgeColor = wNpc.level > 0 ? "#ecf2ff" : "#5d6886";
+      badge = raided ? "RAID!" : wNpc.level > 0 ? `L${wNpc.level}` : "IDLE";
+      badgeColor = raided ? "#ff4d6d" : wNpc.level > 0 ? "#ecf2ff" : "#5d6886";
       if (wNpc.level > 0) {
         barFrac = stackFrac;
         barColor = stackFrac > 0.5 ? "#8dff9a" : stackFrac > 0.25 ? "#ffb347" : "#ff4d6d";

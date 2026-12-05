@@ -105,6 +105,8 @@ export interface FoeCtx {
   pop(pop: PopText): void;
   /** Nothing solid between two points (always true above ground). */
   sighted(x0: number, y0: number, x1: number, y1: number): boolean;
+  /** Look up a wanderer camp by id (for outer-camp raids). */
+  campAt?(id: string): { name: string; fireX: number; fireY: number; stackFuel: number } | undefined;
 }
 
 /** Ground marks the renderer offers a tell. */
