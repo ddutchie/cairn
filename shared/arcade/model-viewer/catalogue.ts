@@ -21,7 +21,12 @@ export interface CatalogueEntry {
   group: string;
   name: string;
   mesh: Mesh3D;
-  preview?: { color: string; draw: (fb: Framebuffer3D, cam: Cam3D, tick: number) => string };
+  preview?: {
+    color: string;
+    draw: (fb: Framebuffer3D, cam: Cam3D, tick: number) => string;
+    /** What the camera centres on and frames (a rig's bounding sphere); scenes without one get the wide preview shot. */
+    focus?: () => { z: number; rad: number };
+  };
 }
 
 const modules: Record<string, object> = {

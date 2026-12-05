@@ -57,5 +57,9 @@ export function foePreview(rigs: CharacterRigs, kind: FoeKind, cave: boolean): N
     last = elapsed;
     return dying ? "DEATH" : winding ? "WIND-UP" : walking ? "WALK" : "IDLE";
   };
-  return { color: "#ff9e7a", draw };
+  const focus = () => {
+    const kit = rigs.foeRig(kind, cave).kit;
+    return { z: kit.cz, rad: kit.rad };
+  };
+  return { color: "#ff9e7a", draw, focus };
 }

@@ -156,8 +156,11 @@ export class ViewerRenderer<Img, Frame> extends PixelPainter<Img, Frame> {
       this.entryStarted = s.t;
     }
     const preview = entry.preview;
-    const target = { x: 0, y: preview ? 20 : 0, z: preview ? 8 : mesh.cz };
-    const dist = Math.max(40, (preview ? 210 : Math.max(60, mesh.rad * 3.4)) * s.zoomK);
+    // A rig preview centres on its rig; a scene preview (a boss attack) keeps the wide shot.
+    const focus = preview?.focus?.();
+    const wide = preview && !focus;
+    const target = { x: 0, y: wide ? 20 : 0, z: wide ? 8 : focus ? focus.z : mesh.cz };
+    const dist = Math.max(40, (wide ? 210 : Math.max(60, (focus?.rad ?? mesh.rad) * 3.4)) * s.zoomK);
     const pitch = preview ? Math.max(0.57, s.pitch) : s.pitch;
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const eye = { x: target.x + Math.cos(s.yaw) * dist * cp, y: target.y + Math.sin(s.yaw) * dist * cp, z: target.z + dist * sp };
