@@ -131,7 +131,6 @@ const DEV_ONLY = new Set([
   "esbuild",
   "eslint",
   "eslint-config-next",
-  "markdown-it",
   "patch-package",
   "vite",
   "vitest",

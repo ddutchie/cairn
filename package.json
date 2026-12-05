@@ -165,7 +165,6 @@
     "jsdom": "^31.0.1",
     "lowlight": "^3.3.0",
     "lucide-react": "^1.11.0",
-    "markdown-it": "^15.0.3",
     "nanoid": "^6.0.2",
     "next": "^16.5.0",
     "patch-package": "8.0.1",
