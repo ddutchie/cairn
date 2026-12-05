@@ -127,3 +127,36 @@ describe("hero arms", () => {
     expect(weapon[0]).toBeCloseTo(3 * 1.35 + 0.7, 5);
   });
 });
+
+describe("cave bosses", () => {
+  it("bend at the knee and elbow where their limbs are long enough", async () => {
+    const { buildCaveBossRig } = await import("./cave-boss-models");
+    const { caveBossFor } = await import("./cave-boss");
+    // Every two-legged boss bends at all four; the four-legged Reavers keep their own legs.
+    for (let i = 0; i < 15; i++) {
+      const boss = caveBossFor(i);
+      const kit = buildCaveBossRig(boss);
+      for (const name of ["shinL", "shinR", "foreArmL", "foreArmR"] as const) {
+        const j = kit.slot[name];
+        if (boss.move === "ring") expect(j, `${boss.name} ${name}`).toBeUndefined();
+        else expect(kit.parts[j!].mesh.tris.length, `${boss.name} ${name}`).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
+describe("pose fades", () => {
+  it("ease into a state, snap into one with blend 0, and ease out", async () => {
+    const { fadePose, STATE_BLEND } = await import("../pixel/pose-fade");
+    const who = {};
+    const pose = (lift: number) => ({ lift, parts: [{ pitch: lift, roll: 0, yaw: 0 }] });
+    expect(fadePose(who, null, pose(0), 0).lift).toBe(0);
+    const easing = fadePose(who, "dazed", pose(10), 1);
+    expect(easing.lift).toBe(0);
+    expect(fadePose(who, "dazed", pose(10), 1 + STATE_BLEND / 2).lift).toBeGreaterThan(0);
+    expect(fadePose(who, "dazed", pose(10), 1 + STATE_BLEND).lift).toBe(10);
+    expect(fadePose(who, "attack", pose(-4), 20, 0).lift).toBe(-4);
+    expect(fadePose(who, null, pose(0), 30).lift).toBe(-4);
+    expect(fadePose(who, null, pose(0), 30 + STATE_BLEND).lift).toBe(0);
+  });
+});

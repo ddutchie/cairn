@@ -524,6 +524,23 @@ const BLUEPRINTS: Record<Profile["move"], BossBlueprint> = {
   },
 };
 
+/**
+ * Where each limb bends: the middle of its height, for an arm or leg at least
+ * four voxels tall; −1 (no bend) for a shorter one. `elbow` is [left, right]
+ * arm, `knee` [left, right] leg, as voxel heights.
+ */
+function limbBend(grid: readonly VoxelCell[], w: number, d: number, h: number): { elbow: [number, number]; knee: [number, number] } {
+  const lo = [h, h, h, h, h, h], hi = [-1, -1, -1, -1, -1, -1];
+  for (let z = 0; z < h; z++) for (let y = 0; y < d; y++) for (let x = 0; x < w; x++) {
+    const p = grid[(z * d + y) * w + x]?.part;
+    if (p === undefined || p < 1 || p > 5) continue;
+    lo[p] = Math.min(lo[p], z);
+    hi[p] = Math.max(hi[p], z);
+  }
+  const mid = (p: number) => (hi[p] - lo[p] + 1 >= 4 ? lo[p] + Math.floor((hi[p] - lo[p] + 1) / 2) : -1);
+  return { elbow: [mid(4), mid(5)], knee: [mid(1), mid(2)] };
+}
+
 export function buildCaveBossRig(boss: Profile) {
   const bp = BLUEPRINTS[boss.move];
   const stone = VARIANT_STONE[boss.variant] ?? VARIANT_STONE[0];
@@ -559,16 +576,32 @@ export function buildCaveBossRig(boss: Profile) {
 
   const parts: PartSpec[] = bp.quad
     ? QUAD_PARTS
-    : HUMANOID_PARTS.map((part, i) =>
+    : [
+      ...HUMANOID_PARTS.map((part, i) =>
         (i === 4 || i === 5) && bp.shoulder
           ? { ...part, pivot: [(i === 4 ? -1 : 1) * bp.shoulder.x * bp.scale, 0, bp.shoulder.z * bp.scale] as [number, number, number] }
           : part,
-      );
+      ),
+      // Elbows and knees, where a limb is long enough to bend (`limbBend`).
+      { name: "foreArmL", parent: "armL", pivot: "top", cap: 1, optional: true },
+      { name: "foreArmR", parent: "armR", pivot: "top", cap: 1, optional: true },
+      { name: "shinL", parent: "legL", pivot: "top", cap: 1, optional: true },
+      { name: "shinR", parent: "legR", pivot: "top", cap: 1, optional: true },
+    ];
+  const bend = bp.quad ? null : limbBend(grid, w, d, h);
+  const partAt = (x: number, y: number, z: number): number => {
+    const p = grid[idx(x, y, z)]?.part ?? -1;
+    if (!bend) return p;
+    // Lower halves of the arms (4, 5) and legs (1, 2) become forearms (6, 7) and shins (8, 9).
+    if ((p === 4 || p === 5) && z < bend.elbow[p - 4]) return p + 2;
+    if ((p === 1 || p === 2) && z < bend.knee[p - 1]) return p + 7;
+    return p;
+  };
 
   return buildRig(
     model,
     parts,
-    (x, y, z) => (x < 0 || x >= w || y < 0 || y >= d || z < 0 || z >= h ? -1 : grid[idx(x, y, z)]?.part ?? -1),
+    (x, y, z) => (x < 0 || x >= w || y < 0 || y >= d || z < 0 || z >= h ? -1 : partAt(x, y, z)),
     bp.scale,
     true,
     true,

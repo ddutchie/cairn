@@ -1,4 +1,5 @@
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
+import { fadePose } from "../pixel/pose-fade";
 import { drawMovingRig, humanoidPose, posePart, quadrupedPose, type RigKit } from "../pixel/rig";
 import { rgb } from "../pixel/terrain";
 import { caveAttackHits, type caveBossFor, type CaveBossAttack } from "./cave-boss";
@@ -50,10 +51,13 @@ export function drawCaveBoss(
   } else if (recovery > 0) {
     pose.parts[0].pitch = Math.min(0.8, recovery * 0.025);
   }
+  // Being dazed and recovering ease in and out; an attack snaps in, since its wind-up is the tell.
+  const key = attack ? `attack:${attack.shape}` : fx.dazed ? "dazed" : recovery > 0 ? "recover" : null;
+  const shown = fx.time === undefined ? pose : fadePose(boss, key, pose, fx.time, attack ? 0 : undefined);
   // The body heats as a blow gathers, flickering in the last beat before it lands.
   const flicker = !fx.calm && progress > 0.8 && Math.floor((fx.time ?? 0) / 3) % 2 === 0 ? 0.25 : 0;
   const tint = hitFlash ? 2 : 1.25 + 0.45 * progress + flicker + (fx.enraged ? 0.15 : 0);
-  drawMovingRig(boss, fb, cam, rig, pose, x, y, z, yaw, tint);
+  drawMovingRig(boss, fb, cam, rig, shown, x, y, z, yaw, tint);
   drawBossAura(fb, cam, boss, x, y, z, progress, fx);
   if (fx.dazed) drawDazed(fb, cam, x, y, z + 42, fx.calm ? 0 : fx.time ?? 0);
 }

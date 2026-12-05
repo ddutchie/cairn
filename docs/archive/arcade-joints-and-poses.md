@@ -231,6 +231,8 @@ the change (phases 3–5).
 
 Also: the model viewer centres rig previews on their rig (`preview.focus`, `7e5e8ec7`), has `HERO RIG` previews (walk, swing, death), and `arcade:sheet` takes `SHEET_T` to capture animated previews mid-loop.
 
+**Cave bosses, follow-up.** After review the bosses got the two cheap wins: `limbBend` splits each two-legged boss's arms and legs at their middle (12 of 15; the four-legged Reavers keep theirs), and `drawCaveBoss` eases into being dazed or recovering through `fadePose` (`pixel/pose-fade.ts`, now shared with `evaluateFoe`), while attacks snap in as tells.
+
 **Cave boss decision.** The boss already uses the shared pieces (`buildRig`, typed joints, `posePart`, `drawMovingRig`), so it gets phases 2 and 5 for free. Its pose is a state machine over 15 generated profiles (attack shapes, dazed, recovery) that are not foe kinds. Folding it into `FoeAnim` would mean turning it into one, for little visible gain. Revisit if the boss gets new states that should cross-fade.
 
 **Frame cost.** `npm run arcade:stress -- little-fire 233 339` (jitless, night 8 worst case), before the plan (`f8bc26db`) against after: draw average 51.6 → 52.7 ms; actors 10.28 → 10.71 ms, of which the hero 1.37 → 1.63 ms (extra parts and caps) and foes 7.12 → 7.24 ms. About 2% of the frame. Not yet measured on the iPhone Metal build.

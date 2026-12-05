@@ -14,6 +14,7 @@ import { FOE_MASS } from "../foes";
 import type { Enemy } from "../sim";
 import type { FrameCtx } from "./frame";
 import { DEATH_STYLE, LiveFoe } from "./shared";
+import { fadePose } from "../../pixel/pose-fade";
 
 /** How far a foe flattens when struck (lighter kinds give more). */
 const DEFAULT_DEATH_FLASH: NonNullable<FoeLook["deathFlash"]> = { dz: 10, rgb: [0.55, 0.8, 1.0], power: 1.1, size: 20, radius: 105 };
@@ -69,19 +70,11 @@ export interface PoseFrame { readonly sim: { readonly calm: boolean; readonly an
 /** How a foe looks this frame: its pose, whole-body pitch, squash and tint boost. */
 export interface FoeLookNow { pose: RigPose; pitch: number; squash: number; glow: number }
 
-/** Ticks a foe cross-fades into or out of a held state, unless the state sets its own. */
-export const STATE_BLEND = 6;
-
-/** A foe's cross-fade: the pose it was in when its state key last changed, and when. */
-interface Fade { key: string | null; from: RigPose | null; at: number; ticks: number; last: RigPose | null }
-const fades = new WeakMap<Enemy, Fade>();
-
 /**
  * Everything about a foe's look, in one place, built from the layers of its
  * `anim` (see `FoeAnim`). `moving` is whether it may walk at all (false for a
  * still preview); `planted` stops its legs on top of that. A sleeper holds a
- * fixed phase. Cross-fades are remembered per foe object, so a preview that
- * makes a new object each frame simply snaps.
+ * fixed phase. State changes cross-fade (`fadePose`).
  */
 export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, opts: { moving: boolean; asleep?: boolean }): FoeLookNow {
   const s = f.sim;
@@ -91,43 +84,10 @@ export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs
   const mv = s.calm || !opts.moving || opts.asleep || anim?.planted?.(brain) ? 0 : 1;
   const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
   const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch);
-
-  // State layer, cross-faded from wherever the foe was when its state changed.
   const state = anim?.state?.(e, brain) ?? null;
   state?.apply(pose, fr.kit);
-  const key = state?.key ?? null;
-  let fade = fades.get(e);
-  if (!fade) {
-    fade = { key, from: null, at: s.animT, ticks: 0, last: null };
-    fades.set(e, fade);
-  } else if (fade.key !== key) {
-    fade.from = fade.last;
-    fade.key = key;
-    fade.at = s.animT;
-    fade.ticks = state ? (state.blend ?? STATE_BLEND) : STATE_BLEND;
-  }
-  const k = fade.from && fade.ticks > 0 ? (s.animT - fade.at) / fade.ticks : 1;
-  const out = k < 1 && fade.from ? blendPose(fade.from, pose, Math.max(0, k)) : pose;
-  if (k >= 1) fade.from = null;
-  fade.last = clonePose(out);
+  const out = fadePose(e, state?.key ?? null, pose, s.animT, state?.blend);
   return { pose: out, pitch, squash: foeSquash(f, e), glow: anim?.glow?.(e, brain) ?? 1 };
-}
-
-function clonePose(p: RigPose): RigPose {
-  return { lift: p.lift, parts: p.parts.map(q => ({ pitch: q.pitch, roll: q.roll, yaw: q.yaw })) };
-}
-
-/** `a` toward `b` by `t` (0..1), eased, joint by joint. */
-export function blendPose(a: RigPose, b: RigPose, t: number): RigPose {
-  const u = t * t * (3 - 2 * t);
-  const lerp = (x: number, y: number) => x + (y - x) * u;
-  return {
-    lift: lerp(a.lift, b.lift),
-    parts: b.parts.map((q, i) => {
-      const p = a.parts[i] ?? q;
-      return { pitch: lerp(p.pitch, q.pitch), roll: lerp(p.roll, q.roll), yaw: lerp(p.yaw, q.yaw) };
-    }),
-  };
 }
 
 /** The base and action layers: gait, its adjustment, the strike wind-up and the kind's own action, then pitch. */
