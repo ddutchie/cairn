@@ -14,14 +14,17 @@ type DebugFrame = DebugCtx & { cam: Cam3D };
 
 /** The point lights the last frame drew with, recorded where each scene picks them. */
 let frameLights: readonly RigPointLight[] = [];
-export function recordDebugLights(points: readonly RigPointLight[]): void {
-  if (arcadeFx().debugLights) frameLights = points.slice();
+export function recordDebugLights(points: readonly RigPointLight[], limit = points.length): void {
+  // Copied only while the overlay is on: no per-frame allocation otherwise.
+  if (arcadeFx().debugLights) frameLights = points.slice(0, limit);
+  else if (frameLights.length) frameLights = [];
 }
 
 export function drawDebugOverlays(ctx: DebugCtx, cam: Cam3D): void {
   const fx = arcadeFx();
-  const f: DebugFrame = Object.assign(Object.create(ctx) as DebugCtx, { cam });
   if (ctx.sim.state !== "play") return;
+  if (!fx.debugChunks && !fx.debugPaths && !fx.debugLights && !fx.debugSounds && !fx.debugAi) return;
+  const f: DebugFrame = Object.assign(Object.create(ctx) as DebugCtx, { cam });
   if (fx.debugChunks) drawChunks(f);
   if (fx.debugPaths) drawPaths(f);
   if (fx.debugLights) drawLights(f);

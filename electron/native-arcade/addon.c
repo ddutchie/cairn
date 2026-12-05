@@ -180,6 +180,12 @@ static napi_value js_create(napi_env env, napi_callback_info info) {
     int32_t cap60 = get_bool_prop(env, opts, "cap60", 0);
 
     CallbackContext *ctx = (CallbackContext *)calloc(1, sizeof(CallbackContext));
+    if (!ctx) {
+        free(script_path);
+        free(boot_json);
+        napi_throw_error(env, NULL, "Out of memory");
+        return NULL;
+    }
     ctx->on_message = make_tsfn(env, opts, "onMessage", "cairn.arcade.message");
     ctx->on_perf = make_tsfn(env, opts, "onPerf", "cairn.arcade.perf");
     ctx->on_error = make_tsfn(env, opts, "onError", "cairn.arcade.error");

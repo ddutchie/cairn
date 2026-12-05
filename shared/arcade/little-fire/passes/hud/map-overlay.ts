@@ -121,6 +121,8 @@ export function drawMapOverlay(f: MapOverlayFrame): void {
         if (hidden && run < 0) run = x;
         if (!hidden && run >= 0) { f.rect(run, y, x - run, BLK, INK, 0.62); run = -1; }
       }
+      // (R - L) need not be a multiple of BLK: close a run that reaches the edge.
+      if (run >= 0) f.rect(run, y, R - run, BLK, INK, 0.62);
     }
   }
 

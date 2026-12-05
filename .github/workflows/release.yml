@@ -251,11 +251,17 @@ jobs:
           [ -n "$APP" ] || { echo "::error::no Cairn.app under dist-app"; exit 1; }
           test -f "$APP/Contents/Resources/app.asar.unpacked/electron-native/$ARCH/cairn_native_arcade.node" \
             || { echo "::error::native arcade addon missing for $ARCH"; exit 1; }
-          wrong=""
+          U="$APP/Contents/Resources/app.asar.unpacked"
+          for d in electron-native dist-mcp; do [ -d "$U/$d" ] || { echo "::error::$d missing from the app"; exit 1; }; done
+          wrong=""; checked=0
           while IFS= read -r f; do
             archs=$(lipo -archs "$f" 2>/dev/null) || continue
+            checked=$((checked + 1))
             case " $archs " in *" $WANT "*) ;; *) wrong="$wrong\n$f ($archs)";; esac
-          done < <(find "$APP/Contents/Resources/app.asar.unpacked/electron-native" "$APP/Contents/Resources/app.asar.unpacked/dist-mcp" -type f)
+          done < <(find "$U/electron-native" "$U/dist-mcp" -type f)
+          # sqlite + arcade addon + MCP binary + its sqlite sidecar: anything less
+          # means lipo couldn't read one and it went unchecked.
+          [ "$checked" -ge 4 ] || { echo "::error::only $checked Mach-O files checked"; exit 1; }
           if [ -n "$wrong" ]; then echo -e "::error::native binaries not built for $WANT:$wrong"; exit 1; fi
           echo "All native binaries in $APP include $WANT"
 

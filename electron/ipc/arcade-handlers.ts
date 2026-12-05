@@ -120,6 +120,29 @@ function ownsHandle(sender: WebContents, h: number): boolean {
   return handlesBySender.get(sender.id)?.has(h) ?? false;
 }
 
+/** Games one window may run at once (each holds a Metal view and GPU memory). */
+const MAX_HANDLES_PER_SENDER = 4;
+/** The boot payload carries the workspace snapshot; anything bigger is a bug. */
+const MAX_BOOT_JSON = 8 * 1024 * 1024;
+/** Commands are small JSON messages; saves ride the other way. */
+const MAX_COMMAND_JSON = 1024 * 1024;
+/** Frames beyond this are nonsense for any display. */
+const MAX_FRAME_DIM = 32768;
+
+function isCoord(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_FRAME_DIM;
+}
+
+function isSize(v: unknown): v is number {
+  return isCoord(v) && v >= 0;
+}
+
+function assertRect(r: { x: unknown; y: unknown; width: unknown; height: unknown }): void {
+  if (!isCoord(r.x) || !isCoord(r.y) || !isSize(r.width) || !isSize(r.height)) {
+    throw new Error("Invalid arcade frame.");
+  }
+}
+
 export function registerArcadeHandlers(): void {
   registerContractHandle("arcade:capabilities", () =>
     handle<NativeArcadeCapabilities>(() => {
@@ -140,7 +163,17 @@ export function registerArcadeHandlers(): void {
         throw new Error("No active BrowserWindow for arcade view.");
       }
       const sender = event.sender;
+      assertRect(req);
+      if (typeof req.bootJson !== "string" || req.bootJson.length > MAX_BOOT_JSON) {
+        throw new Error("Invalid arcade boot payload.");
+      }
+      if ((handlesBySender.get(sender.id)?.size ?? 0) >= MAX_HANDLES_PER_SENDER) {
+        throw new Error("Too many arcade games open in this window.");
+      }
       let createdHandle = 0;
+      // An error raised while create() is still running has no handle yet:
+      // hold it and deliver it once the handle exists.
+      let earlyError: string | null = null;
 
       createdHandle = addon.create({
         windowHandle: win.getNativeWindowHandle(),
@@ -166,13 +199,26 @@ export function registerArcadeHandlers(): void {
           }
         },
         onError: (message) => {
+          if (createdHandle === 0) {
+            earlyError = message;
+            return;
+          }
           if (!sender.isDestroyed()) {
             sender.send("arcade:error", { handle: createdHandle, message });
           }
         },
       });
 
+      if (createdHandle === 0) throw new Error(earlyError ?? "Native Metal arcade failed to start.");
       trackHandle(sender, createdHandle);
+      if (earlyError != null) {
+        const message = earlyError;
+        const h = createdHandle;
+        // After this reply, so the renderer already knows the handle.
+        setImmediate(() => {
+          if (!sender.isDestroyed()) sender.send("arcade:error", { handle: h, message });
+        });
+      }
       return { handle: createdHandle };
     }),
   );
@@ -180,6 +226,7 @@ export function registerArcadeHandlers(): void {
   registerContractHandle("arcade:setFrame", (event, req) =>
     handle<void>(() => {
       if (!ownsHandle(event.sender, req.handle)) return;
+      assertRect(req);
       loadAddon()?.setFrame(req.handle, req.x, req.y, req.width, req.height, req.visible);
     }),
   );
@@ -201,6 +248,7 @@ export function registerArcadeHandlers(): void {
   registerContractHandle("arcade:command", (event, req) =>
     handle<void>(() => {
       if (!ownsHandle(event.sender, req.handle)) return;
+      if (typeof req.json !== "string" || req.json.length > MAX_COMMAND_JSON) return;
       loadAddon()?.command(req.handle, req.json);
     }),
   );
@@ -208,6 +256,7 @@ export function registerArcadeHandlers(): void {
   registerContractHandle("arcade:key", (event, req) =>
     handle<void>(() => {
       if (!ownsHandle(event.sender, req.handle)) return;
+      if (typeof req.code !== "string" || req.code.length > 32) return;
       loadAddon()?.key(req.handle, req.code, req.down);
     }),
   );

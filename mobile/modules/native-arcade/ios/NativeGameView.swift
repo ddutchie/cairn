@@ -45,7 +45,9 @@ final class NativeGameView: PlatformView {
     #else
     private let metalLayer = CAMetalLayer()
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
+    // Keyboard focus stays with the host page (Cairn's WebContents), which
+    // forwards keys over `arcade:key` and keeps Escape for its own menu.
+    override var acceptsFirstResponder: Bool { false }
     #endif
 
     var report: ((String) -> Void)?
@@ -2278,7 +2280,6 @@ final class NativeGameView: PlatformView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
         let p = gamePoint(for: event)
         lastMouseGame = p
         script.call("down", [p.x, p.y])

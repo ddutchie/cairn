@@ -96,8 +96,9 @@ export class FoeSystem {
     if (def.armor) finalDmg = def.armor(e, brain, finalDmg);
     if (e.caveDazed && e.caveDazed > 0) finalDmg = Math.round(finalDmg * 1.5);
     // A shaman's ward halves every blow until it fades.
-    if (e.warded && e.warded > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
-    if (e.champion === "warded") finalDmg = Math.max(1, Math.round(finalDmg * WARDED_TAKE));
+    // (A blow armor already stopped stays stopped: a guarded bone pile takes none.)
+    if (e.warded && e.warded > 0 && finalDmg > 0) finalDmg = Math.max(1, Math.round(finalDmg * 0.5));
+    if (e.champion === "warded" && finalDmg > 0) finalDmg = Math.max(1, Math.round(finalDmg * WARDED_TAKE));
 
     e.hp -= finalDmg;
     e.hitFlash = 8;
@@ -247,7 +248,8 @@ export class FoeSystem {
     const dayDmgMult = 1 + (threat - 1) * 0.05;
     const damage = Math.round(tune.damage * dayDmgMult);
 
-    const task = !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
+    // Plain spawns (a champion's brood) carry no task card, nor use one up.
+    const task = !plain && !this.ctx.cave && this.ctx.taskPool.length > 0 ? this.ctx.taskPool[this.taskCursor++ % this.ctx.taskPool.length] : undefined;
     const id = this.ctx.nextId();
     const altitude = def.flies ?? 0;
     const foe: Enemy = {
@@ -280,6 +282,8 @@ export class FoeSystem {
       if (trait === "swift") foe.speed *= SWIFT_SPEED;
       foe.accent = "#ffd27a";
       foe.taskTitle = undefined;
+      // Hand its task card back, so the next raider carries it instead.
+      if (task) this.taskCursor--;
     }
     this.ctx.enemies.push(foe);
     return foe;

@@ -34,6 +34,21 @@ function saveKeyFor(id: Gpu3DGameId): string | null {
     : entry.saveKey;
 }
 
+/** Floating UI that renders in a portal outside the game box. */
+const OVERLAY_SELECTOR =
+  '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[role="tooltip"],[data-radix-popper-content-wrapper]';
+
+/** Whether any open overlay outside `box` overlaps the game's rect. */
+function overlayOver(box: HTMLElement, r: DOMRect): boolean {
+  for (const el of document.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR)) {
+    if (box.contains(el) || el.contains(box)) continue;
+    const o = el.getBoundingClientRect();
+    if (o.width < 1 || o.height < 1) continue;
+    if (o.right > r.left && o.left < r.right && o.bottom > r.top && o.top < r.bottom) return true;
+  }
+  return false;
+}
+
 export function NativeArcadeScreen({
   id,
   data,
@@ -79,7 +94,8 @@ export function NativeArcadeScreen({
     const box = boxRef.current;
     if (h == null || !box) return;
     const r = box.getBoundingClientRect();
-    const visible = !occludedRef.current && resultsRef.current == null && r.width >= 2 && r.height >= 2;
+    const visible =
+      !occludedRef.current && !overlayOver(box, r) && resultsRef.current == null && r.width >= 2 && r.height >= 2;
     void arcadeClient.setFrame({
       handle: h,
       x: r.left,
@@ -235,6 +251,18 @@ export function NativeArcadeScreen({
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKey);
 
+    // The Metal view is a native layer above the page: hide it while a portalled
+    // menu, dialog, tooltip or popover overlaps the game so it isn't buried.
+    let overlayRaf = 0;
+    const overlays = new MutationObserver(() => {
+      if (overlayRaf) return;
+      overlayRaf = requestAnimationFrame(() => {
+        overlayRaf = 0;
+        syncFrame();
+      });
+    });
+    overlays.observe(document.body, { childList: true, subtree: true });
+
     const ro = new ResizeObserver(() => syncFrame());
     ro.observe(box);
     window.addEventListener("resize", syncFrame);
@@ -294,6 +322,8 @@ export function NativeArcadeScreen({
       unsubPerf();
       unsubError();
       document.removeEventListener("visibilitychange", onVisibility);
+      overlays.disconnect();
+      cancelAnimationFrame(overlayRaf);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKey);
       ro.disconnect();

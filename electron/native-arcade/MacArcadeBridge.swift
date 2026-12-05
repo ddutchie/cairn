@@ -112,7 +112,9 @@ public func cairn_arcade_create(
         let rawErr = errAddr != 0 ? UnsafeMutablePointer<CChar>(bitPattern: errAddr) : nil
         let scriptURL = URL(fileURLWithPath: scriptPath)
 
-        var pendingInstance: ArcadeInstance?
+        // Weak: instance → view → JSContext → post block → this closure would
+        // otherwise keep every destroyed game (and its GPU memory) alive.
+        weak var pendingInstance: ArcadeInstance?
         do {
             let view = try NativeGameView(
                 resource: "NativeGame",

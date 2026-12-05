@@ -252,6 +252,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private torchAt = new Map<number, { x: number; y: number; z: number }>();
   private readonly liveTorch = new Set<number>();
   private readonly liveDrop = new Set<number>();
+  private readonly liveShots = new Set<number>();
   private scatterWorld = -1;
   private scatterCache: { x: number; y: number; z: number; pebble: boolean; w: number; h: number }[] = [];
   private horizonWorld = -1;
@@ -698,22 +699,32 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const gain = HEAT_HAZE_GAIN * (s.cozyMode ? HEAT_HAZE_COZY : 1);
     if (s.cave || !arcadeFx().weather) return null;
     const df = this.detailFocus();
-    const fires: { x: number; y: number; z: number; k: number }[] = [];
-    if (s.fire.lit && s.fire.fuel > 0) fires.push({ x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y), k: clamp(s.fire.fuel / 40, 0.35, 1) });
-    for (const n of s.npcs) fires.push({ x: n.fireX, y: n.fireY, z: n.fireZ, k: 0.6 });
-    fires.sort((a, b) => Math.hypot(a.x - df.x, a.y - df.y) - Math.hypot(b.x - df.x, b.y - df.y));
+    // Reused every frame: the fire list grows to the camp count once, then stays.
+    const fires = this.heatFires;
+    let n = 0;
+    const put = (x: number, y: number, z: number, k: number) => {
+      const f = fires[n] ?? (fires[n] = { x: 0, y: 0, z: 0, k: 0, d: 0 });
+      f.x = x; f.y = y; f.z = z; f.k = k; f.d = Math.hypot(x - df.x, y - df.y);
+      n++;
+    };
+    if (s.fire.lit && s.fire.fuel > 0) put(s.fire.x, s.fire.y, this.heightAt(s.fire.x, s.fire.y), clamp(s.fire.fuel / 40, 0.35, 1));
+    for (const c of s.npcs) put(c.fireX, c.fireY, c.fireZ, 0.6);
+    fires.length = n;
+    fires.sort((a, b) => a.d - b.d);
     const out = this.heatOut;
     out.fill(0);
     let j = 0;
     for (const f of fires) {
-      if (j >= 4 || Math.hypot(f.x - df.x, f.y - df.y) > 260) break;
+      if (j >= 4 || f.d > 260) break;
       const a = this.toScreen2D(cam, f.x, f.y, f.z + 6), b = this.toScreen2D(cam, f.x, f.y, f.z + 42);
       if (!a || !b || a.y - b.y < 2) continue;
-      out.set([a.x / this.W, a.y / this.H, (a.y - b.y) / this.H, f.k * gain], j * 4);
+      const o = j * 4;
+      out[o] = a.x / this.W; out[o + 1] = a.y / this.H; out[o + 2] = (a.y - b.y) / this.H; out[o + 3] = f.k * gain;
       j++;
     }
     return j ? out : null;
   }
+  private readonly heatFires: { x: number; y: number; z: number; k: number; d: number }[] = [];
   private readonly heatOut = new Float32Array(16);
 
   private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
@@ -822,7 +833,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     // Shadows go to the nearest fires, fading in as each grows bright enough to cast one.
     assignShadows(pts, fires, this.fb.shadowSlots, fromFocus, 60);
     for (const p of fires) if (p.shadow) p.shadow *= clamp((p.intensity - 0.2) / 0.2, 0, 1);
-    recordDebugLights(pts.slice(0, gpu ? 16 : 8));
+    recordDebugLights(pts, gpu ? 16 : 8);
   }
 
   /** Draw 3D split-rail wooden fences along the dirt road (screenshot 2). */
@@ -990,6 +1001,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (s.cave) {
       // The cavern's haze parts round the hero and foes as the valley mist does.
       this.stepWakeAndPrints(true);
+      // No fire shimmer underground (the last overworld fire's would linger).
+      fb.heatHaze = null;
       drawCave(this.passFrame);
       return this.snapshot();
     }
@@ -1450,9 +1463,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
       // Every shot parts the mist as it flies (bolts widest, arrows narrowest) and leaves a
       // corridor of still marks behind it that slowly fills back in.
-      const live = new Set<number>();
+      const live = this.liveShots;
+      live.clear();
       for (const p of s.projectiles) {
-        const [r, strength] = p.cls === "magic" ? [22, 0.85] : p.cls === "melee" ? [17, 0.8] : [13, 0.75];
+        const r = p.cls === "magic" ? 22 : p.cls === "melee" ? 17 : 13;
+        const strength = p.cls === "magic" ? 0.85 : p.cls === "melee" ? 0.8 : 0.75;
         this.wake.stamp(p.x, p.y, p.vx * 0.4, p.vy * 0.4, r, strength, 55, true);
         live.add(p.id);
         const last = this.shotTrails.get(p.id);

@@ -3287,7 +3287,9 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.isWater(x, y)) return false;
     // No Bridges (a Valhalla oath): the decks are barred after dark.
-    if (this.phase === "night" && this.hasOath("no-bridges") && this.bridgeDeckAt(x, y).onBridge) return false;
+    // Whoever is already on a deck when night falls may still walk off it.
+    if (this.phase === "night" && this.hasOath("no-bridges") && this.bridgeDeckAt(x, y).onBridge
+      && !this.bridgeDeckAt(this.hero.x, this.hero.y).onBridge) return false;
     if (Math.hypot(x - this.fire.x, y - this.fire.y) < 13) return false;
     if (this.villageSystem.blocks(x, y)) return false;
     if (Math.hypot(x - this.tent.x, y - this.tent.y) < 20) return false;
