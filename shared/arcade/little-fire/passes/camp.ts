@@ -14,11 +14,24 @@ import type { FrameCtx } from "./frame";
 
 export type CampFrame = Pick<FrameCtx,
   | "afterlife" | "cam" | "crumbles" | "cx" | "cy" | "cz" | "fb" | "foregroundFade" | "heightAt" | "liveTorch" | "pitBaseZ"
-  | "pitLit" | "pitPieces" | "pitUnlit" | "propR2" | "propRadius" | "runStartT" | "sim" | "tentMesh" | "torchAt"
+  | "pitLit" | "pitPieces" | "pitUnlit" | "propR2" | "propRadius" | "runStartT" | "sim" | "tentCloth" | "tentMesh" | "torchAt"
   | "torchBorn" | "torchMesh" | "torchPieces">;
 
 /** In the afterlife the tent's ridge burns. */
 const TENT_FLAMES: MeshFlameOpts = { count: 4, size: 0.45, topFrac: 0.6 };
+
+/** Cloth wind strength & ripple speed for the tent and mastery pennants. */
+function clothWind(weather: string, gustWarn: number): { amp: number; speed: number } {
+  if (gustWarn > 0) return { amp: 2.1, speed: 0.34 };
+  switch (weather) {
+    case "blizzard": return { amp: 1.75, speed: 0.28 };
+    case "storm": return { amp: 1.55, speed: 0.26 };
+    case "squall": return { amp: 1.1, speed: 0.2 };
+    case "breeze": return { amp: 0.72, speed: 0.14 };
+    case "snow": return { amp: 0.52, speed: 0.11 };
+    default: return { amp: 0.28, speed: 0.07 };
+  }
+}
 
 export function drawTent(f: CampFrame): void {
   const { cam } = f;
@@ -31,10 +44,11 @@ export function drawTent(f: CampFrame): void {
     const tentFade = f.foregroundFade(cam, focusX, focusY, focusZ, s.tent.x, s.tent.y, tentZ + 22, 22);
     if (tentFade !== "hide") {
       fb.stipple = tentFade === "stipple";
-      fb.drawMesh(cam, f.tentMesh, s.tent.x, s.tent.y, tentZ, s.tent.yaw, 1, charTint(f.afterlife));
+      drawClothTent(f, tentZ);
       if (!fb.stipple) drawMeshFlames(fb, cam, s, f.tentMesh, s.tent.x, s.tent.y, tentZ, s.tent.yaw, 1, f.afterlife, TENT_FLAMES);
 
-      // Class Mastery Trophy Pennants beside the tent
+      // Class Mastery Trophy Pennants beside the tent — waving cloth ribbons in the wind.
+      const cw = s.calm ? { amp: 0, speed: 0 } : clothWind(s.weather, s.gustWarn);
       let flagIdx = 0;
       for (const cls of ["range", "magic", "melee"] as const) {
         if (!s.masteredClasses.has(cls)) continue;
@@ -42,13 +56,195 @@ export function drawTent(f: CampFrame): void {
         const fy = s.tent.y + 4;
         const fz = f.heightAt(fx, fy);
         const [cr, cg, cb] = rgb(HERO_SPECS[cls].accent);
-        fb.drawBox(cam, fx - 0.8, fy - 0.8, fz, fx + 0.8, fy + 0.8, fz + 22, 96, 62, 34, true);
-        fb.drawBox(cam, fx + 0.8, fy - 0.5, fz + 15, fx + 8.5, fy + 0.5, fz + 21, cr, cg, cb, true);
+        fb.drawBox(cam, fx - 0.7, fy - 0.7, fz, fx + 0.7, fy + 0.7, fz + 22, 96, 62, 34, true);
+        // 3-segment waving pennant cloth anchored at the mast.
+        const segs = 3, len = 8.4, h = 6;
+        let px = fx + 0.7, py = fy, pzTop = fz + 21, pzBot = fz + 15;
+        for (let i = 1; i <= segs; i++) {
+          const u = i / segs;
+          const wave = s.calm ? 0 : Math.sin(s.animT * (0.14 + cw.speed * 0.5) - u * 2.4 + flagIdx * 1.7) * (0.6 + cw.amp * 1.1) * u;
+          const nx = fx + 0.7 + u * len;
+          const ny = fy + wave;
+          const taper = 1 - u * 0.42;
+          const midZ = fz + 18 + wave * 0.15;
+          const nzTop = midZ + (h * 0.5) * taper;
+          const nzBot = midZ - (h * 0.5) * taper;
+          const shade = 1 - u * 0.12 + (wave > 0 ? 0.05 : -0.04);
+          const rr = clamp(Math.round(cr * shade), 0, 255);
+          const gg = clamp(Math.round(cg * shade), 0, 255);
+          const bb = clamp(Math.round(cb * shade), 0, 255);
+          fb.drawTri(cam, px, py, pzBot, nx, ny, nzBot, nx, ny, nzTop, rr, gg, bb, true);
+          fb.drawTri(cam, px, py, pzBot, nx, ny, nzTop, px, py, pzTop, rr, gg, bb, true);
+          px = nx; py = ny; pzTop = nzTop; pzBot = nzBot;
+        }
         flagIdx++;
       }
       fb.stipple = false;
     }
   }
+}
+
+/**
+ * Subdivided cloth A-frame tent: billows with weather & storm gusts, shudders when
+ * bumped by hero/foes/shockwaves, collects snow away from the fire (shedding puffs on
+ * impact), and catches warm campfire light on the hearth-facing slope.
+ */
+function drawClothTent(f: CampFrame, tentZ: number): void {
+  const { cam, fb } = f;
+  const s = f.sim;
+  const tx = s.tent.x, ty = s.tent.y, yaw = s.tent.yaw;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const toWorld = (lx: number, ly: number, lz: number): [number, number, number] => [
+    tx + lx * cy - ly * sy,
+    ty + lx * sy + ly * cy,
+    tentZ + lz,
+  ];
+
+  // Step bump & gust shudder once per sim tick.
+  const cloth = f.tentCloth;
+  const localSnow = s.snowCover > 0.05 && f.afterlife < 0.2 ? s.snowDepthAt(tx, ty) : 0;
+  if (cloth.lastT !== s.animT) {
+    cloth.lastT = s.animT;
+    if (cloth.shedCd > 0) cloth.shedCd--;
+    cloth.jolt *= 0.88;
+    if (cloth.jolt < 0.02) cloth.jolt = 0;
+
+    if (!s.calm && s.state === "play") {
+      let bumpX = 0, bumpY = 0, bumpStrength = 0;
+      const checkBump = (bx: number, by: number, rad: number, force: number) => {
+        const dx = tx - bx, dy = ty - by;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.5 && d < rad) {
+          bumpX += dx / d;
+          bumpY += dy / d;
+          bumpStrength = Math.max(bumpStrength, force * (1 - d / rad));
+        }
+      };
+      checkBump(s.hero.x, s.hero.y, 26, 0.75);
+      for (const e of s.enemies) {
+        if (e.hp > 0) checkBump(e.x, e.y, e.isBoss ? 36 : 25, e.isBoss ? 1.4 : 0.9);
+      }
+      for (const w of s.shockwaves) {
+        const d = Math.hypot(tx - w.x, ty - w.y);
+        if (Math.abs(d - w.r) < 24) {
+          bumpStrength = Math.max(bumpStrength, 1.5);
+        }
+      }
+      if (bumpStrength > cloth.jolt) {
+        cloth.jolt = Math.min(1.6, bumpStrength);
+        const l = Math.hypot(bumpX, bumpY) || 1;
+        cloth.dirX = bumpX / l;
+        cloth.dirY = bumpY / l;
+        // Shed snow puffs off the roof when bumped or shaken by a shockwave.
+        if (localSnow > 0.25 && cloth.shedCd === 0 && bumpStrength > 0.45) {
+          cloth.shedCd = 28;
+          for (let k = 0; k < 5; k++) {
+            const [px, py, pz] = toWorld((k - 2) * 5, (k % 2 === 0 ? -6 : 6), 12 + (k % 3) * 3);
+            s.particles.push({
+              x: px, y: py, z: pz,
+              vx: (k - 2) * 0.22, vy: (k % 2 === 0 ? -0.35 : 0.35), vz: 0.45,
+              size: 2.2, color: "#e8f2ff", life: 32, maxLife: 32, kind: "smoke",
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const w = 16, d = 19, h = 21;
+  const cols = 4, rows = 3;
+  const cw = s.calm ? { amp: 0, speed: 0 } : clothWind(s.weather, s.gustWarn);
+  const t = s.animT;
+  const charK = charTint(f.afterlife);
+  const [br, bg, bb] = rgb("#d49b4b");
+  const fireWarmth = s.fire.lit && s.fire.fuel > 0
+    ? clamp((0.65 - s.daylight) / 0.5, 0.12, 1) * clamp(s.fire.fuel / 100, 0.35, 1) * (0.9 + 0.1 * Math.sin(t * 0.19))
+    : 0;
+  // Direction toward the campfire in tent-local X to warm the hearth-facing slope & melt its snow.
+  const toFireX = (s.fire.x - tx) * cy + (s.fire.y - ty) * sy;
+
+  // Shudder wave from bump/shockwave.
+  const shudder = s.calm ? 0 : Math.sin(t * 0.55) * cloth.jolt * 1.4;
+
+  // Draw left (side = -1) and right (side = +1) subdivided cloth slopes.
+  for (const side of [-1, 1] as const) {
+    // Normal pointing outward from this slope in local space.
+    const nLen = Math.hypot(h, w);
+    const nx = (side * h) / nLen;
+    const nz = w / nLen;
+    const facesFire = side * toFireX > 0;
+    const slopeSnow = clamp(localSnow * (facesFire ? 0.55 : 1.05), 0, 1);
+
+    const grid: [number, number, number][][] = [];
+    for (let r = 0; r <= rows; r++) {
+      const v = r / rows; // 0 = ground stake, 1 = ridge pole
+      const rowPts: [number, number, number][] = [];
+      for (let c = 0; c <= cols; c++) {
+        const u = c / cols; // 0 = front, 1 = back
+        const lx = side * w * (1 - v);
+        const ly = -d + u * (2 * d) + (v * (u < 0.5 ? 1 : -1));
+        const lz = h * v;
+        // Interior cloth billows freely; ground stakes (v=0) and ridge pole (v=1) stay pinned.
+        const pin = Math.sin(v * Math.PI) * (0.25 + 0.75 * Math.sin(u * Math.PI));
+        const wave = s.calm ? 0 : (
+          Math.sin(t * cw.speed + u * 3.8 + v * 2.1 + side * 1.1) * cw.amp
+          + Math.sin(t * cw.speed * 1.9 - u * 5.2) * cw.amp * 0.35
+        );
+        const disp = (wave + shudder * (side === 1 ? 1 : -0.8)) * pin;
+        rowPts.push(toWorld(lx + nx * disp, ly, lz + nz * disp));
+      }
+      grid.push(rowPts);
+    }
+
+    for (let r = 0; r < rows; r++) {
+      const vMid = (r + 0.5) / rows;
+      for (let c = 0; c < cols; c++) {
+        const p00 = grid[r][c], p10 = grid[r][c + 1], p01 = grid[r + 1][c], p11 = grid[r + 1][c + 1];
+        // Blend base canvas with warm top highlight, hearth glow on the fire-facing slope, and snow cap near the ridge.
+        const topLift = 1 + vMid * 0.14;
+        const warm = facesFire ? fireWarmth * (1 - vMid * 0.4) * 0.28 : 0;
+        const snowK = slopeSnow > 0.08 ? clamp((slopeSnow - 0.15 + vMid * 0.55) * 1.15, 0, 0.92) : 0;
+        let cr = Math.min(255, br * topLift * charK + warm * 95);
+        let cg = Math.min(255, bg * topLift * charK + warm * 42);
+        let cb = Math.min(255, bb * topLift * charK);
+        if (snowK > 0) {
+          cr = cr * (1 - snowK) + 236 * snowK;
+          cg = cg * (1 - snowK) + 243 * snowK;
+          cb = cb * (1 - snowK) + 252 * snowK;
+        }
+        const rr = Math.round(cr), gg = Math.round(cg), bbc = Math.round(cb);
+        if (side === -1) {
+          fb.drawTri(cam, p00[0], p00[1], p00[2], p10[0], p10[1], p10[2], p11[0], p11[1], p11[2], rr, gg, bbc, true);
+          fb.drawTri(cam, p00[0], p00[1], p00[2], p11[0], p11[1], p11[2], p01[0], p01[1], p01[2], rr, gg, bbc, true);
+        } else {
+          fb.drawTri(cam, p00[0], p00[1], p00[2], p11[0], p11[1], p11[2], p10[0], p10[1], p10[2], rr, gg, bbc, true);
+          fb.drawTri(cam, p00[0], p00[1], p00[2], p01[0], p01[1], p01[2], p11[0], p11[1], p11[2], rr, gg, bbc, true);
+        }
+      }
+    }
+  }
+
+  // Back gable & dark interior doorway.
+  const fl = toWorld(-w, -d, 0), fr = toWorld(w, -d, 0);
+  const bl = toWorld(-w, d, 0), brP = toWorld(w, d, 0);
+  const tf = toWorld(0, -d + 1, h), tb = toWorld(0, d - 1, h);
+  const trR = Math.round(122 * charK), trG = Math.round(78 * charK), trB = Math.round(40 * charK);
+  fb.drawTri(cam, bl[0], bl[1], bl[2], brP[0], brP[1], brP[2], tb[0], tb[1], tb[2], trR, trG, trB, true);
+  fb.drawTri(cam, fl[0], fl[1], fl[2], fr[0], fr[1], fr[2], tf[0], tf[1], tf[2], 38, 26, 18, true);
+
+  // Two fluttering front door flaps that swing with the wind and puff when the hero walks past.
+  const heroNearDoor = Math.hypot(s.hero.x - fl[0], s.hero.y - fl[1]) < 32 || Math.hypot(s.hero.x - fr[0], s.hero.y - fr[1]) < 32;
+  for (const side of [-1, 1] as const) {
+    const flapWave = s.calm ? 0 : Math.sin(t * (cw.speed * 1.4 + 0.08) + side * 1.4) * (0.9 + cw.amp * 1.4) + (heroNearDoor ? 1.8 : 0);
+    const outer = toWorld(side * w, -d, 0);
+    const inner = toWorld(side * (w * 0.42 + flapWave * 0.65), -d - 1.2 - Math.abs(flapWave) * 0.7, 0.5);
+    const fR = Math.round(br * 0.86 * charK), fG = Math.round(bg * 0.86 * charK), fB = Math.round(bb * 0.86 * charK);
+    fb.drawTri(cam, outer[0], outer[1], outer[2], inner[0], inner[1], inner[2], tf[0], tf[1], tf[2], fR, fG, fB, true);
+  }
+
+  // Wooden ridge pole sticking out front.
+  const [px, py, pz] = toWorld(0, -d - 1.2, h - 1.2);
+  fb.drawBox(cam, px - 1.1, py - 1.1, pz, px + 1.1, py + 1.1, pz + 2.6, trR, trG, trB, true);
 }
 
 export function drawFirePit(f: CampFrame): void {

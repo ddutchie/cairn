@@ -57,6 +57,7 @@ export interface FrameCtx {
   readonly propRadius: Renderer["propRadius"];
   readonly foregroundFade: Renderer["foregroundFade"];
   readonly tentMesh: Renderer["tentMesh"];
+  readonly tentCloth: Renderer["tentCloth"];
   readonly pitUnlit: Renderer["pitUnlit"];
   readonly runStartT: Renderer["runStartT"];
   pitPieces: Renderer["pitPieces"];

@@ -147,18 +147,29 @@ export interface LittleFireSave {
   oathDay?: number;
   /** This player has reached Valhalla before (kept by every save, and by `ValhallaRecord` between runs). */
   valhalla?: true;
+  /** Classes that have cleared the Cinder Trial (kept across runs and app launches for mastery pennants). */
+  mastered?: HeroClass[];
 }
 
-/** What is stored between runs once a player has reached Valhalla, in place of no save at all. */
+/** What is stored between runs once a player has reached Valhalla or mastered a class, in place of no save at all. */
 export interface ValhallaRecord {
   v: typeof SAVE_VERSION;
   kind: "record";
-  valhalla: true;
+  valhalla?: true;
+  mastered?: HeroClass[];
 }
 
 /** Whether a stored value (a run or a record) says Valhalla has been reached. */
 export function hasReachedValhalla(raw: unknown): boolean {
   return !!raw && typeof raw === "object" && (raw as { valhalla?: unknown }).valhalla === true;
+}
+
+/** Validated mastered classes from a stored run or record. */
+export function readMasteredClasses(raw: unknown): HeroClass[] {
+  if (!raw || typeof raw !== "object") return [];
+  const list = (raw as { mastered?: unknown }).mastered;
+  if (!Array.isArray(list)) return [];
+  return list.filter((c): c is HeroClass => CLASSES.includes(c as HeroClass));
 }
 
 /** What a host's stored value turned out to be. */

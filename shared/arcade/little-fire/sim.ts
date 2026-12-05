@@ -31,7 +31,7 @@ import { inRect, tickerDuration } from "../pixel/ui";
 import { decorRadius, type DecorProp } from "./decor";
 import { CAVE_TILE, caveTileKey } from "./cave";
 import { Fog, FOG_SIGHT } from "./fog";
-import { checkSave, cloneSave, hasReachedValhalla, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
+import { checkSave, cloneSave, hasReachedValhalla, readMasteredClasses, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
@@ -819,6 +819,7 @@ export class LittleFireSim implements RendererPort {
     this.rand = seededRandom(this.seed);
     this.buildTaskPool();
     this.valhallaReached = hasReachedValhalla(spec.save);
+    for (const cls of readMasteredClasses(spec.save)) this.masteredClasses.add(cls);
     const check = checkSave(spec.save);
     if (check.status === "ok") {
       this.savedRun = check.save;
@@ -3400,6 +3401,7 @@ export class LittleFireSim implements RendererPort {
       valhallaRun: this.valhallaRun || undefined,
       oathDay: this.oathDay,
       valhalla: this.valhallaReached || undefined,
+      mastered: this.masteredClasses.size ? Array.from(this.masteredClasses) : undefined,
     });
   }
 
@@ -3790,7 +3792,10 @@ export class LittleFireSim implements RendererPort {
     this.state = "over";
     // Losing ends the saved run too, before the death screen shows.
     this.dawnSave = null;
-    this.pendingSave = this.valhallaReached ? { v: SAVE_VERSION, kind: "record", valhalla: true } : null;
+    const mastered = this.masteredClasses.size ? Array.from(this.masteredClasses) : undefined;
+    this.pendingSave = this.valhallaReached || mastered
+      ? { v: SAVE_VERSION, kind: "record", ...(this.valhallaReached ? { valhalla: true as const } : {}), ...(mastered ? { mastered } : {}) }
+      : null;
     this.bannerText = reason;
     this.bannerColor = "#ff4d6d";
     this.overFocus = focus;

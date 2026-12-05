@@ -477,8 +477,20 @@ export function drawTrees(f: PropsFrame): void {
     // A tree struck by lightning burns too: flames that catch fast and gutter as it burns through.
     const struck = tr.burn ? Math.min(1, (LIGHTNING_BURN - tr.burn) / 12) * Math.min(1, tr.burn / 40) : 0;
     const burnK = Math.max(f.afterlife, struck);
-    fb.drawMesh(cam, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, charTint(Math.max(f.afterlife, tr.burn ? 0.8 : 0)));
-    if (tFade === "none") drawMeshFlames(fb, cam, s, mesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, burnK, struck > f.afterlife ? STRUCK_FLAMES : TREE_FLAMES);
+    const treeSnow = s.snowCover > 0.08 && !tr.burn && f.afterlife < 0.2 ? s.snowDepthAt(tr.x, tr.y) : 0;
+    const snowLevel = treeSnow > 0.7 ? 3 : treeSnow > 0.4 ? 2 : treeSnow > 0.16 ? 1 : 0;
+    const drawnMesh = snowLevel !== 0 ? snowyTreeMesh(mesh, snowLevel) : mesh;
+    if (snowLevel > 0 && tr.shake === 11 && !s.calm) {
+      for (let k = 0; k < 4; k++) {
+        s.particles.push({
+          x: tr.x + (k - 1.5) * 5, y: tr.y + ((k & 1) ? 4 : -4), z: tr.z + mesh.cz * tr.scale * 1.15,
+          vx: (k - 1.5) * 0.25, vy: ((k & 1) ? 0.25 : -0.25), vz: 0.4,
+          size: 2.2, color: "#e8f2ff", life: 28, maxLife: 28, kind: "smoke",
+        });
+      }
+    }
+    fb.drawMesh(cam, drawnMesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, charTint(Math.max(f.afterlife, tr.burn ? 0.8 : 0)));
+    if (tFade === "none") drawMeshFlames(fb, cam, s, drawnMesh, tr.x + shakeX, tr.y, tr.z, tr.yaw, tr.scale, burnK, struck > f.afterlife ? STRUCK_FLAMES : TREE_FLAMES);
     fb.swayX = fb.swayY = 0;
     fb.stipple = false;
   }
@@ -508,6 +520,46 @@ export function drawDrops(f: PropsFrame): void {
 export function treeLook(s: LittleFireSim, tr: { id: number; x: number; y: number; kind: "oak" | "birch" }): ReturnType<typeof speciesFor> | "pine" {
   const species = speciesFor(tr.kind, s.zoneAt(tr.x, tr.y), Math.abs(tr.y - s.riverCenterY(tr.x)));
   return species === "broadleaf" && hash2(tr.id, 13, s.seed) < 0.36 ? "pine" : species;
+}
+
+const SNOWY_MESH_CACHE = new WeakMap<Mesh3D, Mesh3D[]>();
+const SNOW_LEVEL_AMOUNT = [0, 0.38, 0.68, 0.94] as const;
+
+/** Returns a cached snow-dusted copy of a tree mesh (3 discrete levels, zero per-frame allocs). */
+function snowyTreeMesh(mesh: Mesh3D, level: 1 | 2 | 3): Mesh3D {
+  let slots = SNOWY_MESH_CACHE.get(mesh);
+  if (!slots) {
+    slots = [];
+    SNOWY_MESH_CACHE.set(mesh, slots);
+  }
+  if (slots[level]) return slots[level];
+  const amt = SNOW_LEVEL_AMOUNT[level];
+  const minZ = mesh.cz * 0.45;
+  const tris = mesh.tris.map((t) => {
+    const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az;
+    const vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    const up = nz / len;
+    const avgZ = (t.az + t.bz + t.cz) / 3;
+    if (up <= 0.32 || avgZ <= minZ) return t;
+    const k = clamp(((up - 0.32) / 0.55) * amt, 0, 0.92);
+    return {
+      ...t,
+      r: Math.round(t.r * (1 - k) + 236 * k),
+      g: Math.round(t.g * (1 - k) + 243 * k),
+      b: Math.round(t.b * (1 - k) + 252 * k),
+    };
+  });
+  const out: Mesh3D = {
+    ...mesh,
+    tris,
+    lod: mesh.lod ? snowyTreeMesh(mesh.lod, level) : undefined,
+  };
+  slots[level] = out;
+  return out;
 }
 
 export function treeMeshFor(f: PropsFrame, tr: { id: number; x: number; y: number; kind: "oak" | "birch"; variant: number }, birch: Mesh3D[]): Mesh3D {

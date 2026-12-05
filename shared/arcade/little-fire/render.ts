@@ -216,6 +216,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private lastWalk = 0;
   /** Foes drawn last frame (id → where and how), to shatter the ones that vanish at night. */
   private liveFoes = new Map<number, LiveFoe>();
+  /** Render-only cloth tent bump & gust-shake state. */
+  private readonly tentCloth = { jolt: 0, dirX: 0, dirY: 0, lastT: -1, shedCd: 0 };
   /** Tree id → its species mesh (slice 19), picked once from zone + river distance. */
   private readonly treeMesh = new Map<number, Mesh3D>();
   /** Ground wetness 0..1: soaks in through a squall, dries slowly after. */
@@ -999,6 +1001,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       propRadius: (...a) => r.propRadius(...a),
       foregroundFade: (...a) => r.foregroundFade(...a),
       get tentMesh() { return r.tentMesh; },
+      get tentCloth() { return r.tentCloth; },
       get pitUnlit() { return r.pitUnlit; },
       get runStartT() { return r.runStartT; },
       get pitPieces() { return r.pitPieces; },
