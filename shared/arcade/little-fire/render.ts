@@ -560,10 +560,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       eye.y = target.y + ox * n + oy * c;
     }
     if (outcome) {
-      // Aim short of the hero, toward the eye, so they stand clear of the card along the bottom.
+      // Aim short of the hero, toward the eye, so the fire and hero sit cleanly above the bottom story card (especially on portrait).
       const dx = eye.x - target.x, dy = eye.y - target.y, d = Math.hypot(dx, dy) || 1;
-      target.x += (dx / d) * 24;
-      target.y += (dy / d) * 24;
+      const shift = s.H > s.W ? 54 : 28;
+      target.x += (dx / d) * shift;
+      target.y += (dy / d) * shift;
     }
     if (this.campFocus) {
       const center = this.campFocus;
