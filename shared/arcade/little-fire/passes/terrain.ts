@@ -3,7 +3,7 @@
  * bridges, fences and the horizon mountains.
  */
 import { clamp } from "../../pixel/kinds";
-import type { Cam3D, PortRiverCell, PortStaticGeometry, PortTerrainChunk, PortTri } from "../../pixel/raster3d";
+import type { Cam3D, PortStaticGeometry, PortTerrainChunk, PortTri } from "../../pixel/raster3d";
 import { mulberry32 } from "../../pixel/terrain";
 import { drawVoxelFlame } from "../../pixel/voxels";
 import { BAKE_CELL, BAKE_N, BAKE_R, bakeIndex } from "../ground";

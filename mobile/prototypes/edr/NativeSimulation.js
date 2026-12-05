@@ -1,3 +1,4 @@
+/* global nativeClockMS */
 import { LittleFireSim } from "../../../shared/arcade/little-fire/sim";
 import { NO_HUD } from "../../../shared/arcade/pixel/hud";
 import { setupNight8 } from "../../../scripts/arcade-play/games";
