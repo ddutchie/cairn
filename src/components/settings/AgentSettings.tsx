@@ -374,11 +374,11 @@ export function AgentSettings() {
           description={
             temperatureAgent == null
               ? temperatureCapabilityAgent === false
-                ? `Auto: no temperature is sent for "${modelAgent}" — models.dev reports it doesn't support temperature control. Plan mode always uses 0.1 regardless of this setting.`
-                : `Auto: no temperature is sent, so "${modelAgent}" uses its own default. Plan mode always uses 0.1 regardless of this setting. Set a value to override for models that support it.`
+                ? `None: no temperature is sent for "${modelAgent}" — models.dev reports it doesn't support temperature control. Plan mode always uses 0.1 regardless of this setting.`
+                : `None: no temperature is sent, so "${modelAgent}" uses its own default. Plan mode always uses 0.1 regardless of this setting. Set a value to override for models that support it.`
               : temperatureCapabilityAgent === false
                 ? `"${modelAgent}" doesn't support temperature control (per models.dev) — this value is ignored and nothing is sent. Plan mode always uses 0.1 regardless of this setting.`
-                : `Sampling temperature for the agent (0–1). Lower = more deterministic. Plan mode always uses 0.1 regardless of this setting. Tap Auto to let the model use its own default.`
+                : `Sampling temperature for the agent (0–1). Lower = more deterministic. Plan mode always uses 0.1 regardless of this setting. Tap None to omit the parameter and let the model use its own default.`
           }
           value={temperatureAgent ?? 0.3}
           onChange={(v) => updateAgent({ temperature: v })}
@@ -388,8 +388,10 @@ export function AgentSettings() {
           step={0.05}
           autoActive={temperatureAgent == null}
           onAuto={() => updateAgent({ temperature: undefined })}
+          autoLabel="None"
+          autoTooltip="No temperature is sent; the model uses its own default."
           autoSuppressesValue
-          suppressedPlaceholder="Auto"
+          suppressedPlaceholder="None"
         />
 
         {/* Context window */}

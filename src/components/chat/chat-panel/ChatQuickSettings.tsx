@@ -105,11 +105,11 @@ export function ChatQuickSettings({ disabled }: { disabled?: boolean }) {
             <div className="flex items-center justify-between">
               <span className="text-xs text-[var(--text-secondary)]">Temperature</span>
               <span className="text-2xs text-[var(--text-tertiary)]">
-                {temperatureAuto ? "Auto (model default)" : temperature.toFixed(2)}
+                {temperatureAuto ? "None (model default)" : temperature.toFixed(2)}
               </span>
             </div>
             <div className="flex gap-1">
-              <Tooltip content="Auto — no temperature is sent; the model uses its own default.">
+              <Tooltip content="None — no temperature is sent; the model uses its own default.">
                 <button
                   onClick={() => setAIConfig({ temperature: undefined })}
                   disabled={disabled}
@@ -120,7 +120,7 @@ export function ChatQuickSettings({ disabled }: { disabled?: boolean }) {
                       : "border-[var(--border)] text-[var(--text-tertiary)] hover:text-[var(--text-secondary)] hover:bg-[var(--surface-3)]",
                   )}
                 >
-                  Auto
+                  None
                 </button>
               </Tooltip>
               {TEMPERATURE_PRESETS.map((n) => (

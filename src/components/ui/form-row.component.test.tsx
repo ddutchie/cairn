@@ -80,6 +80,22 @@ describe("StepperSettingsRow", () => {
     expect(screen.getByRole("spinbutton", { name: "Max steps, custom value" })).toHaveValue(42);
   });
 
+  it("supports None as the omitted-value choice", async () => {
+    const onAuto = vi.fn();
+    const { user, onChange } = setup(0.3, {
+      label: "Temperature", presets: [0.1, 0.3], min: 0, max: 1,
+      onAuto, autoActive: true, autoLabel: "None", autoSuppressesValue: true, suppressedPlaceholder: "None",
+    });
+    const none = screen.getByRole("button", { name: "None" });
+    expect(none).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "0.3" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("spinbutton", { name: "Temperature, custom value" })).toHaveAttribute("placeholder", "None");
+    await user.click(none);
+    expect(onAuto).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "0.1" }));
+    expect(onChange).toHaveBeenCalledWith(0.1);
+  });
+
   it("shows Auto as the active choice and empties the field when Auto means no value", () => {
     setup(30, { onAuto: () => {}, autoActive: true, autoSuppressesValue: true });
     expect(screen.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");

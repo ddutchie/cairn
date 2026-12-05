@@ -54,6 +54,8 @@ export interface LLMConfig {
   apiKey: string;
   contextWindow?: number;
   maxTokens?: number;
+  /** Sampling temperature. Undefined = omit (model default). */
+  temperature?: number;
   /** Reasoning effort for reasoning-capable models. Uses the pi-ai / engine
    *  thinking vocabulary consumed by installModelSelection → resolveReasoningLevel
    *  ("off" omits reasoning; low/medium/high are universally supported). Absent =
