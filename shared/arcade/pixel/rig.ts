@@ -13,7 +13,7 @@
  * a cap. Pure TypeScript, no DOM.
  */
 import type { Model } from "./models";
-import { meshModelParts, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D } from "./raster3d";
+import { meshModelParts, voxelCube, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D } from "./raster3d";
 
 export type V3 = [number, number, number];
 
@@ -78,6 +78,11 @@ export interface PartSpec {
   pivot: PivotAt;
   /** No voxels here is fine (a rig variant without arms). */
   optional?: boolean;
+  /**
+   * A cube of this side (in voxels) drawn at the joint, in the part's colour
+   * nearest the pivot, so a bent knee or elbow shows no gap.
+   */
+  cap?: number;
 }
 
 /** A structural mistake in a rig spec: thrown at build, since specs are static. */
@@ -143,11 +148,22 @@ export function buildRig(
       t.bx -= pivot[0]; t.by -= pivot[1]; t.bz -= pivot[2];
       t.cx -= pivot[0]; t.cy -= pivot[1]; t.cz -= pivot[2];
     }
+    if (spec.cap && mesh.tris.length) addCap(mesh, spec.cap * scale, flat);
     parts.push({ name: spec.name, mesh, pivot, parent: parents[p] });
   }
   const slot: Partial<Record<JointName, number>> = {};
   specs.forEach((spec, i) => { slot[spec.name] = i; });
   return { parts, slot, cz, rad: rad * 1.2, issues };
+}
+
+/** A joint cap: a cube at the pivot (the mesh origin) in the colour of the face nearest it. */
+function addCap(mesh: Mesh3D, size: number, flat: boolean): void {
+  let best = mesh.tris[0], bestD = Infinity;
+  for (const t of mesh.tris) {
+    const d = Math.hypot((t.ax + t.bx + t.cx) / 3, (t.ay + t.by + t.cy) / 3, (t.az + t.bz + t.cz) / 3);
+    if (d < bestD) { bestD = d; best = t; }
+  }
+  mesh.tris.push(...voxelCube((best.r << 16) | (best.g << 8) | best.b, size, flat));
 }
 
 /**

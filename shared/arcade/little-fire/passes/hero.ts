@@ -30,7 +30,7 @@ export function drawHero(f: HeroFrame): void {
     const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
     const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
     const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
-    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, h.walkPhase, s.calm ? 0 : f.heroMove,
+    const pose = humanoidPose(kit.parts.length, kit.slot, h.walkPhase, s.calm ? 0 : f.heroMove,
       h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
     if (forgedSwing) {
       const release = h.swingTimer / 12;

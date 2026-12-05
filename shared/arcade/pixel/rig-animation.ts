@@ -5,6 +5,8 @@ const ease = (u: number) => (u < 0 ? 0 : u > 1 ? 1 : u * u * (3 - 2 * u));
 /** Named part slots a humanoid pose drives; absent parts are skipped. */
 export interface HumanoidSlots {
   legL: number; legR: number; torso: number; head: number; armL: number; armR: number;
+  /** Lower limbs, for rigs with knees and elbows. */
+  shinL?: number; shinR?: number; foreArmL?: number; foreArmR?: number;
 }
 
 /**
@@ -39,6 +41,12 @@ export function humanoidPose(n: number, slots: Partial<HumanoidSlots>, phase: nu
     }
   }
   set("armR", { pitch: armR });
+  // Knees fold as each leg swings through (lower end back), elbows hold a slight forward bend.
+  const c = Math.cos(phase) * move;
+  set("shinL", { pitch: Math.max(0, c) * 0.9 });
+  set("shinR", { pitch: Math.max(0, -c) * 0.9 });
+  set("foreArmL", { pitch: -0.25 - 0.2 * Math.abs(sw) });
+  set("foreArmR", { pitch: attack >= 0 && attack <= 1 ? 0 : -0.25 - 0.2 * Math.abs(sw) });
   set("torso", { pitch: lean - flinch * 0.35, yaw: twist });
   set("head", { pitch: -lean * 0.6 + flinch * 0.2, yaw: -twist * 0.5 });
   return { parts, lift: Math.abs(Math.sin(phase)) * 0.9 * move };

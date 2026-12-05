@@ -51,7 +51,7 @@ export const titan = defineFoe<TitanBrain>({
     decal: { r: 16, color: [46, 38, 30] },
     bar: { z: 34, w: 32 },
   },
-  rig: bipedRig(7, 4, 14, 4),
+  rig: bipedRig(7, 4, 14, 4, undefined, { kneeZ: 2, elbowZ: 9 }),
   menace: 3,
   ambientCall: "foe-ambient-heavy",
   killImpact: { hitstop: 6, shake: 4.0 },

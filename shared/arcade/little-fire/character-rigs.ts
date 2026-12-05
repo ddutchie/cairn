@@ -33,13 +33,18 @@ export class CharacterRigs {
     let k = this.heroRigs.get(key);
     if (!k) {
       // Voxel coords: 11×11×16 centred on x = 5; the weapon sits at x ≥ 8 (right hand).
-      const heroParts = HERO_PARTS.map((part, i): PartSpec =>
-        i === 4 ? { ...part, pivot: [-3.7, 0, 12.6] } : part);
+      // Knees and the left elbow bend; the right arm holds the weapon whole.
+      const heroParts: PartSpec[] = [
+        ...HERO_PARTS.map((part, i): PartSpec => (i === 4 ? { ...part, pivot: [-3.7, 0, 12.6] } : part)),
+        { name: "foreArmL", parent: "armL", pivot: "top", cap: 1 },
+        { name: "shinL", parent: "legL", pivot: "top", cap: 1 },
+        { name: "shinR", parent: "legR", pivot: "top", cap: 1 },
+      ];
       k = buildRig(heroModel(cls, 0, armor, weapon), heroParts, (x, _y, z) => {
         if (x >= 8 && z >= 5) return 5;
-        if (z < 4) return x < 5 ? 1 : 2;
+        if (z < 4) return (x < 5 ? 1 : 2) + (z < 2 ? 6 : 0);
         if (z >= 10) return 3;
-        if (x <= 2 && z >= 5) return 4;
+        if (x <= 2 && z >= 5) return z < 7 ? 6 : 4;
         return 0;
       }, 1.35);
       this.heroRigs.set(key, k);

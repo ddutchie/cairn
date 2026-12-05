@@ -27,7 +27,7 @@ export const lurker = defineFoe<LurkerBrain>({
     rigScale: 1.4, hitSquash: 0.16, deathStyle: { spread: 1.2, up: 0.8, life: 0.9 },
     decal: { r: 10, color: [210, 225, 240] },
   },
-  rig: bipedRig(5, 4, 10, 4, [5, 9]),
+  rig: bipedRig(5, 4, 10, 4, [5, 9], { kneeZ: 2, elbowZ: 7 }),
   carriesTask: false,
   accent: "#d6ecff",
 

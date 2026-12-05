@@ -50,7 +50,7 @@ export const skeleton = defineFoe<SkeletonBrain>({
   look: {
     rigScale: 1.35, hitSquash: 0.22, deathStyle: { spread: 1.5, up: 0.9, life: 0.9 },
   },
-  rig: bipedRig(4, 5, 11, 3, [5, 10]),
+  rig: bipedRig(4, 5, 11, 3, [5, 10], { kneeZ: 2, elbowZ: 8 }),
   carriesTask: false,
   accent: "#e8e0c8",
   woodChance: 0,

@@ -523,7 +523,7 @@ export function drawCave(f: CaveFrame): void {
   } else {
     const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
     const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
-    const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
+    const pose = humanoidPose(kit.parts.length, kit.slot, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
     const downK = knockdownPose(f, kit, pose);
     drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
     drawHealGlow(f, cam);
@@ -690,7 +690,7 @@ export function drawCaveAmbience(f: CaveFrame, cam: Cam3D, cave: NonNullable<Lit
 export function drawChestPresent(f: CaveFrame, cam: Cam3D, x: number, y: number, z: number, lift: number): void {
   const s = f.sim, fb = f.fb;
   const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
-  const pose = humanoidPose(kit.parts.length, HUMANOID_SLOTS, 0, 0, -1, 0);
+  const pose = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
   const raise = -2.9 * lift;
   for (const [slot, roll] of [["armL", 0.32], ["armR", -0.32]] as const) {
     const part = pose.parts[HUMANOID_SLOTS[slot]];
