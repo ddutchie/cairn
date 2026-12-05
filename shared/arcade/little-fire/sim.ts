@@ -268,6 +268,19 @@ export interface WandererCamp {
   sayDuration: number;
 }
 
+type CampId = "hearth" | "bram" | NpcRole;
+
+interface CampSite {
+  id: CampId;
+  name: string;
+  accent: string;
+  x: number;
+  y: number;
+  known: boolean;
+  wanderer?: WandererCamp;
+  nomad?: RimNomad;
+}
+
 export type NpcTradeAction = "upgrade" | "topup";
 
 export interface NpcUnlock {
@@ -634,6 +647,7 @@ export class LittleFireSim implements RendererPort {
   /** What of the valley the overlay map shows: revealed as the hero walks, kept in the save. */
   fog = new Fog();
   showSheet = false;
+  private campSelection: CampId = "hearth";
   sheetTab: SheetTab = "hero";
   /** The GEAR tab's selected slot. */
   gearSlot: GearSlot = "weapon";
@@ -1176,21 +1190,19 @@ export class LittleFireSim implements RendererPort {
 
   sheetLayout() {
     const f = hudFrame(this.hud, this.W, this.H);
-    const equipment = this.sheetTab === "equipment";
     const available = f.content.rx - f.content.lx - 6;
-    const wide = equipment && available >= 292;
+    const wide = available >= 292;
     const w = Math.max(1, Math.min(wide ? 418 : 224, available));
-    const h = Math.min(equipment ? 314 : 244, this.H - this.hud.top - this.hud.bottom - 16);
+    const h = Math.min(314, this.H - this.hud.top - this.hud.bottom - 16);
     const x = Math.round(f.content.cx - w / 2);
     const y = this.hud.top + Math.round((this.H - this.hud.top - this.hud.bottom - h) / 2);
     const panel = { x, y, w, h };
     // On the expanded display the portrait may meet the fold, while every button stays to its right.
     const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(this.W / 2)) + 8 : x + 8;
     const controlsW = x + w - 8 - controlsX;
-    const topH = equipment ? 21 : 17;
     const tabGap = 3;
     const tabW = Math.floor((controlsW - tabGap * 3) / 4);
-    const tab = (i: number) => ({ x: controlsX + i * (tabW + tabGap), y: y + 8, w: tabW, h: topH });
+    const tab = (i: number) => ({ x: controlsX + i * (tabW + tabGap), y: y + 8, w: tabW, h: 21 });
     const rowH = h >= 274 ? 23 : h >= 222 ? 19 : 15;
     const gearHeight = 25 + 3 * (rowH + 3) + 5 + 36;
     const equipY = wide ? Math.min(y + h - 30, y + 54 + gearHeight) : y + h - 30;
@@ -1210,6 +1222,38 @@ export class LittleFireSim implements RendererPort {
     const relicRows = (["relic0", "relic1", "relic2"] as const).map((id, i) => ({ id, ...row(i) }));
     return { panel, window, slots, items, relicRows, equip, detailY,
       hero: tab(0), equipment: tab(1), camp: tab(2), close: tab(3) };
+  }
+
+  get campSites(): CampSite[] {
+    const sites: CampSite[] = [{ id: "hearth", name: "HEARTH", accent: "#ffb347",
+      x: this.fire.x, y: this.fire.y, known: true }];
+    for (const n of this.npcs) {
+      sites.push({ id: n.id, name: n.name, accent: n.accent, x: n.fireX, y: n.fireY,
+        known: n.discovered || this.fog.known(n.fireX, n.fireY), wanderer: n });
+    }
+    const n = this.rimNomad;
+    if (n) sites.push({ id: "bram", name: n.name, accent: n.accent, x: n.fireX, y: n.fireY,
+      known: n.discovered || this.fog.known(n.fireX, n.fireY), nomad: n });
+    return sites;
+  }
+
+  get selectedCamp(): CampSite {
+    const sites = this.campSites;
+    return sites.find(site => site.id === this.campSelection) ?? sites[0];
+  }
+
+  campLayout() {
+    const { panel, equip, slots, window } = this.sheetLayout();
+    const stacked = equip.x === panel.x + 8;
+    const extra = stacked && !this.cave ? clamp(panel.h - 260, 0, 40) : 0;
+    const top = this.cave ? panel.y + 38 : slots[0].y + extra;
+    const h = panel.h >= 244 ? 24 : 19;
+    const w = Math.floor((equip.w - 4) / 2);
+    const sites = this.campSites;
+    const cards = sites.map((site, i) => ({
+      site, x: equip.x + (i % 2) * (w + 4), y: top + Math.floor(i / 2) * (h + 3), w, h,
+    }));
+    return { cards, window: { ...window, h: window.h + extra }, x: equip.x, w: equip.w, detailY: top + Math.ceil(cards.length / 2) * (h + 3) + 5 };
   }
 
   /** What the selected gear slot can wear: the owned weapons or armor; a relic slot has no choices. */
@@ -1269,6 +1313,7 @@ export class LittleFireSim implements RendererPort {
   private toggleSheet(): void {
     this.showSheet = !this.showSheet;
     if (this.showSheet) {
+      this.campSelection = "hearth";
       // A skill come with the act opens the sheet on it, tagged NEW for this look.
       this.sheetFresh = this.newSkill ? skillTier(this.day) : 0;
       if (this.sheetFresh) {
@@ -1293,6 +1338,12 @@ export class LittleFireSim implements RendererPort {
       this.sheetTab = "equipment";
     } else if (inRect(layout.camp, x, y)) {
       this.sheetTab = "camp";
+    } else if (this.sheetTab === "camp") {
+      const card = this.campLayout().cards.find(rect => inRect(rect, x, y));
+      if (card && card.site.id !== this.campSelection) {
+        this.campSelection = card.site.id;
+        this.events.push("select");
+      }
     } else if (this.sheetTab === "equipment") {
       const slot = layout.slots.find(rect => inRect(rect, x, y));
       if (slot) this.selectGearSlot(slot.id);
@@ -1321,6 +1372,14 @@ export class LittleFireSim implements RendererPort {
       this.toggleSheet();
       if (this.cave) this.caveMode.toggleCaveMap();
       else this.cycleMap();
+      return true;
+    }
+    if (this.sheetTab === "camp" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) {
+      const sites = this.campSites;
+      const current = sites.findIndex(site => site.id === this.campSelection);
+      const step = code === "ArrowLeft" ? -1 : code === "ArrowRight" ? 1 : code === "ArrowUp" ? -2 : 2;
+      this.campSelection = sites[(Math.max(0, current) + step + sites.length) % sites.length].id;
+      this.events.push("select");
       return true;
     }
     if (this.sheetTab === "equipment") {
@@ -2564,10 +2623,12 @@ export class LittleFireSim implements RendererPort {
       this.cycleMap();
       return;
     }
-    if (this.showMap || this.showSheet) {
-      this.showMap = false;
-      this.showSheet = false;
-      this.events.push("panel");
+    if (this.showMap) {
+      const layout = this.sheetLayout();
+      if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) {
+        this.showMap = false;
+        this.events.push("panel");
+      }
       return;
     }
 

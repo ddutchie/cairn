@@ -67,6 +67,47 @@ describe("A Little Fire progression", () => {
     expect(sim.ownedEquipment).not.toContain("trailcoat");
   });
 
+  it("keeps the sheet and tab hit targets fixed as Hero, Gear and Camp change", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
+    sim.startGame("melee");
+    tap(sim, sim.sheetButtonRect());
+    const chrome = () => {
+      const { panel, hero, equipment, camp, close } = sim.sheetLayout();
+      return { panel, hero, equipment, camp, close };
+    };
+    for (const width of [233, 320]) {
+      sim.resize(width, 320);
+      const frame = chrome();
+      const tab = (["equipment", "camp", "hero"] as const);
+      for (const id of tab) {
+        tap(sim, frame[id]);
+        expect(sim.sheetTab).toBe(id);
+        expect(chrome()).toEqual(frame);
+      }
+    }
+  });
+
+  it("opens Camp on the hearth and lets the player inspect a Wanderer without moving", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
+    sim.startGame("melee");
+    const wanderer = sim.npcs[0];
+    wanderer.discovered = true;
+    const before = { x: sim.hero.x, y: sim.hero.y, tick: sim.cycleTick };
+    tap(sim, sim.sheetButtonRect());
+    tap(sim, sim.sheetLayout().camp);
+    expect(sim.selectedCamp.id).toBe("hearth");
+    tap(sim, sim.campLayout().cards.find(card => card.site.id === wanderer.id)!);
+    expect(sim.selectedCamp.wanderer).toBe(wanderer);
+    sim.resize(320, 320);
+    sim.step();
+    expect(sim.selectedCamp.id).toBe(wanderer.id);
+    expect(sim.hero).toMatchObject({ x: before.x, y: before.y });
+    expect(sim.cycleTick).toBe(before.tick);
+    tap(sim, sim.sheetLayout().close);
+    tap(sim, sim.sheetButtonRect());
+    expect(sim.selectedCamp.id).toBe("hearth");
+  });
+
   it("tries on and equips gear in the cavern without advancing the encounter or exiting", () => {
     const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
     sim.startGame("melee");

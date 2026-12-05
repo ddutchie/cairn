@@ -114,7 +114,7 @@ export function drawCave(f: CaveFrame): void {
   const lookX = cut ? leanX + (cut.x - leanX) * ck : leanX;
   const lookY = cut ? leanY + (cut.y - leanY) * ck : leanY;
   const closer = 1 - 0.28 * push;
-  const gear = s.showSheet && s.sheetTab === "equipment" ? f.gearShot() : null;
+  const gear = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") ? f.gearShot() : null;
   const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
     { x: blend(lookX, chestX), y: blend(lookY - 105 * closer, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155 * closer, chestLevel + CHEST_STAGE.eyeUp) },
     { x: blend(lookX, chestX), y: blend(lookY + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },

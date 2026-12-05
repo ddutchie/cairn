@@ -20,24 +20,84 @@ export type PanelsFrame = Pick<FrameCtx,
   | "H" | "W" | "band" | "bevelButton" | "bevelPanel" | "circle" | "line" | "pill" | "px" | "rect" | "sim"
   | "strokeRect" | "text" | "textC" | "tickerText">;
 
+/** Compact bevelled readout chip shared by the Hero and Map panels. */
+function drawStatChip(
+  f: PanelsFrame,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  label: string,
+  value: string,
+  color: string,
+  border = "#2a3346",
+): void {
+  f.bevelPanel({ x, y, w, h }, { bg: "#182136", border, shadow: false });
+  const ty = Math.round(y + (h - 5) / 2);
+  const valW = textWidth(value);
+  const maxLabel = Math.max(1, Math.floor((w - 12 - valW) / ADVANCE));
+  f.text(PixelPainter.clip(label, maxLabel), x + 5, ty, "#8b98bc");
+  f.text(value, x + w - 5 - valW, ty, color);
+}
+
 export function drawMap(f: PanelsFrame): void {
   const s = f.sim;
-  const frameRect = hudFrame(s.hud, f.W, f.H);
-  const cx = frameRect.content.cx;
-  f.rect(0, 0, f.W, f.H, INK, 0.9);
+  const spec = HERO_SPECS[s.heroClass];
+  const accent = s.cave ? "#a8d7ff" : spec.accent;
+  const layout = s.sheetLayout();
+  const { panel, window: win, equip } = layout;
+  const wide = equip.x > panel.x + 8;
+  const bottomY = panel.y + panel.h - 8;
 
-  const top = frameRect.top.y + 28;
-  const R = Math.floor(Math.max(48, Math.min((frameRect.content.rx - frameRect.content.lx) / 2 - 10, (frameRect.bottom.y - top - 44) / 2)));
-  const cy = top + 12 + R;
+  drawCharacterFrame(f, layout, accent, false);
+
+  // Square inset map viewport: on wide, let the map claim as much of the left side as fits while keeping a crisp right info column.
+  const minInfoW = 142;
+  const mapWin = wide
+    ? (() => {
+        const maxW = Math.max(win.w, panel.w - 24 - minInfoW);
+        const topY = panel.y + 28;
+        const side = Math.max(52, Math.min(maxW, panel.y + panel.h - 8 - topY));
+        return {
+          x: panel.x + 8,
+          y: topY + Math.floor((panel.y + panel.h - 8 - topY - side) / 2),
+          w: side,
+          h: side,
+        };
+      })()
+    : (() => {
+        const availH = Math.max(win.h, panel.y + panel.h - 72 - win.y);
+        const side = Math.max(52, Math.min(win.w, availH));
+        return {
+          x: win.x + Math.floor((win.w - side) / 2),
+          y: win.y,
+          w: side,
+          h: side,
+        };
+      })();
+  const colX = wide ? mapWin.x + mapWin.w + 8 : equip.x;
+  const colW = wide ? panel.x + panel.w - 8 - colX : equip.w;
+  const fit = (text: string, width = colW - 8) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
+
+  // Title sits above the map in both orientations; CLOSE stays anchored top-right.
+  if (wide) {
+    f.textC("THE FOREST MAP", mapWin.x + mapWin.w / 2, layout.close.y + 8, "#fff2a0");
+  } else {
+    f.text(fit("THE FOREST MAP", layout.close.x - colX - 6), colX + 2, layout.close.y + 8, "#fff2a0");
+  }
+  f.pill(layout.close, "CLOSE", { border: "#657495" });
+
+  f.rect(mapWin.x, mapWin.y, mapWin.w, mapWin.h, "#0d1610");
+  f.strokeRect(mapWin.x - 1, mapWin.y - 1, mapWin.w + 2, mapWin.h + 2, "#36445e");
+
+  const R = Math.floor((mapWin.w - 4) / 2);
+  const cx = Math.round(mapWin.x + mapWin.w / 2);
+  const cy = Math.round(mapWin.y + mapWin.h / 2);
   const scale = R / WORLD_R;
   const at = (wx: number, wy: number): [number, number] => [
     Math.round(cx + wx * scale),
     Math.round(cy - wy * scale),
   ];
-
-  f.textC("THE FOREST MAP", cx, top, "#fff2a0");
-  f.rect(cx - R - 2, cy - R - 2, R * 2 + 4, R * 2 + 4, "#111b14");
-  f.strokeRect(cx - R - 2, cy - R - 2, R * 2 + 4, R * 2 + 4, "#3a4e3d");
 
   // 0. Translucent biome discs showing permuted quadrant layout per workspace
   const zoneTint: Record<string, string> = {
@@ -70,7 +130,7 @@ export function drawMap(f: PanelsFrame): void {
   // 3. Arched bridges & portable camp torches
   for (const b of s.bridges) {
     const [bx, by] = at(b.x, b.y);
-    f.rect(bx - 3, by - 4, 6, 8, "#a67140");
+    f.rect(bx - 2, by - 3, 5, 6, "#a67140");
   }
   for (const tc of s.torches) {
     const [tx, ty] = at(tc.x, tc.y);
@@ -116,23 +176,30 @@ export function drawMap(f: PanelsFrame): void {
   f.circle(fx, fy, 3, s.fire.lit ? "#ffb347" : "#8b98bc");
 
   // 6. Four Wanderer NPC Fires, their upgrade levels & wood stack status
+  let discoveredCamps = 0;
+  let lowStackCount = 0;
   for (const n of s.npcs) {
-    if (!n.discovered && !fog.known(n.fireX, n.fireY)) continue;
+    const known = n.discovered || fog.known(n.fireX, n.fireY);
+    if (!known) continue;
+    discoveredCamps++;
+    if (n.level > 0 && n.stackFuel / Math.max(1, n.stackMax) <= 0.25) lowStackCount++;
     const [nx, ny] = at(n.fireX, n.fireY);
     f.circle(nx, ny, 2.5, n.accent);
     const tag = n.level > 0 ? `${n.name} L${n.level}` : n.name;
     f.textC(tag, clamp(nx, cx - R + 16, cx + R - 16), ny - 8, n.level > 0 && n.stackFuel < 32 ? "#ff9e44" : n.accent);
   }
 
-  // 6b. Daytime edge event beacon & Bram the Rim Peddler
+  // 6b. Cave entrances, daytime edge event beacon & Bram the Rim Peddler
+  let openCaveKnown = false;
   for (const entrance of s.caveEntrances) {
     if (!fog.known(entrance.x, entrance.y)) continue;
     const [x, y] = at(entrance.x, entrance.y);
     const open = entrance === s.caveEntrance && s.phase === "day" && !s.hasAttemptedCave;
+    if (open) openCaveKnown = true;
     f.rect(x - 2, y - 2, 5, 5, open ? "#a8d7ff" : "#666981");
     if (open) {
       f.strokeRect(x - 4, y - 4, 9, 9, "#a8eaff");
-      f.textC("OPEN CAVE", clamp(x, cx - R + 20, cx + R - 20), y - 12, "#a8eaff");
+      f.textC("CAVE", clamp(x, cx - R + 14, cx + R - 14), y - 10, "#a8eaff");
     }
   }
   if (s.edgeEvent && !s.edgeEvent.claimed) {
@@ -141,7 +208,8 @@ export function drawMap(f: PanelsFrame): void {
     f.rect(ex - 2 - pulse, ey - 2 - pulse, 5 + pulse * 2, 5 + pulse * 2, s.edgeEvent.accent);
     f.textC(s.edgeEvent.dirLabel, clamp(ex, cx - R + 10, cx + R - 10), ey - 9, s.edgeEvent.accent);
   }
-  if (s.rimNomad && fog.known(s.rimNomad.fireX, s.rimNomad.fireY)) {
+  const bramKnown = !!(s.rimNomad && fog.known(s.rimNomad.fireX, s.rimNomad.fireY));
+  if (s.rimNomad && bramKnown) {
     const nm = s.rimNomad;
     const [nx, ny] = at(nm.fireX, nm.fireY);
     f.circle(nx, ny, 3, nm.accent);
@@ -150,7 +218,6 @@ export function drawMap(f: PanelsFrame): void {
   }
 
   // 7. Night enemies (red dots; pulsing crimson/gold square for bosses)
-  // Bosses always; the rest only within sight or the fire's light, as on the overlay.
   const lightR = s.fire.lit ? s.fireLightRadius : 0;
   for (const e of s.enemies) {
     if (e.hp <= 0) continue;
@@ -170,151 +237,340 @@ export function drawMap(f: PanelsFrame): void {
   const [hx, hy] = at(s.hero.x, s.hero.y);
   const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
   f.circle(hx, hy, 3 + pulse, "#ffffff");
-  f.circle(hx, hy, 1.8, HERO_SPECS[s.heroClass].accent);
+  f.circle(hx, hy, 1.8, spec.accent);
 
-  f.textC(`TREES: ${standing} STANDING · ${regrowing} REGROWING (3D)`, cx, cy + R + 8, "#a8e05f");
-  const statusLine = s.edgeEvent
-    ? `RIM EVENT (${s.edgeEvent.dirLabel}): ${s.edgeEvent.title}`
-    : `UPGRADES: ATK L${s.upgrades.power} · BOOTS L${s.upgrades.boots} · RESIN L${s.upgrades.hearth} · WISP L${s.upgrades.wisp}`;
-  f.textC(PixelPainter.clip(statusLine, 54), cx, cy + R + 18, s.edgeEvent ? s.edgeEvent.accent : "#c7e4ff");
-  if ((s.t >> 5) & 1) {
-    f.textC(s.inputMode === "pointer" ? "PRESS M OR CLICK TO CLOSE" : "TAP TO CLOSE MAP", cx, cy + R + 30, "#ffffff");
+  // Right / bottom insight column matching Hero / Gear / Camp.
+  let y = wide ? panel.y + 36 : mapWin.y + mapWin.h + 6;
+  const beaconH = wide ? 24 : 22;
+  const beaconBorder = s.edgeEvent && !s.edgeEvent.claimed
+    ? s.edgeEvent.accent
+    : openCaveKnown ? "#a8eaff"
+    : bramKnown && s.rimNomad && !s.rimNomad.tradedToday ? s.rimNomad.accent
+    : "#36445e";
+  f.bevelPanel({ x: colX, y, w: colW, h: beaconH }, { bg: "#182136", border: beaconBorder, shadow: false });
+  if (s.edgeEvent && !s.edgeEvent.claimed) {
+    f.text(fit(`RIM EVENT · ${s.edgeEvent.dirLabel}`, colW - 10), colX + 5, y + 4, s.edgeEvent.accent);
+    f.text(fit(s.edgeEvent.title.toUpperCase(), colW - 10), colX + 5, y + 13, "#ecf2ff", 1, null);
+  } else if (openCaveKnown) {
+    f.text("OPEN CAVERN", colX + 5, y + 4, "#a8eaff");
+    f.text(fit("DAYLIGHT ENTRY OPEN", colW - 10), colX + 5, y + 13, "#c7d4e6", 1, null);
+  } else if (bramKnown && s.rimNomad && !s.rimNomad.tradedToday) {
+    f.text(fit(`BRAM · ${s.rimNomad.dirLabel}`, colW - 10), colX + 5, y + 4, s.rimNomad.accent);
+    f.text(fit(`${s.rimNomad.offerLabel} · ${s.rimNomad.offerCost}W`, colW - 10), colX + 5, y + 13, "#c7d4e6", 1, null);
+  } else {
+    f.text(`DAY ${s.day} · ${s.phase === "day" ? "DAYLIGHT" : "NIGHT"}`, colX + 5, y + 4, "#8b98bc");
+    f.text(fit(`${discoveredCamps}/${s.npcs.length} CAMPS · ${s.edgeEventsClaimed} RIM CLAIMED`, colW - 10), colX + 5, y + 13, "#c7d4e6", 1, null);
+  }
+  y += beaconH + 4;
+
+  // Forest chips: standing trees & discovered camps.
+  const gap = 3;
+  const chipW = Math.floor((colW - gap) / 2);
+  const rightW = colW - chipW - gap;
+  const chipH = wide ? 17 : 15;
+  drawStatChip(f, colX, y, chipW, chipH, "TREES", `${standing}`, "#a8e05f");
+  drawStatChip(
+    f, colX + chipW + gap, y, rightW, chipH,
+    lowStackCount ? "LOW" : "CAMPS",
+    lowStackCount ? `${lowStackCount}!` : `${discoveredCamps}/${s.npcs.length}`,
+    lowStackCount ? "#ff4d6d" : "#c7e4ff",
+    lowStackCount ? "#ff4d6d" : "#2a3346",
+  );
+  y += chipH + 5;
+
+  // Upgrades: 2x2 chips on wide, compact single-line summary on portrait so the map stays huge.
+  if (y + 9 + chipH * 2 + gap <= bottomY) {
+    f.text("UPGRADES", colX, y, "#8b98bc");
+    y += 9;
+    drawStatChip(f, colX, y, chipW, chipH, "ATK", `L${s.upgrades.power}`, "#fff2a0");
+    drawStatChip(f, colX + chipW + gap, y, rightW, chipH, "BOOTS", `L${s.upgrades.boots}`, "#c7e4ff");
+    y += chipH + gap;
+    drawStatChip(f, colX, y, chipW, chipH, "RESIN", `L${s.upgrades.hearth}`, "#ffb347");
+    drawStatChip(f, colX + chipW + gap, y, rightW, chipH, "WISP", `L${s.upgrades.wisp}`, "#a8f4e8");
+    y += chipH + 7;
+  } else if (y + 7 <= bottomY) {
+    f.textC(
+      fit(`ATK L${s.upgrades.power} · BOOTS L${s.upgrades.boots} · RESIN L${s.upgrades.hearth} · WISP L${s.upgrades.wisp}`, colW),
+      colX + colW / 2,
+      y + 1,
+      "#c7e4ff",
+    );
+    y += 9;
+  }
+
+  // Compact legend when vertical room allows.
+  if (y + 34 <= bottomY) {
+    f.line(colX, y, colX + colW, y, "#273356");
+    y += 5;
+    f.text("LEGEND", colX, y, "#8b98bc");
+    y += 10;
+    const legend: ReadonlyArray<readonly [string, string]> = [
+      [spec.accent, "YOU"],
+      ["#ffb347", "HEARTH"],
+      ["#a8e05f", "CAMPS"],
+      ["#a8eaff", "CAVE"],
+      ["#ffe066", "EVENT"],
+      ["#ff4d6d", "FOES"],
+    ];
+    const col2 = colX + Math.floor(colW / 2);
+    legend.forEach(([color, name], i) => {
+      const lx = i % 2 === 0 ? colX : col2;
+      const ly = y + Math.floor(i / 2) * 9;
+      if (ly + 5 > bottomY) return;
+      f.circle(lx + 3, ly + 2.5, 2, color);
+      f.text(name, lx + 8, ly, "#c7d4e6");
+    });
   }
 }
 
-/** Character sheet modal (`C` or `HERO` button): live hero stats, NPC craft stack bars, and rim boons. */
+/** Character sheet modal (`C` or `HERO` button): live hero stats, gear fitting room, and camp status. */
 export function drawCharacterSheet(f: PanelsFrame): void {
   const s = f.sim;
   const spec = HERO_SPECS[s.heroClass];
   const accent = s.cave ? "#a8d7ff" : spec.accent;
   const layout = s.sheetLayout();
 
-  if (s.sheetTab === "equipment") drawGearFrame(f, layout, accent);
-  else {
-    f.rect(0, 0, f.W, f.H, INK, 0.72);
-    f.bevelPanel(layout.panel, { bg: "#11192c", border: spec.accent, accentBar: spec.accent });
-  }
+  drawCharacterFrame(f, layout, accent);
   f.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: accent });
   f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: accent });
   f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: accent });
   f.pill(layout.close, "CLOSE", { border: "#657495" });
   if (s.sheetTab === "equipment") drawEquipment(f, layout);
-  else if (s.sheetTab === "camp") drawCampSheet(f, layout);
+  else if (s.sheetTab === "camp") drawCampSheet(f);
   else drawHeroSheet(f, layout);
 }
 
-/** The HERO tab: who the hero is, where the run stands, the class skills (and those to come), and Valhalla's oaths. */
+/** The HERO tab: live 3D portrait in the window, scannable stats, class skills, gear summary, and oaths. */
 function drawHeroSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
   const s = f.sim;
   const spec = HERO_SPECS[s.heroClass];
-  const { x: mx, y: my, w: mw, h: mh } = layout.panel;
-  const cx = mx + mw / 2;
-  const fit = (text: string, pad = 12) => PixelPainter.clip(text, Math.floor((mw - pad) / ADVANCE));
-
-  const y0 = my + 30;
-  f.textC(`${spec.name} · LEVEL ${s.heroLevel}`, cx, y0, spec.accent);
+  const { panel, window: win, equip, slots } = layout;
+  const wide = equip.x > panel.x + 8;
+  const colX = equip.x, colW = equip.w;
+  const bottomY = panel.y + panel.h - 8;
+  const fit = (text: string, width = colW - 8) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
   const act = actForDay(s.day);
-  f.textC(fit(act ? `ACT ${act.numeral} · ${act.name} · DAY ${s.day}` : `VALHALLA · DAY ${s.day}`), cx, y0 + 9, act ? act.accent : "#ff7a95");
+  const actLabel = act ? `ACT ${act.numeral} · ${act.name} · DAY ${s.day}` : `VALHALLA · DAY ${s.day}`;
+  const actColor = act ? act.accent : "#ff7a95";
 
-  // Health as a bar, the pack and the hits beneath.
-  const hpY = y0 + 20;
+  if (win.h >= 38) {
+    f.rect(win.x, win.y, win.w, 14, INK, 0.65);
+    f.textC(fit(`${spec.name} · LEVEL ${s.heroLevel}`, win.w - 8), win.x + win.w / 2, win.y + 5, "#fff2a0");
+    f.rect(win.x, win.y + win.h - 14, win.w, 14, INK, 0.72);
+    f.textC(fit(actLabel, win.w - 8), win.x + win.w / 2, win.y + win.h - 9, actColor);
+  }
+
+  let y = wide ? panel.y + 36 : slots[0].y;
+  if (win.h < 38) {
+    f.textC(fit(`${spec.name} L${s.heroLevel} · DAY ${s.day}`), colX + colW / 2, y, spec.accent);
+    y += 10;
+  }
+
+  // Health bar across the controls column.
   const hpFrac = clamp(s.hero.hp / Math.max(1, s.hero.maxHp), 0, 1);
   const hpText = `${Math.ceil(s.hero.hp)}/${s.hero.maxHp}`;
-  const barX = mx + 22, barW = mw - 30 - textWidth(hpText) - 6;
-  f.text("HP", mx + 8, hpY, "#c7e4ff");
-  f.rect(barX, hpY, barW, 6, INK);
-  f.rect(barX + 1, hpY + 1, Math.round((barW - 2) * hpFrac), 4, hpFrac > 0.5 ? "#8dff9a" : hpFrac > 0.25 ? "#ffb347" : "#ff4d6d");
-  f.text(hpText, mx + mw - 8 - textWidth(hpText), hpY, "#c7e4ff");
-  f.textC(fit(`ATK ${s.heroAttackDamage} · CHOP ${s.heroChopDamage} · SPD ${Math.round(s.heroSpeedMult * 100)}% · PACK ${s.hero.wood}/${s.hero.maxWood}`), cx, hpY + 10, "#fff2a0");
-  f.line(mx + 6, hpY + 20, mx + mw - 6, hpY + 20, "#273356");
+  const barX = colX + 14;
+  const barW = Math.max(20, colW - 18 - textWidth(hpText));
+  f.text("HP", colX, y, "#c7e4ff");
+  f.rect(barX, y, barW, 6, INK);
+  f.rect(barX + 1, y + 1, Math.round((barW - 2) * hpFrac), 4, hpFrac > 0.5 ? "#8dff9a" : hpFrac > 0.25 ? "#ffb347" : "#ff4d6d");
+  f.text(hpText, colX + colW - textWidth(hpText), y, "#c7e4ff");
+  y += 10;
 
-  // Class skills: one slot per act, I to III. Those still to come are dimmed, with the act that brings them.
-  f.text("CLASS SKILLS", mx + 8, hpY + 24, "#8b98bc");
+  // 2x2 stat chips: scannable combat and pack numbers.
+  const gap = 3;
+  const chipW = Math.floor((colW - gap) / 2);
+  const rightW = colW - chipW - gap;
+  const chipH = wide ? 17 : 15;
+  drawStatChip(f, colX, y, chipW, chipH, "ATK", `${s.heroAttackDamage}`, "#fff2a0");
+  drawStatChip(f, colX + chipW + gap, y, rightW, chipH, "CHOP", `${s.heroChopDamage}`, "#a8e05f");
+  y += chipH + gap;
+  drawStatChip(f, colX, y, chipW, chipH, "SPD", `${Math.round(s.heroSpeedMult * 100)}%`, "#c7e4ff");
+  drawStatChip(f, colX + chipW + gap, y, rightW, chipH, "PACK", `${s.hero.wood}/${s.hero.maxWood}`, "#ffb347");
+  y += chipH + 6;
+
+  // Class skills: one slot per act, I to III.
+  f.text("CLASS SKILLS", colX, y, "#8b98bc");
+  y += 9;
   const have = skillTier(s.day);
-  let y = hpY + 34;
+  const skillH = wide ? 24 : 21;
   CLASS_SKILLS[s.heroClass].forEach((skill, i) => {
+    if (y + skillH > bottomY) return;
     const owned = i < have;
     const fresh = s.sheetFresh === i + 1;
-    const slot = { x: mx + 8, y, w: mw - 16, h: 24 };
+    const slot = { x: colX, y, w: colW, h: skillH };
     f.bevelPanel(slot, { bg: owned ? "#182136" : "#0f1524", border: fresh ? "#fff2a0" : owned ? spec.accent : "#2a3346", shadow: false });
-    f.rect(slot.x + 3, slot.y + 3, 13, 18, owned ? spec.accent : "#2a3346", owned ? 0.9 : 1);
-    f.textC(ACTS[i].numeral, slot.x + 9.5, slot.y + 9, owned ? INK : "#5d6886", 1, null);
-    f.text(skill.name, slot.x + 21, slot.y + 4, owned ? "#ecf2ff" : "#5d6886");
+    f.rect(slot.x + 3, slot.y + 3, 12, skillH - 6, owned ? spec.accent : "#2a3346", owned ? 0.9 : 1);
+    f.textC(ACTS[i].numeral, slot.x + 9, slot.y + Math.round((skillH - 5) / 2), owned ? INK : "#5d6886", 1, null);
+    const nameY = slot.y + (skillH >= 23 ? 4 : 3);
+    const lineY = slot.y + (skillH >= 23 ? 13 : 11);
+    const freshW = fresh ? textWidth("NEW") + 9 : 0;
+    f.text(fit(skill.name, slot.w - 22 - freshW), slot.x + 19, nameY, owned ? "#ecf2ff" : "#5d6886");
     const line = owned ? skill.line : `COMES WITH ACT ${ACTS[i].numeral}`;
-    f.text(PixelPainter.clip(line, Math.floor((slot.w - 25) / ADVANCE)), slot.x + 21, slot.y + 13, owned ? "#c7d4e6" : "#4a5470", 1, null);
+    f.text(fit(line, slot.w - 22), slot.x + 19, lineY, owned ? "#c7d4e6" : "#4a5470", 1, null);
     if (fresh && ((s.t >> 4) & 1) === 0) {
       const tw = textWidth("NEW") + 6;
       f.rect(slot.x + slot.w - tw - 3, slot.y + 3, tw, 9, "#fff2a0");
       f.text("NEW", slot.x + slot.w - tw, slot.y + 5, INK, 1, null);
     }
-    y += 27;
+    y += skillH + 3;
   });
 
+  // Compact equipped gear & relic strip when vertical space allows.
+  const gearStripH = 19;
+  const reserveOaths = s.oaths.length ? 22 : 0;
+  if (y + gearStripH + reserveOaths <= bottomY) {
+    y += 2;
+    f.bevelPanel({ x: colX, y, w: colW, h: gearStripH }, { bg: "#151d30", border: "#2a3346", shadow: false });
+    const cy = Math.round(y + gearStripH / 2);
+    drawEquipmentIcon(f, s.heroClass, s.weapon, colX + 10, cy);
+    drawEquipmentIcon(f, s.heroClass, s.armor, colX + 25, cy);
+    const guardPct = Math.round(ARMOR[s.armor].guard * 100);
+    f.text(`GUARD ${guardPct}%`, colX + 36, cy - 2, guardPct > 0 ? "#8dff9a" : "#8b98bc");
+    for (let i = 0; i < MAX_RELICS; i++) {
+      const rx = colX + colW - 10 - (MAX_RELICS - 1 - i) * 14;
+      const relic = s.relics[i];
+      if (relic) drawRelicIcon(f, relic.id, rx, cy);
+      else f.circle(rx, cy, 3.5, "#2a3346", 1, true);
+    }
+    y += gearStripH + 4;
+  }
+
   // Valhalla's sworn oaths, and what they add to the score.
-  if (s.oaths.length && y + 20 <= my + mh - 8) {
-    f.line(mx + 6, y + 1, mx + mw - 6, y + 1, "#4a2430");
-    f.text("OATHS SWORN", mx + 8, y + 5, "#ff7a95");
-    const mult = `SCORE X${s.scoreMult.toFixed(2)}`;
-    f.text(mult, mx + mw - 8 - textWidth(mult), y + 5, "#8dff9a");
-    // Whole oath names to a row, never one split across two.
-    const perLine = Math.floor((mw - 16) / ADVANCE);
+  if (s.oaths.length && y + 18 <= bottomY) {
+    f.line(colX, y + 1, colX + colW, y + 1, "#4a2430");
+    f.text("OATHS", colX, y + 5, "#ff7a95");
+    const mult = `X${s.scoreMult.toFixed(2)}`;
+    f.text(mult, colX + colW - textWidth(mult), y + 5, "#8dff9a");
+    const perLine = Math.max(1, Math.floor(colW / ADVANCE));
     const rows: string[] = [];
     for (const name of s.oaths.map(id => OATH_BY_ID[id].name)) {
       const last = rows.length ? rows[rows.length - 1] : "";
       if (last && last.length + 3 + name.length <= perLine) rows[rows.length - 1] = `${last} · ${name}`;
       else rows.push(name);
     }
-    let ly = y + 15;
+    let ly = y + 14;
     for (const row of rows) {
-      if (ly > my + mh - 10) break;
-      f.text(row, mx + 8, ly, "#ffb0c0");
+      if (ly + 6 > bottomY) break;
+      f.text(row, colX, ly, "#ffb0c0");
       ly += 9;
     }
     y = ly;
   }
-  if (s.hearthWard > 0 && y + 6 <= my + mh - 15) {
-    f.textC(fit(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DAMAGE`), cx, my + mh - 15, "#ffd58c");
+  if (s.hearthWard > 0 && y + 8 <= bottomY) {
+    f.textC(fit(`HEARTH WARD · ${Math.round(s.hearthWard * 100)}% LESS FIRE DMG`), colX + colW / 2, bottomY - 6, "#ffd58c");
   }
 }
 
-/** The CAMP tab: the fire, the camps' crafts and stacks, rim boons and the day's rim news. */
-function drawCampSheet(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
+/** The hearth and discovered camps, with at-a-glance status tiles and a live view of the selected site. */
+function drawCampSheet(f: PanelsFrame): void {
   const s = f.sim;
-  const { x: mx, y: my, w: mw, h: mh } = layout.panel;
-  const cx = mx + mw / 2;
-  const fit = (text: string) => PixelPainter.clip(text, Math.floor((mw - 12) / ADVANCE));
+  const { cards, x, w, detailY, window: win } = s.campLayout();
+  const site = s.selectedCamp;
+  const cx = x + w / 2;
+  const fit = (text: string, width = w - 6) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
+  const hasEvent = !!(s.edgeEvent && !s.edgeEvent.claimed);
+  const showEventBanner = !s.cave && hasEvent && win.h >= 44;
 
-  f.textC(`FIRE ${Math.ceil(s.fire.fuel)}/${s.fire.maxFuel} · TORCHES ${s.torches.length}`, cx, my + 30, "#ffb347");
-  f.text("CAMP CRAFTS (STACK DECAY / TOP UP 1W)", mx + 8, my + 41, "#8b98bc");
-  let y = my + 52;
-  const barW = Math.min(62, Math.max(34, mw - 126));
-  const barX = mx + mw - barW - 32;
-  for (const n of s.npcs) {
-    const pct = n.level > 0 ? Math.round((n.stackFuel / Math.max(1, n.stackMax)) * 100) : 0;
-    const barCol = pct > 50 ? "#8dff9a" : pct > 25 ? "#ffb347" : "#ff4d6d";
-    f.text(`${n.name} L${n.level}/${n.maxLevel}`, mx + 8, y, n.accent);
-    f.rect(barX - 1, y, barW + 2, 5, INK);
-    if (n.level > 0) {
-      f.rect(barX, y + 1, Math.round((barW * clamp(n.stackFuel, 0, n.stackMax)) / Math.max(1, n.stackMax)), 3, barCol);
-      f.text(`${pct}%`, barX + barW + 5, y, barCol);
-    } else {
-      f.text("IDLE", barX + barW + 5, y, "#646e84");
+  if (!s.cave && win.h >= 30) {
+    f.rect(win.x, win.y, win.w, 14, INK, 0.72);
+    const heading = site.wanderer ? `${site.name} · ${site.wanderer.zoneLabel}` : site.nomad ? "BRAM · RIM PEDDLER" : "THE LITTLE FIRE";
+    f.textC(fit(heading, win.w - 8), win.x + win.w / 2, win.y + 5, site.accent);
+    if (!site.known) f.textC("CAMP NOT YET FOUND", win.x + win.w / 2, win.y + win.h / 2, "#8b98bc");
+    if (showEventBanner && s.edgeEvent) {
+      f.rect(win.x, win.y + win.h - 14, win.w, 14, INK, 0.8);
+      f.textC(
+        fit(`EVENT · ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`, win.w - 8),
+        win.x + win.w / 2,
+        win.y + win.h - 9,
+        s.edgeEvent.accent,
+      );
     }
-    f.text(n.upgradeLabel.split(" (")[0], mx + 8, y + 8, "#8b98bc", 1, null);
-    y += 17;
   }
 
-  f.line(mx + 6, y + 2, mx + mw - 6, y + 2, "#273356");
-  f.text("RIM BOONS", mx + 8, y + 7, "#8b98bc");
-  f.textC(fit(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`), cx, y + 17, "#a8f4e8");
-  const evLine = s.edgeEvent
-    ? `ACTIVE EVENT: ${s.edgeEvent.title} (${s.edgeEvent.dirLabel})`
-    : `DAYTIME RIM EVENTS CLAIMED: ${s.edgeEventsClaimed}`;
-  f.textC(fit(evLine), cx, y + 28, s.edgeEvent ? s.edgeEvent.accent : "#c7d4e6");
-  if (s.rimNomad && my + mh - (y + 39) >= 16) {
-    const pedLine = `PEDDLER (${s.rimNomad.dirLabel}): ${s.rimNomad.tradedToday ? "TRADED TODAY" : `${s.rimNomad.offerLabel} ${s.rimNomad.offerCost}W`}`;
-    f.textC(fit(pedLine), cx, y + 37, s.rimNomad.accent);
+  cards.forEach(card => {
+    const cs = card.site;
+    const active = cs.id === site.id;
+    const known = cs.known;
+    const wNpc = cs.wanderer;
+    const nomad = cs.nomad;
+    const stackFrac = wNpc && wNpc.level > 0 ? clamp(wNpc.stackFuel / Math.max(1, wNpc.stackMax), 0, 1) : 0;
+    const fireFrac = cs.id === "hearth" ? clamp(s.fire.fuel / Math.max(1, s.fire.maxFuel), 0, 1) : 0;
+    const lowWarn = (cs.id === "hearth" && fireFrac <= 0.25) || (!!wNpc && known && wNpc.level > 0 && stackFrac <= 0.25);
+    const warnPulse = lowWarn && !active && (s.calm || ((s.t >> 4) & 1) === 0);
+    const border = active ? "#fff2a0" : warnPulse ? "#ff4d6d" : known ? cs.accent : "#2a3346";
+    const bg = active ? "#26324a" : known ? "#161f33" : "#0f1524";
+    f.bevelPanel(card, { bg, border, shadow: false });
+
+    const ty = card.y + (card.h >= 22 ? 5 : 4);
+    const barY = card.y + card.h - 5;
+    const barW = card.w - 8;
+
+    let badge = "";
+    let badgeColor = "#8b98bc";
+    let barFrac = -1;
+    let barColor = "#8dff9a";
+
+    if (!known) {
+      badge = "???";
+      badgeColor = "#4a5470";
+    } else if (wNpc) {
+      badge = wNpc.level > 0 ? `L${wNpc.level}` : "IDLE";
+      badgeColor = wNpc.level > 0 ? "#ecf2ff" : "#5d6886";
+      if (wNpc.level > 0) {
+        barFrac = stackFrac;
+        barColor = stackFrac > 0.5 ? "#8dff9a" : stackFrac > 0.25 ? "#ffb347" : "#ff4d6d";
+      }
+    } else if (nomad) {
+      badge = nomad.tradedToday ? "DONE" : `${nomad.offerCost}W`;
+      badgeColor = nomad.tradedToday ? "#5d6886" : "#fff2a0";
+    } else {
+      badge = `${Math.round(fireFrac * 100)}%`;
+      badgeColor = fireFrac > 0.25 ? "#ffb347" : "#ff4d6d";
+      barFrac = fireFrac;
+      barColor = fireFrac > 0.25 ? "#ffb347" : "#ff4d6d";
+    }
+
+    const badgeW = badge ? textWidth(badge) : 0;
+    const nameColor = !known ? "#5d6886" : active ? "#fff2a0" : cs.accent;
+    f.text(fit(cs.name, card.w - 10 - badgeW), card.x + 4, ty, nameColor);
+    if (badge) f.text(badge, card.x + card.w - 4 - badgeW, ty, badgeColor);
+
+    if (barFrac >= 0) {
+      f.rect(card.x + 4, barY, barW, 2, INK);
+      f.rect(card.x + 4, barY, Math.round(barW * barFrac), 2, barColor);
+    } else if (known && nomad && card.h >= 22) {
+      const sub = nomad.tradedToday ? "TRADED TODAY" : nomad.dirLabel;
+      f.text(fit(sub, barW), card.x + 4, barY - 4, "#8b98bc", 1, null);
+    }
+  });
+
+  const line = (text: string, offset: number, color: string) => f.textC(fit(text), cx, detailY + offset, color);
+  if (!site.known) {
+    if (s.cave || win.h < 30) line("CAMP NOT YET FOUND", 4, "#8b98bc");
+    return;
   }
+  if (site.wanderer) {
+    const n = site.wanderer;
+    line(`${n.title} · LEVEL ${n.level}/${n.maxLevel}`, 0, n.accent);
+    line(n.upgradeLabel.split(" (")[0].toUpperCase(), 10, "#c7d4e6");
+    const pct = Math.round(n.stackFuel / Math.max(1, n.stackMax) * 100);
+    line(n.level ? `WOOD STACK ${pct}% · TOP UP 1W` : "WOOD STACK IDLE", 20, pct > 50 ? "#8dff9a" : pct > 25 ? "#ffb347" : "#ff4d6d");
+    return;
+  }
+  if (site.nomad) {
+    const n = site.nomad;
+    line(`RIM PEDDLER · ${n.dirLabel}`, 0, site.accent);
+    line(n.tradedToday ? "TRADED TODAY" : `${n.offerLabel} · ${n.offerCost}W`, 11, "#c7d4e6");
+    return;
+  }
+  line(`FIRE ${Math.ceil(s.fire.fuel)}/${s.fire.maxFuel} · TORCHES ${s.torches.length}`, 0, "#ffb347");
+  line(`METEOR ${s.boons.meteor} · WAY ${s.boons.waystone} · HEART ${s.boons.heartwood} · WISP ${s.boons.lantern}`, 11, "#a8f4e8");
+  line(
+    hasEvent && !showEventBanner && s.edgeEvent ? `${s.edgeEvent.title} · ${s.edgeEvent.dirLabel}` : `RIM EVENTS CLAIMED ${s.edgeEventsClaimed}`,
+    22,
+    "#c7d4e6",
+  );
 }
 
 /** A class's emblem in a disc of its cloak colour: the bow, the staff or the axe. */
@@ -336,39 +592,53 @@ function drawClassEmblem(f: PanelsFrame, cls: HeroClass, ix: number, iy: number)
   }
 }
 
-/** Each armor's colours on the hero figure and its slot: body and trim. */
-/**
- * The GEAR tab's frame: the sheet with a window cut in it, where the camera
- * stands close on the hero in the world. Everything but the window is dimmed.
- */
-function drawGearFrame(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>, accent: string): void {
+/** The shared frame stays in place with a live window for hero, gear, or a known surface camp. */
+function drawCharacterFrame(
+  f: PanelsFrame,
+  layout: ReturnType<LittleFireSim["sheetLayout"]>,
+  accent: string,
+  showPortrait?: boolean,
+): void {
   const { x, y, w, h } = layout.panel;
-  const win = layout.window;
-  const bg = f.sim.cave ? "#131a29" : "#11192c";
-  // The dim, round the window.
-  f.rect(0, 0, f.W, win.y, INK, 0.72);
-  f.rect(0, win.y + win.h, f.W, f.H - win.y - win.h, INK, 0.72);
-  f.rect(0, win.y, win.x, win.h, INK, 0.72);
-  f.rect(win.x + win.w, win.y, f.W - win.x - win.w, win.h, INK, 0.72);
-  // The sheet, in four pieces round the window, and its border.
-  // The drop shadow, along the right and bottom only, so it never falls on the window.
+  const s = f.sim;
+  const win = s.showSheet && s.sheetTab === "camp" ? s.campLayout().window : layout.window;
+  const bg = s.cave ? "#131a29" : "#11192c";
+  const portrait = showPortrait ?? (
+    win.h >= 12 && (
+      s.sheetTab === "hero" || s.sheetTab === "equipment" ||
+      (s.sheetTab === "camp" && !s.cave && s.selectedCamp.known)
+    )
+  );
+  if (portrait) {
+    f.rect(0, 0, f.W, win.y, "#000000");
+    f.rect(0, win.y + win.h, f.W, f.H - win.y - win.h, "#000000");
+    f.rect(0, win.y, win.x, win.h, "#000000");
+    f.rect(win.x + win.w, win.y, f.W - win.x - win.w, win.h, "#000000");
+  } else {
+    f.rect(0, 0, f.W, f.H, "#000000");
+  }
+
   f.rect(x + w, y + 3, 2, h, INK, 0.45);
   f.rect(x + 2, y + h, w - 2, 3, INK, 0.45);
-  f.rect(x, y, w, win.y - y, bg, 0.96);
-  f.rect(x, win.y + win.h, w, y + h - win.y - win.h, bg, 0.96);
-  f.rect(x, win.y, win.x - x, win.h, bg, 0.96);
-  f.rect(win.x + win.w, win.y, x + w - win.x - win.w, win.h, bg, 0.96);
+  if (portrait) {
+    f.rect(x, y, w, win.y - y, bg, 0.96);
+    f.rect(x, win.y + win.h, w, y + h - win.y - win.h, bg, 0.96);
+    f.rect(x, win.y, win.x - x, win.h, bg, 0.96);
+    f.rect(win.x + win.w, win.y, x + w - win.x - win.w, win.h, bg, 0.96);
+    // A soft shade along the window's inner edge sets the portrait into the panel.
+    for (let i = 0; i < Math.min(6, Math.floor((win.h - 2) / 2)); i++) {
+      const a = 0.5 * (1 - i / 6);
+      f.rect(win.x + i, win.y + i, win.w - i * 2, 1, INK, a);
+      f.rect(win.x + i, win.y + win.h - 1 - i, win.w - i * 2, 1, INK, a);
+      f.rect(win.x + i, win.y + i + 1, 1, win.h - i * 2 - 2, INK, a);
+      f.rect(win.x + win.w - 1 - i, win.y + i + 1, 1, win.h - i * 2 - 2, INK, a);
+    }
+    f.strokeRect(win.x - 1, win.y - 1, win.w + 2, win.h + 2, "#36445e");
+  } else {
+    f.rect(x, y, w, h, bg, 0.96);
+  }
   f.strokeRect(x, y, w, h, accent);
   f.rect(x + 1, y + 1, w - 2, 2, accent);
-  // The window's edge: a dark rim with a soft shade falling inward, so the world reads as set into the sheet.
-  for (let i = 0; i < 6; i++) {
-    const a = 0.5 * (1 - i / 6);
-    f.rect(win.x + i, win.y + i, win.w - i * 2, 1, INK, a);
-    f.rect(win.x + i, win.y + win.h - 1 - i, win.w - i * 2, 1, INK, a);
-    f.rect(win.x + i, win.y + i + 1, 1, win.h - i * 2 - 2, INK, a);
-    f.rect(win.x + win.w - 1 - i, win.y + i + 1, 1, win.h - i * 2 - 2, INK, a);
-  }
-  f.strokeRect(win.x - 1, win.y - 1, win.w + 2, win.h + 2, "#36445e");
 }
 
 /** The live fitting room: inspect a choice before committing it, or read carried relics. */

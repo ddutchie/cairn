@@ -183,6 +183,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private npcBlend = 0;
   /** The GEAR close-up: how far the camera has come in on the hero. */
   private gearBlend = 0;
+  private campFocus: { x: number; y: number; z: number } | null = null;
   private npcShot: {
     /** A camp NPC or Bram: anyone with a fire of their own. */
     npc: Pick<WandererCamp, "x" | "y" | "z" | "fireX" | "fireY" | "fireZ">;
@@ -347,6 +348,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private detailFocus(): { x: number; y: number; z: number } {
     const s = this.sim;
     if (s.state === "title") return { x: 0, y: 8, z: 8 };
+    if (this.campFocus) return this.campFocus;
     if (this.npcShot && this.npcBlend > 0.05) return this.npcShot.target;
     if (this.cozyBlend > 0.05) return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     if (s.state === "over" && s.overFocus === "fire") return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
@@ -413,7 +415,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const cozyTargetBlend = s.cozyMode ? 1 : 0;
     const focusNpc = s.npcUnlock?.npc ?? s.npcTrade ?? s.nomadTrade;
     const npcTargetBlend = focusNpc ? 1 : 0;
-    const gearOpen = s.showSheet && s.sheetTab === "equipment" && !s.cave && !isTitle;
+    const gearOpen = s.showSheet && (s.sheetTab === "hero" || s.sheetTab === "equipment") && !s.cave && !isTitle;
     const gearTargetBlend = gearOpen ? 1 : 0;
     if (camRes.reset || s.calm || isTitle) {
       this.camTick.reset(s.t, s.worldVersion);
@@ -561,6 +563,12 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       target.x += (dx / d) * 24;
       target.y += (dy / d) * 24;
     }
+    if (this.campFocus) {
+      const center = this.campFocus;
+      const x = center.x + 34, y = center.y - 122;
+      const shot = this.centerSheetShot({ x, y, z: Math.max(center.z + 125, this.heightAt(x, y) + 55) }, center, s.campLayout().window);
+      return makeCam3D(shot.eye, shot.target, this.fb.w, this.fb.h, 50, 8, farPlane);
+    }
     return makeCam3D(eye, target, this.fb.w, this.fb.h, 50, 8, farPlane);
   }
 
@@ -600,8 +608,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       y: h.y + Math.cos(a) * distance,
       z: Math.max(h.z + 26, this.heightAt(h.x + Math.sin(a) * distance, h.y + Math.cos(a) * distance) + 10),
     };
-    // Slide the camera, both ends alike, so the hero lands in the window's middle.
-    const win = s.sheetLayout().window;
+    return this.centerSheetShot(eye, target, s.sheetLayout().window);
+  }
+
+  /** Shift the camera and its aim together to center the subject in the sheet window. */
+  private centerSheetShot(
+    eye: { x: number; y: number; z: number }, target: { x: number; y: number; z: number },
+    win: { x: number; y: number; w: number; h: number },
+  ) {
+    const s = this.sim;
     const kx = this.fb.w / Math.max(1, s.W), ky = this.fb.h / Math.max(1, s.H);
     const ox = (win.x + win.w / 2) * kx - this.fb.w / 2;
     const oy = (win.y + win.h / 2) * ky - this.fb.h / 2;
@@ -1033,6 +1048,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   draw(alpha = 0): Frame {
     const s = this.sim;
     const fb = this.fb;
+    const camp = s.state === "play" && s.showSheet && s.sheetTab === "camp" && !s.cave ? s.selectedCamp : null;
+    this.campFocus = camp?.known ? { x: camp.x, y: camp.y, z: this.heightAt(camp.x, camp.y) + 8 } : null;
     if (s.state === "play" && this.prevState !== "play") this.runStartT = s.t;
     this.prevState = s.state;
     if (s.cave) {
@@ -1155,8 +1172,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
-    const fittingRoom = s.showSheet && s.sheetTab === "equipment";
-    if (!fittingRoom) drawWorldOverlays(this.passFrame);
+    if (!s.showSheet && !s.showMap) drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
     drawDebugOverlays(this.passFrame, this.passFrame.cam);
@@ -1167,7 +1183,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawTitle(this.passFrame);
     } else if (s.state === "play") {
       if (s.mapOverlay && !s.showMap && !s.cave) drawMapOverlay(this.passFrame);
-      if (!fittingRoom) drawHud(this.passFrame);
+      if (!s.showSheet && !s.showMap) drawHud(this.passFrame);
       if (s.showMap) drawMap(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
     } else if (s.state === "over") {
@@ -1198,7 +1214,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const playing = s.state === "play";
     const cx = playing ? s.hero.x : 0;
     const cy = playing ? s.hero.y : 8;
-    const focus = s.cutaway ? this.detailFocus() : { x: this.camSX, y: this.camSY, z: this.camSZ };
+    const focus = s.cutaway || this.campFocus ? this.detailFocus() : { x: this.camSX, y: this.camSY, z: this.camSZ };
     if (this.hasWxCam) {
       const pOld = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, this.prevWxCamX, this.prevWxCamY, this.prevWxCamZ);
       const pNew = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, focus.x, focus.y, focus.z);
