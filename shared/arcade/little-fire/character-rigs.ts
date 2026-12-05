@@ -17,6 +17,11 @@ const PENGUIN_PARTS: PartSpec[] = [
 /** The hero's grip, in rig mesh space: the centre of voxel (8, 3, 8) of the 11×11 model, padded by one, at scale 1.35. */
 /** How far each hero arm stands out from the torso, in mesh units (about half a voxel). */
 const HERO_ARM_CLEAR = 0.7;
+/**
+ * The weapon sits half a voxel outward of the hand: modelled in the sleeve's
+ * own column, its side faces would share the forearm's planes and z-fight.
+ */
+const HERO_WEAPON_OUT = 0.5 * 1.35;
 
 /** A shoulder block on each arm's pivot, reaching back toward the torso to close the gap (`side` points inward). */
 const HERO_SHOULDER = (side: 1 | -1) => ({ size: 1.3, at: [side * 0.45, 0, -0.5] as V3 });
@@ -45,7 +50,7 @@ export class CharacterRigs {
     const key = `${cls}:${armor}:${weapon}`;
     let k = this.heroRigs.get(key);
     if (!k) {
-      k = { ...withSockets(this.heroBody(cls, armor), { handR: { joint: "foreArmR", at: [HERO_GRIP[0] + HERO_ARM_CLEAR, HERO_GRIP[1], HERO_GRIP[2]] } }), held: [{ socket: "handR", mesh: this.heroWeapon(cls, weapon) }] };
+      k = { ...withSockets(this.heroBody(cls, armor), { handR: { joint: "foreArmR", at: [HERO_GRIP[0] + HERO_ARM_CLEAR + HERO_WEAPON_OUT, HERO_GRIP[1], HERO_GRIP[2]] } }), held: [{ socket: "handR", mesh: this.heroWeapon(cls, weapon) }] };
       this.heroRigs.set(key, k);
     }
     return k;

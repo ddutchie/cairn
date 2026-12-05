@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildRig, RigSpecError, resolveParents, meshShellIssues } from "../pixel/rig";
+import { buildRig, heldTransforms, humanoidPose, meshShellIssues, partTransforms, RigSpecError, resolveParents, type Xf } from "../pixel/rig";
+import type { Tri3D } from "../pixel/raster3d";
 import { CharacterRigs } from "./character-rigs";
 import { ARMOR, WEAPONS, type ArmorId, type WeaponId } from "./equipment";
 import { FOES } from "./foes";
@@ -87,6 +88,25 @@ describe("rig spec checks", () => {
   });
 });
 
+describe("held weapons", () => {
+  it("share no side plane with the hand that holds them (no z-fighting)", () => {
+    const xs = (tris: Tri3D[], x: Xf) => {
+      const out = new Set<number>();
+      for (const t of tris) for (const [a, b, c] of [[t.ax, t.ay, t.az], [t.bx, t.by, t.bz], [t.cx, t.cy, t.cz]]) out.add(Math.round((x.r[0] * a + x.r[1] * b + x.r[2] * c + x.t[0]) * 100));
+      return out;
+    };
+    for (const cls of ["range", "magic", "melee"] as HeroClass[]) for (const weapon of Object.keys(WEAPONS) as WeaponId[]) {
+      const kit = rigs.heroRig(cls, "clothes", weapon);
+      const pose = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
+      const xf = partTransforms(kit, pose);
+      const hand = xs(kit.parts[kit.slot.foreArmR!].mesh.tris, xf[kit.slot.foreArmR!]);
+      const held = heldTransforms(kit, xf, kit.held!)[0];
+      const shared = [...xs(held.mesh.tris, held.xf)].filter((x) => hand.has(x));
+      expect(shared, `${cls}/${weapon}`).toEqual([]);
+    }
+  });
+});
+
 describe("sockets", () => {
   it("holds the hero's weapon at the right hand, apart from the body", async () => {
     const { Debris, partTransforms, heldTransforms } = await import("../pixel/rig");
@@ -138,7 +158,7 @@ describe("hero arms", () => {
     const reach = (i: number, side: 1 | -1) => Math.min(...kit.parts[i].mesh.tris.slice(-12).flatMap(t => [t.ax, t.bx, t.cx]).map(x => (x + xf[i].t[0]) * side));
     expect(reach(kit.slot.armR!, 1)).toBeLessThan(armX("armR", 1));
     const weapon = heldTransforms(kit, xf, kit.held!)[0].xf.t;
-    expect(weapon[0]).toBeCloseTo(3 * 1.35 + 0.7, 5);
+    expect(weapon[0]).toBeCloseTo(3 * 1.35 + 0.7 + 0.5 * 1.35, 5); // grip + arm clearance + half a voxel off the sleeve
   });
 });
 
