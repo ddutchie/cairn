@@ -251,22 +251,27 @@ function overlayQuad(x, y, w, h, r, g, b, a) {
 // Weather and small effects WebGL draws over the composite (fb.gpuOverlays: rain and dust streaks, snow,
 // ash, fireflies, ember dots, ground-fog wisps), in game pixels under the HUD. Dots are rectangles,
 // streaks a run of pixel steps, wisps soft quads (negative alpha: the HUD shader fades them radially).
+// They come in framebuffer pixels; the HUD is in screen pixels, and a big screen's framebuffer is
+// capped smaller (ensureFB's budget), so scale them up as canvas-backend.ts does or they cover only
+// the framebuffer's share of the screen.
 function packWeather(fb) {
   const list = fb.gpuOverlays;
   if (!list?.length) return;
+  const sx = surface.W / Math.max(1, fb.w), sy = surface.H / Math.max(1, fb.h);
   for (const o of list) {
     const r = o.r / 255, g = o.g / 255, b = o.b / 255;
     if (o.kind === "dot") {
-      overlayQuad(Math.round(o.x), Math.round(o.y), Math.max(1, Math.round(o.w)), 1, r, g, b, o.a);
+      overlayQuad(Math.round(o.x * sx), Math.round(o.y * sy), Math.max(1, Math.round(o.w * sx)), Math.max(1, Math.round(sy)), r, g, b, o.a);
     } else if (o.kind === "line") {
-      const dx = o.x1 - o.x0, dy = o.y1 - o.y0;
+      const x0 = o.x0 * sx, y0 = o.y0 * sy, dx = o.x1 * sx - x0, dy = o.y1 * sy - y0;
       const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy)));
+      const k = Math.max(0.8, 0.8 * sx);
       for (let i = 0; i < steps; i++) {
         const t = steps === 1 ? 0 : i / (steps - 1);
-        overlayQuad(o.x0 + dx * t - 0.4, o.y0 + dy * t - 0.4, 0.8, 0.8, r, g, b, o.a);
+        overlayQuad(x0 + dx * t - k / 2, y0 + dy * t - k / 2, k, k, r, g, b, o.a);
       }
     } else if (o.rx > 0.25 && o.ry > 0.25) {
-      overlayQuad(o.x - o.rx, o.y - o.ry, o.rx * 2, o.ry * 2, r, g, b, -o.a);
+      overlayQuad((o.x - o.rx) * sx, (o.y - o.ry) * sy, o.rx * 2 * sx, o.ry * 2 * sy, r, g, b, -o.a);
     }
   }
 }
