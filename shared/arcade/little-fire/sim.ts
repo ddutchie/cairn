@@ -116,6 +116,27 @@ const STORY_TAP_SLOP = 4;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "mist" | "ash" | "squall" | "storm" | "snow" | "blizzard";
+/**
+ * A cutaway: the world holds while the camera flies to something worth seeing
+ * (a boss climbing out, the run's first meteor coming down) and back. `t`
+ * counts real ticks up to `len`; a tap or Enter cuts it short.
+ */
+export interface Cutaway {
+  kind: "boss" | "meteor" | "village" | "cavern" | "dawn";
+  card?: StoryCard;
+  foeId?: number;
+  x: number;
+  y: number;
+  z: number;
+  t: number;
+  len: number;
+}
+
+/** Cutaway lengths in ticks, and where in a meteor's the rock lands (a share of its length). */
+export const CUTAWAY_TICKS = { boss: 120, meteor: 196, village: 194, cavern: 134, dawn: 134 } as const;
+export const METEOR_IMPACT_AT = 0.5;
+export const METEOR_APPROACH = { x: 94, y: 32, z: 120 } as const;
+
 export type EdgeEventKind = "meteor" | "waystone" | "heartwood" | "lantern";
 export type RimOfferKind = "stoke-all" | "torches" | "relic" | "hearth-surge";
 
@@ -709,6 +730,10 @@ export class LittleFireSim implements RendererPort {
    * last foe of a night. Off under Reduce Motion.
    */
   readonly slow = new SlowMotion();
+  /** The camera's trip to a big moment, holding the world meanwhile (`startCutaway`). */
+  cutaway: Cutaway | null = null;
+  /** The run's first meteor gets a cutaway; later ones only their banner. */
+  meteorShown = false;
   /** The tick the last kill shot began, so two big kills in a row don't chain them. */
   private killShotAt = -KILL_SHOT_COOLDOWN;
   /** Scorched-earth decals (arcane kills), fading over ~a day. Render-only TTL. */
@@ -963,6 +988,8 @@ export class LittleFireSim implements RendererPort {
   /** What a new world never carries over. Draws nothing from `rand` and reads nothing. */
   private resetRunState(): void {
     this.slow.reset();
+    this.cutaway = null;
+    this.meteorShown = false;
     this.killShotAt = -KILL_SHOT_COOLDOWN;
     this.animFrac = 0;
     this.drops = [];
@@ -1637,6 +1664,9 @@ export class LittleFireSim implements RendererPort {
     get villageHome() { return sim.villageSystem.home; },
     villageRaidBearing: () => sim.villageSystem.raidBearing(),
     killShot: (...args) => sim.killShot(...args),
+    startCutaway: (...args) => sim.startCutaway(...args),
+    get meteorShown() { return sim.meteorShown; },
+    set meteorShown(v) { sim.meteorShown = v; },
     slowMotion: (...args) => sim.slow.start(...args),
     stepCaveBoss: (...args) => sim.caveMode.stepCaveBoss(...args),
     stepFoeShots: (...args) => sim.projectileSystem.stepFoeShots(...args),
@@ -1920,6 +1950,96 @@ export class LittleFireSim implements RendererPort {
     this.killShotAt = this.t;
     this.slow.start(ticks, KILL_SHOT_FLOOR, 0.35, { x, y, z });
     return true;
+  }
+
+  /**
+   * Fly the camera to (x, y, z) and back, holding the world. None under Reduce
+   * Motion, or over a card or choice already up.
+   */
+  startCutaway(kind: Cutaway["kind"], x: number, y: number, z: number, details?: Pick<Cutaway, "card" | "foeId">): boolean {
+    if (this.calm || this.state !== "play" || this.cutaway || this.storyCard || this.oathChoices || this.npcUnlock) return false;
+    this.cutaway = { kind, x, y, z, t: 0, len: CUTAWAY_TICKS[kind], ...details };
+    return true;
+  }
+
+  /**
+   * How far the camera is out at the cutaway (0 at the hero, 1 there): it flies
+   * out over the first fifth, holds, and flies back over the last fifth.
+   */
+  get cutawayBlend(): number {
+    const c = this.cutaway;
+    if (!c) return 0;
+    const u = c.t / c.len;
+    const k = u < 0.2 ? u / 0.2 : u > 0.8 ? (1 - u) / 0.2 : 1;
+    return k * k * (3 - 2 * k);
+  }
+
+  /**
+   * Where the run's first meteor is in its fall, while the cutaway shows it: it
+   * comes in steep from up-sky and speeds up. `u` runs 0..1 to the impact; null
+   * once it has landed (or with no meteor falling).
+   */
+  meteorFall(): { x: number; y: number; z: number; u: number } | null {
+    const c = this.cutaway;
+    if (!c || c.kind !== "meteor") return null;
+    const impact = Math.round(c.len * METEOR_IMPACT_AT);
+    if (c.t >= impact) return null;
+    const u = c.t / impact, k = u * u;
+    return {
+      x: c.x + METEOR_APPROACH.x * (1 - k),
+      y: c.y + METEOR_APPROACH.y * (1 - k),
+      z: c.z + 6 + METEOR_APPROACH.z * (1 - k),
+      u,
+    };
+  }
+
+  /** Cut the trip short: the camera comes straight back. */
+  skipCutaway(): void {
+    const c = this.cutaway;
+    if (!c) return;
+    // A meteor cut short still lands, so its crater and scorch are there to find.
+    if (c.kind === "meteor" && c.t < Math.round(c.len * METEOR_IMPACT_AT)) this.meteorLands(c);
+    this.finishCutaway(c);
+  }
+
+  private finishCutaway(c: Cutaway): void {
+    this.cutaway = null;
+    if (c.card && !this.storyCard) this.openStoryCard(c.card);
+  }
+
+  private stepCutaway(c: Cutaway): void {
+    if (this.calm) {
+      this.skipCutaway();
+      return;
+    }
+    if (this.storyCard) {
+      this.storyScroll.step(true);
+      return;
+    }
+    c.t++;
+    if (c.kind === "village" && c.card && c.t >= 72) {
+      this.openStoryCard(c.card);
+      c.card = undefined;
+    }
+    if (c.kind === "meteor" && c.t === Math.round(c.len * METEOR_IMPACT_AT)) this.meteorLands(c);
+    if ((c.kind === "cavern" || c.foeId !== undefined) && c.t === 28) {
+      const randomState = this.rand.state;
+      this.particleSystem.spawnDust(c.x, c.y, c.z - 6, "#a0907c", 20, 1.5);
+      this.rand.state = randomState;
+      this.shake = Math.max(this.shake, 3);
+    }
+    if (c.t >= c.len) this.finishCutaway(c);
+  }
+
+  private meteorLands(c: Cutaway): void {
+    this.addScorch(c.x, c.y, 30, 2400);
+    if (this.calm) return;
+    this.shake = Math.max(this.shake, 5);
+    this.flash = Math.max(this.flash, 6);
+    const randomState = this.rand.state;
+    this.particleSystem.spawnBurst(c.x, c.y, c.z + 6, "#ff9e44", 26);
+    this.rand.state = randomState;
+    this.events.push("sting-boss");
   }
 
   /** The runestone by camp, when the hero stands close enough to read it. */
@@ -2279,6 +2399,11 @@ export class LittleFireSim implements RendererPort {
       return;
     }
 
+    if (this.cutaway && !this.storyCard) {
+      this.skipCutaway();
+      return;
+    }
+
     if (this.storyCard) {
       // A finger on a story that scrolls grabs it; lifting without a drag still closes the card.
       const hit = this.storyScrollHit;
@@ -2588,6 +2713,12 @@ export class LittleFireSim implements RendererPort {
       return false;
     }
 
+    if (this.cutaway && !this.storyCard) {
+      if (!isDown) this.keys.delete(code);
+      else if (code === "Space" || code === "Enter" || code === "Escape") this.skipCutaway();
+      return true;
+    }
+
     if (this.storyCard) {
       if (isDown && (code === "Space" || code === "Enter" || code === "Escape")) this.dismissStoryCard();
       return true;
@@ -2865,21 +2996,28 @@ export class LittleFireSim implements RendererPort {
     });
     if (!card) return;
     this.bannerTimer = 0;
-    this.openStoryCard(card);
+    const entrance = this.caveEntrance;
+    const filmed = act.number === 2 && v && this.villageStage === "burning"
+      ? this.startCutaway("village", v.x, v.y - 22, this.surfaceZ(v.x, v.y) + 4, { card })
+      : act.number === 3 && entrance && !this.caveMode.guardian?.defeated
+        ? this.startCutaway("cavern", entrance.x, entrance.y, entrance.z + 9, { card })
+        : false;
+    if (!filmed) this.openStoryCard(card);
     this.events.push("sting-cave");
   }
 
   /** Dawn in Valhalla: the card on the first morning, then three oaths each dawn. */
-  private openValhallaDawn(): void {
+  private openValhallaDawn(showCutaway = true): void {
     if (!inValhalla(this.day) && !this.valhallaRun) return;
     if (inValhalla(this.day)) this.valhallaReached = true;
     if (this.day === FINAL_NIGHT + 1) {
       // The run's ending first; the VALHALLA card follows when it closes.
       this.bannerTimer = 0;
-      this.openStoryCard(epilogueCard({
+      const card = epilogueCard({
         trees: this.treesChopped, foes: this.foesSlain, trades: this.tradesMade,
         guardianSlain: !!this.caveMode.guardian?.defeated,
-      }));
+      });
+      if (!showCutaway || !this.startCutaway("dawn", this.fire.x, this.fire.y, this.surfaceZ(this.fire.x, this.fire.y) + 10, { card })) this.openStoryCard(card);
       this.events.push("sting-cave");
       this.valhallaAfterCard = true;
       return;
@@ -2968,6 +3106,7 @@ export class LittleFireSim implements RendererPort {
   dismissStoryCard(): boolean {
     if (!this.storyCardReady) return false;
     this.storyCard = null;
+    if (this.cutaway?.kind === "village") this.cutaway.t = Math.ceil(this.cutaway.len * 0.8);
     this.events.push("select");
     if (this.valhallaAfterCard) {
       this.valhallaAfterCard = false;
@@ -2984,7 +3123,7 @@ export class LittleFireSim implements RendererPort {
   /** Whether the run is somewhere a daytime save can be taken: on the surface, by day, with no card open. */
   private get canSaveNow(): boolean {
     return this.state === "play" && !this.cave && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
-      !this.npcTrade && !this.nomadTrade && !this.storyCard && !this.oathChoices && !this.showSheet && !this.showMap && !this.frozen;
+      !this.npcTrade && !this.nomadTrade && !this.cutaway && !this.storyCard && !this.oathChoices && !this.showSheet && !this.showMap && !this.frozen;
   }
 
   /** The dawn checkpoint: taken as each day begins, when every foe is gone. */
@@ -3041,7 +3180,7 @@ export class LittleFireSim implements RendererPort {
     if (this.state !== "title" || !this.savedRun) return false;
     this.restoreRun(this.savedRun);
     // Left at a Valhalla dawn before swearing or refusing: the offer (or the VALHALLA card first) comes back.
-    if (this.oathDay < this.day) this.openValhallaDawn();
+    if (this.oathDay < this.day) this.openValhallaDawn(false);
     return true;
   }
 
@@ -3107,6 +3246,7 @@ export class LittleFireSim implements RendererPort {
       penguins: this.penguins,
       penguinSpawnCd: this.penguinSystem.spawnCountdown,
       edgeEvent: this.edgeEvent,
+      meteorShown: this.meteorShown,
       rimNomad: this.rimNomad,
       windbreak: this.stormSystem.windbreak,
       gustCd: this.stormSystem.gustCd,
@@ -3157,6 +3297,7 @@ export class LittleFireSim implements RendererPort {
     this.foeSystem.taskCursor = save.taskCursor;
     this.wandererSystem.wispCd = save.wispCd;
     this.rimSystem.lastEdgeKind = save.lastEdgeKind;
+    this.meteorShown = save.meteorShown ?? (save.edgeEvent?.kind === "meteor" || save.lastEdgeKind === "meteor");
     this.rimSystem.prevNomadQuad = save.prevNomadQuad;
     this.penguinSystem.load(save.penguins, save.penguinSpawnCd);
     if (save.gustCd !== undefined) this.stormSystem.load(save.windbreak ?? null, save.gustCd, 0);
@@ -3190,6 +3331,12 @@ export class LittleFireSim implements RendererPort {
     if (this.state === "play") this.wandererSystem.stepBabble();
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade || this.nomadTrade) return;
+    if (this.cutaway) {
+      this.stepCutaway(this.cutaway);
+      this.animT++;
+      this.particleSystem.stepParticles();
+      return;
+    }
     if (this.npcUnlock || this.storyCard || this.oathChoices) {
       if (this.storyCard) this.storyScroll.step(!this.calm);
       this.animT++;
@@ -3228,6 +3375,7 @@ export class LittleFireSim implements RendererPort {
     }
     const dayBefore = this.day;
     this.clockSystem.stepClock();
+    if (this.cutaway) return;
     this.stormSystem.step();
     this.stepLightning();
     this.stepFog();
@@ -3237,6 +3385,7 @@ export class LittleFireSim implements RendererPort {
       this.checkpointRun();
       this.openActCard();
       this.openValhallaDawn();
+      if (this.cutaway || this.storyCard || this.oathChoices) return;
     }
     this.stepHero();
     this.wandererSystem.stepNpcsAndWisps();

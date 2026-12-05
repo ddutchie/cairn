@@ -41,6 +41,9 @@ export function drawHud(f: HudFrame): void {
     return;
   }
 
+  // A cutaway: the rest of the HUD stays, with a way out along the bottom.
+  if (s.cutaway && !s.storyCard) f.textC(s.inputMode === "touch" ? "TAP TO SKIP" : "CLICK OR ENTER TO SKIP", frameRect.bottom.cx, frameRect.bottom.y - 36, "#c9bfa3");
+
   if (s.storyCard) {
     drawStoryCard(f, s.storyCard, frameRect.bottom, s.storyCardReady);
     return;

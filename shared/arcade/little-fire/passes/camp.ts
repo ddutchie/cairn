@@ -187,6 +187,7 @@ export function drawVillage(f: CampFrame): void {
   const stage = s.villageStage;
   const t = s.t;
   drawVillageDressing(f, stage);
+  if (stage === "burning" && s.cutaway?.kind === "village") drawVillagePyre(f, v.x, v.y);
   // Act III on: a charred sign on the square, an ember still glowing in it until it has been read.
   if (stage === "remnants") {
     const sg = ruinSign(v), gz = f.heightAt(sg.x, sg.y);
@@ -304,6 +305,28 @@ export function drawVillage(f: CampFrame): void {
         fb.drawBox(cam, px - 1.6, py - 1.6, pz, px + 1.6, py + 1.6, pz + 2.8, br, bg, bb);
         // A glowing seam along the top while it smoulders.
         if (burning && (k + b.id) % 2 === 0) fb.drawBox(cam, px - 0.7, py - 0.7, pz + 2.8, px + 0.7, py + 0.7, pz + 3.3, 255, 130, 50, false, glow);
+      }
+    }
+  }
+}
+
+/** The village square's timber pyre, open between the alternating layers. */
+function drawVillagePyre(f: CampFrame, x: number, y: number): void {
+  const { cam, fb } = f;
+  const z = f.heightAt(x, y);
+  fb.drawBox(cam, x - 1, y - 1, z, x + 1, y + 1, z + 49, 65, 43, 30);
+  fb.drawBox(cam, x - 1.7, y - 1.3, z + 46, x + 1.7, y + 1.3, z + 51, 45, 33, 27);
+  for (let i = 0; i < 6; i++) {
+    const length = 13 - i * 1.6, spread = 8 - i * 1.1, h = z + i * 2.85;
+    const width = 1.65 - i * 0.09;
+    for (const side of [-1, 1]) {
+      const offset = side * spread;
+      if (i % 2 === 0) {
+        fb.drawBox(cam, x - length, y + offset - width, h, x + length, y + offset + width, h + 2.8, 82 + i * 4, 48 + i * 3, 28);
+        fb.drawBox(cam, x + length - 0.3, y + offset - width + 0.2, h + 0.2, x + length + 0.1, y + offset + width - 0.2, h + 2.6, 142, 85, 44);
+      } else {
+        fb.drawBox(cam, x + offset - width, y - length, h, x + offset + width, y + length, h + 2.8, 93 + i * 4, 54 + i * 3, 29);
+        fb.drawBox(cam, x + offset - width + 0.2, y - length - 0.1, h + 0.2, x + offset + width - 0.2, y - length + 0.3, h + 2.6, 147, 87, 44);
       }
     }
   }

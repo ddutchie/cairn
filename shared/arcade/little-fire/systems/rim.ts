@@ -23,7 +23,7 @@ export type RimCtx = Pick<SimCtx,
   | "edgeEventsClaimed" | "events" | "fire" | "groundHeight" | "hero" | "isWater" | "nextId" | "npcs" | "pops"
   | "rand" | "rimNomad" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "state" | "syncUpgradeStats"
   | "torches" | "tradesMade" | "trees" | "villageHome" | "hud" | "W" | "H" | "keys" | "moveTarget" | "cancel"
-  | "nomadTrade" | "caveEntrance" | "day">;
+  | "nomadTrade" | "caveEntrance" | "day" | "startCutaway" | "meteorShown">;
 
 export class RimSystem {
   constructor(private readonly ctx: RimCtx) {}
@@ -84,6 +84,8 @@ export class RimSystem {
     };
     this.ctx.edgeEvent = ev;
     this.ctx.banner(`${def.title} SPOTTED TO THE ${dirLabel}!`, def.accent);
+    // The run's first meteor is shown coming down; later ones only get the banner.
+    if (chosen === "meteor" && !this.ctx.meteorShown && this.ctx.startCutaway("meteor", ex, ey, ev.z)) this.ctx.meteorShown = true;
     return ev;
   }
 

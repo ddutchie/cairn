@@ -120,6 +120,8 @@ export interface LittleFireSave {
   penguins: Penguin[];
   penguinSpawnCd: number;
   edgeEvent: EdgeEvent | null;
+  /** The first meteor reveal was already played or skipped. */
+  meteorShown?: boolean;
   rimNomad: RimNomad | null;
   /**
    * Storm state (added after v1 shipped, so a v1 save from before storms has

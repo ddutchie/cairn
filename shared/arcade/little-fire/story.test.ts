@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { DEMO_DATA } from "../pixel/arcade-data";
 import { WeatherFx } from "../pixel/weather";
 import { dawnLine, FINAL_NIGHT, storySoFar, valhallaLine } from "./acts";
-import { LittleFireSim } from "./sim";
+import { CYCLE_FRAMES, LittleFireSim } from "./sim";
 
 const SIZE = { width: 233, height: 320 };
 
@@ -188,5 +189,140 @@ describe("the runestone's story as it happened", () => {
     sim.tellStory("AN OLD LINE");
     sim.startGame("melee");
     expect(sim.storyTimer).toBe(0);
+  });
+});
+
+describe("cutaways", () => {
+  const play = () => {
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("melee");
+    sim.storyCard = null;
+    return sim;
+  };
+  const rim = (sim: LittleFireSim) => (sim as unknown as { rimSystem: { spawnEdgeEvent(k?: string): { x: number; y: number } | null } }).rimSystem;
+
+  it("shows the run's first meteor coming down, holding the world, and lands it", () => {
+    const sim = play();
+    const ev = rim(sim).spawnEdgeEvent("meteor")!;
+    expect(sim.cutaway?.kind).toBe("meteor");
+    const tick = sim.cycleTick;
+    let fell = 0;
+    while (sim.cutaway) {
+      const at = sim.meteorFall();
+      if (at) { fell++; expect(at.z).toBeGreaterThan(sim.cutaway.z); }
+      sim.step();
+    }
+    expect(fell).toBeGreaterThan(40);
+    expect(sim.cycleTick).toBe(tick);
+    expect(sim.scorches.some((d) => Math.hypot(d.x - ev.x, d.y - ev.y) < 1)).toBe(true);
+    // Later meteors get only their banner.
+    rim(sim).spawnEdgeEvent("meteor");
+    expect(sim.cutaway).toBeNull();
+  });
+
+  it("keeps the first meteor shown after continuing a saved run", () => {
+    const sim = new LittleFireSim({ ...SIZE, projects: DEMO_DATA.projects });
+    sim.startGame("melee");
+    sim.spawnEdgeEvent("meteor");
+    sim.skipCutaway();
+    // Save after a different rim event so the save cannot infer the reveal from the active event.
+    sim.spawnEdgeEvent("waystone");
+    sim.suspend();
+    let save: unknown;
+    sim.persist(value => { save = value; return true; });
+    const resumed = new LittleFireSim({ ...SIZE, save });
+    expect(resumed.continueRun()).toBe(true);
+    resumed.spawnEdgeEvent("meteor");
+    expect(resumed.meteorShown).toBe(true);
+    expect(resumed.cutaway).toBeNull();
+  });
+
+  it("goes out and comes back to the hero", () => {
+    const sim = play();
+    expect(sim.startCutaway("boss", 300, 0, 0)).toBe(true);
+    const blends: number[] = [];
+    while (sim.cutaway) { blends.push(sim.cutawayBlend); sim.step(); }
+    expect(blends[0]).toBe(0);
+    expect(Math.max(...blends)).toBe(1);
+    expect(blends[blends.length - 1]).toBeLessThan(0.05);
+  });
+
+  it("skips on a tap or Enter, and still lands a skipped meteor", () => {
+    const sim = play();
+    const ev = rim(sim).spawnEdgeEvent("meteor")!;
+    sim.down(10, 10);
+    expect(sim.cutaway).toBeNull();
+    expect(sim.scorches.some((d) => Math.hypot(d.x - ev.x, d.y - ev.y) < 1)).toBe(true);
+    sim.startCutaway("boss", 100, 0, 0);
+    sim.setKey("Enter", true);
+    expect(sim.cutaway).toBeNull();
+  });
+
+  it("goes to see a titan arrive", () => {
+    const sim = play();
+    const boss = sim.spawnBoss();
+    expect(sim.cutaway?.kind).toBe("boss");
+    expect(sim.cutaway?.x).toBe(boss.x);
+  });
+
+  const dawn = (sim: LittleFireSim, day: number) => {
+    Object.assign(sim, { day: day - 1, phase: "night", cycleTick: CYCLE_FRAMES - 1 });
+    sim.step();
+  };
+
+  it("holds the camera over the pyre while the Act II card is open", () => {
+    const sim = play();
+    dawn(sim, 4);
+    expect(sim.cutaway?.kind).toBe("village");
+    expect(sim.villageStage).toBe("burning");
+    expect(sim.storyCard).toBeNull();
+    const tick = sim.cycleTick;
+    for (let i = 0; i < 170; i++) sim.step();
+    expect(sim.storyCard?.title).toBe("ACT II · THE BURNED VILLAGE");
+    expect(sim.cutawayBlend).toBe(1);
+    expect(sim.cycleTick).toBe(tick);
+    sim.setKey("Enter", true);
+    expect(sim.storyCard).toBeNull();
+    for (let i = 0; i < 40 && sim.cutaway; i++) sim.step();
+    expect(sim.cutaway).toBeNull();
+    expect(sim.cycleTick).toBe(tick);
+  });
+
+  it("opens the village card when skipped or when Reduce Motion is on", () => {
+    const skipped = play();
+    dawn(skipped, 4);
+    skipped.down(10, 10);
+    expect(skipped.cutaway).toBeNull();
+    expect(skipped.storyCard?.title).toBe("ACT II · THE BURNED VILLAGE");
+    const calm = play();
+    calm.calm = true;
+    dawn(calm, 4);
+    expect(calm.cutaway).toBeNull();
+    expect(calm.storyCard?.title).toBe("ACT II · THE BURNED VILLAGE");
+  });
+
+  it("reveals the cavern and closes the story on the Twelfth Dawn before Valhalla", () => {
+    const cavern = play();
+    dawn(cavern, 7);
+    expect(cavern.cutaway?.kind).toBe("cavern");
+    cavern.skipCutaway();
+    expect(cavern.storyCard?.title).toBe("ACT III · THE CAVERN");
+
+    const finale = play();
+    dawn(finale, FINAL_NIGHT + 1);
+    expect(finale.cutaway?.kind).toBe("dawn");
+    finale.skipCutaway();
+    expect(finale.storyCard?.title).toBe("THE TWELFTH DAWN");
+    for (let i = 0; i < 35; i++) finale.step();
+    expect(finale.dismissStoryCard()).toBe(true);
+    expect(finale.storyCard?.title).toBe("VALHALLA");
+  });
+
+  it("plays none under Reduce Motion", () => {
+    const sim = play();
+    Object.assign(sim, { calm: true });
+    expect(sim.startCutaway("boss", 100, 0, 0)).toBe(false);
+    rim(sim).spawnEdgeEvent("meteor");
+    expect(sim.cutaway).toBeNull();
   });
 });

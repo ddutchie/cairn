@@ -44,6 +44,7 @@ describe("Valhalla", () => {
     expect(dawnOn(FINAL_NIGHT).oathChoices).toBeNull();
     const sim = dawnOn(FINAL_NIGHT + 1);
     // The run's ending first, then the VALHALLA card, then the oaths.
+    sim.skipCutaway();
     expect(sim.storyCard?.title).toBe("THE TWELFTH DAWN");
     expect(sim.storyCard?.costs[0]).toMatch(/FELLED FOR THE FIRE$/);
     expect(sim.valhallaReached).toBe(true);

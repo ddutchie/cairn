@@ -52,7 +52,8 @@ export type CaveCtx = Pick<SimCtx,
   | "dust" | "healFxT" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
   | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles"
-  | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics">;
+  | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics"
+  | "startCutaway">;
 
 export class CaveMode {
   constructor(private readonly ctx: CaveCtx) {}
@@ -456,6 +457,7 @@ export class CaveMode {
       // A visit can take at most this much before it flees; below that share, it fights to the death.
       this.guardianFloor = Math.max(0, g.hp - Math.ceil(GUARDIAN_VISIT_SHARE * g.maxHp));
       this.ctx.banner(`${caveBoss.name.toUpperCase()} · THE GUARDIAN`, caveBoss.color);
+      this.ctx.startCutaway("boss", boss.x, boss.y, boss.z + 10);
       return;
     }
     if (cave.index === cave.regions.length - 1) {
@@ -469,6 +471,7 @@ export class CaveMode {
       });
       (boss.brain as TitanBrain).chargeCd = 99999;
       this.ctx.banner(caveBoss.name.toUpperCase(), caveBoss.color);
+      this.ctx.startCutaway("boss", boss.x, boss.y, boss.z + 10);
       return;
     }
     this.ctx.banner(region.name, "#a8d7ff");

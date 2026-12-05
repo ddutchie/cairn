@@ -5,6 +5,7 @@
 import { bannerMesh } from "../../pixel/lowpoly";
 import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, idleLayer, posePart } from "../../pixel/rig";
 import { rgb } from "../../pixel/terrain";
+import { METEOR_APPROACH } from "../sim";
 import type { FrameCtx } from "./frame";
 import { treeWind } from "./shared";
 
@@ -98,6 +99,11 @@ export function drawEdgeEvent(f: NpcsFrame): void {
   const s = f.sim;
   const fb = f.fb;
   const { cx, cy, propR2 } = f;
+  const fall = s.meteorFall();
+  if (fall && s.edgeEvent) {
+    drawFallingMeteor(fb, cam, fall, rgb(s.edgeEvent.accent));
+    return;
+  }
   if (s.edgeEvent && !s.edgeEvent.claimed && (s.edgeEvent.x - cx) ** 2 + (s.edgeEvent.y - cy) ** 2 <= propR2) {
     const ev = s.edgeEvent;
     const [er, eg, eb] = rgb(ev.accent);
@@ -112,4 +118,29 @@ export function drawEdgeEvent(f: NpcsFrame): void {
     fb.glowPaint = 0;
     fb.setLights(rig);
   }
+}
+
+/**
+ * The run's first meteor coming down in its cutaway: a hot rock and a trail of
+ * cooling sparks back up its path, unlit so it burns against the sky.
+ */
+function drawFallingMeteor(fb: NpcsFrame["fb"], cam: NpcsFrame["cam"], at: { x: number; y: number; z: number; u: number }, [er, eg, eb]: readonly number[]): void {
+  const rig = fb.lights;
+  fb.setLights(null);
+  // The trail: back along the path it came, smaller and cooler with distance.
+  const { x: dx, y: dy, z: dz } = METEOR_APPROACH;
+  const len = Math.hypot(dx, dy, dz);
+  for (let i = 1; i <= 9; i++) {
+    const back = i * 9 * (0.6 + at.u);
+    const x = at.x + (dx / len) * back, y = at.y + (dy / len) * back, z = at.z + (dz / len) * back;
+    const r = Math.max(0.6, 3.4 - i * 0.32);
+    const k = 1 - i / 10;
+    fb.glowPaint = Math.round(200 * k);
+    fb.drawBox(cam, x - r, y - r, z - r, x + r, y + r, z + r, Math.round(er * k + 255 * (1 - k) * 0.3), Math.round(eg * k * 0.8), Math.round(eb * k * 0.5), true);
+  }
+  fb.glowPaint = 255;
+  fb.drawBox(cam, at.x - 5, at.y - 5, at.z - 5, at.x + 5, at.y + 5, at.z + 5, er, eg, eb, true);
+  fb.drawBox(cam, at.x - 2.6, at.y - 2.6, at.z - 2.6, at.x + 2.6, at.y + 2.6, at.z + 2.6, 255, 248, 220, true);
+  fb.glowPaint = 0;
+  fb.setLights(rig);
 }

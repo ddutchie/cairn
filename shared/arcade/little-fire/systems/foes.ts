@@ -31,7 +31,7 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
-  | "shockwaves" | "killShot" | "slowMotion" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
+  | "caveEntrance" | "shockwaves" | "killShot" | "slowMotion" | "startCutaway" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
 
 /** Each kind of foe falls with its own sound. */
@@ -328,6 +328,16 @@ export class FoeSystem {
       }
       if (!this.isEnemyBlocked(x, y)) break;
     }
+    const climbing = this.ctx.climbingGuardian();
+    const mouth = !this.ctx.cave && climbing ? this.ctx.caveEntrance : null;
+    if (mouth) {
+      // Place it on walkable ground in front of the mouth so the reveal matches its route.
+      const near = [18, 26, 34].flatMap(r => [0, -0.8, 0.8, -1.6, 1.6].map(a => ({
+        x: mouth.x + Math.sin(a) * r,
+        y: mouth.y - Math.cos(a) * r,
+      }))).find(p => !this.isEnemyBlocked(p.x, p.y) && !this.ctx.isWater(p.x, p.y));
+      if (near) ({ x, y } = near);
+    }
     const threat = Math.min(this.ctx.day, CINDER_TRIAL_NIGHT + 5);
     // The giant Titan that closes Act II is a size up on the night's ordinary one.
     const giant = !this.ctx.cave && this.ctx.day === GIANT_NIGHT;
@@ -358,7 +368,6 @@ export class FoeSystem {
       giant: giant || undefined,
     };
     // Night 9: the cavern guardian climbs out with the wounds it carries, and hits harder than a Titan.
-    const climbing = this.ctx.climbingGuardian();
     if (climbing) {
       const look = caveBossFor(climbing.seed);
       Object.assign(boss, {
@@ -369,6 +378,10 @@ export class FoeSystem {
     this.ctx.enemies.push(boss);
     this.ctx.events.push("sting-boss");
     if (!this.ctx.calm) this.ctx.shake = Math.max(this.ctx.shake, 3.5);
+    // The camera goes to see it arrive (the cavern places its bosses itself, then sends the camera).
+    if (!this.ctx.cave && this.ctx.day <= CINDER_TRIAL_NIGHT) {
+      this.ctx.startCutaway("boss", boss.x, boss.y, boss.z + 10, { foeId: boss.id });
+    }
     if (climbing) this.ctx.banner(`THE ${boss.title} CLIMBS OUT!`, boss.accent);
     else this.ctx.banner(
       task?.title ? `BOSS: CINDER TITAN · ${task.title.slice(0, 18).toUpperCase()}` : "BOSS: CINDER TITAN APPROACHES!",

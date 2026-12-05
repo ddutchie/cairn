@@ -58,6 +58,11 @@ export class Autopilot {
   }
 
   tick(sim: LittleFireSim): void {
+    // A cutaway is only a look: the bot cuts it short and plays on.
+    if (sim.cutaway) {
+      sim.skipCutaway();
+      return;
+    }
     if (sim.storyCard) {
       sim.dismissStoryCard();
       return;

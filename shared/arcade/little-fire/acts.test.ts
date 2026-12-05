@@ -89,6 +89,7 @@ describe("Acts", () => {
     expect(actCard(ACTS[1])?.lines[0]).toContain("BURNED THE VILLAGE");
 
     const sim = runAt(3);
+    sim.calm = true;
     toNextDawn(sim);
     expect(sim.storyCard).toMatchObject({ kind: "act", title: "ACT II · THE BURNED VILLAGE" });
     const tick = sim.cycleTick;

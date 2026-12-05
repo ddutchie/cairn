@@ -350,7 +350,10 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     if (this.npcShot && this.npcBlend > 0.05) return this.npcShot.target;
     if (this.cozyBlend > 0.05) return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
     if (s.state === "over" && s.overFocus === "fire") return { x: s.fire.x, y: s.fire.y, z: this.heightAt(s.fire.x, s.fire.y) + 10 };
-    return { x: s.hero.x, y: s.hero.y, z: s.hero.z + 10 };
+    const c = s.cutaway, k = s.cutawayBlend;
+    const { x, y, z } = s.hero;
+    return c ? { x: x + (c.x - x) * k, y: y + (c.y - y) * k, z: z + 10 + (c.z - z - 10) * k }
+      : { x, y, z: z + 10 };
   }
 
   /** Elevated isometric-style 3D camera with double damping, subtle look-ahead & combat zoom (slice 34c). */
@@ -445,7 +448,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
     }
 
-    const tx = this.camSX, ty = this.camSY, tz = this.camSZ;
+    // A cutaway flies the camera from here to the moment and back (`sim.cutawayBlend`), a touch
+    // wider for a meteor so the sky it falls from is in view.
+    const cut = s.cutaway, ck = s.cutawayBlend;
+    const tx = cut ? this.camSX + (cut.x - this.camSX) * ck : this.camSX;
+    const ty = cut ? this.camSY + (cut.y - this.camSY) * ck : this.camSY;
+    const tz = cut ? this.camSZ + (cut.z - this.camSZ) * ck : this.camSZ;
+    const shotZoom = cut?.kind === "meteor" || cut?.kind === "dawn" ? 0.8 : cut?.kind === "village" ? 1 : 1.15;
+    const zoomNow = this.camZoom + (shotZoom - this.camZoom) * ck;
     const shake = s.calm || s.cozyMode || focusNpc || outcome || gearOpen ? 0 : s.shake;
     const jx = Math.sin(s.t * 1.9) * shake * 1.5;
     const jz = Math.cos(s.t * 2.3) * shake * 1.1;
@@ -453,8 +463,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const sway = isTitle ? Math.sin(s.t * 0.01) * 18 : 0;
     const eye = {
       x: tx + sway + jx,
-      y: ty - (isTitle ? 178 : 192 / this.camZoom),
-      z: tz + (isTitle ? 160 : 178 / this.camZoom) + jz,
+      y: ty - (isTitle ? 178 : 192 / zoomNow),
+      z: tz + (isTitle ? 160 : 178 / zoomNow) + jz,
     };
     const target = {
       x: tx,
@@ -786,12 +796,25 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     )), gpu ? 5 : 1, fromFocus, 60);
     pts.push(...camps, ...torches);
     fires.push(...camps, ...torches);
-    if (s.edgeEvent && !s.edgeEvent.claimed) {
+    // The first meteor lights the ground under it as it comes down.
+    const fall = s.meteorFall();
+    if (fall) {
+      pts.push({ x: fall.x, y: fall.y, z: fall.z, r: 1, g: 0.62, b: 0.27, intensity: 1.4, range: 120 + 60 * fall.u });
+      fires.push(pts[pts.length - 1]);
+    } else if (s.edgeEvent && !s.edgeEvent.claimed) {
       const near = edgeFade(Math.hypot(s.edgeEvent.x - cx, s.edgeEvent.y - cy), 240, 60);
       if (near > 0) {
         const [er, eg, eb] = rgb(s.edgeEvent.accent);
         pts.push({ x: s.edgeEvent.x, y: s.edgeEvent.y, z: s.edgeEvent.z + 14, r: er / 255, g: eg / 255, b: eb / 255, intensity: 0.95 * flicker * near, range: 135 });
       }
+    }
+    const shot = s.cutaway;
+    if (shot?.kind === "meteor" && !fall && s.flash > 0) {
+      pts.unshift({ x: shot.x, y: shot.y, z: shot.z + 10, r: 1, g: 0.62, b: 0.25, intensity: s.flash * 0.65, range: 185 });
+    }
+    if (shot?.kind === "village" && s.village) {
+      const { x, y } = s.village;
+      pts.unshift({ x, y, z: this.heightAt(x, y) + 18, r: 1, g: 0.58, b: 0.22, intensity: 1.65 * flicker, range: 125 });
     }
     // Nearby crystal clusters throw a dim teal pool, so the glow reads as emitted light.
     const crystals: RigPointLight[] = [];
@@ -1167,14 +1190,15 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const playing = s.state === "play";
     const cx = playing ? s.hero.x : 0;
     const cy = playing ? s.hero.y : 8;
+    const focus = s.cutaway ? this.detailFocus() : { x: this.camSX, y: this.camSY, z: this.camSZ };
     if (this.hasWxCam) {
       const pOld = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, this.prevWxCamX, this.prevWxCamY, this.prevWxCamZ);
-      const pNew = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, this.camSX, this.camSY, this.camSZ);
+      const pNew = projectToScreen(cam, this.fb.w, this.fb.h, this.fb.w, this.fb.h, focus.x, focus.y, focus.z);
       if (pOld && pNew) this.weather.pan(pOld.x - pNew.x, pOld.y - pNew.y);
     }
-    this.prevWxCamX = this.camSX;
-    this.prevWxCamY = this.camSY;
-    this.prevWxCamZ = this.camSZ;
+    this.prevWxCamX = focus.x;
+    this.prevWxCamY = focus.y;
+    this.prevWxCamZ = focus.z;
     this.hasWxCam = true;
 
     const steps = wxRes.reset ? 1 : wxRes.steps;
@@ -1186,7 +1210,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const screenType: WeatherType = type === "firefly" ? "none" : type;
     const wind = s.weather === "blizzard" ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
-      this.weather.step(screenType, screenType === "none" ? 0 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h, this.W * this.H);
+      this.weather.step(screenType, screenType === "none" ? 0 : type === "ash" && s.cutaway?.kind === "village" ? 0.9 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h, this.W * this.H);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
       this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
       this.puddleLevel = isRainy(s.weather) ? Math.min(1, this.puddleLevel + 1 / 520) : Math.max(0, this.puddleLevel - 1 / 3600);

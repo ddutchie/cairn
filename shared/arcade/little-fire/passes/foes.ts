@@ -14,6 +14,7 @@ import { FOE_MASS } from "../foes";
 import type { Enemy } from "../sim";
 import type { FrameCtx } from "./frame";
 import { DEATH_STYLE, LiveFoe } from "./shared";
+import { clamp } from "../../pixel/kinds";
 import { fadePose } from "../../pixel/pose-fade";
 import { STRIKE_TICKS } from "../foes/types";
 
@@ -33,7 +34,9 @@ export function drawFoes(f: FoesFrame): void {
   const seen = new Map<number, LiveFoe>();
   if (!s.cozyMode) for (const e of s.enemies) {
     if (e.hp <= 0 || (e.x - cx) ** 2 + (e.y - cy) ** 2 > propR2) continue;
-    const bob = 0;
+    const reveal = s.cutaway;
+    const rise = reveal?.foeId === e.id && !s.calm ? clamp((reveal.t / reveal.len - 0.15) / 0.32, 0, 1) : 1;
+    const bob = -28 * (1 - rise * rise * (3 - 2 * rise));
     // Readability floor scales with the foe's biome darkness; terrain
     // shadow and baked AO apply on top so foes sit in the world light.
     const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;

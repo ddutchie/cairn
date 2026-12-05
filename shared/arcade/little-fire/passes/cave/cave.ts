@@ -105,9 +105,13 @@ export function drawCave(f: CaveFrame): void {
   // hero's shoulder height: off that axis, the alcove's side walls stand
   // between the camera and the chest.
   // A kill shot leans toward where the foe fell and comes in closer (`SlowMotion.push`).
+  // A cutaway (a boss revealed) looks over at it, then back.
   const shot = s.slow.focus, push = s.calm ? 0 : s.slow.push;
-  const lookX = shot ? hero.x + (shot.x - hero.x) * 0.5 * push : hero.x;
-  const lookY = shot ? hero.y + (shot.y - hero.y) * 0.5 * push : hero.y;
+  const cut = s.cutaway, ck = s.cutawayBlend;
+  const leanX = shot ? hero.x + (shot.x - hero.x) * 0.5 * push : hero.x;
+  const leanY = shot ? hero.y + (shot.y - hero.y) * 0.5 * push : hero.y;
+  const lookX = cut ? leanX + (cut.x - leanX) * ck : leanX;
+  const lookY = cut ? leanY + (cut.y - leanY) * ck : leanY;
   const closer = 1 - 0.28 * push;
   const cam = makeCam3D(
     { x: blend(lookX, chestX), y: blend(lookY - 105 * closer, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155 * closer, chestLevel + CHEST_STAGE.eyeUp) },

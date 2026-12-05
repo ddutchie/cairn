@@ -226,6 +226,7 @@ describe("A Little Fire progression", () => {
     sim.day = CINDER_TRIAL_NIGHT;
     sim.setPhase("night");
     const titan = sim.spawnBoss();
+    sim.skipCutaway();
     titan.x = 0;
     titan.y = 110;
     titanBrain(titan)!.enraged = true;
@@ -302,6 +303,7 @@ describe("Cavern expedition", () => {
       sim.step();
       expect(sim.cave!.index).toBe(index);
     }
+    sim.skipCutaway();
     const boss = sim.enemies[0];
     boss.caveBoss = caveBossFor(index);
     titanBrain(boss)!.slamCd = 0;
