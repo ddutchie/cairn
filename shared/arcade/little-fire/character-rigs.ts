@@ -67,7 +67,7 @@ export class CharacterRigs {
         { name: "shinR", parent: "legR", pivot: "top", cap: 1 },
         { name: "foreArmR", parent: "armR", pivot: "top", cap: 1 },
       ];
-      k = buildRig(heroModel(cls, 0, armor, "standard", false), heroParts, (x, _y, z) => {
+      k = buildRig(heroModel(cls, armor, "standard", false), heroParts, (x, _y, z) => {
         if (x >= 8 && z >= 5) return z < 7 ? 9 : 5;
         if (z < 4) return (x < 5 ? 1 : 2) + (z < 2 ? 6 : 0);
         if (z >= 10) return 3;

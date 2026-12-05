@@ -51,9 +51,7 @@ import {
   buildBridgeMesh,
   buildFirePitMesh,
   buildTentMesh,
-  heroModel,
   LOG_MODEL,
-  type HeroClass,
 } from "./models";
 import { CYCLE_FRAMES, WORLD_R, type LittleFireSim, type WandererCamp, type WeatherKind } from "./sim";
 import { forFires, drawParticleFx, drawWaterGlints } from "./passes/fx";
@@ -236,7 +234,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   /** Eased cloud cover for the GPU sky and reflections (see SKY_COVER). */
   private skyCover = 0.3;
   private lastCam: Cam3D | null = null;
-  private readonly heroMeshes = new Map<string, Mesh3D>();
   private readonly logMesh: Mesh3D;
   private readonly pitUnlit: Mesh3D;
   private readonly pitLit: Mesh3D;
@@ -341,17 +338,6 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     this.sim.resize(width, height, hud);
     super.resize(width, height);
     this.fb = ensureFB(this.fb, width, height, 48_000);
-  }
-
-  private getHeroMesh(cls: HeroClass, pose: 0 | 1 | 2): Mesh3D {
-    const key = `${cls}:${pose}`;
-    let m = this.heroMeshes.get(key);
-    if (!m) {
-      m = meshFromModel(heroModel(cls, pose), 1.35, 1.35, true);
-      m.lod = undefined;
-      this.heroMeshes.set(key, m);
-    }
-    return m;
   }
 
   /**

@@ -63,7 +63,7 @@ describe("rig spec checks", () => {
   });
 
   it("reports an empty part unless it is optional", () => {
-    const model = heroModel("melee", 0);
+    const model = heroModel("melee");
     const specs = [
       { name: "torso" as const, parent: null, pivot: "bottom" as const },
       { name: "armL" as const, parent: "torso" as const, pivot: "top" as const },

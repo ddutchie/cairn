@@ -151,13 +151,12 @@ export function heroWeaponModel(cls: HeroClass, weapon: WeaponId): Model {
   return m;
 }
 
-export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clothes", weapon: WeaponId = "standard", withWeapon = true): Model {
-  const key = `${cls}:${pose}:${armor}:${withWeapon ? weapon : "-"}`;
+export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: WeaponId = "standard", withWeapon = true): Model {
+  const key = `${cls}:${armor}:${withWeapon ? weapon : "-"}`;
   const hit = heroCache.get(key);
   if (hit) return hit;
 
   const spec = HERO_SPECS[cls];
-  const step = pose === 0 ? 0 : pose === 1 ? 1 : -1;
   const m = makeModel(11, 11, 16, (x, y, z) => {
     const dx = x - 5, dy = y - 5;
     const adx = Math.abs(dx), ady = Math.abs(dy);
@@ -170,8 +169,7 @@ export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clo
     // Boots & legs
     if (z < 4) {
       if (adx !== 1 && adx !== 2) return null;
-      const legShift = dx < 0 ? step : -step;
-      if (Math.abs(dy - legShift) <= 1) return z < 2 ? "#2b1d14" : "#3d4659";
+      if (Math.abs(dy) <= 1) return z < 2 ? "#2b1d14" : "#3d4659";
       return null;
     }
 
