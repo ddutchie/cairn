@@ -569,14 +569,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    * side, turning slowly about them, moved so the hero stands in the sheet's
    * window rather than at the middle of the screen.
    */
-  private gearShot(): { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } {
+  gearShot(): { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } {
     const s = this.sim;
     const h = s.hero;
-    const distance = 98;
-    const swing = 0.35;
+    const distance = s.cave ? 72 : 98;
+    const swing = 0.12;
     // In front of the hero and a little aside, on whichever side keeps the tent out of the way.
     const clear = (a: number) => {
       const t = s.tent;
+      if (s.cave) {
+        const x = Math.sin(a) * distance, y = Math.cos(a) * distance;
+        return [0.4, 0.7, 1].every(k => s.canWalkTo(h.x + x * k, h.y + y * k, true, h.z));
+      }
       if (!t) return true;
       for (const k of [-swing, 0, swing]) {
         const ex = h.x + Math.sin(a + k) * distance, ey = h.y + Math.cos(a + k) * distance;
@@ -586,7 +590,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       }
       return true;
     };
-    const side = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8].find(o => clear(h.yaw + o)) ?? 0.45;
+    const angles = [0.45, -0.45, 1.1, -1.1, 1.8, -1.8, Math.PI];
+    const side = angles.find(o => clear(h.yaw + o)) ?? (s.cave ? Math.PI : 0.45);
     const turn = s.calm ? 0 : Math.sin(s.t * 0.012) * swing;
     const a = h.yaw + side + turn;
     const target = { x: h.x, y: h.y, z: h.z + 12 };
@@ -898,6 +903,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       set lastCam(v) { r.lastCam = v; },
       stepFlashes: (...a) => r.stepFlashes(...a),
       stepCaveBlows: (...a) => r.stepCaveBlows(...a),
+      gearShot: () => r.gearShot(),
       configurePost: (...a) => r.configurePost(...a),
       get afterlife() { return r.hellK; },
       get bridgeFire() { return r.bridgeFireK; },
@@ -1035,6 +1041,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       // No fire shimmer underground (the last overworld fire's would linger).
       fb.heatHaze = null;
       drawCave(this.passFrame);
+      if (s.showSheet && s.state === "play") drawCharacterSheet(this.passFrame);
       return this.snapshot();
     }
     const day = s.daylight;
@@ -1148,7 +1155,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
-    drawWorldOverlays(this.passFrame);
+    const fittingRoom = s.showSheet && s.sheetTab === "equipment";
+    if (!fittingRoom) drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
     drawDebugOverlays(this.passFrame, this.passFrame.cam);
@@ -1159,7 +1167,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       drawTitle(this.passFrame);
     } else if (s.state === "play") {
       if (s.mapOverlay && !s.showMap && !s.cave) drawMapOverlay(this.passFrame);
-      drawHud(this.passFrame);
+      if (!fittingRoom) drawHud(this.passFrame);
       if (s.showMap) drawMap(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
     } else if (s.state === "over") {

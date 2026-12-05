@@ -92,8 +92,8 @@ export interface FoeCtx {
   dropWood(drop: { x: number; y: number; z: number; vx: number; vy: number; bob: number }): void;
   /** Keep an overworld coordinate inside the world (unchanged underground). */
   bound(v: number): number;
-  /** Whether a flyer may be over this spot (rock stops it underground). */
-  open(x: number, y: number): boolean;
+  /** Whether a flyer can cross this segment. Rock and closed gates stop it underground. */
+  open(fromX: number, fromY: number, x: number, y: number): boolean;
   surfaceZ(x: number, y: number, z?: number): number;
   /** A blow on the hero or the fire, with its screen shake. True when it ends the run. */
   strikeHero(damage: number, shake?: number): boolean;

@@ -2,6 +2,7 @@
  * The cavern's whole frame, mirroring the cave mode of the sim: camera, floor
  * and walls, scenery, foes and boss, hero, effects, then its HUD.
  */
+import { drawRelicIcon } from "../hud/gear-icons";
 import { ADVANCE, textWidth } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { PixelPainter } from "../../../pixel/painter";
@@ -23,7 +24,7 @@ import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../../cav
 import { titanBrain } from "../../foes";
 import { getForestMeshes } from "../../models";
 import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
-import { FOE_MASS } from "../../foes";
+import { FOE_MASS, FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
 import { evaluateFoe } from "../foes";
 import type { FrameCtx } from "../frame";
@@ -63,7 +64,7 @@ export type CaveFrame = Pick<FrameCtx,
   | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveChunks" | "caveImpacts" | "caveMapCache"
   | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
   | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb" | "heroMove" | "lastWalk"
-  | "fireflies" | "flashes" | "fog" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
+  | "fireflies" | "flashes" | "fog" | "gearShot" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
   | "lastWalk" | "line" | "liveFoes" | "pill" | "pitBaseZ" | "probeWeaponAcoustics" | "propR2" | "px" | "rect"
   | "rigs" | "sim" | "speechBubble" | "splatTick" | "stepCaveBlows" | "stepFlashes" | "strokeRect" | "sunExposure"
   | "text" | "textC" | "tickerText" | "toScreen2D" | "tryGpuPost" | "weather" | "wxLights">;
@@ -113,7 +114,8 @@ export function drawCave(f: CaveFrame): void {
   const lookX = cut ? leanX + (cut.x - leanX) * ck : leanX;
   const lookY = cut ? leanY + (cut.y - leanY) * ck : leanY;
   const closer = 1 - 0.28 * push;
-  const cam = makeCam3D(
+  const gear = s.showSheet && s.sheetTab === "equipment" ? f.gearShot() : null;
+  const cam = gear ? makeCam3D(gear.eye, gear.target, fb.w, fb.h, 50, 5, 380) : makeCam3D(
     { x: blend(lookX, chestX), y: blend(lookY - 105 * closer, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155 * closer, chestLevel + CHEST_STAGE.eyeUp) },
     { x: blend(lookX, chestX), y: blend(lookY + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },
     fb.w, fb.h, 50, 8, 440,
@@ -200,6 +202,8 @@ export function drawCave(f: CaveFrame): void {
     r: 1, g: 0.68, b: 0.38, intensity: 1.05, range: 118, shadow: 1, shadowHole: 3,
   };
   const points = [torch, ...chosen];
+  if (gear) points.push({ x: hero.x + 3, y: hero.y - 4, z: hero.z + 24,
+    r: 0.48, g: 0.69, b: 1, intensity: 0.95, range: 48 });
   // The cube the hero holds up at the chest lights the alcove.
   if (revealing && opening > 0.05) {
     const [cr, cg, cb] = CHEST_STAGE.cube;
@@ -510,7 +514,8 @@ export function drawCave(f: CaveFrame): void {
     const asleep = (e.dormant ?? 0) > 0;
     const look = evaluateFoe(f, e, rig, { moving: true, asleep });
     const yaw = -e.yaw + Math.PI;
-    const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2 * look.glow, 1, look.pitch, 0, look.squash);
+    const drawZ = FOES[e.kind].climb ? Math.max(e.z, s.surfaceZ(e.x, e.y, e.z)) : e.z;
+    const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2 * look.glow, 1, look.pitch, 0, look.squash);
     caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: e.z, yaw, xf });
   }
   // Cavern kills shatter too, in the crystal breed's colours.
@@ -575,6 +580,7 @@ export function drawCave(f: CaveFrame): void {
     f.blitFB(fb);
     prof?.end("blit");
   }
+  if (s.showSheet) return;
   for (const p of s.pops) {
     const point = f.toScreen2D(cam, p.x, p.y, p.z);
     if (point) f.textC(p.text, point.x, point.y, p.color);
@@ -611,7 +617,8 @@ export function drawCave(f: CaveFrame): void {
   if (s.state === "over") {
     drawGameOver(f);
   } else {
-    f.pill(s.sheetButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
+    f.pill(s.caveExitButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
+    f.pill(s.sheetButtonRect(), "HERO", { fg: "#fff2a0", border: "#ffb347" });
     drawActionButton(f);
     f.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
     if (s.showMap) {
@@ -760,10 +767,12 @@ export function drawCaveRewards(f: CaveFrame): void {
     const relic = RELIC_BY_ID[id];
     // An offer already carried shows what level II brings; a carried one, what it does now.
     const tag = pending ? (level === 2 ? "II" : "") : level ? "TO II" : relic.kind === "cursed" ? "CURSED" : "";
-    f.text(fit(`${i + 1}  ${relic.name}`), rect.x + 5, rect.y + 4, relicColor(id));
+    drawRelicIcon(f, id, rect.x + 11, rect.y + Math.round(rect.h / 2));
+    const titleWidth = rect.w - 28 - (tag ? textWidth(tag) + 4 : 0);
+    f.text(PixelPainter.clip(`${i + 1}  ${relic.name}`, Math.floor(titleWidth / ADVANCE)), rect.x + 21, rect.y + 4, relicColor(id));
     if (tag) f.text(tag, rect.x + rect.w - 5 - textWidth(tag), rect.y + 4, level ? "#fff2a0" : "#ff5e8a");
     const line = pending ? relic.lines[level === 2 ? 1 : 0] : relicLine(id, s.relics);
-    f.text(fit(line), rect.x + 5, rect.y + 13, "#c7d4e6");
+    f.text(PixelPainter.clip(line, Math.floor((rect.w - 26) / ADVANCE)), rect.x + 21, rect.y + 13, "#c7d4e6");
   });
 }
 

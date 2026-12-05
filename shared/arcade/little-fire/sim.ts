@@ -333,6 +333,8 @@ export interface Enemy {
   steerDir?: 1 | -1;
   steerTimer?: number;
   stuckTicks?: number;
+  /** Consecutive cave ticks outside the floor backstop. */
+  belowFloorTicks?: number;
   /** Cavern ambush: ticks it holds still, unless the hero comes near or strikes it first. */
   dormant?: number;
   /** Cavern burrow: never moves, sends an imp every `timer` ticks while the hero is near. */
@@ -1105,6 +1107,11 @@ export class LittleFireSim implements RendererPort {
     return { ...mb, y: mb.y - mb.h - 2 };
   }
 
+  caveExitButtonRect(): { x: number; y: number; w: number; h: number } {
+    const hero = this.sheetButtonRect();
+    return { ...hero, y: hero.y - hero.h - 2 };
+  }
+
   /** On-screen action dome for touch/HUD (Attack/Chop). */
   private isActionButtonHit(x: number, y: number): boolean {
     const button = this.actionButtonRect();
@@ -1169,41 +1176,40 @@ export class LittleFireSim implements RendererPort {
 
   sheetLayout() {
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = Math.max(1, Math.min(220, f.content.rx - f.content.lx - 6));
-    const h = Math.min(244, this.H - this.hud.top - this.hud.bottom - 24);
+    const equipment = this.sheetTab === "equipment";
+    const available = f.content.rx - f.content.lx - 6;
+    const wide = equipment && available >= 292;
+    const w = Math.max(1, Math.min(wide ? 418 : 224, available));
+    const h = Math.min(equipment ? 314 : 244, this.H - this.hud.top - this.hud.bottom - 16);
     const x = Math.round(f.content.cx - w / 2);
     const y = this.hud.top + Math.round((this.H - this.hud.top - this.hud.bottom - h) / 2);
     const panel = { x, y, w, h };
-    // GEAR, from the foot up: the worn slot's choices, the selected slot in
-    // words, three relic slots, and over the rest a window onto the world,
-    // where the camera stands close on the hero, weapon slot left and armor right.
-    const chipY = y + h - 27;
-    const detailY = chipY - 32;
-    const relicH = 40;
-    const relicY = detailY - 6 - relicH;
-    const window = { x: x + 4, y: y + 29, w: w - 8, h: Math.max(40, relicY - 4 - (y + 29)) };
-    const side = 44;
-    const sideY = Math.round(window.y + (window.h - side) / 2);
-    const relicW = Math.floor((w - 16 - 2 * 6) / 3);
-    const slots: { id: GearSlot; x: number; y: number; w: number; h: number }[] = [
-      { id: "weapon", x: window.x + 4, y: sideY, w: side, h: side },
-      { id: "armor", x: window.x + window.w - 4 - side, y: sideY, w: side, h: side },
-      ...[0, 1, 2].map(i => ({ id: `relic${i}` as GearSlot, x: x + 8 + i * (relicW + 6), y: relicY, w: relicW, h: relicH })),
-    ];
-    const choices = this.gearChoices;
-    const chipW = Math.floor((w - 16 - (choices.length - 1) * 4) / Math.max(1, choices.length));
-    const items = choices.map((id, idx) => ({ id, x: x + 8 + idx * (chipW + 4), y: chipY, w: chipW, h: 18 }));
-    // The tabs and CLOSE share the top row evenly, however narrow the panel.
+    // On the expanded display the portrait may meet the fold, while every button stays to its right.
+    const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(this.W / 2)) + 8 : x + 8;
+    const controlsW = x + w - 8 - controlsX;
+    const topH = equipment ? 21 : 17;
     const tabGap = 3;
-    const tabW = Math.floor((w - 16 - tabGap * 3) / 4);
-    const tab = (i: number) => ({ x: x + 8 + i * (tabW + tabGap), y: y + 8, w: tabW, h: 17 });
-    return {
-      panel, items, slots, window, detailY,
-      hero: tab(0),
-      equipment: tab(1),
-      camp: tab(2),
-      close: { ...tab(3), x: x + w - 8 - tabW },
-    };
+    const tabW = Math.floor((controlsW - tabGap * 3) / 4);
+    const tab = (i: number) => ({ x: controlsX + i * (tabW + tabGap), y: y + 8, w: tabW, h: topH });
+    const rowH = h >= 274 ? 23 : h >= 222 ? 19 : 15;
+    const gearHeight = 25 + 3 * (rowH + 3) + 5 + 36;
+    const equipY = wide ? Math.min(y + h - 30, y + 54 + gearHeight) : y + h - 30;
+    const equip = { x: controlsX, y: equipY, w: controlsW, h: 22 };
+    const detailY = equipY - 36;
+    const rowsY = detailY - 5 - 3 * (rowH + 3);
+    const categoryY = equipY - gearHeight;
+    const window = wide
+      ? { x: x + 4, y: y + 26, w: controlsX - x - 12, h: h - 31 }
+      : { x: x + 4, y: y + 35, w: w - 8, h: Math.max(0, categoryY - y - 40) };
+    const categoryW = Math.floor((controlsW - 6) / 3);
+    const slots = (["weapon", "armor", "relic0"] as const).map((id, i) => ({
+      id, x: controlsX + i * (categoryW + 3), y: categoryY, w: categoryW, h: 21,
+    }));
+    const row = (i: number) => ({ x: controlsX, y: rowsY + i * (rowH + 3), w: controlsW, h: rowH });
+    const items = this.gearChoices.map((id, i) => ({ id, ...row(i) }));
+    const relicRows = (["relic0", "relic1", "relic2"] as const).map((id, i) => ({ id, ...row(i) }));
+    return { panel, window, slots, items, relicRows, equip, detailY,
+      hero: tab(0), equipment: tab(1), camp: tab(2), close: tab(3) };
   }
 
   /** What the selected gear slot can wear: the owned weapons or armor; a relic slot has no choices. */
@@ -1212,6 +1218,18 @@ export class LittleFireSim implements RendererPort {
     if (this.gearSlot === "weapon") return owned.filter(id => id === "standard" || id === "forge");
     if (this.gearSlot === "armor") return owned.filter(id => id !== "standard" && id !== "forge");
     return [];
+  }
+
+  /** The focused item may be from an older save or a different slot. */
+  get gearChoice(): EquipmentId {
+    return this.gearChoices.includes(this.selectedItem) ? this.selectedItem
+      : this.gearSlot === "armor" ? this.armor : this.weapon;
+  }
+
+  get gearPreview(): EquipmentId | null {
+    if (!this.showSheet || this.sheetTab !== "equipment" || !this.gearChoices.length) return null;
+    const choice = this.gearChoice;
+    return choice === this.weapon || choice === this.armor ? null : choice;
   }
 
   /** Selects a GEAR slot; a worn slot's choice starts at what is worn. */
@@ -1276,15 +1294,62 @@ export class LittleFireSim implements RendererPort {
     } else if (inRect(layout.camp, x, y)) {
       this.sheetTab = "camp";
     } else if (this.sheetTab === "equipment") {
-      // A slot selects it; a choice under it is worn at once.
       const slot = layout.slots.find(rect => inRect(rect, x, y));
-      const item = layout.items.find(rect => inRect(rect, x, y));
       if (slot) this.selectGearSlot(slot.id);
-      else if (item) {
-        this.selectedItem = item.id;
-        this.equipItem(item.id);
+      else if (this.gearSlot.startsWith("relic")) {
+        const relic = layout.relicRows.find(rect => inRect(rect, x, y));
+        if (relic) this.selectGearSlot(relic.id);
+      } else {
+        const item = layout.items.find(rect => inRect(rect, x, y));
+        if (item) this.selectedItem = item.id;
+        else if (inRect(layout.equip, x, y) && this.gearPreview) this.equipItem(this.gearPreview);
       }
     }
+  }
+
+  private onSheetKey(code: string, isDown: boolean): boolean {
+    if (!isDown) return true;
+    if (code === "Escape" || code === "KeyC") {
+      this.toggleSheet();
+      return true;
+    }
+    if (code === "Tab") {
+      this.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(this.sheetTab) + 1) % SHEET_TABS.length];
+      return true;
+    }
+    if (code === "KeyM") {
+      this.toggleSheet();
+      if (this.cave) this.caveMode.toggleCaveMap();
+      else this.cycleMap();
+      return true;
+    }
+    if (this.sheetTab === "equipment") {
+      // Left and right move between the slots; up and down through a slot's choices.
+      if (code === "ArrowLeft" || code === "ArrowRight") {
+        const category = Math.min(2, GEAR_SLOTS.indexOf(this.gearSlot));
+        const next = (category + (code === "ArrowLeft" ? 2 : 1)) % 3;
+        this.selectGearSlot(GEAR_SLOTS[next]);
+        return true;
+      }
+      if (code === "ArrowUp" || code === "ArrowDown") {
+        const items = this.gearChoices;
+        const direction = code === "ArrowUp" ? -1 : 1;
+        if (items.length) {
+          const next = items.indexOf(this.gearChoice) + direction;
+          this.selectedItem = items[(next + items.length) % items.length];
+        } else {
+          const next = GEAR_SLOTS.indexOf(this.gearSlot) - 2 + direction;
+          this.selectGearSlot(GEAR_SLOTS[2 + (next + 3) % 3]);
+        }
+        return true;
+      }
+      if (code === "Enter" || code === "Space") {
+        if (this.gearPreview) this.equipItem(this.gearPreview);
+        return true;
+      }
+    }
+    if (code === "Enter" || code === "Space") this.toggleSheet();
+    return true;
   }
 
   /** A class skill has come with the act that the hero sheet has not shown yet: HERO wears a dot, the skill a NEW tag. */
@@ -2424,15 +2489,22 @@ export class LittleFireSim implements RendererPort {
       return;
     }
 
+    if (this.showSheet) {
+      this.onSheetDown(x, y);
+      return;
+    }
+
     if (this.cave) {
       if (this.caveChestOpen) {
         const index = this.caveRewardRects().findIndex(rect => inRect(rect, x, y));
         this.chooseCaveReward(index);
       } else if (inRect(this.mapButtonRect(), x, y)) {
         this.caveMode.toggleCaveMap();
+      } else if (inRect(this.sheetButtonRect(), x, y)) {
+        this.toggleSheet();
       } else if (this.showMap) {
         this.caveMode.caveMapDrag = { y, pan: this.caveMapPan, moved: false };
-      } else if (inRect(this.sheetButtonRect(), x, y)) {
+      } else if (inRect(this.caveExitButtonRect(), x, y)) {
         this.retreatFromCave();
       } else if (this.isActionButtonHit(x, y)) {
         this.performAction();
@@ -2478,11 +2550,6 @@ export class LittleFireSim implements RendererPort {
         this.dragMoved = false;
         this.dismissingTrade = true;
       }
-      return;
-    }
-
-    if (this.showSheet) {
-      this.onSheetDown(x, y);
       return;
     }
 
@@ -2737,9 +2804,15 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
 
+    if (this.showSheet) return this.onSheetKey(code, isDown);
+
     if (this.cave) {
       if (isDown && this.caveChestOpen) {
         this.chooseCaveReward(code === "Escape" && this.pendingRelic ? MAX_RELICS : ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code));
+        return true;
+      }
+      if (isDown && code === "KeyC") {
+        this.toggleSheet();
         return true;
       }
       if (isDown && (code === "KeyM" || code === "Tab")) {
@@ -2798,10 +2871,6 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
 
-    if (isDown && this.showSheet && code === "Tab") {
-      this.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(this.sheetTab) + 1) % SHEET_TABS.length];
-      return true;
-    }
     if (isDown && code === "Tab" && MAP_OVERLAY_ENABLED) {
       // Tab: off, near, far, off.
       this.showMap = false;
@@ -2835,25 +2904,6 @@ export class LittleFireSim implements RendererPort {
       this.showSheet = false;
       this.events.push("panel");
       return true;
-    }
-    if (this.showSheet && this.sheetTab === "equipment" && isDown) {
-      // Left and right move between the slots; up and down through a slot's choices.
-      if (code === "ArrowLeft" || code === "ArrowRight") {
-        const next = GEAR_SLOTS.indexOf(this.gearSlot) + (code === "ArrowLeft" ? -1 : 1);
-        this.selectGearSlot(GEAR_SLOTS[(next + GEAR_SLOTS.length) % GEAR_SLOTS.length]);
-        return true;
-      }
-      if (code === "ArrowUp" || code === "ArrowDown") {
-        const items = this.gearChoices;
-        if (!items.length) return true;
-        const next = items.indexOf(this.selectedItem) + (code === "ArrowUp" ? -1 : 1);
-        this.selectedItem = items[(next + items.length) % items.length];
-        return true;
-      }
-      if (code === "Enter" || code === "Space") {
-        this.equipItem(this.selectedItem);
-        return true;
-      }
     }
     if (this.showMap || this.showSheet) {
       if (isDown && (code === "Space" || code === "Enter")) {

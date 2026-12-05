@@ -45,10 +45,18 @@ describe("A Little Fire progression", () => {
 
     tap(sim, sim.sheetButtonRect());
     tap(sim, sim.sheetLayout().equipment);
-    // GEAR: the armor slot, then the trailcoat among its choices, worn at once.
+    // Try on the trailcoat, then confirm it after changing viewport size.
     tap(sim, sim.sheetLayout().slots.find(slot => slot.id === "armor")!);
     const row = sim.sheetLayout().items.find(rect => rect.id === "trailcoat")!;
     tap(sim, row);
+    expect(sim.gearPreview).toBe("trailcoat");
+    expect(sim.armor).toBe("clothes");
+    expect(sim.heroSpeedMult).toBe(1);
+    sim.resize(320, 320);
+    expect(sim.gearPreview).toBe("trailcoat");
+    expect(sim.sheetLayout().equip.x).toBeGreaterThan(160);
+    tap(sim, sim.sheetLayout().equip);
+    expect(sim.gearPreview).toBeNull();
     expect(sim.armor).toBe("trailcoat");
     expect(sim.heroSpeedMult).toBeCloseTo(1.12);
     tap(sim, sim.sheetLayout().close);
@@ -57,6 +65,38 @@ describe("A Little Fire progression", () => {
     sim.startGame("range");
     expect(sim.armor).toBe("clothes");
     expect(sim.ownedEquipment).not.toContain("trailcoat");
+  });
+
+  it("tries on and equips gear in the cavern without advancing the encounter or exiting", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320, inputMode: "touch" });
+    sim.startGame("melee");
+    dawn(sim);
+    sim.hasForgedWeapon = true;
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave;
+    const before = { x: sim.hero.x, y: sim.hero.y };
+    tap(sim, sim.sheetButtonRect());
+    expect(sim.showSheet).toBe(true);
+    tap(sim, sim.sheetLayout().equipment);
+    sim.setKey("ArrowDown", true);
+    expect(sim.gearPreview).toBe("forge");
+    expect(sim.weapon).toBe("standard");
+    for (let i = 0; i < 30; i++) sim.step();
+    expect(sim.hero).toMatchObject(before);
+    sim.setKey("Space", true);
+    expect(sim.weapon).toBe("forge");
+    expect(sim.projectiles).toHaveLength(0);
+    sim.setKey("Escape", true);
+    expect(sim.showSheet).toBe(false);
+    expect(sim.cave).toBe(cave);
+
+    sim.setKey("KeyC", true);
+    expect(sim.showSheet).toBe(true);
+    tap(sim, sim.sheetLayout().close);
+    tap(sim, sim.caveExitButtonRect());
+    expect(sim.cave).toBeNull();
+    expect(sim.weapon).toBe("forge");
   });
 
   it("keeps Torin's forged weapon when the camp's temporary attack bonus fades", () => {
@@ -679,13 +719,99 @@ describe("Cavern expedition", () => {
     expect(sim.hero.hp).toBe(69);
   });
 
+  it("keeps bats on this side of a closed cave gate when flying or hit", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("melee");
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    const region = cave.regions[cave.index];
+    const gate = region.gateY - CAVE_TILE;
+    const x = region.x + CAVE_TILE / 2;
+    const y = gate - 1;
+    expect(sim.canWalkTo(x, y)).toBe(true);
+    expect(sim.canWalkTo(x, gate + 1)).toBe(false);
+    // There is real floor on the other side of this gate.
+    expect(cave.world.floor.has(caveTileKey(x, gate + 1))).toBe(true);
+    const bat = sim.spawnWaveEnemy("bat");
+    sim.enemies = [bat];
+    Object.assign(bat, { x, y, z: sim.surfaceZ(x, y) + 18 });
+    const combat = sim as unknown as { damageEnemy(e: typeof bat, damage: number, kx: number, ky: number): void };
+    combat.damageEnemy(bat, 1, 0, 1);
+    expect(bat.y).toBeLessThan(gate);
+    // A flight aimed through the gate must respect the same collision as knockback.
+    Object.assign(sim.hero, { x, y: gate + 40 });
+    for (let i = 0; i < 12; i++) sim.step();
+    expect(bat.y).toBeLessThan(gate);
+    expect(cave.cleared).toBe(false);
+  });
+
+  it("lands a foe after an offscreen shrine collapse and routes it out of the pit", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("melee");
+    sim.caveEntrance = sim.caveEntrances.find(p => p.x > 0 && p.y > 0) ?? null;
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    expect(cave.style.name).toBe("Buried Shrine");
+    const collapse = cave.traps.find(trap => trap.kind === "collapse")!;
+    cave.index = collapse.index;
+    const cell = collapse.lane[collapse.drops.indexOf(Math.max(...collapse.drops))];
+    const x = cell.x + CAVE_TILE / 2, y = cell.y + CAVE_TILE / 2;
+    const foe = sim.spawnWaveEnemy("spitter");
+    sim.enemies = [foe];
+    Object.assign(foe, { x, y, z: cell.z, hp: 500, pinned: 2, attackCd: 200 });
+    expect(Math.hypot(x - sim.hero.x, y - sim.hero.y)).toBeGreaterThan(250);
+    collapse.state = "fuse";
+    collapse.timer = 1;
+    sim.step();
+    expect(collapse.state).toBe("spent");
+    expect(foe.z).toBeLessThan(cell.z);
+    expect(foe.z).toBe(sim.surfaceZ(foe.x, foe.y));
+
+    // Stand at the ramp's lip. A spitter would normally back away at this range.
+    const ramp = collapse.lane[collapse.drops.indexOf(Math.min(...collapse.drops))];
+    const rampDirection = Math.sign(ramp.x - cell.x);
+    Object.assign(sim.hero, { x: ramp.x + CAVE_TILE / 2 + rampDirection * CAVE_TILE, y, z: cell.z });
+    for (let t = 0; t < 120; t++) sim.step();
+    expect(foe.z).toBeGreaterThanOrEqual(cell.z);
+    expect(foe.hp).toBeGreaterThan(0);
+  });
+
+  it("clears a foe stuck below a cave floor but keeps one on the lowest surface", () => {
+    const sim = new LittleFireSim({ width: 233, height: 320 });
+    sim.startGame("melee");
+    Object.assign(sim.hero, sim.caveEntrance);
+    expect(sim.enterCave()).toBe(true);
+    const cave = sim.cave!;
+    // A burrow is stationary, so its invalid Z cannot be repaired by the movement loop.
+    const foe = sim.spawnWaveEnemy("brute");
+    sim.enemies = [foe];
+    const deck = [...cave.world.decks.values()][0];
+    expect(deck).toBeDefined();
+    const x = deck.x + CAVE_TILE / 2, y = deck.y + CAVE_TILE / 2;
+    const floor = cave.world.floor.get(caveTileKey(x, y))!;
+    Object.assign(foe, { x, y, z: floor.z, nest: { timer: 9999 } });
+    for (let i = 0; i < 40; i++) sim.step();
+    expect(sim.enemies).toContain(foe);
+    expect(cave.cleared).toBe(false);
+
+    foe.z = floor.z - 30;
+    for (let i = 0; i < 20; i++) sim.step();
+    expect(sim.enemies).toContain(foe);
+    for (let i = 0; i < 20; i++) sim.step();
+    expect(sim.enemies).toHaveLength(0);
+    expect(cave.cleared).toBe(true);
+    expect(sim.cavePathOpen).toBe(true);
+  });
+
   it("freezes the surface on retreat and carries damage back without a reward", () => {
     const sim = openCave();
     const clock = sim.cycleTick;
     const fuel = sim.fire.fuel;
     for (let i = 0; i < 120; i++) sim.step();
     const hp = sim.hero.hp;
-    tap(sim, sim.sheetButtonRect());
+    tap(sim, sim.caveExitButtonRect());
     expect(sim.cave).toBeNull();
     expect(sim.storyCard?.kind).toBe("left");
     expect(sim.relics).toEqual([]);

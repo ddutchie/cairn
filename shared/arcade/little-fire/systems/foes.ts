@@ -67,7 +67,7 @@ function foeContext(sys: FoeSystem, ctx: FoeSystemCtx): FoeCtx {
     unlockForgedWeapon: () => ctx.unlockForgedWeapon(),
     dropWood: (drop) => ctx.pushDrop({ id: ctx.nextId(), ...drop, ttl: WOOD_DROP_TTL }),
     bound: (v) => (ctx.cave ? v : clamp(v, -WORLD_R, WORLD_R)),
-    open: (x, y) => !ctx.cave || ctx.cave.world.floor.has(caveTileKey(x, y)),
+    open: (fromX, fromY, x, y) => !ctx.cave || ctx.caveLineIsClear(fromX, fromY, x, y),
     surfaceZ: (x, y, z) => ctx.surfaceZ(x, y, z),
     strikeHero: (damage, shake) => sys.strikeHero(damage, shake),
     strikeFire: (damage, shake) => ctx.strikeFire(damage, shake),
@@ -117,15 +117,22 @@ export class FoeSystem {
     const unstoppable = !!e.nest || !!def.unstoppable?.(e, brain);
     if (!unstoppable) {
       const kb = 5 / Math.sqrt(FOE_MASS[e.kind]);
+      const fromX = e.x, fromY = e.y;
       const nx = this.ctx.cave ? e.x + kx * kb : clamp(e.x + kx * kb, -WORLD_R, WORLD_R);
       const ny = this.ctx.cave ? e.y + ky * kb : clamp(e.y + ky * kb, -WORLD_R, WORLD_R);
-      if (FOES[e.kind].flies || (!this.isEnemyBlocked(nx, ny, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, nx, ny))) {
+      const open = (x: number, y: number) => def.flies
+        ? this.foeCtx.open(e.x, e.y, x, y)
+        : !this.isEnemyBlocked(x, y, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, x, y);
+      if (open(nx, ny)) {
         e.x = nx;
         e.y = ny;
-      } else if (!this.isEnemyBlocked(nx, e.y, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, nx, e.y)) {
+      } else if (open(nx, e.y)) {
         e.x = nx;
-      } else if (!this.isEnemyBlocked(e.x, ny, false, e.z) && !this.ctx.crossesBridgeRail(e.x, e.y, e.x, ny)) {
+      } else if (open(e.x, ny)) {
         e.y = ny;
+      }
+      if (this.ctx.cave && !def.flies && (e.x !== fromX || e.y !== fromY)) {
+        e.z = this.ctx.surfaceZ(e.x, e.y, e.z);
       }
     }
 
@@ -523,7 +530,16 @@ export class FoeSystem {
       let ty = targetHero ? this.ctx.hero.y : this.ctx.fire.y;
 
       // Kinds that fight from a distance hold a band of range: close in, back off, or plant and act.
-      const held = def.holdRange?.(e, brain, this.foeCtx, tx, ty, targetHero);
+      // A ranged foe below a collapsed floor must take the ramp before trying to keep its distance.
+      const cave = this.ctx.cave;
+      const collapsedAt = (x: number, y: number) => {
+        const key = caveTileKey(x, y);
+        return cave?.traps.some(trap => trap.kind === "collapse" && trap.state === "spent" &&
+          trap.lane.some(cell => caveTileKey(cell.x, cell.y) === key));
+      };
+      const hasCollapse = !!cave?.collapses && !!def.holdRange;
+      const climbingOut = hasCollapse && e.z < this.ctx.hero.z && collapsedAt(e.x, e.y);
+      const held = climbingOut ? undefined : def.holdRange?.(e, brain, this.foeCtx, tx, ty, targetHero);
       if (held === "plant") {
         e.z = this.ctx.surfaceZ(e.x, e.y, e.z);
         continue;
@@ -553,9 +569,10 @@ export class FoeSystem {
       if (e.pinned) moveSpeed = 0;
       else if (frostWard && !def.flies && dHero <= FROST_R) moveSpeed *= FROST_SLOW;
 
-      const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z);
-      // Bridge mouths are transit points, so keep moving past melee range.
-      if (dist > (waypoint ? 1 : 18)) {
+      const blocked = (bx: number, by: number) => this.isEnemyBlocked(bx, by, climber, e.z) ||
+        (hasCollapse && backOff && !!collapsedAt(bx, by));
+      // Bridge mouths and collapsed ramps are transit points: keep going past melee range.
+      if (dist > (waypoint || climbingOut ? 1 : 18)) {
         if (waypoint) moveSpeed = Math.min(moveSpeed, dist);
         const prevX = e.x, prevY = e.y;
         let baseAng = Math.atan2(dy, dx);

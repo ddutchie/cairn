@@ -33,7 +33,9 @@ export function evaluateHero(f: HeroPoseFrame): HeroLookNow {
   }
   const lungeX = h.swingTimer > 0 ? Math.sin(h.yaw) * 3.5 : 0;
   const lungeY = h.swingTimer > 0 ? Math.cos(h.yaw) * 3.5 : 0;
-  const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
+  const preview = s.gearPreview;
+  const weaponPreview = preview === "standard" || preview === "forge";
+  const kit = f.rigs.heroRig(s.heroClass, preview && !weaponPreview ? preview : s.armor, weaponPreview ? preview : s.weapon);
   const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
   const pose = humanoidPose(kit.parts.length, kit.slot, h.walkPhase, s.calm ? 0 : f.heroMove,
     h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);

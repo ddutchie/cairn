@@ -70,7 +70,7 @@ export const bat = defineFoe<BatBrain>({
   brain: (id) => ({ altitude: CRUISE, swoopPhase: "cruise", swoopTimer: 0, flankSign: (id & 1) === 0 ? 1 : -1 }),
   act: (e, b, ctx, dHero) => {
     const { hero, fire } = ctx;
-    const targetHero = dHero < NOTICE || (e.aggroTimer ?? 0) > 0;
+    const targetHero = ctx.inCave || dHero < NOTICE || (e.aggroTimer ?? 0) > 0;
     const tx = targetHero ? hero.x : fire.x;
     const ty = targetHero ? hero.y : fire.y;
     const dx = tx - e.x, dy = ty - e.y;
@@ -110,7 +110,7 @@ export const bat = defineFoe<BatBrain>({
     let nx = ctx.bound(e.x + Math.cos(moveAng) * moveSpd);
     let ny = ctx.bound(e.y + Math.sin(moveAng) * moveSpd);
     // Underground, bats wheel back at the rock instead of flying through it.
-    if (!ctx.open(nx, ny)) {
+    if (!ctx.open(e.x, e.y, nx, ny)) {
       b.flankSign = b.flankSign === 1 ? -1 : 1;
       nx = e.x;
       ny = e.y;
@@ -129,7 +129,7 @@ export const bat = defineFoe<BatBrain>({
       if (dHeroNow <= 22 && hero.hurtTimer <= 0) {
         peelOff(b, e, ctx, 48);
         if (ctx.strikeHero(e.damage, 2.0)) return "end";
-      } else if (dHeroNow > 22 && dFireNow <= 24 && fire.hurtTimer === 0) {
+      } else if (!ctx.inCave && dHeroNow > 22 && dFireNow <= 24 && fire.hurtTimer === 0) {
         fire.hurtTimer = 18;
         peelOff(b, e, ctx, 52);
         if (ctx.strikeFire(e.damage * 0.8, 2.2)) return "end";

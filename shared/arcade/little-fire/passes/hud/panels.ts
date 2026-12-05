@@ -1,20 +1,20 @@
 /**
  * Full panels over the world: map, character sheet, title and game over.
  */
-import { ADVANCE, textWidth } from "../../../pixel/font";
+import { ADVANCE, textWidth, wrap } from "../../../pixel/font";
 import { hudFrame } from "../../../pixel/hud";
 import { clamp } from "../../../pixel/kinds";
 import { INK, PixelPainter } from "../../../pixel/painter";
-import { shadeHex } from "../../../pixel/ui";
 import { actForDay, ACTS } from "../../acts";
 import { ARMOR, type ArmorId, WEAPONS, type WeaponId } from "../../equipment";
 import { HERO_SPECS, type HeroClass } from "../../models";
-import { RELIC_BY_ID, relicColor, type RelicId } from "../../relics";
+import { MAX_RELICS, RELIC_BY_ID, relicColor } from "../../relics";
 import { OATH_BY_ID } from "../../oaths";
 import { type LittleFireSim, WORLD_R } from "../../sim";
 import { CLASS_SKILLS, skillTier } from "../../skills";
 import { FOG_CELL, FOG_SIGHT } from "../../fog";
 import type { FrameCtx } from "../frame";
+import { drawEquipmentIcon, drawRelicIcon } from "./gear-icons";
 
 export type PanelsFrame = Pick<FrameCtx,
   | "H" | "W" | "band" | "bevelButton" | "bevelPanel" | "circle" | "line" | "pill" | "px" | "rect" | "sim"
@@ -186,16 +186,17 @@ export function drawMap(f: PanelsFrame): void {
 export function drawCharacterSheet(f: PanelsFrame): void {
   const s = f.sim;
   const spec = HERO_SPECS[s.heroClass];
+  const accent = s.cave ? "#a8d7ff" : spec.accent;
   const layout = s.sheetLayout();
 
-  if (s.sheetTab === "equipment") drawGearFrame(f, layout, spec.accent);
+  if (s.sheetTab === "equipment") drawGearFrame(f, layout, accent);
   else {
     f.rect(0, 0, f.W, f.H, INK, 0.72);
     f.bevelPanel(layout.panel, { bg: "#11192c", border: spec.accent, accentBar: spec.accent });
   }
-  f.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: spec.accent });
-  f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: spec.accent });
-  f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: spec.accent });
+  f.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: accent });
+  f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: accent });
+  f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: accent });
   f.pill(layout.close, "CLOSE", { border: "#657495" });
   if (s.sheetTab === "equipment") drawEquipment(f, layout);
   else if (s.sheetTab === "camp") drawCampSheet(f, layout);
@@ -336,12 +337,6 @@ function drawClassEmblem(f: PanelsFrame, cls: HeroClass, ix: number, iy: number)
 }
 
 /** Each armor's colours on the hero figure and its slot: body and trim. */
-const ARMOR_LOOK: Record<ArmorId, readonly [string, string]> = {
-  clothes: ["#6b5a48", "#9c8466"],
-  trailcoat: ["#7a4e2c", "#c08a52"],
-  hearthplate: ["#76808e", "#c7d0dc"],
-};
-
 /**
  * The GEAR tab's frame: the sheet with a window cut in it, where the camera
  * stands close on the hero in the world. Everything but the window is dimmed.
@@ -349,7 +344,7 @@ const ARMOR_LOOK: Record<ArmorId, readonly [string, string]> = {
 function drawGearFrame(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>, accent: string): void {
   const { x, y, w, h } = layout.panel;
   const win = layout.window;
-  const bg = "#11192c";
+  const bg = f.sim.cave ? "#131a29" : "#11192c";
   // The dim, round the window.
   f.rect(0, 0, f.W, win.y, INK, 0.72);
   f.rect(0, win.y + win.h, f.W, f.H - win.y - win.h, INK, 0.72);
@@ -376,157 +371,91 @@ function drawGearFrame(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLa
   f.strokeRect(win.x - 1, win.y - 1, win.w + 2, win.h + 2, "#36445e");
 }
 
-/** A relic's mark, in its colour: an arrowhead, an axe or a shard for the classes, a coal for the camp, a crown for the curse, a gem for the rest. */
-function drawRelicIcon(f: PanelsFrame, id: RelicId, cx: number, cy: number): void {
-  const def = RELIC_BY_ID[id];
-  const col = relicColor(id);
-  const hi = "#ffffff";
-  if (def.kind === "cursed") {
-    f.rect(cx - 7, cy, 14, 5, col);
-    f.rect(cx - 7, cy - 4, 2, 4, col);
-    f.rect(cx - 1, cy - 6, 2, 6, col);
-    f.rect(cx + 5, cy - 4, 2, 4, col);
-    f.px(cx - 4, cy + 2, "#2a1020", 2);
-    f.px(cx + 2, cy + 2, "#2a1020", 2);
-    f.px(cx - 1, cy - 7, "#fff2a0", 2);
-  } else if (def.kind === "camp") {
-    // A coal: a dark lump with a hot heart and a curl of glow.
-    f.circle(cx, cy + 1, 7, col, 0.22);
-    f.rect(cx - 6, cy - 2, 12, 7, "#3a2a24");
-    f.rect(cx - 4, cy - 4, 8, 2, "#3a2a24");
-    f.rect(cx - 3, cy - 1, 6, 4, col);
-    f.px(cx - 1, cy, "#fff2a0", 2);
-    f.px(cx + 3, cy - 6, col, 1, 0.8);
-    f.px(cx - 2, cy - 8, col, 1, 0.5);
-  } else if (def.kind === "class" && def.cls === "range") {
-    // An arrowhead on a short shaft.
-    f.rect(cx - 1, cy - 1, 2, 9, "#a77a48");
-    for (let i = 0; i < 6; i++) f.rect(cx - i, cy - 7 + i, i * 2 || 1, 1, col);
-    f.px(cx - 1, cy - 5, hi, 1);
-    f.rect(cx - 3, cy + 6, 2, 3, "#fff2a0");
-    f.rect(cx + 1, cy + 6, 2, 3, "#fff2a0");
-  } else if (def.kind === "class" && def.cls === "melee") {
-    // An axe: a haft and a broad head.
-    f.line(cx - 5, cy + 7, cx + 3, cy - 6, "#d9b078");
-    f.rect(cx, cy - 7, 7, 3, col);
-    f.rect(cx + 3, cy - 8, 4, 8, col);
-    f.px(cx + 5, cy - 7, hi, 1);
-  } else if (def.kind === "class") {
-    // A shard of glass, standing.
-    for (let i = 0; i < 7; i++) {
-      const half = i < 3 ? i + 1 : 6 - i;
-      f.rect(cx - half, cy - 7 + i * 2, half * 2, 2, col);
-    }
-    f.px(cx - 1, cy - 4, hi, 1);
-    f.px(cx + 5, cy - 6, col, 1, 0.7);
-  } else {
-    // A cut gem.
-    f.rect(cx - 5, cy - 2, 10, 5, col);
-    f.rect(cx - 3, cy - 5, 6, 3, col);
-    f.rect(cx - 2, cy + 3, 4, 2, col);
-    f.px(cx - 3, cy - 3, hi, 2);
-    f.rect(cx - 5, cy + 1, 10, 1, shadeHex(col, 0.6));
-  }
-}
-
-/**
- * The GEAR tab, an inventory round the hero: the camera stands close on them
- * in the sheet's window, wearing what they wear, with the weapon slot to one
- * side and the armor to the other, three relic slots beneath. The selected
- * slot's details sit below those, with the worn slot's choices along the foot
- * (tapping one wears it).
- */
-export function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
+/** The live fitting room: inspect a choice before committing it, or read carried relics. */
+function drawEquipment(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
   const s = f.sim;
+  const { window: win, slots, items, relicRows, equip, detailY } = layout;
   const spec = HERO_SPECS[s.heroClass];
-  const { x, w } = layout.panel;
-  const cx = x + w / 2;
-  const fit = (text: string, width = w - 16) => PixelPainter.clip(text, Math.floor(width / ADVANCE));
-  const [body, trim] = ARMOR_LOOK[s.armor];
-  const win = layout.window;
+  const selected = s.gearChoice;
+  const preview = s.gearPreview;
+  const relicSlot = s.gearSlot.startsWith("relic");
+  const center = equip.x + equip.w / 2;
+  const fit = (text: string, width = equip.w - 8) => PixelPainter.clip(text, Math.max(1, Math.floor(width / ADVANCE)));
+  const detail = (line: string, y: number, color: string) => {
+    wrap(line, Math.max(1, Math.floor((equip.w - 8) / ADVANCE))).slice(0, 2)
+      .forEach((row, i) => f.textC(row, center, y + i * 8, color));
+  };
 
-  // The hero's name and class along the window's top, over the world.
-  f.textC(`${spec.name} · LEVEL ${s.heroLevel}`, cx, win.y + 5, "#fff2a0");
-
-  for (const slot of layout.slots) {
-    const selected = slot.id === s.gearSlot;
-    const relicIndex = slot.id.startsWith("relic") ? Number(slot.id.slice(5)) : -1;
-    const relic = relicIndex >= 0 ? s.relics[relicIndex] : undefined;
-    const empty = relicIndex >= 0 && !relic;
-    const border = selected ? "#fff2a0" : relic ? relicColor(relic.id) : empty ? "#2a3346" : "#4a5a7a";
-    f.bevelPanel(slot, { bg: selected ? "#2b354c" : empty ? "#0f1524" : "#182136", border, shadow: false });
-    if (relic && !selected) f.rect(slot.x + 1, slot.y + 1, slot.w - 2, 1, relicColor(relic.id), 0.5);
-    const mx = Math.round(slot.x + slot.w / 2), my = Math.round(slot.y + slot.h / 2 - 4);
-    const label = (text: string) => f.textC(fit(text, slot.w - 4), mx, slot.y + slot.h - 9, selected ? "#fff2a0" : "#8b98bc", 1, null);
-    if (slot.id === "weapon") {
-      drawClassEmblem(f, s.heroClass, mx, my);
-      if (s.weapon === "forge") f.px(mx + 6, my - 7, "#ff8a3d", 2);
-      label(s.weapon === "forge" ? "FORGED" : "WEAPON");
-    } else if (slot.id === "armor") {
-      f.circle(mx, my, 9, "#2a3346", 0.7);
-      f.rect(mx - 5, my - 5, 10, 11, body);
-      f.rect(mx - 5, my - 5, 10, 2, trim);
-      f.rect(mx - 8, my - 4, 3, 7, body);
-      f.rect(mx + 5, my - 4, 3, 7, body);
-      f.rect(mx - 5, my + 3, 10, 1, spec.accent);
-      label(ARMOR[s.armor].name.toUpperCase().split(" ")[0]);
-    } else if (relic) {
-      drawRelicIcon(f, relic.id, mx, my);
-      if (relic.level === 2) f.text("II", slot.x + slot.w - 11, slot.y + 3, "#fff2a0", 1, null);
-      label(RELIC_BY_ID[relic.id].name.split(" ")[0]);
-    } else {
-      // An empty socket.
-      f.circle(mx, my, 6, "#1b2336", 1);
-      f.circle(mx, my, 6, "#2a3346", 1, true);
-      label("EMPTY");
-    }
-  }
-
-  // The selected slot, in words: under the relics, the worn slot's choices below.
-  const dy = layout.detailY;
-  if (s.gearSlot === "weapon" || s.gearSlot === "armor") {
-    const id = s.selectedItem;
-    const weaponSlot = s.gearSlot === "weapon";
-    const item = weaponSlot ? WEAPONS[s.heroClass][s.weapon] : ARMOR[s.armor];
-    f.textC(fit(item.name.toUpperCase()), cx, dy, "#fff2a0");
-    f.textC(fit(item.effect.toUpperCase()), cx, dy + 9, "#c7d4e6");
-    const preview = id !== s.weapon && id !== s.armor && s.gearChoices.includes(id);
+  if (win.h >= 38) {
+    f.rect(win.x, win.y, win.w, 14, INK, 0.65);
+    f.textC(fit(`${spec.name} · LEVEL ${s.heroLevel}`, win.w - 8), win.x + win.w / 2, win.y + 5, "#fff2a0");
     if (preview) {
-      const comparison = weaponSlot
-        ? `ATK ${s.heroAttackDamage} > ${s.attackDamageFor(id as WeaponId)}`
-        : `SPD ${Math.round(s.heroSpeedMult * 100)}% > ${Math.round(s.speedFor(id as ArmorId) * 100)}% · GUARD ${Math.round(ARMOR[s.armor].guard * 100)}% > ${Math.round(ARMOR[id as ArmorId].guard * 100)}%`;
-      f.textC(fit(comparison), cx, dy + 19, "#fff0d3");
-    } else if (weaponSlot && !s.hasForgedWeapon) {
-      f.textC(fit("FORGE AT TORIN OR FELL A TITAN"), cx, dy + 19, "#a7b6d8");
-    } else if (!weaponSlot && s.nightsSurvived === 0) {
-      f.textC(fit("ARMOR UNLOCKS AFTER NIGHT 1"), cx, dy + 19, "#a7b6d8");
+      const item = preview === "standard" || preview === "forge" ? WEAPONS[s.heroClass][preview] : ARMOR[preview];
+      f.rect(win.x, win.y + win.h - 15, win.w, 15, INK, 0.78);
+      f.textC(fit(`TRYING ON · ${item.name.toUpperCase()}`, win.w - 8), win.x + win.w / 2, win.y + win.h - 10, "#fff2a0");
     }
-    for (const chip of layout.items) {
-      const worn = chip.id === s.weapon || chip.id === s.armor;
-      const name = (chip.id === "standard" || chip.id === "forge" ? WEAPONS[s.heroClass][chip.id] : ARMOR[chip.id]).name.toUpperCase();
-      f.pill(chip, fit(name, chip.w - 6), { active: worn, border: chip.id === id ? "#fff2a0" : spec.accent });
-    }
-  } else {
-    // A relic has no choices, so its words take the foot as well.
+  }
+
+  slots.forEach(slot => {
+    const active = slot.id === "relic0" ? relicSlot : s.gearSlot === slot.id;
+    const label = slot.id === "relic0" ? "RELICS" : slot.id.toUpperCase();
+    f.pill(slot, label, { active, border: active ? spec.accent : "#657495" });
+  });
+
+  if (relicSlot) {
+    relicRows.forEach((row, i) => {
+      const relic = s.relics[i];
+      const active = row.id === s.gearSlot;
+      const border = relic ? relicColor(relic.id) : "#36445e";
+      f.bevelPanel(row, { bg: active ? "#2b354c" : "#182136", border: active ? "#fff2a0" : border, shadow: false });
+      const cy = row.y + row.h / 2, name = relic ? RELIC_BY_ID[relic.id].name : "EMPTY SLOT";
+      if (relic) drawRelicIcon(f, relic.id, row.x + 11, cy);
+      else f.circle(row.x + 11, cy, 4, "#36445e", 1, true);
+      const rank = relic ? (relic.level === 2 ? "II" : "I") : "";
+      const rankWidth = rank ? textWidth(rank) + 6 : 0;
+      f.text(fit(name, row.w - 25 - rankWidth), row.x + 22, Math.round(cy) - 2, relic ? border : "#8b98bc");
+      if (rank) f.text(rank, row.x + row.w - rankWidth, Math.round(cy) - 2, "#fff2a0");
+    });
     const relic = s.relics[Number(s.gearSlot.slice(5))];
-    if (relic) {
-      const def = RELIC_BY_ID[relic.id];
-      f.textC(fit(`${def.name}${relic.level === 2 ? " · II" : ""}`), cx, dy + 4, relicColor(relic.id));
-      f.textC(fit(def.lines[relic.level - 1]), cx, dy + 14, "#c7d4e6");
-      if (relic.level === 1) {
-        f.textC("FOUND AGAIN, IT RISES TO II:", cx, dy + 26, "#5d6886");
-        f.textC(fit(def.lines[1]), cx, dy + 35, "#8b98bc");
-      } else {
-        f.textC("RISEN AS FAR AS IT GOES", cx, dy + 26, "#5d6886");
-      }
-    } else {
-      f.textC("AN EMPTY RELIC SLOT", cx, dy + 4, "#8b98bc");
-      f.textC(fit(`CAVERN CHESTS HOLD RELICS · ${s.relics.length}/3 CARRIED`), cx, dy + 14, "#5d6886");
-    }
+    const line = relic ? RELIC_BY_ID[relic.id].lines[relic.level - 1] : "FIND RELICS IN CAVERN CHESTS";
+    detail(line, detailY + 5, "#c7d4e6");
+    f.textC(`${s.relics.length}/${MAX_RELICS} RELICS CARRIED`, center, equip.y + 7, "#8b98bc");
+    return;
   }
-  if (s.inputMode === "pointer") {
-    f.textC("ARROWS: SLOTS AND CHOICES · TAB: NEXT TAB", cx, layout.panel.y + layout.panel.h - 6, "#5d6886", 1, null);
+
+  const weaponSlot = s.gearSlot === "weapon";
+  const worn = weaponSlot ? s.weapon : s.armor;
+  const item = selected === "standard" || selected === "forge" ? WEAPONS[s.heroClass][selected] : ARMOR[selected];
+  items.forEach(row => {
+    const active = row.id === selected;
+    const color = active ? "#fff2a0" : "#ecf2ff";
+    const cy = Math.round(row.y + row.h / 2);
+    const info = row.id === "standard" || row.id === "forge" ? WEAPONS[s.heroClass][row.id] : ARMOR[row.id];
+    const label = row.id === worn ? "EQUIPPED" : active ? "PREVIEW" : "";
+    const labelWidth = label ? textWidth(label) + 6 : 0;
+    const name = info.name.toUpperCase();
+    const stack = row.h >= 19 && textWidth(name) + labelWidth > row.w - 27;
+    const nameWidth = row.w - 27 - (stack ? 0 : labelWidth);
+    f.bevelPanel(row, { bg: active ? "#2b354c" : "#182136", border: active ? "#fff2a0" : "#4a5a7a", shadow: false });
+    drawEquipmentIcon(f, s.heroClass, row.id, row.x + 11, cy);
+    f.text(fit(name, nameWidth), row.x + 22, cy - (stack ? 7 : 2), color);
+    if (label) f.text(label, stack ? row.x + 22 : row.x + row.w - labelWidth, cy + (stack ? 2 : -2), row.id === worn ? "#8dff9a" : "#fff2a0");
+  });
+
+  detail(item.effect.toUpperCase(), detailY, "#c7d4e6");
+  if (preview && weaponSlot) {
+    f.textC(`ATK ${s.heroAttackDamage} > ${s.attackDamageFor(preview as WeaponId)}`, center, detailY + 21, "#fff2a0");
+  } else if (preview) {
+    const oldSpeed = Math.round(s.heroSpeedMult * 100), newSpeed = Math.round(s.speedFor(preview as ArmorId) * 100);
+    const oldGuard = Math.round(ARMOR[s.armor].guard * 100), newGuard = Math.round(ARMOR[preview as ArmorId].guard * 100);
+    f.text(`SPD ${oldSpeed}% > ${newSpeed}%`, equip.x + 3, detailY + 19, newSpeed >= oldSpeed ? "#8dff9a" : "#ff9b87");
+    const guard = `GUARD ${oldGuard}% > ${newGuard}%`;
+    f.text(guard, equip.x + equip.w - 3 - textWidth(guard), detailY + (equip.w < 160 ? 27 : 19), newGuard >= oldGuard ? "#8dff9a" : "#ff9b87");
+  } else if (items.length === 1) {
+    detail(weaponSlot ? "FORGE AT TORIN OR FELL A TITAN" : "ARMOR UNLOCKS AFTER NIGHT 1", detailY + 17, "#a7b6d8");
   }
+  if (preview) f.pill(equip, fit(`EQUIP ${item.name.toUpperCase()}`), { active: true, border: spec.accent });
+  else f.textC("CURRENTLY EQUIPPED", center, equip.y + 8, "#8b98bc");
 }
 
 export function drawTitle(f: PanelsFrame): void {
