@@ -31,10 +31,14 @@ export type FoeSystemCtx = Pick<SimCtx,
   | "day" | "deaths" | "endRun" | "enemies" | "events" | "fire" | "foesSlain" | "hasOath" | "hasSkill" | "hero" | "relicLevel" | "heroClass" | "hitstop"
   | "isCaveEntranceBlocked" | "isWater" | "launchFoeShot" | "moveTarget" | "nextId" | "particles" | "phase"
   | "pops" | "pushDrop" | "rand" | "riverCenterY" | "riverHalfWidth" | "riverSide" | "rocks" | "shake"
-  | "shockwaves" | "slowmo" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
+  | "shockwaves" | "killShot" | "slowMotion" | "soundAt" | "state" | "stepCaveBoss" | "stepFoeShots" | "shieldFire" | "climbingGuardian" | "slayGuardian" | "strikeFire" | "surfaceZ"
   | "t" | "taskPool" | "tent" | "unlockForgedWeapon" | "waveBudget" | "weather">;
 
 /** Each kind of foe falls with its own sound. */
+/** Kill-shot lengths in real ticks: a boss's (titans, cave bosses, the guardian) and a champion's. */
+const KILL_SHOT_BOSS = 100;
+const KILL_SHOT_CHAMPION = 75;
+
 function foeDeathCue(e: { kind: FoeKind; isBoss?: boolean }): LittleFireCue["event"] {
   return e.isBoss ? "foe-death-titan" : FOES[e.kind].tuning.deathCue;
 }
@@ -142,7 +146,11 @@ export class FoeSystem {
         this.ctx.hitstop = Math.max(this.ctx.hitstop, impact?.hitstop ?? 2);
         if (impact?.shake) this.ctx.shake = Math.max(this.ctx.shake, impact.shake);
         const others = this.ctx.enemies.some((o) => o !== e && o.hp > 0);
-        if (this.ctx.phase === "night" && this.ctx.waveBudget <= 0 && !others) this.ctx.slowmo = 40;
+        // Tough foes fall in slow motion: a kind's own `killImpact.slowmo`, else bosses and champions.
+        const shot = impact?.slowmo ?? (e.isBoss || e.caveBoss || e.guardian ? KILL_SHOT_BOSS : e.champion ? KILL_SHOT_CHAMPION : 0);
+        const shotTaken = shot > 0 && this.ctx.killShot(e.x, e.y, e.z + 8, shot);
+        // The night's last foe: a softer slow beat.
+        if (!shotTaken && this.ctx.phase === "night" && this.ctx.waveBudget <= 0 && !others) this.ctx.slowMotion(48, 0.5, 0.3, { x: e.x, y: e.y, z: e.z + 8 });
       }
       // Each kind falls its own way (embers, stone dust, a violet burst); the default is a scorch.
       if (def.onDeath) def.onDeath(e, this.foeCtx);

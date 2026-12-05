@@ -104,9 +104,14 @@ export function drawCave(f: CaveFrame): void {
   // The reveal looks straight up the chest's alcove from the hall, over the
   // hero's shoulder height: off that axis, the alcove's side walls stand
   // between the camera and the chest.
+  // A kill shot leans toward where the foe fell and comes in closer (`SlowMotion.push`).
+  const shot = s.slow.focus, push = s.calm ? 0 : s.slow.push;
+  const lookX = shot ? hero.x + (shot.x - hero.x) * 0.5 * push : hero.x;
+  const lookY = shot ? hero.y + (shot.y - hero.y) * 0.5 * push : hero.y;
+  const closer = 1 - 0.28 * push;
   const cam = makeCam3D(
-    { x: blend(hero.x, chestX), y: blend(hero.y - 105, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155, chestLevel + CHEST_STAGE.eyeUp) },
-    { x: blend(hero.x, chestX), y: blend(hero.y + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },
+    { x: blend(lookX, chestX), y: blend(lookY - 105 * closer, chestY - CHEST_STAGE.eyeBack), z: blend(level + 155 * closer, chestLevel + CHEST_STAGE.eyeUp) },
+    { x: blend(lookX, chestX), y: blend(lookY + 22, chestY - CHEST_STAGE.lookBack), z: blend(level, chestLevel + CHEST_STAGE.lookUp) },
     fb.w, fb.h, 50, 8, 440,
   );
   f.lastCam = cam;
@@ -514,8 +519,9 @@ export function drawCave(f: CaveFrame): void {
   s.deaths.length = 0;
   f.liveFoes = caveSeen;
   {
-    const { steps } = f.debrisTick.tick(s.animT, s.worldVersion);
-    for (let i = 0; i < steps; i++) f.debris.step((x, y) => s.surfaceZ(x, y));
+    // On `fxT`, so pieces drift by fractions of a tick through slow motion instead of jumping.
+    const { steps } = f.debrisTick.tick(s.fxT, s.worldVersion);
+    for (let left = steps; left > 1e-6; left -= 1) f.debris.step((x, y) => s.surfaceZ(x, y), Math.min(1, left));
     f.debris.draw(fb, cam);
   }
   if (revealing) {

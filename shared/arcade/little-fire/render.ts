@@ -396,6 +396,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
           ry += clamp((ey / d) * 10, -10, 10);
         }
       }
+      // A kill shot: lean toward where the foe fell and push in, easing back out as time picks up.
+      const shot = s.slow.focus;
+      if (shot) {
+        const k = s.slow.push;
+        rx += (shot.x - rx) * 0.5 * k;
+        ry += (shot.y - ry) * 0.5 * k;
+        zt = Math.max(zt, 1 + 0.32 * k);
+      }
     }
 
     const camRes = this.camTick.tick(s.t, s.worldVersion);

@@ -485,21 +485,21 @@ export class Debris {
     });
   }
 
-  /** One sim tick: `ground(x, y)` gives the floor height. */
-  step(ground: (x: number, y: number) => number): void {
+  /** One sim tick, or `dt` of one (slow motion): `ground(x, y)` gives the floor height. */
+  step(ground: (x: number, y: number) => number, dt = 1): void {
     const ps = this.pieces;
     for (let i = ps.length - 1; i >= 0; i--) {
       const p = ps[i];
-      p.vz -= 0.22;
-      p.x += p.vx; p.y += p.vy; p.z += p.vz;
-      p.yaw += p.wy; p.pitch += p.wp; p.roll += p.wr;
+      p.vz -= 0.22 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      p.yaw += p.wy * dt; p.pitch += p.wp * dt; p.roll += p.wr * dt;
       const g = ground(p.x, p.y);
       if (p.z < g) {
         p.z = g;
         p.vz = Math.abs(p.vz) * 0.35;
         p.vx *= 0.6; p.vy *= 0.6; p.wy *= 0.6; p.wp *= 0.5; p.wr *= 0.5;
       }
-      if (--p.life <= 0) ps.splice(i, 1);
+      if ((p.life -= dt) <= 0) ps.splice(i, 1);
     }
   }
 

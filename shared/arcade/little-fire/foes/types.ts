@@ -153,7 +153,8 @@ export interface FoeArchetype<B = undefined> {
   /** Chance it drops wood; "always" draws nothing from the RNG (default 0.28). */
   woodChance?: number | "always";
   /** Frames of hit-stop and the screen shake its death causes (default 2 and none). */
-  killImpact?: { hitstop: number; shake?: number };
+  /** `slowmo`: a kill shot's length in ticks (0 for none); bosses and champions have one by default. */
+  killImpact?: { hitstop: number; shake?: number; slowmo?: number };
 
   // ── Sim hooks, in tick order ──
   /** New per-foe state, made at spawn. */

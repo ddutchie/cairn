@@ -59,8 +59,9 @@ export function drawFoes(f: FoesFrame): void {
   s.deaths.length = 0;
   f.liveFoes = seen;
   {
-    const { steps } = f.debrisTick.tick(s.animT, s.worldVersion);
-    for (let i = 0; i < steps; i++) f.debris.step(f.heightFn);
+    // On `fxT`, so pieces drift by fractions of a tick through slow motion instead of jumping.
+    const { steps } = f.debrisTick.tick(s.fxT, s.worldVersion);
+    for (let left = steps; left > 1e-6; left -= 1) f.debris.step(f.heightFn, Math.min(1, left));
     f.debris.draw(fb, cam);
   }
 }

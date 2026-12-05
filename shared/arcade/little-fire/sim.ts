@@ -1,4 +1,5 @@
 import { ScrollView } from "../pixel/scroll-view";
+import { SlowMotion } from "../pixel/slow-motion";
 import { caveBossFor, type CaveBossAttack } from "./cave-boss";
 /**
  * A Little Fire — simulation.
@@ -103,6 +104,9 @@ export interface StoryCard {
 
 /** Ticks a story card stays up before a tap or key can close it. */
 const STORY_CARD_HOLD = 30;
+/** A kill shot's slowest speed, and how long after one before another can play (ticks). */
+const KILL_SHOT_FLOOR = 0.3;
+const KILL_SHOT_COOLDOWN = 360;
 /** How near the runestone the hero must stand to read it. */
 const RUNESTONE_READ_RANGE = 26;
 /** The runestone story's auto-scroll: one 9 px line about every two seconds. */
@@ -683,6 +687,12 @@ export class LittleFireSim implements RendererPort {
   healFxT = -999;
   /** Gameplay clock: stops during hitstop and on skipped slow-motion ticks, so rig poses and debris freeze with the action. */
   animT = 0;
+  /** How far between gameplay ticks slow motion has drifted (0..1); see `fxT`. */
+  private animFrac = 0;
+  /** `animT` with slow motion's fraction: effects step by it, so they drift smoothly rather than jump. */
+  get fxT(): number {
+    return this.animT + this.animFrac;
+  }
   /** Bumped each time the world is (re)built: the title world and each run's world differ, so render caches key on it. */
   worldVersion = 0;
   /** Set dressing (graves, wells, tufts…), placed with the world. */
@@ -694,8 +704,13 @@ export class LittleFireSim implements RendererPort {
   foeShots: FoeShot[] = [];
   /** Hitstop: gameplay holds for this many ticks after a kill (0 under Calm). */
   hitstop = 0;
-  /** Slow motion after the last foe of a night falls: every other tick runs. */
-  slowmo = 0;
+  /**
+   * Slow motion: after a tough foe falls (a kill shot, `killShot`) and after the
+   * last foe of a night. Off under Reduce Motion.
+   */
+  readonly slow = new SlowMotion();
+  /** The tick the last kill shot began, so two big kills in a row don't chain them. */
+  private killShotAt = -KILL_SHOT_COOLDOWN;
   /** Scorched-earth decals (arcane kills), fading over ~a day. Render-only TTL. */
   scorches: ScorchDecal[] = [];
   private bossSpawnedTonight = false;
@@ -947,6 +962,9 @@ export class LittleFireSim implements RendererPort {
 
   /** What a new world never carries over. Draws nothing from `rand` and reads nothing. */
   private resetRunState(): void {
+    this.slow.reset();
+    this.killShotAt = -KILL_SHOT_COOLDOWN;
+    this.animFrac = 0;
     this.drops = [];
     this.enemies = [];
     this.penguinSystem.reset();
@@ -1618,8 +1636,8 @@ export class LittleFireSim implements RendererPort {
     get zoneCenters() { return sim.zoneCenters; },
     get villageHome() { return sim.villageSystem.home; },
     villageRaidBearing: () => sim.villageSystem.raidBearing(),
-    get slowmo() { return sim.slowmo; },
-    set slowmo(v) { sim.slowmo = v; },
+    killShot: (...args) => sim.killShot(...args),
+    slowMotion: (...args) => sim.slow.start(...args),
     stepCaveBoss: (...args) => sim.caveMode.stepCaveBoss(...args),
     stepFoeShots: (...args) => sim.projectileSystem.stepFoeShots(...args),
     get taskPool() { return sim.taskPool; },
@@ -1890,6 +1908,18 @@ export class LittleFireSim implements RendererPort {
     this.storyText = text;
     this.storyDuration = tickerDuration(text, Math.max(120, this.W - 16), 220);
     this.storyTimer = this.storyDuration;
+  }
+
+  /**
+   * A tough foe has fallen at (x, y, z): time slows to `KILL_SHOT_FLOOR` and
+   * eases back over `ticks`, and the camera pushes in on the spot. None under
+   * Reduce Motion, and none within `KILL_SHOT_COOLDOWN` of the last.
+   */
+  killShot(x: number, y: number, z: number, ticks: number): boolean {
+    if (this.calm || ticks <= 0 || this.t - this.killShotAt < KILL_SHOT_COOLDOWN) return false;
+    this.killShotAt = this.t;
+    this.slow.start(ticks, KILL_SHOT_FLOOR, 0.35, { x, y, z });
+    return true;
   }
 
   /** The runestone by camp, when the hero stands close enough to read it. */
@@ -3176,7 +3206,13 @@ export class LittleFireSim implements RendererPort {
       this.hitstop--;
       return;
     }
-    if (this.slowmo > 0 && --this.slowmo & 1) return;
+    const timeScale = this.slow.scale;
+    if (!this.slow.tick()) {
+      // A slow-motion tick with no gameplay: effects still drift by the time scale (`fxT`).
+      this.animFrac = Math.min(0.95, this.animFrac + timeScale);
+      return;
+    }
+    this.animFrac = 0;
     // Debug controls: quarter speed, and a jump to night when the setting's counter moves.
     const fx = arcadeFx();
     if (fx.slowMotion && (this.t & 3)) return;
@@ -3222,16 +3258,17 @@ export class LittleFireSim implements RendererPort {
   private suspendSurface(seed: number): () => void {
     const surfaceHero = { ...this.hero };
     const { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, drops, deaths, trees, rand } = this;
-    const { t, animT, nextId, hitstop, slowmo, shake, flash, furthestDist } = this;
+    const { t, animT, nextId, hitstop, shake, flash, furthestDist } = this;
     const restore = () => {
-      Object.assign(this, { t, animT, nextId, hitstop, slowmo, shake, flash, furthestDist });
+      Object.assign(this, { t, animT, nextId, hitstop, shake, flash, furthestDist });
       Object.assign(this, { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, drops, deaths, trees, rand });
       const hp = this.hero.hp, maxHp = this.hero.maxHp;
       Object.assign(this.hero, surfaceHero, { hp, maxHp });
     };
     Object.assign(this, { enemies: [], projectiles: [], foeShots: [], particles: [], pops: [], shockwaves: [],
       scorches: [], drops: [], deaths: [], trees: [], rand: seededRandom(seed) });
-    this.hitstop = this.slowmo = this.shake = this.flash = 0;
+    this.hitstop = this.shake = this.flash = 0;
+    this.slow.reset();
     return restore;
   }
 

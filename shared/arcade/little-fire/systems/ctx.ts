@@ -174,7 +174,8 @@ export interface SimCtx {
   readonly isCaveEntranceBlocked: LittleFireSim["isCaveEntranceBlocked"];
   readonly launchFoeShot: LittleFireSim["projectileSystem"]["launchFoeShot"];
   readonly pushDrop: LittleFireSim["pushDrop"];
-  slowmo: LittleFireSim["slowmo"];
+  readonly killShot: LittleFireSim["killShot"];
+  readonly slowMotion: LittleFireSim["slow"]["start"];
   readonly stepCaveBoss: LittleFireSim["caveMode"]["stepCaveBoss"];
   readonly stepFoeShots: LittleFireSim["projectileSystem"]["stepFoeShots"];
   readonly taskPool: LittleFireSim["taskPool"];
