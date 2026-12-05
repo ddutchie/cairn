@@ -69,43 +69,81 @@ export interface PoseFrame { readonly sim: { readonly calm: boolean; readonly an
 /** How a foe looks this frame: its pose, whole-body pitch, squash and tint boost. */
 export interface FoeLookNow { pose: RigPose; pitch: number; squash: number; glow: number }
 
+/** Ticks a foe cross-fades into or out of a held state, unless the state sets its own. */
+export const STATE_BLEND = 6;
+
+/** A foe's cross-fade: the pose it was in when its state key last changed, and when. */
+interface Fade { key: string | null; from: RigPose | null; at: number; ticks: number; last: RigPose | null }
+const fades = new WeakMap<Enemy, Fade>();
+
 /**
- * Everything about a foe's look, in one place. `moving` is whether it may walk
- * at all (false for a sleeper or a still preview); the kind's own `planted`
- * stops its legs on top of that. A sleeper holds a fixed phase.
+ * Everything about a foe's look, in one place, built from the layers of its
+ * `anim` (see `FoeAnim`). `moving` is whether it may walk at all (false for a
+ * still preview); `planted` stops its legs on top of that. A sleeper holds a
+ * fixed phase. Cross-fades are remembered per foe object, so a preview that
+ * makes a new object each frame simply snaps.
  */
 export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, opts: { moving: boolean; asleep?: boolean }): FoeLookNow {
   const s = f.sim;
-  const def = FOES[e.kind], brain = e.brain as never;
-  const strideRate = def.strideRate?.(brain) ?? 0.2;
-  const ph = s.calm || opts.asleep ? (opts.asleep ? e.id : 0) : s.animT * strideRate + e.id;
-  const mv = s.calm || !opts.moving || opts.asleep || def.planted?.(brain) ? 0 : 1;
+  const anim = FOES[e.kind].anim, brain = e.brain as never;
+  const strideRate = anim?.stride?.(brain) ?? 0.2;
+  const ph = opts.asleep ? e.id : s.calm ? 0 : s.animT * strideRate + e.id;
+  const mv = s.calm || !opts.moving || opts.asleep || anim?.planted?.(brain) ? 0 : 1;
   const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
   const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch);
-  return { pose, pitch, squash: foeSquash(f, e), glow: def.glow?.(e, brain) ?? 1 };
+
+  // State layer, cross-faded from wherever the foe was when its state changed.
+  const state = anim?.state?.(e, brain) ?? null;
+  state?.apply(pose, fr.kit);
+  const key = state?.key ?? null;
+  let fade = fades.get(e);
+  if (!fade) {
+    fade = { key, from: null, at: s.animT, ticks: 0, last: null };
+    fades.set(e, fade);
+  } else if (fade.key !== key) {
+    fade.from = fade.last;
+    fade.key = key;
+    fade.at = s.animT;
+    fade.ticks = state ? (state.blend ?? STATE_BLEND) : STATE_BLEND;
+  }
+  const k = fade.from && fade.ticks > 0 ? (s.animT - fade.at) / fade.ticks : 1;
+  const out = k < 1 && fade.from ? blendPose(fade.from, pose, Math.max(0, k)) : pose;
+  if (k >= 1) fade.from = null;
+  fade.last = clonePose(out);
+  return { pose: out, pitch, squash: foeSquash(f, e), glow: anim?.glow?.(e, brain) ?? 1 };
 }
 
-/** Foe poses: a kind's own gait (hover, flapping wings), a four-legged trot, or a walk. */
+function clonePose(p: RigPose): RigPose {
+  return { lift: p.lift, parts: p.parts.map(q => ({ pitch: q.pitch, roll: q.roll, yaw: q.yaw })) };
+}
+
+/** `a` toward `b` by `t` (0..1), eased, joint by joint. */
+export function blendPose(a: RigPose, b: RigPose, t: number): RigPose {
+  const u = t * t * (3 - 2 * t);
+  const lerp = (x: number, y: number) => x + (y - x) * u;
+  return {
+    lift: lerp(a.lift, b.lift),
+    parts: b.parts.map((q, i) => {
+      const p = a.parts[i] ?? q;
+      return { pitch: lerp(p.pitch, q.pitch), roll: lerp(p.roll, q.roll), yaw: lerp(p.yaw, q.yaw) };
+    }),
+  };
+}
+
+/** The base and action layers: gait, its adjustment, the strike wind-up and the kind's own action, then pitch. */
 export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
-  const out = foeBasePose(f, e, fr, ph, mv, flinch);
-  // A kind's last word on its pose (a skeleton's bone pile, its dance), above ground and below alike.
-  FOES[e.kind].lastPose?.(e, e.brain as never, out.pose, fr.kit);
-  return out;
-}
-
-function foeBasePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
   const s = f.sim;
-  const def = FOES[e.kind], brain = e.brain as never;
+  const anim = FOES[e.kind].anim, brain = e.brain as never;
   let pose: RigPose;
   let worldPitch = 0;
-  if (def.basePose) {
-    ({ pose, pitch: worldPitch } = def.basePose(e, brain, { parts: fr.kit.parts.length, slots: fr.slots }, { ph, mv, flinch, calm: s.calm, animT: s.animT }));
+  if (anim?.gait) {
+    ({ pose, pitch: worldPitch } = anim.gait(e, brain, { parts: fr.kit.parts.length, slots: fr.slots }, { ph, mv, flinch, calm: s.calm, animT: s.animT }));
   } else if (fr.quad) {
     pose = quadrupedPose(fr.kit.parts.length, QUAD_SLOTS, ph, mv, flinch);
   } else {
     pose = humanoidPose(fr.kit.parts.length, fr.slots, ph, mv, -1, flinch);
   }
-  def.pose?.(e, brain, pose, s.calm);
+  anim?.base?.(e, brain, pose, s.calm);
   if (s.calm) return { pose, pitch: worldPitch };
   // Tells: every strike rears back before it lands, so it can be read and dodged.
   const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
@@ -114,9 +152,9 @@ function foeBasePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRi
     if (fr.quad) {
       body.pitch -= 0.32 * windup;
       pose.lift += 1.4 * windup;
-    } else if (def.rearUp !== undefined) {
+    } else if (anim?.rearUp !== undefined) {
       body.pitch -= 0.5 * windup;
-      pose.lift += def.rearUp * windup;
+      pose.lift += anim.rearUp * windup;
     } else {
       body.pitch -= 0.3 * windup;
       const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");
@@ -124,8 +162,8 @@ function foeBasePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRi
       if (armR) armR.pitch = -2.3 * windup;
     }
   }
-  def.posePost?.(e, brain, pose, fr.kit);
-  worldPitch = def.worldPitch?.(e, brain, worldPitch) ?? worldPitch;
+  anim?.action?.(e, brain, pose, fr.kit);
+  worldPitch = anim?.pitch?.(e, brain, worldPitch) ?? worldPitch;
   return { pose, pitch: worldPitch };
 }
 
@@ -133,6 +171,6 @@ function foeBasePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRi
 export function foeSquash(f: PoseFrame, e: Enemy): number {
   if (f.sim.calm) return 1;
   let squash = 1 - HIT_SQUASH[e.kind] * Math.min(1, e.hitFlash / 8);
-  squash = FOES[e.kind].squash?.(e, e.brain as never, squash) ?? squash;
+  squash = FOES[e.kind].anim?.squash?.(e, e.brain as never, squash) ?? squash;
   return squash;
 }

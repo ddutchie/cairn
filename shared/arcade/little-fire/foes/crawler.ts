@@ -39,5 +39,7 @@ export const crawler = defineFoe<CrawlerBrain>({
   },
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 4, "#cfc9b4", 12),
 
-  worldPitch: (_e, b, pitch) => (b.climb ? Math.min(1.2, Math.max(-1.2, -b.climb * 0.14)) : pitch),
+  anim: {
+    pitch: (_e, b, pitch) => (b.climb ? Math.min(1.2, Math.max(-1.2, -b.climb * 0.14)) : pitch),
+  },
 });

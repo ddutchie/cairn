@@ -6,7 +6,7 @@
  * Cavern bosses are titans too: they run `stepCaveBoss` in the sim and share
  * this brain.
  */
-import { posePart } from "../../pixel/rig";
+import { posePart, type RigKit, type RigPose } from "../../pixel/rig";
 import { CINDER_TRIAL_NIGHT, TITAN_SLAM_RECOVER, TITAN_SLAM_WINDUP } from "../night-waves";
 import type { Enemy } from "../sim";
 import { bipedRig } from "./biped";
@@ -31,6 +31,15 @@ const SLAM_RADIUS = 76, ECHO_RADIUS = 98;
 /** A titan's state; undefined for any other kind. */
 export function titanBrain(e: Enemy): TitanBrain | undefined {
   return e.kind === "titan" ? (e.brain as TitanBrain) : undefined;
+}
+
+/** A titan's arms and torso held at a pitch, and its lift set when given. */
+function titanArms(pose: RigPose, kit: RigKit, arms: number, torso: number, lift?: number): void {
+  const t = posePart(kit, pose, "torso"), l = posePart(kit, pose, "armL"), r = posePart(kit, pose, "armR");
+  if (l) l.pitch = arms;
+  if (r) r.pitch = arms;
+  if (t) t.pitch = torso;
+  if (lift !== undefined) pose.lift = lift;
 }
 
 export const titan = defineFoe<TitanBrain>({
@@ -220,29 +229,6 @@ export const titan = defineFoe<TitanBrain>({
     }
   },
 
-  strideRate: (b) => (b.chargeTimer > 0 ? 0.3 : undefined),
-  planted: (b) => b.slamWindup > 0 || b.slamRecover > 0,
-  glow: (_e, b) => (b.chargeTimer > 0 || b.enraged ? 1.2 : 1),
-  lastPose: (_e, b, pose, kit) => {
-    const torso = posePart(kit, pose, "torso")!, armL = posePart(kit, pose, "armL")!, armR = posePart(kit, pose, "armR")!;
-    if (b.slamWindup > 0) {
-      const u = Math.min(1, Math.max(0, 1 - b.slamWindup / TITAN_SLAM_WINDUP));
-      armL.pitch = -2.35 * u;
-      armR.pitch = -2.35 * u;
-      torso.pitch = -0.3 * u;
-      pose.lift = 2.5 * u;
-    } else if (b.slamRecover > 0) {
-      const u = Math.min(1, Math.max(0, b.slamRecover / TITAN_SLAM_RECOVER));
-      armL.pitch = 1.25 * u;
-      armR.pitch = 1.25 * u;
-      torso.pitch = 0.32 * u;
-      pose.lift = -1.5 * u;
-    } else if (b.chargeTimer > 0) {
-      torso.pitch = 0.26;
-      armL.pitch = -0.7;
-      armR.pitch = -0.7;
-    }
-  },
   drawWarning: (e, b, paint) => {
     if (b.slamWindup <= 0) return;
     const slamR = b.slamRadius;
@@ -252,4 +238,23 @@ export const titan = defineFoe<TitanBrain>({
     paint.ring(e.x, e.y, Math.max(2, fillR - 4.5), fillR, 255, 170, 56);
   },
   shadowRadius: () => 12,
+
+  anim: {
+    stride: (b) => (b.chargeTimer > 0 ? 0.3 : undefined),
+    planted: (b) => b.slamWindup > 0 || b.slamRecover > 0,
+    glow: (_e, b) => (b.chargeTimer > 0 || b.enraged ? 1.2 : 1),
+    // The slam's wind-up snaps in (it is the tell, and players learn its timing); the rest cross-fade.
+    state: (_e, b) => {
+      if (b.slamWindup > 0) {
+        const u = Math.min(1, Math.max(0, 1 - b.slamWindup / TITAN_SLAM_WINDUP));
+        return { key: "slam", blend: 0, apply: (pose, kit) => titanArms(pose, kit, -2.35 * u, -0.3 * u, 2.5 * u) };
+      }
+      if (b.slamRecover > 0) {
+        const u = Math.min(1, Math.max(0, b.slamRecover / TITAN_SLAM_RECOVER));
+        return { key: "recover", blend: 0, apply: (pose, kit) => titanArms(pose, kit, 1.25 * u, 0.32 * u, -1.5 * u) };
+      }
+      if (b.chargeTimer > 0) return { key: "charge", apply: (pose, kit) => titanArms(pose, kit, -0.7, 0.26) };
+      return null;
+    },
+  },
 });

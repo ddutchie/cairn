@@ -175,18 +175,20 @@ describe("champions", () => {
 });
 
 describe("bone piles in the cavern", () => {
-  it("fold to the ground through the shared pose, so the cave pass draws the heap", async () => {
-    const { foePose } = await import("./passes/foes");
+  it("fall into the heap over a few ticks and lie flat once down", async () => {
+    const { evaluateFoe } = await import("./passes/foes");
     const { CharacterRigs } = await import("./character-rigs");
     const sim = field();
     const e = sim.spawnWaveEnemy("skeleton");
     e.cave = true;
-    const rigs = new CharacterRigs();
-    const rig = rigs.foeRig("skeleton", true);
-    const standing = foePose({ sim }, e, rig, 0, 1, 0).pose.lift;
+    const rig = new CharacterRigs().foeRig("skeleton", true);
+    const at = (animT: number) => evaluateFoe({ sim: { calm: false, animT } }, e, rig, { moving: true }).pose.lift;
+    const standing = at(10);
     (e.brain as SkeletonBrain).pile = BONE_PILE_TICKS;
-    const pile = foePose({ sim }, e, rig, 0, 0, 0).pose.lift;
-    expect(pile).toBe(-6);
-    expect(pile).toBeLessThan(standing);
+    expect(at(12)).toBe(standing); // the fade starts where it stood
+    const falling = at(15);
+    expect(falling).toBeLessThan(standing);
+    expect(falling).toBeGreaterThan(-6);
+    expect(at(40)).toBe(-6);
   });
 });

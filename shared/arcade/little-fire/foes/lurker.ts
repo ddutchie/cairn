@@ -61,15 +61,14 @@ export const lurker = defineFoe<LurkerBrain>({
   armor: (_e, b, damage) => (b.buried ? Math.ceil(damage * 0.5) : damage),
   busy: (b) => b.buried,
   shadowRadius: (_e, b) => (b.buried ? 0 : 7),
-  planted: (b) => b.buried,
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 8, "#eef6ff", 16),
 
-  lastPose: (_e, b, pose) => {
-    if (b.buried) {
-      // Only the ridge of its back shows above the snow.
-      pose.lift = -BURIED_SINK;
-      return;
-    }
-    if (b.leap > 0) pose.lift += 4 * Math.sin((b.leap / LEAP_TICKS) * Math.PI);
+  anim: {
+    planted: (b) => b.buried,
+    // Only the ridge of its back shows above the snow; it sinks in and bursts out.
+    state: (_e, b) => (b.buried ? { key: "buried", apply: (pose) => { pose.lift = -BURIED_SINK; } } : null),
+    action: (_e, b, pose) => {
+      if (b.leap > 0) pose.lift += 4 * Math.sin((b.leap / LEAP_TICKS) * Math.PI);
+    },
   },
 });

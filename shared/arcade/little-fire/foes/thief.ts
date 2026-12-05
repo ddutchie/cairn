@@ -62,7 +62,6 @@ export const thief = defineFoe<ThiefBrain>({
     return { x: ctx.bound(e.x + (dx / d) * 120), y: ctx.bound(e.y + (dy / d) * 120) };
   },
   speed: (_e, b, speed) => (b.carry ? speed * 1.3 : speed),
-  glow: (_e, b) => (b.carry ? 1.5 : 1),
   loot: (e, ctx) => {
     const logs = e.brain && (e.brain as ThiefBrain).carry ? SPILL_LOGS : 0;
     for (let k = 0; k < logs; k++) {
@@ -79,4 +78,8 @@ export const thief = defineFoe<ThiefBrain>({
     return true;
   },
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 6, "#ff9a3d", 12),
+
+  anim: {
+    glow: (_e, b) => (b.carry ? 1.5 : 1),
+  },
 });
