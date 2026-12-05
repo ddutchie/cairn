@@ -5,7 +5,7 @@ import { LURKER_BURST_R, type LurkerBrain } from "./foes/lurker";
 import { THIEF_ESCAPE, THIEF_STEAL, type ThiefBrain } from "./foes/thief";
 import { LittleFireSim, type Enemy } from "./sim";
 import { championChance, championName, rollChampion } from "./champions";
-import { FOES } from "./foes";
+import { FOES, foeIgnored } from "./foes";
 
 type Hit = { damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, fromHero?: boolean): void };
 const hit = (sim: LittleFireSim, e: Enemy, dmg: number) => (sim as unknown as Hit).damageEnemy(e, dmg, 0, 0, true);
@@ -56,12 +56,40 @@ describe("bone dancers", () => {
     expect(e.hp).toBeLessThanOrEqual(0);
   });
 
+  it("keep rising, untouchable as bones, while their shaman lives", () => {
+    const sim = field();
+    const caller = sim.spawnWaveEnemy("shaman");
+    Object.assign(caller, { x: 80, y: 260, speed: 0 });
+    const e = sim.spawnWaveEnemy("skeleton");
+    Object.assign(e, { x: 0, y: 260, hp: 10, maxHp: 20 });
+    sim.step();
+    const brain = e.brain as SkeletonBrain;
+    for (let round = 0; round < 3; round++) {
+      hit(sim, e, 50);
+      expect(brain.pile).toBe(BONE_PILE_TICKS);
+      expect(foeIgnored(e)).toBe(true);
+      hit(sim, e, 999);
+      expect(e.hp).toBe(1);
+      for (let i = 0; i < BONE_PILE_TICKS + 2; i++) sim.step();
+      expect(e.hp).toBe(12);
+    }
+    // With the caller dead the bones can be finished.
+    hit(sim, caller, 9999);
+    hit(sim, e, 50);
+    // A kill holds the world a few frames (hit-stop) before the foes step again.
+    for (let i = 0; i < 4; i++) sim.step();
+    expect(foeIgnored(e)).toBe(false);
+    hit(sim, e, 1);
+    expect(e.hp).toBeLessThanOrEqual(0);
+  });
+
   it("dance in a cavern hall from the second chamber on", () => {
     const roll = () => 0.99;
     expect(planCaveEncounter("hall", 0, roll).foes.some(f => f.kind === "skeleton")).toBe(false);
     const troupe = planCaveEncounter("hall", 1, roll).foes.filter(f => f.kind === "skeleton");
     expect(troupe).toHaveLength(3);
     expect(troupe.every(f => f.dormant)).toBe(true);
+    expect(planCaveEncounter("hall", 1, roll).foes.filter(f => f.kind === "shaman")).toHaveLength(1);
   });
 });
 

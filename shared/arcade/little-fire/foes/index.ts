@@ -27,6 +27,11 @@ export function foeTable<T>(pick: (tuning: FoeTuning, look: FoeLook) => T): Reco
   return out;
 }
 
+/** Whether the hero's aim passes this foe by right now (a guarded bone pile). */
+export function foeIgnored(e: { kind: FoeKind; brain?: unknown }): boolean {
+  return !!FOES[e.kind].ignored?.(e.brain as never);
+}
+
 /** Ticks of the visible wind-up before each kind's melee strike (0 = strikes at once). */
 export const STRIKE_WINDUP = foeTable(t => t.windup);
 /** How far each kind's wound-up strike still reaches when it lands. */

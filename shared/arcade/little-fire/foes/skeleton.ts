@@ -5,9 +5,11 @@
  * all together (the shared wound-up strike, so its reach shows on the ground).
  * Learn the count and it can be dodged.
  *
- * A blow that would kill it the first time drops it into a pile of bones
- * instead. The pile takes any blow as a finisher; left alone, it pulls itself
- * back together and dances on.
+ * A troupe comes with a hollow shaman, its caller. While the caller lives
+ * within `RAISE_R`, a killing blow only drops a dancer into a pile of bones
+ * that no blow can touch (the hero's aim passes it by), and the pile rises
+ * again and again: kill the caller first. Without a caller, a dancer
+ * collapses once, its pile falls to any blow, and left alone it rises a last time.
  */
 import { posePart } from "../../pixel/rig";
 import { bipedRig } from "./biped";
@@ -20,14 +22,18 @@ export const DANCE_PHRASE = 4;
 export const BONE_PILE_TICKS = 200;
 /** The share of its health a dancer gets back when it rises. */
 const RISE_HP = 0.6;
+/** How near a living shaman must stand to keep a troupe's bones rising. */
+export const RAISE_R = 220;
 /** It starts the troupe's strike when the hero is this close at the strike beat. */
 const STRIKE_FROM = 36;
 
 export interface SkeletonBrain {
   /** Ticks left as a bone pile (0 when standing). */
   pile: number;
-  /** Collapses left before a killing blow is final. */
+  /** Collapses left before a killing blow is final, without a caller. */
   rises: number;
+  /** A living shaman is near enough to raise it (updated every tick). */
+  guarded: boolean;
   /** This tick's beat in the phrase, and ticks into it (from the sim clock). */
   beat: number;
   inBeat: number;
@@ -49,17 +55,24 @@ export const skeleton = defineFoe<SkeletonBrain>({
   accent: "#e8e0c8",
   woodChance: 0,
 
-  brain: () => ({ pile: 0, rises: 1, beat: 0, inBeat: 0 }),
+  brain: () => ({ pile: 0, rises: 1, guarded: false, beat: 0, inBeat: 0 }),
   react: (e, b, ctx) => {
     const { beat, inBeat } = danceBeat(ctx.t);
     b.beat = beat;
     b.inBeat = inBeat;
     // The troupe strikes on its own count, never the shared one.
     e.attackCd = Math.max(e.attackCd, 2);
+    const caller = ctx.enemies.find(o => o.kind === "shaman" && o.hp > 0 && Math.hypot(o.x - e.x, o.y - e.y) < RAISE_R);
+    b.guarded = !!caller;
     if (b.pile > 0) {
+      // The caller's call: violet motes drifting up off the guarded bones.
+      if (caller && !ctx.calm && (ctx.t + e.id) % 9 === 0) {
+        ctx.particle({ x: e.x + ((e.id * 7 + ctx.t) % 9) - 4, y: e.y, z: e.z + 2, vx: 0, vy: 0, vz: 0.5, size: 2, color: "#c9a6ff", life: 26, maxLife: 26, kind: "spark" });
+      }
       if (--b.pile === 0) {
         e.hp = Math.max(1, Math.ceil(e.maxHp * RISE_HP));
-        ctx.burst(e.x, e.y, e.z + 6, "#e8e0c8", 10);
+        ctx.burst(e.x, e.y, e.z + 6, caller ? "#c9a6ff" : "#e8e0c8", 10);
+        if (caller) ctx.burst(caller.x, caller.y, caller.z + 16, "#c9a6ff", 8);
         ctx.soundAt("foe-melee-tell", e);
         ctx.pop({ text: "IT RISES", color: "#e8e0c8", x: e.x, y: e.y, z: e.z + 22, life: 40 });
       }
@@ -83,9 +96,9 @@ export const skeleton = defineFoe<SkeletonBrain>({
   busy: (b) => b.pile > 0,
 
   armor: (e, b, damage) => {
-    if (b.pile > 0) return Math.max(damage, e.hp);
-    if (damage >= e.hp && b.rises > 0) {
-      b.rises--;
+    if (b.pile > 0) return b.guarded ? 0 : Math.max(damage, e.hp);
+    if (damage >= e.hp && (b.guarded || b.rises > 0)) {
+      if (!b.guarded) b.rises--;
       b.pile = BONE_PILE_TICKS;
       e.windup = 0;
       return e.hp - 1;
@@ -93,6 +106,7 @@ export const skeleton = defineFoe<SkeletonBrain>({
     return damage;
   },
   unstoppable: (_e, b) => b.pile > 0,
+  ignored: (b) => b.pile > 0 && b.guarded,
   braced: (b) => b.pile > 0,
   wounded: (e, b, ctx) => {
     if (b.pile !== BONE_PILE_TICKS || e.hp <= 0) return;
@@ -103,7 +117,7 @@ export const skeleton = defineFoe<SkeletonBrain>({
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 6, "#e8e0c8", 16),
 
   planted: (b) => b.pile > 0 || b.beat === 3,
-  glow: (_e, b) => (b.pile > 0 ? 0.6 : 1),
+  glow: (_e, b) => (b.pile > 0 ? (b.guarded ? 1.2 : 0.6) : 1),
   lastPose: (_e, b, pose, kit) => {
     const torso = posePart(kit, pose, "torso"), head = posePart(kit, pose, "head");
     const armL = posePart(kit, pose, "armL"), armR = posePart(kit, pose, "armR");

@@ -202,6 +202,8 @@ export interface FoeArchetype<B = undefined> {
   slain?: (e: Enemy, ctx: FoeCtx) => boolean;
   /** Its own wood scatter, in place of the usual chance of one log. */
   loot?: (e: Enemy, ctx: FoeCtx) => void;
+  /** The hero's aim passes it by right now (auto-target, aim assist, the axe, the blade's cleave). */
+  ignored?: (b: B) => boolean;
   /** Foes don't jostle it right now. */
   braced?: (b: B) => boolean;
   /** What its death throws off. Without this it scorches the ground. */

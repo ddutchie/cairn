@@ -78,6 +78,11 @@ function buildTorchMesh(): Mesh3D {
 /** Snow cover starts around here in the ground bake (`ground.ts` cover ramp 15..23). */
 const SNOW_LINE = 19;
 
+/** How strongly fires make the air above them swim (1 was the old strength). */
+const HEAT_HAZE_GAIN = 0.55;
+/** Cozy mode's share of that, with the camera close on the fire. */
+const HEAT_HAZE_COZY = 0.4;
+
 /** World units between the still marks a walking hero leaves in the mist. */
 const TRAIL_GAP = 18;
 /** The same for foes, whose trails are lighter and shorter. */
@@ -689,6 +694,8 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
    */
   private heatHaze(cam: Cam3D): Float32Array | null {
     const s = this.sim;
+    // Gentler than it was, and gentler again in cozy mode, where the camera sits close and the column fills the screen.
+    const gain = HEAT_HAZE_GAIN * (s.cozyMode ? HEAT_HAZE_COZY : 1);
     if (s.cave || !arcadeFx().weather) return null;
     const df = this.detailFocus();
     const fires: { x: number; y: number; z: number; k: number }[] = [];
@@ -702,7 +709,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       if (j >= 4 || Math.hypot(f.x - df.x, f.y - df.y) > 260) break;
       const a = this.toScreen2D(cam, f.x, f.y, f.z + 6), b = this.toScreen2D(cam, f.x, f.y, f.z + 42);
       if (!a || !b || a.y - b.y < 2) continue;
-      out.set([a.x / this.W, a.y / this.H, (a.y - b.y) / this.H, f.k], j * 4);
+      out.set([a.x / this.W, a.y / this.H, (a.y - b.y) / this.H, f.k * gain], j * 4);
       j++;
     }
     return j ? out : null;

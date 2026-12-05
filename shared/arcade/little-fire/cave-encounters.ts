@@ -64,10 +64,12 @@ export function planCaveEncounter(kind: ChamberKind | null | undefined, chamber:
       break;
     case "hall":
       if (index >= 3) add("brute", "floor");
-      if (index >= 5) add("shaman", "floor");
-      // From the second chamber down, a hall holds a troupe of bone dancers, asleep until the hero comes in.
-      if (index >= 2) for (let i = 0; i < 3; i++) add("skeleton", "floor", true);
-      else {
+      // From the second chamber down, a hall holds a troupe of bone dancers, asleep until the
+      // hero comes in, with the shaman who keeps raising them.
+      if (index >= 2) {
+        add("shaman", "floor");
+        for (let i = 0; i < 3; i++) add("skeleton", "floor", true);
+      } else {
         add("imp", "floor");
         add("imp", "floor");
       }

@@ -39,7 +39,7 @@ import {
   relicStats, type RelicStats, RUNE_AXE,
 } from "./relics";
 import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
-import { FOES, outOfBladeReach } from "./foes";
+import { FOES, foeIgnored, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
 import type { SimCtx } from "./systems/ctx";
@@ -1873,7 +1873,7 @@ export class LittleFireSim implements RendererPort {
     let bestEnemy: Enemy | null = null;
     let bestED = reach;
     for (const e of this.enemies) {
-      if (e.hp <= 0) continue;
+      if (e.hp <= 0 || foeIgnored(e)) continue;
       // A bat flying over the blade can't be cut, so a swing shouldn't turn to face it.
       if (this.heroClass === "melee" && outOfBladeReach(e)) continue;
       const d = Math.hypot(e.x - this.hero.x, e.y - this.hero.y);
@@ -1940,7 +1940,7 @@ export class LittleFireSim implements RendererPort {
       let bestD = 26;
       aimEnemy = null;
       for (const e of this.enemies) {
-        if (e.hp <= 0) continue;
+        if (e.hp <= 0 || foeIgnored(e)) continue;
         const d = Math.hypot(e.x - tx, e.y - ty);
         if (d < bestD && this.hasClearAttackLine(e.x, e.y)) { bestD = d; aimEnemy = e; }
       }
@@ -2003,7 +2003,7 @@ export class LittleFireSim implements RendererPort {
       const bash = this.hasSkill("shield-bash");
       let hitAny = false;
       for (const e of this.enemies) {
-        if (e.hp <= 0) continue;
+        if (e.hp <= 0 || foeIgnored(e)) continue;
         if (outOfBladeReach(e)) continue;
         const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
         const ed = Math.hypot(ex, ey);
@@ -2076,7 +2076,7 @@ export class LittleFireSim implements RendererPort {
     const h = this.hero;
     let best: Enemy | null = null, bestD = AXE_RANGE;
     for (const e of this.enemies) {
-      if (e.hp <= 0) continue;
+      if (e.hp <= 0 || foeIgnored(e)) continue;
       const d = Math.hypot(e.x - h.x, e.y - h.y);
       // A foe the blade can reach gets the blade.
       if (d <= bladeReach && !outOfBladeReach(e)) return null;
