@@ -3,6 +3,7 @@ import { CharacterRigs } from "./character-rigs";
 import { FOES } from "./foes";
 import type { FoeKind } from "./models";
 import { evaluateFoe } from "./passes/foes";
+import { showcaseFoe, stageMove } from "./foes/showcase";
 import type { Enemy } from "./sim";
 
 const KINDS = Object.keys(FOES) as FoeKind[];
@@ -97,3 +98,18 @@ describe("evaluateHero", () => {
     expect(look.down).toBeGreaterThan(0);
   });
 });
+
+describe("idle four-legged foes", () => {
+  it("a stalker standing still breathes and sniffs", () => {
+    const fr = new CharacterRigs().foeRig("stalker", false);
+    const foe = showcaseFoe("stalker");
+    stageMove(foe, null, 0);
+    const look = (t: number) => evaluateFoe({ sim: { calm: false, animT: t } }, foe, fr, { moving: false });
+    expect(look(10).pose.lift).not.toBe(look(50).pose.lift);
+    // Some time in each glance cycle the head dips to sniff.
+    const head = fr.kit.slot.head!;
+    const pitches = Array.from({ length: 60 }, (_, i) => look(i * 5).pose.parts[head].pitch);
+    expect(Math.max(...pitches) - Math.min(...pitches)).toBeGreaterThan(0.2);
+  });
+});
+

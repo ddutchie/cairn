@@ -517,4 +517,5 @@ export {
   hoverPose,
   IDLE_GLANCE_EVERY,
   idleLayer,
+  quadIdleLayer,
 } from "./rig-animation";

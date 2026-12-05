@@ -223,3 +223,28 @@ export function idleLayer(pose: RigPose, slots: Partial<HumanoidSlots>, t: numbe
   }
   if (head) head.roll -= 0.03 * sway;
 }
+
+/**
+ * A four-legged creature standing still: its flanks rise and fall, its tail
+ * sways slowly, and every few seconds it lowers its head to sniff, then looks
+ * to one side. `still` and `seed` as for `idleLayer`.
+ */
+export function quadIdleLayer(pose: RigPose, slots: Partial<QuadrupedSlots>, t: number, still: number, seed = 0): void {
+  if (still <= 0.01) return;
+  t += seed;
+  const at = (i: number | undefined) => (i === undefined || i < 0 ? undefined : pose.parts[i]);
+  const body = at(slots.body), head = at(slots.head), tail = at(slots.tail);
+  const breath = Math.sin(t * 0.08) * still;
+  pose.lift += 0.18 * breath;
+  if (body) body.pitch += 0.025 * breath;
+  if (tail) tail.yaw += Math.sin(t * 0.045) * 0.35 * still;
+  const n = Math.floor(t / IDLE_GLANCE_EVERY), into = t - n * IDLE_GLANCE_EVERY;
+  if (head && into < IDLE_GLANCE) {
+    const u = into / IDLE_GLANCE;
+    // First half: nose down to sniff; second half: a look to the side.
+    const sniff = u < 0.5 ? Math.sin(u * 2 * Math.PI) : 0;
+    const look = u >= 0.5 ? Math.sin((u - 0.5) * 2 * Math.PI) * (n & 1 ? 1 : -1) : 0;
+    head.pitch += 0.35 * sniff * still;
+    head.yaw += 0.5 * look * still;
+  }
+}

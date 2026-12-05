@@ -5,7 +5,7 @@
  * gait, hooks, squash, glow): the surface pass, the cave pass and the model
  * viewer all call it, so no pass can skip a step.
  */
-import { drawMovingRig, humanoidPose, idleLayer, posePart, QUAD_SLOTS, quadrupedPose, type RigPose } from "../../pixel/rig";
+import { drawMovingRig, humanoidPose, idleLayer, posePart, QUAD_SLOTS, quadIdleLayer, quadrupedPose, type RigPose } from "../../pixel/rig";
 import { lookOf } from "../biomes";
 import { CharacterRigs } from "../character-rigs";
 import { type FoeLook, FOES, foeTable } from "../foes";
@@ -106,8 +106,11 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
   }
   anim?.base?.(e, brain, pose, s.calm);
   if (s.calm) return { pose, pitch: worldPitch };
-  // Standing still, an upright foe breathes and looks about (its own gait or a strike takes over).
-  if (idle && mv === 0 && !fr.quad && !anim?.gait && !e.windup && !e.struck) idleLayer(pose, fr.slots, s.animT, 1, e.id * 97);
+  // Standing still, a foe breathes and looks about (its own gait or a strike takes over).
+  if (idle && mv === 0 && !anim?.gait && !e.windup && !e.struck) {
+    if (fr.quad) quadIdleLayer(pose, QUAD_SLOTS, s.animT, 1, e.id * 97);
+    else idleLayer(pose, fr.slots, s.animT, 1, e.id * 97);
+  }
   // Tells: every strike rears back before it lands, so it can be read and dodged.
   const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
   const body = pose.parts[0];
