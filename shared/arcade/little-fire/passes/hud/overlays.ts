@@ -18,7 +18,7 @@ import { drawKnockdownStars } from "../hero";
 
 export type OverlaysFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "fb" | "heightAt" | "heroMove" | "lastWalk"
-  | "line" | "pill" | "px" | "rect" | "rigs" | "sim" | "speechBubble" | "sunExposure" | "text" | "textC"
+  | "clip" | "line" | "pill" | "px" | "rect" | "rigs" | "sim" | "speechBubble" | "sunExposure" | "text" | "textC"
   | "toScreen2D">;
 
 export function drawEnemyHealthBars(f: OverlaysFrame, cam: Cam3D): void {
@@ -80,13 +80,15 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
   const skill = outcome.skill ? [...wrap(`NEW SKILL · ${outcome.skill.name}`, chars), ...wrap(outcome.skill.line, chars)] : [];
   const hint = wrap(f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
   const lineH = 9;
-  // A long story keeps its newest lines when the screen cannot hold it all.
-  const room = Math.floor((bottom.y - 3 - 34 - 28 - (skill.length ? 6 : 0)) / lineH) - title.length - costs.length - skill.length - hint.length;
-  if (lines.length > Math.max(1, room)) {
-    lines = ["...", ...lines.slice(lines.length - Math.max(1, room) + 1)];
+  const room = Math.max(1, Math.floor((bottom.y - 3 - 34 - 28 - (skill.length ? 6 : 0)) / lineH) - title.length - costs.length - skill.length - hint.length);
+  // The runestone's story scrolls when the screen cannot hold it all; other cards keep their newest lines.
+  const scrolls = outcome.kind === "lore" && lines.length > room;
+  if (!scrolls && lines.length > room) {
+    lines = ["...", ...lines.slice(lines.length - room + 1)];
     if (lines[1] === "") lines.splice(1, 1);
   }
-  const h = 28 + (title.length + lines.length + costs.length + skill.length + hint.length) * lineH + (skill.length ? 6 : 0);
+  const rows = scrolls ? room : lines.length;
+  const h = 28 + (title.length + rows + costs.length + skill.length + hint.length) * lineH + (skill.length ? 6 : 0);
   const y = bottom.y - h - 3;
   // The world dims behind a fall; climbing out by choice keeps it bright.
   if (outcome.kind === "fell" || outcome.kind === "lore") f.rect(0, 0, f.W, f.H, INK, 0.45);
@@ -94,7 +96,12 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
   let ty = y + 9;
   for (const line of title) { f.text(line, x + 10, ty, outcome.accent); ty += lineH; }
   ty += 3;
-  for (const line of lines) { f.text(line, x + 10, ty, "#fff0d3"); ty += lineH; }
+  if (scrolls) {
+    ty = drawScrollingLines(f, lines, x, ty, w, rows, lineH);
+  } else {
+    f.sim.storyScrollHit = null;
+    for (const line of lines) { f.text(line, x + 10, ty, "#fff0d3"); ty += lineH; }
+  }
   f.rect(x + 10, ty + 1, w - 20, 1, "#9c7954", 0.55);
   ty += 6;
   for (const line of costs) { f.text(line, x + 10, ty, "#ffd58c"); ty += lineH; }
@@ -105,6 +112,40 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
   }
   ty += 4;
   if (ready) for (const line of hint) { f.textC(line, bottom.cx, ty, "#d5c1a4"); ty += lineH; }
+}
+
+/** The card's background, which the scrolling story fades into at its top and bottom edges. */
+const CARD_BG = "#171614";
+
+/**
+ * The story in a window `rows` lines tall, `sim.storyScroll.offset` pixels down,
+ * with a scroll bar and soft top and bottom edges. Publishes the window so a
+ * drag on it scrolls (`sim.storyScrollHit`). Returns the y below the window.
+ */
+function drawScrollingLines(f: OverlaysFrame, lines: readonly string[], x: number, top: number, w: number, rows: number, lineH: number): number {
+  const scroll = f.sim.storyScroll;
+  const viewH = rows * lineH;
+  scroll.setSize(lines.length * lineH, viewH);
+  const win = { x: x + 4, y: top - 2, w: w - 8, h: viewH + 2 };
+  f.sim.storyScrollHit = win;
+  const off = Math.round(scroll.offset);
+  const first = Math.max(0, Math.floor(off / lineH) - 1);
+  f.clip(win.x, win.y, win.w, win.h, () => {
+    for (let i = first; i < lines.length && i * lineH - off < viewH + lineH; i++) f.text(lines[i], x + 10, top + i * lineH - off, "#fff0d3");
+    // Fade toward the card at an edge with more beyond it.
+    for (let k = 0; k < 4; k++) {
+      const a = 0.85 - k * 0.2;
+      if (off > 0) f.rect(win.x, win.y + k * 2, win.w, 2, CARD_BG, a);
+      if (off < scroll.max) f.rect(win.x, win.y + win.h - (k + 1) * 2, win.w, 2, CARD_BG, a);
+    }
+  });
+  // Scroll bar: a thumb sized to the share in view, in a faint track at the right edge.
+  const trackX = x + w - 6, trackH = viewH;
+  const thumbH = Math.max(6, Math.round(trackH * viewH / (lines.length * lineH)));
+  const thumbY = top + Math.round((trackH - thumbH) * (scroll.max ? scroll.offset / scroll.max : 0));
+  f.rect(trackX, top, 2, trackH, "#9c7954", 0.25);
+  f.rect(trackX, thumbY, 2, thumbH, "#a8f4e8", scroll.isDragging ? 0.95 : 0.6);
+  return top + viewH;
 }
 
 export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {

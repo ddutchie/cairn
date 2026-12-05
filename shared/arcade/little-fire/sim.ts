@@ -1,3 +1,4 @@
+import { ScrollView } from "../pixel/scroll-view";
 import { caveBossFor, type CaveBossAttack } from "./cave-boss";
 /**
  * A Little Fire — simulation.
@@ -104,6 +105,10 @@ export interface StoryCard {
 const STORY_CARD_HOLD = 30;
 /** How near the runestone the hero must stand to read it. */
 const RUNESTONE_READ_RANGE = 26;
+/** The runestone story's auto-scroll: one 9 px line about every two seconds. */
+const STORY_SCROLL_SPEED = 9 / 120;
+/** A finger that moves less than this on the story is a tap (it closes the card), not a drag. */
+const STORY_TAP_SLOP = 4;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "mist" | "ash" | "squall" | "storm" | "snow" | "blizzard";
@@ -721,6 +726,10 @@ export class LittleFireSim implements RendererPort {
   storyDuration = 160;
   /** The runestone's circle on screen, set by the renderer each frame; null when it is not drawn. */
   runestoneHit: { x: number; y: number; r: number } | null = null;
+  /** The runestone card's story: scrolls itself slowly, and a drag inside `storyScrollHit` scrolls it by hand. */
+  readonly storyScroll = new ScrollView({ autoSpeed: STORY_SCROLL_SPEED, startHold: 90, resumeAfter: 180 });
+  /** Where the story's scrolling window sits on screen this frame (set by the HUD), or null. */
+  storyScrollHit: { x: number; y: number; w: number; h: number } | null = null;
   shake = 0;
   flash = 0;
   /** What ended the run: orbit the fallen hero or the dead fire on the game-over shot. */
@@ -2219,7 +2228,10 @@ export class LittleFireSim implements RendererPort {
     }
 
     if (this.storyCard) {
-      this.dismissStoryCard();
+      // A finger on a story that scrolls grabs it; lifting without a drag still closes the card.
+      const hit = this.storyScrollHit;
+      if (hit && this.storyScroll.scrollable && inRect(hit, x, y)) this.storyScroll.grab(y);
+      else this.dismissStoryCard();
       return;
     }
 
@@ -2372,6 +2384,10 @@ export class LittleFireSim implements RendererPort {
   }
 
   move(x: number, y: number): void {
+    if (this.storyScroll.isDragging) {
+      this.storyScroll.drag(y);
+      return;
+    }
     if (this.state === "title") {
       for (const c of this.classCardRects()) {
         if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h && this.heroClass !== c.id) {
@@ -2394,6 +2410,10 @@ export class LittleFireSim implements RendererPort {
   }
 
   up(): void {
+    if (this.storyScroll.isDragging) {
+      if (this.storyScroll.release() < STORY_TAP_SLOP) this.dismissStoryCard();
+      return;
+    }
     if (this.caveMode.caveMapDrag) {
       // A tap on the cave map closes it; a drag only pans.
       if (!this.caveMode.caveMapDrag.moved) this.caveMode.toggleCaveMap();
@@ -2771,6 +2791,8 @@ export class LittleFireSim implements RendererPort {
 
   private openStoryCard(outcome: StoryCard): void {
     this.storyCard = outcome;
+    this.storyScroll.reset();
+    this.storyScrollHit = null;
     this.storyCardAt = this.t;
     this.keys.clear();
     this.moveTarget = null;
@@ -3115,6 +3137,7 @@ export class LittleFireSim implements RendererPort {
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade || this.nomadTrade) return;
     if (this.npcUnlock || this.storyCard || this.oathChoices) {
+      if (this.storyCard) this.storyScroll.step(!this.calm);
       this.animT++;
       this.particleSystem.stepParticles();
       return;

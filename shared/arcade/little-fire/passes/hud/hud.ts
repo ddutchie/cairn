@@ -16,7 +16,7 @@ import { inValhalla } from "../../oaths";
 import { drawOathPanel, drawStoryCard, drawNomadTrade, drawNpcTrade, drawNpcUnlock } from "./overlays";
 
 export type HudFrame = Pick<FrameCtx,
-  | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "drawCompass"
+  | "H" | "W" | "aoAt" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "cam" | "circle" | "clip" | "drawCompass"
   | "fb" | "heightAt" | "heroMove" | "lastWalk" | "line" | "pill" | "px" | "rect" | "rigs" | "sim"
   | "speechBubble" | "sunExposure" | "text" | "textC" | "toScreen2D">;
 

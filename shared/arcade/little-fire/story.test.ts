@@ -90,3 +90,50 @@ describe("rain under a moving camera", () => {
     }
   });
 });
+
+describe("scrolling the runestone's story", () => {
+  const open = () => {
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("melee");
+    Object.assign(sim, { day: FINAL_NIGHT + 2 });
+    sim.runestoneHit = { x: 60, y: 120, r: 12 };
+    sim.down(60, 120);
+    sim.up();
+    expect(sim.storyCard?.kind).toBe("lore");
+    // What the HUD sets each frame: a long story in a short window.
+    sim.storyScroll.setSize(400, 90);
+    sim.storyScrollHit = { x: 20, y: 100, w: 190, h: 90 };
+    for (let i = 0; i < 40; i++) sim.step();
+    return sim;
+  };
+
+  it("drifts down by itself, and a drag on it scrolls without closing the card", () => {
+    const sim = open();
+    const before = sim.storyScroll.offset;
+    for (let i = 0; i < 200; i++) sim.step();
+    expect(sim.storyScroll.offset).toBeGreaterThan(before);
+    sim.down(100, 180);
+    sim.move(100, 120);
+    sim.up();
+    expect(sim.storyCard).not.toBeNull();
+    expect(sim.storyScroll.offset).toBeGreaterThan(50);
+  });
+
+  it("still closes on a tap, on the story or beside it", () => {
+    const sim = open();
+    sim.down(100, 150);
+    sim.up();
+    expect(sim.storyCard).toBeNull();
+    const other = open();
+    other.down(5, 5);
+    expect(other.storyCard).toBeNull();
+  });
+
+  it("stays still under Reduce Motion until dragged", () => {
+    const sim = open();
+    Object.assign(sim, { calm: true });
+    const before = sim.storyScroll.offset;
+    for (let i = 0; i < 300; i++) sim.step();
+    expect(sim.storyScroll.offset).toBe(before);
+  });
+});
