@@ -333,6 +333,7 @@ export function AISettings() {
               autoActive={aiConfig.temperature == null}
               onAuto={() => updateAIConfig({ temperature: undefined })}
               autoLabel="None"
+              autoTooltip="No temperature is sent; the model uses its own default."
               autoSuppressesValue
               suppressedPlaceholder="None"
             />

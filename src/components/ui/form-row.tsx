@@ -142,6 +142,7 @@ export function StepperSettingsRow({
   autoActive,
   onAuto,
   autoLabel = "Auto",
+  autoTooltip,
   autoSuppressesValue,
   suppressedPlaceholder = "Auto",
 }: {
@@ -165,6 +166,8 @@ export function StepperSettingsRow({
   onAuto?: () => void;
   /** Label for the automatic/omitted-value choice. */
   autoLabel?: string;
+  /** Tooltip for the Auto choice; overrides the models.dev detection text. */
+  autoTooltip?: string;
   /**
    * When true, Auto means "no explicit value" (not "auto-applied number"), so
    * the input shows a placeholder and no preset is highlighted — otherwise a
@@ -212,13 +215,12 @@ export function StepperSettingsRow({
       <div role="group" aria-label={label} className="inline-flex flex-wrap items-center justify-end gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-0.5">
         {onAuto && (
           <Tooltip
-            content={autoSuppressesValue
-              ? `No ${label.toLowerCase()} is sent; the model uses its own default.`
-              : autoState === "detected" && autoValue
+            content={autoTooltip
+              ?? (autoState === "detected" && autoValue
               ? `Detected ${autoValue.toLocaleString()} from models.dev`
               : autoState === "not_found"
                 ? "Not found in models.dev, so a safe default applies"
-                : "Detect from models.dev"}
+                : "Detect from models.dev")}
           >
             <button
               type="button"
