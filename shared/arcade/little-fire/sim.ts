@@ -726,6 +726,8 @@ export class LittleFireSim implements RendererPort {
   storyDuration = 160;
   /** The runestone's circle on screen, set by the renderer each frame; null when it is not drawn. */
   runestoneHit: { x: number; y: number; r: number } | null = null;
+  /** How many of the story's lines the player has read off the runestone; the stone glows while more are waiting. */
+  storyLinesRead = 0;
   /** The runestone card's story: scrolls itself slowly, and a drag inside `storyScrollHit` scrolls it by hand. */
   readonly storyScroll = new ScrollView({ autoSpeed: STORY_SCROLL_SPEED, startHold: 90, resumeAfter: 180 });
   /** Where the story's scrolling window sits on screen this frame (set by the HUD), or null. */
@@ -1343,6 +1345,7 @@ export class LittleFireSim implements RendererPort {
     this.score = 0;
     this.cleared = [];
     this.day = 1;
+    this.storyLinesRead = 0;
     this.cycleTick = 0;
     this.phase = "day";
     this.nightsSurvived = 0;
@@ -1895,11 +1898,21 @@ export class LittleFireSim implements RendererPort {
     return Math.hypot(this.hero.x - stone.x, this.hero.y - stone.y) <= RUNESTONE_READ_RANGE ? stone : null;
   }
 
+  private storyLines(): string[] {
+    return storySoFar(this.day, !!this.guardian?.defeated, this.village?.cottages[0]?.name);
+  }
+
+  /** Whether the runestone holds a line the player has not read yet (the renderer lights its carvings). */
+  get runestoneUnread(): boolean {
+    return this.state === "play" && !this.cave && this.storyLines().length > this.storyLinesRead;
+  }
+
   /** Opens the story so far, read off the runestone; the world holds still until it closes. */
   readRunestone(fromTap = false): boolean {
     if (this.storyCard || this.state !== "play" || this.cave) return false;
     if (!fromTap && !this.nearbyRunestone) return false;
-    const lines = storySoFar(this.day, !!this.guardian?.defeated, this.village?.cottages[0]?.name);
+    const lines = this.storyLines();
+    this.storyLinesRead = lines.length;
     this.openStoryCard({
       kind: "lore",
       title: "THE RUNESTONE · THE STORY SO FAR",

@@ -137,3 +137,18 @@ describe("scrolling the runestone's story", () => {
     expect(sim.storyScroll.offset).toBe(before);
   });
 });
+
+describe("the runestone lights up for an unread line", () => {
+  it("glows until read, and again when a new day adds a line", () => {
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("melee");
+    expect(sim.runestoneUnread).toBe(true);
+    sim.runestoneHit = { x: 60, y: 120, r: 12 };
+    sim.down(60, 120);
+    sim.up();
+    expect(sim.runestoneUnread).toBe(false);
+    sim.storyCard = null;
+    Object.assign(sim, { day: 2 });
+    expect(sim.runestoneUnread).toBe(true);
+  });
+});

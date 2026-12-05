@@ -111,7 +111,19 @@ export function drawRocks(f: PropsFrame): void {
       : f.foregroundFade(cam, focusX, focusY, focusZ, r.x, r.y, r.z + (mesh.cz + mesh.rad) * r.scale, mesh.rad * r.scale);
     if (rockFade === "hide") { fb.swayX = fb.swayY = fb.swayZ = 0; continue; }
     fb.stipple = rockFade === "stipple";
-    fb.drawMesh(cam, mesh, r.x, r.y, r.z, r.yaw, r.scale, tint, emit, spec, shin);
+    if (r.kind === "runestone") {
+      // A story line waits unread: the carvings light rune green and breathe (steady under Reduce Motion).
+      const parts = forest.runestoneParts;
+      fb.drawMesh(cam, parts.body, r.x, r.y, r.z, r.yaw, r.scale, tint);
+      if (s.runestoneUnread) {
+        const glow = s.calm ? 0.8 : 0.65 + 0.3 * Math.sin(s.t * 0.06);
+        fb.drawMesh(cam, parts.runesLit, r.x, r.y, r.z, r.yaw, r.scale, 1, glow, 0.6, 24);
+      } else {
+        fb.drawMesh(cam, parts.runes, r.x, r.y, r.z, r.yaw, r.scale, tint);
+      }
+    } else {
+      fb.drawMesh(cam, mesh, r.x, r.y, r.z, r.yaw, r.scale, tint, emit, spec, shin);
+    }
     const burns = r.kind === "crag" || r.kind === "ruin" || r.kind === "runestone" || r.kind === "cavern-arch";
     if (burns && rockFade === "none") drawMeshFlames(fb, cam, s, mesh, r.x, r.y, r.z, r.yaw, r.scale, f.afterlife, STONE_FLAMES);
     fb.stipple = false;
