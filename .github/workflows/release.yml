@@ -241,6 +241,23 @@ jobs:
           if [ "$ARCH" = "arm64" ]; then bad=$(ls dist-app/*.dmg dist-app/*.zip | grep -v arm64 || true)
           else bad=$(ls dist-app/*.dmg dist-app/*.zip | grep arm64 || true); fi
           if [ -n "$bad" ]; then echo "::error::unexpected other-arch artifacts: $bad"; exit 1; fi
+          # The binaries we stage ourselves (electron-native: sqlite + the Metal
+          # arcade addon; dist-mcp: the MCP binary + its sqlite sidecar) must be
+          # this arch (after-pack.js strips the other arch's copies; this proves it,
+          # and catches an x64 job packaging an arm64-built addon or vice versa).
+          # node_modules prebuilds stay per-arch by design.
+          WANT=$([ "$ARCH" = "arm64" ] && echo arm64 || echo x86_64)
+          APP=$(find dist-app -maxdepth 2 -name 'Cairn.app' -type d | head -1)
+          [ -n "$APP" ] || { echo "::error::no Cairn.app under dist-app"; exit 1; }
+          test -f "$APP/Contents/Resources/app.asar.unpacked/electron-native/$ARCH/cairn_native_arcade.node" \
+            || { echo "::error::native arcade addon missing for $ARCH"; exit 1; }
+          wrong=""
+          while IFS= read -r f; do
+            archs=$(lipo -archs "$f" 2>/dev/null) || continue
+            case " $archs " in *" $WANT "*) ;; *) wrong="$wrong\n$f ($archs)";; esac
+          done < <(find "$APP/Contents/Resources/app.asar.unpacked/electron-native" "$APP/Contents/Resources/app.asar.unpacked/dist-mcp" -type f)
+          if [ -n "$wrong" ]; then echo -e "::error::native binaries not built for $WANT:$wrong"; exit 1; fi
+          echo "All native binaries in $APP include $WANT"
 
       - name: Upload macOS assets
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
