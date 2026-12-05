@@ -99,3 +99,31 @@ describe("sockets", () => {
     expect(() => withSockets(rigs.foeRig("spitter").kit, { hand: { joint: "foreArmR", at: "pivot" } })).toThrow(E);
   });
 });
+
+describe("hero arms", () => {
+  it("stand clear of the torso on a shoulder, with the forearm and weapon moving out with them", async () => {
+    const { partTransforms, heldTransforms } = await import("../pixel/rig");
+    const kit = rigs.heroRig("melee", "clothes", "standard");
+    const pose = { lift: 0, parts: kit.parts.map(() => ({ pitch: 0, roll: 0, yaw: 0 })) };
+    const xf = partTransforms(kit, pose);
+    const ti = kit.slot.torso!;
+    // The torso at arm height only (its hem runs under the arms).
+    const armBottom = (i: number) => Math.min(...kit.parts[i].mesh.tris.flatMap(t => [t.az, t.bz, t.cz])) + xf[i].t[2];
+    const torsoX = (side: 1 | -1) => {
+      const zMin = armBottom(kit.slot.armR!) + 0.01;
+      return Math.max(...kit.parts[ti].mesh.tris.filter(t => (t.az + t.bz + t.cz) / 3 + xf[ti].t[2] > zMin).flatMap(t => [t.ax, t.bx, t.cx]).map(x => (x + xf[ti].t[0]) * side));
+    };
+    const armX = (name: "armL" | "armR", side: 1 | -1) => {
+      const i = kit.slot[name]!;
+      // The sleeve: leave out the shoulder block (the last cube, 12 tris), which reaches back to the torso on purpose.
+      return Math.min(...kit.parts[i].mesh.tris.slice(0, -12).flatMap(t => [t.ax, t.bx, t.cx]).map(x => (x + xf[i].t[0]) * side));
+    };
+    expect(armX("armR", 1)).toBeGreaterThan(torsoX(1) + 0.5);
+    expect(armX("armL", -1)).toBeGreaterThan(torsoX(-1) + 0.5);
+    // The shoulder reaches past the sleeve's inner face toward the torso.
+    const reach = (i: number, side: 1 | -1) => Math.min(...kit.parts[i].mesh.tris.slice(-12).flatMap(t => [t.ax, t.bx, t.cx]).map(x => (x + xf[i].t[0]) * side));
+    expect(reach(kit.slot.armR!, 1)).toBeLessThan(armX("armR", 1));
+    const weapon = heldTransforms(kit, xf, kit.held!)[0].xf.t;
+    expect(weapon[0]).toBeCloseTo(3 * 1.35 + 0.7, 5);
+  });
+});

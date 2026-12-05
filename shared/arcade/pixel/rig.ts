@@ -127,9 +127,15 @@ export interface PartSpec {
   optional?: boolean;
   /**
    * A cube of this side (in voxels) drawn at the joint, in the part's colour
-   * nearest the pivot, so a bent knee or elbow shows no gap.
+   * nearest the pivot, so a bent knee or elbow shows no gap. `at` moves it off
+   * the pivot (in voxels), as a shoulder bridging an arm that stands clear.
    */
-  cap?: number;
+  cap?: number | { size: number; at: V3 };
+  /**
+   * Move the part (and everything hanging from it) off where its voxels sit,
+   * in mesh units: arms that are the torso's outer columns can stand clear of it.
+   */
+  shift?: V3;
 }
 
 /** A structural mistake in a rig spec: thrown at build, since specs are static. */
@@ -164,6 +170,7 @@ export function buildRig(
   for (const [hex, emit] of Object.entries(glow ?? {})) glowByRgb.set(parseInt(hex.slice(1), 16), emit);
   const parts: RigPart[] = [];
   const parents = resolveParents(specs);
+  const shifts: V3[] = [];
   const issues: string[] = [];
   const { meshes, cz, rad } = meshModelParts(m, specs.length, classify, scale, flat, closeBottom);
   for (let p = 0; p < specs.length; p++) {
@@ -195,8 +202,16 @@ export function buildRig(
       t.bx -= pivot[0]; t.by -= pivot[1]; t.bz -= pivot[2];
       t.cx -= pivot[0]; t.cy -= pivot[1]; t.cz -= pivot[2];
     }
-    if (spec.cap && mesh.tris.length) addCap(mesh, spec.cap * scale, flat);
-    parts.push({ name: spec.name, mesh, pivot, parent: parents[p] });
+    if (spec.cap && mesh.tris.length) {
+      const cap = typeof spec.cap === "number" ? { size: spec.cap, at: [0, 0, 0] as V3 } : spec.cap;
+      addCap(mesh, cap.size * scale, flat, [cap.at[0] * scale, cap.at[1] * scale, cap.at[2] * scale]);
+    }
+    // A shifted part carries its children with it.
+    const up = parents[p] >= 0 ? shifts[parents[p]] : [0, 0, 0];
+    const own = spec.shift ?? [0, 0, 0];
+    shifts.push([up[0] + own[0], up[1] + own[1], up[2] + own[2]]);
+    const sh = shifts[p];
+    parts.push({ name: spec.name, mesh, pivot: [pivot[0] + sh[0], pivot[1] + sh[1], pivot[2] + sh[2]], parent: parents[p] });
   }
   const slot: Partial<Record<JointName, number>> = {};
   specs.forEach((spec, i) => { slot[spec.name] = i; });
@@ -204,13 +219,18 @@ export function buildRig(
 }
 
 /** A joint cap: a cube at the pivot (the mesh origin) in the colour of the face nearest it. */
-function addCap(mesh: Mesh3D, size: number, flat: boolean): void {
+function addCap(mesh: Mesh3D, size: number, flat: boolean, at: V3 = [0, 0, 0]): void {
   let best = mesh.tris[0], bestD = Infinity;
   for (const t of mesh.tris) {
     const d = Math.hypot((t.ax + t.bx + t.cx) / 3, (t.ay + t.by + t.cy) / 3, (t.az + t.bz + t.cz) / 3);
     if (d < bestD) { bestD = d; best = t; }
   }
-  mesh.tris.push(...voxelCube((best.r << 16) | (best.g << 8) | best.b, size, flat));
+  for (const t of voxelCube((best.r << 16) | (best.g << 8) | best.b, size, flat)) {
+    t.ax += at[0]; t.bx += at[0]; t.cx += at[0];
+    t.ay += at[1]; t.by += at[1]; t.cy += at[1];
+    t.az += at[2]; t.bz += at[2]; t.cz += at[2];
+    mesh.tris.push(t);
+  }
 }
 
 /**
