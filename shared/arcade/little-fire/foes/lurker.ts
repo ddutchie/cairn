@@ -63,6 +63,12 @@ export const lurker = defineFoe<LurkerBrain>({
   shadowRadius: (_e, b) => (b.buried ? 0 : 7),
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 8, "#eef6ff", 16),
 
+  showcaseRest: (b) => { b.buried = false; },
+  showcase: [
+    { name: "BURROWED", ticks: 50, moving: true, at: (_e, b) => { b.buried = true; } },
+    { name: "BURST", ticks: LEAP_TICKS + 10, at: (_e, b, u) => { b.buried = false; b.leap = Math.max(0, LEAP_TICKS - Math.floor(u * (LEAP_TICKS + 10))); } },
+  ],
+
   anim: {
     planted: (b) => b.buried,
     // Only the ridge of its back shows above the snow; it sinks in and bursts out.

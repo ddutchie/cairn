@@ -312,6 +312,9 @@ export interface Enemy {
   /** Strike tell: ticks left before the blow (or the spitter's glob) lands, from `windupMax`. */
   windup?: number;
   windupMax?: number;
+  /** Visual only: ticks left of the follow-through after a wound-up blow landed (`STRIKE_TICKS`), and whether it was a shot. */
+  struck?: number;
+  struckShot?: boolean;
   /** Where a spitter's glob or a bat's dive is aimed (and whether at the fire). */
   aim?: { x: number; y: number; atFire: boolean };
   /** Hollow shaman's ward: ticks left of halved damage taken. */

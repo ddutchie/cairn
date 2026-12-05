@@ -212,6 +212,10 @@ export interface FoeArchetype<B = undefined> {
   // ── Render hooks ──
   /** How it moves and holds itself: layered poses (`FoeAnim`). */
   anim?: FoeAnim<B>;
+  /** Its own moves, for the model browser (the shared walk, wind-up, strike, flinch and death are added for every kind). */
+  showcase?: FoeMove<B>[];
+  /** How the browser holds its brain for the shared moves, when its spawn state is one of its own (a buried lurker). */
+  showcaseRest?: (b: B) => void;
   /** Ground warnings drawn before the shockwaves and strike rings. */
   drawWarning?: (e: Enemy, b: B, paint: FoeTellPaint) => void;
   /** Radius of its soft ground shadow (default 6). */
@@ -247,7 +251,8 @@ export interface FoeState {
  *
  * 1. **Base**: the gait (walk, trot, or `gait` for hovering and flapping kinds), legs held when `planted`,
  *    then `base` adjusts it (a crouch, a pounce lean).
- * 2. **Action**: the shared strike wind-up (arms up, or a whole-body `rearUp`), then `action` (a cast).
+ * 2. **Action**: the shared strike wind-up (arms up, or a whole-body `rearUp`), the shared follow-through
+ *    once it lands (`struck`, unless `ownStrike`), then `action` (a cast).
  *    Skipped in calm mode.
  * 3. **State**: `state` returns a held full-body pose, cross-faded in and out.
  * 4. **Root**: `pitch` tilts the whole body, `squash` flattens it, `glow` brightens it.
@@ -261,6 +266,10 @@ export interface FoeAnim<B> {
   planted?: (b: B) => boolean;
   /** Adjust the base gait, before the wind-up is layered on. */
   base?: (e: Enemy, b: B, pose: RigPose, calm: boolean) => void;
+  /** Its strike's follow-through is its own (in `action`), so the shared one is skipped. */
+  ownStrike?: boolean;
+  /** Its wind-up ends in a shot, not a blow (the browser aims it). */
+  shoots?: boolean;
   /** For a kind with no arms to raise: how far its whole body lifts as it winds up. */
   rearUp?: number;
   /** Its own action over the strike wind-up (skipped in calm mode). */
@@ -273,6 +282,21 @@ export interface FoeAnim<B> {
   squash?: (e: Enemy, b: B, squash: number) => number;
   /** Brighten its tint. */
   glow?: (e: Enemy, b: B) => number;
+}
+
+/** Ticks of the follow-through after a wound-up blow lands (visual only). */
+export const STRIKE_TICKS = 10;
+
+/**
+ * A move the model browser can show: it sets the foe and its brain as if the
+ * move were `u` of the way through (0 to 1). Only the browser calls it.
+ */
+export interface FoeMove<B> {
+  name: string;
+  ticks: number;
+  /** Walk while it plays (default false). */
+  moving?: boolean;
+  at(e: Enemy, b: B, u: number): void;
 }
 
 /** Type a kind's definition, keeping its brain type for its own hooks. */

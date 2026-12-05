@@ -239,6 +239,12 @@ export const titan = defineFoe<TitanBrain>({
   },
   shadowRadius: () => 12,
 
+  showcase: [
+    { name: "CHARGE", ticks: 60, moving: true, at: (_e, b) => { b.chargeTimer = 1; } },
+    { name: "SLAM", ticks: TITAN_SLAM_WINDUP, at: (_e, b, u) => { b.slamWindup = Math.max(1, Math.round(TITAN_SLAM_WINDUP * (1 - u))); } },
+    { name: "RECOVER", ticks: TITAN_SLAM_RECOVER, at: (_e, b, u) => { b.slamRecover = Math.max(1, Math.round(TITAN_SLAM_RECOVER * (1 - u))); } },
+  ],
+
   anim: {
     stride: (b) => (b.chargeTimer > 0 ? 0.3 : undefined),
     planted: (b) => b.slamWindup > 0 || b.slamRecover > 0,

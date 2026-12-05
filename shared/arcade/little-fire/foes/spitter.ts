@@ -36,6 +36,7 @@ export const spitter = defineFoe({
   // It swells as it winds up its glob.
 
   anim: {
+    shoots: true,
     rearUp: 1.2,
     squash: (e, _b, squash) => (e.windup && e.aim && e.windupMax ? squash - 0.16 * (1 - e.windup / e.windupMax) : squash),
   },

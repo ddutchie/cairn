@@ -84,6 +84,11 @@ export const stalker = defineFoe<StalkerBrain>({
     paint.lane(e.x + ux * 8, e.y + uy * 8, e.x + ux * len, e.y + uy * len, -uy * half, ux * half, r, g, bl);
   },
 
+  showcase: [
+    { name: "CROUCH", ticks: 30, at: (_e, b, u) => { b.crouch = Math.max(1, Math.round(STALKER_CROUCH * (1 - Math.min(1, u * 1.6)))); } },
+    { name: "POUNCE", ticks: POUNCE_TICKS * 2, moving: true, at: (_e, b, u) => { b.pounce = Math.max(1, Math.round(POUNCE_TICKS * (1 - u))); } },
+  ],
+
   anim: {
     stride: (b) => (b.pounce > 0 ? 0.36 : undefined),
     base: (_e, b, pose, calm) => {

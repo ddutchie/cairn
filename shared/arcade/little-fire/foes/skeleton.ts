@@ -116,7 +116,14 @@ export const skeleton = defineFoe<SkeletonBrain>({
   },
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 6, "#e8e0c8", 16),
 
+  showcase: [
+    { name: "DANCE", ticks: DANCE_BEAT * DANCE_PHRASE, at: (_e, b, u) => Object.assign(b, danceBeat(Math.floor(u * DANCE_BEAT * DANCE_PHRASE))) },
+    { name: "COLLAPSE", ticks: 50, at: (_e, b) => { b.pile = BONE_PILE_TICKS; } },
+    { name: "RISE", ticks: 60, at: (_e, b, u) => { b.pile = Math.max(0, Math.round(50 * (1 - u)) - 6); } },
+  ],
+
   anim: {
+    ownStrike: true,
     planted: (b) => b.pile > 0 || b.beat === 3,
     glow: (_e, b) => (b.pile > 0 ? (b.guarded ? 1.2 : 0.6) : 1),
     // A heap: everything folded flat, the skull on top, twitching as it nears rising. It falls into it and climbs out of it.

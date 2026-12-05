@@ -15,6 +15,7 @@ import type { Enemy } from "../sim";
 import type { FrameCtx } from "./frame";
 import { DEATH_STYLE, LiveFoe } from "./shared";
 import { fadePose } from "../../pixel/pose-fade";
+import { STRIKE_TICKS } from "../foes/types";
 
 /** How far a foe flattens when struck (lighter kinds give more). */
 const DEFAULT_DEATH_FLASH: NonNullable<FoeLook["deathFlash"]> = { dz: 10, rgb: [0.55, 0.8, 1.0], power: 1.1, size: 20, radius: 105 };
@@ -120,6 +121,27 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
       const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");
       if (armL) armL.pitch = -2.3 * windup;
       if (armR) armR.pitch = -2.3 * windup;
+    }
+  }
+  // Follow-through: the blow lands hard and eases back (a shot kicks back instead).
+  const struck = e.struck && !anim?.ownStrike ? e.struck / STRIKE_TICKS : 0;
+  if (struck > 0) {
+    const k = struck * struck * (3 - 2 * struck);
+    if (e.struckShot) {
+      body.pitch -= 0.4 * k;
+      pose.lift += 0.6 * k;
+    } else if (fr.quad) {
+      body.pitch += 0.42 * k;
+      pose.lift -= 1.1 * k;
+    } else if (anim?.rearUp !== undefined) {
+      body.pitch += 0.6 * k;
+      pose.lift -= 0.8 * k;
+    } else {
+      body.pitch += 0.38 * k;
+      pose.lift -= 0.5 * k;
+      const armL = posePart(fr.kit, pose, "armL"), armR = posePart(fr.kit, pose, "armR");
+      if (armL) armL.pitch = -1.25 * k;
+      if (armR) armR.pitch = -1.25 * k;
     }
   }
   anim?.action?.(e, brain, pose, fr.kit);

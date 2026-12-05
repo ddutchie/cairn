@@ -50,6 +50,10 @@ export const shaman = defineFoe({
     for (const o of ctx.enemies) if (o.warded) o.warded = Math.min(o.warded, 20);
   },
 
+  showcase: [
+    { name: "CAST WARD", ticks: CAST_TICKS + 10, at: (e, _b, u) => { e.attackCd = WARD_EVERY - Math.min(CAST_TICKS, Math.round((CAST_TICKS + 10) * u)); } },
+  ],
+
   anim: {
     action: (e, _b, pose, kit) => {
       if (e.attackCd <= WARD_EVERY - CAST_TICKS) return;

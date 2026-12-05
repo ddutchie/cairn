@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildCatalogue } from "./catalogue";
 import { ViewerSim } from "./scene";
-import { FOE_PREVIEW_TICKS } from "./little-fire-foes";
+import { foeMoves, foePreviewTicks } from "./little-fire-foes";
+import type { FoeKind } from "../little-fire/models";
 import { FOES } from "../little-fire/foes";
 import { ensureFB, makeCam3D } from "../pixel/raster3d";
 
@@ -13,25 +14,41 @@ describe("arcade model viewer", () => {
     expect(entries.filter((entry) => entry.game === "little-fire" && entry.group === "CAVE BOSS")).toHaveLength(15);
   });
 
-  it("animates every foe kind through idle, walk, wind-up and death", () => {
+  it("animates every foe kind through its shared and own moves, then death", () => {
     const foes = buildCatalogue().filter((entry) => entry.game === "little-fire" && entry.group.endsWith("FOE"));
     const fb = ensureFB(null, 120, 120, 14_400);
     const cam = makeCam3D({ x: 0, y: -120, z: 80 }, { x: 0, y: 0, z: 8 }, fb.w, fb.h, 42, 4, 2000);
     for (const kind of Object.keys(FOES)) expect(foes.some((entry) => entry.group === "FOE" && entry.name === kind.toUpperCase())).toBe(true);
     for (const entry of foes) {
-      const states = new Set<string>();
-      for (let tick = 0; tick < FOE_PREVIEW_TICKS; tick += 5) states.add(entry.preview!.draw(fb, cam, tick));
-      expect([...states]).toEqual(["IDLE", "WALK", "WIND-UP", "DEATH"]);
+      const kind = entry.name.toLowerCase() as FoeKind;
+      const states: string[] = [];
+      for (let tick = 0; tick < foePreviewTicks(kind); tick++) {
+        const s = entry.preview!.draw(fb, cam, tick);
+        if (states.at(-1) !== s) states.push(s);
+      }
+      expect(states).toEqual([...foeMoves(kind).map((m) => m.name), "DEATH"]);
     }
-    // The label comes from the timeline; check the rig actually moves into the stalker's crouch.
-    const stalker = foes.find((entry) => entry.group === "FOE" && entry.name === "STALKER")!;
-    const frameAt = (tick: number) => {
-      const out = ensureFB(null, 120, 120, 14_400);
-      stalker.preview!.draw(out, cam, tick);
-      return Array.from(out.buf32);
-    };
-    const windupEnd = FOE_PREVIEW_TICKS - 71;
-    expect(frameAt(windupEnd)).not.toEqual(frameAt(0));
+  });
+
+  it("shows a strike that differs from standing still, for every kind", () => {
+    const fb = ensureFB(null, 120, 120, 14_400);
+    const cam = makeCam3D({ x: 0, y: -120, z: 80 }, { x: 0, y: 0, z: 8 }, fb.w, fb.h, 42, 4, 2000);
+    for (const entry of buildCatalogue().filter((e) => e.game === "little-fire" && e.group === "FOE")) {
+      const kind = entry.name.toLowerCase() as FoeKind;
+      const moves = foeMoves(kind);
+      const startOf = (name: string) => moves.slice(0, moves.findIndex((m) => m.name === name)).reduce((n, m) => n + m.ticks, 0);
+      const frameAt = (tick: number) => {
+        // A few frames first, so cross-fades have run as they would in playback.
+        for (let t = Math.max(0, tick - 10); t < tick; t++) entry.preview!.draw(fb, cam, t);
+        const out = ensureFB(null, 120, 120, 14_400);
+        entry.preview!.draw(out, cam, tick);
+        return Array.from(out.buf32);
+      };
+      const strike = moves.find((m) => m.name === "STRIKE" || m.name === "SHOOT")!.name;
+      // Skeletons strike on their own beat (its dance), so their shared strike pose is the idle one.
+      if (kind !== "skeleton") expect(frameAt(startOf(strike) + 1), kind).not.toEqual(frameAt(0));
+      for (const m of FOES[kind].showcase ?? []) expect(frameAt(startOf(m.name) + Math.floor(m.ticks / 2)), `${kind} ${m.name}`).not.toEqual(frameAt(0));
+    }
   });
 
   it("selects games and models using canvas coordinates", () => {

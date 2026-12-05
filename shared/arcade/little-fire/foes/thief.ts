@@ -79,6 +79,10 @@ export const thief = defineFoe<ThiefBrain>({
   },
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 6, "#ff9a3d", 12),
 
+  showcase: [
+    { name: "STEAL", ticks: 60, moving: true, at: (_e, b) => { b.carry = 1; } },
+  ],
+
   anim: {
     glow: (_e, b) => (b.carry ? 1.5 : 1),
   },

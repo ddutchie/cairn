@@ -11,6 +11,7 @@ import type { LittleFireCue } from "../../pixel/sound";
 import { caveTileKey } from "../cave";
 import { FOE_MASS, FOES, STRIKE_REACH, STRIKE_WINDUP, type FoeCtx } from "../foes";
 import type { FoeKind } from "../models";
+import { STRIKE_TICKS } from "../foes/types";
 import { SWIFT_FOES_SPEED } from "../oaths";
 import { isSnowy, MIST_SPAWN } from "../weather";
 import { CHAMPION_HP, CHAMPION_SCORE, HULKING_HP, SWIFT_SPEED, WARDED_TAKE, championName, rollChampion } from "../champions";
@@ -421,6 +422,7 @@ export class FoeSystem {
         continue;
       }
       if (e.hitFlash > 0) e.hitFlash--;
+      if (e.struck) e.struck--;
       if (e.burn && this.stepBurn(e)) continue;
       if (e.pinned && e.pinned > 0) e.pinned--;
       // The guardian's escape is scripted by the cavern (`CaveMode.stepGuardian`).
@@ -462,6 +464,8 @@ export class FoeSystem {
         e.yaw = Math.atan2((e.aim?.x ?? this.ctx.hero.x) - e.x, (e.aim?.y ?? this.ctx.hero.y) - e.y);
         if (--e.windup > 0) continue;
         e.windup = 0;
+        e.struck = STRIKE_TICKS;
+        e.struckShot = !!e.aim;
         if (e.aim) {
           this.ctx.launchFoeShot(e, e.aim);
           e.aim = undefined;
@@ -626,6 +630,8 @@ export class FoeSystem {
         e.windup = e.windupMax = STRIKE_WINDUP[e.kind];
         this.ctx.soundAt("foe-melee-tell", e);
         if (!e.windup) {
+          e.struck = STRIKE_TICKS;
+          e.struckShot = false;
           e.attackCd = 45;
           if (this.strikeHero(e.damage)) return;
         }
