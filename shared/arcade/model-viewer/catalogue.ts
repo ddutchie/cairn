@@ -26,6 +26,8 @@ export interface CatalogueEntry {
     draw: (fb: Framebuffer3D, cam: Cam3D, tick: number) => string;
     /** What the camera centres on and frames (a rig's bounding sphere); scenes without one get the wide preview shot. */
     focus?: () => { z: number; rad: number };
+    /** The named moves of its loop, in order, so the viewer can hold one. */
+    moves?: () => { name: string; ticks: number }[];
   };
 }
 

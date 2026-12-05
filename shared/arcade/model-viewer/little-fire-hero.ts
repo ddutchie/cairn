@@ -45,5 +45,6 @@ export function heroPreview(rigs: CharacterRigs, cls: HeroClass, armor: ArmorId,
     const kit = rigs.heroRig(cls, armor, weapon);
     return { z: kit.cz, rad: kit.rad };
   };
-  return { color: "#ffb347", draw, focus };
+  const moves = [{ name: "IDLE", ticks: IDLE }, { name: "WALK", ticks: WALK }, { name: "SWING", ticks: SWING }, { name: "DEATH", ticks: DEATH }];
+  return { color: "#ffb347", draw, focus, moves: () => moves };
 }

@@ -51,6 +51,21 @@ describe("arcade model viewer", () => {
     }
   });
 
+  it("holds one move: tap the move name or press up and down to step through", () => {
+    const sim = new ViewerSim(233, 320, 1);
+    sim.moveCount = 3;
+    sim.down(20, 320 - 38);
+    sim.up();
+    expect(sim.hold).toBe(0);
+    sim.setKey("ArrowDown", true);
+    sim.setKey("ArrowDown", true);
+    expect(sim.hold).toBe(2);
+    sim.setKey("ArrowDown", true);
+    expect(sim.hold).toBeNull();
+    sim.setKey("ArrowUp", true);
+    expect(sim.hold).toBe(2);
+  });
+
   it("selects games and models using canvas coordinates", () => {
     const entries = buildCatalogue();
     const sim = new ViewerSim(233, 320, entries.length);

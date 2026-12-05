@@ -67,5 +67,5 @@ export function foePreview(rigs: CharacterRigs, kind: FoeKind, cave: boolean): N
     const kit = rigs.foeRig(kind, cave).kit;
     return { z: kit.cz, rad: kit.rad };
   };
-  return { color: "#ff9e7a", draw, focus };
+  return { color: "#ff9e7a", draw, focus, moves: () => [...moves, { name: "DEATH", ticks: DEATH }] };
 }
