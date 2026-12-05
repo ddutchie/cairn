@@ -10,7 +10,6 @@ dropped, move it to `../archive/` so this directory only holds live work.
 - `unified-agent-session.md` — decided: fork instead of a merged session type.
 - `morning-brief.md` — daily brief and connected-apps strategy: Today shipped in 3.2.0; connector tiers 2–3 still open.
 - `people-layer.md` — People as a first-class entity, attendee auto-capture, 1:1 loop (draft for review, 2026-11-18).
-- `arcade-joints-and-poses.md` — typed skeletons, one pose path, layered poses and sockets for arcade characters (draft, 2026-12-05).
 - `mobile-people.md` — People tab, Teams and team editing on the phone, then the phone-sized pictures (draft, 2026-11-20).
 - `apple-foundation-models-provider.md`, `iphone-duo.md`, `local-embeddings.md`
   (in progress), `mcp-payload-optimization.md`, `mobile-app-viability.md` (draft),
@@ -19,6 +18,7 @@ dropped, move it to `../archive/` so this directory only holds live work.
 
 ## Retired (`../archive/`)
 
+- `arcade-joints-and-poses.md` — complete (2026-12-05): one pose path, typed skeletons, layered foe poses, knees and elbows, sockets.
 - `cordis-runtime.md`, `dsh-0.1.2-alpha.3-evaluation.md`,
   `electron-host-runtime.md` — DeepSeek harness era (Historical banner).
 - `remove-dsh.md` — complete (2026-10-30), kept as the migration record.

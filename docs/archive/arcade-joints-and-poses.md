@@ -1,6 +1,6 @@
 # Arcade characters: joints, sockets and layered poses
 
-Status: draft for review (2026-12-05). Scope: `shared/arcade/pixel/rig.ts`,
+Status: **complete** (2026-12-05), all six phases on `feat/little-fire-weather-story`. Kept as the execution record; see "Outcome" at the end. Scope: `shared/arcade/pixel/rig.ts`,
 Little Fire's foes, hero, NPCs and penguins, and any later game that animates
 characters. Other games' rigs (Wayfinder, Tideglass, Powder Run) move over
 only when they need to.
@@ -217,3 +217,22 @@ the change (phases 3–5).
   when they next need animation?
 - Should the cave boss's custom rig be folded in (phase 6), or kept as a
   deliberate one-off?
+
+## Outcome (2026-12-05)
+
+| Phase | Commit | What landed |
+|---|---|---|
+| 1 One pose path | `220ca614` | `evaluateFoe` in `passes/foes.ts` decides a foe's whole look; surface pass, cave pass and model viewer call it. Fixed the cave pass ignoring `strideRate` and the viewer applying `lastPose` twice. |
+| 2 Typed skeletons | `83971490` | `JointName` union, `PartSpec.parent` by name, `RigSpecError` for structural mistakes, `kit.issues` for soft ones. Every shipped rig is tested clean; foe slots come from the rig. |
+| 3 Pose layers | `a0df6521` | `FoeDef`'s ten pose hooks became one `anim` block (`gait`, `stride`, `planted`, `base`, `rearUp`, `action`, `state`, `pitch`, `squash`, `glow`). `FoeState` cross-fades by key; the titan's slam uses `blend: 0` so its tell keeps the beat. 132 kind/state/tick cases matched the old hooks exactly. |
+| 4 Knees, elbows, caps | `ee47f604` | `JOINTED_BIPED_PARTS`, `bipedRig(..., joints)`, `PartSpec.cap`. Jointed: skeleton, lurker, titan and the hero. Brute, shaman and the small foes stay flat (too few voxels to split). |
+| 5 Sockets | `92640119` | `withSockets`, `kit.held` and `pose.held`; held meshes draw at their joint and break off in `Debris`. The hero's weapon is a held mesh at `handR`, so bodies cache per class × armour and weapons per class × weapon. |
+| 6 Cave boss | this commit | Kept as a deliberate one-off (see below), with slots from its own joints and a clean-rig test for all 15 profiles. |
+
+Also: the model viewer centres rig previews on their rig (`preview.focus`, `7e5e8ec7`), has `HERO RIG` previews (walk, swing, death), and `arcade:sheet` takes `SHEET_T` to capture animated previews mid-loop.
+
+**Cave boss decision.** The boss already uses the shared pieces (`buildRig`, typed joints, `posePart`, `drawMovingRig`), so it gets phases 2 and 5 for free. Its pose is a state machine over 15 generated profiles (attack shapes, dazed, recovery) that are not foe kinds. Folding it into `FoeAnim` would mean turning it into one, for little visible gain. Revisit if the boss gets new states that should cross-fade.
+
+**Frame cost.** `npm run arcade:stress -- little-fire 233 339` (jitless, night 8 worst case), before the plan (`f8bc26db`) against after: draw average 51.6 → 52.7 ms; actors 10.28 → 10.71 ms, of which the hero 1.37 → 1.63 ms (extra parts and caps) and foes 7.12 → 7.24 ms. About 2% of the frame. Not yet measured on the iPhone Metal build.
+
+**Open questions, answered for now.** Clips stay code. Wayfinder, Tideglass and Powder Run move onto skeletons only when they next need animation (their rigs already get typed names and checks through `buildRig`). The cave boss stays a one-off.

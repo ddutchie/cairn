@@ -1,5 +1,5 @@
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
-import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, posePart, QUAD_SLOTS, quadrupedPose, type RigKit } from "../pixel/rig";
+import { drawMovingRig, humanoidPose, posePart, quadrupedPose, type RigKit } from "../pixel/rig";
 import { rgb } from "../pixel/terrain";
 import { caveAttackHits, type caveBossFor, type CaveBossAttack } from "./cave-boss";
 
@@ -28,8 +28,8 @@ export function drawCaveBoss(
   const floating = boss.move === "cross" || boss.move === "mark";
   const moving = attack || recovery || floating ? 0 : 1;
   const pose = quadruped
-    ? quadrupedPose(rig.parts.length, QUAD_SLOTS, phase, moving, hitFlash / 8)
-    : humanoidPose(rig.parts.length, HUMANOID_SLOTS, phase, moving, -1, hitFlash / 8);
+    ? quadrupedPose(rig.parts.length, rig.slot, phase, moving, hitFlash / 8)
+    : humanoidPose(rig.parts.length, rig.slot, phase, moving, -1, hitFlash / 8);
   if (floating) pose.lift += 2 + Math.sin(phase * 0.48) * 1.8;
   if (attack && quadruped) {
     pose.parts[0].pitch = -0.32 * progress;

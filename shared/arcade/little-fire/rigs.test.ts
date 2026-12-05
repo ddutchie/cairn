@@ -33,6 +33,14 @@ describe("every shipped rig builds clean", () => {
     expect(rigs.getPenguinRig().issues).toEqual([]);
   });
 
+  it("every cave boss", async () => {
+    const { buildCaveBossRig } = await import("./cave-boss-models");
+    const { caveBossFor } = await import("./cave-boss");
+    const found: string[] = [];
+    for (let i = 0; i < 15; i++) for (const issue of buildCaveBossRig(caveBossFor(i)).issues) found.push(`boss ${i}: ${issue}`);
+    expect(found).toEqual([]);
+  });
+
   it("a foe's slots come from its own joints", () => {
     const bat = rigs.foeRig("bat");
     for (const [name, i] of Object.entries(bat.slots)) expect(bat.kit.parts[i!].name).toBe(name);
