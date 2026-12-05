@@ -1,0 +1,7 @@
+# CodeRabbit review settings. Docs: https://docs.coderabbit.ai/reference/configuration
+reviews:
+  # Generated bundles: built from shared/ and mobile/modules/native-arcade/js/, which are reviewed,
+  # and CI's `--check` steps already fail when they are stale.
+  path_filters:
+    - "!mobile/src/webview-assets/**"
+    - "!mobile/modules/native-arcade/ios/NativeGame.js"
