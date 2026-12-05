@@ -235,3 +235,24 @@ export function valhallaLine(day: number, cottage?: string): string {
   ];
   return lines[(Math.max(1, day) - 1) % lines.length];
 }
+
+/**
+ * The story so far, for the runestone by camp: each act's opening line and
+ * every dawn's line up to `day`, then Valhalla's lines after the acts. Built
+ * from the day alone, so a resumed run reads the same.
+ */
+export function storySoFar(day: number, guardianSlain = false, cottage?: string): string[] {
+  const lines: string[] = [];
+  const last = Math.min(day, FINAL_NIGHT);
+  for (let d = 1; d <= last; d++) {
+    const act = actForDay(d);
+    if (act && act.firstDay === d) {
+      const card = actCardText(act, { guardianSlain });
+      if (card?.lines[0]) lines.push(card.lines[0]);
+    }
+    const line = dawnLine(d, guardianSlain);
+    if (line) lines.push(line);
+  }
+  for (let d = FINAL_NIGHT + 1; d <= day; d++) lines.push(valhallaLine(d, cottage));
+  return lines;
+}

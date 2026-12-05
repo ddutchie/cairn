@@ -16,7 +16,7 @@ import { SLOW_COAL } from "../relics";
 import type { SimCtx } from "./ctx";
 
 export type ClockCtx = Pick<SimCtx,
-  | "addScore" | "banner" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
+  | "addScore" | "banner" | "tellStory" | "bossSpawnedTonight" | "burst" | "caveAttempted" | "caveEntrance" | "relicLevel" | "relicStats"
   | "cycleTick" | "day" | "hasOath" | "discoverCave" | "edgeEvent" | "endRun" | "enemies" | "events" | "fire" | "hero"
   | "heroClass" | "heroLevel" | "masteredClasses" | "nightsSurvived" | "particles" | "phase" | "rand"
   | "relocateRimNomad" | "selectedItem" | "shockwaves" | "snowCover" | "spawnBoss" | "spawnEdgeEvent"
@@ -214,10 +214,11 @@ export class ClockSystem {
 
       // The day's line of the run's story follows the dawn news.
       const story = dawnLine(this.ctx.day, !!this.ctx.guardian?.defeated);
-      const withStory = (text: string) => (story ? `${text} · ${story}` : text);
+      // It gets its own line under the banner, so a later event banner cannot cut it off.
+      if (story) this.ctx.tellStory(story);
       if (this.ctx.nightsSurvived === SURVIVE_NIGHTS) {
         this.ctx.events.push("win");
-        this.ctx.banner(withStory("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)"), "#8dff9a");
+        this.ctx.banner("SIX NIGHTS · HEARTH WARD UNLOCKED! (+500)", "#8dff9a");
         this.ctx.addScore(500);
       } else if (this.ctx.nightsSurvived === CINDER_TRIAL_NIGHT) {
         this.ctx.masteredClasses.add(this.ctx.heroClass);
@@ -226,10 +227,10 @@ export class ClockSystem {
         this.ctx.addScore(1000);
       } else if (this.ctx.nightsSurvived === 1) {
         this.ctx.events.push("sting-dawn");
-        this.ctx.banner(withStory("LEVEL 2 · ARMOR UNLOCKED IN HERO"), "#ffe49e");
+        this.ctx.banner("LEVEL 2 · ARMOR UNLOCKED IN HERO", "#ffe49e");
       } else if (this.ctx.heroLevel !== oldLevel) {
         this.ctx.events.push("sting-dawn");
-        this.ctx.banner(withStory(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`), "#ffe49e");
+        this.ctx.banner(`DAWN · HERO LEVEL ${this.ctx.heroLevel}`, "#ffe49e");
       } else {
         this.ctx.events.push("sting-dawn");
         const wNote =
@@ -247,7 +248,7 @@ export class ClockSystem {
                 ? " · AUTUMN WIND"
                 : "";
         const wCol = isSnowy(this.ctx.weather) ? "#d6ecff" : isRainy(this.ctx.weather) ? "#8fb8ff" : "#a8f4e8";
-        this.ctx.banner(withStory(`DAWN · DAY ${this.ctx.day}${wNote}`), wCol);
+        this.ctx.banner(`DAWN · DAY ${this.ctx.day}${wNote}`, wCol);
       }
     }
   }

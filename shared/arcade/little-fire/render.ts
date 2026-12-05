@@ -140,7 +140,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly sim: LittleFireSim;
   private fb: Framebuffer3D;
   private readonly post = new PostFx(4);
-  private readonly weather = new WeatherFx(140, 7);
+  private readonly weather = new WeatherFx(140, 7, 233 * 320);
   private readonly fireflies = new WorldFireflies(28, 19);
   private readonly wildlife = new Wildlife(41);
   private prevWxCamX = 0;

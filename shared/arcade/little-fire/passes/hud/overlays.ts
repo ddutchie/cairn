@@ -72,15 +72,24 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
   const x = Math.round(bottom.cx - w / 2);
   const chars = Math.max(1, Math.floor((w - 20) / ADVANCE));
   const title = wrap(outcome.title, chars);
-  const lines = outcome.lines.flatMap(line => wrap(line, chars));
+  // A blank row between the runestone's story lines; each card line otherwise runs on.
+  let lines = outcome.kind === "lore"
+    ? outcome.lines.flatMap((line, i) => (i > 0 ? ["", ...wrap(line, chars)] : wrap(line, chars)))
+    : outcome.lines.flatMap(line => wrap(line, chars));
   const costs = outcome.costs.flatMap(line => wrap(line, chars));
   const skill = outcome.skill ? [...wrap(`NEW SKILL · ${outcome.skill.name}`, chars), ...wrap(outcome.skill.line, chars)] : [];
   const hint = wrap(f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
   const lineH = 9;
+  // A long story keeps its newest lines when the screen cannot hold it all.
+  const room = Math.floor((bottom.y - 3 - 34 - 28 - (skill.length ? 6 : 0)) / lineH) - title.length - costs.length - skill.length - hint.length;
+  if (lines.length > Math.max(1, room)) {
+    lines = ["...", ...lines.slice(lines.length - Math.max(1, room) + 1)];
+    if (lines[1] === "") lines.splice(1, 1);
+  }
   const h = 28 + (title.length + lines.length + costs.length + skill.length + hint.length) * lineH + (skill.length ? 6 : 0);
   const y = bottom.y - h - 3;
   // The world dims behind a fall; climbing out by choice keeps it bright.
-  if (outcome.kind === "fell") f.rect(0, 0, f.W, f.H, INK, 0.45);
+  if (outcome.kind === "fell" || outcome.kind === "lore") f.rect(0, 0, f.W, f.H, INK, 0.45);
   f.bevelPanel({ x, y, w, h }, { bg: "#171614", border: "#9c7954", accentBar: outcome.accent, cut: 3 });
   let ty = y + 9;
   for (const line of title) { f.text(line, x + 10, ty, outcome.accent); ty += lineH; }

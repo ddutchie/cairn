@@ -62,7 +62,7 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { actCard, actForDay, epilogueCard, FINAL_NIGHT, valhallaLine } from "./acts";
+import { actCard, actForDay, epilogueCard, FINAL_NIGHT, storySoFar, valhallaLine } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_SPEED_CAP,
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
@@ -91,7 +91,7 @@ export type LittleFireState = "title" | "play" | "over";
  * hero is back on the surface, and what it cost), or opening an act.
  */
 export interface StoryCard {
-  kind: "fell" | "left" | "act";
+  kind: "fell" | "left" | "act" | "lore";
   title: string;
   accent: string;
   lines: string[];
@@ -102,6 +102,8 @@ export interface StoryCard {
 
 /** Ticks a story card stays up before a tap or key can close it. */
 const STORY_CARD_HOLD = 30;
+/** How near the runestone the hero must stand to read it. */
+const RUNESTONE_READ_RANGE = 26;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "mist" | "ash" | "squall" | "storm" | "snow" | "blizzard";
@@ -710,6 +712,10 @@ export class LittleFireSim implements RendererPort {
   bannerColor = "#fff2a0";
   bannerTimer = 0;
   bannerDuration = 160;
+  /** The story's line of the day: its own ticker under the banner, which event banners never replace. */
+  storyText = "";
+  storyTimer = 0;
+  storyDuration = 160;
   shake = 0;
   flash = 0;
   /** What ended the run: orbit the fallen hero or the dead fire on the game-over shot. */
@@ -1507,6 +1513,7 @@ export class LittleFireSim implements RendererPort {
     set edgeEvent(v) { sim.edgeEvent = v; },
     spawnEdgeEvent: (...args) => sim.spawnEdgeEvent(...args),
     banner: (...args) => sim.banner(...args),
+    tellStory: (...args) => sim.tellStory(...args),
     get bossSpawnedTonight() { return sim.bossSpawnedTonight; },
     set bossSpawnedTonight(v) { sim.bossSpawnedTonight = v; },
     get waveBudget() { return sim.waveBudget; },
@@ -1857,6 +1864,35 @@ export class LittleFireSim implements RendererPort {
   private addScore(pts: number): void {
     this.score += Math.round(pts * this.scoreMult);
     if (this.score > this.best) this.best = this.score;
+  }
+
+  /** Shows a line of the run's story on its own row, under the banner. */
+  tellStory(text: string): void {
+    this.storyText = text;
+    this.storyDuration = tickerDuration(text, Math.max(120, this.W - 16), 220);
+    this.storyTimer = this.storyDuration;
+  }
+
+  /** The runestone by camp, when the hero stands close enough to read it. */
+  get nearbyRunestone(): RockProp | null {
+    if (this.state !== "play" || this.cave) return null;
+    const stone = this.rocks.find(r => r.kind === "runestone");
+    if (!stone) return null;
+    return Math.hypot(this.hero.x - stone.x, this.hero.y - stone.y) <= RUNESTONE_READ_RANGE ? stone : null;
+  }
+
+  /** Opens the story so far, read off the runestone; the world holds still until it closes. */
+  readRunestone(): boolean {
+    if (!this.nearbyRunestone || this.storyCard) return false;
+    const lines = storySoFar(this.day, !!this.guardian?.defeated, this.village?.cottages[0]?.name);
+    this.openStoryCard({
+      kind: "lore",
+      title: "THE RUNESTONE · THE STORY SO FAR",
+      accent: "#a8f4e8",
+      lines: lines.length ? lines : ["THE STONE IS BLANK. YOUR STORY HAS ONLY BEGUN."],
+      costs: [`DAY ${this.day}`],
+    });
+    return true;
   }
 
   private banner(text: string, color = "#fff2a0"): void {
@@ -2298,7 +2334,8 @@ export class LittleFireSim implements RendererPort {
     const torchOk = this.canPlaceTorch;
     const cozyPeng = this.nearbyCozyPenguin;
     const windbreakOk = this.canBuildWindbreak;
-    if (this.canFeedFire || ev || nomad || npc || torchOk || cozyPeng || windbreakOk) {
+    const stone = this.nearbyRunestone;
+    if (this.canFeedFire || ev || nomad || npc || torchOk || cozyPeng || windbreakOk || stone) {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
         if (ev) this.claimEdgeEvent(ev);
@@ -2306,6 +2343,7 @@ export class LittleFireSim implements RendererPort {
         else if (npc) this.openNpcTrade(npc);
         else if (windbreakOk) this.buildWindbreak();
         else if (this.canFeedFire) this.feedFire();
+        else if (stone) this.readRunestone();
         else if (torchOk) this.placeTorch();
         else if (cozyPeng) this.enterCozyMode(cozyPeng);
         return;
@@ -2632,6 +2670,7 @@ export class LittleFireSim implements RendererPort {
         this.feedFire();
         return true;
       }
+      if (this.readRunestone()) return true;
       if (this.canPlaceTorch) {
         this.placeTorch();
         return true;
@@ -2823,14 +2862,16 @@ export class LittleFireSim implements RendererPort {
     // Valhalla's dawns carry a line of story after the oath, as the acts' dawns do.
     const story = valhallaLine(this.day, this.village?.cottages[0]?.name);
     if (!id) {
-      this.banner(`OATHS REFUSED · SCORE X${this.scoreMult.toFixed(2)} · ${story}`, "#c7d4e6");
+      this.banner(`OATHS REFUSED · SCORE X${this.scoreMult.toFixed(2)}`, "#c7d4e6");
+      this.tellStory(story);
       return;
     }
     this.oaths.push(id);
     if (id === "no-torches" || id === "lantern-bearer") this.torches.length = 0;
     if (id === "open-ground") this.stormSystem.windbreak = null;
     if (id === "glass-hero") this.syncUpgradeStats();
-    this.banner(`OATH SWORN · ${OATH_BY_ID[id].name} · SCORE X${this.scoreMult.toFixed(2)} · ${story}`, "#ffe49e");
+    this.banner(`OATH SWORN · ${OATH_BY_ID[id].name} · SCORE X${this.scoreMult.toFixed(2)}`, "#ffe49e");
+    this.tellStory(story);
   }
 
   /** Whether the story card has been up long enough to close. */
@@ -3056,6 +3097,7 @@ export class LittleFireSim implements RendererPort {
     if (this.frozen && !this.npcUnlock && !this.cave) return;
     this.t++;
     if (this.bannerTimer > 0) this.bannerTimer--;
+    if (this.storyTimer > 0 && !this.storyCard) this.storyTimer--;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
     if (this.flash > 0) this.flash = Math.max(0, this.flash - 0.5);
     // Speakers keep talking through the trade and upgrade close-ups, which hold the world still.

@@ -65,6 +65,7 @@ export interface SimCtx {
   edgeEvent: LittleFireSim["edgeEvent"];
   readonly spawnEdgeEvent: LittleFireSim["spawnEdgeEvent"];
   readonly banner: LittleFireSim["banner"];
+  readonly tellStory: LittleFireSim["tellStory"];
   bossSpawnedTonight: LittleFireSim["bossSpawnedTonight"];
   waveBudget: LittleFireSim["waveBudget"];
   spawnTimer: LittleFireSim["spawnTimer"];

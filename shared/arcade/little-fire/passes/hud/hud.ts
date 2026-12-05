@@ -20,6 +20,9 @@ export type HudFrame = Pick<FrameCtx,
   | "fb" | "heightAt" | "heroMove" | "lastWalk" | "line" | "pill" | "px" | "rect" | "rigs" | "sim"
   | "speechBubble" | "sunExposure" | "text" | "textC" | "toScreen2D">;
 
+/** The story ticker and the runestone: a pale rune green. */
+const STORY_COLOR = "#a8f4e8";
+
 export function drawHud(f: HudFrame): void {
   const { cam } = f;
   const s = f.sim;
@@ -122,9 +125,20 @@ export function drawHud(f: HudFrame): void {
 
   const boss = drawBossBar(f, frameRect, ty + 39, bossBarName(s.day));
 
+  const bannerY = boss ? ty + 55 : ty + 38;
   if (s.bannerTimer > 0) {
-    f.bannerBar(boss ? ty + 55 : ty + 38, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
+    f.bannerBar(bannerY, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
       elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
+      calm: s.calm,
+      lx: frameRect.content.lx,
+      rx: frameRect.content.rx,
+    });
+  }
+  // The story's line keeps its own row under the banner, so event news never cuts it off.
+  const story = s.storyTimer > 0 && s.state === "play" && !s.storyCard;
+  if (story) {
+    f.bannerBar(bannerY + 15, s.storyText, STORY_COLOR, 0.45, 38, frameRect.content.cx, {
+      elapsed: Math.max(0, s.storyDuration - s.storyTimer),
       calm: s.calm,
       lx: frameRect.content.lx,
       rx: frameRect.content.rx,
@@ -135,7 +149,7 @@ export function drawHud(f: HudFrame): void {
   // action dome under the retry dock.
   if (s.state === "over") return;
 
-  if (s.gustWarn > 0) drawGustWarning(f, frameRect, boss ? ty + 72 : ty + 55);
+  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 72 : ty + 55) + (story ? 15 : 0));
 
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;
@@ -187,6 +201,10 @@ export function drawHud(f: HudFrame): void {
       ? s.inputMode === "pointer" ? "LIGHT FIRE" : "TAP: LIGHT FIRE"
       : s.inputMode === "pointer" ? "FEED FIRE +1W" : "TAP: FEED FIRE";
     f.bevelButton(fb, label, { shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
+  } else if (s.nearbyRunestone) {
+    f.bevelButton(s.feedButtonRect(), "READ THE RUNESTONE", {
+      shape: "chamfer", bg: "#1f4a4a", accent: STORY_COLOR, fg: "#fff2a0", keyBadge: kbE, depth: 3,
+    });
   } else if (s.canPlaceTorch) {
     const fb = s.feedButtonRect();
     f.bevelButton(fb, "PLACE TORCH (2W)", { shape: "chamfer", bg: "#6c3f1c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });

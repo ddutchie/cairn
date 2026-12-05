@@ -250,6 +250,6 @@ describe("the oath screen and the newer oaths", () => {
     expect(valhallaLine(14, "ROADMAP")).toBe("BRAM REBUILDS ROADMAP, ONE BEAM AT A TIME");
     const sim = dawnOn(FINAL_NIGHT + 2);
     sim.swearOath(-1);
-    expect(sim.bannerText).toContain(valhallaLine(FINAL_NIGHT + 2, sim.village?.cottages[0]?.name));
+    expect(sim.storyText).toContain(valhallaLine(FINAL_NIGHT + 2, sim.village?.cottages[0]?.name));
   });
 });
