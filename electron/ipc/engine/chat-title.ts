@@ -6,6 +6,7 @@
  */
 import { runOneShot } from "../../agent/one-shot";
 import type { LLMConfig } from "../../lib/llm";
+import { resolveTemperatureForModel } from "../../lib/model-pricing";
 import type { AgentHost } from "../../agent/host";
 import { cleanTitle, titleRequest, TITLE_SYSTEM_PROMPT } from "../../../shared/chat/title";
 
@@ -62,7 +63,7 @@ async function titleOnce(
     workspaceId: ids.workspaceId,
     projectId: ids.projectId,
     maxTokens: TITLE_MAX_TOKENS,
-    temperature: 0.2,
+    temperature: resolveTemperatureForModel(config.model, config.temperature),
     signal: AbortSignal.timeout(TITLE_TIMEOUT_MS),
   });
   const title = cleanTitle(raw);

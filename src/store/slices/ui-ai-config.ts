@@ -285,7 +285,7 @@ export interface AIConfig {
   /** Maximum tool-call rounds per chat message. Lower = fewer API calls = lower cost. */
   maxSteps: number;
   /**
-   * LLM sampling temperature (0–1). Absent = Auto: the request OMITS the field so
+   * LLM sampling temperature (0–1). Absent = None: the request OMITS the field so
    * the model's own default applies (and it's never sent to models that declare
    * `temperature: false`). Lower = more deterministic.
    */
