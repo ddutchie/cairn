@@ -1638,7 +1638,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   // ── System delegates ──
-  get cave() { return this.caveMode.cave; }
+  get cave(): CaveMode["cave"] { return this.caveMode.cave; }
   set cave(v) { this.caveMode.cave = v; }
   /** The chest's relics this cavern visit, and the one waiting for a relic to give up. */
   get chestOffer() { return this.caveMode.chestOffer; }
@@ -1660,7 +1660,7 @@ export class LittleFireSim implements RendererPort {
   get caveRoom() { return this.caveMode.caveRoom; }
   private startCaveEncounter(...args: Parameters<CaveMode["startCaveEncounter"]>) { return this.caveMode.startCaveEncounter(...args); }
   caveRewardRects(...args: Parameters<CaveMode["caveRewardRects"]>) { return this.caveMode.caveRewardRects(...args); }
-  get cavePathOpen() { return this.caveMode.cavePathOpen; }
+  get cavePathOpen(): CaveMode["cavePathOpen"] { return this.caveMode.cavePathOpen; }
   get caveChestOpen() { return this.caveMode.caveChestOpen; }
   chooseCaveReward(...args: Parameters<CaveMode["chooseCaveReward"]>) { return this.caveMode.chooseCaveReward(...args); }
   leaveCave(...args: Parameters<CaveMode["leaveCave"]>) { return this.caveMode.leaveCave(...args); }

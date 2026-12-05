@@ -12,6 +12,14 @@
  * the inline code did, or every seeded world changes.
  */
 import type { LittleFireSim } from "../sim";
+// The system classes, named directly: reaching them through LittleFireSim
+// is circular for TypeScript 6 (the mobile app's compiler).
+import type { CaveMode } from "./cave";
+import type { FireSystem } from "./fire";
+import type { ProjectileSystem } from "./projectiles";
+import type { RimSystem } from "./rim";
+import type { SoundSystem } from "./soundscape";
+import type { WandererSystem } from "./wanderers";
 
 export interface SimCtx {
   // Members take their types from the sim, so a signature can't drift.
@@ -35,7 +43,7 @@ export interface SimCtx {
   /** Sound-only RNG: never affects play, so it can be drawn freely. */
   readonly soundRand: () => number;
   readonly nextId: () => number;
-  readonly soundAt: LittleFireSim["soundSystem"]["soundAt"];
+  readonly soundAt: SoundSystem["soundAt"];
   readonly burst: LittleFireSim["particleSystem"]["spawnBurst"];
   readonly dust: LittleFireSim["particleSystem"]["spawnDust"];
   readonly addScore: LittleFireSim["addScore"];
@@ -98,7 +106,7 @@ export interface SimCtx {
   readonly unlockForgedWeapon: LittleFireSim["unlockForgedWeapon"];
   readonly heroAttackDamage: LittleFireSim["heroAttackDamage"];
   readonly boons: LittleFireSim["boons"];
-  readonly setRimNomadSay: LittleFireSim["rimSystem"]["setRimNomadSay"];
+  readonly setRimNomadSay: RimSystem["setRimNomadSay"];
   readonly projectiles: LittleFireSim["projectiles"];
   readonly currentZone: LittleFireSim["currentZone"];
   readonly groundHeight: LittleFireSim["groundHeight"];
@@ -108,7 +116,7 @@ export interface SimCtx {
   edgeEventsClaimed: LittleFireSim["edgeEventsClaimed"];
   readonly rocks: LittleFireSim["rocks"];
   readonly decorBlockers: LittleFireSim["decorBlockers"];
-  readonly babble: LittleFireSim["wandererSystem"]["babble"];
+  readonly babble: WandererSystem["babble"];
   readonly penguins: LittleFireSim["penguins"];
   cozyPenguinId: LittleFireSim["cozyPenguinId"];
   showMap: LittleFireSim["showMap"];
@@ -116,14 +124,14 @@ export interface SimCtx {
   dragOrigin: LittleFireSim["dragOrigin"];
   dragCurrent: LittleFireSim["dragCurrent"];
   dragMoved: LittleFireSim["dragMoved"];
-  readonly cave: LittleFireSim["cave"];
-  readonly cavePathOpen: LittleFireSim["cavePathOpen"];
+  readonly cave: CaveMode["cave"];
+  readonly cavePathOpen: CaveMode["cavePathOpen"];
   readonly zoneAt: LittleFireSim["zoneAt"];
   readonly animT: LittleFireSim["animT"];
   healFxT: LittleFireSim["healFxT"];
   readonly bridgeDeckAt: LittleFireSim["bridgeDeckAt"];
   readonly snowDepthAt: LittleFireSim["snowDepthAt"];
-  readonly caveLineIsClear: LittleFireSim["caveMode"]["caveLineIsClear"];
+  readonly caveLineIsClear: CaveMode["caveLineIsClear"];
   readonly caveRoom: LittleFireSim["caveRoom"];
   readonly breakCavePot: LittleFireSim["caveMode"]["breakCavePot"];
   readonly damageEnemy: LittleFireSim["damageEnemy"];
@@ -143,7 +151,7 @@ export interface SimCtx {
   readonly hasOath: LittleFireSim["hasOath"];
   readonly seed: LittleFireSim["seed"];
   readonly stepHero: LittleFireSim["stepHero"];
-  readonly stepProjectiles: LittleFireSim["projectileSystem"]["stepProjectiles"];
+  readonly stepProjectiles: ProjectileSystem["stepProjectiles"];
   readonly stepEnemies: LittleFireSim["stepEnemies"];
   readonly stepEnemyCall: LittleFireSim["soundSystem"]["stepEnemyCall"];
   readonly stepSoundscape: LittleFireSim["soundSystem"]["stepSoundscape"];
@@ -151,7 +159,7 @@ export interface SimCtx {
   readonly stepParticles: LittleFireSim["particleSystem"]["stepParticles"];
   readonly caveEntrances: LittleFireSim["caveEntrances"];
   readonly suspendSurface: LittleFireSim["suspendSurface"];
-  readonly damageToHero: LittleFireSim["fireSystem"]["damageToHero"];
+  readonly damageToHero: FireSystem["damageToHero"];
   readonly knockHeroDown: LittleFireSim["knockHeroDown"];
   readonly addScorch: LittleFireSim["addScorch"];
   readonly bridgeWaypoint: LittleFireSim["bridgeWaypoint"];
