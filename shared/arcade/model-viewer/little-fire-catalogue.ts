@@ -4,6 +4,7 @@ import { buildCaveBossRig } from "../little-fire/cave-boss-models";
 import { ruinMeshes } from "../little-fire/cave-ruin-models";
 import { CharacterRigs, FOE_RIG_SCALE } from "../little-fire/character-rigs";
 import { foePreview } from "./little-fire-foes";
+import { heroPreview } from "./little-fire-hero";
 import { FOES } from "../little-fire/foes";
 import { getFlora } from "../pixel/flora";
 import { meshFromModel } from "../pixel/raster3d";
@@ -44,6 +45,13 @@ export function littleFireCatalogue(): CatalogueEntry[] {
   };
   (Object.keys(npcAccents) as NpcRole[]).forEach((role) => vox("NPC", role.toUpperCase(), npcModel(role, npcAccents[role]), 1.35));
   const rigs = new CharacterRigs();
+  // The hero's rig, every class, in each weapon: the weapon rides the hand socket.
+  (["range", "magic", "melee"] as HeroClass[]).forEach((cls) => {
+    for (const weapon of ["standard", "forge"] as const) {
+      out.push({ game: "little-fire", id: `HERO RIG-${cls}-${weapon}`, group: "HERO RIG", name: `${cls.toUpperCase()} · ${weapon.toUpperCase()}`,
+        mesh: rigs.heroRig(cls, "clothes", weapon).parts[0].mesh, preview: heroPreview(rigs, cls, "clothes", weapon) });
+    }
+  });
   const foe = (group: string, kind: FoeKind, cave: boolean): void => {
     vox(group, kind.toUpperCase(), foeModel(kind, cave), FOE_RIG_SCALE[kind]);
     out[out.length - 1].preview = foePreview(rigs, kind, cave);

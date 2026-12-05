@@ -50,9 +50,54 @@ export interface RigKit {
    * Tests assert this is empty for every shipped rig.
    */
   issues: readonly string[];
+  /** Named attachment points: a joint, and where on it (relative to its pivot). */
+  sockets?: Readonly<Record<string, RigSocket>>;
+  /** What it always holds (a hero's weapon): separate meshes drawn at sockets. */
+  held?: readonly Held[];
   /** Bounding sphere for whole-rig culling (mesh space). */
   cz: number;
   rad: number;
+}
+
+/** An attachment point on a joint. */
+export interface RigSocket {
+  joint: number;
+  /** Offset from the joint's pivot, in the joint's frame. */
+  offset: V3;
+}
+
+/** A mesh held at a socket, authored with the grip at its origin. */
+export interface Held {
+  socket: string;
+  mesh: Mesh3D;
+}
+
+/** Sockets for `kit` from joint names and model-space points (`"pivot"` puts the socket on the pivot itself). */
+export function withSockets(kit: RigKit, specs: Readonly<Record<string, { joint: JointName; at: V3 | "pivot" }>>): RigKit {
+  const sockets: Record<string, RigSocket> = {};
+  for (const [name, spec] of Object.entries(specs)) {
+    const joint = kit.slot[spec.joint];
+    if (joint === undefined) throw new RigSpecError(`socket "${name}" names joint "${spec.joint}", which this rig lacks`);
+    const pv = kit.parts[joint].pivot;
+    sockets[name] = { joint, offset: spec.at === "pivot" ? [0, 0, 0] : [spec.at[0] - pv[0], spec.at[1] - pv[1], spec.at[2] - pv[2]] };
+  }
+  return { ...kit, sockets };
+}
+
+/** Transforms for what a rig holds, after its parts' (`partTransforms` order): one per held item that has its socket. */
+export function heldTransforms(kit: RigKit, xf: readonly Xf[], held: readonly Held[]): { mesh: Mesh3D; xf: Xf }[] {
+  const out: { mesh: Mesh3D; xf: Xf }[] = [];
+  for (const h of held) {
+    const sock = kit.sockets?.[h.socket];
+    if (!sock) continue;
+    const { r, t } = xf[sock.joint], d = sock.offset;
+    out.push({ mesh: h.mesh, xf: { r, t: [
+      t[0] + r[0] * d[0] + r[1] * d[1] + r[2] * d[2],
+      t[1] + r[3] * d[0] + r[4] * d[1] + r[5] * d[2],
+      t[2] + r[6] * d[0] + r[7] * d[1] + r[8] * d[2],
+    ] } });
+  }
+  return out;
 }
 
 /** Per-part rotation in radians: pitch about the lateral (x) axis, roll about y, yaw about z. */
@@ -66,6 +111,8 @@ export interface RigPose {
   parts: PartPose[];
   /** Root lift (bob) in mesh units. */
   lift: number;
+  /** Held this frame on top of the kit's own `held` (a torch picked up, a log carried). */
+  held?: readonly Held[];
 }
 
 /** Which pivot of a part's bounding box it turns about. */
@@ -189,7 +236,7 @@ function rot(p: PartPose, out: number[]): number[] {
 }
 
 /** World transform per part: R (3×3) and t (translation), parent before child. */
-interface Xf { r: number[]; t: V3 }
+export interface Xf { r: number[]; t: V3 }
 
 export function partTransforms(kit: RigKit, pose: RigPose): Xf[] {
   const out: Xf[] = [];
@@ -257,9 +304,12 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
     m10 = s * cr + c * sp * sr; m11 = c * cp; m12 = s * sr - c * sp * cr;
     m20 = -cp * sr; m21 = sp; m22 = cp * cr;
   }
-  for (let i = 0; i < kit.parts.length; i++) {
-    const { r, t } = xf[i];
-    const mesh = kit.parts[i].mesh;
+  const held = kit.held || pose.held ? heldTransforms(kit, xf, [...(kit.held ?? []), ...(pose.held ?? [])]) : null;
+  const count = kit.parts.length + (held?.length ?? 0);
+  for (let i = 0; i < count; i++) {
+    const item = i < kit.parts.length ? null : held![i - kit.parts.length];
+    const { r, t } = item ? item.xf : xf[i];
+    const mesh = item ? item.mesh : kit.parts[i].mesh;
     if (fb.gpuOnly && fb.drawResidentMesh && !fb.stipple) {
       // Compose the posed part, squash and world yaw/tilt once per part.
       const tx = t[0] * wide, ty = t[1] * wide, tz = t[2] * squash - pz;
@@ -306,6 +356,7 @@ export function drawRig(fb: Framebuffer3D, cam: Cam3D, kit: RigKit, pose: RigPos
       );
     }
   }
+  if (held) for (const h of held) xf.push(h.xf);
   return xf;
 }
 
@@ -343,21 +394,31 @@ export class Debris {
    * pieces linger.
    */
   shatter(kit: RigKit, xf: Xf[], x: number, y: number, z: number, yaw: number, ix: number, iy: number, tint = 1, style: ShatterStyle = {}): void {
-    const c = Math.cos(yaw), s = Math.sin(yaw), r = this.rand;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
     const spread = style.spread ?? 1, up = style.up ?? 1, lifeK = style.life ?? 1;
     for (let i = 0; i < kit.parts.length; i++) {
       if (!kit.parts[i].mesh.tris.length) continue;
-      if (this.pieces.length >= this.cap) this.pieces.shift();
-      const t = xf[i].t;
-      this.pieces.push({
-        mesh: kit.parts[i].mesh,
-        x: t[0] * c - t[1] * s + x, y: t[0] * s + t[1] * c + y, z: t[2] + z,
-        vx: ix * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vy: iy * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vz: (1.4 + r() * 2.2) * up,
-        yaw, pitch: 0, roll: 0,
-        wy: (r() - 0.5) * 0.5, wp: (r() - 0.5) * 0.6, wr: (r() - 0.5) * 0.6,
-        life: Math.round((70 + Math.floor(r() * 30)) * lifeK), tint,
-      });
+      this.fling(kit.parts[i].mesh, xf[i].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up, lifeK);
     }
+    // What it held breaks away on its own (transforms `drawRig` appended after the parts).
+    const held = [...(kit.held ?? [])];
+    for (let h = 0; h < held.length && kit.parts.length + h < xf.length; h++) {
+      this.fling(held[h].mesh, xf[kit.parts.length + h].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up * 1.3, lifeK);
+    }
+  }
+
+  private fling(mesh: Mesh3D, t: V3, c: number, s: number, x: number, y: number, z: number, yaw: number,
+    ix: number, iy: number, tint: number, spread: number, up: number, lifeK: number): void {
+    const r = this.rand;
+    if (this.pieces.length >= this.cap) this.pieces.shift();
+    this.pieces.push({
+      mesh,
+      x: t[0] * c - t[1] * s + x, y: t[0] * s + t[1] * c + y, z: t[2] + z,
+      vx: ix * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vy: iy * (0.8 + r() * 0.8) + (r() - 0.5) * 1.6 * spread, vz: (1.4 + r() * 2.2) * up,
+      yaw, pitch: 0, roll: 0,
+      wy: (r() - 0.5) * 0.5, wp: (r() - 0.5) * 0.6, wr: (r() - 0.5) * 0.6,
+      life: Math.round((70 + Math.floor(r() * 30)) * lifeK), tint,
+    });
   }
 
   /** One sim tick: `ground(x, y)` gives the floor height. */

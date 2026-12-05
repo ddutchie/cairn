@@ -104,8 +104,55 @@ function forgedWeaponVoxel(cls: HeroClass, x: number, y: number, z: number): str
  * Hero voxel model (11×11×16), facing -Y in local model coordinates.
  * Pose 0 = idle, 1 = left stride, 2 = right stride / swing.
  */
-export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clothes", weapon: WeaponId = "standard"): Model {
-  const key = `${cls}:${pose}:${armor}:${weapon}`;
+/**
+ * A hero's weapon voxel at (x, y, z) in the hero model's grid, or null: held
+ * on the right hand (+X side, extending forward toward −Y). The rig draws it
+ * as a separate mesh at the hand socket (`heroWeaponModel`).
+ */
+function heroWeaponVoxel(cls: HeroClass, weapon: WeaponId, x: number, y: number, z: number): string | null {
+  if (weapon === "forge") {
+    const forgedVoxel = forgedWeaponVoxel(cls, x, y, z);
+    if (forgedVoxel) return forgedVoxel;
+  } else if (x >= 8 && z >= 5 && z <= 13) {
+    if (cls === "range") {
+      // Tall curved hunting bow in the x=8 plane (belly drawn toward -Y)
+      // with a bright full-length string and a chunkier grip.
+      if (x === 8 && z >= 4 && z <= 13) {
+        const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
+        if (Math.abs(y - arcY) < 0.6) return "#c98a4b";
+        if (y === 5) return "#eef3fc";
+      }
+      if (x === 9 && z >= 7 && z <= 10) {
+        const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
+        if (Math.abs(y - arcY) < 0.9) return "#a8713a";
+      }
+    } else if (cls === "magic") {
+      // Staff shaft + glowing teal crystal head
+      if (x === 8 && y === 3 && z >= 4 && z <= 11) return "#6e4726";
+      if (x >= 7 && x <= 9 && y >= 2 && y <= 4 && z >= 12 && z <= 14 && Math.abs(x - 8) + Math.abs(y - 3) <= 1) {
+        return z === 13 ? "#a8fff0" : "#2ee6c8";
+      }
+    } else {
+      // Hearth axe: haft + broad iron/amber blade
+      if (x === 8 && y === 3 && z >= 5 && z <= 11) return "#7a4a2a";
+      if (x === 8 && y >= 1 && y <= 3 && z >= 10 && z <= 13) return y === 1 ? "#ffb347" : "#c7d4e6";
+    }
+  }
+  return null;
+}
+
+/** Just the weapon, in the same grid as `heroModel`, so it lines up with the hand. */
+export function heroWeaponModel(cls: HeroClass, weapon: WeaponId): Model {
+  const key = `weapon:${cls}:${weapon}`;
+  const hit = heroCache.get(key);
+  if (hit) return hit;
+  const m = makeModel(11, 11, 16, (x, y, z) => heroWeaponVoxel(cls, weapon, x, y, z));
+  heroCache.set(key, m);
+  return m;
+}
+
+export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clothes", weapon: WeaponId = "standard", withWeapon = true): Model {
+  const key = `${cls}:${pose}:${armor}:${withWeapon ? weapon : "-"}`;
   const hit = heroCache.get(key);
   if (hit) return hit;
 
@@ -115,34 +162,9 @@ export function heroModel(cls: HeroClass, pose: 0 | 1 | 2, armor: ArmorId = "clo
     const dx = x - 5, dy = y - 5;
     const adx = Math.abs(dx), ady = Math.abs(dy);
 
-    // Weapon held on the right hand (+X side, extending forward toward -Y)
-    if (weapon === "forge") {
-      const forgedVoxel = forgedWeaponVoxel(cls, x, y, z);
-      if (forgedVoxel) return forgedVoxel;
-    } else if (x >= 8 && z >= 5 && z <= 13) {
-      if (cls === "range") {
-        // Tall curved hunting bow in the x=8 plane (belly drawn toward -Y)
-        // with a bright full-length string and a chunkier grip.
-        if (x === 8 && z >= 4 && z <= 13) {
-          const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
-          if (Math.abs(y - arcY) < 0.6) return "#c98a4b";
-          if (y === 5) return "#eef3fc";
-        }
-        if (x === 9 && z >= 7 && z <= 10) {
-          const arcY = 4.5 - 2.0 * Math.sin((Math.PI * (z - 4)) / 9);
-          if (Math.abs(y - arcY) < 0.9) return "#a8713a";
-        }
-      } else if (cls === "magic") {
-        // Staff shaft + glowing teal crystal head
-        if (x === 8 && y === 3 && z >= 4 && z <= 11) return "#6e4726";
-        if (x >= 7 && x <= 9 && y >= 2 && y <= 4 && z >= 12 && z <= 14 && Math.abs(x - 8) + Math.abs(y - 3) <= 1) {
-          return z === 13 ? "#a8fff0" : "#2ee6c8";
-        }
-      } else {
-        // Hearth axe: haft + broad iron/amber blade
-        if (x === 8 && y === 3 && z >= 5 && z <= 11) return "#7a4a2a";
-        if (x === 8 && y >= 1 && y <= 3 && z >= 10 && z <= 13) return y === 1 ? "#ffb347" : "#c7d4e6";
-      }
+    if (withWeapon) {
+      const wv = heroWeaponVoxel(cls, weapon, x, y, z);
+      if (wv) return wv;
     }
 
     // Boots & legs

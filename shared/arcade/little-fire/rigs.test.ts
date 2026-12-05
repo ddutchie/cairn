@@ -64,3 +64,30 @@ describe("rig spec checks", () => {
     expect(buildRig(model, [specs[0], { ...specs[1], optional: true }], () => 0, 1).issues).toEqual([]);
   });
 });
+
+describe("sockets", () => {
+  it("holds the hero's weapon at the right hand, apart from the body", async () => {
+    const { Debris, partTransforms, heldTransforms } = await import("../pixel/rig");
+    const kit = rigs.heroRig("melee", "clothes", "standard");
+    expect(kit.sockets?.handR.joint).toBe(kit.slot.foreArmR);
+    expect(kit.held?.[0].mesh.tris.length).toBeGreaterThan(0);
+    // The body is shared across weapons; only the held mesh differs.
+    expect(rigs.heroRig("melee", "clothes", "forge").parts).toBe(kit.parts);
+    expect(rigs.heroRig("melee", "clothes", "forge").held?.[0].mesh).not.toBe(kit.held?.[0].mesh);
+    // The weapon follows the forearm: raise the arm and the weapon rises.
+    const pose = { lift: 0, parts: kit.parts.map(() => ({ pitch: 0, roll: 0, yaw: 0 })) };
+    const rest = heldTransforms(kit, partTransforms(kit, pose), kit.held!)[0].xf.t[2];
+    pose.parts[kit.slot.armR!].pitch = -2;
+    expect(heldTransforms(kit, partTransforms(kit, pose), kit.held!)[0].xf.t[2]).toBeGreaterThan(rest);
+    // On death it breaks away as its own piece.
+    const xf = [...partTransforms(kit, pose), ...heldTransforms(kit, partTransforms(kit, pose), kit.held!).map(h => h.xf)];
+    const debris = new Debris(64, () => 0.5);
+    debris.shatter(kit, xf, 0, 0, 0, 0, 0, 1);
+    expect(debris.count).toBe(kit.parts.filter(p => p.mesh.tris.length).length + 1);
+  });
+
+  it("rejects a socket on a joint the rig lacks", async () => {
+    const { withSockets, RigSpecError: E } = await import("../pixel/rig");
+    expect(() => withSockets(rigs.foeRig("spitter").kit, { hand: { joint: "foreArmR", at: "pivot" } })).toThrow(E);
+  });
+});
