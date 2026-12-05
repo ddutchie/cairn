@@ -604,7 +604,6 @@ export function buildCaveBossRig(boss: Profile) {
     (x, y, z) => (x < 0 || x >= w || y < 0 || y >= d || z < 0 || z >= h ? -1 : partAt(x, y, z)),
     bp.scale,
     true,
-    true,
     { [palette.core]: 1, [palette.vein]: 0.65 },
   );
 }

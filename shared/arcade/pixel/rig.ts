@@ -160,9 +160,10 @@ export function resolveParents(specs: readonly PartSpec[]): number[] {
  * for the outline ring) and returns a part index or −1 to drop the voxel.
  * Parts that come out empty get an empty mesh. `flat` defaults to true
  * (dynamic forward lighting); pass `false` for baked N·L shading.
+ * Every part is a closed mesh, bottom included: a part that swings shows any side.
  */
 export function buildRig(
-  m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number, flat = true, closeBottom = false,
+  m: Model, specs: PartSpec[], classify: (x: number, y: number, z: number) => number, scale: number, flat = true,
   /** Voxel colours (`#rrggbb`) that glow, with their emissive strength 0..1. Needs `flat` (unshaded tri colours). */
   glow?: Readonly<Record<string, number>>,
 ): RigKit {
@@ -172,7 +173,7 @@ export function buildRig(
   const parents = resolveParents(specs);
   const shifts: V3[] = [];
   const issues: string[] = [];
-  const { meshes, cz, rad } = meshModelParts(m, specs.length, classify, scale, flat, closeBottom);
+  const { meshes, cz, rad } = meshModelParts(m, specs.length, classify, scale, flat, true);
   for (let p = 0; p < specs.length; p++) {
     const mesh = meshes[p];
     if (glowByRgb.size) {

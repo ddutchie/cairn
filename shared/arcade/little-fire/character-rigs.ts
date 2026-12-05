@@ -98,7 +98,7 @@ export class CharacterRigs {
       const sc = FOE_RIG_SCALE[kind] * (giant ? GIANT_RIG_SCALE : 1);
       const model = foeModel(kind, cave), glow = foeGlow(kind, cave);
       const spec = FOES[kind].rig;
-      const kit = buildRig(model, spec.parts, spec.classify, sc, true, false, glow);
+      const kit = buildRig(model, spec.parts, spec.classify, sc, true, glow);
       r = { kit, slots: kit.slot, quad: spec.gait === "quad", winged: spec.gait === "winged" };
       this.foeRigs.set(key, r);
     }
