@@ -5,7 +5,7 @@
 import { FOES, STALKER_CROUCH, type StalkerBrain, type TitanBrain } from "../little-fire/foes";
 import { CharacterRigs, type FoeRig } from "../little-fire/character-rigs";
 import type { FoeKind } from "../little-fire/models";
-import { foePose, foeSquash } from "../little-fire/passes/foes";
+import { evaluateFoe } from "../little-fire/passes/foes";
 import { DEATH_STYLE } from "../little-fire/passes/shared";
 import { TITAN_SLAM_WINDUP } from "../little-fire/night-waves";
 import type { Enemy } from "../little-fire/sim";
@@ -39,13 +39,11 @@ export function foePreview(rigs: CharacterRigs, kind: FoeKind, cave: boolean): N
     if (kind === "stalker") (foe.brain as StalkerBrain).crouch = winding ? Math.max(1, Math.round(STALKER_CROUCH * left)) : 0;
     if (kind === "titan") (foe.brain as TitanBrain).slamWindup = winding ? Math.max(1, Math.round(TITAN_SLAM_WINDUP * left)) : 0;
     const frame = { sim: { calm: false, animT: elapsed } };
-    const stride = def.strideRate?.(foe.brain as never) ?? 0.2;
-    const { pose, pitch } = foePose(frame, foe, rig, elapsed * stride, walking ? 1 : 0, 0);
-    def.lastPose?.(foe, foe.brain as never, pose, rig.kit);
+    const { pose, pitch, squash } = evaluateFoe(frame, foe, rig, { moving: walking });
     fb.drawBox(cam, -60, -60, -4, 60, 60, 0, 43, 49, 64);
     if (!dying) {
       debris = null;
-      drawRig(fb, cam, rig.kit, pose, 0, 0, 0, 0, 1.25, 1, pitch, 0, foeSquash(frame, foe));
+      drawRig(fb, cam, rig.kit, pose, 0, 0, 0, 0, 1.25, 1, pitch, 0, squash);
     } else {
       if (!debris || elapsed < last) {
         // The rig breaks from where it stood, so the first death frame already shows the pieces.

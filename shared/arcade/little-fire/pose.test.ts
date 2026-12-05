@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { CharacterRigs } from "./character-rigs";
+import { FOES } from "./foes";
+import type { FoeKind } from "./models";
+import { evaluateFoe } from "./passes/foes";
+import type { Enemy } from "./sim";
+
+const KINDS = Object.keys(FOES) as FoeKind[];
+
+function foe(kind: FoeKind, over: Partial<Enemy> = {}): Enemy {
+  return { id: 3, kind, brain: FOES[kind].brain?.(3), x: 0, y: 0, z: 0, yaw: 0, hitFlash: 0, attackCd: 0, windup: 0, windupMax: 0, ...over } as unknown as Enemy;
+}
+
+const finite = (n: number) => Number.isFinite(n);
+
+describe("one pose path for every foe", () => {
+  const rigs = new CharacterRigs();
+  for (const kind of KINDS) {
+    it(`${kind}: poses finitely in every frame state, above ground and below`, () => {
+      for (const cave of [false, true]) {
+        const rig = rigs.foeRig(kind, cave);
+        for (const calm of [false, true]) {
+          for (const state of [{}, { hitFlash: 6 }, { windup: 5, windupMax: 20 }]) {
+            for (let t = 0; t < 120; t += 7) {
+              const look = evaluateFoe({ sim: { calm, animT: t } }, foe(kind, state), rig, { moving: true });
+              expect(look.pose.parts.length).toBe(rig.kit.parts.length);
+              expect(finite(look.pose.lift) && finite(look.pitch) && finite(look.squash) && finite(look.glow)).toBe(true);
+              for (const p of look.pose.parts) expect(finite(p.pitch) && finite(p.roll) && finite(p.yaw)).toBe(true);
+            }
+          }
+        }
+      }
+    });
+  }
+
+  it("gives the same pose for the same foe on the surface rig and the cave rig", () => {
+    for (const kind of KINDS) {
+      const a = evaluateFoe({ sim: { calm: false, animT: 40 } }, foe(kind), rigs.foeRig(kind, false), { moving: true });
+      const b = evaluateFoe({ sim: { calm: false, animT: 40 } }, foe(kind), rigs.foeRig(kind, true), { moving: true });
+      expect(b.pose).toEqual(a.pose);
+      expect(b.pitch).toBe(a.pitch);
+    }
+  });
+
+  it("holds a sleeper and a planted foe's legs still", () => {
+    const rig = rigs.foeRig("skeleton", true);
+    const at = (t: number) => evaluateFoe({ sim: { calm: false, animT: t } }, foe("brute"), rigs.foeRig("brute", true), { moving: true, asleep: true }).pose;
+    expect(at(10)).toEqual(at(30));
+    const pile = foe("skeleton");
+    (pile.brain as { pile: number }).pile = 100;
+    expect(evaluateFoe({ sim: { calm: false, animT: 5 } }, pile, rig, { moving: true }).pose.lift).toBe(-6);
+  });
+});

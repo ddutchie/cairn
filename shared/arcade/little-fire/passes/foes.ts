@@ -1,7 +1,9 @@
 /**
  * Night foes: posing and squash from each kind's definition (`foes/`), the rig
- * draw, and the shatter for those that vanished since the last frame. The cave
- * pass shares `foePose` and `foeSquash`.
+ * draw, and the shatter for those that vanished since the last frame.
+ * `evaluateFoe` is the one place a foe's look is decided (stride, planted feet,
+ * gait, hooks, squash, glow): the surface pass, the cave pass and the model
+ * viewer all call it, so no pass can skip a step.
  */
 import { drawMovingRig, humanoidPose, posePart, QUAD_SLOTS, quadrupedPose, type RigPose } from "../../pixel/rig";
 import { lookOf } from "../biomes";
@@ -33,19 +35,13 @@ export function drawFoes(f: FoesFrame): void {
     // Readability floor scales with the foe's biome darkness; terrain
     // shadow and baked AO apply on top so foes sit in the world light.
     const fl = lookOf(s.zoneAt(e.x, e.y)).foeFloor;
-    const def = FOES[e.kind], brain = e.brain as never;
-    const boost = (def.glow?.(e, brain) ?? 1) * (e.champion ? 1.5 : 1);
-    const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * f.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
     // Part rig (slice 21): legs stride, arms swing, the body rocks back when hit.
     const fr = f.rigs.foeRig(e.kind, false, e.giant);
-    const strideRate = def.strideRate?.(brain) ?? 0.2;
-    const ph = s.calm ? 0 : s.animT * strideRate + e.id;
-    const mv = s.calm || def.planted?.(brain) ? 0 : 1;
-    const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
-    // Slice 25: the stalker trots on four legs, the imp hovers, the dusk bat flaps wings; brute and cinder titan walk.
-    const { pose, pitch: worldPitch } = foePose(f, e, fr, ph, mv, flinch);
+    const look = evaluateFoe(f, e, fr, { moving: true });
+    const boost = look.glow * (e.champion ? 1.5 : 1);
+    const tint = e.hitFlash > 0 ? 2.2 : 1.25 * fl * boost * f.aoAt(e.x, e.y); // flat floor; the rig darkens with distance
     const fyaw = -e.yaw + Math.PI;
-    const xf = drawMovingRig(e, fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, foeSquash(f, e));
+    const xf = drawMovingRig(e, fb, cam, fr.kit, look.pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), look.pitch, 0, look.squash);
     seen.set(e.id, { kind: e.kind, cave: false, giant: e.giant, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
   }
   // Foes killed this tick break into their parts, each kind in its own way.
@@ -67,10 +63,29 @@ export function drawFoes(f: FoesFrame): void {
   }
 }
 
-/** Foe poses: a kind's own gait (hover, flapping wings), a four-legged trot, or a walk. */
 /** What posing a foe reads, so the model viewer can pose one without a run. */
 export interface PoseFrame { readonly sim: { readonly calm: boolean; readonly animT: number } }
 
+/** How a foe looks this frame: its pose, whole-body pitch, squash and tint boost. */
+export interface FoeLookNow { pose: RigPose; pitch: number; squash: number; glow: number }
+
+/**
+ * Everything about a foe's look, in one place. `moving` is whether it may walk
+ * at all (false for a sleeper or a still preview); the kind's own `planted`
+ * stops its legs on top of that. A sleeper holds a fixed phase.
+ */
+export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, opts: { moving: boolean; asleep?: boolean }): FoeLookNow {
+  const s = f.sim;
+  const def = FOES[e.kind], brain = e.brain as never;
+  const strideRate = def.strideRate?.(brain) ?? 0.2;
+  const ph = s.calm || opts.asleep ? (opts.asleep ? e.id : 0) : s.animT * strideRate + e.id;
+  const mv = s.calm || !opts.moving || opts.asleep || def.planted?.(brain) ? 0 : 1;
+  const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
+  const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch);
+  return { pose, pitch, squash: foeSquash(f, e), glow: def.glow?.(e, brain) ?? 1 };
+}
+
+/** Foe poses: a kind's own gait (hover, flapping wings), a four-legged trot, or a walk. */
 export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
   const out = foeBasePose(f, e, fr, ph, mv, flinch);
   // A kind's last word on its pose (a skeleton's bone pile, its dance), above ground and below alike.
