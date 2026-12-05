@@ -8,7 +8,7 @@ import { PixelPainter } from "../../../pixel/painter";
 import { clamp } from "../../../pixel/kinds";
 import { assignShadows, budgetLights, edgeFade } from "../../../pixel/light-budget";
 import { type Cam3D, makeCam3D, type RigPointLight } from "../../../pixel/raster3d";
-import { drawMovingRig, drawRig, HUMANOID_SLOTS, humanoidPose } from "../../../pixel/rig";
+import { drawMovingRig, drawRig, HUMANOID_SLOTS, humanoidPose, idleLayer } from "../../../pixel/rig";
 import { hash2, rgb } from "../../../pixel/terrain";
 import { drawVoxelFlame } from "../../../pixel/voxels";
 import { CAVE_TILE, caveTileKey, CRYPT_FROM } from "../../cave";
@@ -28,7 +28,7 @@ import type { LittleFireSim } from "../../sim";
 import { evaluateFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { drawHearingDebug, drawSlamRings } from "../fx";
-import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, heroIdle, knockdownPose } from "../hero";
+import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, knockdownPose } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -527,7 +527,7 @@ export function drawCave(f: CaveFrame): void {
     if (!s.calm && swing < 0) {
       const moving = Math.abs(hero.walkPhase - f.lastWalk) > 1e-4 ? 1 : 0;
       if (s.hitstop <= 0) { f.lastWalk = hero.walkPhase; f.heroMove += (moving - f.heroMove) * 0.25; }
-      heroIdle(kit, pose, s.animT, 1 - f.heroMove);
+      idleLayer(pose, kit.slot, s.animT, 1 - f.heroMove);
     }
     const downK = knockdownPose(f, kit, pose);
     drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);

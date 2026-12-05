@@ -3,7 +3,7 @@
  * forest and what they leave at its edge.
  */
 import { bannerMesh } from "../../pixel/lowpoly";
-import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, posePart } from "../../pixel/rig";
+import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, idleLayer, posePart } from "../../pixel/rig";
 import { rgb } from "../../pixel/terrain";
 import type { FrameCtx } from "./frame";
 import { treeWind } from "./shared";
@@ -40,12 +40,11 @@ export function drawNpcs(f: NpcsFrame): void {
     const npcKit = f.rigs.getNpcRig(n.id, n.accent);
     const nearHero = (n.x - s.hero.x) ** 2 + (n.y - s.hero.y) ** 2 < 95 * 95;
     const npcPose = humanoidPose(npcKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + n.x, 0, -1, 0);
+    if (!s.calm) idleLayer(npcPose, npcKit.slot, s.t, 1, n.x);
     if (nearHero && !s.calm) {
       posePart(npcKit, npcPose, "armL")!.pitch = -1.15 + Math.sin(s.t * 0.16 + n.x) * 0.35;
       posePart(npcKit, npcPose, "armL")!.roll = -0.35;
       posePart(npcKit, npcPose, "head")!.yaw = Math.sin(s.t * 0.09 + n.x) * 0.22;
-    } else {
-      npcPose.parts[0].pitch = Math.sin(s.t * 0.05 + n.x) * 0.04;
     }
     drawMovingRig(n, fb, cam, npcKit, npcPose, n.x, n.y, n.z, -n.yaw + Math.PI, 1.1);
 
@@ -75,12 +74,11 @@ export function drawRimNomad(f: NpcsFrame): void {
     const rigKit = f.rigs.getNpcRig("peddler", nm.accent);
     const nearHero = (nm.x - s.hero.x) ** 2 + (nm.y - s.hero.y) ** 2 < 95 * 95;
     const pose = humanoidPose(rigKit.parts.length, HUMANOID_SLOTS, s.t * 0.06 + nm.x, 0, -1, 0);
+    if (!s.calm) idleLayer(pose, rigKit.slot, s.t, 1, nm.x);
     if (nearHero && !s.calm) {
       posePart(rigKit, pose, "armL")!.pitch = -1.15 + Math.sin(s.t * 0.16 + nm.x) * 0.35;
       posePart(rigKit, pose, "armL")!.roll = -0.35;
       posePart(rigKit, pose, "head")!.yaw = Math.sin(s.t * 0.09 + nm.x) * 0.22;
-    } else {
-      pose.parts[0].pitch = Math.sin(s.t * 0.05 + nm.x) * 0.04;
     }
     drawMovingRig(nm, fb, cam, rigKit, pose, nm.x, nm.y, nm.z, -nm.yaw + Math.PI, 1.12);
     const bx = nm.fireX - 20, by = nm.fireY + 10;

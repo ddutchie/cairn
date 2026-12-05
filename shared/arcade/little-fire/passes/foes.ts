@@ -5,7 +5,7 @@
  * gait, hooks, squash, glow): the surface pass, the cave pass and the model
  * viewer all call it, so no pass can skip a step.
  */
-import { drawMovingRig, humanoidPose, posePart, QUAD_SLOTS, quadrupedPose, type RigPose } from "../../pixel/rig";
+import { drawMovingRig, humanoidPose, idleLayer, posePart, QUAD_SLOTS, quadrupedPose, type RigPose } from "../../pixel/rig";
 import { lookOf } from "../biomes";
 import { CharacterRigs } from "../character-rigs";
 import { type FoeLook, FOES, foeTable } from "../foes";
@@ -84,7 +84,7 @@ export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs
   const ph = opts.asleep ? e.id : s.calm ? 0 : s.animT * strideRate + e.id;
   const mv = s.calm || !opts.moving || opts.asleep || anim?.planted?.(brain) ? 0 : 1;
   const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
-  const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch);
+  const { pose, pitch } = foePose(f, e, fr, ph, mv, flinch, !opts.asleep);
   const state = anim?.state?.(e, brain) ?? null;
   state?.apply(pose, fr.kit);
   const out = fadePose(e, state?.key ?? null, pose, s.animT, state?.blend);
@@ -92,7 +92,7 @@ export function evaluateFoe(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs
 }
 
 /** The base and action layers: gait, its adjustment, the strike wind-up and the kind's own action, then pitch. */
-export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
+export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number, idle = true): { pose: RigPose; pitch: number } {
   const s = f.sim;
   const anim = FOES[e.kind].anim, brain = e.brain as never;
   let pose: RigPose;
@@ -106,6 +106,8 @@ export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["fo
   }
   anim?.base?.(e, brain, pose, s.calm);
   if (s.calm) return { pose, pitch: worldPitch };
+  // Standing still, an upright foe breathes and looks about (its own gait or a strike takes over).
+  if (idle && mv === 0 && !fr.quad && !anim?.gait && !e.windup && !e.struck) idleLayer(pose, fr.slots, s.animT, 1, e.id * 97);
   // Tells: every strike rears back before it lands, so it can be read and dodged.
   const windup = e.windup && e.windupMax ? 1 - e.windup / e.windupMax : 0;
   const body = pose.parts[0];

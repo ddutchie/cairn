@@ -488,4 +488,6 @@ export {
   type CreatureSlots,
   creaturePose,
   hoverPose,
+  IDLE_GLANCE_EVERY,
+  idleLayer,
 } from "./rig-animation";

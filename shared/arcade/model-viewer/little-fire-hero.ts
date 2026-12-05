@@ -6,9 +6,8 @@ import type { CharacterRigs } from "../little-fire/character-rigs";
 import type { ArmorId, WeaponId } from "../little-fire/equipment";
 import type { HeroClass } from "../little-fire/models";
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
-import { Debris, drawRig, humanoidPose, partTransforms } from "../pixel/rig";
+import { Debris, drawRig, humanoidPose, IDLE_GLANCE_EVERY, idleLayer, partTransforms } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
-import { heroIdle, IDLE_GLANCE_EVERY } from "../little-fire/passes/hero";
 import type { CatalogueEntry } from "./catalogue";
 
 const IDLE = IDLE_GLANCE_EVERY, WALK = 90, SWING = 40, DEATH = 70;
@@ -24,7 +23,7 @@ export function heroPreview(rigs: CharacterRigs, cls: HeroClass, armor: ArmorId,
     const swinging = tick >= IDLE + WALK && tick < IDLE + WALK + SWING;
     const dying = tick >= IDLE + WALK + SWING;
     const pose = humanoidPose(kit.parts.length, kit.slot, elapsed * 0.2, swinging || idle ? 0 : 1, swinging ? (tick - IDLE - WALK) / SWING : -1, 0);
-    if (idle) heroIdle(kit, pose, tick, 1);
+    if (idle) idleLayer(pose, kit.slot, tick, 1);
     fb.drawBox(cam, -60, -60, -4, 60, 60, 0, 43, 49, 64);
     if (!dying) {
       debris = null;

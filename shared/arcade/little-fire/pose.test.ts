@@ -52,15 +52,14 @@ describe("one pose path for every foe", () => {
   });
 });
 
-describe("the idle hero", () => {
+describe("idle figures", () => {
   it("breathes and glances when still, and does nothing mid-walk", async () => {
-    const { heroIdle, IDLE_GLANCE_EVERY } = await import("./passes/hero");
+    const { idleLayer, IDLE_GLANCE_EVERY, humanoidPose } = await import("../pixel/rig");
     const { CharacterRigs } = await import("./character-rigs");
-    const { humanoidPose } = await import("../pixel/rig");
     const kit = new CharacterRigs().heroRig("melee", "clothes", "standard");
     const at = (t: number, still: number) => {
       const pose = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
-      heroIdle(kit, pose, t, still);
+      idleLayer(pose, kit.slot, t, still);
       return pose;
     };
     const base = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
@@ -71,5 +70,16 @@ describe("the idle hero", () => {
     const a = at(55, 1).parts[head].yaw, b = at(IDLE_GLANCE_EVERY + 55, 1).parts[head].yaw;
     expect(Math.abs(a)).toBeGreaterThan(0.4);
     expect(Math.sign(a)).toBe(-Math.sign(b));
+  });
+});
+
+describe("idle foes", () => {
+  it("an upright foe standing still breathes; a sleeper does not", () => {
+    const rigs = new CharacterRigs();
+    const fr = rigs.foeRig("brute", false);
+    const foe = { id: 3, kind: "brute", x: 0, y: 0, z: 0, yaw: 0, hitFlash: 0, attackCd: 0 } as never;
+    const lift = (t: number, asleep: boolean) => evaluateFoe({ sim: { calm: false, animT: t } }, foe, fr, { moving: false, asleep }).pose.lift;
+    expect(lift(20, false)).not.toBe(lift(65, false));
+    expect(lift(20, true)).toBe(lift(65, true));
   });
 });

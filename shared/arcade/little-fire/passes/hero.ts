@@ -4,7 +4,7 @@
  */
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
-import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, posePart, type RigKit, type RigPose } from "../../pixel/rig";
+import { drawMovingRig, HUMANOID_SLOTS, humanoidPose, idleLayer, posePart, type RigKit, type RigPose } from "../../pixel/rig";
 import type { FrameCtx } from "./frame";
 
 export type HeroFrame = Pick<FrameCtx,
@@ -32,7 +32,7 @@ export function drawHero(f: HeroFrame): void {
     const forgedSwing = h.forgedSwing && h.swingTimer > 0 && !s.calm;
     const pose = humanoidPose(kit.parts.length, kit.slot, h.walkPhase, s.calm ? 0 : f.heroMove,
       h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
-    if (!s.calm && h.swingTimer <= 0) heroIdle(kit, pose, s.animT, 1 - f.heroMove);
+    if (!s.calm && h.swingTimer <= 0) idleLayer(pose, kit.slot, s.animT, 1 - f.heroMove);
     if (forgedSwing) {
       const release = h.swingTimer / 12;
       const armR = pose.parts[HUMANOID_SLOTS.armR];
@@ -60,35 +60,6 @@ export function drawHero(f: HeroFrame): void {
     const heroZOff = -6.5 * downK;
     drawMovingRig(h, fb, cam, kit, pose, h.x + lungeX, h.y + lungeY, h.z + bob + heroZOff, -h.yaw + Math.PI, tint, f.sunExposure(h.x + lungeX, h.y + lungeY, h.z + bob + 8), heroPitch);
   }
-}
-
-/** Ticks between the idle hero's glances around, and how long one takes. */
-export const IDLE_GLANCE_EVERY = 300;
-const IDLE_GLANCE = 110;
-
-/**
- * The hero standing still: it breathes (chest and shoulders rise), shifts its
- * weight, and every few seconds looks over one shoulder and back. `still` (0..1)
- * is how far it has stopped walking, so the idle fades in as a walk settles.
- */
-export function heroIdle(kit: RigKit, pose: RigPose, t: number, still: number): void {
-  if (still <= 0.01) return;
-  const breath = Math.sin(t * 0.07) * still;
-  const sway = Math.sin(t * 0.019) * still;
-  const torso = posePart(kit, pose, "torso"), head = posePart(kit, pose, "head");
-  const armL = posePart(kit, pose, "armL"), armR = posePart(kit, pose, "armR");
-  pose.lift += 0.22 * breath;
-  if (torso) { torso.pitch -= 0.035 * breath; torso.roll += 0.04 * sway; }
-  if (armL) { armL.roll -= 0.05 * breath; armL.pitch += 0.04 * sway; }
-  if (armR) { armR.roll += 0.05 * breath; armR.pitch -= 0.04 * sway; }
-  // A glance: ease round, hold, ease back; alternate sides.
-  const n = Math.floor(t / IDLE_GLANCE_EVERY), into = t - n * IDLE_GLANCE_EVERY;
-  if (into < IDLE_GLANCE) {
-    const g = Math.sin((into / IDLE_GLANCE) * Math.PI) ** 0.6 * still * (n & 1 ? 1 : -1);
-    if (head) { head.yaw += 0.55 * g; head.pitch -= 0.06 * Math.abs(g); }
-    if (torso) torso.yaw += 0.1 * g;
-  }
-  if (head) head.roll -= 0.03 * sway;
 }
 
 export function knockdownPose(f: HeroFrame, kit: RigKit, pose: RigPose): number {

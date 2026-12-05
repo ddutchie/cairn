@@ -192,3 +192,34 @@ export function hoverPose(n: number, slots: Partial<HumanoidSlots>, t: number, m
   set("head", { pitch: -0.08 * move + flinch * 0.2, yaw: Math.sin(t * 0.9) * 0.15 });
   return { parts, lift: height + Math.sin(t * 2.1) * height * 0.3 };
 }
+
+/** Ticks between an idle figure's glances around, and how long one takes. */
+export const IDLE_GLANCE_EVERY = 300;
+const IDLE_GLANCE = 110;
+
+/**
+ * A humanoid standing still: it breathes (chest and shoulders rise), shifts its
+ * weight, and every few seconds looks over one shoulder and back. `still` (0..1)
+ * is how far it has stopped walking, so the idle fades in as a walk settles;
+ * `seed` offsets its rhythm so a crowd doesn't breathe in step.
+ */
+export function idleLayer(pose: RigPose, slots: Partial<HumanoidSlots>, t: number, still: number, seed = 0): void {
+  if (still <= 0.01) return;
+  t += seed;
+  const breath = Math.sin(t * 0.07) * still;
+  const sway = Math.sin(t * 0.019) * still;
+  const at = (i: number | undefined) => (i === undefined ? undefined : pose.parts[i]);
+  const torso = at(slots.torso), head = at(slots.head), armL = at(slots.armL), armR = at(slots.armR);
+  pose.lift += 0.22 * breath;
+  if (torso) { torso.pitch -= 0.035 * breath; torso.roll += 0.04 * sway; }
+  if (armL) { armL.roll -= 0.05 * breath; armL.pitch += 0.04 * sway; }
+  if (armR) { armR.roll += 0.05 * breath; armR.pitch -= 0.04 * sway; }
+  // A glance: ease round, hold, ease back; alternate sides.
+  const n = Math.floor(t / IDLE_GLANCE_EVERY), into = t - n * IDLE_GLANCE_EVERY;
+  if (into < IDLE_GLANCE) {
+    const g = Math.sin((into / IDLE_GLANCE) * Math.PI) ** 0.6 * still * (n & 1 ? 1 : -1);
+    if (head) { head.yaw += 0.55 * g; head.pitch -= 0.06 * Math.abs(g); }
+    if (torso) torso.yaw += 0.1 * g;
+  }
+  if (head) head.roll -= 0.03 * sway;
+}
