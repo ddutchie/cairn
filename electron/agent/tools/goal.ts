@@ -1,5 +1,5 @@
 /** get_goal / create_goal / update_goal: the session's standing objective. */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import type { GoalPhase, GoalState } from "../events";
 import { fail, ok } from "./schema";

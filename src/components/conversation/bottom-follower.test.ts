@@ -13,8 +13,9 @@ const grow = (el: HTMLElement, height: number) => Object.defineProperty(el, "scr
 describe("createBottomFollower", () => {
   let el: HTMLElement;
   let follower: BottomFollower;
-  beforeEach(() => { el = scroller(1000); el.scrollTop = 500; follower = createBottomFollower(el); });
-  afterEach(() => follower.detach());
+  // In the document, as in the app: jsdom 31 gives detached elements no computed style.
+  beforeEach(() => { el = scroller(1000); document.body.appendChild(el); el.scrollTop = 500; follower = createBottomFollower(el); });
+  afterEach(() => { follower.detach(); el.remove(); });
 
   it("follows content as it grows", () => {
     grow(el, 1800);

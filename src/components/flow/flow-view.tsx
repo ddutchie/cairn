@@ -18,7 +18,7 @@ import {
   type Edge,
   type Node,
   type NodeMouseHandler,
-  type NodeChange,
+  type NodeChangeset,
   Panel,
 } from "@xyflow/react";
 
@@ -60,6 +60,9 @@ import {
   flowNodeToRF, flowEdgeToRF, defaultData, ADD_NODE_MENU, computeGroupAssignments,
 } from "./flow-utils";
 import { Tooltip } from "@/components/ui/tooltip";
+
+/** Room round the flow when fitting it to the view (React Flow 13 reads a bare number as pixels). */
+const FIT_PADDING = "12%";
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
@@ -152,7 +155,7 @@ function IdeaFlowCanvas() {
         setNodes(incoming);
         setEdges(flow.edges.map(flowEdgeToRF));
         // Fit after React Flow has measured nodes (next frame)
-        setTimeout(() => fitView({ padding: 0.3, duration: 200 }), 50);
+        setTimeout(() => fitView({ padding: FIT_PADDING, duration: 200 }), 50);
         initialLoadDone.current = true;
       } else {
         // Subsequent loads (MCP/AI writes): merge positions to avoid viewport reset.
@@ -391,9 +394,11 @@ function IdeaFlowCanvas() {
 
   // ── Handle nodes change — intercept resize to persist size + resolve membership ──
 
-  const handleNodesChange = useCallback((changes: NodeChange[]) => {
+  const handleNodesChange = useCallback((changes: NodeChangeset<Node>) => {
+    // Read the batch before React Flow applies it (v13 passes a changeset, not an array).
+    const list = changes.toArray();
     onNodesChange(changes);
-    for (const change of changes) {
+    for (const change of list) {
       if (change.type === "dimensions" && change.resizing === false) {
         const { id, dimensions } = change;
         if (!dimensions) continue;
@@ -589,7 +594,7 @@ function IdeaFlowCanvas() {
       height: n.type === "group" ? (n.style?.height as number | undefined) : undefined,
     }));
     historyManager.push(makeAutoLayoutCmd(prevSnapshot, newSnapshot, setNodes));
-    setTimeout(() => fitView({ padding: 0.3, duration: 300 }), 50);
+    setTimeout(() => fitView({ padding: FIT_PADDING, duration: 300 }), 50);
   }, [nodes, edges, activeProjectId, setNodes, fitView]);
 
   // ── Promote idea → task ───────────────────────────────────────

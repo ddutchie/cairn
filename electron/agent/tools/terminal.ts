@@ -1,5 +1,5 @@
 /** terminal_*: persistent shells the model can type into across tool calls. */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import { clampMiddle, fail, ok } from "./schema";
 import type { SandboxMode } from "../sandbox";

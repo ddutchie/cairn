@@ -6,7 +6,7 @@
  *   CAIRN_LIVE_TESTS=1 npx vitest run electron/agent/provider.live.test.ts
  *   AGENT_LIVE_BASE_URL / AGENT_LIVE_MODEL / AGENT_LIVE_API_KEY override.
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { endpointUp, LIVE_TESTS_ENABLED } from "../lib/bench-endpoint";
 import { Gate } from "./gate";

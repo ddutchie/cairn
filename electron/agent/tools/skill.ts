@@ -6,7 +6,7 @@
  * whenever a skill file changes. A session instead gets the list once as context (`skillCatalog`),
  * and the tool returns it when called with no name.
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type AgentTool } from "../tool-types";
 import { discoverSkills, loadSkill, type SkillMeta } from "../host-store";
 import { DEFAULT_CONTEXT_WINDOW } from "../provider";

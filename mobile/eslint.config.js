@@ -11,6 +11,11 @@ const tsPlugin = require("@typescript-eslint/eslint-plugin");
 module.exports = [
   ...expoConfig,
   {
+    // ESLint 10 removed the context API eslint-plugin-react uses to detect the
+    // React version, so name it (as the root config does).
+    settings: { react: { version: require("react/package.json").version } },
+  },
+  {
     plugins: { "@typescript-eslint": tsPlugin },
     rules: {
       // Honour the _name convention for intentionally-unused vars/params.

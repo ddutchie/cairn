@@ -1,5 +1,6 @@
 /** Shared fixtures for the agent kernel tests: faux model, tools, driver. */
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, Type, type Message, type ToolResultMessage } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, type Message, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { AgentEvent } from "./events";
 import { Gate } from "./gate";
 import type { Profile, StreamFn, TurnOptions } from "./loop";

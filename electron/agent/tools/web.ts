@@ -1,7 +1,7 @@
 /** web_fetch: GET a public http(s) page and return it as text. Refuses private/loopback addresses. */
 import dns from "node:dns/promises";
 import net from "node:net";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { isPrivateAddress } from "../../../shared/net/address";
 import { defineTool, type AgentTool } from "../tool-types";
 import { clampMiddle, fail, ok } from "./schema";
