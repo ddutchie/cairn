@@ -17,8 +17,21 @@ import { meshModelParts, type Cam3D, type Framebuffer3D, type Mesh3D, type Tri3D
 
 export type V3 = [number, number, number];
 
+/**
+ * Every joint name a rig may use. Names are typed so a misspelt one is a
+ * compile error, not a pose that silently does nothing.
+ */
+export const JOINT_NAMES = [
+  "root", "body", "torso", "head", "legs", "board",
+  "legL", "legR", "armL", "armR",
+  "foreArmL", "foreArmR", "shinL", "shinR",
+  "legsL", "legsR", "legFL", "legFR", "legBL", "legBR",
+  "tail", "wingL", "wingR", "clawL", "clawR", "footL", "footR", "flipperL", "flipperR",
+] as const;
+export type JointName = (typeof JOINT_NAMES)[number];
+
 export interface RigPart {
-  name: string;
+  name: JointName;
   /** Mesh in pivot-relative coordinates. */
   mesh: Mesh3D;
   /** Pivot in the model's mesh space (at rest). */
@@ -30,7 +43,13 @@ export interface RigPart {
 export interface RigKit {
   parts: RigPart[];
   /** Part index by name (from the `PartSpec` names), so poses can address parts without knowing the order. */
-  slot: Readonly<Record<string, number>>;
+  slot: Readonly<Partial<Record<JointName, number>>>;
+  /**
+   * What looked wrong when the rig was built, without being fatal: a part no
+   * voxel went to (unless `optional`), or a set pivot outside the model.
+   * Tests assert this is empty for every shipped rig.
+   */
+  issues: readonly string[];
   /** Bounding sphere for whole-rig culling (mesh space). */
   cz: number;
   rad: number;
@@ -53,9 +72,29 @@ export interface RigPose {
 export type PivotAt = "top" | "bottom" | V3 | { top: number };
 
 export interface PartSpec {
-  name: string;
-  parent: number;
+  name: JointName;
+  /** The parent joint, by name or by index (−1 or null for a root). It must come earlier in the list. */
+  parent: number | JointName | null;
   pivot: PivotAt;
+  /** No voxels here is fine (a rig variant without arms). */
+  optional?: boolean;
+}
+
+/** A structural mistake in a rig spec: thrown at build, since specs are static. */
+export class RigSpecError extends Error {}
+
+/** Parent indices for `specs`, checking names are unique and parents come first. */
+export function resolveParents(specs: readonly PartSpec[]): number[] {
+  const seen = new Map<string, number>();
+  return specs.map((spec, i) => {
+    if (seen.has(spec.name)) throw new RigSpecError(`joint "${spec.name}" is declared twice`);
+    seen.set(spec.name, i);
+    const p = spec.parent;
+    const index = p === null ? -1 : typeof p === "number" ? p : seen.get(p);
+    if (index === undefined) throw new RigSpecError(`joint "${spec.name}" names parent "${String(p)}" before it is declared`);
+    if (index < -1 || index >= i) throw new RigSpecError(`joint "${spec.name}" has parent ${index}, which is not an earlier joint`);
+    return index;
+  });
 }
 
 /**
@@ -72,6 +111,8 @@ export function buildRig(
   const glowByRgb = new Map<number, number>();
   for (const [hex, emit] of Object.entries(glow ?? {})) glowByRgb.set(parseInt(hex.slice(1), 16), emit);
   const parts: RigPart[] = [];
+  const parents = resolveParents(specs);
+  const issues: string[] = [];
   const { meshes, cz, rad } = meshModelParts(m, specs.length, classify, scale, flat, closeBottom);
   for (let p = 0; p < specs.length; p++) {
     const mesh = meshes[p];
@@ -90,6 +131,8 @@ export function buildRig(
     }
     const spec = specs[p];
     const pv = spec.pivot;
+    if (!mesh.tris.length && !spec.optional) issues.push(`joint "${spec.name}" got no voxels`);
+    if (Array.isArray(pv) && Math.hypot(pv[0], pv[1], pv[2] - cz) > rad * 1.2 + 1) issues.push(`joint "${spec.name}" pivot lies outside the model`);
     const pivot: V3 = !mesh.tris.length
       ? [0, 0, 0]
       : Array.isArray(pv)
@@ -100,12 +143,11 @@ export function buildRig(
       t.bx -= pivot[0]; t.by -= pivot[1]; t.bz -= pivot[2];
       t.cx -= pivot[0]; t.cy -= pivot[1]; t.cz -= pivot[2];
     }
-    parts.push({ name: spec.name, mesh, pivot, parent: spec.parent });
+    parts.push({ name: spec.name, mesh, pivot, parent: parents[p] });
   }
-  // No prototype, so a part named like an Object.prototype key still gets its own slot.
-  const slot: Record<string, number> = Object.create(null);
+  const slot: Partial<Record<JointName, number>> = {};
   specs.forEach((spec, i) => { slot[spec.name] = i; });
-  return { parts, slot, cz, rad: rad * 1.2 };
+  return { parts, slot, cz, rad: rad * 1.2, issues };
 }
 
 /**
@@ -113,7 +155,7 @@ export function buildRig(
  * that name (a bat has no arms). Prefer this to `pose.parts[i]`: indices
  * differ between rigs, names don't.
  */
-export function posePart(kit: RigKit, pose: RigPose, name: string): PartPose | undefined {
+export function posePart(kit: RigKit, pose: RigPose, name: JointName): PartPose | undefined {
   const i = kit.slot[name];
   return i === undefined ? undefined : pose.parts[i];
 }

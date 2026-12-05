@@ -14,7 +14,8 @@ export const BIPED_PARTS: PartSpec[] = [
  */
 export function bipedRig(c: number, legZ: number, headZ: number, armDx: number, armZ?: readonly [number, number]): FoeRigSpec {
   return {
-    parts: BIPED_PARTS,
+    // No arm offset means an armless body: its arm joints stay, empty.
+    parts: armDx ? BIPED_PARTS : BIPED_PARTS.map(p => (p.name === "armL" || p.name === "armR" ? { ...p, optional: true } : p)),
     classify: (x, _y, z) => {
       if (armDx && Math.abs(x - c) >= armDx && (!armZ || (z >= armZ[0] && z <= armZ[1]))) return x < c ? 4 : 5;
       if (z < legZ) return x < c ? 1 : 2;

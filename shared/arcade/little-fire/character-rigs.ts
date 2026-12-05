@@ -1,4 +1,4 @@
-import { buildRig, HUMANOID_PARTS, HUMANOID_SLOTS, type HumanoidSlots, type PartSpec, type RigKit } from "../pixel/rig";
+import { buildRig, HUMANOID_PARTS, type HumanoidSlots, type PartSpec, type RigKit } from "../pixel/rig";
 import type { ArmorId, WeaponId } from "./equipment";
 import { FOES, foeTable } from "./foes";
 import { BIPED_PARTS as HERO_PARTS } from "./foes/biped";
@@ -12,7 +12,6 @@ const PENGUIN_PARTS: PartSpec[] = [
   { name: "flipperR", parent: 0, pivot: "top" },
 ];
 
-const HERO_SLOTS: Partial<HumanoidSlots> = HUMANOID_SLOTS;
 
 export interface FoeRig { kit: RigKit; slots: Partial<HumanoidSlots>; quad: boolean; winged: boolean }
 
@@ -57,7 +56,7 @@ export class CharacterRigs {
       const model = foeModel(kind, cave), glow = foeGlow(kind, cave);
       const spec = FOES[kind].rig;
       const kit = buildRig(model, spec.parts, spec.classify, sc, true, false, glow);
-      r = { kit, slots: HERO_SLOTS, quad: spec.gait === "quad", winged: spec.gait === "winged" };
+      r = { kit, slots: kit.slot, quad: spec.gait === "quad", winged: spec.gait === "winged" };
       this.foeRigs.set(key, r);
     }
     return r;
