@@ -24,6 +24,7 @@ import { PixelPainter, type PixelBackend } from "../pixel/painter";
 import { arcadeFx, vignetteFor } from "../pixel/fx-settings";
 import { PostFx } from "../pixel/post";
 import { projectToScreen } from "../pixel/camera3d";
+import { getForestMeshes } from "./models";
 import { fireLightAtten, phaseGrade, rigSun, sunVisibility } from "../pixel/daycycle";
 import { GroundDecals } from "../pixel/decals";
 import { FxTicker } from "../pixel/scene3d";
@@ -727,6 +728,18 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly heatFires: { x: number; y: number; z: number; k: number; d: number }[] = [];
   private readonly heatOut = new Float32Array(16);
 
+  /** Where the runestone sits on screen this frame, so a tap on it reads the story (`sim.runestoneHit`). */
+  private publishRunestone(cam: Cam3D): void {
+    const s = this.sim;
+    const stone = s.state === "play" && !s.cave ? s.rocks.find(r => r.kind === "runestone") : undefined;
+    if (!stone) { s.runestoneHit = null; return; }
+    const mesh = getForestMeshes().runestone;
+    const cz = stone.z + mesh.cz * stone.scale;
+    const c = this.toScreen2D(cam, stone.x, stone.y, cz);
+    const top = this.toScreen2D(cam, stone.x, stone.y, cz + mesh.rad * stone.scale);
+    s.runestoneHit = c && top ? { x: c.x, y: c.y, r: Math.max(8, Math.abs(c.y - top.y)) } : null;
+  }
+
   private toScreen2D(cam: Cam3D, wx: number, wy: number, wz: number) {
     return projectToScreen(cam, this.fb.w, this.fb.h, this.W, this.H, wx, wy, wz);
   }
@@ -1083,6 +1096,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       horFrac: 0.35,
     });
     this.stepWeather(cam);
+    this.publishRunestone(cam);
     this.stepFlashes();
     this.stepWakeAndPrints();
     this.lastCam = cam;

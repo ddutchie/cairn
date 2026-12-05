@@ -44,7 +44,6 @@ export function drawFoes(f: FoesFrame): void {
     const flinch = e.hitFlash > 0 ? e.hitFlash / 8 : 0;
     // Slice 25: the stalker trots on four legs, the imp hovers, the dusk bat flaps wings; brute and cinder titan walk.
     const { pose, pitch: worldPitch } = foePose(f, e, fr, ph, mv, flinch);
-    def.lastPose?.(e, brain, pose, fr.kit);
     const fyaw = -e.yaw + Math.PI;
     const xf = drawMovingRig(e, fb, cam, fr.kit, pose, e.x, e.y, e.z + bob, fyaw, tint, f.sunExposure(e.x, e.y, e.z + bob + 8), worldPitch, 0, foeSquash(f, e));
     seen.set(e.id, { kind: e.kind, cave: false, giant: e.giant, x: e.x, y: e.y, z: e.z + bob, yaw: fyaw, xf });
@@ -73,6 +72,13 @@ export function drawFoes(f: FoesFrame): void {
 export interface PoseFrame { readonly sim: { readonly calm: boolean; readonly animT: number } }
 
 export function foePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
+  const out = foeBasePose(f, e, fr, ph, mv, flinch);
+  // A kind's last word on its pose (a skeleton's bone pile, its dance), above ground and below alike.
+  FOES[e.kind].lastPose?.(e, e.brain as never, out.pose, fr.kit);
+  return out;
+}
+
+function foeBasePose(f: PoseFrame, e: Enemy, fr: ReturnType<CharacterRigs["foeRig"]>, ph: number, mv: number, flinch: number): { pose: RigPose; pitch: number } {
   const s = f.sim;
   const def = FOES[e.kind], brain = e.brain as never;
   let pose: RigPose;

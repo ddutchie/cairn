@@ -173,3 +173,20 @@ describe("champions", () => {
     expect(sim.enemies.length).toBe(foes + 2);
   });
 });
+
+describe("bone piles in the cavern", () => {
+  it("fold to the ground through the shared pose, so the cave pass draws the heap", async () => {
+    const { foePose } = await import("./passes/foes");
+    const { CharacterRigs } = await import("./character-rigs");
+    const sim = field();
+    const e = sim.spawnWaveEnemy("skeleton");
+    e.cave = true;
+    const rigs = new CharacterRigs();
+    const rig = rigs.foeRig("skeleton", true);
+    const standing = foePose({ sim }, e, rig, 0, 1, 0).pose.lift;
+    (e.brain as SkeletonBrain).pile = BONE_PILE_TICKS;
+    const pile = foePose({ sim }, e, rig, 0, 0, 0).pose.lift;
+    expect(pile).toBe(-6);
+    expect(pile).toBeLessThan(standing);
+  });
+});

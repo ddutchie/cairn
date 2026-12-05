@@ -716,6 +716,8 @@ export class LittleFireSim implements RendererPort {
   storyText = "";
   storyTimer = 0;
   storyDuration = 160;
+  /** The runestone's circle on screen, set by the renderer each frame; null when it is not drawn. */
+  runestoneHit: { x: number; y: number; r: number } | null = null;
   shake = 0;
   flash = 0;
   /** What ended the run: orbit the fallen hero or the dead fire on the game-over shot. */
@@ -1882,8 +1884,9 @@ export class LittleFireSim implements RendererPort {
   }
 
   /** Opens the story so far, read off the runestone; the world holds still until it closes. */
-  readRunestone(): boolean {
-    if (!this.nearbyRunestone || this.storyCard) return false;
+  readRunestone(fromTap = false): boolean {
+    if (this.storyCard || this.state !== "play" || this.cave) return false;
+    if (!fromTap && !this.nearbyRunestone) return false;
     const lines = storySoFar(this.day, !!this.guardian?.defeated, this.village?.cottages[0]?.name);
     this.openStoryCard({
       kind: "lore",
@@ -2355,6 +2358,10 @@ export class LittleFireSim implements RendererPort {
       this.performAction();
       return;
     }
+
+    // A tap on the runestone itself reads the story, from wherever the hero stands.
+    const rs = this.runestoneHit;
+    if (rs && Math.hypot(x - rs.x, y - rs.y) <= rs.r && this.readRunestone(true)) return;
 
     this.dragOrigin = { x, y };
     this.dragCurrent = { x, y };

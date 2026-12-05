@@ -23,7 +23,7 @@ import { CAVE_DRIP_LAND_TICK, caveDripCycle, nearbyCaveScenery } from "../../cav
 import { titanBrain } from "../../foes";
 import { getForestMeshes } from "../../models";
 import { MAX_RELICS, RELIC_BY_ID, relicColor, relicLine } from "../../relics";
-import { FOE_MASS } from "../../foes";
+import { FOE_MASS, FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
 import { foePose, foeSquash } from "../foes";
 import type { FrameCtx } from "../frame";
@@ -499,9 +499,10 @@ export function drawCave(f: CaveFrame): void {
     const rig = f.rigs.foeRig(e.kind, !!e.cave);
     // Sleepers hold still and sit darker until they stir.
     const asleep = (e.dormant ?? 0) > 0;
-    const { pose, pitch } = foePose(f, e, rig, asleep || s.calm ? e.id : phase, asleep ? 0 : 1, e.hitFlash / 8);
+    const planted = FOES[e.kind].planted?.(e.brain as never) ?? false;
+    const { pose, pitch } = foePose(f, e, rig, asleep || s.calm ? e.id : phase, asleep || planted ? 0 : 1, e.hitFlash / 8);
     const yaw = -e.yaw + Math.PI;
-    const xf = drawMovingRig(e, fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2, 1, pitch, 0, foeSquash(f, e));
+    const xf = drawMovingRig(e, fb, cam, rig.kit, pose, e.x, e.y, e.z, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2 * (FOES[e.kind].glow?.(e, e.brain as never) ?? 1), 1, pitch, 0, foeSquash(f, e));
     caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: e.z, yaw, xf });
   }
   // Cavern kills shatter too, in the crystal breed's colours.

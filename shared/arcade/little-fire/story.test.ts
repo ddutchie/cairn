@@ -43,6 +43,20 @@ describe("the story channel and the runestone", () => {
   });
 });
 
+describe("tapping the runestone", () => {
+  it("reads the story from anywhere when the tap lands on the stone", () => {
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("melee");
+    Object.assign(sim.hero, { x: 0, y: 0 });
+    sim.runestoneHit = { x: 60, y: 120, r: 12 };
+    sim.down(200, 200);
+    sim.up();
+    expect(sim.storyCard).toBeNull();
+    sim.down(64, 116);
+    expect(sim.storyCard?.kind).toBe("lore");
+  });
+});
+
 describe("rain on a tall screen", () => {
   it("fills the screen to the bottom and grows the pool with it", () => {
     const fx = new WeatherFx(140, 7, 233 * 320);
