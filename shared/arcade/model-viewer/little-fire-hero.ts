@@ -37,8 +37,10 @@ export function heroPreview(rigs: CharacterRigs, cls: HeroClass, armor: ArmorId,
       if (!debris || (elapsed !== last && elapsed !== last + 1)) {
         // Rebuilt from the death's first tick whenever time jumps (a capture, a held move let go), so
         // every frame shows the same pieces; the intact rig is never drawn under them.
+        const deathStart = elapsed - (tick - (IDLE + WALK + SWING));
+        const deathPose = humanoidPose(kit.parts.length, kit.slot, deathStart * 0.2, 1, -1, 0);
         debris = new Debris(48, mulberry32(9));
-        debris.shatter(kit, rigTransforms(kit, pose), 0, 0, 0, 0, 0, -1.2, 1);
+        debris.shatter(kit, rigTransforms(kit, deathPose), 0, 0, 0, 0, 0, -1.2, 1);
         for (let i = IDLE + WALK + SWING; i < tick; i++) debris.step(() => 0);
       } else if (elapsed !== last) {
         debris.step(() => 0);

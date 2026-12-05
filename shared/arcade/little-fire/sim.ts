@@ -3671,12 +3671,13 @@ export class LittleFireSim implements RendererPort {
   private suspendSurface(seed: number): () => void {
     const surfaceHero = { ...this.hero };
     const { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, drops, deaths, trees, rand } = this;
-    const { t, animT, nextId, hitstop, shake, flash, furthestDist } = this;
+    const { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt } = this;
     const restore = () => {
-      Object.assign(this, { t, animT, nextId, hitstop, shake, flash, furthestDist });
+      Object.assign(this, { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt });
       Object.assign(this, { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, drops, deaths, trees, rand });
       const hp = this.hero.hp, maxHp = this.hero.maxHp;
       Object.assign(this.hero, surfaceHero, { hp, maxHp });
+      this.slow.reset();
     };
     Object.assign(this, { enemies: [], projectiles: [], foeShots: [], particles: [], pops: [], shockwaves: [],
       scorches: [], drops: [], deaths: [], trees: [], rand: seededRandom(seed) });

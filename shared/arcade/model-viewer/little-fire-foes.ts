@@ -43,17 +43,19 @@ export function foePreview(rigs: CharacterRigs, kind: FoeKind, cave: boolean): N
       if (tick < m.ticks) { move = m; break; }
       tick -= m.ticks;
     }
-    stageMove(foe, move, tick);
-    const frame = { sim: { calm: false, animT: elapsed } };
-    const { pose, pitch, squash, glow } = evaluateFoe(frame, foe, rig, { moving: !!move?.moving });
     fb.drawBox(cam, -60, -60, -4, 60, 60, 0, 43, 49, 64);
     if (move) {
       debris = null;
+      stageMove(foe, move, tick);
+      const { pose, pitch, squash, glow } = evaluateFoe({ sim: { calm: false, animT: elapsed } }, foe, rig, { moving: !!move.moving });
       const tint = foe.hitFlash > 0 ? 2.2 : 1.25 * glow;
       drawRig(fb, cam, rig.kit, pose, 0, 0, 0, 0, tint, 1, pitch, 0, squash);
     } else {
       if (!debris || jumped) {
-        // The rig breaks from where it stood, rebuilt from the death's first tick whenever time jumps.
+        // The rig breaks from its death-start pose, rebuilt from tick 0 whenever time jumps.
+        const deathFoe = showcaseFoe(kind);
+        stageMove(deathFoe, null, 0);
+        const { pose } = evaluateFoe({ sim: { calm: false, animT: elapsed - tick } }, deathFoe, rig, { moving: false });
         debris = new Debris(48, mulberry32(21));
         debris.shatter(rig.kit, rigTransforms(rig.kit, pose), 0, 0, 0, 0, 0, -1.4 / Math.sqrt(def.tuning.mass), 1, DEATH_STYLE[kind]);
         for (let i = 0; i < tick; i++) debris.step(() => 0);

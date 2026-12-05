@@ -112,9 +112,12 @@ describe("held weapons", () => {
       && [0, 1].every((i) => Math.min(a.hi[i], b.hi[i]) - Math.max(a.lo[i], b.lo[i]) > 0.01);
     for (const cls of ["range", "magic", "melee"] as HeroClass[]) for (const weapon of Object.keys(WEAPONS) as WeaponId[]) {
       const kit = rigs.heroRig(cls, "clothes", weapon);
-      const pose = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
+      // Zero pose keeps foreArmR axis-aligned so every hand face is checked (foreArmR and its held weapon move rigidly together).
+      const pose = { lift: 0, parts: kit.parts.map(() => ({ pitch: 0, roll: 0, yaw: 0 })) };
       const xf = partTransforms(kit, pose);
-      const hand = faces(kit.parts[kit.slot.foreArmR!].mesh.tris, xf[kit.slot.foreArmR!]);
+      const handTris = kit.parts[kit.slot.foreArmR!].mesh.tris;
+      const hand = faces(handTris, xf[kit.slot.foreArmR!]);
+      expect(hand.length, `${cls}/${weapon} hand faces`).toBe(handTris.length);
       const held = heldTransforms(kit, xf, kit.held!)[0];
       const clash = faces(held.mesh.tris, held.xf).filter((f) => hand.some((h) => fights(f, h)));
       expect(clash.length, `${cls}/${weapon}`).toBe(0);

@@ -43,6 +43,14 @@ interface Drop {
  * before it could wrap, and respawned at the top.
  */
 const PAN_TOP = -20;
+/**
+ * Bottom padding for `pan`'s wrap band (`h + PAN_BOTTOM`), and `step`'s removal
+ * bound (`h + STEP_BOTTOM`). Keeping `PAN_BOTTOM <= STEP_BOTTOM - 5` (below the
+ * removal bound by more than rain's 4.2 px/tick fall) ensures an upward-wrapped
+ * drop survives the next `step` instead of respawning at the top.
+ */
+const PAN_BOTTOM = 3;
+const STEP_BOTTOM = 8;
 
 export class WeatherFx {
   private readonly pool: Drop[] = [];
@@ -110,7 +118,7 @@ export class WeatherFx {
       const falls = type === "rain" || type === "snow";
       if (falls && d.x < -12) d.x += w + 24;
       else if (falls && d.x > w + 12) d.x -= w + 24;
-      const out = d.life <= 0 || d.y > h + 8 || d.y < PAN_TOP || d.x < -12 || d.x > w + 12;
+      const out = d.life <= 0 || d.y > h + STEP_BOTTOM || d.y < PAN_TOP || d.x < -12 || d.x > w + 12;
       if (out) {
         if (pool.length > target) pool.splice(i, 1);
         else pool[i] = this.spawn(false);
@@ -174,14 +182,18 @@ export class WeatherFx {
     // The same band drops live in (spawn starts them up to 18 px above the top, and up to 22 px
     // upwind of a side): narrower, and every new drop would wrap to the far edge at the first pan.
     const xMin = -24, xSpan = w + 48;
-    const yMin = PAN_TOP, ySpan = h + 32;
+    const yMin = PAN_TOP, ySpan = h + PAN_BOTTOM - PAN_TOP;
     const pool = this.pool;
     for (let i = 0; i < pool.length; i++) {
       const d = pool[i];
       let nx = d.x + dx * d.depth;
       let ny = d.y + dy * d.depth;
-      if (nx < xMin || nx >= xMin + xSpan) nx = xMin + ((((nx - xMin) % xSpan) + xSpan) % xSpan);
-      if (ny < yMin || ny >= yMin + ySpan) ny = yMin + ((((ny - yMin) % ySpan) + ySpan) % ySpan);
+      if (dx !== 0 && (nx < xMin || nx >= xMin + xSpan)) nx = xMin + ((((nx - xMin) % xSpan) + xSpan) % xSpan);
+      if (dy !== 0 && (ny < yMin || ny >= yMin + ySpan)) {
+        ny = yMin + ((((ny - yMin) % ySpan) + ySpan) % ySpan);
+        // Re-spread horizontally on off-screen vertical wraps so zero-wind panning doesn't loop the same columns.
+        nx = xMin + this.rnd() * xSpan;
+      }
       d.x = nx;
       d.y = ny;
     }
