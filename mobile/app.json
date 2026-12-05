@@ -2,7 +2,7 @@
   "expo": {
     "name": "Cairn",
     "slug": "cairn-mobile",
-    "version": "0.1.22",
+    "version": "0.1.23",
     "orientation": "portrait",
     "scheme": "cairn",
     "userInterfaceStyle": "automatic",
