@@ -28,7 +28,7 @@ import type { LittleFireSim } from "../../sim";
 import { evaluateFoe } from "../foes";
 import type { FrameCtx } from "../frame";
 import { drawHearingDebug, drawSlamRings } from "../fx";
-import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, knockdownPose } from "../hero";
+import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, heroIdle, knockdownPose } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
 import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
@@ -62,7 +62,7 @@ export type CaveFrame = Pick<FrameCtx,
   | "H" | "W" | "aoAt" | "applyPost" | "band" | "bannerBar" | "bevelButton" | "bevelPanel" | "blitFB" | "cam"
   | "caveBossRigs" | "caveCamLevel" | "caveCamRoom" | "caveChunks" | "caveImpacts" | "caveMapCache"
   | "chestRevealRoom" | "chestRevealStart" | "circle" | "clearings" | "clip" | "configurePost" | "cozyBlend"
-  | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb"
+  | "cx" | "cy" | "debris" | "debrisTick" | "decals" | "detailFocus" | "drawCompass" | "fb" | "heroMove" | "lastWalk"
   | "fireflies" | "flashes" | "fog" | "heightAt" | "heightFn" | "heroMove" | "lastCam" | "lastWakeSteps"
   | "lastWalk" | "line" | "liveFoes" | "pill" | "pitBaseZ" | "probeWeaponAcoustics" | "propR2" | "px" | "rect"
   | "rigs" | "sim" | "speechBubble" | "splatTick" | "stepCaveBlows" | "stepFlashes" | "strokeRect" | "sunExposure"
@@ -524,6 +524,11 @@ export function drawCave(f: CaveFrame): void {
     const kit = f.rigs.heroRig(s.heroClass, s.armor, s.weapon);
     const swing = hero.swingTimer > 0 ? 1 - hero.swingTimer / 12 : -1;
     const pose = humanoidPose(kit.parts.length, kit.slot, hero.walkPhase, 1, swing, hero.hurtTimer / 20);
+    if (!s.calm && swing < 0) {
+      const moving = Math.abs(hero.walkPhase - f.lastWalk) > 1e-4 ? 1 : 0;
+      if (s.hitstop <= 0) { f.lastWalk = hero.walkPhase; f.heroMove += (moving - f.heroMove) * 0.25; }
+      heroIdle(kit, pose, s.animT, 1 - f.heroMove);
+    }
     const downK = knockdownPose(f, kit, pose);
     drawMovingRig(hero, fb, cam, kit, pose, hero.x, hero.y, hero.z - 6.5 * downK, -hero.yaw + Math.PI, 1.3, 1, -Math.PI * 0.48 * downK);
     drawHealGlow(f, cam);

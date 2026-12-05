@@ -1,5 +1,5 @@
 /**
- * The hero's rig in the viewer: walk, a swing, then death, with the weapon
+ * The hero's rig in the viewer: idle, walk, a swing, then death, with the weapon
  * held at the hand socket and breaking away on its own.
  */
 import type { CharacterRigs } from "../little-fire/character-rigs";
@@ -8,10 +8,11 @@ import type { HeroClass } from "../little-fire/models";
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
 import { Debris, drawRig, humanoidPose, partTransforms } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
+import { heroIdle, IDLE_GLANCE_EVERY } from "../little-fire/passes/hero";
 import type { CatalogueEntry } from "./catalogue";
 
-const WALK = 90, SWING = 40, DEATH = 70;
-export const HERO_PREVIEW_TICKS = WALK + SWING + DEATH;
+const IDLE = IDLE_GLANCE_EVERY, WALK = 90, SWING = 40, DEATH = 70;
+export const HERO_PREVIEW_TICKS = IDLE + WALK + SWING + DEATH;
 
 export function heroPreview(rigs: CharacterRigs, cls: HeroClass, armor: ArmorId, weapon: WeaponId): NonNullable<CatalogueEntry["preview"]> {
   let debris: Debris | null = null;
@@ -19,9 +20,11 @@ export function heroPreview(rigs: CharacterRigs, cls: HeroClass, armor: ArmorId,
   const draw = (fb: Framebuffer3D, cam: Cam3D, elapsed: number): string => {
     const kit = rigs.heroRig(cls, armor, weapon);
     const tick = elapsed % HERO_PREVIEW_TICKS;
-    const swinging = tick >= WALK && tick < WALK + SWING;
-    const dying = tick >= WALK + SWING;
-    const pose = humanoidPose(kit.parts.length, kit.slot, elapsed * 0.2, swinging ? 0 : 1, swinging ? (tick - WALK) / SWING : -1, 0);
+    const idle = tick < IDLE;
+    const swinging = tick >= IDLE + WALK && tick < IDLE + WALK + SWING;
+    const dying = tick >= IDLE + WALK + SWING;
+    const pose = humanoidPose(kit.parts.length, kit.slot, elapsed * 0.2, swinging || idle ? 0 : 1, swinging ? (tick - IDLE - WALK) / SWING : -1, 0);
+    if (idle) heroIdle(kit, pose, tick, 1);
     fb.drawBox(cam, -60, -60, -4, 60, 60, 0, 43, 49, 64);
     if (!dying) {
       debris = null;
@@ -37,7 +40,7 @@ export function heroPreview(rigs: CharacterRigs, cls: HeroClass, armor: ArmorId,
       debris.draw(fb, cam);
     }
     last = elapsed;
-    return dying ? "DEATH" : swinging ? "SWING" : "WALK";
+    return dying ? "DEATH" : swinging ? "SWING" : idle ? "IDLE" : "WALK";
   };
   const focus = () => {
     const kit = rigs.heroRig(cls, armor, weapon);

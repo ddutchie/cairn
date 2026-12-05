@@ -51,3 +51,25 @@ describe("one pose path for every foe", () => {
     expect(evaluateFoe({ sim: { calm: false, animT: 5 } }, pile, rig, { moving: true }).pose.lift).toBe(-6);
   });
 });
+
+describe("the idle hero", () => {
+  it("breathes and glances when still, and does nothing mid-walk", async () => {
+    const { heroIdle, IDLE_GLANCE_EVERY } = await import("./passes/hero");
+    const { CharacterRigs } = await import("./character-rigs");
+    const { humanoidPose } = await import("../pixel/rig");
+    const kit = new CharacterRigs().heroRig("melee", "clothes", "standard");
+    const at = (t: number, still: number) => {
+      const pose = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
+      heroIdle(kit, pose, t, still);
+      return pose;
+    };
+    const base = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
+    expect(at(40, 0)).toEqual(base);
+    expect(at(22, 1).lift).not.toBe(at(67, 1).lift);
+    const head = kit.slot.head!;
+    // Mid-glance the head turns; the next glance turns the other way.
+    const a = at(55, 1).parts[head].yaw, b = at(IDLE_GLANCE_EVERY + 55, 1).parts[head].yaw;
+    expect(Math.abs(a)).toBeGreaterThan(0.4);
+    expect(Math.sign(a)).toBe(-Math.sign(b));
+  });
+});
