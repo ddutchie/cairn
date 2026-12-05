@@ -37,12 +37,21 @@ interface Drop {
   phase: number;
 }
 
+/**
+ * The top of the band drops live in: `pan` wraps above it, and `step` drops what
+ * climbs past it. One edge for both, or snow panned upward would be dropped
+ * before it could wrap, and respawned at the top.
+ */
+const PAN_TOP = -20;
+
 export class WeatherFx {
   private readonly pool: Drop[] = [];
   private readonly rnd: () => number;
   private type: WeatherType = "none";
   private w = 1;
   private h = 1;
+  /** The screen's area in display pixels, which sets the pool (the framebuffer may be capped smaller). */
+  private area = 1;
   private wind = 0;
 
   /**
@@ -57,7 +66,7 @@ export class WeatherFx {
   /** The pool size for the current screen. */
   private poolCap(): number {
     if (this.refArea <= 0) return this.cap;
-    return Math.round(this.cap * Math.min(3, Math.max(1, (this.w * this.h) / this.refArea)));
+    return Math.round(this.cap * Math.min(3, Math.max(1, this.area / this.refArea)));
   }
 
   get count(): number {
@@ -67,10 +76,12 @@ export class WeatherFx {
   /**
    * One sim tick. `intensity` 0..1 sets the live share of the cap; `wind`
    * (−1..1, + blows right) slants rain and pushes snow, ash, and dust.
+   * `area` is the screen in display pixels when `w`×`h` is a smaller framebuffer.
    */
-  step(type: WeatherType, intensity: number, wind: number, w: number, h: number): void {
+  step(type: WeatherType, intensity: number, wind: number, w: number, h: number, area = w * h): void {
     this.w = w;
     this.h = h;
+    this.area = area;
     this.wind = wind;
     if (type !== this.type) {
       this.type = type;
@@ -99,7 +110,7 @@ export class WeatherFx {
       const falls = type === "rain" || type === "snow";
       if (falls && d.x < -12) d.x += w + 24;
       else if (falls && d.x > w + 12) d.x -= w + 24;
-      const out = d.life <= 0 || d.y > h + 8 || d.y < -10 || d.x < -12 || d.x > w + 12;
+      const out = d.life <= 0 || d.y > h + 8 || d.y < PAN_TOP || d.x < -12 || d.x > w + 12;
       if (out) {
         if (pool.length > target) pool.splice(i, 1);
         else pool[i] = this.spawn(false);
@@ -163,7 +174,7 @@ export class WeatherFx {
     // The same band drops live in (spawn starts them up to 18 px above the top, and up to 22 px
     // upwind of a side): narrower, and every new drop would wrap to the far edge at the first pan.
     const xMin = -24, xSpan = w + 48;
-    const yMin = -20, ySpan = h + 32;
+    const yMin = PAN_TOP, ySpan = h + 32;
     const pool = this.pool;
     for (let i = 0; i < pool.length; i++) {
       const d = pool[i];

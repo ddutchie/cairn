@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WeatherFx } from "../pixel/weather";
-import { dawnLine, FINAL_NIGHT, storySoFar } from "./acts";
+import { dawnLine, FINAL_NIGHT, storySoFar, valhallaLine } from "./acts";
 import { LittleFireSim } from "./sim";
 
 const SIZE = { width: 233, height: 320 };
@@ -150,5 +150,43 @@ describe("the runestone lights up for an unread line", () => {
     sim.storyCard = null;
     Object.assign(sim, { day: 2 });
     expect(sim.runestoneUnread).toBe(true);
+  });
+});
+
+describe("the runestone's story as it happened", () => {
+  it("tells the dawns before the guardian fell as they were", () => {
+    // Slain on night 9: dawns 8 and 9 came before it.
+    const late = storySoFar(12, { guardianSlainDay: 9 });
+    expect(late).toContain(dawnLine(8, false));
+    expect(late).toContain(dawnLine(9, false));
+    // Slain in the cavern on day 7: both dawns after tell of the ember.
+    const early = storySoFar(12, { guardianSlainDay: 7 });
+    expect(early).toContain(dawnLine(8, true));
+    expect(early).toContain(dawnLine(9, true));
+  });
+
+  it("keeps the Valhalla lines a Valhalla-mode run was told at each oath", () => {
+    const lines = storySoFar(3, { valhallaRun: true, oathDay: 2, cottage: "ROADMAP" });
+    expect(lines).toContain(valhallaLine(2, "ROADMAP"));
+    expect(lines).not.toContain(valhallaLine(3, "ROADMAP"));
+  });
+
+  it("closes while the debug freeze is on, the world still held", () => {
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("melee");
+    sim.frozen = true;
+    expect(sim.readRunestone(true)).toBe(true);
+    const day = sim.cycleTick;
+    for (let i = 0; i < 200; i++) sim.step();
+    expect(sim.storyCardReady).toBe(true);
+    expect(sim.cycleTick).toBe(day);
+  });
+
+  it("starts a new run with no old story on the ticker", () => {
+    const sim = new LittleFireSim(SIZE);
+    sim.startGame("melee");
+    sim.tellStory("AN OLD LINE");
+    sim.startGame("melee");
+    expect(sim.storyTimer).toBe(0);
   });
 });

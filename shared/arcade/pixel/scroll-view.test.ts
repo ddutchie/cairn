@@ -63,3 +63,34 @@ describe("ScrollView", () => {
     expect(s.release()).toBe(1);
   });
 });
+
+describe("ScrollView stops cleanly", () => {
+  const make = () => {
+    const v = new ScrollView({ autoSpeed: 0, startHold: 0, resumeAfter: 10 });
+    v.setSize(1000, 100);
+    return v;
+  };
+
+  it("lets go with no flick when the finger held still first", () => {
+    const v = make();
+    v.grab(180);
+    v.drag(120);
+    for (let i = 0; i < 120; i++) v.step();
+    v.release();
+    const at = v.offset;
+    for (let i = 0; i < 30; i++) v.step();
+    expect(v.offset).toBe(at);
+  });
+
+  it("drops a cancelled drag", () => {
+    const v = make();
+    v.grab(180);
+    v.drag(150);
+    v.cancel();
+    expect(v.isDragging).toBe(false);
+    const at = v.offset;
+    v.drag(50);
+    v.step();
+    expect(v.offset).toBe(at);
+  });
+});

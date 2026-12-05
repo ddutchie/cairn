@@ -956,6 +956,9 @@ export class LittleFireSim implements RendererPort {
     this.npcTrade = null;
     this.nomadTrade = null;
     this.storyCard = null;
+    this.storyText = "";
+    this.storyTimer = 0;
+    this.storyLinesRead = 0;
     this.oaths = [];
     this.oathChoices = null;
     this.oathsAfterCard = false;
@@ -1345,7 +1348,6 @@ export class LittleFireSim implements RendererPort {
     this.score = 0;
     this.cleared = [];
     this.day = 1;
-    this.storyLinesRead = 0;
     this.cycleTick = 0;
     this.phase = "day";
     this.nightsSurvived = 0;
@@ -1899,7 +1901,14 @@ export class LittleFireSim implements RendererPort {
   }
 
   private storyLines(): string[] {
-    return storySoFar(this.day, !!this.guardian?.defeated, this.village?.cottages[0]?.name);
+    const g = this.guardian;
+    return storySoFar(this.day, {
+      // Older saves did not keep the day it fell: tell every dawn as after it, as they did.
+      guardianSlainDay: g?.defeated ? g.slainDay ?? 0 : undefined,
+      cottage: this.village?.cottages[0]?.name,
+      valhallaRun: this.valhallaRun,
+      oathDay: this.oathDay,
+    });
   }
 
   /** Whether the runestone holds a line the player has not read yet (the renderer lights its carvings). */
@@ -2493,6 +2502,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   cancel(): void {
+    this.storyScroll.cancel();
     this.caveMode.caveMapDrag = null;
     this.dismissingTrade = false;
     this.dragOrigin = null;
@@ -3139,7 +3149,8 @@ export class LittleFireSim implements RendererPort {
   // ── Simulation Step ────────────────────────────────────────────────────────
 
   step(): void {
-    if (this.frozen && !this.npcUnlock && !this.cave) return;
+    // A story card still counts down its hold while frozen, so it can close; the world stays paused under it.
+    if (this.frozen && !this.npcUnlock && !this.storyCard && !this.cave) return;
     this.t++;
     if (this.bannerTimer > 0) this.bannerTimer--;
     if (this.storyTimer > 0 && !this.storyCard) this.storyTimer--;

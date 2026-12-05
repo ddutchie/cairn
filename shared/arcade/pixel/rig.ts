@@ -100,6 +100,13 @@ export function heldTransforms(kit: RigKit, xf: readonly Xf[], held: readonly He
   return out;
 }
 
+/** A posed rig's transforms as `drawRig` returns them (parts, then what it holds), without drawing it. */
+export function rigTransforms(kit: RigKit, pose: RigPose): Xf[] {
+  const xf = partTransforms(kit, pose);
+  if (kit.held || pose.held) for (const h of heldTransforms(kit, xf, [...(kit.held ?? []), ...(pose.held ?? [])])) xf.push(h.xf);
+  return xf;
+}
+
 /** Per-part rotation in radians: pitch about the lateral (x) axis, roll about y, yaw about z. */
 export interface PartPose {
   pitch: number;
@@ -225,22 +232,30 @@ export function buildRig(
 /**
  * Problems with a kit's part meshes as closed, outward-facing shells. A closed
  * surface's face normals sum to zero (an open side leaves its missing faces'
- * normal behind), and outward winding encloses positive volume.
+ * normal behind), a solid shows faces in all six directions (two opposite
+ * openings cancel in the sum, but leave a direction bare), and outward winding
+ * encloses positive volume.
  */
 export function meshShellIssues(label: string, kit: RigKit): string[] {
   const out: string[] = [];
   kit.parts.forEach((part, i) => {
     let nx = 0, ny = 0, nz = 0, vol = 0, area = 0;
+    // Area facing each way: +x, -x, +y, -y, +z, -z.
+    const facing = [0, 0, 0, 0, 0, 0];
     for (const t of part.mesh.tris) {
       const ux = t.bx - t.ax, uy = t.by - t.ay, uz = t.bz - t.az;
       const vx = t.cx - t.ax, vy = t.cy - t.ay, vz = t.cz - t.az;
       const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
       nx += cx; ny += cy; nz += cz;
       area += Math.hypot(cx, cy, cz);
+      facing[cx > 0 ? 0 : 1] += Math.abs(cx);
+      facing[cy > 0 ? 2 : 3] += Math.abs(cy);
+      facing[cz > 0 ? 4 : 5] += Math.abs(cz);
       vol += t.ax * (t.by * t.cz - t.bz * t.cy) - t.ay * (t.bx * t.cz - t.bz * t.cx) + t.az * (t.bx * t.cy - t.by * t.cx);
     }
     if (!part.mesh.tris.length) return;
     if (Math.hypot(nx, ny, nz) > area * 1e-6 + 1e-6) out.push(`${label} part ${i} (${part.name}) is open: [${nx.toFixed(1)}, ${ny.toFixed(1)}, ${nz.toFixed(1)}]`);
+    else if (facing.some((a) => a <= area * 1e-6)) out.push(`${label} part ${i} (${part.name}) is open: no faces one way [${facing.map((a) => a.toFixed(1)).join(", ")}]`);
     if (vol <= 0) out.push(`${label} part ${i} (${part.name}) winds inward`);
   });
   return out;
@@ -449,7 +464,8 @@ export class Debris {
       this.fling(kit.parts[i].mesh, xf[i].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up, lifeK);
     }
     // What it held breaks away on its own (transforms `drawRig` appended after the parts).
-    const held = [...(kit.held ?? [])];
+    // Only held items whose socket the rig has were given a transform, in order (`heldTransforms`).
+    const held = (kit.held ?? []).filter((h) => kit.sockets?.[h.socket]);
     for (let h = 0; h < held.length && kit.parts.length + h < xf.length; h++) {
       this.fling(held[h].mesh, xf[kit.parts.length + h].t, c, s, x, y, z, yaw, ix, iy, tint, spread, up * 1.3, lifeK);
     }

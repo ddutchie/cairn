@@ -26,7 +26,7 @@ export function foeMoves(kind: FoeKind): FoeMove<unknown>[] {
       if (def.anim?.shoots) e.aim = { x: 0, y: 60, atFire: false };
     } });
   }
-  moves.push({ name: def.anim?.shoots ? "SHOOT" : "STRIKE", ticks: STRIKE_TICKS + 14, at: (e, _b, u) => {
+  moves.push((def.showcaseStrike as FoeMove<unknown> | undefined) ?? { name: def.anim?.shoots ? "SHOOT" : "STRIKE", ticks: STRIKE_TICKS + 14, at: (e, _b, u) => {
     e.struck = Math.max(0, STRIKE_TICKS - Math.floor(u * (STRIKE_TICKS + 14)));
     e.struckShot = !!def.anim?.shoots;
   } });

@@ -215,6 +215,11 @@ export interface FoeArchetype<B = undefined> {
   /** Its own moves, for the model browser (the shared walk, wind-up, strike, flinch and death are added for every kind). */
   showcase?: FoeMove<B>[];
   /** How the browser holds its brain for the shared moves, when its spawn state is one of its own (a buried lurker). */
+  /**
+   * The viewer's STRIKE, for a kind whose strike is its own (`anim.ownStrike`) and so
+   * ignores the shared `struck` follow-through the default clip sets.
+   */
+  showcaseStrike?: FoeMove<B>;
   showcaseRest?: (b: B) => void;
   /** Ground warnings drawn before the shockwaves and strike rings. */
   drawWarning?: (e: Enemy, b: B, paint: FoeTellPaint) => void;

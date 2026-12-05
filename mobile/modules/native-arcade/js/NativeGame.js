@@ -264,8 +264,9 @@ function packWeather(fb) {
       overlayQuad(Math.round(o.x * sx), Math.round(o.y * sy), Math.max(1, Math.round(o.w * sx)), Math.max(1, Math.round(sy)), r, g, b, o.a);
     } else if (o.kind === "line") {
       const x0 = o.x0 * sx, y0 = o.y0 * sy, dx = o.x1 * sx - x0, dy = o.y1 * sy - y0;
-      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy)));
       const k = Math.max(0.8, 0.8 * sx);
+      // Samples at least k apart, so they abut without overlapping: overlapping quads add alpha and darken the streak.
+      const steps = Math.floor(Math.hypot(dx, dy) / k) + 1;
       for (let i = 0; i < steps; i++) {
         const t = steps === 1 ? 0 : i / (steps - 1);
         overlayQuad(x0 + dx * t - k / 2, y0 + dy * t - k / 2, k, k, r, g, b, o.a);

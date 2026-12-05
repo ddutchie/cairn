@@ -31,6 +31,8 @@ export interface GuardianState {
   hp: number;
   maxHp: number;
   defeated: boolean;
+  /** The day it fell, so the runestone tells each earlier dawn as it was (missing in older saves). */
+  slainDay?: number;
 }
 
 /** The guardian's escape: its roar (and the blast on this tick), its run, and its burrow into the rock. */
@@ -263,6 +265,7 @@ export class CaveMode {
     const g = this.guardian;
     if (!g || g.defeated) return;
     g.defeated = true;
+    g.slainDay = this.ctx.day;
     g.hp = 0;
     this.guardianFoe = null;
     this.ctx.addScore(GUARDIAN_SCORE);

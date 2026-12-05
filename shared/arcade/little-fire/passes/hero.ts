@@ -5,6 +5,7 @@
 import { clamp } from "../../pixel/kinds";
 import type { Cam3D } from "../../pixel/raster3d";
 import { drawMovingRig, humanoidPose, idleLayer, posePart, type RigKit, type RigPose } from "../../pixel/rig";
+import type { HeroClass } from "../models";
 import type { FrameCtx } from "./frame";
 
 export type HeroFrame = Pick<FrameCtx,
@@ -37,28 +38,30 @@ export function evaluateHero(f: HeroPoseFrame): HeroLookNow {
   const pose = humanoidPose(kit.parts.length, kit.slot, h.walkPhase, s.calm ? 0 : f.heroMove,
     h.swingTimer > 0 && !forgedSwing ? 1 - h.swingTimer / 12 : -1, h.hurtTimer > 0 ? h.hurtTimer / 14 : 0);
   if (!s.calm && h.swingTimer <= 0) idleLayer(pose, kit.slot, s.animT, 1 - f.heroMove);
-  if (forgedSwing) {
-    const release = h.swingTimer / 12;
-    const armR = posePart(kit, pose, "armR")!, armL = posePart(kit, pose, "armL")!, torso = posePart(kit, pose, "torso")!;
-    if (s.heroClass === "range") {
-      armR.pitch -= 0.55 * release;
-      armR.yaw -= 0.62 * release;
-      armL.pitch -= 1.1 * release;
-      torso.yaw -= 0.36 * release;
-    } else if (s.heroClass === "magic") {
-      armR.pitch -= 1.3 * release;
-      armR.roll += 0.22 * release;
-      armL.pitch -= 0.6 * release;
-      torso.pitch += 0.22 * release;
-    } else {
-      armR.pitch -= 0.72 * release;
-      armR.yaw += (1.5 - 2.65 * release) * release;
-      armR.roll += 0.8 * release;
-      torso.yaw += (1.35 - 2.3 * release) * release;
-    }
-  }
+  if (forgedSwing) forgedSwingLayer(kit, pose, s.heroClass, h.swingTimer / 12);
   const downK = knockdownPose(f, kit, pose);
   return { kit, pose, lungeX, lungeY, pitch: -Math.PI * 0.48 * downK, zOff: -6.5 * downK, down: downK };
+}
+
+/** The forged weapon's own swing over the pose, each class its own; `release` runs 1 → 0 through it. */
+export function forgedSwingLayer(kit: RigKit, pose: RigPose, cls: HeroClass, release: number): void {
+  const armR = posePart(kit, pose, "armR")!, armL = posePart(kit, pose, "armL")!, torso = posePart(kit, pose, "torso")!;
+  if (cls === "range") {
+    armR.pitch -= 0.55 * release;
+    armR.yaw -= 0.62 * release;
+    armL.pitch -= 1.1 * release;
+    torso.yaw -= 0.36 * release;
+  } else if (cls === "magic") {
+    armR.pitch -= 1.3 * release;
+    armR.roll += 0.22 * release;
+    armL.pitch -= 0.6 * release;
+    torso.pitch += 0.22 * release;
+  } else {
+    armR.pitch -= 0.72 * release;
+    armR.yaw += (1.5 - 2.65 * release) * release;
+    armR.roll += 0.8 * release;
+    torso.yaw += (1.35 - 2.3 * release) * release;
+  }
 }
 
 /** Hero Character (including flat-on-back knockdown pose from Titan ground slam) */

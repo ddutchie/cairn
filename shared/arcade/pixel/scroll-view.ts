@@ -16,6 +16,8 @@ export interface ScrollViewOptions {
 
 /** How much momentum is kept per tick after a flick. */
 const FRICTION = 0.88;
+/** A finger held still this many ticks before lifting lets go without a flick. */
+const RELEASE_STILL = 3;
 
 export class ScrollView {
   /** Pixels scrolled down from the top, 0..max. */
@@ -28,6 +30,8 @@ export class ScrollView {
   private moved = 0;
   private hold: number;
   private idle = 0;
+  /** Ticks the finger has held still during a drag; a held finger lets go with no flick. */
+  private still = 0;
 
   constructor(readonly options: ScrollViewOptions) {
     this.hold = options.startHold;
@@ -65,7 +69,10 @@ export class ScrollView {
 
   /** One tick. `auto` false (Reduce Motion) keeps auto-scroll off; drags still work. */
   step(auto = true): void {
-    if (this.dragging) return;
+    if (this.dragging) {
+      this.still++;
+      return;
+    }
     if (this.velocity !== 0) {
       this.offset += this.velocity;
       this.velocity *= FRICTION;
@@ -85,6 +92,7 @@ export class ScrollView {
     this.lastY = y;
     this.velocity = 0;
     this.moved = 0;
+    this.still = 0;
   }
 
   /** The finger moves to `y`: the content follows it. */
@@ -95,6 +103,7 @@ export class ScrollView {
     this.velocity = d;
     this.moved += Math.abs(d);
     this.lastY = y;
+    if (d !== 0) this.still = 0;
     this.clamp();
   }
 
@@ -102,9 +111,19 @@ export class ScrollView {
   release(): number {
     if (!this.dragging) return 0;
     this.dragging = false;
+    if (this.still > RELEASE_STILL) this.velocity = 0;
     this.idle = this.options.resumeAfter;
     this.hold = 0;
     return this.moved;
+  }
+
+  /** The drag is cut off (pointer cancelled, screen resized): it stops where it is, with no flick. */
+  cancel(): void {
+    if (!this.dragging) return;
+    this.dragging = false;
+    this.velocity = 0;
+    this.idle = this.options.resumeAfter;
+    this.hold = 0;
   }
 
   private clamp(): void {

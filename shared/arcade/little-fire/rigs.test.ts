@@ -89,20 +89,35 @@ describe("rig spec checks", () => {
 });
 
 describe("held weapons", () => {
-  it("share no side plane with the hand that holds them (no z-fighting)", () => {
-    const xs = (tris: Tri3D[], x: Xf) => {
-      const out = new Set<number>();
-      for (const t of tris) for (const [a, b, c] of [[t.ax, t.ay, t.az], [t.bx, t.by, t.bz], [t.cx, t.cy, t.cz]]) out.add(Math.round((x.r[0] * a + x.r[1] * b + x.r[2] * c + x.t[0]) * 100));
+  it("share no face with the hand that holds them (no z-fighting)", () => {
+    // Each axis-aligned face, placed: the axis it faces along, which way, its plane, and its extent on the other two axes.
+    type Face = { axis: number; dir: number; at: number; lo: number[]; hi: number[] };
+    const faces = (tris: Tri3D[], x: Xf): Face[] => {
+      const out: Face[] = [];
+      const p = (a: number, b: number, c: number) => [0, 1, 2].map((i) => x.r[i * 3] * a + x.r[i * 3 + 1] * b + x.r[i * 3 + 2] * c + x.t[i]);
+      for (const t of tris) {
+        const v = [p(t.ax, t.ay, t.az), p(t.bx, t.by, t.bz), p(t.cx, t.cy, t.cz)];
+        const u = [0, 1, 2].map((i) => v[1][i] - v[0][i]), w = [0, 1, 2].map((i) => v[2][i] - v[0][i]);
+        const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        const len = Math.hypot(n[0], n[1], n[2]);
+        const axis = n.findIndex((c) => Math.abs(c) > len * 0.999);
+        if (axis < 0) continue;
+        const others = [0, 1, 2].filter((i) => i !== axis);
+        out.push({ axis, dir: Math.sign(n[axis]), at: v[0][axis],
+          lo: others.map((i) => Math.min(v[0][i], v[1][i], v[2][i])), hi: others.map((i) => Math.max(v[0][i], v[1][i], v[2][i])) });
+      }
       return out;
     };
+    const fights = (a: Face, b: Face) => a.axis === b.axis && a.dir === b.dir && Math.abs(a.at - b.at) < 0.01
+      && [0, 1].every((i) => Math.min(a.hi[i], b.hi[i]) - Math.max(a.lo[i], b.lo[i]) > 0.01);
     for (const cls of ["range", "magic", "melee"] as HeroClass[]) for (const weapon of Object.keys(WEAPONS) as WeaponId[]) {
       const kit = rigs.heroRig(cls, "clothes", weapon);
       const pose = humanoidPose(kit.parts.length, kit.slot, 0, 0, -1, 0);
       const xf = partTransforms(kit, pose);
-      const hand = xs(kit.parts[kit.slot.foreArmR!].mesh.tris, xf[kit.slot.foreArmR!]);
+      const hand = faces(kit.parts[kit.slot.foreArmR!].mesh.tris, xf[kit.slot.foreArmR!]);
       const held = heldTransforms(kit, xf, kit.held!)[0];
-      const shared = [...xs(held.mesh.tris, held.xf)].filter((x) => hand.has(x));
-      expect(shared, `${cls}/${weapon}`).toEqual([]);
+      const clash = faces(held.mesh.tris, held.xf).filter((f) => hand.some((h) => fights(f, h)));
+      expect(clash.length, `${cls}/${weapon}`).toBe(0);
     }
   });
 });
@@ -166,13 +181,15 @@ describe("cave bosses", () => {
   it("bend at the knee and elbow where their limbs are long enough", async () => {
     const { buildCaveBossRig } = await import("./cave-boss-models");
     const { caveBossFor } = await import("./cave-boss");
-    // Every two-legged boss bends at all four; the four-legged Reavers keep their own legs.
+    // Every two-legged boss bends at all four, but the Hexer's staff arm stays whole (the staff is one piece);
+    // the four-legged Reavers keep their own legs.
     for (let i = 0; i < 15; i++) {
       const boss = caveBossFor(i);
       const kit = buildCaveBossRig(boss);
       for (const name of ["shinL", "shinR", "foreArmL", "foreArmR"] as const) {
         const j = kit.slot[name];
         if (boss.move === "ring") expect(j, `${boss.name} ${name}`).toBeUndefined();
+        else if (boss.move === "mark" && name === "foreArmR") expect(kit.parts[j!].mesh.tris.length, `${boss.name} staff arm`).toBe(0);
         else expect(kit.parts[j!].mesh.tris.length, `${boss.name} ${name}`).toBeGreaterThan(0);
       }
     }

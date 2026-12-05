@@ -5,8 +5,9 @@
 import type { CharacterRigs } from "../little-fire/character-rigs";
 import type { ArmorId, WeaponId } from "../little-fire/equipment";
 import type { HeroClass } from "../little-fire/models";
+import { forgedSwingLayer } from "../little-fire/passes/hero";
 import type { Cam3D, Framebuffer3D } from "../pixel/raster3d";
-import { Debris, drawRig, humanoidPose, IDLE_GLANCE_EVERY, idleLayer, partTransforms } from "../pixel/rig";
+import { Debris, drawRig, humanoidPose, IDLE_GLANCE_EVERY, idleLayer, rigTransforms } from "../pixel/rig";
 import { mulberry32 } from "../pixel/terrain";
 import type { CatalogueEntry } from "./catalogue";
 
@@ -22,19 +23,25 @@ export function heroPreview(rigs: CharacterRigs, cls: HeroClass, armor: ArmorId,
     const idle = tick < IDLE;
     const swinging = tick >= IDLE + WALK && tick < IDLE + WALK + SWING;
     const dying = tick >= IDLE + WALK + SWING;
-    const pose = humanoidPose(kit.parts.length, kit.slot, elapsed * 0.2, swinging || idle ? 0 : 1, swinging ? (tick - IDLE - WALK) / SWING : -1, 0);
+    // The forged weapon swings its own way, as in the game (`evaluateHero`).
+    const forged = weapon === "forge";
+    const swingU = (tick - IDLE - WALK) / SWING;
+    const pose = humanoidPose(kit.parts.length, kit.slot, elapsed * 0.2, swinging || idle ? 0 : 1, swinging && !forged ? swingU : -1, 0);
+    if (swinging && forged) forgedSwingLayer(kit, pose, cls, 1 - swingU);
     if (idle) idleLayer(pose, kit.slot, tick, 1);
     fb.drawBox(cam, -60, -60, -4, 60, 60, 0, 43, 49, 64);
     if (!dying) {
       debris = null;
       drawRig(fb, cam, kit, pose, 0, 0, 0, 0, 1.25);
     } else {
-      if (!debris || elapsed < last) {
+      if (!debris || (elapsed !== last && elapsed !== last + 1)) {
+        // Rebuilt from the death's first tick whenever time jumps (a capture, a held move let go), so
+        // every frame shows the same pieces; the intact rig is never drawn under them.
         debris = new Debris(48, mulberry32(9));
-        const xf = drawRig(fb, cam, kit, pose, 0, 0, 0, 0, 1.25) ?? partTransforms(kit, pose);
-        debris.shatter(kit, xf, 0, 0, 0, 0, 0, -1.2, 1);
-      } else {
-        for (let i = last; i < elapsed; i++) debris.step(() => 0);
+        debris.shatter(kit, rigTransforms(kit, pose), 0, 0, 0, 0, 0, -1.2, 1);
+        for (let i = IDLE + WALK + SWING; i < tick; i++) debris.step(() => 0);
+      } else if (elapsed !== last) {
+        debris.step(() => 0);
       }
       debris.draw(fb, cam);
     }

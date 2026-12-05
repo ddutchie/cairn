@@ -6,7 +6,7 @@
  */
 import type { RigPose } from "./rig";
 
-interface Fade { key: string | null; from: RigPose | null; at: number; ticks: number; last: RigPose | null }
+interface Fade { key: string | null; from: RigPose | null; at: number; ticks: number; last: RigPose | null; seen: number }
 const fades = new WeakMap<object, Fade>();
 
 /** Ticks a state change eases over unless it says otherwise. */
@@ -20,8 +20,9 @@ export const STATE_BLEND = 6;
  */
 export function fadePose(who: object, key: string | null, pose: RigPose, now: number, blend = STATE_BLEND): RigPose {
   let fade = fades.get(who);
-  if (!fade) {
-    fade = { key, from: null, at: now, ticks: 0, last: null };
+  // Time ran back (a viewer reopening an entry restarts its clock): start clean, not from a pose of before.
+  if (!fade || now < fade.seen) {
+    fade = { key, from: null, at: now, ticks: 0, last: null, seen: now };
     fades.set(who, fade);
   } else if (fade.key !== key) {
     fade.from = fade.last;
@@ -33,6 +34,7 @@ export function fadePose(who: object, key: string | null, pose: RigPose, now: nu
   const out = k < 1 && fade.from ? blendPose(fade.from, pose, Math.max(0, k)) : pose;
   if (k >= 1) fade.from = null;
   fade.last = clonePose(out);
+  fade.seen = now;
   return out;
 }
 

@@ -116,6 +116,8 @@ export const skeleton = defineFoe<SkeletonBrain>({
   },
   onDeath: (e, ctx) => ctx.burst(e.x, e.y, e.z + 6, "#e8e0c8", 16),
 
+  // Its strike is the phrase's fourth beat, not the shared follow-through.
+  showcaseStrike: { name: "STRIKE", ticks: DANCE_BEAT * 2, at: (_e, b, u) => Object.assign(b, { beat: 3, inBeat: Math.floor(u * (DANCE_BEAT - 1)) }) },
   showcase: [
     { name: "DANCE", ticks: DANCE_BEAT * DANCE_PHRASE, at: (_e, b, u) => Object.assign(b, danceBeat(Math.floor(u * DANCE_BEAT * DANCE_PHRASE))) },
     { name: "COLLAPSE", ticks: 50, at: (_e, b) => { b.pile = BONE_PILE_TICKS; } },

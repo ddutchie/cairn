@@ -33,6 +33,8 @@ interface BossBlueprint {
   quad?: boolean;
   /** Optional custom arm shoulder pivots in voxel units (relative to model centre X, ground Z). */
   shoulder?: { x: number; z: number };
+  /** Arms (part 4 left, 5 right) that stay one rigid piece, such as one holding a staff the length of the body. */
+  stiffArms?: readonly (4 | 5)[];
   sample: (x: number, y: number, z: number, variant: number) => VoxelCell;
 }
 
@@ -238,6 +240,8 @@ const BLUEPRINTS: Record<Profile["move"], BossBlueprint> = {
   mark: {
     w: 17, d: 13, h: 24, scale: VOXEL_SCALE,
     shoulder: { x: 4.2, z: 15.5 },
+    // The staff runs from the hem to above the hood: bent at the elbow, it would break in two.
+    stiffArms: [5],
     sample(x, y, z, variant) {
       const dx = x - 8, dy = y - 6;
       const adx = Math.abs(dx), ady = Math.abs(dy);
@@ -593,7 +597,7 @@ export function buildCaveBossRig(boss: Profile) {
     const p = grid[idx(x, y, z)]?.part ?? -1;
     if (!bend) return p;
     // Lower halves of the arms (4, 5) and legs (1, 2) become forearms (6, 7) and shins (8, 9).
-    if ((p === 4 || p === 5) && z < bend.elbow[p - 4]) return p + 2;
+    if ((p === 4 || p === 5) && !bp.stiffArms?.includes(p) && z < bend.elbow[p - 4]) return p + 2;
     if ((p === 1 || p === 2) && z < bend.knee[p - 1]) return p + 7;
     return p;
   };

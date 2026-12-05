@@ -715,10 +715,11 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
   private readonly heatOut = new Float32Array(16);
 
   /** Where the runestone sits on screen this frame, so a tap on it reads the story (`sim.runestoneHit`). */
-  private publishRunestone(cam: Cam3D): void {
+  private publishRunestone(cam: Cam3D, cx: number, cy: number, propR2: number): void {
     const s = this.sim;
     const stone = s.state === "play" && !s.cave ? s.rocks.find(r => r.kind === "runestone") : undefined;
-    if (!stone) { s.runestoneHit = null; return; }
+    // Past the props' draw radius the stone is culled: nothing to tap.
+    if (!stone || (stone.x - cx) ** 2 + (stone.y - cy) ** 2 > propR2) { s.runestoneHit = null; return; }
     const mesh = getForestMeshes().runestone;
     const cz = stone.z + mesh.cz * stone.scale;
     const c = this.toScreen2D(cam, stone.x, stone.y, cz);
@@ -1082,7 +1083,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
       horFrac: 0.35,
     });
     this.stepWeather(cam);
-    this.publishRunestone(cam);
+    this.publishRunestone(cam, frame.cx, frame.cy, frame.propR2);
     this.stepFlashes();
     this.stepWakeAndPrints();
     this.lastCam = cam;
@@ -1177,7 +1178,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const screenType: WeatherType = type === "firefly" ? "none" : type;
     const wind = s.weather === "blizzard" ? (s.gustWarn > 0 ? -1.4 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.3) : s.weather === "storm" ? (s.gustWarn > 0 ? -1.1 - 0.5 * (1 - s.gustWarn / GUST_WARN) : -1.1) : s.weather === "squall" ? -0.9 : s.weather === "breeze" ? -0.5 : s.weather === "snow" ? -0.35 : -0.15;
     for (let i = 0; i < steps; i++) {
-      this.weather.step(screenType, screenType === "none" ? 0 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h);
+      this.weather.step(screenType, screenType === "none" ? 0 : hell && type === "ash" ? 0.8 : pick.intensity, wind, this.fb.w, this.fb.h, this.W * this.H);
       this.fireflies.step(type === "firefly", cx, cy, 195, 1);
       this.wet = isRainy(s.weather) ? Math.min(1, this.wet + 1 / 400) : Math.max(0, this.wet - 1 / 1200);
       this.puddleLevel = isRainy(s.weather) ? Math.min(1, this.puddleLevel + 1 / 520) : Math.max(0, this.puddleLevel - 1 / 3600);
