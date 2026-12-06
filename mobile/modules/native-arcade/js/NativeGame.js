@@ -1017,9 +1017,10 @@ globalThis.nativeGame = {
     }
     return { rate, pcm };
   },
-  /** Render one seamless stereo looping Nordic music track (interleaved L/R Float32 PCM at 44.1 kHz). */
+  /** Render one seamless stereo looping Nordic music track (interleaved L/R Float32 PCM at 22.05 kHz,
+   *  dry — native AVAudioEngine applies hardware AVAudioUnitReverb so jitless tvOS renders ~10× faster). */
   renderMusic(trackId) {
-    const { left, right, rate } = renderMusicTrack(trackId, MUSIC_RATE);
+    const { left, right, rate } = renderMusicTrack(trackId, RATE, false);
     const pcm = new Float32Array(left.length * 2);
     for (let i = 0; i < left.length; i++) {
       pcm[i * 2] = left[i];

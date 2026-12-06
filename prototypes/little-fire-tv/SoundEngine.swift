@@ -28,11 +28,13 @@ final class SoundEngine {
     private let sfxReverb = AVAudioUnitReverb()
     private let ambMixer = AVAudioMixerNode()
     private let musicMixer = AVAudioMixerNode()
+    private let musicReverb = AVAudioUnitReverb()
     private let masterBus = AVAudioMixerNode()
     private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
         componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
     private static let busLevel: Float = 0.8
+    private static let musicBusLevel: Float = 1.25
     private var sfxPlayers: [AVAudioPlayerNode] = []
     private var nextVoice = 0
 
@@ -70,23 +72,27 @@ final class SoundEngine {
         engine.attach(sfxReverb)
         engine.attach(ambMixer)
         engine.attach(musicMixer)
+        engine.attach(musicReverb)
         engine.attach(masterBus)
         engine.attach(limiter)
 
-        // Effects, beds, and music are mastered to loudness targets (mastering.ts, ambience.ts, music.ts),
-        // so buses share one reference level; the master limiter catches stacked effects.
+        // Effects, beds, and music are mastered to loudness targets (mastering.ts, ambience.ts, music.ts);
+        // music sits slightly higher for living-room TV clarity, and the master limiter catches peaks.
         sfxMixer.outputVolume = Self.busLevel
         ambMixer.outputVolume = Self.busLevel
-        musicMixer.outputVolume = Self.busLevel
+        musicMixer.outputVolume = Self.musicBusLevel
 
-        sfxReverb.loadFactoryPreset(.mediumHall)
-        sfxReverb.wetDryMix = 12
+        sfxReverb.loadFactoryPreset(.smallRoom)
+        sfxReverb.wetDryMix = 10
+        musicReverb.loadFactoryPreset(.largeHall2)
+        musicReverb.wetDryMix = 32
 
         let mainMixer = engine.mainMixerNode
         engine.connect(sfxMixer, to: sfxReverb, format: nil)
         engine.connect(sfxReverb, to: masterBus, format: nil)
         engine.connect(ambMixer, to: masterBus, format: nil)
-        engine.connect(musicMixer, to: masterBus, format: nil)
+        engine.connect(musicMixer, to: musicReverb, format: nil)
+        engine.connect(musicReverb, to: masterBus, format: nil)
         engine.connect(masterBus, to: limiter, format: nil)
         engine.connect(limiter, to: mainMixer, format: nil)
 
@@ -164,7 +170,7 @@ final class SoundEngine {
             if let fx = msg["fx"] as? [String: Any] {
                 if let sfx = fx["sfxVolume"] as? Double { sfxMixer.outputVolume = Float(sfx) * Self.busLevel }
                 if let amb = fx["ambienceVolume"] as? Double { ambMixer.outputVolume = Float(amb) * Self.busLevel }
-                if let mus = fx["musicVolume"] as? Double { musicMixer.outputVolume = Float(mus) * Self.busLevel }
+                if let mus = fx["musicVolume"] as? Double { musicMixer.outputVolume = Float(mus) * Self.musicBusLevel }
             }
         default:
             break
@@ -193,7 +199,17 @@ final class SoundEngine {
         }
     }
 
+    private func ensureMusicTimer() {
+        guard musicTimer == nil else { return }
+        musicTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.stepMusicFade()
+            }
+        }
+    }
+
     private func ensureStarted() -> Bool {
+        ensureMusicTimer()
         if started && engine.isRunning { return true }
         do {
             try engine.start()
@@ -271,22 +287,58 @@ final class SoundEngine {
             let target = max(0, min(1, Float(levels[track] as? Double ?? 0)))
             musicTargets[track] = target
             if target > 0.004 && musicPlayers[track] == nil && !musicPending.contains(track) {
+                if let cached = Self.loadCachedMusic(track) {
+                    attachMusicTrack(track, buffer: cached)
+                    continue
+                }
                 musicPending.insert(track)
+                print("[SoundEngine] rendering music: \(track)")
                 renderAudio("renderMusic", track) { [weak self] rate, bytes in
                     guard let self else { return }
                     self.musicPending.remove(track)
-                    guard let buf = Self.makeStereoBuffer(rate: rate, bytes: bytes),
-                          self.ensureStarted() else { return }
-                    let node = AVAudioPlayerNode()
-                    node.volume = 0
-                    self.engine.attach(node)
-                    self.engine.connect(node, to: self.musicMixer, format: buf.format)
-                    self.musicBuffers[track] = buf
-                    self.musicPlayers[track] = node
-                    self.musicCurrent[track] = 0
+                    guard let buf = Self.makeStereoBuffer(rate: rate, bytes: bytes) else { return }
+                    Self.saveCachedMusic(track, rate: rate, bytes: bytes)
+                    self.attachMusicTrack(track, buffer: buf)
                 }
             }
         }
+    }
+
+    private func attachMusicTrack(_ track: String, buffer: AVAudioPCMBuffer) {
+        let node = AVAudioPlayerNode()
+        node.volume = 0
+        engine.attach(node)
+        engine.connect(node, to: musicMixer, format: buffer.format)
+        _ = ensureStarted()
+        musicBuffers[track] = buffer
+        musicPlayers[track] = node
+        musicCurrent[track] = 0
+        let secs = Double(buffer.frameLength) / buffer.format.sampleRate
+        print(String(format: "[SoundEngine] music ready: %@ (%.1fs @ %.0f Hz)", track, secs, buffer.format.sampleRate))
+    }
+
+    private static var musicCacheDir: URL? {
+        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = base.appendingPathComponent("alittlefire-music-v1", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static func loadCachedMusic(_ track: String) -> AVAudioPCMBuffer? {
+        guard let url = musicCacheDir?.appendingPathComponent("\(track).pcm"),
+              let data = try? Data(contentsOf: url),
+              data.count > 8 else { return nil }
+        let rate = data.withUnsafeBytes { $0.load(as: Double.self) }
+        return makeStereoBuffer(rate: rate, bytes: data.subdata(in: 8..<data.count))
+    }
+
+    private static func saveCachedMusic(_ track: String, rate: Double, bytes: Data) {
+        guard let url = musicCacheDir?.appendingPathComponent("\(track).pcm") else { return }
+        var out = Data(capacity: 8 + bytes.count)
+        var r = rate
+        withUnsafeBytes(of: &r) { out.append(contentsOf: $0) }
+        out.append(bytes)
+        try? out.write(to: url, options: .atomic)
     }
 
     private func stepMusicFade() {

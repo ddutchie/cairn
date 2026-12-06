@@ -558,8 +558,9 @@ function buildTrack(id: MusicTrackId): { notes: MusicNote[]; lengthSec: number; 
 // MIDI 68 = Ab4 (tritone above D4 for enraged boss)
 const Ab4_FIX = 68;
 
-/** Render one seamless stereo looping music track, normalized to its LUFS target. */
-export function renderMusicTrack(id: MusicTrackId, rate = MUSIC_RATE): StereoPcm {
+/** Render one seamless stereo looping music track, normalized to its LUFS target.
+ *  Pass `softwareReverb = false` on native hosts that apply hardware `AVAudioUnitReverb`. */
+export function renderMusicTrack(id: MusicTrackId, rate = MUSIC_RATE, softwareReverb = true): StereoPcm {
   const meta = MUSIC_META[id];
   const { notes, lengthSec, reverb } = buildTrack(id);
   const seed = MUSIC_TRACKS.indexOf(id) * 9973 + 1337;
@@ -567,7 +568,7 @@ export function renderMusicTrack(id: MusicTrackId, rate = MUSIC_RATE): StereoPcm
     lengthSec,
     rate,
     loop: true,
-    reverb,
+    reverb: softwareReverb ? reverb : undefined,
     targetLufs: meta.targetLufs,
     seed,
   });
