@@ -780,10 +780,11 @@ export function drawCaveRewards(f: CaveFrame): void {
   const { x, y, w } = cards[0];
   const pending = s.pendingRelic;
   const fit = (text: string) => PixelPainter.clip(text, Math.floor((w - 10) / ADVANCE));
-  f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: cards.length * 27 + 26 }, { bg: "#182136", border: pending ? "#ff5e8a" : "#d9b078" });
+  f.bevelPanel({ x: x - 8, y: y - 24, w: w + 16, h: cards.length * 27 + 26 + (s.controllerConnected ? 10 : 0) }, { bg: "#182136", border: pending ? "#ff5e8a" : "#d9b078" });
   f.textC(fit(pending ? `GIVE ONE UP FOR ${RELIC_BY_ID[pending].name}` : `CHOOSE A RELIC · ${s.relics.length}/${MAX_RELICS} CARRIED`), x + w / 2, y - 15, pending ? "#ff9eb4" : "#ffd58c");
+  const focus = Math.min(s.caveRewardFocus, cards.length - 1);
   cards.forEach((rect, i) => {
-    f.bevelPanel(rect, { bg: "#2b354c", border: "#657495" });
+    f.bevelPanel(rect, i === focus ? { bg: "#3a4664", border: "#ffb347" } : { bg: "#2b354c", border: "#657495" });
     if (pending && i === MAX_RELICS) {
       f.text(`${i + 1}  LEAVE IT IN THE CHEST`, rect.x + 5, rect.y + 4, "#c7d4e6");
       f.text("KEEP WHAT YOU CARRY", rect.x + 5, rect.y + 13, "#8b98bc");
@@ -801,6 +802,11 @@ export function drawCaveRewards(f: CaveFrame): void {
     const line = pending ? relic.lines[level === 2 ? 1 : 0] : relicLine(id, s.relics);
     f.text(PixelPainter.clip(line, Math.floor((rect.w - 26) / ADVANCE)), rect.x + 21, rect.y + 13, "#c7d4e6");
   });
+  if (s.controllerConnected) {
+    const hint = s.controllerMode === "remote" ? "SWIPE · OK TAKE" : pending ? "UP/DOWN · A GIVE UP · B KEEP" : "UP/DOWN · A TAKE";
+    const last = cards[cards.length - 1];
+    f.textC(fit(hint), x + w / 2, last.y + last.h + 4, "#8b98bc");
+  }
 }
 
 /**

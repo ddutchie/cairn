@@ -681,6 +681,11 @@ export class LittleFireSim implements RendererPort {
   private valhallaAfterCard = false;
   /** The oath card raised by a first tap (-1: none); a second tap swears it. */
   oathFocus = -1;
+  /** The chest card a controller or keyboard has focused (Up/Down), and whether a fresh press may take it. */
+  caveRewardFocus = 0;
+  private caveRewardArmed = false;
+  /** Tick the chest's cards came up (-1 while closed): a short beat later they take presses anyway. */
+  private caveRewardOpenedT = -1;
   /** When the oaths were offered: the cards rise in from it. */
   oathOfferAt = 0;
   /** The last day whose dawn oath was sworn or refused. */
@@ -2971,8 +2976,29 @@ export class LittleFireSim implements RendererPort {
     if (this.showSheet) return this.onSheetKey(code, isDown);
 
     if (this.cave) {
-      if (isDown && this.caveChestOpen) {
-        this.chooseCaveReward(code === "Escape" && this.pendingRelic ? MAX_RELICS : ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code));
+      if (this.caveChestOpen) {
+        // The press that opened the chest (or an attack held through it) must come up before A / Space takes a card.
+        if (!isDown) { this.caveRewardArmed = true; return true; }
+        const n = this.caveRewardRects().length;
+        this.caveRewardFocus = Math.min(this.caveRewardFocus, n - 1);
+        if (code === "ArrowUp" || code === "KeyW" || code === "ArrowLeft" || code === "KeyA") {
+          this.caveRewardFocus = (this.caveRewardFocus + n - 1) % n;
+          this.events.push("select");
+        } else if (code === "ArrowDown" || code === "KeyS" || code === "ArrowRight" || code === "KeyD") {
+          this.caveRewardFocus = (this.caveRewardFocus + 1) % n;
+          this.events.push("select");
+        } else if ((code === "Enter" || code === "Space") && this.caveRewardArmed) {
+          const index = this.caveRewardFocus;
+          this.caveRewardFocus = 0;
+          this.caveRewardArmed = false;
+          this.chooseCaveReward(index);
+        } else {
+          const digit = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code);
+          if (digit >= 0 || (code === "Escape" && this.pendingRelic)) {
+            this.caveRewardFocus = 0;
+            this.chooseCaveReward(code === "Escape" ? MAX_RELICS : digit);
+          }
+        }
         return true;
       }
       if (isDown && code === "KeyC") {
@@ -3507,6 +3533,9 @@ export class LittleFireSim implements RendererPort {
     // A story card still counts down its hold while frozen, so it can close; the world stays paused under it.
     if (this.frozen && !this.npcUnlock && !this.storyCard && !this.cave) return;
     this.t++;
+    if (!this.caveChestOpen) { this.caveRewardOpenedT = -1; this.caveRewardArmed = false; }
+    else if (this.caveRewardOpenedT < 0) this.caveRewardOpenedT = this.t;
+    else if (this.t - this.caveRewardOpenedT > 24) this.caveRewardArmed = true;
     if (this.bannerTimer > 0) this.bannerTimer--;
     if (this.storyTimer > 0 && !this.storyCard) this.storyTimer--;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.35);
