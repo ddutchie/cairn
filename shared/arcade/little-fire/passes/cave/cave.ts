@@ -28,7 +28,7 @@ import { FOE_MASS, FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
 import { evaluateFoe } from "../foes";
 import type { FrameCtx } from "../frame";
-import { drawSkyBolts } from "../projectiles";
+import { appendSkyBoltLights, drawSkyBolts, skyBoltFlash } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
 import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, evaluateHero } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
@@ -213,9 +213,11 @@ export function drawCave(f: CaveFrame): void {
   }
   points.push(...bosses);
   f.flashes.appendTo(points, fb.gpuOnly ? 16 : 8);
+  appendSkyBoltLights(s, points, fb.gpuOnly ? 16 : 8);
   recordDebugLights(points);
+  const bfl = skyBoltFlash(s) * 0.28;
   fb.setLights({
-    ambientR: 0.20, ambientG: 0.22, ambientB: 0.28,
+    ambientR: 0.20 + bfl * 1.0, ambientG: 0.22 + bfl * 0.9, ambientB: 0.28 + bfl * 0.65,
     groundR: 0.13, groundG: 0.15, groundB: 0.18,
     sunDirX: 0.3, sunDirY: 0.3, sunDirZ: 0.9,
     sunR: 0.09, sunG: 0.10, sunB: 0.14,

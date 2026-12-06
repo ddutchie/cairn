@@ -5,6 +5,7 @@
 import { fireLightAtten } from "../../pixel/daycycle";
 import { clamp } from "../../pixel/kinds";
 import { rgb } from "../../pixel/terrain";
+import type { RigPointLight } from "../../pixel/raster3d";
 import type { FrameCtx } from "./frame";
 
 export type ProjectilesFrame = Pick<FrameCtx,
@@ -101,6 +102,33 @@ export function drawSkyBolts(fb: ProjectilesFrame["fb"], cam: ProjectilesFrame["
   }
   fb.glowPaint = 0;
   fb.setLights(prevLights);
+}
+
+/** Peak 0..1 world-flash strength from active Hearth Keeper sky bolts (0 under Reduce Motion). */
+export function skyBoltFlash(s: ProjectilesFrame["sim"]): number {
+  if (s.calm || s.skyBolts.length === 0) return 0;
+  let peak = 0;
+  for (const b of s.skyBolts) {
+    const k = b.life / Math.max(1, b.maxLife);
+    if (k * k > peak) peak = k * k;
+  }
+  return peak;
+}
+
+/** Add transient point lights at active sky-bolt strike points so bolts illuminate nearby terrain, foes, and water. */
+export function appendSkyBoltLights(s: ProjectilesFrame["sim"], pts: RigPointLight[], limit: number): void {
+  if (s.skyBolts.length === 0) return;
+  for (const b of s.skyBolts) {
+    if (pts.length >= limit) break;
+    const k = b.life / Math.max(1, b.maxLife);
+    const [r, g, bCol] = rgb(b.color);
+    pts.push({
+      x: b.x1, y: b.y1, z: b.z1 + 10,
+      r: r / 255, g: g / 255, b: bCol / 255,
+      intensity: 1.6 * k * k,
+      range: 135,
+    });
+  }
 }
 
 /** 3D Particles (cubes, embers, and smoke draw in 3D inside fb; sparks/fireflies/leaves draw after blit) */

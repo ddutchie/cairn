@@ -60,6 +60,7 @@ import { drawHud } from "./passes/hud/hud";
 import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawMap, drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
 import { drawCave } from "./passes/cave/cave";
+import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
 export { fireLightAtten, phaseGrade, rigSun, sunVisibility, type RigSun } from "../pixel/daycycle";
 
@@ -847,6 +848,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     }
     pts.push(...budgetLights(crystals, gpu ? 2 : 1, fromFocus, 60, PROP_RADIUS));
     this.flashes.appendTo(pts, gpu ? 16 : 8);
+    appendSkyBoltLights(s, pts, gpu ? 16 : 8);
     // Stark range: full ambient by day, crushed floor at night so the dark
     // between fires goes near-black while cores stay hot. The hero's biome
     // tints the light (cool cavern, warm crags).
@@ -861,12 +863,13 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const fdx = -sun.dirX * 0.8, fdy = 0.55, fdz = 0.35;
     const fl = Math.hypot(fdx, fdy, fdz) || 1;
     const fillK = 0.05 + 0.04 * day;
-    // Lightning: a cold flash over everything, strongest from the sky.
+    // Lightning: a cold flash over everything, strongest from the sky; Keeper sky bolts add a warm golden flash.
     const fl2 = this.flash * 0.85;
+    const bfl = skyBoltFlash(s) * 0.42;
     this.fb.setLights({
-      ambientR: ambR + fl2 * 0.78,
-      ambientG: ambG + fl2 * 0.84,
-      ambientB: ambB + fl2 * 1.0,
+      ambientR: ambR + fl2 * 0.78 + bfl * 1.0,
+      ambientG: ambG + fl2 * 0.84 + bfl * 0.92,
+      ambientB: ambB + fl2 * 1.0 + bfl * 0.65,
       groundR: ambR * 0.56 + 0.03 * duskK,
       groundG: ambG * 0.5,
       groundB: ambB * 0.42,
@@ -1086,12 +1089,16 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     const tr = mixC(this.sky.top[0], top[0]), tg = mixC(this.sky.top[1], top[1]), tb = mixC(this.sky.top[2], top[2]);
     let hr = mixC(this.sky.hor[0], hor[0]), hg = mixC(this.sky.hor[1], hor[1]), hb = mixC(this.sky.hor[2], hor[2]);
 
-    // Lightning lights the whole sky (and the fog the world fades into).
+    // Lightning lights the whole sky (and the fog the world fades into), so water and puddles reflect it too.
     const fk = this.flash * 0.6;
-    const strikeLit = (c: number, to: number) => Math.round(c + (to - c) * fk);
-    fb.fogR = hr = strikeLit(hr, 200);
-    fb.fogG = hg = strikeLit(hg, 205);
-    fb.fogB = hb = strikeLit(hb, 225);
+    const bfk = skyBoltFlash(s) * 0.32;
+    const strikeLit = (c: number, to: number, bTo: number) => {
+      const a = c + (to - c) * fk;
+      return Math.round(a + (bTo - a) * bfk);
+    };
+    fb.fogR = hr = strikeLit(hr, 200, 235);
+    fb.fogG = hg = strikeLit(hg, 205, 220);
+    fb.fogB = hb = strikeLit(hb, 225, 175);
     this.configurePost(hr, hg, hb);
     // Cloud cover follows the day's weather, eased so a squall rolls in.
     // Under the aurora the snow clouds break up so it shows.
@@ -1100,7 +1107,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
     fb.skyClouds = this.skyCover;
     fb.skyRainbow = this.rainbow;
     fb.skyAurora = this.aurora;
-    fb.clearSky(strikeLit(tr, 175), strikeLit(tg, 180), strikeLit(tb, 210), hr, hg, hb, 0.35);
+    fb.clearSky(strikeLit(tr, 175, 210), strikeLit(tg, 180, 195), strikeLit(tb, 210, 165), hr, hg, hb, 0.35);
 
     const prof = this.fb.prof;
     prof?.begin("setup");
