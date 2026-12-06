@@ -1,4 +1,5 @@
 import { muffleCutoff, SPACES, type AcousticReflection, type AcousticSpace } from "./acoustics";
+import { masterTrim, scaleTones } from "./mastering";
 import { lowpassPcm, RATE, renderPcm, reverbPcm, type Tone } from "./synth";
 import { voiceSounds, type VoiceCue } from "./voices";
 
@@ -73,7 +74,10 @@ export function soundTakes(event: string): Tone[][] {
   if (hit) return hit;
   const written = WRITTEN_TAKES[event];
   const base = SOUNDS[event];
-  const takes = written ?? (!base ? [] : isTactile(event) ? Array.from({ length: TAKES }, (_, i) => humanize(base, i, event)) : [base]);
+  const raw = written ?? (!base ? [] : isTactile(event) ? Array.from({ length: TAKES }, (_, i) => humanize(base, i, event)) : [base]);
+  // Mastered: every take scaled by the event's trim to its category's loudness (mastering.ts).
+  const trim = raw.length ? masterTrim(event, raw[0]) : 1;
+  const takes = raw.map((t) => scaleTones(t, trim));
   takeCache.set(event, takes);
   return takes;
 }

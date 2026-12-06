@@ -20,7 +20,8 @@ import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, subscribeArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
 import { RATE, soundTakes } from "../../../../shared/arcade/pixel/sound";
 import { renderPcm } from "../../../../shared/arcade/pixel/synth";
-import { renderAmbienceLoop } from "../../../../shared/arcade/pixel/ambience";
+import { LAYER_GAIN, renderAmbienceLoop } from "../../../../shared/arcade/pixel/ambience";
+import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
 import { benchStep, startBench } from "../../../../shared/arcade/little-fire/bench";
@@ -993,11 +994,15 @@ globalThis.nativeGame = {
   renderSfx(event) {
     const takes = soundTakes(event);
     if (!takes.length) return null;
-    return { rate: RATE, pcm: renderPcm(takes[0], 0.55, RATE) };
+    return { rate: RATE, pcm: renderPcm(takes[0], MASTER_RENDER_GAIN, RATE) };
   },
-  /** Render one looping ambience bed to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
+  /** Render one looping ambience bed to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback,
+   *  with its mix level (`LAYER_GAIN`) baked in, so the native player's volume is the game's 0–1 level. */
   renderAmbience(layer) {
-    return { rate: RATE, pcm: renderAmbienceLoop(layer) };
+    const pcm = renderAmbienceLoop(layer);
+    const gain = LAYER_GAIN[layer] ?? 1;
+    for (let i = 0; i < pcm.length; i++) pcm[i] *= gain;
+    return { rate: RATE, pcm };
   },
   setDaylight() { sim.setPhase("day"); },
   startBench() {

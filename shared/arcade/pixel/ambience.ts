@@ -11,6 +11,7 @@
  * Pure TypeScript, no DOM.
  */
 import type { AcousticSpace } from "./acoustics";
+import { dbToGain, integratedLoudness, peakLinear } from "./loudness";
 import { RATE } from "./sound";
 import { Biquad, lcg } from "./synth";
 
@@ -38,10 +39,16 @@ export function ambiencePan(levels: AmbienceLevels | undefined, layer: AmbienceL
   return undefined;
 }
 
-/** Peak volume per layer at level 1 (beds sit well under the effects). */
-const LAYER_GAIN: Record<AmbienceLayer, number> = {
-  fire: 0.32, wind: 0.26, tension: 0.2, dread: 0.15, surf: 0.28, river: 0.24, rain: 0.3, night: 0.14, cave: 0.2, crypt: 0.22, boss: 0.24,
+/** Every loop is rendered at this integrated loudness (LUFS), so `LAYER_GAIN` alone sets the mix. */
+export const BED_REFERENCE_LUFS = -20;
+/** Mixed loudness per layer at level 1 (LUFS): under the effects (combat −26, steps −34; mastering.ts). */
+export const BED_TARGET_LUFS: Record<AmbienceLayer, number> = {
+  fire: -30, rain: -31, river: -32, surf: -32, boss: -32, wind: -34, cave: -34, crypt: -34, tension: -35, dread: -36, night: -36,
 };
+/** Volume per layer at level 1: from the reference to the layer's target. */
+export const LAYER_GAIN = Object.fromEntries(
+  AMBIENCE_LAYERS.map((l) => [l, dbToGain(BED_TARGET_LUFS[l] - BED_REFERENCE_LUFS)]),
+) as Record<AmbienceLayer, number>;
 
 /** Loop length per layer, in seconds. Tonal layers use frequencies that complete whole cycles in it. */
 export const LOOP_SECONDS: Record<AmbienceLayer, number> = {
@@ -58,7 +65,7 @@ function periodic(n: number, sample: (i: number) => number): Float32Array {
 }
 
 /**
- * One layer as a seamless loop of `seconds` at `RATE`, peak about ±1.
+ * One layer as a seamless loop of `seconds` at `RATE` (the unmastered render is about ±1 peak).
  * fire: warm rumble, crackle pops and the odd sap hiss; wind: brown noise with
  * slow gusts and a moving whistle; tension: two detuned low tones a fifth
  * apart, slowly beating; dread: a higher, dissonant cluster with a tremolo,
@@ -70,7 +77,17 @@ function periodic(n: number, sample: (i: number) => number): Float32Array {
  * Periodic parts complete whole cycles in the loop, and noise is crossfaded
  * over the seam, so the loop point is silent.
  */
+/** One loop of a bed, normalised to `BED_REFERENCE_LUFS` (and kept under −1 dBFS). */
 export function renderAmbienceLoop(layer: AmbienceLayer, seconds = LOOP_SECONDS[layer]): Float32Array {
+  const pcm = renderAmbienceRaw(layer, seconds);
+  const loud = integratedLoudness(pcm, RATE), peak = peakLinear(pcm);
+  if (!Number.isFinite(loud) || peak <= 0) return pcm;
+  const k = Math.min(dbToGain(BED_REFERENCE_LUFS - loud), dbToGain(-1) / peak);
+  for (let i = 0; i < pcm.length; i++) pcm[i] *= k;
+  return pcm;
+}
+
+function renderAmbienceRaw(layer: AmbienceLayer, seconds: number): Float32Array {
   const n = Math.round(seconds * RATE);
   const rnd = lcg(AMBIENCE_LAYERS.indexOf(layer) * 7919 + 17);
   // Whole cycles per loop, so slow LFOs line up at the seam.

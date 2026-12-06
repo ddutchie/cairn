@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import Foundation
 
 /// Native `AVAudioEngine` playback for A Little Fire's procedural synth SFX and
@@ -11,16 +12,16 @@ final class SoundEngine {
     typealias AudioRenderer = (_ method: String, _ name: String, _ done: @escaping @MainActor @Sendable (Double, Data) -> Void) -> Void
 
     private static let ambienceLayers = ["fire", "wind", "tension", "dread", "surf", "river", "rain", "night", "cave", "crypt", "boss"]
-    private static let layerGain: [String: Float] = [
-        "fire": 0.32, "wind": 0.26, "tension": 0.20, "dread": 0.15,
-        "surf": 0.28, "river": 0.24, "rain": 0.30, "night": 0.14,
-        "cave": 0.20, "crypt": 0.22, "boss": 0.24,
-    ]
 
     private let renderAudio: AudioRenderer
     private let engine = AVAudioEngine()
     private let sfxMixer = AVAudioMixerNode()
     private let ambMixer = AVAudioMixerNode()
+    private let masterBus = AVAudioMixerNode()
+    private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
+        componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+    private static let busLevel: Float = 0.8
     private var sfxPlayers: [AVAudioPlayerNode] = []
     private var nextVoice = 0
 
@@ -48,12 +49,22 @@ final class SoundEngine {
 
         engine.attach(sfxMixer)
         engine.attach(ambMixer)
-        sfxMixer.outputVolume = 0.75
-        ambMixer.outputVolume = 0.85
+        // Effects and beds are mastered to loudness targets (mastering.ts, ambience.ts), so both
+        // buses share one level; the master limiter catches stacked effects.
+        sfxMixer.outputVolume = Self.busLevel
+        ambMixer.outputVolume = Self.busLevel
 
         let mainMixer = engine.mainMixerNode
-        engine.connect(sfxMixer, to: mainMixer, format: nil)
-        engine.connect(ambMixer, to: mainMixer, format: nil)
+        engine.attach(masterBus)
+        engine.attach(limiter)
+        engine.connect(sfxMixer, to: masterBus, format: nil)
+        engine.connect(ambMixer, to: masterBus, format: nil)
+        engine.connect(masterBus, to: limiter, format: nil)
+        engine.connect(limiter, to: mainMixer, format: nil)
+        // Apple's peak limiter: fast attack, short release, 0 dB pre-gain.
+        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.003, 0)
+        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.06, 0)
+        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0, 0)
 
         // Stereo 22050 Hz mixer format matches `pixel/sound.ts` (`RATE = 22050`).
         let monoFormat = AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 1)!
@@ -106,8 +117,8 @@ final class SoundEngine {
             updateAmbience(levels)
         case "fx":
             if let fx = msg["fx"] as? [String: Any] {
-                if let sfx = fx["sfxVolume"] as? Double { sfxMixer.outputVolume = Float(sfx) * 0.75 }
-                if let amb = fx["ambienceVolume"] as? Double { ambMixer.outputVolume = Float(amb) * 0.85 }
+                if let sfx = fx["sfxVolume"] as? Double { sfxMixer.outputVolume = Float(sfx) * Self.busLevel }
+                if let amb = fx["ambienceVolume"] as? Double { ambMixer.outputVolume = Float(amb) * Self.busLevel }
             }
         default:
             break
@@ -157,7 +168,8 @@ final class SoundEngine {
         lastAmbience = levels
         for layer in Self.ambienceLayers {
             let raw = Float(levels[layer] as? Double ?? 0)
-            let targetVol = raw * (Self.layerGain[layer] ?? 0.25)
+            // Beds arrive with their mix level baked in (LAYER_GAIN in ambience.ts).
+            let targetVol = raw
             let panKey = "\(layer)Pan"
             let pan = Float(levels[panKey] as? Double ?? 0)
 

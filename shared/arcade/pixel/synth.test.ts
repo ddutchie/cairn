@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { peakOf, RATE, renderPcm, type Tone } from "./synth";
+import { masterTrim, scaleTones } from "./mastering";
 import { humanize, isTactile, soundTakes, SOUNDS, TAKES } from "./sound";
 
 const tone = (t: Partial<Tone>): Tone => ({ wave: "triangle", f: 440, at: 0, d: 0.2, v: 0.4, ...t });
@@ -61,7 +62,8 @@ describe("takes", () => {
     expect(soundTakes("chop")).toHaveLength(TAKES);
     expect(soundTakes("win")).toHaveLength(1);
     expect(soundTakes("no-such-effect")).toHaveLength(0);
-    expect(soundTakes("chop")[0]).toBe(SOUNDS.chop);
+    // Take 0 is the effect as written, scaled by its mastering trim.
+    expect(soundTakes("chop")[0]).toEqual(scaleTones(SOUNDS.chop, masterTrim("chop", SOUNDS.chop)));
   });
 
   it("varies each take a little, deterministically, inside the effect limits", () => {
@@ -70,10 +72,12 @@ describe("takes", () => {
     expect(a).not.toEqual(SOUNDS["step-stone"]);
     for (const [name, base] of Object.entries(SOUNDS)) {
       for (const takes of [soundTakes(name)]) {
+        const trim = masterTrim(name, base);
         for (const tones of takes) {
           for (const [i, t] of tones.entries()) {
             expect(t.at + t.d, name).toBeLessThanOrEqual(1);
-            expect(t.v, name).toBeLessThanOrEqual(0.5);
+            // The design limit holds before the mastering trim.
+            expect(t.v / trim, name).toBeLessThanOrEqual(0.5 + 1e-9);
             expect(Math.abs(t.f / (base[i]?.f ?? t.f) - 1), name).toBeLessThan(0.08);
           }
         }

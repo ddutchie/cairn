@@ -1,8 +1,9 @@
 # Audio mastering (arcade synth audio)
 
-Status: investigation started 2026-12-06 on `feat/little-fire-tv-prototype`. Nothing in the mix has
-been changed yet; this page records how to measure it, what the first measurement found, and the
-proposed pass. Pick it up from "Next steps".
+Status: first mastering pass landed 2026-12-06 on `feat/little-fire-tv-prototype`. Effects and beds
+are levelled to loudness targets on every host (desktop/web, iOS app, Apple TV and Mac prototypes),
+and a test guards the targets. Still to do: listen through and tune targets, redesign a few
+too-quiet sounds, and meter the mix in context. See "Next steps".
 
 ## How the audio is made
 
@@ -10,73 +11,82 @@ All arcade audio is synthesised, not sampled, so every sound can be rendered and
 
 | Piece | Where | Notes |
 |---|---|---|
-| Effects (one-shots) | `shared/arcade/pixel/sound.ts` (`SOUNDS`, `soundTakes`) | Tone lists. Tactile effects get `TAKES` humanized copies. |
-| Synth | `shared/arcade/pixel/synth.ts` (`renderPcm`, `RATE` = 22050) | `renderPcm(tones, gain)`: a fixed gain, no normalisation. |
-| Ambience beds | `shared/arcade/pixel/ambience.ts` (`renderAmbienceLoop`, `LAYER_GAIN`, `AmbienceMix`) | Loops rendered at full scale (peaks at 0 dBFS); `LAYER_GAIN` scales them at playback. |
-| Runtime cue gain | `shared/arcade/little-fire/systems/soundscape.ts` | Distance falloff, obstruction, muffle, warnings (min 0.44). |
-| Desktop/web host | `renderCueWav` in `sound.ts` | Renders at gain 0.8, with muffle filter and baked room reverb. |
-| Native hosts (iOS app, Apple TV) | `renderSfx` in `mobile/modules/native-arcade/js/NativeGame.js`; Apple TV playback in `prototypes/little-fire-tv/SoundEngine.swift` | Renders **take 0 only** at gain **0.55**, no reverb; muffle only lowers gain. SFX bus 0.75, ambience bus 0.85, no limiter. `SoundEngine.layerGain` is a hand copy of `LAYER_GAIN` (should import or receive it). |
+| Effects | `shared/arcade/pixel/sound.ts` (`SOUNDS`, `soundTakes`) | Tone lists. Tactile effects get `TAKES` humanized copies. `soundTakes` applies the mastering trim, so every host gets mastered tones. |
+| Synth | `shared/arcade/pixel/synth.ts` (`renderPcm`, `RATE` = 22050) | |
+| Loudness | `shared/arcade/pixel/loudness.ts` | BS.1770 K-weighting at any rate, `momentaryMax`, `integratedLoudness`, `peakLinear`. |
+| Mastering | `shared/arcade/pixel/mastering.ts` | `mixCategory(event)`, `CATEGORY_TARGET`, `masterTrim` (cached per event), `MASTER_RENDER_GAIN` = 0.8. |
+| Beds | `shared/arcade/pixel/ambience.ts` | `renderAmbienceLoop` normalises each loop to `BED_REFERENCE_LUFS` (−20); `LAYER_GAIN` comes from `BED_TARGET_LUFS`. |
+| Runtime cue gain | `shared/arcade/little-fire/systems/soundscape.ts` | Distance falloff, obstruction, muffle, warnings (min 0.44). Applied on top of mastering. |
+
+### Hosts
+
+All hosts render effects at `MASTER_RENDER_GAIN` and play beds at `LAYER_GAIN`, with the effects and
+ambience buses at equal level, so the balance is the same everywhere.
+
+| Host | Code | Master bus |
+|---|---|---|
+| Desktop / web (WebGL) | `src/components/arcade/sound.ts`, `ambience.ts` | Master 0.9 into a DynamicsCompressor limiter (−8 dB threshold, 16:1). |
+| iOS app (React Native) | `mobile/src/games/pixel/arcade-audio.ts` (`renderCueWav`, `AmbienceMix`) | None: expo-audio plays files per voice. Mastered peaks stay under −1 dBFS each, and `LoudnessBudget` limits stacking. |
+| Apple TV / Mac prototype | `prototypes/little-fire-tv/SoundEngine.swift`, `renderSfx`/`renderAmbience` in `mobile/modules/native-arcade/js/NativeGame.js` | Buses at 0.8 into Apple's peak limiter (`kAudioUnitSubType_PeakLimiter`). Beds arrive with `LAYER_GAIN` baked in. Effects use take 0 only, and no reverb. |
+
+## Targets
+
+Momentary-max LUFS of the dry effect at `MASTER_RENDER_GAIN`, before cue gain and bus volume.
+
+| Category | Target | What |
+|---|---|---|
+| big | −22 | boss deaths, titan slams, collapses (`BIG` set) |
+| sting | −22 | `sting-*` |
+| alarm | −24 | `hurt`, `hero-hurt`, `heartbeat` |
+| combat | −26 | swings, hits, kills, `foe-*` attacks and deaths, `hit-*`, `fire-*`, `impact-*`, `trap-*` |
+| tell | −27 | `foe-*-tell`, `*-warn` |
+| world | −28 | everything else: pickups, building, chests, other games' events |
+| voice | −30 | `voice-*` |
+| ui | −31 | `page`, `select`, `panel`… (`UI` set) |
+| ambient | −32 | `amb-*`, `foe-ambient-*`, `water-drop-*`, `penguin-*` |
+| step | −34 | footsteps |
+| beds | −30 (fire) to −36 (night, dread) | `BED_TARGET_LUFS`, integrated |
+
+Trims are capped at ±18 dB and by a −1 dBFS sample-peak ceiling. A sound that can't reach its
+target inside that is a design problem: fix its tones rather than raising the cap.
 
 ## Measuring: `npm run audio:meter`
 
-`scripts/audio-meter/meter.ts` renders every effect take and every bed with the game's own synth and
-reports ITU-R BS.1770 K-weighted loudness:
+`scripts/audio-meter/meter.ts` lists every effect with its category, LUFS, target, miss, trim, peak,
+takes and take spread, then every bed at its mixed level. Effects more than 3 LU off target are
+marked `LOUD`/`QUIET`; anything over −1 dBFS is marked `CLIP?`.
 
-- **Effects**: momentary max (loudest 400 ms window), in LUFS. Short sounds are measured as one
-  window padded with silence, which is how a listener hears a blip.
-- **Beds**: gated integrated loudness of one loop.
-- **peak**: sample peak, dBFS. `CLIP?` marks anything above −1 dBFS.
-- **vs group / vs all**: difference from the median of its name-prefix group (`foe`, `step`, `amb`,
-  `voice`, `sting`…) and from all effects. `LOUD` / `QUIET` mark effects more than 9 LU from the median.
-- **takes / spread**: humanized takes and the loudness range between them.
+Options: `--filter <text>`, `--json`, `--wav <dir>` (write each sound as mixed, for listening),
+`--raw` (effects without their trim: what the sound design gives).
 
-Options: `--filter <text>`, `--json`, `--wav <dir>` (write each sound for listening),
-`--gain <n>` (render gain, default 0.55 as the native hosts).
+`shared/arcade/pixel/mastering.test.ts` fails when an effect is more than 3 LU off target (beyond
+the `KNOWN_QUIET` list) or a bed misses its level.
 
-The report is pre-mix: it does not include `LAYER_GAIN`, the bus volumes or runtime distance gain.
-To compare a bed with effects as heard, add `20·log10(LAYER_GAIN × 0.85)` to the bed and
-`20·log10(cueGain × 0.75)` to the effect (cue gain is 1 next to the source).
+## Findings
 
-## First measurement (2026-12-06, render gain 0.55)
+Before mastering (raw, render gain 0.55 as the native hosts used):
+- Effects spanned 37 LU, from `sting-cave` at −24 to `penguin-pat` at −61.
+- Combat was among the quietest (`attack`/`kill` −48, `foe-melee-strike` −49, `foe-melee-tell` −53),
+  while NPC hums, owls and howls sat about 9 LU above the median.
+- Beds were rendered peak-normalised (0 dBFS) at −8 (rain) to −21 LUFS, so after `LAYER_GAIN`
+  rain mixed at about −19 LUFS and masked most effects.
+- Hosts disagreed: native rendered at 0.55, desktop at 1 × 0.35, mobile at 0.8, and the Swift
+  engine kept its own copy of `LAYER_GAIN`.
 
-- **Effects span 37 LU**: from `sting-cave` at −24 LUFS down to `penguin-pat` at −61 and
-  `step-dirt` at −57. The median is about −36.5.
-- **Core combat is among the quietest sounds**: `attack`/`kill` −48, `foe-melee-strike` −49,
-  `foe-melee-tell` −53. These should sit near or above the median, because they carry gameplay.
-- **Ambient one-shots are among the loudest**: NPC hums (`voice-*-hum`, about −27), `amb-owl` −27,
-  `amb-howl` −28 sit 9–10 LU above the median, louder than hits.
-- **The UI family shares `run([...])` tones**, so `cast`/`dispel`/`flare`/`release`/`sluice`/`trick`
-  all measure −51 (very quiet), while `catch`/`clear`/`done`/`secret`/`win` all measure −28.
-- **Beds are rendered at full scale**: every bed peaks at 0 dBFS and measures −8 (`rain`) to −21 LUFS
-  (`boss`) before `LAYER_GAIN`. After `LAYER_GAIN` × the 0.85 bus that's about −20 (rain) to −36,
-  so rain and river can mask most effects. `rain` is 8.8 LU louder than the bed median.
-- **Takes are consistent**: humanize spread is at most about 2 LU, so it's not a cause.
-
-## Proposed mastering pass
-
-1. **Loudness targets per category**, e.g. combat hits and tells −30 LUFS momentary, UI −34,
-   stings −26, footsteps −40, distant ambient calls −36, voices −34; beds at their mixed level
-   −34 integrated (rain and boss as the loud and quiet extremes, ±4).
-   Keep the targets in a shared table (for example `shared/arcade/pixel/mastering.ts`) keyed by event or prefix.
-2. **Normalise at render**: scale each rendered effect so its momentary max hits its category
-   target, by measuring once at render (the meter's K-weighting code moves to `shared/` for this) or
-   with a precomputed per-event trim table checked by a test. Do the same for beds, replacing the
-   hand-tuned `LAYER_GAIN`.
-3. **One gain chain on every host**: native and desktop render through the same function and gain
-   (today 0.55 vs 0.8), and `SoundEngine.swift` stops keeping its own `layerGain` copy.
-4. **Master bus**: a soft limiter, or at least a peak ceiling, on the native mix
-   (`AVAudioUnitDynamicsProcessor`/`AVAudioUnitEQ`, or a limiter in the JS render), so stacked
-   effects don't clip.
-5. **Guard it with a test**: a vitest over the meter that fails when an event moves more than ±3 LU
-   from its category target, so new sounds land mastered.
-6. **Check in context**: record the mixed output during `--bench-cave` (an `AVAudioEngine` tap on
-   the main mixer writing a WAV) and meter integrated loudness and peak over the run. That catches
-   bed-vs-effect balance and stacking that per-sound numbers can't.
+After the pass: 212 of 220 effects are within 3 LU of target, and every bed is on its target
+(boss −1 LU, peak-limited). Off target, at the trim cap (`KNOWN_QUIET`):
+- `cast`, `dispel`, `flare`, `release`, `sluice`, `trick` (shared `run` tones from the other games) −3.3
+- `foe-melee-tell` −6
+- `penguin-pat` −9
 
 ## Next steps
 
-- [ ] Agree category targets (listen to `npm run audio:meter -- --wav /tmp/lf-audio`).
-- [ ] Move K-weighting/loudness into `shared/arcade/pixel/loudness.ts`; the meter imports it.
-- [ ] Per-event trims or render-time normalisation, plus the category test.
-- [ ] Bed levels from targets; drop the Swift `layerGain` copy.
-- [ ] Master limiter on the native mix; a capture tap for in-context metering.
+- [ ] Listen through (`npm run audio:meter -- --wav /tmp/lf-audio`) and tune `CATEGORY_TARGET` /
+      `BED_TARGET_LUFS`; check category assignments of the other games' events (most fall to `world`).
+- [ ] Redesign the `KNOWN_QUIET` sounds (louder or longer tones) and take them off the list.
+- [ ] Meter the mix in context: tap the Apple TV `masterBus` during `--bench-cave`, write a WAV,
+      and report integrated loudness, loudness range and peak over the run (target about −18 LUFS
+      integrated for a TV game; raise bus levels if it sits well under).
+- [ ] Native hosts: use all takes and the room reverb, as desktop does.
+- [ ] Mobile: consider a master limiter if stacked effects clip (expo-audio has no bus; would need
+      rendering mixed audio or a native audio module).
