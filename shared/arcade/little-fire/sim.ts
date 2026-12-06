@@ -1850,6 +1850,8 @@ export class LittleFireSim implements RendererPort {
   caveRewardRects(...args: Parameters<CaveMode["caveRewardRects"]>) { return this.caveMode.caveRewardRects(...args); }
   get cavePathOpen(): CaveMode["cavePathOpen"] { return this.caveMode.cavePathOpen; }
   get caveChestOpen() { return this.caveMode.caveChestOpen; }
+  /** Fixtures and the bench: allow another cavern visit today. */
+  allowCaveVisit(): void { this.caveMode.caveAttempted = false; }
   chooseCaveReward(...args: Parameters<CaveMode["chooseCaveReward"]>) { return this.caveMode.chooseCaveReward(...args); }
   leaveCave(...args: Parameters<CaveMode["leaveCave"]>) { return this.caveMode.leaveCave(...args); }
   private beginCaveAttack(...args: Parameters<CaveMode["beginCaveAttack"]>) { return this.caveMode.beginCaveAttack(...args); }

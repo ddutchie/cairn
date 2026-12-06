@@ -10,6 +10,7 @@
  *   node scripts/run-little-fire-tv.js               # build (if needed) and launch
  *   node scripts/run-little-fire-tv.js --build-only  # compile only
  *   node scripts/run-little-fire-tv.js --force       # force recompile
+ *   node scripts/run-little-fire-tv.js -- --no-rt    # pass args to the game (A12-style low path)
  */
 
 const { execFileSync, spawn } = require("child_process");
@@ -25,6 +26,9 @@ if (process.platform !== "darwin") {
 }
 
 const args = new Set(process.argv.slice(2));
+// Anything after `--` goes to the game, e.g. `-- --no-rt` (A12-style low path) or `-- --perf-log`.
+const dashDash = process.argv.indexOf("--");
+const gameArgs = dashDash >= 0 ? process.argv.slice(dashDash + 1) : [];
 const buildOnly = args.has("--build-only");
 const force = args.has("--force");
 
@@ -37,6 +41,7 @@ const SWIFT_SOURCES = [
   path.join(ROOT, "prototypes/little-fire-tv/GameControllerDriver.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/SaveStore.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/SoundEngine.swift"),
+  path.join(ROOT, "prototypes/little-fire-tv/PerfOverlay.swift"),
   path.join(ROOT, "prototypes/little-fire-tv/main.swift"),
 ];
 
@@ -95,5 +100,5 @@ if (needBuild) {
 if (buildOnly) process.exit(0);
 
 console.log("[little-fire-tv] launching...");
-const child = spawn(OUT_BIN, ["--script", GAME_JS], { stdio: "inherit" });
+const child = spawn(OUT_BIN, ["--script", GAME_JS, ...gameArgs], { stdio: "inherit" });
 child.on("exit", (code) => process.exit(code ?? 0));

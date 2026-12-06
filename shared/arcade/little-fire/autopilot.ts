@@ -443,6 +443,15 @@ export function caveBotStep(sim: LittleFireSim): void {
   for (const e of sim.enemies) {
     if (e.hp > 0 && (!foe || Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < Math.hypot(foe.x - sim.hero.x, foe.y - sim.hero.y))) foe = e;
   }
+  // A troupe's bones keep rising while its shaman lives (foes/skeleton.ts): go for the caller first.
+  if (foe?.kind === "skeleton") {
+    let caller: typeof foe | undefined;
+    for (const e of sim.enemies) {
+      if (e.kind === "shaman" && e.hp > 0 &&
+        (!caller || Math.hypot(e.x - sim.hero.x, e.y - sim.hero.y) < Math.hypot(caller.x - sim.hero.x, caller.y - sim.hero.y))) caller = e;
+    }
+    if (caller) foe = caller;
+  }
   if (!foe) {
     sim.moveTarget = caveTravelTarget(sim);
   } else {

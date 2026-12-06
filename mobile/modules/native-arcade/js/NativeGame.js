@@ -23,7 +23,7 @@ import { renderPcm } from "../../../../shared/arcade/pixel/synth";
 import { renderAmbienceLoop } from "../../../../shared/arcade/pixel/ambience";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
-import { caveBotStep } from "../../../../shared/arcade/little-fire/autopilot";
+import { benchStep, startBench } from "../../../../shared/arcade/little-fire/bench";
 import { setupNight8 } from "../../../../scripts/arcade-play/games";
 import { TERRAIN_WORKER_SOURCE } from "../../../../shared/arcade/little-fire/passes/terrain-worker-source";
 import { createTerrainBackground } from "../../../../shared/arcade/little-fire/passes/terrain-work";
@@ -72,55 +72,8 @@ const noop = () => {};
 // prototype's Night 8 fixture when nothing boots it.
 let sim, renderer, outbox;
 let paused = false;
-/**
- * `--bench-cave`: a scripted run for profiling. The hero walks from camp to the cavern mouth
- * ("walk"), goes in ("cave") and fights through with the cave bot for BENCH_CAVE_STEPS, then
- * "done". The hero can't die, so every run covers the same ground.
- */
+/** `--bench-cave`: the scripted profiling run (shared/arcade/little-fire/bench.ts). */
 let bench = null;
-const BENCH_WALK_STEPS = 60 * 40, BENCH_CAVE_STEPS = 60 * 90;
-function benchStep() {
-  // Nothing ends the run: the hero can't die and the fire can't go out.
-  sim.hero.hp = sim.hero.maxHp;
-  if (sim.fire) sim.fire.fuel = sim.fire.maxFuel;
-  bench.steps++;
-  if (bench.phase === "walk") {
-    const mouth = sim.caveEntrance;
-    if (!mouth) { bench.phase = "done"; return; }
-    // Straight at the mouth, sidestepping for a moment whenever something (a tree) holds the hero up.
-    if (bench.steps % 30 === 0) {
-      const moved = Math.hypot(sim.hero.x - (bench.lastX ?? 0), sim.hero.y - (bench.lastY ?? 0));
-      if (moved < 6 && bench.steps > 30) bench.sidestep = 45 * (bench.side = -(bench.side ?? 1));
-      bench.lastX = sim.hero.x;
-      bench.lastY = sim.hero.y;
-    }
-    const dx = mouth.x - sim.hero.x, dy = mouth.y - sim.hero.y, len = Math.hypot(dx, dy) || 1;
-    if (bench.sidestep) {
-      const k = Math.sign(bench.sidestep);
-      sim.moveTarget = { x: sim.hero.x - dy / len * 40 * k + dx / len * 10, y: sim.hero.y + dx / len * 40 * k + dy / len * 10 };
-      bench.sidestep -= k;
-    } else sim.moveTarget = { x: mouth.x, y: mouth.y };
-    if (Math.hypot(mouth.x - sim.hero.x, mouth.y - sim.hero.y) < 14 || bench.steps > BENCH_WALK_STEPS) {
-      if (bench.steps > BENCH_WALK_STEPS) bench.note = "walk timed out; placed at the mouth";
-      Object.assign(sim.hero, mouth);
-      sim.moveTarget = null;
-      // Walking up to the mouth can spend the day's visit before the bot steps in.
-      if (sim.caveMode) sim.caveMode.caveAttempted = false;
-      if (!sim.enterCave()) {
-        bench.note = `cave refused: state ${sim.state}, phase ${sim.phase}, attempted ${sim.caveMode?.caveAttempted}`;
-        bench.phase = "done";
-        return;
-      }
-      bench.phase = "cave";
-      bench.steps = 0;
-    }
-  } else if (bench.phase === "cave") {
-    if (!sim.cave || bench.steps > BENCH_CAVE_STEPS) { bench.phase = "done"; return; }
-    if (sim.caveChestOpen) sim.chooseCaveReward(0);
-    sim.storyCard = null;
-    caveBotStep(sim);
-  }
-}
 let probe;
 let hostHud = null;
 let lastW = 233, lastH = 320;
@@ -1048,13 +1001,7 @@ globalThis.nativeGame = {
   },
   setDaylight() { sim.setPhase("day"); },
   startBench() {
-    // Fixtures skip the start screen, which came after them.
-    if (sim.state === "title") sim.startGame("melee");
-    sim.setPhase("day");
-    sim.discoverCave();
-    // The fixture's day may already have spent its cavern visit.
-    if (sim.caveMode) sim.caveMode.caveAttempted = false;
-    bench = { phase: "walk", steps: 0, botMs: 0 };
+    bench = startBench(sim);
   },
   /** Prototype fixture (`--cave`): straight into the cavern from its mouth, by day. */
   setCave(wade) {
@@ -1137,8 +1084,10 @@ globalThis.nativeGame = {
       for (let i = 0; i < steps; i++) {
         if (bench && bench.phase !== "done") {
           const b0 = performance.now();
-          benchStep();
-          bench.botMs += performance.now() - b0;
+          const entered = bench.enterMs;
+          benchStep(sim, bench);
+          // Cave generation is the game's cost (every player pays it), not the bot's.
+          bench.botMs += performance.now() - b0 - (bench.enterMs - entered);
         }
         sim.step();
       }
@@ -1243,7 +1192,9 @@ globalThis.nativeGame = {
       bloomWide: fb.bloomWide ?? 0,
       drawMs, packMs: performance.now() - packStart, newMeshCount: newMeshes.length,
       outboxMs, preSimMs: simStart - frameStart, totalMs: performance.now() - frameStart, simLoopMs, steps,
-      bench: bench?.phase ?? null, benchNote: bench?.note ?? null, benchBotMs,
+      bench: bench?.phase ?? null, benchNote: bench ? [bench.note, bench.enterMs ? `cave generated in ${bench.enterMs.toFixed(0)} ms` : null,
+        bench.region ? `reached ${bench.region}${bench.bossSeen ? " (guardian fought)" : ""}` : null, bench.replans ? `${bench.replans} walk replans` : null]
+        .filter(Boolean).join("; ") || null : null, benchBotMs,
       focus: fb.focus && !fb.customBackdrop ? [fb.focus.dist, fb.focus.amount] : null, billboards: billboards.view(), foam: fb.waterFoam, gi: post?.gi ?? fb.giGain ?? 1,
       // Where the GI probe grid centres: the hero, in games that have one.
       acoustic, hearing,

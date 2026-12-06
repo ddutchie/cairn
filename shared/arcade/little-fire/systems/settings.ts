@@ -31,7 +31,7 @@ function cycle<T>(list: readonly T[], current: T, dir: 1 | -1): T {
   return list[(start + dir + list.length) % list.length];
 }
 
-export const GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
+const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
   {
     id: "quality",
     label: "QUALITY",
@@ -87,6 +87,14 @@ export const GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
     step: (fx) => ({ perfOverlay: !fx.perfOverlay }),
   },
 ];
+
+/** Rows a host that picks the device's settings itself (Apple TV: `nativeLockedGraphics`) leaves out. */
+const HOST_PICKED_ROWS = new Set(["quality", "crisp", "taa", "upscale"]);
+const hostPicksGraphics = (globalThis as { nativeLockedGraphics?: boolean }).nativeLockedGraphics === true;
+
+export const GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = hostPicksGraphics
+  ? ALL_GRAPHICS_SETTINGS_ROWS.filter(row => !HOST_PICKED_ROWS.has(row.id))
+  : ALL_GRAPHICS_SETTINGS_ROWS;
 
 export interface SettingsCtx {
   readonly W: number;

@@ -107,16 +107,58 @@ final class FrameData: @unchecked Sendable {
 /// Runs the game script on its own serial queue, off the main thread. After `start()`, every call
 /// into the context goes through here, in order.
 final class NativeGameScript: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "cairn.game", qos: .userInteractive)
+    private let queue: DispatchQueue
     private let context: JSContext
     private let game: JSValue
     private let lock = NSLock()
     private var status = "synchronous"
     private var framesSinceStatus = 0
+    /// Per report window: time each queue job ran and waited to start, by kind (`--perf-log` etc.).
+    /// A frame that waits behind a slow audio render or terrain reply misses its refresh without
+    /// any of it showing in the frame's own JS time.
+    private struct JobStat { var count = 0; var total = 0.0; var max = 0.0; var maxName = "" }
+    private var jobs: [String: JobStat] = [:]
+    private var frameWaitMax = 0.0
+    private var frameWaits: [Double] = []
 
-    init(context: JSContext, game: JSValue) {
+    private func timed(_ kind: String, _ name: String, queued: CFTimeInterval, _ body: () -> Void) {
+        let start = CACurrentMediaTime()
+        body()
+        let ms = (CACurrentMediaTime() - start) * 1000
+        let wait = (start - queued) * 1000
+        lock.withLock {
+            var stat = jobs[kind] ?? JobStat()
+            stat.count += 1
+            stat.total += ms
+            if ms > stat.max { stat.max = ms; stat.maxName = name }
+            jobs[kind] = stat
+            if kind == "frame" {
+                frameWaits.append(wait)
+                frameWaitMax = max(frameWaitMax, wait)
+            }
+        }
+    }
+
+    /// The queue's jobs since the last call, one line, and resets the window.
+    func drainQueueReport() -> String {
+        lock.withLock {
+            let waits = frameWaits.sorted()
+            let p95 = waits.isEmpty ? 0 : waits[min(waits.count - 1, Int(Double(waits.count) * 0.95))]
+            var parts = [String(format: "Script queue: frame wait p95 %.2f max %.2f ms", p95, frameWaitMax)]
+            for (kind, stat) in jobs.sorted(by: { $0.value.max > $1.value.max }) {
+                parts.append(String(format: "%@ %d× total %.1f max %.2f ms (%@)", kind, stat.count, stat.total, stat.max, stat.maxName))
+            }
+            jobs.removeAll(keepingCapacity: true)
+            frameWaits.removeAll(keepingCapacity: true)
+            frameWaitMax = 0
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    init(context: JSContext, game: JSValue, label: String = "cairn.game", qos: DispatchQoS = .userInteractive) {
         self.context = context
         self.game = game
+        self.queue = DispatchQueue(label: label, qos: qos)
     }
 
     /// The terrain worker's state, as of the last few frames.
@@ -124,24 +166,29 @@ final class NativeGameScript: @unchecked Sendable {
 
     func call(_ method: String, _ args: [Any] = []) {
         nonisolated(unsafe) let args = args
+        let queued = CACurrentMediaTime()
         queue.async { [self] in
-            autoreleasepool { _ = game.invokeMethod(method, withArguments: args) }
+            timed("call", method, queued: queued) {
+                autoreleasepool { _ = game.invokeMethod(method, withArguments: args) }
+            }
         }
     }
 
     /// Invokes a JS method on the game queue and hands its copied `FrameData` back on the main thread.
     func request(_ method: String, _ args: [Any] = [], done: @escaping @MainActor @Sendable (FrameData?) -> Void) {
         nonisolated(unsafe) let args = args
+        let queued = CACurrentMediaTime()
+        let label = args.first.map { "\(method) \($0)" } ?? method
         queue.async { [self] in
             var result: FrameData?
-            autoreleasepool {
+            timed("request", label, queued: queued) { autoreleasepool {
                 context.exception = nil
                 if let value = game.invokeMethod(method, withArguments: args),
                    !value.isNull, !value.isUndefined,
                    let fields = FrameData.convert(context.jsGlobalContextRef, value.jsValueRef) as? [String: Any] {
                     result = FrameData(fields)
                 }
-            }
+            } }
             let ready = result
             DispatchQueue.main.async { done(ready) }
         }
@@ -150,10 +197,11 @@ final class NativeGameScript: @unchecked Sendable {
     /// Runs one frame and hands the copied result (or the script's exception) to the main thread.
     func frame(_ args: [Any], done: @escaping @MainActor @Sendable (FrameData?, String?) -> Void) {
         nonisolated(unsafe) let args = args
+        let queued = CACurrentMediaTime()
         queue.async { [self] in
             var result: FrameData?
             var failure: String?
-            autoreleasepool {
+            timed("frame", "frame", queued: queued) { autoreleasepool {
                 let start = CACurrentMediaTime()
                 context.exception = nil
                 let value = game.invokeMethod("frame", withArguments: args)
@@ -170,7 +218,7 @@ final class NativeGameScript: @unchecked Sendable {
                     let s = game.invokeMethod("terrainStatus", withArguments: [])?.toString() ?? "synchronous"
                     lock.withLock { status = s }
                 }
-            }
+            } }
             let ready = result
             let error = failure
             DispatchQueue.main.async { done(ready, error) }

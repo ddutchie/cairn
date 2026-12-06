@@ -58,6 +58,7 @@ final class LittleFireTVViewController: GCEventViewController {
     private var gameView: NativeGameView?
     private var controllerDriver: GameControllerDriver?
     private var soundEngine: SoundEngine?
+    private var perfOverlay: PerfOverlay?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -105,6 +106,12 @@ final class LittleFireTVViewController: GCEventViewController {
             gv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             gv.setMaxRate(60)
             view.addSubview(gv)
+            let overlay = PerfOverlay(frame: .zero)
+            overlay.attach(to: view)
+            gv.perf = { [weak overlay] stats in overlay?.update(stats) }
+            // Perf/bench reports (--perf-log, --gpu-timers, --bench-cave) go to the device console.
+            gv.report = { print($0) }
+            self.perfOverlay = overlay
             self.gameView = gv
             self.soundEngine = SoundEngine { [weak self] method, name, done in
                 self?.gameView?.renderAudio(method, name, done: done)

@@ -7,6 +7,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var gameView: NativeGameView!
     private var controllerDriver: GameControllerDriver!
     private var soundEngine: SoundEngine?
+    private var perfOverlay: PerfOverlay?
     private let saveStore = SaveStore()
     private let scriptPath: String
 
@@ -75,6 +76,12 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         gameView.frame = window.contentView!.bounds
         gameView.autoresizingMask = [.width, .height]
         window.contentView!.addSubview(gameView)
+        let overlay = PerfOverlay(frame: .zero)
+        overlay.attach(to: window.contentView!)
+        gameView.perf = { [weak overlay] stats in overlay?.update(stats) }
+        // Perf/bench reports (--perf-log, --gpu-timers, --bench-cave) go to the terminal.
+        gameView.report = { print($0) }
+        perfOverlay = overlay
         window.makeFirstResponder(gameView)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

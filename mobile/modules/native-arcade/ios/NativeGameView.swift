@@ -52,7 +52,14 @@ final class NativeGameView: PlatformView {
 
     var report: ((String) -> Void)?
     var perf: (([String: Any]) -> Void)?
-    var hdr = true {
+    // tvOS has no EDR opt-in on CAMetalLayer, so headroom over white (limit 2) is either
+    // clipped or, on an HDR output, shown as over-bright and washed out. Stay in SDR there.
+    #if os(tvOS)
+    private static let defaultHDR = false
+    #else
+    private static let defaultHDR = true
+    #endif
+    var hdr = defaultHDR {
         didSet {
             #if !os(tvOS)
             metalLayer.wantsExtendedDynamicRangeContent = hdr
@@ -72,6 +79,12 @@ final class NativeGameView: PlatformView {
     private let game: JSValue
     /// After init, every call into the game script goes through here, off the main thread.
     private let script: NativeGameScript
+    /// A second, game-less copy of the script on its own VM and queue, only for rendering sounds:
+    /// an ambience bed takes 150–300 ms to synthesize on an A12, which on the game queue held the
+    /// next frame back by as long. Built off the main thread; sounds asked for before it is ready
+    /// wait for it, and render on the game queue only if it cannot be built.
+    private var audioScript: NativeGameScript?
+    private var audioWaiting: [(String, String, @MainActor @Sendable (Double, Data) -> Void)]? = []
     /// The script's last frame, copied out and waiting to be encoded.
     private var readyFrame: FrameData?
     private var scriptBusy = false
@@ -176,6 +189,13 @@ final class NativeGameView: PlatformView {
     private static let probeSpacing: Float = 12, probeSpacingZ: Float = 8
     private static let probesOn = !ProcessInfo.processInfo.arguments.contains("--no-probes")
     private var giFilterPipeline: MTLRenderPipelineState?
+    /// Screen-space GI where there is no traced GI (no ray tracing, or Low on a device that has it).
+    /// `--no-ssgi` turns it off (the screen-space AO pass comes back).
+    private var ssgiPipeline: MTLRenderPipelineState?
+    private static let allowSSGI = !ProcessInfo.processInfo.arguments.contains("--no-ssgi")
+    private static let allowSSR = !ProcessInfo.processInfo.arguments.contains("--no-ssr")
+    /// The filter's frame counts for screen-space GI: one texture held at 8 (no accumulation).
+    private var ssgiCountReady = false
     // Pass views: `--view NAME` shows one pass's output in place of the frame (post passes
     // off, TAA still accumulating). `--view-cycle` steps through them every 3 s;
     // `--capture-views` writes Documents/view-NAME.png for each, one second apart.
@@ -212,6 +232,10 @@ final class NativeGameView: PlatformView {
     private var fogHistory: [MTLTexture] = []
     private var fogFrame = 0
     private var fogValid = false
+    /// Fog at the full render size instead of half (`--fog-full`), and a forced march step count (`--fog-steps`).
+    private static let grainScreen = !ProcessInfo.processInfo.arguments.contains("--grain-game")
+    private static let fogFull = ProcessInfo.processInfo.arguments.contains("--fog-full")
+    private static let fogSteps = argInt("--fog-steps")
     private let fogTemporal = !ProcessInfo.processInfo.arguments.contains("--no-fog-temporal")
     private let skipBlobShadows = !ProcessInfo.processInfo.arguments.contains("--blob-shadows")
     private var bloomA: MTLTexture?
@@ -272,6 +296,12 @@ final class NativeGameView: PlatformView {
     /// Traced GI on the full render grid instead of half (about 1.4 ms more on the Duo).
     private static let giFull = ProcessInfo.processInfo.arguments.contains("--gi-full")
     private static let defaultCrisp = [1, 2, 4].contains(argInt("--crisp") ?? 1) ? argInt("--crisp") ?? 1 : 1
+    private static let crispForced = argInt("--crisp") != nil
+    /// `--pixel-scale N`: points per game pixel (default: screen height / 320, so 3 on a 1080p TV).
+    /// Smaller shows more of the world at a higher resolution.
+    private static let pixelScaleOverride = argInt("--pixel-scale")
+    /// `--bench-exit`: quit once the bench summary is written (device runs end on their own).
+    private static let benchExit = ProcessInfo.processInfo.arguments.contains("--bench-exit")
     private static let defaultUpscale = ProcessInfo.processInfo.arguments.contains("--taau")
     private var taaOn = defaultTaaOn
     private var crisp = defaultCrisp
@@ -419,6 +449,10 @@ final class NativeGameView: PlatformView {
         let now: @convention(block) () -> Double = { CACurrentMediaTime() * 1000 }
         context.setObject(now, forKeyedSubscript: "nativeClockMS" as NSString)
         context.evaluateScript("globalThis.performance = { now: nativeClockMS }")
+        #if os(tvOS)
+        // Apple TV picks quality and resolution per model; the menu keeps only the look toggles.
+        context.evaluateScript("globalThis.nativeLockedGraphics = true")
+        #endif
         if let post {
             // The script runs on its own queue; messages go out on the main thread.
             let send: @convention(block) (String) -> Void = { message in
@@ -482,11 +516,17 @@ final class NativeGameView: PlatformView {
             requestedView = view
         }
         if let boot, let fx = Self.fxFromPayload(boot) {
-            if let c = fx.crisp { crisp = c }
+            // Launch flags (`--crisp N`, `--taau`) win over the saved settings, for benches.
+            if let c = fx.crisp, !Self.crispForced { crisp = c }
             if let t = fx.taa { taaOn = t }
-            if let u = fx.upscale { upscaleOn = u }
+            if let u = fx.upscale, !Self.crispForced { upscaleOn = u }
             if let o = fx.perfOverlay { perfOverlay = o }
         }
+        #if os(tvOS)
+        // See lockTVResolution (self isn't available before super.init).
+        if !rt && !Self.crispForced { crisp = 2; upscaleOn = Self.tvUpscale; taaOn = true }
+        print("Apple TV \(Self.tvModel): ray tracing \(rt ? "on" : "off"), \(rt ? "quality from settings" : Self.tvUpscale ? "Crisp 2× via TAAU" : "Crisp 2× native")")
+        #endif
         let args = ProcessInfo.processInfo.arguments
         gpuTimers = args.contains("--gpu-timers") || args.contains("--bench-cave") ? NativeGPUTimers(device: device, slots: 3) : nil
         rayScene?.timers = gpuTimers
@@ -643,13 +683,21 @@ final class NativeGameView: PlatformView {
         }
         self.skyDepthState = skyDepthState
         super.init(frame: .zero)
+        Self.makeAudioScript(url: url) { [weak self] audio in
+            guard let self else { return }
+            self.audioScript = audio
+            let waiting = self.audioWaiting ?? []
+            self.audioWaiting = nil
+            for (method, name, done) in waiting { self.renderAudio(method, name, done: done) }
+        }
         Self.live += 1
         giTracePipeline = giTrace
         probePipeline = probeUpdate
         acousticsPipeline = acousticsUpdate
         hearingPipeline = hearingUpdate
         probeDebugPipeline = probeDebug
-        giFilterPipeline = giFilter
+        giFilterPipeline = giFilter ?? (try? pipeline("nativeFullscreenVertex", "nativeGIFilter"))
+        ssgiPipeline = try? pipeline("nativeFullscreenVertex", "nativeSSGI")
         if !ProcessInfo.processInfo.arguments.contains("--sync-terrain"),
            let source = game.objectForKeyedSubscript("terrainWorkerSource")?.toString() {
             let worker = NativeTerrainWorker(source: source)
@@ -753,7 +801,11 @@ final class NativeGameView: PlatformView {
     #endif
 
     func performLayout() {
-        #if os(iOS) || os(tvOS)
+        #if os(tvOS)
+        // Cap the drawable at 1080p: on Apple TV 4K (scale 2) the finish pass would
+        // otherwise shade 3840×2160 every frame. The display hardware upscales for free.
+        let screenScale: CGFloat = 1
+        #elseif os(iOS)
         let screenScale = window?.windowScene?.screen.scale ?? traitCollection.displayScale
         #else
         let screenScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
@@ -761,7 +813,8 @@ final class NativeGameView: PlatformView {
         #endif
         metalLayer.drawableSize = CGSize(width: bounds.width * screenScale, height: bounds.height * screenScale)
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let scale = max(1, min((bounds.height / 320).rounded(), floor(bounds.width / 160)))
+        let scale = Self.pixelScaleOverride.map { CGFloat(max(1, $0)) }
+            ?? max(1, min((bounds.height / 320).rounded(), floor(bounds.width / 160)))
         let w = max(1, Int(bounds.width / scale)), h = max(1, Int(bounds.height / scale))
         let resize = [w, h, Int(ceil(hudInsets.top / scale)), Int(ceil(hudInsets.bottom / scale)),
                       Int(ceil(hudInsets.left / scale)), Int(ceil(hudInsets.right / scale))]
@@ -798,9 +851,10 @@ final class NativeGameView: PlatformView {
         }
         historyValid = false
         if fogEnabled || fogDebug {
-            fogVolume = target(.rgba16Float, targetUse, postW, postH)
+            let fw = Self.fogFull ? rw : postW, fh = Self.fogFull ? rh : postH
+            fogVolume = target(.rgba16Float, targetUse, fw, fh)
             fogHistory = taaOn && fogTemporal
-                ? (0..<2).compactMap { _ in target(.rgba16Float, targetUse, postW, postH) } : []
+                ? (0..<2).compactMap { _ in target(.rgba16Float, targetUse, fw, fh) } : []
             fogValid = false
         }
         if taaOn && rayScene != nil && rtGI {
@@ -809,6 +863,15 @@ final class NativeGameView: PlatformView {
             giCount = (0..<2).compactMap { _ in target(.rgba16Float, targetUse, gw, gh) }
             giTemp = target(.rgba16Float, targetUse, gw, gh)
             giFinal = target(.rgba16Float, targetUse, gw, gh)
+            giValid = false
+        } else if taaOn && Self.allowSSGI && aoEnabled {
+            // Screen-space GI: one result read by next frame's scene, a filter scratch and the
+            // filter's (constant) frame counts.
+            giHistory = []
+            giCount = target(.rgba16Float, targetUse, postW, postH).map { [$0] } ?? []
+            giTemp = target(.rgba16Float, targetUse, postW, postH)
+            giFinal = target(.rgba16Float, targetUse, postW, postH)
+            ssgiCountReady = false
             giValid = false
         } else {
             giHistory = []; giCount = []; giTemp = nil; giFinal = nil
@@ -1259,7 +1322,12 @@ final class NativeGameView: PlatformView {
         let raysView = passView == Self.raysView
         frameUniforms[316] = Float(passView == Self.probeView || raysView ? 0 : passView)
         let giOn = !is2DOnly && traced && rtGI && taaActive && giHistory.count == 2 && giFinal != nil
-        frameUniforms[317] = giOn && giValid ? 1 : 0
+        let ssgiOn = !giOn && !is2DOnly && Self.allowSSGI && aoEnabled && taaActive && !(traced && rtGI) &&
+            ssgiPipeline != nil && giFinal != nil && giTemp != nil && !giCount.isEmpty
+        if ssgiOn { frameUniforms[314] = Float(frame.num("gi") ?? 1) } else if !giOn { giValid = false }
+        frameUniforms[317] = (giOn || ssgiOn) && giValid ? 1 : 0
+        let ssrOn = Self.allowSSR && taaActive && historyValid && history.count == 2 && !traced && !is2DOnly
+        frameUniforms[456] = ssrOn ? 1 : 0
         // u[79].w: how many lights trace a shadow ray (0 = shadow maps).
         frameUniforms[319] = traced && rtShadows ? Float(frame.num("shadowRays") ?? 4) : 0
         let scene = MTLRenderPassDescriptor()
@@ -1276,7 +1344,8 @@ final class NativeGameView: PlatformView {
         scene.depthAttachment.loadAction = .clear
         let isolateShadow = shadowDebug || pointDebug || (passView != 0 && !raysView)
         // Traced AO replaces the screen-space pass (`--no-rt-gi` brings it back).
-        let drawAO = !is2DOnly && (aoEnabled || aoDebug) && !isolateShadow && !fogDebug && !(traced && rtGI && !aoDebug)
+        let drawAO = !is2DOnly && (aoEnabled || aoDebug) && !isolateShadow && !fogDebug && !(traced && rtGI && !aoDebug) && !(ssgiOn && !aoDebug)
+        if let steps = Self.fogSteps { frameUniforms[194] = Float(steps) }
         let drawFog = !is2DOnly && (fogEnabled || fogDebug) && !isolateShadow && !aoDebug && frameUniforms[187] > 0
         let fogTemporalOn = drawFog && taaActive && fogHistory.count == 2
         frameUniforms[318] = fogTemporalOn ? 1 : 0
@@ -1297,6 +1366,7 @@ final class NativeGameView: PlatformView {
         sceneEncoder.setFragmentTexture(taa ? depthTargets[(taaFrame + 1) & 1] : shadowDepth, index: 9)
         sceneEncoder.setFragmentTexture(giHistory.first ?? puddleTexture, index: 10)
         sceneEncoder.setFragmentTexture(backdropTexture ?? puddleTexture, index: 11)
+        sceneEncoder.setFragmentTexture(ssrOn ? history[(taaFrame + 1) & 1] : puddleTexture, index: 12)
         if let rayScene, let top = rayScene.top, let materials = rayScene.materials {
             sceneEncoder.setFragmentAccelerationStructure(top, bufferIndex: 2)
             sceneEncoder.setFragmentBuffer(materials, offset: 0, index: 3)
@@ -1363,6 +1433,7 @@ final class NativeGameView: PlatformView {
         }
         sceneEncoder.endEncoding()
         if giOn { encodeGI(command, depth: depth, prevDepth: depthTargets[(taaFrame + 1) & 1], uniforms: uniformBuffer) }
+        if ssgiOn { encodeSSGI(command, scene: color, depth: depth, uniforms: uniformBuffer) }
         if let acoustic = frame.doubles("acoustic"), acoustic.count == 7 {
             encodeAcoustics(command, uniforms: uniformBuffer, probe: acoustic)
         }
@@ -1460,7 +1531,10 @@ final class NativeGameView: PlatformView {
         encoder.setRenderPipelineState(finishPipeline)
         let clean = passView != 0 || is2DOnly
         var finish = SIMD4<Float>(limit, taau ? Self.sharpen : 0, clean ? 0 : frameUniforms[297], clean ? 0 : frameUniforms[298])
-        var finishSeed = SIMD4<Float>(frameUniforms[299], Float(crisp), dofOn ? focus.x : 0, dofOn ? focus.y : 0)
+        // Grain sized on the display (a 720p-sized cell), not one per game pixel, which grows to blotches
+        // on a large fullscreen window. Passed as a negative cell size; `--grain-game` restores the old grain.
+        let grainCell = Self.grainScreen ? -max(1, (Float(drawable.texture.height) / 720).rounded()) : Float(crisp)
+        var finishSeed = SIMD4<Float>(frameUniforms[299], grainCell, dofOn ? focus.x : 0, dofOn ? focus.y : 0)
         encoder.setFragmentBytes(&finish, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
         encoder.setFragmentBytes(&finishSeed, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
         encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 2)
@@ -1925,6 +1999,51 @@ final class NativeGameView: PlatformView {
         }
     }
 
+    /// Screen-space GI (nativeSSGI) into giTemp, then one edge-aware filter pass into giFinal.
+    private func encodeSSGI(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
+        guard let ssgiPipeline, let giFilterPipeline, let giTemp, let giFinal, let counts = giCount.first else { return }
+        if !ssgiCountReady {
+            let clear = MTLRenderPassDescriptor()
+            clear.colorAttachments[0].texture = counts
+            clear.colorAttachments[0].loadAction = .clear
+            clear.colorAttachments[0].clearColor = MTLClearColorMake(8, 8, 8, 8)
+            clear.colorAttachments[0].storeAction = .store
+            command.makeRenderCommandEncoder(descriptor: clear)?.endEncoding()
+            ssgiCountReady = true
+        }
+        func pass(_ target: MTLTexture, _ pipeline: MTLRenderPipelineState, _ body: (MTLRenderCommandEncoder) -> Void) {
+            let descriptor = MTLRenderPassDescriptor()
+            descriptor.colorAttachments[0].texture = target
+            descriptor.colorAttachments[0].loadAction = .dontCare
+            descriptor.colorAttachments[0].storeAction = .store
+            gpuTimers?.render(descriptor, "ssgi")
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: descriptor) else { return }
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentBuffer(uniforms, offset: 0, index: 1)
+            body(encoder)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+        pass(giTemp, ssgiPipeline) { e in
+            var params = SIMD4<Float>(Float(giTemp.width), Float(giTemp.height), Self.ssgiGain, Float(giFrame % 64))
+            e.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+            e.setFragmentTexture(depth, index: 0)
+            e.setFragmentTexture(scene, index: 1)
+            e.setFragmentTexture(blueNoise ?? puddleTexture, index: 7)
+        }
+        pass(giFinal, giFilterPipeline) { e in
+            e.setFragmentTexture(giTemp, index: 0)
+            e.setFragmentTexture(depth, index: 1)
+            e.setFragmentTexture(counts, index: 2)
+            var reach: Float = 1
+            e.setFragmentBytes(&reach, length: 4, index: 0)
+        }
+        giFrame += 1
+        giValid = true
+    }
+    /// Bounce strength for screen-space GI; `--ssgi-gain N` (percent) to tune.
+    private static let ssgiGain = Float(argInt("--ssgi-gain") ?? 100) / 100
+
     private func encodeAO(_ command: MTLCommandBuffer, scene: MTLTexture, depth: MTLTexture, uniforms: MTLBuffer) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = scene
@@ -2154,7 +2273,7 @@ final class NativeGameView: PlatformView {
                            a[5], a[23], a[24], a[25], a[26])
         }
         let terrainStatus = script.terrainStatus
-        let fullReport = message + "\n" + paceReport() + "\n" + props + peak + "\nRay tracing \(rayScene == nil ? "off" : "\(rayScene!.instanceCount) instances, \(rayScene!.bentCount) bent, \(rayScene!.bentRebuilds) rebuilds") · Terrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)"
+        let fullReport = message + "\n" + paceReport() + "\n" + script.drainQueueReport() + "\n" + props + peak + "\nRay tracing \(rayScene == nil ? "off" : "\(rayScene!.instanceCount) instances, \(rayScene!.bentCount) bent, \(rayScene!.bentRebuilds) rebuilds") · Terrain buffers \(terrainChunks.count) · uploaded \(uploadedTerrainVertices / 3) tris · \(terrainStatus)"
         report?(fullReport)
         perf?([
             "fps": fps,
@@ -2199,6 +2318,38 @@ final class NativeGameView: PlatformView {
 
     /// Apply Metal-side graphics settings from a JSON payload containing an `fx` object
     /// (without bouncing the command back into JS — used by both `command(_:)` and in-game settings).
+    /// Apple TV without ray tracing (A12/A15): Crisp 2× through TAAU, rendering 640×360 and
+    /// rebuilding 1280×720 over frames. Measured on an A12: the same frame rate as 1× (about 14.8 ms
+    /// GPU), where plain Crisp 2× took 21 ms and 4× (TAAU) 35 ms, so saved or menu Crisp levels are
+    /// held here. `--crisp N` / `--taau` still override, for benches.
+    private func lockTVResolution() {
+        #if os(tvOS)
+        guard rayScene == nil, !Self.crispForced else { return }
+        crisp = 2
+        upscaleOn = Self.tvUpscale
+        taaOn = true
+        #endif
+    }
+
+    /// The Apple TV's model ("AppleTV11,1"), or the `--tv-model` override for testing on another box.
+    private static let tvModel: String = {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "--tv-model"), i + 1 < args.count { return args[i + 1] }
+        var size = 0
+        sysctlbyname("hw.machine", nil, &size, nil, 0)
+        var name = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("hw.machine", &name, &size, nil, 0)
+        return String(cString: name)
+    }()
+    /// Without ray tracing, tvOS renders Crisp 2×. The A12 (AppleTV11,x and older) upscales it from 1×
+    /// with TAAU, measured to hold 60 there; later chips without RT (the A15, AppleTV14,x) render 2× natively,
+    /// which cost the A12 about 21 ms and should fit an A15's faster GPU.
+    private static let tvUpscale: Bool = {
+        let digits = tvModel.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })
+        guard tvModel.hasPrefix("AppleTV"), let major = Int(digits) else { return true }
+        return major <= 11
+    }()
+
     func applyMetalFx(_ json: String) {
         if let q = Self.qualityFromPayload(json, nestedKey: "fx") {
             let hadGI = rtGI
@@ -2210,10 +2361,12 @@ final class NativeGameView: PlatformView {
         }
         if let fx = Self.fxFromPayload(json) {
             let prev = (crisp, taaOn, upscaleOn)
-            if let c = fx.crisp { crisp = c }
+            // Launch flags (`--crisp N`, `--taau`) win over the saved settings, for benches.
+            if let c = fx.crisp, !Self.crispForced { crisp = c }
             if let t = fx.taa { taaOn = t }
-            if let u = fx.upscale { upscaleOn = u }
+            if let u = fx.upscale, !Self.crispForced { upscaleOn = u }
             if let o = fx.perfOverlay { perfOverlay = o }
+            lockTVResolution()
             if (crisp, taaOn, upscaleOn) != prev, color != nil {
                 rebuildTargets()
             }
@@ -2243,8 +2396,32 @@ final class NativeGameView: PlatformView {
     }
 
     /// Renders a synth SFX or ambience loop on the JS queue and returns `(sampleRate, Float32 PCM bytes)`.
+    private nonisolated static func makeAudioScript(url: URL, ready: @escaping @MainActor @Sendable (NativeGameScript?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            guard let source = try? String(contentsOf: url, encoding: .utf8), let context = JSContext() else {
+                DispatchQueue.main.async { ready(nil) }
+                return
+            }
+            let now: @convention(block) () -> Double = { CACurrentMediaTime() * 1000 }
+            context.setObject(now, forKeyedSubscript: "nativeClockMS" as NSString)
+            context.evaluateScript("globalThis.performance = { now: nativeClockMS }")
+            context.evaluateScript(source, withSourceURL: url)
+            guard context.exception == nil, let game = context.objectForKeyedSubscript("nativeGame"), !game.isUndefined else {
+                print("Audio script unavailable; sounds render on the game queue")
+                DispatchQueue.main.async { ready(nil) }
+                return
+            }
+            nonisolated(unsafe) let audio = NativeGameScript(context: context, game: game, label: "cairn.game.audio", qos: .utility)
+            DispatchQueue.main.async { ready(audio) }
+        }
+    }
+
     func renderAudio(_ method: String, _ name: String, done: @escaping @MainActor @Sendable (Double, Data) -> Void) {
-        script.request(method, [name]) { data in
+        if audioWaiting != nil {
+            audioWaiting?.append((method, name, done))
+            return
+        }
+        (audioScript ?? script).request(method, [name]) { data in
             guard let data, let rate = data.num("rate"), let bytes = data.bytes("pcm"), !bytes.isEmpty else { return }
             done(rate, bytes)
         }
@@ -2382,7 +2559,11 @@ final class NativeGameView: PlatformView {
             report?("Bench phase: \(name)")
         }
         if name == "done" {
-            if !benchReported { benchReported = true; writeBenchSummary() }
+            if !benchReported {
+                benchReported = true
+                writeBenchSummary()
+                if Self.benchExit { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) } }
+            }
             return
         }
         benchStats[name]?.cpu.append(cpuMS)
@@ -3390,7 +3571,7 @@ final class NativeGameView: PlatformView {
     half4 nativeWorldShade(WorldOut in, constant float4* u, depth2d<float> shadowMap,
                            depth2d<float> pointMap, texture2d<float> puddleMap, texture2d<float> grade,
                            texture2d<float> blueNoise, texture2d<float> giMap, depth2d<float> giDepth,
-                           texture2d<float> giRaw RT_PARAMS) {
+                           texture2d<float> giRaw, texture2d<float> prevColor RT_PARAMS) {
         float3 n = in.normal;
         bool traced = NATIVE_RT && u[78].x > 0.5;
         // Pass views (u[79].x): 1 AO, 2 GI (bounce + sky, denoised), 3 GI before denoising, 4 reflections, 5 foam, 6 albedo, 7 normal, 8 light.
@@ -3442,10 +3623,10 @@ final class NativeGameView: PlatformView {
         float3 light = float3(1.0);
         if (in.flags.y > 0.5) {
             light = mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5);
-            #if NATIVE_RT
-            if (traced && u[78].z > 0.0 && !river && u[79].y > 0.5) {
-                // Denoised traced GI from last frame (nativeGITrace → Temporal → Filter), read
-                // where this surface was then; skipped where something else was there.
+            if (u[78].z > 0.0 && !river && u[79].y > 0.5) {
+                // Last frame's GI: denoised traced GI (nativeGITrace → Temporal → Filter) or, without
+                // ray tracing, screen-space GI (nativeSSGI → Filter). Read where this surface was
+                // then; skipped where something else was there.
                 constexpr sampler s(filter::linear, address::clamp_to_edge);
                 float2 puv = in.prev.xy / max(in.prev.z, 1e-4) * float2(0.5, -0.5) + 0.5;
                 if (in.prev.z > u[70].w && all(puv > 0.0) && all(puv < 1.0)) {
@@ -3460,7 +3641,6 @@ final class NativeGameView: PlatformView {
                     }
                 }
             }
-            #endif
             float sunFacing = max(dot(n, u[7].xyz), 0.0);
             bool tracedShadows = false;
             float2 shadowXi = 0.5;
@@ -3526,6 +3706,9 @@ final class NativeGameView: PlatformView {
         float3 srgb;
         // The sun or moon mirrored in water: headroom over white for the bloom, as the sky's own glow.
         float3 reflectGlow = 0.0;
+        // Screen-space reflections without ray tracing (u[114].x): last frame's resolved colour.
+        float3 ssrColor = 0.0;
+        float ssrK = 0.0;
         #if NATIVE_RT
         if (traced && (river || puddle > 0.02)) {
             // As comp.ts SSR: water mirrors from 0.5 even seen from above, wet ground from 0.28.
@@ -3551,6 +3734,38 @@ final class NativeGameView: PlatformView {
         {
             lit = mix(lit, u[4].xyz, puddle * (0.18 + 0.38 * fresnel * fresnel * fresnel) + propWet * 0.14 * fresnel * fresnel);
             srgb = mix(lit, u[10].xyz, fog);
+            if (u[114].x > 0.5 && (river || puddle > 0.02)) {
+                // March the mirrored ray through last frame's depth; a hit reads last frame's colour.
+                float3 r = reflect(-view, n);
+                float nz = u[70].w, fz = u[71].w;
+                float jit = blueNoise.read(uint2(in.position.xy) & uint2(blueNoise.get_width() - 1, blueNoise.get_height() - 1)).r;
+                float t = 1.5 + jit * 1.5;
+                constexpr sampler ls(filter::linear, address::clamp_to_edge);
+                for (int i = 0; i < 16; i++) {
+                    float3 p = in.world + n * 0.15 + r * t;
+                    float3 d = p - u[68].xyz;
+                    float pz = dot(d, u[71].xyz);
+                    if (pz <= nz) break;
+                    float2 ndc = float2(dot(d, u[69].xyz) * u[68].w, dot(d, u[70].xyz) * u[69].w) / pz;
+                    if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) break;
+                    float2 puv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+                    float od = giDepth.sample(ls, puv + float2(u[67].z, -u[67].w) * 0.5);
+                    float oldZ = nz * fz / (fz - od * (fz - nz));
+                    float behind = pz - oldZ;
+                    if (behind > 0.3 && behind < max(4.0, t * 0.35)) {
+                        float2 e = saturate((1.0 - abs(ndc)) * 6.0);
+                        ssrColor = prevColor.sample(ls, puv).rgb;
+                        ssrK = e.x * e.y * saturate(1.0 - float(i) / 16.0 + 0.4);
+                        break;
+                    }
+                    t *= 1.35;
+                }
+                float fBase = river ? 0.5 : 0.28;
+                float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
+                ssrK *= k * (1.0 - fog);
+                viewReflect = ssrColor;
+                viewReflectK = ssrK;
+            }
         }
         #if NATIVE_RT
         if (traced && river && u[78].y > 0.0) {
@@ -3603,7 +3818,9 @@ final class NativeGameView: PlatformView {
                      : light * 0.5;
             return half4(half3(nativeLinear(saturate(v))), 1.0);
         }
-        return half4(half3(nativeLinear(nativeGrade(srgb, lit, fog, u, grade)) + reflectGlow), 1.0);
+        float3 graded = nativeLinear(nativeGrade(srgb, lit, fog, u, grade));
+        if (ssrK > 0.0) graded = mix(graded, min(ssrColor, 4.0), ssrK);
+        return half4(half3(graded + reflectGlow), 1.0);
     }
 
     struct WorldTargets { half4 color [[color(0)]]; half4 motion [[color(1)]]; };
@@ -3638,7 +3855,8 @@ final class NativeGameView: PlatformView {
                                               texture2d<float> blueNoise [[texture(7)]],
                                               texture2d<float> giMap [[texture(8)]],
                                               depth2d<float> giDepth [[texture(9)]],
-                                              texture2d<float> giRaw [[texture(10)]] RT_BIND) {
+                                              texture2d<float> giRaw [[texture(10)]],
+                                              texture2d<float> prevColor [[texture(12)]] RT_BIND) {
         // Camera cutaway: see nativeCutEdge.
         float cutK = 0.0;
         if (nativeCutaway && u[108].w > 0.01) {
@@ -3648,7 +3866,7 @@ final class NativeGameView: PlatformView {
             else if (nativeCutHash(in.position.xy, blueNoise) < u[108].w * edge * 0.75) discard_fragment();
         }
         WorldTargets out;
-        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw RT_ARGS);
+        out.color = nativeWorldShade(in, u, shadowMap, pointMap, puddleMap, grade, blueNoise, giMap, giDepth, giRaw, prevColor RT_ARGS);
         if (cutK > 0.0) out.color.rgb = mix(out.color.rgb, half3(0.2, 0.45, 1.0), half(0.7 * cutK));
         // A point that was behind last frame's camera has no history.
         if (in.prev.z <= u[70].w || in.cur.z <= 0.0) { out.motion = half4(0.0); return out; }
@@ -4311,7 +4529,8 @@ final class NativeGameView: PlatformView {
                 e *= clamp(1.0 - smoothstep(0.32, 1.65, dot(v, v)) * min(0.65, p.z * 0.38), 0.25, 1.0);
             }
             if (p.w > 0.0) {
-                float n = nativeHash12(floor(float2(px) / max(q.y, 1.0)) + float2(q.x * 17.3, q.x * 31.7)) - 0.5;
+                float2 cell = q.y < 0.0 ? floor(in.position.xy / -q.y) : floor(float2(px) / max(q.y, 1.0));
+                float n = nativeHash12(cell + float2(q.x * 17.3, q.x * 31.7)) - 0.5;
                 e += n * 0.045 * clamp(p.w / 180.0, 0.3, 1.0);
             }
             rgb = nativeLinear(e);
@@ -4347,6 +4566,72 @@ final class NativeGameView: PlatformView {
         return dot(n, u[0].xyz - p) < 0.0 ? -n : n;
     }
     struct GIHistory { half4 value [[color(0)]]; half4 count [[color(1)]]; };
+
+    // Screen-space GI for devices without ray tracing (Apple TV A12/A15), after WebGL's AOGI_FS:
+    // two slices round the surface normal, and on each side a horizon march over four distance
+    // bands. A tap that rises above the horizon so far occludes (AO, near bands) and passes on
+    // the light this frame's scene left there (bounce, all bands). Same output as the traced GI,
+    // read by next frame's world shader: rgb = indirect light (plus half the sky light when there
+    // is a sky, as the traced GI), a = ambient visibility.
+    // params: xy = GI grid size, z = bounce gain, w = frame (blue-noise rotation).
+    fragment half4 nativeSSGI(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
+                              texture2d<float> scene [[texture(1)]], texture2d<float> blueNoise [[texture(7)]],
+                              constant float4* u [[buffer(1)]], constant float4& params [[buffer(0)]]) {
+        constexpr sampler linear(filter::linear, address::clamp_to_edge);
+        constexpr sampler nearest(filter::nearest, address::clamp_to_edge);
+        float2 sz = params.xy;
+        int2 px = int2(in.position.xy);
+        float raw;
+        float3 p = giWorld(px, sz, depth, u, raw);
+        if (raw >= 1.0) return half4(0.0, 0.0, 0.0, 1.0);
+        float3 n = giNormal(px, sz, depth, u, p);
+        float3 eye = u[0].xyz;
+        float2 jitter = float2(u[67].x, -u[67].y) * 0.5;
+        float2 bn = blueNoise.read(uint2(px) & 63u).rg;
+        float ang0 = fract(bn.x + params.w * 0.6180340) * M_PI_F;
+        float jr = fract(bn.y + params.w * 0.7548777);
+        float3 t1 = normalize(cross(n, abs(n.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0)));
+        float3 t2 = cross(n, t1);
+        constexpr float bands[5] = {0.75, 4.0, 12.0, 30.0, 64.0};
+        float3 gi = 0.0;
+        float occlusion = 0.0;
+        for (int k = 0; k < 2; k++) {
+            float ang = ang0 + float(k) * M_PI_F * 0.5;
+            float3 dir = cos(ang) * t1 + sin(ang) * t2;
+            for (int side = -1; side <= 1; side += 2) {
+                float horizon = 0.0, nearHorizon = 0.0;
+                for (int b = 0; b < 4; b++) {
+                    float dist = mix(bands[b], bands[b + 1], jr);
+                    float3 q = p + dir * (float(side) * dist) + n * (dist * 0.1);
+                    float3 d = q - eye;
+                    float vz = dot(d, u[3].xyz);
+                    if (vz <= u[2].w) break;
+                    float2 uv = float2((dot(d, u[1].xyz) / vz * u[0].w + 1.0) * 0.5,
+                                       (1.0 - dot(d, u[2].xyz) / vz * u[1].w) * 0.5) + jitter;
+                    if (any(uv <= 0.0) || any(uv >= 1.0)) break;
+                    float sRaw = depth.sample(nearest, uv);
+                    if (sRaw >= 1.0) continue;
+                    float3 sv = nativeViewPosition(uv - jitter, sRaw, u);
+                    float3 s = eye + u[1].xyz * sv.x + u[2].xyz * sv.y + u[3].xyz * sv.z;
+                    float3 delta = s - p;
+                    float len = length(delta);
+                    if (len < 0.05 || len > bands[4] * 1.2) continue;
+                    float h = dot(delta / len, n);
+                    if (h > horizon) {
+                        float falloff = 1.0 - smoothstep(bands[4] * 0.6, bands[4] * 1.2, len);
+                        gi += min(scene.sample(linear, uv).rgb, 4.0) * (h - horizon) * falloff;
+                        horizon = h;
+                    }
+                    if (b < 2) nearHorizon = max(nearHorizon, h * (1.0 - smoothstep(4.0, 16.0, len)));
+                }
+                occlusion += nearHorizon;
+            }
+        }
+        float visibility = saturate(1.0 - occlusion * 0.25 * 0.9);
+        float3 rgb = gi * (0.25 * params.z);
+        if (u[77].z > 0.5) rgb += 0.5 * mix(u[6].xyz, u[5].xyz, n.z * 0.5 + 0.5) * visibility;
+        return half4(half3(rgb), half(visibility));
+    }
     #if NATIVE_RT
     // Fused GI+AO ray trace + temporal accumulation: avoids intermediate giRaw write/read.
     fragment GIHistory nativeGITrace(PresentOut in [[stage_in]], depth2d<float> depth [[texture(0)]],
