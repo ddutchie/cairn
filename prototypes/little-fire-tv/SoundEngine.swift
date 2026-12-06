@@ -47,6 +47,8 @@ final class SoundEngine {
 
     private static let busLevel: Float = 0.8
     private static let musicBusLevel: Float = 1.25
+    /// Compensates for 5.0/7.0 rear panning energy split across surround + side speakers (+3.5 dB).
+    private var surroundGain: Float { outputChannels > 2 ? 1.45 : 1.0 }
 
     private var outputChannels: Int = 2
     private var sfxPlayers: [AVAudioPlayerNode] = []
@@ -59,12 +61,18 @@ final class SoundEngine {
     private var sfxPending: Set<String> = []
     private var ambPlayers: [String: AVAudioPlayerNode] = [:]
     private var ambBuffers: [String: AVAudioPCMBuffer] = [:]
+    /// Rear-left / rear-right surround wrap nodes for enveloping stereo beds on multichannel routes.
+    private var ambRearPlayers: [String: (AVAudioPlayerNode, AVAudioPlayerNode)] = [:]
+    private var ambRearBuffers: [String: (AVAudioPCMBuffer, AVAudioPCMBuffer)] = [:]
     private var ambPending: Set<String> = []
     private var lastAmbience: [String: Any] = [:]
     private var currentSpace: String = "open"
 
     private var musicPlayers: [String: AVAudioPlayerNode] = [:]
     private var musicBuffers: [String: AVAudioPCMBuffer] = [:]
+    /// Subtle rear-hall surround bleed for music tracks on multichannel routes (~−8 dB).
+    private var musicRearPlayers: [String: (AVAudioPlayerNode, AVAudioPlayerNode)] = [:]
+    private var musicRearBuffers: [String: (AVAudioPCMBuffer, AVAudioPCMBuffer)] = [:]
     private var musicPending: Set<String> = []
     private var musicTargets: [String: Float] = [:]
     private var musicCurrent: [String: Float] = [:]
@@ -183,7 +191,7 @@ final class SoundEngine {
         environment.reverbParameters.enable = true
         environment.reverbParameters.level = -14
         environment.reverbParameters.loadFactoryReverbPreset(.smallRoom)
-        environment.outputVolume = sfxVolumeLevel
+        environment.outputVolume = sfxVolumeLevel * surroundGain
 
         ambMixer.outputVolume = ambVolumeLevel
         musicMixer.outputVolume = musicBaseVolume
@@ -243,7 +251,9 @@ final class SoundEngine {
         musicTimer = nil
         for p in sfxPlayers { p.stop() }
         for p in ambPlayers.values { p.stop() }
+        for (l, r) in ambRearPlayers.values { l.stop(); r.stop() }
         for p in musicPlayers.values { p.stop() }
+        for (l, r) in musicRearPlayers.values { l.stop(); r.stop() }
         stingerPlayer?.stop()
         engine.stop()
         started = false
@@ -298,7 +308,8 @@ final class SoundEngine {
             if let fx {
                 if let sfx = fx["sfxVolume"] as? Double {
                     sfxVolumeLevel = Float(sfx) * Self.busLevel
-                    environment.outputVolume = sfxVolumeLevel
+                    environment.outputVolume = sfxVolumeLevel * surroundGain
+                    updateAmbience(lastAmbience)
                 }
                 if let amb = fx["ambienceVolume"] as? Double {
                     ambVolumeLevel = Float(amb) * Self.busLevel
@@ -403,13 +414,13 @@ final class SoundEngine {
             let isSpatial = spatializeBeds && Self.spatialBeds.contains(layer)
 
             if let player = ambPlayers[layer] {
+                let envOut = max(0.001, environment.outputVolume)
                 if isSpatial {
-                    // Spatial beds feed `environment` (controlled by sfxVolumeLevel), so scale by amb/sfx ratio.
-                    let ambScale = sfxVolumeLevel > 0.001 ? ambVolumeLevel / sfxVolumeLevel : 0
-                    player.volume = max(0, min(1.5, targetVol * ambScale))
+                    let ambScale = ambVolumeLevel / envOut
+                    player.volume = max(0, min(1.8, targetVol * ambScale * 1.15))
                     player.position = AVAudio3DPoint(x: pan * 6.0, y: 0, z: -dirY * 6.0)
                 } else {
-                    player.volume = max(0, min(1, targetVol))
+                    player.volume = max(0, min(1, targetVol * (spatializeBeds ? 0.82 : 1.0)))
                     player.pan = max(-1, min(1, pan))
                 }
                 if targetVol > 0.004 && !player.isPlaying, ensureStarted(), let buf = ambBuffers[layer] {
@@ -418,10 +429,24 @@ final class SoundEngine {
                 } else if targetVol <= 0.004 && player.isPlaying {
                     player.stop()
                 }
+                // Keep rear-surround wrap in lockstep for enveloping weather/room beds.
+                if let (rearL, rearR) = ambRearPlayers[layer] {
+                    let rearVol = max(0, min(1.2, targetVol * 0.62 * (ambVolumeLevel / envOut)))
+                    rearL.volume = rearVol
+                    rearR.volume = rearVol
+                    if targetVol > 0.004 && !rearL.isPlaying, ensureStarted(), let (bL, bR) = ambRearBuffers[layer] {
+                        rearL.scheduleBuffer(bL, at: nil, options: .loops, completionHandler: nil)
+                        rearR.scheduleBuffer(bR, at: nil, options: .loops, completionHandler: nil)
+                        rearL.play()
+                        rearR.play()
+                    } else if targetVol <= 0.004 && rearL.isPlaying {
+                        rearL.stop()
+                        rearR.stop()
+                    }
+                }
             } else if targetVol > 0.004 && !ambPending.contains(layer) {
                 if let baked = loadBakedAudio(sub: "ambience", name: layer), ensureStarted() {
-                    let buf = isSpatial ? (Self.downmixToMono(baked) ?? baked) : baked
-                    attachAmbienceLayer(layer, buffer: buf, spatial: isSpatial)
+                    attachAmbienceLayer(layer, stereoBuffer: baked, spatial: isSpatial)
                     updateAmbience(lastAmbience)
                     continue
                 }
@@ -431,26 +456,44 @@ final class SoundEngine {
                     self.ambPending.remove(layer)
                     guard let stereo = Self.makeStereoBuffer(rate: rate, bytes: bytes),
                           self.ensureStarted() else { return }
-                    let buf = isSpatial ? (Self.downmixToMono(stereo) ?? stereo) : stereo
-                    self.attachAmbienceLayer(layer, buffer: buf, spatial: isSpatial)
+                    self.attachAmbienceLayer(layer, stereoBuffer: stereo, spatial: isSpatial)
                     self.updateAmbience(self.lastAmbience)
                 }
             }
         }
     }
 
-    private func attachAmbienceLayer(_ layer: String, buffer: AVAudioPCMBuffer, spatial: Bool) {
+    private func attachAmbienceLayer(_ layer: String, stereoBuffer: AVAudioPCMBuffer, spatial: Bool) {
         let node = AVAudioPlayerNode()
         engine.attach(node)
-        if spatial && buffer.format.channelCount == 1 {
+        if spatial, let mono = Self.downmixToMono(stereoBuffer) {
             node.renderingAlgorithm = .auto
             node.sourceMode = .spatializeIfMono
             node.reverbBlend = 0.08
-            engine.connect(node, to: environment, format: buffer.format)
+            engine.connect(node, to: environment, format: mono.format)
+            ambBuffers[layer] = mono
         } else {
-            engine.connect(node, to: ambMixer, format: buffer.format)
+            engine.connect(node, to: ambMixer, format: stereoBuffer.format)
+            ambBuffers[layer] = stereoBuffer
+            // On 5.1/7.1/Atmos, also feed swapped decorrelated L/R channels into rear-left & rear-right
+            // so rain, blizzard, wind, night crickets, and cave air genuinely wrap around the room.
+            if outputChannels > 2, let (chL, chR) = Self.splitStereoToMono(stereoBuffer) {
+                let rearL = AVAudioPlayerNode()
+                let rearR = AVAudioPlayerNode()
+                for (n, pos) in [(rearL, AVAudio3DPoint(x: -4.5, y: 0.5, z: 4.5)),
+                                 (rearR, AVAudio3DPoint(x: 4.5, y: 0.5, z: 4.5))] {
+                    n.renderingAlgorithm = .auto
+                    n.sourceMode = .spatializeIfMono
+                    n.reverbBlend = 0
+                    n.position = pos
+                    engine.attach(n)
+                    engine.connect(n, to: environment, format: chL.format)
+                }
+                // Swap L->RearR and R->RearL for clean front/back decorrelation.
+                ambRearBuffers[layer] = (chR, chL)
+                ambRearPlayers[layer] = (rearL, rearR)
+            }
         }
-        ambBuffers[layer] = buffer
         ambPlayers[layer] = node
     }
 
@@ -501,6 +544,26 @@ final class SoundEngine {
         node.volume = 0
         engine.attach(node)
         engine.connect(node, to: musicMixer, format: buffer.format)
+
+        // On multichannel routes, add a subtle rear-hall surround bleed (~−8 dB) so the Nordic score
+        // blooms naturally into the room while keeping lead instruments anchored in front.
+        if outputChannels > 2, let (chL, chR) = Self.splitStereoToMono(buffer) {
+            let rearL = AVAudioPlayerNode()
+            let rearR = AVAudioPlayerNode()
+            for (n, pos) in [(rearL, AVAudio3DPoint(x: -5.0, y: 1.5, z: 5.0)),
+                             (rearR, AVAudio3DPoint(x: 5.0, y: 1.5, z: 5.0))] {
+                n.volume = 0
+                n.renderingAlgorithm = .auto
+                n.sourceMode = .spatializeIfMono
+                n.reverbBlend = 0.22
+                n.position = pos
+                engine.attach(n)
+                engine.connect(n, to: environment, format: chL.format)
+            }
+            musicRearBuffers[track] = (chR, chL)
+            musicRearPlayers[track] = (rearL, rearR)
+        }
+
         _ = ensureStarted()
         musicBuffers[track] = buffer
         musicPlayers[track] = node
@@ -595,7 +658,39 @@ final class SoundEngine {
             } else if clamped <= 0.002 && player.isPlaying {
                 player.stop()
             }
+            if let (rearL, rearR) = musicRearPlayers[track] {
+                let envOut = max(0.001, environment.outputVolume)
+                let rearVol = max(0, min(1.0, clamped * 0.38 * (musicBaseVolume * musicDuck / envOut)))
+                rearL.volume = rearVol
+                rearR.volume = rearVol
+                if clamped > 0.002 && !rearL.isPlaying, ensureStarted(), let (bL, bR) = musicRearBuffers[track] {
+                    rearL.scheduleBuffer(bL, at: nil, options: .loops, completionHandler: nil)
+                    rearR.scheduleBuffer(bR, at: nil, options: .loops, completionHandler: nil)
+                    rearL.play()
+                    rearR.play()
+                } else if clamped <= 0.002 && rearL.isPlaying {
+                    rearL.stop()
+                    rearR.stop()
+                }
+            }
         }
+    }
+
+    private static func splitStereoToMono(_ stereo: AVAudioPCMBuffer) -> (AVAudioPCMBuffer, AVAudioPCMBuffer)? {
+        guard stereo.format.channelCount == 2,
+              let srcL = stereo.floatChannelData?[0],
+              let srcR = stereo.floatChannelData?[1],
+              let monoFormat = AVAudioFormat(standardFormatWithSampleRate: stereo.format.sampleRate, channels: 1),
+              let bufL = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: stereo.frameLength),
+              let bufR = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: stereo.frameLength),
+              let dstL = bufL.floatChannelData?[0],
+              let dstR = bufR.floatChannelData?[0] else { return nil }
+        let frames = Int(stereo.frameLength)
+        bufL.frameLength = stereo.frameLength
+        bufR.frameLength = stereo.frameLength
+        dstL.update(from: srcL, count: frames)
+        dstR.update(from: srcR, count: frames)
+        return (bufL, bufR)
     }
 
     private static func downmixToMono(_ stereo: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
