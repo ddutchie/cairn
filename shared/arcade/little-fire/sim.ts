@@ -1311,6 +1311,25 @@ export class LittleFireSim implements RendererPort {
   private beginRun(cls: HeroClass, projects: ArcadeProject[]): void {
     this.projects = projects;
     this.seed = seedFromProjects(projects);
+    this.resetProgressForNewRun(cls);
+    this.buildWorld();
+    this.discoverCave(false);
+
+    this.soundCues.length = 0;
+    this.soundSystem.nextEnemyCall = 0;
+    this.impactProbe = undefined;
+    this.impactEcho = undefined;
+    this.hero = this.createInitialHero(cls);
+    this.skillShots = 0;
+    this.fire = this.createInitialFire();
+    this.moveTarget = null;
+    this.dragOrigin = null;
+    this.dragCurrent = null;
+    this.events.push("start");
+    this.banner("KEEP THE LITTLE FIRE ALIVE · CHOP WOOD & SEEK CAMPS", "#ffb347");
+  }
+
+  private resetProgressForNewRun(cls: HeroClass): void {
     this.savedRun = null;
     this.saveNotice = null;
     this.confirmNewRun = false;
@@ -1362,55 +1381,21 @@ export class LittleFireSim implements RendererPort {
     this.edgeEventsClaimed = 0;
     this.rimSystem.lastEdgeKind = null;
     this.rimSystem.prevNomadQuad = -1;
+  }
 
-    this.buildWorld();
-    this.discoverCave(false);
-
+  private createInitialHero(cls: HeroClass): typeof this.hero {
     const maxHp = LittleFireSim.BASE_HP[cls];
-    this.soundCues.length = 0;
-    this.soundSystem.nextEnemyCall = 0;
-    this.impactProbe = undefined;
-    this.impactEcho = undefined;
-    this.hero = {
-      x: 0,
-      y: 38,
-      z: this.groundHeight(0, 38),
-      vx: 0,
-      vy: 0,
-      yaw: Math.PI,
-      hp: maxHp,
-      maxHp,
-      wood: 2,
-      maxWood: BASE_MAX_WOOD,
-      walkPhase: 0,
-      attackCd: 0,
-      swingTimer: 0,
-      forgedSwing: false,
-      hurtTimer: 0,
-      knockdownTimer: 0,
-      knockVx: 0,
-      knockVy: 0,
-      knockGrace: 0,
-      blinkCd: 0,
+    return {
+      x: 0, y: 38, z: this.groundHeight(0, 38),
+      vx: 0, vy: 0, yaw: Math.PI,
+      hp: maxHp, maxHp, wood: 2, maxWood: BASE_MAX_WOOD,
+      walkPhase: 0, attackCd: 0, swingTimer: 0, forgedSwing: false,
+      hurtTimer: 0, knockdownTimer: 0, knockVx: 0, knockVy: 0, knockGrace: 0, blinkCd: 0,
     };
-    this.skillShots = 0;
+  }
 
-    this.fire = {
-      x: 0,
-      y: 0,
-      lit: true,
-      fuel: FIRE_START,
-      maxFuel: FIRE_MAX,
-      level: 2,
-      stoked: 15,
-      hurtTimer: 0,
-    };
-
-    this.moveTarget = null;
-    this.dragOrigin = null;
-    this.dragCurrent = null;
-    this.events.push("start");
-    this.banner("KEEP THE LITTLE FIRE ALIVE · CHOP WOOD & SEEK CAMPS", "#ffb347");
+  private createInitialFire(): typeof this.fire {
+    return { x: 0, y: 0, lit: true, fuel: FIRE_START, maxFuel: FIRE_MAX, level: 2, stoked: 15, hurtTimer: 0 };
   }
 
   /** Sound's own randomness, so the soundscape never shifts the seeded gameplay. */
@@ -2178,77 +2163,88 @@ export class LittleFireSim implements RendererPort {
     }
 
     if (this.heroClass === "melee") {
-      this.hero.attackCd += weapon.cooldown;
-      const cleaveR = range + 4;
-      const bash = this.hasSkill("shield-bash");
-      let hitAny = false;
-      for (const e of this.enemies) {
-        if (e.hp <= 0 || foeIgnored(e)) continue;
-        if (outOfBladeReach(e)) continue;
-        const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
-        const ed = Math.hypot(ex, ey);
-        if (ed <= cleaveR) {
-          // Wide forward cleave arc (~195°) plus point-blank ring so enemies right on top always connect
-          const dot = ed > 0.01 ? (ex * ux + ey * uy) / ed : 1;
-          if ((ed <= 18 || dot >= (weapon.cleave ? -0.45 : -0.15)) && this.hasClearAttackLine(e.x, e.y)) {
-            this.damageEnemy(e, scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
-            if (bash && e.hp > 0) this.shieldBash(e);
-            hitAny = true;
-          }
-        }
-      }
-      for (const pot of this.caveRoom?.pots ?? []) {
-        if (pot.broken) continue;
-        const px = pot.x - this.hero.x, py = pot.y - this.hero.y;
-        const distance = Math.hypot(px, py);
-        if (distance <= cleaveR && (distance <= 18 || px * ux + py * uy > -distance * 0.15) &&
-          this.hasClearAttackLine(pot.x, pot.y)) {
-          this.caveMode.breakCavePot(pot);
-        }
-      }
-      if (!hitAny && nearTree && nearTree.d <= cleaveR + 8) {
-        this.hero.forgedSwing = false;
-        this.woodlandSystem.chopTree(nearTree.tr);
-      }
-      this.particleSystem.spawnBurst(this.hero.x + ux * 20, this.hero.y + uy * 20, this.hero.z + 10, "#ff9e44", 7);
+      this.performMeleeAttack({ ux, uy, range, scaledDamage, weapon, nearTree });
       return true;
     }
 
-    this.hero.attackCd += weapon.cooldown;
+    this.performRangedAttack({ ux, uy, dist, range, scaledDamage, forged, weapon, spec, aimEnemy });
+    return true;
+  }
+
+  private performMeleeAttack(a: {
+    ux: number; uy: number; range: number; scaledDamage: number;
+    weapon: (typeof WEAPONS)[HeroClass][WeaponId];
+    nearTree: { tr: TreeNode; d: number } | undefined;
+  }): void {
+    this.hero.attackCd += a.weapon.cooldown;
+    const cleaveR = a.range + 4;
+    const bash = this.hasSkill("shield-bash");
+    let hitAny = false;
+    for (const e of this.enemies) {
+      if (e.hp <= 0 || foeIgnored(e) || outOfBladeReach(e)) continue;
+      const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
+      const ed = Math.hypot(ex, ey);
+      if (ed <= cleaveR) {
+        // Wide forward cleave arc (~195°) plus point-blank ring so enemies right on top always connect
+        const dot = ed > 0.01 ? (ex * a.ux + ey * a.uy) / ed : 1;
+        if ((ed <= 18 || dot >= (a.weapon.cleave ? -0.45 : -0.15)) && this.hasClearAttackLine(e.x, e.y)) {
+          this.damageEnemy(e, a.scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
+          if (bash && e.hp > 0) this.shieldBash(e);
+          hitAny = true;
+        }
+      }
+    }
+    for (const pot of this.caveRoom?.pots ?? []) {
+      if (pot.broken) continue;
+      const px = pot.x - this.hero.x, py = pot.y - this.hero.y;
+      const distance = Math.hypot(px, py);
+      if (distance <= cleaveR && (distance <= 18 || px * a.ux + py * a.uy > -distance * 0.15) &&
+        this.hasClearAttackLine(pot.x, pot.y)) {
+        this.caveMode.breakCavePot(pot);
+      }
+    }
+    if (!hitAny && a.nearTree && a.nearTree.d <= cleaveR + 8) {
+      this.hero.forgedSwing = false;
+      this.woodlandSystem.chopTree(a.nearTree.tr);
+    }
+    this.particleSystem.spawnBurst(this.hero.x + a.ux * 20, this.hero.y + a.uy * 20, this.hero.z + 10, "#ff9e44", 7);
+  }
+
+  private performRangedAttack(a: {
+    ux: number; uy: number; dist: number; range: number; scaledDamage: number; forged: boolean;
+    weapon: (typeof WEAPONS)[HeroClass][WeaponId];
+    spec: (typeof HERO_SPECS)[HeroClass];
+    aimEnemy: Enemy | null;
+  }): void {
+    this.hero.attackCd += a.weapon.cooldown;
     // Mystic bolts are quickened to land reliably on swooping bats and lunging stalkers.
     const speed = this.heroClass === "range" ? 6.2 : this.heroClass === "magic" ? 5.4 : 4.8;
     const startZ = this.hero.z + 11;
-    const targetZ = aimEnemy ? aimEnemy.z + (FOES[aimEnemy.kind].flies ? 5 : 8) : startZ;
-    const travelTicks = Math.max(4, dist / speed);
-    const vz = aimEnemy ? clamp((targetZ - startZ) / travelTicks, -2.2, 2.2) : 0;
-    const startX = this.hero.x + ux * 10, startY = this.hero.y + uy * 10;
-    if (!this.hasClearAttackLine(startX, startY)) return true;
+    const targetZ = a.aimEnemy ? a.aimEnemy.z + (FOES[a.aimEnemy.kind].flies ? 5 : 8) : startZ;
+    const travelTicks = Math.max(4, a.dist / speed);
+    const vz = a.aimEnemy ? clamp((targetZ - startZ) / travelTicks, -2.2, 2.2) : 0;
+    const startX = this.hero.x + a.ux * 10, startY = this.hero.y + a.uy * 10;
+    if (!this.hasClearAttackLine(startX, startY)) return;
     const ranger = this.heroClass === "range";
     const rope = ranger && this.hasSkill("rope-arrows") && ++this.skillShots % ROPE_EVERY === 0;
     this.projectiles.push({
       id: this.nextId++,
       cls: this.heroClass,
-      x: startX,
-      y: startY,
-      z: startZ,
-      vx: ux * speed,
-      vy: uy * speed,
-      vz,
-      damage: scaledDamage,
-      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + weapon.splash
+      x: startX, y: startY, z: startZ,
+      vx: a.ux * speed, vy: a.uy * speed, vz,
+      damage: a.scaledDamage,
+      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + a.weapon.splash
         : ranger && this.hasSkill("explosive-tips") ? EXPLOSIVE_SPLASH * BLAST_SPLASH[this.relicLevel("blast-powder")] : 0,
-      forged,
-      pierce: weapon.pierce,
+      forged: a.forged,
+      pierce: a.weapon.pierce,
       burn: ranger && this.hasSkill("fire-arrows") ? true : undefined,
       rope: rope || undefined,
-      life: Math.ceil(range / speed) + 8,
-      color: spec.accent,
+      life: Math.ceil(a.range / speed) + 8,
+      color: a.spec.accent,
     });
-
     if (this.heroClass === "magic") {
-      this.particleSystem.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, forged ? "#ffad58" : "#2ee6c8", 12);
+      this.particleSystem.spawnBurst(this.hero.x + a.ux * 12, this.hero.y + a.uy * 12, this.hero.z + 10, a.forged ? "#ffad58" : "#2ee6c8", 12);
     }
-    return true;
   }
 
   /** The foe a thrown axe would fly at: the one aimed at, else the nearest past the blade's reach. */
@@ -2421,30 +2417,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   down(x: number, y: number): void {
-    if (this.state === "title") {
-      for (const c of this.classCardRects()) {
-        if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) {
-          if (this.heroClass !== c.id) {
-            this.heroClass = c.id;
-            this.events.push("select");
-            return;
-          }
-          this.requestNewRun(c.id);
-          return;
-        }
-      }
-      const sb = this.startButtonRect();
-      if (x >= sb.x - 8 && x <= sb.x + sb.w + 8 && y >= sb.y - 8 && y <= sb.y + sb.h + 8) {
-        this.requestNewRun();
-        return;
-      }
-      const cb = this.continueButtonRect();
-      if (cb && inRect(cb, x, y)) this.pressContinue();
-      const vt = this.valhallaToggleRect();
-      if (vt && inRect(vt, x, y)) this.toggleValhallaMode();
-      return;
-    }
-
+    if (this.state === "title") { this.onTitleDown(x, y); return; }
     if (this.state === "over") {
       // Bottom-docked retry: only the button (generous padding) advances to
       // character selection, so taps admiring the death shot don't skip it.
@@ -2456,12 +2429,7 @@ export class LittleFireSim implements RendererPort {
       }
       return;
     }
-
-    if (this.cutaway && !this.storyCard) {
-      this.skipCutaway();
-      return;
-    }
-
+    if (this.cutaway && !this.storyCard) { this.skipCutaway(); return; }
     if (this.storyCard) {
       // A finger on a story that scrolls grabs it; lifting without a drag still closes the card.
       const hit = this.storyScrollHit;
@@ -2469,105 +2437,21 @@ export class LittleFireSim implements RendererPort {
       else this.dismissStoryCard();
       return;
     }
+    if (this.oathChoices) { this.onOathDown(x, y); return; }
+    if (this.showSheet) { this.onSheetDown(x, y); return; }
+    if (this.cave) { this.onCaveDown(x, y); return; }
+    if (this.npcUnlock) { this.dismissNpcUnlock(); return; }
+    if (this.cozyMode) { this.exitCozyMode(); return; }
+    if (this.nomadTrade || this.npcTrade) { this.onTradeDown(x, y); return; }
 
-    if (this.oathChoices) {
-      const layout = this.oathLayout();
-      const index = layout.cards.findIndex(rect => inRect(rect, x, y));
-      // Tap twice: the first tap raises the card, the second (or the SWEAR strip) swears it.
-      if (index >= 0) {
-        if (this.oathFocus === index) this.swearOath(index);
-        else this.focusOath(index);
-      } else if (this.oathFocus >= 0 && inRect(layout.detail, x, y)) this.swearOath(this.oathFocus);
-      else if (inRect(layout.refuse, x, y)) this.swearOath(-1);
-      return;
-    }
-
-    if (this.showSheet) {
-      this.onSheetDown(x, y);
-      return;
-    }
-
-    if (this.cave) {
-      if (this.caveChestOpen) {
-        const index = this.caveRewardRects().findIndex(rect => inRect(rect, x, y));
-        this.chooseCaveReward(index);
-      } else if (inRect(this.mapButtonRect(), x, y)) {
-        this.caveMode.toggleCaveMap();
-      } else if (inRect(this.sheetButtonRect(), x, y)) {
-        this.toggleSheet();
-      } else if (this.showMap) {
-        this.caveMode.caveMapDrag = { y, pan: this.caveMapPan, moved: false };
-      } else if (inRect(this.caveExitButtonRect(), x, y)) {
-        this.retreatFromCave();
-      } else if (this.isActionButtonHit(x, y)) {
-        this.performAction();
-      } else {
-        this.dragOrigin = this.dragCurrent = { x, y };
-        this.dragMoved = false;
-        this.moveTarget = null;
-      }
-      return;
-    }
-    if (this.npcUnlock) {
-      this.dismissNpcUnlock();
-      return;
-    }
-    if (this.cozyMode) {
-      this.exitCozyMode();
-      return;
-    }
-
-    if (this.nomadTrade) {
-      const layout = this.nomadTradeLayout();
-      if (inRect(layout.close, x, y)) this.nomadTrade = null;
-      else if (inRect(layout.trade, x, y)) this.rimSystem.confirmNomadTrade();
-      else if (inRect(layout.news, x, y)) this.rimSystem.askNomadNews();
-      else if (!inRect(layout.panel, x, y)) {
-        this.nomadTrade = null;
-        this.dragOrigin = this.dragCurrent = { x, y };
-        this.dragMoved = false;
-        this.dismissingTrade = true;
-      }
-      return;
-    }
-
-    if (this.npcTrade) {
-      const layout = this.npcTradeLayout();
-      if (inRect(layout.close, x, y)) this.npcTrade = null;
-      else if (inRect(layout.upgrade, x, y)) this.tradeWithNpc("upgrade", this.npcTrade);
-      else if (inRect(layout.topup, x, y)) this.tradeWithNpc("topup", this.npcTrade);
-      else if (!inRect(layout.panel, x, y)) {
-        this.npcTrade = null;
-    this.nomadTrade = null;
-        this.dragOrigin = this.dragCurrent = { x, y };
-        this.dragMoved = false;
-        this.dismissingTrade = true;
-      }
-      return;
-    }
-
-    // Check HERO character sheet & MAP toggle buttons
-    const sb2 = this.sheetButtonRect();
-    if (inRect(sb2, x, y)) {
-      this.toggleSheet();
-      return;
-    }
-    const mb = this.mapButtonRect();
-    if (inRect(mb, x, y)) {
-      this.cycleMap();
-      return;
-    }
+    if (inRect(this.sheetButtonRect(), x, y)) { this.toggleSheet(); return; }
+    if (inRect(this.mapButtonRect(), x, y)) { this.cycleMap(); return; }
     if (this.showMap) {
       const layout = this.sheetLayout();
       if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) {
         this.showMap = false;
         this.events.push("panel");
       }
-      return;
-    }
-
-    if (this.canEnterCave && inRect(this.feedButtonRect(), x, y)) {
-      this.enterCave();
       return;
     }
 
@@ -2584,34 +2468,15 @@ export class LittleFireSim implements RendererPort {
       return;
     }
 
-    // Check Feed Fire, Claim Edge Event, Trade Bram, Trade NPC, Place Torch, or Cozy Penguin prompt button
-    const ev = this.nearbyEdgeEvent;
-    const nomad = this.nearbyRimNomad;
-    const npc = this.nearbyNpc;
-    const torchOk = this.canPlaceTorch;
-    const cozyPeng = this.nearbyCozyPenguin;
-    const windbreakOk = this.canBuildWindbreak;
-    const stone = this.nearbyRunestone;
-    if (this.canFeedFire || ev || nomad || npc || torchOk || cozyPeng || windbreakOk || stone) {
+    if (this.canEnterCave && inRect(this.feedButtonRect(), x, y)) { this.enterCave(); return; }
+    if (this.hasNearbyInteract()) {
       const fb = this.feedButtonRect();
       if (x >= fb.x - 6 && x <= fb.x + fb.w + 6 && y >= fb.y - 6 && y <= fb.y + fb.h + 6) {
-        if (ev) this.claimEdgeEvent(ev);
-        else if (nomad) this.openNomadTrade(nomad);
-        else if (npc) this.openNpcTrade(npc);
-        else if (windbreakOk) this.buildWindbreak();
-        else if (this.canFeedFire) this.feedFire();
-        else if (stone) this.readRunestone();
-        else if (torchOk) this.placeTorch();
-        else if (cozyPeng) this.enterCozyMode(cozyPeng);
+        this.triggerNearbyInteract();
         return;
       }
     }
-
-    // Check on-screen Attack/Chop button
-    if (this.isActionButtonHit(x, y)) {
-      this.performAction();
-      return;
-    }
+    if (this.isActionButtonHit(x, y)) { this.performAction(); return; }
 
     // A tap on the runestone itself reads the story, from wherever the hero stands.
     const rs = this.runestoneHit;
@@ -2620,6 +2485,110 @@ export class LittleFireSim implements RendererPort {
     this.dragOrigin = { x, y };
     this.dragCurrent = { x, y };
     this.dragMoved = false;
+  }
+
+  private onTitleDown(x: number, y: number): void {
+    for (const c of this.classCardRects()) {
+      if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) {
+        if (this.heroClass !== c.id) {
+          this.heroClass = c.id;
+          this.events.push("select");
+          return;
+        }
+        this.requestNewRun(c.id);
+        return;
+      }
+    }
+    const sb = this.startButtonRect();
+    if (x >= sb.x - 8 && x <= sb.x + sb.w + 8 && y >= sb.y - 8 && y <= sb.y + sb.h + 8) {
+      this.requestNewRun();
+      return;
+    }
+    const cb = this.continueButtonRect();
+    if (cb && inRect(cb, x, y)) this.pressContinue();
+    const vt = this.valhallaToggleRect();
+    if (vt && inRect(vt, x, y)) this.toggleValhallaMode();
+  }
+
+  private onOathDown(x: number, y: number): void {
+    const layout = this.oathLayout();
+    const index = layout.cards.findIndex(rect => inRect(rect, x, y));
+    // Tap twice: the first tap raises the card, the second (or the SWEAR strip) swears it.
+    if (index >= 0) {
+      if (this.oathFocus === index) this.swearOath(index);
+      else this.focusOath(index);
+    } else if (this.oathFocus >= 0 && inRect(layout.detail, x, y)) this.swearOath(this.oathFocus);
+    else if (inRect(layout.refuse, x, y)) this.swearOath(-1);
+  }
+
+  private onCaveDown(x: number, y: number): void {
+    if (this.caveChestOpen) {
+      const index = this.caveRewardRects().findIndex(rect => inRect(rect, x, y));
+      this.chooseCaveReward(index);
+    } else if (inRect(this.mapButtonRect(), x, y)) {
+      this.caveMode.toggleCaveMap();
+    } else if (inRect(this.sheetButtonRect(), x, y)) {
+      this.toggleSheet();
+    } else if (this.showMap) {
+      this.caveMode.caveMapDrag = { y, pan: this.caveMapPan, moved: false };
+    } else if (inRect(this.caveExitButtonRect(), x, y)) {
+      this.retreatFromCave();
+    } else if (this.isActionButtonHit(x, y)) {
+      this.performAction();
+    } else {
+      this.dragOrigin = this.dragCurrent = { x, y };
+      this.dragMoved = false;
+      this.moveTarget = null;
+    }
+  }
+
+  private onTradeDown(x: number, y: number): void {
+    if (this.nomadTrade) {
+      const layout = this.nomadTradeLayout();
+      if (inRect(layout.close, x, y)) this.nomadTrade = null;
+      else if (inRect(layout.trade, x, y)) this.rimSystem.confirmNomadTrade();
+      else if (inRect(layout.news, x, y)) this.rimSystem.askNomadNews();
+      else if (!inRect(layout.panel, x, y)) {
+        this.nomadTrade = null;
+        this.dragOrigin = this.dragCurrent = { x, y };
+        this.dragMoved = false;
+        this.dismissingTrade = true;
+      }
+      return;
+    }
+    if (this.npcTrade) {
+      const layout = this.npcTradeLayout();
+      if (inRect(layout.close, x, y)) this.npcTrade = null;
+      else if (inRect(layout.upgrade, x, y)) this.tradeWithNpc("upgrade", this.npcTrade);
+      else if (inRect(layout.topup, x, y)) this.tradeWithNpc("topup", this.npcTrade);
+      else if (!inRect(layout.panel, x, y)) {
+        this.npcTrade = null;
+        this.nomadTrade = null;
+        this.dragOrigin = this.dragCurrent = { x, y };
+        this.dragMoved = false;
+        this.dismissingTrade = true;
+      }
+    }
+  }
+
+  private hasNearbyInteract(): boolean {
+    return Boolean(
+      this.canFeedFire || this.nearbyEdgeEvent || this.nearbyRimNomad || this.nearbyNpc ||
+      this.canPlaceTorch || this.nearbyCozyPenguin || this.canBuildWindbreak || this.nearbyRunestone,
+    );
+  }
+
+  /** Trigger the highest-priority nearby world interaction (shared by the prompt button and E/F). */
+  private triggerNearbyInteract(): boolean {
+    if (this.nearbyEdgeEvent) { this.claimEdgeEvent(this.nearbyEdgeEvent); return true; }
+    if (this.nearbyRimNomad) { this.openNomadTrade(this.nearbyRimNomad); return true; }
+    if (this.nearbyNpc) { this.openNpcTrade(this.nearbyNpc); return true; }
+    if (this.buildWindbreak()) return true;
+    if (this.canFeedFire) { this.feedFire(); return true; }
+    if (this.readRunestone()) return true;
+    if (this.canPlaceTorch) { this.placeTorch(); return true; }
+    if (this.nearbyCozyPenguin) { this.enterCozyMode(this.nearbyCozyPenguin); return true; }
+    return false;
   }
 
   move(x: number, y: number): void {
@@ -2661,61 +2630,58 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.state === "play" && this.dragOrigin && !this.dragMoved && !this.dismissingTrade && !this.caveChestOpen) {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
-      if (w) {
-        if (this.cave) {
-          const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 18 &&
-            this.hasClearAttackLine(e.x, e.y));
-          if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange) {
-            this.performAction(foe.x, foe.y);
-          } else if (this.canDrainCaveLake && Math.hypot(this.cave.sluice.x - w.x, this.cave.sluice.y - w.y) < 18) {
-            this.performAction(this.cave.sluice.x, this.cave.sluice.y);
-          } else if (this.nearbyCrackedWall && Math.hypot(this.nearbyCrackedWall.x - w.x, this.nearbyCrackedWall.y - w.y) < 16) {
-            this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
-          } else {
-            const pot = this.caveRoom?.pots.find(pot => !pot.broken && Math.hypot(pot.x - w.x, pot.y - w.y) < 12 &&
-              Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= this.heroAttackRange &&
-              this.hasClearAttackLine(pot.x, pot.y));
-            if (pot) this.performAction(pot.x, pot.y);
-            else if (this.canWalkTo(w.x, w.y)) this.moveTarget = w;
-          }
-          this.cancel();
-          return;
-        }
-        const tappedEv = this.edgeEvent && !this.edgeEvent.claimed && Math.hypot(w.x - this.edgeEvent.x, w.y - this.edgeEvent.y) < 34 ? this.edgeEvent : null;
-        const nm = this.rimNomad;
-        const tappedNomad = nm && (Math.hypot(w.x - nm.x, w.y - nm.y) < 32 || Math.hypot(w.x - nm.fireX, w.y - nm.fireY) < 28) ? nm : null;
-        const tappedNpc = this.npcs.find((n) => Math.hypot(w.x - n.x, w.y - n.y) < 32 || Math.hypot(w.x - n.fireX, w.y - n.fireY) < 28);
-        const tappedPenguin = this.fire.lit
-          ? this.penguins.find(
-              (p) => Math.hypot(p.x - this.fire.x, p.y - this.fire.y) <= 64 && Math.hypot(w.x - p.x, w.y - p.y) < 28,
-            )
-          : undefined;
-        if (tappedEv && Math.hypot(this.hero.x - tappedEv.x, this.hero.y - tappedEv.y) <= 58) {
-          this.claimEdgeEvent(tappedEv);
-        } else if (tappedNomad && Math.hypot(this.hero.x - tappedNomad.fireX, this.hero.y - tappedNomad.fireY) <= 58) {
-          this.openNomadTrade(tappedNomad);
-        } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
-          this.openNpcTrade(tappedNpc);
-        } else if (tappedPenguin) {
-          this.enterCozyMode(tappedPenguin);
-        } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
-          this.feedFire();
-        } else {
-          const tappedEnemy = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 26);
-          const tappedTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - w.x, tr.y - w.y) < 24);
-          if (tappedEnemy && Math.hypot(tappedEnemy.x - this.hero.x, tappedEnemy.y - this.hero.y) <= this.heroAttackRange + 12) {
-            this.performAction(tappedEnemy.x, tappedEnemy.y);
-          } else if (tappedTree && Math.hypot(tappedTree.x - this.hero.x, tappedTree.y - this.hero.y) <= 52) {
-            this.performAction(tappedTree.x, tappedTree.y);
-          } else {
-            this.moveTarget = this.cave ? w : { x: clamp(w.x, -WORLD_R, WORLD_R), y: clamp(w.y, -WORLD_R, WORLD_R) };
-          }
-        }
-      } else {
-        this.performAction();
-      }
+      if (!w) this.performAction();
+      else if (this.cave) this.onCaveTap(w);
+      else this.onSurfaceTap(w);
     }
     this.cancel();
+  }
+
+  private onCaveTap(w: { x: number; y: number }): void {
+    const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 18 && this.hasClearAttackLine(e.x, e.y));
+    if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange) {
+      this.performAction(foe.x, foe.y);
+    } else if (this.canDrainCaveLake && Math.hypot(this.cave!.sluice.x - w.x, this.cave!.sluice.y - w.y) < 18) {
+      this.performAction(this.cave!.sluice.x, this.cave!.sluice.y);
+    } else if (this.nearbyCrackedWall && Math.hypot(this.nearbyCrackedWall.x - w.x, this.nearbyCrackedWall.y - w.y) < 16) {
+      this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
+    } else {
+      const pot = this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - w.x, p.y - w.y) < 12 &&
+        Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= this.heroAttackRange && this.hasClearAttackLine(p.x, p.y));
+      if (pot) this.performAction(pot.x, pot.y);
+      else if (this.canWalkTo(w.x, w.y)) this.moveTarget = w;
+    }
+  }
+
+  private onSurfaceTap(w: { x: number; y: number }): void {
+    const tappedEv = this.edgeEvent && !this.edgeEvent.claimed && Math.hypot(w.x - this.edgeEvent.x, w.y - this.edgeEvent.y) < 34 ? this.edgeEvent : null;
+    const nm = this.rimNomad;
+    const tappedNomad = nm && (Math.hypot(w.x - nm.x, w.y - nm.y) < 32 || Math.hypot(w.x - nm.fireX, w.y - nm.fireY) < 28) ? nm : null;
+    const tappedNpc = this.npcs.find((n) => Math.hypot(w.x - n.x, w.y - n.y) < 32 || Math.hypot(w.x - n.fireX, w.y - n.fireY) < 28);
+    const tappedPenguin = this.fire.lit
+      ? this.penguins.find((p) => Math.hypot(p.x - this.fire.x, p.y - this.fire.y) <= 64 && Math.hypot(w.x - p.x, w.y - p.y) < 28)
+      : undefined;
+    if (tappedEv && Math.hypot(this.hero.x - tappedEv.x, this.hero.y - tappedEv.y) <= 58) {
+      this.claimEdgeEvent(tappedEv);
+    } else if (tappedNomad && Math.hypot(this.hero.x - tappedNomad.fireX, this.hero.y - tappedNomad.fireY) <= 58) {
+      this.openNomadTrade(tappedNomad);
+    } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
+      this.openNpcTrade(tappedNpc);
+    } else if (tappedPenguin) {
+      this.enterCozyMode(tappedPenguin);
+    } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
+      this.feedFire();
+    } else {
+      const tappedEnemy = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 26);
+      const tappedTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - w.x, tr.y - w.y) < 24);
+      if (tappedEnemy && Math.hypot(tappedEnemy.x - this.hero.x, tappedEnemy.y - this.hero.y) <= this.heroAttackRange + 12) {
+        this.performAction(tappedEnemy.x, tappedEnemy.y);
+      } else if (tappedTree && Math.hypot(tappedTree.x - this.hero.x, tappedTree.y - this.hero.y) <= 52) {
+        this.performAction(tappedTree.x, tappedTree.y);
+      } else {
+        this.moveTarget = { x: clamp(w.x, -WORLD_R, WORLD_R), y: clamp(w.y, -WORLD_R, WORLD_R) };
+      }
+    }
   }
 
   cancel(): void {
@@ -2727,6 +2693,10 @@ export class LittleFireSim implements RendererPort {
     this.dragMoved = false;
   }
 
+  private static isMoveKey(code: string): boolean {
+    return /^(Arrow(Up|Down|Left|Right)|Key[WASD])$/.test(code);
+  }
+
   setKey(code: string, isDown: boolean): boolean {
     // Collision overlay toggle works in every state (D strafes, so this lives on Backquote).
     if (isDown && code === "Backquote") {
@@ -2734,39 +2704,7 @@ export class LittleFireSim implements RendererPort {
       this.events.push("panel");
       return true;
     }
-    if (this.state === "title") {
-      if (!isDown) return false;
-      const classes = this.availableClasses();
-      const curIdx = Math.max(0, classes.indexOf(this.heroClass));
-      if (code === "ArrowLeft" || code === "KeyA") {
-        const idx = (curIdx + classes.length - 1) % classes.length;
-        this.heroClass = classes[idx];
-        this.events.push("select");
-        return true;
-      }
-      if (code === "ArrowRight" || code === "KeyD") {
-        const idx = (curIdx + 1) % classes.length;
-        this.heroClass = classes[idx];
-        this.events.push("select");
-        return true;
-      }
-      if (code === "Digit1") { this.heroClass = "range"; this.events.push("select"); return true; }
-      if (code === "Digit2") { this.heroClass = "magic"; this.events.push("select"); return true; }
-      if (code === "Digit3") { this.heroClass = "melee"; this.events.push("select"); return true; }
-      if (code === "Digit4" && classes.includes("keeper")) { this.heroClass = "keeper"; this.events.push("select"); return true; }
-      if (code === "KeyV" && this.valhallaReached) { this.toggleValhallaMode(); return true; }
-      // With a saved run, Enter continues it and Space asks for a new one.
-      if (code === "Enter" && this.savedRun) {
-        this.pressContinue();
-        return true;
-      }
-      if (code === "Space" || code === "Enter") {
-        this.requestNewRun();
-        return true;
-      }
-      return false;
-    }
-
+    if (this.state === "title") return this.onTitleKey(code, isDown);
     if (this.state === "over") {
       if (isDown && (code === "Space" || code === "Enter")) {
         this.leaveCave();
@@ -2776,96 +2714,34 @@ export class LittleFireSim implements RendererPort {
       }
       return false;
     }
-
     if (this.cutaway && !this.storyCard) {
       if (!isDown) this.keys.delete(code);
       else if (code === "Space" || code === "Enter" || code === "Escape") this.skipCutaway();
       return true;
     }
-
     if (this.storyCard) {
       if (isDown && (code === "Space" || code === "Enter" || code === "Escape")) this.dismissStoryCard();
       return true;
     }
-
-    if (this.oathChoices) {
-      if (isDown) {
-        const n = this.oathChoices.length;
-        const index = ["Digit1", "Digit2", "Digit3"].indexOf(code);
-        if (index >= 0 && index < n) this.swearOath(index);
-        else if (code === "Escape" || code === "Digit0") this.swearOath(-1);
-        else if (code === "ArrowLeft" || code === "KeyA") this.focusOath(this.oathFocus < 0 ? n - 1 : (this.oathFocus + n - 1) % n);
-        else if (code === "ArrowRight" || code === "KeyD") this.focusOath(this.oathFocus < 0 ? 0 : (this.oathFocus + 1) % n);
-        else if ((code === "Enter" || code === "Space") && this.oathFocus >= 0) this.swearOath(this.oathFocus);
-      }
-      return true;
-    }
-
+    if (this.oathChoices) return this.onOathKey(code, isDown);
     if (this.showSheet) return this.onSheetKey(code, isDown);
 
-    if (this.cave) {
-      if (isDown && this.caveChestOpen) {
-        this.chooseCaveReward(code === "Escape" && this.pendingRelic ? MAX_RELICS : ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code));
-        return true;
-      }
-      if (isDown && code === "KeyC") {
-        this.toggleSheet();
-        return true;
-      }
-      if (isDown && (code === "KeyM" || code === "Tab")) {
-        this.caveMode.toggleCaveMap();
-        return true;
-      }
-      if (this.showMap) {
-        if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) this.caveMode.toggleCaveMap();
-        else if (isDown && (code === "ArrowUp" || code === "KeyW")) this.caveMapPan += 24;
-        else if (isDown && (code === "ArrowDown" || code === "KeyS")) this.caveMapPan -= 24;
-        return true;
-      }
-      if (isDown && code === "Escape") { this.retreatFromCave(); return true; }
-      if (code === "Space") {
-        if (isDown) this.performAction();
-        return true;
-      }
-      const movement = /^(Arrow(Up|Down|Left|Right)|Key[WASD])$/.test(code);
-      if (!movement) return true;
-    }
+    const moveKey = LittleFireSim.isMoveKey(code);
+    if (this.cave && !this.onCaveKey(code, isDown, moveKey)) return true;
 
     if (this.npcUnlock) {
-      if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) {
-        this.dismissNpcUnlock(code !== "Escape");
-      }
+      if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) this.dismissNpcUnlock(code !== "Escape");
       return true;
     }
     if (this.cozyMode) {
-      if (
-        isDown &&
-        (code === "Escape" || code === "Space" || code === "Enter" || code === "KeyE" || code === "KeyF" ||
-          code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" ||
-          code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD")
-      ) {
+      if (isDown && (code === "Escape" || code === "Space" || code === "Enter" || code === "KeyE" || code === "KeyF" || moveKey)) {
         this.exitCozyMode();
         return true;
       }
       return false;
     }
-
-    const moveKey =
-      code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" ||
-      code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD";
-    if (this.nomadTrade && isDown && moveKey) this.nomadTrade = null;
-    if (this.nomadTrade) {
-      if (isDown && code === "Escape") this.nomadTrade = null;
-      else if (isDown && (code === "Digit1" || code === "Enter")) this.rimSystem.confirmNomadTrade();
-      else if (isDown && code === "Digit2") this.rimSystem.askNomadNews();
-      return true;
-    }
-    if (this.npcTrade && isDown && moveKey) this.npcTrade = null;
-    if (this.npcTrade) {
-      if (isDown && code === "Escape") this.npcTrade = null;
-      else if (isDown && code === "Digit1") this.tradeWithNpc("upgrade", this.npcTrade);
-      else if (isDown && code === "Digit2") this.tradeWithNpc("topup", this.npcTrade);
-      return true;
+    if (this.nomadTrade || this.npcTrade) {
+      if (this.onTradeKey(code, isDown, moveKey)) return true;
     }
 
     if (isDown && code === "Tab" && MAP_OVERLAY_ENABLED) {
@@ -2883,27 +2759,11 @@ export class LittleFireSim implements RendererPort {
       this.events.push("panel");
       return true;
     }
-    if (isDown && code === "KeyC") {
-      this.toggleSheet();
-      return true;
-    }
-    if (isDown && code === "KeyP") {
-      this.frozen = !this.frozen;
-      this.events.push("panel");
-      return true;
-    }
-    if (isDown && code === "KeyN") {
-      this.cyclePhase();
-      return true;
-    }
-    if (isDown && code === "Escape" && (this.showMap || this.showSheet)) {
-      this.showMap = false;
-      this.showSheet = false;
-      this.events.push("panel");
-      return true;
-    }
+    if (isDown && code === "KeyC") { this.toggleSheet(); return true; }
+    if (isDown && code === "KeyP") { this.frozen = !this.frozen; this.events.push("panel"); return true; }
+    if (isDown && code === "KeyN") { this.cyclePhase(); return true; }
     if (this.showMap || this.showSheet) {
-      if (isDown && (code === "Space" || code === "Enter")) {
+      if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) {
         this.showMap = false;
         this.showSheet = false;
         this.events.push("panel");
@@ -2913,46 +2773,96 @@ export class LittleFireSim implements RendererPort {
     }
 
     if (isDown && (code === "KeyE" || code === "KeyF")) {
-      if (this.enterCave()) return true;
-      if (this.nearbyEdgeEvent) {
-        this.claimEdgeEvent(this.nearbyEdgeEvent);
-        return true;
-      }
-      if (this.nearbyRimNomad) {
-        this.openNomadTrade(this.nearbyRimNomad);
-        return true;
-      }
-      if (this.nearbyNpc) {
-        this.openNpcTrade(this.nearbyNpc);
-        return true;
-      }
-      if (this.buildWindbreak()) return true;
-      if (this.canFeedFire) {
-        this.feedFire();
-        return true;
-      }
-      if (this.readRunestone()) return true;
-      if (this.canPlaceTorch) {
-        this.placeTorch();
-        return true;
-      }
-      if (this.nearbyCozyPenguin) {
-        this.enterCozyMode(this.nearbyCozyPenguin);
-        return true;
-      }
+      if (this.enterCave() || this.triggerNearbyInteract()) return true;
     }
     if (isDown && (code === "Space" || code === "Enter" || code === "KeyJ")) {
       this.performAction();
       return true;
     }
-
     if (moveKey) {
-      if (isDown) {
-        this.keys.add(code);
-        this.moveTarget = null;
-      } else {
-        this.keys.delete(code);
-      }
+      if (isDown) { this.keys.add(code); this.moveTarget = null; }
+      else this.keys.delete(code);
+      return true;
+    }
+    return false;
+  }
+
+  private onTitleKey(code: string, isDown: boolean): boolean {
+    if (!isDown) return false;
+    const classes = this.availableClasses();
+    const curIdx = Math.max(0, classes.indexOf(this.heroClass));
+    if (code === "ArrowLeft" || code === "KeyA") {
+      this.heroClass = classes[(curIdx + classes.length - 1) % classes.length];
+      this.events.push("select");
+      return true;
+    }
+    if (code === "ArrowRight" || code === "KeyD") {
+      this.heroClass = classes[(curIdx + 1) % classes.length];
+      this.events.push("select");
+      return true;
+    }
+    const digit = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code);
+    if (digit >= 0 && digit < classes.length) {
+      this.heroClass = classes[digit];
+      this.events.push("select");
+      return true;
+    }
+    if (code === "KeyV" && this.valhallaReached) { this.toggleValhallaMode(); return true; }
+    // With a saved run, Enter continues it and Space asks for a new one.
+    if (code === "Enter" && this.savedRun) { this.pressContinue(); return true; }
+    if (code === "Space" || code === "Enter") { this.requestNewRun(); return true; }
+    return false;
+  }
+
+  private onOathKey(code: string, isDown: boolean): boolean {
+    if (isDown && this.oathChoices) {
+      const n = this.oathChoices.length;
+      const index = ["Digit1", "Digit2", "Digit3"].indexOf(code);
+      if (index >= 0 && index < n) this.swearOath(index);
+      else if (code === "Escape" || code === "Digit0") this.swearOath(-1);
+      else if (code === "ArrowLeft" || code === "KeyA") this.focusOath(this.oathFocus < 0 ? n - 1 : (this.oathFocus + n - 1) % n);
+      else if (code === "ArrowRight" || code === "KeyD") this.focusOath(this.oathFocus < 0 ? 0 : (this.oathFocus + 1) % n);
+      else if ((code === "Enter" || code === "Space") && this.oathFocus >= 0) this.swearOath(this.oathFocus);
+    }
+    return true;
+  }
+
+  /** Handles cave-mode keys; returns true only when a movement key should fall through to `keys`. */
+  private onCaveKey(code: string, isDown: boolean, moveKey: boolean): boolean {
+    if (isDown && this.caveChestOpen) {
+      this.chooseCaveReward(code === "Escape" && this.pendingRelic ? MAX_RELICS : ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(code));
+      return false;
+    }
+    if (isDown && code === "KeyC") { this.toggleSheet(); return false; }
+    if (isDown && (code === "KeyM" || code === "Tab")) { this.caveMode.toggleCaveMap(); return false; }
+    if (this.showMap) {
+      if (isDown && (code === "Escape" || code === "Space" || code === "Enter")) this.caveMode.toggleCaveMap();
+      else if (isDown && (code === "ArrowUp" || code === "KeyW")) this.caveMapPan += 24;
+      else if (isDown && (code === "ArrowDown" || code === "KeyS")) this.caveMapPan -= 24;
+      return false;
+    }
+    if (isDown && code === "Escape") { this.retreatFromCave(); return false; }
+    if (code === "Space") {
+      if (isDown) this.performAction();
+      return false;
+    }
+    return moveKey;
+  }
+
+  /** Handles trade-panel keys; returns false when a movement key closes the panel so movement starts immediately. */
+  private onTradeKey(code: string, isDown: boolean, moveKey: boolean): boolean {
+    if (this.nomadTrade) {
+      if (isDown && moveKey) { this.nomadTrade = null; return false; }
+      if (isDown && code === "Escape") this.nomadTrade = null;
+      else if (isDown && (code === "Digit1" || code === "Enter")) this.rimSystem.confirmNomadTrade();
+      else if (isDown && code === "Digit2") this.rimSystem.askNomadNews();
+      return true;
+    }
+    if (this.npcTrade) {
+      if (isDown && moveKey) { this.npcTrade = null; return false; }
+      if (isDown && code === "Escape") this.npcTrade = null;
+      else if (isDown && code === "Digit1") this.tradeWithNpc("upgrade", this.npcTrade);
+      else if (isDown && code === "Digit2") this.tradeWithNpc("topup", this.npcTrade);
       return true;
     }
     return false;
@@ -3431,48 +3341,56 @@ export class LittleFireSim implements RendererPort {
 
   private stepHero(): void {
     const h = this.hero;
-    const spec = HERO_SPECS[this.heroClass];
     if (h.attackCd > 0) h.attackCd--;
     if (h.blinkCd > 0) h.blinkCd--;
     if (h.swingTimer > 0) h.swingTimer--;
     if (h.hurtTimer > 0) h.hurtTimer--;
     if (h.knockGrace > 0) h.knockGrace--;
 
-    // Flat on back after a boss ground slam: slide out initial knockback, lock move/actions for ~1s.
-    if (h.knockdownTimer > 0) {
-      h.knockdownTimer--;
-      const nx = this.cave ? h.x + h.knockVx : clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
-      const ny = this.cave ? h.y + h.knockVy : clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
-      if (this.canWalkTo(nx, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
-        h.x = nx;
-        h.y = ny;
-      } else if (this.canWalkTo(nx, h.y, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
-        h.x = nx;
-      } else if (this.canWalkTo(h.x, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
-        h.y = ny;
-      }
-      h.knockVx *= 0.84;
-      h.knockVy *= 0.84;
-      h.z = this.surfaceZ(h.x, h.y, h.z);
-      return;
-    }
+    if (h.knockdownTimer > 0) { this.stepHeroKnockdown(); return; }
 
+    const { mx, my, dragging } = this.resolveHeroMoveInput();
+    const previousWalkPhase = h.walkPhase;
+    if (mx !== 0 || my !== 0) this.moveHeroStep(mx, my, dragging);
+
+    h.z = this.surfaceZ(h.x, h.y, h.z);
+    // The rig's feet reach their lowest pose at each sine zero crossing.
+    if (Math.floor(previousWalkPhase / Math.PI) < Math.floor(h.walkPhase / Math.PI)) this.soundSystem.stepSound();
+    const distFromFire = Math.hypot(h.x, h.y);
+    if (distFromFire > this.furthestDist) this.furthestDist = distFromFire;
+
+    this.updateHeroZone();
+    if (h.attackCd === 0) this.tryHeroAutoAttack(mx === 0 && my === 0);
+  }
+
+  /** Flat on back after a boss ground slam: slide out initial knockback, lock move/actions for ~1s. */
+  private stepHeroKnockdown(): void {
+    const h = this.hero;
+    h.knockdownTimer--;
+    const nx = this.cave ? h.x + h.knockVx : clamp(h.x + h.knockVx, -WORLD_R, WORLD_R);
+    const ny = this.cave ? h.y + h.knockVy : clamp(h.y + h.knockVy, -WORLD_R, WORLD_R);
+    this.trySlideHero(nx, ny, false);
+    h.knockVx *= 0.84;
+    h.knockVy *= 0.84;
+    h.z = this.surfaceZ(h.x, h.y, h.z);
+  }
+
+  /** Resolve hero movement vector from keyboard, drag joystick, or tap-to-move waypoint. */
+  private resolveHeroMoveInput(): { mx: number; my: number; dragging: boolean } {
+    const h = this.hero;
     let mx = 0, my = 0;
     if (this.keys.has("ArrowLeft") || this.keys.has("KeyA")) mx -= 1;
     if (this.keys.has("ArrowRight") || this.keys.has("KeyD")) mx += 1;
     if (this.keys.has("ArrowUp") || this.keys.has("KeyW")) my += 1;
     if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) my -= 1;
 
-    let dragging = false;
     if (mx === 0 && my === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
       const dx = this.dragCurrent.x - this.dragOrigin.x;
       const dy = -(this.dragCurrent.y - this.dragOrigin.y);
       const l = Math.hypot(dx, dy);
       if (l > 4) {
         const k = Math.min(1, l / 28);
-        mx = (dx / l) * k;
-        my = (dy / l) * k;
-        dragging = true;
+        return { mx: (dx / l) * k, my: (dy / l) * k, dragging: true };
       }
     } else if (mx === 0 && my === 0 && this.moveTarget) {
       const routed = this.cave
@@ -3489,75 +3407,67 @@ export class LittleFireSim implements RendererPort {
         my = dy / d;
       }
     }
+    return { mx, my, dragging: false };
+  }
 
-    const previousWalkPhase = h.walkPhase;
-    if (mx !== 0 || my !== 0) {
-      const startX = h.x, startY = h.y;
-      const l = Math.hypot(mx, my) || 1;
-      if (l > 1) {
-        mx /= l;
-        my /= l;
-      }
-      const chillSlow = this.cave ? 1 : 1 - this.chill * 0.22;
-      const spd = spec.speed * this.heroSpeedMult * chillSlow * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
-      const nx = this.cave ? h.x + mx * spd : clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
-      const ny = this.cave ? h.y + my * spd : clamp(h.y + my * spd, -WORLD_R, WORLD_R);
+  private moveHeroStep(mx: number, my: number, dragging: boolean): void {
+    const h = this.hero;
+    const spec = HERO_SPECS[this.heroClass];
+    const startX = h.x, startY = h.y;
+    const l = Math.hypot(mx, my) || 1;
+    if (l > 1) { mx /= l; my /= l; }
+    const chillSlow = this.cave ? 1 : 1 - this.chill * 0.22;
+    const spd = spec.speed * this.heroSpeedMult * chillSlow * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
+    const nx = this.cave ? h.x + mx * spd : clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
+    const ny = this.cave ? h.y + my * spd : clamp(h.y + my * spd, -WORLD_R, WORLD_R);
+    if (!this.trySlideHero(nx, ny, dragging && !this.cave)) this.moveTarget = null;
+    h.yaw = Math.atan2(mx, my);
+    h.walkPhase += 0.28 * Math.min(1, Math.hypot(h.x - startX, h.y - startY) / spd);
+  }
 
-      if (this.canWalkTo(nx, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
-        h.x = nx;
-        h.y = ny;
-      } else {
-        const aroundMouth = dragging && !this.cave ? this.slideAroundBridgeMouth(h.x, h.y, nx - h.x, ny - h.y) : null;
-        if (aroundMouth) {
-          h.x = aroundMouth.x;
-          h.y = aroundMouth.y;
-        } else if (this.canWalkTo(nx, h.y, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
-          h.x = nx;
-        } else if (this.canWalkTo(h.x, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
-          h.y = ny;
-        } else {
-          this.moveTarget = null;
-        }
-      }
-
-      h.yaw = Math.atan2(mx, my);
-      h.walkPhase += 0.28 * Math.min(1, Math.hypot(h.x - startX, h.y - startY) / spd);
+  /** Attempt to move hero to `(nx, ny)`, sliding along bridge mouths or single axes on collision. */
+  private trySlideHero(nx: number, ny: number, allowBridgeSlide: boolean): boolean {
+    const h = this.hero;
+    if (this.canWalkTo(nx, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, ny)) {
+      h.x = nx; h.y = ny; return true;
     }
-
-    h.z = this.surfaceZ(h.x, h.y, h.z);
-    // The rig's feet reach their lowest pose at each sine zero crossing.
-    if (Math.floor(previousWalkPhase / Math.PI) < Math.floor(h.walkPhase / Math.PI)) this.soundSystem.stepSound();
-    const distFromFire = Math.hypot(h.x, h.y);
-    if (distFromFire > this.furthestDist) this.furthestDist = distFromFire;
-
-    // Zone discovery banner
-    const zone = this.cave ? this.currentZone : this.zoneAt(h.x, h.y);
-    if (zone !== this.currentZone) {
-      this.currentZone = zone;
-      if (zone !== "clearing" && zone !== "woods") {
-        const npc = this.npcs.find((n) => n.zone === zone);
-        if (npc) {
-          this.banner(`ENTERED ${npc.zoneLabel} · ${npc.name}'S FIRE AHEAD`, npc.accent);
-        }
-      }
+    if (allowBridgeSlide) {
+      const aroundMouth = this.slideAroundBridgeMouth(h.x, h.y, nx - h.x, ny - h.y);
+      if (aroundMouth) { h.x = aroundMouth.x; h.y = aroundMouth.y; return true; }
     }
+    if (this.canWalkTo(nx, h.y, false, h.z) && !this.crossesBridgeRail(h.x, h.y, nx, h.y)) {
+      h.x = nx; return true;
+    }
+    if (this.canWalkTo(h.x, ny, false, h.z) && !this.crossesBridgeRail(h.x, h.y, h.x, ny)) {
+      h.y = ny; return true;
+    }
+    return false;
+  }
 
-    if (h.attackCd === 0) {
-      const nearEnemy = this.enemies.find(
-        (e) =>
-          e.hp > 0 &&
-          !(this.heroClass === "melee" && outOfBladeReach(e)) &&
-          Math.hypot(e.x - h.x, e.y - h.y) <= this.heroAttackRange * 0.92 &&
-          this.hasClearAttackLine(e.x, e.y),
-      );
-      if (nearEnemy) {
-        this.performAction(nearEnemy.x, nearEnemy.y);
-      } else if (mx === 0 && my === 0) {
-        const nearTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - h.x, tr.y - h.y) <= 34);
-        if (nearTree) {
-          this.performAction(nearTree.x, nearTree.y);
-        }
-      }
+  private updateHeroZone(): void {
+    const zone = this.cave ? this.currentZone : this.zoneAt(this.hero.x, this.hero.y);
+    if (zone === this.currentZone) return;
+    this.currentZone = zone;
+    if (zone !== "clearing" && zone !== "woods") {
+      const npc = this.npcs.find((n) => n.zone === zone);
+      if (npc) this.banner(`ENTERED ${npc.zoneLabel} · ${npc.name}'S FIRE AHEAD`, npc.accent);
+    }
+  }
+
+  private tryHeroAutoAttack(idle: boolean): void {
+    const h = this.hero;
+    const nearEnemy = this.enemies.find(
+      (e) =>
+        e.hp > 0 &&
+        !(this.heroClass === "melee" && outOfBladeReach(e)) &&
+        Math.hypot(e.x - h.x, e.y - h.y) <= this.heroAttackRange * 0.92 &&
+        this.hasClearAttackLine(e.x, e.y),
+    );
+    if (nearEnemy) {
+      this.performAction(nearEnemy.x, nearEnemy.y);
+    } else if (idle) {
+      const nearTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - h.x, tr.y - h.y) <= 34);
+      if (nearTree) this.performAction(nearTree.x, nearTree.y);
     }
   }
 
