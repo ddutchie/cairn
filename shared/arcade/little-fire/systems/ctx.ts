@@ -159,6 +159,7 @@ export interface SimCtx {
   readonly stepSoundscape: LittleFireSim["soundSystem"]["stepSoundscape"];
   readonly stepWarnings: LittleFireSim["soundSystem"]["stepWarnings"];
   readonly stepParticles: LittleFireSim["particleSystem"]["stepParticles"];
+  readonly stepSkyBolts: () => void;
   readonly caveEntrances: LittleFireSim["caveEntrances"];
   readonly suspendSurface: LittleFireSim["suspendSurface"];
   readonly damageToHero: FireSystem["damageToHero"];

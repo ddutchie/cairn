@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRig, heldTransforms, humanoidPose, meshShellIssues, partTransforms, RigSpecError, resolveParents, type Xf } from "../pixel/rig";
+import { buildRig, heldTransforms, meshShellIssues, partTransforms, RigSpecError, resolveParents, type Xf } from "../pixel/rig";
 import type { Tri3D } from "../pixel/raster3d";
 import { CharacterRigs } from "./character-rigs";
 import { ARMOR, WEAPONS, type ArmorId, type WeaponId } from "./equipment";

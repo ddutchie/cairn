@@ -139,12 +139,11 @@ export function drawMap(f: PanelsFrame): void {
   }
 
   // 4. Trees: green for standing, brown for chopped stumps regrowing
-  let standing = 0, regrowing = 0;
+  let standing = 0;
   for (const tr of s.trees) {
     if (Math.abs(tr.x) > WORLD_R || Math.abs(tr.y) > WORLD_R) continue;
     const [tx, ty] = at(tr.x, tr.y);
     if (tr.respawnTimer > 0) {
-      regrowing++;
       f.px(tx, ty, "#7a5230", 1);
     } else {
       standing++;
@@ -265,7 +264,7 @@ export function drawMap(f: PanelsFrame): void {
     f.text(fit(`BRAM · ${s.rimNomad.dirLabel}`, colW - 10), colX + 5, y + 4, s.rimNomad.accent);
     f.text(fit(`${s.rimNomad.offerLabel} · ${s.rimNomad.offerCost}W`, colW - 10), colX + 5, y + 13, "#c7d4e6", 1, null);
   } else {
-    f.text(`DAY ${s.day} · ${s.phase === "day" ? "DAYLIGHT" : "NIGHT"}`, colX + 5, y + 4, "#8b98bc");
+    f.text(`DAY ${s.day} · ${s.phase === "day" ? "DAYLIGHT" : s.phase === "dusk" ? "DUSK" : "NIGHT"}`, colX + 5, y + 4, "#8b98bc");
     f.text(fit(`${discoveredCamps}/${s.npcs.length} CAMPS · ${s.edgeEventsClaimed} RIM CLAIMED`, colW - 10), colX + 5, y + 13, "#c7d4e6", 1, null);
   }
   y += beaconH + 4;

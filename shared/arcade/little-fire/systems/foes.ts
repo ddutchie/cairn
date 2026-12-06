@@ -397,19 +397,40 @@ export class FoeSystem {
   }
 
   /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam, Cinder Charge & knockdown. */
-  spawnBoss(): Enemy {
+  spawnBoss(opts?: { allowGuardian?: boolean; preferAngle?: number }): Enemy {
     let x = 0, y = 250;
-    for (let tries = 0; tries < 12; tries++) {
-      const a = this.ctx.rand() * Math.PI * 2;
-      const r = 235 + this.ctx.rand() * 45;
-      x = Math.cos(a) * r;
-      y = Math.sin(a) * r;
-      if (this.ctx.isWater(x, y)) {
-        y = this.ctx.riverCenterY(x) - this.ctx.riverSide * (this.ctx.riverHalfWidth(x) + 22);
+    let placed = false;
+    if (opts?.preferAngle !== undefined) {
+      const offsets = [0, 0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.5, -1.5, Math.PI];
+      for (const off of offsets) {
+        const a = opts.preferAngle + off;
+        const r = 235 + this.ctx.rand() * 45;
+        const cx = Math.cos(a) * r;
+        let cy = Math.sin(a) * r;
+        if (this.ctx.isWater(cx, cy)) {
+          cy = this.ctx.riverCenterY(cx) - this.ctx.riverSide * (this.ctx.riverHalfWidth(cx) + 22);
+        }
+        if (!this.ctx.isWater(cx, cy) && !this.isEnemyBlocked(cx, cy)) {
+          x = cx;
+          y = cy;
+          placed = true;
+          break;
+        }
       }
-      if (!this.isEnemyBlocked(x, y)) break;
     }
-    const climbing = this.ctx.climbingGuardian();
+    if (!placed) {
+      for (let tries = 0; tries < 12; tries++) {
+        const a = this.ctx.rand() * Math.PI * 2;
+        const r = 235 + this.ctx.rand() * 45;
+        x = Math.cos(a) * r;
+        y = Math.sin(a) * r;
+        if (this.ctx.isWater(x, y)) {
+          y = this.ctx.riverCenterY(x) - this.ctx.riverSide * (this.ctx.riverHalfWidth(x) + 22);
+        }
+        if (!this.isEnemyBlocked(x, y)) break;
+      }
+    }
+    const climbing = opts?.allowGuardian !== false ? this.ctx.climbingGuardian() : null;
     const mouth = !this.ctx.cave && climbing ? this.ctx.caveEntrance : null;
     if (mouth) {
       // Place it on walkable ground in front of the mouth so the reveal matches its route.

@@ -376,7 +376,7 @@ export class WandererSystem {
             vx: (dx / dist) * 5.0,
             vy: (dy / dist) * 5.0,
             vz,
-            damage: Math.round(11 * lanternDmgMult),
+            damage: Math.round(11 * lanternDmgMult * SOLAR_EMBER_DMG[this.ctx.relicLevel("solar-ember")]),
             splash: 0,
             life: 24,
             color: "#ffb347",

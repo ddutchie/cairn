@@ -311,7 +311,7 @@ export class RimSystem {
       lines.push("MIND THE RIM BEACONS. BEASTS WATCH THEM BY DAY.");
     }
     if (day >= 5 && this.ctx.npcs.some(n => n.level > 0)) {
-      lines.push("A TORCH BY A WANDERER'S FIRE KEEPS THIEVES OFF THEIR STACK.");
+      lines.push("A TORCH BY A WANDERER'S FIRE ZAPS THIEVES THAT COME CLOSE.");
     }
     return lines;
   }

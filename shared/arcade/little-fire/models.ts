@@ -177,7 +177,8 @@ export function heroWeaponModel(cls: HeroClass, weapon: WeaponId): Model {
   const key = `weapon:${cls}:${weapon}`;
   const hit = heroCache.get(key);
   if (hit) return hit;
-  const m = makeModel(11, 11, 16, (x, y, z) => heroWeaponVoxel(cls, weapon, x, y, z));
+  const glow = heroGlow(cls);
+  const m = makeModel(11, 11, 16, (x, y, z) => heroWeaponVoxel(cls, weapon, x, y, z), glow ? { emissive: new Set(Object.keys(glow)) } : undefined);
   heroCache.set(key, m);
   return m;
 }
@@ -282,7 +283,7 @@ export function heroModel(cls: HeroClass, armor: ArmorId = "clothes", weapon: We
     if (z === 14 && adx <= 1 && ady <= 1) return spec.accent;
     if (z === 15 && cls === "magic" && adx === 0 && ady === 0) return "#2ee6c8";
     return null;
-  });
+  }, heroGlow(cls) ? { emissive: new Set(Object.keys(heroGlow(cls)!)) } : undefined);
 
   heroCache.set(key, m);
   return m;

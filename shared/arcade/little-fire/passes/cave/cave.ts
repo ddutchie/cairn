@@ -28,6 +28,7 @@ import { FOE_MASS, FOES } from "../../foes";
 import type { LittleFireSim } from "../../sim";
 import { evaluateFoe } from "../foes";
 import type { FrameCtx } from "../frame";
+import { drawSkyBolts } from "../projectiles";
 import { drawHearingDebug, drawSlamRings } from "../fx";
 import { HEAL_FX_TICKS, drawHealGlow, drawKnockdownStars, evaluateHero } from "../hero";
 import { drawActionButton, drawBossBar, drawHudHealth } from "../hud/hud";
@@ -518,7 +519,7 @@ export function drawCave(f: CaveFrame): void {
     const yaw = -e.yaw + Math.PI;
     const drawZ = FOES[e.kind].climb ? Math.max(e.z, s.surfaceZ(e.x, e.y, e.z)) : e.z;
     const xf = drawMovingRig(e, fb, cam, rig.kit, look.pose, e.x, e.y, drawZ, yaw, e.hitFlash ? 2 : asleep ? 0.75 : 1.2 * look.glow, 1, look.pitch, 0, look.squash);
-    caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: e.z, yaw, xf });
+    caveSeen.set(e.id, { kind: e.kind, cave: !!e.cave, x: e.x, y: e.y, z: drawZ, yaw, xf });
   }
   // Cavern kills shatter too, in the crystal breed's colours.
   for (const d of s.deaths) {
@@ -558,6 +559,7 @@ export function drawCave(f: CaveFrame): void {
     fb.drawRibbon(cam, p.x - p.vx * 2, p.y - p.vy * 2, p.z - p.vz * 2,
       p.x, p.y, p.z, 2, 130, 239, 223, 235);
   }
+  drawSkyBolts(fb, cam, s);
   for (const p of s.particles) {
     const [r, g, b] = rgb(p.color);
     if (p.kind === "smoke") {

@@ -119,8 +119,7 @@ describe("A Little Fire progression", () => {
     const before = { x: sim.hero.x, y: sim.hero.y };
     tap(sim, sim.sheetButtonRect());
     expect(sim.showSheet).toBe(true);
-    tap(sim, sim.sheetLayout().equipment);
-    sim.setKey("ArrowDown", true);
+    expect(sim.sheetTab).toBe("equipment");
     expect(sim.gearPreview).toBe("forge");
     expect(sim.weapon).toBe("standard");
     for (let i = 0; i < 30; i++) sim.step();
@@ -150,7 +149,6 @@ describe("A Little Fire progression", () => {
     sim.setKey("Escape", true);
     const standardRange = sim.heroAttackRange;
     sim.setKey("KeyC", true);
-    sim.setKey("Tab", true);
     sim.setKey("Enter", true);
     expect(sim.weapon).toBe("forge");
     expect(sim.heroAttackRange).toBeGreaterThan(standardRange);

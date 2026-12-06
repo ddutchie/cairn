@@ -24,10 +24,20 @@ final class NativeRayScene {
         let source: MTLAccelerationStructure
         let sizeBuffer: MTLBuffer
         var ready = false
+        var compacted: MTLAccelerationStructure?
+        var done = false
         init(key: ObjectIdentifier, source: MTLAccelerationStructure, sizeBuffer: MTLBuffer) {
             self.key = key
             self.source = source
             self.sizeBuffer = sizeBuffer
+        }
+    }
+    private final class CompactAttempt: @unchecked Sendable {
+        let pc: PendingCompact
+        let compact: MTLAccelerationStructure
+        init(pc: PendingCompact, compact: MTLAccelerationStructure) {
+            self.pc = pc
+            self.compact = compact
         }
     }
     private enum TransformSource {
@@ -147,12 +157,18 @@ final class NativeRayScene {
                 }
             }
         }
-        // Gather any static BLASes whose build finished on a prior frame and are ready to compact.
-        var readyToCompact: [(ObjectIdentifier, MTLAccelerationStructure, MTLAccelerationStructure)] = []
+        // Apply completed compactions and gather static BLASes whose build finished on a prior frame.
+        var readyToCompact: [CompactAttempt] = []
         if !pendingCompactions.isEmpty {
             var remaining: [PendingCompact] = []
             for pc in pendingCompactions {
                 guard live.contains(pc.key) else { continue }
+                if pc.done {
+                    if let compact = pc.compacted, statics[pc.key]?.structure === pc.source {
+                        statics[pc.key]?.structure = compact
+                    }
+                    continue
+                }
                 if !pc.ready {
                     remaining.append(pc)
                     continue
@@ -160,7 +176,9 @@ final class NativeRayScene {
                 let compactedSize = Int(pc.sizeBuffer.contents().load(as: UInt32.self))
                 if compactedSize > 0, compactedSize < pc.source.size,
                    let compact = device.makeAccelerationStructure(size: compactedSize) {
-                    readyToCompact.append((pc.key, pc.source, compact))
+                    readyToCompact.append(CompactAttempt(pc: pc, compact: compact))
+                    // Keep pending until the compaction command actually commits and finishes.
+                    remaining.append(pc)
                 }
             }
             pendingCompactions = remaining
@@ -275,9 +293,19 @@ final class NativeRayScene {
                     builder.writeCompactedSize(accelerationStructure: structure, buffer: compact.sizeBuffer, offset: 0)
                 }
             }
-            for (key, source, compact) in readyToCompact {
-                builder.copyAndCompact(sourceAccelerationStructure: source, destinationAccelerationStructure: compact)
-                statics[key]?.structure = compact
+            for attempt in readyToCompact {
+                builder.copyAndCompact(sourceAccelerationStructure: attempt.pc.source, destinationAccelerationStructure: attempt.compact)
+            }
+            if !readyToCompact.isEmpty {
+                let completedBatch = readyToCompact
+                command.addCompletedHandler { _ in
+                    Task { @MainActor in
+                        for attempt in completedBatch {
+                            attempt.pc.compacted = attempt.compact
+                            attempt.pc.done = true
+                        }
+                    }
+                }
             }
             if let bentDescriptor, let structure = bent.structure, let scratch = bent.scratch {
                 if refitBent {

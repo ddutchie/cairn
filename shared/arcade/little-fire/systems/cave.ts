@@ -54,7 +54,7 @@ export type CaveCtx = Pick<SimCtx,
   | "damageEnemy" | "damageToHero" | "day" | "endRun" | "enemies" | "events" | "groundHeight" | "hero"
   | "dust" | "healFxT" | "heroClass" | "hud" | "keys" | "knockHeroDown" | "moveTarget" | "phase" | "pops" | "rand" | "riverCenterY"
   | "riverHalfWidth" | "seed" | "shake" | "shockwaves" | "showMap" | "showSheet" | "soundAt" | "spawnBoss" | "spawnWaveEnemy"
-  | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles"
+  | "state" | "stepEnemies" | "stepEnemyCall" | "stepHero" | "stepParticles" | "stepProjectiles" | "stepSkyBolts"
   | "stepSoundscape" | "stepWarnings" | "surfaceZ" | "suspendSurface" | "syncUpgradeStats" | "t" | "trees" | "relics"
   | "startCutaway">;
 
@@ -198,6 +198,7 @@ export class CaveMode {
     this.ctx.stepSoundscape();
     this.ctx.stepWarnings();
     this.ctx.stepParticles();
+    this.ctx.stepSkyBolts();
     if (this.ctx.enemies.length === 0) this.cave.cleared = true;
     if (this.caveChestOpen) this.soundCaveChest();
     if (this.cavePathOpen && this.cave.index < this.cave.regions.length - 1 && this.lastGateSound !== this.cave.index) {

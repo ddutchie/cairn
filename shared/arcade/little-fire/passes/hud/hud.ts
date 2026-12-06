@@ -69,6 +69,7 @@ export function drawHud(f: HudFrame): void {
   const lx = frameRect.top.lx, rx = frameRect.top.rx, ty = frameRect.top.y;
 
   // Act IV / blizzard winter chill: subtle frost rim on the screen edges and a seek-fire cue when cold.
+  const showChill = s.chill > 0.2 && !s.cave;
   if (s.chill > 0.08 && !s.cave) {
     const a = clamp(s.chill * 0.28, 0, 0.28);
     const edge = 3;
@@ -76,15 +77,6 @@ export function drawHud(f: HudFrame): void {
     f.rect(0, f.H - edge, f.W, edge, "#a8eaff", a);
     f.rect(0, edge, edge, f.H - edge * 2, "#a8eaff", a);
     f.rect(f.W - edge, edge, edge, f.H - edge * 2, "#a8eaff", a);
-    if (s.chill > 0.2) {
-      const pct = Math.round(s.chill * 100);
-      const label = s.chill >= 0.75 ? `FREEZING ${pct}% · SEEK FIRE` : `CHILL ${pct}%`;
-      const bw = textWidth(label) + 10;
-      const bx = Math.round(frameRect.content.cx - bw / 2);
-      const by = ty + 26;
-      f.rect(bx, by, bw, 10, INK, 0.72);
-      f.textC(label, frameRect.content.cx, by + 2, s.chill >= 0.75 ? "#a8eaff" : "#c7e4ff");
-    }
   }
 
   f.band(0, ty + 24, 0.65);
@@ -159,9 +151,21 @@ export function drawHud(f: HudFrame): void {
     }
   }
 
-  const boss = drawBossBar(f, frameRect, ty + 39, bossBarName(s.day));
+  // Reserve a dedicated row below the compass strip for the chill warning so it never collides with compass labels.
+  if (showChill) {
+    const pct = Math.round(s.chill * 100);
+    const label = s.chill >= 0.75 ? `FREEZING ${pct}% · SEEK FIRE` : `CHILL ${pct}%`;
+    const bw = textWidth(label) + 10;
+    const bx = Math.round(frameRect.content.cx - bw / 2);
+    const by = ty + 38;
+    f.rect(bx, by, bw, 10, INK, 0.72);
+    f.textC(label, frameRect.content.cx, by + 2, s.chill >= 0.75 ? "#a8eaff" : "#c7e4ff");
+  }
+  const chillOff = showChill ? 12 : 0;
 
-  const bannerY = boss ? ty + 55 : ty + 38;
+  const boss = drawBossBar(f, frameRect, ty + 39 + chillOff, bossBarName(s.day));
+
+  const bannerY = (boss ? ty + 55 : ty + 38) + chillOff;
   if (s.bannerTimer > 0) {
     f.bannerBar(bannerY, s.bannerText, s.bannerColor, 0.6, 38, frameRect.content.cx, {
       elapsed: Math.max(0, s.bannerDuration - s.bannerTimer),
@@ -185,7 +189,7 @@ export function drawHud(f: HudFrame): void {
   // action dome under the retry dock.
   if (s.state === "over") return;
 
-  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 72 : ty + 55) + (story ? 15 : 0));
+  if (s.gustWarn > 0) drawGustWarning(f, frameRect, (boss ? ty + 72 : ty + 55) + chillOff + (story ? 15 : 0));
 
   // Claim Edge Event, Trade Bram, Trade/Top-up NPC, Feed/Light Main Fire, OR Place Portable Torch button
   const ev = s.nearbyEdgeEvent;

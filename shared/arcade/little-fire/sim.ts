@@ -1055,10 +1055,15 @@ export class LittleFireSim implements RendererPort {
     this.bossSpawnedTonight = false;
   }
 
+  /** Classes selectable on the title screen (Hearth Keeper unlocks once Valhalla is reached). */
+  private availableClasses(): HeroClass[] {
+    return this.valhallaReached ? ["range", "magic", "melee", "keeper"] : ["range", "magic", "melee"];
+  }
+
   /** Class card rectangles on the title screen: name, emblem and strength, nothing twice (bottom-docked so the death/action stays visible mid-screen). */
   classCardRects(): { id: HeroClass; x: number; y: number; w: number; h: number }[] {
     const f = hudFrame(this.hud, this.W, this.H);
-    const classes: HeroClass[] = this.valhallaReached ? ["range", "magic", "melee", "keeper"] : ["range", "magic", "melee"];
+    const classes = this.availableClasses();
     const count = classes.length;
     const availW = f.content.rx - f.content.lx - 12;
     const gap = count > 3 ? 4 : 6;
@@ -1339,7 +1344,7 @@ export class LittleFireSim implements RendererPort {
       this.sheetFresh = this.newSkill ? skillTier(this.day) : 0;
       if (this.sheetFresh) {
         this.sheetTab = "hero";
-        this.skillsSeen = this.sheetFresh;
+        if (this.heroSkillCardFits(this.sheetFresh)) this.skillsSeen = this.sheetFresh;
       } else if (this.newWeapon) {
         this.sheetTab = "equipment";
         this.gearSlot = "weapon";
@@ -1352,6 +1357,19 @@ export class LittleFireSim implements RendererPort {
       this.cancel();
     }
     this.events.push("panel");
+  }
+
+  /** Whether the Hero sheet's skill card for `tier` (1..3) fits in the current panel height. */
+  private heroSkillCardFits(tier: number): boolean {
+    const { panel, window: win, equip, slots } = this.sheetLayout();
+    const wide = equip.x > panel.x + 8;
+    const bottomY = panel.y + panel.h - 8;
+    const chipH = wide ? 17 : 15;
+    const skillH = wide ? 24 : 21;
+    let y = wide ? panel.y + 36 : slots[0].y;
+    if (win.h < 38) y += 10;
+    y += 10 + (chipH + 3) + (chipH + 6) + 9;
+    return y + (tier - 1) * (skillH + 3) + skillH <= bottomY;
   }
 
   private onSheetDown(x: number, y: number): void {
@@ -1468,6 +1486,8 @@ export class LittleFireSim implements RendererPort {
     return true;
   }
 
+  private static readonly BASE_HP: Record<HeroClass, number> = { range: 100, magic: 100, melee: 120, keeper: 145 };
+
   /** Recompute upgrade tiers and derived caps from active NPC craft levels and edge-event boons. */
   syncUpgradeStats(): void {
     const byId = (id: NpcRole) => this.npcs.find((n) => n.id === id)?.level ?? 0;
@@ -1476,7 +1496,7 @@ export class LittleFireSim implements RendererPort {
     this.upgrades.hearth = byId("keeper");
     this.upgrades.wisp = byId("mystic");
 
-    const baseHp = this.heroClass === "keeper" ? 145 : this.heroClass === "melee" ? 120 : 100;
+    const baseHp = LittleFireSim.BASE_HP[this.heroClass];
     const prevMaxHp = this.hero.maxHp;
     this.hero.maxHp = this.hasOath("glass-hero") ? 1
       : baseHp + (this.heroLevel - 1) * 10 + this.upgrades.boots * 25 + this.boons.waystone * 10 + this.relicStats.health;
@@ -1585,7 +1605,7 @@ export class LittleFireSim implements RendererPort {
     this.buildWorld();
     this.discoverCave(false);
 
-    const maxHp = cls === "melee" ? 120 : 100;
+    const maxHp = LittleFireSim.BASE_HP[cls];
     this.soundCues.length = 0;
     this.soundSystem.nextEnemyCall = 0;
     this.impactProbe = undefined;
@@ -1644,6 +1664,7 @@ export class LittleFireSim implements RendererPort {
     stepSoundscape: (...args) => sim.soundSystem.stepSoundscape(...args),
     stepWarnings: (...args) => sim.soundSystem.stepWarnings(...args),
     stepParticles: (...args) => sim.particleSystem.stepParticles(...args),
+    stepSkyBolts: () => sim.stepSkyBolts(),
     get caveEntrances() { return sim.caveEntrances; },
     suspendSurface: (...args) => sim.suspendSurface(...args),
     damageToHero: (...args) => sim.fireSystem.damageToHero(...args),
@@ -2408,7 +2429,7 @@ export class LittleFireSim implements RendererPort {
     this.hero.forgedSwing = forged;
     if (this.heroClass === "keeper") {
       this.hero.attackCd += weapon.cooldown;
-      const target = aimEnemy ?? (nearEnemy && nearEnemy.d <= range ? nearEnemy.e : null);
+      const target = aimEnemy ?? (nearEnemy && nearEnemy.d <= range && this.hasClearAttackLine(nearEnemy.e.x, nearEnemy.e.y) ? nearEnemy.e : null);
       const hit = new Set<number>();
       const extraChains = STORMCALLER_JUMPS[this.relicLevel("stormcaller-coil")];
       const chains = (this.hasSkill("skyfire") ? 2 : 0) + extraChains;
@@ -2417,7 +2438,9 @@ export class LittleFireSim implements RendererPort {
         if (forged) {
           // Sunbreaker: twin sky bolt + wider solar shockwave ring
           const second = this.enemies
-            .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e) && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= range + 24)
+            .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e)
+              && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= range + 24
+              && this.hasClearAttackLine(e.x, e.y))
             .sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y))[0];
           if (second) this.smiteWithSkyBolt(second, Math.round(scaledDamage * 0.85), Math.max(1, chains - 1), hit);
           this.shockwaves.push({ x: target.x, y: target.y, z: target.z + 4, r: 8, maxR: 48, life: 16, maxLife: 16, color: "#ffe066" });
@@ -2425,22 +2448,36 @@ export class LittleFireSim implements RendererPort {
         if (this.hasSkill("tempest-nova") && ++this.skillShots % 4 === 0) {
           this.shockwaves.push({ x: this.hero.x, y: this.hero.y, z: this.hero.z + 6, r: 10, maxR: 68, life: 18, maxLife: 18, color: "#fff2a0" });
           for (const e of this.enemies) {
-            if (e.hp <= 0 || foeIgnored(e)) continue;
+            if (e.hp <= 0 || foeIgnored(e) || !this.hasClearAttackLine(e.x, e.y)) continue;
             const dx = e.x - this.hero.x, dy = e.y - this.hero.y, d = Math.hypot(dx, dy);
             if (d <= 68) this.damageEnemy(e, Math.round(scaledDamage * 0.65), dx / (d || 1), dy / (d || 1), true, false);
           }
-          const extra = this.enemies.filter(e => e.hp > 0 && !foeIgnored(e) && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= 210);
-          for (let k = 0; k < Math.min(3, extra.length); k++) {
-            const pick = extra[(k * 3 + this.t) % extra.length];
+          for (let k = 0; k < 3; k++) {
+            const liveExtra = this.enemies.filter(e => e.hp > 0 && !foeIgnored(e)
+              && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= 210
+              && this.hasClearAttackLine(e.x, e.y));
+            if (liveExtra.length === 0) break;
+            const pick = liveExtra[(k + this.t) % liveExtra.length];
             this.smiteWithSkyBolt(pick, Math.round(scaledDamage * 0.8), 1, new Set<number>());
           }
           this.pops.push({ text: "TEMPEST NOVA!", color: "#ffe066", x: this.hero.x, y: this.hero.y, z: this.hero.z + 24, life: 45 });
         }
       } else {
-        // Strike the ground ahead with a golden spark even when swinging into open air.
-        const sx = this.hero.x + ux * 42, sy = this.hero.y + uy * 42, sz = this.surfaceZ(sx, sy);
-        this.skyBolts.push({ x0: sx, y0: sy, z0: sz + 88, x1: sx, y1: sy, z1: sz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
-        this.particleSystem.spawnBurst(sx, sy, sz + 6, "#ffe066", 8);
+        const hitPot = (aimX !== undefined && aimY !== undefined
+          ? this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - tx, p.y - ty) < 12
+              && Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= range
+              && this.hasClearAttackLine(p.x, p.y))
+          : pot) ?? null;
+        if (hitPot) {
+          const pz = this.surfaceZ(hitPot.x, hitPot.y);
+          this.skyBolts.push({ x0: hitPot.x, y0: hitPot.y, z0: pz + 52, x1: hitPot.x, y1: hitPot.y, z1: pz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
+          this.caveMode.breakCavePot(hitPot);
+        } else {
+          // Strike the ground ahead with a golden spark even when swinging into open air.
+          const sx = this.hero.x + ux * 42, sy = this.hero.y + uy * 42, sz = this.surfaceZ(sx, sy);
+          this.skyBolts.push({ x0: sx, y0: sy, z0: sz + 88, x1: sx, y1: sy, z1: sz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
+          this.particleSystem.spawnBurst(sx, sy, sz + 6, "#ffe066", 8);
+        }
       }
       return true;
     }
@@ -2572,7 +2609,9 @@ export class LittleFireSim implements RendererPort {
     let chainDmg = Math.round(damage * 0.65);
     for (let step = 0; step < chainsLeft; step++) {
       const next = this.enemies
-        .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e) && Math.hypot(e.x - prev.x, e.y - prev.y) <= 95)
+        .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e)
+          && Math.hypot(e.x - prev.x, e.y - prev.y) <= 95
+          && this.caveMode.caveLineIsClear(prev.x, prev.y, e.x, e.y))
         .sort((a, b) => Math.hypot(a.x - prev.x, a.y - prev.y) - Math.hypot(b.x - prev.x, b.y - prev.y))[0];
       if (!next) break;
       hit.add(next.id);
@@ -2612,7 +2651,7 @@ export class LittleFireSim implements RendererPort {
 
   spawnWaveEnemy(forcedKind?: FoeKind, angleHint?: number): Enemy { return this.foeSystem.spawnWaveEnemy(forcedKind, angleHint); }
   /** Spawn the bosslike Cinder Titan with telegraphed Ground Slam, Cinder Charge & knockdown. */
-  spawnBoss(): Enemy { return this.foeSystem.spawnBoss(); }
+  spawnBoss(opts?: { allowGuardian?: boolean; preferAngle?: number }): Enemy { return this.foeSystem.spawnBoss(opts); }
 
   // ── Input ──────────────────────────────────────────────────────────────────
 
@@ -2940,15 +2979,16 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.state === "title") {
       if (!isDown) return false;
-      const classes: HeroClass[] = ["range", "magic", "melee"];
+      const classes = this.availableClasses();
+      const curIdx = Math.max(0, classes.indexOf(this.heroClass));
       if (code === "ArrowLeft" || code === "KeyA") {
-        const idx = (classes.indexOf(this.heroClass) + 2) % 3;
+        const idx = (curIdx + classes.length - 1) % classes.length;
         this.heroClass = classes[idx];
         this.events.push("select");
         return true;
       }
       if (code === "ArrowRight" || code === "KeyD") {
-        const idx = (classes.indexOf(this.heroClass) + 1) % 3;
+        const idx = (curIdx + 1) % classes.length;
         this.heroClass = classes[idx];
         this.events.push("select");
         return true;
@@ -2956,6 +2996,7 @@ export class LittleFireSim implements RendererPort {
       if (code === "Digit1") { this.heroClass = "range"; this.events.push("select"); return true; }
       if (code === "Digit2") { this.heroClass = "magic"; this.events.push("select"); return true; }
       if (code === "Digit3") { this.heroClass = "melee"; this.events.push("select"); return true; }
+      if (code === "Digit4" && classes.includes("keeper")) { this.heroClass = "keeper"; this.events.push("select"); return true; }
       if (code === "KeyV" && this.valhallaReached) { this.toggleValhallaMode(); return true; }
       // With a saved run, Enter continues it and Space asks for a new one.
       if (code === "Enter" && this.savedRun) {
@@ -3658,10 +3699,14 @@ export class LittleFireSim implements RendererPort {
     this.soundSystem.stepSoundscape();
     this.soundSystem.stepWarnings();
     this.particleSystem.stepParticles();
+    this.stepSkyBolts();
+    if (this.t % DAY_AUTOSAVE_TICKS === 0) this.suspend();
+  }
+
+  private stepSkyBolts(): void {
     for (let i = this.skyBolts.length - 1; i >= 0; i--) {
       if (--this.skyBolts[i].life <= 0) this.skyBolts.splice(i, 1);
     }
-    if (this.t % DAY_AUTOSAVE_TICKS === 0) this.suspend();
   }
 
   /**
@@ -3670,17 +3715,17 @@ export class LittleFireSim implements RendererPort {
    */
   private suspendSurface(seed: number): () => void {
     const surfaceHero = { ...this.hero };
-    const { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, drops, deaths, trees, rand } = this;
+    const { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, skyBolts, drops, deaths, trees, rand } = this;
     const { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt } = this;
     const restore = () => {
       Object.assign(this, { t, animT, nextId, hitstop, shake, flash, furthestDist, killShotAt });
-      Object.assign(this, { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, drops, deaths, trees, rand });
+      Object.assign(this, { enemies, projectiles, foeShots, particles, pops, shockwaves, scorches, skyBolts, drops, deaths, trees, rand });
       const hp = this.hero.hp, maxHp = this.hero.maxHp;
       Object.assign(this.hero, surfaceHero, { hp, maxHp });
       this.slow.reset();
     };
     Object.assign(this, { enemies: [], projectiles: [], foeShots: [], particles: [], pops: [], shockwaves: [],
-      scorches: [], drops: [], deaths: [], trees: [], rand: seededRandom(seed) });
+      scorches: [], skyBolts: [], drops: [], deaths: [], trees: [], rand: seededRandom(seed) });
     this.hitstop = this.shake = this.flash = 0;
     this.slow.reset();
     return restore;
@@ -3755,7 +3800,7 @@ export class LittleFireSim implements RendererPort {
         mx /= l;
         my /= l;
       }
-      const chillSlow = 1 - this.chill * 0.22;
+      const chillSlow = this.cave ? 1 : 1 - this.chill * 0.22;
       const spd = spec.speed * this.heroSpeedMult * chillSlow * (this.isDirtPath(h.x, h.y) ? 1.12 : 1);
       const nx = this.cave ? h.x + mx * spd : clamp(h.x + mx * spd, -WORLD_R, WORLD_R);
       const ny = this.cave ? h.y + my * spd : clamp(h.y + my * spd, -WORLD_R, WORLD_R);

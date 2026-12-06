@@ -70,28 +70,37 @@ export function drawProjectiles(f: ProjectilesFrame): void {
         );
       }
     }
-    // Hearth Keeper sky-lightning bolts and chain arcs.
-    for (const b of s.skyBolts) {
-      const k = b.life / Math.max(1, b.maxLife);
-      const [br, bg, bb] = rgb(b.color);
-      const segs = 5;
-      fb.glowPaint = Math.round(240 * k);
-      let px = b.x0, py = b.y0, pz = b.z0;
-      for (let i = 1; i <= segs; i++) {
-        const u = i / segs;
-        const jit = i < segs && !s.calm ? Math.sin(b.seed * 3.1 + i * 5.7 + s.animT * 0.9) * 4.2 : 0;
-        const jitY = i < segs && !s.calm ? Math.cos(b.seed * 2.3 + i * 4.3) * 4.2 : 0;
-        const nx = b.x0 + (b.x1 - b.x0) * u + jit;
-        const ny = b.y0 + (b.y1 - b.y0) * u + jitY;
-        const nz = b.z0 + (b.z1 - b.z0) * u;
-        fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 2.2 * k, br, bg, bb, Math.round(190 * k));
-        fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 0.9 * k, 255, 255, 240, Math.round(245 * k));
-        px = nx; py = ny; pz = nz;
-      }
-    }
+    drawSkyBolts(fb, cam, s);
     fb.glowPaint = 0;
     fb.setLights(rig);
   }
+}
+
+/** Draw Hearth Keeper sky-lightning bolts and chain arcs (used on both surface and cave paths). */
+export function drawSkyBolts(fb: ProjectilesFrame["fb"], cam: ProjectilesFrame["cam"], s: ProjectilesFrame["sim"]): void {
+  if (s.skyBolts.length === 0) return;
+  const prevLights = fb.lights;
+  fb.setLights(null);
+  for (const b of s.skyBolts) {
+    const k = b.life / Math.max(1, b.maxLife);
+    const [br, bg, bb] = rgb(b.color);
+    const segs = 5;
+    fb.glowPaint = Math.round(240 * k);
+    let px = b.x0, py = b.y0, pz = b.z0;
+    for (let i = 1; i <= segs; i++) {
+      const u = i / segs;
+      const jit = i < segs && !s.calm ? Math.sin(b.seed * 3.1 + i * 5.7 + s.animT * 0.9) * 4.2 : 0;
+      const jitY = i < segs && !s.calm ? Math.cos(b.seed * 2.3 + i * 4.3) * 4.2 : 0;
+      const nx = b.x0 + (b.x1 - b.x0) * u + jit;
+      const ny = b.y0 + (b.y1 - b.y0) * u + jitY;
+      const nz = b.z0 + (b.z1 - b.z0) * u;
+      fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 2.2 * k, br, bg, bb, Math.round(190 * k));
+      fb.drawRibbon(cam, px, py, pz, nx, ny, nz, 0.9 * k, 255, 255, 240, Math.round(245 * k));
+      px = nx; py = ny; pz = nz;
+    }
+  }
+  fb.glowPaint = 0;
+  fb.setLights(prevLights);
 }
 
 /** 3D Particles (cubes, embers, and smoke draw in 3D inside fb; sparks/fireflies/leaves draw after blit) */

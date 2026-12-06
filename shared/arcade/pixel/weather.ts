@@ -51,6 +51,8 @@ const PAN_TOP = -20;
  */
 const PAN_BOTTOM = 3;
 const STEP_BOTTOM = 8;
+/** Ash spawns below the viewport (`h + 4..h + 10`) and drifts upward, so it keeps a deeper bottom band. */
+const ASH_BOTTOM = 12;
 
 export class WeatherFx {
   private readonly pool: Drop[] = [];
@@ -118,7 +120,8 @@ export class WeatherFx {
       const falls = type === "rain" || type === "snow";
       if (falls && d.x < -12) d.x += w + 24;
       else if (falls && d.x > w + 12) d.x -= w + 24;
-      const out = d.life <= 0 || d.y > h + STEP_BOTTOM || d.y < PAN_TOP || d.x < -12 || d.x > w + 12;
+      const stepBottom = type === "ash" ? ASH_BOTTOM : STEP_BOTTOM;
+      const out = d.life <= 0 || d.y > h + stepBottom || d.y < PAN_TOP || d.x < -12 || d.x > w + 12;
       if (out) {
         if (pool.length > target) pool.splice(i, 1);
         else pool[i] = this.spawn(false);
@@ -182,7 +185,8 @@ export class WeatherFx {
     // The same band drops live in (spawn starts them up to 18 px above the top, and up to 22 px
     // upwind of a side): narrower, and every new drop would wrap to the far edge at the first pan.
     const xMin = -24, xSpan = w + 48;
-    const yMin = PAN_TOP, ySpan = h + PAN_BOTTOM - PAN_TOP;
+    const yBottom = t === "ash" ? ASH_BOTTOM : PAN_BOTTOM;
+    const yMin = PAN_TOP, ySpan = h + yBottom - PAN_TOP;
     const pool = this.pool;
     for (let i = 0; i < pool.length; i++) {
       const d = pool[i];

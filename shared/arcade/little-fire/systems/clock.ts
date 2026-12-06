@@ -184,11 +184,8 @@ export class ClockSystem {
             const boss = this.ctx.spawnBoss();
             this.ctx.spawnWaveEnemy("imp", Math.atan2(boss.y, boss.x) + 0.45);
             if (keeper) {
-              // Twin Titans for Hearth Keeper!
-              const twin = this.ctx.spawnBoss();
-              twin.x = -boss.x;
-              twin.y = -boss.y;
-              twin.z = boss.z;
+              // Twin Titan for Hearth Keeper (ordinary Titan even on guardian nights, placed on valid ground opposite the first).
+              this.ctx.spawnBoss({ allowGuardian: false, preferAngle: Math.atan2(-boss.y, -boss.x) });
               this.ctx.banner("TWIN TITANS APPROACH!", "#ffe066");
             }
             this.ctx.spawnTimer += keeper ? 95 : 145;
