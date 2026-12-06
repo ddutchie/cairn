@@ -88,6 +88,8 @@ function makeGameFactory(id: PlayableGameId): GameFactory {
       up: () => sim.up(),
       cancel: () => sim.cancel(),
       key: (code, down) => sim.setKey(code, down),
+      stick: (x, y) => (sim as { setStick?: (x: number, y: number) => void }).setStick?.(x, y),
+      setController: (on) => (sim as { setControllerConnected?: (connected: boolean) => void }).setControllerConnected?.(on),
       resize: (w, h) => renderer.resize(w, h),
       get best() {
         return sim.best;

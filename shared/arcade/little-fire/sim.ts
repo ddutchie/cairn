@@ -32,6 +32,7 @@ import { decorRadius, type DecorProp } from "./decor";
 import { CAVE_TILE, caveTileKey } from "./cave";
 import { Fog, FOG_SIGHT } from "./fog";
 import { checkSave, cloneSave, hasReachedValhalla, readMasteredClasses, SAVE_VERSION, type LittleFireSave, type SaveKind, type ValhallaRecord } from "./save";
+import { generateStandaloneWorld } from "./standalone-world";
 import { caveSurfaceAt } from "./cave-nav";
 import { ARMOR, WEAPONS, type ArmorId, type EquipmentId, type WeaponId } from "./equipment";
 import { HERO_SPECS, type FoeKind, type HeroClass, type NpcRole } from "./models";
@@ -58,6 +59,7 @@ import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { CutawaySystem, type Cutaway, type CutawayCtx } from "./systems/cutaway";
 import { SheetSystem, type CampSite, type GearSlot, type SheetCtx, type SheetTab } from "./systems/sheet";
+import { SettingsSystem, type SettingsCtx } from "./systems/settings";
 import { StorySystem, type StoryCtx } from "./systems/story";
 export { CUTAWAY_TICKS, METEOR_APPROACH, METEOR_IMPACT_AT, type Cutaway } from "./systems/cutaway";
 export { GEAR_SLOTS, SHEET_TABS, type GearSlot, type SheetTab } from "./systems/sheet";
@@ -472,6 +474,10 @@ export interface LittleFireSpec {
   projects?: ArcadeProject[];
   /** The host's stored run, unchecked: offered as CONTINUE on the title screen when it is a current save. */
   save?: unknown;
+  /** Standalone mode (macOS / Apple TV): procedurally generate game-specific worlds on each new run. */
+  standalone?: boolean;
+  /** True when a hardware game controller is currently attached (swaps HUD prompts to controller buttons). */
+  controller?: boolean;
 }
 
 /** Ticks between the quiet daytime saves (30 s), so a run killed without warning loses little. */
@@ -511,12 +517,22 @@ export class LittleFireSim implements RendererPort {
   H: number;
   hud: PixelHud;
   readonly inputMode: InputMode;
+  private readonly standalone: boolean;
+  /** True while a game controller is connected (swaps HUD prompts to controller badges). */
+  controllerConnected = false;
+  /** Analog left-stick input from a game controller (`-1..1`, `y` up). */
+  private stick = { x: 0, y: 0 };
+  /** Discrete stick direction state used only for menu/title navigation (never touches movement keys). */
+  private stickNav = { x: 0, y: 0 };
+  /** In-game Graphics Settings modal (`G` or controller Options). */
+  showSettings = false;
+  settingsFocus = 0;
   /** The projects the current world is built from: the live workspace, or a resumed run's own. */
   projects: ArcadeProject[];
   seed: number;
   rand: SeededRandom;
-  /** The workspace as the host passed it in: new runs are built from it, and foes carry its tasks. */
-  private readonly liveProjects: ArcadeProject[];
+  /** The workspace as the host passed it in (or freshly generated in standalone mode): new runs are built from it, and foes carry its tasks. */
+  private liveProjects: ArcadeProject[];
 
   /** The run the title screen offers to continue. */
   savedRun: LittleFireSave | null = null;
@@ -790,8 +806,12 @@ export class LittleFireSim implements RendererPort {
     this.H = spec.height;
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
+    this.standalone = Boolean(spec.standalone);
+    this.controllerConnected = Boolean(spec.controller);
     this.best = spec.best ?? 0;
-    this.liveProjects = spec.projects?.length ? spec.projects : DEMO_DATA.projects;
+    this.liveProjects = spec.projects?.length
+      ? spec.projects
+      : this.standalone ? generateStandaloneWorld() : DEMO_DATA.projects;
     this.projects = this.liveProjects;
     this.seed = seedFromProjects(this.projects);
     this.rand = seededRandom(this.seed);
@@ -1105,6 +1125,13 @@ export class LittleFireSim implements RendererPort {
     return { x: f.bottom.lx, y: f.bottom.y - 17, w: 32, h: 17 };
   }
 
+  /** Top-right Graphics Settings pill on the title screen. */
+  settingsButtonRect(): { x: number; y: number; w: number; h: number } {
+    const f = hudFrame(this.hud, this.W, this.H);
+    const w = this.controllerConnected ? 48 : 38;
+    return { x: f.top.rx - w, y: f.top.y, w, h: 15 };
+  }
+
   /** HERO character sheet button above MAP (pauses the clock while open). */
   sheetButtonRect(): { x: number; y: number; w: number; h: number } {
     const mb = this.mapButtonRect();
@@ -1125,7 +1152,7 @@ export class LittleFireSim implements RendererPort {
 
   /** Claim an action touch independently of the finger driving the drag. */
   pressActionButton(x: number, y: number): boolean {
-    if (this.state !== "play" || this.showMap || this.showSheet || this.npcUnlock || this.storyCard || this.oathChoices ||
+    if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcUnlock || this.storyCard || this.oathChoices ||
       this.npcTrade || this.nomadTrade || this.cozyMode || this.caveChestOpen || !this.isActionButtonHit(x, y)) return false;
     this.performAction();
     // The button owns this touch even if the attack is still on cooldown.
@@ -1203,13 +1230,16 @@ export class LittleFireSim implements RendererPort {
   private cycleMap(): void {
     if (!MAP_OVERLAY_ENABLED) {
       this.showMap = !this.showMap;
-      if (this.showMap) this.showSheet = false;
+      if (this.showMap) {
+        this.showSheet = false;
+        this.clearMovementInput();
+      }
       this.events.push("panel");
       return;
     }
     if (this.showMap) this.showMap = false;
     else if (this.mapOverlay && this.mapZoom === 0) this.mapZoom = 1;
-    else if (this.mapOverlay) { this.mapOverlay = false; this.showMap = true; this.showSheet = false; }
+    else if (this.mapOverlay) { this.mapOverlay = false; this.showMap = true; this.showSheet = false; this.clearMovementInput(); }
     else { this.mapOverlay = true; this.mapZoom = 0; }
     this.events.push("panel");
   }
@@ -1301,8 +1331,12 @@ export class LittleFireSim implements RendererPort {
     return Math.min(raw, this.cave ? CAVE_SPEED_CAP : HERO_SPEED_CAP);
   }
 
-  /** Start a new run with the chosen hero class, in a world built from the workspace as it is now. */
+  /** Start a new run with the chosen hero class, in a world built from the workspace (or freshly generated in standalone mode). */
   startGame(cls: HeroClass = this.heroClass): void {
+    if (this.standalone) {
+      this.liveProjects = generateStandaloneWorld();
+      this.buildTaskPool();
+    }
     this.beginRun(cls, this.liveProjects);
     this.checkpointRun();
   }
@@ -1634,7 +1668,26 @@ export class LittleFireSim implements RendererPort {
   private readonly stormSystem = new StormSystem(this.ctx);
   private readonly cutawaySystem = new CutawaySystem(this.makeCutawayCtx());
   private readonly sheetSystem = new SheetSystem(this.makeSheetCtx());
+  private readonly settingsSystem = new SettingsSystem(this.makeSettingsCtx());
   private readonly storySystem = new StorySystem(this.makeStoryCtx());
+  private makeSettingsCtx(): SettingsCtx {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const sim = this;
+    return {
+      get W() { return sim.W; },
+      get H() { return sim.H; },
+      get hud() { return sim.hud; },
+      get events() { return sim.events; },
+      get showSettings() { return sim.showSettings; }, set showSettings(v) { sim.showSettings = v; },
+      get showSheet() { return sim.showSheet; }, set showSheet(v) { sim.showSheet = v; },
+      get showMap() { return sim.showMap; }, set showMap(v) { sim.showMap = v; },
+      get settingsFocus() { return sim.settingsFocus; }, set settingsFocus(v) { sim.settingsFocus = v; },
+      clearMovementInput: () => sim.clearMovementInput(),
+      cancel: () => sim.cancel(),
+    };
+  }
+  settingsLayout() { return this.settingsSystem.layout(); }
+  toggleSettings(): void { this.settingsSystem.toggle(); }
   private makeSheetCtx(): SheetCtx {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const sim = this;
@@ -1668,6 +1721,7 @@ export class LittleFireSim implements RendererPort {
       get moveTarget() { return sim.moveTarget; }, set moveTarget(v) { sim.moveTarget = v; },
       equipItem: (id) => sim.equipItem(id),
       cancel: () => sim.cancel(),
+      clearMovementInput: () => sim.clearMovementInput(),
       toggleCaveMap: () => sim.caveMode.toggleCaveMap(),
       cycleMap: () => sim.cycleMap(),
     };
@@ -1829,6 +1883,7 @@ export class LittleFireSim implements RendererPort {
   get nomadNews() { return this.rimSystem.nomadNews; }
   private openNomadTrade(nomad: RimNomad): void {
     if (this.refuseLoneRoad(nomad)) return;
+    this.clearMovementInput();
     this.rimSystem.openNomadTrade(nomad);
   }
 
@@ -1855,6 +1910,7 @@ export class LittleFireSim implements RendererPort {
   }
   private openNpcTrade(npc: WandererCamp): void {
     if (this.refuseLoneRoad(npc)) return;
+    this.clearMovementInput();
     this.wandererSystem.openNpcTrade(npc);
   }
   private setNpcSay(...args: Parameters<WandererSystem["setNpcSay"]>) { return this.wandererSystem.setNpcSay(...args); }
@@ -2421,7 +2477,15 @@ export class LittleFireSim implements RendererPort {
   }
 
   down(x: number, y: number): void {
+    if (this.showSettings) {
+      this.settingsSystem.onDown(x, y);
+      return;
+    }
     if (this.state === "title") {
+      if (inRect(this.settingsButtonRect(), x, y)) {
+        this.toggleSettings();
+        return;
+      }
       for (const c of this.classCardRects()) {
         if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) {
           if (this.heroClass !== c.id) {
@@ -2727,15 +2791,89 @@ export class LittleFireSim implements RendererPort {
     this.dragMoved = false;
   }
 
+  /** True while any modal or overlay panel owns input (blocks background movement). */
+  private get hasModalOpen(): boolean {
+    return Boolean(
+      this.showSettings || this.showSheet || this.showMap ||
+      this.storyCard || this.oathChoices || this.npcUnlock ||
+      this.npcTrade || this.nomadTrade || this.caveChestOpen,
+    );
+  }
+
+  /** Clear held directional keys, analog stick, and tap target (called when opening any menu/modal). */
+  clearMovementInput(): void {
+    this.keys.clear();
+    // Latch current stick direction into stickNav so holding the stick while opening a menu
+    // doesn't immediately fire a navigation tap until the player releases or tilts a new way.
+    this.stickNav.x = this.stick.x > 0.35 ? 1 : this.stick.x < -0.35 ? -1 : 0;
+    this.stickNav.y = this.stick.y > 0.35 ? 1 : this.stick.y < -0.35 ? -1 : 0;
+    this.stick.x = 0;
+    this.stick.y = 0;
+    this.moveTarget = null;
+  }
+
+  /** Update whether a hardware game controller is currently connected (swaps HUD button prompts). */
+  setControllerConnected(connected: boolean): void {
+    this.controllerConnected = connected;
+  }
+
+  /** Set analog movement vector from a game controller's left thumbstick (`-1..1`, positive `y` = up). */
+  setStick(x: number, y: number): void {
+    if (this.state === "title" || this.hasModalOpen) {
+      this.stick.x = 0;
+      this.stick.y = 0;
+      const nx = x > 0.62 ? 1 : x < -0.62 ? -1 : Math.abs(x) < 0.35 ? 0 : this.stickNav.x;
+      const ny = y > 0.62 ? 1 : y < -0.62 ? -1 : Math.abs(y) < 0.35 ? 0 : this.stickNav.y;
+      if (nx !== this.stickNav.x) {
+        this.stickNav.x = nx;
+        if (nx === -1) this.setKey("ArrowLeft", true);
+        else if (nx === 1) this.setKey("ArrowRight", true);
+      }
+      if (ny !== this.stickNav.y) {
+        this.stickNav.y = ny;
+        if (ny === 1) this.setKey("ArrowUp", true);
+        else if (ny === -1) this.setKey("ArrowDown", true);
+      }
+      return;
+    }
+    this.stickNav.x = 0;
+    this.stickNav.y = 0;
+    const mag = Math.hypot(x, y);
+    if (mag < 0.14) {
+      this.stick.x = 0;
+      this.stick.y = 0;
+      return;
+    }
+    const scale = Math.min(1, (mag - 0.14) / 0.86) / mag;
+    this.stick.x = x * scale;
+    this.stick.y = y * scale;
+    if (this.state === "play") {
+      this.moveTarget = null;
+      if (this.cozyMode) this.exitCozyMode();
+    }
+  }
+
   setKey(code: string, isDown: boolean): boolean {
+    // Always release held movement keys on key-up, even while a modal/menu owns input.
+    if (!isDown) this.keys.delete(code);
+
     // Collision overlay toggle works in every state (D strafes, so this lives on Backquote).
     if (isDown && code === "Backquote") {
       this.keyboardColliders = !this.keyboardColliders;
       this.events.push("panel");
       return true;
     }
+    if (this.showSettings) return this.settingsSystem.onKey(code, isDown);
+    if (isDown && code === "KeyG" && (this.state === "title" || this.state === "play")) {
+      this.toggleSettings();
+      return true;
+    }
     if (this.state === "title") {
       if (!isDown) return false;
+      if (code === "KeyM") {
+        this.toggleSettings();
+        return true;
+      }
       const classes = this.availableClasses();
       const curIdx = Math.max(0, classes.indexOf(this.heroClass));
       if (code === "ArrowLeft" || code === "KeyA") {
@@ -2755,9 +2893,14 @@ export class LittleFireSim implements RendererPort {
       if (code === "Digit3") { this.heroClass = "melee"; this.events.push("select"); return true; }
       if (code === "Digit4" && classes.includes("keeper")) { this.heroClass = "keeper"; this.events.push("select"); return true; }
       if (code === "KeyV" && this.valhallaReached) { this.toggleValhallaMode(); return true; }
-      // With a saved run, Enter continues it and Space asks for a new one.
-      if (code === "Enter" && this.savedRun) {
+      // With a saved run: on controller, A (Space) continues and X (KeyE) starts a new run;
+      // on keyboard, Enter continues and Space asks for a new run.
+      if (this.savedRun && (code === "Enter" || (this.controllerConnected && code === "Space"))) {
         this.pressContinue();
+        return true;
+      }
+      if (this.savedRun && this.controllerConnected && code === "KeyE") {
+        this.requestNewRun();
         return true;
       }
       if (code === "Space" || code === "Enter") {
@@ -2814,6 +2957,7 @@ export class LittleFireSim implements RendererPort {
       }
       if (isDown && (code === "KeyM" || code === "Tab")) {
         this.caveMode.toggleCaveMap();
+        if (this.showMap) this.clearMovementInput();
         return true;
       }
       if (this.showMap) {
@@ -2856,15 +3000,15 @@ export class LittleFireSim implements RendererPort {
     if (this.nomadTrade && isDown && moveKey) this.nomadTrade = null;
     if (this.nomadTrade) {
       if (isDown && code === "Escape") this.nomadTrade = null;
-      else if (isDown && (code === "Digit1" || code === "Enter")) this.rimSystem.confirmNomadTrade();
-      else if (isDown && code === "Digit2") this.rimSystem.askNomadNews();
+      else if (isDown && (code === "Digit1" || code === "Enter" || code === "Space")) this.rimSystem.confirmNomadTrade();
+      else if (isDown && (code === "Digit2" || code === "KeyE")) this.rimSystem.askNomadNews();
       return true;
     }
     if (this.npcTrade && isDown && moveKey) this.npcTrade = null;
     if (this.npcTrade) {
       if (isDown && code === "Escape") this.npcTrade = null;
-      else if (isDown && code === "Digit1") this.tradeWithNpc("upgrade", this.npcTrade);
-      else if (isDown && code === "Digit2") this.tradeWithNpc("topup", this.npcTrade);
+      else if (isDown && (code === "Digit1" || code === "Enter" || code === "Space")) this.tradeWithNpc("upgrade", this.npcTrade);
+      else if (isDown && (code === "Digit2" || code === "KeyE")) this.tradeWithNpc("topup", this.npcTrade);
       return true;
     }
 
@@ -2879,7 +3023,10 @@ export class LittleFireSim implements RendererPort {
     }
     if (isDown && (code === "KeyM" || code === "Tab")) {
       this.showMap = !this.showMap;
-      if (this.showMap) this.showSheet = false;
+      if (this.showMap) {
+        this.showSheet = false;
+        this.clearMovementInput();
+      }
       this.events.push("panel");
       return true;
     }
@@ -3020,7 +3167,10 @@ export class LittleFireSim implements RendererPort {
     });
   }
 
-  private openStoryCard(outcome: StoryCard): void { this.storySystem.openStoryCard(outcome); }
+  private openStoryCard(outcome: StoryCard): void {
+    this.clearMovementInput();
+    this.storySystem.openStoryCard(outcome);
+  }
   private openActCard(): void { this.storySystem.openActCard(); }
   private openValhallaDawn(showCutaway = true): void { this.storySystem.openValhallaDawn(showCutaway); }
   private openValhallaCard(): void { this.storySystem.openValhallaCard(); }
@@ -3031,8 +3181,7 @@ export class LittleFireSim implements RendererPort {
     this.oathChoices = choices;
     this.oathFocus = -1;
     this.oathOfferAt = this.t;
-    this.keys.clear();
-    this.moveTarget = null;
+    this.clearMovementInput();
     this.cancel();
   }
 
@@ -3112,7 +3261,7 @@ export class LittleFireSim implements RendererPort {
   /** Whether the run is somewhere a daytime save can be taken: on the surface, by day, with no card open. */
   private get canSaveNow(): boolean {
     return this.state === "play" && !this.cave && this.phase !== "night" && !this.cozyMode && !this.npcUnlock &&
-      !this.npcTrade && !this.nomadTrade && !this.cutaway && !this.storyCard && !this.oathChoices && !this.showSheet && !this.showMap && !this.frozen;
+      !this.npcTrade && !this.nomadTrade && !this.cutaway && !this.storyCard && !this.oathChoices && !this.showSheet && !this.showMap && !this.showSettings && !this.frozen;
   }
 
   /** The dawn checkpoint: taken as each day begins, when every foe is gone. */
@@ -3321,7 +3470,7 @@ export class LittleFireSim implements RendererPort {
     // Speakers keep talking through the trade and upgrade close-ups, which hold the world still.
     if (this.state === "play") this.wandererSystem.stepBabble();
 
-    if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade || this.nomadTrade) return;
+    if (this.state !== "play" || this.showMap || this.showSheet || this.showSettings || this.npcTrade || this.nomadTrade) return;
     if (this.cutaway) {
       this.cutawaySystem.step();
       this.animT++;
@@ -3464,7 +3613,11 @@ export class LittleFireSim implements RendererPort {
     if (this.keys.has("ArrowDown") || this.keys.has("KeyS")) my -= 1;
 
     let dragging = false;
-    if (mx === 0 && my === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
+    if (mx === 0 && my === 0 && (this.stick.x !== 0 || this.stick.y !== 0)) {
+      mx = this.stick.x;
+      my = this.stick.y;
+      dragging = true;
+    } else if (mx === 0 && my === 0 && this.dragOrigin && this.dragCurrent && this.dragMoved) {
       const dx = this.dragCurrent.x - this.dragOrigin.x;
       const dy = -(this.dragCurrent.y - this.dragOrigin.y);
       const l = Math.hypot(dx, dy);

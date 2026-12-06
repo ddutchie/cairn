@@ -166,15 +166,16 @@ export function drawTitle(f: PanelsFrame): void {
 
   const sb = s.startButtonRect();
   const pointer = s.inputMode === "pointer";
+  const pad = s.controllerConnected;
   const saved = s.savedRun;
   const startLabel = s.confirmNewRun ? "SURE?"
-    : saved ? "NEW RUN" : pointer ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
+    : saved ? "NEW RUN" : (pointer || pad) ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
   f.bevelButton(sb, startLabel, {
     shape: "chamfer",
     bg: s.confirmNewRun ? "#84263e" : saved ? "#3a2a22" : "#8c4418",
     accent: s.confirmNewRun ? "#ff5e8a" : "#ffb347",
     fg: "#fff2a0",
-    keyBadge: pointer && !saved ? "SPC" : null,
+    keyBadge: pad ? (saved ? "X" : "A") : pointer && !saved ? "SPC" : null,
     // With a saved run waiting, CONTINUE is the button that pulses.
     pulse: !saved && ((s.t >> 4) & 1) === 1,
     depth: 3,
@@ -186,17 +187,21 @@ export function drawTitle(f: PanelsFrame): void {
     // Pressed once, the run stands behind the title: the button now plays it.
     const verb = s.previewingSave ? "PLAY" : "CONTINUE";
     const full = `${verb} · DAY ${saved.day} · ${HERO_SPECS[saved.heroClass].name}`;
-    const label = textWidth(full) + (pointer ? 22 : 0) <= cb.w - 10 ? full : `${verb} · DAY ${saved.day}`;
+    const label = textWidth(full) + (pointer || pad ? 22 : 0) <= cb.w - 10 ? full : `${verb} · DAY ${saved.day}`;
     f.bevelButton(cb, label, {
       shape: "chamfer",
       bg: "#8c4418",
       accent: "#ffb347",
       fg: "#fff2a0",
-      keyBadge: pointer ? "ENT" : null,
+      keyBadge: pad ? "A" : pointer ? "ENT" : null,
       pulse: ((s.t >> 4) & 1) === 1,
       depth: 3,
     });
   }
+
+  // Top-right Graphics Settings pill (always accessible from the title screen).
+  const gfxLabel = pad ? "OPT · GFX" : pointer ? "G · GFX" : "GFX";
+  f.pill(s.settingsButtonRect(), gfxLabel, { border: "#7d8fb3", fg: "#c7e4ff" });
 
   // One line above the dock: the start-over warning, an old save's notice, or the best score.
   const noteY = cards[0].y - 16;
@@ -239,7 +244,7 @@ export function drawGameOver(f: PanelsFrame): void {
 
   f.bevelButton(
     s.retryButtonRect(),
-    s.inputMode === "pointer" ? "RETRY" : "TAP TO RETRY",
-    { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
+    (s.inputMode === "pointer" || s.controllerConnected) ? "RETRY" : "TAP TO RETRY",
+    { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.controllerConnected ? "A" : s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
   );
 }

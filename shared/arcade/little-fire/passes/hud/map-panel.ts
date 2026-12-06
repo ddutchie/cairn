@@ -55,7 +55,7 @@ export function drawMap(f: PanelsFrame): void {
   } else {
     f.text(fit("THE FOREST MAP", layout.close.x - colX - 6), colX + 2, layout.close.y + 8, "#fff2a0");
   }
-  f.pill(layout.close, "CLOSE", { border: "#657495" });
+  f.pill(layout.close, s.controllerConnected ? "B CLOSE" : "CLOSE", { border: "#657495" });
 
   f.rect(mapWin.x, mapWin.y, mapWin.w, mapWin.h, "#0d1610");
   f.strokeRect(mapWin.x - 1, mapWin.y - 1, mapWin.w + 2, mapWin.h + 2, "#36445e");

@@ -129,6 +129,24 @@ final class NativeGameScript: @unchecked Sendable {
         }
     }
 
+    /// Invokes a JS method on the game queue and hands its copied `FrameData` back on the main thread.
+    func request(_ method: String, _ args: [Any] = [], done: @escaping @MainActor @Sendable (FrameData?) -> Void) {
+        nonisolated(unsafe) let args = args
+        queue.async { [self] in
+            var result: FrameData?
+            autoreleasepool {
+                context.exception = nil
+                if let value = game.invokeMethod(method, withArguments: args),
+                   !value.isNull, !value.isUndefined,
+                   let fields = FrameData.convert(context.jsGlobalContextRef, value.jsValueRef) as? [String: Any] {
+                    result = FrameData(fields)
+                }
+            }
+            let ready = result
+            DispatchQueue.main.async { done(ready) }
+        }
+    }
+
     /// Runs one frame and hands the copied result (or the script's exception) to the main thread.
     func frame(_ args: [Any], done: @escaping @MainActor @Sendable (FrameData?, String?) -> Void) {
         nonisolated(unsafe) let args = args

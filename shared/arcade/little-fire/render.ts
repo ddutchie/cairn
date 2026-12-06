@@ -59,6 +59,7 @@ import { drawWorldOverlays, drawColliders } from "./passes/hud/overlays";
 import { drawHud } from "./passes/hud/hud";
 import { drawMapOverlay } from "./passes/hud/map-overlay";
 import { drawMap, drawCharacterSheet, drawTitle, drawGameOver } from "./passes/hud/panels";
+import { drawSettingsPanel } from "./passes/hud/settings-panel";
 import { drawCave } from "./passes/cave/cave";
 import { appendSkyBoltLights, skyBoltFlash } from "./passes/projectiles";
 
@@ -1183,7 +1184,7 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("world-overlay");
     // 10. Crisp 2D Overlays (Enemy & Tree health bars, NPC names & dialogue, bridge labels, HUD)
-    if (!s.showSheet && !s.showMap) drawWorldOverlays(this.passFrame);
+    if (!s.showSheet && !s.showMap && !s.showSettings) drawWorldOverlays(this.passFrame);
     // 10b. Debug collision overlay (Backquote) — drawn over the world but under panels.
     drawColliders(this.passFrame);
     drawDebugOverlays(this.passFrame, this.passFrame.cam);
@@ -1191,12 +1192,14 @@ export class LittleFireRenderer<Img = unknown, Frame = unknown> extends PixelPai
 
     prof?.begin("hud");
     if (s.state === "title") {
-      drawTitle(this.passFrame);
+      if (s.showSettings) drawSettingsPanel(this.passFrame);
+      else drawTitle(this.passFrame);
     } else if (s.state === "play") {
-      if (s.mapOverlay && !s.showMap && !s.cave) drawMapOverlay(this.passFrame);
-      if (!s.showSheet && !s.showMap) drawHud(this.passFrame);
+      if (s.mapOverlay && !s.showMap && !s.showSettings && !s.cave) drawMapOverlay(this.passFrame);
+      if (!s.showSheet && !s.showMap && !s.showSettings) drawHud(this.passFrame);
       if (s.showMap) drawMap(this.passFrame);
       if (s.showSheet) drawCharacterSheet(this.passFrame);
+      if (s.showSettings) drawSettingsPanel(this.passFrame);
     } else if (s.state === "over") {
       drawHud(this.passFrame);
       drawGameOver(this.passFrame);

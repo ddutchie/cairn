@@ -49,7 +49,7 @@ export function drawNpcUnlock(f: OverlaysFrame, { npc, reward }: NpcUnlock, bott
   const speech = wrap(npc.say, chars);
   const upgrade = wrap(`${npc.upgradeLabel.split(" (")[0]} · TIER ${npc.level}`, chars);
   const stats = wrap(reward, chars);
-  const hint = wrap(f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
+  const hint = wrap(f.sim.controllerConnected ? "PRESS A TO CONTINUE" : f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
   const lineH = 9;
   const h = 25 + (title.length + speech.length + upgrade.length + stats.length + hint.length) * lineH;
   const y = bottom.y - h - 3;
@@ -78,7 +78,7 @@ export function drawStoryCard(f: OverlaysFrame, outcome: StoryCard, bottom: HudR
     : outcome.lines.flatMap(line => wrap(line, chars));
   const costs = outcome.costs.flatMap(line => wrap(line, chars));
   const skill = outcome.skill ? [...wrap(`NEW SKILL · ${outcome.skill.name}`, chars), ...wrap(outcome.skill.line, chars)] : [];
-  const hint = wrap(f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
+  const hint = wrap(f.sim.controllerConnected ? "PRESS A TO CONTINUE" : f.sim.inputMode === "touch" ? "TAP TO CONTINUE" : "CLICK OR ENTER TO CONTINUE", chars);
   const lineH = 9;
   const room = Math.max(1, Math.floor((bottom.y - 3 - 34 - 28 - (skill.length ? 6 : 0)) / lineH) - title.length - costs.length - skill.length - hint.length);
   // The runestone's story scrolls when the screen cannot hold it all; other cards keep their newest lines.
@@ -154,6 +154,7 @@ export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
   const { x, y, w } = layout.panel;
   const options = s.npcTradeOptions(npc);
   const keyHints = s.inputMode === "pointer";
+  const pad = s.controllerConnected;
   const upgrade = options.upgrade;
   const topup = options.topup;
   const stack = Math.ceil(npc.stackFuel / npc.stackMax * 100);
@@ -169,12 +170,12 @@ export function drawNpcTrade(f: OverlaysFrame, npc: WandererCamp): void {
   f.text(stackLabel, x + 9, y + 33, "#d5c1a4");
 
   f.bevelButton(layout.upgrade, upgrade.available ? `UPGRADE ${upgrade.cost}W` : "TIER MAXED", {
-    bg: "#4d3828", accent: "#efbd78", disabled: !upgrade.enabled, keyBadge: keyHints && upgrade.enabled ? "1" : null,
+    bg: "#4d3828", accent: "#efbd78", disabled: !upgrade.enabled, keyBadge: upgrade.enabled ? (pad ? "A" : keyHints ? "1" : null) : null,
   });
   f.bevelButton(layout.topup, npc.level > 0 && !topup.available ? "STACK FULL" : `TOP UP ${topup.cost}W`, {
-    bg: "#334a38", accent: "#9ecc8a", disabled: !topup.enabled, keyBadge: keyHints && topup.enabled ? "2" : null,
+    bg: "#334a38", accent: "#9ecc8a", disabled: !topup.enabled, keyBadge: topup.enabled ? (pad ? "X" : keyHints ? "2" : null) : null,
   });
-  f.pill(layout.close, keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
+  f.pill(layout.close, pad ? "CLOSE · B" : keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
 }
 
 /** Bram's panel: his one bargain of the day. */
@@ -183,6 +184,7 @@ export function drawNomadTrade(f: OverlaysFrame, nomad: RimNomad): void {
   const layout = s.nomadTradeLayout();
   const { x, y, w } = layout.panel;
   const keyHints = s.inputMode === "pointer";
+  const pad = s.controllerConnected;
   const ready = s.nomadTradeReady(nomad);
   f.bevelPanel(layout.panel, { bg: "#171614", border: "#9c7954", accentBar: nomad.accent, cut: 3 });
   f.text(nomad.name, x + 9, y + 9, nomad.accent);
@@ -195,10 +197,10 @@ export function drawNomadTrade(f: OverlaysFrame, nomad: RimNomad): void {
   const label = nomad.tradedToday ? "TRADED TODAY" : `TRADE ${nomad.offerCost}W`;
   // The same buttons as the camps' panels.
   f.bevelButton(layout.trade, label, {
-    bg: "#4d3828", accent: "#efbd78", disabled: !ready, keyBadge: keyHints && ready ? "1" : null,
+    bg: "#4d3828", accent: "#efbd78", disabled: !ready, keyBadge: ready ? (pad ? "A" : keyHints ? "1" : null) : null,
   });
-  f.bevelButton(layout.news, "NEWS", { bg: "#334a38", accent: "#9ecc8a", keyBadge: keyHints ? "2" : null });
-  f.pill(layout.close, keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
+  f.bevelButton(layout.news, "NEWS", { bg: "#334a38", accent: "#9ecc8a", keyBadge: pad ? "X" : keyHints ? "2" : null });
+  f.pill(layout.close, pad ? "CLOSE · B" : keyHints ? "CLOSE · ESC" : "CLOSE", { border: "#65584c", fg: "#d5c1a4" });
 }
 
 export function drawWorldOverlays(f: OverlaysFrame): void {
@@ -443,6 +445,7 @@ export function drawOathPanel(f: OverlaysFrame, choices: readonly OathId[]): voi
   const layout = s.oathLayout();
   const { x, y, w } = layout.panel;
   const keys = s.inputMode === "pointer";
+  const pad = s.controllerConnected;
   const since = s.t - s.oathOfferAt;
   f.rect(0, 0, f.W, f.H, "#07050a", Math.min(0.55, since / 30));
   f.bevelPanel(layout.panel, { bg: "#141113", border: "#9c7954", accentBar: "#ff5e8a", cut: 3 });
@@ -470,7 +473,7 @@ export function drawOathPanel(f: OverlaysFrame, choices: readonly OathId[]): voi
     f.bevelPanel(r, { bg: focused ? shade(tier.bg, 1.35) : tier.bg, border: tier.frame, cut: 3, shadow: true });
     f.rect(r.x + 3, r.y + 3, r.w - 6, 1, tier.frame, 0.8);
     f.textC(tier.label, r.x + r.w / 2, r.y + 6, tier.glow);
-    if (keys) f.text(`${i + 1}`, r.x + 4, r.y + 6, "#ffeac3");
+    if (keys && !pad) f.text(`${i + 1}`, r.x + 4, r.y + 6, "#ffeac3");
     // The medallion.
     const mx = Math.round(r.x + r.w / 2), my = r.y + 26;
     f.circle(mx, my, 11, tier.frame, 1);
@@ -489,11 +492,11 @@ export function drawOathPanel(f: OverlaysFrame, choices: readonly OathId[]): voi
     const tier = OATH_TIER_STYLE[oathTier(oath)];
     f.bevelPanel(d, { bg: "#211a14", border: tier.frame, cut: 2, shadow: false });
     f.textC(oath.quote, d.x + d.w / 2, d.y + 4, "#f3dcb8");
-    f.textC(keys ? "ENTER OR TAP AGAIN TO SWEAR" : "TAP AGAIN TO SWEAR", d.x + d.w / 2, d.y + 14, tier.glow);
+    f.textC(pad ? "PRESS A TO SWEAR" : keys ? "ENTER OR TAP AGAIN TO SWEAR" : "TAP AGAIN TO SWEAR", d.x + d.w / 2, d.y + 14, tier.glow);
   } else {
-    f.textC(keys ? "1-3 TO SWEAR · ARROWS TO LOOK" : "TAP AN OATH TO LOOK CLOSER", d.x + d.w / 2, d.y + 9, "#8e7f6c");
+    f.textC(pad ? "L-STICK TO LOOK · A TO SWEAR" : keys ? "1-3 TO SWEAR · ARROWS TO LOOK" : "TAP AN OATH TO LOOK CLOSER", d.x + d.w / 2, d.y + 9, "#8e7f6c");
   }
-  f.pill(layout.refuse, keys ? "0  REFUSE THEM ALL" : "REFUSE THEM ALL", { border: "#657495" });
+  f.pill(layout.refuse, pad ? "B  REFUSE THEM ALL" : keys ? "0  REFUSE THEM ALL" : "REFUSE THEM ALL", { border: "#657495" });
 }
 
 function shade(hex: string, k: number): string {

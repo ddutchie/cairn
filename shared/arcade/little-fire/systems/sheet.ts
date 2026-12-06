@@ -57,6 +57,7 @@ export interface SheetCtx {
   moveTarget: { x: number; y: number } | null;
   equipItem(id: EquipmentId): boolean;
   cancel(): void;
+  clearMovementInput(): void;
   toggleCaveMap(): void;
   cycleMap(): void;
 }
@@ -179,8 +180,7 @@ export class SheetSystem {
         s.weaponSeen = true;
       }
       s.showMap = false;
-      s.keys.clear();
-      s.moveTarget = null;
+      s.clearMovementInput();
       s.cancel();
     }
     s.events.push("panel");

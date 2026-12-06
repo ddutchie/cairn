@@ -4,7 +4,7 @@ import JavaScriptCore
 import MetalFX
 #endif
 import QuartzCore
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import UIKit
 typealias PlatformView = UIView
 typealias PlatformEdgeInsets = UIEdgeInsets
@@ -39,7 +39,7 @@ private final class NativeTerrainWorker: @unchecked Sendable {
 
 @MainActor
 final class NativeGameView: PlatformView {
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
     override class var layerClass: AnyClass { CAMetalLayer.self }
     private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
     #else
@@ -53,9 +53,13 @@ final class NativeGameView: PlatformView {
     var report: ((String) -> Void)?
     var perf: (([String: Any]) -> Void)?
     var hdr = true {
-        didSet { metalLayer.wantsExtendedDynamicRangeContent = hdr }
+        didSet {
+            #if !os(tvOS)
+            metalLayer.wantsExtendedDynamicRangeContent = hdr
+            #endif
+        }
     }
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
     var hudInsets: PlatformEdgeInsets = .zero {
         didSet { if hudInsets != oldValue { setNeedsLayout() } }
     }
@@ -436,7 +440,7 @@ final class NativeGameView: PlatformView {
         }
         if ProcessInfo.processInfo.arguments.contains("--bench-cave") {
             game.invokeMethod("startBench", withArguments: [])
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
             // Nobody should touch the screen during a run: a tap takes over from the bench bot.
             DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true }
             #endif
@@ -678,11 +682,13 @@ final class NativeGameView: PlatformView {
         metalLayer.isOpaque = true
         metalLayer.pixelFormat = .rgba16Float
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+        #if !os(tvOS)
         metalLayer.wantsExtendedDynamicRangeContent = hdr
+        #endif
         metalLayer.framebufferOnly = Self.captureFrame == 0 && !Self.captureViews
         #if os(iOS)
         isMultipleTouchEnabled = true
-        #else
+        #elseif os(macOS)
         wantsLayer = true
         layer = metalLayer
         metalLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
@@ -718,7 +724,7 @@ final class NativeGameView: PlatformView {
             pace = Pace()
             bank = 0
             reportStart = 0
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
             let link = CADisplayLink(target: self, selector: #selector(tick))
             #else
             let link = displayLink(target: self, selector: #selector(tick))
@@ -734,7 +740,7 @@ final class NativeGameView: PlatformView {
         }
     }
 
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
     override func layoutSubviews() {
         super.layoutSubviews()
         performLayout()
@@ -747,7 +753,7 @@ final class NativeGameView: PlatformView {
     #endif
 
     func performLayout() {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         let screenScale = window?.windowScene?.screen.scale ?? traitCollection.displayScale
         #else
         let screenScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
@@ -835,7 +841,7 @@ final class NativeGameView: PlatformView {
         if let fg, fg.output.width == output.width, fg.output.height == output.height,
            fgInputSize == SIMD2(input.width, input.height) { return true }
         #if canImport(MetalFX)
-        guard #available(iOS 26.0, macOS 26.0, *) else { return disableFrameGen("needs iOS 26") }
+        guard #available(iOS 26.0, macOS 26.0, tvOS 27.1, *) else { return disableFrameGen("needs iOS 26") }
         let d = MTLFXFrameInterpolatorDescriptor()
         d.colorTextureFormat = .rgba16Float
         d.outputTextureFormat = .rgba16Float
@@ -895,7 +901,7 @@ final class NativeGameView: PlatformView {
         let current = fg.color[fgCurrent]
         var generated = false
         #if canImport(MetalFX)
-        if fgHistory, #available(iOS 26.0, macOS 26.0, *), let fi = fgInterpolator as? MTLFXFrameInterpolator, let motion {
+        if fgHistory, #available(iOS 26.0, macOS 26.0, tvOS 27.1, *), let fi = fgInterpolator as? MTLFXFrameInterpolator, let motion {
             fi.colorTexture = current
             fi.prevColorTexture = fg.color[fgCurrent ^ 1]
             fi.depthTexture = depth
@@ -1576,7 +1582,7 @@ final class NativeGameView: PlatformView {
                                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
                   let png: Data = {
-                      #if os(iOS)
+                      #if os(iOS) || os(tvOS)
                       return UIImage(cgImage: image).pngData() ?? Data()
                       #else
                       return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) ?? Data()
@@ -1636,7 +1642,7 @@ final class NativeGameView: PlatformView {
         let p = pace
         let hz = Int((1 / refresh).rounded())
         let info = ProcessInfo.processInfo
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         let screenMax = window?.windowScene?.screen.maximumFramesPerSecond ?? 0
         #else
         let screenMax = window?.screen?.maximumFramesPerSecond ?? 60
@@ -2204,8 +2210,9 @@ final class NativeGameView: PlatformView {
         uploadedTerrainVertices = 0
     }
 
-    /// A HostToGameMsg as JSON (resize, pause, calm, fx, wake).
-    func command(_ json: String) {
+    /// Apply Metal-side graphics settings from a JSON payload containing an `fx` object
+    /// (without bouncing the command back into JS — used by both `command(_:)` and in-game settings).
+    func applyMetalFx(_ json: String) {
         if let q = Self.qualityFromPayload(json, nestedKey: "fx") {
             let hadGI = rtGI
             applyQuality(q)
@@ -2224,7 +2231,32 @@ final class NativeGameView: PlatformView {
                 rebuildTargets()
             }
         }
+    }
+
+    /// A HostToGameMsg as JSON (resize, pause, calm, fx, wake).
+    func command(_ json: String) {
+        applyMetalFx(json)
         script.call("command", [json])
+    }
+
+    func sendKey(_ code: String, down: Bool) {
+        script.call("key", [code, down])
+    }
+
+    func sendStick(_ x: Double, _ y: Double) {
+        script.call("stick", [x, y])
+    }
+
+    func setController(_ connected: Bool) {
+        script.call("setController", [connected])
+    }
+
+    /// Renders a synth SFX or ambience loop on the JS queue and returns `(sampleRate, Float32 PCM bytes)`.
+    func renderAudio(_ method: String, _ name: String, done: @escaping @MainActor @Sendable (Double, Data) -> Void) {
+        script.request(method, [name]) { data in
+            guard let data, let rate = data.num("rate"), let bytes = data.bytes("pcm"), !bytes.isEmpty else { return }
+            done(rate, bytes)
+        }
     }
 
     #if os(iOS)
@@ -2258,7 +2290,7 @@ final class NativeGameView: PlatformView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "move") }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "up") }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { sendTouches(touches, kind: "up") }
-    #else
+    #elseif os(macOS)
     private var lastMouseGame = CGPoint.zero
     private var trackingArea: NSTrackingArea?
 
@@ -2282,6 +2314,7 @@ final class NativeGameView: PlatformView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        setController(false)
         let p = gamePoint(for: event)
         lastMouseGame = p
         script.call("down", [p.x, p.y])
@@ -2305,15 +2338,12 @@ final class NativeGameView: PlatformView {
         script.call("up")
     }
 
-    func sendKey(_ code: String, down: Bool) {
-        script.call("key", [code, down])
-    }
-
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) {
             super.keyDown(with: event)
             return
         }
+        setController(false)
         if let code = Self.domKeyCode(for: event) { sendKey(code, down: true) }
     }
 

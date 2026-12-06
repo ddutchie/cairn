@@ -17,7 +17,10 @@ import { grassTemplate } from "../../../../shared/arcade/gpu/shaders/grass";
 import { volSteps } from "../../../../shared/arcade/gpu/shaders/vol";
 import { STBN_RG_B64, STBN_SIZE, STBN_SLICES } from "../../../../shared/arcade/gpu/shaders/stbn";
 import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
-import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
+import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, subscribeArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
+import { RATE, soundTakes } from "../../../../shared/arcade/pixel/sound";
+import { renderPcm } from "../../../../shared/arcade/pixel/synth";
+import { renderAmbienceLoop } from "../../../../shared/arcade/pixel/ambience";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
 import { caveBotStep } from "../../../../shared/arcade/little-fire/autopilot";
@@ -840,18 +843,24 @@ const backend = {
   makeImage: (w, h, pixels) => ({ w, h, pixels }),
   makeAtlas: model => ({ model, image: null, shadow: null })
 };
+let applyingHostFx = false;
+subscribeArcadeFx(() => {
+  if (!applyingHostFx) postHost({ type: "fx", fx: arcadeFx() });
+});
+
 function bootGame(boot) {
   if (boot) {
-    setArcadeFx(capCrisp(boot.fx, PHONE_MAX_CRISP));
+    applyingHostFx = true;
+    try { setArcadeFx(capCrisp(boot.fx ?? {}, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
     lastW = boot.width;
     lastH = boot.height;
     hostHud = boot.hud;
     surface.W = boot.width;
     surface.H = boot.height;
     const spec = { width: boot.width, height: boot.height, hud: boot.hud, inputMode: boot.inputMode ?? "touch",
-      best: boot.best, projects: boot.data.projects };
+      best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
-      sim = new LittleFireSim({ ...spec, save: boot.save });
+      sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: Boolean(boot.controller) });
       renderer = new LittleFireRenderer(backend, sim);
     } else if (boot.id === "powder-run") {
       sim = new PowderRunSim(spec);
@@ -922,7 +931,10 @@ globalThis.nativeGame = {
       }
     } else if (msg.type === "wake") probe = msg.probe;
     else if (msg.type === "calm") sim.calm = msg.calm;
-    else if (msg.type === "fx") setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP));
+    else if (msg.type === "fx") {
+      applyingHostFx = true;
+      try { setArcadeFx(capCrisp(msg.fx, PHONE_MAX_CRISP)); } finally { applyingHostFx = false; }
+    }
   },
   touch(kind, id, x, y) {
     if (kind === "cancel") return cancelInput();
@@ -1022,6 +1034,18 @@ globalThis.nativeGame = {
   move(x, y, dx = 0, dy = 0) { sim.move(x, y, dx, dy); },
   up() { sim.up(); },
   key(code, down) { if (!paused) sim.setKey?.(code, down); },
+  stick(x, y) { if (!paused) sim.setStick?.(x, y); },
+  setController(on) { sim?.setControllerConnected?.(Boolean(on)); },
+  /** Render one SFX event to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
+  renderSfx(event) {
+    const takes = soundTakes(event);
+    if (!takes.length) return null;
+    return { rate: RATE, pcm: renderPcm(takes[0], 0.55, RATE) };
+  },
+  /** Render one looping ambience bed to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
+  renderAmbience(layer) {
+    return { rate: RATE, pcm: renderAmbienceLoop(layer) };
+  },
   setDaylight() { sim.setPhase("day"); },
   startBench() {
     // Fixtures skip the start screen, which came after them.

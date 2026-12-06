@@ -1,0 +1,125 @@
+#if os(tvOS)
+import GameController
+import UIKit
+
+@main
+@MainActor
+final class LittleFireTVAppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        let win = UIWindow(frame: UIScreen.main.bounds)
+        win.backgroundColor = .black
+        win.rootViewController = LittleFireTVViewController()
+        win.makeKeyAndVisible()
+        self.window = win
+        return true
+    }
+}
+
+/// Hosts `NativeGameView` full-screen on Apple TV.
+/// Subclassing `GCEventViewController` with `controllerUserInteractionEnabled = false`
+/// keeps the controller's `B` / `Menu` button inside the game instead of exiting to the TV Home Screen.
+@MainActor
+final class LittleFireTVViewController: GCEventViewController {
+    private let saveStore = SaveStore()
+    private var gameView: NativeGameView?
+    private var controllerDriver: GameControllerDriver?
+    private var soundEngine: SoundEngine?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        controllerUserInteractionEnabled = false
+        view.backgroundColor = .black
+
+        guard let scriptURL = Bundle.main.url(forResource: "NativeGame", withExtension: "js") else {
+            showFatalLabel("Missing NativeGame.js in app bundle.")
+            return
+        }
+
+        // TV-safe overscan margins (Apple TV HIG recommends ~48-60 pt safe inset on 1080p)
+        var boot: [String: Any] = [
+            "id": "little-fire",
+            "width": 1920,
+            "height": 1080,
+            "hud": [
+                "top": 28, "bottom": 28, "left": 36, "right": 36,
+                "topLeft": 36, "topRight": 36, "bottomLeft": 36, "bottomRight": 36,
+            ],
+            "inputMode": "pointer",
+            "standalone": true,
+            "controller": true,
+            "best": saveStore.best,
+            "fx": saveStore.fx ?? ["crisp": 0],
+        ]
+        if let saved = saveStore.save {
+            boot["save"] = saved
+        }
+        let bootData = try! JSONSerialization.data(withJSONObject: boot)
+        let bootJson = String(data: bootData, encoding: .utf8)!
+
+        do {
+            let gv = try NativeGameView(
+                resource: "NativeGame",
+                scriptURL: scriptURL,
+                boot: bootJson,
+                post: { [weak self] json in
+                    self?.gameView?.applyMetalFx(json)
+                    self?.saveStore.handleHostMessage(json)
+                    self?.soundEngine?.handleHostMessage(json)
+                }
+            )
+            gv.frame = view.bounds
+            gv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            gv.setMaxRate(60)
+            view.addSubview(gv)
+            self.gameView = gv
+            self.soundEngine = SoundEngine { [weak self] method, name, done in
+                self?.gameView?.renderAudio(method, name, done: done)
+            }
+            gv.setRunning(true)
+        } catch {
+            showFatalLabel("Failed to start A Little Fire:\n\(error)")
+            return
+        }
+
+        controllerDriver = GameControllerDriver(
+            onKey: { [weak self] code, down in
+                if down { self?.gameView?.setController(true) }
+                self?.gameView?.sendKey(code, down: down)
+            },
+            onStick: { [weak self] x, y in
+                if hypot(x, y) > 0.2 { self?.gameView?.setController(true) }
+                self?.gameView?.sendStick(x, y)
+            },
+            onStatus: { [weak self] name in
+                self?.gameView?.setController(name != nil)
+            }
+        )
+        controllerDriver?.start()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        gameView?.setRunning(false)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        gameView?.setRunning(true)
+    }
+
+    private func showFatalLabel(_ text: String) {
+        let label = UILabel(frame: view.bounds.insetBy(dx: 80, dy: 80))
+        label.text = text
+        label.textColor = .white
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.font = .systemFont(ofSize: 32, weight: .medium)
+        view.addSubview(label)
+    }
+}
+#endif

@@ -1,0 +1,151 @@
+import AppKit
+import Foundation
+
+@MainActor
+final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var window: NSWindow!
+    private var gameView: NativeGameView!
+    private var controllerDriver: GameControllerDriver!
+    private var soundEngine: SoundEngine?
+    private let saveStore = SaveStore()
+    private let scriptPath: String
+
+    init(scriptPath: String) {
+        self.scriptPath = scriptPath
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMenus()
+
+        let rect = NSRect(x: 0, y: 0, width: 1280, height: 720)
+        window = NSWindow(
+            contentRect: rect,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "A Little Fire (TV Prototype) — Waiting for controller (Keyboard/Mouse active)"
+        window.backgroundColor = .black
+        window.delegate = self
+        window.center()
+
+        var boot: [String: Any] = [
+            "id": "little-fire",
+            "width": 1280,
+            "height": 720,
+            "hud": [
+                "top": 18, "bottom": 18, "left": 24, "right": 24,
+                "topLeft": 24, "topRight": 24, "bottomLeft": 24, "bottomRight": 24,
+            ],
+            "inputMode": "pointer",
+            "standalone": true,
+            "best": saveStore.best,
+            "fx": saveStore.fx ?? ["crisp": 0],
+        ]
+        if let saved = saveStore.save {
+            boot["save"] = saved
+        }
+        let bootData = try! JSONSerialization.data(withJSONObject: boot)
+        let bootJson = String(data: bootData, encoding: .utf8)!
+
+        do {
+            gameView = try NativeGameView(
+                resource: "NativeGame",
+                scriptURL: URL(fileURLWithPath: scriptPath),
+                boot: bootJson,
+                post: { [weak self] json in
+                    self?.gameView?.applyMetalFx(json)
+                    self?.saveStore.handleHostMessage(json)
+                    self?.soundEngine?.handleHostMessage(json)
+                }
+            )
+            soundEngine = SoundEngine { [weak self] method, name, done in
+                self?.gameView?.renderAudio(method, name, done: done)
+            }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Failed to start A Little Fire"
+            alert.informativeText = "\(error)"
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+
+        gameView.setMaxRate(120)
+        gameView.frame = window.contentView!.bounds
+        gameView.autoresizingMask = [.width, .height]
+        window.contentView!.addSubview(gameView)
+        window.makeFirstResponder(gameView)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        gameView.setRunning(true)
+
+        controllerDriver = GameControllerDriver(
+            onKey: { [weak self] code, down in
+                if down { self?.gameView?.setController(true) }
+                self?.gameView?.sendKey(code, down: down)
+            },
+            onStick: { [weak self] x, y in
+                if hypot(x, y) > 0.2 { self?.gameView?.setController(true) }
+                self?.gameView?.sendStick(x, y)
+            },
+            onStatus: { [weak self] name in
+                self?.gameView?.setController(name != nil)
+                if let name {
+                    self?.window.title = "A Little Fire (TV Prototype) — Controller: \(name)  [A: Attack · X: Interact · Y: Sheet · B: Back · Menu: Map · Options: Graphics]"
+                } else {
+                    self?.window.title = "A Little Fire (TV Prototype) — No controller (Keyboard/Mouse active · G: Graphics)"
+                }
+            }
+        )
+        controllerDriver.start()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controllerDriver?.stop()
+        soundEngine?.stop()
+        gameView?.setRunning(false)
+    }
+
+    private func setupMenus() {
+        let mainMenu = NSMenu()
+        let appItem = NSMenuItem()
+        mainMenu.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(toggleFullScreen), keyEquivalent: "f")
+        appMenu.addItem(withTitle: "Clear Saved Run", action: #selector(clearSave), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit A Little Fire", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func toggleFullScreen() {
+        window.toggleFullScreen(nil)
+    }
+
+    @objc private func clearSave() {
+        saveStore.clear()
+        let alert = NSAlert()
+        alert.messageText = "Saved run cleared"
+        alert.informativeText = "Relaunch the prototype to start with no saved run."
+        alert.runModal()
+    }
+}
+
+let scriptPath: String = {
+    if let idx = CommandLine.arguments.firstIndex(of: "--script"), idx + 1 < CommandLine.arguments.count {
+        return CommandLine.arguments[idx + 1]
+    }
+    return FileManager.default.currentDirectoryPath + "/mobile/modules/native-arcade/ios/NativeGame.js"
+}()
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let delegate = PrototypeAppDelegate(scriptPath: scriptPath)
+    app.delegate = delegate
+    app.run()
+}

@@ -362,8 +362,10 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
     lx += widths[i] + gap;
   });
   if ((s.t >> 5) & 1 || s.calm) {
-    f.textC(s.inputMode === "pointer" ? "M TO CLOSE · W/S OR DRAG TO SCROLL" : "DRAG TO SCROLL · TAP TO CLOSE",
-      (left + right) / 2, bottom + 18, "#ffffff");
+    const mapHint = s.controllerConnected
+      ? "B TO CLOSE · L-STICK TO SCROLL"
+      : s.inputMode === "pointer" ? "M TO CLOSE · W/S OR DRAG TO SCROLL" : "DRAG TO SCROLL · TAP TO CLOSE";
+    f.textC(mapHint, (left + right) / 2, bottom + 18, "#ffffff");
   }
 }
 

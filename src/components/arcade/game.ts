@@ -20,6 +20,10 @@ export interface PixelGame {
   cancel?(): void;
   /** A key went down or up; returns true when the game used it. */
   key(code: string, down: boolean): boolean;
+  /** Optional analog thumbstick input (`-1..1`, positive `y` = up). */
+  stick?(x: number, y: number): void;
+  /** Optional toggle for controller vs keyboard HUD button prompts. */
+  setController?(connected: boolean): void;
   /** Optional hook when the host canvas width changes mid-run. */
   resize?(width: number, height: number): void;
   /** Called when the host tears the game down (stop listening to the store, timers). */

@@ -1,0 +1,112 @@
+# A Little Fire — Standalone macOS & Apple TV (tvOS) Prototype
+
+Standalone native Metal host for **A Little Fire** with full hardware game-controller support (`GCController`), procedural non-workspace worlds, live in-game Graphics Settings, and native `AVAudioEngine` procedural audio.
+
+It reuses the exact same TypeScript simulation (`shared/arcade/little-fire/`), procedural synth (`shared/arcade/pixel/synth.ts` & `ambience.ts`), and Metal + Ray Tracing + MetalFX renderer (`mobile/modules/native-arcade/ios/`).
+
+---
+
+## 1. Run & Test on macOS (Fastest Loop)
+
+Requires macOS 14+ with Xcode Command Line Tools installed. No Xcode project needed.
+
+```bash
+node scripts/run-little-fire-tv.js
+```
+
+What this does:
+1. Rebuilds `mobile/modules/native-arcade/ios/NativeGame.js` from the latest `shared/arcade/` sources.
+2. Compiles the standalone macOS Metal executable into `/tmp/cairn-little-fire-tv-prototype` (cached; only recompiles when Swift files change).
+3. Launches a 1280×720 window (press **⌘F** or use the app menu for Full Screen).
+
+Useful flags:
+- `node scripts/run-little-fire-tv.js --build-only` — compile without launching.
+- `node scripts/run-little-fire-tv.js --force` — force Swift recompilation.
+
+Saves, best score, and graphics settings persist in:
+`~/Library/Application Support/ALittleFirePrototype/save.json`
+(You can reset your saved run anytime from the macOS menu bar: **Clear Saved Run**.)
+
+---
+
+## 2. Build & Deploy to Apple TV (tvOS)
+
+Requires Xcode with the tvOS SDK installed, an Apple Developer account (free or paid), and an Apple TV on the same local network.
+
+### One-time Apple TV pairing
+1. On your **Apple TV**: open **Settings → Remotes and Devices → Remote App and Devices** and leave that screen open.
+2. On your **Mac**: open **Xcode → Window → Devices and Simulators → Devices** (`⇧⌘2`).
+3. Select your Apple TV in the list and enter the 6-digit PIN displayed on the TV.
+
+### Build & Run
+1. If you edited any TypeScript game files, refresh the JS bundle first:
+   ```bash
+   node mobile/scripts/gen-native-arcade.js
+   ```
+2. Open the Xcode project:
+   ```bash
+   open prototypes/little-fire-tv/ALittleFireTV.xcodeproj
+   ```
+3. Select the **ALittleFireTV** target → **Signing & Capabilities**:
+   - Check **Automatically manage signing**.
+   - Choose your **Team** (and customize the Bundle Identifier if needed, e.g. `com.<yourname>.alittlefire.tv`).
+4. Pick your paired **Apple TV** in the Xcode run destination dropdown and press **⌘R**.
+
+### Verify tvOS compilation from the terminal (without signing)
+```bash
+xcrun -sdk appletvos swiftc -swift-version 6 -target arm64-apple-tvos17.0 \
+  -parse-as-library -module-cache-path /tmp/tvos-mc -o /tmp/alittlefire-tv-bin \
+  -framework UIKit -framework AVFoundation -framework Metal -framework MetalFX \
+  -framework JavaScriptCore -framework GameController -framework QuartzCore \
+  prototypes/little-fire-tv/tvOSApp.swift \
+  prototypes/little-fire-tv/GameControllerDriver.swift \
+  prototypes/little-fire-tv/SaveStore.swift \
+  prototypes/little-fire-tv/SoundEngine.swift \
+  mobile/modules/native-arcade/ios/NativeGameView.swift \
+  mobile/modules/native-arcade/ios/NativeRayScene.swift \
+  mobile/modules/native-arcade/ios/NativeGameScript.swift \
+  mobile/modules/native-arcade/ios/NativeGPUTimers.swift
+```
+
+---
+
+## 3. Controls & Auto-Switching Prompts
+
+Any MFi, Xbox, PlayStation, or Switch Pro controller works out of the box on **macOS**, **Apple TV**, and **Cairn Desktop** (Windows/macOS/Linux via the Gamepad API).
+
+HUD prompts automatically switch between controller badges and keyboard keys based on your most recent input.
+
+| Action | Controller | Keyboard |
+|---|---|---|
+| Move (360° analog) | **Left Stick** | `WASD` / Arrow keys |
+| Menu / Sheet navigation | **D-Pad** or **Left Stick** | Arrow keys / `WASD` |
+| Attack / Confirm / Continue | **A** (Cross) or **RT** | `Space` / `Enter` |
+| Interact / Feed Fire / Trade / New Run | **X** (Square) | `E` / `F` |
+| Back / Close / Cancel | **B** (Circle) | `Esc` |
+| Hero / Gear / Camp Sheet | **Y** (Triangle) | `C` |
+| Cycle Sheet Tabs | **LB** / **RB** | `Tab` |
+| Forest / Cave Map | **Menu** (Start) | `M` |
+| Graphics Settings | **Options** (View / Share) *(or **Menu** on Title)* | `G` |
+| Valhalla Toggle (Title) | **LT** | `V` |
+
+---
+
+## 4. Live In-Game Graphics Settings
+
+Press **Options** (controller) or **`G`** (keyboard) on the Title screen or during a run to open the **Graphics** panel over the live 3D scene:
+
+- **Quality:** `LOW` (direct + shadows + bloom) / `BALANCED` (+ GTAO + SSR) / `HIGH` (+ RTGI + volumetrics + dense grass)
+- **Resolution (Crisp):** `1X` / `2X` / `4X`
+- **Temporal AA (TAA):** `ON` / `OFF`
+- **Upscale (TAAU):** `ON` / `OFF`
+- **Bloom / Vignette / Film Grain / Weather FX / Perf HUD**
+
+All changes apply live to both Metal and JS and are saved automatically.
+
+---
+
+## 5. Architecture Notes
+
+- **Procedural worlds (`standalone: true`):** Every new run calls `generateStandaloneWorld()` (`shared/arcade/little-fire/standalone-world.ts`) to seed 4–6 game-specific Little Fire regions and omens. Continuing a saved run restores its saved world (`save.projects`) instead of re-seeding.
+- **Audio (`SoundEngine.swift`):** Uses `AVAudioEngine` with a 12-voice SFX pool + looping stereo ambience beds. Each sound is rendered once from Cairn's shared JS synth (`renderSfx` / `renderAmbience`) and cached as an `AVAudioPCMBuffer`.
+- **tvOS Home-button protection:** `LittleFireTVViewController` subclasses `GCEventViewController` with `controllerUserInteractionEnabled = false` so pressing **B / Menu** stays inside menus instead of exiting to the Apple TV Home Screen.

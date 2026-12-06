@@ -26,7 +26,7 @@ export function drawCharacterSheet(f: PanelsFrame): void {
   f.pill(layout.hero, "HERO", { active: s.sheetTab === "hero", border: accent });
   f.pill(layout.equipment, "GEAR", { active: s.sheetTab === "equipment", border: accent });
   f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: accent });
-  f.pill(layout.close, "CLOSE", { border: "#657495" });
+  f.pill(layout.close, s.controllerConnected ? "B CLOSE" : "CLOSE", { border: "#657495" });
   if (s.sheetTab === "equipment") drawEquipment(f, layout);
   else if (s.sheetTab === "camp") drawCampSheet(f);
   else drawHeroSheet(f, layout);

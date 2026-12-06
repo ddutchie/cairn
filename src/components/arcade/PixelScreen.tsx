@@ -23,6 +23,7 @@ import { RunResults } from "./RunResults";
 import { useContainerDims } from "@/lib/viz/hooks";
 import type { ArcadeData } from "./data";
 import type { GameFactory, PixelGame } from "./game";
+import { createGamepadPoller } from "./gamepad";
 
 export const H = 320;
 export const MIN_W = 180;
@@ -126,10 +127,16 @@ export function PixelScreen({
     });
     const probe = createFrameProbe(game.sim, game.renderer ?? {});
     const ambience = new AmbiencePlayer();
+    const gamepad = createGamepadPoller({
+      key: (code, down) => { game.key(code, down); },
+      stick: (x, y) => game.stick?.(x, y),
+      onActive: () => game.setController?.(true),
+    });
     const frame = (now: number) => {
       if (document.hidden) {
         wasHidden = true;
         clock.reset();
+        gamepad.reset();
         ambience.stop();
         perf.idle();
         raf = requestAnimationFrame(frame);
@@ -140,6 +147,7 @@ export function PixelScreen({
         last = now;
         clock.reset();
       }
+      gamepad.poll(pausedRef.current);
       const gap = Math.min(100, now - last);
       last = now;
       let steps = 0;
@@ -194,6 +202,7 @@ export function PixelScreen({
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.type === "keydown";
+      if (down) game.setController?.(false);
       if (pausedRef.current) {
         // Paused: Space, Enter or P resume, Escape leaves, and the game hears nothing.
         if (down && !e.repeat) {
@@ -242,6 +251,7 @@ export function PixelScreen({
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", cancelPointer);
+      gamepad.reset();
       game.dispose?.();
       perf.destroy();
       ambience.stop();
@@ -277,6 +287,7 @@ export function PixelScreen({
         if (e.button !== 0) return;
         e.preventDefault();
         if (pausedRef.current) return resumeRef.current?.();
+        gameRef.current?.setController?.(false);
         gameRef.current?.down(...toGame(e));
       }}
       onPointerMove={(e) => {

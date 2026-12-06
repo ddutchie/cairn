@@ -42,7 +42,10 @@ export function drawHud(f: HudFrame): void {
   }
 
   // A cutaway: the rest of the HUD stays, with a way out along the bottom.
-  if (s.cutaway && !s.storyCard) f.textC(s.inputMode === "touch" ? "TAP TO SKIP" : "CLICK OR ENTER TO SKIP", frameRect.bottom.cx, frameRect.bottom.y - 36, "#c9bfa3");
+  if (s.cutaway && !s.storyCard) {
+    const skipHint = s.controllerConnected ? "PRESS A TO SKIP" : s.inputMode === "touch" ? "TAP TO SKIP" : "CLICK OR ENTER TO SKIP";
+    f.textC(skipHint, frameRect.bottom.cx, frameRect.bottom.y - 36, "#c9bfa3");
+  }
 
   if (s.storyCard) {
     drawStoryCard(f, s.storyCard, frameRect.bottom, s.storyCardReady);
@@ -56,7 +59,9 @@ export function drawHud(f: HudFrame): void {
 
   // Ambient Cozy Mode: hide all combat HUD clutter and leave only a subtle return caption
   if (s.cozyMode) {
-    const hint = s.inputMode === "pointer" ? "COZY BY THE FIRE · CLICK OR ESC TO RETURN" : "COZY BY THE FIRE · TAP TO RETURN";
+    const hint = s.controllerConnected
+      ? "COZY BY THE FIRE · PRESS B TO RETURN"
+      : s.inputMode === "pointer" ? "COZY BY THE FIRE · CLICK OR ESC TO RETURN" : "COZY BY THE FIRE · TAP TO RETURN";
     const tw = textWidth(hint);
     const pw = Math.min(frameRect.content.rx - frameRect.content.lx, tw + 14);
     const px = Math.round(frameRect.content.cx - pw / 2);
@@ -127,7 +132,7 @@ export function drawHud(f: HudFrame): void {
     const sb2 = s.sheetButtonRect();
     const mb = s.mapButtonRect();
     drawCompassStrip(f, cam, lx, rx, ty + 23);
-    f.pill(sb2, "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
+    f.pill(sb2, s.controllerConnected ? "Y HERO" : "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
     // A new class skill or newly forged weapon: pulsing dot on HERO until the sheet shows it.
     if (s.newSkill || s.newWeapon) {
       const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
@@ -195,7 +200,7 @@ export function drawHud(f: HudFrame): void {
   const ev = s.nearbyEdgeEvent;
   const nomad = s.nearbyRimNomad;
   const npc = s.nearbyNpc;
-  const kbE = s.inputMode === "pointer" ? "E" : null;
+  const kbE = s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
   if (s.canEnterCave) {
     const g = s.guardian;
     const hunting = g && !g.defeated && actForDay(s.day)?.number === 3;
@@ -238,8 +243,8 @@ export function drawHud(f: HudFrame): void {
   } else if (s.canFeedFire) {
     const fb = s.feedButtonRect();
     const label = !s.fire.lit
-      ? s.inputMode === "pointer" ? "LIGHT FIRE" : "TAP: LIGHT FIRE"
-      : s.inputMode === "pointer" ? "FEED FIRE +1W" : "TAP: FEED FIRE";
+      ? (s.inputMode === "pointer" || s.controllerConnected) ? "LIGHT FIRE" : "TAP: LIGHT FIRE"
+      : (s.inputMode === "pointer" || s.controllerConnected) ? "FEED FIRE +1W" : "TAP: FEED FIRE";
     f.bevelButton(fb, label, { shape: "chamfer", bg: "#7e401c", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3 });
   } else if (s.nearbyRunestone) {
     f.bevelButton(s.feedButtonRect(), "READ THE RUNESTONE", {
@@ -321,7 +326,7 @@ export function drawActionButton(f: HudFrame): void {
     bg: down ? "#38202a" : target?.kind === "enemy" ? "#8c2c3c" : "#245874",
     accent: down ? "#ff7242" : target?.kind === "enemy" ? "#ff7a8a" : spec.accent,
     fg: down ? "#ffb347" : "#ffffff",
-    subLabel: down ? "---" : s.inputMode === "pointer" ? "SPC" : "TAP",
+    subLabel: down ? "---" : s.controllerConnected ? "A" : s.inputMode === "pointer" ? "SPC" : "TAP",
     subFg: down ? "#ff8d5c" : "#d8f2ff",
     disabled: down,
     active: !down && s.hero.swingTimer > 0,
