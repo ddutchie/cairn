@@ -121,9 +121,9 @@ final class GameControllerDriver {
             Task { @MainActor in self?.onKey("KeyC", pressed) }
         }
 
-        // Shoulders: cycle Hero / Gear / Camp tabs (and toggle Map when sheet is closed).
+        // Shoulders: LB previous tab, RB next tab (and toggle Map when sheet is closed).
         gp.leftShoulder.pressedChangedHandler = { [weak self] _, _, pressed in
-            Task { @MainActor in self?.onKey("Tab", pressed) }
+            Task { @MainActor in self?.onKey("TabPrev", pressed) }
         }
         gp.rightShoulder.pressedChangedHandler = { [weak self] _, _, pressed in
             Task { @MainActor in self?.onKey("Tab", pressed) }

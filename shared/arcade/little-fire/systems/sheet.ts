@@ -285,9 +285,10 @@ export class SheetSystem {
       this.toggle();
       return true;
     }
-    if (code === "Tab") {
+    if (code === "Tab" || code === "TabPrev") {
+      // RB / Tab: next tab; LB: previous.
       this.tabFocus = false;
-      this.switchTab(1);
+      this.switchTab(code === "TabPrev" ? -1 : 1);
       return true;
     }
     if (code === "KeyM") {

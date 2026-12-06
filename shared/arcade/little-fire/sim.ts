@@ -2977,7 +2977,7 @@ export class LittleFireSim implements RendererPort {
         this.toggleSheet();
         return true;
       }
-      if (isDown && (code === "KeyM" || code === "Tab")) {
+      if (isDown && (code === "KeyM" || code === "Tab" || code === "TabPrev")) {
         this.caveMode.toggleCaveMap();
         if (this.showMap) this.clearMovementInput();
         return true;
@@ -3041,7 +3041,7 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
 
-    if (isDown && code === "Tab" && MAP_OVERLAY_ENABLED) {
+    if (isDown && (code === "Tab" || code === "TabPrev") && MAP_OVERLAY_ENABLED) {
       // Tab: off, near, far, off.
       this.showMap = false;
       if (!this.mapOverlay) { this.mapOverlay = true; this.mapZoom = 0; }
@@ -3050,7 +3050,7 @@ export class LittleFireSim implements RendererPort {
       this.events.push("panel");
       return true;
     }
-    if (isDown && (code === "KeyM" || code === "Tab")) {
+    if (isDown && (code === "KeyM" || code === "Tab" || code === "TabPrev")) {
       this.showMap = !this.showMap;
       if (this.showMap) {
         this.showSheet = false;

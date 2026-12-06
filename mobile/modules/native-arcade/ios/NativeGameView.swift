@@ -3762,23 +3762,51 @@ final class NativeGameView: PlatformView {
                 }
                 float fBase = river ? 0.5 : 0.28;
                 float k = (fBase + (1.0 - fBase) * pow(fresnel, 4.0)) * (river ? 1.0 : saturate(puddle)) * 0.78;
+                // A ray that misses (most, from the high camera) sees the sky, as the traced path and comp.ts.
+                float3 skyGlow = 0.0;
+                float3 sky = rtSky(r, u, skyGlow);
+                srgb = mix(srgb, sky, k * (1.0 - fog));
+                reflectGlow = skyGlow * k * (1.0 - ssrK) * (1.0 - fog);
+                viewReflect = mix(sky, ssrColor, ssrK);
                 ssrK *= k * (1.0 - fog);
-                viewReflect = ssrColor;
-                viewReflectK = ssrK;
+                viewReflectK = k;
             }
         }
-        #if NATIVE_RT
-        if (traced && river && u[78].y > 0.0) {
-            // Foam where water meets anything at its level (comp.ts): eight level rays a unit above
-            // the surface find banks, rocks, posts and legs within 12 units. A bank or a wading
-            // hero stops several; a leaf or a bird one at most.
+        if (river && u[78].y > 0.0 && (traced || u[114].x > 0.5)) {
+            // Foam where water meets anything at its level (comp.ts): eight directions around the
+            // point find banks, rocks, posts and legs within 12 units. A bank or a wading hero fills
+            // several; a leaf or a bird one at most. Traced: level rays a unit above the surface.
+            // Without ray tracing: last frame's depth, a surface standing near the water's height.
             float contact = 0.0, hits = 0.0;
             float spin = fract(blueNoise.read(uint2(in.position.xy) & 63u).r + u[78].w * 0.618034) * 0.785;
+            constexpr sampler fs(filter::nearest, address::clamp_to_edge);
             for (int k = 0; k < 8; k++) {
                 float a = float(k) * 0.785398 + spin;
-                RTHit h = rtCast(in.world + float3(0.0, 0.0, 1.0), float3(cos(a), sin(a), 0.0), 12.0, rtScene, rtMaterials);
-                if (!h.hit) continue;
-                float c = 1.0 - smoothstep(0.0, 12.0, h.t);
+                float c = 0.0;
+                #if NATIVE_RT
+                if (traced) {
+                    RTHit h = rtCast(in.world + float3(0.0, 0.0, 1.0), float3(cos(a), sin(a), 0.0), 12.0, rtScene, rtMaterials);
+                    if (h.hit) c = 1.0 - smoothstep(0.0, 12.0, h.t);
+                } else
+                #endif
+                {
+                    for (int j = 1; j <= 3 && c == 0.0; j++) {
+                        float dist = float(j) * 4.0;
+                        float3 q = in.world + float3(cos(a), sin(a), 0.0) * dist;
+                        float3 d = q - u[68].xyz;
+                        float pz = dot(d, u[71].xyz);
+                        if (pz <= u[70].w) break;
+                        float2 ndc = float2(dot(d, u[69].xyz) * u[68].w, dot(d, u[70].xyz) * u[69].w) / pz;
+                        if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) break;
+                        float2 puv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+                        float od = giDepth.sample(fs, puv + float2(u[67].z, -u[67].w) * 0.5);
+                        float nz = u[70].w, fz = u[71].w;
+                        float oldZ = nz * fz / (fz - od * (fz - nz));
+                        // What stood in front of the water there, and how high it is above the water.
+                        float above = (u[68].z + d.z * (oldZ / pz)) - in.world.z;
+                        if (pz - oldZ > 0.6 && above > 0.3 && above < 12.0) c = 1.0 - smoothstep(0.0, 12.0, dist - 2.0);
+                    }
+                }
                 contact = max(contact, c);
                 hits += step(0.15, c);
             }
@@ -3800,7 +3828,6 @@ final class NativeGameView: PlatformView {
             srgb = mix(srgb, min(mix(srgb, float3(lum * 1.6 + 0.16), 0.85), float3(1.0)), foamK);
             viewFoam = foamK;
         }
-        #endif
         if (passView != 0) {
             float3 v = passView == 1 ? float3(viewAO)
                      : passView == 2 ? viewGI * 2.0

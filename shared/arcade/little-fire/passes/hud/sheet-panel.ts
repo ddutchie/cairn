@@ -33,6 +33,13 @@ export function drawCharacterSheet(f: PanelsFrame): void {
   f.pill(layout.camp, "CAMP", { active: s.sheetTab === "camp", border: tabBorder(s.sheetTab === "camp") });
   f.pill(layout.map, "MAP", { active: s.sheetTab === "map", border: tabBorder(s.sheetTab === "map") });
   f.pill(layout.graphics, "GFX", { active: s.sheetTab === "graphics", border: tabBorder(s.sheetTab === "graphics") });
+  if (s.controllerConnected && s.controllerMode !== "remote") {
+    // Bumper hints over the tab bar: LB to the previous tab, RB to the next.
+    const hintY = layout.hero.y - 7;
+    f.text("< LB", layout.hero.x, hintY, "#8b98bc");
+    const rb = "RB >";
+    f.text(rb, layout.graphics.x + layout.graphics.w - textWidth(rb), hintY, "#8b98bc");
+  }
   f.pill(layout.close, s.controllerMode === "remote" ? "<" : s.controllerConnected ? "B" : "X", { border: "#657495" });
 
   if (s.sheetTab === "equipment") drawEquipment(f, layout);

@@ -601,7 +601,7 @@ export class BasecampSim {
     }
     if (this.state !== "play") return false;
 
-    if (isDown && (code === "KeyL" || code === "Tab")) {
+    if (isDown && (code === "KeyL" || (code === "Tab" || code === "TabPrev"))) {
       this.showLog = !this.showLog;
       this.events.push("log");
       return true;
