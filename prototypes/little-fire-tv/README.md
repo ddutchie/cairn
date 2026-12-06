@@ -89,6 +89,17 @@ HUD prompts automatically switch between controller badges and keyboard keys bas
 | Graphics Settings | **Options** (View / Share) *(or **Menu** on Title)* | `G` |
 | Valhalla Toggle (Title) | **LT** | `V` |
 
+### Apple TV Siri Remote (`GCMicroGamepad`)
+If no Xbox/PlayStation/MFi controller is connected on Apple TV, the Siri Remote works automatically (and yields immediately if a full controller connects):
+
+| Action | Siri Remote |
+|---|---|
+| Move (360° analog) / Menu nav | **Touch surface / Clickpad ring** |
+| Attack / Chop / Confirm / Continue | **Clickpad Center** |
+| Interact (Feed fire, Trade, Cave, Torch) | **Play / Pause** |
+| Back / Close | **Back (`<`)** |
+| Open Hero / Gear / Camp Sheet | **Hold Back (`<`)** (~0.5 s) |
+
 ---
 
 ## 4. Live In-Game Graphics Settings
