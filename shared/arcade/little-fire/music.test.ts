@@ -42,6 +42,7 @@ describe("Little Fire Nordic music & stereo soundscapes", () => {
 
     expect(computeMusicLevels(baseInput({ inCave: true, space: "cave" }))).toHaveProperty("cave");
     expect(computeMusicLevels(baseInput({ inCave: true, space: "crypt" }))).toHaveProperty("crypt");
+    expect(computeMusicLevels(baseInput({ inCave: true, space: "chamber" }))).toEqual({ cave: 0.38 });
     expect(computeMusicLevels(baseInput({ afterlife: true }))).toHaveProperty("valhalla");
   });
 

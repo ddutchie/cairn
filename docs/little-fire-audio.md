@@ -54,8 +54,19 @@ All tracks share a **D / A modal tonal center** (D Dorian, D Aeolian, A Aeolian,
 | `crypt` | The Sunken Crypt | A Phrygian · 58 · 8 | −26 | Deep crypt & sanctum |
 | `valhalla` | Ashen Realm | D Phrygian · 84 · 8 | −24 | Valhalla / Afterlife daytime & dusk |
 
-### Musical Stingers (−21 LUFS, stereo)
-`sting-act` (Act I–IV banner), `sting-valhalla` (Valhalla gate), `sting-oath` (Oath sworn), `sting-relic` (Cavern relic), `sting-level` (Hero level / class skill), `sting-victory` (Cinder Trial dawn), `sting-gameover` (elegy).
+### Musical Stingers (−21 LUFS, stereo, auto-ducks music to 28%)
+
+| Stinger ID | Trigger |
+|---|---|
+| `sting-victory` | Titan slain, Cave Boss slain, Cavern Guardian slain, Hearth Ward (Night 6), Cinder Trial won (Night 12), Epilogue card |
+| `sting-act` | Act I–IV opening story cards |
+| `sting-valhalla` | Valhalla unlock card |
+| `sting-oath` | Swearing a Valhalla oath |
+| `sting-relic` | Claiming a relic from a cavern boss chest |
+| `sting-level` | Hero level-up / armor & class skill unlock at dawn |
+| `sting-gameover` | Run ended (fire extinguished or hero fallen) |
+
+When a cavern boss chamber is cleared (`space === "chamber"`, no living boss), music eases down to quiet `cave` stillness (`0.38`) while you open the relic chest instead of returning to tense `crypt` music.
 
 ---
 

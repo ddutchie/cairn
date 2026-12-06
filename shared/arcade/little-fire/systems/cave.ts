@@ -296,7 +296,7 @@ export class CaveMode {
     g.hp = 0;
     this.guardianFoe = null;
     this.ctx.addScore(GUARDIAN_SCORE);
-    this.ctx.events.push("win");
+    this.ctx.events.push("win", "sting-victory");
     this.ctx.banner(`THE GUARDIAN IS SLAIN · ACT III WON (+${GUARDIAN_SCORE})`, "#ffd58c");
   }
 
@@ -612,7 +612,7 @@ export class CaveMode {
     this.ctx.relics = taken!;
     this.ctx.syncUpgradeStats();
     this.leaveCave();
-    this.ctx.events.push("boon");
+    this.ctx.events.push("boon", "sting-relic");
     this.ctx.banner(`FOUND ${RELIC_BY_ID[id].name}${level === 2 ? " II" : ""}`, "#ffd58c");
     return true;
   }

@@ -140,6 +140,11 @@ export function ArcadeFxPopover({
             <SegmentedControl ariaLabel="Vignette" size="sm" options={VIGNETTE} value={fx.vignette} onChange={(v) => update({ vignette: v })} />
           </div>
           <div className="flex flex-col gap-1.5">
+            <span className="text-sm text-[var(--text-primary)]">Music volume</span>
+            <SegmentedControl ariaLabel="Music volume" size="sm" options={VOLUME} value={fx.musicVolume} onChange={(v) => update({ musicVolume: v })} />
+            <span className="text-2xs text-[var(--text-tertiary)]">Adaptive Nordic soundtrack and stingers</span>
+          </div>
+          <div className="flex flex-col gap-1.5">
             <span className="text-sm text-[var(--text-primary)]">Effects volume</span>
             <SegmentedControl ariaLabel="Effects volume" size="sm" options={VOLUME} value={fx.sfxVolume} onChange={(v) => update({ sfxVolume: v })} />
           </div>

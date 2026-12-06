@@ -197,7 +197,7 @@ export class SoundSystem {
     let bossActive = false;
     let bossEnraged = false;
     for (const e of this.ctx.enemies) {
-      if (e.isBoss && e.hp > 0 && !e.dormant) {
+      if ((e.isBoss || e.caveBoss || e.guardian) && e.hp > 0 && !e.dormant) {
         bossActive = true;
         if (e.hp < e.maxHp * 0.5) bossEnraged = true;
       }

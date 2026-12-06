@@ -59,7 +59,11 @@ export function computeMusicLevels(input: MusicDirectorInput): MusicLevels {
     };
   }
   if (input.inCave) {
-    const isCrypt = input.space === "crypt" || input.space === "chamber";
+    // Cleared boss chamber: calm, relieved cavern stillness while opening the relic chest.
+    if (input.space === "chamber") {
+      return { cave: 0.38 };
+    }
+    const isCrypt = input.space === "crypt";
     const combatLift = clamp((input.danger - 1.5) * 0.22, 0, 0.55);
     return {
       ...(isCrypt ? { crypt: 0.82 } : { cave: 0.82 }),

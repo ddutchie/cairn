@@ -21,6 +21,12 @@ final class SoundEngine {
         "dusk", "night-base", "night-combat", "boss", "boss-enraged",
         "cave", "crypt", "valhalla",
     ]
+    private static let musicStingers: Set<String> = [
+        "sting-act", "sting-valhalla", "sting-oath", "sting-relic",
+        "sting-level", "sting-victory", "sting-gameover",
+    ]
+    /// Legacy short synth cues superseded when paired with a full Nordic stinger in the same frame.
+    private static let supersededByStinger: Set<String> = ["win", "over", "boon"]
 
     private let renderAudio: AudioRenderer
     private let audioAssetsDir: URL?
@@ -30,6 +36,7 @@ final class SoundEngine {
     private let ambMixer = AVAudioMixerNode()
     private let musicMixer = AVAudioMixerNode()
     private let musicReverb = AVAudioUnitReverb()
+    private let stingerMixer = AVAudioMixerNode()
     private let masterBus = AVAudioMixerNode()
     private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
@@ -52,6 +59,12 @@ final class SoundEngine {
     private var musicPending: Set<String> = []
     private var musicTargets: [String: Float] = [:]
     private var musicCurrent: [String: Float] = [:]
+    private var musicBaseVolume: Float = SoundEngine.musicBusLevel
+    private var musicDuck: Float = 1.0
+    private var musicDuckUntil: CFTimeInterval = 0
+    private var stingerPlayer: AVAudioPlayerNode?
+    private var stingerBuffers: [String: AVAudioPCMBuffer] = [:]
+    private var stingerPending: Set<String> = []
     private var musicTimer: Timer?
     private var started = false
 
@@ -82,6 +95,7 @@ final class SoundEngine {
         engine.attach(ambMixer)
         engine.attach(musicMixer)
         engine.attach(musicReverb)
+        engine.attach(stingerMixer)
         engine.attach(masterBus)
         engine.attach(limiter)
 
@@ -89,7 +103,8 @@ final class SoundEngine {
         // music sits slightly higher for living-room TV clarity, and the master limiter catches peaks.
         sfxMixer.outputVolume = Self.busLevel
         ambMixer.outputVolume = Self.busLevel
-        musicMixer.outputVolume = Self.musicBusLevel
+        musicMixer.outputVolume = musicBaseVolume
+        stingerMixer.outputVolume = Self.musicBusLevel
 
         sfxReverb.loadFactoryPreset(.smallRoom)
         sfxReverb.wetDryMix = 10
@@ -103,6 +118,7 @@ final class SoundEngine {
         engine.connect(ambMixer, to: masterBus, format: nil)
         engine.connect(musicMixer, to: musicReverb, format: nil)
         engine.connect(musicReverb, to: masterBus, format: nil)
+        engine.connect(stingerMixer, to: masterBus, format: nil)
         engine.connect(masterBus, to: limiter, format: nil)
         engine.connect(limiter, to: mainMixer, format: nil)
 
@@ -141,6 +157,7 @@ final class SoundEngine {
         for p in sfxPlayers { p.stop() }
         for p in ambPlayers.values { p.stop() }
         for p in musicPlayers.values { p.stop() }
+        stingerPlayer?.stop()
         engine.stop()
         started = false
     }
@@ -153,8 +170,15 @@ final class SoundEngine {
         switch type {
         case "events":
             if let list = msg["list"] as? [String] {
+                let hasStinger = list.contains { Self.musicStingers.contains($0) }
                 for event in list {
-                    playSfx(event, gain: 0.7, pan: 0)
+                    if Self.musicStingers.contains(event) {
+                        playStinger(event)
+                    } else if hasStinger && Self.supersededByStinger.contains(event) {
+                        continue
+                    } else {
+                        playSfx(event, gain: 0.7, pan: 0)
+                    }
                 }
             }
         case "soundCues":
@@ -176,11 +200,16 @@ final class SoundEngine {
         case "music":
             let levels = msg["music"] as? [String: Any] ?? [:]
             updateMusic(levels)
-        case "fx":
-            if let fx = msg["fx"] as? [String: Any] {
+        case "fx", "fxPatch":
+            let fx = (msg["fx"] as? [String: Any]) ?? (msg["patch"] as? [String: Any])
+            if let fx {
                 if let sfx = fx["sfxVolume"] as? Double { sfxMixer.outputVolume = Float(sfx) * Self.busLevel }
                 if let amb = fx["ambienceVolume"] as? Double { ambMixer.outputVolume = Float(amb) * Self.busLevel }
-                if let mus = fx["musicVolume"] as? Double { musicMixer.outputVolume = Float(mus) * Self.musicBusLevel }
+                if let mus = fx["musicVolume"] as? Double {
+                    musicBaseVolume = Float(mus) * Self.musicBusLevel
+                    musicMixer.outputVolume = musicBaseVolume * musicDuck
+                    stingerMixer.outputVolume = musicBaseVolume
+                }
             }
         default:
             break
@@ -380,8 +409,51 @@ final class SoundEngine {
         try? out.write(to: url, options: .atomic)
     }
 
+    private func playStinger(_ id: String) {
+        if let buf = stingerBuffers[id] {
+            scheduleStinger(buf, id: id)
+            return
+        }
+        if let baked = loadBakedAudio(sub: "stingers", name: id) {
+            stingerBuffers[id] = baked
+            scheduleStinger(baked, id: id)
+            return
+        }
+        guard !stingerPending.contains(id) else { return }
+        stingerPending.insert(id)
+        renderAudio("renderStinger", id) { [weak self] rate, bytes in
+            guard let self else { return }
+            self.stingerPending.remove(id)
+            guard let buf = Self.makeStereoBuffer(rate: rate, bytes: bytes) else { return }
+            self.stingerBuffers[id] = buf
+            self.scheduleStinger(buf, id: id)
+        }
+    }
+
+    private func scheduleStinger(_ buffer: AVAudioPCMBuffer, id: String) {
+        if stingerPlayer == nil {
+            let node = AVAudioPlayerNode()
+            engine.attach(node)
+            engine.connect(node, to: stingerMixer, format: buffer.format)
+            stingerPlayer = node
+        }
+        guard ensureStarted(), let player = stingerPlayer else { return }
+        player.stop()
+        player.volume = 1.0
+        player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+        player.play()
+        let secs = Double(buffer.frameLength) / buffer.format.sampleRate
+        musicDuckUntil = max(musicDuckUntil, CACurrentMediaTime() + secs * 0.78)
+        print(String(format: "[SoundEngine] stinger: %@ (%.1fs)", id, secs))
+    }
+
     private func stepMusicFade() {
         let dt: Float = 1.0 / 30.0
+        let duckTarget: Float = CACurrentMediaTime() < musicDuckUntil ? 0.28 : 1.0
+        let duckRate: Float = duckTarget < musicDuck ? 12.0 : 2.2
+        musicDuck += (duckTarget - musicDuck) * (1 - exp(-duckRate * dt))
+        musicMixer.outputVolume = musicBaseVolume * musicDuck
+
         for track in Self.musicTracks {
             let want = musicTargets[track] ?? 0
             let cur = musicCurrent[track] ?? 0

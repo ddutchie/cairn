@@ -178,7 +178,7 @@ export type LittleFireEvent =
   | "heartbeat"
   | "wave"
   | "phase"
-  | `sting-${"dawn" | "dusk" | "night" | "wave" | "cleared" | "boss" | "cave"}`
+  | `sting-${"dawn" | "dusk" | "night" | "wave" | "cleared" | "boss" | "cave" | "act" | "valhalla" | "oath" | "relic" | "level" | "victory" | "gameover"}`
   | "wood-pickup"
   | "ember-reclaim"
   | "build"
@@ -3299,6 +3299,7 @@ export class LittleFireSim implements RendererPort {
       return;
     }
     this.oaths.push(id);
+    this.events.push("sting-oath");
     if (id === "no-torches" || id === "lantern-bearer") this.torches.length = 0;
     if (id === "open-ground") this.stormSystem.windbreak = null;
     if (id === "glass-hero") this.syncUpgradeStats();
@@ -3889,6 +3890,6 @@ export class LittleFireSim implements RendererPort {
     this.bannerColor = "#ff4d6d";
     this.overFocus = focus;
     this.overAt = this.t;
-    this.events.push("over");
+    this.events.push("over", "sting-gameover");
   }
 }

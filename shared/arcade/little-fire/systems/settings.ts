@@ -8,9 +8,11 @@ import {
   arcadeFx,
   QUALITY_TIERS,
   setArcadeFx,
+  VOLUME_LEVELS,
   type ArcadeFx,
   type CrispLevel,
   type VignetteLevel,
+  type VolumeLevel,
 } from "../../pixel/fx-settings";
 import { hudFrame, type PixelHud } from "../../pixel/hud";
 import { inRect, type Rect } from "../../pixel/ui";
@@ -24,6 +26,8 @@ export interface SettingsRowDef {
 
 const CRISP_LEVELS: readonly CrispLevel[] = [0, 2, 4];
 const VIGNETTE_LEVELS: readonly VignetteLevel[] = ["off", "soft", "strong"];
+const VOLUME_VALUES: readonly VolumeLevel[] = VOLUME_LEVELS.map(([v]) => v);
+const volumeLabel = (v: VolumeLevel): string => (VOLUME_LEVELS.find(([k]) => k === v)?.[1] ?? "FULL").toUpperCase();
 
 function cycle<T>(list: readonly T[], current: T, dir: 1 | -1): T {
   const idx = list.indexOf(current);
@@ -79,6 +83,24 @@ const ALL_GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
     label: "WEATHER FX",
     value: (fx) => (fx.weather ? "ON" : "OFF"),
     step: (fx) => ({ weather: !fx.weather }),
+  },
+  {
+    id: "musicVolume",
+    label: "MUSIC",
+    value: (fx) => volumeLabel(fx.musicVolume),
+    step: (fx, dir) => ({ musicVolume: cycle(VOLUME_VALUES, fx.musicVolume, dir) }),
+  },
+  {
+    id: "ambienceVolume",
+    label: "AMBIENCE",
+    value: (fx) => volumeLabel(fx.ambienceVolume),
+    step: (fx, dir) => ({ ambienceVolume: cycle(VOLUME_VALUES, fx.ambienceVolume, dir) }),
+  },
+  {
+    id: "sfxVolume",
+    label: "SFX",
+    value: (fx) => volumeLabel(fx.sfxVolume),
+    step: (fx, dir) => ({ sfxVolume: cycle(VOLUME_VALUES, fx.sfxVolume, dir) }),
   },
   {
     id: "perfOverlay",
