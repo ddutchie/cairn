@@ -2163,77 +2163,88 @@ export class LittleFireSim implements RendererPort {
     }
 
     if (this.heroClass === "melee") {
-      this.hero.attackCd += weapon.cooldown;
-      const cleaveR = range + 4;
-      const bash = this.hasSkill("shield-bash");
-      let hitAny = false;
-      for (const e of this.enemies) {
-        if (e.hp <= 0 || foeIgnored(e)) continue;
-        if (outOfBladeReach(e)) continue;
-        const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
-        const ed = Math.hypot(ex, ey);
-        if (ed <= cleaveR) {
-          // Wide forward cleave arc (~195°) plus point-blank ring so enemies right on top always connect
-          const dot = ed > 0.01 ? (ex * ux + ey * uy) / ed : 1;
-          if ((ed <= 18 || dot >= (weapon.cleave ? -0.45 : -0.15)) && this.hasClearAttackLine(e.x, e.y)) {
-            this.damageEnemy(e, scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
-            if (bash && e.hp > 0) this.shieldBash(e);
-            hitAny = true;
-          }
-        }
-      }
-      for (const pot of this.caveRoom?.pots ?? []) {
-        if (pot.broken) continue;
-        const px = pot.x - this.hero.x, py = pot.y - this.hero.y;
-        const distance = Math.hypot(px, py);
-        if (distance <= cleaveR && (distance <= 18 || px * ux + py * uy > -distance * 0.15) &&
-          this.hasClearAttackLine(pot.x, pot.y)) {
-          this.caveMode.breakCavePot(pot);
-        }
-      }
-      if (!hitAny && nearTree && nearTree.d <= cleaveR + 8) {
-        this.hero.forgedSwing = false;
-        this.woodlandSystem.chopTree(nearTree.tr);
-      }
-      this.particleSystem.spawnBurst(this.hero.x + ux * 20, this.hero.y + uy * 20, this.hero.z + 10, "#ff9e44", 7);
+      this.performMeleeAttack({ ux, uy, range, scaledDamage, weapon, nearTree });
       return true;
     }
 
-    this.hero.attackCd += weapon.cooldown;
+    this.performRangedAttack({ ux, uy, dist, range, scaledDamage, forged, weapon, spec, aimEnemy });
+    return true;
+  }
+
+  private performMeleeAttack(a: {
+    ux: number; uy: number; range: number; scaledDamage: number;
+    weapon: (typeof WEAPONS)[HeroClass][WeaponId];
+    nearTree: { tr: TreeNode; d: number } | undefined;
+  }): void {
+    this.hero.attackCd += a.weapon.cooldown;
+    const cleaveR = a.range + 4;
+    const bash = this.hasSkill("shield-bash");
+    let hitAny = false;
+    for (const e of this.enemies) {
+      if (e.hp <= 0 || foeIgnored(e) || outOfBladeReach(e)) continue;
+      const ex = e.x - this.hero.x, ey = e.y - this.hero.y;
+      const ed = Math.hypot(ex, ey);
+      if (ed <= cleaveR) {
+        // Wide forward cleave arc (~195°) plus point-blank ring so enemies right on top always connect
+        const dot = ed > 0.01 ? (ex * a.ux + ey * a.uy) / ed : 1;
+        if ((ed <= 18 || dot >= (a.weapon.cleave ? -0.45 : -0.15)) && this.hasClearAttackLine(e.x, e.y)) {
+          this.damageEnemy(e, a.scaledDamage, ex / (ed || 1), ey / (ed || 1), true, false);
+          if (bash && e.hp > 0) this.shieldBash(e);
+          hitAny = true;
+        }
+      }
+    }
+    for (const pot of this.caveRoom?.pots ?? []) {
+      if (pot.broken) continue;
+      const px = pot.x - this.hero.x, py = pot.y - this.hero.y;
+      const distance = Math.hypot(px, py);
+      if (distance <= cleaveR && (distance <= 18 || px * a.ux + py * a.uy > -distance * 0.15) &&
+        this.hasClearAttackLine(pot.x, pot.y)) {
+        this.caveMode.breakCavePot(pot);
+      }
+    }
+    if (!hitAny && a.nearTree && a.nearTree.d <= cleaveR + 8) {
+      this.hero.forgedSwing = false;
+      this.woodlandSystem.chopTree(a.nearTree.tr);
+    }
+    this.particleSystem.spawnBurst(this.hero.x + a.ux * 20, this.hero.y + a.uy * 20, this.hero.z + 10, "#ff9e44", 7);
+  }
+
+  private performRangedAttack(a: {
+    ux: number; uy: number; dist: number; range: number; scaledDamage: number; forged: boolean;
+    weapon: (typeof WEAPONS)[HeroClass][WeaponId];
+    spec: (typeof HERO_SPECS)[HeroClass];
+    aimEnemy: Enemy | null;
+  }): void {
+    this.hero.attackCd += a.weapon.cooldown;
     // Mystic bolts are quickened to land reliably on swooping bats and lunging stalkers.
     const speed = this.heroClass === "range" ? 6.2 : this.heroClass === "magic" ? 5.4 : 4.8;
     const startZ = this.hero.z + 11;
-    const targetZ = aimEnemy ? aimEnemy.z + (FOES[aimEnemy.kind].flies ? 5 : 8) : startZ;
-    const travelTicks = Math.max(4, dist / speed);
-    const vz = aimEnemy ? clamp((targetZ - startZ) / travelTicks, -2.2, 2.2) : 0;
-    const startX = this.hero.x + ux * 10, startY = this.hero.y + uy * 10;
-    if (!this.hasClearAttackLine(startX, startY)) return true;
+    const targetZ = a.aimEnemy ? a.aimEnemy.z + (FOES[a.aimEnemy.kind].flies ? 5 : 8) : startZ;
+    const travelTicks = Math.max(4, a.dist / speed);
+    const vz = a.aimEnemy ? clamp((targetZ - startZ) / travelTicks, -2.2, 2.2) : 0;
+    const startX = this.hero.x + a.ux * 10, startY = this.hero.y + a.uy * 10;
+    if (!this.hasClearAttackLine(startX, startY)) return;
     const ranger = this.heroClass === "range";
     const rope = ranger && this.hasSkill("rope-arrows") && ++this.skillShots % ROPE_EVERY === 0;
     this.projectiles.push({
       id: this.nextId++,
       cls: this.heroClass,
-      x: startX,
-      y: startY,
-      z: startZ,
-      vx: ux * speed,
-      vy: uy * speed,
-      vz,
-      damage: scaledDamage,
-      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + weapon.splash
+      x: startX, y: startY, z: startZ,
+      vx: a.ux * speed, vy: a.uy * speed, vz,
+      damage: a.scaledDamage,
+      splash: this.heroClass === "magic" ? 34 + this.upgrades.power * 5 + a.weapon.splash
         : ranger && this.hasSkill("explosive-tips") ? EXPLOSIVE_SPLASH * BLAST_SPLASH[this.relicLevel("blast-powder")] : 0,
-      forged,
-      pierce: weapon.pierce,
+      forged: a.forged,
+      pierce: a.weapon.pierce,
       burn: ranger && this.hasSkill("fire-arrows") ? true : undefined,
       rope: rope || undefined,
-      life: Math.ceil(range / speed) + 8,
-      color: spec.accent,
+      life: Math.ceil(a.range / speed) + 8,
+      color: a.spec.accent,
     });
-
     if (this.heroClass === "magic") {
-      this.particleSystem.spawnBurst(this.hero.x + ux * 12, this.hero.y + uy * 12, this.hero.z + 10, forged ? "#ffad58" : "#2ee6c8", 12);
+      this.particleSystem.spawnBurst(this.hero.x + a.ux * 12, this.hero.y + a.uy * 12, this.hero.z + 10, a.forged ? "#ffad58" : "#2ee6c8", 12);
     }
-    return true;
   }
 
   /** The foe a thrown axe would fly at: the one aimed at, else the nearest past the blade's reach. */
@@ -2619,61 +2630,58 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.state === "play" && this.dragOrigin && !this.dragMoved && !this.dismissingTrade && !this.caveChestOpen) {
       const w = this.raycast?.(this.dragOrigin.x, this.dragOrigin.y) ?? null;
-      if (w) {
-        if (this.cave) {
-          const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 18 &&
-            this.hasClearAttackLine(e.x, e.y));
-          if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange) {
-            this.performAction(foe.x, foe.y);
-          } else if (this.canDrainCaveLake && Math.hypot(this.cave.sluice.x - w.x, this.cave.sluice.y - w.y) < 18) {
-            this.performAction(this.cave.sluice.x, this.cave.sluice.y);
-          } else if (this.nearbyCrackedWall && Math.hypot(this.nearbyCrackedWall.x - w.x, this.nearbyCrackedWall.y - w.y) < 16) {
-            this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
-          } else {
-            const pot = this.caveRoom?.pots.find(pot => !pot.broken && Math.hypot(pot.x - w.x, pot.y - w.y) < 12 &&
-              Math.hypot(pot.x - this.hero.x, pot.y - this.hero.y) <= this.heroAttackRange &&
-              this.hasClearAttackLine(pot.x, pot.y));
-            if (pot) this.performAction(pot.x, pot.y);
-            else if (this.canWalkTo(w.x, w.y)) this.moveTarget = w;
-          }
-          this.cancel();
-          return;
-        }
-        const tappedEv = this.edgeEvent && !this.edgeEvent.claimed && Math.hypot(w.x - this.edgeEvent.x, w.y - this.edgeEvent.y) < 34 ? this.edgeEvent : null;
-        const nm = this.rimNomad;
-        const tappedNomad = nm && (Math.hypot(w.x - nm.x, w.y - nm.y) < 32 || Math.hypot(w.x - nm.fireX, w.y - nm.fireY) < 28) ? nm : null;
-        const tappedNpc = this.npcs.find((n) => Math.hypot(w.x - n.x, w.y - n.y) < 32 || Math.hypot(w.x - n.fireX, w.y - n.fireY) < 28);
-        const tappedPenguin = this.fire.lit
-          ? this.penguins.find(
-              (p) => Math.hypot(p.x - this.fire.x, p.y - this.fire.y) <= 64 && Math.hypot(w.x - p.x, w.y - p.y) < 28,
-            )
-          : undefined;
-        if (tappedEv && Math.hypot(this.hero.x - tappedEv.x, this.hero.y - tappedEv.y) <= 58) {
-          this.claimEdgeEvent(tappedEv);
-        } else if (tappedNomad && Math.hypot(this.hero.x - tappedNomad.fireX, this.hero.y - tappedNomad.fireY) <= 58) {
-          this.openNomadTrade(tappedNomad);
-        } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
-          this.openNpcTrade(tappedNpc);
-        } else if (tappedPenguin) {
-          this.enterCozyMode(tappedPenguin);
-        } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
-          this.feedFire();
-        } else {
-          const tappedEnemy = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 26);
-          const tappedTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - w.x, tr.y - w.y) < 24);
-          if (tappedEnemy && Math.hypot(tappedEnemy.x - this.hero.x, tappedEnemy.y - this.hero.y) <= this.heroAttackRange + 12) {
-            this.performAction(tappedEnemy.x, tappedEnemy.y);
-          } else if (tappedTree && Math.hypot(tappedTree.x - this.hero.x, tappedTree.y - this.hero.y) <= 52) {
-            this.performAction(tappedTree.x, tappedTree.y);
-          } else {
-            this.moveTarget = this.cave ? w : { x: clamp(w.x, -WORLD_R, WORLD_R), y: clamp(w.y, -WORLD_R, WORLD_R) };
-          }
-        }
-      } else {
-        this.performAction();
-      }
+      if (!w) this.performAction();
+      else if (this.cave) this.onCaveTap(w);
+      else this.onSurfaceTap(w);
     }
     this.cancel();
+  }
+
+  private onCaveTap(w: { x: number; y: number }): void {
+    const foe = this.enemies.find(e => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 18 && this.hasClearAttackLine(e.x, e.y));
+    if (foe && Math.hypot(foe.x - this.hero.x, foe.y - this.hero.y) <= this.heroAttackRange) {
+      this.performAction(foe.x, foe.y);
+    } else if (this.canDrainCaveLake && Math.hypot(this.cave!.sluice.x - w.x, this.cave!.sluice.y - w.y) < 18) {
+      this.performAction(this.cave!.sluice.x, this.cave!.sluice.y);
+    } else if (this.nearbyCrackedWall && Math.hypot(this.nearbyCrackedWall.x - w.x, this.nearbyCrackedWall.y - w.y) < 16) {
+      this.performAction(this.nearbyCrackedWall.x, this.nearbyCrackedWall.y);
+    } else {
+      const pot = this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - w.x, p.y - w.y) < 12 &&
+        Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= this.heroAttackRange && this.hasClearAttackLine(p.x, p.y));
+      if (pot) this.performAction(pot.x, pot.y);
+      else if (this.canWalkTo(w.x, w.y)) this.moveTarget = w;
+    }
+  }
+
+  private onSurfaceTap(w: { x: number; y: number }): void {
+    const tappedEv = this.edgeEvent && !this.edgeEvent.claimed && Math.hypot(w.x - this.edgeEvent.x, w.y - this.edgeEvent.y) < 34 ? this.edgeEvent : null;
+    const nm = this.rimNomad;
+    const tappedNomad = nm && (Math.hypot(w.x - nm.x, w.y - nm.y) < 32 || Math.hypot(w.x - nm.fireX, w.y - nm.fireY) < 28) ? nm : null;
+    const tappedNpc = this.npcs.find((n) => Math.hypot(w.x - n.x, w.y - n.y) < 32 || Math.hypot(w.x - n.fireX, w.y - n.fireY) < 28);
+    const tappedPenguin = this.fire.lit
+      ? this.penguins.find((p) => Math.hypot(p.x - this.fire.x, p.y - this.fire.y) <= 64 && Math.hypot(w.x - p.x, w.y - p.y) < 28)
+      : undefined;
+    if (tappedEv && Math.hypot(this.hero.x - tappedEv.x, this.hero.y - tappedEv.y) <= 58) {
+      this.claimEdgeEvent(tappedEv);
+    } else if (tappedNomad && Math.hypot(this.hero.x - tappedNomad.fireX, this.hero.y - tappedNomad.fireY) <= 58) {
+      this.openNomadTrade(tappedNomad);
+    } else if (tappedNpc && Math.hypot(this.hero.x - tappedNpc.fireX, this.hero.y - tappedNpc.fireY) <= 58) {
+      this.openNpcTrade(tappedNpc);
+    } else if (tappedPenguin) {
+      this.enterCozyMode(tappedPenguin);
+    } else if (Math.hypot(w.x - this.fire.x, w.y - this.fire.y) < 30 && this.canFeedFire) {
+      this.feedFire();
+    } else {
+      const tappedEnemy = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - w.x, e.y - w.y) < 26);
+      const tappedTree = this.trees.find((tr) => tr.respawnTimer === 0 && Math.hypot(tr.x - w.x, tr.y - w.y) < 24);
+      if (tappedEnemy && Math.hypot(tappedEnemy.x - this.hero.x, tappedEnemy.y - this.hero.y) <= this.heroAttackRange + 12) {
+        this.performAction(tappedEnemy.x, tappedEnemy.y);
+      } else if (tappedTree && Math.hypot(tappedTree.x - this.hero.x, tappedTree.y - this.hero.y) <= 52) {
+        this.performAction(tappedTree.x, tappedTree.y);
+      } else {
+        this.moveTarget = { x: clamp(w.x, -WORLD_R, WORLD_R), y: clamp(w.y, -WORLD_R, WORLD_R) };
+      }
+    }
   }
 
   cancel(): void {
