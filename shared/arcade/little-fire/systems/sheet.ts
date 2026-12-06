@@ -32,6 +32,8 @@ export interface SheetCtx {
   readonly W: number;
   readonly H: number;
   readonly hud: PixelHud;
+  /** A gamepad is driving: the tab row makes room for LB / RB labels. */
+  readonly bumperHints: boolean;
   readonly day: number;
   readonly cave: unknown;
   readonly fire: { x: number; y: number };
@@ -86,8 +88,12 @@ export class SheetSystem {
     const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(s.W / 2)) + 8 : x + 8;
     const controlsW = x + w - 8 - controlsX;
     const tabGap = 2;
-    const tabW = Math.floor((controlsW - tabGap * 5) / 6);
-    const tab = (i: number) => ({ x: controlsX + i * (tabW + tabGap), y: y + 8, w: tabW, h: 21 });
+    // With a gamepad, an LB slot before the first tab and an RB slot after the last (before close).
+    const bumperW = s.bumperHints ? 13 : 0, bumperSpan = s.bumperHints ? bumperW + tabGap : 0;
+    const tabW = Math.floor((controlsW - tabGap * 5 - bumperSpan * 2) / 6);
+    const tab = (i: number) => ({ x: controlsX + bumperSpan + i * (tabW + tabGap) + (i === 5 ? bumperSpan : 0), y: y + 8, w: tabW, h: 21 });
+    const lb = s.bumperHints ? { x: controlsX, y: y + 8, w: bumperW, h: 21 } : null;
+    const rb = s.bumperHints ? { x: tab(4).x + tabW + tabGap, y: y + 8, w: bumperW, h: 21 } : null;
     const rowH = h >= 274 ? 23 : h >= 222 ? 19 : 15;
     const gearHeight = 25 + 3 * (rowH + 3) + 5 + 36;
     const equipY = wide ? Math.min(y + h - 30, y + 54 + gearHeight) : y + h - 30;
@@ -119,7 +125,7 @@ export class SheetSystem {
       h: gfxRowH,
     }));
     return { panel, window, slots, items, relicRows, graphicsRows, equip, detailY,
-      hero: tab(0), equipment: tab(1), camp: tab(2), map: tab(3), graphics: tab(4), close: tab(5) };
+      hero: tab(0), equipment: tab(1), camp: tab(2), map: tab(3), graphics: tab(4), close: tab(5), lb, rb };
   }
 
   get campSites(): CampSite[] {

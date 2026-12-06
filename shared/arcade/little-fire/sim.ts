@@ -1706,6 +1706,7 @@ export class LittleFireSim implements RendererPort {
       get W() { return sim.W; },
       get H() { return sim.H; },
       get hud() { return sim.hud; },
+      get bumperHints() { return sim.controllerConnected && sim.controllerMode !== "remote"; },
       get day() { return sim.day; },
       get cave() { return sim.cave; },
       get fire() { return sim.fire; },
