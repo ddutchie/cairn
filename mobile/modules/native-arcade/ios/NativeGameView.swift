@@ -2248,7 +2248,11 @@ final class NativeGameView: PlatformView {
     }
 
     func setController(_ connected: Bool) {
-        script.call("setController", [connected])
+        script.call("setController", [connected ? "gamepad" : "none"])
+    }
+
+    func setControllerMode(_ mode: String) {
+        script.call("setController", [mode])
     }
 
     /// Renders a synth SFX or ambience loop on the JS queue and returns `(sampleRate, Float32 PCM bytes)`.

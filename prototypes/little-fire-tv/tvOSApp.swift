@@ -51,7 +51,7 @@ final class LittleFireTVViewController: GCEventViewController {
             ],
             "inputMode": "pointer",
             "standalone": true,
-            "controller": true,
+            "controller": "remote",
             "best": saveStore.best,
             "fx": saveStore.fx ?? ["crisp": 0],
         ]
@@ -88,15 +88,16 @@ final class LittleFireTVViewController: GCEventViewController {
 
         controllerDriver = GameControllerDriver(
             onKey: { [weak self] code, down in
-                if down { self?.gameView?.setController(true) }
+                if down, let mode = self?.controllerDriver?.currentMode { self?.gameView?.setControllerMode(mode) }
                 self?.gameView?.sendKey(code, down: down)
             },
             onStick: { [weak self] x, y in
-                if hypot(x, y) > 0.2 { self?.gameView?.setController(true) }
+                if hypot(x, y) > 0.2, let mode = self?.controllerDriver?.currentMode { self?.gameView?.setControllerMode(mode) }
                 self?.gameView?.sendStick(x, y)
             },
             onStatus: { [weak self] name in
-                self?.gameView?.setController(name != nil)
+                let mode = self?.controllerDriver?.currentMode ?? (name != nil ? "gamepad" : "remote")
+                self?.gameView?.setControllerMode(mode)
             }
         )
         controllerDriver?.start()

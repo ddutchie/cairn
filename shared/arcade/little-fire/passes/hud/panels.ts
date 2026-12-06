@@ -167,6 +167,7 @@ export function drawTitle(f: PanelsFrame): void {
   const sb = s.startButtonRect();
   const pointer = s.inputMode === "pointer";
   const pad = s.controllerConnected;
+  const remote = s.controllerMode === "remote";
   const saved = s.savedRun;
   const startLabel = s.confirmNewRun ? "SURE?"
     : saved ? "NEW RUN" : (pointer || pad) ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
@@ -175,7 +176,7 @@ export function drawTitle(f: PanelsFrame): void {
     bg: s.confirmNewRun ? "#84263e" : saved ? "#3a2a22" : "#8c4418",
     accent: s.confirmNewRun ? "#ff5e8a" : "#ffb347",
     fg: "#fff2a0",
-    keyBadge: pad ? (saved ? "X" : "A") : pointer && !saved ? "SPC" : null,
+    keyBadge: remote ? (saved ? "PLAY" : "OK") : pad ? (saved ? "X" : "A") : pointer && !saved ? "SPC" : null,
     // With a saved run waiting, CONTINUE is the button that pulses.
     pulse: !saved && ((s.t >> 4) & 1) === 1,
     depth: 3,
@@ -193,14 +194,14 @@ export function drawTitle(f: PanelsFrame): void {
       bg: "#8c4418",
       accent: "#ffb347",
       fg: "#fff2a0",
-      keyBadge: pad ? "A" : pointer ? "ENT" : null,
+      keyBadge: remote ? "OK" : pad ? "A" : pointer ? "ENT" : null,
       pulse: ((s.t >> 4) & 1) === 1,
       depth: 3,
     });
   }
 
   // Top-right Graphics Settings pill (always accessible from the title screen).
-  const gfxLabel = pad ? "OPT · GFX" : pointer ? "G · GFX" : "GFX";
+  const gfxLabel = remote ? "GFX" : pad ? "OPT · GFX" : pointer ? "G · GFX" : "GFX";
   f.pill(s.settingsButtonRect(), gfxLabel, { border: "#7d8fb3", fg: "#c7e4ff" });
 
   // One line above the dock: the start-over warning, an old save's notice, or the best score.
@@ -245,6 +246,6 @@ export function drawGameOver(f: PanelsFrame): void {
   f.bevelButton(
     s.retryButtonRect(),
     (s.inputMode === "pointer" || s.controllerConnected) ? "RETRY" : "TAP TO RETRY",
-    { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.controllerConnected ? "A" : s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
+    { shape: "chamfer", bg: "#84263e", accent: "#ff5e8a", fg: "#ffffff", keyBadge: s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "A" : s.inputMode === "pointer" ? "SPC" : null, pulse: ((s.t >> 4) & 1) === 1, depth: 3 },
   );
 }

@@ -10,19 +10,18 @@
 		AA0000010000000000000001 /* tvOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* tvOSApp.swift */; };
 		AA0000020000000000000001 /* GameControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* GameControllerDriver.swift */; };
 		AA0000030000000000000001 /* SaveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* SaveStore.swift */; };
-		AA0000090000000000000001 /* SoundEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000110000000000000001 /* SoundEngine.swift */; };
 		AA0000040000000000000001 /* NativeGameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* NativeGameView.swift */; };
 		AA0000050000000000000001 /* NativeRayScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* NativeRayScene.swift */; };
 		AA0000060000000000000001 /* NativeGameScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* NativeGameScript.swift */; };
 		AA0000070000000000000001 /* NativeGPUTimers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* NativeGPUTimers.swift */; };
 		AA0000080000000000000001 /* NativeGame.js in Resources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* NativeGame.js */; };
+		AA0000090000000000000001 /* SoundEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000110000000000000001 /* SoundEngine.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		BB0000010000000000000001 /* tvOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = tvOSApp.swift; sourceTree = "<group>"; };
 		BB0000020000000000000001 /* GameControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameControllerDriver.swift; sourceTree = "<group>"; };
 		BB0000030000000000000001 /* SaveStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveStore.swift; sourceTree = "<group>"; };
-		BB0000110000000000000001 /* SoundEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundEngine.swift; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* NativeGameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameView.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameView.swift"; sourceTree = "<group>"; };
 		BB0000050000000000000001 /* NativeRayScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeRayScene.swift; path = "../../mobile/modules/native-arcade/ios/NativeRayScene.swift"; sourceTree = "<group>"; };
 		BB0000060000000000000001 /* NativeGameScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeGameScript.swift; path = "../../mobile/modules/native-arcade/ios/NativeGameScript.swift"; sourceTree = "<group>"; };
@@ -30,6 +29,7 @@
 		BB0000080000000000000001 /* NativeGame.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = NativeGame.js; path = "../../mobile/modules/native-arcade/ios/NativeGame.js"; sourceTree = "<group>"; };
 		BB0000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000100000000000000001 /* ALittleFireTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ALittleFireTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000110000000000000001 /* SoundEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundEngine.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -46,13 +46,13 @@
 		DD0000010000000000000001 = {
 			isa = PBXGroup;
 			children = (
-				DD0000020000000000000001 /* Sources */,
-				DD0000030000000000000001 /* NativeRenderer */,
+				DD0000020000000000000001,
+				DD0000030000000000000001,
 				DD0000040000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		DD0000020000000000000001 /* Sources */ = {
+		DD0000020000000000000001 = {
 			isa = PBXGroup;
 			children = (
 				BB0000010000000000000001 /* tvOSApp.swift */,
@@ -63,7 +63,7 @@
 			);
 			sourceTree = "<group>";
 		};
-		DD0000030000000000000001 /* NativeRenderer */ = {
+		DD0000030000000000000001 = {
 			isa = PBXGroup;
 			children = (
 				BB0000040000000000000001 /* NativeGameView.swift */,
@@ -199,6 +199,7 @@
 		FF0000210000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEVELOPMENT_TEAM = DA48HNTSEZ;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -214,6 +215,7 @@
 		FF0000220000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				DEVELOPMENT_TEAM = DA48HNTSEZ;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

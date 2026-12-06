@@ -18,7 +18,7 @@ export function drawSettingsPanel(f: PanelsFrame): void {
   f.bevelPanel(panel, { bg: "#141824", border: "#7d8fb3", accentBar: "#ffb347", cut: 3 });
 
   f.text("GRAPHICS", panel.x + 9, panel.y + 9, "#fff2a0");
-  f.pill(close, s.controllerConnected ? "B CLOSE" : "ESC", { border: "#657495", fg: "#d5c1a4" });
+  f.pill(close, s.controllerMode === "remote" ? "BACK" : s.controllerConnected ? "B CLOSE" : "ESC", { border: "#657495", fg: "#d5c1a4" });
 
   for (const row of rows) {
     const focused = s.settingsFocus === row.index;
@@ -32,8 +32,10 @@ export function drawSettingsPanel(f: PanelsFrame): void {
     f.text(valText, row.x + row.w - 6 - textWidth(valText), ty, focused ? "#8dff9a" : "#9ec4ff");
   }
 
-  const hint = s.controllerConnected
-    ? "L-STICK / D-PAD · A CHANGE · B CLOSE"
-    : "ARROWS / CLICK TO CHANGE · ESC CLOSE";
+  const hint = s.controllerMode === "remote"
+    ? "SWIPE / RING · OK CHANGE · BACK CLOSE"
+    : s.controllerConnected
+      ? "L-STICK / D-PAD · A CHANGE · B CLOSE"
+      : "ARROWS / CLICK TO CHANGE · ESC CLOSE";
   f.textC(hint, panel.x + Math.round(panel.w / 2), footerY, "#8b98bc");
 }

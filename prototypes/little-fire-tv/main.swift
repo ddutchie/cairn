@@ -82,15 +82,16 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
 
         controllerDriver = GameControllerDriver(
             onKey: { [weak self] code, down in
-                if down { self?.gameView?.setController(true) }
+                if down, let mode = self?.controllerDriver?.currentMode { self?.gameView?.setControllerMode(mode) }
                 self?.gameView?.sendKey(code, down: down)
             },
             onStick: { [weak self] x, y in
-                if hypot(x, y) > 0.2 { self?.gameView?.setController(true) }
+                if hypot(x, y) > 0.2, let mode = self?.controllerDriver?.currentMode { self?.gameView?.setControllerMode(mode) }
                 self?.gameView?.sendStick(x, y)
             },
             onStatus: { [weak self] name in
-                self?.gameView?.setController(name != nil)
+                let mode = self?.controllerDriver?.currentMode ?? (name != nil ? "gamepad" : "none")
+                self?.gameView?.setControllerMode(mode)
                 if let name {
                     self?.window.title = "A Little Fire (TV Prototype) — Controller: \(name)  [A: Attack · X: Interact · Y: Sheet · B: Back · Menu: Map · Options: Graphics]"
                 } else {

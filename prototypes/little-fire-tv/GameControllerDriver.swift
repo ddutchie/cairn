@@ -17,6 +17,11 @@ final class GameControllerDriver {
     private var observers: [NSObjectProtocol] = []
     private var activeController: GCController?
     private var activeIsExtended = false
+    /// `"gamepad"` for an extended controller, `"remote"` for an Apple TV Siri Remote, or `"none"`.
+    var currentMode: String {
+        guard activeController != nil else { return "none" }
+        return activeIsExtended ? "gamepad" : "remote"
+    }
     private var rtDown = false
     private var ltDown = false
     private var remoteMenuHoldTask: Task<Void, Never>?

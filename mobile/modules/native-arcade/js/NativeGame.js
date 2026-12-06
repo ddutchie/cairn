@@ -860,7 +860,7 @@ function bootGame(boot) {
     const spec = { width: boot.width, height: boot.height, hud: boot.hud, inputMode: boot.inputMode ?? "touch",
       best: boot.best, projects: boot.data?.projects };
     if (boot.id === "little-fire") {
-      sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: Boolean(boot.controller) });
+      sim = new LittleFireSim({ ...spec, save: boot.save, standalone: Boolean(boot.standalone), controller: boot.controller ?? false });
       renderer = new LittleFireRenderer(backend, sim);
     } else if (boot.id === "powder-run") {
       sim = new PowderRunSim(spec);
@@ -1035,7 +1035,7 @@ globalThis.nativeGame = {
   up() { sim.up(); },
   key(code, down) { if (!paused) sim.setKey?.(code, down); },
   stick(x, y) { if (!paused) sim.setStick?.(x, y); },
-  setController(on) { sim?.setControllerConnected?.(Boolean(on)); },
+  setController(mode) { sim?.setControllerConnected?.(mode); },
   /** Render one SFX event to mono Float32 PCM at `RATE` Hz for native AVAudioEngine playback. */
   renderSfx(event) {
     const takes = soundTakes(event);

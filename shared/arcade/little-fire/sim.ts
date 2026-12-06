@@ -476,9 +476,11 @@ export interface LittleFireSpec {
   save?: unknown;
   /** Standalone mode (macOS / Apple TV): procedurally generate game-specific worlds on each new run. */
   standalone?: boolean;
-  /** True when a hardware game controller is currently attached (swaps HUD prompts to controller buttons). */
-  controller?: boolean;
+  /** Active controller type (`"gamepad"` / `"remote"` / `"none"`, or boolean for gamepad). */
+  controller?: boolean | ControllerMode;
 }
+
+export type ControllerMode = "none" | "gamepad" | "remote";
 
 /** Ticks between the quiet daytime saves (30 s), so a run killed without warning loses little. */
 const DAY_AUTOSAVE_TICKS = 1800;
@@ -518,8 +520,10 @@ export class LittleFireSim implements RendererPort {
   hud: PixelHud;
   readonly inputMode: InputMode;
   private readonly standalone: boolean;
-  /** True while a game controller is connected (swaps HUD prompts to controller badges). */
-  controllerConnected = false;
+  /** Active hardware controller mode (`"none"`, `"gamepad"`, or Apple TV `"remote"`). */
+  controllerMode: ControllerMode = "none";
+  /** True while a gamepad or Siri Remote is driving input. */
+  get controllerConnected(): boolean { return this.controllerMode !== "none"; }
   /** Analog left-stick input from a game controller (`-1..1`, `y` up). */
   private stick = { x: 0, y: 0 };
   /** Discrete stick direction state used only for menu/title navigation (never touches movement keys). */
@@ -807,7 +811,7 @@ export class LittleFireSim implements RendererPort {
     this.hud = spec.hud ?? NO_HUD;
     this.inputMode = spec.inputMode ?? "touch";
     this.standalone = Boolean(spec.standalone);
-    this.controllerConnected = Boolean(spec.controller);
+    this.setControllerConnected(spec.controller ?? false);
     this.best = spec.best ?? 0;
     this.liveProjects = spec.projects?.length
       ? spec.projects
@@ -2812,9 +2816,13 @@ export class LittleFireSim implements RendererPort {
     this.moveTarget = null;
   }
 
-  /** Update whether a hardware game controller is currently connected (swaps HUD button prompts). */
-  setControllerConnected(connected: boolean): void {
-    this.controllerConnected = connected;
+  /** Update active hardware controller mode (boolean for gamepad on/off, or `"none" | "gamepad" | "remote"`). */
+  setControllerConnected(connected: boolean | ControllerMode): void {
+    if (connected === "remote" || connected === "gamepad" || connected === "none") {
+      this.controllerMode = connected;
+    } else {
+      this.controllerMode = connected ? "gamepad" : "none";
+    }
   }
 
   /** Set analog movement vector from a game controller's left thumbstick (`-1..1`, positive `y` = up). */
