@@ -149,8 +149,28 @@ final class SoundEngine {
         let hwFormat = engine.outputNode.outputFormat(forBus: 0)
         outputChannels = max(2, Int(hwFormat.channelCount))
         let isSurround = outputChannels > 2
-        let busFormat: AVAudioFormat? = hwFormat.channelCount >= 2 && hwFormat.sampleRate > 0 ? hwFormat : nil
-        print("[SoundEngine] engine output: \(outputChannels) ch @ \(Int(hwFormat.sampleRate)) Hz (\(isSurround ? "Multichannel Spatial" : "Stereo"))")
+        let rate = hwFormat.sampleRate > 0 ? hwFormat.sampleRate : 48000
+
+        // `hwFormat` often arrives with `channelLayout == nil` (unlabelled channels), which causes
+        // AVAudioEnvironmentNode to fall back to front-L/R stereo panning. Supply explicit speaker
+        // layouts: AudioUnit_7_0 / _5_0 out of the environment node, mapped onto MPEG_7_1_C / _5_1_A.
+        let outFormat: AVAudioFormat?
+        let envFormat: AVAudioFormat?
+        if isSurround {
+            let hwLayout = hwFormat.channelLayout ?? AVAudioChannelLayout(
+                layoutTag: outputChannels >= 8 ? kAudioChannelLayoutTag_MPEG_7_1_C : kAudioChannelLayoutTag_MPEG_5_1_A
+            )!
+            let envLayout = AVAudioChannelLayout(
+                layoutTag: outputChannels >= 8 ? kAudioChannelLayoutTag_AudioUnit_7_0 : kAudioChannelLayoutTag_AudioUnit_5_0
+            )!
+            outFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: hwLayout)
+            envFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: envLayout)
+            print("[SoundEngine] engine output: \(outputChannels) ch @ \(Int(rate)) Hz (Multichannel Spatial: env=\(envLayout.channelCount)ch -> out=\(hwLayout.channelCount)ch)")
+        } else {
+            outFormat = nil
+            envFormat = nil
+            print("[SoundEngine] engine output: \(outputChannels) ch @ \(Int(rate)) Hz (Stereo)")
+        }
 
         // Configure 3D listener at origin looking north (-Z), +X right, +Y up.
         // Sim already computes exact distance falloff & rock obstruction, so disable extra rolloff
@@ -175,7 +195,7 @@ final class SoundEngine {
         musicReverb.wetDryMix = audioAssetsDir == nil ? 32 : 0
 
         let mainMixer = engine.mainMixerNode
-        engine.connect(environment, to: masterBus, format: busFormat)
+        engine.connect(environment, to: masterBus, format: envFormat)
         engine.connect(ambMixer, to: masterBus, format: nil)
         engine.connect(musicMixer, to: musicReverb, format: nil)
         engine.connect(musicReverb, to: masterBus, format: nil)
@@ -183,8 +203,9 @@ final class SoundEngine {
 
         if isSurround {
             // Keep discrete 5.1 / 7.1 / Atmos channel layout intact all the way to the hardware output
-            // (Apple's PeakLimiter AU can fold multichannel buses down to stereo).
-            engine.connect(masterBus, to: mainMixer, format: busFormat)
+            // (explicitly connecting mainMixer -> outputNode prevents an implicit stereo downmix).
+            engine.connect(masterBus, to: mainMixer, format: outFormat)
+            engine.connect(mainMixer, to: engine.outputNode, format: outFormat)
         } else {
             engine.attach(limiter)
             engine.connect(masterBus, to: limiter, format: nil)
