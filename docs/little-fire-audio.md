@@ -119,3 +119,16 @@ node scripts/run-little-fire-tv.js --build-only
 ```
 
 `ALittleFireTV.xcodeproj` bundles `AudioAssets` as a folder reference into `ALittleFireTV.app/AudioAssets/`, so Apple TV loads tracks instantaneously via `AVAudioFile` on frame 1 (falling back to runtime JS synthesis if the folder is absent).
+
+---
+
+## 5.1 / 7.1 / HomePod Atmos Spatial Audio (`SoundEngine.swift`)
+
+On Apple TV (`tvOS`) and macOS, `SoundEngine.swift` automatically adapts to whatever audio route is connected:
+
+- **Session & channel discovery (tvOS):** Activates `AVAudioSession` with `.playback`, `setSupportsMultichannelContent(true)`, and `setPreferredOutputNumberOfChannels(min(maximumOutputNumberOfChannels, 8))` before building the graph, so HomePod Home Theater (Dolby Atmos), 5.1/7.1 HDMI receivers, AirPods Spatial Audio, and stereo TV speakers all get their native layout automatically.
+- **3D Spatializer (`AVAudioEnvironmentNode`, `.auto` rendering):**
+  - Every world SFX cue carries relative 3D `(dx, dy, dz)` coordinates from the hero (`soundscape.ts`), mapped into Apple's 3D listener space (`+X` right, `+Y` elevation/height, `-Z` north/front, `+Z` south/rear surrounds).
+  - `environment.reverbParameters` renders cavern, crypt, ruins, and boss-chamber acoustics natively across all surround channels.
+  - On multichannel routes (`> 2` channels), world-anchored beds (`fire`, `river`, `surf`) are downmixed to mono and positioned in 360° 3D space (`pan`, `dirY`) so walking past the hearth or river moves them smoothly from front to rear speakers.
+  - Enveloping beds (`wind`, `rain`, `blizzard`, `cave`, `crypt`, `valhalla`) and Nordic music/stingers stay wide stereo across the front soundstage.

@@ -232,6 +232,10 @@ export interface LittleFireCue {
   pan: number;
   /** 0 = clear, 1 = far and behind rock (see `muffleCutoff`). */
   muffle: number;
+  /** Optional relative 3D offset from the listener (-1..1 across hearing range) for multichannel / 5.1 / Atmos spatialization. */
+  dx?: number;
+  dy?: number;
+  dz?: number;
 }
 
 export function cuePriority(event: string): number {

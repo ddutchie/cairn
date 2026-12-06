@@ -30,8 +30,11 @@ export type PannedLayer = (typeof PANNED_LAYERS)[number];
 /** Target level per layer, 0..1. Absent layers are silent. */
 export type AmbienceLevels = Partial<Record<AmbienceLayer, number>> & {
   firePan?: number;
+  fireDirY?: number;
   surfPan?: number;
+  surfDirY?: number;
   riverPan?: number;
+  riverDirY?: number;
   /** The listener's space: sets the reverb on effects. Open air when absent. */
   space?: AcousticSpace;
 };

@@ -3,11 +3,12 @@ import AudioToolbox
 import Foundation
 
 /// Native `AVAudioEngine` playback for A Little Fire's procedural synth SFX,
-/// looping stereo ambience beds, acoustic room reverb, and adaptive Nordic music.
-/// Renders each sound once via the shared JS synth (`pixel/synth.ts`, `pixel/ambience.ts`,
-/// `little-fire/music.ts`) and caches the `AVAudioPCMBuffer`.
+/// looping stereo/3D ambience beds, multichannel 5.1 / 7.1 / Atmos spatial audio,
+/// and adaptive Nordic music + stingers.
 ///
-/// Works identically on macOS and tvOS.
+/// Uses `AVAudioEnvironmentNode` with `.auto` rendering so Apple TV automatically
+/// outputs discrete 5.1 / 7.1 surround on HomePod Home Theater & HDMI receivers,
+/// HRTF Spatial Audio on AirPods, and clean stereo on built-in TV / Mac speakers.
 @MainActor
 final class SoundEngine {
     typealias AudioRenderer = (_ method: String, _ name: String, _ done: @escaping @MainActor @Sendable (Double, Data) -> Void) -> Void
@@ -16,6 +17,9 @@ final class SoundEngine {
         "fire", "wind", "tension", "dread", "surf", "river", "rain", "night", "cave", "crypt", "boss",
         "blizzard", "snow", "mist", "ash", "marsh", "valhalla",
     ]
+    /// World-anchored beds that move in 360° 3D space around the hero on surround setups.
+    private static let spatialBeds: Set<String> = ["fire", "river", "surf"]
+
     private static let musicTracks = [
         "title", "title-valhalla", "day", "village", "day-ruins", "day-winter", "cozy",
         "dusk", "night-base", "night-combat", "boss", "boss-enraged",
@@ -31,8 +35,7 @@ final class SoundEngine {
     private let renderAudio: AudioRenderer
     private let audioAssetsDir: URL?
     private let engine = AVAudioEngine()
-    private let sfxMixer = AVAudioMixerNode()
-    private let sfxReverb = AVAudioUnitReverb()
+    private let environment = AVAudioEnvironmentNode()
     private let ambMixer = AVAudioMixerNode()
     private let musicMixer = AVAudioMixerNode()
     private let musicReverb = AVAudioUnitReverb()
@@ -41,10 +44,16 @@ final class SoundEngine {
     private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
         componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+
     private static let busLevel: Float = 0.8
     private static let musicBusLevel: Float = 1.25
+
+    private var outputChannels: Int = 2
     private var sfxPlayers: [AVAudioPlayerNode] = []
     private var nextVoice = 0
+    private var sfxVolumeLevel: Float = SoundEngine.busLevel
+    private var ambVolumeLevel: Float = SoundEngine.busLevel
+    private var spaceReverbBlend: Float = 0.14
 
     private var sfxCache: [String: AVAudioPCMBuffer] = [:]
     private var sfxPending: Set<String> = []
@@ -67,6 +76,7 @@ final class SoundEngine {
     private var stingerPending: Set<String> = []
     private var musicTimer: Timer?
     private var started = false
+    private var routeObserver: NSObjectProtocol?
 
     init(audioAssetsDir: URL? = nil, renderAudio: @escaping AudioRenderer) {
         self.renderAudio = renderAudio
@@ -81,72 +91,128 @@ final class SoundEngine {
         setupEngine()
     }
 
-    private func setupEngine() {
+    private func configureAudioSession() {
         #if os(tvOS) || os(iOS)
-        DispatchQueue.global(qos: .userInitiated).async {
-            let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(.ambient, options: [.mixWithOthers])
-            try? session.setActive(true)
+        let session = AVAudioSession.sharedInstance()
+        do {
+            // `.playback` unlocks discrete 5.1 / 7.1 / Dolby Atmos HomePod Home Theater output on tvOS.
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            let maxCh = session.maximumOutputNumberOfChannels
+            if maxCh > 2 {
+                try? session.setPreferredOutputNumberOfChannels(min(maxCh, 8))
+            }
+            if #available(tvOS 15.0, iOS 15.0, *) {
+                try? session.setSupportsMultichannelContent(true)
+            }
+            print("[SoundEngine] AVAudioSession active: \(session.outputNumberOfChannels) ch (max \(maxCh) ch)")
+        } catch {
+            print("[SoundEngine] AVAudioSession setup failed: \(error)")
+        }
+        if routeObserver == nil {
+            routeObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.routeChangeNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.handleRouteChange()
+                }
+            }
         }
         #endif
+    }
 
-        engine.attach(sfxMixer)
-        engine.attach(sfxReverb)
+    #if os(tvOS) || os(iOS)
+    private func handleRouteChange() {
+        let session = AVAudioSession.sharedInstance()
+        let maxCh = session.maximumOutputNumberOfChannels
+        if maxCh > 2 {
+            try? session.setPreferredOutputNumberOfChannels(min(maxCh, 8))
+        }
+        print("[SoundEngine] route changed: \(session.outputNumberOfChannels) ch (max \(maxCh) ch)")
+        _ = ensureStarted()
+    }
+    #endif
+
+    private func setupEngine() {
+        configureAudioSession()
+
+        engine.attach(environment)
         engine.attach(ambMixer)
         engine.attach(musicMixer)
         engine.attach(musicReverb)
         engine.attach(stingerMixer)
         engine.attach(masterBus)
-        engine.attach(limiter)
 
-        // Effects, beds, and music are mastered to loudness targets (mastering.ts, ambience.ts, music.ts);
-        // music sits slightly higher for living-room TV clarity, and the master limiter catches peaks.
-        sfxMixer.outputVolume = Self.busLevel
-        ambMixer.outputVolume = Self.busLevel
+        // Query hardware output format after activating AVAudioSession (6 ch = 5.1, 8 ch = 7.1/Atmos, 2 ch = stereo).
+        let hwFormat = engine.outputNode.outputFormat(forBus: 0)
+        outputChannels = max(2, Int(hwFormat.channelCount))
+        let isSurround = outputChannels > 2
+        let busFormat: AVAudioFormat? = hwFormat.channelCount >= 2 && hwFormat.sampleRate > 0 ? hwFormat : nil
+        print("[SoundEngine] engine output: \(outputChannels) ch @ \(Int(hwFormat.sampleRate)) Hz (\(isSurround ? "Multichannel Spatial" : "Stereo"))")
+
+        // Configure 3D listener at origin looking north (-Z), +X right, +Y up.
+        // Sim already computes exact distance falloff & rock obstruction, so disable extra rolloff
+        // and let AVAudioEnvironmentNode deliver pure 360° speaker panning + multichannel 3D reverb.
+        environment.listenerPosition = AVAudio3DPoint(x: 0, y: 0, z: 0)
+        environment.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: 0, pitch: 0, roll: 0)
+        environment.distanceAttenuationParameters.distanceAttenuationModel = .inverse
+        environment.distanceAttenuationParameters.referenceDistance = 1.5
+        environment.distanceAttenuationParameters.rolloffFactor = 0.0
+        environment.reverbParameters.enable = true
+        environment.reverbParameters.level = -14
+        environment.reverbParameters.loadFactoryReverbPreset(.smallRoom)
+        environment.outputVolume = sfxVolumeLevel
+
+        ambMixer.outputVolume = ambVolumeLevel
         musicMixer.outputVolume = musicBaseVolume
         stingerMixer.outputVolume = Self.musicBusLevel
+        masterBus.outputVolume = isSurround ? 0.92 : 1.0
 
-        sfxReverb.loadFactoryPreset(.smallRoom)
-        sfxReverb.wetDryMix = 10
         musicReverb.loadFactoryPreset(.largeHall2)
         // Pre-baked music already has studio stereo reverb; only enable hardware reverb on dry JS fallback.
         musicReverb.wetDryMix = audioAssetsDir == nil ? 32 : 0
 
         let mainMixer = engine.mainMixerNode
-        engine.connect(sfxMixer, to: sfxReverb, format: nil)
-        engine.connect(sfxReverb, to: masterBus, format: nil)
+        engine.connect(environment, to: masterBus, format: busFormat)
         engine.connect(ambMixer, to: masterBus, format: nil)
         engine.connect(musicMixer, to: musicReverb, format: nil)
         engine.connect(musicReverb, to: masterBus, format: nil)
         engine.connect(stingerMixer, to: masterBus, format: nil)
-        engine.connect(masterBus, to: limiter, format: nil)
-        engine.connect(limiter, to: mainMixer, format: nil)
 
-        // Apple's peak limiter: fast attack, short release, 0 dB pre-gain.
-        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.003, 0)
-        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.06, 0)
-        AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0, 0)
+        if isSurround {
+            // Keep discrete 5.1 / 7.1 / Atmos channel layout intact all the way to the hardware output
+            // (Apple's PeakLimiter AU can fold multichannel buses down to stereo).
+            engine.connect(masterBus, to: mainMixer, format: busFormat)
+        } else {
+            engine.attach(limiter)
+            engine.connect(masterBus, to: limiter, format: nil)
+            engine.connect(limiter, to: mainMixer, format: nil)
+            AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.003, 0)
+            AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.06, 0)
+            AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0, 0)
+        }
 
-        // Mono 22050 Hz SFX voice pool matches `pixel/sound.ts` (`RATE = 22050`).
+        // Mono 22050 Hz 3D SFX voice pool feeding `environment` with `.auto` spatial rendering.
         let monoFormat = AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 1)!
         for _ in 0..<14 {
             let node = AVAudioPlayerNode()
+            node.renderingAlgorithm = .auto
+            node.sourceMode = .spatializeIfMono
+            node.reverbBlend = spaceReverbBlend
             engine.attach(node)
-            engine.connect(node, to: sfxMixer, format: monoFormat)
+            engine.connect(node, to: environment, format: monoFormat)
             sfxPlayers.append(node)
         }
 
-        // Smooth musical crossfades at ~30 Hz.
-        musicTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.stepMusicFade()
-            }
-        }
+        ensureMusicTimer()
 
         do {
             try engine.start()
             started = true
         } catch {
+            print("[SoundEngine] engine start failed: \(error)")
             started = false
         }
     }
@@ -177,7 +243,8 @@ final class SoundEngine {
                     } else if hasStinger && Self.supersededByStinger.contains(event) {
                         continue
                     } else {
-                        playSfx(event, gain: 0.7, pan: 0)
+                        // UI / hero-centered events: clean front-center, dry.
+                        playSfx(event, gain: 0.7, x: 0, y: 0, z: -1.5, reverb: 0)
                     }
                 }
             }
@@ -188,7 +255,12 @@ final class SoundEngine {
                     let gain = Float(cue["gain"] as? Double ?? 0.7)
                     let pan = Float(cue["pan"] as? Double ?? 0)
                     let muffle = Float(cue["muffle"] as? Double ?? 0)
-                    playSfx(event, gain: gain * (1 - muffle * 0.45), pan: pan)
+                    let dx = Float(cue["dx"] as? Double ?? Double(pan))
+                    let dy = Float(cue["dy"] as? Double ?? 0.25)
+                    let dz = Float(cue["dz"] as? Double ?? 0)
+                    // Map Little Fire world (+X right, +Y north/up, +Z elevation) into
+                    // Apple 3D listener space (+X right, +Y up, -Z in front, +Z behind).
+                    playSfx(event, gain: gain * (1 - muffle * 0.45), x: dx * 8.0, y: dz * 4.0, z: -dy * 8.0, reverb: spaceReverbBlend)
                 }
             }
         case "ambience":
@@ -203,8 +275,15 @@ final class SoundEngine {
         case "fx", "fxPatch":
             let fx = (msg["fx"] as? [String: Any]) ?? (msg["patch"] as? [String: Any])
             if let fx {
-                if let sfx = fx["sfxVolume"] as? Double { sfxMixer.outputVolume = Float(sfx) * Self.busLevel }
-                if let amb = fx["ambienceVolume"] as? Double { ambMixer.outputVolume = Float(amb) * Self.busLevel }
+                if let sfx = fx["sfxVolume"] as? Double {
+                    sfxVolumeLevel = Float(sfx) * Self.busLevel
+                    environment.outputVolume = sfxVolumeLevel
+                }
+                if let amb = fx["ambienceVolume"] as? Double {
+                    ambVolumeLevel = Float(amb) * Self.busLevel
+                    ambMixer.outputVolume = ambVolumeLevel
+                    updateAmbience(lastAmbience)
+                }
                 if let mus = fx["musicVolume"] as? Double {
                     musicBaseVolume = Float(mus) * Self.musicBusLevel
                     musicMixer.outputVolume = musicBaseVolume * musicDuck
@@ -221,20 +300,25 @@ final class SoundEngine {
         currentSpace = space
         switch space {
         case "chamber":
-            sfxReverb.loadFactoryPreset(.cathedral)
-            sfxReverb.wetDryMix = 46
+            environment.reverbParameters.loadFactoryReverbPreset(.cathedral)
+            environment.reverbParameters.level = -2
+            spaceReverbBlend = 0.56
         case "cave":
-            sfxReverb.loadFactoryPreset(.largeHall2)
-            sfxReverb.wetDryMix = 38
+            environment.reverbParameters.loadFactoryReverbPreset(.largeHall2)
+            environment.reverbParameters.level = -4
+            spaceReverbBlend = 0.48
         case "crypt":
-            sfxReverb.loadFactoryPreset(.mediumChamber)
-            sfxReverb.wetDryMix = 32
+            environment.reverbParameters.loadFactoryReverbPreset(.mediumChamber)
+            environment.reverbParameters.level = -6
+            spaceReverbBlend = 0.40
         case "ruins":
-            sfxReverb.loadFactoryPreset(.mediumHall)
-            sfxReverb.wetDryMix = 22
+            environment.reverbParameters.loadFactoryReverbPreset(.mediumHall)
+            environment.reverbParameters.level = -10
+            spaceReverbBlend = 0.24
         default:
-            sfxReverb.loadFactoryPreset(.smallRoom)
-            sfxReverb.wetDryMix = 10
+            environment.reverbParameters.loadFactoryReverbPreset(.smallRoom)
+            environment.reverbParameters.level = -14
+            spaceReverbBlend = 0.14
         }
     }
 
@@ -259,10 +343,10 @@ final class SoundEngine {
         }
     }
 
-    private func playSfx(_ event: String, gain: Float, pan: Float) {
+    private func playSfx(_ event: String, gain: Float, x: Float, y: Float, z: Float, reverb: Float) {
         guard gain > 0.01 else { return }
         if let buffer = sfxCache[event] {
-            scheduleSfx(buffer, gain: gain, pan: pan)
+            scheduleSfx(buffer, gain: gain, x: x, y: y, z: z, reverb: reverb)
             return
         }
         guard !sfxPending.contains(event) else { return }
@@ -272,31 +356,41 @@ final class SoundEngine {
             self.sfxPending.remove(event)
             guard let buffer = Self.makeMonoBuffer(rate: rate, bytes: bytes) else { return }
             self.sfxCache[event] = buffer
-            self.scheduleSfx(buffer, gain: gain, pan: pan)
+            self.scheduleSfx(buffer, gain: gain, x: x, y: y, z: z, reverb: reverb)
         }
     }
 
-    private func scheduleSfx(_ buffer: AVAudioPCMBuffer, gain: Float, pan: Float) {
+    private func scheduleSfx(_ buffer: AVAudioPCMBuffer, gain: Float, x: Float, y: Float, z: Float, reverb: Float) {
         guard ensureStarted(), !sfxPlayers.isEmpty else { return }
         let player = sfxPlayers[nextVoice]
         nextVoice = (nextVoice + 1) % sfxPlayers.count
         player.stop()
         player.volume = max(0, min(1.2, gain))
-        player.pan = max(-1, min(1, pan))
+        player.position = AVAudio3DPoint(x: x, y: y, z: z)
+        player.reverbBlend = reverb
         player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
         player.play()
     }
 
     private func updateAmbience(_ levels: [String: Any]) {
         lastAmbience = levels
+        let spatializeBeds = outputChannels > 2
         for layer in Self.ambienceLayers {
             let targetVol = Float(levels[layer] as? Double ?? 0)
-            let panKey = "\(layer)Pan"
-            let pan = Float(levels[panKey] as? Double ?? 0)
+            let pan = Float(levels["\(layer)Pan"] as? Double ?? 0)
+            let dirY = Float(levels["\(layer)DirY"] as? Double ?? 0.25)
+            let isSpatial = spatializeBeds && Self.spatialBeds.contains(layer)
 
             if let player = ambPlayers[layer] {
-                player.volume = max(0, min(1, targetVol))
-                player.pan = max(-1, min(1, pan))
+                if isSpatial {
+                    // Spatial beds feed `environment` (controlled by sfxVolumeLevel), so scale by amb/sfx ratio.
+                    let ambScale = sfxVolumeLevel > 0.001 ? ambVolumeLevel / sfxVolumeLevel : 0
+                    player.volume = max(0, min(1.5, targetVol * ambScale))
+                    player.position = AVAudio3DPoint(x: pan * 6.0, y: 0, z: -dirY * 6.0)
+                } else {
+                    player.volume = max(0, min(1, targetVol))
+                    player.pan = max(-1, min(1, pan))
+                }
                 if targetVol > 0.004 && !player.isPlaying, ensureStarted(), let buf = ambBuffers[layer] {
                     player.scheduleBuffer(buf, at: nil, options: .loops, completionHandler: nil)
                     player.play()
@@ -304,12 +398,9 @@ final class SoundEngine {
                     player.stop()
                 }
             } else if targetVol > 0.004 && !ambPending.contains(layer) {
-                if let buf = loadBakedAudio(sub: "ambience", name: layer), ensureStarted() {
-                    let node = AVAudioPlayerNode()
-                    engine.attach(node)
-                    engine.connect(node, to: ambMixer, format: buf.format)
-                    ambBuffers[layer] = buf
-                    ambPlayers[layer] = node
+                if let baked = loadBakedAudio(sub: "ambience", name: layer), ensureStarted() {
+                    let buf = isSpatial ? (Self.downmixToMono(baked) ?? baked) : baked
+                    attachAmbienceLayer(layer, buffer: buf, spatial: isSpatial)
                     updateAmbience(lastAmbience)
                     continue
                 }
@@ -317,17 +408,29 @@ final class SoundEngine {
                 renderAudio("renderAmbienceStereo", layer) { [weak self] rate, bytes in
                     guard let self else { return }
                     self.ambPending.remove(layer)
-                    guard let buf = Self.makeStereoBuffer(rate: rate, bytes: bytes),
+                    guard let stereo = Self.makeStereoBuffer(rate: rate, bytes: bytes),
                           self.ensureStarted() else { return }
-                    let node = AVAudioPlayerNode()
-                    self.engine.attach(node)
-                    self.engine.connect(node, to: self.ambMixer, format: buf.format)
-                    self.ambBuffers[layer] = buf
-                    self.ambPlayers[layer] = node
+                    let buf = isSpatial ? (Self.downmixToMono(stereo) ?? stereo) : stereo
+                    self.attachAmbienceLayer(layer, buffer: buf, spatial: isSpatial)
                     self.updateAmbience(self.lastAmbience)
                 }
             }
         }
+    }
+
+    private func attachAmbienceLayer(_ layer: String, buffer: AVAudioPCMBuffer, spatial: Bool) {
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        if spatial && buffer.format.channelCount == 1 {
+            node.renderingAlgorithm = .auto
+            node.sourceMode = .spatializeIfMono
+            node.reverbBlend = 0.08
+            engine.connect(node, to: environment, format: buffer.format)
+        } else {
+            engine.connect(node, to: ambMixer, format: buffer.format)
+        }
+        ambBuffers[layer] = buffer
+        ambPlayers[layer] = node
     }
 
     private func updateMusic(_ levels: [String: Any]) {
@@ -472,6 +575,21 @@ final class SoundEngine {
                 player.stop()
             }
         }
+    }
+
+    private static func downmixToMono(_ stereo: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard stereo.format.channelCount == 2,
+              let srcL = stereo.floatChannelData?[0],
+              let srcR = stereo.floatChannelData?[1],
+              let monoFormat = AVAudioFormat(standardFormatWithSampleRate: stereo.format.sampleRate, channels: 1),
+              let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: stereo.frameLength),
+              let dst = mono.floatChannelData?[0] else { return nil }
+        let frames = Int(stereo.frameLength)
+        mono.frameLength = stereo.frameLength
+        for i in 0..<frames {
+            dst[i] = (srcL[i] + srcR[i]) * 0.5
+        }
+        return mono
     }
 
     private static func makeMonoBuffer(rate: Double, bytes: Data) -> AVAudioPCMBuffer? {

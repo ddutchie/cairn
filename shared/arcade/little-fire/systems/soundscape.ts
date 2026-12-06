@@ -74,7 +74,10 @@ export class SoundSystem {
       : falloff * (blocked ? 0.45 : 1);
     // Air takes the top end off far sounds; rock in the way takes more.
     const muffle = clamp(distance / 240 * 0.45 + (blocked ? 0.5 : 0), 0, 1);
-    this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle });
+    const dx = clamp((x - this.ctx.hero.x) / 240, -1, 1);
+    const dy = clamp((y - this.ctx.hero.y) / 240, -1, 1);
+    const dz = source.z !== undefined ? clamp((source.z - this.ctx.hero.z) / 120, -1, 1) : 0;
+    this.soundCues.push({ event, x, y, gain, pan: this.soundPan(x, y), muffle, dx, dy, dz });
     if (arcadeFx().debugSounds) {
       this.debugLog.push({ event, x, y, gain, muffle, blocked, at: Date.now() });
       if (this.debugLog.length > 40) this.debugLog.shift();
@@ -88,6 +91,11 @@ export class SoundSystem {
         impact: { event, gain, at: Date.now() },
       };
     }
+  }
+
+  private soundDirY(x: number, y: number): number {
+    const dx = x - this.ctx.hero.x, dy = y - this.ctx.hero.y;
+    return clamp(dy / Math.max(22, Math.hypot(dx, dy)), -0.85, 0.85);
   }
 
   private soundPan(x: number, y: number): number {
@@ -261,18 +269,20 @@ export class SoundSystem {
       };
     }
     if (!this.ctx.cave && this.ctx.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
-    const fire = { level: 0, pan: 0, weight: 0 };
-    const surf = { level: 0, pan: 0, weight: 0 };
-    const river = { level: 0, pan: 0, weight: 0 };
+    const fire = { level: 0, pan: 0, dirY: 0, weight: 0 };
+    const surf = { level: 0, pan: 0, dirY: 0, weight: 0 };
+    const river = { level: 0, pan: 0, dirY: 0, weight: 0 };
     const mix = (bed: typeof fire, x: number, y: number, reach: number, gain: number) => {
       const proximity = clamp(1 - Math.hypot(x - this.ctx.hero.x, y - this.ctx.hero.y) / reach, 0, 1);
       if (proximity <= 0) return;
       const level = proximity * gain * (this.soundObstructed(x, y) ? 0.22 : 1);
       bed.level = Math.max(bed.level, level);
       bed.pan += this.soundPan(x, y) * level;
+      bed.dirY += this.soundDirY(x, y) * level;
       bed.weight += level;
     };
     const pan = (bed: typeof fire) => bed.weight ? bed.pan / bed.weight : 0;
+    const dirY = (bed: typeof fire) => bed.weight ? bed.dirY / bed.weight : 0;
     const danger = this.danger;
     const dread = clamp((danger - 2) * 0.18, 0, 0.85);
     const cave = this.ctx.cave;
@@ -290,7 +300,8 @@ export class SoundSystem {
         boss: boss ? 0.85 : 0,
         tension: clamp(danger * 0.14, 0, 0.7),
         dread: boss ? Math.max(dread, 0.45) : dread,
-        fire: fire.level, firePan: pan(fire), surf: surf.level, surfPan: pan(surf),
+        fire: fire.level, firePan: pan(fire), fireDirY: dirY(fire),
+        surf: surf.level, surfPan: pan(surf), surfDirY: dirY(surf),
       };
     }
     if (this.ctx.fire.lit) mix(fire, this.ctx.fire.x, this.ctx.fire.y, 170, 0.35 + 0.65 * clamp(this.ctx.fire.fuel / this.ctx.fire.maxFuel, 0, 1));
@@ -314,8 +325,8 @@ export class SoundSystem {
     const marsh = zone === "hollow" && !isSnowy(this.ctx.weather) ? 0.65 : 0;
     const valhalla = this.ctx.afterlife ? 0.65 : 0;
     return {
-      fire: fire.level, firePan: pan(fire), wind: blizzard ? wind * 0.45 : wind, tension, dread,
-      river: river.level, riverPan: pan(river),
+      fire: fire.level, firePan: pan(fire), fireDirY: dirY(fire), wind: blizzard ? wind * 0.45 : wind, tension, dread,
+      river: river.level, riverPan: pan(river), riverDirY: dirY(river),
       rain: (this.ctx.weather === "storm" ? 1 : this.ctx.weather === "squall" ? 0.85 : 0) * rainScale,
       night: this.nightInsects,
       ...(blizzard ? { blizzard } : {}),
