@@ -19,6 +19,7 @@ final class LittleFireTVAppDelegate: UIResponder, UIApplicationDelegate {
 @MainActor
 final class LittleFireTVSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private weak var gameVC: LittleFireTVViewController?
 
     func scene(
         _ scene: UIScene,
@@ -28,9 +29,23 @@ final class LittleFireTVSceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         let win = UIWindow(windowScene: windowScene)
         win.backgroundColor = .black
-        win.rootViewController = LittleFireTVViewController()
+        let vc = LittleFireTVViewController()
+        self.gameVC = vc
+        win.rootViewController = vc
         win.makeKeyAndVisible()
         self.window = win
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        gameVC?.setActive(false)
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        gameVC?.setActive(false)
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        gameVC?.setActive(true)
     }
 }
 
@@ -117,14 +132,19 @@ final class LittleFireTVViewController: GCEventViewController {
         controllerDriver?.start()
     }
 
+    func setActive(_ active: Bool) {
+        gameView?.setRunning(active)
+        if !active { soundEngine?.stop() }
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        gameView?.setRunning(false)
+        setActive(false)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        gameView?.setRunning(true)
+        setActive(true)
     }
 
     private func showFatalLabel(_ text: String) {
