@@ -87,12 +87,22 @@ Opens `http://127.0.0.1:4180/` (backed by `esbuild --watch`, so edits to `music-
 3. **Check mix headroom:** Fire **Stingers** and **Test SFX** over an active Scene Preset and switch **Acoustic Space** (`open`, `ruins`, `cave`, `crypt`, `chamber`) to hear room reverb in context.
 4. **Inspect loudness:** Each music track card displays its measured integrated LUFS and peak dBFS on first render, alongside the header's live stereo oscilloscope and peak meter.
 
-### Running Tests & Native Build
+### Build-Time Audio Baking (Apple TV & Mac)
+
+Because tvOS runs `JavaScriptCore` without a JIT, `scripts/bake-little-fire-audio.mjs` pre-bakes all 14 stereo 44.1 kHz music tracks, 7 stingers, and 17 stereo ambience beds on your Mac into `prototypes/little-fire-tv/AudioAssets/` (~8 MB total of `.m4a` AAC via Apple `afconvert`), gated by a SHA-256 hash of the audio sources (`manifest.json`):
 
 ```bash
+# Hash-gated bake (~15 ms when unchanged, ~8 s when audio sources change)
+npm run audio:bake
+
+# Force a clean re-bake
+node scripts/bake-little-fire-audio.mjs --force
+
 # Unit tests (LUFS targets, peak ceilings, seamless stereo loops, director state mapping)
 npx vitest run shared/arcade/little-fire/music.test.ts shared/arcade/pixel/ambience.test.ts
 
-# Rebuild NativeGame.js and verify macOS Metal + SoundEngine.swift compilation
+# Rebuild NativeGame.js, bake AudioAssets if needed, and verify macOS Metal + SoundEngine.swift compilation
 node scripts/run-little-fire-tv.js --build-only
 ```
+
+`ALittleFireTV.xcodeproj` bundles `AudioAssets` as a folder reference into `ALittleFireTV.app/AudioAssets/`, so Apple TV loads tracks instantaneously via `AVAudioFile` on frame 1 (falling back to runtime JS synthesis if the folder is absent).

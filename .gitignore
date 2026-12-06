@@ -68,6 +68,9 @@ next-env.d.ts
 # generated at build time by scripts/generate-licenses.js
 /src/generated
 
+# generated at build time by scripts/bake-little-fire-audio.mjs (run `npm run audio:bake`)
+/prototypes/little-fire-tv/AudioAssets/
+
 # local MCP config — machine-specific paths, not for version control
 opencode.json
 /remotion

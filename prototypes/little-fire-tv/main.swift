@@ -10,9 +10,11 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var perfOverlay: PerfOverlay?
     private let saveStore = SaveStore()
     private let scriptPath: String
+    private let audioDir: URL?
 
-    init(scriptPath: String) {
+    init(scriptPath: String, audioDir: URL?) {
         self.scriptPath = scriptPath
+        self.audioDir = audioDir
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -60,7 +62,7 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                     self?.soundEngine?.handleHostMessage(json)
                 }
             )
-            soundEngine = SoundEngine { [weak self] method, name, done in
+            soundEngine = SoundEngine(audioAssetsDir: audioDir) { [weak self] method, name, done in
                 self?.gameView?.renderAudio(method, name, done: done)
             }
         } catch {
@@ -150,10 +152,18 @@ let scriptPath: String = {
     return FileManager.default.currentDirectoryPath + "/mobile/modules/native-arcade/ios/NativeGame.js"
 }()
 
+let audioDir: URL? = {
+    if let idx = CommandLine.arguments.firstIndex(of: "--audio-dir"), idx + 1 < CommandLine.arguments.count {
+        return URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
+    }
+    let fallback = FileManager.default.currentDirectoryPath + "/prototypes/little-fire-tv/AudioAssets"
+    return FileManager.default.fileExists(atPath: fallback) ? URL(fileURLWithPath: fallback, isDirectory: true) : nil
+}()
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
-    let delegate = PrototypeAppDelegate(scriptPath: scriptPath)
+    let delegate = PrototypeAppDelegate(scriptPath: scriptPath, audioDir: audioDir)
     app.delegate = delegate
     app.run()
 }

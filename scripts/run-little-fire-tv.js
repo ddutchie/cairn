@@ -56,8 +56,11 @@ function newestMtime(files) {
   return max;
 }
 
-// 1. Ensure NativeGame.js bundle is up to date.
+// 1. Ensure NativeGame.js bundle and pre-baked Nordic AudioAssets are up to date.
 execFileSync(process.execPath, [path.join(ROOT, "mobile/scripts/gen-native-arcade.js")], {
+  stdio: "inherit",
+});
+execFileSync(process.execPath, [path.join(ROOT, "scripts/bake-little-fire-audio.mjs")], {
   stdio: "inherit",
 });
 
@@ -99,6 +102,7 @@ if (needBuild) {
 
 if (buildOnly) process.exit(0);
 
+const AUDIO_DIR = path.join(ROOT, "prototypes/little-fire-tv/AudioAssets");
 console.log("[little-fire-tv] launching...");
-const child = spawn(OUT_BIN, ["--script", GAME_JS, ...gameArgs], { stdio: "inherit" });
+const child = spawn(OUT_BIN, ["--script", GAME_JS, "--audio-dir", AUDIO_DIR, ...gameArgs], { stdio: "inherit" });
 child.on("exit", (code) => process.exit(code ?? 0));

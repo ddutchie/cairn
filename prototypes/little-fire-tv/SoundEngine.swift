@@ -23,6 +23,7 @@ final class SoundEngine {
     ]
 
     private let renderAudio: AudioRenderer
+    private let audioAssetsDir: URL?
     private let engine = AVAudioEngine()
     private let sfxMixer = AVAudioMixerNode()
     private let sfxReverb = AVAudioUnitReverb()
@@ -54,8 +55,16 @@ final class SoundEngine {
     private var musicTimer: Timer?
     private var started = false
 
-    init(renderAudio: @escaping AudioRenderer) {
+    init(audioAssetsDir: URL? = nil, renderAudio: @escaping AudioRenderer) {
         self.renderAudio = renderAudio
+        let candidate = audioAssetsDir ?? Bundle.main.resourceURL?.appendingPathComponent("AudioAssets", isDirectory: true)
+        if let dir = candidate, FileManager.default.fileExists(atPath: dir.path) {
+            self.audioAssetsDir = dir
+            print("[SoundEngine] using pre-baked AudioAssets at \(dir.path)")
+        } else {
+            self.audioAssetsDir = nil
+            print("[SoundEngine] AudioAssets not found; falling back to runtime JS synth")
+        }
         setupEngine()
     }
 
@@ -85,7 +94,8 @@ final class SoundEngine {
         sfxReverb.loadFactoryPreset(.smallRoom)
         sfxReverb.wetDryMix = 10
         musicReverb.loadFactoryPreset(.largeHall2)
-        musicReverb.wetDryMix = 32
+        // Pre-baked music already has studio stereo reverb; only enable hardware reverb on dry JS fallback.
+        musicReverb.wetDryMix = audioAssetsDir == nil ? 32 : 0
 
         let mainMixer = engine.mainMixerNode
         engine.connect(sfxMixer, to: sfxReverb, format: nil)
@@ -265,6 +275,15 @@ final class SoundEngine {
                     player.stop()
                 }
             } else if targetVol > 0.004 && !ambPending.contains(layer) {
+                if let buf = loadBakedAudio(sub: "ambience", name: layer), ensureStarted() {
+                    let node = AVAudioPlayerNode()
+                    engine.attach(node)
+                    engine.connect(node, to: ambMixer, format: buf.format)
+                    ambBuffers[layer] = buf
+                    ambPlayers[layer] = node
+                    updateAmbience(lastAmbience)
+                    continue
+                }
                 ambPending.insert(layer)
                 renderAudio("renderAmbienceStereo", layer) { [weak self] rate, bytes in
                     guard let self else { return }
@@ -287,8 +306,12 @@ final class SoundEngine {
             let target = max(0, min(1, Float(levels[track] as? Double ?? 0)))
             musicTargets[track] = target
             if target > 0.004 && musicPlayers[track] == nil && !musicPending.contains(track) {
+                if let baked = loadBakedAudio(sub: "music", name: track) {
+                    attachMusicTrack(track, buffer: baked, source: "baked")
+                    continue
+                }
                 if let cached = Self.loadCachedMusic(track) {
-                    attachMusicTrack(track, buffer: cached)
+                    attachMusicTrack(track, buffer: cached, source: "cached")
                     continue
                 }
                 musicPending.insert(track)
@@ -298,13 +321,29 @@ final class SoundEngine {
                     self.musicPending.remove(track)
                     guard let buf = Self.makeStereoBuffer(rate: rate, bytes: bytes) else { return }
                     Self.saveCachedMusic(track, rate: rate, bytes: bytes)
-                    self.attachMusicTrack(track, buffer: buf)
+                    self.attachMusicTrack(track, buffer: buf, source: "js")
                 }
             }
         }
     }
 
-    private func attachMusicTrack(_ track: String, buffer: AVAudioPCMBuffer) {
+    private func loadBakedAudio(sub: String, name: String) -> AVAudioPCMBuffer? {
+        guard let url = audioAssetsDir?.appendingPathComponent(sub).appendingPathComponent("\(name).m4a"),
+              FileManager.default.fileExists(atPath: url.path),
+              let file = try? AVAudioFile(forReading: url) else { return nil }
+        let frameCount = AVAudioFrameCount(file.length)
+        guard frameCount > 0,
+              let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount) else { return nil }
+        do {
+            try file.read(into: buf)
+            return buf
+        } catch {
+            print("[SoundEngine] failed reading \(url.lastPathComponent): \(error)")
+            return nil
+        }
+    }
+
+    private func attachMusicTrack(_ track: String, buffer: AVAudioPCMBuffer, source: String) {
         let node = AVAudioPlayerNode()
         node.volume = 0
         engine.attach(node)
@@ -314,7 +353,7 @@ final class SoundEngine {
         musicPlayers[track] = node
         musicCurrent[track] = 0
         let secs = Double(buffer.frameLength) / buffer.format.sampleRate
-        print(String(format: "[SoundEngine] music ready: %@ (%.1fs @ %.0f Hz)", track, secs, buffer.format.sampleRate))
+        print(String(format: "[SoundEngine] music ready (%@): %@ (%.1fs @ %.0f Hz)", source, track, secs, buffer.format.sampleRate))
     }
 
     private static var musicCacheDir: URL? {
