@@ -2,21 +2,32 @@ import AVFoundation
 import AudioToolbox
 import Foundation
 
-/// Native `AVAudioEngine` playback for A Little Fire's procedural synth SFX and
-/// looping stereo ambience beds. Renders each sound once via the shared JS synth
-/// (`pixel/synth.ts` and `pixel/ambience.ts`) and caches the `AVAudioPCMBuffer`.
+/// Native `AVAudioEngine` playback for A Little Fire's procedural synth SFX,
+/// looping stereo ambience beds, acoustic room reverb, and adaptive Nordic music.
+/// Renders each sound once via the shared JS synth (`pixel/synth.ts`, `pixel/ambience.ts`,
+/// `little-fire/music.ts`) and caches the `AVAudioPCMBuffer`.
 ///
 /// Works identically on macOS and tvOS.
 @MainActor
 final class SoundEngine {
     typealias AudioRenderer = (_ method: String, _ name: String, _ done: @escaping @MainActor @Sendable (Double, Data) -> Void) -> Void
 
-    private static let ambienceLayers = ["fire", "wind", "tension", "dread", "surf", "river", "rain", "night", "cave", "crypt", "boss"]
+    private static let ambienceLayers = [
+        "fire", "wind", "tension", "dread", "surf", "river", "rain", "night", "cave", "crypt", "boss",
+        "blizzard", "snow", "mist", "ash", "marsh", "valhalla",
+    ]
+    private static let musicTracks = [
+        "title", "title-valhalla", "day", "day-ruins", "day-winter", "cozy",
+        "dusk", "night-base", "night-combat", "boss", "boss-enraged",
+        "cave", "crypt", "valhalla",
+    ]
 
     private let renderAudio: AudioRenderer
     private let engine = AVAudioEngine()
     private let sfxMixer = AVAudioMixerNode()
+    private let sfxReverb = AVAudioUnitReverb()
     private let ambMixer = AVAudioMixerNode()
+    private let musicMixer = AVAudioMixerNode()
     private let masterBus = AVAudioMixerNode()
     private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
@@ -31,6 +42,14 @@ final class SoundEngine {
     private var ambBuffers: [String: AVAudioPCMBuffer] = [:]
     private var ambPending: Set<String> = []
     private var lastAmbience: [String: Any] = [:]
+    private var currentSpace: String = "open"
+
+    private var musicPlayers: [String: AVAudioPlayerNode] = [:]
+    private var musicBuffers: [String: AVAudioPCMBuffer] = [:]
+    private var musicPending: Set<String> = []
+    private var musicTargets: [String: Float] = [:]
+    private var musicCurrent: [String: Float] = [:]
+    private var musicTimer: Timer?
     private var started = false
 
     init(renderAudio: @escaping AudioRenderer) {
@@ -48,31 +67,48 @@ final class SoundEngine {
         #endif
 
         engine.attach(sfxMixer)
+        engine.attach(sfxReverb)
         engine.attach(ambMixer)
-        // Effects and beds are mastered to loudness targets (mastering.ts, ambience.ts), so both
-        // buses share one level; the master limiter catches stacked effects.
-        sfxMixer.outputVolume = Self.busLevel
-        ambMixer.outputVolume = Self.busLevel
-
-        let mainMixer = engine.mainMixerNode
+        engine.attach(musicMixer)
         engine.attach(masterBus)
         engine.attach(limiter)
-        engine.connect(sfxMixer, to: masterBus, format: nil)
+
+        // Effects, beds, and music are mastered to loudness targets (mastering.ts, ambience.ts, music.ts),
+        // so buses share one reference level; the master limiter catches stacked effects.
+        sfxMixer.outputVolume = Self.busLevel
+        ambMixer.outputVolume = Self.busLevel
+        musicMixer.outputVolume = Self.busLevel
+
+        sfxReverb.loadFactoryPreset(.mediumHall)
+        sfxReverb.wetDryMix = 12
+
+        let mainMixer = engine.mainMixerNode
+        engine.connect(sfxMixer, to: sfxReverb, format: nil)
+        engine.connect(sfxReverb, to: masterBus, format: nil)
         engine.connect(ambMixer, to: masterBus, format: nil)
+        engine.connect(musicMixer, to: masterBus, format: nil)
         engine.connect(masterBus, to: limiter, format: nil)
         engine.connect(limiter, to: mainMixer, format: nil)
+
         // Apple's peak limiter: fast attack, short release, 0 dB pre-gain.
         AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_AttackTime, kAudioUnitScope_Global, 0, 0.003, 0)
         AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_DecayTime, kAudioUnitScope_Global, 0, 0.06, 0)
         AudioUnitSetParameter(limiter.audioUnit, kLimiterParam_PreGain, kAudioUnitScope_Global, 0, 0, 0)
 
-        // Stereo 22050 Hz mixer format matches `pixel/sound.ts` (`RATE = 22050`).
+        // Mono 22050 Hz SFX voice pool matches `pixel/sound.ts` (`RATE = 22050`).
         let monoFormat = AVAudioFormat(standardFormatWithSampleRate: 22050, channels: 1)!
-        for _ in 0..<12 {
+        for _ in 0..<14 {
             let node = AVAudioPlayerNode()
             engine.attach(node)
             engine.connect(node, to: sfxMixer, format: monoFormat)
             sfxPlayers.append(node)
+        }
+
+        // Smooth musical crossfades at ~30 Hz.
+        musicTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.stepMusicFade()
+            }
         }
 
         do {
@@ -84,8 +120,11 @@ final class SoundEngine {
     }
 
     func stop() {
+        musicTimer?.invalidate()
+        musicTimer = nil
         for p in sfxPlayers { p.stop() }
         for p in ambPlayers.values { p.stop() }
+        for p in musicPlayers.values { p.stop() }
         engine.stop()
         started = false
     }
@@ -114,14 +153,43 @@ final class SoundEngine {
             }
         case "ambience":
             let levels = msg["ambience"] as? [String: Any] ?? [:]
+            if let space = levels["space"] as? String {
+                updateAcousticSpace(space)
+            }
             updateAmbience(levels)
+        case "music":
+            let levels = msg["music"] as? [String: Any] ?? [:]
+            updateMusic(levels)
         case "fx":
             if let fx = msg["fx"] as? [String: Any] {
                 if let sfx = fx["sfxVolume"] as? Double { sfxMixer.outputVolume = Float(sfx) * Self.busLevel }
                 if let amb = fx["ambienceVolume"] as? Double { ambMixer.outputVolume = Float(amb) * Self.busLevel }
+                if let mus = fx["musicVolume"] as? Double { musicMixer.outputVolume = Float(mus) * Self.busLevel }
             }
         default:
             break
+        }
+    }
+
+    private func updateAcousticSpace(_ space: String) {
+        guard space != currentSpace else { return }
+        currentSpace = space
+        switch space {
+        case "chamber":
+            sfxReverb.loadFactoryPreset(.cathedral)
+            sfxReverb.wetDryMix = 46
+        case "cave":
+            sfxReverb.loadFactoryPreset(.largeHall2)
+            sfxReverb.wetDryMix = 38
+        case "crypt":
+            sfxReverb.loadFactoryPreset(.mediumChamber)
+            sfxReverb.wetDryMix = 32
+        case "ruins":
+            sfxReverb.loadFactoryPreset(.mediumHall)
+            sfxReverb.wetDryMix = 22
+        default:
+            sfxReverb.loadFactoryPreset(.smallRoom)
+            sfxReverb.wetDryMix = 10
         }
     }
 
@@ -167,9 +235,7 @@ final class SoundEngine {
     private func updateAmbience(_ levels: [String: Any]) {
         lastAmbience = levels
         for layer in Self.ambienceLayers {
-            let raw = Float(levels[layer] as? Double ?? 0)
-            // Beds arrive with their mix level baked in (LAYER_GAIN in ambience.ts).
-            let targetVol = raw
+            let targetVol = Float(levels[layer] as? Double ?? 0)
             let panKey = "\(layer)Pan"
             let pan = Float(levels[panKey] as? Double ?? 0)
 
@@ -184,10 +250,10 @@ final class SoundEngine {
                 }
             } else if targetVol > 0.004 && !ambPending.contains(layer) {
                 ambPending.insert(layer)
-                renderAudio("renderAmbience", layer) { [weak self] rate, bytes in
+                renderAudio("renderAmbienceStereo", layer) { [weak self] rate, bytes in
                     guard let self else { return }
                     self.ambPending.remove(layer)
-                    guard let buf = Self.makeMonoBuffer(rate: rate, bytes: bytes),
+                    guard let buf = Self.makeStereoBuffer(rate: rate, bytes: bytes),
                           self.ensureStarted() else { return }
                     let node = AVAudioPlayerNode()
                     self.engine.attach(node)
@@ -196,6 +262,51 @@ final class SoundEngine {
                     self.ambPlayers[layer] = node
                     self.updateAmbience(self.lastAmbience)
                 }
+            }
+        }
+    }
+
+    private func updateMusic(_ levels: [String: Any]) {
+        for track in Self.musicTracks {
+            let target = max(0, min(1, Float(levels[track] as? Double ?? 0)))
+            musicTargets[track] = target
+            if target > 0.004 && musicPlayers[track] == nil && !musicPending.contains(track) {
+                musicPending.insert(track)
+                renderAudio("renderMusic", track) { [weak self] rate, bytes in
+                    guard let self else { return }
+                    self.musicPending.remove(track)
+                    guard let buf = Self.makeStereoBuffer(rate: rate, bytes: bytes),
+                          self.ensureStarted() else { return }
+                    let node = AVAudioPlayerNode()
+                    node.volume = 0
+                    self.engine.attach(node)
+                    self.engine.connect(node, to: self.musicMixer, format: buf.format)
+                    self.musicBuffers[track] = buf
+                    self.musicPlayers[track] = node
+                    self.musicCurrent[track] = 0
+                }
+            }
+        }
+    }
+
+    private func stepMusicFade() {
+        let dt: Float = 1.0 / 30.0
+        for track in Self.musicTracks {
+            let want = musicTargets[track] ?? 0
+            let cur = musicCurrent[track] ?? 0
+            if want <= 0.001 && cur <= 0.001 { continue }
+            let rate: Float = want < cur ? 1.15 : 0.75
+            let next = cur + (want - cur) * (1 - exp(-rate * dt))
+            let clamped = (next < 0.002 && want == 0) ? 0 : next
+            musicCurrent[track] = clamped
+
+            guard let player = musicPlayers[track] else { continue }
+            player.volume = clamped
+            if clamped > 0.002 && !player.isPlaying, ensureStarted(), let buf = musicBuffers[track] {
+                player.scheduleBuffer(buf, at: nil, options: .loops, completionHandler: nil)
+                player.play()
+            } else if clamped <= 0.002 && player.isPlaying {
+                player.stop()
             }
         }
     }
@@ -210,6 +321,26 @@ final class SoundEngine {
         bytes.withUnsafeBytes { raw in
             let src = raw.bindMemory(to: Float.self)
             dst.update(from: src.baseAddress!, count: count)
+        }
+        return buffer
+    }
+
+    /// De-interleaves L/R Float32 samples into a standard non-interleaved stereo `AVAudioPCMBuffer`.
+    private static func makeStereoBuffer(rate: Double, bytes: Data) -> AVAudioPCMBuffer? {
+        let totalFloats = bytes.count / MemoryLayout<Float>.size
+        let frames = totalFloats / 2
+        guard frames > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let dstL = buffer.floatChannelData?[0],
+              let dstR = buffer.floatChannelData?[1] else { return nil }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        bytes.withUnsafeBytes { raw in
+            let src = raw.bindMemory(to: Float.self)
+            for i in 0..<frames {
+                dstL[i] = src[i * 2]
+                dstR[i] = src[i * 2 + 1]
+            }
         }
         return buffer
     }

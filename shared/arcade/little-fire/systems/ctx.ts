@@ -188,4 +188,5 @@ export interface SimCtx {
   readonly stepCaveBoss: LittleFireSim["caveMode"]["stepCaveBoss"];
   readonly stepFoeShots: LittleFireSim["projectileSystem"]["stepFoeShots"];
   readonly taskPool: LittleFireSim["taskPool"];
+  readonly afterlife: LittleFireSim["afterlife"];
 }

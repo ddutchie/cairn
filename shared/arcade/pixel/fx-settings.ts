@@ -77,6 +77,8 @@ export interface ArcadeFx {
   sfxVolume: VolumeLevel;
   /** Background volume (fire, wind, water, night and cave beds). */
   ambienceVolume: VolumeLevel;
+  /** Music volume (adaptive Nordic soundtrack). */
+  musicVolume: VolumeLevel;
 }
 
 /** The Debug menus' overlay switches. */
@@ -137,7 +139,7 @@ export function debug3dLabel(v: Debug3dView): string {
 
 export const QUALITY_TIERS: readonly QualityTier[] = ["low", "balanced", "high"] as const;
 
-export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, sfxVolume: 1, ambienceVolume: 1 };
+export const DEFAULT_ARCADE_FX: ArcadeFx = { vignette: "soft", bloom: true, grain: true, weather: true, crisp: 0, res3d: "game", upscale: false, quality: "high", perfOverlay: false, perfOpen: false, debug3d: "off", acoustics: false, colliders: false, debugPaths: false, debugAi: false, debugSounds: false, debugLights: false, debugChunks: false, hearingMap: false, slowMotion: false, skipNight: 0, taa: true, sfxVolume: 1, ambienceVolume: 1, musicVolume: 1 };
 /**
  * Desktop (app and harness): supersampled edges by default, so captures come out clean. Phones keep
  * Crisp off for speed and smooth edges with Temporal AA instead (about a fifth of Crisp 4×'s cost).
@@ -215,6 +217,7 @@ export function parseArcadeFx(raw: unknown, defaults: ArcadeFx = DEFAULT_ARCADE_
     taa: typeof o.taa === "boolean" ? o.taa : defaults.taa,
     sfxVolume: isVolume(o.sfxVolume) ? o.sfxVolume : defaults.sfxVolume,
     ambienceVolume: isVolume(o.ambienceVolume) ? o.ambienceVolume : defaults.ambienceVolume,
+    musicVolume: isVolume(o.musicVolume) ? o.musicVolume : defaults.musicVolume,
     debug3d: (DEBUG3D_VIEWS as readonly string[]).includes(o.debug3d as string) ? (o.debug3d as Debug3dView) : defaults.debug3d,
   };
 }

@@ -1656,6 +1656,7 @@ export class LittleFireSim implements RendererPort {
     stepCaveBoss: (...args) => sim.caveMode.stepCaveBoss(...args),
     stepFoeShots: (...args) => sim.projectileSystem.stepFoeShots(...args),
     get taskPool() { return sim.taskPool; },
+    get afterlife() { return sim.afterlife; },
   }))(this);
 
   private readonly penguinSystem = new PenguinSystem(this.ctx);
@@ -1879,6 +1880,7 @@ export class LittleFireSim implements RendererPort {
   get lightning() { return this.soundSystem.lightning; }
   get acousticSpace() { return this.soundSystem.acousticSpace; }
   get ambience() { return this.soundSystem.ambience; }
+  get music() { return this.soundSystem.music; }
   get nearbyCozyPenguin() { return this.cozySystem.nearbyCozyPenguin; }
   enterCozyMode(...args: Parameters<CozySystem["enterCozyMode"]>) { return this.cozySystem.enterCozyMode(...args); }
   exitCozyMode(...args: Parameters<CozySystem["exitCozyMode"]>) { return this.cozySystem.exitCozyMode(...args); }

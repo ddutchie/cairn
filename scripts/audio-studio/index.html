@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>A Little Fire — Nordic Audio Studio</title>
+  <style>
+    :root {
+      --bg: #11100e;
+      --surface: #1b1916;
+      --surface-2: #24211d;
+      --border: #332e27;
+      --text: #ede6da;
+      --muted: #9e9588;
+      --accent: #e08b3e;
+      --accent-soft: rgba(224, 139, 62, 0.16);
+      --danger: #d9534f;
+      --ok: #68b684;
+      --ice: #7cb4d8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(17, 16, 14, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .badge {
+      font-size: 11px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid rgba(224, 139, 62, 0.35);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .master-bar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .vol-ctrl {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .vol-ctrl input[type="range"] { width: 82px; accent-color: var(--accent); }
+    canvas#scope {
+      width: 160px;
+      height: 30px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    button {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    button:hover { background: #2e2a24; border-color: #4a4339; }
+    button.active, button.primary {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #ffd3a8;
+    }
+    button.stop-all {
+      border-color: rgba(217, 83, 79, 0.5);
+      color: #f4a4a2;
+    }
+    button.stop-all:hover { background: rgba(217, 83, 79, 0.2); }
+    main {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 18px 20px 60px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+    }
+    @media (min-width: 1020px) {
+      .two-col {
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        gap: 18px;
+      }
+    }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    section h2 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    section h2 span.hint {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--muted);
+    }
+    .preset-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 12px;
+    }
+    .sim-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: center;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .sim-controls label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .sim-controls input[type="range"] { width: 120px; accent-color: var(--accent); }
+    .track-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 8px;
+    }
+    .track-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .track-card.playing {
+      border-color: var(--accent);
+      background: linear-gradient(180deg, rgba(224,139,62,0.12), var(--surface-2));
+    }
+    .track-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .track-title { font-weight: 600; font-size: 12.5px; }
+    .track-sub { font-size: 11px; color: var(--muted); }
+    .track-meta {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+    .track-slider {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .track-slider input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .bed-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 8px;
+    }
+    .bed-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .bed-card.active { border-color: var(--ice); }
+    .bed-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .bed-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .bed-card input[type="range"] { width: 100%; accent-color: var(--ice); }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    .status-line {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    select {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>A Little Fire — Nordic Audio Studio</h1>
+      <span class="badge">Procedural Stereo 44.1 kHz</span>
+    </div>
+    <div class="master-bar">
+      <div class="vol-ctrl">Music <input id="vol-music" type="range" min="0" max="1" step="0.01" value="0.85" /></div>
+      <div class="vol-ctrl">Ambience <input id="vol-amb" type="range" min="0" max="1" step="0.01" value="0.85" /></div>
+      <div class="vol-ctrl">SFX <input id="vol-sfx" type="range" min="0" max="1" step="0.01" value="0.85" /></div>
+      <canvas id="scope" width="320" height="60"></canvas>
+      <span id="meter-readout" class="status-line">Peak −∞ dB</span>
+      <button id="btn-stop-all" class="stop-all">Stop All</button>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>
+        Scene Presets &amp; Adaptive Director
+        <span class="hint">Click a preset to hear Music + Stereo Soundscape together, then drag Danger to test dynamic combat layering</span>
+      </h2>
+      <div id="preset-grid" class="preset-grid"></div>
+      <div class="sim-controls">
+        <label>Danger <input id="sim-danger" type="range" min="0" max="6" step="0.1" value="0" /> <span id="sim-danger-val">0.0</span></label>
+        <label><input id="sim-enraged" type="checkbox" /> Boss Enraged (&lt;50% HP)</label>
+        <label>Acoustic Space
+          <select id="sim-space">
+            <option value="open">Open Valley</option>
+            <option value="ruins">Stone Ruins</option>
+            <option value="cave">Cavern</option>
+            <option value="crypt">Sunken Crypt</option>
+            <option value="chamber">Boss Chamber</option>
+          </select>
+        </label>
+        <span id="director-status" class="status-line">Idle — click any preset or track</span>
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section>
+        <h2>
+          Adaptive Music Tracks
+          <span class="hint">All tracks are D/A modal so crossfades stay harmonic · rendered on first play</span>
+        </h2>
+        <div id="track-list" class="track-list"></div>
+      </section>
+
+      <div style="display:flex; flex-direction:column; gap:18px;">
+        <section>
+          <h2>
+            Nordic Instrument Lab
+            <span class="hint">Audition each physical-modeled voice solo</span>
+          </h2>
+          <div id="inst-row" class="pill-row"></div>
+        </section>
+
+        <section>
+          <h2>
+            Nordic Musical Stingers
+            <span class="hint">Automatically ducks active music slightly</span>
+          </h2>
+          <div id="stinger-row" class="pill-row"></div>
+        </section>
+
+        <section>
+          <h2>
+            Test SFX &amp; Ambient Calls (through current Acoustic Space)
+            <span class="hint">Check mix headroom against music + beds</span>
+          </h2>
+          <div id="sfx-row" class="pill-row"></div>
+        </section>
+      </div>
+    </div>
+
+    <section>
+      <h2>
+        Stereo Soundscape Beds (17 Layers)
+        <span class="hint">True decorrelated stereo · includes new Blizzard, Snow, Mist, Ash, Marsh &amp; Valhalla beds</span>
+      </h2>
+      <div id="bed-grid" class="bed-grid"></div>
+    </section>
+  </main>
+
+  <script src="./studio.js"></script>
+</body>
+</html>

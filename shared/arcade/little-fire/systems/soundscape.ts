@@ -15,13 +15,15 @@ import { FOES } from "../foes";
 import type { Enemy } from "../sim";
 import { nextAmbientCall } from "../soundscape";
 import { isGusty, isRainy, isSnowy, SNOW_LINE } from "../weather";
+import { actForDay } from "../acts";
 import type { SimCtx } from "./ctx";
+import { computeMusicLevels, type MusicLevels } from "./music";
 
 /** A weapon reflection goes stale after this many sim ticks without a new measurement (about 350 ms). */
 const REFLECTION_TICKS = 21;
 
 export type SoundCtx = Pick<SimCtx,
-  | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "enemies" | "events"
+  | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
   | "fire" | "hero" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
   | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "weather" | "zoneAt">;
 
@@ -190,6 +192,31 @@ export class SoundSystem {
     return { ...this.ambienceBeds, space: this.acousticSpace };
   }
 
+  /** Adaptive Nordic music targets for the hero's current situation. */
+  get music(): MusicLevels {
+    let bossActive = false;
+    let bossEnraged = false;
+    for (const e of this.ctx.enemies) {
+      if (e.isBoss && e.hp > 0 && !e.dormant) {
+        bossActive = true;
+        if (e.hp < e.maxHp * 0.5) bossEnraged = true;
+      }
+    }
+    return computeMusicLevels({
+      state: this.ctx.state,
+      phase: this.ctx.phase,
+      act: actForDay(this.ctx.day)?.number ?? 5,
+      cozyMode: this.ctx.cozyMode,
+      inCave: !!this.ctx.cave,
+      space: this.acousticSpace,
+      afterlife: this.ctx.afterlife,
+      danger: this.danger,
+      bossActive,
+      bossEnraged,
+      winter: isSnowy(this.ctx.weather),
+    });
+  }
+
   /**
    * How much danger is close: foes within reach weighted by how hard they hit,
    * more for a boss, and more when the hero is badly hurt. Drives the tension
@@ -212,8 +239,21 @@ export class SoundSystem {
   }
 
   private get ambienceBeds(): AmbienceLevels {
-    if (this.ctx.state !== "play") return { wind: 0.25 };
-    if (!this.ctx.cave && this.ctx.cozyMode) return { fire: 0.92, wind: 0.2, tension: 0, river: 0.22, night: this.nightInsects * 0.7 };
+    if (this.ctx.state !== "play") {
+      if (this.ctx.state === "title") {
+        return this.ctx.afterlife
+          ? { fire: 0.62, wind: 0.25, valhalla: 0.52 }
+          : { fire: 0.55, wind: 0.25 };
+      }
+      return { wind: 0.25 };
+    }
+    if (!this.ctx.cave && this.ctx.cozyMode) {
+      return {
+        fire: 0.92, wind: 0.2, tension: 0, river: 0.22, night: this.nightInsects * 0.7,
+        ...(isSnowy(this.ctx.weather) ? { snow: 0.45 } : {}),
+        ...(this.ctx.afterlife ? { valhalla: 0.3 } : {}),
+      };
+    }
     if (!this.ctx.cave && this.ctx.npcUnlock) return { fire: 0.8, wind: 0.25, tension: 0, surf: 0 };
     const fire = { level: 0, pan: 0, weight: 0 };
     const surf = { level: 0, pan: 0, weight: 0 };
@@ -260,11 +300,24 @@ export class SoundSystem {
     const tension = this.ctx.phase === "night" ? clamp(0.22 + danger * 0.14, 0, 1) : this.ctx.phase === "dusk" ? 0.12 : clamp(danger * 0.1, 0, 0.5);
     // Above the snow line rain falls as snow, so fade out the rain bed as the hero climbs past it.
     const rainScale = clamp((SNOW_LINE + 3 - this.ctx.hero.z) / 6, 0, 1);
+    const zone = this.ctx.zoneAt(this.ctx.hero.x, this.ctx.hero.y);
+    const blizzard = this.ctx.weather === "blizzard" ? 0.95 : 0;
+    const snow = this.ctx.weather === "snow" ? 0.65 : this.ctx.weather === "blizzard" ? 0.35 : 0;
+    const mist = this.ctx.weather === "mist" ? 0.72 : 0;
+    const ash = this.ctx.weather === "ash" ? 0.68 : 0;
+    const marsh = zone === "hollow" && !isSnowy(this.ctx.weather) ? 0.65 : 0;
+    const valhalla = this.ctx.afterlife ? 0.65 : 0;
     return {
-      fire: fire.level, firePan: pan(fire), wind, tension, dread,
+      fire: fire.level, firePan: pan(fire), wind: blizzard ? wind * 0.45 : wind, tension, dread,
       river: river.level, riverPan: pan(river),
       rain: (this.ctx.weather === "storm" ? 1 : this.ctx.weather === "squall" ? 0.85 : 0) * rainScale,
       night: this.nightInsects,
+      ...(blizzard ? { blizzard } : {}),
+      ...(snow ? { snow } : {}),
+      ...(mist ? { mist } : {}),
+      ...(ash ? { ash } : {}),
+      ...(marsh ? { marsh } : {}),
+      ...(valhalla ? { valhalla } : {}),
     };
   }
 

@@ -13,6 +13,7 @@ import type { ArcadeFx } from "./pixel/fx-settings";
 import type { PixelHud } from "./pixel/hud";
 import { isRunOver } from "./pixel/results";
 import type { LittleFireCue } from "./pixel/sound";
+import { musicChanged, type MusicLevels } from "./little-fire/systems/music";
 import type { RegistrySim } from "./registry";
 
 export type Gpu3DGameId = "little-fire" | "powder-run" | "tideglass" | "astro-miner" | "wayfinder";
@@ -57,6 +58,7 @@ export type GameToHostMsg =
   | { type: "best"; best: number }
   | { type: "over"; over: boolean; cleared?: string[] }
   | { type: "ambience"; ambience?: AmbienceLevels }
+  | { type: "music"; music?: MusicLevels }
   | { type: "fxPatch"; patch: Partial<ArcadeFx> }
   | { type: "copy"; id: number; text: string }
   | { type: "save"; save: unknown };
@@ -77,6 +79,7 @@ export function ambienceChanged(a: AmbienceLevels | undefined, b: AmbienceLevels
 /** The sim fields the outbox reads beyond `RegistrySim` (Little Fire's audio extras). */
 type OutboxSim = RegistrySim & {
   soundCues?: LittleFireCue[];
+  music?: MusicLevels;
   weaponReflection?: AcousticReflection;
   acousticDebug?: { space: string; tick: number };
   impactEcho?: AcousticEcho;
@@ -101,6 +104,7 @@ export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameT
   let ended = false;
   let lastAmb: AmbienceLevels | undefined;
   let lastAmbAt = 0;
+  let lastMusic: MusicLevels | undefined;
   const persist = () => sim.persist?.((save) => {
     post({ type: "save", save });
     return true;
@@ -145,9 +149,15 @@ export function createGameOutbox(sim: OutboxSim, best: number, post: (msg: GameT
         lastAmb = next ? { ...next } : undefined;
         post({ type: "ambience", ambience: lastAmb });
       }
+      const nextMusic = quiet || ended ? undefined : sim.music;
+      if (musicChanged(nextMusic, lastMusic)) {
+        lastMusic = nextMusic ? { ...nextMusic } : undefined;
+        post({ type: "music", music: lastMusic });
+      }
     },
     paused() {
       lastAmb = undefined;
+      lastMusic = undefined;
       sim.suspend?.();
       persist();
     },

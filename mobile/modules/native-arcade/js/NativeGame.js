@@ -20,7 +20,9 @@ import { NO_HUD } from "../../../../shared/arcade/pixel/hud";
 import { arcadeFx, capCrisp, PHONE_MAX_CRISP, setArcadeFx, subscribeArcadeFx } from "../../../../shared/arcade/pixel/fx-settings";
 import { RATE, soundTakes } from "../../../../shared/arcade/pixel/sound";
 import { renderPcm } from "../../../../shared/arcade/pixel/synth";
-import { LAYER_GAIN, renderAmbienceLoop } from "../../../../shared/arcade/pixel/ambience";
+import { LAYER_GAIN, renderAmbienceLoop, renderAmbienceStereo } from "../../../../shared/arcade/pixel/ambience";
+import { renderMusicTrack, renderMusicStinger } from "../../../../shared/arcade/little-fire/music";
+import { MUSIC_RATE } from "../../../../shared/arcade/pixel/music-synth";
 import { MASTER_RENDER_GAIN } from "../../../../shared/arcade/pixel/mastering";
 import { createGameOutbox } from "../../../../shared/arcade/bridge";
 import { strongestReflection } from "../../../../shared/arcade/pixel/acoustics";
@@ -1003,6 +1005,37 @@ globalThis.nativeGame = {
     const gain = LAYER_GAIN[layer] ?? 1;
     for (let i = 0; i < pcm.length; i++) pcm[i] *= gain;
     return { rate: RATE, pcm };
+  },
+  /** Render one looping stereo ambience bed (interleaved L/R Float32 PCM) with `LAYER_GAIN` baked in. */
+  renderAmbienceStereo(layer) {
+    const { left, right, rate } = renderAmbienceStereo(layer, undefined, RATE);
+    const gain = LAYER_GAIN[layer] ?? 1;
+    const pcm = new Float32Array(left.length * 2);
+    for (let i = 0; i < left.length; i++) {
+      pcm[i * 2] = left[i] * gain;
+      pcm[i * 2 + 1] = right[i] * gain;
+    }
+    return { rate, pcm };
+  },
+  /** Render one seamless stereo looping Nordic music track (interleaved L/R Float32 PCM at 44.1 kHz). */
+  renderMusic(trackId) {
+    const { left, right, rate } = renderMusicTrack(trackId, MUSIC_RATE);
+    const pcm = new Float32Array(left.length * 2);
+    for (let i = 0; i < left.length; i++) {
+      pcm[i * 2] = left[i];
+      pcm[i * 2 + 1] = right[i];
+    }
+    return { rate, pcm };
+  },
+  /** Render one stereo Nordic musical stinger (interleaved L/R Float32 PCM at 44.1 kHz). */
+  renderStinger(stingerId) {
+    const { left, right, rate } = renderMusicStinger(stingerId, MUSIC_RATE);
+    const pcm = new Float32Array(left.length * 2);
+    for (let i = 0; i < left.length; i++) {
+      pcm[i * 2] = left[i];
+      pcm[i * 2 + 1] = right[i];
+    }
+    return { rate, pcm };
   },
   setDaylight() { sim.setPhase("day"); },
   startBench() {
