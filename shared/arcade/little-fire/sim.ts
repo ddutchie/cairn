@@ -56,6 +56,8 @@ import { FireSystem } from "./systems/fire";
 import { WandererSystem } from "./systems/wanderers";
 import { compassDir, RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
+import { CutawaySystem, type Cutaway, type CutawayCtx } from "./systems/cutaway";
+export { CUTAWAY_TICKS, METEOR_APPROACH, METEOR_IMPACT_AT, type Cutaway } from "./systems/cutaway";
 import { SoundSystem, type TracedHearing } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
 import { generateWorld } from "./world/generate";
@@ -116,26 +118,6 @@ const STORY_TAP_SLOP = 4;
 export type DayPhase = "day" | "dusk" | "night";
 export type TerrainZone = "clearing" | "woods" | "cavern" | "crags" | "ruins" | "hollow";
 export type WeatherKind = "clear" | "breeze" | "mist" | "ash" | "squall" | "storm" | "snow" | "blizzard";
-/**
- * A cutaway: the world holds while the camera flies to something worth seeing
- * (a boss climbing out, the run's first meteor coming down) and back. `t`
- * counts real ticks up to `len`; a tap or Enter cuts it short.
- */
-export interface Cutaway {
-  kind: "boss" | "meteor" | "village" | "cavern" | "dawn";
-  card?: StoryCard;
-  foeId?: number;
-  x: number;
-  y: number;
-  z: number;
-  t: number;
-  len: number;
-}
-
-/** Cutaway lengths in ticks, and where in a meteor's the rock lands (a share of its length). */
-export const CUTAWAY_TICKS = { boss: 120, meteor: 196, village: 194, cavern: 134, dawn: 134 } as const;
-export const METEOR_IMPACT_AT = 0.5;
-export const METEOR_APPROACH = { x: 94, y: 32, z: 120 } as const;
 
 export type EdgeEventKind = "meteor" | "waystone" | "heartwood" | "lantern";
 export type RimOfferKind = "stoke-all" | "torches" | "relic" | "hearth-surge";
@@ -763,7 +745,9 @@ export class LittleFireSim implements RendererPort {
    */
   readonly slow = new SlowMotion();
   /** The camera's trip to a big moment, holding the world meanwhile (`startCutaway`). */
-  cutaway: Cutaway | null = null;
+  /** Active event cutaway (camera fly-out), owned by `cutawaySystem`. */
+  get cutaway(): Cutaway | null { return this.cutawaySystem.active; }
+  set cutaway(c: Cutaway | null) { this.cutawaySystem.active = c; }
   /** The run's first meteor gets a cutaway; later ones only their banner. */
   meteorShown = false;
   /** The tick the last kill shot began, so two big kills in a row don't chain them. */
@@ -1871,6 +1855,29 @@ export class LittleFireSim implements RendererPort {
   private readonly particleSystem = new ParticleSystem(this.ctx);
   private readonly foeSystem = new FoeSystem(this.ctx);
   private readonly stormSystem = new StormSystem(this.ctx);
+  private readonly cutawaySystem = new CutawaySystem(this.makeCutawayCtx());
+  private makeCutawayCtx(): CutawayCtx {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const sim = this;
+    return {
+      get calm() { return sim.calm; },
+      get state() { return sim.state; },
+      get storyCard() { return sim.storyCard; },
+      get oathChoices() { return sim.oathChoices; },
+      get npcUnlock() { return sim.npcUnlock; },
+      get rand() { return sim.rand; },
+      get events() { return sim.events; },
+      get shake() { return sim.shake; },
+      set shake(v: number) { sim.shake = v; },
+      get flash() { return sim.flash; },
+      set flash(v: number) { sim.flash = v; },
+      addScorch: (x, y, r, life) => sim.addScorch(x, y, r, life),
+      burst: (x, y, z, color, count) => sim.particleSystem.spawnBurst(x, y, z, color, count),
+      dust: (x, y, z, color, count, scale) => sim.particleSystem.spawnDust(x, y, z, color, count, scale),
+      openStoryCard: (card) => sim.openStoryCard(card),
+      stepStoryScroll: () => sim.storyScroll.step(true),
+    };
+  }
   private readonly villageSystem = new VillageSystem(this.ctx);
 
   /** The village (owned by `systems/village.ts`): standing in Act I, ruins in Act II, remnants after. */
@@ -2159,95 +2166,13 @@ export class LittleFireSim implements RendererPort {
     return true;
   }
 
-  /**
-   * Fly the camera to (x, y, z) and back, holding the world. None under Reduce
-   * Motion, or over a card or choice already up.
-   */
+  /** Fly the camera to (x, y, z) and back, holding the world. */
   startCutaway(kind: Cutaway["kind"], x: number, y: number, z: number, details?: Pick<Cutaway, "card" | "foeId">): boolean {
-    if (this.calm || this.state !== "play" || this.cutaway || this.storyCard || this.oathChoices || this.npcUnlock) return false;
-    this.cutaway = { kind, x, y, z, t: 0, len: CUTAWAY_TICKS[kind], ...details };
-    return true;
+    return this.cutawaySystem.start(kind, x, y, z, details);
   }
-
-  /**
-   * How far the camera is out at the cutaway (0 at the hero, 1 there): it flies
-   * out over the first fifth, holds, and flies back over the last fifth.
-   */
-  get cutawayBlend(): number {
-    const c = this.cutaway;
-    if (!c) return 0;
-    const u = c.t / c.len;
-    const k = u < 0.2 ? u / 0.2 : u > 0.8 ? (1 - u) / 0.2 : 1;
-    return k * k * (3 - 2 * k);
-  }
-
-  /**
-   * Where the run's first meteor is in its fall, while the cutaway shows it: it
-   * comes in steep from up-sky and speeds up. `u` runs 0..1 to the impact; null
-   * once it has landed (or with no meteor falling).
-   */
-  meteorFall(): { x: number; y: number; z: number; u: number } | null {
-    const c = this.cutaway;
-    if (!c || c.kind !== "meteor") return null;
-    const impact = Math.round(c.len * METEOR_IMPACT_AT);
-    if (c.t >= impact) return null;
-    const u = c.t / impact, k = u * u;
-    return {
-      x: c.x + METEOR_APPROACH.x * (1 - k),
-      y: c.y + METEOR_APPROACH.y * (1 - k),
-      z: c.z + 6 + METEOR_APPROACH.z * (1 - k),
-      u,
-    };
-  }
-
-  /** Cut the trip short: the camera comes straight back. */
-  skipCutaway(): void {
-    const c = this.cutaway;
-    if (!c) return;
-    // A meteor cut short still lands, so its crater and scorch are there to find.
-    if (c.kind === "meteor" && c.t < Math.round(c.len * METEOR_IMPACT_AT)) this.meteorLands(c);
-    this.finishCutaway(c);
-  }
-
-  private finishCutaway(c: Cutaway): void {
-    this.cutaway = null;
-    if (c.card && !this.storyCard) this.openStoryCard(c.card);
-  }
-
-  private stepCutaway(c: Cutaway): void {
-    if (this.calm) {
-      this.skipCutaway();
-      return;
-    }
-    if (this.storyCard) {
-      this.storyScroll.step(true);
-      return;
-    }
-    c.t++;
-    if (c.kind === "village" && c.card && c.t >= 72) {
-      this.openStoryCard(c.card);
-      c.card = undefined;
-    }
-    if (c.kind === "meteor" && c.t === Math.round(c.len * METEOR_IMPACT_AT)) this.meteorLands(c);
-    if ((c.kind === "cavern" || c.foeId !== undefined) && c.t === 28) {
-      const randomState = this.rand.state;
-      this.particleSystem.spawnDust(c.x, c.y, c.z - 6, "#a0907c", 20, 1.5);
-      this.rand.state = randomState;
-      this.shake = Math.max(this.shake, 3);
-    }
-    if (c.t >= c.len) this.finishCutaway(c);
-  }
-
-  private meteorLands(c: Cutaway): void {
-    this.addScorch(c.x, c.y, 30, 2400);
-    if (this.calm) return;
-    this.shake = Math.max(this.shake, 5);
-    this.flash = Math.max(this.flash, 6);
-    const randomState = this.rand.state;
-    this.particleSystem.spawnBurst(c.x, c.y, c.z + 6, "#ff9e44", 26);
-    this.rand.state = randomState;
-    this.events.push("sting-boss");
-  }
+  get cutawayBlend(): number { return this.cutawaySystem.blend; }
+  meteorFall(): { x: number; y: number; z: number; u: number } | null { return this.cutawaySystem.meteorFall(); }
+  skipCutaway(): void { this.cutawaySystem.skip(); }
 
   /** The runestone by camp, when the hero stands close enough to read it. */
   get nearbyRunestone(): RockProp | null {
@@ -2428,57 +2353,7 @@ export class LittleFireSim implements RendererPort {
     this.events.push(sound);
     this.hero.forgedSwing = forged;
     if (this.heroClass === "keeper") {
-      this.hero.attackCd += weapon.cooldown;
-      const target = aimEnemy ?? (nearEnemy && nearEnemy.d <= range && this.hasClearAttackLine(nearEnemy.e.x, nearEnemy.e.y) ? nearEnemy.e : null);
-      const hit = new Set<number>();
-      const extraChains = STORMCALLER_JUMPS[this.relicLevel("stormcaller-coil")];
-      const chains = (this.hasSkill("skyfire") ? 2 : 0) + extraChains;
-      if (target) {
-        this.smiteWithSkyBolt(target, scaledDamage, chains, hit);
-        if (forged) {
-          // Sunbreaker: twin sky bolt + wider solar shockwave ring
-          const second = this.enemies
-            .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e)
-              && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= range + 24
-              && this.hasClearAttackLine(e.x, e.y))
-            .sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y))[0];
-          if (second) this.smiteWithSkyBolt(second, Math.round(scaledDamage * 0.85), Math.max(1, chains - 1), hit);
-          this.shockwaves.push({ x: target.x, y: target.y, z: target.z + 4, r: 8, maxR: 48, life: 16, maxLife: 16, color: "#ffe066" });
-        }
-        if (this.hasSkill("tempest-nova") && ++this.skillShots % 4 === 0) {
-          this.shockwaves.push({ x: this.hero.x, y: this.hero.y, z: this.hero.z + 6, r: 10, maxR: 68, life: 18, maxLife: 18, color: "#fff2a0" });
-          for (const e of this.enemies) {
-            if (e.hp <= 0 || foeIgnored(e) || !this.hasClearAttackLine(e.x, e.y)) continue;
-            const dx = e.x - this.hero.x, dy = e.y - this.hero.y, d = Math.hypot(dx, dy);
-            if (d <= 68) this.damageEnemy(e, Math.round(scaledDamage * 0.65), dx / (d || 1), dy / (d || 1), true, false);
-          }
-          for (let k = 0; k < 3; k++) {
-            const liveExtra = this.enemies.filter(e => e.hp > 0 && !foeIgnored(e)
-              && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= 210
-              && this.hasClearAttackLine(e.x, e.y));
-            if (liveExtra.length === 0) break;
-            const pick = liveExtra[(k + this.t) % liveExtra.length];
-            this.smiteWithSkyBolt(pick, Math.round(scaledDamage * 0.8), 1, new Set<number>());
-          }
-          this.pops.push({ text: "TEMPEST NOVA!", color: "#ffe066", x: this.hero.x, y: this.hero.y, z: this.hero.z + 24, life: 45 });
-        }
-      } else {
-        const hitPot = (aimX !== undefined && aimY !== undefined
-          ? this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - tx, p.y - ty) < 12
-              && Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= range
-              && this.hasClearAttackLine(p.x, p.y))
-          : pot) ?? null;
-        if (hitPot) {
-          const pz = this.surfaceZ(hitPot.x, hitPot.y);
-          this.skyBolts.push({ x0: hitPot.x, y0: hitPot.y, z0: pz + 52, x1: hitPot.x, y1: hitPot.y, z1: pz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
-          this.caveMode.breakCavePot(hitPot);
-        } else {
-          // Strike the ground ahead with a golden spark even when swinging into open air.
-          const sx = this.hero.x + ux * 42, sy = this.hero.y + uy * 42, sz = this.surfaceZ(sx, sy);
-          this.skyBolts.push({ x0: sx, y0: sy, z0: sz + 88, x1: sx, y1: sy, z1: sz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
-          this.particleSystem.spawnBurst(sx, sy, sz + 6, "#ffe066", 8);
-        }
-      }
+      this.performKeeperAttack({ aimEnemy, nearEnemy, pot, aimX, aimY, tx, ty, ux, uy, range, scaledDamage, forged, cooldown: weapon.cooldown });
       return true;
     }
 
@@ -2589,6 +2464,68 @@ export class LittleFireSim implements RendererPort {
   }
 
   /** Shield bash: a Warden's blow breaks a foe's wind-up, and it reels. */
+  /** Hearth Keeper sky-bolt attack: primary smite, forged twin bolt, Tempest Nova, cave pot smite, or ground spark. */
+  private performKeeperAttack(a: {
+    aimEnemy: Enemy | null;
+    nearEnemy: { e: Enemy; d: number } | undefined;
+    pot: { x: number; y: number; broken: boolean } | undefined;
+    aimX: number | undefined; aimY: number | undefined;
+    tx: number; ty: number; ux: number; uy: number;
+    range: number; scaledDamage: number; forged: boolean; cooldown: number;
+  }): void {
+    this.hero.attackCd += a.cooldown;
+    const target = a.aimEnemy ?? (a.nearEnemy && a.nearEnemy.d <= a.range && this.hasClearAttackLine(a.nearEnemy.e.x, a.nearEnemy.e.y) ? a.nearEnemy.e : null);
+    const hit = new Set<number>();
+    const extraChains = STORMCALLER_JUMPS[this.relicLevel("stormcaller-coil")];
+    const chains = (this.hasSkill("skyfire") ? 2 : 0) + extraChains;
+    if (target) {
+      this.smiteWithSkyBolt(target, a.scaledDamage, chains, hit);
+      if (a.forged) {
+        // Sunbreaker: twin sky bolt + wider solar shockwave ring
+        const second = this.enemies
+          .filter(e => e.hp > 0 && !hit.has(e.id) && !foeIgnored(e)
+            && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= a.range + 24
+            && this.hasClearAttackLine(e.x, e.y))
+          .sort((x, y) => Math.hypot(x.x - target.x, x.y - target.y) - Math.hypot(y.x - target.x, y.y - target.y))[0];
+        if (second) this.smiteWithSkyBolt(second, Math.round(a.scaledDamage * 0.85), Math.max(1, chains - 1), hit);
+        this.shockwaves.push({ x: target.x, y: target.y, z: target.z + 4, r: 8, maxR: 48, life: 16, maxLife: 16, color: "#ffe066" });
+      }
+      if (this.hasSkill("tempest-nova") && ++this.skillShots % 4 === 0) {
+        this.shockwaves.push({ x: this.hero.x, y: this.hero.y, z: this.hero.z + 6, r: 10, maxR: 68, life: 18, maxLife: 18, color: "#fff2a0" });
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || foeIgnored(e) || !this.hasClearAttackLine(e.x, e.y)) continue;
+          const dx = e.x - this.hero.x, dy = e.y - this.hero.y, d = Math.hypot(dx, dy);
+          if (d <= 68) this.damageEnemy(e, Math.round(a.scaledDamage * 0.65), dx / (d || 1), dy / (d || 1), true, false);
+        }
+        for (let k = 0; k < 3; k++) {
+          const liveExtra = this.enemies.filter(e => e.hp > 0 && !foeIgnored(e)
+            && Math.hypot(e.x - this.hero.x, e.y - this.hero.y) <= 210
+            && this.hasClearAttackLine(e.x, e.y));
+          if (liveExtra.length === 0) break;
+          const pick = liveExtra[(k + this.t) % liveExtra.length];
+          this.smiteWithSkyBolt(pick, Math.round(a.scaledDamage * 0.8), 1, new Set<number>());
+        }
+        this.pops.push({ text: "TEMPEST NOVA!", color: "#ffe066", x: this.hero.x, y: this.hero.y, z: this.hero.z + 24, life: 45 });
+      }
+      return;
+    }
+    const hitPot = (a.aimX !== undefined && a.aimY !== undefined
+      ? this.caveRoom?.pots.find(p => !p.broken && Math.hypot(p.x - a.tx, p.y - a.ty) < 12
+          && Math.hypot(p.x - this.hero.x, p.y - this.hero.y) <= a.range
+          && this.hasClearAttackLine(p.x, p.y))
+      : a.pot) ?? null;
+    if (hitPot) {
+      const pz = this.surfaceZ(hitPot.x, hitPot.y);
+      this.skyBolts.push({ x0: hitPot.x, y0: hitPot.y, z0: pz + 52, x1: hitPot.x, y1: hitPot.y, z1: pz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
+      this.caveMode.breakCavePot(hitPot as NonNullable<typeof this.caveRoom>["pots"][number]);
+    } else {
+      // Strike the ground ahead with a golden spark even when swinging into open air.
+      const sx = this.hero.x + a.ux * 42, sy = this.hero.y + a.uy * 42, sz = this.surfaceZ(sx, sy);
+      this.skyBolts.push({ x0: sx, y0: sy, z0: sz + 88, x1: sx, y1: sy, z1: sz + 4, life: 12, maxLife: 12, color: "#ffe066", seed: this.nextId++ });
+      this.particleSystem.spawnBurst(sx, sy, sz + 6, "#ffe066", 8);
+    }
+  }
+
   /** Call a sky-lightning bolt onto `target`, then arc to nearby unhit foes. */
   private smiteWithSkyBolt(target: Enemy, damage: number, chainsLeft: number, hit: Set<number>): void {
     hit.add(target.id);
@@ -3624,30 +3561,21 @@ export class LittleFireSim implements RendererPort {
 
     if (this.state !== "play" || this.showMap || this.showSheet || this.npcTrade || this.nomadTrade) return;
     if (this.cutaway) {
-      this.stepCutaway(this.cutaway);
+      this.cutawaySystem.step();
       this.animT++;
-      this.particleSystem.stepParticles();
-    for (let i = this.skyBolts.length - 1; i >= 0; i--) {
-      if (--this.skyBolts[i].life <= 0) this.skyBolts.splice(i, 1);
-    }
+      this.stepAmbientFx();
       return;
     }
     if (this.npcUnlock || this.storyCard || this.oathChoices) {
       if (this.storyCard) this.storyScroll.step(!this.calm);
       this.animT++;
-      this.particleSystem.stepParticles();
-    for (let i = this.skyBolts.length - 1; i >= 0; i--) {
-      if (--this.skyBolts[i].life <= 0) this.skyBolts.splice(i, 1);
-    }
+      this.stepAmbientFx();
       return;
     }
     if (this.cozyMode) {
       this.animT++;
       this.cozySystem.stepCozyAmbient();
-      this.particleSystem.stepParticles();
-    for (let i = this.skyBolts.length - 1; i >= 0; i--) {
-      if (--this.skyBolts[i].life <= 0) this.skyBolts.splice(i, 1);
-    }
+      this.stepAmbientFx();
       return;
     }
     if (this.hitstop > 0) {
@@ -3681,13 +3609,7 @@ export class LittleFireSim implements RendererPort {
     this.stepLightning();
     this.stepFog();
     this.villageSystem.step();
-    if (this.day !== dayBefore && this.state === "play") {
-      this.villageSystem.burnIfDue();
-      this.checkpointRun();
-      this.openActCard();
-      this.openValhallaDawn();
-      if (this.cutaway || this.storyCard || this.oathChoices) return;
-    }
+    if (this.day !== dayBefore && this.state === "play" && this.handleDawnTransition()) return;
     this.stepHero();
     this.stepChill();
     this.wandererSystem.stepNpcsAndWisps();
@@ -3698,9 +3620,23 @@ export class LittleFireSim implements RendererPort {
     this.soundSystem.stepEnemyCall();
     this.soundSystem.stepSoundscape();
     this.soundSystem.stepWarnings();
+    this.stepAmbientFx();
+    if (this.t % DAY_AUTOSAVE_TICKS === 0) this.suspend();
+  }
+
+  /** Advance particles and sky bolts together (used on active play and held-world frames). */
+  private stepAmbientFx(): void {
     this.particleSystem.stepParticles();
     this.stepSkyBolts();
-    if (this.t % DAY_AUTOSAVE_TICKS === 0) this.suspend();
+  }
+
+  /** Run dawn-of-day story/checkpoint triggers; returns true when a modal or cutaway holds the world. */
+  private handleDawnTransition(): boolean {
+    this.villageSystem.burnIfDue();
+    this.checkpointRun();
+    this.openActCard();
+    this.openValhallaDawn();
+    return Boolean(this.cutaway || this.storyCard || this.oathChoices);
   }
 
   private stepSkyBolts(): void {
