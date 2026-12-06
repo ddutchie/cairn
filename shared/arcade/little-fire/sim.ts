@@ -40,7 +40,7 @@ import {
   BLAST_SPLASH, MAX_RELICS, type OwnedRelic, RELIC_BY_ID, relicFromLegacyReward, type RelicId, relicLevel, type RelicLevel,
   relicStats, type RelicStats, RUNE_AXE, STORMCALLER_JUMPS,
 } from "./relics";
-import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, actSkill, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
+import { AXE_DAMAGE, AXE_RANGE, AXE_SPEED, BASH_STAGGER, EXPLOSIVE_SPLASH, ROPE_EVERY, skillsFor, skillTier, type Skill, type SkillId } from "./skills";
 import { FOES, foeIgnored, outOfBladeReach } from "./foes";
 import { WARD_EVERY, WARD_RANGE } from "./foes/shaman";
 import { SPIT_SPLASH, SPIT_WINDUP } from "./foes/spitter";
@@ -54,10 +54,13 @@ import { WoodlandSystem } from "./systems/woodland";
 import { ClockSystem } from "./systems/clock";
 import { FireSystem } from "./systems/fire";
 import { WandererSystem } from "./systems/wanderers";
-import { compassDir, RimSystem } from "./systems/rim";
+import { RimSystem } from "./systems/rim";
 import { CozySystem } from "./systems/cozy";
 import { CutawaySystem, type Cutaway, type CutawayCtx } from "./systems/cutaway";
+import { SheetSystem, type CampSite, type GearSlot, type SheetCtx, type SheetTab } from "./systems/sheet";
+import { StorySystem, type StoryCtx } from "./systems/story";
 export { CUTAWAY_TICKS, METEOR_APPROACH, METEOR_IMPACT_AT, type Cutaway } from "./systems/cutaway";
+export { GEAR_SLOTS, SHEET_TABS, type GearSlot, type SheetTab } from "./systems/sheet";
 import { SoundSystem, type TracedHearing } from "./systems/soundscape";
 import { ProjectileSystem } from "./systems/projectiles";
 import { generateWorld } from "./world/generate";
@@ -66,7 +69,7 @@ import { CaveMode } from "./systems/cave";
 import { FoeSystem } from "./systems/foes";
 import { StormSystem, type Windbreak } from "./systems/storm";
 import { VillageSystem, type Beam } from "./systems/village";
-import { actCard, actForDay, epilogueCard, FINAL_NIGHT, storySoFar, valhallaLine } from "./acts";
+import { valhallaLine } from "./acts";
 import {
   BOOTS_STRIDE, BURN_DAY, BURN_NIGHT, CAVE_BOSS_DAZE, CAVE_BOSS_HP, CAVE_FALL_FUEL, CAVE_FALL_HP, CAVE_SPEED_CAP,
   CYCLE_FRAMES, DUSK_FRAC, FIRE_FEED_RANGE, FIRE_MAX, FIRE_START, HERO_SPEED_CAP, MAX_TORCHES, MAX_WOOD_DROPS,
@@ -109,8 +112,6 @@ const STORY_CARD_HOLD = 30;
 /** A kill shot's slowest speed, and how long after one before another can play (ticks). */
 const KILL_SHOT_FLOOR = 0.3;
 const KILL_SHOT_COOLDOWN = 360;
-/** How near the runestone the hero must stand to read it. */
-const RUNESTONE_READ_RANGE = 26;
 /** The runestone story's auto-scroll: one 9 px line about every two seconds. */
 const STORY_SCROLL_SPEED = 9 / 120;
 /** A finger that moves less than this on the story is a tap (it closes the card), not a drag. */
@@ -250,18 +251,7 @@ export interface WandererCamp {
   sayDuration: number;
 }
 
-type CampId = "hearth" | "bram" | NpcRole;
-
-interface CampSite {
-  id: CampId;
-  name: string;
-  accent: string;
-  x: number;
-  y: number;
-  known: boolean;
-  wanderer?: WandererCamp;
-  nomad?: RimNomad;
-}
+export type CampId = "hearth" | "bram" | NpcRole;
 
 export type NpcTradeAction = "upgrade" | "topup";
 
@@ -515,14 +505,6 @@ export interface RendererPort {
 
 /** The overlay map (`passes/hud/map-overlay.ts`) is in development and hidden: while false, Tab and the MAP button open the full map as before. */
 export const MAP_OVERLAY_ENABLED = false;
-
-/** The hero sheet's tabs, in the order Tab moves through them. */
-export const SHEET_TABS = ["hero", "equipment", "camp"] as const;
-export type SheetTab = (typeof SHEET_TABS)[number];
-
-/** The GEAR tab's slots: the weapon, the armor and the three relics, in the order the arrows move through them. */
-export const GEAR_SLOTS = ["weapon", "armor", "relic0", "relic1", "relic2"] as const;
-export type GearSlot = (typeof GEAR_SLOTS)[number];
 
 export class LittleFireSim implements RendererPort {
   W: number;
@@ -1198,103 +1180,15 @@ export class LittleFireSim implements RendererPort {
     return true;
   }
 
-  sheetLayout() {
-    const f = hudFrame(this.hud, this.W, this.H);
-    const available = f.content.rx - f.content.lx - 6;
-    const wide = available >= 292;
-    const w = Math.max(1, Math.min(wide ? 418 : 224, available));
-    const h = Math.min(314, this.H - this.hud.top - this.hud.bottom - 16);
-    const x = Math.round(f.content.cx - w / 2);
-    const y = this.hud.top + Math.round((this.H - this.hud.top - this.hud.bottom - h) / 2);
-    const panel = { x, y, w, h };
-    // On the expanded display the portrait may meet the fold, while every button stays to its right.
-    const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(this.W / 2)) + 8 : x + 8;
-    const controlsW = x + w - 8 - controlsX;
-    const tabGap = 3;
-    const tabW = Math.floor((controlsW - tabGap * 3) / 4);
-    const tab = (i: number) => ({ x: controlsX + i * (tabW + tabGap), y: y + 8, w: tabW, h: 21 });
-    const rowH = h >= 274 ? 23 : h >= 222 ? 19 : 15;
-    const gearHeight = 25 + 3 * (rowH + 3) + 5 + 36;
-    const equipY = wide ? Math.min(y + h - 30, y + 54 + gearHeight) : y + h - 30;
-    const equip = { x: controlsX, y: equipY, w: controlsW, h: 22 };
-    const detailY = equipY - 36;
-    const rowsY = detailY - 5 - 3 * (rowH + 3);
-    const categoryY = equipY - gearHeight;
-    const window = wide
-      ? { x: x + 4, y: y + 26, w: controlsX - x - 12, h: h - 31 }
-      : { x: x + 4, y: y + 35, w: w - 8, h: Math.max(0, categoryY - y - 40) };
-    const categoryW = Math.floor((controlsW - 6) / 3);
-    const slots = (["weapon", "armor", "relic0"] as const).map((id, i) => ({
-      id, x: controlsX + i * (categoryW + 3), y: categoryY, w: categoryW, h: 21,
-    }));
-    const row = (i: number) => ({ x: controlsX, y: rowsY + i * (rowH + 3), w: controlsW, h: rowH });
-    const items = this.gearChoices.map((id, i) => ({ id, ...row(i) }));
-    const relicRows = (["relic0", "relic1", "relic2"] as const).map((id, i) => ({ id, ...row(i) }));
-    return { panel, window, slots, items, relicRows, equip, detailY,
-      hero: tab(0), equipment: tab(1), camp: tab(2), close: tab(3) };
-  }
+  sheetLayout() { return this.sheetSystem.sheetLayout(); }
+  get campSites(): CampSite[] { return this.sheetSystem.campSites; }
+  get selectedCamp(): CampSite { return this.sheetSystem.selectedCamp; }
+  campLayout() { return this.sheetSystem.campLayout(); }
+  get gearChoices(): EquipmentId[] { return this.sheetSystem.gearChoices; }
+  get gearChoice(): EquipmentId { return this.sheetSystem.gearChoice; }
+  get gearPreview(): EquipmentId | null { return this.sheetSystem.gearPreview; }
+  selectGearSlot(slot: GearSlot): void { this.sheetSystem.selectGearSlot(slot); }
 
-  get campSites(): CampSite[] {
-    const sites: CampSite[] = [{ id: "hearth", name: "HEARTH", accent: "#ffb347",
-      x: this.fire.x, y: this.fire.y, known: true }];
-    for (const n of this.npcs) {
-      sites.push({ id: n.id, name: n.name, accent: n.accent, x: n.fireX, y: n.fireY,
-        known: n.discovered || this.fog.known(n.fireX, n.fireY), wanderer: n });
-    }
-    const n = this.rimNomad;
-    if (n) sites.push({ id: "bram", name: n.name, accent: n.accent, x: n.fireX, y: n.fireY,
-      known: n.discovered || this.fog.known(n.fireX, n.fireY), nomad: n });
-    return sites;
-  }
-
-  get selectedCamp(): CampSite {
-    const sites = this.campSites;
-    return sites.find(site => site.id === this.campSelection) ?? sites[0];
-  }
-
-  campLayout() {
-    const { panel, equip, slots, window } = this.sheetLayout();
-    const stacked = equip.x === panel.x + 8;
-    const extra = stacked && !this.cave ? clamp(panel.h - 260, 0, 40) : 0;
-    const top = this.cave ? panel.y + 38 : slots[0].y + extra;
-    const h = panel.h >= 244 ? 24 : 19;
-    const w = Math.floor((equip.w - 4) / 2);
-    const sites = this.campSites;
-    const cards = sites.map((site, i) => ({
-      site, x: equip.x + (i % 2) * (w + 4), y: top + Math.floor(i / 2) * (h + 3), w, h,
-    }));
-    return { cards, window: { ...window, h: window.h + extra }, x: equip.x, w: equip.w, detailY: top + Math.ceil(cards.length / 2) * (h + 3) + 5 };
-  }
-
-  /** What the selected gear slot can wear: the owned weapons or armor; a relic slot has no choices. */
-  get gearChoices(): EquipmentId[] {
-    const owned = this.ownedEquipment;
-    if (this.gearSlot === "weapon") return owned.filter(id => id === "standard" || id === "forge");
-    if (this.gearSlot === "armor") return owned.filter(id => id !== "standard" && id !== "forge");
-    return [];
-  }
-
-  /** The focused item may be from an older save or a different slot. */
-  get gearChoice(): EquipmentId {
-    return this.gearChoices.includes(this.selectedItem) ? this.selectedItem
-      : this.gearSlot === "armor" ? this.armor : this.weapon;
-  }
-
-  get gearPreview(): EquipmentId | null {
-    if (!this.showSheet || this.sheetTab !== "equipment" || !this.gearChoices.length) return null;
-    const choice = this.gearChoice;
-    return choice === this.weapon || choice === this.armor ? null : choice;
-  }
-
-  /** Selects a GEAR slot; a worn slot's choice starts at what is worn. */
-  selectGearSlot(slot: GearSlot): void {
-    this.gearSlot = slot;
-    if (slot === "weapon") this.selectedItem = this.weapon;
-    else if (slot === "armor") this.selectedItem = this.armor;
-    this.events.push("select");
-  }
-
-  /** The MAP button: off, the overlay near, the overlay far, the full map, then off (without the overlay: off and the full map). */
   /** Reveals the fog around the hero; a new run knows only the fire's clearing (an older save also its found camps). */
   private stepFog(): void {
     const fog = this.fog;
@@ -1320,126 +1214,9 @@ export class LittleFireSim implements RendererPort {
     this.events.push("panel");
   }
 
-  private toggleSheet(): void {
-    this.showSheet = !this.showSheet;
-    if (this.showSheet) {
-      this.campSelection = "hearth";
-      // A skill come with the act opens the sheet on it, tagged NEW for this look.
-      this.sheetFresh = this.newSkill ? skillTier(this.day) : 0;
-      if (this.sheetFresh) {
-        this.sheetTab = "hero";
-        if (this.heroSkillCardFits(this.sheetFresh)) this.skillsSeen = this.sheetFresh;
-      } else if (this.newWeapon) {
-        this.sheetTab = "equipment";
-        this.gearSlot = "weapon";
-        this.selectedItem = "forge";
-        this.weaponSeen = true;
-      }
-      this.showMap = false;
-      this.keys.clear();
-      this.moveTarget = null;
-      this.cancel();
-    }
-    this.events.push("panel");
-  }
-
-  /** Whether the Hero sheet's skill card for `tier` (1..3) fits in the current panel height. */
-  private heroSkillCardFits(tier: number): boolean {
-    const { panel, window: win, equip, slots } = this.sheetLayout();
-    const wide = equip.x > panel.x + 8;
-    const bottomY = panel.y + panel.h - 8;
-    const chipH = wide ? 17 : 15;
-    const skillH = wide ? 24 : 21;
-    let y = wide ? panel.y + 36 : slots[0].y;
-    if (win.h < 38) y += 10;
-    y += 10 + (chipH + 3) + (chipH + 6) + 9;
-    return y + (tier - 1) * (skillH + 3) + skillH <= bottomY;
-  }
-
-  private onSheetDown(x: number, y: number): void {
-    const layout = this.sheetLayout();
-    if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) {
-      this.toggleSheet();
-    } else if (inRect(layout.hero, x, y)) {
-      this.sheetTab = "hero";
-    } else if (inRect(layout.equipment, x, y)) {
-      this.sheetTab = "equipment";
-      if (this.hasForgedWeapon) this.weaponSeen = true;
-    } else if (inRect(layout.camp, x, y)) {
-      this.sheetTab = "camp";
-    } else if (this.sheetTab === "camp") {
-      const card = this.campLayout().cards.find(rect => inRect(rect, x, y));
-      if (card && card.site.id !== this.campSelection) {
-        this.campSelection = card.site.id;
-        this.events.push("select");
-      }
-    } else if (this.sheetTab === "equipment") {
-      const slot = layout.slots.find(rect => inRect(rect, x, y));
-      if (slot) this.selectGearSlot(slot.id);
-      else if (this.gearSlot.startsWith("relic")) {
-        const relic = layout.relicRows.find(rect => inRect(rect, x, y));
-        if (relic) this.selectGearSlot(relic.id);
-      } else {
-        const item = layout.items.find(rect => inRect(rect, x, y));
-        if (item) this.selectedItem = item.id;
-        else if (inRect(layout.equip, x, y) && this.gearPreview) this.equipItem(this.gearPreview);
-      }
-    }
-  }
-
-  private onSheetKey(code: string, isDown: boolean): boolean {
-    if (!isDown) return true;
-    if (code === "Escape" || code === "KeyC") {
-      this.toggleSheet();
-      return true;
-    }
-    if (code === "Tab") {
-      this.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(this.sheetTab) + 1) % SHEET_TABS.length];
-      if (this.sheetTab === "equipment" && this.hasForgedWeapon) this.weaponSeen = true;
-      return true;
-    }
-    if (code === "KeyM") {
-      this.toggleSheet();
-      if (this.cave) this.caveMode.toggleCaveMap();
-      else this.cycleMap();
-      return true;
-    }
-    if (this.sheetTab === "camp" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) {
-      const sites = this.campSites;
-      const current = sites.findIndex(site => site.id === this.campSelection);
-      const step = code === "ArrowLeft" ? -1 : code === "ArrowRight" ? 1 : code === "ArrowUp" ? -2 : 2;
-      this.campSelection = sites[(Math.max(0, current) + step + sites.length) % sites.length].id;
-      this.events.push("select");
-      return true;
-    }
-    if (this.sheetTab === "equipment") {
-      // Left and right move between the slots; up and down through a slot's choices.
-      if (code === "ArrowLeft" || code === "ArrowRight") {
-        const category = Math.min(2, GEAR_SLOTS.indexOf(this.gearSlot));
-        const next = (category + (code === "ArrowLeft" ? 2 : 1)) % 3;
-        this.selectGearSlot(GEAR_SLOTS[next]);
-        return true;
-      }
-      if (code === "ArrowUp" || code === "ArrowDown") {
-        const items = this.gearChoices;
-        const direction = code === "ArrowUp" ? -1 : 1;
-        if (items.length) {
-          const next = items.indexOf(this.gearChoice) + direction;
-          this.selectedItem = items[(next + items.length) % items.length];
-        } else {
-          const next = GEAR_SLOTS.indexOf(this.gearSlot) - 2 + direction;
-          this.selectGearSlot(GEAR_SLOTS[2 + (next + 3) % 3]);
-        }
-        return true;
-      }
-      if (code === "Enter" || code === "Space") {
-        if (this.gearPreview) this.equipItem(this.gearPreview);
-        return true;
-      }
-    }
-    if (code === "Enter" || code === "Space") this.toggleSheet();
-    return true;
-  }
+  private toggleSheet(): void { this.sheetSystem.toggle(); }
+  private onSheetDown(x: number, y: number): void { this.sheetSystem.onDown(x, y); }
+  private onSheetKey(code: string, isDown: boolean): boolean { return this.sheetSystem.onKey(code, isDown); }
 
   /** A class skill has come with the act that the hero sheet has not shown yet: HERO wears a dot, the skill a NEW tag. */
   get newSkill(): boolean {
@@ -1856,6 +1633,89 @@ export class LittleFireSim implements RendererPort {
   private readonly foeSystem = new FoeSystem(this.ctx);
   private readonly stormSystem = new StormSystem(this.ctx);
   private readonly cutawaySystem = new CutawaySystem(this.makeCutawayCtx());
+  private readonly sheetSystem = new SheetSystem(this.makeSheetCtx());
+  private readonly storySystem = new StorySystem(this.makeStoryCtx());
+  private makeSheetCtx(): SheetCtx {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const sim = this;
+    return {
+      get W() { return sim.W; },
+      get H() { return sim.H; },
+      get hud() { return sim.hud; },
+      get day() { return sim.day; },
+      get cave() { return sim.cave; },
+      get fire() { return sim.fire; },
+      get npcs() { return sim.npcs; },
+      get rimNomad() { return sim.rimNomad; },
+      get fog() { return sim.fog; },
+      get ownedEquipment() { return sim.ownedEquipment; },
+      get weapon() { return sim.weapon; },
+      get armor() { return sim.armor; },
+      get hasForgedWeapon() { return sim.hasForgedWeapon; },
+      get newSkill() { return sim.newSkill; },
+      get newWeapon() { return sim.newWeapon; },
+      get events() { return sim.events; },
+      get keys() { return sim.keys; },
+      get showSheet() { return sim.showSheet; }, set showSheet(v) { sim.showSheet = v; },
+      get showMap() { return sim.showMap; }, set showMap(v) { sim.showMap = v; },
+      get sheetTab() { return sim.sheetTab; }, set sheetTab(v) { sim.sheetTab = v; },
+      get sheetFresh() { return sim.sheetFresh; }, set sheetFresh(v) { sim.sheetFresh = v; },
+      get skillsSeen() { return sim.skillsSeen; }, set skillsSeen(v) { sim.skillsSeen = v; },
+      get weaponSeen() { return sim.weaponSeen; }, set weaponSeen(v) { sim.weaponSeen = v; },
+      get gearSlot() { return sim.gearSlot; }, set gearSlot(v) { sim.gearSlot = v; },
+      get selectedItem() { return sim.selectedItem; }, set selectedItem(v) { sim.selectedItem = v; },
+      get campSelection() { return sim.campSelection; }, set campSelection(v) { sim.campSelection = v; },
+      get moveTarget() { return sim.moveTarget; }, set moveTarget(v) { sim.moveTarget = v; },
+      equipItem: (id) => sim.equipItem(id),
+      cancel: () => sim.cancel(),
+      toggleCaveMap: () => sim.caveMode.toggleCaveMap(),
+      cycleMap: () => sim.cycleMap(),
+    };
+  }
+  private makeStoryCtx(): StoryCtx {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const sim = this;
+    return {
+      get W() { return sim.W; },
+      get t() { return sim.t; },
+      get day() { return sim.day; },
+      get state() { return sim.state; },
+      get cave() { return sim.cave; },
+      get hero() { return sim.hero; },
+      get heroClass() { return sim.heroClass; },
+      get fire() { return sim.fire; },
+      get rocks() { return sim.rocks; },
+      get guardian() { return sim.guardian; },
+      get village() { return sim.village; },
+      get villageStage() { return sim.villageStage; },
+      get caveEntrance() { return sim.caveEntrance; },
+      get valhallaRun() { return sim.valhallaRun; },
+      get oathDay() { return sim.oathDay; },
+      get treesChopped() { return sim.treesChopped; },
+      get foesSlain() { return sim.foesSlain; },
+      get tradesMade() { return sim.tradesMade; },
+      get storyScroll() { return sim.storyScroll; },
+      get keys() { return sim.keys; },
+      get events() { return sim.events; },
+      get storyText() { return sim.storyText; }, set storyText(v) { sim.storyText = v; },
+      get storyDuration() { return sim.storyDuration; }, set storyDuration(v) { sim.storyDuration = v; },
+      get storyTimer() { return sim.storyTimer; }, set storyTimer(v) { sim.storyTimer = v; },
+      get storyCard() { return sim.storyCard; }, set storyCard(v) { sim.storyCard = v; },
+      get storyScrollHit() { return sim.storyScrollHit; }, set storyScrollHit(v) { sim.storyScrollHit = v; },
+      get storyCardAt() { return sim.storyCardAt; }, set storyCardAt(v) { sim.storyCardAt = v; },
+      get storyLinesRead() { return sim.storyLinesRead; }, set storyLinesRead(v) { sim.storyLinesRead = v; },
+      get bannerTimer() { return sim.bannerTimer; }, set bannerTimer(v) { sim.bannerTimer = v; },
+      get valhallaReached() { return sim.valhallaReached; }, set valhallaReached(v) { sim.valhallaReached = v; },
+      get valhallaAfterCard() { return sim.valhallaAfterCard; }, set valhallaAfterCard(v) { sim.valhallaAfterCard = v; },
+      get oathsAfterCard() { return sim.oathsAfterCard; }, set oathsAfterCard(v) { sim.oathsAfterCard = v; },
+      get moveTarget() { return sim.moveTarget; }, set moveTarget(v) { sim.moveTarget = v; },
+      guardianName: () => sim.caveMode.guardianName(),
+      surfaceZ: (x, y) => sim.surfaceZ(x, y),
+      startCutaway: (kind, x, y, z, details) => sim.startCutaway(kind, x, y, z, details),
+      offerOaths: () => sim.offerOaths(),
+      cancel: () => sim.cancel(),
+    };
+  }
   private makeCutawayCtx(): CutawayCtx {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const sim = this;
@@ -2148,11 +2008,7 @@ export class LittleFireSim implements RendererPort {
   }
 
   /** Shows a line of the run's story on its own row, under the banner. */
-  tellStory(text: string): void {
-    this.storyText = text;
-    this.storyDuration = tickerDuration(text, Math.max(120, this.W - 16), 220);
-    this.storyTimer = this.storyDuration;
-  }
+  tellStory(text: string): void { this.storySystem.tellStory(text); }
 
   /**
    * A tough foe has fallen at (x, y, z): time slows to `KILL_SHOT_FLOOR` and
@@ -2174,45 +2030,9 @@ export class LittleFireSim implements RendererPort {
   meteorFall(): { x: number; y: number; z: number; u: number } | null { return this.cutawaySystem.meteorFall(); }
   skipCutaway(): void { this.cutawaySystem.skip(); }
 
-  /** The runestone by camp, when the hero stands close enough to read it. */
-  get nearbyRunestone(): RockProp | null {
-    if (this.state !== "play" || this.cave) return null;
-    const stone = this.rocks.find(r => r.kind === "runestone");
-    if (!stone) return null;
-    return Math.hypot(this.hero.x - stone.x, this.hero.y - stone.y) <= RUNESTONE_READ_RANGE ? stone : null;
-  }
-
-  private storyLines(): string[] {
-    const g = this.guardian;
-    return storySoFar(this.day, {
-      // Older saves did not keep the day it fell: tell every dawn as after it, as they did.
-      guardianSlainDay: g?.defeated ? g.slainDay ?? 0 : undefined,
-      cottage: this.village?.cottages[0]?.name,
-      valhallaRun: this.valhallaRun,
-      oathDay: this.oathDay,
-    });
-  }
-
-  /** Whether the runestone holds a line the player has not read yet (the renderer lights its carvings). */
-  get runestoneUnread(): boolean {
-    return this.state === "play" && !this.cave && this.storyLines().length > this.storyLinesRead;
-  }
-
-  /** Opens the story so far, read off the runestone; the world holds still until it closes. */
-  readRunestone(fromTap = false): boolean {
-    if (this.storyCard || this.state !== "play" || this.cave) return false;
-    if (!fromTap && !this.nearbyRunestone) return false;
-    const lines = this.storyLines();
-    this.storyLinesRead = lines.length;
-    this.openStoryCard({
-      kind: "lore",
-      title: "THE RUNESTONE · THE STORY SO FAR",
-      accent: "#a8f4e8",
-      lines: lines.length ? lines : ["THE STONE IS BLANK. YOUR STORY HAS ONLY BEGUN."],
-      costs: [`DAY ${this.day}`],
-    });
-    return true;
-  }
+  get nearbyRunestone(): RockProp | null { return this.storySystem.nearbyRunestone; }
+  get runestoneUnread(): boolean { return this.storySystem.runestoneUnread; }
+  readRunestone(fromTap = false): boolean { return this.storySystem.readRunestone(fromTap); }
 
   private banner(text: string, color = "#fff2a0"): void {
     this.bannerText = text;
@@ -3200,68 +3020,10 @@ export class LittleFireSim implements RendererPort {
     });
   }
 
-  private openStoryCard(outcome: StoryCard): void {
-    this.storyCard = outcome;
-    this.storyScroll.reset();
-    this.storyScrollHit = null;
-    this.storyCardAt = this.t;
-    this.keys.clear();
-    this.moveTarget = null;
-    this.cancel();
-  }
-
-  /** At dawn on an act's first day, its card opens the act; Act I's opens a new run from the title screen. */
-  private openActCard(): void {
-    const act = actForDay(this.day);
-    if (!act || act.firstDay !== this.day) return;
-    const v = this.village;
-    const card = actCard(act, {
-      guardian: act.number === 3 ? this.caveMode.guardianName() : undefined,
-      villageDir: v ? compassDir(v.x - this.fire.x, v.y - this.fire.y) : undefined,
-      skill: actSkill(this.heroClass, act.number) ?? undefined,
-      guardianSlain: !!this.caveMode.guardian?.defeated,
-    });
-    if (!card) return;
-    this.bannerTimer = 0;
-    const entrance = this.caveEntrance;
-    const filmed = act.number === 2 && v && this.villageStage === "burning"
-      ? this.startCutaway("village", v.x, v.y - 22, this.surfaceZ(v.x, v.y) + 4, { card })
-      : act.number === 3 && entrance && !this.caveMode.guardian?.defeated
-        ? this.startCutaway("cavern", entrance.x, entrance.y, entrance.z + 9, { card })
-        : false;
-    if (!filmed) this.openStoryCard(card);
-    this.events.push("sting-cave");
-  }
-
-  /** Dawn in Valhalla: the card on the first morning, then three oaths each dawn. */
-  private openValhallaDawn(showCutaway = true): void {
-    if (!inValhalla(this.day) && !this.valhallaRun) return;
-    if (inValhalla(this.day)) this.valhallaReached = true;
-    if (this.day === FINAL_NIGHT + 1) {
-      // The run's ending first; the VALHALLA card follows when it closes.
-      this.bannerTimer = 0;
-      const card = epilogueCard({
-        trees: this.treesChopped, foes: this.foesSlain, trades: this.tradesMade,
-        guardianSlain: !!this.caveMode.guardian?.defeated,
-      });
-      if (!showCutaway || !this.startCutaway("dawn", this.fire.x, this.fire.y, this.surfaceZ(this.fire.x, this.fire.y) + 10, { card })) this.openStoryCard(card);
-      this.events.push("sting-cave");
-      this.valhallaAfterCard = true;
-      return;
-    }
-    this.offerOaths();
-  }
-
-  /** The first morning in Valhalla, after the epilogue: the oaths follow it. */
-  private openValhallaCard(): void {
-    this.openStoryCard({
-      kind: "act", title: "VALHALLA", accent: "#ffe49e",
-      lines: ["THE LONG WINTER BREAKS. THE CINDER TRIAL IS WON, AND THE CLASS MASTERED. YOU ARE THE KEEPER NOW."],
-      costs: ["THE FIRE BURNS ON, AND THE DARK KEEPS COMING", "EACH DAWN, SWEAR AN OATH FOR MORE SCORE", "A TITAN EVERY THIRD NIGHT"],
-    });
-    this.events.push("sting-cave");
-    this.oathsAfterCard = true;
-  }
+  private openStoryCard(outcome: StoryCard): void { this.storySystem.openStoryCard(outcome); }
+  private openActCard(): void { this.storySystem.openActCard(); }
+  private openValhallaDawn(showCutaway = true): void { this.storySystem.openValhallaDawn(showCutaway); }
+  private openValhallaCard(): void { this.storySystem.openValhallaCard(); }
 
   private offerOaths(): void {
     const choices = oathOffer(this.seed, this.day, this.oaths);

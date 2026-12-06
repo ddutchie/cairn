@@ -1,0 +1,288 @@
+/**
+ * Character / Gear / Camp sheet modal: layout math, camp site list,
+ * gear slot selection and preview, and pointer + keyboard input handling.
+ */
+import { hudFrame, type PixelHud } from "../../pixel/hud";
+import { clamp } from "../../pixel/kinds";
+import { inRect } from "../../pixel/ui";
+import type { ArmorId, EquipmentId, WeaponId } from "../equipment";
+import type { Fog } from "../fog";
+import { skillTier } from "../skills";
+import type { CampId, RimNomad, WandererCamp } from "../sim";
+
+export const SHEET_TABS = ["hero", "equipment", "camp"] as const;
+export type SheetTab = (typeof SHEET_TABS)[number];
+
+export const GEAR_SLOTS = ["weapon", "armor", "relic0", "relic1", "relic2"] as const;
+export type GearSlot = (typeof GEAR_SLOTS)[number];
+
+export interface CampSite {
+  id: CampId;
+  name: string;
+  accent: string;
+  x: number;
+  y: number;
+  known: boolean;
+  wanderer?: WandererCamp;
+  nomad?: RimNomad;
+}
+
+export interface SheetCtx {
+  readonly W: number;
+  readonly H: number;
+  readonly hud: PixelHud;
+  readonly day: number;
+  readonly cave: unknown;
+  readonly fire: { x: number; y: number };
+  readonly npcs: WandererCamp[];
+  readonly rimNomad: RimNomad | null;
+  readonly fog: Fog;
+  readonly ownedEquipment: EquipmentId[];
+  readonly weapon: WeaponId;
+  readonly armor: ArmorId;
+  readonly hasForgedWeapon: boolean;
+  readonly newSkill: boolean;
+  readonly newWeapon: boolean;
+  readonly events: string[];
+  readonly keys: Set<string>;
+  showSheet: boolean;
+  showMap: boolean;
+  sheetTab: SheetTab;
+  sheetFresh: number;
+  skillsSeen: number;
+  weaponSeen: boolean;
+  gearSlot: GearSlot;
+  selectedItem: EquipmentId;
+  campSelection: CampId;
+  moveTarget: { x: number; y: number } | null;
+  equipItem(id: EquipmentId): boolean;
+  cancel(): void;
+  toggleCaveMap(): void;
+  cycleMap(): void;
+}
+
+export class SheetSystem {
+  constructor(private readonly ctx: SheetCtx) {}
+
+  sheetLayout() {
+    const s = this.ctx;
+    const f = hudFrame(s.hud, s.W, s.H);
+    const available = f.content.rx - f.content.lx - 6;
+    const wide = available >= 292;
+    const w = Math.max(1, Math.min(wide ? 418 : 224, available));
+    const h = Math.min(314, s.H - s.hud.top - s.hud.bottom - 16);
+    const x = Math.round(f.content.cx - w / 2);
+    const y = s.hud.top + Math.round((s.H - s.hud.top - s.hud.bottom - h) / 2);
+    const panel = { x, y, w, h };
+    // On the expanded display the portrait may meet the fold, while every button stays to its right.
+    const controlsX = wide ? Math.max(x + Math.floor(w / 2), Math.ceil(s.W / 2)) + 8 : x + 8;
+    const controlsW = x + w - 8 - controlsX;
+    const tabGap = 3;
+    const tabW = Math.floor((controlsW - tabGap * 3) / 4);
+    const tab = (i: number) => ({ x: controlsX + i * (tabW + tabGap), y: y + 8, w: tabW, h: 21 });
+    const rowH = h >= 274 ? 23 : h >= 222 ? 19 : 15;
+    const gearHeight = 25 + 3 * (rowH + 3) + 5 + 36;
+    const equipY = wide ? Math.min(y + h - 30, y + 54 + gearHeight) : y + h - 30;
+    const equip = { x: controlsX, y: equipY, w: controlsW, h: 22 };
+    const detailY = equipY - 36;
+    const rowsY = detailY - 5 - 3 * (rowH + 3);
+    const categoryY = equipY - gearHeight;
+    const window = wide
+      ? { x: x + 4, y: y + 26, w: controlsX - x - 12, h: h - 31 }
+      : { x: x + 4, y: y + 35, w: w - 8, h: Math.max(0, categoryY - y - 40) };
+    const categoryW = Math.floor((controlsW - 6) / 3);
+    const slots = (["weapon", "armor", "relic0"] as const).map((id, i) => ({
+      id, x: controlsX + i * (categoryW + 3), y: categoryY, w: categoryW, h: 21,
+    }));
+    const row = (i: number) => ({ x: controlsX, y: rowsY + i * (rowH + 3), w: controlsW, h: rowH });
+    const items = this.gearChoices.map((id, i) => ({ id, ...row(i) }));
+    const relicRows = (["relic0", "relic1", "relic2"] as const).map((id, i) => ({ id, ...row(i) }));
+    return { panel, window, slots, items, relicRows, equip, detailY,
+      hero: tab(0), equipment: tab(1), camp: tab(2), close: tab(3) };
+  }
+
+  get campSites(): CampSite[] {
+    const s = this.ctx;
+    const sites: CampSite[] = [{ id: "hearth", name: "HEARTH", accent: "#ffb347",
+      x: s.fire.x, y: s.fire.y, known: true }];
+    for (const n of s.npcs) {
+      sites.push({ id: n.id, name: n.name, accent: n.accent, x: n.fireX, y: n.fireY,
+        known: n.discovered || s.fog.known(n.fireX, n.fireY), wanderer: n });
+    }
+    const n = s.rimNomad;
+    if (n) sites.push({ id: "bram", name: n.name, accent: n.accent, x: n.fireX, y: n.fireY,
+      known: n.discovered || s.fog.known(n.fireX, n.fireY), nomad: n });
+    return sites;
+  }
+
+  get selectedCamp(): CampSite {
+    const sites = this.campSites;
+    return sites.find(site => site.id === this.ctx.campSelection) ?? sites[0];
+  }
+
+  campLayout() {
+    const { panel, equip, slots, window } = this.sheetLayout();
+    const stacked = equip.x === panel.x + 8;
+    const extra = stacked && !this.ctx.cave ? clamp(panel.h - 260, 0, 40) : 0;
+    const top = this.ctx.cave ? panel.y + 38 : slots[0].y + extra;
+    const h = panel.h >= 244 ? 24 : 19;
+    const w = Math.floor((equip.w - 4) / 2);
+    const sites = this.campSites;
+    const cards = sites.map((site, i) => ({
+      site, x: equip.x + (i % 2) * (w + 4), y: top + Math.floor(i / 2) * (h + 3), w, h,
+    }));
+    return { cards, window: { ...window, h: window.h + extra }, x: equip.x, w: equip.w, detailY: top + Math.ceil(cards.length / 2) * (h + 3) + 5 };
+  }
+
+  /** What the selected gear slot can wear: the owned weapons or armor; a relic slot has no choices. */
+  get gearChoices(): EquipmentId[] {
+    const owned = this.ctx.ownedEquipment;
+    if (this.ctx.gearSlot === "weapon") return owned.filter(id => id === "standard" || id === "forge");
+    if (this.ctx.gearSlot === "armor") return owned.filter(id => id !== "standard" && id !== "forge");
+    return [];
+  }
+
+  /** The focused item may be from an older save or a different slot. */
+  get gearChoice(): EquipmentId {
+    return this.gearChoices.includes(this.ctx.selectedItem) ? this.ctx.selectedItem
+      : this.ctx.gearSlot === "armor" ? this.ctx.armor : this.ctx.weapon;
+  }
+
+  get gearPreview(): EquipmentId | null {
+    if (!this.ctx.showSheet || this.ctx.sheetTab !== "equipment" || !this.gearChoices.length) return null;
+    const choice = this.gearChoice;
+    return choice === this.ctx.weapon || choice === this.ctx.armor ? null : choice;
+  }
+
+  /** Selects a GEAR slot; a worn slot's choice starts at what is worn. */
+  selectGearSlot(slot: GearSlot): void {
+    this.ctx.gearSlot = slot;
+    if (slot === "weapon") this.ctx.selectedItem = this.ctx.weapon;
+    else if (slot === "armor") this.ctx.selectedItem = this.ctx.armor;
+    this.ctx.events.push("select");
+  }
+
+  toggle(): void {
+    const s = this.ctx;
+    s.showSheet = !s.showSheet;
+    if (s.showSheet) {
+      s.campSelection = "hearth";
+      // A skill come with the act opens the sheet on it, tagged NEW for this look.
+      s.sheetFresh = s.newSkill ? skillTier(s.day) : 0;
+      if (s.sheetFresh) {
+        s.sheetTab = "hero";
+        if (this.heroSkillCardFits(s.sheetFresh)) s.skillsSeen = s.sheetFresh;
+      } else if (s.newWeapon) {
+        s.sheetTab = "equipment";
+        s.gearSlot = "weapon";
+        s.selectedItem = "forge";
+        s.weaponSeen = true;
+      }
+      s.showMap = false;
+      s.keys.clear();
+      s.moveTarget = null;
+      s.cancel();
+    }
+    s.events.push("panel");
+  }
+
+  /** Whether the Hero sheet's skill card for `tier` (1..3) fits in the current panel height. */
+  heroSkillCardFits(tier: number): boolean {
+    const { panel, window: win, equip, slots } = this.sheetLayout();
+    const wide = equip.x > panel.x + 8;
+    const bottomY = panel.y + panel.h - 8;
+    const chipH = wide ? 17 : 15;
+    const skillH = wide ? 24 : 21;
+    let y = wide ? panel.y + 36 : slots[0].y;
+    if (win.h < 38) y += 10;
+    y += 10 + (chipH + 3) + (chipH + 6) + 9;
+    return y + (tier - 1) * (skillH + 3) + skillH <= bottomY;
+  }
+
+  onDown(x: number, y: number): void {
+    const s = this.ctx;
+    const layout = this.sheetLayout();
+    if (inRect(layout.close, x, y) || !inRect(layout.panel, x, y)) {
+      this.toggle();
+    } else if (inRect(layout.hero, x, y)) {
+      s.sheetTab = "hero";
+    } else if (inRect(layout.equipment, x, y)) {
+      s.sheetTab = "equipment";
+      if (s.hasForgedWeapon) s.weaponSeen = true;
+    } else if (inRect(layout.camp, x, y)) {
+      s.sheetTab = "camp";
+    } else if (s.sheetTab === "camp") {
+      const card = this.campLayout().cards.find(rect => inRect(rect, x, y));
+      if (card && card.site.id !== s.campSelection) {
+        s.campSelection = card.site.id;
+        s.events.push("select");
+      }
+    } else if (s.sheetTab === "equipment") {
+      const slot = layout.slots.find(rect => inRect(rect, x, y));
+      if (slot) this.selectGearSlot(slot.id);
+      else if (s.gearSlot.startsWith("relic")) {
+        const relic = layout.relicRows.find(rect => inRect(rect, x, y));
+        if (relic) this.selectGearSlot(relic.id);
+      } else {
+        const item = layout.items.find(rect => inRect(rect, x, y));
+        if (item) s.selectedItem = item.id;
+        else if (inRect(layout.equip, x, y) && this.gearPreview) s.equipItem(this.gearPreview);
+      }
+    }
+  }
+
+  onKey(code: string, isDown: boolean): boolean {
+    if (!isDown) return true;
+    const s = this.ctx;
+    if (code === "Escape" || code === "KeyC") {
+      this.toggle();
+      return true;
+    }
+    if (code === "Tab") {
+      s.sheetTab = SHEET_TABS[(SHEET_TABS.indexOf(s.sheetTab) + 1) % SHEET_TABS.length];
+      if (s.sheetTab === "equipment" && s.hasForgedWeapon) s.weaponSeen = true;
+      return true;
+    }
+    if (code === "KeyM") {
+      this.toggle();
+      if (s.cave) s.toggleCaveMap();
+      else s.cycleMap();
+      return true;
+    }
+    if (s.sheetTab === "camp" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) {
+      const sites = this.campSites;
+      const current = sites.findIndex(site => site.id === s.campSelection);
+      const step = code === "ArrowLeft" ? -1 : code === "ArrowRight" ? 1 : code === "ArrowUp" ? -2 : 2;
+      s.campSelection = sites[(Math.max(0, current) + step + sites.length) % sites.length].id;
+      s.events.push("select");
+      return true;
+    }
+    if (s.sheetTab === "equipment") {
+      // Left and right move between the slots; up and down through a slot's choices.
+      if (code === "ArrowLeft" || code === "ArrowRight") {
+        const category = Math.min(2, GEAR_SLOTS.indexOf(s.gearSlot));
+        const next = (category + (code === "ArrowLeft" ? 2 : 1)) % 3;
+        this.selectGearSlot(GEAR_SLOTS[next]);
+        return true;
+      }
+      if (code === "ArrowUp" || code === "ArrowDown") {
+        const items = this.gearChoices;
+        const direction = code === "ArrowUp" ? -1 : 1;
+        if (items.length) {
+          const next = items.indexOf(this.gearChoice) + direction;
+          s.selectedItem = items[(next + items.length) % items.length];
+        } else {
+          const next = GEAR_SLOTS.indexOf(s.gearSlot) - 2 + direction;
+          this.selectGearSlot(GEAR_SLOTS[2 + (next + 3) % 3]);
+        }
+        return true;
+      }
+      if (code === "Enter" || code === "Space") {
+        if (this.gearPreview) s.equipItem(this.gearPreview);
+        return true;
+      }
+    }
+    if (code === "Enter" || code === "Space") this.toggle();
+    return true;
+  }
+}
