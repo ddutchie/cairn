@@ -40,9 +40,11 @@ describe("Little Fire Nordic music & stereo soundscapes", () => {
     expect(boss.boss).toBeGreaterThan(0.8);
     expect(boss["boss-enraged"]).toBeGreaterThan(0.7);
 
+    expect(computeMusicLevels(baseInput({ inVillage: true }))).toHaveProperty("village");
     expect(computeMusicLevels(baseInput({ inCave: true, space: "cave" }))).toHaveProperty("cave");
+    expect(computeMusicLevels(baseInput({ inCave: true, space: "cave", caveSanctuary: true }))).toHaveProperty("cave-sanctuary");
     expect(computeMusicLevels(baseInput({ inCave: true, space: "crypt" }))).toHaveProperty("crypt");
-    expect(computeMusicLevels(baseInput({ inCave: true, space: "chamber" }))).toEqual({ cave: 0.38 });
+    expect(computeMusicLevels(baseInput({ inCave: true, space: "chamber" }))).toHaveProperty("cave-sanctuary");
     expect(computeMusicLevels(baseInput({ afterlife: true }))).toHaveProperty("valhalla");
   });
 

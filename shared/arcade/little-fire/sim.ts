@@ -1651,6 +1651,7 @@ export class LittleFireSim implements RendererPort {
     get projects() { return sim.projects; },
     get zoneCenters() { return sim.zoneCenters; },
     get villageHome() { return sim.villageSystem.home; },
+    get villageStage() { return sim.villageStage; },
     villageRaidBearing: () => sim.villageSystem.raidBearing(),
     killShot: (...args) => sim.killShot(...args),
     startCutaway: (...args) => sim.startCutaway(...args),

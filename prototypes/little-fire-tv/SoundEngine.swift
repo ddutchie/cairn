@@ -17,9 +17,9 @@ final class SoundEngine {
         "blizzard", "snow", "mist", "ash", "marsh", "valhalla",
     ]
     private static let musicTracks = [
-        "title", "title-valhalla", "day", "day-ruins", "day-winter", "cozy",
+        "title", "title-valhalla", "day", "village", "day-ruins", "day-winter", "cozy",
         "dusk", "night-base", "night-combat", "boss", "boss-enraged",
-        "cave", "crypt", "valhalla",
+        "cave", "cave-sanctuary", "crypt", "valhalla",
     ]
     private static let musicStingers: Set<String> = [
         "sting-act", "sting-valhalla", "sting-oath", "sting-relic",

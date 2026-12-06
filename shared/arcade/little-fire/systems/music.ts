@@ -38,6 +38,10 @@ export interface MusicDirectorInput {
   bossEnraged: boolean;
   /** True when snow is falling or Act IV winter is active. */
   winter: boolean;
+  /** True when standing inside Act I's intact village. */
+  inVillage?: boolean;
+  /** True when inside a peaceful cavern sanctuary (Spring Basin / Quiet Grotto). */
+  caveSanctuary?: boolean;
 }
 
 /** Compute the target music stem levels for the current game state. */
@@ -59,9 +63,9 @@ export function computeMusicLevels(input: MusicDirectorInput): MusicLevels {
     };
   }
   if (input.inCave) {
-    // Cleared boss chamber: calm, relieved cavern stillness while opening the relic chest.
-    if (input.space === "chamber") {
-      return { cave: 0.38 };
+    // Peaceful cavern sanctuaries (Spring Basin, Quiet Grotto) and cleared boss chambers: luminous oasis!
+    if (input.caveSanctuary || input.space === "chamber") {
+      return { "cave-sanctuary": 0.78 };
     }
     const isCrypt = input.space === "crypt";
     const combatLift = clamp((input.danger - 1.5) * 0.22, 0, 0.55);
@@ -81,9 +85,12 @@ export function computeMusicLevels(input: MusicDirectorInput): MusicLevels {
   if (input.phase === "dusk") {
     return input.afterlife ? { valhalla: 0.72, dusk: 0.35 } : { dusk: 0.78 };
   }
-  // Day exploration: shifts by Valhalla / Act II Burned Village / Act IV Winter / Act I & III Clearing.
+  // Day exploration: shifts by Valhalla / Act I Standing Village / Act II Burned Village / Act IV Winter / Sunlit Clearing.
   if (input.afterlife) {
     return { valhalla: 0.75 };
+  }
+  if (input.inVillage) {
+    return { village: 0.82 };
   }
   if (input.winter || input.act >= 4) {
     return { "day-winter": 0.78 };

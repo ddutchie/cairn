@@ -25,7 +25,7 @@ const REFLECTION_TICKS = 21;
 export type SoundCtx = Pick<SimCtx,
   | "afterlife" | "animT" | "bridgeDeckAt" | "cave" | "cavePathOpen" | "cozyMode" | "currentZone" | "day" | "enemies" | "events"
   | "fire" | "hero" | "isWater" | "npcUnlock" | "npcs" | "phase" | "rimNomad" | "riverCenterY" | "rocks"
-  | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "weather" | "zoneAt">;
+  | "snowDepthAt" | "soundRand" | "state" | "surfaceZ" | "t" | "torches" | "villageHome" | "villageStage" | "weather" | "zoneAt">;
 
 /**
  * What a ray-tracing renderer heard around the hero (the native Metal renderer's nativeHearing):
@@ -202,6 +202,10 @@ export class SoundSystem {
         if (e.hp < e.maxHp * 0.5) bossEnraged = true;
       }
     }
+    const vh = this.ctx.villageHome;
+    const inVillage = !this.ctx.cave && this.ctx.villageStage === "standing" && !!vh
+      && Math.hypot(this.ctx.hero.x - vh.x, this.ctx.hero.y - vh.y) < 220;
+    const caveSanctuary = !!this.ctx.cave && !!this.ctx.cave.regions[this.ctx.cave.index]?.sanctuary;
     return computeMusicLevels({
       state: this.ctx.state,
       phase: this.ctx.phase,
@@ -214,6 +218,8 @@ export class SoundSystem {
       bossActive,
       bossEnraged,
       winter: isSnowy(this.ctx.weather),
+      inVillage,
+      caveSanctuary,
     });
   }
 

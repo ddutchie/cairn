@@ -23,6 +23,7 @@ export type MusicTrackId =
   | "title"
   | "title-valhalla"
   | "day"
+  | "village"
   | "day-ruins"
   | "day-winter"
   | "cozy"
@@ -32,6 +33,7 @@ export type MusicTrackId =
   | "boss"
   | "boss-enraged"
   | "cave"
+  | "cave-sanctuary"
   | "crypt"
   | "valhalla";
 
@@ -39,6 +41,7 @@ export const MUSIC_TRACKS: readonly MusicTrackId[] = [
   "title",
   "title-valhalla",
   "day",
+  "village",
   "day-ruins",
   "day-winter",
   "cozy",
@@ -48,6 +51,7 @@ export const MUSIC_TRACKS: readonly MusicTrackId[] = [
   "boss",
   "boss-enraged",
   "cave",
+  "cave-sanctuary",
   "crypt",
   "valhalla",
 ] as const;
@@ -86,16 +90,18 @@ export interface MusicTrackMeta {
 export const MUSIC_META: Record<MusicTrackId, MusicTrackMeta> = {
   title: { id: "title", title: "Hearth in the Pines", subtitle: "Title Screen", mode: "D Dorian", bpm: 68, bars: 8, targetLufs: -25 },
   "title-valhalla": { id: "title-valhalla", title: "Embers of Valhalla", subtitle: "Title (Valhalla)", mode: "D Phrygian", bpm: 64, bars: 8, targetLufs: -24 },
-  day: { id: "day", title: "The Clearing", subtitle: "Act I · Day Exploration", mode: "D Dorian", bpm: 72, bars: 12, targetLufs: -27 },
+  day: { id: "day", title: "Sunlit Clearing", subtitle: "Act I · Bright Day Exploration", mode: "D Major", bpm: 78, bars: 12, targetLufs: -26 },
+  village: { id: "village", title: "Hearth & Timber", subtitle: "Act I · Standing Village", mode: "G Major", bpm: 106, bars: 8, targetLufs: -25 },
   "day-ruins": { id: "day-ruins", title: "Ashes of the Village", subtitle: "Act II · Burned Village", mode: "D Aeolian", bpm: 66, bars: 8, targetLufs: -26 },
   "day-winter": { id: "day-winter", title: "The Long Winter", subtitle: "Act IV · Snowfall", mode: "A Aeolian", bpm: 62, bars: 8, targetLufs: -27 },
-  cozy: { id: "cozy", title: "By the Hearth", subtitle: "Cozy Mode (Penguin)", mode: "D Dorian / G Mix", bpm: 62, bars: 8, targetLufs: -26 },
+  cozy: { id: "cozy", title: "By the Hearth", subtitle: "Cozy Mode (Penguin)", mode: "G Major", bpm: 70, bars: 8, targetLufs: -25 },
   dusk: { id: "dusk", title: "Long Shadows", subtitle: "Dusk Warning", mode: "D Aeolian", bpm: 76, bars: 8, targetLufs: -25 },
   "night-base": { id: "night-base", title: "The Dark Woods", subtitle: "Night Base Layer", mode: "D Aeolian", bpm: 92, bars: 8, targetLufs: -26, syncGroup: "night" },
   "night-combat": { id: "night-combat", title: "Shieldwall", subtitle: "Night Danger Layer", mode: "D Aeolian", bpm: 92, bars: 8, targetLufs: -24, syncGroup: "night" },
   boss: { id: "boss", title: "The Cinder Titan", subtitle: "Boss Theme", mode: "D Phrygian", bpm: 104, bars: 8, targetLufs: -23, syncGroup: "boss" },
   "boss-enraged": { id: "boss-enraged", title: "Cinder Fury", subtitle: "Boss Enraged Layer", mode: "D Phrygian", bpm: 104, bars: 8, targetLufs: -23, syncGroup: "boss" },
   cave: { id: "cave", title: "Gloomstone Cavern", subtitle: "Underground Cave", mode: "A Aeolian", bpm: 60, bars: 8, targetLufs: -27 },
+  "cave-sanctuary": { id: "cave-sanctuary", title: "Spring Basin", subtitle: "Cave Sanctuary & Cleared Vault", mode: "D Lydian", bpm: 66, bars: 8, targetLufs: -26 },
   crypt: { id: "crypt", title: "The Sunken Crypt", subtitle: "Deep Crypt", mode: "A Phrygian", bpm: 58, bars: 8, targetLufs: -26 },
   valhalla: { id: "valhalla", title: "Ashen Realm", subtitle: "Valhalla Endless", mode: "D Phrygian", bpm: 84, bars: 8, targetLufs: -24 },
 };
@@ -117,12 +123,12 @@ export const STINGER_META: Record<MusicStingerId, MusicStingerMeta> = {
   "sting-gameover": { id: "sting-gameover", title: "The Fire Goes Out", use: "Game Over elegy", lengthSec: 5.0 },
 };
 
-// MIDI helpers (D-centered Nordic vocabulary)
+// MIDI helpers (D/G-centered Nordic vocabulary, including bright major F#, C#, G#)
 const N = {
-  D2: 38, Eb2: 39, E2: 40, F2: 41, G2: 43, A2: 45, Bb2: 46, B2: 47, C3: 48,
-  D3: 50, Eb3: 51, E3: 52, F3: 53, G3: 55, A3: 57, Bb3: 58, B3: 59, C4: 60,
-  D4: 62, Eb4: 63, E4: 64, F4: 65, G4: 67, A4: 69, Bb4: 70, B4: 71, C5: 72,
-  D5: 74, Eb5: 75, E5: 76, F5: 77, G5: 79, A5: 81, Bb5: 82, C6: 84,
+  D2: 38, Eb2: 39, E2: 40, F2: 41, Fs2: 42, G2: 43, A2: 45, Bb2: 46, B2: 47, C3: 48, Cs3: 49,
+  D3: 50, Eb3: 51, E3: 52, F3: 53, Fs3: 54, G3: 55, Gs3: 56, A3: 57, Bb3: 58, B3: 59, C4: 60, Cs4: 61,
+  D4: 62, Eb4: 63, E4: 64, F4: 65, Fs4: 66, G4: 67, Gs4: 68, A4: 69, Bb4: 70, B4: 71, C5: 72, Cs5: 73,
+  D5: 74, Eb5: 75, E5: 76, F5: 77, Fs5: 78, G5: 79, Gs5: 80, A5: 81, Bb5: 82, B5: 83, C6: 84, D6: 86,
 } as const;
 
 const HALL_WARM: MusicReverbConfig = { decay: 2.2, wet: 0.44, damp: 3200, predelay: 0.02 };
@@ -230,37 +236,106 @@ function buildTrack(id: MusicTrackId): { notes: MusicNote[]; lengthSec: number; 
     }
 
     case "day": {
-      // 12 bars @ 72 BPM, D Dorian: sparse, breathing forest exploration so birds/river shine.
-      // Open air with generous rests between acoustic phrases.
-      const lyrePhrases: [number, number, number][] = [
-        // Phrase 1 (bars 0–2)
-        [N.D4, 0, 2.0], [N.A4, 1.5, 1.5], [N.F4, 2.5, 2.0], [N.E4, 4, 2.0], [N.G4, 5.5, 2.0],
-        [N.A4, 8, 2.5], [N.F4, 10, 2.0],
-        // Rest in bar 3 (let birds sing)
-        // Phrase 2 (bars 4–6)
-        [N.C4, 16, 2.0], [N.G4, 17, 1.5], [N.E4, 18.5, 2.0], [N.D4, 20, 2.5],
-        [N.G3, 24, 2.5], [N.D4, 25, 2.0], [N.B4, 26.5, 2.2], [N.A4, 28, 3.0],
-        // Phrase 3 (bars 8–10)
-        [N.D4, 32, 2.0], [N.F4, 33.5, 1.5], [N.A4, 35, 2.5], [N.C5, 36.5, 1.8], [N.A4, 38, 2.2],
-        [N.G4, 40, 2.0], [N.E4, 42, 2.0], [N.D4, 44, 3.5],
+      // 12 bars @ 78 BPM, bright D Major: sunlit Nordic meadow exploration with breathing room for birds.
+      const chords: [number, number, number, number][] = [
+        [N.D3, N.A3, N.D4, N.Fs4],  // D
+        [N.G3, N.D4, N.G4, N.B4],   // G
+        [N.A3, N.E4, N.A4, N.Cs5],  // A
+        [N.D3, N.A3, N.Fs4, N.A4],  // D
+        [N.B2, N.Fs3, N.D4, N.Fs4], // Bm
+        [N.G3, N.D4, N.G4, N.B4],   // G
+        [N.D3, N.A3, N.D4, N.Fs4],  // D
+        [N.A3, N.E4, N.A4, N.Cs5],  // A
+        [N.G3, N.D4, N.B4, N.D5],   // G
+        [N.D3, N.A3, N.Fs4, N.A4],  // D
+        [N.A3, N.E4, N.G4, N.Cs5],  // A7
+        [N.D3, N.A3, N.D4, N.Fs4],  // D
       ];
-      for (const [m, b, d] of lyrePhrases) {
-        push("kraviklyra", m, b, d, 0.44, { pan: -0.22 + ((m % 5) - 2) * 0.08, tone: 0.56 });
-      }
-      // Very gentle warm tagelharpa swells on key bars
-      push("tagelharpa", N.D3, 0, 7.5, 0.24, { pan: -0.35, tone: 0.28 });
-      push("tagelharpa", N.G3, 24, 7.5, 0.22, { pan: 0.35, tone: 0.25 });
-      push("tagelharpa", N.D3, 36, 7.5, 0.24, { pan: -0.3, tone: 0.28 });
-      // Sparse willow flute echo
-      const fluteEcho: [number, number, number][] = [
-        [N.A4, 12, 2.2], [N.G4, 14.2, 1.4],
-        [N.E5, 29, 1.8], [N.D5, 31, 2.0],
-        [N.F4, 42, 1.5], [N.A4, 43.5, 2.5],
+      chords.forEach(([r, n2, n3, n4], barIdx) => {
+        const b = barIdx * 4;
+        // Leave bar 3 & bar 7 airy so birdsong and river shine through.
+        if (barIdx !== 3 && barIdx !== 7) {
+          push("kraviklyra", r, b, 2.0, 0.44, { pan: -0.28, tone: 0.62 });
+          push("kraviklyra", n2, b + 0.5, 1.6, 0.34, { pan: -0.1, tone: 0.6 });
+          push("kraviklyra", n3, b + 1.0, 1.8, 0.4, { pan: 0.08, tone: 0.62 });
+          push("kraviklyra", n4, b + 2.0, 2.0, 0.44, { pan: 0.24, tone: 0.65 });
+          push("kraviklyra", n3, b + 3.0, 1.5, 0.32, { pan: 0.06, tone: 0.58 });
+        } else {
+          push("kraviklyra", r, b, 2.5, 0.36, { pan: -0.2, tone: 0.58 });
+          push("kraviklyra", n4, b + 1.5, 2.2, 0.34, { pan: 0.2, tone: 0.62 });
+        }
+        if (barIdx % 2 === 0) {
+          push("tagelharpa", r, b, 3.8, 0.22, { pan: -0.35, tone: 0.32 });
+        }
+      });
+      // Joyful sunlit willow flute melody
+      const melody: [number, number, number][] = [
+        [N.Fs4, 0.5, 1.2], [N.A4, 2.0, 1.6], [N.B4, 4.0, 1.5], [N.D5, 5.5, 2.0],
+        [N.Cs5, 8.0, 1.4], [N.A4, 9.5, 1.8], [N.Fs4, 12.0, 2.6],
+        [N.D5, 16.5, 1.4], [N.B4, 18.0, 1.6], [N.A4, 20.0, 1.8], [N.G4, 22.0, 1.6],
+        [N.Fs4, 24.0, 2.0], [N.E4, 26.0, 1.6], [N.A4, 28.0, 2.6],
+        [N.B4, 32.0, 1.4], [N.D5, 33.5, 1.8], [N.Fs5, 36.0, 1.8], [N.E5, 38.0, 1.4],
+        [N.D5, 40.0, 1.4], [N.Cs5, 41.5, 1.2], [N.E5, 42.8, 1.0], [N.D5, 44.0, 3.4],
       ];
-      for (const [m, b, d] of fluteEcho) {
-        push("flute", m, b, d, 0.32, { pan: 0.3 });
+      for (const [m, b, d] of melody) {
+        push("flute", m, b, d, 0.4, { pan: 0.22 });
       }
+      // Sunlit golden chime glints
+      push("chime", N.A5, 4, 2.0, 0.14, { pan: 0.35 });
+      push("chime", N.Fs5, 20, 2.0, 0.14, { pan: -0.3 });
+      push("chime", N.D6, 36, 2.2, 0.14, { pan: 0.3 });
       return { notes, lengthSec, reverb: HALL_VALLEY };
+    }
+
+    case "village": {
+      // 8 bars @ 106 BPM, lively G Major Nordic folk jig for Act I's standing village!
+      const chords: [number, number, number, number][] = [
+        [N.G3, N.D4, N.G4, N.B4],   // G
+        [N.C3, N.G3, N.C4, N.E4],   // C
+        [N.D3, N.A3, N.D4, N.Fs4],  // D
+        [N.G3, N.D4, N.G4, N.B4],   // G
+        [N.E3, N.B3, N.E4, N.G4],   // Em
+        [N.C3, N.G3, N.C4, N.E4],   // C
+        [N.D3, N.A3, N.D4, N.Fs4],  // D
+        [N.G3, N.D4, N.B4, N.D5],   // G
+      ];
+      chords.forEach(([r, n2, n3, n4], barIdx) => {
+        const b = barIdx * 4;
+        // Bouncy folk strumming pattern on kraviklyra
+        const pat = [r, n3, n4, n2, n3, n4, n2, n3];
+        pat.forEach((m, s) => {
+          const strong = s === 0 || s === 4;
+          push("kraviklyra", m, b + s * 0.5, 1.1, strong ? 0.5 : 0.36, {
+            pan: s % 2 === 0 ? -0.28 : 0.24,
+            tone: 0.68,
+          });
+        });
+        // Warm cheering fiddle-like tagelharpa fifths
+        push("tagelharpa", r, b, 1.8, 0.3, { pan: -0.35, tone: 0.45 });
+        push("tagelharpa", n2, b + 2, 1.8, 0.28, { pan: 0.35, tone: 0.48 });
+        // Light, playful village hand-drum + rim bounce
+        push("drum", N.G2, b, 0.35, 0.48, { drum: "mid", pan: -0.1 });
+        push("drum", 0, b + 1.0, 0.08, 0.28, { drum: "rim", pan: 0.25 });
+        push("drum", N.G2, b + 1.5, 0.3, 0.36, { drum: "mid", pan: -0.1 });
+        push("drum", N.D3, b + 2.0, 0.35, 0.44, { drum: "mid", pan: 0.1 });
+        push("drum", 0, b + 3.0, 0.08, 0.32, { drum: "rim", pan: -0.25 });
+        push("drum", 0, b + 3.5, 0.1, 0.2, { drum: "shaker", pan: 0.3 });
+      });
+      // Dancing Nordic willow-flute folk tune
+      const jig: [number, number, number][] = [
+        [N.B4, 0, 0.9], [N.D5, 1, 0.9], [N.G5, 2, 1.2], [N.Fs5, 3.2, 0.7],
+        [N.E5, 4, 1.0], [N.D5, 5, 0.9], [N.C5, 6, 1.5],
+        [N.D5, 8, 0.9], [N.Fs5, 9, 0.9], [N.A5, 10, 1.2], [N.Fs5, 11.2, 0.7],
+        [N.G5, 12, 2.4], [N.D5, 14.5, 1.2],
+        [N.E5, 16, 0.9], [N.G5, 17, 0.9], [N.Fs5, 18, 1.0], [N.E5, 19, 0.9],
+        [N.C5, 20, 1.0], [N.E5, 21, 0.9], [N.G5, 22, 1.6],
+        [N.Fs5, 24, 0.9], [N.E5, 25, 0.9], [N.D5, 26, 0.9], [N.Fs5, 27, 0.9],
+        [N.G5, 28, 3.2],
+      ];
+      for (const [m, b, d] of jig) {
+        push("flute", m, b, d, 0.46, { pan: 0.18 });
+      }
+      return { notes, lengthSec, reverb: HALL_WARM };
     }
 
     case "day-ruins": {
@@ -313,38 +388,36 @@ function buildTrack(id: MusicTrackId): { notes: MusicNote[]; lengthSec: number; 
     }
 
     case "cozy": {
-      // 8 bars @ 62 BPM, warm D Dorian / G Mixolydian fireside lullaby beside the penguin.
+      // 8 bars @ 70 BPM, bright, smiling G Major fireside tune beside the penguins.
       const prog: [number, number, number, number][] = [
-        [N.D3, N.A3, N.D4, N.F4],
-        [N.G3, N.D4, N.G4, N.B4],
-        [N.C3, N.G3, N.C4, N.E4],
-        [N.D3, N.A3, N.D4, N.A4],
-        [N.F3, N.C4, N.F4, N.A4],
-        [N.G3, N.D4, N.G4, N.B4],
-        [N.C3, N.G3, N.E4, N.G4],
-        [N.D3, N.A3, N.D4, N.F4],
+        [N.G3, N.D4, N.G4, N.B4],   // G
+        [N.D3, N.A3, N.Fs4, N.A4],  // D
+        [N.E3, N.B3, N.E4, N.G4],   // Em
+        [N.C3, N.G3, N.C4, N.E4],   // C
+        [N.G3, N.D4, N.B4, N.D5],   // G
+        [N.C3, N.G3, N.E4, N.G4],   // C
+        [N.D3, N.A3, N.Fs4, N.D5],  // D
+        [N.G3, N.D4, N.G4, N.B4],   // G
       ];
       prog.forEach(([n1, n2, n3, n4], barIdx) => {
         const b = barIdx * 4;
-        // Gentle rocking 4/4 hearth harp pattern
-        push("kraviklyra", n1, b, 2.2, 0.48, { pan: -0.25, tone: 0.45 });
-        push("kraviklyra", n2, b + 0.5, 1.8, 0.35, { pan: -0.1, tone: 0.45 });
-        push("kraviklyra", n3, b + 1.0, 2.0, 0.4, { pan: 0.08, tone: 0.48 });
-        push("kraviklyra", n4, b + 2.0, 2.2, 0.42, { pan: 0.22, tone: 0.5 });
-        push("kraviklyra", n3, b + 3.0, 1.5, 0.32, { pan: 0.05, tone: 0.42 });
-        if (barIdx % 2 === 0) {
-          push("chime", n4 + 12, b + 2.0, 2.2, 0.18, { pan: 0.32 });
-        }
+        // Warm rocking harp arpeggio
+        push("kraviklyra", n1, b, 2.2, 0.48, { pan: -0.25, tone: 0.56 });
+        push("kraviklyra", n2, b + 0.5, 1.8, 0.36, { pan: -0.1, tone: 0.55 });
+        push("kraviklyra", n3, b + 1.0, 2.0, 0.42, { pan: 0.08, tone: 0.58 });
+        push("kraviklyra", n4, b + 2.0, 2.2, 0.44, { pan: 0.24, tone: 0.6 });
+        push("kraviklyra", n3, b + 3.0, 1.5, 0.34, { pan: 0.05, tone: 0.52 });
+        push("chime", n4 + 12, b + 2.0, 2.2, barIdx % 2 === 0 ? 0.2 : 0.13, { pan: barIdx % 2 === 0 ? 0.32 : -0.32 });
       });
-      // Sweet, sleepy fireside flute lullaby
-      const lullaby: [number, number, number][] = [
-        [N.F4, 2, 1.8], [N.G4, 4, 2.0], [N.A4, 6, 1.8],
-        [N.G4, 8, 2.2], [N.E4, 10.5, 1.5], [N.D4, 12, 3.2],
-        [N.A4, 17, 1.8], [N.B4, 20, 2.0], [N.A4, 22, 1.8],
-        [N.G4, 24, 2.0], [N.E4, 26, 1.8], [N.D4, 28, 3.6],
+      // Cheerful, cozy fireside flute melody
+      const cozyTune: [number, number, number][] = [
+        [N.B4, 1, 1.4], [N.D5, 2.5, 1.4], [N.A4, 4, 2.2], [N.Fs4, 6.5, 1.2],
+        [N.G4, 8, 1.8], [N.B4, 10, 1.6], [N.C5, 12, 2.4], [N.E5, 14.5, 1.2],
+        [N.D5, 16, 2.0], [N.B4, 18, 1.6], [N.E5, 20, 1.8], [N.C5, 22, 1.6],
+        [N.D5, 24, 1.8], [N.Fs5, 26, 1.6], [N.G5, 28, 3.4],
       ];
-      for (const [m, b, d] of lullaby) {
-        push("flute", m, b, d, 0.38, { pan: 0.18, vib: 0.7 });
+      for (const [m, b, d] of cozyTune) {
+        push("flute", m, b, d, 0.4, { pan: 0.18, vib: 0.75 });
       }
       return { notes, lengthSec, reverb: HALL_WARM };
     }
@@ -503,6 +576,41 @@ function buildTrack(id: MusicTrackId): { notes: MusicNote[]; lengthSec: number; 
       push("flute", N.A4, 6, 3.2, 0.28, { pan: -0.35 });
       push("flute", N.G4, 9.5, 2.2, 0.24, { pan: -0.25 });
       push("flute", N.E4, 22, 3.8, 0.28, { pan: 0.35 });
+      return { notes, lengthSec, reverb: HALL_CAVE };
+    }
+
+    case "cave-sanctuary": {
+      // 8 bars @ 66 BPM, luminous D Lydian / D Major: oasis of light in Spring Basin, Quiet Grotto, and cleared sanctum.
+      const pads: [number, number][] = [
+        [N.D3, 0], [N.A3, 0], [N.E3, 8], [N.B3, 8],
+        [N.G3, 16], [N.D4, 16], [N.A3, 24], [N.D3, 28],
+      ];
+      for (const [m, b] of pads) {
+        push("drone", m, b, 7.5, 0.24, { pan: m % 2 === 0 ? -0.2 : 0.2, vowel: "oo" });
+      }
+      // Shimmering Lydian harp arpeggios (D - F# - A - G# - E - B)
+      const harp: [number, number][] = [
+        [N.D4, 0], [N.A4, 1], [N.Fs4, 2], [N.D5, 3], [N.A4, 4.5], [N.Fs4, 6],
+        [N.E4, 8], [N.B4, 9], [N.Gs4, 10], [N.E5, 11], [N.B4, 12.5], [N.A4, 14],
+        [N.G4, 16], [N.D5, 17], [N.B4, 18], [N.Fs5, 19.5], [N.D5, 21], [N.B4, 22.5],
+        [N.A4, 24], [N.E5, 25], [N.Cs5, 26], [N.D5, 28], [N.A4, 29.5], [N.Fs4, 30.5],
+      ];
+      for (const [m, b] of harp) {
+        push("kraviklyra", m, b, 2.6, 0.42, { pan: ((m % 5) - 2) * 0.16, tone: 0.62 });
+      }
+      // Sparkling fountain chimes
+      const chimes: [number, number][] = [
+        [N.Fs5, 2], [N.A5, 5], [N.Gs5, 10.5], [N.E5, 13.5],
+        [N.D6, 18.5], [N.B5, 22], [N.A5, 26.5], [N.Fs5, 29.5],
+      ];
+      for (const [m, b] of chimes) {
+        push("chime", m, b, 2.8, 0.28, { pan: ((m % 7) - 3) * 0.15 });
+      }
+      // Gentle hopeful flute breath
+      push("flute", N.A4, 3.5, 2.6, 0.34, { pan: 0.2 });
+      push("flute", N.B4, 11.5, 2.4, 0.34, { pan: -0.2 });
+      push("flute", N.D5, 20, 2.8, 0.36, { pan: 0.2 });
+      push("flute", N.Fs5, 28, 3.4, 0.34, { pan: 0 });
       return { notes, lengthSec, reverb: HALL_CAVE };
     }
 

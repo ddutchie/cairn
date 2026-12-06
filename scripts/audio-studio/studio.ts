@@ -315,9 +315,16 @@ const PRESETS: ScenePreset[] = [
   },
   {
     id: "act1-day",
-    label: "Act I · Dawn Clearing",
+    label: "Act I · Sunlit Clearing",
     musicInput: { state: "play", phase: "day", act: 1, cozyMode: false, inCave: false, space: "open", afterlife: false, danger: 0, bossActive: false, bossEnraged: false, winter: false },
     ambience: { fire: 0.6, wind: 0.25, river: 0.35 },
+    space: "open",
+  },
+  {
+    id: "act1-village",
+    label: "Act I · Standing Village",
+    musicInput: { state: "play", phase: "day", act: 1, cozyMode: false, inCave: false, space: "open", afterlife: false, danger: 0, bossActive: false, bossEnraged: false, winter: false, inVillage: true },
+    ambience: { fire: 0.55, wind: 0.2 },
     space: "open",
   },
   {
@@ -367,6 +374,13 @@ const PRESETS: ScenePreset[] = [
     label: "Act III · Gloomstone Cave",
     musicInput: { state: "play", phase: "day", act: 3, cozyMode: false, inCave: true, space: "cave", afterlife: false, danger: 0, bossActive: false, bossEnraged: false, winter: false },
     ambience: { cave: 0.75, surf: 0.35, fire: 0.3 },
+    space: "cave",
+  },
+  {
+    id: "cave-sanctuary",
+    label: "Cave · Spring Basin Sanctuary",
+    musicInput: { state: "play", phase: "day", act: 3, cozyMode: false, inCave: true, space: "cave", afterlife: false, danger: 0, bossActive: false, bossEnraged: false, winter: false, caveSanctuary: true },
+    ambience: { cave: 0.45, surf: 0.55, fire: 0.3 },
     space: "cave",
   },
   {

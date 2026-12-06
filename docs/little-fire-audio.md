@@ -41,16 +41,18 @@ All tracks share a **D / A modal tonal center** (D Dorian, D Aeolian, A Aeolian,
 |---|---|---|---:|---|
 | `title` | Hearth in the Pines | D Dorian · 68 · 8 | −25 | Title screen (standard camp) |
 | `title-valhalla` | Embers of Valhalla | D Phrygian · 64 · 8 | −24 | Title screen with Valhalla toggle active |
-| `day` | The Clearing | D Dorian · 72 · 12 | −27 | Act I & III daytime (sparse so birds/river breathe) |
+| `day` | Sunlit Clearing | D Major · 78 · 12 | −26 | Act I & III bright daytime exploration |
+| `village` | Hearth & Timber | G Major · 106 · 8 | −25 | Act I standing village (lively Nordic folk jig) |
 | `day-ruins` | Ashes of the Village | D Aeolian · 66 · 8 | −26 | Act II daytime (smouldering village) |
 | `day-winter` | The Long Winter | A Aeolian · 62 · 8 | −27 | Act IV daytime or snowy weather |
-| `cozy` | By the Hearth | D Dorian / G Mix · 62 · 8 | −26 | Cozy Mode beside the campfire penguin |
+| `cozy` | By the Hearth | G Major · 70 · 8 | −25 | Cozy Mode beside the campfire penguins |
 | `dusk` | Long Shadows | D Aeolian · 76 · 8 | −25 | Dusk twilight warning |
 | `night-base` | The Dark Woods | D Aeolian · 92 · 8 | −26 | Night base pulse (phase-locked with `night-combat`) |
 | `night-combat` | Shieldwall | D Aeolian · 92 · 8 | −24 | Fades in smoothly over `night-base` as `danger` rises |
 | `boss` | The Cinder Titan | D Phrygian · 104 · 8 | −23 | Active Titan / Cavern Guardian fight (phase-locked with `boss-enraged`) |
 | `boss-enraged` | Cinder Fury | D Phrygian · 104 · 8 | −23 | Fades in over `boss` when boss HP < 50% |
 | `cave` | Gloomstone Cavern | A Aeolian · 60 · 8 | −27 | Underground cavern rooms |
+| `cave-sanctuary` | Spring Basin | D Lydian · 66 · 8 | −26 | Cavern sanctuaries (Spring Basin, Quiet Grotto) & cleared boss chambers |
 | `crypt` | The Sunken Crypt | A Phrygian · 58 · 8 | −26 | Deep crypt & sanctum |
 | `valhalla` | Ashen Realm | D Phrygian · 84 · 8 | −24 | Valhalla / Afterlife daytime & dusk |
 
