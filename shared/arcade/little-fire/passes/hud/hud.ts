@@ -136,30 +136,32 @@ export function drawHud(f: HudFrame): void {
     const sb2 = s.sheetButtonRect();
     const mb = s.mapButtonRect();
     drawCompassStrip(f, cam, lx, rx, ty + 23);
+    const rimEv = !s.cave && s.edgeEvent && !s.edgeEvent.claimed ? s.edgeEvent : null;
+    const campRaid = !s.cave && s.enemies.some(
+      e => e.hp > 0 && e.kind === "thief" && !!(e.brain as { campId?: string } | undefined)?.campId,
+    );
+    const mapPulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
+    const mapAccent = campRaid ? "#ff4d6d" : rimEv ? rimEv.accent : null;
     if (s.controllerMode === "remote") {
       // Single unified menu hint on Siri Remote (Play/Pause opens HERO · GEAR · CAMP · MAP · GFX).
       const menuRect = { x: mb.x, y: mb.y, w: 48, h: mb.h };
       f.pill(menuRect, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
-      if (s.newSkill || s.newWeapon) {
-        const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
-        f.circle(menuRect.x + menuRect.w - 2, menuRect.y + 2, 3 + pulse, "#fff2a0");
-        f.circle(menuRect.x + menuRect.w - 2, menuRect.y + 2, 2, "#ff8a3d");
+      const alertColor = campRaid ? "#ff4d6d" : (s.newSkill || s.newWeapon) ? "#ff8a3d" : rimEv ? rimEv.accent : null;
+      if (alertColor) {
+        f.circle(menuRect.x + menuRect.w - 2, menuRect.y + 2, 3 + mapPulse, "#fff2a0");
+        f.circle(menuRect.x + menuRect.w - 2, menuRect.y + 2, 2, alertColor);
       }
     } else {
-      f.pill(sb2, s.controllerMode === "gamepad" ? "Y HERO" : "HERO", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
+      const heroLabel = s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
+      const mapLabel = s.controllerMode === "gamepad" ? "MENU MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
+      f.pill(sb2, heroLabel, { active: s.showSheet && !s.showMap, fg: "#fff2a0", border: "#ffb347" });
       // A new class skill or newly forged weapon: pulsing dot on HERO until the sheet shows it.
       if (s.newSkill || s.newWeapon) {
         const pulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
         f.circle(sb2.x + sb2.w - 2, sb2.y + 2, 3 + pulse, "#fff2a0");
         f.circle(sb2.x + sb2.w - 2, sb2.y + 2, 2, "#ff8a3d");
       }
-      const rimEv = !s.cave && s.edgeEvent && !s.edgeEvent.claimed ? s.edgeEvent : null;
-      const campRaid = !s.cave && s.enemies.some(
-        e => e.hp > 0 && e.kind === "thief" && !!(e.brain as { campId?: string } | undefined)?.campId,
-      );
-      const mapPulse = !s.calm && ((s.t >> 4) & 1) ? 1 : 0;
-      const mapAccent = campRaid ? "#ff4d6d" : rimEv ? rimEv.accent : null;
-      f.pill(mb, "MAP", {
+      f.pill(mb, mapLabel, {
         active: s.showMap || s.mapOverlay,
         fg: mapAccent && mapPulse ? mapAccent : "#c7e4ff",
         border: mapAccent && mapPulse ? mapAccent : "#c7e4ff",

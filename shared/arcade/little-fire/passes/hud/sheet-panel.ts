@@ -42,7 +42,7 @@ export function drawCharacterSheet(f: PanelsFrame): void {
   if (s.sheetTab === "equipment") drawEquipment(f, layout);
   else if (s.sheetTab === "camp") drawCampSheet(f);
   else if (s.sheetTab === "map") {
-    if (s.cave) drawCaveMap(f, s.cave);
+    if (s.cave) drawCaveMap(f, s.cave, true);
     else drawMap(f, true);
   } else if (s.sheetTab === "graphics") {
     drawGraphicsTab(f, layout);
@@ -54,7 +54,11 @@ export function drawCharacterSheet(f: PanelsFrame): void {
 function drawGraphicsTab(f: PanelsFrame, layout: ReturnType<LittleFireSim["sheetLayout"]>): void {
   const s = f.sim;
   const fx = arcadeFx();
-  const { panel, graphicsRows } = layout;
+  const { panel, equip, graphicsRows } = layout;
+  const wide = equip.x > panel.x + 8;
+  if (wide) {
+    f.textC("GRAPHICS & AUDIO", panel.x + Math.round((equip.x - panel.x) / 2), layout.close.y + 8, "#fff2a0");
+  }
   for (const row of graphicsRows) {
     const focused = !s.sheetTabFocus && s.settingsFocus === row.index;
     const val = row.def.value(fx);

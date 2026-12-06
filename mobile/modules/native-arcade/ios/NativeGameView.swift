@@ -2528,7 +2528,7 @@ final class NativeGameView: PlatformView {
         case 49: return "Space"
         case 53: return "Escape"
         case 36, 76: return "Enter"
-        case 48: return "Tab"
+        case 48: return event.modifierFlags.contains(.shift) ? "TabPrev" : "Tab"
         case 123: return "ArrowLeft"
         case 124: return "ArrowRight"
         case 125: return "ArrowDown"

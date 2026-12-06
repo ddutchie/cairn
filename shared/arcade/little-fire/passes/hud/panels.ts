@@ -169,16 +169,20 @@ export function drawTitle(f: PanelsFrame): void {
   const pad = s.controllerConnected;
   const remote = s.controllerMode === "remote";
   const saved = s.savedRun;
+  const newRunFocused = s.titleFocus === "new-run";
   const startLabel = s.confirmNewRun ? "SURE?"
     : saved ? "NEW RUN" : (pointer || pad) ? "SPARK THE FIRE" : "TAP TO SPARK THE FIRE";
+  if (newRunFocused) f.strokeRect(sb.x - 2, sb.y - 2, sb.w + 4, sb.h + 4, "#fff2a0");
   f.bevelButton(sb, startLabel, {
     shape: "chamfer",
     bg: s.confirmNewRun ? "#84263e" : saved ? "#3a2a22" : "#8c4418",
-    accent: s.confirmNewRun ? "#ff5e8a" : "#ffb347",
+    accent: s.confirmNewRun ? "#ff5e8a" : newRunFocused ? "#fff2a0" : "#ffb347",
     fg: "#fff2a0",
-    keyBadge: remote ? (saved ? "PLAY" : "OK") : pad ? (saved ? "X" : "A") : pointer && !saved ? "SPC" : null,
+    keyBadge: newRunFocused
+      ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null)
+      : remote ? (saved ? null : "OK") : pad ? (saved ? "X" : "A") : pointer && !saved ? "SPC" : null,
     // With a saved run waiting, CONTINUE is the button that pulses.
-    pulse: !saved && ((s.t >> 4) & 1) === 1,
+    pulse: (!saved || newRunFocused) && ((s.t >> 4) & 1) === 1,
     depth: 3,
   });
 
@@ -194,15 +198,22 @@ export function drawTitle(f: PanelsFrame): void {
       bg: "#8c4418",
       accent: "#ffb347",
       fg: "#fff2a0",
-      keyBadge: remote ? "OK" : pad ? "A" : pointer ? "ENT" : null,
-      pulse: ((s.t >> 4) & 1) === 1,
+      keyBadge: s.titleFocus === "class" ? (remote ? "OK" : pad ? "A" : pointer ? "ENT" : null) : null,
+      pulse: s.titleFocus === "class" && ((s.t >> 4) & 1) === 1,
       depth: 3,
     });
   }
 
   // Top-right Graphics Settings pill (always accessible from the title screen).
-  const gfxLabel = remote ? "GFX" : pad ? "OPT · GFX" : pointer ? "G · GFX" : "GFX";
-  f.pill(s.settingsButtonRect(), gfxLabel, { border: "#7d8fb3", fg: "#c7e4ff" });
+  const gfxRect = s.settingsButtonRect();
+  const gfxFocused = s.titleFocus === "gfx";
+  const gfxLabel = remote ? "PLAY · GFX" : pad ? "MENU · GFX" : pointer ? "G · GFX" : "GFX";
+  if (gfxFocused) f.strokeRect(gfxRect.x - 2, gfxRect.y - 2, gfxRect.w + 4, gfxRect.h + 4, "#fff2a0");
+  f.pill(gfxRect, gfxLabel, {
+    active: gfxFocused,
+    border: gfxFocused ? "#fff2a0" : "#7d8fb3",
+    fg: gfxFocused ? "#fff2a0" : "#c7e4ff",
+  });
 
   // One line above the dock: the start-over warning, an old save's notice, or the best score.
   const noteY = cards[0].y - 16;
@@ -215,10 +226,12 @@ export function drawTitle(f: PanelsFrame): void {
     if (vt) {
       // Valhalla reached once: the toggle sits right, the best score left.
       if (s.best > 0) f.text(`BEST ${s.best}`, cards[0].x, noteY, "#c7d4e6");
+      const valFocused = s.titleFocus === "valhalla";
+      if (valFocused) f.strokeRect(vt.x - 2, vt.y - 2, vt.w + 4, vt.h + 4, "#fff2a0");
       // Red: Valhalla is the harder game.
       f.pill(vt, s.valhallaMode ? "VALHALLA · ON" : "VALHALLA · OFF", {
         active: s.valhallaMode, activeBg: "#a3243c", activeFg: "#ffe0e6", bg: "#3a1a22",
-        border: s.valhallaMode ? "#ff5e8a" : "#7a3a48",
+        border: valFocused ? "#fff2a0" : s.valhallaMode ? "#ff5e8a" : "#7a3a48",
       });
     } else if (s.best > 0) {
       f.textC(`BEST ${s.best}`, cx, noteY, "#c7d4e6");

@@ -531,6 +531,8 @@ export class LittleFireSim implements RendererPort {
   /** In-game Graphics Settings modal (`G` or controller Options). */
   showSettings = false;
   settingsFocus = 0;
+  /** Title-screen focus for D-pad / Stick / Siri Remote / Arrow-key navigation. */
+  titleFocus: "class" | "valhalla" | "gfx" | "new-run" = "class";
   /** The projects the current world is built from: the live workspace, or a resumed run's own. */
   projects: ArcadeProject[];
   seed: number;
@@ -635,7 +637,19 @@ export class LittleFireSim implements RendererPort {
   snowCover = 0;
   /** Act IV / blizzard winter chill (0..1): builds far from fires, melts near hearth, camps, or torches. */
   chill = 0;
-  showMap = false;
+  /** True when the unified menu is open on the MAP tab (surface or cave). */
+  get showMap(): boolean { return this.showSheet && this.sheetTab === "map"; }
+  set showMap(v: boolean) {
+    if (v) {
+      if (!this.showSheet) this.toggleSheet("map");
+      else {
+        this.sheetTab = "map";
+        this.sheetSystem.tabFocus = false;
+      }
+    } else if (this.showSheet && this.sheetTab === "map") {
+      this.showSheet = false;
+    }
+  }
   /** The see-through map over the world while play goes on (Tab, or the MAP button's first press). */
   mapOverlay = false;
   /** The overlay map's zoom: 0 near, 1 far (`OVERLAY_ZOOMS`). */
@@ -1128,16 +1142,17 @@ export class LittleFireSim implements RendererPort {
     return { x: Math.round(f.content.cx - w / 2), y, w, h };
   }
 
-  /** Bottom-left MAP button (pauses the clock while viewing the forest map). */
+  /** Bottom-left MAP button (opens the unified menu on the MAP tab). */
   mapButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    return { x: f.bottom.lx, y: f.bottom.y - 17, w: 32, h: 17 };
+    const w = this.controllerMode === "gamepad" ? 44 : this.inputMode === "pointer" ? 36 : 32;
+    return { x: f.bottom.lx, y: f.bottom.y - 17, w, h: 17 };
   }
 
   /** Top-right Graphics Settings pill on the title screen. */
   settingsButtonRect(): { x: number; y: number; w: number; h: number } {
     const f = hudFrame(this.hud, this.W, this.H);
-    const w = this.controllerConnected ? 48 : 38;
+    const w = this.controllerConnected ? 52 : this.inputMode === "pointer" ? 40 : 28;
     return { x: f.top.rx - w, y: f.top.y, w, h: 15 };
   }
 
@@ -1238,19 +1253,20 @@ export class LittleFireSim implements RendererPort {
 
   private cycleMap(): void {
     if (!MAP_OVERLAY_ENABLED) {
-      this.showMap = !this.showMap;
-      if (this.showMap) {
-        this.showSheet = false;
-        this.clearMovementInput();
+      if (this.showSheet && this.sheetTab === "map") this.toggleSheet();
+      else if (this.showSheet) {
+        this.sheetTab = "map";
+        this.sheetSystem.tabFocus = false;
+        this.events.push("select");
+      } else {
+        this.toggleSheet("map");
       }
-      this.events.push("panel");
       return;
     }
-    if (this.showMap) this.showMap = false;
+    if (this.showMap) this.toggleSheet();
     else if (this.mapOverlay && this.mapZoom === 0) this.mapZoom = 1;
-    else if (this.mapOverlay) { this.mapOverlay = false; this.showMap = true; this.showSheet = false; this.clearMovementInput(); }
-    else { this.mapOverlay = true; this.mapZoom = 0; }
-    this.events.push("panel");
+    else if (this.mapOverlay) { this.mapOverlay = false; this.toggleSheet("map"); }
+    else { this.mapOverlay = true; this.mapZoom = 0; this.events.push("panel"); }
   }
 
   get sheetTabFocus() { return this.sheetSystem.tabFocus; }
@@ -1738,6 +1754,7 @@ export class LittleFireSim implements RendererPort {
       stepSettingsRow: (index, dir) => sim.settingsSystem.stepRow(index, dir),
       cancel: () => sim.cancel(),
       clearMovementInput: () => sim.clearMovementInput(),
+      startCaveMapDrag: (y) => { sim.caveMode.caveMapDrag = { y, pan: sim.caveMapPan, moved: false }; },
       toggleCaveMap: () => sim.caveMode.toggleCaveMap(),
       cycleMap: () => sim.cycleMap(),
     };
@@ -2535,6 +2552,7 @@ export class LittleFireSim implements RendererPort {
       if (x >= rb.x - 8 && x <= rb.x + rb.w + 8 && y >= rb.y - 8 && y <= rb.y + rb.h + 8) {
         this.leaveCave();
         this.state = "title";
+        this.titleFocus = "class";
         this.events.push("select");
       }
       return;
@@ -2901,8 +2919,36 @@ export class LittleFireSim implements RendererPort {
     }
     if (this.state === "title") {
       if (!isDown) return false;
-      if (code === "KeyM" || (code === "KeyC" && this.controllerMode === "remote")) {
+      if (code === "KeyM" || code === "KeyC") {
         this.toggleSettings();
+        return true;
+      }
+      if (code === "Escape") {
+        let changed = false;
+        if (this.confirmNewRun) { this.confirmNewRun = false; changed = true; }
+        if (this.titleFocus !== "class") { this.titleFocus = "class"; changed = true; }
+        if (changed) this.events.push("select");
+        return changed;
+      }
+      if (code === "ArrowUp" || code === "KeyW") {
+        const next = this.titleFocus === "new-run" ? "class"
+          : this.titleFocus === "class" ? (this.valhallaReached ? "valhalla" : "gfx")
+          : "gfx";
+        if (next !== this.titleFocus) {
+          this.titleFocus = next;
+          this.events.push("select");
+        }
+        return true;
+      }
+      if (code === "ArrowDown" || code === "KeyS") {
+        const next = this.titleFocus === "gfx" ? (this.valhallaReached ? "valhalla" : "class")
+          : this.titleFocus === "valhalla" ? "class"
+          : this.titleFocus === "class" && this.savedRun ? "new-run"
+          : this.titleFocus;
+        if (next !== this.titleFocus) {
+          this.titleFocus = next;
+          this.events.push("select");
+        }
         return true;
       }
       const classes = this.availableClasses();
@@ -2910,20 +2956,36 @@ export class LittleFireSim implements RendererPort {
       if (code === "ArrowLeft" || code === "KeyA") {
         const idx = (curIdx + classes.length - 1) % classes.length;
         this.heroClass = classes[idx];
+        this.titleFocus = "class";
         this.events.push("select");
         return true;
       }
       if (code === "ArrowRight" || code === "KeyD") {
         const idx = (curIdx + 1) % classes.length;
         this.heroClass = classes[idx];
+        this.titleFocus = "class";
         this.events.push("select");
         return true;
       }
-      if (code === "Digit1") { this.heroClass = "range"; this.events.push("select"); return true; }
-      if (code === "Digit2") { this.heroClass = "magic"; this.events.push("select"); return true; }
-      if (code === "Digit3") { this.heroClass = "melee"; this.events.push("select"); return true; }
-      if (code === "Digit4" && classes.includes("keeper")) { this.heroClass = "keeper"; this.events.push("select"); return true; }
+      if (code === "Digit1") { this.heroClass = "range"; this.titleFocus = "class"; this.events.push("select"); return true; }
+      if (code === "Digit2") { this.heroClass = "magic"; this.titleFocus = "class"; this.events.push("select"); return true; }
+      if (code === "Digit3") { this.heroClass = "melee"; this.titleFocus = "class"; this.events.push("select"); return true; }
+      if (code === "Digit4" && classes.includes("keeper")) { this.heroClass = "keeper"; this.titleFocus = "class"; this.events.push("select"); return true; }
       if (code === "KeyV" && this.valhallaReached) { this.toggleValhallaMode(); return true; }
+      if (code === "Space" || code === "Enter") {
+        if (this.titleFocus === "gfx") {
+          this.toggleSettings();
+          return true;
+        }
+        if (this.titleFocus === "valhalla" && this.valhallaReached) {
+          this.toggleValhallaMode();
+          return true;
+        }
+        if (this.titleFocus === "new-run") {
+          this.requestNewRun();
+          return true;
+        }
+      }
       // With a saved run: on controller, A (Space) continues and X (KeyE) starts a new run;
       // on keyboard, Enter continues and Space asks for a new run.
       if (this.savedRun && (code === "Enter" || (this.controllerConnected && code === "Space"))) {
@@ -2945,6 +3007,7 @@ export class LittleFireSim implements RendererPort {
       if (isDown && (code === "Space" || code === "Enter")) {
         this.leaveCave();
         this.state = "title";
+        this.titleFocus = "class";
         this.events.push("select");
         return true;
       }
@@ -3081,12 +3144,7 @@ export class LittleFireSim implements RendererPort {
       return true;
     }
     if (isDown && (code === "KeyM" || code === "Tab" || code === "TabPrev")) {
-      this.showMap = !this.showMap;
-      if (this.showMap) {
-        this.showSheet = false;
-        this.clearMovementInput();
-      }
-      this.events.push("panel");
+      this.toggleSheet("map");
       return true;
     }
     if (isDown && code === "KeyC") {

@@ -36,7 +36,7 @@ import { drawDebugOverlays, recordDebugLights } from "../hud/debug";
 import { drawEnemyHealthBars } from "../hud/overlays";
 import { drawGameOver } from "../hud/panels";
 import { CAVE_IMPACT_TICKS, DEATH_STYLE, LiveFoe } from "../shared";
-import { drawCaveMap, drawCaveTraps } from "./traps-map";
+import { drawCaveTraps } from "./traps-map";
 
 /**
  * The chest reveal's staging, relative to the chest: where the hero stands
@@ -626,16 +626,19 @@ export function drawCave(f: CaveFrame): void {
   drawBossBar(f, hud, top + 29, "CAVERN BOSS");
   if (s.state === "over") {
     drawGameOver(f);
-  } else {
+  } else if (!s.showSheet && !s.showSettings) {
     const kbE = s.controllerMode === "remote" ? "OK" : s.controllerConnected ? "X" : s.inputMode === "pointer" ? "E" : null;
     if (s.controllerMode === "remote") {
       const mb = s.mapButtonRect();
       f.pill({ x: mb.x, y: mb.y, w: 48, h: mb.h }, "PLAY MENU", { active: s.showSheet, fg: "#fff2a0", border: "#ffb347" });
     } else {
-      f.pill(s.caveExitButtonRect(), "EXIT", { fg: "#f4e9ff", border: "#b198c4" });
-      f.pill(s.sheetButtonRect(), s.controllerMode === "gamepad" ? "Y HERO" : "HERO", { fg: "#fff2a0", border: "#ffb347" });
+      const exitLabel = s.controllerMode === "gamepad" ? "B EXIT" : s.inputMode === "pointer" ? "ESC EXIT" : "EXIT";
+      const heroLabel = s.controllerMode === "gamepad" ? "Y HERO" : s.inputMode === "pointer" ? "C HERO" : "HERO";
+      const mapLabel = s.controllerMode === "gamepad" ? "MENU MAP" : s.inputMode === "pointer" ? "M MAP" : "MAP";
+      f.pill(s.caveExitButtonRect(), exitLabel, { fg: "#f4e9ff", border: "#b198c4" });
+      f.pill(s.sheetButtonRect(), heroLabel, { fg: "#fff2a0", border: "#ffb347" });
       drawActionButton(f);
-      f.pill(s.mapButtonRect(), "MAP", { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
+      f.pill(s.mapButtonRect(), mapLabel, { active: s.showMap, fg: "#c7e4ff", border: "#c7e4ff" });
     }
     if (s.canDrainCaveLake) {
       f.bevelButton(s.feedButtonRect(), "DRAIN FLOODED PASSAGE", {
@@ -645,13 +648,6 @@ export function drawCave(f: CaveFrame): void {
       f.bevelButton(s.feedButtonRect(), "BREAK CRACKED WALL", {
         shape: "chamfer", bg: "#5a3820", accent: "#ffb347", fg: "#fff2a0", keyBadge: kbE, depth: 3,
       });
-    }
-    if (s.showMap) {
-      drawCaveMap(f, cave);
-      if (s.controllerMode !== "remote") {
-        f.pill(s.mapButtonRect(), "MAP", { active: true, fg: "#c7e4ff", border: "#c7e4ff" });
-      }
-      return;
     }
 
     if (open) {

@@ -64,6 +64,7 @@ export interface SheetCtx {
   stepSettingsRow(index: number, dir: 1 | -1): void;
   cancel(): void;
   clearMovementInput(): void;
+  startCaveMapDrag(y: number): void;
   toggleCaveMap(): void;
   cycleMap(): void;
 }
@@ -210,7 +211,6 @@ export class SheetSystem {
           s.weaponSeen = true;
         }
       }
-      s.showMap = false;
       s.clearMovementInput();
       s.cancel();
     }
@@ -251,6 +251,8 @@ export class SheetSystem {
     } else if (inRect(layout.graphics, x, y)) {
       s.sheetTab = "graphics";
       this.tabFocus = false;
+    } else if (s.sheetTab === "map" && s.cave) {
+      s.startCaveMapDrag(y);
     } else if (s.sheetTab === "graphics") {
       const row = layout.graphicsRows.find((r) => inRect(r, x, y));
       if (row) {
@@ -298,9 +300,12 @@ export class SheetSystem {
       return true;
     }
     if (code === "KeyM") {
-      this.toggle();
-      if (s.cave) s.toggleCaveMap();
-      else s.cycleMap();
+      if (s.sheetTab === "map") this.toggle();
+      else {
+        s.sheetTab = "map";
+        this.tabFocus = false;
+        s.events.push("select");
+      }
       return true;
     }
     if (code === "KeyG") {
@@ -348,34 +353,38 @@ export class SheetSystem {
       if (code === "ArrowRight" || code === "KeyD" || code === "Space" || code === "Enter") { s.stepSettingsRow(s.settingsFocus, 1); return true; }
       return true;
     }
-    if (s.sheetTab === "camp" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) {
+    if (s.sheetTab === "camp" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS"].includes(code)) {
       const sites = this.campSites;
       const current = Math.max(0, sites.findIndex(site => site.id === s.campSelection));
-      if (code === "ArrowUp" && current < 2) { this.tabFocus = true; s.events.push("select"); return true; }
-      const step = code === "ArrowLeft" ? -1 : code === "ArrowRight" ? 1 : code === "ArrowUp" ? -2 : 2;
+      const up = code === "ArrowUp" || code === "KeyW";
+      const left = code === "ArrowLeft" || code === "KeyA";
+      const right = code === "ArrowRight" || code === "KeyD";
+      if (up && current < 2) { this.tabFocus = true; s.events.push("select"); return true; }
+      const step = left ? -1 : right ? 1 : up ? -2 : 2;
       s.campSelection = sites[(current + step + sites.length) % sites.length].id;
       s.events.push("select");
       return true;
     }
     if (s.sheetTab === "equipment") {
       // Left and right move between the slots; up and down through a slot's choices.
-      if (code === "ArrowLeft" || code === "ArrowRight") {
+      if (code === "ArrowLeft" || code === "ArrowRight" || code === "KeyA" || code === "KeyD") {
         const category = Math.min(2, GEAR_SLOTS.indexOf(s.gearSlot));
-        const next = (category + (code === "ArrowLeft" ? 2 : 1)) % 3;
+        const next = (category + (code === "ArrowLeft" || code === "KeyA" ? 2 : 1)) % 3;
         this.selectGearSlot(GEAR_SLOTS[next]);
         return true;
       }
-      if (code === "ArrowUp" || code === "ArrowDown") {
+      if (code === "ArrowUp" || code === "ArrowDown" || code === "KeyW" || code === "KeyS") {
         const items = this.gearChoices;
-        const direction = code === "ArrowUp" ? -1 : 1;
+        const up = code === "ArrowUp" || code === "KeyW";
+        const direction = up ? -1 : 1;
         if (items.length) {
           const curIdx = items.indexOf(this.gearChoice);
-          if (code === "ArrowUp" && curIdx <= 0) { this.tabFocus = true; s.events.push("select"); return true; }
+          if (up && curIdx <= 0) { this.tabFocus = true; s.events.push("select"); return true; }
           const next = curIdx + direction;
           s.selectedItem = items[(next + items.length) % items.length];
         } else {
           const idx = GEAR_SLOTS.indexOf(s.gearSlot) - 2;
-          if (code === "ArrowUp" && idx <= 0) { this.tabFocus = true; s.events.push("select"); return true; }
+          if (up && idx <= 0) { this.tabFocus = true; s.events.push("select"); return true; }
           this.selectGearSlot(GEAR_SLOTS[2 + (idx + direction + 3) % 3]);
         }
         return true;

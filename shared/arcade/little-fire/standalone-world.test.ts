@@ -130,4 +130,86 @@ describe("standalone world & controller input", () => {
     // Restore defaults
     setArcadeFx({ ...DEFAULT_ARCADE_FX });
   });
+
+  it("navigates title screen GFX, NEW RUN, and shortcuts with controller and Siri Remote", () => {
+    const first = new LittleFireSim({ width: 418, height: 240, standalone: true });
+    first.startGame();
+    let captured: unknown = null;
+    first.suspend();
+    first.persist((save) => {
+      captured = save;
+      return true;
+    });
+
+    const sim = new LittleFireSim({
+      width: 418,
+      height: 240,
+      standalone: true,
+      controller: "remote",
+      save: captured,
+    });
+    expect(sim.titleFocus).toBe("class");
+
+    // Swipe Up on Siri Remote focuses GFX pill; OK (Space) opens Graphics Settings; Play/Pause (KeyC) closes it
+    sim.setKey("ArrowUp", true);
+    expect(sim.titleFocus).toBe("gfx");
+    sim.setKey("Space", true);
+    expect(sim.showSettings).toBe(true);
+    sim.setKey("KeyC", true);
+    expect(sim.showSettings).toBe(false);
+
+    // Swipe Down back to class, then Down again to NEW RUN
+    sim.setKey("ArrowDown", true);
+    expect(sim.titleFocus).toBe("class");
+    sim.setKey("ArrowDown", true);
+    expect(sim.titleFocus).toBe("new-run");
+    sim.setKey("Space", true);
+    expect(sim.confirmNewRun).toBe(true);
+    // Back (Escape) cancels confirmNewRun and returns focus to class
+    sim.setKey("Escape", true);
+    expect(sim.confirmNewRun).toBe(false);
+    expect(sim.titleFocus).toBe("class");
+
+    // Gamepad Menu (KeyM) and Y (KeyC) also open and close Graphics Settings on title
+    sim.setControllerConnected("gamepad");
+    sim.setKey("KeyM", true);
+    expect(sim.showSettings).toBe(true);
+    sim.setKey("KeyM", true);
+    expect(sim.showSettings).toBe(false);
+    sim.setKey("KeyC", true);
+    expect(sim.showSettings).toBe(true);
+    sim.setKey("Escape", true);
+    expect(sim.showSettings).toBe(false);
+  });
+
+  it("unifies Map and Hero into a single tabbed menu with direct tab shortcuts and WASD support", () => {
+    const sim = new LittleFireSim({ width: 418, height: 240, standalone: true });
+    sim.startGame();
+
+    // KeyM opens the unified menu directly on the MAP tab
+    sim.setKey("KeyM", true);
+    sim.setKey("KeyM", false);
+    expect(sim.showSheet).toBe(true);
+    expect(sim.showMap).toBe(true);
+    expect(sim.sheetTab).toBe("map");
+
+    // TabPrev (LB / Shift+Tab) moves from map -> camp, and KeyD moves camp selection
+    sim.setKey("TabPrev", true);
+    sim.setKey("TabPrev", false);
+    expect(sim.sheetTab).toBe("camp");
+    expect(sim.showMap).toBe(false);
+    const campBefore = sim.selectedCamp.id;
+    sim.setKey("KeyD", true);
+    expect(sim.selectedCamp.id).not.toBe(campBefore);
+
+    // KeyM from another tab jumps straight to MAP; KeyM on MAP closes the menu
+    sim.setKey("KeyM", true);
+    sim.setKey("KeyM", false);
+    expect(sim.showSheet).toBe(true);
+    expect(sim.sheetTab).toBe("map");
+    sim.setKey("KeyM", true);
+    sim.setKey("KeyM", false);
+    expect(sim.showSheet).toBe(false);
+    expect(sim.showMap).toBe(false);
+  });
 });

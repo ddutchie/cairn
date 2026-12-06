@@ -223,12 +223,15 @@ export function drawBoulderBall(f: TrapsMapFrame, cam: Cam3D, x: number, y: numb
   }
 }
 
-export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["cave"]>): void {
+export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["cave"]>, embedded = false): void {
   const s = f.sim;
   const frameRect = hudFrame(s.hud, f.W, f.H);
-  f.rect(0, 0, f.W, f.H, INK, 0.92);
-  const top = frameRect.top.y + 30, bottom = frameRect.bottom.y - 44;
-  const left = frameRect.content.lx + 2, right = frameRect.content.rx - 16;
+  const layout = embedded ? s.sheetLayout() : null;
+  if (!embedded) f.rect(0, 0, f.W, f.H, INK, 0.92);
+  const top = layout ? layout.panel.y + 36 : frameRect.top.y + 30;
+  const bottom = layout ? layout.panel.y + layout.panel.h - 32 : frameRect.bottom.y - 44;
+  const left = layout ? layout.panel.x + 10 : frameRect.content.lx + 2;
+  const right = layout ? layout.panel.x + layout.panel.w - 22 : frameRect.content.rx - 16;
   const cell = 3, scale = cell / CAVE_TILE;
   const regions = cave.regions, last = regions[regions.length - 1];
   // Centre on the hero, scrolled by the drag, kept within the cave.
@@ -244,7 +247,21 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
   const sy = (wy: number) => Math.round(cy - (wy - centreY) * scale);
   const seenAt = (x: number, y: number) => s.caveSeen.has(caveTileKey(x, y));
 
-  f.textC(`${cave.style.name.toUpperCase()} · MAP`, (left + right) / 2, frameRect.top.y + 14, "#c7e4ff");
+  const title = `${cave.style.name.toUpperCase()} · MAP`;
+  if (layout) {
+    const wide = layout.equip.x > layout.panel.x + 8;
+    if (wide) {
+      const availW = layout.equip.x - layout.panel.x - 16;
+      f.textC(
+        PixelPainter.clip(title, Math.max(1, Math.floor(availW / PixelPainter.advance()))),
+        layout.panel.x + Math.round((layout.equip.x - layout.panel.x) / 2),
+        layout.close.y + 8,
+        "#c7e4ff",
+      );
+    }
+  } else {
+    f.textC(title, (left + right) / 2, frameRect.top.y + 14, "#c7e4ff");
+  }
   const { floor, decks } = cave.world;
   const wet = caveMapWater(f, cave);
   f.clip(left, top, right - left, bottom - top, () => {
@@ -347,7 +364,7 @@ export function drawCaveMap(f: TrapsMapFrame, cave: NonNullable<LittleFireSim["c
     const color = i === cave.index ? "#ffffff" : i < cave.index ? "#8b98bc" : "#2a3248";
     f.rect(gx, y - 1, 6, 3, color);
   }
-  f.text(`${regions[cave.index].level}`, gx - 2, top - 10, "#8b98bc");
+  if (!embedded) f.text(`${regions[cave.index].level}`, gx - 2, top - 10, "#8b98bc");
 
   // Legend in the routes' own light colours, then how to work it.
   const legend: [string, string][] = [

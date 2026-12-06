@@ -102,9 +102,9 @@ final class PrototypeAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 let mode = self?.controllerDriver?.currentMode ?? (name != nil ? "gamepad" : "none")
                 self?.gameView?.setControllerMode(mode)
                 if let name {
-                    self?.window.title = "A Little Fire (TV Prototype) — Controller: \(name)  [A: Attack · X: Interact · Y: Sheet · B: Back · Menu: Map · Options: Graphics]"
+                    self?.window.title = "A Little Fire (TV Prototype) — Controller: \(name)  [A: Attack · X: Interact · Y: Menu · Menu: Map · Options: Graphics · B: Back]"
                 } else {
-                    self?.window.title = "A Little Fire (TV Prototype) — No controller (Keyboard/Mouse active · G: Graphics)"
+                    self?.window.title = "A Little Fire (TV Prototype) — No controller (Keyboard/Mouse active · C: Menu · M: Map · G: Graphics)"
                 }
             }
         )

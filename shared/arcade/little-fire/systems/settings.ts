@@ -203,7 +203,7 @@ export class SettingsSystem {
   onKey(code: string, isDown: boolean): boolean {
     if (!isDown) return true;
     const s = this.ctx;
-    if (code === "Escape" || code === "KeyG") {
+    if (code === "Escape" || code === "KeyG" || code === "KeyM" || code === "KeyC") {
       this.toggle();
       return true;
     }
