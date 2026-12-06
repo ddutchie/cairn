@@ -1374,7 +1374,7 @@ final class NativeGameView: PlatformView {
         if !is2DOnly && !isolateShadow && !aoDebug && !fogDebug && !raysView { encodeBloom(command, scene: color, strength: frameUniforms[296], wide: bloomWide) }
 
         func drawHUD(_ encoder: MTLRenderCommandEncoder) { encodeHUD(encoder) }
-        var limit: Float = hdr ? 2 : 1
+        let limit: Float = hdr ? 2 : 1
         var source = color
         // Close-up focus (GEAR, a trade, the cozy fire): view depth and amount, from fb.focus.
         let focusPair = frame.doubles("focus")
@@ -1437,16 +1437,6 @@ final class NativeGameView: PlatformView {
                     blur.endEncoding()
                 }
             }
-        } else if overlayCount > 0 {
-            let hud = MTLRenderPassDescriptor()
-            hud.colorAttachments[0].texture = color
-            hud.colorAttachments[0].loadAction = .load
-            hud.colorAttachments[0].storeAction = .store
-            gpuTimers?.render(hud, "hud")
-            if let encoder = command.makeRenderCommandEncoder(descriptor: hud) {
-                drawHUD(encoder)
-                encoder.endEncoding()
-            }
         }
 
         let drawableStart = CACurrentMediaTime()
@@ -1465,23 +1455,20 @@ final class NativeGameView: PlatformView {
         present.colorAttachments[0].storeAction = .store
         gpuTimers?.render(present, "finish")
         guard let encoder = command.makeRenderCommandEncoder(descriptor: present) else { return }
-        if taaActive {
-            encoder.setRenderPipelineState(finishPipeline)
-            let clean = passView != 0
-            var finish = SIMD4<Float>(limit, taau ? Self.sharpen : 0, clean ? 0 : frameUniforms[297], clean ? 0 : frameUniforms[298])
-            var finishSeed = SIMD4<Float>(frameUniforms[299], Float(crisp), dofOn ? focus.x : 0, dofOn ? focus.y : 0)
-            encoder.setFragmentBytes(&finish, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
-            encoder.setFragmentBytes(&finishSeed, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
-            encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 2)
-            encoder.setFragmentTexture(dofB ?? source, index: 1)
-            encoder.setFragmentTexture(dofCoc ?? source, index: 2)
-        } else {
-            encoder.setRenderPipelineState(presentPipeline)
-            encoder.setFragmentBytes(&limit, length: MemoryLayout<Float>.size, index: 0)
-        }
+        // Always run finishPipeline (heat shimmer, vignette, grain, tone limit) even when TAA is off,
+        // so toggling Temporal AA doesn't disable post-processing or drop the crisp HUD pass.
+        encoder.setRenderPipelineState(finishPipeline)
+        let clean = passView != 0 || is2DOnly
+        var finish = SIMD4<Float>(limit, taau ? Self.sharpen : 0, clean ? 0 : frameUniforms[297], clean ? 0 : frameUniforms[298])
+        var finishSeed = SIMD4<Float>(frameUniforms[299], Float(crisp), dofOn ? focus.x : 0, dofOn ? focus.y : 0)
+        encoder.setFragmentBytes(&finish, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+        encoder.setFragmentBytes(&finishSeed, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
+        encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 2)
+        encoder.setFragmentTexture(dofB ?? source, index: 1)
+        encoder.setFragmentTexture(dofCoc ?? source, index: 2)
         encoder.setFragmentTexture(source, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        if taa && !fgOn { drawHUD(encoder) }
+        if !fgOn { drawHUD(encoder) }
         encoder.endEncoding()
         // The interpolation and its present go in their own command buffer, so the overlay can
         // show its GPU time apart from the real frame's.

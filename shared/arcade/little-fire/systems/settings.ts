@@ -53,7 +53,7 @@ export const GRAPHICS_SETTINGS_ROWS: readonly SettingsRowDef[] = [
   {
     id: "upscale",
     label: "UPSCALE (TAAU)",
-    value: (fx) => (fx.upscale ? "ON" : "OFF"),
+    value: (fx) => (!fx.taa || !fx.crisp ? (fx.upscale ? "ON (NEEDS 2X+TAA)" : "OFF") : fx.upscale ? "ON" : "OFF"),
     step: (fx) => ({ upscale: !fx.upscale }),
   },
   {
