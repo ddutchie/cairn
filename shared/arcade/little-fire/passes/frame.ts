@@ -29,6 +29,8 @@ export interface FrameCtx {
   /** Height of the detail centre. */
   cz: number;
   propR2: number;
+  /** Draw radii widen by this on wide screens (Renderer.updateViewScale). */
+  viewScale: number;
   /** How far Valhalla's afterlife look has come in (0 to 1, eased). */
   readonly afterlife: number;
   /** How far the bridges are alight for No Bridges (a Valhalla oath) at night (0 to 1, eased). */
