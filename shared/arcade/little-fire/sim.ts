@@ -2571,6 +2571,8 @@ export class LittleFireSim implements RendererPort {
         this.caveMode.caveMapDrag = { y, pan: this.caveMapPan, moved: false };
       } else if (inRect(this.caveExitButtonRect(), x, y)) {
         this.retreatFromCave();
+      } else if ((this.canDrainCaveLake || this.nearbyCrackedWall) && inRect(this.feedButtonRect(), x, y)) {
+        this.performAction();
       } else if (this.isActionButtonHit(x, y)) {
         this.performAction();
       } else {
