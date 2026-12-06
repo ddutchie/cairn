@@ -2593,8 +2593,16 @@ final class NativeGameView: PlatformView {
             let secs = max(0.001, b.end - b.start)
             let n = Double(max(1, b.profileFrames))
             let m = b.profile.map { $0 / n }
-            text += String(format: "[%@] %.1f s · %.1f fps · missed %d · gap p95 %.2f max %.2f ms\n",
-                           name, secs, Double(b.cpu.count) / secs, b.missed, pct(b.gaps, 0.95), b.gaps.max() ?? 0)
+            // Hitches (one gap over 100 ms: a load or room change) are counted apart, so the
+            // fps and missed figures show steady-state cost and stay comparable between runs.
+            let hitches = b.gaps.filter { $0 > 100 }
+            let refreshMS = refresh * 1000
+            let hitchMissed = hitches.reduce(0) { $0 + max(0, Int(($1 / refreshMS).rounded()) - 1) }
+            let steadySecs = max(0.001, secs - hitches.reduce(0, +) / 1000)
+            let steadyGaps = b.gaps.filter { $0 <= 100 }
+            text += String(format: "[%@] %.1f s · %.1f fps · missed %d · hitches %d (%.0f ms total, max %.2f ms) · gap p95 %.2f max %.2f ms\n",
+                           name, secs, Double(b.cpu.count - hitches.count) / steadySecs, max(0, b.missed - hitchMissed),
+                           hitches.count, hitches.reduce(0, +), hitches.max() ?? 0, pct(steadyGaps, 0.95), steadyGaps.max() ?? 0)
             text += String(format: "  CPU frame p50 %.2f p95 %.2f p99 %.2f · GPU p50 %.2f p95 %.2f p99 %.2f ms\n",
                            pct(b.cpu, 0.5), pct(b.cpu, 0.95), pct(b.cpu, 0.99), pct(b.gpu, 0.5), pct(b.gpu, 0.95), pct(b.gpu, 0.99))
             text += String(format: "  JS mean ms: sim %.2f · setup %.2f · terrain %.2f · camp %.2f · props %.2f · actors %.2f · effects %.2f · overlay %.2f · HUD %.2f · blit %.2f\n",
